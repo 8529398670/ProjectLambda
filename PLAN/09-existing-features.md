@@ -11,11 +11,11 @@ The go-webserver template and the webserver-spec skill already give each app the
 | Sign-in | Login links, invite links with a PIN, optional passwords, 2FA (TOTP + recovery codes), guessing limits | One sign-in for every app |
 | Sessions | Server-side sessions, devices list, revoke one or all others | One sessions screen for every app |
 | API keys | `<scope>.<id>.<secret>` keys, role ceiling, rotation, lineage, agent keys (`mint_api_key`), service accounts | Same keys call lambdas; per-app session keys are key-born |
-| MCP | `/mcp` JSON-RPC, tools made from the routes | Each lambda can also be an MCP tool, from its describe verb |
+| MCP | `/mcp` JSON-RPC, tools made from the routes | One connector per app, with its lambdas and doc verbs as tools (see [Claude connectors](07-calls-and-contract.md#claude-connectors)) |
 | Account data | Copy data between accounts, view links (read-only), mirrors, move an account between instances or servers | Work across every app at once |
 | HTTP | CSRF, rate limits, security headers and CSP, request IDs, error pages, paging and bulk routes | The host does this for every call |
 | Files | Chunked encrypted uploads with resume, quota, cleanup, copies, soft delete and restore | Backs the files verbs |
-| Data | Soft delete, trash and restore, purge, migrations, sealing at rest, key rotation | Same for docs and lambda state |
+| Data | Soft delete, trash and restore, purge, migrations, sealing at rest, key rotation | Same for docs and lambda state, except that there are no migrations (see [Data without versions](05-data-and-encryption.md#data-without-versions)) |
 | Background | Named jobs on a schedule, Jobs screen, signed webhooks with an outbox, activity log with search and redaction | Lambdas’ async jobs and schedules use this |
 | Live | Server-sent events, `changes` topics for live screens | Backs watch, pub-sub and presence |
 | Ops | Maintenance mode, `/metrics` (Prometheus), health check, scheduled backups, per-instance export and restore, clean stop | One place for every app |

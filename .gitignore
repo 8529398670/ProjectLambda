@@ -9,6 +9,12 @@ config.yaml.bak
 .config.yaml.*.tmp
 data/
 *.db
+# A page's or lambda's own settings and data folder are part of its code, so
+# they are committed, wherever the pages/ and lambdas/ folders sit.
+!**/pages/*/config.yaml
+!**/lambdas/*/config.yaml
+!**/pages/*/data/
+!**/lambdas/*/data/
 .claude/
 # Compiled output. Built by the Dockerfile, scripts/build.sh, or `go build`.
 #

@@ -10,9 +10,9 @@ Each lambda runs walled off in a sandbox, and the sandbox is a pluggable runner.
 * Run the host in a Docker container first. Bare metal fits better once it has a machine of its own (Linux with KVM, virtualization on in BIOS).
 * **First machine**: the first version shares the current deployment computer with the live apps. It has KVM, 8 threads and 32 GB of memory, but its main disk is 80% full with 88 GB free (Dec 17, 2026), so the project is capped at about 20 GB. Its second drive, mounted at `/mnt/storage`, is unstable and not used: reads and writes on it stalled 20 times in one night. So the top-level `config.yaml` sets a ceiling on the memory and CPU all sandboxes use together, and on the size of the image cache. When the cache is full, the least recently used images go first, never a live version or the last good one. A machine of its own can come later.
 * Fresh lambdas get a new sandbox per call. Warm lambdas keep their sandbox between calls from the same user. Both start faster from ready sandboxes (see [Keeping lambdas warm](#keeping-lambdas-warm)).
-* The sandbox image is built from the lambda’s Dockerfile, or is the default base image. Docker only builds it; Firecracker boots it as the VM’s disk.
+* The sandbox image is built from the lambda’s Dockerfile, or is the default base image. The build runs inside a throwaway VM, never with the machine’s own Docker (see [Building images](#building-images)), and Firecracker boots the result as the VM’s disk.
 * Local disk is temp scratch only, optional in `config.yaml`. It is gone when the sandbox stops.
-* Lambdas reach only hosts allowed in their `config.yaml`. All outbound traffic goes through an egress proxy that checks the hostname, because firewalls see only IPs.
+* Lambdas reach only hosts allowed in their `config.yaml`. All outbound traffic goes through an egress proxy that checks the hostname, because firewalls see only IPs. A VM has no network card: its only way out is vsock to the proxy, so there is nothing to get around. The proxy carries HTTP and HTTPS only.
 
 ### Firecracker in Docker
 
@@ -28,7 +28,28 @@ Tested on the first machine on Dec 17, 2026, with Firecracker 1.18.0 and a 6.1 g
 
 - These are medians of 10 runs. Python takes about 125 ms of each answer to start by itself, so a lambda that is already started in a ready sandbox or a snapshot should skip that part too.
 - One VM used about 60 MB after a call, and five used 288 MB together.
-- **Not tested yet**: the jailer, which may need more permissions; outbound traffic through the egress proxy; building Dockerfiles without the Docker socket; and a snapshot with the lambda already started.
+- **Not tested yet**: the jailer, which may need more permissions, and a snapshot with the lambda already started.
+
+### Building images
+
+Tested on the same machine on the same day. A Dockerfile with a Python base image, a package install and copied files was built inside a throwaway VM. The finished disk then started in a second VM and answered a call.
+
+- **Permissions**: the same as above, plus outbound network for the container, which the proxy needs. There was no Docker socket and no extra capability.
+- **The builder**: buildah runs as root inside the VM, with chroot isolation and overlay storage on a scratch disk. The VM had 2 CPUs and 1 GB of memory.
+- **The proxy**: the base image and the package both came through it. Requests to a host that was not on the list got 403, and connections that skipped the proxy failed.
+
+| Step | Result |
+| --- | --- |
+| First build, from VM start to finished disk | 7.1 s |
+| Second build, with the base image already there | 5.1 s |
+| Finished disk | 120 MB, of which 65 MB is really used |
+
+What the real one needs:
+
+- **The right time**: the VM has no clock, so the host passes in the time. Without it, HTTPS fails.
+- **Allowed hosts for builds**: Docker Hub and Alpine each used a different download address than expected, and these change over time. The list is a setting, and the proxy’s log shows what was refused.
+- **The proxy looks up names itself** and refuses private addresses, so a build cannot reach other things on the local network.
+- **Not tested yet**: large images, several builds at once, and limits on how long or how much a build may download.
 
 ### Keeping lambdas warm
 

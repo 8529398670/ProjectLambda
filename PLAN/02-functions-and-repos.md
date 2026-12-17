@@ -32,9 +32,9 @@ my-repo/
 - A folder in `pages/` with no `index.html`, or in `lambdas/` with no `main`, is not imported, and the owner is told why.
 - Both repo styles work, with the same layout. A mono-repo has a global watcher that auto-imports each new folder in `pages/` and `lambdas/`. A single repo, which may hold just one of either, can be added on the fly, with an option to watch it for more.
 - The entry point of a lambda is always an executable named `main` at the top of the lambda folder, like a Dockerfile’s ENTRYPOINT. A script starts with a shebang line (`#!/usr/bin/env python3`); a compiled lambda is a built binary. The host never knows or maps the language.
-- `config.yaml` is the only settings file, and each folder can have one. The one at the top of the repo sets defaults, and each page's or lambda's own overrides them.
+- `config.yaml` is the only settings file, and each folder can have one. The one at the top of the repo sets defaults, and each page's or lambda's own overrides them. It must be committed: some `.gitignore` files skip every `config.yaml`, so an import lists each page and lambda that came without one.
 - `config.yaml` sets run mode: fresh process per call, or warm between calls. Both are options.
-- `config.yaml` marks each lambda sync or async. A sync call waits and returns the result. An async call is for long tasks that do not finish at once: it returns a job ID right away, and the caller gets the status and result from the host later.
+- `config.yaml` marks each lambda sync or async. A sync call waits and returns the result. An async call is for long tasks that do not finish at once: it returns a job ID right away, and the caller gets the status and result from the host later (see [Long jobs](07-calls-and-contract.md#long-jobs)).
 
 ### Setting up an app
 
@@ -54,4 +54,4 @@ lambdas:
 - The form and the raw text are the same file, so a change in one shows in the other.
 - The host checks the file before saving it. It refuses a page or lambda that does not exist, an address already in use and two pages on one path, and says which line is wrong.
 - Every save keeps the version before it, so a change can be undone.
-- The lambdas a page calls come from that page's own `config.yaml`. The app's list is for showing and managing them as part of the app, and gives no access.
+- The lambdas a page calls come from that page's own `config.yaml`. The app's list is for showing and managing them as part of the app, including as tools on its [Claude connector](07-calls-and-contract.md#claude-connectors), and gives no access.

@@ -18,7 +18,7 @@ The host reads functions from any Git remote (GitHub is the default), and the Gi
 
 ### Safe releases
 
-- Dockerfile builds run inside a throwaway sandbox with limits on time, memory and network, never directly on the host. A build runs code from the repo.
+- Dockerfile builds run inside a throwaway sandbox with limits on time, memory and network, never directly on the host. A build runs code from the repo (see [Building images](08-sandbox-and-limits.md#building-images)).
 - Every page and lambda has its own live version. A new version takes traffic only after it builds and passes its health check. If it fails, the last good version keeps running and the owner is notified.
 - The health check runs the lambda with the sample input under `health` in its `config.yaml`, which must be safe to run at any time. With no sample, the host only checks that the image builds and `main` can be run, so a lambda is never called by surprise.
 - A page has no code to run on the host, so its check is that `index.html` is there, its `config.yaml` is valid and the lambdas it lists exist.
@@ -40,6 +40,6 @@ One broken lambda must not hold back the rest of the repo, and a page must not g
 An update to the host touches every app at once, so it needs its own steps.
 
 - The host takes a backup before each update.
-- Running calls finish first. New calls get 503 with Retry-After until the host is back.
-- If the new version fails its health check, the host goes back to the old version and the backup.
+- Running calls finish first, and long jobs stop at a saved point and carry on after the update (see [Long jobs](07-calls-and-contract.md#long-jobs)). New calls get 503 with Retry-After until the host is back.
+- If the new version fails its health check, the host goes back to the old version on the same data. Nothing needs converting back (see [Data without versions](05-data-and-encryption.md#data-without-versions)), so the backup is only for data that was damaged.
 - Tests for the calling contract run against each new version before it is released, so an update cannot break existing pages or lambdas unnoticed.

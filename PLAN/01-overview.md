@@ -4,9 +4,10 @@
 
 One host holds the shared parts of every app, so each app is just its lambdas and UI pages. Today each Go or Python web app needs its own database, user cookie and sign-in flow. With the host there is one sign-in for every app, and changes to auth and the rest happen once, in one package. Apps are easier to maintain and to build over time.
 
-- Self-hosted. No Cloudflare or other hosted platform.
+- Self-hosted, and always behind a Cloudflare tunnel. The tunnel only carries the traffic: code and data stay on the host, and the host never handles HTTPS or certificates itself (see [Reaching the host](03-routes-and-pages.md#reaching-the-host)).
+- No data versions and no migrations, ever (see [Data without versions](05-data-and-encryption.md#data-without-versions)).
 - Built once from the team go-webserver skill (Go, Fiber v3, bbolt).
-- Every part is swappable. Each part (the sandbox runner, language runtimes, storage) sits behind a small interface, and each choice in this plan is only the default.
+- Every part is swappable. Each part (the sandbox runner, language runtimes, storage, notification senders) sits behind a small interface, and each choice in this plan is only the default.
 - The host is the main package: sign-in, sessions, users, sharing and storage. Lambdas are the core functionality. UI pages hold only what is unique to each app.
 - The interface that UI pages and lambdas use to reach the host is stable. When the host changes inside, no UI page or lambda needs an update, because none is pinned to host internals.
 - Status: theory only. Nothing is being built yet.

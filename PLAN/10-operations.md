@@ -10,10 +10,10 @@ One command runs the host on a laptop with a folder of lambdas and pages, using 
 
 ## Alerts
 
-The host tells the owner when something needs attention. Where alerts go and the limits that set them off are in the top-level config.yaml.
+The host tells the owner when something needs attention. Where alerts go and the limits that set them off are in the top-level config.yaml. They use the same senders as [notifications](07-calls-and-contract.md#notifications).
 
-- Alerts cover low disk space, a failed backup or restore test, a failed build, a lambda that keeps failing, and a certificate that did not renew.
-- A small check on a different machine watches the host itself, because a host that is down cannot report it.
+- Alerts cover low disk space, a failed backup or restore test, a failed build, a lambda that keeps failing, and a connected service that stopped working.
+- A small check on a different machine watches the host itself, because a host that is down cannot report it. It uses the public address, so it also notices when the tunnel is down.
 
 ## Removing apps and users
 
@@ -26,6 +26,7 @@ The host tells the owner when something needs attention. Where alerts go and the
 | Docs and files | Passed to another user, or to the trash. An end-to-end doc can only be passed on by a device that can open it, or by the host when host escrow is on |
 | Repos, with their lambdas and pages | Passed to another user, keeping their UUIDs, aliases and data. If nobody takes them, they stop being served and their data is kept. They keep running until the admin decides |
 | Collections they manage | Management passes to another user, or to the instance admin if nobody is chosen. The docs inside follow the first row |
+| Connected accounts | Disconnected, and their tokens deleted |
 | Git access tokens | Deleted. The new owner adds their own, and a private repo gets no updates until then |
 | Schedules and incoming webhooks | Paused at once, because they run with that user’s rights. The new owner turns each one back on, and it then runs with the new owner’s rights |
 | API keys | Revoked at once and never passed on. Service accounts belong to the instance, so their keys keep working |
@@ -66,7 +67,7 @@ Every app can be exported to one file and imported again, on the same host or a 
 - The app’s own `config.yaml`, and its pages and lambdas with their UUIDs, aliases, `config.yaml` files, and code at the exact commit.
 - The collections those pages list, with their settings, docs and files, plus lambda-only docs that list those lambdas (except secrets), with revisions, groups and shares. An app owns no data, so the export screen lists these collections first and marks any that another app also uses.
 - Schedules, which are imported switched off.
-- Never sessions, API keys or sign-in links. Secrets are left out and listed by name, so they can be entered again.
+- Never sessions, API keys, sign-in links or connected accounts. Secrets are left out and listed by name, so they can be entered again.
 
 **Two kinds of export**
 

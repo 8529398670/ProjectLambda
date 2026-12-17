@@ -6,8 +6,8 @@ Each doc and file has its own random key, and the host never stores a key that o
 
 | Layer | Primitive | What it protects |
 | --- | --- | --- |
-| Transport | TLS 1.3 | Everything on the wire |
-| Doc and blob bodies | XChaCha20-Poly1305 (AEAD), one 256-bit key per doc | Doc contents; the server stores only ciphertext |
+| Transport | HTTPS from the browser to Cloudflare, then the tunnel’s own encryption to the host | Everything on the wire, though Cloudflare itself can read what is not end-to-end (see [Threat model](04-sign-in-and-threats.md#threat-model)) |
+| Doc bodies | XChaCha20-Poly1305 (AEAD), one 256-bit key per doc | Doc contents; the server stores only ciphertext |
 | Binding | Associated data = doc ID, revision and algorithm ID | Stops the host swapping one doc’s ciphertext for another, or passing an old revision off as a newer one. Serving an old version as it was is caught by devices (see [Threat model](04-sign-in-and-threats.md#threat-model)) |
 | Files | XChaCha20-Poly1305 per piece, each piece bound to file ID and piece index | Large files; pieces decrypt alone, so range reads work |
 | Device keys | X25519 + ML-KEM-768 key pair per device, made in the browser, private key never leaves it | Unwraps the user’s key |
@@ -65,21 +65,55 @@ A collection belongs to the instance, not to an app or a person. Each doc and fi
 
 Changing a default affects only docs made afterwards. Any single doc can still be shared or set differently.
 
+**Sharing a set of docs**: docs that belong together are shared through a group. A page can make a group, add people to it and name it when it saves a doc. Adding or removing a person is then one change, however many docs the group has. The person who makes a group manages it, and can let others manage it too.
+
 **What `query` does**
 
 - **Filters**: equals, not equal, greater or less than, contains, starts with, and in a list, joined with and/or.
 - **Text search** finds words in the fields listed for it.
 - It can also sort, count and return only chosen fields, and it pages with the usual cursor.
+- **Missing fields**: a filter or sort can say what a missing field counts as, for example that a missing `done` counts as false. Without that, docs missing the field come last in a sort and match only “is missing”.
 - **Permissions come first**: results and counts include only docs the caller can read.
 - **No index**: a query on a field with no index still works by reading each doc, up to a limit. Past that it fails with an error that names the field to index.
 - **One collection at a time.** There are no joins and no SQL. A lambda that needs two collections makes two queries.
 - **End-to-end docs**: the key frame runs the same query in the browser and answers in the same shape. The first search on a new device has to download the docs to build its index. A lambda cannot search inside end-to-end docs. When a collection holds both kinds, the client library joins the two sets of results.
 - Indexes of host-readable docs are sealed on disk like the docs, and the host opens them in memory to use them.
 
+### Data without versions
+
+There are no data versions, no migrations and no conversion scripts, for the apps or for the host itself. A doc is plain JSON, a collection has no schema, and the host never needs to know what shape a doc has. These rules keep it that way:
+
+- **Fields are only ever added.** This is the same rule as the wire format. A field is never renamed and never changes its type or meaning. Something new gets a new field.
+- **Nothing is dropped by accident.** `set` changes only the fields it names and leaves all the others alone, including ones the code has never heard of. Writing over a whole doc is a separate verb, `replace`.
+- **A missing field is normal.** Code reads it with a default, and so do queries.
+- **Small changes have their own verbs**, so code does not have to read a doc, change it and write it all back.
+- **Indexes look after themselves.** An index is the host’s own copy, not data. When a field is added to a collection’s index list, the host builds the index in the background and no doc changes.
+- **The host’s own records** (users, sessions, apps, settings) follow the same rules. A host update never converts its database, and going back to the version before it works on the same data.
+
+A field that is no longer used stays in the docs that have it, which does no harm. A doc’s revision number only counts its edits, and has nothing to do with its shape.
+
+| Doc verb | What it does |
+| --- | --- |
+| get | Returns one doc or several by ID, whole or only chosen fields |
+| create | Makes a doc only if its ID is free, and answers 409 if not. This is how something is kept unique |
+| set | Changes only the fields it names, and makes the doc if there is none. A field inside another is named by its path |
+| replace | Writes over the whole doc |
+| remove a field | Clears a field in that one doc, such as a due date that no longer applies |
+| add to a number | Adds or subtracts. When two people do it at once, both count |
+| add to a list, remove from a list | Changes only those items. When two people do it at once, both stay |
+| delete, restore | Moves a doc to the trash and back |
+| list, query | See above |
+| batch write | Does several of these together, all or nothing, up to 500 by default. If one is refused, none happen |
+| watch | Follows a doc, a query or a whole collection (see [Live updates and channels](07-calls-and-contract.md#live-updates-and-channels)) |
+| revisions, undo | Shows earlier copies of a doc, and goes back to one |
+
+**End-to-end docs** have the same verbs. The host cannot see their fields, so the key frame opens the doc, makes the change and saves it. If someone else saved first, it gets the new copy and makes the change again by itself. In a keyed call, the host does this in memory.
+
 ### Doc keys in lambda calls
 
 A call that carries a doc key is a **keyed call**. Nothing readable from it is written to disk, by these rules:
 
+- **On the way**: the key frame seals the keys and the input to the host’s public key, with the same hybrid sealed box as everything else, and the host seals the result, and anything it sends live, to a one-time key from the frame. Cloudflare carries the call but cannot read it.
 - **Queue and retries**: the input and the keys wait in memory only, and are wiped when the call ends, including its retries. If the host restarts first, the call fails with an error and the caller sends it again. A keyed call is never saved to run later.
 - **Saved results**: an async result, or a result kept for an idempotency key, is sealed to the caller’s public user key before it is saved. The key frame opens it. A caller with no user key, such as a view link, can only wait for the result, and it is not saved.
 - **Logs**: the host keeps only the lambda, caller, times, status and error code. Log lines, stderr, error messages, progress text and stream chunks go live to the caller and are not saved.
