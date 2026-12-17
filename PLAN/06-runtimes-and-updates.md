@@ -8,13 +8,26 @@ Each lambda brings its own dependencies inside its image: in its folder, or inst
 
 The host reads functions from any Git remote (GitHub is the default), and the Git hash is the version and the checksum. Functions get updated again and again, so the host must know what changed.
 
-- Each folder has its own Git tree hash. The host rebuilds only the functions whose hash changed.
+- Each folder has its own Git tree hash. After a push, the host rebuilds only the functions whose hash changed.
 - The hash is Git's own, not the Git host’s. Git computes it from file contents, so the host recomputes it after a pull and compares.
 - If the remote changed any file, the hashes do not match.
 
 * The host runs the latest commit by default. A `config.yaml` can pin a lambda to an older commit.
 * The host learns of new commits by a push webhook from the Git host, by polling on a timer, or both. Each is configurable per repo.
 * Users add repos through a page on the host or by API. Private repos need an access token for that Git host. It is a **host-only secret**: sealed with a subkey of the instance root key, used only by the host to fetch that repo, and never shown again or given to any page or lambda. It should be read-only and limited to that repo where the Git host allows it.
+
+### Security updates
+
+A lambda that nobody edits would otherwise keep the same base image and packages forever, security holes included. So the host also rebuilds images on a timer.
+
+- **When**: once a month for each lambda by default, spread out so they do not all build at once. The owner can change how often, and a button rebuilds one or all of them right away.
+- **Fresh parts**: a rebuild downloads the base image and packages again instead of using cached layers. The lambda’s own code does not change.
+- **Same checks as a release**: the new image goes live only after it builds and passes its health check. If it fails, the current one keeps running and the owner is told. With no sample input, the check only shows that `main` can start, so a sample is worth adding.
+- **Going back**: the image from before the rebuild is kept, so one click undoes it.
+- **Pinned lambdas are rebuilt too**, because a pin fixes the code, not the base image. A lambda’s `config.yaml` can turn rebuilds off.
+- **Exact versions**: a Dockerfile that asks for one exact base image gets the same one every time, so a rebuild cannot patch it. The host points this out.
+- Ready sandboxes and snapshots made from the old image are replaced.
+- The default base image, the VM’s kernel and Firecracker come with the host, so host updates bring theirs.
 
 ### Safe releases
 
@@ -37,9 +50,16 @@ One broken lambda must not hold back the rest of the repo, and a page must not g
 
 ### Updating the host
 
-An update to the host touches every app at once, so it needs its own steps.
+An update to the host touches every app at once, so it needs its own steps. On the EliteDesk, auto-deploy notices a push and runs the project’s deploy command. It does not take a backup first or undo a failed deploy, so the host’s own deploy command does all of this, in order:
 
-- The host takes a backup before each update.
-- Running calls finish first, and long jobs stop at a saved point and carry on after the update (see [Long jobs](07-calls-and-contract.md#long-jobs)). New calls get 503 with Retry-After until the host is back.
-- If the new version fails its health check, the host goes back to the old version on the same data. Nothing needs converting back (see [Data without versions](05-data-and-encryption.md#data-without-versions)), so the backup is only for data that was damaged.
-- Tests for the calling contract run against each new version before it is released, so an update cannot break existing pages or lambdas unnoticed.
+1. **Build and test** the new version while the old one keeps running. The tests for the calling contract run here, so an update cannot break existing pages or lambdas unnoticed. If anything fails, it stops here and nothing has changed.
+2. **Take a backup**, which stays on the machine until a later one has reached Google Drive.
+3. **Let running calls finish.** Long jobs stop at a saved point and carry on after the update (see [Long jobs](07-calls-and-contract.md#long-jobs)). New calls get 503 with Retry-After until the host is back.
+4. **Swap**: stop the old version, then start the new one on the same data. The two never run together, because only one can have the data open.
+5. **Check** that the new version starts, opens its data, signs in a test user and runs a test lambda in a sandbox, all within 60 seconds by default. No one else’s calls are let in yet.
+6. **Open up, or go back.** If the check passes, calls are let in. If not, the old version starts again on the same data and the owner is told. Nothing needs converting back (see [Data without versions](05-data-and-encryption.md#data-without-versions)).
+
+- The old version’s image is always kept, so going back never needs a rebuild.
+- Going back never restores the backup, because that would lose newer data. The backup is only for data that was damaged.
+- Auto-deploy does not try a failed version again until the next push, which is what we want.
+- Auto-deploy handles one app at a time, so a slow host update holds up the others. Every step has a time limit for that reason.

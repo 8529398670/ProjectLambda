@@ -38,12 +38,28 @@ The host tells the owner when something needs attention. Where alerts go and the
 
 Every app now depends on one machine, so a full restore to a new machine must be a tested routine.
 
-- Backups go to a different machine, set in the top-level config.yaml, encrypted, at least once a day. They cover the databases, files, config and the list of repos with their commits.
-- secret.key is backed up separately from the data. Without it, host-sealed records cannot be opened.
+- Backups go to Google Drive, encrypted, at least once a day. They use the nightly backup job that already runs on the EliteDesk. The place is a setting in the top-level config.yaml and can be swapped. They cover the databases, files, config and the list of repos with their commits.
+- secret.key is backed up separately from the data, and never goes to Drive. Without it, host-sealed records cannot be opened.
 - The default is to keep 7 daily, 4 weekly and 12 monthly backups. This can be changed in the config.
-- The key that opens backups is kept with the copy of secret.key, not on the backup machine, so someone who takes over that machine cannot read them.
-- A scheduled test restores the latest backup into an empty host and checks that it starts.
+- The key that opens backups is kept with the copy of secret.key, away from both Drive and the EliteDesk. Someone who gets into the Drive account cannot read the backups, and losing the EliteDesk does not lose the key. The host itself has only the public half, so it can make backups but not open them.
+- A scheduled test restores the latest backup into an empty host and checks that it starts. It runs on another machine that holds the key, because the EliteDesk does not.
 - Targets: at most 24 hours of lost data and at most 4 hours of downtime. The scheduled test also measures how long a restore takes, and the owner is alerted if it goes past the target.
+
+### Using the nightly backup job
+
+The job copies every Docker app’s files on its own, so it would pick up the host without being told. The host needs a little more than that, so it prepares its own backup and the job only delivers it.
+
+- **What the host prepares**: each night it writes one encrypted file with its databases, config and repo list, all from the same moment. Calls keep running meanwhile.
+- **Uploaded files are sent once.** They never change after upload, and they are already encrypted. A deleted file stays in Drive until no kept backup needs it.
+
+The job needs four changes for this:
+
+| Today | What the host needs |
+| --- | --- |
+| Copies every folder an app uses | Sends only what the host prepared. It skips the live data, the image cache and secret.key |
+| Pauses each app while it copies the databases | Never pauses the host, because that would freeze every app at once |
+| Keeps the newest 2 backups, for all apps together | The host gets its own folder in Drive, with the 7 daily, 4 weekly and 12 monthly backups |
+| Runs once a night, and a failed run tells no one | Also sends the list of removed access within minutes (see [Restoring](#restoring)), and a failed or missing backup sets off an alert |
 
 ### What encryption does not cover
 
@@ -55,7 +71,7 @@ End-to-end encryption stops other people reading a doc. It does not stop the doc
 ### Restoring
 
 - The owner can restore the whole host, one instance, one app’s data, or one doc or file. Single docs come from revisions or the trash first, and from a backup only if those are gone.
-- **No access comes back**: removed members, revoked devices and keys, and purged docs must stay gone after a restore. The host copies a list of these to the backup machine as they happen, and applies it before the restored data goes live. Everyone signs in again after a full restore.
+- **No access comes back**: removed members, revoked devices and keys, and purged docs must stay gone after a restore. The host sends an encrypted list of these to Drive as they happen, and applies it before the restored data goes live. Everyone signs in again after a full restore.
 - **Older revisions**: a restore brings back older versions, which devices normally warn about (see [Threat model](04-sign-in-and-threats.md#threat-model)). After a restore, each device says so, gives the date of the backup, and asks the user once to accept it.
 
 ### App export and import
@@ -79,7 +95,7 @@ Every app can be exported to one file and imported again, on the same host or a 
 - A sealed export is locked with a passphrase or a recipient’s public key. A readable export is not encrypted unless the person chooses a passphrase, and the screen warns them.
 - A readable export lists every doc it had to leave out, so nobody takes a partial export for a full one.
 - An export is a snapshot from one moment, with a checksum for each item. Large exports run as a job and can resume.
-- Exports can be scheduled per app, sealed only, to the backup machine.
+- Exports can be scheduled per app, sealed only, to the same place as the backups.
 
 **Importing**
 

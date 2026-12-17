@@ -23,7 +23,7 @@ A call that waits for its result gets 100 seconds at most (see [Reaching the hos
 - **Maximum run time**: 15 minutes by default. A lambda’s `config.yaml` can ask for more, up to a cap the owner sets (24 hours by default).
 - **Saving its place**: a job can save a small JSON note as it works, such as “page 340 of 900”. If the job has to start again, it gets its last note with the input and carries on from there.
 - **Restarts do not lose jobs**: before an update, the host asks each job to stop and gives it 30 seconds to save its place. After the update, or a crash, it starts the job again under the same job ID. A job that saves no notes starts from the beginning, so it must handle a repeat.
-- **Keyed calls are the exception**, because their input and keys are never written to disk. An update waits for them to finish, and a crash ends them with an error.
+- **Keyed calls are the exception**, because their input and keys are never written to disk. An update waits up to 10 minutes for them by default, then ends them with an error. A crash does the same.
 - **Big jobs split well**: an import of 900 items can be one job that starts a small call for each. They run side by side in the fair queue, and only the ones that fail are tried again.
 - **Progress**: a page can show how far a job is, show its log and cancel it.
 - **Nothing runs forever**: a lambda that has to keep checking something is a schedule, as often as once a minute. If the last run is still going, the next one is skipped. If the host was down, a missed run happens once when it is back.
