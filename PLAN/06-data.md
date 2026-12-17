@@ -7,11 +7,13 @@ A collection belongs to the instance, not to an app or a person. Each doc and fi
 - **Setting one up**: the owner or an instance admin does it, on the host’s screen or by API. Like an app, it is one `config.yaml` kept by the host, edited as a form or as raw text. It has a UUID and a name that is unique in the instance.
 - **Managing it**: the owner and the instance admins can change its settings, and can give another person that right. Managing a collection does not let anyone read its docs.
 - **A page or lambda cannot make one.** If a page lists a collection that does not exist, the host says so and a person creates it (see [Instances and groups](05-people-and-permissions.md#instances-and-groups)).
-- **Who made a doc**: a doc made by a lambda belongs to the person who started the call.
+- **Who made a doc**: a doc made by a lambda belongs to the person who started the call, except in a [collection that only lambdas write](#collections-that-only-lambdas-write).
 
 | Setting | What it decides | Default |
 | --- | --- | --- |
 | Who sees a new doc | Only its maker, a group, or everyone in the instance. A team board would use a group (see below for which one) | Only its maker |
+| What others can do with a new doc | Read it, only add to its lists, or change it, which includes deleting it | In a group, what the group lets each member do. For everyone in the instance, read it |
+| Who can change docs | People, as each doc is shared, or only chosen lambdas (see [below](#collections-that-only-lambdas-write)) | People |
 | Encryption of a new doc | Host-readable or end-to-end | Host-readable |
 | Who can add docs | Roles or groups | Any user in the instance; not viewers |
 | Indexes | The fields to keep indexed for filters and sorting, and the fields to search as text | None |
@@ -20,9 +22,11 @@ Changing a default affects only docs made afterwards. Any single doc can still b
 
 **Which group a new doc goes to**: whoever makes the doc names the group, and it must be one they are in. A collection can also name one fixed group, used when the doc names none. With neither, the host answers 400 and makes no doc, so a card never ends up where its team cannot see it.
 
-**Docs made by a lambda**: a lambda can say who sees a doc when it makes one, in the same way as a page: the maker, a group or everyone. It can name only groups that the person it acts for is in. Sharing a doc that already exists stays with pages.
+**What others can do with it**: whoever makes a doc can also say whether the others may read it, only add to its lists, or change it. In a group, nobody gets more than the group lets them do. A viewer never changes anything, whatever a doc says.
 
-**Sharing a set of docs**: docs that belong together are shared through a group. A page can make a group, add people to it and name it when it saves a doc. Adding or removing a person is then one change, however many docs the group has. The person who makes a group manages it, and can let others manage it too.
+**Docs made by a lambda**: a lambda can say who sees a doc when it makes one, and what they can do with it, in the same way as a page. It can name only groups that the person it acts for is in. Sharing a doc that already exists stays with pages, except in a collection that only lambdas write.
+
+**Sharing a set of docs**: docs that belong together are shared through a group. A page can make a group, add people to it and name it when it saves a doc. Adding or removing a person is then one change, however many docs the group has. The person who makes a group manages it, and can let others manage it too. A new member can read and change the group’s docs, unless whoever adds them picks less. A view link can show the whole set to someone with no account (see [Modes](08-access-and-sharing.md#modes)).
 
 **What `query` does**
 
@@ -35,6 +39,25 @@ Changing a default affects only docs made afterwards. Any single doc can still b
 - **One collection at a time.** There are no joins and no SQL. A lambda that needs two collections makes two queries.
 - **End-to-end docs**: the key frame runs the same query in the browser and answers in the same shape. The first search on a new device has to download the docs to build its index. A lambda cannot search inside end-to-end docs. When a collection holds both kinds, the client library joins the two sets of results.
 - Indexes of host-readable docs are sealed on disk like the docs, and the host opens them in memory to use them.
+
+### Collections that only lambdas write
+
+Some data has rules that only code can keep, such as a game board, a balance or a payment status. If people could change those docs directly, they could skip the rules. So a collection’s settings can list the lambdas that write it, under `written_by`.
+
+- **People can only read.** Only the listed lambdas can make, change, share or delete a doc there, whoever called them. The host refuses everyone else, the owner included, whether it comes from a page, an API key or a connector. A page that uses the collection lists it as `read`.
+- **The lambda keeps the rules.** The host tells it who is calling and with which role, and it has to refuse what they may not do. A call started by a viewer or a view link still changes nothing.
+- **Who sees each doc**: the lambda decides when it makes the doc, and can change it later. It can name any person or group in the instance, everyone, or nobody. A doc that nobody sees can be opened only by the listed lambdas, like the cards still in the deck.
+- **A doc belongs to the collection, not to a person.** Removing someone does not touch it, and it counts toward the collection’s own storage limit. Whoever manages the collection can bring one back from the trash, without being able to read it.
+- **Who picks the lambdas**: whoever manages the collection, on the host’s screen or by API. Nothing in a repo can add one. If a listed lambda is removed, the docs stay readable and the manager can pick another.
+- **Outside events fit too.** A webhook that marks an order as paid, or a nightly schedule that adds up totals, can write here for everyone, although it acts for one person. The collection still has to be one that was chosen for it.
+- **Always host-readable**, because the host is what enforces this. For an end-to-end doc, a member can let a lambda write to that one doc (see [Lambda write rights](08-access-and-sharing.md#lambda-write-rights)).
+
+### Doc IDs
+
+- **Unique in its collection.** Whoever makes a doc can choose its ID, such as `settings` or `2026-12-17`. Another collection or instance can have the same one, so every verb names the collection and every link names the instance.
+- **A UUID underneath.** Every doc also gets a random UUID that is never used again. If nobody chooses an ID, the UUID is the ID. Keys, signatures, old copies, attached files, view links and the list of removed docs all go by the UUID, so a new doc that takes a free ID is never mixed up with the old one.
+- **In the trash, an ID is still taken**, so a restored doc always gets its own back. It is free again once the doc is deleted for good.
+- **IDs are not private.** The host can read them, they show in links, and `create` has to say when one is taken, even to someone who cannot see that doc. So nothing personal belongs in a chosen ID.
 
 ## Files
 
@@ -67,7 +90,7 @@ A field that is no longer used stays in the docs that have it, which does no har
 | Doc verb | What it does |
 | --- | --- |
 | get | Returns one doc or several by ID, whole or only chosen fields |
-| create | Makes a doc only if its ID is free, and answers 409 if not. This is how something is kept unique. It can name who sees the doc, such as a group |
+| create | Makes a doc only if its [ID](#doc-ids) is free, and answers 409 if not. This is how something is kept unique. It can name who sees the doc, such as a group |
 | set | Changes only the fields it names, and makes the doc if there is none, in the same way as `create`. A field inside another is named by its [path](#data-without-versions) |
 | replace | Writes over the whole doc |
 | remove a field | Clears a field in that one doc, such as a due date that no longer applies |
@@ -124,3 +147,7 @@ The host has a ceiling on all the disk it uses (see [Sandbox and network](13-san
 3. **Under 1% left** (200 MB): nothing new is saved, and the answer is 507. People can still sign in, read and delete.
 
 Data is never deleted early to make room.
+
+- **Deleting has to free space.** A database file (bbolt) never gets smaller by itself. A doc deleted for good leaves empty room inside the file, and new docs use that room first. So for docs, the host counts it as space left, and saving works again as soon as there is enough.
+- **Giving it back**: when more than half of a database file is empty, the host copies it into a smaller one at a quiet time, if there is room for the copy. Only changes in that one instance wait until it is done. Files and images can then use the space.
+- **What to delete**: the trash frees nothing for 30 days. So from the first step on, the Host screen shows what takes the most room, by instance, collection and person, with trash and old copies counted apart. The owner can empty any trash there, or keep old copies for less time, without reading what is in them.

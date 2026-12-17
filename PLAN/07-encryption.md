@@ -8,7 +8,7 @@ Each doc and file has its own random key, and the host never stores a key that o
 | --- | --- | --- |
 | Transport | HTTPS from the browser to Cloudflare, then the tunnel’s own encryption to the host | Everything on the wire, though Cloudflare itself can read what is not end-to-end (see [Threat model](04-sign-in-and-threats.md#threat-model)) |
 | Doc bodies | XChaCha20-Poly1305 (AEAD), one 256-bit key per doc | Doc contents; the server stores only ciphertext |
-| Binding | Associated data = doc ID, revision and algorithm ID | Stops the host swapping one doc’s ciphertext for another, or passing an old revision off as a newer one. Serving an old version as it was is caught by devices (see [Threat model](04-sign-in-and-threats.md#threat-model)) |
+| Binding | Associated data = the doc’s [UUID](06-data.md#doc-ids), revision and algorithm ID | Stops the host swapping one doc’s ciphertext for another, or passing an old revision off as a newer one. Serving an old version as it was is caught by devices (see [Threat model](04-sign-in-and-threats.md#threat-model)) |
 | Files | XChaCha20-Poly1305 per piece, each piece bound to file ID and piece index | Large files; pieces decrypt alone, so range reads work |
 | Device keys | X25519 + ML-KEM-768 key pair per device, made in the browser, private key never leaves it | Unwraps the user’s key |
 | Key wrapping | Hybrid sealed box: X25519 + ML-KEM-768 (X-Wing), then XChaCha20-Poly1305 | User and group keys wrapped for a member’s public key |
@@ -47,7 +47,7 @@ The keys use published standards and drafts, so any language can work with them.
 - **Result**: all five agreed with each other in every pairing, in both directions, over five rounds of random keys. The test covered X-Wing, XChaCha20-Poly1305, Ed25519 and keyed BLAKE2b. Changed ciphertexts, associated data and messages were refused, or for X-Wing gave a different secret, as it should.
 - **Not tested yet**: the WebAssembly versions ran in Node, not in a real browser.
 - The same test belongs in the host’s own tests, and runs again whenever one of these libraries is updated.
-- The key frame’s page policy (CSP) must allow `'wasm-unsafe-eval'`, which browsers need before they run WebAssembly. Only the key frame gets it, not the app’s pages.
+- The key frame’s page policy (CSP) must allow `'wasm-unsafe-eval'`, which browsers need before they run WebAssembly. The key frame always gets it, and an app’s page only if its `config.yaml` says `wasm: true`.
 
 ## Key hierarchy and instances
 

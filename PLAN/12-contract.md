@@ -13,24 +13,34 @@ The host has one fixed set of verbs, like the sandbox runner, and no API version
 | Lambda → host | Schedules | make one for the caller, and list, change or delete the ones it made (see [Schedules and triggers](10-calls-and-jobs.md#schedules-and-triggers)) |
 | Lambda → host | People | who called me (user, groups, role, time zone, instance), can I (permission check), look up users and groups, as far as the caller can see them |
 | Lambda → host | Other | get a secret, get a token for a connected account, notify, log, report progress, save its place in a job, send a stream chunk, was I cancelled, publish to a channel, take, renew and release a lock |
+| Lambda → host | Sharing | share and unshare, only for docs in a [collection it writes](06-data.md#collections-that-only-lambdas-write) |
+| API key → host | Most of what a page has | the same doc, file, call, schedule, trigger, sharing, view link, drop box, group, live and notification verbs as a page, and who am I (see [API keys and scripts](#api-keys-and-scripts)) |
 | UI page → host | Session and auth | who am I (user, groups, role, time zone, instance), sign out, can I (permission check), invite by sign-in link, switch instance; the session key refreshes by itself |
 | UI page → host | Lambdas | the same call verbs as above, limited to the page’s `config.yaml` |
 | UI page → host | Schedules and triggers | make, list mine, run now, pause, turn back on, change, delete |
 | UI page → host | Docs | every doc verb in [Data without versions](06-data.md#data-without-versions) |
 | UI page → host | Files | the same file verbs as a lambda. An upload in pieces can resume, and byte ranges allow lazy loading |
 | UI page → host | Keys | encrypt and decrypt a doc in the browser; the key frame unwraps its key locally and never gives it to the page. It goes to the host only for a lambda call that needs it |
-| UI page → host | Sharing | share (with an end date if wanted), unshare, remove myself, give to someone else, let a lambda write to an end-to-end doc and take that back, list who has access, look up users and groups |
-| UI page → host | View links | make, list, stop |
+| UI page → host | Sharing | share (to read, add or change, with an end date if wanted), unshare, remove myself, give to someone else, let a lambda write to an end-to-end doc and take that back, list who has access, look up users and groups |
+| UI page → host | View links | make one for a doc or for a group’s docs, list, stop |
 | UI page → host | Drop boxes | make one, make or stop a send link for it, list mine, add an entry, list the entries and delete one (members only), close one |
 | UI page → host | Groups | make, rename, delete, list mine, list the members, add and remove people, set what each may do, leave |
 | UI page → host | Connected accounts | connect, list mine, disconnect |
 | UI page → host | Live | watch a doc, a query or a collection, listen and publish on a channel, presence |
 | UI page → host | Notifications | notify, read and change my own notification choices |
-| UI page → host | Page | read its own config, deep link to another app’s page, report errors to the host logs |
+| UI page → host | Page | read its own config, make a link to a view here or in another app, report errors to the host logs |
 
 A UI page is plain files that use these verbs through the host’s client library. The host does not pin a page to any UI framework.
 
 A small file goes up in a single request, and a bigger one in pieces (see [Files](06-data.md#files)).
+
+### API keys and scripts
+
+A script on any machine can use the host with an API key, for a person or a service account. It posts to the host’s own address, in the same format as everyone else.
+
+- **What it reaches**: whatever the person or service account behind the key can use, in the one instance the key is for. A key can be limited to chosen lambdas and collections.
+- **Names**: a script has no `config.yaml`, so it names a lambda by its full alias or its UUID.
+- **What it cannot do**: anything that needs a browser or a device. That is end-to-end docs, connecting an outside account, signing out and switching instance.
 
 ## Live updates and channels
 
@@ -61,9 +71,9 @@ Rules for every other call:
 | 202 | Accepted, job ID in the body |
 | 400 | Bad input |
 | 401 | Not signed in, or the key has expired |
-| 403 | Not allowed |
-| 404 | Not found |
-| 409 | Clash: the ID is already taken, someone else has taken the lock since, or the first try with this idempotency key is still running. The error code says which |
+| 403 | Not allowed: the caller can see it, but may not do this |
+| 404 | Not found, or the caller may not see it. The two look the same, so nobody can find out that a hidden doc exists |
+| 409 | Clash: the [ID](06-data.md#doc-ids) is already taken (also by a doc in the trash), someone else has taken the lock since, or the first try with this idempotency key is still running. The error code says which |
 | 410 | Gone: the job’s result has expired |
 | 412 | The doc changed since the caller read it |
 | 413 | Too big (see [Size limits](06-data.md#size-limits)) |
@@ -71,7 +81,7 @@ Rules for every other call:
 | 429 | Too busy, with `Retry-After` |
 | 500 | Failed (`source` says host or lambda). A timeout is a 500 too, with the error code `timed_out` |
 | 503 | Maintenance mode or a sandbox is not available, with `Retry-After` |
-| 507 | Out of space: the disk is nearly full, or the person has used up their storage limit |
+| 507 | Out of space: the disk is nearly full, or the person or collection has used up its storage limit |
 
 **The host never answers 502 or 504.** Cloudflare [puts its own page in place of both](https://developers.cloudflare.com/support/troubleshooting/http-status-codes/cloudflare-5xx-errors/error-502-504/), and only its Enterprise plan can turn that off, so the caller would lose the envelope. When the client library gets a 502, 504 or 524, it came from Cloudflare and means the host could not be reached or took too long. This is from Cloudflare’s documentation and has not been tried through the tunnel.
 

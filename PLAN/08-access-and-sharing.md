@@ -27,7 +27,7 @@ For end-to-end docs, the host stores two kinds of list but cannot change them wi
 
 **Lambdas** have no device, so each lambda has its own Ed25519 key in each instance, sealed with the instance root key. The host signs a lambda’s changes to end-to-end docs with it. On every kind of doc, a change by a lambda names the lambda and who started the call.
 
-- On a host-readable doc, a lambda can write only what its caller can write, except lambda-only docs that list it. For a schedule or trigger, that is the person who made it.
+- On a host-readable doc, a lambda can write only what its caller can write. For a schedule or trigger, that is the person who made it. The one exception is a [collection that only lambdas write](06-data.md#collections-that-only-lambdas-write): there the listed lambdas write, and people only read.
 - On an end-to-end doc, a member must also give that lambda write right on the doc, in a grant signed by the member’s device. The grant is an entry on the doc’s access list. A page asks for it with a verb, and the member can take it back the same way.
 
 ### Modes
@@ -38,13 +38,15 @@ The table describes end-to-end docs. On a host-readable doc the person holds no 
 | --- | --- | --- |
 | Read and write | Doc key + write right | Signature checked on every change |
 | View only | Doc key, no write right | Can read; changes are rejected by the signature check |
-| View link (no account) | A link ID in the path. For an end-to-end doc, also the doc key in the URL fragment (after `#`), which browsers never send to the server | Read-only. For an end-to-end doc, the host sees only the link ID, and revoking the link gives the doc a new key |
+| View link (no account) | A link ID in the path. For end-to-end docs, also the key of the doc or group in the URL fragment (after `#`), which browsers never send to the server | Read-only. For end-to-end docs, the host sees only the link ID, and stopping the link gives the doc or group a new key |
 | Drop box (write only) | The doc’s public key only (the doc has its own key pair) | Can seal new entries to the doc with the hybrid sealed box, but cannot read anything; only members open them. Closing the box stops new entries, and the ones already there stay |
 | Send link (no account) | A link ID in the path, and the drop box’s public key from the host | The same as a drop box, for someone with no account |
 | Append only | Doc key + append right | Can only use the `add to a list` verb. The host and devices reject edits or deletes of existing entries |
 | Time-limited share | Doc key + expiry | The host stops serving after the expiry and the doc gets a new key. Anything already downloaded stays readable |
-| Lambda only | No person holds the key; host wrap only | A host-readable doc that only listed lambdas can open, for example secrets |
+| Lambda writes | Host-readable docs only, so nobody holds a key | People read what is shared with them. The host takes changes only from the lambdas the collection lists |
+| Lambda only | No person holds the key; host wrap only | A host-readable doc that only listed lambdas can open, such as a secret, or a doc that nobody sees in a collection that only lambdas write |
 
+- **View links** show one doc, or a whole set, such as a board with all its cards. A set is a group’s docs in the collections that the maker of the link picks, including docs added later. Making one takes the right to manage the doc or the group, because the link also shows what other people put in it. It updates live, and never shows who is in the group.
 - **Send links** are for things like an RSVP or a short form. The maker of the drop box makes the link, and can set an end date and a highest number of entries, or stop it at any time. Each link has a rate limit and a size limit. Files are refused unless the maker allows them, and everything sent counts toward the maker’s storage.
 - **Drop box entries** are stored one by one beside the doc, so a busy box does not run into the size limit of a doc. A trigger on the collection can react to a new entry, for example to send a notification.
 - A key once given cannot be taken back from what was already read. Revoking means the host stops serving at once, and the doc gets a new key the next time it is written. On an end-to-end doc, only a member’s device can make that key.

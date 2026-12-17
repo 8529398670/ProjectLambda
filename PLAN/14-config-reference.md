@@ -34,6 +34,7 @@ allowed_hosts: [tiles.example.com]
 | `lambdas` | The lambdas the page can call | None |
 | `collections` | The collections it uses, each `read` or `write` | None |
 | `allowed_hosts` | The other sites it may load images, media, fonts and styles from, and send requests to | None |
+| `wasm` | Whether it may run WebAssembly | `false` |
 | `alias` | A readable name in place of the folder path | The folder path |
 | `pin` | A commit to stay on | The latest commit |
 | `keep_logs` | How long its error reports are kept | 30 days |
@@ -90,7 +91,7 @@ lambdas:
 | `name` | The app’s name. Required | |
 | `pages` | Which page is on which path. At least one is required | |
 | `addresses` | The routes already added in Cloudflare that show this app | None, so it cannot be opened yet |
-| `instances` | Who has the app | None |
+| `instances` | Who has the app, by short name. Plain links open the first one (see [Page addresses](03-routes-and-pages.md#page-addresses)) | None |
 | `lambdas` | Lambdas to show with the app and offer on its Claude connector | Only those its pages list |
 | `icon`, `color`, `description` | How it looks on the home screen | Plain |
 | `listed` | Whether it shows on the home screen | `true` |
@@ -108,9 +109,13 @@ limits: {memory: 2GB, running: 10, storage: 2GB}
 | Key | What it sets | Default |
 | --- | --- | --- |
 | `name` | Its name, which is unique on the host. Required | |
+| `short_name` | What apps list it by and links use | Made from the name |
 | `limits.memory` | The memory one person’s lambdas use together | The host’s |
 | `limits.running` | How many lambdas one person can have running | The host’s |
-| `limits.storage` | How much one person can store | The host’s |
+| `limits.storage` | How much one person can store, with old copies and trash | The host’s |
+| `limits.cpu` | The CPU one person’s lambdas use together | The host’s |
+| `limits.requests` | How many requests a minute one person can make from pages, scripts and connectors | The host’s |
+| `limits.queue` | How many calls and jobs one person can have waiting | The host’s |
 | `webhooks` | The outgoing webhooks a callback can use, each with a name and an address. The host keeps their signing secrets | None |
 | `encryption.host_escrow`, `encryption.show_escrow` | As for the host, for this instance only. Only the owner can change these | The host’s |
 
@@ -124,14 +129,25 @@ indexes:
   text: [title]
 ```
 
+One that only a lambda writes:
+
+```yaml
+name: games
+new_docs: {seen_by: nobody}
+written_by: [tools/lambdas/play-turn]
+```
+
 | Key | What it sets | Default |
 | --- | --- | --- |
 | `name` | Its name, which is unique in the instance. Required | |
-| `new_docs.seen_by` | `maker`, `group` or `everyone` | `maker` |
+| `written_by` | The only lambdas that can change docs here. People can then only read (see [Collections that only lambdas write](06-data.md#collections-that-only-lambdas-write)) | None, so people change docs as each one is shared |
+| `new_docs.seen_by` | `maker`, `group` or `everyone`. With `written_by`, `maker` is whoever started the call, and `nobody` is allowed too | `maker` |
+| `new_docs.others_can` | What people other than the maker can do with a new doc: `read`, `add` (to its lists) or `change` (which includes deleting). Not used with `written_by` | With `group`, what the group lets each member do. With `everyone`, `read` |
 | `new_docs.group` | With `group`, the one used when a new doc names none | None, so the doc has to name one |
-| `new_docs.encryption` | `host-readable` or `end-to-end` | `host-readable` |
-| `can_add` | The roles or groups that can add docs | Everyone except viewers |
+| `new_docs.encryption` | `host-readable` or `end-to-end`. With `written_by`, only `host-readable` | `host-readable` |
+| `can_add` | The roles or groups that can add docs. Not used with `written_by` | Everyone except viewers |
 | `indexes.filter`, `indexes.text` | The fields to keep ready for filters and sorting, and for text search. A field inside another is named by its [path](06-data.md#data-without-versions) | None |
+| `storage` | With `written_by`, how much the collection can store | The host’s limit for one person |
 | `join_saves` | How long one person’s saves of the same doc count as one old copy. `0` keeps every save | 5 minutes |
 | `keep_copies` | How long old copies of docs are kept | All for 30 days, then one a day for a year |
 | `keep_trash` | How long the trash is kept | 30 days |
@@ -148,7 +164,8 @@ indexes:
 | Keeping warm | How long a sandbox stays ready for a lambda with no history, and how long a used one waits for its user | 10 minutes, 5 minutes |
 | Private addresses | The ones on the local network that lambdas and builds may reach | None |
 | Disk | The most disk the host uses, and how much of it is for images | 20 GB on the first machine, 8 GB of it for images |
-| People | The default limits for each user: memory, running lambdas and storage | 2 GB, 10, 2 GB |
+| People | The default limits for each user: memory, CPU, running lambdas, storage, requests a minute, and calls and jobs waiting | 2 GB, 2 threads, 10, 2 GB, 600, 1,000 |
+| Signing in | How many tries a minute one address gets, and how many wrong codes lock an account’s codes, and for how long | 60; 5, for 15 minutes |
 | Jobs | The most a lambda can ask for in `max_run` | 24 hours |
 | Locks | How long one lasts if it is not renewed | 30 seconds |
 | Sizes | The largest doc, call, batch, entry, message and job note | See [Size limits](06-data.md#size-limits) |
@@ -161,6 +178,8 @@ indexes:
 | Backups | Where they go, and how many are kept | Google Drive; 7 daily, 4 weekly and 12 monthly |
 | Encryption | `encryption.host_escrow` and `encryption.show_escrow` (see [Host escrow](07-encryption.md#host-escrow-owner-setting)) | Off; the second has to be chosen when the first is turned on |
 | Tests | The machine with KVM that Firecracker tests run on | None |
+| Restore test | The machine that holds the backup key and tests the latest backup, and how often | None; weekly |
+| Watching the host | The machine that checks that the host is up, and how often | None; every 5 minutes |
 
 The first machine’s numbers are starting points. It had 27 GB of memory free and 86 GB of disk free on Dec 17, 2026, with the live apps running.
 

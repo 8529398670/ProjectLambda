@@ -8,7 +8,7 @@ Every app now depends on one machine, so a full restore to a new machine must be
 - secret.key is backed up separately from the data, and never goes to Drive. Without it, host-sealed records cannot be opened.
 - The default is to keep 7 daily, 4 weekly and 12 monthly backups. This can be changed in the config.
 - The key that opens backups is kept with the copy of secret.key, away from both Drive and the EliteDesk. Someone who gets into the Drive account cannot read the backups, and losing the EliteDesk does not lose the key. The host itself has only the public half, so it can make backups but not open them.
-- A scheduled test restores the latest backup into an empty host and checks that it starts. It runs on another machine that holds the key, because the EliteDesk does not.
+- A scheduled test restores the latest backup into an empty host and checks that it starts. It runs on another machine that holds the key, because the EliteDesk does not. The owner names that machine in the host’s `config.yaml`, and until then the Host screen says that backups are not being tested. The test opens real data, so it deletes its copy when it ends, and it never starts schedules or sends anything out.
 - Targets: at most 24 hours of lost data and at most 4 hours of downtime. The scheduled test also measures how long a restore takes, and the owner is alerted if it goes past the target.
 
 ### Using the nightly backup job
@@ -37,7 +37,7 @@ End-to-end encryption stops other people reading a doc. It does not stop the doc
 ### Restoring
 
 - The owner can restore the whole host, one instance, one app’s data, or one doc or file. Single docs come from revisions or the trash first, and from a backup only if those are gone.
-- **No access comes back**: removed members, revoked devices and keys, purged docs, and collections and instances deleted for good must stay gone after a restore. The host sends an encrypted list of these to Drive as they happen, and applies it before the restored data goes live. Everyone signs in again after a full restore.
+- **No access comes back**: removed members, revoked devices and keys, purged docs, and collections and instances deleted for good must stay gone after a restore. The host sends an encrypted list of these to Drive as they happen, and applies it before the restored data goes live. A removed member is listed with the instance they left, and a purged doc by its [UUID](06-data.md#doc-ids), so the list never touches their other instances or a newer doc with the same ID. Everyone signs in again after a full restore.
 - **Older revisions**: a restore brings back older versions, which devices normally warn about (see [Threat model](04-sign-in-and-threats.md#threat-model)). After a restore, each device says so, gives the date of the backup, and asks the user once to accept it.
 
 ## App export and import
@@ -47,7 +47,7 @@ Every app can be exported to one file and imported again, on the same host or a 
 **What is in the file**
 
 - The app’s own `config.yaml`, and its pages and lambdas with their UUIDs, aliases, `config.yaml` files, and code at the exact commit.
-- The collections those pages list, with their settings, docs and files, plus lambda-only docs that list those lambdas (except secrets), with revisions, groups and shares. The person exporting picks one instance or all of them. An app owns no data, so the export screen lists these collections first and marks any that another app also uses.
+- The collections that those pages list or those lambdas write, with their settings, docs, files, revisions, groups and shares. The person exporting picks one instance or all of them. An app owns no data, so the export screen lists these collections first and marks any that another app also uses.
 - Schedules and triggers, which are imported switched off.
 - Never sessions, API keys, sign-in links or connected accounts. Secrets are left out and listed by name, so they can be entered again.
 
@@ -68,7 +68,7 @@ Every app can be exported to one file and imported again, on the same host or a 
 - Only the owner can import an app, because it brings code. The host checks the file and shows a preview first: what is new, what clashes, which secrets are missing, and which people it cannot match. Nothing changes and no code runs until the owner confirms.
 - For each clash the choice is skip, replace, or keep both. Replace makes a backup of the current data first.
 - Skip and replace keep the original UUIDs and doc IDs, so links still work.
-- Keep both gives the copy new IDs. An end-to-end doc is bound to its ID, so a member’s device must re-encrypt the copy. Until then it shows as waiting.
+- Keep both gives the copy new UUIDs and IDs. An end-to-end doc is bound to its UUID, so a member’s device must re-encrypt the copy. Until then it shows as waiting.
 - On a different host, people are matched by their public key or placed by hand, never by name alone. A person placed by hand gets access to end-to-end docs only when a member shares them again.
 - An import goes in fully or not at all. On a different host the app arrives with no addresses, and the owner adds them.
 - The file format follows the one-version rule: fields are only ever added, so an old export can always be imported.

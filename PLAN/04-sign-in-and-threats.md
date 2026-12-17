@@ -5,17 +5,19 @@
 No page is public except through a view link or a send link, and there are no passwords by default. Sign-in links set a permanent secure, HttpOnly cookie.
 
 - **Sign-in cookie**: it belongs only to the host’s own address. It is never set for a whole domain, so no other site on that domain receives it.
-- **App cookie**: the first time a person opens an app, a quick redirect through the host’s address gives that app’s address a cookie of its own from a one-time code, with nothing to click. This works the same for every address, on any domain. It works for that app only. The host checks it before serving any page file.
-- Both cookies use the `__Host-` prefix, so browsers refuse to share them with another address or let another address overwrite them. Signing out or revoking the session ends both, on every app.
+- **App cookie**: the first time a person opens an app, a quick redirect through the host’s address gives that app’s address a cookie of its own from a one-time code, with nothing to click. This works the same for every address, on any domain. It works for that app only.
+- **Link cookie**: someone who opens a view link or a send link has no app cookie, so the link gives their browser a small one for that app’s address. It only lets the browser load the one page the link is for and the files the link covers, and ask for the link’s short-lived key. One cookie can hold several open links. It ends when the link does, or when the browser closes.
+- The host serves a page file only to a browser with an app cookie or a link cookie for it.
+- All of these cookies use the `__Host-` prefix, so browsers refuse to share them with another address or let another address overwrite them. Signing out or revoking the session ends the sign-in cookie and every app cookie.
 
 - A page calls the session endpoint on its own address. The server reads the app cookie and returns a short-lived key for that session.
 - The session key is scoped to one instance and to only the lambdas and collections in the `config.yaml` files of that app’s pages, and never past what the user may do (see [Who can open an app](05-people-and-permissions.md#who-can-open-an-app)). A leaked key cannot reach anything else. Switching to another instance gives the page a new key.
 - The session endpoint works out which app is asking from its address and the browser’s Origin header, never from the request body, and refuses a request from any other origin. A page cannot ask for another app’s key.
 - Injected script could act as the user while on the page, but cannot copy a cookie out. It works like a syscall: the page can only ask.
-- Both cookies are Secure, HttpOnly and SameSite=Lax, and every change needs a CSRF token, as in the webserver spec.
+- All of them are Secure, HttpOnly and SameSite=Lax, and every change needs a CSRF token, as in the webserver spec.
 - Sign-in is by sign-in link, with optional 2FA (TOTP) and optional passkeys. No passwords by default.
 - Session keys are short-lived (minutes), bound to one app and one session, and die when the session is revoked.
-- **View-link keys**: opening a view link trades the link ID for a short-lived key with no user behind it. It can only read that one doc through that one page. It cannot call lambdas, unless the person who made the link allowed specific ones; those run with the same read-only access.
+- **View-link keys**: opening a view link trades the link ID for a short-lived key with no user behind it. It can only read and watch the doc or the [set of docs](08-access-and-sharing.md#modes) the link is for, through that one page. It cannot call lambdas, unless the person who made the link allowed specific ones; those run with the same read-only access.
 - **Send-link keys**: opening a send link trades the link ID for a short-lived key with no user behind it. It can only add entries to that one drop box, through that one page. It cannot read anything, or call lambdas.
 - **Call keys**: the host makes one for each lambda call (see [Calls](10-calls-and-jobs.md#calls)). It ends with the call.
 - **Hook, schedule and trigger keys**: the host makes one for each [incoming webhook](11-outside-services.md#incoming-webhooks), [schedule and trigger](10-calls-and-jobs.md#schedules-and-triggers). It never leaves the host.
