@@ -6,20 +6,23 @@ The host has one fixed set of verbs, like the sandbox runner, and no API version
 
 | Side | Group | Verbs |
 | --- | --- | --- |
-| Anyone → lambda | Calls | call (wait for the result), start (get a job ID now), status, result, cancel, stream, describe (what the lambda takes and returns), list my running jobs |
-| Lambda → host | Docs | every doc verb in [Data without versions](06-data.md#data-without-versions), except undo |
-| Lambda → host | Files | put (a small file in one request), upload in pieces (start, send, finish), get (with byte ranges), list, attach to a doc, detach, delete, restore |
-| Lambda → host | Other | call a lambda, get a secret, get a token for a connected account, notify, log, report progress, save its place in a job, send a stream chunk, who called me, was I cancelled, publish to a channel, take, renew and release a lock |
+| Anyone → lambda | Calls | call (wait for the result), start (get a job ID now), status, result, cancel, stream, read a job’s log, describe (what the lambda takes and returns), list my jobs (running and finished) |
+| Lambda → host | Docs | every doc verb in [Data without versions](06-data.md#data-without-versions), except undo and watch |
+| Lambda → host | Files | put (a small file in one request), upload in pieces (start, send, ask which pieces arrived, finish, cancel), get (with byte ranges), get details (name, size, type) without downloading, list, rename, attach to a doc, detach, delete, restore, delete for good, list the trash |
+| Lambda → host | Calls | the same call verbs as anyone, limited to the lambdas in its `config.yaml` |
+| Lambda → host | Schedules | make one for the caller, and list, change or delete the ones it made (see [Schedules and triggers](10-calls-and-jobs.md#schedules-and-triggers)) |
+| Lambda → host | People | who called me, can I (permission check), look up users and groups, as far as the caller can see them |
+| Lambda → host | Other | get a secret, get a token for a connected account, notify, log, report progress, save its place in a job, send a stream chunk, was I cancelled, publish to a channel, take, renew and release a lock |
 | UI page → host | Session and auth | who am I (user, groups, role, time zone, instance), sign out, can I (permission check), invite by sign-in link, switch instance or group; the session key refreshes by itself |
 | UI page → host | Lambdas | the same call verbs as above, limited to the page’s `config.yaml` |
 | UI page → host | Schedules and triggers | make, list mine, run now, pause, turn back on, change, delete |
 | UI page → host | Docs | every doc verb in [Data without versions](06-data.md#data-without-versions) |
 | UI page → host | Files | the same file verbs as a lambda. An upload in pieces can resume, and byte ranges allow lazy loading |
 | UI page → host | Keys | encrypt and decrypt a doc in the browser; the key frame unwraps its key locally and never gives it to the page. It goes to the host only for a lambda call that needs it |
-| UI page → host | Sharing | share (with an end date if wanted), unshare, list who has access, look up users and groups |
+| UI page → host | Sharing | share (with an end date if wanted), unshare, remove myself, give to someone else, let a lambda write to an end-to-end doc and take that back, list who has access, look up users and groups |
 | UI page → host | View links | make, list, stop |
-| UI page → host | Drop boxes | make one, add an entry, list the entries (members only) |
-| UI page → host | Groups | make, rename, delete, list mine, add and remove people, set what each may do, leave |
+| UI page → host | Drop boxes | make one, list mine, add an entry, list the entries (members only), close one |
+| UI page → host | Groups | make, rename, delete, list mine, list the members, add and remove people, set what each may do, leave |
 | UI page → host | Connected accounts | connect, list mine, disconnect |
 | UI page → host | Live | watch a doc, a query or a collection, listen and publish on a channel, presence |
 | UI page → host | Notifications | notify, read and change my own notification choices |
@@ -35,7 +38,7 @@ A small file goes up in a single request, and a bigger one in pieces (see [Files
 - **Channels** carry short messages that are not saved, such as who is typing. Each channel belongs to a doc or a group. Whoever can read that doc, or is in that group, can listen. Whoever can write to it can publish. No channel is open to everyone.
 - **Presence** (who is here now) follows the same rule.
 - On an end-to-end doc, the key frame seals channel messages with the doc’s key, so the host cannot read them.
-- After a lost connection, a page picks up from the last change it saw. If too much time has passed, it is told to load again.
+- After a lost connection, a page picks up from the last change it saw. Each event has an ID, and the client library sends the last one back in the standard `Last-Event-ID` header. If too much time has passed, it is told to load again.
 
 ## Calling contract
 
@@ -60,29 +63,51 @@ Rules for every other call:
 | 401 | Not signed in, or the key has expired |
 | 403 | Not allowed |
 | 404 | Not found |
-| 409 | Clash: the doc changed since the caller read it, the ID is already taken, or someone else has taken the lock since. The error code says which |
+| 409 | Clash: the ID is already taken, someone else has taken the lock since, or the first try with this idempotency key is still running. The error code says which |
 | 410 | Gone: the job’s result has expired |
+| 412 | The doc changed since the caller read it |
 | 413 | Too big |
+| 422 | This idempotency key was already used for a different request |
 | 429 | Too busy, with `Retry-After` |
 | 500 | Failed (`source` says host or lambda) |
 | 503 | Maintenance mode or a sandbox is not available, with `Retry-After` |
 | 504 | Timed out |
 | 507 | Out of space: the disk is nearly full, or the person has used up their storage limit |
 
+**Not tested yet**: Cloudflare’s documentation suggests that it puts its own error page in place of a 502 or 504 that comes from the host. The caller would then lose the envelope, and with it the error code and `source`. This has to be tested through the tunnel. If it is so, a timeout becomes a 500 with its own error code. The host itself never answers 502.
+
+### Standards it borrows
+
+Where a published format already fits, the host uses it and does not invent one. The envelope, the doc verbs, the query filters and the upload pieces are the host’s own, because they fit the encryption and edits by several people at once.
+
+| For | Standard |
+| --- | --- |
+| Status codes, `Range`, `Retry-After` | HTTP (RFC 9110) |
+| Field paths | JSON Pointer (RFC 6901) |
+| Dates and times | RFC 3339, with IANA time zone names |
+| Repeating schedules | Five-field cron |
+| Streams, and picking one up again | Server-sent events with `Last-Event-ID` |
+| Retry keys | The `Idempotency-Key` header, still an IETF draft |
+| Webhooks the host sends | Standard Webhooks |
+| A lambda’s input and output | JSON Schema, version 2020-12 |
+| API docs | OpenAPI |
+| Claude connectors | MCP |
+| Connected accounts | OAuth 2.0 |
+
 ### Rules that keep it at one version
 
 - Both sides ignore fields they do not know. New fields can be added at any time.
 - Fields are never renamed, removed, or given a new meaning.
 - The host describes itself: one call lists its verbs, limits and features, so a client can check before it uses one.
-- `describe` states a lambda’s input and output as JSON Schema, the standard format for describing JSON. The schema is optional and sits in the lambda’s `config.yaml`, so the host answers `describe` without running the lambda. When a lambda has one, the host checks input against it before the call and answers 400 on a mismatch; with none, there is no check. The API docs and MCP tools are made from the same schema.
+- `describe` states a lambda’s input and output as JSON Schema (version 2020-12), the standard format for describing JSON. The schema is optional and sits in the lambda’s `config.yaml`, so the host answers `describe` without running the lambda. When a lambda has one, the host checks input against it before the call and answers 400 on a mismatch; with none, there is no check. The API docs and MCP tools are made from the same schema.
 
 ### On every call
 
 - **Request ID**: every call carries one, and it follows nested lambda calls, so one action can be traced end to end in the logs.
-- **Idempotency key**: optional on any call that changes something. A retry with the same key returns the first result if the call finished.
+- **Idempotency key**: optional on any call that changes something, in the `Idempotency-Key` header. A retry with the same key returns the first result if the call finished, and gets 409 if it is still running. The same key on a different request gets 422.
 - **Deadline**: the caller can set one. The host passes it, less the time used, to nested calls.
 - **Cancel**: a cancel passes down to every nested call.
-- **Callback**: a `start` can name a callback (a lambda or a signed webhook) that the host calls when the job finishes.
-- **Conditional writes**: a doc write can carry the revision it was based on (if-match). If the doc changed since, the write fails with 409.
+- **Callback**: a `start` can name a callback (a lambda or a signed webhook) that the host calls when the job finishes. The webhook’s headers and signature follow Standard Webhooks, so the receiver can check it with a ready-made library and use its ID to skip repeats.
+- **Conditional writes**: a doc write can carry the revision it was based on, as HTTP’s `If-Match` does. It goes in the JSON body, so each doc in a batch can have its own. If the doc changed since, the write fails with 412.
 - **Lists**: every list uses one cursor shape: a page of items plus a `next` cursor, empty at the end.
 - **Streams**: every stream uses one format (server-sent events), with the same envelope on each event.

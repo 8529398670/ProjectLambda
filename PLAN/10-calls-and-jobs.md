@@ -25,6 +25,7 @@ A call that waits for its result gets 100 seconds at most (see [Reaching the hos
 - **Keyed calls are the exception**, because their input and keys are never written to disk. An update waits up to 10 minutes for them by default, while every app keeps working, and then ends them with an error. A crash ends them at once.
 - **Big jobs split well**: an import of 900 items can be one job that starts a small call for each. They run side by side in the fair queue, and only the ones that fail are tried again.
 - **Progress**: a page can show how far a job is, show its log and cancel it.
+- **Finding a job again**: a person can list their own jobs, running and finished, for as long as the results are kept. A page that was closed can pick up a result later. A keyed job has no saved log to show (see [Doc keys in lambda calls](07-encryption.md#doc-keys-in-lambda-calls)).
 - **Nothing runs forever**: a lambda that has to keep checking something is a schedule (see [Schedules and triggers](#schedules-and-triggers)).
 
 ## Schedules and triggers
@@ -34,13 +35,14 @@ A schedule runs a lambda at set times. A trigger runs one when a doc changes. No
 - **Whose rights**: each one belongs to one instance and acts for the person who made it. It pauses if that person is removed, or can no longer open an app that has the lambda.
 - **What it can reach**: only the collections chosen when it was made, and never an end-to-end doc, unless host escrow is on.
 - **Its key**: the host makes one for it, and the key never leaves the host.
-- **Managing them**: each person can list, run now, pause, change and delete their own, on the host’s screen or from a page. An admin sees all of them in the instance.
+- **Managing them**: each person can make, list, run now, pause, change and delete their own, on the host’s screen or from a page. An admin sees all of them in the instance.
 
 **Schedules**
 
-- **When**: a repeating time, such as every weekday at 9, or one set time, such as a reminder. The most often is once a minute.
-- **Time zone**: each schedule has one, which starts as its maker’s own. 9:00 stays 9:00 when the clocks change. A time that the change skips runs right after it, and a time that comes twice runs once.
+- **When**: a repeating time, such as every weekday at 9, or one set time, such as a reminder. The most often is once a minute. A repeating time is saved in the standard five-field cron format (`0 9 * * 1-5`), and one set time as an RFC 3339 date. The host’s screen has a plain picker, so nobody has to write either by hand.
+- **Time zone**: each schedule has one, which starts as its maker’s own. It is saved by its standard (IANA) name, such as `America/New_York`. 9:00 stays 9:00 when the clocks change. A time that the change skips runs right after it, and a time that comes twice runs once.
 - **Overlaps and misses**: if the last run is still going, the next one is skipped. If the host was down, a missed run happens once when it is back.
+- **Made by a lambda**: a lambda can make a schedule for the person who called it, such as “remind me at 5”, and give it the input to run with. It can then list, change or delete the ones it made. The schedule can run only that lambda or one on its list, and reach only collections that this call could. It belongs to the person, who sees it with their others. Only a call that a signed-in person or their API key started can do this, so a schedule, trigger or webhook can never make more schedules.
 
 **Triggers**
 

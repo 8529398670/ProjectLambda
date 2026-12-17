@@ -39,6 +39,7 @@ There is one kind of file, whatever its size. A file has its own key and never c
 - **Attached to a doc**: the file follows the doc. Whoever can open the doc can open the file, through a share, a group or a view link, with nothing more to set. It is end-to-end when the doc is.
 - **Deleting and restoring**: the file goes to the trash with its doc, and comes back with it.
 - **Old copies**: a file stays as long as any kept copy of the doc still uses it, so undo never brings back a broken picture.
+- **Name**: the name is kept beside the contents, so a file can be renamed without a new upload. The name of an end-to-end file is sealed like its contents.
 - **On its own**: the file has its own owner and sharing, like a doc.
 - Which doc a file is attached to is routing metadata, so the host can see it even when both are end-to-end.
 
@@ -50,6 +51,9 @@ There are no data versions, no migrations and no conversion scripts, for the app
 - **Nothing is dropped by accident.** `set` changes only the fields it names and leaves all the others alone, including ones the code has never heard of. Writing over a whole doc is a separate verb, `replace`.
 - **A missing field is normal.** Code reads it with a default, and so do queries.
 - **Small changes have their own verbs**, so code does not have to read a doc, change it and write it all back.
+- **Field paths** are written as JSON Pointers (RFC 6901), such as `/address/city`. A top-level field can also go by its plain name, such as `due`. This is the same in every verb, in filters and sorting, and in a collection’s index list.
+- **Things edited one by one are stored by ID, not in a list.** For a checklist, use an object with one entry per item, such as `/checklist/<id>/done`, and a field in each entry for its order. Two people can then change different items at once. A write to a position in a list is refused, because positions shift.
+- **Dates** are written in the RFC 3339 format: a moment in UTC, such as `2026-12-17T15:00:00Z`, or a plain day, such as `2026-12-17`. Dates of the same kind then sort correctly as text.
 - **Indexes look after themselves.** An index is the host’s own copy, not data. When a field is added to a collection’s index list, the host builds the index in the background and no doc changes.
 - **The host’s own records** (users, sessions, apps, settings) follow the same rules. A host update never converts its database, and going back to the version before it works on the same data.
 
@@ -59,12 +63,13 @@ A field that is no longer used stays in the docs that have it, which does no har
 | --- | --- |
 | get | Returns one doc or several by ID, whole or only chosen fields |
 | create | Makes a doc only if its ID is free, and answers 409 if not. This is how something is kept unique |
-| set | Changes only the fields it names, and makes the doc if there is none. A field inside another is named by its path |
+| set | Changes only the fields it names, and makes the doc if there is none. A field inside another is named by its [path](#data-without-versions) |
 | replace | Writes over the whole doc |
 | remove a field | Clears a field in that one doc, such as a due date that no longer applies |
 | add to a number | Adds or subtracts. When two people do it at once, both count |
-| add to a list, remove from a list | Changes only those items. When two people do it at once, both stay |
+| add to a list, remove from a list | Changes only those items. When two people do it at once, both stay. Adding puts items at the end and keeps duplicates, unless the caller asks to skip ones already there. Removing takes out every item equal to the one given |
 | delete, restore, delete for good | Moves a doc to the trash and back, or removes it from the trash for good |
+| list the trash | Shows the deleted docs that the caller may restore, with who deleted each one, when, and when it goes for good |
 | list, query | See above |
 | batch write | Does several of these together, all or nothing, up to 500 by default. If one is refused, none happen |
 | watch | Follows a doc, a query or a whole collection (see [Live updates and channels](12-contract.md#live-updates-and-channels)) |

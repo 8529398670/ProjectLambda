@@ -37,6 +37,6 @@ An app sends a notification with one verb, `notify`: a title, a text, and option
 Each app has its own connector for Claude (MCP), at `/_host/mcp` on the app’s address. It holds only that app’s tools, so the list stays short.
 
 - **Lambda tools**: one for each lambda in the app’s list, made from its `describe`.
-- **Doc tools**: the doc verbs, for the collections the app’s pages use. An app that saves docs straight from its pages works in Claude with no extra code.
+- **Doc tools**: the doc verbs except watch, for the collections the app’s pages use. An app that saves docs straight from its pages works in Claude with no extra code.
 - **Rights**: a tool can do only what the person who connected it can do.
 - **End-to-end docs** cannot be read this way, because a connector has no device key.

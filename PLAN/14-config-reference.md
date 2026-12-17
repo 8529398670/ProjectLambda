@@ -59,7 +59,7 @@ health: {title: "Test card"}
 | `scratch` | The size of its temporary disk | No disk |
 | `ready` | `auto`, `always` or `never` keep a sandbox ready | `auto` |
 | `runner` | Which sandbox runner to use | The host’s |
-| `input`, `output` | What it takes and returns, as JSON Schema | None, so nothing is checked |
+| `input`, `output` | What it takes and returns, as JSON Schema (version 2020-12) | None, so nothing is checked |
 | `health` | A sample input that is safe to run at any time | None, so only the start is checked |
 | `pin` | A commit to stay on | The latest commit |
 | `rebuild` | Whether its image is rebuilt on the host’s timer | `true` |
@@ -109,7 +109,7 @@ indexes:
 | `new_docs.seen_by` | `maker`, `group` or `everyone` | `maker` |
 | `new_docs.encryption` | `host-readable` or `end-to-end` | `host-readable` |
 | `can_add` | The roles or groups that can add docs | Everyone except viewers |
-| `indexes.filter`, `indexes.text` | The fields to keep ready for filters and sorting, and for text search | None |
+| `indexes.filter`, `indexes.text` | The fields to keep ready for filters and sorting, and for text search. A field inside another is named by its [path](06-data.md#data-without-versions) | None |
 | `keep_copies` | How long old copies of docs are kept | All for 30 days, then one a day for a year |
 | `keep_trash` | How long the trash is kept | 30 days |
 
