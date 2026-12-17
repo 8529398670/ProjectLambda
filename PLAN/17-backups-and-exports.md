@@ -4,7 +4,7 @@
 
 Every app now depends on one machine, so a full restore to a new machine must be a tested routine.
 
-- Backups go to Google Drive, encrypted, at least once a day. They use the nightly backup job that already runs on the EliteDesk. The place is a setting in the host’s `config.yaml` and can be swapped. They cover the databases, files, config and the list of repos with their commits.
+- Backups go to Google Drive, encrypted, at least once a day. They use the nightly backup job that already runs on the EliteDesk. The place is a setting in the host’s `config.yaml` and can be swapped. They cover the databases, files, config, and a copy of every repo with its history, so no code is lost if a repo disappears from its Git host.
 - secret.key is backed up separately from the data, and never goes to Drive. Without it, host-sealed records cannot be opened.
 - The default is to keep 7 daily, 4 weekly and 12 monthly backups. This can be changed in the config.
 - The key that opens backups is kept with the copy of secret.key, away from both Drive and the EliteDesk. Someone who gets into the Drive account cannot read the backups, and losing the EliteDesk does not lose the key. The host itself has only the public half, so it can make backups but not open them.
@@ -15,7 +15,7 @@ Every app now depends on one machine, so a full restore to a new machine must be
 
 The job copies every Docker app’s files on its own, so it would pick up the host without being told. The host needs a little more than that, so it prepares its own backup and the job only delivers it.
 
-- **What the host prepares**: each night it writes one encrypted file with its databases, config and repo list, all from the same moment. Calls keep running meanwhile.
+- **What the host prepares**: each night it writes one encrypted file with its databases, config and repos, all from the same moment. Calls keep running meanwhile.
 - **Uploaded files are sent once.** They never change after upload, and they are already encrypted. A deleted file stays in Drive until no kept backup needs it.
 
 The job needs four changes for this:
@@ -37,7 +37,7 @@ End-to-end encryption stops other people reading a doc. It does not stop the doc
 ### Restoring
 
 - The owner can restore the whole host, one instance, one app’s data, or one doc or file. Single docs come from revisions or the trash first, and from a backup only if those are gone.
-- **No access comes back**: removed members, revoked devices and keys, and purged docs must stay gone after a restore. The host sends an encrypted list of these to Drive as they happen, and applies it before the restored data goes live. Everyone signs in again after a full restore.
+- **No access comes back**: removed members, revoked devices and keys, purged docs, and collections and instances deleted for good must stay gone after a restore. The host sends an encrypted list of these to Drive as they happen, and applies it before the restored data goes live. Everyone signs in again after a full restore.
 - **Older revisions**: a restore brings back older versions, which devices normally warn about (see [Threat model](04-sign-in-and-threats.md#threat-model)). After a restore, each device says so, gives the date of the backup, and asks the user once to accept it.
 
 ## App export and import

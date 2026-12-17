@@ -8,11 +8,11 @@ Each lambda runs walled off in a sandbox, and the sandbox is a pluggable runner.
 
 * Firecracker gives a real hardware VM boundary. Its jailer also locks down the VM process.
 * Run the host in a Docker container first. Bare metal fits better once it has a machine of its own (Linux with KVM, virtualization on in BIOS).
-* **First machine**: the first version shares the current deployment computer with the live apps. It has KVM, 8 threads and 32 GB of memory, but its main disk is 80% full with 88 GB free (Dec 17, 2026), so the project is capped at about 20 GB. Its second drive, mounted at `/mnt/storage`, is unstable and not used: reads and writes on it stalled 20 times in one night. So the host’s `config.yaml` sets a ceiling on the memory and CPU all sandboxes use together, on the size of the image cache, and on all the disk the host uses (see [When the disk fills up](06-data.md#when-the-disk-fills-up)). When the cache is full, the least recently used images go first, never a live version or the last good one. A machine of its own can come later.
+* **First machine**: the first version shares the current deployment computer with the live apps. It has KVM, 8 threads and 32 GB of memory, but its main disk is 81% full with 86 GB free (Dec 17, 2026), so the project is capped at about 20 GB. Its second drive, mounted at `/mnt/storage`, is unstable and not used: reads and writes on it stalled 20 times in one night. So the host’s `config.yaml` sets a ceiling on the memory and CPU all sandboxes use together, on the size of the image cache, and on all the disk the host uses (see [When the disk fills up](06-data.md#when-the-disk-fills-up)). When the cache is full, the least recently used images go first, never a live version or the last good one. A machine of its own can come later.
 * Fresh lambdas get a new sandbox per call. Warm lambdas keep their sandbox between calls from the same user. Both start faster from ready sandboxes (see [Keeping lambdas warm](#keeping-lambdas-warm)).
 * The sandbox image is built from the lambda’s Dockerfile, or is the default base image. The build runs inside a throwaway VM, never with the machine’s own Docker (see [Building images](#building-images)), and Firecracker boots the result as the VM’s disk.
 * Local disk is temp scratch only, optional in `config.yaml`. It is gone when the sandbox stops.
-* Lambdas reach only hosts allowed in their `config.yaml`. All outbound traffic goes through an egress proxy that checks the hostname, because firewalls see only IPs. A VM has no network card: its only way out is vsock to the proxy, so there is nothing to get around. The proxy carries HTTP and HTTPS only.
+* Lambdas reach only hosts allowed in their `config.yaml`. All outbound traffic goes through an egress proxy that checks the hostname, because firewalls see only IPs. The proxy looks up names itself and refuses private addresses, for running lambdas and for builds, so neither can reach the live apps or anything else on the local network. The owner can allow a private address in the host’s `config.yaml`. A VM has no network card: its only way out is vsock to the proxy, so there is nothing to get around. The proxy carries HTTP and HTTPS only.
 
 ### Firecracker in Docker
 
@@ -48,7 +48,6 @@ What the real one needs:
 
 - **The right time**: the VM has no clock, so the host passes in the time. Without it, HTTPS fails.
 - **Allowed hosts for builds**: Docker Hub and Alpine each used a different download address than expected, and these change over time. The list is a setting, and the proxy’s log shows what was refused.
-- **The proxy looks up names itself** and refuses private addresses, so a build cannot reach other things on the local network.
 - **Not tested yet**: large images, several builds at once, and limits on how long or how much a build may download.
 
 ### Keeping lambdas warm

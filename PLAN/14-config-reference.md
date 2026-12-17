@@ -9,6 +9,7 @@ Every setting in one place. The other parts explain why each one exists.
 | A page’s or lambda’s `config.yaml` | In its folder in the repo | Whoever edits the repo |
 | A repo’s `config.yaml` | At the top of the repo. It sets defaults for every page and lambda in it, with the same keys | Whoever edits the repo |
 | An app’s `config.yaml` | On the host | The owner |
+| An instance’s `config.yaml` | On the host | The owner and its instance admins |
 | A collection’s `config.yaml` | On the host | The owner, or someone who manages the collection |
 | The host’s `config.yaml` | On the host | The owner |
 
@@ -25,12 +26,14 @@ lambdas:
 collections:
   cards: write                   # read, or write (which includes reading)
   reports: read
+allowed_hosts: [tiles.example.com]
 ```
 
 | Key | What it sets | Default |
 | --- | --- | --- |
 | `lambdas` | The lambdas the page can call | None |
 | `collections` | The collections it uses, each `read` or `write` | None |
+| `allowed_hosts` | The other sites it may load images, media, fonts and styles from, and send requests to | None |
 | `alias` | A readable name in place of the folder path | The folder path |
 | `pin` | A commit to stay on | The latest commit |
 | `keep_logs` | How long its error reports are kept | 30 days |
@@ -41,6 +44,7 @@ collections:
 run: warm
 timeout: 30s
 allowed_hosts: [api.example.com]
+secrets: [example_api_key]
 health: {title: "Test card"}
 ```
 
@@ -55,6 +59,7 @@ health: {title: "Test card"}
 | `lambdas` | The lambdas it calls | None |
 | `accounts` | The connected services it uses, and the access it needs from each | None |
 | `allowed_hosts` | The outside hosts it may reach | None |
+| `secrets` | The names of the secrets it needs, never the values | None |
 | `memory`, `cpu` | What its sandbox gets | The owner’s default, up to the user’s cap |
 | `scratch` | The size of its temporary disk | No disk |
 | `ready` | `auto`, `always` or `never` keep a sandbox ready | `auto` |
@@ -93,6 +98,22 @@ lambdas:
 
 Who in an instance can open the app is not in this file. An admin sets it on the host’s screen, for their own instance.
 
+## Instance
+
+```yaml
+name: Lab
+limits: {memory: 2GB, running: 10, storage: 2GB}
+```
+
+| Key | What it sets | Default |
+| --- | --- | --- |
+| `name` | Its name, which is unique on the host. Required | |
+| `limits.memory` | The memory one person’s lambdas use together | The host’s |
+| `limits.running` | How many lambdas one person can have running | The host’s |
+| `limits.storage` | How much one person can store | The host’s |
+| `webhooks` | The outgoing webhooks a callback can use, each with a name and an address. The host keeps their signing secrets | None |
+| `encryption.host_escrow`, `encryption.show_escrow` | As for the host, for this instance only. Only the owner can change these | The host’s |
+
 ## Collection
 
 ```yaml
@@ -107,9 +128,11 @@ indexes:
 | --- | --- | --- |
 | `name` | Its name, which is unique in the instance. Required | |
 | `new_docs.seen_by` | `maker`, `group` or `everyone` | `maker` |
+| `new_docs.group` | With `group`, the one used when a new doc names none | None, so the doc has to name one |
 | `new_docs.encryption` | `host-readable` or `end-to-end` | `host-readable` |
 | `can_add` | The roles or groups that can add docs | Everyone except viewers |
 | `indexes.filter`, `indexes.text` | The fields to keep ready for filters and sorting, and for text search. A field inside another is named by its [path](06-data.md#data-without-versions) | None |
+| `join_saves` | How long one person’s saves of the same doc count as one old copy. `0` keeps every save | 5 minutes |
 | `keep_copies` | How long old copies of docs are kept | All for 30 days, then one a day for a year |
 | `keep_trash` | How long the trash is kept | 30 days |
 
@@ -117,18 +140,35 @@ indexes:
 
 | Area | What it sets | Default |
 | --- | --- | --- |
-| Address | The host’s own address, for its screens, sign-in and the key frame. Required | |
-| Cloudflare’s limits | The longest wait for an answer, and the size of each upload piece | 100 seconds, 8 MB |
-| Sandboxes | The runner, and the most memory and CPU all sandboxes use together | Firecracker; the ceilings have to be set |
-| Disk | The most disk the host uses, and how much of it is for images | 20 GB on the first machine; the image share has to be set |
-| People | The default limits for each user | Have to be set |
+| Address | The host’s own address, for its screens, sign-in and the key frame. Required. Browsers tie passkeys and saved keys to it, so changing it later loses both for everyone | |
+| Cloudflare’s limits | The longest wait for an answer, the size of each upload piece, and the time between heartbeats on a stream | 100 seconds, 8 MB, 20 seconds |
+| Sandboxes | The runner, and the most memory and CPU all sandboxes use together | Firecracker; 8 GB and 4 threads on the first machine |
+| Nested calls | The part of that memory kept for them, and how deep they can go | 2 GB, 5 deep |
+| One sandbox | The memory and CPU a lambda gets if it does not ask | 256 MB, 1 CPU |
+| Keeping warm | How long a sandbox stays ready for a lambda with no history, and how long a used one waits for its user | 10 minutes, 5 minutes |
+| Private addresses | The ones on the local network that lambdas and builds may reach | None |
+| Disk | The most disk the host uses, and how much of it is for images | 20 GB on the first machine, 8 GB of it for images |
+| People | The default limits for each user: memory, running lambdas and storage | 2 GB, 10, 2 GB |
 | Jobs | The most a lambda can ask for in `max_run` | 24 hours |
+| Locks | How long one lasts if it is not renewed | 30 seconds |
+| Sizes | The largest doc, call, batch, entry, message and job note | See [Size limits](06-data.md#size-limits) |
+| Queries | The most docs one can read when no index fits | 10,000 |
 | Updates | How often images are rebuilt, and the hosts a build may reach | Monthly; the usual package sites |
-| Keeping | Unfinished uploads, idempotency results and the activity log | 24 hours, 24 hours, 1 year |
+| Updating the host | How long it waits for keyed jobs, and how long the check may take | 10 minutes, 60 seconds |
+| Keeping | Unfinished uploads, idempotency results, the activity log, and removed collections and instances | 24 hours, 24 hours, 1 year, 30 days |
 | Notifications | The senders, such as iPB and Pushover | None |
 | Alerts | Where they go, and the limits that set them off | The owner |
 | Backups | Where they go, and how many are kept | Google Drive; 7 daily, 4 weekly and 12 monthly |
 | Encryption | `encryption.host_escrow` and `encryption.show_escrow` (see [Host escrow](07-encryption.md#host-escrow-owner-setting)) | Off; the second has to be chosen when the first is turned on |
 | Tests | The machine with KVM that Firecracker tests run on | None |
 
-How the host hears about new commits (a webhook, a timer or both), and whether it watches a repo for new folders, is set for each repo on the host’s screen.
+The first machine’s numbers are starting points. It had 27 GB of memory free and 86 GB of disk free on Dec 17, 2026, with the live apps running.
+
+## Set on a screen, not in a file
+
+| What | Where |
+| --- | --- |
+| How the host hears about new commits (a webhook, a timer or both), and whether it watches a repo for new folders | Repos and releases |
+| An incoming webhook’s instance, collections, rate limit and size limit, and whether it waits for the lambda | Webhooks and services |
+| Who can open each app in an instance | People |
+| One person’s own limits, and their host escrow setting | People; only the owner changes escrow |

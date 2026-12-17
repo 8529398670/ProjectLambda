@@ -39,9 +39,11 @@ Each page of an app is a path on the app’s address. The rest of the path says 
 
 All traffic reaches the host through a Cloudflare tunnel, always. The owner sets up its routes by hand (see [App addresses](#app-addresses)). Cloudflare holds the certificates and ends HTTPS, and the tunnel passes each request to the host as plain HTTP on the same machine. The host has no code for domains or certificates.
 
-- **Only the tunnel can connect**: the host listens only on its own machine (127.0.0.1), never on the network.
-- **Visitor addresses**: every request seems to come from the tunnel, so the host reads the visitor’s real address from the `CF-Connecting-IP` header, and accepts that header only from the tunnel. Rate limits and sign-in guessing limits use it.
+- **Only the tunnel can connect**: the host is reachable only on its own machine (127.0.0.1), never on the network. In Docker it also gets a Docker network of its own. The live apps share one, and there any of them could connect to the host directly and skip the tunnel.
+- **Visitor addresses**: every request seems to come from the tunnel, so the host reads the visitor’s real address from the `CF-Connecting-IP` header, and accepts that header only from the tunnel. In Docker, the tunnel’s requests arrive from the gateway address of the host’s own Docker network. Rate limits and sign-in guessing limits use it.
 - **Cookies stay Secure**: the browser always sees HTTPS, even though the host receives plain HTTP.
+
+- **Cloudflare keeps no copies**: by default it [caches files by their extension](https://developers.cloudflare.com/cache/concepts/default-cache-behavior/), so it could hand a page’s `app.js` to someone who is signed out. The host marks every answer `Cache-Control: private`, with `no-cache` for page files and `no-store` for everything else. Only the browser keeps page files, and it checks with the host before using them again.
 
 The tunnel sets two limits that the host works within. Both are settings in the host’s `config.yaml`, in case Cloudflare changes them.
 
@@ -58,10 +60,11 @@ A UI page is HTML the host serves at a URL. It calls the functions and connects 
 - End-to-end docs are decrypted only in the browser, inside the host’s key frame (below).
 - An address belongs to one app, so a page in one app cannot read the key of a different app. Pages in the same app share its addresses and are not isolated from each other: the host treats them as one page, with their permissions combined. A page that needs to be walled off goes in an app of its own.
 - **Key frame**: browser storage is separate for each address, so pages cannot share a device key directly. The client library loads a hidden frame from the host’s own address, and only that frame holds the device, user and group keys. A page asks the frame to open or seal a doc and gets the contents back, never a key. The frame checks the page’s address and its permissions first. When a lambda call needs a doc key, the frame makes the call itself.
-- **Key frame on a different domain**: when an app’s domain is not the host’s, browsers give the frame separate storage there, so it counts as a new device. The sign-in redirect through the host approves it and wraps the user’s keys for it.
+- **Key frame on a different domain**: when an app’s domain is not the host’s, browsers give the frame separate storage there, so it counts as a new device. The sign-in redirect through the host approves it and wraps the user’s keys for it. Safari [deletes that separate storage when it quits](https://webkit.org/tracking-prevention/), so the client library notices that the keys are gone and repeats the redirect, with nothing to click. The frame’s entry on the device list has an end date, which each redirect renews, so old entries stop counting by themselves.
 
 * UI pages live under `pages/`, decoupled from lambdas. A page's `config.yaml` lists the lambdas it calls and the doc and file collections it uses, each as read or read and write.
 
 - No build steps. The host serves page files as they are, apart from the one `<base>` tag (see [Page addresses](#page-addresses)), and does no transpiling. If the browser runs it, it runs.
 - Encryption of uploads happens in the host’s key frame in the browser, following the doc’s mode (end-to-end or host-readable). The page does not pick a crypto library.
+- **Other sites**: a page can load things only from its own address, and the browser enforces it (CSP). Map tiles, outside fonts or another site’s API need that host listed under `allowed_hosts` in the page’s `config.yaml`. This covers images, media, fonts, styles and requests. Scripts are never loaded from another site, because such a script could act as the page, so a library goes in the page’s own folder.
 - The host serves the client library at a fixed path, so every page gets its fixes with no change to the page.

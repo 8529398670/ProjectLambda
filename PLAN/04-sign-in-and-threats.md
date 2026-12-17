@@ -2,7 +2,7 @@
 
 ## Sign-in and session keys
 
-No page is public except through a view link, and there are no passwords by default. Sign-in links set a permanent secure, HttpOnly cookie.
+No page is public except through a view link or a send link, and there are no passwords by default. Sign-in links set a permanent secure, HttpOnly cookie.
 
 - **Sign-in cookie**: it belongs only to the host’s own address. It is never set for a whole domain, so no other site on that domain receives it.
 - **App cookie**: the first time a person opens an app, a quick redirect through the host’s address gives that app’s address a cookie of its own from a one-time code, with nothing to click. This works the same for every address, on any domain. It works for that app only. The host checks it before serving any page file.
@@ -16,8 +16,10 @@ No page is public except through a view link, and there are no passwords by defa
 - Sign-in is by sign-in link, with optional 2FA (TOTP) and optional passkeys. No passwords by default.
 - Session keys are short-lived (minutes), bound to one app and one session, and die when the session is revoked.
 - **View-link keys**: opening a view link trades the link ID for a short-lived key with no user behind it. It can only read that one doc through that one page. It cannot call lambdas, unless the person who made the link allowed specific ones; those run with the same read-only access.
+- **Send-link keys**: opening a send link trades the link ID for a short-lived key with no user behind it. It can only add entries to that one drop box, through that one page. It cannot read anything, or call lambdas.
 - **Call keys**: the host makes one for each lambda call (see [Calls](10-calls-and-jobs.md#calls)). It ends with the call.
 - **Hook, schedule and trigger keys**: the host makes one for each [incoming webhook](11-outside-services.md#incoming-webhooks), [schedule and trigger](10-calls-and-jobs.md#schedules-and-triggers). It never leaves the host.
+- **Connector keys**: an API key that a person makes to connect Claude to one app, for one instance (see [Claude connectors](11-outside-services.md#claude-connectors)).
 - API keys are `<scope>.<id>.<secret>`; the host stores only a hash of the secret.
 - Sign-in has guessing limits per address and per account.
 
@@ -28,8 +30,8 @@ End-to-end encryption protects against a stolen disk, a leaked backup or an oper
 - **Served code:** the host serves the client library and the key frame, so a compromised host could send a version that steals keys. Publish a hash of each library release, so a change can be detected.
 - **Cloudflare:** it ends HTTPS, so it can read whatever is not end-to-end encrypted, including cookies and session keys, and it could change the code the host serves. It cannot read end-to-end docs, or the keys passed in lambda calls, because both are sealed before they leave the browser.
 - **Doc keys in lambda calls:** when a call needs an end-to-end doc, its key and contents pass through the host’s memory on the way to and from the sandbox. They are never stored (see [Doc keys in lambda calls](07-encryption.md#doc-keys-in-lambda-calls)), but a compromised host could copy them during the call. Docs that are never passed to a lambda are not exposed this way.
-- **Public keys and access:** the host hands out members’ public keys, so it could swap in its own the first time two people share. Members can compare a short safety code, which covers the signed device list, and devices warn when a known key changes. After that, the host cannot add a device, a member or a right to an end-to-end doc, because members’ devices sign those lists (see [Signed device and access lists](08-access-and-sharing.md#signed-device-and-access-lists)).
+- **Public keys and access:** the host hands out members’ public keys, so it could swap in its own the first time two people share. Members can compare a short safety code, which covers the signed device list, and devices warn when a known key changes. After that, the host cannot add a device, a member or a right to an end-to-end doc, because members’ devices sign those lists (see [Signed device and access lists](08-access-and-sharing.md#signed-device-and-access-lists)). Someone using a send link has no code to compare, so they have to trust the host for the drop box’s public key.
 - **Old versions:** a host could serve an old but genuine copy of a doc. Each device remembers the newest revision it has seen and warns if it gets an older one. A new device starts from the list its approving device gives it; a device set up from the recovery key has no list, so it cannot tell.
-- **Lambda signatures:** the host holds the lambdas’ signing keys, so a compromised host could forge a lambda’s change, but not a person’s. Changes by a lambda are always shown as such.
+- **Lambda signatures:** the host holds the lambdas’ signing keys, so a compromised host could forge a lambda’s change, but not a person’s. Changes by a lambda are always shown as such. On a host-readable doc the host checks the rights by itself, so a compromised host could forge any change there.
 - **Repo access:** anyone who can push to a watched repo can run code as that lambda. Treat push rights as admin rights on that lambda.
 - **Host escrow:** when it is on, the host can open every doc except those an exempt user is in. Anyone who gets both the host’s data and secret.key can open them too.

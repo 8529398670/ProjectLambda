@@ -11,9 +11,9 @@ The host has one fixed set of verbs, like the sandbox runner, and no API version
 | Lambda → host | Files | put (a small file in one request), upload in pieces (start, send, ask which pieces arrived, finish, cancel), get (with byte ranges), get details (name, size, type) without downloading, list, rename, attach to a doc, detach, delete, restore, delete for good, list the trash |
 | Lambda → host | Calls | the same call verbs as anyone, limited to the lambdas in its `config.yaml` |
 | Lambda → host | Schedules | make one for the caller, and list, change or delete the ones it made (see [Schedules and triggers](10-calls-and-jobs.md#schedules-and-triggers)) |
-| Lambda → host | People | who called me, can I (permission check), look up users and groups, as far as the caller can see them |
+| Lambda → host | People | who called me (user, groups, role, time zone, instance), can I (permission check), look up users and groups, as far as the caller can see them |
 | Lambda → host | Other | get a secret, get a token for a connected account, notify, log, report progress, save its place in a job, send a stream chunk, was I cancelled, publish to a channel, take, renew and release a lock |
-| UI page → host | Session and auth | who am I (user, groups, role, time zone, instance), sign out, can I (permission check), invite by sign-in link, switch instance or group; the session key refreshes by itself |
+| UI page → host | Session and auth | who am I (user, groups, role, time zone, instance), sign out, can I (permission check), invite by sign-in link, switch instance; the session key refreshes by itself |
 | UI page → host | Lambdas | the same call verbs as above, limited to the page’s `config.yaml` |
 | UI page → host | Schedules and triggers | make, list mine, run now, pause, turn back on, change, delete |
 | UI page → host | Docs | every doc verb in [Data without versions](06-data.md#data-without-versions) |
@@ -21,7 +21,7 @@ The host has one fixed set of verbs, like the sandbox runner, and no API version
 | UI page → host | Keys | encrypt and decrypt a doc in the browser; the key frame unwraps its key locally and never gives it to the page. It goes to the host only for a lambda call that needs it |
 | UI page → host | Sharing | share (with an end date if wanted), unshare, remove myself, give to someone else, let a lambda write to an end-to-end doc and take that back, list who has access, look up users and groups |
 | UI page → host | View links | make, list, stop |
-| UI page → host | Drop boxes | make one, list mine, add an entry, list the entries (members only), close one |
+| UI page → host | Drop boxes | make one, make or stop a send link for it, list mine, add an entry, list the entries and delete one (members only), close one |
 | UI page → host | Groups | make, rename, delete, list mine, list the members, add and remove people, set what each may do, leave |
 | UI page → host | Connected accounts | connect, list mine, disconnect |
 | UI page → host | Live | watch a doc, a query or a collection, listen and publish on a channel, presence |
@@ -66,15 +66,14 @@ Rules for every other call:
 | 409 | Clash: the ID is already taken, someone else has taken the lock since, or the first try with this idempotency key is still running. The error code says which |
 | 410 | Gone: the job’s result has expired |
 | 412 | The doc changed since the caller read it |
-| 413 | Too big |
+| 413 | Too big (see [Size limits](06-data.md#size-limits)) |
 | 422 | This idempotency key was already used for a different request |
 | 429 | Too busy, with `Retry-After` |
-| 500 | Failed (`source` says host or lambda) |
+| 500 | Failed (`source` says host or lambda). A timeout is a 500 too, with the error code `timed_out` |
 | 503 | Maintenance mode or a sandbox is not available, with `Retry-After` |
-| 504 | Timed out |
 | 507 | Out of space: the disk is nearly full, or the person has used up their storage limit |
 
-**Not tested yet**: Cloudflare’s documentation suggests that it puts its own error page in place of a 502 or 504 that comes from the host. The caller would then lose the envelope, and with it the error code and `source`. This has to be tested through the tunnel. If it is so, a timeout becomes a 500 with its own error code. The host itself never answers 502.
+**The host never answers 502 or 504.** Cloudflare [puts its own page in place of both](https://developers.cloudflare.com/support/troubleshooting/http-status-codes/cloudflare-5xx-errors/error-502-504/), and only its Enterprise plan can turn that off, so the caller would lose the envelope. When the client library gets a 502, 504 or 524, it came from Cloudflare and means the host could not be reached or took too long. This is from Cloudflare’s documentation and has not been tried through the tunnel.
 
 ### Standards it borrows
 
@@ -107,7 +106,7 @@ Where a published format already fits, the host uses it and does not invent one.
 - **Idempotency key**: optional on any call that changes something, in the `Idempotency-Key` header. A retry with the same key returns the first result if the call finished, and gets 409 if it is still running. The same key on a different request gets 422.
 - **Deadline**: the caller can set one. The host passes it, less the time used, to nested calls.
 - **Cancel**: a cancel passes down to every nested call.
-- **Callback**: a `start` can name a callback (a lambda or a signed webhook) that the host calls when the job finishes. The webhook’s headers and signature follow Standard Webhooks, so the receiver can check it with a ready-made library and use its ID to skip repeats.
+- **Callback**: a `start` can name a callback that the host calls when the job finishes: a lambda, or an outgoing webhook. An instance admin sets up an outgoing webhook first, with a name and an address, and the host shows its signing secret once. A `start` can use only its name, so a page cannot send results to an address of its own. The webhook’s headers and signature follow Standard Webhooks, so the receiver can check it with a ready-made library and use its ID to skip repeats.
 - **Conditional writes**: a doc write can carry the revision it was based on, as HTTP’s `If-Match` does. It goes in the JSON body, so each doc in a batch can have its own. If the doc changed since, the write fails with 412.
 - **Lists**: every list uses one cursor shape: a page of items plus a `next` cursor, empty at the end.
 - **Streams**: every stream uses one format (server-sent events), with the same envelope on each event.

@@ -2,14 +2,17 @@
 
 ## Calls
 
-A lambda takes JSON in and gives JSON out, not the raw HTTP request. The JSON includes a small context: who called, the call key, any doc keys passed for this call, and the address of the host. By default it goes in on stdin and comes out on stdout, so any language works.
+A lambda takes JSON in and gives JSON out, not the raw HTTP request. The JSON includes a small context: who called and their time zone, the call key, any doc keys passed for this call, and the address of the host. By default it goes in on stdin and comes out on stdout, so any language works.
 
 - **Reaching the host**: during a call, a lambda uses the host’s verbs by POST to a local address inside the sandbox, with the call key and the same envelope as everyone else (see [Calling contract](12-contract.md#calling-contract)). The runner carries it to the host: vsock on Firecracker, a local socket on other runners. It needs no entry in the allowed hosts list.
 - **Progress, logs and streams** use the same address. Anything on stderr also goes to the logs. Stdout is only for the result.
 - **Warm lambdas** read one line of JSON per call on stdin and write one line back, one call at a time. A warm sandbox that has handled a call serves only that same user, in that same instance, so nothing left in memory reaches anyone else. A call that carries a doc key always gets a fresh sandbox, so the key never outlives the call.
 
 - Anything can call a lambda. Lambdas are not tied to particular docs in config; the caller brings the keys.
-- Lambdas can call other lambdas, but only through the host, which checks the key and logs the call. A lambda lists the lambdas it calls in its own `config.yaml`, so a page lists only the ones it calls itself. For each call the host makes a new call key: it reaches only the lambdas on that list, and never more docs or rights than the caller had. The one exception is lambda-only docs, such as secrets: a lambda opens the ones that list it, whoever calls. A chain never gets more access than whoever started it. Doc keys go further only if the lambda passes them on. A depth limit stops loops.
+- Lambdas can call other lambdas, but only through the host, which checks the key and logs the call. A lambda lists the lambdas it calls in its own `config.yaml`, so a page lists only the ones it calls itself. For each call the host makes a new call key: it reaches only the lambdas on that list, and never more docs or rights than the caller had. The one exception is lambda-only docs, such as secrets: a lambda opens the ones that list it, whoever calls. A chain never gets more access than whoever started it. Doc keys go further only if the lambda passes them on. A depth limit, 5 by default, stops loops.
+- **Nested calls cannot jam.** A lambda that waits for another one keeps its memory, so on a full machine the two could wait for each other until both fail. Two rules prevent that:
+  - A lambda that is only waiting does not count toward its user’s limits.
+  - Part of the sandbox memory is a reserve for nested calls. When the rest is full, one chain at a time uses it, oldest first, so that chain always finishes and frees its memory. A chain can never use more memory than the reserve: a call that would go past it fails at once with its own error code.
 - Explicit calls from UI pages are the main path, to keep logic deterministic and declarative. Doc-change triggers are an opt-in option, not something to rest on (see [Schedules and triggers](#schedules-and-triggers)).
 - **Locks**: a lock always expires, after 30 seconds by default, and the lambda can renew it while it works. The host releases it when the call ends for any reason, including a crash. Each lock comes with a number that goes up every time it is taken. A doc write can carry that number, and the host refuses it with 409 if someone else has taken the lock since, so a slow lambda cannot overwrite newer work.
 - On failure or timeout, the default is to return the error. Retries and timeout are set in `config.yaml`. Retries reuse the call’s idempotency key, so a call that finished is not run again. A call that crashed partway may run again, so lambdas with outside effects must handle a repeat.
@@ -42,11 +45,12 @@ A schedule runs a lambda at set times. A trigger runs one when a doc changes. No
 - **When**: a repeating time, such as every weekday at 9, or one set time, such as a reminder. The most often is once a minute. A repeating time is saved in the standard five-field cron format (`0 9 * * 1-5`), and one set time as an RFC 3339 date. The host’s screen has a plain picker, so nobody has to write either by hand.
 - **Time zone**: each schedule has one, which starts as its maker’s own. It is saved by its standard (IANA) name, such as `America/New_York`. 9:00 stays 9:00 when the clocks change. A time that the change skips runs right after it, and a time that comes twice runs once.
 - **Overlaps and misses**: if the last run is still going, the next one is skipped. If the host was down, a missed run happens once when it is back.
-- **Made by a lambda**: a lambda can make a schedule for the person who called it, such as “remind me at 5”, and give it the input to run with. It can then list, change or delete the ones it made. The schedule can run only that lambda or one on its list, and reach only collections that this call could. It belongs to the person, who sees it with their others. Only a call that a signed-in person or their API key started can do this, so a schedule, trigger or webhook can never make more schedules.
+- **Made by a lambda**: a lambda can make a schedule for the person who called it, such as “remind me at 5”, and give it the input to run with. The call’s context has the person’s time zone, so 5 means their 5. It can then list, change or delete the ones it made. The schedule can run only that lambda or one on its list, and reach only collections that this call could. It belongs to the person, who sees it with their others. Only a call that a signed-in person or their API key started can do this, so a schedule, trigger or webhook can never make more schedules.
 
 **Triggers**
 
-- **What sets one off**: a doc being made, changed or deleted in one collection. It can match only on the routing metadata, such as the owner, never on what is in the doc.
+- **What sets one off**: a doc being made, changed or deleted in one collection, or a new entry in a drop box there. It can match only on the routing metadata, such as the owner, never on what is in the doc.
+- **Only what its maker can read**: a change to a doc that its maker cannot read does not set it off.
 - **What the lambda gets**: the doc’s ID, its revision and what happened. It reads the doc itself if it needs to.
 - **Quick changes are joined**: several changes to one doc in a few seconds start one run, with the newest revision.
 - **Repeats**: after a crash the same change can start a run twice, so the lambda must handle a repeat.

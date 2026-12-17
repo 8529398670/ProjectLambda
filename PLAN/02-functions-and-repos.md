@@ -5,7 +5,7 @@
 A function is any code that can run, in any language, that you drop in, and the host makes it callable on the web. It is often a whole module, not one file.
 
 - The module holds only the function. UI pages are separate.
-- Calls are never open: every call needs a key (session key, API key, hook key, schedule key, trigger key, view-link key or call key), scoped as in [Sign-in and session keys](04-sign-in-and-threats.md#sign-in-and-session-keys). An outside service that cannot send a key calls through an incoming webhook (see [Incoming webhooks](11-outside-services.md#incoming-webhooks)).
+- Calls are never open: every call needs a key (session key, API key, connector key, hook key, schedule key, trigger key, view-link key, send-link key or call key), scoped as in [Sign-in and session keys](04-sign-in-and-threats.md#sign-in-and-session-keys). An outside service that cannot send a key calls through an incoming webhook (see [Incoming webhooks](11-outside-services.md#incoming-webhooks)).
 - If the folder has a standard `Dockerfile`, the host builds the sandbox image from it once per Git tree hash and caches it. It also rebuilds each image monthly (see [Security updates](09-runtimes-and-updates.md#security-updates)). With none, the folder runs on a default base image. Either way the host has no per-language build logic.
 
 ## Repos and layout
