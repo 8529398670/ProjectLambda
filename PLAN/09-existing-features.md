@@ -1,0 +1,48 @@
+# Features from existing projects
+
+## Taken from the webserver spec
+
+The go-webserver template and the webserver-spec skill already give each app these parts. The host gives them once, to every app, so the plan must keep them.
+
+| Area | What the spec has | What the host does with it |
+| --- | --- | --- |
+| Roles | viewer < user < admin < instance\_admin, plus the owner above all instances | Same roles on apps, groups, pages and lambdas |
+| Instances | One database per instance, owner seat, per-instance limits and overrides | Instances are the top of the tree; apps and groups sit inside |
+| Sign-in | Login links, invite links with a PIN, optional passwords, 2FA (TOTP + recovery codes), guessing limits | One sign-in for every app |
+| Sessions | Server-side sessions, devices list, revoke one or all others | One sessions screen for every app |
+| API keys | `<scope>.<id>.<secret>` keys, role ceiling, rotation, lineage, agent keys (`mint_api_key`), service accounts | Same keys call lambdas; per-app session keys are key-born |
+| MCP | `/mcp` JSON-RPC, tools made from the routes | Each lambda can also be an MCP tool, from its describe verb |
+| Account data | Copy data between accounts, view links (read-only), mirrors, move an account between instances or servers | Work across every app at once |
+| HTTP | CSRF, rate limits, security headers and CSP, request IDs, error pages, paging and bulk routes | The host does this for every call |
+| Files | Chunked encrypted uploads with resume, quota, cleanup, copies, soft delete and restore | Backs the files verbs |
+| Data | Soft delete, trash and restore, purge, migrations, sealing at rest, key rotation | Same for docs and lambda state |
+| Background | Named jobs on a schedule, Jobs screen, signed webhooks with an outbox, activity log with search and redaction | Lambdas’ async jobs and schedules use this |
+| Live | Server-sent events, `changes` topics for live screens | Backs watch, pub-sub and presence |
+| Ops | Maintenance mode, `/metrics` (Prometheus), health check, scheduled backups, per-instance export and restore, clean stop | One place for every app |
+| Config | `config.yaml` + `defaults.yaml`, apply modes, live reload, Settings screen | Host-wide; lambdas and pages keep their own `config.yaml` |
+| Frontend | Themes, `language.yaml` (all strings), shortcuts, undo, asset freshness, live reload, page-event tracking, About and announcement | Given to every UI page by the client library |
+| Docs | `/api/api.json` (OpenAPI), `api.md`, docs pages | Made for each lambda from its describe verb |
+| CLI | `manage` commands, control socket, Docker scripts, portable build, demo mode | One CLI for the host |
+| Portal | Portal contract v4, service account, capabilities list, conformance tests | Not kept. The host replaces the portal; no contract for outside apps |
+
+## Taken from ProjectPortal
+
+The host recreates ProjectPortal; it does not integrate with it. The host is one self-contained main interface that controls everything, and each app’s URLs come from it automatically. Every app lives inside, so these features work directly: one user record, no per-app keys, no account matching.
+
+No legacy support is built in. The only exception is temporary tools that move existing apps and their data into the host, and those are removed after the moves.
+
+| Area | What ProjectPortal has | What the host does with it |
+| --- | --- | --- |
+| Apps | An app is a catalog entry: name, address, description, icon, color, listed or hidden, GitHub link, TodoBoard board link | An app points to UI pages and lambdas, with its own address or custom domain, all in the app’s `config.yaml`. This is the plane that maps an app’s pages to a website |
+| Catalog | Add, edit, delete; health check every 5 minutes and Check now; rotate key | Same screen; health comes from the app’s own lambdas and pages, and there are no per-app keys to rotate |
+| My projects | Search, personal tags, star, sort by recent or name, Open, Sign in (fresh login link), Join, Leave, own key, Board and GitHub buttons | The home screen after sign-in. Open needs no new link, because the sign-in is shared |
+| Access | Each app is open to all by default; switch a person off per app; admins always allowed | Per app, per group |
+| Manage app | Accounts on the app (new, guest view-only for a week, role, expiry, login link), invite links, API keys | Same screen, run directly |
+| Groups | A group is an instance; creating one makes it in each chosen app; group admin is `instance_admin` everywhere | A portal group becomes a host instance. Inside an instance, groups are sets of people that share apps and docs; sharing across instances is set per item |
+| Moves | Move an app instance, a person or one account between groups, journaled so a restart finishes or rolls back | Same, with the journal |
+| Directory | Everyone in an instance and their account in each app; refresh hourly; open as someone, set expiry, add an account, see devices and keys | One view; no refresh needed for host apps |
+| People | Suggests which app accounts are the same person, with reasons; confirm or Not the same; unplaced and service accounts | Not needed: one user record covers every app. A temporary tool matches old accounts during the moves |
+| Account data | Duplicate a person (with or without data), import data from someone, mirrors, account transfer | Works across all apps at once |
+| Theme share | One theme sent to every app the person uses | One theme by default |
+| Owner | Owner signs in to each app as its owner (`owner_sign_in`); owner 2FA; control keys per app | The owner is the host’s owner |
+| Audit | Audit log of what the portal did, per group | The host’s activity log |

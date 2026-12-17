@@ -1,0 +1,22 @@
+# Overview
+
+## Goal
+
+One host holds the shared parts of every app, so each app is just its lambdas and UI pages. Today each Go or Python web app needs its own database, user cookie and sign-in flow. With the host there is one sign-in for every app, and changes to auth and the rest happen once, in one package. Apps are easier to maintain and to build over time.
+
+- Self-hosted. No Cloudflare or other hosted platform.
+- Built once from the team go-webserver skill (Go, Fiber v3, bbolt).
+- Every part is swappable. Each part (the sandbox runner, language runtimes, storage) sits behind a small interface, and each choice in this plan is only the default.
+- The host is the main package: sign-in, sessions, users, sharing and storage. Lambdas are the core functionality. UI pages hold only what is unique to each app.
+- The interface that UI pages and lambdas use to reach the host is stable. When the host changes inside, no UI page or lambda needs an update, because none is pinned to host internals.
+- Status: theory only. Nothing is being built yet.
+- **Rollout**: get the host working, then build about two new apps on it. Keep improving it with those, and convert the existing apps only once it is ready.
+
+### Building blocks
+
+Each piece is isolated, so it can be reused.
+
+- **Lambda**: stands alone. It does not know which pages or apps use it.
+- **UI page**: stands alone. It happens to call some lambdas.
+- **App**: a name, an icon, an address and a list of pages and lambdas. It owns nothing, and the same page or lambda can be in several apps.
+- **Collection**: a named set of docs and files, such as all the cards in a todo app. It stands alone too, so several apps can use the same data (see [Collections and queries](05-data-and-encryption.md#collections-and-queries)).
