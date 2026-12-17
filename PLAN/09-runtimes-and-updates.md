@@ -14,7 +14,7 @@ The host reads functions from any Git remote (GitHub is the default), and the Gi
 
 * The host runs the latest commit by default. A `config.yaml` can pin a lambda to an older commit.
 * The host learns of new commits by a push webhook from the Git host, by polling on a timer, or both. Each is configurable per repo.
-* Users add repos through a page on the host or by API. Private repos need an access token for that Git host. It is a **host-only secret**: sealed with a subkey of the instance root key, used only by the host to fetch that repo, and never shown again or given to any page or lambda. It should be read-only and limited to that repo where the Git host allows it.
+* The owner adds repos through a page on the host or by API. Private repos need an access token for that Git host. It is a **host-only secret**: sealed with a subkey of the instance root key, used only by the host to fetch that repo, and never shown again or given to any page or lambda. It should be read-only and limited to that repo where the Git host allows it.
 
 ### Security updates
 
@@ -31,7 +31,7 @@ A lambda that nobody edits would otherwise keep the same base image and packages
 
 ### Safe releases
 
-- Dockerfile builds run inside a throwaway sandbox with limits on time, memory and network, never directly on the host. A build runs code from the repo (see [Building images](08-sandbox-and-limits.md#building-images)).
+- Dockerfile builds run inside a throwaway sandbox with limits on time, memory and network, never directly on the host. A build runs code from the repo (see [Building images](13-sandbox.md#building-images)).
 - Every page and lambda has its own live version. A new version takes traffic only after it builds and passes its health check. If it fails, the last good version keeps running and the owner is notified.
 - The health check runs the lambda with the sample input under `health` in its `config.yaml`, which must be safe to run at any time. With no sample, the host only checks that the image builds and `main` can be run, so a lambda is never called by surprise.
 - A page has no code to run on the host, so its check is that `index.html` is there, its `config.yaml` is valid and the lambdas it lists exist.
@@ -54,11 +54,12 @@ An update to the host touches every app at once, so it needs its own steps. On t
 
 1. **Build and test** the new version while the old one keeps running. The tests for the calling contract run here, so an update cannot break existing pages or lambdas unnoticed. If anything fails, it stops here and nothing has changed.
 2. **Take a backup**, which stays on the machine until a later one has reached Google Drive.
-3. **Let running calls finish.** Long jobs stop at a saved point and carry on after the update (see [Long jobs](07-calls-and-contract.md#long-jobs)). New calls get 503 with Retry-After until the host is back.
-4. **Swap**: stop the old version, then start the new one on the same data. The two never run together, because only one can have the data open.
+3. **Wait for long jobs, with every app still working.** Running jobs stop at a saved point and carry on after the update, and a keyed job gets up to 10 minutes to finish (see [Long jobs](10-calls-and-jobs.md#long-jobs)). New jobs wait in the queue until after the update. A new keyed job cannot be saved, so it gets 503 with Retry-After. Ordinary calls carry on as normal.
+4. **Swap**: from here new calls get 503 with Retry-After. Calls already running get up to 100 seconds to finish, the most any of them may take. Then the old version stops and the new one starts on the same data. The two never run together, because only one can have the data open.
 5. **Check** that the new version starts, opens its data, signs in a test user and runs a test lambda in a sandbox, all within 60 seconds by default. No one else’s calls are let in yet.
-6. **Open up, or go back.** If the check passes, calls are let in. If not, the old version starts again on the same data and the owner is told. Nothing needs converting back (see [Data without versions](05-data-and-encryption.md#data-without-versions)).
+6. **Open up, or go back.** If the check passes, calls are let in. If not, the old version starts again on the same data and the owner is told. Nothing needs converting back (see [Data without versions](06-data.md#data-without-versions)).
 
+- **What people see**: apps pause only during the swap and the check. The client library tries each refused call again by itself, with the same idempotency key, so a page waits a moment instead of showing an error. While neither version is running, Cloudflare answers 502, and the client library treats that the same way.
 - The old version’s image is always kept, so going back never needs a rebuild.
 - Going back never restores the backup, because that would lose newer data. The backup is only for data that was damaged.
 - Auto-deploy does not try a failed version again until the next push, which is what we want.

@@ -1,0 +1,51 @@
+# Calls and jobs
+
+## Calls
+
+A lambda takes JSON in and gives JSON out, not the raw HTTP request. The JSON includes a small context: who called, the call key, any doc keys passed for this call, and the address of the host. By default it goes in on stdin and comes out on stdout, so any language works.
+
+- **Reaching the host**: during a call, a lambda uses the host’s verbs by POST to a local address inside the sandbox, with the call key and the same envelope as everyone else (see [Calling contract](12-contract.md#calling-contract)). The runner carries it to the host: vsock on Firecracker, a local socket on other runners. It needs no entry in the allowed hosts list.
+- **Progress, logs and streams** use the same address. Anything on stderr also goes to the logs. Stdout is only for the result.
+- **Warm lambdas** read one line of JSON per call on stdin and write one line back, one call at a time. A warm sandbox that has handled a call serves only that same user, in that same instance, so nothing left in memory reaches anyone else. A call that carries a doc key always gets a fresh sandbox, so the key never outlives the call.
+
+- Anything can call a lambda. Lambdas are not tied to particular docs in config; the caller brings the keys.
+- Lambdas can call other lambdas, but only through the host, which checks the key and logs the call. A lambda lists the lambdas it calls in its own `config.yaml`, so a page lists only the ones it calls itself. For each call the host makes a new call key: it reaches only the lambdas on that list, and never more docs or rights than the caller had. The one exception is lambda-only docs, such as secrets: a lambda opens the ones that list it, whoever calls. A chain never gets more access than whoever started it. Doc keys go further only if the lambda passes them on. A depth limit stops loops.
+- Explicit calls from UI pages are the main path, to keep logic deterministic and declarative. Doc-change triggers are an opt-in option, not something to rest on (see [Schedules and triggers](#schedules-and-triggers)).
+- **Locks**: a lock always expires, after 30 seconds by default, and the lambda can renew it while it works. The host releases it when the call ends for any reason, including a crash. Each lock comes with a number that goes up every time it is taken. A doc write can carry that number, and the host refuses it with 409 if someone else has taken the lock since, so a slow lambda cannot overwrite newer work.
+- On failure or timeout, the default is to return the error. Retries and timeout are set in `config.yaml`. Retries reuse the call’s idempotency key, so a call that finished is not run again. A call that crashed partway may run again, so lambdas with outside effects must handle a repeat.
+- Big files do not go in the JSON. The caller uploads first through the files verbs (start, send, finish) and passes the lambda a file ID. Storage behind the files verbs is swappable.
+
+## Long jobs
+
+A call that waits for its result gets 100 seconds at most (see [Reaching the host](03-routes-and-pages.md#reaching-the-host)). Anything longer runs as a job: the caller gets a job ID right away, and the job keeps going after the page is closed.
+
+- **Maximum run time**: 15 minutes by default. A lambda’s `config.yaml` can ask for more, up to a cap the owner sets (24 hours by default).
+- **Saving its place**: a job can save a small JSON note as it works, such as “page 340 of 900”. If the job has to start again, it gets its last note with the input and carries on from there.
+- **Restarts do not lose jobs**: before an update, the host asks each job to stop and gives it 30 seconds to save its place. After the update, or a crash, it starts the job again under the same job ID. A job that saves no notes starts from the beginning, so it must handle a repeat.
+- **Keyed calls are the exception**, because their input and keys are never written to disk. An update waits up to 10 minutes for them by default, while every app keeps working, and then ends them with an error. A crash ends them at once.
+- **Big jobs split well**: an import of 900 items can be one job that starts a small call for each. They run side by side in the fair queue, and only the ones that fail are tried again.
+- **Progress**: a page can show how far a job is, show its log and cancel it.
+- **Nothing runs forever**: a lambda that has to keep checking something is a schedule (see [Schedules and triggers](#schedules-and-triggers)).
+
+## Schedules and triggers
+
+A schedule runs a lambda at set times. A trigger runs one when a doc changes. Nobody is at the screen for either, so both follow the same rules:
+
+- **Whose rights**: each one belongs to one instance and acts for the person who made it. It pauses if that person is removed, or can no longer open an app that has the lambda.
+- **What it can reach**: only the collections chosen when it was made, and never an end-to-end doc, unless host escrow is on.
+- **Its key**: the host makes one for it, and the key never leaves the host.
+- **Managing them**: each person can list, run now, pause, change and delete their own, on the host’s screen or from a page. An admin sees all of them in the instance.
+
+**Schedules**
+
+- **When**: a repeating time, such as every weekday at 9, or one set time, such as a reminder. The most often is once a minute.
+- **Time zone**: each schedule has one, which starts as its maker’s own. 9:00 stays 9:00 when the clocks change. A time that the change skips runs right after it, and a time that comes twice runs once.
+- **Overlaps and misses**: if the last run is still going, the next one is skipped. If the host was down, a missed run happens once when it is back.
+
+**Triggers**
+
+- **What sets one off**: a doc being made, changed or deleted in one collection. It can match only on the routing metadata, such as the owner, never on what is in the doc.
+- **What the lambda gets**: the doc’s ID, its revision and what happened. It reads the doc itself if it needs to.
+- **Quick changes are joined**: several changes to one doc in a few seconds start one run, with the newest revision.
+- **Repeats**: after a crash the same change can start a run twice, so the lambda must handle a repeat.
+- **No loops**: a trigger is not set off by a change that its own run made. The depth limit on calls stops longer loops, such as two triggers setting each other off.

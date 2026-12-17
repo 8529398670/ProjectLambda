@@ -1,4 +1,4 @@
-# Sandbox and limits
+# Sandbox
 
 ## Sandbox and network
 
@@ -8,7 +8,7 @@ Each lambda runs walled off in a sandbox, and the sandbox is a pluggable runner.
 
 * Firecracker gives a real hardware VM boundary. Its jailer also locks down the VM process.
 * Run the host in a Docker container first. Bare metal fits better once it has a machine of its own (Linux with KVM, virtualization on in BIOS).
-* **First machine**: the first version shares the current deployment computer with the live apps. It has KVM, 8 threads and 32 GB of memory, but its main disk is 80% full with 88 GB free (Dec 17, 2026), so the project is capped at about 20 GB. Its second drive, mounted at `/mnt/storage`, is unstable and not used: reads and writes on it stalled 20 times in one night. So the top-level `config.yaml` sets a ceiling on the memory and CPU all sandboxes use together, and on the size of the image cache. When the cache is full, the least recently used images go first, never a live version or the last good one. A machine of its own can come later.
+* **First machine**: the first version shares the current deployment computer with the live apps. It has KVM, 8 threads and 32 GB of memory, but its main disk is 80% full with 88 GB free (Dec 17, 2026), so the project is capped at about 20 GB. Its second drive, mounted at `/mnt/storage`, is unstable and not used: reads and writes on it stalled 20 times in one night. So the host’s `config.yaml` sets a ceiling on the memory and CPU all sandboxes use together, on the size of the image cache, and on all the disk the host uses (see [When the disk fills up](06-data.md#when-the-disk-fills-up)). When the cache is full, the least recently used images go first, never a live version or the last good one. A machine of its own can come later.
 * Fresh lambdas get a new sandbox per call. Warm lambdas keep their sandbox between calls from the same user. Both start faster from ready sandboxes (see [Keeping lambdas warm](#keeping-lambdas-warm)).
 * The sandbox image is built from the lambda’s Dockerfile, or is the default base image. The build runs inside a throwaway VM, never with the machine’s own Docker (see [Building images](#building-images)), and Firecracker boots the result as the VM’s disk.
 * Local disk is temp scratch only, optional in `config.yaml`. It is gone when the sandbox stops.
@@ -63,12 +63,3 @@ The host learns which lambdas are used most, and when, and keeps those ready. Th
 - **Used sandboxes** stay for 5 minutes after that user’s last call by default.
 - **Override**: `config.yaml` can say always ready or never ready. Always ready counts against the owner’s limits.
 - **Snapshots (optional, later)**: Firecracker can save a started sandbox to disk and restore it much faster than a cold start. A snapshot is only taken before the first call, so it holds no one’s data. Each restored copy needs new randomness and the right time before it runs. Snapshots use disk, so they count toward the image cache ceiling.
-
-## Users, limits and secrets
-
-The host is multi-user, and portal-style management is built into its main interface, not a separate project portal. It has nested instances, apps and groups. Users can be transferred and things shared, also across instances, and each of these is configurable per item. Users and sign-in links come from the go-webserver template, and each user's repos hang off their account. Lambdas, pages and collections stand alone inside an instance, and an app is only a list that points to pages and lambdas, so any of them can be reused in several apps.
-
-- Each user has limits (memory, running lambdas). The owner or instance admin sets the defaults. A `config.yaml` can ask for more, but never past the user's cap.
-- CPU, disk, call rate and job queue length are capped too. When the machine is full, calls wait in a fair queue per user, then get 429, so one busy app cannot starve the rest.
-- Secrets (API keys and the like) use the lambda-only mode: host-readable, each with its own key, opened only by the lambdas listed.
-- Logs and output are kept by the host and viewable there. Each `config.yaml` caps how long they are kept.

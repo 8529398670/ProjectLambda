@@ -1,6 +1,6 @@
 # Self-hosted serverless host plan
 
-Dec 15, 2026
+Updated Dec 17, 2026
 
 The plan is split into parts, in reading order.
 
@@ -10,10 +10,17 @@ The plan is split into parts, in reading order.
 | [Functions and repos](02-functions-and-repos.md) | [Functions](02-functions-and-repos.md#functions), [Repos and layout](02-functions-and-repos.md#repos-and-layout) |
 | [Routes and UI pages](03-routes-and-pages.md) | [Routes and names](03-routes-and-pages.md#routes-and-names), [Reaching the host](03-routes-and-pages.md#reaching-the-host), [UI pages](03-routes-and-pages.md#ui-pages) |
 | [Sign-in and threat model](04-sign-in-and-threats.md) | [Sign-in and session keys](04-sign-in-and-threats.md#sign-in-and-session-keys), [Threat model](04-sign-in-and-threats.md#threat-model) |
-| [Data and encryption](05-data-and-encryption.md) | [Data, keys and E2EE](05-data-and-encryption.md#data-keys-and-e2ee), [Data without versions](05-data-and-encryption.md#data-without-versions) |
-| [Runtimes and updates](06-runtimes-and-updates.md) | [Runtimes and dependencies](06-runtimes-and-updates.md#runtimes-and-dependencies), [Updates](06-runtimes-and-updates.md#updates) |
-| [Calls and contract](07-calls-and-contract.md) | [Calls](07-calls-and-contract.md#calls), [Interface verbs](07-calls-and-contract.md#interface-verbs), [Calling contract](07-calls-and-contract.md#calling-contract) |
-| [Sandbox and limits](08-sandbox-and-limits.md) | [Sandbox and network](08-sandbox-and-limits.md#sandbox-and-network), [Users, limits and secrets](08-sandbox-and-limits.md#users-limits-and-secrets) |
-| [Features from existing projects](09-existing-features.md) | [Taken from the webserver spec](09-existing-features.md#taken-from-the-webserver-spec), [Taken from ProjectPortal](09-existing-features.md#taken-from-projectportal) |
-| [Operations](10-operations.md) | [Local development](10-operations.md#local-development), [Alerts](10-operations.md#alerts), [Removing apps and users](10-operations.md#removing-apps-and-users), [Backups and recovery](10-operations.md#backups-and-recovery) |
-| [Build order and later](11-build-order-and-later.md) | [Build order](11-build-order-and-later.md#build-order), [Later](11-build-order-and-later.md#later) |
+| [People and permissions](05-people-and-permissions.md) | [Instances and groups](05-people-and-permissions.md#instances-and-groups), [Roles](05-people-and-permissions.md#roles), [Who can open an app](05-people-and-permissions.md#who-can-open-an-app), [Limits and secrets](05-people-and-permissions.md#limits-and-secrets), [Removing a user](05-people-and-permissions.md#removing-a-user) |
+| [Data](06-data.md) | [Collections and queries](06-data.md#collections-and-queries), [Files](06-data.md#files), [Data without versions](06-data.md#data-without-versions), [How long things are kept](06-data.md#how-long-things-are-kept) |
+| [Encryption](07-encryption.md) | [Data, keys and E2EE](07-encryption.md#data-keys-and-e2ee), [Key libraries](07-encryption.md#key-libraries), [Key hierarchy and instances](07-encryption.md#key-hierarchy-and-instances), [Doc keys in lambda calls](07-encryption.md#doc-keys-in-lambda-calls), [Host escrow (owner setting)](07-encryption.md#host-escrow-owner-setting) |
+| [Access and sharing](08-access-and-sharing.md) | [Access modes](08-access-and-sharing.md#access-modes) |
+| [Runtimes and updates](09-runtimes-and-updates.md) | [Runtimes and dependencies](09-runtimes-and-updates.md#runtimes-and-dependencies), [Updates](09-runtimes-and-updates.md#updates) |
+| [Calls and jobs](10-calls-and-jobs.md) | [Calls](10-calls-and-jobs.md#calls), [Long jobs](10-calls-and-jobs.md#long-jobs), [Schedules and triggers](10-calls-and-jobs.md#schedules-and-triggers) |
+| [Outside services](11-outside-services.md) | [Incoming webhooks](11-outside-services.md#incoming-webhooks), [Connected accounts](11-outside-services.md#connected-accounts), [Notifications](11-outside-services.md#notifications), [Claude connectors](11-outside-services.md#claude-connectors) |
+| [Contract](12-contract.md) | [Interface verbs](12-contract.md#interface-verbs), [Live updates and channels](12-contract.md#live-updates-and-channels), [Calling contract](12-contract.md#calling-contract) |
+| [Sandbox](13-sandbox.md) | [Sandbox and network](13-sandbox.md#sandbox-and-network) |
+| [Config reference](14-config-reference.md) | [Which file is which](14-config-reference.md#which-file-is-which), [Page](14-config-reference.md#page), [Lambda](14-config-reference.md#lambda), [App](14-config-reference.md#app), [Collection](14-config-reference.md#collection), [Host](14-config-reference.md#host) |
+| [Features from existing projects](15-existing-features.md) | [Taken from the webserver spec](15-existing-features.md#taken-from-the-webserver-spec), [Taken from ProjectPortal](15-existing-features.md#taken-from-projectportal) |
+| [Operations](16-operations.md) | [Local development](16-operations.md#local-development), [Alerts](16-operations.md#alerts), [Removing apps, pages and lambdas](16-operations.md#removing-apps-pages-and-lambdas) |
+| [Backups and exports](17-backups-and-exports.md) | [Backups and recovery](17-backups-and-exports.md#backups-and-recovery), [App export and import](17-backups-and-exports.md#app-export-and-import) |
+| [Build order and later](18-build-order-and-later.md) | [Build order](18-build-order-and-later.md#build-order), [Later](18-build-order-and-later.md#later) |

@@ -4,13 +4,13 @@
 
 One host holds the shared parts of every app, so each app is just its lambdas and UI pages. Today each Go or Python web app needs its own database, user cookie and sign-in flow. With the host there is one sign-in for every app, and changes to auth and the rest happen once, in one package. Apps are easier to maintain and to build over time.
 
-- Self-hosted, and always behind a Cloudflare tunnel. The tunnel only carries the traffic: code and data stay on the host, and the host never handles HTTPS or certificates itself (see [Reaching the host](03-routes-and-pages.md#reaching-the-host)).
-- No data versions and no migrations, ever (see [Data without versions](05-data-and-encryption.md#data-without-versions)).
+- Self-hosted, and always behind a Cloudflare tunnel. The tunnel only carries the traffic: code and data stay on the host, and the host never handles domains, HTTPS or certificates itself (see [Reaching the host](03-routes-and-pages.md#reaching-the-host)).
+- No data versions and no migrations, ever (see [Data without versions](06-data.md#data-without-versions)).
 - Built once from the team go-webserver skill (Go, Fiber v3, bbolt).
 - Every part is swappable. Each part (the sandbox runner, language runtimes, storage, notification senders) sits behind a small interface, and each choice in this plan is only the default.
 - The host is the main package: sign-in, sessions, users, sharing and storage. Lambdas are the core functionality. UI pages hold only what is unique to each app.
 - The interface that UI pages and lambdas use to reach the host is stable. When the host changes inside, no UI page or lambda needs an update, because none is pinned to host internals.
-- Status: theory only. Nothing is being built yet.
+- Status: planning. Nothing is built yet, but running and building lambdas in Firecracker has been tested on the first machine (see [Sandbox](13-sandbox.md#firecracker-in-docker)).
 - **Rollout**: get the host working, then build about two new apps on it. Keep improving it with those, and convert the existing apps only once it is ready.
 
 ### Building blocks
@@ -19,5 +19,6 @@ Each piece is isolated, so it can be reused.
 
 - **Lambda**: stands alone. It does not know which pages or apps use it.
 - **UI page**: stands alone. It happens to call some lambdas.
-- **App**: a name, an icon, an address and a list of pages and lambdas. It owns nothing, and the same page or lambda can be in several apps.
-- **Collection**: a named set of docs and files, such as all the cards in a todo app. It stands alone too, so several apps can use the same data (see [Collections and queries](05-data-and-encryption.md#collections-and-queries)).
+- **App**: a name, an icon, one or more addresses, and a list of pages and lambdas. It is set up once, owns nothing and runs nothing by itself. The same page or lambda can be in several apps.
+- **Collection**: a named set of docs and files, such as all the cards in a todo app. It stands alone too, so several apps can use the same data (see [Collections and queries](06-data.md#collections-and-queries)).
+- **Instance**: one set of people with their own walled-off data, such as a lab or a family. The same app can serve several, and none sees another’s data (see [People and permissions](05-people-and-permissions.md#instances-and-groups)).
