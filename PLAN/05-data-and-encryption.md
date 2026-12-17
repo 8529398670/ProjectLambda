@@ -120,7 +120,7 @@ The owner can let the host read everything, except docs that an exempt user is i
   1. The owner confirms who the person is, outside the app.
   2. The owner sends a new sign-in link and resets 2FA if it was lost too. The new device makes a new user key.
   3. The host uses its wraps to open the group and doc keys the person had access to, and wraps them for the new user key. Docs with no host wrap need another member to share them again.
-  4. The owner’s device signs the recovery statement (see Signed device and access lists), so the person’s write rights carry over.
+  4. The owner’s device signs the recovery statement (see [Signed device and access lists](#signed-device-and-access-lists)), so the person’s write rights carry over.
   5. The old devices and sessions are revoked, and the recovery is recorded in the activity log.
 - **Shown to users**: an owner setting (for example `encryption.show_escrow`), set per instance or per user, has two values:
   1. `shown`: pages tell users that escrow is on.
