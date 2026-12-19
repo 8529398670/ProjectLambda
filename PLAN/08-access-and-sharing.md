@@ -50,4 +50,5 @@ The table describes end-to-end docs. On a host-readable doc the person holds no 
 - **Send links** are for things like an RSVP or a short form. The maker of the drop box makes the link, and can set an end date and a highest number of entries, or stop it at any time. Each link has a rate limit and a size limit. Files are refused unless the maker allows them, and everything sent counts toward the maker’s storage.
 - **Drop box entries** are stored one by one beside the doc, so a busy box does not run into the size limit of a doc. A trigger on the collection can react to a new entry, for example to send a notification.
 - A key once given cannot be taken back from what was already read. Revoking means the host stops serving at once, and the doc gets a new key the next time it is written. On an end-to-end doc, only a member’s device can make that key.
+- **Undo**: sharing can be undone, which takes the share back. Taking access away cannot (see [What cannot be undone](19-undo-and-history.md#what-cannot-be-undone)).
 - Each mode is set per doc or per share, and a group can set a default.

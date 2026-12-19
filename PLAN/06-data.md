@@ -65,7 +65,7 @@ There is one kind of file, whatever its size. A file has its own key and never c
 
 - **Attached to a doc**: the file follows the doc. Whoever can open the doc can open the file, through a share, a group or a view link, with nothing more to set. It is end-to-end when the doc is.
 - **Deleting and restoring**: the file goes to the trash with its doc, and comes back with it.
-- **Old copies**: a file stays as long as any kept copy of the doc still uses it, so undo never brings back a broken picture.
+- **Old copies**: a file stays as long as any kept copy of the doc still uses it, or an action that can still be undone needs it, so undo never brings back a broken picture.
 - **Name**: the name is kept beside the contents, so a file can be renamed without a new upload. The name of an end-to-end file is sealed like its contents.
 - **Never run as a page**: the host sends every file as a download, never as a web page, so an uploaded HTML file cannot run as part of the app. A page can still show pictures and videos, because showing them runs nothing.
 - **On its own**: the file has its own owner and sharing, like a doc.
@@ -101,7 +101,7 @@ A field that is no longer used stays in the docs that have it, which does no har
 | list, query | See above |
 | batch write | Does several of these together, all or nothing, up to the [size limits](#size-limits). If one is refused, none happen |
 | watch | Follows a doc, a query or a whole collection (see [Live updates and channels](12-contract.md#live-updates-and-channels)) |
-| revisions, undo | Shows earlier copies of a doc, and goes back to one |
+| revisions, go back to one | Shows earlier copies of a doc, and goes back to one. Undoing a single action is separate (see [Undo and history](19-undo-and-history.md)) |
 
 **End-to-end docs** have the same verbs. The host cannot see their fields, so the shell opens the doc, makes the change and saves it. If someone else saved first, it gets the new copy and makes the change again by itself. In a keyed call, the host does this in memory.
 
@@ -121,18 +121,21 @@ Past a limit, the answer is 413, with the limit and the size that was sent. Anyt
 
 ## How long things are kept
 
-These are the defaults. A collection’s settings can change the first two for its own docs, and the rest are changed where the table says.
+These are the defaults. A collection’s settings can change the first three for its own docs, and the rest are changed where the table says.
 
 | What | Kept for | Changed in |
 | --- | --- | --- |
 | Old copies of a doc | All of them for 30 days, then one a day for a year. The newest is always kept. While one person keeps saving the same doc, one copy is kept for each 5 minutes, so autosave does not fill the disk | The collection |
+| Actions, for undo and history | 30 days (see [Undo and history](19-undo-and-history.md#how-long-it-lasts)) | The collection |
 | Trash | 30 days, then deleted for good. Anyone who can delete a doc can also empty it from the trash sooner | The collection |
 | A removed collection or instance | 30 days, then deleted for good | The host’s `config.yaml` |
-| Attached files | As long as their doc, and any kept copy of it that uses them | |
+| Attached files | As long as their doc, and any kept copy or action that uses them | |
 | Uploads that never finished | 24 hours | The host’s `config.yaml` |
 | Job results | 7 days. After that the host answers 410 | The lambda’s `config.yaml` |
 | Results kept for an idempotency key | 24 hours | The host’s `config.yaml` |
 | Logs and output | 30 days | The page’s or lambda’s `config.yaml` |
+| Each person’s notification list | 30 days | The host’s `config.yaml` |
+| Live updates, for a device that comes back | 24 hours. After that it compares revisions (see [Coming back](20-offline.md#coming-back)) | The host’s `config.yaml` |
 | Activity log | 1 year | The host’s `config.yaml` |
 | Lambda images | The live one and the last good one always, older ones until the image cache is full | The host’s `config.yaml` |
 

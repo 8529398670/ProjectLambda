@@ -1,0 +1,84 @@
+# Offline and reconnecting
+
+An app keeps working when the connection drops, and catches up by itself when it is back. The shell and the client library do this for every app. A short host update or a tunnel that is down looks the same to a page, so saving does not stop then either.
+
+## Working offline
+
+- **What is saved on the device**: the shell, the files of pages used recently, and the docs those pages read. They are sealed with a key that the browser keeps and does not let scripts copy out. Files attached to docs are saved once they have been opened, if there is room.
+- **Opening an app**: one that was used recently opens with no connection and shows the last data it had, with the time it is from.
+- **Changing things**: doc changes and uploads go into a waiting list on the device, and the screen shows them at once. The bar says, for example, “Offline, 3 changes waiting”. The person can open the list and drop any of them.
+- **Undo** takes a waiting change off the list. Undoing something the host already has waits like any other change. The [History panel](19-undo-and-history.md#history-panel) shows only what is on the device.
+- **Queries** run over the saved docs, and the answer says that it may not be complete.
+- **Lambdas cannot run.** A call fails at once with the code `offline`. A page can mark a call to run later, and it is then sent as a job once the connection is back. A [keyed call](07-encryption.md#doc-keys-in-lambda-calls) is never saved, so it cannot wait.
+- **Read only**: [collections that only lambdas write](06-data.md#collections-that-only-lambdas-write), because only the lambda knows the rules.
+- **Needs a connection**: sharing, groups, keys and sign-in.
+- **Noticing**: the library goes by the host’s heartbeats and its answers, not by what the browser says about the network, which can be wrong.
+
+## Coming back
+
+The library does these in order, with no action from the person:
+
+1. **Check the session.** If it has ended, the waiting changes stay sealed on the device until the same person signs in again. A revoked device is different (see [Privacy and limits](#privacy-and-limits)).
+2. **Catch up.** Live updates carry on from the last event the device saw. If that is older than the host keeps (24 hours by default), the library sends the revision numbers it has and loads only the docs that changed or went away.
+3. **Send the waiting changes**, oldest first. If one is refused, later changes to the same docs wait with it, and the others still go.
+4. **Go live.** The bar says that everything is saved, or what needs a decision.
+
+- **Nothing is applied twice.** Each waiting change has its action’s ID and its own number within that action, which the host remembers for as long as it keeps the [action](19-undo-and-history.md#how-long-it-lasts). A retry after a lost answer gets the first answer again. A change that waited longer than that is shown to the person before it is sent.
+- **One tab sends.** With several tabs open, one does the sending and the others follow it.
+- **Not all at once**: after an outage, each device waits a short random time before it returns. Catching up and sending go in batches, so they fit in the person’s request limit.
+- **Running jobs**: a job does not stop when its caller goes offline. The page gets the output it missed, up to the last 1 MB, and the result when the job is done. For a keyed job, that output is sealed to the caller and kept only in memory.
+- **A call that was waiting for its answer**: it finishes on the host, and the library asks again with the same idempotency key.
+- **Not replayed**: who is typing and who is here.
+
+## Clashes
+
+A waiting change carries the revision it was based on. The host compares only the fields that the change names (see [On every call](12-contract.md#on-every-call)). For end-to-end docs, the shell does it.
+
+| What happened meanwhile | Result |
+| --- | --- |
+| Someone changed other fields | Both stay |
+| Both added to a number, or changed a list | Both count |
+| Someone changed the same field | The collection’s `clash` setting decides |
+| Someone deleted the doc | The person is asked: restore it with their change, or drop the change |
+| The doc was replaced as a whole, or the host does not know the revision it was based on, after a long wait or a restored backup | Counts as a change to every field |
+| The person may no longer change the doc | Refused. They can copy out what they wrote |
+
+| `clash` | What happens to the same field |
+| --- | --- |
+| `ask` (the default) | The saved value stays. The person sees both side by side and picks |
+| `last` | The change that arrives last wins |
+| `first` | The saved value stays, and the person is told that theirs was not used |
+
+Whichever value is not used is kept in the history, so it can still be picked later. Changes that need a decision stay in the bar, and also go in the person’s [notification list](11-outside-services.md#notifications).
+
+## What an admin can set
+
+| Setting | What it decides | Default |
+| --- | --- | --- |
+| `offline` on an app or collection, `offline.mode` on an instance | `edit`: open and change things offline. `read`: open and look. `off`: nothing is saved on devices | `edit` |
+| `offline.keep_for`, for the instance | How long saved data opens without reaching the host | 7 days |
+| `offline.max_size`, for the instance | The most space one device uses for the instance | 500 MB |
+| `clash`, for a collection | See [Clashes](#clashes) | `ask` |
+
+- The strictest one wins, so a collection set to `off` is never saved on a device, whichever app uses it.
+- Turning it off deletes what devices have saved, each the next time it reaches the host. Changes already waiting are sent first.
+- Past `keep_for`, the saved docs are deleted, but waiting changes never are.
+- Over `max_size`, the docs used longest ago go first. If waiting changes alone fill it, the page says that nothing more can be saved, before the person writes more.
+
+## Privacy and limits
+
+- **Signing out** deletes everything saved on the device. If changes are still waiting, the person is asked first.
+- **A revoked device or a removed person**: everything saved there is deleted at the next contact with the host, and waiting changes are refused. Until that contact, someone who holds the unlocked device can read what is on it. The time limit relies on the device’s own clock, so it does not stop a determined person.
+- **Access that ended**: a doc the person can no longer read is deleted from the device in the same way. A share with an end date is deleted at that date.
+- **Shared computers**: “This is a shared computer” at sign-in saves nothing there.
+- **View links and send links** save nothing.
+- **Safari** can delete saved data, waiting changes included, after 7 days without use (see [Data, keys and E2EE](07-encryption.md#data-keys-and-e2ee)). Apps on the home screen are exempt. The shell asks the browser to keep its data, and suggests the home screen when changes are waiting there.
+- **Sending needs the app open** on an iPhone. Other browsers may send in the background, but the host does not count on it.
+
+## To test first
+
+None of this has been tried yet.
+
+- **Opening a page offline**: the shell can save itself with a service worker, but a locked frame probably cannot use one. The shell may then have to hand the page its saved files directly, including scripts that import other scripts, without loosening the [locked frame](03-routes-and-pages.md#the-shell). Where that does not work, a page that is already open still works offline, but one cannot be opened.
+- **Device notifications** while the app is closed (see [Notifications](11-outside-services.md#notifications)).
+- Both need Chrome, Firefox, Safari on a Mac, and a real iPhone with the host on its home screen.

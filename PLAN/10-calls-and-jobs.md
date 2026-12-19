@@ -16,6 +16,8 @@ A lambda takes JSON in and gives JSON out, not the raw HTTP request. The JSON in
 - Explicit calls from UI pages are the main path, to keep logic deterministic and declarative. Doc-change triggers are an opt-in option, not something to rest on (see [Schedules and triggers](#schedules-and-triggers)).
 - **Locks**: a lock always expires, after 30 seconds by default, and the lambda can renew it while it works. The host releases it when the call ends for any reason, including a crash. Each lock comes with a number that goes up every time it is taken. A doc write can carry that number, and the host refuses it with 409 if someone else has taken the lock since, so a slow lambda cannot overwrite newer work.
 - On failure or timeout, the default is to return the error. Retries and timeout are set in `config.yaml`. Retries reuse the call’s idempotency key, so a call that finished is not run again. A call that crashed partway may run again, so lambdas with outside effects must handle a repeat.
+- **Undo**: the doc changes a call makes belong to the action of the person who started it, and the host can undo them. A lambda with outside effects can name another lambda that undoes them (see [Actions by lambdas](19-undo-and-history.md#actions-by-lambdas)).
+- **Offline**: a call fails at once when there is no connection, unless the page marked it to run later (see [Working offline](20-offline.md#working-offline)).
 - Big files do not go in the JSON. The caller uploads first through the files verbs (start, send, finish) and passes the lambda a file ID. Storage behind the files verbs is swappable.
 
 ## Long jobs
@@ -27,7 +29,7 @@ A call that waits for its result gets 100 seconds at most (see [Reaching the hos
 - **Restarts do not lose jobs**: before an update, the host asks each job to stop and gives it 30 seconds to save its place. After the update, or a crash, it starts the job again under the same job ID. A job that saves no notes starts from the beginning, so it must handle a repeat.
 - **Keyed calls are the exception**, because their input and keys are never written to disk. An update waits up to 10 minutes for them by default, while every app keeps working, and then ends them with an error. A crash ends them at once.
 - **Big jobs split well**: an import of 900 items can be one job that starts a small call for each. They run side by side in the fair queue, and only the ones that fail are tried again.
-- **Progress**: a page can show how far a job is, show its log and cancel it.
+- **Progress**: a page can show how far a job is, show its log and cancel it. After a lost connection it gets the output it missed (see [Coming back](20-offline.md#coming-back)).
 - **Finding a job again**: a person can list their own jobs, running and finished, for as long as the results are kept. A page that was closed can pick up a result later. A keyed job has no saved log to show (see [Doc keys in lambda calls](07-encryption.md#doc-keys-in-lambda-calls)).
 - **Nothing runs forever**: a lambda that has to keep checking something is a schedule (see [Schedules and triggers](#schedules-and-triggers)).
 
@@ -51,7 +53,7 @@ A schedule runs a lambda at set times. A trigger runs one when a doc changes. No
 
 - **What sets one off**: a doc being made, changed or deleted in one collection, or a new entry in a drop box there. It can match only on the routing metadata, such as the owner, never on what is in the doc.
 - **Only what its maker can read**: a change to a doc that its maker cannot read does not set it off.
-- **What the lambda gets**: the doc’s ID, its revision and what happened. It reads the doc itself if it needs to.
+- **What the lambda gets**: the doc’s ID, its revision, what happened, and whether it was an undo or redo. It reads the doc itself if it needs to.
 - **Quick changes are joined**: several changes to one doc in a few seconds start one run, with the newest revision.
 - **Repeats**: after a crash the same change can start a run twice, so the lambda must handle a repeat.
 - **No loops**: a trigger is not set off by a change that its own run made. The depth limit on calls stops longer loops, such as two triggers setting each other off.

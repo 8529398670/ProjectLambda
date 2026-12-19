@@ -20,7 +20,7 @@ The go-webserver template and the webserver-spec skill already give each app the
 | Live | Server-sent events, `changes` topics for live screens | Backs watch, pub-sub and presence |
 | Ops | Maintenance mode, `/metrics` (Prometheus), health check, scheduled backups, per-instance export and restore, clean stop | One place for every app |
 | Config | `config.yaml` + `defaults.yaml`, apply modes, live reload, Settings screen | Host-wide; lambdas and pages keep their own `config.yaml` |
-| Frontend | Themes, `language.yaml` (all strings), shortcuts, undo, asset freshness, live reload, page-event tracking, About and announcement | Given to every UI page by the client library |
+| Frontend | Themes, `language.yaml` (all strings), shortcuts, undo, asset freshness, live reload, page-event tracking, About and announcement | Given to every UI page by the client library. Undo covers every change and works across devices (see [Undo and history](19-undo-and-history.md)) |
 | Docs | `/api/api.json` (OpenAPI), `api.md`, docs pages | Made for each lambda from its describe verb |
 | CLI | `manage` commands, control socket, Docker scripts, portable build, demo mode | One CLI for the host |
 | Portal | Portal contract v4, service account, capabilities list, conformance tests | Not kept. The host replaces the portal; no contract for outside apps |

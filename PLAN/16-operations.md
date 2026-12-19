@@ -7,7 +7,7 @@ The host has one set of screens for everything outside the apps. Home is at `/`,
 | Screen | What it is for | Who sees it |
 | --- | --- | --- |
 | Home | The apps you can open, with search, tags, stars and sorting | Everyone |
-| My account | Storage used, sessions, devices, passkeys, recovery key, API and connector keys, connected accounts, notification choices, theme | Everyone |
+| My account | Storage used, sessions, devices, passkeys, recovery key, API and connector keys, connected accounts, notifications (which devices and senders, quiet hours, and a test for each), theme | Everyone |
 | My sharing | Groups you are in, and the view links, send links and drop boxes you made | Everyone |
 | Jobs and schedules | Your jobs, schedules and triggers: progress, results, run now, pause, cancel | Everyone, for their own. Admins see every schedule and trigger in the instance |
 | Trash | Deleted docs and files that you may restore | Everyone |
@@ -30,7 +30,7 @@ One command runs the host on a laptop with a folder of lambdas and pages, using 
 
 ## Alerts
 
-The host tells the owner when something needs attention. Where alerts go and the limits that set them off are in the host’s `config.yaml`. They use the same senders as [notifications](11-outside-services.md#notifications).
+The host tells the owner when something needs attention. Where alerts go and the limits that set them off are in the host’s `config.yaml`. They use the same senders as [notifications](11-outside-services.md#notifications), and always go in the owner’s list as well.
 
 - Alerts cover low disk space, a failed backup or restore test, a failed build, a lambda that keeps failing, and a connected service that stopped working.
 - A small check on a different machine watches the host itself, because a host that is down cannot report it. It uses the host’s public address, so it also notices when the tunnel is down. The owner names that machine in the host’s `config.yaml`. Until then, the Host screen says that nothing is watching.

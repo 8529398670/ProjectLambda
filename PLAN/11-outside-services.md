@@ -24,12 +24,25 @@ A person can connect an outside account, such as Google, Microsoft or Spotify, a
 
 ## Notifications
 
-An app sends a notification with one verb, `notify`: a title, a text, and optionally a link and an urgency, to a person or a group. How it reaches them is a swappable sender, and every sender is optional.
+An app sends a notification with one verb, `notify`, to a person or a group. Each one goes into the person’s list on the host, and out through the senders they chose. Every sender is swappable and optional.
 
-- **Senders**: iPB, Pushover, and later a native app. iPB accepts Pushover’s request format, so one piece of code serves both, with a different address.
-- **Setting up**: the owner adds senders in the host’s `config.yaml`. Each person picks which ones they use, adds their own key, and can mute any app.
-- **No sender set up**: `notify` says which senders it reached, which can be none, and the app carries on.
-- **End-to-end docs**: a notification passes through the host and the sender, so for an end-to-end doc it can say that something changed, but never what.
+| Sender | Setting it up | Good to know |
+| --- | --- | --- |
+| Device: a phone, tablet or computer, through the browser (Web Push) | Nothing for the owner; the host makes its own keys. Each person turns it on once per browser, with a tap | The shell asks, so one yes covers every app. On an iPhone or iPad, the host has to be [on the home screen](https://webkit.org/blog/13878/web-push-for-web-apps-on-ios-and-ipados/) first. It is [sealed to the device](https://www.rfc-editor.org/rfc/rfc8291), so Apple, Google and Mozilla carry it but cannot read it |
+| Pushover | The owner adds it in the host’s `config.yaml`. Each person adds their own key | [Up to](https://pushover.net/api) 1,024 characters of text and 250 of title. Pushover can read it |
+| iPB | The same | It accepts Pushover’s request format, so the same code serves both, with a different address. Its limits still have to be checked |
+| A native app | Later | |
+
+- **What it holds**: a title and a text, and optionally a link, an urgency (`low`, `normal` or `high`), the doc it is about, a time after which it is pointless, and a tag. A newer one with the same tag takes the place of the older one in the list, and on devices where the sender can do that.
+- **Only for people who may see it**: if it names a doc, anyone who cannot read that doc is left out.
+- **Too long for a sender**: the text is cut, and the link opens the rest.
+- **The list**: the bar shows how many are unread, and the list keeps them for 30 days. It works with no sender at all, and something read on one device is read on all of them.
+- **Each person chooses**, for each app: which senders, the lowest urgency for each, or none at all. They can also set quiet hours in their own time zone, when only `high` gets through and the rest waits in the list. Until they choose, every sender they have set up is used.
+- **Already looking**: while the person has that app open in front of them, it shows there and the senders are skipped. They can turn this off.
+- **Sending**: notifications wait in a saved queue, so a restart loses none, and a failed one is tried again until it is out of date, a day by default. `notify` answers at once with the senders it will use, which can be none, and the app carries on.
+- **Devices that are gone**: when the push service says a browser no longer exists, the host removes it. The address a browser gives for push must be a public HTTPS one, never one on the local network.
+- **Limits**: each app can send one person 60 an hour by default. Past that they go only in the list.
+- **End-to-end docs**: the host writes the notification, so for an end-to-end doc it can say that something changed, but never what.
 - The host’s own alerts use the same senders (see [Alerts](16-operations.md#alerts)).
 
 ## Claude connectors

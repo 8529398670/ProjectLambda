@@ -55,6 +55,7 @@ health: {title: "Test card"}
 | `alias` | A readable name in place of the folder path | The folder path |
 | `run` | `fresh`: a new sandbox for each call. `warm`: kept between calls from the same user | `fresh` |
 | `jobs_only` | Always gives back a job ID, even to a `call` | `false` |
+| `undo` | The lambda that undoes and redoes what this one did (see [Actions by lambdas](19-undo-and-history.md#actions-by-lambdas)) | None, so the host undoes only its doc changes |
 | `timeout` | The longest a waiting call may take | 100 seconds, which is also the most |
 | `max_run` | The longest a job may take | 15 minutes, up to the owner’s cap |
 | `retries` | How many times to try again after a failure | 0 |
@@ -96,6 +97,7 @@ lambdas:
 | `lambdas` | Lambdas to show with the app and offer on its Claude connector | Only those its pages list |
 | `icon`, `color`, `description` | How it looks on the home screen | Plain |
 | `listed` | Whether it shows on the home screen | `true` |
+| `offline` | `edit`, `read` or `off` (see [What an admin can set](20-offline.md#what-an-admin-can-set)) | `edit`. The strictest of the app, instance and collection wins |
 | `links` | Other links to show with it, such as its repo or its board | None |
 
 Who in an instance can open the app is not in this file. An admin sets it on the host’s screen, for their own instance.
@@ -118,6 +120,9 @@ limits: {memory: 2GB, running: 10, storage: 2GB}
 | `limits.requests` | How many requests a minute one person can make from pages, scripts and connectors | The host’s |
 | `limits.queue` | How many calls and jobs one person can have waiting | The host’s |
 | `webhooks` | The outgoing webhooks a callback can use, each with a name and an address. The host keeps their signing secrets | None |
+| `offline.mode` | `edit`, `read` or `off`, for every app in the instance | `edit` |
+| `offline.keep_for` | How long data saved on a device opens without reaching the host | 7 days |
+| `offline.max_size` | The most space one device uses for the instance | 500 MB |
 | `encryption.host_escrow`, `encryption.show_escrow` | As for the host, for this instance only. Only the owner can change these | The host’s |
 
 ## Collection
@@ -151,7 +156,10 @@ written_by: [tools/lambdas/play-turn]
 | `storage` | With `written_by`, how much the collection can store | The host’s limit for one person |
 | `join_saves` | How long one person’s saves of the same doc count as one old copy. `0` keeps every save | 5 minutes |
 | `keep_copies` | How long old copies of docs are kept | All for 30 days, then one a day for a year |
+| `keep_undo` | How long actions can be undone and seen in the history | 30 days |
 | `keep_trash` | How long the trash is kept | 30 days |
+| `offline` | `edit`, `read` or `off`. With `written_by`, `edit` counts as `read` | `edit` |
+| `clash` | What happens when an offline change meets a newer value in the same field: `ask`, `last` or `first` (see [Clashes](20-offline.md#clashes)) | `ask` |
 
 ## Host
 
@@ -174,7 +182,8 @@ written_by: [tools/lambdas/play-turn]
 | Updates | How often images are rebuilt, and the hosts a build may reach | Monthly; the usual package sites |
 | Updating the host | How long it waits for keyed jobs, and how long the check may take | 10 minutes, 60 seconds |
 | Keeping | Unfinished uploads, idempotency results, the activity log, and removed collections and instances | 24 hours, 24 hours, 1 year, 30 days |
-| Notifications | The senders, such as iPB and Pushover | None |
+| Notifications | Whether devices can be notified, the other senders, such as iPB and Pushover, how long the list is kept, how long a failed one is tried again, and the most one app can send a person | Devices on, no others; 30 days; 1 day; 60 an hour |
+| Coming back online | How long live updates are kept for a device that was away, and how much of a job’s output | 24 hours, 1 MB |
 | Alerts | Where they go, and the limits that set them off | The owner |
 | Backups | Where they go, and how many are kept | Google Drive; 7 daily, 4 weekly and 12 monthly |
 | Encryption | `encryption.host_escrow` and `encryption.show_escrow` (see [Host escrow](07-encryption.md#host-escrow-owner-setting)) | Off; the second has to be chosen when the first is turned on |

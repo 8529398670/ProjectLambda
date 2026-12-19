@@ -7,18 +7,20 @@ The host has one fixed set of verbs, like the sandbox runner, and no API version
 | Side | Group | Verbs |
 | --- | --- | --- |
 | Anyone → lambda | Calls | call (wait for the result), start (get a job ID now), status, result, cancel, stream, read a job’s log, describe (what the lambda takes and returns), list my jobs (running and finished) |
-| Lambda → host | Docs | every doc verb in [Data without versions](06-data.md#data-without-versions), except undo and watch |
+| Lambda → host | Docs | every doc verb in [Data without versions](06-data.md#data-without-versions), except watch and going back to an earlier copy |
 | Lambda → host | Files | put (a small file in one request), upload in pieces (start, send, ask which pieces arrived, finish, cancel), get (with byte ranges), get details (name, size, type) without downloading, list, rename, attach to a doc, detach, delete, restore, delete for good, list the trash |
 | Lambda → host | Calls | the same call verbs as anyone, limited to the lambdas in its `config.yaml` |
 | Lambda → host | Schedules | make one for the caller, and list, change or delete the ones it made (see [Schedules and triggers](10-calls-and-jobs.md#schedules-and-triggers)) |
 | Lambda → host | People | who called me (user, groups, role, time zone, instance), can I (permission check), look up users and groups, as far as the caller can see them |
 | Lambda → host | Other | get a secret, get a token for a connected account, notify, log, report progress, save its place in a job, send a stream chunk, was I cancelled, publish to a channel, take, renew and release a lock |
 | Lambda → host | Sharing | share and unshare, only for docs in a [collection it writes](06-data.md#collections-that-only-lambdas-write) |
-| API key → host | Most of what a page has | the same doc, file, call, schedule, trigger, sharing, view link, drop box, group, live and notification verbs as a page, and who am I (see [API keys and scripts](#api-keys-and-scripts)) |
+| API key → host | Most of what a page has | the same doc, file, call, schedule, trigger, sharing, view link, drop box, group, live, history and notification verbs as a page, and who am I (see [API keys and scripts](#api-keys-and-scripts)) |
 | UI page → host | Session and auth | who am I (user, groups, role, time zone, instance), sign out, can I (permission check), invite by sign-in link, switch instance; the session key refreshes by itself |
 | UI page → host | Lambdas | the same call verbs as above, limited to the page’s `config.yaml` |
 | UI page → host | Schedules and triggers | make, list mine, run now, pause, turn back on, change, delete |
 | UI page → host | Docs | every doc verb in [Data without versions](06-data.md#data-without-versions) |
+| UI page → host | History | undo, redo, group changes into one action with a label, list actions, read as of a moment, go back to a point, can this be undone (see [Undo and history](19-undo-and-history.md)) |
+| UI page → host | Offline | am I online, list my waiting changes, drop one, settle a clash, mark a call to run later (see [Offline](20-offline.md)). The library answers these itself |
 | UI page → host | Files | the same file verbs as a lambda. An upload in pieces can resume, and byte ranges allow lazy loading |
 | UI page → host | Keys | encrypt and decrypt a doc in the browser; the shell unwraps its key locally and never gives it to the page. It goes to the host only for a lambda call that needs it |
 | UI page → host | Sharing | share (to read, add or change, with an end date if wanted), unshare, remove myself, give to someone else, let a lambda write to an end-to-end doc and take that back, list who has access, look up users and groups |
@@ -27,8 +29,8 @@ The host has one fixed set of verbs, like the sandbox runner, and no API version
 | UI page → host | Groups | make, rename, delete, list mine, list the members, add and remove people, set what each may do, leave |
 | UI page → host | Connected accounts | connect, list mine, disconnect |
 | UI page → host | Live | watch a doc, a query or a collection, listen and publish on a channel, presence |
-| UI page → host | Notifications | notify, read and change my own notification choices |
-| UI page → host | Page | read its own config, make a link to a view here or in another app, go to a view (which changes the address), remember small things on this device, report errors to the host logs |
+| UI page → host | Notifications | notify, list mine, mark as read, read and change my own choices, turn this device on or off (the shell asks the person), send a test |
+| UI page → host | Page | read its own config, make a link to a view here or in another app, go to a view (which changes the address), back, forward, hide the shell’s bar, remember small things on this device, report errors to the host logs |
 
 A UI page is plain files that use these verbs through the host’s client library. The host does not pin a page to any UI framework.
 
@@ -48,7 +50,7 @@ A script on any machine can use the host with an API key, for a person or a serv
 - **Channels** carry short messages that are not saved, such as who is typing. Each channel belongs to a doc or a group. Whoever can read that doc, or is in that group, can listen. Whoever can write to it can publish. No channel is open to everyone.
 - **Presence** (who is here now) follows the same rule.
 - On an end-to-end doc, the shell seals channel messages with the doc’s key, so the host cannot read them.
-- After a lost connection, a page picks up from the last change it saw. Each event has an ID, and the client library sends the last one back in the standard `Last-Event-ID` header. If too much time has passed, it is told to load again.
+- After a lost connection, a page picks up from the last change it saw. Each event has an ID, and the client library sends the last one back in the standard `Last-Event-ID` header. If too much time has passed, it compares revisions and loads only what changed (see [Coming back](20-offline.md#coming-back)).
 
 ## Calling contract
 
@@ -75,7 +77,7 @@ Rules for every other call:
 | 404 | Not found, or the caller may not see it. The two look the same, so nobody can find out that a hidden doc exists |
 | 409 | Clash: the [ID](06-data.md#doc-ids) is already taken (also by a doc in the trash), someone else has taken the lock since, or the first try with this idempotency key is still running. The error code says which |
 | 410 | Gone: the job’s result has expired |
-| 412 | The doc changed since the caller read it |
+| 412 | The doc, or a field the write names, changed since the caller read it |
 | 413 | Too big (see [Size limits](06-data.md#size-limits)) |
 | 422 | This idempotency key was already used for a different request |
 | 429 | Too busy, with `Retry-After` |
@@ -83,7 +85,7 @@ Rules for every other call:
 | 503 | Maintenance mode or a sandbox is not available, with `Retry-After` |
 | 507 | Out of space: the disk is nearly full, or the person or collection has used up its storage limit |
 
-**The host never answers 502 or 504.** Cloudflare [puts its own page in place of both](https://developers.cloudflare.com/support/troubleshooting/http-status-codes/cloudflare-5xx-errors/error-502-504/), and only its Enterprise plan can turn that off, so the caller would lose the envelope. When the client library gets a 502, 504 or 524, it came from Cloudflare and means the host could not be reached or took too long. This is from Cloudflare’s documentation and has not been tried through the tunnel.
+**The host never answers 502 or 504.** Cloudflare [puts its own page in place of both](https://developers.cloudflare.com/support/troubleshooting/http-status-codes/cloudflare-5xx-errors/error-502-504/), and only its Enterprise plan can turn that off, so the caller would lose the envelope. When the client library gets a 502, 504 or 524, it came from Cloudflare and means the host could not be reached or took too long. With no answer at all, the library gives the page an error with the code `offline`, which is not an HTTP status. This is from Cloudflare’s documentation and has not been tried through the tunnel.
 
 ### Standards it borrows
 
@@ -98,6 +100,7 @@ Where a published format already fits, the host uses it and does not invent one.
 | Streams, and picking one up again | Server-sent events with `Last-Event-ID` |
 | Retry keys | The `Idempotency-Key` header, still an IETF draft |
 | Webhooks the host sends | Standard Webhooks |
+| Notifications to a device | Web Push (RFC 8030, RFC 8291 and RFC 8292) |
 | A lambda’s input and output | JSON Schema, version 2020-12 |
 | API docs | OpenAPI |
 | Claude connectors | MCP |
@@ -113,10 +116,11 @@ Where a published format already fits, the host uses it and does not invent one.
 ### On every call
 
 - **Request ID**: every call carries one, and it follows nested lambda calls, so one action can be traced end to end in the logs.
+- **Action ID**: on every call that changes something. Calls with the same ID are undone together, and it follows nested lambda calls (see [Actions](19-undo-and-history.md#actions)). The library adds it, and the host makes one if it is missing.
 - **Idempotency key**: optional on any call that changes something, in the `Idempotency-Key` header. A retry with the same key returns the first result if the call finished, and gets 409 if it is still running. The same key on a different request gets 422.
 - **Deadline**: the caller can set one. The host passes it, less the time used, to nested calls.
 - **Cancel**: a cancel passes down to every nested call.
 - **Callback**: a `start` can name a callback that the host calls when the job finishes: a lambda, or an outgoing webhook. An instance admin sets up an outgoing webhook first, with a name and an address, and the host shows its signing secret once. A `start` can use only its name, so a page cannot send results to an address of its own. The webhook’s headers and signature follow Standard Webhooks, so the receiver can check it with a ready-made library and use its ID to skip repeats.
-- **Conditional writes**: a doc write can carry the revision it was based on, as HTTP’s `If-Match` does. It goes in the JSON body, so each doc in a batch can have its own. If the doc changed since, the write fails with 412.
+- **Conditional writes**: a doc write can carry the revision it was based on, as HTTP’s `If-Match` does. It goes in the JSON body, so each doc in a batch can have its own. If the doc changed since, the write fails with 412. A write can also ask to fail only if the fields it names have changed since, and the answer then lists them with their values now. Undo and changes made [offline](20-offline.md#clashes) use that.
 - **Lists**: every list uses one cursor shape: a page of items plus a `next` cursor, empty at the end.
 - **Streams**: every stream uses one format (server-sent events), with the same envelope on each event.
