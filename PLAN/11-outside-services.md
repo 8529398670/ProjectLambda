@@ -34,7 +34,7 @@ An app sends a notification with one verb, `notify`: a title, a text, and option
 
 ## Claude connectors
 
-Each app has its own connector for Claude (MCP), at `/_host/mcp` on the app’s address. It holds only that app’s tools, so the list stays short.
+Each app has its own connector for Claude (MCP), at `/_host/mcp/<slug>`, such as `/_host/mcp/todo`. It holds only that app’s tools, so the list stays short.
 
 - **Connecting**: the person makes a connector key on the app’s screen and gives it to Claude with the address. Claude [can send a fixed key](https://claude.com/docs/connectors/custom/remote-mcp) with every request, so no separate sign-in is needed. The key is for that one app and one instance, which the person picks when making it. Someone in two instances makes a key and a connector for each.
 - **Lambda tools**: one for each lambda in the app’s list, made from its `describe`.

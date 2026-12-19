@@ -43,8 +43,7 @@ Only the owner sets up an app. It is done on the host, not in a repo, so an app 
 ```yaml
 name: Todo
 icon: check
-addresses:                 # routes already added in Cloudflare
-  - todo.example.com
+slug: todo                 # its place in the host’s address: /todo
 instances: [lab, family]   # who has this app; plain links mean the first one
 pages:
   /: tools/pages/todo-board
@@ -54,6 +53,6 @@ lambdas:
 ```
 
 - The form and the raw text are the same file, so a change in one shows in the other.
-- The host checks the file before saving it. It refuses a page or lambda that does not exist, an address that another app or the host itself uses, and two pages on one path, and says which line is wrong. It warns before a save that changes which instance is first, because plain links already shared would then open in a different one (see [Page addresses](03-routes-and-pages.md#page-addresses)).
+- The host checks the file before saving it. It refuses a page or lambda that does not exist, a slug that another app has or had, and two pages on one path, and says which line is wrong. It warns before a save that changes which instance is first, because plain links already shared would then open in a different one (see [Page addresses](03-routes-and-pages.md#page-addresses)).
 - Every save keeps the version before it, so a change can be undone.
 - The lambdas a page calls come from that page's own `config.yaml`. The app's list is for showing and managing them as part of the app, including as tools on its [Claude connector](11-outside-services.md#claude-connectors). It does not let a page call anything more.

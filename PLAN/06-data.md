@@ -37,7 +37,7 @@ Changing a default affects only docs made afterwards. Any single doc can still b
 - **Permissions come first**: results and counts include only docs the caller can read.
 - **No index**: a query on a field with no index still works by reading each doc, up to 10,000 docs by default. Past that it fails with an error that names the field to index.
 - **One collection at a time.** There are no joins and no SQL. A lambda that needs two collections makes two queries.
-- **End-to-end docs**: the key frame runs the same query in the browser and answers in the same shape. The first search on a new device has to download the docs to build its index. A lambda cannot search inside end-to-end docs. When a collection holds both kinds, the client library joins the two sets of results.
+- **End-to-end docs**: the shell runs the same query in the browser and answers in the same shape. The first search on a new device has to download the docs to build its index. A lambda cannot search inside end-to-end docs. When a collection holds both kinds, the client library joins the two sets of results.
 - Indexes of host-readable docs are sealed on disk like the docs, and the host opens them in memory to use them.
 
 ### Collections that only lambdas write
@@ -103,7 +103,7 @@ A field that is no longer used stays in the docs that have it, which does no har
 | watch | Follows a doc, a query or a whole collection (see [Live updates and channels](12-contract.md#live-updates-and-channels)) |
 | revisions, undo | Shows earlier copies of a doc, and goes back to one |
 
-**End-to-end docs** have the same verbs. The host cannot see their fields, so the key frame opens the doc, makes the change and saves it. If someone else saved first, it gets the new copy and makes the change again by itself. In a keyed call, the host does this in memory.
+**End-to-end docs** have the same verbs. The host cannot see their fields, so the shell opens the doc, makes the change and saves it. If someone else saved first, it gets the new copy and makes the change again by itself. In a keyed call, the host does this in memory.
 
 ## Size limits
 

@@ -10,7 +10,7 @@ The go-webserver template and the webserver-spec skill already give each app the
 | Instances | One database per instance, owner seat, per-instance limits and overrides | Groups and data sit inside an instance. Apps are set up once for the host, and each lists the instances that have it (see [Instances and groups](05-people-and-permissions.md#instances-and-groups)) |
 | Sign-in | Login links, invite links with a PIN, optional passwords, 2FA (TOTP + recovery codes), guessing limits | One sign-in for every app |
 | Sessions | Server-side sessions, devices list, revoke one or all others | One sessions screen for every app |
-| API keys | `<scope>.<id>.<secret>` keys, role ceiling, rotation, lineage, agent keys (`mint_api_key`), service accounts | Same keys call lambdas; per-app session keys are key-born |
+| API keys | `<scope>.<id>.<secret>` keys, role ceiling, rotation, lineage, agent keys (`mint_api_key`), service accounts | Same keys call lambdas; per-page session keys are key-born |
 | MCP | `/mcp` JSON-RPC, tools made from the routes | One connector per app, with its lambdas and doc verbs as tools (see [Claude connectors](11-outside-services.md#claude-connectors)) |
 | Account data | Copy data between accounts, view links (read-only), mirrors, move an account between instances or servers | Work across every app at once |
 | HTTP | CSRF, rate limits, security headers and CSP, request IDs, error pages, paging and bulk routes | The host does this for every call |
@@ -27,13 +27,13 @@ The go-webserver template and the webserver-spec skill already give each app the
 
 ## Taken from ProjectPortal
 
-The host recreates ProjectPortal; it does not integrate with it. The host is one self-contained main interface that controls everything, and the owner gives each app its addresses there. Every app lives inside, so these features work directly: one user record, no per-app keys, no account matching.
+The host recreates ProjectPortal; it does not integrate with it. The host is one self-contained main interface that controls everything, and every app opens from it at the same address. Every app lives inside, so these features work directly: one user record, no per-app keys, no account matching.
 
 No legacy support is built in. The only exception is temporary tools that move existing apps and their data into the host, and those are removed after the moves.
 
 | Area | What ProjectPortal has | What the host does with it |
 | --- | --- | --- |
-| Apps | An app is a catalog entry: name, address, description, icon, color, listed or hidden, GitHub link, TodoBoard board link | An app points to UI pages and lambdas, with its own addresses, all in the app’s `config.yaml`. This is the plane that maps an app’s pages to a website |
+| Apps | An app is a catalog entry: name, address, description, icon, color, listed or hidden, GitHub link, TodoBoard board link | An app points to UI pages and lambdas, with its own slug, all in the app’s `config.yaml`. This is the plane that maps an app’s pages to paths on the host’s address |
 | Catalog | Add, edit, delete; health check every 5 minutes and Check now; rotate key | Same screen; health comes from the app’s own lambdas and pages, and there are no per-app keys to rotate |
 | My projects | Search, personal tags, star, sort by recent or name, Open, Sign in (fresh login link), Join, Leave, own key, Board and GitHub buttons | The home screen after sign-in. Open needs no new link, because the sign-in is shared |
 | Access | Each app is open to all by default; switch a person off per app; admins always allowed | Same default, per instance, and an app can also be limited to groups (see [Who can open an app](05-people-and-permissions.md#who-can-open-an-app)) |

@@ -1,6 +1,6 @@
 # Self-hosted serverless host plan
 
-Updated Dec 17, 2026
+Updated Dec 19, 2026
 
 The plan is split into parts, in reading order.
 

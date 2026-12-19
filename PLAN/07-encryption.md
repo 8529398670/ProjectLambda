@@ -30,7 +30,7 @@ Post-quantum: every wrap to a public key uses a hybrid of X25519 and ML-KEM-768 
 - **Removing a member**: see [Key hierarchy](#key-hierarchy-and-instances) below. Old revisions stay under the old key.
 - **Routing metadata stays plaintext**: IDs, owner, collection, revision, timestamps. Doc bodies and file contents do not.
 - **Secrets** for lambdas are host-readable docs, each with its own key, scoped to the lambdas that use them.
-- **Search and query:** the host can query the body of a host-readable doc, but only the routing metadata of an end-to-end doc. Searching end-to-end bodies happens in the browser, over an index the key frame keeps encrypted.
+- **Search and query:** the host can query the body of a host-readable doc, but only the routing metadata of an end-to-end doc. Searching end-to-end bodies happens in the browser, over an index the shell keeps encrypted.
 
 ## Key libraries
 
@@ -47,7 +47,7 @@ The keys use published standards and drafts, so any language can work with them.
 - **Result**: all five agreed with each other in every pairing, in both directions, over five rounds of random keys. The test covered X-Wing, XChaCha20-Poly1305, Ed25519 and keyed BLAKE2b. Changed ciphertexts, associated data and messages were refused, or for X-Wing gave a different secret, as it should.
 - **Not tested yet**: the WebAssembly versions ran in Node, not in a real browser.
 - The same test belongs in the host’s own tests, and runs again whenever one of these libraries is updated.
-- The key frame’s page policy (CSP) must allow `'wasm-unsafe-eval'`, which browsers need before they run WebAssembly. The key frame always gets it, and an app’s page only if its `config.yaml` says `wasm: true`.
+- The shell’s page policy (CSP) must allow `'wasm-unsafe-eval'`, which browsers need before they run WebAssembly. The shell always gets it, and an app’s page only if its `config.yaml` says `wasm: true`.
 
 ## Key hierarchy and instances
 
@@ -73,9 +73,9 @@ There are two key trees, and they follow the same nesting as the data: owner, in
 
 A call that carries a doc key is a **keyed call**. Nothing readable from it is written to disk, by these rules:
 
-- **On the way**: the key frame seals the keys and the input to the host’s public key, with the same hybrid sealed box as everything else, and the host seals the result, and anything it sends live, to a one-time key from the frame. Cloudflare carries the call but cannot read it.
+- **On the way**: the shell seals the keys and the input to the host’s public key, with the same hybrid sealed box as everything else, and the host seals the result, and anything it sends live, to a one-time key from the shell. Cloudflare carries the call but cannot read it.
 - **Queue and retries**: the input and the keys wait in memory only, and are wiped when the call ends, including its retries. If the host restarts first, the call fails with an error and the caller sends it again. A keyed call is never saved to run later.
-- **Saved results**: a job’s result, or a result kept for an idempotency key, is sealed to the caller’s public user key before it is saved. The key frame opens it. A caller with no user key, such as a view link, can only wait for the result, and it is not saved.
+- **Saved results**: a job’s result, or a result kept for an idempotency key, is sealed to the caller’s public user key before it is saved. The shell opens it. A caller with no user key, such as a view link, can only wait for the result, and it is not saved.
 - **Logs**: the host keeps only the lambda, caller, times, status and error code. Log lines, stderr, error messages, progress text and stream chunks go live to the caller and are not saved.
 - **Callbacks** carry only the job ID and status.
 - **Memory**: keyed calls always use a fresh sandbox, which is never snapshotted. The host runs with crash dumps off, and with swap off or encrypted.

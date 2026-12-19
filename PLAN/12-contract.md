@@ -20,7 +20,7 @@ The host has one fixed set of verbs, like the sandbox runner, and no API version
 | UI page → host | Schedules and triggers | make, list mine, run now, pause, turn back on, change, delete |
 | UI page → host | Docs | every doc verb in [Data without versions](06-data.md#data-without-versions) |
 | UI page → host | Files | the same file verbs as a lambda. An upload in pieces can resume, and byte ranges allow lazy loading |
-| UI page → host | Keys | encrypt and decrypt a doc in the browser; the key frame unwraps its key locally and never gives it to the page. It goes to the host only for a lambda call that needs it |
+| UI page → host | Keys | encrypt and decrypt a doc in the browser; the shell unwraps its key locally and never gives it to the page. It goes to the host only for a lambda call that needs it |
 | UI page → host | Sharing | share (to read, add or change, with an end date if wanted), unshare, remove myself, give to someone else, let a lambda write to an end-to-end doc and take that back, list who has access, look up users and groups |
 | UI page → host | View links | make one for a doc or for a group’s docs, list, stop |
 | UI page → host | Drop boxes | make one, make or stop a send link for it, list mine, add an entry, list the entries and delete one (members only), close one |
@@ -28,7 +28,7 @@ The host has one fixed set of verbs, like the sandbox runner, and no API version
 | UI page → host | Connected accounts | connect, list mine, disconnect |
 | UI page → host | Live | watch a doc, a query or a collection, listen and publish on a channel, presence |
 | UI page → host | Notifications | notify, read and change my own notification choices |
-| UI page → host | Page | read its own config, make a link to a view here or in another app, report errors to the host logs |
+| UI page → host | Page | read its own config, make a link to a view here or in another app, go to a view (which changes the address), remember small things on this device, report errors to the host logs |
 
 A UI page is plain files that use these verbs through the host’s client library. The host does not pin a page to any UI framework.
 
@@ -44,10 +44,10 @@ A script on any machine can use the host with an API key, for a person or a serv
 
 ## Live updates and channels
 
-- **Watching**: a page can watch one doc, a query or a whole collection, and gets each change as it happens, so a screen with many docs needs only one watch. It only hears about docs the person can read. For end-to-end docs the host sends the sealed change, and the key frame opens it and applies the query.
+- **Watching**: a page can watch one doc, a query or a whole collection, and gets each change as it happens, so a screen with many docs needs only one watch. It only hears about docs the person can read. For end-to-end docs the host sends the sealed change, and the shell opens it and applies the query.
 - **Channels** carry short messages that are not saved, such as who is typing. Each channel belongs to a doc or a group. Whoever can read that doc, or is in that group, can listen. Whoever can write to it can publish. No channel is open to everyone.
 - **Presence** (who is here now) follows the same rule.
-- On an end-to-end doc, the key frame seals channel messages with the doc’s key, so the host cannot read them.
+- On an end-to-end doc, the shell seals channel messages with the doc’s key, so the host cannot read them.
 - After a lost connection, a page picks up from the last change it saw. Each event has an ID, and the client library sends the last one back in the standard `Last-Event-ID` header. If too much time has passed, it is told to load again.
 
 ## Calling contract

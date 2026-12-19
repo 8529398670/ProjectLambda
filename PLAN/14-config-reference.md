@@ -34,6 +34,7 @@ allowed_hosts: [tiles.example.com]
 | `lambdas` | The lambdas the page can call | None |
 | `collections` | The collections it uses, each `read` or `write` | None |
 | `allowed_hosts` | The other sites it may load images, media, fonts and styles from, and send requests to | None |
+| `browser` | The browser features it may ask the person for, such as `camera`, `microphone`, `location` and `clipboard` | None |
 | `wasm` | Whether it may run WebAssembly | `false` |
 | `alias` | A readable name in place of the folder path | The folder path |
 | `pin` | A commit to stay on | The latest commit |
@@ -77,7 +78,7 @@ health: {title: "Test card"}
 ```yaml
 name: Todo
 icon: check
-addresses: [todo.example.com]
+slug: todo
 instances: [lab, family]
 pages:
   /: tools/pages/todo-board
@@ -90,7 +91,7 @@ lambdas:
 | --- | --- | --- |
 | `name` | The app’s name. Required | |
 | `pages` | Which page is on which path. At least one is required | |
-| `addresses` | The routes already added in Cloudflare that show this app | None, so it cannot be opened yet |
+| `slug` | Its place in the host’s address, such as `/todo` (see [One address](03-routes-and-pages.md#one-address)) | Made from the name |
 | `instances` | Who has the app, by short name. Plain links open the first one (see [Page addresses](03-routes-and-pages.md#page-addresses)) | None |
 | `lambdas` | Lambdas to show with the app and offer on its Claude connector | Only those its pages list |
 | `icon`, `color`, `description` | How it looks on the home screen | Plain |
@@ -156,7 +157,7 @@ written_by: [tools/lambdas/play-turn]
 
 | Area | What it sets | Default |
 | --- | --- | --- |
-| Address | The host’s own address, for its screens, sign-in and the key frame. Required. Browsers tie passkeys and saved keys to it, so changing it later loses both for everyone | |
+| Address | The one address for the host and every app, already added in Cloudflare. Required. Browsers tie passkeys and saved keys to it, so changing it later loses both for everyone | |
 | Cloudflare’s limits | The longest wait for an answer, the size of each upload piece, and the time between heartbeats on a stream | 100 seconds, 8 MB, 20 seconds |
 | Sandboxes | The runner, and the most memory and CPU all sandboxes use together | Firecracker; 8 GB and 4 threads on the first machine |
 | Nested calls | The part of that memory kept for them, and how deep they can go | 2 GB, 5 deep |

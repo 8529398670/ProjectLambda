@@ -2,7 +2,7 @@
 
 ## The host’s screens
 
-The host’s own address has one set of screens for everything outside the apps. Each person sees only the ones their role allows. Whatever a screen can do, the host’s API can do too.
+The host has one set of screens for everything outside the apps. Home is at `/`, and the others are under `/_host/`. Each person sees only the ones their role allows. Whatever a screen can do, the host’s API can do too.
 
 | Screen | What it is for | Who sees it |
 | --- | --- | --- |
@@ -33,7 +33,7 @@ One command runs the host on a laptop with a folder of lambdas and pages, using 
 The host tells the owner when something needs attention. Where alerts go and the limits that set them off are in the host’s `config.yaml`. They use the same senders as [notifications](11-outside-services.md#notifications).
 
 - Alerts cover low disk space, a failed backup or restore test, a failed build, a lambda that keeps failing, and a connected service that stopped working.
-- A small check on a different machine watches the host itself, because a host that is down cannot report it. It uses the public address, so it also notices when the tunnel is down. The owner names that machine in the host’s `config.yaml`. Until then, the Host screen says that nothing is watching.
+- A small check on a different machine watches the host itself, because a host that is down cannot report it. It uses the host’s public address, so it also notices when the tunnel is down. The owner names that machine in the host’s `config.yaml`. Until then, the Host screen says that nothing is watching.
 
 ## Removing apps, data and instances
 

@@ -12,33 +12,38 @@ Every lambda gets a UUID that never changes, and the folder path is a readable a
 - **Renames**: the host stores the UUID with the folder path. When a folder disappears and another appears in the same commit, Git's rename detection matches them, and the lambda keeps its UUID and data. If there is no clear match, the new folder is a new lambda, and the owner can link it to the old one on the host.
 - **Old aliases**: after a rename, the old alias still points to the same UUID. It stays reserved, so nothing else can take it, until the owner releases it.
 
-### App addresses
+### One address
 
-The host does not manage domains. The owner adds a route for a domain or subdomain to the Cloudflare tunnel by hand, then adds that address to an app.
+The host and every app share one address. The owner adds one route to the Cloudflare tunnel by hand, writes that address in the host’s `config.yaml`, and never has to add another. Everything opens from there, with one sign-in.
 
-- An app can have more than one address, and each one shows the same app. An address belongs to one app only.
-- The host reads the address of each request and serves the app that lists it. An address that no app lists gets a plain not-found page.
-- The host has one address of its own, for its main screens, sign-in and the key frame. The owner adds its route the same way and writes it in the host’s `config.yaml`.
-- One sign-in covers every app, whatever its address (see [Sign-in and session keys](04-sign-in-and-threats.md#sign-in-and-session-keys)).
+| Path | What it shows |
+| --- | --- |
+| `/` | The home screen, with the apps the person can open |
+| `/todo/...` | The app with the slug `todo` |
+| `/_host/...` | Everything else of the host’s: its other screens, sign-in, the API, page files, view links, send links, webhooks and Claude connectors |
+
+- **Slug**: each app has one, made from its name, so `Todo` becomes `todo`. It uses lowercase letters, numbers and dashes, so it can never clash with `/_host`. No two apps can have the same one.
+- **Changing a slug**: the old one keeps working and stays reserved until the owner releases it, like an old alias.
+- A slug that no app has gets the same no-access page as an app the person may not open.
 
 ### Page addresses
 
-Each page of an app is a path on the app’s address. The rest of the path says what the page is showing, so every view has its own link:
+Each page of an app is a path after the app’s slug. The rest of the path says what the page is showing, so every view has its own link:
 
-`todo.example.com/reports/item-asdf/<uuid>/`
+`lambda.example.com/todo/reports/item-asdf/<uuid>/`
 
-- **Clean paths only.** The address never uses `?` or `#` to say what is on screen. The one exception is a view link to an end-to-end doc for someone with no account: its key goes after the `#`, because browsers never send that part to the host (see [Modes](08-access-and-sharing.md#access-modes)).
-- **Which instance**: an app that more than one instance has needs to know which one a link is for. A plain address, such as the one above, means the first instance in the app’s list. Any other is named at the start of the path by its short name: `todo.example.com/~family/reports/...`. Reloading or sharing a page therefore never lands in the wrong one, and two tabs can show two instances. The bare address with no path opens the one the person used last, or the first one in the list that they are in. The client library reads this part and adds it to the links it makes, so a page never handles it.
+- **Clean paths only.** The address never uses `?` or `#` to say what is on screen. The one exception is a view link to an end-to-end doc for someone with no account: its key goes after the `#`, because browsers never send that part to the host. Only the shell reads it, never the page (see [Modes](08-access-and-sharing.md#access-modes)).
+- **Which instance**: an app that more than one instance has needs to know which one a link is for. A plain address, such as the one above, means the first instance in the app’s list. Any other is named right after the slug by its short name: `/todo/~family/reports/...`. Reloading or sharing a page therefore never lands in the wrong one, and two tabs can show two instances. The slug alone, `/todo`, opens the one the person used last, or the first one in the list that they are in. The client library reads this part and adds it to the links it makes, so a page never handles it.
 - **Any link can be shared.** The link gives no access by itself. Someone signed in with the right permission sees the same view. Someone signed out signs in first and then lands on that address. Anyone else gets a no-access page, which is the same whether or not the item exists.
-- **Finding the page**: the host takes off the instance’s name, if there is one, and picks the page with the longest matching path. If the rest of the path names a file in that page's folder, it serves the file. If not, it serves `index.html`, and the client library hands the page the rest of the path.
+- **Finding the page**: the host takes off the slug and the instance’s name, if there is one, and picks the page with the longest matching path. The client library hands the page the rest of the path. When the page moves to another view, it tells the library, and the address changes to match.
 - **The ID decides.** The readable part (`item-asdf`) is only for people, so a link still works after the item is renamed. The host can see paths, so for an end-to-end doc the address holds only the ID, never its title.
-- **Page files on deep paths**: the host adds a `<base>` tag to `index.html` as it serves it, so `style.css` still loads from the page's own folder. The page does not need to know which path it was given.
-- `/_host/` is reserved on every address for the client library, the session endpoint, view links and send links (such as `/_host/view/<link ID>`), and the app’s Claude connector. A page’s path cannot start with `/~` either.
+- **Page files** do not load from these paths. They have an address of their own (see [The shell](#the-shell)), so `style.css` always loads from the page’s own folder, and the page does not need to know which path it was given.
+- A page’s path cannot start with `/~`.
 - A page opens only through an app. An app can hold just one page.
 
 ## Reaching the host
 
-All traffic reaches the host through a Cloudflare tunnel, always. The owner sets up its routes by hand (see [App addresses](#app-addresses)). Cloudflare holds the certificates and ends HTTPS, and the tunnel passes each request to the host as plain HTTP on the same machine. The host has no code for domains or certificates.
+All traffic reaches the host through a Cloudflare tunnel, always. It needs one route, which the owner adds by hand (see [One address](#one-address)). Cloudflare holds the certificates and ends HTTPS, and the tunnel passes each request to the host as plain HTTP on the same machine. The host has no code for domains or certificates.
 
 - **Only the tunnel can connect**: the host is reachable only on its own machine (127.0.0.1), never on the network. In Docker it also gets a Docker network of its own. The live apps share one, and there any of them could connect to the host directly and skip the tunnel.
 - **Visitor addresses**: every request seems to come from the tunnel, so the host reads the visitor’s real address from the `CF-Connecting-IP` header, and accepts that header only from the tunnel. In Docker, the tunnel’s requests arrive from the gateway address of the host’s own Docker network. Rate limits and sign-in guessing limits use it.
@@ -55,17 +60,39 @@ The tunnel sets two limits that the host works within. Both are settings in the 
 
 ## UI pages
 
-A UI page is HTML the host serves at a URL. It calls the functions and connects to the right data.
+A UI page is HTML the host serves inside its own shell. It calls the functions and connects to the right data.
 
-- The host gives each page a small client library that knows which docs the page uses.
-- End-to-end docs are decrypted only in the browser, inside the host’s key frame (below).
-- An address belongs to one app, so a page in one app cannot read the key of a different app. Pages in the same app share its addresses and are not isolated from each other: the host treats them as one page, with their permissions combined. A page that needs to be walled off goes in an app of its own.
-- **Key frame**: browser storage is separate for each address, so pages cannot share a device key directly. The client library loads a hidden frame from the host’s own address, and only that frame holds the device, user and group keys. A page asks the frame to open or seal a doc and gets the contents back, never a key. The frame checks the page’s address and its permissions first. When a lambda call needs a doc key, the frame makes the call itself.
-- **Key frame on a different domain**: when an app’s domain is not the host’s, browsers give the frame separate storage there, so it counts as a new device. The sign-in redirect through the host approves it and wraps the user’s keys for it. The frame first gives its public key straight to the host, together with the session key, and the redirect carries only a one-time number for it. The host takes a key only from its own frame, which it can tell by the browser’s Origin header, and accepts the number only from the same person’s session. So neither the page nor a link from somewhere else can put a different key in its place. Safari [deletes that separate storage when it quits](https://webkit.org/tracking-prevention/), so the client library notices that the keys are gone and repeats the redirect, with nothing to click. The frame’s entry on the device list has an end date, which each redirect renews, so old entries stop counting by themselves.
+### The shell
 
-* UI pages live under `pages/`, decoupled from lambdas. A page's `config.yaml` lists the lambdas it calls and the doc and file collections it uses, each as read or read and write.
+Browsers keep sites apart by their address. With one address, they would treat every app as the same site, and any page could read another app’s saved data or the person’s encryption keys. So an app’s page is never the site itself. The host’s own page, the **shell**, is what opens at every address, and the app’s page runs inside it in a locked frame.
 
-- No build steps. The host serves page files as they are, apart from the one `<base>` tag (see [Page addresses](#page-addresses)), and does no transpiling. If the browser runs it, it runs, with two exceptions that keep injected code out. Scripts go in files of their own, because the browser is told to block inline scripts and `eval`, and the host points these out when it imports a page. WebAssembly works once the page’s `config.yaml` says `wasm: true`.
-- Encryption of uploads happens in the host’s key frame in the browser, following the doc’s mode (end-to-end or host-readable). The page does not pick a crypto library.
-- **Other sites**: a page can load things only from its own address, and the browser enforces it (CSP). Map tiles, outside fonts or another site’s API need that host listed under `allowed_hosts` in the page’s `config.yaml`. This covers images, media, fonts, styles and requests. Scripts are never loaded from another site, because such a script could act as the page, so a library goes in the page’s own folder.
-- The host serves the client library at a fixed path, so every page gets its fixes with no change to the page.
+- **The shell** is host code only. It holds the sign-in, the session key, and the device, user and group keys. It shows the right page for the path, keeps the address up to date, and makes the page’s calls.
+- **The locked frame** (a sandboxed iframe without `allow-same-origin`) gives the page a throwaway identity. It has no cookies and no saved data, and it cannot see the shell, another page or another app.
+- **How they talk**: the shell gives the page one private channel, and the client library uses it for every verb. A page never holds a key of any kind. It asks the shell to open or seal a doc and gets the contents back. The shell checks the page’s permissions first. When a lambda call needs a doc key, the shell makes the call itself.
+- **Every page is walled off**, from pages in the same app too. Each gets only what its own `config.yaml` lists.
+- **Page files** load from `/_host/files/<secret>/`, because a locked frame sends no cookie. The secret is made for one session and one page, stays the same so the browser can reuse the files, and stops when the session ends or the person can no longer open the app. It gives the page’s own files and nothing else, never any data.
+- **Opened directly**, a page file is locked as well, because the host sends the same lock as a header (`Content-Security-Policy: sandbox`) with every one.
+- **Nobody else can frame the host**: the shell and the host’s screens refuse to load inside any other page.
+
+Tested on Dec 19, 2026 in Chrome 159, Firefox 114 and the engine of Safari 27.2, on a Mac, with a small test server. In all three the page could not read the shell’s storage, page or cookies, and could not use the session endpoint or read another app’s page. Its own files, styles and modules loaded, and the address followed its views. Two things came out of it:
+
+- The page policy (CSP) has to name the host’s address in full. Safari does not load a locked page’s files when the policy only says `'self'`.
+- Page files need the header `Access-Control-Allow-Origin: *`, or scripts that import other scripts do not load.
+
+Not tested yet: a real iPhone, and the camera, location and other browser features inside the frame.
+
+### What a page has to do differently
+
+- **Saving on the device**: `localStorage`, IndexedDB, cookies and service workers do not work in a locked frame. The client library has a verb to remember small things on this device, such as an open tab, kept apart for each app, instance and person. Everything else is a doc.
+- **Workers**: a page cannot start a background worker straight from a file. The client library starts it from the file’s contents, which works in all three browsers.
+- **Camera, microphone, location and the like**: a browser remembers a yes for the whole address, so for every app at once. The shell therefore passes on only what the page lists under `browser` in its `config.yaml`.
+- **Other sites** see requests from the page as coming from no site (`null`). A service that answers only sites it knows has to be called from a lambda.
+- **Pictures and videos in docs**: the library hands the page the contents. For a large host-readable file it can give an address under `/_host/files/` instead, which works for that one file and session.
+
+### Rules for pages
+
+- The host gives each page a small client library that knows which docs the page uses. It is served at a fixed path, so every page gets its fixes with no change to the page.
+- UI pages live under `pages/`, decoupled from lambdas. A page’s `config.yaml` lists the lambdas it calls and the doc and file collections it uses, each as read or read and write.
+- No build steps. The host serves page files exactly as they are and does no transpiling. If the browser runs it in a locked frame, it runs, with two exceptions that keep injected code out. Scripts go in files of their own, because the browser is told to block inline scripts and `eval`, and the host points these out when it imports a page. WebAssembly works once the page’s `config.yaml` says `wasm: true`.
+- End-to-end docs are decrypted, and uploads encrypted, only in the browser, inside the shell, following the doc’s mode (end-to-end or host-readable). The page does not pick a crypto library.
+- **Other sites**: a page can load things only from its own folder, and the browser enforces it (CSP). Map tiles, outside fonts or another site’s API need that host listed under `allowed_hosts` in the page’s `config.yaml`. This covers images, media, fonts, styles and requests. Scripts are never loaded from another site, because such a script could act as the page, so a library goes in the page’s own folder.

@@ -33,7 +33,7 @@ A person has one role in each instance. Each role can do everything the one abov
 | User | Make, change and share docs. Make groups, and their own API keys, schedules and triggers |
 | Admin | Invite people to the instance and remove them from it. Choose who can open each app in the instance |
 | Instance admin | Make and manage collections, enter secrets, and set the limits and settings of the instance |
-| Owner | Everything, in every instance. Only the owner adds repos, makes and removes instances, removes someone from the whole host, sets up apps, gives them addresses and instances, and changes the host’s `config.yaml` |
+| Owner | Everything, in every instance. Only the owner adds repos, makes and removes instances, removes someone from the whole host, sets up apps, gives them their slugs and instances, and changes the host’s `config.yaml` |
 
 **Service accounts**: an instance admin can make an account that is not a person, for a script or another machine. It belongs to one instance, so it stays when whoever made it leaves. It has a role like anyone else, never above its maker’s and never owner. Nobody can sign in as it, and it works only through its API keys. It has no device, so it cannot open end-to-end docs.
 

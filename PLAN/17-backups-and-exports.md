@@ -70,5 +70,5 @@ Every app can be exported to one file and imported again, on the same host or a 
 - Skip and replace keep the original UUIDs and doc IDs, so links still work.
 - Keep both gives the copy new UUIDs and IDs. An end-to-end doc is bound to its UUID, so a member’s device must re-encrypt the copy. Until then it shows as waiting.
 - On a different host, people are matched by their public key or placed by hand, never by name alone. A person placed by hand gets access to end-to-end docs only when a member shares them again.
-- An import goes in fully or not at all. On a different host the app arrives with no addresses, and the owner adds them.
+- An import goes in fully or not at all. If another app on that host already has or had the slug, the owner picks a new one.
 - The file format follows the one-version rule: fields are only ever added, so an old export can always be imported.
