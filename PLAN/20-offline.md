@@ -75,10 +75,11 @@ Whichever value is not used is kept in the history, so it can still be picked la
 - **Safari** can delete saved data, waiting changes included, after 7 days without use (see [Data, keys and E2EE](07-encryption.md#data-keys-and-e2ee)). Apps on the home screen are exempt. The shell asks the browser to keep its data, and suggests the home screen when changes are waiting there.
 - **Sending needs the app open** on an iPhone. Other browsers may send in the background, but the host does not count on it.
 
-## To test first
+## How a page opens offline
 
-None of this has been tried yet.
+The shell’s service worker opens the shell itself with no connection. A locked frame has no access to a service worker, so the shell hands the page its saved files:
 
-- **Opening a page offline**: the shell can save itself with a service worker, but a locked frame probably cannot use one. The shell may then have to hand the page its saved files directly, including scripts that import other scripts, without loosening the [locked frame](03-routes-and-pages.md#the-shell). Where that does not work, a page that is already open still works offline, but one cannot be opened.
-- **Device notifications** while the app is closed (see [Notifications](11-outside-services.md#notifications)).
-- Both need Chrome, Firefox, Safari on a Mac, and a real iPhone with the host on its home screen.
+- It keeps the files of each page as one set, from one version, so a page never mixes old and new files. A new version replaces the set once all of it has arrived.
+- It gives the frame the page’s HTML with its styles, pictures and scripts already in place. Scripts that import other scripts get the saved ones.
+- The frame stays locked in the same way as online (see [The shell](03-routes-and-pages.md#the-shell)).
+- If a browser cannot open a page this way, pages that are already open there still work offline, and the shell says that a new one needs a connection.

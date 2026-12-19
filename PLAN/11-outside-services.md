@@ -28,19 +28,22 @@ An app sends a notification with one verb, `notify`, to a person or a group. Eac
 
 | Sender | Setting it up | Good to know |
 | --- | --- | --- |
-| Device: a phone, tablet or computer, through the browser (Web Push) | Nothing for the owner; the host makes its own keys. Each person turns it on once per browser, with a tap | The shell asks, so one yes covers every app. On an iPhone or iPad, the host has to be [on the home screen](https://webkit.org/blog/13878/web-push-for-web-apps-on-ios-and-ipados/) first. It is [sealed to the device](https://www.rfc-editor.org/rfc/rfc8291), so Apple, Google and Mozilla carry it but cannot read it |
+| Device: a phone, tablet or computer, through the browser (Web Push) | Nothing for the owner; the host makes its own keys. Each person turns it on once per browser, with a tap | The shell asks, so one yes covers every app. On an iPhone or iPad, the host has to be [on the home screen](https://webkit.org/blog/13878/web-push-for-web-apps-on-ios-and-ipados/) first. It is [sealed to the device](https://www.rfc-editor.org/rfc/rfc8291), so Apple, Google, Mozilla and Microsoft carry it but cannot read it. The sending code comes from iPB, which already works this way |
 | Pushover | The owner adds it in the host’s `config.yaml`. Each person adds their own key | [Up to](https://pushover.net/api) 1,024 characters of text and 250 of title. Pushover can read it |
-| iPB | The same | It accepts Pushover’s request format, so the same code serves both, with a different address. Its limits still have to be checked |
+| iPB | The same, plus the address of the iPB server | It takes Pushover’s field names and has the same limits, so the same code serves both. It keeps its own inbox for 30 days |
 | A native app | Later | |
 
 - **What it holds**: a title and a text, and optionally a link, an urgency (`low`, `normal` or `high`), the doc it is about, a time after which it is pointless, and a tag. A newer one with the same tag takes the place of the older one in the list, and on devices where the sender can do that.
 - **Only for people who may see it**: if it names a doc, anyone who cannot read that doc is left out.
-- **Too long for a sender**: the text is cut, and the link opens the rest.
+- **Too long for a sender**: the host cuts the text before sending, because iPB and Pushover take at most 1,024 characters and iPB refuses anything longer. Their links can have 512 characters. A device gets at most 3,993 bytes in all. The link opens the rest.
+- **Urgency**: for Pushover and iPB, `low` is priority -1, `normal` is 0 and `high` is 1. For a device it is the Web Push urgency of the same name.
+- **On a device**: every notification shows the host’s icon and the system sound, because a web app cannot change either on an iPhone. The app’s name therefore starts the title, such as “Todo: Card due”. A tap opens the link inside the host, and the icon’s badge shows how many are unread.
+- **Always something to see**: an iPhone takes the permission away from a web app that gets a push and shows nothing, so the host never sends a silent one to update a screen.
 - **The list**: the bar shows how many are unread, and the list keeps them for 30 days. It works with no sender at all, and something read on one device is read on all of them.
 - **Each person chooses**, for each app: which senders, the lowest urgency for each, or none at all. They can also set quiet hours in their own time zone, when only `high` gets through and the rest waits in the list. Until they choose, every sender they have set up is used.
 - **Already looking**: while the person has that app open in front of them, it shows there and the senders are skipped. They can turn this off.
 - **Sending**: notifications wait in a saved queue, so a restart loses none, and a failed one is tried again until it is out of date, a day by default. `notify` answers at once with the senders it will use, which can be none, and the app carries on.
-- **Devices that are gone**: when the push service says a browser no longer exists, the host removes it. The address a browser gives for push must be a public HTTPS one, never one on the local network.
+- **Devices that are gone**: when the push service says a browser no longer exists, the host removes it. Signing out on a device stops its notifications too. The host sends only to the push services of Apple, Google, Mozilla and Microsoft, whatever address a browser gives.
 - **Limits**: each app can send one person 60 an hour by default. Past that they go only in the list.
 - **End-to-end docs**: the host writes the notification, so for an end-to-end doc it can say that something changed, but never what.
 - The host’s own alerts use the same senders (see [Alerts](16-operations.md#alerts)).
