@@ -43,7 +43,7 @@ An app sends a notification with one verb, `notify`, to a person or a group. Eac
 | Sender | Setting it up | Good to know |
 | --- | --- | --- |
 | Device: a phone, tablet or computer, through the browser (Web Push) | Nothing for the owner; the host makes its own keys. Each person turns it on once per browser, with a tap | The shell asks, so one yes covers every app. On an iPhone or iPad, the host has to be [on the home screen](https://webkit.org/blog/13878/web-push-for-web-apps-on-ios-and-ipados/) first. It is [sealed to the device](https://www.rfc-editor.org/rfc/rfc8291), so Apple, Google, Mozilla and Microsoft carry it but cannot read it. The sending code comes from iPB, which already works this way |
-| Pushover | The owner adds it in the host’s `config.yaml`. Each person adds their own key | [Up to](https://pushover.net/api) 1,024 characters of text and 250 of title. Pushover can read it |
+| Pushover | The owner puts its app token in the host’s `config.yaml`. Each person adds their own key | [Up to](https://pushover.net/api) 1,024 characters of text and 250 of title. Pushover can read it |
 | iPB | The same, plus the address of the iPB server | It takes Pushover’s field names and has the same limits, so the same code serves both. It keeps its own inbox for 30 days |
 | A native app | Later | |
 

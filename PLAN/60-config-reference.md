@@ -15,7 +15,7 @@ Every setting in one place. The other parts explain why each one exists.
 
 - Every key is optional unless the table says otherwise.
 - A key the host does not know gives a warning and is ignored. A wrong value stops only that one page, lambda, app or collection from being saved or released, and the host says which line it is on.
-- Secrets, tokens and passwords never go in any of these files.
+- **Tokens and passwords**: the host’s own, such as its Pushover app token, go in the host’s `config.yaml`, which only the owner can open and which is never in Git. They never go in a page’s, lambda’s or repo’s `config.yaml`, because those files are committed. A lambda lists only the names of its [secrets](21-people-and-permissions.md#limits-and-secrets) there.
 
 ## Page
 
@@ -183,7 +183,7 @@ written_by: [tools/lambdas/play-turn]
 | Updates | How often images are rebuilt, the hosts a build may reach, how many builds run at once, and the most time, download and disk one gets | Monthly; the usual package sites; 1; 10 minutes, 2 GB, 4 GB |
 | Updating the host | How long it waits for keyed jobs, and how long the check may take | 10 minutes, 60 seconds |
 | Keeping | Unfinished uploads, idempotency results, the activity log, app usage counts, closed problem reports, and removed collections and instances | 24 hours, 24 hours, 1 year, 1 year, 30 days, 30 days |
-| Notifications | Whether devices can be notified, the other senders, such as iPB and Pushover, how long the list is kept, how long a failed one is tried again, and the most one app can send a person | Devices on, no others; 30 days; 1 day; 60 an hour |
+| Notifications | Whether devices can be notified, the other senders, such as iPB and Pushover, with their app tokens, how long the list is kept, how long a failed one is tried again, and the most one app can send a person | Devices on, no others; 30 days; 1 day; 60 an hour |
 | Coming back online | How long live updates are kept for a device that was away, and how much of a job’s output | 24 hours, 1 MB |
 | Alerts | Where the owner’s go, how many failures in a row set one off, and how full a storage limit gets first | The owner’s notifications; 3; 90% |
 | Invites | How long one lasts if its maker does not say | 7 days |
