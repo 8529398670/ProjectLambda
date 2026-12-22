@@ -24,14 +24,16 @@ my-repo/
       config.yaml
   lambdas/
     add-card/
-      main             required, executable
+      main             required, executable (or main.wasm or main.js)
       Dockerfile       optional
       config.yaml
 ```
 
-- A folder in `pages/` with no `index.html`, or in `lambdas/` with no `main`, is not imported, and the owner is told why.
+- A folder in `pages/` with no `index.html`, or in `lambdas/` with no `main`, `main.wasm` or `main.js`, is not imported, and the owner is told why.
 - Both repo styles work, with the same layout. A mono-repo has a global watcher that auto-imports each new folder in `pages/` and `lambdas/`. A single repo, which may hold just one of either, can be added on the fly, with an option to watch it for more.
-- The entry point of a lambda is always an executable named `main` at the top of the lambda folder, like a Dockerfile’s ENTRYPOINT. A script starts with a shebang line (`#!/usr/bin/env python3`); a compiled lambda is a built binary. The host never knows or maps the language.
+- Except for WebAssembly, below, the entry point of a lambda is always an executable named `main` at the top of the lambda folder, like a Dockerfile’s ENTRYPOINT. A script starts with a shebang line (`#!/usr/bin/env python3`); a compiled lambda is a built binary. The host never knows or maps the language.
+- **WebAssembly**: in place of `main`, a folder can have a `main.wasm` or a `main.js`. It then runs in [the WebAssembly runner](13-sandbox.md#the-webassembly-runner), and does not need to be executable. A folder with more than one of the three is not imported.
+- **On the person’s computer**: a WebAssembly lambda can run there instead of on the host, with `runs_on: computer` (see [Lambdas on your own computer](21-on-your-computer.md)).
 - `config.yaml` is the only settings file, and each folder can have one (see the [config reference](14-config-reference.md)). The one at the top of the repo sets defaults, and each page's or lambda's own overrides them. It must be committed: some `.gitignore` files skip every `config.yaml`, so an import lists each page and lambda that came without one.
 - `config.yaml` sets the run mode: a fresh sandbox for each call (the default), or one kept warm between calls from the same user.
 - **The caller chooses whether to wait.** `call` waits and returns the result. `start` returns a job ID right away, and the caller gets the status and result from the host later (see [Long jobs](10-calls-and-jobs.md#long-jobs)). A lambda that always takes long can say `jobs_only: true` in its `config.yaml`, and then `call` gives back a job ID too.

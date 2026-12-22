@@ -7,7 +7,7 @@ Outside services such as Stripe send their own request format and cannot hold a 
 - The owner makes the hook on the host, for one instance. Its address has a long random ID, and can be replaced or turned off at any time.
 - The host turns the request into a normal call: the JSON input holds the method, headers, query and the exact raw body (base64), because signatures are checked against the exact bytes.
 - **The lambda checks the service’s signature first**, using its own secret, and stops if it is wrong. The address alone proves nothing. The host has no per-service logic.
-- The call runs with a hook key. It acts for the owner, but reaches only the collections chosen when the hook was made. It can never open an end-to-end doc.
+- The call runs with a hook key. It acts for the owner, but reaches only the collections chosen when the hook was made. It can never open an end-to-end doc. It cannot be set on a lambda that runs [on a person’s computer](21-on-your-computer.md), but the lambda it calls can start one for the owner.
 - By default the host saves the call as a job and answers 200 right away, because most services give up after a few seconds. A hook can be set to wait instead, and then the lambda chooses the status and body. Some services need that for a setup check.
 - If the call cannot be queued, the host answers 429 or 503 so the service tries again. Services also send the same event twice at times, so the lambda must use the event’s ID to skip repeats.
 - Each hook has its own rate limit and size limit.

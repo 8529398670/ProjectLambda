@@ -7,7 +7,7 @@ The host has one set of screens for everything outside the apps. Home is at `/`,
 | Screen | What it is for | Who sees it |
 | --- | --- | --- |
 | Home | The apps you can open, with search, tags, stars and sorting | Everyone |
-| My account | Storage used, sessions, devices, passkeys, recovery key, API and connector keys, connected accounts, notifications (which devices and senders, quiet hours, and a test for each), theme | Everyone |
+| My account | Storage used, sessions, devices, passkeys, recovery key, API and connector keys, connected accounts, linked computers (link, rename, pick the default, see jobs, revoke), notifications (which devices and senders, quiet hours, and a test for each), theme | Everyone |
 | My sharing | Groups you are in, and the view links, send links and drop boxes you made | Everyone |
 | Jobs and schedules | Your jobs, schedules and triggers: progress, results, run now, pause, cancel | Everyone, for their own. Admins see every schedule and trigger in the instance |
 | Trash | Deleted docs and files that you may restore | Everyone |

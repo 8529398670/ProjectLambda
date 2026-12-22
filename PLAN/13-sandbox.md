@@ -4,7 +4,7 @@
 
 Each lambda runs walled off in a sandbox, and the sandbox is a pluggable runner. The host only asks a runner to run something; Firecracker microVMs are the default runner, and any part can be swapped out. Firecracker is the AWS VM manager behind Lambda, written in Rust on KVM; a VM boots in about 125 ms with a few MB of overhead. Our own test came close to that (see [Firecracker in Docker](#firecracker-in-docker)).
 
-- The runner is set per host, with an override in `config.yaml`. Other runners (gVisor, plain containers, a local process for testing) plug into the same interface.
+- The runner is set per host, with an override in `config.yaml`. Other runners ([WebAssembly](#the-webassembly-runner), gVisor, plain containers, a local process for testing) plug into the same interface.
 
 * Firecracker gives a real hardware VM boundary. Its jailer also locks down the VM process.
 * Run the host in a Docker container first. Bare metal fits better once it has a machine of its own (Linux with KVM, virtualization on in BIOS).
@@ -62,3 +62,14 @@ The host learns which lambdas are used most, and when, and keeps those ready. Th
 - **Used sandboxes** stay for 5 minutes after that user’s last call by default.
 - **Override**: `config.yaml` can say always ready or never ready. Always ready counts against the owner’s limits.
 - **Snapshots (optional, later)**: Firecracker can save a started sandbox to disk and restore it much faster than a cold start. A snapshot is only taken before the first call, so it holds no one’s data. Each restored copy needs new randomness and the right time before it runs. Snapshots use disk, so they count toward the image cache ceiling.
+
+### The WebAssembly runner
+
+A lambda with a `main.wasm` or `main.js` runs here, on the host or on [a person’s own computer](21-on-your-computer.md). Both use the same code.
+
+- **The runtime** is [wazero](https://pkg.go.dev/github.com/tetratelabs/wazero), written in Go with no C code. HEICEditor already uses it through a library.
+- **JavaScript** runs in the QuickJS engine, compiled to WebAssembly, so it is inside the same sandbox.
+- **What it reaches**: only the verbs it is given. It has no disk and no network of its own. Outbound requests are a verb, checked against `allowed_hosts`.
+- **No mounted folders**: wazero says that a mounted folder [can be escaped](https://github.com/tetratelabs/wazero/blob/main/fsconfig.go) with a path such as `../../`, so the runner never mounts one.
+- **Limits**: memory has a ceiling for each run. A timeout or a cancel stops the code, which wazero does only when that setting is on, so the runner always turns it on.
+- **On the host**, it runs in a process of its own with no access to the host’s keys or data, because this sandbox is software and not a VM. An owner who wants the VM boundary can use a `main` in Firecracker instead.

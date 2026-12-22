@@ -18,6 +18,7 @@ A lambda takes JSON in and gives JSON out, not the raw HTTP request. The JSON in
 - On failure or timeout, the default is to return the error. Retries and timeout are set in `config.yaml`. Retries reuse the call’s idempotency key, so a call that finished is not run again. A call that crashed partway may run again, so lambdas with outside effects must handle a repeat.
 - **Undo**: the doc changes a call makes belong to the action of the person who started it, and the host can undo them. A lambda with outside effects can name another lambda that undoes them (see [Actions by lambdas](19-undo-and-history.md#actions-by-lambdas)).
 - **Offline**: a call fails at once when there is no connection, unless the page marked it to run later (see [Working offline](20-offline.md#working-offline)).
+- **On the person’s computer**: a lambda with `runs_on: computer` runs there for whoever linked it. A `call` fails at once with `computer_offline` if the computer cannot be reached, and a `start` waits for it (see [When the computer is off](21-on-your-computer.md#when-the-computer-is-off)). A person with no linked computer gets `no_computer`, and the page can offer to link one.
 - Big files do not go in the JSON. The caller uploads first through the files verbs (start, send, finish) and passes the lambda a file ID. Storage behind the files verbs is swappable.
 
 ## Long jobs
@@ -35,10 +36,10 @@ A call that waits for its result gets 100 seconds at most (see [Reaching the hos
 
 ## Schedules and triggers
 
-A schedule runs a lambda at set times. A trigger runs one when a doc changes. Nobody is at the screen for either, so both follow the same rules:
+A schedule runs a lambda at set times. A trigger runs one when a doc changes, or when a file appears on a linked computer. Nobody is at the screen for either, so both follow the same rules:
 
 - **Whose rights**: each one belongs to one instance and acts for the person who made it. It pauses if that person is removed, or can no longer open an app that has the lambda.
-- **What it can reach**: only the collections chosen when it was made, and never an end-to-end doc, unless host escrow is on.
+- **What it can reach**: only the collections chosen when it was made, and never an end-to-end doc, unless host escrow is on or the run is on the person’s own computer and that computer is [approved for them](21-on-your-computer.md#end-to-end-docs).
 - **Its key**: the host makes one for it, and the key never leaves the host.
 - **Managing them**: each person can make, list, run now, pause, change and delete their own, on the host’s screen or from a page. An admin sees all of them in the instance.
 
@@ -57,3 +58,4 @@ A schedule runs a lambda at set times. A trigger runs one when a doc changes. No
 - **Quick changes are joined**: several changes to one doc in a few seconds start one run, with the newest revision.
 - **Repeats**: after a crash the same change can start a run twice, so the lambda must handle a repeat.
 - **No loops**: a trigger is not set off by a change that its own run made. The depth limit on calls stops longer loops, such as two triggers setting each other off.
+- **Files on a linked computer**: a trigger can also watch a folder that the person approved for its lambda, which has to run on that computer. It starts a run when a file is new or changed and has stopped growing, and gives the lambda the file’s name inside the folder. Files that appeared while the helper was off count when it is back (see [What it can touch](21-on-your-computer.md#what-it-can-touch)).

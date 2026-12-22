@@ -9,7 +9,7 @@ An app keeps working when the connection drops, and catches up by itself when it
 - **Changing things**: doc changes and uploads go into a waiting list on the device, and the screen shows them at once. The bar says, for example, “Offline, 3 changes waiting”. The person can open the list and drop any of them.
 - **Undo** takes a waiting change off the list. Undoing something the host already has waits like any other change. The [History panel](19-undo-and-history.md#history-panel) shows only what is on the device.
 - **Queries** run over the saved docs, and the answer says that it may not be complete.
-- **Lambdas cannot run.** A call fails at once with the code `offline`. A page can mark a call to run later, and it is then sent as a job once the connection is back. A [keyed call](07-encryption.md#doc-keys-in-lambda-calls) is never saved, so it cannot wait.
+- **Lambdas cannot run**, on the host or on a [linked computer](21-on-your-computer.md), because each run is started by the host. A call fails at once with the code `offline`. A page can mark a call to run later, and it is then sent as a job once the connection is back. A [keyed call](07-encryption.md#doc-keys-in-lambda-calls) is never saved, so it cannot wait.
 - **Read only**: [collections that only lambdas write](06-data.md#collections-that-only-lambdas-write), because only the lambda knows the rules.
 - **Needs a connection**: sharing, groups, keys and sign-in.
 - **Noticing**: the library goes by the host’s heartbeats and its answers, not by what the browser says about the network, which can be wrong.

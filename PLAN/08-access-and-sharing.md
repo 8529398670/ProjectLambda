@@ -14,6 +14,7 @@ For end-to-end docs, the host stores two kinds of list but cannot change them wi
 - **Device list, one per user**: the devices and public keys that belong to that person. The first device starts the list, and each later device is added by a signature from one already on it, from a passkey that is on it, or from the recovery key. The user’s public key is signed the same way.
 - **Access list, one per doc or group**: who the members are, what each may do (read, write, append, manage), any expiry, and which lambdas may write. The creator’s device signs the first version. Each change is signed by the device of a member with the manage right.
 - **Order**: each version has a number and the hash of the one before it, so an entry cannot be dropped or slipped in. Devices remember the newest version they have seen and warn if they get an older one.
+- **A linked computer** can be on the device list too, once the person approves it from another device. Changes made there are signed with its device key and name the lambda (see [End-to-end docs](21-on-your-computer.md#end-to-end-docs)).
 - **Checks**: before accepting a change to an end-to-end doc, the host and every device check the signature, that the device is on the writer’s device list, and that the writer had the right on the access list. Before wrapping a key for someone, a device checks that person’s device list first.
 - **Giving a doc away**: the owner can make someone else the owner of a doc, a set of docs, or a file that stands on its own. The same step shares it with that person if they could not open it yet. The old owner keeps access only if they ask to. For an end-to-end doc, the owner’s device signs the change and wraps the key.
 - **Removing yourself**: anyone can take themselves off a doc that was shared with them, and this is the one change that needs no manage right. An owner gives the doc away first. Someone who has the doc through a group leaves the group instead.
@@ -25,7 +26,7 @@ For end-to-end docs, the host stores two kinds of list but cannot change them wi
 
 ### Lambda write rights
 
-**Lambdas** have no device, so each lambda has its own Ed25519 key in each instance, sealed with the instance root key. The host signs a lambda’s changes to end-to-end docs with it. On every kind of doc, a change by a lambda names the lambda and who started the call.
+**Lambdas on the host** have no device, so each one has its own Ed25519 key in each instance, sealed with the instance root key. The host signs a lambda’s changes to end-to-end docs with it. On every kind of doc, a change by a lambda names the lambda and who started the call.
 
 - On a host-readable doc, a lambda can write only what its caller can write. For a schedule or trigger, that is the person who made it. The one exception is a [collection that only lambdas write](06-data.md#collections-that-only-lambdas-write): there the listed lambdas write, and people only read.
 - On an end-to-end doc, a member must also give that lambda write right on the doc, in a grant signed by the member’s device. The grant is an entry on the doc’s access list. A page asks for it with a verb, and the member can take it back the same way.

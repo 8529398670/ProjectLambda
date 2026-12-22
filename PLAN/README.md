@@ -1,6 +1,6 @@
 # Self-hosted serverless host plan
 
-Updated Dec 19, 2026
+Updated Dec 21, 2026
 
 The plan is split into parts, in reading order.
 
@@ -25,4 +25,5 @@ The plan is split into parts, in reading order.
 | [Backups and exports](17-backups-and-exports.md) | [Backups and recovery](17-backups-and-exports.md#backups-and-recovery), [App export and import](17-backups-and-exports.md#app-export-and-import) |
 | [Undo and history](19-undo-and-history.md) | [Actions](19-undo-and-history.md#actions), [Undo and redo](19-undo-and-history.md#undo-and-redo), [Back and forward](19-undo-and-history.md#back-and-forward), [History panel](19-undo-and-history.md#history-panel), [Actions by lambdas](19-undo-and-history.md#actions-by-lambdas), [How long it lasts](19-undo-and-history.md#how-long-it-lasts) |
 | [Offline and reconnecting](20-offline.md) | [Working offline](20-offline.md#working-offline), [Coming back](20-offline.md#coming-back), [Clashes](20-offline.md#clashes), [What an admin can set](20-offline.md#what-an-admin-can-set), [Privacy and limits](20-offline.md#privacy-and-limits), [How a page opens offline](20-offline.md#how-a-page-opens-offline) |
+| [Lambdas on your own computer](21-on-your-computer.md) | [When to use it](21-on-your-computer.md#when-to-use-it), [The helper](21-on-your-computer.md#the-helper), [What it can run](21-on-your-computer.md#what-it-can-run), [Encrypted until it runs](21-on-your-computer.md#encrypted-until-it-runs), [What it can touch](21-on-your-computer.md#what-it-can-touch), [End-to-end docs](21-on-your-computer.md#end-to-end-docs), [What the host does not trust it with](21-on-your-computer.md#what-the-host-does-not-trust-it-with), [What the person does not have to trust](21-on-your-computer.md#what-the-person-does-not-have-to-trust) |
 | [Build order and later](18-build-order-and-later.md) | [Build order](18-build-order-and-later.md#build-order), [Later](18-build-order-and-later.md#later) |

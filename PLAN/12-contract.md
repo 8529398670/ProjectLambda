@@ -13,11 +13,13 @@ The host has one fixed set of verbs, like the sandbox runner, and no API version
 | Lambda → host | Schedules | make one for the caller, and list, change or delete the ones it made (see [Schedules and triggers](10-calls-and-jobs.md#schedules-and-triggers)) |
 | Lambda → host | People | who called me (user, groups, role, time zone, instance), can I (permission check), look up users and groups, as far as the caller can see them |
 | Lambda → host | Other | get a secret, get a token for a connected account, notify, log, report progress, save its place in a job, send a stream chunk, was I cancelled, publish to a channel, take, renew and release a lock |
+| Lambda → helper | On a person’s computer only | list, read, write and delete files in an approved folder, send a request to an approved address, print, read a file from its own package (see [What it can touch](21-on-your-computer.md#what-it-can-touch)) |
 | Lambda → host | Sharing | share and unshare, only for docs in a [collection it writes](06-data.md#collections-that-only-lambdas-write) |
 | API key → host | Most of what a page has | the same doc, file, call, schedule, trigger, sharing, view link, drop box, group, live, history and notification verbs as a page, and who am I (see [API keys and scripts](#api-keys-and-scripts)) |
 | UI page → host | Session and auth | who am I (user, groups, role, time zone, instance), sign out, can I (permission check), invite by sign-in link, switch instance; the session key refreshes by itself |
 | UI page → host | Lambdas | the same call verbs as above, limited to the page’s `config.yaml` |
 | UI page → host | Schedules and triggers | make, list mine, run now, pause, turn back on, change, delete |
+| UI page → host | Linked computers | list mine (name, on or off, and what the page’s lambdas may use there), open the screen to link one |
 | UI page → host | Docs | every doc verb in [Data without versions](06-data.md#data-without-versions) |
 | UI page → host | History | undo, redo, group changes into one action with a label, list actions, read as of a moment, go back to a point, can this be undone (see [Undo and history](19-undo-and-history.md)) |
 | UI page → host | Offline | am I online, list my waiting changes, drop one, settle a clash, mark a call to run later (see [Offline](20-offline.md)). The library answers these itself |
@@ -86,6 +88,15 @@ Rules for every other call:
 | 507 | Out of space: the disk is nearly full, or the person or collection has used up its storage limit |
 
 **The host never answers 502 or 504.** Cloudflare [puts its own page in place of both](https://developers.cloudflare.com/support/troubleshooting/http-status-codes/cloudflare-5xx-errors/error-502-504/), and only its Enterprise plan can turn that off, so the caller would lose the envelope. When the client library gets a 502, 504 or 524, it came from Cloudflare and means the host could not be reached or took too long. With no answer at all, the library gives the page an error with the code `offline`, which is not an HTTP status. This is from Cloudflare’s documentation and has not been tried through the tunnel.
+
+**Codes for a person’s computer.** A lambda that runs there can also fail with these error codes. They come with 503, except `not_approved`, which is a 403, and `bad_package`, which is a 500. The 503s have no `Retry-After`, so the client library does not try again by itself.
+
+| Error code | Meaning |
+| --- | --- |
+| `no_computer` | The person has not linked one |
+| `computer_offline` | It could not be reached, or did not come back in time |
+| `not_approved` | The person has not said yes to that folder, address or printer |
+| `bad_package` | The code did not match its SHA-512, twice |
 
 ### Standards it borrows
 

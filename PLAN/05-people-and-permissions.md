@@ -74,6 +74,7 @@ Either way, the host then lists everything they own in each of those instances, 
 | Connected accounts | Disconnected, and their tokens deleted |
 | Schedules and triggers | Paused at once, because they run with that user’s rights. Whoever takes one over turns it back on, and it then runs with their rights |
 | API keys | Revoked at once and never passed on. Service accounts belong to the instance, so their keys keep working |
+| Linked computers | Running and waiting jobs for that instance stop at once. Removed from the whole host, the helper’s key ends too. A schedule or trigger that ran there needs a computer of whoever takes it over |
 | View links and send links they made | Stopped at once |
 
 A user can export their own docs and files at any time, as a readable export (see [App export and import](17-backups-and-exports.md#app-export-and-import)). End-to-end docs are decrypted in their browser.

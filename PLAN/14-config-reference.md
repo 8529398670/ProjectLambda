@@ -66,7 +66,10 @@ health: {title: "Test card"}
 | `memory`, `cpu` | What its sandbox gets | The owner’s default, up to the user’s cap |
 | `scratch` | The size of its temporary disk | No disk |
 | `ready` | `auto`, `always` or `never` keep a sandbox ready | `auto` |
-| `runner` | Which sandbox runner to use | The host’s |
+| `runner` | Which sandbox runner to use | The host’s, or WebAssembly for a `main.wasm` or `main.js` |
+| `runs_on` | `host`, or `computer` for the person’s own (see [Lambdas on your own computer](21-on-your-computer.md)). `computer` needs a `main.wasm` or `main.js`, and cannot be used with `secrets` | `host` |
+| `computer` | With `runs_on: computer`, what it asks the person for: `folders` (each `read` or `write`), `addresses` and `print` | Nothing |
+| `wait_for_computer` | How long a job waits for a computer that is off | 7 days |
 | `input`, `output` | What it takes and returns, as JSON Schema (version 2020-12) | None, so nothing is checked |
 | `health` | A sample input that is safe to run at any time | None, so only the start is checked |
 | `pin` | A commit to stay on | The latest commit |
@@ -177,6 +180,7 @@ written_by: [tools/lambdas/play-turn]
 | Signing in | How many tries a minute one address gets, and how many wrong codes lock an account’s codes, and for how long | 60; 5, for 15 minutes |
 | Jobs | The most a lambda can ask for in `max_run` | 24 hours |
 | Locks | How long one lasts if it is not renewed | 30 seconds |
+| Linked computers | Whether people can link one, how many each, and the most memory and CPU one run may use there | Yes; 5; 1 GB and 1 CPU |
 | Sizes | The largest doc, call, batch, entry, message and job note | See [Size limits](06-data.md#size-limits) |
 | Queries | The most docs one can read when no index fits | 10,000 |
 | Updates | How often images are rebuilt, and the hosts a build may reach | Monthly; the usual package sites |
@@ -201,3 +205,4 @@ The first machine’s numbers are starting points. It had 27 GB of memory free a
 | An incoming webhook’s instance, collections, rate limit and size limit, and whether it waits for the lambda | Webhooks and services |
 | Who can open each app in an instance | People |
 | One person’s own limits, and their host escrow setting | People; only the owner changes escrow |
+| What a lambda may use on a linked computer, and a lower cap for it | The helper’s own page, on that computer |

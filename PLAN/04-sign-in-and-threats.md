@@ -17,6 +17,7 @@ No page is public except through a view link or a send link, and there are no pa
 - **Call keys**: the host makes one for each lambda call (see [Calls](10-calls-and-jobs.md#calls)). It ends with the call.
 - **Hook, schedule and trigger keys**: the host makes one for each [incoming webhook](11-outside-services.md#incoming-webhooks), [schedule and trigger](10-calls-and-jobs.md#schedules-and-triggers). It never leaves the host.
 - **Connector keys**: an API key that a person makes to connect Claude to one app, for one instance (see [Claude connectors](11-outside-services.md#claude-connectors)).
+- **Helper keys**: each linked computer has one. It can only collect the jobs, packages and helper updates for the person who linked it, and send back results. Each job brings its own call key (see [Lambdas on your own computer](21-on-your-computer.md)).
 - API keys are `<scope>.<id>.<secret>`; the host stores only a hash of the secret.
 - Sign-in has guessing limits per address and per account.
 
@@ -34,3 +35,5 @@ End-to-end encryption protects against a stolen disk, a leaked backup or an oper
 - **Repo access:** anyone who can push to a watched repo can run code as that lambda. Treat push rights as admin rights on that lambda.
 - **Host escrow:** when it is on, the host can open every doc except those an exempt user is in. Anyone who gets both the host’s data and secret.key can open them too.
 - **Data saved on a device:** for working offline, the shell keeps docs on the device, sealed with a key in the same browser. That stops other sites and copied files, not someone who holds the unlocked device. Revoking a device deletes them only at its next contact. An admin can turn this off (see [Privacy and limits](20-offline.md#privacy-and-limits)).
+- **Linked computers:** a compromised host could send bad code to every computer with the helper. The sandbox, and approvals that are given only on the computer, limit what it reaches, and helper updates need a signature from a key that the host does not have. The first install trusts the host (see [What the person does not have to trust](21-on-your-computer.md#what-the-person-does-not-have-to-trust)).
+- **The owner of a linked computer:** they can read or change whatever runs there. Lambda code is encrypted on the disk, but not from them, so no secret is ever sent there (see [What the host does not trust it with](21-on-your-computer.md#what-the-host-does-not-trust-it-with)).

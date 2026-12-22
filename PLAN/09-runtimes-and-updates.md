@@ -28,12 +28,14 @@ A lambda that nobody edits would otherwise keep the same base image and packages
 - **Exact versions**: a Dockerfile that asks for one exact base image gets the same one every time, so a rebuild cannot patch it. The host points this out.
 - Ready sandboxes and snapshots made from the old image are replaced.
 - The default base image, the VM’s kernel and Firecracker come with the host, so host updates bring theirs.
+- WebAssembly lambdas have no image, so they are not rebuilt. Their runtime comes with the host and the helper.
 
 ### Safe releases
 
 - Dockerfile builds run inside a throwaway sandbox with limits on time, memory and network, never directly on the host. A build runs code from the repo (see [Building images](13-sandbox.md#building-images)).
 - Every page and lambda has its own live version. A new version takes traffic only after it builds and passes its health check. If it fails, the last good version keeps running and the owner is notified.
 - The health check runs the lambda with the sample input under `health` in its `config.yaml`, as the test user in the [test instance](05-people-and-permissions.md#the-test-instance), so it never touches real data. Calls to outside services are real, so the sample must be safe to run at any time. With no sample, the host only checks that the image builds and `main` can be run, so a lambda is never called by surprise.
+- **A lambda for a person’s computer** is checked on the host’s own [WebAssembly runner](13-sandbox.md#the-webassembly-runner). There is no folder, device or printer there, so those verbs fail with `not_approved`, and the check is only that the code loads. Once it passes, the host makes the [encrypted package](21-on-your-computer.md#encrypted-until-it-runs) and records its SHA-512. A job already running on a computer finishes on its old version.
 - A page has no code to run on the host, so its check is that `index.html` is there, its `config.yaml` is valid and the lambdas it lists exist.
 
 #### What goes live together
@@ -64,3 +66,7 @@ An update to the host touches every app at once, so it needs its own steps. On t
 - Going back never restores the backup, because that would lose newer data. The backup is only for data that was damaged.
 - Auto-deploy does not try a failed version again until the next push, which is what we want.
 - Auto-deploy handles one app at a time, so a slow host update holds up the others. Every step has a time limit for that reason.
+
+### Updating the helper
+
+The helper on each linked computer checks for a new build soon after it starts, and then every hour. The development machine builds and signs it, because the signing key is never on the host. The helper checks the signature and the SHA-512, waits for its running jobs to finish or save their place, swaps itself and starts again. If the new one does not start and reach the host, it goes back to the old one.
