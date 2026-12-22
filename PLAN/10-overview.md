@@ -6,6 +6,7 @@ One host holds the shared parts of every app, so each app is just its lambdas an
 
 - Self-hosted, and always behind a Cloudflare tunnel. The tunnel only carries the traffic: code and data stay on the host, and the host never handles domains, HTTPS or certificates itself (see [Reaching the host](12-routes-and-addresses.md#reaching-the-host)).
 - One sign-in for the owner opens all of their accounts, which stay walled off from each other (see [The owner’s own accounts](21-people-and-permissions.md#the-owners-own-accounts)).
+- Cloudflare carries the traffic but cannot read what the browser and the host send each other (see [The sealed connection](31-encryption.md#the-sealed-connection)).
 - Docs are end-to-end encrypted by default, and the owner can still get a locked-out person back in (see [The owner key](31-encryption.md#the-owner-key)).
 - No data versions and no migrations, ever (see [Data without versions](30-data.md#data-without-versions)).
 - Built once from the team go-webserver skill (Go, Fiber v3, bbolt).

@@ -58,7 +58,7 @@ A person has one role in each instance. Each role can do everything the one abov
 
 **Service accounts**: an instance admin can make an account that is not a person, for a script or another machine. It belongs to one instance, so it stays when whoever made it leaves. It has a role like anyone else, never above its maker’s and never owner. Nobody can sign in as it, and it works only through its API keys. It has no device, so it cannot open end-to-end docs.
 
-No role gives the right to read someone else’s docs. The owner can still read host-readable docs, because the owner holds the host’s keys, and could open the end-to-end docs of anyone with [owner recovery](31-encryption.md#owner-recovery) on, whose account says so (see [Threat model](37-threat-model.md)).
+No role gives the right to read someone else’s docs. The owner can still read host-readable docs, because the owner holds the host’s keys, and could open the end-to-end docs of anyone with [owner recovery](31-encryption.md#owner-recovery) on (see [Threat model](37-threat-model.md)).
 
 ## Who can open an app
 
@@ -94,7 +94,7 @@ Either way, the host then lists everything they own in each of those instances, 
 
 | What they own | What happens |
 | --- | --- |
-| Docs and files | Passed to another user, or to the trash. An end-to-end doc can only be passed on by a device that can open it, or by the owner’s device when [owner recovery](31-encryption.md#owner-recovery) is on for that person |
+| Docs and files | Passed to another user, or to the trash. An end-to-end doc can only be passed on by a device that can open it, or by the owner’s device when [owner recovery](31-encryption.md#owner-recovery) is on for that person, or by the host with [host escrow](31-encryption.md#host-escrow) on |
 | Collections and groups they manage | Management passes to another user, or to the instance admin if nobody is chosen. The docs inside follow the first row |
 | Connected accounts | Disconnected, and their tokens and keys deleted |
 | Schedules, triggers and always-on lambdas | Paused at once, because they run with that user’s rights. Whoever takes one over turns it back on, and it then runs with their rights |

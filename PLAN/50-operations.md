@@ -6,7 +6,7 @@ This happens once, on a new machine. A restore onto a new machine starts from th
 
 1. **Address**: the owner adds the route to the Cloudflare tunnel, writes the address in the host’s `config.yaml`, and starts the host. Without an address it does not start, and says what is missing.
 2. **First start**: the host makes `secret.key`, its own database and the [test instance](21-people-and-permissions.md#the-test-instance). Until there is an owner, every address shows only that the host is not set up yet.
-3. **The owner**: `host owner-link` on the machine prints a sign-in link, and whoever opens it becomes the owner. Nobody can claim a new host over the web.
+3. **The owner**: `host owner-link` on the machine prints a sign-in link, with the fingerprint of the host’s public key in it, and whoever opens it becomes the owner. Nobody can claim a new host over the web.
 4. **The setup page** asks for the owner’s name, makes the [owner key](31-encryption.md#the-owner-key) with a passkey and a recovery key to print, has the host’s keys saved (see below), and makes the first instance from a name. If the passkey cannot hold keys, it asks for a second device in its place. The host opens for apps and other people only when all of this is done.
 5. **What is left** waits under [Needs attention](22-everyday-management.md#needs-attention): the first repo and app, a first backup, the machine for the restore test, and the machine that watches the host.
 
@@ -24,7 +24,7 @@ The backups are useless without `secret.key` and the key that opens them, so the
 If someone may have seen `secret.key`, the owner replaces it with `host new-secret-key` on the machine. It works like the key change in the webserver template:
 
 - The host is closed while it runs. It seals its own records, each instance’s database and the host wrap of every host-readable doc again under the new key. Docs and files keep their own keys, so their contents are not touched. If it is interrupted, running it again finishes it.
-- Everyone signs in again afterwards. End-to-end docs are not affected, because the host has no key to them.
+- Everyone signs in again afterwards. End-to-end docs are not affected, because the host has no key to them. With [host escrow](31-encryption.md#host-escrow) on, its wraps of their keys are sealed again too.
 - The old key is kept beside the new one, because every backup made before still needs it. The owner then saves the keys again, and Needs attention shows it until that is done.
 - It does not change the keys for outside services in the `config.yaml` files. If someone may have seen those too, they are replaced at each service.
 

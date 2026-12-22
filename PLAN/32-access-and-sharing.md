@@ -21,7 +21,7 @@ For end-to-end docs, the host stores two kinds of list but cannot change them wi
 - **Giving a doc away**: the owner can make someone else the owner of a doc, a set of docs, or a file that stands on its own. The same step shares it with that person if they could not open it yet. The old owner keeps access only if they ask to. For an end-to-end doc, the owner’s device signs the change and wraps the key.
 - **Removing yourself**: anyone can take themselves off a doc that was shared with them, and this is the one change that needs no manage right. An owner gives the doc away first. Someone who has the doc through a group leaves the group instead.
 - **Removing** takes effect on the host at once, even when no member’s device is online. The signed list is updated when one next is.
-- **Losing every device**: host-readable docs need only a new sign-in link. If the person is in no end-to-end doc or group, the new device also starts a fresh device list, because nothing depends on the old one. If they are in one, they need their recovery key, a passkey or [owner recovery](31-encryption.md#owner-recovery).
+- **Losing every device**: host-readable docs need only a new sign-in link. If the person is in no end-to-end doc or group, the new device also starts a fresh device list, because nothing depends on the old one. If they are in one, they need their recovery key, a passkey, [owner recovery](31-encryption.md#owner-recovery) or [host escrow](31-encryption.md#host-escrow).
 - **Someone with no keys yet**: a person’s keys are made the first time they sign in. An end-to-end doc shared with someone before that waits, and opens for them once they have signed in and a device that may share the doc has been online. Both people see that it is waiting.
 - **Recovery by the owner**: with owner recovery on, the person keeps their user key and device list, and so all their rights. The owner’s device signs the one-time key of the restore link, and that key signs the new device. Other members’ devices show it as a key change.
 - **Host-readable docs** have an access list too, kept by the host without signatures. They never use device lists.
@@ -41,9 +41,9 @@ The table describes end-to-end docs. On a host-readable doc the person holds no 
 | --- | --- | --- |
 | Read and write | Doc key + write right | Signature checked on every change |
 | View only | Doc key, no write right | Can read; changes are rejected by the signature check |
-| View link (no account) | A link ID in the path. For end-to-end docs, also the key of the doc or group in the URL fragment (after `#`), which browsers never send to the server | Read-only. For end-to-end docs, the host sees only the link ID, and stopping the link gives the doc or group a new key |
+| View link (no account) | A link ID in the path, and a secret after the `#`, which browsers never send. For end-to-end docs, the key of the doc or group is there too, and the shell never passes that on | Read-only. For end-to-end docs, the host never sees the doc’s key, and stopping the link gives the doc or group a new key |
 | Drop box (write only) | The doc’s public key only (the doc has its own key pair) | Can seal new entries to the doc with the hybrid sealed box, but cannot read anything; only members open them. Closing the box stops new entries, and the ones already there stay |
-| Send link (no account) | A link ID in the path, and the drop box’s public key from the host | The same as a drop box, for someone with no account |
+| Send link (no account) | A link ID in the path, a secret after the `#`, and the drop box’s public key from the host | The same as a drop box, for someone with no account |
 | Append only | Doc key + append right | Can only use the `add to a list` verb. The host and devices reject edits or deletes of existing entries |
 | Time-limited share | Doc key + expiry | The host stops serving after the expiry and the doc gets a new key. Anything already downloaded stays readable |
 | Lambda writes | Host-readable docs only, so nobody holds a key | People read what is shared with them. The host takes changes only from the lambdas the collection lists |

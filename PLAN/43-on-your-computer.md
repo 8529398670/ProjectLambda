@@ -100,7 +100,7 @@ computer:
 This is off when a computer is linked. The person can then approve the computer as one of their devices, in the same way as a new browser (see [Signed device and access lists](32-access-and-sharing.md#signed-device-and-access-lists)).
 
 - The helper then has its own device keys, kept in the system’s key store. It opens and seals the docs itself, so the host never handles their keys.
-- Schedules and triggers on that computer can use end-to-end docs, in the collections chosen for them. Nowhere else can they do so.
+- Schedules and triggers on that computer can use end-to-end docs, in the collections chosen for them. Nowhere else can they do so without [host escrow](31-encryption.md#host-escrow).
 - **The owner’s own accounts**: the owner picks which of them the computer may open. It gets the user keys of those only, never the owner key.
 - A change it makes is signed by that computer’s device key, and names the lambda.
 - After a run has opened an end-to-end doc, its result is sealed to the person’s user key, its logs are not saved, and any lambda it calls on the host gets a [keyed call](31-encryption.md#doc-keys-in-lambda-calls).

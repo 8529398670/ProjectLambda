@@ -95,7 +95,7 @@ The host cannot read these, so devices do the work.
 - The sender’s device seals the doc or the change to the receiver’s public key, after checking the receiver’s signed device list. The receiver’s device opens it and saves it in their own copy, with a new key and its own signature. The two do not have to be online at the same time.
 - Until both have been online, the copy shows as waiting. A clash is settled by the receiving device, by the same rules as above.
 - No doc key ever leaves its instance.
-- A copy takes the mode of the collection it arrives in. If that one is host-readable, the sender is told before anything is sent.
+- A copy takes the mode of the collection it arrives in. If that one is host-readable, the sender is told before anything is sent. It also follows the [host escrow](31-encryption.md#host-escrow) of the place it arrives in.
 
 ## Ending a mirror
 

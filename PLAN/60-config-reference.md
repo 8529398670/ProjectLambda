@@ -141,7 +141,7 @@ service_keys:
 | `offline.max_size` | The most space one device uses for the instance | 500 MB |
 | `secrets` | The values of the [secrets](21-people-and-permissions.md#limits-and-secrets) its lambdas need. Each has a `value` and the `lambdas` that may open it | None |
 | `service_keys` | The instance’s own keys for [services that use a key](44-outside-services.md#services-that-use-a-key), by the name of the service | None, so the host’s are used |
-| `encryption.owner_recovery` | As for the host, for this instance only. Only the owner can change it | The host’s |
+| `encryption.owner_recovery`, `encryption.host_escrow`, `encryption.show_recovery` | As for the host, for this instance only. Only the owner can change them | The host’s |
 
 ## Collection
 
@@ -229,7 +229,7 @@ services:
 | Invites | How long one lasts if its maker does not say | 7 days |
 | Asking for access | How many times a day one person can ask | 10 |
 | Backups | Where they go, and how many are kept | Google Drive; 7 daily, 4 weekly and 12 monthly |
-| Encryption | `encryption.owner_recovery`: whether the owner can get people back into their end-to-end docs (see [Owner recovery](31-encryption.md#owner-recovery)) | On |
+| Encryption | `encryption.owner_recovery`: whether the owner can get people back into their end-to-end docs. `encryption.host_escrow`: whether the host can open them too. `encryption.show_recovery`: `shown` or `hidden` (see [The owner key](31-encryption.md#the-owner-key)) | On; off; `shown` |
 | Tests | The machine with KVM that Firecracker tests run on | None |
 | Restore test | The machine that holds the backup key and tests the latest backup, how often, and how many backups it keeps out of the EliteDesk’s reach | None; weekly; 4 |
 | Watching the host | The machine that checks that the host is up, and how often | None; every 5 minutes |
@@ -245,6 +245,6 @@ These are about particular people, or happen once, so the host keeps them as rec
 | Who can open each app in an instance | People |
 | A person’s role and end date, and invites | People |
 | Announcements and planned maintenance | Host, or Instance for an announcement in one |
-| One person’s own limits, and their owner recovery setting | People; only the owner changes owner recovery |
+| One person’s own limits, and their settings for owner recovery, host escrow and whether they are told | People; only the owner changes the last three |
 | Whether a person can use [mirrors](35-copies-and-mirrors.md#who-can-use-it), and send copies to another instance. Off for everyone at first | People; only the owner changes it |
 | What a lambda may use on a linked computer, and a lower cap for it | The helper’s own page, on that computer |

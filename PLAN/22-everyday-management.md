@@ -50,7 +50,7 @@ The same page has a button for each of these:
 
 - **Who can**: an admin for viewers and users, an instance admin for admins too, and the owner for everyone. A sign-in covers every instance, so only the owner can do this for someone who is in more than one. Nobody can do it for themselves here.
 - **Never in secret**: the person gets a notification that names who did it and what they did. It stays in their list, and also goes to their devices before any of them is signed out.
-- **A plain sign-in link leaves end-to-end docs shut.** Those still take another device, a passkey, the recovery key, or a restore link from the owner. An admin cannot make one.
+- **A plain sign-in link leaves end-to-end docs shut.** Those still take another device, a passkey, the recovery key, or a restore link from the owner. An admin cannot make one. With [host escrow](31-encryption.md#host-escrow) on, any new sign-in link opens them.
 
 ### Why can’t they open this?
 

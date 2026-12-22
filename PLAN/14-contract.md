@@ -67,6 +67,8 @@ The wire format is the contract, not the client library. Every verb is one POST 
 - **Incoming webhooks**: the request and answer follow the outside service’s format (see [Incoming webhooks](44-outside-services.md#incoming-webhooks)).
 - **Claude connectors**: these follow MCP, which is JSON-RPC (see [Claude connectors](44-outside-services.md#claude-connectors)).
 
+From the shell, all of this travels inside the [sealed connection](31-encryption.md#the-sealed-connection), the verb and the status code included, so only the host and the shell see which call it was. The format inside is the same. File bytes are sealed there too. Outside services, Claude connectors and plain scripts use the format as it is.
+
 Rules for every other call:
 
 - A page names a lambda the way its `config.yaml` lists it, never by UUID or URL. The lambda behind a name can move or be replaced, and the page does not change.

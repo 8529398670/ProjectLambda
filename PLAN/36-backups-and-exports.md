@@ -34,7 +34,7 @@ The job needs four changes for this:
 End-to-end encryption stops other people reading a doc. It does not stop the doc being lost, deleted, overwritten or damaged, so end-to-end docs need backups like everything else.
 
 - The host backs up end-to-end docs as ciphertext with their wrapped keys. It never needs to open them.
-- A backup cannot replace a lost key. If nobody with access to a doc has a working device or a recovery key, the doc is lost even with a good backup. With [owner recovery](31-encryption.md#owner-recovery) on, the owner can still open it. Where it is off, the shell makes each person save a recovery key before their first end-to-end doc. Where it is on, the shell only offers one.
+- A backup cannot replace a lost key. If nobody with access to a doc has a working device or a recovery key, the doc is lost even with a good backup. With [owner recovery](31-encryption.md#owner-recovery) on, the owner can still open it, and with [host escrow](31-encryption.md#host-escrow) the host can. Where owner recovery is off, the shell makes each person save a recovery key before their first end-to-end doc. Where it is on, the shell only offers one.
 
 ### Restoring
 

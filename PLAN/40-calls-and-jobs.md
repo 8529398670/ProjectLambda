@@ -44,7 +44,7 @@ A call that waits for its result gets 100 seconds at most (see [Reaching the hos
 A schedule runs a lambda at set times. A trigger runs one when a doc changes, or when a file appears on a linked computer. Nobody is at the screen for either, so both follow the same rules:
 
 - **Whose rights**: each one belongs to one instance and acts for the person who made it. It pauses if that person is removed, or can no longer open an app that has the lambda.
-- **What it can reach**: only the collections chosen when it was made, where the ones the lambda lists are already ticked, and never an end-to-end doc that already exists, though it can be allowed to [add new ones](44-outside-services.md#adding-to-end-to-end-collections), unless the run is on the person’s own computer and that computer is [approved for them](43-on-your-computer.md#end-to-end-docs).
+- **What it can reach**: only the collections chosen when it was made, where the ones the lambda lists are already ticked, and never an end-to-end doc that already exists, though it can be allowed to [add new ones](44-outside-services.md#adding-to-end-to-end-collections), unless [host escrow](31-encryption.md#host-escrow) is on or the run is on the person’s own computer and that computer is [approved for them](43-on-your-computer.md#end-to-end-docs).
 - **Its key**: the host makes one for it, and the key never leaves the host.
 - **Managing them**: each person can make, list, run now, pause, change and delete their own, on the host’s screen or from a page. An admin sees all of them in the instance.
 
@@ -82,4 +82,4 @@ Some work never ends: reading a live feed every few seconds, playing as a bot, o
 - **Logs** have the same limits as for [any lambda](#calls).
 - **Live readings** that change every few seconds belong in a [throwaway collection](30-data.md#throwaway-data), or their old copies fill the disk.
 - **Undo**: each change it makes is an action of its own, as for a schedule. Ctrl+Z never reaches it.
-- **Limits**: it can never open an end-to-end doc, though it can be allowed to [add new ones](44-outside-services.md#adding-to-end-to-end-collections), and it cannot be combined with `runs_on: computer`.
+- **Limits**: it can never open an end-to-end doc, though it can be allowed to [add new ones](44-outside-services.md#adding-to-end-to-end-collections), unless [host escrow](31-encryption.md#host-escrow) is on. It cannot be combined with `runs_on: computer`.
