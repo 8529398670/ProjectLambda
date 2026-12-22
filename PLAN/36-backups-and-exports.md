@@ -6,7 +6,7 @@ Every app now depends on one machine, so a full restore to a new machine must be
 
 - Backups go to Google Drive, encrypted, at least once a day. They use the nightly backup job that already runs on the EliteDesk. The place is a setting in the host’s `config.yaml` and can be swapped. They cover the databases, files, config, and a copy of every repo with its history, so no code is lost if a repo disappears from its Git host.
 - secret.key is backed up separately from the data, and never goes to Drive. Without it, host-sealed records cannot be opened.
-- [Throwaway data](06-data.md#throwaway-data) is left out, so a restore brings those collections back empty.
+- [Throwaway data](30-data.md#throwaway-data) is left out, so a restore brings those collections back empty.
 - The default is to keep 7 daily, 4 weekly and 12 monthly backups. This can be changed in the config.
 - The key that opens backups is kept with the copy of secret.key, away from both Drive and the EliteDesk. Someone who gets into the Drive account cannot read the backups, and losing the EliteDesk does not lose the key. The host itself has only the public half, so it can make backups but not open them.
 - A scheduled test restores the latest backup into an empty host and checks that it starts. It runs on another machine that holds the key, because the EliteDesk does not. The owner names that machine in the host’s `config.yaml`, and until then the Host screen says that backups are not being tested. The test opens real data, so it deletes its copy when it ends, and it never starts schedules or always-on lambdas, or sends anything out.
@@ -38,13 +38,13 @@ End-to-end encryption stops other people reading a doc. It does not stop the doc
 ### Restoring
 
 - The owner can restore the whole host, one instance, one app’s data, or one doc or file. Single docs come from revisions or the trash first, and from a backup only if those are gone.
-- **No access comes back**: removed members, revoked devices and keys, cancelled invites, purged docs, and collections and instances deleted for good must stay gone after a restore. The host sends an encrypted list of these to Drive as they happen, and applies it before the restored data goes live. A removed member is listed with the instance they left, and a purged doc by its [UUID](06-data.md#doc-ids). A doc that [moved](23-copies-and-mirrors.md#moving-a-person) is listed with the instance it left. So the list never touches their other instances or a newer doc with the same ID. Everyone signs in again after a full restore.
+- **No access comes back**: removed members, revoked devices and keys, cancelled invites, purged docs, and collections and instances deleted for good must stay gone after a restore. The host sends an encrypted list of these to Drive as they happen, and applies it before the restored data goes live. A removed member is listed with the instance they left, and a purged doc by its [UUID](30-data.md#doc-ids). A doc that [moved](35-copies-and-mirrors.md#moving-a-person) is listed with the instance it left. So the list never touches their other instances or a newer doc with the same ID. Everyone signs in again after a full restore.
 - **Mirrors** are paused after a restore, because the two sides may no longer match. Each one compares its docs first. Where the sides differ, the later change wins and the other is kept in the history. If one side has lost a doc, it gets it back, unless it is on the list above.
-- **Older revisions**: a restore brings back older versions, which devices normally warn about (see [Threat model](04-sign-in-and-threats.md#threat-model)). After a restore, each device says so, gives the date of the backup, and asks the user once to accept it.
+- **Older revisions**: a restore brings back older versions, which devices normally warn about (see [Threat model](37-threat-model.md)). After a restore, each device says so, gives the date of the backup, and asks the user once to accept it.
 
 ## App export and import
 
-This is for whole apps. One person’s data has [an export of its own](23-copies-and-mirrors.md#between-two-hosts), in the same format.
+This is for whole apps. One person’s data has [an export of its own](35-copies-and-mirrors.md#between-two-hosts), in the same format.
 
 Every app can be exported to one file and imported again, on the same host or a different one. The host does this for every app, so apps need no code for it. It is for moving, copying or archiving an app; host backups are for disasters.
 

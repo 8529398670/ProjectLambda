@@ -1,6 +1,6 @@
 # Everyday management
 
-What the owner and the admins do day to day, and how the host makes it quick. Who may do what follows the [roles](05-people-and-permissions.md#roles), and everything here can be done through the API too. Every change is in the activity log, with who made it.
+What the owner and the admins do day to day, and how the host makes it quick. Who may do what follows the [roles](21-people-and-permissions.md#roles), and everything here can be done through the API too. Every change is in the activity log, with who made it.
 
 ## Inviting people
 
@@ -21,7 +21,7 @@ An admin makes an invite on the People screen, for their own instance.
 
 ### End dates
 
-A person’s place in an instance can have an end date, for a guest or someone helping for a month. The person and the admins are told 7 days before. On the day, the person’s access to that instance pauses: they cannot open it, and their schedules, triggers, always-on lambdas, API keys, view links and send links there stop. Nothing is deleted or handed over. An admin then picks a later date, which starts all of it again, or [removes the person](05-people-and-permissions.md#removing-a-user).
+A person’s place in an instance can have an end date, for a guest or someone helping for a month. The person and the admins are told 7 days before. On the day, the person’s access to that instance pauses: they cannot open it, and their schedules, triggers, always-on lambdas, API keys, view links and send links there stop. Nothing is deleted or handed over. An admin then picks a later date, which starts all of it again, or [removes the person](21-people-and-permissions.md#removing-a-user).
 
 ## A person’s page
 
@@ -49,7 +49,7 @@ The same page has a button for each of these:
 
 - **Who can**: an admin for viewers and users, an instance admin for admins too, and the owner for everyone. A sign-in covers every instance, so only the owner can do this for someone who is in more than one. Nobody can do it for themselves here.
 - **Never in secret**: the person gets a notification that names who did it and what they did. It stays in their list, and also goes to their devices before any of them is signed out.
-- **End-to-end docs stay shut.** A new sign-in does not open them. That still takes another device, a passkey, the recovery key or [host escrow](07-encryption.md#host-escrow-owner-setting).
+- **End-to-end docs stay shut.** A new sign-in does not open them. That still takes another device, a passkey, the recovery key or [host escrow](31-encryption.md#host-escrow-owner-setting).
 
 ### Why can’t they open this?
 
@@ -67,7 +67,7 @@ If the owner loses every device, one command on the machine that runs the host m
 
 - It prints the link once. The link works once, within 15 minutes. `--reset-2fa` also turns off 2FA, and `--sign-out` ends every other session of the owner’s.
 - It works while the host is running or stopped, and there is no page or API for it. Whoever can run commands on that machine can already read the host’s keys, so this gives them nothing new.
-- Its use goes in the activity log and sets off an [alert](16-operations.md#alerts).
+- Its use goes in the activity log and sets off an [alert](50-operations.md#alerts).
 - Host-readable docs, apps and settings are all there again after signing in. End-to-end docs need the owner’s recovery key or a passkey, like anyone else’s.
 
 ## Needs attention
@@ -82,7 +82,7 @@ One screen lists everything that waits for a decision, with a button on each ite
 
 - **It keeps itself up to date.** An item appears when the problem does and goes when it is fixed, whoever fixes it.
 - **Later**: a person can put an item off for a day or a week. It comes back sooner if it gets worse. This changes only their own list.
-- **Alerts** are about the same items, for the ones that cannot wait (see [Alerts](16-operations.md#alerts)).
+- **Alerts** are about the same items, for the ones that cannot wait (see [Alerts](50-operations.md#alerts)).
 
 ## Asking for access
 
@@ -118,11 +118,11 @@ An **announcement** is a line of plain text, up to 500 characters, at the top of
 
 | Mode | What people can do |
 | --- | --- |
-| Read only | Open and read everything. Changes are refused, and apps that work [offline](20-offline.md) keep them on the device until it ends |
+| Read only | Open and read everything. Changes are refused, and apps that work [offline](34-offline.md) keep them on the device until it ends |
 | Closed | Nothing but sign in and see the notice |
 
 - **Before**: an announcement with the times, in each person’s own time zone, goes up as soon as it is planned. Another one appears 15 minutes before the start.
-- **At the start**: running jobs and always-on lambdas save their place and stop, as for a [host update](09-runtimes-and-updates.md#updating-the-host). A keyed job gets the same 10 minutes to finish. Schedules wait, and a missed run happens once afterwards.
+- **At the start**: running jobs and always-on lambdas save their place and stop, as for a [host update](42-runtimes-and-updates.md#updating-the-host). A keyed job gets the same 10 minutes to finish. Schedules wait, and a missed run happens once afterwards.
 - **During it**: other calls get 503 with Retry-After. The owner, signed in with a browser, can use everything, to check that it works.
 - **At the end**: it ends by itself at the time that was set, so it can never be left on by accident. The owner can end it early or make it longer.
 - The owner can also switch it on at once, and still has to give an end.
@@ -133,7 +133,7 @@ On the People screen, an admin can tick several people, or everyone that a searc
 
 - **The same rules apply** as for one person: limits need an instance admin, and groups are only those the admin may add people to.
 - **A preview first**: it lists who will change, and who will not and why, such as an admin that another admin cannot change.
-- It is one [action](19-undo-and-history.md#actions), so it can be undone as a whole, except for the things that [cannot be undone](19-undo-and-history.md#what-cannot-be-undone).
+- It is one [action](33-undo-and-history.md#actions), so it can be undone as a whole, except for the things that [cannot be undone](33-undo-and-history.md#what-cannot-be-undone).
 
 ### A new instance from an existing one
 

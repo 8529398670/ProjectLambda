@@ -7,10 +7,10 @@ An app keeps working when the connection drops, and catches up by itself when it
 - **What is saved on the device**: the shell, the files of pages used recently, and the docs those pages read. They are sealed with a key that the browser keeps and does not let scripts copy out. Files attached to docs are saved once they have been opened, if there is room.
 - **Opening an app**: one that was used recently opens with no connection and shows the last data it had, with the time it is from.
 - **Changing things**: doc changes and uploads go into a waiting list on the device, and the screen shows them at once. The bar says, for example, “Offline, 3 changes waiting”. The person can open the list and drop any of them.
-- **Undo** takes a waiting change off the list. Undoing something the host already has waits like any other change. The [History panel](19-undo-and-history.md#history-panel) shows only what is on the device.
+- **Undo** takes a waiting change off the list. Undoing something the host already has waits like any other change. The [History panel](33-undo-and-history.md#history-panel) shows only what is on the device.
 - **Queries** run over the saved docs, and the answer says that it may not be complete.
-- **Lambdas cannot run**, on the host or on a [linked computer](21-on-your-computer.md), because each run is started by the host. A call fails at once with the code `offline`. A page can mark a call to run later, and it is then sent as a job once the connection is back. A [keyed call](07-encryption.md#doc-keys-in-lambda-calls) is never saved, so it cannot wait.
-- **Read only**: [collections that only lambdas write](06-data.md#collections-that-only-lambdas-write), because only the lambda knows the rules.
+- **Lambdas cannot run**, on the host or on a [linked computer](43-on-your-computer.md), because each run is started by the host. A call fails at once with the code `offline`. A page can mark a call to run later, and it is then sent as a job once the connection is back. A [keyed call](31-encryption.md#doc-keys-in-lambda-calls) is never saved, so it cannot wait.
+- **Read only**: [collections that only lambdas write](30-data.md#collections-that-only-lambdas-write), because only the lambda knows the rules.
 - **Needs a connection**: sharing, groups, keys and sign-in.
 - **Noticing**: the library goes by the host’s heartbeats and its answers, not by what the browser says about the network, which can be wrong.
 
@@ -23,7 +23,7 @@ The library does these in order, with no action from the person:
 3. **Send the waiting changes**, oldest first. If one is refused, later changes to the same docs wait with it, and the others still go.
 4. **Go live.** The bar says that everything is saved, or what needs a decision.
 
-- **Nothing is applied twice.** Each waiting change has its action’s ID and its own number within that action, which the host remembers for as long as it keeps the [action](19-undo-and-history.md#how-long-it-lasts). A retry after a lost answer gets the first answer again. A change that waited longer than that is shown to the person before it is sent.
+- **Nothing is applied twice.** Each waiting change has its action’s ID and its own number within that action, which the host remembers for as long as it keeps the [action](33-undo-and-history.md#how-long-it-lasts). A retry after a lost answer gets the first answer again. A change that waited longer than that is shown to the person before it is sent.
 - **One tab sends.** With several tabs open, one does the sending and the others follow it.
 - **Not all at once**: after an outage, each device waits a short random time before it returns. Catching up and sending go in batches, so they fit in the person’s request limit.
 - **Running jobs**: a job does not stop when its caller goes offline. The page gets the output it missed, up to the last 1 MB, and the result when the job is done. For a keyed job, that output is sealed to the caller and kept only in memory.
@@ -32,7 +32,7 @@ The library does these in order, with no action from the person:
 
 ## Clashes
 
-A waiting change carries the revision it was based on. The host compares only the fields that the change names (see [On every call](12-contract.md#on-every-call)). For end-to-end docs, the shell does it.
+A waiting change carries the revision it was based on. The host compares only the fields that the change names (see [On every call](14-contract.md#on-every-call)). For end-to-end docs, the shell does it.
 
 | What happened meanwhile | Result |
 | --- | --- |
@@ -49,18 +49,13 @@ A waiting change carries the revision it was based on. The host compares only th
 | `last` | The change that arrives last wins |
 | `first` | The saved value stays, and the person is told that theirs was not used |
 
-This is about one doc. Between the two sides of a [mirror](23-copies-and-mirrors.md#how-a-mirror-stays-in-step), the last change always wins.
+This is about one doc. Between the two sides of a [mirror](35-copies-and-mirrors.md#how-a-mirror-stays-in-step), the last change always wins.
 
-Whichever value is not used is kept in the history, so it can still be picked later. Changes that need a decision stay in the bar, and also go in the person’s [notification list](11-outside-services.md#notifications).
+Whichever value is not used is kept in the history, so it can still be picked later. Changes that need a decision stay in the bar, and also go in the person’s [notification list](44-outside-services.md#notifications).
 
 ## What an admin can set
 
-| Setting | What it decides | Default |
-| --- | --- | --- |
-| `offline` on an app or collection, `offline.mode` on an instance | `edit`: open and change things offline. `read`: open and look. `off`: nothing is saved on devices | `edit` |
-| `offline.keep_for`, for the instance | How long saved data opens without reaching the host | 7 days |
-| `offline.max_size`, for the instance | The most space one device uses for the instance | 500 MB |
-| `clash`, for a collection | See [Clashes](#clashes) | `ask` |
+An app or collection has `offline`, and an instance has `offline.mode`. Each is `edit` (open and change things offline, the default), `read` (open and look) or `off` (nothing is saved on devices). An instance also sets `offline.keep_for`, how long saved data opens without reaching the host, and `offline.max_size`, the most space one device uses for it. A collection sets `clash` (see [Clashes](#clashes)). Their defaults are in the [config reference](60-config-reference.md#instance).
 
 - The strictest one wins, so a collection set to `off` is never saved on a device, whichever app uses it.
 - Turning it off deletes what devices have saved, each the next time it reaches the host. Changes already waiting are sent first.
@@ -74,7 +69,7 @@ Whichever value is not used is kept in the history, so it can still be picked la
 - **Access that ended**: a doc the person can no longer read is deleted from the device in the same way. A share with an end date is deleted at that date.
 - **Shared computers**: “This is a shared computer” at sign-in saves nothing there.
 - **View links and send links** save nothing.
-- **Safari** can delete saved data, waiting changes included, after 7 days without use (see [Data, keys and E2EE](07-encryption.md#data-keys-and-e2ee)). Apps on the home screen are exempt. The shell asks the browser to keep its data, and suggests the home screen when changes are waiting there.
+- **Safari** can delete saved data, waiting changes included, after 7 days without use (see [Data, keys and E2EE](31-encryption.md#data-keys-and-e2ee)). Apps on the home screen are exempt. The shell asks the browser to keep its data, and suggests the home screen when changes are waiting there.
 - **Sending needs the app open** on an iPhone. Other browsers may send in the background, but the host does not count on it.
 
 ## How a page opens offline
@@ -83,5 +78,5 @@ The shell’s service worker opens the shell itself with no connection. A locked
 
 - It keeps the files of each page as one set, from one version, so a page never mixes old and new files. A new version replaces the set once all of it has arrived.
 - It gives the frame the page’s HTML with its styles, pictures and scripts already in place. Scripts that import other scripts get the saved ones.
-- The frame stays locked in the same way as online (see [The shell](03-routes-and-pages.md#the-shell)).
+- The frame stays locked in the same way as online (see [The shell](13-ui-pages.md#the-shell)).
 - If a browser cannot open a page this way, pages that are already open there still work offline, and the shell says that a new one needs a connection.

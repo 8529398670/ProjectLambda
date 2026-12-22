@@ -1,6 +1,6 @@
 # Access and sharing
 
-Sharing gives several people the same doc. To give someone a copy of their own, once or kept in step, see [Copies, moves and mirrors](23-copies-and-mirrors.md).
+Sharing gives several people the same doc. To give someone a copy of their own, once or kept in step, see [Copies, moves and mirrors](35-copies-and-mirrors.md).
 
 ## Access modes
 
@@ -16,7 +16,7 @@ For end-to-end docs, the host stores two kinds of list but cannot change them wi
 - **Device list, one per user**: the devices and public keys that belong to that person. The first device starts the list, and each later device is added by a signature from one already on it, from a passkey that is on it, or from the recovery key. The user’s public key is signed the same way.
 - **Access list, one per doc or group**: who the members are, what each may do (read, write, append, manage), any expiry, and which lambdas may write. The creator’s device signs the first version. Each change is signed by the device of a member with the manage right.
 - **Order**: each version has a number and the hash of the one before it, so an entry cannot be dropped or slipped in. Devices remember the newest version they have seen and warn if they get an older one.
-- **A linked computer** can be on the device list too, once the person approves it from another device. Changes made there are signed with its device key and name the lambda (see [End-to-end docs](21-on-your-computer.md#end-to-end-docs)).
+- **A linked computer** can be on the device list too, once the person approves it from another device. Changes made there are signed with its device key and name the lambda (see [End-to-end docs](43-on-your-computer.md#end-to-end-docs)).
 - **Checks**: before accepting a change to an end-to-end doc, the host and every device check the signature, that the device is on the writer’s device list, and that the writer had the right on the access list. Before wrapping a key for someone, a device checks that person’s device list first.
 - **Giving a doc away**: the owner can make someone else the owner of a doc, a set of docs, or a file that stands on its own. The same step shares it with that person if they could not open it yet. The old owner keeps access only if they ask to. For an end-to-end doc, the owner’s device signs the change and wraps the key.
 - **Removing yourself**: anyone can take themselves off a doc that was shared with them, and this is the one change that needs no manage right. An owner gives the doc away first. Someone who has the doc through a group leaves the group instead.
@@ -30,7 +30,7 @@ For end-to-end docs, the host stores two kinds of list but cannot change them wi
 
 **Lambdas on the host** have no device, so each one has its own Ed25519 key in each instance, sealed with the instance root key. The host signs a lambda’s changes to end-to-end docs with it. On every kind of doc, a change by a lambda names the lambda and who started the call.
 
-- On a host-readable doc, a lambda can write only what its caller can write. For a schedule or trigger, that is the person who made it. The one exception is a [collection that only lambdas write](06-data.md#collections-that-only-lambdas-write): there the listed lambdas write, and people only read.
+- On a host-readable doc, a lambda can write only what its caller can write. For a schedule or trigger, that is the person who made it. The one exception is a [collection that only lambdas write](30-data.md#collections-that-only-lambdas-write): there the listed lambdas write, and people only read.
 - On an end-to-end doc, a member must also give that lambda write right on the doc, in a grant signed by the member’s device. The grant is an entry on the doc’s access list. A page asks for it with a verb, and the member can take it back the same way.
 
 ### Modes
@@ -53,5 +53,5 @@ The table describes end-to-end docs. On a host-readable doc the person holds no 
 - **Send links** are for things like an RSVP or a short form. The maker of the drop box makes the link, and can set an end date and a highest number of entries, or stop it at any time. Each link has a rate limit and a size limit. Files are refused unless the maker allows them, and everything sent counts toward the maker’s storage.
 - **Drop box entries** are stored one by one beside the doc, so a busy box does not run into the size limit of a doc. A trigger on the collection can react to a new entry, for example to send a notification.
 - A key once given cannot be taken back from what was already read. Revoking means the host stops serving at once, and the doc gets a new key the next time it is written. On an end-to-end doc, only a member’s device can make that key.
-- **Undo**: sharing can be undone, which takes the share back. Taking access away cannot (see [What cannot be undone](19-undo-and-history.md#what-cannot-be-undone)).
+- **Undo**: sharing can be undone, which takes the share back. Taking access away cannot (see [What cannot be undone](33-undo-and-history.md#what-cannot-be-undone)).
 - Each mode is set per doc or per share, and a group can set a default.

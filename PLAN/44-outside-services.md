@@ -7,7 +7,7 @@ Outside services such as Stripe send their own request format and cannot hold a 
 - The owner makes the hook on the host, for one instance. Its address has a long random ID, and can be replaced or turned off at any time.
 - The host turns the request into a normal call: the JSON input holds the method, headers, query and the exact raw body (base64), because signatures are checked against the exact bytes.
 - **The lambda checks the service’s signature first**, using its own secret, and stops if it is wrong. The address alone proves nothing. The host has no per-service logic.
-- The call runs with a hook key. It acts for the owner, but reaches only the collections chosen when the hook was made. It can never open an end-to-end doc. It cannot be set on a lambda that runs [on a person’s computer](21-on-your-computer.md), but the lambda it calls can start one for the owner.
+- The call runs with a hook key. It acts for the owner, but reaches only the collections chosen when the hook was made. It can never open an end-to-end doc. It cannot be set on a lambda that runs [on a person’s computer](43-on-your-computer.md), but the lambda it calls can start one for the owner.
 - By default the host saves the call as a job and answers 200 right away, because most services give up after a few seconds. A hook can be set to wait instead, and then the lambda chooses the status and body. Some services need that for a setup check.
 - If the call cannot be queued, the host answers 429 or 503 so the service tries again. Services also send the same event twice at times, so the lambda must use the event’s ID to skip repeats.
 - Each hook has its own rate limit and size limit.
@@ -34,7 +34,7 @@ Many services give out a plain API key and have no OAuth sign-in. They are added
 - **On a person’s own computer**, a lambda can get only that person’s own key, never the instance’s or the host’s.
 - They are sealed like the tokens above. The host’s own level is sealed with a subkey that belongs to the whole host.
 
-A [secret](05-people-and-permissions.md#limits-and-secrets) is different: it belongs to one lambda and its instance, and people never see that it exists.
+A [secret](21-people-and-permissions.md#limits-and-secrets) is different: it belongs to one lambda and its instance, and people never see that it exists.
 
 ## Notifications
 
@@ -60,7 +60,7 @@ An app sends a notification with one verb, `notify`, to a person or a group. Eac
 - **Devices that are gone**: when the push service says a browser no longer exists, the host removes it. Signing out on a device stops its notifications too. The host sends only to the push services of Apple, Google, Mozilla and Microsoft, whatever address a browser gives.
 - **Limits**: each app can send one person 60 an hour by default. Past that they go only in the list.
 - **End-to-end docs**: the host writes the notification, so for an end-to-end doc it can say that something changed, but never what.
-- The host’s own alerts use the same senders (see [Alerts](16-operations.md#alerts)).
+- The host’s own alerts use the same senders (see [Alerts](50-operations.md#alerts)).
 
 ## Claude connectors
 

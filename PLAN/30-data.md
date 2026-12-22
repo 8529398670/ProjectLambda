@@ -6,7 +6,7 @@ A collection belongs to the instance, not to an app or a person. Each doc and fi
 
 - **Setting one up**: the owner or an instance admin does it, on the host’s screen or by API. Like an app, it is one `config.yaml` kept by the host, edited as a form or as raw text. It has a UUID and a name that is unique in the instance.
 - **Managing it**: the owner and the instance admins can change its settings, and can give another person that right. Managing a collection does not let anyone read its docs.
-- **A page or lambda cannot make one.** If a page or lambda lists a collection that does not exist, the host says so and a person creates it (see [Instances and groups](05-people-and-permissions.md#instances-and-groups)).
+- **A page or lambda cannot make one.** If a page or lambda lists a collection that does not exist, the host says so and a person creates it (see [Instances and groups](21-people-and-permissions.md#instances-and-groups)).
 - **Who made a doc**: a doc made by a lambda belongs to the person who started the call, except in a [collection that only lambdas write](#collections-that-only-lambdas-write).
 
 | Setting | What it decides | Default |
@@ -26,7 +26,7 @@ Changing a default affects only docs made afterwards. Any single doc can still b
 
 **Docs made by a lambda**: a lambda can say who sees a doc when it makes one, and what they can do with it, in the same way as a page. It can name only groups that the person it acts for is in. Sharing a doc that already exists stays with pages, except in a collection that only lambdas write.
 
-**Sharing a set of docs**: docs that belong together are shared through a group. A page can make a group, add people to it and name it when it saves a doc. Adding or removing a person is then one change, however many docs the group has. The person who makes a group manages it, and can let others manage it too. A new member can read and change the group’s docs, unless whoever adds them picks less. A view link can show the whole set to someone with no account (see [Modes](08-access-and-sharing.md#modes)).
+**Sharing a set of docs**: docs that belong together are shared through a group. A page can make a group, add people to it and name it when it saves a doc. Adding or removing a person is then one change, however many docs the group has. The person who makes a group manages it, and can let others manage it too. A new member can read and change the group’s docs, unless whoever adds them picks less. A view link can show the whole set to someone with no account (see [Modes](32-access-and-sharing.md#modes)).
 
 **What `query` does**
 
@@ -49,9 +49,9 @@ Some data has rules that only code can keep, such as a game board, a balance or 
 - **The lambda keeps the rules.** The host tells it who is calling and with which role, and it has to refuse what they may not do. A call started by a viewer or a view link still changes nothing.
 - **Who sees each doc**: the lambda decides when it makes the doc, and can change it later. It can name any person or group in the instance, everyone, or nobody. A doc that nobody sees can be opened only by the listed lambdas, like the cards still in the deck.
 - **A doc belongs to the collection, not to a person.** Removing someone does not touch it, and it counts toward the collection’s own storage limit. Whoever manages the collection can bring one back from the trash, without being able to read it.
-- **Who picks the lambdas**: whoever manages the collection, on the host’s screen or by API. Nothing in a repo can add one. If a listed lambda is removed, the docs stay readable and the manager can pick another. A lambda that runs [on a person’s computer](21-on-your-computer.md#what-the-host-does-not-trust-it-with) cannot be listed, because that person could skip its rules.
+- **Who picks the lambdas**: whoever manages the collection, on the host’s screen or by API. Nothing in a repo can add one. If a listed lambda is removed, the docs stay readable and the manager can pick another. A lambda that runs [on a person’s computer](43-on-your-computer.md#what-the-host-does-not-trust-it-with) cannot be listed, because that person could skip its rules.
 - **Outside events fit too.** A webhook that marks an order as paid, or a nightly schedule that adds up totals, can write here for everyone, although it acts for one person. The collection still has to be one that was chosen for it.
-- **Always host-readable**, because the host is what enforces this. For an end-to-end doc, a member can let a lambda write to that one doc (see [Lambda write rights](08-access-and-sharing.md#lambda-write-rights)).
+- **Always host-readable**, because the host is what enforces this. For an end-to-end doc, a member can let a lambda write to that one doc (see [Lambda write rights](32-access-and-sharing.md#lambda-write-rights)).
 
 ### Throwaway data
 
@@ -119,8 +119,8 @@ A field that is no longer used stays in the docs that have it, which does no har
 | list the trash | Shows the deleted docs that the caller may restore, with who deleted each one, when, and when it goes for good |
 | list, query | See above |
 | batch write | Does several of these together, all or nothing, up to the [size limits](#size-limits). If one is refused, none happen |
-| watch | Follows a doc, a query or a whole collection (see [Live updates and channels](12-contract.md#live-updates-and-channels)) |
-| revisions, go back to one | Shows earlier copies of a doc, and goes back to one. Undoing a single action is separate (see [Undo and history](19-undo-and-history.md)) |
+| watch | Follows a doc, a query or a whole collection (see [Live updates and channels](14-contract.md#live-updates-and-channels)) |
+| revisions, go back to one | Shows earlier copies of a doc, and goes back to one. Undoing a single action is separate (see [Undo and history](33-undo-and-history.md)) |
 
 **End-to-end docs** have the same verbs. The host cannot see their fields, so the shell opens the doc, makes the change and saves it. If someone else saved first, it gets the new copy and makes the change again by itself. In a keyed call, the host does this in memory.
 
@@ -145,7 +145,7 @@ These are the defaults. A collection’s settings can change the first three for
 | What | Kept for | Changed in |
 | --- | --- | --- |
 | Old copies of a doc | All of them for 30 days, then one a day for a year. The newest is always kept. While one person keeps saving the same doc, one copy is kept for each 5 minutes, so autosave does not fill the disk | The collection |
-| Actions, for undo and history | 30 days (see [Undo and history](19-undo-and-history.md#how-long-it-lasts)) | The collection |
+| Actions, for undo and history | 30 days (see [Undo and history](33-undo-and-history.md#how-long-it-lasts)) | The collection |
 | Trash | 30 days, then deleted for good. Anyone who can delete a doc can also empty it from the trash sooner | The collection |
 | A removed collection or instance | 30 days, then deleted for good | The host’s `config.yaml` |
 | Attached files | As long as their doc, and any kept copy or action that uses them | |
@@ -154,17 +154,17 @@ These are the defaults. A collection’s settings can change the first three for
 | Results kept for an idempotency key | 24 hours | The host’s `config.yaml` |
 | Logs and output | 30 days | The page’s or lambda’s `config.yaml` |
 | Each person’s notification list | 30 days | The host’s `config.yaml` |
-| Live updates, for a device that comes back | 24 hours. After that it compares revisions (see [Coming back](20-offline.md#coming-back)) | The host’s `config.yaml` |
+| Live updates, for a device that comes back | 24 hours. After that it compares revisions (see [Coming back](34-offline.md#coming-back)) | The host’s `config.yaml` |
 | Activity log | 1 year | The host’s `config.yaml` |
 | App usage counts | 1 year | The host’s `config.yaml` |
 | Problem reports | Until closed, then 30 days | The host’s `config.yaml` |
 | Lambda images | The live one and the last good one always, older ones until the image cache is full | The host’s `config.yaml` |
 
-A doc deleted for good stays in backups until the last backup that has it is gone, but a restore never brings it back (see [Restoring](17-backups-and-exports.md#restoring)).
+A doc deleted for good stays in backups until the last backup that has it is gone, but a restore never brings it back (see [Restoring](36-backups-and-exports.md#restoring)).
 
 ### When the disk fills up
 
-The host has a ceiling on all the disk it uses (see [Sandbox and network](13-sandbox.md#sandbox-and-network)). What is left is the space under that ceiling or the free space on the real disk, whichever is less, because other apps can fill the disk too. Both are measured as a share of the ceiling. The host gives things up in this order, so that saving docs is the last thing to stop:
+The host has a ceiling on all the disk it uses (see [Sandbox and network](41-sandbox.md#sandbox-and-network)). What is left is the space under that ceiling or the free space on the real disk, whichever is less, because other apps can fill the disk too. Both are measured as a share of the ceiling. The host gives things up in this order, so that saving docs is the last thing to stop:
 
 1. **Under 15% left** (3 GB of a 20 GB ceiling): the owner is told, old images are dropped and monthly rebuilds wait.
 2. **Under 5% left** (1 GB): new uploads and image builds are refused with 507. Docs still save.

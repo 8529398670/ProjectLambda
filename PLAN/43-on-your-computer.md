@@ -11,14 +11,14 @@ A lambda can run on a person’s own computer instead of the host. The person in
 | Open end-to-end docs with no page open | A nightly job on private docs, without the host handling a key |
 | Lend its own processor | Convert 900 photos without using the host’s memory |
 
-- If the page is open and the work only needs processing power, the page can run WebAssembly itself (see `wasm` in the [config reference](14-config-reference.md#page)).
+- If the page is open and the work only needs processing power, the page can run WebAssembly itself (see `wasm` in the [config reference](60-config-reference.md#page)).
 - If the work only needs the internet, a normal lambda is better, because the host is always on.
 - The print helper in MastersClosetTracker is this same idea, built by hand for one app. With the helper, no app needs its own installer, updater or token.
 
 ## The helper
 
 - **It is still a lambda.** `runs_on: computer` in its `config.yaml` is the only switch. Calls, jobs, schedules, triggers, logs and undo work as they do for any other.
-- **One helper, every app.** The host and its apps share [one address](03-routes-and-pages.md#one-address) and one sign-in, so linking a computer once is enough.
+- **One helper, every app.** The host and its apps share [one address](12-routes-and-addresses.md#one-address) and one sign-in, so linking a computer once is enough.
 - **Whose work it does**: only calls, schedules and triggers of the person who linked it, in any instance they are in. It never runs anyone else’s.
 - **Connecting**: the helper opens the connection to the host. Jobs arrive as server-sent events, and results go back by POST. No port is opened to the network, and it works through the tunnel.
 - **More than one computer**: each has a name. The person picks which one is used by default, and a call, schedule or trigger can name another.
@@ -41,15 +41,15 @@ My account shows a one-line command to paste into Terminal or PowerShell. It car
 - A `start`, a schedule or a trigger waits until the computer is back, for 7 days by default (`wait_for_computer`), and then fails with the code `computer_offline`.
 - A `call` waits for its answer, so it fails with that code at once.
 - Several missed runs of one schedule become one.
-- If the computer goes to sleep during a job, the job starts again from its last saved place when it is back (see [Long jobs](10-calls-and-jobs.md#long-jobs)).
+- If the computer goes to sleep during a job, the job starts again from its last saved place when it is back (see [Long jobs](40-calls-and-jobs.md#long-jobs)).
 - If only the connection drops, the running job carries on. Its result waits on the computer, encrypted, until the host can be reached. Nothing new starts, because each run needs a key from the host.
 
 ## What it can run
 
-Only WebAssembly. The lambda’s folder has a `main.wasm` or a `main.js` in place of `main`. JavaScript runs in the QuickJS engine, which is itself compiled to WebAssembly, so one sandbox covers both.
+Only WebAssembly. The lambda’s folder has a `main.wasm` or a `main.js` in place of `main`.
 
-- **The runtime is wazero**, written in Go with no C code, so the helper stays one file. It is the same runner that the host uses for WebAssembly (see [The WebAssembly runner](13-sandbox.md#the-webassembly-runner)).
-- **Input and output** are the same as for any lambda: JSON in, JSON out, and the same host verbs, through the [same functions](13-sandbox.md#how-it-calls-the-host).
+- **The runtime** is the host’s own [WebAssembly runner](41-sandbox.md#the-webassembly-runner): wazero, with QuickJS for JavaScript, so one sandbox covers both. wazero is written in Go with no C code, so the helper stays one file.
+- **Input and output** are the same as for any lambda: JSON in, JSON out, and the same host verbs, through the [same functions](41-sandbox.md#how-it-calls-the-host).
 - **Always fresh**: every run gets a new sandbox.
 - **What it cannot do**: run other programs or a shell, use the graphics card, or use npm packages that need Node. JavaScript is slower here than in a browser, so heavy work belongs in a compiled `main.wasm`.
 - **Limits**: a run gets the memory its `config.yaml` asks for, up to the cap for computers in the host’s `config.yaml`, and the person can set a lower cap on the computer. These runs do not count toward the person’s limits for sandboxes on the host.
@@ -90,26 +90,26 @@ computer:
 - **Approved on the computer, not on the host.** The helper has its own small page, which only that computer can open and which needs a one-time code from the helper, so another website cannot use it. The same can be done by command. The host can ask, but it cannot approve.
 - **For one lambda at a time.** A new version keeps the approvals. If it asks for more, the new part waits for a yes.
 - **Taking it back**: the person can stop any approval, or pause the whole helper, at any time.
-- **Not approved yet**: the verb fails with the code `not_approved`, and the person gets a [notification](11-outside-services.md#notifications) that says what the lambda is asking for.
+- **Not approved yet**: the verb fails with the code `not_approved`, and the person gets a [notification](44-outside-services.md#notifications) that says what the lambda is asking for.
 - **Folders are never mounted into the sandbox**, because a mounted folder can be escaped with a path such as `../`. Every file goes through a verb of the helper, which opens it with Go’s `os.Root`, so neither a path nor a link can lead outside the folder.
 - **The internet**: a lambda reaches only the hosts in its `allowed_hosts`, as on the host. The helper looks up the names itself and refuses private addresses that were not approved.
-- **New files can start a run**: a [trigger](10-calls-and-jobs.md#schedules-and-triggers) can watch an approved folder.
+- **New files can start a run**: a [trigger](40-calls-and-jobs.md#schedules-and-triggers) can watch an approved folder.
 
 ## End-to-end docs
 
-This is off when a computer is linked. The person can then approve the computer as one of their devices, in the same way as a new browser (see [Signed device and access lists](08-access-and-sharing.md#signed-device-and-access-lists)).
+This is off when a computer is linked. The person can then approve the computer as one of their devices, in the same way as a new browser (see [Signed device and access lists](32-access-and-sharing.md#signed-device-and-access-lists)).
 
 - The helper then has its own device keys, kept in the system’s key store. It opens and seals the docs itself, so the host never handles their keys.
 - Schedules and triggers on that computer can use end-to-end docs, in the collections chosen for them. Nowhere else can they do so without host escrow.
 - A change it makes is signed by that computer’s device key, and names the lambda.
-- After a run has opened an end-to-end doc, its result is sealed to the person’s user key, its logs are not saved, and any lambda it calls on the host gets a [keyed call](07-encryption.md#doc-keys-in-lambda-calls).
+- After a run has opened an end-to-end doc, its result is sealed to the person’s user key, its logs are not saved, and any lambda it calls on the host gets a [keyed call](31-encryption.md#doc-keys-in-lambda-calls).
 - Without this approval, a call to a lambda on the computer cannot use end-to-end docs. A page never passes doc keys to it.
 
 ## What the host does not trust it with
 
 The computer’s owner can change anything on it, the helper included. So the host treats whatever comes from it as if the person had sent it by hand.
 
-- **No secrets**: a lambda with `runs_on: computer` cannot list `secrets`, and gets only the person’s own [service keys](11-outside-services.md#services-that-use-a-key). One that needs a secret calls a lambda on the host that has it.
+- **No secrets**: a lambda with `runs_on: computer` cannot list `secrets`, and gets only the person’s own [service keys](44-outside-services.md#services-that-use-a-key). One that needs a secret calls a lambda on the host that has it.
 - **No collections that only lambdas write**: it cannot be listed under `written_by`, because the person could skip its rules.
 - **No extra rights**: its call key reaches only what the lambda’s `config.yaml` and the person’s own rights allow, and ends with the call.
 - **Its own key is small**: the helper’s key can only collect that person’s jobs, packages and helper updates, and send back results.
