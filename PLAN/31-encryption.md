@@ -50,10 +50,51 @@ End-to-end is the default. A collection has to be host-readable when something m
 | Incoming webhooks | [Can add new docs](44-outside-services.md#adding-to-end-to-end-collections), but not read or change any | Yes |
 | [Collections that only lambdas write](30-data.md#collections-that-only-lambdas-write) | No | Yes |
 
-- **With [host escrow](#host-escrow) on**, every row works as in the host-readable column, and nothing has to be switched or ticked.
-- **The host says when it matters.** Whoever makes a schedule, trigger, webhook or service account sees which of the chosen collections are end-to-end and will stay closed to it. Someone who may change the collection gets a button to switch it. Whoever connects Claude or makes a key gets a tick box to open them instead.
+- **With [host escrow](#host-escrow) on**, every row works as in the host-readable column, and nothing has to be switched. What a connector or API key reaches still follows [`key_access`](#the-overall-pick).
+- **With the [overall pick](#the-overall-pick) on Most private**, no collection can be host-readable, and connectors and API keys open no docs.
+- **The host says when it matters.** Whoever makes a schedule, trigger, webhook or service account sees which of the chosen collections are end-to-end and will stay closed to it. Someone who may change the collection gets a button to switch it. Whoever connects Claude or makes a key gets a tick box to open them instead. Where the [overall pick](#the-overall-pick) rules that out, the screen says so in place of the button or box.
 - **Switching a collection** changes new docs only. For docs that already exist, each person’s own device asks once whether to switch the ones they manage, and nothing changes without a yes. Going to host-readable adds a host wrap. Going to end-to-end deletes it, and each doc gets a new key the next time it is written.
 - **The host cannot switch one by itself.** The setting is signed by the device of whoever changes it, so it is changed on a screen and never with an API key. A device refuses to make host-readable docs in a collection without that signature, and tells each person once when a collection becomes host-readable.
+
+## The overall pick
+
+One setting, `encryption.level`, decides how private or how convenient everything is. Four details follow it, and each can still be set by hand.
+
+| | `private` | `balanced` (the default) | `convenient` |
+| --- | --- | --- | --- |
+| On the screen | Most private | Balanced | Most convenient |
+| `encryption.host_access`: what the host can open | `none` | `chosen` | `all` |
+| `encryption.key_access`: what Claude connectors and API keys can open | `none` | `chosen` | `all` |
+| `encryption.owner_recovery`: whether the owner can get people back in | Off | On | On |
+| `encryption.show_recovery`: whether people are told who else can open their docs | `shown` | `shown` | `shown` |
+
+- **`host_access`**: with `none`, no collection can be host-readable. With `chosen`, a collection is end-to-end until someone switches it. `all` is [host escrow](#host-escrow).
+- **`key_access`**: with `none`, a key or connector reaches no docs at all, and nothing can be ticked. With `chosen`, the person ticks collections for each key, and the key also reaches collections that were switched to host-readable. With `all`, everything in the account is ticked on a new key, to read and change, and new collections join by themselves. Boxes can still be unticked.
+- **A rule or a lock**: for end-to-end docs, `key_access` is a lock, because the key never gets what would open them. Where the host can open a doc by itself, it is a rule that the host follows.
+- **Service accounts** are not covered by `key_access`. They only ever open what the host can.
+
+**Which setting counts.** All five can be set for the host, one instance or one person, and one of the [owner’s own accounts](21-people-and-permissions.md#the-owners-own-accounts) counts as a person. For each detail, the host looks at the person first, then the instance, then the host. The first of them that says anything decides: with the detail itself if it is set there, and otherwise with the level set there. So a person with a level of their own ignores what was set by hand further up, and a detail set by hand stays when the level beside it changes.
+
+- **Docs with several people**: the host can open an end-to-end doc by itself only if `host_access` is `all` for every person in it. The most private person in a doc decides, so making one account more convenient never opens someone else’s docs.
+- **For one person**, `host_access` of `none` or `chosen` makes them [exempt from host escrow](#host-escrow). With `none`, new docs they make are end-to-end in every collection, and the screen lists the schedules and lambdas that then miss them. [Collections that only lambdas write](30-data.md#collections-that-only-lambdas-write) stay host-readable for everyone, and so do docs that others share with them.
+- **For an instance with `none`**, collections that only lambdas write cannot be made, and an app that needs one says so before it is added. The [test instance](21-people-and-permissions.md#the-test-instance) ignores the level, because it has no real data.
+
+**On the Security screen**, the owner sees the three picks, and under them the four details. A short summary says what the choices mean if the machine is stolen, for schedules while nobody is there, and for what Cloudflare could read. Each detail says either that it follows the overall pick or that it was changed here, with a button to follow it again and one for all of them. Below that are the instances and people that differ, with a button to add one.
+
+- **When one detail settles another**, the screen says so and offers no choice. With `host_access: all`, any new sign-in link gets a person back in, whatever `owner_recovery` says. When neither the owner nor the host can open the docs, there is nothing for `show_recovery` to tell.
+- **Beside the Save button**, the screen lists what would change: the collections, schedules, webhooks, lambdas and keys that would stop working or start reaching more, and the people it affects. Saving is one press, with no second question.
+- **Only the owner** sees and changes these settings. An instance admin’s screens leave them out.
+- **The host cannot change them by itself.** The owner’s device signs all five, and other devices act on nothing without that signature. After a change by hand in `config.yaml`, the owner’s browser asks once to confirm it, and the old value counts until then.
+
+**What happens to what is already there:**
+
+- **`host_access` to `none`**: collections go to end-to-end as in [Switching a collection](#which-mode-to-pick). Docs that are already host-readable need the device of someone who manages them to take over the key first, so nothing is lost. The screen counts how many the host can still open. Collections that only lambdas write stay as they are until the owner removes them, and are listed too.
+- **`host_access` to or from `all`**: as in [Host escrow](#host-escrow).
+- **`key_access` to `none`**: keys stop reaching docs at once, and the host deletes the sealed subkeys it kept for them.
+- **`key_access` to `all`**: existing keys keep their ticks, so an old key never opens more by itself. The person gets a button to open everything for the ones they pick.
+- **`owner_recovery`**: as in [Owner recovery](#owner-recovery).
+
+The owner’s own way back in never depends on any of this. The [owner key](#the-owner-key) opens all of the owner’s own accounts on every level.
 
 ## Key libraries
 
@@ -129,7 +170,7 @@ A call that carries a doc key is a **keyed call**. Nothing readable from it is w
 
 ## Keys that open end-to-end docs
 
-An API key or Claude connector can open the end-to-end docs of the account it belongs to, but only while a call with it runs. This is off until the person ticks it for that key.
+An API key or Claude connector can open the end-to-end docs of the account it belongs to, but only while a call with it runs. This is off until the person ticks it for that key, unless [`key_access`](#the-overall-pick) is `all`, which ticks everything on a new key, or `none`, which allows no ticks.
 
 - **Choosing**: the person ticks the collections, each as read, or read and change. The key gets only the subkeys of those, so it cannot open any other collection, even if someone steals it.
 - **How it opens them**: the person’s browser makes the secret, and seals those subkeys with it. The host stores the sealed copy and a hash, and never the secret. Each call brings the secret, and the host opens what that call needs in memory and wipes it when the call ends. A stolen disk or backup opens nothing.
@@ -155,7 +196,7 @@ One key pair sits above every account. With it, the owner signs in once and open
 
 ### Owner recovery
 
-`encryption.owner_recovery` lets the owner get people back into their end-to-end docs. It is on by default, and can be set for the host, one instance or one person, where the nearest setting wins. Only the owner can change it.
+`encryption.owner_recovery` lets the owner get people back into their end-to-end docs. It follows the [overall pick](#the-overall-pick): on, except with Most private.
 
 - **On**: when a person’s keys are made, their own device also wraps their user key for the owner key. The host is never able to open it.
 - **Whether people are told** is a setting of its own (see [Telling people](#telling-people)).
@@ -175,27 +216,27 @@ One key pair sits above every account. With it, the owner signs in once and open
 
 ### Host escrow
 
-`encryption.host_escrow` goes one step further: the host itself can open the docs, with nobody’s device involved. It is off by default, and can be set for the host, one instance or one person, where the nearest setting wins. Only the owner can change it.
+Host escrow goes one step further: the host itself can open the docs, with nobody’s device involved. It is on where `encryption.host_access` is `all`, which is what the [overall pick](#the-overall-pick) sets with Most convenient.
 
 | | Owner recovery only | Host escrow as well |
 | --- | --- | --- |
 | Who can open the docs besides the person | The owner’s devices | The owner’s devices, and the host |
-| Schedules, triggers, webhooks, always-on lambdas and Claude | As in [Which mode to pick](#which-mode-to-pick) | Everything works, in every collection |
+| Schedules, triggers, webhooks and always-on lambdas | As in [Which mode to pick](#which-mode-to-pick) | Everything works, in every collection |
 | Someone lost every device | The owner sends a restore link | Any new sign-in link is enough |
 | Someone steals the disk with `secret.key` | The docs stay shut | They can open the docs |
 
-- **On**: every doc, file and group key is also wrapped with the instance’s host key, unless an exempt person is a member. Those docs act as host-readable.
-- **Exempt people**: with escrow off for one person, any end-to-end doc or group they are in gets no host wrap. When they join one that has it, the wrap is deleted and new keys are made. Whoever adds them is warned first that the host can no longer open it.
+- **On**: every doc, file and group key is also wrapped with the instance’s host key, unless an exempt person is a member. That is anyone for whom `host_access` is not `all`. Those docs act as host-readable.
+- **Exempt people**: any end-to-end doc or group they are in gets no host wrap. When they join one that has it, the wrap is deleted and new keys are made. Whoever adds them is warned first that the host can no longer open it.
 - **Turning it on later**: new keys get a host wrap at once. Older ones get it the next time a member’s device opens them, because only a device can unwrap them.
 - **Turning it off**: the host wraps are deleted, and each doc gets a new key the next time it is written, so a copy of an old wrap stops working.
-- **The host cannot switch it on by itself.** The owner’s device signs the setting, and other devices give the host nothing without that signature. After a change by hand in `config.yaml`, the owner’s browser asks once to confirm it.
+- **The host cannot switch it on by itself.** It takes the owner’s signature, like the rest of the [overall pick](#the-overall-pick).
 - **Getting someone back in**: the owner checks who they are and sends a new sign-in link. The host wraps the keys they had access to for their new device. Docs that an exempt person is in still need a restore link.
 
 ### Telling people
 
-`encryption.show_recovery` decides whether people see that the owner, or the host, can open their docs. It covers both owner recovery and host escrow, and can be set for the host, one instance or one person.
+`encryption.show_recovery` decides whether people see that the owner, or the host, can open their docs. It covers both owner recovery and host escrow, and is `shown` with every [overall pick](#the-overall-pick) until the owner changes it.
 
-- `shown` (the default): My account says who can open the docs besides the person.
+- `shown`: My account says who can open the docs besides the person.
 - `hidden`: nothing mentions it. Then no page calls a doc end-to-end or says that only its members can open it, so nobody is told something that is not true.
 - The [owner’s own accounts](21-people-and-permissions.md#the-owners-own-accounts) never show it, because there is nobody else to tell.
 - When someone’s sign-in is reset or their docs are restored, they still get the [notification](22-everyday-management.md#helping-someone-who-is-stuck) that it happened, whatever this is set to.

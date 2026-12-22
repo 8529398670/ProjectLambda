@@ -26,6 +26,7 @@ The owner can have as many accounts as they like, to keep things apart, such as 
 - **Claude and scripts**: one [connector](44-outside-services.md#one-connector-for-everything) or [API key](#who-can-open-an-app) can cover all of them.
 - **Still walled off**: a page, a call or a schedule works in one account at a time, and nothing an app does in one reaches another. The walls are between the accounts, not between them and the owner.
 - **Between them**: copies, moves and mirrors need no switch and no agreement, because both sides are the owner’s.
+- **Security**: each can have its own [overall pick](31-encryption.md#the-overall-pick), for example Most convenient for one account and Balanced for the rest.
 - **Roles**: each has the role it is given in an instance, up to instance admin, so the owner can see an app the way a viewer does. The host’s own screens always act as the owner, whichever account an app is open in.
 - **What others see**: one more member, with its own name and picture. Admins also see that it is the owner’s, and cannot change it.
 
@@ -34,7 +35,7 @@ The owner can have as many accounts as they like, to keep things apart, such as 
 One instance is built in, for the host’s own checks. It has one test user, no real people, and its own docs and secrets.
 
 - **What runs there**: the [health check](42-runtimes-and-updates.md#safe-releases) of every new version, and the check after a [host update](42-runtimes-and-updates.md#updating-the-host). Neither ever touches anyone’s real data.
-- **Every app is in it** without being listed, and the collections that its pages and lambdas name are made there by themselves, with the default settings, except that they are host-readable, because the test user has no device. The owner can change those there, for example to list the lambdas that write one.
+- **Every app is in it** without being listed, and the collections that its pages and lambdas name are made there by themselves, with the default settings, except that they are host-readable whatever the [overall pick](31-encryption.md#the-overall-pick) is, because the test user has no device. The owner can change those there, for example to list the lambdas that write one.
 - **Secrets**: the owner puts test values in its `config.yaml` for the lambdas that need them. A lambda with a secret missing there gets only the start check, and the owner is told.
 - **Clearing up**: the host deletes the docs that a check made. Docs that the owner puts there stay, so a sample input can use them.
 

@@ -7,7 +7,7 @@ This happens once, on a new machine. A restore onto a new machine starts from th
 1. **Address**: the owner adds the route to the Cloudflare tunnel, writes the address in the host’s `config.yaml`, and starts the host. Without an address it does not start, and says what is missing.
 2. **First start**: the host makes `secret.key`, its own database and the [test instance](21-people-and-permissions.md#the-test-instance). Until there is an owner, every address shows only that the host is not set up yet.
 3. **The owner**: `host owner-link` on the machine prints a sign-in link, with the fingerprint of the host’s public key in it, and whoever opens it becomes the owner. Nobody can claim a new host over the web.
-4. **The setup page** asks for the owner’s name, makes the [owner key](31-encryption.md#the-owner-key) with a passkey and a recovery key to print, has the host’s keys saved (see below), and makes the first instance from a name. If the passkey cannot hold keys, it asks for a second device in its place. The host opens for apps and other people only when all of this is done.
+4. **The setup page** asks for the owner’s name, makes the [owner key](31-encryption.md#the-owner-key) with a passkey and a recovery key to print, has the host’s keys saved (see below), shows the [overall pick](31-encryption.md#the-overall-pick) with Balanced chosen, and makes the first instance from a name. If the passkey cannot hold keys, it asks for a second device in its place. The host opens for apps and other people only when all of this is done.
 5. **What is left** waits under [Needs attention](22-everyday-management.md#needs-attention): the first repo and app, a first backup, the machine for the restore test, and the machine that watches the host.
 
 ### Saving the keys
@@ -47,6 +47,7 @@ The host has one set of screens for everything outside the apps. Home is at `/`,
 | Repos and releases | Add repos, see what is live, what failed and what is waiting, roll back, pin and rebuild | The owner |
 | Webhooks and services | Incoming webhooks, and the services people can connect to | The owner |
 | Logs | Output and errors of every page and lambda, found by request ID | The owner |
+| Security | The [overall pick](31-encryption.md#the-overall-pick), its details, and the instances and people that differ | The owner |
 | Host | The host’s settings, instances, use of memory and disk, backups, alerts, and [announcements and maintenance](22-everyday-management.md#announcements-and-planned-maintenance) | The owner |
 
 ## Alerts

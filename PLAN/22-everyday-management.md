@@ -33,6 +33,7 @@ The People screen opens a page for each person, with everything about them in th
 - storage used, with trash, old copies and saved jobs counted apart, and their limits
 - their devices and API keys, by name and last use
 - their schedules, triggers and always-on lambdas
+- for the owner only, their [overall pick](31-encryption.md#the-overall-pick) and whether anything was changed by hand
 
 An admin sees only their own instance. The owner sees every instance the person is in, on one page. Nobody sees the contents of the person’s docs there, or their titles.
 
@@ -140,7 +141,7 @@ On the People screen, an admin can tick several people, or everyone that a searc
 
 When the owner makes an instance, it can start from the settings of another one.
 
-- **Copied**: limits, offline and encryption settings, collections with their settings, the groups’ names and settings with nobody in them, which apps it has, and which groups each app is limited to. An app that was limited is never open to everyone in the new one: the groups come along, and one that was limited only to chosen people starts open to admins alone.
+- **Copied**: limits, offline settings, the [overall pick](31-encryption.md#the-overall-pick) with its details, collections with their settings, the groups’ names and settings with nobody in them, which apps it has, and which groups each app is limited to. An app that was limited is never open to everyone in the new one: the groups come along, and one that was limited only to chosen people starts open to admins alone.
 - **Never copied**: people, docs, files, secrets, service keys, outgoing webhooks, incoming webhooks, schedules and triggers. Always-on lambdas start switched off.
 - The new instance goes last in each app’s list, so plain links keep opening the one they did.
 - The owner sees the whole list and can untick any of it first. Secrets that are still missing then show under [Needs attention](#needs-attention).

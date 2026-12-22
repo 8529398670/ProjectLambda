@@ -51,7 +51,7 @@ Some data has rules that only code can keep, such as a game board, a balance or 
 - **A doc belongs to the collection, not to a person.** Removing someone does not touch it, and it counts toward the collection’s own storage limit. Whoever manages the collection can bring one back from the trash, without being able to read it.
 - **Who picks the lambdas**: whoever manages the collection, on the host’s screen or by API. Nothing in a repo can add one. If a listed lambda is removed, the docs stay readable and the manager can pick another. A lambda that runs [on a person’s computer](43-on-your-computer.md#what-the-host-does-not-trust-it-with) cannot be listed, because that person could skip its rules.
 - **Outside events fit too.** A webhook that marks an order as paid, or a nightly schedule that adds up totals, can write here for everyone, although it acts for one person. The collection still has to be one that was chosen for it.
-- **Always host-readable**, because the host is what enforces this. For an end-to-end doc, a member can let a lambda write to that one doc (see [Lambda write rights](32-access-and-sharing.md#lambda-write-rights)).
+- **Always host-readable**, because the host is what enforces this. An instance whose [overall pick](31-encryption.md#the-overall-pick) lets the host open nothing cannot have one. For an end-to-end doc, a member can let a lambda write to that one doc (see [Lambda write rights](32-access-and-sharing.md#lambda-write-rights)).
 
 ### Throwaway data
 

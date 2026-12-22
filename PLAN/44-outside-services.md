@@ -79,7 +79,7 @@ Each app has its own connector for Claude (MCP), at `/_host/mcp/<slug>`, such as
 - **Lambda tools**: one for each lambda in the app’s list, made from its `describe`.
 - **Doc tools**: the doc verbs except watch, for the collections the app’s pages use. An app that saves docs straight from its pages works in Claude with no extra code.
 - **Rights**: a tool can do only what the person who connected it can do.
-- **End-to-end docs** open only in the collections ticked when the key was made, and only while a call runs. Cloudflare could see or change what passes at that moment (see [Keys that open end-to-end docs](31-encryption.md#keys-that-open-end-to-end-docs)).
+- **End-to-end docs** open only in the collections ticked for the key, which follow the [overall pick](31-encryption.md#the-overall-pick), and only while a call runs. Cloudflare could see or change what passes at that moment (see [Keys that open end-to-end docs](31-encryption.md#keys-that-open-end-to-end-docs)).
 
 ### One connector for everything
 
