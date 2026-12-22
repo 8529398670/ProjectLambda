@@ -2,7 +2,7 @@
 
 ## Data, keys and E2EE
 
-Each doc and file has its own random key, and the host never stores a key that opens an end-to-end doc, unless host escrow is on. It handles one only in memory, while it carries a lambda call that needs it. Doc keys are wrapped by group keys, group keys for each member’s user key, and user keys for each of their devices (see [Key hierarchy](#key-hierarchy-and-instances)). Sharing with one more person is one more wrap.
+Each doc and file has its own random key, and the host never stores a key that opens an end-to-end doc. It handles one only in memory, while it carries a lambda call that needs it. Doc keys are wrapped by group keys, group keys for each member’s user key, and user keys for each of their devices and, with [owner recovery](#owner-recovery), for the owner key (see [Key hierarchy](#key-hierarchy-and-instances)). Sharing with one more person is one more wrap.
 
 | Layer | Primitive | What it protects |
 | --- | --- | --- |
@@ -20,14 +20,14 @@ Every ciphertext starts with a one-byte algorithm ID. A primitive can then be sw
 
 Post-quantum: every wrap to a public key uses a hybrid of X25519 and ML-KEM-768 (Kyber), so a copy of wrapped keys taken now cannot be opened later by a quantum computer. Both parts must break for the wrap to break. This covers giving a group key to a new member, approving a new device, and drop box entries. Symmetric parts (XChaCha20-Poly1305, doc keys wrapped by a group key, BLAKE2b) are already safe with 256-bit keys. The libraries for each language are in Key libraries below. X-Wing is still an IETF draft, so the algorithm ID covers a later change. Signatures stay Ed25519 for now, and the algorithm ID lets them move to ML-DSA later.
 
-- **Two modes per doc**, set when it is made. The collection sets the default, which is host-readable unless changed:
-  - **End-to-end**: only members’ devices hold the key. A lambda on the host sees the doc only when a caller passes its key with that one call. One on a person’s own computer can open it with that computer’s [device keys](43-on-your-computer.md#end-to-end-docs). The key passes through the host’s memory to the sandbox and is never stored (see [Doc keys in lambda calls](#doc-keys-in-lambda-calls)).
+- **Two modes per doc**, set when it is made. The collection sets the default, which is end-to-end unless changed (see [Which mode to pick](#which-mode-to-pick)):
+  - **End-to-end**: only members’ devices hold the key, along with any API key or connector a member [has allowed](#keys-that-open-end-to-end-docs). A lambda on the host sees the doc only when a caller passes its key with that one call. One on a person’s own computer can open it with that computer’s [device keys](43-on-your-computer.md#end-to-end-docs). The key passes through the host’s memory to the sandbox and is never stored (see [Doc keys in lambda calls](#doc-keys-in-lambda-calls)).
   - **Host-readable**: the doc key is also wrapped with a host key, so schedules and triggers can open it. The host can read it, and the doc says so.
-- **New devices**: an existing device approves a new one (QR code or sign-in link) and wraps its keys for it. A printed recovery key covers losing every device.
+- **New devices**: a [sign-in link](20-sign-in.md#sign-in-links) made on a device that is already signed in opens everything with one press. A passkey does the same without a link. Otherwise an existing device approves the new one with a QR code. A printed recovery key covers losing every device.
 - **Passkeys (optional)**: WebAuthn with the PRF extension gives each passkey a stable secret in the browser. A passkey counts as a device of its own: it has its own keys on the person’s device list, and the host keeps the private half, sealed with the passkey’s secret, which it never sees. So a passkey can approve a new browser without a second device.
-- **When a browser loses its keys**: Safari [deletes what a site has saved](https://webkit.org/tracking-prevention/) after 7 days of use without a tap or key press on that site, and anyone can clear their browser. The person stays signed in, because the cookie is kept, and host-readable docs work as before. End-to-end docs do not open until the browser has keys again. A passkey fixes that in one step on the host’s own page. Without one, another device or the recovery key is needed.
-- **Offering a passkey**: the app offers one when a person makes or first opens an end-to-end doc. Apps added to the home screen are exempt from Safari’s rule.
-- **Not every passkey can do this**, and some browsers say yes when it does not work. So when a passkey is made, the shell asks it for its secret twice. Only if both answers are the same does it become a device with keys of its own. Otherwise it is used for signing in only, and the person is told that end-to-end docs in a new browser need another device or the recovery key. A passkey is never the only way in, because the recovery key is still offered first.
+- **When a browser loses its keys**: Safari [deletes what a site has saved](https://webkit.org/tracking-prevention/) after 7 days of use without a tap or key press on that site, and anyone can clear their browser. The person stays signed in, because the cookie is kept, and host-readable docs work as before. End-to-end docs do not open until the browser has keys again. A passkey fixes that in one step on the host’s own page, and so does a sign-in link from another device. Without either, the recovery key is needed.
+- **Offering a passkey**: the shell offers one the first time a person signs in, because docs are end-to-end by default. One kept in iCloud Keychain, or in another password manager that syncs, is already on the person’s other devices and comes back with that account. Apps added to the home screen are exempt from Safari’s rule.
+- **Not every passkey can do this**, and some browsers say yes when it does not work. So when a passkey is made, the shell asks it for its secret twice. Only if both answers are the same does it become a device with keys of its own. Otherwise it is used for signing in only, and the person is told that end-to-end docs in a new browser need another device or the recovery key. A passkey is never the only way in: there is also the recovery key, and [owner recovery](#owner-recovery) where it is on.
 - **Removing a member**: see [Key hierarchy](#key-hierarchy-and-instances) below. Old revisions stay under the old key.
 - **Routing metadata stays plaintext**: IDs, owner, collection, revision, timestamps. Doc bodies and file contents do not.
 - **Keys and tokens that the owner or an instance admin enters** are not sealed. They are plain text in the `config.yaml` files on the host (see [Keys and tokens](60-config-reference.md#keys-and-tokens)), and encrypted in every backup.
@@ -35,6 +35,24 @@ Post-quantum: every wrap to a public key uses a hybrid of X25519 and ML-KEM-768 
 - **Actions**, which make undo possible, hold old values, so they are sealed like the doc they belong to: with its key for an end-to-end doc, and as a host record otherwise (see [Actions](33-undo-and-history.md#actions)).
 - **Data saved for working offline** is sealed on the device with a key that the browser keeps. End-to-end docs stay under their own keys there too (see [Offline](34-offline.md#working-offline)).
 - **Lambdas on a person’s computer** are sent and stored as encrypted packages: XChaCha20-Poly1305 with one random key per version, and a SHA-512 of the contents. The host keeps the package key as a host record. It seals the key to the helper’s public key for each run (see [Encrypted until it runs](43-on-your-computer.md#encrypted-until-it-runs)).
+
+### Which mode to pick
+
+End-to-end is the default. A collection has to be host-readable when something must read its docs while nobody has them open:
+
+| Works with | End-to-end | Host-readable |
+| --- | --- | --- |
+| Pages, sharing, groups, view links, offline, undo and search in the browser | Yes | Yes |
+| A lambda that a page calls | Yes, as a [keyed call](#doc-keys-in-lambda-calls): always a fresh sandbox, and it is not saved if the host restarts | Yes |
+| Claude connectors and API keys | Yes, for the collections ticked for that key, [while a call runs](#keys-that-open-end-to-end-docs) | Yes |
+| Service accounts | No | Yes |
+| Schedules, triggers and always-on lambdas | Only a schedule or trigger that runs on a [linked computer](43-on-your-computer.md#end-to-end-docs) | Yes |
+| Incoming webhooks | [Can add new docs](44-outside-services.md#adding-to-end-to-end-collections), but not read or change any | Yes |
+| [Collections that only lambdas write](30-data.md#collections-that-only-lambdas-write) | No | Yes |
+
+- **The host says when it matters.** Whoever makes a schedule, trigger, webhook or service account sees which of the chosen collections are end-to-end and will stay closed to it. Someone who may change the collection gets a button to switch it. Whoever connects Claude or makes a key gets a tick box to open them instead.
+- **Switching a collection** changes new docs only. For docs that already exist, each person’s own device asks once whether to switch the ones they manage, and nothing changes without a yes. Going to host-readable adds a host wrap. Going to end-to-end deletes it, and each doc gets a new key the next time it is written.
+- **The host cannot switch one by itself.** The setting is signed by the device of whoever changes it, so it is changed on a screen and never with an API key. A device refuses to make host-readable docs in a collection without that signature, and tells each person once when a collection becomes host-readable.
 
 ## Key libraries
 
@@ -55,23 +73,24 @@ The keys use published standards and drafts, so any language can work with them.
 
 ## Key hierarchy and instances
 
-There are two key trees, and they follow the same nesting as the data: owner, instance, group, doc. The host tree seals what the host must read. The user tree seals what only people may read. Neither tree has a key that opens the other, unless host escrow is on.
+There are two key trees, and they follow the same nesting as the data: owner, instance, group, doc. The host tree seals what the host must read. The user tree seals what only people may read. Neither tree has a key that opens the other.
 
 | Level | Host tree (host holds it) | User tree (only devices hold it) | Isolation it gives |
 | --- | --- | --- | --- |
 | Host | `secret.key` | none | Nothing is sealed with it directly; only subkeys |
 | Host records | A BLAKE2b subkey of `secret.key`; seals the host’s own database of people, devices, sessions and apps | none | Kept apart from every instance’s data |
 | Instance | Instance root key, a BLAKE2b subkey of `secret.key`; seals that instance’s own database | none | One instance’s key cannot open another’s database. A request’s scope comes from its credential, so it reaches one instance only |
-| User | none | User key pair (X25519 + ML-KEM-768), wrapped once for each of the user’s devices | A new device needs one wrap, not one per doc |
+| Owner | none | Owner key pair (X25519 + ML-KEM-768), wrapped for each of the owner’s devices and passkeys, and for the owner’s recovery key | One sign-in opens every account under it, and no account can open another |
+| User | none | User key pair (X25519 + ML-KEM-768), wrapped once for each of the user’s devices, and for the owner key with [owner recovery](#owner-recovery) | A new device needs one wrap, not one per doc |
 | Group | none | Group key, wrapped for each member’s user key | Joining a group = one wrap. Leaving = a new group key |
-| Doc and file | Host key wrap, only on host-readable docs | Doc key, wrapped by the group key or for single users. The key of an attached file is wrapped by its doc’s key. An end-to-end drop box also has its own key pair (X25519 + ML-KEM-768), with the private key wrapped the same way | One leaked doc key opens one doc |
-| Session | Session keys and API keys, scoped to one instance | none | A page or key in instance A cannot call into instance B |
+| Doc and file | Host key wrap, only on host-readable docs | Doc key, wrapped by a subkey for its collection, which BLAKE2b makes from the group key, or from the user key for a doc that only one person has. A key can therefore be given one collection without the rest. The key of an attached file is wrapped by its doc’s key. An end-to-end drop box also has its own key pair (X25519 + ML-KEM-768), with the private key wrapped the same way | One leaked doc key opens one doc |
+| Session | Session keys and API keys, scoped to one account in one instance. Only a key the owner makes can cover [several of their own](21-people-and-permissions.md#the-owners-own-accounts) | Subkeys of chosen collections, sealed with the secret of an API key that may open them | A page or key in instance A cannot call into instance B |
 
 - **Nothing is shared across instances.** A doc key is only ever wrapped for people in the doc’s own instance. A [copy or mirror](35-copies-and-mirrors.md) in another instance is a separate doc with its own key.
 - **Moving an account to another instance** moves the user’s wrapped keys with the data. Docs need no re-encryption, because the user key does not change. A host-readable doc gets a new host wrap, because that one uses the instance’s key. What goes along and what stays is in [Moving a person](35-copies-and-mirrors.md#moving-a-person).
 - **Removing someone** makes a new group key and wraps it for everyone who stays. The host stops serving them the group’s docs at once, and each doc gets a new doc key the next time it is written, because the person removed may have kept the old one. They can still read anything they already downloaded.
 - **Lambdas run in one instance.** On the host, they get a doc key only from the caller for one call, or from the host wrap on a host-readable doc in that same instance.
-- **Owner**: the owner holds the host tree and can read host-readable docs. The owner cannot read end-to-end docs unless a member shares them or host escrow is on.
+- **Owner**: the owner holds the host tree and can read host-readable docs. For end-to-end docs, the [owner key](#the-owner-key) opens the owner’s own accounts, and those of people with owner recovery on. The host never has that key.
 
 ## Doc keys in lambda calls
 
@@ -85,23 +104,48 @@ A call that carries a doc key is a **keyed call**. Nothing readable from it is w
 - **Memory**: keyed calls always use a fresh sandbox, which is never snapshotted. The host runs with crash dumps off, and with swap off or encrypted.
 - **The lambda itself**: a lambda given a key can read that doc and could copy it elsewhere. The page shows which lambda gets the doc, and the member’s trust in that lambda is part of the choice.
 
-## Host escrow (owner setting)
+## Keys that open end-to-end docs
 
-The owner can let the host read everything, except docs that an exempt user is in. The setting is in the host’s `config.yaml`, for example `encryption.host_escrow: true`, and it is off by default.
+An API key or Claude connector can open the end-to-end docs of the account it belongs to, but only while a call with it runs. This is off until the person ticks it for that key.
 
-- **On**: every doc, file and group key is also wrapped with the instance’s host key, unless an exempt user is a member. Docs with a host wrap act as host-readable: lambdas, schedules and triggers can open any of them, and the owner can recover data when every device is lost.
-- **Per instance**: the owner can turn escrow on or off for each instance. An instance admin cannot turn it off where the owner turned it on.
-- **Per user**: the owner can set escrow to on, off or inherit for each user. Inherit is the default and follows the instance. Only the owner can change it. A user set to off is exempt: any end-to-end doc or group they are in gets no host wrap. When an exempt user joins, or a member becomes exempt, the existing host wraps are deleted and new keys are made, as in Turning it off. Docs set to host-readable stay host-readable.
-- **Warning**: before an exempt user is added to a doc or group, the app warns the person adding them that the host can no longer recover it.
-- **Turning it on later**: new keys get a host wrap at once. Older keys get one the next time a member’s device opens them, because only a device can unwrap them.
-- **Turning it off**: the host wraps are deleted, and each doc gets a new key the next time it is written, so a copy of an old host wrap stops working.
-- **Recovering a locked-out user** (escrow on, every device lost):
-  1. The owner confirms who the person is, outside the app.
-  2. The owner sends a new sign-in link and resets 2FA if it was lost too. The new device makes a new user key.
-  3. The host uses its wraps to open the group and doc keys the person had access to, and wraps them for the new user key. Docs with no host wrap need another member to share them again.
-  4. The owner’s device signs the recovery statement (see [Signed device and access lists](32-access-and-sharing.md#signed-device-and-access-lists)), so the person’s write rights carry over.
-  5. The old devices and sessions are revoked, and the recovery is recorded in the activity log.
-- **Shown to users**: an owner setting (for example `encryption.show_escrow`), set per instance or per user, has two values:
-  1. `shown`: pages tell users that escrow is on.
-  2. `hidden`: no page labels a doc end-to-end, so nothing tells a user that a doc is end-to-end when it is not.
-  No setting labels a doc end-to-end when the host can read it.
+- **Choosing**: the person ticks the collections, each as read, or read and change. The key gets only the subkeys of those, so it cannot open any other collection, even if someone steals it.
+- **How it opens them**: the person’s browser makes the secret, and seals those subkeys with it. The host stores the sealed copy and a hash, and never the secret. Each call brings the secret, and the host opens what that call needs in memory and wipes it when the call ends. A stolen disk or backup opens nothing.
+- **Changes are signed** with a signing key of the key’s own, which the person’s device puts on their [device list](32-access-and-sharing.md#signed-device-and-access-lists) for those collections only. The history shows that the key made the change, and it can be undone like any other.
+- **Queries** have no index to use, so the host opens each doc for that call, up to the [limit for a query without an index](30-data.md#collections-and-queries).
+- **Lambdas** that it calls get a [keyed call](#doc-keys-in-lambda-calls). A job’s result is sealed to the key, which can fetch it later.
+- **Groups**: ticking a collection also covers the docs of the person’s groups in it. The group’s member list shows who has such a key, and whoever manages the group can refuse them.
+- **After a new user or group key**, the key gets the new subkeys the next time the person’s device is online.
+- **Revoking it** stops it at once, and the docs it could open get new keys the next time they are written.
+- **What Cloudflare can do**: Claude sends the secret and the docs over plain HTTPS, which Cloudflare opens on the way. So it could read them, change them in flight, or keep the secret and use it until the key is revoked. A collection ticked as read cannot be changed with it, though what Claude is shown could still be altered on the way. The host’s small library for scripts seals each request to the host and each answer to the script, as the shell does, so there Cloudflare can neither read nor change anything. Claude cannot do that, because it only sends a fixed key.
+
+## The owner key
+
+One key pair sits above every account. With it, the owner signs in once and opens everything of theirs, and can get a locked-out person back in, while the host still cannot read an end-to-end doc.
+
+- **Where it is kept**: the owner’s browser makes it when the host is [set up](50-operations.md#setting-up-the-host), and wraps it for each of the owner’s devices and passkeys and for the owner’s recovery key. The host stores only those wraps, which it cannot open.
+- **What it opens**: the user key of each of the [owner’s own accounts](21-people-and-permissions.md#the-owners-own-accounts), and of each person with [owner recovery](#owner-recovery) on. That is one wrap for each account, however many docs it has.
+- **On a new device**: the owner opens a sign-in link made on another of their devices, or uses a passkey, and every account opens. With every device lost, a synced passkey or the printed recovery key does it.
+- **Apps never get it.** Only the shell holds it, and uses it to open one account’s user key at a time. A page still works in one account and gets no key at all (see [The shell](13-ui-pages.md#the-shell)).
+- **Making sure it is the owner’s**: the host hands out public keys, so it could try to pass off one of its own. Every invite and sign-in link made on a screen therefore carries a fingerprint of the owner’s public key after the `#`, which browsers never send to the host. A device checks it before it wraps anything, and remembers the key from then on. A new owner key counts only if a device on the owner’s signed device list has signed it.
+- **A lost or stolen device**: when the owner revokes one of their devices, the shell makes a new owner key, and new user keys for the owner’s own accounts, in the same step. Every other person with owner recovery on gets a new user key the next time their device is online. Docs get new keys the next time they are written.
+- **Losing every way in**: with no signed-in device, passkey or recovery key left, the end-to-end docs in the owner’s own accounts are gone for good. Other people keep theirs. The owner then starts a new owner key, and each person’s device asks them before it trusts it.
+
+### Owner recovery
+
+`encryption.owner_recovery` lets the owner get people back into their end-to-end docs. It is on by default, and can be set for the host, one instance or one person, where the nearest setting wins. Only the owner can change it.
+
+- **On**: when a person’s keys are made, their own device also wraps their user key for the owner key. The host is never able to open it.
+- **Always shown**: My account says that the owner can recover the account, and that the owner could therefore open its docs. No setting hides this.
+- **Turned on later**: the person’s device adds the wrap the next time it is online, and tells the person.
+- **Turned off**: the wrap is deleted, the person’s device makes a new user key, and docs get new keys the next time they are written. The person is asked to save a recovery key first, because nobody else can help them any more.
+
+**Getting a person back in** when they have lost every device:
+
+1. The owner confirms who the person is, outside the app.
+2. On the person’s page, the owner presses **Restore their docs**. The owner’s device makes a link with a one-time device key after the `#`, so the host never sees it. It signs that key onto the person’s device list, and seals the person’s user key to it. 2FA can be reset in the same step.
+3. The person opens the link on a new device. That device makes its own keys, the one-time key approves it, and everything opens. The owner does not have to be online.
+4. The old devices and sessions are revoked, the person is told, and it is recorded in the activity log.
+
+- The link works once, within a day. The one-time key comes off the device list when it is used or the day is over.
+- Whoever opens the link first gets the account with its docs, so it has to be sent somewhere that only the person can read.
+- **Why the owner has to press something**: if the owner’s device answered requests by itself, a compromised host could ask it for anyone’s keys. The owner’s own accounts need no such step, because the owner’s passkey or sign-in link opens them directly.

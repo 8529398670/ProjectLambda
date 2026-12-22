@@ -9,7 +9,8 @@ Every app now depends on one machine, so a full restore to a new machine must be
 - [Throwaway data](30-data.md#throwaway-data) is left out, so a restore brings those collections back empty.
 - The default is to keep 7 daily, 4 weekly and 12 monthly backups. This can be changed in the config.
 - The key that opens backups is kept with the copy of secret.key, away from both Drive and the EliteDesk. Someone who gets into the Drive account cannot read the backups, and losing the EliteDesk does not lose the key. The host itself has only the public half, so it can make backups but not open them.
-- A scheduled test restores the latest backup into an empty host and checks that it starts. It runs on another machine that holds the key, because the EliteDesk does not. The owner names that machine in the host’s `config.yaml`, and until then the Host screen says that backups are not being tested. The test opens real data, so it deletes its copy when it ends, and it never starts schedules or always-on lambdas, or sends anything out.
+- A scheduled test restores the latest backup into an empty host and checks that it starts. It runs on another machine that holds the key, because the EliteDesk does not. The owner names that machine in the host’s `config.yaml`, and until then the Host screen says that backups are not being tested. The test opens real data, so it deletes what it opened when it ends, and it never starts schedules or always-on lambdas, or sends anything out.
+- **Copies that the EliteDesk cannot delete**: the EliteDesk can delete backups from Drive, because it clears out old ones, so whoever broke into it could too. The restore-test machine therefore keeps the 4 newest backups that passed, still encrypted, with the uploaded files they need. It fetches them itself, and the EliteDesk has no way in to it. Its disk must be encrypted, because it holds the backup key as well.
 - Targets: at most 24 hours of lost data and at most 4 hours of downtime. The scheduled test also measures how long a restore takes, and the owner is alerted if it goes past the target.
 
 ### Using the nightly backup job
@@ -25,15 +26,15 @@ The job needs four changes for this:
 | --- | --- |
 | Copies every folder an app uses | Sends only what the host prepared. It skips the live data, the image cache and secret.key |
 | Pauses each app while it copies the databases | Never pauses the host, because that would freeze every app at once |
-| Keeps the newest 2 backups, for all apps together | The host gets its own folder in Drive, with the 7 daily, 4 weekly and 12 monthly backups |
-| Runs once a night, and a failed run tells no one | Also sends the list of removed access within minutes (see [Restoring](#restoring)), and a failed or missing backup sets off an alert |
+| Keeps the newest 7 backups, for all apps together | The host gets its own folder in Drive, with the 7 daily, 4 weekly and 12 monthly backups |
+| Runs once a night. A failed or missing backup already sends an alert through iPB, which runs on the same machine | Also sends the list of removed access within minutes (see [Restoring](#restoring)). A failed or missing backup of the host also shows under Needs attention, and the machine that [watches the host](50-operations.md#alerts) sends the alert when the EliteDesk cannot |
 
 ### What encryption does not cover
 
 End-to-end encryption stops other people reading a doc. It does not stop the doc being lost, deleted, overwritten or damaged, so end-to-end docs need backups like everything else.
 
 - The host backs up end-to-end docs as ciphertext with their wrapped keys. It never needs to open them.
-- A backup cannot replace a lost key. If nobody with access to a doc has a working device or a recovery key, the doc is lost even with a good backup, unless host escrow was on. The app asks each user to save a recovery key before they make their first end-to-end doc.
+- A backup cannot replace a lost key. If nobody with access to a doc has a working device or a recovery key, the doc is lost even with a good backup. With [owner recovery](31-encryption.md#owner-recovery) on, the owner can still open it. Where it is off, the shell makes each person save a recovery key before their first end-to-end doc. Where it is on, the shell only offers one.
 
 ### Restoring
 

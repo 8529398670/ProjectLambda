@@ -13,7 +13,7 @@ Two people who only need to work on the same doc share it instead (see [Access a
 
 ## Who can use it
 
-**Mirrors are off by default.** The owner switches them on for one person at a time, on the People screen. A mirror needs the switch on for both people. The same switch lets a person send a copy to someone in another instance. There is no setting that turns it on for a whole instance or for everyone.
+**Mirrors are off by default.** The owner switches them on for one person at a time, on the People screen. A mirror needs the switch on for both people. The same switch lets a person send a copy to someone in another instance. There is no setting that turns it on for a whole instance or for everyone. Between two of the [owner’s own accounts](21-people-and-permissions.md#the-owners-own-accounts) it needs no switch, and nothing has to be accepted.
 
 | What | Who can do it |
 | --- | --- |
@@ -95,7 +95,7 @@ The host cannot read these, so devices do the work.
 - The sender’s device seals the doc or the change to the receiver’s public key, after checking the receiver’s signed device list. The receiver’s device opens it and saves it in their own copy, with a new key and its own signature. The two do not have to be online at the same time.
 - Until both have been online, the copy shows as waiting. A clash is settled by the receiving device, by the same rules as above.
 - No doc key ever leaves its instance.
-- A copy follows the [host escrow](31-encryption.md#host-escrow-owner-setting) of the place it arrives in, so escrow there can make it readable by the host.
+- A copy takes the mode of the collection it arrives in. If that one is host-readable, the sender is told before anything is sent.
 
 ## Ending a mirror
 

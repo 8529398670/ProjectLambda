@@ -14,11 +14,11 @@ A collection belongs to the instance, not to an app or a person. Each doc and fi
 | Who sees a new doc | Only its maker, a group, or everyone in the instance. A team board would use a group (see below for which one) | Only its maker |
 | What others can do with a new doc | Read it, only add to its lists, or change it, which includes deleting it | In a group, what the group lets each member do. For everyone in the instance, read it |
 | Who can change docs | People, as each doc is shared, or only chosen lambdas (see [below](#collections-that-only-lambdas-write)) | People |
-| Encryption of a new doc | Host-readable or end-to-end | Host-readable |
+| Encryption of a new doc | End-to-end or host-readable (see [Which mode to pick](31-encryption.md#which-mode-to-pick)) | End-to-end |
 | Who can add docs | Roles or groups | Any user in the instance; not viewers |
 | Indexes | The fields to keep indexed for filters and sorting, and the fields to search as text | None |
 
-Changing a default affects only docs made afterwards. Any single doc can still be shared or set differently.
+Changing a default affects only docs made afterwards, except that [encryption](31-encryption.md#which-mode-to-pick) can also be switched for docs that already exist. Any single doc can still be shared or set differently.
 
 **Which group a new doc goes to**: whoever makes the doc names the group, and it must be one they are in. A collection can also name one fixed group, used when the doc names none. With neither, the host answers 400 and makes no doc, so a card never ends up where its team cannot see it.
 

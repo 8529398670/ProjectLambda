@@ -10,17 +10,31 @@ The host is for many people, and managing them is built into its main interface,
 - **Short name**: each instance has one, made from its name, so `Lab` becomes `lab`. Apps list an instance by it, and links use it (see [Page addresses](12-routes-and-addresses.md#page-addresses)). After a rename the old one keeps working and stays reserved, like an old alias.
 - **Data stays apart.** In each instance the app has its own docs, files, secrets and schedules. A collection named `cards` in the lab and one named `cards` in the family are two collections. Nothing from one shows up in the other, and no doc can be shared across. People the owner has allowed can send each other copies, or keep them in step with a [mirror](35-copies-and-mirrors.md#who-can-use-it). To work with someone from another instance, add them to this one, where their same sign-in works, or send them a view link.
 - **Giving an app to an instance**: the host lists the collections that the app’s pages and lambdas name and the instance does not have yet. The owner or an instance admin makes them with one click. It also says when a lambda has to be picked as the one that [writes a collection](30-data.md#collections-that-only-lambdas-write).
-- **People in more than one**: a person has one account and signs in once. The page shows which instance is open, and they can switch. A link says which instance it belongs to, so it always opens in the right one.
+- **People in more than one**: a person has one account and signs in once. Only the owner can have [several](#the-owners-own-accounts). The page shows which instance is open, and they can switch. A link says which instance it belongs to, so it always opens in the right one.
 - **Name and picture**: each person has one name and one picture for every app, set in My account. The picture is cropped to a square in the browser. Without one, apps show the person’s initials on a color. Looking up a person returns both, but only to people in the same instance, and a view link never shows them.
 
 The owner can move a person from one instance to another (see [Moving a person](35-copies-and-mirrors.md#moving-a-person)).
+
+### The owner’s own accounts
+
+The owner can have as many accounts as they like, to keep things apart, such as work, home and a trial. Each one counts as a person of its own everywhere in this plan, with its own docs, files, role, limits, connected accounts and keys. What they share is the sign-in: the owner signs in once, at the top.
+
+- **Making one**: on the People screen, with a name and an instance. It needs no invite, sign-in or recovery key of its own, because the [owner key](31-encryption.md#the-owner-key) opens it.
+- **Switching**: the bar shows which account is open and changes it without signing out. Each tab has its own, and keeps it after a reload. A link never names an account. If only another of the owner’s accounts can open what it points to, the shell switches to that one and says so.
+- **Everything in one place**: for the owner, Home, Needs attention, notifications, Jobs and schedules, My sharing and Trash cover all of these accounts together. Each item names its account, and a filter shows just one.
+- **Search**: on Home, the owner can search the text fields of the docs in all of them at once. The shell asks each account separately and joins the answers. Opening a result opens the app in the right account and gives the page the doc’s ID.
+- **Claude and scripts**: one [connector](44-outside-services.md#one-connector-for-everything) or [API key](#who-can-open-an-app) can cover all of them.
+- **Still walled off**: a page, a call or a schedule works in one account at a time, and nothing an app does in one reaches another. The walls are between the accounts, not between them and the owner.
+- **Between them**: copies, moves and mirrors need no switch and no agreement, because both sides are the owner’s.
+- **Roles**: each has the role it is given in an instance, up to instance admin, so the owner can see an app the way a viewer does. The host’s own screens always act as the owner, whichever account an app is open in.
+- **What others see**: one more member, with its own name and picture. Admins also see that it is the owner’s, and cannot change it.
 
 ### The test instance
 
 One instance is built in, for the host’s own checks. It has one test user, no real people, and its own docs and secrets.
 
 - **What runs there**: the [health check](42-runtimes-and-updates.md#safe-releases) of every new version, and the check after a [host update](42-runtimes-and-updates.md#updating-the-host). Neither ever touches anyone’s real data.
-- **Every app is in it** without being listed, and the collections that its pages and lambdas name are made there by themselves, with the default settings. The owner can change those there, for example to list the lambdas that write one.
+- **Every app is in it** without being listed, and the collections that its pages and lambdas name are made there by themselves, with the default settings, except that they are host-readable, because the test user has no device. The owner can change those there, for example to list the lambdas that write one.
 - **Secrets**: the owner puts test values in its `config.yaml` for the lambdas that need them. A lambda with a secret missing there gets only the start check, and the owner is told.
 - **Clearing up**: the host deletes the docs that a check made. Docs that the owner puts there stay, so a sample input can use them.
 
@@ -34,7 +48,7 @@ A person has one role in each instance. Each role can do everything the one abov
 | User | Make, change and share docs. Make groups, and their own API keys, schedules and triggers |
 | Admin | Invite people to the instance and remove them from it. Choose who can open each app in the instance. [Help someone who is stuck](22-everyday-management.md#helping-someone-who-is-stuck) |
 | Instance admin | Make and manage collections, enter secrets, set the limits and settings of the instance, and see its errors |
-| Owner | Everything, in every instance. Only the owner adds repos, makes and removes instances, removes someone from the whole host, moves people between instances, [switches on mirrors](35-copies-and-mirrors.md#who-can-use-it) for a person, sets up apps, gives them their slugs and instances, and changes the host’s `config.yaml` |
+| Owner | Everything, in every instance, with one sign-in for [all of their own accounts](#the-owners-own-accounts). Only the owner adds repos, makes and removes instances, removes someone from the whole host, moves people between instances, [switches on mirrors](35-copies-and-mirrors.md#who-can-use-it) for a person, sets up apps, gives them their slugs and instances, and changes the host’s `config.yaml` |
 
 **Who can manage whom**: these hold on every screen and in the API.
 
@@ -44,7 +58,7 @@ A person has one role in each instance. Each role can do everything the one abov
 
 **Service accounts**: an instance admin can make an account that is not a person, for a script or another machine. It belongs to one instance, so it stays when whoever made it leaves. It has a role like anyone else, never above its maker’s and never owner. Nobody can sign in as it, and it works only through its API keys. It has no device, so it cannot open end-to-end docs.
 
-No role gives the right to read someone else’s docs. The owner can still read host-readable docs, because the owner holds the host’s keys (see [Threat model](37-threat-model.md)).
+No role gives the right to read someone else’s docs. The owner can still read host-readable docs, because the owner holds the host’s keys, and could open the end-to-end docs of anyone with [owner recovery](31-encryption.md#owner-recovery) on, whose account says so (see [Threat model](37-threat-model.md)).
 
 ## Who can open an app
 
@@ -52,7 +66,8 @@ No role gives the right to read someone else’s docs. The owner can still read 
 - **Limiting one**: an admin can limit an app to chosen groups and people, or switch off one person. Switching someone off wins over any group they are in. Admins can always open it. Switching someone off ends their access to that app in that instance at once.
 - **Lambdas follow the apps**: a person can call a lambda if it belongs to an app they can open, either because the app lists it or because one of the app’s pages does. A lambda that is in no app can be called only by the owner.
 - **Docs are separate**: opening an app does not show anyone’s docs. Each doc’s own sharing decides that (see [Access and sharing](32-access-and-sharing.md#access-modes)).
-- **API keys** act for the person who made them, with the same rules, in one instance (see [API keys and scripts](14-contract.md#api-keys-and-scripts)). A key can also be limited to chosen lambdas and collections, and the owner can make one that only reads [releases](45-building-apps.md#after-a-push), and it stops when that person is removed.
+- **API keys** act for the person who made them, in one instance (see [API keys and scripts](14-contract.md#api-keys-and-scripts)), and stop when that person is removed. A key starts with the rights of a user, or a viewer if its maker is one. Admin or owner rights have to be ticked for that key, and never go past its maker’s own. It can also be limited to chosen lambdas and collections, and the owner can make one that only reads [releases](45-building-apps.md#after-a-push).
+- **How long a key lasts**: 90 days by default, and its maker can pick another date or none. They are told 7 days before it ends, and can extend it with one press. A connector key has no end date, because Claude cannot renew it, but stops after 90 days without use.
 
 ## Limits and secrets
 
@@ -79,7 +94,7 @@ Either way, the host then lists everything they own in each of those instances, 
 
 | What they own | What happens |
 | --- | --- |
-| Docs and files | Passed to another user, or to the trash. An end-to-end doc can only be passed on by a device that can open it, or by the host when host escrow is on |
+| Docs and files | Passed to another user, or to the trash. An end-to-end doc can only be passed on by a device that can open it, or by the owner’s device when [owner recovery](31-encryption.md#owner-recovery) is on for that person |
 | Collections and groups they manage | Management passes to another user, or to the instance admin if nobody is chosen. The docs inside follow the first row |
 | Connected accounts | Disconnected, and their tokens and keys deleted |
 | Schedules, triggers and always-on lambdas | Paused at once, because they run with that user’s rights. Whoever takes one over turns it back on, and it then runs with their rights |

@@ -7,10 +7,19 @@ Outside services such as Stripe send their own request format and cannot hold a 
 - The owner makes the hook on the host, for one instance. Its settings are in the host’s `config.yaml`. Its address has a long random ID, and can be replaced or turned off at any time.
 - The host turns the request into a normal call: the JSON input holds the method, headers, query and the exact raw body (base64), because signatures are checked against the exact bytes.
 - **The lambda checks the service’s signature first**, using its own secret, and stops if it is wrong. The address alone proves nothing. The host has no per-service logic.
-- The call runs with a hook key. It acts for the owner, but reaches only the collections chosen when the hook was made. It can never open an end-to-end doc. It cannot be set on a lambda that runs [on a person’s computer](43-on-your-computer.md), but the lambda it calls can start one for the owner.
+- The call runs with a hook key. It acts for the owner, but reaches only the collections chosen when the hook was made. It can never open an end-to-end doc, though it can [add new ones](#adding-to-end-to-end-collections). It cannot be set on a lambda that runs [on a person’s computer](43-on-your-computer.md), but the lambda it calls can start one for the owner.
 - By default the host saves the call as a job and answers 200 right away, because most services give up after a few seconds. A hook can be set to wait instead, and then the lambda chooses the status and body. Some services need that for a setup check.
 - If the call cannot be queued, the host answers 429 or 503 so the service tries again. Services also send the same event twice at times, so the lambda must use the event’s ID to skip repeats.
 - Each hook has its own rate limit and size limit.
+
+### Adding to end-to-end collections
+
+A hook can save what arrives in an end-to-end collection without being able to read anything there.
+
+- **Setting it up**: the owner picks the account that gets the docs, and their device signs that this hook’s lambda may add to that collection. The lambda can then use `create` there, and no other doc verb.
+- **Sealing**: the host makes a key for the new doc, seals it to that account’s public key, and forgets it. From then on only the account’s devices can open the doc. For docs that a group should get, the hook adds to a [drop box](32-access-and-sharing.md#modes).
+- **On the way in**, Cloudflare and the host can read the event, because the outside service sends it that way. The host keeps the input only until the lambda has run, and saves no result or logs of the call.
+- A schedule, a trigger or an always-on lambda can be allowed to add in the same way.
 
 ## Connected accounts
 
@@ -64,10 +73,18 @@ An app sends a notification with one verb, `notify`, to a person or a group. Eac
 
 ## Claude connectors
 
-Each app has its own connector for Claude (MCP), at `/_host/mcp/<slug>`, such as `/_host/mcp/todo`. It holds only that app’s tools, so the list stays short.
+Each app has its own connector for Claude (MCP), at `/_host/mcp/<slug>`, such as `/_host/mcp/todo`. It holds only that app’s tools, so the list stays short. The owner can also have [one for everything](#one-connector-for-everything).
 
 - **Connecting**: the person makes a connector key on the app’s screen and gives it to Claude with the address. Claude [can send a fixed key](https://claude.com/docs/connectors/custom/remote-mcp) with every request, so no separate sign-in is needed. The key is for that one app and one instance, which the person picks when making it. Someone in two instances makes a key and a connector for each.
 - **Lambda tools**: one for each lambda in the app’s list, made from its `describe`.
 - **Doc tools**: the doc verbs except watch, for the collections the app’s pages use. An app that saves docs straight from its pages works in Claude with no extra code.
 - **Rights**: a tool can do only what the person who connected it can do.
-- **End-to-end docs** cannot be read this way, because a connector has no device key.
+- **End-to-end docs** open only in the collections ticked when the key was made, and only while a call runs. Cloudflare could see or change what passes at that moment (see [Keys that open end-to-end docs](31-encryption.md#keys-that-open-end-to-end-docs)).
+
+### One connector for everything
+
+The owner can connect Claude once, at `/_host/mcp`, for all of [their own accounts](21-people-and-permissions.md#the-owners-own-accounts) and every app in them, and can leave out any account, app or collection.
+
+- **Few tools, whatever the number of apps**: list the accounts, list the apps, show what one app offers, call a lambda, and the doc verbs. Each call names the account and the app it is for.
+- **One account at a time**: a call acts in the account it names, with that account’s rights, so nothing crosses over by accident.
+- **It is not the owner.** It cannot change the host, add code, read secrets or manage people, unless the owner ticks that as well.

@@ -68,7 +68,7 @@ health: {title: "Test card"}
 | Key | What it sets | Default |
 | --- | --- | --- |
 | `alias` | A readable name in place of the folder path | The folder path |
-| `run` | `fresh`: a new sandbox for each call. `warm`: kept between calls from the same user. `always`: stays running, one copy per instance (see [Always-on lambdas](40-calls-and-jobs.md#always-on-lambdas)) | `fresh` |
+| `run` | `fresh`: a new sandbox for each call. `warm`: kept between calls from the same user who came in the same way (see [Calls](40-calls-and-jobs.md#calls)). `always`: stays running, one copy per instance (see [Always-on lambdas](40-calls-and-jobs.md#always-on-lambdas)) | `fresh` |
 | `jobs_only` | Always gives back a job ID, even to a `call` | `false` |
 | `undo` | The lambda that undoes and redoes what this one did (see [Actions by lambdas](33-undo-and-history.md#actions-by-lambdas)) | None, so the host undoes only its doc changes |
 | `timeout` | The longest a waiting call may take | 100 seconds, which is also the most |
@@ -141,7 +141,7 @@ service_keys:
 | `offline.max_size` | The most space one device uses for the instance | 500 MB |
 | `secrets` | The values of the [secrets](21-people-and-permissions.md#limits-and-secrets) its lambdas need. Each has a `value` and the `lambdas` that may open it | None |
 | `service_keys` | The instance’s own keys for [services that use a key](44-outside-services.md#services-that-use-a-key), by the name of the service | None, so the host’s are used |
-| `encryption.host_escrow`, `encryption.show_escrow` | As for the host, for this instance only. Only the owner can change these | The host’s |
+| `encryption.owner_recovery` | As for the host, for this instance only. Only the owner can change it | The host’s |
 
 ## Collection
 
@@ -168,7 +168,7 @@ written_by: [tools/lambdas/play-turn]
 | `new_docs.seen_by` | `maker`, `group` or `everyone`. With `written_by`, `maker` is whoever started the call, and `nobody` is allowed too | `maker` |
 | `new_docs.others_can` | What people other than the maker can do with a new doc: `read`, `add` (to its lists) or `change` (which includes deleting). Not used with `written_by` | With `group`, what the group lets each member do. With `everyone`, `read` |
 | `new_docs.group` | With `group`, the one used when a new doc names none | None, so the doc has to name one |
-| `new_docs.encryption` | `host-readable` or `end-to-end`. With `written_by`, only `host-readable` | `host-readable` |
+| `new_docs.encryption` | `end-to-end` or `host-readable` (see [Which mode to pick](31-encryption.md#which-mode-to-pick)). With `written_by`, always `host-readable` | `end-to-end` |
 | `can_add` | The roles or groups that can add docs. Not used with `written_by` | Everyone except viewers |
 | `indexes.filter`, `indexes.text` | The fields to keep ready for filters and sorting, and for text search. A field inside another is named by its [path](30-data.md#data-without-versions) | None |
 | `storage` | With `written_by`, how much the collection can store. Only the owner can set more than the default | The host’s limit for one person |
@@ -210,7 +210,9 @@ services:
 | Private addresses | The ones on the local network that lambdas, builds and outgoing webhooks may reach | None |
 | Disk | The most disk the host uses, and how much of it is for images | 20 GB on the first machine, 8 GB of it for images |
 | People | The default limits for each user: memory, CPU, running lambdas, storage, requests a minute, and calls and jobs waiting | 2 GB, 2 threads, 10, 2 GB, 600, 1,000 |
-| Signing in | How many tries a minute one address gets, how many wrong codes lock an account’s codes and for how long, and how long a [home screen link](20-sign-in.md#on-the-home-screen) works | 60; 5, for 15 minutes; 30 minutes |
+| Signing in | Whether passwords can be used, who must have 2FA (`nobody`, `admins` or `everyone`), how many tries a minute one address gets, how many wrong codes lock an account’s codes and for how long, and how long a [home screen link](20-sign-in.md#on-the-home-screen) and a [link for another device](20-sign-in.md#sign-in-links) work | No; `nobody`; 60; 5, for 15 minutes; 30 minutes each |
+| API keys | How long a new one lasts if its maker does not say, and how long a connector key can go unused before it stops | 90 days, 90 days |
+| View links | How many requests a minute one visitor address gets, how many lambda calls one link can start in a day, and how much its saved results take | 120; 1,000; 50 MB |
 | Jobs | The most a lambda can ask for in `max_run` | 24 hours |
 | Always-on lambdas | How many can be switched on, the memory they share out of what all sandboxes get, and how long one may be quiet | 5, 1.5 GB, 60 seconds |
 | Logs | The most one page or lambda can write in a day in one instance, and the most all logs take together | 10 MB, 1 GB |
@@ -227,12 +229,12 @@ services:
 | Invites | How long one lasts if its maker does not say | 7 days |
 | Asking for access | How many times a day one person can ask | 10 |
 | Backups | Where they go, and how many are kept | Google Drive; 7 daily, 4 weekly and 12 monthly |
-| Encryption | `encryption.host_escrow` and `encryption.show_escrow` (see [Host escrow](31-encryption.md#host-escrow-owner-setting)) | Off; the second has to be chosen when the first is turned on |
+| Encryption | `encryption.owner_recovery`: whether the owner can get people back into their end-to-end docs (see [Owner recovery](31-encryption.md#owner-recovery)) | On |
 | Tests | The machine with KVM that Firecracker tests run on | None |
-| Restore test | The machine that holds the backup key and tests the latest backup, and how often | None; weekly |
+| Restore test | The machine that holds the backup key and tests the latest backup, how often, and how many backups it keeps out of the EliteDesk’s reach | None; weekly; 4 |
 | Watching the host | The machine that checks that the host is up, and how often | None; every 5 minutes |
 
-The first machine’s numbers are starting points. It had 27 GB of memory free and 86 GB of disk free on Dec 17, 2026, with the live apps running.
+The first machine’s numbers are starting points. It had 27 GB of memory and 77 GB of disk free on Dec 22, 2026, with the live apps running.
 
 ## Set on a screen, not in a file
 
@@ -243,6 +245,6 @@ These are about particular people, or happen once, so the host keeps them as rec
 | Who can open each app in an instance | People |
 | A person’s role and end date, and invites | People |
 | Announcements and planned maintenance | Host, or Instance for an announcement in one |
-| One person’s own limits, and their host escrow setting | People; only the owner changes escrow |
+| One person’s own limits, and their owner recovery setting | People; only the owner changes owner recovery |
 | Whether a person can use [mirrors](35-copies-and-mirrors.md#who-can-use-it), and send copies to another instance. Off for everyone at first | People; only the owner changes it |
 | What a lambda may use on a linked computer, and a lower cap for it | The helper’s own page, on that computer |

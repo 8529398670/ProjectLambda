@@ -43,13 +43,14 @@ The same page has a button for each of these:
 | Button | What it does |
 | --- | --- |
 | New sign-in link | Makes a link that works once, within a day |
+| Restore their docs | The owner only. Makes a sign-in link that also opens the person’s end-to-end docs on a new device (see [Owner recovery](31-encryption.md#owner-recovery)) |
 | Reset 2FA | Turns it off, so the person can set it up again |
 | Unlock | Ends the wait after too many wrong codes |
 | Sign out a device | Ends its sessions, and it deletes what it saved at its next contact |
 
 - **Who can**: an admin for viewers and users, an instance admin for admins too, and the owner for everyone. A sign-in covers every instance, so only the owner can do this for someone who is in more than one. Nobody can do it for themselves here.
 - **Never in secret**: the person gets a notification that names who did it and what they did. It stays in their list, and also goes to their devices before any of them is signed out.
-- **End-to-end docs stay shut.** A new sign-in does not open them. That still takes another device, a passkey, the recovery key or [host escrow](31-encryption.md#host-escrow-owner-setting).
+- **A plain sign-in link leaves end-to-end docs shut.** Those still take another device, a passkey, the recovery key, or a restore link from the owner. An admin cannot make one.
 
 ### Why can’t they open this?
 
@@ -68,7 +69,7 @@ If the owner loses every device, one command on the machine that runs the host m
 - It prints the link once. The link works once, within 15 minutes. `--reset-2fa` also turns off 2FA, and `--sign-out` ends every other session of the owner’s.
 - It works while the host is running or stopped, and there is no page or API for it. Whoever can run commands on that machine can already read the host’s keys, so this gives them nothing new.
 - Its use goes in the activity log and sets off an [alert](50-operations.md#alerts).
-- Host-readable docs, apps and settings are all there again after signing in. End-to-end docs need the owner’s recovery key or a passkey, like anyone else’s.
+- Host-readable docs, apps and settings are all there again after signing in. End-to-end docs need the owner’s passkey or recovery key, and either one opens all of the owner’s accounts.
 
 ## Needs attention
 
@@ -78,7 +79,7 @@ One screen lists everything that waits for a decision, with a button on each ite
 | --- | --- |
 | Admins | [Asks for access](#asking-for-access), people whose end date is near or has passed, the things of a removed person that need a new owner, and invites that ran out before everyone joined |
 | Instance admins | Those, and missing secrets and collections, a schedule, trigger or always-on lambda that keeps failing, a service key or outgoing webhook that stopped working, people and collections near their storage limit, and [problem reports](#reporting-a-problem) |
-| The owner | Those for every instance, and failed or waiting releases, folders that were not imported, names that clash, disk space, backups, and a restore test or a watching machine that is not set up |
+| The owner | Those for every instance, people who signed in on a new device and cannot open their docs, and failed or waiting releases, folders that were not imported, names that clash, disk space, backups, and a restore test or a watching machine that is not set up |
 
 - **It keeps itself up to date.** An item appears when the problem does and goes when it is fixed, whoever fixes it.
 - **Later**: a person can put an item off for a day or a week. It comes back sooner if it gets worse. This changes only their own list.

@@ -6,14 +6,14 @@ Sharing gives several people the same doc. To give someone a copy of their own, 
 
 Encryption alone decides only who can read. The right to write is checked in one of two ways, by the kind of doc:
 
-- **Host-readable docs, the default**: being signed in is enough. The host checks the person’s rights, saves the change, and records who made it and from which session or key. API keys, service accounts and Claude connectors work the same way. A new phone can save as soon as its owner has signed in, with no device to approve.
-- **End-to-end docs**: each change is signed with the Ed25519 key of the writer’s device. The host and every device reject a change whose signer has no write right on that doc. API keys, service accounts and connectors have no device, so they can neither read nor write these.
+- **Host-readable docs**: being signed in is enough. The host checks the person’s rights, saves the change, and records who made it and from which session or key. API keys, service accounts and Claude connectors work the same way. A new phone can save as soon as its owner has signed in, with no device to approve.
+- **End-to-end docs, the default**: each change is signed with the Ed25519 key of the writer’s device. The host and every device reject a change whose signer has no write right on that doc. An API key or connector can read and write these only if it was [allowed to](31-encryption.md#keys-that-open-end-to-end-docs), and then signs with a key of its own. A service account cannot.
 
 ### Signed device and access lists
 
 For end-to-end docs, the host stores two kinds of list but cannot change them without being noticed. The rule is: **the host can refuse access by itself, but it can never add any to an end-to-end doc.**
 
-- **Device list, one per user**: the devices and public keys that belong to that person. The first device starts the list, and each later device is added by a signature from one already on it, from a passkey that is on it, or from the recovery key. The user’s public key is signed the same way.
+- **Device list, one per user**: the devices and public keys that belong to that person. The first device starts the list, and each later device is added by a signature from one already on it, from a passkey that is on it, from the recovery key, or from the one-time key of a [restore link](31-encryption.md#owner-recovery). An account of the owner’s own has one signing key in place of a list, which only the owner key opens. The user’s public key is signed the same way.
 - **Access list, one per doc or group**: who the members are, what each may do (read, write, append, manage), any expiry, and which lambdas may write. The creator’s device signs the first version. Each change is signed by the device of a member with the manage right.
 - **Order**: each version has a number and the hash of the one before it, so an entry cannot be dropped or slipped in. Devices remember the newest version they have seen and warn if they get an older one.
 - **A linked computer** can be on the device list too, once the person approves it from another device. Changes made there are signed with its device key and name the lambda (see [End-to-end docs](43-on-your-computer.md#end-to-end-docs)).
@@ -21,9 +21,9 @@ For end-to-end docs, the host stores two kinds of list but cannot change them wi
 - **Giving a doc away**: the owner can make someone else the owner of a doc, a set of docs, or a file that stands on its own. The same step shares it with that person if they could not open it yet. The old owner keeps access only if they ask to. For an end-to-end doc, the owner’s device signs the change and wraps the key.
 - **Removing yourself**: anyone can take themselves off a doc that was shared with them, and this is the one change that needs no manage right. An owner gives the doc away first. Someone who has the doc through a group leaves the group instead.
 - **Removing** takes effect on the host at once, even when no member’s device is online. The signed list is updated when one next is.
-- **Losing every device**: host-readable docs need only a new sign-in link. If the person is in no end-to-end doc or group, the new device also starts a fresh device list, because nothing depends on the old one. If they are in one, they need their recovery key, a passkey or host escrow.
+- **Losing every device**: host-readable docs need only a new sign-in link. If the person is in no end-to-end doc or group, the new device also starts a fresh device list, because nothing depends on the old one. If they are in one, they need their recovery key, a passkey or [owner recovery](31-encryption.md#owner-recovery).
 - **Someone with no keys yet**: a person’s keys are made the first time they sign in. An end-to-end doc shared with someone before that waits, and opens for them once they have signed in and a device that may share the doc has been online. Both people see that it is waiting.
-- **Recovery with host escrow**: a person who lost every device and the recovery key starts a new device list. The owner’s device signs a recovery statement that links it to the old one, and only where escrow is on. Other members’ devices show it as a key change.
+- **Recovery by the owner**: with owner recovery on, the person keeps their user key and device list, and so all their rights. The owner’s device signs the one-time key of the restore link, and that key signs the new device. Other members’ devices show it as a key change.
 - **Host-readable docs** have an access list too, kept by the host without signatures. They never use device lists.
 
 ### Lambda write rights
@@ -50,6 +50,7 @@ The table describes end-to-end docs. On a host-readable doc the person holds no 
 | Lambda only | No person holds the key; host wrap only | A host-readable doc that nobody sees, in a collection that only lambdas write. Only the listed lambdas can open it |
 
 - **View links** show one doc, or a whole set, such as a board with all its cards. A set is a group’s docs in the collections that the maker of the link picks, including docs added later. Making one takes the right to manage the doc or the group, because the link also shows what other people put in it. It updates live, and never shows who is in the group.
+- **Limits on view links**: each visitor address gets 120 requests a minute on a link. Where the maker allowed lambdas, a link can start 1,000 calls a day, and its saved results take 50 MB at most, oldest gone first. Past a limit the answer is 429, and the maker’s own use is not affected.
 - **Send links** are for things like an RSVP or a short form. The maker of the drop box makes the link, and can set an end date and a highest number of entries, or stop it at any time. Each link has a rate limit and a size limit. Files are refused unless the maker allows them, and everything sent counts toward the maker’s storage.
 - **Drop box entries** are stored one by one beside the doc, so a busy box does not run into the size limit of a doc. A trigger on the collection can react to a new entry, for example to send a notification.
 - A key once given cannot be taken back from what was already read. Revoking means the host stops serving at once, and the doc gets a new key the next time it is written. On an end-to-end doc, only a member’s device can make that key.

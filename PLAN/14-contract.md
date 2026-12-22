@@ -45,9 +45,10 @@ A small file goes up in a single request, and a bigger one in pieces (see [Files
 
 A script on any machine can use the host with an API key, for a person or a service account. It posts to the host’s own address, in the same format as everyone else.
 
-- **What it reaches**: whatever the person or service account behind the key can use, in the one instance the key is for. A key can be limited to chosen lambdas and collections.
+- **What it reaches**: whatever the person or service account behind the key can use as a user, in the one instance the key is for. Its maker can limit it to chosen lambdas and collections. The owner can make one that covers several of [their own accounts](21-people-and-permissions.md#the-owners-own-accounts), and each request then names the account.
+- **End-to-end docs** open for a key only if its maker [allowed it](31-encryption.md#keys-that-open-end-to-end-docs). The host’s small library for scripts also seals every request and answer, so Cloudflare cannot read or change them. Plain HTTPS works too, without that protection.
 - **Names**: a script has no `config.yaml`, so it names a lambda by its full alias or its UUID.
-- **What it cannot do**: anything that needs a browser or a device. That is end-to-end docs, connecting an outside account, signing out and switching instance.
+- **What it cannot do**: anything that needs a browser or a device. That is connecting an outside account, signing out and switching instance.
 
 ## Live updates and channels
 
