@@ -6,15 +6,14 @@
 set -euo pipefail
 cd "$( dirname "${BASH_SOURCE[0]}" )/.."
 
-mkdir -p .run
-go build -buildvcs=false -trimpath \
-	-ldflags "-X main.commit=$( git rev-parse --short HEAD 2>/dev/null || echo unknown )" \
-	-o .run/host .
+HOST_COMMIT="$( git rev-parse --short HEAD 2>/dev/null || echo unknown )"
+export HOST_COMMIT
+cargo build --locked --quiet
 
 if [ $# -gt 0 ]; then
-	exec .run/host "$@"
+	exec target/debug/host "$@"
 fi
 if [ ! -f config/config.yaml ]; then
-	.run/host config init http://localhost:7363
+	target/debug/host config init http://localhost:7363
 fi
-exec .run/host serve
+exec target/debug/host serve

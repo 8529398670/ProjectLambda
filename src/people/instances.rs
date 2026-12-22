@@ -1,0 +1,127 @@
+use std::collections::HashMap;
+use std::fs;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use anyhow::{Context as _, Result, bail};
+use serde::{Deserialize, Serialize};
+
+use super::People;
+use crate::encryption::{InstanceKeys, Uuid};
+use crate::files::write_new;
+use crate::json::Json;
+use crate::store::{Database, INSTANCES, instance_dir, private_folder};
+use crate::yaml::{self, Value};
+use crate::{log, names};
+
+/// One set of people with data of their own.
+#[derive(Debug)]
+pub struct Instance {
+    pub id: Uuid,
+    pub name: String,
+    pub short_name: String,
+    pub database: Database,
+    pub keys: InstanceKeys,
+}
+
+/// What `host.db` has of an instance. The rest is in the instance's own
+/// `config.yaml`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) struct Record {
+    pub short_name: String,
+}
+
+impl People {
+    /// Finds an instance.
+    ///
+    /// # Panics
+    ///
+    /// If another thread panicked while it changed the list.
+    #[must_use]
+    pub fn instance(&self, id: Uuid) -> Option<Arc<Instance>> {
+        self.instances.read().expect("nothing panics with this lock").get(&id).cloned()
+    }
+
+    pub(super) fn add_instance(&self, instance: Instance) {
+        let mut instances = self.instances.write().expect("nothing panics with this lock");
+        instances.insert(instance.id, Arc::new(instance));
+    }
+
+    /// Opens every instance in `host.db`, and copies the short names from their
+    /// files.
+    pub(super) fn open_instances(&self) -> Result<()> {
+        let mut taken = HashMap::new();
+        for (place, record) in self.database.view(|tx| tx.all::<Record>(INSTANCES))? {
+            let id = Uuid::from_slice(&place)?;
+            let instance = self.open_instance(id)?;
+            let short_name = instance.short_name.clone();
+            if let Some(other) = taken.insert(short_name.clone(), id) {
+                bail!("the instances {other} and {id} both have the short name {short_name}");
+            }
+            if record.short_name != short_name {
+                self.database.update(|tx| tx.put(INSTANCES, &place, &Record { short_name }))?;
+            }
+            self.add_instance(instance);
+        }
+        Ok(())
+    }
+
+    pub(super) fn instance_file(&self, id: Uuid) -> PathBuf {
+        instance_dir(&self.settings.data_dir, id).join("config.yaml")
+    }
+
+    fn open_instance(&self, id: Uuid) -> Result<Instance> {
+        let path = self.instance_file(id);
+        let (name, short_name) = fs::read_to_string(&path)
+            .map_err(Into::into)
+            .and_then(|text| read_names(&text))
+            .with_context(|| path.display().to_string())?;
+        let keys = self.keys.instance(id);
+        let database = Database::open_instance(&self.settings.data_dir, id, &keys)?;
+        Ok(Instance { id, name, short_name, database, keys })
+    }
+
+    /// Makes the folder and the database of a new instance. Nobody is in it, and
+    /// `host.db` does not know it yet.
+    pub(super) fn make_instance(&self, name: &str) -> Result<Instance> {
+        let id = Uuid::random();
+        let make = || {
+            private_folder(&instance_dir(&self.settings.data_dir, id))?;
+            // A text in JSON is one in YAML too.
+            let text = format!("name: {}\n", Json::from(name));
+            write_new(&self.instance_file(id), text.as_bytes())?;
+            self.open_instance(id)
+        };
+        make().inspect_err(|_| self.remove_instance(id))
+    }
+
+    /// Removes the files of an instance that could not be finished.
+    pub(super) fn remove_instance(&self, id: Uuid) {
+        if let Err(error) = fs::remove_dir_all(instance_dir(&self.settings.data_dir, id)) {
+            log!("[error] the unfinished instance {id} is still there: {error}");
+        }
+    }
+}
+
+/// Reads the name and the short name from an instance's `config.yaml`.
+fn read_names(text: &str) -> Result<(String, String)> {
+    let top = yaml::parse(text)?;
+    let entries = match &top.value {
+        Value::Map(entries) => entries.as_slice(),
+        _ => &[],
+    };
+    let find = |key: &str| {
+        entries.iter().find(|entry| entry.key == key).and_then(|entry| match &entry.node.value {
+            Value::Text(text) => Some(text.as_str()),
+            _ => None,
+        })
+    };
+    let name = find("name").and_then(names::clean).context("name must be a name")?;
+    let short_name = match find("short_name") {
+        None => names::short(&name).unwrap_or_else(|| "instance".to_owned()),
+        Some(given) => names::short(given)
+            .filter(|short| short == given)
+            .context("short_name can have only lowercase letters, digits and dashes")?,
+    };
+    Ok((name, short_name))
+}

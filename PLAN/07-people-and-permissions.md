@@ -1,6 +1,6 @@
 # People and permissions
 
-The host is for many people, and managing them is built into its main interface, not a separate project portal. Users and sign-in links come from the go-webserver template.
+The host is for many people, and managing them is built into its main interface, not a separate project portal. Users and sign-in links work as in the go-webserver template.
 
 ## Instances and groups
 

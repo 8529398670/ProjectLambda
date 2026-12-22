@@ -1,0 +1,132 @@
+//! Knows who may use the host: the owner, their accounts, the instances those are
+//! in, and the links and sessions they sign in with.
+
+mod instances;
+mod links;
+mod sessions;
+mod setup;
+#[cfg(test)]
+mod tests;
+mod verbs;
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, RwLock};
+use std::time::Duration;
+
+use anyhow::{Context as _, Result};
+use jiff::Timestamp;
+use serde::{Deserialize, Serialize};
+
+pub use instances::Instance;
+pub use links::Link;
+
+use crate::encryption::{HostKeys, Uuid, good_csrf_token};
+use crate::keys::Credential;
+use crate::store::{Database, PEOPLE, SESSIONS, Tx};
+use crate::wire::{Caller, Callers, Failure, SignedIn};
+
+/// One human being. There is one record for each, above all instances.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+struct Person {
+    name: String,
+    owner: bool,
+    setup_done: bool,
+    time_zone: String,
+}
+
+/// A person in one instance.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct Account {
+    person: Uuid,
+    instance: Uuid,
+    name: String,
+    role: String,
+}
+
+/// The only role there is so far.
+const ROLE_OWNER: &str = "owner";
+
+/// What this module needs to know from the settings.
+#[derive(Clone, Debug)]
+pub struct Settings {
+    pub address: String,
+    pub data_dir: PathBuf,
+    pub link_lasts: Duration,
+}
+
+/// Answers who someone is. Many requests use it at once.
+pub struct People {
+    settings: Settings,
+    database: Database,
+    keys: HostKeys,
+    now: Box<dyn Fn() -> Timestamp + Send + Sync>,
+    set_up: AtomicBool,
+    /// Lets one `setup.finish` run at a time.
+    setup: Mutex<()>,
+    instances: RwLock<HashMap<Uuid, Arc<Instance>>>,
+}
+
+impl People {
+    /// Reads who there is and opens every instance.
+    ///
+    /// # Errors
+    ///
+    /// If something in the data cannot be read. It names the file.
+    pub fn open(settings: Settings, database: Database, keys: HostKeys) -> Result<Self> {
+        let set_up =
+            database.view(|tx| Ok(find_owner(tx)?.is_some_and(|(_, owner)| owner.setup_done)))?;
+        let people = Self {
+            settings,
+            database,
+            keys,
+            now: Box::new(Timestamp::now),
+            set_up: AtomicBool::new(set_up),
+            setup: Mutex::default(),
+            instances: RwLock::default(),
+        };
+        people.open_instances()?;
+        Ok(people)
+    }
+}
+
+impl Callers for People {
+    /// The host has given out no keys yet.
+    fn by_key(&self, _: &str) -> Result<Caller, Failure> {
+        Err(Failure::key_expired())
+    }
+
+    fn by_cookie(&self, cookie: &str) -> Result<Option<SignedIn>> {
+        let Some(credential) = Credential::parse_host(cookie) else { return Ok(None) };
+        let session: Option<sessions::Session> =
+            self.database.view(|tx| tx.get(SESSIONS, credential.id.as_bytes()))?;
+        Ok(session
+            .filter(|session| credential.matches(&session.hash))
+            .map(|session| SignedIn { session: credential.id, person: session.person }))
+    }
+
+    fn good_csrf(&self, signed_in: &SignedIn, token: &str) -> bool {
+        good_csrf_token(&self.keys.csrf, signed_in.session, token)
+    }
+
+    fn is_set_up(&self) -> bool {
+        self.set_up.load(Ordering::Acquire)
+    }
+}
+
+/// There is none if nobody has used a link from `host owner-link` yet.
+fn find_owner(tx: &Tx) -> Result<Option<(Uuid, Person)>> {
+    for (place, person) in tx.all::<Person>(PEOPLE)? {
+        if person.owner {
+            return Ok(Some((Uuid::from_slice(&place)?, person)));
+        }
+    }
+    Ok(None)
+}
+
+/// It is an error if there is no such person, because then a record points at
+/// nothing.
+fn read_person(tx: &Tx, id: Uuid) -> Result<Person> {
+    tx.get(PEOPLE, id.as_bytes())?.context("a record names a person who does not exist")
+}

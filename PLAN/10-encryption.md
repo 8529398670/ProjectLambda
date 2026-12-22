@@ -102,13 +102,13 @@ The keys use published standards and drafts, so any language can work with them.
 
 | Where | Library | Notes |
 | --- | --- | --- |
-| Host (Go 1.26.5) | `crypto/mlkem`, `crypto/ecdh`, `crypto/sha3` and `crypto/ed25519`, plus `golang.org/x/crypto` 0.62.0 for XChaCha20-Poly1305 and BLAKE2b | The host combines the first three itself, as X-Wing defines |
+| Host (Rust) | `chacha20poly1305` 0.11, `blake2` 0.11 and `ed25519-dalek` 3.0, plus X-Wing from libsodium 1.0.22, built into the binary | The `x-wing` crate agrees with it in every test, but has never been independently audited |
 | Browser (WebAssembly) | libsodium.js 0.8.4 | This is the C library compiled to WebAssembly. X-Wing is built in |
 | C | libsodium 1.0.22 | The first version with X-Wing |
-| Rust | `x-wing` 0.1.1, `chacha20poly1305` 0.11, `ed25519-dalek` 3.0, `blake2` 0.11 | The `x-wing` crate says it has never been independently audited. Prefer libsodium from Rust where that matters |
+| Rust elsewhere | `x-wing` 0.1.1, `chacha20poly1305` 0.11, `ed25519-dalek` 3.0, `blake2` 0.11 | The `x-wing` crate says it has never been independently audited. Prefer libsodium from Rust where that matters |
 | Rust as WebAssembly | The same crates, built for `wasm32-wasip1` | For lambdas on the WebAssembly runner |
 
-- **Result**: all five agreed with each other in every pairing, in both directions, over five rounds of random keys. The test covered X-Wing, XChaCha20-Poly1305, Ed25519 and keyed BLAKE2b. Changed ciphertexts, associated data and messages were refused, or for X-Wing gave a different secret, as it should.
+- **Result**: these four, and Go’s own library, agreed with each other in every pairing, in both directions, over five rounds of random keys. The test covered X-Wing, XChaCha20-Poly1305, Ed25519 and keyed BLAKE2b. Changed ciphertexts, associated data and messages were refused, or for X-Wing gave a different secret, as it should.
 - **In the browser**, the shell checks the library each time it starts, against fixed examples with known answers. If one is wrong, end-to-end docs stay closed and nothing is sealed, so a faulty browser cannot damage a doc. Everything else keeps working.
 - The same test belongs in the host’s own tests, in real browsers too, and runs again whenever one of these libraries is updated.
 - The shell’s page policy (CSP) must allow `'wasm-unsafe-eval'`, which browsers need before they run WebAssembly. The shell always gets it, and an app’s page only if its `config.yaml` says `wasm: true`.

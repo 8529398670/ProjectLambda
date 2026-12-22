@@ -1,0 +1,83 @@
+/*
+  The look of the host, for its own screens and for every page that loads this
+  file: Bootstrap, its icons, and the host's colors as CSS variables.
+*/
+@import url("vendor/bootstrap.min.css");
+@import url("vendor/bootstrap-icons.min.css");
+
+:root {
+  color-scheme: light;
+  --host-text: #212529;
+  --host-muted: #5c6668;
+  --host-accent: #1f5fd6;
+  --host-accent-text: #ffffff;
+  --host-second: #0b7a75;
+  --host-background: #eff4f5;
+  --host-surface: #fbfdfd;
+  --host-bar: #e7f2f1;
+  --host-border: #cfd2d3;
+  --host-danger: #c53a56;
+  --host-radius: 0.75rem;
+  --host-shadow: 0 1px 2px rgba(0, 0, 0, 0.06), 0 6px 20px rgba(0, 0, 0, 0.06);
+
+  --bs-body-color: var(--host-text);
+  --bs-body-bg: var(--host-background);
+  --bs-secondary-color: var(--host-muted);
+  --bs-primary: var(--host-accent);
+  --bs-link-color: var(--host-accent);
+  --bs-link-color-rgb: 31, 95, 214;
+  --bs-link-hover-color-rgb: 24, 74, 168;
+  --bs-border-color: var(--host-border);
+}
+
+[hidden] {
+  display: none !important;
+}
+
+.card {
+  --bs-card-bg: var(--host-surface);
+  --bs-card-border-color: var(--host-border);
+  --bs-card-border-radius: 1rem;
+  --bs-card-inner-border-radius: calc(1rem - 1px);
+  box-shadow: var(--host-shadow);
+}
+
+.btn {
+  --bs-btn-border-radius: var(--host-radius);
+}
+
+.btn-primary {
+  --bs-btn-bg: var(--host-accent);
+  --bs-btn-border-color: var(--host-accent);
+  --bs-btn-color: var(--host-accent-text);
+  --bs-btn-hover-bg: #194fb4;
+  --bs-btn-hover-border-color: #194fb4;
+  --bs-btn-active-bg: #16469f;
+  --bs-btn-active-border-color: #16469f;
+  --bs-btn-disabled-bg: var(--host-accent);
+  --bs-btn-disabled-border-color: var(--host-accent);
+}
+
+.btn-outline-danger {
+  --bs-btn-color: var(--host-danger);
+  --bs-btn-border-color: var(--host-danger);
+  --bs-btn-hover-bg: var(--host-danger);
+  --bs-btn-hover-border-color: var(--host-danger);
+  --bs-btn-active-bg: var(--host-danger);
+  --bs-btn-active-border-color: var(--host-danger);
+}
+
+.form-control {
+  border-radius: var(--host-radius);
+}
+
+/* Under 16 pixels, an iPhone zooms in on a field when it is tapped. */
+@media (pointer: coarse) {
+  .form-control {
+    font-size: max(1rem, 16px);
+  }
+
+  .btn {
+    min-height: 44px;
+  }
+}

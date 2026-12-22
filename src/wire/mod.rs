@@ -1,0 +1,21 @@
+//! The one format in which anything talks to the host: a request that names a
+//! verb, and an envelope with the answer. It is the same over HTTP, inside the
+//! sealed connection and from a sandbox, so nothing here knows how a request
+//! travelled.
+//!
+//! All of it is plain blocking code, because nearly every verb waits for the disk.
+//! Whoever calls it does so from a thread that may wait.
+
+mod dispatcher;
+mod envelope;
+mod failure;
+mod registry;
+mod request;
+#[cfg(test)]
+mod tests;
+
+pub use dispatcher::Dispatcher;
+pub use envelope::Envelope;
+pub use failure::Failure;
+pub use registry::{Call, Caller, Callers, Input, Kind, Limits, Registry, SignedIn, Verb};
+pub use request::Sent;

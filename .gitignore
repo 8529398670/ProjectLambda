@@ -16,29 +16,11 @@ data/
 !**/pages/*/data/
 !**/lambdas/*/data/
 .claude/
-# Compiled output. Built by the Dockerfile, scripts/build.sh, or `go build`.
-#
-# The trailing negations matter: a bare "/server" also matches the server/
-# source directory, which silently keeps the entire backend out of the
-# repository. Ignore the binaries, then put the directories back.
-/server
-!/server/
-/manage
-!/manage/
-/host
-/projectlambda
+# Compiled output.
+/target/
 dist/
 
-# Go tooling: test binaries, coverage profiles, profiler output, go.work.
-*.test
-*.out
-coverage.html
-*.prof
-go.work
-go.work.sum
-
-# scripts/run.sh's pid file, scripts/run.bat's staged build, and the log of
-# the background server scripts/login.sh --background starts.
+# What a development run leaves behind.
 .run/
 
 # Logs and stray temp files.

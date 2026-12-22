@@ -2,7 +2,7 @@
 
 ## Taken from the webserver spec
 
-The go-webserver template and the webserver-spec skill already give each app these parts. The host gives them once, to every app, so the plan must keep them.
+The go-webserver template and the webserver-spec skill already give each app these parts. The host gives them once, to every app, so the plan must keep them. It takes what they do, and not their code.
 
 | Area | What the spec has | What the host does with it |
 | --- | --- | --- |

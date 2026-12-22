@@ -1,0 +1,19 @@
+{
+  "about": "An owner who has not finished setup has no name yet.",
+  "as": "owner",
+  "host": "new",
+  "request": {
+    "verb": "session.me",
+    "request_id": "0b8e7c9e-5a43-4a39-9f0c-0a4b6f1f2c11"
+  },
+  "answer": {
+    "status": 200,
+    "request_id": "0b8e7c9e-5a43-4a39-9f0c-0a4b6f1f2c11",
+    "result": {
+      "name": "",
+      "role": "owner",
+      "setup_done": false,
+      "csrf": "*"
+    }
+  }
+}

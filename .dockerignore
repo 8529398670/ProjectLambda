@@ -4,6 +4,7 @@
 .gitignore
 .dockerignore
 .run/
+target/
 data/
 dist/
 *.db

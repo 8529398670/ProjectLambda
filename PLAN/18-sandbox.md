@@ -75,11 +75,11 @@ The host learns which lambdas are used most, and when, and keeps those ready. Th
 
 A lambda with a `main.wasm` or `main.js` runs here, on the host or on [a person’s own computer](20-on-your-computer.md). Both use the same code.
 
-- **The runtime** is [wazero](https://pkg.go.dev/github.com/tetratelabs/wazero), written in Go with no C code. HEICEditor already uses it through a library.
+- **The runtime** is [Wasmtime](https://docs.wasmtime.dev/), written in Rust like the host, so it is built in.
 - **JavaScript** runs in the QuickJS engine, compiled to WebAssembly, so it is inside the same sandbox.
 - **What it reaches**: only the verbs it is given (see [How it calls the host](#how-it-calls-the-host)). It has no disk and no network of its own. Outbound requests are a verb, checked against `allowed_hosts`.
-- **No mounted folders**: wazero says that a mounted folder [can be escaped](https://github.com/tetratelabs/wazero/blob/main/fsconfig.go) with a path such as `../../`, so the runner never mounts one.
-- **Limits**: memory has a ceiling for each run. A timeout or a cancel stops the code, which wazero does only when that setting is on, so the runner always turns it on.
+- **No mounted folders**: Wasmtime can give a sandbox a folder, but the runner never does. A file is reached only through a verb, so there is one place that checks it.
+- **Limits**: memory has a ceiling for each run. A timeout or a cancel stops the code, which Wasmtime does only when epoch interruption is on, so the runner always turns it on.
 - **On the host**, it runs in a process of its own with no access to the host’s keys or data, because this sandbox is software and not a VM. An owner who wants the VM boundary can use a `main` in Firecracker instead.
 
 #### How it calls the host

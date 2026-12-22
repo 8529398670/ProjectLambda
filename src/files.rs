@@ -1,0 +1,31 @@
+//! Writes files that hold something private.
+
+use std::fs::{self, OpenOptions};
+use std::io::{self, Write as _};
+use std::os::unix::fs::OpenOptionsExt as _;
+use std::path::Path;
+
+use crate::encryption::Uuid;
+
+/// Writes a file only this user can read, whole or not at all, and never over one
+/// that is there.
+///
+/// # Errors
+///
+/// `AlreadyExists` if there is one, and those of the disk.
+pub fn write_new(path: &Path, content: &[u8]) -> io::Result<()> {
+    let folder = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
+    let draft = folder.join(format!(".new-{}.tmp", Uuid::random()));
+    let write = || {
+        let mut file = OpenOptions::new().write(true).create_new(true).mode(0o600).open(&draft)?;
+        file.write_all(content)?;
+        file.sync_all()?;
+        // Unlike a rename, a link fails if the name is taken.
+        fs::hard_link(&draft, path)
+    };
+    let written = write();
+    match fs::remove_file(&draft) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => written.and(Err(error)),
+        _ => written,
+    }
+}

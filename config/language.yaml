@@ -1,0 +1,69 @@
+# Every text of the shell and the host's own screens. An element names its text
+# with data-i18n, and a script asks for it with Text.get. A text that is empty
+# hides its element. {name} and the like are filled in by the script.
+
+host:
+  name: Lambda
+nav:
+  home: Home
+  account: My account
+
+not_set_up:
+  heading: Not set up yet
+  body: This host is not set up yet. Come back a little later.
+
+signed_out:
+  heading: Sign in
+  body: You sign in with a link, not a password. Open the link you were given, or paste it here.
+  link_label: Sign-in link
+  button: Continue
+  not_a_link: That is not a sign-in link. Copy the whole link and paste it again.
+
+sign_in:
+  heading: Ready to sign in
+  heading_named: Sign in as {name}
+  heading_setup: Welcome
+  body: Press the button to sign in on this device.
+  body_setup: Press the button to sign in and set up your host.
+  switch: You are signed in as {name} here. Signing in ends that on this device.
+  button: Sign in
+  bad_link: This link does not work any more. A link works once and only for a short time, so ask for a new one.
+
+setup:
+  heading: Set up your host
+  body: Two names, and it is ready.
+  name_label: Your name
+  name_help: What people and apps see.
+  instance_label: Name of the first instance
+  instance_help: An instance keeps the data of one group of people apart from all others, such as a family or a lab.
+  instance_default: Home
+  button: Finish
+
+home:
+  heading: Home
+  empty: No apps yet.
+
+nothing:
+  heading: Nothing here
+  body: There is nothing at this address, or you cannot open it.
+  button: Go to Home
+
+account:
+  heading: My account
+  device_heading: Sign in on another device
+  device_body: Make a link and open it on the other device, or scan its code with a phone. It works once.
+  device_button: Make a link
+  device_again: Make another link
+  device_link: Sign-in link
+  device_qr: QR code of the sign-in link
+  device_ends: Works once, until {time}. Whoever opens it is signed in as you, so do not share it.
+  copy: Copy
+  copied: Copied
+  sign_out_heading: Sign out
+  sign_out_body: Signs you out on this device only.
+  sign_out_button: Sign out
+
+errors:
+  offline: The host cannot be reached. Check your connection and try again.
+  unreachable: The host did not answer properly. Try again in a moment.
+  too_many_requests: Too many tries. Wait a moment and try again.

@@ -1,0 +1,130 @@
+use regex::Regex;
+use serde_json::{Value, json};
+
+use super::client::{Answer, call};
+use super::{HOME, Host, Setup};
+use crate::log::tests::LINES;
+use crate::web::api::write_cookie;
+
+#[derive(Default)]
+pub struct Browser {
+    pub cookie: String,
+    pub csrf: String,
+}
+
+impl Browser {
+    fn send(&self, host: &Host, origin: &str, verb: &str, input: &Value) -> Answer {
+        let body = json!({"verb": verb, "input": input, "csrf": self.csrf}).to_string();
+        let mut cookie = format!("other=1; __Host-lambda={}", self.cookie);
+        if self.cookie.is_empty() {
+            cookie.clear();
+        }
+        let headers = [("Origin", origin), ("User-Agent", "test browser"), ("Cookie", &cookie)];
+        call(host, &headers, &body)
+    }
+
+    pub fn signed_in(host: &Host) -> Self {
+        let mut browser = Self::default();
+        let answer = browser.send(host, HOME, "links.use", &json!({"link": link(host)}));
+        browser.cookie = given_cookie(&answer).unwrap();
+        let me = browser.send(host, HOME, "session.me", &json!({})).envelope();
+        me["result"]["csrf"].as_str().unwrap().clone_into(&mut browser.csrf);
+        browser
+    }
+}
+
+/// The cookie, if the header is right in every part.
+fn given_cookie(answer: &Answer) -> Option<String> {
+    let shape = r"^__Host-lambda=(host\.[0-9a-f-]{36}\.[A-Za-z0-9_-]{43}); Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=34560000$";
+    let found = Regex::new(shape).unwrap().captures(answer.header("Set-Cookie"))?[1].to_owned();
+    Some(found)
+}
+
+pub fn link(host: &Host) -> String {
+    host.people.owner_link().unwrap().address.split_once("#link=").unwrap().1.to_owned()
+}
+
+pub fn set_up() -> Host {
+    let host = Host::start(Setup::New);
+    let input = json!({"name": "Sam", "instance": "Home"});
+    let answer = Browser::signed_in(&host).send(&host, HOME, "setup.finish", &input);
+    assert_eq!(answer.code(), "");
+    host
+}
+
+#[test]
+fn cookies_come_and_go() {
+    let host = set_up();
+    let nobody = Browser::default();
+    let link = json!({"link": link(&host)});
+    let looked = nobody.send(&host, HOME, "links.look", &link);
+    assert_eq!((looked.status, looked.header("Set-Cookie")), (200, ""));
+    assert!(given_cookie(&nobody.send(&host, HOME, "links.use", &link)).is_some());
+    let again = nobody.send(&host, HOME, "links.use", &link);
+    assert_eq!((again.code().as_str(), again.header("Set-Cookie")), ("not_found", ""));
+
+    let owner = Browser::signed_in(&host);
+    let out = owner.send(&host, HOME, "session.sign_out", &json!({}));
+    let removed = "__Host-lambda=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0";
+    assert_eq!((out.status, out.header("Set-Cookie")), (200, removed));
+    assert_eq!(owner.send(&host, HOME, "session.me", &json!({})).code(), "not_signed_in");
+
+    let development = "lambda=a.b.c; Path=/; HttpOnly; SameSite=Lax; Max-Age=34560000";
+    assert_eq!(write_cookie(false, "a.b.c"), development);
+}
+
+#[test]
+fn every_cookie_verb_needs_the_origin_and_the_token() {
+    let (ready, fresh) = (set_up(), Host::start(Setup::New));
+    let (owner, first) = (Browser::signed_in(&ready), Browser::signed_in(&fresh));
+    let input = json!({"name": "Sam", "instance": "Home"});
+    for (host, browser, other, verb, changes) in [
+        (&ready, &owner, &first, "session.me", false),
+        (&ready, &owner, &first, "session.new_link", true),
+        (&ready, &owner, &first, "session.sign_out", true),
+        (&fresh, &first, &owner, "setup.finish", true),
+    ] {
+        let near = ["http://lambda.example.com", "https://lambda.example.com.example.com"];
+        for origin in ["", "null", "https://example.com", near[0], near[1]] {
+            let code = browser.send(host, origin, verb, &input).code();
+            assert_eq!(code, "wrong_origin", "{verb} from {origin}");
+        }
+        for token in ["", "wrong", &other.csrf, &format!("{}a", browser.csrf)] {
+            let wrong = Browser { cookie: browser.cookie.clone(), csrf: token.to_owned() };
+            let want = if changes { "bad_csrf" } else { "" };
+            assert_eq!(wrong.send(host, HOME, verb, &input).code(), want, "{verb} with {token}");
+        }
+    }
+}
+
+#[test]
+fn tries_at_links() {
+    let host = set_up();
+    let owner = Browser::signed_in(&host);
+    let wrong = || owner.send(&host, HOME, "links.look", &json!({"link": "wrong"}));
+    // Signing in above has used up two of the 60.
+    for _ in 0..58 {
+        assert_eq!(wrong().code(), "not_found");
+    }
+    let refused = wrong();
+    assert_eq!(refused.code(), "too_many_requests");
+    assert!(!refused.header("Retry-After").is_empty());
+    assert_eq!(owner.send(&host, HOME, "session.me", &json!({})).code(), "");
+}
+
+#[test]
+fn no_link_cookie_or_name_in_the_log() {
+    let host = set_up();
+    let link = link(&host);
+    Browser::default().send(&host, HOME, "links.look", &json!({"link": link}));
+    let owner = Browser::signed_in(&host);
+    let made = owner.send(&host, HOME, "session.new_link", &json!({})).envelope();
+    let made = made["result"]["link"].as_str().unwrap();
+    assert!(made.starts_with("https://lambda.example.com/_host/sign-in#link=host."));
+    let secret = made.split_once("#link=").unwrap().1;
+    let lines = LINES.lock().unwrap();
+    for private in [&link, &owner.cookie, &owner.csrf, secret, "Sam", "test browser", "#link"] {
+        assert!(!lines.iter().any(|line| line.contains(private)), "the log has {private}");
+    }
+    assert!(lines.iter().any(|line| line.contains(" session.new_link 200 ")));
+}

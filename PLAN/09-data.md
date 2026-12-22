@@ -172,6 +172,6 @@ The host has a ceiling on all the disk it uses (see [Sandbox and network](18-san
 
 Data is never deleted early to make room, throwaway data included.
 
-- **Deleting has to free space.** A database file (bbolt) never gets smaller by itself. A doc deleted for good leaves empty room inside the file, and new docs use that room first. So for docs, the host counts it as space left, and saving works again as soon as there is enough.
+- **Deleting has to free space.** A database file (redb) never gets smaller by itself. A doc deleted for good leaves empty room inside the file, and new docs use that room first. So for docs, the host counts it as space left, and saving works again as soon as there is enough.
 - **Giving it back**: when more than half of a database file is empty, the host copies it into a smaller one at a quiet time, if there is room for the copy. Only changes in that one instance wait until it is done. Files and images can then use the space.
 - **What to delete**: the trash frees nothing for 30 days. So from the first step on, the Host screen shows what takes the most room, by instance, collection and person, with trash, old copies, saved jobs and logs counted apart. The owner can empty any trash there, or keep old copies for less time, without reading what is in them.

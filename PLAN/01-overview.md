@@ -9,7 +9,7 @@ One host holds the shared parts of every app, so each app is just its lambdas an
 - Cloudflare carries the traffic but cannot read what the browser and the host send each other (see [The sealed connection](10-encryption.md#the-sealed-connection)).
 - Docs are end-to-end encrypted by default, and the owner can still get a locked-out person back in (see [The owner key](10-encryption.md#the-owner-key)). One [overall pick](10-encryption.md#the-overall-pick) makes all of it more private or more convenient.
 - No data versions and no migrations, ever (see [Data without versions](09-data.md#data-without-versions)).
-- Built once from the team go-webserver skill (Go, Fiber v3, bbolt).
+- Written in Rust, on Tokio and hyper, with redb as its database. What sign-in and the headers do comes from the go-webserver skill, but none of its code.
 - Every part is swappable. Each part (the sandbox runner, language runtimes, storage, notification senders) sits behind a small interface, and each choice in this plan is only the default.
 - The host is the main package: sign-in, sessions, users, sharing and storage. Lambdas are the core functionality. UI pages hold only what is unique to each app.
 - The interface that UI pages and lambdas use to reach the host is stable. When the host changes inside, no UI page or lambda needs an update, because none is pinned to host internals.

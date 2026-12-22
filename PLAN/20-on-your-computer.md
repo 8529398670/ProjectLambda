@@ -48,7 +48,7 @@ My account shows a one-line command to paste into Terminal or PowerShell. It car
 
 Only WebAssembly. The lambda’s folder has a `main.wasm` or a `main.js` in place of `main`.
 
-- **The runtime** is the host’s own [WebAssembly runner](18-sandbox.md#the-webassembly-runner): wazero, with QuickJS for JavaScript, so one sandbox covers both. wazero is written in Go with no C code, so the helper stays one file.
+- **The runtime** is the host’s own [WebAssembly runner](18-sandbox.md#the-webassembly-runner): Wasmtime, with QuickJS for JavaScript, so one sandbox covers both. It is built into the helper, which stays one file.
 - **Input and output** are the same as for any lambda: JSON in, JSON out, and the same host verbs, through the [same functions](18-sandbox.md#how-it-calls-the-host).
 - **Always fresh**: every run gets a new sandbox.
 - **What it cannot do**: run other programs or a shell, use the graphics card, or use npm packages that need Node. JavaScript is slower here than in a browser, so heavy work belongs in a compiled `main.wasm`.
@@ -91,7 +91,7 @@ computer:
 - **For one lambda at a time.** A new version keeps the approvals. If it asks for more, the new part waits for a yes.
 - **Taking it back**: the person can stop any approval, or pause the whole helper, at any time.
 - **Not approved yet**: the verb fails with the code `not_approved`, and the person gets a [notification](21-outside-services.md#notifications) that says what the lambda is asking for.
-- **Folders are never mounted into the sandbox**, because a mounted folder can be escaped with a path such as `../`. Every file goes through a verb of the helper, which opens it with Go’s `os.Root`, so neither a path nor a link can lead outside the folder.
+- **Folders are never mounted into the sandbox**, so that one place checks every file. Each goes through a verb of the helper, which opens it with `cap-std`, so neither a path nor a link can lead outside the folder.
 - **The internet**: a lambda reaches only the hosts in its `allowed_hosts`, as on the host. The helper looks up the names itself and refuses private addresses that were not approved.
 - **New files can start a run**: a [trigger](17-calls-and-jobs.md#schedules-and-triggers) can watch an approved folder.
 

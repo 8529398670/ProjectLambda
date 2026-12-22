@@ -1,0 +1,145 @@
+use std::fmt;
+use std::time::Duration;
+
+use crate::json::{Json, Object};
+
+/// An error as the caller sees it. Its message is one plain sentence for a person,
+/// and never holds a path, a secret or anything from inside.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Failure {
+    pub status: u16,
+    pub code: &'static str,
+    pub message: String,
+    pub source: &'static str,
+    pub details: Object,
+    /// In whole seconds.
+    pub retry_after: Option<u64>,
+}
+
+impl fmt::Display for Failure {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(out, "{}: {}", self.code, self.message)
+    }
+}
+
+impl std::error::Error for Failure {}
+
+impl Failure {
+    fn new(status: u16, code: &'static str, message: &str) -> Self {
+        let (message, details) = (message.to_owned(), Object::new());
+        Self { status, code, message, source: "host", details, retry_after: None }
+    }
+
+    fn with(mut self, name: &str, value: impl Into<Json>) -> Self {
+        self.details.insert(name.to_owned(), value.into());
+        self
+    }
+
+    /// For something that is not a valid request at all.
+    #[must_use]
+    pub fn bad_request(message: &str) -> Self {
+        Self::new(400, "bad_request", message)
+    }
+
+    /// For a field that a verb refuses.
+    #[must_use]
+    pub fn bad_input(field: &str, message: &str) -> Self {
+        Self::new(400, "bad_input", message).with("field", field)
+    }
+
+    #[must_use]
+    pub fn not_supported(message: &str) -> Self {
+        Self::new(400, "not_supported", message)
+    }
+
+    #[must_use]
+    pub fn not_signed_in() -> Self {
+        Self::new(401, "not_signed_in", "You are not signed in.")
+    }
+
+    /// The one answer for a key that is unknown, ended or expired.
+    #[must_use]
+    pub fn key_expired() -> Self {
+        Self::new(401, "key_expired", "The key has ended.")
+    }
+
+    #[must_use]
+    pub fn not_allowed(message: &str) -> Self {
+        Self::new(403, "not_allowed", message)
+    }
+
+    #[must_use]
+    pub fn wrong_origin() -> Self {
+        Self::new(403, "wrong_origin", "The request came from another site.")
+    }
+
+    #[must_use]
+    pub fn bad_csrf() -> Self {
+        Self::new(403, "bad_csrf", "The page is out of date. Load it again.")
+    }
+
+    #[must_use]
+    pub fn not_found(message: &str) -> Self {
+        Self::new(404, "not_found", message)
+    }
+
+    #[must_use]
+    pub fn unknown_verb() -> Self {
+        Self::new(404, "unknown_verb", "The host has no such verb.")
+    }
+
+    #[must_use]
+    pub fn not_post() -> Self {
+        Self::new(405, "not_post", "This address takes only POST.")
+    }
+
+    /// Gives the limit and the size that was sent.
+    #[must_use]
+    pub fn too_big(limit: u64, size: u64) -> Self {
+        let failure = Self::new(413, "too_big", "That is larger than the host takes.");
+        failure.with("limit", limit).with("size", size)
+    }
+
+    /// Says when to try again, rounded up to whole seconds.
+    #[must_use]
+    pub fn too_many_requests(wait: Duration) -> Self {
+        let mut failure = Self::new(429, "too_many_requests", "Too many requests. Wait a moment.");
+        let more = u64::from(wait.subsec_nanos() > 0);
+        failure.retry_after = Some((wait.as_secs() + more).max(1));
+        failure
+    }
+
+    /// Says nothing about what went wrong. The log does.
+    #[must_use]
+    pub fn host_failed() -> Self {
+        Self::new(500, "host_failed", "Something went wrong in the host.")
+    }
+
+    #[must_use]
+    pub fn timed_out() -> Self {
+        Self::new(500, "timed_out", "It took too long.")
+    }
+
+    /// The answer to nearly everything until setup is finished.
+    #[must_use]
+    pub fn not_set_up() -> Self {
+        let mut failure = Self::new(503, "not_set_up", "This host is not set up yet.");
+        failure.retry_after = Some(60);
+        failure
+    }
+
+    pub(super) fn to_json(&self) -> Json {
+        let mut object = Object::from([
+            ("code".to_owned(), self.code.into()),
+            ("message".to_owned(), self.message.as_str().into()),
+            ("source".to_owned(), self.source.into()),
+        ]);
+        if !self.details.is_empty() {
+            object.insert("details".to_owned(), Json::Object(self.details.clone()));
+        }
+        if let Some(seconds) = self.retry_after {
+            object.insert("retry_after".to_owned(), seconds.into());
+        }
+        Json::Object(object)
+    }
+}

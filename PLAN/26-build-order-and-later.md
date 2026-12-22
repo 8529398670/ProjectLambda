@@ -125,4 +125,5 @@ One app at a time with the temporary tools, starting with the smallest. Each old
 | Planning step 1 | The default base image was never described | Alpine with Python 3 ([Runtimes and dependencies](19-runtimes-and-updates.md#runtimes-and-dependencies)) |
 | Planning step 1 | The template’s headers would block a locked page’s own scripts | Page files are marked `cross-origin` ([The shell](04-ui-pages.md#the-shell)) |
 | Planning step 1 | Several parts were in no step, such as queries, retry keys, locks, logs, themes, 2FA and the home screen icon | Each has a step now ([Build order](#build-order)) |
+| Building step 1 | The owner wants the host in Rust and not in Go | Pieces 1 to 4 were written again in Rust before anything ran on the EliteDesk. The example calls, the known answers and the screens stayed as they were ([Step 1](steps/1.md#progress)) |
 | Planning step 1 | Every push builds an image on the EliteDesk, where Docker’s build cache already takes 123 GB | The build keeps its cache apart, and its growth is checked ([On the EliteDesk](steps/1.md#how-it-stays-out-of-the-way)) |

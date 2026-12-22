@@ -1,0 +1,35 @@
+//! The only module that uses crypto crates. Everything the host seals, hashes or
+//! draws at random goes through it, so there is one place to read when checking
+//! how that is done.
+
+mod hashes;
+mod sealing;
+mod subkeys;
+mod uuid;
+
+#[cfg(test)]
+mod tests;
+
+pub use hashes::{SecretHash, csrf_token, file_tag, good_csrf_token, hash_doc_id};
+pub use sealing::{
+    CannotOpen, open_body, open_record, seal_body, seal_record, unwrap_doc_key, wrap_doc_key,
+};
+pub use subkeys::{
+    CsrfKey, DocIdKey, DocKey, HostKeys, InstanceKeys, Key, PageFileKey, RecordKey, WrapKey,
+};
+pub use uuid::{NotUuid, Uuid};
+
+/// The size of every key, in bytes.
+pub const KEY_SIZE: usize = 32;
+
+/// Draws bytes from the system.
+///
+/// # Panics
+///
+/// If the system has no randomness to give. Nothing may go on without it.
+#[must_use]
+pub fn random<const SIZE: usize>() -> [u8; SIZE] {
+    let mut bytes = [0; SIZE];
+    getrandom::fill(&mut bytes).expect("the system gives randomness");
+    bytes
+}

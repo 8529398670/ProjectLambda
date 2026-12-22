@@ -1,0 +1,53 @@
+[package]
+name = "projectlambda"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.99"
+publish = false
+
+[[bin]]
+name = "host"
+path = "src/main.rs"
+
+[features]
+# The fixed paths of the container image. Only docker/Dockerfile sets it.
+container = []
+
+[dependencies]
+anyhow = "1"
+base64 = "0.23"
+blake2 = "0.11"
+bytes = "1"
+chacha20poly1305 = "0.11"
+flate2 = "1"
+getrandom = "0.4"
+http-body-util = "0.1"
+hyper = { version = "1.13", features = ["http1", "server"] }
+hyper-util = { version = "0.1", features = ["tokio", "http1", "server-graceful"] }
+jiff = { version = "1", features = ["serde", "tzdb-bundle-always"] }
+redb = "5"
+rustix = { version = "1", features = ["process"] }
+saphyr-parser = "0.4"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+subtle = "2"
+tokio = { version = "1", features = ["rt-multi-thread", "net", "signal", "time", "macros", "io-util", "sync"] }
+unicode-normalization = "0.1"
+zeroize = { version = "1", features = ["derive"] }
+
+[dev-dependencies]
+regex = "1"
+tempfile = "3"
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+all = "warn"
+
+# The tests seal and hash a lot, which is slow without this.
+[profile.dev.package."*"]
+opt-level = 2
+
+[profile.release]
+strip = true
