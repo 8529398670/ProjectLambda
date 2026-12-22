@@ -26,6 +26,7 @@ Undo is a new change that puts the old values back. Nothing is ever erased from 
 | Remove from a list | Puts the items back where they were, or at the end if the list has changed since |
 | Share | Takes the share back. It cannot take back what was already read |
 | Rename, attach or detach a file | Puts it back as it was |
+| Accept a [copy](23-copies-and-mirrors.md) | Moves what arrived to the trash |
 | Make, pause or change a schedule or trigger | Puts it back as it was. Runs that already happened stay |
 
 - **All or nothing**: an action that changed several docs is undone as a whole.
@@ -44,6 +45,7 @@ Some things are final. The library knows which ones, so a page can say so and as
 - deleting for good and emptying the trash
 - taking away someone’s access, and revoking a key, a link, a device or a session, because undo would quietly trust it again
 - signing out
+- moving a person to another instance, and [ending a mirror](23-copies-and-mirrors.md#ending-a-mirror)
 - a notification that was sent
 - anything a lambda did outside the host, unless it has an [undo lambda](#actions-by-lambdas)
 

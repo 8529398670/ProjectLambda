@@ -1,5 +1,7 @@
 # Access and sharing
 
+Sharing gives several people the same doc. To give someone a copy of their own, once or kept in step, see [Copies, moves and mirrors](23-copies-and-mirrors.md).
+
 ## Access modes
 
 Encryption alone decides only who can read. The right to write is checked in one of two ways, by the kind of doc:

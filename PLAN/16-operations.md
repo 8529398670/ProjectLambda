@@ -8,10 +8,10 @@ The host has one set of screens for everything outside the apps. Home is at `/`,
 | --- | --- | --- |
 | Home | The apps you can open, with search, tags, stars and sorting | Everyone |
 | My account | Storage used, sessions, devices, passkeys, recovery key, API and connector keys, connected accounts, linked computers (link, rename, pick the default, see jobs, revoke), notifications (which devices and senders, quiet hours, and a test for each), your own keys for services, name and picture, theme, shortcuts | Everyone |
-| My sharing | Groups you are in, and the view links, send links and drop boxes you made | Everyone |
+| My sharing | Groups you are in, the view links, send links and drop boxes you made, and your [copies and mirrors](23-copies-and-mirrors.md): offer, accept, see whether each is in step, end | Everyone |
 | Jobs and schedules | Your jobs, schedules and triggers: progress, results, run now, pause, cancel. Always-on lambdas: switch on or off, start again, and since when each has been running | Everyone, for their own. Admins see every schedule and trigger in the instance. Always-on lambdas are for instance admins |
 | Trash | Deleted docs and files that you may restore | Everyone |
-| People | Invite, remove, roles, service accounts, and who can open each app | Admins. Service accounts need an instance admin |
+| People | Invite, remove, duplicate, move, roles, service accounts, who can open each app, and who can use mirrors | Admins. Service accounts need an instance admin. Moving people and switching on mirrors need the owner |
 | Collections | Make them, change their settings, remove them | Instance admins, and whoever manages the collection |
 | Instance | Limits, secrets, the instance’s keys for services, outgoing webhooks, exports, and the activity log of that instance | Instance admins |
 | Apps | Set up, change, remove, import and export apps | The owner |

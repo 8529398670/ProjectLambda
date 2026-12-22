@@ -26,6 +26,7 @@ The host has one fixed set of verbs, like the sandbox runner, and no API version
 | UI page → host | Files | the same file verbs as a lambda. An upload in pieces can resume, and byte ranges allow lazy loading |
 | UI page → host | Keys | encrypt and decrypt a doc in the browser; the shell unwraps its key locally and never gives it to the page. It goes to the host only for a lambda call that needs it |
 | UI page → host | Sharing | share (to read, add or change, with an end date if wanted), unshare, remove myself, give to someone else, let a lambda write to an end-to-end doc and take that back, list who has access, look up users and groups |
+| UI page → host | Copies and mirrors | open the screen to send a copy or offer a mirror of a doc or a group’s docs, ask whether a doc is part of a mirror and whether it can be changed (see [Copies, moves and mirrors](23-copies-and-mirrors.md)) |
 | UI page → host | View links | make one for a doc or for a group’s docs, list, stop |
 | UI page → host | Drop boxes | make one, make or stop a send link for it, list mine, add an entry, list the entries and delete one (members only), close one |
 | UI page → host | Groups | make, rename, delete, list mine, list the members, add and remove people, set what each may do, leave |

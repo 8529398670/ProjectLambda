@@ -38,10 +38,13 @@ End-to-end encryption stops other people reading a doc. It does not stop the doc
 ### Restoring
 
 - The owner can restore the whole host, one instance, one app’s data, or one doc or file. Single docs come from revisions or the trash first, and from a backup only if those are gone.
-- **No access comes back**: removed members, revoked devices and keys, purged docs, and collections and instances deleted for good must stay gone after a restore. The host sends an encrypted list of these to Drive as they happen, and applies it before the restored data goes live. A removed member is listed with the instance they left, and a purged doc by its [UUID](06-data.md#doc-ids), so the list never touches their other instances or a newer doc with the same ID. Everyone signs in again after a full restore.
+- **No access comes back**: removed members, revoked devices and keys, purged docs, and collections and instances deleted for good must stay gone after a restore. The host sends an encrypted list of these to Drive as they happen, and applies it before the restored data goes live. A removed member is listed with the instance they left, and a purged doc by its [UUID](06-data.md#doc-ids). A doc that [moved](23-copies-and-mirrors.md#moving-a-person) is listed with the instance it left. So the list never touches their other instances or a newer doc with the same ID. Everyone signs in again after a full restore.
+- **Mirrors** are paused after a restore, because the two sides may no longer match. Each one compares its docs first. Where the sides differ, the later change wins and the other is kept in the history. If one side has lost a doc, it gets it back, unless it is on the list above.
 - **Older revisions**: a restore brings back older versions, which devices normally warn about (see [Threat model](04-sign-in-and-threats.md#threat-model)). After a restore, each device says so, gives the date of the backup, and asks the user once to accept it.
 
 ## App export and import
+
+This is for whole apps. One person’s data has [an export of its own](23-copies-and-mirrors.md#between-two-hosts), in the same format.
 
 Every app can be exported to one file and imported again, on the same host or a different one. The host does this for every app, so apps need no code for it. It is for moving, copying or archiving an app; host backups are for disasters.
 

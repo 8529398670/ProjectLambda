@@ -8,12 +8,12 @@ The host is for many people, and managing them is built into its main interface,
 - **Group**: some of the people inside one instance, who share docs or an app.
 - **An app is set up once, for the whole host.** Its pages and lambdas are never copied, and nothing runs until someone uses it. The app’s `config.yaml` lists the instances that have it.
 - **Short name**: each instance has one, made from its name, so `Lab` becomes `lab`. Apps list an instance by it, and links use it (see [Page addresses](03-routes-and-pages.md#page-addresses)). After a rename the old one keeps working and stays reserved, like an old alias.
-- **Data stays apart.** In each instance the app has its own docs, files, secrets and schedules. A collection named `cards` in the lab and one named `cards` in the family are two collections. Nothing from one shows up in the other, and nothing can be shared across. To work with someone from another instance, add them to this one, where their same sign-in works, or send them a view link.
+- **Data stays apart.** In each instance the app has its own docs, files, secrets and schedules. A collection named `cards` in the lab and one named `cards` in the family are two collections. Nothing from one shows up in the other, and no doc can be shared across. People the owner has allowed can send each other copies, or keep them in step with a [mirror](23-copies-and-mirrors.md#who-can-use-it). To work with someone from another instance, add them to this one, where their same sign-in works, or send them a view link.
 - **Giving an app to an instance**: the host lists the collections that the app’s pages and lambdas name and the instance does not have yet. The owner or an instance admin makes them with one click. It also says when a lambda has to be picked as the one that [writes a collection](06-data.md#collections-that-only-lambdas-write).
 - **People in more than one**: a person has one account and signs in once. The page shows which instance is open, and they can switch. A link says which instance it belongs to, so it always opens in the right one.
 - **Name and picture**: each person has one name and one picture for every app, set in My account. The picture is cropped to a square in the browser. Without one, apps show the person’s initials on a color. Looking up a person returns both, but only to people in the same instance, and a view link never shows them.
 
-People can be moved from one instance to another.
+The owner can move a person from one instance to another (see [Moving a person](23-copies-and-mirrors.md#moving-a-person)).
 
 ### The test instance
 
@@ -34,7 +34,7 @@ A person has one role in each instance. Each role can do everything the one abov
 | User | Make, change and share docs. Make groups, and their own API keys, schedules and triggers |
 | Admin | Invite people to the instance and remove them from it. Choose who can open each app in the instance |
 | Instance admin | Make and manage collections, enter secrets, and set the limits and settings of the instance |
-| Owner | Everything, in every instance. Only the owner adds repos, makes and removes instances, removes someone from the whole host, sets up apps, gives them their slugs and instances, and changes the host’s `config.yaml` |
+| Owner | Everything, in every instance. Only the owner adds repos, makes and removes instances, removes someone from the whole host, moves people between instances, [switches on mirrors](23-copies-and-mirrors.md#who-can-use-it) for a person, sets up apps, gives them their slugs and instances, and changes the host’s `config.yaml` |
 
 **Service accounts**: an instance admin can make an account that is not a person, for a script or another machine. It belongs to one instance, so it stays when whoever made it leaves. It has a role like anyone else, never above its maker’s and never owner. Nobody can sign in as it, and it works only through its API keys. It has no device, so it cannot open end-to-end docs.
 
@@ -77,5 +77,6 @@ Either way, the host then lists everything they own in each of those instances, 
 | API keys | Revoked at once and never passed on. Service accounts belong to the instance, so their keys keep working |
 | Linked computers | Running and waiting jobs for that instance stop at once. Removed from the whole host, the helper’s key ends too. A schedule or trigger that ran there needs a computer of whoever takes it over |
 | View links and send links they made | Stopped at once |
+| Mirrors they are in | Ended. Both sides keep their copies (see [Ending a mirror](23-copies-and-mirrors.md#ending-a-mirror)) |
 
 A user can export their own docs and files at any time, as a readable export (see [App export and import](17-backups-and-exports.md#app-export-and-import)). End-to-end docs are decrypted in their browser.

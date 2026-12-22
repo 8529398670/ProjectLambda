@@ -67,8 +67,8 @@ There are two key trees, and they follow the same nesting as the data: owner, in
 | Doc and file | Host key wrap, only on host-readable docs | Doc key, wrapped by the group key or for single users. The key of an attached file is wrapped by its doc’s key. An end-to-end drop box also has its own key pair (X25519 + ML-KEM-768), with the private key wrapped the same way | One leaked doc key opens one doc |
 | Session | Session keys and API keys, scoped to one instance | none | A page or key in instance A cannot call into instance B |
 
-- **Nothing is shared across instances.** A doc key is only ever wrapped for people in the doc’s own instance.
-- **Moving an account to another instance** moves the user’s wrapped keys with the data. Docs need no re-encryption, because the user key does not change. A host-readable doc gets a new host wrap, because that one uses the instance’s key.
+- **Nothing is shared across instances.** A doc key is only ever wrapped for people in the doc’s own instance. A [copy or mirror](23-copies-and-mirrors.md) in another instance is a separate doc with its own key.
+- **Moving an account to another instance** moves the user’s wrapped keys with the data. Docs need no re-encryption, because the user key does not change. A host-readable doc gets a new host wrap, because that one uses the instance’s key. What goes along and what stays is in [Moving a person](23-copies-and-mirrors.md#moving-a-person).
 - **Removing someone** makes a new group key and wraps it for everyone who stays. The host stops serving them the group’s docs at once, and each doc gets a new doc key the next time it is written, because the person removed may have kept the old one. They can still read anything they already downloaded.
 - **Lambdas run in one instance.** On the host, they get a doc key only from the caller for one call, or from the host wrap on a host-readable doc in that same instance.
 - **Owner**: the owner holds the host tree and can read host-readable docs. The owner cannot read end-to-end docs unless a member shares them or host escrow is on.

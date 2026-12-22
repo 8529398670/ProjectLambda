@@ -12,7 +12,7 @@ The go-webserver template and the webserver-spec skill already give each app the
 | Sessions | Server-side sessions, devices list, revoke one or all others | One sessions screen for every app |
 | API keys | `<scope>.<id>.<secret>` keys, role ceiling, rotation, lineage, agent keys (`mint_api_key`), service accounts | Same keys call lambdas; per-page session keys are key-born |
 | MCP | `/mcp` JSON-RPC, tools made from the routes | One connector per app, with its lambdas and doc verbs as tools (see [Claude connectors](11-outside-services.md#claude-connectors)) |
-| Account data | Copy data between accounts, view links (read-only), mirrors, move an account between instances or servers | Work across every app at once |
+| Account data | Copy data between accounts, view links (read-only), mirrors, move an account between instances or servers | Work across every app at once. Mirrors are off until the owner switches them on for a person (see [Copies, moves and mirrors](23-copies-and-mirrors.md)) |
 | HTTP | CSRF, rate limits, security headers and CSP, request IDs, error pages, paging and bulk routes | The host does this for every call |
 | Files | Chunked encrypted uploads with resume, quota, cleanup, copies, soft delete and restore | Backs the files verbs |
 | Data | Soft delete, trash and restore, purge, migrations, sealing at rest, key rotation | Same for docs and lambda state, except that there are no migrations (see [Data without versions](06-data.md#data-without-versions)) |
@@ -38,11 +38,11 @@ No legacy support is built in. The only exception is temporary tools that move e
 | My projects | Search, personal tags, star, sort by recent or name, Open, Sign in (fresh login link), Join, Leave, own key, Board and GitHub buttons | The home screen after sign-in. Open needs no new link, because the sign-in is shared |
 | Access | Each app is open to all by default; switch a person off per app; admins always allowed | Same default, per instance, and an app can also be limited to groups (see [Who can open an app](05-people-and-permissions.md#who-can-open-an-app)) |
 | Manage app | Accounts on the app (new, guest view-only for a week, role, expiry, login link), invite links, API keys | Same screen, run directly |
-| Groups | A group is an instance; creating one makes it in each chosen app; group admin is `instance_admin` everywhere | A portal group becomes a host instance. Inside an instance, groups are sets of people that share apps and docs. Nothing is shared across instances |
-| Moves | Move an app instance, a person or one account between groups, journaled so a restart finishes or rolls back | Same, with the journal |
+| Groups | A group is an instance; creating one makes it in each chosen app; group admin is `instance_admin` everywhere | A portal group becomes a host instance. Inside an instance, groups are sets of people that share apps and docs. No doc is shared across instances, but chosen people can [mirror](23-copies-and-mirrors.md) |
+| Moves | Move an app instance, a person or one account between groups, journaled so a restart finishes or rolls back | People move the same way, with the journal (see [Moving a person](23-copies-and-mirrors.md#moving-a-person)). Apps do not need moving, because each lists the instances that have it |
 | Directory | Everyone in an instance and their account in each app; refresh hourly; open as someone, set expiry, add an account, see devices and keys | One view; no refresh needed for host apps |
 | People | Suggests which app accounts are the same person, with reasons; confirm or Not the same; unplaced and service accounts | Not needed: one user record covers every app. A temporary tool matches old accounts during the moves |
-| Account data | Duplicate a person (with or without data), import data from someone, mirrors, account transfer | Works across all apps at once |
+| Account data | Duplicate a person (with or without data), import data from someone, mirrors, account transfer | Works across all apps at once (see [Copies, moves and mirrors](23-copies-and-mirrors.md)) |
 | Theme share | One theme sent to every app the person uses | One theme by default |
 | Owner | Owner signs in to each app as its owner (`owner_sign_in`); owner 2FA; control keys per app | The owner is the host’s owner |
 | Audit | Audit log of what the portal did, per group | The host’s activity log |

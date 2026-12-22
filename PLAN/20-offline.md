@@ -49,6 +49,8 @@ A waiting change carries the revision it was based on. The host compares only th
 | `last` | The change that arrives last wins |
 | `first` | The saved value stays, and the person is told that theirs was not used |
 
+This is about one doc. Between the two sides of a [mirror](23-copies-and-mirrors.md#how-a-mirror-stays-in-step), the last change always wins.
+
 Whichever value is not used is kept in the history, so it can still be picked later. Changes that need a decision stay in the bar, and also go in the person’s [notification list](11-outside-services.md#notifications).
 
 ## What an admin can set

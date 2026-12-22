@@ -212,4 +212,5 @@ The first machine’s numbers are starting points. It had 27 GB of memory free a
 | An incoming webhook’s instance, collections, rate limit and size limit, and whether it waits for the lambda | Webhooks and services |
 | Who can open each app in an instance | People |
 | One person’s own limits, and their host escrow setting | People; only the owner changes escrow |
+| Whether a person can use [mirrors](23-copies-and-mirrors.md#who-can-use-it), and send copies to another instance. Off for everyone at first | People; only the owner changes it |
 | What a lambda may use on a linked computer, and a lower cap for it | The helper’s own page, on that computer |
