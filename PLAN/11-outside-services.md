@@ -14,13 +14,27 @@ Outside services such as Stripe send their own request format and cannot hold a 
 
 ## Connected accounts
 
-A person can connect an outside account, such as Google, Microsoft or Spotify, and lambdas can then use it for them. The host does this once, for every app, with OAuth 2.0, the sign-in standard these services share.
+A person can connect an outside account, such as Google, Microsoft or Spotify, and lambdas can then use it for them. The host does this once, for every app, with OAuth 2.0, the sign-in standard these services share. Services that only have an API key work too (see [Services that use a key](#services-that-use-a-key)).
 
 - **Adding a service**: the owner adds it on the host with its name, sign-in and token addresses, client ID and client secret. No service is built into the code.
 - **Connecting**: a page asks, the host sends the person to the service to approve it, and the host takes the answer at one fixed address of its own. Each service needs only that one return address, whatever the number of apps. The person then lands back on the page they came from.
 - **Renewing**: the host keeps the long-lived token, renews it, and saves the new one when the service changes it. It is a host-only secret, sealed with a subkey of the instance root key, and no page or lambda ever gets it.
 - **Using it**: a lambda lists the service and the access it needs in its `config.yaml`. During a call it asks the host and gets a short-lived token, only for the person who started the call. A schedule or trigger uses the account of the person who made it, and a webhook uses the owner’s.
 - **Disconnecting**: each person sees their connected accounts and what uses them, and can disconnect one at any time. If a service stops accepting a token, the host asks the person to connect again.
+
+### Services that use a key
+
+Many services give out a plain API key and have no OAuth sign-in. They are added and used in the same place:
+
+- **Adding one**: the owner adds it with its name, a link that says where to get a key, and the fields to fill in, such as one key, or an ID and a secret.
+- **Three levels**: a person can enter their own key, an instance admin one for the instance, and the owner one for the whole host. The nearest one is used, so a person’s own comes first. If a key fails, the person is told, and the host does not move on to the next level by itself, so nobody uses up someone else’s allowance by surprise.
+- **Entering it**: only on the host’s own screens. A page opens that screen with the `connect` verb, and learns only whether there is a key and at which level.
+- **Using it**: a lambda lists the service under `accounts`, as with any other, and asks for the key during a call. It gets the key itself, because the service expects it. A schedule, trigger or always-on lambda uses the key of the person it acts for.
+- **A daily limit**: each key can have one. The host counts how often it hands the key out, and past the limit the lambda gets 429 until the next day (UTC).
+- **On a person’s own computer**, a lambda can get only that person’s own key, never the instance’s or the host’s.
+- They are sealed like the tokens above. The host’s own level is sealed with a subkey that belongs to the whole host.
+
+A [secret](05-people-and-permissions.md#limits-and-secrets) is different: it belongs to one lambda and its instance, and people never see that it exists.
 
 ## Notifications
 

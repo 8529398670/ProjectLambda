@@ -9,8 +9,9 @@ The host is for many people, and managing them is built into its main interface,
 - **An app is set up once, for the whole host.** Its pages and lambdas are never copied, and nothing runs until someone uses it. The app’s `config.yaml` lists the instances that have it.
 - **Short name**: each instance has one, made from its name, so `Lab` becomes `lab`. Apps list an instance by it, and links use it (see [Page addresses](03-routes-and-pages.md#page-addresses)). After a rename the old one keeps working and stays reserved, like an old alias.
 - **Data stays apart.** In each instance the app has its own docs, files, secrets and schedules. A collection named `cards` in the lab and one named `cards` in the family are two collections. Nothing from one shows up in the other, and nothing can be shared across. To work with someone from another instance, add them to this one, where their same sign-in works, or send them a view link.
-- **Giving an app to an instance**: the host lists the collections that the app’s pages name and the instance does not have yet. The owner or an instance admin makes them with one click.
+- **Giving an app to an instance**: the host lists the collections that the app’s pages and lambdas name and the instance does not have yet. The owner or an instance admin makes them with one click. It also says when a lambda has to be picked as the one that [writes a collection](06-data.md#collections-that-only-lambdas-write).
 - **People in more than one**: a person has one account and signs in once. The page shows which instance is open, and they can switch. A link says which instance it belongs to, so it always opens in the right one.
+- **Name and picture**: each person has one name and one picture for every app, set in My account. The picture is cropped to a square in the browser. Without one, apps show the person’s initials on a color. Looking up a person returns both, but only to people in the same instance, and a view link never shows them.
 
 People can be moved from one instance to another.
 
@@ -19,7 +20,7 @@ People can be moved from one instance to another.
 One instance is built in, for the host’s own checks. It has one test user, no real people, and its own docs and secrets.
 
 - **What runs there**: the [health check](09-runtimes-and-updates.md#safe-releases) of every new version, and the check after a [host update](09-runtimes-and-updates.md#updating-the-host). Neither ever touches anyone’s real data.
-- **Every app is in it** without being listed, and the collections that its pages name are made there by themselves, with the default settings. The owner can change those there, for example to list the lambdas that write one.
+- **Every app is in it** without being listed, and the collections that its pages and lambdas name are made there by themselves, with the default settings. The owner can change those there, for example to list the lambdas that write one.
 - **Secrets**: the owner enters test values for the lambdas that need them. A lambda with a secret missing there gets only the start check, and the owner is told.
 - **Clearing up**: the host deletes the docs that a check made. Docs that the owner puts there stay, so a sample input can use them.
 
@@ -45,7 +46,7 @@ No role gives the right to read someone else’s docs. The owner can still read 
 - **Limiting one**: an admin can limit an app to chosen groups, or switch off one person. Admins can always open it. Switching someone off ends their access to that app in that instance at once.
 - **Lambdas follow the apps**: a person can call a lambda if it belongs to an app they can open, either because the app lists it or because one of the app’s pages does. A lambda that is in no app can be called only by the owner.
 - **Docs are separate**: opening an app does not show anyone’s docs. Each doc’s own sharing decides that (see [Access and sharing](08-access-and-sharing.md#access-modes)).
-- **API keys** act for the person who made them, with the same rules, in one instance (see [API keys and scripts](12-contract.md#api-keys-and-scripts)). A key can also be limited to chosen lambdas and collections, and it stops when that person is removed.
+- **API keys** act for the person who made them, with the same rules, in one instance (see [API keys and scripts](12-contract.md#api-keys-and-scripts)). A key can also be limited to chosen lambdas and collections, and the owner can make one that only reads [releases](22-building-apps.md#after-a-push), and it stops when that person is removed.
 
 ## Limits and secrets
 
@@ -71,8 +72,8 @@ Either way, the host then lists everything they own in each of those instances, 
 | --- | --- |
 | Docs and files | Passed to another user, or to the trash. An end-to-end doc can only be passed on by a device that can open it, or by the host when host escrow is on |
 | Collections and groups they manage | Management passes to another user, or to the instance admin if nobody is chosen. The docs inside follow the first row |
-| Connected accounts | Disconnected, and their tokens deleted |
-| Schedules and triggers | Paused at once, because they run with that user’s rights. Whoever takes one over turns it back on, and it then runs with their rights |
+| Connected accounts | Disconnected, and their tokens and keys deleted |
+| Schedules, triggers and always-on lambdas | Paused at once, because they run with that user’s rights. Whoever takes one over turns it back on, and it then runs with their rights |
 | API keys | Revoked at once and never passed on. Service accounts belong to the instance, so their keys keep working |
 | Linked computers | Running and waiting jobs for that instance stop at once. Removed from the whole host, the helper’s key ends too. A schedule or trigger that ran there needs a computer of whoever takes it over |
 | View links and send links they made | Stopped at once |

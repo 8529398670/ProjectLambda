@@ -49,7 +49,7 @@ My account shows a one-line command to paste into Terminal or PowerShell. It car
 Only WebAssembly. The lambda’s folder has a `main.wasm` or a `main.js` in place of `main`. JavaScript runs in the QuickJS engine, which is itself compiled to WebAssembly, so one sandbox covers both.
 
 - **The runtime is wazero**, written in Go with no C code, so the helper stays one file. It is the same runner that the host uses for WebAssembly (see [The WebAssembly runner](13-sandbox.md#the-webassembly-runner)).
-- **Input and output** are the same as for any lambda: JSON in, JSON out, and the same host verbs.
+- **Input and output** are the same as for any lambda: JSON in, JSON out, and the same host verbs, through the [same functions](13-sandbox.md#how-it-calls-the-host).
 - **Always fresh**: every run gets a new sandbox.
 - **What it cannot do**: run other programs or a shell, use the graphics card, or use npm packages that need Node. JavaScript is slower here than in a browser, so heavy work belongs in a compiled `main.wasm`.
 - **Limits**: a run gets the memory its `config.yaml` asks for, up to the cap for computers in the host’s `config.yaml`, and the person can set a lower cap on the computer. These runs do not count toward the person’s limits for sandboxes on the host.
@@ -58,7 +58,7 @@ Only WebAssembly. The lambda’s folder has a `main.wasm` or a `main.js` in plac
 
 A lambda’s code is never readable on the computer’s disk, and is never unpacked there.
 
-1. **Pack**: for each version, the host puts the lambda’s files in one package and records its SHA-512. It encrypts the package with a random key made for that version (XChaCha20-Poly1305).
+1. **Pack**: for each version, the host puts the lambda’s files, and the shared folders it lists, in one package and records its SHA-512. It encrypts the package with a random key made for that version (XChaCha20-Poly1305).
 2. **Send**: the helper downloads the encrypted package and stores it that way. Cloudflare sees only ciphertext.
 3. **Run**: each job brings the package key and the SHA-512, sealed to that helper’s own public key with the same hybrid sealed box as everything else. The helper holds the package key only in memory, and wipes it after the run.
 4. **Check**: the helper decrypts the package in memory and compares the SHA-512. On a mismatch it runs nothing and downloads the package once more. If that one is wrong too, the job fails with the code `bad_package`.
@@ -109,7 +109,7 @@ This is off when a computer is linked. The person can then approve the computer 
 
 The computer’s owner can change anything on it, the helper included. So the host treats whatever comes from it as if the person had sent it by hand.
 
-- **No secrets**: a lambda with `runs_on: computer` cannot list `secrets`. One that needs a secret calls a lambda on the host that has it.
+- **No secrets**: a lambda with `runs_on: computer` cannot list `secrets`, and gets only the person’s own [service keys](11-outside-services.md#services-that-use-a-key). One that needs a secret calls a lambda on the host that has it.
 - **No collections that only lambdas write**: it cannot be listed under `written_by`, because the person could skip its rules.
 - **No extra rights**: its call key reaches only what the lambda’s `config.yaml` and the person’s own rights allow, and ends with the call.
 - **Its own key is small**: the helper’s key can only collect that person’s jobs, packages and helper updates, and send back results.

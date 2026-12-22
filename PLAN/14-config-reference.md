@@ -32,7 +32,8 @@ allowed_hosts: [tiles.example.com]
 | Key | What it sets | Default |
 | --- | --- | --- |
 | `lambdas` | The lambdas the page can call | None |
-| `collections` | The collections it uses, each `read` or `write` | None |
+| `collections` | The collections it uses itself, each `read` or `write`. What its lambdas use is in their own files | None |
+| `shared` | The [shared folders](02-functions-and-repos.md#shared-code) it uses | None |
 | `allowed_hosts` | The other sites it may load images, media, fonts and styles from, and send requests to | None |
 | `browser` | The browser features it may ask the person for, such as `camera`, `microphone`, `location` and `clipboard` | None |
 | `wasm` | Whether it may run WebAssembly | `false` |
@@ -45,6 +46,7 @@ allowed_hosts: [tiles.example.com]
 ```yaml
 run: warm
 timeout: 30s
+collections: {cards: write}
 allowed_hosts: [api.example.com]
 secrets: [example_api_key]
 health: {title: "Test card"}
@@ -53,14 +55,16 @@ health: {title: "Test card"}
 | Key | What it sets | Default |
 | --- | --- | --- |
 | `alias` | A readable name in place of the folder path | The folder path |
-| `run` | `fresh`: a new sandbox for each call. `warm`: kept between calls from the same user | `fresh` |
+| `run` | `fresh`: a new sandbox for each call. `warm`: kept between calls from the same user. `always`: stays running, one copy per instance (see [Always-on lambdas](10-calls-and-jobs.md#always-on-lambdas)) | `fresh` |
 | `jobs_only` | Always gives back a job ID, even to a `call` | `false` |
 | `undo` | The lambda that undoes and redoes what this one did (see [Actions by lambdas](19-undo-and-history.md#actions-by-lambdas)) | None, so the host undoes only its doc changes |
 | `timeout` | The longest a waiting call may take | 100 seconds, which is also the most |
 | `max_run` | The longest a job may take | 15 minutes, up to the owner’s cap |
 | `retries` | How many times to try again after a failure | 0 |
 | `lambdas` | The lambdas it calls | None |
-| `accounts` | The connected services it uses, and the access it needs from each | None |
+| `collections` | The collections it uses, each `read` or `write` (see [Calls](10-calls-and-jobs.md#calls)) | None, so only those its caller can reach |
+| `shared` | The [shared folders](02-functions-and-repos.md#shared-code) it uses | None |
+| `accounts` | The connected services it uses, and the access it needs from each, or `key` for a [service that uses a key](11-outside-services.md#services-that-use-a-key) | None |
 | `allowed_hosts` | The outside hosts it may reach | None |
 | `secrets` | The names of the secrets it needs, never the values | None |
 | `memory`, `cpu` | What its sandbox gets | The owner’s default, up to the user’s cap |
@@ -161,7 +165,9 @@ written_by: [tools/lambdas/play-turn]
 | `keep_copies` | How long old copies of docs are kept | All for 30 days, then one a day for a year |
 | `keep_undo` | How long actions can be undone and seen in the history | 30 days |
 | `keep_trash` | How long the trash is kept | 30 days |
-| `offline` | `edit`, `read` or `off`. With `written_by`, `edit` counts as `read` | `edit` |
+| `delete_after` | How long after its last save a doc is deleted (see [Throwaway data](06-data.md#throwaway-data)) | Never |
+| `throwaway` | Keeps no old copies, actions, trash or backups of the docs. Needs `delete_after` | `false` |
+| `offline` | `edit`, `read` or `off`. With `written_by`, `edit` counts as `read` | `edit`, or `off` with `throwaway` |
 | `clash` | What happens when an offline change meets a newer value in the same field: `ask`, `last` or `first` (see [Clashes](20-offline.md#clashes)) | `ask` |
 
 ## Host
@@ -179,11 +185,12 @@ written_by: [tools/lambdas/play-turn]
 | People | The default limits for each user: memory, CPU, running lambdas, storage, requests a minute, and calls and jobs waiting | 2 GB, 2 threads, 10, 2 GB, 600, 1,000 |
 | Signing in | How many tries a minute one address gets, and how many wrong codes lock an account’s codes, and for how long | 60; 5, for 15 minutes |
 | Jobs | The most a lambda can ask for in `max_run` | 24 hours |
+| Always-on lambdas | How many can be switched on, the memory they share out of what all sandboxes get, how long one may be quiet, and the most log each can write in a day | 5, 1 GB, 60 seconds, 10 MB |
 | Locks | How long one lasts if it is not renewed | 30 seconds |
 | Linked computers | Whether people can link one, how many each, and the most memory and CPU one run may use there | Yes; 5; 1 GB and 1 CPU |
 | Sizes | The largest doc, call, batch, entry, message and job note | See [Size limits](06-data.md#size-limits) |
 | Queries | The most docs one can read when no index fits | 10,000 |
-| Updates | How often images are rebuilt, and the hosts a build may reach | Monthly; the usual package sites |
+| Updates | How often images are rebuilt, the hosts a build may reach, how many builds run at once, and the most time, download and disk one gets | Monthly; the usual package sites; 1; 10 minutes, 2 GB, 4 GB |
 | Updating the host | How long it waits for keyed jobs, and how long the check may take | 10 minutes, 60 seconds |
 | Keeping | Unfinished uploads, idempotency results, the activity log, and removed collections and instances | 24 hours, 24 hours, 1 year, 30 days |
 | Notifications | Whether devices can be notified, the other senders, such as iPB and Pushover, how long the list is kept, how long a failed one is tried again, and the most one app can send a person | Devices on, no others; 30 days; 1 day; 60 an hour |

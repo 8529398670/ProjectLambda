@@ -6,7 +6,7 @@ A collection belongs to the instance, not to an app or a person. Each doc and fi
 
 - **Setting one up**: the owner or an instance admin does it, on the host’s screen or by API. Like an app, it is one `config.yaml` kept by the host, edited as a form or as raw text. It has a UUID and a name that is unique in the instance.
 - **Managing it**: the owner and the instance admins can change its settings, and can give another person that right. Managing a collection does not let anyone read its docs.
-- **A page or lambda cannot make one.** If a page lists a collection that does not exist, the host says so and a person creates it (see [Instances and groups](05-people-and-permissions.md#instances-and-groups)).
+- **A page or lambda cannot make one.** If a page or lambda lists a collection that does not exist, the host says so and a person creates it (see [Instances and groups](05-people-and-permissions.md#instances-and-groups)).
 - **Who made a doc**: a doc made by a lambda belongs to the person who started the call, except in a [collection that only lambdas write](#collections-that-only-lambdas-write).
 
 | Setting | What it decides | Default |
@@ -33,8 +33,9 @@ Changing a default affects only docs made afterwards. Any single doc can still b
 - **Filters**: equals, not equal, greater or less than, contains, starts with, and in a list, joined with and/or.
 - **Text search** finds words in the fields listed for it.
 - It can also sort, count and return only chosen fields, and it pages with the usual cursor.
+- **Totals**: it can give the sum, average, smallest and largest of a number field, for all the matches or for each group. A group is one or two fields, and a date can be grouped by day, week, month or year in a time zone the caller names. Docs where the field is missing or not a number are left out of that total, and the answer says how many.
 - **Missing fields**: a filter or sort can say what a missing field counts as, for example that a missing `done` counts as false. Without that, docs missing the field come last in a sort and match only “is missing”.
-- **Permissions come first**: results and counts include only docs the caller can read.
+- **Permissions come first**: results, counts and totals include only docs the caller can read.
 - **No index**: a query on a field with no index still works by reading each doc, up to 10,000 docs by default. Past that it fails with an error that names the field to index.
 - **One collection at a time.** There are no joins and no SQL. A lambda that needs two collections makes two queries.
 - **End-to-end docs**: the shell runs the same query in the browser and answers in the same shape. The first search on a new device has to download the docs to build its index. A lambda cannot search inside end-to-end docs. When a collection holds both kinds, the client library joins the two sets of results.
@@ -52,6 +53,23 @@ Some data has rules that only code can keep, such as a game board, a balance or 
 - **Outside events fit too.** A webhook that marks an order as paid, or a nightly schedule that adds up totals, can write here for everyone, although it acts for one person. The collection still has to be one that was chosen for it.
 - **Always host-readable**, because the host is what enforces this. For an end-to-end doc, a member can let a lambda write to that one doc (see [Lambda write rights](08-access-and-sharing.md#lambda-write-rights)).
 
+### Throwaway data
+
+Some data is only useful for a while, such as a saved answer from another service, or positions that change every few seconds. Two settings on a collection cover it:
+
+- **`delete_after`**: each doc is deleted that long after it was last saved. In a normal collection it goes to the trash, like any deleted doc. Whoever makes a doc can also give it its own time with `delete_at`, in any collection.
+- **`throwaway: true`**: the collection keeps no old copies, no actions and no trash, and backups leave its docs out. It needs a `delete_after`. Deleting is final there, whether a person does it or the time runs out.
+
+In a throwaway collection:
+
+- **Undo and history** do not cover its docs. Undoing an action that also changed other docs puts those back and leaves these alone.
+- **After a restore** the collection is there, but empty, so nothing that matters belongs in it. The screen says so when the setting is turned on.
+- **On time**: a doc past its time is never served, even if its space is given back a little later. Its attached files go with it.
+- **Triggers** are not set off when the time runs out.
+- **Offline** is `off` unless the collection says otherwise.
+- **Storage** counts its docs only while they exist.
+- Turning `throwaway` on for a collection that has docs deletes their old copies, actions and trash, so the host asks first. Turning it off keeps the docs and starts keeping copies from then on.
+
 ### Doc IDs
 
 - **Unique in its collection.** Whoever makes a doc can choose its ID, such as `settings` or `2026-12-17`. Another collection or instance can have the same one, so every verb names the collection and every link names the instance.
@@ -67,6 +85,7 @@ There is one kind of file, whatever its size. A file has its own key and never c
 - **Deleting and restoring**: the file goes to the trash with its doc, and comes back with it.
 - **Old copies**: a file stays as long as any kept copy of the doc still uses it, or an action that can still be undone needs it, so undo never brings back a broken picture.
 - **Name**: the name is kept beside the contents, so a file can be renamed without a new upload. The name of an end-to-end file is sealed like its contents.
+- **Small copies of pictures**: when a page uploads a picture, the client library first makes two smaller ones in the browser, 512 and 2,048 pixels on the longest side, turned the right way up. `get` can ask for `small` or `medium`, so a grid of photos loads quickly. They have their own keys, wrapped by the file’s key, so this works for end-to-end files too, and the host never has to open a picture. A script or lambda can send its own small copies with the upload. If there is none, because the browser could not read the picture or nothing was sent, `get` returns the original and says so.
 - **Never run as a page**: the host sends every file as a download, never as a web page, so an uploaded HTML file cannot run as part of the app. A page can still show pictures and videos, because showing them runs nothing.
 - **On its own**: the file has its own owner and sharing, like a doc.
 - Which doc a file is attached to is routing metadata, so the host can see it even when both are end-to-end.
@@ -90,7 +109,7 @@ A field that is no longer used stays in the docs that have it, which does no har
 | Doc verb | What it does |
 | --- | --- |
 | get | Returns one doc or several by ID, whole or only chosen fields |
-| create | Makes a doc only if its [ID](#doc-ids) is free, and answers 409 if not. This is how something is kept unique. It can name who sees the doc, such as a group |
+| create | Makes a doc only if its [ID](#doc-ids) is free, and answers 409 if not. This is how something is kept unique. It can name who sees the doc, such as a group, and when the doc [deletes itself](#throwaway-data) |
 | set | Changes only the fields it names, and makes the doc if there is none, in the same way as `create`. A field inside another is named by its [path](#data-without-versions) |
 | replace | Writes over the whole doc |
 | remove a field | Clears a field in that one doc, such as a due date that no longer applies |
@@ -121,7 +140,7 @@ Past a limit, the answer is 413, with the limit and the size that was sent. Anyt
 
 ## How long things are kept
 
-These are the defaults. A collection’s settings can change the first three for its own docs, and the rest are changed where the table says.
+These are the defaults. A collection’s settings can change the first three for its own docs, or [keep none of them](#throwaway-data), and the rest are changed where the table says.
 
 | What | Kept for | Changed in |
 | --- | --- | --- |
@@ -149,7 +168,7 @@ The host has a ceiling on all the disk it uses (see [Sandbox and network](13-san
 2. **Under 5% left** (1 GB): new uploads and image builds are refused with 507. Docs still save.
 3. **Under 1% left** (200 MB): nothing new is saved, and the answer is 507. People can still sign in, read and delete.
 
-Data is never deleted early to make room.
+Data is never deleted early to make room, throwaway data included.
 
 - **Deleting has to free space.** A database file (bbolt) never gets smaller by itself. A doc deleted for good leaves empty room inside the file, and new docs use that room first. So for docs, the host counts it as space left, and saving works again as soon as there is enough.
 - **Giving it back**: when more than half of a database file is empty, the host copies it into a smaller one at a quiet time, if there is room for the copy. Only changes in that one instance wait until it is done. Files and images can then use the space.

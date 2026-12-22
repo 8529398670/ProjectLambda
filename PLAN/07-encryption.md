@@ -26,7 +26,8 @@ Post-quantum: every wrap to a public key uses a hybrid of X25519 and ML-KEM-768 
 - **New devices**: an existing device approves a new one (QR code or sign-in link) and wraps its keys for it. A printed recovery key covers losing every device.
 - **Passkeys (optional)**: WebAuthn with the PRF extension gives each passkey a stable secret in the browser. A passkey counts as a device of its own: it has its own keys on the person’s device list, and the host keeps the private half, sealed with the passkey’s secret, which it never sees. So a passkey can approve a new browser without a second device.
 - **When a browser loses its keys**: Safari [deletes what a site has saved](https://webkit.org/tracking-prevention/) after 7 days of use without a tap or key press on that site, and anyone can clear their browser. The person stays signed in, because the cookie is kept, and host-readable docs work as before. End-to-end docs do not open until the browser has keys again. A passkey fixes that in one step on the host’s own page. Without one, another device or the recovery key is needed.
-- **Offering a passkey**: the app offers one when a person makes or first opens an end-to-end doc. Apps added to the home screen are exempt from Safari’s rule. Not tested yet: the PRF extension in Safari.
+- **Offering a passkey**: the app offers one when a person makes or first opens an end-to-end doc. Apps added to the home screen are exempt from Safari’s rule.
+- **Not every passkey can do this**, and some browsers say yes when it does not work. So when a passkey is made, the shell asks it for its secret twice. Only if both answers are the same does it become a device with keys of its own. Otherwise it is used for signing in only, and the person is told that end-to-end docs in a new browser need another device or the recovery key. A passkey is never the only way in, because the recovery key is still offered first.
 - **Removing a member**: see [Key hierarchy](#key-hierarchy-and-instances) below. Old revisions stay under the old key.
 - **Routing metadata stays plaintext**: IDs, owner, collection, revision, timestamps. Doc bodies and file contents do not.
 - **Secrets** for lambdas are host-readable docs, each with its own key, scoped to the lambdas that use them.
@@ -48,8 +49,8 @@ The keys use published standards and drafts, so any language can work with them.
 | Rust as WebAssembly | The same crates, built for `wasm32-wasip1` | For lambdas on the WebAssembly runner |
 
 - **Result**: all five agreed with each other in every pairing, in both directions, over five rounds of random keys. The test covered X-Wing, XChaCha20-Poly1305, Ed25519 and keyed BLAKE2b. Changed ciphertexts, associated data and messages were refused, or for X-Wing gave a different secret, as it should.
-- **Not tested yet**: the WebAssembly versions ran in Node, not in a real browser.
-- The same test belongs in the host’s own tests, and runs again whenever one of these libraries is updated.
+- **In the browser**, the shell checks the library each time it starts, against fixed examples with known answers. If one is wrong, end-to-end docs stay closed and nothing is sealed, so a faulty browser cannot damage a doc. Everything else keeps working.
+- The same test belongs in the host’s own tests, in real browsers too, and runs again whenever one of these libraries is updated.
 - The shell’s page policy (CSP) must allow `'wasm-unsafe-eval'`, which browsers need before they run WebAssembly. The shell always gets it, and an app’s page only if its `config.yaml` says `wasm: true`.
 
 ## Key hierarchy and instances

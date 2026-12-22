@@ -6,9 +6,10 @@ Every app now depends on one machine, so a full restore to a new machine must be
 
 - Backups go to Google Drive, encrypted, at least once a day. They use the nightly backup job that already runs on the EliteDesk. The place is a setting in the host’s `config.yaml` and can be swapped. They cover the databases, files, config, and a copy of every repo with its history, so no code is lost if a repo disappears from its Git host.
 - secret.key is backed up separately from the data, and never goes to Drive. Without it, host-sealed records cannot be opened.
+- [Throwaway data](06-data.md#throwaway-data) is left out, so a restore brings those collections back empty.
 - The default is to keep 7 daily, 4 weekly and 12 monthly backups. This can be changed in the config.
 - The key that opens backups is kept with the copy of secret.key, away from both Drive and the EliteDesk. Someone who gets into the Drive account cannot read the backups, and losing the EliteDesk does not lose the key. The host itself has only the public half, so it can make backups but not open them.
-- A scheduled test restores the latest backup into an empty host and checks that it starts. It runs on another machine that holds the key, because the EliteDesk does not. The owner names that machine in the host’s `config.yaml`, and until then the Host screen says that backups are not being tested. The test opens real data, so it deletes its copy when it ends, and it never starts schedules or sends anything out.
+- A scheduled test restores the latest backup into an empty host and checks that it starts. It runs on another machine that holds the key, because the EliteDesk does not. The owner names that machine in the host’s `config.yaml`, and until then the Host screen says that backups are not being tested. The test opens real data, so it deletes its copy when it ends, and it never starts schedules or always-on lambdas, or sends anything out.
 - Targets: at most 24 hours of lost data and at most 4 hours of downtime. The scheduled test also measures how long a restore takes, and the owner is alerted if it goes past the target.
 
 ### Using the nightly backup job
@@ -46,10 +47,10 @@ Every app can be exported to one file and imported again, on the same host or a 
 
 **What is in the file**
 
-- The app’s own `config.yaml`, and its pages and lambdas with their UUIDs, aliases, `config.yaml` files, and code at the exact commit.
-- The collections that those pages list or those lambdas write, with their settings, docs, files, revisions, groups and shares. The person exporting picks one instance or all of them. An app owns no data, so the export screen lists these collections first and marks any that another app also uses.
-- Schedules and triggers, which are imported switched off.
-- Never sessions, API keys, sign-in links or connected accounts. Secrets are left out and listed by name, so they can be entered again.
+- The app’s own `config.yaml`, and its pages and lambdas with their UUIDs, aliases, `config.yaml` files, and code at the exact commit, with the shared folders they list.
+- The collections that those pages and lambdas list, or that those lambdas write, with their settings, docs, files, revisions, groups and shares. The person exporting picks one instance or all of them. An app owns no data, so the export screen lists these collections first and marks any that another app also uses.
+- Schedules, triggers and which always-on lambdas were on. All of them are imported switched off.
+- Never sessions, API keys, sign-in links, or connected accounts and their keys. Secrets are left out and listed by name, so they can be entered again.
 
 **Two kinds of export**
 

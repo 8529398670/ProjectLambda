@@ -7,16 +7,16 @@ The host has one fixed set of verbs, like the sandbox runner, and no API version
 | Side | Group | Verbs |
 | --- | --- | --- |
 | Anyone → lambda | Calls | call (wait for the result), start (get a job ID now), status, result, cancel, stream, read a job’s log, describe (what the lambda takes and returns), list my jobs (running and finished) |
-| Lambda → host | Docs | every doc verb in [Data without versions](06-data.md#data-without-versions), except watch and going back to an earlier copy |
-| Lambda → host | Files | put (a small file in one request), upload in pieces (start, send, ask which pieces arrived, finish, cancel), get (with byte ranges), get details (name, size, type) without downloading, list, rename, attach to a doc, detach, delete, restore, delete for good, list the trash |
+| Lambda → host | Docs | every doc verb in [Data without versions](06-data.md#data-without-versions), except going back to an earlier copy. Only an [always-on lambda](10-calls-and-jobs.md#always-on-lambdas) can watch |
+| Lambda → host | Files | put (a small file in one request), upload in pieces (start, send, ask which pieces arrived, finish, cancel), get (with byte ranges), get details (name, size, type) without downloading, list, rename, attach to a doc, detach, delete, restore, delete for good, list the trash. Small copies of a picture can go up with it, and `get` can ask for one |
 | Lambda → host | Calls | the same call verbs as anyone, limited to the lambdas in its `config.yaml` |
 | Lambda → host | Schedules | make one for the caller, and list, change or delete the ones it made (see [Schedules and triggers](10-calls-and-jobs.md#schedules-and-triggers)) |
-| Lambda → host | People | who called me (user, groups, role, time zone, instance), can I (permission check), look up users and groups, as far as the caller can see them |
-| Lambda → host | Other | get a secret, get a token for a connected account, notify, log, report progress, save its place in a job, send a stream chunk, was I cancelled, publish to a channel, take, renew and release a lock |
+| Lambda → host | People | who called me (user, name, picture, groups, role, time zone, instance), can I (permission check), look up users and groups, as far as the caller can see them |
+| Lambda → host | Other | get a secret, get a token or a key for a connected account, notify, log, report progress, save its place in a job, send a stream chunk, was I cancelled, publish to a channel, take, renew and release a lock. For an always-on lambda also: listen on a channel, and say it is still alive |
 | Lambda → helper | On a person’s computer only | list, read, write and delete files in an approved folder, send a request to an approved address, print, read a file from its own package (see [What it can touch](21-on-your-computer.md#what-it-can-touch)) |
 | Lambda → host | Sharing | share and unshare, only for docs in a [collection it writes](06-data.md#collections-that-only-lambdas-write) |
 | API key → host | Most of what a page has | the same doc, file, call, schedule, trigger, sharing, view link, drop box, group, live, history and notification verbs as a page, and who am I (see [API keys and scripts](#api-keys-and-scripts)) |
-| UI page → host | Session and auth | who am I (user, groups, role, time zone, instance), sign out, can I (permission check), invite by sign-in link, switch instance; the session key refreshes by itself |
+| UI page → host | Session and auth | who am I (user, name, picture, groups, role, time zone, instance), sign out, can I (permission check), invite by sign-in link, switch instance; the session key refreshes by itself |
 | UI page → host | Lambdas | the same call verbs as above, limited to the page’s `config.yaml` |
 | UI page → host | Schedules and triggers | make, list mine, run now, pause, turn back on, change, delete |
 | UI page → host | Linked computers | list mine (name, on or off, and what the page’s lambdas may use there), open the screen to link one |
@@ -29,10 +29,12 @@ The host has one fixed set of verbs, like the sandbox runner, and no API version
 | UI page → host | View links | make one for a doc or for a group’s docs, list, stop |
 | UI page → host | Drop boxes | make one, make or stop a send link for it, list mine, add an entry, list the entries and delete one (members only), close one |
 | UI page → host | Groups | make, rename, delete, list mine, list the members, add and remove people, set what each may do, leave |
-| UI page → host | Connected accounts | connect, list mine, disconnect |
+| UI page → host | Connected accounts | connect (sign in, or open the screen to enter a key), list mine and the level each key comes from, disconnect |
 | UI page → host | Live | watch a doc, a query or a collection, listen and publish on a channel, presence |
 | UI page → host | Notifications | notify, list mine, mark as read, read and change my own choices, turn this device on or off (the shell asks the person), send a test |
 | UI page → host | Page | read its own config, make a link to a view here or in another app, go to a view (which changes the address), back, forward, hide the shell’s bar, remember small things on this device, report errors to the host logs |
+| UI page → host | Shell | open a link, save a file to the device, print, copy, share with another app, show a message, ask yes or no, ask for a line of text, take a photo, record, scan a code, get the location, fill the screen (see [What the shell does for a page](03-routes-and-pages.md#what-the-shell-does-for-a-page)) |
+| UI page → host | Look and text | read the theme and hear when it changes, get a text, add, list and remove shortcuts (see [Look, text and shortcuts](03-routes-and-pages.md#look-text-and-shortcuts)) |
 
 A UI page is plain files that use these verbs through the host’s client library. The host does not pin a page to any UI framework.
 
@@ -87,7 +89,7 @@ Rules for every other call:
 | 503 | Maintenance mode or a sandbox is not available, with `Retry-After` |
 | 507 | Out of space: the disk is nearly full, or the person or collection has used up its storage limit |
 
-**The host never answers 502 or 504.** Cloudflare [puts its own page in place of both](https://developers.cloudflare.com/support/troubleshooting/http-status-codes/cloudflare-5xx-errors/error-502-504/), and only its Enterprise plan can turn that off, so the caller would lose the envelope. When the client library gets a 502, 504 or 524, it came from Cloudflare and means the host could not be reached or took too long. With no answer at all, the library gives the page an error with the code `offline`, which is not an HTTP status. This is from Cloudflare’s documentation and has not been tried through the tunnel.
+**The host never answers 502 or 504.** Cloudflare [puts its own page in place of both](https://developers.cloudflare.com/support/troubleshooting/http-status-codes/cloudflare-5xx-errors/error-502-504/), and only its Enterprise plan can turn that off, so the caller would lose the envelope. The client library does not rely on the code alone: any answer without the envelope did not come from the host, and means that the host could not be reached or took too long. A 502, 504 or 524 is the usual one. With no answer at all, the library gives the page an error with the code `offline`, which is not an HTTP status.
 
 **Codes for a person’s computer.** A lambda that runs there can also fail with these error codes. They come with 503, except `not_approved`, which is a 403, and `bad_package`, which is a 500. The 503s have no `Retry-After`, so the client library does not try again by itself.
 

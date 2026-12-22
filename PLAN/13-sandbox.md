@@ -6,13 +6,13 @@ Each lambda runs walled off in a sandbox, and the sandbox is a pluggable runner.
 
 - The runner is set per host, with an override in `config.yaml`. Other runners ([WebAssembly](#the-webassembly-runner), gVisor, plain containers, a local process for testing) plug into the same interface.
 
-* Firecracker gives a real hardware VM boundary. Its jailer also locks down the VM process.
+* Firecracker gives a real hardware VM boundary. The VM process itself is locked down too: by its container in Docker (see [Around the VM](#around-the-vm)), and by Firecracker’s jailer on bare metal.
 * Run the host in a Docker container first. Bare metal fits better once it has a machine of its own (Linux with KVM, virtualization on in BIOS).
 * **First machine**: the first version shares the current deployment computer with the live apps. It has KVM, 8 threads and 32 GB of memory, but its main disk is 81% full with 86 GB free (Dec 17, 2026), so the project is capped at about 20 GB. Its second drive, mounted at `/mnt/storage`, is unstable and not used: reads and writes on it stalled 20 times in one night. So the host’s `config.yaml` sets a ceiling on the memory and CPU all sandboxes use together, on the size of the image cache, and on all the disk the host uses (see [When the disk fills up](06-data.md#when-the-disk-fills-up)). When the cache is full, the least recently used images go first, never a live version or the last good one. A machine of its own can come later.
-* Fresh lambdas get a new sandbox per call. Warm lambdas keep their sandbox between calls from the same user. Both start faster from ready sandboxes (see [Keeping lambdas warm](#keeping-lambdas-warm)).
+* Fresh lambdas get a new sandbox per call. Warm lambdas keep their sandbox between calls from the same user. [Always-on lambdas](10-calls-and-jobs.md#always-on-lambdas) keep one for as long as they are switched on. The first two start faster from ready sandboxes (see [Keeping lambdas warm](#keeping-lambdas-warm)).
 * The sandbox image is built from the lambda’s Dockerfile, or is the default base image. The build runs inside a throwaway VM, never with the machine’s own Docker (see [Building images](#building-images)), and Firecracker boots the result as the VM’s disk.
 * Local disk is temp scratch only, optional in `config.yaml`. It is gone when the sandbox stops.
-* Lambdas reach only hosts allowed in their `config.yaml`. All outbound traffic goes through an egress proxy that checks the hostname, because firewalls see only IPs. The proxy looks up names itself and refuses private addresses, for running lambdas and for builds, so neither can reach the live apps or anything else on the local network. The owner can allow a private address in the host’s `config.yaml`. A VM has no network card: its only way out is vsock to the proxy, so there is nothing to get around. The proxy carries HTTP and HTTPS only.
+* Lambdas reach only hosts allowed in their `config.yaml`. All outbound traffic goes through an egress proxy that checks the hostname, because firewalls see only IPs. The proxy looks up names itself and refuses private addresses, for running lambdas and for builds, so neither can reach the live apps or anything else on the local network. The owner can allow a private address in the host’s `config.yaml`. A VM has no network card: its only way out is vsock to the proxy, so there is nothing to get around. The proxy carries HTTP, HTTPS and WebSocket only.
 
 ### Firecracker in Docker
 
@@ -28,13 +28,20 @@ Tested on the first machine on Dec 17, 2026, with Firecracker 1.18.0 and a 6.1 g
 
 - These are medians of 10 runs. Python takes about 125 ms of each answer to start by itself, so a lambda that is already started in a ready sandbox or a snapshot should skip that part too.
 - One VM used about 60 MB after a call, and five used 288 MB together.
-- **Not tested yet**: the jailer, which may need more permissions, and a snapshot with the lambda already started.
+
+#### Around the VM
+
+Firecracker’s [jailer](https://github.com/firecracker-microvm/firecracker/blob/main/docs/jailer.md) sets up its own walls, and needs extra permissions to do it. In Docker the container already is that wall, so the jailer is not used there, and the container keeps no permissions beyond `/dev/kvm`:
+
+- **Two containers**: the host runs in one, and the VMs in another, the **runner**. They share only a socket and the folder with the VM disks. `secret.key` and the databases are never in the runner’s container, and only it has `/dev/kvm`.
+- **What the runner has**: every capability dropped, no new privileges, a read-only disk, a normal user, and no network. Traffic goes over the socket to the egress proxy, which runs beside the host. Firecracker’s own filter on system calls stays on, as it is by default.
+- **If code ever broke out of its VM**, it would be in a container with no keys, no network and no way to the live apps. It could still reach the other VMs that are running at that moment. The jailer would stop that too, so bare metal uses it.
 
 ### Building images
 
 Tested on the same machine on the same day. A Dockerfile with a Python base image, a package install and copied files was built inside a throwaway VM. The finished disk then started in a second VM and answered a call.
 
-- **Permissions**: the same as above, plus outbound network for the container, which the proxy needs. There was no Docker socket and no extra capability.
+- **Permissions**: the same as above, plus outbound network, which only the proxy needs. There was no Docker socket and no extra capability.
 - **The builder**: buildah runs as root inside the VM, with chroot isolation and overlay storage on a scratch disk. The VM had 2 CPUs and 1 GB of memory.
 - **The proxy**: the base image and the package both came through it. Requests to a host that was not on the list got 403, and connections that skipped the proxy failed.
 
@@ -48,7 +55,7 @@ What the real one needs:
 
 - **The right time**: the VM has no clock, so the host passes in the time. Without it, HTTPS fails.
 - **Allowed hosts for builds**: Docker Hub and Alpine each used a different download address than expected, and these change over time. The list is a setting, and the proxy’s log shows what was refused.
-- **Not tested yet**: large images, several builds at once, and limits on how long or how much a build may download.
+- **Limits**: one build at a time, and each gets at most 10 minutes, 2 GB of downloads and 4 GB of disk. All are settings. A build that goes past one stops, the owner is told which one it was, and the last good version keeps running.
 
 ### Keeping lambdas warm
 
@@ -61,7 +68,7 @@ The host learns which lambdas are used most, and when, and keeps those ready. Th
 - **When memory runs short**: the host first drops used sandboxes that are idle, then the ready ones worth least. Worth is how often the lambda is called, times how long it takes to start, divided by its memory.
 - **Used sandboxes** stay for 5 minutes after that user’s last call by default.
 - **Override**: `config.yaml` can say always ready or never ready. Always ready counts against the owner’s limits.
-- **Snapshots (optional, later)**: Firecracker can save a started sandbox to disk and restore it much faster than a cold start. A snapshot is only taken before the first call, so it holds no one’s data. Each restored copy needs new randomness and the right time before it runs. Snapshots use disk, so they count toward the image cache ceiling.
+- **Snapshots (optional, later)**: Firecracker can save a started sandbox to disk and restore it much faster than a cold start. A snapshot is only taken before the first call, so it holds no one’s data. Each restored copy needs new randomness and the right time before it runs. Snapshots use disk, so they count toward the image cache ceiling. The host tries a new snapshot once before using it, and if the lambda does not answer from it, keeps a ready sandbox for that lambda instead.
 
 ### The WebAssembly runner
 
@@ -69,7 +76,26 @@ A lambda with a `main.wasm` or `main.js` runs here, on the host or on [a person�
 
 - **The runtime** is [wazero](https://pkg.go.dev/github.com/tetratelabs/wazero), written in Go with no C code. HEICEditor already uses it through a library.
 - **JavaScript** runs in the QuickJS engine, compiled to WebAssembly, so it is inside the same sandbox.
-- **What it reaches**: only the verbs it is given. It has no disk and no network of its own. Outbound requests are a verb, checked against `allowed_hosts`.
+- **What it reaches**: only the verbs it is given (see [How it calls the host](#how-it-calls-the-host)). It has no disk and no network of its own. Outbound requests are a verb, checked against `allowed_hosts`.
 - **No mounted folders**: wazero says that a mounted folder [can be escaped](https://github.com/tetratelabs/wazero/blob/main/fsconfig.go) with a path such as `../../`, so the runner never mounts one.
 - **Limits**: memory has a ceiling for each run. A timeout or a cancel stops the code, which wazero does only when that setting is on, so the runner always turns it on.
 - **On the host**, it runs in a process of its own with no access to the host’s keys or data, because this sandbox is software and not a VM. An owner who wants the VM boundary can use a `main` in Firecracker instead.
+
+#### How it calls the host
+
+A lambda in a VM posts to a local address. There is no network here, so the runner gives the code a few functions instead. The request and the answer are the same JSON and the same envelope, so every verb works alike on both runners.
+
+- **Input and result**: JSON on stdin and stdout, and logs on stderr, through WASI preview 1, which every common compiler can target. The runner gives a clock and randomness, and answers any request for a file or a socket with an error.
+- **For `main.wasm`**, the runner offers one import module, `lambda_host`:
+
+| Function | What it does |
+| --- | --- |
+| `start(ptr, len) -> id` | Sends one request: a line of JSON that names the verb, then raw bytes if the verb takes a file |
+| `wait(id) -> len` | Waits for the next part of the answer and returns its length. A normal answer has one part, and a stream has one for each event. 0 means there is no more, and an `id` of 0 waits for whichever request answers first |
+| `which() -> id` | Says which request the last part belongs to |
+| `read(ptr, len) -> len` | Copies that part into the lambda’s memory, in pieces if it is large |
+| `stop(id)` | Gives up on a request |
+
+- **For `main.js`**, the same thing is an object, `host`: `await host.call(verb, input)`, `for await` over `host.stream(verb, input)`, and `host.fetch(url, options)` for the hosts in `allowed_hosts`. The file exports one function, which takes the input and returns the result. Files in the package, shared folders included, load with a normal `import`. There is no DOM and nothing from Node.
+- **Several at once**: a lambda can start many requests and wait for them together. Its own code runs on one thread.
+- **It stays the same**: functions are only ever added, as with the wire format.

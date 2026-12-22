@@ -6,7 +6,7 @@ Every change a person makes in any app can be undone and redone, and a History p
 
 An **action** is one thing a person did, such as moving a card, however many docs it changed. It holds who did it, when, in which app and view, a short label, and every change it made with the values before and after.
 
-- **Recorded by the host.** Every verb that changes something makes an action, so a page cannot forget to. An action from an API key or a Claude connector says so.
+- **Recorded by the host.** Every verb that changes something makes an action, so a page cannot forget to. The one exception is [throwaway data](06-data.md#throwaway-data). An action from an API key or a Claude connector says so.
 - **Grouping**: a page can put several changes under one action and give it a label, such as “Moved 5 cards”. Without a label, the library makes one from the verb. Quick repeats of the same change, such as typing or dragging a slider, are joined into one.
 - **Lambdas**: changes that a lambda makes during a person’s call join the action that started the call. The action’s ID follows nested calls, like the request ID.
 - **Exact values**: an action keeps the old values of only the fields it changed. Undo therefore never depends on old copies of a doc, which join saves made within 5 minutes.
