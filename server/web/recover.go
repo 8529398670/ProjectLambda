@@ -7,6 +7,8 @@ import (
 	strings "strings"
 
 	fiber "github.com/gofiber/fiber/v3"
+
+	wire "projectlambda/server/wire"
 )
 
 // recovered turns a panic into an error, so one bad request never stops the
@@ -14,7 +16,7 @@ import (
 func ( server *Server ) recovered( c fiber.Ctx ) ( err error ) {
 	defer func() {
 		if cause := recover(); cause != nil {
-			err = fmt.Errorf( "panic: %v\n%s" , cause , debug.Stack() )
+			err = fmt.Errorf( "%s\n%s" , wire.PanicText( cause ) , debug.Stack() )
 		}
 	}()
 	err = c.Next()

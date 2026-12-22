@@ -1,0 +1,18 @@
+{
+  "about": "A key the host did not give out.",
+  "as": "nobody",
+  "request": {
+    "verb": "host.describe",
+    "request_id": "0b8e7c9e-5a43-4a39-9f0c-0a4b6f1f2c11",
+    "key": "a.b.c"
+  },
+  "answer": {
+    "status": 401,
+    "request_id": "0b8e7c9e-5a43-4a39-9f0c-0a4b6f1f2c11",
+    "error": {
+      "code": "key_expired",
+      "message": "*",
+      "source": "host"
+    }
+  }
+}

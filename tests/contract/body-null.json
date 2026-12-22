@@ -1,0 +1,14 @@
+{
+  "about": "JSON null is not an object.",
+  "as": "page",
+  "body": "null",
+  "answer": {
+    "status": 400,
+    "request_id": "*",
+    "error": {
+      "code": "bad_request",
+      "message": "*",
+      "source": "host"
+    }
+  }
+}

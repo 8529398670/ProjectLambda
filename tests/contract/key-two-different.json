@@ -1,0 +1,22 @@
+{
+  "about": "A key in the body and another in the header.",
+  "as": "page",
+  "http": {
+    "headers": {
+      "Authorization": "Bearer other"
+    }
+  },
+  "request": {
+    "verb": "host.describe",
+    "request_id": "0b8e7c9e-5a43-4a39-9f0c-0a4b6f1f2c11"
+  },
+  "answer": {
+    "status": 400,
+    "request_id": "0b8e7c9e-5a43-4a39-9f0c-0a4b6f1f2c11",
+    "error": {
+      "code": "bad_request",
+      "message": "*",
+      "source": "host"
+    }
+  }
+}

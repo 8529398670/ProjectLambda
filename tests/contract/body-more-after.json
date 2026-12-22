@@ -1,0 +1,14 @@
+{
+  "about": "Something after the object.",
+  "as": "page",
+  "body": "{\"verb\":\"host.describe\"} {}",
+  "answer": {
+    "status": 400,
+    "request_id": "*",
+    "error": {
+      "code": "bad_request",
+      "message": "*",
+      "source": "host"
+    }
+  }
+}

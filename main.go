@@ -17,6 +17,7 @@ import (
 	encryption "projectlambda/server/encryption"
 	store "projectlambda/server/store"
 	web "projectlambda/server/web"
+	wire "projectlambda/server/wire"
 )
 
 //go:embed config/config.example.yaml
@@ -96,7 +97,14 @@ func serve() ( err error ) {
 	defer forget()
 
 	log.Printf( "[start] %s, port %d, commit %s" , settings.Address , settings.Port , commit )
-	err = web.New( settings ).Serve( ctx )
+	err = web.New( settings , wire.NewDispatcher( verbs( settings ) , wire.Nobody{} , settings.Address ) ).Serve( ctx )
 	if err == nil { log.Printf( "[stop] stopped" ) }
+	return
+}
+
+// verbs is everything this host can be asked to do.
+func verbs( settings *config.Settings ) ( registry *wire.Registry ) {
+	registry = wire.NewRegistry()
+	wire.RegisterDescribe( registry , wire.Limits{ Doc: settings.DocSize , Call: settings.CallSize , Batch: settings.BatchSize } )
 	return
 }

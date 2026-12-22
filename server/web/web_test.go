@@ -41,7 +41,7 @@ func pageCSP( secret string ) ( policy string ) {
 }
 
 func TestHeadersOnEveryKindOfPath( t *testing.T ) {
-	server := New( testSettings() )
+	server := newServer( testSettings() )
 	shell := []string{ shellCSP , features , "DENY" , "" , "same-origin" , "private, no-store" }
 	other := []string{ otherCSP , "" , "DENY" , "" , "same-origin" , "private, no-store" }
 	page := []string{ pageCSP( "abc_-1" ) , "" , "" , "*" , "cross-origin" , "private, no-cache" }
@@ -88,13 +88,13 @@ func TestNoHTTPSPromiseInDevelopment( t *testing.T ) {
 	settings.Address , settings.HTTPS = "http://localhost:7363" , false
 	request := httptest.NewRequest( http.MethodGet , "/" , nil )
 	request.Header.Set( "X-Forwarded-Proto" , "https" )
-	answer , err := New( settings ).app.Test( request )
+	answer , err := newServer( settings ).app.Test( request )
 	if err != nil { t.Fatal( err ) }
 	if got := answer.Header.Get( "Strict-Transport-Security" ); got != "" { t.Fatal( got ) }
 }
 
 func TestPanicSaysNothing( t *testing.T ) {
-	server := New( testSettings() )
+	server := newServer( testSettings() )
 	server.app.Get( "/panic" , func( fiber.Ctx ) error { panic( "private details" ) } )
 	answer , err := server.app.Test( httptest.NewRequest( http.MethodGet , "/panic" , nil ) )
 	if err != nil { t.Fatal( err ) }
@@ -117,7 +117,6 @@ func TestLimits( t *testing.T ) {
 	now = now.Add( 5 * time.Minute )
 	limits.Take( "a" , "three" , 3 )
 	if len( limits.counts ) != 1 { t.Fatal( len( limits.counts ) ) }
-	if wholeSeconds( 1 ) != 1 || wholeSeconds( 1500 * time.Millisecond ) != 2 { t.Fatal( "rounds down" ) }
 }
 
 func TestVisitorOf( t *testing.T ) {
@@ -137,7 +136,7 @@ func start( t *testing.T , settings *config.Settings ) ( address string , stop f
 	if err != nil { t.Fatal( err ) }
 	settings.Port = free.Addr().( *net.TCPAddr ).Port
 	free.Close()
-	server := New( settings )
+	server := newServer( settings )
 	server.app.Get( "/who" , func( c fiber.Ctx ) error { return c.SendString( visitor( c ) ) } )
 	server.app.Get( "/slow" , func( c fiber.Ctx ) error { time.Sleep( 300 * time.Millisecond ); return c.SendString( "done" ) } )
 	ctx , cancel := context.WithCancel( context.Background() )
@@ -213,5 +212,5 @@ func TestPortInUseIsAnError( t *testing.T ) {
 	settings := testSettings()
 	start( t , settings )
 	second := *settings
-	if err := New( &second ).Serve( t.Context() ); err == nil || !strings.Contains( err.Error() , "in use" ) { t.Fatal( err ) }
+	if err := newServer( &second ).Serve( t.Context() ); err == nil || !strings.Contains( err.Error() , "in use" ) { t.Fatal( err ) }
 }

@@ -1,0 +1,20 @@
+{
+  "about": "A browser that asks for another site gets no permission.",
+  "as": "page",
+  "http": {
+    "method": "OPTIONS",
+    "headers": {
+      "Origin": "https://example.com"
+    }
+  },
+  "body": "",
+  "answer": {
+    "status": 405,
+    "request_id": "*",
+    "error": {
+      "code": "not_post",
+      "message": "*",
+      "source": "host"
+    }
+  }
+}

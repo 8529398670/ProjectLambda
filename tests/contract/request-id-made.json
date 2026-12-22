@@ -1,0 +1,18 @@
+{
+  "about": "The host makes a request ID if there is none.",
+  "as": "page",
+  "body": "{\"verb\":\"host.describe\"}",
+  "answer": {
+    "status": 200,
+    "request_id": "*",
+    "result": {
+      "verbs": "*",
+      "limits": {
+        "doc": 1000000,
+        "call": 6000000,
+        "batch": 500
+      },
+      "features": []
+    }
+  }
+}

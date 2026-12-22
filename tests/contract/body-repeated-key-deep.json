@@ -1,0 +1,14 @@
+{
+  "about": "The same key twice, deep inside, once as an escape.",
+  "as": "page",
+  "body": "{\"verb\":\"host.describe\",\"input\":{\"a\":[{\"b\":1,\"\\u0062\":2}]}}",
+  "answer": {
+    "status": 400,
+    "request_id": "*",
+    "error": {
+      "code": "bad_request",
+      "message": "*",
+      "source": "host"
+    }
+  }
+}

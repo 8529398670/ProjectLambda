@@ -13,11 +13,14 @@ import (
 	fiber "github.com/gofiber/fiber/v3"
 
 	config "projectlambda/server/config"
+	encryption "projectlambda/server/encryption"
+	wire "projectlambda/server/wire"
 )
 
 const (
-	// bodyRoom is what a request may have around the largest call.
-	bodyRoom = 64 * 1000
+	// bodyInMemory is how much of a body is read before its route runs. The
+	// route reads the rest, and decides how much that may be.
+	bodyInMemory = 64 * 1024
 	// headerLimit leaves room for the cookies of other sites on the domain.
 	headerLimit = 16 * 1024
 	// drainWait is how long a stop waits for requests to finish. It has to be
@@ -30,14 +33,21 @@ type Server struct {
 	app      *fiber.App
 	settings *config.Settings
 	limits   *Limits
+	// dispatcher answers everything sent to the API.
+	dispatcher *wire.Dispatcher
 }
 
 // New makes the server. It does not listen yet.
-func New( settings *config.Settings ) ( server *Server ) {
-	server = &Server{ settings: settings , limits: NewLimits() }
+func New( settings *config.Settings , dispatcher *wire.Dispatcher ) ( server *Server ) {
+	server = &Server{ settings: settings , limits: NewLimits() , dispatcher: dispatcher }
 	server.app = fiber.New( fiber.Config{
 		AppName:   "ProjectLambda",
-		BodyLimit: int( settings.CallSize ) + bodyRoom,
+		// The server's own limit would hang up while the other side is still
+		// sending, and the answer would be lost. So routes read bodies
+		// themselves (see readBody).
+		StreamRequestBody: true,
+		BodyLimit:         bodyInMemory,
+		DisablePreParseMultipartForm: true,
 		ReadBufferSize: headerLimit,
 		// Without timeouts, a few stalled connections hold their sockets until
 		// there are none left. An answer may take as long as Cloudflare waits.
@@ -59,6 +69,7 @@ func New( settings *config.Settings ) ( server *Server ) {
 	server.app.Use( server.recovered )
 	server.app.Use( server.limited )
 	server.app.Get( healthPath , server.health )
+	server.app.All( apiPath , server.api )
 	return
 }
 
@@ -73,15 +84,35 @@ func ( server *Server ) Serve( ctx context.Context ) ( err error ) {
 	return
 }
 
-// failed answers every request that did not work with the plain name of its
-// status. What went wrong inside is for the log only.
+// failed answers every request that did not work: the API with an envelope, and
+// everything else with the plain name of its status. What went wrong inside is
+// for the log only.
 func ( server *Server ) failed( c fiber.Ctx , cause error ) ( err error ) {
 	status := fiber.StatusInternalServerError
 	var known *fiber.Error
-	if errors.As( cause , &known ) { status = known.Code }
-	// A request that is refused before any route has no headers yet.
-	server.setHeaders( c )
+	var failure *wire.Error
+	switch {
+	case errors.As( cause , &failure ):
+		status = failure.Status
+	case errors.As( cause , &known ):
+		status = known.Code
+	}
+	// A request that could not be read whole fails before any route. Its address
+	// is not known then, so it is answered like a call, because only the API
+	// takes a body. It has no headers yet, and it is no failure of the host.
+	routed := c.Locals( routedMark ) != nil
+	if !routed {
+		server.setHeaders( c )
+		status = fiber.StatusBadRequest
+	}
 	if status >= 500 { logFailure( c , cause ) }
+	if !routed || c.Path() == apiPath {
+		envelope := apiFailure( status )
+		if failure != nil { envelope = wire.Failed( encryption.NewUUID() , failure ) }
+		err = sendEnvelope( c , envelope )
+		return
+	}
+	if failure != nil && failure.RetryAfter > 0 { c.Set( fiber.HeaderRetryAfter , strconv.Itoa( failure.RetryAfter ) ) }
 	c.Set( fiber.HeaderContentType , fiber.MIMETextPlainCharsetUTF8 )
 	err = c.Status( status ).SendString( http.StatusText( status ) )
 	return

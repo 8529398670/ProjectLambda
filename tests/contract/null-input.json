@@ -1,0 +1,23 @@
+{
+  "about": "A null is the same as leaving the field out.",
+  "as": "page",
+  "request": {
+    "verb": "host.describe",
+    "request_id": "0b8e7c9e-5a43-4a39-9f0c-0a4b6f1f2c11",
+    "input": null,
+    "deadline": null
+  },
+  "answer": {
+    "status": 200,
+    "request_id": "0b8e7c9e-5a43-4a39-9f0c-0a4b6f1f2c11",
+    "result": {
+      "verbs": "*",
+      "limits": {
+        "doc": 1000000,
+        "call": 6000000,
+        "batch": 500
+      },
+      "features": []
+    }
+  }
+}

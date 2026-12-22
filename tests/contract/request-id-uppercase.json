@@ -1,0 +1,17 @@
+{
+  "about": "A UUID is written in lowercase.",
+  "as": "page",
+  "request": {
+    "verb": "host.describe",
+    "request_id": "0B8E7C9E-5A43-4A39-9F0C-0A4B6F1F2C11"
+  },
+  "answer": {
+    "status": 400,
+    "request_id": "*",
+    "error": {
+      "code": "bad_request",
+      "message": "*",
+      "source": "host"
+    }
+  }
+}

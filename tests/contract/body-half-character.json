@@ -1,0 +1,14 @@
+{
+  "about": "Half of a character in an escape.",
+  "as": "page",
+  "body": "{\"verb\":\"host.describe\",\"input\":{\"a\":\"\\ud83d\"}}",
+  "answer": {
+    "status": 400,
+    "request_id": "*",
+    "error": {
+      "code": "bad_request",
+      "message": "*",
+      "source": "host"
+    }
+  }
+}

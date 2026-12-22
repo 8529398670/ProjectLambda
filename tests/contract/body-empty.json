@@ -1,0 +1,14 @@
+{
+  "about": "No body.",
+  "as": "page",
+  "body": "",
+  "answer": {
+    "status": 400,
+    "request_id": "*",
+    "error": {
+      "code": "bad_request",
+      "message": "*",
+      "source": "host"
+    }
+  }
+}

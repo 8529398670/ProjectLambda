@@ -2,11 +2,12 @@ package web
 
 import (
 	netip "net/netip"
-	strconv "strconv"
 	sync "sync"
 	time "time"
 
 	fiber "github.com/gofiber/fiber/v3"
+
+	wire "projectlambda/server/wire"
 )
 
 const (
@@ -67,17 +68,10 @@ func ( limits *Limits ) clean( now time.Time ) {
 func ( server *Server ) limited( c fiber.Ctx ) ( err error ) {
 	wait := server.limits.Take( "general" , visitor( c ) , generalLimit )
 	if wait > 0 {
-		c.Set( fiber.HeaderRetryAfter , strconv.Itoa( wholeSeconds( wait ) ) )
-		err = fiber.ErrTooManyRequests
+		err = wire.TooManyRequests( wait )
 		return
 	}
 	err = c.Next()
-	return
-}
-
-// wholeSeconds rounds up, so that waiting that long is always enough.
-func wholeSeconds( wait time.Duration ) ( seconds int ) {
-	seconds = int( ( wait + time.Second - 1 ) / time.Second )
 	return
 }
 

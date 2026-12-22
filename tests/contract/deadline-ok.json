@@ -1,0 +1,22 @@
+{
+  "about": "A deadline in the future.",
+  "as": "page",
+  "request": {
+    "verb": "host.describe",
+    "request_id": "0b8e7c9e-5a43-4a39-9f0c-0a4b6f1f2c11",
+    "deadline": "2999-01-01T00:00:00Z"
+  },
+  "answer": {
+    "status": 200,
+    "request_id": "0b8e7c9e-5a43-4a39-9f0c-0a4b6f1f2c11",
+    "result": {
+      "verbs": "*",
+      "limits": {
+        "doc": 1000000,
+        "call": 6000000,
+        "batch": 500
+      },
+      "features": []
+    }
+  }
+}

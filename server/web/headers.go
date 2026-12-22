@@ -52,7 +52,15 @@ func kindOf( path string ) ( result kind , files string ) {
 	return
 }
 
+type routedKey struct{}
+
+// routedMark is set on every request that reached the first route.
+var routedMark = routedKey{}
+
 func ( server *Server ) headers( c fiber.Ctx ) ( err error ) {
+	// Fiber also comes here with a request that has failed already, and has then
+	// set the status of that failure.
+	if c.Response().StatusCode() == fiber.StatusOK { c.Locals( routedMark , true ) }
 	server.setHeaders( c )
 	err = c.Next()
 	return

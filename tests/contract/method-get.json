@@ -1,0 +1,17 @@
+{
+  "about": "Only POST.",
+  "as": "page",
+  "http": {
+    "method": "GET"
+  },
+  "body": "",
+  "answer": {
+    "status": 405,
+    "request_id": "*",
+    "error": {
+      "code": "not_post",
+      "message": "*",
+      "source": "host"
+    }
+  }
+}
