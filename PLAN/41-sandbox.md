@@ -33,7 +33,7 @@ Tested on the first machine on Dec 17, 2026, with Firecracker 1.18.0 and a 6.1 g
 
 Firecracker’s [jailer](https://github.com/firecracker-microvm/firecracker/blob/main/docs/jailer.md) sets up its own walls, and needs extra permissions to do it. In Docker the container already is that wall, so the jailer is not used there, and the container keeps no permissions beyond `/dev/kvm`:
 
-- **Two containers**: the host runs in one, and the VMs in another, the **runner**. They share only a socket and the folder with the VM disks. `secret.key` and the databases are never in the runner’s container, and only it has `/dev/kvm`.
+- **Two containers**: the host runs in one, and the VMs in another, the **runner**. They share only a socket and the folder with the VM disks. `secret.key`, the `config.yaml` files and the databases are never in the runner’s container, and only it has `/dev/kvm`.
 - **What the runner has**: every capability dropped, no new privileges, a read-only disk, a normal user, and no network. Traffic goes over the socket to the egress proxy, which runs beside the host. Firecracker’s own filter on system calls stays on, as it is by default.
 - **If code ever broke out of its VM**, it would be in a container with no keys, no network and no way to the live apps. It could still reach the other VMs that are running at that moment. The jailer would stop that too, so bare metal uses it.
 

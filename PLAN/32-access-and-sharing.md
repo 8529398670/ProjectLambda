@@ -47,7 +47,7 @@ The table describes end-to-end docs. On a host-readable doc the person holds no 
 | Append only | Doc key + append right | Can only use the `add to a list` verb. The host and devices reject edits or deletes of existing entries |
 | Time-limited share | Doc key + expiry | The host stops serving after the expiry and the doc gets a new key. Anything already downloaded stays readable |
 | Lambda writes | Host-readable docs only, so nobody holds a key | People read what is shared with them. The host takes changes only from the lambdas the collection lists |
-| Lambda only | No person holds the key; host wrap only | A host-readable doc that only listed lambdas can open, such as a secret, or a doc that nobody sees in a collection that only lambdas write |
+| Lambda only | No person holds the key; host wrap only | A host-readable doc that nobody sees, in a collection that only lambdas write. Only the listed lambdas can open it |
 
 - **View links** show one doc, or a whole set, such as a board with all its cards. A set is a group’s docs in the collections that the maker of the link picks, including docs added later. Making one takes the right to manage the doc or the group, because the link also shows what other people put in it. It updates live, and never shows who is in the group.
 - **Send links** are for things like an RSVP or a short form. The maker of the drop box makes the link, and can set an end date and a highest number of entries, or stop it at any time. Each link has a rate limit and a size limit. Files are refused unless the maker allows them, and everything sent counts toward the maker’s storage.

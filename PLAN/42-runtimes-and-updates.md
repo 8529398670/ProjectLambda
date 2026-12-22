@@ -14,7 +14,7 @@ The host reads functions from any Git remote (GitHub is the default), and the Gi
 
 * The host runs the latest commit by default. A `config.yaml` can pin a lambda to an older commit.
 * The host learns of new commits by a push webhook from the Git host, by polling on a timer, or both. Each is configurable per repo.
-* The owner adds repos through a page on the host or by API. Private repos need an access token for that Git host. It is a **host-only secret**: sealed with a subkey of `secret.key` that belongs to the whole host, because a repo is in no instance, used only by the host to fetch that repo, and never shown again or given to any page or lambda. It should be read-only and limited to that repo where the Git host allows it.
+* The owner adds repos through a page on the host or by API. Private repos need an access token for that Git host. It goes in the host’s `config.yaml` with the rest of the repo’s settings (see [Keys and tokens](60-config-reference.md#keys-and-tokens)). Only the host uses it, to fetch that repo, and no page or lambda ever gets it. It should be read-only and limited to that repo where the Git host allows it.
 
 ### Security updates
 

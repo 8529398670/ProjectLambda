@@ -21,7 +21,7 @@ One instance is built in, for the host’s own checks. It has one test user, no 
 
 - **What runs there**: the [health check](42-runtimes-and-updates.md#safe-releases) of every new version, and the check after a [host update](42-runtimes-and-updates.md#updating-the-host). Neither ever touches anyone’s real data.
 - **Every app is in it** without being listed, and the collections that its pages and lambdas name are made there by themselves, with the default settings. The owner can change those there, for example to list the lambdas that write one.
-- **Secrets**: the owner enters test values for the lambdas that need them. A lambda with a secret missing there gets only the start check, and the owner is told.
+- **Secrets**: the owner puts test values in its `config.yaml` for the lambdas that need them. A lambda with a secret missing there gets only the start check, and the owner is told.
 - **Clearing up**: the host deletes the docs that a check made. Docs that the owner puts there stay, so a sample input can use them.
 
 ## Roles
@@ -55,8 +55,8 @@ No role gives the right to read someone else’s docs. The owner can still read 
 - **What counts as storage**: every doc and file a person owns, with its old copies and whatever is in the trash, because all of it takes disk. A change that someone else makes to a doc counts for the doc’s owner. Their account screen shows the total, and they can empty their own trash to free some.
 - **At the storage limit**, a person cannot make new docs or upload files, and their drop boxes take no more entries (507). Changes to docs that already exist still save, so nobody loses work because someone else is full.
 - When the machine is full, calls wait in a fair queue per user, then get 429, so one busy app cannot starve the rest. A lambda called by another lambda does not wait behind it (see [Calls](40-calls-and-jobs.md#calls)).
-- Secrets (API keys and the like) use the lambda-only mode: host-readable, each with its own key, opened only by the lambdas listed. Each instance has its own.
-- **Which secrets are needed**: a lambda lists their names, never their values, in its `config.yaml`. The host shows the instance admin which ones are still missing, and the admin enters each value and confirms which lambdas may open it. Listing a name does not give access by itself.
+- **Secrets** (API keys and the like that one instance’s lambdas need) go in the instance’s `config.yaml`, each with the lambdas that may open it. Each instance has its own (see [Keys and tokens](60-config-reference.md#keys-and-tokens)).
+- **Which secrets are needed**: a lambda lists their names, never their values, in its `config.yaml`. The host shows the instance admin which ones are still missing, and the admin puts each value in the instance’s `config.yaml`, with the lambdas that may open it. Listing a name does not give access by itself.
 - Logs and output are kept by the host, where the owner can read them (see [How long things are kept](30-data.md#how-long-things-are-kept)). Instance admins see [the errors of their own instance](22-everyday-management.md#errors-for-instance-admins), without the output.
 
 ## Removing a user

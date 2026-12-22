@@ -15,7 +15,20 @@ Every setting in one place. The other parts explain why each one exists.
 
 - Every key is optional unless the table says otherwise.
 - A key the host does not know gives a warning and is ignored. A wrong value stops only that one page, lambda, app or collection from being saved or released, and the host says which line it is on.
-- **Tokens and passwords**: the host’s own, such as its Pushover app token, go in the host’s `config.yaml`, which only the owner can open and which is never in Git. They never go in a page’s, lambda’s or repo’s `config.yaml`, because those files are committed. A lambda lists only the names of its [secrets](21-people-and-permissions.md#limits-and-secrets) there.
+
+### Keys and tokens
+
+Every key, token and password that the owner or an instance admin enters goes in a `config.yaml` on the host, like any other setting. There is no separate file for secrets.
+
+| What | Which file |
+| --- | --- |
+| A key for the whole host or for every app, such as Hugging Face, Pushover, a Git access token, or the client ID and secret for Google sign-in | The host’s |
+| A key for one instance only | That instance’s |
+
+- **Not in a repo**: the `config.yaml` of a page, lambda or repo is committed to Git, so it holds only the names of the keys it needs.
+- **Reading them**: the files are plain text that only the host’s own account on the machine can read. A lambda never sees the file. It asks for a key by name, and the host gives it only the ones it may use.
+- **On the screens**, which edit the same files, a value shows as dots until someone who may change it asks to see it. The API can set a value but never returns one, and no value goes in a log.
+- **Kept by the host itself**, because nobody types them into a setting: the keys the host makes, each person’s own keys and passwords, and the tokens that come back when a person connects an account.
 
 ## Page
 
@@ -104,6 +117,12 @@ Who in an instance can open the app is not in this file. An admin sets it on the
 ```yaml
 name: Lab
 limits: {memory: 2GB, running: 10, storage: 2GB}
+secrets:
+  shop_signing_key:
+    value: "..."
+    lambdas: [tools/lambdas/mark-paid]
+service_keys:
+  hugging_face: "..."
 ```
 
 | Key | What it sets | Default |
@@ -120,6 +139,8 @@ limits: {memory: 2GB, running: 10, storage: 2GB}
 | `offline.mode` | `edit`, `read` or `off`, for every app in the instance | `edit` |
 | `offline.keep_for` | How long data saved on a device opens without reaching the host | 7 days |
 | `offline.max_size` | The most space one device uses for the instance | 500 MB |
+| `secrets` | The values of the [secrets](21-people-and-permissions.md#limits-and-secrets) its lambdas need. Each has a `value` and the `lambdas` that may open it | None |
+| `service_keys` | The instance’s own keys for [services that use a key](44-outside-services.md#services-that-use-a-key), by the name of the service | None, so the host’s are used |
 | `encryption.host_escrow`, `encryption.show_escrow` | As for the host, for this instance only. Only the owner can change these | The host’s |
 
 ## Collection
@@ -162,9 +183,25 @@ written_by: [tools/lambdas/play-turn]
 
 ## Host
 
+```yaml
+repos:
+  tools:
+    address: https://github.com/example/tools.git
+    token: "..."
+services:
+  hugging_face:
+    key: "..."
+  google:
+    client_id: "..."
+    client_secret: "..."
+```
+
 | Area | What it sets | Default |
 | --- | --- | --- |
 | Address | The one address for the host and every app, already added in Cloudflare. Required. Browsers tie passkeys and saved keys to it, so changing it later loses both for everyone | |
+| Repos | Each repo’s name, address and access token, how the host hears about new commits (a webhook, a timer or both), and whether it watches for new folders | None |
+| Services | The [outside services](44-outside-services.md#connected-accounts) that lambdas can use: sign-in and token addresses, client ID and client secret, or the host’s own key and its daily limit | None |
+| Incoming webhooks | For each one, its lambda, instance, collections, rate limit and size limit, and whether it waits for the lambda | None |
 | Cloudflare’s limits | The longest wait for an answer, the size of each upload piece, and the time between heartbeats on a stream | 100 seconds, 8 MB, 20 seconds |
 | Sandboxes | The runner, and the most memory and CPU all sandboxes use together | Firecracker; 8 GB and 4 threads on the first machine |
 | Nested calls | The part of that memory kept for them, and how deep they can go | 2 GB, 5 deep |
@@ -198,10 +235,10 @@ The first machine’s numbers are starting points. It had 27 GB of memory free a
 
 ## Set on a screen, not in a file
 
+These are about particular people, or happen once, so the host keeps them as records.
+
 | What | Where |
 | --- | --- |
-| How the host hears about new commits (a webhook, a timer or both), and whether it watches a repo for new folders | Repos and releases |
-| An incoming webhook’s instance, collections, rate limit and size limit, and whether it waits for the lambda | Webhooks and services |
 | Who can open each app in an instance | People |
 | A person’s role and end date, and invites | People |
 | Announcements and planned maintenance | Host, or Instance for an announcement in one |

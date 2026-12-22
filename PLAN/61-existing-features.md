@@ -19,7 +19,7 @@ The go-webserver template and the webserver-spec skill already give each app the
 | Background | Named jobs on a schedule, Jobs screen, signed webhooks with an outbox, activity log with search and redaction | Lambdas’ async jobs and schedules use this |
 | Live | Server-sent events, `changes` topics for live screens | Backs watch, pub-sub and presence |
 | Ops | Maintenance mode, `/metrics` (Prometheus), health check, scheduled backups, per-instance export and restore, clean stop | One place for every app. Maintenance can be [planned ahead](22-everyday-management.md#announcements-and-planned-maintenance) |
-| Config | `config.yaml` + `defaults.yaml`, apply modes, live reload, Settings screen | Host-wide; lambdas and pages keep their own `config.yaml` |
+| Config | `config.yaml` + `defaults.yaml`, apply modes, live reload, Settings screen | The same, with every setting and key in the `config.yaml` files on the host. Lambdas and pages keep their own in their repo, without keys |
 | Frontend | Themes, `language.yaml` (all strings), shortcuts, undo, asset freshness, live reload, page-event tracking, About and announcement | Given to every UI page by the client library (see [Look, text and shortcuts](13-ui-pages.md#look-text-and-shortcuts)). Undo covers every change and works across devices (see [Undo and history](33-undo-and-history.md)) |
 | Docs | `/api/api.json` (OpenAPI), `api.md`, docs pages | Made for each lambda from its describe verb |
 | CLI | `manage` commands, control socket, Docker scripts, portable build, demo mode | One CLI for the host |

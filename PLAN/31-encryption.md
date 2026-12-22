@@ -30,7 +30,7 @@ Post-quantum: every wrap to a public key uses a hybrid of X25519 and ML-KEM-768 
 - **Not every passkey can do this**, and some browsers say yes when it does not work. So when a passkey is made, the shell asks it for its secret twice. Only if both answers are the same does it become a device with keys of its own. Otherwise it is used for signing in only, and the person is told that end-to-end docs in a new browser need another device or the recovery key. A passkey is never the only way in, because the recovery key is still offered first.
 - **Removing a member**: see [Key hierarchy](#key-hierarchy-and-instances) below. Old revisions stay under the old key.
 - **Routing metadata stays plaintext**: IDs, owner, collection, revision, timestamps. Doc bodies and file contents do not.
-- **Secrets** for lambdas are host-readable docs, each with its own key, scoped to the lambdas that use them.
+- **Keys and tokens that the owner or an instance admin enters** are not sealed. They are plain text in the `config.yaml` files on the host (see [Keys and tokens](60-config-reference.md#keys-and-tokens)), and encrypted in every backup.
 - **Search and query:** the host can query the body of a host-readable doc, but only the routing metadata of an end-to-end doc. Searching end-to-end bodies happens in the browser, over an index the shell keeps encrypted.
 - **Actions**, which make undo possible, hold old values, so they are sealed like the doc they belong to: with its key for an end-to-end doc, and as a host record otherwise (see [Actions](33-undo-and-history.md#actions)).
 - **Data saved for working offline** is sealed on the device with a key that the browser keeps. End-to-end docs stay under their own keys there too (see [Offline](34-offline.md#working-offline)).
@@ -60,7 +60,7 @@ There are two key trees, and they follow the same nesting as the data: owner, in
 | Level | Host tree (host holds it) | User tree (only devices hold it) | Isolation it gives |
 | --- | --- | --- | --- |
 | Host | `secret.key` | none | Nothing is sealed with it directly; only subkeys |
-| Host records | A BLAKE2b subkey of `secret.key`; seals the host’s own database of people, devices, sessions, apps and repo tokens | none | Kept apart from every instance’s data |
+| Host records | A BLAKE2b subkey of `secret.key`; seals the host’s own database of people, devices, sessions and apps | none | Kept apart from every instance’s data |
 | Instance | Instance root key, a BLAKE2b subkey of `secret.key`; seals that instance’s own database | none | One instance’s key cannot open another’s database. A request’s scope comes from its credential, so it reaches one instance only |
 | User | none | User key pair (X25519 + ML-KEM-768), wrapped once for each of the user’s devices | A new device needs one wrap, not one per doc |
 | Group | none | Group key, wrapped for each member’s user key | Joining a group = one wrap. Leaving = a new group key |

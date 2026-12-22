@@ -2,7 +2,7 @@
 
 ## The host’s screens
 
-The host has one set of screens for everything outside the apps. Home is at `/`, and the others are under `/_host/`. Each person sees only the ones their role allows. Whatever a screen can do, the host’s API can do too.
+The host has one set of screens for everything outside the apps. Home is at `/`, and the others are under `/_host/`. Each person sees only the ones their role allows. Whatever a screen can do, the host’s API can do too. A screen for settings or keys edits the `config.yaml` they are in, so there is only one copy.
 
 | Screen | What it is for | Who sees it |
 | --- | --- | --- |
