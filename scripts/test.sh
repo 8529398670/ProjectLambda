@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# Run every Go test, for this machine's layout and check that the container's
+# builds too.
+set -euo pipefail
+cd "$( dirname "${BASH_SOURCE[0]}" )/.."
+
+go vet ./...
+go vet -tags container ./...
+go test -race ./...

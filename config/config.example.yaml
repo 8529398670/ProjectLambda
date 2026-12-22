@@ -1,0 +1,32 @@
+# The host's settings. The host's own copy is config/config.yaml, which is
+# never committed. Everything but the address can be left out, and then has the
+# value shown here. The host reads the file when it starts.
+#
+# Sizes are written as 500KB, 1MB or 2GB (1 MB is 1,000,000 bytes), and times as
+# 30s, 30m, 12h or 7d.
+
+address: ""                 # required: the one address of the host, such as https://lambda.example.com
+listen:
+  port: 7363                # on 127.0.0.1, where the tunnel sends its requests
+  trusted_proxies: [127.0.0.1, 172.31.27.1]  # where the tunnel's requests come from; only these are believed about the visitor's address
+repos:
+  test-apps: {folder: ./test-apps}  # a name, and the folder with its pages and lambdas
+sandboxes:
+  runner: process           # how lambdas run; process is the only one so far, and it is not a sandbox
+signing_in:
+  tries: 60                 # how often one visitor address can try a sign-in link in a minute
+  link_lasts: 30m           # how long a sign-in link works
+sizes:
+  doc: 1MB                  # the largest doc
+  call: 6MB                 # the largest request, and the largest answer of a lambda
+  batch: 500                # the most changes in one batch
+disk: 1GB                   # the most that the data folder may take
+docker:                     # read only by the scripts in docker/
+  bind_address: 127.0.0.1   # where the container's port is published
+  network: projectlambda-net  # the container's own network
+  subnet: 172.31.27.0/24    # the addresses of that network
+  gateway: 172.31.27.1      # the machine's address in it; also belongs in listen.trusted_proxies
+  memory: 512MB             # the most memory the container gets
+  cpus: 1                   # the most processors it gets
+  pids: 128                 # the most processes it can have
+  data_dir: ./data          # the folder with everything the host stores

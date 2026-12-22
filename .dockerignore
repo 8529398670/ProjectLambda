@@ -1,0 +1,18 @@
+# What the image build does not get. The settings and the secret key are
+# mounted when the container runs, and never go into an image.
+.git
+.gitignore
+.dockerignore
+.run/
+data/
+dist/
+*.db
+**/secret.key
+**/secret.key.*
+config/config.yaml
+config/config.yaml.*
+*.md
+PLAN/
+docker/
+scripts/
+tests/
