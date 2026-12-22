@@ -75,4 +75,4 @@ Every setting in one place, and what was carried over from existing projects.
 
 | File | Sections |
 | --- | --- |
-| [Build order and later](90-build-order-and-later.md) | [The two test apps](90-build-order-and-later.md#the-two-test-apps), [How each step goes](90-build-order-and-later.md#how-each-step-goes), [Build order](90-build-order-and-later.md#build-order), [Later](90-build-order-and-later.md#later) |
+| [Build order and later](90-build-order-and-later.md) | [The two test apps](90-build-order-and-later.md#the-two-test-apps), [How each step goes](90-build-order-and-later.md#how-each-step-goes), [Models and effort](90-build-order-and-later.md#models-and-effort), [Build order](90-build-order-and-later.md#build-order), [Later](90-build-order-and-later.md#later) |

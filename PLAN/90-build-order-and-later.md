@@ -26,6 +26,36 @@ The host is built together with two small apps, so every part is tried in a real
 - Until step 4 is done, the host holds only test data, which can be thrown away after any change. From then on it holds real data, and the rules in [Data without versions](30-data.md#data-without-versions) apply.
 - The two apps are simply changed along with the host. Nothing is kept only so that an older version of them still works.
 
+## Models and effort
+
+Each step is planned, built and reviewed by Claude Code, with these settings:
+
+| Part of a step | Model | Effort | Session |
+| --- | --- | --- | --- |
+| Plan it | Opus 5.6 | High | A new one for each step |
+| Build it | Opus 5.6 | Medium, or high for the parts below | A new one, which starts from the step’s plan |
+| Repeat a pattern that already has a finished example, run tests, fix simple failures | Sonnet subagents | Their default | Inside the build session |
+| Review it | Opus 5.6 | High | A new one, so it does not lean on the builder’s reasoning |
+| Fix the plan after a round | Opus 5.6 | High | The review session |
+
+These parts are built on high, because a mistake there is hard to see and expensive to undo:
+
+| Step | Built on high | The rest, on medium |
+| --- | --- | --- |
+| 1 | The calling contract, the envelope, and the shell’s locked frame | Setup, sign-in screens, collections, TodoBoard |
+| 2 | All of the host’s part: keys, signatures, the sealed connection, keyed calls | TodoBoard’s pages and search |
+| 3 | Firecracker, image builds, the network proxy | Repos, releases, files, jobs, VideoToSlides |
+| 4 | Backup and restore, updates of the host | Undo, history, trash, alerts, exports |
+| 5 | Access rights, group keys, recovery and escrow, offline clashes | Screens, invites, live updates, both apps |
+| 6 | What a key or connector may open, webhooks that add to end-to-end collections | Schedules, notifications, connected accounts, both apps |
+| 7 | The helper and its encrypted packages, mirrors | Everything else |
+| 8 | Checking that all of an app’s data arrived | The moves themselves |
+
+- **One step at a time.** The detailed plan of a step is written only when the one before it is done, because its findings change what comes next.
+- **The step’s plan** is a file in `PLAN/steps/`, such as `PLAN/steps/1.md`. It lists the pieces in the order they are built, the files each one touches, how each is tested, and which effort it needs. The build session keeps it up to date with what is finished, so a new session can carry on from it.
+- **The review** checks the code against the step’s “Done when” and the parts of the plan it links to, and tries both apps itself. For steps 2, 3 and 5 it also tries to break in: to read a doc without its key, to leave the sandbox, and to reach another account’s data.
+- **When medium is not enough**: if the same problem survives two attempts, that piece goes to high.
+
 ## Build order
 
 ### 1. Smallest working host
