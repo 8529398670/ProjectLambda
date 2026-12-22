@@ -32,13 +32,13 @@ Each page of an app is a path after the app’s slug. The rest of the path says 
 
 `lambda.example.com/todo/reports/item-asdf/<uuid>/`
 
-- **Clean paths only.** The address never uses `?` or `#` to say what is on screen. The `#` is only for the secret part of a link, such as a sign-in link or a view link, because browsers never send that part to the host or to Cloudflare. Only the shell reads it, never the page (see [The sealed connection](31-encryption.md#the-sealed-connection)).
+- **Clean paths only.** The address never uses `?` or `#` to say what is on screen. The `#` is only for the secret part of a link, such as a sign-in link or a view link, because browsers never send that part to the host or to Cloudflare. Only the shell reads it, never the page (see [The sealed connection](10-encryption.md#the-sealed-connection)).
 - **Which instance**: an app that more than one instance has needs to know which one a link is for. A plain address, such as the one above, means the first instance in the app’s list. Any other is named right after the slug by its short name: `/todo/~family/reports/...`. Reloading or sharing a page therefore never lands in the wrong one, and two tabs can show two instances. The slug alone, `/todo`, opens the one the person used last, or the first one in the list that they are in. The client library reads this part and adds it to the links it makes, so a page never handles it.
-- **Which account**: a link never says which of the [owner’s own accounts](21-people-and-permissions.md#the-owners-own-accounts) it was made in. The shell works that out.
-- **Any link can be shared.** The link gives no access by itself. Someone signed in with the right permission sees the same view. Someone signed out signs in first and then lands on that address. Anyone else gets a no-access page, which is the same whether or not the item exists. It has a button to [ask for access](22-everyday-management.md#asking-for-access), which gives nothing away either.
+- **Which account**: a link never says which of the [owner’s own accounts](07-people-and-permissions.md#the-owners-own-accounts) it was made in. The shell works that out.
+- **Any link can be shared.** The link gives no access by itself. Someone signed in with the right permission sees the same view. Someone signed out signs in first and then lands on that address. Anyone else gets a no-access page, which is the same whether or not the item exists. It has a button to [ask for access](08-everyday-management.md#asking-for-access), which gives nothing away either.
 - **Finding the page**: the host takes off the slug and the instance’s name, if there is one, and picks the page with the longest matching path. The client library hands the page the rest of the path. When the page moves to another view, it tells the library, and the address changes to match. Back and forward hand the page the earlier path.
 - **The ID decides.** The readable part (`item-asdf`) is only for people, so a link still works after the item is renamed. The host can see paths, so for an end-to-end doc the address holds only the ID, never its title.
-- **Page files** do not load from these paths. They have an address of their own (see [The shell](13-ui-pages.md#the-shell)), so `style.css` always loads from the page’s own folder, and the page does not need to know which path it was given.
+- **Page files** do not load from these paths. They have an address of their own (see [The shell](04-ui-pages.md#the-shell)), so `style.css` always loads from the page’s own folder, and the page does not need to know which path it was given.
 - A page’s path cannot start with `/~`.
 - A page opens only through an app. An app can hold just one page.
 
@@ -48,14 +48,14 @@ All traffic reaches the host through a Cloudflare tunnel, always. It needs one r
 
 - **Only the tunnel can connect**: the host is reachable only on its own machine (127.0.0.1), never on the network. In Docker it also gets a Docker network of its own. The live apps share one, and there any of them could connect to the host directly and skip the tunnel.
 - **Visitor addresses**: every request seems to come from the tunnel, so the host reads the visitor’s real address from the `CF-Connecting-IP` header, and accepts that header only from the tunnel. In Docker, the tunnel’s requests arrive from the gateway address of the host’s own Docker network. Rate limits and sign-in guessing limits use it.
-- **Sealed inside**: what the shell and the host send each other is sealed once more, so Cloudflare carries it but cannot read it (see [The sealed connection](31-encryption.md#the-sealed-connection)).
+- **Sealed inside**: what the shell and the host send each other is sealed once more, so Cloudflare carries it but cannot read it (see [The sealed connection](10-encryption.md#the-sealed-connection)).
 - **Cookies stay Secure**: the browser always sees HTTPS, even though the host receives plain HTTP.
 
-- **Cloudflare keeps no copies**: by default it [caches files by their extension](https://developers.cloudflare.com/cache/concepts/default-cache-behavior/), so it could hand a page’s `app.js` to someone who is signed out. The host marks every answer `Cache-Control: private`, with `no-cache` for page files and `no-store` for everything else. Only the browser keeps page files, and it checks with the host before using them again. The one exception is the sealed copy the shell keeps for [working offline](34-offline.md#working-offline).
+- **Cloudflare keeps no copies**: by default it [caches files by their extension](https://developers.cloudflare.com/cache/concepts/default-cache-behavior/), so it could hand a page’s `app.js` to someone who is signed out. The host marks every answer `Cache-Control: private`, with `no-cache` for page files and `no-store` for everything else. Only the browser keeps page files, and it checks with the host before using them again. The one exception is the sealed copy the shell keeps for [working offline](13-offline.md#working-offline).
 
 The tunnel sets two limits that the host works within. Both are settings in the host’s `config.yaml`, in case Cloudflare changes them.
 
 | Cloudflare’s limit | What the host does |
 | --- | --- |
 | [100 MB per request](https://developers.cloudflare.com/support/troubleshooting/http-status-codes/4xx-client-error/error-413/) on the Free and Pro plans | Uploads go in small pieces, 8 MB each by default |
-| [125 seconds](https://developers.cloudflare.com/fundamentals/reference/connection-limits/) for an answer | A call that waits for its result gets 100 seconds at most. Anything longer is a job (see [Long jobs](40-calls-and-jobs.md#long-jobs)). Streams send a small heartbeat every 20 seconds, so they never look idle |
+| [125 seconds](https://developers.cloudflare.com/fundamentals/reference/connection-limits/) for an answer | A call that waits for its result gets 100 seconds at most. Anything longer is a job (see [Long jobs](17-calls-and-jobs.md#long-jobs)). Streams send a small heartbeat every 20 seconds, so they never look idle |

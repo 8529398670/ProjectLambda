@@ -2,19 +2,19 @@
 
 ## Runtimes and dependencies
 
-Each lambda brings its own dependencies inside its image: in its folder, in a [shared folder](11-functions-and-repos.md#shared-code) it lists, or installed by its `Dockerfile`. The host never installs packages for a language. Image layers are cached by content hash, so lambdas with the same base and dependencies share them on disk.
+Each lambda brings its own dependencies inside its image: in its folder, in a [shared folder](02-functions-and-repos.md#shared-code) it lists, or installed by its `Dockerfile`. The host never installs packages for a language. Image layers are cached by content hash, so lambdas with the same base and dependencies share them on disk.
 
 ## Updates
 
 The host reads functions from any Git remote (GitHub is the default), and the Git hash is the version and the checksum. Functions get updated again and again, so the host must know what changed.
 
-- Each folder has its own Git tree hash. After a push, the host rebuilds only the functions whose hash changed, or that list a [shared folder](11-functions-and-repos.md#shared-code) whose hash changed.
+- Each folder has its own Git tree hash. After a push, the host rebuilds only the functions whose hash changed, or that list a [shared folder](02-functions-and-repos.md#shared-code) whose hash changed.
 - The hash is Git's own, not the Git host’s. Git computes it from file contents, so the host recomputes it after a pull and compares.
 - If the remote changed any file, the hashes do not match.
 
 * The host runs the latest commit by default. A `config.yaml` can pin a lambda to an older commit.
 * The host learns of new commits by a push webhook from the Git host, by polling on a timer, or both. Each is configurable per repo.
-* The owner adds repos through a page on the host or by API. Private repos need an access token for that Git host. It goes in the host’s `config.yaml` with the rest of the repo’s settings (see [Keys and tokens](60-config-reference.md#keys-and-tokens)). Only the host uses it, to fetch that repo, and no page or lambda ever gets it. It should be read-only and limited to that repo where the Git host allows it.
+* The owner adds repos through a page on the host or by API. Private repos need an access token for that Git host. It goes in the host’s `config.yaml` with the rest of the repo’s settings (see [Keys and tokens](24-config-reference.md#keys-and-tokens)). Only the host uses it, to fetch that repo, and no page or lambda ever gets it. It should be read-only and limited to that repo where the Git host allows it.
 
 ### Security updates
 
@@ -32,10 +32,10 @@ A lambda that nobody edits would otherwise keep the same base image and packages
 
 ### Safe releases
 
-- Dockerfile builds run inside a throwaway sandbox with limits on time, memory and network, never directly on the host. A build runs code from the repo (see [Building images](41-sandbox.md#building-images)).
+- Dockerfile builds run inside a throwaway sandbox with limits on time, memory and network, never directly on the host. A build runs code from the repo (see [Building images](18-sandbox.md#building-images)).
 - Every page and lambda has its own live version. A new version takes traffic only after it builds and passes its health check. If it fails, the last good version keeps running and the owner is notified.
-- The health check runs the lambda with the sample input under `health` in its `config.yaml`, as the test user in the [test instance](21-people-and-permissions.md#the-test-instance), so it never touches real data. Calls to outside services are real, so the sample must be safe to run at any time. With no sample, the host only checks that the image builds and `main` can be run, so a lambda is never called by surprise.
-- **A lambda for a person’s computer** is checked on the host’s own [WebAssembly runner](41-sandbox.md#the-webassembly-runner). There is no folder, device or printer there, so those verbs fail with `not_approved`, and the check is only that the code loads. Once it passes, the host makes the [encrypted package](43-on-your-computer.md#encrypted-until-it-runs) and records its SHA-512. A job already running on a computer finishes on its old version.
+- The health check runs the lambda with the sample input under `health` in its `config.yaml`, as the test user in the [test instance](07-people-and-permissions.md#the-test-instance), so it never touches real data. Calls to outside services are real, so the sample must be safe to run at any time. With no sample, the host only checks that the image builds and `main` can be run, so a lambda is never called by surprise.
+- **A lambda for a person’s computer** is checked on the host’s own [WebAssembly runner](18-sandbox.md#the-webassembly-runner). There is no folder, device or printer there, so those verbs fail with `not_approved`, and the check is only that the code loads. Once it passes, the host makes the [encrypted package](20-on-your-computer.md#encrypted-until-it-runs) and records its SHA-512. A job already running on a computer finishes on its old version.
 - A page has no code to run on the host, so its check is that `index.html` is there, its `config.yaml` is valid and the lambdas it lists exist.
 
 #### What goes live together
@@ -56,10 +56,10 @@ An update to the host touches every app at once, so it needs its own steps. On t
 
 1. **Build and test** the new version while the old one keeps running. The tests for the calling contract run here, so an update cannot break existing pages or lambdas unnoticed. If anything fails, it stops here and nothing has changed.
 2. **Take a backup**, which stays on the machine until a later one has reached Google Drive.
-3. **Wait for keyed jobs, with everything else still working.** They cannot be saved, so they get up to 10 minutes to finish, and a new one gets 503 with Retry-After. Ordinary calls, other jobs, schedules and always-on lambdas carry on. Only when that wait is over do running jobs and always-on lambdas stop at a saved point, within 30 seconds, and carry on after the update (see [Long jobs](40-calls-and-jobs.md#long-jobs)). New jobs wait in the queue from then on.
+3. **Wait for keyed jobs, with everything else still working.** They cannot be saved, so they get up to 10 minutes to finish, and a new one gets 503 with Retry-After. Ordinary calls, other jobs, schedules and always-on lambdas carry on. Only when that wait is over do running jobs and always-on lambdas stop at a saved point, within 30 seconds, and carry on after the update (see [Long jobs](17-calls-and-jobs.md#long-jobs)). New jobs wait in the queue from then on.
 4. **Swap**: from here new calls get 503 with Retry-After. Calls already running get up to 100 seconds to finish, the most any of them may take. Then the old version stops and the new one starts on the same data. The two never run together, because only one can have the data open.
-5. **Check** that the new version starts, opens its data, signs in the test user and runs a test lambda in the [test instance](21-people-and-permissions.md#the-test-instance), all within 60 seconds by default. No one else’s calls are let in yet.
-6. **Open up, or go back.** If the check passes, calls are let in. If not, the old version starts again on the same data and the owner is told. Nothing needs converting back (see [Data without versions](30-data.md#data-without-versions)).
+5. **Check** that the new version starts, opens its data, signs in the test user and runs a test lambda in the [test instance](07-people-and-permissions.md#the-test-instance), all within 60 seconds by default. No one else’s calls are let in yet.
+6. **Open up, or go back.** If the check passes, calls are let in. If not, the old version starts again on the same data and the owner is told. Nothing needs converting back (see [Data without versions](09-data.md#data-without-versions)).
 
 - **What people see**: apps pause only during the swap and the check. The client library tries each refused call again by itself, with the same idempotency key, so a page waits a moment instead of showing an error. While neither version is running, Cloudflare answers 502, and the client library treats that the same way.
 - The old version’s image is always kept, so going back never needs a rebuild.
@@ -69,4 +69,4 @@ An update to the host touches every app at once, so it needs its own steps. On t
 
 ### Updating the helper
 
-The helper on each linked computer checks for a new build soon after it starts, and then every hour. The development machine builds and signs it, because the signing key is never on the host, and [copies it to the host](43-on-your-computer.md#getting-a-new-helper-to-the-host). The helper checks the signature and the SHA-512, waits for its running jobs to finish or save their place, swaps itself and starts again. If the new one does not start and reach the host, it goes back to the old one.
+The helper on each linked computer checks for a new build soon after it starts, and then every hour. The development machine builds and signs it, because the signing key is never on the host, and [copies it to the host](20-on-your-computer.md#getting-a-new-helper-to-the-host). The helper checks the signature and the SHA-512, waits for its running jobs to finish or save their place, swaps itself and starts again. If the new one does not start and reach the host, it goes back to the old one.

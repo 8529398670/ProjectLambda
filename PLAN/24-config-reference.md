@@ -46,7 +46,7 @@ allowed_hosts: [tiles.example.com]
 | --- | --- | --- |
 | `lambdas` | The lambdas the page can call | None |
 | `collections` | The collections it uses itself, each `read` or `write`. What its lambdas use is in their own files | None |
-| `shared` | The [shared folders](11-functions-and-repos.md#shared-code) it uses | None |
+| `shared` | The [shared folders](02-functions-and-repos.md#shared-code) it uses | None |
 | `allowed_hosts` | The other sites it may load images, media, fonts and styles from, and send requests to | None |
 | `browser` | The browser features it may ask the person for, such as `camera`, `microphone`, `location` and `clipboard` | None |
 | `wasm` | Whether it may run WebAssembly | `false` |
@@ -68,23 +68,23 @@ health: {title: "Test card"}
 | Key | What it sets | Default |
 | --- | --- | --- |
 | `alias` | A readable name in place of the folder path | The folder path |
-| `run` | `fresh`: a new sandbox for each call. `warm`: kept between calls from the same user who came in the same way (see [Calls](40-calls-and-jobs.md#calls)). `always`: stays running, one copy per instance (see [Always-on lambdas](40-calls-and-jobs.md#always-on-lambdas)) | `fresh` |
+| `run` | `fresh`: a new sandbox for each call. `warm`: kept between calls from the same user who came in the same way (see [Calls](17-calls-and-jobs.md#calls)). `always`: stays running, one copy per instance (see [Always-on lambdas](17-calls-and-jobs.md#always-on-lambdas)) | `fresh` |
 | `jobs_only` | Always gives back a job ID, even to a `call` | `false` |
-| `undo` | The lambda that undoes and redoes what this one did (see [Actions by lambdas](33-undo-and-history.md#actions-by-lambdas)) | None, so the host undoes only its doc changes |
+| `undo` | The lambda that undoes and redoes what this one did (see [Actions by lambdas](12-undo-and-history.md#actions-by-lambdas)) | None, so the host undoes only its doc changes |
 | `timeout` | The longest a waiting call may take | 100 seconds, which is also the most |
 | `max_run` | The longest a job may take | 15 minutes, up to the owner’s cap |
 | `retries` | How many times to try again after a failure | 0 |
 | `lambdas` | The lambdas it calls | None |
-| `collections` | The collections it uses, each `read` or `write` (see [Calls](40-calls-and-jobs.md#calls)) | None, so only those its caller can reach |
-| `shared` | The [shared folders](11-functions-and-repos.md#shared-code) it uses | None |
-| `accounts` | The connected services it uses, and the access it needs from each, or `key` for a [service that uses a key](44-outside-services.md#services-that-use-a-key) | None |
+| `collections` | The collections it uses, each `read` or `write` (see [Calls](17-calls-and-jobs.md#calls)) | None, so only those its caller can reach |
+| `shared` | The [shared folders](02-functions-and-repos.md#shared-code) it uses | None |
+| `accounts` | The connected services it uses, and the access it needs from each, or `key` for a [service that uses a key](21-outside-services.md#services-that-use-a-key) | None |
 | `allowed_hosts` | The outside hosts it may reach | None |
 | `secrets` | The names of the secrets it needs, never the values | None |
 | `memory`, `cpu` | What its sandbox gets | The owner’s default, up to the user’s cap |
 | `scratch` | The size of its temporary disk | No disk |
 | `ready` | `auto`, `always` or `never` keep a sandbox ready | `auto` |
 | `runner` | Which sandbox runner to use | The host’s, or WebAssembly for a `main.wasm` or `main.js` |
-| `runs_on` | `host`, or `computer` for the person’s own (see [Lambdas on your own computer](43-on-your-computer.md)). `computer` needs a `main.wasm` or `main.js`, and cannot be used with `secrets` | `host` |
+| `runs_on` | `host`, or `computer` for the person’s own (see [Lambdas on your own computer](20-on-your-computer.md)). `computer` needs a `main.wasm` or `main.js`, and cannot be used with `secrets` | `host` |
 | `computer` | With `runs_on: computer`, what it asks the person for: `folders` (each `read` or `write`), `addresses` and `print` | Nothing |
 | `wait_for_computer` | How long a job waits for a computer that is off | 7 days |
 | `input`, `output` | What it takes and returns, as JSON Schema (version 2020-12) | None, so nothing is checked |
@@ -96,18 +96,18 @@ health: {title: "Test card"}
 
 ## App
 
-An example is in [Setting up an app](11-functions-and-repos.md#setting-up-an-app).
+An example is in [Setting up an app](02-functions-and-repos.md#setting-up-an-app).
 
 | Key | What it sets | Default |
 | --- | --- | --- |
 | `name` | The app’s name. Required | |
 | `pages` | Which page is on which path. At least one is required | |
-| `slug` | Its place in the host’s address, such as `/todo` (see [One address](12-routes-and-addresses.md#one-address)) | Made from the name |
-| `instances` | Who has the app, by short name. Plain links open the first one (see [Page addresses](12-routes-and-addresses.md#page-addresses)) | None |
+| `slug` | Its place in the host’s address, such as `/todo` (see [One address](03-routes-and-addresses.md#one-address)) | Made from the name |
+| `instances` | Who has the app, by short name. Plain links open the first one (see [Page addresses](03-routes-and-addresses.md#page-addresses)) | None |
 | `lambdas` | Lambdas to show with the app and offer on its Claude connector | Only those its pages list |
 | `icon`, `color`, `description` | How it looks on the home screen | Plain |
 | `listed` | Whether it shows on the home screen | `true` |
-| `offline` | `edit`, `read` or `off` (see [What an admin can set](34-offline.md#what-an-admin-can-set)) | `edit`. The strictest of the app, instance and collection wins |
+| `offline` | `edit`, `read` or `off` (see [What an admin can set](13-offline.md#what-an-admin-can-set)) | `edit`. The strictest of the app, instance and collection wins |
 | `links` | Other links to show with it, such as its repo or its board | None |
 
 Who in an instance can open the app is not in this file. An admin sets it on the host’s screen, for their own instance.
@@ -139,9 +139,9 @@ service_keys:
 | `offline.mode` | `edit`, `read` or `off`, for every app in the instance | `edit` |
 | `offline.keep_for` | How long data saved on a device opens without reaching the host | 7 days |
 | `offline.max_size` | The most space one device uses for the instance | 500 MB |
-| `secrets` | The values of the [secrets](21-people-and-permissions.md#limits-and-secrets) its lambdas need. Each has a `value` and the `lambdas` that may open it | None |
-| `service_keys` | The instance’s own keys for [services that use a key](44-outside-services.md#services-that-use-a-key), by the name of the service | None, so the host’s are used |
-| `encryption.level` and its four details | As for the host, for this instance only. Only the owner sees and changes them (see [The overall pick](31-encryption.md#the-overall-pick)) | The host’s |
+| `secrets` | The values of the [secrets](07-people-and-permissions.md#limits-and-secrets) its lambdas need. Each has a `value` and the `lambdas` that may open it | None |
+| `service_keys` | The instance’s own keys for [services that use a key](21-outside-services.md#services-that-use-a-key), by the name of the service | None, so the host’s are used |
+| `encryption.level` and its four details | As for the host, for this instance only. Only the owner sees and changes them (see [The overall pick](10-encryption.md#the-overall-pick)) | The host’s |
 
 ## Collection
 
@@ -164,22 +164,22 @@ written_by: [tools/lambdas/play-turn]
 | Key | What it sets | Default |
 | --- | --- | --- |
 | `name` | Its name, which is unique in the instance. Required | |
-| `written_by` | The only lambdas that can change docs here. People can then only read (see [Collections that only lambdas write](30-data.md#collections-that-only-lambdas-write)) | None, so people change docs as each one is shared |
+| `written_by` | The only lambdas that can change docs here. People can then only read (see [Collections that only lambdas write](09-data.md#collections-that-only-lambdas-write)) | None, so people change docs as each one is shared |
 | `new_docs.seen_by` | `maker`, `group` or `everyone`. With `written_by`, `maker` is whoever started the call, and `nobody` is allowed too | `maker` |
 | `new_docs.others_can` | What people other than the maker can do with a new doc: `read`, `add` (to its lists) or `change` (which includes deleting). Not used with `written_by` | With `group`, what the group lets each member do. With `everyone`, `read` |
 | `new_docs.group` | With `group`, the one used when a new doc names none | None, so the doc has to name one |
-| `new_docs.encryption` | `end-to-end` or `host-readable` (see [Which mode to pick](31-encryption.md#which-mode-to-pick)). With `written_by`, always `host-readable`. Where the [overall pick](31-encryption.md#the-overall-pick) lets the host open nothing, only `end-to-end` | `end-to-end` |
+| `new_docs.encryption` | `end-to-end` or `host-readable` (see [Which mode to pick](10-encryption.md#which-mode-to-pick)). With `written_by`, always `host-readable`. Where the [overall pick](10-encryption.md#the-overall-pick) lets the host open nothing, only `end-to-end` | `end-to-end` |
 | `can_add` | The roles or groups that can add docs. Not used with `written_by` | Everyone except viewers |
-| `indexes.filter`, `indexes.text` | The fields to keep ready for filters and sorting, and for text search. A field inside another is named by its [path](30-data.md#data-without-versions) | None |
+| `indexes.filter`, `indexes.text` | The fields to keep ready for filters and sorting, and for text search. A field inside another is named by its [path](09-data.md#data-without-versions) | None |
 | `storage` | With `written_by`, how much the collection can store. Only the owner can set more than the default | The host’s limit for one person |
 | `join_saves` | How long one person’s saves of the same doc count as one old copy. `0` keeps every save | 5 minutes |
 | `keep_copies` | How long old copies of docs are kept | All for 30 days, then one a day for a year |
 | `keep_undo` | How long actions can be undone and seen in the history | 30 days |
 | `keep_trash` | How long the trash is kept | 30 days |
-| `delete_after` | How long after its last save a doc is deleted (see [Throwaway data](30-data.md#throwaway-data)) | Never |
+| `delete_after` | How long after its last save a doc is deleted (see [Throwaway data](09-data.md#throwaway-data)) | Never |
 | `throwaway` | Keeps no old copies, actions, trash or backups of the docs. Needs `delete_after` | `false` |
 | `offline` | `edit`, `read` or `off`. With `written_by`, `edit` counts as `read` | `edit`, or `off` with `throwaway` |
-| `clash` | What happens when an offline change meets a newer value in the same field: `ask`, `last` or `first` (see [Clashes](34-offline.md#clashes)) | `ask` |
+| `clash` | What happens when an offline change meets a newer value in the same field: `ask`, `last` or `first` (see [Clashes](13-offline.md#clashes)) | `ask` |
 
 ## Host
 
@@ -200,7 +200,7 @@ services:
 | --- | --- | --- |
 | Address | The one address for the host and every app, already added in Cloudflare. Required. Browsers tie passkeys and saved keys to it, so changing it later loses both for everyone | |
 | Repos | Each repo’s name, address and access token, how the host hears about new commits (a webhook, a timer or both), and whether it watches for new folders | None |
-| Services | The [outside services](44-outside-services.md#connected-accounts) that lambdas can use: sign-in and token addresses, client ID and client secret, or the host’s own key and its daily limit | None |
+| Services | The [outside services](21-outside-services.md#connected-accounts) that lambdas can use: sign-in and token addresses, client ID and client secret, or the host’s own key and its daily limit | None |
 | Incoming webhooks | For each one, its lambda, instance, collections, rate limit and size limit, and whether it waits for the lambda | None |
 | Cloudflare’s limits | The longest wait for an answer, the size of each upload piece, and the time between heartbeats on a stream | 100 seconds, 8 MB, 20 seconds |
 | Sandboxes | The runner, and the most memory and CPU all sandboxes use together | Firecracker; 8 GB and 4 threads on the first machine |
@@ -210,7 +210,7 @@ services:
 | Private addresses | The ones on the local network that lambdas, builds and outgoing webhooks may reach | None |
 | Disk | The most disk the host uses, and how much of it is for images | 20 GB on the first machine, 8 GB of it for images |
 | People | The default limits for each user: memory, CPU, running lambdas, storage, requests a minute, and calls and jobs waiting | 2 GB, 2 threads, 10, 2 GB, 600, 1,000 |
-| Signing in | Whether passwords can be used, who must have 2FA (`nobody`, `admins` or `everyone`), how many tries a minute one address gets, how many wrong codes lock an account’s codes and for how long, and how long a [home screen link](20-sign-in.md#on-the-home-screen) and a [link for another device](20-sign-in.md#sign-in-links) work | No; `nobody`; 60; 5, for 15 minutes; 30 minutes each |
+| Signing in | Whether passwords can be used, who must have 2FA (`nobody`, `admins` or `everyone`), how many tries a minute one address gets, how many wrong codes lock an account’s codes and for how long, and how long a [home screen link](06-sign-in.md#on-the-home-screen) and a [link for another device](06-sign-in.md#sign-in-links) work | No; `nobody`; 60; 5, for 15 minutes; 30 minutes each |
 | API keys | How long a new one lasts if its maker does not say, and how long a connector key can go unused before it stops | 90 days, 90 days |
 | View links | How many requests a minute one visitor address gets, how many lambda calls one link can start in a day, and how much its saved results take | 120; 1,000; 50 MB |
 | Jobs | The most a lambda can ask for in `max_run` | 24 hours |
@@ -218,7 +218,7 @@ services:
 | Logs | The most one page or lambda can write in a day in one instance, and the most all logs take together | 10 MB, 1 GB |
 | Locks | How long one lasts if it is not renewed | 30 seconds |
 | Linked computers | Whether people can link one, how many each, and the most memory and CPU one run may use there | Yes; 5; 1 GB and 1 CPU |
-| Sizes | The largest doc, call, batch, entry, message and job note | See [Size limits](30-data.md#size-limits) |
+| Sizes | The largest doc, call, batch, entry, message and job note | See [Size limits](09-data.md#size-limits) |
 | Queries | The most docs one can read when no index fits | 10,000 |
 | Updates | How often images are rebuilt, the hosts a build may reach, how many builds run at once, and the most time, download and disk one gets | Monthly; the usual package sites; 1; 10 minutes, 2 GB, 4 GB |
 | Updating the host | How long it waits for keyed jobs, and how long the check may take | 10 minutes, 60 seconds |
@@ -229,7 +229,7 @@ services:
 | Invites | How long one lasts if its maker does not say | 7 days |
 | Asking for access | How many times a day one person can ask | 10 |
 | Backups | Where they go, and how many are kept | Google Drive; 7 daily, 4 weekly and 12 monthly |
-| Encryption | `encryption.level`: the [overall pick](31-encryption.md#the-overall-pick), `private`, `balanced` or `convenient`. Four details follow it unless they are set too: `encryption.host_access` and `encryption.key_access` (`none`, `chosen` or `all`), `encryption.owner_recovery` (`true` or `false`) and `encryption.show_recovery` (`shown` or `hidden`) | `balanced`; the details follow it |
+| Encryption | `encryption.level`: the [overall pick](10-encryption.md#the-overall-pick), `private`, `balanced` or `convenient`. Four details follow it unless they are set too: `encryption.host_access` and `encryption.key_access` (`none`, `chosen` or `all`), `encryption.owner_recovery` (`true` or `false`) and `encryption.show_recovery` (`shown` or `hidden`) | `balanced`; the details follow it |
 | Tests | The machine with KVM that Firecracker tests run on | None |
 | Restore test | The machine that holds the backup key and tests the latest backup, how often, and how many backups it keeps out of the EliteDesk’s reach | None; weekly; 4 |
 | Watching the host | The machine that checks that the host is up, and how often | None; every 5 minutes |
@@ -246,6 +246,6 @@ These are about particular people, or happen once, so the host keeps them as rec
 | A person’s role and end date, and invites | People |
 | Announcements and planned maintenance | Host, or Instance for an announcement in one |
 | One person’s own limits | People |
-| One person’s own [overall pick](31-encryption.md#the-overall-pick) and its details | Security; only the owner |
-| Whether a person can use [mirrors](35-copies-and-mirrors.md#who-can-use-it), and send copies to another instance. Off for everyone at first | People; only the owner changes it |
+| One person’s own [overall pick](10-encryption.md#the-overall-pick) and its details | Security; only the owner |
+| Whether a person can use [mirrors](14-copies-and-mirrors.md#who-can-use-it), and send copies to another instance. Off for everyone at first | People; only the owner changes it |
 | What a lambda may use on a linked computer, and a lower cap for it | The helper’s own page, on that computer |

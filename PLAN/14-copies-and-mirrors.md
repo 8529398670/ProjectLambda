@@ -9,11 +9,11 @@ A person’s data can be copied or moved to another account, or kept in step wit
 | One-way mirror | The copy follows the original, and the person who receives it can only read it |
 | Two-way mirror | A change on either side shows up on both |
 
-Two people who only need to work on the same doc share it instead (see [Access and sharing](32-access-and-sharing.md)). A mirror is for when each needs a copy of their own, or when they are in different instances.
+Two people who only need to work on the same doc share it instead (see [Access and sharing](11-access-and-sharing.md)). A mirror is for when each needs a copy of their own, or when they are in different instances.
 
 ## Who can use it
 
-**Mirrors are off by default.** The owner switches them on for one person at a time, on the People screen. A mirror needs the switch on for both people. The same switch lets a person send a copy to someone in another instance. There is no setting that turns it on for a whole instance or for everyone. Between two of the [owner’s own accounts](21-people-and-permissions.md#the-owners-own-accounts) it needs no switch, and nothing has to be accepted.
+**Mirrors are off by default.** The owner switches them on for one person at a time, on the People screen. A mirror needs the switch on for both people. The same switch lets a person send a copy to someone in another instance. There is no setting that turns it on for a whole instance or for everyone. Between two of the [owner’s own accounts](07-people-and-permissions.md#the-owners-own-accounts) it needs no switch, and nothing has to be accepted.
 
 | What | Who can do it |
 | --- | --- |
@@ -58,9 +58,9 @@ A duplicate is a new account for a different person, with its own sign-in link a
 
 The person keeps their one account and sign-in. What moves is their place in an instance and what they own there. If they are already in the new instance, the two are joined.
 
-- **Docs that only they can see** go along with the same UUID and the same keys (see [Key hierarchy](31-encryption.md#key-hierarchy-and-instances)). A chosen ID that is taken in the new instance is replaced by the UUID.
+- **Docs that only they can see** go along with the same UUID and the same keys (see [Key hierarchy](10-encryption.md#key-hierarchy-and-instances)). A chosen ID that is taken in the new instance is replaced by the UUID.
 - **Docs that others use too**: the owner picks, for each group or doc, whether it moves, or stays with someone else while the person takes a copy. The default is to stay, so a team never loses its board by surprise.
-- **Everything else** follows [Removing a user](21-people-and-permissions.md#removing-a-user): keys and links stop, connected accounts are disconnected, and groups they leave get a new key. Schedules and triggers move along paused if their lambdas are in an app the new instance has.
+- **Everything else** follows [Removing a user](07-people-and-permissions.md#removing-a-user): keys and links stop, connected accounts are disconnected, and groups they leave get a new key. Schedules and triggers move along paused if their lambdas are in an app the new instance has.
 - **Role**: the owner picks it for the new instance.
 - **Safe to interrupt**: the host writes down each step, and removes nothing from the old instance until everything has arrived. After a restart it finishes the move or puts everything back.
 
@@ -84,7 +84,7 @@ The person keeps their one account and sign-in. What moves is their place in an 
 
 - **Undo** on either side is an ordinary change, so it travels too. Ctrl+Z never undoes something that came in from the other side.
 - **History** shows a change from the other side with the name of whoever made it, and says that it came through a mirror. That name is all either side learns about people in the other instance.
-- **Triggers** are set off by a mirrored change like by any other, and are told that it was one. The change carries its [depth](40-calls-and-jobs.md#calls) along, so two triggers on either side of a mirror cannot set each other off forever.
+- **Triggers** are set off by a mirrored change like by any other, and are told that it was one. The change carries its [depth](17-calls-and-jobs.md#calls) along, so two triggers on either side of a mirror cannot set each other off forever.
 - **When the receiver is out of storage**, new docs wait and changes to existing ones still arrive. Both people are told.
 - **Errors** change nothing. The host tries again, and tells both people if a mirror has been out of step for an hour.
 
@@ -95,7 +95,7 @@ The host cannot read these, so devices do the work.
 - The sender’s device seals the doc or the change to the receiver’s public key, after checking the receiver’s signed device list. The receiver’s device opens it and saves it in their own copy, with a new key and its own signature. The two do not have to be online at the same time.
 - Until both have been online, the copy shows as waiting. A clash is settled by the receiving device, by the same rules as above.
 - No doc key ever leaves its instance.
-- A copy takes the mode of the collection it arrives in. If that one is host-readable, the sender is told before anything is sent. It also follows the [host escrow](31-encryption.md#host-escrow) of the place it arrives in.
+- A copy takes the mode of the collection it arrives in. If that one is host-readable, the sender is told before anything is sent. It also follows the [host escrow](10-encryption.md#host-escrow) of the place it arrives in.
 
 ## Ending a mirror
 
@@ -105,12 +105,12 @@ Either person can end a mirror at any time, and so can the owner. It also ends w
 - Whoever ends it can put their own copies in the trash in the same step. The sender cannot take back what the receiver already has, and the screen says so before a mirror starts.
 - Starting it again is a new offer, which the other person has to accept.
 
-Every copy, move and mirror is in the [activity log](30-data.md#how-long-things-are-kept) of each instance it touches, with who offered it, who accepted and when it ended.
+Every copy, move and mirror is in the [activity log](09-data.md#how-long-things-are-kept) of each instance it touches, with who offered it, who accepted and when it ended.
 
 ## Between two hosts
 
 Copies and moves work between separate hosts through a file. Mirrors do not, because the two hosts would have to trust and reach each other all the time.
 
-- The file is a [sealed export](36-backups-and-exports.md#app-export-and-import) of one person’s data in one instance, without any code. The person can make one for themselves, and the owner can make one for anyone.
+- The file is a [sealed export](15-backups-and-exports.md#app-export-and-import) of one person’s data in one instance, without any code. The person can make one for themselves, and the owner can make one for anyone.
 - The owner of the other host imports it into an account there, with the same preview. End-to-end docs open only for the same person, as with any sealed export.
 - For a move, the owner removes the person from the old host after checking that everything arrived.

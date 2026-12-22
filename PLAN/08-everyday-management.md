@@ -1,6 +1,6 @@
 # Everyday management
 
-What the owner and the admins do day to day, and how the host makes it quick. Who may do what follows the [roles](21-people-and-permissions.md#roles), and everything here can be done through the API too. Every change is in the activity log, with who made it.
+What the owner and the admins do day to day, and how the host makes it quick. Who may do what follows the [roles](07-people-and-permissions.md#roles), and everything here can be done through the API too. Every change is in the activity log, with who made it.
 
 ## Inviting people
 
@@ -21,7 +21,7 @@ An admin makes an invite on the People screen, for their own instance.
 
 ### End dates
 
-A person’s place in an instance can have an end date, for a guest or someone helping for a month. The person and the admins are told 7 days before. On the day, the person’s access to that instance pauses: they cannot open it, and their schedules, triggers, always-on lambdas, API keys, view links and send links there stop. Nothing is deleted or handed over. An admin then picks a later date, which starts all of it again, or [removes the person](21-people-and-permissions.md#removing-a-user).
+A person’s place in an instance can have an end date, for a guest or someone helping for a month. The person and the admins are told 7 days before. On the day, the person’s access to that instance pauses: they cannot open it, and their schedules, triggers, always-on lambdas, API keys, view links and send links there stop. Nothing is deleted or handed over. An admin then picks a later date, which starts all of it again, or [removes the person](07-people-and-permissions.md#removing-a-user).
 
 ## A person’s page
 
@@ -33,7 +33,7 @@ The People screen opens a page for each person, with everything about them in th
 - storage used, with trash, old copies and saved jobs counted apart, and their limits
 - their devices and API keys, by name and last use
 - their schedules, triggers and always-on lambdas
-- for the owner only, their [overall pick](31-encryption.md#the-overall-pick) and whether anything was changed by hand
+- for the owner only, their [overall pick](10-encryption.md#the-overall-pick) and whether anything was changed by hand
 
 An admin sees only their own instance. The owner sees every instance the person is in, on one page. Nobody sees the contents of the person’s docs there, or their titles.
 
@@ -44,14 +44,14 @@ The same page has a button for each of these:
 | Button | What it does |
 | --- | --- |
 | New sign-in link | Makes a link that works once, within a day |
-| Restore their docs | The owner only. Makes a sign-in link that also opens the person’s end-to-end docs on a new device (see [Owner recovery](31-encryption.md#owner-recovery)) |
+| Restore their docs | The owner only. Makes a sign-in link that also opens the person’s end-to-end docs on a new device (see [Owner recovery](10-encryption.md#owner-recovery)) |
 | Reset 2FA | Turns it off, so the person can set it up again |
 | Unlock | Ends the wait after too many wrong codes |
 | Sign out a device | Ends its sessions, and it deletes what it saved at its next contact |
 
 - **Who can**: an admin for viewers and users, an instance admin for admins too, and the owner for everyone. A sign-in covers every instance, so only the owner can do this for someone who is in more than one. Nobody can do it for themselves here.
 - **Never in secret**: the person gets a notification that names who did it and what they did. It stays in their list, and also goes to their devices before any of them is signed out.
-- **A plain sign-in link leaves end-to-end docs shut.** Those still take another device, a passkey, the recovery key, or a restore link from the owner. An admin cannot make one. With [host escrow](31-encryption.md#host-escrow) on, any new sign-in link opens them.
+- **A plain sign-in link leaves end-to-end docs shut.** Those still take another device, a passkey, the recovery key, or a restore link from the owner. An admin cannot make one. With [host escrow](10-encryption.md#host-escrow) on, any new sign-in link opens them.
 
 ### Why can’t they open this?
 
@@ -63,13 +63,13 @@ On a person’s page, an admin picks an app or pastes a link, and the host gives
 
 ## Getting the owner back in
 
-If the owner loses every device, one command on the machine that runs the host makes a new sign-in link. It is the same one that makes the first link on a [new host](50-operations.md#setting-up-the-host):
+If the owner loses every device, one command on the machine that runs the host makes a new sign-in link. It is the same one that makes the first link on a [new host](23-operations.md#setting-up-the-host):
 
 `host owner-link`
 
 - It prints the link once. The link works once, within 15 minutes. `--reset-2fa` also turns off 2FA, and `--sign-out` ends every other session of the owner’s.
 - It works while the host is running or stopped, and there is no page or API for it. Whoever can run commands on that machine can already read the host’s keys, so this gives them nothing new.
-- Its use goes in the activity log and sets off an [alert](50-operations.md#alerts).
+- Its use goes in the activity log and sets off an [alert](23-operations.md#alerts).
 - Host-readable docs, apps and settings are all there again after signing in. End-to-end docs need the owner’s passkey or recovery key, and either one opens all of the owner’s accounts.
 
 ## Needs attention
@@ -84,7 +84,7 @@ One screen lists everything that waits for a decision, with a button on each ite
 
 - **It keeps itself up to date.** An item appears when the problem does and goes when it is fixed, whoever fixes it.
 - **Later**: a person can put an item off for a day or a week. It comes back sooner if it gets worse. This changes only their own list.
-- **Alerts** are about the same items, for the ones that cannot wait (see [Alerts](50-operations.md#alerts)).
+- **Alerts** are about the same items, for the ones that cannot wait (see [Alerts](23-operations.md#alerts)).
 
 ## Asking for access
 
@@ -120,11 +120,11 @@ An **announcement** is a line of plain text, up to 500 characters, at the top of
 
 | Mode | What people can do |
 | --- | --- |
-| Read only | Open and read everything. Changes are refused, and apps that work [offline](34-offline.md) keep them on the device until it ends |
+| Read only | Open and read everything. Changes are refused, and apps that work [offline](13-offline.md) keep them on the device until it ends |
 | Closed | Nothing but sign in and see the notice |
 
 - **Before**: an announcement with the times, in each person’s own time zone, goes up as soon as it is planned. Another one appears 15 minutes before the start.
-- **At the start**: running jobs and always-on lambdas save their place and stop, as for a [host update](42-runtimes-and-updates.md#updating-the-host). A keyed job gets the same 10 minutes to finish. Schedules wait, and a missed run happens once afterwards.
+- **At the start**: running jobs and always-on lambdas save their place and stop, as for a [host update](19-runtimes-and-updates.md#updating-the-host). A keyed job gets the same 10 minutes to finish. Schedules wait, and a missed run happens once afterwards.
 - **During it**: other calls get 503 with Retry-After. The owner, signed in with a browser, can use everything, to check that it works.
 - **At the end**: it ends by itself at the time that was set, so it can never be left on by accident. The owner can end it early or make it longer.
 - The owner can also switch it on at once, and still has to give an end.
@@ -133,15 +133,15 @@ An **announcement** is a line of plain text, up to 500 characters, at the top of
 
 On the People screen, an admin can tick several people, or everyone that a search or filter finds, and do one thing to all of them: change the role, the end date or the limits, add them to a group or take them out, open or close an app to them, or remove them.
 
-- **The same rules apply** as for one person (see [Roles](21-people-and-permissions.md#roles)): limits need an instance admin, and groups are only those the admin may add people to.
+- **The same rules apply** as for one person (see [Roles](07-people-and-permissions.md#roles)): limits need an instance admin, and groups are only those the admin may add people to.
 - **A preview first**: it lists who will change, and who will not and why, such as an admin that another admin cannot change.
-- It is one [action](33-undo-and-history.md#actions), so it can be undone as a whole, except for the things that [cannot be undone](33-undo-and-history.md#what-cannot-be-undone).
+- It is one [action](12-undo-and-history.md#actions), so it can be undone as a whole, except for the things that [cannot be undone](12-undo-and-history.md#what-cannot-be-undone).
 
 ### A new instance from an existing one
 
 When the owner makes an instance, it can start from the settings of another one.
 
-- **Copied**: limits, offline settings, the [overall pick](31-encryption.md#the-overall-pick) with its details, collections with their settings, the groups’ names and settings with nobody in them, which apps it has, and which groups each app is limited to. An app that was limited is never open to everyone in the new one: the groups come along, and one that was limited only to chosen people starts open to admins alone.
+- **Copied**: limits, offline settings, the [overall pick](10-encryption.md#the-overall-pick) with its details, collections with their settings, the groups’ names and settings with nobody in them, which apps it has, and which groups each app is limited to. An app that was limited is never open to everyone in the new one: the groups come along, and one that was limited only to chosen people starts open to admins alone.
 - **Never copied**: people, docs, files, secrets, service keys, outgoing webhooks, incoming webhooks, schedules and triggers. Always-on lambdas start switched off.
 - The new instance goes last in each app’s list, so plain links keep opening the one they did.
 - The owner sees the whole list and can untick any of it first. Secrets that are still missing then show under [Needs attention](#needs-attention).

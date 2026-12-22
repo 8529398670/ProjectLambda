@@ -6,7 +6,7 @@ Most pages and lambdas will be written by Claude, so the plan includes what Clau
 
 The `host-app` skill does for apps on the host what go-webserver does for whole servers. Asking for a new app starts it.
 
-- **What it knows**: the folder layout, every key in `config.yaml`, the verbs, the rules for pages, and when to use a doc, a collection, a job, a schedule or an [always-on lambda](40-calls-and-jobs.md#always-on-lambdas). It also knows when a collection [has to be host-readable](31-encryption.md#which-mode-to-pick), and says so.
+- **What it knows**: the folder layout, every key in `config.yaml`, the verbs, the rules for pages, and when to use a doc, a collection, a job, a schedule or an [always-on lambda](17-calls-and-jobs.md#always-on-lambdas). It also knows when a collection [has to be host-readable](10-encryption.md#which-mode-to-pick), and says so.
 - **What it copies in**: a working page with a `language.yaml`, and a working lambda in each of Go, Python, JavaScript and Rust (as WebAssembly). Each has its `config.yaml`, a sample input for the health check and a test.
 - **What it produces**: the folders in a repo, and the app’s `config.yaml` for the owner to paste in or send by API.
 - **Where it lives**: in the host’s own repo, beside the code it describes. The lists of verbs, keys and error codes in it are made from the host’s code by its build, never typed by hand, so they cannot fall behind.
