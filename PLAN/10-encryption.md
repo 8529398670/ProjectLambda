@@ -8,7 +8,7 @@ Each doc and file has its own random key, and the host never stores a key that o
 | --- | --- | --- |
 | Transport | HTTPS from the browser to Cloudflare, then the tunnel’s own encryption to the host. Inside both, the [sealed connection](#the-sealed-connection) from the shell to the host | Everything on the wire. Cloudflare opens the HTTPS but not the sealed connection (see [Threat model](16-threat-model.md)) |
 | Doc bodies | XChaCha20-Poly1305 (AEAD), one 256-bit key per doc | Doc contents; the server stores only ciphertext |
-| Binding | Associated data = the doc’s [UUID](09-data.md#doc-ids), revision and algorithm ID | Stops the host swapping one doc’s ciphertext for another, or passing an old revision off as a newer one. Serving an old version as it was is caught by devices (see [Threat model](16-threat-model.md)) |
+| Binding | Associated data = a label for what is sealed, the algorithm ID, and the doc’s [UUID](09-data.md#doc-ids) and revision | Stops the host swapping one doc’s ciphertext for another, or passing an old revision off as a newer one. Serving an old version as it was is caught by devices (see [Threat model](16-threat-model.md)) |
 | Files | XChaCha20-Poly1305 per piece, each piece bound to file ID and piece index | Large files; pieces decrypt alone, so range reads work |
 | Device keys | X25519 + ML-KEM-768 key pair per device, made in the browser, private key never leaves it. On a linked computer, the helper makes it | Unwraps the user’s key |
 | Key wrapping | Hybrid sealed box: X25519 + ML-KEM-768 (X-Wing), then XChaCha20-Poly1305 | User and group keys wrapped for a member’s public key |
@@ -16,7 +16,7 @@ Each doc and file has its own random key, and the host never stores a key that o
 | Key derivation | BLAKE2b (keyed) | Subkeys from one root key, one per purpose |
 | At rest on the host | XChaCha20-Poly1305 with subkeys from `secret.key` (webserver spec) | Host records, sessions, routing metadata; key rotation re-seals |
 
-Every ciphertext starts with a one-byte algorithm ID. A primitive can then be swapped later without a new API version, which fits the one-version rule.
+Every ciphertext starts with a one-byte algorithm ID. The IDs, the exact bytes and examples with known answers are in [Sealed bytes](steps/1.md#sealed-bytes). A primitive can then be swapped later without a new API version, which fits the one-version rule.
 
 Post-quantum: every wrap to a public key uses a hybrid of X25519 and ML-KEM-768 (Kyber), so a copy of wrapped keys taken now cannot be opened later by a quantum computer. Both parts must break for the wrap to break. This covers giving a group key to a new member, approving a new device, and drop box entries. Symmetric parts (XChaCha20-Poly1305, doc keys wrapped by a group key, BLAKE2b) are already safe with 256-bit keys. The libraries for each language are in Key libraries below. X-Wing is still an IETF draft, so the algorithm ID covers a later change. Signatures stay Ed25519 for now, and the algorithm ID lets them move to ML-DSA later.
 

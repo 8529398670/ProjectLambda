@@ -23,6 +23,8 @@ Tested on Dec 19, 2026 in Chrome 159, Firefox 114 and the engine of Safari 27.2,
 - The page policy (CSP) has to name the host’s address in full. Safari does not load a locked page’s files when the policy only says `'self'`.
 - Page files need the header `Access-Control-Allow-Origin: *`, or scripts that import other scripts do not load.
 
+The template’s header `Cross-Origin-Resource-Policy: same-origin` has to be `cross-origin` on page files and the client library, because a locked page counts as another site (see [Addresses and headers](steps/1.md#addresses-and-headers)).
+
 Browsers differ most in what they allow inside a frame, such as the camera on an iPhone. So the shell does those things itself, outside the frame (see [What the shell does for a page](#what-the-shell-does-for-a-page)), and no page depends on the difference. The same checks are part of the host’s own tests, which run in all three browser engines on every change to the shell.
 
 ## What a page has to do differently

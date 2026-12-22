@@ -51,7 +51,7 @@ All traffic reaches the host through a Cloudflare tunnel, always. It needs one r
 - **Sealed inside**: what the shell and the host send each other is sealed once more, so Cloudflare carries it but cannot read it (see [The sealed connection](10-encryption.md#the-sealed-connection)).
 - **Cookies stay Secure**: the browser always sees HTTPS, even though the host receives plain HTTP.
 
-- **Cloudflare keeps no copies**: by default it [caches files by their extension](https://developers.cloudflare.com/cache/concepts/default-cache-behavior/), so it could hand a page’s `app.js` to someone who is signed out. The host marks every answer `Cache-Control: private`, with `no-cache` for page files and `no-store` for everything else. Only the browser keeps page files, and it checks with the host before using them again. The one exception is the sealed copy the shell keeps for [working offline](13-offline.md#working-offline).
+- **Cloudflare keeps no copies**: by default it [caches files by their extension](https://developers.cloudflare.com/cache/concepts/default-cache-behavior/), so it could hand a page’s `app.js` to someone who is signed out. The host marks every answer `Cache-Control: private`, with `no-cache` for page files, the client library and the shell’s own scripts and styles, and `no-store` for everything else. Only the browser keeps those files, and it checks with the host before using them again. The one exception is the sealed copy the shell keeps for [working offline](13-offline.md#working-offline).
 
 The tunnel sets two limits that the host works within. Both are settings in the host’s `config.yaml`, in case Cloudflare changes them.
 

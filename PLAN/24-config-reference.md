@@ -183,6 +183,8 @@ written_by: [tools/lambdas/play-turn]
 
 ## Host
 
+The names of the keys are settled in the plan of the step that builds them, starting with [step 1](steps/1.md#the-hosts-configyaml).
+
 ```yaml
 repos:
   tools:
@@ -199,7 +201,9 @@ services:
 | Area | What it sets | Default |
 | --- | --- | --- |
 | Address | The one address for the host and every app, already added in Cloudflare. Required. Browsers tie passkeys and saved keys to it, so changing it later loses both for everyone | |
-| Repos | Each repo’s name, address and access token, how the host hears about new commits (a webhook, a timer or both), and whether it watches for new folders | None |
+| Listening | The port on 127.0.0.1, and the addresses that the tunnel’s requests come from (see [Reaching the host](03-routes-and-addresses.md#reaching-the-host)) | 7363; 127.0.0.1 and the gateway of the host’s own Docker network |
+| Container | The Docker network, memory, CPU and data folder of the host’s own container. Only the start script reads it | 512 MB and 1 CPU in step 1 |
+| Repos | Each repo’s name, address and access token, or a `folder` on the machine in place of the address, for development, how the host hears about new commits (a webhook, a timer or both), and whether it watches for new folders | None |
 | Services | The [outside services](21-outside-services.md#connected-accounts) that lambdas can use: sign-in and token addresses, client ID and client secret, or the host’s own key and its daily limit | None |
 | Incoming webhooks | For each one, its lambda, instance, collections, rate limit and size limit, and whether it waits for the lambda | None |
 | Cloudflare’s limits | The longest wait for an answer, the size of each upload piece, and the time between heartbeats on a stream | 100 seconds, 8 MB, 20 seconds |

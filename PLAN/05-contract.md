@@ -71,6 +71,8 @@ From the shell, all of this travels inside the [sealed connection](10-encryption
 
 Rules for every other call:
 
+- **The exact format**, field by field, is in [Wire format](steps/1.md#wire-format), as step 1 builds it. Later steps only add to it.
+- **Everything is in the JSON**: the verb, its input, the key, the IDs below and the deadline in a request, and the status and the wait before a retry in an answer. The same call also travels where there are no HTTP headers, such as inside the sealed connection, over vsock and through the [WebAssembly functions](18-sandbox.md#how-it-calls-the-host). Over plain HTTP, the usual headers (`Authorization`, `Idempotency-Key`, `Retry-After`) and the HTTP status say the same thing.
 - A page names a lambda the way its `config.yaml` lists it, never by UUID or URL. The lambda behind a name can move or be replaced, and the page does not change.
 - The envelope holds one of three things: a result, a job ID, or an error with a code, a message and a `source` field (`host` or `lambda`) that says which side broke.
 - Any HTTP status code can come back, with its meaning from the HTTP spec. Calls stay POST; the codes carry the meaning. The table lists the common ones, not a closed set.
@@ -115,7 +117,7 @@ Where a published format already fits, the host uses it and does not invent one.
 | Dates and times | RFC 3339, with IANA time zone names |
 | Repeating schedules | Five-field cron |
 | Streams, and picking one up again | Server-sent events with `Last-Event-ID` |
-| Retry keys | The `Idempotency-Key` header, still an IETF draft |
+| Retry keys over plain HTTP | The `Idempotency-Key` header, still an IETF draft |
 | Webhooks the host sends | Standard Webhooks |
 | Notifications to a device | Web Push (RFC 8030, RFC 8291 and RFC 8292) |
 | A lambda’s input and output | JSON Schema, version 2020-12 |
@@ -134,7 +136,7 @@ Where a published format already fits, the host uses it and does not invent one.
 
 - **Request ID**: every call carries one, and it follows nested lambda calls, so one action can be traced end to end in the logs.
 - **Action ID**: on every call that changes something. Calls with the same ID are undone together, and it follows nested lambda calls (see [Actions](12-undo-and-history.md#actions)). The library adds it, and the host makes one if it is missing.
-- **Idempotency key**: optional on any call that changes something, in the `Idempotency-Key` header. A retry with the same key returns the first result if the call finished, and gets 409 if it is still running. The same key on a different request gets 422.
+- **Idempotency key**: optional on any call that changes something, as `idempotency_key` in the JSON or the `Idempotency-Key` header. A retry with the same key returns the first result if the call finished, and gets 409 if it is still running. The same key on a different request gets 422.
 - **Deadline**: the caller can set one. The host passes it, less the time used, to nested calls.
 - **Cancel**: a cancel passes down to every nested call.
 - **Callback**: a `start` can name a callback that the host calls when the job finishes: a lambda, or an outgoing webhook. An instance admin sets up an outgoing webhook first, with a name and an address, and the host shows its signing secret once. A `start` can use only its name, so a page cannot send results to an address of its own. The host sends it through the same [egress proxy](18-sandbox.md#sandbox-and-network) that lambdas use, only over HTTPS, and does not follow redirects. So it cannot reach the live apps or anything else on the local network, unless the owner has allowed that address. The webhook’s headers and signature follow Standard Webhooks, so the receiver can check it with a ready-made library and use its ID to skip repeats.

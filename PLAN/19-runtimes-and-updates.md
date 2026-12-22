@@ -2,7 +2,7 @@
 
 ## Runtimes and dependencies
 
-Each lambda brings its own dependencies inside its image: in its folder, in a [shared folder](02-functions-and-repos.md#shared-code) it lists, or installed by its `Dockerfile`. The host never installs packages for a language. Image layers are cached by content hash, so lambdas with the same base and dependencies share them on disk.
+Each lambda brings its own dependencies inside its image: in its folder, in a [shared folder](02-functions-and-repos.md#shared-code) it lists, or installed by its `Dockerfile`. The host never installs packages for a language. The default base image, for a lambda with no `Dockerfile`, is a small Alpine with Python 3 and its standard library, so a shell or Python script or a static binary runs as it is. Anything else needs a `Dockerfile`. Image layers are cached by content hash, so lambdas with the same base and dependencies share them on disk.
 
 ## Updates
 

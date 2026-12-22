@@ -74,6 +74,7 @@ lambdas:
 ```
 
 - The form and the raw text are the same file, so a change in one shows in the other.
+- **From the machine**: `host add-app <file>` adds an app from a file and makes the collections it needs in its first instance. It is how apps are added until the screen is built.
 - The host checks the file before saving it. It refuses a page or lambda that does not exist, a slug that another app has or had, and two pages on one path, and says which line is wrong. It warns before a save that changes which instance is first, because plain links already shared would then open in a different one (see [Page addresses](03-routes-and-addresses.md#page-addresses)).
 - Every save keeps the version before it, so a change can be undone.
 - The lambdas a page calls come from that page’s own `config.yaml`, and the collections a lambda uses come from the lambda’s. The app's list is for showing and managing them as part of the app, including as tools on its [Claude connector](21-outside-services.md#claude-connectors). It does not let a page call anything more.

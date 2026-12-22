@@ -2,7 +2,7 @@
 
 ## Sign-in and session keys
 
-No page is public except through a view link or a send link. Signing in works as it does in ProjectPortal: open a link and press **Sign in**. That sets a permanent, secure, HttpOnly cookie, so it is needed once for each browser, until the browser is cleared.
+No page is public except through a view link or a send link. Signing in works as it does in ProjectPortal: open a link and press **Sign in**. That sets a permanent, secure, HttpOnly cookie, so it is needed once for each browser, until the browser is cleared. Browsers keep any cookie for 400 days at most, so the host renews it while it is in use.
 
 - **One cookie**: the host and every app share one address (see [One address](03-routes-and-addresses.md#one-address)), so one sign-in cookie covers them all. No app needs a cookie or a redirect of its own.
 - It is Secure, HttpOnly and SameSite=Lax, and uses the `__Host-` prefix, so browsers never share it with another site on the same domain or let one overwrite it. Every change needs a CSRF token, as in the webserver spec. Signing out or revoking the session ends it.
