@@ -192,10 +192,12 @@ written_by: [tools/lambdas/play-turn]
 | Queries | The most docs one can read when no index fits | 10,000 |
 | Updates | How often images are rebuilt, the hosts a build may reach, how many builds run at once, and the most time, download and disk one gets | Monthly; the usual package sites; 1; 10 minutes, 2 GB, 4 GB |
 | Updating the host | How long it waits for keyed jobs, and how long the check may take | 10 minutes, 60 seconds |
-| Keeping | Unfinished uploads, idempotency results, the activity log, and removed collections and instances | 24 hours, 24 hours, 1 year, 30 days |
+| Keeping | Unfinished uploads, idempotency results, the activity log, app usage counts, closed problem reports, and removed collections and instances | 24 hours, 24 hours, 1 year, 1 year, 30 days, 30 days |
 | Notifications | Whether devices can be notified, the other senders, such as iPB and Pushover, how long the list is kept, how long a failed one is tried again, and the most one app can send a person | Devices on, no others; 30 days; 1 day; 60 an hour |
 | Coming back online | How long live updates are kept for a device that was away, and how much of a job’s output | 24 hours, 1 MB |
-| Alerts | Where they go, and the limits that set them off | The owner |
+| Alerts | Where the owner’s go, how many failures in a row set one off, and how full a storage limit gets first | The owner’s notifications; 3; 90% |
+| Invites | How long one lasts if its maker does not say | 7 days |
+| Asking for access | How many times a day one person can ask | 10 |
 | Backups | Where they go, and how many are kept | Google Drive; 7 daily, 4 weekly and 12 monthly |
 | Encryption | `encryption.host_escrow` and `encryption.show_escrow` (see [Host escrow](07-encryption.md#host-escrow-owner-setting)) | Off; the second has to be chosen when the first is turned on |
 | Tests | The machine with KVM that Firecracker tests run on | None |
@@ -211,6 +213,8 @@ The first machine’s numbers are starting points. It had 27 GB of memory free a
 | How the host hears about new commits (a webhook, a timer or both), and whether it watches a repo for new folders | Repos and releases |
 | An incoming webhook’s instance, collections, rate limit and size limit, and whether it waits for the lambda | Webhooks and services |
 | Who can open each app in an instance | People |
+| A person’s role and end date, and invites | People |
+| Announcements and planned maintenance | Host, or Instance for an announcement in one |
 | One person’s own limits, and their host escrow setting | People; only the owner changes escrow |
 | Whether a person can use [mirrors](23-copies-and-mirrors.md#who-can-use-it), and send copies to another instance. Off for everyone at first | People; only the owner changes it |
 | What a lambda may use on a linked computer, and a lower cap for it | The helper’s own page, on that computer |

@@ -33,7 +33,7 @@ The host has one fixed set of verbs, like the sandbox runner, and no API version
 | UI page → host | Connected accounts | connect (sign in, or open the screen to enter a key), list mine and the level each key comes from, disconnect |
 | UI page → host | Live | watch a doc, a query or a collection, listen and publish on a channel, presence |
 | UI page → host | Notifications | notify, list mine, mark as read, read and change my own choices, turn this device on or off (the shell asks the person), send a test |
-| UI page → host | Page | read its own config, make a link to a view here or in another app, go to a view (which changes the address), back, forward, hide the shell’s bar, remember small things on this device, report errors to the host logs |
+| UI page → host | Page | read its own config, make a link to a view here or in another app, go to a view (which changes the address), back, forward, hide the shell’s bar, remember small things on this device, report errors to the host logs, open the panel to [report a problem](24-everyday-management.md#reporting-a-problem) |
 | UI page → host | Shell | open a link, save a file to the device, print, copy, share with another app, show a message, ask yes or no, ask for a line of text, take a photo, record, scan a code, get the location, fill the screen (see [What the shell does for a page](03-routes-and-pages.md#what-the-shell-does-for-a-page)) |
 | UI page → host | Look and text | read the theme and hear when it changes, get a text, add, list and remove shortcuts (see [Look, text and shortcuts](03-routes-and-pages.md#look-text-and-shortcuts)) |
 

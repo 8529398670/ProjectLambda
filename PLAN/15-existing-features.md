@@ -8,7 +8,7 @@ The go-webserver template and the webserver-spec skill already give each app the
 | --- | --- | --- |
 | Roles | viewer < user < admin < instance\_admin, plus the owner above all instances | Same roles, one per instance for each person (see [Roles](05-people-and-permissions.md#roles)) |
 | Instances | One database per instance, owner seat, per-instance limits and overrides | Groups and data sit inside an instance. Apps are set up once for the host, and each lists the instances that have it (see [Instances and groups](05-people-and-permissions.md#instances-and-groups)) |
-| Sign-in | Login links, invite links with a PIN, optional passwords, 2FA (TOTP + recovery codes), guessing limits | One sign-in for every app |
+| Sign-in | Login links, invite links with a PIN, optional passwords, 2FA (TOTP + recovery codes), guessing limits | One sign-in for every app (see [Inviting people](24-everyday-management.md#inviting-people)) |
 | Sessions | Server-side sessions, devices list, revoke one or all others | One sessions screen for every app |
 | API keys | `<scope>.<id>.<secret>` keys, role ceiling, rotation, lineage, agent keys (`mint_api_key`), service accounts | Same keys call lambdas; per-page session keys are key-born |
 | MCP | `/mcp` JSON-RPC, tools made from the routes | One connector per app, with its lambdas and doc verbs as tools (see [Claude connectors](11-outside-services.md#claude-connectors)) |
@@ -18,7 +18,7 @@ The go-webserver template and the webserver-spec skill already give each app the
 | Data | Soft delete, trash and restore, purge, migrations, sealing at rest, key rotation | Same for docs and lambda state, except that there are no migrations (see [Data without versions](06-data.md#data-without-versions)) |
 | Background | Named jobs on a schedule, Jobs screen, signed webhooks with an outbox, activity log with search and redaction | Lambdas’ async jobs and schedules use this |
 | Live | Server-sent events, `changes` topics for live screens | Backs watch, pub-sub and presence |
-| Ops | Maintenance mode, `/metrics` (Prometheus), health check, scheduled backups, per-instance export and restore, clean stop | One place for every app |
+| Ops | Maintenance mode, `/metrics` (Prometheus), health check, scheduled backups, per-instance export and restore, clean stop | One place for every app. Maintenance can be [planned ahead](24-everyday-management.md#announcements-and-planned-maintenance) |
 | Config | `config.yaml` + `defaults.yaml`, apply modes, live reload, Settings screen | Host-wide; lambdas and pages keep their own `config.yaml` |
 | Frontend | Themes, `language.yaml` (all strings), shortcuts, undo, asset freshness, live reload, page-event tracking, About and announcement | Given to every UI page by the client library (see [Look, text and shortcuts](03-routes-and-pages.md#look-text-and-shortcuts)). Undo covers every change and works across devices (see [Undo and history](19-undo-and-history.md)) |
 | Docs | `/api/api.json` (OpenAPI), `api.md`, docs pages | Made for each lambda from its describe verb |
@@ -40,7 +40,7 @@ No legacy support is built in. The only exception is temporary tools that move e
 | Manage app | Accounts on the app (new, guest view-only for a week, role, expiry, login link), invite links, API keys | Same screen, run directly |
 | Groups | A group is an instance; creating one makes it in each chosen app; group admin is `instance_admin` everywhere | A portal group becomes a host instance. Inside an instance, groups are sets of people that share apps and docs. No doc is shared across instances, but chosen people can [mirror](23-copies-and-mirrors.md) |
 | Moves | Move an app instance, a person or one account between groups, journaled so a restart finishes or rolls back | People move the same way, with the journal (see [Moving a person](23-copies-and-mirrors.md#moving-a-person)). Apps do not need moving, because each lists the instances that have it |
-| Directory | Everyone in an instance and their account in each app; refresh hourly; open as someone, set expiry, add an account, see devices and keys | One view; no refresh needed for host apps |
+| Directory | Everyone in an instance and their account in each app; refresh hourly; open as someone, set expiry, add an account, see devices and keys | [One page for each person](24-everyday-management.md#a-persons-page); no refresh needed. Nobody opens an app as someone else |
 | People | Suggests which app accounts are the same person, with reasons; confirm or Not the same; unplaced and service accounts | Not needed: one user record covers every app. A temporary tool matches old accounts during the moves |
 | Account data | Duplicate a person (with or without data), import data from someone, mirrors, account transfer | Works across all apps at once (see [Copies, moves and mirrors](23-copies-and-mirrors.md)) |
 | Theme share | One theme sent to every app the person uses | One theme by default |

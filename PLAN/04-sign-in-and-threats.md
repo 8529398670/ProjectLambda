@@ -20,6 +20,7 @@ No page is public except through a view link or a send link, and there are no pa
 - **Helper keys**: each linked computer has one. It can only collect the jobs, packages and helper updates for the person who linked it, and send back results. Each job brings its own call key (see [Lambdas on your own computer](21-on-your-computer.md)).
 - API keys are `<scope>.<id>.<secret>`; the host stores only a hash of the secret.
 - Sign-in has guessing limits per address and per account.
+- People join by an [invite](24-everyday-management.md#inviting-people). An owner who has lost every device gets back in with [a command on the machine](24-everyday-management.md#getting-the-owner-back-in).
 
 ## Threat model
 
@@ -33,6 +34,7 @@ End-to-end encryption protects against a stolen disk, a leaked backup or an oper
 - **Old versions:** a host could serve an old but genuine copy of a doc. Each device remembers the newest revision it has seen and warns if it gets an older one. A new device starts from the list its approving device gives it; a device set up from the recovery key has no list, so it cannot tell.
 - **Lambda signatures:** the host holds the lambdas’ signing keys, so a compromised host could forge a lambda’s change, but not a person’s. Changes by a lambda are always shown as such. On a host-readable doc the host checks the rights by itself, so a compromised host could forge any change there.
 - **Repo access:** anyone who can push to a watched repo can run code as that lambda. Treat push rights as admin rights on that lambda.
+- **Sign-in links made by an admin:** whoever makes a new sign-in link for someone could open it and act as that person, host-readable docs included. That is why it is limited to people below the admin’s role who are in no other instance, and the person is always told (see [Helping someone who is stuck](24-everyday-management.md#helping-someone-who-is-stuck)). End-to-end docs stay shut.
 - **Host escrow:** when it is on, the host can open every doc except those an exempt user is in. Anyone who gets both the host’s data and secret.key can open them too.
 - **Data saved on a device:** for working offline, the shell keeps docs on the device, sealed with a key in the same browser. That stops other sites and copied files, not someone who holds the unlocked device. Revoking a device deletes them only at its next contact. An admin can turn this off (see [Privacy and limits](20-offline.md#privacy-and-limits)).
 - **Linked computers:** a compromised host could send bad code to every computer with the helper. The sandbox, and approvals that are given only on the computer, limit what it reaches, and helper updates need a signature from a key that the host does not have. The first install trusts the host (see [What the person does not have to trust](21-on-your-computer.md#what-the-person-does-not-have-to-trust)).

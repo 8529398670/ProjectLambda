@@ -32,8 +32,8 @@ A person has one role in each instance. Each role can do everything the one abov
 | --- | --- |
 | Viewer | Open apps and read what is shared with them. Changes nothing |
 | User | Make, change and share docs. Make groups, and their own API keys, schedules and triggers |
-| Admin | Invite people to the instance and remove them from it. Choose who can open each app in the instance |
-| Instance admin | Make and manage collections, enter secrets, and set the limits and settings of the instance |
+| Admin | Invite people to the instance and remove them from it. Choose who can open each app in the instance. [Help someone who is stuck](24-everyday-management.md#helping-someone-who-is-stuck) |
+| Instance admin | Make and manage collections, enter secrets, set the limits and settings of the instance, and see its errors |
 | Owner | Everything, in every instance. Only the owner adds repos, makes and removes instances, removes someone from the whole host, moves people between instances, [switches on mirrors](23-copies-and-mirrors.md#who-can-use-it) for a person, sets up apps, gives them their slugs and instances, and changes the host’s `config.yaml` |
 
 **Service accounts**: an instance admin can make an account that is not a person, for a script or another machine. It belongs to one instance, so it stays when whoever made it leaves. It has a role like anyone else, never above its maker’s and never owner. Nobody can sign in as it, and it works only through its API keys. It has no device, so it cannot open end-to-end docs.
@@ -57,9 +57,11 @@ No role gives the right to read someone else’s docs. The owner can still read 
 - When the machine is full, calls wait in a fair queue per user, then get 429, so one busy app cannot starve the rest. A lambda called by another lambda does not wait behind it (see [Calls](10-calls-and-jobs.md#calls)).
 - Secrets (API keys and the like) use the lambda-only mode: host-readable, each with its own key, opened only by the lambdas listed. Each instance has its own.
 - **Which secrets are needed**: a lambda lists their names, never their values, in its `config.yaml`. The host shows the instance admin which ones are still missing, and the admin enters each value and confirms which lambdas may open it. Listing a name does not give access by itself.
-- Logs and output are kept by the host and viewable there (see [How long things are kept](06-data.md#how-long-things-are-kept)).
+- Logs and output are kept by the host, where the owner can read them (see [How long things are kept](06-data.md#how-long-things-are-kept)). Instance admins see [the errors of their own instance](24-everyday-management.md#errors-for-instance-admins), without the output.
 
 ## Removing a user
+
+To stop someone’s access on a set day without removing them, give them an [end date](24-everyday-management.md#end-dates).
 
 A person can be in more than one instance, so there are two ways to remove one:
 

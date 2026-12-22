@@ -156,6 +156,8 @@ These are the defaults. A collection’s settings can change the first three for
 | Each person’s notification list | 30 days | The host’s `config.yaml` |
 | Live updates, for a device that comes back | 24 hours. After that it compares revisions (see [Coming back](20-offline.md#coming-back)) | The host’s `config.yaml` |
 | Activity log | 1 year | The host’s `config.yaml` |
+| App usage counts | 1 year | The host’s `config.yaml` |
+| Problem reports | Until closed, then 30 days | The host’s `config.yaml` |
 | Lambda images | The live one and the last good one always, older ones until the image cache is full | The host’s `config.yaml` |
 
 A doc deleted for good stays in backups until the last backup that has it is gone, but a restore never brings it back (see [Restoring](17-backups-and-exports.md#restoring)).
