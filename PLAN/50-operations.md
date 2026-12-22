@@ -1,5 +1,33 @@
 # Operations
 
+## Setting up the host
+
+This happens once, on a new machine. A restore onto a new machine starts from the saved keys instead (see [Restoring](36-backups-and-exports.md#restoring)).
+
+1. **Address**: the owner adds the route to the Cloudflare tunnel, writes the address in the host’s `config.yaml`, and starts the host. Without an address it does not start, and says what is missing.
+2. **First start**: the host makes `secret.key`, its own database and the [test instance](21-people-and-permissions.md#the-test-instance). Until there is an owner, every address shows only that the host is not set up yet.
+3. **The owner**: `host owner-link` on the machine prints a sign-in link, and whoever opens it becomes the owner. Nobody can claim a new host over the web.
+4. **The setup page** asks for the owner’s name, has the keys saved (see below), and makes the first instance from a name. The host opens for apps and other people only when all three are done.
+5. **What is left** waits under [Needs attention](22-everyday-management.md#needs-attention): the first repo and app, a first backup, the machine for the restore test, and the machine that watches the host.
+
+### Saving the keys
+
+The backups are useless without `secret.key` and the key that opens them, so the setup page does not go on until both are saved.
+
+- The owner runs `host save-keys` over SSH, from the computer that will keep the keys, and sends what it prints to a file there. It prints `secret.key` and the private half of a new backup key. The host keeps only the public half, and never writes the private one to its disk.
+- The last line is a short code. The owner types it on the setup page, which shows that the file arrived. The keys themselves never go through a browser or Cloudflare.
+- The first [restore test](36-backups-and-exports.md#backups-and-recovery) then proves that the saved keys work.
+- Running it again makes a new backup key for the backups from then on. Older backups still need the older file, so it is kept until the last of them is gone.
+
+### Changing secret.key
+
+If someone may have seen `secret.key`, the owner replaces it with `host new-secret-key` on the machine. It works like the key change in the webserver template:
+
+- The host is closed while it runs. It seals its own records, each instance’s database and the host wrap of every host-readable doc again under the new key. Docs and files keep their own keys, so their contents are not touched. If it is interrupted, running it again finishes it.
+- Everyone signs in again afterwards. End-to-end docs are not affected, because the host has no key to them. With [host escrow](31-encryption.md#host-escrow-owner-setting) on, its wraps of their keys are sealed again too.
+- The old key is kept beside the new one, because every backup made before still needs it. The owner then saves the keys again, and Needs attention shows it until that is done.
+- It does not change the keys for outside services in the `config.yaml` files. If someone may have seen those too, they are replaced at each service.
+
 ## The host’s screens
 
 The host has one set of screens for everything outside the apps. Home is at `/`, and the others are under `/_host/`. Each person sees only the ones their role allows. Whatever a screen can do, the host’s API can do too. A screen for settings or keys edits the `config.yaml` they are in, so there is only one copy.
@@ -8,7 +36,7 @@ The host has one set of screens for everything outside the apps. Home is at `/`,
 | --- | --- | --- |
 | Home | The apps you can open, with search, tags, stars and sorting | Everyone |
 | Needs attention | [Everything that waits for a decision](22-everyday-management.md#needs-attention), with a button to fix each | Admins, each for what they manage |
-| My account | Storage used, sessions, devices, passkeys, recovery key, API and connector keys, connected accounts, linked computers (link, rename, pick the default, see jobs, revoke), notifications (which devices and senders, quiet hours, and a test for each), your own keys for services, name and picture, theme, shortcuts | Everyone |
+| My account | Storage used, [add to home screen](20-sign-in.md#on-the-home-screen), sessions, devices, passkeys, recovery key, API and connector keys, connected accounts, linked computers (link, rename, pick the default, see jobs, revoke), notifications (which devices and senders, quiet hours, and a test for each), your own keys for services, name and picture, theme, shortcuts | Everyone |
 | My sharing | Groups you are in, the view links, send links and drop boxes you made, and your [copies and mirrors](35-copies-and-mirrors.md): offer, accept, see whether each is in step, end | Everyone |
 | Jobs and schedules | Your jobs, schedules and triggers: progress, results, run now, pause, cancel. Always-on lambdas: switch on or off, start again, and since when each has been running | Everyone, for their own. Admins see every schedule and trigger in the instance. Always-on lambdas are for instance admins |
 | Trash | Deleted docs and files that you may restore | Everyone |

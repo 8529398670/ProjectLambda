@@ -6,6 +6,7 @@ A lambda takes JSON in and gives JSON out, not the raw HTTP request. The JSON in
 
 - **Reaching the host**: during a call, a lambda uses the host’s verbs by POST to a local address inside the sandbox, with the call key and the same envelope as everyone else (see [Calling contract](14-contract.md#calling-contract)). The runner carries it to the host: vsock on Firecracker, a local socket on other runners. A WebAssembly lambda has no network, so it uses [functions](41-sandbox.md#how-it-calls-the-host) that take the same JSON. It needs no entry in the allowed hosts list.
 - **Progress, logs and streams** use the same address. Anything on stderr also goes to the logs. Stdout is only for the result.
+- **Logs have a limit**: each page and lambda can write 10 MB a day in each instance, and all logs together take 1 GB at most. Past either, the oldest lines go first, so a lambda stuck in a loop cannot fill the disk.
 - **Warm lambdas** read one line of JSON per call on stdin and write one line back, one call at a time. A warm sandbox that has handled a call serves only that same user, in that same instance, so nothing left in memory reaches anyone else. A call that carries a doc key always gets a fresh sandbox, so the key never outlives the call.
 
 - Anything can call a lambda. Lambdas are not tied to particular docs in config; the caller brings the keys.
@@ -78,7 +79,7 @@ Some work never ends: reading a live feed every few seconds, playing as a bot, o
 - **New versions**: the health check runs it in the [test instance](21-people-and-permissions.md#the-test-instance) for 30 seconds, and it passes if it says it is alive and does not stop. Then the old copy gets 30 seconds to save its note, stops, and the new one starts from that note. A monthly rebuild and a host update do the same.
 - **Memory and CPU**: it holds its memory all the time. The host’s `config.yaml` sets how many can be on and how much memory they share, and that part is never taken away when the machine is busy. Switching on one that does not fit is refused.
 - **Connections out**: HTTP, HTTPS and WebSocket, only to its `allowed_hosts`. Each reconnection is the lambda’s own job.
-- **Logs** stop at 10 MB a day for each one, and the oldest lines go first.
+- **Logs** have the same limits as for [any lambda](#calls).
 - **Live readings** that change every few seconds belong in a [throwaway collection](30-data.md#throwaway-data), or their old copies fill the disk.
 - **Undo**: each change it makes is an action of its own, as for a schedule. Ctrl+Z never reaches it.
 - **Limits**: it can never open an end-to-end doc, unless host escrow is on, and it cannot be combined with `runs_on: computer`.

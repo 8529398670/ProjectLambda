@@ -22,7 +22,7 @@ Signing in, roles, and the day-to-day work of managing people.
 
 | File | Sections |
 | --- | --- |
-| [Sign-in](20-sign-in.md) | [Sign-in and session keys](20-sign-in.md#sign-in-and-session-keys) |
+| [Sign-in](20-sign-in.md) | [Sign-in and session keys](20-sign-in.md#sign-in-and-session-keys), [On the home screen](20-sign-in.md#on-the-home-screen) |
 | [People and permissions](21-people-and-permissions.md) | [Instances and groups](21-people-and-permissions.md#instances-and-groups), [Roles](21-people-and-permissions.md#roles), [Who can open an app](21-people-and-permissions.md#who-can-open-an-app), [Limits and secrets](21-people-and-permissions.md#limits-and-secrets), [Removing a user](21-people-and-permissions.md#removing-a-user) |
 | [Everyday management](22-everyday-management.md) | [Inviting people](22-everyday-management.md#inviting-people), [A person’s page](22-everyday-management.md#a-persons-page), [Getting the owner back in](22-everyday-management.md#getting-the-owner-back-in), [Needs attention](22-everyday-management.md#needs-attention), [Asking for access](22-everyday-management.md#asking-for-access), [Reporting a problem](22-everyday-management.md#reporting-a-problem), [Announcements and planned maintenance](22-everyday-management.md#announcements-and-planned-maintenance), [Many at once](22-everyday-management.md#many-at-once), [App usage](22-everyday-management.md#app-usage) |
 
@@ -56,11 +56,11 @@ How lambdas are called, sandboxed, released and updated, where else they run, an
 
 ## 5. Running the host
 
-The host’s screens, alerts, and removing things.
+Setting it up, its screens, alerts, and removing things.
 
 | File | Sections |
 | --- | --- |
-| [Operations](50-operations.md) | [The host’s screens](50-operations.md#the-hosts-screens), [Alerts](50-operations.md#alerts), [Removing apps, data and instances](50-operations.md#removing-apps-data-and-instances) |
+| [Operations](50-operations.md) | [Setting up the host](50-operations.md#setting-up-the-host), [The host’s screens](50-operations.md#the-hosts-screens), [Alerts](50-operations.md#alerts), [Removing apps, data and instances](50-operations.md#removing-apps-data-and-instances) |
 
 ## 6. Reference
 

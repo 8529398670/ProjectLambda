@@ -69,4 +69,4 @@ An update to the host touches every app at once, so it needs its own steps. On t
 
 ### Updating the helper
 
-The helper on each linked computer checks for a new build soon after it starts, and then every hour. The development machine builds and signs it, because the signing key is never on the host. The helper checks the signature and the SHA-512, waits for its running jobs to finish or save their place, swaps itself and starts again. If the new one does not start and reach the host, it goes back to the old one.
+The helper on each linked computer checks for a new build soon after it starts, and then every hour. The development machine builds and signs it, because the signing key is never on the host, and [copies it to the host](43-on-your-computer.md#getting-a-new-helper-to-the-host). The helper checks the signature and the SHA-512, waits for its running jobs to finish or save their place, swaps itself and starts again. If the new one does not start and reach the host, it goes back to the old one.

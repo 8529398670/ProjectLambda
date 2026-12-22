@@ -21,3 +21,13 @@ No page is public except through a view link or a send link, and there are no pa
 - API keys are `<scope>.<id>.<secret>`; the host stores only a hash of the secret.
 - Sign-in has guessing limits per address and per account.
 - People join by an [invite](22-everyday-management.md#inviting-people). An owner who has lost every device gets back in with [a command on the machine](22-everyday-management.md#getting-the-owner-back-in).
+
+## On the home screen
+
+A phone or tablet can have the host on its home screen, as one icon that opens every app. An iPhone or iPad needs that for [notifications](44-outside-services.md#notifications). There, a sign-in link always opens in Safari and never in the home screen app, which can have cookies of its own. So the host brings the sign-in along, in the way iPB already does:
+
+- **Adding it**: My account, and a card shown on an iPhone or iPad, has “Add to home screen”. It opens a page with the steps, whose web manifest starts the new app with a one-time sign-in for that person. It works once, within 30 minutes. Only a signed-in browser can make one, never an API key.
+- **First launch**: if the app has no session yet, it uses the one-time sign-in, with 2FA if the person has it on. The shell takes it out of the address at once. Every later launch arrives with the same spent link, which is ignored.
+- **Pasting a link**: the signed-out page has a box, “Have a link? Paste it here.” It takes a sign-in link, an invite or a view link, and goes on as if the link had been opened there. That is how someone signs in again later inside the app.
+- **It counts as a new device.** Safari’s keys do not come along, so end-to-end docs open there once another device or a passkey has approved it, or with the recovery key.
+- Adding it twice replaces the icon and does not make a second one.

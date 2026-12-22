@@ -129,13 +129,13 @@ service_keys:
 | --- | --- | --- |
 | `name` | Its name, which is unique on the host. Required | |
 | `short_name` | What apps list it by and links use | Made from the name |
-| `limits.memory` | The memory one person’s lambdas use together | The host’s |
+| `limits.memory` | The memory one person’s lambdas use together. Only the owner can set this or any other limit above the host’s | The host’s |
 | `limits.running` | How many lambdas one person can have running | The host’s |
-| `limits.storage` | How much one person can store, with old copies and trash | The host’s |
+| `limits.storage` | How much one person can store, with old copies, trash and saved jobs | The host’s |
 | `limits.cpu` | The CPU one person’s lambdas use together | The host’s |
 | `limits.requests` | How many requests a minute one person can make from pages, scripts and connectors | The host’s |
 | `limits.queue` | How many calls and jobs one person can have waiting | The host’s |
-| `webhooks` | The outgoing webhooks a callback can use, each with a name and an address. The host keeps their signing secrets | None |
+| `webhooks` | The outgoing webhooks a callback can use, each with a name and an HTTPS address. The host keeps their signing secrets | None |
 | `offline.mode` | `edit`, `read` or `off`, for every app in the instance | `edit` |
 | `offline.keep_for` | How long data saved on a device opens without reaching the host | 7 days |
 | `offline.max_size` | The most space one device uses for the instance | 500 MB |
@@ -171,7 +171,7 @@ written_by: [tools/lambdas/play-turn]
 | `new_docs.encryption` | `host-readable` or `end-to-end`. With `written_by`, only `host-readable` | `host-readable` |
 | `can_add` | The roles or groups that can add docs. Not used with `written_by` | Everyone except viewers |
 | `indexes.filter`, `indexes.text` | The fields to keep ready for filters and sorting, and for text search. A field inside another is named by its [path](30-data.md#data-without-versions) | None |
-| `storage` | With `written_by`, how much the collection can store | The host’s limit for one person |
+| `storage` | With `written_by`, how much the collection can store. Only the owner can set more than the default | The host’s limit for one person |
 | `join_saves` | How long one person’s saves of the same doc count as one old copy. `0` keeps every save | 5 minutes |
 | `keep_copies` | How long old copies of docs are kept | All for 30 days, then one a day for a year |
 | `keep_undo` | How long actions can be undone and seen in the history | 30 days |
@@ -207,12 +207,13 @@ services:
 | Nested calls | The part of that memory kept for them, and how deep they can go | 2 GB, 5 deep |
 | One sandbox | The memory and CPU a lambda gets if it does not ask | 256 MB, 1 CPU |
 | Keeping warm | How long a sandbox stays ready for a lambda with no history, and how long a used one waits for its user | 10 minutes, 5 minutes |
-| Private addresses | The ones on the local network that lambdas and builds may reach | None |
+| Private addresses | The ones on the local network that lambdas, builds and outgoing webhooks may reach | None |
 | Disk | The most disk the host uses, and how much of it is for images | 20 GB on the first machine, 8 GB of it for images |
 | People | The default limits for each user: memory, CPU, running lambdas, storage, requests a minute, and calls and jobs waiting | 2 GB, 2 threads, 10, 2 GB, 600, 1,000 |
-| Signing in | How many tries a minute one address gets, and how many wrong codes lock an account’s codes, and for how long | 60; 5, for 15 minutes |
+| Signing in | How many tries a minute one address gets, how many wrong codes lock an account’s codes and for how long, and how long a [home screen link](20-sign-in.md#on-the-home-screen) works | 60; 5, for 15 minutes; 30 minutes |
 | Jobs | The most a lambda can ask for in `max_run` | 24 hours |
-| Always-on lambdas | How many can be switched on, the memory they share out of what all sandboxes get, how long one may be quiet, and the most log each can write in a day | 5, 1 GB, 60 seconds, 10 MB |
+| Always-on lambdas | How many can be switched on, the memory they share out of what all sandboxes get, and how long one may be quiet | 5, 1.5 GB, 60 seconds |
+| Logs | The most one page or lambda can write in a day in one instance, and the most all logs take together | 10 MB, 1 GB |
 | Locks | How long one lasts if it is not renewed | 30 seconds |
 | Linked computers | Whether people can link one, how many each, and the most memory and CPU one run may use there | Yes; 5; 1 GB and 1 CPU |
 | Sizes | The largest doc, call, batch, entry, message and job note | See [Size limits](30-data.md#size-limits) |

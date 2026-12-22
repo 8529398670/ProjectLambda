@@ -36,6 +36,12 @@ A person has one role in each instance. Each role can do everything the one abov
 | Instance admin | Make and manage collections, enter secrets, set the limits and settings of the instance, and see its errors |
 | Owner | Everything, in every instance. Only the owner adds repos, makes and removes instances, removes someone from the whole host, moves people between instances, [switches on mirrors](35-copies-and-mirrors.md#who-can-use-it) for a person, sets up apps, gives them their slugs and instances, and changes the host’s `config.yaml` |
 
+**Who can manage whom**: these hold on every screen and in the API.
+
+- An admin or instance admin can manage only people whose role is below their own. That covers changing their role, end date or limits, switching them off for an app, removing them, and [helping them sign in](22-everyday-management.md#helping-someone-who-is-stuck). Only the owner manages instance admins.
+- Nobody can give a role above their own, and nobody can be made owner.
+- Nobody can change their own role, limits or end date, except that the owner can set their own limits.
+
 **Service accounts**: an instance admin can make an account that is not a person, for a script or another machine. It belongs to one instance, so it stays when whoever made it leaves. It has a role like anyone else, never above its maker’s and never owner. Nobody can sign in as it, and it works only through its API keys. It has no device, so it cannot open end-to-end docs.
 
 No role gives the right to read someone else’s docs. The owner can still read host-readable docs, because the owner holds the host’s keys (see [Threat model](37-threat-model.md)).
@@ -43,17 +49,18 @@ No role gives the right to read someone else’s docs. The owner can still read 
 ## Who can open an app
 
 - **Everyone in the instance** can open the apps it has, by default.
-- **Limiting one**: an admin can limit an app to chosen groups, or switch off one person. Admins can always open it. Switching someone off ends their access to that app in that instance at once.
+- **Limiting one**: an admin can limit an app to chosen groups and people, or switch off one person. Switching someone off wins over any group they are in. Admins can always open it. Switching someone off ends their access to that app in that instance at once.
 - **Lambdas follow the apps**: a person can call a lambda if it belongs to an app they can open, either because the app lists it or because one of the app’s pages does. A lambda that is in no app can be called only by the owner.
 - **Docs are separate**: opening an app does not show anyone’s docs. Each doc’s own sharing decides that (see [Access and sharing](32-access-and-sharing.md#access-modes)).
 - **API keys** act for the person who made them, with the same rules, in one instance (see [API keys and scripts](14-contract.md#api-keys-and-scripts)). A key can also be limited to chosen lambdas and collections, and the owner can make one that only reads [releases](45-building-apps.md#after-a-push), and it stops when that person is removed.
 
 ## Limits and secrets
 
-- Each user has limits (memory, CPU, running lambdas, storage, requests a minute, and calls and jobs waiting). The owner or instance admin sets the defaults. A `config.yaml` can ask for more, but never past the user’s cap.
+- Each user has limits (memory, CPU, running lambdas, storage, requests a minute, and calls and jobs waiting). The host’s `config.yaml` sets the defaults. An instance admin can lower them for the instance or for one person, and only the owner can go above the host’s numbers, for an instance, a collection or a person. A lambda’s `config.yaml` can ask for more than it gets by default, but never past the user’s cap.
 - **Requests a minute** counts what comes from pages, scripts and connectors, not the calls a lambda makes, so a job that splits into many small calls does not hit it.
 - **What counts as storage**: every doc and file a person owns, with its old copies and whatever is in the trash, because all of it takes disk. A change that someone else makes to a doc counts for the doc’s owner. Their account screen shows the total, and they can empty their own trash to free some.
-- **At the storage limit**, a person cannot make new docs or upload files, and their drop boxes take no more entries (507). Changes to docs that already exist still save, so nobody loses work because someone else is full.
+- **Jobs count too**: the saved input and result of a call or job count toward the storage of the person it acts for, for as long as they are kept. For one started through a view link, that is whoever made the link.
+- **At the storage limit**, a person cannot make new docs, upload files or start new jobs, and their drop boxes take no more entries (507). Jobs that are already waiting or running still finish and save their result. Changes to docs that already exist still save, so nobody loses work because someone else is full.
 - When the machine is full, calls wait in a fair queue per user, then get 429, so one busy app cannot starve the rest. A lambda called by another lambda does not wait behind it (see [Calls](40-calls-and-jobs.md#calls)).
 - **Secrets** (API keys and the like that one instance’s lambdas need) go in the instance’s `config.yaml`, each with the lambdas that may open it. Each instance has its own (see [Keys and tokens](60-config-reference.md#keys-and-tokens)).
 - **Which secrets are needed**: a lambda lists their names, never their values, in its `config.yaml`. The host shows the instance admin which ones are still missing, and the admin puts each value in the instance’s `config.yaml`, with the lambdas that may open it. Listing a name does not give access by itself.
@@ -65,7 +72,7 @@ To stop someone’s access on a set day without removing them, give them an [end
 
 A person can be in more than one instance, so there are two ways to remove one:
 
-- **From one instance**: an admin does it, and nothing outside that instance changes. Their access to it ends at once: the session, API and connector keys they had for it stop working, their running jobs there stop, and every group they were in there gets a new key (see [Key hierarchy](31-encryption.md#key-hierarchy-and-instances)). They stay signed in, and their devices and other instances are not touched.
+- **From one instance**: an admin does it, for someone whose [role is below theirs](#roles), and nothing outside that instance changes. Their access to it ends at once: the session, API and connector keys they had for it stop working, their running jobs there stop, and every group they were in there gets a new key (see [Key hierarchy](31-encryption.md#key-hierarchy-and-instances)). They stay signed in, and their devices and other instances are not touched.
 - **From the whole host**: only the owner does it. It removes them from every instance and ends their sign-in, sessions and devices. Being removed from the last instance they were in does the same.
 
 Either way, the host then lists everything they own in each of those instances, with the apps that use it, and an admin of that instance decides:

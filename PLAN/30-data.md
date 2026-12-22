@@ -150,9 +150,9 @@ These are the defaults. A collection’s settings can change the first three for
 | A removed collection or instance | 30 days, then deleted for good | The host’s `config.yaml` |
 | Attached files | As long as their doc, and any kept copy or action that uses them | |
 | Uploads that never finished | 24 hours | The host’s `config.yaml` |
-| Job results | 7 days. After that the host answers 410 | The lambda’s `config.yaml` |
+| Job inputs and results | The input until the job ends, the result for 7 days. After that the host answers 410 | The lambda’s `config.yaml` |
 | Results kept for an idempotency key | 24 hours | The host’s `config.yaml` |
-| Logs and output | 30 days | The page’s or lambda’s `config.yaml` |
+| Logs and output | 30 days, or less past the [size limits for logs](40-calls-and-jobs.md#calls) | The page’s or lambda’s `config.yaml`, and the host’s for the size |
 | Each person’s notification list | 30 days | The host’s `config.yaml` |
 | Live updates, for a device that comes back | 24 hours. After that it compares revisions (see [Coming back](34-offline.md#coming-back)) | The host’s `config.yaml` |
 | Activity log | 1 year | The host’s `config.yaml` |
@@ -174,4 +174,4 @@ Data is never deleted early to make room, throwaway data included.
 
 - **Deleting has to free space.** A database file (bbolt) never gets smaller by itself. A doc deleted for good leaves empty room inside the file, and new docs use that room first. So for docs, the host counts it as space left, and saving works again as soon as there is enough.
 - **Giving it back**: when more than half of a database file is empty, the host copies it into a smaller one at a quiet time, if there is room for the copy. Only changes in that one instance wait until it is done. Files and images can then use the space.
-- **What to delete**: the trash frees nothing for 30 days. So from the first step on, the Host screen shows what takes the most room, by instance, collection and person, with trash and old copies counted apart. The owner can empty any trash there, or keep old copies for less time, without reading what is in them.
+- **What to delete**: the trash frees nothing for 30 days. So from the first step on, the Host screen shows what takes the most room, by instance, collection and person, with trash, old copies, saved jobs and logs counted apart. The owner can empty any trash there, or keep old copies for less time, without reading what is in them.

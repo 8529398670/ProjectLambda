@@ -5,7 +5,7 @@
 Every app now depends on one machine, so a full restore to a new machine must be a tested routine.
 
 - Backups go to Google Drive, encrypted, at least once a day. They use the nightly backup job that already runs on the EliteDesk. The place is a setting in the host’s `config.yaml` and can be swapped. They cover the databases, files, config, and a copy of every repo with its history, so no code is lost if a repo disappears from its Git host.
-- secret.key is backed up separately from the data, and never goes to Drive. Without it, host-sealed records cannot be opened.
+- secret.key is saved separately from the data when the host is [set up](50-operations.md#saving-the-keys), and never goes to Drive. Without it, host-sealed records cannot be opened.
 - [Throwaway data](30-data.md#throwaway-data) is left out, so a restore brings those collections back empty.
 - The default is to keep 7 daily, 4 weekly and 12 monthly backups. This can be changed in the config.
 - The key that opens backups is kept with the copy of secret.key, away from both Drive and the EliteDesk. Someone who gets into the Drive account cannot read the backups, and losing the EliteDesk does not lose the key. The host itself has only the public half, so it can make backups but not open them.
@@ -37,6 +37,7 @@ End-to-end encryption stops other people reading a doc. It does not stop the doc
 
 ### Restoring
 
+- **Onto a new machine**: the owner puts the saved `secret.key` in place and gives the backup key to the restore command, which uses it only in memory. The host then starts with the restored data instead of the [first setup](50-operations.md#setting-up-the-host).
 - The owner can restore the whole host, one instance, one app’s data, or one doc or file. Single docs come from revisions or the trash first, and from a backup only if those are gone.
 - **No access comes back**: removed members, revoked devices and keys, cancelled invites, purged docs, and collections and instances deleted for good must stay gone after a restore. The host sends an encrypted list of these to Drive as they happen, and applies it before the restored data goes live. A removed member is listed with the instance they left, and a purged doc by its [UUID](30-data.md#doc-ids). A doc that [moved](35-copies-and-mirrors.md#moving-a-person) is listed with the instance it left. So the list never touches their other instances or a newer doc with the same ID. Everyone signs in again after a full restore.
 - **Mirrors** are paused after a restore, because the two sides may no longer match. Each one compares its docs first. Where the sides differ, the later change wins and the other is kept in the history. If one side has lost a doc, it gets it back, unless it is on the list above.

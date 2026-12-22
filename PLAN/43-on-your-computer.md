@@ -119,6 +119,16 @@ The computer’s owner can change anything on it, the helper included. So the ho
 A compromised host could send bad code to every linked computer. This is the biggest risk of the feature, and these limit it:
 
 - Code runs only in the sandbox, and reaches only what was approved on that computer.
-- **Updates to the helper are signed** with an Ed25519 key that stays on the development machine and is never on the host. The helper refuses an update without that signature, and refuses one older than what it has. `gitPushUpdate.sh` builds and signs the helper.
+- **Updates to the helper are signed** with an Ed25519 key that stays on the development machine and is never on the host. The helper refuses an update without that signature, and refuses one older than what it has. `gitPushUpdate.sh` builds and signs the helper (see [below](#getting-a-new-helper-to-the-host)).
 - The first install still trusts the host, because the command comes from it.
 - A computer approved for end-to-end docs trusts the host with more: bad code there could read the docs that its runs can open. The approval screen says so.
+
+### Getting a new helper to the host
+
+A push carries only source code, so the built helpers travel separately, as the print helper in MastersClosetTracker already does:
+
+1. `gitPushUpdate.sh` builds the helper for each system on the development machine, signs each one and records its SHA-512.
+2. It copies them over SSH to a folder on the host’s machine, before the push. The host can only read that folder.
+3. The host checks each signature with the public key it was built with, and offers only the ones that pass.
+
+If the build or the copy fails, the script says so and the push still goes. The host then keeps offering the helpers it has. A push that did not change the helper builds and copies nothing.

@@ -30,7 +30,7 @@ The People screen opens a page for each person, with everything about them in th
 - role, groups, end date, and who invited them
 - when they were last active, to within 15 minutes
 - the apps they can open, and when they last opened each one
-- storage used, with trash and old copies counted apart, and their limits
+- storage used, with trash, old copies and saved jobs counted apart, and their limits
 - their devices and API keys, by name and last use
 - their schedules, triggers and always-on lambdas
 
@@ -55,13 +55,13 @@ The same page has a button for each of these:
 
 On a person’s page, an admin picks an app or pastes a link, and the host gives the reason and what would fix it. It uses the same check as a real request, so the two never disagree.
 
-- For an app: the person is not in the instance, the instance does not have the app, the app is limited to groups they are not in, they are switched off for it, or their end date has passed. A button fixes it where the admin has the right to.
+- For an app: the person is not in the instance, the instance does not have the app, the app is limited to groups and people that do not include them, they are switched off for it, or their end date has passed. A button fixes it where the admin has the right to.
 - For a doc: it is not shared with them, the share has ended, it is in the trash, or their device has no key for it yet. The answer names the doc’s owner, who can share it, but never its title or contents.
 - It answers only about the admin’s own instance. For a link to anything else, it says that there is no such thing in this instance.
 
 ## Getting the owner back in
 
-If the owner loses every device, one command on the machine that runs the host makes a new sign-in link:
+If the owner loses every device, one command on the machine that runs the host makes a new sign-in link. It is the same one that makes the first link on a [new host](50-operations.md#setting-up-the-host):
 
 `host owner-link`
 
@@ -131,7 +131,7 @@ An **announcement** is a line of plain text, up to 500 characters, at the top of
 
 On the People screen, an admin can tick several people, or everyone that a search or filter finds, and do one thing to all of them: change the role, the end date or the limits, add them to a group or take them out, open or close an app to them, or remove them.
 
-- **The same rules apply** as for one person: limits need an instance admin, and groups are only those the admin may add people to.
+- **The same rules apply** as for one person (see [Roles](21-people-and-permissions.md#roles)): limits need an instance admin, and groups are only those the admin may add people to.
 - **A preview first**: it lists who will change, and who will not and why, such as an admin that another admin cannot change.
 - It is one [action](33-undo-and-history.md#actions), so it can be undone as a whole, except for the things that [cannot be undone](33-undo-and-history.md#what-cannot-be-undone).
 
@@ -139,7 +139,7 @@ On the People screen, an admin can tick several people, or everyone that a searc
 
 When the owner makes an instance, it can start from the settings of another one.
 
-- **Copied**: limits, offline and encryption settings, collections with their settings, the groups’ names and settings with nobody in them, which apps it has, and which groups each app is limited to. Because the groups come along, an app that was limited is never open to everyone in the new one.
+- **Copied**: limits, offline and encryption settings, collections with their settings, the groups’ names and settings with nobody in them, which apps it has, and which groups each app is limited to. An app that was limited is never open to everyone in the new one: the groups come along, and one that was limited only to chosen people starts open to admins alone.
 - **Never copied**: people, docs, files, secrets, service keys, outgoing webhooks, incoming webhooks, schedules and triggers. Always-on lambdas start switched off.
 - The new instance goes last in each app’s list, so plain links keep opening the one they did.
 - The owner sees the whole list and can untick any of it first. Secrets that are still missing then show under [Needs attention](#needs-attention).
