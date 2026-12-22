@@ -14,7 +14,7 @@ One host holds the shared parts of every app, so each app is just its lambdas an
 - The host is the main package: sign-in, sessions, users, sharing and storage. Lambdas are the core functionality. UI pages hold only what is unique to each app.
 - The interface that UI pages and lambdas use to reach the host is stable. When the host changes inside, no UI page or lambda needs an update, because none is pinned to host internals.
 - Status: planning. Nothing is built yet, but running and building lambdas in Firecracker has been tested on the first machine (see [Sandbox](41-sandbox.md#firecracker-in-docker)).
-- **Rollout**: get the host working, then build about two new apps on it. Keep improving it with those, and convert the existing apps only once it is ready.
+- **Rollout**: the host is built together with two small new apps, TodoBoard and VideoToSlides, and the plan is corrected after every step. The existing apps are converted only once it is ready (see [Build order](90-build-order-and-later.md#build-order)).
 
 ### Building blocks
 
