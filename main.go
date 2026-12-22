@@ -14,6 +14,8 @@ import (
 	syscall "syscall"
 
 	config "projectlambda/server/config"
+	encryption "projectlambda/server/encryption"
+	store "projectlambda/server/store"
 	web "projectlambda/server/web"
 )
 
@@ -75,9 +77,13 @@ func serve() ( err error ) {
 	if err != nil { return }
 	for _ , warning := range warnings { log.Printf( "[config] warning: %s" , warning ) }
 
-	_ , created , err := config.LoadSecret( settings )
+	secret , created , err := config.LoadSecret( settings )
 	if err != nil { return }
 	if created { log.Printf( "[secret] made %s. Back it up: nothing else can open the data" , settings.SecretFile ) }
+
+	database , err := store.OpenHost( settings.DataDir , encryption.NewHostKeys( secret ) )
+	if err != nil { return }
+	defer func() { err = errors.Join( err , database.Close() ) }()
 
 	// The first signal stops the host cleanly. A second one stops it at once.
 	ctx , stop := signal.NotifyContext( context.Background() , os.Interrupt , syscall.SIGTERM )

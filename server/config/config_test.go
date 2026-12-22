@@ -9,6 +9,8 @@ import (
 	strings "strings"
 	testing "testing"
 	time "time"
+
+	encryption "projectlambda/server/encryption"
 )
 
 const good = "address: https://lambda.example.com\n"
@@ -145,7 +147,7 @@ func TestInitMakesBothFilesAndKeepsThem( t *testing.T ) {
 	if err != nil { t.Fatal( err ) }
 	if settings.Address != "http://localhost:7363" || settings.HTTPS { t.Fatalf( "%+v" , settings ) }
 	first , created , err := LoadSecret( settings )
-	if err != nil || created || len( first ) != 32 { t.Fatal( created , err ) }
+	if err != nil || created || first == ( encryption.Key{} ) { t.Fatal( created , err ) }
 	for _ , file := range []string{ settings.File , settings.SecretFile } {
 		info , err := os.Stat( file )
 		if err != nil || info.Mode().Perm() != 0o600 { t.Fatal( file , info.Mode() , err ) }
@@ -154,7 +156,7 @@ func TestInitMakesBothFilesAndKeepsThem( t *testing.T ) {
 	if err := initialize( path , "http://localhost:1" , []byte( example( t ) ) , &out ); err != nil { t.Fatal( err ) }
 	after , _ := os.ReadFile( path )
 	second , _ , _ := LoadSecret( settings )
-	if !bytes.Equal( before , after ) || !bytes.Equal( first , second ) { t.Fatal( "a second init changed something" ) }
+	if !bytes.Equal( before , after ) || first != second { t.Fatal( "a second init changed something" ) }
 	left , _ := filepath.Glob( filepath.Join( filepath.Dir( path ) , ".*" ) )
 	if len( left ) > 0 { t.Fatal( left ) }
 }
@@ -181,7 +183,7 @@ func TestSecretIsNeverReplaced( t *testing.T ) {
 	if err := os.Remove( database ); err != nil { t.Fatal( err ) }
 	for _ , text := range []string{ "" , "zz" , strings.Repeat( "a" , 63 ) , strings.Repeat( "a" , 66 ) } {
 		if err := os.WriteFile( settings.SecretFile , []byte( text ) , 0o600 ); err != nil { t.Fatal( err ) }
-		if key , _ , err := LoadSecret( settings ); err == nil || key != nil { t.Errorf( "took %q" , text ) }
+		if key , _ , err := LoadSecret( settings ); err == nil || key != ( encryption.Key{} ) { t.Errorf( "took %q" , text ) }
 	}
 }
 

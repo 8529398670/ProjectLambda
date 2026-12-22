@@ -16,7 +16,7 @@ import (
 //
 // It never makes a new one beside a database that exists: a new key cannot
 // open it, and a start that seemed to work would hide that the key is lost.
-func LoadSecret( settings *Settings ) ( key []byte , created bool , err error ) {
+func LoadSecret( settings *Settings ) ( key encryption.Key , created bool , err error ) {
 	raw , err := os.ReadFile( settings.SecretFile )
 	if errors.Is( err , fs.ErrNotExist ) {
 		database := filepath.Join( settings.DataDir , "host.db" )
@@ -24,17 +24,18 @@ func LoadSecret( settings *Settings ) ( key []byte , created bool , err error ) 
 			err = fmt.Errorf( "%s is missing, but %s exists, and only that key can open it. Put the key back from a backup" , settings.SecretFile , database )
 			return
 		}
-		key = encryption.RandomBytes( encryption.KeySize )
-		err = writeNew( settings.SecretFile , []byte( hex.EncodeToString( key ) + "\n" ) )
+		key = encryption.Key( encryption.RandomBytes( encryption.KeySize ) )
+		err = writeNew( settings.SecretFile , []byte( hex.EncodeToString( key[ : ] ) + "\n" ) )
 		created = err == nil
 		return
 	}
 	if err != nil { return }
-	key , decode_err := hex.DecodeString( strings.TrimSpace( string( raw ) ) )
-	if decode_err != nil || len( key ) != encryption.KeySize {
-		key = nil
+	decoded , decode_err := hex.DecodeString( strings.TrimSpace( string( raw ) ) )
+	if decode_err != nil || len( decoded ) != encryption.KeySize {
 		err = fmt.Errorf( "%s must hold %d hex characters and nothing else" , settings.SecretFile , 2 * encryption.KeySize )
+		return
 	}
+	key = encryption.Key( decoded )
 	return
 }
 
