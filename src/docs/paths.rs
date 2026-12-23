@@ -47,6 +47,24 @@ impl Path {
 		format!( "The path {self} goes through something that is not an object." )
 	}
 
+	/// Finds a field, if it is there.
+	///
+	/// # Errors
+	///
+	/// If something on the way is not an object.
+	pub fn get<'a>( &self , data: &'a Object ) -> Result<Option<&'a Json> , String> {
+		let ( last , parents ) = self.split();
+		let mut object = data;
+		for name in parents {
+			match object.get( name ) {
+				None => return Ok( None ) ,
+				Some( Json::Object( inside ) ) => object = inside ,
+				Some( _ ) => return Err( self.blocked() ) ,
+			}
+		}
+		Ok( object.get( last ) )
+	}
+
 	/// Writes a field, and makes the objects on the way that are not there.
 	///
 	/// # Errors

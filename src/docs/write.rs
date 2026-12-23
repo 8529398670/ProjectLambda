@@ -5,10 +5,10 @@ use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use jiff::Timestamp;
 
-use super::paths::{ Path , check_apart };
+use super::fields::{ CHANGES , Changed , What };
 use super::{
-	DEEPEST , Docs , MODE , Meta , check_id , collection , doc_key , doc_place , find , id_place , may ,
-	no_doc , read_data , space ,
+	Docs , MODE , Meta , check_id , collection , doc_key , doc_place , find , id_place , may , no_doc ,
+	read_data , space ,
 };
 use crate::collections::Collection;
 use crate::encryption::{ DocKey , Uuid , seal_body , wrap_doc_key };
@@ -16,10 +16,6 @@ use crate::json::{ Json , Object };
 use crate::people::Instance;
 use crate::store::{ DOC_IDS , DOC_META , WriteTx };
 use crate::wire::{ Access , Call , Failure , Input , Reach };
-
-/// The verbs that change one doc.
-const CHANGES: [ &str; 5 ] =
-	[ "docs.create" , "docs.set" , "docs.replace" , "docs.remove" , "docs.delete" ];
 
 /// About what a doc takes besides its body, in bytes.
 const AROUND: u64 = 1024;
@@ -34,41 +30,6 @@ struct Change {
 	/// Whether to make the doc if there is none.
 	create: bool ,
 	what: What ,
-}
-
-enum What {
-	Create( Object ) ,
-	Set( Vec<( Path , Json )> ) ,
-	Replace( Object ) ,
-	Remove( Vec<Path> ) ,
-	Delete ,
-}
-
-impl What {
-	/// Makes the new `data` of a doc from the old.
-	fn apply( self , mut data: Object ) -> Result<Object , Failure> {
-		let wrong = |message: String| Failure::bad_input( "fields" , &message );
-		match self {
-			Self::Create( new ) | Self::Replace( new ) => return Ok( new ) ,
-			Self::Set( fields ) => {
-				for ( path , value ) in fields {
-					path.set( &mut data , value ).map_err( wrong )?;
-				}
-			}
-			Self::Remove( paths ) => {
-				for path in paths {
-					path.remove( &mut data ).map_err( wrong )?;
-				}
-			}
-			Self::Delete => {}
-		}
-		Ok( data )
-	}
-
-	/// The key of the input that the data came from.
-	fn field( &self ) -> &'static str {
-		if matches!( self , Self::Create( _ ) | Self::Replace( _ ) ) { "data" } else { "fields" }
-	}
 }
 
 /// What all changes of one call have in common.
@@ -166,33 +127,8 @@ fn read_change(
 	verb: &str ,
 	input: &Input ,
 ) -> Result<Change , Failure> {
-	let wrong = |message: String| Failure::bad_input( "fields" , &message );
 	let collection = collection( reach , instance , input , Access::Write )?;
-	let what = match verb {
-		"docs.create" => What::Create( input.object( "data" )?.clone() ) ,
-		"docs.replace" => What::Replace( input.object( "data" )?.clone() ) ,
-		"docs.set" => {
-			let mut fields = Vec::new();
-			for ( path , value ) in input.object( "fields" )? {
-				fields.push( ( Path::parse( path ).map_err( wrong )? , value.clone() ) );
-			}
-			check_apart( fields.iter().map( |( path , _ )| path ) ).map_err( wrong )?;
-			What::Set( fields )
-		}
-		"docs.remove" => {
-			let mut paths = Vec::new();
-			for path in input.list( "fields" )? {
-				let Json::Text( path ) = path else {
-					return Err( wrong( "fields must be a list of texts.".to_owned() ) );
-				};
-				paths.push( Path::parse( path ).map_err( wrong )? );
-			}
-			check_apart( paths.iter() ).map_err( wrong )?;
-			What::Remove( paths )
-		}
-		"docs.delete" => What::Delete ,
-		other => unreachable!( "{other} does not change one doc" ) ,
-	};
+	let what = What::read( verb , input )?;
 	let creates = matches!( what , What::Create( _ ) );
 	let id = if creates { input.optional_text( "id" )? } else { Some( input.text( "id" )? ) };
 	let id = id.map( |id| check_id( "id" , id ).map( str::to_owned ) ).transpose()?;
@@ -200,7 +136,7 @@ fn read_change(
 	let create = match what {
 		What::Create( _ ) => true ,
 		What::Set( _ ) | What::Replace( _ ) => input.flag( "create" )? ,
-		What::Remove( _ ) | What::Delete => false ,
+		_ => false ,
 	};
 	Ok( Change { collection , id , base , create , what } )
 }
@@ -218,7 +154,7 @@ impl Writer<'_> {
 			if found.is_some() {
 				return Err( Failure::id_taken().into() );
 			}
-			return self.make( collection , id , what ).map( Json::object );
+			return self.make( collection , id , what ).map( Json::Object );
 		}
 
 		if found.as_ref().is_some_and( |( _ , meta )| !may( self.account , meta , Access::Write ) ) {
@@ -230,22 +166,21 @@ impl Writer<'_> {
 		}
 		let shows_created = matches!( what , What::Set( _ ) | What::Replace( _ ) );
 		let created = found.is_none();
-		let done = match found {
+		let mut done = match found {
 			Some( ( doc , meta ) ) => self.change( collection , doc , meta , what )? ,
 			None if create => self.make( collection , id , what )? ,
 			None => return Err( no_doc().into() ) ,
 		};
-		let mut done = Object::from( done.map( |( name , value )| ( name.to_owned() , value ) ) );
 		if shows_created {
 			done.insert( "created".to_owned() , created.into() );
 		}
 		Ok( Json::Object( done ) )
 	}
 
-	fn make( &mut self , collection: Uuid , id: Option<String> , what: What ) -> Result<Done> {
+	fn make( &mut self , collection: Uuid , id: Option<String> , what: What ) -> Result<Object> {
 		let doc = Uuid::random();
 		let id = id.unwrap_or_else( || doc.to_string() );
-		let body = self.body( what , Object::new() )?;
+		let ( body , _ ) = self.body( what , Object::new() )?;
 		let key = DocKey::random();
 		let meta = Meta {
 			id ,
@@ -262,16 +197,22 @@ impl Writer<'_> {
 		self.put( collection , doc , &key , &meta , &body )
 	}
 
-	fn change( &mut self , collection: Uuid , doc: Uuid , mut meta: Meta , what: What ) -> Result<Done> {
+	fn change(
+		&mut self ,
+		collection: Uuid ,
+		doc: Uuid ,
+		mut meta: Meta ,
+		what: What ,
+	) -> Result<Object> {
 		let old = if matches!( what , What::Replace( _ ) ) {
 			Object::new()
 		} else {
 			read_data( self.tx , self.instance , collection , doc , &meta )?
 		};
 		// The body is sealed for its revision, so a deleted doc is sealed again too.
-		let body = if matches!( what , What::Delete ) {
+		let ( body , more ) = if matches!( what , What::Delete ) {
 			meta.deleted = true;
-			Json::Object( old ).to_string()
+			( Json::Object( old ).to_string() , None )
 		} else {
 			self.body( what , old )?
 		};
@@ -279,18 +220,16 @@ impl Writer<'_> {
 		meta.revision += 1;
 		meta.changed_at = self.now;
 		meta.action = self.action;
-		self.put( collection , doc , &key , &meta , &body )
+		let mut done = self.put( collection , doc , &key , &meta , &body )?;
+		done.extend( more.map( |( name , value )| ( name.to_owned() , value ) ) );
+		Ok( done )
 	}
 
-	/// Makes the new body of a doc, and checks that it may be saved.
-	fn body( &mut self , what: What , old: Object ) -> Result<String> {
-		let field = what.field();
-		let data = Json::Object( what.apply( old )? );
-		if is_deeper( &data , DEEPEST ) {
-			let message = format!( "A doc can be nested {DEEPEST} deep at most." );
-			return Err( Failure::bad_input( field , &message ).into() );
-		}
-		let body = data.to_string();
+	/// Makes the new body of a doc, and checks that it may be saved. It also gives what
+	/// the verb answers besides the usual.
+	fn body( &mut self , what: What , old: Object ) -> Result<( String , Option<( &'static str , Json )> )> {
+		let Changed { data , more } = what.apply( old )?;
+		let body = Json::Object( data ).to_string();
 		let ( limit , size ) = ( self.docs.settings.limits.doc , body.len() as u64 );
 		if size > limit {
 			return Err( Failure::too_big( limit , size ).into() );
@@ -303,7 +242,7 @@ impl Writer<'_> {
 			}
 		};
 		self.room = Some( room.checked_sub( size + AROUND ).ok_or_else( Failure::out_of_space )? );
-		Ok( body )
+		Ok( ( body , more ) )
 	}
 
 	fn put(
@@ -313,27 +252,14 @@ impl Writer<'_> {
 		key: &DocKey ,
 		meta: &Meta ,
 		body: &str ,
-	) -> Result<Done> {
+	) -> Result<Object> {
 		let place = doc_place( collection , doc );
 		self.tx.put_body( &place , &seal_body( key , doc , meta.revision , body.as_bytes() ) )?;
 		self.tx.put( DOC_META , &place , meta )?;
-		Ok( [
-			( "id" , meta.id.as_str().into() ) ,
-			( "uuid" , doc.into() ) ,
-			( "revision" , meta.revision.into() ) ,
-		] )
-	}
-}
-
-/// What every change answers with.
-type Done = [ ( &'static str , Json ); 3 ];
-
-/// Whether objects and lists are inside each other more than `most` times.
-fn is_deeper( value: &Json , most: usize ) -> bool {
-	let inside = |value: &Json| is_deeper( value , most - 1 );
-	match value {
-		Json::Object( object ) => most == 0 || object.values().any( inside ) ,
-		Json::List( list ) => most == 0 || list.iter().any( inside ) ,
-		_ => false ,
+		Ok( Object::from( [
+			( "id".to_owned() , meta.id.as_str().into() ) ,
+			( "uuid".to_owned() , doc.into() ) ,
+			( "revision".to_owned() , meta.revision.into() ) ,
+		] ) )
 	}
 }

@@ -2,6 +2,8 @@ use std::collections::HashSet;
 
 use anyhow::Result;
 
+use super::fields::{ pick , read_chosen };
+use super::paths::Path;
 use super::{ Docs , Meta , check_id , collection , doc_place , find , may , no_doc , read_data };
 use crate::encryption::{ NotUuid , Uuid };
 use crate::json::Json;
@@ -22,9 +24,11 @@ impl Docs {
 		let reach = call.reach()?;
 		let instance = self.instance( reach )?;
 		let place = collection( reach , &instance , input , Access::Read )?.id;
+		let chosen = read_chosen( input )?;
+		let chosen = chosen.as_deref();
 		let read = |tx: &Tx , id: &str| match find( tx , &instance , place , id )? {
 			Some( ( doc , meta ) ) if may( reach.account , &meta , Access::Read ) => {
-				show( tx , &instance , place , doc , &meta ).map( Some )
+				show( tx , &instance , place , doc , &meta , chosen ).map( Some )
 			}
 			_ => Ok( None ) ,
 		};
@@ -62,6 +66,7 @@ impl Docs {
 		let reach = call.reach()?;
 		let instance = self.instance( reach )?;
 		let place = collection( reach , &instance , input , Access::Read )?.id;
+		let chosen = read_chosen( input )?;
 		let limit = match input.optional_number( "limit" )?.map( usize::try_from ) {
 			None => USUAL ,
 			Some( Ok( limit @ 1..=MOST ) ) => limit ,
@@ -94,7 +99,7 @@ impl Docs {
 							return Ok( page( items , last ) );
 						}
 						let uuid = Uuid::from_slice( &at[ prefix.len().. ] )?;
-						let doc = show( tx , &instance , place , uuid , &meta )?;
+						let doc = show( tx , &instance , place , uuid , &meta , chosen.as_deref() )?;
 						size += size_of( &doc );
 						// A page has at least one doc, or the caller would not get on.
 						if size > self.settings.limits.call && !items.is_empty() {
@@ -141,9 +146,19 @@ fn size_of( doc: &Json ) -> u64 {
 	doc.to_string().len() as u64
 }
 
-/// Makes a doc as a caller sees it.
-fn show( tx: &Tx , instance: &Instance , collection: Uuid , doc: Uuid , meta: &Meta ) -> Result<Json> {
-	let data = read_data( tx , instance , collection , doc , meta )?;
+/// Makes a doc as a caller sees it, with only the chosen fields if there are any.
+fn show(
+	tx: &Tx ,
+	instance: &Instance ,
+	collection: Uuid ,
+	doc: Uuid ,
+	meta: &Meta ,
+	chosen: Option<&[ Path ]> ,
+) -> Result<Json> {
+	let mut data = read_data( tx , instance , collection , doc , meta )?;
+	if let Some( chosen ) = chosen {
+		data = pick( &data , chosen );
+	}
 	Ok( Json::object( [
 		( "id" , meta.id.as_str().into() ) ,
 		( "uuid" , doc.into() ) ,

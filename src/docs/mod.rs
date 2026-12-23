@@ -1,5 +1,6 @@
 //! The docs of the collections: reading them, changing them, and who may do that.
 
+mod fields;
 mod paths;
 mod read;
 mod space;
@@ -16,6 +17,7 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use jiff::Timestamp;
 use serde::{ Deserialize , Serialize };
 
+use self::fields::CHANGES;
 use crate::collections::Collection;
 use crate::encryption::{ DocKey , Uuid , hash_doc_id , open_body , unwrap_doc_key };
 use crate::json::{ Json , Object };
@@ -90,11 +92,11 @@ impl Docs {
 		add( "docs.get" , false , Self::get );
 		add( "docs.list" , false , Self::list );
 		add( "docs.batch" , true , Self::batch );
-		add( "docs.create" , true , |docs , call , input| docs.write( "docs.create" , call , input ) );
-		add( "docs.set" , true , |docs , call , input| docs.write( "docs.set" , call , input ) );
-		add( "docs.replace" , true , |docs , call , input| docs.write( "docs.replace" , call , input ) );
-		add( "docs.remove" , true , |docs , call , input| docs.write( "docs.remove" , call , input ) );
-		add( "docs.delete" , true , |docs , call , input| docs.write( "docs.delete" , call , input ) );
+		for name in CHANGES {
+			let docs = Arc::clone( &docs );
+			let verb = Verb { name , callers: CALLERS , changes: true , before_setup: false };
+			registry.add( verb , move |call , input| docs.write( name , call , input ) );
+		}
 	}
 
 	/// The instance that a key is for.

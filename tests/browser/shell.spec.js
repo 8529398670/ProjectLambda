@@ -94,6 +94,12 @@ test( "a page loads all it needs and saves a doc" , async ( { owner } ) => {
 		const many = await host.docs.get( "cards" , [ id , "not-there" ] );
 		const [ added ] = await host.docs.batch( [ { verb: "docs.create" , input: { collection: "cards" , data: {} } } ] );
 		const listed = await host.docs.list( "cards" );
+		const sum = await host.docs.addToNumber( "cards" , id , "/size/grams" , 2.5 );
+		await host.docs.addToList( "cards" , id , "tags" , [ "a" , "b" ] );
+		await host.docs.addToList( "cards" , id , "tags" , [ "b" , "c" ] , { skip_present: true } );
+		const { removed } = await host.docs.removeFromList( "cards" , id , "tags" , [ "a" ] );
+		const some = await host.docs.get( "cards" , id , { fields: [ "/size/grams" , "tags" ] } );
+		const listedSome = ( await host.docs.list( "cards" , { fields: [ "tags" ] } ) ).find( ( doc ) => doc.id === id );
 		await host.docs.remove( "cards" , id , [ "done" ] );
 		await host.docs.replace( "cards" , id , { title: "Bread" } );
 		await host.docs.delete( "cards" , id );
@@ -105,6 +111,7 @@ test( "a page loads all it needs and saves a doc" , async ( { owner } ) => {
 		const described = await host.send( "host.describe" );
 		return {
 			data: read.data,
+			added: [ sum.value , removed , some.data , listedSome.data ],
 			conflict: [ conflict.status , conflict.code , conflict.details.revision , conflict instanceof host.Error ],
 			many: [ many.items.length , many.missing ],
 			listed: [ id , added.id ].every( ( one ) => listed.some( ( doc ) => doc.id === one ) ),
@@ -114,6 +121,7 @@ test( "a page loads all it needs and saves a doc" , async ( { owner } ) => {
 	} );
 	expect( docs ).toEqual( {
 		data: { title: "Milk" , done: true },
+		added: [ 2.5 , 1 , { size: { grams: 2.5 } , tags: [ "b" , "c" ] } , { tags: [ "b" , "c" ] } ],
 		conflict: [ 412 , "changed" , 2 , true ],
 		many: [ 1 , [ "not-there" ] ],
 		listed: true,

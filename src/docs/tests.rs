@@ -151,14 +151,108 @@ fn code( outcome: Result<Value , Failure> ) -> String {
 }
 
 /// One good input for each verb that needs a doc, for the card `a`.
-fn on_a() -> [ ( &'static str , Value ); 5 ] {
+fn on_a() -> [ ( &'static str , Value ); 8 ] {
 	[
 		( "docs.get" , json!( { "collection": "cards" , "id": "a" } ) ) ,
 		( "docs.set" , json!( { "collection": "cards" , "id": "a" , "fields": { "x": 1 } } ) ) ,
 		( "docs.replace" , json!( { "collection": "cards" , "id": "a" , "data": {} } ) ) ,
 		( "docs.remove" , json!( { "collection": "cards" , "id": "a" , "fields": [ "x" ] } ) ) ,
 		( "docs.delete" , json!( { "collection": "cards" , "id": "a" } ) ) ,
+		(
+			"docs.add_to_number" ,
+			json!( { "collection": "cards" , "id": "a" , "field": "n" , "by": 1 } ) ,
+		) ,
+		(
+			"docs.add_to_list" ,
+			json!( { "collection": "cards" , "id": "a" , "field": "l" , "items": [ 1 ] } ) ,
+		) ,
+		(
+			"docs.remove_from_list" ,
+			json!( { "collection": "cards" , "id": "a" , "field": "l" , "items": [ 1 ] } ) ,
+		) ,
 	]
+}
+
+/// The shell runs the same cases, in `tests/browser/fields.spec.js`.
+#[ test ]
+fn changes_as_the_shell_makes_them() {
+	let host = Host::new();
+	let object = |json: Json| match json {
+		Json::Object( object ) => object ,
+		other => panic!( "{other} is not an object" ) ,
+	};
+	let mut cases = object( Json::parse( include_bytes!( "../../tests/alike/fields.json" ) ).unwrap() );
+	let entry = |verb: &str , mut input: Object , id: &str| {
+		input.insert( "collection".to_owned() , "cards".into() );
+		input.insert( "id".to_owned() , id.into() );
+		Json::object( [ ( "verb" , verb.into() ) , ( "input" , Json::Object( input ) ) ] )
+	};
+	let data_of = |id: &str| {
+		let place = host.instance.collections.find( "cards" ).unwrap().id;
+		// A deleted doc still has its data.
+		let read = |tx: &Tx| {
+			let ( doc , meta ) = find( tx , &host.instance , place , id )?.unwrap();
+			read_data( tx , &host.instance , place , doc , &meta )
+		};
+		host.instance.database.view( read ).unwrap()
+	};
+	for ( kind , least ) in [ ( "changes" , 70 ) , ( "chosen" , 10 ) ] {
+		let Some( Json::List( all ) ) = cases.remove( kind ) else { panic!( "no {kind}" ) };
+		assert!( all.len() >= least );
+		for ( index , case ) in all.into_iter().enumerate() {
+			let mut case = object( case );
+			let about = case.remove( "about" ).unwrap();
+			let id = format!( "{kind}-{index}" );
+			let mut take = |name: &str| case.remove( name );
+			let before = object( take( "data" ).unwrap() );
+			let verb = match take( "verb" ) {
+				Some( Json::Text( verb ) ) => verb ,
+				_ => "docs.get".to_owned() ,
+			};
+			let create = Object::from( [ ( "data".to_owned() , Json::Object( before ) ) ] );
+			let mut changes = vec![ entry( "docs.create" , create , &id ) ];
+			if verb == "docs.get" {
+				let changes = Json::object( [ ( "changes" , Json::List( changes ) ) ] );
+				host.raw( "page one" , "docs.batch" , &changes.to_string() ).unwrap();
+				let input = Json::object( [
+					( "collection" , "cards".into() ) ,
+					( "id" , id.as_str().into() ) ,
+					( "fields" , take( "fields" ).unwrap() ) ,
+				] );
+				let answer = host.raw( "page one" , &verb , &input.to_string() );
+				if let Some( field ) = take( "error" ) {
+					assert_eq!( answer.unwrap_err().details[ "field" ] , field , "{about}" );
+				} else {
+					let got = object( answer.unwrap() ).remove( "data" );
+					assert_eq!( got , take( "want" ) , "{about}" );
+				}
+				continue;
+			}
+			// Both in one batch wait for the disk only once.
+			let change = entry( &verb , object( take( "input" ).unwrap() ) , &id );
+			if verb == "docs.create" {
+				changes.clear();
+			}
+			changes.push( change );
+			let changes = Json::object( [ ( "changes" , Json::List( changes ) ) ] );
+			let answer = host.raw( "page one" , "docs.batch" , &changes.to_string() );
+			if let Some( field ) = take( "error" ) {
+				let failure = answer.unwrap_err();
+				let got = ( failure.status , &*failure.code , &failure.details[ "field" ] );
+				assert_eq!( got , ( 400 , "bad_input" , &field ) , "{about}" );
+				continue;
+			}
+			assert_eq!( data_of( &id ) , object( take( "want" ).unwrap() ) , "{about}" );
+			let Some( Json::List( mut results ) ) = object( answer.unwrap() ).remove( "results" ) else {
+				panic!( "{about}: no results" )
+			};
+			let mut result = object( results.pop().unwrap() );
+			for name in [ "id" , "uuid" , "revision" , "created" ] {
+				result.remove( name );
+			}
+			assert_eq!( result , take( "more" ).map( object ).unwrap_or_default() , "{about}" );
+		}
+	}
 }
 
 #[ test ]
@@ -398,6 +492,50 @@ fn writers_at_once_lose_nothing() {
 	assert_eq!( ( &doc[ "data" ][ "sum" ] , &doc[ "revision" ] ) , ( &json!( WRITERS ) , &json!( WRITERS + 1 ) ) );
 }
 
+/// Unlike with `docs.set`, nobody has to try again.
+#[ test ]
+fn adding_at_once_loses_nothing() {
+	const CALLERS: usize = 50;
+	let host = Host::new();
+	host.card( "a" , &json!( { "sum": 0.5 , "left": ( 0..CALLERS ).collect::<Vec<_>>() } ) );
+	thread::scope( |scope| {
+		for caller in 0..CALLERS {
+			let host = &host;
+			scope.spawn( move || {
+				let add = |verb: &str , mut more: Value| {
+					more[ "id" ] = "a".into();
+					change( verb , more )
+				};
+				// In one batch they wait for the disk only once.
+				let changes = [
+					add( "docs.add_to_number" , json!( { "field": "sum" , "by": caller } ) ) ,
+					add(
+						"docs.add_to_list" ,
+						json!( { "field": "/in/list" , "items": [ caller , "x" ] } ) ,
+					) ,
+					add(
+						"docs.remove_from_list" ,
+						json!( { "field": "left" , "items": [ caller ] } ) ,
+					) ,
+					add(
+						"docs.add_to_list" ,
+						json!( { "field": "once" , "items": [ "x" ] , "skip_present": true } ) ,
+					) ,
+				];
+				let done = host.send( "docs.batch" , &json!( { "changes": changes } ) ).unwrap();
+				assert_eq!( done[ "results" ][ 2 ][ "removed" ] , 1 );
+			} );
+		}
+	} );
+	let mut data = host.data( "a" );
+	assert_eq!( data[ "sum" ] , json!( 1225.5 ) );
+	assert_eq!( ( &data[ "left" ] , &data[ "once" ] ) , ( &json!( [] ) , &json!( [ "x" ] ) ) );
+	let list = data[ "in" ][ "list" ].as_array_mut().unwrap();
+	list.retain( |item| item != "x" );
+	assert_eq!( list.len() , CALLERS );
+	assert!( ( 0..CALLERS ).all( |caller| list.contains( &json!( caller ) ) ) );
+}
+
 fn change( verb: &str , more: Value ) -> Value {
 	let mut input = more;
 	input[ "collection" ] = "cards".into();
@@ -527,6 +665,50 @@ fn how_deep_a_doc_can_be() {
 	assert_eq!( code( set( DEEPEST - 1 , json!( {} ) ) ) , "" );
 	assert_eq!( code( set( DEEPEST - 1 , json!( [ [] ] ) ) ) , "bad_input" );
 	assert_eq!( code( set( DEEPEST , json!( 1 ) ) ) , "bad_input" );
+
+	let add = |depth: usize| {
+		let item = format!( "{}{}" , "[".repeat( depth ) , "]".repeat( depth ) );
+		let input = format!( r#"{{"collection":"cards","id":"a","field":"l","items":[{item}]}}"# );
+		host.raw( "page one" , "docs.add_to_list" , &input ).map( |_| () )
+	};
+	add( DEEPEST - 2 ).unwrap();
+	for depth in [ DEEPEST - 1 , DEEPEST ] {
+		assert_eq!( add( depth ).unwrap_err().details[ "field" ] , Json::from( "items" ) );
+	}
+}
+
+/// A list of docs has the chosen fields only, and so has more room.
+#[ test ]
+fn chosen_fields_of_many_docs() {
+	let host = Host::new();
+	for index in 0..8 {
+		let data = json!( { "n": index , "t": "a".repeat( 900 ) } );
+		host.card( &format!( "doc-{index}" ) , &data );
+	}
+	let input = json!( { "collection": "cards" , "fields": [ "n" ] } );
+	let page = host.send( "docs.list" , &input ).unwrap();
+	assert_eq!( page[ "next" ] , "" );
+	let mut numbers: Vec<_> = page[ "items" ]
+		.as_array()
+		.unwrap()
+		.iter()
+		.map( |doc| {
+			assert_eq!( doc[ "data" ].as_object().unwrap().len() , 1 );
+			doc[ "data" ][ "n" ].as_u64().unwrap()
+		} )
+		.collect();
+	numbers.sort_unstable();
+	assert!( numbers.into_iter().eq( 0..8 ) );
+	let ids: Vec<_> = ( 0..8 ).map( |index| format!( "doc-{index}" ) ).collect();
+	let input = json!( { "collection": "cards" , "ids": ids , "fields": [ "n" ] } );
+	let found = host.send( "docs.get" , &input ).unwrap();
+	assert_eq!( found[ "items" ][ 7 ][ "data" ] , json!( { "n": 7 } ) );
+
+	let choose = |count: usize| {
+		let fields: Vec<_> = ( 0..count ).map( |index| format!( "f{index}" ) ).collect();
+		code( host.send( "docs.list" , &json!( { "collection": "cards" , "fields": fields } ) ) )
+	};
+	assert_eq!( [ choose( 500 ) , choose( 501 ) ] , [ "" , "bad_input" ] );
 }
 
 #[ test ]

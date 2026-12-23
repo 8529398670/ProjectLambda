@@ -4,9 +4,12 @@
 //! programs could then read the same bytes differently, and a doc would not come
 //! back as it was sent. This one refuses the first and keeps the second.
 
+mod number;
+
 use std::collections::BTreeMap;
 use std::fmt::{ self , Write as _ };
 
+pub use self::number::{ add , is_held };
 use crate::encryption::Uuid;
 
 /// How deep objects and lists can be inside each other.
@@ -38,6 +41,27 @@ impl Json {
 		let value = reader.value( 0 )?;
 		reader.space();
 		if reader.at == text.len() { Ok( value ) } else { Err( NOT_JSON ) }
+	}
+
+	/// Writes it so that two equal values become the same text. Numbers are equal by
+	/// their value, objects in any order of their names, and lists only in the same
+	/// order.
+	#[ must_use ]
+	pub fn plain( &self ) -> String {
+		match self {
+			Self::Number( digits ) => number::plain( digits ) ,
+			Self::List( list ) => {
+				let items: Vec<_> = list.iter().map( Self::plain ).collect();
+				format!( "[{}]" , items.join( "," ) )
+			}
+			Self::Object( object ) => {
+				let fields = object.iter().map( |( name , value )| {
+					format!( "{}:{}" , Self::Text( name.clone() ) , value.plain() )
+				} );
+				format!( "{{{}}}" , fields.collect::<Vec<_>>().join( "," ) )
+			}
+			other => other.to_string() ,
+		}
 	}
 
 	/// Makes an object from names and values.
