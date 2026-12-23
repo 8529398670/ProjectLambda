@@ -7,7 +7,8 @@ use serde::{ Deserialize , Serialize };
 use super::Failure;
 use super::registry::{ Input , is_verb_name };
 use crate::encryption::Uuid;
-use crate::json::{ Json , Object };
+use crate::json::{ Json , NO_ROOM , Object };
+use crate::room::{ Held , Part , Share };
 
 /// The way a request came in.
 #[ derive( Clone , Copy , Debug , PartialEq , Eq ) ]
@@ -70,6 +71,8 @@ pub struct Sent {
 	/// Uses up one of the visitor's tries at a sign-in link. It gives how long to
 	/// wait if there is none left. It is missing where nothing is counted.
 	pub take_try: Option<Box<dyn Fn() -> Option<Duration> + Send>> ,
+	/// What the memory for it counts toward, besides its share.
+	pub part: Option<Part> ,
 }
 
 #[ cfg( test ) ]
@@ -86,6 +89,7 @@ impl Default for Sent {
 			idempotency: false ,
 			browser: String::new() ,
 			take_try: None ,
+			part: None ,
 		}
 	}
 }
@@ -97,24 +101,37 @@ pub( super ) struct Request {
 	pub csrf: String ,
 	pub action_id: Uuid ,
 	pub deadline: Option<Timestamp> ,
+	/// The memory that it needs.
+	_held: Held ,
 }
 
 /// Checks everything about a request that does not depend on its verb. The ID is
 /// always one to answer with: the caller's if it could be read.
 pub( super ) fn read( sent: &Sent ) -> ( Uuid , Result<Request , Failure> ) {
 	let made = Uuid::random();
-	let mut fields = match Json::parse( &sent.body ) {
-		Ok( Json::Object( fields ) ) => fields ,
-		Ok( _ ) => return ( made , Err( Failure::bad_request( "The request is not an object." ) ) ) ,
-		Err( problem ) => return ( made , Err( Failure::bad_request( problem ) ) ) ,
+	let share = match sent.came {
+		Came::Sealed( None ) | Came::Plain => Share::Strangers ,
+		_ => Share::Known ,
 	};
+	let ( mut fields , held ) =
+		match Json::parse_request( &sent.body , Held::within( share , sent.part.clone() ) ) {
+			Ok( ( Json::Object( fields ) , held ) ) => ( fields , held ) ,
+			Ok( _ ) => return ( made , Err( Failure::bad_request( "The request is not an object." ) ) ) ,
+			Err( problem ) => return ( made , Err( not_read( problem ) ) ) ,
+		};
 	match take_id( &mut fields , "request_id" ) {
-		Ok( id ) => ( id.unwrap_or( made ) , read_fields( sent , fields ) ) ,
+		Ok( id ) => ( id.unwrap_or( made ) , read_fields( sent , fields , held ) ) ,
 		Err( failure ) => ( made , Err( failure ) ) ,
 	}
 }
 
-fn read_fields( sent: &Sent , mut fields: Object ) -> Result<Request , Failure> {
+/// The answer to a request that was not read.
+#[ must_use ]
+pub fn not_read( problem: &str ) -> Failure {
+	if problem == NO_ROOM { Failure::no_room() } else { Failure::bad_request( problem ) }
+}
+
+fn read_fields( sent: &Sent , mut fields: Object , held: Held ) -> Result<Request , Failure> {
 	if sent.idempotency || fields.contains_key( "idempotency_key" ) {
 		return Err( Failure::not_supported( "The host does not support idempotency keys yet." ) );
 	}
@@ -135,7 +152,7 @@ fn read_fields( sent: &Sent , mut fields: Object ) -> Result<Request , Failure> 
 		Some( Json::Object( input ) ) => Input( input ) ,
 		Some( _ ) => return Err( Failure::bad_request( "input must be an object." ) ) ,
 	};
-	Ok( Request { verb , input , key , csrf , action_id , deadline } )
+	Ok( Request { verb , input , key , csrf , action_id , deadline , _held: held } )
 }
 
 /// Reads an optional text. A null is the same as leaving it out.

@@ -131,8 +131,8 @@ Past a limit, the answer is 413, with the limit and the size that was sent. Anyt
 
 | What | The most |
 | --- | --- |
-| One doc | 1 MB |
-| The input or result of a call | 6 MB. A lambda with a bigger result saves a file and returns its ID |
+| One doc | 1 MB and 100,000 JSON values, where an object counts as four |
+| The input or result of a call | 6 MB, and 100,000 JSON values in an input. 32 KB for someone who is not signed in. A lambda with a bigger result saves a file and returns its ID |
 | One batch write | 500 changes and 6 MB |
 | One entry in a drop box | 64 KB, not counting files |
 | A message on a channel | 16 KB |

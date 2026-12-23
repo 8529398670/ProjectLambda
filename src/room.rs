@@ -1,0 +1,400 @@
+//! How much memory all requests together can use. The container ends a host that uses more
+//! than it has, so a request that would need more is refused instead.
+
+use std::sync::atomic::{ AtomicUsize , Ordering };
+use std::sync::{ Arc , Condvar , Mutex , MutexGuard , PoisonError };
+use std::time::Duration;
+
+/// Who the memory is for. Each has a share of its own, so that strangers cannot take what
+/// someone who is signed in needs.
+#[ derive( Clone , Copy , Debug , PartialEq , Eq ) ]
+pub enum Share {
+	Strangers ,
+	Known ,
+	/// What docs take on their way out, until they are sent.
+	Answers ,
+}
+
+impl Share {
+	/// In bytes. The container gives the host 512 MB, and the rest of it needs some too.
+	pub fn most( self ) -> usize {
+		match self {
+			Self::Strangers => 40 * 1000 * 1000 ,
+			Self::Known => 165 * 1000 * 1000 ,
+			Self::Answers => 120 * 1000 * 1000 ,
+		}
+	}
+
+	fn used( self ) -> &'static AtomicUsize {
+		static USED: [ AtomicUsize; 3 ] = [ const { AtomicUsize::new( 0 ) }; 3 ];
+		&USED[ self as usize ]
+	}
+}
+
+/// How much of [`Share::Known`] the requests of one browser, or of all lambdas, take together, so
+/// that something is left for the others. One request of the largest size fits.
+#[ derive( Clone , Debug , Default ) ]
+pub struct Part( Arc<AtomicUsize> );
+
+impl Part {
+	/// In bytes.
+	pub const MOST: usize = 62 * 1000 * 1000;
+
+	/// Whether something uses it besides this one.
+	#[ must_use ]
+	pub fn is_used( &self ) -> bool {
+		Arc::strong_count( &self.0 ) > 1
+	}
+}
+
+/// A piece of the memory. It is given back when this goes.
+#[ derive( Debug ) ]
+pub struct Held {
+	share: Share ,
+	part: Option<Part> ,
+	bytes: usize ,
+}
+
+impl Held {
+	#[ must_use ]
+	pub fn of( share: Share ) -> Self {
+		Self::within( share , None )
+	}
+
+	/// The part is counted too, if there is one.
+	#[ must_use ]
+	pub fn within( share: Share , part: Option<Part> ) -> Self {
+		Self { share , part , bytes: 0 }
+	}
+
+	/// Takes some more, or says that there is not enough left.
+	#[ must_use ]
+	pub fn grow( &mut self , bytes: usize ) -> bool {
+		if let Some( Part( used ) ) = &self.part
+			&& !take_from( used , Part::MOST , bytes )
+		{
+			return false;
+		}
+		let fits = take_from( self.share.used() , self.share.most() , bytes );
+		if fits {
+			self.bytes += bytes;
+		} else if let Some( Part( used ) ) = &self.part {
+			used.fetch_sub( bytes , Ordering::Relaxed );
+		}
+		fits
+	}
+
+	/// Gives some of it back.
+	pub fn shrink( &mut self , bytes: usize ) {
+		let bytes = bytes.min( self.bytes );
+		self.bytes -= bytes;
+		self.share.used().fetch_sub( bytes , Ordering::Relaxed );
+		if let Some( Part( used ) ) = &self.part {
+			used.fetch_sub( bytes , Ordering::Relaxed );
+		}
+	}
+
+	/// Takes over what the other one holds. Both have to be of the same share.
+	pub fn join( &mut self , mut other: Self ) {
+		assert_eq!( self.share , other.share , "each share is counted on its own" );
+		assert!( self.part.is_none() && other.part.is_none() , "so is each part" );
+		self.bytes += std::mem::take( &mut other.bytes );
+	}
+}
+
+fn take_from( used: &AtomicUsize , most: usize , bytes: usize ) -> bool {
+	let more = |used: usize| used.checked_add( bytes ).filter( |used| *used <= most );
+	used.try_update( Ordering::Relaxed , Ordering::Relaxed , more ).is_ok()
+}
+
+impl Drop for Held {
+	fn drop( &mut self ) {
+		self.shrink( usize::MAX );
+	}
+}
+
+/// The page that something is for.
+#[ derive( Clone , Copy , Debug , PartialEq , Eq ) ]
+pub struct Asker( pub( crate ) usize );
+
+/// Lets only a few do something at once, because it takes memory that cannot be counted well
+/// before. The others wait, and the pages take turns: one that asks for a lot is only in its own
+/// way.
+#[ derive( Debug ) ]
+pub struct Turns {
+	at_once: usize ,
+	/// How many one page can have, with those that wait.
+	most_of_one: usize ,
+	counts: Mutex<Counts> ,
+	freed: Condvar ,
+}
+
+#[ derive( Debug , Default ) ]
+struct Counts {
+	running: Vec<Place> ,
+	waiting: Vec<Place> ,
+	newest: u64 ,
+	/// The round of the turn that began last.
+	round: u64 ,
+	/// Who had a turn in that round. They are behind those that wait for the next one.
+	had: Vec<Asker> ,
+	is_closed: bool ,
+}
+
+/// Where someone stands in the order: by round, and in one by who came first.
+#[ derive( Clone , Copy , Debug , PartialEq , Eq ) ]
+struct Place {
+	round: u64 ,
+	own: u64 ,
+	asker: Asker ,
+}
+
+impl Counts {
+	/// Everyone who has a turn or waits for one, of this page.
+	fn of( &self , asker: Asker ) -> impl Iterator<Item = &Place> {
+		self.running.iter().chain( &self.waiting ).filter( move |place| place.asker == asker )
+	}
+
+	/// The place for one more. A page has one turn a round.
+	fn add( &mut self , asker: Asker ) -> Place {
+		let had = self.had.contains( &asker ).then_some( self.round + 1 );
+		let after = self.of( asker ).map( |place| place.round + 1 ).chain( had ).max().unwrap_or( 0 );
+		self.newest += 1;
+		let place = Place { round: after.max( self.round ) , own: self.newest , asker };
+		self.waiting.push( place );
+		place
+	}
+
+	fn begin( &mut self , place: Place ) {
+		if place.round > self.round {
+			self.round = place.round;
+			self.had.clear();
+		}
+		self.had.push( place.asker );
+		self.running.push( place );
+	}
+
+	fn next( &self ) -> Option<&Place> {
+		self.waiting.iter().min_by_key( |place| ( place.round , place.own ) )
+	}
+}
+
+/// Why there was no turn.
+#[ derive( Clone , Copy , Debug , PartialEq , Eq ) ]
+pub enum NoTurn {
+	/// The page has as many as it can have.
+	TooMany ,
+	TooLate ,
+	/// There are none any more.
+	Closed ,
+}
+
+/// Is over when it goes.
+#[ derive( Debug ) ]
+pub struct Turn<'a>( &'a Turns , Place );
+
+impl Turns {
+	#[ must_use ]
+	pub fn new( at_once: usize ) -> Self {
+		Self { at_once , most_of_one: usize::MAX , counts: Mutex::default() , freed: Condvar::new() }
+	}
+
+	#[ must_use ]
+	pub fn with_most( self , most_of_one: usize ) -> Self {
+		Self { most_of_one , ..self }
+	}
+
+	/// Waits for a turn.
+	///
+	/// # Errors
+	///
+	/// If it takes too long, if the page has too many, or if there are none any more.
+	pub fn take( &self , asker: Asker , longest: Duration ) -> Result<Turn<'_> , NoTurn> {
+		let mut counts = self.counts();
+		if counts.of( asker ).count() >= self.most_of_one {
+			return Err( NoTurn::TooMany );
+		}
+		let place = counts.add( asker );
+		let has_to_wait = |counts: &Counts| {
+			!counts.is_closed
+				&& ( counts.running.len() >= self.at_once || counts.next() != Some( &place ) )
+		};
+		let waited = self.freed.wait_timeout_while( counts , longest , |counts| has_to_wait( counts ) );
+		let ( mut counts , _ ) = waited.unwrap_or_else( PoisonError::into_inner );
+		let is_too_late = has_to_wait( &counts );
+		counts.waiting.retain( |other| *other != place );
+		// Another one can be the next now.
+		self.freed.notify_all();
+		if counts.is_closed {
+			return Err( NoTurn::Closed );
+		}
+		if is_too_late {
+			return Err( NoTurn::TooLate );
+		}
+		counts.begin( place );
+		Ok( Turn( self , place ) )
+	}
+
+	/// Sends away those that wait and everyone who comes later.
+	pub fn close( &self ) {
+		self.counts().is_closed = true;
+		self.freed.notify_all();
+	}
+
+	fn counts( &self ) -> MutexGuard<'_ , Counts> {
+		self.counts.lock().unwrap_or_else( PoisonError::into_inner )
+	}
+}
+
+impl Drop for Turn<'_> {
+	fn drop( &mut self ) {
+		self.0.counts().running.retain( |place| *place != self.1 );
+		self.0.freed.notify_all();
+	}
+}
+
+/// Bytes that hold their memory until they are gone.
+pub struct HeldBytes {
+	pub bytes: Vec<u8> ,
+	pub held: Option<Held> ,
+}
+
+impl AsRef<[ u8 ]> for HeldBytes {
+	fn as_ref( &self ) -> &[ u8 ] {
+		&self.bytes
+	}
+}
+
+#[ cfg( test ) ]
+mod tests {
+	use super::*;
+	use crate::json::VALUES_TAKE;
+	use crate::keys::Ending;
+
+	#[ test ]
+	fn no_more_than_there_is() {
+		let used = AtomicUsize::new( 0 );
+		assert!( take_from( &used , 100 , 60 ) );
+		assert!( !take_from( &used , 100 , 41 ) );
+		assert!( take_from( &used , 100 , 40 ) );
+		assert!( !take_from( &used , 100 , usize::MAX ) );
+		assert_eq!( used.into_inner() , 100 );
+	}
+
+	#[ test ]
+	fn a_part_leaves_something_for_the_others() {
+		let part = Part::default();
+		let mut one = Held::within( Share::Known , Some( part.clone() ) );
+		let mut other = Held::within( Share::Known , Some( part.clone() ) );
+		assert!( !one.grow( Part::MOST + 1 ) );
+		assert!( one.grow( 600 ) && other.grow( 400 ) );
+		other.shrink( 100 );
+		assert_eq!( part.0.load( Ordering::Relaxed ) , 900 );
+		assert!( !other.grow( Part::MOST - 899 ) );
+		drop( one );
+		assert_eq!( part.0.load( Ordering::Relaxed ) , 300 );
+		drop( other );
+		assert!( part.0.load( Ordering::Relaxed ) == 0 && !part.is_used() );
+		// The largest request of the usual size, which counts twice, and its texts three times more
+		// if it saves docs.
+		const { assert!( 5 * 6_000_000 + 2 * 128 * 1024 + VALUES_TAKE <= Part::MOST ) };
+		// Two that take all they can leave enough for 500 changes of 6 MB.
+		assert!( 2 * Part::MOST + 38_000_000 <= Share::Known.most() );
+	}
+
+	#[ test ]
+	fn only_a_few_at_once() {
+		let turns = Turns::new( 1 );
+		let ( short , long ) = ( Duration::from_millis( 50 ) , Duration::from_secs( 20 ) );
+		let ( one , other ) = ( Ending::default() , Ending::default() );
+		let ( one , other ) = ( one.asker() , other.asker() );
+		let first = turns.take( one , short ).unwrap();
+		assert_eq!( turns.take( one , short ).unwrap_err() , NoTurn::TooLate );
+		let was_there = AtomicUsize::new( 0 );
+		std::thread::scope( |scope| {
+			scope.spawn( || {
+				let _turn = turns.take( one , long ).unwrap();
+				was_there.store( 1 , Ordering::Relaxed );
+			} );
+			while turns.counts().waiting.is_empty() {
+				std::thread::yield_now();
+			}
+			drop( first );
+			// Whoever asks again at once is behind the one that waited.
+			let _turn = turns.take( one , long ).unwrap();
+			assert_eq!( was_there.load( Ordering::Relaxed ) , 1 );
+		} );
+		assert!( turns.take( other , short ).is_ok() );
+	}
+
+	#[ test ]
+	fn pages_take_turns() {
+		let turns = Turns::new( 1 ).with_most( 4 );
+		let ( greedy , other ) = ( Ending::default() , Ending::default() );
+		// A lambda that the page called counts as the page.
+		let ( below , greedy , other ) = ( greedy.below().asker() , greedy.asker() , other.asker() );
+		assert_eq!( below , greedy );
+		let long = Duration::from_secs( 20 );
+		let first = turns.take( greedy , long ).unwrap();
+		let order = Mutex::new( Vec::new() );
+		std::thread::scope( |scope| {
+			for ( at , asker ) in [ greedy , below , greedy , other ].into_iter().enumerate() {
+				let ( turns , order ) = ( &turns , &order );
+				scope.spawn( move || {
+					let _turn = turns.take( asker , long ).unwrap();
+					order.lock().unwrap().push( at );
+				} );
+				while turns.counts().waiting.len() <= at {
+					std::thread::yield_now();
+				}
+			}
+			assert_eq!( turns.take( greedy , long ).unwrap_err() , NoTurn::TooMany );
+			drop( first );
+		} );
+		// The other page came last and had to wait for one at most.
+		let order = order.into_inner().unwrap();
+		assert!( order[ ..2 ].contains( &3 ) , "{order:?}" );
+		turns.close();
+		assert_eq!( turns.take( other , long ).unwrap_err() , NoTurn::Closed );
+	}
+
+	/// Two pages that ask again and again, but never have two open, are not before one that waits.
+	#[ test ]
+	fn whoever_waits_gets_a_turn() {
+		let [ a , b , c ] = [ 1 , 2 , 3 ].map( Asker );
+		let turns = Turns::new( 1 );
+		let mut counts = turns.counts();
+		let begin = |counts: &mut Counts| {
+			let place = *counts.next().unwrap();
+			counts.waiting.retain( |other| *other != place );
+			counts.begin( place );
+			counts.running.clear();
+			place.asker
+		};
+		for asker in [ a , a , a , b , c ] {
+			counts.add( asker );
+		}
+		let mut order = Vec::new();
+		for _ in 0..9 {
+			let asker = begin( &mut counts );
+			order.push( asker );
+			if asker != a {
+				counts.add( asker );
+			}
+		}
+		assert_eq!( order , [ a , b , c , a , b , c , a , b , c ] );
+	}
+
+	#[ test ]
+	fn strangers_take_nothing_from_the_others() {
+		let mut strangers = Held::of( Share::Strangers );
+		assert!( !strangers.grow( Share::Strangers.most() + 1 ) );
+		// The whole share would get in the way of the tests that run at the same time.
+		assert!( strangers.grow( 1000 ) );
+		assert!( Share::Strangers.used().load( Ordering::Relaxed ) >= 1000 );
+		strangers.shrink( 400 );
+		assert_eq!( strangers.bytes , 600 );
+		let together = [ Share::Strangers , Share::Known , Share::Answers ].map( Share::most );
+		assert!( together.iter().sum::<usize>() < 400 * 1000 * 1000 );
+	}
+}

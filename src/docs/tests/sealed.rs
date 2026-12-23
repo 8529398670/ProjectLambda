@@ -355,6 +355,19 @@ fn what_changed_since() {
 }
 
 #[ test ]
+fn deleting_on_a_full_disk() {
+	let mut shell = Shell::new();
+	shell.put( "a" , A , 1 , false ).unwrap();
+	let used = space::used( shell.host.folder.path() ).unwrap();
+	shell.host.limit_disk( used );
+	assert_eq!( code( shell.put( "a" , A , 2 , false ) ) , "out_of_space" );
+	// A larger body would be a way around the limit.
+	let larger = shell.signed( &shell.key , 2 , ONE , "cards" , "a" , A , 2 , true , 21 );
+	assert_eq!( code( shell.send_as( "page one" , &larger ) ) , "out_of_space" );
+	assert_eq!( code( shell.put( "a" , A , 2 , true ) ) , "" );
+}
+
+#[ test ]
 fn a_signed_mode() {
 	let shell = Shell::new();
 	let boards = shell.host.instance.collections.find( "boards" ).unwrap().id;
@@ -363,6 +376,7 @@ fn a_signed_mode() {
 		let input = json!( {
 			"collection": "boards" , "mode": said , "number": number , "key_number": 2 ,
 			"signature": URL_SAFE_NO_PAD.encode( key.sign( &statement ) ) ,
+			"proof": URL_SAFE_NO_PAD.encode( [ 7; 32 ] ) ,
 		} );
 		code( shell.host.send( "collections.sign_mode" , &input ) )
 	};
@@ -371,11 +385,18 @@ fn a_signed_mode() {
 	assert_eq!( sign( &shell.key , 1 , SignedMode::EndToEnd , "host-readable" ) , "bad_signature" );
 	assert_eq!( sign( &shell.key , 1 , readable , "open" ) , "bad_input" );
 	assert_eq!( sign( &shell.key , 1 , readable , "host-readable" ) , "" );
+	let statement = Statement::collection_mode( shell.host.instance.id , boards , 2 , readable );
+	let input = json!( {
+		"collection": "boards" , "mode": "host-readable" , "number": 2 , "key_number": 2 ,
+		"signature": URL_SAFE_NO_PAD.encode( shell.key.sign( &statement ) ) ,
+		"proof": URL_SAFE_NO_PAD.encode( [ 7; 33 ] ) ,
+	} );
+	assert_eq!( code( shell.host.send( "collections.sign_mode" , &input ) ) , "bad_input" );
 	assert_eq!( sign( &shell.key , 1 , readable , "host-readable" ) , "changed" );
 	assert_eq!( sign( &shell.key , 2 , SignedMode::EndToEnd , "end-to-end" ) , "" );
 	let state = shell.host.instance.database.view( |tx| Collection::state( tx , boards ) ).unwrap();
-	let mode = state.mode.unwrap();
-	assert_eq!( ( mode.number , mode.encryption , mode.account ) , ( 2 , Encryption::EndToEnd , ONE ) );
+	let mode = &state.modes[ &ONE ];
+	assert_eq!( ( mode.number , mode.encryption ) , ( 2 , Encryption::EndToEnd ) );
 	let input = json!( { "collection": "reports" } );
 	assert_eq!( code( shell.host.send( "collections.sign_mode" , &input ) ) , "not_allowed" );
 	assert_eq!(

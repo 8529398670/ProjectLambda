@@ -156,7 +156,6 @@ fn serve() -> Result<()> {
 		Arc::clone( &people ) ,
 		Arc::clone( &apps ) ,
 		runner ,
-		runtime.handle().clone() ,
 	) );
 
 	let mut registry = Registry::default();
@@ -165,8 +164,12 @@ fn serve() -> Result<()> {
 	lambdas.register( &mut registry );
 	let limits =
 		Limits { doc: settings.doc_size , call: settings.call_size , batch: settings.batch_size };
-	let docs_settings =
-		docs::Settings { data_dir: settings.data_dir.clone() , disk: settings.disk , limits };
+	let docs_settings = docs::Settings {
+		data_dir: settings.data_dir.clone() ,
+		disk: settings.disk ,
+		limits ,
+		time: docs::LONGEST ,
+	};
 	Docs::new( docs_settings , Arc::clone( &people ) ).register( &mut registry );
 	registry.add_describe( limits );
 	let dispatcher = Arc::new( Dispatcher::new( registry , people.clone() ) );

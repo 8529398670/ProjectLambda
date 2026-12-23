@@ -9,6 +9,7 @@ use super::request::read;
 use super::*;
 use crate::encryption::{ SignPublicKey , Uuid , random };
 use crate::json::Json;
+use crate::keys::Ending;
 
 const HOME: &str = "https://lambda.example.com";
 const SOMEONE: SignedIn = SignedIn { session: Uuid( [ 1; 16 ] ) , person: Uuid( [ 2; 16 ] ) };
@@ -23,6 +24,7 @@ fn nothing() -> Arc<Reach> {
 		lambdas ,
 		repo: String::new() ,
 		keyed: None ,
+		ending: Ending::default() ,
 	} )
 }
 

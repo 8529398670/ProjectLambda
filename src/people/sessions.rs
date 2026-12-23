@@ -1,5 +1,5 @@
 use std::cmp::Reverse;
-use std::collections::BTreeMap;
+use std::collections::{ BTreeMap , BTreeSet };
 
 use anyhow::Result;
 use jiff::{ SignedDuration , Timestamp };
@@ -151,6 +151,7 @@ impl People {
 	pub( super ) fn sign_out( &self , call: &mut Call ) -> Result<Json> {
 		let id = call.signed_in()?.session;
 		self.database.update( |tx| end_session( tx , id , Way::Leaves ) )?;
+		self.end_page_keys()?;
 		call.set_cookie = Some( String::new() );
 		Ok( Json::Null )
 	}
@@ -205,7 +206,17 @@ impl People {
 				return Err( Failure::not_found( "This device is not signed in any more." ).into() );
 			}
 			Ok( () )
-		} )
+		} )?;
+		self.end_page_keys()
+	}
+
+	/// Ends the page keys of sessions that are gone, and with them what was asked before and
+	/// still waits for its turn to write.
+	pub( super ) fn end_page_keys( &self ) -> Result<()> {
+		let sessions = self.database.view( |tx| tx.all::<Session>( SESSIONS ) )?;
+		let left: BTreeSet<_> = sessions.into_iter().map( |( place , _ )| place ).collect();
+		self.page_keys.keep( |session| left.contains( session.as_bytes() ) );
+		Ok( () )
 	}
 
 	/// Ends whatever leads into an app at another address than `now`, because the app had
@@ -236,7 +247,8 @@ impl People {
 				end_session( tx , id , Way::PutOut )?;
 			}
 			end_links_to( tx , was_before )
-		} )
+		} )?;
+		self.end_page_keys()
 	}
 
 	pub( super ) fn me( &self , call: &mut Call ) -> Result<Json> {
@@ -278,6 +290,13 @@ fn sites_by_parent( tx: &Tx ) -> Result<BTreeMap<Uuid , Vec<String>>> {
 	Ok( found )
 }
 
+/// Looks again at who asks, now that nobody else writes. A session can end while a request
+/// of it waits, and then the request may leave nothing behind.
+pub( super ) fn still_signed_in( tx: &Tx , session: Uuid ) -> Result<()> {
+	let found: Option<Session> = tx.get( SESSIONS , session.as_bytes() )?;
+	Ok( found.map( |_| () ).ok_or_else( Failure::not_signed_in )? )
+}
+
 /// Ends a session, with everything that came from it: the sessions made from it, the app
 /// keys it had, and the links it made that nobody has used.
 pub( super ) fn end_session( tx: &WriteTx , id: Uuid , way: Way ) -> Result<()> {
@@ -286,7 +305,7 @@ pub( super ) fn end_session( tx: &WriteTx , id: Uuid , way: Way ) -> Result<()> 
 	while let Some( id ) = ending.pop() {
 		let session: Option<Session> = tx.get( SESSIONS , id.as_bytes() )?;
 		if way == Way::PutOut
-			&& let Some( session ) = session.filter( |session| session.site.is_some() )
+			&& let Some( session ) = session
 		{
 			let mut person = read_person( tx , session.person )?;
 			person.put_out = owner::key_number( tx )?;

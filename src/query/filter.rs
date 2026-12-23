@@ -1,11 +1,12 @@
 //! Which docs a query wants.
 
 use std::cmp::Ordering;
-use std::collections::HashSet;
+use std::collections::{ BTreeSet , HashSet };
+use std::time::Instant;
 
 use super::order::Ranked;
 use super::text::{ fold , words };
-use super::{ Row , need , path , wrong };
+use super::{ Row , in_time , need , path , wrong };
 use crate::docs::paths::Path;
 use crate::json::{ Json , Object };
 use crate::wire::Failure;
@@ -74,14 +75,23 @@ impl Condition {
 		}
 	}
 
-	pub fn takes( &self , row: &impl Row ) -> bool {
-		match self {
-			Self::All( list ) => list.iter().all( |one| one.takes( row ) ) ,
-			Self::Any( list ) => list.iter().any( |one| one.takes( row ) ) ,
+	/// Whether a doc is wanted. It has to be known before `ends`, because each condition can
+	/// take long with a long text.
+	pub fn takes( &self , row: &impl Row , ends: Instant ) -> Result<bool , Failure> {
+		let ( list , settles ) = match self {
+			Self::All( list ) => ( list , false ) ,
+			Self::Any( list ) => ( list , true ) ,
 			Self::One { field , if_missing , test } => {
-				test.takes( row.value( field ).or( if_missing.as_ref() ) )
+				in_time( ends )?;
+				return Ok( test.takes( row.value( field ).or( if_missing.as_ref() ) ) );
+			}
+		};
+		for one in list {
+			if one.takes( row , ends )? == settles {
+				return Ok( settles );
 			}
 		}
+		Ok( !settles )
 	}
 }
 
@@ -158,14 +168,14 @@ impl Search {
 		let Json::Text( text ) = need( search , "text" , "search" )? else {
 			return Err( wrong( "text must be a text." ) );
 		};
-		let fields = match search.get( "fields" ) {
+		let mut fields = match search.get( "fields" ) {
 			None | Some( Json::Null ) => usual.to_vec() ,
 			Some( Json::List( list ) ) if list.len() <= MOST_CONDITIONS => {
 				let read = |one: &Json| match one {
 					Json::Text( path ) => Path::parse( path ).map_err( |message| wrong( &message ) ) ,
 					_ => Err( wrong( "fields must be a list of texts." ) ) ,
 				};
-				list.iter().map( read ).collect::<Result<_ , _>>()?
+				list.iter().map( read ).collect::<Result<Vec<_> , _>>()?
 			}
 			Some( _ ) => return Err( wrong( "fields must be a list of 100 at most." ) ) ,
 		};
@@ -174,7 +184,14 @@ impl Search {
 				"The collection has no indexes.text, so say which fields to search." ,
 			) );
 		}
-		Ok( Self { words: words( text ) , fields } )
+		// One that is there twice would only cost more.
+		let mut seen = BTreeSet::new();
+		fields.retain( |field| seen.insert( field.clone() ) );
+		let words = words( text );
+		if words.len() > MOST_CONDITIONS {
+			return Err( wrong( "A search can have 100 words at most." ) );
+		}
+		Ok( Self { words , fields } )
 	}
 
 	/// Every word has to be the start of one in any of the fields.
@@ -183,8 +200,11 @@ impl Search {
 			return true;
 		}
 		let there: Vec<_> = self.fields.iter().map( |field| row.words( field ) ).collect();
-		self.words.iter().all( |want| {
-			there.iter().any( |words| words.iter().any( |word| word.starts_with( want.as_str() ) ) )
-		} )
+		// The words of a field are sorted, so the first that is not before it settles it.
+		let has = |words: &[ String ] , want: &String| {
+			let at = words.partition_point( |word| word < want );
+			words.get( at ).is_some_and( |word| word.starts_with( want.as_str() ) )
+		};
+		self.words.iter().all( |want| there.iter().any( |words| has( words , want ) ) )
 	}
 }

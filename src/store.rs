@@ -6,6 +6,7 @@ use std::io;
 use std::ops::{ Bound , Deref };
 use std::os::unix::fs::{ DirBuilderExt as _ , OpenOptionsExt as _ };
 use std::path::{ Path , PathBuf };
+use std::time::Duration;
 
 use anyhow::{ Context as _ , Result , anyhow };
 use redb::{
@@ -16,6 +17,7 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 use crate::encryption::{ HostKeys , InstanceKeys , RecordKey , Uuid , open_record , seal_record };
+use crate::room::{ Asker , Turn , Turns };
 
 /// One group of records in a database.
 #[ derive( Clone , Copy , Debug , PartialEq , Eq ) ]
@@ -85,6 +87,7 @@ impl Bucket {
 pub struct Database {
 	file: redb::Database ,
 	key: RecordKey ,
+	turns: Turns ,
 }
 
 /// The folder of one instance.
@@ -134,7 +137,7 @@ impl Database {
 				}
 				other => other? ,
 			};
-			let database = Self { file , key: key.clone() };
+			let database = Self { file , key: key.clone() , turns: Turns::new( 1 ) };
 			let tx = database.file.begin_write()?;
 			for bucket in buckets {
 				tx.open_table( bucket.table() )?;
@@ -170,6 +173,13 @@ impl Database {
 	/// Those of `work`, and those of the disk.
 	pub fn view<T>( &self , work: impl FnOnce( &Tx ) -> Result<T> ) -> Result<T> {
 		work( &Tx { inner: Inner::Read( self.file.begin_read()? ) , key: self.key.clone() } )
+	}
+
+	/// Waits until nobody else saves docs, which can take a while. There is no turn if it takes
+	/// too long.
+	#[ must_use ]
+	pub fn turn( &self , asker: Asker , longest: Duration ) -> Option<Turn<'_>> {
+		self.turns.take( asker , longest ).ok()
 	}
 
 	/// Reads and writes. Only one runs at a time, so what it read is still true

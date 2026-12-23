@@ -14,6 +14,7 @@ mod write;
 
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::{ Duration , Instant };
 
 use anyhow::{ Context as _ , Result };
 use base64::Engine as _;
@@ -26,8 +27,9 @@ use self::sealed::Sealed;
 use crate::collections::{ Collection , Encryption };
 use crate::encryption::{ DocKey , Uuid , hash_doc_id , open_body , unwrap_doc_key };
 use crate::indexes::Memory;
-use crate::json::{ Json , Object };
+use crate::json::{ Json , NO_ROOM , Object };
 use crate::people::{ Instance , People };
+use crate::room::{ Held , Turns };
 use crate::store::{ DOC_IDS , DOC_META , Tx };
 use crate::wire::{ Access , Call , Failure , Input , Kind , Limits , Reach , Registry , Verb };
 
@@ -43,13 +45,24 @@ pub struct Settings {
 	/// How much of the disk all data together can take, in bytes.
 	pub disk: u64 ,
 	pub limits: Limits ,
+	/// How long a call can open docs or save them. One that shows many stops there and says
+	/// where to go on.
+	pub time: Duration ,
 }
+
+/// How long a call can take to open docs or save them, as nobody else can save meanwhile.
+pub const LONGEST: Duration = Duration::from_secs( 3 );
+
+/// How long a call can wait for its turn.
+const LONGEST_WAIT: Duration = Duration::from_secs( 10 );
 
 /// The `docs.*` verbs.
 pub struct Docs {
 	settings: Settings ,
 	people: Arc<People> ,
 	indexes: Memory<Meta> ,
+	/// Those of queries.
+	turns: Turns ,
 }
 
 /// What the host knows of a doc without opening its body.
@@ -75,6 +88,12 @@ struct Meta {
 	change: u64 ,
 }
 
+impl Clock {
+	fn is_over( &self ) -> bool {
+		Instant::now() >= self.0
+	}
+}
+
 /// Decides whether an account may read or change a doc. Every verb asks here, and
 /// nowhere else.
 fn may( account: Uuid , doc: &Meta , want: Access ) -> bool {
@@ -88,10 +107,17 @@ fn is_own( account: Uuid , doc: &Meta ) -> bool {
 	doc.owner == account
 }
 
+/// Counts the time from when it is made.
+struct Clock( Instant );
+
 impl Docs {
+	fn clock( &self ) -> Clock {
+		Clock( Instant::now() + self.settings.time )
+	}
+
 	#[ must_use ]
 	pub fn new( settings: Settings , people: Arc<People> ) -> Self {
-		Self { settings , people , indexes: Memory::default() }
+		Self { settings , people , indexes: Memory::default() , turns: Turns::new( 2 ) }
 	}
 
 	/// Adds the verbs of this module.
@@ -193,16 +219,18 @@ fn read_data(
 	collection: Uuid ,
 	doc: Uuid ,
 	meta: &Meta ,
-) -> Result<Object> {
+) -> Result<( Object , Held )> {
 	let sealed = tx.body( &doc_place( collection , doc ) )?.context( "a doc has no body" )?;
 	let key = doc_key( instance , doc , meta )?;
 	let body = open_body( &key , doc , meta.revision , &sealed ).context( "the body of a doc" )?;
 	parse_body( &body )
 }
 
-fn parse_body( body: &[ u8 ] ) -> Result<Object> {
-	match Json::parse( body ) {
-		Ok( Json::Object( data ) ) => Ok( data ) ,
+/// Gives what is in a doc, with the memory that it takes for as long as it is needed.
+fn parse_body( body: &[ u8 ] ) -> Result<( Object , Held )> {
+	match Json::parse_doc( body ) {
+		Ok( ( Json::Object( data ) , held ) ) => Ok( ( data , held ) ) ,
+		Err( NO_ROOM ) => Err( Failure::no_room().into() ) ,
 		_ => anyhow::bail!( "the body of a doc is not an object" ) ,
 	}
 }

@@ -32,7 +32,7 @@ const Pass = {
 	// begin is for a browser that is not signed in here. What an earlier session left goes.
 	async begin() {
 		try {
-			await Device.forget();
+			await Device.forgetSession();
 			await Docs.forget();
 			if ( !this.isTried ) return await this.go();
 		} catch ( error ) {
@@ -90,6 +90,7 @@ const Pass = {
 		const texts = {
 			signed_out: [ "pass.heading" , "pass.body" ],
 			closed: [ "account.closed_heading" , "pass.body_closed" ],
+			renewed: [ "pass.renewed_heading" , "pass.body_renewed" ],
 			link: [ "account.closed_heading" , "pass.body_link" ],
 		}[ why ];
 		const address = Shell.main.replace( /^https?:\/\// , "" );
@@ -97,15 +98,15 @@ const Pass = {
 		document.getElementById( "pass-body" ).textContent = Text.get( texts[ 1 ] , { address } );
 		document.getElementById( "pass-button" ).hidden = why === "link";
 		document.getElementById( "pass-account" ).hidden = why !== "closed";
-		document.getElementById( "ways-pass" ).hidden = why === "closed";
+		document.getElementById( "ways-pass" ).hidden = [ "closed" , "renewed" ].includes( why );
 		SignIn.showWays( "ways-pass" );
 		Screen.show( "pass" );
 	},
 
 	// At the host's own address.
 
-	// give makes the pass, once somebody is signed in, and goes back with it. The address
-	// is the one that the host gives, and so always one of an app that this person has.
+	// give makes the pass, once somebody is signed in, and goes back with it. That is only
+	// to where the browser came from, and only if the host says that an app is there.
 	async give( isLate ) {
 		if ( !await Shell.findOut( "/_host/pass" , isLate ) ) return;
 		const { app: address , box , sign , state } = this.asked;
@@ -117,6 +118,7 @@ const Pass = {
 			this.asked = null;
 			return Screen.show( "nothing" );
 		}
+		if ( made.address !== address ) throw Owner.wrong();
 		const app_keys = await this.keysFor( made.accounts );
 		const inside = { pass: made.pass , state , host: Crypt.fingerprint( Transport.hostKey() ) , app_keys };
 		let sealed;

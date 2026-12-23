@@ -6,13 +6,14 @@ use super::client::{ Answer , call , get , send };
 use super::line::{ Line , ask_as_page , new_device , opening , send_sealed , with_key };
 use super::sign_in::{ Browser , link , set_up };
 use super::{ HOME , Host , Setup };
+use crate::connection::STRANGER_SIZE;
 use crate::log::tests::LINES;
 
 const FROM_HOME: &[ ( &str , &str ) ] = &[ ( "Origin" , HOME ) ];
 
 /// What a host says about a message that it cannot place, which anyone in between
 /// could say as well.
-fn is_ended( answer: &Answer ) -> bool {
+pub( super ) fn is_ended( answer: &Answer ) -> bool {
 	let envelope: Value = serde_json::from_slice( &answer.body ).unwrap_or_default();
 	answer.status == 200
 		&& answer.header( "Content-Type" ) == "application/json"
@@ -66,7 +67,10 @@ fn only_its_first_message_opens_one() {
 	let first = describe().replacen( '{' , &format!( "{{\"request_id\":\"{id}\"," ) , 1 );
 	let answer = line.ask( &host , FROM_HOME , &opening( &json!( { "request": first } ) ) ).envelope();
 	let result = &answer[ "result" ];
-	assert_eq!( ( &result[ "signed_in" ] , &result[ "call_size" ] ) , ( &json!( false ) , &json!( 6_000_000 ) ) );
+	assert_eq!(
+		( &result[ "signed_in" ] , &result[ "call_size" ] ) ,
+		( &json!( false ) , &json!( STRANGER_SIZE ) )
+	);
 	let inside: Value = serde_json::from_str( result[ "answer" ].as_str().unwrap() ).unwrap();
 	assert_eq!( ( &inside[ "request_id" ] , &inside[ "status" ] ) , ( &json!( id ) , &json!( 200 ) ) );
 	assert_eq!( line.ask( &host , FROM_HOME , &describe() ).code() , "" );
@@ -150,10 +154,20 @@ fn a_copied_cookie_opens_nothing() {
 	assert_eq!( answer.envelope()[ "result" ][ "name" ] , "Sam" );
 
 	// Signing out ends it at once.
+	let kept = Line::open( &host , &cookie , Some( owner.device() ) );
+	let send_big = || {
+		let ( _ , message ) = kept.seal( "{}" );
+		let message = [ &message[ ..24 ] , &[ 0; 200_000 ] ].concat();
+		let answer = send_sealed( &host , &with_cookie , &message );
+		if is_ended( &answer ) { "ended".to_owned() } else { answer.code() }
+	};
+	assert_eq!( send_big() , "ended" );
 	let out = json!( { "verb": "session.sign_out" , "csrf": owner.csrf } ).to_string();
 	assert_eq!( line.ask( &host , &with_cookie , &out ).code() , "" );
 	let ( _ , message ) = line.seal( me );
 	assert!( is_ended( &send_sealed( &host , &with_cookie , &message ) ) );
+	// Whoever kept another connection of it gets no more room than a stranger.
+	assert_eq!( send_big() , "too_big" );
 	// The cookie is worth nothing then, so the shell is told that it is signed out.
 	let line = Line::connect( &host );
 	let first = opening( &json!( { "signature": line.sign( owner.device() ) } ) );
@@ -223,15 +237,17 @@ fn sealed_answers_to_what_is_refused() {
 	let host = Host::start( Setup::Pretended );
 	let big = describe().replacen(
 		"}" ,
-		&format!( ",\"input\":{{\"a\":\"{}\"}}}}" , "a".repeat( 6_000_000 ) ) ,
+		&format!( ",\"input\":{{\"a\":\"{}\"}}}}" , "a".repeat( 40_000 ) ) ,
 		1 ,
 	);
 	let answer = ask_as_page( &host , &big[ .. ] );
 	assert_eq!( ( answer.status , answer.code().as_str() ) , ( 413 , "too_big" ) );
 	// So much more than that is not read, so it cannot be opened.
-	let answer = send_sealed( &host , FROM_HOME , &vec![ 0; 7_000_000 ] );
-	assert_eq!( answer.code() , "too_big" );
 	let line = Line::open( &host , "" , None );
+	let ( _ , message ) = line.seal( &describe() );
+	let answer = send_sealed( &host , FROM_HOME , &[ &message[ ..24 ] , &[ 0; 7_000_000 ] ].concat() );
+	assert_eq!( answer.code() , "too_big" );
+	assert!( is_ended( &send_sealed( &host , FROM_HOME , &vec![ 0; 7_000_000 ] ) ) );
 	for ( verb , code ) in [ ( "test.panic" , "host_failed" ) , ( "none.none" , "unknown_verb" ) ] {
 		let body = with_key( &json!( { "verb": verb } ).to_string() , "page-key" );
 		assert_eq!( line.ask( &host , FROM_HOME , &body ).code() , code );

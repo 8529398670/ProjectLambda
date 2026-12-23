@@ -1,6 +1,7 @@
 //! Reads what a lambda answered.
 
-use crate::json::{ Json , Object };
+use crate::json::{ Json , NO_ROOM , Object , TOO_MANY };
+use crate::room::{ Held , Share };
 use crate::runner::{ End , Outcome };
 use crate::wire::Failure;
 
@@ -11,11 +12,14 @@ pub( super ) struct Wrong {
 	/// What the log should say about it. It holds nothing that the lambda wrote. An
 	/// error that the lambda gave itself has none.
 	pub reason: Option<String> ,
+	/// The memory that an error of the lambda's own takes.
+	pub held: Option<Held> ,
 }
 
-/// Gives the result of a run. `limit` is the most it could write.
-pub( super ) fn read( outcome: &Outcome , limit: u64 ) -> Result<Json , Box<Wrong>> {
-	let wrong = |failure , reason| Box::new( Wrong { failure , reason } );
+/// Gives the result of a run, with the memory that it takes. `limit` is the most it could
+/// write.
+pub( super ) fn read( outcome: &Outcome , limit: u64 ) -> Result<( Json , Held ) , Box<Wrong>> {
+	let wrong = |failure , reason| Box::new( Wrong { failure , reason , held: None } );
 	let failed = |reason| wrong( Failure::lambda_failed() , Some( reason ) );
 	let code = match &outcome.end {
 		End::TooMuchOutput( size ) => {
@@ -29,10 +33,14 @@ pub( super ) fn read( outcome: &Outcome , limit: u64 ) -> Result<Json , Box<Wron
 		End::NotStarted( reason ) => return Err( failed( format!( "could not start: {reason}" ) ) ) ,
 		End::Exited( code ) => code ,
 	};
-	let answer = parse( &outcome.stdout );
+	let parsed = parse( &outcome.stdout );
+	let ( answer , held ) = match parsed {
+		Ok( ( answer , held ) ) => ( Ok( answer ) , Some( held ) ) ,
+		Err( problem ) => ( Err( problem ) , None ) ,
+	};
 	// One that gave an error has said all there is to say.
 	if let Ok( Err( failure ) ) = answer {
-		return Err( wrong( failure , None ) );
+		return Err( Box::new( Wrong { failure , reason: None , held } ) );
 	}
 	match code {
 		Some( 0 ) => {}
@@ -40,7 +48,14 @@ pub( super ) fn read( outcome: &Outcome , limit: u64 ) -> Result<Json , Box<Wron
 		None => return Err( failed( "was ended by a signal".to_owned() ) ) ,
 	}
 	match answer {
-		Ok( result ) => result.map_err( |failure| wrong( failure , None ) ) ,
+		Ok( result ) => {
+			let held = held.unwrap_or_else( || Held::of( Share::Answers ) );
+			result.map( |result| ( result , held ) ).map_err( |failure| wrong( failure , None ) )
+		}
+		Err( NO_ROOM ) => {
+			let reason = "ended when there was no memory for its answer".to_owned();
+			Err( wrong( Failure::no_room() , Some( reason ) ) )
+		}
 		Err( problem ) => {
 			let reason = format!( "gave a bad answer: {problem}" );
 			Err( wrong( Failure::bad_lambda_answer() , Some( reason ) ) )
@@ -49,20 +64,24 @@ pub( super ) fn read( outcome: &Outcome , limit: u64 ) -> Result<Json , Box<Wron
 }
 
 /// Reads the object on stdout: a result, or an error of the lambda's own.
-fn parse( stdout: &[ u8 ] ) -> Result<Result<Json , Failure> , &'static str> {
+fn parse( stdout: &[ u8 ] ) -> Result<( Result<Json , Failure> , Held ) , &'static str> {
 	if stdout.trim_ascii().is_empty() {
 		return Err( "it is empty" );
 	}
-	let Ok( Json::Object( mut answer ) ) = Json::parse( stdout ) else {
-		return Err( "it is not one JSON object" );
+	let ( mut answer , held ) = match Json::parse_request( stdout , Held::of( Share::Answers ) ) {
+		Ok( ( Json::Object( answer ) , held ) ) => ( answer , held ) ,
+		Err( NO_ROOM ) => return Err( NO_ROOM ) ,
+		Err( TOO_MANY ) => return Err( "it has too many values" ) ,
+		_ => return Err( "it is not one JSON object" ) ,
 	};
-	match ( answer.remove( "result" ) , answer.remove( "error" ) ) {
+	let answer = match ( answer.remove( "result" ) , answer.remove( "error" ) ) {
 		( Some( result ) , None ) => Ok( Ok( result ) ) ,
 		( None , Some( Json::Object( error ) ) ) => parse_error( error ).map( Err ) ,
 		( None , Some( _ ) ) => Err( "its error is not an object" ) ,
 		( None , None ) => Err( "it has neither result nor error" ) ,
 		( Some( _ ) , Some( _ ) ) => Err( "it has both result and error" ) ,
-	}
+	};
+	answer.map( |answer| ( answer , held ) )
 }
 
 fn parse_error( mut error: Object ) -> Result<Failure , &'static str> {

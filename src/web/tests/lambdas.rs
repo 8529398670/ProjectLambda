@@ -232,6 +232,20 @@ fn stderr_goes_to_the_log() {
 }
 
 #[ test ]
+fn a_call_that_waits_for_a_page_that_ended() {
+	let page = Page::open();
+	let sleep = || page.call( "lambdas/sleeper" , &json!( {} ) );
+	thread::scope( |scope| {
+		let _running = [ (); 4 ].map( |()| scope.spawn( sleep ) );
+		thread::sleep( Duration::from_millis( 300 ) );
+		let waiting = scope.spawn( sleep );
+		thread::sleep( Duration::from_millis( 300 ) );
+		page.browser.send( &page.host , HOME , "session.sign_out" , &json!( {} ) );
+		assert_eq!( error( &waiting.join().unwrap() ) , ( 401 , "key_expired".into() , "host".into() ) );
+	} );
+}
+
+#[ test ]
 fn many_at_once() {
 	let page = Page::open();
 	// The first four are stopped after one second. The rest get no turn in time.
@@ -243,7 +257,7 @@ fn many_at_once() {
 	thread::scope( |scope| {
 		let first = [ (); 4 ].map( |()| scope.spawn( || page.send( &long ) ) );
 		thread::sleep( Duration::from_millis( 300 ) );
-		let waiting = [ (); 28 ].map( |()| scope.spawn( || page.send( &short ) ) );
+		let waiting = [ (); 8 ].map( |()| scope.spawn( || page.send( &short ) ) );
 		thread::sleep( Duration::from_millis( 300 ) );
 		let refused = page.send( &short );
 		assert_eq!( error( &refused ).1 , "too_many_requests" );

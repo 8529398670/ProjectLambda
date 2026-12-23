@@ -23,7 +23,8 @@ use crate::encryption::{
 };
 use crate::json::Json;
 use crate::log;
-use crate::wire::{ Came , Dispatcher , Envelope , Failure , Input , Sent , Site };
+use crate::room::{ Held , Part , Share };
+use crate::wire::{ Came , Dispatcher , Envelope , Failure , Input , Sent , Site , not_read };
 use memory::{ Memory , State };
 
 /// The first byte of what opens a connection, which names this way of doing it.
@@ -31,7 +32,11 @@ const FORM: u8 = 1;
 const OPENING_SIZE: usize = 1 + BOX_PUBLIC_SIZE + CARRIER_SIZE;
 
 /// What stands before a sealed request: the connection and the number.
-const PLACE_SIZE: usize = 16 + 8;
+pub const PLACE_SIZE: usize = 16 + 8;
+
+/// The biggest request of someone who is not signed in, in bytes. Anyone can send those, and
+/// signing in takes much less.
+pub const STRANGER_SIZE: u64 = 32 * 1024;
 
 const OPEN: &str = "connection.open";
 
@@ -57,6 +62,8 @@ pub struct Outside {
 	/// How long the visitor has to wait, if they sent too much.
 	pub wait: Option<Duration> ,
 	pub take_try: Option<Box<dyn Fn() -> Option<Duration> + Send>> ,
+	/// As in [`Sent`].
+	pub part: Option<Part> ,
 }
 
 /// The answer to a sealed message.
@@ -66,6 +73,8 @@ pub enum Answer {
 		body: Vec<u8> ,
 		/// As in an [`Envelope`]. Only the browser can keep it, so it stays outside.
 		set_cookie: Option<String> ,
+		/// The memory that the body takes.
+		held: Option<Held> ,
 	} ,
 	/// There is no such connection, or not for this message. Nothing was done.
 	Ended ,
@@ -106,6 +115,36 @@ impl Connections {
 		Ok( answered )
 	}
 
+	/// How big the request in a message can be, and from which share its memory comes. That is
+	/// decided before the message is read, and `start` is how it begins. The session is there if
+	/// the share is that of someone known. There is no answer for a connection that ended.
+	#[ must_use ]
+	pub fn size_for(
+		&self ,
+		start: &[ u8 ] ,
+		cookie: &str ,
+		site: &Site ,
+	) -> Option<( u64 , Share , Option<Uuid> )> {
+		let id = Uuid::from_slice( start.get( ..16 )? ).ok()?;
+		let session = match self.memory.find( id , Instant::now() )?.1 {
+			// Whoever kept a connection of a device that was removed gets no more than strangers.
+			State::Open( session ) => session.filter( |_| self.session_by( cookie , site ) == session ) ,
+			// It can bring a request along, of whoever has this cookie.
+			State::New => self.session_by( cookie , site ) ,
+			State::Opening | State::Closed => return None ,
+		};
+		let is_known = session.is_some();
+		Some( ( self.size_of( is_known ) , share_of( is_known ) , session ) )
+	}
+
+	fn session_by( &self , cookie: &str , site: &Site ) -> Option<Uuid> {
+		self.dispatcher.callers().by_cookie( cookie , site ).ok()?.map( |found| found.session )
+	}
+
+	fn size_of( &self , is_known: bool ) -> u64 {
+		if is_known { self.call_size } else { self.call_size.min( STRANGER_SIZE ) }
+	}
+
 	/// Handles one sealed message. It can wait for the disk or for a lambda.
 	#[ must_use ]
 	pub fn answer( &self , message: &[ u8 ] , outside: Outside ) -> Answer {
@@ -143,17 +182,20 @@ impl Connections {
 		// From here on the number is used, so there is one sealed answer to it and never
 		// another.
 		let size = request.len() as u64;
+		// The request that comes along with an opening is looked at there.
+		let most = self.size_of( was_session.is_some() || state == State::New );
 		let refused = broken
 			.or_else( || outside.wait.map( Failure::too_many_requests ) )
-			.or_else( || ( size > self.call_size ).then( || Failure::too_big( self.call_size , size ) ) );
+			.or_else( || ( size > most ).then( || Failure::too_big( most , size ) ) );
 		let envelope = match refused {
 			Some( failure ) => Envelope::failed( Uuid::random() , failure ) ,
 			None if state == State::New => self.open( id , &keys , &request , outside ) ,
 			None => self.pass_on( request , was_session , &keys , outside ) ,
 		};
 		let body = envelope.write();
+		let held = envelope.held;
 		let body = seal_message( &keys.to_shell , Way::ToShell , id , number , body.as_bytes() );
-		Some( Answer::Sealed { body , set_cookie: envelope.set_cookie } )
+		Some( Answer::Sealed { body , set_cookie: envelope.set_cookie , held } )
 	}
 
 	/// Lets the dispatcher answer a request that came sealed.
@@ -176,48 +218,61 @@ impl Connections {
 			idempotency: false ,
 			browser: outside.browser ,
 			take_try: outside.take_try ,
+			part: outside.part ,
 		} )
 	}
 
 	/// Answers the first message of a connection.
 	fn open( &self , id: Uuid , keys: &ConnectionKeys , request: &[ u8 ] , outside: Outside ) -> Envelope {
 		let started = Instant::now();
-		let ( mut code , mut set_cookie ) = ( "-".to_owned() , None );
+		let ( mut code , mut set_cookie , mut held ) = ( "-".to_owned() , None , None );
+		let share = share_of( self.session_by( &outside.cookie , &outside.site ).is_some() );
 		let mut request_id = Uuid::random();
-		let outcome = read_opening( request ).and_then( |opening| {
-			request_id = opening.request_id.unwrap_or( request_id );
-			let session = self.session_of( opening.signature.as_deref() , keys , &outside )?;
-			let others = opening.old.iter().filter( |old| old.connection != id );
-			let taken = others.map( |old| {
-				let taken = self.memory.close( old.connection , &old.numbers );
-				Json::object( [ ( "connection" , old.connection.into() ) , ( "taken" , taken.into() ) ] )
-			} );
-			let taken = Json::List( taken.collect() );
-			let remembers = self.memory.remembers( Instant::now() ).as_millis();
-			self.memory.open( id , session );
-			// A browser signs in at the host's own address, and at that of an app nothing
-			// else says where that is.
-			let main = outside.site.app.map( |_| self.main.clone() );
-			let first = opening.request.map( |request| {
-				let envelope = self.pass_on( request.into_bytes() , session , keys , outside );
-				let written = Json::Text( envelope.write() );
-				set_cookie = envelope.set_cookie;
-				written
-			} );
-			let mut answer = vec![
-				( "signed_in" , session.is_some().into() ) ,
-				( "call_size" , self.call_size.into() ) ,
-				( "remembers_ms" , u64::try_from( remembers ).unwrap_or( u64::MAX ).into() ) ,
-				( "old" , taken ) ,
-				( "answer" , first.unwrap_or( Json::Null ) ) ,
-			];
-			answer.extend( main.map( |main| ( "main" , main.into() ) ) );
-			Ok( Json::object( answer ) )
-		} );
+		let outcome = read_opening( request , Held::within( share , outside.part.clone() ) ).and_then(
+			|opening| {
+				request_id = opening.request_id.unwrap_or( request_id );
+				let session = self.session_of( opening.signature.as_deref() , keys , &outside )?;
+				let others = opening.old.iter().filter( |old| old.connection != id );
+				let taken = others.map( |old| {
+					let taken = self.memory.close( old.connection , &old.numbers );
+					Json::object( [
+						( "connection" , old.connection.into() ) ,
+						( "taken" , taken.into() ) ,
+					] )
+				} );
+				let taken = Json::List( taken.collect() );
+				let remembers = self.memory.remembers( Instant::now() ).as_millis();
+				self.memory.open( id , session );
+				// A browser signs in at the host's own address, and at that of an app nothing
+				// else says where that is.
+				let main = outside.site.app.map( |_| self.main.clone() );
+				let most = self.size_of( session.is_some() );
+				let first = opening.request.map( |request| {
+					let size = request.len() as u64;
+					let envelope = if size > most {
+						Envelope::failed( Uuid::random() , Failure::too_big( most , size ) )
+					} else {
+						self.pass_on( request.into_bytes() , session , keys , outside )
+					};
+					let written = Json::Text( envelope.write() );
+					( set_cookie , held ) = ( envelope.set_cookie , envelope.held );
+					written
+				} );
+				let mut answer = vec![
+					( "signed_in" , session.is_some().into() ) ,
+					( "call_size" , most.into() ) ,
+					( "remembers_ms" , u64::try_from( remembers ).unwrap_or( u64::MAX ).into() ) ,
+					( "old" , taken ) ,
+					( "answer" , first.unwrap_or( Json::Null ) ) ,
+				];
+				answer.extend( main.map( |main| ( "main" , main.into() ) ) );
+				Ok( Json::object( answer ) )
+			} ,
+		);
 		if let Err( failure ) = &outcome {
 			code = failure.code.to_string();
 		}
-		let envelope = Envelope { request_id , outcome , set_cookie };
+		let envelope = Envelope { request_id , outcome , set_cookie , held };
 		let took = started.elapsed().as_secs_f64() * 1000.0;
 		log!( "[call] {request_id} {OPEN} {} {code} {took:.1}ms" , envelope.status() );
 		envelope
@@ -269,12 +324,17 @@ struct Old {
 	numbers: Vec<u64> ,
 }
 
-fn read_opening( request: &[ u8 ] ) -> Result<Opening , Failure> {
+fn share_of( is_known: bool ) -> Share {
+	if is_known { Share::Known } else { Share::Strangers }
+}
+
+fn read_opening( request: &[ u8 ] , held: Held ) -> Result<Opening , Failure> {
 	let object = |value| match value {
 		Json::Object( object ) => Ok( Input::from( object ) ) ,
 		_ => Err( Failure::bad_request( "The request is not an object." ) ) ,
 	};
-	let fields = object( Json::parse( request ).map_err( Failure::bad_request )? )?;
+	let ( fields , _held ) = Json::parse_request( request , held ).map_err( not_read )?;
+	let fields = object( fields )?;
 	if fields.optional_text( "verb" )? != Some( OPEN ) {
 		return Err( Failure::bad_request( "A connection starts with connection.open." ) );
 	}

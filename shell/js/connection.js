@@ -29,7 +29,7 @@ const Connection = {
 	TRIES: 3,
 	// A bigger request does not go beside the opening, because it may have to be sent
 	// twice.
-	RIDES: 100_000,
+	RIDES: 60_000,
 	BYTES: "application/octet-stream",
 	// What may be sent before anybody proved which host this is. Neither says anything
 	// that is worth something elsewhere.
@@ -87,8 +87,8 @@ const Connection = {
 		}
 	},
 
-	unreachable( status = 0 ) {
-		return Transport.failed( status , "unreachable" , Text.get( "errors.unreachable" ) , { source: "browser" } );
+	unreachable( status = 0 , more = {} ) {
+		return Transport.failed( status , "unreachable" , Text.get( "errors.unreachable" ) , { ...more , source: "browser" } );
 	},
 
 	// One message.
@@ -253,8 +253,9 @@ const Connection = {
 		const sent = Crypt.join( Uint8Array.of( 1 ) , pair.publicKey , first.carrier );
 		const answer = await this.post( "/_host/connect" , sent );
 		if ( answer.status !== 200 || answer.bytes.length !== 16 + Crypt.CARRIER ) {
-			const envelope = this.parse( answer.bytes );
-			throw new NotConnected( envelope?.error ? envelope : this.unreachable( answer.status ) );
+			// Anyone in between can have written it, so only how long to wait counts.
+			const { retry_after } = this.parse( answer.bytes )?.error ?? {};
+			throw new NotConnected( this.unreachable( answer.status , Number.isFinite( retry_after ) ? { retry_after } : {} ) );
 		}
 		const second = Crypt.receive( pair , answer.bytes.slice( 16 ) );
 		const { hash , ...keys } = Crypt.connectionKeys( host , sent , answer.bytes , first.secret , second );

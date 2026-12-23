@@ -1,22 +1,25 @@
 use super::Failure;
 use crate::encryption::Uuid;
 use crate::json::Json;
+use crate::room::Held;
 
 /// Every answer: a status, the request's ID, and either a result or an error.
-#[ derive( Clone , Debug ) ]
+#[ derive( Debug ) ]
 pub struct Envelope {
 	pub request_id: Uuid ,
 	pub outcome: Result<Json , Failure> ,
 	/// The browser's new sign-in cookie, or an empty text to remove the one it
 	/// has. It is not part of what is written.
 	pub set_cookie: Option<String> ,
+	/// The memory that the result takes, until it is sent.
+	pub held: Option<Held> ,
 }
 
 impl Envelope {
 	/// The envelope for a request that never got to a verb.
 	#[ must_use ]
 	pub fn failed( request_id: Uuid , failure: Failure ) -> Self {
-		Self { request_id , outcome: Err( failure ) , set_cookie: None }
+		Self { request_id , outcome: Err( failure ) , set_cookie: None , held: None }
 	}
 
 	#[ must_use ]

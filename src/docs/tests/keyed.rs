@@ -72,7 +72,7 @@ impl Docs3 {
 			"lambda": "test/lambdas/sort" , "sign": text( self.signer().as_bytes() ) ,
 			"instance": self.shell.host.instance.id.to_string() , "account": ONE.to_string() ,
 			"action": action.to_string() , "ends": "2100-01-01T00:00:00Z" ,
-			"collections": { self.shell.cards.to_string(): { "change": [ A.to_string() ] , "create": true } } ,
+			"collections": { self.shell.cards.to_string(): { "change": { A.to_string(): [ 1 , B.to_string() ] } , "create": true } } ,
 		} )
 	}
 
@@ -95,7 +95,11 @@ impl Docs3 {
 		else {
 			panic!( "it is an object" )
 		};
-		let keys = Keys { instance: host.instance.id , given: Given::default() };
+		let keys = Keys {
+			instance: host.instance.id ,
+			given: Given::default() ,
+			ending: Ending::default() ,
+		};
 		let Caller::Page( reach ) = keys.by_key( "page one" , Came::Directly ).unwrap() else {
 			panic!( "it is a page" )
 		};
@@ -266,7 +270,21 @@ fn changes_of_a_lambda() {
 	assert_eq!( docs.shell.host.send( "docs.get" , &some ).unwrap()[ "permits" ] , changes[ "permits" ] );
 
 	// A permit goes with the last doc that needs it.
+	let kept = || {
+		let mut changes = docs.shell.changes( 0 );
+		loop {
+			let items = changes[ "items" ].as_array().unwrap();
+			if let Some( found ) = items.iter().find( |item| item[ "id" ] == "new" ) {
+				return found[ "sealed" ][ "body" ].as_str().unwrap().len();
+			}
+			assert_eq!( changes[ "more" ] , true );
+			changes = docs.shell.changes( changes[ "last" ].as_u64().unwrap() );
+		}
+	};
+	let before = kept();
 	docs.send( "docs.delete" , json!( { "id": "new" } ) ).unwrap();
+	// What was in it stays, so that it can come back.
+	assert_eq!( kept() , before );
 	assert_eq!( docs.permits() , [ 3 ] );
 	docs.put( "a" , A , 4 , &json!( { "n": 10 } ) );
 	assert_eq!( docs.permits() , [ 2 ] );
@@ -300,7 +318,7 @@ fn permits_for_something_else() {
 	assert_eq!( failed( &docs.sent( &good , &SignKey::random() ) ) , "bad_signature" );
 	let reports = docs.shell.host.instance.collections.find( "reports" ).unwrap().id.to_string();
 	let boards = docs.shell.host.instance.collections.find( "boards" ).unwrap().id.to_string();
-	let rights = |collection: &str| json!( { collection: { "change": [ A.to_string() ] , "create": false } } );
+	let rights = |collection: &str| json!( { collection: { "change": { A.to_string(): [ 1 , B.to_string() ] } , "create": false } } );
 	for ( name , value ) in [
 		( "lambda" , json!( "test/lambdas/other" ) ) ,
 		( "sign" , json!( text( SignKey::random().public().as_bytes() ) ) ) ,

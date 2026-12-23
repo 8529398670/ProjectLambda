@@ -157,7 +157,12 @@ impl Writer<'_> {
 			self.tx.put( DOC_IDS , &id_place( self.instance , collection.id , &id ) , &doc )?;
 			self.new_meta( id , Encryption::EndToEnd )
 		};
-		self.take_room( ( body.len() - BODY_GROWS ) as u64 )?;
+		// Deleting always works, also when the disk is full. The data stays as it was, so that
+		// the doc can come back.
+		let was = self.tx.body( &doc_place( collection.id , doc ) )?.map_or( 0 , |old| old.len() );
+		if !deleted || body.len() > was {
+			self.take_room( ( body.len() - BODY_GROWS ) as u64 )?;
+		}
 		( meta.revision , meta.deleted ) = ( revision , deleted );
 		( meta.changed_at , meta.action ) = ( self.now , self.action );
 		if let Some( old ) = permit_of( &meta ) {
@@ -211,7 +216,8 @@ impl Writer<'_> {
 			keyed: Some( keyed ) ,
 			gives_sealed: false ,
 		};
-		let ( Some( old ) , Some( key ) ) = ( reader.data( doc , &meta )? , keyed.key( collection.id , doc ) )
+		let ( Some( ( old , _held ) ) , Some( key ) ) =
+			( reader.data( doc , &meta )? , keyed.key( collection.id , doc ) )
 		else {
 			return Err( Failure::no_key( &meta.id ).into() );
 		};
@@ -221,8 +227,9 @@ impl Writer<'_> {
 		}
 		let ( data , more ) = match what {
 			What::Delete => {
+				// The data stays, so that the doc can come back.
 				meta.deleted = true;
-				( Object::new() , None )
+				( old , None )
 			}
 			What::Replace( _ ) => self.body( what , Object::new() )? ,
 			_ => self.body( what , old )? ,
@@ -294,6 +301,7 @@ impl Docs {
 				Ok( Json::object( parts.into_iter().chain( permits.field( tx )? ) ) )
 			};
 			let ( mut items , mut size , mut permits ) = ( Vec::new() , 0 , Permits::default() );
+			let clock = self.clock();
 			loop {
 				let after = change_place( collection.id , last );
 				let found = tx.list::<Uuid>( DOC_CHANGES , prefix , Some( &after ) , STEP )?;
@@ -303,6 +311,9 @@ impl Docs {
 					let place = doc_place( collection.id , doc );
 					let meta: Meta = tx.get( DOC_META , &place )?.expect( "it changed" );
 					if is_own( reach.account , &meta ) {
+						if !items.is_empty() && clock.is_over() {
+							return answer( items , &permits , last , true );
+						}
 						let mut shown = describe( &meta , doc );
 						shown.insert( "change".to_owned() , number.into() );
 						if meta.deleted {
@@ -312,17 +323,20 @@ impl Docs {
 							let body = tx.body( &place )?.expect( "every doc has a body" );
 							shown.insert( "sealed".to_owned() , sealed.show( &meta , &body ) );
 						} else if !meta.deleted {
-							let data = read_data( tx , &instance , collection.id , doc , &meta )?;
+							let ( data , _held ) =
+								read_data( tx , &instance , collection.id , doc , &meta )?;
 							// As text, so that no JSON reader on the way loses digits.
 							shown.insert( "data".to_owned() , write_object( &data ).into() );
 						}
 						let shown = Json::Object( shown );
-						size += size_of( &shown );
+						let own = size_of( &shown );
+						size += own;
 						// There is at least one, or the caller would not get on.
 						if size > self.settings.limits.call && !items.is_empty() {
 							return answer( items , &permits , last , true );
 						}
 						size += permits.add( tx , &meta )?;
+						call.hold( &shown , own )?;
 						items.push( shown );
 					}
 					last = number;
@@ -334,6 +348,9 @@ impl Docs {
 		} )
 	}
 }
+
+/// The length of 32 bytes in Base64url.
+const PROOF_LENGTH: usize = 43;
 
 impl Docs {
 	/// Saves what an account signed about who can read a collection.
@@ -359,9 +376,21 @@ impl Docs {
 		}
 		let statement = Statement::collection_mode( instance.id , collection.id , number , signed );
 		keys.sign.check( &statement , &signature ).map_err( |_| Failure::bad_signature() )?;
+		// Only a browser with the key of this collection can make or check it.
+		let proof = URL_SAFE_NO_PAD.encode( read_bytes( input , "proof" )? );
+		if proof.len() > PROOF_LENGTH {
+			return Err( Failure::bad_input( "proof" , "proof must be 32 bytes." ).into() );
+		}
 		let signature = URL_SAFE_NO_PAD.encode( signature );
-		let mode = SavedMode { number , encryption , account , key_number , signature };
-		if !instance.database.update( |tx| Collection::save_mode( tx , collection.id , mode ) )? {
+		let mode = SavedMode { number , encryption , key_number , signature , proof };
+		// A device that was removed while its request waited changes nothing more.
+		let mut going = None;
+		let is_newest = instance.database.update( |tx| {
+			going = Some( reach.ending.hold().ok_or_else( Failure::key_expired )? );
+			Collection::save_mode( tx , collection.id , account , mode )
+		} )?;
+		drop( going );
+		if !is_newest {
 			return Err( Failure::changed( None ).into() );
 		}
 		Ok( Json::object( [] ) )

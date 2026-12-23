@@ -105,6 +105,86 @@ fn cases_that_the_shell_has_too() {
 	}
 }
 
+/// Whoever may ask must not be able to fill the memory with one question.
+#[ test ]
+fn long_values_take_little_memory() {
+	let long = |number: usize| Json::from( format!( "{number}{}" , "a".repeat( 1_000_000 ) ) );
+	// Together they are more than there is for all answers.
+	let docs = 150;
+	assert!( docs * 2_000_000 > Share::Answers.most() );
+	let sorted = r#"{"sort":[{"field":"t"}],"limit":3}"#;
+	let query = Query::read( &Input::from( read( sorted ) ) , &[] ).unwrap();
+	let mut run = query.start();
+	for number in ( 100..100 + docs ).rev() {
+		run.take( uuid( number ) , &Object::from( [ ( "t".to_owned() , long( number ) ) ] ) ).unwrap();
+	}
+	let names: Vec<_> = run.finish().places.iter().map( |place| place.doc ).collect();
+	assert_eq!( names , [ uuid( 100 ) , uuid( 101 ) , uuid( 102 ) ] );
+
+	// What a doc without the field counts as is there only once.
+	let mut one = object( Json::parse( br#"{"field":"none"}"# ).unwrap() );
+	one.insert( "if_missing".to_owned() , Json::from( "a".repeat( 40_000 ) ) );
+	let sorts = Json::List( vec![ Json::Object( one ) ] );
+	let input = Input::from( Object::from( [ ( "sort".to_owned() , sorts ) ] ) );
+	let query = Query::read( &input , &[] ).unwrap();
+	let mut run = query.start();
+	for number in 0..2 {
+		run.take( uuid( number ) , &Object::new() ).unwrap();
+	}
+	let missing = |place: &Place| place.values[ 0 ].clone().unwrap();
+	assert!( Arc::ptr_eq( &missing( &run.found[ 0 ] ) , &missing( &run.found[ 1 ] ) ) );
+
+	// Groups are all needed until the end.
+	let query = Query::read( &Input::from( read( r#"{"totals":{"group_by":[{"field":"t"}]}}"# ) ) , &[] );
+	let query = query.unwrap();
+	let mut run = query.start();
+	let failed = ( 0..docs ).find_map( |number| {
+		let data = Object::from( [ ( "t".to_owned() , long( number ) ) ] );
+		run.take( uuid( number ) , &data ).err()
+	} );
+	assert_eq!( failed.unwrap().code , "too_many_requests" );
+}
+
+/// One letter can become 18, and many fields can name the same text.
+#[ test ]
+fn room_is_there_before_it_is_used() {
+	for text in [ "\u{fdfa}" , "a" , "é" , "ﬃ" , "İ" ] {
+		let text = Json::from( text.repeat( 1000 ) );
+		assert!( Ranked::new_takes( &text ) + 100 >= Ranked::new( &text ).size() , "{text}" );
+	}
+	let sort = [ r#"{"field":"t"}"#; 10 ].join( "," );
+	let query = Query::read( &Input::from( read( &format!( r#"{{"sort":[{sort}]}}"# ) ) ) , &[] );
+	let query = query.unwrap();
+	assert_eq!( query.sort.len() , 1 );
+	let data = Object::from( [ ( "t".to_owned() , Json::from( "\u{fdfa}".repeat( 333_000 ) ) ) ] );
+	query.start().take( uuid( 1 ) , &data ).unwrap();
+
+	let name = "n".repeat( 40_000 );
+	let totals = format!(
+		r#"{{"totals":{{"group_by":[{{"field":"g"}}],"values":[{{"field":"{name}","give":[]}}]}}}}"#
+	);
+	let query = Query::read( &Input::from( read( &totals ) ) , &[] ).unwrap();
+	let mut run = query.start();
+	for group in 0..100 {
+		let data = Object::from( [ ( "g".to_owned() , ( group as u64 ).into() ) ] );
+		run.take( uuid( group ) , &data ).unwrap();
+	}
+	let mut others = Held::of( Share::Answers );
+	assert!( !others.grow( Share::Answers.most() - 100 * name.len() + 1 ) );
+}
+
+#[ test ]
+fn a_query_ends_in_time() {
+	let query = r#"{"where":{"or":[{"field":"t","op":"contains","value":"b"},{"field":"t","op":"is","value":"c"}]}}"#;
+	let query = Query::read( &Input::from( read( query ) ) , &[] ).unwrap();
+	let mut run = query.start();
+	run.take( uuid( 1 ) , &Object::new() ).unwrap();
+	run.ends = Instant::now();
+	assert_eq!( run.take( uuid( 2 ) , &Object::new() ).unwrap_err().code , "timed_out" );
+	let condition = query.condition.as_ref().unwrap();
+	assert_eq!( condition.takes( &Object::new() , run.ends ).unwrap_err().code , "timed_out" );
+}
+
 #[ test ]
 fn folding_that_the_shell_has_too() {
 	let mut file = read( include_str!( "../../tests/alike/folding.json" ) );

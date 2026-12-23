@@ -49,7 +49,8 @@ impl Host {
 		people.register( &mut registry );
 		apps.register( &mut registry );
 		let limits = Limits { doc: 1_000_000 , call: 6_000_000 , batch: 500 };
-		let settings = docs::Settings { data_dir , disk: 1_000_000_000 , limits };
+		let settings =
+			docs::Settings { data_dir , disk: 1_000_000_000 , limits , time: docs::LONGEST };
 		Docs::new( settings , Arc::clone( &people ) ).register( &mut registry );
 		let dispatcher = Dispatcher::new( registry , people.clone() );
 		let mut host =

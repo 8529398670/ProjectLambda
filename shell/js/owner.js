@@ -44,8 +44,14 @@ const Owner = {
 		// Someone ended a device or a browser at an app's address, maybe with one that cannot make new keys. If that does
 		// not work now, the next start tries again.
 		if ( this.isOpen && ( found.is_due || found.holders.some( ( { gone } ) => gone ) ) ) {
-			await this.renew().catch( ( error ) => console.error( error ) );
+			await this.renewAtStart().catch( ( error ) => console.error( error ) );
 		}
+	},
+
+	async renewAtStart() {
+		// The page of an app opens without asking who is signed in, which gives the token.
+		if ( !Transport.csrf ) Transport.csrf = ( await Transport.send( "session.me" ) ).csrf;
+		await this.renew();
 	},
 
 	read( from ) {
@@ -124,6 +130,14 @@ const Owner = {
 		const saved = await Device.read();
 		const { publicKey } = await Crypt.deviceBox( saved );
 		return { id , kind: "device" , name: Device.name() , box: publicKey , sign: saved.sign };
+	},
+
+	// own gives what tells this browser's line in the list. The keys in it can be read by all
+	// who are on it, so one of them could be in a line that somebody else opens.
+	async own() {
+		const saved = await Device.read();
+		const box = Crypt.fingerprint( ( await Crypt.deviceBox( saved ) ).publicKey );
+		return ( holder ) => holder.sign === Crypt.base64( saved.sign ) && holder.box === box;
 	},
 
 	// line is what the list says about a holder.
@@ -211,15 +225,18 @@ const Owner = {
 	// renew takes others off the list: every device without a session, and whoever
 	// `isLeaving` says. They have seen the secret, so everyone who stays gets a new one,
 	// and each account gets new keys. A browser at an app's address had keys too and is on
-	// no list, so the host says if one was removed.
-	renew( isLeaving = () => false , added = [] ) {
+	// no list, so the host says if one was removed, or `isDue` does.
+	async renew( isLeaving = () => false , added = [] , isDue = false ) {
+		const before = this.version.list.key_number;
+		const isOwn = await this.own();
 		return this.save( async () => {
 			const found = await this.catchUp();
 			const gone = new Set( found.holders.filter( ( holder ) => holder.gone ).map( ( { id } ) => id ) );
-			const stays = ( holder ) => holder.id === found.device || !gone.has( holder.id ) && !isLeaving( holder );
+			const stays = ( holder ) => isOwn( holder ) || !gone.has( holder.id ) && !isLeaving( holder );
 			const staying = this.version.list.holders.filter( stays );
 			// It was done already, by another device or by a try whose answer got lost.
-			if ( staying.length === this.version.list.holders.length && !found.is_due ) return null;
+			const isOld = isDue && this.version.list.key_number === before;
+			if ( staying.length === this.version.list.holders.length && !found.is_due && !isOld ) return null;
 			return this.believe( () => this.renewFor( staying , added , found ) );
 		} );
 	},
@@ -264,22 +281,35 @@ const Owner = {
 	// catchUp reads what other devices did to the list. There may be a new secret, which
 	// this browser can open if it is still on the list.
 	async catchUp() {
-		const found = await this.read( this.version.number );
-		await this.believe( async () => {
-			const version = await this.follow( found.versions , this.version );
-			if ( version.list.sign === this.version.list.sign ) {
-				this.version = version;
-				return;
-			}
-			const saved = await Device.read();
-			if ( !saved || found.holder?.id !== found.device ) {
+		for ( ; ; ) {
+			const known = this.version;
+			if ( !known ) throw this.changed();
+			const found = await this.read( known.number );
+			const next = await this.believe( () => this.next( found , known ) );
+			// Something else here got further in the meantime, so the answer is an old one.
+			if ( this.version !== known ) continue;
+			if ( !next ) {
 				this.accept( null , null );
 				throw this.changed();
 			}
-			this.accept( version , await this.unwrap( version , await Crypt.deviceBox( saved ) , found.holder ) );
-		} );
-		this.found = found;
-		return found;
+			this.accept( next.version , next.secret );
+			this.found = found;
+			// After a new start, the host cannot come with the older list again.
+			if ( next.version !== known ) await Device.remember( next.version );
+			return found;
+		}
+	},
+
+	// next gives the newest list and the secret that goes with it, or nothing if this
+	// browser is not on the list any more.
+	async next( found , known ) {
+		const { secret } = this;
+		const version = await this.follow( found.versions , known );
+		if ( version.number === known.number ) return { version: known , secret };
+		if ( version.list.sign === known.list.sign ) return { version , secret };
+		const saved = await Device.read();
+		if ( !saved || found.holder?.id !== found.device ) return null;
+		return { version , secret: await this.unwrap( version , await Crypt.deviceBox( saved ) , found.holder ) };
 	},
 
 	// Setup.

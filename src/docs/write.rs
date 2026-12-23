@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use anyhow::Result;
@@ -8,20 +9,24 @@ use jiff::Timestamp;
 use super::fields::{ CHANGES , Changed , What };
 use super::sealed::{ Put , change_place };
 use super::{
-	Docs , Meta , check_id , collection , doc_key , doc_place , find , id_place , may , no_doc , read_data ,
-	space ,
+	Docs , LONGEST_WAIT , Meta , check_id , collection , doc_key , doc_place , find , id_place , may ,
+	no_doc , read_data , space ,
 };
 use crate::collections::{ Collection , Encryption };
 use crate::encryption::{ DocKey , Uuid , seal_body , wrap_doc_key };
 use crate::indexes::Entry as Indexed;
-use crate::json::{ Json , Object , write_object };
+use crate::json::{ Json , MOST_VALUES , Object , write_object };
 use crate::lambdas::Keyed;
 use crate::people::Instance;
+use crate::room::{ Held , Share };
 use crate::store::{ DOC_CHANGES , DOC_IDS , DOC_INDEX , DOC_META , WriteTx };
 use crate::wire::{ Access , Call , Failure , Input , Reach };
 
 /// About what a doc takes besides its body, in bytes.
 const AROUND: u64 = 1024;
+
+/// How much the index entries of one call can take in memory, in bytes.
+const MOST_INDEXED: u64 = 4 * 1024 * 1024;
 
 /// One change that was asked for. All that can be checked without the database is
 /// checked.
@@ -55,6 +60,10 @@ pub( super ) struct Writer<'a> {
 	room: Option<u64> ,
 	/// What the indexes in memory get once all of it is saved.
 	indexed: Vec<( Uuid , Uuid , Option<Indexed<Meta>> )> ,
+	/// How much memory they take, in bytes.
+	indexed_size: u64 ,
+	/// The collections whose entries took too much. The next query reads them again.
+	unread: BTreeSet<Uuid> ,
 }
 
 impl Docs {
@@ -62,6 +71,7 @@ impl Docs {
 	pub( super ) fn write( &self , verb: &str , call: &Call , input: &Input ) -> Result<Json> {
 		let reach = call.reach()?;
 		let instance = self.instance( reach )?;
+		let _copies = room_for_copies( call , input )?;
 		let change = read_change( reach , &instance , verb , input )?;
 		self.save( call , reach , &instance , |writer| writer.run( change ) )
 	}
@@ -70,6 +80,7 @@ impl Docs {
 	pub( super ) fn batch( &self , call: &Call , input: &Input ) -> Result<Json> {
 		let reach = call.reach()?;
 		let instance = self.instance( reach )?;
+		let _copies = room_for_copies( call , input )?;
 		let sent = input.list( "changes" )?;
 		let ( most , count ) = ( self.settings.limits.batch , sent.len() as u64 );
 		if count > most {
@@ -95,7 +106,11 @@ impl Docs {
 		}
 		self.save( call , reach , &instance , |writer| {
 			let mut results = Vec::new();
+			let clock = self.clock();
 			for ( index , change ) in changes.into_iter().enumerate() {
+				if index > 0 && clock.is_over() {
+					return Err( Failure::timed_out().into() );
+				}
 				let done = match change {
 					Entry::Plain( change ) => writer.run( change ) ,
 					Entry::Sealed( put ) => writer.put_sealed( put ) ,
@@ -113,10 +128,18 @@ impl Docs {
 		instance: &Instance ,
 		work: impl FnOnce( &mut Writer ) -> Result<Json> ,
 	) -> Result<Json> {
+		let _turn = instance
+			.database
+			.turn( reach.ending.asker() , LONGEST_WAIT )
+			.ok_or_else( Failure::no_room )?;
 		// While it is held, no query sees the disk without the change or the memory.
 		let mut held = None;
-		let mut indexed = Vec::new();
+		// A call that has ended changes nothing more, even if it asked before. Nor does a page
+		// whose device was removed.
+		let mut going = None;
+		let ( mut indexed , mut unread ) = ( Vec::new() , BTreeSet::new() );
 		let saved = instance.database.update( |tx| {
+			going = Some( reach.ending.hold().ok_or_else( Failure::key_expired )? );
 			// Whole seconds are always written with the same length, so they sort as
 			// texts too.
 			let now = Timestamp::from_second( Timestamp::now().as_second() )?;
@@ -132,15 +155,21 @@ impl Docs {
 				now ,
 				room ,
 				indexed: Vec::new() ,
+				indexed_size: 0 ,
+				unread: BTreeSet::new() ,
 			};
 			let done = work( &mut writer )?;
-			indexed = writer.indexed;
-			if !indexed.is_empty() {
+			( indexed , unread ) = ( writer.indexed , writer.unread );
+			if !indexed.is_empty() || !unread.is_empty() {
 				held = Some( self.indexes.hold() );
 			}
 			Ok( done )
 		} );
+		drop( going );
 		if let Some( mut held ) = held {
+			for collection in unread {
+				held.forget( collection );
+			}
 			for ( collection , doc , entry ) in indexed {
 				if saved.is_ok() {
 					held.put( collection , doc , entry );
@@ -151,6 +180,13 @@ impl Docs {
 		}
 		saved
 	}
+}
+
+/// Takes the memory for the copies of what a call saves, besides the request itself. They wait
+/// for their turn together.
+fn room_for_copies( call: &Call , input: &Input ) -> Result<Held , Failure> {
+	let mut held = Held::within( Share::Known , call.part.clone() );
+	if held.grow( 3 * input.texts() ) { Ok( held ) } else { Err( Failure::no_room() ) }
 }
 
 /// What every verb answers that changed a doc.
@@ -286,8 +322,8 @@ impl Writer<'_> {
 		mut meta: Meta ,
 		what: What ,
 	) -> Result<Object> {
-		let old = if matches!( what , What::Replace( _ ) ) {
-			Object::new()
+		let ( old , _held ) = if matches!( what , What::Replace( _ ) ) {
+			( Object::new() , Held::of( Share::Answers ) )
 		} else {
 			read_data( self.tx , self.instance , collection.id , doc , &meta )?
 		};
@@ -318,6 +354,11 @@ impl Writer<'_> {
 		let ( limit , size ) = ( self.docs.settings.limits.doc , write_object( &data ).len() as u64 );
 		if size > limit {
 			return Err( Failure::too_big( limit , size ).into() );
+		}
+		// Whoever reads it needs the memory for all of them.
+		let count = data.values().map( Json::count ).sum::<usize>();
+		if count > MOST_VALUES {
+			return Err( Failure::too_big( MOST_VALUES as u64 , count as u64 ).into() );
 		}
 		self.take_room( size )?;
 		Ok( ( data , more ) )
@@ -353,7 +394,13 @@ impl Writer<'_> {
 			self.room =
 				Some( room.checked_sub( record.size() ).ok_or_else( Failure::out_of_space )? );
 			self.tx.put( DOC_INDEX , &place , &record )?;
-			self.indexed.push( ( collection.id , doc , Some( record.open( meta.clone() )? ) ) );
+			let entry = record.open( meta.clone() )?;
+			self.indexed_size += entry.size();
+			self.indexed.push( ( collection.id , doc , Some( entry ) ) );
+			if self.indexed_size > MOST_INDEXED {
+				self.unread.extend( self.indexed.drain( .. ).map( |( collection , .. )| collection ) );
+				self.indexed_size = 0;
+			}
 		}
 		if meta.deleted {
 			self.indexed.push( ( collection.id , doc , None ) );

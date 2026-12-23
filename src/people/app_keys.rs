@@ -4,11 +4,11 @@
 use anyhow::Result;
 
 use super::People;
-use super::sessions::Session;
+use super::sessions::still_signed_in;
 use crate::json::Json;
 use crate::owner::{ LONGEST_APP_KEYS , read_sealed };
-use crate::store::{ APP_KEYS , SESSIONS };
-use crate::wire::{ Call , Failure , Input };
+use crate::store::APP_KEYS;
+use crate::wire::{ Call , Input };
 
 impl People {
 	pub( super ) fn read_app_keys( &self , call: &Call ) -> Result<Json> {
@@ -26,10 +26,7 @@ impl People {
 		let session = call.signed_in()?.session;
 		let sealed = read_sealed( input , "app_keys" , LONGEST_APP_KEYS )?;
 		self.database.update( |tx| {
-			// It can end in between, and then nothing may be left of it.
-			if tx.get::<Session>( SESSIONS , session.as_bytes() )?.is_none() {
-				return Err( Failure::not_signed_in().into() );
-			}
+			still_signed_in( tx , session )?;
 			tx.put( APP_KEYS , session.as_bytes() , &sealed )
 		} )
 	}

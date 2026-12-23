@@ -11,6 +11,9 @@ const Query = {
 	mostGroups: 1000,
 	mostGroupFields: 5,
 	mostValues: 20,
+	// In bytes, of where, search, sort and totals each.
+	mostAsked: 50_000,
+	mostCursor: 2_000_000,
 
 	// Scripts that are written without spaces. Each letter of theirs is a word.
 	word: /[[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]&&[\p{L}\p{N}]]|[[\p{L}\p{N}]--[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]]+/gv,
@@ -23,6 +26,9 @@ const Query = {
 
 	// read checks an input. usual are the paths to search if it names none.
 	read( input , usual ) {
+		for ( const name of [ "where" , "search" , "sort" , "totals" ] ) {
+			if ( ( input[ name ] ?? null ) !== null && Crypt.utf8( Fields.plain( input[ name ] ) ).length > this.mostAsked ) throw Fields.wrong( name , `${name} is too long.` );
+		}
 		const given = ( name , read ) => ( input[ name ] ?? null ) === null ? null : read( input[ name ] );
 		// Every field that it looks at.
 		const fields = [];
@@ -85,6 +91,7 @@ const Query = {
 
 	readCursor( cursor , hash , count ) {
 		const wrong = Fields.wrong( "cursor" , "That cursor is not one of this query." );
+		if ( cursor.length > this.mostCursor ) throw wrong;
 		let parts;
 		try {
 			parts = Fields.read( new TextDecoder( "utf-8" , { fatal: true } ).decode( Crypt.fromBase64( cursor ) ) );
@@ -130,12 +137,15 @@ const Query = {
 	readSort( list , fields ) {
 		const wrong = ( message ) => Fields.wrong( "sort" , message );
 		if ( list.length > this.mostSorts ) throw wrong( `sort can have ${this.mostSorts} fields at most.` );
-		return list.map( ( one ) => {
+		const sorts = list.map( ( one ) => {
 			if ( !Fields.isObject( one ) ) throw wrong( "sort must be a list of objects." );
 			const descending = one.descending ?? false;
 			if ( typeof descending !== "boolean" ) throw wrong( "descending must be true or false." );
 			return { path: this.path( one , "sort" , fields ) , descending , ifMissing: this.ifMissing( one ) };
 		} );
+		// A field that is there again says nothing new, and would make the cursor longer.
+		const names = sorts.map( ( { path } ) => JSON.stringify( path ) );
+		return sorts.filter( ( _ , index ) => names.indexOf( names[ index ] ) === index );
 	},
 
 	// readCondition gives a function that takes the data of a doc.
@@ -221,6 +231,7 @@ const Query = {
 		if ( paths.length === 0 ) throw wrong( "The collection has no indexes.text, so say which fields to search." );
 		fields.push( ...paths );
 		const words = this.words( text );
+		if ( words.length > this.mostConditions ) throw wrong( `A search can have ${this.mostConditions} words at most.` );
 		return ( data ) => {
 			if ( words.length === 0 ) return true;
 			const there = paths.map( ( path ) => this.wordsAt( data , path ) );

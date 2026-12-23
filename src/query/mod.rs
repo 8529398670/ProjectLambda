@@ -13,6 +13,9 @@ mod totals;
 
 use std::borrow::Cow;
 use std::cmp::Ordering;
+use std::collections::BTreeSet;
+use std::sync::Arc;
+use std::time::{ Duration , Instant };
 
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -24,11 +27,25 @@ use self::totals::{ Tally , Totals };
 use crate::docs::paths::Path;
 use crate::encryption::{ Uuid , hash_text };
 use crate::json::{ Json , Object };
+use crate::room::{ Held , Share };
 use crate::wire::{ Failure , Input };
 
 const MOST: usize = 500;
 const USUAL: usize = 100;
 const MOST_SORTS: usize = 10;
+
+/// How long each of `where`, `search`, `sort` and `totals` can be, in bytes. What it says is
+/// compared with every doc, and can take many times as much memory.
+const MOST_ASKED: usize = 50_000;
+
+/// How long a cursor can be. It holds the values that the last doc is sorted by.
+const MOST_CURSOR: usize = 2_000_000;
+
+/// How long a query can look through docs. Nothing in its index can be saved until then.
+const LONGEST: Duration = Duration::from_secs( 5 );
+
+/// How many bytes of new places there can be before those that are not needed go.
+const CUT_AFTER: usize = 10 * 1000 * 1000;
 
 /// The fields of one doc, wherever they come from.
 pub trait Row {
@@ -68,14 +85,14 @@ pub struct Query {
 struct Sort {
 	field: Path ,
 	descending: bool ,
-	if_missing: Option<Json> ,
+	if_missing: Option<Arc<Ranked>> ,
 }
 
 /// Where a doc is in the order.
 #[ derive( Clone , Debug ) ]
 pub struct Place {
 	/// One for each field to sort by, if the doc has it.
-	values: Vec<Option<Ranked>> ,
+	values: Vec<Option<Arc<Ranked>>> ,
 	pub doc: Uuid ,
 }
 
@@ -85,6 +102,11 @@ pub struct Run<'a> {
 	found: Vec<Place> ,
 	count: u64 ,
 	tally: Option<Tally> ,
+	/// The memory that `found` takes, and how much of it came since the last cut.
+	held: Held ,
+	new: usize ,
+	/// Until when it has to be done.
+	ends: Instant ,
 }
 
 /// What a query found.
@@ -104,6 +126,11 @@ impl Query {
 	///
 	/// `bad_input` with the key that is wrong.
 	pub fn read( input: &Input , usual: &[ Path ] ) -> Result<Self , Failure> {
+		for name in [ "where" , "search" , "sort" , "totals" ] {
+			if input.value( name ).is_some_and( |value| value.plain().len() > MOST_ASKED ) {
+				return Err( wrong( name , &format!( "{name} is too long." ) ) );
+			}
+		}
 		let object = |name: &str| input.value( name ).map( |_| input.object( name ) ).transpose();
 		let condition = input.value( "where" ).map( Condition::read ).transpose()?;
 		let search = object( "search" )?.map( |search| Search::read( search , usual ) ).transpose()?;
@@ -120,7 +147,9 @@ impl Query {
 		let after = match input.optional_text( "cursor" )? {
 			None | Some( "" ) => None ,
 			Some( cursor ) => {
-				let place = read_cursor( cursor , &hash , sort.len() );
+				let place = Some( cursor )
+					.filter( |cursor| cursor.len() <= MOST_CURSOR )
+					.and_then( |cursor| read_cursor( cursor , &hash , sort.len() ) );
 				Some( place
 					.ok_or_else( || wrong( "cursor" , "That cursor is not one of this query." ) )? )
 			}
@@ -149,13 +178,21 @@ impl Query {
 	#[ must_use ]
 	pub fn start( &self ) -> Run<'_> {
 		let tally = self.totals.as_ref().map( Totals::start );
-		Run { query: self , found: Vec::new() , count: 0 , tally }
+		Run {
+			query: self ,
+			found: Vec::new() ,
+			count: 0 ,
+			tally ,
+			held: Held::of( Share::Answers ) ,
+			new: 0 ,
+			ends: Instant::now() + LONGEST ,
+		}
 	}
 
 	/// Makes the cursor that goes on after a doc.
 	#[ must_use ]
 	pub fn cursor( &self , last: &Place ) -> String {
-		let value = |value: &Option<Ranked>| {
+		let value = |value: &Option<Arc<Ranked>>| {
 			Json::List( value.iter().map( |value| value.value.clone() ).collect() )
 		};
 		let values = last.values.iter().map( value ).collect();
@@ -164,8 +201,10 @@ impl Query {
 	}
 
 	fn place( &self , doc: Uuid , row: &impl Row ) -> Place {
-		let value =
-			|sort: &Sort| row.value( &sort.field ).or( sort.if_missing.as_ref() ).map( Ranked::new );
+		let value = |sort: &Sort| match row.value( &sort.field ) {
+			Some( value ) => Some( Arc::new( Ranked::new( value ) ) ) ,
+			None => sort.if_missing.clone() ,
+		};
 		Place { values: self.sort.iter().map( value ).collect() , doc }
 	}
 
@@ -181,16 +220,28 @@ impl Query {
 	}
 }
 
+impl Place {
+	/// About how much memory it takes, in bytes.
+	fn size( &self ) -> usize {
+		self.values.iter().flatten().map( |value| value.size() ).sum::<usize>() + 100
+	}
+}
+
 impl Run<'_> {
 	/// Looks at one doc. They have to come in the order of their UUIDs.
 	///
 	/// # Errors
 	///
-	/// `too_big` if there are too many groups.
+	/// `too_big` if there are too many groups, `too_many_requests` if there is no memory, and
+	/// `timed_out` if it takes too long.
 	pub fn take( &mut self , doc: Uuid , row: &impl Row ) -> Result<() , Failure> {
 		let query = self.query;
-		let fits = query.condition.as_ref().is_none_or( |condition| condition.takes( row ) )
-			&& query.search.as_ref().is_none_or( |search| search.takes( row ) );
+		in_time( self.ends )?;
+		let fits = match &query.condition {
+			Some( condition ) => condition.takes( row , self.ends )? ,
+			None => true ,
+		};
+		let fits = fits && query.search.as_ref().is_none_or( |search| search.takes( row ) );
 		if !fits {
 			return Ok( () );
 		}
@@ -198,10 +249,25 @@ impl Run<'_> {
 		if let ( Some( totals ) , Some( tally ) ) = ( &query.totals , &mut self.tally ) {
 			totals.add( tally , row )?;
 		}
+		// The room for the values is there before they are copied.
+		let values = query.sort.iter().filter_map( |sort| row.value( &sort.field ) );
+		let most = values.map( Ranked::new_takes ).sum();
+		if !self.held.grow( most ) {
+			return Err( Failure::no_room() );
+		}
 		let place = query.place( doc , row );
+		self.held.shrink( most );
 		if query.after.as_ref().is_some_and( |after| query.compare( &place , after ).is_le() ) {
 			return Ok( () );
 		}
+		let size = place.size();
+		if self.new + size > CUT_AFTER {
+			self.cut();
+		}
+		if !self.held.grow( size ) {
+			return Err( Failure::no_room() );
+		}
+		self.new += size;
 		self.found.push( place );
 		// Only one page is ever shown, and one more doc says whether there is another.
 		if self.found.len() >= 2 * ( MOST + 1 ) {
@@ -212,7 +278,9 @@ impl Run<'_> {
 
 	fn cut( &mut self ) {
 		self.found.sort_by( |one , other| self.query.compare( one , other ) );
-		self.found.truncate( self.query.limit + 1 );
+		let left = self.found.split_off( self.found.len().min( self.query.limit + 1 ) );
+		self.held.shrink( left.iter().map( Place::size ).sum() );
+		self.new = 0;
 	}
 
 	#[ must_use ]
@@ -252,10 +320,14 @@ fn read_sort( input: &Input ) -> Result<Vec<Sort> , Failure> {
 		Ok( Sort {
 			field: path( one , FROM )?.0 ,
 			descending ,
-			if_missing: one.get( "if_missing" ).cloned() ,
+			if_missing: one.get( "if_missing" ).map( Ranked::new ).map( Arc::new ) ,
 		} )
 	};
-	list.iter().map( read ).collect()
+	let mut sorts: Vec<Sort> = list.iter().map( read ).collect::<Result<_ , _>>()?;
+	// A field that is there again says nothing new, and would make the cursor longer.
+	let mut seen = BTreeSet::new();
+	sorts.retain( |sort| seen.insert( sort.field.clone() ) );
+	Ok( sorts )
 }
 
 /// Reads a cursor, if it was made for a query with this hash.
@@ -267,7 +339,9 @@ fn read_cursor( cursor: &str , hash: &str , count: usize ) -> Option<Place> {
 		return None;
 	};
 	let value = |value: &Json| match value {
-		Json::List( value ) if value.len() <= 1 => Some( value.first().map( Ranked::new ) ) ,
+		Json::List( value ) if value.len() <= 1 => {
+			Some( value.first().map( Ranked::new ).map( Arc::new ) )
+		}
 		_ => None ,
 	};
 	let values: Vec<_> = values.iter().map( value ).collect::<Option<_>>()?;
@@ -277,6 +351,10 @@ fn read_cursor( cursor: &str , hash: &str , count: usize ) -> Option<Place> {
 
 // What the parts of a query have in common. `from` is the key of the input they are in,
 // which an error names.
+
+fn in_time( ends: Instant ) -> Result<() , Failure> {
+	if Instant::now() < ends { Ok( () ) } else { Err( Failure::timed_out() ) }
+}
 
 fn wrong( from: &str , message: &str ) -> Failure {
 	Failure::bad_input( from , message )

@@ -24,6 +24,11 @@ pub( super ) fn fold( text: &str ) -> String {
 	lower.nfkd().filter( |&letter| !is_combining_mark( letter ) ).collect()
 }
 
+/// How long a text can be once it is folded, in bytes. One letter can become 18.
+pub( super ) fn folded_most( text: &str ) -> usize {
+	text.len() * if text.is_ascii() { 1 } else { 12 }
+}
+
 /// Gives the words of a text, folded, each once.
 pub( crate ) fn words( text: &str ) -> Vec<String> {
 	let folded = fold( text );

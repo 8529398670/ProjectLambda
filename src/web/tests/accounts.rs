@@ -1,0 +1,265 @@
+//! A second person with an account of their own in the same instance, who knows every ID
+//! of the owner. Nothing makes one yet, so the test does.
+
+use std::thread;
+use std::time::{ Duration , Instant };
+
+use serde_json::{ Value , json };
+
+use super::line::new_device;
+use super::sign_in::{ Browser , link , secret_of , with_app };
+use super::{ HOME , Host };
+use crate::encryption::Uuid;
+use crate::keys::Ending;
+
+/// One of them, with the first page of the app open.
+struct Someone {
+	browser: Browser ,
+	key: String ,
+}
+
+impl Someone {
+	fn new( host: &Host , link: &str ) -> Self {
+		let browser = Browser::signed_in_with( host , link );
+		let opened = browser.send( host , HOME , "session.open_page" , &json!( { "path": "/test" } ) );
+		let key = opened.envelope()[ "result" ][ "key" ].as_str().unwrap().to_owned();
+		Self { browser , key }
+	}
+
+	/// Calls a verb as the shell.
+	fn shell( &self , host: &Host , verb: &str , input: &Value ) -> Value {
+		self.browser.send( host , HOME , verb , input ).envelope()
+	}
+
+	/// Calls a verb as the page.
+	fn page( &self , host: &Host , verb: &str , input: &Value ) -> Value {
+		let body = json!( {
+			"verb": verb , "input": input , "key": self.key , "action_id": Uuid::random().to_string() ,
+		} );
+		self.browser.ask( host , &[ ( "Origin" , HOME ) ] , &body.to_string() ).envelope()
+	}
+
+	/// Everything that they can see, without what is new each time.
+	fn sees( &self , host: &Host ) -> Vec<Value> {
+		let all = |verb , input| self.page( host , verb , &input )[ "result" ].take();
+		let own = |verb| self.shell( host , verb , &json!( {} ) )[ "result" ].take();
+		let mut seen = vec![
+			all( "docs.list" , json!( { "collection": "cards" } ) ) ,
+			all( "docs.changes" , json!( { "collection": "cards" , "after": 0 } ) ) ,
+			all( "docs.query" , json!( { "collection": "cards" , "count": true } ) ) ,
+			all( "people.me" , json!( {} ) ) ,
+			own( "apps.list" ) ,
+			own( "session.me" ) ,
+			own( "devices.list" ) ,
+		];
+		// It has the time of the last call.
+		for device in seen.last_mut().unwrap()[ "devices" ].as_array_mut().unwrap() {
+			device.as_object_mut().unwrap().remove( "used_at" );
+		}
+		seen
+	}
+}
+
+/// A page that sends far more than the host can do is only in the way of its own browser.
+#[ test ]
+fn a_page_that_asks_for_too_much() {
+	let host = with_app();
+	let [ greedy , other ] = [ (); 2 ].map( |()| Someone::new( &host , &link( &host ) ) );
+	let id = *host.people.instance_names().values().next().unwrap();
+	let instance = host.people.instance( id ).unwrap();
+	let someone = Ending::default();
+	let turn = instance.database.turn( someone.asker() , Duration::from_secs( 5 ) ).unwrap();
+	let save = |who: &Someone , id: &str| {
+		let input = json!( { "collection": "cards" , "id": id , "create": true , "fields": { "n": 1 } } );
+		who.page( &host , "docs.set" , &input )
+	};
+	thread::scope( |scope| {
+		let ( save , greedy ) = ( &save , &greedy );
+		let many: Vec<_> =
+			( 0..60 ).map( |at| scope.spawn( move || save( greedy , &format!( "g{at}" ) ) ) ).collect();
+		thread::sleep( Duration::from_millis( 500 ) );
+		// Every save waits now.
+		let started = Instant::now();
+		assert_eq!( other.shell( &host , "session.me" , &json!( {} ) )[ "error" ] , Value::Null );
+		Browser::signed_in( &host );
+		assert!( started.elapsed() < Duration::from_secs( 3 ) , "{:?}" , started.elapsed() );
+		drop( turn );
+		assert_eq!( save( &other , "o" )[ "error" ] , Value::Null );
+		for one in many {
+			assert_eq!( one.join().unwrap()[ "error" ] , Value::Null );
+		}
+	} );
+}
+
+/// A page that sends as much as it can leaves enough memory for the largest request of another.
+#[ test ]
+#[ ignore = "it takes memory that the tests beside it need, so it runs by itself" ]
+fn a_page_that_sends_too_much() {
+	let host = with_app();
+	let [ greedy , other ] = [ (); 2 ].map( |()| Someone::new( &host , &link( &host ) ) );
+	let id = *host.people.instance_names().values().next().unwrap();
+	let instance = host.people.instance( id ).unwrap();
+	let someone = Ending::default();
+	let turn = instance.database.turn( someone.asker() , Duration::from_secs( 5 ) ).unwrap();
+	let save = |who: &Someone , name: &str| {
+		let change = |at| {
+			let input = json!( {
+				"collection": "cards" , "id": format!( "{name}{at}" ) , "create": true ,
+				"fields": { "t": "a".repeat( 900_000 ) } ,
+			} );
+			json!( { "verb": "docs.set" , "input": input } )
+		};
+		let changes: Vec<_> = ( 0..6 ).map( change ).collect();
+		who.page( &host , "docs.batch" , &json!( { "changes": changes } ) )[ "error" ][ "code" ].take()
+	};
+	thread::scope( |scope| {
+		let ( save , greedy , other ) = ( &save , &greedy , &other );
+		let many: Vec<_> =
+			( 0..12 ).map( |at| scope.spawn( move || save( greedy , &format!( "g{at}-" ) ) ) ).collect();
+		thread::sleep( Duration::from_secs( 2 ) );
+		let good = scope.spawn( move || save( other , "o" ) );
+		thread::sleep( Duration::from_secs( 1 ) );
+		drop( turn );
+		assert_eq!( good.join().unwrap() , Value::Null );
+		let codes: Vec<_> = many.into_iter().map( |one| one.join().unwrap() ).collect();
+		assert!( codes.contains( &Value::Null ) , "{codes:?}" );
+		assert!( codes.contains( &json!( "too_many_requests" ) ) , "{codes:?}" );
+	} );
+}
+
+#[ test ]
+fn every_verb_with_the_ids_of_someone_else() {
+	let host = with_app();
+	let owner = Someone::new( &host , &link( &host ) );
+	let data = json!( { "title": "Owner words" , "n": 1 , "list": [ 1 ] } );
+	let made = owner.page(
+		&host ,
+		"docs.create" ,
+		&json!( { "collection": "cards" , "id": "mine" , "data": data } ) ,
+	);
+	let doc = made[ "result" ][ "uuid" ].as_str().unwrap().to_owned();
+	let new_link = owner.shell( &host , "session.new_link" , &json!( {} ) );
+	let made_link = secret_of( new_link[ "result" ][ "link" ].as_str().unwrap() ).to_owned();
+	let before = owner.sees( &host );
+	let devices = before.last().unwrap()[ "devices" ].as_array().unwrap();
+	let session = devices[ 0 ][ "id" ].as_str().unwrap().to_owned();
+
+	let instance = *host.people.instance_names().values().next().unwrap();
+	let other = host.people.add_test_person( instance , "Kim" );
+	let other = Someone::new( &host , secret_of( &other.address ) );
+	let account = before[ 3 ][ "id" ].as_str().unwrap();
+	let sign = new_device().1[ "sign" ].take();
+
+	let mut answers = Vec::new();
+	let mut tried = Vec::new();
+	for id in [ "mine" , &doc ] {
+		let on = |more: Value| {
+			let mut input = json!( { "collection": "cards" , "id": id } );
+			input.as_object_mut().unwrap().extend( more.as_object().unwrap().clone() );
+			input
+		};
+		let changes = [
+			( "docs.set" , on( json!( { "fields": { "title": "Kim" } } ) ) ) ,
+			( "docs.replace" , on( json!( { "data": { "title": "Kim" } } ) ) ) ,
+			( "docs.add_to_number" , on( json!( { "field": "n" , "by": 1 } ) ) ) ,
+			( "docs.add_to_list" , on( json!( { "field": "list" , "items": [ 2 ] } ) ) ) ,
+			( "docs.remove_from_list" , on( json!( { "field": "list" , "items": [ 1 ] } ) ) ) ,
+			( "docs.delete" , on( json!( {} ) ) ) ,
+			( "docs.remove" , on( json!( { "fields": [ "title" ] } ) ) ) ,
+		];
+		let read = [ ( "docs.get" , on( json!( {} ) ) ) ];
+		for ( verb , input ) in changes.iter().chain( &read ) {
+			let answer = other.page( &host , verb , input );
+			assert_eq!( answer[ "error" ][ "code" ] , "not_found" , "{verb} {id}: {answer}" );
+			tried.push( *verb );
+		}
+		for ( verb , input ) in &changes {
+			let batch = json!( { "changes": [ { "verb": verb , "input": input } ] } );
+			let answer = other.page( &host , "docs.batch" , &batch );
+			assert_eq!( answer[ "error" ][ "code" ] , "not_found" , "batch, {verb} {id}: {answer}" );
+		}
+	}
+	// An ID is there once in a collection, whoever has it.
+	let same = json!( { "collection": "cards" , "id": "mine" , "data": {} } );
+	answers.push( other.page( &host , "docs.create" , &same ) );
+	assert_eq!( answers[ 0 ][ "error" ][ "code" ] , "id_taken" );
+	let cards = json!( { "collection": "cards" } );
+	let after = |field: &str , value: Value| json!( { "collection": "cards" , field: value } );
+	let whole = json!( {
+		"id": "mine" , "uuid": doc , "collection": "cards" , "revision": 2 , "deleted": true , "key": "AAAA" ,
+		"key_number": 1 , "body": "AAAA" , "signature": "AAAA" ,
+	} );
+	let calls = json!( { "lambda": "lambdas/docs" , "input": { "requests": [
+		{ "verb": "docs.list" , "input": cards } ,
+		{ "verb": "docs.query" , "input": { "collection": "cards" , "search": { "text": "owner" , "fields": [ "title" ] } } } ,
+	] } } );
+	for ( verb , input ) in [
+		( "docs.list" , cards.clone() ) ,
+		( "docs.list" , after( "cursor" , json!( "00000000-0000-0000-0000-000000000000" ) ) ) ,
+		( "docs.query" , after( "search" , json!( { "text": "owner" , "fields": [ "title" ] } ) ) ) ,
+		( "docs.query" , after( "count" , json!( true ) ) ) ,
+		( "docs.changes" , after( "after" , json!( 0 ) ) ) ,
+		( "docs.batch" , json!( { "changes": [ { "verb": "docs.put" , "input": whole } ] } ) ) ,
+		(
+			"collections.sign_mode" ,
+			json!( {
+			"collection": "cards" , "mode": "end-to-end" , "number": 1 , "key_number": 1 , "signature": "AAAA" ,
+		} ) ,
+		) ,
+		( "lambdas.call" , calls ) ,
+		( "people.me" , json!( {} ) ) ,
+		( "host.describe" , json!( {} ) ) ,
+	] {
+		answers.push( other.page( &host , verb , &input ) );
+		tried.push( verb );
+	}
+	tried.extend( [ "docs.create" , "docs.put" ] );
+	let described = other.page( &host , "host.describe" , &json!( {} ) );
+	for verb in described[ "result" ][ "verbs" ].as_array().unwrap() {
+		let verb = verb.as_str().unwrap();
+		assert!( tried.contains( &verb ) || verb.starts_with( "test." ) , "{verb} was not tried" );
+	}
+
+	for ( verb , input , code ) in [
+		( "owner.read" , json!( { "from": 1 } ) , "not_allowed" ) ,
+		( "devices.end" , json!( { "id": session } ) , "not_found" ) ,
+		( "session.new_app_link" , json!( { "address": HOME } ) , "not_found" ) ,
+		( "session.new_pass" , json!( { "address": HOME , "sign": sign } ) , "not_found" ) ,
+		( "setup.finish" , json!( { "name": "Kim" , "instance": "Kim" } ) , "not_allowed" ) ,
+		( "app_keys.read" , json!( {} ) , "" ) ,
+		( "app_keys.save" , json!( { "app_keys": "AAAA" , "number": 1 } ) , "" ) ,
+		( "owner.save" , json!( { "text": "{}" , "signature": "AAAA" } ) , "" ) ,
+		( "apps.list" , json!( {} ) , "" ) ,
+		( "session.me" , json!( {} ) , "" ) ,
+		( "devices.list" , json!( {} ) , "" ) ,
+		( "devices.end" , json!( { "others": true } ) , "" ) ,
+	] {
+		let answer = other.shell( &host , verb , &input );
+		if !code.is_empty() {
+			assert_eq!( answer[ "error" ][ "code" ] , code , "{verb}: {answer}" );
+		}
+		answers.push( answer );
+	}
+
+	// Whoever has the owner's link gets in, but its ID alone is not enough.
+	let guess = format!( "{}.{}" , made_link.rsplit_once( '.' ).unwrap().0 , "A".repeat( 43 ) );
+	for verb in [ "links.look" , "links.use" ] {
+		assert_eq!(
+			other.shell( &host , verb , &json!( { "link": guess } ) )[ "error" ][ "code" ] ,
+			"not_found"
+		);
+	}
+
+	// A page key works only in the browser it was made for.
+	let stolen = Someone { browser: other.browser.clone() , key: owner.key.clone() };
+	answers.push( stolen.page( &host , "docs.list" , &cards ) );
+	assert_eq!( answers.last().unwrap()[ "error" ][ "code" ] , "key_expired" );
+
+	for answer in answers {
+		let text = answer.to_string();
+		for private in [ "Owner words" , &doc , &session , account , "Sam" ] {
+			assert!( !text.contains( private ) , "{private} is in {text}" );
+		}
+	}
+	assert_eq!( owner.sees( &host ) , before );
+}

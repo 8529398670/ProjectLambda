@@ -1,5 +1,5 @@
 use std::panic::{ AssertUnwindSafe , catch_unwind };
-use std::sync::Arc;
+use std::sync::{ Arc , Mutex , PoisonError };
 use std::time::Instant;
 
 use jiff::Timestamp;
@@ -10,6 +10,7 @@ use super::{ Envelope , Failure };
 use crate::encryption::Uuid;
 use crate::json::Json;
 use crate::log;
+use crate::room::{ Held , Share };
 
 /// All that is for a shell at an app's own address, besides what it does with a page
 /// key. The app's pages need no more, and whoever is signed in there got in with less.
@@ -103,13 +104,16 @@ impl Dispatcher {
 			handshake: sent.handshake ,
 			browser: sent.browser ,
 			deadline: request.deadline ,
+			part: sent.part ,
 			set_cookie: None ,
+			held: Mutex::new( Held::of( Share::Answers ) ) ,
 		};
 		let outcome: Result<Json , Failure> =
 			( found.run )( &mut call , &request.input ).map_err( |error| as_failure( id , error ) );
 		// A verb that failed gives no cookie.
 		let set_cookie = call.set_cookie.filter( |_| outcome.is_ok() );
-		Envelope { request_id: id , outcome , set_cookie }
+		let held = call.held.into_inner().unwrap_or_else( PoisonError::into_inner );
+		Envelope { request_id: id , outcome , set_cookie , held: Some( held ) }
 	}
 
 	/// Decides whether this request may use this verb, and as whom.

@@ -2,6 +2,9 @@
 // signed here, and the page notices nothing. What the host can read goes to it as it is,
 // once the owner has said that it may.
 const Docs = {
+	// How many changes and calls of lambdas are not done yet.
+	writing: 0,
+
 	READS: new Set( [ "docs.get" , "docs.list" , "docs.query" ] ),
 	CHANGES: new Set( [ "docs.create" , "docs.set" , "docs.replace" , "docs.remove" , "docs.delete" , "docs.add_to_number" , "docs.add_to_list" , "docs.remove_from_list" ] ),
 
@@ -24,6 +27,8 @@ const Docs = {
 
 	// answer gives the envelope for a request of a page.
 	async answer( page , request ) {
+		const changes = this.READS.has( request.verb ) ? 0 : 1;
+		this.writing += changes;
 		try {
 			const input = this.read( request.input );
 			const result = await this[ request.verb === "lambdas.call" ? "call" : "run" ]( page , { ...request , input } );
@@ -33,6 +38,8 @@ const Docs = {
 			if ( error.code === "docs_closed" ) this.showClosed( page );
 			const { status , code , message , source , details , retryAfter } = error;
 			return Transport.failed( status , code , message , { source , details , ...retryAfter ? { retry_after: retryAfter } : {} } );
+		} finally {
+			this.writing -= changes;
 		}
 	},
 
@@ -50,7 +57,10 @@ const Docs = {
 			if ( await this.isPlain( page , collection ) ) {
 				const envelope = await Page.send( page , { verb , input } );
 				const items = envelope.result?.items ?? [ envelope.result ];
-				if ( !items.some( ( item ) => item?.sealed ) ) return { envelope };
+				if ( !items.some( ( item ) => item?.sealed ) ) {
+					for ( const item of items ) if ( item?.mode ) item.mode = "host-readable";
+					return { envelope };
+				}
 				this.copy( page , collection ).hasSealed = true;
 			}
 			return { result: await this[ { "docs.get": "get" , "docs.list": "list" , "docs.query": "query" }[ verb ] ]( page , collection , input ) };
@@ -119,7 +129,8 @@ const Docs = {
 
 	// permit gives the keys of the docs, and signs what the lambda may change.
 	async permit( page , lambda , parts , action ) {
-		const [ keys , collections ] = [ {} , {} ];
+		// The host chose the names in them, so they start without any.
+		const [ keys , collections ] = [ Object.create( null ) , Object.create( null ) ];
 		let count = 0;
 		for ( const { collection , change , create , ids , takes } of parts ) {
 			const { id } = collection;
@@ -128,7 +139,7 @@ const Docs = {
 			else await this.sync( page , collection );
 			const all = ids ? [ ...ids ].map( ( one ) => copy.find( one ) ).filter( Boolean ) : [ ...copy.docs.values() ];
 			const docs = all.filter( ( doc ) => doc.item.sealed && !doc.item.deleted && takes( copy.dataOf( doc ) ) );
-			keys[ id ] ??= {};
+			keys[ id ] ??= Object.create( null );
 			for ( const { item } of docs ) {
 				if ( Object.hasOwn( keys[ id ] , item.uuid ) ) continue;
 				if ( ++count > this.MOST_OPENED ) throw this.failure( 413 , "too_big" , `A lambda can open ${this.MOST_OPENED} docs at most in one call.` , { limit: this.MOST_OPENED } );
@@ -137,9 +148,11 @@ const Docs = {
 				Crypt.wipe( key );
 			}
 			if ( !change && !create ) continue;
-			const rights = collections[ id ] ??= { change: [] , create: false };
+			const rights = collections[ id ] ??= { change: Object.create( null ) , create: false };
 			rights.create ||= create;
-			if ( change ) rights.change = [ ...new Set( [ ...rights.change , ...docs.map( ( { item } ) => item.uuid ) ] ) ];
+			// With the revision and the key it has now. The lambda's changes come after the one and
+			// keep the other.
+			if ( change ) for ( const { item } of docs ) rights.change[ item.uuid ] = [ item.revision , Crypt.shortHash( item.sealed.key ) ];
 		}
 		const copy = this.copy( page , parts[ 0 ].collection );
 		await copy.open();
@@ -185,21 +198,34 @@ const Docs = {
 		return !copy.hasSealed;
 	},
 
-	// isAllowed says whether the owner signed that the host can read a collection.
+	// isAllowed says whether the owner signed that the host can read a collection. If that
+	// was not with the newest key, `isSure` is false for a mode that this browser never saw
+	// while its key was the newest. A device that was removed can have made it.
 	async isAllowed( page , { id , mode } ) {
+		return ( await this.modeOf( page , { id , mode } ) ).isReadable;
+	},
+
+	async modeOf( page , { id , mode } ) {
+		const no = { isReadable: false , isNewest: false , isSure: false };
 		const copy = this.copy( page , { id } );
 		await copy.open();
-		if ( !mode || mode.number < copy.modeNumber ) return false;
+		// 0 says that this browser has not seen one.
+		if ( !mode || !( mode.number >= 1 ) || mode.number < copy.modeNumber ) return no;
 		try {
 			const key = copy.keys.all.get( mode.key_number ) ?? ( copy.keys = await Keys.of( copy.account , true ) ).all.get( mode.key_number );
 			const kind = { "host-readable": 1 , "end-to-end": 2 }[ mode.mode ];
-			if ( !key || !await Crypt.check( key.sign , "collection.mode" , [ copy.instance , id , mode.number , kind ] , Crypt.fromBase64( mode.signature ) ) ) return false;
+			if ( !key || !await Crypt.check( key.sign , "collection.mode" , [ copy.instance , id , mode.number , kind ] , Crypt.fromBase64( mode.signature ) ) ) return no;
+			if ( copy.proofOf( key , Crypt.fromBase64( mode.signature ) ) !== mode.proof ) return no;
 		} catch ( error ) {
 			if ( error instanceof HostError ) throw error;
-			return false;
+			return no;
 		}
+		const isNewest = mode.key_number === copy.keys.newest;
+		const isNews = mode.number > copy.modeNumber || isNewest && mode.number > copy.modeSure;
 		copy.modeNumber = mode.number;
-		return mode.mode === "host-readable";
+		if ( isNewest ) copy.modeSure = mode.number;
+		if ( isNews ) copy.save();
+		return { isReadable: mode.mode === "host-readable" , isNewest , isSure: copy.modeSure === mode.number };
 	},
 
 	// allow asks the owner once whether the host can read what is saved in a collection.
@@ -213,19 +239,21 @@ const Docs = {
 	},
 
 	async askFor( page , collection ) {
-		if ( await this.isAllowed( page , collection ) ) return true;
+		let found = await this.modeOf( page , collection );
+		if ( found.isReadable && found.isNewest ) return true;
 		const { name } = collection;
-		const isYes = await Ask.show( Text.get( "ask.mode_heading" ) , Text.get( "ask.mode" , { name , app: page.app.name } ) , Text.get( "ask.allow" ) , Text.get( "ask.not_now" ) );
+		// What the owner allowed before is only signed again with the newest key.
+		const isYes = found.isReadable && found.isSure || await Ask.show( Text.get( "ask.mode_heading" ) , Text.get( "ask.mode" , { name , app: page.app.name } ) , Text.get( "ask.allow" ) , Text.get( "ask.not_now" ) );
 		if ( !isYes || page !== Page.current ) return false;
 		const copy = this.copy( page , collection );
 		for ( const end = Date.now() + this.TRY_FOR; ; ) {
 			const { newest , all } = copy.keys;
 			const number = Math.max( copy.modeNumber , collection.mode?.number ?? 0 ) + 1;
-			const signature = Crypt.base64( await Crypt.sign( all.get( newest ).signer , "collection.mode" , [ copy.instance , collection.id , number , 1 ] ) );
-			const mode = { mode: "host-readable" , number , key_number: newest , signature };
+			const signature = await Crypt.sign( all.get( newest ).signer , "collection.mode" , [ copy.instance , collection.id , number , 1 ] );
+			const mode = { mode: "host-readable" , number , key_number: newest , signature: Crypt.base64( signature ) , proof: copy.proofOf( all.get( newest ) , signature ) };
 			try {
 				await this.ask( page , "collections.sign_mode" , { collection: name , ...mode } );
-				copy.modeNumber = number;
+				copy.modeNumber = copy.modeSure = number;
 				collection.mode = mode;
 				copy.save();
 				return true;
@@ -235,7 +263,8 @@ const Docs = {
 				// Another device has just signed one.
 				else await this.lookAgain( page );
 				collection = page.collections.find( ( { id } ) => id === collection.id ) ?? collection;
-				if ( await this.isAllowed( page , collection ) ) return true;
+				found = await this.modeOf( page , collection );
+				if ( found.isReadable && found.isNewest ) return true;
 			}
 		}
 	},
@@ -310,6 +339,7 @@ const Docs = {
 		const left = new Set( ids );
 		for ( const { id } of answer.items ) if ( !left.delete( id ) ) throw copy.bad( id );
 		await copy.take( answer , asked , takesPlain );
+		copy.saveNew();
 		// One that this browser knows was deleted, or the host hides it.
 		if ( ![ ...left ].some( ( id ) => copy.find( id )?.at < asked ) ) return;
 		await this.sync( page , collection );
@@ -427,13 +457,15 @@ const Docs = {
 			for ( const { isPlain , collection } of made ) if ( isPlain ) await this.allow( page , collection );
 			try {
 				const { results } = await this.ask( page , "docs.batch" , { changes: made.map( ( { entry } ) => entry ) } , action_id );
-				return made.map( ( { item , collection , more } , at ) => {
+				const answers = made.map( ( { item , collection , more } , at ) => {
 					if ( !item ) return results[ at ];
 					const { id , uuid , revision } = item;
 					const copy = this.copy( page , collection );
 					if ( !( copy.docs.get( uuid )?.item.revision >= revision ) ) copy.put( { ...item , created_at: results[ at ].created_at , changed_at: results[ at ].changed_at } );
 					return { id , uuid , revision , ...more };
 				} );
+				for ( const { collection } of changes ) this.copy( page , collection ).saveNew();
+				return answers;
 			} catch ( error ) {
 				if ( !( error instanceof HostError ) || Date.now() > end ) throw error;
 				const failed = made[ error.details.index ];

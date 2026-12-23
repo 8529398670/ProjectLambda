@@ -12,6 +12,7 @@ use crate::collections::Collection;
 use crate::docs::paths::Path;
 use crate::encryption::Uuid;
 use crate::json::Json;
+use crate::keys::Ending;
 use crate::people::{ Instance , Member };
 use crate::pieces::{ Piece , PieceKind };
 use crate::wire::{ Access , Call , Failure , Input , Kind , Reach , Registry , Site , Verb };
@@ -28,19 +29,20 @@ fn word( access: Access ) -> Json {
 
 /// What the shell has to know of the collections that a page lists, to open and seal their
 /// docs. One that is not there is left out.
-fn collections_of( page: &Piece , instance: &Instance ) -> Result<Json> {
+fn collections_of( page: &Piece , instance: &Instance , account: Uuid ) -> Result<Json> {
 	let shown = instance.database.view( |tx| {
 		let mut shown = Vec::new();
 		for ( name , access ) in &page.collections {
 			let Some( found ) = instance.collections.find( name ) else { continue };
 			let state = Collection::state( tx , found.id )?;
-			let mode = state.mode.map( |mode| {
+			let mode = state.modes.get( &account ).map( |mode| {
 				Json::object( [
 					( "number" , mode.number.into() ) ,
 					( "mode" , mode.encryption.as_str().into() ) ,
-					( "account" , mode.account.into() ) ,
+					( "account" , account.into() ) ,
 					( "key_number" , mode.key_number.into() ) ,
-					( "signature" , mode.signature.into() ) ,
+					( "signature" , mode.signature.as_str().into() ) ,
+					( "proof" , mode.proof.as_str().into() ) ,
 				] )
 			} );
 			let paths = |fields: &[ Path ]| -> Json {
@@ -183,7 +185,9 @@ impl Apps {
 			lambdas: page.lambdas.clone() ,
 			repo: page.repo().to_owned() ,
 			keyed: None ,
+			ending: Ending::default() ,
 		};
+		let account = member.id;
 		let ( key , ends ) = self.people.new_page_key( signed_in.session , reach );
 		// Last, because an answer that fails takes no cookie along.
 		self.people.renew( call )?;
@@ -213,7 +217,7 @@ impl Apps {
 			( "key_ends" , ends.into() ) ,
 			( "text" , Json::Object( page.texts.clone() ) ) ,
 			( "me" , Json::object( member.fields() ) ) ,
-			( "collections" , collections_of( page , &instance )? ) ,
+			( "collections" , collections_of( page , &instance , account )? ) ,
 			( "repo" , page.repo().into() ) ,
 			( "lambdas" , self.lambdas_of( page , &instance ) ) ,
 		] ) )

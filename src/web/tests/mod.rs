@@ -1,5 +1,6 @@
 //! Everything here goes over a real connection, as a browser would.
 
+mod accounts;
 mod client;
 mod contract;
 mod lambdas;
@@ -32,6 +33,7 @@ use crate::config::{ Repo , Settings , load_file };
 use crate::docs::{ self , Docs };
 use crate::encryption::{ HostKeys , Key , SignPublicKey , Uuid };
 use crate::json::Json;
+use crate::keys::Ending;
 use crate::lambdas::{ self as lambda_calls , Lambdas };
 use crate::people::{ self , People };
 use crate::pieces::Pieces;
@@ -97,6 +99,7 @@ impl TestCallers {
 			lambdas: BTreeSet::new() ,
 			repo ,
 			keyed: None ,
+			ending: Ending::default() ,
 		} )
 	}
 }
@@ -200,8 +203,12 @@ impl Host {
 			call: settings.call_size ,
 			batch: settings.batch_size ,
 		};
-		let docs_settings =
-			docs::Settings { data_dir: settings.data_dir.clone() , disk: settings.disk , limits };
+		let docs_settings = docs::Settings {
+			data_dir: settings.data_dir.clone() ,
+			disk: settings.disk ,
+			limits ,
+			time: docs::LONGEST ,
+		};
 		Docs::new( docs_settings , Arc::clone( &people ) ).register( &mut registry );
 		let verb =
 			|name| Verb { name , callers: &[ Kind::Page ] , changes: false , before_setup: false };
@@ -221,7 +228,7 @@ impl Host {
 		let handle = runtime().handle();
 		let runner = Arc::new( ProcessRunner::new( handle.clone() ) );
 		let ( some_people , some_apps ) = ( Arc::clone( &people ) , Arc::clone( &apps ) );
-		Arc::new( Lambdas::new( lambda_settings , some_people , some_apps , runner , handle.clone() ) )
+		Arc::new( Lambdas::new( lambda_settings , some_people , some_apps , runner ) )
 			.register( &mut registry );
 		registry.add_describe( limits );
 		let callers = TestCallers { people: Arc::clone( &people ) , pretends , instance };

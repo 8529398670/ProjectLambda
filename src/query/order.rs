@@ -2,7 +2,7 @@
 
 use std::cmp::Ordering;
 
-use super::text::fold;
+use super::text::{ fold , folded_most };
 use crate::json::{ Json , compare_numbers };
 
 /// A value with what is needed to compare it.
@@ -29,6 +29,29 @@ impl Ranked {
 	/// Takes a value to show later, so nothing of it is left out.
 	pub fn whole( value: &Json ) -> Self {
 		Self { value: value.clone() , ..Self::new( value ) }
+	}
+
+	/// About how much memory it takes, in bytes.
+	pub fn size( &self ) -> usize {
+		let value = match &self.value {
+			Json::Text( text ) | Json::Number( text ) => text.len() ,
+			_ => 0 ,
+		};
+		value + self.folded.len() + 100
+	}
+
+	/// The most memory that `new` can need for a value, in bytes.
+	pub fn new_takes( value: &Json ) -> usize {
+		match value {
+			Json::Text( text ) => text.len() + folded_most( text ) ,
+			Json::Number( digits ) => digits.len() ,
+			_ => 0 ,
+		}
+	}
+
+	/// How much memory it takes if it was made by `whole`.
+	pub fn whole_size( &self ) -> usize {
+		self.value.takes() + self.value.texts() + self.folded.len()
 	}
 
 	/// Null, false, true, numbers, texts, then lists and objects.

@@ -232,6 +232,12 @@ impl Failure {
 		failure
 	}
 
+	/// For something good that there is no memory for now.
+	#[ must_use ]
+	pub fn no_room() -> Self {
+		Self::too_many_requests( Duration::from_secs( 1 ) )
+	}
+
 	/// Says nothing about what went wrong. The log does.
 	#[ must_use ]
 	pub fn host_failed() -> Self {

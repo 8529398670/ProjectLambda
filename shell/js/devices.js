@@ -4,16 +4,33 @@ const Devices = {
 	// How long a button waits for the second press.
 	SURE: 5000,
 
+	// What the host last said.
+	shown: [],
+
 	start() {
 		this.onSecondPress( document.getElementById( "devices-others" ) , "devices.others" , () => this.end( { others: true } ) );
 	},
 
 	async show() {
-		const { devices } = await Transport.send( "devices.list" );
-		const keys = Owner.isOpen ? Owner.version.list.holders.filter( ( { kind } ) => kind !== "device" ) : [];
+		const { devices: said } = await Transport.send( "devices.list" );
+		if ( Owner.isOpen ) await Owner.catchUp().catch( ( error ) => console.error( error ) );
+		const isOwn = await Owner.own();
+		// What the owner's devices signed counts more than what the host says. It could give the
+		// name of one device to another, and the wrong one would be removed.
+		const devices = said.map( ( device ) => {
+			const holder = this.holder( device.id );
+			return holder ? { ...device , name: holder.name , signed_in_at: holder.added , opens_docs: true , site: undefined , is_this: isOwn( holder ) } : device;
+		} );
+		// Also a device that the host does not name, because it can open docs all the same.
+		const keys = Owner.isOpen ? Owner.version.list.holders.filter( ( { id , kind } ) => kind !== "device" || !devices.some( ( device ) => device.id === id ) ) : [];
+		this.shown = devices;
 		document.getElementById( "devices-list" ).replaceChildren( ...devices.map( ( device ) => this.device( device ) ) , ...keys.map( ( key ) => this.key( key ) ) );
-		document.getElementById( "devices-others" ).hidden = devices.length < 2;
+		document.getElementById( "devices-others" ).hidden = devices.length + keys.filter( ( { kind } ) => kind === "device" ).length < 2;
 		document.getElementById( "account-devices" ).hidden = false;
+	},
+
+	holder( id ) {
+		return Owner.isOpen ? Owner.version.list.holders.find( ( holder ) => holder.id === id ) : undefined;
 	},
 
 	time( text ) {
@@ -32,8 +49,8 @@ const Devices = {
 
 	key( { id , kind , name , added } ) {
 		const details = [ Text.get( "devices.added" , { time: this.time( added ) } ) ];
-		if ( kind === "passkey" ) {
-			return this.row( "bi-fingerprint" , name , details , this.button( "devices.remove" , async () => {
+		if ( kind !== "recovery" ) {
+			return this.row( kind === "passkey" ? "bi-fingerprint" : "bi-laptop" , name , details , this.button( "devices.remove" , async () => {
 				await Owner.renew( ( holder ) => holder.id === id );
 				await this.show();
 			} ) );
@@ -103,6 +120,10 @@ const Devices = {
 	// end works at once. The new keys come right after it if this browser can make them,
 	// and otherwise at the next start of one that can.
 	async end( which ) {
+		// Who leaves is what was pressed here, and not what the host makes of it.
+		const isMeant = ( { id } ) => which.others === true || id === which.id;
+		// One that is not on the list can have the keys of an app all the same.
+		const isDue = this.shown.some( ( device ) => !device.is_this && isMeant( device ) && ( !this.holder( device.id ) || device.sites?.length > 0 ) );
 		try {
 			await Transport.send( "devices.end" , which );
 		} catch ( error ) {
@@ -110,7 +131,7 @@ const Devices = {
 			if ( error.code !== "not_found" ) throw error;
 		}
 		try {
-			if ( Owner.isOpen ) await Owner.renew();
+			if ( Owner.isOpen ) await Owner.renew( ( holder ) => holder.kind === "device" && isMeant( holder ) , [] , isDue );
 		} finally {
 			await this.show();
 		}

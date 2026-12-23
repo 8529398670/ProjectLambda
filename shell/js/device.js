@@ -23,17 +23,25 @@ const Device = {
 	// keepAt makes keys the ones of this browser at an app's own address. `site` says which
 	// host and app they are for, where the host's own address is, and whether the browser
 	// came with a pass or a link.
+	// Another tab may be away for a pass, and its keys stay.
 	async keepAt( saved , site ) {
 		await this.change( ( store ) => {
-			store.clear();
-			store.put( { ...saved , ...site , at: Date.now() } , "current" );
+			store.delete( "next" );
+			const reading = store.get( "current" );
+			reading.onsuccess = () => {
+				const old = reading.result;
+				// What it has seen of this host still counts.
+				const isSame = old?.list && old.app === site.app && Crypt.base64( old.host ) === Crypt.base64( site.host );
+				store.put( { ...saved , ...site , ...isSame && { list: old.list } , at: Date.now() } , "current" );
+			};
 		} );
 	},
 
 	// preparePass makes the keys for a session at an app's address, and a pair that the
 	// pass for it is sealed to. They wait here, with the view that was open.
 	async preparePass( view ) {
-		const { box , sign , saved } = await Crypt.newDevice();
+		// A new pass for the same browser leaves the docs that it kept.
+		const { box , sign , saved } = await Crypt.newDevice( ( await this.read() )?.lock );
 		const [ seed , state ] = [ Crypt.random( 32 ) , Crypt.base64( Crypt.random( 32 ) ) ];
 		const pair = Crypt.boxPair( seed );
 		const device = { box: Crypt.base64( box ) , sign: Crypt.base64( sign ) , name: this.name() };
@@ -69,11 +77,16 @@ const Device = {
 	// remember keeps the newest list of the owner's devices that this browser has seen,
 	// so that no older one is believed.
 	async remember( { number , hash } ) {
-		const saved = await this.read();
-		// Another tab may have signed out, or have seen a newer one.
-		if ( !saved || saved.list?.number > number ) return;
-		delete saved.unproved;
-		await this.change( ( store ) => store.put( { ...saved , list: { number , hash } } , "current" ) );
+		await this.change( ( store ) => {
+			// All in one step, because another tab may sign out or see a newer one.
+			const reading = store.get( "current" );
+			reading.onsuccess = () => {
+				const saved = reading.result;
+				if ( !saved || saved.list?.number > number ) return;
+				delete saved.unproved;
+				store.put( { ...saved , list: { number , hash } } , "current" );
+			};
+		} );
 	},
 
 	// forgetUnproved is for a browser that closed before it had checked the host.
@@ -87,6 +100,11 @@ const Device = {
 		let found;
 		await this.change( ( store ) => { found = store.get( name ); } );
 		return found.result;
+	},
+
+	// forgetSession leaves the keys of other tabs that are away for a pass.
+	async forgetSession() {
+		await this.change( ( store ) => { for ( const name of [ "current" , "next" ] ) store.delete( name ); } );
 	},
 
 	async forget() {

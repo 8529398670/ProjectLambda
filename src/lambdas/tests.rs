@@ -12,7 +12,7 @@ fn outcome( end: End , stdout: &str ) -> Outcome {
 
 /// The result, or the status, the code and whether the log gets a reason.
 fn answer( end: End , stdout: &str ) -> Result<String , ( u16 , String , bool )> {
-	read( &outcome( end , stdout ) , LIMIT ).map( |result| result.to_string() ).map_err( |wrong| {
+	read( &outcome( end , stdout ) , LIMIT ).map( |( result , _ )| result.to_string() ).map_err( |wrong| {
 		assert_eq!( wrong.failure.source , "lambda" );
 		( wrong.failure.status , wrong.failure.code.into_owned() , wrong.reason.is_some() )
 	} )
@@ -34,6 +34,22 @@ fn results() {
 		assert_eq!( exited( 1 , stdout ) , failed );
 		assert_eq!( answer( End::Exited( None ) , stdout ) , failed );
 	}
+}
+
+/// Small objects take a hundred times more memory than their text.
+#[ test ]
+fn a_result_of_many_values() {
+	let many = |count: usize| format!( r#"{{"result":[{}0]}}"# , "0,".repeat( count ) );
+	assert!( exited( 0 , &many( 90_000 ) ).is_ok() );
+	let bad = exited( 0 , &many( 100_000 ) ).unwrap_err();
+	assert_eq!( ( bad.1.as_str() , bad.2 ) , ( "bad_lambda_answer" , true ) );
+	// An error is sent too, so its memory counts as well.
+	let details = "{},".repeat( 1000 );
+	let error =
+		format!( r#"{{"error":{{"code":"a","message":"b","details":{{"list":[{details}0]}}}}}}"# );
+	let wrong = read( &outcome( End::Exited( Some( 1 ) ) , &error ) , LIMIT ).unwrap_err();
+	assert_eq!( wrong.failure.code , "a" );
+	assert!( wrong.held.is_some() );
 }
 
 #[ test ]

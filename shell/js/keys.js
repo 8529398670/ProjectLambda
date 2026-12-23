@@ -14,7 +14,7 @@ const Keys = {
 		if ( fresh || !Owner.found ) await Owner.catchUp();
 		if ( this.from !== Owner.found ) {
 			this.from = Owner.found;
-			this.made = Owner.believe( () => this.make( Owner.secret , Owner.found.accounts ) );
+			this.made = Owner.believe( () => this.make( Owner.secret , Owner.found.accounts , Owner.version.list.key_number ) );
 		}
 		const found = ( await this.made ).get( account );
 		if ( !found ) throw Owner.wrong();
@@ -25,7 +25,9 @@ const Keys = {
 		return new HostError( 403 , { code: "docs_closed" , message: "This device cannot open docs yet." , source: "host" } );
 	},
 
-	async make( secret , sealed ) {
+	// make opens the keys. Every account gets a new one along with each new owner key, so
+	// the host cannot leave out the newest.
+	async make( secret , sealed , newest ) {
 		const accounts = new Map();
 		const lock = Crypt.subkey( secret , "owner.accounts" );
 		for ( const { id , number , key } of sealed ) {
@@ -36,6 +38,7 @@ const Keys = {
 			account.newest = Math.max( account.newest , number );
 			accounts.set( id , account );
 		}
+		if ( [ ...accounts.values() ].some( ( account ) => account.newest !== newest ) ) throw Owner.wrong();
 		return accounts;
 	},
 

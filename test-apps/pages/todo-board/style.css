@@ -224,6 +224,13 @@ body {
 	font-weight: 600;
 }
 
+/* As high as its text, so that all of a long title shows. */
+#panel-title {
+	max-height: 10rem;
+	field-sizing: content;
+	resize: none;
+}
+
 #panel-card .form-check {
 	margin: 1rem 0;
 }

@@ -11,9 +11,7 @@ use std::time::Duration;
 
 use anyhow::Result;
 use jiff::Timestamp;
-use tokio::runtime::Handle;
-use tokio::sync::{ Semaphore , SemaphorePermit };
-use tokio::time::timeout;
+use tokio::sync::Semaphore;
 use zeroize::Zeroizing;
 
 pub use self::keyed::Keyed;
@@ -23,6 +21,7 @@ use crate::json::Json;
 use crate::log;
 use crate::people::People;
 use crate::pieces::{ LONGEST_CALL , Piece , PieceKind , full_name };
+use crate::room::{ NoTurn , Turn , Turns };
 use crate::runner::{ Job , Outcome , Runner };
 use crate::wire::{ Call , Failure , Input , Kind , Reach , Registry , Verb };
 
@@ -33,6 +32,10 @@ const AT_ONCE: usize = 4;
 /// lambdas that run need some for their own requests. It has to be well below
 /// `web::THREADS`.
 const MOST_OPEN: usize = 32;
+
+/// How many of them can be of one page. It is below what its browser can have in `web`, so that
+/// the rest of the browser goes on.
+const MOST_OF_ONE: usize = 12;
 
 /// How many lines of a call's stderr reach the log.
 const MOST_LINES: usize = 1000;
@@ -53,11 +56,10 @@ pub struct Lambdas {
 	people: Arc<People> ,
 	apps: Arc<Apps> ,
 	runner: Arc<dyn Runner> ,
-	runtime: Handle ,
 	/// One for each call that is open.
 	open: Semaphore ,
-	/// One for each lambda that runs. Those who wait get theirs in order.
-	running: Semaphore ,
+	/// One for each lambda that runs.
+	running: Turns ,
 }
 
 impl Lambdas {
@@ -67,10 +69,10 @@ impl Lambdas {
 		people: Arc<People> ,
 		apps: Arc<Apps> ,
 		runner: Arc<dyn Runner> ,
-		runtime: Handle ,
 	) -> Self {
-		let ( open , running ) = ( Semaphore::new( MOST_OPEN ) , Semaphore::new( AT_ONCE ) );
-		Self { settings , people , apps , runner , runtime , open , running }
+		let open = Semaphore::new( MOST_OPEN );
+		let running = Turns::new( AT_ONCE ).with_most( MOST_OF_ONE );
+		Self { settings , people , apps , runner , open , running }
 	}
 
 	/// Adds the verbs of this module.
@@ -112,7 +114,9 @@ impl Lambdas {
 		let ends = call.deadline.map_or( longest , |deadline| deadline.min( longest ) );
 		let _open =
 			self.open.try_acquire().map_err( |_| Failure::too_many_requests( AFTER_TOO_MANY ) )?;
-		let _running = self.wait_for_turn( ends )?;
+		let _running = self.wait_for_turn( reach , ends )?;
+		// The device can have been removed in between.
+		drop( reach.ending.hold().ok_or_else( Failure::key_expired )? );
 
 		let ends = ends.min( Timestamp::now() + lambda.timeout );
 		let instance = self.people.instance( reach.instance ).ok_or_else( Failure::key_expired )?;
@@ -138,20 +142,31 @@ impl Lambdas {
 		if !is_keyed {
 			write_stderr( call.request_id , &outcome );
 		}
-		answer::read( &outcome , self.settings.call_size ).map_err( |wrong| {
+		let read = answer::read( &outcome , self.settings.call_size ).map_err( |wrong| {
 			if let Some( reason ) = wrong.reason {
 				log!( "[lambda] {} {name} {reason}" , call.request_id );
 			}
-			if is_keyed { wrong.failure.hide_code() } else { wrong.failure }.into()
-		} )
+			let failure = if is_keyed { wrong.failure.hide_code() } else { wrong.failure };
+			( failure , wrong.held )
+		} );
+		let ( result , held ) = match read {
+			Ok( ( result , held ) ) => ( Ok( result ) , Some( held ) ) ,
+			Err( ( failure , held ) ) => ( Err( failure ) , held ) ,
+		};
+		if let Some( held ) = held {
+			call.keep( held , outcome.stdout.len() )?;
+		}
+		Ok( result? )
 	}
 
 	/// Waits until fewer lambdas run than may.
-	fn wait_for_turn( &self , ends: Timestamp ) -> Result<SemaphorePermit<'_> , Failure> {
-		let turn =
-			self.runtime.block_on( async { timeout( until( ends ) , self.running.acquire() ).await } );
-		// It is closed only when the host stops.
-		turn.map_err( |_| Failure::timed_out() )?.map_err( |_| Failure::host_failed() )
+	fn wait_for_turn( &self , reach: &Reach , ends: Timestamp ) -> Result<Turn<'_> , Failure> {
+		self.running.take( reach.ending.asker() , until( ends ) ).map_err( |why| match why {
+			NoTurn::TooMany => Failure::too_many_requests( AFTER_TOO_MANY ) ,
+			NoTurn::TooLate => Failure::timed_out() ,
+			// The host stops.
+			NoTurn::Closed => Failure::host_failed() ,
+		} )
 	}
 
 	/// Writes the one line that a lambda gets.
@@ -205,6 +220,7 @@ fn reach_of( lambda: &Piece , caller: &Reach , keyed: Option<Keyed> ) -> Reach {
 		lambdas: BTreeSet::new() ,
 		repo: lambda.repo().to_owned() ,
 		keyed: keyed.map( Arc::new ) ,
+		ending: caller.ending.below() ,
 	}
 }
 

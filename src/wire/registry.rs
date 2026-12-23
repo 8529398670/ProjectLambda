@@ -1,5 +1,5 @@
 use std::collections::{ BTreeMap , BTreeSet };
-use std::sync::Arc;
+use std::sync::{ Arc , Mutex , PoisonError };
 
 use anyhow::Result;
 use jiff::Timestamp;
@@ -7,7 +7,9 @@ use jiff::Timestamp;
 use super::{ Came , Failure , Site };
 use crate::encryption::{ SignPublicKey , Uuid };
 use crate::json::{ Json , Object };
+use crate::keys::Ending;
 use crate::lambdas::Keyed;
+use crate::room::{ Held , Part };
 
 /// A kind of caller.
 #[ derive( Clone , Copy , Debug , PartialEq , Eq ) ]
@@ -51,6 +53,8 @@ pub struct Reach {
 	pub repo: String ,
 	/// The end-to-end docs that a lambda can open.
 	pub keyed: Option<Arc<Keyed>> ,
+	/// Ends with the call of a lambda, and with the session of a page.
+	pub ending: Ending ,
 }
 
 /// Who sent a request, once that is proven.
@@ -128,9 +132,37 @@ pub struct Call {
 	/// For the verb to fill in: the browser's new sign-in cookie, or an empty text
 	/// to remove the one it has.
 	pub set_cookie: Option<String> ,
+	/// What the memory for the request counts toward, besides its share.
+	pub part: Option<Part> ,
+	/// The memory that the result takes.
+	pub held: Mutex<Held> ,
 }
 
 impl Call {
+	/// Takes the memory for one more doc of the result, whose text has this size. It needs it
+	/// three times: as values, as text and sealed.
+	///
+	/// # Errors
+	///
+	/// `too_many_requests` if other answers have it.
+	pub fn hold( &self , doc: &Json , size: u64 ) -> Result<() , Failure> {
+		let bytes = usize::try_from( size ).unwrap_or( usize::MAX ).saturating_mul( 3 );
+		let mut held = self.held.lock().unwrap_or_else( PoisonError::into_inner );
+		let fits = held.grow( bytes.saturating_add( doc.takes() ) );
+		fits.then_some( () ).ok_or_else( Failure::no_room )
+	}
+
+	/// Keeps the memory of a result that was read from text of this size.
+	///
+	/// # Errors
+	///
+	/// As `hold`.
+	pub fn keep( &self , result: Held , size: usize ) -> Result<() , Failure> {
+		let mut held = self.held.lock().unwrap_or_else( PoisonError::into_inner );
+		held.join( result );
+		held.grow( size.saturating_mul( 3 ) ).then_some( () ).ok_or_else( Failure::no_room )
+	}
+
 	/// Who is signed in.
 	///
 	/// # Errors
@@ -168,6 +200,12 @@ impl From<Object> for Input {
 }
 
 impl Input {
+	/// How long all texts and numbers in it are together, in bytes.
+	#[ must_use ]
+	pub fn texts( &self ) -> usize {
+		self.0.values().map( Json::texts ).sum()
+	}
+
 	/// Gives any value, if it is there.
 	#[ must_use ]
 	pub fn value( &self , name: &str ) -> Option<&Json> {

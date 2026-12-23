@@ -128,8 +128,8 @@ def try_lambdas( browser ):
 		check( "a lambda" , call( "echo" , a=1 )[ "input" ] , { "a": 1 } ) ,
 		check( "its request" , call( "docs" , requests=[ listed ] )[ "answers" ][ 0 ][ "status" ] , 200 ) ,
 	]
-	# Four run at once, and none may wait so long that it gets no turn.
-	with ThreadPoolExecutor( 16 ) as pool:
+	# Four run at once, and none may wait so long that it gets no turn. One page can have 12.
+	with ThreadPoolExecutor( 12 ) as pool:
 		errors = pool.map( lambda _: call( "sleeper" , "error" ) , range( TIMEOUTS ) )
 		ends = { ( error[ "code" ] , error[ "source" ] ) for error in errors }
 	good += [

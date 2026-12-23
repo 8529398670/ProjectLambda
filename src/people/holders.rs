@@ -4,7 +4,7 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 
 use super::device::Device;
 use super::links::{ OpensDocs , bad_link , end_links_with_docs };
-use super::sessions::{ Entry , Session , Way , end_session };
+use super::sessions::{ Entry , Session , Way , end_session , still_signed_in };
 use super::{ Account , People , SignedText , find_owner , read_person };
 use crate::encryption::Uuid;
 use crate::json::Json;
@@ -81,6 +81,7 @@ impl People {
 	/// Saves a new version of the owner's list. Setup makes the first one.
 	pub( super ) fn change_owner( &self , signed_in: SignedIn , change: Change ) -> Result<()> {
 		self.database.update( |tx| {
+			still_signed_in( tx , signed_in.session )?;
 			if !read_person( tx , signed_in.person )?.owner {
 				return Err( not_the_owner().into() );
 			}

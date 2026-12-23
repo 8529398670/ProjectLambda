@@ -2,7 +2,7 @@
 //! the account that says which of them it may change. All of it is only in memory, and is
 //! wiped when the call ends.
 
-use std::collections::{ HashMap , HashSet };
+use std::collections::HashMap;
 use std::fmt;
 use std::sync::{ Mutex , MutexGuard , PoisonError };
 
@@ -62,7 +62,9 @@ struct Permit {
 #[ derive( Deserialize ) ]
 #[ serde( deny_unknown_fields ) ]
 struct Rights {
-	change: HashSet<Uuid> ,
+	/// With the revision that each doc had when the account signed this, and the short hash of
+	/// its sealed key. Devices use them to tell a change of this call from a later one.
+	change: HashMap<Uuid , ( u64 , Uuid )> ,
 	create: bool ,
 }
 
@@ -170,7 +172,7 @@ impl Keyed {
 	#[ must_use ]
 	pub fn may_change( &self , collection: Uuid , doc: Uuid , id: &str ) -> bool {
 		self.permit.collections.get( &collection ).is_some_and( |rights| {
-			rights.change.contains( &doc )
+			rights.change.contains_key( &doc )
 				|| rights.create && made_doc_id( self.permit.action , collection , id ) == doc
 		} )
 	}

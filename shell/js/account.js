@@ -29,11 +29,11 @@ const Account = {
 		const made = await ( app
 			? Transport.send( "session.new_app_link" , { address: app.address , ...docs?.input } )
 			: Transport.send( "session.new_link" , docs?.input ) );
-		if ( docs ) made.link += "&key=" + docs.key;
-		document.getElementById( "device-link" ).value = made.link;
+		const link = SignIn.write( app ? app.address : location.origin , made.link , docs?.key );
+		document.getElementById( "device-link" ).value = link;
 		const canvas = document.getElementById( "device-qr" );
 		canvas.setAttribute( "aria-label" , Text.get( "account.device_qr" ) );
-		Qr.draw( canvas , made.link );
+		Qr.draw( canvas , link );
 		const time = new Date( made.expires_at ).toLocaleTimeString( [] , { hour: "numeric" , minute: "2-digit" } );
 		document.getElementById( "device-ends" ).textContent = Text.get( "account.device_ends" , { time } );
 		document.getElementById( "device-result" ).hidden = false;

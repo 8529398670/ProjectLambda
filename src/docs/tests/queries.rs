@@ -23,17 +23,28 @@ impl Host {
 			let input = json!( { "collection": collection , "id": id , "data": data } );
 			json!( { "verb": "docs.create" , "input": input } )
 		};
-		let body = json!( { "verb": "docs.batch" , "input": { "changes": docs.map( create ).collect::<Vec<_>>() } } );
+		let changes: Vec<_> = docs.map( create ).collect();
 		let limits = Limits { doc: 1000 , call: GB , batch: 100_000 };
-		let sent = Sent {
-			body: body.to_string().into_bytes() ,
+		let send = |changes: &[ Value ]| Sent {
+			body: json!( { "verb": "docs.batch" , "input": { "changes": changes } } )
+				.to_string()
+				.into_bytes() ,
 			bearer: Some( "page one".to_owned() ) ,
 			..Sent::default()
 		};
-		dispatcher( &self.folder , &self.people , self.instance.id , &self.given , GB , limits )
-			.answer( sent )
-			.outcome
-			.unwrap();
+		let dispatcher = dispatcher_with(
+			&self.folder ,
+			&self.people ,
+			self.instance.id ,
+			( &self.given , &self.ending ) ,
+			GB ,
+			limits ,
+			Duration::from_secs( 60 ) ,
+		);
+		// More have too many values for one request.
+		for some in changes.chunks( 3000 ) {
+			dispatcher.answer( send( some ) ).outcome.unwrap();
+		}
 	}
 }
 
@@ -109,6 +120,55 @@ fn a_page_is_no_larger_than_a_call() {
 			}
 		}
 		assert_eq!( seen , ( 0..12 ).map( |at| at.to_string() ).collect::<Vec<_>>() );
+	}
+}
+
+/// Short lists of numbers take far more memory than their texts.
+#[ test ]
+fn an_index_too_large_for_memory() {
+	let mut host = Host::new();
+	let limits = Limits { doc: 1000 , call: GB , batch: 1000 };
+	let ending = ( &host.given , &host.ending );
+	host.dispatcher = dispatcher( &host.folder , &host.people , host.instance.id , ending , GB , limits );
+	// These go past `fill`, which has an index of its own in memory.
+	let fill = |collection: &str , docs: &mut dyn Iterator<Item = ( String , Value )>| {
+		let create = |( id , data )| {
+			let input = json!( { "collection": collection , "id": id , "data": data } );
+			json!( { "verb": "docs.create" , "input": input } )
+		};
+		let changes: Vec<_> = docs.map( create ).collect();
+		host.send( "docs.batch" , &json!( { "changes": changes } ) ).unwrap();
+	};
+	let docs = |from: usize , to: usize| {
+		( from..to ).map( |at| {
+			let list = vec![ 0; 400 ];
+			(
+				format!( "d{at}" ) ,
+				json!( { "n": if at % 2 == 0 { json!( at ) } else { json!( [ 0 ] ) } , "o": { "x": list } } ) ,
+			)
+		} )
+	};
+	let query = json!( { "where": { "field": "n" , "op": "at_least" , "value": 0 } , "sort": [ { "field": "n" , "descending": true } ] , "limit": 2 , "count": true } );
+	for collection in [ PLAIN , INDEXED ] {
+		let ask = || {
+			let answer = host.query( collection , &query ).unwrap();
+			( ids( &answer ).join( " " ) , answer[ "count" ].clone() )
+		};
+		// The second batch is too much to keep until it is saved, and the index is read again.
+		fill( collection , &mut docs( 0 , 10 ) );
+		assert_eq!( ask() , ( "d8 d6".to_owned() , json!( 5 ) ) );
+		fill( collection , &mut docs( 10 , 200 ) );
+		assert_eq!( ask() , ( "d198 d196".to_owned() , json!( 100 ) ) );
+		// After this it takes more than there is for all indexes.
+		for from in ( 200..1400 ).step_by( 200 ) {
+			fill( collection , &mut docs( from , from + 200 ) );
+		}
+		assert_eq!( ask() , ( "d1398 d1396".to_owned() , json!( 700 ) ) );
+		let set = json!( { "collection": collection , "id": "d7" , "fields": { "n": 5000 } } );
+		host.send( "docs.set" , &set ).unwrap();
+		assert_eq!( ask() , ( "d7 d1398".to_owned() , json!( 701 ) ) );
+		host.send( "docs.delete" , &json!( { "collection": collection , "id": "d7" } ) ).unwrap();
+		assert_eq!( ask() , ( "d1398 d1396".to_owned() , json!( 700 ) ) );
 	}
 }
 

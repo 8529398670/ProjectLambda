@@ -10,12 +10,15 @@ use hyper::header::{
 };
 use hyper::http::request::Parts;
 use hyper::{ HeaderMap , Method , Request , StatusCode };
+use tokio::sync::OwnedSemaphorePermit;
 use tokio::task::spawn_blocking;
 use tokio::time::timeout;
 
 use super::{ Response , Server , set_retry };
+use crate::connection::{ PLACE_SIZE , STRANGER_SIZE };
 use crate::encryption::Uuid;
 use crate::log;
+use crate::room::{ Held , HeldBytes , Share };
 use crate::wire::{ Came , Dispatcher , Envelope , Failure , Sent , Site };
 
 pub const PATH: &str = "/_host/api";
@@ -40,7 +43,10 @@ impl Server {
 		site: Site ,
 		request: Request<Incoming> ,
 	) -> Response {
-		let ( parts , body ) = match take( request , JSON , self.settings.call_size ).await {
+		// Whatever says who sends it is refused here, so nobody needs more.
+		let most = self.settings.call_size.min( STRANGER_SIZE );
+		let limit = async |_: &[ u8 ]| ( most , Some( Held::of( Share::Strangers ) ) );
+		let ( parts , body , _held ) = match take( request , JSON , limit ).await {
 			Ok( taken ) => taken ,
 			Err( response ) => return *response ,
 		};
@@ -55,10 +61,12 @@ impl Server {
 			idempotency: parts.headers.contains_key( "Idempotency-Key" ) ,
 			browser: text_of( &parts.headers , &USER_AGENT ).unwrap_or_default() ,
 			take_try: Some( self.count_tries( visitor ) ) ,
+			part: None ,
 		};
-		let envelope = dispatch( &self.dispatcher , sent ).await;
-		let mut response = send( &envelope );
-		self.give_cookie( &mut response , envelope.set_cookie.as_deref() );
+		let envelope = dispatch( &self.dispatcher , sent , None ).await;
+		let set_cookie = envelope.set_cookie.clone();
+		let mut response = send( envelope );
+		self.give_cookie( &mut response , set_cookie.as_deref() );
 		response
 	}
 
@@ -95,12 +103,19 @@ impl Server {
 	}
 }
 
-/// Reads a POST with one kind of body, or gives the answer to one that is not good.
+/// How many bytes of a body are there before its limit is decided.
+const START: usize = PLACE_SIZE;
+
+/// The biggest body, and what its memory is counted with. The smallest are not counted.
+pub( super ) type Limit = ( u64 , Option<Held> );
+
+/// Reads a POST with one kind of body, or gives the answer to one that is not good. `limit`
+/// gets how the body starts. The body can be used as long as its memory is held.
 pub( super ) async fn take(
 	request: Request<Incoming> ,
 	wanted: &str ,
-	limit: u64 ,
-) -> Result<( Parts , Vec<u8> ) , Box<Response>> {
+	limit: impl AsyncFnOnce( &[ u8 ] ) -> Limit ,
+) -> Result<( Parts , Vec<u8> , Option<Held> ) , Box<Response>> {
 	// A browser asks with OPTIONS before it sends JSON to another site. That gets
 	// the same refusal as any other method, so the browser stops there.
 	if request.method() != Method::POST {
@@ -116,7 +131,7 @@ pub( super ) async fn take(
 	}
 	let ( parts , body ) = request.into_parts();
 	match read_body( body , limit ).await {
-		Ok( body ) => Ok( ( parts , body ) ) ,
+		Ok( ( body , held ) ) => Ok( ( parts , body , held ) ) ,
 		Err( Unread { failure , hang_up } ) => {
 			let mut response = failed( failure );
 			if hang_up {
@@ -127,10 +142,20 @@ pub( super ) async fn take(
 	}
 }
 
-/// Lets the dispatcher answer, away from the threads that answer everyone.
-pub( super ) async fn dispatch( dispatcher: &Arc<Dispatcher> , sent: Sent ) -> Envelope {
+/// Lets the dispatcher answer, away from the threads that answer everyone. The turn is over
+/// and the memory given back when the thread is free, also if nobody waits for the answer any
+/// more.
+pub( super ) async fn dispatch(
+	dispatcher: &Arc<Dispatcher> ,
+	sent: Sent ,
+	turn: Option<( OwnedSemaphorePermit , Option<Held> )> ,
+) -> Envelope {
 	let dispatcher = Arc::clone( dispatcher );
-	spawn_blocking( move || dispatcher.answer( sent ) ).await.unwrap_or_else( |error| {
+	let answer = move || {
+		let _turn = turn;
+		dispatcher.answer( sent )
+	};
+	spawn_blocking( answer ).await.unwrap_or_else( |error| {
 		// The dispatcher catches every panic of a verb, so this is one of its own.
 		log!( "[error] a call ended without an answer: {error}" );
 		Envelope::failed( Uuid::random() , Failure::host_failed() )
@@ -145,7 +170,10 @@ struct Unread {
 
 /// Reads a body of at most `limit` bytes, as it was sent: a compressed one is not
 /// unpacked, because it could be of any size inside.
-async fn read_body( mut body: Incoming , limit: u64 ) -> Result<Vec<u8> , Unread> {
+async fn read_body(
+	mut body: Incoming ,
+	limit: impl AsyncFnOnce( &[ u8 ] ) -> Limit ,
+) -> Result<( Vec<u8> , Option<Held> ) , Unread> {
 	let cut = || Unread {
 		failure: Failure::bad_request( "The request did not arrive whole." ) ,
 		hang_up: true ,
@@ -154,13 +182,27 @@ async fn read_body( mut body: Incoming , limit: u64 ) -> Result<Vec<u8> , Unread
 	let read = async {
 		let mut whole = Vec::new();
 		let mut size = 0;
+		let ( mut held , mut has_room ) = ( None::<Held> , true );
+		let ( mut decide , mut limit ) = ( Some( limit ) , u64::MAX );
 		while let Some( frame ) = body.frame().await {
 			let Ok( data ) = frame.map_err( |_| cut() )?.into_data() else { continue };
 			size += data.len() as u64;
-			if size <= limit {
+			if has_room && size <= limit {
 				whole.extend_from_slice( &data );
-			} else {
-				whole = Vec::new();
+			}
+			let mut more = data.len();
+			if whole.len() >= START
+				&& let Some( decide ) = decide.take()
+			{
+				let ( most , counted ) = decide( &whole ).await;
+				( limit , held , more ) = ( most , counted , whole.len() );
+			}
+			// There is a second copy once it is opened.
+			if let Some( held ) = &mut held {
+				has_room = has_room && ( size > limit || held.grow( 2 * more ) );
+			}
+			if !has_room || size > limit {
+				( whole , held ) = ( Vec::new() , None );
 			}
 			if size >= DRAIN_LIMIT {
 				break;
@@ -170,7 +212,11 @@ async fn read_body( mut body: Incoming , limit: u64 ) -> Result<Vec<u8> , Unread
 			let failure = Failure::too_big( limit , size.max( declared ) );
 			return Err( Unread { failure , hang_up: size >= DRAIN_LIMIT } );
 		}
-		Ok( whole )
+		if !has_room {
+			let failure = Failure::too_many_requests( Duration::from_secs( 1 ) );
+			return Err( Unread { failure , hang_up: size >= DRAIN_LIMIT } );
+		}
+		Ok( ( whole , held ) )
 	};
 	timeout( BODY_WAIT , read ).await.unwrap_or_else( |_| Err( cut() ) )
 }
@@ -202,8 +248,14 @@ pub( super ) fn write_cookie( https: bool , value: &str ) -> String {
 	format!( "{name}={value}; Path=/;{secure} HttpOnly; SameSite=Lax; Max-Age={lasts}" )
 }
 
-pub( super ) fn send( envelope: &Envelope ) -> Response {
-	let mut response = Response::new( Full::new( Bytes::from( envelope.write() ) ) );
+/// Makes a body that holds its memory until it is sent.
+pub( super ) fn body_of( bytes: Vec<u8> , held: Option<Held> ) -> Full<Bytes> {
+	Full::new( Bytes::from_owner( HeldBytes { bytes , held } ) )
+}
+
+pub( super ) fn send( mut envelope: Envelope ) -> Response {
+	let held = envelope.held.take();
+	let mut response = Response::new( body_of( envelope.write().into_bytes() , held ) );
 	*response.status_mut() =
 		StatusCode::from_u16( envelope.status() ).unwrap_or( StatusCode::INTERNAL_SERVER_ERROR );
 	let headers = response.headers_mut();
@@ -216,5 +268,5 @@ pub( super ) fn send( envelope: &Envelope ) -> Response {
 
 /// Answers a request that never reached the dispatcher.
 pub( super ) fn failed( failure: Failure ) -> Response {
-	send( &Envelope::failed( Uuid::random() , failure ) )
+	send( Envelope::failed( Uuid::random() , failure ) )
 }

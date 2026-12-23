@@ -31,7 +31,7 @@ For end-to-end docs, the host stores two kinds of list but cannot change them wi
 **Lambdas on the host** have no device, so each one has its own Ed25519 key in each instance, sealed with the instance root key. The host signs a lambda’s changes to end-to-end docs with it. On every kind of doc, a change by a lambda names the lambda and who started the call.
 
 - On a host-readable doc, a lambda can write only what its caller can write. For a schedule or trigger, that is the person who made it. The one exception is a [collection that only lambdas write](09-data.md#collections-that-only-lambdas-write): there the listed lambdas write, and people only read.
-- On an end-to-end doc, a member must also allow it, signed by the member’s device. For a call from a page, that is a **permit** for that one call, which the shell makes from the docs the page names (see [Keyed calls](steps/2.md#keyed-calls)). It names the lambda, its key, the docs it may change and whether it may add new ones, and is kept with the changes made under it.
+- On an end-to-end doc, a member must also allow it, signed by the member’s device. For a call from a page, that is a **permit** for that one call, which the shell makes from the docs the page names (see [Keyed calls](steps/2.md#keyed-calls)). It names the lambda, its key, the docs it may change with their revisions, and whether it may add new ones, and is kept with the changes made under it.
 - A lasting right is only for work with no page open, such as a [webhook that adds docs](21-outside-services.md#adding-to-end-to-end-collections). It is an entry on the access list, and the member can take it back.
 
 ### Modes

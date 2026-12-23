@@ -84,6 +84,20 @@ test( "a changed, forged or swapped answer is not believed" , async ( { owner , 
 		expect( await count( frame , `Answer ${round}` ) ).toBe( 1 );
 	}
 
+	// The same in place of a new connection, where nothing is sealed yet. A code that means
+	// "send it again" would have the change done twice.
+	for ( const code of [ "key_expired" , "changed" ] ) {
+		let left = 1;
+		host.tunnel.meddle = async ( { path } , forward ) => {
+			if ( path === "/_host/sealed" && left > 0 ) { left--; await forward(); return forgedEnd(); }
+			if ( path === "/_host/connect" ) return forged( { status: 401 , error: { code , message: "No." , source: "host" } } );
+			return forward();
+		};
+		expect( await create( frame , `Connect ${code}` ) ).toBe( "unreachable" );
+		host.tunnel.meddle = null;
+		expect( await count( frame , `Connect ${code}` ) ).toBe( 1 );
+	}
+
 	// Two answers at once, each for the other request.
 	const both = [];
 	host.tunnel.meddle = async ( request , forward ) => {

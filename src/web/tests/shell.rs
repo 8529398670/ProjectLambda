@@ -101,6 +101,7 @@ fn the_shell_fits_together() {
 		"account.box" ,
 		"account.collection" ,
 		"account.sign" ,
+		"collection.proof" ,
 		"doc.made" ,
 		"holder.anchor" ,
 		"holder.box" ,

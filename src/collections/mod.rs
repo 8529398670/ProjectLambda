@@ -67,9 +67,9 @@ pub struct State {
 	pub newest_change: u64 ,
 	/// Whether an end-to-end doc was ever saved in it.
 	pub has_sealed: bool ,
-	/// What an account said about who can read it. Its devices write nothing in the
-	/// open without that.
-	pub mode: Option<SavedMode> ,
+	/// What each account said about who can read its docs there. Its devices write nothing
+	/// in the open without that.
+	pub modes: BTreeMap<Uuid , SavedMode> ,
 }
 
 /// The mode of a collection as an account signed it.
@@ -78,11 +78,13 @@ pub struct SavedMode {
 	/// The one with the highest number is the one that counts.
 	pub number: u64 ,
 	pub encryption: Encryption ,
-	pub account: Uuid ,
 	/// Which key of the account signed it.
 	pub key_number: u64 ,
 	/// In Base64url.
 	pub signature: String ,
+	/// The hash of the signature, made with a key of this collection. Whoever has the account's
+	/// signing key and not that one cannot make it, such as a browser at another app's address.
+	pub proof: String ,
 }
 
 impl Collection {
@@ -106,18 +108,18 @@ impl Collection {
 		Ok( record.state.newest_change )
 	}
 
-	/// Saves a mode, unless there is one with the same or a higher number. It says
-	/// whether it did.
+	/// Saves the mode of an account, unless it has one with the same or a higher number. It
+	/// says whether it did.
 	///
 	/// # Errors
 	///
 	/// As `state`.
-	pub fn save_mode( tx: &WriteTx , id: Uuid , mode: SavedMode ) -> Result<bool> {
+	pub fn save_mode( tx: &WriteTx , id: Uuid , account: Uuid , mode: SavedMode ) -> Result<bool> {
 		let mut record = Record::read( tx , id )?;
-		if record.state.mode.as_ref().is_some_and( |old| old.number >= mode.number ) {
+		if record.state.modes.get( &account ).is_some_and( |old| old.number >= mode.number ) {
 			return Ok( false );
 		}
-		record.state.mode = Some( mode );
+		record.state.modes.insert( account , mode );
 		tx.put( COLLECTIONS , id.as_bytes() , &record )?;
 		Ok( true )
 	}
@@ -280,15 +282,20 @@ mod tests {
 				assert_eq!( Collection::next_change( tx , cards.id , false )? , 1 );
 				assert_eq!( Collection::next_change( tx , cards.id , true )? , 2 );
 				assert_eq!( Collection::next_change( tx , cards.id , false )? , 3 );
-				for ( number , saves ) in [ ( 2 , true ) , ( 2 , false ) , ( 1 , false ) , ( 5 , true ) ] {
+				let tries = [ ( 3 , 2 , true ) , ( 3 , 2 , false ) , ( 3 , 1 , false ) , ( 3 , 5 , true ) ];
+				// What another account has makes no difference.
+				for ( account , number , saves ) in tries.into_iter().chain( [ ( 4 , 1 , true ) ] ) {
 					let mode = SavedMode {
 						number ,
 						encryption: Encryption::HostReadable ,
-						account: Uuid( [ 3; 16 ] ) ,
 						key_number: 1 ,
 						signature: String::new() ,
+						proof: String::new() ,
 					};
-					assert_eq!( Collection::save_mode( tx , cards.id , mode )? , saves );
+					assert_eq!(
+						Collection::save_mode( tx , cards.id , Uuid( [ account; 16 ] ) , mode )? ,
+						saves
+					);
 				}
 				Ok( () )
 			} )

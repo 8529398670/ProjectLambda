@@ -53,8 +53,12 @@ impl Browser {
 	}
 
 	pub fn signed_in( host: &Host ) -> Self {
+		Self::signed_in_with( host , &link( host ) )
+	}
+
+	pub fn signed_in_with( host: &Host , link: &str ) -> Self {
 		let ( device , told ) = new_device();
-		let input = json!( { "link": link( host ) , "device": told } );
+		let input = json!( { "link": link , "device": told } );
 		let answer = Self::default().send( host , HOME , "links.use" , &input );
 		let cookie = given_cookie( &answer ).unwrap();
 		let mut browser = Self { cookie , device: Some( device ) , ..Self::default() };
@@ -75,7 +79,7 @@ pub fn link( host: &Host ) -> String {
 	secret_of( &host.people.owner_link().unwrap().address ).to_owned()
 }
 
-fn secret_of( address: &str ) -> &str {
+pub fn secret_of( address: &str ) -> &str {
 	address.split_once( "#link=" ).unwrap().1.split_once( "&host=" ).unwrap().0
 }
 

@@ -91,7 +91,9 @@ impl Line {
 	/// Sends one request and opens its answer.
 	pub fn ask( &self , host: &Host , headers: &[ ( &str , &str ) ] , body: &str ) -> Answer {
 		let ( number , message ) = self.seal( body );
-		self.read( number , send_sealed( host , headers , &message ) )
+		let answer = send_sealed( host , headers , &message );
+		// Without room for the message, nothing in it was opened.
+		if answer.status == 429 { answer } else { self.read( number , answer ) }
 	}
 }
 

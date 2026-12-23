@@ -4,13 +4,14 @@ use super::fields::read_chosen;
 use super::paths::Path;
 use super::read::{ STEP , say_closed , size_of };
 use super::reader::Reader;
-use super::{ Docs , Meta , collection , doc_place , may , read_data };
+use super::{ Clock , Docs , LONGEST_WAIT , Meta , collection , doc_place , may , read_data };
 use crate::collections::Collection;
 use crate::encryption::Uuid;
-use crate::indexes::{ Entries , Indexed , Record };
+use crate::indexes::{ Entries , Indexed , Load , Record };
 use crate::json::{ Json , Object };
 use crate::people::Instance;
-use crate::query::{ Found , Query };
+use crate::query::{ Found , Query , Run };
+use crate::room::{ Asker , Held , Share };
 use crate::store::{ DOC_INDEX , DOC_META , Tx };
 use crate::wire::{ Access , Call , Failure , Input };
 
@@ -21,113 +22,162 @@ impl Docs {
 	/// Finds docs of one collection by what is in them.
 	pub( super ) fn query( &self , call: &Call , input: &Input ) -> Result<Json> {
 		let reach = call.reach()?;
+		let asker = reach.ending.asker();
+		let _turn = self.turns.take( asker , LONGEST_WAIT ).map_err( |_| Failure::no_room() )?;
 		let instance = self.instance( reach )?;
 		let collection = collection( reach , &instance , input , Access::Read )?;
 		let chosen = read_chosen( input )?;
 		let query = Query::read( input , &collection.indexes.text )?;
 		let shows = |reader: &Reader , found , closed| {
-			let page = self.page( reader , &query , found , chosen.as_deref() )?;
+			let page = self.page( call , reader , &query , found , chosen.as_deref() )?;
 			Ok( Json::object( page.into_iter().chain( say_closed( closed ) ) ) )
 		};
 		let used = query.fields();
 		let unknown = used.iter().find( |field| !collection.indexes.has( field ) );
 
+		// Runs it over the docs themselves.
+		let scan = |tx: &Tx| {
+			let ( mut run , mut closed ) = ( query.start() , 0 );
+			let reader = Reader::new( tx , &instance , collection.id , call );
+			each_doc( tx , collection.id , |doc , meta| {
+				if !may( reach.account , &meta , Access::Read ) {
+					return Ok( () );
+				}
+				let data = if !used.is_empty() || meta.sealed.is_some() {
+					reader.data( doc , &meta )?
+				} else {
+					Some( ( Object::new() , Held::of( Share::Answers ) ) )
+				};
+				match data {
+					Some( ( data , _held ) ) => run.take( doc , &data )? ,
+					None => closed += 1 ,
+				}
+				Ok( () )
+			} )?;
+			shows( &reader , run.finish() , closed )
+		};
+
 		if collection.indexes.is_empty() || unknown.is_some() {
 			return instance.database.view( |tx| {
-				let mut docs = all_docs( tx , collection.id )?;
-				docs.retain( |( _ , meta )| may( reach.account , meta , Access::Read ) );
-				if let Some( field ) = unknown
-					&& docs.len() > MOST_OPENED
-				{
-					return Err( Failure::needs_index( &field.to_string() ).into() );
-				}
-				let ( mut run , mut closed ) = ( query.start() , 0 );
-				let reader = Reader::new( tx , &instance , collection.id , call );
-				for ( doc , meta ) in docs {
-					let data = if unknown.is_some() || meta.sealed.is_some() {
-						reader.data( doc , &meta )?
-					} else {
-						Some( Object::new() )
-					};
-					match data {
-						Some( data ) => run.take( doc , &data )? ,
-						None => closed += 1 ,
+				if let Some( field ) = unknown {
+					let mut count = 0;
+					each_doc( tx , collection.id , |_ , meta| {
+						count += usize::from( may( reach.account , &meta , Access::Read ) );
+						Ok( () )
+					} )?;
+					if count > MOST_OPENED {
+						return Err( Failure::needs_index( &field.to_string() ).into() );
 					}
 				}
-				shows( &reader , run.finish() , closed )
+				scan( tx )
 			} );
 		}
 		loop {
-			let load = |tx: &Tx| load( tx , &collection );
-			let work = |tx: &Tx , entries: &Entries<Meta>| {
-				let reader = Reader::new( tx , &instance , collection.id , call );
+			let load = |tx: &Tx , most: u64| load( tx , &collection , most );
+			let look = |entries: &Entries<Meta>| {
 				let mut run = query.start();
 				for ( doc , entry ) in entries {
 					if may( reach.account , &entry.about , Access::Read ) {
 						run.take( *doc , &Indexed { fields: &collection.indexes , entry } )?;
 					}
 				}
+				Ok( run )
+			};
+			let finish = |tx: &Tx , run: Option<Run>| {
+				let Some( mut run ) = run else { return scan( tx ) };
+				let reader = Reader::new( tx , &instance , collection.id , call );
 				let mut closed = 0;
 				if Collection::state( tx , collection.id )?.has_sealed {
-					for ( doc , meta ) in all_docs( tx , collection.id )? {
+					each_doc( tx , collection.id , |doc , meta| {
 						if has_record( &meta ) || !may( reach.account , &meta , Access::Read ) {
-							continue;
+							return Ok( () );
 						}
 						match reader.data( doc , &meta )? {
-							Some( data ) => run.take( doc , &data )? ,
+							Some( ( data , _held ) ) => run.take( doc , &data )? ,
 							None => closed += 1 ,
 						}
-					}
+						Ok( () )
+					} )?;
 				}
 				shows( &reader , run.finish() , closed )
 			};
 			if let Some( answer ) =
-				self.indexes.read( collection.id , &instance.database , load , work )?
+				self.indexes.read( collection.id , &instance.database , load , look , finish )?
 			{
 				return Ok( answer );
 			}
-			make_again( &instance , &collection )?;
+			make_again( &instance , &collection , asker , || self.clock() )?;
 		}
 	}
 
 	/// Opens the docs that were found, as many as fit in one answer.
 	fn page(
 		&self ,
+		call: &Call ,
 		reader: &Reader ,
 		query: &Query ,
 		found: Found ,
 		chosen: Option<&[ Path ]> ,
 	) -> Result<Vec<( &'static str , Json )>> {
 		let ( mut items , mut size ) = ( Vec::new() , 0 );
+		for ( _ , extra ) in &found.extras {
+			let own = size_of( extra );
+			size += own;
+			call.hold( extra , own )?;
+		}
+		if size > self.settings.limits.call {
+			return Err( Failure::too_big( self.settings.limits.call , size ).into() );
+		}
 		let mut last = None;
 		let mut more = found.more;
+		let clock = self.clock();
 		for place in &found.places {
+			if !items.is_empty() && clock.is_over() {
+				more = true;
+				break;
+			}
 			let at = doc_place( reader.collection , place.doc );
 			let meta: Meta = reader.tx.get( DOC_META , &at )?.expect( "it was just found" );
 			let doc = reader.show( place.doc , &meta , chosen )?.expect( "it was just open" );
-			size += size_of( &doc );
+			let own = size_of( &doc );
+			size += own;
 			// A page has at least one doc, or the caller would not get on.
 			if size > self.settings.limits.call && !items.is_empty() {
 				more = true;
 				break;
 			}
+			call.hold( &doc , own )?;
 			items.push( doc );
 			last = Some( place );
 		}
 		let next = last.filter( |_| more ).map( |last| query.cursor( last ) ).unwrap_or_default();
-		let parts = [ ( "items" , Json::List( items ) ) , ( "next" , next.into() ) ];
+		let next = Json::from( next );
+		call.hold( &next , size_of( &next ) )?;
+		let parts = [ ( "items" , Json::List( items ) ) , ( "next" , next ) ];
 		Ok( parts.into_iter().chain( found.extras ).collect() )
 	}
 }
 
-/// Gives every doc of a collection in the order of the UUIDs, also those that are deleted
-/// or someone else's.
-fn all_docs( tx: &Tx , collection: Uuid ) -> Result<Vec<( Uuid , Meta )>> {
+/// Goes through every doc of a collection in the order of the UUIDs, also those that are
+/// deleted or someone else's. Only a few of them are in memory at a time.
+fn each_doc(
+	tx: &Tx ,
+	collection: Uuid ,
+	mut work: impl FnMut( Uuid , Meta ) -> Result<()> ,
+) -> Result<()> {
 	let prefix = collection.as_bytes();
-	let found = tx.list::<Meta>( DOC_META , prefix , None , usize::MAX )?;
-	found.into_iter()
-		.map( |( at , meta )| Ok( ( Uuid::from_slice( &at[ prefix.len().. ] )? , meta ) ) )
-		.collect()
+	let mut after: Option<Vec<u8>> = None;
+	loop {
+		let found = tx.list::<Meta>( DOC_META , prefix , after.as_deref() , STEP )?;
+		let is_last = found.len() < STEP;
+		for ( at , meta ) in found {
+			work( Uuid::from_slice( &at[ prefix.len().. ] )? , meta )?;
+			after = Some( at );
+		}
+		if is_last {
+			return Ok( () );
+		}
+	}
 }
 
 /// Whether the host can find a doc by what is in it.
@@ -135,42 +185,60 @@ fn has_record( meta: &Meta ) -> bool {
 	!meta.deleted && meta.sealed.is_none()
 }
 
-/// Reads the index records of a collection. There are none if one is missing or was made
-/// for other fields.
-fn load( tx: &Tx , collection: &Collection ) -> Result<Option<Entries<Meta>>> {
-	let mut entries = Entries::new();
-	for ( doc , meta ) in all_docs( tx , collection.id )? {
-		if !has_record( &meta ) {
-			continue;
+/// Reads the index records of a collection, as long as they take no more than `most` bytes.
+/// Some are missing if one is not there or was made for other fields.
+fn load( tx: &Tx , collection: &Collection , most: u64 ) -> Result<Load<Meta>> {
+	let ( mut entries , mut size , mut is_missing ) = ( Entries::new() , 0 , false );
+	each_doc( tx , collection.id , |doc , meta| {
+		if is_missing || size > most || !has_record( &meta ) {
+			return Ok( () );
 		}
 		match tx.get::<Record>( DOC_INDEX , &doc_place( collection.id , doc ) )? {
 			Some( record ) if record.is_for( &collection.indexes ) => {
-				entries.insert( doc , record.open( meta )? );
+				let entry = record.open( meta )?;
+				size += entry.size();
+				entries.insert( doc , entry );
 			}
-			_ => return Ok( None ) ,
+			_ => is_missing = true ,
 		}
-	}
-	Ok( Some( entries ) )
+		Ok( () )
+	} )?;
+	Ok( match ( is_missing , size > most ) {
+		( true , _ ) => Load::Missing ,
+		( _ , true ) => Load::TooLarge ,
+		_ => Load::Entries( entries ) ,
+	} )
 }
 
 /// Makes the index records that the settings ask for. Every later write keeps them so.
-fn make_again( instance: &Instance , collection: &Collection ) -> Result<()> {
+fn make_again(
+	instance: &Instance ,
+	collection: &Collection ,
+	asker: Asker ,
+	clock: impl Fn() -> Clock ,
+) -> Result<()> {
 	let mut after: Option<Vec<u8>> = None;
 	loop {
-		// Other writers get their turn in between.
+		// Whoever waits to save comes in between.
+		let turn = instance.database.turn( asker , LONGEST_WAIT ).ok_or_else( Failure::no_room )?;
 		let last = instance.database.update( |tx| {
 			let prefix = collection.id.as_bytes();
 			let found = tx.list::<Meta>( DOC_META , prefix , after.as_deref() , STEP )?;
+			let clock = clock();
 			for ( at , meta ) in &found {
 				let old: Option<Record> = tx.get( DOC_INDEX , at )?;
 				if has_record( meta ) && !old.is_some_and( |old| old.is_for( &collection.indexes ) ) {
 					let doc = Uuid::from_slice( &at[ prefix.len().. ] )?;
-					let data = read_data( tx , instance , collection.id , doc , meta )?;
+					let ( data , _held ) = read_data( tx , instance , collection.id , doc , meta )?;
 					tx.put( DOC_INDEX , at , &collection.indexes.record( &data ) )?;
+					if clock.is_over() {
+						return Ok( Some( at.clone() ) );
+					}
 				}
 			}
 			Ok( found.last().filter( |_| found.len() == STEP ).map( |( at , _ )| at.clone() ) )
 		} )?;
+		drop( turn );
 		if last.is_none() {
 			return Ok( () );
 		}

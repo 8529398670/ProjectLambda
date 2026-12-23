@@ -349,12 +349,13 @@ const Crypt = {
 
 	// newDevice makes them. The secret is sealed by a key that no script can read, and
 	// the signing key is one that no script can read either. The browser can save both
-	// as they are.
-	async newDevice() {
+	// as they are. `lock` is that key if the browser has one already, and what it locked
+	// still opens then.
+	async newDevice( lock ) {
 		this.needsToWork();
 		const secret = this.random( 32 );
 		try {
-			const lock = await crypto.subtle.generateKey( { name: "AES-GCM" , length: 256 } , false , [ "encrypt" , "decrypt" ] );
+			lock ??= await crypto.subtle.generateKey( { name: "AES-GCM" , length: 256 } , false , [ "encrypt" , "decrypt" ] );
 			const nonce = this.random( 12 );
 			const sealed = new Uint8Array( await crypto.subtle.encrypt( { name: "AES-GCM" , iv: nonce } , lock , secret ) );
 			const { publicKey , privateKey } = await crypto.subtle.generateKey( "Ed25519" , false , [ "sign" , "verify" ] );

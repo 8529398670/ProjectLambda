@@ -408,7 +408,8 @@ function fillPanel() {
 function saveFields() {
 	if ( !cards.has( open ) ) return;
 	const fields = {};
-	const title = titleField.value.trim();
+	// Pasted text can have more than one line.
+	const title = titleField.value.trim().replace( /\s*\n\s*/g , " " );
 	if ( titleField.value !== shown.get( titleField ) && title ) fields.title = title;
 	if ( noteField.value !== shown.get( noteField ) ) fields.note = noteField.value;
 	// A card without a title could not be opened again.
@@ -467,7 +468,9 @@ titleField.addEventListener( "change" , saveFields );
 noteField.addEventListener( "change" , saveFields );
 titleField.addEventListener( "keydown" , ( event ) => {
 	// Enter also ends a word that an input method is still putting together.
-	if ( event.key === "Enter" && !event.isComposing ) closePanel();
+	if ( event.key !== "Enter" || event.isComposing ) return;
+	event.preventDefault();
+	closePanel();
 } );
 byId( "panel-done" ).addEventListener( "change" , ( event ) => change( open , { done: event.target.checked } ) );
 byId( "panel-list" ).addEventListener( "change" , ( event ) => move( open , event.target.value , cardsIn( event.target.value ).length ) );

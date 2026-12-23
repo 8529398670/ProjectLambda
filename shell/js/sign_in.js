@@ -44,12 +44,22 @@ const SignIn = {
 		return found;
 	},
 
+	// write makes a link of the secret that the host gave. Where it leads and which host it
+	// is for are not taken from there, because the link's own key goes along.
+	write( origin , given , key ) {
+		const found = this.read( given );
+		if ( !found?.secret ) throw new HostError( 0 , { code: "unreachable" , message: Text.get( "errors.unreachable" ) , source: "browser" } );
+		const parts = new URLSearchParams( { link: found.secret , host: Crypt.fingerprint( Transport.hostKey() ) } );
+		if ( key ) parts.set( "key" , key );
+		return `${origin}/_host/sign-in#${parts}`;
+	},
+
 	// read finds what is in a whole link, in the part after #, or in a recovery key that
 	// was typed, or gives null. Other names after # are ignored.
 	read( text ) {
 		const parts = new URLSearchParams( text.trim().replace( /^[^#]*#/ , "" ) );
 		const [ secret , host , key ] = [ "link" , "host" , "key" ].map( ( name ) => parts.get( name ) );
-		if ( secret && host ) return { secret , host , key };
+		if ( secret && host ) return { secret , host , key , origin: URL.canParse( text.trim() ) ? new URL( text.trim() ).origin : "" };
 		const recovery = parts.get( "recovery" ) ?? text;
 		return Recovery.isLike( recovery ) ? { recovery } : null;
 	},
@@ -80,9 +90,11 @@ const SignIn = {
 			if ( error.code !== "not_found" ) throw error;
 			return this.bad( "sign_in.bad_link" );
 		}
-		// It is for one app, and only good at its address.
+		// It is for one app, and only good at its address. Its key goes there only if the
+		// link itself names that address, and not just the host.
 		if ( found.address ) {
-			const parts = Object.entries( { link: link.secret , host: link.host , key: link.key } ).filter( ( [ , value ] ) => value );
+			const key = link.origin === found.address ? link.key : null;
+			const parts = Object.entries( { link: link.secret , host: link.host , key } ).filter( ( [ , value ] ) => value );
 			return location.replace( `${found.address}/_host/sign-in#${new URLSearchParams( parts )}` );
 		}
 		this.with = link;

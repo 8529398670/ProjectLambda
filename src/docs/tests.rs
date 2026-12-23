@@ -9,6 +9,7 @@ use tempfile::TempDir;
 
 use super::*;
 use crate::encryption::{ HostKeys , Key , SignPublicKey };
+use crate::keys::Ending;
 use crate::lambdas::Keyed;
 use crate::people;
 use crate::store::{ Database , instance_dir };
@@ -32,6 +33,7 @@ type Given = Arc<Mutex<Option<Arc<Keyed>>>>;
 struct Keys {
 	instance: Uuid ,
 	given: Given ,
+	ending: Ending ,
 }
 
 impl Callers for Keys {
@@ -52,6 +54,7 @@ impl Callers for Keys {
 			lambdas: BTreeSet::new() ,
 			repo: String::new() ,
 			keyed: self.given.lock().unwrap().clone().filter( |_| kind == "lambda" ) ,
+			ending: self.ending.clone() ,
 		} );
 		Ok( if kind == "page" { Caller::Page( reach ) } else { Caller::Lambda( reach ) } )
 	}
@@ -79,6 +82,8 @@ struct Host {
 	instance: Arc<Instance> ,
 	folder: TempDir ,
 	given: Given ,
+	/// That of every key.
+	ending: Ending ,
 }
 
 impl Host {
@@ -98,14 +103,21 @@ impl Host {
 	fn over( folder: TempDir , people: People , instance: Arc<Instance> ) -> Self {
 		let people = Arc::new( people );
 		let given = Given::default();
-		let dispatcher = dispatcher( &folder , &people , instance.id , &given , GB , LIMITS );
-		Self { dispatcher , people , instance , folder , given }
+		let ending = Ending::default();
+		let dispatcher = dispatcher( &folder , &people , instance.id , ( &given , &ending ) , GB , LIMITS );
+		Self { dispatcher , people , instance , folder , given , ending }
 	}
 
 	/// Sets how much of the disk the data can take.
 	fn limit_disk( &mut self , disk: u64 ) {
-		self.dispatcher =
-			dispatcher( &self.folder , &self.people , self.instance.id , &self.given , disk , LIMITS );
+		self.dispatcher = dispatcher(
+			&self.folder ,
+			&self.people ,
+			self.instance.id ,
+			( &self.given , &self.ending ) ,
+			disk ,
+			LIMITS ,
+		);
 	}
 
 	/// The same data after a restart.
@@ -150,14 +162,29 @@ fn dispatcher(
 	folder: &TempDir ,
 	people: &Arc<People> ,
 	instance: Uuid ,
-	given: &Given ,
+	( given , ending ): ( &Given , &Ending ) ,
 	disk: u64 ,
 	limits: Limits ,
 ) -> Dispatcher {
-	let settings = Settings { data_dir: folder.path().to_owned() , disk , limits };
+	dispatcher_with( folder , people , instance , ( given , ending ) , disk , limits , LONGEST )
+}
+
+fn dispatcher_with(
+	folder: &TempDir ,
+	people: &Arc<People> ,
+	instance: Uuid ,
+	( given , ending ): ( &Given , &Ending ) ,
+	disk: u64 ,
+	limits: Limits ,
+	time: Duration ,
+) -> Dispatcher {
+	let settings = Settings { data_dir: folder.path().to_owned() , disk , limits , time };
 	let mut registry = Registry::default();
 	Docs::new( settings , Arc::clone( people ) ).register( &mut registry );
-	Dispatcher::new( registry , Arc::new( Keys { instance , given: Arc::clone( given ) } ) )
+	Dispatcher::new(
+		registry ,
+		Arc::new( Keys { instance , given: Arc::clone( given ) , ending: ending.clone() } ) ,
+	)
 }
 
 fn open_people( folder: &TempDir ) -> People {
@@ -217,7 +244,7 @@ fn changes_as_the_shell_makes_them() {
 		// A deleted doc still has its data.
 		let read = |tx: &Tx| {
 			let ( doc , meta ) = find( tx , &host.instance , place , id )?.unwrap();
-			read_data( tx , &host.instance , place , doc , &meta )
+			Ok( read_data( tx , &host.instance , place , doc , &meta )?.0 )
 		};
 		host.instance.database.view( read ).unwrap()
 	};
@@ -359,7 +386,7 @@ fn the_life_of_a_doc() {
 		.view( |tx| {
 			let ( doc , meta ) = find( tx , &host.instance , place , "a" )?.unwrap();
 			assert!( meta.deleted );
-			let data = read_data( tx , &host.instance , place , doc , &meta )?;
+			let ( data , _held ) = read_data( tx , &host.instance , place , doc , &meta )?;
 			assert_eq!( Json::Object( data ).to_string() , r#"{"new":[1]}"# );
 			Ok( () )
 		} )
@@ -887,6 +914,21 @@ fn good_and_bad_ids() {
 }
 
 #[ test ]
+fn nothing_is_saved_for_a_call_that_ended() {
+	let host = Host::new();
+	host.card( "a" , &json!( { "n": 1 } ) );
+	let set = json!( { "collection": "cards" , "id": "a" , "fields": { "n": 2 } } );
+	host.send_as( "lambda one" , "docs.set" , &set ).unwrap();
+	// Its key was good when the write was let in.
+	host.ending.end();
+	let set = json!( { "collection": "cards" , "id": "a" , "fields": { "n": 3 } } );
+	assert_eq!( code( host.send_as( "lambda one" , "docs.set" , &set ) ) , "key_expired" );
+	let shown =
+		host.send_as( "lambda one" , "docs.get" , &json!( { "collection": "cards" , "id": "a" } ) );
+	assert_eq!( shown.unwrap()[ "data" ] , json!( { "n": 2 } ) );
+}
+
+#[ test ]
 fn a_full_disk() {
 	let mut host = Host::new();
 	host.card( "a" , &json!( { "n": 1 } ) );
@@ -921,4 +963,65 @@ fn space_counts_what_the_disk_gives() {
 	fs::write( folder.path().join( "a/b" ) , vec![ 1; 100_000 ] ).unwrap();
 	let used = space::used( folder.path() ).unwrap();
 	assert!( ( 100_000..200_000 ).contains( &used ) , "{used}" );
+}
+
+/// Many small values take far more memory than text, also if they came one by one.
+#[ test ]
+fn how_many_values_a_doc_can_have() {
+	let mut host = Host::new();
+	let limits = Limits { doc: 1_000_000 , call: 5_000_000 , batch: 4 };
+	let ending = ( &host.given , &host.ending );
+	host.dispatcher = dispatcher( &host.folder , &host.people , host.instance.id , ending , GB , limits );
+	let zeros = |count: usize| json!( vec![ 0; count ] );
+	let input = json!( { "collection": "cards" , "id": "a" , "data": { "n": zeros( 90_000 ) } } );
+	assert_eq!( host.send( "docs.create" , &input ).unwrap()[ "revision" ] , 1 );
+	let input =
+		json!( { "collection": "cards" , "id": "a" , "fields": { "m": zeros( 20_000 ) } } );
+	assert_eq!( code( host.send( "docs.set" , &input ) ) , "too_big" );
+}
+
+/// Each call makes some progress, so whoever asks again gets to the end.
+#[ test ]
+fn a_call_stops_when_its_time_is_over() {
+	let mut host = Host::new();
+	for collection in [ "cards" , "boards" ] {
+		for id in [ "a" , "b" , "c" ] {
+			let input = json!( { "collection": collection , "id": id , "data": { "n": 1 } } );
+			host.send( "docs.create" , &input ).unwrap();
+		}
+	}
+	let ending = ( &host.given , &host.ending );
+	host.dispatcher = dispatcher_with(
+		&host.folder ,
+		&host.people ,
+		host.instance.id ,
+		ending ,
+		GB ,
+		LIMITS ,
+		Duration::ZERO ,
+	);
+	for collection in [ "cards" , "boards" ] {
+		for verb in [ "docs.list" , "docs.query" ] {
+			let mut input = json!( { "collection": collection } );
+			for step in 0..3 {
+				let page = host.send( verb , &input ).unwrap();
+				assert_eq!( page[ "items" ].as_array().unwrap().len() , 1 , "{verb}" );
+				assert_eq!( page[ "next" ] == "" , step == 2 , "{verb}" );
+				input[ "cursor" ] = page[ "next" ].clone();
+			}
+		}
+		let page = host.send( "docs.changes" , &json!( { "collection": collection } ) ).unwrap();
+		assert_eq!( ( page[ "items" ].as_array().unwrap().len() , &page[ "more" ] ) , ( 1 , &json!( true ) ) );
+		let get = |ids: Value| {
+			host.send( "docs.get" , &json!( { "collection": collection , "ids": ids } ) )
+		};
+		assert!( get( json!( [ "a" ] ) ).is_ok() );
+		assert_eq!( get( json!( [ "a" , "b" ] ) ).unwrap_err().code , "timed_out" );
+		let set = |id: &str| json!( { "verb": "docs.set" , "input": { "collection": collection , "id": id , "fields": { "n": 2 } } } );
+		let batch = |changes: Value| host.send( "docs.batch" , &json!( { "changes": changes } ) );
+		assert_eq!( batch( json!( [ set( "a" ) , set( "b" ) ] ) ).unwrap_err().code , "timed_out" );
+		// Nothing of it was saved.
+		assert_eq!( get( json!( [ "a" ] ) ).unwrap()[ "items" ][ 0 ][ "revision" ] , 1 );
+		assert!( batch( json!( [ set( "a" ) ] ) ).is_ok() );
+	}
 }

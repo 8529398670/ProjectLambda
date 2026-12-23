@@ -22,50 +22,59 @@ const Store = {
 		}
 	},
 
-	// write saves the docs that changed since the last time, whichever tab that was. `all`
-	// starts over.
-	async write( collection , head , docs , all ) {
+	// write saves docs, and gives whether it did. Each is { item , isKept }. One that is kept
+	// already is only written if it is gone, because another tab signed in again. Another tab
+	// can also have saved a newer one, which stays. Nothing goes away again, because what is
+	// kept is also how this browser knows an old doc that the host gives as a new one.
+	// `isBack` says that the host's changes count from the start again.
+	async write( collection , head , docs , isBack ) {
 		try {
-			await navigator.locks.request( this.NAME , async () => {
+			return await navigator.locks.request( this.NAME , async () => {
 				// It may have been signed out since.
 				const lock = ( await Device.read() )?.lock;
-				if ( !lock ) return;
-				const old = all ? null : await this.head( lock , collection );
-				if ( old && old.position >= head.position && old.mode_number >= head.mode_number ) return;
-				const next = { position: Math.max( head.position , old?.position ?? 0 ) , mode_number: Math.max( head.mode_number , old?.mode_number ?? 0 ) };
-				const newer = docs.filter( ( { change } ) => !old || change > old.position );
-				const records = [ [ "" , next ] , ...newer.map( ( doc ) => [ doc.item.uuid , doc ] ) ].map( ( [ doc , value ] ) => [ [ collection , doc ] , value ] );
+				if ( !lock ) return false;
+				const old = await this.one( lock , [ collection , "" ] );
+				const names = [ "position" , "mode_number" , "mode_sure" ];
+				const next = Object.fromEntries( names.map( ( name ) => [ name , Math.max( head[ name ] , old?.[ name ] ?? 0 ) ] ) );
+				if ( isBack ) next.position = head.position;
+				let places;
+				await this.change( ( records ) => { places = records.getAllKeys( this.all( collection ) ); } );
+				const there = new Set( old ? places.result.map( ( [ , doc ] ) => doc ) : [] );
+				const items = docs.filter( ( { item , isKept } ) => !isKept || !there.has( item.uuid ) ).map( ( { item } ) => item );
+				const isNewer = await Promise.all( items.map( async ( item ) => !there.has( item.uuid ) || !( ( await this.one( lock , [ collection , item.uuid ] ) )?.revision > item.revision ) ) );
+				const newer = items.filter( ( _ , at ) => isNewer[ at ] );
+				const records = [ [ "" , next ] , ...newer.map( ( item ) => [ item.uuid , item ] ) ].map( ( [ doc , value ] ) => [ [ collection , doc ] , value ] );
 				const sealed = await Promise.all( records.map( async ( [ place , value ] ) => [ place , await this.seal( lock , place , value ) ] ) );
 				await this.change( ( records ) => {
+					// It is from an earlier session, and nobody can open it.
 					if ( !old ) records.delete( this.all( collection ) );
 					for ( const [ place , value ] of sealed ) records.put( value , place );
 				} );
+				return true;
 			} );
 		} catch ( error ) {
 			this.tell( error );
+			return false;
 		}
 	},
 
-	async head( lock , collection ) {
+	// one gives what is kept at a place, or null if there is nothing that opens.
+	async one( lock , place ) {
 		let found;
-		await this.change( ( records ) => { found = records.get( [ collection , "" ] ); } );
+		await this.change( ( records ) => { found = records.get( place ); } );
 		try {
-			return found.result ? await this.open( lock , [ collection , "" ] , found.result ) : null;
+			return found.result ? await this.open( lock , place , found.result ) : null;
 		} catch {
-			// It is from an earlier session.
 			return null;
 		}
 	},
 
 	// forget wipes everything. The keys of this browser have to be gone already, so that no
-	// other tab writes again.
+	// other tab writes again. The empty database stays: removing it can wait for many seconds in
+	// Firefox, until it lets go of a page that was open before.
 	async forget() {
 		try {
-			await navigator.locks.request( this.NAME , () => new Promise( ( resolve , reject ) => {
-				const removing = indexedDB.deleteDatabase( this.NAME );
-				removing.onsuccess = resolve;
-				removing.onerror = () => reject( removing.error );
-			} ) );
+			await navigator.locks.request( this.NAME , () => this.change( ( records ) => records.clear() ) );
 		} catch ( error ) {
 			this.tell( error );
 		}

@@ -11,6 +11,7 @@ use crate::encryption::{ Uuid , open_body };
 use crate::json::{ Json , Object };
 use crate::lambdas::Keyed;
 use crate::people::Instance;
+use crate::room::Held;
 use crate::store::Tx;
 use crate::wire::{ Call , Kind };
 
@@ -32,7 +33,7 @@ impl<'a> Reader<'a> {
 	}
 
 	/// What is in a doc. There is nothing if this call cannot open it.
-	pub fn data( &self , doc: Uuid , meta: &Meta ) -> Result<Option<Object>> {
+	pub fn data( &self , doc: Uuid , meta: &Meta ) -> Result<Option<( Object , Held )>> {
 		let key = if meta.sealed.is_some() {
 			match self.keyed.and_then( |keyed| keyed.key( self.collection , doc ) ) {
 				Some( key ) => key ,
@@ -57,7 +58,7 @@ impl<'a> Reader<'a> {
 			shown.insert( "sealed".to_owned() , sealed.show( meta , &self.body( doc )? ) );
 			return Ok( Some( Json::Object( shown ) ) );
 		}
-		let Some( mut data ) = self.data( doc , meta )? else { return Ok( None ) };
+		let Some( ( mut data , _held ) ) = self.data( doc , meta )? else { return Ok( None ) };
 		if let Some( chosen ) = chosen {
 			data = pick( &data , chosen );
 		}

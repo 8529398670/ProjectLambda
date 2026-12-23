@@ -308,15 +308,30 @@ test( "after new keys, a pass is renewed by itself and a link is not" , async ( 
 		await expect.poll( number ).toBe( 1 );
 		await removeDevice( home , "Only Todo" );
 		await expect.poll( number ).toBe( 2 );
+		const removeAnother = async ( late ) => {
+			await late.goto( `${MAIN}/` );
+			await expect.poll( () => late.evaluate( () => Owner.isOpen ) ).toBe( true );
+			await late.evaluate( () => Owner.renew( () => false , [] , true ) );
+		};
 
 		const visits = visitsOf( home );
 		await home.goto( `${TEST}/` );
-		save( await frameOf( home ) , "after" ).catch( () => {} );
+		read( await frameOf( home ) , "before" ).catch( () => {} );
 		await expect.poll( () => visits.filter( ( url ) => url.startsWith( MAIN ) ).length ).toBeGreaterThan( 0 );
 		await expect( home ).toHaveURL( `${TEST}/` );
 		const again = await frameOf( home );
-		expect( [ "saved" , "conflict" , "exists" ] ).toContain( await save( again , "after" ) );
+		expect( await save( again , "after" ) ).toBe( "saved" );
 		expect( await read( again , "before" ) ).toBe( "Milk" );
+
+		// Whoever has changed something hears that it is not saved, before anything goes away.
+		const late = await home.context().newPage();
+		await removeAnother( late );
+		const before = visits.length;
+		save( again , "late" ).catch( () => {} );
+		await expect( home.locator( "#screen-pass" ) ).toContainText( "may not be saved" );
+		expect( visits.length ).toBe( before );
+		await home.locator( "#pass-button" ).click();
+		expect( await read( await frameOf( home ) , "late" ) ).toBe( "not_found" );
 
 		await device.goto( `${TEST}/` );
 		save( await frameOf( device ) , "link" ).catch( () => {} );

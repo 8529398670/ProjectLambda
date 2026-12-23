@@ -3,7 +3,7 @@ use jiff::Timestamp;
 use serde::{ Deserialize , Serialize };
 
 use super::device::Device;
-use super::sessions::{ Entry , Way , end_session };
+use super::sessions::{ Entry , Way , end_session , still_signed_in };
 use super::{ People , Person , find_owner , read_person };
 use crate::encryption::{ SecretHash , Uuid };
 use crate::json::Json;
@@ -89,8 +89,22 @@ impl People {
 		docs: Option<OpensDocs> ,
 		site: Option<Site> ,
 	) -> Result<Link> {
-		let person = from.map( |from| from.person );
-		let made_by = from.map( |from| from.session );
+		self.make_link( from.map( |from| from.person ) , from.map( |from| from.session ) , docs , site )
+	}
+
+	/// A link that no session made, for someone who is only in a test.
+	#[ cfg( test ) ]
+	pub( super ) fn link_for( &self , person: Uuid ) -> Link {
+		self.make_link( Some( person ) , None , None , None ).unwrap()
+	}
+
+	fn make_link(
+		&self ,
+		person: Option<Uuid> ,
+		made_by: Option<Uuid> ,
+		docs: Option<OpensDocs> ,
+		site: Option<Site> ,
+	) -> Result<Link> {
 		let credential = match &docs {
 			Some( docs ) => Credential::with_id( HOST_SCOPE , docs.id ) ,
 			None => Credential::new( HOST_SCOPE ) ,
@@ -102,6 +116,9 @@ impl People {
 		let record =
 			Record { person , made_by , hash: credential.hash() , ends , used: false , site , sealed };
 		self.database.update( |tx| {
+			if let Some( session ) = made_by {
+				still_signed_in( tx , session )?;
+			}
 			// Links that are over are of no use to anyone, so they go now.
 			for ( place , found ) in tx.all::<Record>( LINKS )? {
 				let replaced = person.is_none() && found.person.is_none() && !found.used;

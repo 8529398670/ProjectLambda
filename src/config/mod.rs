@@ -194,8 +194,9 @@ fn parse( raw: &str , file: &Path ) -> Parsed {
 	signing_in.finish();
 
 	let sizes = top.child( "sizes" );
-	let doc_size = sizes.size( "doc" , MB , KB , 100 * MB );
-	let call_size = sizes.size( "call" , 6 * MB , 10 * KB , 100 * MB );
+	let doc_size = sizes.size( "doc" , MB , KB , 10 * MB );
+	// `room::Part` has no room for the texts of larger ones.
+	let call_size = sizes.size( "call" , 6 * MB , 10 * KB , 10 * MB );
 	let batch_size = sizes.number( "batch" , 500 , 1 , 10_000 );
 	if doc_size > call_size {
 		// The line of whichever of the two is in the file.

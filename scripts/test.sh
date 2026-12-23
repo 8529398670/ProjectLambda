@@ -45,6 +45,7 @@ cargo clippy --locked --all-targets -- -D warnings
 cargo clippy --locked --all-targets --features container -- -D warnings
 use_memory
 cargo test --locked
+cargo test --locked --lib -- --ignored --test-threads=1
 cargo build --locked --bins --examples
 node tests/disk.js
 python3 tests/sort_list.py

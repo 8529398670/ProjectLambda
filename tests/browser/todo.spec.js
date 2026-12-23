@@ -180,6 +180,19 @@ test( "back and Escape close the panel and keep what was typed" , async ( { owne
 	await expect.poll( () => docs( frame ) ).toEqual( [ { title: "Oat milk" , note: "Two" , list: "todo" , order: 1024 , done: false } ] );
 } );
 
+test( "all of a long title shows in the panel, and it stays one line" , async ( { owner } ) => {
+	const long = "A title that is much longer than one line of the panel ".repeat( 3 ).trim();
+	const { frame } = await openBoard( owner , [ { title: long } ] );
+	await titles( frame , "todo" ).click();
+	const field = frame.getByLabel( "Title" , { exact: true } );
+	await expect( field ).toHaveValue( long );
+	expect( await field.evaluate( ( one ) => one.scrollHeight - one.clientHeight ) ).toBeLessThanOrEqual( 1 );
+	await field.fill( "Milk\n  and bread\n" );
+	await field.press( "Enter" );
+	await expect( panelOf( frame ) ).toBeHidden();
+	await expect.poll( async () => ( await docs( frame ) )[ 0 ].title ).toBe( "Milk and bread" );
+} );
+
 test( "closing the panel undoes the step that opened it" , async ( { owner } ) => {
 	const { ids } = await openBoard( owner , [ { title: "Milk" } , { title: "Bread" } ] );
 	await owner.goto( "/" );

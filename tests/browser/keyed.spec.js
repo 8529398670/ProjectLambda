@@ -168,6 +168,42 @@ test( "a change of a lambda that nobody allowed is noticed" , async ( { owner } 
 	expect( await get( frame , id ) ).toEqual( { n: 2 } );
 } );
 
+test( "a permit ends with the next change of a device" , async ( { owner } ) => {
+	const id = newId();
+	let frame = await openTest( owner );
+	await create( frame , id , { n: 1 } );
+	const set = ( n ) => [ [ "docs.set" , { id , fields: { n } } ] ];
+	const docs = [ { collection: "cards" , ids: [ id ] , change: true } ];
+	// More than one change in a call, and a second call, are fine.
+	await run( frame , docs , [ ...set( 2 ) , ...set( 3 ) ] );
+	await run( frame , docs , set( 4 ) );
+	expect( await get( frame , id ) ).toEqual( { n: 4 } );
+	const old = await owner.evaluate( async ( id ) => ( await Page.send( Page.current , { verb: "docs.get" , input: { collection: "cards" , ids: [ id ] } } ) ).result , id );
+	await frame.evaluate( ( id ) => host.docs.set( "cards" , id , { n: 5 } ) , id );
+	expect( await get( frame , id ) ).toEqual( { n: 5 } );
+
+	// The host has the lambda's key, and signs one more change with it.
+	const isTaken = await owner.evaluate( async ( { items , permits } ) => {
+		const copy = Docs.copies.get( Page.current.collections.find( ( { name } ) => name === "cards" ).id );
+		const { publicKey , key } = await Crypt.signer( Crypt.random( 32 ) );
+		const { readPermit } = copy;
+		copy.readPermit = async function ( ...given ) { return { ...await readPermit.apply( this , given ) , sign: publicKey }; };
+		const made = async ( revision ) => {
+			const item = structuredClone( { ...items[ 0 ] , revision } );
+			const [ wrapped , body ] = [ item.sealed.key , item.sealed.body ].map( ( text ) => Crypt.fromBase64( text ) );
+			item.sealed.signature = Crypt.base64( await Crypt.sign( key , "doc.change" , copy.fields( item , item.sealed , wrapped , body ) ) );
+			return item;
+		};
+		const know = copy.docs.get( items[ 0 ].uuid );
+		const take = async ( item ) => copy.take( { items: [ item ] , permits } , ++Copy.clock , false ).then( () => "taken" , ( { code } ) => code );
+		const after = await take( await made( know.item.revision + 1 ) );
+		// Without the device's change it is one like any other.
+		copy.docs.delete( items[ 0 ].uuid );
+		return [ after , await take( await made( know.item.revision + 1 ) ) ];
+	} , old );
+	expect( isTaken ).toEqual( [ "bad_doc" , "taken" ] );
+} );
+
 test( "a permit is good for one call" , async ( { owner } ) => {
 	const id = newId();
 	const frame = await openTest( owner );

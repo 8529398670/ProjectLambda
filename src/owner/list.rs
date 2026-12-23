@@ -80,7 +80,10 @@ impl List {
 			.map_err( |_| Wrong::List( "This is no list of devices." ) )?;
 		list.signer()?;
 		let ids: BTreeSet<_> = list.holders.iter().map( |holder| holder.id ).collect();
-		if ids.len() != list.holders.len() {
+		let boxes: BTreeSet<_> = list.holders.iter().map( |holder| &holder.seal ).collect();
+		let signs: BTreeSet<_> = list.holders.iter().map( |holder| &holder.sign ).collect();
+		// Nobody can so pass off a line of their own as the one of another device.
+		if [ ids.len() , boxes.len() , signs.len() ] != [ list.holders.len(); 3 ] {
 			return Err( Wrong::List( "Something is on the list twice." ) );
 		}
 		if list.holders.iter().filter( |holder| holder.kind == HolderKind::Recovery ).count() != 1 {

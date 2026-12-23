@@ -267,6 +267,67 @@ test( "a browser that knows the list notices a host that lies" , async ( { page 
 	await isOpen( page );
 } );
 
+test( "a browser asks for the newest list several times at once" , async ( { page , browser , fresh } ) => {
+	const key = await setUp( page , fresh );
+	await page.goto( fresh.address );
+	await isOpen( page );
+	await another( browser , async ( device ) => {
+		await typeKey( device , fresh.address , key );
+		await device.locator( "#home-empty" ).waitFor();
+		const all = await page.evaluate( () => Promise.all( Array.from( { length: 5 } , () => Owner.catchUp().then( () => "fine" , ( { code } ) => code ) ) ) );
+		expect( all ).toEqual( Array( 5 ).fill( "fine" ) );
+		expect( await holdersOf( page ) ).toEqual( [ "device" , "device" , "recovery" ] );
+	} );
+} );
+
+test( "a link leads where this browser is, whatever the host says" , async ( { page , browser , fresh } ) => {
+	await setUp( page , fresh );
+	await page.addInitScript( () => addEventListener( "DOMContentLoaded" , () => {
+		const send = Transport.send;
+		Transport.send = async function ( verb , input ) {
+			const result = await send.call( this , verb , input );
+			if ( verb === "session.new_link" ) result.link = result.link.replace( /^.*#/ , "https://evil.test/_host/sign-in#" ).replace( /host=[^&]*/ , "host=AAAA" );
+			return result;
+		};
+	} ) );
+	const link = await linkOf( page , fresh );
+	expect( link.startsWith( `${fresh.address}/_host/sign-in#link=` ) ).toBe( true );
+	await another( browser , async ( device ) => {
+		// The key goes to no address that only the host names.
+		await device.addInitScript( () => addEventListener( "DOMContentLoaded" , () => {
+			const send = Transport.send;
+			Transport.send = async function ( verb , input ) {
+				const result = await send.call( this , verb , input );
+				return verb === "links.look" ? { ...result , address: "https://evil.test" } : result;
+			};
+		} ) );
+		await device.route( "https://evil.test/**" , ( route ) => route.fulfill( { body: "evil" } ) );
+		await device.goto( link );
+		await device.waitForURL( /evil\.test/ );
+		expect( device.url() ).not.toContain( "key=" );
+	} );
+} );
+
+test( "the host cannot leave out the newest account key" , async ( { page , fresh } ) => {
+	await setUp( page , fresh );
+	await page.goto( fresh.address );
+	await isOpen( page );
+	const codes = await page.evaluate( async () => {
+		await Owner.renew( () => false , [] , true );
+		const { accounts } = await Owner.read();
+		const [ { id } ] = accounts;
+		const of = () => Keys.of( id , true ).then( ( { newest } ) => newest , ( { code } ) => code );
+		const before = await of();
+		const read = Owner.read;
+		Owner.read = async function ( from ) {
+			const found = await read.call( this , from );
+			return { ...found , accounts: found.accounts.filter( ( { number } ) => number === 1 ) };
+		};
+		return [ before , await of() ];
+	} );
+	expect( codes ).toEqual( [ 2 , "owner_wrong" ] );
+} );
+
 // hasForgotten checks that a browser noticed a lie and kept nothing of that host.
 async function hasForgotten( device , host , how ) {
 	await expect( device.locator( "#problem" ) , how ).toContainText( "is not right" );

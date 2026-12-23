@@ -88,6 +88,8 @@ pass:
   body: You sign in to this app at {address}, and then come back here. If this screen comes back, this browser may not keep cookies for this address.
   body_closed: This browser does not have the key to your docs. Open them in My account at {address} first, and then press the button here.
   body_link: This browser came in with a link, and does not have all the keys to this app now. Make a new link for the app in My account, on a device that opens your docs, and paste it here.
+  renewed_heading: This app needs new keys
+  body_renewed: The keys to your docs have changed, or this app now uses more of them. A change you made just now may not be saved. Press the button to get the new keys, and then look at your last change again.
   button: Continue
   account: My account
   only_links: Only a sign-in link for this app works here. Everything else works at the main address.

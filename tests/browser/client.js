@@ -83,8 +83,9 @@ export class Client {
 		const { newest , all } = await this.Keys.of( page.me.id );
 		for ( const { name , id , access , mode , new_docs } of page.collections ) {
 			if ( access !== "write" || mode || new_docs !== "host-readable" ) continue;
-			const signature = Crypt.base64( await Crypt.sign( all.get( newest ).signer , "collection.mode" , [ page.instance.id , id , 1 , 1 ] ) );
-			const input = { collection: name , mode: "host-readable" , number: 1 , key_number: newest , signature };
+			const signature = await Crypt.sign( all.get( newest ).signer , "collection.mode" , [ page.instance.id , id , 1 , 1 ] );
+			const proof = this.Docs.copy( page , { id } ).proofOf( all.get( newest ) , signature );
+			const input = { collection: name , mode: "host-readable" , number: 1 , key_number: newest , signature: Crypt.base64( signature ) , proof };
 			const { error } = await this.ask( { verb: "collections.sign_mode" , input , key: page.key } );
 			if ( error ) throw new Error( error.message );
 		}

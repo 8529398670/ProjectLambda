@@ -2,14 +2,15 @@
 //! keys.
 
 use std::collections::HashMap;
-use std::fmt;
 use std::sync::{ Arc , Mutex , MutexGuard , PoisonError };
+use std::{ fmt , iter };
 
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use jiff::{ SignedDuration , Timestamp };
 
 use crate::encryption::{ KEY_SIZE , SecretHash , Uuid , random };
+use crate::room::Asker;
 use crate::wire::Reach;
 
 /// The scope of a link or a session. A key has the UUID of its instance there.
@@ -92,10 +93,61 @@ pub struct PageKeys( Mutex<HashMap<Uuid , PageKey>> );
 #[ derive( Debug , Default ) ]
 pub struct CallKeys( Mutex<HashMap<Uuid , ( SecretHash , Arc<Reach> )>> );
 
+/// Whether a call is over. Every copy knows it as soon as one does.
+#[ derive( Clone , Debug , Default ) ]
+pub struct Ending {
+	own: Arc<Mutex<bool>> ,
+	/// Of the page that called it. It is over with that one too.
+	above: Vec<Arc<Mutex<bool>>> ,
+}
+
+/// It says nothing about what a key reaches.
+impl PartialEq for Ending {
+	fn eq( &self , _: &Self ) -> bool {
+		true
+	}
+}
+
+impl Eq for Ending {}
+
+impl Ending {
+	/// Makes the one of a call that this one makes.
+	#[ must_use ]
+	pub fn below( &self ) -> Self {
+		let above = self.all().map( Arc::clone ).collect();
+		Self { own: Arc::default() , above }
+	}
+
+	/// Keeps the call from ending as long as what this gives is held. There is nothing if it
+	/// has ended.
+	#[ must_use ]
+	pub fn hold( &self ) -> Option<Vec<MutexGuard<'_ , bool>>> {
+		self.all().map( |one| Some( lock( one ) ).filter( |ended| !**ended ) ).collect()
+	}
+
+	/// The page that it belongs to. That is only right as long as one of its endings is kept.
+	pub( crate ) fn asker( &self ) -> Asker {
+		Asker( Arc::as_ptr( self.above.last().unwrap_or( &self.own ) ).addr() )
+	}
+
+	pub( crate ) fn end( &self ) {
+		*lock( &self.own ) = true;
+	}
+
+	fn all( &self ) -> impl Iterator<Item = &Arc<Mutex<bool>>> {
+		iter::once( &self.own ).chain( &self.above )
+	}
+}
+
+fn lock( ended: &Mutex<bool> ) -> MutexGuard<'_ , bool> {
+	ended.lock().unwrap_or_else( PoisonError::into_inner )
+}
+
 /// The key of one call. It works until this is dropped.
 #[ derive( Debug ) ]
 pub struct CallKey {
 	credential: Credential ,
+	ending: Ending ,
 	keys: Arc<CallKeys> ,
 }
 
@@ -103,8 +155,9 @@ impl CallKeys {
 	#[ must_use ]
 	pub fn add( self: &Arc<Self> , reach: Reach ) -> CallKey {
 		let credential = Credential::new( &reach.instance.to_string() );
+		let ending = reach.ending.clone();
 		self.lock().insert( credential.id , ( credential.hash() , Arc::new( reach ) ) );
-		CallKey { credential , keys: Arc::clone( self ) }
+		CallKey { credential , ending , keys: Arc::clone( self ) }
 	}
 
 	/// Finds what a key reaches, if its call has not ended.
@@ -134,6 +187,8 @@ impl CallKey {
 impl Drop for CallKey {
 	fn drop( &mut self ) {
 		self.keys.lock().remove( &self.credential.id );
+		// A write that began before is saved first, and none is after this.
+		self.ending.end();
 	}
 }
 
@@ -156,9 +211,27 @@ impl PageKeys {
 		let key = PageKey { hash: credential.hash() , session , reach: Arc::new( reach ) , ends };
 		// A panic cannot leave the list half changed.
 		let mut keys = self.0.lock().unwrap_or_else( PoisonError::into_inner );
-		keys.retain( |_ , key| now < key.ends );
+		// Something that was asked with it can still wait, and has to end with the session.
+		keys.retain( |_ , key| now < key.ends + PAGE_KEY_LASTS );
 		keys.insert( credential.id , key );
 		( credential.reveal() , ends )
+	}
+
+	/// Ends the keys of all sessions but some, also for what was asked with them and still
+	/// waits. What is being saved is saved first.
+	pub fn keep( &self , is_there: impl Fn( Uuid ) -> bool ) {
+		let mut gone = Vec::new();
+		{
+			let mut keys = self.0.lock().unwrap_or_else( PoisonError::into_inner );
+			keys.retain( |_ , key| {
+				let stays = is_there( key.session );
+				if !stays {
+					gone.push( key.reach.ending.clone() );
+				}
+				stays
+			} );
+		}
+		gone.iter().for_each( Ending::end );
 	}
 
 	/// Finds a key that has not run out.
@@ -182,7 +255,26 @@ mod tests {
 
 	fn reach_to( instance: Uuid , account: Uuid ) -> Reach {
 		let ( collections , lambdas ) = ( BTreeMap::new() , BTreeSet::new() );
-		Reach { instance , account , collections , lambdas , repo: String::new() , keyed: None }
+		Reach {
+			instance ,
+			account ,
+			collections ,
+			lambdas ,
+			repo: String::new() ,
+			keyed: None ,
+			ending: Ending::default() ,
+		}
+	}
+
+	#[ test ]
+	fn a_call_ends_with_its_page() {
+		let page = Ending::default();
+		let [ first , second ] = [ page.below() , page.below() ];
+		first.end();
+		assert!( first.hold().is_none() );
+		assert!( page.hold().is_some() && second.hold().is_some() );
+		page.end();
+		assert!( second.hold().is_none() );
 	}
 
 	#[ test ]
@@ -206,7 +298,10 @@ mod tests {
 		] {
 			assert_eq!( account( &bad ) , None , "{bad}" );
 		}
+		let ending = keys.find( &text ).unwrap().ending.clone();
+		assert!( ending.hold().is_some() );
 		drop( first );
+		assert!( ending.hold().is_none() );
 		assert_eq!( ( account( &text ) , account( &other ) ) , ( None , Some( two ) ) );
 		assert!( !format!( "{second:?}" ).contains( other_secret ) );
 	}
@@ -243,7 +338,17 @@ mod tests {
 			assert_eq!( account( &bad , start ) , None , "{bad}" );
 		}
 		// Those that ran out do not pile up.
-		let _ = keys.add( session , reach( one ) , ends );
+		let ( last , _ ) = keys.add( session , reach( one ) , ends + PAGE_KEY_LASTS );
+		assert_eq!( keys.0.lock().unwrap().len() , 1 );
+
+		// What was asked with a key ends with its session, also if the key ran out since.
+		let later = ends + PAGE_KEY_LASTS;
+		let found = keys.find( &last , later ).unwrap().reach;
+		let ( stays , _ ) = keys.add( Uuid::random() , reach( two ) , later + PAGE_KEY_LASTS );
+		keys.keep( |one| one != session );
+		assert!( found.ending.hold().is_none() );
+		let stays = keys.find( &stays , later + PAGE_KEY_LASTS ).unwrap();
+		assert!( stays.reach.ending.hold().is_some() );
 		assert_eq!( keys.0.lock().unwrap().len() , 1 );
 	}
 

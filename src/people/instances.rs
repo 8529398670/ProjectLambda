@@ -163,6 +163,31 @@ impl People {
 			.unwrap();
 	}
 
+	/// Makes a second person with an account in an instance, which no verb can do yet.
+	/// Gives a link that signs them in.
+	#[ cfg( test ) ]
+	pub( crate ) fn add_test_person( &self , instance: Uuid , name: &str ) -> super::links::Link {
+		let id = Uuid::random();
+		let person = super::Person {
+			name: name.to_owned() ,
+			setup_done: true ,
+			..super::Person::default()
+		};
+		let account = super::Account {
+			person: id ,
+			instance ,
+			name: name.to_owned() ,
+			role: "user".to_owned() ,
+			public: None ,
+		};
+		let save = |tx: &crate::store::WriteTx| {
+			tx.put( crate::store::PEOPLE , id.as_bytes() , &person )?;
+			tx.put( crate::store::ACCOUNTS , Uuid::random().as_bytes() , &account )
+		};
+		self.database.update( save ).unwrap();
+		self.link_for( id )
+	}
+
 	/// Removes the files of an instance that could not be finished.
 	pub( super ) fn remove_instance( &self , id: Uuid ) {
 		if let Err( error ) = fs::remove_dir_all( instance_dir( &self.settings.data_dir , id ) ) {

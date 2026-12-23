@@ -1,7 +1,7 @@
 //! Counts, sums and the like, for all matches or for each group of them.
 
 use std::cmp::Ordering;
-use std::collections::HashMap;
+use std::collections::{ HashMap , hash_map };
 
 use jiff::tz::TimeZone;
 
@@ -10,12 +10,16 @@ use super::order::Ranked;
 use super::{ Row , entries , need , path , wrong };
 use crate::docs::paths::Path;
 use crate::json::{ Json , Object , compare_numbers , to_float , write_number };
+use crate::room::{ Held , Share };
 use crate::wire::Failure;
 
 /// How many groups an answer can have.
 const MOST_GROUPS: usize = 1000;
 const MOST_GROUP_FIELDS: usize = 5;
 const MOST_VALUES: usize = 20;
+
+/// About what one value of a group takes in the answer, in bytes.
+const SHOWN: usize = 1000;
 
 #[ derive( Clone , Debug ) ]
 pub( super ) struct Totals {
@@ -55,6 +59,8 @@ const GIVES: [ ( &str , Give ); 4 ] = [
 /// What was counted so far.
 pub( super ) struct Tally {
 	groups: HashMap<Vec<String> , Group> ,
+	/// The memory that they take.
+	held: Held ,
 }
 
 struct Group {
@@ -115,7 +121,7 @@ impl Totals {
 		if self.group_by.is_empty() {
 			groups.insert( Vec::new() , self.group( Vec::new() ) );
 		}
-		Tally { groups }
+		Tally { groups , held: Held::of( Share::Answers ) }
 	}
 
 	fn group( &self , key: Vec<Ranked> ) -> Group {
@@ -125,22 +131,43 @@ impl Totals {
 	/// Counts one doc. They have to come in the order of their UUIDs, because a sum can
 	/// depend on the order.
 	pub fn add( &self , tally: &mut Tally , row: &impl Row ) -> Result<() , Failure> {
+		// The room is there before the values are copied: once for the place in the map, twice
+		// for the value, and folded.
+		let most = |by: &GroupBy| {
+			let value = row.value( &by.field );
+			value.map_or( 0 , |value| {
+				value.takes() * 2 + value.texts() * 4 + Ranked::new_takes( value )
+			} )
+		};
+		let most = self.group_by.iter().map( most ).sum();
+		if !tally.held.grow( most ) {
+			return Err( Failure::no_room() );
+		}
 		let key: Vec<_> = self.group_by.iter().map( |by| by.of( row ) ).collect();
 		let place: Vec<_> = key.iter().map( Json::plain ).collect();
 		if !tally.groups.contains_key( &place ) && tally.groups.len() == MOST_GROUPS {
 			return Err( Failure::too_big( MOST_GROUPS as u64 , MOST_GROUPS as u64 + 1 ) );
 		}
-		let group = tally
-			.groups
-			.entry( place )
-			.or_insert_with( || self.group( key.iter().map( Ranked::whole ).collect() ) );
+		let mut size = 0;
+		let group = match tally.groups.entry( place ) {
+			hash_map::Entry::Occupied( there ) => there.into_mut() ,
+			hash_map::Entry::Vacant( free ) => {
+				let group = self.group( key.iter().map( Ranked::whole ).collect() );
+				size += free.key().iter().map( String::len ).sum::<usize>();
+				size += group.key.iter().map( Ranked::whole_size ).sum::<usize>();
+				// What the answer says of the group, with the name of each value.
+				size += self.values.iter().map( |value| value.name.len() + SHOWN ).sum::<usize>();
+				free.insert( group )
+			}
+		};
 		group.count += 1;
 		for ( value , numbers ) in self.values.iter().zip( &mut group.numbers ) {
 			if let Some( Json::Number( digits ) ) = row.value( &value.field ) {
-				numbers.add( digits );
+				size += numbers.add( digits );
 			}
 		}
-		Ok( () )
+		tally.held.shrink( most );
+		if tally.held.grow( size ) { Ok( () ) } else { Err( Failure::no_room() ) }
 	}
 
 	pub fn finish( &self , tally: Tally ) -> Json {
@@ -197,8 +224,10 @@ impl GroupBy {
 }
 
 impl Numbers {
-	fn add( &mut self , digits: &str ) {
-		let Some( number ) = to_float( digits ) else { return };
+	/// Gives how many bytes it kept of the number.
+	fn add( &mut self , digits: &str ) -> usize {
+		let Some( number ) = to_float( digits ) else { return 0 };
+		let mut kept = 0;
 		self.count += 1;
 		self.sum += number;
 		let is = |old: &Option<String> , want| {
@@ -206,10 +235,13 @@ impl Numbers {
 		};
 		if is( &self.smallest , Ordering::Less ) {
 			self.smallest = Some( digits.to_owned() );
+			kept += digits.len();
 		}
 		if is( &self.largest , Ordering::Greater ) {
 			self.largest = Some( digits.to_owned() );
+			kept += digits.len();
 		}
+		kept
 	}
 }
 

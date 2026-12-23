@@ -1,11 +1,10 @@
 //! The addresses of the sealed connection. What is inside it is decided in
 //! `connection`.
 
-use std::sync::Arc;
+use std::sync::atomic::{ AtomicBool , Ordering };
+use std::sync::{ Arc , OnceLock };
 use std::time::Duration;
 
-use bytes::Bytes;
-use http_body_util::Full;
 use hyper::Request;
 use hyper::body::Incoming;
 use hyper::header::{ CONTENT_TYPE , HeaderValue , ORIGIN , USER_AGENT };
@@ -13,9 +12,9 @@ use tokio::task::spawn_blocking;
 
 use super::{ Response , Server , api };
 use crate::connection::{ Answer , Outside };
-use crate::encryption::Uuid;
 use crate::log;
-use crate::wire::{ Envelope , Failure , Site };
+use crate::room::{ Held , Share };
+use crate::wire::{ Failure , Site };
 
 pub const KEY_PATH: &str = "/_host/key";
 pub const CONNECT_PATH: &str = "/_host/connect";
@@ -29,7 +28,7 @@ const CONNECT_LIMIT: u64 = 4096;
 /// How much more than the biggest request is still read: what sealing adds, and room
 /// to say in a sealed answer that a request is too big. The shell knows the size and
 /// does not send one.
-const SEALED_ROOM: u64 = 64 * 1024;
+const SEALED_ROOM: u64 = 128 * 1024;
 
 impl Server {
 	pub( super ) fn host_key( &self ) -> Response {
@@ -43,7 +42,9 @@ impl Server {
 		site: &str ,
 		request: Request<Incoming> ,
 	) -> Response {
-		let ( parts , body ) = match api::take( request , BYTES , CONNECT_LIMIT ).await {
+		// It takes no more than the headers can.
+		let limit = async |_: &[ u8 ]| ( CONNECT_LIMIT , None );
+		let ( parts , body , _held ) = match api::take( request , BYTES , limit ).await {
 			Ok( taken ) => taken ,
 			Err( response ) => return *response ,
 		};
@@ -69,11 +70,31 @@ impl Server {
 		site: Site ,
 		request: Request<Incoming> ,
 	) -> Response {
-		let limit = self.settings.call_size + SEALED_ROOM;
-		let ( parts , body ) = match api::take( request , BYTES , limit ).await {
+		let ( server , cookie , at ) =
+			( Arc::clone( &self ) , self.read_cookie( request.headers() ) , site.clone() );
+		let ( is_known , one ) = ( AtomicBool::new( true ) , OnceLock::new() );
+		let limit = async |start: &[ u8 ]| {
+			let start = start.to_vec();
+			let found =
+				spawn_blocking( move || server.connections.size_for( &start , &cookie , &at ) );
+			let found = found.await.ok().flatten();
+			is_known.store( found.is_some() , Ordering::Relaxed );
+			let ( size , share , found ) = found.unwrap_or( ( 0 , Share::Strangers , None ) );
+			let known = found.map( |session| self.one_of( session ) );
+			let held = Held::within( share , known.as_ref().map( |known| known.part.clone() ) );
+			let _ = one.set( known );
+			( size + SEALED_ROOM , Some( held ) )
+		};
+		let ( parts , body , held ) = match api::take( request , BYTES , limit ).await {
 			Ok( taken ) => taken ,
+			// The shell makes a new connection and sends the same again, however big it is.
+			Err( _ ) if !is_known.load( Ordering::Relaxed ) => return ended() ,
 			Err( response ) => return *response ,
 		};
+		if !is_known.load( Ordering::Relaxed ) {
+			return ended();
+		}
+		let one = one.into_inner().flatten();
 		let outside = Outside {
 			site ,
 			origin: api::text_of( &parts.headers , &ORIGIN ) ,
@@ -81,20 +102,25 @@ impl Server {
 			browser: api::text_of( &parts.headers , &USER_AGENT ).unwrap_or_default() ,
 			wait ,
 			take_try: Some( self.count_tries( visitor ) ) ,
+			part: one.as_ref().map( |one| one.part.clone() ) ,
+		};
+		let turn = match one {
+			Some( one ) => Some( self.turn_of( one ).await ) ,
+			None => None ,
 		};
 		let server = Arc::clone( &self );
-		match spawn_blocking( move || server.connections.answer( &body , outside ) ).await {
-			Ok( Answer::Sealed { body , set_cookie } ) => {
-				let mut response = bytes( body );
+		match spawn_blocking( move || {
+			let _held = ( held , turn );
+			server.connections.answer( &body , outside )
+		} )
+		.await
+		{
+			Ok( Answer::Sealed { body , set_cookie , held } ) => {
+				let mut response = bytes_held( body , held );
 				self.give_cookie( &mut response , set_cookie.as_deref() );
 				response
 			}
-			Ok( Answer::Ended ) => {
-				let envelope = Envelope::failed( Uuid::random() , Failure::connection_ended() );
-				let mut response = api::send( &envelope );
-				*response.status_mut() = hyper::StatusCode::OK;
-				response
-			}
+			Ok( Answer::Ended ) => ended() ,
 			Err( error ) => {
 				log!( "[error] a sealed call ended without an answer: {error}" );
 				api::failed( Failure::host_failed() )
@@ -103,8 +129,18 @@ impl Server {
 	}
 }
 
+fn ended() -> Response {
+	let mut response = api::failed( Failure::connection_ended() );
+	*response.status_mut() = hyper::StatusCode::OK;
+	response
+}
+
 fn bytes( body: Vec<u8> ) -> Response {
-	let mut response = Response::new( Full::new( Bytes::from( body ) ) );
+	bytes_held( body , None )
+}
+
+fn bytes_held( body: Vec<u8> , held: Option<Held> ) -> Response {
+	let mut response = Response::new( api::body_of( body , held ) );
 	response.headers_mut().insert( CONTENT_TYPE , HeaderValue::from_static( BYTES ) );
 	response
 }

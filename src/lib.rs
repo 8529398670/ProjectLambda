@@ -20,6 +20,7 @@ pub mod owner;
 pub mod people;
 pub mod pieces;
 pub mod query;
+pub mod room;
 pub mod runner;
 pub mod store;
 pub mod web;

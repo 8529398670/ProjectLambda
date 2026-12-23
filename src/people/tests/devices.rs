@@ -1,10 +1,16 @@
 //! Signing in, ending devices, and what each of them leaves behind.
 
+use std::collections::{ BTreeMap , BTreeSet };
+
 use super::holders::{ Keys , Owner , SEALED , new_browser , signed };
 use super::*;
 use crate::encryption::SignKey;
+use crate::json::Json;
+use crate::keys::Ending;
+use crate::owner::Change;
 use crate::people::sessions::{ Entry , Session , Way , end_session };
 use crate::store::{ HOLDERS , OWNER_LISTS };
+use crate::wire::{ Input , Reach };
 
 fn list( browser: &mut Browser , host: &Host ) -> Vec<Value> {
 	let found = browser.send( host , "devices.list" , &json!( {} ) ).unwrap();
@@ -109,10 +115,7 @@ fn only_ones_own_devices() {
 	let other = Uuid::random();
 	let alex = Person { name: "Alex".to_owned() , setup_done: true , ..Person::default() };
 	host.people.database.update( |tx| tx.put( PEOPLE , other.as_bytes() , &alex ) ).unwrap();
-	let made = host
-		.people
-		.new_link( Some( SignedIn { session: Uuid::random() , person: other } ) , None , None )
-		.unwrap();
+	let made = host.people.link_for( other );
 	let mut browser = Browser::default();
 	browser.send( &host , "links.use" , &json!( { "link": secret_of( &made.address ) } ) ).unwrap();
 	browser.start( &host );
@@ -121,6 +124,43 @@ fn only_ones_own_devices() {
 	assert_eq!( end( &mut browser , &host , &json!( { "id": owner.device.id } ) ) , "not_found" );
 	assert_eq!( end( &mut browser , &host , &json!( { "others": true } ) ) , "" );
 	assert_eq!( list( &mut owner.browser , &host ).len() , 1 );
+}
+
+#[ test ]
+fn an_ended_session_leaves_nothing_behind() {
+	let folder = TempDir::new().unwrap();
+	let host = Host::open( &folder );
+	let mut owner = Owner::set_up( &host );
+	let ( _ , other ) = new_browser( &host , &host.link() );
+	let person = host.people.person_of( owner.device.id.parse().unwrap() ).unwrap().unwrap();
+	let from = SignedIn { session: other.id.parse().unwrap() , person };
+	assert!( host.people.new_link( Some( from ) , None , None ).is_ok() );
+	let ending = Ending::default();
+	let reach = Reach {
+		instance: Uuid::random() ,
+		account: Uuid::random() ,
+		collections: BTreeMap::new() ,
+		lambdas: BTreeSet::new() ,
+		repo: String::new() ,
+		keyed: None ,
+		ending: ending.clone() ,
+	};
+	host.people.page_keys.add( from.session , reach , ( host.people.now )() );
+	assert!( ending.hold().is_some() );
+	assert_eq!( end( &mut owner.browser , &host , &json!( { "id": other.id } ) ) , "" );
+	assert!( ending.hold().is_none() );
+	let links = host.count( LINKS );
+
+	// Its requests were let in before it ended, and got to write only now.
+	let refused = |error: anyhow::Error| error.downcast::<Failure>().unwrap().code;
+	let made = host.people.new_link( Some( from ) , None , None );
+	assert_eq!( refused( made.map( drop ).unwrap_err() ) , "not_signed_in" );
+	assert_eq!( host.count( LINKS ) , links );
+	let next = owner.next( &[ &owner.recovery ] );
+	let input = signed( &owner.key , &next , &json!( [] ) , &json!( [] ) );
+	let Json::Object( input ) = Json::parse( input.to_string().as_bytes() ).unwrap() else { panic!() };
+	let change = Change::read( &Input::from( input ) ).unwrap();
+	assert_eq!( refused( host.people.change_owner( from , change ).unwrap_err() ) , "not_signed_in" );
 }
 
 #[ test ]
@@ -216,11 +256,11 @@ fn new_keys_are_due_when_an_app_browser_is_put_out() {
 	let mut owner = Owner::set_up( &host );
 	let ( person , _ ) = host.people.database.view( find_owner ).unwrap().unwrap();
 	let site = Site { address: "https://todo.example.com".to_owned() , app: Some( Uuid::random() ) };
-	let enter = || {
-		let site = Some( site.clone() );
+	let enter_at = |site: Option<Site>| {
 		let entry = Entry { person , browser: "" , site , device: None , holder: None , parent: None };
 		host.people.database.update( |tx| host.people.new_session( tx , entry ) ).unwrap().0
 	};
+	let enter = || enter_at( Some( site.clone() ) );
 	let is_due = |owner: &mut Owner| {
 		let read = owner.browser.send( &host , "owner.read" , &json!( {} ) ).unwrap();
 		read.get( "is_due" ).cloned()
@@ -242,7 +282,8 @@ fn new_keys_are_due_when_an_app_browser_is_put_out() {
 	let ( _ , input ) = owner.renewed( &key , &[ &owner.device , &owner.recovery ] , &records );
 	assert_eq!( owner.save( &host , &input ) , "" );
 	assert_eq!( is_due( &mut owner ) , None );
-	let again = enter();
+	// One at the host's own address can have opened the owner secret without being on the list.
+	let again = enter_at( None );
 	assert_eq!( end( &mut owner.browser , &host , &json!( { "id": again.to_string() } ) ) , "" );
 	assert_eq!( is_due( &mut owner ) , Some( json!( true ) ) );
 }

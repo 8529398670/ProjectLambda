@@ -11,9 +11,10 @@ mod sealed;
 #[ cfg( test ) ]
 mod tests;
 
+use std::collections::HashMap;
 use std::convert::Infallible;
 use std::net::{ IpAddr , SocketAddr };
-use std::sync::Arc;
+use std::sync::{ Arc , Mutex , PoisonError };
 use std::time::{ Duration , Instant };
 
 use bytes::Bytes;
@@ -26,6 +27,7 @@ use hyper::{ HeaderMap , Method , Request , StatusCode };
 use hyper_util::rt::{ TokioIo , TokioTimer };
 use hyper_util::server::graceful::GracefulShutdown;
 use tokio::net::TcpListener;
+use tokio::sync::{ OwnedSemaphorePermit , Semaphore };
 use tokio::task::spawn_blocking;
 use tokio::time::{ sleep , timeout };
 
@@ -38,6 +40,7 @@ use crate::config::Settings;
 use crate::connection::Connections;
 use crate::encryption::{ BoxKey , Uuid };
 use crate::log;
+use crate::room::Part;
 use crate::wire::{ Dispatcher , Failure , Site };
 use headers::{ PathKind , kind_of , set_headers };
 use limits::{ Limits , visitor_of };
@@ -60,6 +63,14 @@ const DRAIN_WAIT: Duration = Duration::from_secs( 10 );
 /// counts as a process in the container, which has a limit on them.
 pub const THREADS: usize = 64;
 
+/// How many of them can answer people who are signed in, and lambdas. The others wait without a
+/// thread, so that signing in always has some.
+const FOR_KNOWN: usize = 44;
+const FOR_LAMBDAS: usize = 12;
+/// How many one browser gets of those, so that it cannot keep the others from theirs.
+const FOR_ONE: usize = 16;
+const _: () = assert!( FOR_KNOWN + FOR_LAMBDAS + 8 <= THREADS );
+
 /// How many requests a minute one visitor address gets.
 const GENERAL_LIMIT: u32 = 600;
 
@@ -71,6 +82,17 @@ pub struct Server {
 	files: Files ,
 	apps: Arc<Apps> ,
 	limits: Limits ,
+	/// For the threads that answer people who are signed in.
+	turns: Arc<Semaphore> ,
+	/// Of each session that has requests open.
+	ones: Mutex<HashMap<Uuid , One>> ,
+}
+
+/// What one session can use, so that it is not in the way of the others.
+#[ derive( Clone ) ]
+struct One {
+	turns: Arc<Semaphore> ,
+	part: Part ,
 }
 
 impl Server {
@@ -85,7 +107,33 @@ impl Server {
 		let main = settings.address.clone();
 		let connections =
 			Connections::new( key , Arc::clone( &dispatcher ) , main , settings.call_size );
-		Self { settings , dispatcher , connections , files , apps , limits: Limits::default() }
+		let turns = Arc::new( Semaphore::new( FOR_KNOWN ) );
+		Self {
+			settings ,
+			dispatcher ,
+			connections ,
+			files ,
+			apps ,
+			limits: Limits::default() ,
+			turns ,
+			ones: Mutex::default() ,
+		}
+	}
+
+	/// What the requests of this session use together.
+	fn one_of( &self , session: Uuid ) -> One {
+		let mut all = self.ones.lock().unwrap_or_else( PoisonError::into_inner );
+		all.retain( |_ , one| one.part.is_used() || Arc::strong_count( &one.turns ) > 1 );
+		let new = || One { turns: Arc::new( Semaphore::new( FOR_ONE ) ) , part: Part::default() };
+		all.entry( session ).or_insert_with( new ).clone()
+	}
+
+	/// Waits for a thread for a request. It is free again when these go.
+	async fn turn_of( &self , one: One ) -> [ OwnedSemaphorePermit; 2 ] {
+		// Its own first, or those that wait for it would hold what others need.
+		let own = one.turns.acquire_owned().await.expect( "it is never closed" );
+		let all = Arc::clone( &self.turns ).acquire_owned().await.expect( "it is never closed" );
+		[ own , all ]
 	}
 
 	/// Answers until `stop` ends, and then waits for open requests to finish.

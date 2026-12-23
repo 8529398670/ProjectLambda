@@ -39,7 +39,9 @@ impl Docs {
 			( Some( id ) , None ) => {
 				let id = check_id( "id" , id )?;
 				let doc = instance.database.view( |tx| read( tx , id ) )?;
-				return Ok( doc.ok_or_else( no_doc )?.0 );
+				let doc = doc.ok_or_else( no_doc )?.0;
+				call.hold( &doc , size_of( &doc ) )?;
+				return Ok( doc );
 			}
 			( None , Some( ids ) ) => read_ids( ids )? ,
 			_ => return Err( Failure::bad_input( "id" , "Send either id or ids." ).into() ) ,
@@ -47,18 +49,24 @@ impl Docs {
 		instance.database.view( |tx| {
 			let ( mut items , mut missing ) = ( Vec::new() , Vec::new() );
 			let ( mut size , mut permits ) = ( 0 , Permits::default() );
-			for id in ids {
+			let clock = self.clock();
+			for ( index , id ) in ids.into_iter().enumerate() {
+				if index > 0 && clock.is_over() {
+					return Err( Failure::timed_out().into() );
+				}
 				let Some( ( doc , meta ) ) = read( tx , id )? else {
 					missing.push( id.into() );
 					continue;
 				};
-				size += size_of( &doc );
+				let own = size_of( &doc );
+				size += own;
 				if call.caller.kind() == Kind::Page {
 					size += permits.add( tx , &meta )?;
 				}
 				if size > self.settings.limits.call {
 					return Err( Failure::too_big( self.settings.limits.call , size ).into() );
 				}
+				call.hold( &doc , own )?;
 				items.push( doc );
 			}
 			let parts = [ ( "items" , Json::List( items ) ) , ( "missing" , Json::List( missing ) ) ];
@@ -96,26 +104,31 @@ impl Docs {
 			let mut size = 0;
 			let mut last = None;
 			let mut closed = 0;
+			let clock = self.clock();
 			loop {
 				let prefix = place.as_bytes();
 				let found = tx.list::<Meta>( DOC_META , prefix , after.as_deref() , STEP )?;
 				let end = found.len() < STEP;
 				for ( at , meta ) in found {
 					if may( reach.account , &meta , Access::Read ) {
-						if items.len() == limit {
+						if items.len() == limit || !items.is_empty() && clock.is_over() {
 							return Ok( page( items , last , closed ) );
 						}
 						let uuid = Uuid::from_slice( &at[ prefix.len().. ] )?;
 						let Some( doc ) = reader.show( uuid , &meta , chosen.as_deref() )? else {
 							closed += 1;
+							// Or the next page would count it again.
+							last = Some( uuid );
 							after = Some( at );
 							continue;
 						};
-						size += size_of( &doc );
+						let own = size_of( &doc );
+						size += own;
 						// A page has at least one doc, or the caller would not get on.
 						if size > self.settings.limits.call && !items.is_empty() {
 							return Ok( page( items , last , closed ) );
 						}
+						call.hold( &doc , own )?;
 						items.push( doc );
 						last = Some( uuid );
 					}
@@ -129,7 +142,7 @@ impl Docs {
 	}
 }
 
-/// `last` is the last doc of a page with more after it.
+/// `last` is the last doc that a page with more after it looked at.
 fn page( items: Vec<Json> , last: Option<Uuid> , closed: u64 ) -> Json {
 	let next = last.map( |doc| doc.to_string() ).unwrap_or_default();
 	let parts = [ ( "items" , Json::List( items ) ) , ( "next" , next.into() ) ];

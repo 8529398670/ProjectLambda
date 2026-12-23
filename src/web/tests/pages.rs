@@ -6,8 +6,11 @@ use std::time::Duration;
 use flate2::read::GzDecoder;
 
 use super::client::{ Connection , call , get , send };
-use super::line::{ Line , ask_as_page , with_key };
+use super::line::{ Line , opening , send_sealed , with_key };
+use super::sealed::is_ended;
+use super::sign_in::{ Browser , set_up };
 use super::{ HOME , Host , Setup };
+use crate::connection::STRANGER_SIZE;
 use crate::log::tests::LINES;
 use crate::web::{ GENERAL_LIMIT , check_health };
 
@@ -202,19 +205,60 @@ fn a_visitor_is_believed_only_from_the_tunnel() {
 #[ test ]
 fn sizes() {
 	const LIMIT: usize = 6_000_000;
-	let host = Host::start( Setup::Pretended );
+	let host = set_up();
+	let owner = Browser::signed_in( &host );
+	let ask = |body: &str| owner.ask( &host , &[ ( "Origin" , HOME ) ] , body );
 	let sized = |size: usize| {
-		// The key is put in afterwards.
-		let size = size - r#""key":"page-key","#.len();
-		let ( before , after ) = ( r#"{"verb":"host.describe","input":{"a":""# , r#""}}"# );
+		let ( before , after ) = ( r#"{"verb":"session.me","input":{"a":""# , r#""}}"# );
 		format!( "{before}{}{after}" , "a".repeat( size - before.len() - after.len() ) )
 	};
-	assert_eq!( ask_as_page( &host , &sized( LIMIT ) ).code() , "" );
+	assert_eq!( ask( &sized( LIMIT ) ).code() , "" );
 	for size in [ LIMIT + 1 , LIMIT + 60_000 ] {
-		let answer = ask_as_page( &host , &sized( size ) );
+		let answer = ask( &sized( size ) );
 		assert_eq!( answer.code() , "too_big" );
 		let details = &answer.envelope()[ "error" ][ "details" ];
 		assert_eq!( *details , serde_json::json!( { "limit": LIMIT , "size": size } ) );
+	}
+
+	// A small text can need a hundred times as much memory.
+	let values = |count: usize| {
+		format!( r#"{{"verb":"session.me","input":{{"a":[{}0]}}}}"# , "0,".repeat( count ) )
+	};
+	assert_eq!( ask( &values( 90_000 ) ).code() , "" );
+	assert_eq!( ask( &values( 100_000 ) ).code() , "bad_request" );
+}
+
+#[ test ]
+fn strangers_get_little_room() {
+	const LIMIT: usize = STRANGER_SIZE as usize;
+	let host = set_up();
+	let sized = |size: usize| {
+		let ( before , after ) = ( r#"{"verb":"links.look","input":{"link":""# , r#""}}"# );
+		format!( "{before}{}{after}" , "a".repeat( size - before.len() - after.len() ) )
+	};
+	let stranger = Browser::default();
+	let ask = |body: &str| stranger.ask( &host , &[ ( "Origin" , HOME ) ] , body );
+	assert_eq!( ask( &sized( LIMIT ) ).code() , "not_found" );
+	let answer = ask( &sized( LIMIT + 1 ) );
+	assert_eq!( answer.code() , "too_big" );
+	let details = &answer.envelope()[ "error" ][ "details" ];
+	assert_eq!( *details , serde_json::json!( { "limit": LIMIT , "size": LIMIT + 1 } ) );
+	// The same for what comes along with an opening, and for what is not sealed.
+	let input = serde_json::json!( { "request": sized( LIMIT + 1 ) } );
+	let answer = Line::connect( &host ).ask( &host , &[ ( "Origin" , HOME ) ] , &opening( &input ) );
+	assert!( answer.text().contains( "too_big" ) );
+	assert_eq!( call( &host , &[] , &sized( LIMIT + 1 ) ).code() , "too_big" );
+	// More than that is not even kept until it can be opened, whoever says that it is theirs.
+	let line = Line::open( &host , "" , None );
+	let ( _ , message ) = line.seal( "{}" );
+	let message = [ &message[ ..24 ] , &[ 0; 200_000 ] ].concat();
+	assert_eq!( send_sealed( &host , &[] , &message ).code() , "too_big" );
+	// For a connection that the host forgot, the shell has to know that it can send it again.
+	for headers in [ vec![] , vec![ ( "Cookie" , "__Host-lambda=host.x.y" ) ] ] {
+		for start in [ [ 0; 24 ] , [ 7; 24 ] ] {
+			let message = [ &start[ .. ] , &[ 0; 200_000 ] ].concat();
+			assert!( is_ended( &send_sealed( &host , &headers , &message ) ) );
+		}
 	}
 }
 

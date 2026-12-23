@@ -11,9 +11,33 @@ use std::fmt::{ self , Write as _ };
 
 pub use self::number::{ add , compare as compare_numbers , is_held , to_float , write as write_number };
 use crate::encryption::Uuid;
+use crate::room::{ Held , Share };
 
 /// How deep objects and lists can be inside each other.
 const DEEPEST: usize = 128;
+
+/// How many values a request or a doc can have, where an object counts as [`OBJECT_COUNTS`] of
+/// them. Small ones take up to a hundred times more memory than the text they are written in.
+pub const MOST_VALUES: usize = 100_000;
+
+/// An object takes as much memory as this many other values.
+const OBJECT_COUNTS: usize = 4;
+
+/// What a value takes at most, in bytes, with a copy of it.
+const VALUE_TAKES: usize = 300;
+
+/// What the values of the largest request take, so that no good one is without room for ever.
+pub const VALUES_TAKE: usize = MOST_VALUES * VALUE_TAKES;
+
+/// The same for one that the host made itself, without a copy.
+const MADE_VALUE: usize = 80;
+const MADE_OBJECT: usize = 700;
+
+/// The problem with a request that is good, and that there is no memory for now.
+pub const NO_ROOM: &str = "The host has too much to do.";
+
+/// The problem with a request that has more than [`MOST_VALUES`].
+pub const TOO_MANY: &str = "The request has too many values in it.";
 
 pub type Object = BTreeMap<String , Json>;
 
@@ -36,8 +60,44 @@ impl Json {
 	///
 	/// With one sentence for the person who sent it.
 	pub fn parse( raw: &[ u8 ] ) -> Result<Self , &'static str> {
+		Self::read( raw , None , usize::MAX )
+	}
+
+	/// Reads a request, which can come from anyone. What it needs in memory is added to `held`
+	/// and is held as long as the second part.
+	///
+	/// # Errors
+	///
+	/// As `parse`, and [`NO_ROOM`].
+	pub fn parse_request( raw: &[ u8 ] , mut held: Held ) -> Result<( Self , Held ) , &'static str> {
+		Ok( ( Self::read( raw , Some( &mut held ) , MOST_VALUES )? , held ) )
+	}
+
+	/// Reads what is in a doc. The memory for it is counted like that of an answer.
+	///
+	/// # Errors
+	///
+	/// As `parse`, and [`NO_ROOM`].
+	pub fn parse_doc( raw: &[ u8 ] ) -> Result<( Self , Held ) , &'static str> {
+		let mut held = Held::of( Share::Answers );
+		Ok( ( Self::read( raw , Some( &mut held ) , usize::MAX )? , held ) )
+	}
+
+	/// How many values there are in it, with itself, as [`MOST_VALUES`] counts them.
+	#[ must_use ]
+	pub fn count( &self ) -> usize {
+		match self {
+			Self::List( list ) => 1 + list.iter().map( Self::count ).sum::<usize>() ,
+			Self::Object( object ) => {
+				OBJECT_COUNTS + object.values().map( Self::count ).sum::<usize>()
+			}
+			_ => 1 ,
+		}
+	}
+
+	fn read( raw: &[ u8 ] , held: Option<&mut Held> , most: usize ) -> Result<Self , &'static str> {
 		let text = str::from_utf8( raw ).map_err( |_| "The request is not valid UTF-8." )?;
-		let mut reader = Reader { text , at: 0 };
+		let mut reader = Reader { text , at: 0 , values: 0 , most , held };
 		let value = reader.value( 0 )?;
 		reader.space();
 		if reader.at == text.len() { Ok( value ) } else { Err( NOT_JSON ) }
@@ -64,6 +124,31 @@ impl Json {
 		}
 	}
 
+	/// How much memory it takes at most, in bytes, besides its texts.
+	#[ must_use ]
+	pub fn takes( &self ) -> usize {
+		match self {
+			Self::List( list ) => MADE_VALUE + list.iter().map( Self::takes ).sum::<usize>() ,
+			Self::Object( object ) => {
+				MADE_OBJECT + object.values().map( Self::takes ).sum::<usize>()
+			}
+			_ => MADE_VALUE ,
+		}
+	}
+
+	/// How long all texts and numbers in it are together, in bytes, with the names.
+	#[ must_use ]
+	pub fn texts( &self ) -> usize {
+		match self {
+			Self::Text( text ) | Self::Number( text ) => text.len() ,
+			Self::List( list ) => list.iter().map( Self::texts ).sum() ,
+			Self::Object( object ) => {
+				object.iter().map( |( name , value )| name.len() + value.texts() ).sum()
+			}
+			_ => 0 ,
+		}
+	}
+
 	/// Makes an object from names and values.
 	pub fn object<'a>( fields: impl IntoIterator<Item = ( &'a str , Self )> ) -> Self {
 		Self::Object( fields.into_iter().map( |( name , value )| ( name.to_owned() , value ) ).collect() )
@@ -75,9 +160,26 @@ const NOT_JSON: &str = "The request is not valid JSON.";
 struct Reader<'a> {
 	text: &'a str ,
 	at: usize ,
+	/// How many there were.
+	values: usize ,
+	/// How many there can be, if `held` is there.
+	most: usize ,
+	/// Not for what the host wrote for itself.
+	held: Option<&'a mut Held> ,
 }
 
 impl Reader<'_> {
+	/// Makes sure that there is room for the next value.
+	fn hold( &mut self ) -> Result<() , &'static str> {
+		let counts = if self.peek() == Some( b'{' ) { OBJECT_COUNTS } else { 1 };
+		self.values += counts;
+		match &mut self.held {
+			Some( _ ) if self.values > self.most => Err( TOO_MANY ) ,
+			Some( held ) => held.grow( counts * VALUE_TAKES ).then_some( () ).ok_or( NO_ROOM ) ,
+			None => Ok( () ) ,
+		}
+	}
+
 	fn peek( &self ) -> Option<u8> {
 		self.text.as_bytes().get( self.at ).copied()
 	}
@@ -103,6 +205,7 @@ impl Reader<'_> {
 
 	fn value( &mut self , depth: usize ) -> Result<Json , &'static str> {
 		self.space();
+		self.hold()?;
 		match self.peek() {
 			Some( b'{' | b'[' ) if depth == DEEPEST => Err( "The request is nested too deep." ) ,
 			Some( b'{' ) => self.object( depth ) ,
@@ -378,6 +481,7 @@ impl<T: Into<Json>> From<Vec<T>> for Json {
 mod tests {
 	use super::*;
 	use crate::encryption::random;
+	use crate::room::Part;
 
 	const GOOD: [ &str; 12 ] = [
 		"{}" ,
@@ -452,6 +556,19 @@ mod tests {
 			assert!( Json::parse( text.as_bytes() ).is_err() , "took {text}" );
 		}
 		assert!( Json::parse( b"{\"a\":\"\xff\"}" ).is_err() );
+		// Only a request has a limit on its values.
+		let many = format!( "[{}0]" , "0,".repeat( MOST_VALUES ) );
+		assert!( Json::parse( many.as_bytes() ).is_ok() );
+		assert!( Json::parse( br#"[1,{}]"# ).unwrap().takes() > MADE_VALUE + MADE_OBJECT );
+		assert!( Json::parse_request( many.as_bytes() , Held::of( Share::Known ) ).is_err() );
+		// One full of objects fits into what one browser can use, and one more is said to be too much.
+		let points = |count: usize| format!( "[{}0]" , r#"{"x":1,"y":2},"#.repeat( count ) );
+		let part = || Held::within( Share::Known , Some( Part::default() ) );
+		let most = ( MOST_VALUES - 2 ) / 6;
+		let ( read , _held ) = Json::parse_request( points( most ).as_bytes() , part() ).unwrap();
+		assert_eq!( read.count() , 6 * most + 2 );
+		let more = Json::parse_request( points( most + 1 ).as_bytes() , part() );
+		assert_eq!( more.unwrap_err() , TOO_MANY );
 		assert!( Json::parse( "[".repeat( 3_000_000 ).as_bytes() ).is_err() );
 		let nested = |depth: usize| format!( "{}{}" , "[".repeat( depth ) , "]".repeat( depth ) );
 		assert!( Json::parse( nested( DEEPEST ).as_bytes() ).is_ok() );

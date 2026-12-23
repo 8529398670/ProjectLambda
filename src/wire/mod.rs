@@ -20,4 +20,4 @@ pub use failure::Failure;
 pub use registry::{
 	Access , Call , Caller , Callers , Input , Kind , Limits , Reach , Registry , SignedIn , Verb ,
 };
-pub use request::{ Came , Sent , Site };
+pub use request::{ Came , Sent , Site , not_read };

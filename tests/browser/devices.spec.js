@@ -55,6 +55,13 @@ test( "a removed device is out, and nothing it has opens the new secret" , async
 		await expect( page.locator( "#devices-list li" ) ).toHaveCount( 2 );
 		await expect( page.locator( "#devices-others" ) ).toBeHidden();
 
+		// A line with this browser's key for signing, which others know, is not its own.
+		expect( await page.evaluate( async () => {
+			const { list } = Owner.version;
+			const isOwn = await Owner.own();
+			const own = list.holders.filter( isOwn );
+			return [ own.length , isOwn( { ...own[ 0 ] , box: "A".repeat( 22 ) } ) , isOwn( { ...own[ 0 ] , sign: "A".repeat( 43 ) } ) ];
+		} ) ).toEqual( [ 1 , false , false ] );
 		const renewed = await isOpen( page );
 		expect( renewed ).not.toBe( secret );
 		expect( await holdersOf( page ) ).toEqual( [ "device" , "recovery" ] );
@@ -87,6 +94,50 @@ test( "a removed device is out, and nothing it has opens the new secret" , async
 		await typeKey( device , fresh.address , key );
 		await device.locator( "#home-empty" ).waitFor();
 		expect( await isOpen( device ) ).toBe( renewed );
+	} );
+} );
+
+test( "a device goes off the list even if the host says nothing of it" , async ( { page , browser , fresh } ) => {
+	await setUp( page , fresh );
+	await another( browser , async ( device ) => {
+		await enter( device , page , fresh );
+		await page.addInitScript( () => addEventListener( "DOMContentLoaded" , () => {
+			const send = Transport.send;
+			Transport.send = async function ( verb , input ) {
+				const result = await send.call( this , verb , input );
+				if ( verb === "owner.read" ) {
+					result.is_due = false;
+					for ( const holder of result.holders ) holder.gone = false;
+				}
+				if ( verb === "devices.list" && window.hides ) result.devices = result.devices.filter( ( { is_this } ) => is_this );
+				return result;
+			};
+		} ) );
+		await openAccount( page , fresh );
+		await isOpen( page );
+		expect( await holdersOf( page ) ).toEqual( [ "device" , "device" , "recovery" ] );
+		// The host cannot give the name of one device to another.
+		const shown = await page.evaluate( async () => {
+			const send = Transport.send;
+			Transport.send = async function ( verb , input ) {
+				const result = await send.call( this , verb , input );
+				if ( verb === "devices.list" ) for ( const device of result.devices ) Object.assign( device , { name: "Wrong" , is_this: !device.is_this } );
+				return result;
+			};
+			await Devices.show();
+			Transport.send = send;
+			const own = Crypt.base64( ( await Device.read() ).sign );
+			return Devices.shown.map( ( { id , name , is_this } ) => [ name === "Wrong" , is_this === ( Owner.version.list.holders.find( ( holder ) => holder.id === id ).sign === own ) ] );
+		} );
+		expect( shown ).toEqual( [ [ false , true ] , [ false , true ] ] );
+		// It is in the list, and its row still works.
+		await page.evaluate( () => { window.hides = true; return Devices.show(); } );
+		await expect( page.locator( "#devices-list li" ) ).toHaveCount( 3 );
+		await page.evaluate( () => { window.hides = false; return Devices.show(); } );
+		await press( page.locator( "#devices-list li" ).filter( { hasText: "Last used" } ).getByRole( "button" ) );
+		await expect( page.locator( "#devices-list li" ) ).toHaveCount( 2 );
+		expect( await holdersOf( page ) ).toEqual( [ "device" , "recovery" ] );
+		expect( ( await numbersOf( page ) )[ 0 ] ).toBe( 2 );
 	} );
 } );
 
@@ -144,6 +195,27 @@ test( "a device that opens no docs can end another, and the next start makes new
 	expect( await holdersOf( page ) ).toEqual( [ "device" , "recovery" ] );
 } );
 
+test( "a start at an app makes the new keys too" , async ( { page , browser } ) => {
+	const host = await TestHost.start();
+	try {
+		await signIn( page , await host.link() );
+		await page.goto( `${host.address}/` );
+		await isOpen( page );
+		await another( browser , async ( device ) => {
+			await signIn( device , await host.link() );
+			await device.goto( `${host.address}/` );
+			await isOpen( device );
+			// It ends, and nobody makes new keys for now.
+			await device.evaluate( () => Transport.send( "session.sign_out" ) );
+		} );
+		await page.goto( `${host.address}/test` );
+		await frameOf( page );
+		await expect.poll( () => page.evaluate( () => Owner.version?.list.key_number ) ).toBe( 2 );
+	} finally {
+		await host.stop();
+	}
+} );
+
 test( "a device follows a new secret that another one made" , async ( { page , browser , fresh } ) => {
 	await fakePasskey( page );
 	const key = await setUp( page , fresh );
@@ -162,6 +234,8 @@ test( "a device follows a new secret that another one made" , async ( { page , b
 			return document.getElementById( "device-link" ).value;
 		} );
 		expect( await isOpen( page ) ).toBe( renewed );
+		// It counts after a new start too, whatever the host says then.
+		expect( await page.evaluate( async () => ( await Device.read() ).list.number === Owner.version.number ) ).toBe( true );
 		await another( browser , async ( third ) => {
 			await third.goto( link );
 			await third.locator( "#sign-in-button" ).click();

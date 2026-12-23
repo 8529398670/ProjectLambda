@@ -61,7 +61,9 @@ const AppKeys = {
 			const keys = JSON.parse( new TextDecoder().decode( Crypt.open( lock , "app.keys" , [ session , app ] , Crypt.fromBase64( app_keys ) ) ) );
 			const version = await Owner.follow( ( await Owner.read( saved.list.number ) ).versions , saved.list );
 			await Device.remember( version );
-			return { isNewest: version.list.key_number === keys.key_number , accounts: await this.unpack( keys ) };
+			const accounts = await this.unpack( keys );
+			const numbers = [ keys.key_number , ...[ ...accounts.values() ].map( ( { newest } ) => newest ) ];
+			return { isNewest: numbers.every( ( number ) => number === version.list.key_number ) , accounts };
 		} );
 	},
 
@@ -82,15 +84,17 @@ const AppKeys = {
 
 	// missing is for a browser that does not have the keys it needs. If it had some, there
 	// are newer ones, or the app has more collections now. Then it gets another pass by
-	// itself, unless it came in with a link.
+	// itself, unless it came in with a link. With a change that is not saved, or if it has just
+	// been there, it stays and says so.
 	async missing( hadSome = true ) {
 		const saved = await Device.read();
 		const isLink = saved?.by === "link";
-		if ( hadSome && !isLink && !Pass.isTried ) {
+		if ( hadSome && !isLink && !Pass.isTried && Docs.writing === 0 ) {
 			await Pass.go();
 		} else {
 			Page.close();
-			Pass.show( isLink ? "link" : "closed" );
+			const why = hadSome ? "renewed" : "closed";
+			Pass.show( isLink ? "link" : why );
 		}
 		return Keys.closed();
 	},

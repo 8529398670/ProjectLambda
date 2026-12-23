@@ -107,6 +107,7 @@ fn bad_values_name_their_line() {
 		( "sizes:\n  doc: 1.5MB" , 3 , "sizes.doc" ) ,
 		( "sizes:\n  doc: MB" , 3 , "sizes.doc" ) ,
 		( "sizes:\n  call: 99999999999999999GB" , 3 , "sizes.call" ) ,
+		( "sizes:\n  call: 11MB" , 3 , "sizes.call" ) ,
 		( "sizes:\n  batch: 0" , 3 , "sizes.batch" ) ,
 		( "sizes:\n  doc: 7MB" , 3 , "sizes.doc" ) ,
 		( "disk: lots" , 2 , "disk" ) ,
