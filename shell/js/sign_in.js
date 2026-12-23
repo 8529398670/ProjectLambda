@@ -1,7 +1,7 @@
 // Signing in with a link. Opening one only looks at it. The button uses it, so
 // a preview in a chat app cannot use it up.
 const SignIn = {
-	link: "",
+	link: null,
 
 	start() {
 		document.getElementById( "paste-form" ).addEventListener( "submit" , ( event ) => {
@@ -25,19 +25,19 @@ const SignIn = {
 		return link;
 	},
 
-	// read finds the link's secret in a whole link, in the part after # or on its
-	// own. Other names after # are ignored.
+	// read finds the link's secret and the host's fingerprint in a whole link or in
+	// the part after #, or gives null. Other names after # are ignored.
 	read( text ) {
-		text = text.trim();
-		const hash = text.indexOf( "#" );
-		if ( hash >= 0 ) return new URLSearchParams( text.slice( hash + 1 ) ).get( "link" ) ?? "";
-		return /^host\.[^\s/]+$/.test( text ) ? text : "";
+		const parts = new URLSearchParams( text.trim().replace( /^[^#]*#/ , "" ) );
+		const [ secret , host ] = [ parts.get( "link" ) , parts.get( "host" ) ];
+		return secret && host ? { secret , host } : null;
 	},
 
 	async look( link ) {
+		Transport.expect( link.host );
 		let found;
 		try {
-			found = await Transport.send( "links.look" , { link } );
+			found = await Transport.send( "links.look" , { link: link.secret } );
 		} catch ( error ) {
 			if ( error.code !== "not_found" ) throw error;
 			return this.bad();
@@ -55,14 +55,16 @@ const SignIn = {
 	},
 
 	async use() {
+		const device = await Device.make();
 		let next;
 		try {
-			( { next } = await Transport.send( "links.use" , { link: this.link } ) );
+			( { next } = await Transport.send( "links.use" , { link: this.link.secret , device } ) );
 		} catch ( error ) {
 			if ( error.code !== "not_found" ) throw error;
 			return this.bad();
 		}
-		this.link = "";
+		await Device.keep( Transport.hostKey() );
+		this.link = null;
 		// Whoever pasted a link at an address gets that address.
 		const asked = location.pathname;
 		if ( next === "/" && asked !== "/_host/sign-in" ) next = asked;

@@ -61,11 +61,16 @@ account:
   sign_out_body: Signs you out on this device only.
   sign_out_button: Sign out
 
+device:
+  name: "{browser} on {system}"
+  unknown: Unknown browser
+
 crypt:
-  old_browser: This browser is too old to open private docs. Update it, or use another one.
-  broken: This browser failed a check, so private docs stay closed. Load the page again, or use another browser.
+  old_browser: This browser is too old to talk to the host safely. Update it, or use another one.
+  broken: This browser failed a check, so nothing was sent to the host. Load the page again, or use another browser.
 
 errors:
   offline: The host cannot be reached. Check your connection and try again.
+  other_host: This is not the host that this browser knows, so nothing private was sent to it. Ask the owner for a new sign-in link.
   unreachable: The host did not answer properly. Try again in a moment.
   too_many_requests: Too many tries. Wait a moment and try again.

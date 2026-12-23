@@ -1,8 +1,6 @@
 use hyper::HeaderMap;
 use hyper::header::{ HeaderName , HeaderValue };
 
-use crate::config::Settings;
-
 /// Which group of addresses a path belongs to. The headers follow from it alone, so
 /// an answer that is an error has them too.
 #[ derive( Clone , Copy , Debug , PartialEq , Eq ) ]
@@ -13,7 +11,7 @@ pub enum PathKind<'a> {
 	Library ,
 	/// With the start of its address, up to and including the / after its secret.
 	PageFile( &'a str ) ,
-	/// The API, the health check, and everything unknown under /_host/.
+	/// The API, the sealed connection, the health check, and everything unknown under /_host/.
 	Other ,
 }
 
@@ -52,7 +50,7 @@ fn page_files( path: &str ) -> Option<&str> {
 }
 
 /// Puts on an answer everything that depends only on its address.
-pub fn set_headers( headers: &mut HeaderMap , path: &str , settings: &Settings ) {
+pub fn set_headers( headers: &mut HeaderMap , path: &str , address: &str , https: bool ) {
 	let kind = kind_of( path );
 	let mut set = |name: &'static str , value: &str| {
 		// The address was checked at the start and the path just now.
@@ -63,12 +61,11 @@ pub fn set_headers( headers: &mut HeaderMap , path: &str , settings: &Settings )
 	set( "x-content-type-options" , "nosniff" );
 	set( "x-robots-tag" , "noindex, nofollow" );
 	set( "referrer-policy" , "no-referrer" );
-	if settings.https {
+	if https {
 		// One year, and not for other names: the domain is shared with other apps.
 		set( "strict-transport-security" , "max-age=31536000" );
 	}
 
-	let address = &settings.address;
 	match kind {
 		PathKind::ShellPage => {
 			set( "content-security-policy" , &shell_policy( address ) );

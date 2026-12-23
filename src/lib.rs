@@ -4,6 +4,7 @@
 pub mod apps;
 pub mod collections;
 pub mod config;
+pub mod connection;
 pub mod control;
 pub mod docs;
 pub mod encryption;

@@ -4,7 +4,8 @@ use std::time::{ Duration , Instant };
 use jiff::Timestamp;
 use serde_json::{ Value , json };
 
-use super::client::{ Answer , call , send_to };
+use super::client::{ Answer , send_to };
+use super::line::with_key;
 use super::sign_in::{ Browser , with_app };
 use super::{ HOME , Host };
 use crate::log::tests::LINES;
@@ -15,6 +16,7 @@ const ACTION: &str = "c1a7a1de-0d0b-4a53-8a53-1d1f3b1f0f77";
 /// The test app's first page, opened.
 struct Page {
 	host: Host ,
+	browser: Browser ,
 	key: String ,
 }
 
@@ -22,14 +24,15 @@ impl Page {
 	fn open() -> Self {
 		let host = with_app();
 		let input = json!( { "path": "/test" } );
-		let opened = Browser::signed_in( &host ).send( &host , HOME , "session.open_page" , &input );
+		let browser = Browser::signed_in( &host );
+		let opened = browser.send( &host , HOME , "session.open_page" , &input );
 		let key = opened.envelope()[ "result" ][ "key" ].as_str().unwrap().to_owned();
-		Self { host , key }
+		Self { host , browser , key }
 	}
 
 	fn send( &self , body: &Value ) -> Answer {
-		let key = format!( "Bearer {}" , self.key );
-		call( &self.host , &[ ( "Authorization" , &key ) ] , &body.to_string() )
+		let body = with_key( &body.to_string() , &self.key );
+		self.browser.ask( &self.host , &[ ( "Origin" , HOME ) ] , &body )
 	}
 
 	fn call( &self , lambda: &str , input: &Value ) -> Answer {
@@ -89,19 +92,20 @@ fn what_a_lambda_gets() {
 	} );
 	assert_eq!( result[ "around" ] , around );
 
-	// Its key ended with it, on both ports.
+	// Its key ended with it.
 	let key = format!( "Bearer {}" , context[ "key" ].as_str().unwrap() );
 	let body = json!( { "verb": "host.describe" } ).to_string();
 	let headers = [ ( "Content-Type" , "application/json" ) , ( "Authorization" , &*key ) ];
-	let late = send_to( page.host.lambda_port , "POST" , "/_host/api" , &headers , &body );
+	let late = send_to( page.host.lambda_port , "POST" , "/_host/api" , &headers , body.as_bytes() );
 	assert_eq!( late.code() , "key_expired" );
-	assert_eq!( call( &page.host , &[ ( "Authorization" , &key ) ] , &body ).code() , "key_expired" );
 
 	// Without input it is an empty object, and it can be any other value.
 	let none =
 		page.send( &json!( { "verb": "lambdas.call" , "input": { "lambda": "lambdas/echo" } } ) );
 	assert_eq!( none.envelope()[ "result" ][ "input" ] , json!( {} ) );
 	assert_eq!( page.call( "lambdas/echo" , &json!( [ 1 ] ) ).envelope()[ "result" ][ "input" ] , json!( [ 1 ] ) );
+	let page = Page { key: context[ "key" ].as_str().unwrap().to_owned() , ..page };
+	assert_eq!( page.send( &json!( { "verb": "host.describe" } ) ).code() , "key_expired" );
 }
 
 #[ test ]
@@ -112,16 +116,14 @@ fn the_port_for_lambdas_takes_only_their_keys() {
 		let mut all = vec![ ( "Content-Type" , "application/json" ) ];
 		all.extend( headers );
 		let body = json!( { "verb": verb , "input": { "link": "x" } } ).to_string();
-		send_to( port , "POST" , "/_host/api" , &all , &body )
+		send_to( port , "POST" , "/_host/api" , &all , body.as_bytes() )
 	};
 	let owner = Browser::signed_in( &page.host );
 	let cookie = format!( "__Host-lambda={}" , owner.cookie );
 	for verb in [ "links.look" , "links.use" , "session.me" , "host.describe" ] {
-		assert_eq!(
-			ask( &[ ( "Origin" , HOME ) , ( "Cookie" , &cookie ) ] , verb ).code() ,
-			"not_signed_in" ,
-			"{verb}"
-		);
+		assert_eq!( ask( &[ ( "Cookie" , &cookie ) ] , verb ).code() , "not_signed_in" , "{verb}" );
+		// No site is at this address, so a browser cannot be right here.
+		assert_eq!( ask( &[ ( "Origin" , HOME ) , ( "Cookie" , &cookie ) ] , verb ).code() , "wrong_origin" );
 	}
 	let page_key = format!( "Bearer {}" , page.key );
 	assert_eq!( ask( &[ ( "Authorization" , &page_key ) ] , "host.describe" ).code() , "not_allowed" );
@@ -132,7 +134,7 @@ fn the_port_for_lambdas_takes_only_their_keys() {
 		"not_allowed"
 	);
 	for path in [ "/" , "/_host/health" , "/test" ] {
-		assert_eq!( send_to( port , "GET" , path , &[] , "" ).status , 404 , "{path}" );
+		assert_eq!( send_to( port , "GET" , path , &[] , b"" ).status , 404 , "{path}" );
 	}
 }
 
@@ -245,7 +247,7 @@ fn many_at_once() {
 		thread::sleep( Duration::from_millis( 300 ) );
 		let refused = page.send( &short );
 		assert_eq!( error( &refused ).1 , "too_many_requests" );
-		assert!( !refused.header( "Retry-After" ).is_empty() );
+		assert!( refused.envelope()[ "error" ][ "retry_after" ].is_number() );
 		for answer in waiting.map( |one| one.join().unwrap() ) {
 			assert_eq!( error( &answer ) , ( 500 , "timed_out".into() , "host".into() ) );
 		}

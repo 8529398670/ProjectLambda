@@ -163,6 +163,12 @@ impl SignKey {
 		Self( SigningKey::from_bytes( &seed.0 ) )
 	}
 
+	/// The key of a device in a test. Real ones are made in browsers.
+	#[ cfg( test ) ]
+	pub fn random() -> Self {
+		Self::from_seed( &Key::random() )
+	}
+
 	#[ must_use ]
 	pub fn public( &self ) -> SignPublicKey {
 		SignPublicKey( self.0.verifying_key() )

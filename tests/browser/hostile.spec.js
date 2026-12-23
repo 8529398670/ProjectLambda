@@ -13,7 +13,7 @@ test( "it cannot read the shell, its storage or its cookies" , async ( { owner }
 
 test( "it cannot call the host itself" , async ( { owner , host } ) => {
 	const frame = await open( owner );
-	const calls = callsOf( owner );
+	const calls = await callsOf( owner );
 	const got = await frame.evaluate( ( address ) => callHost( address ) , host.address );
 	delete got.beacon;
 	expect( new Set( Object.values( got ) ) , JSON.stringify( got ) ).toEqual( new Set( [ "failed" ] ) );
@@ -27,7 +27,7 @@ test( "it cannot call the host itself" , async ( { owner , host } ) => {
 test( "the shell gives it no key and none of its own verbs" , async ( { owner } ) => {
 	const frame = await open( owner );
 	expect( await frame.evaluate( () => Object.keys( greeting ).sort() ) ).toEqual( [ "app" , "host" , "instance" , "me" , "text" , "view" ] );
-	const calls = callsOf( owner );
+	const calls = await callsOf( owner );
 	const codes = await frame.evaluate( async () => {
 		const verbs = [ "session.new_link" , "session.me" , "session.sign_out" , "session.open_page" , "setup.finish" , "apps.list" , "links.look" , "links.use" , "" , null , {} , "constructor" ];
 		const all = await Promise.all( verbs.map( ( verb ) => ask( { verb } ) ) );

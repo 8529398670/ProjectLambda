@@ -7,11 +7,29 @@ use super::registry::{ Input , is_verb_name };
 use crate::encryption::Uuid;
 use crate::json::{ Json , Object };
 
+/// The way a request came in.
+#[ derive( Clone , Copy , Debug , PartialEq , Eq ) ]
+#[ cfg_attr( test , derive( Default ) ) ]
+pub enum Came {
+	/// Straight from a test of what is behind the connection.
+	#[ cfg( test ) ]
+	#[ default ]
+	Directly ,
+	/// Through a sealed connection, with the session whose device opened it.
+	Sealed( Option<Uuid> ) ,
+	/// Over plain HTTP, where whatever carries it can read it.
+	Plain ,
+	/// Where only lambdas can. Then nothing but a call key is good.
+	FromLambda ,
+}
+
 /// A request as it arrived, with what the way it came says about it. The
 /// dispatcher knows nothing else about HTTP.
-#[ derive( Default ) ]
 pub struct Sent {
 	pub body: Vec<u8> ,
+	pub came: Came ,
+	/// The host's address that it was sent to, which is the only good Origin.
+	pub address: String ,
 	/// The key from an `Authorization` header.
 	pub bearer: Option<String> ,
 	/// The sign-in cookie, or nothing.
@@ -22,11 +40,26 @@ pub struct Sent {
 	pub idempotency: bool ,
 	/// What the browser calls itself, or nothing.
 	pub browser: String ,
-	/// Whether it came in where only lambdas can. Then nothing but a call key is good.
-	pub from_lambda: bool ,
 	/// Uses up one of the visitor's tries at a sign-in link. It gives how long to
 	/// wait if there is none left. It is missing where nothing is counted.
 	pub take_try: Option<Box<dyn Fn() -> Option<Duration> + Send>> ,
+}
+
+#[ cfg( test ) ]
+impl Default for Sent {
+	fn default() -> Self {
+		Self {
+			body: Vec::new() ,
+			came: Came::default() ,
+			address: "https://lambda.example.com".to_owned() ,
+			bearer: None ,
+			cookie: String::new() ,
+			origin: None ,
+			idempotency: false ,
+			browser: String::new() ,
+			take_try: None ,
+		}
+	}
 }
 
 pub( super ) struct Request {

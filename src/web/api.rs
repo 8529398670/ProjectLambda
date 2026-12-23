@@ -16,9 +16,10 @@ use tokio::time::timeout;
 use super::{ Response , Server , set_retry };
 use crate::encryption::Uuid;
 use crate::log;
-use crate::wire::{ Dispatcher , Envelope , Failure , Sent };
+use crate::wire::{ Came , Dispatcher , Envelope , Failure , Sent };
 
 pub const PATH: &str = "/_host/api";
+pub( super ) const JSON: &str = "application/json";
 
 /// How long a body can take to arrive.
 const BODY_WAIT: Duration = Duration::from_secs( 60 );
@@ -36,36 +37,50 @@ impl Server {
 	pub( super ) async fn api(
 		self: Arc<Self> ,
 		visitor: String ,
+		address: String ,
 		request: Request<Incoming> ,
 	) -> Response {
-		let ( parts , body ) = match take( request , self.settings.call_size ).await {
+		let ( parts , body ) = match take( request , JSON , self.settings.call_size ).await {
 			Ok( taken ) => taken ,
 			Err( response ) => return *response ,
 		};
-		let counter = Arc::clone( &self );
 		let sent = Sent {
 			body ,
+			came: Came::Plain ,
+			address ,
 			bearer: bearer( &parts.headers ) ,
 			cookie: self.read_cookie( &parts.headers ) ,
 			origin: text_of( &parts.headers , &ORIGIN ) ,
 			idempotency: parts.headers.contains_key( "Idempotency-Key" ) ,
 			browser: text_of( &parts.headers , &USER_AGENT ).unwrap_or_default() ,
-			take_try: Some( Box::new( move || {
-				let most = counter.settings.sign_in_tries;
-				counter.limits.take( "links" , &visitor , most , Instant::now() )
-			} ) ) ,
-			from_lambda: false ,
+			take_try: Some( self.count_tries( visitor ) ) ,
 		};
 		let envelope = dispatch( &self.dispatcher , sent ).await;
 		let mut response = send( &envelope );
-		if let Some( value ) = &envelope.set_cookie {
-			let value = HeaderValue::from_str( &write_cookie( self.settings.https , value ) );
-			response.headers_mut().insert( SET_COOKIE , value.expect( "a cookie is plain text" ) );
-		}
+		self.give_cookie( &mut response , envelope.set_cookie.as_deref() );
 		response
 	}
 
-	fn read_cookie( &self , headers: &HeaderMap ) -> String {
+	/// Counts the tries at a sign-in link of one visitor.
+	pub( super ) fn count_tries(
+		self: &Arc<Self> ,
+		visitor: String ,
+	) -> Box<dyn Fn() -> Option<Duration> + Send> {
+		let counter = Arc::clone( self );
+		Box::new( move || {
+			let most = counter.settings.sign_in_tries;
+			counter.limits.take( "links" , &visitor , most , Instant::now() )
+		} )
+	}
+
+	pub( super ) fn give_cookie( &self , response: &mut Response , value: Option<&str> ) {
+		if let Some( value ) = value {
+			let value = HeaderValue::from_str( &write_cookie( self.settings.https , value ) );
+			response.headers_mut().insert( SET_COOKIE , value.expect( "a cookie is plain text" ) );
+		}
+	}
+
+	pub( super ) fn read_cookie( &self , headers: &HeaderMap ) -> String {
 		let name = cookie_name( self.settings.https );
 		headers
 			.get_all( COOKIE )
@@ -79,9 +94,10 @@ impl Server {
 	}
 }
 
-/// Reads a request of the API, or gives the answer to one that is not good.
+/// Reads a POST with one kind of body, or gives the answer to one that is not good.
 pub( super ) async fn take(
 	request: Request<Incoming> ,
+	wanted: &str ,
 	limit: u64 ,
 ) -> Result<( Parts , Vec<u8> ) , Box<Response>> {
 	// A browser asks with OPTIONS before it sends JSON to another site. That gets
@@ -93,9 +109,9 @@ pub( super ) async fn take(
 	}
 	let kind = text_of( request.headers() , &CONTENT_TYPE ).unwrap_or_default();
 	let kind = kind.split( ';' ).next().unwrap_or_default().trim();
-	if !kind.eq_ignore_ascii_case( "application/json" ) {
-		let message = "The request must be application/json.";
-		return Err( failed( Failure::bad_request( message ) ).into() );
+	if !kind.eq_ignore_ascii_case( wanted ) {
+		let message = format!( "The request must be {wanted}." );
+		return Err( failed( Failure::bad_request( &message ) ).into() );
 	}
 	let ( parts , body ) = request.into_parts();
 	match read_body( body , limit ).await {

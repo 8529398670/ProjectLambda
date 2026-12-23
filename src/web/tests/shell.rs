@@ -49,11 +49,16 @@ fn the_shell_fits_together() {
 			assert!( page.contains( &format!( "id=\"{id}\"" ) ) , "{name} wants #{id}" );
 		}
 		assert!( !script.contains( "innerHTML" ) , "{name} writes HTML" );
-		let sends = script.contains( "/_host/api" );
-		assert_eq!( sends , name == "shell/js/transport.js" , "{name} and the API" );
+		let sends =
+			[ "/_host/sealed" , "/_host/connect" , "Connection." ].map( |text| script.contains( text ) );
+		let is_line = name == "shell/js/connection.js";
+		let want = [ is_line , is_line , name == "shell/js/transport.js" ];
+		assert_eq!( sends , want , "{name} and the connection" );
+		assert!( !script.contains( "/_host/api" ) , "{name} sends without sealing" );
 	}
 	let verbs = [
 		"apps.list" ,
+		"connection.open" ,
 		"docs.batch" ,
 		"docs.create" ,
 		"docs.delete" ,

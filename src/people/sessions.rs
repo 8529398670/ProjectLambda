@@ -2,6 +2,7 @@ use anyhow::Result;
 use jiff::{ SignedDuration , Timestamp };
 use serde::{ Deserialize , Serialize };
 
+use super::device::Device;
 use super::{ People , ROLE_OWNER , read_person };
 use crate::encryption::{ SecretHash , Uuid , csrf_token };
 use crate::json::Json;
@@ -17,6 +18,7 @@ pub( super ) struct Session {
 	made: Timestamp ,
 	used: Timestamp ,
 	browser: String ,
+	pub device: Option<Device> ,
 }
 
 /// How many characters are kept of what a browser calls itself.
@@ -28,7 +30,13 @@ const RENEW_AFTER: SignedDuration = SignedDuration::from_hours( 24 );
 
 impl People {
 	/// Gives the cookie.
-	pub( super ) fn new_session( &self , tx: &WriteTx , person: Uuid , browser: &str ) -> Result<String> {
+	pub( super ) fn new_session(
+		&self ,
+		tx: &WriteTx ,
+		person: Uuid ,
+		browser: &str ,
+		device: Option<Device> ,
+	) -> Result<String> {
 		let credential = Credential::new( HOST_SCOPE );
 		let now = ( self.now )();
 		let session = Session {
@@ -37,6 +45,7 @@ impl People {
 			made: now ,
 			used: now ,
 			browser: browser.chars().take( LONGEST_BROWSER ).collect() ,
+			device ,
 		};
 		tx.put( SESSIONS , credential.id.as_bytes() , &session )?;
 		Ok( credential.reveal() )

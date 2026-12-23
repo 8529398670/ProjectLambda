@@ -22,6 +22,11 @@ impl Answer {
 		found.map_or( "" , |( _ , value )| value )
 	}
 
+	pub fn set_header( &mut self , name: &str , value: &str ) {
+		self.headers.retain( |( found , _ )| !found.eq_ignore_ascii_case( name ) );
+		self.headers.push( ( name.to_owned() , value.to_owned() ) );
+	}
+
 	pub fn text( &self ) -> &str {
 		str::from_utf8( &self.body ).unwrap()
 	}
@@ -86,7 +91,13 @@ impl Connection {
 
 /// Sends one request with a body. A header in `headers` replaces the usual one, and
 /// one without a value removes it.
-pub fn send( host: &Host , method: &str , path: &str , headers: &[ ( &str , &str ) ] , body: &str ) -> Answer {
+pub fn send(
+	host: &Host ,
+	method: &str ,
+	path: &str ,
+	headers: &[ ( &str , &str ) ] ,
+	body: &[ u8 ] ,
+) -> Answer {
 	send_to( host.port , method , path , headers , body )
 }
 
@@ -96,7 +107,7 @@ pub fn send_to(
 	method: &str ,
 	path: &str ,
 	headers: &[ ( &str , &str ) ] ,
-	body: &str ,
+	body: &[ u8 ] ,
 ) -> Answer {
 	let mut request = format!( "{method} {path} HTTP/1.1\r\nHost: x\r\n" );
 	if !body.is_empty() {
@@ -106,15 +117,15 @@ pub fn send_to(
 		request += &format!( "{name}: {value}\r\n" );
 	}
 	let mut connection = Connection::open_port( port );
-	connection.write( format!( "{request}\r\n{body}" ).as_bytes() );
+	connection.write( &[ request.as_bytes() , b"\r\n" , body ].concat() );
 	connection.read()
 }
 
 pub fn get( host: &Host , path: &str , headers: &[ ( &str , &str ) ] ) -> Answer {
-	send( host , "GET" , path , headers , "" )
+	send( host , "GET" , path , headers , b"" )
 }
 
-/// Calls the API. Without other headers it is a page of the host itself.
+/// Calls the API without sealing. Without other headers it is a page of the host itself.
 pub fn call( host: &Host , headers: &[ ( &str , &str ) ] , body: &str ) -> Answer {
 	let usual = [ ( "Content-Type" , "application/json" ) , ( "Origin" , HOME ) ];
 	let mut all: Vec<_> = usual
@@ -122,9 +133,5 @@ pub fn call( host: &Host , headers: &[ ( &str , &str ) ] , body: &str ) -> Answe
 		.filter( |( name , _ )| !headers.iter().any( |( other , _ )| other == name ) )
 		.collect();
 	all.extend( headers );
-	send( host , "POST" , "/_host/api" , &all , body )
-}
-
-pub fn call_as_page( host: &Host , body: &str ) -> Answer {
-	call( host , &[ ( "Authorization" , "Bearer page-key" ) ] , body )
+	send( host , "POST" , "/_host/api" , &all , body.as_bytes() )
 }

@@ -327,6 +327,33 @@ fn known_boxes() {
 	assert_eq!( lines( &known , "boxes" ).len() , 2 );
 }
 
+#[ test ]
+fn known_handshakes() {
+	let known = vectors();
+	for line in lines( &known , "handshakes" ) {
+		let host = BoxKey::from_seed( &key( line , "host_secret" ) );
+		let one_time = BoxKey::from_seed( &key( line , "one_time_secret" ) );
+		let share = |to: &BoxKey , randomness: &str| {
+			to.public().share_from( &raw( line , randomness ).try_into().unwrap() )
+		};
+		let ( first_carrier , first ) = share( &host , "first_randomness" );
+		let ( second_carrier , second ) = share( &one_time , "second_randomness" );
+		let sent = [ &[ 1 ] , one_time.public().as_bytes() , &first_carrier ].concat();
+		let connection = uuid( &line[ "connection" ] );
+		let answered = [ &connection.0[ .. ] , &second_carrier ].concat();
+		assert_eq!( ( &sent , &answered ) , ( &raw( line , "sent" ) , &raw( line , "answered" ) ) );
+		assert!( host.receive( &first_carrier ).unwrap() == first );
+		assert!( one_time.receive( &second_carrier ).unwrap() == second );
+
+		let made = ConnectionKeys::new( &host.public() , &sent , &answered , &first , &second );
+		assert_eq!( made.hash.to_vec() , raw( line , "hash" ) );
+		assert!( made.to_host.0 == key( line , "to_host" ) );
+		assert!( made.to_shell.0 == key( line , "to_shell" ) );
+		assert!( !format!( "{made:?}" ).contains( &text( line , "to_host" )[ ..8 ] ) );
+	}
+	assert_eq!( lines( &known , "handshakes" ).len() , 2 );
+}
+
 /// The statements are put together by the host's own functions, and have to give the
 /// bytes that libsodium signed.
 #[ test ]

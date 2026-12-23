@@ -2,6 +2,7 @@
 //! in, and the links and sessions they sign in with.
 
 mod accounts;
+mod device;
 mod instances;
 mod links;
 mod sessions;
@@ -24,11 +25,11 @@ pub use accounts::Member;
 pub use instances::Instance;
 pub use links::Link;
 
-use crate::encryption::{ HostKeys , Uuid , good_csrf_token };
+use crate::encryption::{ HostKeys , SignPublicKey , Uuid , good_csrf_token };
 use crate::keys::{ CallKeys , Credential , PageKeys };
 use crate::log;
 use crate::store::{ Database , PEOPLE , SESSIONS , Tx };
-use crate::wire::{ Caller , Callers , Failure , SignedIn };
+use crate::wire::{ Caller , Callers , Came , Failure , SignedIn };
 
 /// One human being. There is one record for each, above all instances.
 #[ derive( Clone , Debug , Default , Serialize , Deserialize ) ]
@@ -104,12 +105,18 @@ impl People {
 }
 
 impl Callers for People {
-	fn by_key( &self , key: &str ) -> Result<Caller , Failure> {
+	fn by_key( &self , key: &str , came: Came ) -> Result<Caller , Failure> {
 		// It ends with its call, also when the person has signed out.
 		if let Some( reach ) = self.call_keys.find( key ) {
 			return Ok( Caller::Lambda( reach ) );
 		}
 		let found = self.page_keys.find( key , ( self.now )() ).ok_or_else( Failure::key_expired )?;
+		// In any other browser it is a copy.
+		if let Came::Sealed( session ) = came
+			&& session != Some( found.session )
+		{
+			return Err( Failure::key_expired() );
+		}
 		// However a session ends, its keys end with it.
 		match self.person_of( found.session ) {
 			Ok( Some( _ ) ) => Ok( Caller::Page( found.reach ) ) ,
@@ -128,6 +135,12 @@ impl Callers for People {
 		Ok( session
 			.filter( |session| credential.matches( &session.hash ) )
 			.map( |session| SignedIn { session: credential.id , person: session.person } ) )
+	}
+
+	fn device_of( &self , session: Uuid ) -> Result<Option<SignPublicKey>> {
+		let found: Option<sessions::Session> =
+			self.database.view( |tx| tx.get( SESSIONS , session.as_bytes() ) )?;
+		found.and_then( |session| session.device ).map( |device| device.signer() ).transpose()
 	}
 
 	fn good_csrf( &self , signed_in: &SignedIn , token: &str ) -> bool {

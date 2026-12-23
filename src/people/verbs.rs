@@ -3,6 +3,7 @@ use std::sync::Arc;
 use anyhow::Result;
 
 use super::People;
+use super::device::Device;
 use crate::json::Json;
 use crate::names;
 use crate::wire::{ Call , Failure , Input , Kind , Registry , Verb };
@@ -24,7 +25,7 @@ impl People {
 				people.look( input.text( "link" )? , call )
 			} ) ,
 			( anyone( "links.use" , true ) , |people , call , input| {
-				people.use_link( input.text( "link" )? , call )
+				people.use_link( input.text( "link" )? , Device::read( input )?.as_ref() , call )
 			} ) ,
 			(
 				Verb {

@@ -4,8 +4,8 @@ use std::sync::Arc;
 use anyhow::Result;
 use jiff::Timestamp;
 
-use super::Failure;
-use crate::encryption::Uuid;
+use super::{ Came , Failure };
+use crate::encryption::{ SignPublicKey , Uuid };
 use crate::json::{ Json , Object };
 
 /// A kind of caller.
@@ -78,8 +78,9 @@ pub trait Callers: Send + Sync {
 	///
 	/// # Errors
 	///
-	/// `key_expired` for any key that is not good, whatever is wrong with it.
-	fn by_key( &self , key: &str ) -> Result<Caller , Failure>;
+	/// `key_expired` for any key that is not good, whatever is wrong with it. A page
+	/// key is good only through a connection of the session it was made for.
+	fn by_key( &self , key: &str , came: Came ) -> Result<Caller , Failure>;
 
 	/// Finds who is signed in with a cookie, if anyone is.
 	///
@@ -87,6 +88,14 @@ pub trait Callers: Send + Sync {
 	///
 	/// Those of the disk.
 	fn by_cookie( &self , cookie: &str ) -> Result<Option<SignedIn>>;
+
+	/// Finds the key that a session's device signs with. There is none if the session
+	/// has ended or was made without one.
+	///
+	/// # Errors
+	///
+	/// Those of the disk.
+	fn device_of( &self , session: Uuid ) -> Result<Option<SignPublicKey>>;
 
 	/// Whether the token belongs to the session.
 	fn good_csrf( &self , signed_in: &SignedIn , token: &str ) -> bool;

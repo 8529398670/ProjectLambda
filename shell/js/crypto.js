@@ -330,6 +330,51 @@ const Crypt = {
 		return this.hash( secret , this.utf8( "box" ) , new Uint8Array( 1 ) , carrier , publicKey );
 	},
 
+	// The sealed connection.
+
+	// connectionKeys gives what both ends of a connection know once it is open: a key
+	// for each direction, and the hash that stands for everything sent to open it.
+	connectionKeys( hostKey , sent , answered , first , second ) {
+		this.needsToWork();
+		const zero = new Uint8Array( 1 );
+		const hash = this.hash( null , this.utf8( "connection" ) , zero , this.bytes( hostKey , 1216 ) , sent , answered );
+		const key = ( label ) => this.hash( this.bytes( first , 32 ) , this.utf8( label ) , zero , this.bytes( second , 32 ) , hash );
+		return { hash , toHost: key( "wire.to-host" ) , toShell: key( "wire.to-shell" ) };
+	},
+
+	// The keys of this device.
+
+	// newDevice makes them. The secret is sealed by a key that no script can read, and
+	// the signing key is one that no script can read either. The browser can save both
+	// as they are.
+	async newDevice() {
+		this.needsToWork();
+		const secret = this.random( 32 );
+		try {
+			const lock = await crypto.subtle.generateKey( { name: "AES-GCM" , length: 256 } , false , [ "encrypt" , "decrypt" ] );
+			const nonce = this.random( 12 );
+			const sealed = new Uint8Array( await crypto.subtle.encrypt( { name: "AES-GCM" , iv: nonce } , lock , secret ) );
+			const { publicKey , privateKey } = await crypto.subtle.generateKey( "Ed25519" , false , [ "sign" , "verify" ] );
+			return {
+				box: this.pairFrom( secret ).publicKey,
+				sign: new Uint8Array( await crypto.subtle.exportKey( "raw" , publicKey ) ),
+				saved: { signer: privateKey , lock , nonce , sealed },
+			};
+		} finally {
+			this.wipe( secret );
+		}
+	},
+
+	// base64 writes bytes for a request, as the host reads them.
+	base64( bytes ) {
+		return sodium.to_base64( bytes , sodium.base64_variants.URLSAFE_NO_PADDING );
+	},
+
+	// uuidText is the other way round from uuid.
+	uuidText( bytes ) {
+		return sodium.to_hex( this.bytes( bytes , 16 ) ).replace( /^(.{8})(.{4})(.{4})(.{4})/ , "$1-$2-$3-$4-" );
+	},
+
 	// Signing. WebCrypto does it, because it is much faster than the library.
 
 	// signer makes the signing pair that follows from a secret. No script can read the

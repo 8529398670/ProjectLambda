@@ -1,32 +1,63 @@
+use std::sync::{ Arc , OnceLock };
+
 use regex::Regex;
 use serde_json::{ Value , json };
 
-use super::client::{ Answer , call };
+use super::client::Answer;
+use super::line::{ Line , new_device };
 use super::{ HOME , Host , Setup };
+use crate::encryption::SignKey;
 use crate::log::tests::LINES;
 use crate::web::api::write_cookie;
 
-#[ derive( Default ) ]
+#[ derive( Clone , Default ) ]
 pub struct Browser {
 	pub cookie: String ,
 	pub csrf: String ,
+	device: Option<Arc<SignKey>> ,
+	/// Its connection, once it has one.
+	line: OnceLock<Arc<Line>> ,
 }
 
 impl Browser {
 	pub fn send( &self , host: &Host , origin: &str , verb: &str , input: &Value ) -> Answer {
 		let body = json!( { "verb": verb , "input": input , "csrf": self.csrf } ).to_string();
-		let mut cookie = format!( "other=1; __Host-lambda={}" , self.cookie );
+		self.ask( host , &[ ( "Origin" , origin ) ] , &body )
+	}
+
+	/// Sends the text of a request on the browser's connection.
+	pub fn ask( &self , host: &Host , headers: &[ ( &str , &str ) ] , body: &str ) -> Answer {
+		let cookie = self.cookie_header();
+		let line = self
+			.line
+			.get_or_init( || Arc::new( Line::open( host , &cookie , self.device.as_deref() ) ) );
+		let mut all = vec![ ( "User-Agent" , "test browser" ) , ( "Cookie" , &*cookie ) ];
+		all.extend( headers );
+		line.ask( host , &all , body )
+	}
+
+	/// The same one, before it has a connection.
+	pub fn without_line( &self ) -> Self {
+		Self { line: OnceLock::new() , ..self.clone() }
+	}
+
+	pub fn cookie_header( &self ) -> String {
 		if self.cookie.is_empty() {
-			cookie.clear();
+			return String::new();
 		}
-		let headers = [ ( "Origin" , origin ) , ( "User-Agent" , "test browser" ) , ( "Cookie" , &cookie ) ];
-		call( host , &headers , &body )
+		format!( "other=1; __Host-lambda={}" , self.cookie )
+	}
+
+	pub fn device( &self ) -> &SignKey {
+		self.device.as_deref().unwrap()
 	}
 
 	pub fn signed_in( host: &Host ) -> Self {
-		let mut browser = Self::default();
-		let answer = browser.send( host , HOME , "links.use" , &json!( { "link": link( host ) } ) );
-		browser.cookie = given_cookie( &answer ).unwrap();
+		let ( device , told ) = new_device();
+		let input = json!( { "link": link( host ) , "device": told } );
+		let answer = Self::default().send( host , HOME , "links.use" , &input );
+		let cookie = given_cookie( &answer ).unwrap();
+		let mut browser = Self { cookie , device: Some( device ) , ..Self::default() };
 		let me = browser.send( host , HOME , "session.me" , &json!( {} ) ).envelope();
 		me[ "result" ][ "csrf" ].as_str().unwrap().clone_into( &mut browser.csrf );
 		browser
@@ -41,7 +72,11 @@ fn given_cookie( answer: &Answer ) -> Option<String> {
 }
 
 pub fn link( host: &Host ) -> String {
-	host.people.owner_link().unwrap().address.split_once( "#link=" ).unwrap().1.to_owned()
+	secret_of( &host.people.owner_link().unwrap().address ).to_owned()
+}
+
+fn secret_of( address: &str ) -> &str {
+	address.split_once( "#link=" ).unwrap().1.split_once( "&host=" ).unwrap().0
 }
 
 pub fn set_up() -> Host {
@@ -75,7 +110,10 @@ fn cookies_come_and_go() {
 	let out = owner.send( &host , HOME , "session.sign_out" , &json!( {} ) );
 	let removed = "__Host-lambda=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0";
 	assert_eq!( ( out.status , out.header( "Set-Cookie" ) ) , ( 200 , removed ) );
-	assert_eq!( owner.send( &host , HOME , "session.me" , &json!( {} ) ).code() , "not_signed_in" );
+	assert_eq!(
+		owner.without_line().send( &host , HOME , "session.me" , &json!( {} ) ).code() ,
+		"not_signed_in"
+	);
 
 	let development = "lambda=a.b.c; Path=/; HttpOnly; SameSite=Lax; Max-Age=34560000";
 	assert_eq!( write_cookie( false , "a.b.c" ) , development );
@@ -100,7 +138,7 @@ fn every_cookie_verb_needs_the_origin_and_the_token() {
 			assert_eq!( code , "wrong_origin" , "{verb} from {origin}" );
 		}
 		for token in [ "" , "wrong" , &other.csrf , &format!( "{}a" , browser.csrf ) ] {
-			let wrong = Browser { cookie: browser.cookie.clone() , csrf: token.to_owned() };
+			let wrong = Browser { csrf: token.to_owned() , ..browser.clone() };
 			let want = if changes { "bad_csrf" } else { "" };
 			assert_eq!( wrong.send( host , HOME , verb , &input ).code() , want , "{verb} with {token}" );
 		}
@@ -118,7 +156,7 @@ fn tries_at_links() {
 	}
 	let refused = wrong();
 	assert_eq!( refused.code() , "too_many_requests" );
-	assert!( !refused.header( "Retry-After" ).is_empty() );
+	assert!( refused.envelope()[ "error" ][ "retry_after" ].is_number() );
 	assert_eq!( owner.send( &host , HOME , "session.me" , &json!( {} ) ).code() , "" );
 }
 
@@ -131,7 +169,7 @@ fn no_link_cookie_or_name_in_the_log() {
 	let made = owner.send( &host , HOME , "session.new_link" , &json!( {} ) ).envelope();
 	let made = made[ "result" ][ "link" ].as_str().unwrap();
 	assert!( made.starts_with( "https://lambda.example.com/_host/sign-in#link=host." ) );
-	let secret = made.split_once( "#link=" ).unwrap().1;
+	let secret = secret_of( made );
 	let lines = LINES.lock().unwrap();
 	for private in [ &link , &owner.cookie , &owner.csrf , secret , "Sam" , "test browser" , "#link" ] {
 		assert!( !lines.iter().any( |line| line.contains( private ) ) , "the log has {private}" );

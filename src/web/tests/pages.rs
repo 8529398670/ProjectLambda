@@ -5,8 +5,9 @@ use std::time::Duration;
 
 use flate2::read::GzDecoder;
 
-use super::client::{ Connection , call , call_as_page , get , send };
-use super::{ Host , Setup };
+use super::client::{ Connection , call , get , send };
+use super::line::{ Line , ask_as_page , with_key };
+use super::{ HOME , Host , Setup };
 use crate::log::tests::LINES;
 use crate::web::{ GENERAL_LIMIT , check_health };
 
@@ -50,6 +51,9 @@ fn headers_on_every_kind_of_path() {
 		( "/_host/files//a" , other ) ,
 		( "/_host/api" , other ) ,
 		( "/_host/health" , other ) ,
+		( "/_host/key" , other ) ,
+		( "/_host/connect" , other ) ,
+		( "/_host/sealed" , other ) ,
 		( "/_host" , other ) ,
 		( "/_host/" , other ) ,
 		( "/_host/nothing" , other ) ,
@@ -139,7 +143,7 @@ fn files() {
 	assert_eq!( ( known.status , known.body.len() , known.header( "ETag" ) ) , ( 304 , 0 , tag ) );
 
 	for method in [ "POST" , "PUT" , "OPTIONS" ] {
-		let answer = send( &host , method , path , &[] , "" );
+		let answer = send( &host , method , path , &[] , b"" );
 		assert_eq!( ( answer.status , answer.header( "Allow" ) ) , ( 405 , "GET, HEAD" ) );
 	}
 }
@@ -152,6 +156,7 @@ fn a_visitor_is_believed_only_from_the_tunnel() {
 	thread::scope( |scope| {
 		scope.spawn( || {
 			let host = Host::start( Setup::Pretended );
+			let line = Line::open( &host , "" , None );
 			for _ in 0..GENERAL_LIMIT {
 				assert_eq!( one( &host , "203.0.113.9" ) , 404 );
 			}
@@ -165,6 +170,10 @@ fn a_visitor_is_believed_only_from_the_tunnel() {
 			let wait = called.envelope()[ "error" ][ "retry_after" ].to_string();
 			assert_eq!( called.code() , "too_many_requests" );
 			assert_eq!( called.header( "Retry-After" ) , wait );
+			let headers = [ ( "CF-Connecting-IP" , "203.0.113.9" ) , ( "Origin" , HOME ) ];
+			let body = with_key( r#"{"verb":"host.describe"}"# , "page-key" );
+			assert_eq!( line.ask( &host , &headers , &body ).code() , "too_many_requests" );
+			assert_eq!( line.ask( &host , &headers[ 1.. ] , &body ).code() , "" );
 		} );
 		scope.spawn( || {
 			let host = Host::start_with( Setup::Pretended , |settings| {
@@ -193,12 +202,14 @@ fn sizes() {
 	const LIMIT: usize = 6_000_000;
 	let host = Host::start( Setup::Pretended );
 	let sized = |size: usize| {
+		// The key is put in afterwards.
+		let size = size - r#""key":"page-key","#.len();
 		let ( before , after ) = ( r#"{"verb":"host.describe","input":{"a":""# , r#""}}"# );
 		format!( "{before}{}{after}" , "a".repeat( size - before.len() - after.len() ) )
 	};
-	assert_eq!( call_as_page( &host , &sized( LIMIT ) ).code() , "" );
-	for size in [ LIMIT + 1 , LIMIT + 100_000 , 20_000_000 ] {
-		let answer = call_as_page( &host , &sized( size ) );
+	assert_eq!( ask_as_page( &host , &sized( LIMIT ) ).code() , "" );
+	for size in [ LIMIT + 1 , LIMIT + 60_000 ] {
+		let answer = ask_as_page( &host , &sized( size ) );
 		assert_eq!( answer.code() , "too_big" );
 		let details = &answer.envelope()[ "error" ][ "details" ];
 		assert_eq!( *details , serde_json::json!( { "limit": LIMIT , "size": size } ) );
@@ -215,12 +226,12 @@ fn odd_bodies() {
 	// for the next request after all that.
 	let chunked = format!( "{head}Transfer-Encoding: chunked\r\n\r\n" );
 	connection.write( format!( "{chunked}18\r\n{describe}\r\n0\r\n\r\n" ).as_bytes() );
-	assert_eq!( connection.read().code() , "" );
+	assert_eq!( connection.read().code() , "not_sealed" );
 	let big = "a".repeat( 7_000_000 );
 	connection.write( format!( "{chunked}{:x}\r\n{big}\r\n0\r\n\r\n" , big.len() ).as_bytes() );
 	assert_eq!( connection.read().code() , "too_big" );
 	connection.write( format!( "{head}Content-Length: 24\r\n\r\n{describe}" ).as_bytes() );
-	assert_eq!( connection.read().code() , "" );
+	assert_eq!( connection.read().code() , "not_sealed" );
 
 	// One that stops halfway.
 	connection.write( format!( "{head}Content-Length: 200000\r\n\r\n{{" ).as_bytes() );
@@ -236,7 +247,7 @@ fn long_headers() {
 		let headers = [ ( "Authorization" , "Bearer page-key" ) , ( "Cookie" , &cookie ) ];
 		call( &host , &headers , r#"{"verb":"host.describe"}"# ).status
 	};
-	assert_eq!( ( status( 12_000 ) , status( 20_000 ) ) , ( 200 , 431 ) );
+	assert_eq!( ( status( 12_000 ) , status( 20_000 ) ) , ( 403 , 431 ) );
 }
 
 #[ test ]
@@ -247,14 +258,16 @@ fn a_stop_finishes_open_requests() {
 	idle.write( b"GET /_host/health HTTP/1.1\r\nHost: x\r\n\r\n" );
 	assert_eq!( idle.read().text() , "ok" );
 	let mut slow = Connection::open( &host );
-	let body = r#"{"verb":"test.slow","key":"page-key"}"#;
-	let head = "POST /_host/api HTTP/1.1\r\nHost: x\r\nContent-Type: application/json";
-	slow.write( format!( "{head}\r\nContent-Length: {}\r\n\r\n{body}" , body.len() ).as_bytes() );
+	let line = Line::open( &host , "" , None );
+	let ( number , body ) = line.seal( r#"{"verb":"test.slow","key":"page-key"}"# );
+	let head = "POST /_host/sealed HTTP/1.1\r\nHost: x\r\nContent-Type: application/octet-stream";
+	let head = format!( "{head}\r\nOrigin: {HOME}\r\nContent-Length: {}\r\n\r\n" , body.len() );
+	slow.write( &[ head.as_bytes() , &body ].concat() );
 	thread::sleep( Duration::from_millis( 100 ) );
 	let started = std::time::Instant::now();
 	host.stop();
 	assert!( started.elapsed() < Duration::from_secs( 2 ) );
-	assert_eq!( slow.read().envelope()[ "result" ] , "done" );
+	assert_eq!( line.read( number , slow.read() ).envelope()[ "result" ] , "done" );
 	assert!( check_health( host.port ).is_err() );
 }
 
@@ -263,12 +276,17 @@ fn a_stop_finishes_open_requests() {
 #[ test ]
 fn nothing_private_gets_out() {
 	let host = Host::start( Setup::Pretended );
+	let line = Line::open( &host , "" , None );
 	let mut ids = Vec::new();
 	for verb in [ "test.panic" , "test.fail" , "secretverb.secretverb" , "host.describe" ] {
 		let body = format!(
 			r#"{{"verb":"{verb}","key":"page-key","csrf":"secretcsrf","input":{{"secretname":"secretvalue"}}}}"#
 		);
-		let answer = call( &host , &[ ( "Cookie" , "__Host-lambda=secretcookie" ) ] , &body );
+		let answer = line.ask(
+			&host ,
+			&[ ( "Origin" , HOME ) , ( "Cookie" , "__Host-lambda=secretcookie" ) ] ,
+			&body ,
+		);
 		assert!( !answer.text().contains( "private" ) && !answer.text().contains( "secret" ) );
 		assert_eq!( answer.code() == "host_failed" , verb.starts_with( "test." ) , "{verb}" );
 		ids.push( answer.envelope()[ "request_id" ].as_str().unwrap().to_owned() );

@@ -50,6 +50,19 @@ async function tryAll( known ) {
 		// Safari's signatures differ each time, so a new one is checked and not compared.
 		if ( !await Crypt.check( signer.publicKey , label , tied , await Crypt.sign( signer.key , label , tied ) ) ) wrong.push( `signing ${label}` );
 	}
+	for ( const line of known.handshakes ) {
+		const [ host , oneTime ] = [ line.host_secret , line.one_time_secret ].map( ( secret ) => Crypt.boxPair( hex( secret ) ) );
+		const first = Crypt.shareFrom( hex( line.first_randomness ) , host.publicKey );
+		const second = Crypt.shareFrom( hex( line.second_randomness ) , oneTime.publicKey );
+		const sent = Crypt.join( Uint8Array.of( 1 ) , oneTime.publicKey , first.carrier );
+		const answered = Crypt.join( Crypt.uuid( line.connection ) , second.carrier );
+		same( "what the shell sends" , sent , line.sent );
+		same( "what the host answers" , answered , line.answered );
+		const keys = Crypt.connectionKeys( host.publicKey , sent , answered , first.secret , Crypt.receive( oneTime , second.carrier ) );
+		same( "the hash of a connection" , keys.hash , line.hash );
+		same( "the key to the host" , keys.toHost , line.to_host );
+		same( "the key to the shell" , keys.toShell , line.to_shell );
+	}
 	return wrong;
 }
 
@@ -57,7 +70,7 @@ test( "the shell gives every known answer" , async ( { page } ) => {
 	await opened( page );
 	expect( await page.evaluate( () => Crypt.trouble ) ).toBe( "" );
 	await expect( page.locator( "#crypt-problem" ) ).toBeHidden();
-	expect( known.subkeys.length + known.sealed.length + known.boxes.length + known.signatures.length ).toBe( 29 );
+	expect( known.subkeys.length + known.sealed.length + known.boxes.length + known.signatures.length + known.handshakes.length ).toBe( 31 );
 	expect( await page.evaluate( tryAll , known ) ).toEqual( [] );
 	const labels = await page.evaluate( () => [ Object.keys( Crypt.sealed ) , Object.keys( Crypt.signed ) ] );
 	expect( new Set( labels[ 0 ] ) ).toEqual( new Set( [ ...known.sealed , ...known.boxes ].map( ( line ) => line.label ) ) );

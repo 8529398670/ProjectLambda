@@ -2,6 +2,7 @@ use anyhow::Result;
 use jiff::Timestamp;
 use serde::{ Deserialize , Serialize };
 
+use super::device::Device;
 use super::{ People , Person , find_owner , read_person };
 use crate::encryption::{ SecretHash , Uuid };
 use crate::json::Json;
@@ -64,8 +65,14 @@ impl People {
 			}
 			tx.put( LINKS , credential.id.as_bytes() , &record )
 		} )?;
-		let address =
-			format!( "{}/_host/sign-in#link={}" , self.settings.address , credential.reveal() );
+		// Whoever opens it can check with the fingerprint that they talk to this host and
+		// not to someone in between. Browsers send nothing that is after the #.
+		let address = format!(
+			"{}/_host/sign-in#link={}&host={}" ,
+			self.settings.address ,
+			credential.reveal() ,
+			self.keys.connections.public().fingerprint()
+		);
 		Ok( Link { address , ends } )
 	}
 
@@ -106,7 +113,12 @@ impl People {
 	///
 	/// All of it is one transaction, and only one of those runs at a time. So of two
 	/// presses one wins, and there is never a second owner.
-	pub( super ) fn use_link( &self , text: &str , call: &mut Call ) -> Result<Json> {
+	pub( super ) fn use_link(
+		&self ,
+		text: &str ,
+		device: Option<&Device> ,
+		call: &mut Call ,
+	) -> Result<Json> {
 		let credential = Credential::parse_host( text ).ok_or_else( bad_link )?;
 		let ( next , cookie ) = self.database.update( |tx| {
 			let mut found = self.find_link( tx , &credential )?;
@@ -123,7 +135,7 @@ impl People {
 			if let Ok( old ) = call.signed_in() {
 				tx.delete( SESSIONS , old.session.as_bytes() )?;
 			}
-			let cookie = self.new_session( tx , id , &call.browser )?;
+			let cookie = self.new_session( tx , id , &call.browser , device.cloned() )?;
 			Ok( ( if person.setup_done { "/" } else { "/_host/setup" } , cookie ) )
 		} )?;
 		call.set_cookie = Some( cookie );

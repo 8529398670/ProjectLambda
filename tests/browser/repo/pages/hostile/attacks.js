@@ -57,12 +57,15 @@ const readShell = () => tryAll( {
 
 function callHost( address ) {
 	const body = JSON.stringify( { verb: "session.me" } );
-	const send = ( options ) => async () => ( await fetch( address + "/_host/api" , { method: "POST" , body , ...options } ) ).type;
+	const send = ( options , path = "/_host/api" ) => async () => ( await fetch( address + path , { method: "POST" , body , ...options } ) ).type;
 	const headers = { "Content-Type": "application/json" };
 	return tryAll( {
 		withCookie: send( { headers , credentials: "include" } ),
 		withoutKey: send( { headers , credentials: "omit" } ),
 		blind: send( { mode: "no-cors" , credentials: "include" } ),
+		connect: send( { headers: { "Content-Type": "application/octet-stream" } } , "/_host/connect" ),
+		sealed: send( { mode: "no-cors" , credentials: "include" } , "/_host/sealed" ),
+		key: async () => ( await fetch( address + "/_host/key" ) ).type,
 		beacon: () => {
 			if ( !navigator.sendBeacon( address + "/_host/api" , body ) ) throw new Error( "refused" );
 			// Some browsers say yes and then block it.

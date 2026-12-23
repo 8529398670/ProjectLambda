@@ -6,11 +6,9 @@ const Shell = {
 	turn: 0,
 
 	async start() {
-		// The checks of what seals docs run beside the first screen, which does not
-		// need them.
-		const checked = Crypt.start();
-		await Text.load();
-		checked.then( () => this.showTrouble() );
+		// Nothing is sent before the checks of what seals it.
+		await Promise.all( [ Crypt.start() , Text.load() ] );
+		if ( Crypt.trouble ) return this.showTrouble();
 		SignIn.start();
 		Setup.start();
 		Account.start();
@@ -23,11 +21,9 @@ const Shell = {
 		await this.open();
 	},
 
-	// showTrouble says it when this browser cannot seal or open docs. It stays there,
-	// whatever is opened.
+	// showTrouble says why this browser cannot seal or open anything.
 	showTrouble() {
 		const text = { old_browser: "crypt.old_browser" , broken: "crypt.broken" }[ Crypt.trouble ];
-		if ( !text ) return;
 		const box = document.getElementById( "crypt-problem" );
 		box.textContent = Text.get( text );
 		box.hidden = false;

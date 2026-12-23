@@ -3,8 +3,10 @@
 mod client;
 mod contract;
 mod lambdas;
+mod line;
 mod page_files;
 mod pages;
+mod sealed;
 mod shell;
 mod sign_in;
 
@@ -27,7 +29,7 @@ use super::{ Files , Server , address_for_lambdas , serve_lambdas };
 use crate::apps::Apps;
 use crate::config::{ Repo , Settings , load_file };
 use crate::docs::{ self , Docs };
-use crate::encryption::{ HostKeys , Key , Uuid };
+use crate::encryption::{ HostKeys , Key , SignPublicKey , Uuid };
 use crate::json::Json;
 use crate::lambdas::{ self as lambda_calls , Lambdas };
 use crate::people::{ self , People };
@@ -35,7 +37,8 @@ use crate::pieces::Pieces;
 use crate::runner::ProcessRunner;
 use crate::store::{ DOC_BODY , DOC_IDS , DOC_META , Database , WriteTx };
 use crate::wire::{
-	Access , Caller , Callers , Dispatcher , Failure , Kind , Limits , Reach , Registry , SignedIn , Verb ,
+	Access , Caller , Callers , Came , Dispatcher , Failure , Kind , Limits , Reach , Registry , SignedIn ,
+	Verb ,
 };
 
 const HOME: &str = "https://lambda.example.com";
@@ -91,12 +94,12 @@ impl TestCallers {
 }
 
 impl Callers for TestCallers {
-	fn by_key( &self , key: &str ) -> Result<Caller , Failure> {
+	fn by_key( &self , key: &str , came: Came ) -> Result<Caller , Failure> {
 		match key {
 			"page-key" => Ok( Caller::Page( self.reach( 1 ) ) ) ,
 			"other-page-key" => Ok( Caller::Page( self.reach( 2 ) ) ) ,
 			"lambda-key" => Ok( Caller::Lambda( self.reach( 1 ) ) ) ,
-			_ => self.people.by_key( key ) ,
+			_ => self.people.by_key( key , came ) ,
 		}
 	}
 
@@ -106,6 +109,10 @@ impl Callers for TestCallers {
 
 	fn good_csrf( &self , signed_in: &SignedIn , token: &str ) -> bool {
 		self.people.good_csrf( signed_in , token )
+	}
+
+	fn device_of( &self , session: Uuid ) -> anyhow::Result<Option<SignPublicKey>> {
+		self.people.device_of( session )
 	}
 
 	fn is_set_up( &self ) -> bool {
@@ -163,6 +170,7 @@ impl Host {
 		let pieces = Pieces::read( &repos , &database ).unwrap();
 		let mut files = files();
 		files.add_pages( &pieces ).unwrap();
+		let connection_key = keys.connections.clone();
 		let people_settings = people::Settings {
 			address: settings.address.clone() ,
 			data_dir: settings.data_dir.clone() ,
@@ -209,14 +217,19 @@ impl Host {
 			.register( &mut registry );
 		registry.add_describe( limits );
 		let callers = TestCallers { people: Arc::clone( &people ) , pretends , instance };
-		let dispatcher =
-			Arc::new( Dispatcher::new( registry , Arc::new( callers ) , &settings.address ) );
+		let dispatcher = Arc::new( Dispatcher::new( registry , Arc::new( callers ) ) );
 		let call_size = settings.call_size;
 		// It ends with the test.
 		let serving = serve_lambdas( for_lambdas , Arc::clone( &dispatcher ) , call_size , pending() );
 		runtime().spawn( serving );
 
-		let server = Arc::new( Server::new( settings , dispatcher , files , Arc::clone( &apps ) ) );
+		let server = Arc::new( Server::new(
+			settings ,
+			dispatcher ,
+			connection_key ,
+			files ,
+			Arc::clone( &apps ) ,
+		) );
 		let port = listener.local_addr().unwrap().port();
 		let ( stop , stopped ) = oneshot::channel();
 		let ended = runtime().spawn( server.serve( listener , async { drop( stopped.await ) } ) );

@@ -1,5 +1,5 @@
 // The small TodoBoard of test-apps/.
-import { callsOf , expect , frameOf , openBoard , test } from "./fixtures.js";
+import { breakCalls , callsOf , expect , frameOf , mendCalls , openBoard , test } from "./fixtures.js";
 
 const SIZES = { computer: { width: 1280 , height: 800 } , phone: { width: 375 , height: 667 } };
 
@@ -239,7 +239,7 @@ test( "a title that is HTML is shown as text" , async ( { owner } ) => {
 
 test( "a card that is not saved goes away again, with a message" , async ( { owner } ) => {
 	const { frame } = await openBoard( owner , [ { title: "Milk" } ] );
-	await owner.route( "**/_host/api" , ( route ) => ( /docs\.(set|create)/.test( route.request().postData() ) ? route.abort() : route.continue() ) );
+	await breakCalls( owner , "^docs\\.(set|create)$" );
 	const field = frame.getByRole( "textbox" , { name: "Add a card to To do" } );
 	await field.fill( "Bread" );
 	await field.press( "Enter" );
@@ -258,13 +258,13 @@ test( "a card that is not saved goes away again, with a message" , async ( { own
 
 test( "nothing is made of a card that was never saved" , async ( { owner } ) => {
 	const { frame } = await openBoard( owner , [ { title: "Milk" } ] );
-	await owner.route( "**/_host/api" , ( route ) => route.abort() );
+	await owner.route( "**/_host/sealed" , ( route ) => route.abort() );
 	const field = frame.getByRole( "textbox" , { name: "Add a card to To do" } );
 	await field.fill( "Bread" );
 	await field.press( "Enter" );
 	await expect( frame.getByRole( "alert" ) ).toContainText( "That was not saved, and the board cannot be read" );
 	await expect( titles( frame , "todo" ) ).toHaveText( [ "Milk" , "Bread" ] );
-	await owner.unroute( "**/_host/api" );
+	await owner.unroute( "**/_host/sealed" );
 	await frame.getByRole( "button" , { name: "Done: Bread" } ).click();
 	await expect( titles( frame , "todo" ) ).toHaveText( [ "Milk" ] );
 	await expect( frame.getByRole( "alert" ) ).toContainText( "That was not saved. The board shows" );
@@ -274,28 +274,28 @@ test( "nothing is made of a card that was never saved" , async ( { owner } ) => 
 test( "the message goes away once the board is read again" , async ( { owner } ) => {
 	const { frame } = await openBoard( owner , [ { title: "Milk" } ] );
 	const comeBack = () => frame.evaluate( () => document.dispatchEvent( new Event( "visibilitychange" ) ) );
-	await owner.route( "**/_host/api" , ( route ) => route.abort() );
+	await owner.route( "**/_host/sealed" , ( route ) => route.abort() );
 	await comeBack();
 	await expect( frame.getByRole( "alert" ) ).toContainText( "cannot be read" );
-	await owner.unroute( "**/_host/api" );
+	await owner.unroute( "**/_host/sealed" );
 	await comeBack();
 	await expect( frame.getByRole( "alert" ) ).toBeHidden();
 } );
 
 test( "a board that cannot be read can be tried again" , async ( { owner } ) => {
 	await openBoard( owner , [ { title: "Milk" } ] );
-	await owner.route( "**/_host/api" , ( route ) => ( route.request().postData().includes( "docs." ) ? route.abort() : route.continue() ) );
+	await breakCalls( owner , "^docs\\." );
 	await owner.goto( "/todo" );
 	const frame = owner.frameLocator( "#frame-place iframe" );
 	await expect( frame.getByRole( "alert" ) ).toContainText( "cannot be read" );
-	await owner.unroute( "**/_host/api" );
+	await mendCalls( owner );
 	await frame.getByRole( "button" , { name: "Try again" } ).click();
 	await expect( frame.locator( ".face-title" ) ).toHaveText( [ "Milk" ] );
 } );
 
 test( "a list is numbered again when there is no room between two cards" , async ( { owner } ) => {
 	const { frame } = await openBoard( owner , [ { title: "Milk" , order: 1 } , { title: "Bread" , order: 1.0000001 } , { title: "Eggs" , order: 5 } ] );
-	const calls = callsOf( owner );
+	const calls = await callsOf( owner );
 	await drag( owner , titles( frame , "todo" ).last() , titles( frame , "todo" ).nth( 1 ) );
 	await expect( titles( frame , "todo" ) ).toHaveText( [ "Milk" , "Eggs" , "Bread" ] );
 	await saved( frame );
@@ -312,7 +312,7 @@ test( "a change made elsewhere shows when the tab comes back, and stays" , async
 	} , ids[ 0 ] );
 	await expect( titles( frame , "doing" ) ).toHaveText( [ "Oat milk" ] );
 	// The field was only looked at, so closing the panel writes nothing.
-	const calls = callsOf( owner );
+	const calls = await callsOf( owner );
 	await owner.keyboard.press( "Escape" );
 	await expect( owner ).toHaveURL( "/todo" );
 	expect( calls ).toEqual( [] );

@@ -64,6 +64,12 @@ impl BoxKey {
 		Self( seed.0.into() )
 	}
 
+	/// A pair for one connection, which nothing else is ever sealed to.
+	#[ must_use ]
+	pub fn random() -> Self {
+		Self::from_seed( &Key::random() )
+	}
+
 	/// # Panics
 	///
 	/// Never: a key made from a seed has a public half.

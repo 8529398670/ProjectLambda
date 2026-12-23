@@ -1,0 +1,289 @@
+//! The sealed connection between a shell and the host. Whatever carries the traffic
+//! sees who talks to the host, when and how much, and nothing else.
+//!
+//! The shell opens one with two shared secrets, one for the host's own key and one
+//! for a key that is thrown away. After that, each request and each answer is sealed
+//! under the number of the request. The host remembers which numbers it took, so
+//! nothing is done twice, and it can say so after a connection broke.
+
+mod memory;
+mod numbers;
+#[ cfg( test ) ]
+mod tests;
+
+use std::sync::Arc;
+use std::time::{ Duration , Instant };
+
+use base64::Engine as _;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+
+use crate::encryption::{
+	BOX_PUBLIC_SIZE , BoxKey , BoxPublicKey , CARRIER_SIZE , ConnectionKeys , Statement , Uuid , Way ,
+	open_message , seal_message ,
+};
+use crate::json::Json;
+use crate::log;
+use crate::wire::{ Came , Dispatcher , Envelope , Failure , Input , Sent };
+use memory::{ Memory , State };
+
+/// The first byte of what opens a connection, which names this way of doing it.
+const FORM: u8 = 1;
+const OPENING_SIZE: usize = 1 + BOX_PUBLIC_SIZE + CARRIER_SIZE;
+
+/// What stands before a sealed request: the connection and the number.
+const PLACE_SIZE: usize = 16 + 8;
+
+const OPEN: &str = "connection.open";
+
+/// Every sealed connection of this host.
+pub struct Connections {
+	key: BoxKey ,
+	public: BoxPublicKey ,
+	dispatcher: Arc<Dispatcher> ,
+	/// The size of the biggest request, in bytes.
+	call_size: u64 ,
+	memory: Memory ,
+}
+
+/// What comes with a sealed message and is not in it.
+pub struct Outside {
+	pub address: String ,
+	pub origin: Option<String> ,
+	pub cookie: String ,
+	pub browser: String ,
+	/// How long the visitor has to wait, if they sent too much.
+	pub wait: Option<Duration> ,
+	pub take_try: Option<Box<dyn Fn() -> Option<Duration> + Send>> ,
+}
+
+/// The answer to a sealed message.
+#[ derive( Debug ) ]
+pub enum Answer {
+	Sealed {
+		body: Vec<u8> ,
+		/// As in an [`Envelope`]. Only the browser can keep it, so it stays outside.
+		set_cookie: Option<String> ,
+	} ,
+	/// There is no such connection, or not for this message. Nothing was done.
+	Ended ,
+}
+
+impl Connections {
+	#[ must_use ]
+	pub fn new( key: BoxKey , dispatcher: Arc<Dispatcher> , call_size: u64 ) -> Self {
+		let ( public , memory ) = ( key.public() , Memory::new( Instant::now() ) );
+		Self { key , public , dispatcher , call_size , memory }
+	}
+
+	/// What a shell seals the first secret to.
+	#[ must_use ]
+	pub fn public( &self ) -> &BoxPublicKey {
+		&self.public
+	}
+
+	/// Makes a connection and gives what the shell needs to work out the same keys.
+	///
+	/// # Errors
+	///
+	/// `bad_request` if it is not what a shell sends.
+	pub fn connect( &self , sent: &[ u8 ] ) -> Result<Vec<u8> , Failure> {
+		let wrong = || Failure::bad_request( "This does not open a connection." );
+		let [ FORM , rest @ .. ] = sent else { return Err( wrong() ) };
+		if sent.len() != OPENING_SIZE {
+			return Err( wrong() );
+		}
+		let ( one_time , carrier ) = rest.split_at( BOX_PUBLIC_SIZE );
+		let one_time = BoxPublicKey::read( one_time ).map_err( |_| wrong() )?;
+		let first = self.key.receive( carrier ).map_err( |_| wrong() )?;
+		let ( carrier , second ) = one_time.share();
+		let id = Uuid::random();
+		let answered = [ id.as_bytes() , &carrier ].concat();
+		let keys = ConnectionKeys::new( &self.public , sent , &answered , &first , &second );
+		self.memory.add( id , keys , Instant::now() );
+		Ok( answered )
+	}
+
+	/// Handles one sealed message. It can wait for the disk or for a lambda.
+	#[ must_use ]
+	pub fn answer( &self , message: &[ u8 ] , outside: Outside ) -> Answer {
+		self.try_answer( message , outside ).unwrap_or( Answer::Ended )
+	}
+
+	fn try_answer( &self , message: &[ u8 ] , outside: Outside ) -> Option<Answer> {
+		let ( place , sealed ) = message.split_at_checked( PLACE_SIZE )?;
+		let ( id , number ) = place.split_at( 16 );
+		let id = Uuid::from_slice( id ).ok()?;
+		let number = u64::from_be_bytes( number.try_into().ok()? );
+		let ( keys , state ) = self.memory.find( id , Instant::now() )?;
+		let request = open_message( &keys.to_host , Way::ToHost , id , number , sealed ).ok()?;
+
+		let was_session = match state {
+			State::Open( session ) => session ,
+			_ => None ,
+		};
+		let mut broken = None;
+		if let Some( session ) = was_session {
+			// With any other cookie, or none, the message is left as if it never came.
+			match self.dispatcher.callers().by_cookie( &outside.cookie ) {
+				Ok( found ) if found.is_some_and( |found| found.session == session ) => {}
+				Ok( _ ) => return None ,
+				Err( error ) => {
+					log!( "[error] the session of a connection: {error:#}" );
+					broken = Some( Failure::host_failed() );
+				}
+			}
+		}
+		if !self.memory.take( id , number , state , Instant::now() ) {
+			return None;
+		}
+
+		// From here on the number is used, so there is one sealed answer to it and never
+		// another.
+		let size = request.len() as u64;
+		let refused = broken
+			.or_else( || outside.wait.map( Failure::too_many_requests ) )
+			.or_else( || ( size > self.call_size ).then( || Failure::too_big( self.call_size , size ) ) );
+		let envelope = match refused {
+			Some( failure ) => Envelope::failed( Uuid::random() , failure ) ,
+			None if state == State::New => self.open( id , &keys , &request , outside ) ,
+			None => self.pass_on( request , was_session , outside ) ,
+		};
+		let body = envelope.write();
+		let body = seal_message( &keys.to_shell , Way::ToShell , id , number , body.as_bytes() );
+		Some( Answer::Sealed { body , set_cookie: envelope.set_cookie } )
+	}
+
+	/// Lets the dispatcher answer a request that came sealed.
+	fn pass_on( &self , body: Vec<u8> , session: Option<Uuid> , outside: Outside ) -> Envelope {
+		self.dispatcher.answer( Sent {
+			body ,
+			came: Came::Sealed( session ) ,
+			address: outside.address ,
+			bearer: None ,
+			// Nobody proved that this cookie is theirs.
+			cookie: if session.is_some() { outside.cookie } else { String::new() } ,
+			origin: outside.origin ,
+			idempotency: false ,
+			browser: outside.browser ,
+			take_try: outside.take_try ,
+		} )
+	}
+
+	/// Answers the first message of a connection.
+	fn open( &self , id: Uuid , keys: &ConnectionKeys , request: &[ u8 ] , outside: Outside ) -> Envelope {
+		let started = Instant::now();
+		let ( mut code , mut set_cookie ) = ( "-".to_owned() , None );
+		let mut request_id = Uuid::random();
+		let outcome = read_opening( request ).and_then( |opening| {
+			request_id = opening.request_id.unwrap_or( request_id );
+			let session =
+				self.session_of( opening.signature.as_deref() , keys , &outside.cookie )?;
+			let others = opening.old.iter().filter( |old| old.connection != id );
+			let taken = others.map( |old| {
+				let taken = self.memory.close( old.connection , &old.numbers );
+				Json::object( [ ( "connection" , old.connection.into() ) , ( "taken" , taken.into() ) ] )
+			} );
+			let taken = Json::List( taken.collect() );
+			let remembers = self.memory.remembers( Instant::now() ).as_millis();
+			self.memory.open( id , session );
+			let first = opening.request.map( |request| {
+				let envelope = self.pass_on( request.into_bytes() , session , outside );
+				let written = Json::Text( envelope.write() );
+				set_cookie = envelope.set_cookie;
+				written
+			} );
+			Ok( Json::object( [
+				( "signed_in" , session.is_some().into() ) ,
+				( "call_size" , self.call_size.into() ) ,
+				( "remembers_ms" , u64::try_from( remembers ).unwrap_or( u64::MAX ).into() ) ,
+				( "old" , taken ) ,
+				( "answer" , first.unwrap_or( Json::Null ) ) ,
+			] ) )
+		} );
+		if let Err( failure ) = &outcome {
+			code = failure.code.to_string();
+		}
+		let envelope = Envelope { request_id , outcome , set_cookie };
+		let took = started.elapsed().as_secs_f64() * 1000.0;
+		log!( "[call] {request_id} {OPEN} {} {code} {took:.1}ms" , envelope.status() );
+		envelope
+	}
+
+	/// Finds the session that a connection belongs to. Without a signature it is
+	/// nobody's, whatever cookie came with it.
+	fn session_of(
+		&self ,
+		signature: Option<&str> ,
+		keys: &ConnectionKeys ,
+		cookie: &str ,
+	) -> Result<Option<Uuid> , Failure> {
+		let Some( signature ) = signature else { return Ok( None ) };
+		let signature =
+			URL_SAFE_NO_PAD.decode( signature ).map_err( |_| Failure::bad_signature() )?;
+		let callers = self.dispatcher.callers();
+		let find = || -> anyhow::Result<_> {
+			let Some( found ) = callers.by_cookie( cookie )? else { return Ok( None ) };
+			Ok( callers.device_of( found.session )?.map( |device| ( found.session , device ) ) )
+		};
+		let found = find().map_err( |error| {
+			log!( "[error] the session of a new connection: {error:#}" );
+			Failure::host_failed()
+		} )?;
+		let Some( ( session , device ) ) = found else { return Ok( None ) };
+		device
+			.check( &Statement::connection_open( &keys.hash ) , &signature )
+			.map_err( |_| Failure::bad_signature() )?;
+		Ok( Some( session ) )
+	}
+}
+
+/// What a shell says when it opens a connection.
+struct Opening {
+	request_id: Option<Uuid> ,
+	/// Over the hash of the connection, by the device that is signed in.
+	signature: Option<String> ,
+	/// The connections it had before, with the messages that got no answer.
+	old: Vec<Old> ,
+	/// Its first request, exactly as it would be sent by itself.
+	request: Option<String> ,
+}
+
+struct Old {
+	connection: Uuid ,
+	numbers: Vec<u64> ,
+}
+
+fn read_opening( request: &[ u8 ] ) -> Result<Opening , Failure> {
+	let object = |value| match value {
+		Json::Object( object ) => Ok( Input::from( object ) ) ,
+		_ => Err( Failure::bad_request( "The request is not an object." ) ) ,
+	};
+	let fields = object( Json::parse( request ).map_err( Failure::bad_request )? )?;
+	if fields.optional_text( "verb" )? != Some( OPEN ) {
+		return Err( Failure::bad_request( "A connection starts with connection.open." ) );
+	}
+	let input = Input::from( fields.object( "input" )?.clone() );
+	let mut old = Vec::new();
+	for value in input.optional_list( "old" )?.unwrap_or_default() {
+		let value = object( value.clone() )?;
+		let connection = read_id( value.text( "connection" )? )?;
+		let numbers = value.list( "numbers" )?.iter().map( |number| match number {
+			Json::Number( digits ) => digits.parse().ok() ,
+			_ => None ,
+		} );
+		let numbers = numbers
+			.collect::<Option<_>>()
+			.ok_or_else( || Failure::bad_input( "old" , "numbers must be whole numbers." ) )?;
+		old.push( Old { connection , numbers } );
+	}
+	Ok( Opening {
+		request_id: fields.optional_text( "request_id" )?.map( read_id ).transpose()? ,
+		signature: input.optional_text( "signature" )?.map( str::to_owned ) ,
+		old ,
+		request: input.optional_text( "request" )?.map( str::to_owned ) ,
+	} )
+}
+
+fn read_id( text: &str ) -> Result<Uuid , Failure> {
+	text.parse().map_err( |_| Failure::bad_request( "An ID must be a UUID in lowercase." ) )
+}

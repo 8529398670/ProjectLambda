@@ -45,7 +45,7 @@ impl Host {
 		let limits = Limits { doc: 1_000_000 , call: 6_000_000 , batch: 500 };
 		let settings = docs::Settings { data_dir , disk: 1_000_000_000 , limits };
 		Docs::new( settings , Arc::clone( &people ) ).register( &mut registry );
-		let dispatcher = Dispatcher::new( registry , people.clone() , HOME );
+		let dispatcher = Dispatcher::new( registry , people.clone() );
 		let mut host =
 			Self { people , apps , dispatcher , cookie: String::new() , csrf: String::new() };
 		host.sign_in();
@@ -74,7 +74,7 @@ impl Host {
 
 	fn sign_in( &mut self ) {
 		let address = self.people.owner_link().unwrap().address;
-		let link = address.split_once( "#link=" ).unwrap().1;
+		let link = address.split_once( "#link=" ).unwrap().1.split_once( "&host=" ).unwrap().0;
 		self.cookie = self.send( None , "links.use" , &json!( { "link": link } ) ).0;
 		let me = self.shell( "session.me" , &json!( {} ) ).unwrap();
 		me[ "csrf" ].as_str().unwrap().clone_into( &mut self.csrf );

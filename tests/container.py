@@ -6,10 +6,10 @@ scripts/test.sh builds the image first. The container and its data are thrown aw
 import json
 import subprocess
 import tempfile
+import threading
 import time
-import urllib.error
 import urllib.request
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future , ThreadPoolExecutor
 from pathlib import Path
 
 IMAGE = "projectlambda:test"
@@ -27,22 +27,35 @@ def docker( *words ):
 	return done.stdout.strip()
 
 
-def send( verb , answer_of="result" , cookie=None , **request ):
-	headers = { "Content-Type": "application/json" , "Origin": ADDRESS }
-	if cookie:
-		headers[ "Cookie" ] = cookie
-	body = json.dumps( { "verb": verb , **request } ).encode()
-	sent = urllib.request.Request( f"{ADDRESS}/_host/api" , body , headers )
-	try:
-		with urllib.request.urlopen( sent , timeout=110 ) as answer:
-			envelope = json.load( answer )
-			if verb == "links.use":
-				return answer.headers[ "Set-Cookie" ].split( ";" )[ 0 ]
-	except urllib.error.HTTPError as error:
-		envelope = json.load( error )
-	if answer_of not in envelope:
-		raise SystemExit( f"{verb}: {envelope}" )
-	return envelope[ answer_of ]
+class Browser:
+	"""Someone who is signed in. What it sends is sealed by the shell's own files."""
+
+	def __init__( self , link ):
+		words = [ "node" , str( APPS / "ask.js" ) , ADDRESS , link ]
+		pipe = subprocess.PIPE
+		self.process = subprocess.Popen( words , stdin=pipe , stdout=pipe , text=True , bufsize=1 )
+		self.lock = threading.Lock()
+		self.waiting = {}
+		threading.Thread( target=self.read , daemon=True ).start()
+
+	def read( self ):
+		for line in self.process.stdout:
+			answer = json.loads( line )
+			self.waiting.pop( answer[ "number" ] ).set_result( answer[ "envelope" ] )
+		for waiting in list( self.waiting.values() ):
+			waiting.set_exception( RuntimeError( "the browser has ended" ) )
+
+	def send( self , verb , answer_of="result" , **request ):
+		answer = Future()
+		with self.lock:
+			number = self.sent = getattr( self , "sent" , 0 ) + 1
+			self.waiting[ number ] = answer
+			line = { "number": number , "request": { "verb": verb , **request } }
+			self.process.stdin.write( json.dumps( line ) + "\n" )
+		envelope = answer.result( timeout=110 )
+		if answer_of not in envelope:
+			raise SystemExit( f"{verb}: {envelope}" )
+		return envelope[ answer_of ]
 
 
 def start( folder ):
@@ -75,14 +88,12 @@ def start( folder ):
 
 
 def open_pages():
-	link = docker( "exec" , NAME , "/app/host" , "owner-link" ).split( "#link=" )[ 1 ].split()[ 0 ]
-	cookie = send( "links.use" , input={ "link": link } )
-	csrf = send( "session.me" , cookie=cookie , input={} )[ "csrf" ]
-	send( "setup.finish" , cookie=cookie , csrf=csrf , input={ "name": "Sam" , "instance": "Home" } )
+	browser = Browser( docker( "exec" , NAME , "/app/host" , "owner-link" ).split()[ -1 ] )
+	browser.send( "setup.finish" , input={ "name": "Sam" , "instance": "Home" } )
 	docker( "exec" , NAME , "/app/host" , "add-app" , "/tests/app.yaml" )
 	docker( "exec" , NAME , "/app/host" , "add-app" , "/app/test-apps/setup/todo.yaml" )
 	paths = ( { "path": path } for path in ( "/test" , "/todo" ) )
-	return [ send( "session.open_page" , cookie=cookie , input=path )[ "key" ] for path in paths ]
+	return browser , [ browser.send( "session.open_page" , input=path )[ "key" ] for path in paths ]
 
 
 def processes():
@@ -94,19 +105,19 @@ def check( what , found , wanted ):
 	return found == wanted
 
 
-def try_todo( key ):
+def try_todo( browser , key ):
 	"""The app that is in the image itself."""
 	for number , title in enumerate( ( "Milk" , "Bread" ) , start=1 ):
 		data = { "title": title , "list": "todo" , "order": number , "done": False }
-		send( "docs.create" , key=key , input={ "collection": "cards" , "data": data } )
+		browser.send( "docs.create" , key=key , input={ "collection": "cards" , "data": data } )
 	given = { "lambda": "lambdas/sort-list" , "input": { "list": "todo" , "by": "title" } }
-	return check( "sorting a list" , send( "lambdas.call" , key=key , input=given ) , { "moved": 2 } )
+	return check( "sorting a list" , browser.send( "lambdas.call" , key=key , input=given ) , { "moved": 2 } )
 
 
-def try_lambdas( key ):
+def try_lambdas( browser , key ):
 	def call( name , answer_of="result" , **given ):
 		given = { "lambda": f"lambdas/{name}" , "input": given }
-		return send( "lambdas.call" , answer_of , key=key , input=given )
+		return browser.send( "lambdas.call" , answer_of , key=key , input=given )
 
 	before = processes()
 	temporary = docker( "exec" , NAME , "ls" , "/tmp" )
@@ -140,8 +151,8 @@ def main():
 	with tempfile.TemporaryDirectory( dir=SCRATCH ) as folder:
 		try:
 			start( Path( folder ) )
-			test_key , todo_key = open_pages()
-			good = try_todo( todo_key ) and try_lambdas( test_key )
+			browser , ( test_key , todo_key ) = open_pages()
+			good = try_todo( browser , todo_key ) and try_lambdas( browser , test_key )
 		finally:
 			if not good:
 				subprocess.run( [ "docker" , "logs" , "--tail" , "40" , NAME ] , check=False )

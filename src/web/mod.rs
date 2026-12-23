@@ -7,6 +7,7 @@ mod headers;
 mod health;
 mod lambdas;
 mod limits;
+mod sealed;
 #[ cfg( test ) ]
 mod tests;
 
@@ -34,7 +35,8 @@ pub use lambdas::{ address_for_lambdas , serve_lambdas };
 
 use crate::apps::Apps;
 use crate::config::Settings;
-use crate::encryption::Uuid;
+use crate::connection::Connections;
+use crate::encryption::{ BoxKey , Uuid };
 use crate::log;
 use crate::wire::{ Dispatcher , Failure };
 use headers::{ PathKind , kind_of , set_headers };
@@ -65,6 +67,7 @@ const GENERAL_LIMIT: u32 = 600;
 pub struct Server {
 	settings: Settings ,
 	dispatcher: Arc<Dispatcher> ,
+	connections: Connections ,
 	files: Files ,
 	apps: Arc<Apps> ,
 	limits: Limits ,
@@ -75,10 +78,12 @@ impl Server {
 	pub fn new(
 		settings: Settings ,
 		dispatcher: Arc<Dispatcher> ,
+		key: BoxKey ,
 		files: Files ,
 		apps: Arc<Apps> ,
 	) -> Self {
-		Self { settings , dispatcher , files , apps , limits: Limits::default() }
+		let connections = Connections::new( key , Arc::clone( &dispatcher ) , settings.call_size );
+		Self { settings , dispatcher , connections , files , apps , limits: Limits::default() }
 	}
 
 	/// Answers until `stop` ends, and then waits for open requests to finish.
@@ -91,14 +96,26 @@ impl Server {
 		let visitor = visitor_of( self.address_of( peer , request.headers() ) );
 		let wait = self.limits.take( "general" , &visitor , GENERAL_LIMIT , Instant::now() );
 		let is_api = path == api::PATH;
+		let site = self.site_of( request.headers() ).to_owned();
 		let mut response = match wait.map( Failure::too_many_requests ) {
-			Some( failure ) if is_api => api::failed( failure ) ,
+			// Only a sealed answer is believed there, so it gives one of its own.
+			_ if path == sealed::SEALED_PATH => {
+				self.clone().sealed( visitor , wait , site.clone() , request ).await
+			}
+			Some( failure ) if is_api || path == sealed::CONNECT_PATH => api::failed( failure ) ,
 			Some( failure ) => too_many( &failure ) ,
-			None if is_api => self.clone().api( visitor , request ).await ,
+			None if is_api => self.clone().api( visitor , site.clone() , request ).await ,
+			None if path == sealed::CONNECT_PATH => self.clone().connect( &site , request ).await ,
 			None => self.clone().get( &path , &request ).await ,
 		};
-		set_headers( response.headers_mut() , &path , &self.settings );
+		set_headers( response.headers_mut() , &path , &site , self.settings.https );
 		response
+	}
+
+	/// The host's address that a request was sent to. Everything that depends on it
+	/// asks here. So far there is only one.
+	fn site_of( &self , _: &HeaderMap ) -> &str {
+		&self.settings.address
 	}
 
 	/// Answers everything but the API. None of it changes anything or takes a body.
@@ -110,6 +127,7 @@ impl Server {
 		}
 		match kind_of( path ) {
 			_ if path == health::PATH => text( StatusCode::OK , "ok" ) ,
+			_ if path == sealed::KEY_PATH => self.host_key() ,
 			// The same at every address, so an address says nothing about whether
 			// there is an app.
 			PathKind::ShellPage => self.files.shell_page( request.headers() ) ,

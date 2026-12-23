@@ -33,7 +33,7 @@ fn a_page_loads_its_own_files() {
 		let known = [ ( "If-None-Match" , answer.header( "ETag" ) ) ];
 		assert_eq!( get( &host , &format!( "{files}{name}" ) , &known ).status , 304 , "{name}" );
 	}
-	assert_eq!( send( &host , "POST" , &format!( "{files}index.html" ) , &[] , "" ).status , 405 );
+	assert_eq!( send( &host , "POST" , &format!( "{files}index.html" ) , &[] , b"" ).status , 405 );
 
 	for name in [
 		"" ,

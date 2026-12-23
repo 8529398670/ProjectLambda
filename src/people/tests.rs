@@ -44,7 +44,7 @@ impl Host {
 		let people = Arc::new( people );
 		let mut registry = Registry::default();
 		people.register( &mut registry );
-		let dispatcher = Dispatcher::new( registry , people.clone() , HOME );
+		let dispatcher = Dispatcher::new( registry , people.clone() );
 		Self { people , dispatcher , clock }
 	}
 
@@ -77,7 +77,7 @@ impl Host {
 }
 
 fn secret_of( address: &str ) -> &str {
-	address.split_once( "/_host/sign-in#link=" ).unwrap().1
+	address.split_once( "/_host/sign-in#link=" ).unwrap().1.split_once( "&host=" ).unwrap().0
 }
 
 #[ derive( Clone , Default ) ]

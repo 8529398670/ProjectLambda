@@ -80,6 +80,24 @@ impl Failure {
 		Self::new( 401 , "key_expired" , "The key has ended." )
 	}
 
+	/// The answer when a sealed connection is not there any more. It goes back in the
+	/// open, so it says nothing about why.
+	#[ must_use ]
+	pub fn connection_ended() -> Self {
+		Self::new( 401 , "connection_ended" , "The sealed connection has ended." )
+	}
+
+	/// For a secret that did not come through a sealed connection.
+	#[ must_use ]
+	pub fn not_sealed() -> Self {
+		Self::new( 403 , "not_sealed" , "This has to come through a sealed connection." )
+	}
+
+	#[ must_use ]
+	pub fn bad_signature() -> Self {
+		Self::new( 403 , "bad_signature" , "The signature does not hold." )
+	}
+
 	#[ must_use ]
 	pub fn not_allowed( message: &str ) -> Self {
 		Self::new( 403 , "not_allowed" , message )

@@ -30,7 +30,7 @@ test( "keys go to the page that was opened" , async ( { owner } ) => {
 test( "a page calls a lambda" , async ( { owner } ) => {
 	await owner.goto( "/test" );
 	const frame = await frameOf( owner );
-	const calls = callsOf( owner );
+	const calls = await callsOf( owner );
 	const got = await frame.evaluate( async () => {
 		const own = JSON.stringify( { error: { code: "key_expired" , message: "Later." , status: 409 , details: { tries: 3 } } } );
 		const create = { verb: "docs.create" , input: { collection: "cards" , id: "by-lambda" , data: { title: "Milk" } } };
@@ -211,7 +211,7 @@ test( "every address that leads nowhere looks the same" , async ( { owner , brow
 
 test( "a key is replaced before it ends" , async ( { owner } ) => {
 	await owner.clock.install();
-	const calls = callsOf( owner );
+	const calls = await callsOf( owner );
 	await owner.goto( "/test" );
 	const frame = await frameOf( owner );
 	const list = () => frame.evaluate( () => host.docs.list( "cards" ).then( () => "fine" , ( error ) => error.code ) );
@@ -234,7 +234,7 @@ test( "a restart of the host goes unnoticed" , async ( { owner , host } ) => {
 	const offline = await frame.evaluate( () => host.docs.list( "cards" ).catch( ( error ) => [ error.code , error.status ] ) );
 	expect( offline ).toEqual( [ "offline" , 0 ] );
 	await host.launch();
-	const calls = callsOf( owner );
+	const calls = await callsOf( owner );
 	const saved = await frame.evaluate( () => Promise.all( [ 1 , 2 , 3 , 4 , 5 ].map( ( n ) => host.docs.create( "cards" , { n } ) ) ).then( ( all ) => all.length ) );
 	expect( saved ).toBe( 5 );
 	expect( calls.filter( ( call ) => call.verb === "session.open_page" ) ).toHaveLength( 1 );
@@ -271,7 +271,7 @@ test( "at most 100 requests of a page wait at once" , async ( { owner } ) => {
 	let held = 0;
 	let release;
 	const released = new Promise( ( resolve ) => { release = resolve; } );
-	await owner.route( "**/_host/api" , async ( route ) => { held++; await released; await route.continue(); } );
+	await owner.route( "**/_host/sealed" , async ( route ) => { held++; await released; await route.continue(); } );
 	const codes = frame.evaluate( () => {
 		const all = Array.from( { length: 105 } , () => host.send( "people.me" ).then( () => "fine" , ( error ) => error.code ) );
 		return Promise.all( all );

@@ -7,6 +7,7 @@ const Account = {
 		link.addEventListener( "focus" , () => link.select() );
 		document.getElementById( "sign-out-button" ).addEventListener( "click" , ( event ) => Screen.busy( event.target , async () => {
 			await Transport.send( "session.sign_out" );
+			await Device.forget();
 			location.replace( "/" );
 		} ) );
 	},

@@ -132,6 +132,7 @@ fn serve() -> Result<()> {
 		data_dir: settings.data_dir.clone() ,
 		link_lasts: settings.link_lasts ,
 	};
+	let connection_key = keys.connections.clone();
 	let people = Arc::new( People::open( people_settings , database , keys )? );
 	let mut files = Files::read( OWN_FILES )?;
 	files.add_pages( &pieces )?;
@@ -167,7 +168,7 @@ fn serve() -> Result<()> {
 		docs::Settings { data_dir: settings.data_dir.clone() , disk: settings.disk , limits };
 	Docs::new( docs_settings , Arc::clone( &people ) ).register( &mut registry );
 	registry.add_describe( limits );
-	let dispatcher = Arc::new( Dispatcher::new( registry , people.clone() , &settings.address ) );
+	let dispatcher = Arc::new( Dispatcher::new( registry , people.clone() ) );
 
 	runtime.block_on( async {
 		let place = ( settings.listen_host , settings.port );
@@ -199,7 +200,7 @@ fn serve() -> Result<()> {
 			async { drop( no_lambda_left.await ) } ,
 		) );
 		let at_once = Arc::clone( &lambdas );
-		Arc::new( Server::new( settings , dispatcher , files , apps ) )
+		Arc::new( Server::new( settings , dispatcher , connection_key , files , apps ) )
 			.serve( listener , stopped( stop , move || at_once.stop() ) )
 			.await;
 		// Lambdas can use the host until the last call has ended.

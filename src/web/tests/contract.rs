@@ -9,7 +9,8 @@ use std::thread;
 use serde::Deserialize;
 use serde_json::Value;
 
-use super::client::send;
+use super::client::send_to;
+use super::line::with_key;
 use super::sign_in::{ Browser , set_up , with_app };
 use super::{ HOME , Host , Setup };
 
@@ -97,10 +98,13 @@ fn check( shared: &Shared , path: &Path ) {
 }
 
 fn run( shared: &Shared , example: &Example , name: &str ) -> Value {
+	let is_plain = !example.http.method.is_empty() || !example.http.headers.is_empty();
+	let mut key = None;
 	let mut request = example.request.clone();
 	let mut headers = BTreeMap::from( [ ( "Content-Type".to_owned() , "application/json".to_owned() ) ] );
 	let mut set = |name: &str , value: &str| headers.insert( name.to_owned() , value.to_owned() );
 	let own;
+	let mut owner = Browser::default();
 	let mut host = shared.plain;
 	match example.host.as_str() {
 		"" => {}
@@ -124,18 +128,22 @@ fn run( shared: &Shared , example: &Example , name: &str ) -> Value {
 		other => panic!( "{name}: no host is {other}" ) ,
 	}
 	for before in &example.before {
-		let headers =
-			[ ( "Content-Type" , "application/json" ) , ( "Authorization" , bearer( &before.r#as ) ) ];
-		let answer = send( host , "POST" , "/_host/api" , &headers , &before.request.to_string() );
+		let body = before.request.to_string();
+		let answer = if before.r#as == "lambda" {
+			let headers =
+				[ ( "Content-Type" , "application/json" ) , ( "Authorization" , "Bearer lambda-key" ) ];
+			send_to( host.lambda_port , "POST" , "/_host/api" , &headers , body.as_bytes() )
+		} else {
+			let body = with_key( &body , key_of( &before.r#as ) );
+			owner.ask( host , &[ ( "Origin" , HOME ) ] , &body )
+		};
 		let answer = answer.envelope();
 		assert_eq!( answer[ "status" ] , 200 , "{name}: before it, {answer}" );
 	}
 	if matches!( example.host.as_str() , "new" | "ready" | "app" ) {
-		let owner = if example.r#as.starts_with( "owner" ) {
-			Browser::signed_in( host )
-		} else {
-			Browser::default()
-		};
+		if example.r#as.starts_with( "owner" ) || example.r#as == "page" {
+			owner = Browser::signed_in( host );
+		}
 		let link = super::sign_in::link( host );
 		let text = request
 			.to_string()
@@ -144,39 +152,51 @@ fn run( shared: &Shared , example: &Example , name: &str ) -> Value {
 			.replace( "{csrf}" , &owner.csrf );
 		request = serde_json::from_str( &text ).unwrap();
 		if example.r#as == "owner" {
-			request[ "csrf" ] = owner.csrf.into();
+			request[ "csrf" ] = owner.csrf.clone().into();
 		}
-		if !owner.cookie.is_empty() {
-			set( "Cookie" , &format!( "__Host-lambda={}" , owner.cookie ) );
+		if is_plain {
+			set( "Cookie" , &owner.cookie_header() );
 		}
 	}
 	match example.r#as.as_str() {
 		"page" if example.host == "app" => {
 			let input = serde_json::json!( { "path": "/test" } );
-			let opened = Browser::signed_in( host ).send( host , HOME , "session.open_page" , &input );
-			let key = opened.envelope()[ "result" ][ "key" ].as_str().unwrap().to_owned();
+			let opened = owner.send( host , HOME , "session.open_page" , &input );
+			let opened_key = opened.envelope()[ "result" ][ "key" ].as_str().unwrap().to_owned();
 			set( "Origin" , HOME );
-			set( "Authorization" , &format!( "Bearer {key}" ) );
+			key = Some( opened_key );
 		}
 		who @ ( "page" | "other page" ) => {
 			set( "Origin" , HOME );
-			set( "Authorization" , bearer( who ) );
-			// An example with another key in the header has the page's in the body.
-			if example.http.headers.contains_key( "Authorization" ) {
-				request[ "key" ] = "page-key".into();
-			}
+			key = Some( key_of( who ).to_owned() );
 		}
-		"lambda" => drop( set( "Authorization" , bearer( "lambda" ) ) ) ,
+		"lambda" => drop( set( "Authorization" , "Bearer lambda-key" ) ) ,
 		"nobody" => {}
 		"visitor" | "owner" | "owner without csrf" => drop( set( "Origin" , HOME ) ) ,
 		other => panic!( "{name}: nobody is called {other}" ) ,
+	}
+	let mut body = example.body.clone().unwrap_or_else( || request.to_string() );
+	if let Some( key ) = key {
+		// One that is about HTTP has the key in a header, unless it is about that header.
+		if is_plain && !example.http.headers.contains_key( "Authorization" ) {
+			headers.insert( "Authorization".to_owned() , format!( "Bearer {key}" ) );
+		} else {
+			body = with_key( &body , &key );
+		}
 	}
 	headers.extend( example.http.headers.clone() );
 	let headers: Vec<_> =
 		headers.iter().map( |( name , value )| ( name.as_str() , value.as_str() ) ).collect();
 	let method = if example.http.method.is_empty() { "POST" } else { &example.http.method };
-	let body = example.body.clone().unwrap_or_else( || request.to_string() );
-	send( host , method , "/_host/api" , &headers , &body ).envelope()
+	let answer = if example.r#as == "lambda" {
+		send_to( host.lambda_port , method , "/_host/api" , &headers , body.as_bytes() )
+	} else if is_plain {
+		send_to( host.port , method , "/_host/api" , &headers , body.as_bytes() )
+	} else {
+		let origin: Vec<_> = headers.into_iter().filter( |( name , _ )| *name == "Origin" ).collect();
+		owner.ask( host , &origin , &body )
+	};
+	answer.envelope()
 }
 
 fn with_docs( disk: u64 ) -> Host {
@@ -186,11 +206,10 @@ fn with_docs( disk: u64 ) -> Host {
 	} )
 }
 
-fn bearer( who: &str ) -> &'static str {
+fn key_of( who: &str ) -> &'static str {
 	match who {
-		"page" => "Bearer page-key" ,
-		"other page" => "Bearer other-page-key" ,
-		"lambda" => "Bearer lambda-key" ,
+		"page" => "page-key" ,
+		"other page" => "other-page-key" ,
 		other => panic!( "no key is for {other}" ) ,
 	}
 }

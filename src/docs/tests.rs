@@ -7,10 +7,10 @@ use serde_json::{ Value , json };
 use tempfile::TempDir;
 
 use super::*;
-use crate::encryption::{ HostKeys , Key };
+use crate::encryption::{ HostKeys , Key , SignPublicKey };
 use crate::people;
 use crate::store::{ Database , instance_dir };
-use crate::wire::{ Caller , Callers , Dispatcher , Sent , SignedIn };
+use crate::wire::{ Caller , Callers , Came , Dispatcher , Sent , SignedIn };
 
 const HOME: &str = "https://lambda.example.com";
 const LIMITS: Limits = Limits { doc: 1000 , call: 5000 , batch: 4 };
@@ -23,7 +23,7 @@ const OTHER: Uuid = Uuid( [ 2; 16 ] );
 struct Keys( Uuid );
 
 impl Callers for Keys {
-	fn by_key( &self , key: &str ) -> Result<Caller , Failure> {
+	fn by_key( &self , key: &str , _: Came ) -> Result<Caller , Failure> {
 		let ( kind , account ) = key.split_once( ' ' ).ok_or_else( Failure::key_expired )?;
 		let collections = [
 			( "cards" , Access::Write ) ,
@@ -44,6 +44,10 @@ impl Callers for Keys {
 	}
 
 	fn by_cookie( &self , _: &str ) -> Result<Option<SignedIn>> {
+		Ok( None )
+	}
+
+	fn device_of( &self , _: Uuid ) -> Result<Option<SignPublicKey>> {
 		Ok( None )
 	}
 
@@ -128,7 +132,7 @@ fn dispatcher( folder: &TempDir , people: &Arc<People> , instance: Uuid , disk: 
 	let settings = Settings { data_dir: folder.path().to_owned() , disk , limits: LIMITS };
 	let mut registry = Registry::default();
 	Docs::new( settings , Arc::clone( people ) ).register( &mut registry );
-	Dispatcher::new( registry , Arc::new( Keys( instance ) ) , HOME )
+	Dispatcher::new( registry , Arc::new( Keys( instance ) ) )
 }
 
 fn open_people( folder: &TempDir ) -> People {

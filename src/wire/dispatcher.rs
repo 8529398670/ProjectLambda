@@ -5,7 +5,7 @@ use std::time::Instant;
 use jiff::Timestamp;
 
 use super::registry::{ Call , Caller , Callers , Kind , Registered , Registry , Verb };
-use super::request::{ self , Request , Sent };
+use super::request::{ self , Came , Request , Sent };
 use super::{ Envelope , Failure };
 use crate::encryption::Uuid;
 use crate::json::Json;
@@ -15,14 +15,19 @@ use crate::log;
 pub struct Dispatcher {
 	registry: Registry ,
 	callers: Arc<dyn Callers> ,
-	/// The host's own address, which is the only good Origin.
-	address: String ,
 }
 
 impl Dispatcher {
 	#[ must_use ]
-	pub fn new( registry: Registry , callers: Arc<dyn Callers> , address: &str ) -> Self {
-		Self { registry , callers , address: address.to_owned() }
+	pub fn new( registry: Registry , callers: Arc<dyn Callers> ) -> Self {
+		Self { registry , callers }
+	}
+
+	/// Who shows a cookie or a key is asked here, so that a sealed connection and the
+	/// requests in it get the same answer.
+	#[ must_use ]
+	pub fn callers( &self ) -> &dyn Callers {
+		&*self.callers
 	}
 
 	/// Handles one request. It can wait for the disk or for a lambda.
@@ -93,9 +98,18 @@ impl Dispatcher {
 	) -> Result<Caller , Failure> {
 		// Another site is refused first, whatever it asks for and with what.
 		// "null" is another site too: it is what a locked page has.
-		if sent.origin.as_ref().is_some_and( |origin| *origin != self.address ) {
+		if sent.origin.as_ref().is_some_and( |origin| *origin != sent.address ) {
 			return Err( Failure::wrong_origin() );
 		}
+		// A link, a cookie or a page key that is sent openly has already been seen on
+		// the way, so the host acts as if it were worth nothing.
+		let shows_secret = !sent.cookie.is_empty()
+			|| request.key.is_some()
+			|| verb.is_some_and( |verb| verb.is_for( Kind::Anyone ) );
+		if sent.came == Came::Plain && shows_secret {
+			return Err( Failure::not_sealed() );
+		}
+		let from_lambda = sent.came == Came::FromLambda;
 		let verb = verb.ok_or_else( Failure::unknown_verb )?;
 		let for_anyone = verb.is_for( Kind::Anyone );
 		let set_up = self.callers.is_set_up();
@@ -106,9 +120,9 @@ impl Dispatcher {
 		// A key beats a cookie: with one, the cookie is not looked at, so a page can
 		// never reach a verb that is for the shell.
 		if let Some( key ) = &request.key {
-			let caller = self.callers.by_key( key )?;
+			let caller = self.callers.by_key( key , sent.came )?;
 			let kind = caller.kind();
-			if sent.from_lambda && kind != Kind::Lambda {
+			if from_lambda && kind != Kind::Lambda {
 				return Err( Failure::not_allowed( "Only a lambda can use this address." ) );
 			}
 			if !matches!( kind , Kind::Page | Kind::Lambda ) || !verb.is_for( kind ) {
@@ -116,7 +130,7 @@ impl Dispatcher {
 			}
 			return Ok( caller );
 		}
-		if sent.from_lambda || ( !for_anyone && !verb.is_for( Kind::Session ) ) {
+		if from_lambda || ( !for_anyone && !verb.is_for( Kind::Session ) ) {
 			return Err( Failure::not_signed_in() );
 		}
 		// A browser adds the cookie by itself, so it has to say where the request

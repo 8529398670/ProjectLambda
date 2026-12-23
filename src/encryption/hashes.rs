@@ -97,6 +97,6 @@ pub( super ) fn fingerprint( public: &[ u8 ] ) -> String {
 	URL_SAFE_NO_PAD.encode( &hash( &whole )[ ..16 ] )
 }
 
-fn hash( value: &[ u8 ] ) -> [ u8; 32 ] {
+pub( super ) fn hash( value: &[ u8 ] ) -> [ u8; 32 ] {
 	Blake2b::<U32>::digest( value ).into()
 }

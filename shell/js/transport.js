@@ -1,4 +1,5 @@
-// The only file in the browser that sends anything to the host's API.
+// What the shell and its pages ask the host goes through here, and from here through
+// the sealed connection.
 
 class HostError extends Error {
 	constructor( status , error ) {
@@ -34,19 +35,17 @@ const Transport = {
 		} catch {
 			return this.failed( 400 , "bad_request" , "This cannot be written as JSON." );
 		}
-		let answer , envelope;
-		try {
-			answer = await fetch( "/_host/api" , {
-				method: "POST",
-				headers: { "Content-Type": "application/json" },
-				body,
-			} );
-		} catch {
-			return this.failed( 0 , "offline" , Text.get( "errors.offline" ) , { source: "browser" } );
-		}
-		try { envelope = await answer.json(); } catch { envelope = null; }
-		if ( this.isEnvelope( envelope ) ) return envelope;
-		return this.failed( answer.status , "unreachable" , Text.get( "errors.unreachable" ) , { source: "browser" } );
+		return Connection.send( request , body );
+	},
+
+	// expect says which host a link is for, by the fingerprint in it.
+	expect( fingerprint ) {
+		Connection.expect( fingerprint );
+	},
+
+	// hostKey is the key of the host that has just answered.
+	hostKey() {
+		return Connection.current.host;
 	},
 
 	// Anything else did not come from the host, such as a page from Cloudflare.

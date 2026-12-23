@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { promisify } from "node:util";
+import { Client } from "./client.js";
 
 const here = import.meta.dirname;
 const testApps = path.join( here , "../../test-apps" );
@@ -25,27 +26,63 @@ async function freePort() {
 	return port;
 }
 
-// openTunnel stands in for Cloudflare: it takes the browser's requests and hands
-// them on. It makes every request one of another visitor, so that the tests do not
-// use up what one visitor gets in a minute.
-async function openTunnel( port ) {
-	const server = createServer( ( request , answer ) => {
-		const visitor = [ 10 , randomInt( 256 ) , randomInt( 256 ) , randomInt( 256 ) ].join( "." );
-		const onward = sendOn( {
-			host: "127.0.0.1",
-			port,
-			method: request.method,
-			path: request.url,
-			headers: { ...request.headers , "cf-connecting-ip": visitor },
-		} , ( got ) => {
-			answer.writeHead( got.statusCode , got.headers );
-			got.pipe( answer );
+async function bytesOf( stream ) {
+	const parts = [];
+	for await ( const part of stream ) parts.push( part );
+	return Buffer.concat( parts );
+}
+
+// Tunnel stands in for Cloudflare: it takes the browser's requests and hands them
+// on. It makes every request one of another visitor, so that the tests do not use
+// up what one visitor gets in a minute. Like Cloudflare, it can read and change
+// everything: a test sets `meddle` for that.
+class Tunnel {
+	// meddle( request , forward ) gives the answer for the browser, or null for none.
+	// A request has a path and a body, and an answer has a status, headers and a body.
+	meddle = null;
+
+	static async open( port ) {
+		const tunnel = new Tunnel();
+		tunnel.port = port;
+		tunnel.server = createServer( ( request , answer ) => {
+			// Without the host there is no answer at all.
+			tunnel.pass( request , answer ).catch( () => request.socket.destroy() );
 		} );
-		// Without the host there is no answer at all.
-		onward.on( "error" , () => request.socket.destroy() );
-		request.pipe( onward );
-	} );
-	return { server , port: await listen( server ) };
+		tunnel.address = `http://localhost:${await listen( tunnel.server )}`;
+		return tunnel;
+	}
+
+	async pass( request , answer ) {
+		const { method , url , headers } = request;
+		if ( !this.meddle || !/^\/_host\/(key|connect|sealed)$/.test( url ) ) {
+			const got = await this.forward( { method , url , headers } , request );
+			answer.writeHead( got.statusCode , got.headers );
+			return got.pipe( answer );
+		}
+		const body = await bytesOf( request );
+		const forward = async ( changed = body ) => {
+			const got = await this.forward( { method , url , headers: { ...headers , "content-length": changed.length } } , changed );
+			return { status: got.statusCode , headers: got.headers , body: await bytesOf( got ) };
+		};
+		const got = await this.meddle( { path: url , body } , forward );
+		if ( !got ) return request.socket.destroy();
+		answer.writeHead( got.status , { ...got.headers , "content-length": got.body.length } );
+		answer.end( got.body );
+	}
+
+	forward( { method , url , headers } , body ) {
+		const visitor = [ 10 , randomInt( 256 ) , randomInt( 256 ) , randomInt( 256 ) ].join( "." );
+		return new Promise( ( resolve , reject ) => {
+			const options = { host: "127.0.0.1" , port: this.port , method , path: url , headers: { ...headers , "cf-connecting-ip": visitor } };
+			const onward = sendOn( options , resolve ).on( "error" , reject );
+			if ( Buffer.isBuffer( body ) ) onward.end( body ); else body.pipe( onward );
+		} );
+	}
+
+	close() {
+		this.server.closeAllConnections();
+		this.server.close();
+	}
 }
 
 export class TestHost {
@@ -53,8 +90,8 @@ export class TestHost {
 		const host = new TestHost();
 		host.folder = await mkdtemp( path.join( tmpdir() , "host-" ) );
 		host.port = await freePort();
-		host.tunnel = await openTunnel( host.port );
-		host.address = `http://localhost:${host.tunnel.port}`;
+		host.tunnel = await Tunnel.open( host.port );
+		host.address = host.tunnel.address;
 		await mkdir( path.join( host.folder , "config" ) );
 		await writeFile( path.join( host.folder , "config/config.yaml" ) , [
 			`address: ${host.address}`,
@@ -63,9 +100,9 @@ export class TestHost {
 		].join( "\n" ) );
 		await host.launch();
 
-		const cookie = await host.useLink();
-		const { csrf } = await host.send( "session.me" , {} , { cookie } );
-		await host.send( "setup.finish" , { name: "Sam" , instance: "Home" } , { cookie , csrf } );
+		const client = await Client.open( host.address , `http://127.0.0.1:${host.port}` );
+		await client.signIn( await host.link() );
+		await client.send( "setup.finish" , { name: "Sam" , instance: "Home" } );
 		const apps = [ path.join( here , "app.yaml" ) , path.join( here , "hostile.yaml" ) , path.join( testApps , "setup/todo.yaml" ) ];
 		for ( const app of apps ) await host.command( "add-app" , app );
 		return host;
@@ -95,8 +132,7 @@ export class TestHost {
 
 	async stop() {
 		await this.halt();
-		this.tunnel.server.closeAllConnections();
-		this.tunnel.server.close();
+		this.tunnel.close();
 		await rm( this.folder , { recursive: true } );
 	}
 
@@ -104,24 +140,9 @@ export class TestHost {
 		return ( await run( program , words , { cwd: this.folder } ) ).stdout.trim();
 	}
 
-	// send uses a verb without a browser.
-	async send( verb , input , { cookie = "" , csrf } = {} ) {
-		const answer = await fetch( `http://127.0.0.1:${this.port}/_host/api` , {
-			method: "POST",
-			headers: { "Content-Type": "application/json" , Origin: this.address , Cookie: cookie },
-			body: JSON.stringify( { verb , input , csrf } ),
-		} );
-		const envelope = await answer.json();
-		if ( envelope.error ) throw new Error( `${verb}: ${JSON.stringify( envelope.error )}` );
-		this.cookie = answer.headers.get( "Set-Cookie" )?.split( ";" )[ 0 ];
-		return envelope.result;
-	}
-
-	// useLink signs in and gives the cookie.
-	async useLink() {
-		const link = ( await this.command( "owner-link" ) ).split( "#link=" )[ 1 ];
-		await this.send( "links.use" , { link } );
-		return this.cookie;
+	// link makes a sign-in link for the owner.
+	link() {
+		return this.command( "owner-link" );
 	}
 }
 

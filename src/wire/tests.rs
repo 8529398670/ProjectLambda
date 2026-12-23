@@ -7,7 +7,7 @@ use anyhow::{ Result , bail };
 
 use super::request::read;
 use super::*;
-use crate::encryption::{ Uuid , random };
+use crate::encryption::{ SignPublicKey , Uuid , random };
 use crate::json::Json;
 
 const HOME: &str = "https://lambda.example.com";
@@ -30,7 +30,7 @@ struct Fake {
 }
 
 impl Callers for Fake {
-	fn by_key( &self , key: &str ) -> Result<Caller , Failure> {
+	fn by_key( &self , key: &str , _: Came ) -> Result<Caller , Failure> {
 		match key {
 			"page" => Ok( Caller::Page( nothing() ) ) ,
 			"lambda" => Ok( Caller::Lambda( nothing() ) ) ,
@@ -44,6 +44,10 @@ impl Callers for Fake {
 			"broken" => bail!( "private details" ) ,
 			_ => Ok( None ) ,
 		}
+	}
+
+	fn device_of( &self , _: Uuid ) -> Result<Option<SignPublicKey>> {
+		Ok( None )
 	}
 
 	fn good_csrf( &self , _: &SignedIn , token: &str ) -> bool {
@@ -80,7 +84,7 @@ fn fake( set_up: bool ) -> Dispatcher {
 		bail!( "private details" )
 	} );
 	registry.add_describe( Limits { doc: 1 , call: 2 , batch: 3 } );
-	Dispatcher::new( registry , Arc::new( Fake { set_up } ) , HOME )
+	Dispatcher::new( registry , Arc::new( Fake { set_up } ) )
 }
 
 fn code( envelope: &Envelope ) -> &str {

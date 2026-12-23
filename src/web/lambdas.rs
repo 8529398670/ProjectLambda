@@ -7,7 +7,7 @@ use std::sync::Arc;
 use tokio::net::TcpListener;
 
 use super::{ api , plain , serve };
-use crate::wire::{ Dispatcher , Sent };
+use crate::wire::{ Came , Dispatcher , Sent };
 
 /// The whole address that lambdas are told, for a listener at `place`.
 #[ must_use ]
@@ -28,7 +28,7 @@ pub async fn serve_lambdas(
 			if request.uri().path() != api::PATH {
 				return plain( hyper::StatusCode::NOT_FOUND );
 			}
-			let ( parts , body ) = match api::take( request , call_size ).await {
+			let ( parts , body ) = match api::take( request , api::JSON , call_size ).await {
 				Ok( taken ) => taken ,
 				Err( response ) => return *response ,
 			};
@@ -37,8 +37,12 @@ pub async fn serve_lambdas(
 				bearer: api::bearer( &parts.headers ) ,
 				origin: api::text_of( &parts.headers , &hyper::header::ORIGIN ) ,
 				idempotency: parts.headers.contains_key( "Idempotency-Key" ) ,
-				from_lambda: true ,
-				..Sent::default()
+				came: Came::FromLambda ,
+				// It is no site, so nothing that names one can be right.
+				address: String::new() ,
+				cookie: String::new() ,
+				browser: String::new() ,
+				take_try: None ,
 			};
 			api::send( &api::dispatch( &dispatcher , sent ).await )
 		}

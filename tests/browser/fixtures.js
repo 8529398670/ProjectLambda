@@ -20,11 +20,18 @@ export const test = base.extend( {
 
 	// owner is a page whose browser is signed in.
 	owner: async ( { page , host } , use ) => {
-		const [ name , value ] = ( await host.useLink() ).split( "=" );
-		await page.context().addCookies( [ { name , value , url: host.address , httpOnly: true , sameSite: "Lax" } ] );
+		await signIn( page , await host.link() );
 		await use( page );
+		host.tunnel.meddle = null;
 	},
 } );
+
+// signIn uses a link as a person does, and waits for home.
+export async function signIn( page , link ) {
+	await page.goto( link );
+	await page.locator( "#sign-in-button" ).click();
+	await page.locator( ".shell-app" ).first().waitFor();
+}
 
 // frameOf waits for the page in the frame and gives its frame.
 export async function frameOf( page ) {
@@ -32,13 +39,48 @@ export async function frameOf( page ) {
 	return page.frames().find( ( frame ) => frame.parentFrame() === page.mainFrame() );
 }
 
-// callsOf collects every call to the host from now on.
-export function callsOf( page ) {
+// watch runs in the shell. It reports every request before it is sealed, and breaks
+// the ones that the test wants broken.
+function watch( pattern ) {
+	const install = () => {
+		if ( typeof Connection !== "object" || window.broken !== undefined ) return;
+		window.broken = pattern;
+		const exchange = Connection.exchange;
+		Connection.exchange = function ( attempt , bytes ) {
+			const request = JSON.parse( new TextDecoder().decode( bytes ) );
+			// The first one goes along with the opening.
+			const inside = request.verb === "connection.open" ? request.input.request : JSON.stringify( request );
+			if ( inside ) window.reportCall?.( inside );
+			if ( inside && window.broken && new RegExp( window.broken ).test( JSON.parse( inside ).verb ) ) {
+				throw new NotConnected( Transport.failed( 0 , "offline" , Text.get( "errors.offline" ) , { source: "browser" } ) );
+			}
+			return exchange.call( this , attempt , bytes );
+		};
+	};
+	if ( window !== top ) return;
+	if ( document.readyState === "loading" ) addEventListener( "DOMContentLoaded" , install , { once: true } );
+	else install();
+}
+
+// callsOf collects every request that the shell sends from now on, which only the
+// shell itself can see.
+export async function callsOf( page ) {
 	const calls = [];
-	page.on( "request" , ( request ) => {
-		if ( request.url().endsWith( "/_host/api" ) ) calls.push( request.postDataJSON() );
-	} );
+	await page.exposeFunction( "reportCall" , ( text ) => { calls.push( JSON.parse( text ) ); } );
+	await page.addInitScript( watch , "" );
+	await page.evaluate( watch , "" );
 	return calls;
+}
+
+// breakCalls makes requests fail whose verb fits the pattern, as if they were lost on
+// the way, until mendCalls.
+export async function breakCalls( page , pattern ) {
+	await page.addInitScript( watch , pattern );
+	await page.evaluate( watch , pattern );
+}
+
+export function mendCalls( page ) {
+	return page.evaluate( () => { window.broken = ""; } );
 }
 
 // openBoard starts with these cards and no others. The board itself is never
