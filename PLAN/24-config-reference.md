@@ -80,8 +80,8 @@ health: {title: "Test card"}
 | `accounts` | The connected services it uses, and the access it needs from each, or `key` for a [service that uses a key](21-outside-services.md#services-that-use-a-key) | None |
 | `allowed_hosts` | The outside hosts it may reach | None |
 | `secrets` | The names of the secrets it needs, never the values | None |
-| `memory`, `cpu` | What its sandbox gets | The owner’s default, up to the user’s cap |
-| `scratch` | The size of its temporary disk | No disk |
+| `memory`, `cpu` | What its sandbox gets. `cpu` is a whole number | The owner’s default, up to the user’s cap |
+| `scratch` | The size of its temporary disk, at `/scratch` | No disk |
 | `ready` | `auto`, `always` (at least one) or `never` keep a sandbox ready | `auto` |
 | `runner` | Which sandbox runner to use | The host’s, or WebAssembly for a `main.wasm` or `main.js` |
 | `runs_on` | `host`, or `computer` for the person’s own (see [Lambdas on your own computer](20-on-your-computer.md)). `computer` needs a `main.wasm` or `main.js`, and cannot be used with `secrets` | `host` |
@@ -203,7 +203,7 @@ services:
 | --- | --- | --- |
 | Address | The main address, for the host and every app without [its own](03-routes-and-addresses.md#an-apps-own-address), already added in Cloudflare. Required. Browsers tie passkeys and saved keys to it, so changing it later loses both for everyone | |
 | Listening | The port on 127.0.0.1, and the addresses that the tunnel’s requests come from (see [Reaching the host](03-routes-and-addresses.md#reaching-the-host)) | 7363; 127.0.0.1 and the gateway of the host’s own Docker network |
-| Container | The Docker network, memory, CPU and data folder of the host’s own container. Only the start script reads it | 512 MB and 1 CPU in step 1 |
+| Container | The Docker network, memory, CPU and data folder of the host’s own container. Only the start script reads it. The [runner’s container](18-sandbox.md#around-the-vm) follows the limits for sandboxes | 1 GB and 1 CPU |
 | Repos | Each repo’s name, address and access token, or a `folder` on the machine in place of the address, for development, how the host hears about new commits (a webhook, a timer or both), and whether it watches for new folders | None |
 | Services | The [outside services](21-outside-services.md#connected-accounts) that lambdas can use: sign-in and token addresses, client ID and client secret, or the host’s own key and its daily limit | None |
 | Incoming webhooks | For each one, its lambda, instance, collections, rate limit and size limit, and whether it waits for the lambda | None |
@@ -211,7 +211,7 @@ services:
 | Sandboxes | The runner, and the most memory and CPU all sandboxes use together | Firecracker; 8 GB and 4 threads on the first machine |
 | Nested calls | The part of that memory kept for them, and how deep they can go | 2 GB, 5 deep |
 | One sandbox | The memory and CPU a lambda gets if it does not ask | 256 MB, 1 CPU |
-| Keeping warm | How long a sandbox stays ready for a lambda with no history, how long a used one waits for its user, and the most kept ready for one lambda | 10 minutes, 5 minutes, 5 |
+| Keeping warm | How long a sandbox stays ready for a lambda with no history, the longest for one with a history, how long a used one waits for its user, and the most kept ready for one lambda | 10 minutes, 1 hour, 5 minutes, 5 |
 | Private addresses | The ones on the local network that lambdas, builds and outgoing webhooks may reach | None |
 | Disk | The most disk the host uses, and how much of it is for images | 20 GB on the first machine, 8 GB of it for images |
 | People | The default limits for each user: memory, CPU, running lambdas, storage, requests a minute, and calls and jobs waiting | 2 GB, 2 threads, 10, 2 GB, 600, 1,000 |
@@ -240,7 +240,7 @@ services:
 | Restore test | The machine that holds the backup key and tests the latest backup, how often, and how many backups it keeps out of the EliteDesk’s reach | None; weekly; 4 |
 | Watching the host | The machine that checks that the host is up, and how often | None; every 5 minutes |
 
-The first machine’s numbers are starting points. It had 27 GB of memory and 77 GB of disk free on Dec 22, 2026, with the live apps running.
+The first machine’s numbers are starting points. It had 27 GB of memory and 132 GB of disk free on Dec 23, 2026, with the live apps running.
 
 ## Set on a screen, not in a file
 

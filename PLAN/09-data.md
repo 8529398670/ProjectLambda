@@ -83,6 +83,7 @@ In a throwaway collection:
 There is one kind of file, whatever its size. A file has its own key and never changes after it is uploaded, so a new picture is a new file. It is either attached to a doc or on its own.
 
 - **Attached to a doc**: the file follows the doc. Whoever can open the doc can open the file, through a share, a group or a view link, with nothing more to set. It is end-to-end when the doc is.
+- **Keys**: a doc with files has one more key, which wraps the keys of its files. The doc’s own key wraps that one, so a new doc key means one more thing to wrap, not one for each file.
 - **Deleting and restoring**: the file goes to the trash with its doc, and comes back with it.
 - **Old copies**: a file stays as long as any kept copy of the doc still uses it, or an action that can still be undone needs it, so undo never brings back a broken picture.
 - **Name**: the name is kept beside the contents, so a file can be renamed without a new upload. The name of an end-to-end file is sealed like its contents.

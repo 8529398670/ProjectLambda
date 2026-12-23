@@ -59,7 +59,7 @@ These parts are built on high, because a mistake there is hard to see and expens
 | --- | --- | --- |
 | 1 | The calling contract with its keys and lambda calls, the envelope, sealing, and the shell’s locked frame | Setup, sign-in screens, collections, the container, TodoBoard |
 | 2 | All of the host’s part: keys, signatures, the sealed connection, keyed calls, signing in at an app’s own address | TodoBoard’s pages and search |
-| 3 | Firecracker, image builds, the network proxy | Repos, releases, files, jobs, VideoToSlides |
+| 3 | Firecracker and how the host uses it, image builds, the network proxy, files, jobs and streams | Repos, releases, the other calls, screens, the skill, both apps |
 | 4 | Backup and restore, updates of the host, how a packed app runs its lambdas | Undo, history, trash, alerts, exports, the rest of packing |
 | 5 | Access rights, group keys, recovery and escrow, offline clashes | Screens, invites, live updates, both apps |
 | 6 | What a key or connector may open, webhooks that add to end-to-end collections | Schedules, notifications, connected accounts, both apps |
@@ -92,6 +92,8 @@ The detailed plan is in [steps/2.md](steps/2.md).
 - **Done when**: a copy of the host’s disk and its `secret.key` shows no card text, a second device opens everything from one link, the recovery key alone gets everything back, the board also opens at an address of its own with no second sign-in, and a board of 500 cards feels no slower than the existing TodoBoard in the same browser.
 
 ### 3. Real code in sandboxes
+
+The detailed plan is in [steps/3.md](steps/3.md).
 
 - **Host**: [repos](02-functions-and-repos.md#repos-and-layout), [safe releases](19-runtimes-and-updates.md#safe-releases) with rollback and the test instance, [Firecracker](18-sandbox.md#firecracker-in-docker), [image builds](18-sandbox.md#building-images), the network proxy, limits, [files](09-data.md#files) and [long jobs](17-calls-and-jobs.md#long-jobs). Also the rest of the [calls](17-calls-and-jobs.md#calls): warm lambdas, several calls at once, lambdas that call lambdas, locks, streams, logs, [slow lambdas](23-operations.md#slow-lambdas), and [retry keys](05-contract.md#on-every-call), with [limits and secrets](07-people-and-permissions.md#limits-and-secrets). Then the screens for apps, collections, repos and logs, dialogs and [saving a file](04-ui-pages.md#what-the-shell-does-for-a-page) through the shell, [the skill](22-building-apps.md#the-skill) and [the check command](22-building-apps.md#the-check-command), so the apps are written the way later ones will be.
 - **VideoToSlides**: upload a video, watch the progress, and get the slides back as pictures. Its lambda is Python with ffmpeg, built from a Dockerfile. It runs once with a host-readable video and once with an end-to-end one, as a keyed job.
@@ -167,3 +169,12 @@ One app at a time with the temporary tools, starting with the smallest. Each old
 | Reviewing step 2 | A device could still act in the moment it was removed, and a lambda after its call had ended | The right to write is asked again inside the write ([Step 2](steps/2.md#progress)) |
 | Reviewing step 2 | A permit stayed good for a doc that a device had changed since | It names the revision and the key of each doc, and every change by a device makes a new doc key ([Keyed calls](steps/2.md#keyed-calls)) |
 | Reviewing step 2 | The shell believed the host about where a link leads, who was removed and which account key is newest | It works these out from what the owner’s devices signed ([Step 2](steps/2.md#progress)) |
+| Planning step 3 | Firecracker’s support for the 6.1 guest kernel, which our test used, ended in September 2026 | The VMs use its 6.18 kernel ([The virtual machine](steps/3.md#the-virtual-machine)) |
+| Planning step 3 | A scratch disk would have put a private video on the machine’s disk in the clear | Every scratch disk is encrypted with a key that only its VM has ([Sandbox and network](18-sandbox.md#sandbox-and-network)) |
+| Planning step 3 | Every write by a device makes a new doc key, so the keys of all files of a doc would have to be wrapped again each time | A doc has one key for its files, and only that is wrapped again ([Files](09-data.md#files)) |
+| Planning step 3 | A `main` had to be in the repo, but a `Dockerfile` that compiles a lambda makes it | With a `Dockerfile`, `main` can come out of the build ([Repos and layout](02-functions-and-repos.md#repos-and-layout)) |
+| Planning step 3 | The plan of step 2 left a question about other accounts to step 3, which has none | It is settled in step 5, where other accounts begin ([Step 2](steps/2.md#progress)) |
+| Planning step 3 | A permit names one lambda, but that one can now call others with the docs it was given | The changes of the whole chain are signed with the key of the lambda in the permit ([What a lambda can do now](steps/3.md#what-a-lambda-can-do-now)) |
+| Planning step 3 | The host and the runner do not need to share the folder with the disks | They share two sockets only ([Around the VM](18-sandbox.md#around-the-vm)) |
+| Planning step 3 | The real apps get a repo of their own, `ProjectLambdaApps` | TodoBoard moves there, and `test-apps/` goes away ([Step 3](steps/3.md#8-todoboard-in-its-own-repo)) |
+| Planning step 3 | The nightly backup of the EliteDesk copies everything that a container mounts, so also the disks of the sandboxes | It leaves out what can be made again ([On the EliteDesk](steps/3.md#on-the-elitedesk)) |

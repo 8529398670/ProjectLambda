@@ -25,13 +25,13 @@ my-repo/
   lambdas/
     add-card/
       main             required, executable (or main.wasm or main.js)
-      Dockerfile       optional
+      Dockerfile       optional. It can also be what makes main
       config.yaml
   shared/
     cards/             any files, used by the pages and lambdas that list it
 ```
 
-- A folder in `pages/` with no `index.html`, or in `lambdas/` with no `main`, `main.wasm` or `main.js`, is not imported, and the owner is told why.
+- A folder in `pages/` with no `index.html`, or in `lambdas/` with no `main`, `main.wasm` or `main.js`, is not imported, and the owner is told why. With a `Dockerfile`, `main` can also come out of the build, as `/lambda/main` in the image.
 - Both repo styles work, with the same layout. A mono-repo has a global watcher that auto-imports each new folder in `pages/` and `lambdas/`. A single repo, which may hold just one of either, can be added on the fly, with an option to watch it for more.
 - Except for WebAssembly, below, the entry point of a lambda is always an executable named `main` at the top of the lambda folder, like a Dockerfile’s ENTRYPOINT. A script starts with a shebang line (`#!/usr/bin/env python3`); a compiled lambda is a built binary. The host never knows or maps the language.
 - **WebAssembly**: in place of `main`, a folder can have a `main.wasm` or a `main.js`. It then runs in [the WebAssembly runner](18-sandbox.md#the-webassembly-runner), and does not need to be executable. A folder with more than one of the three is not imported.
