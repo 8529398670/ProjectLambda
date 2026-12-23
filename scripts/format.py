@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Formats the Rust and Python of this repo in its style, and checks every indent.
+"""Formats the Rust, Python and JavaScript of this repo, and checks every indent.
 
     f( a , b )        a space inside every bracket and on both sides of a comma
     rows[ 0 ]         the same for indexes, types and attributes
@@ -8,7 +8,8 @@
     f( a , key=1 )    in Python, a keyword argument keeps a tight =
 
 Rust goes through rustfmt first, which decides the lines and the indent and has
-no setting for this spacing. Python keeps its lines. Only the space between two
+no setting for this spacing. Python and JavaScript keep their lines, and in
+JavaScript a comma at the end of a line has no space before it. Only the space between two
 tokens on one line changes, never a string or a comment.
 
 Every step of an indent is 5 wide, in JavaScript, CSS and HTML too. A line that
@@ -49,6 +50,23 @@ RUST = re.compile(
 )
 
 
+# A "/" after one of these starts a regular expression, and after any other word
+# it divides.
+BEFORE_REGEX = { "return" , "typeof" , "case" , "in" , "of" , "do" , "else" , "void" , "delete" , "throw" , "new" , "await" , "yield" }
+JAVASCRIPT = re.compile(
+     r"""
+       (?P<space>[ \t]+)
+     | (?P<line>\n)
+     | (?P<comment>//[^\n]*|/\*.*?\*/)
+     | (?P<string>"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*')
+     | (?P<word>[\w$\#]+)
+     | (?P<sign>.)
+     """ ,
+     re.DOTALL | re.VERBOSE ,
+)
+REGEX = re.compile( r"/(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\\[\n])+/\w*" )
+
+
 def gap( before , after ):
      """The space wanted between two signs, or None to keep what is there."""
      if before in PAIRS:
@@ -71,16 +89,78 @@ def rust_tokens( text ):
      return tokens
 
 
+def template_end( text , at ):
+     """Where the template that starts at `at` ends, with any template inside it."""
+     depth , at = 0 , at + 1
+     while at < len( text ):
+          if text[ at ] == "\\":
+               at += 1
+          elif text[ at ] == "`" and depth == 0:
+               return at + 1
+          elif text[ at ] == "`":
+               at = template_end( text , at ) - 1
+          elif depth and text[ at ] in "\"'":
+               at = JAVASCRIPT.match( text , at ).end() - 1
+          elif text.startswith( "${" , at ) or depth and text[ at ] == "{":
+               depth += 1
+               at += text[ at ] == "$"
+          elif depth and text[ at ] == "}":
+               depth -= 1
+          at += 1
+     raise ValueError( "a template does not end" )
+
+
+def javascript_tokens( text ):
+     """As rust_tokens. A template is one token, so the code inside it stays as it is written."""
+     tokens , space , at = [] , "" , 0
+     last_kind , last = "line" , ""
+     while at < len( text ):
+          match = JAVASCRIPT.match( text , at )
+          kind , token = match.lastgroup , match[ 0 ]
+          if token == "`":
+               kind , token = "string" , text[ at:template_end( text , at ) ]
+          elif token == "/" and not ( last_kind == "string" or last in ( ")" , "]" , "}" ) or last_kind == "word" and last not in BEFORE_REGEX ):
+               found = REGEX.match( text , at )
+               if not found:
+                    raise ValueError( f"line {text.count( chr( 10 ) , 0 , at ) + 1}: a regular expression does not end" )
+               kind , token = "string" , found[ 0 ]
+          at += len( token )
+          if kind == "space":
+               space = token
+               continue
+          tokens.append( ( kind , token , space ) )
+          space = ""
+          if kind not in ( "line" , "comment" ):
+               last_kind , last = kind , token
+     return tokens
+
+
 def space_rust( text ):
+     return space_signs( text , rust_tokens )
+
+
+def format_javascript( text ):
+     spaced = space_signs( text , javascript_tokens )
+     tokens , out = javascript_tokens( spaced ) , []
+     for index , ( kind , token , space ) in enumerate( tokens ):
+          ends_line = index + 1 == len( tokens ) or tokens[ index + 1 ][ 0 ] in ( "line" , "comment" )
+          starts_line = index == 0 or tokens[ index - 1 ][ 0 ] == "line"
+          if ( kind , token ) == ( "sign" , "," ) and ends_line and not starts_line:
+               space = ""
+          out += [ space , token ]
+     return "".join( out )
+
+
+def space_signs( text , split ):
      out , last_kind , last = [] , "line" , ""
-     for kind , token , space in rust_tokens( text ):
+     for kind , token , space in split( text ):
           if last_kind != "line" and kind not in ( "line" , "comment" ):
                wanted = gap( last if last_kind == "sign" else "" , token if kind == "sign" else "" )
                space = space if wanted is None else wanted
           out += [ space , token ]
           last_kind , last = kind , token
      spaced = "".join( out )
-     if [ t[ :2 ] for t in rust_tokens( spaced ) ] != [ t[ :2 ] for t in rust_tokens( text ) ]:
+     if [ t[ :2 ] for t in split( spaced ) ] != [ t[ :2 ] for t in split( text ) ]:
           raise ValueError( "spacing would change its tokens" )
      return spaced
 
@@ -158,7 +238,9 @@ def style( path ):
           return None
      if path.suffix == ".rs":
           return format_rust , rust_indents
-     if path.suffix in ( ".js" , ".css" , ".html" ):
+     if path.suffix == ".js":
+          return format_javascript , web_indents
+     if path.suffix in ( ".css" , ".html" ):
           return None , web_indents
      # A lambda in Python is only known by its first line.
      if path.suffix == ".py" or path.name == "main" and b"python" in path.read_bytes().split( b"\n" )[ 0 ]:

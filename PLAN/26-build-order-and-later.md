@@ -35,7 +35,7 @@ These are the owner’s preferences, for all code in this repo.
 - **In Python**, a keyword argument or default keeps a tight `=`: `f( a , key=1 )`.
 - **An indent is 5 wide**, in Rust, Python, JavaScript, CSS and HTML. Shell scripts use tabs, shown 5 wide. YAML keeps 2.
 - **CSS and HTML** have only the indent from this list. Inside `var(--name)` and the like there are no spaces.
-- **`scripts/format.py`** formats the Rust and Python. For the other three it only reports a wrong indent, and nothing checks the spaces in JavaScript. `scripts/test.sh` runs it with `--check`.
+- **`scripts/format.py`** formats the Rust, Python and JavaScript. A wrong indent it only reports, except in Rust, and in CSS and HTML that is all it does. `scripts/test.sh` runs it with `--check`.
 - **Never run `cargo fmt` by itself**, or let an editor format Rust on saving: rustfmt has no setting for this spacing and takes it out. `scripts/format.py` puts it back.
 - **Left as they are**: files in a `vendor/` folder, and what is inside strings.
 

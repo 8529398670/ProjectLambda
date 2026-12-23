@@ -1,7 +1,7 @@
 import { defineConfig , devices } from "@playwright/test";
 
 export default defineConfig( {
-     testDir: "." ,
+     testDir: ".",
      testMatch: "*.spec.js",
      fullyParallel: true,
      // Each worker has a host and a browser of its own.
