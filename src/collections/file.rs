@@ -1,5 +1,6 @@
 //! A collection's own `config.yaml`.
 
+use super::Encryption;
 use crate::config::reader::{ Reader , Section };
 use crate::docs::paths::Path;
 use crate::indexes::Fields;
@@ -29,6 +30,7 @@ const MOST_INDEXES: usize = 20;
 pub( super ) struct Settings {
 	pub name: String ,
 	pub indexes: Fields ,
+	pub encryption: Encryption ,
 }
 
 /// Reads the file, and gives the warnings about it too.
@@ -54,18 +56,15 @@ pub( super ) fn parse( text: &str ) -> Result<( Settings , Vec<Problem> ) , Vec<
 	if !names::is_plain( &name ) {
 		top.wrong( "name" , "must be a name with only lowercase letters, digits, - and _" );
 	}
-	match new_docs.text( "encryption" , "end-to-end" ).as_str() {
-		"host-readable" => {}
-		"end-to-end" => new_docs.wrong(
-			"encryption" ,
-			"must be host-readable. Without it, new docs are end-to-end, which this host cannot \
-                do yet" ,
-		) ,
+	let encryption = match new_docs.text( "encryption" , "end-to-end" ).as_str() {
+		"host-readable" => Encryption::HostReadable ,
+		"end-to-end" => Encryption::EndToEnd ,
 		other => {
 			let help = format!( "must be end-to-end or host-readable, not {other:?}" );
 			new_docs.wrong( "encryption" , &help );
+			Encryption::EndToEnd
 		}
-	}
+	};
 	new_docs.finish();
 	let indexes = top.child( "indexes" );
 	let fields =
@@ -77,7 +76,7 @@ pub( super ) fn parse( text: &str ) -> Result<( Settings , Vec<Problem> ) , Vec<
 	top.finish();
 	let ( warnings , problems ) = reader.finish();
 	if problems.is_empty() {
-		Ok( ( Settings { name , indexes: fields } , warnings ) )
+		Ok( ( Settings { name , indexes: fields , encryption } , warnings ) )
 	} else {
 		Err( problems )
 	}
@@ -107,6 +106,10 @@ mod tests {
 		let ( settings , warnings ) =
 			parse( "name: cards\nnew_docs: {encryption: host-readable}\n" ).unwrap();
 		assert!( settings.indexes.is_empty() );
+		assert_eq!( settings.encryption , Encryption::HostReadable );
+		for text in [ "name: a" , "name: a\nnew_docs: {encryption: end-to-end}" ] {
+			assert_eq!( parse( text ).unwrap().0.encryption , Encryption::EndToEnd );
+		}
 		assert_eq!( ( settings.name.as_str() , warnings.len() ) , ( "cards" , 0 ) );
 		let ( _ , warnings ) = parse(
 			"name: my-cards_2\nother: 1\nnew_docs:\n  encryption: host-readable\n  more: 1" ,
@@ -129,8 +132,6 @@ mod tests {
 			( GOOD.to_owned() , 0 , "name must be" ) ,
 			( format!( "{GOOD}name: My Cards" ) , 2 , "name must be" ) ,
 			( format!( "{GOOD}name: [a]" ) , 2 , "name must be" ) ,
-			( "name: cards".to_owned() , 0 , "end-to-end" ) ,
-			( "name: cards\nnew_docs: {encryption: end-to-end}".to_owned() , 2 , "cannot do yet" ) ,
 			( "name: cards\nnew_docs: {encryption: none}".to_owned() , 2 , "not \"none\"" ) ,
 			(
 				format!( "{GOOD}name: cards\nwritten_by: [a]" ) ,

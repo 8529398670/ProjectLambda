@@ -1,6 +1,9 @@
 // The small TodoBoard of test-apps/.
 import { breakCalls , callsOf , expect , frameOf , mendCalls , openBoard , test } from "./fixtures.js";
 
+// The host sorts the cards, so it has to read them.
+test.use( { isReadable: true } );
+
 const SIZES = { computer: { width: 1280 , height: 800 } , phone: { width: 375 , height: 667 } };
 
 const listOf = ( frame , id ) => frame.locator( `.list[data-list="${id}"]` );

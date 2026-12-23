@@ -58,16 +58,19 @@ fn the_shell_fits_together() {
 	}
 	let verbs = [
 		"apps.list" ,
+		"collections.sign_mode" ,
 		"connection.open" ,
 		"devices.end" ,
 		"devices.list" ,
 		"docs.add_to_list" ,
 		"docs.add_to_number" ,
 		"docs.batch" ,
+		"docs.changes" ,
 		"docs.create" ,
 		"docs.delete" ,
 		"docs.get" ,
 		"docs.list" ,
+		"docs.put" ,
 		"docs.query" ,
 		"docs.remove" ,
 		"docs.remove_from_list" ,
@@ -91,6 +94,7 @@ fn the_shell_fits_together() {
 	// Keys that follow from a secret have such names too.
 	let subkeys = [
 		"account.box" ,
+		"account.collection" ,
 		"account.sign" ,
 		"holder.anchor" ,
 		"holder.box" ,

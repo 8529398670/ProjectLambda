@@ -1,0 +1,50 @@
+// The keys of the owner's own account, which open, seal and sign its docs. The host keeps
+// them sealed with the owner key.
+const Keys = {
+	// What the host last gave, and the keys that came out of it.
+	from: null,
+	made: null,
+
+	// of gives { newest , all } with every key of an account by its number. With `fresh`
+	// it asks the host for newer ones first.
+	async of( account , fresh = false ) {
+		await Owner.open();
+		if ( !Owner.isOpen ) throw this.closed();
+		if ( fresh || !Owner.found ) await Owner.catchUp();
+		if ( this.from !== Owner.found ) {
+			this.from = Owner.found;
+			this.made = Owner.believe( () => this.make( Owner.secret , Owner.found.accounts ) );
+		}
+		const found = ( await this.made ).get( account );
+		if ( !found ) throw Owner.wrong();
+		return found;
+	},
+
+	closed() {
+		return new HostError( 403 , { code: "docs_closed" , message: "This device cannot open docs yet." , source: "host" } );
+	},
+
+	async make( secret , sealed ) {
+		const accounts = new Map();
+		const lock = Crypt.subkey( secret , "owner.accounts" );
+		for ( const { id , number , key } of sealed ) {
+			const own = Crypt.open( lock , "account.key" , [ id , number ] , Crypt.fromBase64( key ) );
+			const { publicKey , key: signer } = await Crypt.signer( Crypt.subkey( own , "account.sign" ) );
+			const account = accounts.get( id ) ?? { newest: 0 , all: new Map() };
+			account.all.set( number , { own , signer , sign: publicKey , collections: new Map() } );
+			account.newest = Math.max( account.newest , number );
+			accounts.set( id , account );
+		}
+		return accounts;
+	},
+
+	// forCollection gives what the keys of a collection's docs are sealed with.
+	forCollection( key , collection ) {
+		if ( !key.collections.has( collection ) ) key.collections.set( collection , Crypt.subkey( key.own , "account.collection" , collection ) );
+		return key.collections.get( collection );
+	},
+
+	forget() {
+		Object.assign( this , { from: null , made: null } );
+	},
+};

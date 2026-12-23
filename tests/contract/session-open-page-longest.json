@@ -31,6 +31,7 @@
       "key": "*",
       "key_ends": "*",
       "text": {},
+      "collections": "*",
       "me": {
         "id": "*",
         "name": "Sam",

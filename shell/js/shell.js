@@ -16,6 +16,7 @@ const Shell = {
 		Setup.start();
 		Account.start();
 		Frame.start();
+		Ask.start();
 		// A second link opened in the same tab changes only the part after #, and
 		// the browser does not load the page again for that.
 		addEventListener( "hashchange" , () => { if ( location.pathname === "/_host/sign-in" ) this.open(); } );

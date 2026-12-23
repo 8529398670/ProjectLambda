@@ -1,15 +1,15 @@
 use std::collections::HashSet;
 
-use anyhow::Result;
+use anyhow::{ Context as _ , Result };
 
 use super::fields::{ pick , read_chosen };
 use super::paths::Path;
 use super::{ Docs , Meta , check_id , collection , doc_place , find , may , no_doc , read_data };
 use crate::encryption::{ NotUuid , Uuid };
-use crate::json::Json;
+use crate::json::{ Json , Object };
 use crate::people::Instance;
 use crate::store::{ DOC_META , Tx };
-use crate::wire::{ Access , Call , Failure , Input };
+use crate::wire::{ Access , Call , Caller , Failure , Input };
 
 /// How many docs one call can ask for.
 const MOST: usize = 500;
@@ -28,6 +28,9 @@ impl Docs {
 		let chosen = chosen.as_deref();
 		let read = |tx: &Tx , id: &str| match find( tx , &instance , place , id )? {
 			Some( ( doc , meta ) ) if may( reach.account , &meta , Access::Read ) => {
+				if !opens( call , &meta ) {
+					return Err( Failure::no_key( id ).into() );
+				}
 				show( tx , &instance , place , doc , &meta , chosen ).map( Some )
 			}
 			_ => Ok( None ) ,
@@ -89,6 +92,7 @@ impl Docs {
 			let mut items = Vec::new();
 			let mut size = 0;
 			let mut last = None;
+			let mut closed = 0;
 			loop {
 				let prefix = place.as_bytes();
 				let found = tx.list::<Meta>( DOC_META , prefix , after.as_deref() , STEP )?;
@@ -96,14 +100,19 @@ impl Docs {
 				for ( at , meta ) in found {
 					if may( reach.account , &meta , Access::Read ) {
 						if items.len() == limit {
-							return Ok( page( items , last ) );
+							return Ok( page( items , last , closed ) );
+						}
+						if !opens( call , &meta ) {
+							closed += 1;
+							after = Some( at );
+							continue;
 						}
 						let uuid = Uuid::from_slice( &at[ prefix.len().. ] )?;
 						let doc = show( tx , &instance , place , uuid , &meta , chosen.as_deref() )?;
 						size += size_of( &doc );
 						// A page has at least one doc, or the caller would not get on.
 						if size > self.settings.limits.call && !items.is_empty() {
-							return Ok( page( items , last ) );
+							return Ok( page( items , last , closed ) );
 						}
 						items.push( doc );
 						last = Some( uuid );
@@ -111,7 +120,7 @@ impl Docs {
 					after = Some( at );
 				}
 				if end {
-					return Ok( page( items , None ) );
+					return Ok( page( items , None , closed ) );
 				}
 			}
 		} )
@@ -119,9 +128,21 @@ impl Docs {
 }
 
 /// `last` is the last doc of a page with more after it.
-fn page( items: Vec<Json> , last: Option<Uuid> ) -> Json {
+fn page( items: Vec<Json> , last: Option<Uuid> , closed: u64 ) -> Json {
 	let next = last.map( |doc| doc.to_string() ).unwrap_or_default();
-	Json::object( [ ( "items" , Json::List( items ) ) , ( "next" , next.into() ) ] )
+	let parts = [ ( "items" , Json::List( items ) ) , ( "next" , next.into() ) ];
+	Json::object( parts.into_iter().chain( say_closed( closed ) ) )
+}
+
+/// Whether the answer can have a doc in it. The shell opens those that the host cannot, and
+/// a lambda has no way to.
+fn opens( call: &Call , meta: &Meta ) -> bool {
+	meta.sealed.is_none() || matches!( call.caller , Caller::Page( _ ) )
+}
+
+/// Tells how many docs an answer leaves out because the host cannot open them.
+pub( super ) fn say_closed( closed: u64 ) -> Option<( &'static str , Json )> {
+	( closed > 0 ).then( || ( "closed" , closed.into() ) )
 }
 
 /// Reads the list of IDs. One that is there twice counts once.
@@ -146,7 +167,8 @@ pub( super ) fn size_of( doc: &Json ) -> u64 {
 	doc.to_string().len() as u64
 }
 
-/// Makes a doc as a caller sees it, with only the chosen fields if there are any.
+/// Makes a doc as a caller sees it, with only the chosen fields if there are any. One that
+/// the host cannot open is as it was saved.
 pub( super ) fn show(
 	tx: &Tx ,
 	instance: &Instance ,
@@ -155,11 +177,23 @@ pub( super ) fn show(
 	meta: &Meta ,
 	chosen: Option<&[ Path ]> ,
 ) -> Result<Json> {
+	let mut shown = describe( meta , doc );
+	if let Some( sealed ) = &meta.sealed {
+		let body = tx.body( &doc_place( collection , doc ) )?.context( "a doc has no body" )?;
+		shown.insert( "sealed".to_owned() , sealed.show( meta , &body ) );
+		return Ok( Json::Object( shown ) );
+	}
 	let mut data = read_data( tx , instance , collection , doc , meta )?;
 	if let Some( chosen ) = chosen {
 		data = pick( &data , chosen );
 	}
-	Ok( Json::object( [
+	shown.insert( "data".to_owned() , Json::Object( data ) );
+	Ok( Json::Object( shown ) )
+}
+
+/// Gives all that is known of a doc but what is in it.
+pub( super ) fn describe( meta: &Meta , doc: Uuid ) -> Object {
+	[
 		( "id" , meta.id.as_str().into() ) ,
 		( "uuid" , doc.into() ) ,
 		( "revision" , meta.revision.into() ) ,
@@ -167,6 +201,7 @@ pub( super ) fn show(
 		( "owner" , meta.owner.into() ) ,
 		( "created_at" , meta.created_at.into() ) ,
 		( "changed_at" , meta.changed_at.into() ) ,
-		( "data" , Json::Object( data ) ) ,
-	] ) )
+	]
+	.map( |( name , value ): ( &str , Json )| ( name.to_owned() , value ) )
+	.into()
 }

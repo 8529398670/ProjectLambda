@@ -1,0 +1,447 @@
+// The doc verbs of a page. Docs that the host cannot open are opened, changed, sealed and
+// signed here, and the page notices nothing. What the host can read goes to it as it is,
+// once the owner has said that it may.
+const Docs = {
+	READS: new Set( [ "docs.get" , "docs.list" , "docs.query" ] ),
+	CHANGES: new Set( [ "docs.create" , "docs.set" , "docs.replace" , "docs.remove" , "docs.delete" , "docs.add_to_number" , "docs.add_to_list" , "docs.remove_from_list" ] ),
+
+	// For how long a change is made again because someone else was faster, and how long it
+	// waits at most in between, in milliseconds.
+	TRY_FOR: 20_000,
+	WAIT: 50,
+	// More docs than this are looked up all at once.
+	FEW: 20,
+	MOST: 500,
+	USUAL: 100,
+	MOST_OPENED: 10_000,
+
+	// What this tab knows of each collection, by UUID.
+	copies: new Map(),
+	// The last change of each doc that this tab is making. The next one waits for it.
+	busy: new Map(),
+
+	// answer gives the envelope for a request of a page.
+	async answer( page , request ) {
+		try {
+			const input = this.read( request.input );
+			const result = await this.run( page , { ...request , input } );
+			return "result" in result ? { status: 200 , request_id: Transport.newId() , result: result.result } : result.envelope;
+		} catch ( error ) {
+			if ( !( error instanceof HostError ) ) throw error;
+			if ( error.code === "docs_closed" ) this.showClosed( page );
+			const { status , code , message , source , details , retryAfter } = error;
+			return Transport.failed( status , code , message , { source , details , ...retryAfter ? { retry_after: retryAfter } : {} } );
+		}
+	},
+
+	// read takes an input as the host would read it.
+	read( input ) {
+		let read;
+		try { read = Fields.read( JSON.stringify( input ) ); } catch { read = null; }
+		if ( !Fields.isObject( read ) ) throw this.failure( 400 , "bad_request" , "This cannot be written as JSON." );
+		return read;
+	},
+
+	async run( page , { verb , input , action_id } ) {
+		if ( this.READS.has( verb ) ) {
+			const collection = this.collection( page , input );
+			if ( await this.isPlain( page , collection ) ) {
+				const envelope = await Page.send( page , { verb , input } );
+				const items = envelope.result?.items ?? [ envelope.result ];
+				if ( !items.some( ( item ) => item?.sealed ) ) return { envelope };
+				this.copy( page , collection ).hasSealed = true;
+			}
+			return { result: await this[ { "docs.get": "get" , "docs.list": "list" , "docs.query": "query" }[ verb ] ]( page , collection , input ) };
+		}
+
+		const isBatch = verb === "docs.batch";
+		const changes = isBatch ? this.readBatch( page , input ) : [ this.readChange( page , verb , input ) ];
+		const plain = await Promise.all( changes.map( ( { collection } ) => this.isPlain( page , collection ) ) );
+		if ( plain.every( Boolean ) ) {
+			for ( const { collection } of changes ) await this.allow( page , collection );
+			const envelope = await Page.send( page , { verb , input , action_id } );
+			if ( envelope.error?.code !== "end_to_end" ) return { envelope };
+			for ( const { collection } of changes ) this.copy( page , collection ).hasSealed = true;
+		}
+		try {
+			const results = await this.inTurn( changes , () => this.write( page , changes , action_id ) );
+			return { result: isBatch ? { results } : results[ 0 ] };
+		} catch ( error ) {
+			if ( !isBatch && error instanceof HostError ) delete error.details.index;
+			throw error;
+		}
+	},
+
+	failure( status , code , message , details ) {
+		return new HostError( status , { code , message , source: "host" , details } );
+	},
+
+	// Collections.
+
+	text( input , name ) {
+		const value = input[ name ] ?? null;
+		if ( value === null ) throw Fields.wrong( name , `${name} is missing.` );
+		if ( typeof value !== "string" ) throw Fields.wrong( name , `${name} must be a text.` );
+		return value;
+	},
+
+	// collection finds the one that an input names. Nothing is said to the host about one
+	// that the page does not list, because it would have to be said in the open.
+	collection( page , input , writes = false ) {
+		const name = this.text( input , "collection" );
+		const found = page.collections.find( ( one ) => one.name === name );
+		if ( !found ) throw this.failure( 403 , "not_listed" , `This page or lambda does not list ${name}.` , { name } );
+		if ( writes && found.access !== "write" ) throw this.failure( 403 , "not_allowed" , `This page or lambda can only read ${name}.` );
+		return found;
+	},
+
+	copy( page , { id } ) {
+		if ( !this.copies.has( id ) ) this.copies.set( id , new Copy( id , page.instance.id , page.me.id ) );
+		return this.copies.get( id );
+	},
+
+	// isPlain says whether the host can answer for a collection by itself. If this browser
+	// has ever seen a sealed doc there, nothing the host says makes it so.
+	async isPlain( page , collection ) {
+		if ( collection.new_docs !== "host-readable" || collection.has_sealed ) return false;
+		const copy = this.copy( page , collection );
+		await copy.load();
+		return !copy.hasSealed;
+	},
+
+	// isAllowed says whether the owner signed that the host can read a collection.
+	async isAllowed( page , { id , mode } ) {
+		const copy = this.copy( page , { id } );
+		await copy.open();
+		if ( !mode || mode.number < copy.modeNumber ) return false;
+		try {
+			const key = copy.keys.all.get( mode.key_number ) ?? ( copy.keys = await Keys.of( copy.account , true ) ).all.get( mode.key_number );
+			const kind = { "host-readable": 1 , "end-to-end": 2 }[ mode.mode ];
+			if ( !key || !await Crypt.check( key.sign , "collection.mode" , [ copy.instance , id , mode.number , kind ] , Crypt.fromBase64( mode.signature ) ) ) return false;
+		} catch ( error ) {
+			if ( error instanceof HostError ) throw error;
+			return false;
+		}
+		copy.modeNumber = mode.number;
+		return mode.mode === "host-readable";
+	},
+
+	// allow asks the owner once whether the host can read what is saved in a collection.
+	// A No counts for as long as the page is open.
+	async allow( page , collection ) {
+		page.asked ??= new Map();
+		const { id } = collection;
+		// The answer that everyone waits for can be one that nobody has to give.
+		if ( !page.asked.has( id ) ) page.asked.set( id , this.askFor( page , collection ).catch( ( error ) => { page.asked.delete( id ); throw error; } ) );
+		if ( !await page.asked.get( id ) ) throw this.failure( 403 , "mode_not_allowed" , "The owner did not allow the host to read this collection." );
+	},
+
+	async askFor( page , collection ) {
+		if ( await this.isAllowed( page , collection ) ) return true;
+		const { name } = collection;
+		const isYes = await Ask.show( Text.get( "ask.mode_heading" ) , Text.get( "ask.mode" , { name , app: page.app.name } ) , Text.get( "ask.allow" ) , Text.get( "ask.not_now" ) );
+		if ( !isYes || page !== Page.current ) return false;
+		const copy = this.copy( page , collection );
+		for ( const end = Date.now() + this.TRY_FOR; ; ) {
+			const { newest , all } = copy.keys;
+			const number = Math.max( copy.modeNumber , collection.mode?.number ?? 0 ) + 1;
+			const signature = Crypt.base64( await Crypt.sign( all.get( newest ).signer , "collection.mode" , [ copy.instance , collection.id , number , 1 ] ) );
+			const mode = { mode: "host-readable" , number , key_number: newest , signature };
+			try {
+				await this.ask( page , "collections.sign_mode" , { collection: name , ...mode } );
+				copy.modeNumber = number;
+				collection.mode = mode;
+				copy.save();
+				return true;
+			} catch ( error ) {
+				if ( error.code !== "changed" || Date.now() > end ) throw error;
+				if ( error.details.key_number ) await copy.open( true );
+				// Another device has just signed one.
+				else await this.lookAgain( page );
+				collection = page.collections.find( ( { id } ) => id === collection.id ) ?? collection;
+				if ( await this.isAllowed( page , collection ) ) return true;
+			}
+		}
+	},
+
+	// lookAgain asks what the collections of the page are now.
+	async lookAgain( page ) {
+		const problem = await Page.renew( page , page.key );
+		if ( problem ) throw new HostError( problem.status , problem.error );
+	},
+
+	async takesPlain( page , collection ) {
+		return collection.new_docs === "host-readable" || this.isAllowed( page , collection );
+	},
+
+	// showClosed says once for each page how to open docs here.
+	async showClosed( page ) {
+		if ( page.saidClosed || page !== Page.current ) return;
+		page.saidClosed = true;
+		const isYes = await Ask.show( Text.get( "account.closed_heading" ) , Text.get( "home.closed" ) , Text.get( "home.closed_link" ) , Text.get( "ask.not_now" ) );
+		if ( !isYes || page !== Page.current ) return;
+		history.pushState( null , "" , "/_host/account" );
+		Shell.open();
+	},
+
+	// ask uses a verb with the key of the page.
+	async ask( page , verb , input , action_id ) {
+		const envelope = await Page.send( page , { verb , input , action_id } );
+		if ( envelope.error ) throw new HostError( envelope.status , envelope.error );
+		return envelope.result;
+	},
+
+	// Reading.
+
+	checkId( id , field ) {
+		if ( typeof id !== "string" || !/^[\w.~-]{1,128}$/.test( id ) || id === "." || id === ".." ) {
+			throw Fields.wrong( field , "An ID has 1 to 128 letters, digits, dots, dashes, _ and ~." );
+		}
+		return id;
+	},
+
+	async get( page , collection , input ) {
+		const chosen = Fields.chosen( input );
+		const [ id , ids ] = [ input.id ?? null , input.ids ?? null ];
+		if ( ( id === null ) === ( ids === null ) ) throw Fields.wrong( "id" , "Send either id or ids." );
+		const copy = this.copy( page , collection );
+		if ( ids === null ) {
+			this.checkId( this.text( input , "id" ) , "id" );
+			await this.fetch( page , collection , [ id ] );
+			const doc = copy.find( id );
+			if ( !doc ) throw this.noDoc();
+			return this.show( copy , doc , chosen );
+		}
+		const wanted = new Set( Fields.list( input , "ids" ).map( ( id ) => this.checkId( id , "ids" ) ) );
+		if ( ids.length > this.MOST ) throw Fields.wrong( "ids" , `ids can have ${this.MOST} at most.` );
+		await this.fetch( page , collection , [ ...wanted ] );
+		const items = [ ...wanted ].map( ( id ) => copy.find( id ) ).filter( Boolean );
+		return { items: items.map( ( doc ) => this.show( copy , doc , chosen ) ) , missing: [ ...wanted ].filter( ( id ) => !copy.find( id ) ) };
+	},
+
+	noDoc() {
+		return this.failure( 404 , "not_found" , "There is no such doc." );
+	},
+
+	// fetch gets the newest state of these docs.
+	async fetch( page , collection , ids ) {
+		const copy = this.copy( page , collection );
+		await copy.open();
+		const takesPlain = await this.takesPlain( page , collection );
+		if ( ids.length === 0 ) return;
+		const asked = ++Copy.clock;
+		const { items } = await this.ask( page , "docs.get" , { collection: collection.name , ids } );
+		const left = new Set( ids );
+		for ( const { id } of items ) if ( !left.delete( id ) ) throw copy.bad( id );
+		await copy.take( items , asked , takesPlain );
+		// One that this browser knows was deleted, or the host hides it.
+		if ( ![ ...left ].some( ( id ) => copy.find( id )?.at < asked ) ) return;
+		await this.sync( page , collection );
+		const hidden = [ ...left ].find( ( id ) => copy.find( id )?.at < asked );
+		if ( hidden ) throw copy.bad( hidden );
+	},
+
+	async sync( page , collection ) {
+		const takesPlain = await this.takesPlain( page , collection );
+		await this.copy( page , collection ).sync( ( verb , input ) => this.ask( page , verb , { ...input , collection: collection.name } ) , takesPlain );
+	},
+
+	show( copy , doc , chosen ) {
+		const { id , uuid , revision , mode , owner , created_at , changed_at } = doc.item;
+		// The page gets plain JavaScript numbers, as from any answer of the host.
+		const data = JSON.parse( JSON.stringify( Fields.pick( copy.dataOf( doc ) , chosen ) ) );
+		return { id , uuid , revision , mode , owner , created_at , changed_at , data };
+	},
+
+	async allOf( page , collection ) {
+		await this.sync( page , collection );
+		return [ ...this.copy( page , collection ).docs.values() ].filter( ( { item } ) => !item.deleted );
+	},
+
+	async list( page , collection , input ) {
+		const chosen = Fields.chosen( input );
+		const [ limit , cursor ] = [ input.limit ?? this.USUAL , input.cursor ?? "" ];
+		if ( !Number.isInteger( limit ) || limit < 1 || limit > this.MOST ) throw Fields.wrong( "limit" , `limit can be 1 to ${this.MOST}.` );
+		if ( typeof cursor !== "string" || cursor !== "" && !/^[\da-f]{8}(-[\da-f]{4}){3}-[\da-f]{12}$/.test( cursor ) ) throw Fields.wrong( "cursor" , "That cursor is not good." );
+		const docs = ( await this.allOf( page , collection ) ).filter( ( { item } ) => item.uuid > cursor );
+		docs.sort( ( one , other ) => Fields.compareTexts( one.item.uuid , other.item.uuid ) );
+		const shown = docs.slice( 0 , limit );
+		const copy = this.copy( page , collection );
+		return { items: shown.map( ( doc ) => this.show( copy , doc , chosen ) ) , next: docs.length > limit ? shown.at( -1 ).item.uuid : "" };
+	},
+
+	async query( page , collection , input ) {
+		const chosen = Fields.chosen( input );
+		const query = Query.read( input , collection.text.map( ( path ) => Fields.path( path , "search" ) ) );
+		const copy = this.copy( page , collection );
+		const all = await this.allOf( page , collection );
+		const indexed = new Set( [ ...collection.filter , ...collection.text ].map( ( path ) => Fields.show( Fields.path( path , "where" ) ) ) );
+		const unknown = query.fields.map( ( path ) => Fields.show( path ) ).find( ( path ) => !indexed.has( path ) );
+		if ( unknown && all.length > this.MOST_OPENED ) {
+			throw this.failure( 400 , "needs_index" , `The collection is too large to look through without an index of ${unknown}.` , { field: unknown } );
+		}
+		const { places , more , extras } = Query.run( query , all.map( ( doc ) => ( { uuid: doc.item.uuid , data: copy.dataOf( doc ) , doc } ) ) );
+		return {
+			items: places.map( ( place ) => this.show( copy , place.doc.doc , chosen ) ),
+			next: more ? Query.cursor( query , places.at( -1 ) ) : "",
+			...JSON.parse( JSON.stringify( extras ) ),
+		};
+	},
+
+	// Changing.
+
+	readBatch( page , input ) {
+		return Fields.list( input , "changes" ).map( ( change , index ) => {
+			try {
+				const wrong = ( message ) => Fields.wrong( "changes" , message );
+				if ( !Fields.isObject( change ) ) throw wrong( "A change must be an object." );
+				if ( typeof change.verb === "string" && !this.CHANGES.has( change.verb ) ) throw wrong( "A batch cannot have that verb in it." );
+				if ( typeof change.verb !== "string" || !Fields.isObject( change.input ) ) throw wrong( "A change needs a verb and an input." );
+				return this.readChange( page , change.verb , change.input );
+			} catch ( error ) {
+				if ( error instanceof HostError ) error.details.index = index;
+				throw error;
+			}
+		} );
+	},
+
+	readChange( page , verb , input ) {
+		const collection = this.collection( page , input , true );
+		const isNew = verb === "docs.create";
+		const id = isNew && ( input.id ?? null ) === null ? null : this.checkId( this.text( input , "id" ) , "id" );
+		const base = isNew ? null : input.base_revision ?? null;
+		if ( base !== null && !( Number.isSafeInteger( base ) && base >= 0 ) ) throw Fields.wrong( "base_revision" , "base_revision must be a whole number." );
+		const create = [ "docs.set" , "docs.replace" ].includes( verb ) ? input.create ?? false : isNew;
+		if ( typeof create !== "boolean" ) throw Fields.wrong( "create" , "create must be true or false." );
+		return { verb , input , collection , isNew , id , base , create };
+	},
+
+	// inTurn runs changes after all earlier ones of the same docs, so that a tab never gets
+	// in its own way.
+	async inTurn( changes , work ) {
+		const places = changes.filter( ( { id } ) => id !== null ).map( ( { collection , id } ) => `${collection.id}/${id}` );
+		const before = places.map( ( place ) => this.busy.get( place ) );
+		const done = Promise.all( before ).then( work );
+		const settled = done.catch( () => {} );
+		for ( const place of places ) this.busy.set( place , settled );
+		try {
+			return await done;
+		} finally {
+			for ( const place of places ) if ( this.busy.get( place ) === settled ) this.busy.delete( place );
+		}
+	},
+
+	// write makes changes on what this tab knows. If that turns out to be old, it gets the
+	// newest and makes them again.
+	async write( page , changes , action_id = Transport.newId() ) {
+		const isKnown = ( { collection , id } ) => this.copy( page , collection ).find( id ) !== null;
+		await Promise.all( changes.map( ( { collection } ) => this.copy( page , collection ).open() ) );
+		let stale = changes.filter( ( change ) => !change.isNew && !isKnown( change ) );
+		let isFresh = stale.length === changes.length;
+		for ( const end = Date.now() + this.TRY_FOR; ; ) {
+			await this.refresh( page , stale );
+			let made;
+			try {
+				made = await this.make( page , changes , action_id );
+			} catch ( error ) {
+				if ( isFresh || !( error instanceof HostError ) ) throw error;
+				[ stale , isFresh ] = [ changes.filter( ( { isNew } ) => !isNew ) , true ];
+				continue;
+			}
+			for ( const { isPlain , collection } of made ) if ( isPlain ) await this.allow( page , collection );
+			try {
+				const { results } = await this.ask( page , "docs.batch" , { changes: made.map( ( { entry } ) => entry ) } , action_id );
+				return made.map( ( { item , collection , more } , at ) => {
+					if ( !item ) return results[ at ];
+					const { id , uuid , revision } = item;
+					const copy = this.copy( page , collection );
+					if ( !( copy.docs.get( uuid )?.item.revision >= revision ) ) copy.put( { ...item , created_at: results[ at ].created_at , changed_at: results[ at ].changed_at } );
+					return { id , uuid , revision , ...more };
+				} );
+			} catch ( error ) {
+				if ( !( error instanceof HostError ) || Date.now() > end ) throw error;
+				const failed = made[ error.details.index ];
+				if ( error.code === "changed" && error.details.key_number ) {
+					stale = [];
+					await Promise.all( changes.map( ( { collection } ) => this.copy( page , collection ).open( true ) ) );
+				} else if ( failed?.item && [ "changed" , "id_taken" , "not_found" ].includes( error.code ) && !changes[ error.details.index ].isNew ) {
+					// docs.get does not say whether a doc was deleted.
+					if ( error.code === "id_taken" ) await this.sync( page , failed.collection );
+					stale = changes.filter( ( { isNew } ) => !isNew );
+					await new Promise( ( resolve ) => { setTimeout( resolve , Math.random() * this.WAIT ); } );
+				} else if ( failed?.isPlain && error.code === "end_to_end" ) {
+					// The collection has other settings now, or someone made the doc anew.
+					await this.lookAgain( page );
+					for ( const change of changes ) change.collection = page.collections.find( ( { id } ) => id === change.collection.id ) ?? change.collection;
+					stale = changes.filter( ( { isNew } ) => !isNew );
+				} else {
+					throw error;
+				}
+			}
+		}
+	},
+
+	async refresh( page , changes ) {
+		const byCollection = Map.groupBy( changes , ( { collection } ) => collection );
+		await Promise.all( [ ...byCollection ].map( ( [ collection , changes ] ) => {
+			const ids = [ ...new Set( changes.map( ( { id } ) => id ) ) ];
+			return ids.length > this.FEW ? this.sync( page , collection ) : this.fetch( page , collection , ids );
+		} ) );
+	},
+
+	// make gives the entry of docs.batch for each change. Later ones of the same doc build
+	// on earlier ones.
+	async make( page , changes , action_id ) {
+		// The state of each doc after the changes so far, by its place.
+		const now = new Map();
+		const made = [];
+		for ( const [ index , change ] of changes.entries() ) {
+			try { made.push( await this.makeOne( page , change , action_id , now ) ); } catch ( error ) {
+				if ( error instanceof HostError ) error.details.index = index;
+				throw error;
+			}
+		}
+		return made;
+	},
+
+	async makeOne( page , { verb , input , collection , isNew , id , base , create } , action_id , now ) {
+		const copy = this.copy( page , collection );
+		const place = `${collection.id}/${id}`;
+		const known = id === null ? null : copy.find( id );
+		const before = now.get( place ) ?? ( known && { item: known.item , read: () => copy.dataOf( known ) } );
+		const isThere = Boolean( before ) && !before.item.deleted;
+		// The ID of a deleted doc is never free again.
+		const isGone = !isThere && Boolean( before || id !== null && copy.ids.has( id ) );
+		const plain = { isPlain: true , collection , entry: { verb , input } };
+
+		if ( isNew && ( isThere || isGone ) ) throw this.failure( 409 , "id_taken" , "There is already a doc with this ID." );
+		// The host knows the newest state of a doc that it can read.
+		if ( isThere && !before.item.sealed ) return plain;
+		if ( !isNew ) {
+			if ( isGone ) throw this.noDoc();
+			const revision = isThere ? before.item.revision : null;
+			if ( base !== null && base !== revision ) throw this.failure( 412 , "changed" , "The doc changed since it was read." , revision === null ? {} : { revision } );
+			if ( !isThere && !create ) throw this.noDoc();
+		}
+		if ( !isThere && collection.new_docs === "host-readable" ) {
+			if ( id !== null ) now.set( place , { item: { id , deleted: false } } );
+			return plain;
+		}
+
+		const old = isThere ? before.read() : {};
+		const { data , more } = verb === "docs.delete" ? { data: old , more: {} } : Fields.change( verb , input , old );
+		const item = await copy.seal( isThere ? before.item : null , id , data , verb === "docs.delete" , action_id );
+		now.set( `${collection.id}/${item.id}` , { item , read: () => data } );
+		if ( verb === "docs.set" || verb === "docs.replace" ) more.created = !isThere;
+		const { uuid , revision , deleted , sealed } = item;
+		const { action , ...rest } = sealed;
+		return { collection , item , more , entry: { verb: "docs.put" , input: { collection: collection.name , id: item.id , uuid , revision , deleted , ...rest } } };
+	},
+
+	// forget leaves nothing of the docs in this browser.
+	async forget() {
+		this.copies.clear();
+		Keys.forget();
+		await Store.forget();
+	},
+};

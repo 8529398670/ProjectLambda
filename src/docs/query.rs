@@ -2,7 +2,7 @@ use anyhow::Result;
 
 use super::fields::read_chosen;
 use super::paths::Path;
-use super::read::{ STEP , show , size_of };
+use super::read::{ STEP , say_closed , show , size_of };
 use super::{ Docs , Meta , collection , doc_place , may , read_data };
 use crate::collections::Collection;
 use crate::encryption::Uuid;
@@ -24,30 +24,35 @@ impl Docs {
 		let collection = collection( reach , &instance , input , Access::Read )?;
 		let chosen = read_chosen( input )?;
 		let query = Query::read( input , &collection.indexes.text )?;
-		let shows = |tx: &Tx , found| {
-			self.page( tx , &instance , &collection , &query , found , chosen.as_deref() )
+		let shows = |tx: &Tx , found , closed| {
+			let page =
+				self.page( tx , &instance , &collection , &query , found , chosen.as_deref() )?;
+			Ok( Json::object( page.into_iter().chain( say_closed( closed ) ) ) )
 		};
 		let used = query.fields();
-		let closed = used.iter().find( |field| !collection.indexes.has( field ) );
+		let unknown = used.iter().find( |field| !collection.indexes.has( field ) );
 
-		if collection.indexes.is_empty() || closed.is_some() {
+		if collection.indexes.is_empty() || unknown.is_some() {
 			return instance.database.view( |tx| {
 				let mut docs = all_docs( tx , collection.id )?;
 				docs.retain( |( _ , meta )| may( reach.account , meta , Access::Read ) );
-				if let Some( field ) = closed
+				let all = docs.len();
+				docs.retain( |( _ , meta )| has_record( meta ) );
+				let closed = ( all - docs.len() ) as u64;
+				if let Some( field ) = unknown
 					&& docs.len() > MOST_OPENED
 				{
 					return Err( Failure::needs_index( &field.to_string() ).into() );
 				}
 				let mut run = query.start();
 				for ( doc , meta ) in docs {
-					let data = match closed {
+					let data = match unknown {
 						Some( _ ) => read_data( tx , &instance , collection.id , doc , &meta )? ,
 						None => Object::new() ,
 					};
 					run.take( doc , &data )?;
 				}
-				shows( tx , run.finish() )
+				shows( tx , run.finish() , closed )
 			} );
 		}
 		loop {
@@ -59,7 +64,15 @@ impl Docs {
 						run.take( *doc , &Indexed { fields: &collection.indexes , entry } )?;
 					}
 				}
-				shows( tx , run.finish() )
+				let mut closed = 0;
+				if Collection::state( tx , collection.id )?.has_sealed {
+					for ( _ , meta ) in all_docs( tx , collection.id )? {
+						let hides =
+							may( reach.account , &meta , Access::Read ) && !has_record( &meta );
+						closed += u64::from( hides );
+					}
+				}
+				shows( tx , run.finish() , closed )
 			};
 			if let Some( answer ) =
 				self.indexes.read( collection.id , &instance.database , load , work )?
@@ -79,7 +92,7 @@ impl Docs {
 		query: &Query ,
 		found: Found ,
 		chosen: Option<&[ Path ]> ,
-	) -> Result<Json> {
+	) -> Result<Vec<( &'static str , Json )>> {
 		let ( mut items , mut size ) = ( Vec::new() , 0 );
 		let mut last = None;
 		let mut more = found.more;
@@ -98,7 +111,7 @@ impl Docs {
 		}
 		let next = last.filter( |_| more ).map( |last| query.cursor( last ) ).unwrap_or_default();
 		let parts = [ ( "items" , Json::List( items ) ) , ( "next" , next.into() ) ];
-		Ok( Json::object( parts.into_iter().chain( found.extras ) ) )
+		Ok( parts.into_iter().chain( found.extras ).collect() )
 	}
 }
 
@@ -112,8 +125,9 @@ fn all_docs( tx: &Tx , collection: Uuid ) -> Result<Vec<( Uuid , Meta )>> {
 		.collect()
 }
 
+/// Whether the host can find a doc by what is in it.
 fn has_record( meta: &Meta ) -> bool {
-	!meta.deleted
+	!meta.deleted && meta.sealed.is_none()
 }
 
 /// Reads the index records of a collection. There are none if one is missing or was made

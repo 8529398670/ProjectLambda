@@ -9,6 +9,7 @@ use super::{ Account , People , read_person };
 use crate::encryption::{ Uuid , page_file_secret , read_page_file_secret };
 use crate::json::Json;
 use crate::keys::CallKey;
+use crate::owner::AccountKeys;
 use crate::store::{ ACCOUNTS , PEOPLE , SESSIONS };
 use crate::wire::{ Call , Failure , Reach };
 
@@ -68,6 +69,19 @@ impl People {
 			let time_zone = read_person( tx , account.person )?.time_zone;
 			Ok( Member { id: reach.account , name: account.name , role: account.role , time_zone } )
 		} )
+	}
+
+	/// Gives the public halves of an account's newest key. There are none if its owner
+	/// has no owner key.
+	///
+	/// # Errors
+	///
+	/// Those of the disk.
+	pub fn account_keys( &self , account: Uuid ) -> Result<Option<AccountKeys>> {
+		let found: Option<Account> =
+			self.database.view( |tx| tx.get( ACCOUNTS , account.as_bytes() ) )?;
+		let public = found.and_then( |account| account.public );
+		public.map( |public| AccountKeys::read( &public.text ) ).transpose()
 	}
 
 	/// Answers `people.me` for the account that a key acts for.

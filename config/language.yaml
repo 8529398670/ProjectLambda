@@ -77,6 +77,12 @@ home:
   closed: This device cannot open your docs yet.
   closed_link: Open them
 
+ask:
+  mode_heading: Can the host read this?
+  mode: "{app} wants to save in “{name}”. The host can read what is saved there."
+  allow: Allow
+  not_now: Not now
+
 nothing:
   heading: Nothing here
   body: There is nothing at this address, or you cannot open it.

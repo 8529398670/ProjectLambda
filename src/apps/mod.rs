@@ -205,8 +205,8 @@ impl Apps {
 				if instance.collections.find( name ).is_none() {
 					// In quotes, because a name such as null is something else.
 					let name = Json::from( name.as_str() );
-					let text =
-						format!( "name: {name}\nnew_docs: {{encryption: host-readable}}\n" );
+					// It is what it would be without it. Written out, it is easy to change.
+					let text = format!( "name: {name}\nnew_docs: {{encryption: end-to-end}}\n" );
 					let new = instance.collections.add( &text , &instance.database )?;
 					made.push( format!( "{}/{}" , instance.short_name , new.name ) );
 				}

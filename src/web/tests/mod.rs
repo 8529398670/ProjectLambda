@@ -35,7 +35,7 @@ use crate::lambdas::{ self as lambda_calls , Lambdas };
 use crate::people::{ self , People };
 use crate::pieces::Pieces;
 use crate::runner::ProcessRunner;
-use crate::store::{ DOC_BODY , DOC_IDS , DOC_INDEX , DOC_META , Database , WriteTx };
+use crate::store::{ DOC_BODY , DOC_CHANGES , DOC_IDS , DOC_INDEX , DOC_META , Database , WriteTx };
 use crate::wire::{
 	Access , Caller , Callers , Came , Dispatcher , Failure , Kind , Limits , Reach , Registry , SignedIn ,
 	Verb ,
@@ -253,6 +253,9 @@ impl Host {
 			}
 			for ( place , _ ) in tx.all::<Uuid>( DOC_IDS )? {
 				tx.delete( DOC_IDS , &place )?;
+			}
+			for ( place , _ ) in tx.all::<Uuid>( DOC_CHANGES )? {
+				tx.delete( DOC_CHANGES , &place )?;
 			}
 			Ok( () )
 		};

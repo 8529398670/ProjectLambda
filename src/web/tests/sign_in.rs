@@ -87,9 +87,16 @@ pub fn set_up() -> Host {
 	host
 }
 
-/// As `set_up`, and with the app of the browser tests at /test.
+/// As `set_up`, and with the app of the browser tests at /test. The host can read its
+/// collections.
 pub fn with_app() -> Host {
 	let host = set_up();
+	let id = *host.people.instance_names().values().next().unwrap();
+	let instance = host.people.instance( id ).unwrap();
+	for name in [ "cards" , "notes" , "reports" ] {
+		let text = format!( "name: {name}\nnew_docs: {{encryption: host-readable}}\n" );
+		instance.collections.add( &text , &instance.database ).unwrap();
+	}
 	let app = include_str!( "../../../tests/browser/app.yaml" );
 	host.apps.add( app ).unwrap().unwrap();
 	host

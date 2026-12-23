@@ -35,6 +35,7 @@
         "board.add": "Add a card",
         "title": "Start"
       },
+      "collections": "*",
       "me": {
         "id": "*",
         "name": "Sam",

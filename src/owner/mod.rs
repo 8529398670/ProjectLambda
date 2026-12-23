@@ -17,7 +17,7 @@ use crate::encryption::{ BoxPublicKey , SignPublicKey , Statement , Uuid };
 use crate::json::Json;
 use crate::store::{ ACCOUNT_KEYS , HOLDERS , OWNER_LISTS , Tx };
 use list::{ HolderKind , Version };
-pub use save::Change;
+pub use save::{ AccountKeys , Change };
 pub( crate ) use save::{ read_id , read_sealed };
 
 /// What the host has of one holder: enough to seal to it and to know it again.

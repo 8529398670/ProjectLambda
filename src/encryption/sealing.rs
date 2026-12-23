@@ -17,6 +17,11 @@ pub( super ) const HYBRID: u8 = 0x02;
 pub( super ) const NONCE_SIZE: usize = 24;
 pub( super ) const TAG_SIZE: usize = 16;
 
+/// How much longer a sealed body is than what is in it.
+pub const BODY_GROWS: usize = 1 + NONCE_SIZE + TAG_SIZE;
+/// The size of a doc's key that is sealed with another key.
+pub const WRAPPED_KEY_SIZE: usize = BODY_GROWS + KEY_SIZE;
+
 // Labels say what kind of thing is sealed, so one kind never opens as another.
 pub( super ) const LABEL_RECORD: &str = "record";
 pub( super ) const LABEL_DOC_BODY: &str = "doc.body";

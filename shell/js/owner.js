@@ -7,6 +7,9 @@ const Owner = {
 	secret: null,
 	// The newest list: its number, the hash of its text, and what it says.
 	version: null,
+	// What the host last gave along with that list, such as the sealed account keys. It is
+	// null if they may have changed since.
+	found: null,
 	opening: null,
 
 	// How often a change starts over because another device was faster.
@@ -36,6 +39,7 @@ const Owner = {
 			if ( found.holder?.id !== found.device ) return;
 			const pair = await Crypt.deviceBox( saved );
 			this.accept( version , await this.unwrap( version , pair , found.holder ) );
+			this.found = found;
 		} );
 		// Someone ended a device, maybe with one that cannot make new keys. If that does
 		// not work now, the next start tries again.
@@ -65,6 +69,7 @@ const Owner = {
 	},
 
 	accept( version , secret ) {
+		if ( secret !== this.secret ) this.found = null;
 		this.version = version;
 		this.secret = secret;
 	},
@@ -272,6 +277,7 @@ const Owner = {
 			}
 			this.accept( version , await this.unwrap( version , await Crypt.deviceBox( saved ) , found.holder ) );
 		} );
+		this.found = found;
 		return found;
 	},
 
@@ -377,12 +383,14 @@ const Owner = {
 		}
 		this.accept( null , null );
 		await Device.forget();
+		await Docs.forget();
 	},
 
 	async leave() {
 		this.accept( null , null );
 		await Transport.send( "session.sign_out" ).catch( ( error ) => console.error( error ) );
 		await Device.forget();
+		await Docs.forget();
 		Transport.forget();
 	},
 };

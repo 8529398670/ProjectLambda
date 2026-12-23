@@ -6,15 +6,54 @@ use std::sync::Arc;
 use anyhow::{ Context as _ , Result };
 
 use super::{ App , Apps , paths };
+use crate::collections::Collection;
+use crate::docs::paths::Path;
 use crate::encryption::Uuid;
 use crate::json::Json;
 use crate::people::{ Instance , Member };
-use crate::wire::{ Call , Failure , Input , Kind , Reach , Registry , Verb };
+use crate::pieces::Piece;
+use crate::wire::{ Access , Call , Failure , Input , Kind , Reach , Registry , Verb };
 
 /// The one answer for every address that leads nowhere and every app that the person
 /// may not open, so that neither says whether there is such an app.
 fn nowhere() -> Failure {
 	Failure::not_found( "There is nothing here that you can open." )
+}
+
+/// What the shell has to know of the collections that a page lists, to open and seal their
+/// docs. One that is not there is left out.
+fn collections_of( page: &Piece , instance: &Instance ) -> Result<Json> {
+	let shown = instance.database.view( |tx| {
+		let mut shown = Vec::new();
+		for ( name , access ) in &page.collections {
+			let Some( found ) = instance.collections.find( name ) else { continue };
+			let state = Collection::state( tx , found.id )?;
+			let mode = state.mode.map( |mode| {
+				Json::object( [
+					( "number" , mode.number.into() ) ,
+					( "mode" , mode.encryption.as_str().into() ) ,
+					( "account" , mode.account.into() ) ,
+					( "key_number" , mode.key_number.into() ) ,
+					( "signature" , mode.signature.into() ) ,
+				] )
+			} );
+			let paths = |fields: &[ Path ]| -> Json {
+				fields.iter().map( ToString::to_string ).collect::<Vec<_>>().into()
+			};
+			shown.push( Json::object( [
+				( "name" , name.as_str().into() ) ,
+				( "id" , found.id.into() ) ,
+				( "access" , if *access == Access::Write { "write" } else { "read" }.into() ) ,
+				( "new_docs" , found.encryption.as_str().into() ) ,
+				( "has_sealed" , state.has_sealed.into() ) ,
+				( "mode" , mode.into() ) ,
+				( "filter" , paths( &found.indexes.filter ) ) ,
+				( "text" , paths( &found.indexes.text ) ) ,
+			] ) );
+		}
+		Ok( shown )
+	} )?;
+	Ok( Json::List( shown ) )
 }
 
 impl Apps {
@@ -126,6 +165,7 @@ impl Apps {
 			( "key_ends" , ends.into() ) ,
 			( "text" , Json::Object( page.texts.clone() ) ) ,
 			( "me" , Json::object( member.fields() ) ) ,
+			( "collections" , collections_of( page , &instance )? ) ,
 		] ) )
 	}
 

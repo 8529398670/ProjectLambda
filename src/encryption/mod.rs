@@ -22,8 +22,8 @@ pub use hashes::{
 	read_page_file_secret ,
 };
 pub use sealing::{
-	CannotOpen , Way , open_body , open_message , open_record , seal_body , seal_message , seal_record ,
-	unwrap_doc_key , wrap_doc_key ,
+	BODY_GROWS , CannotOpen , WRAPPED_KEY_SIZE , Way , open_body , open_message , open_record ,
+	seal_body , seal_message , seal_record , unwrap_doc_key , wrap_doc_key ,
 };
 pub use signing::{
 	BadSignature , DocChange , SIGNATURE_SIZE , SignKey , SignPublicKey , SignedMode , Statement ,

@@ -15,9 +15,12 @@ const Crypt = vm.runInThisContext( "Crypt" );
 await Crypt.start();
 if ( Crypt.trouble ) throw new Error( `the shell's checks failed: ${Crypt.trouble}` );
 
-const files = await Promise.all( [ "device" , "connection" , "transport" ].map( ( name ) => read( `js/${name}.js` ) ) );
+const names = [ "device" , "connection" , "transport" , "fields" , "query" , "owner" , "keys" , "store" , "copy" , "docs" ];
+const files = await Promise.all( names.map( ( name ) => read( `js/${name}.js` ) ) );
 // Each client gets a connection of its own from this.
-const load = new Function( "Text" , "navigator" , "fetch" , `${files.join( "\n" )}\nreturn { Device , Connection , Transport };` );
+const load = new Function( "Text" , "navigator" , "fetch" , `${files.join( "\n" )}\n// Docs asks the page that is open, and there are no screens here.
+const Page = { send: ( page , request ) => Transport.ask( { ...request , key: page.key } ) , renew: async () => null };
+return { Device , Connection , Transport , Owner , Keys , Docs , Store };` );
 
 export class Client {
 	// open makes one for a host. `place` is where it really is, if that is not its
@@ -27,11 +30,14 @@ export class Client {
 		client.cookie = "";
 		const go = async ( to , options = {} ) => {
 			const headers = { ...options.headers , Origin: address , Cookie: client.cookie };
-			const answer = await fetch( place + to , { ...options , headers } );
+			const send = () => fetch( place + to , { ...options , headers } );
+			// Its lines to the host are no good after the host was started again.
+			const answer = await send().catch( send ).catch( send ).catch( send );
 			client.cookie = answer.headers.get( "Set-Cookie" )?.split( ";" )[ 0 ] ?? client.cookie;
 			return answer;
 		};
 		Object.assign( client , load( { get: ( name ) => name } , { userAgent: "Node" , maxTouchPoints: 0 } , go ) );
+		client.Store.tell = () => {};
 		// There is no IndexedDB here.
 		const saved = new Map();
 		client.Device.change = async ( work ) => work( {
@@ -41,6 +47,49 @@ export class Client {
 			clear: () => saved.clear(),
 		} );
 		return client;
+	}
+
+	// setUp finishes the setup of a host as its owner, who gets a recovery key too.
+	async setUp( name , instance ) {
+		const owner = await this.Owner.prepare( Crypt.random( 32 ) );
+		return this.send( "setup.finish" , { name , instance , owner } );
+	}
+
+	// page gives a page of an app with its key.
+	page( path ) {
+		return this.send( "session.open_page" , { path } );
+	}
+
+	// allow says for each collection that a page writes in that the host can read it.
+	async allow( path ) {
+		const page = await this.page( path );
+		const { newest , all } = await this.Keys.of( page.me.id );
+		for ( const { name , id , access , mode , new_docs } of page.collections ) {
+			if ( access !== "write" || mode || new_docs !== "host-readable" ) continue;
+			const signature = Crypt.base64( await Crypt.sign( all.get( newest ).signer , "collection.mode" , [ page.instance.id , id , 1 , 1 ] ) );
+			const input = { collection: name , mode: "host-readable" , number: 1 , key_number: newest , signature };
+			const { error } = await this.ask( { verb: "collections.sign_mode" , input , key: page.key } );
+			if ( error ) throw new Error( error.message );
+		}
+	}
+
+	// link makes one for another browser that opens docs too.
+	async link() {
+		const { key , input } = this.Owner.forLink();
+		return `${( await this.send( "session.new_link" , input ) ).link}&key=${key}`;
+	}
+
+	// answer gives what a page gets for a request.
+	answer( page , request ) {
+		if ( request.verb.startsWith( "docs." ) ) return this.Docs.answer( page , request );
+		return this.ask( { ...request , key: page.key } );
+	}
+
+	// doc uses a doc verb of a page as the page would.
+	async doc( page , verb , input ) {
+		const { result , error } = await this.answer( page , { verb , input } );
+		if ( error ) throw new Error( `${error.code}: ${error.message}` );
+		return result;
 	}
 
 	async signIn( address ) {

@@ -6,16 +6,17 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use jiff::Timestamp;
 
 use super::fields::{ CHANGES , Changed , What };
+use super::sealed::{ Put , change_place };
 use super::{
-	Docs , MODE , Meta , check_id , collection , doc_key , doc_place , find , id_place , may , no_doc ,
-	read_data , space ,
+	Docs , Meta , check_id , collection , doc_key , doc_place , find , id_place , may , no_doc , read_data ,
+	space ,
 };
-use crate::collections::Collection;
+use crate::collections::{ Collection , Encryption };
 use crate::encryption::{ DocKey , Uuid , seal_body , wrap_doc_key };
-use crate::indexes::Entry;
+use crate::indexes::Entry as Indexed;
 use crate::json::{ Json , Object , write_object };
 use crate::people::Instance;
-use crate::store::{ DOC_IDS , DOC_INDEX , DOC_META , WriteTx };
+use crate::store::{ DOC_CHANGES , DOC_IDS , DOC_INDEX , DOC_META , WriteTx };
 use crate::wire::{ Access , Call , Failure , Input , Reach };
 
 /// About what a doc takes besides its body, in bytes.
@@ -33,18 +34,24 @@ struct Change {
 	what: What ,
 }
 
+/// One entry of a batch.
+enum Entry {
+	Plain( Change ) ,
+	Sealed( Put ) ,
+}
+
 /// What all changes of one call have in common.
-struct Writer<'a> {
+pub( super ) struct Writer<'a> {
 	docs: &'a Docs ,
-	tx: &'a WriteTx ,
-	instance: &'a Instance ,
-	account: Uuid ,
-	action: Uuid ,
-	now: Timestamp ,
+	pub tx: &'a WriteTx ,
+	pub instance: &'a Instance ,
+	pub account: Uuid ,
+	pub action: Uuid ,
+	pub now: Timestamp ,
 	/// How many bytes can still be written, once that was needed.
 	room: Option<u64> ,
 	/// What the indexes in memory get once all of it is saved.
-	indexed: Vec<( Uuid , Uuid , Option<Entry<Meta>> )> ,
+	indexed: Vec<( Uuid , Uuid , Option<Indexed<Meta>> )> ,
 }
 
 impl Docs {
@@ -65,11 +72,19 @@ impl Docs {
 		if count > most {
 			return Err( Failure::too_big( most , count ).into() );
 		}
+		let keys = self.people.account_keys( reach.account )?;
 		// Reading them all first keeps other writers waiting less.
 		let mut changes = Vec::new();
 		for ( index , one ) in sent.iter().enumerate() {
-			let read = read_entry( one )
-				.and_then( |( verb , input )| read_change( reach , &instance , verb , &input ) );
+			let read = read_entry( one ).and_then( |( verb , input )| {
+				if verb == "docs.put" {
+					let limits = &self.settings.limits;
+					Put::read( call , &instance , limits , keys.as_ref() , &input )
+						.map( Entry::Sealed )
+				} else {
+					read_change( reach , &instance , verb , &input ).map( Entry::Plain )
+				}
+			} );
 			changes.push( read.map_err( |failure| failure.with( "index" , index as u64 ) )? );
 		}
 		if changes.is_empty() {
@@ -78,7 +93,11 @@ impl Docs {
 		self.save( call , reach , &instance , |writer| {
 			let mut results = Vec::new();
 			for ( index , change ) in changes.into_iter().enumerate() {
-				results.push( writer.run( change ).map_err( |error| at( error , index ) )? );
+				let done = match change {
+					Entry::Plain( change ) => writer.run( change ) ,
+					Entry::Sealed( put ) => writer.put_sealed( put ) ,
+				};
+				results.push( done.map_err( |error| at( error , index ) )? );
 			}
 			Ok( Json::object( [ ( "results" , Json::List( results ) ) ] ) )
 		} )
@@ -143,7 +162,9 @@ fn read_entry( entry: &Json ) -> Result<( &str , Input ) , Failure> {
 	let wrong = |message: &str| Err( Failure::bad_input( "changes" , message ) );
 	let Json::Object( entry ) = entry else { return wrong( "A change must be an object." ) };
 	match ( entry.get( "verb" ) , entry.get( "input" ) ) {
-		( Some( Json::Text( verb ) ) , _ ) if !CHANGES.contains( &verb.as_str() ) => {
+		( Some( Json::Text( verb ) ) , _ )
+			if verb != "docs.put" && !CHANGES.contains( &verb.as_str() ) =>
+		{
 			wrong( "A batch cannot have that verb in it." )
 		}
 		( Some( Json::Text( verb ) ) , Some( Json::Object( input ) ) ) => {
@@ -191,6 +212,9 @@ impl Writer<'_> {
 		if found.as_ref().is_some_and( |( _ , meta )| !may( self.account , meta , Access::Write ) ) {
 			return Err( no_doc().into() );
 		}
+		if found.as_ref().is_some_and( |( _ , meta )| meta.sealed.is_some() ) {
+			return Err( Failure::end_to_end().into() );
+		}
 		let revision = found.as_ref().map( |( _ , meta )| meta.revision );
 		if base.is_some() && base != revision {
 			return Err( Failure::changed( revision ).into() );
@@ -209,23 +233,34 @@ impl Writer<'_> {
 	}
 
 	fn make( &mut self , collection: &Collection , id: Option<String> , what: What ) -> Result<Object> {
+		if collection.encryption == Encryption::EndToEnd {
+			return Err( Failure::end_to_end().into() );
+		}
 		let doc = Uuid::random();
 		let id = id.unwrap_or_else( || doc.to_string() );
 		let ( data , _ ) = self.body( what , Object::new() )?;
 		let key = DocKey::random();
-		let meta = Meta {
+		let mut meta = self.new_meta( id , Encryption::HostReadable );
+		meta.key = URL_SAFE_NO_PAD.encode( wrap_doc_key( &self.instance.keys.doc_keys , doc , &key ) );
+		self.tx.put( DOC_IDS , &id_place( self.instance , collection.id , &meta.id ) , &doc )?;
+		self.put( collection , doc , &key , &mut meta , &data )
+	}
+
+	/// What a doc has before it is saved for the first time.
+	pub fn new_meta( &self , id: String , mode: Encryption ) -> Meta {
+		Meta {
 			id ,
 			owner: self.account ,
-			mode: MODE.to_owned() ,
+			mode ,
 			revision: 1 ,
 			created_at: self.now ,
 			changed_at: self.now ,
 			action: self.action ,
 			deleted: false ,
-			key: URL_SAFE_NO_PAD.encode( wrap_doc_key( &self.instance.keys.doc_keys , doc , &key ) ) ,
-		};
-		self.tx.put( DOC_IDS , &id_place( self.instance , collection.id , &meta.id ) , &doc )?;
-		self.put( collection , doc , &key , &meta , &data )
+			key: String::new() ,
+			sealed: None ,
+			change: 0 ,
+		}
 	}
 
 	fn change(
@@ -251,7 +286,7 @@ impl Writer<'_> {
 		meta.revision += 1;
 		meta.changed_at = self.now;
 		meta.action = self.action;
-		let mut done = self.put( collection , doc , &key , &meta , &data )?;
+		let mut done = self.put( collection , doc , &key , &mut meta , &data )?;
 		done.extend( more.map( |( name , value )| ( name.to_owned() , value ) ) );
 		Ok( done )
 	}
@@ -264,6 +299,12 @@ impl Writer<'_> {
 		if size > limit {
 			return Err( Failure::too_big( limit , size ).into() );
 		}
+		self.take_room( size )?;
+		Ok( ( data , more ) )
+	}
+
+	/// Checks that there is room for a doc of this size.
+	pub fn take_room( &mut self , size: u64 ) -> Result<()> {
 		let room = match self.room {
 			Some( room ) => room ,
 			None => {
@@ -272,7 +313,7 @@ impl Writer<'_> {
 			}
 		};
 		self.room = Some( room.checked_sub( size + AROUND ).ok_or_else( Failure::out_of_space )? );
-		Ok( ( data , more ) )
+		Ok( () )
 	}
 
 	fn put(
@@ -280,7 +321,7 @@ impl Writer<'_> {
 		collection: &Collection ,
 		doc: Uuid ,
 		key: &DocKey ,
-		meta: &Meta ,
+		meta: &mut Meta ,
 		data: &Object ,
 	) -> Result<Object> {
 		let place = doc_place( collection.id , doc );
@@ -298,12 +339,34 @@ impl Writer<'_> {
 			self.indexed.push( ( collection.id , doc , None ) );
 		}
 		let body = write_object( data );
-		self.tx.put_body( &place , &seal_body( key , doc , meta.revision , body.as_bytes() ) )?;
-		self.tx.put( DOC_META , &place , meta )?;
+		self.save_doc(
+			collection ,
+			doc ,
+			meta ,
+			&seal_body( key , doc , meta.revision , body.as_bytes() ) ,
+		)?;
 		Ok( Object::from( [
 			( "id".to_owned() , meta.id.as_str().into() ) ,
 			( "uuid".to_owned() , doc.into() ) ,
 			( "revision".to_owned() , meta.revision.into() ) ,
 		] ) )
+	}
+
+	/// Writes a doc, and gives the change a number.
+	pub fn save_doc(
+		&self ,
+		collection: &Collection ,
+		doc: Uuid ,
+		meta: &mut Meta ,
+		body: &[ u8 ] ,
+	) -> Result<()> {
+		if meta.change > 0 {
+			self.tx.delete( DOC_CHANGES , &change_place( collection.id , meta.change ) )?;
+		}
+		meta.change = Collection::next_change( self.tx , collection.id , meta.sealed.is_some() )?;
+		self.tx.put( DOC_CHANGES , &change_place( collection.id , meta.change ) , &doc )?;
+		let place = doc_place( collection.id , doc );
+		self.tx.put_body( &place , body )?;
+		self.tx.put( DOC_META , &place , meta )
 	}
 }

@@ -1,7 +1,7 @@
 // The layout of every screen at the sizes of phones, a tablet and a computer, so
 // that nobody has to look at each device after a change. Each test also leaves a
 // picture of every screen in test-results/.
-import { expect , openBoard , startSetup , test } from "./fixtures.js";
+import { expect , frameOf , openBoard , startSetup , test } from "./fixtures.js";
 
 const SIZES = {
 	"a small phone": { width: 320 , height: 568 , touch: true },
@@ -65,6 +65,15 @@ for ( const [ name , { touch , ...viewport } ] of Object.entries( SIZES ) ) {
 			await owner.goto( "/nothing-here" );
 			await owner.locator( "#screen-nothing" ).waitFor();
 			await check( "nothing" );
+			await owner.goto( "/test" );
+			await frameOf( owner );
+			await owner.evaluate( ( name ) => {
+				Ask.show( Text.get( "ask.mode_heading" ) , Text.get( "ask.mode" , { name , app: "Test" } ) , Text.get( "ask.allow" ) , Text.get( "ask.not_now" ) );
+			} , LONG );
+			await owner.locator( "#ask" ).waitFor();
+			await check( "ask" );
+			await owner.goto( "/nothing-here" );
+			await owner.locator( "#screen-nothing" ).waitFor();
 			// The host of the tests is set up already, so these two are only shown.
 			for ( const screen of [ "setup" , "not-set-up" , "sign-in" ] ) {
 				await owner.evaluate( ( screen ) => {

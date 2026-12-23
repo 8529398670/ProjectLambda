@@ -43,6 +43,7 @@ const Page = {
 	close() {
 		this.current = null;
 		Frame.close();
+		Ask.close();
 	},
 
 	async answer( page , { verb , input = {} , action_id } ) {
@@ -52,6 +53,9 @@ const Page = {
 			return Transport.failed( 429 , "too_many_requests" , "Too many requests of this page are waiting." , { retry_after: 1 } );
 		}
 		page.waiting++;
+		if ( verb.startsWith( "docs." ) ) {
+			try { return await Docs.answer( page , { verb , input , action_id } ); } finally { page.waiting--; }
+		}
 		try { return await this.send( page , { verb , input , action_id } ); } finally { page.waiting--; }
 	},
 
@@ -91,8 +95,9 @@ const Page = {
 		return null;
 	},
 
-	takeKey( page , { key , key_ends } ) {
+	takeKey( page , { key , key_ends , collections } ) {
 		page.key = key;
+		page.collections = collections;
 		page.renewAt = Date.parse( key_ends ) - this.renewBefore;
 		// On a device whose clock is wrong this would be all the time. The host says
 		// when a key has ended, and that is enough.

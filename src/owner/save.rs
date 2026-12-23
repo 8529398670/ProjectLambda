@@ -1,13 +1,13 @@
 use std::collections::{ BTreeMap , BTreeSet };
 
-use anyhow::Result;
+use anyhow::{ Context as _ , Result };
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde::Deserialize;
 
 use super::list::{ HolderKind , List , Version , Wrong };
 use super::{ HolderRecord , newest , place_of , read_box_key , read_place , read_sign_key };
-use crate::encryption::{ Statement , Uuid };
+use crate::encryption::{ BoxPublicKey , SignPublicKey , Statement , Uuid };
 use crate::store::{ ACCOUNT_KEYS , HOLDERS , OWNER_LISTS , WriteTx };
 use crate::wire::{ Failure , Input };
 
@@ -46,6 +46,34 @@ struct AccountPublic {
 	#[ serde( rename = "box" ) ]
 	seal: String ,
 	sign: String ,
+}
+
+/// The public halves of an account's newest key.
+#[ derive( Debug ) ]
+pub struct AccountKeys {
+	pub number: u64 ,
+	pub seal: BoxPublicKey ,
+	pub sign: SignPublicKey ,
+}
+
+impl AccountKeys {
+	/// Reads the text that the owner signed. Its signature was checked before it was
+	/// saved.
+	///
+	/// # Errors
+	///
+	/// If it is not such a text.
+	pub fn read( text: &str ) -> Result<Self> {
+		let read: AccountPublic = serde_json::from_str( text )?;
+		read.keys().context( "the public keys of an account" )
+	}
+}
+
+impl AccountPublic {
+	fn keys( &self ) -> Option<AccountKeys> {
+		let ( seal , sign ) = ( read_box_key( &self.seal )? , read_sign_key( &self.sign )? );
+		Some( AccountKeys { number: self.number , seal , sign } )
+	}
 }
 
 impl From<Wrong> for Failure {
@@ -290,8 +318,7 @@ fn read_account( input: &Input , list: &List ) -> Result<AccountKey , Failure> {
 				|| Failure::bad_input( "public" , "The public keys of an account are not good." );
 			let signature = input.text( "signature" )?;
 			let read: AccountPublic = serde_json::from_str( text ).map_err( |_| wrong() )?;
-			let good = read_box_key( &read.seal ).is_some() && read_sign_key( &read.sign ).is_some();
-			if !good || ( read.account , read.number ) != ( account , number ) {
+			if read.keys().is_none() || ( read.account , read.number ) != ( account , number ) {
 				return Err( wrong() );
 			}
 			list.signer()?

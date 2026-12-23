@@ -13,6 +13,7 @@ use crate::store::{ Database , instance_dir };
 use crate::wire::{ Caller , Callers , Came , Dispatcher , Sent , SignedIn };
 
 mod queries;
+mod sealed;
 
 const HOME: &str = "https://lambda.example.com";
 const LIMITS: Limits = Limits { doc: 1000 , call: 5000 , batch: 4 };
@@ -468,7 +469,7 @@ fn the_file_shows_nothing() {
 	host.card( "a-secret-id" , &json!( { "title": "a secret title" } ) );
 	let file = instance_dir( host.folder.path() , host.instance.id ).join( "instance.db" );
 	let bytes = fs::read( file ).unwrap();
-	for secret in [ "a-secret-id" , "a secret title" , "title" , &ONE.to_string() , MODE ] {
+	for secret in [ "a-secret-id" , "a secret title" , "title" , &ONE.to_string() , "host-readable" ] {
 		let found = bytes.windows( secret.len() ).any( |part| part == secret.as_bytes() );
 		assert!( !found , "{secret}" );
 	}

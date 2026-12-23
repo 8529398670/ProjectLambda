@@ -1,6 +1,7 @@
 // The devices part of My account: ending devices, new keys for everyone who stays, and
 // signing out.
 import { addPasskey , another , breakCalls , expect , fakePasskey , frameOf , holdersOf , isOpen , linkOf , mendCalls , setUp , signIn , test , typeKey } from "./fixtures.js";
+import { TestHost } from "./host.js";
 
 // Most of these start several browsers, one after the other.
 test.slow();
@@ -89,19 +90,27 @@ test( "a removed device is out, and nothing it has opens the new secret" , async
 	} );
 } );
 
-test( "the page of a removed device closes at its next call" , async ( { owner , browser , host } ) => {
+test( "the page of a removed device closes at its next call" , async ( { page , browser } ) => {
+	// Its own host, because the owner's keys change too.
+	const host = await TestHost.start();
 	const context = await browser.newContext( { baseURL: host.address } );
-	const device = await context.newPage();
-	await signIn( device , await host.link() );
-	await device.goto( "/test" );
-	const frame = await frameOf( device );
-	await owner.goto( "/_host/account" );
-	await press( owner.locator( "#devices-others" ) );
-	await expect( owner.locator( "#devices-list li" ) ).toHaveCount( 1 );
-	await frame.evaluate( () => { host.docs.list( "cards" ).catch( () => {} ); } );
-	await expect( device.locator( "#screen-signed-out" ) ).toBeVisible();
-	await expect( device.locator( "iframe" ) ).toHaveCount( 0 );
-	await context.close();
+	try {
+		await signIn( page , await host.link() );
+		const device = await context.newPage();
+		await signIn( device , await host.link() );
+		await device.goto( "/test" );
+		const frame = await frameOf( device );
+		await page.goto( `${host.address}/_host/account` );
+		await press( page.locator( "#devices-others" ) );
+		// Itself and the recovery key.
+		await expect( page.locator( "#devices-list li" ) ).toHaveCount( 2 );
+		await frame.evaluate( () => { host.docs.list( "cards" ).catch( () => {} ); } );
+		await expect( device.locator( "#screen-signed-out" ) ).toBeVisible();
+		await expect( device.locator( "iframe" ) ).toHaveCount( 0 );
+	} finally {
+		await context.close();
+		await host.stop();
+	}
 } );
 
 test( "a device that opens no docs can end another, and the next start makes new keys" , async ( { page , browser , fresh } ) => {

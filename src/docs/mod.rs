@@ -4,6 +4,7 @@ mod fields;
 pub mod paths;
 mod query;
 mod read;
+mod sealed;
 mod space;
 #[ cfg( test ) ]
 mod tests;
@@ -19,7 +20,8 @@ use jiff::Timestamp;
 use serde::{ Deserialize , Serialize };
 
 use self::fields::CHANGES;
-use crate::collections::Collection;
+use self::sealed::Sealed;
+use crate::collections::{ Collection , Encryption };
 use crate::encryption::{ DocKey , Uuid , hash_doc_id , open_body , unwrap_doc_key };
 use crate::indexes::Memory;
 use crate::json::{ Json , Object };
@@ -31,9 +33,6 @@ use crate::wire::{ Access , Call , Failure , Input , Kind , Limits , Reach , Reg
 /// itself as the first. A request can be a little deeper, so a doc always fits in
 /// one.
 const DEEPEST: usize = 100;
-
-/// The one mode there is so far: the host can read the doc.
-const MODE: &str = "host-readable";
 
 /// What this module needs to know from the settings.
 #[ derive( Clone , Debug ) ]
@@ -57,7 +56,7 @@ struct Meta {
 	id: String ,
 	/// An account.
 	owner: Uuid ,
-	mode: String ,
+	mode: Encryption ,
 	revision: u64 ,
 	created_at: Timestamp ,
 	changed_at: Timestamp ,
@@ -65,16 +64,26 @@ struct Meta {
 	action: Uuid ,
 	/// A deleted doc keeps its place, so that its ID is not used again.
 	deleted: bool ,
-	/// The doc's own key, wrapped, in Base64.
+	/// The doc's own key, wrapped, in Base64url.
 	key: String ,
+	/// Only for an end-to-end doc. Its key is wrapped for its account and not for the
+	/// host.
+	sealed: Option<Sealed> ,
+	/// The number of its last change in its collection.
+	change: u64 ,
 }
 
 /// Decides whether an account may read or change a doc. Every verb asks here, and
 /// nowhere else.
 fn may( account: Uuid , doc: &Meta , want: Access ) -> bool {
 	match want {
-		Access::Read | Access::Write => !doc.deleted && doc.owner == account ,
+		Access::Read | Access::Write => !doc.deleted && is_own( account , doc ) ,
 	}
+}
+
+/// Whether an account may know of a doc even when it is deleted.
+fn is_own( account: Uuid , doc: &Meta ) -> bool {
+	doc.owner == account
 }
 
 impl Docs {
@@ -96,6 +105,14 @@ impl Docs {
 		add( "docs.list" , false , Self::list );
 		add( "docs.query" , false , Self::query );
 		add( "docs.batch" , true , Self::batch );
+		for ( name , changes , run ) in [
+			( "docs.changes" , false , Self::changes as fn( &Self , &Call , &Input ) -> Result<Json> ) ,
+			( "collections.sign_mode" , true , Self::sign_mode ) ,
+		] {
+			let docs = Arc::clone( &docs );
+			let verb = Verb { name , callers: &[ Kind::Page ] , changes , before_setup: false };
+			registry.add( verb , move |call , input| run( &docs , call , input ) );
+		}
 		for name in CHANGES {
 			let docs = Arc::clone( &docs );
 			let verb = Verb { name , callers: CALLERS , changes: true , before_setup: false };

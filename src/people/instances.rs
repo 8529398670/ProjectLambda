@@ -132,6 +132,37 @@ impl People {
 		self.instance( id ).unwrap()
 	}
 
+	/// Saves an account with these keys, as if its owner had signed them.
+	#[ cfg( test ) ]
+	pub( crate ) fn add_test_account(
+		&self ,
+		id: Uuid ,
+		instance: Uuid ,
+		number: u64 ,
+		sign: &crate::encryption::SignPublicKey ,
+	) {
+		use base64::Engine as _;
+		let text = |raw: &[ u8 ]| base64::engine::general_purpose::URL_SAFE_NO_PAD.encode( raw );
+		let seal = crate::encryption::BoxKey::random().public();
+		let public = serde_json::json!( {
+			"account": id.to_string() ,
+			"number": number ,
+			"box": text( seal.as_bytes() ) ,
+			"sign": text( sign.as_bytes() ) ,
+		} );
+		let public = super::SignedText { text: public.to_string() , signature: String::new() };
+		let account = super::Account {
+			person: id ,
+			instance ,
+			name: "Test".to_owned() ,
+			role: super::ROLE_OWNER.to_owned() ,
+			public: Some( public ) ,
+		};
+		self.database
+			.update( |tx| tx.put( crate::store::ACCOUNTS , id.as_bytes() , &account ) )
+			.unwrap();
+	}
+
 	/// Removes the files of an instance that could not be finished.
 	pub( super ) fn remove_instance( &self , id: Uuid ) {
 		if let Err( error ) = fs::remove_dir_all( instance_dir( &self.settings.data_dir , id ) ) {

@@ -119,6 +119,19 @@ impl Failure {
 		Self::new( 403 , "not_listed" , &message ).with( "name" , name )
 	}
 
+	/// For a change to a doc that the host cannot open. A page never sees it, because
+	/// the shell makes such changes itself.
+	#[ must_use ]
+	pub fn end_to_end() -> Self {
+		Self::new( 409 , "end_to_end" , "The host cannot open these docs." )
+	}
+
+	/// For a lambda that was not given the key of a doc.
+	#[ must_use ]
+	pub fn no_key( id: &str ) -> Self {
+		Self::new( 403 , "no_key" , "This lambda was not given that doc." ).with( "id" , id )
+	}
+
 	#[ must_use ]
 	pub fn wrong_origin() -> Self {
 		Self::new( 403 , "wrong_origin" , "The request came from another site." )
@@ -157,6 +170,13 @@ impl Failure {
 			Some( revision ) => failure.with( "revision" , revision ) ,
 			None => failure ,
 		}
+	}
+
+	/// For a doc that was signed with an old key of the account. Gives the number of the
+	/// newest.
+	#[ must_use ]
+	pub fn other_account_key( newest: u64 ) -> Self {
+		Self::new( 412 , "changed" , "The account has another key now." ).with( "key_number" , newest )
 	}
 
 	/// For a change of the owner's list that another device got ahead of.

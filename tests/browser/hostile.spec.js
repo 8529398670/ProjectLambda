@@ -21,7 +21,7 @@ test( "it cannot call the host itself" , async ( { owner , host } ) => {
 	// Whatever the browser tried, the host did nothing with it.
 	await owner.goto( "/_host/account" );
 	await expect( owner.getByRole( "button" , { name: "Sign out" } ) ).toBeVisible();
-	expect( calls.filter( ( call ) => ![ "session.me" , "devices.list" ].includes( call?.verb ) ) ).toEqual( [] );
+	expect( calls.filter( ( call ) => ![ "session.me" , "devices.list" , "owner.read" ].includes( call?.verb ) ) ).toEqual( [] );
 } );
 
 test( "the shell gives it no key and none of its own verbs" , async ( { owner } ) => {

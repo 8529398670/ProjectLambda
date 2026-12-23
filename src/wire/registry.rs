@@ -315,7 +315,7 @@ pub struct Limits {
 pub struct Registry( BTreeMap<&'static str , Registered> );
 
 /// What this host can do besides what every host can.
-const FEATURES: &[ &str ] = &[ "query" ];
+const FEATURES: &[ &str ] = &[ "end-to-end" , "query" ];
 
 impl Registry {
 	/// Adds a verb. An error of `run` that is not a `Failure` reaches the log only,

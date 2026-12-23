@@ -235,6 +235,29 @@ body {
 	white-space: nowrap;
 }
 
+.shell-ask {
+	width: min(26rem, calc(100vw - 2rem));
+	padding: 1.25rem;
+	border: 1px solid var(--host-border);
+	border-radius: var(--host-radius);
+	background: var(--host-surface);
+	color: var(--host-text);
+	box-shadow: var(--host-shadow);
+	overflow-wrap: anywhere;
+}
+
+.shell-ask::backdrop {
+	background: rgba(0, 0, 0, 0.35);
+}
+
+.shell-ask h2:focus {
+	outline: none;
+}
+
+.shell-ask .shell-buttons {
+	margin-bottom: 0;
+}
+
 @media print {
 	body:has(.shell-prints:not([hidden])) :is(
 		.shell-bar,

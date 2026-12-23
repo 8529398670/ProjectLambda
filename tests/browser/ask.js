@@ -1,5 +1,6 @@
 // Lets another program talk to a host as a signed-in browser. It takes one request in
-// each line and answers with its envelope, in any order.
+// each line and answers with its envelope, in any order. One with the path of a page is
+// sent as that page would send it.
 //
 //   node ask.js <address> <sign-in link>
 import { createInterface } from "node:readline";
@@ -8,10 +9,17 @@ import { Client } from "./client.js";
 const [ address , link ] = process.argv.slice( 2 );
 const client = await Client.open( address );
 await client.signIn( link );
+const pages = new Map();
 for await ( const line of createInterface( { input: process.stdin } ) ) {
 	const { number , request } = JSON.parse( line );
-	const { csrf } = client.Transport;
-	client.ask( request.key ? request : { ...request , csrf } ).then( ( envelope ) => {
+	answer( request ).then( ( envelope ) => {
 		process.stdout.write( `${JSON.stringify( { number , envelope } )}\n` );
 	} );
+}
+
+async function answer( { path , ...request } ) {
+	if ( request.verb === "setup.finish" ) return { result: await client.setUp( request.input.name , request.input.instance ) };
+	if ( !path ) return client.ask( { ...request , csrf: client.Transport.csrf } );
+	if ( !pages.has( path ) ) pages.set( path , await client.page( path ) );
+	return client.answer( pages.get( path ) , request );
 }

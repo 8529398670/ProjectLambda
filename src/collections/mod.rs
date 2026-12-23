@@ -16,7 +16,7 @@ use crate::encryption::Uuid;
 use crate::files::write_new;
 use crate::indexes::Fields;
 use crate::log;
-use crate::store::{ COLLECTIONS , Database , private_folder };
+use crate::store::{ COLLECTIONS , Database , Tx , WriteTx , private_folder };
 use crate::yaml::Problem;
 
 use self::file::Settings;
@@ -29,12 +29,104 @@ pub struct Collection {
 	pub name: String ,
 	/// Which fields of its docs the host keeps for queries.
 	pub indexes: Fields ,
+	/// What its new docs are.
+	pub encryption: Encryption ,
+}
+
+/// Who can read a doc.
+#[ derive( Clone , Copy , Debug , PartialEq , Eq , Serialize , Deserialize ) ]
+#[ serde( rename_all = "kebab-case" ) ]
+pub enum Encryption {
+	/// The host and its lambdas can.
+	HostReadable ,
+	/// Only the devices of its owner can.
+	EndToEnd ,
+}
+
+impl Encryption {
+	#[ must_use ]
+	pub fn as_str( self ) -> &'static str {
+		match self {
+			Self::HostReadable => "host-readable" ,
+			Self::EndToEnd => "end-to-end" ,
+		}
+	}
 }
 
 /// What the database has of a collection. The rest is in its file.
 #[ derive( Debug , PartialEq , Serialize , Deserialize ) ]
 struct Record {
 	name: String ,
+	state: State ,
+}
+
+/// What changes in a collection while the host runs.
+#[ derive( Clone , Debug , Default , PartialEq , Eq , Serialize , Deserialize ) ]
+pub struct State {
+	/// Counts every write of a doc.
+	pub newest_change: u64 ,
+	/// Whether an end-to-end doc was ever saved in it.
+	pub has_sealed: bool ,
+	/// What an account said about who can read it. Its devices write nothing in the
+	/// open without that.
+	pub mode: Option<SavedMode> ,
+}
+
+/// The mode of a collection as an account signed it.
+#[ derive( Clone , Debug , PartialEq , Eq , Serialize , Deserialize ) ]
+pub struct SavedMode {
+	/// The one with the highest number is the one that counts.
+	pub number: u64 ,
+	pub encryption: Encryption ,
+	pub account: Uuid ,
+	/// Which key of the account signed it.
+	pub key_number: u64 ,
+	/// In Base64url.
+	pub signature: String ,
+}
+
+impl Collection {
+	/// # Errors
+	///
+	/// Those of the disk, or that there is no such collection.
+	pub fn state( tx: &Tx , id: Uuid ) -> Result<State> {
+		Ok( Record::read( tx , id )?.state )
+	}
+
+	/// Gives a write of a doc its number.
+	///
+	/// # Errors
+	///
+	/// As `state`.
+	pub fn next_change( tx: &WriteTx , id: Uuid , is_sealed: bool ) -> Result<u64> {
+		let mut record = Record::read( tx , id )?;
+		record.state.newest_change += 1;
+		record.state.has_sealed |= is_sealed;
+		tx.put( COLLECTIONS , id.as_bytes() , &record )?;
+		Ok( record.state.newest_change )
+	}
+
+	/// Saves a mode, unless there is one with the same or a higher number. It says
+	/// whether it did.
+	///
+	/// # Errors
+	///
+	/// As `state`.
+	pub fn save_mode( tx: &WriteTx , id: Uuid , mode: SavedMode ) -> Result<bool> {
+		let mut record = Record::read( tx , id )?;
+		if record.state.mode.as_ref().is_some_and( |old| old.number >= mode.number ) {
+			return Ok( false );
+		}
+		record.state.mode = Some( mode );
+		tx.put( COLLECTIONS , id.as_bytes() , &record )?;
+		Ok( true )
+	}
+}
+
+impl Record {
+	fn read( tx: &Tx , id: Uuid ) -> Result<Self> {
+		tx.get( COLLECTIONS , id.as_bytes() )?.context( "there is no record of a collection" )
+	}
 }
 
 /// Every collection of an instance, by its name.
@@ -57,13 +149,17 @@ impl Collections {
 		for ( place , record ) in database.view( |tx| tx.all::<Record>( COLLECTIONS ) )? {
 			let id = Uuid::from_slice( &place )?;
 			let path = folder.join( id.to_string() ).join( "config.yaml" );
-			let Settings { name , indexes } = fs::read_to_string( &path )
+			let Settings { name , indexes , encryption } = fs::read_to_string( &path )
 				.map_err( Into::into )
 				.and_then( |text| read( &text ) )
 				.with_context( || path.display().to_string() )?;
 			if record.name != name {
 				database.update( |tx| {
-					tx.put( COLLECTIONS , &place , &Record { name: name.clone() } )
+					tx.put(
+						COLLECTIONS ,
+						&place ,
+						&Record { name: name.clone() , state: record.state } ,
+					)
 				} )?;
 			}
 			match all.entry( name ) {
@@ -74,7 +170,7 @@ impl Collections {
 				) ,
 				Entry::Vacant( free ) => {
 					let name = free.key().clone();
-					free.insert( Arc::new( Collection { id , name , indexes } ) );
+					free.insert( Arc::new( Collection { id , name , indexes , encryption } ) );
 				}
 			}
 		}
@@ -102,7 +198,7 @@ impl Collections {
 	///
 	/// As `find`.
 	pub fn add( &self , text: &str , database: &Database ) -> Result<Arc<Collection>> {
-		let Settings { name , indexes } = read( text )?;
+		let Settings { name , indexes , encryption } = read( text )?;
 		// Held to the end, so that two with one name cannot be made at once.
 		let mut all = self.all.write().expect( "nothing panics with this lock" );
 		if all.contains_key( &name ) {
@@ -115,8 +211,8 @@ impl Collections {
 		let make = || {
 			private_folder( &folder )?;
 			write_new( &folder.join( "config.yaml" ) , text.as_bytes() )?;
-			database
-				.update( |tx| tx.put( COLLECTIONS , id.as_bytes() , &Record { name: name.clone() } ) )
+			let record = Record { name: name.clone() , state: State::default() };
+			database.update( |tx| tx.put( COLLECTIONS , id.as_bytes() , &record ) )
 		};
 		if let Err( error ) = make() {
 			if let Err( left ) = fs::remove_dir_all( &folder ) {
@@ -124,7 +220,7 @@ impl Collections {
 			}
 			return Err( error );
 		}
-		let made = Arc::new( Collection { id , name: name.clone() , indexes } );
+		let made = Arc::new( Collection { id , name: name.clone() , indexes , encryption } );
 		all.insert( name , Arc::clone( &made ) );
 		Ok( made )
 	}
@@ -173,8 +269,33 @@ mod tests {
 		let cards = collections.add( &text( "cards" ) , &database ).unwrap();
 		let boards = collections.add( &text( "boards" ) , &database ).unwrap();
 		assert!( collections.add( &text( "cards" ) , &database ).is_err() );
-		assert!( collections.add( "name: other" , &database ).is_err() );
+		assert!( collections.add( "name: Other" , &database ).is_err() );
 		assert_eq!( fs::read_dir( &collections.folder ).unwrap().count() , 2 );
+
+		let state = |collection: &Collection| {
+			database.view( |tx| Collection::state( tx , collection.id ) ).unwrap()
+		};
+		database
+			.update( |tx| {
+				assert_eq!( Collection::next_change( tx , cards.id , false )? , 1 );
+				assert_eq!( Collection::next_change( tx , cards.id , true )? , 2 );
+				assert_eq!( Collection::next_change( tx , cards.id , false )? , 3 );
+				for ( number , saves ) in [ ( 2 , true ) , ( 2 , false ) , ( 1 , false ) , ( 5 , true ) ] {
+					let mode = SavedMode {
+						number ,
+						encryption: Encryption::HostReadable ,
+						account: Uuid( [ 3; 16 ] ) ,
+						key_number: 1 ,
+						signature: String::new() ,
+					};
+					assert_eq!( Collection::save_mode( tx , cards.id , mode )? , saves );
+				}
+				Ok( () )
+			} )
+			.unwrap();
+		assert_eq!( state( &boards ) , State::default() );
+		let kept = state( &cards );
+		assert_eq!( ( kept.newest_change , kept.has_sealed ) , ( 3 , true ) );
 
 		let again = open( &folder , &database ).unwrap();
 		assert_eq!( again.find( "cards" ) , Some( cards.clone() ) );
@@ -188,7 +309,7 @@ mod tests {
 		assert!( renamed.find( "cards" ).is_none() );
 		let record: Option<Record> =
 			database.view( |tx| tx.get( COLLECTIONS , cards.id.as_bytes() ) ).unwrap();
-		assert_eq!( record , Some( Record { name: "tasks".to_owned() } ) );
+		assert_eq!( record , Some( Record { name: "tasks".to_owned() , state: kept } ) );
 
 		fs::write( &file , text( "boards" ) ).unwrap();
 		let error = open( &folder , &database ).unwrap_err().to_string();

@@ -1,5 +1,6 @@
 // The shell, and a page that behaves.
 import { callsOf , expect , frameOf , test } from "./fixtures.js";
+import { useAllVerbs } from "./verbs.js";
 
 const viewIn = ( page ) => page.frameLocator( "#frame-place iframe" ).locator( "#view" );
 
@@ -27,41 +28,6 @@ test( "keys go to the page that was opened" , async ( { owner } ) => {
 	await expect.poll( () => owner.evaluate( () => document.activeElement.tagName ) ).toBe( "IFRAME" );
 } );
 
-test( "a page calls a lambda" , async ( { owner } ) => {
-	await owner.goto( "/test" );
-	const frame = await frameOf( owner );
-	const calls = await callsOf( owner );
-	const got = await frame.evaluate( async () => {
-		const own = JSON.stringify( { error: { code: "key_expired" , message: "Later." , status: 409 , details: { tries: 3 } } } );
-		const create = { verb: "docs.create" , input: { collection: "cards" , id: "by-lambda" , data: { title: "Milk" } } };
-		const echoed = await host.call( "lambdas/echo" , { list: "todo" } );
-		const nothing = await host.call( "lambdas/echo" );
-		const wrote = await host.call( "lambdas/docs" , { requests: [ create ] } );
-		const card = await host.docs.get( "cards" , "by-lambda" );
-		await host.docs.delete( "cards" , "by-lambda" );
-		const failed = await host.call( "lambdas/play" , { stdout: own } ).catch( ( error ) => error );
-		const notListed = await host.call( "lambdas/not-listed" ).catch( ( error ) => error );
-		return {
-			inputs: [ echoed.input , nothing.input ],
-			caller: echoed.context.caller.name,
-			wrote: wrote.answers[ 0 ].status,
-			card: card.data,
-			failed: [ failed.status , failed.code , failed.source , failed.message , failed.details.tries ],
-			notListed: notListed.code,
-		};
-	} );
-	expect( got ).toEqual( {
-		inputs: [ { list: "todo" } , {} ],
-		caller: "Sam",
-		wrote: 200,
-		card: { title: "Milk" },
-		failed: [ 409 , "key_expired" , "lambda" , "Later." , 3 ],
-		notListed: "not_listed",
-	} );
-	// The code is one of the host's too, but the lambda did run, and only once.
-	expect( calls.filter( ( call ) => call.input.lambda === "lambdas/play" ) ).toHaveLength( 1 );
-} );
-
 test( "a page loads all it needs and saves a doc" , async ( { owner } ) => {
 	const problems = [];
 	owner.on( "console" , ( message ) => { if ( message.type() === "error" ) problems.push( message.text() ); } );
@@ -85,49 +51,7 @@ test( "a page loads all it needs and saves a doc" , async ( { owner } ) => {
 	} );
 	expect( seen ).toEqual( { ownStyle: "24px" , hostStyle: "#1f5fd6" , icons: true , picture: 30 , me: "Sam" , role: "owner" , instance: "home" , app: "test" } );
 
-	const docs = await frame.evaluate( async () => {
-		const id = "k" + Date.now();
-		const made = await host.docs.create( "cards" , { title: "Milk" } , { id } );
-		await host.docs.set( "cards" , id , { done: true } , { base_revision: made.revision } );
-		const conflict = await host.docs.set( "cards" , id , {} , { base_revision: 1 } ).catch( ( error ) => error );
-		const read = await host.docs.get( "cards" , id );
-		const many = await host.docs.get( "cards" , [ id , "not-there" ] );
-		const [ added ] = await host.docs.batch( [ { verb: "docs.create" , input: { collection: "cards" , data: {} } } ] );
-		const listed = await host.docs.list( "cards" );
-		const sum = await host.docs.addToNumber( "cards" , id , "/size/grams" , 2.5 );
-		await host.docs.addToList( "cards" , id , "tags" , [ "a" , "b" ] );
-		await host.docs.addToList( "cards" , id , "tags" , [ "b" , "c" ] , { skip_present: true } );
-		const { removed } = await host.docs.removeFromList( "cards" , id , "tags" , [ "a" ] );
-		const some = await host.docs.get( "cards" , id , { fields: [ "/size/grams" , "tags" ] } );
-		const listedSome = ( await host.docs.list( "cards" , { fields: [ "tags" ] } ) ).find( ( doc ) => doc.id === id );
-		await host.docs.remove( "cards" , id , [ "done" ] );
-		await host.docs.replace( "cards" , id , { title: "Bread" } );
-		await host.docs.delete( "cards" , id );
-		const gone = await host.docs.get( "cards" , id ).catch( ( error ) => error );
-		const notListed = await host.docs.list( "boards" ).catch( ( error ) => error );
-		const readOnly = await host.docs.create( "reports" , {} ).catch( ( error ) => error );
-		const notJson = await host.docs.create( "cards" , { size: 1n } ).catch( ( error ) => error );
-		const notSent = await host.docs.create( "cards" , { run() {} } ).catch( ( error ) => error );
-		const described = await host.send( "host.describe" );
-		return {
-			data: read.data,
-			added: [ sum.value , removed , some.data , listedSome.data ],
-			conflict: [ conflict.status , conflict.code , conflict.details.revision , conflict instanceof host.Error ],
-			many: [ many.items.length , many.missing ],
-			listed: [ id , added.id ].every( ( one ) => listed.some( ( doc ) => doc.id === one ) ),
-			codes: [ gone , notListed , readOnly , notJson , notSent ].map( ( error ) => error.code ),
-			describes: described.verbs.includes( "docs.set" ),
-		};
-	} );
-	expect( docs ).toEqual( {
-		data: { title: "Milk" , done: true },
-		added: [ 2.5 , 1 , { size: { grams: 2.5 } , tags: [ "b" , "c" ] } , { tags: [ "b" , "c" ] } ],
-		conflict: [ 412 , "changed" , 2 , true ],
-		many: [ 1 , [ "not-there" ] ],
-		listed: true,
-		codes: [ "not_found" , "not_listed" , "not_allowed" , "bad_request" , "bad_request" ],
-		describes: true,
-	} );
+	await useAllVerbs( frame , "end-to-end" );
 	// The browser writes down each answer with an error status, and nothing else.
 	expect( problems.filter( ( text ) => !/status of 4\d\d/.test( text ) ) ).toEqual( [] );
 } );
@@ -230,7 +154,7 @@ test( "a key is replaced before it ends" , async ( { owner } ) => {
 	await expect.poll( opened ).toBe( 2 );
 	await expect.poll( async () => {
 		await list();
-		return new Set( calls.filter( ( call ) => call.verb === "docs.list" ).map( ( call ) => call.key ) ).size;
+		return new Set( calls.filter( ( call ) => call.verb === "docs.changes" ).map( ( call ) => call.key ) ).size;
 	} ).toBe( 2 );
 	expect( opened() ).toBe( 2 );
 } );

@@ -374,6 +374,20 @@ const Crypt = {
 		try { return this.pairFrom( secret ); } finally { this.wipe( secret ); }
 	},
 
+	// sealHere seals something that only this browser keeps, tied to its place.
+	async sealHere( lock , place , value ) {
+		this.needsToWork();
+		const nonce = this.random( 12 );
+		const sealed = await crypto.subtle.encrypt( { name: "AES-GCM" , iv: nonce , additionalData: this.utf8( place ) } , lock , value );
+		return this.join( nonce , new Uint8Array( sealed ) );
+	},
+
+	async openHere( lock , place , sealed ) {
+		this.needsToWork();
+		const options = { name: "AES-GCM" , iv: sealed.subarray( 0 , 12 ) , additionalData: this.utf8( place ) };
+		return new Uint8Array( await crypto.subtle.decrypt( options , lock , sealed.subarray( 12 ) ) );
+	},
+
 	// base64 writes bytes for a request, as the host reads them.
 	base64( bytes ) {
 		return sodium.to_base64( bytes , sodium.base64_variants.URLSAFE_NO_PADDING );

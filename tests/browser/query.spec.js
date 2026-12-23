@@ -1,5 +1,5 @@
 // The shell's rules for queries, against the same cases as the host and against a host.
-import { readFile , readdir , writeFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { expect , frameOf , signIn , test } from "./fixtures.js";
 import { TestHost } from "./host.js";
@@ -148,7 +148,7 @@ async function compareAll( page , frame , queries ) {
 test( "2,000 random queries, half of them with an index" , async ( { page } ) => {
 	test.setTimeout( 90_000 );
 	const { docs , queries } = invent( steady( 6 ) );
-	const host = await TestHost.start();
+	const host = await TestHost.start( { isReadable: true } );
 	try {
 		await signIn( page , await host.link() );
 		const open = async () => {
@@ -160,14 +160,7 @@ test( "2,000 random queries, half of them with an index" , async ( { page } ) =>
 		expect( ( await compareAll( page , frame , queries.slice( 0 , 1000 ) ) ).slice( 0 , 5 ) ).toEqual( [] );
 
 		// The host makes the index for docs that are there already.
-		await host.halt();
-		const files = ( await readdir( host.folder , { recursive: true } ) ).filter( ( file ) => /collections\/[^/]+\/config\.yaml$/.test( file ) );
-		for ( const file of files ) {
-			const text = await readFile( path.join( host.folder , file ) , "utf8" );
-			await writeFile( path.join( host.folder , file ) , `${text}\nindexes: {filter: [b, c, d, /e/x, none], text: [a, e]}\n` );
-		}
-		expect( files.length ).toBeGreaterThan( 0 );
-		await host.launch();
+		await host.change( /$/ , "\nindexes: {filter: [b, c, d, /e/x, none], text: [a, e]}\n" );
 		frame = await open();
 		expect( ( await compareAll( page , frame , queries.slice( 1000 ) ) ).slice( 0 , 5 ) ).toEqual( [] );
 	} finally {

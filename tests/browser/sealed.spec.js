@@ -53,7 +53,8 @@ test( "nobody on the way can read a thing" , async ( { page , host } ) => {
 	expect( seen.length ).toBeGreaterThan( 12 );
 	const all = Buffer.concat( seen );
 	const secret = new URLSearchParams( link.split( "#" )[ 1 ] ).get( "link" );
-	for ( const text of [ secret , key , csrf , "Private milk" , "links.use" , "docs.create" , "connection.open" , "session" , "request_id" , "result" , "Sam" ] ) {
+	// The name has its quotes, because three letters can come up in random bytes.
+	for ( const text of [ secret , key , csrf , "Private milk" , "links.use" , "docs.create" , "connection.open" , "session" , "request_id" , "result" , '"Sam"' ] ) {
 		if ( text ) expect( all.includes( text ) , text ).toBe( false );
 	}
 } );

@@ -306,11 +306,12 @@ fn a_key_reaches_what_its_page_lists() {
 	host.add( APP ).unwrap();
 	let ( start , reports ) = ( host.key( "/todo" ) , host.key( "/todo/reports" ) );
 	for ( key , collection , may_read , may_write ) in [
-		( &start , "cards" , "" , "" ) ,
+		// The host makes no doc that it could read.
+		( &start , "cards" , "" , "end_to_end" ) ,
 		( &start , "reports" , "" , "not_allowed" ) ,
 		( &start , "other" , "not_listed" , "not_listed" ) ,
 		( &reports , "cards" , "not_listed" , "not_listed" ) ,
-		( &reports , "reports" , "" , "" ) ,
+		( &reports , "reports" , "" , "end_to_end" ) ,
 	] {
 		let list = host.page( key , "docs.list" , &json!( { "collection": collection } ) );
 		assert_eq!( code( list ) , may_read , "{collection}" );

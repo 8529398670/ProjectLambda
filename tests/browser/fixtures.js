@@ -4,8 +4,11 @@ import { OtherSite , TestHost } from "./host.js";
 export { expect };
 
 export const test = base.extend( {
-	host: [ async ( {} , use ) => {
-		const host = await TestHost.start();
+	// Whether the host can read what the pages save.
+	isReadable: [ false , { scope: "worker" , option: true } ],
+
+	host: [ async ( { isReadable } , use ) => {
+		const host = await TestHost.start( { isReadable } );
 		await use( host );
 		await host.stop();
 	} , { scope: "worker" , timeout: 60_000 } ],

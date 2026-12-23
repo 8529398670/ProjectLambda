@@ -43,8 +43,11 @@ pub const DOC_BODY: Bucket = Bucket( "doc_body" );
 pub const DOC_IDS: Bucket = Bucket( "doc_ids" );
 /// A few fields of each doc that the host can read, for queries.
 pub const DOC_INDEX: Bucket = Bucket( "doc_index" );
+/// Finds docs by when they changed last.
+pub const DOC_CHANGES: Bucket = Bucket( "doc_changes" );
 
-const HOST_BUCKETS: [ Bucket; 10 ] = [
+/// Every bucket of host.db.
+pub const HOST_BUCKETS: [ Bucket; 10 ] = [
 	PEOPLE ,
 	ACCOUNTS ,
 	INSTANCES ,
@@ -56,7 +59,9 @@ const HOST_BUCKETS: [ Bucket; 10 ] = [
 	HOLDERS ,
 	ACCOUNT_KEYS ,
 ];
-const INSTANCE_BUCKETS: [ Bucket; 5 ] = [ COLLECTIONS , DOC_META , DOC_BODY , DOC_IDS , DOC_INDEX ];
+/// Every bucket of an instance's database. The values in `DOC_BODY` are no records.
+pub const INSTANCE_BUCKETS: [ Bucket; 6 ] =
+	[ COLLECTIONS , DOC_META , DOC_BODY , DOC_IDS , DOC_INDEX , DOC_CHANGES ];
 
 /// The host's own database in the data folder.
 pub const HOST_FILE: &str = "host.db";

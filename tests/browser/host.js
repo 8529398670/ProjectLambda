@@ -1,7 +1,7 @@
 // Runs a real host with a folder of its own, set up and with the test apps.
 import { execFile , spawn } from "node:child_process";
 import { randomInt } from "node:crypto";
-import { mkdir , mkdtemp , rm , writeFile } from "node:fs/promises";
+import { mkdir , mkdtemp , readFile , readdir , rm , writeFile } from "node:fs/promises";
 import { createServer , request as sendOn } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -86,8 +86,9 @@ class Tunnel {
 }
 
 export class TestHost {
-	// start gives one that is set up, or one that nobody has used yet.
-	static async start( { isSetUp = true } = {} ) {
+	// start gives one that is set up, or one that nobody has used yet. With isReadable,
+	// the host can read every collection, and the owner has signed that.
+	static async start( { isSetUp = true , isReadable = false } = {} ) {
 		const host = new TestHost();
 		host.folder = await mkdtemp( path.join( tmpdir() , "host-" ) );
 		host.port = await freePort();
@@ -103,11 +104,29 @@ export class TestHost {
 		if ( !isSetUp ) return host;
 
 		const client = await Client.open( host.address , `http://127.0.0.1:${host.port}` );
-		await client.signIn( await host.link() );
-		await client.send( "setup.finish" , { name: "Sam" , instance: "Home" } );
+		await client.signIn( await host.command( "owner-link" ) );
+		await client.setUp( "Sam" , "Home" );
+		host.client = client;
 		const apps = [ path.join( here , "app.yaml" ) , path.join( here , "hostile.yaml" ) , path.join( testApps , "setup/todo.yaml" ) ];
 		for ( const app of apps ) await host.command( "add-app" , app );
+		if ( isReadable ) {
+			await host.change( "encryption: end-to-end" , "encryption: host-readable" );
+			for ( const page of [ "/test" , "/test/reports" , "/hostile" , "/todo" ] ) await client.allow( page );
+		}
 		return host;
+	}
+
+	// change writes something else in the settings of every collection, and starts the
+	// host again.
+	async change( from , to ) {
+		await this.halt();
+		const files = ( await readdir( this.folder , { recursive: true } ) ).filter( ( file ) => /collections\/[^/]+\/config\.yaml$/.test( file ) );
+		if ( files.length === 0 ) throw new Error( "there are no collections" );
+		for ( const file of files ) {
+			const place = path.join( this.folder , file );
+			await writeFile( place , ( await readFile( place , "utf8" ) ).replace( from , to ) );
+		}
+		await this.launch();
 	}
 
 	async launch() {
@@ -142,9 +161,10 @@ export class TestHost {
 		return ( await run( program , words , { cwd: this.folder } ) ).stdout.trim();
 	}
 
-	// link makes a sign-in link for the owner.
+	// link makes a sign-in link for the owner. A browser that uses it opens docs, unless
+	// nobody has set up the host yet.
 	link() {
-		return this.command( "owner-link" );
+		return this.client ? this.client.link() : this.command( "owner-link" );
 	}
 }
 

@@ -20,8 +20,13 @@
 	<script src="/_host/shell/js/fields.js" defer></script>
 	<script src="/_host/shell/js/query.js" defer></script>
 	<script src="/_host/shell/js/screen.js" defer></script>
+	<script src="/_host/shell/js/ask.js" defer></script>
 	<script src="/_host/shell/js/qr.js" defer></script>
 	<script src="/_host/shell/js/owner.js" defer></script>
+	<script src="/_host/shell/js/keys.js" defer></script>
+	<script src="/_host/shell/js/store.js" defer></script>
+	<script src="/_host/shell/js/copy.js" defer></script>
+	<script src="/_host/shell/js/docs.js" defer></script>
 	<script src="/_host/shell/js/recovery.js" defer></script>
 	<script src="/_host/shell/js/passkey.js" defer></script>
 	<script src="/_host/shell/js/sign_in.js" defer></script>
@@ -216,5 +221,15 @@
 
 	<!-- An app's page runs in a frame that js/frame.js puts here. -->
 	<div id="frame-place" class="shell-frame"></div>
+
+	<!-- A question of js/ask.js, over all of it. -->
+	<dialog id="ask" class="shell-ask" aria-labelledby="ask-heading" aria-describedby="ask-text">
+		<h2 id="ask-heading" class="h5" tabindex="-1"></h2>
+		<p id="ask-text"></p>
+		<div class="shell-buttons">
+			<button id="ask-no" type="button" class="btn btn-outline-secondary"></button>
+			<button id="ask-yes" type="button" class="btn btn-primary"></button>
+		</div>
+	</dialog>
 </body>
 </html>
