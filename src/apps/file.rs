@@ -3,23 +3,23 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use super::{App, paths};
-use crate::config::reader::{Reader, Section};
+use super::{ App , paths };
+use crate::config::reader::{ Reader , Section };
 use crate::encryption::Uuid;
 use crate::names;
-use crate::pieces::{Piece, PieceKind, Pieces, full_name};
-use crate::yaml::{self, Problem};
+use crate::pieces::{ Piece , PieceKind , Pieces , full_name };
+use crate::yaml::{ self , Problem };
 
-const NOT_YET: [&str; 2] = ["offline", "links"];
+const NOT_YET: [ &str; 2 ] = [ "offline" , "links" ];
 
 /// What a description can have, in characters.
 const LONGEST_DESCRIPTION: usize = 500;
 
 /// Whether the file says who has the app.
-pub(super) fn names_instances(text: &str) -> bool {
-    let reader = Reader::default();
-    yaml::parse(text)
-        .is_ok_and(|node| reader.open("", Some(&node)).keys().any(|(key, _)| key == "instances"))
+pub( super ) fn names_instances( text: &str ) -> bool {
+     let reader = Reader::default();
+     yaml::parse( text )
+          .is_ok_and( |node| reader.open( "" , Some( &node ) ).keys().any( |( key , _ )| key == "instances" ) )
 }
 
 /// Reads the file and finds everything it names, and gives the warnings too.
@@ -28,134 +28,135 @@ pub(super) fn names_instances(text: &str) -> bool {
 /// # Errors
 ///
 /// With everything that is wrong in the file.
-pub(super) fn parse(
-    text: &str,
-    pieces: &Pieces,
-    instances: &BTreeMap<String, Uuid>,
-) -> Result<(App, Vec<Problem>), Vec<Problem>> {
-    let node = yaml::parse(text).map_err(|problem| vec![problem])?;
-    let reader = Reader::default();
-    let top = reader.open("", Some(&node));
-    for (key, _) in top.keys().filter(|(key, _)| NOT_YET.contains(key)) {
-        top.wrong(key, "is not supported yet");
-    }
+pub( super ) fn parse(
+     text: &str ,
+     pieces: &Pieces ,
+     instances: &BTreeMap<String , Uuid> ,
+) -> Result<( App , Vec<Problem> ) , Vec<Problem>> {
+     let node = yaml::parse( text ).map_err( |problem| vec![ problem ] )?;
+     let reader = Reader::default();
+     let top = reader.open( "" , Some( &node ) );
+     for ( key , _ ) in top.keys().filter( |( key , _ )| NOT_YET.contains( key ) ) {
+          top.wrong( key , "is not supported yet" );
+     }
 
-    let name = names::clean(&top.text("name", "")).unwrap_or_else(|| {
-        top.wrong("name", "must be a name of at most 80 characters");
-        String::new()
-    });
-    let app = App {
-        slug: read_slug(&top, &name),
-        name,
-        icon: read_look(&top, "icon", names::is_plain, "the name of an icon, such as check"),
-        color: read_look(&top, "color", is_color, "a color in quotes, such as \"#3478f6\""),
-        description: read_look(
-            &top,
-            "description",
-            is_description,
-            "a text of 1 to 500 characters",
-        ),
-        listed: top.flag("listed", true),
-        instances: read_instances(&top, instances),
-        pages: read_pages(&top, pieces),
-        lambdas: read_lambdas(&top, pieces),
-    };
-    top.finish();
-    let (warnings, problems) = reader.finish();
-    if problems.is_empty() { Ok((app, warnings)) } else { Err(problems) }
+     let name = names::clean( &top.text( "name" , "" ) ).unwrap_or_else( || {
+          top.wrong( "name" , "must be a name of at most 80 characters" );
+          String::new()
+     } );
+     let app = App {
+          slug: read_slug( &top , &name ) ,
+          name ,
+          icon: read_look( &top , "icon" , names::is_plain , "the name of an icon, such as check" ) ,
+          color: read_look( &top , "color" , is_color , "a color in quotes, such as \"#3478f6\"" ) ,
+          description: read_look(
+               &top ,
+               "description" ,
+               is_description ,
+               "a text of 1 to 500 characters" ,
+          ) ,
+          listed: top.flag( "listed" , true ) ,
+          instances: read_instances( &top , instances ) ,
+          pages: read_pages( &top , pieces ) ,
+          lambdas: read_lambdas( &top , pieces ) ,
+     };
+     top.finish();
+     let ( warnings , problems ) = reader.finish();
+     if problems.is_empty() { Ok( ( app , warnings ) ) } else { Err( problems ) }
 }
 
-fn read_slug(top: &Section, name: &str) -> String {
-    let given = top.text("slug", "");
-    if top.line("slug") > 0 {
-        if names::short(&given).as_ref() != Some(&given) {
-            top.wrong("slug", "can have only lowercase letters, digits and single dashes");
-        }
-        return given;
-    }
-    names::short(name).unwrap_or_else(|| {
-        // A wrong name was reported already.
-        if !name.is_empty() {
-            top.wrong("slug", "is missing, and none can be made from this name");
-        }
-        String::new()
-    })
+fn read_slug( top: &Section , name: &str ) -> String {
+     let given = top.text( "slug" , "" );
+     if top.line( "slug" ) > 0 {
+          if names::short( &given ).as_ref() != Some( &given ) {
+               top.wrong( "slug" , "can have only lowercase letters, digits and single dashes" );
+          }
+          return given;
+     }
+     names::short( name ).unwrap_or_else( || {
+          // A wrong name was reported already.
+          if !name.is_empty() {
+               top.wrong( "slug" , "is missing, and none can be made from this name" );
+          }
+          String::new()
+     } )
 }
 
 /// Reads one of the settings for how the app looks. One without a value is a mistake,
 /// because that is what a color without quotes looks like: # starts a comment.
-fn read_look(top: &Section, key: &str, good: fn(&str) -> bool, what: &str) -> Option<String> {
-    if top.line(key) == 0 {
-        return None;
-    }
-    let value = top.text(key, "");
-    if !good(&value) {
-        top.wrong(key, &format!("must be {what}"));
-    }
-    Some(value)
+fn read_look( top: &Section , key: &str , good: fn( &str ) -> bool , what: &str ) -> Option<String> {
+     if top.line( key ) == 0 {
+          return None;
+     }
+     let value = top.text( key , "" );
+     if !good( &value ) {
+          top.wrong( key , &format!( "must be {what}" ) );
+     }
+     Some( value )
 }
 
-fn is_color(value: &str) -> bool {
-    let digits = value.strip_prefix('#').unwrap_or_default();
-    digits.len() == 6 && digits.bytes().all(|byte| byte.is_ascii_hexdigit())
+fn is_color( value: &str ) -> bool {
+     let digits = value.strip_prefix( '#' ).unwrap_or_default();
+     digits.len() == 6 && digits.bytes().all( |byte| byte.is_ascii_hexdigit() )
 }
 
-fn is_description(value: &str) -> bool {
-    !value.trim().is_empty() && value.chars().count() <= LONGEST_DESCRIPTION
+fn is_description( value: &str ) -> bool {
+     !value.trim().is_empty() && value.chars().count() <= LONGEST_DESCRIPTION
 }
 
-fn read_instances(top: &Section, known: &BTreeMap<String, Uuid>) -> Vec<Uuid> {
-    let mut found = Vec::new();
-    let named = top.list("instances").unwrap_or_default();
-    if named.is_empty() {
-        top.wrong("instances", "must name at least one instance");
-    }
-    for (name, line) in named {
-        let message = match known.get(&name) {
-            None => format!("there is no instance with the short name {name:?}"),
-            Some(id) if found.contains(id) => format!("the instance {name} is there twice"),
-            Some(id) => {
-                found.push(*id);
-                continue;
-            }
-        };
-        top.reader().add(Problem { line, message });
-    }
-    found
+fn read_instances( top: &Section , known: &BTreeMap<String , Uuid> ) -> Vec<Uuid> {
+     let mut found = Vec::new();
+     let named = top.list( "instances" ).unwrap_or_default();
+     if named.is_empty() {
+          top.wrong( "instances" , "must name at least one instance" );
+     }
+     for ( name , line ) in named {
+          let message = match known.get( &name ) {
+               None => format!( "there is no instance with the short name {name:?}" ) ,
+               Some( id ) if found.contains( id ) => format!( "the instance {name} is there twice" ) ,
+               Some( id ) => {
+                    found.push( *id );
+                    continue;
+               }
+          };
+          top.reader().add( Problem { line , message } );
+     }
+     found
 }
 
-fn read_pages(top: &Section, pieces: &Pieces) -> BTreeMap<String, Arc<Piece>> {
-    let section = top.child("pages");
-    let mut found = BTreeMap::new();
-    if section.keys().next().is_none() {
-        top.wrong("pages", "must have at least one page, such as /: tools/pages/todo-board");
-    }
-    for (path, _) in section.keys() {
-        if let Err(what) = paths::check(path) {
-            section.wrong(path, what);
-        }
-        match find(pieces, &section.text(path, ""), PieceKind::Page) {
-            Ok(page) => drop(found.insert(path.to_owned(), page)),
-            Err(reason) => section.wrong(path, &format!("is wrong: {reason}")),
-        }
-    }
-    found
+fn read_pages( top: &Section , pieces: &Pieces ) -> BTreeMap<String , Arc<Piece>> {
+     let section = top.child( "pages" );
+     let mut found = BTreeMap::new();
+     if section.keys().next().is_none() {
+          top.wrong( "pages" , "must have at least one page, such as /: tools/pages/todo-board" );
+     }
+     for ( path , _ ) in section.keys() {
+          if let Err( what ) = paths::check( path ) {
+               section.wrong( path , what );
+          }
+          match find( pieces , &section.text( path , "" ) , PieceKind::Page ) {
+               Ok( page ) => drop( found.insert( path.to_owned() , page ) ) ,
+               Err( reason ) => section.wrong( path , &format!( "is wrong: {reason}" ) ) ,
+          }
+     }
+     found
 }
 
-fn read_lambdas(top: &Section, pieces: &Pieces) -> Vec<Arc<Piece>> {
-    let mut found = Vec::new();
-    for (name, line) in top.list("lambdas").unwrap_or_default() {
-        match find(pieces, &name, PieceKind::Lambda) {
-            Ok(lambda) => found.push(lambda),
-            Err(message) => top.reader().add(Problem { line, message }),
-        }
-    }
-    found
+fn read_lambdas( top: &Section , pieces: &Pieces ) -> Vec<Arc<Piece>> {
+     let mut found = Vec::new();
+     for ( name , line ) in top.list( "lambdas" ).unwrap_or_default() {
+          match find( pieces , &name , PieceKind::Lambda ) {
+               Ok( lambda ) => found.push( lambda ) ,
+               Err( message ) => top.reader().add( Problem { line , message } ) ,
+          }
+     }
+     found
 }
 
 /// Finds a page or a lambda by the name that an app's file gives it.
-fn find(pieces: &Pieces, written: &str, kind: PieceKind) -> Result<Arc<Piece>, String> {
-    let name = full_name(written, kind, None)
-        .ok_or_else(|| format!("{written:?} is not a name such as tools/{}/todo", kind.parent()))?;
-    pieces.find(&name, kind).cloned()
+fn find( pieces: &Pieces , written: &str , kind: PieceKind ) -> Result<Arc<Piece> , String> {
+     let name = full_name( written , kind , None ).ok_or_else( || {
+          format!( "{written:?} is not a name such as tools/{}/todo" , kind.parent() )
+     } )?;
+     pieces.find( &name , kind ).cloned()
 }

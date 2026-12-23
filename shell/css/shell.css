@@ -1,168 +1,168 @@
 /* The shell's own layout. Colors and components are in /_host/lib/host.css. */
 body {
-  min-height: 100vh;
-  min-height: 100dvh;
-  display: flex;
-  flex-direction: column;
+     min-height: 100vh;
+     min-height: 100dvh;
+     display: flex;
+     flex-direction: column;
 }
 
 .shell-bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 1rem;
-  padding: 0.5rem max(1rem, env(safe-area-inset-right)) 0.5rem max(1rem, env(safe-area-inset-left));
-  background: var(--host-bar);
-  border-bottom: 1px solid var(--host-border);
+     display: flex;
+     align-items: center;
+     justify-content: space-between;
+     gap: 1rem;
+     padding: 0.5rem max(1rem, env(safe-area-inset-right)) 0.5rem max(1rem, env(safe-area-inset-left));
+     background: var(--host-bar);
+     border-bottom: 1px solid var(--host-border);
 }
 
 .shell-bar a {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.5rem;
-  min-height: 44px;
-  color: var(--host-text);
-  text-decoration: none;
+     display: inline-flex;
+     align-items: center;
+     gap: 0.5rem;
+     min-height: 44px;
+     color: var(--host-text);
+     text-decoration: none;
 }
 
 .shell-bar a:hover {
-  color: var(--host-accent);
+     color: var(--host-accent);
 }
 
 .shell-bar > * {
-  min-width: 0;
+     min-width: 0;
 }
 
 /* Whoever has a long name still sees where they are. */
 .shell-bar span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+     overflow: hidden;
+     text-overflow: ellipsis;
+     white-space: nowrap;
 }
 
 .shell-bar-app {
-  flex: 1;
-  font-weight: 600;
-  text-align: center;
+     flex: 1;
+     font-weight: 600;
+     text-align: center;
 }
 
 /* With a page open, the bar and the frame fill the window and only the page
    scrolls. */
 .shell-frame {
-  display: none;
+     display: none;
 }
 
 .has-page {
-  height: 100vh;
-  height: 100dvh;
-  overflow: hidden;
+     height: 100vh;
+     height: 100dvh;
+     overflow: hidden;
 }
 
 .has-page .shell-main {
-  display: none;
+     display: none;
 }
 
 .has-page .shell-frame {
-  display: flex;
-  flex: 1;
-  min-height: 0;
-  padding: 0 env(safe-area-inset-right) 0 env(safe-area-inset-left);
+     display: flex;
+     flex: 1;
+     min-height: 0;
+     padding: 0 env(safe-area-inset-right) 0 env(safe-area-inset-left);
 }
 
 .shell-frame iframe {
-  flex: 1;
-  min-width: 0;
-  border: 0;
+     flex: 1;
+     min-width: 0;
+     border: 0;
 }
 
 .shell-main {
-  width: 100%;
-  max-width: 40rem;
-  margin: 0 auto;
-  padding: 1.5rem 1rem 3rem;
+     width: 100%;
+     max-width: 40rem;
+     margin: 0 auto;
+     padding: 1.5rem 1rem 3rem;
 }
 
 /* One card and nothing else: signing in and setup. */
 .shell-main.is-single {
-  max-width: 28rem;
-  margin: auto;
+     max-width: 28rem;
+     margin: auto;
 }
 
 .shell-main .card-body {
-  padding: 1.5rem;
+     padding: 1.5rem;
 }
 
 .shell-main .card + .card {
-  margin-top: 1rem;
+     margin-top: 1rem;
 }
 
 .shell-main .alert {
-  border-radius: var(--host-radius);
+     border-radius: var(--host-radius);
 }
 
 /* A name can be one long word. */
 .shell-main h1,
 .shell-main p,
 .shell-app-words {
-  overflow-wrap: anywhere;
+     overflow-wrap: anywhere;
 }
 
 .shell-mark {
-  display: inline-grid;
-  place-items: center;
-  width: 3rem;
-  height: 3rem;
-  margin-bottom: 1rem;
-  border-radius: 1rem;
-  background: var(--host-second);
-  color: #ffffff;
-  font-size: 1.5rem;
+     display: inline-grid;
+     place-items: center;
+     width: 3rem;
+     height: 3rem;
+     margin-bottom: 1rem;
+     border-radius: 1rem;
+     background: var(--host-second);
+     color: #ffffff;
+     font-size: 1.5rem;
 }
 
 .shell-apps {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 16rem), 1fr));
-  gap: 1rem;
+     display: grid;
+     grid-template-columns: repeat(auto-fill, minmax(min(100%, 16rem), 1fr));
+     gap: 1rem;
 }
 
 .shell-app {
-  display: flex;
-  align-items: center;
-  gap: 1rem;
-  padding: 1rem;
-  background: var(--host-surface);
-  border: 1px solid var(--host-border);
-  border-radius: 1rem;
-  box-shadow: var(--host-shadow);
-  color: var(--host-text);
-  text-decoration: none;
+     display: flex;
+     align-items: center;
+     gap: 1rem;
+     padding: 1rem;
+     background: var(--host-surface);
+     border: 1px solid var(--host-border);
+     border-radius: 1rem;
+     box-shadow: var(--host-shadow);
+     color: var(--host-text);
+     text-decoration: none;
 }
 
 .shell-app:hover {
-  border-color: var(--host-accent);
+     border-color: var(--host-accent);
 }
 
 .shell-app .shell-mark {
-  flex: none;
-  margin: 0;
+     flex: none;
+     margin: 0;
 }
 
 .shell-app-words {
-  display: grid;
-  min-width: 0;
+     display: grid;
+     min-width: 0;
 }
 
 .shell-link {
-  font-family: var(--bs-font-monospace);
-  font-size: 0.875rem;
+     font-family: var(--bs-font-monospace);
+     font-size: 0.875rem;
 }
 
 .shell-qr {
-  display: block;
-  width: min(100%, 16rem);
-  height: auto;
-  margin: 1rem auto;
-  border: 1px solid var(--host-border);
-  border-radius: var(--host-radius);
-  image-rendering: pixelated;
+     display: block;
+     width: min(100%, 16rem);
+     height: auto;
+     margin: 1rem auto;
+     border: 1px solid var(--host-border);
+     border-radius: var(--host-radius);
+     image-rendering: pixelated;
 }

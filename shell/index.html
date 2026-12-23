@@ -1,135 +1,135 @@
 <!doctype html>
 <html lang="en">
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title>Lambda</title>
-  <link rel="icon" href="/_host/shell/icon.svg" type="image/svg+xml">
-  <!-- Every screen waits for the texts, so they are asked for at once. -->
-  <link rel="preload" href="/_host/shell/language.json" as="fetch" crossorigin>
-  <link rel="stylesheet" href="/_host/lib/host.css">
-  <link rel="stylesheet" href="/_host/shell/css/shell.css">
-  <script src="/_host/shell/vendor/qrcode.js" defer></script>
-  <script src="/_host/shell/js/text.js" defer></script>
-  <script src="/_host/shell/js/transport.js" defer></script>
-  <script src="/_host/shell/js/screen.js" defer></script>
-  <script src="/_host/shell/js/qr.js" defer></script>
-  <script src="/_host/shell/js/sign_in.js" defer></script>
-  <script src="/_host/shell/js/setup.js" defer></script>
-  <script src="/_host/shell/js/account.js" defer></script>
-  <script src="/_host/shell/js/home.js" defer></script>
-  <script src="/_host/shell/js/frame.js" defer></script>
-  <script src="/_host/shell/js/page.js" defer></script>
-  <script src="/_host/shell/js/shell.js" defer></script>
+     <meta charset="utf-8">
+     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+     <title>Lambda</title>
+     <link rel="icon" href="/_host/shell/icon.svg" type="image/svg+xml">
+     <!-- Every screen waits for the texts, so they are asked for at once. -->
+     <link rel="preload" href="/_host/shell/language.json" as="fetch" crossorigin>
+     <link rel="stylesheet" href="/_host/lib/host.css">
+     <link rel="stylesheet" href="/_host/shell/css/shell.css">
+     <script src="/_host/shell/vendor/qrcode.js" defer></script>
+     <script src="/_host/shell/js/text.js" defer></script>
+     <script src="/_host/shell/js/transport.js" defer></script>
+     <script src="/_host/shell/js/screen.js" defer></script>
+     <script src="/_host/shell/js/qr.js" defer></script>
+     <script src="/_host/shell/js/sign_in.js" defer></script>
+     <script src="/_host/shell/js/setup.js" defer></script>
+     <script src="/_host/shell/js/account.js" defer></script>
+     <script src="/_host/shell/js/home.js" defer></script>
+     <script src="/_host/shell/js/frame.js" defer></script>
+     <script src="/_host/shell/js/page.js" defer></script>
+     <script src="/_host/shell/js/shell.js" defer></script>
 </head>
 <body>
-  <!-- The same file is sent at every address and to everyone. What it shows is
-       decided by shell.js, and every section starts hidden. -->
-  <header id="bar" class="shell-bar" hidden>
-    <a href="/"><i class="bi bi-house-heart" aria-hidden="true"></i><span data-i18n="nav.home"></span></a>
-    <span id="bar-app" class="shell-bar-app"></span>
-    <a href="/_host/account"><i class="bi bi-person-circle" aria-hidden="true"></i><span id="bar-name" data-i18n="nav.account"></span></a>
-  </header>
+     <!-- The same file is sent at every address and to everyone. What it shows is
+          decided by shell.js, and every section starts hidden. -->
+     <header id="bar" class="shell-bar" hidden>
+          <a href="/"><i class="bi bi-house-heart" aria-hidden="true"></i><span data-i18n="nav.home"></span></a>
+          <span id="bar-app" class="shell-bar-app"></span>
+          <a href="/_host/account"><i class="bi bi-person-circle" aria-hidden="true"></i><span id="bar-name" data-i18n="nav.account"></span></a>
+     </header>
 
-  <main id="main" class="shell-main">
-    <div id="problem" class="alert alert-warning" role="alert" hidden></div>
+     <main id="main" class="shell-main">
+          <div id="problem" class="alert alert-warning" role="alert" hidden></div>
 
-    <section id="screen-not-set-up" class="card" hidden>
-      <div class="card-body">
-        <div class="shell-mark"><i class="bi bi-hourglass-split" aria-hidden="true"></i></div>
-        <h1 class="h4" data-i18n="not_set_up.heading"></h1>
-        <p class="mb-0" data-i18n="not_set_up.body"></p>
-      </div>
-    </section>
+          <section id="screen-not-set-up" class="card" hidden>
+               <div class="card-body">
+                    <div class="shell-mark"><i class="bi bi-hourglass-split" aria-hidden="true"></i></div>
+                    <h1 class="h4" data-i18n="not_set_up.heading"></h1>
+                    <p class="mb-0" data-i18n="not_set_up.body"></p>
+               </div>
+          </section>
 
-    <section id="screen-signed-out" class="card" hidden>
-      <div class="card-body">
-        <div class="shell-mark"><i class="bi bi-key" aria-hidden="true"></i></div>
-        <h1 class="h4" data-i18n="signed_out.heading"></h1>
-        <p data-i18n="signed_out.body"></p>
-        <form id="paste-form" autocomplete="off">
-          <label for="paste-link" class="form-label" data-i18n="signed_out.link_label"></label>
-          <input id="paste-link" class="form-control shell-link mb-3" type="text" inputmode="url" autocapitalize="none" autocorrect="off" spellcheck="false" required>
-          <button type="submit" class="btn btn-primary w-100" data-i18n="signed_out.button"></button>
-        </form>
-      </div>
-    </section>
+          <section id="screen-signed-out" class="card" hidden>
+               <div class="card-body">
+                    <div class="shell-mark"><i class="bi bi-key" aria-hidden="true"></i></div>
+                    <h1 class="h4" data-i18n="signed_out.heading"></h1>
+                    <p data-i18n="signed_out.body"></p>
+                    <form id="paste-form" autocomplete="off">
+                         <label for="paste-link" class="form-label" data-i18n="signed_out.link_label"></label>
+                         <input id="paste-link" class="form-control shell-link mb-3" type="text" inputmode="url" autocapitalize="none" autocorrect="off" spellcheck="false" required>
+                         <button type="submit" class="btn btn-primary w-100" data-i18n="signed_out.button"></button>
+                    </form>
+               </div>
+          </section>
 
-    <section id="screen-sign-in" class="card" hidden>
-      <div class="card-body">
-        <div class="shell-mark"><i class="bi bi-person-check" aria-hidden="true"></i></div>
-        <h1 id="sign-in-heading" class="h4"></h1>
-        <p id="sign-in-body"></p>
-        <p id="sign-in-switch" class="alert alert-warning" hidden></p>
-        <button id="sign-in-button" type="button" class="btn btn-primary w-100" data-i18n="sign_in.button"></button>
-      </div>
-    </section>
+          <section id="screen-sign-in" class="card" hidden>
+               <div class="card-body">
+                    <div class="shell-mark"><i class="bi bi-person-check" aria-hidden="true"></i></div>
+                    <h1 id="sign-in-heading" class="h4"></h1>
+                    <p id="sign-in-body"></p>
+                    <p id="sign-in-switch" class="alert alert-warning" hidden></p>
+                    <button id="sign-in-button" type="button" class="btn btn-primary w-100" data-i18n="sign_in.button"></button>
+               </div>
+          </section>
 
-    <section id="screen-setup" class="card" hidden>
-      <div class="card-body">
-        <div class="shell-mark"><i class="bi bi-stars" aria-hidden="true"></i></div>
-        <h1 class="h4" data-i18n="setup.heading"></h1>
-        <p data-i18n="setup.body"></p>
-        <form id="setup-form" autocomplete="off">
-          <div class="mb-3">
-            <label for="setup-name" class="form-label" data-i18n="setup.name_label"></label>
-            <input id="setup-name" class="form-control" type="text" maxlength="80" autocomplete="name" aria-describedby="setup-name-help" required>
-            <div id="setup-name-help" class="form-text" data-i18n="setup.name_help"></div>
-          </div>
-          <div class="mb-3">
-            <label for="setup-instance" class="form-label" data-i18n="setup.instance_label"></label>
-            <input id="setup-instance" class="form-control" type="text" maxlength="80" aria-describedby="setup-instance-help" required>
-            <div id="setup-instance-help" class="form-text" data-i18n="setup.instance_help"></div>
-          </div>
-          <button type="submit" class="btn btn-primary w-100" data-i18n="setup.button"></button>
-        </form>
-      </div>
-    </section>
+          <section id="screen-setup" class="card" hidden>
+               <div class="card-body">
+                    <div class="shell-mark"><i class="bi bi-stars" aria-hidden="true"></i></div>
+                    <h1 class="h4" data-i18n="setup.heading"></h1>
+                    <p data-i18n="setup.body"></p>
+                    <form id="setup-form" autocomplete="off">
+                         <div class="mb-3">
+                              <label for="setup-name" class="form-label" data-i18n="setup.name_label"></label>
+                              <input id="setup-name" class="form-control" type="text" maxlength="80" autocomplete="name" aria-describedby="setup-name-help" required>
+                              <div id="setup-name-help" class="form-text" data-i18n="setup.name_help"></div>
+                         </div>
+                         <div class="mb-3">
+                              <label for="setup-instance" class="form-label" data-i18n="setup.instance_label"></label>
+                              <input id="setup-instance" class="form-control" type="text" maxlength="80" aria-describedby="setup-instance-help" required>
+                              <div id="setup-instance-help" class="form-text" data-i18n="setup.instance_help"></div>
+                         </div>
+                         <button type="submit" class="btn btn-primary w-100" data-i18n="setup.button"></button>
+                    </form>
+               </div>
+          </section>
 
-    <section id="screen-home" hidden>
-      <div id="home-apps" class="shell-apps"></div>
-      <div id="home-empty" class="card" hidden>
-        <div class="card-body"><p class="mb-0 text-body-secondary" data-i18n="home.empty"></p></div>
-      </div>
-    </section>
+          <section id="screen-home" hidden>
+               <div id="home-apps" class="shell-apps"></div>
+               <div id="home-empty" class="card" hidden>
+                    <div class="card-body"><p class="mb-0 text-body-secondary" data-i18n="home.empty"></p></div>
+               </div>
+          </section>
 
-    <section id="screen-nothing" class="card" hidden>
-      <div class="card-body">
-        <div class="shell-mark"><i class="bi bi-signpost-split" aria-hidden="true"></i></div>
-        <h1 class="h4" data-i18n="nothing.heading"></h1>
-        <p data-i18n="nothing.body"></p>
-        <a class="btn btn-primary" href="/" data-i18n="nothing.button"></a>
-      </div>
-    </section>
+          <section id="screen-nothing" class="card" hidden>
+               <div class="card-body">
+                    <div class="shell-mark"><i class="bi bi-signpost-split" aria-hidden="true"></i></div>
+                    <h1 class="h4" data-i18n="nothing.heading"></h1>
+                    <p data-i18n="nothing.body"></p>
+                    <a class="btn btn-primary" href="/" data-i18n="nothing.button"></a>
+               </div>
+          </section>
 
-    <section id="screen-account" hidden>
-      <div class="card">
-        <div class="card-body">
-          <h2 class="h5" data-i18n="account.device_heading"></h2>
-          <p data-i18n="account.device_body"></p>
-          <div id="device-result" hidden>
-            <label for="device-link" class="form-label" data-i18n="account.device_link"></label>
-            <div class="input-group">
-              <input id="device-link" class="form-control shell-link" type="text" readonly>
-              <button id="device-copy" type="button" class="btn btn-outline-secondary" data-i18n="account.copy"></button>
-            </div>
-            <canvas id="device-qr" class="shell-qr" role="img"></canvas>
-            <p id="device-ends" class="text-body-secondary small"></p>
-          </div>
-          <button id="device-button" type="button" class="btn btn-primary" data-i18n="account.device_button"></button>
-        </div>
-      </div>
-      <div class="card">
-        <div class="card-body">
-          <h2 class="h5" data-i18n="account.sign_out_heading"></h2>
-          <p data-i18n="account.sign_out_body"></p>
-          <button id="sign-out-button" type="button" class="btn btn-outline-danger" data-i18n="account.sign_out_button"></button>
-        </div>
-      </div>
-    </section>
-  </main>
+          <section id="screen-account" hidden>
+               <div class="card">
+                    <div class="card-body">
+                         <h2 class="h5" data-i18n="account.device_heading"></h2>
+                         <p data-i18n="account.device_body"></p>
+                         <div id="device-result" hidden>
+                              <label for="device-link" class="form-label" data-i18n="account.device_link"></label>
+                              <div class="input-group">
+                                   <input id="device-link" class="form-control shell-link" type="text" readonly>
+                                   <button id="device-copy" type="button" class="btn btn-outline-secondary" data-i18n="account.copy"></button>
+                              </div>
+                              <canvas id="device-qr" class="shell-qr" role="img"></canvas>
+                              <p id="device-ends" class="text-body-secondary small"></p>
+                         </div>
+                         <button id="device-button" type="button" class="btn btn-primary" data-i18n="account.device_button"></button>
+                    </div>
+               </div>
+               <div class="card">
+                    <div class="card-body">
+                         <h2 class="h5" data-i18n="account.sign_out_heading"></h2>
+                         <p data-i18n="account.sign_out_body"></p>
+                         <button id="sign-out-button" type="button" class="btn btn-outline-danger" data-i18n="account.sign_out_button"></button>
+                    </div>
+               </div>
+          </section>
+     </main>
 
-  <!-- An app's page runs in a frame that js/frame.js puts here. -->
-  <div id="frame-place" class="shell-frame"></div>
+     <!-- An app's page runs in a frame that js/frame.js puts here. -->
+     <div id="frame-place" class="shell-frame"></div>
 </body>
 </html>

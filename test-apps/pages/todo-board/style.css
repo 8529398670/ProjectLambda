@@ -1,243 +1,243 @@
 html,
 body {
-  height: 100%;
+     height: 100%;
 }
 
 body {
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
+     display: flex;
+     flex-direction: column;
+     overflow: hidden;
 }
 
 /* Lists */
 
 #lists {
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  gap: 1rem;
-  padding: 1rem;
-  overflow-x: auto;
+     flex: 1;
+     min-height: 0;
+     display: flex;
+     gap: 1rem;
+     padding: 1rem;
+     overflow-x: auto;
 }
 
 .list {
-  flex: 1 1 0;
-  min-width: 16rem;
-  max-width: 28rem;
-  max-height: 100%;
-  align-self: flex-start;
-  display: flex;
-  flex-direction: column;
-  background: var(--host-bar);
-  border-radius: 1rem;
+     flex: 1 1 0;
+     min-width: 16rem;
+     max-width: 28rem;
+     max-height: 100%;
+     align-self: flex-start;
+     display: flex;
+     flex-direction: column;
+     background: var(--host-bar);
+     border-radius: 1rem;
 }
 
 .list-head {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  padding: 0.5rem 0.5rem 0.25rem 1rem;
+     display: flex;
+     align-items: center;
+     gap: 0.5rem;
+     padding: 0.5rem 0.5rem 0.25rem 1rem;
 }
 
 .list-name {
-  margin: 0;
-  font-size: 1rem;
-  font-weight: 600;
-  overflow-wrap: anywhere;
+     margin: 0;
+     font-size: 1rem;
+     font-weight: 600;
+     overflow-wrap: anywhere;
 }
 
 .list-count {
-  color: var(--host-muted);
-  font-size: 0.875rem;
+     color: var(--host-muted);
+     font-size: 0.875rem;
 }
 
 .list-sort {
-  position: relative;
-  margin-left: auto;
+     position: relative;
+     margin-left: auto;
 }
 
 .list-sort summary {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 2.25rem;
+     display: flex;
+     align-items: center;
+     justify-content: center;
+     min-width: 2.25rem;
 }
 
 .list-sort summary::-webkit-details-marker {
-  display: none;
+     display: none;
 }
 
 .list-sort-menu {
-  position: absolute;
-  z-index: 2;
-  top: 100%;
-  right: 0;
-  display: flex;
-  flex-direction: column;
-  padding: 0.25rem;
-  background: var(--host-surface);
-  border: 1px solid var(--host-border);
-  border-radius: var(--host-radius);
-  box-shadow: var(--host-shadow);
+     position: absolute;
+     z-index: 2;
+     top: 100%;
+     right: 0;
+     display: flex;
+     flex-direction: column;
+     padding: 0.25rem;
+     background: var(--host-surface);
+     border: 1px solid var(--host-border);
+     border-radius: var(--host-radius);
+     box-shadow: var(--host-shadow);
 }
 
 .list-sort-menu .btn {
-  text-align: left;
-  white-space: nowrap;
+     text-align: left;
+     white-space: nowrap;
 }
 
 /* The height leaves room to drop a card into an empty list. */
 .list-cards {
-  flex: 1 1 auto;
-  min-height: 3.5rem;
-  padding: 0.25rem 0.5rem;
-  overflow-y: auto;
-  overscroll-behavior-y: contain;
+     flex: 1 1 auto;
+     min-height: 3.5rem;
+     padding: 0.25rem 0.5rem;
+     overflow-y: auto;
+     overscroll-behavior-y: contain;
 }
 
 .list-add {
-  display: flex;
-  gap: 0.5rem;
-  padding: 0.5rem;
+     display: flex;
+     gap: 0.5rem;
+     padding: 0.5rem;
 }
 
 /* A card as the list shows it. Bootstrap has the name .card. */
 
 .face {
-  display: flex;
-  align-items: flex-start;
-  margin-bottom: 0.5rem;
-  background: var(--host-surface);
-  border: 1px solid var(--host-border);
-  border-radius: var(--host-radius);
+     display: flex;
+     align-items: flex-start;
+     margin-bottom: 0.5rem;
+     background: var(--host-surface);
+     border: 1px solid var(--host-border);
+     border-radius: var(--host-radius);
 }
 
 .face button {
-  background: none;
-  border: 0;
-  color: inherit;
+     background: none;
+     border: 0;
+     color: inherit;
 }
 
 .face-tick,
 .face-handle {
-  flex: none;
-  width: 2.75rem;
-  height: 2.75rem;
-  padding: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 1.125rem;
+     flex: none;
+     width: 2.75rem;
+     height: 2.75rem;
+     padding: 0;
+     display: flex;
+     align-items: center;
+     justify-content: center;
+     font-size: 1.125rem;
 }
 
 .face .face-tick {
-  color: var(--host-second);
+     color: var(--host-second);
 }
 
 .face-title {
-  flex: 1;
-  min-width: 0;
-  min-height: 2.75rem;
-  padding: 0.6rem 0;
-  text-align: left;
-  overflow-wrap: anywhere;
+     flex: 1;
+     min-width: 0;
+     min-height: 2.75rem;
+     padding: 0.6rem 0;
+     text-align: left;
+     overflow-wrap: anywhere;
 }
 
 .face.is-done .face-title {
-  color: var(--host-muted);
-  text-decoration: line-through;
+     color: var(--host-muted);
+     text-decoration: line-through;
 }
 
 /* A finger on the handle moves the card and never scrolls. */
 .face-handle {
-  color: var(--host-muted);
-  cursor: grab;
-  touch-action: none;
-  user-select: none;
-  -webkit-user-select: none;
-  -webkit-touch-callout: none;
+     color: var(--host-muted);
+     cursor: grab;
+     touch-action: none;
+     user-select: none;
+     -webkit-user-select: none;
+     -webkit-touch-callout: none;
 }
 
 .face.is-place {
-  opacity: 0.35;
+     opacity: 0.35;
 }
 
 /* Panel */
 
 #panel {
-  width: min(32rem, calc(100% - 2rem));
-  max-height: calc(100% - 2rem);
-  padding: 1rem;
-  color: var(--host-text);
-  background: var(--host-surface);
-  border: 1px solid var(--host-border);
-  border-radius: 1rem;
-  box-shadow: var(--host-shadow);
+     width: min(32rem, calc(100% - 2rem));
+     max-height: calc(100% - 2rem);
+     padding: 1rem;
+     color: var(--host-text);
+     background: var(--host-surface);
+     border: 1px solid var(--host-border);
+     border-radius: 1rem;
+     box-shadow: var(--host-shadow);
 }
 
 #panel::backdrop {
-  background: rgba(0, 0, 0, 0.35);
+     background: rgba(0, 0, 0, 0.35);
 }
 
 .panel-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
+     display: flex;
+     align-items: center;
+     justify-content: space-between;
 }
 
 .panel-head h2 {
-  margin: 0;
-  font-size: 1.125rem;
+     margin: 0;
+     font-size: 1.125rem;
 }
 
 #panel-card > label {
-  margin: 0.75rem 0 0.25rem;
-  font-weight: 600;
+     margin: 0.75rem 0 0.25rem;
+     font-weight: 600;
 }
 
 #panel-card .form-check {
-  margin: 1rem 0;
+     margin: 1rem 0;
 }
 
 /* Message */
 
 #message {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  padding: 0.5rem 1rem;
-  color: var(--host-danger);
-  background: var(--host-surface);
-  border-bottom: 1px solid var(--host-danger);
+     display: flex;
+     align-items: center;
+     gap: 0.5rem;
+     padding: 0.5rem 1rem;
+     color: var(--host-danger);
+     background: var(--host-surface);
+     border-bottom: 1px solid var(--host-danger);
 }
 
 #message-text {
-  flex: 1;
+     flex: 1;
 }
 
 /* A phone shows one list at a time, with the edge of the next. */
 @media (max-width: 48rem) {
-  #lists {
-    gap: 0.75rem;
-    padding: 0.5rem 0.75rem 0.75rem;
-    scroll-snap-type: x mandatory;
-    scroll-padding: 0 0.75rem;
-  }
+     #lists {
+          gap: 0.75rem;
+          padding: 0.5rem 0.75rem 0.75rem;
+          scroll-snap-type: x mandatory;
+          scroll-padding: 0 0.75rem;
+     }
 
-  .list {
-    flex: 0 0 88%;
-    scroll-snap-align: start;
-  }
+     .list {
+          flex: 0 0 88%;
+          scroll-snap-align: start;
+     }
 
-  /* Snapping would pull back a list that a card is being taken to. */
-  .is-dragging #lists {
-    scroll-snap-type: none;
-  }
+     /* Snapping would pull back a list that a card is being taken to. */
+     .is-dragging #lists {
+          scroll-snap-type: none;
+     }
 }
 
 /* Under 16 pixels, an iPhone zooms in on a field when it is tapped. */
 @media (pointer: coarse) {
-  .form-select {
-    font-size: max(1rem, 16px);
-  }
+     .form-select {
+          font-size: max(1rem, 16px);
+     }
 }

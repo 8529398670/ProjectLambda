@@ -3,92 +3,93 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use blake2::Blake2b;
 use blake2::digest::Digest;
 use blake2::digest::consts::U32;
-use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
+use serde::{ Deserialize , Deserializer , Serialize , Serializer , de };
 use subtle::ConstantTimeEq as _;
 
-use super::subkeys::{CsrfKey, DocIdKey, PageFileKey, keyed_hash};
-use super::{KEY_SIZE, Uuid};
+use super::subkeys::{ CsrfKey , DocIdKey , PageFileKey , keyed_hash };
+use super::{ KEY_SIZE , Uuid };
 
 /// What the host keeps of a secret it gave out. The secrets are 32 random bytes,
 /// so there is nothing to guess and a slow hash would add nothing.
-#[derive(Clone, Debug)]
-pub struct SecretHash([u8; 32]);
+#[ derive( Clone , Debug ) ]
+pub struct SecretHash( [ u8; 32 ] );
 
 impl SecretHash {
-    #[must_use]
-    pub fn of(secret: &[u8; KEY_SIZE]) -> Self {
-        Self(hash(secret))
-    }
+     #[ must_use ]
+     pub fn of( secret: &[ u8; KEY_SIZE ] ) -> Self {
+          Self( hash( secret ) )
+     }
 
-    /// Compares in constant time, so an answer's timing says nothing about how
-    /// much of a secret was right.
-    #[must_use]
-    pub fn matches(&self, secret: &[u8; KEY_SIZE]) -> bool {
-        hash(secret).ct_eq(&self.0).into()
-    }
+     /// Compares in constant time, so an answer's timing says nothing about how
+     /// much of a secret was right.
+     #[ must_use ]
+     pub fn matches( &self , secret: &[ u8; KEY_SIZE ] ) -> bool {
+          hash( secret ).ct_eq( &self.0 ).into()
+     }
 }
 
 impl Serialize for SecretHash {
-    fn serialize<S: Serializer>(&self, out: S) -> Result<S::Ok, S::Error> {
-        out.serialize_str(&URL_SAFE_NO_PAD.encode(self.0))
-    }
+     fn serialize<S: Serializer>( &self , out: S ) -> Result<S::Ok , S::Error> {
+          out.serialize_str( &URL_SAFE_NO_PAD.encode( self.0 ) )
+     }
 }
 
 impl<'de> Deserialize<'de> for SecretHash {
-    fn deserialize<D: Deserializer<'de>>(from: D) -> Result<Self, D::Error> {
-        let raw = URL_SAFE_NO_PAD.decode(String::deserialize(from)?).map_err(de::Error::custom)?;
-        raw.try_into().map(Self).map_err(|_| de::Error::custom("not a hash"))
-    }
+     fn deserialize<D: Deserializer<'de>>( from: D ) -> Result<Self , D::Error> {
+          let raw =
+               URL_SAFE_NO_PAD.decode( String::deserialize( from )? ).map_err( de::Error::custom )?;
+          raw.try_into().map( Self ).map_err( |_| de::Error::custom( "not a hash" ) )
+     }
 }
 
 /// What the shell has to show to change something in a session. It follows from
 /// the session's ID, so it does not have to be kept.
-#[must_use]
-pub fn csrf_token(key: &CsrfKey, session: Uuid) -> String {
-    URL_SAFE_NO_PAD.encode(keyed_hash(&key.0, &[session.as_bytes()]))
+#[ must_use ]
+pub fn csrf_token( key: &CsrfKey , session: Uuid ) -> String {
+     URL_SAFE_NO_PAD.encode( keyed_hash( &key.0 , &[ session.as_bytes() ] ) )
 }
 
 /// Compares in constant time.
-#[must_use]
-pub fn good_csrf_token(key: &CsrfKey, session: Uuid, token: &str) -> bool {
-    csrf_token(key, session).as_bytes().ct_eq(token.as_bytes()).into()
+#[ must_use ]
+pub fn good_csrf_token( key: &CsrfKey , session: Uuid , token: &str ) -> bool {
+     csrf_token( key , session ).as_bytes().ct_eq( token.as_bytes() ).into()
 }
 
 /// The part of an address that opens the files of one page in one session. It follows
 /// from the two, so it does not have to be kept, and a browser can use its files
 /// again.
-#[must_use]
-pub fn page_file_secret(key: &PageFileKey, session: Uuid, page: Uuid) -> String {
-    let ids = [session.0, page.0].concat();
-    let proof = keyed_hash(&key.0, &[&ids]);
-    URL_SAFE_NO_PAD.encode([&ids[..], &proof].concat())
+#[ must_use ]
+pub fn page_file_secret( key: &PageFileKey , session: Uuid , page: Uuid ) -> String {
+     let ids = [ session.0 , page.0 ].concat();
+     let proof = keyed_hash( &key.0 , &[ &ids ] );
+     URL_SAFE_NO_PAD.encode( [ &ids[ .. ] , &proof ].concat() )
 }
 
 /// Gives the session and the page that a secret is for, if the host made it. Whether
 /// the session is still there is for the caller to check.
-#[must_use]
-pub fn read_page_file_secret(key: &PageFileKey, secret: &str) -> Option<(Uuid, Uuid)> {
-    let raw: [u8; 64] = URL_SAFE_NO_PAD.decode(secret).ok()?.try_into().ok()?;
-    let (ids, proof) = raw.split_at(32);
-    if !bool::from(keyed_hash(&key.0, &[ids]).ct_eq(proof)) {
-        return None;
-    }
-    Some((Uuid::from_slice(&ids[..16]).ok()?, Uuid::from_slice(&ids[16..]).ok()?))
+#[ must_use ]
+pub fn read_page_file_secret( key: &PageFileKey , secret: &str ) -> Option<( Uuid , Uuid )> {
+     let raw: [ u8; 64 ] = URL_SAFE_NO_PAD.decode( secret ).ok()?.try_into().ok()?;
+     let ( ids , proof ) = raw.split_at( 32 );
+     if !bool::from( keyed_hash( &key.0 , &[ ids ] ).ct_eq( proof ) ) {
+          return None;
+     }
+     Some( ( Uuid::from_slice( &ids[ ..16 ] ).ok()? , Uuid::from_slice( &ids[ 16.. ] ).ok()? ) )
 }
 
 /// Hides a doc's ID in the index, where it can still be looked up.
-#[must_use]
-pub fn hash_doc_id(key: &DocIdKey, id: &str) -> [u8; 32] {
-    keyed_hash(&key.0, &[id.as_bytes()])
+#[ must_use ]
+pub fn hash_doc_id( key: &DocIdKey , id: &str ) -> [ u8; 32 ] {
+     keyed_hash( &key.0 , &[ id.as_bytes() ] )
 }
 
 /// Changes whenever a file does. A browser sends it back to ask whether its copy
 /// is still good.
-#[must_use]
-pub fn file_tag(file: &[u8]) -> String {
-    URL_SAFE_NO_PAD.encode(&hash(file)[..16])
+#[ must_use ]
+pub fn file_tag( file: &[ u8 ] ) -> String {
+     URL_SAFE_NO_PAD.encode( &hash( file )[ ..16 ] )
 }
 
-fn hash(value: &[u8]) -> [u8; 32] {
-    Blake2b::<U32>::digest(value).into()
+fn hash( value: &[ u8 ] ) -> [ u8; 32 ] {
+     Blake2b::<U32>::digest( value ).into()
 }

@@ -1,7 +1,7 @@
 //! Writes files that hold something private.
 
-use std::fs::{self, OpenOptions};
-use std::io::{self, Write as _};
+use std::fs::{ self , OpenOptions };
+use std::io::{ self , Write as _ };
 use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::Path;
 
@@ -13,9 +13,9 @@ use crate::encryption::Uuid;
 /// # Errors
 ///
 /// `AlreadyExists` if there is one, and those of the disk.
-pub fn write_new(path: &Path, content: &[u8]) -> io::Result<()> {
-    // Unlike a rename, a link fails if the name is taken.
-    write(path, content, |draft| fs::hard_link(draft, path))
+pub fn write_new( path: &Path , content: &[ u8 ] ) -> io::Result<()> {
+     // Unlike a rename, a link fails if the name is taken.
+     write( path , content , |draft| fs::hard_link( draft , path ) )
 }
 
 /// As `write_new`, but takes the place of a file that is there.
@@ -23,22 +23,23 @@ pub fn write_new(path: &Path, content: &[u8]) -> io::Result<()> {
 /// # Errors
 ///
 /// Those of the disk.
-pub fn write_over(path: &Path, content: &[u8]) -> io::Result<()> {
-    write(path, content, |draft| fs::rename(draft, path))
+pub fn write_over( path: &Path , content: &[ u8 ] ) -> io::Result<()> {
+     write( path , content , |draft| fs::rename( draft , path ) )
 }
 
-fn write(path: &Path, content: &[u8], put: impl FnOnce(&Path) -> io::Result<()>) -> io::Result<()> {
-    let folder = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
-    let draft = folder.join(format!(".new-{}.tmp", Uuid::random()));
-    let write = || {
-        let mut file = OpenOptions::new().write(true).create_new(true).mode(0o600).open(&draft)?;
-        file.write_all(content)?;
-        file.sync_all()?;
-        put(&draft)
-    };
-    let written = write();
-    match fs::remove_file(&draft) {
-        Err(error) if error.kind() != io::ErrorKind::NotFound => written.and(Err(error)),
-        _ => written,
-    }
+fn write( path: &Path , content: &[ u8 ] , put: impl FnOnce( &Path ) -> io::Result<()> ) -> io::Result<()> {
+     let folder = path.parent().ok_or( io::ErrorKind::InvalidInput )?;
+     let draft = folder.join( format!( ".new-{}.tmp" , Uuid::random() ) );
+     let write = || {
+          let mut file =
+               OpenOptions::new().write( true ).create_new( true ).mode( 0o600 ).open( &draft )?;
+          file.write_all( content )?;
+          file.sync_all()?;
+          put( &draft )
+     };
+     let written = write();
+     match fs::remove_file( &draft ) {
+          Err( error ) if error.kind() != io::ErrorKind::NotFound => written.and( Err( error ) ) ,
+          _ => written ,
+     }
 }

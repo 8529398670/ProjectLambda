@@ -11,13 +11,13 @@ mod envelope;
 mod failure;
 mod registry;
 mod request;
-#[cfg(test)]
+#[ cfg( test ) ]
 mod tests;
 
 pub use dispatcher::Dispatcher;
 pub use envelope::Envelope;
 pub use failure::Failure;
 pub use registry::{
-    Access, Call, Caller, Callers, Input, Kind, Limits, Reach, Registry, SignedIn, Verb,
+     Access , Call , Caller , Callers , Input , Kind , Limits , Reach , Registry , SignedIn , Verb ,
 };
 pub use request::Sent;

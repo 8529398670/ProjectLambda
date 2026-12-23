@@ -32,10 +32,10 @@ const orderOf = ( card ) => Number( card.order ) || 0;
 
 // The lambda has the same rule for two cards with one number.
 function cardsIn( list ) {
-  return [ ...cards ]
-    .map( ( [ id , card ] ) => ( { id , card } ) )
-    .filter( ( one ) => one.card.list === list )
-    .sort( ( a , b ) => orderOf( a.card ) - orderOf( b.card ) || ( a.id < b.id ? -1 : 1 ) );
+     return [ ...cards ]
+          .map( ( [ id , card ] ) => ( { id , card } ) )
+          .filter( ( one ) => one.card.list === list )
+          .sort( ( a , b ) => orderOf( a.card ) - orderOf( b.card ) || ( a.id < b.id ? -1 : 1 ) );
 }
 
 // Reading and saving
@@ -55,114 +55,114 @@ const isBusy = () => saving > 0 || dragging;
 // refresh reads the cards again. If something changes here in the meantime, what
 // it read is old, and it reads once more when that is over.
 async function refresh() {
-  stale = true;
-  if ( reading ) return;
-  reading = true;
-  try {
-    while ( stale && !isBusy() ) {
-      stale = false;
-      const before = changes;
-      const docs = await host.docs.list( "cards" );
-      if ( isBusy() || changes !== before ) {
-        stale = true;
-        continue;
-      }
-      takeCards( docs );
-      if ( told === "message.not_read" ) hideMessage();
-      if ( told === "message.not_saved_or_read" ) tell( "message.not_saved" );
-    }
-  } catch {
-    // The next change that is saved reads them.
-    stale = true;
-    const both = told === "message.not_saved" || told === "message.not_saved_or_read";
-    tell( both ? "message.not_saved_or_read" : "message.not_read" , start );
-  } finally {
-    reading = false;
-  }
+     stale = true;
+     if ( reading ) return;
+     reading = true;
+     try {
+          while ( stale && !isBusy() ) {
+               stale = false;
+               const before = changes;
+               const docs = await host.docs.list( "cards" );
+               if ( isBusy() || changes !== before ) {
+                    stale = true;
+                    continue;
+               }
+               takeCards( docs );
+               if ( told === "message.not_read" ) hideMessage();
+               if ( told === "message.not_saved_or_read" ) tell( "message.not_saved" );
+          }
+     } catch {
+          // The next change that is saved reads them.
+          stale = true;
+          const both = told === "message.not_saved" || told === "message.not_saved_or_read";
+          tell( both ? "message.not_saved_or_read" : "message.not_read" , start );
+     } finally {
+          reading = false;
+     }
 }
 
 function takeCards( docs ) {
-  cards = new Map( docs.map( ( doc ) => [ doc.id , doc.data ] ) );
-  // One in a list that is not there would be lost from sight.
-  for ( const card of cards.values() ) {
-    if ( !lists.some( ( list ) => list.id === card.list ) ) card.list = lists[ 0 ].id;
-  }
-  draw();
+     cards = new Map( docs.map( ( doc ) => [ doc.id , doc.data ] ) );
+     // One in a list that is not there would be lost from sight.
+     for ( const card of cards.values() ) {
+          if ( !lists.some( ( list ) => list.id === card.list ) ) card.list = lists[ 0 ].id;
+     }
+     draw();
 }
 
 // save writes a change that the board shows already. The changes go one after the
 // other, so that a card is there before it is changed. After one that failed,
 // those waiting behind it are dropped too, because they may build on it.
 function save( write , failed = "message.not_saved" ) {
-  saving++;
-  changes++;
-  const before = failures;
-  queue = queue.then( async () => {
-    try {
-      if ( failures === before ) await write();
-    } catch {
-      failures++;
-      stale = true;
-      tell( failed );
-    }
-    saving--;
-    if ( stale ) refresh();
-  } );
-  draw();
+     saving++;
+     changes++;
+     const before = failures;
+     queue = queue.then( async () => {
+          try {
+               if ( failures === before ) await write();
+          } catch {
+               failures++;
+               stale = true;
+               tell( failed );
+          }
+          saving--;
+          if ( stale ) refresh();
+     } );
+     draw();
 }
 
 function change( id , fields ) {
-  Object.assign( cards.get( id ) , fields );
-  save( () => host.docs.set( "cards" , id , fields ) );
+     Object.assign( cards.get( id ) , fields );
+     save( () => host.docs.set( "cards" , id , fields ) );
 }
 
 function add( list , title ) {
-  // An ID of its own lets the card be used before the host has answered.
-  const id = Array.from( crypto.getRandomValues( new Uint8Array( 12 ) ) , ( byte ) => byte.toString( 16 ).padStart( 2 , "0" ) ).join( "" );
-  const last = cardsIn( list ).at( -1 );
-  const card = { title , note: "" , list , order: last ? orderOf( last.card ) + STEP : STEP , done: false };
-  cards.set( id , card );
-  const data = { ...card };
-  save( () => host.docs.create( "cards" , data , { id } ) );
+     // An ID of its own lets the card be used before the host has answered.
+     const id = Array.from( crypto.getRandomValues( new Uint8Array( 12 ) ) , ( byte ) => byte.toString( 16 ).padStart( 2 , "0" ) ).join( "" );
+     const last = cardsIn( list ).at( -1 );
+     const card = { title , note: "" , list , order: last ? orderOf( last.card ) + STEP : STEP , done: false };
+     cards.set( id , card );
+     const data = { ...card };
+     save( () => host.docs.create( "cards" , data , { id } ) );
 }
 
 function remove( id ) {
-  cards.delete( id );
-  save( () => host.docs.delete( "cards" , id ) );
+     cards.delete( id );
+     save( () => host.docs.delete( "cards" , id ) );
 }
 
 // move puts a card at a place in a list, counted without the card itself.
 function move( id , list , place ) {
-  const others = cardsIn( list ).filter( ( one ) => one.id !== id );
-  const before = others[ place - 1 ];
-  const after = others[ place ];
-  if ( before && after && orderOf( after.card ) - orderOf( before.card ) < CLOSEST ) {
-    others.splice( place , 0 , { id , card: cards.get( id ) } );
-    return renumber( list , others );
-  }
-  let order = STEP;
-  if ( before && after ) order = ( orderOf( before.card ) + orderOf( after.card ) ) / 2;
-  else if ( before ) order = orderOf( before.card ) + STEP;
-  else if ( after ) order = orderOf( after.card ) - STEP;
-  change( id , { list , order } );
+     const others = cardsIn( list ).filter( ( one ) => one.id !== id );
+     const before = others[ place - 1 ];
+     const after = others[ place ];
+     if ( before && after && orderOf( after.card ) - orderOf( before.card ) < CLOSEST ) {
+          others.splice( place , 0 , { id , card: cards.get( id ) } );
+          return renumber( list , others );
+     }
+     let order = STEP;
+     if ( before && after ) order = ( orderOf( before.card ) + orderOf( after.card ) ) / 2;
+     else if ( before ) order = orderOf( before.card ) + STEP;
+     else if ( after ) order = orderOf( after.card ) - STEP;
+     change( id , { list , order } );
 }
 
 function renumber( list , all ) {
-  const writes = all.map( ( { id , card } , index ) => {
-    const fields = { list , order: ( index + 1 ) * STEP };
-    Object.assign( card , fields );
-    return { verb: "docs.set" , input: { collection: "cards" , id , fields } };
-  } );
-  save( async () => {
-    for ( let at = 0; at < writes.length; at += BATCH ) await host.docs.batch( writes.slice( at , at + BATCH ) );
-  } );
+     const writes = all.map( ( { id , card } , index ) => {
+          const fields = { list , order: ( index + 1 ) * STEP };
+          Object.assign( card , fields );
+          return { verb: "docs.set" , input: { collection: "cards" , id , fields } };
+     } );
+     save( async () => {
+          for ( let at = 0; at < writes.length; at += BATCH ) await host.docs.batch( writes.slice( at , at + BATCH ) );
+     } );
 }
 
 function sort( list , by ) {
-  save( async () => {
-    await host.call( "lambdas/sort-list" , { list , by } );
-    stale = true;
-  } , "message.not_sorted" );
+     save( async () => {
+          await host.call( "lambdas/sort-list" , { list , by } );
+          stale = true;
+     } , "message.not_sorted" );
 }
 
 // Message
@@ -173,132 +173,132 @@ let told = null;
 
 // tell shows what went wrong. With a function, it also has a button to try again.
 function tell( text , retry = null ) {
-  told = text;
-  again = retry;
-  byId( "message-text" ).textContent = host.text( text );
-  byId( "message-again" ).hidden = !retry;
-  byId( "message" ).hidden = false;
-  placeMessage();
+     told = text;
+     again = retry;
+     byId( "message-text" ).textContent = host.text( text );
+     byId( "message-again" ).hidden = !retry;
+     byId( "message" ).hidden = false;
+     placeMessage();
 }
 
 function hideMessage() {
-  told = null;
-  byId( "message" ).hidden = true;
+     told = null;
+     byId( "message" ).hidden = true;
 }
 
 // Nothing outside of an open panel can be pressed.
 function placeMessage() {
-  const place = panel.open ? panel : document.body;
-  if ( byId( "message" ).parentElement !== place ) place.prepend( byId( "message" ) );
+     const place = panel.open ? panel : document.body;
+     if ( byId( "message" ).parentElement !== place ) place.prepend( byId( "message" ) );
 }
 
 byId( "message-close" ).addEventListener( "click" , hideMessage );
 byId( "message-again" ).addEventListener( "click" , () => {
-  hideMessage();
-  again?.();
+     hideMessage();
+     again?.();
 } );
 
 // Board
 
 function makeList( id , name ) {
-  const section = byId( "list-template" ).content.cloneNode( true ).firstElementChild;
-  const find = ( selector ) => section.querySelector( selector );
-  section.dataset.list = id;
-  find( ".list-name" ).textContent = name;
+     const section = byId( "list-template" ).content.cloneNode( true ).firstElementChild;
+     const find = ( selector ) => section.querySelector( selector );
+     section.dataset.list = id;
+     find( ".list-name" ).textContent = name;
 
-  const menu = find( ".list-sort" );
-  find( "summary" ).setAttribute( "aria-label" , host.text( "list.sort" , { name } ) );
-  for ( const button of menu.querySelectorAll( "[data-by]" ) ) {
-    button.addEventListener( "click" , () => {
-      menu.open = false;
-      sort( id , button.dataset.by );
-    } );
-  }
+     const menu = find( ".list-sort" );
+     find( "summary" ).setAttribute( "aria-label" , host.text( "list.sort" , { name } ) );
+     for ( const button of menu.querySelectorAll( "[data-by]" ) ) {
+          button.addEventListener( "click" , () => {
+               menu.open = false;
+               sort( id , button.dataset.by );
+          } );
+     }
 
-  const field = find( ".list-add input" );
-  field.placeholder = host.text( "list.add" );
-  field.setAttribute( "aria-label" , host.text( "list.add_to" , { name } ) );
-  const box = find( ".list-cards" );
-  find( ".list-add" ).addEventListener( "submit" , ( event ) => {
-    event.preventDefault();
-    const title = field.value.trim();
-    field.value = "";
-    // The field keeps the focus, for the next card.
-    field.focus();
-    if ( !title ) return;
-    add( id , title );
-    box.scrollTop = box.scrollHeight;
-  } );
+     const field = find( ".list-add input" );
+     field.placeholder = host.text( "list.add" );
+     field.setAttribute( "aria-label" , host.text( "list.add_to" , { name } ) );
+     const box = find( ".list-cards" );
+     find( ".list-add" ).addEventListener( "submit" , ( event ) => {
+          event.preventDefault();
+          const title = field.value.trim();
+          field.value = "";
+          // The field keeps the focus, for the next card.
+          field.focus();
+          if ( !title ) return;
+          add( id , title );
+          box.scrollTop = box.scrollHeight;
+     } );
 
-  box.dataset.list = id;
-  Sortable.create( box , {
-    group: "cards",
-    handle: ".face-handle",
-    draggable: ".face",
-    ghostClass: "is-place",
-    animation: 150,
-    // Its own drawing of the drag works by touch too.
-    forceFallback: true,
-    fallbackOnBody: true,
-    fallbackTolerance: 3,
-    // Holding a card at the edge goes on to the next list.
-    scrollSensitivity: 60,
-    onStart() {
-      dragging = true;
-      document.body.classList.add( "is-dragging" );
-    },
-    onEnd( { item , from , to , oldIndex , newIndex } ) {
-      dragging = false;
-      document.body.classList.remove( "is-dragging" );
-      const moved = from !== to || oldIndex !== newIndex;
-      if ( moved ) move( item.dataset.card , to.dataset.list , [ ...to.children ].indexOf( item ) );
-      else if ( stale ) refresh();
-    },
-  } );
-  return { id , name , section , box , count: find( ".list-count" ) };
+     box.dataset.list = id;
+     Sortable.create( box , {
+          group: "cards",
+          handle: ".face-handle",
+          draggable: ".face",
+          ghostClass: "is-place",
+          animation: 150,
+          // Its own drawing of the drag works by touch too.
+          forceFallback: true,
+          fallbackOnBody: true,
+          fallbackTolerance: 3,
+          // Holding a card at the edge goes on to the next list.
+          scrollSensitivity: 60,
+          onStart() {
+               dragging = true;
+               document.body.classList.add( "is-dragging" );
+          },
+          onEnd( { item , from , to , oldIndex , newIndex } ) {
+               dragging = false;
+               document.body.classList.remove( "is-dragging" );
+               const moved = from !== to || oldIndex !== newIndex;
+               if ( moved ) move( item.dataset.card , to.dataset.list , [ ...to.children ].indexOf( item ) );
+               else if ( stale ) refresh();
+          },
+     } );
+     return { id , name , section , box , count: find( ".list-count" ) };
 }
 
 function makeFace( id ) {
-  const face = byId( "card-template" ).content.cloneNode( true ).firstElementChild;
-  face.dataset.card = id;
-  face.querySelector( ".face-tick" ).addEventListener( "click" , () => change( id , { done: !cards.get( id ).done } ) );
-  face.querySelector( ".face-title" ).addEventListener( "click" , () => go( `/card/${id}` ) );
-  return face;
+     const face = byId( "card-template" ).content.cloneNode( true ).firstElementChild;
+     face.dataset.card = id;
+     face.querySelector( ".face-tick" ).addEventListener( "click" , () => change( id , { done: !cards.get( id ).done } ) );
+     face.querySelector( ".face-title" ).addEventListener( "click" , () => go( `/card/${id}` ) );
+     return face;
 }
 
 function drawFace( id , card ) {
-  if ( !faces.has( id ) ) faces.set( id , makeFace( id ) );
-  const face = faces.get( id );
-  const done = Boolean( card.done );
-  const title = titleOf( card );
-  face.classList.toggle( "is-done" , done );
-  face.querySelector( ".face-title" ).textContent = title;
-  face.querySelector( ".face-handle" ).title = host.text( "card.drag" , { title } );
-  const tick = face.querySelector( ".face-tick" );
-  tick.setAttribute( "aria-pressed" , String( done ) );
-  tick.setAttribute( "aria-label" , host.text( "card.tick" , { title } ) );
-  tick.firstElementChild.className = done ? "bi bi-check-circle-fill" : "bi bi-circle";
-  return face;
+     if ( !faces.has( id ) ) faces.set( id , makeFace( id ) );
+     const face = faces.get( id );
+     const done = Boolean( card.done );
+     const title = titleOf( card );
+     face.classList.toggle( "is-done" , done );
+     face.querySelector( ".face-title" ).textContent = title;
+     face.querySelector( ".face-handle" ).title = host.text( "card.drag" , { title } );
+     const tick = face.querySelector( ".face-tick" );
+     tick.setAttribute( "aria-pressed" , String( done ) );
+     tick.setAttribute( "aria-label" , host.text( "card.tick" , { title } ) );
+     tick.firstElementChild.className = done ? "bi bi-check-circle-fill" : "bi bi-circle";
+     return face;
 }
 
 function draw() {
-  for ( const list of lists ) {
-    const wanted = cardsIn( list.id ).map( ( { id , card } ) => drawFace( id , card ) );
-    list.count.textContent = wanted.length;
-    const there = list.box.children;
-    // Putting an element in again takes the focus from it.
-    const same = there.length === wanted.length && wanted.every( ( face , index ) => face === there[ index ] );
-    if ( !same ) list.box.replaceChildren( ...wanted );
-  }
-  for ( const id of faces.keys() ) if ( !cards.has( id ) ) faces.delete( id );
-  if ( open !== null ) fillPanel();
+     for ( const list of lists ) {
+          const wanted = cardsIn( list.id ).map( ( { id , card } ) => drawFace( id , card ) );
+          list.count.textContent = wanted.length;
+          const there = list.box.children;
+          // Putting an element in again takes the focus from it.
+          const same = there.length === wanted.length && wanted.every( ( face , index ) => face === there[ index ] );
+          if ( !same ) list.box.replaceChildren( ...wanted );
+     }
+     for ( const id of faces.keys() ) if ( !cards.has( id ) ) faces.delete( id );
+     if ( open !== null ) fillPanel();
 }
 
 // An open menu closes when something else is pressed.
 document.addEventListener( "click" , ( event ) => {
-  for ( const menu of document.querySelectorAll( ".list-sort[open]" ) ) {
-    if ( !menu.contains( event.target ) ) menu.open = false;
-  }
+     for ( const menu of document.querySelectorAll( ".list-sort[open]" ) ) {
+          if ( !menu.contains( event.target ) ) menu.open = false;
+     }
 } );
 
 // Panel
@@ -308,63 +308,63 @@ document.addEventListener( "click" , ( event ) => {
 const shown = new Map();
 
 function fillPanel() {
-  const card = cards.get( open );
-  byId( "panel-card" ).hidden = !card;
-  byId( "panel-missing" ).hidden = Boolean( card );
-  if ( !card ) return;
-  for ( const [ field , value ] of [ [ titleField , titleOf( card ) ] , [ noteField , noteOf( card ) ] ] ) {
-    if ( field === document.activeElement && field.value !== shown.get( field ) ) continue;
-    if ( field.value !== value ) field.value = value;
-    // A field can change the text it is given, such as its line ends.
-    shown.set( field , field.value );
-  }
-  byId( "panel-list" ).value = card.list;
-  byId( "panel-done" ).checked = Boolean( card.done );
+     const card = cards.get( open );
+     byId( "panel-card" ).hidden = !card;
+     byId( "panel-missing" ).hidden = Boolean( card );
+     if ( !card ) return;
+     for ( const [ field , value ] of [ [ titleField , titleOf( card ) ] , [ noteField , noteOf( card ) ] ] ) {
+          if ( field === document.activeElement && field.value !== shown.get( field ) ) continue;
+          if ( field.value !== value ) field.value = value;
+          // A field can change the text it is given, such as its line ends.
+          shown.set( field , field.value );
+     }
+     byId( "panel-list" ).value = card.list;
+     byId( "panel-done" ).checked = Boolean( card.done );
 }
 
 function saveFields() {
-  if ( !cards.has( open ) ) return;
-  const fields = {};
-  const title = titleField.value.trim();
-  if ( titleField.value !== shown.get( titleField ) && title ) fields.title = title;
-  if ( noteField.value !== shown.get( noteField ) ) fields.note = noteField.value;
-  // A card without a title could not be opened again.
-  if ( !title ) titleField.value = shown.get( titleField );
-  if ( Object.keys( fields ).length === 0 ) return;
-  shown.set( titleField , titleField.value );
-  shown.set( noteField , noteField.value );
-  change( open , fields );
+     if ( !cards.has( open ) ) return;
+     const fields = {};
+     const title = titleField.value.trim();
+     if ( titleField.value !== shown.get( titleField ) && title ) fields.title = title;
+     if ( noteField.value !== shown.get( noteField ) ) fields.note = noteField.value;
+     // A card without a title could not be opened again.
+     if ( !title ) titleField.value = shown.get( titleField );
+     if ( Object.keys( fields ).length === 0 ) return;
+     shown.set( titleField , titleField.value );
+     shown.set( noteField , noteField.value );
+     change( open , fields );
 }
 
 function askBeforeDeleting( asking ) {
-  byId( "panel-delete" ).hidden = asking;
-  byId( "panel-sure" ).hidden = !asking;
-  if ( asking ) byId( "panel-delete-no" ).focus();
+     byId( "panel-delete" ).hidden = asking;
+     byId( "panel-sure" ).hidden = !asking;
+     if ( asking ) byId( "panel-delete-no" ).focus();
 }
 
 function showView( view ) {
-  saveFields();
-  const id = view.match( /^\/card\/([^/]+)$/ )?.[ 1 ] ?? null;
-  if ( id === open ) return;
-  open = id;
-  if ( id === null ) {
-    panel.close();
-  } else {
-    shown.clear();
-    // Nothing of the card before may count as typed for this one.
-    document.activeElement?.blur();
-    fillPanel();
-    askBeforeDeleting( false );
-    if ( !panel.open ) panel.showModal();
-  }
-  placeMessage();
+     saveFields();
+     const id = view.match( /^\/card\/([^/]+)$/ )?.[ 1 ] ?? null;
+     if ( id === open ) return;
+     open = id;
+     if ( id === null ) {
+          panel.close();
+     } else {
+          shown.clear();
+          // Nothing of the card before may count as typed for this one.
+          document.activeElement?.blur();
+          fillPanel();
+          askBeforeDeleting( false );
+          if ( !panel.open ) panel.showModal();
+     }
+     placeMessage();
 }
 
 // go shows a view and puts it in the address.
 function go( view , options ) {
-  showView( view );
-  // Without it only the address is wrong.
-  host.go( view , options ).catch( () => {} );
+     showView( view );
+     // Without it only the address is wrong.
+     host.go( view , options ).catch( () => {} );
 }
 
 // Escape and the buttons close the panel, and then the address has to follow. Back
@@ -375,76 +375,76 @@ byId( "panel-close" ).addEventListener( "click" , closePanel );
 byId( "panel-to-board" ).addEventListener( "click" , closePanel );
 // Next to the panel.
 panel.addEventListener( "pointerdown" , ( event ) => {
-  const { left , right , top , bottom } = panel.getBoundingClientRect();
-  const inside = event.clientX >= left && event.clientX <= right && event.clientY >= top && event.clientY <= bottom;
-  if ( event.target === panel && !inside ) closePanel();
+     const { left , right , top , bottom } = panel.getBoundingClientRect();
+     const inside = event.clientX >= left && event.clientX <= right && event.clientY >= top && event.clientY <= bottom;
+     if ( event.target === panel && !inside ) closePanel();
 } );
 
 titleField.addEventListener( "change" , saveFields );
 noteField.addEventListener( "change" , saveFields );
 titleField.addEventListener( "keydown" , ( event ) => {
-  // Enter also ends a word that an input method is still putting together.
-  if ( event.key === "Enter" && !event.isComposing ) closePanel();
+     // Enter also ends a word that an input method is still putting together.
+     if ( event.key === "Enter" && !event.isComposing ) closePanel();
 } );
 byId( "panel-done" ).addEventListener( "change" , ( event ) => change( open , { done: event.target.checked } ) );
 byId( "panel-list" ).addEventListener( "change" , ( event ) => move( open , event.target.value , cardsIn( event.target.value ).length ) );
 byId( "panel-delete" ).addEventListener( "click" , () => askBeforeDeleting( true ) );
 byId( "panel-delete-no" ).addEventListener( "click" , () => {
-  askBeforeDeleting( false );
-  byId( "panel-delete" ).focus();
+     askBeforeDeleting( false );
+     byId( "panel-delete" ).focus();
 } );
 byId( "panel-delete-yes" ).addEventListener( "click" , () => {
-  const id = open;
-  closePanel();
-  remove( id );
+     const id = open;
+     closePanel();
+     remove( id );
 } );
 
 // Start
 
 // getBoard gives the board, and makes it at the first visit.
 async function getBoard() {
-  const get = async () => ( await host.docs.get( "boards" , BOARD ) ).data;
-  try {
-    return await get();
-  } catch ( error ) {
-    if ( error.code !== "not_found" ) throw error;
-  }
-  const names = [ "todo" , "doing" , "done" ];
-  const board = {
-    lists: Object.fromEntries( names.map( ( id , index ) => [ id , { name: host.text( `board.${id}` ) , order: ( index + 1 ) * STEP } ] ) ),
-  };
-  try {
-    await host.docs.create( "boards" , board , { id: BOARD } );
-    return board;
-  } catch ( error ) {
-    // Another tab was faster.
-    if ( error.code !== "id_taken" ) throw error;
-    return get();
-  }
+     const get = async () => ( await host.docs.get( "boards" , BOARD ) ).data;
+     try {
+          return await get();
+     } catch ( error ) {
+          if ( error.code !== "not_found" ) throw error;
+     }
+     const names = [ "todo" , "doing" , "done" ];
+     const board = {
+          lists: Object.fromEntries( names.map( ( id , index ) => [ id , { name: host.text( `board.${id}` ) , order: ( index + 1 ) * STEP } ] ) ),
+     };
+     try {
+          await host.docs.create( "boards" , board , { id: BOARD } );
+          return board;
+     } catch ( error ) {
+          // Another tab was faster.
+          if ( error.code !== "id_taken" ) throw error;
+          return get();
+     }
 }
 
 function drawBoard( board ) {
-  lists = Object.entries( board.lists )
-    .sort( ( [ , a ] , [ , b ] ) => a.order - b.order )
-    .map( ( [ id , { name } ] ) => makeList( id , name ) );
-  byId( "lists" ).replaceChildren( ...lists.map( ( list ) => list.section ) );
-  byId( "panel-list" ).replaceChildren( ...lists.map( ( { id , name } ) => new Option( name , id ) ) );
+     lists = Object.entries( board.lists )
+          .sort( ( [ , a ] , [ , b ] ) => a.order - b.order )
+          .map( ( [ id , { name } ] ) => makeList( id , name ) );
+     byId( "lists" ).replaceChildren( ...lists.map( ( list ) => list.section ) );
+     byId( "panel-list" ).replaceChildren( ...lists.map( ( { id , name } ) => new Option( name , id ) ) );
 }
 
 // start also runs again after it failed.
 async function start() {
-  if ( lists.length > 0 ) return refresh();
-  try {
-    const [ board , docs ] = await Promise.all( [ getBoard() , host.docs.list( "cards" ) ] );
-    // A second start was faster.
-    if ( lists.length > 0 ) return;
-    drawBoard( board );
-    takeCards( docs );
-    showView( host.view );
-    document.documentElement.dataset.started = "yes";
-  } catch {
-    tell( "message.not_read" , start );
-  }
+     if ( lists.length > 0 ) return refresh();
+     try {
+          const [ board , docs ] = await Promise.all( [ getBoard() , host.docs.list( "cards" ) ] );
+          // A second start was faster.
+          if ( lists.length > 0 ) return;
+          drawBoard( board );
+          takeCards( docs );
+          showView( host.view );
+          document.documentElement.dataset.started = "yes";
+     } catch {
+          tell( "message.not_read" , start );
+     }
 }
 
 await host.ready;

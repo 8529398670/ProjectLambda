@@ -6,19 +6,19 @@ import sys
 import urllib.error
 import urllib.request
 
-got = json.load(sys.stdin)
-context = got["context"]
+got = json.load( sys.stdin )
+context = got[ "context" ]
 answers = []
-for sent in got["input"]["requests"]:
-    body = {name: context[name] for name in ("key", "request_id", "action_id")} | sent
-    request = urllib.request.Request(
-        context["address"],
-        data=json.dumps(body).encode(),
-        headers={"Content-Type": "application/json"},
-    )
-    try:
-        with urllib.request.urlopen(request) as answer:
-            answers.append(json.load(answer))
-    except urllib.error.HTTPError as error:
-        answers.append(json.load(error))
-json.dump({"result": {"answers": answers, "context": context}}, sys.stdout)
+for sent in got[ "input" ][ "requests" ]:
+     body = { name: context[ name ] for name in ( "key" , "request_id" , "action_id" ) } | sent
+     request = urllib.request.Request(
+          context[ "address" ] ,
+          data=json.dumps( body ).encode() ,
+          headers={ "Content-Type": "application/json" } ,
+     )
+     try:
+          with urllib.request.urlopen( request ) as answer:
+               answers.append( json.load( answer ) )
+     except urllib.error.HTTPError as error:
+          answers.append( json.load( error ) )
+json.dump( { "result": { "answers": answers , "context": context } } , sys.stdout )

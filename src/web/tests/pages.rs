@@ -5,279 +5,279 @@ use std::time::Duration;
 
 use flate2::read::GzDecoder;
 
-use super::client::{Connection, call, call_as_page, get, send};
-use super::{Host, Setup};
+use super::client::{ Connection , call , call_as_page , get , send };
+use super::{ Host , Setup };
 use crate::log::tests::LINES;
-use crate::web::{GENERAL_LIMIT, check_health};
+use crate::web::{ GENERAL_LIMIT , check_health };
 
 const SHELL: &str = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; frame-src https://lambda.example.com; frame-ancestors 'none'; form-action 'none'; base-uri 'none'";
 const OTHER: &str = "default-src 'none'; frame-ancestors 'none'";
 const PAGE: &str = "sandbox allow-scripts allow-forms allow-modals; default-src 'none'; script-src FILES LIB; style-src FILES LIB; img-src FILES LIB data: blob:; media-src FILES blob:; font-src FILES LIB; connect-src FILES; worker-src blob:; form-action 'none'; base-uri 'none'; frame-ancestors https://lambda.example.com";
 
-#[test]
+#[ test ]
 fn headers_on_every_kind_of_path() {
-    let host = Host::start(Setup::Pretended);
-    let page = PAGE
-        .replace("FILES", "https://lambda.example.com/_host/files/abc_-1/")
-        .replace("LIB", "https://lambda.example.com/_host/lib/");
-    let features = "camera=(), microphone=(), geolocation=(), payment=(), usb=()";
-    // The policy, the features, who may frame it, who may read it, and the cache.
-    let shell = [SHELL, features, "DENY", "", "same-origin", "private, no-store, no-transform"];
-    let other = [OTHER, "", "DENY", "", "same-origin", "private, no-store, no-transform"];
-    let page = [page.as_str(), "", "", "*", "cross-origin", "private, no-cache, no-transform"];
-    let shell_file = [OTHER, "", "DENY", "", "same-origin", "private, no-cache, no-transform"];
-    let library = [OTHER, "", "DENY", "*", "cross-origin", "private, no-cache, no-transform"];
-    let mut font = library;
-    font[5] = "private, max-age=31536000, immutable, no-transform";
-    for (path, want) in [
-        ("/", shell),
-        ("/todo", shell),
-        ("/todo/card/k7", shell),
-        ("/_hostile", shell),
-        ("/_HOST/files/abc/x", shell),
-        ("/_host/sign-in", shell),
-        ("/_host/sign-in?a=/_host/lib/", shell),
-        ("/_host/setup", shell),
-        ("/_host/account", shell),
-        ("/_host/shell/js/a.js", shell_file),
-        ("/_host/shell/none.js", shell_file),
-        ("/_host/lib/host.css", library),
-        ("/_host/lib/vendor/fonts/a.woff2?1f", font),
-        ("/_host/files/abc_-1/index.html", page),
-        ("/_host/files/abc_-1/a/b.js", page),
-        ("/_host/files/abc;%20x/a", other),
-        ("/_host/files/abc", other),
-        ("/_host/files//a", other),
-        ("/_host/api", other),
-        ("/_host/health", other),
-        ("/_host", other),
-        ("/_host/", other),
-        ("/_host/nothing", other),
-        ("/_host/sign-in/", other),
-    ] {
-        let answer = get(&host, path, &[]);
-        let names = [
-            "Content-Security-Policy",
-            "Permissions-Policy",
-            "X-Frame-Options",
-            "Access-Control-Allow-Origin",
-            "Cross-Origin-Resource-Policy",
-            "Cache-Control",
-        ];
-        assert_eq!(names.map(|name| answer.header(name)), want, "{path}");
-        for (name, value) in [
-            ("X-Content-Type-Options", "nosniff"),
-            ("X-Robots-Tag", "noindex, nofollow"),
-            ("Referrer-Policy", "no-referrer"),
-            ("Strict-Transport-Security", "max-age=31536000"),
-            ("Cross-Origin-Embedder-Policy", ""),
-            ("Server", ""),
-        ] {
-            assert_eq!(answer.header(name), value, "{path} {name}");
-        }
-    }
+     let host = Host::start( Setup::Pretended );
+     let page = PAGE
+          .replace( "FILES" , "https://lambda.example.com/_host/files/abc_-1/" )
+          .replace( "LIB" , "https://lambda.example.com/_host/lib/" );
+     let features = "camera=(), microphone=(), geolocation=(), payment=(), usb=()";
+     // The policy, the features, who may frame it, who may read it, and the cache.
+     let shell = [ SHELL , features , "DENY" , "" , "same-origin" , "private, no-store, no-transform" ];
+     let other = [ OTHER , "" , "DENY" , "" , "same-origin" , "private, no-store, no-transform" ];
+     let page = [ page.as_str() , "" , "" , "*" , "cross-origin" , "private, no-cache, no-transform" ];
+     let shell_file = [ OTHER , "" , "DENY" , "" , "same-origin" , "private, no-cache, no-transform" ];
+     let library = [ OTHER , "" , "DENY" , "*" , "cross-origin" , "private, no-cache, no-transform" ];
+     let mut font = library;
+     font[ 5 ] = "private, max-age=31536000, immutable, no-transform";
+     for ( path , want ) in [
+          ( "/" , shell ) ,
+          ( "/todo" , shell ) ,
+          ( "/todo/card/k7" , shell ) ,
+          ( "/_hostile" , shell ) ,
+          ( "/_HOST/files/abc/x" , shell ) ,
+          ( "/_host/sign-in" , shell ) ,
+          ( "/_host/sign-in?a=/_host/lib/" , shell ) ,
+          ( "/_host/setup" , shell ) ,
+          ( "/_host/account" , shell ) ,
+          ( "/_host/shell/js/a.js" , shell_file ) ,
+          ( "/_host/shell/none.js" , shell_file ) ,
+          ( "/_host/lib/host.css" , library ) ,
+          ( "/_host/lib/vendor/fonts/a.woff2?1f" , font ) ,
+          ( "/_host/files/abc_-1/index.html" , page ) ,
+          ( "/_host/files/abc_-1/a/b.js" , page ) ,
+          ( "/_host/files/abc;%20x/a" , other ) ,
+          ( "/_host/files/abc" , other ) ,
+          ( "/_host/files//a" , other ) ,
+          ( "/_host/api" , other ) ,
+          ( "/_host/health" , other ) ,
+          ( "/_host" , other ) ,
+          ( "/_host/" , other ) ,
+          ( "/_host/nothing" , other ) ,
+          ( "/_host/sign-in/" , other ) ,
+     ] {
+          let answer = get( &host , path , &[] );
+          let names = [
+               "Content-Security-Policy" ,
+               "Permissions-Policy" ,
+               "X-Frame-Options" ,
+               "Access-Control-Allow-Origin" ,
+               "Cross-Origin-Resource-Policy" ,
+               "Cache-Control" ,
+          ];
+          assert_eq!( names.map( |name| answer.header( name ) ) , want , "{path}" );
+          for ( name , value ) in [
+               ( "X-Content-Type-Options" , "nosniff" ) ,
+               ( "X-Robots-Tag" , "noindex, nofollow" ) ,
+               ( "Referrer-Policy" , "no-referrer" ) ,
+               ( "Strict-Transport-Security" , "max-age=31536000" ) ,
+               ( "Cross-Origin-Embedder-Policy" , "" ) ,
+               ( "Server" , "" ) ,
+          ] {
+               assert_eq!( answer.header( name ) , value , "{path} {name}" );
+          }
+     }
 }
 
-#[test]
+#[ test ]
 fn no_https_promise_in_development() {
-    let host = Host::start_with(Setup::Pretended, |settings| {
-        settings.address = "http://localhost:7363".to_owned();
-        settings.https = false;
-    });
-    let answer = get(&host, "/", &[("X-Forwarded-Proto", "https")]);
-    assert_eq!(answer.header("Strict-Transport-Security"), "");
+     let host = Host::start_with( Setup::Pretended , |settings| {
+          settings.address = "http://localhost:7363".to_owned();
+          settings.https = false;
+     } );
+     let answer = get( &host , "/" , &[ ( "X-Forwarded-Proto" , "https" ) ] );
+     assert_eq!( answer.header( "Strict-Transport-Security" ) , "" );
 }
 
-#[test]
+#[ test ]
 fn files() {
-    let host = Host::start(Setup::New);
-    let first = get(&host, "/", &[]);
-    assert_eq!(first.body.len(), 1215);
-    for path in ["/todo", "/todo/card/k7", "/_host/sign-in", "/_host/setup", "/_host/account"] {
-        let answer = get(&host, path, &[]);
-        assert!(answer.status == 200 && answer.body == first.body, "{path}");
-        assert_eq!(answer.header("ETag"), "");
-        assert_eq!(answer.header("Content-Type"), "text/html; charset=utf-8");
-    }
-    for path in [
-        "/_host",
-        "/_host/",
-        "/_host/nothing",
-        "/_host/shell/",
-        "/_host/shell/js",
-        "/_host/shell/index.html",
-        "/_host/shell/js/../index.html",
-        "/_host/lib/none.js",
-        "/_host/shell/config/language.yaml",
-        "/_host/files/abc/index.html",
-    ] {
-        let answer = get(&host, path, &[]);
-        assert_eq!((answer.status, answer.text()), (404, "Not Found"), "{path}");
-    }
-    let texts = get(&host, "/_host/shell/language.json", &[]);
-    assert_eq!(texts.text(), r#"{"board.add":"Add"}"#);
+     let host = Host::start( Setup::New );
+     let first = get( &host , "/" , &[] );
+     assert_eq!( first.body.len() , 1215 );
+     for path in [ "/todo" , "/todo/card/k7" , "/_host/sign-in" , "/_host/setup" , "/_host/account" ] {
+          let answer = get( &host , path , &[] );
+          assert!( answer.status == 200 && answer.body == first.body , "{path}" );
+          assert_eq!( answer.header( "ETag" ) , "" );
+          assert_eq!( answer.header( "Content-Type" ) , "text/html; charset=utf-8" );
+     }
+     for path in [
+          "/_host" ,
+          "/_host/" ,
+          "/_host/nothing" ,
+          "/_host/shell/" ,
+          "/_host/shell/js" ,
+          "/_host/shell/index.html" ,
+          "/_host/shell/js/../index.html" ,
+          "/_host/lib/none.js" ,
+          "/_host/shell/config/language.yaml" ,
+          "/_host/files/abc/index.html" ,
+     ] {
+          let answer = get( &host , path , &[] );
+          assert_eq!( ( answer.status , answer.text() ) , ( 404 , "Not Found" ) , "{path}" );
+     }
+     let texts = get( &host , "/_host/shell/language.json" , &[] );
+     assert_eq!( texts.text() , r#"{"board.add":"Add"}"# );
 
-    // It is one file, whatever it imports.
-    let styles = get(&host, "/_host/lib/host.css", &[]);
-    assert_eq!(styles.text(), "b{src:url(\"vendor/fonts/b.woff2?1f\")}\na{}\n");
+     // It is one file, whatever it imports.
+     let styles = get( &host , "/_host/lib/host.css" , &[] );
+     assert_eq!( styles.text() , "b{src:url(\"vendor/fonts/b.woff2?1f\")}\na{}\n" );
 
-    let path = "/_host/shell/js/a.js";
-    let packed = get(&host, path, &[("Accept-Encoding", "br, gzip")]);
-    assert_eq!(
-        (packed.header("Content-Encoding"), packed.header("Vary")),
-        ("gzip", "Accept-Encoding")
-    );
-    let mut unpacked = String::new();
-    GzDecoder::new(packed.body.as_slice()).read_to_string(&mut unpacked).unwrap();
-    let whole = get(&host, path, &[("Accept-Encoding", "gzip;q=0"), ("If-None-Match", "\"a\"")]);
-    assert_eq!(
-        (whole.status, whole.header("Content-Encoding"), whole.text()),
-        (200, "", unpacked.as_str())
-    );
-    let tag = packed.header("ETag");
-    let known = get(&host, path, &[("If-None-Match", &format!("\"other\", {tag}"))]);
-    assert_eq!((known.status, known.body.len(), known.header("ETag")), (304, 0, tag));
+     let path = "/_host/shell/js/a.js";
+     let packed = get( &host , path , &[ ( "Accept-Encoding" , "br, gzip" ) ] );
+     assert_eq!(
+          ( packed.header( "Content-Encoding" ) , packed.header( "Vary" ) ) ,
+          ( "gzip" , "Accept-Encoding" )
+     );
+     let mut unpacked = String::new();
+     GzDecoder::new( packed.body.as_slice() ).read_to_string( &mut unpacked ).unwrap();
+     let whole = get( &host , path , &[ ( "Accept-Encoding" , "gzip;q=0" ) , ( "If-None-Match" , "\"a\"" ) ] );
+     assert_eq!(
+          ( whole.status , whole.header( "Content-Encoding" ) , whole.text() ) ,
+          ( 200 , "" , unpacked.as_str() )
+     );
+     let tag = packed.header( "ETag" );
+     let known = get( &host , path , &[ ( "If-None-Match" , &format!( "\"other\", {tag}" ) ) ] );
+     assert_eq!( ( known.status , known.body.len() , known.header( "ETag" ) ) , ( 304 , 0 , tag ) );
 
-    for method in ["POST", "PUT", "OPTIONS"] {
-        let answer = send(&host, method, path, &[], "");
-        assert_eq!((answer.status, answer.header("Allow")), (405, "GET, HEAD"));
-    }
+     for method in [ "POST" , "PUT" , "OPTIONS" ] {
+          let answer = send( &host , method , path , &[] , "" );
+          assert_eq!( ( answer.status , answer.header( "Allow" ) ) , ( 405 , "GET, HEAD" ) );
+     }
 }
 
-#[test]
+#[ test ]
 fn a_visitor_is_believed_only_from_the_tunnel() {
-    let one = |host: &Host, address: &str| {
-        get(host, "/_host/nothing", &[("CF-Connecting-IP", address)]).status
-    };
-    thread::scope(|scope| {
-        scope.spawn(|| {
-            let host = Host::start(Setup::Pretended);
-            for _ in 0..GENERAL_LIMIT {
-                assert_eq!(one(&host, "203.0.113.9"), 404);
-            }
-            let answer = get(&host, "/", &[("CF-Connecting-IP", "203.0.113.9")]);
-            assert_eq!((answer.status, answer.text()), (429, "Too Many Requests"));
-            assert_eq!(answer.header("X-Frame-Options"), "DENY");
-            assert!(answer.header("Retry-After").parse::<u32>().unwrap() <= 60);
-            assert_eq!(one(&host, "203.0.113.10"), 404);
+     let one = |host: &Host , address: &str| {
+          get( host , "/_host/nothing" , &[ ( "CF-Connecting-IP" , address ) ] ).status
+     };
+     thread::scope( |scope| {
+          scope.spawn( || {
+               let host = Host::start( Setup::Pretended );
+               for _ in 0..GENERAL_LIMIT {
+                    assert_eq!( one( &host , "203.0.113.9" ) , 404 );
+               }
+               let answer = get( &host , "/" , &[ ( "CF-Connecting-IP" , "203.0.113.9" ) ] );
+               assert_eq!( ( answer.status , answer.text() ) , ( 429 , "Too Many Requests" ) );
+               assert_eq!( answer.header( "X-Frame-Options" ) , "DENY" );
+               assert!( answer.header( "Retry-After" ).parse::<u32>().unwrap() <= 60 );
+               assert_eq!( one( &host , "203.0.113.10" ) , 404 );
 
-            let called = call(&host, &[("CF-Connecting-IP", "203.0.113.9")], "{}");
-            let wait = called.envelope()["error"]["retry_after"].to_string();
-            assert_eq!(called.code(), "too_many_requests");
-            assert_eq!(called.header("Retry-After"), wait);
-        });
-        scope.spawn(|| {
-            let host = Host::start_with(Setup::Pretended, |settings| {
-                settings.trusted_proxies = vec!["172.31.27.1".parse().unwrap()];
-            });
-            for number in 0..GENERAL_LIMIT {
-                assert_eq!(one(&host, &format!("203.0.113.{}", number % 200)), 404);
-            }
-            assert_eq!(one(&host, "203.0.113.9"), 429);
-        });
-        // What is not an address, and other headers, count for the tunnel itself.
-        scope.spawn(|| {
-            let host = Host::start(Setup::Pretended);
-            for number in 0..GENERAL_LIMIT / 2 {
-                assert_eq!(one(&host, &format!("no address {number}")), 404);
-                let other = format!("203.0.113.{}", number % 200);
-                get(&host, "/_host/nothing", &[("X-Forwarded-For", &other)]);
-            }
-            assert_eq!(one(&host, ""), 429);
-        });
-    });
+               let called = call( &host , &[ ( "CF-Connecting-IP" , "203.0.113.9" ) ] , "{}" );
+               let wait = called.envelope()[ "error" ][ "retry_after" ].to_string();
+               assert_eq!( called.code() , "too_many_requests" );
+               assert_eq!( called.header( "Retry-After" ) , wait );
+          } );
+          scope.spawn( || {
+               let host = Host::start_with( Setup::Pretended , |settings| {
+                    settings.trusted_proxies = vec![ "172.31.27.1".parse().unwrap() ];
+               } );
+               for number in 0..GENERAL_LIMIT {
+                    assert_eq!( one( &host , &format!( "203.0.113.{}" , number % 200 ) ) , 404 );
+               }
+               assert_eq!( one( &host , "203.0.113.9" ) , 429 );
+          } );
+          // What is not an address, and other headers, count for the tunnel itself.
+          scope.spawn( || {
+               let host = Host::start( Setup::Pretended );
+               for number in 0..GENERAL_LIMIT / 2 {
+                    assert_eq!( one( &host , &format!( "no address {number}" ) ) , 404 );
+                    let other = format!( "203.0.113.{}" , number % 200 );
+                    get( &host , "/_host/nothing" , &[ ( "X-Forwarded-For" , &other ) ] );
+               }
+               assert_eq!( one( &host , "" ) , 429 );
+          } );
+     } );
 }
 
-#[test]
+#[ test ]
 fn sizes() {
-    const LIMIT: usize = 6_000_000;
-    let host = Host::start(Setup::Pretended);
-    let sized = |size: usize| {
-        let (before, after) = (r#"{"verb":"host.describe","input":{"a":""#, r#""}}"#);
-        format!("{before}{}{after}", "a".repeat(size - before.len() - after.len()))
-    };
-    assert_eq!(call_as_page(&host, &sized(LIMIT)).code(), "");
-    for size in [LIMIT + 1, LIMIT + 100_000, 20_000_000] {
-        let answer = call_as_page(&host, &sized(size));
-        assert_eq!(answer.code(), "too_big");
-        let details = &answer.envelope()["error"]["details"];
-        assert_eq!(*details, serde_json::json!({"limit": LIMIT, "size": size}));
-    }
+     const LIMIT: usize = 6_000_000;
+     let host = Host::start( Setup::Pretended );
+     let sized = |size: usize| {
+          let ( before , after ) = ( r#"{"verb":"host.describe","input":{"a":""# , r#""}}"# );
+          format!( "{before}{}{after}" , "a".repeat( size - before.len() - after.len() ) )
+     };
+     assert_eq!( call_as_page( &host , &sized( LIMIT ) ).code() , "" );
+     for size in [ LIMIT + 1 , LIMIT + 100_000 , 20_000_000 ] {
+          let answer = call_as_page( &host , &sized( size ) );
+          assert_eq!( answer.code() , "too_big" );
+          let details = &answer.envelope()[ "error" ][ "details" ];
+          assert_eq!( *details , serde_json::json!( { "limit": LIMIT , "size": size } ) );
+     }
 }
 
-#[test]
+#[ test ]
 fn odd_bodies() {
-    let host = Host::start(Setup::Pretended);
-    let head = "POST /_host/api HTTP/1.1\r\nHost: x\r\nContent-Type: application/json; charset=utf-8\r\nAuthorization: bearer page-key\r\n";
-    let describe = r#"{"verb":"host.describe"}"#;
-    let mut connection = Connection::open(&host);
-    // Without a length, small and then too big, and the connection is still good
-    // for the next request after all that.
-    let chunked = format!("{head}Transfer-Encoding: chunked\r\n\r\n");
-    connection.write(format!("{chunked}18\r\n{describe}\r\n0\r\n\r\n").as_bytes());
-    assert_eq!(connection.read().code(), "");
-    let big = "a".repeat(7_000_000);
-    connection.write(format!("{chunked}{:x}\r\n{big}\r\n0\r\n\r\n", big.len()).as_bytes());
-    assert_eq!(connection.read().code(), "too_big");
-    connection.write(format!("{head}Content-Length: 24\r\n\r\n{describe}").as_bytes());
-    assert_eq!(connection.read().code(), "");
+     let host = Host::start( Setup::Pretended );
+     let head = "POST /_host/api HTTP/1.1\r\nHost: x\r\nContent-Type: application/json; charset=utf-8\r\nAuthorization: bearer page-key\r\n";
+     let describe = r#"{"verb":"host.describe"}"#;
+     let mut connection = Connection::open( &host );
+     // Without a length, small and then too big, and the connection is still good
+     // for the next request after all that.
+     let chunked = format!( "{head}Transfer-Encoding: chunked\r\n\r\n" );
+     connection.write( format!( "{chunked}18\r\n{describe}\r\n0\r\n\r\n" ).as_bytes() );
+     assert_eq!( connection.read().code() , "" );
+     let big = "a".repeat( 7_000_000 );
+     connection.write( format!( "{chunked}{:x}\r\n{big}\r\n0\r\n\r\n" , big.len() ).as_bytes() );
+     assert_eq!( connection.read().code() , "too_big" );
+     connection.write( format!( "{head}Content-Length: 24\r\n\r\n{describe}" ).as_bytes() );
+     assert_eq!( connection.read().code() , "" );
 
-    // One that stops halfway.
-    connection.write(format!("{head}Content-Length: 200000\r\n\r\n{{").as_bytes());
-    connection.stream().shutdown(Shutdown::Write).unwrap();
-    assert_eq!(connection.read().code(), "bad_request");
+     // One that stops halfway.
+     connection.write( format!( "{head}Content-Length: 200000\r\n\r\n{{" ).as_bytes() );
+     connection.stream().shutdown( Shutdown::Write ).unwrap();
+     assert_eq!( connection.read().code() , "bad_request" );
 }
 
-#[test]
+#[ test ]
 fn long_headers() {
-    let host = Host::start(Setup::Pretended);
-    let status = |length: usize| {
-        let cookie = format!("other={}", "a".repeat(length));
-        let headers = [("Authorization", "Bearer page-key"), ("Cookie", &cookie)];
-        call(&host, &headers, r#"{"verb":"host.describe"}"#).status
-    };
-    assert_eq!((status(12_000), status(20_000)), (200, 431));
+     let host = Host::start( Setup::Pretended );
+     let status = |length: usize| {
+          let cookie = format!( "other={}" , "a".repeat( length ) );
+          let headers = [ ( "Authorization" , "Bearer page-key" ) , ( "Cookie" , &cookie ) ];
+          call( &host , &headers , r#"{"verb":"host.describe"}"# ).status
+     };
+     assert_eq!( ( status( 12_000 ) , status( 20_000 ) ) , ( 200 , 431 ) );
 }
 
-#[test]
+#[ test ]
 fn a_stop_finishes_open_requests() {
-    let mut host = Host::start(Setup::Pretended);
-    check_health(host.port).unwrap();
-    let mut idle = Connection::open(&host);
-    idle.write(b"GET /_host/health HTTP/1.1\r\nHost: x\r\n\r\n");
-    assert_eq!(idle.read().text(), "ok");
-    let mut slow = Connection::open(&host);
-    let body = r#"{"verb":"test.slow","key":"page-key"}"#;
-    let head = "POST /_host/api HTTP/1.1\r\nHost: x\r\nContent-Type: application/json";
-    slow.write(format!("{head}\r\nContent-Length: {}\r\n\r\n{body}", body.len()).as_bytes());
-    thread::sleep(Duration::from_millis(100));
-    let started = std::time::Instant::now();
-    host.stop();
-    assert!(started.elapsed() < Duration::from_secs(2));
-    assert_eq!(slow.read().envelope()["result"], "done");
-    assert!(check_health(host.port).is_err());
+     let mut host = Host::start( Setup::Pretended );
+     check_health( host.port ).unwrap();
+     let mut idle = Connection::open( &host );
+     idle.write( b"GET /_host/health HTTP/1.1\r\nHost: x\r\n\r\n" );
+     assert_eq!( idle.read().text() , "ok" );
+     let mut slow = Connection::open( &host );
+     let body = r#"{"verb":"test.slow","key":"page-key"}"#;
+     let head = "POST /_host/api HTTP/1.1\r\nHost: x\r\nContent-Type: application/json";
+     slow.write( format!( "{head}\r\nContent-Length: {}\r\n\r\n{body}" , body.len() ).as_bytes() );
+     thread::sleep( Duration::from_millis( 100 ) );
+     let started = std::time::Instant::now();
+     host.stop();
+     assert!( started.elapsed() < Duration::from_secs( 2 ) );
+     assert_eq!( slow.read().envelope()[ "result" ] , "done" );
+     assert!( check_health( host.port ).is_err() );
 }
 
 /// Nothing that a caller sent, and nothing from inside, reaches the other side or
 /// the log.
-#[test]
+#[ test ]
 fn nothing_private_gets_out() {
-    let host = Host::start(Setup::Pretended);
-    let mut ids = Vec::new();
-    for verb in ["test.panic", "test.fail", "secretverb.secretverb", "host.describe"] {
-        let body = format!(
-            r#"{{"verb":"{verb}","key":"page-key","csrf":"secretcsrf","input":{{"secretname":"secretvalue"}}}}"#
-        );
-        let answer = call(&host, &[("Cookie", "__Host-lambda=secretcookie")], &body);
-        assert!(!answer.text().contains("private") && !answer.text().contains("secret"));
-        assert_eq!(answer.code() == "host_failed", verb.starts_with("test."), "{verb}");
-        ids.push(answer.envelope()["request_id"].as_str().unwrap().to_owned());
-    }
-    let lines = LINES.lock().unwrap();
-    for id in ids {
-        let calls = lines.iter().filter(|line| line.starts_with(&format!("[call] {id} ")));
-        assert_eq!(calls.count(), 1);
-    }
-    let shown = lines.iter().any(|line| line.contains("secret") || line.contains("page-key"));
-    assert!(!shown);
+     let host = Host::start( Setup::Pretended );
+     let mut ids = Vec::new();
+     for verb in [ "test.panic" , "test.fail" , "secretverb.secretverb" , "host.describe" ] {
+          let body = format!(
+               r#"{{"verb":"{verb}","key":"page-key","csrf":"secretcsrf","input":{{"secretname":"secretvalue"}}}}"#
+          );
+          let answer = call( &host , &[ ( "Cookie" , "__Host-lambda=secretcookie" ) ] , &body );
+          assert!( !answer.text().contains( "private" ) && !answer.text().contains( "secret" ) );
+          assert_eq!( answer.code() == "host_failed" , verb.starts_with( "test." ) , "{verb}" );
+          ids.push( answer.envelope()[ "request_id" ].as_str().unwrap().to_owned() );
+     }
+     let lines = LINES.lock().unwrap();
+     for id in ids {
+          let calls = lines.iter().filter( |line| line.starts_with( &format!( "[call] {id} " ) ) );
+          assert_eq!( calls.count() , 1 );
+     }
+     let shown = lines.iter().any( |line| line.contains( "secret" ) || line.contains( "page-key" ) );
+     assert!( !shown );
 }

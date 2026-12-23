@@ -26,6 +26,21 @@ The host is built together with two small apps, so every part is tried in a real
 - Until step 4 is done, the host holds only test data, which can be thrown away after any change. From then on it holds real data, and the rules in [Data without versions](09-data.md#data-without-versions) apply.
 - The two apps are simply changed along with the host. Nothing is kept only so that an older version of them still works.
 
+## Code style
+
+These are the owner’s preferences, for all code in this repo.
+
+- **Spaces inside brackets and around commas**, as in the owner’s Go and Python templates: `f( a , b )`, `rows[ 0 ]`, `{ "a": 1 }`. An empty pair stays closed: `f()`, `[]`, `{}`.
+- **At the end of a line**, the comma has a space before it in Rust and Python, and none in JavaScript.
+- **In Python**, a keyword argument or default keeps a tight `=`: `f( a , key=1 )`.
+- **An indent is 5 wide**, in Rust, Python, JavaScript, CSS and HTML. Shell scripts use tabs, shown 5 wide. YAML keeps 2.
+- **CSS and HTML** have only the indent from this list. Inside `var(--name)` and the like there are no spaces.
+- **`scripts/format.py`** formats the Rust and Python. For the other three it only reports a wrong indent, and nothing checks the spaces in JavaScript. `scripts/test.sh` runs it with `--check`.
+- **Never run `cargo fmt` by itself**, or let an editor format Rust on saving: rustfmt has no setting for this spacing and takes it out. `scripts/format.py` puts it back.
+- **Left as they are**: files in a `vendor/` folder, and what is inside strings.
+
+How pages look has its own list, in [Rules for pages](04-ui-pages.md#rules-for-pages).
+
 ## Models and effort
 
 Each step is planned, built and reviewed by Claude Code, with these settings:

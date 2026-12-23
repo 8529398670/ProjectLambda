@@ -5,72 +5,72 @@ use std::collections::BTreeSet;
 use regex::Regex;
 
 use crate::language;
-use crate::web::{Files, OWN_FILES};
+use crate::web::{ Files , OWN_FILES };
 
-fn read(name: &str) -> &'static str {
-    let (_, body) = OWN_FILES.iter().find(|(found, _)| *found == name).expect(name);
-    str::from_utf8(body).unwrap()
+fn read( name: &str ) -> &'static str {
+     let ( _ , body ) = OWN_FILES.iter().find( |( found , _ )| *found == name ).expect( name );
+     str::from_utf8( body ).unwrap()
 }
 
 /// Everything that the first group finds.
-fn all(pattern: &str, text: &str) -> BTreeSet<String> {
-    let pattern = Regex::new(pattern).unwrap();
-    pattern.captures_iter(text).map(|found| found[1].to_owned()).collect()
+fn all( pattern: &str , text: &str ) -> BTreeSet<String> {
+     let pattern = Regex::new( pattern ).unwrap();
+     pattern.captures_iter( text ).map( |found| found[ 1 ].to_owned() ).collect()
 }
 
-#[test]
+#[ test ]
 fn the_shell_fits_together() {
-    Files::read(OWN_FILES).unwrap();
-    let texts = language::read(read("config/language.yaml")).unwrap();
-    let page = read("shell/index.html");
-    let blocked = r#"(?i)(<style|\sstyle=|\son[a-z]+=|<script(?:\s+[^>]*)?>[^<]|(?:src|href)="(?:https?:)?//)"#;
-    assert_eq!(all(blocked, page), BTreeSet::new(), "the page's policy blocks these");
-    for name in all(r#"(?:src|href)="/_host/((?:shell|lib)/[^"]+)""#, page) {
-        // The host makes this one from config/language.yaml.
-        if name != "shell/language.json" {
-            read(&name);
-        }
-    }
+     Files::read( OWN_FILES ).unwrap();
+     let texts = language::read( read( "config/language.yaml" ) ).unwrap();
+     let page = read( "shell/index.html" );
+     let blocked = r#"(?i)(<style|\sstyle=|\son[a-z]+=|<script(?:\s+[^>]*)?>[^<]|(?:src|href)="(?:https?:)?//)"#;
+     assert_eq!( all( blocked , page ) , BTreeSet::new() , "the page's policy blocks these" );
+     for name in all( r#"(?:src|href)="/_host/((?:shell|lib)/[^"]+)""# , page ) {
+          // The host makes this one from config/language.yaml.
+          if name != "shell/language.json" {
+               read( &name );
+          }
+     }
 
-    let mut used = all(r#"data-i18n="([^"]+)""#, page);
-    let scripts = OWN_FILES.iter().map(|(name, _)| *name);
-    for name in scripts.filter(|name| name.starts_with("shell/js/")) {
-        let script = read(name);
-        assert!(page.contains(&format!("\"/_host/{name}\"")), "the page does not load {name}");
-        used.extend(all(r#""([a-z_]+\.[a-z_]+)""#, script));
-        for id in all(r#"getElementById\( "([^"]+)" \)"#, script) {
-            assert!(page.contains(&format!("id=\"{id}\"")), "{name} wants #{id}");
-        }
-        assert!(!script.contains("innerHTML"), "{name} writes HTML");
-        let sends = script.contains("/_host/api");
-        assert_eq!(sends, name == "shell/js/transport.js", "{name} and the API");
-    }
-    let verbs = [
-        "apps.list",
-        "docs.batch",
-        "docs.create",
-        "docs.delete",
-        "docs.get",
-        "docs.list",
-        "docs.remove",
-        "docs.replace",
-        "docs.set",
-        "host.describe",
-        "lambdas.call",
-        "links.look",
-        "links.use",
-        "page.go",
-        "people.me",
-        "session.me",
-        "session.new_link",
-        "session.open_page",
-        "session.sign_out",
-        "setup.finish",
-    ];
-    for name in &used {
-        assert!(texts.contains_key(name) || verbs.contains(&name.as_str()), "no text {name}");
-    }
-    for name in texts.keys() {
-        assert!(used.contains(name) || name.starts_with("errors."), "nothing uses {name}");
-    }
+     let mut used = all( r#"data-i18n="([^"]+)""# , page );
+     let scripts = OWN_FILES.iter().map( |( name , _ )| *name );
+     for name in scripts.filter( |name| name.starts_with( "shell/js/" ) ) {
+          let script = read( name );
+          assert!( page.contains( &format!( "\"/_host/{name}\"" ) ) , "the page does not load {name}" );
+          used.extend( all( r#""([a-z_]+\.[a-z_]+)""# , script ) );
+          for id in all( r#"getElementById\( "([^"]+)" \)"# , script ) {
+               assert!( page.contains( &format!( "id=\"{id}\"" ) ) , "{name} wants #{id}" );
+          }
+          assert!( !script.contains( "innerHTML" ) , "{name} writes HTML" );
+          let sends = script.contains( "/_host/api" );
+          assert_eq!( sends , name == "shell/js/transport.js" , "{name} and the API" );
+     }
+     let verbs = [
+          "apps.list" ,
+          "docs.batch" ,
+          "docs.create" ,
+          "docs.delete" ,
+          "docs.get" ,
+          "docs.list" ,
+          "docs.remove" ,
+          "docs.replace" ,
+          "docs.set" ,
+          "host.describe" ,
+          "lambdas.call" ,
+          "links.look" ,
+          "links.use" ,
+          "page.go" ,
+          "people.me" ,
+          "session.me" ,
+          "session.new_link" ,
+          "session.open_page" ,
+          "session.sign_out" ,
+          "setup.finish" ,
+     ];
+     for name in &used {
+          assert!( texts.contains_key( name ) || verbs.contains( &name.as_str() ) , "no text {name}" );
+     }
+     for name in texts.keys() {
+          assert!( used.contains( name ) || name.starts_with( "errors." ) , "nothing uses {name}" );
+     }
 }

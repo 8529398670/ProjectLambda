@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{ BTreeMap , BTreeSet };
 use std::sync::Arc;
 
 use anyhow::Result;
@@ -6,344 +6,344 @@ use jiff::Timestamp;
 
 use super::Failure;
 use crate::encryption::Uuid;
-use crate::json::{Json, Object};
+use crate::json::{ Json , Object };
 
 /// A kind of caller.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[ derive( Clone , Copy , Debug , PartialEq , Eq ) ]
 pub enum Kind {
-    /// Someone who shows no key. Only `links.*` is for them.
-    Anyone,
-    /// The shell, with the sign-in cookie.
-    Session,
-    /// An app's page, with the key the shell added.
-    Page,
-    /// A running lambda, with its call key.
-    Lambda,
+     /// Someone who shows no key. Only `links.*` is for them.
+     Anyone ,
+     /// The shell, with the sign-in cookie.
+     Session ,
+     /// An app's page, with the key the shell added.
+     Page ,
+     /// A running lambda, with its call key.
+     Lambda ,
 }
 
 /// Who a sign-in cookie belongs to.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[ derive( Clone , Copy , Debug , PartialEq , Eq ) ]
 pub struct SignedIn {
-    pub session: Uuid,
-    pub person: Uuid,
+     pub session: Uuid ,
+     pub person: Uuid ,
 }
 
 /// What a key may do with the docs of a collection.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[ derive( Clone , Copy , Debug , PartialEq , Eq , PartialOrd , Ord ) ]
 pub enum Access {
-    Read,
-    /// Reading too.
-    Write,
+     Read ,
+     /// Reading too.
+     Write ,
 }
 
 /// What a page key or a call key reaches. It is fixed when the key is made.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[ derive( Clone , Debug , PartialEq , Eq ) ]
 pub struct Reach {
-    pub instance: Uuid,
-    /// The account it acts for.
-    pub account: Uuid,
-    /// By the name of the collection.
-    pub collections: BTreeMap<String, Access>,
-    /// The full names of the lambdas it can call.
-    pub lambdas: BTreeSet<String>,
-    /// The repo of the page or lambda, for the short names of lambdas.
-    pub repo: String,
+     pub instance: Uuid ,
+     /// The account it acts for.
+     pub account: Uuid ,
+     /// By the name of the collection.
+     pub collections: BTreeMap<String , Access> ,
+     /// The full names of the lambdas it can call.
+     pub lambdas: BTreeSet<String> ,
+     /// The repo of the page or lambda, for the short names of lambdas.
+     pub repo: String ,
 }
 
 /// Who sent a request, once that is proven.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[ derive( Clone , Debug , PartialEq , Eq ) ]
 pub enum Caller {
-    /// They can be signed in all the same.
-    Anyone(Option<SignedIn>),
-    Session(SignedIn),
-    Page(Arc<Reach>),
-    Lambda(Arc<Reach>),
+     /// They can be signed in all the same.
+     Anyone( Option<SignedIn> ) ,
+     Session( SignedIn ) ,
+     Page( Arc<Reach> ) ,
+     Lambda( Arc<Reach> ) ,
 }
 
 impl Caller {
-    #[must_use]
-    pub fn kind(&self) -> Kind {
-        match self {
-            Self::Anyone(_) => Kind::Anyone,
-            Self::Session(_) => Kind::Session,
-            Self::Page(_) => Kind::Page,
-            Self::Lambda(_) => Kind::Lambda,
-        }
-    }
+     #[ must_use ]
+     pub fn kind( &self ) -> Kind {
+          match self {
+               Self::Anyone( _ ) => Kind::Anyone ,
+               Self::Session( _ ) => Kind::Session ,
+               Self::Page( _ ) => Kind::Page ,
+               Self::Lambda( _ ) => Kind::Lambda ,
+          }
+     }
 }
 
 /// Knows the keys and cookies the host has given out.
 pub trait Callers: Send + Sync {
-    /// Finds a page or lambda.
-    ///
-    /// # Errors
-    ///
-    /// `key_expired` for any key that is not good, whatever is wrong with it.
-    fn by_key(&self, key: &str) -> Result<Caller, Failure>;
+     /// Finds a page or lambda.
+     ///
+     /// # Errors
+     ///
+     /// `key_expired` for any key that is not good, whatever is wrong with it.
+     fn by_key( &self , key: &str ) -> Result<Caller , Failure>;
 
-    /// Finds who is signed in with a cookie, if anyone is.
-    ///
-    /// # Errors
-    ///
-    /// Those of the disk.
-    fn by_cookie(&self, cookie: &str) -> Result<Option<SignedIn>>;
+     /// Finds who is signed in with a cookie, if anyone is.
+     ///
+     /// # Errors
+     ///
+     /// Those of the disk.
+     fn by_cookie( &self , cookie: &str ) -> Result<Option<SignedIn>>;
 
-    /// Whether the token belongs to the session.
-    fn good_csrf(&self, signed_in: &SignedIn, token: &str) -> bool;
+     /// Whether the token belongs to the session.
+     fn good_csrf( &self , signed_in: &SignedIn , token: &str ) -> bool;
 
-    /// Whether setup is finished.
-    fn is_set_up(&self) -> bool;
+     /// Whether setup is finished.
+     fn is_set_up( &self ) -> bool;
 }
 
 /// One use of a verb.
-#[derive(Debug)]
+#[ derive( Debug ) ]
 pub struct Call {
-    pub request_id: Uuid,
-    /// Saved with every change the call makes.
-    pub action_id: Uuid,
-    pub caller: Caller,
-    /// The sign-in cookie as it was sent, or nothing.
-    pub cookie: String,
-    /// What the browser calls itself. It can be any text.
-    pub browser: String,
-    /// When whatever takes long has to stop.
-    pub deadline: Option<Timestamp>,
-    /// For the verb to fill in: the browser's new sign-in cookie, or an empty text
-    /// to remove the one it has.
-    pub set_cookie: Option<String>,
+     pub request_id: Uuid ,
+     /// Saved with every change the call makes.
+     pub action_id: Uuid ,
+     pub caller: Caller ,
+     /// The sign-in cookie as it was sent, or nothing.
+     pub cookie: String ,
+     /// What the browser calls itself. It can be any text.
+     pub browser: String ,
+     /// When whatever takes long has to stop.
+     pub deadline: Option<Timestamp> ,
+     /// For the verb to fill in: the browser's new sign-in cookie, or an empty text
+     /// to remove the one it has.
+     pub set_cookie: Option<String> ,
 }
 
 impl Call {
-    /// Who is signed in.
-    ///
-    /// # Errors
-    ///
-    /// `not_signed_in` if nobody is.
-    pub fn signed_in(&self) -> Result<SignedIn, Failure> {
-        match self.caller {
-            Caller::Session(signed_in) | Caller::Anyone(Some(signed_in)) => Ok(signed_in),
-            _ => Err(Failure::not_signed_in()),
-        }
-    }
+     /// Who is signed in.
+     ///
+     /// # Errors
+     ///
+     /// `not_signed_in` if nobody is.
+     pub fn signed_in( &self ) -> Result<SignedIn , Failure> {
+          match self.caller {
+               Caller::Session( signed_in ) | Caller::Anyone( Some( signed_in ) ) => Ok( signed_in ) ,
+               _ => Err( Failure::not_signed_in() ) ,
+          }
+     }
 
-    /// What the caller's key reaches.
-    ///
-    /// # Errors
-    ///
-    /// `not_allowed` if it has none.
-    pub fn reach(&self) -> Result<&Reach, Failure> {
-        match &self.caller {
-            Caller::Page(reach) | Caller::Lambda(reach) => Ok(reach),
-            _ => Err(Failure::not_allowed("Only a page or a lambda can do that.")),
-        }
-    }
+     /// What the caller's key reaches.
+     ///
+     /// # Errors
+     ///
+     /// `not_allowed` if it has none.
+     pub fn reach( &self ) -> Result<&Reach , Failure> {
+          match &self.caller {
+               Caller::Page( reach ) | Caller::Lambda( reach ) => Ok( reach ) ,
+               _ => Err( Failure::not_allowed( "Only a page or a lambda can do that." ) ) ,
+          }
+     }
 }
 
 /// What a verb was sent. A key that the verb does not ask for is ignored, and a
 /// null is the same as leaving the key out.
-#[derive(Clone, Debug, Default)]
-pub struct Input(pub(super) Object);
+#[ derive( Clone , Debug , Default ) ]
+pub struct Input( pub( super ) Object );
 
 impl From<Object> for Input {
-    fn from(object: Object) -> Self {
-        Self(object)
-    }
+     fn from( object: Object ) -> Self {
+          Self( object )
+     }
 }
 
 impl Input {
-    /// Gives any value, if it is there.
-    #[must_use]
-    pub fn value(&self, name: &str) -> Option<&Json> {
-        self.0.get(name).filter(|value| **value != Json::Null)
-    }
+     /// Gives any value, if it is there.
+     #[ must_use ]
+     pub fn value( &self , name: &str ) -> Option<&Json> {
+          self.0.get( name ).filter( |value| **value != Json::Null )
+     }
 
-    /// Reads a text that has to be there.
-    ///
-    /// # Errors
-    ///
-    /// `bad_input` if it is not.
-    pub fn text(&self, name: &str) -> Result<&str, Failure> {
-        self.optional_text(name)?.ok_or_else(|| missing(name))
-    }
+     /// Reads a text that has to be there.
+     ///
+     /// # Errors
+     ///
+     /// `bad_input` if it is not.
+     pub fn text( &self , name: &str ) -> Result<&str , Failure> {
+          self.optional_text( name )?.ok_or_else( || missing( name ) )
+     }
 
-    /// Reads a text, if it is there.
-    ///
-    /// # Errors
-    ///
-    /// `bad_input` if it is something else.
-    pub fn optional_text(&self, name: &str) -> Result<Option<&str>, Failure> {
-        match self.value(name) {
-            None => Ok(None),
-            Some(Json::Text(text)) => Ok(Some(text)),
-            Some(_) => Err(Failure::bad_input(name, &format!("{name} must be a text."))),
-        }
-    }
+     /// Reads a text, if it is there.
+     ///
+     /// # Errors
+     ///
+     /// `bad_input` if it is something else.
+     pub fn optional_text( &self , name: &str ) -> Result<Option<&str> , Failure> {
+          match self.value( name ) {
+               None => Ok( None ) ,
+               Some( Json::Text( text ) ) => Ok( Some( text ) ) ,
+               Some( _ ) => Err( Failure::bad_input( name , &format!( "{name} must be a text." ) ) ) ,
+          }
+     }
 
-    /// Reads a yes or no. Without one it is no.
-    ///
-    /// # Errors
-    ///
-    /// `bad_input` if it is something else.
-    pub fn flag(&self, name: &str) -> Result<bool, Failure> {
-        match self.value(name) {
-            None => Ok(false),
-            Some(Json::Bool(yes)) => Ok(*yes),
-            Some(_) => Err(Failure::bad_input(name, &format!("{name} must be true or false."))),
-        }
-    }
+     /// Reads a yes or no. Without one it is no.
+     ///
+     /// # Errors
+     ///
+     /// `bad_input` if it is something else.
+     pub fn flag( &self , name: &str ) -> Result<bool , Failure> {
+          match self.value( name ) {
+               None => Ok( false ) ,
+               Some( Json::Bool( yes ) ) => Ok( *yes ) ,
+               Some( _ ) => Err( Failure::bad_input( name , &format!( "{name} must be true or false." ) ) ) ,
+          }
+     }
 
-    /// Reads a whole number that is not negative, if it is there.
-    ///
-    /// # Errors
-    ///
-    /// `bad_input` if it is something else.
-    pub fn optional_number(&self, name: &str) -> Result<Option<u64>, Failure> {
-        let number = match self.value(name) {
-            None => return Ok(None),
-            Some(Json::Number(digits)) => digits.parse().ok(),
-            Some(_) => None,
-        };
-        let wrong = || Failure::bad_input(name, &format!("{name} must be a whole number."));
-        number.map(Some).ok_or_else(wrong)
-    }
+     /// Reads a whole number that is not negative, if it is there.
+     ///
+     /// # Errors
+     ///
+     /// `bad_input` if it is something else.
+     pub fn optional_number( &self , name: &str ) -> Result<Option<u64> , Failure> {
+          let number = match self.value( name ) {
+               None => return Ok( None ) ,
+               Some( Json::Number( digits ) ) => digits.parse().ok() ,
+               Some( _ ) => None ,
+          };
+          let wrong = || Failure::bad_input( name , &format!( "{name} must be a whole number." ) );
+          number.map( Some ).ok_or_else( wrong )
+     }
 
-    /// Reads an object that has to be there.
-    ///
-    /// # Errors
-    ///
-    /// `bad_input` if it is not.
-    pub fn object(&self, name: &str) -> Result<&Object, Failure> {
-        match self.value(name) {
-            None => Err(missing(name)),
-            Some(Json::Object(object)) => Ok(object),
-            Some(_) => Err(Failure::bad_input(name, &format!("{name} must be an object."))),
-        }
-    }
+     /// Reads an object that has to be there.
+     ///
+     /// # Errors
+     ///
+     /// `bad_input` if it is not.
+     pub fn object( &self , name: &str ) -> Result<&Object , Failure> {
+          match self.value( name ) {
+               None => Err( missing( name ) ) ,
+               Some( Json::Object( object ) ) => Ok( object ) ,
+               Some( _ ) => Err( Failure::bad_input( name , &format!( "{name} must be an object." ) ) ) ,
+          }
+     }
 
-    /// Reads a list that has to be there.
-    ///
-    /// # Errors
-    ///
-    /// `bad_input` if it is not.
-    pub fn list(&self, name: &str) -> Result<&[Json], Failure> {
-        self.optional_list(name)?.ok_or_else(|| missing(name))
-    }
+     /// Reads a list that has to be there.
+     ///
+     /// # Errors
+     ///
+     /// `bad_input` if it is not.
+     pub fn list( &self , name: &str ) -> Result<&[ Json ] , Failure> {
+          self.optional_list( name )?.ok_or_else( || missing( name ) )
+     }
 
-    /// Reads a list, if it is there.
-    ///
-    /// # Errors
-    ///
-    /// `bad_input` if it is something else.
-    pub fn optional_list(&self, name: &str) -> Result<Option<&[Json]>, Failure> {
-        match self.value(name) {
-            None => Ok(None),
-            Some(Json::List(list)) => Ok(Some(list)),
-            Some(_) => Err(Failure::bad_input(name, &format!("{name} must be a list."))),
-        }
-    }
+     /// Reads a list, if it is there.
+     ///
+     /// # Errors
+     ///
+     /// `bad_input` if it is something else.
+     pub fn optional_list( &self , name: &str ) -> Result<Option<&[ Json ]> , Failure> {
+          match self.value( name ) {
+               None => Ok( None ) ,
+               Some( Json::List( list ) ) => Ok( Some( list ) ) ,
+               Some( _ ) => Err( Failure::bad_input( name , &format!( "{name} must be a list." ) ) ) ,
+          }
+     }
 }
 
-fn missing(name: &str) -> Failure {
-    Failure::bad_input(name, &format!("{name} is missing."))
+fn missing( name: &str ) -> Failure {
+     Failure::bad_input( name , &format!( "{name} is missing." ) )
 }
 
 /// What the registry knows about one verb.
-#[derive(Clone, Copy, Debug)]
+#[ derive( Clone , Copy , Debug ) ]
 pub struct Verb {
-    pub name: &'static str,
-    /// Every kind of caller that may use it.
-    pub callers: &'static [Kind],
-    /// Whether it changes something. With a cookie, it then needs a CSRF token.
-    pub changes: bool,
-    /// Whether a session can use it while setup is not finished. What is for
-    /// anyone always works.
-    pub before_setup: bool,
+     pub name: &'static str ,
+     /// Every kind of caller that may use it.
+     pub callers: &'static [ Kind ] ,
+     /// Whether it changes something. With a cookie, it then needs a CSRF token.
+     pub changes: bool ,
+     /// Whether a session can use it while setup is not finished. What is for
+     /// anyone always works.
+     pub before_setup: bool ,
 }
 
 impl Verb {
-    #[must_use]
-    pub fn is_for(&self, kind: Kind) -> bool {
-        self.callers.contains(&kind)
-    }
+     #[ must_use ]
+     pub fn is_for( &self , kind: Kind ) -> bool {
+          self.callers.contains( &kind )
+     }
 }
 
-type Run = dyn Fn(&mut Call, &Input) -> Result<Json> + Send + Sync;
+type Run = dyn Fn( &mut Call , &Input ) -> Result<Json> + Send + Sync;
 
-pub(super) struct Registered {
-    pub verb: Verb,
-    pub run: Box<Run>,
+pub( super ) struct Registered {
+     pub verb: Verb ,
+     pub run: Box<Run> ,
 }
 
 /// The sizes a caller has to keep to.
-#[derive(Clone, Copy, Debug)]
+#[ derive( Clone , Copy , Debug ) ]
 pub struct Limits {
-    /// In bytes.
-    pub doc: u64,
-    /// In bytes.
-    pub call: u64,
-    /// In changes.
-    pub batch: u64,
+     /// In bytes.
+     pub doc: u64 ,
+     /// In bytes.
+     pub call: u64 ,
+     /// In changes.
+     pub batch: u64 ,
 }
 
 /// Holds every verb. It is filled at the start and only read after.
-#[derive(Default)]
-pub struct Registry(BTreeMap<&'static str, Registered>);
+#[ derive( Default ) ]
+pub struct Registry( BTreeMap<&'static str , Registered> );
 
 impl Registry {
-    /// Adds a verb. An error of `run` that is not a `Failure` reaches the log only,
-    /// and the caller gets `host_failed`.
-    ///
-    /// # Panics
-    ///
-    /// If its name is not good or is taken, so that the host does not start with a
-    /// mistake in it.
-    pub fn add(
-        &mut self,
-        verb: Verb,
-        run: impl Fn(&mut Call, &Input) -> Result<Json> + Send + Sync + 'static,
-    ) {
-        assert!(is_verb_name(verb.name) && !verb.callers.is_empty(), "{} is wrong", verb.name);
-        let old = self.0.insert(verb.name, Registered { verb, run: Box::new(run) });
-        assert!(old.is_none(), "{} is there twice", verb.name);
-    }
+     /// Adds a verb. An error of `run` that is not a `Failure` reaches the log only,
+     /// and the caller gets `host_failed`.
+     ///
+     /// # Panics
+     ///
+     /// If its name is not good or is taken, so that the host does not start with a
+     /// mistake in it.
+     pub fn add(
+          &mut self ,
+          verb: Verb ,
+          run: impl Fn( &mut Call , &Input ) -> Result<Json> + Send + Sync + 'static ,
+     ) {
+          assert!( is_verb_name( verb.name ) && !verb.callers.is_empty() , "{} is wrong" , verb.name );
+          let old = self.0.insert( verb.name , Registered { verb , run: Box::new( run ) } );
+          assert!( old.is_none() , "{} is there twice" , verb.name );
+     }
 
-    /// Adds `host.describe`, which tells a caller what this host can do for it. It
-    /// has to be the last one, because it lists the others.
-    pub fn add_describe(&mut self, limits: Limits) {
-        const CALLERS: &[Kind] = &[Kind::Page, Kind::Lambda];
-        let name = "host.describe";
-        let mut verbs: Vec<Verb> = self.0.values().map(|registered| registered.verb).collect();
-        let verb = Verb { name, callers: CALLERS, changes: false, before_setup: false };
-        verbs.push(verb);
-        verbs.sort_by_key(|verb| verb.name);
-        self.add(verb, move |call, _| {
-            let kind = call.caller.kind();
-            let names = verbs.iter().filter(|verb| verb.is_for(kind)).map(|verb| verb.name);
-            Ok(Json::object([
-                ("verbs", names.collect::<Vec<_>>().into()),
-                (
-                    "limits",
-                    Json::object([
-                        ("doc", limits.doc.into()),
-                        ("call", limits.call.into()),
-                        ("batch", limits.batch.into()),
-                    ]),
-                ),
-                ("features", Json::List(Vec::new())),
-            ]))
-        });
-    }
+     /// Adds `host.describe`, which tells a caller what this host can do for it. It
+     /// has to be the last one, because it lists the others.
+     pub fn add_describe( &mut self , limits: Limits ) {
+          const CALLERS: &[ Kind ] = &[ Kind::Page , Kind::Lambda ];
+          let name = "host.describe";
+          let mut verbs: Vec<Verb> = self.0.values().map( |registered| registered.verb ).collect();
+          let verb = Verb { name , callers: CALLERS , changes: false , before_setup: false };
+          verbs.push( verb );
+          verbs.sort_by_key( |verb| verb.name );
+          self.add( verb , move |call , _| {
+               let kind = call.caller.kind();
+               let names = verbs.iter().filter( |verb| verb.is_for( kind ) ).map( |verb| verb.name );
+               Ok( Json::object( [
+                    ( "verbs" , names.collect::<Vec<_>>().into() ) ,
+                    (
+                         "limits" ,
+                         Json::object( [
+                              ( "doc" , limits.doc.into() ) ,
+                              ( "call" , limits.call.into() ) ,
+                              ( "batch" , limits.batch.into() ) ,
+                         ] ) ,
+                    ) ,
+                    ( "features" , Json::List( Vec::new() ) ) ,
+               ] ) )
+          } );
+     }
 
-    pub(super) fn find(&self, name: &str) -> Option<&Registered> {
-        self.0.get(name)
-    }
+     pub( super ) fn find( &self , name: &str ) -> Option<&Registered> {
+          self.0.get( name )
+     }
 }
 
 /// Whether it is written as `group.name`, in lowercase and with `_` between words.
-pub(super) fn is_verb_name(name: &str) -> bool {
-    let word = |word: &str| {
-        word.starts_with(|letter: char| letter.is_ascii_lowercase())
-            && word.bytes().all(|byte| matches!(byte, b'a'..=b'z' | b'_'))
-    };
-    name.split_once('.').is_some_and(|(group, name)| word(group) && word(name))
+pub( super ) fn is_verb_name( name: &str ) -> bool {
+     let word = |word: &str| {
+          word.starts_with( |letter: char| letter.is_ascii_lowercase() )
+               && word.bytes().all( |byte| matches!( byte , b'a'..=b'z' | b'_' ) )
+     };
+     name.split_once( '.' ).is_some_and( |( group , name )| word( group ) && word( name ) )
 }

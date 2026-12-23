@@ -3,675 +3,711 @@ use std::fs;
 use std::thread;
 use std::time::Duration;
 
-use serde_json::{Value, json};
+use serde_json::{ Value , json };
 use tempfile::TempDir;
 
 use super::*;
-use crate::encryption::{HostKeys, Key};
+use crate::encryption::{ HostKeys , Key };
 use crate::people;
-use crate::store::{Database, instance_dir};
-use crate::wire::{Caller, Callers, Dispatcher, Sent, SignedIn};
+use crate::store::{ Database , instance_dir };
+use crate::wire::{ Caller , Callers , Dispatcher , Sent , SignedIn };
 
 const HOME: &str = "https://lambda.example.com";
-const LIMITS: Limits = Limits { doc: 1000, call: 5000, batch: 4 };
+const LIMITS: Limits = Limits { doc: 1000 , call: 5000 , batch: 4 };
 const GB: u64 = 1_000_000_000;
 
-const ONE: Uuid = Uuid([1; 16]);
-const OTHER: Uuid = Uuid([2; 16]);
+const ONE: Uuid = Uuid( [ 1; 16 ] );
+const OTHER: Uuid = Uuid( [ 2; 16 ] );
 
 /// A key is `page` or `lambda`, and the account it is for.
-struct Keys(Uuid);
+struct Keys( Uuid );
 
 impl Callers for Keys {
-    fn by_key(&self, key: &str) -> Result<Caller, Failure> {
-        let (kind, account) = key.split_once(' ').ok_or_else(Failure::key_expired)?;
-        let collections = [
-            ("cards", Access::Write),
-            ("boards", Access::Write),
-            ("reports", Access::Read),
-            ("not-made", Access::Write),
-        ];
-        let collections = collections.map(|(name, access)| (name.to_owned(), access)).into();
-        let account = if account == "one" { ONE } else { OTHER };
-        let reach = Arc::new(Reach {
-            instance: self.0,
-            account,
-            collections,
-            lambdas: BTreeSet::new(),
-            repo: String::new(),
-        });
-        Ok(if kind == "page" { Caller::Page(reach) } else { Caller::Lambda(reach) })
-    }
+     fn by_key( &self , key: &str ) -> Result<Caller , Failure> {
+          let ( kind , account ) = key.split_once( ' ' ).ok_or_else( Failure::key_expired )?;
+          let collections = [
+               ( "cards" , Access::Write ) ,
+               ( "boards" , Access::Write ) ,
+               ( "reports" , Access::Read ) ,
+               ( "not-made" , Access::Write ) ,
+          ];
+          let collections = collections.map( |( name , access )| ( name.to_owned() , access ) ).into();
+          let account = if account == "one" { ONE } else { OTHER };
+          let reach = Arc::new( Reach {
+               instance: self.0 ,
+               account ,
+               collections ,
+               lambdas: BTreeSet::new() ,
+               repo: String::new() ,
+          } );
+          Ok( if kind == "page" { Caller::Page( reach ) } else { Caller::Lambda( reach ) } )
+     }
 
-    fn by_cookie(&self, _: &str) -> Result<Option<SignedIn>> {
-        Ok(None)
-    }
+     fn by_cookie( &self , _: &str ) -> Result<Option<SignedIn>> {
+          Ok( None )
+     }
 
-    fn good_csrf(&self, _: &SignedIn, _: &str) -> bool {
-        false
-    }
+     fn good_csrf( &self , _: &SignedIn , _: &str ) -> bool {
+          false
+     }
 
-    fn is_set_up(&self) -> bool {
-        true
-    }
+     fn is_set_up( &self ) -> bool {
+          true
+     }
 }
 
 struct Host {
-    dispatcher: Dispatcher,
-    people: Arc<People>,
-    instance: Arc<Instance>,
-    folder: TempDir,
+     dispatcher: Dispatcher ,
+     people: Arc<People> ,
+     instance: Arc<Instance> ,
+     folder: TempDir ,
 }
 
 impl Host {
-    fn new() -> Self {
-        let folder = TempDir::new().unwrap();
-        let people = open_people(&folder);
-        let instance = people.add_test_instance();
-        for name in ["cards", "boards", "reports"] {
-            let text = format!("name: {name}\nnew_docs: {{encryption: host-readable}}");
-            instance.collections.add(&text, &instance.database).unwrap();
-        }
-        Self::over(folder, people, instance)
-    }
+     fn new() -> Self {
+          let folder = TempDir::new().unwrap();
+          let people = open_people( &folder );
+          let instance = people.add_test_instance();
+          for name in [ "cards" , "boards" , "reports" ] {
+               let text = format!( "name: {name}\nnew_docs: {{encryption: host-readable}}" );
+               instance.collections.add( &text , &instance.database ).unwrap();
+          }
+          Self::over( folder , people , instance )
+     }
 
-    fn over(folder: TempDir, people: People, instance: Arc<Instance>) -> Self {
-        let people = Arc::new(people);
-        let dispatcher = dispatcher(&folder, &people, instance.id, GB);
-        Self { dispatcher, people, instance, folder }
-    }
+     fn over( folder: TempDir , people: People , instance: Arc<Instance> ) -> Self {
+          let people = Arc::new( people );
+          let dispatcher = dispatcher( &folder , &people , instance.id , GB );
+          Self { dispatcher , people , instance , folder }
+     }
 
-    /// Sets how much of the disk the data can take.
-    fn limit_disk(&mut self, disk: u64) {
-        self.dispatcher = dispatcher(&self.folder, &self.people, self.instance.id, disk);
-    }
+     /// Sets how much of the disk the data can take.
+     fn limit_disk( &mut self , disk: u64 ) {
+          self.dispatcher = dispatcher( &self.folder , &self.people , self.instance.id , disk );
+     }
 
-    /// The same data after a restart.
-    fn reopen(self) -> Self {
-        let Self { dispatcher, people, instance, folder } = self;
-        let id = instance.id;
-        drop((dispatcher, people, instance));
-        let people = open_people(&folder);
-        let instance = people.instance(id).unwrap();
-        Self::over(folder, people, instance)
-    }
+     /// The same data after a restart.
+     fn reopen( self ) -> Self {
+          let Self { dispatcher , people , instance , folder } = self;
+          let id = instance.id;
+          drop( ( dispatcher , people , instance ) );
+          let people = open_people( &folder );
+          let instance = people.instance( id ).unwrap();
+          Self::over( folder , people , instance )
+     }
 
-    fn raw(&self, key: &str, verb: &str, input: &str) -> Result<Json, Failure> {
-        let body = format!(r#"{{"verb":"{verb}","input":{input}}}"#);
-        let sent =
-            Sent { body: body.into_bytes(), bearer: Some(key.to_owned()), ..Sent::default() };
-        self.dispatcher.answer(sent).outcome
-    }
+     fn raw( &self , key: &str , verb: &str , input: &str ) -> Result<Json , Failure> {
+          let body = format!( r#"{{"verb":"{verb}","input":{input}}}"# );
+          let sent =
+               Sent { body: body.into_bytes() , bearer: Some( key.to_owned() ) , ..Sent::default() };
+          self.dispatcher.answer( sent ).outcome
+     }
 
-    fn send_as(&self, key: &str, verb: &str, input: &Value) -> Result<Value, Failure> {
-        let result = self.raw(key, verb, &input.to_string())?;
-        Ok(serde_json::from_str(&result.to_string()).unwrap())
-    }
+     fn send_as( &self , key: &str , verb: &str , input: &Value ) -> Result<Value , Failure> {
+          let result = self.raw( key , verb , &input.to_string() )?;
+          Ok( serde_json::from_str( &result.to_string() ).unwrap() )
+     }
 
-    fn send(&self, verb: &str, input: &Value) -> Result<Value, Failure> {
-        self.send_as("page one", verb, input)
-    }
+     fn send( &self , verb: &str , input: &Value ) -> Result<Value , Failure> {
+          self.send_as( "page one" , verb , input )
+     }
 
-    /// Makes a card.
-    fn card(&self, id: &str, data: &Value) {
-        self.send("docs.create", &json!({"collection": "cards", "id": id, "data": data})).unwrap();
-    }
+     /// Makes a card.
+     fn card( &self , id: &str , data: &Value ) {
+          self.send( "docs.create" , &json!( { "collection": "cards" , "id": id , "data": data } ) )
+               .unwrap();
+     }
 
-    fn data(&self, id: &str) -> Value {
-        self.send("docs.get", &json!({"collection": "cards", "id": id})).unwrap()["data"].take()
-    }
+     fn data( &self , id: &str ) -> Value {
+          self.send( "docs.get" , &json!( { "collection": "cards" , "id": id } ) ).unwrap()[ "data" ]
+               .take()
+     }
 }
 
-fn dispatcher(folder: &TempDir, people: &Arc<People>, instance: Uuid, disk: u64) -> Dispatcher {
-    let settings = Settings { data_dir: folder.path().to_owned(), disk, limits: LIMITS };
-    let mut registry = Registry::default();
-    Docs::new(settings, Arc::clone(people)).register(&mut registry);
-    Dispatcher::new(registry, Arc::new(Keys(instance)), HOME)
+fn dispatcher( folder: &TempDir , people: &Arc<People> , instance: Uuid , disk: u64 ) -> Dispatcher {
+     let settings = Settings { data_dir: folder.path().to_owned() , disk , limits: LIMITS };
+     let mut registry = Registry::default();
+     Docs::new( settings , Arc::clone( people ) ).register( &mut registry );
+     Dispatcher::new( registry , Arc::new( Keys( instance ) ) , HOME )
 }
 
-fn open_people(folder: &TempDir) -> People {
-    let keys = HostKeys::new(Key::from_hex(&"07".repeat(32)).unwrap());
-    let settings = people::Settings {
-        address: HOME.to_owned(),
-        data_dir: folder.path().to_owned(),
-        link_lasts: Duration::from_secs(60),
-    };
-    let database = Database::open_host(folder.path(), &keys).unwrap();
-    People::open(settings, database, keys).unwrap()
+fn open_people( folder: &TempDir ) -> People {
+     let keys = HostKeys::new( Key::from_hex( &"07".repeat( 32 ) ).unwrap() );
+     let settings = people::Settings {
+          address: HOME.to_owned() ,
+          data_dir: folder.path().to_owned() ,
+          link_lasts: Duration::from_secs( 60 ) ,
+     };
+     let database = Database::open_host( folder.path() , &keys ).unwrap();
+     People::open( settings , database , keys ).unwrap()
 }
 
-fn code(outcome: Result<Value, Failure>) -> String {
-    outcome.map_or_else(|failure| failure.code.into_owned(), |_| String::new())
+fn code( outcome: Result<Value , Failure> ) -> String {
+     outcome.map_or_else( |failure| failure.code.into_owned() , |_| String::new() )
 }
 
 /// One good input for each verb that needs a doc, for the card `a`.
-fn on_a() -> [(&'static str, Value); 5] {
-    [
-        ("docs.get", json!({"collection": "cards", "id": "a"})),
-        ("docs.set", json!({"collection": "cards", "id": "a", "fields": {"x": 1}})),
-        ("docs.replace", json!({"collection": "cards", "id": "a", "data": {}})),
-        ("docs.remove", json!({"collection": "cards", "id": "a", "fields": ["x"]})),
-        ("docs.delete", json!({"collection": "cards", "id": "a"})),
-    ]
+fn on_a() -> [ ( &'static str , Value ); 5 ] {
+     [
+          ( "docs.get" , json!( { "collection": "cards" , "id": "a" } ) ) ,
+          ( "docs.set" , json!( { "collection": "cards" , "id": "a" , "fields": { "x": 1 } } ) ) ,
+          ( "docs.replace" , json!( { "collection": "cards" , "id": "a" , "data": {} } ) ) ,
+          ( "docs.remove" , json!( { "collection": "cards" , "id": "a" , "fields": [ "x" ] } ) ) ,
+          ( "docs.delete" , json!( { "collection": "cards" , "id": "a" } ) ) ,
+     ]
 }
 
-#[test]
+#[ test ]
 fn the_life_of_a_doc() {
-    let host = Host::new();
-    let made = host
-        .send("docs.create", &json!({"collection": "cards", "id": "a", "data": {"n": null}}))
-        .unwrap();
-    let uuid = made["uuid"].clone();
-    assert_eq!(made, json!({"id": "a", "uuid": uuid, "revision": 1}));
-    let first = host.send("docs.get", &json!({"collection": "cards", "id": "a"})).unwrap();
-    let time = first["created_at"].as_str().unwrap();
-    assert_eq!(time.len(), "2026-12-22T12:00:00Z".len());
-    let want = json!({
-        "id": "a", "uuid": uuid, "revision": 1, "mode": "host-readable",
-        "owner": ONE.to_string(), "created_at": time, "changed_at": time, "data": {"n": null},
-    });
-    assert_eq!(first, want);
+     let host = Host::new();
+     let made = host
+          .send(
+               "docs.create" ,
+               &json!( { "collection": "cards" , "id": "a" , "data": { "n": null } } ) ,
+          )
+          .unwrap();
+     let uuid = made[ "uuid" ].clone();
+     assert_eq!( made , json!( { "id": "a" , "uuid": uuid , "revision": 1 } ) );
+     let first = host.send( "docs.get" , &json!( { "collection": "cards" , "id": "a" } ) ).unwrap();
+     let time = first[ "created_at" ].as_str().unwrap();
+     assert_eq!( time.len() , "2026-12-22T12:00:00Z".len() );
+     let want = json!( {
+          "id": "a" , "uuid": uuid , "revision": 1 , "mode": "host-readable" ,
+          "owner": ONE.to_string() , "created_at": time , "changed_at": time , "data": { "n": null } ,
+     } );
+     assert_eq!( first , want );
 
-    for (verb, more, data) in [
-        (
-            "docs.set",
-            json!({"fields": {"/x/y": 1, "t": "a"}}),
-            json!({"n": null, "t": "a", "x": {"y": 1}}),
-        ),
-        // It changes nothing, and is a write all the same.
-        ("docs.set", json!({"fields": {}}), json!({"n": null, "t": "a", "x": {"y": 1}})),
-        ("docs.remove", json!({"fields": ["n", "/x/y", "none"]}), json!({"t": "a", "x": {}})),
-        ("docs.replace", json!({"data": {"new": [1]}}), json!({"new": [1]})),
-    ] {
-        let before = host.send("docs.get", &json!({"collection": "cards", "id": "a"})).unwrap();
-        let revision = before["revision"].as_u64().unwrap();
-        let mut input = more;
-        input["collection"] = "cards".into();
-        input["id"] = "a".into();
-        input["base_revision"] = revision.into();
-        let mut want = json!({"id": "a", "uuid": uuid, "revision": revision + 1});
-        if verb != "docs.remove" {
-            want["created"] = false.into();
-        }
-        assert_eq!(host.send(verb, &input).unwrap(), want, "{verb}");
-        assert_eq!(host.data("a"), data, "{verb}");
-        // The same again is based on an old revision.
-        let failure = host.send(verb, &input).unwrap_err();
-        assert_eq!((failure.status, &*failure.code), (412, "changed"));
-        assert_eq!(failure.details["revision"], Json::from(revision + 1));
-    }
+     for ( verb , more , data ) in [
+          (
+               "docs.set" ,
+               json!( { "fields": { "/x/y": 1 , "t": "a" } } ) ,
+               json!( { "n": null , "t": "a" , "x": { "y": 1 } } ) ,
+          ) ,
+          // It changes nothing, and is a write all the same.
+          (
+               "docs.set" ,
+               json!( { "fields": {} } ) ,
+               json!( { "n": null , "t": "a" , "x": { "y": 1 } } ) ,
+          ) ,
+          (
+               "docs.remove" ,
+               json!( { "fields": [ "n" , "/x/y" , "none" ] } ) ,
+               json!( { "t": "a" , "x": {} } ) ,
+          ) ,
+          ( "docs.replace" , json!( { "data": { "new": [ 1 ] } } ) , json!( { "new": [ 1 ] } ) ) ,
+     ] {
+          let before =
+               host.send( "docs.get" , &json!( { "collection": "cards" , "id": "a" } ) ).unwrap();
+          let revision = before[ "revision" ].as_u64().unwrap();
+          let mut input = more;
+          input[ "collection" ] = "cards".into();
+          input[ "id" ] = "a".into();
+          input[ "base_revision" ] = revision.into();
+          let mut want = json!( { "id": "a" , "uuid": uuid , "revision": revision + 1 } );
+          if verb != "docs.remove" {
+               want[ "created" ] = false.into();
+          }
+          assert_eq!( host.send( verb , &input ).unwrap() , want , "{verb}" );
+          assert_eq!( host.data( "a" ) , data , "{verb}" );
+          // The same again is based on an old revision.
+          let failure = host.send( verb , &input ).unwrap_err();
+          assert_eq!( ( failure.status , &*failure.code ) , ( 412 , "changed" ) );
+          assert_eq!( failure.details[ "revision" ] , Json::from( revision + 1 ) );
+     }
 
-    let input = json!({"collection": "cards", "id": "a", "base_revision": 5});
-    let deleted = host.send("docs.delete", &input).unwrap();
-    assert_eq!(deleted, json!({"id": "a", "uuid": uuid, "revision": 6}));
-    for (verb, mut input) in on_a() {
-        assert_eq!(code(host.send(verb, &input)), "not_found", "{verb}");
-        input["base_revision"] = 6.into();
-        assert_eq!(code(host.send(verb, &input)), "not_found", "{verb}");
-    }
-    let again = json!({"collection": "cards", "id": "a", "data": {}});
-    assert_eq!(code(host.send("docs.create", &again)), "id_taken");
-    // An ID is taken in its own collection only.
-    let elsewhere = json!({"collection": "boards", "id": "a", "data": {}});
-    assert_eq!(host.send("docs.create", &elsewhere).unwrap()["revision"], 1);
+     let input = json!( { "collection": "cards" , "id": "a" , "base_revision": 5 } );
+     let deleted = host.send( "docs.delete" , &input ).unwrap();
+     assert_eq!( deleted , json!( { "id": "a" , "uuid": uuid , "revision": 6 } ) );
+     for ( verb , mut input ) in on_a() {
+          assert_eq!( code( host.send( verb , &input ) ) , "not_found" , "{verb}" );
+          input[ "base_revision" ] = 6.into();
+          assert_eq!( code( host.send( verb , &input ) ) , "not_found" , "{verb}" );
+     }
+     let again = json!( { "collection": "cards" , "id": "a" , "data": {} } );
+     assert_eq!( code( host.send( "docs.create" , &again ) ) , "id_taken" );
+     // An ID is taken in its own collection only.
+     let elsewhere = json!( { "collection": "boards" , "id": "a" , "data": {} } );
+     assert_eq!( host.send( "docs.create" , &elsewhere ).unwrap()[ "revision" ] , 1 );
 
-    // What was deleted is kept, and still opens.
-    let place = host.instance.collections.find("cards").unwrap().id;
-    host.instance
-        .database
-        .view(|tx| {
-            let (doc, meta) = find(tx, &host.instance, place, "a")?.unwrap();
-            assert!(meta.deleted);
-            let data = read_data(tx, &host.instance, place, doc, &meta)?;
-            assert_eq!(Json::Object(data).to_string(), r#"{"new":[1]}"#);
-            Ok(())
-        })
-        .unwrap();
+     // What was deleted is kept, and still opens.
+     let place = host.instance.collections.find( "cards" ).unwrap().id;
+     host.instance
+          .database
+          .view( |tx| {
+               let ( doc , meta ) = find( tx , &host.instance , place , "a" )?.unwrap();
+               assert!( meta.deleted );
+               let data = read_data( tx , &host.instance , place , doc , &meta )?;
+               assert_eq!( Json::Object( data ).to_string() , r#"{"new":[1]}"# );
+               Ok( () )
+          } )
+          .unwrap();
 }
 
-#[test]
+#[ test ]
 fn a_doc_that_is_not_there() {
-    let host = Host::new();
-    for (verb, mut input) in on_a() {
-        if verb != "docs.get" {
-            input["base_revision"] = 1.into();
-            let failure = host.send(verb, &input).unwrap_err();
-            assert_eq!((&*failure.code, failure.details.len()), ("changed", 0), "{verb}");
-        }
-        input["base_revision"] = Value::Null;
-        assert_eq!(code(host.send(verb, &input)), "not_found", "{verb}");
-    }
-    for (verb, id) in [("docs.set", "s"), ("docs.replace", "r")] {
-        let mut input = json!({"collection": "cards", "id": id, "fields": {"/a/b": 1}, "data": {}});
-        input["create"] = "yes".into();
-        assert_eq!(code(host.send(verb, &input)), "bad_input", "{verb}");
-        input["create"] = true.into();
-        for (created, revision) in [(true, 1), (false, 2)] {
-            let done = host.send(verb, &input).unwrap();
-            assert_eq!((&done["created"], &done["revision"]), (&created.into(), &revision.into()));
-        }
-    }
-    assert_eq!(host.data("s"), json!({"a": {"b": 1}}));
+     let host = Host::new();
+     for ( verb , mut input ) in on_a() {
+          if verb != "docs.get" {
+               input[ "base_revision" ] = 1.into();
+               let failure = host.send( verb , &input ).unwrap_err();
+               assert_eq!( ( &*failure.code , failure.details.len() ) , ( "changed" , 0 ) , "{verb}" );
+          }
+          input[ "base_revision" ] = Value::Null;
+          assert_eq!( code( host.send( verb , &input ) ) , "not_found" , "{verb}" );
+     }
+     for ( verb , id ) in [ ( "docs.set" , "s" ) , ( "docs.replace" , "r" ) ] {
+          let mut input =
+               json!( { "collection": "cards" , "id": id , "fields": { "/a/b": 1 } , "data": {} } );
+          input[ "create" ] = "yes".into();
+          assert_eq!( code( host.send( verb , &input ) ) , "bad_input" , "{verb}" );
+          input[ "create" ] = true.into();
+          for ( created , revision ) in [ ( true , 1 ) , ( false , 2 ) ] {
+               let done = host.send( verb , &input ).unwrap();
+               assert_eq!(
+                    ( &done[ "created" ] , &done[ "revision" ] ) ,
+                    ( &created.into() , &revision.into() )
+               );
+          }
+     }
+     assert_eq!( host.data( "s" ) , json!( { "a": { "b": 1 } } ) );
 
-    // Without an ID, the UUID is the ID.
-    let made = host.send("docs.create", &json!({"collection": "cards", "data": {}})).unwrap();
-    assert_eq!(made["id"], made["uuid"]);
-    host.send("docs.get", &json!({"collection": "cards", "id": made["uuid"]})).unwrap();
+     // Without an ID, the UUID is the ID.
+     let made = host.send( "docs.create" , &json!( { "collection": "cards" , "data": {} } ) ).unwrap();
+     assert_eq!( made[ "id" ] , made[ "uuid" ] );
+     host.send( "docs.get" , &json!( { "collection": "cards" , "id": made[ "uuid" ] } ) ).unwrap();
 }
 
-#[test]
+#[ test ]
 fn someone_elses_docs() {
-    let host = Host::new();
-    host.card("a", &json!({"private": true}));
-    for (verb, mut input) in on_a() {
-        assert_eq!(code(host.send_as("page other", verb, &input)), "not_found", "{verb}");
-        // The revision would say that there is such a doc.
-        input["base_revision"] = 7.into();
-        assert_eq!(code(host.send_as("page other", verb, &input)), "not_found", "{verb}");
-    }
-    let many = json!({"collection": "cards", "ids": ["a", "b"]});
-    let found = host.send_as("page other", "docs.get", &many).unwrap();
-    assert_eq!(found, json!({"items": [], "missing": ["a", "b"]}));
-    let listed = host.send_as("page other", "docs.list", &json!({"collection": "cards"})).unwrap();
-    assert_eq!(listed, json!({"items": [], "next": ""}));
-    // A lambda of the same account sees what the page does.
-    let (verb, input) = &on_a()[0];
-    assert_eq!(host.send_as("lambda one", verb, input).unwrap()["data"], json!({"private": true}));
-    assert_eq!(host.data("a"), json!({"private": true}));
+     let host = Host::new();
+     host.card( "a" , &json!( { "private": true } ) );
+     for ( verb , mut input ) in on_a() {
+          assert_eq!( code( host.send_as( "page other" , verb , &input ) ) , "not_found" , "{verb}" );
+          // The revision would say that there is such a doc.
+          input[ "base_revision" ] = 7.into();
+          assert_eq!( code( host.send_as( "page other" , verb , &input ) ) , "not_found" , "{verb}" );
+     }
+     let many = json!( { "collection": "cards" , "ids": [ "a" , "b" ] } );
+     let found = host.send_as( "page other" , "docs.get" , &many ).unwrap();
+     assert_eq!( found , json!( { "items": [] , "missing": [ "a" , "b" ] } ) );
+     let listed =
+          host.send_as( "page other" , "docs.list" , &json!( { "collection": "cards" } ) ).unwrap();
+     assert_eq!( listed , json!( { "items": [] , "next": "" } ) );
+     // A lambda of the same account sees what the page does.
+     let ( verb , input ) = &on_a()[ 0 ];
+     assert_eq!(
+          host.send_as( "lambda one" , verb , input ).unwrap()[ "data" ] ,
+          json!( { "private": true } )
+     );
+     assert_eq!( host.data( "a" ) , json!( { "private": true } ) );
 }
 
-#[test]
+#[ test ]
 fn what_a_key_reaches() {
-    let host = Host::new();
-    let mut verbs = on_a().to_vec();
-    verbs.push(("docs.create", json!({"id": "a", "data": {}})));
-    verbs.push(("docs.list", json!({})));
-    for (verb, mut input) in verbs {
-        let reads = matches!(verb, "docs.get" | "docs.list");
-        input["collection"] = "secrets".into();
-        let failure = host.send(verb, &input).unwrap_err();
-        assert_eq!((failure.status, &*failure.code), (403, "not_listed"), "{verb}");
-        assert_eq!(failure.details["name"], Json::from("secrets"));
-        input["collection"] = "not-made".into();
-        assert_eq!(code(host.send(verb, &input)), "not_found", "{verb}");
-        input["collection"] = "reports".into();
-        let want = match verb {
-            "docs.get" => "not_found",
-            "docs.list" => "",
-            _ => "not_allowed",
-        };
-        assert_eq!(code(host.send(verb, &input)), want, "{verb}");
-        if !reads {
-            let batch = json!({"changes": [{"verb": verb, "input": input}]});
-            assert_eq!(code(host.send("docs.batch", &batch)), "not_allowed", "{verb}");
-        }
-    }
+     let host = Host::new();
+     let mut verbs = on_a().to_vec();
+     verbs.push( ( "docs.create" , json!( { "id": "a" , "data": {} } ) ) );
+     verbs.push( ( "docs.list" , json!( {} ) ) );
+     for ( verb , mut input ) in verbs {
+          let reads = matches!( verb , "docs.get" | "docs.list" );
+          input[ "collection" ] = "secrets".into();
+          let failure = host.send( verb , &input ).unwrap_err();
+          assert_eq!( ( failure.status , &*failure.code ) , ( 403 , "not_listed" ) , "{verb}" );
+          assert_eq!( failure.details[ "name" ] , Json::from( "secrets" ) );
+          input[ "collection" ] = "not-made".into();
+          assert_eq!( code( host.send( verb , &input ) ) , "not_found" , "{verb}" );
+          input[ "collection" ] = "reports".into();
+          let want = match verb {
+               "docs.get" => "not_found" ,
+               "docs.list" => "" ,
+               _ => "not_allowed" ,
+          };
+          assert_eq!( code( host.send( verb , &input ) ) , want , "{verb}" );
+          if !reads {
+               let batch = json!( { "changes": [ { "verb": verb , "input": input } ] } );
+               assert_eq!( code( host.send( "docs.batch" , &batch ) ) , "not_allowed" , "{verb}" );
+          }
+     }
 }
 
-#[test]
+#[ test ]
 fn everything_comes_back_as_it_was_sent() {
-    let host = Host::new();
-    let data = r#"{"":"","big":12345678901234567890123,"e":1e400,"long":0.10000000000000000000001,"minus":-0,"n":1.0,"t":"é\n🌍\u0000","z":[null,true,{}]}"#;
-    let input = format!(r#"{{"collection":"cards","id":"a","data":{data}}}"#);
-    host.raw("page one", "docs.create", &input).unwrap();
-    let get = r#"{"collection":"cards","id":"a"}"#;
-    let read = |host: &Host| {
-        let Json::Object(mut doc) = host.raw("page one", "docs.get", get).unwrap() else {
-            panic!("no object")
-        };
-        doc.remove("data").unwrap()
-    };
-    let want = Json::parse(data.as_bytes()).unwrap();
-    assert_eq!(read(&host), want);
-    let set = r#"{"collection":"cards","id":"a","fields":{"/new/number":12345678901234567890}}"#;
-    host.raw("page one", "docs.set", set).unwrap();
-    assert!(read(&host).to_string().contains(r#""number":12345678901234567890"#));
-    host.raw("page one", "docs.remove", &get.replace('}', r#","fields":["new"]}"#)).unwrap();
+     let host = Host::new();
+     let data = r#"{"":"","big":12345678901234567890123,"e":1e400,"long":0.10000000000000000000001,"minus":-0,"n":1.0,"t":"é\n🌍\u0000","z":[null,true,{}]}"#;
+     let input = format!( r#"{{"collection":"cards","id":"a","data":{data}}}"# );
+     host.raw( "page one" , "docs.create" , &input ).unwrap();
+     let get = r#"{"collection":"cards","id":"a"}"#;
+     let read = |host: &Host| {
+          let Json::Object( mut doc ) = host.raw( "page one" , "docs.get" , get ).unwrap() else {
+               panic!( "no object" )
+          };
+          doc.remove( "data" ).unwrap()
+     };
+     let want = Json::parse( data.as_bytes() ).unwrap();
+     assert_eq!( read( &host ) , want );
+     let set = r#"{"collection":"cards","id":"a","fields":{"/new/number":12345678901234567890}}"#;
+     host.raw( "page one" , "docs.set" , set ).unwrap();
+     assert!( read( &host ).to_string().contains( r#""number":12345678901234567890"# ) );
+     host.raw( "page one" , "docs.remove" , &get.replace( '}' , r#","fields":["new"]}"# ) ).unwrap();
 
-    let host = host.reopen();
-    assert_eq!(read(&host), want);
+     let host = host.reopen();
+     assert_eq!( read( &host ) , want );
 }
 
-#[test]
+#[ test ]
 fn the_file_shows_nothing() {
-    let host = Host::new();
-    host.card("a-secret-id", &json!({"title": "a secret title"}));
-    let file = instance_dir(host.folder.path(), host.instance.id).join("instance.db");
-    let bytes = fs::read(file).unwrap();
-    for secret in ["a-secret-id", "a secret title", "title", &ONE.to_string(), MODE] {
-        let found = bytes.windows(secret.len()).any(|part| part == secret.as_bytes());
-        assert!(!found, "{secret}");
-    }
+     let host = Host::new();
+     host.card( "a-secret-id" , &json!( { "title": "a secret title" } ) );
+     let file = instance_dir( host.folder.path() , host.instance.id ).join( "instance.db" );
+     let bytes = fs::read( file ).unwrap();
+     for secret in [ "a-secret-id" , "a secret title" , "title" , &ONE.to_string() , MODE ] {
+          let found = bytes.windows( secret.len() ).any( |part| part == secret.as_bytes() );
+          assert!( !found , "{secret}" );
+     }
 }
 
-#[test]
+#[ test ]
 fn writers_at_once_lose_nothing() {
-    const WRITERS: usize = 50;
-    let host = Host::new();
-    host.card("a", &json!({"sum": 0}));
-    thread::scope(|scope| {
-        for _ in 0..WRITERS {
-            scope.spawn(|| {
-                loop {
-                    let get = json!({"collection": "cards", "id": "a"});
-                    let doc = host.send("docs.get", &get).unwrap();
-                    let sum = doc["data"]["sum"].as_u64().unwrap() + 1;
-                    let set = json!({
-                        "collection": "cards", "id": "a",
-                        "fields": {"sum": sum}, "base_revision": doc["revision"],
-                    });
-                    match host.send("docs.set", &set) {
-                        Ok(_) => break,
-                        Err(failure) => assert_eq!(failure.code, "changed"),
+     const WRITERS: usize = 50;
+     let host = Host::new();
+     host.card( "a" , &json!( { "sum": 0 } ) );
+     thread::scope( |scope| {
+          for _ in 0..WRITERS {
+               scope.spawn( || {
+                    loop {
+                         let get = json!( { "collection": "cards" , "id": "a" } );
+                         let doc = host.send( "docs.get" , &get ).unwrap();
+                         let sum = doc[ "data" ][ "sum" ].as_u64().unwrap() + 1;
+                         let set = json!( {
+                              "collection": "cards" , "id": "a" ,
+                              "fields": { "sum": sum } , "base_revision": doc[ "revision" ] ,
+                         } );
+                         match host.send( "docs.set" , &set ) {
+                              Ok( _ ) => break ,
+                              Err( failure ) => assert_eq!( failure.code , "changed" ) ,
+                         }
                     }
-                }
-            });
-        }
-    });
-    let doc = host.send("docs.get", &json!({"collection": "cards", "id": "a"})).unwrap();
-    assert_eq!((&doc["data"]["sum"], &doc["revision"]), (&json!(WRITERS), &json!(WRITERS + 1)));
+               } );
+          }
+     } );
+     let doc = host.send( "docs.get" , &json!( { "collection": "cards" , "id": "a" } ) ).unwrap();
+     assert_eq!( ( &doc[ "data" ][ "sum" ] , &doc[ "revision" ] ) , ( &json!( WRITERS ) , &json!( WRITERS + 1 ) ) );
 }
 
-fn change(verb: &str, more: Value) -> Value {
-    let mut input = more;
-    input["collection"] = "cards".into();
-    json!({"verb": verb, "input": input})
+fn change( verb: &str , more: Value ) -> Value {
+     let mut input = more;
+     input[ "collection" ] = "cards".into();
+     json!( { "verb": verb , "input": input } )
 }
 
-#[test]
+#[ test ]
 fn a_batch_happens_or_does_not() {
-    let host = Host::new();
-    host.card("a", &json!({"n": 1}));
-    let mut changes = vec![
-        change("docs.create", json!({"id": "b", "data": {}})),
-        // Each sees what those before it did.
-        change("docs.set", json!({"id": "b", "fields": {"x": 1}, "base_revision": 1})),
-        change("docs.delete", json!({"id": "a"})),
-        change("docs.create", json!({"id": "a", "data": {}})),
-    ];
-    let failure = host.send("docs.batch", &json!({"changes": changes})).unwrap_err();
-    assert_eq!((&*failure.code, &failure.details["index"]), ("id_taken", &Json::from(3)));
-    assert_eq!(host.data("a"), json!({"n": 1}));
-    let gone = json!({"collection": "cards", "id": "b"});
-    assert_eq!(code(host.send("docs.get", &gone)), "not_found");
+     let host = Host::new();
+     host.card( "a" , &json!( { "n": 1 } ) );
+     let mut changes = vec![
+          change( "docs.create" , json!( { "id": "b" , "data": {} } ) ) ,
+          // Each sees what those before it did.
+          change( "docs.set" , json!( { "id": "b" , "fields": { "x": 1 } , "base_revision": 1 } ) ) ,
+          change( "docs.delete" , json!( { "id": "a" } ) ) ,
+          change( "docs.create" , json!( { "id": "a" , "data": {} } ) ) ,
+     ];
+     let failure = host.send( "docs.batch" , &json!( { "changes": changes } ) ).unwrap_err();
+     assert_eq!( ( &*failure.code , &failure.details[ "index" ] ) , ( "id_taken" , &Json::from( 3 ) ) );
+     assert_eq!( host.data( "a" ) , json!( { "n": 1 } ) );
+     let gone = json!( { "collection": "cards" , "id": "b" } );
+     assert_eq!( code( host.send( "docs.get" , &gone ) ) , "not_found" );
 
-    // One more than the limit, whatever is in it.
-    let many = json!({"changes": vec![Value::Null; 5]});
-    let failure = host.send("docs.batch", &many).unwrap_err();
-    assert_eq!((failure.status, &*failure.code), (413, "too_big"));
-    assert_eq!([&failure.details["limit"], &failure.details["size"]], [&4.into(), &5.into()]);
+     // One more than the limit, whatever is in it.
+     let many = json!( { "changes": vec![ Value::Null; 5 ] } );
+     let failure = host.send( "docs.batch" , &many ).unwrap_err();
+     assert_eq!( ( failure.status , &*failure.code ) , ( 413 , "too_big" ) );
+     assert_eq!( [ &failure.details[ "limit" ] , &failure.details[ "size" ] ] , [ &4.into() , &5.into() ] );
 
-    changes[3] = change("docs.replace", json!({"id": "c", "data": {"c": 1}, "create": true}));
-    let done = host.send("docs.batch", &json!({"changes": changes})).unwrap();
-    let short: Vec<_> = done["results"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|one| (one["id"].as_str().unwrap(), one["revision"].as_u64().unwrap()))
-        .collect();
-    assert_eq!(short, [("b", 1), ("b", 2), ("a", 2), ("c", 1)]);
-    assert_eq!(done["results"][3]["created"], true);
-    assert_eq!(host.data("b"), json!({"x": 1}));
+     changes[ 3 ] =
+          change( "docs.replace" , json!( { "id": "c" , "data": { "c": 1 } , "create": true } ) );
+     let done = host.send( "docs.batch" , &json!( { "changes": changes } ) ).unwrap();
+     let short: Vec<_> = done[ "results" ]
+          .as_array()
+          .unwrap()
+          .iter()
+          .map( |one| ( one[ "id" ].as_str().unwrap() , one[ "revision" ].as_u64().unwrap() ) )
+          .collect();
+     assert_eq!( short , [ ( "b" , 1 ) , ( "b" , 2 ) , ( "a" , 2 ) , ( "c" , 1 ) ] );
+     assert_eq!( done[ "results" ][ 3 ][ "created" ] , true );
+     assert_eq!( host.data( "b" ) , json!( { "x": 1 } ) );
 
-    // All changes of one call carry its action.
-    let place = host.instance.collections.find("cards").unwrap().id;
-    let metas: Vec<(_, Meta)> =
-        host.instance.database.view(|tx| tx.list(DOC_META, place.as_bytes(), None, 9)).unwrap();
-    assert!(metas.windows(2).all(|pair| pair[0].1.action == pair[1].1.action));
+     // All changes of one call carry its action.
+     let place = host.instance.collections.find( "cards" ).unwrap().id;
+     let metas: Vec<( _ , Meta )> =
+          host.instance.database.view( |tx| tx.list( DOC_META , place.as_bytes() , None , 9 ) ).unwrap();
+     assert!( metas.windows( 2 ).all( |pair| pair[ 0 ].1.action == pair[ 1 ].1.action ) );
 
-    assert_eq!(host.send("docs.batch", &json!({"changes": []})).unwrap(), json!({"results": []}));
-    for (bad, want) in [
-        (json!(1), "bad_input"),
-        (json!({"verb": "docs.delete"}), "bad_input"),
-        (json!({"verb": "docs.get", "input": {"collection": "cards", "id": "b"}}), "bad_input"),
-        (json!({"verb": "docs.batch", "input": {"changes": []}}), "bad_input"),
-        (change("docs.delete", json!({})), "bad_input"),
-        (change("docs.delete", json!({"id": "none"})), "not_found"),
-        (change("docs.set", json!({"id": "b", "fields": {}, "base_revision": 9})), "changed"),
-    ] {
-        let good = change("docs.set", json!({"id": "b", "fields": {"late": 1}}));
-        let failure = host.send("docs.batch", &json!({"changes": [good, bad]})).unwrap_err();
-        assert_eq!((&*failure.code, &failure.details["index"]), (want, &Json::from(1)), "{bad}");
-    }
-    assert_eq!(host.data("b"), json!({"x": 1}));
+     assert_eq!(
+          host.send( "docs.batch" , &json!( { "changes": [] } ) ).unwrap() ,
+          json!( { "results": [] } )
+     );
+     for ( bad , want ) in [
+          ( json!( 1 ) , "bad_input" ) ,
+          ( json!( { "verb": "docs.delete" } ) , "bad_input" ) ,
+          (
+               json!( { "verb": "docs.get" , "input": { "collection": "cards" , "id": "b" } } ) ,
+               "bad_input" ,
+          ) ,
+          ( json!( { "verb": "docs.batch" , "input": { "changes": [] } } ) , "bad_input" ) ,
+          ( change( "docs.delete" , json!( {} ) ) , "bad_input" ) ,
+          ( change( "docs.delete" , json!( { "id": "none" } ) ) , "not_found" ) ,
+          (
+               change( "docs.set" , json!( { "id": "b" , "fields": {} , "base_revision": 9 } ) ) ,
+               "changed" ,
+          ) ,
+     ] {
+          let good = change( "docs.set" , json!( { "id": "b" , "fields": { "late": 1 } } ) );
+          let failure =
+               host.send( "docs.batch" , &json!( { "changes": [ good , bad ] } ) ).unwrap_err();
+          assert_eq!( ( &*failure.code , &failure.details[ "index" ] ) , ( want , &Json::from( 1 ) ) , "{bad}" );
+     }
+     assert_eq!( host.data( "b" ) , json!( { "x": 1 } ) );
 }
 
-#[test]
+#[ test ]
 fn the_size_of_a_doc() {
-    let host = Host::new();
-    // {"t":""} around it.
-    let sized = |size: usize| json!({"t": "a".repeat(size - 8)});
-    let limit = usize::try_from(LIMITS.doc).unwrap();
-    host.card("a", &sized(limit));
-    let failure = |verb: &str, more: Value| {
-        let mut input = more;
-        input["collection"] = "cards".into();
-        let failure = host.send(verb, &input).unwrap_err();
-        assert_eq!((failure.status, &*failure.code), (413, "too_big"), "{verb}");
-        assert_eq!(failure.details["limit"], LIMITS.doc.into());
-        assert_eq!(failure.details["size"], (LIMITS.doc + 1).into(), "{verb}");
-    };
-    failure("docs.create", json!({"id": "b", "data": sized(limit + 1)}));
-    failure("docs.replace", json!({"id": "a", "data": sized(limit + 1)}));
-    host.card("b", &sized(limit - 6));
-    // What counts is the whole doc after the change: ,"n":1 has 6 bytes.
-    host.send("docs.set", &json!({"collection": "cards", "id": "b", "fields": {"n": 1}})).unwrap();
-    failure("docs.set", json!({"id": "b", "fields": {"n": 12}}));
-    // It counts bytes and not letters.
-    failure("docs.create", json!({"data": {"t": format!("{}aaa", "é".repeat(495))}}));
-    host.send("docs.delete", &json!({"collection": "cards", "id": "a"})).unwrap();
+     let host = Host::new();
+     // {"t":""} around it.
+     let sized = |size: usize| json!( { "t": "a".repeat( size - 8 ) } );
+     let limit = usize::try_from( LIMITS.doc ).unwrap();
+     host.card( "a" , &sized( limit ) );
+     let failure = |verb: &str , more: Value| {
+          let mut input = more;
+          input[ "collection" ] = "cards".into();
+          let failure = host.send( verb , &input ).unwrap_err();
+          assert_eq!( ( failure.status , &*failure.code ) , ( 413 , "too_big" ) , "{verb}" );
+          assert_eq!( failure.details[ "limit" ] , LIMITS.doc.into() );
+          assert_eq!( failure.details[ "size" ] , ( LIMITS.doc + 1 ).into() , "{verb}" );
+     };
+     failure( "docs.create" , json!( { "id": "b" , "data": sized( limit + 1 ) } ) );
+     failure( "docs.replace" , json!( { "id": "a" , "data": sized( limit + 1 ) } ) );
+     host.card( "b" , &sized( limit - 6 ) );
+     // What counts is the whole doc after the change: ,"n":1 has 6 bytes.
+     host.send( "docs.set" , &json!( { "collection": "cards" , "id": "b" , "fields": { "n": 1 } } ) )
+          .unwrap();
+     failure( "docs.set" , json!( { "id": "b" , "fields": { "n": 12 } } ) );
+     // It counts bytes and not letters.
+     failure( "docs.create" , json!( { "data": { "t": format!( "{}aaa" , "é".repeat( 495 ) ) } } ) );
+     host.send( "docs.delete" , &json!( { "collection": "cards" , "id": "a" } ) ).unwrap();
 }
 
-#[test]
+#[ test ]
 fn how_deep_a_doc_can_be() {
-    let host = Host::new();
-    let nested = |depth: usize| {
-        let lists = depth - 1;
-        format!(r#"{{"a":{}{}}}"#, "[".repeat(lists), "]".repeat(lists))
-    };
-    let create = |id: &str, data: &str| {
-        let input = format!(r#"{{"collection":"cards","id":"{id}","data":{data}}}"#);
-        host.raw("page one", "docs.create", &input).map(|_| ())
-    };
-    create("a", &nested(DEEPEST)).unwrap();
-    assert_eq!(host.data("a").to_string(), nested(DEEPEST));
-    let failure = create("b", &nested(DEEPEST + 1)).unwrap_err();
-    assert_eq!((&*failure.code, &failure.details["field"]), ("bad_input", &Json::from("data")));
+     let host = Host::new();
+     let nested = |depth: usize| {
+          let lists = depth - 1;
+          format!( r#"{{"a":{}{}}}"# , "[".repeat( lists ) , "]".repeat( lists ) )
+     };
+     let create = |id: &str , data: &str| {
+          let input = format!( r#"{{"collection":"cards","id":"{id}","data":{data}}}"# );
+          host.raw( "page one" , "docs.create" , &input ).map( |_| () )
+     };
+     create( "a" , &nested( DEEPEST ) ).unwrap();
+     assert_eq!( host.data( "a" ).to_string() , nested( DEEPEST ) );
+     let failure = create( "b" , &nested( DEEPEST + 1 ) ).unwrap_err();
+     assert_eq!( ( &*failure.code , &failure.details[ "field" ] ) , ( "bad_input" , &Json::from( "data" ) ) );
 
-    // A path cannot get past it either.
-    let set = |names: usize, value: Value| {
-        let fields = json!({"/a".repeat(names): value});
-        host.send(
-            "docs.set",
-            &json!({"collection": "cards", "id": "c", "fields": fields, "create": true}),
-        )
-    };
-    assert_eq!(code(set(DEEPEST - 1, json!({}))), "");
-    assert_eq!(code(set(DEEPEST - 1, json!([[]]))), "bad_input");
-    assert_eq!(code(set(DEEPEST, json!(1))), "bad_input");
+     // A path cannot get past it either.
+     let set = |names: usize , value: Value| {
+          let fields = json!( { "/a".repeat( names ): value } );
+          host.send(
+               "docs.set" ,
+               &json!( { "collection": "cards" , "id": "c" , "fields": fields , "create": true } ) ,
+          )
+     };
+     assert_eq!( code( set( DEEPEST - 1 , json!( {} ) ) ) , "" );
+     assert_eq!( code( set( DEEPEST - 1 , json!( [ [] ] ) ) ) , "bad_input" );
+     assert_eq!( code( set( DEEPEST , json!( 1 ) ) ) , "bad_input" );
 }
 
-#[test]
+#[ test ]
 fn the_pages_of_a_list() {
-    let host = Host::new();
-    let mut want = Vec::new();
-    for index in 0..7 {
-        let id = format!("doc-{index}");
-        host.card(&id, &json!({"n": index}));
-        let theirs = json!({"collection": "cards", "data": {}});
-        host.send_as("page other", "docs.create", &theirs).unwrap();
-        if index == 3 {
-            host.send("docs.delete", &json!({"collection": "cards", "id": id})).unwrap();
-        } else {
-            want.push(id);
-        }
-    }
-    host.send("docs.create", &json!({"collection": "boards", "data": {}})).unwrap();
+     let host = Host::new();
+     let mut want = Vec::new();
+     for index in 0..7 {
+          let id = format!( "doc-{index}" );
+          host.card( &id , &json!( { "n": index } ) );
+          let theirs = json!( { "collection": "cards" , "data": {} } );
+          host.send_as( "page other" , "docs.create" , &theirs ).unwrap();
+          if index == 3 {
+               host.send( "docs.delete" , &json!( { "collection": "cards" , "id": id } ) ).unwrap();
+          } else {
+               want.push( id );
+          }
+     }
+     host.send( "docs.create" , &json!( { "collection": "boards" , "data": {} } ) ).unwrap();
 
-    for limit in [1, 2, 3, 5, 6, 7, 500] {
-        let (mut ids, mut uuids) = (Vec::new(), Vec::new());
-        let (mut cursor, mut pages) = (String::new(), 0);
-        loop {
-            let input = json!({"collection": "cards", "limit": limit, "cursor": cursor});
-            let page = host.send("docs.list", &input).unwrap();
-            for doc in page["items"].as_array().unwrap() {
-                ids.push(doc["id"].as_str().unwrap().to_owned());
-                uuids.push(doc["uuid"].as_str().unwrap().to_owned());
-            }
-            pages += 1;
-            page["next"].as_str().unwrap().clone_into(&mut cursor);
-            if cursor.is_empty() {
-                break;
-            }
-        }
-        assert!(uuids.is_sorted());
-        ids.sort();
-        assert_eq!(ids, want);
-        // The last page is never empty.
-        assert_eq!(pages, 6_usize.div_ceil(limit));
-    }
+     for limit in [ 1 , 2 , 3 , 5 , 6 , 7 , 500 ] {
+          let ( mut ids , mut uuids ) = ( Vec::new() , Vec::new() );
+          let ( mut cursor , mut pages ) = ( String::new() , 0 );
+          loop {
+               let input = json!( { "collection": "cards" , "limit": limit , "cursor": cursor } );
+               let page = host.send( "docs.list" , &input ).unwrap();
+               for doc in page[ "items" ].as_array().unwrap() {
+                    ids.push( doc[ "id" ].as_str().unwrap().to_owned() );
+                    uuids.push( doc[ "uuid" ].as_str().unwrap().to_owned() );
+               }
+               pages += 1;
+               page[ "next" ].as_str().unwrap().clone_into( &mut cursor );
+               if cursor.is_empty() {
+                    break;
+               }
+          }
+          assert!( uuids.is_sorted() );
+          ids.sort();
+          assert_eq!( ids , want );
+          // The last page is never empty.
+          assert_eq!( pages , 6_usize.div_ceil( limit ) );
+     }
 
-    for (name, value) in [
-        ("limit", json!(0)),
-        ("limit", json!(501)),
-        ("limit", json!(1.5)),
-        ("limit", json!(-1)),
-        ("limit", json!("9")),
-        ("cursor", json!("abc")),
-        ("cursor", json!(1)),
-    ] {
-        let mut input = json!({"collection": "cards"});
-        input[name] = value;
-        let failure = host.send("docs.list", &input).unwrap_err();
-        assert_eq!((&*failure.code, &failure.details["field"]), ("bad_input", &name.into()));
-    }
+     for ( name , value ) in [
+          ( "limit" , json!( 0 ) ) ,
+          ( "limit" , json!( 501 ) ) ,
+          ( "limit" , json!( 1.5 ) ) ,
+          ( "limit" , json!( -1 ) ) ,
+          ( "limit" , json!( "9" ) ) ,
+          ( "cursor" , json!( "abc" ) ) ,
+          ( "cursor" , json!( 1 ) ) ,
+     ] {
+          let mut input = json!( { "collection": "cards" } );
+          input[ name ] = value;
+          let failure = host.send( "docs.list" , &input ).unwrap_err();
+          assert_eq!( ( &*failure.code , &failure.details[ "field" ] ) , ( "bad_input" , &name.into() ) );
+     }
 }
 
-#[test]
+#[ test ]
 fn a_list_goes_on_past_many_docs_of_others() {
-    let host = Host::new();
-    let (place, account) = (host.instance.collections.find("cards").unwrap().id, OTHER);
-    host.card("a", &json!({}));
-    let mut meta: Meta = host
-        .instance
-        .database
-        .view(|tx| Ok(find(tx, &host.instance, place, "a")?.unwrap().1))
-        .unwrap();
-    meta.owner = account;
-    host.instance
-        .database
-        .update(|tx| {
-            for _ in 0..450 {
-                tx.put(DOC_META, &doc_place(place, Uuid::random()), &meta)?;
-            }
-            Ok(())
-        })
-        .unwrap();
-    host.card("b", &json!({}));
-    let page = host.send("docs.list", &json!({"collection": "cards"})).unwrap();
-    assert_eq!((page["items"].as_array().unwrap().len(), &page["next"]), (2, &json!("")));
+     let host = Host::new();
+     let ( place , account ) = ( host.instance.collections.find( "cards" ).unwrap().id , OTHER );
+     host.card( "a" , &json!( {} ) );
+     let mut meta: Meta = host
+          .instance
+          .database
+          .view( |tx| Ok( find( tx , &host.instance , place , "a" )?.unwrap().1 ) )
+          .unwrap();
+     meta.owner = account;
+     host.instance
+          .database
+          .update( |tx| {
+               for _ in 0..450 {
+                    tx.put( DOC_META , &doc_place( place , Uuid::random() ) , &meta )?;
+               }
+               Ok( () )
+          } )
+          .unwrap();
+     host.card( "b" , &json!( {} ) );
+     let page = host.send( "docs.list" , &json!( { "collection": "cards" } ) ).unwrap();
+     assert_eq!( ( page[ "items" ].as_array().unwrap().len() , &page[ "next" ] ) , ( 2 , &json!( "" ) ) );
 }
 
-#[test]
+#[ test ]
 fn an_answer_is_no_larger_than_a_call() {
-    let host = Host::new();
-    let ids: Vec<_> = (0..8).map(|index| format!("doc-{index}")).collect();
-    for id in &ids {
-        host.card(id, &json!({"t": "a".repeat(900)}));
-    }
-    let mut seen = 0;
-    let mut cursor = json!(null);
-    loop {
-        let input = json!({"collection": "cards", "cursor": cursor});
-        let page = host.send("docs.list", &input).unwrap();
-        assert!(page["items"].to_string().len() < 5100);
-        seen += page["items"].as_array().unwrap().len();
-        cursor = page["next"].clone();
-        if cursor == "" {
-            break;
-        }
-    }
-    assert_eq!(seen, ids.len());
+     let host = Host::new();
+     let ids: Vec<_> = ( 0..8 ).map( |index| format!( "doc-{index}" ) ).collect();
+     for id in &ids {
+          host.card( id , &json!( { "t": "a".repeat( 900 ) } ) );
+     }
+     let mut seen = 0;
+     let mut cursor = json!( null );
+     loop {
+          let input = json!( { "collection": "cards" , "cursor": cursor } );
+          let page = host.send( "docs.list" , &input ).unwrap();
+          assert!( page[ "items" ].to_string().len() < 5100 );
+          seen += page[ "items" ].as_array().unwrap().len();
+          cursor = page[ "next" ].clone();
+          if cursor == "" {
+               break;
+          }
+     }
+     assert_eq!( seen , ids.len() );
 
-    let get = |ids: &[String]| host.send("docs.get", &json!({"collection": "cards", "ids": ids}));
-    assert_eq!(get(&ids[..4]).unwrap()["items"].as_array().unwrap().len(), 4);
-    assert_eq!(code(get(&ids)), "too_big");
+     let get =
+          |ids: &[ String ]| host.send( "docs.get" , &json!( { "collection": "cards" , "ids": ids } ) );
+     assert_eq!( get( &ids[ ..4 ] ).unwrap()[ "items" ].as_array().unwrap().len() , 4 );
+     assert_eq!( code( get( &ids ) ) , "too_big" );
 }
 
-#[test]
+#[ test ]
 fn many_ids_at_once() {
-    let host = Host::new();
-    host.card("a", &json!({"n": 1}));
-    host.card("b", &json!({"n": 2}));
-    let get = |ids: &Value| host.send("docs.get", &json!({"collection": "cards", "ids": ids}));
-    let found = get(&json!(["b", "none", "a", "b", "none"])).unwrap();
-    let order: Vec<_> = found["items"].as_array().unwrap().iter().map(|doc| &doc["id"]).collect();
-    assert_eq!((json!(order), &found["missing"]), (json!(["b", "a"]), &json!(["none"])));
-    assert_eq!(get(&json!([])).unwrap(), json!({"items": [], "missing": []}));
-    let many = |count: usize| json!((0..count).map(|index| index.to_string()).collect::<Vec<_>>());
-    assert_eq!(get(&many(500)).unwrap()["missing"].as_array().unwrap().len(), 500);
-    for bad in [many(501), json!([1]), json!(["a b"]), json!("a")] {
-        assert_eq!(code(get(&bad)), "bad_input");
-    }
-    let both = json!({"collection": "cards", "id": "a", "ids": ["a"]});
-    assert_eq!(code(host.send("docs.get", &both)), "bad_input");
-    assert_eq!(code(host.send("docs.get", &json!({"collection": "cards"}))), "bad_input");
+     let host = Host::new();
+     host.card( "a" , &json!( { "n": 1 } ) );
+     host.card( "b" , &json!( { "n": 2 } ) );
+     let get =
+          |ids: &Value| host.send( "docs.get" , &json!( { "collection": "cards" , "ids": ids } ) );
+     let found = get( &json!( [ "b" , "none" , "a" , "b" , "none" ] ) ).unwrap();
+     let order: Vec<_> = found[ "items" ].as_array().unwrap().iter().map( |doc| &doc[ "id" ] ).collect();
+     assert_eq!( ( json!( order ) , &found[ "missing" ] ) , ( json!( [ "b" , "a" ] ) , &json!( [ "none" ] ) ) );
+     assert_eq!( get( &json!( [] ) ).unwrap() , json!( { "items": [] , "missing": [] } ) );
+     let many = |count: usize| json!( ( 0..count ).map( |index| index.to_string() ).collect::<Vec<_>>() );
+     assert_eq!( get( &many( 500 ) ).unwrap()[ "missing" ].as_array().unwrap().len() , 500 );
+     for bad in [ many( 501 ) , json!( [ 1 ] ) , json!( [ "a b" ] ) , json!( "a" ) ] {
+          assert_eq!( code( get( &bad ) ) , "bad_input" );
+     }
+     let both = json!( { "collection": "cards" , "id": "a" , "ids": [ "a" ] } );
+     assert_eq!( code( host.send( "docs.get" , &both ) ) , "bad_input" );
+     assert_eq!( code( host.send( "docs.get" , &json!( { "collection": "cards" } ) ) ) , "bad_input" );
 }
 
-#[test]
+#[ test ]
 fn good_and_bad_ids() {
-    for (id, good) in [
-        ("a", true),
-        ("Az09._~-", true),
-        ("...", true),
-        (&"a".repeat(128), true),
-        (&"a".repeat(129), false),
-        ("", false),
-        (".", false),
-        ("..", false),
-        ("a/b", false),
-        ("a b", false),
-        ("a%20", false),
-        ("é", false),
-        ("a\n", false),
-    ] {
-        assert_eq!(check_id("id", id).is_ok(), good, "{id:?}");
-    }
+     for ( id , good ) in [
+          ( "a" , true ) ,
+          ( "Az09._~-" , true ) ,
+          ( "..." , true ) ,
+          ( &"a".repeat( 128 ) , true ) ,
+          ( &"a".repeat( 129 ) , false ) ,
+          ( "" , false ) ,
+          ( "." , false ) ,
+          ( ".." , false ) ,
+          ( "a/b" , false ) ,
+          ( "a b" , false ) ,
+          ( "a%20" , false ) ,
+          ( "é" , false ) ,
+          ( "a\n" , false ) ,
+     ] {
+          assert_eq!( check_id( "id" , id ).is_ok() , good , "{id:?}" );
+     }
 }
 
-#[test]
+#[ test ]
 fn a_full_disk() {
-    let mut host = Host::new();
-    host.card("a", &json!({"n": 1}));
-    // Exactly full, so not one byte can be added.
-    let used = space::used(host.folder.path()).unwrap();
-    assert!(used > 0);
-    host.limit_disk(used);
-    let set = json!({"collection": "cards", "id": "a", "fields": {"n": 2}});
-    let failure = host.send("docs.set", &set).unwrap_err();
-    assert_eq!((failure.status, &*failure.code), (507, "out_of_space"));
-    assert_eq!(host.data("a"), json!({"n": 1}));
-    host.send("docs.delete", &json!({"collection": "cards", "id": "a"})).unwrap();
+     let mut host = Host::new();
+     host.card( "a" , &json!( { "n": 1 } ) );
+     // Exactly full, so not one byte can be added.
+     let used = space::used( host.folder.path() ).unwrap();
+     assert!( used > 0 );
+     host.limit_disk( used );
+     let set = json!( { "collection": "cards" , "id": "a" , "fields": { "n": 2 } } );
+     let failure = host.send( "docs.set" , &set ).unwrap_err();
+     assert_eq!( ( failure.status , &*failure.code ) , ( 507 , "out_of_space" ) );
+     assert_eq!( host.data( "a" ) , json!( { "n": 1 } ) );
+     host.send( "docs.delete" , &json!( { "collection": "cards" , "id": "a" } ) ).unwrap();
 
-    // The changes of a batch count together.
-    let used = space::used(host.folder.path()).unwrap();
-    host.limit_disk(used + 3000);
-    let batch = |count: usize| {
-        let one = change("docs.create", json!({"data": {"t": "a".repeat(100)}}));
-        json!({"changes": vec![one; count]})
-    };
-    let failure = host.send("docs.batch", &batch(3)).unwrap_err();
-    assert_eq!((&*failure.code, &failure.details["index"]), ("out_of_space", &2.into()));
-    let listed = host.send("docs.list", &json!({"collection": "cards"})).unwrap();
-    assert_eq!(listed["items"], json!([]));
+     // The changes of a batch count together.
+     let used = space::used( host.folder.path() ).unwrap();
+     host.limit_disk( used + 3000 );
+     let batch = |count: usize| {
+          let one = change( "docs.create" , json!( { "data": { "t": "a".repeat( 100 ) } } ) );
+          json!( { "changes": vec![ one; count ] } )
+     };
+     let failure = host.send( "docs.batch" , &batch( 3 ) ).unwrap_err();
+     assert_eq!( ( &*failure.code , &failure.details[ "index" ] ) , ( "out_of_space" , &2.into() ) );
+     let listed = host.send( "docs.list" , &json!( { "collection": "cards" } ) ).unwrap();
+     assert_eq!( listed[ "items" ] , json!( [] ) );
 }
 
-#[test]
+#[ test ]
 fn space_counts_what_the_disk_gives() {
-    let folder = TempDir::new().unwrap();
-    assert_eq!(space::used(folder.path()).unwrap(), 0);
-    fs::create_dir(folder.path().join("a")).unwrap();
-    fs::write(folder.path().join("a/b"), vec![1; 100_000]).unwrap();
-    let used = space::used(folder.path()).unwrap();
-    assert!((100_000..200_000).contains(&used), "{used}");
+     let folder = TempDir::new().unwrap();
+     assert_eq!( space::used( folder.path() ).unwrap() , 0 );
+     fs::create_dir( folder.path().join( "a" ) ).unwrap();
+     fs::write( folder.path().join( "a/b" ) , vec![ 1; 100_000 ] ).unwrap();
+     let used = space::used( folder.path() ).unwrap();
+     assert!( ( 100_000..200_000 ).contains( &used ) , "{used}" );
 }

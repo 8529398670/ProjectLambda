@@ -24,7 +24,7 @@ if [ "${1:-}" = container ]; then
 	exec python3 tests/container.py
 fi
 
-cargo fmt --check
+scripts/format.py --check
 cargo clippy --locked --all-targets -- -D warnings
 cargo clippy --locked --all-targets --features container -- -D warnings
 cargo test --locked

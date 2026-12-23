@@ -1,17 +1,17 @@
 use std::io::Write;
 use std::path::Path;
-use std::{env, fs, io};
+use std::{ env , fs , io };
 
-use anyhow::{Context as _, Result, bail};
+use anyhow::{ Context as _ , Result , bail };
 
-use super::{LAYOUT, load, load_secret, parse};
+use super::{ LAYOUT , load , load_secret , parse };
 use crate::files::write_new;
 use crate::json::Json;
 use crate::yaml;
 
 /// What `run` takes.
 pub const USAGE: &str =
-    "  host config init [address]   make config.yaml and secret.key where they are missing
+     "  host config init [address]   make config.yaml and secret.key where they are missing
   host config check            check config.yaml
   host config shell            print the settings for the scripts in docker/
 ";
@@ -21,86 +21,86 @@ pub const USAGE: &str =
 /// # Errors
 ///
 /// If there is no such command, or it did not work.
-pub fn run(arguments: &[&str], example: &str, out: &mut dyn Write) -> Result<()> {
-    match arguments {
-        ["init"] => init(Path::new(LAYOUT.config_file), None, example, out),
-        ["init", address] => init(Path::new(LAYOUT.config_file), Some(address), example, out),
-        ["check"] => check(out),
-        ["shell"] => shell(out),
-        _ => bail!("usage:\n{USAGE}"),
-    }
+pub fn run( arguments: &[ &str ] , example: &str , out: &mut dyn Write ) -> Result<()> {
+     match arguments {
+          [ "init" ] => init( Path::new( LAYOUT.config_file ) , None , example , out ) ,
+          [ "init" , address ] => init( Path::new( LAYOUT.config_file ) , Some( address ) , example , out ) ,
+          [ "check" ] => check( out ) ,
+          [ "shell" ] => shell( out ) ,
+          _ => bail!( "usage:\n{USAGE}" ) ,
+     }
 }
 
 /// Makes the files that are missing and leaves the others alone.
-pub(super) fn init(
-    path: &Path,
-    address: Option<&str>,
-    example: &str,
-    out: &mut dyn Write,
+pub( super ) fn init(
+     path: &Path ,
+     address: Option<&str> ,
+     example: &str ,
+     out: &mut dyn Write ,
 ) -> Result<()> {
-    let path = &env::current_dir()?.join(path);
-    let mut content = example.to_owned();
-    if let Some(address) = address {
-        let line = format!("address: {}", Json::from(address));
-        content = content.replacen("address: \"\"", &line, 1);
-        if let Some(problem) = parse(&content, path).problems.into_iter().next() {
-            bail!(problem.message);
-        }
-    }
-    fs::create_dir_all(path.parent().context("the settings have no folder")?)?;
-    match write_new(path, content.as_bytes()) {
-        Ok(()) => writeln!(out, "Made {}", path.display())?,
-        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
-            writeln!(out, "Kept {}", path.display())?;
-        }
-        Err(error) => return Err(error).with_context(|| path.display().to_string()),
-    }
+     let path = &env::current_dir()?.join( path );
+     let mut content = example.to_owned();
+     if let Some( address ) = address {
+          let line = format!( "address: {}" , Json::from( address ) );
+          content = content.replacen( "address: \"\"" , &line , 1 );
+          if let Some( problem ) = parse( &content , path ).problems.into_iter().next() {
+               bail!( problem.message );
+          }
+     }
+     fs::create_dir_all( path.parent().context( "the settings have no folder" )? )?;
+     match write_new( path , content.as_bytes() ) {
+          Ok( () ) => writeln!( out , "Made {}" , path.display() )? ,
+          Err( error ) if error.kind() == io::ErrorKind::AlreadyExists => {
+               writeln!( out , "Kept {}" , path.display() )?;
+          }
+          Err( error ) => return Err( error ).with_context( || path.display().to_string() ) ,
+     }
 
-    // The data folder decides whether a new key is safe to make. Without an
-    // address the file does not pass its checks yet, so that is read leniently.
-    let raw = fs::read_to_string(path)?;
-    if yaml::parse(&raw).is_err() {
-        bail!("{} is not valid YAML, so secret.key was not made", path.display());
-    }
-    let settings = parse(&raw, path).settings;
-    let (_, made) = load_secret(&settings)?;
-    let word = if made { "Made" } else { "Kept" };
-    writeln!(out, "{word} {}", settings.secret_file.display())?;
-    Ok(())
+     // The data folder decides whether a new key is safe to make. Without an
+     // address the file does not pass its checks yet, so that is read leniently.
+     let raw = fs::read_to_string( path )?;
+     if yaml::parse( &raw ).is_err() {
+          bail!( "{} is not valid YAML, so secret.key was not made" , path.display() );
+     }
+     let settings = parse( &raw , path ).settings;
+     let ( _ , made ) = load_secret( &settings )?;
+     let word = if made { "Made" } else { "Kept" };
+     writeln!( out , "{word} {}" , settings.secret_file.display() )?;
+     Ok( () )
 }
 
-fn check(out: &mut dyn Write) -> Result<()> {
-    let (settings, warnings) = load()?;
-    let file = settings.file.display();
-    for warning in warnings {
-        writeln!(out, "warning: {file}: {warning}")?;
-    }
-    writeln!(out, "{file} is fine")?;
-    Ok(())
+fn check( out: &mut dyn Write ) -> Result<()> {
+     let ( settings , warnings ) = load()?;
+     let file = settings.file.display();
+     for warning in warnings {
+          writeln!( out , "warning: {file}: {warning}" )?;
+     }
+     writeln!( out , "{file} is fine" )?;
+     Ok( () )
 }
 
 /// Prints the settings as shell assignments, so that no script has to read YAML.
-fn shell(out: &mut dyn Write) -> Result<()> {
-    let (settings, _) = load()?;
-    let docker = settings.docker;
-    for (name, value) in [
-        ("address", settings.address),
-        ("port", settings.port.to_string()),
-        ("docker_bind_address", docker.bind_address),
-        ("docker_network", docker.network),
-        ("docker_subnet", docker.subnet),
-        ("docker_gateway", docker.gateway),
-        ("docker_memory", docker.memory.to_string()),
-        ("docker_cpus", docker.cpus),
-        ("docker_pids", docker.pids.to_string()),
-        ("docker_data_dir", docker.data_dir),
-    ] {
-        writeln!(out, "{name}={}", quote(&value))?;
-    }
-    Ok(())
+fn shell( out: &mut dyn Write ) -> Result<()> {
+     let ( settings , _ ) = load()?;
+     let docker = settings.docker;
+     for ( name , value ) in [
+          ( "address" , settings.address ) ,
+          ( "port" , settings.port.to_string() ) ,
+          ( "docker_bind_address" , docker.bind_address ) ,
+          ( "docker_network" , docker.network ) ,
+          ( "docker_subnet" , docker.subnet ) ,
+          ( "docker_gateway" , docker.gateway ) ,
+          ( "docker_memory" , docker.memory.to_string() ) ,
+          ( "docker_cpus" , docker.cpus ) ,
+          ( "docker_pids" , docker.pids.to_string() ) ,
+          ( "docker_data_dir" , docker.data_dir ) ,
+     ] {
+          writeln!( out , "{name}={}" , quote( &value ) )?;
+     }
+     Ok( () )
 }
 
 /// Makes a value safe to eval in a shell, whatever is in it.
-pub(super) fn quote(value: &str) -> String {
-    format!("'{}'", value.replace('\'', r"'\''"))
+pub( super ) fn quote( value: &str ) -> String {
+     format!( "'{}'" , value.replace( '\'' , r"'\''" ) )
 }

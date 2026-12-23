@@ -3,112 +3,112 @@ use std::time::Duration;
 use jiff::Timestamp;
 
 use super::Failure;
-use super::registry::{Input, is_verb_name};
+use super::registry::{ Input , is_verb_name };
 use crate::encryption::Uuid;
-use crate::json::{Json, Object};
+use crate::json::{ Json , Object };
 
 /// A request as it arrived, with what the way it came says about it. The
 /// dispatcher knows nothing else about HTTP.
-#[derive(Default)]
+#[ derive( Default ) ]
 pub struct Sent {
-    pub body: Vec<u8>,
-    /// The key from an `Authorization` header.
-    pub bearer: Option<String>,
-    /// The sign-in cookie, or nothing.
-    pub cookie: String,
-    /// What the browser says about where it came from.
-    pub origin: Option<String>,
-    /// Whether there was an `Idempotency-Key` header.
-    pub idempotency: bool,
-    /// What the browser calls itself, or nothing.
-    pub browser: String,
-    /// Whether it came in where only lambdas can. Then nothing but a call key is good.
-    pub from_lambda: bool,
-    /// Uses up one of the visitor's tries at a sign-in link. It gives how long to
-    /// wait if there is none left. It is missing where nothing is counted.
-    pub take_try: Option<Box<dyn Fn() -> Option<Duration> + Send>>,
+     pub body: Vec<u8> ,
+     /// The key from an `Authorization` header.
+     pub bearer: Option<String> ,
+     /// The sign-in cookie, or nothing.
+     pub cookie: String ,
+     /// What the browser says about where it came from.
+     pub origin: Option<String> ,
+     /// Whether there was an `Idempotency-Key` header.
+     pub idempotency: bool ,
+     /// What the browser calls itself, or nothing.
+     pub browser: String ,
+     /// Whether it came in where only lambdas can. Then nothing but a call key is good.
+     pub from_lambda: bool ,
+     /// Uses up one of the visitor's tries at a sign-in link. It gives how long to
+     /// wait if there is none left. It is missing where nothing is counted.
+     pub take_try: Option<Box<dyn Fn() -> Option<Duration> + Send>> ,
 }
 
-pub(super) struct Request {
-    pub verb: String,
-    pub input: Input,
-    pub key: Option<String>,
-    pub csrf: String,
-    pub action_id: Uuid,
-    pub deadline: Option<Timestamp>,
+pub( super ) struct Request {
+     pub verb: String ,
+     pub input: Input ,
+     pub key: Option<String> ,
+     pub csrf: String ,
+     pub action_id: Uuid ,
+     pub deadline: Option<Timestamp> ,
 }
 
 /// Checks everything about a request that does not depend on its verb. The ID is
 /// always one to answer with: the caller's if it could be read.
-pub(super) fn read(sent: &Sent) -> (Uuid, Result<Request, Failure>) {
-    let made = Uuid::random();
-    let mut fields = match Json::parse(&sent.body) {
-        Ok(Json::Object(fields)) => fields,
-        Ok(_) => return (made, Err(Failure::bad_request("The request is not an object."))),
-        Err(problem) => return (made, Err(Failure::bad_request(problem))),
-    };
-    match take_id(&mut fields, "request_id") {
-        Ok(id) => (id.unwrap_or(made), read_fields(sent, fields)),
-        Err(failure) => (made, Err(failure)),
-    }
+pub( super ) fn read( sent: &Sent ) -> ( Uuid , Result<Request , Failure> ) {
+     let made = Uuid::random();
+     let mut fields = match Json::parse( &sent.body ) {
+          Ok( Json::Object( fields ) ) => fields ,
+          Ok( _ ) => return ( made , Err( Failure::bad_request( "The request is not an object." ) ) ) ,
+          Err( problem ) => return ( made , Err( Failure::bad_request( problem ) ) ) ,
+     };
+     match take_id( &mut fields , "request_id" ) {
+          Ok( id ) => ( id.unwrap_or( made ) , read_fields( sent , fields ) ) ,
+          Err( failure ) => ( made , Err( failure ) ) ,
+     }
 }
 
-fn read_fields(sent: &Sent, mut fields: Object) -> Result<Request, Failure> {
-    if sent.idempotency || fields.contains_key("idempotency_key") {
-        return Err(Failure::not_supported("The host does not support idempotency keys yet."));
-    }
-    let action_id = take_id(&mut fields, "action_id")?.unwrap_or_else(Uuid::random);
-    let verb = take_text(&mut fields, "verb")?
-        .filter(|verb| is_verb_name(verb))
-        .ok_or_else(|| Failure::bad_request("verb must be a name such as docs.get."))?;
-    let key = match (take_text(&mut fields, "key")?, sent.bearer.clone()) {
-        (Some(one), Some(other)) if one != other => {
-            return Err(Failure::bad_request("The request has two different keys."));
-        }
-        (one, other) => one.or(other),
-    };
-    let csrf = take_text(&mut fields, "csrf")?.unwrap_or_default();
-    let deadline = take_text(&mut fields, "deadline")?.map(|text| read_time(&text)).transpose()?;
-    let input = match fields.remove("input") {
-        None | Some(Json::Null) => Input::default(),
-        Some(Json::Object(input)) => Input(input),
-        Some(_) => return Err(Failure::bad_request("input must be an object.")),
-    };
-    Ok(Request { verb, input, key, csrf, action_id, deadline })
+fn read_fields( sent: &Sent , mut fields: Object ) -> Result<Request , Failure> {
+     if sent.idempotency || fields.contains_key( "idempotency_key" ) {
+          return Err( Failure::not_supported( "The host does not support idempotency keys yet." ) );
+     }
+     let action_id = take_id( &mut fields , "action_id" )?.unwrap_or_else( Uuid::random );
+     let verb = take_text( &mut fields , "verb" )?
+          .filter( |verb| is_verb_name( verb ) )
+          .ok_or_else( || Failure::bad_request( "verb must be a name such as docs.get." ) )?;
+     let key = match ( take_text( &mut fields , "key" )? , sent.bearer.clone() ) {
+          ( Some( one ) , Some( other ) ) if one != other => {
+               return Err( Failure::bad_request( "The request has two different keys." ) );
+          }
+          ( one , other ) => one.or( other ) ,
+     };
+     let csrf = take_text( &mut fields , "csrf" )?.unwrap_or_default();
+     let deadline = take_text( &mut fields , "deadline" )?.map( |text| read_time( &text ) ).transpose()?;
+     let input = match fields.remove( "input" ) {
+          None | Some( Json::Null ) => Input::default() ,
+          Some( Json::Object( input ) ) => Input( input ) ,
+          Some( _ ) => return Err( Failure::bad_request( "input must be an object." ) ) ,
+     };
+     Ok( Request { verb , input , key , csrf , action_id , deadline } )
 }
 
 /// Reads an optional text. A null is the same as leaving it out.
-fn take_text(fields: &mut Object, name: &str) -> Result<Option<String>, Failure> {
-    match fields.remove(name) {
-        None | Some(Json::Null) => Ok(None),
-        Some(Json::Text(text)) => Ok(Some(text)),
-        Some(_) => Err(Failure::bad_request(&format!("{name} must be a text."))),
-    }
+fn take_text( fields: &mut Object , name: &str ) -> Result<Option<String> , Failure> {
+     match fields.remove( name ) {
+          None | Some( Json::Null ) => Ok( None ) ,
+          Some( Json::Text( text ) ) => Ok( Some( text ) ) ,
+          Some( _ ) => Err( Failure::bad_request( &format!( "{name} must be a text." ) ) ) ,
+     }
 }
 
-fn take_id(fields: &mut Object, name: &str) -> Result<Option<Uuid>, Failure> {
-    let parse = |text: String| {
-        text.parse()
-            .map_err(|_| Failure::bad_request(&format!("{name} must be a UUID in lowercase.")))
-    };
-    take_text(fields, name)?.map(parse).transpose()
+fn take_id( fields: &mut Object , name: &str ) -> Result<Option<Uuid> , Failure> {
+     let parse = |text: String| {
+          text.parse()
+               .map_err( |_| Failure::bad_request( &format!( "{name} must be a UUID in lowercase." ) ) )
+     };
+     take_text( fields , name )?.map( parse ).transpose()
 }
 
 /// Reads an RFC 3339 time in UTC. The parser takes more ways to write a time than
 /// that, so the shape is checked here.
-fn read_time(text: &str) -> Result<Timestamp, Failure> {
-    let start = text.strip_suffix('Z').or_else(|| text.strip_suffix("+00:00"));
-    let shaped = start.is_some_and(|start| {
-        start.len() >= 19
-            && start.bytes().enumerate().all(|(at, byte)| match at {
-                4 | 7 => byte == b'-',
-                10 => byte == b'T',
-                13 | 16 => byte == b':',
-                19 => byte == b'.',
-                _ => byte.is_ascii_digit(),
-            })
-    });
-    text.parse().ok().filter(|_| shaped).ok_or_else(|| {
-        Failure::bad_request("deadline must be a time in UTC such as 2026-12-22T17:00:30Z.")
-    })
+fn read_time( text: &str ) -> Result<Timestamp , Failure> {
+     let start = text.strip_suffix( 'Z' ).or_else( || text.strip_suffix( "+00:00" ) );
+     let shaped = start.is_some_and( |start| {
+          start.len() >= 19
+               && start.bytes().enumerate().all( |( at , byte )| match at {
+                    4 | 7 => byte == b'-' ,
+                    10 => byte == b'T' ,
+                    13 | 16 => byte == b':' ,
+                    19 => byte == b'.' ,
+                    _ => byte.is_ascii_digit() ,
+               } )
+     } );
+     text.parse().ok().filter( |_| shaped ).ok_or_else( || {
+          Failure::bad_request( "deadline must be a time in UTC such as 2026-12-22T17:00:30Z." )
+     } )
 }

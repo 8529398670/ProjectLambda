@@ -3,159 +3,159 @@
 
 use std::sync::Arc;
 
-use anyhow::{Context as _, Result};
+use anyhow::{ Context as _ , Result };
 
-use super::{App, Apps, paths};
+use super::{ App , Apps , paths };
 use crate::encryption::Uuid;
 use crate::json::Json;
-use crate::people::{Instance, Member};
-use crate::wire::{Call, Failure, Input, Kind, Reach, Registry, Verb};
+use crate::people::{ Instance , Member };
+use crate::wire::{ Call , Failure , Input , Kind , Reach , Registry , Verb };
 
 /// The one answer for every address that leads nowhere and every app that the person
 /// may not open, so that neither says whether there is such an app.
 fn nowhere() -> Failure {
-    Failure::not_found("There is nothing here that you can open.")
+     Failure::not_found( "There is nothing here that you can open." )
 }
 
 impl Apps {
-    /// Adds the verbs of this module.
-    pub fn register(self: &Arc<Self>, registry: &mut Registry) {
-        type Do = fn(&Apps, &mut Call, &Input) -> Result<Json>;
-        let verbs: [(&str, Do); 2] = [
-            ("apps.list", |apps, call, _| apps.home(call)),
-            ("session.open_page", Self::open_page),
-        ];
-        for (name, run) in verbs {
-            let apps = Arc::clone(self);
-            let verb =
-                Verb { name, callers: &[Kind::Session], changes: false, before_setup: false };
-            registry.add(verb, move |call, input| run(&apps, call, input));
-        }
-    }
+     /// Adds the verbs of this module.
+     pub fn register( self: &Arc<Self> , registry: &mut Registry ) {
+          type Do = fn( &Apps , &mut Call , &Input ) -> Result<Json>;
+          let verbs: [ ( &str , Do ); 2 ] = [
+               ( "apps.list" , |apps , call , _| apps.home( call ) ) ,
+               ( "session.open_page" , Self::open_page ) ,
+          ];
+          for ( name , run ) in verbs {
+               let apps = Arc::clone( self );
+               let verb =
+                    Verb { name , callers: &[ Kind::Session ] , changes: false , before_setup: false };
+               registry.add( verb , move |call , input| run( &apps , call , input ) );
+          }
+     }
 
-    /// Decides whether a person may open an app in one instance, and gives their
-    /// account there. Everything asks here, and nowhere else.
-    fn may_open(&self, person: Uuid, app: &App, instance: Uuid) -> Result<Option<Member>> {
-        if !app.instances.contains(&instance) {
-            return Ok(None);
-        }
-        self.people.member(person, instance)
-    }
+     /// Decides whether a person may open an app in one instance, and gives their
+     /// account there. Everything asks here, and nowhere else.
+     fn may_open( &self , person: Uuid , app: &App , instance: Uuid ) -> Result<Option<Member>> {
+          if !app.instances.contains( &instance ) {
+               return Ok( None );
+          }
+          self.people.member( person , instance )
+     }
 
-    /// Whether there is an instance in which a person may open an app.
-    fn may_open_any(&self, person: Uuid, app: &App) -> Result<bool> {
-        for instance in &app.instances {
-            if self.may_open(person, app, *instance)?.is_some() {
-                return Ok(true);
-            }
-        }
-        Ok(false)
-    }
+     /// Whether there is an instance in which a person may open an app.
+     fn may_open_any( &self , person: Uuid , app: &App ) -> Result<bool> {
+          for instance in &app.instances {
+               if self.may_open( person , app , *instance )?.is_some() {
+                    return Ok( true );
+               }
+          }
+          Ok( false )
+     }
 
-    fn home(&self, call: &Call) -> Result<Json> {
-        let person = call.signed_in()?.person;
-        let mut shown = Vec::new();
-        for app in self.list() {
-            if app.listed && self.may_open_any(person, &app)? {
-                shown.push(app);
-            }
-        }
-        shown.sort_by_key(|app| app.name.to_lowercase());
-        let items = shown.iter().map(|app| {
-            Json::object([
-                ("name", app.name.as_str().into()),
-                ("slug", app.slug.as_str().into()),
-                ("icon", app.icon.clone().into()),
-                ("color", app.color.clone().into()),
-                ("description", app.description.clone().into()),
-            ])
-        });
-        Ok(Json::object([("items", Json::List(items.collect()))]))
-    }
+     fn home( &self , call: &Call ) -> Result<Json> {
+          let person = call.signed_in()?.person;
+          let mut shown = Vec::new();
+          for app in self.list() {
+               if app.listed && self.may_open_any( person , &app )? {
+                    shown.push( app );
+               }
+          }
+          shown.sort_by_key( |app| app.name.to_lowercase() );
+          let items = shown.iter().map( |app| {
+               Json::object( [
+                    ( "name" , app.name.as_str().into() ) ,
+                    ( "slug" , app.slug.as_str().into() ) ,
+                    ( "icon" , app.icon.clone().into() ) ,
+                    ( "color" , app.color.clone().into() ) ,
+                    ( "description" , app.description.clone().into() ) ,
+               ] )
+          } );
+          Ok( Json::object( [ ( "items" , Json::List( items.collect() ) ) ] ) )
+     }
 
-    /// Finds the page of an address and gives a key for it.
-    fn open_page(&self, call: &mut Call, input: &Input) -> Result<Json> {
-        let signed_in = call.signed_in()?;
-        let path = input.text("path")?;
-        let time_zone = input.optional_text("time_zone")?;
+     /// Finds the page of an address and gives a key for it.
+     fn open_page( &self , call: &mut Call , input: &Input ) -> Result<Json> {
+          let signed_in = call.signed_in()?;
+          let path = input.text( "path" )?;
+          let time_zone = input.optional_text( "time_zone" )?;
 
-        let address = paths::read(path).ok_or_else(nowhere)?;
-        let app = self.find(address.slug).ok_or_else(nowhere)?;
-        let instance = self.instance_of(&app, address.instance)?;
-        let member = self.may_open(signed_in.person, &app, instance.id)?.ok_or_else(nowhere)?;
-        let (path, page, view) = paths::find(&app.pages, address.rest).ok_or_else(nowhere)?;
+          let address = paths::read( path ).ok_or_else( nowhere )?;
+          let app = self.find( address.slug ).ok_or_else( nowhere )?;
+          let instance = self.instance_of( &app , address.instance )?;
+          let member = self.may_open( signed_in.person , &app , instance.id )?.ok_or_else( nowhere )?;
+          let ( path , page , view ) = paths::find( &app.pages , address.rest ).ok_or_else( nowhere )?;
 
-        let time_zone = match time_zone {
-            Some(name) => self.people.save_time_zone(signed_in.person, name)?,
-            None => None,
-        };
-        let member = Member { time_zone: time_zone.unwrap_or(member.time_zone), ..member };
-        let reach = Reach {
-            instance: instance.id,
-            account: member.id,
-            collections: page.collections.clone(),
-            lambdas: page.lambdas.clone(),
-            repo: page.repo().to_owned(),
-        };
-        let (key, ends) = self.people.new_page_key(signed_in.session, reach);
-        // Last, because an answer that fails takes no cookie along.
-        self.people.renew(call)?;
-        let base = if app.instances.first() == Some(&instance.id) {
-            format!("/{}", app.slug)
-        } else {
-            format!("/{}/~{}", app.slug, instance.short_name)
-        };
-        let secret = self.people.page_file_secret(signed_in.session, page.id);
-        Ok(Json::object([
-            (
-                "app",
-                Json::object([
-                    ("name", app.name.as_str().into()),
-                    ("slug", app.slug.as_str().into()),
-                    ("icon", app.icon.clone().into()),
-                ]),
-            ),
-            ("instance", instance.to_json()),
-            ("base", base.into()),
-            ("page", path.into()),
-            // So that the shell knows which addresses belong to another page.
-            ("pages", app.pages.keys().cloned().collect::<Vec<_>>().into()),
-            ("view", view.into()),
-            ("files", format!("/_host/files/{secret}/").into()),
-            ("key", key.into()),
-            ("key_ends", ends.into()),
-            ("text", Json::Object(page.texts.clone())),
-            ("me", Json::object(member.fields())),
-        ]))
-    }
+          let time_zone = match time_zone {
+               Some( name ) => self.people.save_time_zone( signed_in.person , name )? ,
+               None => None ,
+          };
+          let member = Member { time_zone: time_zone.unwrap_or( member.time_zone ) , ..member };
+          let reach = Reach {
+               instance: instance.id ,
+               account: member.id ,
+               collections: page.collections.clone() ,
+               lambdas: page.lambdas.clone() ,
+               repo: page.repo().to_owned() ,
+          };
+          let ( key , ends ) = self.people.new_page_key( signed_in.session , reach );
+          // Last, because an answer that fails takes no cookie along.
+          self.people.renew( call )?;
+          let base = if app.instances.first() == Some( &instance.id ) {
+               format!( "/{}" , app.slug )
+          } else {
+               format!( "/{}/~{}" , app.slug , instance.short_name )
+          };
+          let secret = self.people.page_file_secret( signed_in.session , page.id );
+          Ok( Json::object( [
+               (
+                    "app" ,
+                    Json::object( [
+                         ( "name" , app.name.as_str().into() ) ,
+                         ( "slug" , app.slug.as_str().into() ) ,
+                         ( "icon" , app.icon.clone().into() ) ,
+                    ] ) ,
+               ) ,
+               ( "instance" , instance.to_json() ) ,
+               ( "base" , base.into() ) ,
+               ( "page" , path.into() ) ,
+               // So that the shell knows which addresses belong to another page.
+               ( "pages" , app.pages.keys().cloned().collect::<Vec<_>>().into() ) ,
+               ( "view" , view.into() ) ,
+               ( "files" , format!( "/_host/files/{secret}/" ).into() ) ,
+               ( "key" , key.into() ) ,
+               ( "key_ends" , ends.into() ) ,
+               ( "text" , Json::Object( page.texts.clone() ) ) ,
+               ( "me" , Json::object( member.fields() ) ) ,
+          ] ) )
+     }
 
-    /// The instance that an address names, or the first one of the app.
-    fn instance_of(&self, app: &App, name: Option<&str>) -> Result<Arc<Instance>> {
-        let Some(name) = name else {
-            let first = app.instances.first().context("an app has no instance")?;
-            return self.people.instance(*first).context("an instance is gone");
-        };
-        let mut all = app.instances.iter().filter_map(|id| self.people.instance(*id));
-        Ok(all.find(|instance| instance.short_name == name).ok_or_else(nowhere)?)
-    }
+     /// The instance that an address names, or the first one of the app.
+     fn instance_of( &self , app: &App , name: Option<&str> ) -> Result<Arc<Instance>> {
+          let Some( name ) = name else {
+               let first = app.instances.first().context( "an app has no instance" )?;
+               return self.people.instance( *first ).context( "an instance is gone" );
+          };
+          let mut all = app.instances.iter().filter_map( |id| self.people.instance( *id ) );
+          Ok( all.find( |instance| instance.short_name == name ).ok_or_else( nowhere )? )
+     }
 
-    /// Gives the page whose files the secret in an address opens. The session has to
-    /// be alive still, and its person has to be able to open an app with the page.
-    ///
-    /// # Errors
-    ///
-    /// Those of the disk.
-    pub fn page_of_secret(&self, secret: &str) -> Result<Option<Uuid>> {
-        let Some((session, page)) = self.people.read_page_file_secret(secret) else {
-            return Ok(None);
-        };
-        let Some(person) = self.people.person_of(session)? else { return Ok(None) };
-        for app in self.list() {
-            let has_it = app.pages.values().any(|one| one.id == page);
-            if has_it && self.may_open_any(person, &app)? {
-                return Ok(Some(page));
-            }
-        }
-        Ok(None)
-    }
+     /// Gives the page whose files the secret in an address opens. The session has to
+     /// be alive still, and its person has to be able to open an app with the page.
+     ///
+     /// # Errors
+     ///
+     /// Those of the disk.
+     pub fn page_of_secret( &self , secret: &str ) -> Result<Option<Uuid>> {
+          let Some( ( session , page ) ) = self.people.read_page_file_secret( secret ) else {
+               return Ok( None );
+          };
+          let Some( person ) = self.people.person_of( session )? else { return Ok( None ) };
+          for app in self.list() {
+               let has_it = app.pages.values().any( |one| one.id == page );
+               if has_it && self.may_open_any( person , &app )? {
+                    return Ok( Some( page ) );
+               }
+          }
+          Ok( None )
+     }
 }
