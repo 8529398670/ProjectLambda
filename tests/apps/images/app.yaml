@@ -1,0 +1,5 @@
+name: Images
+slug: images
+icon: check
+pages:
+  /: images/pages/start

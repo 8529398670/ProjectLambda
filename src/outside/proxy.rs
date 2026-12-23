@@ -22,13 +22,13 @@ use hyper::upgrade::on as upgraded;
 use hyper::{ HeaderMap , Method , Request , Response , StatusCode , Uri , Version , client , server };
 use hyper_util::rt::{ TokioIo , TokioTimer };
 use tokio::io::{ AsyncRead , AsyncReadExt as _ , AsyncWrite , AsyncWriteExt as _ , copy , join , split };
-use tokio::net::TcpStream;
 use tokio::sync::OwnedSemaphorePermit;
 use tokio::time::timeout;
 
 use super::hello::{ FIRST_BYTE , Hello , read };
 use super::hosts::read_port;
-use super::{ Outside , Target };
+use super::meter::Metered;
+use super::{ Outside , Target , Whose };
 use crate::config::is_host_name;
 use crate::encryption::Uuid;
 
@@ -145,8 +145,8 @@ impl Client {
 			return Err( Refusal::new( StatusCode::SERVICE_UNAVAILABLE , text ) );
 		}
 		let target = self.target_of( &request )?;
-		self.check( &target )?;
-		let stream = self.outside.connect( &target ).await?;
+		let whose = self.check( &target )?;
+		let stream = Metered::new( self.outside.connect( &target ).await? , whose );
 		if request.method() != Method::CONNECT {
 			return self.forward( request , &target , stream ).await;
 		}
@@ -204,17 +204,17 @@ impl Client {
 		) ) )
 	}
 
-	fn check( &self , target: &Target ) -> Result<() , Refusal> {
+	fn check( &self , target: &Target ) -> Result<Arc<Whose> , Refusal> {
 		let whose = self.outside.exits.find( self.from ).ok_or_else( || {
 			Refusal::new( StatusCode::FORBIDDEN , "this sandbox has ended".to_owned() )
 		} )?;
 		if whose.hosts.have( &target.name , target.port ) {
-			return Ok( () );
+			return Ok( whose );
 		}
 		Err( Refusal::told( format!(
-			"site_not_allowed: {} is not in allowed_hosts of {}" ,
+			"site_not_allowed: {} is not in {}" ,
 			target.to_string().trim_end_matches( ":443" ) ,
-			whose.name
+			whose.list
 		) ) )
 	}
 
@@ -223,7 +223,7 @@ impl Client {
 		&self ,
 		mut request: Request<Incoming> ,
 		target: &Target ,
-		stream: TcpStream ,
+		stream: Metered ,
 	) -> Result<Response<Body> , Refusal> {
 		let failed = |_| {
 			let text = format!( "{} gave no answer that can be read" , target.name );
@@ -281,7 +281,7 @@ impl Client {
 	async fn dig(
 		self ,
 		mut inside: impl AsyncRead + AsyncWrite + Unpin + Send + 'static ,
-		mut there: TcpStream ,
+		mut there: Metered ,
 	) {
 		let Some( target ) = &self.tunnel else { return };
 		let mut first = Vec::new();

@@ -1,5 +1,6 @@
 //! The first program in a virtual machine. It sets the machine up, runs the lambda's
-//! `main` as an ordinary user, and passes its bytes to the host and back.
+//! `main` as an ordinary user, and passes its bytes to the host and back. In the machine of a
+//! build it runs the program that builds an image, as root.
 
 mod doors;
 mod machine;
@@ -14,7 +15,8 @@ use std::sync::{ Arc , Mutex , PoisonError };
 use std::thread;
 
 use link::frame::{ self , Kind };
-use link::{ Ended , FRAMES_PORT , Settings };
+use link::{ Ended , FRAMES_PORT , HOST_PORT , OUTSIDE_PORT , Settings };
+use rustix::fs::sync;
 use rustix::process::{ Pid , WaitOptions , WaitStatus , wait };
 use rustix::system::{ RebootCommand , reboot };
 
@@ -22,6 +24,9 @@ use machine::Group;
 
 /// The user that the lambda runs as.
 const USER: u32 = 1000;
+
+/// What builds an image, from docker/builder/.
+const BUILDER: &str = "/usr/local/bin/build-image";
 
 type Link = Arc<Mutex<UnixStream>>;
 
@@ -58,24 +63,29 @@ fn run( link: &mut UnixStream , to_host: &Link ) -> io::Result<Ended> {
 	let watched = Arc::clone( &group );
 	thread::spawn( move || watched.watch() );
 	sys::bring_up_loopback().map_err( |error| machine::what( "the loopback address" , error ) )?;
-	doors::open()?;
-	machine::enter()?;
+	let is_build = machine::is_build();
+	// A build has no call, so it has nothing to ask the host for.
+	doors::open( if is_build { &[ OUTSIDE_PORT ] } else { &[ HOST_PORT , OUTSIDE_PORT ] } )?;
+	let ( program , folder ) =
+		if is_build { ( BUILDER , "/context" ) } else { ( "/lambda/main" , "/lambda" ) };
+	machine::enter( program )?;
 
-	let mut command = Command::new( "/lambda/main" );
+	let mut command = Command::new( program );
 	command
-		.current_dir( "/lambda" )
+		.current_dir( folder )
 		.env_clear()
 		.env( "PATH" , "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" )
 		.env( "LANG" , "C.UTF-8" )
 		.envs( &settings.env )
 		.envs( [ ( "HOME" , "/tmp" ) , ( "TMPDIR" , "/tmp" ) ] )
 		.envs( doors::variables() )
-		.uid( USER )
-		.gid( USER )
 		.stdin( Stdio::piped() )
 		.stdout( Stdio::piped() )
 		.stderr( Stdio::piped() );
-	machine::give_up_rights()?;
+	if !is_build {
+		command.uid( USER ).gid( USER );
+		machine::give_up_rights()?;
+	}
 	// A new process starts in the group of the one that made it.
 	group.enter()?;
 	let started = command.spawn();
@@ -94,6 +104,10 @@ fn run( link: &mut UnixStream , to_host: &Link ) -> io::Result<Ended> {
 	group.kill()?;
 	for output in outputs.into_iter().flatten() {
 		let _ = output.join();
+	}
+	if is_build {
+		// Its two disks are used again after this machine.
+		sync();
 	}
 	Ok( report( &group , status ) )
 }

@@ -21,7 +21,8 @@ use projectlambda::locks::{ LockVerbs , MOST_WAITING };
 use projectlambda::logs::Logs;
 use projectlambda::outside::{ MOST_LOOKUPS , Outside };
 use projectlambda::people::{ self , People };
-use projectlambda::pieces::Pieces;
+use projectlambda::pieces::{ PieceKind , Pieces };
+use projectlambda::releases::{ self , Builder , Images , Report };
 use projectlambda::retries::{ self , Retries };
 use projectlambda::runner::{ FirecrackerRunner , ProcessRunner , Runner };
 use projectlambda::sandboxes::Sandboxes;
@@ -60,6 +61,8 @@ fn run( arguments: &[ &str ] ) -> Result<()> {
 		[ "health" ] => check_health( config::load()?.0.port ) ,
 		[ "owner-link" ] => owner_link() ,
 		[ "add-app" , file ] => add_app( file , out ) ,
+		[ "build" , lambda ] => build( lambda , false , out ) ,
+		[ "build" , lambda , "--fresh" ] => build( lambda , true , out ) ,
 		[ "version" ] => Ok( writeln!( out , "{COMMIT}" )? ) ,
 		[ "help" | "-h" | "--help" ] => usage( out ) ,
 		// A mistyped command must not start the host by accident.
@@ -78,6 +81,10 @@ fn usage( out: &mut dyn Write ) -> Result<()> {
   host health                  check that the host on this machine is up
   host owner-link              print a sign-in link for the owner; the host has to be running
   host add-app <file>          add an app, or replace the one with the same slug; the host has
+                               to be running
+  host build <lambda> [--fresh]
+                               build the image of a lambda such as tools/lambdas/send-report from
+                               its Dockerfile; --fresh downloads everything again; the host has
                                to be running
 {}  host version                 print the commit it was built from
 " ,
@@ -112,6 +119,21 @@ fn add_app( file: &str , out: &mut dyn Write ) -> Result<()> {
 	Ok( () )
 }
 
+fn build( lambda: &str , is_fresh: bool , out: &mut dyn Write ) -> Result<()> {
+	let ( settings , _ ) = config::load()?;
+	eprintln!( "Building {lambda}. This can take some minutes" );
+	let report = control::build( &settings.control_dir , lambda , is_fresh )?;
+	write!( out , "{}" , report.log )?;
+	for refused in report.refused {
+		writeln!( out , "{refused}" )?;
+	}
+	if let Some( problem ) = report.problem {
+		bail!( "{lambda} is not built: {problem}" );
+	}
+	writeln!( out , "Built {lambda} in {:.1} s" , report.took.as_secs_f64() )?;
+	Ok( () )
+}
+
 fn serve() -> Result<()> {
 	log::hide_panics();
 	let ( settings , warnings ) = config::load()?;
@@ -141,7 +163,15 @@ fn serve() -> Result<()> {
 	let has_sandboxes = settings.sandboxes.runner == RunnerKind::Firecracker;
 	let runner: Arc<dyn Runner> = if has_sandboxes {
 		let versions = pieces.iter().filter_map( |piece| piece.version ).collect();
-		Arc::new( FirecrackerRunner::new( link.clone() , COMMIT , versions ) )
+		let images = Arc::new( Images::open( Arc::clone( &people ) , &versions )? );
+		for piece in pieces.iter().filter( |piece| piece.has_dockerfile ) {
+			if piece.version.is_some_and( |version| images.find( version ).is_none() ) {
+				log!( "[pieces] {0} cannot run yet. Build it with: host build {0}" , piece.name );
+			}
+		}
+		let repos = settings.repos.iter().map( |repo| repo.name.as_str() );
+		let most = settings.images;
+		Arc::new( FirecrackerRunner::new( link.clone() , COMMIT , versions , repos , images , most ) )
 	} else {
 		Arc::new( ProcessRunner::default() )
 	};
@@ -152,6 +182,12 @@ fn serve() -> Result<()> {
 		Arc::clone( &people ) ,
 		pieces.iter() ,
 	)?;
+	let build_settings = releases::Settings {
+		builds: settings.builds.clone() ,
+		data_dir: settings.data_dir.clone() ,
+		disk: settings.disk ,
+	};
+	let builder = Builder::new( build_settings , Arc::clone( &runner ) , Arc::clone( &sandboxes ) );
 	let mut files = Files::read( OWN_FILES )?;
 	files.add_pages( &pieces )?;
 	let apps = Arc::new( Apps::open( &settings.data_dir , Arc::clone( &people ) , pieces )? );
@@ -235,6 +271,14 @@ fn serve() -> Result<()> {
 					Json::object( [ ( "problems" , lines.into() ) ] )
 				}
 			} ) ,
+			Command::Build { lambda , is_fresh } => {
+				let found = adder.pieces().find( &lambda , PieceKind::Lambda );
+				let report = found.map_or_else(
+					|problem| Report { problem: Some( problem ) , ..Report::default() } ,
+					|lambda| builder.build( lambda , is_fresh ) ,
+				);
+				Ok( report.into() )
+			}
 		} )?;
 		log!( "[start] {}, port {}, commit {COMMIT}" , settings.address , settings.port );
 		if !has_sandboxes {

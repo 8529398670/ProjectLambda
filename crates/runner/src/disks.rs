@@ -2,21 +2,48 @@
 //!
 //! The ones with code are squashfs, which nothing can write to, whoever tries. The
 //! scratch disks are ext4. What is on them is encrypted by the machine that has it.
+//!
+//! A build has two more: its cache, which stays for the next build if this one ends well, and
+//! one without a file system, where the finished files go. Both are among the scratch disks
+//! while it runs, so nothing is left of a build that was cut short.
 
 use std::fs::{ self , File };
 use std::io;
 use std::os::unix::fs::MetadataExt as _;
 use std::path::{ Path , PathBuf };
 use std::process::Stdio;
+use std::time::Duration;
 
 use anyhow::{ Context as _ , Result , bail , ensure };
 use link::{ Disk , is_id };
 use tokio::io::{ AsyncRead , AsyncReadExt as _ , AsyncWriteExt as _ };
 use tokio::process::Command;
 use tokio::sync::Semaphore;
+use tokio::time::timeout;
 
 /// How many are made at the same time.
 const AT_ONCE: usize = 2;
+
+/// The longest that one takes. The tar file of an image can hold anything, also files that say
+/// they are larger than any disk.
+const LONGEST: Duration = Duration::from_secs( 5 * 60 );
+
+/// What a disk can take besides the size of its tar file. What does not get any smaller has
+/// lists of its parts too.
+const SPARE: u64 = 16 * 1024 * 1024;
+
+/// The ends of the names of the two kinds of files that stay.
+const CODE: &str = "squashfs";
+const CACHE: &str = "ext4";
+
+/// Whose the files on a disk are.
+#[ derive( Clone , Copy , Debug , PartialEq , Eq ) ]
+enum Owner {
+	/// All belong to root, whatever the tar file says.
+	Root ,
+	/// As the tar file says.
+	Same ,
+}
 
 pub struct Disks {
 	disks: PathBuf ,
@@ -60,7 +87,7 @@ impl Disks {
 
 	fn path( &self , id: &str ) -> Result<PathBuf> {
 		ensure!( is_id( id ) , "{id:?} cannot be the ID of a disk" );
-		Ok( self.disks.join( format!( "{id}.squashfs" ) ) )
+		Ok( self.disks.join( format!( "{id}.{CODE}" ) ) )
 	}
 
 	/// Makes a disk from a tar file of `size` bytes. One with the same ID stays until
@@ -70,10 +97,36 @@ impl Disks {
 	///
 	/// The tar file is broken or cut short, or the machine's disk is full.
 	pub async fn make( &self , id: &str , from: impl AsyncRead + Unpin , size: u64 ) -> Result<()> {
+		self.make_for( id , from , size , Owner::Root ).await
+	}
+
+	/// Makes the disk of an image from the first `size` bytes of a file, which are a tar file.
+	/// It has the system of a lambda, so its files keep their owners.
+	///
+	/// # Errors
+	///
+	/// As `make`.
+	pub async fn make_image( &self , id: &str , from: &Path , size: u64 ) -> Result<()> {
+		let file = tokio::fs::File::open( from ).await?;
+		ensure!(
+			size <= file.metadata().await?.len() ,
+			"the finished files are larger than their disk"
+		);
+		self.make_for( id , file , size , Owner::Same ).await
+	}
+
+	async fn make_for(
+		&self ,
+		id: &str ,
+		from: impl AsyncRead + Unpin ,
+		size: u64 ,
+		owner: Owner ,
+	) -> Result<()> {
 		let path = self.path( id )?;
 		let _turn = self.making.acquire().await?;
 		let part = path.with_extension( "part" );
-		let made = pack( &part , from , size ).await;
+		let made = timeout( LONGEST , pack( &part , from , size , owner ) ).await;
+		let made = made.unwrap_or_else( |_| bail!( "a disk took too long to make" ) );
 		if made.is_err() {
 			let _ = fs::remove_file( &part );
 		}
@@ -86,10 +139,9 @@ impl Disks {
 	///
 	/// It is there and stays there.
 	pub fn delete( &self , id: &str ) -> Result<()> {
-		match fs::remove_file( self.path( id )? ) {
-			Err( error ) if error.kind() != io::ErrorKind::NotFound => Err( error.into() ) ,
-			_ => Ok( () ) ,
-		}
+		let path = self.path( id )?;
+		remove( &path )?;
+		Ok( remove( &path.with_extension( CACHE ) )? )
 	}
 
 	/// # Errors
@@ -100,7 +152,8 @@ impl Disks {
 		for entry in fs::read_dir( &self.disks )? {
 			let entry = entry?;
 			let name = entry.file_name();
-			let id = name.to_str().and_then( |name| name.strip_suffix( ".squashfs" ) );
+			let id = name.to_str().and_then( |name| name.rsplit_once( '.' ) );
+			let id = id.filter( |( _ , end )| [ CODE , CACHE ].contains( end ) ).map( |( id , _ )| id );
 			// It can be deleted right now.
 			if let ( Some( id ) , Ok( about ) ) = ( id , entry.metadata() ) {
 				disks.push( Disk { id: id.to_owned() , bytes: about.blocks() * 512 } );
@@ -116,19 +169,55 @@ impl Disks {
 	///
 	/// The size is too small, or the machine's disk is full.
 	pub async fn scratch( &self , id: &str , size: u64 ) -> Result<Scratch> {
-		let scratch = Scratch( self.scratch.join( id ) );
+		let scratch = self.empty( id , size )?;
+		format( &scratch , "encrypt,^has_journal" ).await?;
+		Ok( scratch )
+	}
+
+	/// The disk with the cache of a build. It is the one with this name, which is gone from
+	/// there until it is kept again, or an empty one.
+	///
+	/// # Errors
+	///
+	/// As `scratch`.
+	pub async fn cache( &self , name: Option<&str> , id: &str , size: u64 ) -> Result<Scratch> {
+		if let Some( name ) = name {
+			let path = self.path( name )?.with_extension( CACHE );
+			if fs::metadata( &path ).is_ok_and( |about| about.len() == size ) {
+				let scratch = Scratch( self.scratch.join( format!( "{id}-cache" ) ) );
+				fs::rename( &path , &scratch.0 )?;
+				return Ok( scratch );
+			}
+			remove( &path )?;
+		}
+		let scratch = self.empty( &format!( "{id}-cache" ) , size )?;
+		// With a journal, because it is not unmounted before the machine ends.
+		format( &scratch , "has_journal" ).await?;
+		Ok( scratch )
+	}
+
+	/// Keeps a cache for the next build.
+	///
+	/// # Errors
+	///
+	/// The name cannot be one.
+	pub fn keep_cache( &self , cache: &Scratch , name: &str ) -> Result<()> {
+		Ok( fs::rename( &cache.0 , self.path( name )?.with_extension( CACHE ) )? )
+	}
+
+	/// The disk for the finished files of a build.
+	///
+	/// # Errors
+	///
+	/// The machine's disk is full.
+	pub fn out( &self , id: &str , size: u64 ) -> Result<Scratch> {
+		self.empty( &format!( "{id}-out" ) , size )
+	}
+
+	fn empty( &self , name: &str , size: u64 ) -> Result<Scratch> {
+		let scratch = Scratch( self.scratch.join( name ) );
 		// It takes no room before something is written.
 		File::create_new( &scratch.0 )?.set_len( size )?;
-		let done = Command::new( "mke2fs" )
-			.args( [ "-q" , "-F" , "-t" , "ext4" , "-b" , "4096" , "-m" , "0" ] )
-			.args( [ "-O" , "encrypt,^has_journal" , "-E" , "lazy_itable_init=1,root_owner=0:0" ] )
-			.arg( &scratch.0 )
-			.stdin( Stdio::null() )
-			.kill_on_drop( true )
-			.output()
-			.await
-			.context( "mke2fs" )?;
-		ensure!( done.status.success() , "mke2fs: {}" , end_of( &done.stderr ) );
 		Ok( scratch )
 	}
 
@@ -152,19 +241,62 @@ impl Scratch {
 
 impl Drop for Scratch {
 	fn drop( &mut self ) {
-		if let Err( error ) = fs::remove_file( &self.0 ) {
+		// The cache of a build can have been kept.
+		if let Err( error ) = remove( &self.0 ) {
 			eprintln!( "[error] {} is still there: {error}" , self.0.display() );
 		}
 	}
 }
 
-async fn pack( to: &Path , from: impl AsyncRead + Unpin , size: u64 ) -> Result<()> {
-	match fs::remove_file( to ) {
-		Err( error ) if error.kind() != io::ErrorKind::NotFound => return Err( error.into() ) ,
-		_ => {}
+/// Removes a file that can be gone already.
+fn remove( path: &Path ) -> io::Result<()> {
+	match fs::remove_file( path ) {
+		Err( error ) if error.kind() != io::ErrorKind::NotFound => Err( error ) ,
+		_ => Ok( () ) ,
 	}
-	let mut child = Command::new( "sqfstar" )
-		.args( [ "-quiet" , "-no-progress" , "-all-root" , "-no-xattrs" ] )
+}
+
+async fn format( disk: &Scratch , features: &str ) -> Result<()> {
+	let done = Command::new( "mke2fs" )
+		.args( [ "-q" , "-F" , "-t" , "ext4" , "-b" , "4096" , "-m" , "0" ] )
+		.args( [ "-O" , features , "-E" , "lazy_itable_init=1,root_owner=0:0" ] )
+		.arg( &disk.0 )
+		.stdin( Stdio::null() )
+		.kill_on_drop( true )
+		.output()
+		.await
+		.context( "mke2fs" )?;
+	ensure!( done.status.success() , "mke2fs: {}" , end_of( &done.stderr ) );
+	Ok( () )
+}
+
+async fn pack( to: &Path , from: impl AsyncRead + Unpin , size: u64 , owner: Owner ) -> Result<()> {
+	remove( to )?;
+	let owners: &[ &str ] = match owner {
+		Owner::Root => &[ "-all-root" ] ,
+		// These are for folders that the tar file does not have itself.
+		Owner::Same => &[
+			"-root-mode" ,
+			"0755" ,
+			"-root-uid" ,
+			"0" ,
+			"-root-gid" ,
+			"0" ,
+			"-default-mode" ,
+			"0755" ,
+			"-default-uid" ,
+			"0" ,
+			"-default-gid" ,
+			"0" ,
+		] ,
+	};
+	// The limit is in blocks of 512 bytes.
+	let most = ( size + size / 8 + SPARE ) / 512;
+	let mut child = Command::new( "sh" )
+		.args( [ "-c" , "ulimit -f \"$0\" && exec sqfstar \"$@\"" ] )
+		.arg( most.to_string() )
+		.args( [ "-quiet" , "-no-progress" , "-no-xattrs" ] )
+		.args( owners )
 		.args( [ "-comp" , "zstd" , "-Xcompression-level" , "3" , "-processors" , "1" , "-mem" , "64M" ] )
 		.arg( to )
 		.stdin( Stdio::piped() )
@@ -186,7 +318,11 @@ async fn pack( to: &Path , from: impl AsyncRead + Unpin , size: u64 ) -> Result<
 		bail!( "sqfstar: {}" , end_of( &done.stderr ) );
 	}
 	// It takes a file that was cut off between two entries for a whole one.
-	ensure!( copied? == size , "the tar file was cut short" );
+	match copied {
+		// It stops at the mark for the end, and an image can have more after that.
+		Err( error ) if owner == Owner::Same && error.kind() == io::ErrorKind::BrokenPipe => {}
+		copied => ensure!( copied? == size , "the tar file was cut short" ) ,
+	}
 	File::open( to )?.sync_all()?;
 	Ok( () )
 }

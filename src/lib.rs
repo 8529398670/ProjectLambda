@@ -23,6 +23,7 @@ pub mod owner;
 pub mod people;
 pub mod pieces;
 pub mod query;
+pub mod releases;
 pub mod retries;
 pub mod room;
 pub mod runner;

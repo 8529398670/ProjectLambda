@@ -26,6 +26,12 @@ RUN --mount=type=cache,id=projectlambda-cargo,target=/usr/local/cargo/registry,s
 FROM alpine:3.24 AS root
 RUN apk add --no-cache python3 && mkdir /lambda /scratch
 
+# The system that builds the images of the others.
+FROM alpine:3.24 AS builder
+RUN apk add --no-cache buildah jq netavark tar && mkdir -p /context /var/lib/containers
+COPY docker/builder/registries.conf docker/builder/storage.conf /etc/containers/
+COPY docker/builder/build-image /usr/local/bin/build-image
+
 FROM alpine:3.24 AS disks
 RUN apk add --no-cache squashfs-tools
 COPY --from=parts . /download/
@@ -36,6 +42,8 @@ RUN mkdir /parts && cd /download \
 COPY --from=root / /root-disk/
 # Not compressed, so that nothing has to be unpacked when a machine starts.
 RUN mksquashfs /root-disk /parts/root.squashfs -quiet -no-progress -no-xattrs -noI -noD -noF -noX
+COPY --from=builder / /builder-disk/
+RUN mksquashfs /builder-disk /parts/builder.squashfs -quiet -no-progress -no-xattrs -comp zstd
 
 FROM alpine:3.24 AS runner
 # The big parts come first, so that most builds change only the last layer.

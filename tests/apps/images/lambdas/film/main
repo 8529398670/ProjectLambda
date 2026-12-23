@@ -1,0 +1,17 @@
+#!/usr/bin/env python3
+"""Makes a film with ffmpeg and gives back how many pictures are in it."""
+
+import json
+import subprocess
+import sys
+
+import humanize
+
+seconds = json.load( sys.stdin )[ "input" ][ "seconds" ]
+source = f"testsrc=duration={seconds}:size=64x64:rate=10"
+make = [ "ffmpeg" , "-v" , "error" , "-f" , "lavfi" , "-i" , source , "-c:v" , "mpeg4" , "-f" , "matroska" , "-" ]
+film = subprocess.run( make , check=True , stdout=subprocess.PIPE ).stdout
+count = [ "ffprobe" , "-v" , "error" , "-count_frames" , "-show_entries" , "stream=nb_read_frames" ]
+count += [ "-of" , "csv=p=0" , "-" ]
+pictures = subprocess.run( count , check=True , input=film , stdout=subprocess.PIPE ).stdout
+json.dump( { "result": humanize.intcomma( int( pictures.decode().strip( ",\n" ) ) ) } , sys.stdout )

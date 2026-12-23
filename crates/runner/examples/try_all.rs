@@ -4,10 +4,11 @@
 
 use std::collections::BTreeMap;
 use std::fs;
+use std::hash::{ DefaultHasher , Hasher as _ };
 use std::io::{ self , BufRead as _ , BufReader , Read as _ , Write as _ };
 use std::os::unix::fs::{ MetadataExt as _ , PermissionsExt as _ };
 use std::os::unix::net::{ UnixListener , UnixStream };
-use std::path::Path;
+use std::path::{ Path , PathBuf };
 use std::process::ExitCode;
 use std::sync::{ Arc , Mutex };
 use std::thread;
@@ -15,7 +16,9 @@ use std::time::{ Duration , Instant , SystemTime , UNIX_EPOCH };
 
 use link::client::{ Client , Input , Machine , Said };
 use link::pack::pack;
-use link::{ Arrived , Door , Ended , HOST_SOCKET , Open , RUNNER_SOCKET , Start , receive , send };
+use link::{
+	Arrived , Build , Door , Ended , Finished , HOST_SOCKET , Open , RUNNER_SOCKET , Start , receive , send ,
+};
 use runner::{ COMMIT , LINK };
 use serde_json::{ Value , json };
 
@@ -61,11 +64,20 @@ impl Results {
 			self.0.lock().unwrap().push( what.to_owned() );
 		}
 	}
+
+	fn end( self ) -> ExitCode {
+		let wrong = self.0.into_inner().unwrap();
+		if wrong.is_empty() {
+			return ExitCode::SUCCESS;
+		}
+		println!( "\nWRONG: {}" , wrong.join( ", " ) );
+		ExitCode::FAILURE
+	}
 }
 
 fn machine( id: &str , lambda: &str ) -> Start {
 	let ( id , code ) = ( id.to_owned() , Some( lambda.to_owned() ) );
-	Start { id , root: None , code , scratch: 0 , memory: 256 , cpu: 1 , longest: 60 }
+	Start { id , root: None , code , scratch: 0 , memory: 256 , cpu: 1 , longest: 60 , build: None }
 }
 
 fn begin( client: &Client , start: &Start ) -> ( Machine , Input ) {
@@ -109,10 +121,15 @@ fn main() -> ExitCode {
 	let link = Path::new( LINK );
 	try_connections( &results , link );
 	let client = Client::connect( link , COMMIT ).expect( "the runner" );
+	let only = std::env::args().nth( 1 );
+	if only.as_deref() == Some( "builds" ) {
+		try_builds( &results , &client );
+		return results.end();
+	}
 	make_disks( &results , &client );
 	try_speed( &results , &client );
 	// For comparing two runners, which needs nothing else.
-	if std::env::args().nth( 1 ).is_some_and( |only| only == "speed" ) {
+	if only.as_deref() == Some( "speed" ) {
 		return ExitCode::SUCCESS;
 	}
 	// These use one processor or none, so they do not wait for each other.
@@ -124,12 +141,7 @@ fn main() -> ExitCode {
 	} );
 	try_greed( &results , &client );
 	try_end_of_host( &results , client , link );
-	let wrong = results.0.into_inner().unwrap();
-	if wrong.is_empty() {
-		return ExitCode::SUCCESS;
-	}
-	println!( "\nWRONG: {}" , wrong.join( ", " ) );
-	ExitCode::FAILURE
+	results.end()
 }
 
 /// Who gets a control connection, and what the runner makes of nonsense.
@@ -517,6 +529,155 @@ fn try_greed( results: &Results , client: &Client ) {
 			format!( "{half} ms, at most {most} ms" ) ,
 		);
 	} );
+}
+
+/// Makes a folder for a build. Its image has only the programs of this container's busybox, so
+/// that it needs no other site.
+fn context( name: &str , steps: &str ) -> PathBuf {
+	let folder = Path::new( "/tmp" ).join( name );
+	let _ = fs::remove_dir_all( &folder );
+	fs::create_dir_all( &folder ).unwrap();
+	let library = "ld-musl-x86_64.so.1";
+	fs::copy( "/bin/busybox" , folder.join( "busybox" ) ).unwrap();
+	fs::copy( Path::new( "/lib" ).join( library ) , folder.join( library ) ).unwrap();
+	let main = "#!/bin/sh\nread line\necho \"$GREETING $line $( id -u ) $( cat made )\"\n";
+	fs::write( folder.join( "main" ) , main ).unwrap();
+	fs::set_permissions( folder.join( "main" ) , fs::Permissions::from_mode( 0o755 ) ).unwrap();
+	let start = format!(
+		"FROM scratch\nCOPY busybox /bin/sh\nCOPY busybox /bin/busybox\nCOPY {library} /lib/{library}\n\
+		 ENV GREETING=hello\nWORKDIR /lambda\nRUN [\"/bin/busybox\", \"--install\", \"-s\", \"/bin\"]\n"
+	);
+	fs::write( folder.join( "Dockerfile" ) , start + steps ).unwrap();
+	folder
+}
+
+/// Builds a folder. The machine is still there after that.
+fn build( client: &Client , id: &str , folder: &Path , cache: Option<&str> , longest: u64 ) -> Run {
+	let tar = pack( folder ).unwrap();
+	client.make_disk( id , &mut &tar[ .. ] , tar.len() as u64 ).unwrap();
+	let build = Build { cache: cache.map( str::to_owned ) , disk: 300 * MB };
+	let start = Start { memory: 900 , cpu: 2 , longest , build: Some( build ) , ..machine( id , id ) };
+	let run = call( client , &start , b"" );
+	client.delete_disk( id ).unwrap();
+	run
+}
+
+fn log_of( run: &Run ) -> String {
+	let log = String::from_utf8_lossy( &run.stderr );
+	let start = log.char_indices().rev().nth( 250 ).map_or( 0 , |( at , _ )| at );
+	format!( "{:?} {:?}\n{}" , run.ended , run.took , &log[ start.. ] )
+}
+
+/// Images are built, and what goes wrong in one build stays there.
+fn try_builds( results: &Results , client: &Client ) {
+	let steps = "RUN sleep 2 && echo $RANDOM$RANDOM >made\nCOPY . .\n";
+	let good = context( "good" , steps );
+	let finish = |id: &str , run: &Run , cache: &str , image: &str| {
+		let size = run.json()[ "size" ].as_u64().unwrap_or( 0 );
+		let image = Finished { id: image.to_owned() , size };
+		client.finish( id , Some( cache.to_owned() ) , Some( image ) )
+	};
+	let answer = |image: &str| {
+		let start = Start { root: Some( image.to_owned() ) , code: None , ..machine( image , "" ) };
+		let env = BTreeMap::from( [ ( "GREETING".to_owned() , "hello".to_owned() ) ] );
+		let mut machine = client.start( &start , &env ).unwrap();
+		let mut input = machine.input().unwrap();
+		input.write( b"you\n" ).and_then( |()| input.end() ).unwrap();
+		finish_run( &mut machine )
+	};
+	let first = build( client , "build-1" , &good , Some( "cache-a" ) , 60 );
+	let made = finish( "build-1" , &first , "cache-a" , "image-1" );
+	results.check( "a build" , made.is_ok() , format!( "{made:?} {}" , log_of( &first ) ) );
+	if made.is_err() {
+		return;
+	}
+	let env = first.json()[ "env" ].to_string();
+	results.check( "its variables" , env.contains( "GREETING=hello" ) , env );
+	let said = answer( "image-1" );
+	let text = said.text();
+	results.check( "its image answers" , text.starts_with( "hello you 1000 " ) , log_of( &said ) + &text );
+
+	let second = build( client , "build-2" , &good , Some( "cache-a" ) , 60 );
+	let made = finish( "build-2" , &second , "cache-a" , "image-2" );
+	let same = answer( "image-2" ).text();
+	results.check(
+		"a second one uses the cache" ,
+		made.is_ok() && same == text ,
+		format!( "{:?} and {:?}" , first.took , second.took ) ,
+	);
+	let other = build( client , "build-3" , &good , Some( "cache-b" ) , 60 );
+	let made = finish( "build-3" , &other , "cache-b" , "image-3" );
+	let another = answer( "image-3" ).text();
+	results.check( "another cache knows nothing of it" , made.is_ok() && another != text , &another );
+
+	let before = cache_of( "cache-b" );
+	for ( id , cache , steps , longest , code , says ) in [
+		( "fails" , "cache-a" , "RUN echo why && exit 3\n" , 60 , Some( 1 ) , "why" ) ,
+		( "no-main" , "cache-a" , "RUN true\n" , 60 , Some( 1 ) , "no /lambda/main" ) ,
+		( "no-end" , "cache-a" , "RUN while true; do true; done\n" , 5 , None , "" ) ,
+		// With what is in the cache it does not fit, so it asks for an empty one.
+		( "too-large" , "cache-a" , "RUN cat /dev/zero >large\n" , 60 , Some( 9 ) , "" ) ,
+		( "too-large" , "cache-new" , "RUN cat /dev/zero >large\n" , 60 , Some( 1 ) , "builds.disk" ) ,
+		( "no-memory" , "cache-a" , "RUN tail /dev/zero\n" , 60 , None , "" ) ,
+		// It wants to write over every disk of its machine.
+		(
+			"breaks" ,
+			"cache-a" ,
+			"RUN for n in 0 16 32 48; do mknod /d$n b 254 $n || touch /no; done; test ! -e /no\n" ,
+			60 ,
+			Some( 1 ) ,
+			"not permitted" ,
+		) ,
+	] {
+		let run = build( client , id , &context( id , steps ) , Some( cache ) , longest );
+		let log = String::from_utf8_lossy( &run.stderr ).into_owned();
+		let good = run.code() == code && log.contains( says );
+		results.check( "a bad build ends" , good , format!( "{id} {}" , log_of( &run ) ) );
+		client.finish( id , Some( cache.to_owned() ) , None ).unwrap();
+	}
+	results.check( "the cache of another is as it was" , cache_of( "cache-b" ) == before , "" );
+	let after = build( client , "build-4" , &good , Some( "cache-b" ) , 60 );
+	let made = finish( "build-4" , &after , "cache-b" , "image-4" );
+	results.check(
+		"and still works" ,
+		made.is_ok() && answer( "image-4" ).text() == another ,
+		log_of( &after ) ,
+	);
+
+	// Finished files that are nonsense, or that say they are larger than the disk.
+	let run = build( client , "build-5" , &good , None , 60 );
+	let size = run.json()[ "size" ].as_u64().unwrap_or( 0 );
+	let bad = Finished { id: "image-5".to_owned() , size: size + 1000 * MB };
+	let made = client.finish( "build-5" , None , Some( bad ) );
+	results.check( "a wrong size is refused" , made.is_err() , format!( "{made:?}" ) );
+	let gone = client.finish( "build-5" , None , None );
+	results.check( "a build ends only once" , gone.is_err() , format!( "{gone:?}" ) );
+	let left = fs::read_dir( Path::new( VM ).join( "scratch" ) ).unwrap().count();
+	results.check( "nothing of the builds is left" , left == 0 , left );
+	let disks: Vec<_> = client.disks().unwrap().into_iter().map( |disk| disk.id ).collect();
+	for disk in disks.iter().filter( |id| id.starts_with( "image-" ) || id.starts_with( "cache-" ) ) {
+		client.delete_disk( disk ).unwrap();
+	}
+	let seen = disks.join( " " );
+	results.check(
+		"caches and images are listed" ,
+		seen.contains( "cache-b" ) && seen.contains( "image-4" ) ,
+		seen ,
+	);
+}
+
+fn finish_run( machine: &mut Machine ) -> Run {
+	finish( machine , Instant::now() )
+}
+
+/// The bytes of a cache, as one number.
+fn cache_of( name: &str ) -> u64 {
+	let mut file = fs::File::open( Path::new( VM ).join( format!( "disks/{name}.ext4" ) ) ).unwrap();
+	let ( mut hasher , mut part ) = ( DefaultHasher::new() , vec![ 0; 1 << 20 ] );
+	while let Ok( count @ 1.. ) = file.read( &mut part ) {
+		hasher.write( &part[ ..count ] );
+	}
+	hasher.finish()
 }
 
 /// No machine stays when the host goes.

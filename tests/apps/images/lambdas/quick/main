@@ -1,0 +1,4 @@
+#!/bin/sh
+# Answers at once.
+cat >/dev/null
+echo '{"result":"here"}'

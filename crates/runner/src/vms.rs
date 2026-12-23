@@ -11,8 +11,10 @@ use std::time::Duration;
 
 use anyhow::{ Context as _ , Result , ensure };
 use link::{
-	Arrived , Door , FRAMES_PORT , HOST_PORT , HOST_SOCKET , OUTSIDE_PORT , Running , Start , Usage , is_id ,
+	Arrived , Door , FRAMES_PORT , Finished , HOST_PORT , HOST_SOCKET , OUTSIDE_PORT , Running , Start ,
+	Usage , is_id ,
 };
+use rustix::process::{ Pid , setpriority_process };
 use serde_json::json;
 use tokio::io::{ AsyncReadExt as _ , AsyncWriteExt as _ , BufReader , copy , copy_bidirectional };
 use tokio::net::unix::pipe;
@@ -22,10 +24,13 @@ use tokio::sync::{ Semaphore , oneshot , watch };
 use tokio::task::JoinSet;
 use tokio::time::sleep;
 
-use crate::disks::Disks;
+use crate::disks::{ Disks , Scratch };
 
 /// How many connections one machine can have through each door.
 const CONNECTIONS: usize = 64;
+
+/// How far builds stand behind everything else that wants a processor.
+const BUILD_PRIORITY: i32 = 10;
 
 /// What the kernel is told. No serial console and no search for a keyboard, which
 /// take most of the time of a start. The kernel does not test its own encryption
@@ -43,6 +48,8 @@ pub struct Parts {
 	pub start: PathBuf ,
 	/// The disk of lambdas that have no image of their own.
 	pub root: PathBuf ,
+	/// The disk of the system that builds images.
+	pub builder: PathBuf ,
 }
 
 pub struct Machines {
@@ -52,6 +59,14 @@ pub struct Machines {
 	link: PathBuf ,
 	pub disks: Disks ,
 	running: Mutex<HashMap<String , Machine>> ,
+	/// The disks of builds, by the machine.
+	builds: Mutex<HashMap<String , BuildDisks>> ,
+}
+
+struct BuildDisks {
+	cache: Scratch ,
+	/// Gets the finished files, as a tar file.
+	out: Scratch ,
 }
 
 struct Machine {
@@ -71,12 +86,17 @@ impl Machines {
 	pub fn new( parts: Parts , sockets: &Path , link: &Path , disks: Disks ) -> Result<Self> {
 		DirBuilder::new().mode( 0o700 ).recursive( true ).create( sockets )?;
 		let ( sockets , link ) = ( sockets.to_owned() , link.to_owned() );
-		Ok( Self { parts , sockets , link , disks , running: Mutex::default() } )
+		let ( running , builds ) = ( Mutex::default() , Mutex::default() );
+		Ok( Self { parts , sockets , link , disks , running , builds } )
 	}
 
 	fn running( &self ) -> MutexGuard<'_ , HashMap<String , Machine>> {
 		// A panic cannot leave the list half changed.
 		self.running.lock().unwrap_or_else( PoisonError::into_inner )
+	}
+
+	fn builds( &self ) -> MutexGuard<'_ , HashMap<String , BuildDisks>> {
+		self.builds.lock().unwrap_or_else( PoisonError::into_inner )
 	}
 
 	/// Starts a machine. It ends by itself, by `stop`, when its time is up, or with the
@@ -96,13 +116,21 @@ impl Machines {
 		let host = listen( HOST_PORT.into() )?;
 		let outside = listen( OUTSIDE_PORT.into() )?;
 
-		let root = what
-			.root
-			.as_ref()
-			.map_or_else( || Ok( self.parts.root.clone() ) , |id| self.disks.find( id ) )?;
+		let usual = if what.build.is_some() { &self.parts.builder } else { &self.parts.root };
+		let root =
+			what.root.as_ref().map_or_else( || Ok( usual.clone() ) , |id| self.disks.find( id ) )?;
 		let mut drives = vec![ drive( "root" , &root , true ) ];
 		if let Some( code ) = &what.code {
-			drives.push( drive( "code" , &self.disks.find( code )? , true ) );
+			let name = if what.build.is_some() { "context" } else { "code" };
+			drives.push( drive( name , &self.disks.find( code )? , true ) );
+		}
+		let mut build = None;
+		if let Some( link::Build { cache , disk } ) = &what.build {
+			let cache = self.disks.cache( cache.as_deref() , &what.id , *disk ).await?;
+			let out = self.disks.out( &what.id , *disk )?;
+			drives.push( drive( "cache" , cache.path() , false ) );
+			drives.push( drive( "out" , out.path() , false ) );
+			build = Some( BuildDisks { cache , out } );
 		}
 		let mut scratch = None;
 		if what.scratch > 0 {
@@ -144,6 +172,14 @@ impl Machines {
 		// If the container runs out of memory, a machine goes and not the runner.
 		if let Err( error ) = fs::write( format!( "/proc/{process}/oom_score_adj" ) , "900" ) {
 			eprintln!( "[error] the memory score of a machine: {error}" );
+		}
+
+		if let Some( build ) = build {
+			let number = i32::try_from( process ).ok().and_then( Pid::from_raw );
+			if let Err( error ) = setpriority_process( number , BUILD_PRIORITY ) {
+				eprintln!( "[error] the priority of a build: {error}" );
+			}
+			self.builds().insert( what.id.clone() , build );
 		}
 
 		let ( end , ending ) = watch::channel( false );
@@ -188,6 +224,35 @@ impl Machines {
 
 	/// Ends a machine and waits until nothing of it is left.
 	pub async fn stop( &self , id: &str ) {
+		self.end( id ).await;
+		self.builds().remove( id );
+	}
+
+	/// Ends the machine of a build, and keeps its cache and its image if they have a name.
+	///
+	/// # Errors
+	///
+	/// There is no such build, or its finished files are no tar file. The cache is kept then
+	/// too.
+	pub async fn finish(
+		&self ,
+		id: &str ,
+		cache: Option<&str> ,
+		image: Option<&Finished> ,
+	) -> Result<()> {
+		self.end( id ).await;
+		let BuildDisks { cache: disk , out } =
+			self.builds().remove( id ).context( "there is no such build" )?;
+		if let Some( name ) = cache {
+			self.disks.keep_cache( &disk , name )?;
+		}
+		if let Some( Finished { id , size } ) = image {
+			self.disks.make_image( id , out.path() , *size ).await?;
+		}
+		Ok( () )
+	}
+
+	async fn end( &self , id: &str ) {
 		let gone = self.running().get( id ).map( Machine::stop );
 		if let Some( mut gone ) = gone {
 			while gone.changed().await.is_ok() {}
@@ -199,6 +264,7 @@ impl Machines {
 		for mut gone in all {
 			while gone.changed().await.is_ok() {}
 		}
+		self.builds().clear();
 	}
 
 	#[ must_use ]

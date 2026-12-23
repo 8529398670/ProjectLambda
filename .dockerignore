@@ -14,7 +14,9 @@ config/config.yaml
 config/config.yaml.*
 *.md
 PLAN/
-docker/
+docker/*
+# What goes into the system that builds images.
+!docker/builder/
 scripts/
 tests/*
 # The lambdas that the runner's own tests use.

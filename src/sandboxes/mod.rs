@@ -2,6 +2,7 @@
 //! or a place in the queue. Everything that decides it is behind one lock, and nothing that
 //! takes long happens there.
 
+mod builds;
 mod chain;
 mod habit;
 mod keeper;
@@ -20,6 +21,7 @@ use anyhow::Result;
 use jiff::Timestamp;
 use zeroize::Zeroizing;
 
+pub use self::builds::BuildRoom;
 pub use self::chain::Step;
 use self::chain::{ Pause , Running };
 use self::habit::{ Habit , Past };
@@ -101,6 +103,7 @@ struct What {
 	name: String ,
 	folder: PathBuf ,
 	version: Uuid ,
+	has_dockerfile: bool ,
 	memory: u64 ,
 	cpu: u8 ,
 	scratch: u64 ,
@@ -150,6 +153,7 @@ struct Waiting {
 	ask: Ask ,
 	memory: u64 ,
 	cpu: u64 ,
+	since: Instant ,
 	give: SyncSender<Given> ,
 }
 
@@ -256,15 +260,13 @@ impl Sandboxes {
 				name: piece.name.clone() ,
 				folder: piece.folder.clone() ,
 				version ,
+				has_dockerfile: piece.has_dockerfile ,
 				memory: piece.needs.memory.unwrap_or( settings.one_memory ) ,
 				cpu: piece.needs.cpu.unwrap_or( settings.one_cpu ) ,
 				scratch: piece.needs.scratch ,
 				is_warm: piece.needs.is_warm ,
 				ready: piece.needs.ready ,
-				whose: Arc::new( Whose {
-					name: piece.name.clone() ,
-					hosts: piece.allowed_hosts.clone() ,
-				} ) ,
+				whose: Arc::new( Whose::lambda( &piece.name , piece.allowed_hosts.clone() ) ) ,
 			};
 			if what.memory > settings.memory - settings.nested_memory {
 				log!(
@@ -360,8 +362,13 @@ impl Sandboxes {
 		}
 		let pause = self.pause( &mut state , ask );
 		let place = state.line.add( account );
-		let waiting =
-			Waiting { ask: ask.clone() , memory: what.memory , cpu: what.cpu.into() , give };
+		let waiting = Waiting {
+			ask: ask.clone() ,
+			memory: what.memory ,
+			cpu: what.cpu.into() ,
+			since: Instant::now() ,
+			give ,
+		};
 		state.waiting.insert( place.own , waiting );
 		self.give( state );
 		Ok( ( place , what , pause ) )
@@ -399,6 +406,7 @@ impl Sandboxes {
 			id ,
 			folder: &what.folder ,
 			version: what.version ,
+			has_dockerfile: what.has_dockerfile ,
 			memory: what.memory ,
 			cpu: what.cpu ,
 			scratch: what.scratch ,

@@ -3,7 +3,7 @@
 use std::ffi::CStr;
 use std::fs::{ self , DirBuilder , File };
 use std::io::{ self , Read as _ , Seek as _ , Write as _ };
-use std::os::unix::fs::{ DirBuilderExt as _ , chown , chroot , symlink };
+use std::os::unix::fs::{ DirBuilderExt as _ , MetadataExt as _ , chown , chroot , symlink };
 use std::path::Path;
 use std::sync::atomic::{ AtomicBool , Ordering };
 use std::{ env , thread };
@@ -56,11 +56,17 @@ pub fn mount_basics() -> io::Result<()> {
 	attach( "groups" , GROUPS , "cgroup2" , PLAIN , c"" )
 }
 
+/// Whether this machine builds an image. The kernel passes on the names of the disks.
+pub fn is_build() -> bool {
+	env::args().skip( 1 ).any( |name| name == "context" )
+}
+
 /// Puts the lambda's system together. The kernel passes on which disks there are, in
 /// their order.
 pub fn set_up() -> io::Result<Group> {
 	// Changes to the system go to memory.
 	attach( "changes" , "/changes" , "tmpfs" , PLAIN , c"mode=755" )?;
+	let mut out = None;
 	for ( name , letter ) in env::args().skip( 1 ).zip( 'a'.. ) {
 		let device = format!( "/dev/vd{letter}" );
 		match name.as_str() {
@@ -75,6 +81,12 @@ pub fn set_up() -> io::Result<Group> {
 			"scratch" => {
 				add_scratch( &device ).map_err( |error| what( "the scratch disk" , error ) )?
 			}
+			"context" => attach( &device , &inside( "/context" ) , "squashfs" , LOCKED , c"" )? ,
+			"cache" => {
+				let flags = PLAIN.union( MountFlags::NOATIME );
+				attach( &device , &inside( "/var/lib/containers" ) , "ext4" , flags , c"" )?;
+			}
+			"out" => out = Some( fs::metadata( &device )?.rdev() ) ,
 			_ => return Err( io::Error::other( format!( "a disk of an unknown kind, {name:?}" ) ) ) ,
 		}
 	}
@@ -83,6 +95,10 @@ pub fn set_up() -> io::Result<Group> {
 	attach( "sys" , &inside( "/sys" ) , "sysfs" , quiet.union( MountFlags::RDONLY ) , c"" )?;
 	attach( "tmp" , &inside( "/tmp" ) , "tmpfs" , PLAIN , c"mode=1777" )?;
 	add_devices()?;
+	if let Some( device ) = out {
+		let mode = Mode::from_raw_mode( 0o600 );
+		mknodat( CWD , inside( "/dev/out" ) , FileType::BlockDevice , mode , device )?;
+	}
 	folder( &inside( "/etc" ) , 0o755 )?;
 	fs::write( inside( "/etc/hosts" ) , "127.0.0.1 localhost\n" )?;
 	Group::make().map_err( |error| what( "the limits" , error ) )
@@ -136,11 +152,11 @@ fn add_devices() -> io::Result<()> {
 }
 
 /// Makes the lambda's system the only one that can be seen.
-pub fn enter() -> io::Result<()> {
+pub fn enter( program: &str ) -> io::Result<()> {
 	chroot( ROOT )?;
 	env::set_current_dir( "/" )?;
-	if !Path::new( "/lambda/main" ).exists() {
-		return Err( io::Error::other( "there is no /lambda/main" ) );
+	if !Path::new( program ).exists() {
+		return Err( io::Error::other( format!( "there is no {program}" ) ) );
 	}
 	umask( Mode::from_raw_mode( 0o022 ) );
 	Ok( () )

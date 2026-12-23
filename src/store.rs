@@ -66,8 +66,11 @@ pub const LOG_SIZES: Bucket = Bucket( "log_sizes" );
 /// When each lambda was called lately, and what that took.
 pub const LAMBDA_TIMES: Bucket = Bucket( "lambda_times" );
 
+/// The images that are built, by the version of the lambda.
+pub const IMAGES: Bucket = Bucket( "images" );
+
 /// Every bucket of host.db.
-pub const HOST_BUCKETS: [ Bucket; 12 ] = [
+pub const HOST_BUCKETS: [ Bucket; 13 ] = [
 	PEOPLE ,
 	ACCOUNTS ,
 	INSTANCES ,
@@ -80,6 +83,7 @@ pub const HOST_BUCKETS: [ Bucket; 12 ] = [
 	ACCOUNT_KEYS ,
 	APP_KEYS ,
 	LAMBDA_TIMES ,
+	IMAGES ,
 ];
 /// Every bucket of an instance's database. The values in `DOC_BODY` are no records.
 pub const INSTANCE_BUCKETS: [ Bucket; 10 ] = [

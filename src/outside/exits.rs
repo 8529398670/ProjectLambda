@@ -4,6 +4,7 @@ use std::collections::{ HashMap , HashSet };
 use std::sync::{ Arc , Mutex , MutexGuard , PoisonError };
 
 use super::hosts::Hosts;
+use super::meter::Meter;
 use crate::encryption::Uuid;
 use crate::log;
 
@@ -29,7 +30,20 @@ struct Inside {
 pub struct Whose {
 	/// Such as `tools/lambdas/send-report`.
 	pub name: String ,
+	/// The setting that lists the sites, for the text of a refusal.
+	pub list: String ,
 	pub hosts: Hosts ,
+	/// Counts what it downloads, if there is a limit.
+	pub meter: Option<Meter> ,
+}
+
+impl Whose {
+	/// A lambda with the sites that it lists itself.
+	#[ must_use ]
+	pub fn lambda( name: &str , hosts: Hosts ) -> Self {
+		let list = format!( "allowed_hosts of {name}" );
+		Self { name: name.to_owned() , list , hosts , meter: None }
+	}
 }
 
 impl Exits {

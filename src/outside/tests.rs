@@ -13,7 +13,7 @@ use tokio::time::{ sleep , timeout };
 
 use super::exits::Telling;
 use super::hello::tests::{ hello , records };
-use super::{ Exit , Exits , Hosts , MOST_OPEN , Outside , Soon , Ways , Whose };
+use super::{ Exit , Exits , Hosts , MOST_OPEN , Meter , Outside , Soon , Ways , Whose };
 use crate::encryption::Uuid;
 
 const PUBLIC: &str = "93.184.216.34";
@@ -119,11 +119,15 @@ impl Sandbox {
 	}
 
 	fn with_private( allowed: &[ &str ] , private: &[ &str ] ) -> Self {
+		Self::with( allowed , private , None )
+	}
+
+	fn with( allowed: &[ &str ] , private: &[ &str ] , meter: Option<Meter> ) -> Self {
 		let ( web , exits , id ) =
 			( Arc::new( Web::default() ) , Arc::new( Exits::default() ) , Uuid::random() );
 		let mut hosts = Hosts::default();
 		allowed.iter().for_each( |one| hosts.add( one ).unwrap() );
-		let whose = Arc::new( Whose { name: "test/lambdas/out".to_owned() , hosts } );
+		let whose = Arc::new( Whose { meter , ..Whose::lambda( "test/lambdas/out" , hosts ) } );
 		let exit = Some( exits.add( id , whose ) );
 		let private = private.iter().map( |one| one.parse().unwrap() ).collect();
 		let outside = Outside::with_ways( Arc::clone( &exits ) , private , web.clone() );
@@ -541,4 +545,23 @@ async fn programs_find_the_way() {
 		);
 		sandbox.told();
 	}
+}
+
+/// Bytes of every connection count together, and nothing comes after the last one.
+#[ tokio::test ]
+async fn a_download_that_is_too_large() {
+	let sandbox = Sandbox::with( &[ "example.com" ] , &[] , Some( Meter::new( 1000 ) ) );
+	let is_over = || sandbox.exits.find( sandbox.id ).unwrap().meter.as_ref().unwrap().is_over();
+	assert_eq!( sandbox.get( "http://example.com/" ).await.status , 200 );
+	let mut tunnel = sandbox.dig( "example.com:443" ).await;
+	assert!( !is_over() );
+	let body = "a".repeat( 1000 );
+	let large = format!(
+		"POST http://example.com/ HTTP/1.1\r\nHost: x\r\nContent-Length: 1000\r\n\r\n{body}"
+	);
+	sandbox.ask( &large ).await;
+	assert!( is_over() );
+	assert_eq!( sandbox.get( "http://example.com/" ).await.status , 502 );
+	tunnel.write( &records( &hello( &[ "example.com" ] ) , 1000 ) ).await;
+	assert_eq!( tunnel.rest().await , b"" );
 }

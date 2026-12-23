@@ -1,25 +1,30 @@
 //! Runs each lambda in a virtual machine of its own. The machines are in the runner's
 //! container, and this is the host's side of the link to it.
+//!
+//! The runner has a disk for the code of each lambda without a `Dockerfile`, one for each image,
+//! and one for each repo with the cache of its builds.
 
 use std::collections::{ BTreeMap , HashSet };
 use std::net::Shutdown;
 use std::os::unix::net::UnixStream;
-use std::path::PathBuf;
-use std::sync::mpsc::SyncSender;
+use std::path::{ Path , PathBuf };
+use std::sync::mpsc::{ RecvTimeoutError , SyncSender , sync_channel };
 use std::sync::{ Arc , Mutex , MutexGuard , PoisonError };
 use std::thread::{ self , sleep };
 use std::time::{ Duration , Instant };
 
 use anyhow::{ Context as _ , Result , bail , ensure };
-use link::Ended;
 use link::client::{ Client , Machine , Said };
 use link::pack::pack;
+use link::{ Ended , Finished };
+use serde::Deserialize;
 use zeroize::Zeroizing;
 
 use super::talk::{ Event , Talk , feed };
-use super::{ End , Limits , Outcome , Runner , Sandbox , Start , Usage };
+use super::{ Build , Built , End , Limits , Outcome , Runner , Sandbox , Start , Usage };
 use crate::encryption::{ Uuid , code_hash };
 use crate::log;
+use crate::releases::Images;
 
 /// How long to wait for a runner that is not there. One that was just started again is there
 /// before that.
@@ -33,12 +38,29 @@ const USAGE_LASTS: Duration = Duration::from_secs( 10 );
 
 const MIB: u64 = 1024 * 1024;
 
+/// How often a build is asked whether it goes on.
+const LOOKS: Duration = Duration::from_millis( 500 );
+
+/// The processors of a build.
+const BUILD_CPU: u8 = 2;
+
+/// With this exit code a build says that its cache is in the way.
+const BAD_CACHE: i32 = 9;
+
+/// The most that the result of a build can have, and the variables of an image, in bytes.
+const MOST_RESULT: usize = 64 * 1024;
+
 pub struct FirecrackerRunner {
 	/// The folder with the sockets.
 	folder: PathBuf ,
 	commit: &'static str ,
-	/// The versions whose disks are kept.
+	/// The versions of the lambdas in the repos. Their disks are kept.
 	versions: HashSet<Uuid> ,
+	/// The caches of the repos.
+	caches: HashSet<String> ,
+	images: Arc<Images> ,
+	/// What images and caches may take, in bytes.
+	most: u64 ,
 	state: Mutex<State> ,
 	usage: Mutex<Option<( Instant , Usage )>> ,
 }
@@ -67,20 +89,42 @@ fn disk_of( version: Uuid ) -> String {
 	format!( "code-{version}" )
 }
 
+fn image_of( version: Uuid ) -> String {
+	format!( "image-{version}" )
+}
+
+/// The name of a repo can have signs that the name of a disk cannot.
+fn cache_of( repo: &str ) -> String {
+	format!( "cache-{}" , code_hash( repo.as_bytes() ) )
+}
+
+/// Packs a folder, if it is still what it was.
+fn pack_version( folder: &Path , version: Uuid ) -> Result<Vec<u8>> {
+	let tar = pack( folder ).with_context( || folder.display().to_string() )?;
+	ensure!( code_hash( &tar ) == version , "{} has changed since the host started" , folder.display() );
+	Ok( tar )
+}
+
 impl Runner for FirecrackerRunner {
 	fn start( &self , what: &Start ) -> Result<Box<dyn Sandbox>> {
 		let link = self.link()?;
-		let disk = link.disk( what )?;
+		let ( root , code , env ) = if what.has_dockerfile {
+			let env = self.images.find( what.version ).context( "its image is not built yet" )?;
+			( Some( image_of( what.version ) ) , None , env )
+		} else {
+			( None , Some( link.disk( what )? ) , BTreeMap::new() )
+		};
 		let start = link::Start {
 			id: what.id.to_string() ,
-			root: None ,
-			code: Some( disk ) ,
+			root ,
+			code ,
 			scratch: what.scratch ,
 			memory: what.memory / MIB ,
 			cpu: what.cpu ,
 			longest: what.longest.as_secs() ,
+			build: None ,
 		};
-		let machine = link.client.start( &start , &BTreeMap::new() )?;
+		let machine = link.client.start( &start , &env )?;
 		let ( mut input , connection ) = ( machine.input()? , machine.link().try_clone()? );
 		let ( talk , ends ) = Talk::new( what.is_warm );
 		let events = ends.events.clone();
@@ -113,6 +157,29 @@ impl Runner for FirecrackerRunner {
 		usage
 	}
 
+	fn build(
+		&self ,
+		what: &Build ,
+		log: &mut dyn FnMut( &[ u8 ] ) ,
+		goes_on: &mut dyn FnMut() -> bool ,
+	) -> Result<Built> {
+		let link = self.link()?;
+		let context = format!( "context-{}" , what.id );
+		{
+			let tar = pack_version( what.folder , what.version )?;
+			link.client.make_disk( &context , &mut &tar[ .. ] , tar.len() as u64 )?;
+		}
+		let built = link.build( what , &context , log , goes_on );
+		let deleted = link.client.delete_disk( &context );
+		let built = built?;
+		if let Built::Done( env ) = &built {
+			self.images.add( what.version , env.clone() )?;
+		}
+		deleted?;
+		self.make_room( &link , what )?;
+		Ok( built )
+	}
+
 	fn stop( &self ) {
 		let mut state = lock( &self.state );
 		state.is_stopped = true;
@@ -123,12 +190,60 @@ impl Runner for FirecrackerRunner {
 }
 
 impl FirecrackerRunner {
-	/// `folder` has the sockets. The runner has to be built from the same commit. Disks of any
-	/// version but `versions` are deleted.
+	/// `folder` has the sockets. The runner has to be built from the same commit. Code of any
+	/// version but `versions` is deleted, and so are the caches of other repos. Images and
+	/// caches may take `most` bytes.
 	#[ must_use ]
-	pub fn new( folder: PathBuf , commit: &'static str , versions: HashSet<Uuid> ) -> Self {
+	pub fn new<'a>(
+		folder: PathBuf ,
+		commit: &'static str ,
+		versions: HashSet<Uuid> ,
+		repos: impl Iterator<Item = &'a str> ,
+		images: Arc<Images> ,
+		most: u64 ,
+	) -> Self {
 		let ( state , usage ) = ( Mutex::default() , Mutex::default() );
-		Self { folder , commit , versions , state , usage }
+		let caches = repos.map( cache_of ).collect();
+		Self { folder , commit , versions , caches , images , most , state , usage }
+	}
+
+	/// Deletes caches, and then images of old versions, until the others fit. Those of the
+	/// versions in the repos stay, and what the last build needed goes last.
+	fn make_room( &self , link: &Link , last: &Build ) -> Result<()> {
+		let sizes: Vec<_> =
+			link.client.disks()?.into_iter().map( |disk| ( disk.id , disk.bytes ) ).collect();
+		let is_ours = |id: &str| id.starts_with( "image-" ) || id.starts_with( "cache-" );
+		let mut used: u64 =
+			sizes.iter().filter( |( id , _ )| is_ours( id ) ).map( |( _ , bytes )| bytes ).sum();
+		let own = cache_of( last.repo );
+		let mut caches: Vec<_> = sizes
+			.iter()
+			.map( |( id , _ )| id.clone() )
+			.filter( |id| id.starts_with( "cache-" ) )
+			.collect();
+		caches.sort_by_key( |id| *id == own );
+		let old = self.images.oldest_first().into_iter();
+		let old =
+			old.filter( |version| !self.versions.contains( version ) && *version != last.version );
+		let all = caches.into_iter().map( |id| ( id , None ) );
+		for ( id , version ) in all.chain( old.map( |version| ( image_of( version ) , Some( version ) ) ) ) {
+			if used <= self.most {
+				return Ok( () );
+			}
+			let bytes =
+				sizes.iter().find( |( other , _ )| *other == id ).map_or( 0 , |( _ , bytes )| *bytes );
+			if let Some( version ) = version {
+				self.images.remove( version )?;
+			}
+			link.client.delete_disk( &id )?;
+			used = used.saturating_sub( bytes );
+		}
+		if used > self.most {
+			log!(
+				"[build] warning: the images of the lambdas in the repos take more than the setting images"
+			);
+		}
+		Ok( () )
 	}
 
 	/// The connection to the runner. If that was started again, it is a new one.
@@ -166,7 +281,10 @@ impl FirecrackerRunner {
 				Err( _ ) => sleep( Duration::from_millis( 100 ) ) ,
 			}
 		};
-		let kept: HashSet<_> = self.versions.iter().copied().map( disk_of ).collect();
+		let mut kept: HashSet<_> = self.versions.iter().copied().map( disk_of ).collect();
+		kept.extend( self.caches.iter().cloned() );
+		let images = self.images.oldest_first();
+		kept.extend( images.iter().copied().map( image_of ) );
 		let mut disks = HashSet::new();
 		for disk in client.disks()? {
 			if kept.contains( &disk.id ) {
@@ -174,6 +292,10 @@ impl FirecrackerRunner {
 			} else if let Err( error ) = client.delete_disk( &disk.id ) {
 				log!( "[error] the old disk {} is still there: {error}" , disk.id );
 			}
+		}
+		// One without its disk has to be built again.
+		for version in images.into_iter().filter( |version| !disks.contains( &image_of( *version ) ) ) {
+			self.images.remove( version )?;
 		}
 		log!( "[runner] connected" );
 		Ok( Link { client , disks: Mutex::new( disks ) } )
@@ -187,17 +309,129 @@ impl Link {
 		// Whoever wants the same one waits here until it is made.
 		let mut disks = lock( &self.disks );
 		if !disks.contains( &name ) {
-			let tar = pack( what.folder ).with_context( || what.folder.display().to_string() )?;
-			ensure!(
-				code_hash( &tar ) == what.version ,
-				"{} has changed since the host started" ,
-				what.folder.display()
-			);
+			let tar = pack_version( what.folder , what.version )?;
 			self.client.make_disk( &name , &mut &tar[ .. ] , tar.len() as u64 )?;
 			disks.insert( name.clone() );
 		}
 		Ok( name )
 	}
+
+	/// Builds the image from the disk `context`.
+	fn build(
+		&self ,
+		what: &Build ,
+		context: &str ,
+		log: &mut dyn FnMut( &[ u8 ] ) ,
+		goes_on: &mut dyn FnMut() -> bool ,
+	) -> Result<Built> {
+		let ( id , cache ) = ( what.id.to_string() , cache_of( what.repo ) );
+		if what.is_fresh {
+			self.client.delete_disk( &cache )?;
+		}
+		let had_cache = self.client.disks()?.iter().any( |disk| disk.id == cache );
+		let start = link::Start {
+			id: id.clone() ,
+			root: None ,
+			code: Some( context.to_owned() ) ,
+			scratch: 0 ,
+			memory: what.memory / MIB ,
+			cpu: BUILD_CPU ,
+			longest: what.longest.as_secs() ,
+			build: Some( link::Build { cache: Some( cache.clone() ) , disk: what.disk } ) ,
+		};
+		let machine = self.client.start( &start , &BTreeMap::new() )?;
+		let ended = watch_build( machine , log , goes_on );
+		// What was cut short is not used again.
+		let stop = |built| self.client.stop( &id ).map( |()| built );
+		let ( ended , said ) = match ended {
+			Ok( Some( ended ) ) => ended ,
+			Ok( None ) => return Ok( stop( Built::Stopped )? ) ,
+			Err( error ) => {
+				let _ = self.client.stop( &id );
+				return Err( error );
+			}
+		};
+		let problem = match ended {
+			End::Exited( Some( 0 ) ) => match read_result( &said ) {
+				Ok( ( size , env ) ) => {
+					let image = Finished { id: image_of( what.version ) , size };
+					match self.client.finish( &id , Some( cache ) , Some( image ) ) {
+						Ok( () ) => return Ok( Built::Done( env ) ) ,
+						Err( error ) => {
+							return Ok( Built::Failed( format!( "its files: {error}" ) ) );
+						}
+					}
+				}
+				Err( error ) => format!( "its result cannot be read: {error:#}" ) ,
+			} ,
+			End::Exited( Some( BAD_CACHE ) ) | End::NotStarted( _ ) if had_cache => {
+				return Ok( stop( Built::BadCache )? );
+			}
+			End::NotStarted( reason ) => return Ok( stop( Built::Failed( reason ) )? ) ,
+			End::OutOfMemory => {
+				format!(
+					"it needed more than the {} MB of memory of a build" ,
+					what.memory / 1_000_000
+				)
+			}
+			End::Exited( Some( _ ) ) => "a step failed. The end of its log says why".to_owned() ,
+			_ => return Ok( stop( Built::Failed( "its virtual machine ended".to_owned() ) )? ) ,
+		};
+		self.client.finish( &id , Some( cache ) , None )?;
+		Ok( Built::Failed( problem ) )
+	}
+}
+
+/// Waits for the end of a build, and gives it with what came on stdout. There is none if it
+/// does not go on.
+fn watch_build(
+	machine: Machine ,
+	log: &mut dyn FnMut( &[ u8 ] ) ,
+	goes_on: &mut dyn FnMut() -> bool ,
+) -> Result<Option<( End , Vec<u8> )>> {
+	machine.input()?.end()?;
+	let connection = machine.link().try_clone()?;
+	let ( sender , events ) = sync_channel( 16 );
+	thread::Builder::new().name( "build".to_owned() ).spawn( move || listen( machine , &sender ) )?;
+	let ( mut said , mut looked ) = ( Vec::new() , Instant::now() );
+	loop {
+		match events.recv_timeout( LOOKS ) {
+			Ok( Event::Stderr( bytes ) ) => log( &bytes ) ,
+			Ok( Event::Stdout( bytes ) ) => {
+				let room = MOST_RESULT.saturating_sub( said.len() );
+				said.extend_from_slice( &bytes[ ..bytes.len().min( room ) ] );
+			}
+			Ok( Event::Ended( end , _ ) ) => return Ok( Some( ( end , said ) ) ) ,
+			Ok( Event::Taken( _ ) ) | Err( RecvTimeoutError::Timeout ) => {}
+			Err( RecvTimeoutError::Disconnected ) => return Ok( Some( ( End::Gone , said ) ) ) ,
+		}
+		if looked.elapsed() >= LOOKS {
+			looked = Instant::now();
+			if !goes_on() {
+				let _ = connection.shutdown( Shutdown::Both );
+				return Ok( None );
+			}
+		}
+	}
+}
+
+/// Reads what a build says of its image: the size of its files, and its variables. Any program
+/// in the build could have written it.
+fn read_result( said: &[ u8 ] ) -> Result<( u64 , BTreeMap<String , String> )> {
+	#[ derive( Deserialize ) ]
+	struct Made {
+		size: u64 ,
+		env: Vec<String> ,
+	}
+	ensure!( said.len() < MOST_RESULT , "it is too long" );
+	let Made { size , env } = serde_json::from_slice( said )?;
+	let mut variables = BTreeMap::new();
+	for one in env {
+		let ( name , value ) = one.split_once( '=' ).context( "a variable without a value" )?;
+		ensure!( !name.is_empty() && !one.contains( '\0' ) , "a variable that cannot be one" );
+		variables.insert( name.to_owned() , value.to_owned() );
+	}
+	Ok( ( size , variables ) )
 }
 
 /// Passes on what a machine says until it ends, or until nobody listens.

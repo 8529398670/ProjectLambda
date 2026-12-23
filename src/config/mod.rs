@@ -23,6 +23,7 @@ pub use network::Network;
 pub use secret::load_secret;
 
 use crate::names::is_plain;
+use crate::outside::Hosts;
 use crate::yaml::{ self , Problem };
 use reader::{ Reader , Section };
 use units::{ DAY , GB , HOUR , KB , MB , MINUTE , SECOND };
@@ -51,7 +52,10 @@ pub struct Settings {
 	pub call_size: u64 ,
 	pub batch_size: u64 ,
 	pub disk: u64 ,
+	/// How much of it images and the caches of builds may take.
+	pub images: u64 ,
 	pub sandboxes: Sandboxes ,
+	pub builds: Builds ,
 	pub people: PeopleLimits ,
 	pub logs: LogLimits ,
 	/// How long a lock lasts that is not renewed.
@@ -87,6 +91,18 @@ pub struct Sandboxes {
 	pub used_for: Duration ,
 	/// Addresses that are not public and that lambdas can still reach.
 	pub private_addresses: Vec<Network> ,
+}
+
+/// What one build of an image may use.
+#[ derive( Clone , Debug , PartialEq , Eq ) ]
+pub struct Builds {
+	/// The sites that it can reach.
+	pub hosts: Hosts ,
+	pub time: Duration ,
+	/// The most that it downloads, in bytes.
+	pub download: u64 ,
+	/// The size of its disk, and the most that the finished image can have, in bytes.
+	pub disk: u64 ,
 }
 
 /// How much of the logs is kept, in bytes.
@@ -205,6 +221,31 @@ pub fn load_file( path: &Path ) -> Result<( Settings , Vec<Problem> )> {
 	Ok( ( parsed.settings , parsed.warnings ) )
 }
 
+/// The registries of images, and where the usual tools get their packages.
+const BUILD_HOSTS: [ &str; 21 ] = [
+	"docker.io" ,
+	"*.docker.io" ,
+	"*.docker.com" ,
+	"*.r2.cloudflarestorage.com" ,
+	"ghcr.io" ,
+	"pkg-containers.githubusercontent.com" ,
+	"dl-cdn.alpinelinux.org" ,
+	"deb.debian.org" ,
+	"security.debian.org" ,
+	"pypi.org" ,
+	"files.pythonhosted.org" ,
+	"registry.npmjs.org" ,
+	"index.crates.io" ,
+	"static.crates.io" ,
+	"static.rust-lang.org" ,
+	"proxy.golang.org" ,
+	"sum.golang.org" ,
+	"go.dev" ,
+	"dl.google.com" ,
+	"github.com" ,
+	"*.githubusercontent.com" ,
+];
+
 struct Parsed {
 	settings: Settings ,
 	warnings: Vec<Problem> ,
@@ -232,6 +273,7 @@ fn parse( raw: &str , file: &Path ) -> Parsed {
 	let repos = read_repos( &top.child( "repos" ) , root );
 
 	let sandboxes = read_sandboxes( &top.child( "sandboxes" ) );
+	let builds = read_builds( &top.child( "builds" ) );
 	let people = top.child( "people" );
 	let number = |key , usual , most| {
 		usize::try_from( people.number( key , usual , 1 , most ) ).unwrap_or( usize::MAX )
@@ -281,6 +323,7 @@ fn parse( raw: &str , file: &Path ) -> Parsed {
 	keeping.finish();
 
 	let disk = top.size( "disk" , 20 * GB , 10 * MB , 100_000 * GB );
+	let images = top.size( "images" , 8 * GB , 10 * MB , 100_000 * GB );
 
 	let docker_section = top.child( "docker" );
 	let docker = read_docker( &docker_section );
@@ -312,7 +355,9 @@ fn parse( raw: &str , file: &Path ) -> Parsed {
 		call_size ,
 		batch_size ,
 		disk ,
+		images ,
 		sandboxes ,
+		builds ,
 		people: people_limits ,
 		logs: log_limits ,
 		locks_last ,
@@ -465,6 +510,25 @@ fn read_sandboxes( section: &Section ) -> Sandboxes {
 	}
 	section.finish();
 	sandboxes
+}
+
+fn read_builds( section: &Section ) -> Builds {
+	let usual = || BUILD_HOSTS.iter().map( |&host| ( host.to_owned() , 0 ) ).collect();
+	let mut hosts = Hosts::default();
+	for ( written , line ) in section.list( "hosts" ).unwrap_or_else( usual ) {
+		if let Err( wrong ) = hosts.add( &written ) {
+			let message = format!( "builds.hosts: {written:?} {wrong}" );
+			section.reader().add( Problem { line , message } );
+		}
+	}
+	let builds = Builds {
+		hosts ,
+		time: section.duration( "time" , 10 * MINUTE , 10 * SECOND , DAY ) ,
+		download: section.size( "download" , 2 * GB , MB , 1000 * GB ) ,
+		disk: section.size( "disk" , 4 * GB , 100 * MB , 1000 * GB ) ,
+	};
+	section.finish();
+	builds
 }
 
 fn read_docker( docker: &Section ) -> Docker {

@@ -6,7 +6,7 @@ use std::net::{ Ipv4Addr , Shutdown , TcpListener , TcpStream };
 use std::sync::mpsc::sync_channel;
 use std::thread;
 
-use link::{ HOST_PORT , OUTSIDE_PORT };
+use link::OUTSIDE_PORT;
 
 use crate::sys;
 
@@ -27,8 +27,8 @@ pub fn variables() -> [ ( &'static str , String ); 6 ] {
 	]
 }
 
-pub fn open() -> io::Result<()> {
-	for port in [ HOST_PORT , OUTSIDE_PORT ] {
+pub fn open( ports: &[ u16 ] ) -> io::Result<()> {
+	for port in ports.iter().copied() {
 		let listener = TcpListener::bind( ( Ipv4Addr::LOCALHOST , port ) )?;
 		thread::spawn( move || {
 			let ( take , give ) = sync_channel( AT_ONCE );

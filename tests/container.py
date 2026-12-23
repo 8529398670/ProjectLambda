@@ -63,23 +63,26 @@ class Browser:
 		return envelope[ answer_of ]
 
 
-def start( folder ):
+def make_config( folder , more ):
+	"""Writes the settings, and the key if there is none yet."""
 	# The container's user has a number of its own, and has to read these.
 	folder.chmod( 0o755 )
 	mount = f"{folder}:/app/config"
 	docker( "run" , "--rm" , "--user" , "0:0" , "-v" , mount , IMAGE , "config" , "init" )
 	settings = f"address: {ADDRESS}\nlisten: {{port: {PORT}}}\n"
-	settings += "sandboxes: {memory: 2GB, cpu: 2}\n"
-	settings += "repos: {test: {folder: /tests/repo}, test-apps: {folder: ./test-apps}}\n"
 	# On Linux this one belongs to root.
 	( folder / "config.yaml" ).unlink()
-	( folder / "config.yaml" ).write_text( settings )
+	( folder / "config.yaml" ).write_text( settings + more )
 	script = "chmod 644 /app/config/*"
 	docker( "run" , "--rm" , "--user" , "0:0" , "-v" , mount , "--entrypoint" , "sh" , IMAGE , "-c" , script )
+
+
+def run_host( folder , apps ):
+	"""Starts the host, which sees the folder with the repos as /tests."""
 	docker(
 		"run" , "--detach" , "--name" , NAME , "--init" , "--stop-timeout" , "20" ,
 		"--publish" , f"127.0.0.1:{PORT}:{PORT}" ,
-		"--volume" , f"{mount}:ro" , "--volume" , f"{APPS}:/tests:ro" ,
+		"--volume" , f"{folder}:/app/config:ro" , "--volume" , f"{apps}:/tests:ro" ,
 		"--volume" , f"{DATA}:/app/data" ,
 		"--read-only" , "--tmpfs" , "/tmp:rw,noexec,nosuid,nodev,size=64m" ,
 		"--cap-drop" , "ALL" , "--security-opt" , "no-new-privileges:true" ,
@@ -243,7 +246,10 @@ def main():
 	SCRATCH.mkdir( exist_ok=True )
 	with tempfile.TemporaryDirectory( dir=SCRATCH ) as folder:
 		try:
-			start( Path( folder ) )
+			settings = "sandboxes: {memory: 2GB, cpu: 2}\n"
+			settings += "repos: {test: {folder: /tests/repo}, test-apps: {folder: ./test-apps}}\n"
+			make_config( Path( folder ) , settings )
+			run_host( Path( folder ) , APPS )
 			browser = set_up()
 			good = try_todo( browser ) and try_scratch( browser , Path( folder ) )
 			good = try_outside( browser ) and good
@@ -255,4 +261,5 @@ def main():
 	raise SystemExit( 0 if good else 1 )
 
 
-main()
+if __name__ == "__main__":
+	main()

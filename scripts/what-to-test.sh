@@ -40,8 +40,11 @@ else
 fi
 
 parts=()
-! touches '^crates/(runner|guest|link)/|^docker/runner|^tests/apps/' || parts+=( machines )
+! touches '^crates/(runner|guest|link)/|^docker/runner|^tests/apps/lambdas/' || parts+=( machines )
+! touches '^crates/(runner|guest|link)/|^docker/(runner|builder)' || parts+=( builds )
 ! touches '^src/(runner|sandboxes|lambdas|outside)|^src/web/(listener|lambdas|tests/)|^crates/link/|^tests/browser/repo/lambdas/' \
 	|| parts+=( host )
 ! touches '^docker/|^src/outside/|^src/main\.rs$|^tests/(container\.py|sandbox\.sh)$' || parts+=( containers )
+! touches '^docker/builder/|^src/releases/|^src/runner/firecracker|^tests/(images\.py$|apps/(bad-)?images/)' \
+	|| parts+=( images )
 [ "${#parts[@]}" -eq 0 ] || echo "sandbox ${parts[*]}"

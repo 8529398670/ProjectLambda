@@ -43,6 +43,7 @@ pub fn run( folder: &Path , options: &[ &str ] ) -> Result<ExitCode> {
 		memory ,
 		cpu ,
 		longest ,
+		build: None ,
 	};
 	let began = Instant::now();
 	let ended =

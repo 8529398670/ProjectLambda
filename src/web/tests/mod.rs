@@ -43,6 +43,7 @@ use crate::outside::Outside;
 use crate::outside::tests::Web;
 use crate::people::{ self , People };
 use crate::pieces::Pieces;
+use crate::releases::Images;
 use crate::retries::{ self , Retries };
 use crate::runner::{ FirecrackerRunner , ProcessRunner , Runner };
 use crate::sandboxes::Sandboxes;
@@ -261,7 +262,17 @@ impl Host {
 		let runner: Arc<dyn Runner> = match &link {
 			Some( link ) => {
 				let versions = pieces.iter().filter_map( |piece| piece.version ).collect();
-				Arc::new( FirecrackerRunner::new( link.clone() , crate::COMMIT , versions ) )
+				let images = Arc::new( Images::open( Arc::clone( &people ) , &versions ).unwrap() );
+				let ( commit , most ) = ( crate::COMMIT , settings.images );
+				let runner = FirecrackerRunner::new(
+					link.clone() ,
+					commit ,
+					versions ,
+					[ "test" ].into_iter() ,
+					images ,
+					most ,
+				);
+				Arc::new( runner )
 			}
 			None => Arc::new( ProcessRunner::default() ) ,
 		};

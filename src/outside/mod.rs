@@ -5,6 +5,7 @@ mod addresses;
 mod exits;
 mod hello;
 mod hosts;
+mod meter;
 mod proxy;
 #[ cfg( test ) ]
 pub( crate ) mod tests;
@@ -23,6 +24,7 @@ use tokio::time::timeout;
 
 pub use self::exits::{ Exit , Exits , Tell , Whose };
 pub use self::hosts::Hosts;
+pub use self::meter::Meter;
 use self::proxy::Refusal;
 use crate::config::Network;
 

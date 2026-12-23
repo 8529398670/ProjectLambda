@@ -137,6 +137,10 @@ fn bad_values_name_their_line() {
 		( "sandboxes:\n  ready:\n    most: 0" , 4 , "sandboxes.ready.most" ) ,
 		( "people:\n  queue: 2000" , 3 , "people.queue" ) ,
 		( "sandboxes:\n  cpu: 1.5" , 3 , "sandboxes.cpu" ) ,
+		( "builds:\n  time: 1s" , 3 , "builds.time" ) ,
+		( "builds:\n  disk: 1MB" , 3 , "builds.disk" ) ,
+		( "builds:\n  hosts:\n    - docker.io\n    - https://a.com" , 5 , "without https://" ) ,
+		( "images: 1" , 2 , "images" ) ,
 		( "tests:\n  machine: -oProxyCommand=x" , 3 , "tests.machine" ) ,
 	] {
 		let problems = read( &format!( "{GOOD}{text}" ) ).problems;

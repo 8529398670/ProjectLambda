@@ -5,6 +5,7 @@ mod firecracker;
 mod process;
 mod talk;
 
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::Duration;
 
@@ -25,6 +26,8 @@ pub struct Start<'a> {
 	pub folder: &'a Path ,
 	/// What `version_of` gave for the folder.
 	pub version: Uuid ,
+	/// Whether it runs in an image of its own, which has to be built before.
+	pub has_dockerfile: bool ,
 	/// The most memory it can use, in bytes.
 	pub memory: u64 ,
 	/// Whole processors.
@@ -36,6 +39,39 @@ pub struct Start<'a> {
 	/// Whether it can take another call after the first. Then an answer is one line, and stdin
 	/// stays open.
 	pub is_warm: bool ,
+}
+
+/// An image to build from the `Dockerfile` in a folder.
+#[ derive( Clone , Copy , Debug ) ]
+pub struct Build<'a> {
+	/// One that no other sandbox had.
+	pub id: Uuid ,
+	pub folder: &'a Path ,
+	/// What `version_of` gave for the folder.
+	pub version: Uuid ,
+	/// Its cache is shared with the other lambdas of this repo, and with nobody else.
+	pub repo: &'a str ,
+	/// Whether everything is downloaded and built again.
+	pub is_fresh: bool ,
+	/// In bytes.
+	pub memory: u64 ,
+	/// The size of its disk, in bytes.
+	pub disk: u64 ,
+	/// It ends after this long, whatever the host does.
+	pub longest: Duration ,
+}
+
+/// How a build ended.
+#[ derive( Clone , Debug , PartialEq , Eq ) ]
+pub enum Built {
+	/// The image is there. It sets these variables.
+	Done( BTreeMap<String , String> ) ,
+	/// For a reason that is for the owner.
+	Failed( String ) ,
+	/// The cache is broken or too full, and is gone now.
+	BadCache ,
+	/// `goes_on` said no.
+	Stopped ,
 }
 
 /// What one call may use.
@@ -93,6 +129,19 @@ pub trait Runner: Send + Sync {
 	fn start( &self , what: &Start ) -> Result<Box<dyn Sandbox>>;
 
 	fn usage( &self ) -> Usage;
+
+	/// Builds an image, which `start` uses after that. `log` gets what the build says, and
+	/// `goes_on` is asked every now and then.
+	///
+	/// # Errors
+	///
+	/// If nothing can be built here. What is wrong with the `Dockerfile` is in `Built`.
+	fn build(
+		&self ,
+		what: &Build ,
+		log: &mut dyn FnMut( &[ u8 ] ) ,
+		goes_on: &mut dyn FnMut() -> bool ,
+	) -> Result<Built>;
 
 	/// Ends everything that runs, at once, and lets nothing start after.
 	fn stop( &self );

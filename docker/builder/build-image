@@ -1,0 +1,58 @@
+#!/bin/sh
+# Builds the image of a lambda, in a virtual machine of its own. The first program of that
+# machine starts it as root.
+#
+# /context has the folder with the Dockerfile, and /var/lib/containers is the cache. The
+# finished files go to /dev/out as one tar file. The log goes to stderr, and the last line on
+# stdout is the result, as JSON.
+#
+# It ends with 9 if the cache is in the way. The host then builds again with an empty one.
+set -eu
+store=/var/lib/containers
+export TMPDIR="$store/tmp"
+exec 3>&1 >&2
+
+# How much of the cache's disk is used, in hundredths.
+used() {
+	df -P "$store" | awk 'NR == 2 { print int( $3 * 100 / ( $3 + $4 + 1 ) ) }'
+}
+
+had_cache=false
+[ ! -d "$store/storage" ] || had_cache=true
+rm -rf "$TMPDIR" || exit 9
+# At least half of the disk is for this build.
+if [ "$had_cache" = true ] && [ "$( used )" -ge 50 ]; then
+	rm -rf "$store/storage" || exit 9
+	had_cache=false
+fi
+mkdir -p "$TMPDIR"
+
+if ! buildah build --isolation chroot --network host --layers --tag built \
+	--file /context/Dockerfile /context; then
+	full="$( used )"
+	if [ "$full" -ge 97 ]; then
+		[ "$had_cache" = false ] || exit 9
+		echo "error: the disk of the build is full, which builds.disk sets"
+	fi
+	exit 1
+fi
+
+container="$( buildah from --pull-never built )"
+files="$( buildah mount "$container" )"
+main="$files/lambda/main"
+# Where a link leads can only be seen in the image itself.
+if [ ! -L "$main" ] && ! { [ -f "$main" ] && [ -x "$main" ]; }; then
+	echo "error: the image has no /lambda/main that can be run. Usually WORKDIR /lambda and" \
+		"COPY . . put it there"
+	exit 1
+fi
+if ! LC_ALL=C tar --create --file /dev/out --blocking-factor 2048 --numeric-owner --one-file-system \
+	--totals --directory "$files" . 2>"$TMPDIR/said"; then
+	cat "$TMPDIR/said"
+	echo "error: the image could not be written. It has to fit in builds.disk"
+	exit 1
+fi
+size="$( sed -n 's/^Total bytes written: \([0-9]*\).*/\1/p' "$TMPDIR/said" )"
+buildah inspect --type image built \
+	| jq --compact-output --argjson size "$size" '{ size: $size, env: ( .OCIv1.config.Env // [] ) }' >&3
+buildah rm "$container" >/dev/null

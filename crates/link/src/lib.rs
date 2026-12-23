@@ -78,6 +78,13 @@ pub enum Ask {
 	Stop {
 		id: String ,
 	} ,
+	/// Ends the virtual machine of a build, and keeps what is good of its disks.
+	Finish {
+		id: String ,
+		/// The name for the cache, if the next build can use it.
+		cache: Option<String> ,
+		image: Option<Finished> ,
+	} ,
 	DeleteDisk {
 		id: String ,
 	} ,
@@ -100,6 +107,27 @@ pub struct Start {
 	pub cpu: u8 ,
 	/// The runner ends it after this many seconds, whatever the host does.
 	pub longest: u64 ,
+	/// Whether it builds an image. Then the disk with the code has the `Dockerfile`, and the
+	/// system is the runner's own one for builds.
+	pub build: Option<Build> ,
+}
+
+/// The disks of a build. They stay until `Finish` or `Stop`.
+#[ derive( Clone , Debug , PartialEq , Eq , Serialize , Deserialize ) ]
+pub struct Build {
+	/// The cache to use. Without one, or if it is not there, the build starts with an empty
+	/// one.
+	pub cache: Option<String> ,
+	/// The size of the disk for the cache, and of the one for the finished files, in bytes.
+	pub disk: u64 ,
+}
+
+/// The finished files of a build, as a tar file of this many bytes.
+#[ derive( Clone , Debug , PartialEq , Eq , Serialize , Deserialize ) ]
+pub struct Finished {
+	/// The ID for the disk that is made from them.
+	pub id: String ,
+	pub size: u64 ,
 }
 
 #[ derive( Clone , Debug , PartialEq , Eq , Serialize , Deserialize ) ]

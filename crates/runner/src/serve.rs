@@ -44,6 +44,7 @@ impl Default for Places {
 			kernel: part( "vmlinux" ) ,
 			start: part( "start.cpio" ) ,
 			root: part( "root.squashfs" ) ,
+			builder: part( "builder.squashfs" ) ,
 		};
 		Self { parts , link: LINK.into() , disks: "/vm".into() , sockets: "/tmp/machines".into() }
 	}
@@ -63,8 +64,8 @@ pub fn serve( places: &Places ) -> Result<()> {
 	let threads =
 		tokio::runtime::Builder::new_multi_thread().worker_threads( 2 ).enable_all().build()?;
 	threads.block_on( async {
-		let Parts { firecracker , kernel , start , root } = &places.parts;
-		for path in [ Path::new( "/dev/kvm" ) , firecracker , kernel , start , root ] {
+		let Parts { firecracker , kernel , start , root , builder } = &places.parts;
+		for path in [ Path::new( "/dev/kvm" ) , firecracker , kernel , start , root , builder ] {
 			fs::File::open( path ).with_context( || path.display().to_string() )?;
 		}
 		let disks = Disks::open( &places.disks )?;
@@ -206,6 +207,9 @@ async fn answer_one( machines: &Arc<Machines> , ask: Ask ) -> Reply {
 		Ask::Stop { id } => {
 			machines.stop( &id ).await;
 			Reply::Done
+		}
+		Ask::Finish { id , cache , image } => {
+			reply( machines.finish( &id , cache.as_deref() , image.as_ref() ).await )
 		}
 		Ask::DeleteDisk { id } => reply( machines.disks.delete( &id ) ) ,
 		Ask::ListDisks => {

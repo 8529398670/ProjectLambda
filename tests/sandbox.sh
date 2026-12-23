@@ -6,20 +6,22 @@
 # gets less than a live one, so that the machine's other work goes on: 3 GB and 2
 # processors.
 #
-# It has three parts, and does those that are named, or all:
+# It has five parts, and does those that are named, or all:
 #   machines     the runner by itself
+#   builds       the runner with builds of images, which need no other site
 #   host         the host's own tests of lambdas, with the runner
 #   containers   both real containers together
+#   images       the same, with real builds of images over the network
 set -euo pipefail
 cd "$( dirname "${BASH_SOURCE[0]}" )/.."
 source docker/lib.sh
 
 [ -c /dev/kvm ] || fail "this machine has no /dev/kvm"
-parts=" ${*:-machines host containers} "
+parts=" ${*:-machines builds host containers images} "
 for part in $parts; do
 	case "$part" in
-		machines | host | containers) ;;
-		*) fail "there is no part $part. The parts are machines, host and containers" ;;
+		machines | builds | host | containers | images) ;;
+		*) fail "there is no part $part. The parts are machines, builds, host, containers and images" ;;
 	esac
 done
 has() {
@@ -42,8 +44,8 @@ clean_up
 mkdir -p "$folder/data" "$folder/parts"
 make_runner_folders "$helper" "$folder/data"
 get_parts "$helper" "$folder/data/vm" "$folder/parts"
-if has machines; then
-	build_runner lint "$folder/parts" "$name:lint" test
+! has machines || build_runner lint "$folder/parts" "$name:lint" test
+if has machines || has builds; then
 	build_runner tests "$folder/parts" "$name:tests" test
 fi
 build_runner runner "$folder/parts" "$name:runner" test
@@ -55,24 +57,31 @@ if has host; then
 	build_host --target tests --tag "$name:host-tests" &
 	building=$!
 fi
-! has containers || build_host --tag "$name:host"
+if has containers || has images; then
+	build_host --tag "$name:host"
+fi
 [ -z "$building" ] || wait "$building"
 
 start_runner "$name" "$name:runner" "$folder/data" 3000000000 2
 wait_until_healthy "$name"
 failed=0
 
-try_machines() {
+# Runs the runner's own tests, all or a part of them.
+try_runner() {
 	# The tests see the runner's folder, but cannot change it.
 	timeout 170 docker run --rm --name "$name-host" --network none --read-only \
 		--tmpfs "/tmp:rw,nosuid,nodev,size=64m,uid=$runner_user,gid=$runner_user" \
 		--user "$runner_user:$runner_user" --group-add "$container_user" --cap-drop ALL \
-		--volume "$folder/data/link:/link" --volume "$folder/data/vm:/vm:ro" "$name:tests" || failed=1
+		--volume "$folder/data/link:/link" --volume "$folder/data/vm:/vm:ro" "$name:tests" "$@" || failed=1
 	if [ "$failed" = 1 ]; then
 		echo "The runner's log:"
 		docker logs --tail 60 "$name"
 		fail "the lines with WRONG above"
 	fi
+}
+
+try_machines() {
+	try_runner
 
 	# A runner that is killed in the middle of its work leaves nothing for the next one.
 	docker run --rm --interactive --name "$name-host" --network none --user "$runner_user:$runner_user" \
@@ -130,12 +139,16 @@ try_host() {
 	echo "ok     a runner that is killed ends the calls, and the next one works"
 }
 
-try_containers() {
-	# Both real containers together.
-	as_root -v "$folder/data:/data" "$helper" -c 'chown "$1:$1" /data && chmod 700 /data' sh "$container_user"
-	python3 tests/container.py "$name" "$folder/data"
+# Runs a test with both real containers, from a host that knows nothing yet.
+try_both() { # <file>
+	as_root -v "$folder/data:/data" "$helper" -c 'cd /data
+		for one in * .[!.]*; do case "$one" in link | vm) ;; *) rm -rf "$one" ;; esac; done
+		chown "$1:$1" /data && chmod 700 /data' sh "$container_user"
+	python3 "$1" "$name" "$folder/data"
 }
 
 ! has machines || try_machines
+! has builds || try_runner builds
 ! has host || try_host
-! has containers || try_containers
+! has containers || try_both tests/container.py
+! has images || try_both tests/images.py

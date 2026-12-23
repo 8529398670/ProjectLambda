@@ -16,7 +16,7 @@ use std::sync::{ Arc , Mutex , MutexGuard , PoisonError };
 use std::thread::{ self , JoinHandle , sleep };
 use std::time::{ Duration , Instant };
 
-use anyhow::{ Context as _ , Result , ensure };
+use anyhow::{ Context as _ , Result , bail , ensure };
 use rustix::io::retry_on_intr;
 use rustix::process::{
 	Pid , Signal , WaitId , WaitIdOptions , kill_process_group , test_kill_process_group , waitid ,
@@ -24,7 +24,7 @@ use rustix::process::{
 use zeroize::Zeroizing;
 
 use super::talk::{ Event , Talk , feed };
-use super::{ End , Limits , Outcome , Runner , Sandbox , Start , Usage };
+use super::{ Build , Built , End , Limits , Outcome , Runner , Sandbox , Start , Usage };
 use crate::encryption::Uuid;
 use crate::log;
 
@@ -110,6 +110,15 @@ impl Runner for ProcessRunner {
 
 	fn usage( &self ) -> Usage {
 		Usage::default()
+	}
+
+	fn build(
+		&self ,
+		_: &Build ,
+		_: &mut dyn FnMut( &[ u8 ] ) ,
+		_: &mut dyn FnMut() -> bool ,
+	) -> Result<Built> {
+		bail!( "images are built only in virtual machines, and sandboxes.runner is process" );
 	}
 
 	fn stop( &self ) {

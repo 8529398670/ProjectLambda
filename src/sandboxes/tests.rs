@@ -8,7 +8,7 @@ use crate::config::tests::sandboxes as usual;
 use crate::encryption::{ HostKeys , Key };
 use crate::outside::Hosts;
 use crate::people;
-use crate::runner::Usage;
+use crate::runner::{ Build , Built , Usage };
 use crate::store::{ Database , LAMBDA_TIMES };
 
 const MB: u64 = 1000 * 1000;
@@ -45,6 +45,15 @@ impl Runner for Arc<Pretend> {
 
 	fn usage( &self ) -> Usage {
 		Usage::default()
+	}
+
+	fn build(
+		&self ,
+		_: &Build ,
+		_: &mut dyn FnMut( &[ u8 ] ) ,
+		_: &mut dyn FnMut() -> bool ,
+	) -> Result<Built> {
+		anyhow::bail!( "there are no images here" );
 	}
 
 	fn stop( &self ) {
@@ -107,12 +116,13 @@ impl Setup {
 			name: format!( "test/lambdas/{number}" ) ,
 			folder: PathBuf::new() ,
 			version: lambda( number ) ,
+			has_dockerfile: false ,
 			memory ,
 			cpu: 1 ,
 			scratch: 0 ,
 			is_warm ,
 			ready ,
-			whose: Arc::new( Whose { name: String::new() , hosts: Hosts::default() } ) ,
+			whose: Arc::new( Whose::lambda( "" , Hosts::default() ) ) ,
 		};
 		let known = Known::read( what , self.people.database() ).unwrap();
 		self.all.lock().known.insert( lambda( number ) , known );
@@ -459,4 +469,30 @@ fn a_chain_has_its_limits() {
 	assert_eq!( chain( &setup , &ask( 4 , 1 ) , 1 ) , Ok( () ) );
 	assert_eq!( chain( &setup , &ask( 4 , 1 ) , 2 ) , Err( NoSandbox::ChainTooLarge ) );
 	assert!( setup.all.lock().loads.is_empty() );
+}
+
+/// A build gets memory only when no call waits, and a call that waits for it is noticed.
+#[ test ]
+fn a_build_gives_way_to_calls() {
+	let setup = setup( room_for( 2 ) , limits( 10 , 10 ) );
+	setup.add( 1 , Ready::Never , 256 * MB , true );
+	setup.add( 2 , Ready::Never , 512 * MB , true );
+	let soon_over = || Instant::now() + Duration::from_millis( 50 );
+	assert!( setup.all.room_for_build( 513 * MB , Instant::now() + LONG ).is_none() );
+	let running = setup.all.take( &ask( 1 , 1 ) ).unwrap();
+	assert!( setup.all.room_for_build( 512 * MB , soon_over() ).is_none() );
+	drop( running );
+	soon( "it has ended" , || setup.alive() == 0 );
+	let room = setup.all.room_for_build( 256 * MB , Instant::now() + LONG ).unwrap();
+	// There is room for this one beside it.
+	setup.call( &ask( 1 , 2 ) , "" ).unwrap();
+	assert!( !room.is_needed() );
+	thread::scope( |scope| {
+		let call = scope.spawn( || setup.call( &ask( 2 , 3 ) , "" ) );
+		soon( "it waits" , || !setup.all.lock().waiting.is_empty() );
+		assert!( !room.is_needed() );
+		soon( "it is needed" , || room.is_needed() );
+		drop( room );
+		call.join().unwrap().unwrap();
+	} );
 }

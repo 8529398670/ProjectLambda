@@ -12,8 +12,8 @@ use std::thread;
 
 use crate::frame::{ self , Kind };
 use crate::{
-	Answer , Ask , Disk , Ended , Open , RUNNER_SOCKET , Reply , Request , Settings , Start , Usage ,
-	receive , send ,
+	Answer , Ask , Disk , Ended , Finished , Open , RUNNER_SOCKET , Reply , Request , Settings , Start ,
+	Usage , receive , send ,
 };
 
 /// The control connection. When it is dropped, every virtual machine ends.
@@ -113,6 +113,21 @@ impl Client {
 	/// The runner is not there.
 	pub fn stop( &self , id: &str ) -> io::Result<()> {
 		done( &self.ask( Ask::Stop { id: id.to_owned() } )? )
+	}
+
+	/// Ends the virtual machine of a build, and keeps its cache under this name and its image,
+	/// if there are any.
+	///
+	/// # Errors
+	///
+	/// Those of the runner, such as finished files that are no tar file.
+	pub fn finish(
+		&self ,
+		id: &str ,
+		cache: Option<String> ,
+		image: Option<Finished> ,
+	) -> io::Result<()> {
+		done( &self.ask( Ask::Finish { id: id.to_owned() , cache , image } )? )
 	}
 
 	/// Makes a disk from a tar file.

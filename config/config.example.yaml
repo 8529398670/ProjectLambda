@@ -23,6 +23,32 @@ sandboxes:
     most: 5                 # the most that are ready for one lambda
   used_for: 5m              # how long the sandbox of a warm lambda waits for the next call of the same person
   private_addresses: []     # addresses on the local network, or ranges such as 192.168.1.0/28, that lambdas can reach if they also list the site's name; all others there are refused
+builds:                     # how the images of lambdas with a Dockerfile are built, one at a time
+  time: 10m                 # the longest that one takes
+  download: 2GB             # the most that one downloads
+  disk: 4GB                 # the most that one writes; also the most of a cache, and of an image
+  hosts:                    # the sites that builds can reach: the registries of images, and the usual package sites
+    - docker.io
+    - "*.docker.io"
+    - "*.docker.com"
+    - "*.r2.cloudflarestorage.com"  # where Docker Hub keeps images
+    - ghcr.io
+    - pkg-containers.githubusercontent.com
+    - dl-cdn.alpinelinux.org
+    - deb.debian.org
+    - security.debian.org
+    - pypi.org
+    - files.pythonhosted.org
+    - registry.npmjs.org
+    - index.crates.io
+    - static.crates.io
+    - static.rust-lang.org
+    - proxy.golang.org
+    - sum.golang.org
+    - go.dev
+    - dl.google.com
+    - github.com
+    - "*.githubusercontent.com"
 people:                     # what the running lambdas of one person get together; the owner has no such limits
   memory: 2GB
   cpu: 2
@@ -43,6 +69,7 @@ locks:
 keeping:
   retry_keys: 24h           # how long the host knows the result of a request, so that a repeat does not run again
 disk: 20GB                  # the most that the data folder may take
+images: 8GB                 # how much of it images and the caches of builds may take; the ones in use always stay
 docker:                     # read only by the scripts in docker/
   bind_address: 127.0.0.1   # where the container's port is published
   network: projectlambda-net  # the container's own network

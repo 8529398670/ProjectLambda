@@ -69,6 +69,7 @@ impl Docs3 {
 				ready: Ready::Auto ,
 			} ,
 			version: None ,
+			has_dockerfile: false ,
 			texts: Object::new() ,
 			files: BTreeMap::new() ,
 		}

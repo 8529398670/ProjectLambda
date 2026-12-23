@@ -6,6 +6,11 @@ use tempfile::TempDir;
 use super::*;
 use crate::encryption::{ HostKeys , Key };
 
+/// Makes a file one that can run.
+pub fn make_executable( path: &Path ) {
+	fs::set_permissions( path , Permissions::from_mode( 0o755 ) ).unwrap();
+}
+
 struct Setup {
 	folder: TempDir ,
 	database: Database ,
@@ -29,7 +34,7 @@ impl Setup {
 		self.write( &format!( "lambdas/{name}/main" ) , "#!/bin/sh\n" );
 		self.write( &format!( "lambdas/{name}/config.yaml" ) , config );
 		let main = self.folder.path().join( format!( "repo/lambdas/{name}/main" ) );
-		fs::set_permissions( main , Permissions::from_mode( 0o755 ) ).unwrap();
+		make_executable( &main );
 	}
 
 	fn read( &self ) -> Pieces {
@@ -50,9 +55,13 @@ fn what_is_found() {
 	setup.write( "pages/README.md" , "" );
 	setup.write( "pages/.hidden/index.html" , "<p>" );
 	setup.lambda( "add" , "timeout: 5s" );
+	// Its main comes from the build.
+	setup.write( "lambdas/film/Dockerfile" , "FROM alpine" );
 	let pieces = setup.read();
 	let names: Vec<_> = pieces.iter().map( |piece| piece.name.as_str() ).collect();
-	assert_eq!( names , [ "test/lambdas/add" , "test/pages/bare" , "test/pages/todo" ] );
+	let want = [ "test/lambdas/add" , "test/lambdas/film" , "test/pages/bare" , "test/pages/todo" ];
+	assert_eq!( names , want );
+	assert_eq!( pieces.iter().filter( |piece| piece.has_dockerfile ).count() , 1 );
 	assert_eq!( pieces.refused , BTreeMap::new() );
 	let todo = pieces.find( "test/pages/todo" , PieceKind::Page ).unwrap();
 	assert_eq!( todo.collections.get( "cards" ) , Some( &Access::Write ) );

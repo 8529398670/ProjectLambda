@@ -3,7 +3,7 @@
 mod file;
 mod folder;
 #[ cfg( test ) ]
-mod tests;
+pub( crate ) mod tests;
 
 use std::collections::{ BTreeMap , BTreeSet , HashMap };
 use std::fs;
@@ -77,6 +77,8 @@ pub struct Piece {
 	pub needs: Needs ,
 	/// Stands for exactly what is in the folder of a lambda. A page has none.
 	pub version: Option<Uuid> ,
+	/// Whether a lambda has a `Dockerfile`, and so an image of its own.
+	pub has_dockerfile: bool ,
 	/// The texts of a page, by their dotted names.
 	pub texts: Object ,
 	/// The files of a page, by their paths in its folder.
@@ -116,6 +118,7 @@ struct Found {
 	folder: PathBuf ,
 	declared: Declared ,
 	version: Option<Uuid> ,
+	has_dockerfile: bool ,
 	texts: Object ,
 	files: BTreeMap<String , Bytes> ,
 }
@@ -142,7 +145,7 @@ impl Pieces {
 		let ids = give_ids( &found , database )?;
 		let mut all = BTreeMap::new();
 		for one in found {
-			let Found { record , folder , declared , version , texts , files } = one;
+			let Found { record , folder , declared , version , has_dockerfile , texts , files } = one;
 			let ( id , name ) = ( ids[ &record ] , format!( "{}/{}" , record.repo , record.path ) );
 			let Declared {
 				collections ,
@@ -169,6 +172,7 @@ impl Pieces {
 				keep_logs ,
 				needs ,
 				version ,
+				has_dockerfile ,
 				texts ,
 				files ,
 			};
@@ -267,9 +271,17 @@ fn read_repo(
 			};
 			match outcome {
 				Err( reason ) => drop( refused.insert( full , reason ) ) ,
-				Ok( Read { declared , version , texts , files } ) => {
+				Ok( Read { declared , version , has_dockerfile , texts , files } ) => {
 					let record = Record { repo: repo.name.clone() , path , kind };
-					found.push( Found { record , folder , declared , version , texts , files } );
+					found.push( Found {
+						record ,
+						folder ,
+						declared ,
+						version ,
+						has_dockerfile ,
+						texts ,
+						files ,
+					} );
 				}
 			}
 		}
@@ -283,6 +295,7 @@ fn read_repo(
 struct Read {
 	declared: Declared ,
 	version: Option<Uuid> ,
+	has_dockerfile: bool ,
 	texts: Object ,
 	files: BTreeMap<String , Bytes> ,
 }
@@ -290,10 +303,14 @@ struct Read {
 /// Reads and checks the folder of one page or lambda.
 fn read_piece( repo: &str , name: &str , kind: PieceKind , folder: &Path ) -> Result<Read , String> {
 	let ( mut texts , mut files ) = ( Object::new() , BTreeMap::new() );
-	let mut version = None;
+	let ( mut version , mut has_dockerfile ) = ( None , false );
 	match kind {
 		PieceKind::Lambda => {
-			check_main( folder )?;
+			has_dockerfile = folder.join( "Dockerfile" ).is_file();
+			// Its image can have a main that is not in the folder. The build looks for it.
+			if !has_dockerfile {
+				check_main( folder )?;
+			}
 			let found =
 				version_of( folder ).map_err( |error| format!( "it cannot be read: {error}" ) )?;
 			version = Some( found );
@@ -329,7 +346,7 @@ fn read_piece( repo: &str , name: &str , kind: PieceKind , folder: &Path ) -> Re
 	for warning in warnings {
 		log!( "[pieces] warning: {name}: config.yaml: {warning}" );
 	}
-	Ok( Read { declared , version , texts , files } )
+	Ok( Read { declared , version , has_dockerfile , texts , files } )
 }
 
 /// Checks that a lambda has something to start.
