@@ -2,7 +2,7 @@
 
 ## Goal
 
-One host holds the shared parts of every app, so each app is just its lambdas and UI pages. Today each Go or Python web app needs its own database, user cookie and sign-in flow. With the host there is one address and one sign-in for every app, and changes to auth and the rest happen once, in one package. Apps are easier to maintain and to build over time.
+One host holds the shared parts of every app, so each app is just its lambdas and UI pages. Today each Go or Python web app needs its own database, user cookie and sign-in flow. With the host there is one sign-in for every app and one address, unless an app is given [its own](03-routes-and-addresses.md#an-apps-own-address), and changes to auth and the rest happen once, in one package. Apps are easier to maintain and to build over time.
 
 - Self-hosted, and always behind a Cloudflare tunnel. The tunnel only carries the traffic: code and data stay on the host, and the host never handles domains, HTTPS or certificates itself (see [Reaching the host](03-routes-and-addresses.md#reaching-the-host)).
 - One sign-in for the owner opens all of their accounts, which stay walled off from each other (see [The owner’s own accounts](07-people-and-permissions.md#the-owners-own-accounts)).
@@ -23,6 +23,6 @@ Each piece is isolated, so it can be reused.
 
 - **Lambda**: stands alone. It does not know which pages or apps use it.
 - **UI page**: stands alone. It happens to call some lambdas.
-- **App**: a name, an icon, a slug (its place in the host’s address, such as `/todo`), and a list of pages and lambdas. It is set up once, owns nothing and runs nothing by itself. The same page or lambda can be in several apps.
+- **App**: a name, an icon, a slug (its place in the host’s address, such as `/todo`), an address of its own if the owner wants one, and a list of pages and lambdas. It is set up once, owns nothing and runs nothing by itself. The same page or lambda can be in several apps.
 - **Collection**: a named set of docs and files, such as all the cards in a todo app. It stands alone too, so several apps can use the same data (see [Collections and queries](09-data.md#collections-and-queries)).
 - **Instance**: one set of people with their own walled-off data, such as a lab or a family. The same app can serve several, and none sees another’s data (see [People and permissions](07-people-and-permissions.md#instances-and-groups)).

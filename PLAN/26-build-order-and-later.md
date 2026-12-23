@@ -58,7 +58,7 @@ These parts are built on high, because a mistake there is hard to see and expens
 | Step | Built on high | The rest, on medium |
 | --- | --- | --- |
 | 1 | The calling contract with its keys and lambda calls, the envelope, sealing, and the shell’s locked frame | Setup, sign-in screens, collections, the container, TodoBoard |
-| 2 | All of the host’s part: keys, signatures, the sealed connection, keyed calls | TodoBoard’s pages and search |
+| 2 | All of the host’s part: keys, signatures, the sealed connection, keyed calls, signing in at an app’s own address | TodoBoard’s pages and search |
 | 3 | Firecracker, image builds, the network proxy | Repos, releases, files, jobs, VideoToSlides |
 | 4 | Backup and restore, updates of the host, how a packed app runs its lambdas | Undo, history, trash, alerts, exports, the rest of packing |
 | 5 | Access rights, group keys, recovery and escrow, offline clashes | Screens, invites, live updates, both apps |
@@ -87,9 +87,9 @@ The wire format, the envelope and the algorithm ID byte are in place from here o
 
 The detailed plan is in [steps/2.md](steps/2.md).
 
-- **Host**: [end-to-end docs](10-encryption.md#data-keys-and-e2ee) as the default, the [owner key](10-encryption.md#the-owner-key) with a passkey and a printed recovery key, sign-in links that open docs, the [sealed connection](10-encryption.md#the-sealed-connection), and [keyed calls](10-encryption.md#doc-keys-in-lambda-calls). Also [queries](09-data.md#collections-and-queries) and indexes, because the host and the browser have to answer them alike, the rest of the [doc verbs](09-data.md#data-without-versions) that change a small part, and the screen that lists sessions and devices.
+- **Host**: [end-to-end docs](10-encryption.md#data-keys-and-e2ee) as the default, the [owner key](10-encryption.md#the-owner-key) with a passkey and a printed recovery key, sign-in links that open docs, the [sealed connection](10-encryption.md#the-sealed-connection), [keyed calls](10-encryption.md#doc-keys-in-lambda-calls), and [an address of its own](03-routes-and-addresses.md#an-apps-own-address) for an app that wants one. Also [queries](09-data.md#collections-and-queries) and indexes, because the host and the browser have to answer them alike, the rest of the [doc verbs](09-data.md#data-without-versions) that change a small part, and the screen that lists sessions and devices.
 - **TodoBoard**: the same board, now end-to-end, with search in the browser.
-- **Done when**: a copy of the host’s disk and its `secret.key` shows no card text, a second device opens everything from one link, the recovery key alone gets everything back, and a board of 500 cards feels no slower than the existing TodoBoard in the same browser.
+- **Done when**: a copy of the host’s disk and its `secret.key` shows no card text, a second device opens everything from one link, the recovery key alone gets everything back, the board also opens at an address of its own with no second sign-in, and a board of 500 cards feels no slower than the existing TodoBoard in the same browser.
 
 ### 3. Real code in sandboxes
 
@@ -157,4 +157,5 @@ One app at a time with the temporary tools, starting with the smallest. Each old
 | Planning step 2 | A lasting right for a lambda would let a dishonest host write in its name at any time | A page’s call carries a permit for that call only ([Lambda write rights](11-access-and-sharing.md#lambda-write-rights)) |
 | Planning step 2 | A lambda does not need the keys of docs, because the host opens them for its verbs | It gets contents only, and its code is the same for both modes ([Keyed calls](steps/2.md#keyed-calls)) |
 | Planning step 2 | A passkey’s own secret can give a signing key | A passkey and the recovery key both sign in by themselves, and the host needs no WebAuthn code until step 5 ([Getting in](steps/2.md#getting-in)) |
+| Planning step 2 | The owner wants an app to be able to have its own address, on any domain, and browsers share no sign-in between addresses | The main address signs the person in there by itself, or a link does it for that app alone. It is built in step 2, because sessions, connections and keys are made there ([At an app’s own address](06-sign-in.md#at-an-apps-own-address)) |
 | Planning step 2 | The host and a browser sort text and add up numbers in different ways | The order, folding and arithmetic are written down, and both run the same cases ([Rules for both sides](steps/2.md#rules-for-both-sides)) |

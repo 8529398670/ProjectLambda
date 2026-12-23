@@ -76,7 +76,7 @@ Every app can be exported to one file and imported again, on the same host or a 
 - Skip and replace keep the original UUIDs and doc IDs, so links still work.
 - Keep both gives the copy new UUIDs and IDs. An end-to-end doc is bound to its UUID, so a member’s device must re-encrypt the copy. Until then it shows as waiting.
 - On a different host, people are matched by their public key or placed by hand, never by name alone. A person placed by hand gets access to end-to-end docs only when a member shares them again.
-- An import goes in fully or not at all. If another app on that host already has or had the slug, the owner picks a new one.
+- An import goes in fully or not at all. If another app on that host already has or had the slug, the owner picks a new one. An [address of its own](03-routes-and-addresses.md#an-apps-own-address) is not brought along.
 - The file format follows the one-version rule: fields are only ever added, so an old export can always be imported.
 
 ## Running an app without the host
@@ -97,7 +97,7 @@ Every app can also be packed to run by itself in Docker, on a machine that has n
 
 - **One container**, with a `config.yaml`, a `secret.key` and a data folder of its own. The first start is the usual [setup](23-operations.md#setting-up-the-host), with an owner of its own.
 - **It opens in the app.** `/` leads to the app, and there is no home screen. The app keeps its slug, so its paths stay the same (`/todo/card/...`).
-- **Its address** is a tunnel of its own, or `localhost` on the same machine, as for [the host](03-routes-and-addresses.md#reaching-the-host).
+- **Its address** is written in its own `config.yaml`, and an [address the app has on the host](03-routes-and-addresses.md#an-apps-own-address) is not packed. It is a tunnel of its own, or `localhost` on the same machine, as for [the host](03-routes-and-addresses.md#reaching-the-host).
 - **Its data** starts empty, or comes from a [sealed export](#app-export-and-import) of the app. The two copies are separate from then on.
 - **It is frozen.** It watches no repo and does not update itself, security updates included. A newer version is a new file, started with the same settings and data folder.
 - **Backups** are up to whoever runs it. It can make exports, but the host’s nightly backup does not include it.

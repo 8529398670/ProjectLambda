@@ -18,7 +18,7 @@ A lambda can run on a person’s own computer instead of the host. The person in
 ## The helper
 
 - **It is still a lambda.** `runs_on: computer` in its `config.yaml` is the only switch. Calls, jobs, schedules, triggers, logs and undo work as they do for any other.
-- **One helper, every app.** The host and its apps share [one address](03-routes-and-addresses.md#one-address) and one sign-in, so linking a computer once is enough.
+- **One helper, every app.** The helper connects to the [main address](03-routes-and-addresses.md#one-address), which serves every app, so linking a computer once is enough.
 - **Whose work it does**: only calls, schedules and triggers of the person who linked it, in any instance they are in. It never runs anyone else’s.
 - **Connecting**: the helper opens the connection to the host. Jobs arrive as server-sent events, and results go back by POST. No port is opened to the network, and it works through the tunnel.
 - **More than one computer**: each has a name. The person picks which one is used by default, and a call, schedule or trigger can name another.

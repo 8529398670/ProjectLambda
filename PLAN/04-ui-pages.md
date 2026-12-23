@@ -4,7 +4,7 @@ A UI page is HTML the host serves inside its own shell. It calls the functions a
 
 ## The shell
 
-Browsers keep sites apart by their address. With one address, they would treat every app as the same site, and any page could read another app’s saved data or the person’s encryption keys. So an app’s page is never the site itself. The host’s own page, the **shell**, is what opens at every address, and the app’s page runs inside it in a locked frame.
+Browsers keep sites apart by their address. At one address, they would treat every app as the same site, and any page could read another app’s saved data or the person’s encryption keys. So an app’s page is never the site itself. The host’s own page, the **shell**, is what opens at every address, and the app’s page runs inside it in a locked frame.
 
 - **The shell** is host code only. It holds the sign-in, the session key, and the device, user and group keys. It shows the right page for the path, keeps the address up to date, and makes the page’s calls.
 - **Sealed to the host**: everything the shell sends for a page, and every answer, goes through the [sealed connection](10-encryption.md#the-sealed-connection). A page does nothing for this.
@@ -12,7 +12,7 @@ Browsers keep sites apart by their address. With one address, they would treat e
 - **Service worker**: the shell has one, for opening with no connection and for notifications to the device. It runs only host code, and no page can reach it (see [Offline](13-offline.md)).
 - **The locked frame** (a sandboxed iframe with only `allow-scripts`, `allow-forms` and `allow-modals`, and never `allow-same-origin`) gives the page a throwaway identity. It has no cookies and no saved data, and it cannot see the shell, another page or another app.
 - **How they talk**: the shell gives the page one private channel, and the client library uses it for every verb. A page never holds a key of any kind. It asks the shell to open or seal a doc and gets the contents back. The shell checks the page’s permissions first. When a lambda call needs a doc key, the shell makes the call itself.
-- **It cannot leave**: the shell’s own policy (`frame-src`) names only the host’s address. A script in the page therefore cannot send the frame to another site, to carry data out in the address or to show a false page under the host’s bar.
+- **It cannot leave**: the shell’s own policy (`frame-src`) names only the address that the shell itself was opened at. A script in the page therefore cannot send the frame to another site, to carry data out in the address or to show a false page under the host’s bar.
 - **Every page is walled off**, from pages in the same app too. Each gets only what its own `config.yaml` lists.
 - **Page files** load from `/_host/files/<secret>/`, because a locked frame sends no cookie. The secret is made for one session and one page, stays the same so the browser can reuse the files, and stops when the session ends or the person can no longer open the app. It gives the page’s own files and nothing else, never any data.
 - **Opened directly**, a page file is locked as well, because the host sends the same lock, with the same three permissions, as a header (`Content-Security-Policy: sandbox`) with every one.
@@ -20,7 +20,7 @@ Browsers keep sites apart by their address. With one address, they would treat e
 
 Tested on Dec 19, 2026 in Chrome 159, Firefox 114 and the engine of Safari 27.2, on a Mac, with a small test server. In all three the page could not read the shell’s storage, page or cookies, and could not use the session endpoint or read another app’s page. Its own files, styles and modules loaded, and the address followed its views. Two things came out of it:
 
-- The page policy (CSP) has to name the host’s address in full. Safari does not load a locked page’s files when the policy only says `'self'`.
+- The page policy (CSP) has to name the address in full. Safari does not load a locked page’s files when the policy only says `'self'`.
 - Page files need the header `Access-Control-Allow-Origin: *`, or scripts that import other scripts do not load.
 
 The template’s header `Cross-Origin-Resource-Policy: same-origin` has to be `cross-origin` on page files and the client library, because a locked page counts as another site (see [Addresses and headers](steps/1.md#addresses-and-headers)).
@@ -31,7 +31,7 @@ Browsers differ most in what they allow inside a frame, such as the camera on an
 
 - **Saving on the device**: `localStorage`, IndexedDB, cookies and service workers do not work in a locked frame. The client library has a verb to remember small things on this device, such as an open tab, kept apart for each app, instance and person. Everything else is a doc.
 - **Workers**: a page cannot start a background worker straight from a file. The client library starts it from the file’s contents, which works in all three browsers.
-- **Camera, microphone, location and the like**: a browser remembers a yes for the whole address, so for every app at once. The shell therefore allows only what the page lists under `browser` in its `config.yaml`.
+- **Camera, microphone, location and the like**: a browser remembers a yes for the whole address, so for every app at the main address at once. The shell therefore allows only what the page lists under `browser` in its `config.yaml`.
 - **Other sites** see requests from the page as coming from no site (`null`). A service that answers only sites it knows has to be called from a lambda.
 - **Pictures and videos in docs**: the library hands the page the contents. For a large host-readable file it can give an address under `/_host/files/` instead, which works for that one file and session.
 

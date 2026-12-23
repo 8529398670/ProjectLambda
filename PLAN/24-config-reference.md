@@ -103,6 +103,7 @@ An example is in [Setting up an app](02-functions-and-repos.md#setting-up-an-app
 | `name` | The app’s name. Required | |
 | `pages` | Which page is on which path. At least one is required | |
 | `slug` | Its place in the host’s address, such as `/todo` (see [One address](03-routes-and-addresses.md#one-address)) | Made from the name |
+| `address` | An address of its own, such as `https://todo.example.org`, already added in Cloudflare (see [An app’s own address](03-routes-and-addresses.md#an-apps-own-address)). Changing it ends the sign-ins at the old one | None, so the app opens at its slug |
 | `instances` | Who has the app, by short name. Plain links open the first one (see [Page addresses](03-routes-and-addresses.md#page-addresses)) | None |
 | `lambdas` | Lambdas to show with the app and offer on its Claude connector | Only those its pages list |
 | `icon`, `color`, `description` | How it looks on the home screen | Plain |
@@ -200,7 +201,7 @@ services:
 
 | Area | What it sets | Default |
 | --- | --- | --- |
-| Address | The one address for the host and every app, already added in Cloudflare. Required. Browsers tie passkeys and saved keys to it, so changing it later loses both for everyone | |
+| Address | The main address, for the host and every app without [its own](03-routes-and-addresses.md#an-apps-own-address), already added in Cloudflare. Required. Browsers tie passkeys and saved keys to it, so changing it later loses both for everyone | |
 | Listening | The port on 127.0.0.1, and the addresses that the tunnel’s requests come from (see [Reaching the host](03-routes-and-addresses.md#reaching-the-host)) | 7363; 127.0.0.1 and the gateway of the host’s own Docker network |
 | Container | The Docker network, memory, CPU and data folder of the host’s own container. Only the start script reads it | 512 MB and 1 CPU in step 1 |
 | Repos | Each repo’s name, address and access token, or a `folder` on the machine in place of the address, for development, how the host hears about new commits (a webhook, a timer or both), and whether it watches for new folders | None |

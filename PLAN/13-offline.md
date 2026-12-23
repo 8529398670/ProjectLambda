@@ -67,6 +67,7 @@ An app or collection has `offline`, and an instance has `offline.mode`. Each is 
 - **Signing out** deletes everything saved on the device. If changes are still waiting, the person is asked first.
 - **A revoked device or a removed person**: everything saved there is deleted at the next contact with the host, and waiting changes are refused. Until that contact, someone who holds the unlocked device can read what is on it. The time limit relies on the device’s own clock, so it does not stop a determined person.
 - **Access that ended**: a doc the person can no longer read is deleted from the device in the same way. A share with an end date is deleted at that date.
+- **An app with its own address** saves its docs there, apart from those of the main address, and `offline.max_size` counts for each address. Signing out at the main address ends its sign-in at once, and what it has saved is deleted the next time that address is opened.
 - **Shared computers**: “This is a shared computer” at sign-in saves nothing there.
 - **View links and send links** save nothing.
 - **Safari** can delete saved data, waiting changes included, after 7 days without use (see [Data, keys and E2EE](10-encryption.md#data-keys-and-e2ee)). Apps on the home screen are exempt. The shell asks the browser to keep its data, and suggests the home screen when changes are waiting there.

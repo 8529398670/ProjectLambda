@@ -27,13 +27,13 @@ The go-webserver template and the webserver-spec skill already give each app the
 
 ## Taken from ProjectPortal
 
-The host recreates ProjectPortal; it does not integrate with it. The host is one self-contained main interface that controls everything, and every app opens from it at the same address. Every app lives inside, so these features work directly: one user record, no per-app keys, no account matching.
+The host recreates ProjectPortal; it does not integrate with it. The host is one self-contained main interface that controls everything, and every app opens from it, at the same address or at [its own](03-routes-and-addresses.md#an-apps-own-address). Every app lives inside, so these features work directly: one user record, no per-app keys, no account matching.
 
 No legacy support is built in. The only exception is temporary tools that move existing apps and their data into the host, and those are removed after the moves.
 
 | Area | What ProjectPortal has | What the host does with it |
 | --- | --- | --- |
-| Apps | An app is a catalog entry: name, address, description, icon, color, listed or hidden, GitHub link, TodoBoard board link | An app points to UI pages and lambdas, with its own slug, all in the app’s `config.yaml`. This is the plane that maps an app’s pages to paths on the host’s address |
+| Apps | An app is a catalog entry: name, address, description, icon, color, listed or hidden, GitHub link, TodoBoard board link | An app points to UI pages and lambdas, with its own slug, all in the app’s `config.yaml`. This is the plane that maps an app’s pages to paths on the host’s address, or on the app’s own. Opening an app signs the person in there, as Open does in ProjectPortal |
 | Catalog | Add, edit, delete; health check every 5 minutes and Check now; rotate key | Same screen; health comes from the app’s own lambdas and pages, and there are no per-app keys to rotate |
 | My projects | Search, personal tags, star, sort by recent or name, Open, Sign in (fresh login link), Join, Leave, own key, Board and GitHub buttons | The home screen after sign-in. Open needs no new link, because the sign-in is shared |
 | Access | Each app is open to all by default; switch a person off per app; admins always allowed | Same default, per instance, and an app can also be limited to chosen groups and people (see [Who can open an app](07-people-and-permissions.md#who-can-open-an-app)) |

@@ -14,7 +14,7 @@ Every lambda gets a UUID that never changes, and the folder path is a readable a
 
 ### One address
 
-The host and every app share one address. The owner adds one route to the Cloudflare tunnel by hand, writes that address in the host’s `config.yaml`, and never has to add another. Everything opens from there, with one sign-in.
+The host and every app share one address, the **main address**. The owner adds one route to the Cloudflare tunnel by hand, writes that address in the host’s `config.yaml`, and never has to add another. Everything opens from there, with one sign-in. An app can also have [an address of its own](#an-apps-own-address), which is optional.
 
 | Path | What it shows |
 | --- | --- |
@@ -25,6 +25,25 @@ The host and every app share one address. The owner adds one route to the Cloudf
 - **Slug**: each app has one, made from its name, so `Todo` becomes `todo`. It uses lowercase letters, numbers and dashes, so it can never clash with `/_host`. No two apps can have the same one.
 - **Changing a slug**: the old one keeps working and stays reserved until the owner releases it, like an old alias.
 - A slug that no app has gets the same no-access page as an app the person may not open.
+
+### An app’s own address
+
+Any app can have its own address, on the same domain as the host or on another one. The app, its data and its people stay the same. Only the address differs:
+
+| | At the main address | At its own address |
+| --- | --- | --- |
+| The app | `lambda.example.com/todo` | `todo.example.org` |
+| A view | `lambda.example.com/todo/reports/<uuid>` | `todo.example.org/reports/<uuid>` |
+| Another instance | `lambda.example.com/todo/~family` | `todo.example.org/~family` |
+| Signing in | Once | By itself, from the main address, or with [a link for that app alone](06-sign-in.md#at-an-apps-own-address) |
+
+- **Setting it up**: the owner adds a route for the new address to the tunnel by hand, to the same port, and writes `address` in the app’s `config.yaml`. The host still handles no domains: it compares the address a request came to with the ones it was given, and answers any other with a plain 404.
+- **One place for each app**: an app with its own address opens only there. `/todo/...` at the main address leads to the same view at the new one, so old links keep working. The shell does that after it has asked the host, so someone who may not open the app gets the usual no-access page and does not learn the address.
+- **What is there**: the app at `/`, and under `/_host/` only what the shell needs to show it. The home screen, My account, setup, passkeys, the API for scripts and Claude connectors stay at the main address, and the bar’s links lead there.
+- **Nothing changes for pages.** They run in the same [locked frame](04-ui-pages.md#the-shell), and the client library hands them the same views at either address. The frame stays as strict, because the shell at the app’s address holds keys too.
+- **The slug stays**, for links to the main address, the connector and commands.
+- **Links to the app** that the host makes, such as in notifications, view links and send links, use its own address.
+- **Changing or removing it** ends the sign-ins at the old address, which then gets a 404. Without one, the app opens at its slug again.
 
 ### Page addresses
 
@@ -44,7 +63,7 @@ Each page of an app is a path after the app’s slug. The rest of the path says 
 
 ## Reaching the host
 
-All traffic reaches the host through a Cloudflare tunnel, always. It needs one route, which the owner adds by hand (see [One address](#one-address)). Cloudflare holds the certificates and ends HTTPS, and the tunnel passes each request to the host as plain HTTP on the same machine. The host has no code for domains or certificates.
+All traffic reaches the host through a Cloudflare tunnel, always. It needs one route, which the owner adds by hand (see [One address](#one-address)), and one more for each app with [its own address](#an-apps-own-address). Cloudflare holds the certificates and ends HTTPS, and the tunnel passes each request to the host as plain HTTP on the same machine. The host has no code for domains or certificates.
 
 - **Only the tunnel can connect**: the host is reachable only on its own machine (127.0.0.1), never on the network. In Docker it also gets a Docker network of its own. The live apps share one, and there any of them could connect to the host directly and skip the tunnel.
 - **Visitor addresses**: every request seems to come from the tunnel, so the host reads the visitor’s real address from the `CF-Connecting-IP` header, and accepts that header only from the tunnel. In Docker, the tunnel’s requests arrive from the gateway address of the host’s own Docker network. Rate limits and sign-in guessing limits use it.

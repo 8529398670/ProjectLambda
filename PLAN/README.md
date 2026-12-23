@@ -22,7 +22,7 @@ Signing in, roles, and the day-to-day work of managing people.
 
 | File | Sections |
 | --- | --- |
-| [Sign-in](06-sign-in.md) | [Sign-in and session keys](06-sign-in.md#sign-in-and-session-keys), [Sign-in links](06-sign-in.md#sign-in-links), [On the home screen](06-sign-in.md#on-the-home-screen) |
+| [Sign-in](06-sign-in.md) | [Sign-in and session keys](06-sign-in.md#sign-in-and-session-keys), [Sign-in links](06-sign-in.md#sign-in-links), [At an app’s own address](06-sign-in.md#at-an-apps-own-address), [On the home screen](06-sign-in.md#on-the-home-screen) |
 | [People and permissions](07-people-and-permissions.md) | [Instances and groups](07-people-and-permissions.md#instances-and-groups), [Roles](07-people-and-permissions.md#roles), [Who can open an app](07-people-and-permissions.md#who-can-open-an-app), [Limits and secrets](07-people-and-permissions.md#limits-and-secrets), [Removing a user](07-people-and-permissions.md#removing-a-user) |
 | [Everyday management](08-everyday-management.md) | [Inviting people](08-everyday-management.md#inviting-people), [A person’s page](08-everyday-management.md#a-persons-page), [Getting the owner back in](08-everyday-management.md#getting-the-owner-back-in), [Needs attention](08-everyday-management.md#needs-attention), [Asking for access](08-everyday-management.md#asking-for-access), [Reporting a problem](08-everyday-management.md#reporting-a-problem), [Announcements and planned maintenance](08-everyday-management.md#announcements-and-planned-maintenance), [Many at once](08-everyday-management.md#many-at-once), [App usage](08-everyday-management.md#app-usage) |
 
