@@ -21,6 +21,12 @@ test( "home shows the apps, and one opens and closes without loading the shell a
   expect( await owner.evaluate( () => window.sameShell ) ).toBe( true );
 } );
 
+test( "keys go to the page that was opened" , async ( { owner } ) => {
+  await owner.goto( "/" );
+  await owner.getByRole( "link" , { name: "Test" , exact: true } ).click();
+  await expect.poll( () => owner.evaluate( () => document.activeElement.tagName ) ).toBe( "IFRAME" );
+} );
+
 test( "a page calls a lambda" , async ( { owner } ) => {
   await owner.goto( "/test" );
   const frame = await frameOf( owner );

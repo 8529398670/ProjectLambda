@@ -31,6 +31,8 @@ struct Change {
     /// Only `docs.create` can be without one.
     id: Option<String>,
     base: Option<u64>,
+    /// Whether to make the doc if there is none.
+    create: bool,
     what: What,
 }
 
@@ -195,13 +197,18 @@ fn read_change(
     let id = if creates { input.optional_text("id")? } else { Some(input.text("id")?) };
     let id = id.map(|id| check_id("id", id).map(str::to_owned)).transpose()?;
     let base = if creates { None } else { input.optional_number("base_revision")? };
-    Ok(Change { collection, id, base, what })
+    let create = match what {
+        What::Create(_) => true,
+        What::Set(_) | What::Replace(_) => input.flag("create")?,
+        What::Remove(_) | What::Delete => false,
+    };
+    Ok(Change { collection, id, base, create, what })
 }
 
 impl Writer<'_> {
     /// Makes one change, and gives what its verb answers.
     fn run(&mut self, change: Change) -> Result<Json> {
-        let Change { collection, id, base, what } = change;
+        let Change { collection, id, base, create, what } = change;
         let collection = collection.id;
         let found = match &id {
             Some(id) => find(self.tx, self.instance, collection, id)?,
@@ -225,7 +232,7 @@ impl Writer<'_> {
         let created = found.is_none();
         let done = match found {
             Some((doc, meta)) => self.change(collection, doc, meta, what)?,
-            None if shows_created => self.make(collection, id, what)?,
+            None if create => self.make(collection, id, what)?,
             None => return Err(no_doc().into()),
         };
         let mut done = Object::from(done.map(|(name, value)| (name.to_owned(), value)));

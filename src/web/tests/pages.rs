@@ -27,6 +27,8 @@ fn headers_on_every_kind_of_path() {
     let page = [page.as_str(), "", "", "*", "cross-origin", "private, no-cache, no-transform"];
     let shell_file = [OTHER, "", "DENY", "", "same-origin", "private, no-cache, no-transform"];
     let library = [OTHER, "", "DENY", "*", "cross-origin", "private, no-cache, no-transform"];
+    let mut font = library;
+    font[5] = "private, max-age=31536000, immutable, no-transform";
     for (path, want) in [
         ("/", shell),
         ("/todo", shell),
@@ -40,6 +42,7 @@ fn headers_on_every_kind_of_path() {
         ("/_host/shell/js/a.js", shell_file),
         ("/_host/shell/none.js", shell_file),
         ("/_host/lib/host.css", library),
+        ("/_host/lib/vendor/fonts/a.woff2?1f", font),
         ("/_host/files/abc_-1/index.html", page),
         ("/_host/files/abc_-1/a/b.js", page),
         ("/_host/files/abc;%20x/a", other),
@@ -113,6 +116,10 @@ fn files() {
     }
     let texts = get(&host, "/_host/shell/language.json", &[]);
     assert_eq!(texts.text(), r#"{"board.add":"Add"}"#);
+
+    // It is one file, whatever it imports.
+    let styles = get(&host, "/_host/lib/host.css", &[]);
+    assert_eq!(styles.text(), "b{src:url(\"vendor/fonts/b.woff2?1f\")}\na{}\n");
 
     let path = "/_host/shell/js/a.js";
     let packed = get(&host, path, &[("Accept-Encoding", "br, gzip")]);

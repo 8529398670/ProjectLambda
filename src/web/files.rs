@@ -23,6 +23,9 @@ use crate::pieces::Pieces;
 /// `build.rs` puts them here.
 pub const OWN_FILES: &[(&str, &[u8])] = include!(concat!(env!("OUT_DIR"), "/own_files.rs"));
 
+/// The host's own stylesheet, which every page can load.
+const STYLES: &str = "lib/host.css";
+
 /// Those files and the ones of every page, ready to send.
 #[derive(Debug)]
 pub struct Files {
@@ -60,6 +63,9 @@ impl Files {
                 let name = "language.json";
                 let file = File::new(name, Json::Object(texts).to_string().into())?;
                 others.insert(format!("{SHELL_PREFIX}{name}"), file);
+            } else if name == STYLES {
+                let whole = join_styles(source, str::from_utf8(body)?)?;
+                others.insert(format!("{HOST_PREFIX}{name}"), File::new(name, whole.into())?);
             } else {
                 others.insert(format!("{HOST_PREFIX}{name}"), File::new(name, copy(body))?);
             }
@@ -101,6 +107,30 @@ impl Files {
     pub(super) fn of_page(&self, page: Uuid, path: &str, asked: &HeaderMap) -> Option<Response> {
         Some(self.pages.get(&page)?.get(&decode(path)?)?.answer(asked))
     }
+}
+
+/// Puts the stylesheets that the host's own one imports in their places. A browser
+/// would find out about them only once it has read the first, and ask for them then.
+fn join_styles(source: &[(&str, &[u8])], styles: &str) -> Result<String> {
+    let mut whole = String::new();
+    for line in styles.lines() {
+        let import = line.strip_prefix("@import url(\"").and_then(|rest| rest.strip_suffix("\");"));
+        if let Some(path) = import {
+            let name = format!("lib/{path}");
+            let (_, body) = source
+                .iter()
+                .find(|(other, _)| *other == name)
+                .with_context(|| format!("{name} is missing"))?;
+            // Addresses in it start from its own folder.
+            let folder = path.rsplit_once('/').map_or("", |(folder, _)| folder);
+            let fonts = format!("url(\"{folder}/fonts/");
+            whole.push_str(&str::from_utf8(body)?.replace("url(\"fonts/", &fonts));
+        } else {
+            whole.push_str(line);
+        }
+        whole.push('\n');
+    }
+    Ok(whole)
 }
 
 fn copy(body: &[u8]) -> Bytes {

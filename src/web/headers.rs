@@ -20,6 +20,9 @@ pub enum PathKind<'a> {
 pub const HOST_PREFIX: &str = "/_host/";
 pub const SHELL_PREFIX: &str = "/_host/shell/";
 pub const LIBRARY_PREFIX: &str = "/_host/lib/";
+/// The address of a font has a hash of its contents after the `?`, so what is at one
+/// never changes.
+const FONTS_PREFIX: &str = "/_host/lib/vendor/fonts/";
 const FILES_PREFIX: &str = "/_host/files/";
 
 /// The shell's own addresses under /_host/.
@@ -98,6 +101,9 @@ pub fn set_headers(headers: &mut HeaderMap, path: &str, settings: &Settings) {
     match kind {
         PathKind::ShellPage | PathKind::Other => {
             set("cache-control", "private, no-store, no-transform");
+        }
+        PathKind::Library if path.starts_with(FONTS_PREFIX) => {
+            set("cache-control", "private, max-age=31536000, immutable, no-transform");
         }
         _ => set("cache-control", "private, no-cache, no-transform"),
     }

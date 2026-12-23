@@ -7,6 +7,8 @@ import urllib.error
 import urllib.request
 
 STEP = 1024
+# The most changes in one batch.
+BATCH = 500
 TRIES = 3
 
 
@@ -51,7 +53,13 @@ def read_cards(context, wanted):
         cursor = part["next"]
         if not cursor:
             # The page has the same rule for two cards with one number.
-            return sorted(cards, key=lambda card: (card["data"].get("order") or 0, card["id"]))
+            return sorted(cards, key=lambda card: (order_of(card), card["id"]))
+
+
+def order_of(card):
+    """Gives 0 for one without a number, because any page or lambda can write a card."""
+    order = card["data"].get("order")
+    return order if isinstance(order, (int, float)) else 0
 
 
 def key_of(by):
@@ -76,7 +84,8 @@ def sort(context, wanted, by):
                 "base_revision": card["revision"],
             }
             changes.append({"verb": "docs.set", "input": given})
-    send(context, "docs.batch", {"changes": changes})
+    for start in range(0, len(changes), BATCH):
+        send(context, "docs.batch", {"changes": changes[start : start + BATCH]})
     return len(changes)
 
 

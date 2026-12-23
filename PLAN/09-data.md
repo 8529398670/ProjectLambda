@@ -110,8 +110,8 @@ A field that is no longer used stays in the docs that have it, which does no har
 | --- | --- |
 | get | Returns one doc or several by ID, whole or only chosen fields |
 | create | Makes a doc only if its [ID](#doc-ids) is free, and answers 409 if not. This is how something is kept unique. It can name who sees the doc, such as a group, and when the doc [deletes itself](#throwaway-data) |
-| set | Changes only the fields it names, and makes the doc if there is none, in the same way as `create`. A field inside another is named by its [path](#data-without-versions) |
-| replace | Writes over the whole doc |
+| set | Changes only the fields it names. Without such a doc it answers 404, unless the caller says `create: true`, which makes the doc in the same way as `create`. Otherwise a change to a doc that was never saved would make half a doc. A field inside another is named by its [path](#data-without-versions) |
+| replace | Writes over the whole doc, with the same rule when there is none |
 | remove a field | Clears a field in that one doc, such as a due date that no longer applies |
 | add to a number | Adds or subtracts. When two people do it at once, both count |
 | add to a list, remove from a list | Changes only those items. When two people do it at once, both stay. Adding puts items at the end and keeps duplicates, unless the caller asks to skip ones already there. Removing takes out every item equal to the one given |

@@ -26,7 +26,10 @@ fn the_shell_fits_together() {
     let blocked = r#"(?i)(<style|\sstyle=|\son[a-z]+=|<script(?:\s+[^>]*)?>[^<]|(?:src|href)="(?:https?:)?//)"#;
     assert_eq!(all(blocked, page), BTreeSet::new(), "the page's policy blocks these");
     for name in all(r#"(?:src|href)="/_host/((?:shell|lib)/[^"]+)""#, page) {
-        read(&name);
+        // The host makes this one from config/language.yaml.
+        if name != "shell/language.json" {
+            read(&name);
+        }
     }
 
     let mut used = all(r#"data-i18n="([^"]+)""#, page);

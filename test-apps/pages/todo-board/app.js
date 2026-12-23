@@ -63,11 +63,19 @@ async function refresh() {
       stale = false;
       const before = changes;
       const docs = await host.docs.list( "cards" );
-      if ( isBusy() || changes !== before ) stale = true;
-      else takeCards( docs );
+      if ( isBusy() || changes !== before ) {
+        stale = true;
+        continue;
+      }
+      takeCards( docs );
+      if ( told === "message.not_read" ) hideMessage();
+      if ( told === "message.not_saved_or_read" ) tell( "message.not_saved" );
     }
   } catch {
-    tell( "message.not_read" , start );
+    // The next change that is saved reads them.
+    stale = true;
+    const both = told === "message.not_saved" || told === "message.not_saved_or_read";
+    tell( both ? "message.not_saved_or_read" : "message.not_read" , start );
   } finally {
     reading = false;
   }
@@ -160,9 +168,12 @@ function sort( list , by ) {
 // Message
 
 let again = null;
+// The name of the text that is shown, or null.
+let told = null;
 
 // tell shows what went wrong. With a function, it also has a button to try again.
 function tell( text , retry = null ) {
+  told = text;
   again = retry;
   byId( "message-text" ).textContent = host.text( text );
   byId( "message-again" ).hidden = !retry;
@@ -171,6 +182,7 @@ function tell( text , retry = null ) {
 }
 
 function hideMessage() {
+  told = null;
   byId( "message" ).hidden = true;
 }
 
@@ -357,7 +369,7 @@ function go( view , options ) {
 
 // Escape and the buttons close the panel, and then the address has to follow. Back
 // changed it already.
-const closePanel = () => { if ( open !== null ) go( "/" , { replace: true } ); };
+const closePanel = () => { if ( open !== null ) go( "/" , { back: true } ); };
 panel.addEventListener( "close" , closePanel );
 byId( "panel-close" ).addEventListener( "click" , closePanel );
 byId( "panel-to-board" ).addEventListener( "click" , closePanel );

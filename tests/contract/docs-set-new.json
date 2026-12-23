@@ -1,5 +1,5 @@
 {
-  "about": "Without such a doc, it is made.",
+  "about": "Without such a doc, it is made if the caller says so.",
   "as": "page",
   "host": "docs",
   "request": {
@@ -10,7 +10,8 @@
       "id": "a",
       "fields": {
         "done": true
-      }
+      },
+      "create": true
     }
   },
   "answer": {

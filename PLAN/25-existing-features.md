@@ -23,7 +23,7 @@ The go-webserver template and the webserver-spec skill already give each app the
 | Frontend | Themes, `language.yaml` (all strings), shortcuts, undo, asset freshness, live reload, page-event tracking, About and announcement | Given to every UI page by the client library (see [Look, text and shortcuts](04-ui-pages.md#look-text-and-shortcuts)). Undo covers every change and works across devices (see [Undo and history](12-undo-and-history.md)) |
 | Docs | `/api/api.json` (OpenAPI), `api.md`, docs pages | Made for each lambda from its describe verb |
 | CLI | `manage` commands, control socket, Docker scripts, portable build, demo mode | One CLI for the host |
-| Portal | Portal contract v4, service account, capabilities list, conformance tests | Not kept. The host replaces the portal; no contract for outside apps |
+| Portal | Portal contract v4, service account, capabilities list, conformance tests | Not kept. The host replaces the portal; no contract for outside apps. An app [packed to run by itself](15-backups-and-exports.md#running-an-app-without-the-host) has it if that is chosen when packing |
 
 ## Taken from ProjectPortal
 

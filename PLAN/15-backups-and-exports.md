@@ -78,3 +78,50 @@ Every app can be exported to one file and imported again, on the same host or a 
 - On a different host, people are matched by their public key or placed by hand, never by name alone. A person placed by hand gets access to end-to-end docs only when a member shares them again.
 - An import goes in fully or not at all. If another app on that host already has or had the slug, the owner picks a new one.
 - The file format follows the one-version rule: fields are only ever added, so an old export can always be imported.
+
+## Running an app without the host
+
+Every app can also be packed to run by itself in Docker, on a machine that has no ProjectLambda. The host does this for every app, so apps need no code for it.
+
+`host pack <slug>` writes one file, which `docker load` turns into an image. The image holds a small copy of the host with only that app in it, because a page and its lambdas always need something to do sign-in, storage and calls. Once it is made, it never contacts the host it came from.
+
+**What is in the file**
+
+- The host program, at the version that made the file.
+- The app’s own `config.yaml`, its pages and lambdas at their live versions, every lambda that those call in turn, and the [shared folders](02-functions-and-repos.md#shared-code) they list. The host finds all of these from the `config.yaml` files. If one is missing, nothing is packed and the owner is told which.
+- The built image of each lambda, so nothing is built or downloaded on the other machine.
+- The settings of the collections it uses, without their docs.
+- Never secrets, keys, accounts or people. The secrets it needs are listed by name in the example `config.yaml` that comes with it.
+
+**How it runs**
+
+- **One container**, with a `config.yaml`, a `secret.key` and a data folder of its own. The first start is the usual [setup](23-operations.md#setting-up-the-host), with an owner of its own.
+- **It opens in the app.** `/` leads to the app, and there is no home screen. The app keeps its slug, so its paths stay the same (`/todo/card/...`).
+- **Its address** is a tunnel of its own, or `localhost` on the same machine, as for [the host](03-routes-and-addresses.md#reaching-the-host).
+- **Its data** starts empty, or comes from a [sealed export](#app-export-and-import) of the app. The two copies are separate from then on.
+- **It is frozen.** It watches no repo and does not update itself, security updates included. A newer version is a new file, started with the same settings and data folder.
+- **Backups** are up to whoever runs it. It can make exports, but the host’s nightly backup does not include it.
+- It runs only on the kind of processor it was made for.
+
+**How its lambdas run**
+
+Firecracker needs `/dev/kvm`, which many machines do not give to a container.
+
+| | With `/dev/kvm` | Without |
+| --- | --- | --- |
+| Runner | [Firecracker](18-sandbox.md#firecracker-in-docker), as on the host | An ordinary process, with the lambda’s image as its root folder and a user of its own |
+| Can read `secret.key` or the databases | No | No, because of its user and root folder |
+| Wall around it | A VM | Weaker: it shares the kernel with the packed host |
+| `allowed_hosts` | Enforced | Not enforced |
+
+- It uses Firecracker when it can, and says at each start which of the two it uses.
+- Running without Firecracker has to be switched on in its `config.yaml`. It is for an app whose code its owner trusts, never for the main host.
+- Starting a process with another user and root folder takes two container permissions, which only the part that starts lambdas keeps.
+
+**With or without ProjectPortal**
+
+This is chosen when the app is packed: `host pack <slug>` leaves ProjectPortal out, and `host pack <slug> --portal` builds it in.
+
+- **Built in**: the packed app speaks the portal contract, so ProjectPortal can list and manage it. It still runs by itself when no portal is connected.
+- **Left out**: the file has no portal code at all, so there is nothing to switch on later. To change it, pack the app again and keep the same settings and data folder.
+- The main host never speaks the portal contract. It only carries the part to put in a packed app.

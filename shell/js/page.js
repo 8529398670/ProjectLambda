@@ -14,6 +14,11 @@ const Page = {
 
   current: null,
 
+  // Changes of the address go one after the other, because going back takes a
+  // moment.
+  going: Promise.resolve(),
+  isGoingBack: false,
+
   // ask finds the page of an address and gets a key for it.
   ask( path ) {
     const time_zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -27,7 +32,7 @@ const Page = {
     this.current = page;
     // The host reads some addresses that it would write in another way.
     const path = this.pathOf( page , page.view );
-    if ( path !== location.pathname ) history.replaceState( null , "" , path );
+    if ( path !== location.pathname ) history.replaceState( history.state , "" , path );
     Frame.open( `${location.origin}${page.files}index.html` , page.app.name , {
       greet: () => ( { view: page.view , text: page.text , me: page.me , app: page.app , instance: page.instance } ),
       answer: ( message ) => this.answer( page , message ),
@@ -95,16 +100,27 @@ const Page = {
 
   // go changes the address to another view of the page.
   go( page , input ) {
+    const turn = this.going.then( () => this.change( page , input ) );
+    this.going = turn.catch( () => {} );
+    return turn;
+  },
+
+  async change( page , input ) {
     const refuse = ( message ) => Transport.failed( 400 , "bad_input" , message , { details: { field: "view" } } );
     if ( page !== this.current ) return refuse( "This page is not open any more." );
     if ( !this.isView( input?.view ) ) return refuse( "A view starts with a / and has only letters, digits and signs that need no % in an address." );
     const path = this.pathOf( page , input.view );
     const view = this.viewAt( page , path );
     if ( view === null ) return refuse( "This address belongs to another page." );
+    // Each step knows the address it came from.
+    if ( input.back === true && path !== location.pathname && history.state?.before === path ) {
+      await this.goBack();
+      if ( page !== this.current ) return refuse( "This page is not open any more." );
+    }
     if ( path !== location.pathname ) {
       try {
-        if ( input.replace === true ) history.replaceState( null , "" , path );
-        else history.pushState( null , "" , path );
+        if ( input.replace === true || input.back === true ) history.replaceState( history.state , "" , path );
+        else history.pushState( { before: location.pathname } , "" , path );
       } catch {
         // Browsers allow only so many in a short time.
         return Transport.failed( 429 , "too_many_requests" , "The view changed too often." , { retry_after: 10 } );
@@ -112,6 +128,23 @@ const Page = {
     }
     page.view = view;
     return { status: 200 , request_id: Transport.newId() , result: { view } };
+  },
+
+  // goBack goes one step back and waits until the browser is there.
+  goBack() {
+    this.isGoingBack = true;
+    return new Promise( ( resolve ) => {
+      const finish = () => {
+        clearTimeout( timer );
+        removeEventListener( "popstate" , finish );
+        this.isGoingBack = false;
+        resolve();
+      };
+      // The step can be one inside the frame, and then nothing is heard here.
+      const timer = setTimeout( finish , 1000 );
+      addEventListener( "popstate" , finish );
+      history.back();
+    } );
   },
 
   // isView takes only what every browser leaves as it is in an address, so that
@@ -144,6 +177,8 @@ const Page = {
   // moveTo tells the page that back or forward led to another of its views. It
   // gives false if the address is not one of them.
   moveTo( path ) {
+    // The page asked for this step itself.
+    if ( this.isGoingBack ) return true;
     const page = this.current;
     const view = page && this.viewAt( page , path );
     if ( !view ) return false;

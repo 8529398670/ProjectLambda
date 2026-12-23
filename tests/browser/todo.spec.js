@@ -199,6 +199,39 @@ test( "back and Escape close the panel and keep what was typed" , async ( { owne
   await expect.poll( () => docs( frame ) ).toEqual( [ { title: "Oat milk" , note: "Two" , list: "todo" , order: 1024 , done: false } ] );
 } );
 
+test( "closing the panel undoes the step that opened it" , async ( { owner } ) => {
+  const { ids } = await openBoard( owner , [ { title: "Milk" } , { title: "Bread" } ] );
+  await owner.goto( "/" );
+  await owner.getByRole( "link" , { name: "Todo" } ).click();
+  let frame = await frameOf( owner );
+  for ( const title of [ "Milk" , "Bread" ] ) {
+    await frame.getByRole( "button" , { name: title , exact: true } ).click();
+    await expect( owner ).toHaveURL( /card/ );
+    await frame.getByRole( "button" , { name: "Close" , exact: true } ).click();
+    await expect( owner ).toHaveURL( "/todo" );
+  }
+  // Opened and closed at once, the address ends at the board as well.
+  await frame.evaluate( () => {
+    document.querySelector( ".face-title" ).click();
+    document.getElementById( "panel-close" ).click();
+    document.querySelector( ".face-title" ).click();
+    document.getElementById( "panel-close" ).click();
+  } );
+  await frame.evaluate( () => host.go( "/" ) );
+  await expect( owner ).toHaveURL( "/todo" );
+  await expect( panelOf( frame ) ).toBeHidden();
+  await owner.goBack();
+  await expect( owner ).toHaveURL( "/" );
+
+  // The address of a card was opened by itself, so there is no step to undo.
+  await owner.goto( `/todo/card/${ids[ 0 ]}` );
+  frame = await frameOf( owner );
+  await owner.keyboard.press( "Escape" );
+  await expect( owner ).toHaveURL( "/todo" );
+  await owner.goBack();
+  await expect( owner ).toHaveURL( "/" );
+} );
+
 test( "the address of a card opens it in another tab" , async ( { owner , context } ) => {
   const { frame } = await openBoard( owner , [ { title: "Milk" } , { title: "Bread" } ] , "/card/ID" );
   await expect( frame.getByLabel( "Title" ) ).toHaveValue( "Milk" );
@@ -239,6 +272,32 @@ test( "a card that is not saved goes away again, with a message" , async ( { own
   await expect( frame.getByRole( "alert" ) ).toContainText( "That was not saved." );
   await expect( frame.getByLabel( "Done" , { exact: true } ) ).not.toBeChecked();
   await frame.getByRole( "button" , { name: "Close message" } ).click();
+  await expect( frame.getByRole( "alert" ) ).toBeHidden();
+} );
+
+test( "nothing is made of a card that was never saved" , async ( { owner } ) => {
+  const { frame } = await openBoard( owner , [ { title: "Milk" } ] );
+  await owner.route( "**/_host/api" , ( route ) => route.abort() );
+  const field = frame.getByRole( "textbox" , { name: "Add a card to To do" } );
+  await field.fill( "Bread" );
+  await field.press( "Enter" );
+  await expect( frame.getByRole( "alert" ) ).toContainText( "That was not saved, and the board cannot be read" );
+  await expect( titles( frame , "todo" ) ).toHaveText( [ "Milk" , "Bread" ] );
+  await owner.unroute( "**/_host/api" );
+  await frame.getByRole( "button" , { name: "Done: Bread" } ).click();
+  await expect( titles( frame , "todo" ) ).toHaveText( [ "Milk" ] );
+  await expect( frame.getByRole( "alert" ) ).toContainText( "That was not saved. The board shows" );
+  expect( ( await docs( frame ) ).map( ( card ) => card.title ) ).toEqual( [ "Milk" ] );
+} );
+
+test( "the message goes away once the board is read again" , async ( { owner } ) => {
+  const { frame } = await openBoard( owner , [ { title: "Milk" } ] );
+  const comeBack = () => frame.evaluate( () => document.dispatchEvent( new Event( "visibilitychange" ) ) );
+  await owner.route( "**/_host/api" , ( route ) => route.abort() );
+  await comeBack();
+  await expect( frame.getByRole( "alert" ) ).toContainText( "cannot be read" );
+  await owner.unroute( "**/_host/api" );
+  await comeBack();
   await expect( frame.getByRole( "alert" ) ).toBeHidden();
 } );
 

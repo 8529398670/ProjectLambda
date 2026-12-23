@@ -36,7 +36,8 @@
       "id": "a",
       "data": {
         "title": "Tea"
-      }
+      },
+      "create": true
     }
   },
   "answer": {

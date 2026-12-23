@@ -238,15 +238,18 @@ fn a_doc_that_is_not_there() {
             let failure = host.send(verb, &input).unwrap_err();
             assert_eq!((&*failure.code, failure.details.len()), ("changed", 0), "{verb}");
         }
-        if !matches!(verb, "docs.set" | "docs.replace") {
-            input["base_revision"] = Value::Null;
-            assert_eq!(code(host.send(verb, &input)), "not_found", "{verb}");
-        }
+        input["base_revision"] = Value::Null;
+        assert_eq!(code(host.send(verb, &input)), "not_found", "{verb}");
     }
     for (verb, id) in [("docs.set", "s"), ("docs.replace", "r")] {
-        let input = json!({"collection": "cards", "id": id, "fields": {"/a/b": 1}, "data": {}});
-        let made = host.send(verb, &input).unwrap();
-        assert_eq!((&made["created"], &made["revision"]), (&json!(true), &json!(1)));
+        let mut input = json!({"collection": "cards", "id": id, "fields": {"/a/b": 1}, "data": {}});
+        input["create"] = "yes".into();
+        assert_eq!(code(host.send(verb, &input)), "bad_input", "{verb}");
+        input["create"] = true.into();
+        for (created, revision) in [(true, 1), (false, 2)] {
+            let done = host.send(verb, &input).unwrap();
+            assert_eq!((&done["created"], &done["revision"]), (&created.into(), &revision.into()));
+        }
     }
     assert_eq!(host.data("s"), json!({"a": {"b": 1}}));
 
@@ -398,7 +401,7 @@ fn a_batch_happens_or_does_not() {
     assert_eq!((failure.status, &*failure.code), (413, "too_big"));
     assert_eq!([&failure.details["limit"], &failure.details["size"]], [&4.into(), &5.into()]);
 
-    changes[3] = change("docs.replace", json!({"id": "c", "data": {"c": 1}}));
+    changes[3] = change("docs.replace", json!({"id": "c", "data": {"c": 1}, "create": true}));
     let done = host.send("docs.batch", &json!({"changes": changes})).unwrap();
     let short: Vec<_> = done["results"]
         .as_array()
@@ -478,7 +481,10 @@ fn how_deep_a_doc_can_be() {
     // A path cannot get past it either.
     let set = |names: usize, value: Value| {
         let fields = json!({"/a".repeat(names): value});
-        host.send("docs.set", &json!({"collection": "cards", "id": "c", "fields": fields}))
+        host.send(
+            "docs.set",
+            &json!({"collection": "cards", "id": "c", "fields": fields, "create": true}),
+        )
     };
     assert_eq!(code(set(DEEPEST - 1, json!({}))), "");
     assert_eq!(code(set(DEEPEST - 1, json!([[]]))), "bad_input");

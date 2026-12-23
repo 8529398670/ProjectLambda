@@ -45,7 +45,7 @@ These parts are built on high, because a mistake there is hard to see and expens
 | 1 | The calling contract with its keys and lambda calls, the envelope, sealing, and the shell’s locked frame | Setup, sign-in screens, collections, the container, TodoBoard |
 | 2 | All of the host’s part: keys, signatures, the sealed connection, keyed calls | TodoBoard’s pages and search |
 | 3 | Firecracker, image builds, the network proxy | Repos, releases, files, jobs, VideoToSlides |
-| 4 | Backup and restore, updates of the host | Undo, history, trash, alerts, exports |
+| 4 | Backup and restore, updates of the host, how a packed app runs its lambdas | Undo, history, trash, alerts, exports, the rest of packing |
 | 5 | Access rights, group keys, recovery and escrow, offline clashes | Screens, invites, live updates, both apps |
 | 6 | What a key or connector may open, webhooks that add to end-to-end collections | Schedules, notifications, connected accounts, both apps |
 | 7 | The helper and its encrypted packages, mirrors | Everything else |
@@ -83,9 +83,9 @@ The wire format, the envelope and the algorithm ID byte are in place from here o
 
 ### 4. Safe for real data
 
-- **Host**: [backups](15-backups-and-exports.md#backups-and-recovery) with the restore test, [app export and import](15-backups-and-exports.md#app-export-and-import), trash, [undo and history](12-undo-and-history.md#undo-and-redo), [themes and shortcuts](04-ui-pages.md#look-text-and-shortcuts), [alerts](23-operations.md#alerts), [updates of the host](19-runtimes-and-updates.md#updating-the-host) and [getting the owner back in](08-everyday-management.md#getting-the-owner-back-in).
+- **Host**: [backups](15-backups-and-exports.md#backups-and-recovery) with the restore test, [app export and import](15-backups-and-exports.md#app-export-and-import), [packing an app to run by itself](15-backups-and-exports.md#running-an-app-without-the-host), with or without ProjectPortal, trash, [undo and history](12-undo-and-history.md#undo-and-redo), [themes and shortcuts](04-ui-pages.md#look-text-and-shortcuts), [alerts](23-operations.md#alerts), [updates of the host](19-runtimes-and-updates.md#updating-the-host) and [getting the owner back in](08-everyday-management.md#getting-the-owner-back-in).
 - **Both apps**: undo, history and trash work without code of their own. VideoToSlides adds picking, cropping and exporting to PDF and PowerPoint.
-- **Done when**: last night’s backup opens on another machine with every doc and file in place, a failed host update puts the old version back by itself, and the owner starts to keep real boards here.
+- **Done when**: last night’s backup opens on another machine with every doc and file in place, a failed host update puts the old version back by itself, both apps run packed on another machine with their exported data while the main host is off, one packed with `--portal` shows up in ProjectPortal, and the owner starts to keep real boards here.
 
 ### 5. Other people, and many accounts
 
@@ -129,3 +129,7 @@ One app at a time with the temporary tools, starting with the smallest. Each old
 | Planning step 1 | Every push builds an image on the EliteDesk, where Docker’s build cache already takes 123 GB | The build keeps its cache apart, and its growth is checked ([On the EliteDesk](steps/1.md#how-it-stays-out-of-the-way)) |
 | Building step 1 | Cloudflare’s bot detection puts a script of its own into every HTML page | Every answer says `no-transform`, and the HTML then arrives unchanged ([Reaching the host](03-routes-and-addresses.md#reaching-the-host)) |
 | Building step 1 | A page could move to a view whose address belongs to another page of its app, and a reload would then open that one | Opening a page also gives the paths of all pages of the app, and such a view is refused ([Views](steps/1.md#views)) |
+| Building step 1 | The owner wants every app to be able to run without the host | An app can be packed with a small copy of the host, in step 4 ([Running an app without the host](15-backups-and-exports.md#running-an-app-without-the-host)) |
+| Using step 1 | `set` made a missing doc, so a change to a card that was never saved left half a card | `set` and `replace` make one only when asked ([Doc verbs](09-data.md#data-without-versions)) |
+| Using step 1 | A page could not undo the step that opened a panel, so Back did nothing once | `page.go` has `back` ([Views](steps/1.md#views)) |
+| Using step 1 | A locked page can reach other sites through WebRTC in Chrome and Safari, and no policy stops it | It is written down as a gap, and importing a page points it out ([Threat model](16-threat-model.md)) |

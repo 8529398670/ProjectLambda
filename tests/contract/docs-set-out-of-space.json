@@ -10,7 +10,8 @@
       "id": "a",
       "fields": {
         "done": true
-      }
+      },
+      "create": true
     }
   },
   "answer": {

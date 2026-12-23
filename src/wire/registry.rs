@@ -179,6 +179,19 @@ impl Input {
         }
     }
 
+    /// Reads a yes or no. Without one it is no.
+    ///
+    /// # Errors
+    ///
+    /// `bad_input` if it is something else.
+    pub fn flag(&self, name: &str) -> Result<bool, Failure> {
+        match self.value(name) {
+            None => Ok(false),
+            Some(Json::Bool(yes)) => Ok(*yes),
+            Some(_) => Err(Failure::bad_input(name, &format!("{name} must be true or false."))),
+        }
+    }
+
     /// Reads a whole number that is not negative, if it is there.
     ///
     /// # Errors

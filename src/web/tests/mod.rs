@@ -61,7 +61,8 @@ fn files() -> Files {
     Files::read(&[
         ("shell/index.html", page.as_bytes()),
         ("shell/js/a.js", "let a = 1;".repeat(200).as_bytes()),
-        ("lib/host.css", b"a{}"),
+        ("lib/host.css", b"@import url(\"vendor/b.css\");\na{}\n"),
+        ("lib/vendor/b.css", b"b{src:url(\"fonts/b.woff2?1f\")}"),
         ("config/language.yaml", b"board:\n  add: Add\n"),
     ])
     .unwrap()

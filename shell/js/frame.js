@@ -49,6 +49,8 @@ const Frame = {
     // A locked page has no address that could be named here, so whatever is in
     // the frame gets this. It has nothing secret in it.
     event.source.postMessage( { ...this.greet() , host: "start" } , "*" , [ theirs ] );
+    // Keys go to the page from the start, unless someone is using the bar.
+    if ( document.activeElement === document.body ) this.element.focus();
   },
 
   tell( message ) {

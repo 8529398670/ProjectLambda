@@ -184,6 +184,10 @@ fn only_this_module_uses_crypto() {
                 }
                 continue;
             }
+            // Finder leaves files of its own in folders it was used on.
+            if path.extension().is_none_or(|ending| ending != "rs") {
+                continue;
+            }
             *seen += 1;
             let source = std::fs::read_to_string(&path).unwrap();
             for name in ["chacha20poly1305", "blake2", "getrandom", "subtle", "rand", "sha2"] {

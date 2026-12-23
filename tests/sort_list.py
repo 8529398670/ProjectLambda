@@ -116,6 +116,18 @@ class SortList(unittest.TestCase):
         host, _ = self.call({"list": "todo", "by": "title"}, cards, page=3)
         self.assertEqual(host.order(), [f"k{number}" for number in range(7, 0, -1)])
 
+    def test_more_cards_than_fit_in_one_batch(self):
+        cards = [card(f"k{number:04}", f"{9999 - number}", number) for number in range(1, 1202)]
+        host, answer = self.call({"list": "todo", "by": "title"}, cards)
+        self.assertEqual(answer, {"result": {"moved": 1201}})
+        self.assertEqual([len(batch) for batch in host.batches()], [500, 500, 201])
+        self.assertEqual(host.order(), [f"k{number:04}" for number in range(1201, 0, -1)])
+
+    def test_a_card_without_a_number(self):
+        cards = [card("a", "b", 1), card("b", "a", "x"), card("c", "c", None)]
+        host, answer = self.call({"list": "todo", "by": "title"}, cards)
+        self.assertEqual((answer, host.order()), ({"result": {"moved": 3}}, ["b", "a", "c"]))
+
     def test_tries_again_after_a_change(self):
         cards = [card("a", "b", 1), card("b", "a", 2)]
         host, answer = self.call({"list": "todo", "by": "title"}, cards, failures=[CHANGED] * 2)
