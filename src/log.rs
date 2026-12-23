@@ -1,5 +1,6 @@
 //! The host's log: one line for each event, on stderr. No line ever holds what
-//! someone sent, a key, a link or a name.
+//! someone sent, a key, a link or a name. The one exception is what a lambda writes
+//! on stderr, which is there for this.
 
 use std::panic;
 

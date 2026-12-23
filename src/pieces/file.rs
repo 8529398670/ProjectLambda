@@ -41,7 +41,7 @@ const NOT_YET: [&str; 26] = [
 ];
 
 /// The longest a call may take. Cloudflare waits only a little longer.
-const LONGEST_CALL: Duration = Duration::from_secs(100);
+pub(crate) const LONGEST_CALL: Duration = Duration::from_secs(100);
 
 /// What a page or a lambda says about itself.
 #[derive(Debug, PartialEq, Eq)]

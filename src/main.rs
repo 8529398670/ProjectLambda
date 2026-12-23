@@ -4,8 +4,10 @@
 use std::env;
 use std::fs;
 use std::io::{self, Write};
+use std::net::Ipv4Addr;
 use std::process::{ExitCode, exit};
 use std::sync::Arc;
+use std::time::Duration;
 
 use anyhow::{Context as _, Result, bail};
 use jiff::tz::TimeZone;
@@ -14,14 +16,19 @@ use projectlambda::control::Command;
 use projectlambda::docs::{self, Docs};
 use projectlambda::encryption::HostKeys;
 use projectlambda::json::Json;
+use projectlambda::lambdas::{self, Lambdas};
 use projectlambda::people::{self, People};
 use projectlambda::pieces::Pieces;
+use projectlambda::runner::{ProcessRunner, Runner};
 use projectlambda::store::Database;
-use projectlambda::web::{Files, OWN_FILES, Server, check_health};
+use projectlambda::web::{
+    Files, OWN_FILES, Server, THREADS, address_for_lambdas, check_health, serve_lambdas,
+};
 use projectlambda::wire::{Callers as _, Dispatcher, Limits, Registry};
 use projectlambda::{config, control, log};
 use tokio::net::TcpListener;
 use tokio::signal::unix::{Signal, SignalKind, signal};
+use tokio::sync::oneshot;
 
 const EXAMPLE_SETTINGS: &str = include_str!("../config/config.example.yaml");
 
@@ -30,6 +37,9 @@ const COMMIT: &str = match option_env!("HOST_COMMIT") {
     Some(commit) => commit,
     None => "unknown",
 };
+
+/// How long a stop waits for work that nobody waits for any more.
+const LAST_WAIT: Duration = Duration::from_secs(2);
 
 fn main() -> ExitCode {
     let arguments: Vec<String> = env::args().skip(1).collect();
@@ -127,18 +137,38 @@ fn serve() -> Result<()> {
     files.add_pages(&pieces)?;
     let apps = Arc::new(Apps::open(&settings.data_dir, Arc::clone(&people), pieces)?);
 
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .max_blocking_threads(THREADS)
+        .build()?;
+    // Only this machine can reach it, and only the lambdas are told where it is.
+    let for_lambdas = runtime
+        .block_on(TcpListener::bind((Ipv4Addr::LOCALHOST, 0)))
+        .context("the port for lambdas")?;
+    let runner: Arc<dyn Runner> = Arc::new(ProcessRunner::new(runtime.handle().clone()));
+    let lambdas = Arc::new(Lambdas::new(
+        lambdas::Settings {
+            address: address_for_lambdas(for_lambdas.local_addr()?),
+            call_size: settings.call_size,
+        },
+        Arc::clone(&people),
+        Arc::clone(&apps),
+        runner,
+        runtime.handle().clone(),
+    ));
+
     let mut registry = Registry::default();
     people.register(&mut registry);
     apps.register(&mut registry);
+    lambdas.register(&mut registry);
     let limits =
         Limits { doc: settings.doc_size, call: settings.call_size, batch: settings.batch_size };
     let docs_settings =
         docs::Settings { data_dir: settings.data_dir.clone(), disk: settings.disk, limits };
     Docs::new(docs_settings, Arc::clone(&people)).register(&mut registry);
     registry.add_describe(limits);
-    let dispatcher = Dispatcher::new(registry, people.clone(), &settings.address);
+    let dispatcher = Arc::new(Dispatcher::new(registry, people.clone(), &settings.address));
 
-    let runtime = tokio::runtime::Runtime::new()?;
     runtime.block_on(async {
         let place = (settings.listen_host, settings.port);
         let listener =
@@ -157,21 +187,38 @@ fn serve() -> Result<()> {
             }),
         })?;
         log!("[start] {}, port {}, commit {COMMIT}", settings.address, settings.port);
+        log!("[start] lambdas run without a sandbox, and can read all that this host can");
         if !people.is_set_up() {
             log!("[start] not set up yet. Get a link with: host owner-link");
         }
+        let (finished, no_lambda_left) = oneshot::channel::<()>();
+        let serving_lambdas = tokio::spawn(serve_lambdas(
+            for_lambdas,
+            Arc::clone(&dispatcher),
+            settings.call_size,
+            async { drop(no_lambda_left.await) },
+        ));
+        let at_once = Arc::clone(&lambdas);
         Arc::new(Server::new(settings, dispatcher, files, apps))
-            .serve(listener, stopped(stop))
+            .serve(listener, stopped(stop, move || at_once.stop()))
             .await;
+        // Lambdas can use the host until the last call has ended.
+        lambdas.stop();
+        drop(finished);
+        serving_lambdas.await?;
         anyhow::Ok(())
     })?;
+    runtime.shutdown_timeout(LAST_WAIT);
     log!("[stop] stopped");
     Ok(())
 }
 
 /// Ends at the first signal, so that the host stops cleanly. A second one stops it
-/// at once.
-async fn stopped([mut interrupt, mut terminate]: [Signal; 2]) {
+/// at once, after `at_once`.
+async fn stopped(
+    [mut interrupt, mut terminate]: [Signal; 2],
+    at_once: impl FnOnce() + Send + 'static,
+) {
     async fn either(one: &mut Signal, other: &mut Signal) {
         tokio::select! {
             _ = one.recv() => {}
@@ -182,6 +229,7 @@ async fn stopped([mut interrupt, mut terminate]: [Signal; 2]) {
     log!("[stop] finishing open requests");
     tokio::spawn(async move {
         either(&mut interrupt, &mut terminate).await;
+        at_once();
         exit(1);
     });
 }

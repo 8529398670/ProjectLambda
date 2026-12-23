@@ -47,7 +47,11 @@ impl Answer {
 
 impl Connection {
     pub fn open(host: &Host) -> Self {
-        let stream = TcpStream::connect(("127.0.0.1", host.port)).unwrap();
+        Self::open_port(host.port)
+    }
+
+    fn open_port(port: u16) -> Self {
+        let stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
         stream.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
         Self(BufReader::new(stream))
     }
@@ -83,6 +87,17 @@ impl Connection {
 /// Sends one request with a body. A header in `headers` replaces the usual one, and
 /// one without a value removes it.
 pub fn send(host: &Host, method: &str, path: &str, headers: &[(&str, &str)], body: &str) -> Answer {
+    send_to(host.port, method, path, headers, body)
+}
+
+/// As `send`, to any port of a host.
+pub fn send_to(
+    port: u16,
+    method: &str,
+    path: &str,
+    headers: &[(&str, &str)],
+    body: &str,
+) -> Answer {
     let mut request = format!("{method} {path} HTTP/1.1\r\nHost: x\r\n");
     if !body.is_empty() {
         request += &format!("Content-Length: {}\r\n", body.len());
@@ -90,7 +105,7 @@ pub fn send(host: &Host, method: &str, path: &str, headers: &[(&str, &str)], bod
     for (name, value) in headers.iter().filter(|(_, value)| !value.is_empty()) {
         request += &format!("{name}: {value}\r\n");
     }
-    let mut connection = Connection::open(host);
+    let mut connection = Connection::open_port(port);
     connection.write(format!("{request}\r\n{body}").as_bytes());
     connection.read()
 }

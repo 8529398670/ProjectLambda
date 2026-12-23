@@ -1,0 +1,20 @@
+#!/usr/bin/env python3
+"""Does exactly what its input says, right or wrong."""
+
+import json
+import os
+import subprocess
+import sys
+
+play = json.load(sys.stdin)["input"]
+if "leave" in play:
+    # It keeps stdout and stderr open.
+    child = subprocess.Popen(["sleep", str(play["leave"])])
+    print(child.pid, file=sys.stderr)
+sys.stderr.write(play.get("stderr", "") + "e" * play.get("stderr_size", 0))
+sys.stderr.flush()
+sys.stdout.write(play.get("stdout", "") + "o" * play.get("stdout_size", 0))
+sys.stdout.flush()
+if "signal" in play:
+    os.kill(os.getpid(), play["signal"])
+sys.exit(play.get("exit", 0))

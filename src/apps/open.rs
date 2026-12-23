@@ -94,6 +94,8 @@ impl Apps {
             instance: instance.id,
             account: member.id,
             collections: page.collections.clone(),
+            lambdas: page.lambdas.clone(),
+            repo: page.repo().to_owned(),
         };
         let (key, ends) = self.people.new_page_key(signed_in.session, reach);
         // Last, because an answer that fails takes no cookie along.

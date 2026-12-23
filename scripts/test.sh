@@ -2,8 +2,9 @@
 # Check the format, look for mistakes in this machine's build and in the
 # container's, and run every test.
 #
-#   scripts/test.sh             everything but the browser tests
+#   scripts/test.sh             everything but the two below
 #   scripts/test.sh browser     the shell and its frame in three browsers
+#   scripts/test.sh container   lambdas in the real container, with its limits
 #
 # What follows "browser" goes to Playwright, such as --project=webkit.
 set -euo pipefail
@@ -16,6 +17,11 @@ if [ "${1:-}" = browser ]; then
 	npm ci --no-audit --no-fund
 	npx playwright install chromium firefox webkit
 	exec npx playwright test "$@"
+fi
+
+if [ "${1:-}" = container ]; then
+	docker build --file docker/Dockerfile --tag projectlambda:test .
+	exec python3 tests/container.py
 fi
 
 cargo fmt --check

@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::thread::sleep;
 use std::time::Duration;
@@ -15,7 +15,8 @@ const SOMEONE: SignedIn = SignedIn { session: Uuid([1; 16]), person: Uuid([2; 16
 
 fn nothing() -> Arc<Reach> {
     let nobody = Uuid([3; 16]);
-    Arc::new(Reach { instance: nobody, account: nobody, collections: BTreeMap::new() })
+    let (collections, lambdas) = (BTreeMap::new(), BTreeSet::new());
+    Arc::new(Reach { instance: nobody, account: nobody, collections, lambdas, repo: String::new() })
 }
 
 struct Fake {
@@ -75,8 +76,8 @@ fn fake(set_up: bool) -> Dispatcher {
     Dispatcher::new(registry, Arc::new(Fake { set_up }), HOME)
 }
 
-fn code(envelope: &Envelope) -> &'static str {
-    envelope.outcome.as_ref().err().map_or("", |failure| failure.code)
+fn code(envelope: &Envelope) -> &str {
+    envelope.outcome.as_ref().err().map_or("", |failure| &failure.code)
 }
 
 fn with_key(key: &str, body: &str) -> Envelope {
@@ -190,7 +191,7 @@ fn input() {
     assert_eq!(echo(sent).outcome, Ok("<&>éé😀😀".into()));
     for bad in ["{}", r#"{"text":null}"#, r#"{"Text":"a"}"#, r#"{"text":1}"#, "null"] {
         let failure = echo(bad).outcome.unwrap_err();
-        assert_eq!((failure.code, &failure.details["field"]), ("bad_input", &"text".into()));
+        assert_eq!((&*failure.code, &failure.details["field"]), ("bad_input", &"text".into()));
     }
     assert_eq!(code(&echo("[]")), "bad_request");
 }
@@ -263,7 +264,7 @@ fn broken_requests_never_break_the_reader() {
         }
         let (_, request) = read(&Sent { body, ..Sent::default() });
         if let Err(failure) = request {
-            assert!(matches!(failure.code, "bad_request" | "not_supported"));
+            assert!(matches!(&*failure.code, "bad_request" | "not_supported"));
             refused += 1;
         }
     }

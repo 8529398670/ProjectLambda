@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 use std::fmt;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -82,6 +82,55 @@ impl Credential {
 #[derive(Debug, Default)]
 pub struct PageKeys(Mutex<HashMap<Uuid, PageKey>>);
 
+/// The keys of the lambdas that run.
+#[derive(Debug, Default)]
+pub struct CallKeys(Mutex<HashMap<Uuid, (SecretHash, Arc<Reach>)>>);
+
+/// The key of one call. It works until this is dropped.
+#[derive(Debug)]
+pub struct CallKey {
+    credential: Credential,
+    keys: Arc<CallKeys>,
+}
+
+impl CallKeys {
+    #[must_use]
+    pub fn add(self: &Arc<Self>, reach: Reach) -> CallKey {
+        let credential = Credential::new(&reach.instance.to_string());
+        self.lock().insert(credential.id, (credential.hash(), Arc::new(reach)));
+        CallKey { credential, keys: Arc::clone(self) }
+    }
+
+    /// Finds what a key reaches, if its call has not ended.
+    #[must_use]
+    pub fn find(&self, text: &str) -> Option<Arc<Reach>> {
+        let credential = Credential::parse(text)?;
+        let keys = self.lock();
+        let (hash, reach) = keys.get(&credential.id)?;
+        let good = credential.matches(hash) && credential.scope == reach.instance.to_string();
+        good.then(|| Arc::clone(reach))
+    }
+
+    fn lock(&self) -> MutexGuard<'_, HashMap<Uuid, (SecretHash, Arc<Reach>)>> {
+        // A panic cannot leave the list half changed.
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl CallKey {
+    /// The key itself, for the lambda.
+    #[must_use]
+    pub fn reveal(&self) -> String {
+        self.credential.reveal()
+    }
+}
+
+impl Drop for CallKey {
+    fn drop(&mut self) {
+        self.keys.lock().remove(&self.credential.id);
+    }
+}
+
 /// What the host keeps of one page key.
 #[derive(Clone, Debug)]
 pub struct PageKey {
@@ -121,16 +170,47 @@ impl PageKeys {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeMap;
+    use std::collections::{BTreeMap, BTreeSet};
 
     use super::*;
+
+    fn reach_to(instance: Uuid, account: Uuid) -> Reach {
+        let (collections, lambdas) = (BTreeMap::new(), BTreeSet::new());
+        Reach { instance, account, collections, lambdas, repo: String::new() }
+    }
+
+    #[test]
+    fn call_keys() {
+        let keys = Arc::new(CallKeys::default());
+        let [instance, one, two] = [Uuid::random(), Uuid::random(), Uuid::random()];
+        let (first, second) =
+            (keys.add(reach_to(instance, one)), keys.add(reach_to(instance, two)));
+        let (text, other) = (first.reveal(), second.reveal());
+        let account = |key: &str| keys.find(key).map(|reach| reach.account);
+        assert_eq!((account(&text), account(&other)), (Some(one), Some(two)));
+
+        let [scope, id, secret] = text.split('.').collect::<Vec<_>>().try_into().unwrap();
+        let other_secret = other.rsplit('.').next().unwrap();
+        for bad in [
+            String::new(),
+            format!("host.{id}.{secret}"),
+            format!("{}.{id}.{secret}", Uuid::random()),
+            format!("{scope}.{id}.{other_secret}"),
+            format!("{scope}.{}.{secret}", Uuid::random()),
+        ] {
+            assert_eq!(account(&bad), None, "{bad}");
+        }
+        drop(first);
+        assert_eq!((account(&text), account(&other)), (None, Some(two)));
+        assert!(!format!("{second:?}").contains(other_secret));
+    }
 
     #[test]
     fn page_keys() {
         let keys = PageKeys::default();
         let start: Timestamp = "2026-12-22T12:00:00Z".parse().unwrap();
         let [instance, session] = [Uuid::random(), Uuid::random()];
-        let reach = |account| Reach { instance, account, collections: BTreeMap::new() };
+        let reach = |account| reach_to(instance, account);
         let (one, two) = (Uuid::random(), Uuid::random());
         let (key, ends) = keys.add(session, reach(one), start);
         let (other, _) = keys.add(session, reach(two), start);

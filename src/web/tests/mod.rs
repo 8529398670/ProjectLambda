@@ -2,11 +2,14 @@
 
 mod client;
 mod contract;
+mod lambdas;
 mod page_files;
 mod pages;
 mod shell;
 mod sign_in;
 
+use std::collections::BTreeSet;
+use std::future::pending;
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::OnceLock;
@@ -20,14 +23,16 @@ use tokio::runtime::Runtime;
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 
-use super::{Files, Server};
+use super::{Files, Server, address_for_lambdas, serve_lambdas};
 use crate::apps::Apps;
 use crate::config::{Repo, Settings, load_file};
 use crate::docs::{self, Docs};
 use crate::encryption::{HostKeys, Key, Uuid};
 use crate::json::Json;
+use crate::lambdas::{self as lambda_calls, Lambdas};
 use crate::people::{self, People};
 use crate::pieces::Pieces;
+use crate::runner::ProcessRunner;
 use crate::store::{DOC_BODY, DOC_IDS, DOC_META, Database, WriteTx};
 use crate::wire::{
     Access, Caller, Callers, Dispatcher, Failure, Kind, Limits, Reach, Registry, SignedIn, Verb,
@@ -79,7 +84,8 @@ impl TestCallers {
             ("not-made", Access::Write),
         ];
         let collections = collections.map(|(name, access)| (name.to_owned(), access)).into();
-        Arc::new(Reach { instance: self.instance, account: Uuid([account; 16]), collections })
+        let (instance, account, repo) = (self.instance, Uuid([account; 16]), "test".to_owned());
+        Arc::new(Reach { instance, account, collections, lambdas: BTreeSet::new(), repo })
     }
 }
 
@@ -119,6 +125,8 @@ fn add_instance(people: &People) -> Uuid {
 /// A running host.
 struct Host {
     port: u16,
+    /// The one for lambdas.
+    lambda_port: u16,
     people: Arc<People>,
     apps: Arc<Apps>,
     /// The one of the pages.
@@ -183,17 +191,33 @@ impl Host {
             sleep(Duration::from_millis(300));
             Ok(Json::from("done"))
         });
+        let bind = || runtime().block_on(tokio::net::TcpListener::bind("127.0.0.1:0")).unwrap();
+        let (listener, for_lambdas) = (bind(), bind());
+        let place = for_lambdas.local_addr().unwrap();
+        let lambda_settings = lambda_calls::Settings {
+            address: address_for_lambdas(place),
+            call_size: settings.call_size,
+        };
+        let handle = runtime().handle();
+        let runner = Arc::new(ProcessRunner::new(handle.clone()));
+        let (some_people, some_apps) = (Arc::clone(&people), Arc::clone(&apps));
+        Arc::new(Lambdas::new(lambda_settings, some_people, some_apps, runner, handle.clone()))
+            .register(&mut registry);
         registry.add_describe(limits);
         let callers = TestCallers { people: Arc::clone(&people), pretends, instance };
-        let dispatcher = Dispatcher::new(registry, Arc::new(callers), &settings.address);
+        let dispatcher = Arc::new(Dispatcher::new(registry, Arc::new(callers), &settings.address));
+        let call_size = settings.call_size;
+        // It ends with the test.
+        let serving = serve_lambdas(for_lambdas, Arc::clone(&dispatcher), call_size, pending());
+        runtime().spawn(serving);
 
         let server = Arc::new(Server::new(settings, dispatcher, files, Arc::clone(&apps)));
-        let listener = runtime().block_on(tokio::net::TcpListener::bind("127.0.0.1:0")).unwrap();
         let port = listener.local_addr().unwrap().port();
         let (stop, stopped) = oneshot::channel();
         let ended = runtime().spawn(server.serve(listener, async { drop(stopped.await) }));
         let (stop, ended) = (Some(stop), Some(ended));
-        Self { port, people, apps, instance, stop, ended, _folder: folder }
+        let lambda_port = place.port();
+        Self { port, lambda_port, people, apps, instance, stop, ended, _folder: folder }
     }
 
     /// Removes every doc, deleted ones too.

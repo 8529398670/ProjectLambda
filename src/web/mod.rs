@@ -5,6 +5,7 @@ mod api;
 mod files;
 mod headers;
 mod health;
+mod lambdas;
 mod limits;
 #[cfg(test)]
 mod tests;
@@ -29,6 +30,7 @@ use tokio::time::{sleep, timeout};
 
 pub use files::{Files, OWN_FILES};
 pub use health::check_health;
+pub use lambdas::{address_for_lambdas, serve_lambdas};
 
 use crate::apps::Apps;
 use crate::config::Settings;
@@ -52,13 +54,17 @@ const HEADER_WAIT: Duration = Duration::from_secs(75);
 /// `docker stop` allows.
 const DRAIN_WAIT: Duration = Duration::from_secs(10);
 
+/// How many threads can wait for the disk or for a lambda at the same time. Each
+/// counts as a process in the container, which has a limit on them.
+pub const THREADS: usize = 64;
+
 /// How many requests a minute one visitor address gets.
 const GENERAL_LIMIT: u32 = 600;
 
 /// Answers every request to the host.
 pub struct Server {
     settings: Settings,
-    dispatcher: Dispatcher,
+    dispatcher: Arc<Dispatcher>,
     files: Files,
     apps: Arc<Apps>,
     limits: Limits,
@@ -66,48 +72,18 @@ pub struct Server {
 
 impl Server {
     #[must_use]
-    pub fn new(settings: Settings, dispatcher: Dispatcher, files: Files, apps: Arc<Apps>) -> Self {
+    pub fn new(
+        settings: Settings,
+        dispatcher: Arc<Dispatcher>,
+        files: Files,
+        apps: Arc<Apps>,
+    ) -> Self {
         Self { settings, dispatcher, files, apps, limits: Limits::default() }
     }
 
     /// Answers until `stop` ends, and then waits for open requests to finish.
     pub async fn serve(self: Arc<Self>, listener: TcpListener, stop: impl Future<Output = ()>) {
-        let mut http = http1::Builder::new();
-        http.timer(TokioTimer::new())
-            .header_read_timeout(HEADER_WAIT)
-            .max_header_size(HEADER_LIMIT);
-        let connections = GracefulShutdown::new();
-        tokio::pin!(stop);
-        loop {
-            let accepted = tokio::select! {
-                () = &mut stop => break,
-                accepted = listener.accept() => accepted,
-            };
-            let (stream, peer) = match accepted {
-                Ok(accepted) => accepted,
-                Err(error) => {
-                    // Such as too many open files. The next one may work.
-                    log!("[error] a connection could not be taken: {error}");
-                    sleep(Duration::from_millis(100)).await;
-                    continue;
-                }
-            };
-            // It only makes answers faster, so it does not matter if it fails.
-            let _ = stream.set_nodelay(true);
-            let server = Arc::clone(&self);
-            let service = service_fn(move |request| {
-                let server = Arc::clone(&server);
-                async move { Ok::<_, Infallible>(server.answer(peer, request).await) }
-            });
-            let connection =
-                connections.watch(http.serve_connection(TokioIo::new(stream), service));
-            // A connection that breaks is the other side's business.
-            tokio::spawn(async move { drop(connection.await) });
-        }
-        drop(listener);
-        if timeout(DRAIN_WAIT, connections.shutdown()).await.is_err() {
-            log!("[stop] some requests were still open");
-        }
+        serve(listener, stop, move |peer, request| Arc::clone(&self).answer(peer, request)).await;
     }
 
     async fn answer(self: Arc<Self>, peer: SocketAddr, request: Request<Incoming>) -> Response {
@@ -170,6 +146,50 @@ impl Server {
         let trusted = self.settings.trusted_proxies.iter().any(|proxy| proxy.contains(peer));
         let said = || headers.get("CF-Connecting-IP")?.to_str().ok()?.trim().parse().ok();
         if trusted { said().unwrap_or(peer) } else { peer }
+    }
+}
+
+/// Answers every request of a listener until `stop` ends, and then waits for open
+/// ones to finish.
+async fn serve<Answer>(
+    listener: TcpListener,
+    stop: impl Future<Output = ()>,
+    answer: impl Fn(SocketAddr, Request<Incoming>) -> Answer + Clone + Send + 'static,
+) where
+    Answer: Future<Output = Response> + Send + 'static,
+{
+    let mut http = http1::Builder::new();
+    http.timer(TokioTimer::new()).header_read_timeout(HEADER_WAIT).max_header_size(HEADER_LIMIT);
+    let connections = GracefulShutdown::new();
+    tokio::pin!(stop);
+    loop {
+        let accepted = tokio::select! {
+            () = &mut stop => break,
+            accepted = listener.accept() => accepted,
+        };
+        let (stream, peer) = match accepted {
+            Ok(accepted) => accepted,
+            Err(error) => {
+                // Such as too many open files. The next one may work.
+                log!("[error] a connection could not be taken: {error}");
+                sleep(Duration::from_millis(100)).await;
+                continue;
+            }
+        };
+        // It only makes answers faster, so it does not matter if it fails.
+        let _ = stream.set_nodelay(true);
+        let answer = answer.clone();
+        let service = service_fn(move |request| {
+            let answered = answer(peer, request);
+            async move { Ok::<_, Infallible>(answered.await) }
+        });
+        let connection = connections.watch(http.serve_connection(TokioIo::new(stream), service));
+        // A connection that breaks is the other side's business.
+        tokio::spawn(async move { drop(connection.await) });
+    }
+    drop(listener);
+    if timeout(DRAIN_WAIT, connections.shutdown()).await.is_err() {
+        log!("[stop] some requests were still open");
     }
 }
 

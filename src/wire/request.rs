@@ -22,6 +22,8 @@ pub struct Sent {
     pub idempotency: bool,
     /// What the browser calls itself, or nothing.
     pub browser: String,
+    /// Whether it came in where only lambdas can. Then nothing but a call key is good.
+    pub from_lambda: bool,
     /// Uses up one of the visitor's tries at a sign-in link. It gives how long to
     /// wait if there is none left. It is missing where nothing is counted.
     pub take_try: Option<Box<dyn Fn() -> Option<Duration> + Send>>,

@@ -21,6 +21,41 @@ test( "home shows the apps, and one opens and closes without loading the shell a
   expect( await owner.evaluate( () => window.sameShell ) ).toBe( true );
 } );
 
+test( "a page calls a lambda" , async ( { owner } ) => {
+  await owner.goto( "/test" );
+  const frame = await frameOf( owner );
+  const calls = callsOf( owner );
+  const got = await frame.evaluate( async () => {
+    const own = JSON.stringify( { error: { code: "key_expired" , message: "Later." , status: 409 , details: { tries: 3 } } } );
+    const create = { verb: "docs.create" , input: { collection: "cards" , id: "by-lambda" , data: { title: "Milk" } } };
+    const echoed = await host.call( "lambdas/echo" , { list: "todo" } );
+    const nothing = await host.call( "lambdas/echo" );
+    const wrote = await host.call( "lambdas/docs" , { requests: [ create ] } );
+    const card = await host.docs.get( "cards" , "by-lambda" );
+    await host.docs.delete( "cards" , "by-lambda" );
+    const failed = await host.call( "lambdas/play" , { stdout: own } ).catch( ( error ) => error );
+    const notListed = await host.call( "lambdas/not-listed" ).catch( ( error ) => error );
+    return {
+      inputs: [ echoed.input , nothing.input ],
+      caller: echoed.context.caller.name,
+      wrote: wrote.answers[ 0 ].status,
+      card: card.data,
+      failed: [ failed.status , failed.code , failed.source , failed.message , failed.details.tries ],
+      notListed: notListed.code,
+    };
+  } );
+  expect( got ).toEqual( {
+    inputs: [ { list: "todo" } , {} ],
+    caller: "Sam",
+    wrote: 200,
+    card: { title: "Milk" },
+    failed: [ 409 , "key_expired" , "lambda" , "Later." , 3 ],
+    notListed: "not_listed",
+  } );
+  // The code is one of the host's too, but the lambda did run, and only once.
+  expect( calls.filter( ( call ) => call.input.lambda === "lambdas/play" ) ).toHaveLength( 1 );
+} );
+
 test( "a page loads all it needs and saves a doc" , async ( { owner } ) => {
   const problems = [];
   owner.on( "console" , ( message ) => { if ( message.type() === "error" ) problems.push( message.text() ); } );

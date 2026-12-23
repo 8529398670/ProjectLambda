@@ -67,7 +67,7 @@ impl Host {
             cookie: self.cookie.clone(),
             ..Sent::default()
         });
-        let outcome = envelope.outcome.map_err(|failure| failure.code.to_owned());
+        let outcome = envelope.outcome.map_err(|failure| failure.code.into_owned());
         let outcome = outcome.map(|result| serde_json::from_str(&result.to_string()).unwrap());
         (envelope.set_cookie.unwrap_or_default(), outcome)
     }
@@ -114,7 +114,7 @@ fn adding_and_replacing_an_app() {
         name: "Todo".to_owned(),
         slug: "todo".to_owned(),
         replaced: false,
-        collections: ["home/cards", "home/reports"].map(str::to_owned).into(),
+        collections: ["home/cards", "home/notes", "home/reports"].map(str::to_owned).into(),
     };
     assert_eq!(added, want);
     let files = || {

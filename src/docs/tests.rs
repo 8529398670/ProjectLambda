@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::fs;
 use std::thread;
 use std::time::Duration;
@@ -32,7 +33,13 @@ impl Callers for Keys {
         ];
         let collections = collections.map(|(name, access)| (name.to_owned(), access)).into();
         let account = if account == "one" { ONE } else { OTHER };
-        let reach = Arc::new(Reach { instance: self.0, account, collections });
+        let reach = Arc::new(Reach {
+            instance: self.0,
+            account,
+            collections,
+            lambdas: BTreeSet::new(),
+            repo: String::new(),
+        });
         Ok(if kind == "page" { Caller::Page(reach) } else { Caller::Lambda(reach) })
     }
 
@@ -133,8 +140,8 @@ fn open_people(folder: &TempDir) -> People {
     People::open(settings, database, keys).unwrap()
 }
 
-fn code(outcome: Result<Value, Failure>) -> &'static str {
-    outcome.map_or_else(|failure| failure.code, |_| "")
+fn code(outcome: Result<Value, Failure>) -> String {
+    outcome.map_or_else(|failure| failure.code.into_owned(), |_| String::new())
 }
 
 /// One good input for each verb that needs a doc, for the card `a`.
@@ -190,7 +197,7 @@ fn the_life_of_a_doc() {
         assert_eq!(host.data("a"), data, "{verb}");
         // The same again is based on an old revision.
         let failure = host.send(verb, &input).unwrap_err();
-        assert_eq!((failure.status, failure.code), (412, "changed"));
+        assert_eq!((failure.status, &*failure.code), (412, "changed"));
         assert_eq!(failure.details["revision"], Json::from(revision + 1));
     }
 
@@ -229,7 +236,7 @@ fn a_doc_that_is_not_there() {
         if verb != "docs.get" {
             input["base_revision"] = 1.into();
             let failure = host.send(verb, &input).unwrap_err();
-            assert_eq!((failure.code, failure.details.len()), ("changed", 0), "{verb}");
+            assert_eq!((&*failure.code, failure.details.len()), ("changed", 0), "{verb}");
         }
         if !matches!(verb, "docs.set" | "docs.replace") {
             input["base_revision"] = Value::Null;
@@ -280,7 +287,7 @@ fn what_a_key_reaches() {
         let reads = matches!(verb, "docs.get" | "docs.list");
         input["collection"] = "secrets".into();
         let failure = host.send(verb, &input).unwrap_err();
-        assert_eq!((failure.status, failure.code), (403, "not_listed"), "{verb}");
+        assert_eq!((failure.status, &*failure.code), (403, "not_listed"), "{verb}");
         assert_eq!(failure.details["name"], Json::from("secrets"));
         input["collection"] = "not-made".into();
         assert_eq!(code(host.send(verb, &input)), "not_found", "{verb}");
@@ -380,7 +387,7 @@ fn a_batch_happens_or_does_not() {
         change("docs.create", json!({"id": "a", "data": {}})),
     ];
     let failure = host.send("docs.batch", &json!({"changes": changes})).unwrap_err();
-    assert_eq!((failure.code, &failure.details["index"]), ("id_taken", &Json::from(3)));
+    assert_eq!((&*failure.code, &failure.details["index"]), ("id_taken", &Json::from(3)));
     assert_eq!(host.data("a"), json!({"n": 1}));
     let gone = json!({"collection": "cards", "id": "b"});
     assert_eq!(code(host.send("docs.get", &gone)), "not_found");
@@ -388,7 +395,7 @@ fn a_batch_happens_or_does_not() {
     // One more than the limit, whatever is in it.
     let many = json!({"changes": vec![Value::Null; 5]});
     let failure = host.send("docs.batch", &many).unwrap_err();
-    assert_eq!((failure.status, failure.code), (413, "too_big"));
+    assert_eq!((failure.status, &*failure.code), (413, "too_big"));
     assert_eq!([&failure.details["limit"], &failure.details["size"]], [&4.into(), &5.into()]);
 
     changes[3] = change("docs.replace", json!({"id": "c", "data": {"c": 1}}));
@@ -421,7 +428,7 @@ fn a_batch_happens_or_does_not() {
     ] {
         let good = change("docs.set", json!({"id": "b", "fields": {"late": 1}}));
         let failure = host.send("docs.batch", &json!({"changes": [good, bad]})).unwrap_err();
-        assert_eq!((failure.code, &failure.details["index"]), (want, &Json::from(1)), "{bad}");
+        assert_eq!((&*failure.code, &failure.details["index"]), (want, &Json::from(1)), "{bad}");
     }
     assert_eq!(host.data("b"), json!({"x": 1}));
 }
@@ -437,7 +444,7 @@ fn the_size_of_a_doc() {
         let mut input = more;
         input["collection"] = "cards".into();
         let failure = host.send(verb, &input).unwrap_err();
-        assert_eq!((failure.status, failure.code), (413, "too_big"), "{verb}");
+        assert_eq!((failure.status, &*failure.code), (413, "too_big"), "{verb}");
         assert_eq!(failure.details["limit"], LIMITS.doc.into());
         assert_eq!(failure.details["size"], (LIMITS.doc + 1).into(), "{verb}");
     };
@@ -466,7 +473,7 @@ fn how_deep_a_doc_can_be() {
     create("a", &nested(DEEPEST)).unwrap();
     assert_eq!(host.data("a").to_string(), nested(DEEPEST));
     let failure = create("b", &nested(DEEPEST + 1)).unwrap_err();
-    assert_eq!((failure.code, &failure.details["field"]), ("bad_input", &Json::from("data")));
+    assert_eq!((&*failure.code, &failure.details["field"]), ("bad_input", &Json::from("data")));
 
     // A path cannot get past it either.
     let set = |names: usize, value: Value| {
@@ -530,7 +537,7 @@ fn the_pages_of_a_list() {
         let mut input = json!({"collection": "cards"});
         input[name] = value;
         let failure = host.send("docs.list", &input).unwrap_err();
-        assert_eq!((failure.code, &failure.details["field"]), ("bad_input", &name.into()));
+        assert_eq!((&*failure.code, &failure.details["field"]), ("bad_input", &name.into()));
     }
 }
 
@@ -636,7 +643,7 @@ fn a_full_disk() {
     host.limit_disk(used);
     let set = json!({"collection": "cards", "id": "a", "fields": {"n": 2}});
     let failure = host.send("docs.set", &set).unwrap_err();
-    assert_eq!((failure.status, failure.code), (507, "out_of_space"));
+    assert_eq!((failure.status, &*failure.code), (507, "out_of_space"));
     assert_eq!(host.data("a"), json!({"n": 1}));
     host.send("docs.delete", &json!({"collection": "cards", "id": "a"})).unwrap();
 
@@ -648,7 +655,7 @@ fn a_full_disk() {
         json!({"changes": vec![one; count]})
     };
     let failure = host.send("docs.batch", &batch(3)).unwrap_err();
-    assert_eq!((failure.code, &failure.details["index"]), ("out_of_space", &2.into()));
+    assert_eq!((&*failure.code, &failure.details["index"]), ("out_of_space", &2.into()));
     let listed = host.send("docs.list", &json!({"collection": "cards"})).unwrap();
     assert_eq!(listed["items"], json!([]));
 }

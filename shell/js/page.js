@@ -54,7 +54,8 @@ const Page = {
     if ( Date.now() >= page.renewAt ) this.renew( page , page.key );
     const key = page.key;
     const envelope = await Transport.ask( { ...request , key } );
-    if ( envelope.error?.code !== "key_expired" ) return envelope;
+    // A lambda can give this code too, and must not run a second time for it.
+    if ( envelope.error?.code !== "key_expired" || envelope.error.source !== "host" ) return envelope;
     // The host did nothing yet, so the same request can go again.
     const problem = await this.renew( page , key );
     return problem ?? Transport.ask( { ...request , key: page.key } );

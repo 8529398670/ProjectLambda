@@ -1,3 +1,4 @@
 collections:
   cards: write
   reports: read
+lambdas: [lambdas/echo, lambdas/play, lambdas/sleeper, lambdas/docs]

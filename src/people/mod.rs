@@ -25,7 +25,7 @@ pub use instances::Instance;
 pub use links::Link;
 
 use crate::encryption::{HostKeys, Uuid, good_csrf_token};
-use crate::keys::{Credential, PageKeys};
+use crate::keys::{CallKeys, Credential, PageKeys};
 use crate::log;
 use crate::store::{Database, PEOPLE, SESSIONS, Tx};
 use crate::wire::{Caller, Callers, Failure, SignedIn};
@@ -70,6 +70,7 @@ pub struct People {
     setup: Mutex<()>,
     instances: RwLock<HashMap<Uuid, Arc<Instance>>>,
     page_keys: PageKeys,
+    call_keys: Arc<CallKeys>,
 }
 
 impl People {
@@ -90,6 +91,7 @@ impl People {
             setup: Mutex::default(),
             instances: RwLock::default(),
             page_keys: PageKeys::default(),
+            call_keys: Arc::default(),
         };
         people.open_instances()?;
         Ok(people)
@@ -103,6 +105,10 @@ impl People {
 
 impl Callers for People {
     fn by_key(&self, key: &str) -> Result<Caller, Failure> {
+        // It ends with its call, also when the person has signed out.
+        if let Some(reach) = self.call_keys.find(key) {
+            return Ok(Caller::Lambda(reach));
+        }
         let found = self.page_keys.find(key, (self.now)()).ok_or_else(Failure::key_expired)?;
         // However a session ends, its keys end with it.
         match self.person_of(found.session) {

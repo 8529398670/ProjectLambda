@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::fmt;
 use std::time::Duration;
 
@@ -8,7 +9,8 @@ use crate::json::{Json, Object};
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Failure {
     pub status: u16,
-    pub code: &'static str,
+    /// The host's own ones are fixed. A lambda can give any.
+    pub code: Cow<'static, str>,
     pub message: String,
     pub source: &'static str,
     pub details: Object,
@@ -26,7 +28,7 @@ impl std::error::Error for Failure {}
 
 impl Failure {
     fn new(status: u16, code: &'static str, message: &str) -> Self {
-        let (message, details) = (message.to_owned(), Object::new());
+        let (code, message, details) = (code.into(), message.to_owned(), Object::new());
         Self { status, code, message, source: "host", details, retry_after: None }
     }
 
@@ -35,6 +37,19 @@ impl Failure {
     pub fn with(mut self, name: &str, value: impl Into<Json>) -> Self {
         self.details.insert(name.to_owned(), value.into());
         self
+    }
+
+    /// An error that a lambda gave itself.
+    #[must_use]
+    pub fn by_lambda(status: u16, code: String, message: String, details: Object) -> Self {
+        let code = code.into();
+        Self { status, code, message, source: "lambda", details, retry_after: None }
+    }
+
+    /// Says that the lambda is to blame, and not the host.
+    #[must_use]
+    pub fn from_lambda(self) -> Self {
+        Self { source: "lambda", ..self }
     }
 
     /// For something that is not a valid request at all.
@@ -139,6 +154,19 @@ impl Failure {
         Self::new(500, "host_failed", "Something went wrong in the host.")
     }
 
+    /// For a lambda that ended without an answer. The log says how.
+    #[must_use]
+    pub fn lambda_failed() -> Self {
+        Self::new(500, "lambda_failed", "Something went wrong in the lambda.").from_lambda()
+    }
+
+    /// For an answer of a lambda that is not in the right form. The log says why.
+    #[must_use]
+    pub fn bad_lambda_answer() -> Self {
+        let message = "The lambda gave an answer that the host cannot read.";
+        Self::new(500, "bad_lambda_answer", message).from_lambda()
+    }
+
     #[must_use]
     pub fn timed_out() -> Self {
         Self::new(500, "timed_out", "It took too long.")
@@ -159,7 +187,7 @@ impl Failure {
 
     pub(super) fn to_json(&self) -> Json {
         let mut object = Object::from([
-            ("code".to_owned(), self.code.into()),
+            ("code".to_owned(), self.code.as_ref().into()),
             ("message".to_owned(), self.message.as_str().into()),
             ("source".to_owned(), self.source.into()),
         ]);

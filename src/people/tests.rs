@@ -108,8 +108,8 @@ fn once(host: &Host, verb: &str, input: &Value) -> Result<Value, Failure> {
     Browser::default().send(host, verb, input)
 }
 
-fn code(outcome: Result<Value, Failure>) -> &'static str {
-    outcome.map_or_else(|failure| failure.code, |_| "")
+fn code(outcome: Result<Value, Failure>) -> String {
+    outcome.map_or_else(|failure| failure.code.into_owned(), |_| String::new())
 }
 
 #[test]
@@ -157,7 +157,7 @@ fn at_once(host: &Host, links: &[&Value]) -> usize {
         let threads: Vec<_> =
             links.iter().map(|link| scope.spawn(move || use_link(link))).collect();
         let codes: Vec<_> = threads.into_iter().map(|thread| thread.join().unwrap()).collect();
-        assert!(codes.iter().all(|code| matches!(*code, "" | "not_found")), "{codes:?}");
+        assert!(codes.iter().all(|code| matches!(code.as_str(), "" | "not_found")), "{codes:?}");
         codes.iter().filter(|code| code.is_empty()).count()
     })
 }
@@ -349,7 +349,7 @@ fn setup_names() {
         ("instance", json!({"name": "Sam", "instance": "a".repeat(81)})),
     ] {
         let failure = owner.send(&host, "setup.finish", &input).unwrap_err();
-        assert_eq!((failure.code, &failure.details["field"]), ("bad_input", &field.into()));
+        assert_eq!((&*failure.code, &failure.details["field"]), ("bad_input", &field.into()));
     }
     assert!(!host.people.is_set_up() && host.count(INSTANCES) == 0);
 

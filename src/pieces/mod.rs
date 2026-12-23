@@ -17,7 +17,7 @@ use anyhow::Result;
 use bytes::Bytes;
 use serde::{Deserialize, Serialize};
 
-pub(crate) use file::full_name;
+pub(crate) use file::{LONGEST_CALL, full_name};
 
 use crate::config::Repo;
 use crate::encryption::Uuid;
@@ -66,6 +66,14 @@ pub struct Piece {
     pub texts: Object,
     /// The files of a page, by their paths in its folder.
     pub files: BTreeMap<String, Bytes>,
+}
+
+impl Piece {
+    /// The name of the repo it is in.
+    #[must_use]
+    pub fn repo(&self) -> &str {
+        self.name.split('/').next().unwrap_or_default()
+    }
 }
 
 /// What `host.db` has of a page or a lambda. It is kept when the folder is gone, so

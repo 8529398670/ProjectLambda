@@ -8,6 +8,7 @@ use hyper::header::{
     ALLOW, AUTHORIZATION, CONNECTION, CONTENT_TYPE, COOKIE, HeaderName, HeaderValue, ORIGIN,
     SET_COOKIE, USER_AGENT,
 };
+use hyper::http::request::Parts;
 use hyper::{HeaderMap, Method, Request, StatusCode};
 use tokio::task::spawn_blocking;
 use tokio::time::timeout;
@@ -15,7 +16,7 @@ use tokio::time::timeout;
 use super::{Response, Server, set_retry};
 use crate::encryption::Uuid;
 use crate::log;
-use crate::wire::{Envelope, Failure, Sent};
+use crate::wire::{Dispatcher, Envelope, Failure, Sent};
 
 pub const PATH: &str = "/_host/api";
 
@@ -37,30 +38,9 @@ impl Server {
         visitor: String,
         request: Request<Incoming>,
     ) -> Response {
-        // A browser asks with OPTIONS before it sends JSON to another site. That gets
-        // the same refusal as any other method, so the browser stops there.
-        if request.method() != Method::POST {
-            let mut response = failed(Failure::not_post());
-            response.headers_mut().insert(ALLOW, HeaderValue::from_static("POST"));
-            return response;
-        }
-        let kind = text_of(request.headers(), &CONTENT_TYPE).unwrap_or_default();
-        let kind = kind.split(';').next().unwrap_or_default().trim();
-        if !kind.eq_ignore_ascii_case("application/json") {
-            return failed(Failure::bad_request("The request must be application/json."));
-        }
-
-        let (parts, body) = request.into_parts();
-        let body = match read_body(body, self.settings.call_size).await {
-            Ok(body) => body,
-            Err(Unread { failure, hang_up }) => {
-                let mut response = failed(failure);
-                if hang_up {
-                    let close = HeaderValue::from_static("close");
-                    response.headers_mut().insert(CONNECTION, close);
-                }
-                return response;
-            }
+        let (parts, body) = match take(request, self.settings.call_size).await {
+            Ok(taken) => taken,
+            Err(response) => return *response,
         };
         let counter = Arc::clone(&self);
         let sent = Sent {
@@ -74,14 +54,9 @@ impl Server {
                 let most = counter.settings.sign_in_tries;
                 counter.limits.take("links", &visitor, most, Instant::now())
             })),
+            from_lambda: false,
         };
-        let server = Arc::clone(&self);
-        let answered = spawn_blocking(move || server.dispatcher.answer(sent)).await;
-        let envelope = answered.unwrap_or_else(|error| {
-            // The dispatcher catches every panic of a verb, so this is one of its own.
-            log!("[error] a call ended without an answer: {error}");
-            Envelope::failed(Uuid::random(), Failure::host_failed())
-        });
+        let envelope = dispatch(&self.dispatcher, sent).await;
         let mut response = send(&envelope);
         if let Some(value) = &envelope.set_cookie {
             let value = HeaderValue::from_str(&write_cookie(self.settings.https, value));
@@ -102,6 +77,47 @@ impl Server {
             .map(|(_, value)| value.to_owned())
             .unwrap_or_default()
     }
+}
+
+/// Reads a request of the API, or gives the answer to one that is not good.
+pub(super) async fn take(
+    request: Request<Incoming>,
+    limit: u64,
+) -> Result<(Parts, Vec<u8>), Box<Response>> {
+    // A browser asks with OPTIONS before it sends JSON to another site. That gets
+    // the same refusal as any other method, so the browser stops there.
+    if request.method() != Method::POST {
+        let mut response = failed(Failure::not_post());
+        response.headers_mut().insert(ALLOW, HeaderValue::from_static("POST"));
+        return Err(response.into());
+    }
+    let kind = text_of(request.headers(), &CONTENT_TYPE).unwrap_or_default();
+    let kind = kind.split(';').next().unwrap_or_default().trim();
+    if !kind.eq_ignore_ascii_case("application/json") {
+        let message = "The request must be application/json.";
+        return Err(failed(Failure::bad_request(message)).into());
+    }
+    let (parts, body) = request.into_parts();
+    match read_body(body, limit).await {
+        Ok(body) => Ok((parts, body)),
+        Err(Unread { failure, hang_up }) => {
+            let mut response = failed(failure);
+            if hang_up {
+                response.headers_mut().insert(CONNECTION, HeaderValue::from_static("close"));
+            }
+            Err(response.into())
+        }
+    }
+}
+
+/// Lets the dispatcher answer, away from the threads that answer everyone.
+pub(super) async fn dispatch(dispatcher: &Arc<Dispatcher>, sent: Sent) -> Envelope {
+    let dispatcher = Arc::clone(dispatcher);
+    spawn_blocking(move || dispatcher.answer(sent)).await.unwrap_or_else(|error| {
+        // The dispatcher catches every panic of a verb, so this is one of its own.
+        log!("[error] a call ended without an answer: {error}");
+        Envelope::failed(Uuid::random(), Failure::host_failed())
+    })
 }
 
 struct Unread {
@@ -144,11 +160,11 @@ async fn read_body(mut body: Incoming, limit: u64) -> Result<Vec<u8>, Unread> {
 
 /// A header's first line. What is not text in it is replaced, so that it is still
 /// there and does not match anything.
-fn text_of(headers: &HeaderMap, name: &HeaderName) -> Option<String> {
+pub(super) fn text_of(headers: &HeaderMap, name: &HeaderName) -> Option<String> {
     headers.get(name).map(|value| String::from_utf8_lossy(value.as_bytes()).into_owned())
 }
 
-fn bearer(headers: &HeaderMap) -> Option<String> {
+pub(super) fn bearer(headers: &HeaderMap) -> Option<String> {
     let text = text_of(headers, &AUTHORIZATION)?;
     let (scheme, key) = text.split_once(' ')?;
     scheme.eq_ignore_ascii_case("Bearer").then(|| key.trim().to_owned())
@@ -169,7 +185,7 @@ pub(super) fn write_cookie(https: bool, value: &str) -> String {
     format!("{name}={value}; Path=/;{secure} HttpOnly; SameSite=Lax; Max-Age={lasts}")
 }
 
-fn send(envelope: &Envelope) -> Response {
+pub(super) fn send(envelope: &Envelope) -> Response {
     let mut response = Response::new(Full::new(Bytes::from(envelope.write())));
     *response.status_mut() =
         StatusCode::from_u16(envelope.status()).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);

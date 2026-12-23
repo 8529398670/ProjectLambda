@@ -46,7 +46,7 @@ impl Dispatcher {
                     })
             }
         };
-        let code = envelope.outcome.as_ref().err().map_or("-", |failure| failure.code);
+        let code = envelope.outcome.as_ref().err().map_or("-", |failure| &failure.code);
         let took = started.elapsed().as_secs_f64() * 1000.0;
         log!("[call] {id} {name} {} {code} {took:.1}ms", envelope.status());
         envelope
@@ -102,12 +102,15 @@ impl Dispatcher {
         if let Some(key) = &request.key {
             let caller = self.callers.by_key(key)?;
             let kind = caller.kind();
+            if sent.from_lambda && kind != Kind::Lambda {
+                return Err(Failure::not_allowed("Only a lambda can use this address."));
+            }
             if !matches!(kind, Kind::Page | Kind::Lambda) || !verb.is_for(kind) {
                 return Err(Failure::not_allowed("This key cannot use that verb."));
             }
             return Ok(caller);
         }
-        if !for_anyone && !verb.is_for(Kind::Session) {
+        if sent.from_lambda || (!for_anyone && !verb.is_for(Kind::Session)) {
             return Err(Failure::not_signed_in());
         }
         // A browser adds the cookie by itself, so it has to say where the request

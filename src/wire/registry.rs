@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use anyhow::Result;
@@ -44,6 +44,10 @@ pub struct Reach {
     pub account: Uuid,
     /// By the name of the collection.
     pub collections: BTreeMap<String, Access>,
+    /// The full names of the lambdas it can call.
+    pub lambdas: BTreeSet<String>,
+    /// The repo of the page or lambda, for the short names of lambdas.
+    pub repo: String,
 }
 
 /// Who sent a request, once that is proven.
@@ -147,7 +151,9 @@ impl From<Object> for Input {
 }
 
 impl Input {
-    fn get(&self, name: &str) -> Option<&Json> {
+    /// Gives any value, if it is there.
+    #[must_use]
+    pub fn value(&self, name: &str) -> Option<&Json> {
         self.0.get(name).filter(|value| **value != Json::Null)
     }
 
@@ -166,7 +172,7 @@ impl Input {
     ///
     /// `bad_input` if it is something else.
     pub fn optional_text(&self, name: &str) -> Result<Option<&str>, Failure> {
-        match self.get(name) {
+        match self.value(name) {
             None => Ok(None),
             Some(Json::Text(text)) => Ok(Some(text)),
             Some(_) => Err(Failure::bad_input(name, &format!("{name} must be a text."))),
@@ -179,7 +185,7 @@ impl Input {
     ///
     /// `bad_input` if it is something else.
     pub fn optional_number(&self, name: &str) -> Result<Option<u64>, Failure> {
-        let number = match self.get(name) {
+        let number = match self.value(name) {
             None => return Ok(None),
             Some(Json::Number(digits)) => digits.parse().ok(),
             Some(_) => None,
@@ -194,7 +200,7 @@ impl Input {
     ///
     /// `bad_input` if it is not.
     pub fn object(&self, name: &str) -> Result<&Object, Failure> {
-        match self.get(name) {
+        match self.value(name) {
             None => Err(missing(name)),
             Some(Json::Object(object)) => Ok(object),
             Some(_) => Err(Failure::bad_input(name, &format!("{name} must be an object."))),
@@ -216,7 +222,7 @@ impl Input {
     ///
     /// `bad_input` if it is something else.
     pub fn optional_list(&self, name: &str) -> Result<Option<&[Json]>, Failure> {
-        match self.get(name) {
+        match self.value(name) {
             None => Ok(None),
             Some(Json::List(list)) => Ok(Some(list)),
             Some(_) => Err(Failure::bad_input(name, &format!("{name} must be a list."))),

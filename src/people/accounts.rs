@@ -8,6 +8,7 @@ use super::sessions::Session;
 use super::{Account, People, read_person};
 use crate::encryption::{Uuid, page_file_secret, read_page_file_secret};
 use crate::json::Json;
+use crate::keys::CallKey;
 use crate::store::{ACCOUNTS, PEOPLE, SESSIONS};
 use crate::wire::{Call, Failure, Reach};
 
@@ -54,18 +55,26 @@ impl People {
         })
     }
 
-    /// Answers `people.me` for the account that a key acts for.
-    pub(super) fn me_in_instance(&self, call: &Call) -> Result<Json> {
-        let reach = call.reach()?;
-        let instance = self.instance(reach.instance).ok_or_else(Failure::key_expired)?;
-        let member = self.database.view(|tx| {
+    /// Finds the account that a key acts for.
+    ///
+    /// # Errors
+    ///
+    /// Those of the disk, or that there is no such account.
+    pub fn member_of(&self, reach: &Reach) -> Result<Member> {
+        self.database.view(|tx| {
             let account: Account = tx
                 .get(ACCOUNTS, reach.account.as_bytes())?
                 .context("a key is for an account that does not exist")?;
             let time_zone = read_person(tx, account.person)?.time_zone;
             Ok(Member { id: reach.account, name: account.name, role: account.role, time_zone })
-        })?;
-        let [id, name, role, time_zone] = member.fields();
+        })
+    }
+
+    /// Answers `people.me` for the account that a key acts for.
+    pub(super) fn me_in_instance(&self, call: &Call) -> Result<Json> {
+        let reach = call.reach()?;
+        let instance = self.instance(reach.instance).ok_or_else(Failure::key_expired)?;
+        let [id, name, role, time_zone] = self.member_of(reach)?.fields();
         Ok(Json::object([id, name, role, time_zone, ("instance", instance.to_json())]))
     }
 
@@ -103,6 +112,12 @@ impl People {
     #[must_use]
     pub fn new_page_key(&self, session: Uuid, reach: Reach) -> (String, Timestamp) {
         self.page_keys.add(session, reach, (self.now)())
+    }
+
+    /// Makes a key for one call of a lambda.
+    #[must_use]
+    pub fn new_call_key(&self, reach: Reach) -> CallKey {
+        self.call_keys.add(reach)
     }
 
     /// The part of an address that opens the files of a page in one session.

@@ -1,0 +1,5 @@
+#!/bin/sh
+# Never ends by itself, and neither does the process that it starts.
+sleep 600 &
+echo $! >&2
+wait
