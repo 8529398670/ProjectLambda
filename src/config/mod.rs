@@ -70,6 +70,9 @@ pub struct Docker {
     pub memory: u64,
     pub cpus: String,
     pub pids: u64,
+    /// As it is written, because the scripts run where relative paths start at the
+    /// project's own folder, and a container has a fixed path of its own.
+    pub data_dir: String,
 }
 
 /// What differs between a container and any other machine.
@@ -205,9 +208,8 @@ fn parse(raw: &str, file: &Path) -> Parsed {
     let disk = top.size("disk", GB, 10 * MB, 100_000 * GB);
 
     let docker_section = top.child("docker");
-    let data_dir = join(root, &docker_section.text("data_dir", "data"));
-    let data_dir = LAYOUT.data_dir.map_or(data_dir, PathBuf::from);
     let docker = read_docker(&docker_section);
+    let data_dir = LAYOUT.data_dir.map_or_else(|| join(root, &docker.data_dir), PathBuf::from);
     top.finish();
 
     let settings = Settings {
@@ -348,6 +350,7 @@ fn read_docker(docker: &Section) -> Docker {
         docker.wrong("cpus", &format!("must be a number from 0.1 to 1024, not {cpus:?}"));
     }
     let pids = docker.number("pids", 128, 16, 100_000);
+    let data_dir = docker.text("data_dir", "./data");
     docker.finish();
-    Docker { bind_address, network, subnet, gateway, memory, cpus, pids }
+    Docker { bind_address, network, subnet, gateway, memory, cpus, pids, data_dir }
 }

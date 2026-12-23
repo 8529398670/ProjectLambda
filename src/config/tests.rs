@@ -184,6 +184,11 @@ fn the_secret_is_never_replaced() {
     fs::write(&database, "").unwrap();
     assert!(load_secret(&settings).unwrap_err().to_string().contains("backup"));
     fs::remove_file(&database).unwrap();
+    // A folder that cannot be looked into may hold a database. A file in its place
+    // gives an error too, also to root.
+    settings.data_dir = folder.path().join("file");
+    fs::write(&settings.data_dir, "").unwrap();
+    assert!(load_secret(&settings).is_err() && !settings.secret_file.exists());
     for text in ["", "zz", &"a".repeat(63), &"a".repeat(66), &"+a".repeat(32)] {
         fs::write(&settings.secret_file, text).unwrap();
         assert!(load_secret(&settings).is_err(), "took {text}");

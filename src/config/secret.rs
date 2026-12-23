@@ -26,7 +26,8 @@ pub fn load_secret(settings: &Settings) -> Result<(Key, bool)> {
         },
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
             let database = settings.data_dir.join(HOST_FILE);
-            if database.exists() {
+            // A folder that cannot be read may hold one, so that is an error too.
+            if database.try_exists().with_context(|| database.display().to_string())? {
                 bail!(
                     "{shown} is missing, but {} exists, and only that key can open it. Put the \
                      key back from a backup",

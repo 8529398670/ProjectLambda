@@ -86,9 +86,6 @@ fn shell(out: &mut dyn Write) -> Result<()> {
     for (name, value) in [
         ("address", settings.address),
         ("port", settings.port.to_string()),
-        ("config_file", settings.file.display().to_string()),
-        ("secret_file", settings.secret_file.display().to_string()),
-        ("data_dir", settings.data_dir.display().to_string()),
         ("docker_bind_address", docker.bind_address),
         ("docker_network", docker.network),
         ("docker_subnet", docker.subnet),
@@ -96,6 +93,7 @@ fn shell(out: &mut dyn Write) -> Result<()> {
         ("docker_memory", docker.memory.to_string()),
         ("docker_cpus", docker.cpus),
         ("docker_pids", docker.pids.to_string()),
+        ("docker_data_dir", docker.data_dir),
     ] {
         writeln!(out, "{name}={}", quote(&value))?;
     }
