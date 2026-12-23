@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Todo</title>
+    <link rel="stylesheet" href="/_host/lib/host.css">
+    <link rel="stylesheet" href="style.css">
+    <script src="/_host/lib/host.js"></script>
+    <script src="vendor/Sortable.min.js" defer></script>
+    <script type="module" src="app.js"></script>
+  </head>
+  <body>
+    <div id="message" role="alert" hidden>
+      <span id="message-text"></span>
+      <button id="message-again" class="btn btn-sm btn-primary" type="button" data-i18n="message.try_again"></button>
+      <button id="message-close" class="btn btn-sm" type="button"><i class="bi bi-x-lg"></i></button>
+    </div>
+
+    <h1 id="board-title"></h1>
+    <main id="lists"></main>
+
+    <template id="list-template">
+      <section class="list">
+        <header class="list-head">
+          <h2 class="list-name"></h2>
+          <span class="list-count"></span>
+          <details class="list-sort">
+            <summary class="btn btn-sm"><i class="bi bi-sort-down"></i></summary>
+            <div class="list-sort-menu">
+              <button class="btn" type="button" data-by="title" data-i18n="list.sort_title"></button>
+              <button class="btn" type="button" data-by="done" data-i18n="list.sort_done"></button>
+            </div>
+          </details>
+        </header>
+        <div class="list-cards"></div>
+        <form class="list-add">
+          <input class="form-control" type="text" maxlength="1000" autocomplete="off" enterkeyhint="done">
+          <button class="btn btn-primary" type="submit" data-i18n="list.add_button"></button>
+        </form>
+      </section>
+    </template>
+
+    <template id="card-template">
+      <article class="face">
+        <button class="face-tick" type="button"><i class="bi"></i></button>
+        <button class="face-title" type="button"></button>
+        <span class="face-handle"><i class="bi bi-grip-vertical"></i></span>
+      </article>
+    </template>
+
+    <dialog id="panel" aria-labelledby="panel-heading">
+      <header class="panel-head">
+        <h2 id="panel-heading" data-i18n="panel.heading"></h2>
+        <button id="panel-close" class="btn" type="button"><i class="bi bi-x-lg"></i></button>
+      </header>
+      <div id="panel-card">
+        <label for="panel-title" data-i18n="panel.title"></label>
+        <input id="panel-title" class="form-control" type="text" maxlength="1000" autocomplete="off" enterkeyhint="done">
+        <label for="panel-note" data-i18n="panel.note"></label>
+        <textarea id="panel-note" class="form-control" rows="6"></textarea>
+        <label for="panel-list" data-i18n="panel.list"></label>
+        <select id="panel-list" class="form-select"></select>
+        <div class="form-check">
+          <input id="panel-done" class="form-check-input" type="checkbox">
+          <label for="panel-done" class="form-check-label" data-i18n="panel.done"></label>
+        </div>
+        <button id="panel-delete" class="btn btn-outline-danger" type="button" data-i18n="panel.delete"></button>
+        <div id="panel-sure" hidden>
+          <p data-i18n="panel.delete_question"></p>
+          <button id="panel-delete-yes" class="btn btn-outline-danger" type="button" data-i18n="panel.delete_yes"></button>
+          <button id="panel-delete-no" class="btn btn-outline-secondary" type="button" data-i18n="panel.delete_no"></button>
+        </div>
+      </div>
+      <div id="panel-missing" hidden>
+        <p data-i18n="panel.missing"></p>
+        <button id="panel-to-board" class="btn btn-primary" type="button" data-i18n="panel.to_board"></button>
+      </div>
+    </dialog>
+  </body>
+</html>

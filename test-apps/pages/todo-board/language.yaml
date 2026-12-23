@@ -1,0 +1,35 @@
+# The names of the board and its lists are only what a new board starts with.
+board:
+  title: My board
+  todo: To do
+  doing: Doing
+  done: Done
+list:
+  add: Add a card
+  add_to: Add a card to {name}
+  add_button: Add
+  sort: Sort {name}
+  sort_title: By title
+  sort_done: Finished last
+card:
+  drag: Move {title}
+  tick: "Done: {title}"
+panel:
+  heading: Card
+  close: Close
+  title: Title
+  note: Note
+  list: List
+  done: Done
+  delete: Delete card
+  delete_question: Delete this card? It cannot be brought back.
+  delete_yes: Delete
+  delete_no: Keep
+  missing: This card is not here any more.
+  to_board: Show the board
+message:
+  not_saved: That was not saved. The board shows what is really there.
+  not_sorted: The list could not be sorted. Try again.
+  not_read: The board cannot be read right now. What you see may be old.
+  try_again: Try again
+  close: Close message

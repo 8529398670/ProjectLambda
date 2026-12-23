@@ -9,6 +9,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { promisify } from "node:util";
 
 const here = import.meta.dirname;
+const testApps = path.join( here , "../../test-apps" );
 const program = path.join( here , "../../target/debug/host" );
 const run = promisify( execFile );
 
@@ -58,14 +59,15 @@ export class TestHost {
     await writeFile( path.join( host.folder , "config/config.yaml" ) , [
       `address: ${host.address}`,
       `listen: {port: ${host.port}}`,
-      `repos: {test: {folder: ${JSON.stringify( path.join( here , "repo" ) )}}}`,
+      `repos: {test: {folder: ${JSON.stringify( path.join( here , "repo" ) )}}, test-apps: {folder: ${JSON.stringify( testApps )}}}`,
     ].join( "\n" ) );
     await host.launch();
 
     const cookie = await host.useLink();
     const { csrf } = await host.send( "session.me" , {} , { cookie } );
     await host.send( "setup.finish" , { name: "Sam" , instance: "Home" } , { cookie , csrf } );
-    for ( const app of [ "app.yaml" , "hostile.yaml" ] ) await host.command( "add-app" , path.join( here , app ) );
+    const apps = [ path.join( here , "app.yaml" ) , path.join( here , "hostile.yaml" ) , path.join( testApps , "setup/todo.yaml" ) ];
+    for ( const app of apps ) await host.command( "add-app" , app );
     return host;
   }
 

@@ -50,7 +50,8 @@ def start(folder):
     folder.chmod(0o755)
     mount = f"{folder}:/app/config"
     docker("run", "--rm", "--user", "0:0", "-v", mount, IMAGE, "config", "init")
-    settings = f"address: {ADDRESS}\nlisten: {{port: {PORT}}}\nrepos: {{test: {{folder: /tests/repo}}}}\n"
+    settings = f"address: {ADDRESS}\nlisten: {{port: {PORT}}}\n"
+    settings += "repos: {test: {folder: /tests/repo}, test-apps: {folder: ./test-apps}}\n"
     (folder / "config.yaml").write_text(settings)
     script = "chmod 644 /app/config/*"
     docker("run", "--rm", "--user", "0:0", "-v", mount, "--entrypoint", "sh", IMAGE, "-c", script)
@@ -73,13 +74,15 @@ def start(folder):
     raise SystemExit("the host did not start")
 
 
-def open_page():
+def open_pages():
     link = docker("exec", NAME, "/app/host", "owner-link").split("#link=")[1].split()[0]
     cookie = send("links.use", input={"link": link})
     csrf = send("session.me", cookie=cookie, input={})["csrf"]
     send("setup.finish", cookie=cookie, csrf=csrf, input={"name": "Sam", "instance": "Home"})
     docker("exec", NAME, "/app/host", "add-app", "/tests/app.yaml")
-    return send("session.open_page", cookie=cookie, csrf=csrf, input={"path": "/test"})["key"]
+    docker("exec", NAME, "/app/host", "add-app", "/app/test-apps/setup/todo.yaml")
+    paths = ({"path": path} for path in ("/test", "/todo"))
+    return [send("session.open_page", cookie=cookie, input=path)["key"] for path in paths]
 
 
 def processes():
@@ -89,6 +92,15 @@ def processes():
 def check(what, found, wanted):
     print(f"{'ok    ' if found == wanted else 'WRONG '} {what}: {found}")
     return found == wanted
+
+
+def try_todo(key):
+    """The app that is in the image itself."""
+    for number, title in enumerate(("Milk", "Bread"), start=1):
+        data = {"title": title, "list": "todo", "order": number, "done": False}
+        send("docs.create", key=key, input={"collection": "cards", "data": data})
+    given = {"lambda": "lambdas/sort-list", "input": {"list": "todo", "by": "title"}}
+    return check("sorting a list", send("lambdas.call", key=key, input=given), {"moved": 2})
 
 
 def try_lambdas(key):
@@ -128,7 +140,8 @@ def main():
     with tempfile.TemporaryDirectory(dir=SCRATCH) as folder:
         try:
             start(Path(folder))
-            good = try_lambdas(open_page())
+            test_key, todo_key = open_pages()
+            good = try_todo(todo_key) and try_lambdas(test_key)
         finally:
             if not good:
                 subprocess.run(["docker", "logs", "--tail", "40", NAME], check=False)

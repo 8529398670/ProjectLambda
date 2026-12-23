@@ -25,6 +25,7 @@ RUN apk add --no-cache python3 \
  && mkdir -p /app/config /app/data
 WORKDIR /app
 COPY --from=build /host /app/host
+COPY test-apps /app/test-apps
 USER 10001:10001
 HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --start-interval=1s --retries=3 \
 	CMD ["/app/host", "health"]

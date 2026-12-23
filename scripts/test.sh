@@ -28,3 +28,4 @@ cargo fmt --check
 cargo clippy --locked --all-targets -- -D warnings
 cargo clippy --locked --all-targets --features container -- -D warnings
 cargo test --locked
+python3 tests/sort_list.py
