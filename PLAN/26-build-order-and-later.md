@@ -128,7 +128,7 @@ One app at a time with the temporary tools, starting with the smallest. Each old
 
 ## Later
 
-- WebAssembly for many functions on the host is a goal, but later. The runner is there from step 7.
+- WebAssembly for many functions on the host is a goal, but later. The runner is there from step 7, and new lambdas are [in Rust by default](22-building-apps.md#which-language) so that they can move to it.
 
 ## Findings
 

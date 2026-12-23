@@ -2,12 +2,22 @@
 
 Most pages and lambdas will be written by Claude, so the plan includes what Claude needs to get them right the first time. It is three things: a skill, a check, and a way to see that a push went live. [Local development](#local-development) covers running all of it on a laptop.
 
+## Which language
+
+**New lambdas are written in Rust by default.** This is the owner’s choice for how lambdas are written, not a rule of the host, which still takes [any language](02-functions-and-repos.md#functions).
+
+- **Why**: Rust compiles to WebAssembly, so a lambda written now should move to [the WebAssembly runner](18-sandbox.md#the-webassembly-runner) with little more than a new build. It also starts faster than a script.
+- **Until step 7**, a Rust lambda is a normal static binary named `main`, which its `Dockerfile` builds from step 3 on. After that it is a `main.wasm`, unless it needs something that runner does not have.
+- **Ready to move**: everything that talks to the host is in one module, because a `main` posts to a local address and a `main.wasm` [calls functions](18-sandbox.md#how-it-calls-the-host). The rest uses only crates that build for `wasm32-wasip1`, and no threads, sockets or files.
+- **Another language** is right when a lambda needs a library that Rust has no good match for. One that runs other programs, such as ffmpeg, stays a `main` in any language.
+- **Lambdas that already work** are not rewritten only for this.
+
 ## The skill
 
 The `host-app` skill does for apps on the host what go-webserver does for whole servers. Asking for a new app starts it.
 
 - **What it knows**: the folder layout, every key in `config.yaml`, the verbs, the rules for pages, and when to use a doc, a collection, a job, a schedule or an [always-on lambda](17-calls-and-jobs.md#always-on-lambdas). It also knows when a collection [has to be host-readable](10-encryption.md#which-mode-to-pick), and says so.
-- **What it copies in**: a working page with a `language.yaml`, and a working lambda in each of Go, Python, JavaScript and Rust (as WebAssembly). Each has its `config.yaml`, a sample input for the health check and a test.
+- **What it copies in**: a working page with a `language.yaml`, and a working lambda in each of Go, Python, JavaScript and Rust. It starts from the Rust one unless there is a reason not to (see [Which language](#which-language)). Each has its `config.yaml`, a sample input for the health check and a test.
 - **What it produces**: the folders in a repo, and the app’s `config.yaml` for the owner to paste in or send by API.
 - **Where it lives**: in the host’s own repo, beside the code it describes. The lists of verbs, keys and error codes in it are made from the host’s code by its build, never typed by hand, so they cannot fall behind.
 - **Installing it**: one command links it into the skills folder of a development machine.
