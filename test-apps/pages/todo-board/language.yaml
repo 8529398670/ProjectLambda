@@ -1,6 +1,5 @@
-# The names of the board and its lists are only what a new board starts with.
+# The names of the lists are only what a new board starts with.
 board:
-  title: My board
   todo: To do
   doing: Doing
   done: Done

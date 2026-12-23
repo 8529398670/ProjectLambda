@@ -40,7 +40,6 @@ setup:
   button: Finish
 
 home:
-  heading: Home
   empty: No apps yet.
 
 nothing:
@@ -49,7 +48,6 @@ nothing:
   button: Go to Home
 
 account:
-  heading: My account
   device_heading: Sign in on another device
   device_body: Make a link and open it on the other device, or scan its code with a phone. It works once.
   device_button: Make a link

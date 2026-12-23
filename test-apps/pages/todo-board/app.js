@@ -411,7 +411,6 @@ async function getBoard() {
   }
   const names = [ "todo" , "doing" , "done" ];
   const board = {
-    title: host.text( "board.title" ),
     lists: Object.fromEntries( names.map( ( id , index ) => [ id , { name: host.text( `board.${id}` ) , order: ( index + 1 ) * STEP } ] ) ),
   };
   try {
@@ -425,7 +424,6 @@ async function getBoard() {
 }
 
 function drawBoard( board ) {
-  byId( "board-title" ).textContent = board.title;
   lists = Object.entries( board.lists )
     .sort( ( [ , a ] , [ , b ] ) => a.order - b.order )
     .map( ( [ id , { name } ] ) => makeList( id , name ) );

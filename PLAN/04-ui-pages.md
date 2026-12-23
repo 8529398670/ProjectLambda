@@ -68,6 +68,7 @@ The host gives these to every page, so apps look alike and each person sets them
 
 ## Rules for pages
 
+- **No page heading**: a page, and a screen of the shell, starts with its content, never with a heading that names it. The bar or the app’s own menu already does. Headings inside a page, such as on a card, a list or a dialog, are fine, and so is one on a card that stands alone, such as Sign in.
 - The host gives each page a small client library that knows which docs the page uses. It is served at a fixed path, so every page gets its fixes with no change to the page.
 - UI pages live under `pages/`, decoupled from lambdas. A page’s `config.yaml` lists the lambdas it calls and the doc and file collections it uses, each as read or read and write.
 - No build steps. The host serves page files exactly as they are and does no transpiling. If the browser runs it in a locked frame, it runs, with two exceptions that keep injected code out. Scripts go in files of their own, because the browser is told to block inline scripts and `eval`, and the host points these out when it imports a page. WebAssembly works once the page’s `config.yaml` says `wasm: true`.

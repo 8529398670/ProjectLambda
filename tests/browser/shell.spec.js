@@ -13,7 +13,7 @@ test( "home shows the apps, and one opens and closes without loading the shell a
   await expect( owner.locator( "#bar-app" ) ).toHaveText( "Test" );
   await expect( owner.locator( "#bar-name" ) ).toHaveText( "Sam" );
   await owner.getByRole( "link" , { name: "Home" } ).click();
-  await expect( owner.getByRole( "heading" , { name: "Home" } ) ).toBeVisible();
+  await expect( owner.locator( "#home-apps" ) ).toBeVisible();
   await expect( owner.locator( "iframe" ) ).toHaveCount( 0 );
   await expect( owner ).toHaveTitle( "Lambda" );
   await owner.goBack();
