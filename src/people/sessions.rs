@@ -19,6 +19,9 @@ pub( super ) struct Session {
 	used: Timestamp ,
 	browser: String ,
 	pub device: Option<Device> ,
+	/// The passkey or recovery key that made it. With that one's sealed secret, the
+	/// browser puts itself on the owner's list.
+	pub holder: Option<Uuid> ,
 }
 
 /// How many characters are kept of what a browser calls itself.
@@ -36,6 +39,7 @@ impl People {
 		person: Uuid ,
 		browser: &str ,
 		device: Option<Device> ,
+		holder: Option<Uuid> ,
 	) -> Result<String> {
 		let credential = Credential::new( HOST_SCOPE );
 		let now = ( self.now )();
@@ -46,6 +50,7 @@ impl People {
 			used: now ,
 			browser: browser.chars().take( LONGEST_BROWSER ).collect() ,
 			device ,
+			holder ,
 		};
 		tx.put( SESSIONS , credential.id.as_bytes() , &session )?;
 		Ok( credential.reveal() )

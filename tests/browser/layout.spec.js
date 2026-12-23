@@ -1,7 +1,7 @@
 // The layout of every screen at the sizes of phones, a tablet and a computer, so
 // that nobody has to look at each device after a change. Each test also leaves a
 // picture of every screen in test-results/.
-import { expect , openBoard , test } from "./fixtures.js";
+import { expect , openBoard , startSetup , test } from "./fixtures.js";
 
 const SIZES = {
 	"a small phone": { width: 320 , height: 568 , touch: true },
@@ -77,6 +77,34 @@ for ( const [ name , { touch , ...viewport } ] of Object.entries( SIZES ) ) {
 			await visitor.goto( "/" );
 			await visitor.locator( "#screen-signed-out" ).waitFor();
 			await checkOf( visitor , info )( "signed-out" );
+			await context.close();
+		} );
+
+		test( "the screens of the owner key fit" , async ( { page , browser , fresh } , info ) => {
+			const check = checkOf( page , info );
+			await startSetup( page , fresh );
+			await check( "recovery" );
+			await page.locator( "#recovery-saved" ).click();
+			await page.locator( "#passkey-button" ).waitFor();
+			for ( const step of [ "make" , "first" , "second" , "cannot" ] ) {
+				await page.evaluate( ( step ) => Passkey.go( step ) , step );
+				await check( `passkey-${step}` );
+			}
+			await page.goto( `${fresh.address}/_host/account` );
+			await page.locator( "#account-passkey" ).waitFor();
+			await check( "account-open" );
+
+			const context = await browser.newContext( { viewport , hasTouch: touch } );
+			const closed = await context.newPage();
+			await closed.goto( await fresh.link() );
+			await closed.locator( "#sign-in-closed" ).waitFor();
+			await checkOf( closed , info )( "sign-in-closed" );
+			await closed.locator( "#sign-in-button" ).click();
+			await closed.locator( "#home-closed" ).waitFor();
+			await checkOf( closed , info )( "home-closed" );
+			await closed.locator( "#home-closed a" ).click();
+			await closed.locator( "#ways-account #ways" ).waitFor();
+			await checkOf( closed , info )( "account-closed" );
 			await context.close();
 		} );
 

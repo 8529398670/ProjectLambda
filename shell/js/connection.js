@@ -31,6 +31,9 @@ const Connection = {
 	// twice.
 	RIDES: 100_000,
 	BYTES: "application/octet-stream",
+	// What may be sent before anybody proved which host this is. Neither says anything
+	// that is worth something elsewhere.
+	UNPROVED: [ "session.me" , "holders.sign_in" ],
 
 	// expect says which host a link is for.
 	expect( fingerprint ) {
@@ -60,8 +63,8 @@ const Connection = {
 				if ( attempt && this.wasTaken( attempt ) ) return this.unreachable();
 
 				// Nobody has proved yet that it is the right host, so it is told nothing
-				// but that somebody is there.
-				if ( !connection.trusted && verb !== "session.me" ) {
+				// but that somebody is there, or has a passkey or recovery key.
+				if ( !connection.trusted && !this.UNPROVED.includes( verb ) ) {
 					// A page that was open is closed by the same code as from the host.
 					const code = key ? "key_expired" : "not_signed_in";
 					return Transport.failed( 401 , code , "Nobody is signed in in this browser." );
@@ -258,6 +261,7 @@ const Connection = {
 
 		const connection = {
 			id: Crypt.uuidText( answer.bytes.slice( 0 , 16 ) ),
+			hash,
 			keys,
 			host,
 			fingerprint: Crypt.fingerprint( host ),

@@ -1,36 +1,72 @@
-// Signing in with a link. Opening one only looks at it. The button uses it, so
-// a preview in a chat app cannot use it up.
+// Getting in: with a link, a passkey or the recovery key. Opening a link only looks
+// at it. The button uses it, so a preview in a chat app cannot use it up.
 const SignIn = {
-	link: null,
+	// What the button signs in with: a link, or the bytes of a recovery key.
+	with: null,
 
 	start() {
 		document.getElementById( "paste-form" ).addEventListener( "submit" , ( event ) => {
 			event.preventDefault();
 			const field = document.getElementById( "paste-link" );
-			const link = this.read( field.value );
-			if ( !link ) return Screen.problem( Text.get( "signed_out.not_a_link" ) );
+			const found = this.read( field.value );
+			if ( !found ) return Screen.problem( Text.get( "signed_out.not_a_link" ) );
 			Screen.busy( event.submitter ?? event.target.querySelector( "button" ) , async () => {
-				await this.look( link );
+				// A key with a mistake in it stays, so that only the mistake is typed again.
+				if ( found.recovery !== undefined ) return this.useRecovery( found.recovery );
+				await this.look( found );
 				field.value = "";
 			} );
 		} );
 		document.getElementById( "sign-in-button" ).addEventListener( "click" , ( event ) => Screen.busy( event.target , () => this.use() ) );
+		const passkey = document.getElementById( "sign-in-passkey" );
+		passkey.hidden = !Passkey.isPossible();
+		passkey.addEventListener( "click" , () => Screen.busy( passkey , () => this.usePasskey() ) );
+	},
+
+	// showWays puts the ways to get in somewhere: on the screen of someone signed out,
+	// or in My account if this browser cannot open docs.
+	showWays( place ) {
+		document.getElementById( place ).append( document.getElementById( "ways" ) );
+	},
+
+	showSignedOut() {
+		this.showWays( "ways-signed-out" );
+		Screen.show( "signed-out" );
 	},
 
 	// fromAddress takes the link out of the address, so it stays neither there nor
 	// in the history.
 	fromAddress() {
-		const link = this.read( location.hash );
+		const found = this.read( location.hash );
 		if ( location.hash ) history.replaceState( null , "" , location.pathname );
-		return link;
+		return found;
 	},
 
-	// read finds the link's secret and the host's fingerprint in a whole link or in
-	// the part after #, or gives null. Other names after # are ignored.
+	// read finds what is in a whole link, in the part after #, or in a recovery key that
+	// was typed, or gives null. Other names after # are ignored.
 	read( text ) {
 		const parts = new URLSearchParams( text.trim().replace( /^[^#]*#/ , "" ) );
-		const [ secret , host ] = [ parts.get( "link" ) , parts.get( "host" ) ];
-		return secret && host ? { secret , host } : null;
+		const [ secret , host , key ] = [ "link" , "host" , "key" ].map( ( name ) => parts.get( name ) );
+		if ( secret && host ) return { secret , host , key };
+		const recovery = parts.get( "recovery" ) ?? text;
+		return Recovery.isLike( recovery ) ? { recovery } : null;
+	},
+
+	// open shows what an address asks for.
+	open( found ) {
+		if ( found.recovery === undefined ) return this.look( found );
+		this.with = found;
+		this.describe( Text.get( "sign_in.heading" ) , Text.get( "sign_in.body_recovery" ) );
+	},
+
+	describe( heading , body , change = "" , warning = "" ) {
+		const texts = { "sign-in-heading": heading , "sign-in-body": body , "sign-in-switch": change , "sign-in-closed": warning };
+		for ( const [ id , text ] of Object.entries( texts ) ) {
+			const element = document.getElementById( id );
+			element.textContent = text;
+			element.hidden = !text;
+		}
+		Screen.show( "sign-in" );
 	},
 
 	async look( link ) {
@@ -40,39 +76,105 @@ const SignIn = {
 			found = await Transport.send( "links.look" , { link: link.secret } );
 		} catch ( error ) {
 			if ( error.code !== "not_found" ) throw error;
-			return this.bad();
+			return this.bad( "sign_in.bad_link" );
 		}
-		this.link = link;
+		this.with = link;
 		const setup = found.kind === "setup";
 		let heading = Text.get( setup ? "sign_in.heading_setup" : "sign_in.heading" );
 		if ( found.name ) heading = Text.get( "sign_in.heading_named" , { name: found.name } );
-		document.getElementById( "sign-in-heading" ).textContent = heading;
-		document.getElementById( "sign-in-body" ).textContent = Text.get( setup ? "sign_in.body_setup" : "sign_in.body" );
-		const change = document.getElementById( "sign-in-switch" );
-		change.hidden = !found.signed_in_as;
-		change.textContent = found.signed_in_as ? Text.get( "sign_in.switch" , { name: found.signed_in_as } ) : "";
-		Screen.show( "sign-in" );
+		const opens = setup || ( found.opens_docs && link.key );
+		this.describe(
+			heading,
+			Text.get( setup ? "sign_in.body_setup" : "sign_in.body" ),
+			found.signed_in_as ? Text.get( "sign_in.switch" , { name: found.signed_in_as } ) : "",
+			opens ? "" : Text.get( "sign_in.closed" ),
+		);
 	},
 
 	async use() {
+		if ( this.with.recovery !== undefined ) return this.useRecovery( this.with.recovery );
+		const { secret , key } = this.with;
 		const device = await Device.make();
-		let next;
+		let used;
 		try {
-			( { next } = await Transport.send( "links.use" , { link: this.link.secret , device } ) );
+			used = await Transport.send( "links.use" , { link: secret , device } );
 		} catch ( error ) {
 			if ( error.code !== "not_found" ) throw error;
-			return this.bad();
+			return this.bad( "sign_in.bad_link" );
 		}
 		await Device.keep( Transport.hostKey() );
-		this.link = null;
+		if ( !key || !used.owner_key ) return this.go( used.next );
+		await this.enter( used.next , () => Owner.enterWithLink( secret.split( "." )[ 1 ] , key , used.owner_key ) );
+	},
+
+	async usePasskey() {
+		const secret = await Passkey.ask();
+		if ( !secret ) throw new HostError( 0 , { code: "passkey_cannot" , message: Text.get( "errors.passkey_cannot" ) , source: "browser" } );
+		await this.useHolder( await Owner.holder( "passkey" , "" , secret ) );
+	},
+
+	async useRecovery( typed ) {
+		const secret = Recovery.read( typed );
+		if ( !secret ) {
+			this.showIfNeeded();
+			return Screen.problem( Text.get( "sign_in.recovery_mistake" ) );
+		}
+		await this.useHolder( await Owner.holder( "recovery" , "" , secret ) );
+	},
+
+	// showIfNeeded goes back to the screen where another way can be tried.
+	showIfNeeded() {
+		if ( !document.getElementById( "screen-sign-in" ).hidden ) this.showSignedOut();
+	},
+
+	// useHolder signs in with a signature over the connection. If the connection was
+	// replaced in between, the signature is for the old one and is made again.
+	async useHolder( holder ) {
+		const device = await Device.make();
+		let used;
+		while ( !used ) {
+			const handshake = await Transport.handshake();
+			const fields = [ handshake , Crypt.fromBase64( device.box ) , Crypt.fromBase64( device.sign ) ];
+			const signature = Crypt.base64( await Crypt.sign( holder.key , "holder.sign-in" , fields ) );
+			try {
+				used = await Transport.send( "holders.sign_in" , { holder: holder.id , signature , device } );
+			} catch ( error ) {
+				if ( error.code !== "not_found" ) throw error;
+				if ( await Transport.handshake() !== handshake ) continue;
+				this.showIfNeeded();
+				return Screen.problem( Text.get( "sign_in.unknown_holder" ) );
+			}
+		}
+		const isProved = Transport.isProved();
+		await Device.keep( Transport.hostKey() , isProved );
+		await this.enter( used.next , () => Owner.enterWithHolder( holder , isProved ) );
+	},
+
+	// enter opens the owner's docs in this browser, which is signed in by now. If only
+	// that fails, the next screen says how to go on.
+	async enter( next , work ) {
+		try {
+			await work();
+		} catch ( error ) {
+			if ( !await Device.read() ) {
+				this.showSignedOut();
+				throw error;
+			}
+			console.error( error );
+		}
+		this.go( next );
+	},
+
+	go( next ) {
+		this.with = null;
 		// Whoever pasted a link at an address gets that address.
 		const asked = location.pathname;
 		if ( next === "/" && asked !== "/_host/sign-in" ) next = asked;
 		location.replace( next );
 	},
 
-	bad() {
-		Screen.show( "signed-out" );
-		Screen.problem( Text.get( "sign_in.bad_link" ) );
+	bad( text ) {
+		this.showSignedOut();
+		Screen.problem( Text.get( text ) );
 	},
 };

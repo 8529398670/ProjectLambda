@@ -1,0 +1,27 @@
+{
+  "about": "A passkey or recovery key that the host does not know gets the answer of a bad link.",
+  "as": "visitor",
+  "host": "ready",
+  "request": {
+    "verb": "holders.sign_in",
+    "request_id": "0b8e7c9e-5a43-4a39-9f0c-0a4b6f1f2c11",
+    "input": {
+      "holder": "0b8e7c9e-5a43-4a39-9f0c-0a4b6f1f2c11",
+      "signature": "gYFfRCFfLJCgga8MB0eASZs1aTomaj9jy08QI5hMoQ6Dj1kjg5VIoUp9bVC_68-h8GDDZYCFULNs3nWl_BGlRw4",
+      "device": {
+        "box": "jToypVVHzgh33IaNLJiM85yiEKfKK-V4TeMTx5OfjfwreWJT2MRJg1BvG9KPVrK5NBeuI7h1beOIP0oH7rYMUVgKp_sZ94FHwveUKMFPcACjHHtJYFc6LhtO7Msmr4Ie83O77lvGPeqwGUmGTPMdGJd0nmBI6SibM_ZCOQFlKWIViLB6poQ3iuM6daY5iGJkxDMWalFa-VSvUJLNLXh2a3WWVgmIyAXN6Vy-VnEk0IB5jos6E-qUJpPI8GY8VbGrdrCzZzVWNMqw7vkFwGjAOKSEcreD_SdZtZZ0kaqVewuIh3c-jlBsDjm5HAsxpmSNSGs9sDk4SqcjEFoCWEPI6Niu5pJ-tIUzjtw8xuGfl8RSqJS_CLuPipEHBLF4X2qCcOyNnSVCy_tTuaFwUot2ooN4D2Be9Thd8UxxXepANjOLaCIHceci08YMTiApiXhHicovA2zNSvyYNRuyoZqPs8uUSMyWliCGoZhcWDEVdRYkXUlHjiQ8vVi2oFlFRTuhMKtMx3B2wKySYAIQyxE39zFWibtjSupxGsxTHzuuLzIAV9s_4ie5LhVm-6C9XiklquZxT9ZuEHB6s4KmiNgxp7ymkzJbLppuW_ZztFh494k4-QKYipsNWDUgpxJZk5ud2LVgjtF0FVciNYd_XJWL2UJMF-zCxlilJzerz_eNhuVy28UFtdQ1lNQswyiYBIGQiVi59ImV6RoZCllO82MH5usVZ-SXahK5EjYqVMJyV8aYpbdT6lE9mNeImuhFrSV1tQMKYlaNfLklCQWaWDMmzokcnQKCdinCiwmNxqYFH2YApwOlqQmQ_EV998l39CxDktFcfaxDS4gHolXIjbMY2ycKCMNSZaS5XHVMVBGI2ro2qUB0kQpsi9ADgjnITXW8OICQReuA5MSor-NbMFumWUBoUJOA-FYL6XYQlncG2GMds2FSDNMBNMegRSAJ7kNFAKwodcgqrmJpzqV2EssffcV0L5GwbydW3BYM6bhocYmZ3KKBNfIFDldXjGKyfSROhOXCd-ZNH5IieYEz_-WzQqyDHNdrKPjMxvK5uZknjCgXs_h7KBwzHukliTiO60zGRvZGvyK0SPMm_RRC_eA4lLs8tBx4tUWh-oBinPA9cmGeK5SejpUyqoSYHFUD_EleIvzLwdUB8Vq8TiLEMham7KJxM1c_8tRYakZWnksAQtjBvaKUvnNKuzZAHEu95jqVDJFd4MCO9_k2KOTCu1AtoIG_MNudkMo6gOMUuXDJjkNIXtZ8zoh61Xk_eeBQZmiheGYMIsdEdXB5NaWLWoFuA7QUxPskR9ZcEYiONuJyYkdGEbMm5dQwXZtLZ6xcLGYTAAi1qrtMYfO9EoupHmicaBcd4uzEY2cIaOY47-yZNLlaBSJGcdMcrGAYhTe6Q-w0V1liNtiCWDGRdJUZB1qsBCB9WXF44osJiabAnUaCWRN2jwCTmEhhHME3pxNdh-RV6lZ8wEBvQYi9F2wY_HaZSkCeRXi9IhMIkrJtDFWiokG1FTefdEdFRJeykawhhgWliDFO6K7B8MDQhPmEWZZ0S47stePMwZagFqvOgRmUjjGlQHomx4Wa8CFXrSRxjTL8eZsqbngBVJymeWhVkB6gRA",
+        "sign": "Y0MgayOhlxtUtZ7wMEwvwA40rtUfOxLZeZRjOLJtSLc",
+        "name": "Safari on iPhone"
+      }
+    }
+  },
+  "answer": {
+    "status": 404,
+    "request_id": "0b8e7c9e-5a43-4a39-9f0c-0a4b6f1f2c11",
+    "error": {
+      "code": "not_found",
+      "message": "*",
+      "source": "host"
+    }
+  }
+}

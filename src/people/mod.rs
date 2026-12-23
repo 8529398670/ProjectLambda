@@ -3,6 +3,7 @@
 
 mod accounts;
 mod device;
+mod holders;
 mod instances;
 mod links;
 mod sessions;
@@ -47,6 +48,15 @@ struct Account {
 	instance: Uuid ,
 	name: String ,
 	role: String ,
+	/// The public halves of its newest key, with the owner's signature.
+	public: Option<SignedText> ,
+}
+
+/// A text and its signature, exactly as the owner's browser wrote them.
+#[ derive( Clone , Debug , Serialize , Deserialize ) ]
+struct SignedText {
+	text: String ,
+	signature: String ,
 }
 
 /// The only role there is so far.

@@ -1,0 +1,142 @@
+//! Who holds the owner key. One secret opens the owner's own accounts, and the host
+//! never has it: it keeps a sealed copy for each device, passkey and recovery key,
+//! and a list of them that the owner key itself has signed.
+//!
+//! The host checks each change of that list before it saves it, and each device
+//! checks all of it again. So a host that lies about who is on it is noticed.
+
+mod list;
+mod save;
+
+use anyhow::{ Context as _ , Result };
+use base64::Engine as _;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use serde::{ Deserialize , Serialize };
+
+use crate::encryption::{ BoxPublicKey , SignPublicKey , Statement , Uuid };
+use crate::json::Json;
+use crate::store::{ ACCOUNT_KEYS , HOLDERS , OWNER_LISTS , Tx };
+use list::{ HolderKind , Version };
+pub use save::Change;
+pub( crate ) use save::{ read_id , read_sealed };
+
+/// What the host has of one holder: enough to seal to it and to know it again.
+#[ derive( Clone , Debug , Serialize , Deserialize ) ]
+struct HolderRecord {
+	kind: HolderKind ,
+	/// Its whole public keys, in base64url.
+	#[ serde( rename = "box" ) ]
+	seal: String ,
+	sign: String ,
+	/// The owner secret, sealed to it.
+	key: String ,
+	/// What a passkey or the recovery key knows the host and the list by. Only it can
+	/// open or make one.
+	anchor: Option<String> ,
+}
+
+/// What a passkey or the recovery key shows to sign in a device.
+pub struct SignIn<'a> {
+	pub holder: Uuid ,
+	/// The hash of the connection that it came through.
+	pub handshake: &'a [ u8; 32 ] ,
+	pub device_box: &'a BoxPublicKey ,
+	pub device_sign: &'a SignPublicKey ,
+	pub signature: &'a [ u8 ] ,
+}
+
+/// Whether a passkey or the recovery key signed this. A device is no way in: it has a
+/// session of its own.
+///
+/// # Errors
+///
+/// Those of the disk.
+pub fn lets_in( tx: &Tx , sign_in: &SignIn<'_> ) -> Result<bool> {
+	let found: Option<HolderRecord> = tx.get( HOLDERS , sign_in.holder.as_bytes() )?;
+	let Some( found ) = found.filter( |found| found.kind != HolderKind::Device ) else {
+		return Ok( false );
+	};
+	let key = read_sign_key( &found.sign ).context( "the key of a holder" )?;
+	let statement =
+		Statement::holder_sign_in( sign_in.handshake , sign_in.device_box , sign_in.device_sign );
+	Ok( key.check( &statement , sign_in.signature ).is_ok() )
+}
+
+/// What a device needs to open the owner secret, or what the passkey or recovery key
+/// needs that signed it in: the sealed secret, the list from one version on, and the
+/// sealed keys of the accounts.
+///
+/// # Errors
+///
+/// Those of the disk.
+pub fn read( tx: &Tx , device: Uuid , entered_with: Option<Uuid> , from: Option<u64> ) -> Result<Json> {
+	let mut holder = Json::Null;
+	for id in [ Some( device ) , entered_with ].into_iter().flatten() {
+		if let Some( found ) = tx.get::<HolderRecord>( HOLDERS , id.as_bytes() )? {
+			holder = Json::object( [
+				( "id" , id.into() ) ,
+				( "key" , found.key.into() ) ,
+				( "anchor" , found.anchor.into() ) ,
+			] );
+			break;
+		}
+	}
+	let mut versions = Vec::new();
+	if let Some( from ) = from {
+		let before = from.checked_sub( 1 ).map( u64::to_be_bytes );
+		let after = before.as_ref().map( <[ u8; 8 ]>::as_slice );
+		for ( _ , version ) in tx.list::<Version>( OWNER_LISTS , &[] , after , usize::MAX )? {
+			versions.push( Json::object( [
+				( "text" , version.text.into() ) ,
+				( "signature" , version.signature.into() ) ,
+			] ) );
+		}
+	}
+	let mut accounts = Vec::new();
+	for ( place , key ) in tx.all::<String>( ACCOUNT_KEYS )? {
+		let ( account , number ) = read_place( &place )?;
+		accounts.push( Json::object( [
+			( "id" , account.into() ) ,
+			( "number" , number.into() ) ,
+			( "key" , key.into() ) ,
+		] ) );
+	}
+	Ok( Json::object( [
+		( "device" , device.into() ) ,
+		( "holder" , holder ) ,
+		( "versions" , Json::List( versions ) ) ,
+		( "accounts" , Json::List( accounts ) ) ,
+	] ) )
+}
+
+/// Whether setup has made a first version.
+///
+/// # Errors
+///
+/// Those of the disk.
+pub fn has_list( tx: &Tx ) -> Result<bool> {
+	Ok( newest( tx )?.is_some() )
+}
+
+/// The newest version, if there is any.
+fn newest( tx: &Tx ) -> Result<Option<Version>> {
+	Ok( tx.all( OWNER_LISTS )?.pop().map( |( _ , version )| version ) )
+}
+
+/// Where the key of an account with this number is.
+fn place_of( account: Uuid , number: u64 ) -> Vec<u8> {
+	[ account.as_bytes() , &number.to_be_bytes() ].concat()
+}
+
+fn read_place( place: &[ u8 ] ) -> Result<( Uuid , u64 )> {
+	let ( account , number ) = place.split_at_checked( 16 ).context( "the place of an account key" )?;
+	Ok( ( Uuid::from_slice( account )? , u64::from_be_bytes( number.try_into()? ) ) )
+}
+
+fn read_sign_key( text: &str ) -> Option<SignPublicKey> {
+	SignPublicKey::read( &URL_SAFE_NO_PAD.decode( text ).ok()? ).ok()
+}
+
+fn read_box_key( text: &str ) -> Option<BoxPublicKey> {
+	BoxPublicKey::read( &URL_SAFE_NO_PAD.decode( text ).ok()? ).ok()
+}

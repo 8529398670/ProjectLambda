@@ -38,6 +38,7 @@ pub async fn serve_lambdas(
 				origin: api::text_of( &parts.headers , &hyper::header::ORIGIN ) ,
 				idempotency: parts.headers.contains_key( "Idempotency-Key" ) ,
 				came: Came::FromLambda ,
+				handshake: None ,
 				// It is no site, so nothing that names one can be right.
 				address: String::new() ,
 				cookie: String::new() ,

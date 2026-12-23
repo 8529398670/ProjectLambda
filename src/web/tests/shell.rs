@@ -67,10 +67,13 @@ fn the_shell_fits_together() {
 		"docs.remove" ,
 		"docs.replace" ,
 		"docs.set" ,
+		"holders.sign_in" ,
 		"host.describe" ,
 		"lambdas.call" ,
 		"links.look" ,
 		"links.use" ,
+		"owner.read" ,
+		"owner.save" ,
 		"page.go" ,
 		"people.me" ,
 		"session.me" ,
@@ -79,8 +82,22 @@ fn the_shell_fits_together() {
 		"session.sign_out" ,
 		"setup.finish" ,
 	];
+	// Keys that follow from a secret have such names too.
+	let subkeys = [
+		"account.box" ,
+		"account.sign" ,
+		"holder.anchor" ,
+		"holder.box" ,
+		"holder.id" ,
+		"holder.sign" ,
+		"owner.accounts" ,
+		"owner.sign" ,
+		"recovery.check" ,
+	];
 	for name in &used {
-		let known = texts.contains_key( name ) || labels.contains( name );
+		let known = texts.contains_key( name )
+			|| labels.contains( name )
+			|| subkeys.contains( &name.as_str() );
 		assert!( known || verbs.contains( &name.as_str() ) , "no text {name}" );
 	}
 	for name in texts.keys() {

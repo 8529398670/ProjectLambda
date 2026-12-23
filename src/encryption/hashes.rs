@@ -77,6 +77,12 @@ pub fn read_page_file_secret( key: &PageFileKey , secret: &str ) -> Option<( Uui
 	Some( ( Uuid::from_slice( &ids[ ..16 ] ).ok()? , Uuid::from_slice( &ids[ 16.. ] ).ok()? ) )
 }
 
+/// Stands for exactly this text, in base64url.
+#[ must_use ]
+pub fn hash_text( text: &str ) -> String {
+	URL_SAFE_NO_PAD.encode( hash( text.as_bytes() ) )
+}
+
 /// Hides a doc's ID in the index, where it can still be looked up.
 #[ must_use ]
 pub fn hash_doc_id( key: &DocIdKey , id: &str ) -> [ u8; 32 ] {

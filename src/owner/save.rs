@@ -1,0 +1,283 @@
+use std::collections::{ BTreeMap , BTreeSet };
+
+use anyhow::Result;
+use base64::Engine as _;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use serde::Deserialize;
+
+use super::list::{ HolderKind , List , Version , Wrong };
+use super::{ HolderRecord , newest , place_of , read_box_key , read_place , read_sign_key };
+use crate::encryption::{ Statement , Uuid };
+use crate::store::{ ACCOUNT_KEYS , HOLDERS , OWNER_LISTS , WriteTx };
+use crate::wire::{ Failure , Input };
+
+/// More than any sealed secret or anchor has, in letters.
+const LONGEST_SEALED: usize = 4_000;
+
+/// A new version of the list, with everything that belongs to it. All of it is saved,
+/// or nothing.
+#[ derive( Debug ) ]
+pub struct Change {
+	version: Version ,
+	signature: Vec<u8> ,
+	list: List ,
+	/// Those that are new, or all of them if the owner secret is.
+	holders: BTreeMap<Uuid , HolderRecord> ,
+	accounts: Vec<AccountKey> ,
+}
+
+/// The secret of an account under one number, and its public halves if this is the
+/// newest one.
+#[ derive( Debug ) ]
+struct AccountKey {
+	account: Uuid ,
+	number: u64 ,
+	/// Sealed with a key that follows from the owner secret.
+	key: String ,
+	public: Option<Version> ,
+}
+
+/// What the owner signs about an account.
+#[ derive( Deserialize ) ]
+#[ serde( deny_unknown_fields ) ]
+struct AccountPublic {
+	account: Uuid ,
+	number: u64 ,
+	#[ serde( rename = "box" ) ]
+	seal: String ,
+	sign: String ,
+}
+
+impl From<Wrong> for Failure {
+	fn from( wrong: Wrong ) -> Self {
+		match wrong {
+			Wrong::TooLate => Self::list_changed() ,
+			Wrong::Signature => Self::bad_signature() ,
+			Wrong::List( problem ) => Self::bad_input( "list" , problem ) ,
+		}
+	}
+}
+
+impl Change {
+	/// Reads a change as a browser sends it, without looking at what is there already.
+	///
+	/// # Errors
+	///
+	/// `bad_input` if it is not one.
+	pub fn read( input: &Input ) -> Result<Self , Failure> {
+		let version = Version {
+			text: input.text( "list" )?.to_owned() ,
+			signature: input.text( "signature" )?.to_owned() ,
+		};
+		let signature = read_signature( &version.signature )?;
+		let list = List::read( &version.text )?;
+		let mut holders = BTreeMap::new();
+		for value in input.objects( "holders" )? {
+			let ( id , record ) = read_holder( &value , &list )?;
+			if holders.insert( id , record ).is_some() {
+				return Err( Failure::bad_input( "holders" , "A holder is there twice." ) );
+			}
+		}
+		let accounts = input
+			.objects( "accounts" )?
+			.iter()
+			.map( |value| read_account( value , &list ) )
+			.collect::<Result<_ , _>>()?;
+		Ok( Self { version , signature , list , holders , accounts } )
+	}
+
+	/// The one account of a first list.
+	///
+	/// # Errors
+	///
+	/// `bad_input` if there is not exactly one, with its first key.
+	pub fn first_account( &self ) -> Result<Uuid , Failure> {
+		match self.accounts.as_slice() {
+			[ one ] if one.number == 1 && one.public.is_some() => Ok( one.account ) ,
+			_ => Err( Failure::bad_input( "accounts" , "The first list needs the first account." ) ) ,
+		}
+	}
+
+	/// Saves it, if everything about it holds. `is_device` says whether a session is
+	/// there and has these two public keys, and `put_public` saves the text and
+	/// signature of an account's public keys, and says whether there is such an account.
+	///
+	/// # Errors
+	///
+	/// `changed` if another device was first, `bad_signature` or `bad_input` if it is not
+	/// right, and those of the disk.
+	pub fn save(
+		self ,
+		tx: &WriteTx ,
+		is_device: impl Fn( Uuid , &str , &str ) -> Result<bool> ,
+		put_public: impl Fn( Uuid , &str , &str ) -> Result<bool> ,
+	) -> Result<()> {
+		let before = newest( tx )?;
+		self.list
+			.follows( before.as_ref() , &self.version.text , &self.signature )
+			.map_err( Failure::from )?;
+		let old =
+			before.map( |before| List::read( &before.text ) ).transpose().map_err( Failure::from )?;
+		let new_secret = old.as_ref().is_none_or( |old| old.sign != self.list.sign );
+
+		// Everyone who stays can open the secret, and whoever is gone leaves nothing.
+		for holder in &self.list.holders {
+			let kept = match tx.get::<HolderRecord>( HOLDERS , holder.id.as_bytes() )? {
+				Some( kept ) if !new_secret && !self.holders.contains_key( &holder.id ) => {
+					Some( kept )
+				}
+				_ => None ,
+			};
+			let is_new = kept.is_none();
+			let Some( record ) = kept.as_ref().or_else( || self.holders.get( &holder.id ) ) else {
+				let problem = "A holder on the list has no sealed secret.";
+				return Err( Failure::bad_input( "holders" , problem ).into() );
+			};
+			let seal = read_box_key( &record.seal ).map( |key| key.fingerprint() );
+			if record.kind != holder.kind
+				|| record.sign != holder.sign
+				|| seal.as_ref() != Some( &holder.seal )
+			{
+				let problem = "A holder is not the one that is on the list.";
+				return Err( Failure::bad_input( "holders" , problem ).into() );
+			}
+			let was_there = old.as_ref().is_some_and( |old| old.holder( holder.id ).is_some() );
+			if holder.kind == HolderKind::Device
+				&& !was_there && !is_device( holder.id , &record.seal , &record.sign )?
+			{
+				return Err( Failure::bad_input( "holders" , "A device is not signed in." ).into() );
+			}
+			if is_new {
+				tx.put( HOLDERS , holder.id.as_bytes() , record )?;
+			}
+		}
+		for ( place , _ ) in tx.all::<HolderRecord>( HOLDERS )? {
+			if self.list.holder( Uuid::from_slice( &place )? ).is_none() {
+				tx.delete( HOLDERS , &place )?;
+			}
+		}
+
+		self.save_accounts( tx , new_secret , put_public )?;
+		tx.put( OWNER_LISTS , &self.list.number.to_be_bytes() , &self.version )
+	}
+
+	fn save_accounts(
+		&self ,
+		tx: &WriteTx ,
+		new_secret: bool ,
+		put_public: impl Fn( Uuid , &str , &str ) -> Result<bool> ,
+	) -> Result<()> {
+		let wrong = |problem| Err( Failure::bad_input( "accounts" , problem ).into() );
+		let mut newest = BTreeMap::new();
+		let mut kept = BTreeSet::new();
+		for ( place , _ ) in tx.all::<String>( ACCOUNT_KEYS )? {
+			// They are in the order of their numbers.
+			let ( account , number ) = read_place( &place )?;
+			newest.insert( account , number );
+			kept.insert( ( account , number ) );
+		}
+		let mut signed = BTreeSet::new();
+		for one in &self.accounts {
+			let last = newest.get( &one.account ).copied().unwrap_or( 0 );
+			if one.number == 0 || one.number > last + 1 {
+				return wrong( "The number of an account's key is not right." );
+			}
+			let is_old = kept.remove( &( one.account , one.number ) );
+			if is_old && !new_secret {
+				return wrong( "An account has that key already." );
+			}
+			if !is_old {
+				newest.insert( one.account , one.number );
+			}
+			tx.put( ACCOUNT_KEYS , &place_of( one.account , one.number ) , &one.key )?;
+		}
+		// What only the old secret opens would be lost.
+		if new_secret && !kept.is_empty() {
+			return wrong( "A key of an account is missing." );
+		}
+		for one in &self.accounts {
+			let Some( public ) = &one.public else { continue };
+			if newest.get( &one.account ) != Some( &one.number ) {
+				return wrong( "Only an account's newest public keys are signed." );
+			}
+			if !put_public( one.account , &public.text , &public.signature )? {
+				return wrong( "There is no such account." );
+			}
+			signed.insert( one.account );
+		}
+		if self.accounts.iter().any( |one| !signed.contains( &one.account ) ) {
+			return wrong( "The public keys of an account are missing." );
+		}
+		Ok( () )
+	}
+}
+
+fn read_signature( text: &str ) -> Result<Vec<u8> , Failure> {
+	URL_SAFE_NO_PAD.decode( text ).map_err( |_| Failure::bad_signature() )
+}
+
+/// Reads the ID that a browser chose for something.
+///
+/// # Errors
+///
+/// `bad_input` if it is not one.
+pub( crate ) fn read_id( input: &Input ) -> Result<Uuid , Failure> {
+	input.text( "id" )?
+		.parse()
+		.map_err( |_| Failure::bad_input( "id" , "An ID must be a UUID in lowercase." ) )
+}
+
+/// Reads something that only a browser can open, so its form is all there is to check.
+///
+/// # Errors
+///
+/// `bad_input` if it is not in base64url or is far too long.
+pub( crate ) fn read_sealed( input: &Input , name: &str ) -> Result<String , Failure> {
+	let text = input.text( name )?;
+	if text.len() > LONGEST_SEALED
+		|| URL_SAFE_NO_PAD.decode( text ).map_or( true , |raw| raw.is_empty() )
+	{
+		return Err( Failure::bad_input( name , "This is not something sealed." ) );
+	}
+	Ok( text.to_owned() )
+}
+
+fn read_holder( input: &Input , list: &List ) -> Result<( Uuid , HolderRecord ) , Failure> {
+	let id = read_id( input )?;
+	let wrong = |problem| Failure::bad_input( "holders" , problem );
+	let kind = list.holder( id ).ok_or_else( || wrong( "A holder is not on the list." ) )?.kind;
+	let ( seal , sign ) = ( input.text( "box" )? , input.text( "sign" )? );
+	if read_box_key( seal ).is_none() || read_sign_key( sign ).is_none() {
+		return Err( wrong( "The keys of a holder are not good." ) );
+	}
+	// Only a device remembers the host by itself.
+	let needs_anchor = kind != HolderKind::Device;
+	let anchor = needs_anchor.then( || read_sealed( input , "anchor" ) ).transpose()?;
+	let key = read_sealed( input , "key" )?;
+	Ok( ( id , HolderRecord { kind , seal: seal.to_owned() , sign: sign.to_owned() , key , anchor } ) )
+}
+
+fn read_account( input: &Input , list: &List ) -> Result<AccountKey , Failure> {
+	let account = read_id( input )?;
+	let number = input.optional_number( "number" )?;
+	let number = number.ok_or_else( || Failure::bad_input( "number" , "number is missing." ) )?;
+	let key = read_sealed( input , "key" )?;
+	let public = match input.optional_text( "public" )? {
+		None => None ,
+		Some( text ) => {
+			let wrong =
+				|| Failure::bad_input( "public" , "The public keys of an account are not good." );
+			let signature = input.text( "signature" )?;
+			let read: AccountPublic = serde_json::from_str( text ).map_err( |_| wrong() )?;
+			let good = read_box_key( &read.seal ).is_some() && read_sign_key( &read.sign ).is_some();
+			if !good || ( read.account , read.number ) != ( account , number ) {
+				return Err( wrong() );
+			}
+			list.signer()?
+				.check( &Statement::account_public( text ) , &read_signature( signature )? )
+				.map_err( |_| Failure::bad_signature() )?;
+			Some( Version { text: text.to_owned() , signature: signature.to_owned() } )
+		}
+	};
+	Ok( AccountKey { account , number , key , public } )
+}

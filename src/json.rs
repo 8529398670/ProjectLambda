@@ -41,7 +41,7 @@ impl Json {
 	}
 
 	/// Makes an object from names and values.
-	pub fn object<const SIZE: usize>( fields: [ ( &str , Json ); SIZE ] ) -> Self {
+	pub fn object<'a>( fields: impl IntoIterator<Item = ( &'a str , Self )> ) -> Self {
 		Self::Object( fields.into_iter().map( |( name , value )| ( name.to_owned() , value ) ).collect() )
 	}
 }

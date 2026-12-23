@@ -10,6 +10,13 @@ export const test = base.extend( {
 		await host.stop();
 	} , { scope: "worker" , timeout: 60_000 } ],
 
+	// fresh is a host that is not set up yet, for one test alone.
+	fresh: async ( {} , use ) => {
+		const host = await TestHost.start( { isSetUp: false } );
+		await use( host );
+		await host.stop();
+	},
+
 	other: async ( {} , use ) => {
 		const site = await OtherSite.start();
 		await use( site );
@@ -31,6 +38,33 @@ export async function signIn( page , link ) {
 	await page.goto( link );
 	await page.locator( "#sign-in-button" ).click();
 	await page.locator( ".shell-app" ).first().waitFor();
+}
+
+// setUp does the setup of a fresh host as its owner does, without a passkey, and gives
+// the recovery key.
+export async function setUp( page , host ) {
+	await startSetup( page , host );
+	const key = await page.evaluate( () => Recovery.shown );
+	await page.locator( "#recovery-saved" ).click();
+	await page.locator( "#passkey-later" ).click();
+	await page.locator( "#home-empty" ).waitFor();
+	await isOpen( page );
+	return key;
+}
+
+// startSetup goes as far as the recovery key.
+export async function startSetup( page , host ) {
+	await page.goto( await host.link() );
+	await page.locator( "#sign-in-button" ).click();
+	await page.locator( "#setup-name" ).fill( "Sam" );
+	await page.locator( "#setup-form button" ).click();
+	await page.locator( "#recovery-saved" ).waitFor();
+}
+
+// isOpen waits until a browser has the owner secret, and gives what stands for it.
+export async function isOpen( page ) {
+	await page.waitForFunction( () => typeof Owner === "object" && Owner.isOpen );
+	return page.evaluate( () => Crypt.hashText( Crypt.base64( Owner.secret ) ) );
 }
 
 // frameOf waits for the page in the frame and gives its frame.

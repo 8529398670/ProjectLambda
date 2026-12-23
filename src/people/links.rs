@@ -19,6 +19,17 @@ pub( super ) struct Record {
 	hash: SecretHash ,
 	ends: Timestamp ,
 	used: bool ,
+	/// The owner secret, sealed with a key that only the link has. It is gone once the
+	/// link is used.
+	owner_key: Option<String> ,
+}
+
+/// What a browser that can open docs gives along, so that the link does too.
+#[ derive( Clone , Debug ) ]
+pub( super ) struct OpensDocs {
+	/// The link's ID. The secret is sealed for it, so the browser chooses it.
+	pub id: Uuid ,
+	pub owner_key: String ,
 }
 
 /// A new link, as it is shown to the person.
@@ -47,14 +58,18 @@ impl People {
 	///
 	/// Those of the disk.
 	pub fn owner_link( &self ) -> Result<Link> {
-		self.new_link( None )
+		self.new_link( None , None )
 	}
 
-	pub( super ) fn new_link( &self , person: Option<Uuid> ) -> Result<Link> {
-		let credential = Credential::new( HOST_SCOPE );
+	pub( super ) fn new_link( &self , person: Option<Uuid> , docs: Option<OpensDocs> ) -> Result<Link> {
+		let credential = match &docs {
+			Some( docs ) => Credential::with_id( HOST_SCOPE , docs.id ) ,
+			None => Credential::new( HOST_SCOPE ) ,
+		};
+		let owner_key = docs.map( |docs| docs.owner_key );
 		let now = ( self.now )();
 		let ends = Timestamp::from_second( ( now + self.settings.link_lasts ).as_second() )?;
-		let record = Record { person , hash: credential.hash() , ends , used: false };
+		let record = Record { person , hash: credential.hash() , ends , used: false , owner_key };
 		self.database.update( |tx| {
 			// Links that are over are of no use to anyone, so they go now.
 			for ( place , found ) in tx.all::<Record>( LINKS )? {
@@ -62,6 +77,11 @@ impl People {
 				if found.ends <= now || replaced {
 					tx.delete( LINKS , &place )?;
 				}
+			}
+			if tx.get::<Record>( LINKS , credential.id.as_bytes() )?.is_some() {
+				return Err(
+					Failure::bad_input( "id" , "There is already a link with this ID." ).into()
+				);
 			}
 			tx.put( LINKS , credential.id.as_bytes() , &record )
 		} )?;
@@ -100,11 +120,15 @@ impl People {
 				}
 				_ => None ,
 			};
-			Ok( Json::object( [
+			let mut fields = vec![
 				( "kind" , if setup_done { "sign_in" } else { "setup" }.into() ) ,
 				( "name" , target.and_then( |( _ , person )| name_of( &person ) ).into() ) ,
 				( "signed_in_as" , current.into() ) ,
-			] ) )
+			];
+			if found.owner_key.is_some() {
+				fields.push( ( "opens_docs" , true.into() ) );
+			}
+			Ok( Json::object( fields ) )
 		} )
 	}
 
@@ -120,7 +144,7 @@ impl People {
 		call: &mut Call ,
 	) -> Result<Json> {
 		let credential = Credential::parse_host( text ).ok_or_else( bad_link )?;
-		let ( next , cookie ) = self.database.update( |tx| {
+		let ( next , owner_key , cookie ) = self.database.update( |tx| {
 			let mut found = self.find_link( tx , &credential )?;
 			let ( id , person ) = match target( tx , &found )? {
 				Some( target ) => target ,
@@ -131,15 +155,20 @@ impl People {
 				}
 			};
 			found.used = true;
+			let owner_key = found.owner_key.take();
 			tx.put( LINKS , credential.id.as_bytes() , &found )?;
 			if let Ok( old ) = call.signed_in() {
 				tx.delete( SESSIONS , old.session.as_bytes() )?;
 			}
-			let cookie = self.new_session( tx , id , &call.browser , device.cloned() )?;
-			Ok( ( if person.setup_done { "/" } else { "/_host/setup" } , cookie ) )
+			let cookie = self.new_session( tx , id , &call.browser , device.cloned() , None )?;
+			Ok( ( if person.setup_done { "/" } else { "/_host/setup" } , owner_key , cookie ) )
 		} )?;
 		call.set_cookie = Some( cookie );
-		Ok( Json::object( [ ( "next" , next.into() ) ] ) )
+		let mut fields = vec![ ( "next" , next.into() ) ];
+		if let Some( key ) = owner_key {
+			fields.push( ( "owner_key" , key.into() ) );
+		}
+		Ok( Json::object( fields ) )
 	}
 }
 

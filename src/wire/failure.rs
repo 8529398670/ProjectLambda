@@ -150,6 +150,12 @@ impl Failure {
 		}
 	}
 
+	/// For a change of the owner's list that another device got ahead of.
+	#[ must_use ]
+	pub fn list_changed() -> Self {
+		Self::new( 412 , "changed" , "Another device changed the list of devices first." )
+	}
+
 	/// Gives the limit and the size that was sent.
 	#[ must_use ]
 	pub fn too_big( limit: u64 , size: u64 ) -> Self {

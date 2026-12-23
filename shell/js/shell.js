@@ -9,7 +9,10 @@ const Shell = {
 		// Nothing is sent before the checks of what seals it.
 		await Promise.all( [ Crypt.start() , Text.load() ] );
 		if ( Crypt.trouble ) return this.showTrouble();
+		await Device.forgetUnproved().catch( ( error ) => console.error( error ) );
 		SignIn.start();
+		Recovery.start();
+		Passkey.start();
 		Setup.start();
 		Account.start();
 		Frame.start();
@@ -49,8 +52,8 @@ const Shell = {
 
 	async route( path , isLate ) {
 		if ( path === "/_host/sign-in" ) {
-			const link = SignIn.fromAddress();
-			if ( link ) return SignIn.look( link );
+			const found = SignIn.fromAddress();
+			if ( found ) return SignIn.open( found );
 		}
 		if ( path !== "/" && !path.startsWith( "/_host/" ) ) return this.openPage( path , isLate );
 
@@ -59,10 +62,19 @@ const Shell = {
 		apps?.catch( () => {} );
 		if ( !await this.findOut( path , isLate ) ) return;
 		if ( path === "/_host/setup" || path === "/_host/sign-in" ) return location.replace( "/" );
-		if ( path === "/_host/account" ) return Screen.show( "account" );
+		if ( path === "/_host/account" ) return this.showAccount( isLate );
 		if ( !apps ) return Screen.show( "nothing" );
 		const { items } = await apps;
-		if ( !isLate() ) Home.show( items );
+		if ( isLate() ) return;
+		Home.show( items );
+		await Owner.open();
+		if ( !isLate() ) document.getElementById( "home-closed" ).hidden = Owner.isOpen;
+	},
+
+	async showAccount( isLate ) {
+		Screen.show( "account" );
+		await Owner.open();
+		if ( !isLate() ) Account.showOwner();
 	},
 
 	async openPage( path , isLate ) {
@@ -96,7 +108,7 @@ const Shell = {
 			const screen = { not_set_up: "not-set-up" , not_signed_in: "signed-out" }[ error.code ];
 			if ( !screen ) throw error;
 			document.getElementById( "bar" ).hidden = true;
-			Screen.show( screen );
+			if ( screen === "signed-out" ) SignIn.showSignedOut(); else Screen.show( screen );
 			return false;
 		}
 		if ( isLate() ) return false;

@@ -129,6 +129,8 @@ fn every_cookie_verb_needs_the_origin_and_the_token() {
 		( &ready , &owner , &first , "session.new_link" , true ) ,
 		( &ready , &owner , &first , "session.open_page" , false ) ,
 		( &ready , &owner , &first , "apps.list" , false ) ,
+		( &ready , &owner , &first , "owner.read" , false ) ,
+		( &ready , &owner , &first , "owner.save" , true ) ,
 		( &ready , &owner , &first , "session.sign_out" , true ) ,
 		( &fresh , &first , &owner , "setup.finish" , true ) ,
 	] {

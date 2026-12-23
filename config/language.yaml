@@ -14,10 +14,11 @@ not_set_up:
 
 signed_out:
   heading: Sign in
-  body: You sign in with a link, not a password. Open the link you were given, or paste it here.
-  link_label: Sign-in link
+  body: You sign in with a link, not a password. Open the link you were given, or paste it here. The owner can also use a passkey or type the recovery key.
+  link_label: Sign-in link or recovery key
   button: Continue
-  not_a_link: That is not a sign-in link. Copy the whole link and paste it again.
+  passkey: Use a passkey
+  not_a_link: That is not a sign-in link or a recovery key. Copy the whole link and paste it again.
 
 sign_in:
   heading: Ready to sign in
@@ -25,22 +26,54 @@ sign_in:
   heading_setup: Welcome
   body: Press the button to sign in on this device.
   body_setup: Press the button to sign in and set up your host.
+  body_recovery: Press the button to sign in on this device with the recovery key.
+  closed: This link signs you in, but it does not open your docs. A passkey, the recovery key or a link from a device that opens them does.
   switch: You are signed in as {name} here. Signing in ends that on this device.
   button: Sign in
   bad_link: This link does not work any more. A link works once and only for a short time, so ask for a new one.
+  recovery_mistake: There is a mistake in this recovery key. It has 14 groups of 4 letters and numbers. Compare each one with the paper.
+  unknown_holder: This host does not know that passkey or recovery key.
 
 setup:
   heading: Set up your host
-  body: Two names, and it is ready.
+  body: Two names, and then a key to keep safe.
   name_label: Your name
   name_help: What people and apps see.
   instance_label: Name of the first instance
   instance_help: An instance keeps the data of one group of people apart from all others, such as a family or a lab.
   instance_default: Home
-  button: Finish
+  button: Continue
+
+recovery:
+  heading: Save your recovery key
+  body: It opens everything if you lose your devices. Print it or save it where only you can get to it, and not only on this device.
+  paper: This recovery key signs in to the host at the address below and opens everything in it. Scan the code, or type the key. Keep it where only the owner can get to it.
+  name: Recovery key
+  qr: QR code of the recovery key
+  print: Print
+  save: Save as a file
+  warning: If you lose every device, every passkey and this key, nobody can open your docs again, and you start empty.
+  saved: I have saved it
+
+passkey:
+  heading: Add a passkey
+  name: Passkey
+  body: With a passkey, you sign in on any of your devices with your face, your finger or their lock, and your docs open there too.
+  button: Add a passkey
+  first: The passkey is made. Now it has to show that it can open your docs, two times. This is the first.
+  first_button: Check it
+  second: That worked. Once more, to see that it gives the same answer.
+  second_button: Check it again
+  done: The passkey is saved. It signs you in and opens your docs.
+  more_button: Add another passkey
+  cannot: This passkey cannot open docs, so it was not saved here. You can delete it from your password manager. A passkey from another password manager may work, and so do the recovery key and a link from this device.
+  again_button: Try another passkey
+  later: Not now
 
 home:
   empty: No apps yet.
+  closed: This device cannot open your docs yet.
+  closed_link: Open them
 
 nothing:
   heading: Nothing here
@@ -48,6 +81,8 @@ nothing:
   button: Go to Home
 
 account:
+  closed_heading: Open your docs on this device
+  closed_body: You are signed in, but this device does not have the key to your docs. Use a passkey or the recovery key, or make a link on a device that opens them and paste it here.
   device_heading: Sign in on another device
   device_body: Make a link and open it on the other device, or scan its code with a phone. It works once.
   device_button: Make a link
@@ -72,5 +107,8 @@ crypt:
 errors:
   offline: The host cannot be reached. Check your connection and try again.
   other_host: This is not the host that this browser knows, so nothing private was sent to it. Ask the owner for a new sign-in link.
+  owner_wrong: The host's list of your devices is not right, so this device does not trust it. Someone may have changed the host.
+  passkey_not_used: The passkey was not used. Try again when you are ready.
+  passkey_cannot: This passkey cannot open docs. Use another one, the recovery key or a link.
   unreachable: The host did not answer properly. Try again in a moment.
   too_many_requests: Too many tries. Wait a moment and try again.

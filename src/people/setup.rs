@@ -3,16 +3,29 @@ use std::sync::atomic::Ordering;
 
 use anyhow::Result;
 
+use super::holders::save_owner;
 use super::instances::Record;
 use super::{ Account , People , ROLE_OWNER , read_person };
 use crate::encryption::Uuid;
+use crate::owner::Change;
 use crate::store::{ ACCOUNTS , INSTANCES , PEOPLE };
 use crate::wire::{ Callers as _ , Failure };
 
 impl People {
 	/// Saves the owner's name and makes the first instance, with the owner's account
-	/// in it. It works once.
-	pub( super ) fn finish_setup( &self , owner: Uuid , name: &str , instance: &str ) -> Result<()> {
+	/// in it, and the first owner list if the browser made one. It works once.
+	pub( super ) fn finish_setup(
+		&self ,
+		owner: Uuid ,
+		name: &str ,
+		instance: &str ,
+		change: Option<Change> ,
+	) -> Result<()> {
+		// The browser has sealed and signed the account's keys for this ID.
+		let account_id = match &change {
+			Some( change ) => change.first_account()? ,
+			None => Uuid::random() ,
+		};
 		// Nothing is kept inside the lock, so a panic leaves nothing broken in it.
 		let _one_at_a_time = self.setup.lock().unwrap_or_else( PoisonError::into_inner );
 		if self.is_set_up() {
@@ -33,8 +46,10 @@ impl People {
 				instance: instance.id ,
 				name: name.to_owned() ,
 				role: ROLE_OWNER.to_owned() ,
+				public: None ,
 			};
-			tx.put( ACCOUNTS , Uuid::random().as_bytes() , &account )
+			tx.put( ACCOUNTS , account_id.as_bytes() , &account )?;
+			change.map_or( Ok( () ) , |change| save_owner( tx , owner , change ) )
 		} );
 		if let Err( error ) = saved {
 			let id = instance.id;

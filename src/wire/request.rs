@@ -28,6 +28,8 @@ pub enum Came {
 pub struct Sent {
 	pub body: Vec<u8> ,
 	pub came: Came ,
+	/// The hash of the sealed connection it came through, if it did.
+	pub handshake: Option<[ u8; 32 ]> ,
 	/// The host's address that it was sent to, which is the only good Origin.
 	pub address: String ,
 	/// The key from an `Authorization` header.
@@ -51,6 +53,7 @@ impl Default for Sent {
 		Self {
 			body: Vec::new() ,
 			came: Came::default() ,
+			handshake: None ,
 			address: "https://lambda.example.com".to_owned() ,
 			bearer: None ,
 			cookie: String::new() ,

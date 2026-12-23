@@ -39,6 +39,15 @@ impl Device {
 		Ok( Some( Self { seal: seal.to_owned() , sign: sign.to_owned() , name } ) )
 	}
 
+	/// Whether these are its public keys.
+	pub fn has( &self , seal: &str , sign: &str ) -> bool {
+		( self.seal.as_str() , self.sign.as_str() ) == ( seal , sign )
+	}
+
+	pub fn boxer( &self ) -> Result<BoxPublicKey> {
+		BoxPublicKey::read( &URL_SAFE_NO_PAD.decode( &self.seal )? ).context( "the key of a device" )
+	}
+
 	pub fn signer( &self ) -> Result<SignPublicKey> {
 		SignPublicKey::read( &URL_SAFE_NO_PAD.decode( &self.sign )? ).context( "the key of a device" )
 	}

@@ -355,19 +355,39 @@ const Crypt = {
 			const nonce = this.random( 12 );
 			const sealed = new Uint8Array( await crypto.subtle.encrypt( { name: "AES-GCM" , iv: nonce } , lock , secret ) );
 			const { publicKey , privateKey } = await crypto.subtle.generateKey( "Ed25519" , false , [ "sign" , "verify" ] );
+			const sign = new Uint8Array( await crypto.subtle.exportKey( "raw" , publicKey ) );
 			return {
 				box: this.pairFrom( secret ).publicKey,
-				sign: new Uint8Array( await crypto.subtle.exportKey( "raw" , publicKey ) ),
-				saved: { signer: privateKey , lock , nonce , sealed },
+				sign,
+				saved: { signer: privateKey , lock , nonce , sealed , sign },
 			};
 		} finally {
 			this.wipe( secret );
 		}
 	},
 
+	// deviceBox gives the pair of the saved keys, for as long as something is opened
+	// with it.
+	async deviceBox( { lock , nonce , sealed } ) {
+		this.needsToWork();
+		const secret = new Uint8Array( await crypto.subtle.decrypt( { name: "AES-GCM" , iv: nonce } , lock , sealed ) );
+		try { return this.pairFrom( secret ); } finally { this.wipe( secret ); }
+	},
+
 	// base64 writes bytes for a request, as the host reads them.
 	base64( bytes ) {
 		return sodium.to_base64( bytes , sodium.base64_variants.URLSAFE_NO_PADDING );
+	},
+
+	// fromBase64 throws if it is not exactly what base64 writes.
+	fromBase64( text ) {
+		return sodium.from_base64( text , sodium.base64_variants.URLSAFE_NO_PADDING );
+	},
+
+	// hashText stands for exactly this text.
+	hashText( text ) {
+		this.needsToWork();
+		return this.base64( this.hash( null , this.utf8( text ) ) );
 	},
 
 	// uuidText is the other way round from uuid.

@@ -149,7 +149,9 @@ test( "many changes and a restart in the middle" , async ( { owner , host } ) =>
 	const frame = await openTest( owner );
 	const all = frame.evaluate( async () => {
 		const codes = [];
-		for ( let round = 0; round < 30; round++ ) {
+		// It goes on for a while after the host is back, however long that takes.
+		for ( let round = 0 , left = 10; left > 0; round++ ) {
+			if ( window.isBack ) left--;
 			const made = Array.from( { length: 5 } , ( _ , at ) => host.docs.create( "cards" , { title: `Many ${round}.${at}` } ).then( () => "fine" , ( error ) => error.code ) );
 			codes.push( ...await Promise.all( made ) );
 			await new Promise( ( resolve ) => setTimeout( resolve , 20 ) );
@@ -159,6 +161,7 @@ test( "many changes and a restart in the middle" , async ( { owner , host } ) =>
 	await owner.waitForTimeout( 200 );
 	await host.halt();
 	await host.launch();
+	await frame.evaluate( () => { window.isBack = true; } );
 	const codes = await all;
 	expect( codes.at( -1 ) ).toBe( "fine" );
 	const titles = await frame.evaluate( () => host.docs.list( "cards" ).then( ( docs ) => docs.map( ( doc ) => doc.data.title ).filter( ( title ) => title?.startsWith( "Many " ) ) ) );

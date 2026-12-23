@@ -77,6 +77,7 @@ impl Dispatcher {
 			action_id: request.action_id ,
 			caller ,
 			cookie: sent.cookie ,
+			handshake: sent.handshake ,
 			browser: sent.browser ,
 			deadline: request.deadline ,
 			set_cookie: None ,

@@ -10,13 +10,29 @@ const Device = {
 		return { box: Crypt.base64( box ) , sign: Crypt.base64( sign ) , name: this.name() };
 	},
 
-	// keep makes the prepared keys the ones of this browser.
-	async keep( host ) {
+	// keep makes the prepared keys the ones of this browser. A host is unproved until its
+	// list of the owner's devices was checked, unless a link said which one it is.
+	async keep( host , isProved = true ) {
 		const saved = await this.read( "next" );
 		await this.change( ( store ) => {
-			store.put( { ...saved , host } , "current" );
+			store.put( isProved ? { ...saved , host } : { ...saved , host , unproved: true } , "current" );
 			store.delete( "next" );
 		} );
+	},
+
+	// remember keeps the newest list of the owner's devices that this browser has seen,
+	// so that no older one is believed.
+	async remember( { number , hash } ) {
+		const saved = await this.read();
+		// Another tab may have signed out.
+		if ( !saved ) return;
+		delete saved.unproved;
+		await this.change( ( store ) => store.put( { ...saved , list: { number , hash } } , "current" ) );
+	},
+
+	// forgetUnproved is for a browser that closed before it had checked the host.
+	async forgetUnproved() {
+		if ( ( await this.read() )?.unproved ) await this.forget();
 	},
 
 	// read gives what is saved, or nothing. It asks each time, because another tab may

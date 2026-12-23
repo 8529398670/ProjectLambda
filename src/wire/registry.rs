@@ -11,7 +11,7 @@ use crate::json::{ Json , Object };
 /// A kind of caller.
 #[ derive( Clone , Copy , Debug , PartialEq , Eq ) ]
 pub enum Kind {
-	/// Someone who shows no key. Only `links.*` is for them.
+	/// Someone who shows no key. Only signing in is for them.
 	Anyone ,
 	/// The shell, with the sign-in cookie.
 	Session ,
@@ -113,6 +113,8 @@ pub struct Call {
 	pub caller: Caller ,
 	/// The sign-in cookie as it was sent, or nothing.
 	pub cookie: String ,
+	/// The hash of the sealed connection it came through, if it did.
+	pub handshake: Option<[ u8; 32 ]> ,
 	/// What the browser calls itself. It can be any text.
 	pub browser: String ,
 	/// When whatever takes long has to stop.
@@ -249,6 +251,20 @@ impl Input {
 			Some( Json::List( list ) ) => Ok( Some( list ) ) ,
 			Some( _ ) => Err( Failure::bad_input( name , &format!( "{name} must be a list." ) ) ) ,
 		}
+	}
+
+	/// Reads a list of objects that has to be there.
+	///
+	/// # Errors
+	///
+	/// `bad_input` if it is not.
+	pub fn objects( &self , name: &str ) -> Result<Vec<Self> , Failure> {
+		let wrong = || Failure::bad_input( name , &format!( "{name} must be a list of objects." ) );
+		let read = |value: &Json| match value {
+			Json::Object( object ) => Ok( Self( object.clone() ) ) ,
+			_ => Err( wrong() ) ,
+		};
+		self.list( name )?.iter().map( read ).collect()
 	}
 }
 

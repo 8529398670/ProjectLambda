@@ -41,6 +41,12 @@ impl Credential {
 		Self { scope: scope.to_owned() , id: Uuid::random() , secret: random() }
 	}
 
+	/// Makes one with an ID that whoever asked for it has chosen.
+	#[ must_use ]
+	pub fn with_id( scope: &str , id: Uuid ) -> Self {
+		Self { id , ..Self::new( scope ) }
+	}
+
 	/// The credential itself, for whoever it is given to.
 	#[ must_use ]
 	pub fn reveal( &self ) -> String {

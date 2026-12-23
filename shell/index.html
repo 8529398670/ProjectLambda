@@ -19,6 +19,9 @@
 	<script src="/_host/shell/js/transport.js" defer></script>
 	<script src="/_host/shell/js/screen.js" defer></script>
 	<script src="/_host/shell/js/qr.js" defer></script>
+	<script src="/_host/shell/js/owner.js" defer></script>
+	<script src="/_host/shell/js/recovery.js" defer></script>
+	<script src="/_host/shell/js/passkey.js" defer></script>
 	<script src="/_host/shell/js/sign_in.js" defer></script>
 	<script src="/_host/shell/js/setup.js" defer></script>
 	<script src="/_host/shell/js/account.js" defer></script>
@@ -53,11 +56,18 @@
 				<div class="shell-mark"><i class="bi bi-key" aria-hidden="true"></i></div>
 				<h1 class="h4" data-i18n="signed_out.heading"></h1>
 				<p data-i18n="signed_out.body"></p>
-				<form id="paste-form" autocomplete="off">
-					<label for="paste-link" class="form-label" data-i18n="signed_out.link_label"></label>
-					<input id="paste-link" class="form-control shell-link mb-3" type="text" inputmode="url" autocapitalize="none" autocorrect="off" spellcheck="false" required>
-					<button type="submit" class="btn btn-primary w-100" data-i18n="signed_out.button"></button>
-				</form>
+				<div id="ways-signed-out">
+					<!-- The ways to get in. My account shows them too, if this browser cannot
+						open docs. -->
+					<div id="ways">
+						<form id="paste-form" autocomplete="off">
+							<label for="paste-link" class="form-label" data-i18n="signed_out.link_label"></label>
+							<input id="paste-link" class="form-control shell-link mb-3" type="text" autocapitalize="none" autocorrect="off" spellcheck="false" required>
+							<button type="submit" class="btn btn-primary w-100" data-i18n="signed_out.button"></button>
+						</form>
+						<button id="sign-in-passkey" type="button" class="btn btn-outline-secondary w-100 mt-3" data-i18n="signed_out.passkey"></button>
+					</div>
+				</div>
 			</div>
 		</section>
 
@@ -67,6 +77,7 @@
 				<h1 id="sign-in-heading" class="h4"></h1>
 				<p id="sign-in-body"></p>
 				<p id="sign-in-switch" class="alert alert-warning" hidden></p>
+				<p id="sign-in-closed" class="alert alert-warning" hidden></p>
 				<button id="sign-in-button" type="button" class="btn btn-primary w-100" data-i18n="sign_in.button"></button>
 			</div>
 		</section>
@@ -92,7 +103,43 @@
 			</div>
 		</section>
 
+		<!-- Only the paper is printed. -->
+		<section id="screen-recovery" class="card shell-prints" hidden>
+			<div class="card-body">
+				<div class="shell-mark"><i class="bi bi-life-preserver" aria-hidden="true"></i></div>
+				<h1 class="h4" data-i18n="recovery.heading"></h1>
+				<p data-i18n="recovery.body"></p>
+				<div id="recovery-paper" class="shell-paper">
+					<p data-i18n="recovery.paper"></p>
+					<p id="recovery-key" class="shell-key"></p>
+					<canvas id="recovery-qr" class="shell-qr" role="img"></canvas>
+					<p id="recovery-address" class="mb-0"></p>
+					<p id="recovery-date" class="mb-0"></p>
+				</div>
+				<div class="shell-buttons">
+					<button id="recovery-print" type="button" class="btn btn-outline-secondary" data-i18n="recovery.print"></button>
+					<button id="recovery-copy" type="button" class="btn btn-outline-secondary" data-i18n="account.copy"></button>
+					<button id="recovery-save" type="button" class="btn btn-outline-secondary" data-i18n="recovery.save"></button>
+				</div>
+				<p class="alert alert-warning" data-i18n="recovery.warning"></p>
+				<button id="recovery-saved" type="button" class="btn btn-primary w-100" data-i18n="recovery.saved"></button>
+			</div>
+		</section>
+
+		<section id="screen-passkey" class="card" hidden>
+			<div class="card-body">
+				<div class="shell-mark"><i class="bi bi-fingerprint" aria-hidden="true"></i></div>
+				<h1 class="h4" data-i18n="passkey.heading"></h1>
+				<div id="passkey-setup"></div>
+				<button id="passkey-later" type="button" class="btn btn-link w-100 mt-2" data-i18n="passkey.later"></button>
+			</div>
+		</section>
+
 		<section id="screen-home" hidden>
+			<div id="home-closed" class="alert alert-warning" hidden>
+				<p data-i18n="home.closed"></p>
+				<a href="/_host/account" class="btn btn-primary" data-i18n="home.closed_link"></a>
+			</div>
 			<div id="home-apps" class="shell-apps"></div>
 			<div id="home-empty" class="card" hidden>
 				<div class="card-body"><p class="mb-0 text-body-secondary" data-i18n="home.empty"></p></div>
@@ -109,6 +156,13 @@
 		</section>
 
 		<section id="screen-account" hidden>
+			<div id="account-closed" class="card" hidden>
+				<div class="card-body">
+					<h2 class="h5" data-i18n="account.closed_heading"></h2>
+					<p data-i18n="account.closed_body"></p>
+					<div id="ways-account"></div>
+				</div>
+			</div>
 			<div class="card">
 				<div class="card-body">
 					<h2 class="h5" data-i18n="account.device_heading"></h2>
@@ -123,6 +177,18 @@
 						<p id="device-ends" class="text-body-secondary small"></p>
 					</div>
 					<button id="device-button" type="button" class="btn btn-primary" data-i18n="account.device_button"></button>
+				</div>
+			</div>
+			<div id="account-passkey" class="card" hidden>
+				<div class="card-body">
+					<h2 class="h5" data-i18n="passkey.heading"></h2>
+					<div id="passkey-account">
+						<!-- The steps of a new passkey. Setup shows them too. -->
+						<div id="passkey-steps">
+							<p id="passkey-text" aria-live="polite"></p>
+							<button id="passkey-button" type="button" class="btn btn-primary"></button>
+						</div>
+					</div>
 				</div>
 			</div>
 			<div class="card">

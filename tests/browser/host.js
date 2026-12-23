@@ -86,7 +86,8 @@ class Tunnel {
 }
 
 export class TestHost {
-	static async start() {
+	// start gives one that is set up, or one that nobody has used yet.
+	static async start( { isSetUp = true } = {} ) {
 		const host = new TestHost();
 		host.folder = await mkdtemp( path.join( tmpdir() , "host-" ) );
 		host.port = await freePort();
@@ -99,6 +100,7 @@ export class TestHost {
 			`repos: {test: {folder: ${JSON.stringify( path.join( here , "repo" ) )}}, test-apps: {folder: ${JSON.stringify( testApps )}}}`,
 		].join( "\n" ) );
 		await host.launch();
+		if ( !isSetUp ) return host;
 
 		const client = await Client.open( host.address , `http://127.0.0.1:${host.port}` );
 		await client.signIn( await host.link() );

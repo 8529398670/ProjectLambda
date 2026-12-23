@@ -18,7 +18,7 @@ pub use boxes::{
 };
 pub use handshake::ConnectionKeys;
 pub use hashes::{
-	SecretHash , csrf_token , file_tag , good_csrf_token , hash_doc_id , page_file_secret ,
+	SecretHash , csrf_token , file_tag , good_csrf_token , hash_doc_id , hash_text , page_file_secret ,
 	read_page_file_secret ,
 };
 pub use sealing::{

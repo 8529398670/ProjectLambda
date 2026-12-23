@@ -1,6 +1,6 @@
 // What is on the screen: one section at a time, and a line for what went wrong.
 const Screen = {
-	single: [ "not-set-up" , "signed-out" , "sign-in" , "setup" , "nothing" ],
+	single: [ "not-set-up" , "signed-out" , "sign-in" , "setup" , "recovery" , "passkey" , "nothing" ],
 
 	// show puts one section on the screen and hides the others. There is none for
 	// page, which has the whole screen below the bar.
@@ -25,6 +25,24 @@ const Screen = {
 	explain( error ) {
 		if ( !( error instanceof HostError ) ) console.error( error );
 		this.problem( Text.get( "errors." + error.code ) || ( error instanceof HostError && error.message ) || Text.get( "errors.unreachable" ) );
+	},
+
+	// copy puts a text on the clipboard and says so on the button.
+	async copy( button , text , shown ) {
+		try {
+			await navigator.clipboard.writeText( text );
+		} catch {
+			// The browser does not allow it here, so the text is at least selected.
+			if ( shown.select ) {
+				shown.focus();
+				shown.select();
+			} else {
+				getSelection().selectAllChildren( shown );
+			}
+			return;
+		}
+		button.textContent = Text.get( "account.copied" );
+		setTimeout( () => { button.textContent = Text.get( "account.copy" ); } , 2000 );
 	},
 
 	// busy keeps a button from being pressed twice while work runs.

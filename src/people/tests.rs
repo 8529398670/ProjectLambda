@@ -1,3 +1,5 @@
+mod holders;
+
 use std::fs;
 use std::path::Path;
 use std::sync::Barrier;
@@ -84,6 +86,8 @@ fn secret_of( address: &str ) -> &str {
 struct Browser {
 	cookie: String ,
 	csrf: String ,
+	/// Of the connection it is on, if a test needs one.
+	handshake: Option<[ u8; 32 ]> ,
 }
 
 impl Browser {
@@ -93,6 +97,7 @@ impl Browser {
 			body: body.to_string().into() ,
 			origin: Some( HOME.to_owned() ) ,
 			cookie: self.cookie.clone() ,
+			handshake: self.handshake ,
 			browser: "test".to_owned() ,
 			..Sent::default()
 		} );
@@ -291,7 +296,7 @@ fn switching_people_is_said() {
 	let other = Uuid::random();
 	let alex = Person { name: "Alex".to_owned() , setup_done: true , ..Person::default() };
 	host.people.database.update( |tx| tx.put( PEOPLE , other.as_bytes() , &alex ) ).unwrap();
-	let made = host.people.new_link( Some( other ) ).unwrap();
+	let made = host.people.new_link( Some( other ) , None ).unwrap();
 	let link = json!( { "link": secret_of( &made.address ) } );
 	let found = owner.send( &host , "links.look" , &link ).unwrap();
 	assert_eq!( ( &found[ "name" ] , &found[ "signed_in_as" ] ) , ( &json!( "Alex" ) , &json!( "Sam" ) ) );
@@ -354,7 +359,7 @@ fn setup_names() {
 	assert!( !host.people.is_set_up() && host.count( INSTANCES ) == 0 );
 
 	// A setup that cannot be saved leaves nothing behind and can be done again.
-	assert!( host.people.finish_setup( Uuid::random() , "Sam" , "Home" ).is_err() );
+	assert!( host.people.finish_setup( Uuid::random() , "Sam" , "Home" , None ).is_err() );
 	assert_eq!( folder.path().join( "instances" ).read_dir().unwrap().count() , 0 );
 	let odd = json!( { "name": "Sam" , "instance": "\"a\": #b \\ 'c' 李" } );
 	owner.send( &host , "setup.finish" , &odd ).unwrap();

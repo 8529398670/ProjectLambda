@@ -48,6 +48,28 @@ const Transport = {
 		return Connection.current.host;
 	},
 
+	// isProved says whether that is known to be the right host.
+	isProved() {
+		return Connection.current.trusted;
+	},
+
+	// handshake gives the hash of the connection in use, which a signature can be tied to.
+	async handshake() {
+		return ( await Connection.ready( null ) ).hash;
+	},
+
+	// restart goes on as the session that has just begun.
+	async restart() {
+		this.forget();
+		this.csrf = ( await this.send( "session.me" ) ).csrf;
+	},
+
+	// forget leaves the connection and the session that it was for.
+	forget() {
+		if ( Connection.current ) Connection.end( Connection.current );
+		this.csrf = "";
+	},
+
 	// Anything else did not come from the host, such as a page from Cloudflare.
 	isEnvelope( value ) {
 		if ( typeof value !== "object" || value === null || Array.isArray( value ) ) return false;

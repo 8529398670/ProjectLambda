@@ -29,6 +29,11 @@ pub const SESSIONS: Bucket = Bucket( "sessions" );
 pub const LINKS: Bucket = Bucket( "links" );
 pub const APPS: Bucket = Bucket( "apps" );
 pub const PIECES: Bucket = Bucket( "pieces" );
+/// By the number of the version.
+pub const OWNER_LISTS: Bucket = Bucket( "owner_lists" );
+pub const HOLDERS: Bucket = Bucket( "holders" );
+/// By the account and the number of its key.
+pub const ACCOUNT_KEYS: Bucket = Bucket( "account_keys" );
 
 // The buckets of an instance's database.
 pub const COLLECTIONS: Bucket = Bucket( "collections" );
@@ -37,7 +42,18 @@ pub const DOC_META: Bucket = Bucket( "doc_meta" );
 pub const DOC_BODY: Bucket = Bucket( "doc_body" );
 pub const DOC_IDS: Bucket = Bucket( "doc_ids" );
 
-const HOST_BUCKETS: [ Bucket; 7 ] = [ PEOPLE , ACCOUNTS , INSTANCES , SESSIONS , LINKS , APPS , PIECES ];
+const HOST_BUCKETS: [ Bucket; 10 ] = [
+	PEOPLE ,
+	ACCOUNTS ,
+	INSTANCES ,
+	SESSIONS ,
+	LINKS ,
+	APPS ,
+	PIECES ,
+	OWNER_LISTS ,
+	HOLDERS ,
+	ACCOUNT_KEYS ,
+];
 const INSTANCE_BUCKETS: [ Bucket; 4 ] = [ COLLECTIONS , DOC_META , DOC_BODY , DOC_IDS ];
 
 /// The host's own database in the data folder.

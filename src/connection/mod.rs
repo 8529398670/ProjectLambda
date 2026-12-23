@@ -146,7 +146,7 @@ impl Connections {
 		let envelope = match refused {
 			Some( failure ) => Envelope::failed( Uuid::random() , failure ) ,
 			None if state == State::New => self.open( id , &keys , &request , outside ) ,
-			None => self.pass_on( request , was_session , outside ) ,
+			None => self.pass_on( request , was_session , &keys , outside ) ,
 		};
 		let body = envelope.write();
 		let body = seal_message( &keys.to_shell , Way::ToShell , id , number , body.as_bytes() );
@@ -154,10 +154,17 @@ impl Connections {
 	}
 
 	/// Lets the dispatcher answer a request that came sealed.
-	fn pass_on( &self , body: Vec<u8> , session: Option<Uuid> , outside: Outside ) -> Envelope {
+	fn pass_on(
+		&self ,
+		body: Vec<u8> ,
+		session: Option<Uuid> ,
+		keys: &ConnectionKeys ,
+		outside: Outside ,
+	) -> Envelope {
 		self.dispatcher.answer( Sent {
 			body ,
 			came: Came::Sealed( session ) ,
+			handshake: Some( keys.hash ) ,
 			address: outside.address ,
 			bearer: None ,
 			// Nobody proved that this cookie is theirs.
@@ -187,7 +194,7 @@ impl Connections {
 			let remembers = self.memory.remembers( Instant::now() ).as_millis();
 			self.memory.open( id , session );
 			let first = opening.request.map( |request| {
-				let envelope = self.pass_on( request.into_bytes() , session , outside );
+				let envelope = self.pass_on( request.into_bytes() , session , keys , outside );
 				let written = Json::Text( envelope.write() );
 				set_cookie = envelope.set_cookie;
 				written

@@ -47,6 +47,7 @@ impl Server {
 		let sent = Sent {
 			body ,
 			came: Came::Plain ,
+			handshake: None ,
 			address ,
 			bearer: bearer( &parts.headers ) ,
 			cookie: self.read_cookie( &parts.headers ) ,
