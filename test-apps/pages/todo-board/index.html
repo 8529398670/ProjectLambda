@@ -17,6 +17,13 @@
 			<button id="message-close" class="btn btn-sm" type="button"><i class="bi bi-x-lg"></i></button>
 		</div>
 
+		<form id="search" role="search">
+			<i class="bi bi-search"></i>
+			<input id="search-field" class="form-control" type="text" maxlength="200" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search">
+			<output id="search-found" for="search-field"></output>
+			<button id="search-empty" class="btn" type="button" hidden><i class="bi bi-x-lg"></i></button>
+		</form>
+
 		<main id="lists"></main>
 
 		<template id="list-template">

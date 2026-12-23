@@ -26,7 +26,7 @@ async function listen( server ) {
 	return server.address().port;
 }
 
-async function freePort() {
+export async function freePort() {
 	const server = createServer();
 	const port = await listen( server );
 	await new Promise( ( resolve ) => server.close( resolve ) );
@@ -43,13 +43,16 @@ async function bytesOf( stream ) {
 // on. It makes every request one of another visitor, so that the tests do not use
 // up what one visitor gets in a minute. Like Cloudflare, it can read and change
 // everything: a test sets `meddle` for that.
-class Tunnel {
+export class Tunnel {
 	// meddle( request , forward ) gives the answer for the browser, or null for none.
 	// A request has a path and a body, and an answer has a status, headers and a body.
 	meddle = null;
 
 	// The name of an address whose cookies are lost on the way, if there is one.
 	loses = null;
+
+	// How long each request takes on the way, in milliseconds.
+	delay = 0;
 
 	static async open( port ) {
 		const tunnel = new Tunnel();
@@ -81,6 +84,7 @@ class Tunnel {
 	}
 
 	async pass( request , answer ) {
+		if ( this.delay ) await sleep( this.delay );
 		const { method , url , headers } = request;
 		if ( !this.meddle || !/^\/_host\/(key|connect|sealed)$/.test( url ) ) {
 			const got = await this.forward( { method , url , headers } , request );

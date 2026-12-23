@@ -94,16 +94,21 @@ const Shell = {
 		for ( const link of document.querySelectorAll( "#bar a, #screen-nothing a, #pass-account" ) ) link.href = main + link.pathname;
 	},
 
+	// showAccount shows the screen when all of it is there. If parts came later, they would
+	// push the buttons away from under a finger.
 	async showAccount( isLate ) {
-		Screen.show( "account" );
-		await Account.showApps();
-		if ( isLate() ) return;
-		// Devices can be ended even if this one cannot open docs.
 		try {
-			await Owner.open();
-			if ( !isLate() ) Account.showOwner();
+			await Account.showApps();
+			if ( isLate() ) return;
+			// Devices can be ended even if this one cannot open docs.
+			try {
+				await Owner.open();
+				if ( !isLate() ) Account.showOwner();
+			} finally {
+				if ( !isLate() ) await Devices.show();
+			}
 		} finally {
-			if ( !isLate() ) await Devices.show();
+			if ( !isLate() ) Screen.show( "account" );
 		}
 	},
 

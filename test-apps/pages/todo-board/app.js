@@ -24,6 +24,8 @@ let lists = [];
 const faces = new Map();
 // The ID of the card in the panel, or null.
 let open = null;
+// The IDs of the cards that a search found, or null without one.
+let found = null;
 
 // Texts of a doc can be missing, because any page or lambda can write one.
 const titleOf = ( card ) => String( card.title ?? "" );
@@ -88,6 +90,7 @@ function takeCards( docs ) {
 		if ( !lists.some( ( list ) => list.id === card.list ) ) card.list = lists[ 0 ].id;
 	}
 	draw();
+	if ( searchField.value ) search();
 }
 
 // save writes a change that the board shows already. The changes go one after the
@@ -107,6 +110,7 @@ function save( write , failed = "message.not_saved" ) {
 		}
 		saving--;
 		if ( stale ) refresh();
+		else if ( saving === 0 && searchField.value ) search();
 	} );
 	draw();
 }
@@ -117,6 +121,8 @@ function change( id , fields ) {
 }
 
 function add( list , title ) {
+	// It may not have the words that are searched for, and would not be seen.
+	emptySearch();
 	// An ID of its own lets the card be used before the host has answered.
 	const id = Array.from( crypto.getRandomValues( new Uint8Array( 12 ) ) , ( byte ) => byte.toString( 16 ).padStart( 2 , "0" ) ).join( "" );
 	const last = cardsIn( list ).at( -1 );
@@ -165,6 +171,74 @@ function sort( list , by ) {
 		stale = true;
 	} , "message.not_sorted" );
 }
+
+// Search
+
+const searchField = byId( "search-field" );
+let searches = 0;
+
+// search asks the host which cards have the words, so that case and accents count here
+// as they do everywhere else. Only the answer to the newest question is shown.
+async function search() {
+	const mine = ++searches;
+	const text = searchField.value.trim();
+	const ids = new Set();
+	setDragging();
+	try {
+		let cursor;
+		while ( text ) {
+			const part = await host.docs.query( "cards" , { search: { text , fields: [ "title" , "note" ] } , fields: [] , limit: 500 , cursor } );
+			if ( mine !== searches ) return;
+			for ( const { id } of part.items ) ids.add( id );
+			cursor = part.next;
+			if ( !cursor ) break;
+		}
+	} catch {
+		if ( mine === searches ) tell( "message.not_searched" , search );
+		showHandles();
+		return;
+	}
+	if ( told === "message.not_searched" ) hideMessage();
+	found = text ? ids : null;
+	draw();
+	if ( found ) showFound();
+}
+
+// A card can be dragged only while all of them are there, or it would land between two
+// that are not next to each other.
+function setDragging() {
+	const isSearching = searchField.value.trim() !== "";
+	for ( const { sortable } of lists ) sortable.option( "disabled" , isSearching );
+}
+
+// showHandles takes the handles away during a search. It is not part of setDragging,
+// because with many cards it takes long enough to hold up the question to the host.
+function showHandles() {
+	document.body.classList.toggle( "is-searching" , searchField.value.trim() !== "" );
+}
+
+// showFound goes to the first list with a card in it, if a phone shows one without any.
+function showFound() {
+	const left = byId( "lists" ).getBoundingClientRect().left;
+	const away = ( { section } ) => Math.abs( section.getBoundingClientRect().left - left );
+	const nearest = lists.reduce( ( one , other ) => away( other ) < away( one ) ? other : one );
+	const first = lists.find( ( { box } ) => box.children.length > 0 );
+	if ( first && nearest.box.children.length === 0 ) first.section.scrollIntoView( { block: "nearest" , inline: "nearest" } );
+}
+
+function emptySearch() {
+	if ( !searchField.value ) return;
+	searchField.value = "";
+	search();
+}
+
+searchField.addEventListener( "input" , search );
+searchField.addEventListener( "keydown" , ( event ) => { if ( event.key === "Escape" ) emptySearch(); } );
+byId( "search" ).addEventListener( "submit" , ( event ) => event.preventDefault() );
+byId( "search-empty" ).addEventListener( "click" , () => {
+	emptySearch();
+	searchField.focus();
+} );
 
 // Message
 
@@ -232,7 +306,7 @@ function makeList( id , name ) {
 	} );
 
 	box.dataset.list = id;
-	Sortable.create( box , {
+	const sortable = Sortable.create( box , {
 		group: "cards",
 		handle: ".face-handle",
 		draggable: ".face",
@@ -256,7 +330,7 @@ function makeList( id , name ) {
 			else if ( stale ) refresh();
 		},
 	} );
-	return { id , name , section , box , count: find( ".list-count" ) };
+	return { id , name , section , box , sortable , count: find( ".list-count" ) };
 }
 
 function makeFace( id ) {
@@ -283,14 +357,22 @@ function drawFace( id , card ) {
 }
 
 function draw() {
+	const shows = ( { id } ) => !found || found.has( id );
+	let count = 0;
 	for ( const list of lists ) {
-		const wanted = cardsIn( list.id ).map( ( { id , card } ) => drawFace( id , card ) );
+		const wanted = cardsIn( list.id ).filter( shows ).map( ( { id , card } ) => drawFace( id , card ) );
+		count += wanted.length;
 		list.count.textContent = wanted.length;
 		const there = list.box.children;
 		// Putting an element in again takes the focus from it.
 		const same = there.length === wanted.length && wanted.every( ( face , index ) => face === there[ index ] );
 		if ( !same ) list.box.replaceChildren( ...wanted );
 	}
+	setDragging();
+	showHandles();
+	byId( "search-empty" ).hidden = found === null;
+	const says = found ? host.text( "search.found" , { count } ) : "";
+	if ( byId( "search-found" ).textContent !== says ) byId( "search-found" ).textContent = says;
 	for ( const id of faces.keys() ) if ( !cards.has( id ) ) faces.delete( id );
 	if ( open !== null ) fillPanel();
 }
@@ -451,6 +533,9 @@ async function start() {
 await host.ready;
 byId( "message-close" ).setAttribute( "aria-label" , host.text( "message.close" ) );
 byId( "panel-close" ).setAttribute( "aria-label" , host.text( "panel.close" ) );
+searchField.placeholder = host.text( "search.field" );
+searchField.setAttribute( "aria-label" , host.text( "search.field" ) );
+byId( "search-empty" ).setAttribute( "aria-label" , host.text( "search.empty" ) );
 host.on( "view" , ( view ) => { if ( lists.length > 0 ) showView( view ); } );
 // The host does not tell a page yet when a doc changes.
 document.addEventListener( "visibilitychange" , () => { if ( !document.hidden ) start(); } );

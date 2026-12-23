@@ -1,9 +1,6 @@
 // The small TodoBoard of test-apps/.
 import { breakCalls , callsOf , expect , frameOf , mendCalls , openBoard , test } from "./fixtures.js";
 
-// The host sorts the cards, so it has to read them.
-test.use( { isReadable: true } );
-
 const SIZES = { computer: { width: 1280 , height: 800 } , phone: { width: 375 , height: 667 } };
 
 const listOf = ( frame , id ) => frame.locator( `.list[data-list="${id}"]` );
@@ -242,7 +239,7 @@ test( "a title that is HTML is shown as text" , async ( { owner } ) => {
 
 test( "a card that is not saved goes away again, with a message" , async ( { owner } ) => {
 	const { frame } = await openBoard( owner , [ { title: "Milk" } ] );
-	await breakCalls( owner , "^docs\\.(set|create)$" );
+	await breakCalls( owner , "^docs\\.(put|batch)$" );
 	const field = frame.getByRole( "textbox" , { name: "Add a card to To do" } );
 	await field.fill( "Bread" );
 	await field.press( "Enter" );
@@ -319,4 +316,103 @@ test( "a change made elsewhere shows when the tab comes back, and stays" , async
 	await owner.keyboard.press( "Escape" );
 	await expect( owner ).toHaveURL( "/todo" );
 	expect( calls ).toEqual( [] );
+} );
+
+test.describe( "search" , () => {
+	const CARDS = [
+		{ title: "Éclairs from the bakery" },
+		{ title: "Milk" , note: "The BAKERY has it too" },
+		{ title: "Eggs" },
+		{ title: "Bread" , list: "doing" , note: "bake it" },
+		{ title: "Soap" , list: "done" },
+	];
+	const fieldOf = ( frame ) => frame.getByRole( "textbox" , { name: "Find cards" } );
+	const all = ( frame ) => frame.locator( ".face-title" );
+	const found = ( frame ) => frame.locator( "#search-found" );
+
+	test( "it finds words in titles and notes, and is emptied" , async ( { owner } ) => {
+		const { frame } = await openBoard( owner , CARDS );
+		const field = fieldOf( frame );
+		const cross = frame.getByRole( "button" , { name: "Show all cards" } );
+		for ( const [ text , titles ] of [
+			[ "bak" , [ CARDS[ 0 ].title , "Milk" , "Bread" ] ],
+			[ "bakery" , [ CARDS[ 0 ].title , "Milk" ] ],
+			[ "eclair" , [ CARDS[ 0 ].title ] ],
+			[ "  ÉCLAIR   bak " , [ CARDS[ 0 ].title ] ],
+			// Only the start of a word counts.
+			[ "akery" , [] ],
+		] ) {
+			await field.fill( text );
+			await expect( found( frame ) ).toHaveText( `Found: ${titles.length}` );
+			await expect( all( frame ) ).toHaveText( titles );
+		}
+		await field.fill( "bakery" );
+		await expect( listOf( frame , "todo" ).locator( ".list-count" ) ).toHaveText( "2" );
+		await field.press( "Escape" );
+		await expect( field ).toHaveValue( "" );
+		await expect( all( frame ) ).toHaveCount( 5 );
+		await expect( found( frame ) ).toHaveText( "" );
+		await expect( cross ).toBeHidden();
+		await field.fill( "soap" );
+		await expect( all( frame ) ).toHaveText( [ "Soap" ] );
+		await cross.click();
+		await expect( all( frame ) ).toHaveCount( 5 );
+		await expect( field ).toBeFocused();
+	} );
+
+	test( "cards change during a search, and are not dragged" , async ( { owner } ) => {
+		const { frame } = await openBoard( owner , CARDS );
+		await fieldOf( frame ).fill( "bakery" );
+		await expect( all( frame ) ).toHaveCount( 2 );
+		await expect( frame.locator( ".face-handle" ).first() ).toBeHidden();
+		await drag( owner , titles( frame , "todo" ).first() , titles( frame , "todo" ).last() );
+		await expect( titles( frame , "todo" ) ).toHaveText( [ CARDS[ 0 ].title , "Milk" ] );
+
+		// The panel moves a card, behind all the cards there and not only those shown.
+		await frame.getByRole( "button" , { name: "Milk" , exact: true } ).click();
+		await frame.getByLabel( "List" , { exact: true } ).selectOption( { label: "Done" } );
+		await frame.getByRole( "button" , { name: "Close" , exact: true } ).click();
+		await expect( titles( frame , "done" ) ).toHaveText( [ "Milk" ] );
+		await frame.getByRole( "button" , { name: "Done: Milk" } ).click();
+		await expect( frame.getByRole( "button" , { name: "Done: Milk" } ) ).toHaveAttribute( "aria-pressed" , "true" );
+
+		// One that no longer has the words goes.
+		await frame.getByRole( "button" , { name: "Milk" , exact: true } ).click();
+		await frame.getByLabel( "Note" ).fill( "" );
+		await frame.getByRole( "button" , { name: "Close" , exact: true } ).click();
+		await expect( all( frame ) ).toHaveText( [ CARDS[ 0 ].title ] );
+
+		// A new card is always seen.
+		const add = frame.getByRole( "textbox" , { name: "Add a card to Doing" } );
+		await add.fill( "Butter" );
+		await add.press( "Enter" );
+		await expect( fieldOf( frame ) ).toHaveValue( "" );
+		await expect( titles( frame , "doing" ) ).toHaveText( [ "Bread" , "Butter" ] );
+		await expect( titles( frame , "done" ) ).toHaveText( [ "Soap" , "Milk" ] );
+		await saved( frame );
+		await drag( owner , titles( frame , "doing" ).first() , titles( frame , "doing" ).last() );
+		await expect( titles( frame , "doing" ) ).toHaveText( [ "Butter" , "Bread" ] );
+	} );
+
+	test( "a search that fails says so, and can be tried again" , async ( { owner } ) => {
+		const { frame } = await openBoard( owner , CARDS );
+		await breakCalls( owner , "^docs\\." );
+		await fieldOf( frame ).fill( "soap" );
+		await expect( frame.locator( "#message" ) ).toContainText( "could not be searched" );
+		await mendCalls( owner );
+		await frame.getByRole( "button" , { name: "Try again" } ).click();
+		await expect( all( frame ) ).toHaveText( [ "Soap" ] );
+		await expect( frame.locator( "#message" ) ).toBeHidden();
+	} );
+
+	test.describe( "on a phone" , () => {
+		test.use( { viewport: SIZES.phone } );
+
+		test( "the first list with a card that was found comes into view" , async ( { owner } ) => {
+			const { frame } = await openBoard( owner , CARDS );
+			await fieldOf( frame ).fill( "soap" );
+			await expect( all( frame ) ).toHaveText( [ "Soap" ] );
+			await expect.poll( async () => ( await all( frame ).boundingBox() ).x ).toBeLessThan( SIZES.phone.width / 2 );
+		} );
+	} );
 } );

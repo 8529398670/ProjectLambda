@@ -9,6 +9,32 @@ body {
 	overflow: hidden;
 }
 
+/* Search */
+
+#search {
+	display: flex;
+	align-items: center;
+	gap: 0.5rem;
+	padding: 0.75rem 1rem 0;
+	color: var(--host-muted);
+}
+
+#search-field {
+	flex: 1 1 0;
+	min-width: 0;
+	max-width: 28rem;
+}
+
+#search-found {
+	flex: none;
+	font-size: 0.875rem;
+}
+
+/* The next card on the screen is not the next one in the list. */
+.is-searching .face-handle {
+	visibility: hidden;
+}
+
 /* Lists */
 
 #lists {
@@ -110,6 +136,9 @@ body {
 	background: var(--host-surface);
 	border: 1px solid var(--host-border);
 	border-radius: var(--host-radius);
+	/* A browser spends no time on cards that are out of sight. This is about how high one is. */
+	content-visibility: auto;
+	contain-intrinsic-height: auto 2.9rem;
 }
 
 .face button {
@@ -217,6 +246,10 @@ body {
 
 /* A phone shows one list at a time, with the edge of the next. */
 @media (max-width: 48rem) {
+	#search {
+		padding: 0.5rem 0.75rem 0;
+	}
+
 	#lists {
 		gap: 0.75rem;
 		padding: 0.5rem 0.75rem 0.75rem;

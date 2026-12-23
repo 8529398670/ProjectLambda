@@ -150,6 +150,10 @@ for ( const [ name , { touch , ...viewport } ] of Object.entries( SIZES ) ) {
 			await frame.locator( ".list-sort summary" ).first().click();
 			await check( "sort-menu" );
 			await frame.locator( ".list-sort summary" ).first().click();
+			await frame.locator( "#search-field" ).fill( "title" );
+			await frame.locator( "#search-empty" ).waitFor();
+			await check( "search" );
+			await frame.locator( "#search-empty" ).click();
 			await frame.locator( ".list" ).last().evaluate( ( list ) => list.scrollIntoView() );
 			await check( "last-list" );
 			await frame.locator( ".list" ).first().evaluate( ( list ) => list.scrollIntoView() );

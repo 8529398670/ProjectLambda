@@ -13,6 +13,10 @@ list:
 card:
   drag: Move {title}
   tick: "Done: {title}"
+search:
+  field: Find cards
+  found: "Found: {count}"
+  empty: Show all cards
 panel:
   heading: Card
   close: Close
@@ -30,6 +34,7 @@ message:
   not_saved: That was not saved. The board shows what is really there.
   not_saved_or_read: That was not saved, and the board cannot be read right now. What you see may be old.
   not_sorted: The list could not be sorted. Try again.
+  not_searched: The cards could not be searched. Try again.
   not_read: The board cannot be read right now. What you see may be old.
   try_again: Try again
   close: Close message
