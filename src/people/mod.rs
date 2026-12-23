@@ -33,19 +33,19 @@ use crate::wire::{ Caller , Callers , Failure , SignedIn };
 /// One human being. There is one record for each, above all instances.
 #[ derive( Clone , Debug , Default , Serialize , Deserialize ) ]
 struct Person {
-     name: String ,
-     owner: bool ,
-     setup_done: bool ,
-     time_zone: String ,
+	name: String ,
+	owner: bool ,
+	setup_done: bool ,
+	time_zone: String ,
 }
 
 /// A person in one instance.
 #[ derive( Clone , Debug , Serialize , Deserialize ) ]
 struct Account {
-     person: Uuid ,
-     instance: Uuid ,
-     name: String ,
-     role: String ,
+	person: Uuid ,
+	instance: Uuid ,
+	name: String ,
+	role: String ,
 }
 
 /// The only role there is so far.
@@ -54,103 +54,103 @@ const ROLE_OWNER: &str = "owner";
 /// What this module needs to know from the settings.
 #[ derive( Clone , Debug ) ]
 pub struct Settings {
-     pub address: String ,
-     pub data_dir: PathBuf ,
-     pub link_lasts: Duration ,
+	pub address: String ,
+	pub data_dir: PathBuf ,
+	pub link_lasts: Duration ,
 }
 
 /// Answers who someone is. Many requests use it at once.
 pub struct People {
-     settings: Settings ,
-     database: Database ,
-     keys: HostKeys ,
-     now: Box<dyn Fn() -> Timestamp + Send + Sync> ,
-     set_up: AtomicBool ,
-     /// Lets one `setup.finish` run at a time.
-     setup: Mutex<()> ,
-     instances: RwLock<HashMap<Uuid , Arc<Instance>>> ,
-     page_keys: PageKeys ,
-     call_keys: Arc<CallKeys> ,
+	settings: Settings ,
+	database: Database ,
+	keys: HostKeys ,
+	now: Box<dyn Fn() -> Timestamp + Send + Sync> ,
+	set_up: AtomicBool ,
+	/// Lets one `setup.finish` run at a time.
+	setup: Mutex<()> ,
+	instances: RwLock<HashMap<Uuid , Arc<Instance>>> ,
+	page_keys: PageKeys ,
+	call_keys: Arc<CallKeys> ,
 }
 
 impl People {
-     /// Reads who there is and opens every instance.
-     ///
-     /// # Errors
-     ///
-     /// If something in the data cannot be read. It names the file.
-     pub fn open( settings: Settings , database: Database , keys: HostKeys ) -> Result<Self> {
-          let set_up = database
-               .view( |tx| Ok( find_owner( tx )?.is_some_and( |( _ , owner )| owner.setup_done ) ) )?;
-          let people = Self {
-               settings ,
-               database ,
-               keys ,
-               now: Box::new( Timestamp::now ) ,
-               set_up: AtomicBool::new( set_up ) ,
-               setup: Mutex::default() ,
-               instances: RwLock::default() ,
-               page_keys: PageKeys::default() ,
-               call_keys: Arc::default() ,
-          };
-          people.open_instances()?;
-          Ok( people )
-     }
+	/// Reads who there is and opens every instance.
+	///
+	/// # Errors
+	///
+	/// If something in the data cannot be read. It names the file.
+	pub fn open( settings: Settings , database: Database , keys: HostKeys ) -> Result<Self> {
+		let set_up = database
+			.view( |tx| Ok( find_owner( tx )?.is_some_and( |( _ , owner )| owner.setup_done ) ) )?;
+		let people = Self {
+			settings ,
+			database ,
+			keys ,
+			now: Box::new( Timestamp::now ) ,
+			set_up: AtomicBool::new( set_up ) ,
+			setup: Mutex::default() ,
+			instances: RwLock::default() ,
+			page_keys: PageKeys::default() ,
+			call_keys: Arc::default() ,
+		};
+		people.open_instances()?;
+		Ok( people )
+	}
 
-     /// The host's own database.
-     pub( crate ) fn database( &self ) -> &Database {
-          &self.database
-     }
+	/// The host's own database.
+	pub( crate ) fn database( &self ) -> &Database {
+		&self.database
+	}
 }
 
 impl Callers for People {
-     fn by_key( &self , key: &str ) -> Result<Caller , Failure> {
-          // It ends with its call, also when the person has signed out.
-          if let Some( reach ) = self.call_keys.find( key ) {
-               return Ok( Caller::Lambda( reach ) );
-          }
-          let found = self.page_keys.find( key , ( self.now )() ).ok_or_else( Failure::key_expired )?;
-          // However a session ends, its keys end with it.
-          match self.person_of( found.session ) {
-               Ok( Some( _ ) ) => Ok( Caller::Page( found.reach ) ) ,
-               Ok( None ) => Err( Failure::key_expired() ) ,
-               Err( error ) => {
-                    log!( "[error] the session of a page key: {error:#}" );
-                    Err( Failure::host_failed() )
-               }
-          }
-     }
+	fn by_key( &self , key: &str ) -> Result<Caller , Failure> {
+		// It ends with its call, also when the person has signed out.
+		if let Some( reach ) = self.call_keys.find( key ) {
+			return Ok( Caller::Lambda( reach ) );
+		}
+		let found = self.page_keys.find( key , ( self.now )() ).ok_or_else( Failure::key_expired )?;
+		// However a session ends, its keys end with it.
+		match self.person_of( found.session ) {
+			Ok( Some( _ ) ) => Ok( Caller::Page( found.reach ) ) ,
+			Ok( None ) => Err( Failure::key_expired() ) ,
+			Err( error ) => {
+				log!( "[error] the session of a page key: {error:#}" );
+				Err( Failure::host_failed() )
+			}
+		}
+	}
 
-     fn by_cookie( &self , cookie: &str ) -> Result<Option<SignedIn>> {
-          let Some( credential ) = Credential::parse_host( cookie ) else { return Ok( None ) };
-          let session: Option<sessions::Session> =
-               self.database.view( |tx| tx.get( SESSIONS , credential.id.as_bytes() ) )?;
-          Ok( session
-               .filter( |session| credential.matches( &session.hash ) )
-               .map( |session| SignedIn { session: credential.id , person: session.person } ) )
-     }
+	fn by_cookie( &self , cookie: &str ) -> Result<Option<SignedIn>> {
+		let Some( credential ) = Credential::parse_host( cookie ) else { return Ok( None ) };
+		let session: Option<sessions::Session> =
+			self.database.view( |tx| tx.get( SESSIONS , credential.id.as_bytes() ) )?;
+		Ok( session
+			.filter( |session| credential.matches( &session.hash ) )
+			.map( |session| SignedIn { session: credential.id , person: session.person } ) )
+	}
 
-     fn good_csrf( &self , signed_in: &SignedIn , token: &str ) -> bool {
-          good_csrf_token( &self.keys.csrf , signed_in.session , token )
-     }
+	fn good_csrf( &self , signed_in: &SignedIn , token: &str ) -> bool {
+		good_csrf_token( &self.keys.csrf , signed_in.session , token )
+	}
 
-     fn is_set_up( &self ) -> bool {
-          self.set_up.load( Ordering::Acquire )
-     }
+	fn is_set_up( &self ) -> bool {
+		self.set_up.load( Ordering::Acquire )
+	}
 }
 
 /// There is none if nobody has used a link from `host owner-link` yet.
 fn find_owner( tx: &Tx ) -> Result<Option<( Uuid , Person )>> {
-     for ( place , person ) in tx.all::<Person>( PEOPLE )? {
-          if person.owner {
-               return Ok( Some( ( Uuid::from_slice( &place )? , person ) ) );
-          }
-     }
-     Ok( None )
+	for ( place , person ) in tx.all::<Person>( PEOPLE )? {
+		if person.owner {
+			return Ok( Some( ( Uuid::from_slice( &place )? , person ) ) );
+		}
+	}
+	Ok( None )
 }
 
 /// It is an error if there is no such person, because then a record points at
 /// nothing.
 fn read_person( tx: &Tx , id: Uuid ) -> Result<Person> {
-     tx.get( PEOPLE , id.as_bytes() )?.context( "a record names a person who does not exist" )
+	tx.get( PEOPLE , id.as_bytes() )?.context( "a record names a person who does not exist" )
 }

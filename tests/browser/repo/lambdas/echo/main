@@ -8,9 +8,9 @@ import sys
 text = sys.stdin.read()
 got = json.loads( text )
 around = {
-     "folder": os.path.basename( os.getcwd() ) ,
-     "variables": sorted( name for name in os.environ if not name.startswith( ( "LC_" , "__" ) ) ) ,
-     "temporary": os.listdir( os.environ[ "TMPDIR" ] ) ,
-     "lines": text.count( "\n" ) ,
+	"folder": os.path.basename( os.getcwd() ) ,
+	"variables": sorted( name for name in os.environ if not name.startswith( ( "LC_" , "__" ) ) ) ,
+	"temporary": os.listdir( os.environ[ "TMPDIR" ] ) ,
+	"lines": text.count( "\n" ) ,
 }
 json.dump( { "result": { **got , "around": around } } , sys.stdout )

@@ -17,7 +17,7 @@ The host is built together with two small apps, so every part is tried in a real
 ## How each step goes
 
 1. **Build** the host parts of the step, and the pieces of the two apps that use them.
-2. **Use** both apps the way they are meant to be used, on a phone and on a computer.
+2. **Use** both apps the way they are meant to be used, at the sizes of a phone and a computer. Claude does this, with the browser tests, the pictures they leave and the iPhone simulator. The owner is never asked to try each device.
 3. **Write down** everything that was wrong, slow or annoying, in the host and in writing the app.
 4. **Fix the plan first**, then the host and the apps. A finding that changes an earlier step is fixed there, not worked around.
 5. **Go round again** until the step’s “Done when” holds and a round finds nothing that changes the plan. Only then does the next step start.
@@ -33,9 +33,9 @@ These are the owner’s preferences, for all code in this repo.
 - **Spaces inside brackets and around commas**, as in the owner’s Go and Python templates: `f( a , b )`, `rows[ 0 ]`, `{ "a": 1 }`. An empty pair stays closed: `f()`, `[]`, `{}`.
 - **At the end of a line**, the comma has a space before it in Rust and Python, and none in JavaScript.
 - **In Python**, a keyword argument or default keeps a tight `=`: `f( a , key=1 )`.
-- **An indent is 5 wide**, in Rust, Python, JavaScript, CSS and HTML. Shell scripts use tabs, shown 5 wide. YAML keeps 2.
+- **An indent is a tab, shown 5 wide**, in Rust, Python, JavaScript, CSS, HTML and shell scripts. YAML allows no tabs and keeps 2 spaces.
 - **CSS and HTML** have only the indent from this list. Inside `var(--name)` and the like there are no spaces.
-- **`scripts/format.py`** formats the Rust, Python and JavaScript. A wrong indent it only reports, except in Rust, and in CSS and HTML that is all it does. `scripts/test.sh` runs it with `--check`.
+- **`scripts/format.py`** formats the Rust, Python and JavaScript. It also makes tabs of indents written with spaces, in CSS and HTML too, and reports one that is not a whole number of tabs. `scripts/test.sh` runs it with `--check`.
 - **Never run `cargo fmt` by itself**, or let an editor format Rust on saving: rustfmt has no setting for this spacing and takes it out. `scripts/format.py` puts it back.
 - **Left as they are**: files in a `vendor/` folder, and what is inside strings.
 
@@ -79,7 +79,7 @@ The detailed plan is in [steps/1.md](steps/1.md).
 
 - **Host**: the [setup](23-operations.md#setting-up-the-host) of one owner and one instance, [sign-in links](06-sign-in.md#sign-in-links) with the Sign in button, [the shell](04-ui-pages.md#the-shell) with its locked frame, the [calling contract](05-contract.md#calling-contract), collections and docs, and lambdas on the local process runner. Docs are host-readable for now, and pages and lambdas come from a folder on the machine.
 - **TodoBoard**: one board with cards to add, edit, move and tick off. One lambda, such as sorting a list.
-- **Done when**: the owner opens the app on a phone through the tunnel, moves a card, and the lambda reads and changes the same docs.
+- **Done when**: the owner opens the app through the tunnel, moves a card, the layout tests pass at the sizes of phones, and the lambda reads and changes the same docs.
 
 The wire format, the envelope and the algorithm ID byte are in place from here on, so later steps add to them.
 
@@ -87,7 +87,7 @@ The wire format, the envelope and the algorithm ID byte are in place from here o
 
 - **Host**: [end-to-end docs](10-encryption.md#data-keys-and-e2ee) as the default, the [owner key](10-encryption.md#the-owner-key) with a passkey and a printed recovery key, sign-in links that open docs, the [sealed connection](10-encryption.md#the-sealed-connection), and [keyed calls](10-encryption.md#doc-keys-in-lambda-calls). Also [queries](09-data.md#collections-and-queries) and indexes, because the host and the browser have to answer them alike, the rest of the [doc verbs](09-data.md#data-without-versions) that change a small part, and the screen that lists sessions and devices.
 - **TodoBoard**: the same board, now end-to-end, with search in the browser.
-- **Done when**: a copy of the host’s disk and its `secret.key` shows no card text, a second device opens everything from one link, the recovery key alone gets everything back, and a board of 500 cards feels no slower than the existing TodoBoard on the same phone.
+- **Done when**: a copy of the host’s disk and its `secret.key` shows no card text, a second device opens everything from one link, the recovery key alone gets everything back, and a board of 500 cards feels no slower than the existing TodoBoard in the same browser.
 
 ### 3. Real code in sandboxes
 
@@ -107,14 +107,14 @@ The wire format, the envelope and the algorithm ID byte are in place from here o
 - **Host**: [the owner’s own accounts](07-people-and-permissions.md#the-owners-own-accounts), several instances, roles, invites, groups and [access modes](11-access-and-sharing.md#access-modes), [2FA and passwords](06-sign-in.md#sign-in-and-session-keys), [live updates](05-contract.md#live-updates-and-channels), [offline](13-offline.md#working-offline), and the [overall pick](10-encryption.md#the-overall-pick) with its Security screen, [owner recovery](10-encryption.md#owner-recovery) and [host escrow](10-encryption.md#host-escrow).
 - **TodoBoard**: a shared board that two people change at once, a view link, and changes made with no connection.
 - **VideoToSlides**: slides shared with a group.
-- **Done when**: two people on two phones see each other’s changes live, an offline change arrives without losing anyone’s work, a person who lost every device gets back in with one restore link, and both apps work on all three overall picks or say plainly what they cannot do.
+- **Done when**: two people in two browsers see each other’s changes live, an offline change arrives without losing anyone’s work, a person who lost every device gets back in with one restore link, and both apps work on all three overall picks or say plainly what they cannot do.
 
 ### 6. Claude, and work while nobody is there
 
 - **Host**: [Claude connectors](21-outside-services.md#claude-connectors) and [the one for everything](21-outside-services.md#one-connector-for-everything), [API keys](05-contract.md#api-keys-and-scripts), [schedules and triggers](17-calls-and-jobs.md#schedules-and-triggers), [notifications](21-outside-services.md#notifications) with the [home screen icon](06-sign-in.md#on-the-home-screen) an iPhone needs for them, [incoming webhooks](21-outside-services.md#incoming-webhooks) and [connected accounts](21-outside-services.md#connected-accounts).
 - **TodoBoard**: Claude reads and adds cards in the collections it was given, a reminder arrives on the day a card is due, and a webhook adds a card to an end-to-end board.
 - **VideoToSlides**: takes a video from a link, tells the person when it is done, and exports to Google Slides.
-- **Done when**: all of that works from a phone with every page closed, and a collection that was not ticked stays shut to Claude.
+- **Done when**: all of that works with every page closed, and a collection that was not ticked stays shut to Claude.
 
 ### 7. Everything else
 
@@ -148,3 +148,4 @@ One app at a time with the temporary tools, starting with the smallest. Each old
 | Using step 1 | `set` made a missing doc, so a change to a card that was never saved left half a card | `set` and `replace` make one only when asked ([Doc verbs](09-data.md#data-without-versions)) |
 | Using step 1 | A page could not undo the step that opened a panel, so Back did nothing once | `page.go` has `back` ([Views](steps/1.md#views)) |
 | Using step 1 | A locked page can reach other sites through WebRTC in Chrome and Safari, and no policy stops it | It is written down as a gap, and importing a page points it out ([Threat model](16-threat-model.md)) |
+| Using step 1 | On a touch screen, the field for a sign-in link was small enough that an iPhone zooms in on it. The browser tests looked at no layout | Every screen is checked at five sizes in three browsers, so no step waits for the owner to try a device ([How each step goes](#how-each-step-goes)) |

@@ -15,15 +15,15 @@ pub const PATH: &str = "/_host/health";
 ///
 /// If it is not.
 pub fn check_health( port: u16 ) -> Result<()> {
-     let patience = Duration::from_secs( 2 );
-     let mut stream = TcpStream::connect_timeout( &( Ipv4Addr::LOCALHOST , port ).into() , patience )?;
-     stream.set_read_timeout( Some( patience ) )?;
-     stream.set_write_timeout( Some( patience ) )?;
-     write!( stream , "GET {PATH} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n" )?;
-     let mut answer = String::new();
-     stream.take( 4096 ).read_to_string( &mut answer )?;
-     if !answer.starts_with( "HTTP/1.1 200 " ) || !answer.ends_with( "\r\n\r\nok" ) {
-          bail!( "something else answered on port {port}, or the host is not well" );
-     }
-     Ok( () )
+	let patience = Duration::from_secs( 2 );
+	let mut stream = TcpStream::connect_timeout( &( Ipv4Addr::LOCALHOST , port ).into() , patience )?;
+	stream.set_read_timeout( Some( patience ) )?;
+	stream.set_write_timeout( Some( patience ) )?;
+	write!( stream , "GET {PATH} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n" )?;
+	let mut answer = String::new();
+	stream.take( 4096 ).read_to_string( &mut answer )?;
+	if !answer.starts_with( "HTTP/1.1 200 " ) || !answer.ends_with( "\r\n\r\nok" ) {
+		bail!( "something else answered on port {port}, or the host is not well" );
+	}
+	Ok( () )
 }

@@ -37,18 +37,18 @@ const LONGEST_LINE: u64 = 1_000_000;
 /// What a command wants from the host.
 #[ derive( Clone , Debug , PartialEq , Eq ) ]
 pub enum Command {
-     /// A sign-in link for the owner.
-     OwnerLink ,
-     /// Add the app with this `config.yaml`.
-     AddApp( String ) ,
+	/// A sign-in link for the owner.
+	OwnerLink ,
+	/// Add the app with this `config.yaml`.
+	AddApp( String ) ,
 }
 
 /// Answers the commands, on a thread of its own, until it is dropped.
 #[ derive( Debug ) ]
 pub struct Control {
-     path: PathBuf ,
-     stop: Arc<AtomicBool> ,
-     thread: Option<JoinHandle<()>> ,
+	path: PathBuf ,
+	stop: Arc<AtomicBool> ,
+	thread: Option<JoinHandle<()>> ,
 }
 
 /// Starts answering with what `run` gives. `folder` is made if it is missing.
@@ -60,96 +60,96 @@ pub struct Control {
 ///
 /// If others could reach the socket, or it cannot be made.
 pub fn listen(
-     folder: &Path ,
-     run: impl Fn( Command ) -> Result<Json> + Send + 'static ,
+	folder: &Path ,
+	run: impl Fn( Command ) -> Result<Json> + Send + 'static ,
 ) -> Result<Control> {
-     let path = folder.join( SOCKET );
-     if path.as_os_str().len() > LONGEST_PATH {
-          bail!(
-               "the path of the socket, {}, is longer than the {LONGEST_PATH} characters a system \
+	let path = folder.join( SOCKET );
+	if path.as_os_str().len() > LONGEST_PATH {
+		bail!(
+			"the path of the socket, {}, is longer than the {LONGEST_PATH} characters a system \
                 takes. Use a data folder with a shorter path" ,
-               path.display()
-          );
-     }
-     private_folder( folder )?;
-     remove( &path )?;
-     let listener = UnixListener::bind( &path ).with_context( || path.display().to_string() )?;
-     fs::set_permissions( &path , Permissions::from_mode( 0o600 ) )?;
+			path.display()
+		);
+	}
+	private_folder( folder )?;
+	remove( &path )?;
+	let listener = UnixListener::bind( &path ).with_context( || path.display().to_string() )?;
+	fs::set_permissions( &path , Permissions::from_mode( 0o600 ) )?;
 
-     let stop = Arc::new( AtomicBool::new( false ) );
-     let stopped = Arc::clone( &stop );
-     let thread = thread::Builder::new().name( "control".to_owned() ).spawn( move || {
-          for stream in listener.incoming() {
-               if stopped.load( Ordering::Acquire ) {
-                    return;
-               }
-               if let Err( error ) = stream.and_then( |stream| answer( &stream , &run ) ) {
-                    log!( "[error] a command on the control socket: {error}" );
-                    // So that an error that stays does not fill the log.
-                    thread::sleep( Duration::from_millis( 100 ) );
-               }
-          }
-     } )?;
-     Ok( Control { path , stop , thread: Some( thread ) } )
+	let stop = Arc::new( AtomicBool::new( false ) );
+	let stopped = Arc::clone( &stop );
+	let thread = thread::Builder::new().name( "control".to_owned() ).spawn( move || {
+		for stream in listener.incoming() {
+			if stopped.load( Ordering::Acquire ) {
+				return;
+			}
+			if let Err( error ) = stream.and_then( |stream| answer( &stream , &run ) ) {
+				log!( "[error] a command on the control socket: {error}" );
+				// So that an error that stays does not fill the log.
+				thread::sleep( Duration::from_millis( 100 ) );
+			}
+		}
+	} )?;
+	Ok( Control { path , stop , thread: Some( thread ) } )
 }
 
 impl Drop for Control {
-     fn drop( &mut self ) {
-          self.stop.store( true , Ordering::Release );
-          // The thread waits for a connection, so it gets one. If that fails, it is
-          // left to end with the host.
-          if UnixStream::connect( &self.path ).is_ok()
-               && let Some( thread ) = self.thread.take()
-          {
-               let _ = thread.join();
-          }
-          if let Err( error ) = remove( &self.path ) {
-               log!( "[error] the control socket is still there: {error}" );
-          }
-     }
+	fn drop( &mut self ) {
+		self.stop.store( true , Ordering::Release );
+		// The thread waits for a connection, so it gets one. If that fails, it is
+		// left to end with the host.
+		if UnixStream::connect( &self.path ).is_ok()
+			&& let Some( thread ) = self.thread.take()
+		{
+			let _ = thread.join();
+		}
+		if let Err( error ) = remove( &self.path ) {
+			log!( "[error] the control socket is still there: {error}" );
+		}
+	}
 }
 
 fn answer( mut stream: &UnixStream , run: &impl Fn( Command ) -> Result<Json> ) -> io::Result<()> {
-     stream.set_read_timeout( Some( PATIENCE ) )?;
-     stream.set_write_timeout( Some( PATIENCE ) )?;
-     let mut line = String::new();
-     BufReader::new( stream.take( LONGEST_LINE ) ).read_line( &mut line )?;
-     let ( name , rest ) = line.trim_end().split_once( ' ' ).unwrap_or( ( line.trim_end() , "" ) );
-     let command = match ( name , Json::parse( rest.as_bytes() ) ) {
-          ( OWNER_LINK , _ ) if rest.is_empty() => Command::OwnerLink ,
-          ( ADD_APP , Ok( Json::Text( file ) ) ) => Command::AddApp( file ) ,
-          _ => return Ok( () ) ,
-     };
-     let made = run( command ).map_err( |error| log!( "[error] {name}: {error:#}" ) );
-     writeln!( stream , "{}" , made.unwrap_or( Json::Null ) )
+	stream.set_read_timeout( Some( PATIENCE ) )?;
+	stream.set_write_timeout( Some( PATIENCE ) )?;
+	let mut line = String::new();
+	BufReader::new( stream.take( LONGEST_LINE ) ).read_line( &mut line )?;
+	let ( name , rest ) = line.trim_end().split_once( ' ' ).unwrap_or( ( line.trim_end() , "" ) );
+	let command = match ( name , Json::parse( rest.as_bytes() ) ) {
+		( OWNER_LINK , _ ) if rest.is_empty() => Command::OwnerLink ,
+		( ADD_APP , Ok( Json::Text( file ) ) ) => Command::AddApp( file ) ,
+		_ => return Ok( () ) ,
+	};
+	let made = run( command ).map_err( |error| log!( "[error] {name}: {error:#}" ) );
+	writeln!( stream , "{}" , made.unwrap_or( Json::Null ) )
 }
 
 fn remove( path: &Path ) -> io::Result<()> {
-     match fs::remove_file( path ) {
-          Err( error ) if error.kind() != ErrorKind::NotFound => Err( error ) ,
-          _ => Ok( () ) ,
-     }
+	match fs::remove_file( path ) {
+		Err( error ) if error.kind() != ErrorKind::NotFound => Err( error ) ,
+		_ => Ok( () ) ,
+	}
 }
 
 /// Makes a folder, or takes one that is there if nobody else can enter it. In a
 /// container it is in /tmp, where anyone could have made it first.
 fn private_folder( folder: &Path ) -> Result<()> {
-     match DirBuilder::new().mode( 0o700 ).create( folder ) {
-          Err( error ) if error.kind() != ErrorKind::AlreadyExists => {
-               return Err( error ).with_context( || folder.display().to_string() );
-          }
-          _ => {}
-     }
-     // Of the folder itself, so that a symlink is not judged by what it points at.
-     let found = fs::symlink_metadata( folder )?;
-     let own = found.uid() == rustix::process::getuid().as_raw();
-     if !found.is_dir() || found.mode() & 0o077 != 0 || !own {
-          bail!(
-               "others can enter {}, and with it act as the owner. Remove it and start again" ,
-               folder.display()
-          );
-     }
-     Ok( () )
+	match DirBuilder::new().mode( 0o700 ).create( folder ) {
+		Err( error ) if error.kind() != ErrorKind::AlreadyExists => {
+			return Err( error ).with_context( || folder.display().to_string() );
+		}
+		_ => {}
+	}
+	// Of the folder itself, so that a symlink is not judged by what it points at.
+	let found = fs::symlink_metadata( folder )?;
+	let own = found.uid() == rustix::process::getuid().as_raw();
+	if !found.is_dir() || found.mode() & 0o077 != 0 || !own {
+		bail!(
+			"others can enter {}, and with it act as the owner. Remove it and start again" ,
+			folder.display()
+		);
+	}
+	Ok( () )
 }
 
 /// Asks the running host for a link for its owner.
@@ -158,10 +158,10 @@ fn private_folder( folder: &Path ) -> Result<()> {
 ///
 /// If the host is not running or could not make one.
 pub fn owner_link( folder: &Path ) -> Result<Link> {
-     let Json::Object( made ) = ask( folder , OWNER_LINK )? else {
-          bail!( "the host could not make a link. Its log says why" );
-     };
-     Ok( Link { address: text( &made , "link" )? , ends: text( &made , "expires_at" )?.parse()? } )
+	let Json::Object( made ) = ask( folder , OWNER_LINK )? else {
+		bail!( "the host could not make a link. Its log says why" );
+	};
+	Ok( Link { address: text( &made , "link" )? , ends: text( &made , "expires_at" )?.parse()? } )
 }
 
 /// Has the running host add an app from the text of its `config.yaml`.
@@ -170,158 +170,158 @@ pub fn owner_link( folder: &Path ) -> Result<Link> {
 ///
 /// If the host is not running, or with everything that is wrong in the file.
 pub fn add_app( folder: &Path , file: &str ) -> Result<Added> {
-     let line = format!( "{ADD_APP} {}" , Json::from( file ) );
-     if line.len() as u64 >= LONGEST_LINE {
-          bail!( "the file is too large for an app's settings" );
-     }
-     let Json::Object( answer ) = ask( folder , &line )? else {
-          bail!( "the host could not add the app. Its log says why" );
-     };
-     if answer.contains_key( "problems" ) {
-          bail!(
-               "nothing was changed, because the file is wrong:\n  {}" ,
-               texts( &answer , "problems" )?.join( "\n  " )
-          );
-     }
-     Ok( Added {
-          name: text( &answer , "name" )? ,
-          slug: text( &answer , "slug" )? ,
-          replaced: answer.get( "replaced" ) == Some( &Json::Bool( true ) ) ,
-          collections: texts( &answer , "collections" )? ,
-     } )
+	let line = format!( "{ADD_APP} {}" , Json::from( file ) );
+	if line.len() as u64 >= LONGEST_LINE {
+		bail!( "the file is too large for an app's settings" );
+	}
+	let Json::Object( answer ) = ask( folder , &line )? else {
+		bail!( "the host could not add the app. Its log says why" );
+	};
+	if answer.contains_key( "problems" ) {
+		bail!(
+			"nothing was changed, because the file is wrong:\n  {}" ,
+			texts( &answer , "problems" )?.join( "\n  " )
+		);
+	}
+	Ok( Added {
+		name: text( &answer , "name" )? ,
+		slug: text( &answer , "slug" )? ,
+		replaced: answer.get( "replaced" ) == Some( &Json::Bool( true ) ) ,
+		collections: texts( &answer , "collections" )? ,
+	} )
 }
 
 /// Sends one line to the running host and reads the one it answers with.
 fn ask( folder: &Path , line: &str ) -> Result<Json> {
-     let mut stream = match UnixStream::connect( folder.join( SOCKET ) ) {
-          Err( error )
-               if matches!( error.kind() , ErrorKind::NotFound | ErrorKind::ConnectionRefused ) =>
-          {
-               bail!( "the host is not running. Start it first" )
-          }
-          other => other.context( "the host's control socket" )? ,
-     };
-     stream.set_read_timeout( Some( PATIENCE ) )?;
-     stream.set_write_timeout( Some( PATIENCE ) )?;
-     writeln!( stream , "{line}" )?;
-     let mut answer = String::new();
-     BufReader::new( stream.take( LONGEST_LINE ) ).read_line( &mut answer )?;
-     Ok( Json::parse( answer.as_bytes() ).unwrap_or( Json::Null ) )
+	let mut stream = match UnixStream::connect( folder.join( SOCKET ) ) {
+		Err( error )
+			if matches!( error.kind() , ErrorKind::NotFound | ErrorKind::ConnectionRefused ) =>
+		{
+			bail!( "the host is not running. Start it first" )
+		}
+		other => other.context( "the host's control socket" )? ,
+	};
+	stream.set_read_timeout( Some( PATIENCE ) )?;
+	stream.set_write_timeout( Some( PATIENCE ) )?;
+	writeln!( stream , "{line}" )?;
+	let mut answer = String::new();
+	BufReader::new( stream.take( LONGEST_LINE ) ).read_line( &mut answer )?;
+	Ok( Json::parse( answer.as_bytes() ).unwrap_or( Json::Null ) )
 }
 
 fn other_version( name: &str ) -> anyhow::Error {
-     anyhow!( "the host gave no {name}. It may be of another version than this command" )
+	anyhow!( "the host gave no {name}. It may be of another version than this command" )
 }
 
 fn text( answer: &Object , name: &str ) -> Result<String> {
-     match answer.get( name ) {
-          Some( Json::Text( text ) ) => Ok( text.clone() ) ,
-          _ => Err( other_version( name ) ) ,
-     }
+	match answer.get( name ) {
+		Some( Json::Text( text ) ) => Ok( text.clone() ) ,
+		_ => Err( other_version( name ) ) ,
+	}
 }
 
 fn texts( answer: &Object , name: &str ) -> Result<Vec<String>> {
-     let Some( Json::List( list ) ) = answer.get( name ) else { return Err( other_version( name ) ) };
-     let texts = list.iter().map( |one| match one {
-          Json::Text( text ) => Ok( text.clone() ) ,
-          _ => Err( other_version( name ) ) ,
-     } );
-     texts.collect()
+	let Some( Json::List( list ) ) = answer.get( name ) else { return Err( other_version( name ) ) };
+	let texts = list.iter().map( |one| match one {
+		Json::Text( text ) => Ok( text.clone() ) ,
+		_ => Err( other_version( name ) ) ,
+	} );
+	texts.collect()
 }
 
 #[ cfg( test ) ]
 mod tests {
-     use std::os::unix::fs::symlink;
+	use std::os::unix::fs::symlink;
 
-     use tempfile::TempDir;
+	use tempfile::TempDir;
 
-     use super::*;
+	use super::*;
 
-     /// The path of a socket has to be short, and the usual folder for temporary
-     /// files on macOS is not.
-     fn short_folder() -> TempDir {
-          tempfile::Builder::new().prefix( "host-test-" ).tempdir_in( "/tmp" ).unwrap()
-     }
+	/// The path of a socket has to be short, and the usual folder for temporary
+	/// files on macOS is not.
+	fn short_folder() -> TempDir {
+		tempfile::Builder::new().prefix( "host-test-" ).tempdir_in( "/tmp" ).unwrap()
+	}
 
-     fn mode( path: &Path ) -> u32 {
-          fs::metadata( path ).unwrap().mode() & 0o777
-     }
+	fn mode( path: &Path ) -> u32 {
+		fs::metadata( path ).unwrap().mode() & 0o777
+	}
 
-     #[ test ]
-     fn commands_over_the_socket() {
-          let short = short_folder();
-          let folder = short.path().join( "control" );
-          let not_running = |folder: &Path| {
-               let error = owner_link( folder ).unwrap_err().to_string();
-               assert!( error.contains( "not running" ) , "{error}" );
-          };
-          not_running( &folder );
-          let want = Link {
-               address: "https://lambda.example.com/_host/sign-in#link=a".to_owned() ,
-               ends: "2026-12-22T12:00:00Z".parse().unwrap() ,
-          };
-          let broken = Arc::new( AtomicBool::new( false ) );
-          let ( made , fails ) = ( want.clone() , Arc::clone( &broken ) );
-          let control = listen( &folder , move |command| match command {
-               _ if fails.load( Ordering::Acquire ) => Err( anyhow!( "private" ) ) ,
-               Command::OwnerLink => Ok( made.clone().into() ) ,
-               Command::AddApp( file ) if file == "wrong" => {
-                    Ok( Json::object( [ ( "problems" , vec![ "line 1: a" , "line 2: b" ].into() ) ] ) )
-               }
-               Command::AddApp( file ) => {
-                    let collections = vec![ "home/cards".to_owned() ];
-                    Ok( Added { name: file , slug: "todo".to_owned() , replaced: true , collections }
-                         .into() )
-               }
-          } )
-          .unwrap();
-          assert_eq!( ( mode( &folder ) , mode( &folder.join( SOCKET ) ) ) , ( 0o700 , 0o600 ) );
-          assert_eq!( owner_link( &folder ).unwrap() , want );
-          // A file with several lines is still one line on the socket.
-          let file = "name: Todo\npages:\n  /: \"a\"\n";
-          let added = add_app( &folder , file ).unwrap();
-          assert_eq!( ( added.name.as_str() , added.replaced ) , ( file , true ) );
-          assert_eq!( added.collections , [ "home/cards" ] );
-          let wrong = add_app( &folder , "wrong" ).unwrap_err().to_string();
-          assert!( wrong.ends_with( ":\n  line 1: a\n  line 2: b" ) , "{wrong}" );
-          assert!( add_app( &folder , &"a".repeat( 1_000_000 ) ).is_err() );
-          // Something else on the socket gets nothing, and does not stop it.
-          let mut other = UnixStream::connect( folder.join( SOCKET ) ).unwrap();
-          other.write_all( b"other\n" ).unwrap();
-          let mut text = String::new();
-          other.read_to_string( &mut text ).unwrap();
-          assert_eq!( text , "" );
-          broken.store( true , Ordering::Release );
-          assert!( !owner_link( &folder ).unwrap_err().to_string().contains( "private" ) );
-          assert!( !add_app( &folder , file ).unwrap_err().to_string().contains( "private" ) );
-          drop( control );
-          assert!( !folder.join( SOCKET ).exists() );
-          not_running( &folder );
-     }
+	#[ test ]
+	fn commands_over_the_socket() {
+		let short = short_folder();
+		let folder = short.path().join( "control" );
+		let not_running = |folder: &Path| {
+			let error = owner_link( folder ).unwrap_err().to_string();
+			assert!( error.contains( "not running" ) , "{error}" );
+		};
+		not_running( &folder );
+		let want = Link {
+			address: "https://lambda.example.com/_host/sign-in#link=a".to_owned() ,
+			ends: "2026-12-22T12:00:00Z".parse().unwrap() ,
+		};
+		let broken = Arc::new( AtomicBool::new( false ) );
+		let ( made , fails ) = ( want.clone() , Arc::clone( &broken ) );
+		let control = listen( &folder , move |command| match command {
+			_ if fails.load( Ordering::Acquire ) => Err( anyhow!( "private" ) ) ,
+			Command::OwnerLink => Ok( made.clone().into() ) ,
+			Command::AddApp( file ) if file == "wrong" => {
+				Ok( Json::object( [ ( "problems" , vec![ "line 1: a" , "line 2: b" ].into() ) ] ) )
+			}
+			Command::AddApp( file ) => {
+				let collections = vec![ "home/cards".to_owned() ];
+				Ok( Added { name: file , slug: "todo".to_owned() , replaced: true , collections }
+					.into() )
+			}
+		} )
+		.unwrap();
+		assert_eq!( ( mode( &folder ) , mode( &folder.join( SOCKET ) ) ) , ( 0o700 , 0o600 ) );
+		assert_eq!( owner_link( &folder ).unwrap() , want );
+		// A file with several lines is still one line on the socket.
+		let file = "name: Todo\npages:\n  /: \"a\"\n";
+		let added = add_app( &folder , file ).unwrap();
+		assert_eq!( ( added.name.as_str() , added.replaced ) , ( file , true ) );
+		assert_eq!( added.collections , [ "home/cards" ] );
+		let wrong = add_app( &folder , "wrong" ).unwrap_err().to_string();
+		assert!( wrong.ends_with( ":\n  line 1: a\n  line 2: b" ) , "{wrong}" );
+		assert!( add_app( &folder , &"a".repeat( 1_000_000 ) ).is_err() );
+		// Something else on the socket gets nothing, and does not stop it.
+		let mut other = UnixStream::connect( folder.join( SOCKET ) ).unwrap();
+		other.write_all( b"other\n" ).unwrap();
+		let mut text = String::new();
+		other.read_to_string( &mut text ).unwrap();
+		assert_eq!( text , "" );
+		broken.store( true , Ordering::Release );
+		assert!( !owner_link( &folder ).unwrap_err().to_string().contains( "private" ) );
+		assert!( !add_app( &folder , file ).unwrap_err().to_string().contains( "private" ) );
+		drop( control );
+		assert!( !folder.join( SOCKET ).exists() );
+		not_running( &folder );
+	}
 
-     #[ test ]
-     fn a_socket_left_behind_is_no_problem() {
-          let folder = short_folder();
-          fs::set_permissions( folder.path() , Permissions::from_mode( 0o700 ) ).unwrap();
-          fs::write( folder.path().join( SOCKET ) , "" ).unwrap();
-          assert!( owner_link( folder.path() ).is_err() );
-          drop( listen( folder.path() , |_| Err( anyhow!( "no" ) ) ).unwrap() );
-     }
+	#[ test ]
+	fn a_socket_left_behind_is_no_problem() {
+		let folder = short_folder();
+		fs::set_permissions( folder.path() , Permissions::from_mode( 0o700 ) ).unwrap();
+		fs::write( folder.path().join( SOCKET ) , "" ).unwrap();
+		assert!( owner_link( folder.path() ).is_err() );
+		drop( listen( folder.path() , |_| Err( anyhow!( "no" ) ) ).unwrap() );
+	}
 
-     #[ test ]
-     fn a_folder_that_others_can_enter_is_refused() {
-          let folder = short_folder();
-          let refused = |folder: &Path , says: &str| {
-               let error = listen( folder , |_| Err( anyhow!( "no" ) ) ).unwrap_err().to_string();
-               assert!( error.contains( says ) , "{error}" );
-          };
-          fs::set_permissions( folder.path() , Permissions::from_mode( 0o755 ) ).unwrap();
-          refused( folder.path() , "others can enter" );
-          fs::set_permissions( folder.path() , Permissions::from_mode( 0o700 ) ).unwrap();
-          let other = short_folder();
-          let link = other.path().join( "link" );
-          symlink( folder.path() , &link ).unwrap();
-          refused( &link , "others can enter" );
-          refused( &folder.path().join( "a".repeat( 100 ) ) , "shorter" );
-     }
+	#[ test ]
+	fn a_folder_that_others_can_enter_is_refused() {
+		let folder = short_folder();
+		let refused = |folder: &Path , says: &str| {
+			let error = listen( folder , |_| Err( anyhow!( "no" ) ) ).unwrap_err().to_string();
+			assert!( error.contains( says ) , "{error}" );
+		};
+		fs::set_permissions( folder.path() , Permissions::from_mode( 0o755 ) ).unwrap();
+		refused( folder.path() , "others can enter" );
+		fs::set_permissions( folder.path() , Permissions::from_mode( 0o700 ) ).unwrap();
+		let other = short_folder();
+		let link = other.path().join( "link" );
+		symlink( folder.path() , &link ).unwrap();
+		refused( &link , "others can enter" );
+		refused( &folder.path().join( "a".repeat( 100 ) ) , "shorter" );
+	}
 }

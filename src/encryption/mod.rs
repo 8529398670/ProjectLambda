@@ -11,14 +11,14 @@ mod uuid;
 mod tests;
 
 pub use hashes::{
-     SecretHash , csrf_token , file_tag , good_csrf_token , hash_doc_id , page_file_secret ,
-     read_page_file_secret ,
+	SecretHash , csrf_token , file_tag , good_csrf_token , hash_doc_id , page_file_secret ,
+	read_page_file_secret ,
 };
 pub use sealing::{
-     CannotOpen , open_body , open_record , seal_body , seal_record , unwrap_doc_key , wrap_doc_key ,
+	CannotOpen , open_body , open_record , seal_body , seal_record , unwrap_doc_key , wrap_doc_key ,
 };
 pub use subkeys::{
-     CsrfKey , DocIdKey , DocKey , HostKeys , InstanceKeys , Key , PageFileKey , RecordKey , WrapKey ,
+	CsrfKey , DocIdKey , DocKey , HostKeys , InstanceKeys , Key , PageFileKey , RecordKey , WrapKey ,
 };
 pub use uuid::{ NotUuid , Uuid };
 
@@ -32,7 +32,7 @@ pub const KEY_SIZE: usize = 32;
 /// If the system has no randomness to give. Nothing may go on without it.
 #[ must_use ]
 pub fn random<const SIZE: usize>() -> [ u8; SIZE ] {
-     let mut bytes = [ 0; SIZE ];
-     getrandom::fill( &mut bytes ).expect( "the system gives randomness" );
-     bytes
+	let mut bytes = [ 0; SIZE ];
+	getrandom::fill( &mut bytes ).expect( "the system gives randomness" );
+	bytes
 }

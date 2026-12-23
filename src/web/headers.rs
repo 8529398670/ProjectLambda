@@ -7,14 +7,14 @@ use crate::config::Settings;
 /// an answer that is an error has them too.
 #[ derive( Clone , Copy , Debug , PartialEq , Eq ) ]
 pub enum PathKind<'a> {
-     /// The shell's one HTML file, at every address of an app.
-     ShellPage ,
-     ShellFile ,
-     Library ,
-     /// With the start of its address, up to and including the / after its secret.
-     PageFile( &'a str ) ,
-     /// The API, the health check, and everything unknown under /_host/.
-     Other ,
+	/// The shell's one HTML file, at every address of an app.
+	ShellPage ,
+	ShellFile ,
+	Library ,
+	/// With the start of its address, up to and including the / after its secret.
+	PageFile( &'a str ) ,
+	/// The API, the health check, and everything unknown under /_host/.
+	Other ,
 }
 
 pub const HOST_PREFIX: &str = "/_host/";
@@ -29,120 +29,120 @@ const FILES_PREFIX: &str = "/_host/files/";
 const SHELL_PAGES: [ &str; 3 ] = [ "/_host/sign-in" , "/_host/setup" , "/_host/account" ];
 
 pub fn kind_of( path: &str ) -> PathKind<'_> {
-     if path == "/_host" {
-          PathKind::Other
-     } else if !path.starts_with( HOST_PREFIX ) || SHELL_PAGES.contains( &path ) {
-          PathKind::ShellPage
-     } else if path.starts_with( SHELL_PREFIX ) {
-          PathKind::ShellFile
-     } else if path.starts_with( LIBRARY_PREFIX ) {
-          PathKind::Library
-     } else {
-          page_files( path ).map_or( PathKind::Other , PathKind::PageFile )
-     }
+	if path == "/_host" {
+		PathKind::Other
+	} else if !path.starts_with( HOST_PREFIX ) || SHELL_PAGES.contains( &path ) {
+		PathKind::ShellPage
+	} else if path.starts_with( SHELL_PREFIX ) {
+		PathKind::ShellFile
+	} else if path.starts_with( LIBRARY_PREFIX ) {
+		PathKind::Library
+	} else {
+		page_files( path ).map_or( PathKind::Other , PathKind::PageFile )
+	}
 }
 
 /// The secret goes into a header, so nothing but the characters it can have may
 /// pass. Whether it is a real one is checked when the file is served.
 fn page_files( path: &str ) -> Option<&str> {
-     let ( secret , _ ) = path.strip_prefix( FILES_PREFIX )?.split_once( '/' )?;
-     let good = |byte: u8| byte.is_ascii_alphanumeric() || matches!( byte , b'-' | b'_' );
-     ( ( 1..=128 ).contains( &secret.len() ) && secret.bytes().all( good ) )
-          .then( || &path[ ..=FILES_PREFIX.len() + secret.len() ] )
+	let ( secret , _ ) = path.strip_prefix( FILES_PREFIX )?.split_once( '/' )?;
+	let good = |byte: u8| byte.is_ascii_alphanumeric() || matches!( byte , b'-' | b'_' );
+	( ( 1..=128 ).contains( &secret.len() ) && secret.bytes().all( good ) )
+		.then( || &path[ ..=FILES_PREFIX.len() + secret.len() ] )
 }
 
 /// Puts on an answer everything that depends only on its address.
 pub fn set_headers( headers: &mut HeaderMap , path: &str , settings: &Settings ) {
-     let kind = kind_of( path );
-     let mut set = |name: &'static str , value: &str| {
-          // The address was checked at the start and the path just now.
-          let value = HeaderValue::from_str( value ).expect( "every value is plain text" );
-          headers.insert( HeaderName::from_static( name ) , value );
-     };
+	let kind = kind_of( path );
+	let mut set = |name: &'static str , value: &str| {
+		// The address was checked at the start and the path just now.
+		let value = HeaderValue::from_str( value ).expect( "every value is plain text" );
+		headers.insert( HeaderName::from_static( name ) , value );
+	};
 
-     set( "x-content-type-options" , "nosniff" );
-     set( "x-robots-tag" , "noindex, nofollow" );
-     set( "referrer-policy" , "no-referrer" );
-     if settings.https {
-          // One year, and not for other names: the domain is shared with other apps.
-          set( "strict-transport-security" , "max-age=31536000" );
-     }
+	set( "x-content-type-options" , "nosniff" );
+	set( "x-robots-tag" , "noindex, nofollow" );
+	set( "referrer-policy" , "no-referrer" );
+	if settings.https {
+		// One year, and not for other names: the domain is shared with other apps.
+		set( "strict-transport-security" , "max-age=31536000" );
+	}
 
-     let address = &settings.address;
-     match kind {
-          PathKind::ShellPage => {
-               set( "content-security-policy" , &shell_policy( address ) );
-               set(
-                    "permissions-policy" ,
-                    "camera=(), microphone=(), geolocation=(), payment=(), usb=()" ,
-               );
-          }
-          PathKind::PageFile( files ) => {
-               set( "content-security-policy" , &page_policy( address , files ) );
-          }
-          // None of these is a page. If one is opened as if it were, it can do nothing.
-          _ => set( "content-security-policy" , "default-src 'none'; frame-ancestors 'none'" ) ,
-     }
+	let address = &settings.address;
+	match kind {
+		PathKind::ShellPage => {
+			set( "content-security-policy" , &shell_policy( address ) );
+			set(
+				"permissions-policy" ,
+				"camera=(), microphone=(), geolocation=(), payment=(), usb=()" ,
+			);
+		}
+		PathKind::PageFile( files ) => {
+			set( "content-security-policy" , &page_policy( address , files ) );
+		}
+		// None of these is a page. If one is opened as if it were, it can do nothing.
+		_ => set( "content-security-policy" , "default-src 'none'; frame-ancestors 'none'" ) ,
+	}
 
-     if !matches!( kind , PathKind::PageFile( _ ) ) {
-          set( "x-frame-options" , "DENY" );
-     }
+	if !matches!( kind , PathKind::PageFile( _ ) ) {
+		set( "x-frame-options" , "DENY" );
+	}
 
-     // A locked page has no origin of its own, so to the browser even its own files
-     // come from another site.
-     if matches!( kind , PathKind::PageFile( _ ) | PathKind::Library ) {
-          set( "access-control-allow-origin" , "*" );
-          set( "cross-origin-resource-policy" , "cross-origin" );
-     } else {
-          set( "cross-origin-resource-policy" , "same-origin" );
-     }
+	// A locked page has no origin of its own, so to the browser even its own files
+	// come from another site.
+	if matches!( kind , PathKind::PageFile( _ ) | PathKind::Library ) {
+		set( "access-control-allow-origin" , "*" );
+		set( "cross-origin-resource-policy" , "cross-origin" );
+	} else {
+		set( "cross-origin-resource-policy" , "same-origin" );
+	}
 
-     // Cloudflare adds scripts of its own to HTML unless it is told not to.
-     match kind {
-          PathKind::ShellPage | PathKind::Other => {
-               set( "cache-control" , "private, no-store, no-transform" );
-          }
-          PathKind::Library if path.starts_with( FONTS_PREFIX ) => {
-               set( "cache-control" , "private, max-age=31536000, immutable, no-transform" );
-          }
-          _ => set( "cache-control" , "private, no-cache, no-transform" ) ,
-     }
+	// Cloudflare adds scripts of its own to HTML unless it is told not to.
+	match kind {
+		PathKind::ShellPage | PathKind::Other => {
+			set( "cache-control" , "private, no-store, no-transform" );
+		}
+		PathKind::Library if path.starts_with( FONTS_PREFIX ) => {
+			set( "cache-control" , "private, max-age=31536000, immutable, no-transform" );
+		}
+		_ => set( "cache-control" , "private, no-cache, no-transform" ) ,
+	}
 }
 
 fn shell_policy( address: &str ) -> String {
-     [
-          "default-src 'none'" ,
-          "script-src 'self'" ,
-          "style-src 'self'" ,
-          "img-src 'self' data: blob:" ,
-          "font-src 'self'" ,
-          "connect-src 'self'" ,
-          &format!( "frame-src {address}" ) ,
-          "frame-ancestors 'none'" ,
-          "form-action 'none'" ,
-          "base-uri 'none'" ,
-     ]
-     .join( "; " )
+	[
+		"default-src 'none'" ,
+		"script-src 'self'" ,
+		"style-src 'self'" ,
+		"img-src 'self' data: blob:" ,
+		"font-src 'self'" ,
+		"connect-src 'self'" ,
+		&format!( "frame-src {address}" ) ,
+		"frame-ancestors 'none'" ,
+		"form-action 'none'" ,
+		"base-uri 'none'" ,
+	]
+	.join( "; " )
 }
 
 /// Locks a page by header as well as by its frame's attribute, so its file is
 /// locked too when someone opens its address directly.
 fn page_policy( address: &str , files: &str ) -> String {
-     let own = format!( "{address}{files}" );
-     let library = format!( "{address}{LIBRARY_PREFIX}" );
-     [
-          "sandbox allow-scripts allow-forms allow-modals" ,
-          "default-src 'none'" ,
-          &format!( "script-src {own} {library}" ) ,
-          &format!( "style-src {own} {library}" ) ,
-          &format!( "img-src {own} {library} data: blob:" ) ,
-          &format!( "media-src {own} blob:" ) ,
-          &format!( "font-src {own} {library}" ) ,
-          &format!( "connect-src {own}" ) ,
-          "worker-src blob:" ,
-          "form-action 'none'" ,
-          "base-uri 'none'" ,
-          &format!( "frame-ancestors {address}" ) ,
-     ]
-     .join( "; " )
+	let own = format!( "{address}{files}" );
+	let library = format!( "{address}{LIBRARY_PREFIX}" );
+	[
+		"sandbox allow-scripts allow-forms allow-modals" ,
+		"default-src 'none'" ,
+		&format!( "script-src {own} {library}" ) ,
+		&format!( "style-src {own} {library}" ) ,
+		&format!( "img-src {own} {library} data: blob:" ) ,
+		&format!( "media-src {own} blob:" ) ,
+		&format!( "font-src {own} {library}" ) ,
+		&format!( "connect-src {own}" ) ,
+		"worker-src blob:" ,
+		"form-action 'none'" ,
+		"base-uri 'none'" ,
+		&format!( "frame-ancestors {address}" ) ,
+	]
+	.join( "; " )
 }

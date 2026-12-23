@@ -13,106 +13,106 @@ TRIES = 3
 
 
 class Failure( Exception ):
-     """An error for the caller, in the form the host takes."""
+	"""An error for the caller, in the form the host takes."""
 
-     def __init__( self , code , message , status , details=None ):
-          super().__init__( message )
-          self.error = { "code": code , "message": message , "status": status }
-          if details:
-               self.error[ "details" ] = details
+	def __init__( self , code , message , status , details=None ):
+		super().__init__( message )
+		self.error = { "code": code , "message": message , "status": status }
+		if details:
+			self.error[ "details" ] = details
 
 
 def send( context , verb , given ):
-     """Uses a verb of the host and gives its result."""
-     body = { name: context[ name ] for name in ( "key" , "request_id" , "action_id" ) }
-     request = urllib.request.Request(
-          context[ "address" ] ,
-          data=json.dumps( body | { "verb": verb , "input": given } ).encode() ,
-          headers={ "Content-Type": "application/json" } ,
-     )
-     try:
-          with urllib.request.urlopen( request ) as answer:
-               envelope = json.load( answer )
-     except urllib.error.HTTPError as answer:
-          envelope = json.load( answer )
-     if "error" in envelope:
-          error = envelope[ "error" ]
-          raise Failure( error[ "code" ] , error[ "message" ] , envelope[ "status" ] , error.get( "details" ) )
-     return envelope[ "result" ]
+	"""Uses a verb of the host and gives its result."""
+	body = { name: context[ name ] for name in ( "key" , "request_id" , "action_id" ) }
+	request = urllib.request.Request(
+		context[ "address" ] ,
+		data=json.dumps( body | { "verb": verb , "input": given } ).encode() ,
+		headers={ "Content-Type": "application/json" } ,
+	)
+	try:
+		with urllib.request.urlopen( request ) as answer:
+			envelope = json.load( answer )
+	except urllib.error.HTTPError as answer:
+		envelope = json.load( answer )
+	if "error" in envelope:
+		error = envelope[ "error" ]
+		raise Failure( error[ "code" ] , error[ "message" ] , envelope[ "status" ] , error.get( "details" ) )
+	return envelope[ "result" ]
 
 
 def read_cards( context , wanted ):
-     """Gives the cards of a list in their present order."""
-     cards , cursor = [] , ""
-     while True:
-          given = { "collection": "cards" , "limit": 500 }
-          if cursor:
-               given[ "cursor" ] = cursor
-          part = send( context , "docs.list" , given )
-          cards += [ card for card in part[ "items" ] if card[ "data" ].get( "list" ) == wanted ]
-          cursor = part[ "next" ]
-          if not cursor:
-               # The page has the same rule for two cards with one number.
-               return sorted( cards , key=lambda card: ( order_of( card ) , card[ "id" ] ) )
+	"""Gives the cards of a list in their present order."""
+	cards , cursor = [] , ""
+	while True:
+		given = { "collection": "cards" , "limit": 500 }
+		if cursor:
+			given[ "cursor" ] = cursor
+		part = send( context , "docs.list" , given )
+		cards += [ card for card in part[ "items" ] if card[ "data" ].get( "list" ) == wanted ]
+		cursor = part[ "next" ]
+		if not cursor:
+			# The page has the same rule for two cards with one number.
+			return sorted( cards , key=lambda card: ( order_of( card ) , card[ "id" ] ) )
 
 
 def order_of( card ):
-     """Gives 0 for one without a number, because any page or lambda can write a card."""
-     order = card[ "data" ].get( "order" )
-     return order if isinstance( order , ( int , float ) ) else 0
+	"""Gives 0 for one without a number, because any page or lambda can write a card."""
+	order = card[ "data" ].get( "order" )
+	return order if isinstance( order , ( int , float ) ) else 0
 
 
 def key_of( by ):
-     if by == "title":
-          return lambda card: str( card[ "data" ].get( "title" ) or "" ).casefold()
-     return lambda card: bool( card[ "data" ].get( "done" ) )
+	if by == "title":
+		return lambda card: str( card[ "data" ].get( "title" ) or "" ).casefold()
+	return lambda card: bool( card[ "data" ].get( "done" ) )
 
 
 def sort( context , wanted , by ):
-     """Sorts the list and gives the number of cards with a new place."""
-     cards = read_cards( context , wanted )
-     ordered = sorted( cards , key=key_of( by ) )
-     if ordered == cards:
-          return 0
-     changes = []
-     for number , card in enumerate( ordered , start=1 ):
-          if card[ "data" ].get( "order" ) != number * STEP:
-               given = {
-                    "collection": "cards" ,
-                    "id": card[ "id" ] ,
-                    "fields": { "order": number * STEP } ,
-                    "base_revision": card[ "revision" ] ,
-               }
-               changes.append( { "verb": "docs.set" , "input": given } )
-     for start in range( 0 , len( changes ) , BATCH ):
-          send( context , "docs.batch" , { "changes": changes[ start : start + BATCH ] } )
-     return len( changes )
+	"""Sorts the list and gives the number of cards with a new place."""
+	cards = read_cards( context , wanted )
+	ordered = sorted( cards , key=key_of( by ) )
+	if ordered == cards:
+		return 0
+	changes = []
+	for number , card in enumerate( ordered , start=1 ):
+		if card[ "data" ].get( "order" ) != number * STEP:
+			given = {
+				"collection": "cards" ,
+				"id": card[ "id" ] ,
+				"fields": { "order": number * STEP } ,
+				"base_revision": card[ "revision" ] ,
+			}
+			changes.append( { "verb": "docs.set" , "input": given } )
+	for start in range( 0 , len( changes ) , BATCH ):
+		send( context , "docs.batch" , { "changes": changes[ start : start + BATCH ] } )
+	return len( changes )
 
 
 def run( given , context ):
-     wanted , by = given.get( "list" ) , given.get( "by" )
-     if not isinstance( wanted , str ) or not wanted:
-          raise Failure( "bad_input" , "list must be the ID of a list." , 400 , { "field": "list" } )
-     if by not in ( "title" , "done" ):
-          raise Failure( "bad_input" , "by must be title or done." , 400 , { "field": "by" } )
-     for _ in range( TRIES ):
-          try:
-               return { "moved": sort( context , wanted , by ) }
-          except Failure as failure:
-               # Someone changed a card after it was read here.
-               if failure.error[ "code" ] != "changed":
-                    raise
-     raise Failure( "busy" , "The cards kept changing. Try again." , 409 )
+	wanted , by = given.get( "list" ) , given.get( "by" )
+	if not isinstance( wanted , str ) or not wanted:
+		raise Failure( "bad_input" , "list must be the ID of a list." , 400 , { "field": "list" } )
+	if by not in ( "title" , "done" ):
+		raise Failure( "bad_input" , "by must be title or done." , 400 , { "field": "by" } )
+	for _ in range( TRIES ):
+		try:
+			return { "moved": sort( context , wanted , by ) }
+		except Failure as failure:
+			# Someone changed a card after it was read here.
+			if failure.error[ "code" ] != "changed":
+				raise
+	raise Failure( "busy" , "The cards kept changing. Try again." , 409 )
 
 
 def main():
-     got = json.load( sys.stdin )
-     try:
-          answer = { "result": run( got[ "input" ] , got[ "context" ] ) }
-     except Failure as failure:
-          answer = { "error": failure.error }
-     json.dump( answer , sys.stdout )
+	got = json.load( sys.stdin )
+	try:
+		answer = { "result": run( got[ "input" ] , got[ "context" ] ) }
+	except Failure as failure:
+		answer = { "error": failure.error }
+	json.dump( answer , sys.stdout )
 
 
 if __name__ == "__main__":
-     main()
+	main()

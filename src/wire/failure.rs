@@ -8,196 +8,196 @@ use crate::json::{ Json , Object };
 /// and never holds a path, a secret or anything from inside.
 #[ derive( Clone , Debug , PartialEq , Eq ) ]
 pub struct Failure {
-     pub status: u16 ,
-     /// The host's own ones are fixed. A lambda can give any.
-     pub code: Cow<'static , str> ,
-     pub message: String ,
-     pub source: &'static str ,
-     pub details: Object ,
-     /// In whole seconds.
-     pub retry_after: Option<u64> ,
+	pub status: u16 ,
+	/// The host's own ones are fixed. A lambda can give any.
+	pub code: Cow<'static , str> ,
+	pub message: String ,
+	pub source: &'static str ,
+	pub details: Object ,
+	/// In whole seconds.
+	pub retry_after: Option<u64> ,
 }
 
 impl fmt::Display for Failure {
-     fn fmt( &self , out: &mut fmt::Formatter<'_> ) -> fmt::Result {
-          write!( out , "{}: {}" , self.code , self.message )
-     }
+	fn fmt( &self , out: &mut fmt::Formatter<'_> ) -> fmt::Result {
+		write!( out , "{}: {}" , self.code , self.message )
+	}
 }
 
 impl std::error::Error for Failure {}
 
 impl Failure {
-     fn new( status: u16 , code: &'static str , message: &str ) -> Self {
-          let ( code , message , details ) = ( code.into() , message.to_owned() , Object::new() );
-          Self { status , code , message , source: "host" , details , retry_after: None }
-     }
+	fn new( status: u16 , code: &'static str , message: &str ) -> Self {
+		let ( code , message , details ) = ( code.into() , message.to_owned() , Object::new() );
+		Self { status , code , message , source: "host" , details , retry_after: None }
+	}
 
-     /// Adds one of the details.
-     #[ must_use ]
-     pub fn with( mut self , name: &str , value: impl Into<Json> ) -> Self {
-          self.details.insert( name.to_owned() , value.into() );
-          self
-     }
+	/// Adds one of the details.
+	#[ must_use ]
+	pub fn with( mut self , name: &str , value: impl Into<Json> ) -> Self {
+		self.details.insert( name.to_owned() , value.into() );
+		self
+	}
 
-     /// An error that a lambda gave itself.
-     #[ must_use ]
-     pub fn by_lambda( status: u16 , code: String , message: String , details: Object ) -> Self {
-          let code = code.into();
-          Self { status , code , message , source: "lambda" , details , retry_after: None }
-     }
+	/// An error that a lambda gave itself.
+	#[ must_use ]
+	pub fn by_lambda( status: u16 , code: String , message: String , details: Object ) -> Self {
+		let code = code.into();
+		Self { status , code , message , source: "lambda" , details , retry_after: None }
+	}
 
-     /// Says that the lambda is to blame, and not the host.
-     #[ must_use ]
-     pub fn from_lambda( self ) -> Self {
-          Self { source: "lambda" , ..self }
-     }
+	/// Says that the lambda is to blame, and not the host.
+	#[ must_use ]
+	pub fn from_lambda( self ) -> Self {
+		Self { source: "lambda" , ..self }
+	}
 
-     /// For something that is not a valid request at all.
-     #[ must_use ]
-     pub fn bad_request( message: &str ) -> Self {
-          Self::new( 400 , "bad_request" , message )
-     }
+	/// For something that is not a valid request at all.
+	#[ must_use ]
+	pub fn bad_request( message: &str ) -> Self {
+		Self::new( 400 , "bad_request" , message )
+	}
 
-     /// For a field that a verb refuses.
-     #[ must_use ]
-     pub fn bad_input( field: &str , message: &str ) -> Self {
-          Self::new( 400 , "bad_input" , message ).with( "field" , field )
-     }
+	/// For a field that a verb refuses.
+	#[ must_use ]
+	pub fn bad_input( field: &str , message: &str ) -> Self {
+		Self::new( 400 , "bad_input" , message ).with( "field" , field )
+	}
 
-     #[ must_use ]
-     pub fn not_supported( message: &str ) -> Self {
-          Self::new( 400 , "not_supported" , message )
-     }
+	#[ must_use ]
+	pub fn not_supported( message: &str ) -> Self {
+		Self::new( 400 , "not_supported" , message )
+	}
 
-     #[ must_use ]
-     pub fn not_signed_in() -> Self {
-          Self::new( 401 , "not_signed_in" , "You are not signed in." )
-     }
+	#[ must_use ]
+	pub fn not_signed_in() -> Self {
+		Self::new( 401 , "not_signed_in" , "You are not signed in." )
+	}
 
-     /// The one answer for a key that is unknown, ended or expired.
-     #[ must_use ]
-     pub fn key_expired() -> Self {
-          Self::new( 401 , "key_expired" , "The key has ended." )
-     }
+	/// The one answer for a key that is unknown, ended or expired.
+	#[ must_use ]
+	pub fn key_expired() -> Self {
+		Self::new( 401 , "key_expired" , "The key has ended." )
+	}
 
-     #[ must_use ]
-     pub fn not_allowed( message: &str ) -> Self {
-          Self::new( 403 , "not_allowed" , message )
-     }
+	#[ must_use ]
+	pub fn not_allowed( message: &str ) -> Self {
+		Self::new( 403 , "not_allowed" , message )
+	}
 
-     /// For a collection or lambda that the page or lambda does not list.
-     #[ must_use ]
-     pub fn not_listed( name: &str ) -> Self {
-          let message = format!( "This page or lambda does not list {name}." );
-          Self::new( 403 , "not_listed" , &message ).with( "name" , name )
-     }
+	/// For a collection or lambda that the page or lambda does not list.
+	#[ must_use ]
+	pub fn not_listed( name: &str ) -> Self {
+		let message = format!( "This page or lambda does not list {name}." );
+		Self::new( 403 , "not_listed" , &message ).with( "name" , name )
+	}
 
-     #[ must_use ]
-     pub fn wrong_origin() -> Self {
-          Self::new( 403 , "wrong_origin" , "The request came from another site." )
-     }
+	#[ must_use ]
+	pub fn wrong_origin() -> Self {
+		Self::new( 403 , "wrong_origin" , "The request came from another site." )
+	}
 
-     #[ must_use ]
-     pub fn bad_csrf() -> Self {
-          Self::new( 403 , "bad_csrf" , "The page is out of date. Load it again." )
-     }
+	#[ must_use ]
+	pub fn bad_csrf() -> Self {
+		Self::new( 403 , "bad_csrf" , "The page is out of date. Load it again." )
+	}
 
-     #[ must_use ]
-     pub fn not_found( message: &str ) -> Self {
-          Self::new( 404 , "not_found" , message )
-     }
+	#[ must_use ]
+	pub fn not_found( message: &str ) -> Self {
+		Self::new( 404 , "not_found" , message )
+	}
 
-     #[ must_use ]
-     pub fn unknown_verb() -> Self {
-          Self::new( 404 , "unknown_verb" , "The host has no such verb." )
-     }
+	#[ must_use ]
+	pub fn unknown_verb() -> Self {
+		Self::new( 404 , "unknown_verb" , "The host has no such verb." )
+	}
 
-     #[ must_use ]
-     pub fn not_post() -> Self {
-          Self::new( 405 , "not_post" , "This address takes only POST." )
-     }
+	#[ must_use ]
+	pub fn not_post() -> Self {
+		Self::new( 405 , "not_post" , "This address takes only POST." )
+	}
 
-     #[ must_use ]
-     pub fn id_taken() -> Self {
-          Self::new( 409 , "id_taken" , "There is already a doc with this ID." )
-     }
+	#[ must_use ]
+	pub fn id_taken() -> Self {
+		Self::new( 409 , "id_taken" , "There is already a doc with this ID." )
+	}
 
-     /// Gives the revision the doc has now, or none if there is no such doc.
-     #[ must_use ]
-     pub fn changed( revision: Option<u64> ) -> Self {
-          let failure = Self::new( 412 , "changed" , "The doc changed since it was read." );
-          match revision {
-               Some( revision ) => failure.with( "revision" , revision ) ,
-               None => failure ,
-          }
-     }
+	/// Gives the revision the doc has now, or none if there is no such doc.
+	#[ must_use ]
+	pub fn changed( revision: Option<u64> ) -> Self {
+		let failure = Self::new( 412 , "changed" , "The doc changed since it was read." );
+		match revision {
+			Some( revision ) => failure.with( "revision" , revision ) ,
+			None => failure ,
+		}
+	}
 
-     /// Gives the limit and the size that was sent.
-     #[ must_use ]
-     pub fn too_big( limit: u64 , size: u64 ) -> Self {
-          let failure = Self::new( 413 , "too_big" , "That is larger than the host takes." );
-          failure.with( "limit" , limit ).with( "size" , size )
-     }
+	/// Gives the limit and the size that was sent.
+	#[ must_use ]
+	pub fn too_big( limit: u64 , size: u64 ) -> Self {
+		let failure = Self::new( 413 , "too_big" , "That is larger than the host takes." );
+		failure.with( "limit" , limit ).with( "size" , size )
+	}
 
-     /// Says when to try again, rounded up to whole seconds.
-     #[ must_use ]
-     pub fn too_many_requests( wait: Duration ) -> Self {
-          let mut failure =
-               Self::new( 429 , "too_many_requests" , "Too many requests. Wait a moment." );
-          let more = u64::from( wait.subsec_nanos() > 0 );
-          failure.retry_after = Some( ( wait.as_secs() + more ).max( 1 ) );
-          failure
-     }
+	/// Says when to try again, rounded up to whole seconds.
+	#[ must_use ]
+	pub fn too_many_requests( wait: Duration ) -> Self {
+		let mut failure =
+			Self::new( 429 , "too_many_requests" , "Too many requests. Wait a moment." );
+		let more = u64::from( wait.subsec_nanos() > 0 );
+		failure.retry_after = Some( ( wait.as_secs() + more ).max( 1 ) );
+		failure
+	}
 
-     /// Says nothing about what went wrong. The log does.
-     #[ must_use ]
-     pub fn host_failed() -> Self {
-          Self::new( 500 , "host_failed" , "Something went wrong in the host." )
-     }
+	/// Says nothing about what went wrong. The log does.
+	#[ must_use ]
+	pub fn host_failed() -> Self {
+		Self::new( 500 , "host_failed" , "Something went wrong in the host." )
+	}
 
-     /// For a lambda that ended without an answer. The log says how.
-     #[ must_use ]
-     pub fn lambda_failed() -> Self {
-          Self::new( 500 , "lambda_failed" , "Something went wrong in the lambda." ).from_lambda()
-     }
+	/// For a lambda that ended without an answer. The log says how.
+	#[ must_use ]
+	pub fn lambda_failed() -> Self {
+		Self::new( 500 , "lambda_failed" , "Something went wrong in the lambda." ).from_lambda()
+	}
 
-     /// For an answer of a lambda that is not in the right form. The log says why.
-     #[ must_use ]
-     pub fn bad_lambda_answer() -> Self {
-          let message = "The lambda gave an answer that the host cannot read.";
-          Self::new( 500 , "bad_lambda_answer" , message ).from_lambda()
-     }
+	/// For an answer of a lambda that is not in the right form. The log says why.
+	#[ must_use ]
+	pub fn bad_lambda_answer() -> Self {
+		let message = "The lambda gave an answer that the host cannot read.";
+		Self::new( 500 , "bad_lambda_answer" , message ).from_lambda()
+	}
 
-     #[ must_use ]
-     pub fn timed_out() -> Self {
-          Self::new( 500 , "timed_out" , "It took too long." )
-     }
+	#[ must_use ]
+	pub fn timed_out() -> Self {
+		Self::new( 500 , "timed_out" , "It took too long." )
+	}
 
-     /// The answer to nearly everything until setup is finished.
-     #[ must_use ]
-     pub fn not_set_up() -> Self {
-          let mut failure = Self::new( 503 , "not_set_up" , "This host is not set up yet." );
-          failure.retry_after = Some( 60 );
-          failure
-     }
+	/// The answer to nearly everything until setup is finished.
+	#[ must_use ]
+	pub fn not_set_up() -> Self {
+		let mut failure = Self::new( 503 , "not_set_up" , "This host is not set up yet." );
+		failure.retry_after = Some( 60 );
+		failure
+	}
 
-     #[ must_use ]
-     pub fn out_of_space() -> Self {
-          Self::new( 507 , "out_of_space" , "The host has no room left to save this." )
-     }
+	#[ must_use ]
+	pub fn out_of_space() -> Self {
+		Self::new( 507 , "out_of_space" , "The host has no room left to save this." )
+	}
 
-     pub( super ) fn to_json( &self ) -> Json {
-          let mut object = Object::from( [
-               ( "code".to_owned() , self.code.as_ref().into() ) ,
-               ( "message".to_owned() , self.message.as_str().into() ) ,
-               ( "source".to_owned() , self.source.into() ) ,
-          ] );
-          if !self.details.is_empty() {
-               object.insert( "details".to_owned() , Json::Object( self.details.clone() ) );
-          }
-          if let Some( seconds ) = self.retry_after {
-               object.insert( "retry_after".to_owned() , seconds.into() );
-          }
-          Json::Object( object )
-     }
+	pub( super ) fn to_json( &self ) -> Json {
+		let mut object = Object::from( [
+			( "code".to_owned() , self.code.as_ref().into() ) ,
+			( "message".to_owned() , self.message.as_str().into() ) ,
+			( "source".to_owned() , self.source.into() ) ,
+		] );
+		if !self.details.is_empty() {
+			object.insert( "details".to_owned() , Json::Object( self.details.clone() ) );
+		}
+		if let Some( seconds ) = self.retry_after {
+			object.insert( "retry_after".to_owned() , seconds.into() );
+		}
+		Json::Object( object )
+	}
 }

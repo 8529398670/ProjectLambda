@@ -1,14 +1,10 @@
 root = true
 
-[*.{rs,py,js,css,html}]
-indent_style = space
-indent_size = 5
+[*.{rs,py,js,css,html,sh}]
+indent_style = tab
+tab_width = 5
 
 # Lambdas in Python.
 [main]
-indent_style = space
-indent_size = 5
-
-[*.sh]
 indent_style = tab
 tab_width = 5

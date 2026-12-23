@@ -22,59 +22,59 @@ const PAGE_KEY_LASTS: SignedDuration = SignedDuration::from_mins( 10 );
 /// only a hash of the secret.
 #[ derive( Clone ) ]
 pub struct Credential {
-     pub scope: String ,
-     pub id: Uuid ,
-     secret: [ u8; KEY_SIZE ] ,
+	pub scope: String ,
+	pub id: Uuid ,
+	secret: [ u8; KEY_SIZE ] ,
 }
 
 /// Keeps the secret out of every log.
 impl fmt::Debug for Credential {
-     fn fmt( &self , out: &mut fmt::Formatter<'_> ) -> fmt::Result {
-          out.write_str( "[credential]" )
-     }
+	fn fmt( &self , out: &mut fmt::Formatter<'_> ) -> fmt::Result {
+		out.write_str( "[credential]" )
+	}
 }
 
 impl Credential {
-     /// Makes one that nobody has yet.
-     #[ must_use ]
-     pub fn new( scope: &str ) -> Self {
-          Self { scope: scope.to_owned() , id: Uuid::random() , secret: random() }
-     }
+	/// Makes one that nobody has yet.
+	#[ must_use ]
+	pub fn new( scope: &str ) -> Self {
+		Self { scope: scope.to_owned() , id: Uuid::random() , secret: random() }
+	}
 
-     /// The credential itself, for whoever it is given to.
-     #[ must_use ]
-     pub fn reveal( &self ) -> String {
-          format!( "{}.{}.{}" , self.scope , self.id , URL_SAFE_NO_PAD.encode( self.secret ) )
-     }
+	/// The credential itself, for whoever it is given to.
+	#[ must_use ]
+	pub fn reveal( &self ) -> String {
+		format!( "{}.{}.{}" , self.scope , self.id , URL_SAFE_NO_PAD.encode( self.secret ) )
+	}
 
-     /// What the host keeps of it.
-     #[ must_use ]
-     pub fn hash( &self ) -> SecretHash {
-          SecretHash::of( &self.secret )
-     }
+	/// What the host keeps of it.
+	#[ must_use ]
+	pub fn hash( &self ) -> SecretHash {
+		SecretHash::of( &self.secret )
+	}
 
-     #[ must_use ]
-     pub fn matches( &self , hash: &SecretHash ) -> bool {
-          hash.matches( &self.secret )
-     }
+	#[ must_use ]
+	pub fn matches( &self , hash: &SecretHash ) -> bool {
+		hash.matches( &self.secret )
+	}
 
-     /// Reads a credential, which is written in one way only.
-     #[ must_use ]
-     pub fn parse( text: &str ) -> Option<Self> {
-          let mut parts = text.split( '.' );
-          let ( scope , id , secret ) = ( parts.next()? , parts.next()? , parts.next()? );
-          if parts.next().is_some() {
-               return None;
-          }
-          let secret = URL_SAFE_NO_PAD.decode( secret ).ok()?.try_into().ok()?;
-          Some( Self { scope: scope.to_owned() , id: id.parse().ok()? , secret } )
-     }
+	/// Reads a credential, which is written in one way only.
+	#[ must_use ]
+	pub fn parse( text: &str ) -> Option<Self> {
+		let mut parts = text.split( '.' );
+		let ( scope , id , secret ) = ( parts.next()? , parts.next()? , parts.next()? );
+		if parts.next().is_some() {
+			return None;
+		}
+		let secret = URL_SAFE_NO_PAD.decode( secret ).ok()?.try_into().ok()?;
+		Some( Self { scope: scope.to_owned() , id: id.parse().ok()? , secret } )
+	}
 
-     /// Reads one of the host itself: a link or a session.
-     #[ must_use ]
-     pub fn parse_host( text: &str ) -> Option<Self> {
-          Self::parse( text ).filter( |credential| credential.scope == HOST_SCOPE )
-     }
+	/// Reads one of the host itself: a link or a session.
+	#[ must_use ]
+	pub fn parse_host( text: &str ) -> Option<Self> {
+		Self::parse( text ).filter( |credential| credential.scope == HOST_SCOPE )
+	}
 }
 
 /// The keys of the pages that are open. They are only in memory, so a restart ends
@@ -89,185 +89,185 @@ pub struct CallKeys( Mutex<HashMap<Uuid , ( SecretHash , Arc<Reach> )>> );
 /// The key of one call. It works until this is dropped.
 #[ derive( Debug ) ]
 pub struct CallKey {
-     credential: Credential ,
-     keys: Arc<CallKeys> ,
+	credential: Credential ,
+	keys: Arc<CallKeys> ,
 }
 
 impl CallKeys {
-     #[ must_use ]
-     pub fn add( self: &Arc<Self> , reach: Reach ) -> CallKey {
-          let credential = Credential::new( &reach.instance.to_string() );
-          self.lock().insert( credential.id , ( credential.hash() , Arc::new( reach ) ) );
-          CallKey { credential , keys: Arc::clone( self ) }
-     }
+	#[ must_use ]
+	pub fn add( self: &Arc<Self> , reach: Reach ) -> CallKey {
+		let credential = Credential::new( &reach.instance.to_string() );
+		self.lock().insert( credential.id , ( credential.hash() , Arc::new( reach ) ) );
+		CallKey { credential , keys: Arc::clone( self ) }
+	}
 
-     /// Finds what a key reaches, if its call has not ended.
-     #[ must_use ]
-     pub fn find( &self , text: &str ) -> Option<Arc<Reach>> {
-          let credential = Credential::parse( text )?;
-          let keys = self.lock();
-          let ( hash , reach ) = keys.get( &credential.id )?;
-          let good = credential.matches( hash ) && credential.scope == reach.instance.to_string();
-          good.then( || Arc::clone( reach ) )
-     }
+	/// Finds what a key reaches, if its call has not ended.
+	#[ must_use ]
+	pub fn find( &self , text: &str ) -> Option<Arc<Reach>> {
+		let credential = Credential::parse( text )?;
+		let keys = self.lock();
+		let ( hash , reach ) = keys.get( &credential.id )?;
+		let good = credential.matches( hash ) && credential.scope == reach.instance.to_string();
+		good.then( || Arc::clone( reach ) )
+	}
 
-     fn lock( &self ) -> MutexGuard<'_ , HashMap<Uuid , ( SecretHash , Arc<Reach> )>> {
-          // A panic cannot leave the list half changed.
-          self.0.lock().unwrap_or_else( PoisonError::into_inner )
-     }
+	fn lock( &self ) -> MutexGuard<'_ , HashMap<Uuid , ( SecretHash , Arc<Reach> )>> {
+		// A panic cannot leave the list half changed.
+		self.0.lock().unwrap_or_else( PoisonError::into_inner )
+	}
 }
 
 impl CallKey {
-     /// The key itself, for the lambda.
-     #[ must_use ]
-     pub fn reveal( &self ) -> String {
-          self.credential.reveal()
-     }
+	/// The key itself, for the lambda.
+	#[ must_use ]
+	pub fn reveal( &self ) -> String {
+		self.credential.reveal()
+	}
 }
 
 impl Drop for CallKey {
-     fn drop( &mut self ) {
-          self.keys.lock().remove( &self.credential.id );
-     }
+	fn drop( &mut self ) {
+		self.keys.lock().remove( &self.credential.id );
+	}
 }
 
 /// What the host keeps of one page key.
 #[ derive( Clone , Debug ) ]
 pub struct PageKey {
-     hash: SecretHash ,
-     /// The key ends with it, which is for the caller to check.
-     pub session: Uuid ,
-     /// Fixed when the key was made.
-     pub reach: Arc<Reach> ,
-     ends: Timestamp ,
+	hash: SecretHash ,
+	/// The key ends with it, which is for the caller to check.
+	pub session: Uuid ,
+	/// Fixed when the key was made.
+	pub reach: Arc<Reach> ,
+	ends: Timestamp ,
 }
 
 impl PageKeys {
-     /// Makes a key and says when it ends.
-     pub fn add( &self , session: Uuid , reach: Reach , now: Timestamp ) -> ( String , Timestamp ) {
-          let credential = Credential::new( &reach.instance.to_string() );
-          let ends = now + PAGE_KEY_LASTS;
-          let key = PageKey { hash: credential.hash() , session , reach: Arc::new( reach ) , ends };
-          // A panic cannot leave the list half changed.
-          let mut keys = self.0.lock().unwrap_or_else( PoisonError::into_inner );
-          keys.retain( |_ , key| now < key.ends );
-          keys.insert( credential.id , key );
-          ( credential.reveal() , ends )
-     }
+	/// Makes a key and says when it ends.
+	pub fn add( &self , session: Uuid , reach: Reach , now: Timestamp ) -> ( String , Timestamp ) {
+		let credential = Credential::new( &reach.instance.to_string() );
+		let ends = now + PAGE_KEY_LASTS;
+		let key = PageKey { hash: credential.hash() , session , reach: Arc::new( reach ) , ends };
+		// A panic cannot leave the list half changed.
+		let mut keys = self.0.lock().unwrap_or_else( PoisonError::into_inner );
+		keys.retain( |_ , key| now < key.ends );
+		keys.insert( credential.id , key );
+		( credential.reveal() , ends )
+	}
 
-     /// Finds a key that has not run out.
-     #[ must_use ]
-     pub fn find( &self , text: &str , now: Timestamp ) -> Option<PageKey> {
-          let credential = Credential::parse( text )?;
-          let keys = self.0.lock().unwrap_or_else( PoisonError::into_inner );
-          let key = keys.get( &credential.id )?;
-          let good = credential.matches( &key.hash )
-               && credential.scope == key.reach.instance.to_string()
-               && now < key.ends;
-          good.then( || key.clone() )
-     }
+	/// Finds a key that has not run out.
+	#[ must_use ]
+	pub fn find( &self , text: &str , now: Timestamp ) -> Option<PageKey> {
+		let credential = Credential::parse( text )?;
+		let keys = self.0.lock().unwrap_or_else( PoisonError::into_inner );
+		let key = keys.get( &credential.id )?;
+		let good = credential.matches( &key.hash )
+			&& credential.scope == key.reach.instance.to_string()
+			&& now < key.ends;
+		good.then( || key.clone() )
+	}
 }
 
 #[ cfg( test ) ]
 mod tests {
-     use std::collections::{ BTreeMap , BTreeSet };
+	use std::collections::{ BTreeMap , BTreeSet };
 
-     use super::*;
+	use super::*;
 
-     fn reach_to( instance: Uuid , account: Uuid ) -> Reach {
-          let ( collections , lambdas ) = ( BTreeMap::new() , BTreeSet::new() );
-          Reach { instance , account , collections , lambdas , repo: String::new() }
-     }
+	fn reach_to( instance: Uuid , account: Uuid ) -> Reach {
+		let ( collections , lambdas ) = ( BTreeMap::new() , BTreeSet::new() );
+		Reach { instance , account , collections , lambdas , repo: String::new() }
+	}
 
-     #[ test ]
-     fn call_keys() {
-          let keys = Arc::new( CallKeys::default() );
-          let [ instance , one , two ] = [ Uuid::random() , Uuid::random() , Uuid::random() ];
-          let ( first , second ) =
-               ( keys.add( reach_to( instance , one ) ) , keys.add( reach_to( instance , two ) ) );
-          let ( text , other ) = ( first.reveal() , second.reveal() );
-          let account = |key: &str| keys.find( key ).map( |reach| reach.account );
-          assert_eq!( ( account( &text ) , account( &other ) ) , ( Some( one ) , Some( two ) ) );
+	#[ test ]
+	fn call_keys() {
+		let keys = Arc::new( CallKeys::default() );
+		let [ instance , one , two ] = [ Uuid::random() , Uuid::random() , Uuid::random() ];
+		let ( first , second ) =
+			( keys.add( reach_to( instance , one ) ) , keys.add( reach_to( instance , two ) ) );
+		let ( text , other ) = ( first.reveal() , second.reveal() );
+		let account = |key: &str| keys.find( key ).map( |reach| reach.account );
+		assert_eq!( ( account( &text ) , account( &other ) ) , ( Some( one ) , Some( two ) ) );
 
-          let [ scope , id , secret ] = text.split( '.' ).collect::<Vec<_>>().try_into().unwrap();
-          let other_secret = other.rsplit( '.' ).next().unwrap();
-          for bad in [
-               String::new() ,
-               format!( "host.{id}.{secret}" ) ,
-               format!( "{}.{id}.{secret}" , Uuid::random() ) ,
-               format!( "{scope}.{id}.{other_secret}" ) ,
-               format!( "{scope}.{}.{secret}" , Uuid::random() ) ,
-          ] {
-               assert_eq!( account( &bad ) , None , "{bad}" );
-          }
-          drop( first );
-          assert_eq!( ( account( &text ) , account( &other ) ) , ( None , Some( two ) ) );
-          assert!( !format!( "{second:?}" ).contains( other_secret ) );
-     }
+		let [ scope , id , secret ] = text.split( '.' ).collect::<Vec<_>>().try_into().unwrap();
+		let other_secret = other.rsplit( '.' ).next().unwrap();
+		for bad in [
+			String::new() ,
+			format!( "host.{id}.{secret}" ) ,
+			format!( "{}.{id}.{secret}" , Uuid::random() ) ,
+			format!( "{scope}.{id}.{other_secret}" ) ,
+			format!( "{scope}.{}.{secret}" , Uuid::random() ) ,
+		] {
+			assert_eq!( account( &bad ) , None , "{bad}" );
+		}
+		drop( first );
+		assert_eq!( ( account( &text ) , account( &other ) ) , ( None , Some( two ) ) );
+		assert!( !format!( "{second:?}" ).contains( other_secret ) );
+	}
 
-     #[ test ]
-     fn page_keys() {
-          let keys = PageKeys::default();
-          let start: Timestamp = "2026-12-22T12:00:00Z".parse().unwrap();
-          let [ instance , session ] = [ Uuid::random() , Uuid::random() ];
-          let reach = |account| reach_to( instance , account );
-          let ( one , two ) = ( Uuid::random() , Uuid::random() );
-          let ( key , ends ) = keys.add( session , reach( one ) , start );
-          let ( other , _ ) = keys.add( session , reach( two ) , start );
-          assert_eq!( ends.to_string() , "2026-12-22T12:10:00Z" );
-          let account = |key: &str , now| keys.find( key , now ).map( |found| found.reach.account );
-          let last = ends - SignedDuration::from_secs( 1 );
-          assert_eq!( ( account( &key , start ) , account( &key , last ) ) , ( Some( one ) , Some( one ) ) );
-          assert_eq!( account( &other , start ) , Some( two ) );
-          assert_eq!( account( &key , ends ) , None );
-          assert_eq!( keys.find( &key , start ).unwrap().session , session );
+	#[ test ]
+	fn page_keys() {
+		let keys = PageKeys::default();
+		let start: Timestamp = "2026-12-22T12:00:00Z".parse().unwrap();
+		let [ instance , session ] = [ Uuid::random() , Uuid::random() ];
+		let reach = |account| reach_to( instance , account );
+		let ( one , two ) = ( Uuid::random() , Uuid::random() );
+		let ( key , ends ) = keys.add( session , reach( one ) , start );
+		let ( other , _ ) = keys.add( session , reach( two ) , start );
+		assert_eq!( ends.to_string() , "2026-12-22T12:10:00Z" );
+		let account = |key: &str , now| keys.find( key , now ).map( |found| found.reach.account );
+		let last = ends - SignedDuration::from_secs( 1 );
+		assert_eq!( ( account( &key , start ) , account( &key , last ) ) , ( Some( one ) , Some( one ) ) );
+		assert_eq!( account( &other , start ) , Some( two ) );
+		assert_eq!( account( &key , ends ) , None );
+		assert_eq!( keys.find( &key , start ).unwrap().session , session );
 
-          let [ scope , id , secret ] = key.split( '.' ).collect::<Vec<_>>().try_into().unwrap();
-          let [ _ , other_id , other_secret ] =
-               other.split( '.' ).collect::<Vec<_>>().try_into().unwrap();
-          for bad in [
-               String::new() ,
-               format!( "host.{id}.{secret}" ) ,
-               format!( "{}.{id}.{secret}" , Uuid::random() ) ,
-               format!( "{scope}.{other_id}.{secret}" ) ,
-               format!( "{scope}.{id}.{other_secret}" ) ,
-               format!( "{scope}.{}.{secret}" , Uuid::random() ) ,
-               format!( "{scope}.{id}.{secret}." ) ,
-          ] {
-               assert_eq!( account( &bad , start ) , None , "{bad}" );
-          }
-          // Those that ran out do not pile up.
-          let _ = keys.add( session , reach( one ) , ends );
-          assert_eq!( keys.0.lock().unwrap().len() , 1 );
-     }
+		let [ scope , id , secret ] = key.split( '.' ).collect::<Vec<_>>().try_into().unwrap();
+		let [ _ , other_id , other_secret ] =
+			other.split( '.' ).collect::<Vec<_>>().try_into().unwrap();
+		for bad in [
+			String::new() ,
+			format!( "host.{id}.{secret}" ) ,
+			format!( "{}.{id}.{secret}" , Uuid::random() ) ,
+			format!( "{scope}.{other_id}.{secret}" ) ,
+			format!( "{scope}.{id}.{other_secret}" ) ,
+			format!( "{scope}.{}.{secret}" , Uuid::random() ) ,
+			format!( "{scope}.{id}.{secret}." ) ,
+		] {
+			assert_eq!( account( &bad , start ) , None , "{bad}" );
+		}
+		// Those that ran out do not pile up.
+		let _ = keys.add( session , reach( one ) , ends );
+		assert_eq!( keys.0.lock().unwrap().len() , 1 );
+	}
 
-     #[ test ]
-     fn credentials() {
-          let made = Credential::new( HOST_SCOPE );
-          let text = made.reveal();
-          let read = Credential::parse_host( &text ).unwrap();
-          assert!( read.matches( &made.hash() ) && read.id == made.id && read.reveal() == text );
-          assert!( !Credential::new( HOST_SCOPE ).matches( &made.hash() ) );
-          assert_eq!( format!( "{made:?}" ) , "[credential]" );
+	#[ test ]
+	fn credentials() {
+		let made = Credential::new( HOST_SCOPE );
+		let text = made.reveal();
+		let read = Credential::parse_host( &text ).unwrap();
+		assert!( read.matches( &made.hash() ) && read.id == made.id && read.reveal() == text );
+		assert!( !Credential::new( HOST_SCOPE ).matches( &made.hash() ) );
+		assert_eq!( format!( "{made:?}" ) , "[credential]" );
 
-          let ( start , secret ) = text.rsplit_once( '.' ).unwrap();
-          // The last character of 43 has two bits that mean nothing.
-          let twin = |last: char| format!( "{start}.{}{last}" , &secret[ ..42 ] );
-          let same = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
-               .chars()
-               .filter( |last| Credential::parse( &twin( *last ) ).is_some() );
-          assert_eq!( same.count() , 16 );
-          for bad in [
-               "" ,
-               "host" ,
-               &format!( "{text}." ) ,
-               &format!( "{text}\n" ) ,
-               &format!( "{text}=" ) ,
-               &text[ ..text.len() - 1 ] ,
-               &text.replacen( '-' , "" , 1 ) ,
-          ] {
-               assert!( Credential::parse( bad ).is_none() , "took {bad:?}" );
-          }
-          assert!( Credential::parse_host( &text.replacen( "host" , "other" , 1 ) ).is_none() );
-     }
+		let ( start , secret ) = text.rsplit_once( '.' ).unwrap();
+		// The last character of 43 has two bits that mean nothing.
+		let twin = |last: char| format!( "{start}.{}{last}" , &secret[ ..42 ] );
+		let same = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+			.chars()
+			.filter( |last| Credential::parse( &twin( *last ) ).is_some() );
+		assert_eq!( same.count() , 16 );
+		for bad in [
+			"" ,
+			"host" ,
+			&format!( "{text}." ) ,
+			&format!( "{text}\n" ) ,
+			&format!( "{text}=" ) ,
+			&text[ ..text.len() - 1 ] ,
+			&text.replacen( '-' , "" , 1 ) ,
+		] {
+			assert!( Credential::parse( bad ).is_none() , "took {bad:?}" );
+		}
+		assert!( Credential::parse_host( &text.replacen( "host" , "other" , 1 ) ).is_none() );
+	}
 }

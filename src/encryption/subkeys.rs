@@ -13,38 +13,38 @@ pub struct Key( pub( super ) [ u8; KEY_SIZE ] );
 
 /// No key ever shows itself in a log, whatever holds it.
 impl fmt::Debug for Key {
-     fn fmt( &self , out: &mut fmt::Formatter<'_> ) -> fmt::Result {
-          out.write_str( "[key]" )
-     }
+	fn fmt( &self , out: &mut fmt::Formatter<'_> ) -> fmt::Result {
+		out.write_str( "[key]" )
+	}
 }
 
 impl Key {
-     #[ must_use ]
-     pub fn random() -> Self {
-          Self( random() )
-     }
+	#[ must_use ]
+	pub fn random() -> Self {
+		Self( random() )
+	}
 
-     /// Reads the 64 hex characters of `secret.key`.
-     #[ must_use ]
-     pub fn from_hex( text: &str ) -> Option<Self> {
-          let digits = text.as_bytes();
-          if digits.len() != 2 * KEY_SIZE {
-               return None;
-          }
-          let mut key = Self( [ 0; KEY_SIZE ] );
-          for ( byte , pair ) in key.0.iter_mut().zip( digits.as_chunks::<2>().0 ) {
-               let high = char::from( pair[ 0 ] ).to_digit( 16 )?;
-               let low = char::from( pair[ 1 ] ).to_digit( 16 )?;
-               *byte = u8::try_from( high << 4 | low ).ok()?;
-          }
-          Some( key )
-     }
+	/// Reads the 64 hex characters of `secret.key`.
+	#[ must_use ]
+	pub fn from_hex( text: &str ) -> Option<Self> {
+		let digits = text.as_bytes();
+		if digits.len() != 2 * KEY_SIZE {
+			return None;
+		}
+		let mut key = Self( [ 0; KEY_SIZE ] );
+		for ( byte , pair ) in key.0.iter_mut().zip( digits.as_chunks::<2>().0 ) {
+			let high = char::from( pair[ 0 ] ).to_digit( 16 )?;
+			let low = char::from( pair[ 1 ] ).to_digit( 16 )?;
+			*byte = u8::try_from( high << 4 | low ).ok()?;
+		}
+		Some( key )
+	}
 
-     /// The 64 hex characters for `secret.key`, and for nothing else.
-     #[ must_use ]
-     pub fn to_hex( &self ) -> String {
-          self.0.iter().map( |byte| format!( "{byte:02x}" ) ).collect()
-     }
+	/// The 64 hex characters for `secret.key`, and for nothing else.
+	#[ must_use ]
+	pub fn to_hex( &self ) -> String {
+		self.0.iter().map( |byte| format!( "{byte:02x}" ) ).collect()
+	}
 }
 
 // Each kind of key has a type of its own, so one cannot be handed to a function
@@ -75,70 +75,70 @@ pub struct CsrfKey( pub( super ) Key );
 pub struct DocKey( pub( super ) Key );
 
 impl DocKey {
-     #[ must_use ]
-     pub fn random() -> Self {
-          Self( Key::random() )
-     }
+	#[ must_use ]
+	pub fn random() -> Self {
+		Self( Key::random() )
+	}
 }
 
 /// The keys made from `secret.key`. Nothing is sealed with that one itself.
 #[ derive( Clone , Debug ) ]
 pub struct HostKeys {
-     pub records: RecordKey ,
-     pub page_files: PageFileKey ,
-     pub csrf: CsrfKey ,
-     secret: Key ,
+	pub records: RecordKey ,
+	pub page_files: PageFileKey ,
+	pub csrf: CsrfKey ,
+	secret: Key ,
 }
 
 /// The keys of one instance. They open nothing of another.
 #[ derive( Clone , Debug ) ]
 pub struct InstanceKeys {
-     pub records: RecordKey ,
-     pub doc_ids: DocIdKey ,
-     pub doc_keys: WrapKey ,
+	pub records: RecordKey ,
+	pub doc_ids: DocIdKey ,
+	pub doc_keys: WrapKey ,
 }
 
 impl HostKeys {
-     #[ must_use ]
-     pub fn new( secret: Key ) -> Self {
-          Self {
-               records: RecordKey( subkey( &secret , "host.records" , None ) ) ,
-               page_files: PageFileKey( subkey( &secret , "host.page-files" , None ) ) ,
-               csrf: CsrfKey( subkey( &secret , "host.csrf" , None ) ) ,
-               secret ,
-          }
-     }
+	#[ must_use ]
+	pub fn new( secret: Key ) -> Self {
+		Self {
+			records: RecordKey( subkey( &secret , "host.records" , None ) ) ,
+			page_files: PageFileKey( subkey( &secret , "host.page-files" , None ) ) ,
+			csrf: CsrfKey( subkey( &secret , "host.csrf" , None ) ) ,
+			secret ,
+		}
+	}
 
-     #[ must_use ]
-     pub fn instance( &self , id: Uuid ) -> InstanceKeys {
-          let root = instance_root( &self.secret , id );
-          InstanceKeys {
-               records: RecordKey( subkey( &root , "records" , None ) ) ,
-               doc_ids: DocIdKey( subkey( &root , "doc-ids" , None ) ) ,
-               doc_keys: WrapKey( subkey( &root , "doc-keys" , None ) ) ,
-          }
-     }
+	#[ must_use ]
+	pub fn instance( &self , id: Uuid ) -> InstanceKeys {
+		let root = instance_root( &self.secret , id );
+		InstanceKeys {
+			records: RecordKey( subkey( &root , "records" , None ) ) ,
+			doc_ids: DocIdKey( subkey( &root , "doc-ids" , None ) ) ,
+			doc_keys: WrapKey( subkey( &root , "doc-keys" , None ) ) ,
+		}
+	}
 }
 
 pub( super ) fn instance_root( secret: &Key , id: Uuid ) -> Key {
-     subkey( secret , "instance" , Some( id ) )
+	subkey( secret , "instance" , Some( id ) )
 }
 
 /// BLAKE2b keyed with the parent over a label, and over 0x00 and a UUID when the
 /// key belongs to one thing.
 fn subkey( parent: &Key , label: &str , owner: Option<Uuid> ) -> Key {
-     match owner {
-          None => Key( keyed_hash( parent , &[ label.as_bytes() ] ) ) ,
-          Some( id ) => Key( keyed_hash( parent , &[ label.as_bytes() , &[ 0 ] , id.as_bytes() ] ) ) ,
-     }
+	match owner {
+		None => Key( keyed_hash( parent , &[ label.as_bytes() ] ) ) ,
+		Some( id ) => Key( keyed_hash( parent , &[ label.as_bytes() , &[ 0 ] , id.as_bytes() ] ) ) ,
+	}
 }
 
 /// Keyed BLAKE2b over the parts, one after the other.
 pub( super ) fn keyed_hash( key: &Key , parts: &[ &[ u8 ] ] ) -> [ u8; 32 ] {
-     let mut hash =
-          <Blake2bMac<U32> as KeyInit>::new_from_slice( &key.0 ).expect( "BLAKE2b takes 32 bytes" );
-     for part in parts {
-          Mac::update( &mut hash , part );
-     }
-     hash.finalize().into_bytes().into()
+	let mut hash =
+		<Blake2bMac<U32> as KeyInit>::new_from_slice( &key.0 ).expect( "BLAKE2b takes 32 bytes" );
+	for part in parts {
+		Mac::update( &mut hash , part );
+	}
+	hash.finalize().into_bytes().into()
 }
