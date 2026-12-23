@@ -32,12 +32,19 @@ fn the_shell_fits_together() {
 		}
 	}
 
+	// What is sealed or signed has labels that look like the names of texts.
+	let labels = all( r#"(?m)^\t\t"([a-z-]+(?:\.[a-z-]+)+)": \["# , read( "shell/js/crypto.js" ) );
+	assert!( labels.contains( "doc.body" ) && labels.contains( "owner.list" ) );
 	let mut used = all( r#"data-i18n="([^"]+)""# , page );
+	let crypto = Regex::new( r"\b(sodium|crypto\.subtle)\b" ).unwrap();
 	let scripts = OWN_FILES.iter().map( |( name , _ )| *name );
 	for name in scripts.filter( |name| name.starts_with( "shell/js/" ) ) {
 		let script = read( name );
+		assert_eq!( crypto.is_match( script ) , name == "shell/js/crypto.js" , "{name} and crypto" );
 		assert!( page.contains( &format!( "\"/_host/{name}\"" ) ) , "the page does not load {name}" );
-		used.extend( all( r#""([a-z_]+\.[a-z_]+)""# , script ) );
+		if name != "shell/js/known_answers.js" {
+			used.extend( all( r#""([a-z_]+\.[a-z_]+)""# , script ) );
+		}
 		for id in all( r#"getElementById\( "([^"]+)" \)"# , script ) {
 			assert!( page.contains( &format!( "id=\"{id}\"" ) ) , "{name} wants #{id}" );
 		}
@@ -68,7 +75,8 @@ fn the_shell_fits_together() {
 		"setup.finish" ,
 	];
 	for name in &used {
-		assert!( texts.contains_key( name ) || verbs.contains( &name.as_str() ) , "no text {name}" );
+		let known = texts.contains_key( name ) || labels.contains( name );
+		assert!( known || verbs.contains( &name.as_str() ) , "no text {name}" );
 	}
 	for name in texts.keys() {
 		assert!( used.contains( name ) || name.starts_with( "errors." ) , "nothing uses {name}" );

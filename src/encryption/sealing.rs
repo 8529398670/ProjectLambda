@@ -3,22 +3,25 @@ use std::fmt;
 use chacha20poly1305::aead::{ Aead , Payload };
 use chacha20poly1305::{ KeyInit , XChaCha20Poly1305 , XNonce };
 
-use super::subkeys::{ DocKey , Key , RecordKey , WrapKey };
+use super::subkeys::{ DocKey , Key , MessageKey , RecordKey , WrapKey };
 use super::{ KEY_SIZE , Uuid , random };
 
 // Every sealed value starts with one byte that names its algorithm. This list is
 // the only one, and a number is never used again for something else. 0x00 is
-// never used, so an empty or zeroed value cannot open. 0x02 is reserved for the
-// hybrid sealed box.
+// never used, so an empty or zeroed value cannot open. Signatures count from 0x81,
+// in signing.rs.
 const XCHACHA: u8 = 0x01;
+/// X-Wing, then XChaCha20-Poly1305.
+pub( super ) const HYBRID: u8 = 0x02;
 
-const NONCE_SIZE: usize = 24;
-const TAG_SIZE: usize = 16;
+pub( super ) const NONCE_SIZE: usize = 24;
+pub( super ) const TAG_SIZE: usize = 16;
 
 // Labels say what kind of thing is sealed, so one kind never opens as another.
 pub( super ) const LABEL_RECORD: &str = "record";
 pub( super ) const LABEL_DOC_BODY: &str = "doc.body";
 pub( super ) const LABEL_DOC_KEY: &str = "doc.key";
+pub( super ) const LABEL_ACCOUNT_DOC_KEY: &str = "doc.key.account";
 
 /// The one answer for sealed bytes that do not open. Whether the key was wrong or
 /// the bytes were changed cannot be told apart.
@@ -85,6 +88,55 @@ pub fn unwrap_doc_key( key: &WrapKey , doc: Uuid , wrapped: &[ u8 ] ) -> Result<
 	Ok( DocKey( Key( bytes ) ) )
 }
 
+/// Which way a message on a sealed connection goes. Each has a key of its own.
+#[ derive( Clone , Copy , Debug , PartialEq , Eq ) ]
+pub enum Way {
+	ToHost ,
+	ToShell ,
+}
+
+impl Way {
+	pub( super ) fn label( self ) -> &'static str {
+		match self {
+			Self::ToHost => "wire.to-host" ,
+			Self::ToShell => "wire.to-shell" ,
+		}
+	}
+}
+
+/// Seals one message for its place in one connection.
+#[ must_use ]
+pub fn seal_message(
+	key: &MessageKey ,
+	way: Way ,
+	connection: Uuid ,
+	number: u64 ,
+	message: &[ u8 ] ,
+) -> Vec<u8> {
+	seal( &key.0 , random() , way.label() , &message_fields( connection , number ) , message )
+}
+
+/// # Errors
+///
+/// If it was not sealed with this key for this place, going this way.
+pub fn open_message(
+	key: &MessageKey ,
+	way: Way ,
+	connection: Uuid ,
+	number: u64 ,
+	sealed: &[ u8 ] ,
+) -> Result<Vec<u8> , CannotOpen> {
+	open( &key.0 , way.label() , &message_fields( connection , number ) , sealed )
+}
+
+fn message_fields( connection: Uuid , number: u64 ) -> Vec<u8> {
+	[ connection.as_bytes() , &number.to_be_bytes() ].concat()
+}
+
+pub( super ) fn account_doc_key_fields( collection: Uuid , doc: Uuid , key_number: u64 ) -> Vec<u8> {
+	[ collection.as_bytes() , doc.as_bytes() , &key_number.to_be_bytes() ].concat()
+}
+
 fn record_fields( bucket: &str , place: &[ u8 ] ) -> Vec<u8> {
 	[ bucket.as_bytes() , &[ 0 ] , place ].concat()
 }
@@ -94,8 +146,8 @@ pub( super ) fn body_fields( doc: Uuid , revision: u64 ) -> Vec<u8> {
 }
 
 /// What a sealed value is tied to: label, 0x00, algorithm ID and the fields.
-fn associated( label: &str , fields: &[ u8 ] ) -> Vec<u8> {
-	[ label.as_bytes() , &[ 0 , XCHACHA ] , fields ].concat()
+fn associated( label: &str , algorithm: u8 , fields: &[ u8 ] ) -> Vec<u8> {
+	[ label.as_bytes() , &[ 0 , algorithm ] , fields ].concat()
 }
 
 /// Takes the nonce only so that the known answers can be tested. Everything else
@@ -108,9 +160,7 @@ pub( super ) fn seal(
 	fields: &[ u8 ] ,
 	value: &[ u8 ] ,
 ) -> Vec<u8> {
-	let cipher = XChaCha20Poly1305::new( &key.0.into() );
-	let payload = Payload { msg: value , aad: &associated( label , fields ) };
-	let sealed = cipher.encrypt( &XNonce::from( nonce ) , payload ).expect( "the value is under 256 GB" );
+	let sealed = encrypt( key , nonce , XCHACHA , label , fields , value );
 	[ &[ XCHACHA ] , nonce.as_slice() , &sealed ].concat()
 }
 
@@ -125,7 +175,31 @@ pub( super ) fn open(
 		_ => return Err( CannotOpen ) ,
 	};
 	let ( nonce , sealed ) = rest.split_first_chunk::<NONCE_SIZE>().ok_or( CannotOpen )?;
+	decrypt( key , *nonce , XCHACHA , label , fields , sealed )
+}
+
+pub( super ) fn encrypt(
+	key: &Key ,
+	nonce: [ u8; NONCE_SIZE ] ,
+	algorithm: u8 ,
+	label: &str ,
+	fields: &[ u8 ] ,
+	value: &[ u8 ] ,
+) -> Vec<u8> {
 	let cipher = XChaCha20Poly1305::new( &key.0.into() );
-	let payload = Payload { msg: sealed , aad: &associated( label , fields ) };
-	cipher.decrypt( &XNonce::from( *nonce ) , payload ).map_err( |_| CannotOpen )
+	let payload = Payload { msg: value , aad: &associated( label , algorithm , fields ) };
+	cipher.encrypt( &XNonce::from( nonce ) , payload ).expect( "the value is under 256 GB" )
+}
+
+pub( super ) fn decrypt(
+	key: &Key ,
+	nonce: [ u8; NONCE_SIZE ] ,
+	algorithm: u8 ,
+	label: &str ,
+	fields: &[ u8 ] ,
+	sealed: &[ u8 ] ,
+) -> Result<Vec<u8> , CannotOpen> {
+	let cipher = XChaCha20Poly1305::new( &key.0.into() );
+	let payload = Payload { msg: sealed , aad: &associated( label , algorithm , fields ) };
+	cipher.decrypt( &XNonce::from( nonce ) , payload ).map_err( |_| CannotOpen )
 }

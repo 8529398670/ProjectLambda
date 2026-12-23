@@ -2,6 +2,18 @@
 
 A self-hosted serverless host. It holds the parts every app shares (sign-in, sessions, users, sharing and storage), so each app is just its lambdas and UI pages.
 
-**Status:** step 1 of [the plan](PLAN/README.md) is being built. [Its progress](PLAN/steps/1.md#progress) says what is done. The first app is a small todo board in `test-apps/`.
+**Status:** step 1 of [the plan](PLAN/README.md) is done, and step 2 is being built. [Its progress](PLAN/steps/2.md#progress) says what is done. The first app is a small todo board in `test-apps/`.
 
 `scripts/run.sh` builds the host and runs it at http://localhost:7363, and `scripts/test.sh` runs the tests. `scripts/format.py` formats the Rust, Python and JavaScript, in place of `cargo fmt`, which would take the spacing out again.
+
+## Files from others
+
+They are taken as they are, and `scripts/format.py` leaves them alone.
+
+| File | What | License |
+| --- | --- | --- |
+| `shell/vendor/sodium.js` | [libsodium.js](https://github.com/jedisct1/libsodium.js) 0.8.4, `dist/browsers-sumo/sodium.js`. SHA-256 `5d6f10ef3e530b45536ee0aa40fa54a46220cc78984df6992a9d48e9a741e8f7` | ISC, in `sodium.LICENSE.txt` beside it |
+| `shell/vendor/qrcode.js` | [QR Code Generator](http://www.d-project.com/) | MIT |
+| `lib/vendor/bootstrap.min.css` | [Bootstrap](https://getbootstrap.com/) 5.3.8 | MIT |
+| `lib/vendor/bootstrap-icons.min.css` and its font | [Bootstrap Icons](https://icons.getbootstrap.com/) 1.13.1 | MIT |
+| `test-apps/pages/todo-board/vendor/Sortable.min.js` | [SortableJS](https://github.com/SortableJS/Sortable) 1.15.6 | MIT |

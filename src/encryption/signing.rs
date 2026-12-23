@@ -1,0 +1,223 @@
+use std::fmt;
+
+use ed25519_dalek::{ Signature , Signer as _ , SigningKey , VerifyingKey };
+
+use super::boxes::{ BoxPublicKey , NotPublicKey };
+use super::hashes::fingerprint;
+use super::subkeys::Key;
+use super::{ KEY_SIZE , Uuid };
+
+// Every signature starts with one byte that names its algorithm, from the same list
+// as sealed values.
+const ED25519: u8 = 0x81;
+
+/// The size of a signature with its first byte.
+pub const SIGNATURE_SIZE: usize = 65;
+
+/// Signs. It is wiped from memory when it is dropped.
+#[ derive( Clone ) ]
+pub struct SignKey( SigningKey );
+
+/// Checks what the private half signed.
+#[ derive( Clone , PartialEq , Eq ) ]
+pub struct SignPublicKey( VerifyingKey );
+
+/// The one answer for a signature that does not hold, whatever is wrong with it.
+#[ derive( Debug , PartialEq , Eq ) ]
+pub struct BadSignature;
+
+impl fmt::Display for BadSignature {
+	fn fmt( &self , out: &mut fmt::Formatter<'_> ) -> fmt::Result {
+		out.write_str( "the signature does not hold" )
+	}
+}
+
+impl std::error::Error for BadSignature {}
+
+impl fmt::Debug for SignKey {
+	fn fmt( &self , out: &mut fmt::Formatter<'_> ) -> fmt::Result {
+		out.write_str( "[key]" )
+	}
+}
+
+impl fmt::Debug for SignPublicKey {
+	fn fmt( &self , out: &mut fmt::Formatter<'_> ) -> fmt::Result {
+		out.write_str( &self.fingerprint() )
+	}
+}
+
+/// Exactly what a signature is over. The label says what kind of thing it is, so a
+/// signature of one kind never holds for another.
+#[ derive( Clone , Debug , PartialEq , Eq ) ]
+pub struct Statement {
+	label: &'static str ,
+	fields: Vec<u8> ,
+}
+
+/// Who can read a collection, as its owner's device signs it.
+#[ derive( Clone , Copy , Debug , PartialEq , Eq ) ]
+pub enum SignedMode {
+	HostReadable = 1 ,
+	EndToEnd = 2 ,
+}
+
+/// The new state of a doc.
+#[ derive( Clone , Copy , Debug ) ]
+pub struct DocChange<'a> {
+	pub instance: Uuid ,
+	pub collection: Uuid ,
+	pub doc: Uuid ,
+	pub account: Uuid ,
+	pub revision: u64 ,
+	pub deleted: bool ,
+	pub action: Uuid ,
+	pub key_number: u64 ,
+	/// The wrapped key and the body, both sealed.
+	pub key: &'a [ u8 ] ,
+	pub body: &'a [ u8 ] ,
+	pub id: &'a str ,
+}
+
+impl Statement {
+	/// One version of the list of who holds the owner key, as the exact text.
+	#[ must_use ]
+	pub fn owner_list( text: &str ) -> Self {
+		Self::of( "owner.list" , &[ text.as_bytes() ] )
+	}
+
+	/// The public keys of an account, as the exact text.
+	#[ must_use ]
+	pub fn account_public( text: &str ) -> Self {
+		Self::of( "account.public" , &[ text.as_bytes() ] )
+	}
+
+	/// What a lambda may change in one call, as the exact text.
+	#[ must_use ]
+	pub fn lambda_permit( text: &str ) -> Self {
+		Self::of( "lambda.permit" , &[ text.as_bytes() ] )
+	}
+
+	#[ must_use ]
+	pub fn doc_change( change: &DocChange<'_> ) -> Self {
+		Self::of(
+			"doc.change" ,
+			&[
+				change.instance.as_bytes() ,
+				change.collection.as_bytes() ,
+				change.doc.as_bytes() ,
+				change.account.as_bytes() ,
+				&change.revision.to_be_bytes() ,
+				&[ u8::from( change.deleted ) ] ,
+				change.action.as_bytes() ,
+				&change.key_number.to_be_bytes() ,
+				&size( change.key ) ,
+				change.key ,
+				&size( change.body ) ,
+				change.body ,
+				change.id.as_bytes() ,
+			] ,
+		)
+	}
+
+	#[ must_use ]
+	pub fn collection_mode(
+		instance: Uuid ,
+		collection: Uuid ,
+		number: u64 ,
+		mode: SignedMode ,
+	) -> Self {
+		let parts =
+			[ instance.as_bytes() , collection.as_bytes() , &number.to_be_bytes() , &[ mode as u8 ] ];
+		Self::of( "collection.mode" , &parts )
+	}
+
+	/// That a device opened the connection with this handshake.
+	#[ must_use ]
+	pub fn connection_open( handshake: &[ u8; 32 ] ) -> Self {
+		Self::of( "connection.open" , &[ handshake ] )
+	}
+
+	/// That a passkey or recovery key signs in a device with these keys, on the
+	/// connection with this handshake.
+	#[ must_use ]
+	pub fn holder_sign_in(
+		handshake: &[ u8; 32 ] ,
+		device_box: &BoxPublicKey ,
+		device_sign: &SignPublicKey ,
+	) -> Self {
+		Self::of( "holder.sign-in" , &[ handshake , device_box.as_bytes() , device_sign.as_bytes() ] )
+	}
+
+	fn of( label: &'static str , parts: &[ &[ u8 ] ] ) -> Self {
+		Self { label , fields: parts.concat() }
+	}
+
+	fn bytes( &self ) -> Vec<u8> {
+		signed_bytes( self.label , &self.fields )
+	}
+}
+
+impl SignKey {
+	/// Every pair follows from 32 secret bytes.
+	pub( super ) fn from_seed( seed: &Key ) -> Self {
+		Self( SigningKey::from_bytes( &seed.0 ) )
+	}
+
+	#[ must_use ]
+	pub fn public( &self ) -> SignPublicKey {
+		SignPublicKey( self.0.verifying_key() )
+	}
+
+	#[ must_use ]
+	pub fn sign( &self , statement: &Statement ) -> [ u8; SIGNATURE_SIZE ] {
+		self.sign_bytes( &statement.bytes() )
+	}
+
+	pub( super ) fn sign_bytes( &self , bytes: &[ u8 ] ) -> [ u8; SIGNATURE_SIZE ] {
+		let mut signature = [ ED25519; SIGNATURE_SIZE ];
+		signature[ 1.. ].copy_from_slice( &self.0.sign( bytes ).to_bytes() );
+		signature
+	}
+}
+
+impl SignPublicKey {
+	/// # Errors
+	///
+	/// If the size is wrong, or it is a key for which anyone can make signatures.
+	pub fn read( raw: &[ u8 ] ) -> Result<Self , NotPublicKey> {
+		let raw = <&[ u8; KEY_SIZE ]>::try_from( raw ).map_err( |_| NotPublicKey )?;
+		let key = VerifyingKey::from_bytes( raw ).map_err( |_| NotPublicKey )?;
+		if key.is_weak() { Err( NotPublicKey ) } else { Ok( Self( key ) ) }
+	}
+
+	#[ must_use ]
+	pub fn as_bytes( &self ) -> &[ u8 ] {
+		self.0.as_bytes()
+	}
+
+	#[ must_use ]
+	pub fn fingerprint( &self ) -> String {
+		fingerprint( self.0.as_bytes() )
+	}
+
+	/// # Errors
+	///
+	/// If the private half did not sign exactly this.
+	pub fn check( &self , statement: &Statement , signature: &[ u8 ] ) -> Result<() , BadSignature> {
+		self.check_bytes( &statement.bytes() , signature )
+	}
+
+	pub( super ) fn check_bytes( &self , bytes: &[ u8 ] , signature: &[ u8 ] ) -> Result<() , BadSignature> {
+		let [ ED25519 , signature @ .. ] = signature else { return Err( BadSignature ) };
+		let signature = Signature::from_slice( signature ).map_err( |_| BadSignature )?;
+		self.0.verify_strict( bytes , &signature ).map_err( |_| BadSignature )
+	}
+}
+
+pub( super ) fn signed_bytes( label: &str , fields: &[ u8 ] ) -> Vec<u8> {
+	[ label.as_bytes() , &[ 0 , ED25519 ] , fields ].concat()
+}
+
+fn size( bytes: &[ u8 ] ) -> [ u8; 8 ] {
+	( bytes.len() as u64 ).to_be_bytes()
+}

@@ -2,23 +2,33 @@
 //! draws at random goes through it, so there is one place to read when checking
 //! how that is done.
 
+mod boxes;
 mod hashes;
 mod sealing;
+mod signing;
 mod subkeys;
 mod uuid;
 
 #[ cfg( test ) ]
 mod tests;
 
+pub use boxes::{
+	BOX_PUBLIC_SIZE , BoxKey , BoxPublicKey , CARRIER_SIZE , NotPublicKey , seal_doc_key_for_account ,
+};
 pub use hashes::{
 	SecretHash , csrf_token , file_tag , good_csrf_token , hash_doc_id , page_file_secret ,
 	read_page_file_secret ,
 };
 pub use sealing::{
-	CannotOpen , open_body , open_record , seal_body , seal_record , unwrap_doc_key , wrap_doc_key ,
+	CannotOpen , Way , open_body , open_message , open_record , seal_body , seal_message , seal_record ,
+	unwrap_doc_key , wrap_doc_key ,
+};
+pub use signing::{
+	BadSignature , DocChange , SIGNATURE_SIZE , SignKey , SignPublicKey , SignedMode , Statement ,
 };
 pub use subkeys::{
-	CsrfKey , DocIdKey , DocKey , HostKeys , InstanceKeys , Key , PageFileKey , RecordKey , WrapKey ,
+	CsrfKey , DocIdKey , DocKey , HostKeys , InstanceKeys , Key , MessageKey , PageFileKey , RecordKey ,
+	WrapKey ,
 };
 pub use uuid::{ NotUuid , Uuid };
 

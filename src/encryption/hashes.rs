@@ -90,6 +90,13 @@ pub fn file_tag( file: &[ u8 ] ) -> String {
 	URL_SAFE_NO_PAD.encode( &hash( file )[ ..16 ] )
 }
 
+/// A short name for a public key, which a link or a paper can carry.
+#[ must_use ]
+pub( super ) fn fingerprint( public: &[ u8 ] ) -> String {
+	let whole = [ b"fingerprint" , [ 0 ].as_slice() , public ].concat();
+	URL_SAFE_NO_PAD.encode( &hash( &whole )[ ..16 ] )
+}
+
 fn hash( value: &[ u8 ] ) -> [ u8; 32 ] {
 	Blake2b::<U32>::digest( value ).into()
 }

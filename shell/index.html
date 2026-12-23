@@ -10,6 +10,9 @@
 	<link rel="stylesheet" href="/_host/lib/host.css">
 	<link rel="stylesheet" href="/_host/shell/css/shell.css">
 	<script src="/_host/shell/vendor/qrcode.js" defer></script>
+	<script src="/_host/shell/vendor/sodium.js" defer></script>
+	<script src="/_host/shell/js/known_answers.js" defer></script>
+	<script src="/_host/shell/js/crypto.js" defer></script>
 	<script src="/_host/shell/js/text.js" defer></script>
 	<script src="/_host/shell/js/transport.js" defer></script>
 	<script src="/_host/shell/js/screen.js" defer></script>
@@ -32,6 +35,7 @@
 	</header>
 
 	<main id="main" class="shell-main">
+		<div id="crypt-problem" class="alert alert-warning" role="alert" hidden></div>
 		<div id="problem" class="alert alert-warning" role="alert" hidden></div>
 
 		<section id="screen-not-set-up" class="card" hidden>

@@ -5,6 +5,8 @@ use blake2::digest::consts::U32;
 use blake2::digest::{ KeyInit , Mac };
 use zeroize::{ Zeroize , ZeroizeOnDrop };
 
+use super::boxes::BoxKey;
+use super::signing::SignKey;
 use super::{ KEY_SIZE , Uuid , random };
 
 /// Any secret key. It is wiped from memory when it is dropped.
@@ -81,12 +83,18 @@ impl DocKey {
 	}
 }
 
+/// Seals the messages of one connection that go one way.
+#[ derive( Clone , Debug ) ]
+pub struct MessageKey( pub( super ) Key );
+
 /// The keys made from `secret.key`. Nothing is sealed with that one itself.
 #[ derive( Clone , Debug ) ]
 pub struct HostKeys {
 	pub records: RecordKey ,
 	pub page_files: PageFileKey ,
 	pub csrf: CsrfKey ,
+	/// What the browser opens a connection to.
+	pub connections: BoxKey ,
 	secret: Key ,
 }
 
@@ -96,6 +104,7 @@ pub struct InstanceKeys {
 	pub records: RecordKey ,
 	pub doc_ids: DocIdKey ,
 	pub doc_keys: WrapKey ,
+	root: Key ,
 }
 
 impl HostKeys {
@@ -105,6 +114,7 @@ impl HostKeys {
 			records: RecordKey( subkey( &secret , "host.records" , None ) ) ,
 			page_files: PageFileKey( subkey( &secret , "host.page-files" , None ) ) ,
 			csrf: CsrfKey( subkey( &secret , "host.csrf" , None ) ) ,
+			connections: BoxKey::from_seed( &subkey( &secret , "host.box" , None ) ) ,
 			secret ,
 		}
 	}
@@ -116,7 +126,17 @@ impl HostKeys {
 			records: RecordKey( subkey( &root , "records" , None ) ) ,
 			doc_ids: DocIdKey( subkey( &root , "doc-ids" , None ) ) ,
 			doc_keys: WrapKey( subkey( &root , "doc-keys" , None ) ) ,
+			root ,
 		}
+	}
+}
+
+impl InstanceKeys {
+	/// What a lambda signs its changes to end-to-end docs with. The host signs for
+	/// it, and the lambda never sees the key.
+	#[ must_use ]
+	pub fn lambda( &self , id: Uuid ) -> SignKey {
+		SignKey::from_seed( &subkey( &self.root , "lambda.sign" , Some( id ) ) )
 	}
 }
 
@@ -126,7 +146,7 @@ pub( super ) fn instance_root( secret: &Key , id: Uuid ) -> Key {
 
 /// BLAKE2b keyed with the parent over a label, and over 0x00 and a UUID when the
 /// key belongs to one thing.
-fn subkey( parent: &Key , label: &str , owner: Option<Uuid> ) -> Key {
+pub( super ) fn subkey( parent: &Key , label: &str , owner: Option<Uuid> ) -> Key {
 	match owner {
 		None => Key( keyed_hash( parent , &[ label.as_bytes() ] ) ) ,
 		Some( id ) => Key( keyed_hash( parent , &[ label.as_bytes() , &[ 0 ] , id.as_bytes() ] ) ) ,

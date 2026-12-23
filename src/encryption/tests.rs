@@ -1,8 +1,10 @@
 use std::collections::HashSet;
 use std::path::Path;
 
+use super::boxes::{ open_box , seal_box };
 use super::sealing::{ LABEL_DOC_BODY , LABEL_DOC_KEY , LABEL_RECORD , body_fields , open , seal };
-use super::subkeys::instance_root;
+use super::signing::signed_bytes;
+use super::subkeys::{ instance_root , subkey };
 use super::*;
 
 fn hex( text: &str ) -> Vec<u8> {
@@ -108,6 +110,10 @@ fn sealing_twice_gives_two_values() {
 fn every_subkey_is_different() {
 	let host = HostKeys::new( Key( [ 1; 32 ] ) );
 	let mut seen = HashSet::from( [ [ 1; 32 ] , host.records.0.0 , host.page_files.0.0 , host.csrf.0.0 ] );
+	let signers = [ ( 1 , 1 ) , ( 1 , 2 ) , ( 2 , 1 ) ].map( |( instance , lambda )| {
+		host.instance( id( instance ) ).lambda( id( lambda ) ).public().fingerprint()
+	} );
+	assert_eq!( HashSet::from( signers ).len() , 3 );
 	for first in [ 1 , 2 ] {
 		let keys = host.instance( id( first ) );
 		seen.extend( [ keys.records.0.0 , keys.doc_ids.0.0 , keys.doc_keys.0.0 ] );
@@ -190,7 +196,16 @@ fn only_this_module_uses_crypto() {
 			}
 			*seen += 1;
 			let source = std::fs::read_to_string( &path ).unwrap();
-			for name in [ "chacha20poly1305" , "blake2" , "getrandom" , "subtle" , "rand" , "sha2" ] {
+			for name in [
+				"chacha20poly1305" ,
+				"blake2" ,
+				"getrandom" ,
+				"subtle" ,
+				"rand" ,
+				"sha2" ,
+				"x_wing" ,
+				"ed25519_dalek" ,
+			] {
 				let used = source.contains( &format!( "{name}::" ) );
 				assert!( !used , "{} uses {name}" , path.display() );
 			}
@@ -216,4 +231,294 @@ fn page_file_secrets() {
 	}
 	let other = HostKeys::new( Key::random() ).page_files;
 	assert_eq!( read_page_file_secret( &other , &secret ) , None );
+}
+
+fn vectors() -> serde_json::Value {
+	serde_json::from_str( include_str!( "../../tests/vectors.json" ) ).unwrap()
+}
+
+/// The lines of one part of the known answers.
+fn lines<'a>( known: &'a serde_json::Value , part: &str ) -> &'a [ serde_json::Value ] {
+	known[ part ].as_array().unwrap()
+}
+
+fn text<'a>( line: &'a serde_json::Value , name: &str ) -> &'a str {
+	line[ name ].as_str().unwrap()
+}
+
+fn raw( line: &serde_json::Value , name: &str ) -> Vec<u8> {
+	hex( text( line , name ) )
+}
+
+fn key( line: &serde_json::Value , name: &str ) -> Key {
+	Key( raw( line , name ).try_into().unwrap() )
+}
+
+fn uuid( value: &serde_json::Value ) -> Uuid {
+	value.as_str().unwrap().parse().unwrap()
+}
+
+#[ test ]
+fn known_subkeys() {
+	let known = vectors();
+	for line in lines( &known , "subkeys" ) {
+		let of = line[ "of" ].as_str().map( |id| id.parse().unwrap() );
+		let made = subkey( &key( line , "parent" ) , text( line , "label" ) , of );
+		assert!( made == key( line , "key" ) , "{line}" );
+	}
+	assert_eq!( lines( &known , "subkeys" ).len() , 11 );
+
+	// The two that the host makes itself.
+	let host = HostKeys::new( key( &known , "secret_key" ) );
+	let seed = key( &known[ "subkeys" ][ 0 ] , "key" );
+	assert_eq!( host.connections.public() , BoxKey::from_seed( &seed ).public() );
+	let line = &known[ "subkeys" ][ 1 ];
+	let lambda = host
+		.instance( Uuid::from_slice( &raw( &known , "instance" ) ).unwrap() )
+		.lambda( uuid( &line[ "of" ] ) );
+	assert_eq!( lambda.public() , SignKey::from_seed( &key( line , "key" ) ).public() );
+}
+
+#[ test ]
+fn known_sealed_values() {
+	let known = vectors();
+	let mut labels = HashSet::new();
+	for line in lines( &known , "sealed" ) {
+		let ( key , label , fields ) = ( key( line , "key" ) , text( line , "label" ) , raw( line , "raw" ) );
+		let ( value , sealed ) = ( text( line , "value" ).as_bytes() , raw( line , "sealed" ) );
+		let nonce = raw( line , "nonce" ).try_into().unwrap();
+		assert_eq!( seal( &key , nonce , label , &fields , value ) , sealed , "{label}" );
+		assert_eq!( open( &key , label , &fields , &sealed ).unwrap() , value , "{label}" );
+		labels.insert( label );
+		// The functions that the host uses put the fields together by themselves.
+		if let Some( way ) =
+			[ Way::ToHost , Way::ToShell ].into_iter().find( |way| way.label() == label )
+		{
+			let ( connection , number ) =
+				( uuid( &line[ "fields" ][ 0 ] ) , line[ "fields" ][ 1 ].as_u64().unwrap() );
+			let key = MessageKey( key );
+			assert_eq!( open_message( &key , way , connection , number , &sealed ).unwrap() , value );
+			assert!( open_message( &key , way , connection , number + 1 , &sealed ).is_err() );
+		}
+	}
+	assert_eq!( labels.len() , 9 );
+}
+
+#[ test ]
+fn known_boxes() {
+	let known = vectors();
+	for line in lines( &known , "boxes" ) {
+		let ( label , fields ) = ( text( line , "label" ) , raw( line , "raw" ) );
+		let ( value , sealed ) = ( text( line , "value" ).as_bytes() , raw( line , "sealed" ) );
+		let pair = BoxKey::from_seed( &key( line , "secret" ) );
+		let public = pair.public();
+		assert_eq!( public.as_bytes() , raw( line , "public" ) );
+		let ( randomness , nonce ) = (
+			raw( line , "randomness" ).try_into().unwrap() ,
+			raw( line , "nonce" ).try_into().unwrap() ,
+		);
+		assert_eq!(
+			seal_box( &public , &randomness , nonce , label , &fields , value ) ,
+			sealed ,
+			"{label}"
+		);
+		assert_eq!( open_box( &pair , label , &fields , &sealed ).unwrap() , value , "{label}" );
+	}
+	assert_eq!( lines( &known , "boxes" ).len() , 2 );
+}
+
+/// The statements are put together by the host's own functions, and have to give the
+/// bytes that libsodium signed.
+#[ test ]
+fn known_signatures() {
+	let known = vectors();
+	let mut labels = HashSet::new();
+	for line in lines( &known , "signatures" ) {
+		let ( label , fields , signature ) =
+			( text( line , "label" ) , &line[ "fields" ] , raw( line , "signature" ) );
+		let bytes = |at: usize| hex( fields[ at ].as_str().unwrap() );
+		let hash = || <[ u8; 32 ]>::try_from( bytes( 0 ) ).unwrap();
+		let statement = match label {
+			"owner.list" => Statement::owner_list( fields[ 0 ].as_str().unwrap() ) ,
+			"account.public" => Statement::account_public( fields[ 0 ].as_str().unwrap() ) ,
+			"lambda.permit" => Statement::lambda_permit( fields[ 0 ].as_str().unwrap() ) ,
+			"doc.change" => Statement::doc_change( &DocChange {
+				instance: uuid( &fields[ 0 ] ) ,
+				collection: uuid( &fields[ 1 ] ) ,
+				doc: uuid( &fields[ 2 ] ) ,
+				account: uuid( &fields[ 3 ] ) ,
+				revision: fields[ 4 ].as_u64().unwrap() ,
+				deleted: fields[ 5 ].as_bool().unwrap() ,
+				action: uuid( &fields[ 6 ] ) ,
+				key_number: fields[ 7 ].as_u64().unwrap() ,
+				key: &bytes( 8 ) ,
+				body: &bytes( 9 ) ,
+				id: fields[ 10 ].as_str().unwrap() ,
+			} ) ,
+			"collection.mode" => {
+				let number = fields[ 2 ].as_u64().unwrap();
+				Statement::collection_mode(
+					uuid( &fields[ 0 ] ) ,
+					uuid( &fields[ 1 ] ) ,
+					number ,
+					SignedMode::EndToEnd ,
+				)
+			}
+			"connection.open" => Statement::connection_open( &hash() ) ,
+			"holder.sign-in" => {
+				let device = BoxPublicKey::read( &bytes( 1 ) ).unwrap();
+				Statement::holder_sign_in(
+					&hash() ,
+					&device ,
+					&SignPublicKey::read( &bytes( 2 ) ).unwrap() ,
+				)
+			}
+			_ => panic!( "no such statement: {label}" ) ,
+		};
+		let signer = SignKey::from_seed( &key( line , "secret" ) );
+		assert_eq!( signer.public().as_bytes() , raw( line , "public" ) );
+		assert_eq!( signer.sign( &statement ).as_slice() , signature , "{label}" );
+		assert_eq!(
+			signer.sign_bytes( &signed_bytes( label , &raw( line , "raw" ) ) ).as_slice() ,
+			signature
+		);
+		assert_eq!( signer.public().check( &statement , &signature ) , Ok( () ) );
+		labels.insert( label );
+	}
+	assert_eq!( labels.len() , 7 );
+}
+
+#[ test ]
+fn a_changed_box_never_opens() {
+	let pair = BoxKey::from_seed( &Key::random() );
+	let ( collection , doc , doc_key ) = ( Uuid::random() , Uuid::random() , DocKey::random() );
+	let sealed = seal_doc_key_for_account( &pair.public() , collection , doc , 2 , &doc_key );
+	let label = "doc.key.account";
+	let fields = |collection: Uuid , doc: Uuid , number: u64| {
+		sealing::account_doc_key_fields( collection , doc , number )
+	};
+	let right = fields( collection , doc , 2 );
+	assert_eq!( open_box( &pair , label , &right , &sealed ).unwrap() , doc_key.0.0 );
+	assert_ne!( seal_doc_key_for_account( &pair.public() , collection , doc , 2 , &doc_key ) , sealed );
+
+	// Every byte, with another bit each time.
+	for index in 0..sealed.len() {
+		let mut changed = sealed.clone();
+		changed[ index ] ^= 1 << ( index % 8 );
+		assert_eq!( open_box( &pair , label , &right , &changed ) , Err( CannotOpen ) , "byte {index}" );
+	}
+	for size in [ 0 , 1 , 1120 , 1121 , 1145 , 1160 , sealed.len() - 1 ] {
+		assert_eq!(
+			open_box( &pair , label , &right , &sealed[ ..size ] ) ,
+			Err( CannotOpen ) ,
+			"{size} bytes"
+		);
+	}
+	for ( label , fields ) in [
+		( "owner.key" , right.clone() ) ,
+		( label , fields( doc , collection , 2 ) ) ,
+		( label , fields( collection , doc , 1 ) ) ,
+	] {
+		assert_eq!( open_box( &pair , label , &fields , &sealed ) , Err( CannotOpen ) );
+	}
+	assert!( open_box( &BoxKey::from_seed( &Key::random() ) , label , &right , &sealed ).is_err() );
+	for algorithm in 0..=255 {
+		let mut changed = sealed.clone();
+		changed[ 0 ] = algorithm;
+		assert_eq!( open_box( &pair , label , &right , &changed ).is_ok() , algorithm == 2 );
+		assert!( open( &doc_key.0 , label , &right , &changed ).is_err() );
+	}
+}
+
+/// An X25519 half of zeros gives everyone the same secret. libsodium refuses it too.
+#[ test ]
+fn a_carrier_that_gives_a_known_secret_is_refused() {
+	let pair = BoxKey::from_seed( &Key::random() );
+	let ( mut carrier , secret ) = pair.public().share();
+	assert!( pair.receive( &carrier ).unwrap() == secret );
+	carrier[ CARRIER_SIZE - 32.. ].fill( 0 );
+	assert_eq!( pair.receive( &carrier ) , Err( CannotOpen ) );
+	assert_eq!( pair.receive( &carrier[ 1.. ] ) , Err( CannotOpen ) );
+}
+
+#[ test ]
+fn a_signature_holds_for_one_thing_only() {
+	let signer = SignKey::from_seed( &Key::random() );
+	let public = signer.public();
+	let ( instance , collection ) = ( Uuid::random() , Uuid::random() );
+	let mode = |number , mode| Statement::collection_mode( instance , collection , number , mode );
+	let right = mode( 1 , SignedMode::EndToEnd );
+	let signature = signer.sign( &right );
+	assert_eq!( public.check( &right , &signature ) , Ok( () ) );
+	for index in 0..signature.len() {
+		for bit in 0..8 {
+			let mut changed = signature;
+			changed[ index ] ^= 1 << bit;
+			assert_eq!(
+				public.check( &right , &changed ) ,
+				Err( BadSignature ) ,
+				"byte {index} bit {bit}"
+			);
+		}
+		assert_eq!( public.check( &right , &signature[ ..index ] ) , Err( BadSignature ) );
+	}
+	for other in [
+		mode( 2 , SignedMode::EndToEnd ) ,
+		mode( 1 , SignedMode::HostReadable ) ,
+		Statement::collection_mode( collection , instance , 1 , SignedMode::EndToEnd ) ,
+	] {
+		assert_eq!( public.check( &other , &signature ) , Err( BadSignature ) );
+	}
+	let other = SignKey::from_seed( &Key::random() ).public();
+	assert_eq!( other.check( &right , &signature ) , Err( BadSignature ) );
+
+	// The same text as another kind of thing.
+	let list = signer.sign( &Statement::owner_list( "{}" ) );
+	assert_eq!( public.check( &Statement::owner_list( "{}" ) , &list ) , Ok( () ) );
+	assert_eq!( public.check( &Statement::account_public( "{}" ) , &list ) , Err( BadSignature ) );
+	assert_eq!( public.check( &Statement::lambda_permit( "{}" ) , &list ) , Err( BadSignature ) );
+}
+
+/// Where one part of a change ends and the next begins is part of what is signed.
+#[ test ]
+fn the_parts_of_a_change_cannot_move() {
+	let id = id( 1 );
+	let of = |key: &[ u8 ] , body: &[ u8 ] , name: &str| {
+		Statement::doc_change( &DocChange {
+			instance: id ,
+			collection: id ,
+			doc: id ,
+			account: id ,
+			revision: 1 ,
+			deleted: false ,
+			action: id ,
+			key_number: 1 ,
+			key ,
+			body ,
+			id: name ,
+		} )
+	};
+	assert_eq!( of( b"ab" , b"cd" , "ef" ) , of( b"ab" , b"cd" , "ef" ) );
+	assert_ne!( of( b"ab" , b"cd" , "ef" ) , of( b"a" , b"bcd" , "ef" ) );
+	assert_ne!( of( b"ab" , b"cd" , "ef" ) , of( b"ab" , b"cde" , "f" ) );
+}
+
+#[ test ]
+fn public_keys_are_checked() {
+	let ( pair , signer ) = ( BoxKey::from_seed( &Key::random() ) , SignKey::from_seed( &Key::random() ) );
+	assert_eq!( BoxPublicKey::read( pair.public().as_bytes() ) , Ok( pair.public() ) );
+	assert_eq!( SignPublicKey::read( signer.public().as_bytes() ) , Ok( signer.public() ) );
+	assert_eq!( pair.public().fingerprint().len() , 22 );
+	for size in [ 0 , 31 , 33 , 1215 , 1217 ] {
+		assert_eq!( BoxPublicKey::read( &vec![ 1; size ] ) , Err( NotPublicKey ) );
+		assert_eq!( SignPublicKey::read( &vec![ 1; size ] ) , Err( NotPublicKey ) );
+	}
+	// Numbers that ML-KEM does not have, and a key that signs everything.
+	assert_eq!( BoxPublicKey::read( &[ 0xff; BOX_PUBLIC_SIZE ] ) , Err( NotPublicKey ) );
+	let mut weak = [ 0; 32 ];
+	weak[ 0 ] = 1;
+	assert_eq!( SignPublicKey::read( &weak ) , Err( NotPublicKey ) );
+	for text in [ format!( "{pair:?}" ) , format!( "{signer:?}" ) ] {
+		assert_eq!( text , "[key]" );
+	}
 }

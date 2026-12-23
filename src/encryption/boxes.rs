@@ -1,0 +1,191 @@
+use std::fmt;
+
+use x_wing::{
+	Ciphertext , DecapsulationKeyRejectNonContrib , Decapsulator as _ , EncapsulationKey ,
+	KeyExport as _ , TryDecapsulate as _ ,
+};
+use zeroize::Zeroizing;
+
+use super::hashes::fingerprint;
+use super::sealing::{
+	CannotOpen , HYBRID , LABEL_ACCOUNT_DOC_KEY , NONCE_SIZE , account_doc_key_fields , encrypt ,
+};
+#[ cfg( test ) ]
+use super::sealing::{ TAG_SIZE , decrypt };
+use super::subkeys::{ DocKey , Key , keyed_hash };
+use super::{ Uuid , random };
+
+/// The size of a public key to seal to, in bytes.
+pub const BOX_PUBLIC_SIZE: usize = 1216;
+/// The size of what carries a shared secret to the holder of a private key.
+pub const CARRIER_SIZE: usize = 1120;
+pub( super ) const CARRIER_RANDOMNESS: usize = 64;
+
+/// The private half of an X-Wing pair, which is X25519 and ML-KEM-768 together.
+/// It refuses the X25519 points that give everyone the same secret, as libsodium
+/// does in the browser.
+#[ derive( Clone ) ]
+pub struct BoxKey( DecapsulationKeyRejectNonContrib );
+
+/// The public half. Anyone can seal to it.
+#[ derive( Clone , PartialEq , Eq ) ]
+pub struct BoxPublicKey {
+	key: EncapsulationKey ,
+	raw: [ u8; BOX_PUBLIC_SIZE ] ,
+}
+
+/// The answer for bytes that are not a public key.
+#[ derive( Debug , PartialEq , Eq ) ]
+pub struct NotPublicKey;
+
+impl fmt::Display for NotPublicKey {
+	fn fmt( &self , out: &mut fmt::Formatter<'_> ) -> fmt::Result {
+		out.write_str( "not a public key" )
+	}
+}
+
+impl std::error::Error for NotPublicKey {}
+
+impl fmt::Debug for BoxKey {
+	fn fmt( &self , out: &mut fmt::Formatter<'_> ) -> fmt::Result {
+		out.write_str( "[key]" )
+	}
+}
+
+impl fmt::Debug for BoxPublicKey {
+	fn fmt( &self , out: &mut fmt::Formatter<'_> ) -> fmt::Result {
+		out.write_str( &self.fingerprint() )
+	}
+}
+
+impl BoxKey {
+	/// Every pair follows from 32 secret bytes.
+	pub( super ) fn from_seed( seed: &Key ) -> Self {
+		Self( seed.0.into() )
+	}
+
+	/// # Panics
+	///
+	/// Never: a key made from a seed has a public half.
+	#[ must_use ]
+	pub fn public( &self ) -> BoxPublicKey {
+		let raw = self.0.encapsulation_key().to_bytes().0;
+		BoxPublicKey::read( &raw ).expect( "it was just made" )
+	}
+
+	/// Gets the shared secret out of what carries it. Bytes that were changed can
+	/// give another secret instead of an error, and then nothing opens with it.
+	///
+	/// # Errors
+	///
+	/// If the size is wrong, or the secret would be one that anyone knows.
+	pub fn receive( &self , carrier: &[ u8 ] ) -> Result<Key , CannotOpen> {
+		let carrier = Ciphertext::try_from( carrier ).map_err( |_| CannotOpen )?;
+		self.0.try_decapsulate( &carrier ).map( |secret| Key( secret.0 ) ).map_err( |_| CannotOpen )
+	}
+}
+
+impl BoxPublicKey {
+	/// # Errors
+	///
+	/// If the size is wrong or the ML-KEM half is not one.
+	pub fn read( raw: &[ u8 ] ) -> Result<Self , NotPublicKey> {
+		Ok( Self {
+			key: EncapsulationKey::try_from( raw ).map_err( |_| NotPublicKey )? ,
+			raw: raw.try_into().map_err( |_| NotPublicKey )? ,
+		} )
+	}
+
+	#[ must_use ]
+	pub fn as_bytes( &self ) -> &[ u8 ] {
+		&self.raw
+	}
+
+	#[ must_use ]
+	pub fn fingerprint( &self ) -> String {
+		fingerprint( &self.raw )
+	}
+
+	/// Makes a secret to share with the holder of the private half, and what
+	/// carries it there.
+	#[ must_use ]
+	pub fn share( &self ) -> ( [ u8; CARRIER_SIZE ] , Key ) {
+		self.share_from( &Zeroizing::new( random() ) )
+	}
+
+	/// Takes the randomness only so that the known answers can be tested.
+	pub( super ) fn share_from(
+		&self ,
+		randomness: &[ u8; CARRIER_RANDOMNESS ] ,
+	) -> ( [ u8; CARRIER_SIZE ] , Key ) {
+		let randomness = Zeroizing::new( ( *randomness ).into() );
+		let ( carrier , secret ) = self.key.encapsulate_deterministic( &randomness );
+		( carrier.0 , Key( secret.0 ) )
+	}
+}
+
+/// Seals the key of a doc that a lambda made, so that the account's devices can open
+/// that doc.
+#[ must_use ]
+pub fn seal_doc_key_for_account(
+	account: &BoxPublicKey ,
+	collection: Uuid ,
+	doc: Uuid ,
+	key_number: u64 ,
+	doc_key: &DocKey ,
+) -> Vec<u8> {
+	let fields = account_doc_key_fields( collection , doc , key_number );
+	seal_box(
+		account ,
+		&Zeroizing::new( random() ) ,
+		random() ,
+		LABEL_ACCOUNT_DOC_KEY ,
+		&fields ,
+		&doc_key.0.0 ,
+	)
+}
+
+/// The hybrid sealed box: the algorithm, the carrier, the nonce, and what is sealed
+/// with a key that follows from the shared secret.
+pub( super ) fn seal_box(
+	to: &BoxPublicKey ,
+	randomness: &[ u8; CARRIER_RANDOMNESS ] ,
+	nonce: [ u8; NONCE_SIZE ] ,
+	label: &str ,
+	fields: &[ u8 ] ,
+	value: &[ u8 ] ,
+) -> Vec<u8> {
+	let ( carrier , secret ) = to.share_from( randomness );
+	let key = box_key( &secret , &carrier , to );
+	let sealed = encrypt( &key , nonce , HYBRID , label , fields , value );
+	[ &[ HYBRID ] , carrier.as_slice() , &nonce , &sealed ].concat()
+}
+
+/// Only the browser opens boxes. The host has this to check that both sides mean
+/// the same bytes.
+#[ cfg( test ) ]
+pub( super ) fn open_box(
+	key: &BoxKey ,
+	label: &str ,
+	fields: &[ u8 ] ,
+	sealed: &[ u8 ] ,
+) -> Result<Vec<u8> , CannotOpen> {
+	let rest = match sealed {
+		[ HYBRID , rest @ .. ] if rest.len() >= CARRIER_SIZE + NONCE_SIZE + TAG_SIZE => rest ,
+		_ => return Err( CannotOpen ) ,
+	};
+	let ( carrier , rest ) = rest.split_at( CARRIER_SIZE );
+	let ( nonce , sealed ) = rest.split_first_chunk().ok_or( CannotOpen )?;
+	decrypt(
+		&box_key( &key.receive( carrier )? , carrier , &key.public() ) ,
+		*nonce ,
+		HYBRID ,
+		label ,
+		fields ,
+		sealed ,
+	)
+}
+
+fn box_key( secret: &Key , carrier: &[ u8 ] , to: &BoxPublicKey ) -> Key {
+	Key( keyed_hash( secret , &[ b"box" , &[ 0 ] , carrier , &to.raw ] ) )
+}

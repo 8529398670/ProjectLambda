@@ -112,7 +112,8 @@ pub fn set_headers( headers: &mut HeaderMap , path: &str , settings: &Settings )
 fn shell_policy( address: &str ) -> String {
 	[
 		"default-src 'none'" ,
-		"script-src 'self'" ,
+		// libsodium is WebAssembly. This allows that and no eval.
+		"script-src 'self' 'wasm-unsafe-eval'" ,
 		"style-src 'self'" ,
 		"img-src 'self' data: blob:" ,
 		"font-src 'self'" ,
