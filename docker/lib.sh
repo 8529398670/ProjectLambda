@@ -5,6 +5,11 @@ image=projectlambda
 # The user in the image, which owns the data folder.
 container_user=10001
 
+# The container of the virtual machines.
+runner=projectlambda-runner
+runner_user=10002
+runner_tmp=rw,noexec,nosuid,nodev,size=64m,uid=$runner_user,gid=$runner_user,mode=700
+
 config_file="$PWD/config/config.yaml"
 secret_file="$PWD/config/secret.key"
 
@@ -29,19 +34,106 @@ run_once() {
 		"${options[@]}" "$image:next" "$@"
 }
 
-# Prints one thing about the host's container, and nothing if there is none.
-inspect() {
-	docker container inspect --format "$1" "$container" 2>/dev/null || true
+# Runs a shell command as root, with only what is mounted.
+#
+#   as_root <docker options> <image> -c <command> sh <its arguments>
+as_root() {
+	docker run --rm --network none --user 0:0 --entrypoint sh "$@"
 }
 
-wait_until_healthy() {
+# Prints one thing about the host's container or another one, and nothing if there
+# is none.
+inspect() {
+	docker container inspect --format "$1" "${2:-$container}" 2>/dev/null || true
+}
+
+# Gets the parts of the runner that are not built here into a folder, and checks
+# every one. They are kept in the runner's own folder, where only root and the
+# runner can look, so they come and go through a container.
+#
+#   get_parts <an image with a shell> <the runner's folder> <where they go>
+get_parts() {
+	source docker/runner-versions.sh
+	local name url sum
+	while read -r name url sum; do
+		if as_root -v "$2:/vm:ro" "$1" -c 'cat "/vm/parts/$1"' sh "$name" >"$3/$name" 2>/dev/null \
+			&& is_right "$3/$name" "$sum"; then
+			continue
+		fi
+		echo "Downloading $name"
+		curl --fail --silent --show-error --location --proto '=https' --max-time 300 \
+			--output "$3/$name" "$url" || fail "$name could not be downloaded from $url"
+		is_right "$3/$name" "$sum" \
+			|| fail "$name is not the file that docker/runner-versions.sh means"
+		as_root -i -v "$2:/vm" "$1" -c 'mkdir -p /vm/parts && cat >"/vm/parts/$1"' sh "$name" \
+			<"$3/$name" || fail "$name could not be kept in $2"
+	done <<-END
+		$firecracker_file $firecracker_url $firecracker_sha256
+		$kernel_file $kernel_url $kernel_sha256
+	END
+}
+
+is_right() {
+	echo "$2  $1" | sha256sum --check --status
+}
+
+# Gives the two folders that the runner uses to their users. The link belongs to the
+# host, and the runner is in its group.
+#
+#   make_runner_folders <an image with a shell> <the data folder>
+make_runner_folders() {
+	as_root -v "$2:/data" "$1" -c '
+		mkdir -p /data/link /data/vm \
+			&& chown "$1:$1" /data/link && chmod 2770 /data/link \
+			&& chown "$2:$2" /data/vm && chmod 700 /data/vm' sh "$container_user" "$runner_user"
+}
+
+build_runner() { # <target> <folder with the parts> <tag> <commit>
+	docker build --file docker/runner.Dockerfile --target "$1" --build-context "parts=$2" \
+		--build-arg "COMMIT=$4" --tag "$3" .
+}
+
+# Starts a runner. It has no network, no settings and no key, and it is the first to
+# go when the machine runs out of memory.
+#
+#   start_runner <name> <image> <the data folder> <memory in bytes> <processors>
+start_runner() {
+	docker run --detach \
+		--name "$1" \
+		--restart unless-stopped \
+		--stop-timeout 20 \
+		--init \
+		--network none \
+		--device /dev/kvm \
+		--group-add "$( stat -c %g /dev/kvm )" \
+		--group-add "$container_user" \
+		--volume "$3/link:/link" \
+		--volume "$3/vm:/vm" \
+		--read-only \
+		--tmpfs "/tmp:$runner_tmp" \
+		--cap-drop ALL \
+		--security-opt no-new-privileges:true \
+		--memory "$4" \
+		--memory-swap "$4" \
+		--cpus "$5" \
+		--cpu-shares 256 \
+		--pids-limit 1024 \
+		--ulimit core=0 \
+		--ulimit nofile=65536 \
+		--oom-score-adj 500 \
+		--log-opt max-size=10m \
+		--log-opt max-file=3 \
+		"$2" >/dev/null
+}
+
+wait_until_healthy() { # <container>
 	local state
 	for _ in $( seq 60 ); do
-		state="$( inspect '{{.State.Status}} {{.RestartCount}}' )"
+		state="$( inspect '{{.State.Status}} {{.RestartCount}}' "$1" )"
 		[ "$state" = "running 0" ] || break
-		[ "$( inspect '{{.State.Health.Status}}' )" != healthy ] || return 0
+		[ "$( inspect '{{.State.Health.Status}}' "$1" )" != healthy ] || return 0
 		sleep 0.5
 	done
-	docker logs --tail 40 "$container" >&2 || true
-	fail "the host does not answer. The end of its log is above"
+	docker logs --tail 40 "$1" >&2 || true
+	fail "$1 does not answer. The end of its log is above"
 }

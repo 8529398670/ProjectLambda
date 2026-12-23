@@ -1,0 +1,21 @@
+[package]
+name = "runner"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.99"
+publish = false
+
+[dependencies]
+anyhow = "1"
+link = { path = "../link" }
+rustix = { version = "1", features = ["fs", "param", "process"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tar = { version = "0.4", default-features = false }
+tokio = { version = "1", features = ["rt-multi-thread", "net", "signal", "time", "macros", "io-util", "sync", "process", "fs"] }
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints]
+workspace = true

@@ -54,7 +54,7 @@ Tested on the same machine on the same day. A Dockerfile with a Python base imag
 
 What the real one needs:
 
-- **The right time**: the VM has no clock, so the host passes in the time. Without it, HTTPS fails.
+- **The right time**: the VM’s kernel reads the clock of the machine under it (KVM’s own clock), so nothing has to be passed in. Without the right time, HTTPS fails. The tests check it.
 - **Allowed hosts for builds**: Docker Hub and Alpine each used a different download address than expected, and these change over time. The list is a setting, and the proxy’s log shows what was refused.
 - **Limits**: one build at a time, and each gets at most 10 minutes, 2 GB of downloads and 4 GB of disk. All are settings. A build that goes past one stops, the owner is told which one it was, and the last good version keeps running.
 

@@ -16,4 +16,6 @@ config/config.yaml.*
 PLAN/
 docker/
 scripts/
-tests/
+tests/*
+# The lambdas that the runner's own tests use.
+!tests/apps/

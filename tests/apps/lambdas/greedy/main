@@ -1,0 +1,95 @@
+#!/usr/bin/env python3
+"""Uses up one thing, or leaves something behind. The input is one word."""
+
+import os
+import subprocess
+import sys
+import time
+
+
+def memory():
+	kept = []
+	while True:
+		kept.append( b"x" * 1_000_000 )
+
+
+def temporary():
+	with open( "/tmp/full" , "wb" ) as file:
+		while True:
+			file.write( b"x" * 1_000_000 )
+
+
+def processes():
+	count = 0
+	while True:
+		try:
+			if os.fork() == 0:
+				time.sleep( 1000 )
+		except OSError:
+			print( count )
+			return
+		count += 1
+
+
+def processor():
+	for _ in range( 7 ):
+		if os.fork() == 0:
+			break
+	while True:
+		pass
+
+
+def scratch():
+	size , part = 0 , os.urandom( 1_000_000 )
+	with open( "/scratch/full" , "wb" , buffering=0 ) as file:
+		try:
+			while written := file.write( part ):
+				size += written
+		except OSError:
+			print( size )
+
+
+def output():
+	while True:
+		print( "x" * 1000 )
+
+
+def secret():
+	"""Writes what must not be readable from outside, and then waits."""
+	text = sys.stdin.readline().strip()
+	os.mkdir( f"/scratch/{text}" )
+	with open( f"/scratch/{text}/{text}" , "w" ) as file:
+		file.write( text * 100_000 )
+	os.sync()
+	print( len( open( f"/scratch/{text}/{text}" ).read() ) , flush=True )
+	time.sleep( 1000 )
+
+
+def speed():
+	"""Megabytes in a second to the scratch disk and back."""
+	part , count = os.urandom( 1_000_000 ) , 200
+	began = time.time()
+	with open( "/scratch/big" , "wb" ) as file:
+		for _ in range( count ):
+			file.write( part )
+		os.fsync( file.fileno() )
+	written = time.time()
+	with open( "/scratch/big" , "rb" ) as file:
+		os.posix_fadvise( file.fileno() , 0 , 0 , os.POSIX_FADV_DONTNEED )
+		while file.read( 1_000_000 ):
+			pass
+	print( round( count / ( written - began ) ) , round( count / ( time.time() - written ) ) )
+
+
+def child():
+	"""Ends, with a process left that still has its output open."""
+	subprocess.Popen( [ "sleep" , "1000" ] )
+	print( "x" * 3_000_000 , end="" , flush=True )
+	sys.exit( 3 )
+
+
+def signal():
+	os.kill( os.getpid() , 15 )
+
+
+globals()[ sys.stdin.readline().strip() ]()

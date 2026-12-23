@@ -51,7 +51,18 @@ pub struct Settings {
 	pub call_size: u64 ,
 	pub batch_size: u64 ,
 	pub disk: u64 ,
+	pub sandboxes: Sandboxes ,
 	pub docker: Docker ,
+	/// The SSH name of a machine with KVM, for the tests that need one.
+	pub test_machine: String ,
+}
+
+/// What all sandboxes may use together.
+#[ derive( Clone , Debug , PartialEq , Eq ) ]
+pub struct Sandboxes {
+	pub memory: u64 ,
+	/// Whole processors.
+	pub cpu: u64 ,
 }
 
 /// A folder with pages and lambdas.
@@ -185,6 +196,10 @@ fn parse( raw: &str , file: &Path ) -> Parsed {
 		let help = format!( "must be process, the only runner so far, not {runner:?}" );
 		sandboxes.wrong( "runner" , &help );
 	}
+	let all = Sandboxes {
+		memory: sandboxes.size( "memory" , 8 * GB , 256 * MB , 1000 * GB ) ,
+		cpu: sandboxes.number( "cpu" , 4 , 1 , 1024 ) ,
+	};
 	sandboxes.finish();
 
 	let signing_in = top.child( "signing_in" );
@@ -213,6 +228,14 @@ fn parse( raw: &str , file: &Path ) -> Parsed {
 
 	let docker_section = top.child( "docker" );
 	let docker = read_docker( &docker_section );
+	let tests = top.child( "tests" );
+	let test_machine = tests.text( "machine" , "" );
+	// It goes to ssh, which would take one that starts with - for an option.
+	let good = |byte: u8| byte.is_ascii_alphanumeric() || b"-_.@".contains( &byte );
+	if test_machine.starts_with( '-' ) || !test_machine.bytes().all( good ) {
+		tests.wrong( "machine" , &format!( "must be a name for ssh, not {test_machine:?}" ) );
+	}
+	tests.finish();
 	let data_dir = LAYOUT.data_dir.map_or_else( || join( root , &docker.data_dir ) , PathBuf::from );
 	top.finish();
 
@@ -233,7 +256,9 @@ fn parse( raw: &str , file: &Path ) -> Parsed {
 		call_size ,
 		batch_size ,
 		disk ,
+		sandboxes: all ,
 		docker ,
+		test_machine ,
 	};
 	let ( warnings , mut problems ) = reader.finish();
 	if broken {

@@ -1,0 +1,19 @@
+[package]
+name = "guest"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.99"
+publish = false
+
+[dependencies]
+libc = "0.2"
+link = { path = "../link" }
+rustix = { version = "1", features = ["event", "fs", "mount", "process", "system", "thread"] }
+serde_json = "1"
+
+# As in the workspace, but src/sys.rs may do what has no safe form.
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+all = "warn"

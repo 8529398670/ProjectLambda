@@ -13,6 +13,8 @@ repos:
   test-apps: {folder: ./test-apps}  # a name, and the folder with its pages and lambdas
 sandboxes:
   runner: process           # how lambdas run; process is the only one so far, and it is not a sandbox
+  memory: 8GB               # the most memory that all sandboxes get together
+  cpu: 4                    # the most processors that they get together
 signing_in:
   tries: 60                 # how often one visitor address can try a sign-in link in a minute
   link_lasts: 30m           # how long a sign-in link works
@@ -30,3 +32,5 @@ docker:                     # read only by the scripts in docker/
   cpus: 1                   # the most processors it gets
   pids: 128                 # the most processes it can have
   data_dir: ./data          # the folder with everything the host stores
+tests:                      # only for development
+  machine: ""               # the SSH name of a machine with /dev/kvm, for scripts/test.sh sandbox

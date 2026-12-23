@@ -1,0 +1,330 @@
+//! Virtual machines: each is one Firecracker process, with a folder of its own for
+//! its sockets.
+
+use std::collections::HashMap;
+use std::fs::{ self , DirBuilder };
+use std::os::unix::fs::DirBuilderExt as _;
+use std::path::{ Path , PathBuf };
+use std::process::Stdio;
+use std::sync::{ Arc , Mutex , MutexGuard , PoisonError };
+use std::time::Duration;
+
+use anyhow::{ Context as _ , Result , ensure };
+use link::{
+	Arrived , Door , FRAMES_PORT , HOST_PORT , HOST_SOCKET , OUTSIDE_PORT , Running , Start , Usage , is_id ,
+};
+use serde_json::json;
+use tokio::io::{ AsyncReadExt as _ , AsyncWriteExt as _ , BufReader , copy , copy_bidirectional };
+use tokio::net::unix::pipe;
+use tokio::net::{ UnixListener , UnixStream };
+use tokio::process::{ Child , Command };
+use tokio::sync::{ Semaphore , oneshot , watch };
+use tokio::task::JoinSet;
+use tokio::time::sleep;
+
+use crate::disks::Disks;
+
+/// How many connections one machine can have through each door.
+const CONNECTIONS: usize = 64;
+
+/// What the kernel is told. No serial console and no search for a keyboard, which
+/// take most of the time of a start. The kernel does not test its own encryption
+/// each time either, which would take a third of what is left. With psi it says when a
+/// lambda stands still for want of memory. The words after -- go to the first program.
+const KERNEL_WORDS: &str = "reboot=k panic=-1 quiet loglevel=0 8250.nr_uarts=0 pci=off \
+     i8042.noaux i8042.nomux i8042.dumbkbd i8042.nopnp psi=1 cryptomgr.notests";
+
+/// The checked files that every machine is started with.
+#[ derive( Clone , Debug ) ]
+pub struct Parts {
+	pub firecracker: PathBuf ,
+	pub kernel: PathBuf ,
+	/// The first program, packed as the kernel's first file system.
+	pub start: PathBuf ,
+	/// The disk of lambdas that have no image of their own.
+	pub root: PathBuf ,
+}
+
+pub struct Machines {
+	parts: Parts ,
+	/// Has a folder for each machine. It is in memory.
+	sockets: PathBuf ,
+	link: PathBuf ,
+	pub disks: Disks ,
+	running: Mutex<HashMap<String , Machine>> ,
+}
+
+struct Machine {
+	process: u32 ,
+	/// Set to true to end it.
+	end: watch::Sender<bool> ,
+	/// Closed when nothing of it is left.
+	gone: watch::Receiver<()> ,
+	/// Takes the host's connection. There is only one.
+	host: Option<oneshot::Sender<BufReader<UnixStream>>> ,
+}
+
+impl Machines {
+	/// # Errors
+	///
+	/// The folder for sockets cannot be made.
+	pub fn new( parts: Parts , sockets: &Path , link: &Path , disks: Disks ) -> Result<Self> {
+		DirBuilder::new().mode( 0o700 ).recursive( true ).create( sockets )?;
+		let ( sockets , link ) = ( sockets.to_owned() , link.to_owned() );
+		Ok( Self { parts , sockets , link , disks , running: Mutex::default() } )
+	}
+
+	fn running( &self ) -> MutexGuard<'_ , HashMap<String , Machine>> {
+		// A panic cannot leave the list half changed.
+		self.running.lock().unwrap_or_else( PoisonError::into_inner )
+	}
+
+	/// Starts a machine. It ends by itself, by `stop`, when its time is up, or with the
+	/// host's connection.
+	///
+	/// # Errors
+	///
+	/// Something is wrong with what was asked for, or with the runner.
+	pub async fn start( self: &Arc<Self> , what: &Start ) -> Result<()> {
+		ensure!( is_id( &what.id ) , "{:?} cannot be the ID of a sandbox" , what.id );
+		ensure!( !self.running().contains_key( &what.id ) , "{} is running already" , what.id );
+		let folder = Folder::make( self.sockets.join( &what.id ) )?;
+		let socket = folder.0.join( "v.sock" );
+		// Firecracker connects to these when the machine opens a port.
+		let listen = |port: u32| UnixListener::bind( folder.0.join( format!( "v.sock_{port}" ) ) );
+		let frames = listen( FRAMES_PORT )?;
+		let host = listen( HOST_PORT.into() )?;
+		let outside = listen( OUTSIDE_PORT.into() )?;
+
+		let root = what
+			.root
+			.as_ref()
+			.map_or_else( || Ok( self.parts.root.clone() ) , |id| self.disks.find( id ) )?;
+		let mut drives = vec![ drive( "root" , &root , true ) ];
+		if let Some( code ) = &what.code {
+			drives.push( drive( "code" , &self.disks.find( code )? , true ) );
+		}
+		let mut scratch = None;
+		if what.scratch > 0 {
+			let disk = self.disks.scratch( &what.id , what.scratch ).await?;
+			drives.push( drive( "scratch" , disk.path() , false ) );
+			scratch = Some( disk );
+		}
+		// They are /dev/vda, /dev/vdb and so on, in this order.
+		let names: Vec<&str> =
+			drives.iter().filter_map( |drive| drive[ "drive_id" ].as_str() ).collect();
+		let settings = json!( {
+			"boot-source": {
+				"kernel_image_path": self.parts.kernel ,
+				"initrd_path": self.parts.start ,
+				"boot_args": format!( "{KERNEL_WORDS} -- {}" , names.join( " " ) ) ,
+			} ,
+			"drives": drives ,
+			"machine-config": { "vcpu_count": what.cpu , "mem_size_mib": what.memory } ,
+			// The number only has to be above 2. No machine can see another one's.
+			"vsock": { "guest_cid": 3 , "uds_path": socket } ,
+			"entropy": {} ,
+		} );
+		let file = folder.0.join( "vm.json" );
+		fs::write( &file , settings.to_string() )?;
+
+		let ( reader , writer ) = std::io::pipe()?;
+		let words = pipe::Receiver::from_owned_fd( reader.into() )?;
+		let mut child = Command::new( &self.parts.firecracker )
+			.args( [ "--no-api" , "--config-file" ] )
+			.arg( &file )
+			.env_clear()
+			.stdin( Stdio::null() )
+			.stdout( writer.try_clone()? )
+			.stderr( writer )
+			.kill_on_drop( true )
+			.spawn()
+			.context( "firecracker" )?;
+		let process = child.id().context( "a new process has no number" )?;
+		// If the container runs out of memory, a machine goes and not the runner.
+		if let Err( error ) = fs::write( format!( "/proc/{process}/oom_score_adj" ) , "900" ) {
+			eprintln!( "[error] the memory score of a machine: {error}" );
+		}
+
+		let ( end , ending ) = watch::channel( false );
+		let ( is_gone , gone ) = watch::channel( () );
+		let ( host_sender , host_arrives ) = oneshot::channel();
+		let machine = Machine { process , end , gone , host: Some( host_sender ) };
+		self.running().insert( what.id.clone() , machine );
+
+		let mut work = JoinSet::new();
+		for ( listener , door ) in [ ( host , Door::Host ) , ( outside , Door::Outside ) ] {
+			let line = Arrived { from: what.id.clone() , to: door };
+			work.spawn( pass_on( listener , line , self.link.join( HOST_SOCKET ) ) );
+		}
+		let ( all , id , longest ) =
+			( Arc::clone( self ) , what.id.clone() , Duration::from_secs( what.longest ) );
+		tokio::spawn( async move {
+			let why =
+				wait_for_end( &mut child , words , frames , host_arrives , ending , longest ).await;
+			if let Some( why ) = why {
+				eprintln!( "[machine] {id} {why}" );
+			}
+			let _ = child.kill().await;
+			work.shutdown().await;
+			drop( ( scratch , folder ) );
+			all.running().remove( &id );
+			drop( is_gone );
+		} );
+		Ok( () )
+	}
+
+	/// Gives a machine the host's connection for its frames.
+	///
+	/// # Errors
+	///
+	/// There is no such machine, or it has one already.
+	pub fn join( &self , id: &str , host: BufReader<UnixStream> ) -> Result<()> {
+		let sender = self.running().get_mut( id ).context( "there is no such sandbox" )?.host.take();
+		// If it ended just now, the connection is dropped, and the host sees that.
+		let _ = sender.context( "it has a connection already" )?.send( host );
+		Ok( () )
+	}
+
+	/// Ends a machine and waits until nothing of it is left.
+	pub async fn stop( &self , id: &str ) {
+		let gone = self.running().get( id ).map( Machine::stop );
+		if let Some( mut gone ) = gone {
+			while gone.changed().await.is_ok() {}
+		}
+	}
+
+	pub async fn stop_all( &self ) {
+		let all: Vec<_> = self.running().values().map( Machine::stop ).collect();
+		for mut gone in all {
+			while gone.changed().await.is_ok() {}
+		}
+	}
+
+	#[ must_use ]
+	pub fn usage( &self ) -> Usage {
+		let mut sandboxes: Vec<_> = self
+			.running()
+			.iter()
+			.map( |( id , machine )| Running { id: id.clone() , memory: memory_of( machine.process ) } )
+			.collect();
+		sandboxes.sort_by( |a , b| a.id.cmp( &b.id ) );
+		Usage { sandboxes , scratch: self.disks.scratch_used() }
+	}
+}
+
+impl Machine {
+	fn stop( &self ) -> watch::Receiver<()> {
+		self.end.send_replace( true );
+		self.gone.clone()
+	}
+}
+
+fn drive( name: &str , path: &Path , read_only: bool ) -> serde_json::Value {
+	json!( { "drive_id": name , "path_on_host": path , "is_root_device": false , "is_read_only": read_only } )
+}
+
+/// Joins the machine and the host, and waits for the first reason to end the
+/// machine. Gives a line for the log if that is not how it should end.
+async fn wait_for_end(
+	child: &mut Child ,
+	mut words: pipe::Receiver ,
+	frames: UnixListener ,
+	host: oneshot::Receiver<BufReader<UnixStream>> ,
+	mut ending: watch::Receiver<bool> ,
+	longest: Duration ,
+) -> Option<String> {
+	let mut last_words = Vec::new();
+	let ended = {
+		let read_words = async {
+			let mut part = [ 0; 2048 ];
+			while let Ok( count @ 1.. ) = words.read( &mut part ).await {
+				last_words.extend_from_slice( &part[ ..count ] );
+				let too_many = last_words.len().saturating_sub( 2000 );
+				last_words.drain( ..too_many );
+			}
+		};
+		let joined = async {
+			let machine = frames.accept();
+			let ( machine , host ) = tokio::join!( machine , host );
+			// Only the first connection is the first program's. Nothing in the machine can
+			// open another one.
+			drop( frames );
+			if let ( Ok( ( machine , _ ) ) , Ok( host ) ) = ( machine , host ) {
+				splice( machine , host ).await;
+			}
+		};
+		tokio::select! {
+			ended = async { tokio::join!( child.wait() , read_words ).0 } => Some( ended ) ,
+			() = joined => None ,
+			_ = ending.wait_for( |end| *end ) => None ,
+			() = sleep( longest ) => return Some( "was ended, because its time was up".to_owned() ) ,
+		}
+	};
+	let status = ended?.map_or_else( |error| error.to_string() , |status| status.to_string() );
+	Some( format!( "ended by itself, {status}. {}" , String::from_utf8_lossy( &last_words ).trim() ) )
+}
+
+/// Passes bytes on in both directions until one of the two sides has ended.
+async fn splice( machine: UnixStream , host: BufReader<UnixStream> ) {
+	let ( mut from_machine , mut to_machine ) = machine.into_split();
+	let ( mut from_host , mut to_host ) = tokio::io::split( host );
+	tokio::select! {
+		_ = copy( &mut from_machine , &mut to_host ) => {}
+		_ = copy( &mut from_host , &mut to_machine ) => {}
+	}
+}
+
+/// Takes the connections that a machine opens to one door, and passes each on to
+/// the host with a line that says where it comes from.
+async fn pass_on( listener: UnixListener , line: Arrived , host: PathBuf ) {
+	let mut first = serde_json::to_vec( &line ).unwrap_or_default();
+	first.push( b'\n' );
+	let ( first , host ) = ( Arc::new( first ) , Arc::new( host ) );
+	let room = Arc::new( Semaphore::new( CONNECTIONS ) );
+	// They end with this task.
+	let mut open = JoinSet::new();
+	loop {
+		let Ok( place ) = Arc::clone( &room ).acquire_owned().await else { return };
+		while open.try_join_next().is_some() {}
+		let Ok( ( mut machine , _ ) ) = listener.accept().await else {
+			sleep( Duration::from_millis( 100 ) ).await;
+			continue;
+		};
+		let ( first , host ) = ( Arc::clone( &first ) , Arc::clone( &host ) );
+		open.spawn( async move {
+			let _place = place;
+			// Without a host, the lambda sees that the connection was closed.
+			if let Ok( mut host ) = UnixStream::connect( host.as_path() ).await
+				&& host.write_all( &first ).await.is_ok()
+			{
+				let _ = copy_bidirectional( &mut machine , &mut host ).await;
+			}
+		} );
+	}
+}
+
+/// What a process takes of the machine's memory, in bytes.
+fn memory_of( process: u32 ) -> u64 {
+	let text = fs::read_to_string( format!( "/proc/{process}/statm" ) ).unwrap_or_default();
+	let pages: u64 = text.split( ' ' ).nth( 1 ).and_then( |pages| pages.parse().ok() ).unwrap_or( 0 );
+	pages * rustix::param::page_size() as u64
+}
+
+/// The folder of one machine. It goes with everything in it.
+struct Folder( PathBuf );
+
+impl Folder {
+	fn make( path: PathBuf ) -> Result<Self> {
+		DirBuilder::new().mode( 0o700 ).create( &path ).context( "the folder of a sandbox" )?;
+		Ok( Self( path ) )
+	}
+}
+
+impl Drop for Folder {
+	fn drop( &mut self ) {
+		if let Err( error ) = fs::remove_dir_all( &self.0 ) {
+			eprintln!( "[error] {} is still there: {error}" , self.0.display() );
+		}
+	}
+}

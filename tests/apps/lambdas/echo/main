@@ -1,0 +1,9 @@
+#!/usr/bin/env python3
+"""Gives back its input, and says what time it is here."""
+
+import json
+import sys
+import time
+
+given = json.loads( sys.stdin.readline() )
+json.dump( { "result": given , "time": time.time() } , sys.stdout )

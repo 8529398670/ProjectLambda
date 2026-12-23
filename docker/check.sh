@@ -1,11 +1,14 @@
 #!/usr/bin/env bash
-# Check that the running container has every limit and lock it should have, as
-# listed in PLAN/steps/1.md under "How it stays out of the way".
+# Check that the two running containers have every limit and lock they should have,
+# as listed in PLAN/steps/1.md under "How it stays out of the way" and in
+# PLAN/steps/3.md under "Two containers".
 set -euo pipefail
 cd "$( dirname "${BASH_SOURCE[0]}" )/.."
 source docker/lib.sh
 
-[ "$( inspect '{{.State.Running}}' )" = true ] || fail "the host is not running"
+for name in "$container" "$runner"; do
+	[ "$( inspect '{{.State.Running}}' "$name" )" = true ] || fail "$name is not running"
+done
 settings="$( docker/host.sh config shell )"
 eval "$settings"
 
@@ -13,7 +16,7 @@ wrong=0
 # check <what> <what it must be> <docker's name for it>
 check() {
 	local found
-	found="$( inspect "$3" )"
+	found="$( inspect "$3" "$now" )"
 	if [ "$found" = "$2" ]; then
 		echo "ok     $1: $found"
 	else
@@ -23,7 +26,7 @@ check() {
 }
 # try <what> <command in the container that must work>
 try() {
-	if docker exec "$container" sh -c "$2" >/dev/null 2>&1; then
+	if docker exec "$now" sh -c "$2" >/dev/null 2>&1; then
 		echo "ok     $1"
 	else
 		echo "WRONG  $1"
@@ -31,6 +34,8 @@ try() {
 	fi
 }
 
+now="$container"
+echo "$now"
 cpus="$( awk -v cpus="$docker_cpus" 'BEGIN { printf "%.0f", cpus * 1e9 }' )"
 check "health" healthy '{{.State.Health.Status}}'
 check "user" "$container_user:$container_user" '{{.Config.User}}'
@@ -63,5 +68,40 @@ try "the data can be written" 'touch /app/data/.check && rm /app/data/.check'
 try "no Docker socket" '! test -e /var/run/docker.sock'
 try "no /dev/kvm" '! test -e /dev/kvm'
 try "Python is there" 'python3 --version'
+try "the disks of the virtual machines cannot be read" '! ls /app/data/vm'
+try "the runner's socket is there" 'test -S /app/data/link/runner.sock'
+
+now="$runner"
+echo
+echo "$now"
+memory="$(( sandboxes_memory + 1000000000 ))"
+check "health" healthy '{{.State.Health.Status}}'
+check "user" "$runner_user:$runner_user" '{{.Config.User}}'
+check "groups" "[$( stat -c %g /dev/kvm ) $container_user]" '{{.HostConfig.GroupAdd}}'
+check "memory" "$memory" '{{.HostConfig.Memory}}'
+check "memory with swap" "$memory" '{{.HostConfig.MemorySwap}}'
+check "processors" "${sandboxes_cpu}000000000" '{{.HostConfig.NanoCpus}}'
+check "processor weight" 256 '{{.HostConfig.CpuShares}}'
+check "processes" 1024 '{{.HostConfig.PidsLimit}}'
+check "goes first when memory runs out" 500 '{{.HostConfig.OomScoreAdj}}'
+check "read-only" true '{{.HostConfig.ReadonlyRootfs}}'
+check "init" true '{{.HostConfig.Init}}'
+check "privileged" false '{{.HostConfig.Privileged}}'
+check "capabilities dropped" '[ALL]' '{{.HostConfig.CapDrop}}'
+check "capabilities added" '[]' '{{.HostConfig.CapAdd}}'
+check "security" '[no-new-privileges:true]' '{{.HostConfig.SecurityOpt}}'
+check "devices" "/dev/kvm " '{{range .HostConfig.Devices}}{{.PathOnHost}} {{end}}'
+check "temporary files" "map[/tmp:$runner_tmp]" '{{.HostConfig.Tmpfs}}'
+check "log" 'map[max-file:3 max-size:10m]' '{{.HostConfig.LogConfig.Config}}'
+check "network" none '{{.HostConfig.NetworkMode}}'
+check "published" 0 '{{len .HostConfig.PortBindings}}'
+check "number of mounts" 2 '{{len .Mounts}}'
+try "nothing but the loopback address" 'test "$( ls /sys/class/net )" = lo'
+try "the program cannot be changed" '! touch /app/runner && ! touch /app/parts/vmlinux'
+try "its two folders can be written" 'touch /link/.check /vm/.check && rm /link/.check /vm/.check'
+try "no data of the host" '! ls / /link /vm | grep -E "host.db|secret|config|instances"'
+try "no Docker socket" '! test -e /var/run/docker.sock'
+host_commit="$( docker exec "$container" /app/host version )"
+try "the same commit as the host, $host_commit" "test \"\$( /app/runner version )\" = $host_commit"
 
 [ "$wrong" = 0 ] || fail "the lines with WRONG above"

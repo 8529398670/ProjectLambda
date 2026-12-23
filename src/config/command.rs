@@ -13,7 +13,7 @@ use crate::yaml;
 pub const USAGE: &str =
 	"  host config init [address]   make config.yaml and secret.key where they are missing
   host config check            check config.yaml
-  host config shell            print the settings for the scripts in docker/
+  host config shell            print the settings for the scripts in docker/ and scripts/
 ";
 
 /// Is `host config ...`. `example` is the text of config.example.yaml.
@@ -94,6 +94,9 @@ fn shell( out: &mut dyn Write ) -> Result<()> {
 		( "docker_cpus" , docker.cpus ) ,
 		( "docker_pids" , docker.pids.to_string() ) ,
 		( "docker_data_dir" , docker.data_dir ) ,
+		( "sandboxes_memory" , settings.sandboxes.memory.to_string() ) ,
+		( "sandboxes_cpu" , settings.sandboxes.cpu.to_string() ) ,
+		( "tests_machine" , settings.test_machine ) ,
 	] {
 		writeln!( out , "{name}={}" , quote( &value ) )?;
 	}

@@ -1,15 +1,17 @@
 #!/usr/bin/env bash
-# Build the image and put a new container in the place of the old one.
+# Build the two images, of the host and of its runner, and put new containers in the
+# place of the old ones.
 #
 # The first run makes config/config.yaml and config/secret.key and stops, so
 # that the address can be filled in. Everything that can go wrong is checked
-# before the old container is removed.
+# before the old containers are removed.
 set -euo pipefail
 cd "$( dirname "${BASH_SOURCE[0]}" )/.."
 source docker/lib.sh
 
 [ $# -eq 0 ] || fail "docker/run.sh takes nothing. The settings are in config/config.yaml"
 docker info >/dev/null 2>&1 || fail "Docker is not running, or this user cannot use it"
+[ -c /dev/kvm ] || fail "this machine has no /dev/kvm, and lambdas run in virtual machines"
 for file in "$config_file" "$secret_file"; do
 	# Docker makes a folder when it has to mount a file that is not there.
 	[ ! -d "$file" ] || fail "$file is a folder. Remove it and start again"
@@ -18,10 +20,6 @@ done
 commit="$( git rev-parse --short HEAD 2>/dev/null || echo unknown )"
 echo "Building commit $commit"
 docker build --file docker/Dockerfile --build-arg "COMMIT=$commit" --tag "$image:next" .
-
-as_root() {
-	docker run --rm --network none --user 0:0 --entrypoint sh "$@"
-}
 
 # Settings.
 if [ ! -f "$config_file" ] || [ ! -f "$secret_file" ]; then
@@ -67,14 +65,27 @@ case "$data_dir" in
 	"" | "$HOME" | "$PWD" | "$PWD/") fail "docker.data_dir must be a folder of its own" ;;
 esac
 mkdir -p "$data_dir"
+threads="$( docker info --format '{{.NCPU}}' )"
+[ "$sandboxes_cpu" -le "$threads" ] \
+	|| fail "sandboxes.cpu is $sandboxes_cpu, and this machine has only $threads processors"
 
 as_root -v "$data_dir:/data" "$image:next" -c '
-	if [ -n "$( ls -A /data )" ] && [ ! -e /data/host.db ]; then exit 3; fi
-	chown -R "$1:$1" /data && chmod 700 /data' sh "$container_user" \
+	# The two folders of the runner can be there before the first start has worked.
+	if ls -A /data | grep -qvxE "link|vm" && [ ! -e /data/host.db ]; then exit 3; fi
+	find /data -path /data/vm -prune -o -exec chown -h "$1:$1" {} + && chmod 700 /data' sh "$container_user" \
 	|| fail "$data_dir holds something else, or cannot be handed to the container's user"
 as_root -v "$config_file:/config.yaml" -v "$secret_file:/secret.key" "$image:next" -c '
 	chgrp "$1" /config.yaml /secret.key && chmod 640 /config.yaml /secret.key' sh "$container_user" \
 	|| fail "the container's user cannot be allowed to read the files in config/"
+
+make_runner_folders "$image:next" "$data_dir" || fail "the runner has no folder in $data_dir"
+
+# The runner. Its parts are in a folder of their own, because all of that folder goes
+# to the build.
+parts="$( mktemp -d )"
+trap 'rm -rf "$parts"' EXIT
+get_parts "$image:next" "$data_dir/vm" "$parts"
+build_runner runner "$parts" "$runner:next" "$commit"
 
 # The network and the port.
 wanted="$docker_subnet $docker_gateway"
@@ -93,7 +104,19 @@ fi
 others="$( docker ps --filter "publish=$port" --format '{{.Names}}' | grep -vx "$container" || true )"
 [ -z "$others" ] || fail "port $port is taken by the container $others"
 
-# The new container.
+# The new containers, both from the same commit.
+old_runner="$( inspect '{{.Image}}' "$runner" )"
+docker tag "$runner:next" "$runner:latest"
+docker image rm "$runner:next" >/dev/null
+if [ -n "$old_runner" ]; then
+	docker stop "$runner" >/dev/null
+	docker rm "$runner" >/dev/null
+fi
+# What the runner itself and Firecracker need comes on top.
+start_runner "$runner" "$runner:latest" "$data_dir" \
+	"$(( sandboxes_memory + 1000000000 ))" "$sandboxes_cpu"
+wait_until_healthy "$runner"
+
 old_image="$( inspect '{{.Image}}' )"
 docker tag "$image:next" "$image:latest"
 docker image rm "$image:next" >/dev/null
@@ -124,11 +147,14 @@ docker run --detach \
 	--log-opt max-size=10m \
 	--log-opt max-file=3 \
 	"$image:latest" >/dev/null
-wait_until_healthy
+wait_until_healthy "$container"
 
-# The image before this one is of no use any more, and would stay on the disk.
-if [ -n "$old_image" ] && [ "$old_image" != "$( inspect '{{.Image}}' )" ]; then
-	docker image rm "$old_image" >/dev/null 2>&1 || true
-fi
-echo "The host is up with commit $commit, on $docker_bind_address:$port"
+# The images before these are of no use any more, and would stay on the disk.
+for old in "$old_image" "$old_runner"; do
+	if [ -n "$old" ] && [ "$old" != "$( inspect '{{.Image}}' )" ] \
+		&& [ "$old" != "$( inspect '{{.Image}}' "$runner" )" ]; then
+		docker image rm "$old" >/dev/null 2>&1 || true
+	fi
+done
+echo "The host and its runner are up with commit $commit, on $docker_bind_address:$port"
 echo "A sign-in link for the owner: docker/host.sh owner-link"

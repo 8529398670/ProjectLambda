@@ -120,6 +120,9 @@ fn bad_values_name_their_line() {
 		( "docker:\n  gateway: 10.0.0.1" , 3 , "docker.gateway" ) ,
 		( "docker:\n  cpus: NaN" , 3 , "docker.cpus" ) ,
 		( "docker:\n  memory: 512" , 3 , "docker.memory" ) ,
+		( "sandboxes:\n  memory: 100MB" , 3 , "sandboxes.memory" ) ,
+		( "sandboxes:\n  cpu: 1.5" , 3 , "sandboxes.cpu" ) ,
+		( "tests:\n  machine: -oProxyCommand=x" , 3 , "tests.machine" ) ,
 	] {
 		let problems = read( &format!( "{GOOD}{text}" ) ).problems;
 		let found = problems.iter().any( |one| one.line == line && one.message.contains( says ) );

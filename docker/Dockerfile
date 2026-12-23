@@ -10,7 +10,7 @@ ARG COMMIT=unknown
 # those of a checkout do not always say what changed.
 RUN --mount=type=cache,id=projectlambda-cargo,target=/usr/local/cargo/registry,sharing=locked \
     --mount=type=cache,id=projectlambda-target,target=/build/target,sharing=locked \
-    cargo clean --release --locked --package projectlambda \
+    cargo clean --release --locked --package projectlambda --package link \
  && HOST_COMMIT="$COMMIT" cargo build --release --locked --features container \
  && cp target/release/host /host
 
