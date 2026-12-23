@@ -17,5 +17,7 @@ mod tests;
 pub use dispatcher::Dispatcher;
 pub use envelope::Envelope;
 pub use failure::Failure;
-pub use registry::{Call, Caller, Callers, Input, Kind, Limits, Registry, SignedIn, Verb};
+pub use registry::{
+    Access, Call, Caller, Callers, Input, Kind, Limits, Reach, Registry, SignedIn, Verb,
+};
 pub use request::Sent;

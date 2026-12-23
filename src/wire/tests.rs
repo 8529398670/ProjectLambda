@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+use std::sync::Arc;
 use std::thread::sleep;
 use std::time::Duration;
 
@@ -11,6 +13,11 @@ use crate::json::Json;
 const HOME: &str = "https://lambda.example.com";
 const SOMEONE: SignedIn = SignedIn { session: Uuid([1; 16]), person: Uuid([2; 16]) };
 
+fn nothing() -> Arc<Reach> {
+    let nobody = Uuid([3; 16]);
+    Arc::new(Reach { instance: nobody, account: nobody, collections: BTreeMap::new() })
+}
+
 struct Fake {
     set_up: bool,
 }
@@ -18,8 +25,8 @@ struct Fake {
 impl Callers for Fake {
     fn by_key(&self, key: &str) -> Result<Caller, Failure> {
         match key {
-            "page" => Ok(Caller::Page),
-            "lambda" => Ok(Caller::Lambda),
+            "page" => Ok(Caller::Page(nothing())),
+            "lambda" => Ok(Caller::Lambda(nothing())),
             _ => Err(Failure::key_expired()),
         }
     }
@@ -65,7 +72,7 @@ fn fake(set_up: bool) -> Dispatcher {
         bail!("private details")
     });
     registry.add_describe(Limits { doc: 1, call: 2, batch: 3 });
-    Dispatcher::new(registry, std::sync::Arc::new(Fake { set_up }), HOME)
+    Dispatcher::new(registry, Arc::new(Fake { set_up }), HOME)
 }
 
 fn code(envelope: &Envelope) -> &'static str {

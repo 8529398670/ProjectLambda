@@ -12,6 +12,7 @@ use std::thread::sleep;
 use std::time::Duration;
 
 use anyhow::bail;
+use serde_json::Value;
 use tempfile::TempDir;
 use tokio::runtime::Runtime;
 use tokio::sync::oneshot;
@@ -19,11 +20,14 @@ use tokio::task::JoinHandle;
 
 use super::{Files, Server};
 use crate::config::{Settings, load_file};
-use crate::encryption::{HostKeys, Key};
+use crate::docs::{self, Docs};
+use crate::encryption::{HostKeys, Key, Uuid};
 use crate::json::Json;
 use crate::people::{self, People};
-use crate::store::Database;
-use crate::wire::{Caller, Callers, Dispatcher, Failure, Kind, Limits, Registry, SignedIn, Verb};
+use crate::store::{DOC_BODY, DOC_IDS, DOC_META, Database, WriteTx};
+use crate::wire::{
+    Access, Caller, Callers, Dispatcher, Failure, Kind, Limits, Reach, Registry, SignedIn, Verb,
+};
 
 const HOME: &str = "https://lambda.example.com";
 
@@ -54,35 +58,66 @@ fn files() -> Files {
     .unwrap()
 }
 
-/// Real people, and with them one page and one lambda.
-struct TestCallers(Arc<People>, bool);
+/// Real people, and with them two pages and a lambda. The other page is for
+/// someone else.
+struct TestCallers {
+    people: Arc<People>,
+    pretends: bool,
+    instance: Uuid,
+}
+
+impl TestCallers {
+    fn reach(&self, account: u8) -> Arc<Reach> {
+        let collections = [
+            ("cards", Access::Write),
+            ("reports", Access::Read),
+            // Nobody has made this one.
+            ("not-made", Access::Write),
+        ];
+        let collections = collections.map(|(name, access)| (name.to_owned(), access)).into();
+        Arc::new(Reach { instance: self.instance, account: Uuid([account; 16]), collections })
+    }
+}
 
 impl Callers for TestCallers {
     fn by_key(&self, key: &str) -> Result<Caller, Failure> {
         match key {
-            "page-key" => Ok(Caller::Page),
-            "lambda-key" => Ok(Caller::Lambda),
+            "page-key" => Ok(Caller::Page(self.reach(1))),
+            "other-page-key" => Ok(Caller::Page(self.reach(2))),
+            "lambda-key" => Ok(Caller::Lambda(self.reach(1))),
             _ => Err(Failure::key_expired()),
         }
     }
 
     fn by_cookie(&self, cookie: &str) -> anyhow::Result<Option<SignedIn>> {
-        self.0.by_cookie(cookie)
+        self.people.by_cookie(cookie)
     }
 
     fn good_csrf(&self, signed_in: &SignedIn, token: &str) -> bool {
-        self.0.good_csrf(signed_in, token)
+        self.people.good_csrf(signed_in, token)
     }
 
     fn is_set_up(&self) -> bool {
-        self.1 || self.0.is_set_up()
+        self.pretends || self.people.is_set_up()
     }
+}
+
+/// Makes an instance with the collections of the pages.
+fn add_instance(people: &People) -> Uuid {
+    let instance = people.add_test_instance();
+    for name in ["cards", "reports"] {
+        let text = format!("name: {name}\nnew_docs: {{encryption: host-readable}}\n");
+        instance.collections.add(&text, &instance.database).unwrap();
+    }
+    instance.id
 }
 
 /// A running host.
 struct Host {
     port: u16,
     people: Arc<People>,
+    /// The one of the pages.
+    instance: Uuid,
     stop: Option<oneshot::Sender<()>>,
     ended: Option<JoinHandle<()>>,
     _folder: TempDir,
@@ -93,7 +128,8 @@ struct Host {
 enum Setup {
     /// Nobody has used a link.
     New,
-    /// It says it is set up, though there is nobody.
+    /// It says it is set up, though there is nobody. The pages and the lambda have
+    /// their collections.
     Pretended,
 }
 
@@ -115,8 +151,16 @@ impl Host {
         };
         let people = Arc::new(People::open(people_settings, database, keys).unwrap());
 
+        let pretends = setup == Setup::Pretended;
+        let instance = if pretends { add_instance(&people) } else { Uuid::random() };
+
         let mut registry = Registry::default();
         people.register(&mut registry);
+        let limits =
+            Limits { doc: settings.doc_size, call: settings.call_size, batch: settings.batch_size };
+        let docs_settings =
+            docs::Settings { data_dir: settings.data_dir.clone(), disk: settings.disk, limits };
+        Docs::new(docs_settings, Arc::clone(&people)).register(&mut registry);
         let verb =
             |name| Verb { name, callers: &[Kind::Page], changes: false, before_setup: false };
         registry.add(verb("test.panic"), |_, _| panic!("private details"));
@@ -125,8 +169,8 @@ impl Host {
             sleep(Duration::from_millis(300));
             Ok(Json::from("done"))
         });
-        registry.add_describe(Limits { doc: 1_000_000, call: settings.call_size, batch: 500 });
-        let callers = TestCallers(Arc::clone(&people), setup == Setup::Pretended);
+        registry.add_describe(limits);
+        let callers = TestCallers { people: Arc::clone(&people), pretends, instance };
         let dispatcher = Dispatcher::new(registry, Arc::new(callers), &settings.address);
 
         let server = Arc::new(Server::new(settings, dispatcher, files()));
@@ -134,7 +178,27 @@ impl Host {
         let port = listener.local_addr().unwrap().port();
         let (stop, stopped) = oneshot::channel();
         let ended = runtime().spawn(server.serve(listener, async { drop(stopped.await) }));
-        Self { port, people, stop: Some(stop), ended: Some(ended), _folder: folder }
+        Self { port, people, instance, stop: Some(stop), ended: Some(ended), _folder: folder }
+    }
+
+    /// Removes every doc, deleted ones too.
+    fn remove_docs(&self) {
+        let instance = self.people.instance(self.instance).unwrap();
+        let docs = instance.database.view(|tx| tx.all::<Value>(DOC_META)).unwrap();
+        if docs.is_empty() {
+            return;
+        }
+        let remove = |tx: &WriteTx| {
+            for (place, _) in docs {
+                tx.delete(DOC_META, &place)?;
+                tx.delete(DOC_BODY, &place)?;
+            }
+            for (place, _) in tx.all::<Uuid>(DOC_IDS)? {
+                tx.delete(DOC_IDS, &place)?;
+            }
+            Ok(())
+        };
+        instance.database.update(remove).unwrap();
     }
 
     /// Stops it and waits until it has.

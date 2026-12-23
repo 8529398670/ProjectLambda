@@ -1,0 +1,178 @@
+//! The docs of the collections: reading them, changing them, and who may do that.
+
+mod paths;
+mod read;
+mod space;
+#[cfg(test)]
+mod tests;
+mod write;
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use anyhow::{Context as _, Result};
+use base64::Engine as _;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use jiff::Timestamp;
+use serde::{Deserialize, Serialize};
+
+use crate::collections::Collection;
+use crate::encryption::{DocKey, Uuid, hash_doc_id, open_body, unwrap_doc_key};
+use crate::json::{Json, Object};
+use crate::people::{Instance, People};
+use crate::store::{DOC_IDS, DOC_META, Tx};
+use crate::wire::{Access, Call, Failure, Input, Kind, Limits, Reach, Registry, Verb};
+
+/// How deep objects and lists can be inside each other in a doc, with `data`
+/// itself as the first. A request can be a little deeper, so a doc always fits in
+/// one.
+const DEEPEST: usize = 100;
+
+/// The one mode there is so far: the host can read the doc.
+const MODE: &str = "host-readable";
+
+/// What this module needs to know from the settings.
+#[derive(Clone, Debug)]
+pub struct Settings {
+    pub data_dir: PathBuf,
+    /// How much of the disk all data together can take, in bytes.
+    pub disk: u64,
+    pub limits: Limits,
+}
+
+/// The `docs.*` verbs.
+pub struct Docs {
+    settings: Settings,
+    people: Arc<People>,
+}
+
+/// What the host knows of a doc without opening its body.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct Meta {
+    id: String,
+    /// An account.
+    owner: Uuid,
+    mode: String,
+    revision: u64,
+    created_at: Timestamp,
+    changed_at: Timestamp,
+    /// The action that changed it last.
+    action: Uuid,
+    /// A deleted doc keeps its place, so that its ID is not used again.
+    deleted: bool,
+    /// The doc's own key, wrapped, in Base64.
+    key: String,
+}
+
+/// Decides whether an account may read or change a doc. Every verb asks here, and
+/// nowhere else.
+fn may(account: Uuid, doc: &Meta, want: Access) -> bool {
+    match want {
+        Access::Read | Access::Write => !doc.deleted && doc.owner == account,
+    }
+}
+
+impl Docs {
+    #[must_use]
+    pub fn new(settings: Settings, people: Arc<People>) -> Self {
+        Self { settings, people }
+    }
+
+    /// Adds the verbs of this module.
+    pub fn register(self, registry: &mut Registry) {
+        const CALLERS: &[Kind] = &[Kind::Page, Kind::Lambda];
+        let docs = Arc::new(self);
+        let mut add = |name, changes, run: fn(&Self, &Call, &Input) -> Result<Json>| {
+            let docs = Arc::clone(&docs);
+            let verb = Verb { name, callers: CALLERS, changes, before_setup: false };
+            registry.add(verb, move |call, input| run(&docs, call, input));
+        };
+        add("docs.get", false, Self::get);
+        add("docs.list", false, Self::list);
+        add("docs.batch", true, Self::batch);
+        add("docs.create", true, |docs, call, input| docs.write("docs.create", call, input));
+        add("docs.set", true, |docs, call, input| docs.write("docs.set", call, input));
+        add("docs.replace", true, |docs, call, input| docs.write("docs.replace", call, input));
+        add("docs.remove", true, |docs, call, input| docs.write("docs.remove", call, input));
+        add("docs.delete", true, |docs, call, input| docs.write("docs.delete", call, input));
+    }
+
+    /// The instance that a key is for.
+    fn instance(&self, reach: &Reach) -> Result<Arc<Instance>, Failure> {
+        self.people.instance(reach.instance).ok_or_else(Failure::key_expired)
+    }
+}
+
+/// Finds the collection that `input` names, if the key reaches it.
+fn collection(
+    reach: &Reach,
+    instance: &Instance,
+    input: &Input,
+    want: Access,
+) -> Result<Arc<Collection>, Failure> {
+    let name = input.text("collection")?;
+    let access = reach.collections.get(name).ok_or_else(|| Failure::not_listed(name))?;
+    if *access < want {
+        let message = format!("This page or lambda can only read {name}.");
+        return Err(Failure::not_allowed(&message));
+    }
+    let found = instance.collections.find(name);
+    found.ok_or_else(|| Failure::not_found(&format!("There is no collection called {name}.")))
+}
+
+fn no_doc() -> Failure {
+    Failure::not_found("There is no such doc.")
+}
+
+/// Checks an ID. It has to be good in an address, where `.` and `..` mean
+/// something else.
+fn check_id<'a>(field: &str, id: &'a str) -> Result<&'a str, Failure> {
+    let plain = |byte: u8| byte.is_ascii_alphanumeric() || b"._~-".contains(&byte);
+    let good = (1..=128).contains(&id.len()) && id.bytes().all(plain) && id != "." && id != "..";
+    if good {
+        Ok(id)
+    } else {
+        let message = "An ID has 1 to 128 letters, digits, dots, dashes, _ and ~.";
+        Err(Failure::bad_input(field, message))
+    }
+}
+
+/// Where the parts of a doc are, in `doc_meta` and in `doc_body`.
+fn doc_place(collection: Uuid, doc: Uuid) -> Vec<u8> {
+    [collection.as_bytes(), doc.as_bytes()].concat()
+}
+
+/// Where the UUID for an ID is, in `doc_ids`.
+fn id_place(instance: &Instance, collection: Uuid, id: &str) -> Vec<u8> {
+    [collection.as_bytes(), &hash_doc_id(&instance.keys.doc_ids, id)[..]].concat()
+}
+
+/// Finds a doc by its ID, whoever may see it.
+fn find(tx: &Tx, instance: &Instance, collection: Uuid, id: &str) -> Result<Option<(Uuid, Meta)>> {
+    let Some(doc) = tx.get::<Uuid>(DOC_IDS, &id_place(instance, collection, id))? else {
+        return Ok(None);
+    };
+    let meta = tx.get(DOC_META, &doc_place(collection, doc))?.context("an ID has no doc")?;
+    Ok(Some((doc, meta)))
+}
+
+fn doc_key(instance: &Instance, doc: Uuid, meta: &Meta) -> Result<DocKey> {
+    let wrapped = URL_SAFE_NO_PAD.decode(&meta.key).context("the key of a doc")?;
+    unwrap_doc_key(&instance.keys.doc_keys, doc, &wrapped).context("the key of a doc")
+}
+
+fn read_data(
+    tx: &Tx,
+    instance: &Instance,
+    collection: Uuid,
+    doc: Uuid,
+    meta: &Meta,
+) -> Result<Object> {
+    let sealed = tx.body(&doc_place(collection, doc))?.context("a doc has no body")?;
+    let key = doc_key(instance, doc, meta)?;
+    let body = open_body(&key, doc, meta.revision, &sealed).context("the body of a doc")?;
+    match Json::parse(&body) {
+        Ok(Json::Object(data)) => Ok(data),
+        _ => anyhow::bail!("the body of a doc is not an object"),
+    }
+}

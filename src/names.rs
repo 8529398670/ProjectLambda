@@ -54,6 +54,14 @@ pub fn short(name: &str) -> Option<String> {
     (!made.is_empty()).then_some(made)
 }
 
+/// Whether it has only lowercase letters, digits, - and _, so that it is safe in a
+/// path, in a `config.yaml` and for Docker.
+#[must_use]
+pub fn is_plain(name: &str) -> bool {
+    let plain = |byte: u8| matches!(byte, b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_');
+    (1..=63).contains(&name.len()) && name.bytes().all(plain) && !name.starts_with(['-', '_'])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

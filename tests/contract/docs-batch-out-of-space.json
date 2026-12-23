@@ -1,0 +1,35 @@
+{
+  "about": "The host has no room left.",
+  "as": "page",
+  "host": "full",
+  "request": {
+    "verb": "docs.batch",
+    "request_id": "0b8e7c9e-5a43-4a39-9f0c-0a4b6f1f2c11",
+    "input": {
+      "changes": [
+        {
+          "verb": "docs.create",
+          "input": {
+            "collection": "cards",
+            "id": "a",
+            "data": {
+              "title": "Milk"
+            }
+          }
+        }
+      ]
+    }
+  },
+  "answer": {
+    "status": 507,
+    "request_id": "0b8e7c9e-5a43-4a39-9f0c-0a4b6f1f2c11",
+    "error": {
+      "code": "out_of_space",
+      "message": "*",
+      "source": "host",
+      "details": {
+        "index": 0
+      }
+    }
+  }
+}

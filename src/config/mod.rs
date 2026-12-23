@@ -5,7 +5,7 @@
 
 mod command;
 mod network;
-mod reader;
+pub(crate) mod reader;
 mod secret;
 #[cfg(test)]
 mod tests;
@@ -22,6 +22,7 @@ pub use command::{USAGE, run};
 pub use network::Network;
 pub use secret::load_secret;
 
+use crate::names::is_plain;
 use crate::yaml::{self, Problem};
 use reader::{Reader, Section};
 use units::{DAY, GB, KB, MB, MINUTE};
@@ -286,12 +287,6 @@ fn is_local(address: &str) -> bool {
     !port.starts_with(['0', '+']) && port.parse::<u16>().is_ok()
 }
 
-/// Names that are safe in a path and for Docker.
-fn is_plain_name(name: &str) -> bool {
-    let plain = |byte: u8| matches!(byte, b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_');
-    (1..=63).contains(&name.len()) && name.bytes().all(plain) && !name.starts_with(['-', '_'])
-}
-
 /// Leaves out a `.` in between, so that messages show the path as people write it.
 fn join(root: &Path, path: &str) -> PathBuf {
     root.join(path).components().collect()
@@ -303,7 +298,7 @@ fn read_repos(repos: &Section, root: &Path) -> Vec<Repo> {
         let repo = repos.child(name);
         let folder = repo.text("folder", "");
         let wrong = |message: String| repos.reader().add(Problem { line, message });
-        if !is_plain_name(name) {
+        if !is_plain(name) {
             wrong(format!(
                 "repos.{name}: a repo's name has only lowercase letters, digits, - and _"
             ));
@@ -325,7 +320,7 @@ fn read_docker(docker: &Section) -> Docker {
         docker.wrong("bind_address", &format!("must be an IP address, not {bind_address:?}"));
     }
     let network = docker.text("network", "projectlambda-net");
-    if !is_plain_name(&network) {
+    if !is_plain(&network) {
         let help = format!("has only lowercase letters, digits, - and _, not {network:?}");
         docker.wrong("network", &help);
     }

@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use anyhow::Result;
 use jiff::Timestamp;
@@ -27,14 +28,32 @@ pub struct SignedIn {
     pub person: Uuid,
 }
 
+/// What a key may do with the docs of a collection.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Access {
+    Read,
+    /// Reading too.
+    Write,
+}
+
+/// What a page key or a call key reaches. It is fixed when the key is made.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Reach {
+    pub instance: Uuid,
+    /// The account it acts for.
+    pub account: Uuid,
+    /// By the name of the collection.
+    pub collections: BTreeMap<String, Access>,
+}
+
 /// Who sent a request, once that is proven.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Caller {
     /// They can be signed in all the same.
     Anyone(Option<SignedIn>),
     Session(SignedIn),
-    Page,
-    Lambda,
+    Page(Arc<Reach>),
+    Lambda(Arc<Reach>),
 }
 
 impl Caller {
@@ -43,8 +62,8 @@ impl Caller {
         match self {
             Self::Anyone(_) => Kind::Anyone,
             Self::Session(_) => Kind::Session,
-            Self::Page => Kind::Page,
-            Self::Lambda => Kind::Lambda,
+            Self::Page(_) => Kind::Page,
+            Self::Lambda(_) => Kind::Lambda,
         }
     }
 }
@@ -102,6 +121,18 @@ impl Call {
             _ => Err(Failure::not_signed_in()),
         }
     }
+
+    /// What the caller's key reaches.
+    ///
+    /// # Errors
+    ///
+    /// `not_allowed` if it has none.
+    pub fn reach(&self) -> Result<&Reach, Failure> {
+        match &self.caller {
+            Caller::Page(reach) | Caller::Lambda(reach) => Ok(reach),
+            _ => Err(Failure::not_allowed("Only a page or a lambda can do that.")),
+        }
+    }
 }
 
 /// What a verb was sent. A key that the verb does not ask for is ignored, and a
@@ -109,21 +140,92 @@ impl Call {
 #[derive(Clone, Debug, Default)]
 pub struct Input(pub(super) Object);
 
+impl From<Object> for Input {
+    fn from(object: Object) -> Self {
+        Self(object)
+    }
+}
+
 impl Input {
+    fn get(&self, name: &str) -> Option<&Json> {
+        self.0.get(name).filter(|value| **value != Json::Null)
+    }
+
     /// Reads a text that has to be there.
     ///
     /// # Errors
     ///
     /// `bad_input` if it is not.
     pub fn text(&self, name: &str) -> Result<&str, Failure> {
-        match self.0.get(name) {
-            Some(Json::Text(text)) => Ok(text),
-            None | Some(Json::Null) => {
-                Err(Failure::bad_input(name, &format!("{name} is missing.")))
-            }
+        self.optional_text(name)?.ok_or_else(|| missing(name))
+    }
+
+    /// Reads a text, if it is there.
+    ///
+    /// # Errors
+    ///
+    /// `bad_input` if it is something else.
+    pub fn optional_text(&self, name: &str) -> Result<Option<&str>, Failure> {
+        match self.get(name) {
+            None => Ok(None),
+            Some(Json::Text(text)) => Ok(Some(text)),
             Some(_) => Err(Failure::bad_input(name, &format!("{name} must be a text."))),
         }
     }
+
+    /// Reads a whole number that is not negative, if it is there.
+    ///
+    /// # Errors
+    ///
+    /// `bad_input` if it is something else.
+    pub fn optional_number(&self, name: &str) -> Result<Option<u64>, Failure> {
+        let number = match self.get(name) {
+            None => return Ok(None),
+            Some(Json::Number(digits)) => digits.parse().ok(),
+            Some(_) => None,
+        };
+        let wrong = || Failure::bad_input(name, &format!("{name} must be a whole number."));
+        number.map(Some).ok_or_else(wrong)
+    }
+
+    /// Reads an object that has to be there.
+    ///
+    /// # Errors
+    ///
+    /// `bad_input` if it is not.
+    pub fn object(&self, name: &str) -> Result<&Object, Failure> {
+        match self.get(name) {
+            None => Err(missing(name)),
+            Some(Json::Object(object)) => Ok(object),
+            Some(_) => Err(Failure::bad_input(name, &format!("{name} must be an object."))),
+        }
+    }
+
+    /// Reads a list that has to be there.
+    ///
+    /// # Errors
+    ///
+    /// `bad_input` if it is not.
+    pub fn list(&self, name: &str) -> Result<&[Json], Failure> {
+        self.optional_list(name)?.ok_or_else(|| missing(name))
+    }
+
+    /// Reads a list, if it is there.
+    ///
+    /// # Errors
+    ///
+    /// `bad_input` if it is something else.
+    pub fn optional_list(&self, name: &str) -> Result<Option<&[Json]>, Failure> {
+        match self.get(name) {
+            None => Ok(None),
+            Some(Json::List(list)) => Ok(Some(list)),
+            Some(_) => Err(Failure::bad_input(name, &format!("{name} must be a list."))),
+        }
+    }
+}
+
+fn missing(name: &str) -> Failure {
+    Failure::bad_input(name, &format!("{name} is missing."))
 }
 
 /// What the registry knows about one verb.

@@ -7,6 +7,7 @@ use anyhow::{Context as _, Result, bail};
 use serde::{Deserialize, Serialize};
 
 use super::People;
+use crate::collections::Collections;
 use crate::encryption::{InstanceKeys, Uuid};
 use crate::files::write_new;
 use crate::json::Json;
@@ -22,6 +23,7 @@ pub struct Instance {
     pub short_name: String,
     pub database: Database,
     pub keys: InstanceKeys,
+    pub collections: Collections,
 }
 
 /// What `host.db` has of an instance. The rest is in the instance's own
@@ -78,7 +80,9 @@ impl People {
             .with_context(|| path.display().to_string())?;
         let keys = self.keys.instance(id);
         let database = Database::open_instance(&self.settings.data_dir, id, &keys)?;
-        Ok(Instance { id, name, short_name, database, keys })
+        let folder = instance_dir(&self.settings.data_dir, id).join("collections");
+        let collections = Collections::open(folder, &database)?;
+        Ok(Instance { id, name, short_name, database, keys, collections })
     }
 
     /// Makes the folder and the database of a new instance. Nobody is in it, and
@@ -93,6 +97,17 @@ impl People {
             self.open_instance(id)
         };
         make().inspect_err(|_| self.remove_instance(id))
+    }
+
+    /// Makes an instance for a test, with nobody in it.
+    #[cfg(test)]
+    pub(crate) fn add_test_instance(&self) -> Arc<Instance> {
+        let made = self.make_instance("Test").unwrap();
+        let id = made.id;
+        let record = Record { short_name: made.short_name.clone() };
+        self.database.update(|tx| tx.put(INSTANCES, id.as_bytes(), &record)).unwrap();
+        self.add_instance(made);
+        self.instance(id).unwrap()
     }
 
     /// Removes the files of an instance that could not be finished.

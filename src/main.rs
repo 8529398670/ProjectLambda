@@ -8,6 +8,7 @@ use std::sync::Arc;
 
 use anyhow::{Context as _, Result, bail};
 use jiff::tz::TimeZone;
+use projectlambda::docs::{self, Docs};
 use projectlambda::encryption::HostKeys;
 use projectlambda::people::{self, People};
 use projectlambda::store::Database;
@@ -105,11 +106,12 @@ fn serve() -> Result<()> {
 
     let mut registry = Registry::default();
     people.register(&mut registry);
-    registry.add_describe(Limits {
-        doc: settings.doc_size,
-        call: settings.call_size,
-        batch: settings.batch_size,
-    });
+    let limits =
+        Limits { doc: settings.doc_size, call: settings.call_size, batch: settings.batch_size };
+    let docs_settings =
+        docs::Settings { data_dir: settings.data_dir.clone(), disk: settings.disk, limits };
+    Docs::new(docs_settings, Arc::clone(&people)).register(&mut registry);
+    registry.add_describe(limits);
     let dispatcher = Dispatcher::new(registry, people.clone(), &settings.address);
 
     let runtime = tokio::runtime::Runtime::new()?;

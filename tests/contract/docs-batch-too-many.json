@@ -1,0 +1,66 @@
+{
+  "about": "More changes than a batch can have.",
+  "as": "page",
+  "host": "docs",
+  "request": {
+    "verb": "docs.batch",
+    "request_id": "0b8e7c9e-5a43-4a39-9f0c-0a4b6f1f2c11",
+    "input": {
+      "changes": [
+        {
+          "verb": "docs.set",
+          "input": {
+            "collection": "cards",
+            "id": "a",
+            "fields": {
+              "done": true
+            }
+          }
+        },
+        {
+          "verb": "docs.set",
+          "input": {
+            "collection": "cards",
+            "id": "a",
+            "fields": {
+              "done": true
+            }
+          }
+        },
+        {
+          "verb": "docs.set",
+          "input": {
+            "collection": "cards",
+            "id": "a",
+            "fields": {
+              "done": true
+            }
+          }
+        },
+        {
+          "verb": "docs.set",
+          "input": {
+            "collection": "cards",
+            "id": "a",
+            "fields": {
+              "done": true
+            }
+          }
+        }
+      ]
+    }
+  },
+  "answer": {
+    "status": 413,
+    "request_id": "0b8e7c9e-5a43-4a39-9f0c-0a4b6f1f2c11",
+    "error": {
+      "code": "too_big",
+      "message": "*",
+      "source": "host",
+      "details": {
+        "limit": 3,
+        "size": 4
+      }
+    }
+  }
+}

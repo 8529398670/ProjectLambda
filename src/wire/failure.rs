@@ -30,7 +30,9 @@ impl Failure {
         Self { status, code, message, source: "host", details, retry_after: None }
     }
 
-    fn with(mut self, name: &str, value: impl Into<Json>) -> Self {
+    /// Adds one of the details.
+    #[must_use]
+    pub fn with(mut self, name: &str, value: impl Into<Json>) -> Self {
         self.details.insert(name.to_owned(), value.into());
         self
     }
@@ -68,6 +70,13 @@ impl Failure {
         Self::new(403, "not_allowed", message)
     }
 
+    /// For a collection or lambda that the page or lambda does not list.
+    #[must_use]
+    pub fn not_listed(name: &str) -> Self {
+        let message = format!("This page or lambda does not list {name}.");
+        Self::new(403, "not_listed", &message).with("name", name)
+    }
+
     #[must_use]
     pub fn wrong_origin() -> Self {
         Self::new(403, "wrong_origin", "The request came from another site.")
@@ -91,6 +100,21 @@ impl Failure {
     #[must_use]
     pub fn not_post() -> Self {
         Self::new(405, "not_post", "This address takes only POST.")
+    }
+
+    #[must_use]
+    pub fn id_taken() -> Self {
+        Self::new(409, "id_taken", "There is already a doc with this ID.")
+    }
+
+    /// Gives the revision the doc has now, or none if there is no such doc.
+    #[must_use]
+    pub fn changed(revision: Option<u64>) -> Self {
+        let failure = Self::new(412, "changed", "The doc changed since it was read.");
+        match revision {
+            Some(revision) => failure.with("revision", revision),
+            None => failure,
+        }
     }
 
     /// Gives the limit and the size that was sent.
@@ -126,6 +150,11 @@ impl Failure {
         let mut failure = Self::new(503, "not_set_up", "This host is not set up yet.");
         failure.retry_after = Some(60);
         failure
+    }
+
+    #[must_use]
+    pub fn out_of_space() -> Self {
+        Self::new(507, "out_of_space", "The host has no room left to save this.")
     }
 
     pub(super) fn to_json(&self) -> Json {
