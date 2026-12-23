@@ -133,6 +133,7 @@ fn bad_values_name_their_line() {
 		( "locks:\n  last: 0s" , 3 , "locks.last" ) ,
 		( "keeping:\n  retry_keys: 1s" , 3 , "keeping.retry_keys" ) ,
 		( "sandboxes:\n  used_for: 0s" , 3 , "sandboxes.used_for" ) ,
+		( "sandboxes:\n  private_addresses: [nas.local]" , 3 , "sandboxes.private_addresses" ) ,
 		( "sandboxes:\n  ready:\n    most: 0" , 4 , "sandboxes.ready.most" ) ,
 		( "people:\n  queue: 2000" , 3 , "people.queue" ) ,
 		( "sandboxes:\n  cpu: 1.5" , 3 , "sandboxes.cpu" ) ,

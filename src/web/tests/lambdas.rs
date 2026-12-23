@@ -1,3 +1,4 @@
+use std::sync::Arc;
 use std::thread;
 use std::time::{ Duration , Instant };
 
@@ -10,6 +11,7 @@ use super::sign_in::{ Browser , with_app };
 use super::{ HOME , Host , link_folder , runtime };
 use crate::encryption::Uuid;
 use crate::log::tests::LINES;
+use crate::outside::Outside;
 use crate::store::DOC_META;
 use crate::web::{ ForLambdas , serve_lambdas };
 use crate::wire::Reach;
@@ -324,7 +326,8 @@ fn a_key_from_another_sandbox() {
 	let page = Page::open();
 	let folder = tempfile::TempDir::new().unwrap();
 	let _inside = runtime().enter();
-	let door = ForLambdas::at_socket( folder.path() ).unwrap();
+	let door =
+		ForLambdas::at_socket( folder.path() , Outside::new( Arc::default() , Vec::new() ) ).unwrap();
 	runtime().spawn( serve_lambdas(
 		door ,
 		page.host.dispatcher.clone() ,
@@ -347,6 +350,35 @@ fn a_key_from_another_sandbox() {
 	assert_eq!( ask( own ) , "" );
 	assert_eq!( ask( other ) , "key_expired" );
 	assert_eq!( ask( own ) , "" );
+}
+
+/// A lambda in a virtual machine has no other way out than the proxy.
+#[ test ]
+#[ ignore = "only tests/sandbox.sh has virtual machines, and processes do not use the proxy" ]
+fn a_lambda_that_asks_other_sites() {
+	let page = Page::open();
+	assert!( link_folder().is_some() );
+	let addresses = [
+		( "http://example.com/a" , 200 , "OK" ) ,
+		( "http://example.com/redirect" , 403 , "private.example.com is not in allowed_hosts" ) ,
+		( "http://evil.example.org/" , 403 , "evil.example.org is not in allowed_hosts" ) ,
+		( "https://evil.example.org/" , 0 , "evil.example.org is not in allowed_hosts" ) ,
+		( "http://private.example.net/" , 403 , "private.example.net has a private address" ) ,
+		( "http://machine.example.net/" , 403 , "machine.example.net has a private address" ) ,
+	];
+	let input = json!( { "addresses": addresses.map( |( address , .. )| address ) } );
+	let answer = page.call( "lambdas/out" , &input ).envelope();
+	for ( ( address , status , says ) , found ) in
+		addresses.iter().zip( answer[ "result" ].as_array().unwrap() )
+	{
+		assert_eq!( found[ 0 ] , *status , "{address}: {found}" );
+		assert!( found[ 1 ].as_str().unwrap().contains( says ) , "{address}: {found}" );
+	}
+	// Each of the four sites is in the log once.
+	let id = answer[ "request_id" ].as_str().unwrap();
+	let lines = LINES.lock().unwrap();
+	let start = format!( "[outside] {id} site_not_allowed: " );
+	assert_eq!( lines.iter().filter( |line| line.starts_with( &start ) ).count() , 4 , "{lines:?}" );
 }
 
 /// `tests/sandbox.sh` kills the runner when the file is there, and starts it again.

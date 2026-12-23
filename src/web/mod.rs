@@ -41,6 +41,7 @@ use crate::config::Settings;
 use crate::connection::Connections;
 use crate::encryption::{ BoxKey , Uuid };
 use crate::log;
+use crate::outside::Hosts;
 use crate::room::Part;
 use crate::wire::{ Dispatcher , Failure , Site };
 use headers::{ PathKind , kind_of , set_headers };
@@ -167,7 +168,8 @@ impl Server {
 			}
 			None => self.clone().get( &path , &site , &request ).await ,
 		};
-		set_headers( response.headers_mut() , &path , &site , self.settings.https );
+		let hosts = response.extensions_mut().remove::<Hosts>().unwrap_or_default();
+		set_headers( response.headers_mut() , &path , &site , self.settings.https , &hosts );
 		response
 	}
 

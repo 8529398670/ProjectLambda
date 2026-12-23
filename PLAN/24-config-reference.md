@@ -47,7 +47,7 @@ allowed_hosts: [tiles.example.com]
 | `lambdas` | The lambdas the page can call | None |
 | `collections` | The collections it uses itself, each `read` or `write`. What its lambdas use is in their own files | None |
 | `shared` | The [shared folders](02-functions-and-repos.md#shared-code) it uses | None |
-| `allowed_hosts` | The other sites it may load images, media, fonts and styles from, and send requests to | None |
+| `allowed_hosts` | The other sites it may load images, media, fonts and styles from, and send requests to, written as for a [lambda](#lambda) | None |
 | `browser` | The browser features it may ask the person for, such as `camera`, `microphone`, `location` and `clipboard` | None |
 | `wasm` | Whether it may run WebAssembly | `false` |
 | `alias` | A readable name in place of the folder path | The folder path |
@@ -78,7 +78,7 @@ health: {title: "Test card"}
 | `collections` | The collections it uses, each `read` or `write` (see [Calls](17-calls-and-jobs.md#calls)) | None, so only those its caller can reach |
 | `shared` | The [shared folders](02-functions-and-repos.md#shared-code) it uses | None |
 | `accounts` | The connected services it uses, and the access it needs from each, or `key` for a [service that uses a key](21-outside-services.md#services-that-use-a-key) | None |
-| `allowed_hosts` | The outside hosts it may reach | None |
+| `allowed_hosts` | The outside hosts it may reach, such as `api.example.com`, `*.example.com` for all below it, or `example.com:8443` | None |
 | `secrets` | The names of the secrets it needs, never the values | None |
 | `memory`, `cpu` | What its sandbox gets. `cpu` is a whole number | The owner’s default, up to the user’s cap |
 | `scratch` | The size of its temporary disk, at `/scratch` | No disk |

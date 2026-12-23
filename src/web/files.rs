@@ -17,6 +17,7 @@ use super::headers::{ HOST_PREFIX , SHELL_PREFIX };
 use crate::encryption::{ Uuid , file_tag };
 use crate::json::Json;
 use crate::language;
+use crate::outside::Hosts;
 use crate::pieces::Pieces;
 
 /// The files that come with the host: `shell/`, `lib/` and `config/language.yaml`.
@@ -33,7 +34,14 @@ pub struct Files {
 	/// The rest of the host's own, by address.
 	others: HashMap<String , File> ,
 	/// By the page, and then by the path in its folder.
-	pages: HashMap<Uuid , HashMap<String , File>> ,
+	pages: HashMap<Uuid , Page> ,
+}
+
+#[ derive( Debug ) ]
+struct Page {
+	files: HashMap<String , File> ,
+	/// The other sites it can load things from.
+	hosts: Hosts ,
 }
 
 #[ derive( Debug ) ]
@@ -86,7 +94,7 @@ impl Files {
 			for ( name , body ) in &piece.files {
 				files.insert( name.clone() , File::new( name , body.clone() )? );
 			}
-			self.pages.insert( piece.id , files );
+			self.pages.insert( piece.id , Page { files , hosts: piece.allowed_hosts.clone() } );
 		}
 		Ok( () )
 	}
@@ -103,9 +111,12 @@ impl Files {
 	}
 
 	/// Answers with one file of a page. `path` is what the address has after the
-	/// secret.
+	/// secret. The sites of the page go along, for the headers.
 	pub( super ) fn of_page( &self , page: Uuid , path: &str , asked: &HeaderMap ) -> Option<Response> {
-		Some( self.pages.get( &page )?.get( &decode( path )? )?.answer( asked ) )
+		let page = self.pages.get( &page )?;
+		let mut response = page.files.get( &decode( path )? )?.answer( asked );
+		response.extensions_mut().insert( page.hosts.clone() );
+		Some( response )
 	}
 }
 

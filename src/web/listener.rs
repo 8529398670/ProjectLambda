@@ -2,12 +2,14 @@
 
 use std::io;
 use std::net::SocketAddr;
+use std::sync::Arc;
 
 use link::{ Arrived , Door , LINE_LIMIT };
 use tokio::io::{ AsyncBufReadExt as _ , AsyncRead , AsyncReadExt as _ , AsyncWrite , BufReader };
 use tokio::net::{ TcpListener , TcpStream , UnixListener , UnixStream };
 
 use crate::encryption::Uuid;
+use crate::outside::Outside;
 
 pub( super ) trait Listener {
 	/// A connection that has just come.
@@ -38,27 +40,36 @@ impl Listener for TcpListener {
 	}
 }
 
-/// The socket to which the runner brings what sandboxes send. Its first line says from which one
-/// it is.
-impl Listener for UnixListener {
-	type New = UnixStream;
+/// The socket to which the runner brings what sandboxes send. The first line of a connection says
+/// from which one it is, and whether it wants to go to the host or to another site.
+pub struct FromRunner {
+	pub( super ) listener: UnixListener ,
+	pub( super ) outside: Arc<Outside> ,
+}
+
+impl Listener for FromRunner {
+	type New = ( UnixStream , Arc<Outside> );
 	type Stream = BufReader<UnixStream>;
 	type Peer = Uuid;
 
 	async fn accept( &self ) -> io::Result<Self::New> {
-		Ok( UnixListener::accept( self ).await?.0 )
+		Ok( ( self.listener.accept().await?.0 , Arc::clone( &self.outside ) ) )
 	}
 
-	async fn greet( new: Self::New ) -> Option<( Self::Stream , Uuid )> {
+	async fn greet( ( new , outside ): Self::New ) -> Option<( Self::Stream , Uuid )> {
 		let mut stream = BufReader::new( new );
 		let mut line = Vec::new();
 		( &mut stream ).take( LINE_LIMIT ).read_until( b'\n' , &mut line ).await.ok()?;
 		let Arrived { from , to } = serde_json::from_slice( &line ).ok()?;
-		// Nothing leaves the host through here.
-		if to != Door::Host {
-			return None;
+		let from = from.parse().ok()?;
+		match to {
+			Door::Host => Some( ( stream , from ) ) ,
+			Door::Outside => {
+				// None of it is for the host.
+				tokio::spawn( outside.serve( stream , from ) );
+				None
+			}
 		}
-		Some( ( stream , from.parse().ok()? ) )
 	}
 }
 
@@ -82,7 +93,8 @@ mod tests {
 			let ( mut here , there ) = UnixStream::pair().unwrap();
 			let sent = line.clone();
 			tokio::spawn( async move { here.write_all( sent.as_bytes() ).await } );
-			let greeted = UnixListener::greet( there ).await;
+			let outside = Outside::new( Arc::default() , Vec::new() );
+			let greeted = FromRunner::greet( ( there , outside ) ).await;
 			assert_eq!( greeted.is_some() , good , "{:.60}" , line );
 			if let Some( ( mut stream , from ) ) = greeted {
 				let mut rest = String::new();

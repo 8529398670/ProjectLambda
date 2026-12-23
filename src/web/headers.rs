@@ -1,6 +1,7 @@
 use hyper::HeaderMap;
 use hyper::header::{ HeaderName , HeaderValue };
 
+use crate::outside::Hosts;
 use crate::wire::Site;
 
 /// Which group of addresses a path belongs to. The headers follow from it alone, so
@@ -54,8 +55,9 @@ fn page_files( path: &str ) -> Option<&str> {
 		.then( || &path[ ..=FILES_PREFIX.len() + secret.len() ] )
 }
 
-/// Puts on an answer everything that depends only on its address.
-pub fn set_headers( headers: &mut HeaderMap , path: &str , site: &Site , https: bool ) {
+/// Puts on an answer everything that depends only on its address, and for the file of a page on
+/// the sites that the page lists.
+pub fn set_headers( headers: &mut HeaderMap , path: &str , site: &Site , https: bool , hosts: &Hosts ) {
 	let kind = kind_of( path , site );
 	let address = &site.address;
 	let mut set = |name: &'static str , value: &str| {
@@ -81,7 +83,7 @@ pub fn set_headers( headers: &mut HeaderMap , path: &str , site: &Site , https: 
 			);
 		}
 		PathKind::PageFile( files ) => {
-			set( "content-security-policy" , &page_policy( address , files ) );
+			set( "content-security-policy" , &page_policy( address , files , hosts ) );
 		}
 		// None of these is a page. If one is opened as if it were, it can do nothing.
 		_ => set( "content-security-policy" , "default-src 'none'; frame-ancestors 'none'" ) ,
@@ -131,18 +133,20 @@ fn shell_policy( address: &str ) -> String {
 
 /// Locks a page by header as well as by its frame's attribute, so its file is
 /// locked too when someone opens its address directly.
-fn page_policy( address: &str , files: &str ) -> String {
+fn page_policy( address: &str , files: &str , hosts: &Hosts ) -> String {
 	let own = format!( "{address}{files}" );
 	let library = format!( "{address}{LIBRARY_PREFIX}" );
+	// Never for scripts, because one from another site could act as the page.
+	let ( others , sockets ) = ( hosts.sources( "https" ) , hosts.sources( "wss" ) );
 	[
 		"sandbox allow-scripts allow-forms allow-modals" ,
 		"default-src 'none'" ,
 		&format!( "script-src {own} {library}" ) ,
-		&format!( "style-src {own} {library}" ) ,
-		&format!( "img-src {own} {library} data: blob:" ) ,
-		&format!( "media-src {own} blob:" ) ,
-		&format!( "font-src {own} {library}" ) ,
-		&format!( "connect-src {own}" ) ,
+		&format!( "style-src {own} {library}{others}" ) ,
+		&format!( "img-src {own} {library} data: blob:{others}" ) ,
+		&format!( "media-src {own} blob:{others}" ) ,
+		&format!( "font-src {own} {library}{others}" ) ,
+		&format!( "connect-src {own}{others}{sockets}" ) ,
 		"worker-src blob:" ,
 		"form-action 'none'" ,
 		"base-uri 'none'" ,

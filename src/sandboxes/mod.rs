@@ -27,6 +27,7 @@ use self::keeper::Day;
 use crate::config::{ PeopleLimits , Sandboxes as Settings };
 use crate::encryption::Uuid;
 use crate::log;
+use crate::outside::{ Exit , Exits , Whose };
 use crate::people::People;
 use crate::pieces::{ Piece , Ready };
 use crate::room::{ Line , Place };
@@ -105,6 +106,8 @@ struct What {
 	scratch: u64 ,
 	is_warm: bool ,
 	ready: Ready ,
+	/// Where its sandboxes can go.
+	whose: Arc<Whose> ,
 }
 
 /// All sandboxes of the host.
@@ -113,6 +116,7 @@ pub struct Sandboxes {
 	limits: PeopleLimits ,
 	runner: Arc<dyn Runner> ,
 	people: Arc<People> ,
+	exits: Arc<Exits> ,
 	state: Mutex<State> ,
 	/// Tells the keeper to look again.
 	wake: SyncSender<()> ,
@@ -199,6 +203,7 @@ struct Alive {
 	lambda: Uuid ,
 	born: Instant ,
 	sandbox: Option<Box<dyn Sandbox>> ,
+	_exit: Exit ,
 	/// After the sandbox, so that its memory is free only then.
 	room: Room ,
 }
@@ -256,6 +261,10 @@ impl Sandboxes {
 				scratch: piece.needs.scratch ,
 				is_warm: piece.needs.is_warm ,
 				ready: piece.needs.ready ,
+				whose: Arc::new( Whose {
+					name: piece.name.clone() ,
+					hosts: piece.allowed_hosts.clone() ,
+				} ) ,
 			};
 			if what.memory > settings.memory - settings.nested_memory {
 				log!(
@@ -271,6 +280,7 @@ impl Sandboxes {
 			limits ,
 			runner ,
 			people ,
+			exits: Arc::default() ,
 			state: Mutex::new( state ) ,
 			wake ,
 			own: own.clone() ,
@@ -288,6 +298,12 @@ impl Sandboxes {
 		let running = usize::try_from( self.settings.memory / LEAST_MEMORY ).unwrap_or( usize::MAX );
 		// Each that runs can wait for one of its own.
 		self.most_waiting().saturating_add( running.saturating_mul( 2 ) )
+	}
+
+	/// Which of them may go where.
+	#[ must_use ]
+	pub fn exits( &self ) -> &Arc<Exits> {
+		&self.exits
 	}
 
 	/// How many lambdas can call one another in a row.
@@ -377,6 +393,8 @@ impl Sandboxes {
 	/// Starts a new one in this room.
 	fn start( &self , what: &What , room: Room ) -> Result<Alive> {
 		let ( id , born ) = ( Uuid::random() , Instant::now() );
+		// Its lambda runs before there is a call, and can load something then.
+		let exit = self.exits.add( id , Arc::clone( &what.whose ) );
 		let sandbox = self.runner.start( &Start {
 			id ,
 			folder: &what.folder ,
@@ -390,7 +408,7 @@ impl Sandboxes {
 		if let Some( known ) = self.lock().known.get_mut( &what.id ) {
 			known.start = born.elapsed();
 		}
-		Ok( Alive { id , lambda: what.id , born , sandbox: Some( sandbox ) , room } )
+		Ok( Alive { id , lambda: what.id , born , sandbox: Some( sandbox ) , _exit: exit , room } )
 	}
 
 	/// Gives everyone in the line what there is for them, in their order. What is not good any

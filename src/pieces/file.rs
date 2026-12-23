@@ -7,14 +7,14 @@ use super::PieceKind;
 use crate::config::reader::Reader;
 use crate::config::units::{ DAY , GB , MB };
 use crate::names;
+use crate::outside::Hosts;
 use crate::wire::Access;
 use crate::yaml::{ self , Problem };
 
 /// Every setting of a page or a lambda that this host does not have yet. Whoever
 /// wrote one counts on it, so it is a mistake and not a warning.
-const NOT_YET: [ &str; 19 ] = [
+const NOT_YET: [ &str; 18 ] = [
 	"shared" ,
-	"allowed_hosts" ,
 	"browser" ,
 	"wasm" ,
 	"alias" ,
@@ -43,6 +43,8 @@ pub( super ) struct Declared {
 	pub collections: BTreeMap<String , Access> ,
 	/// By their full names.
 	pub lambdas: BTreeSet<String> ,
+	/// The other sites it can reach.
+	pub allowed_hosts: Hosts ,
 	/// The names of the secrets that a lambda uses.
 	pub secrets: BTreeSet<String> ,
 	/// How many times a call that failed runs again.
@@ -137,6 +139,14 @@ pub( super ) fn parse(
 		}
 	}
 
+	let mut allowed_hosts = Hosts::default();
+	for ( written , line ) in top.list( "allowed_hosts" ).unwrap_or_default() {
+		if let Err( wrong ) = allowed_hosts.add( &written ) {
+			let message = format!( "allowed_hosts: {written:?} {wrong}" );
+			reader.add( Problem { line , message } );
+		}
+	}
+
 	let keep_logs = top.duration( "keep_logs" , 30 * DAY , DAY , 3650 * DAY );
 	let mut secrets = BTreeSet::new();
 	let mut retries = 0;
@@ -200,7 +210,16 @@ pub( super ) fn parse(
 	let ( warnings , problems ) = reader.finish();
 	if problems.is_empty() {
 		Ok( (
-			Declared { collections , lambdas , secrets , retries , timeout , keep_logs , needs } ,
+			Declared {
+				collections ,
+				lambdas ,
+				allowed_hosts ,
+				secrets ,
+				retries ,
+				timeout ,
+				keep_logs ,
+				needs ,
+			} ,
 			warnings ,
 		) )
 	} else {
@@ -255,6 +274,11 @@ mod tests {
 				&& lambda.secrets.contains( "mail_password" )
 		);
 		assert_eq!( ( lambda.retries , warnings.len() ) , ( 3 , 0 ) );
+		for kind in [ PieceKind::Page , PieceKind::Lambda ] {
+			let ( piece , warnings ) =
+				parse( "allowed_hosts: ['*.example.com']" , kind , "test" ).unwrap();
+			assert!( piece.allowed_hosts.have( "a.example.com" , 443 ) && warnings.is_empty() );
+		}
 		let ( empty , warnings ) = parse( "" , PieceKind::Lambda , "test" ).unwrap();
 		assert_eq!( ( empty.timeout , warnings.len() ) , ( LONGEST_CALL , 0 ) );
 		assert_eq!( empty.needs , Needs::default() );
@@ -273,7 +297,9 @@ mod tests {
 			( Page , "lambdas: [add]" , 1 , "not \"add\"" ) ,
 			( Page , "lambdas: [lambdas/../x]" , 1 , "must hold names" ) ,
 			( Page , "\nshared: [shared/cards]" , 2 , "shared is not supported yet" ) ,
-			( Page , "allowed_hosts: []" , 1 , "allowed_hosts is not supported yet" ) ,
+			( Page , "allowed_hosts: example.com" , 1 , "must be a list" ) ,
+			( Page , "allowed_hosts:\n  - example.com\n  - https://a.com" , 3 , "without https://" ) ,
+			( Lambda , "allowed_hosts: [192.168.1.1]" , 1 , "is an address" ) ,
 			( Page , "browser: [camera]" , 1 , "browser is not supported yet" ) ,
 			( Page , "wasm: true" , 1 , "wasm is not supported yet" ) ,
 			( Page , "a: 1\na: 2" , 2 , "twice" ) ,

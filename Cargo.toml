@@ -32,7 +32,7 @@ ed25519-dalek = { version = "3", default-features = false, features = ["zeroize"
 flate2 = "1"
 getrandom = "0.4"
 http-body-util = "0.1"
-hyper = { version = "1.13", features = ["http1", "server"] }
+hyper = { version = "1.13", features = ["http1", "server", "client"] }
 hyper-util = { version = "0.1", features = ["tokio", "http1", "server-graceful"] }
 jiff = { version = "1", features = ["serde", "tzdb-bundle-always"] }
 link = { path = "crates/link" }

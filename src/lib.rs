@@ -18,6 +18,7 @@ pub mod locks;
 pub mod log;
 pub mod logs;
 pub mod names;
+pub mod outside;
 pub mod owner;
 pub mod people;
 pub mod pieces;

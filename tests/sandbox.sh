@@ -111,6 +111,8 @@ try_host() {
 		fail "the failures above"
 	fi
 
+	host_tests --ignored a_lambda_that_asks_other_sites || fail "the way out"
+
 	# The runner is killed during a call, and comes back.
 	host_tests --ignored a_runner_that_is_killed >"$folder/said" 2>&1 &
 	waiting=$!

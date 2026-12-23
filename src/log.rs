@@ -1,6 +1,7 @@
 //! The host's log: one line for each event, on stderr. No line ever holds what
-//! someone sent, a key, a link or a name. The one exception is what a lambda writes
-//! on stderr, which is there for this.
+//! someone sent, a key, a link or a name. There are two exceptions: what a lambda
+//! writes on stderr, which is there for this, and the site that a lambda was
+//! refused, which is never logged for a keyed call.
 
 use std::panic;
 

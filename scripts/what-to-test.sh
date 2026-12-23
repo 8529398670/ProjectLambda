@@ -27,6 +27,7 @@ else
 	! touches '^src/(docs|query|store|room)|^tests/browser/repo/' \
 		|| specs+=( docs query fields sealed keyed readable )
 	! touches '^src/(lambdas|sandboxes|runner|pieces|keys)|^src/web/lambdas' || specs+=( keyed readable todo )
+	! touches '^src/outside/hosts' || specs+=( outside )
 	! touches '^src/apps|^src/pieces' || specs+=( owner )
 	! touches '^test-apps/' || specs+=( todo )
 	while read -r spec; do
@@ -40,7 +41,7 @@ fi
 
 parts=()
 ! touches '^crates/(runner|guest|link)/|^docker/runner|^tests/apps/' || parts+=( machines )
-! touches '^src/(runner|sandboxes|lambdas)|^src/web/(listener|lambdas|tests/)|^crates/link/|^tests/browser/repo/lambdas/' \
+! touches '^src/(runner|sandboxes|lambdas|outside)|^src/web/(listener|lambdas|tests/)|^crates/link/|^tests/browser/repo/lambdas/' \
 	|| parts+=( host )
-! touches '^docker/|^src/main\.rs$|^tests/(container\.py|sandbox\.sh)$' || parts+=( containers )
+! touches '^docker/|^src/outside/|^src/main\.rs$|^tests/(container\.py|sandbox\.sh)$' || parts+=( containers )
 [ "${#parts[@]}" -eq 0 ] || echo "sandbox ${parts[*]}"

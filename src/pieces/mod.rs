@@ -23,6 +23,7 @@ pub use file::{ Needs , Ready };
 use crate::config::Repo;
 use crate::encryption::Uuid;
 use crate::json::Object;
+use crate::outside::Hosts;
 use crate::runner::version_of;
 use crate::store::{ Database , PIECES };
 use crate::wire::Access;
@@ -62,6 +63,8 @@ pub struct Piece {
 	pub collections: BTreeMap<String , Access> ,
 	/// The full names of the lambdas it lists. They do not have to be there.
 	pub lambdas: BTreeSet<String> ,
+	/// The other sites it can reach.
+	pub allowed_hosts: Hosts ,
 	/// The names of the secrets that a lambda lists.
 	pub secrets: BTreeSet<String> ,
 	/// How many times a call of a lambda runs again after it failed.
@@ -141,8 +144,16 @@ impl Pieces {
 		for one in found {
 			let Found { record , folder , declared , version , texts , files } = one;
 			let ( id , name ) = ( ids[ &record ] , format!( "{}/{}" , record.repo , record.path ) );
-			let Declared { collections , lambdas , secrets , retries , timeout , keep_logs , needs } =
-				declared;
+			let Declared {
+				collections ,
+				lambdas ,
+				allowed_hosts ,
+				secrets ,
+				retries ,
+				timeout ,
+				keep_logs ,
+				needs ,
+			} = declared;
 			let kind = record.kind;
 			let piece = Piece {
 				id ,
@@ -151,6 +162,7 @@ impl Pieces {
 				folder ,
 				collections ,
 				lambdas ,
+				allowed_hosts ,
 				secrets ,
 				retries ,
 				timeout ,

@@ -19,6 +19,7 @@ use projectlambda::json::Json;
 use projectlambda::lambdas::{ self , Lambdas };
 use projectlambda::locks::{ LockVerbs , MOST_WAITING };
 use projectlambda::logs::Logs;
+use projectlambda::outside::{ MOST_LOOKUPS , Outside };
 use projectlambda::people::{ self , People };
 use projectlambda::pieces::Pieces;
 use projectlambda::retries::{ self , Retries };
@@ -158,13 +159,18 @@ fn serve() -> Result<()> {
 	let runtime = tokio::runtime::Builder::new_multi_thread()
 		.enable_all()
 		.max_blocking_threads(
-			THREADS + sandboxes.most_calls() + lambdas::MOST_PAUSES + MOST_WAITING ,
+			THREADS
+				+ sandboxes.most_calls()
+				+ lambdas::MOST_PAUSES
+				+ MOST_WAITING + MOST_LOOKUPS ,
 		)
 		.build()?;
 	let for_lambdas = runtime
 		.block_on( async {
 			if has_sandboxes {
-				ForLambdas::at_socket( &link )
+				let private = settings.sandboxes.private_addresses.clone();
+				let outside = Outside::new( Arc::clone( sandboxes.exits() ) , private );
+				ForLambdas::at_socket( &link , outside )
 			} else {
 				ForLambdas::at_port().await
 			}

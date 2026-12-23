@@ -173,6 +173,40 @@ def try_scratch( browser , folder ):
 	return all( good )
 
 
+def try_outside( browser ):
+	"""Real sites, over the real network. The names of sslip.io have the address that is in them."""
+	def ask( addresses , **more ):
+		given = { "lambda": "lambdas/out" , "input": { "addresses": addresses } , **more }
+		return browser.send( "lambdas.call" , path="/test" , input=given )
+
+	secure , plain , other = ask( [ "https://example.com/" , "http://example.com/" , "https://example.org/" ] )
+	good = [
+		check( "a site with TLS" , secure[ 0 ] , 200 ) ,
+		check( "a site without" , plain[ 0 ] , 200 ) ,
+		check( "a site that is not allowed" , "example.org is not in allowed_hosts" in other[ 1 ] , True ) ,
+	]
+	# This machine, in every network it is in, with the router of each, and Docker's own.
+	own = subprocess.run( [ "hostname" , "-I" ] , check=True , capture_output=True , text=True ).stdout.split()
+	own = { address for address in own if "." in address }
+	routers = { address.rsplit( "." , 1 )[ 0 ] + ".1" for address in own }
+	private = sorted( own | routers | { "127.0.0.1" , "169.254.169.254" } )[ :20 ]
+	answers = ask( [ f"http://{address.replace( '.' , '-' )}.sslip.io/" for address in [ "1.1.1.1" , *private ] ] )
+	good.append( check( "a public address" , "site_not_allowed" in answers[ 0 ][ 1 ] or answers[ 0 ][ 0 ] == 502 , False ) )
+	# Some routers do not pass on names with a private address, and then they are not found.
+	refused = [ "has a private address" in why or "was not found" in why for _ , why in answers[ 1: ] ]
+	good.append( check( f"{len( private )} addresses of this network" , all( refused ) , True ) )
+	looked_up = sum( "has a private address" in why for _ , why in answers[ 1: ] )
+	good.append( check( "some of them had an address" , looked_up > 0 , True ) )
+
+	# The name of a site can say what is in a doc, so a call with keys leaves none in the log.
+	docs = [ { "collection": "cards" , "change": True } ]
+	ask( [ "https://marker-of-a-doc.example.org/" ] , docs=docs )
+	log = subprocess.run( [ "docker" , "logs" , NAME ] , check=True , capture_output=True ).stderr.decode()
+	good.append( check( "the log names a site" , "example.org is not in allowed_hosts" in log , True ) )
+	good.append( check( "but none of a call with keys" , "marker-of-a-doc" in log , False ) )
+	return all( good )
+
+
 def try_lambdas( browser ):
 	def call( name , answer_of="result" , **given ):
 		given = { "lambda": f"lambdas/{name}" , "input": given }
@@ -212,6 +246,7 @@ def main():
 			start( Path( folder ) )
 			browser = set_up()
 			good = try_todo( browser ) and try_scratch( browser , Path( folder ) )
+			good = try_outside( browser ) and good
 			good = try_lambdas( browser ) and good
 		finally:
 			if not good:

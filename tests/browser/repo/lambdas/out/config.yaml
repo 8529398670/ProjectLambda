@@ -1,0 +1,4 @@
+allowed_hosts: [example.com, "*.example.net", "*.sslip.io"]
+collections:
+  cards: write
+timeout: 60s

@@ -85,6 +85,8 @@ pub struct Sandboxes {
 	pub ready_most: usize ,
 	/// How long one that was used waits for the next call of the same person.
 	pub used_for: Duration ,
+	/// Addresses that are not public and that lambdas can still reach.
+	pub private_addresses: Vec<Network> ,
 }
 
 /// How much of the logs is kept, in bytes.
@@ -224,18 +226,7 @@ fn parse( raw: &str , file: &Path ) -> Parsed {
 
 	let listen = top.child( "listen" );
 	let port = u16::try_from( listen.number( "port" , 7363 , 1 , 65535 ) ).unwrap_or( 7363 );
-	let mut trusted_proxies = Vec::new();
-	for proxy in listen.texts( "trusted_proxies" , &[ "127.0.0.1" , "172.31.27.1" ] ) {
-		match proxy.parse() {
-			Ok( network ) => trusted_proxies.push( network ) ,
-			Err( _ ) => listen.wrong(
-				"trusted_proxies" ,
-				&format!(
-					"must hold IP addresses or ranges such as 172.31.27.0/24, not {proxy:?}"
-				) ,
-			) ,
-		}
-	}
+	let trusted_proxies = read_networks( &listen , "trusted_proxies" , &[ "127.0.0.1" , "172.31.27.1" ] );
 	listen.finish();
 
 	let repos = read_repos( &top.child( "repos" ) , root );
@@ -366,7 +357,7 @@ pub fn clean_address( given: &str ) -> Option<String> {
 }
 
 /// Whether it is a domain name with at least one dot, and not an IP address.
-fn is_host_name( name: &str ) -> bool {
+pub( crate ) fn is_host_name( name: &str ) -> bool {
 	let good_label = |label: &str| {
 		( 1..=63 ).contains( &label.len() )
 			&& !label.starts_with( '-' )
@@ -394,6 +385,22 @@ fn is_local( address: &str ) -> bool {
 /// Leaves out a `.` in between, so that messages show the path as people write it.
 fn join( root: &Path , path: &str ) -> PathBuf {
 	root.join( path ).components().collect()
+}
+
+fn read_networks( section: &Section , key: &str , fallback: &[ &str ] ) -> Vec<Network> {
+	let mut networks = Vec::new();
+	for written in section.texts( key , fallback ) {
+		match written.parse() {
+			Ok( network ) => networks.push( network ) ,
+			Err( _ ) => section.wrong(
+				key ,
+				&format!(
+					"must hold IP addresses or ranges such as 172.31.27.0/24, not {written:?}"
+				) ,
+			) ,
+		}
+	}
+	networks
 }
 
 fn read_repos( repos: &Section , root: &Path ) -> Vec<Repo> {
@@ -431,6 +438,7 @@ fn read_sandboxes( section: &Section ) -> Sandboxes {
 	let nested = section.child( "nested" );
 	let memory = section.size( "memory" , 8 * GB , 256 * MB , 1000 * GB );
 	let most = usize::try_from( ready.number( "most" , 5 , 1 , 100 ) ).unwrap_or( 5 );
+	let private_addresses = read_networks( section , "private_addresses" , &[] );
 	let sandboxes = Sandboxes {
 		runner ,
 		memory ,
@@ -443,6 +451,7 @@ fn read_sandboxes( section: &Section ) -> Sandboxes {
 		ready_longest: ready.duration( "longest" , HOUR , SECOND , DAY ) ,
 		ready_most: most ,
 		used_for: section.duration( "used_for" , 5 * MINUTE , SECOND , DAY ) ,
+		private_addresses ,
 	};
 	one.finish();
 	ready.finish();

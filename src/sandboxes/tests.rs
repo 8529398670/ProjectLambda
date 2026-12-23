@@ -6,6 +6,7 @@ use tempfile::TempDir;
 use super::*;
 use crate::config::tests::sandboxes as usual;
 use crate::encryption::{ HostKeys , Key };
+use crate::outside::Hosts;
 use crate::people;
 use crate::runner::Usage;
 use crate::store::{ Database , LAMBDA_TIMES };
@@ -111,6 +112,7 @@ impl Setup {
 			scratch: 0 ,
 			is_warm ,
 			ready ,
+			whose: Arc::new( Whose { name: String::new() , hosts: Hosts::default() } ) ,
 		};
 		let known = Known::read( what , self.people.database() ).unwrap();
 		self.all.lock().known.insert( lambda( number ) , known );

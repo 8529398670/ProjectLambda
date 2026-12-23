@@ -68,10 +68,25 @@ fn a_page_loads_its_own_files() {
 	] {
 		assert!( is_missing( &get( &host , &format!( "{files}{name}" ) , &[] ) ) , "{name}" );
 	}
+	// The sites that the page lists are in the policy of each file, for all but scripts.
+	for headers in [ &[][ .. ] , &[ ( "If-None-Match" , "x" ) ] ] {
+		let answer = get( &host , &format!( "{files}index.html" ) , headers );
+		assert_eq!( answer.status , 200 );
+		let policy = answer.header( "Content-Security-Policy" );
+		for part in policy.split( "; " ) {
+			let is_open = [ "style-src" , "img-src" , "media-src" , "font-src" , "connect-src" ]
+				.contains( &part.split( ' ' ).next().unwrap() );
+			assert_eq!( part.contains( " https://pictures.example.com" ) , is_open , "{part}" );
+		}
+		assert!( policy.contains( " wss://pictures.example.com;" ) , "{policy}" );
+	}
+
 	// Reports has a page of its own, so its files have another address.
 	let reports = files_of( &host , &owner , "/test/reports" );
 	assert_ne!( reports , files );
-	assert_eq!( get( &host , &format!( "{reports}index.html" ) , &[] ).status , 200 );
+	let answer = get( &host , &format!( "{reports}index.html" ) , &[] );
+	assert_eq!( answer.status , 200 );
+	assert!( !answer.header( "Content-Security-Policy" ).contains( "example.com;" ) );
 	assert!( is_missing( &get( &host , &format!( "{reports}js/app.js" ) , &[] ) ) );
 }
 

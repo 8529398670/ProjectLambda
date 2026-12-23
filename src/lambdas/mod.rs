@@ -22,6 +22,7 @@ use crate::encryption::Uuid;
 use crate::json::Json;
 use crate::log;
 use crate::logs::Logs;
+use crate::outside::Tell;
 use crate::people::{ Instance , Member , People , Secrets };
 use crate::pieces::{ LONGEST_CALL , Piece , PieceKind , full_name };
 use crate::runner::Limits;
@@ -194,6 +195,7 @@ impl Lambdas {
 		let key = self.people.new_call_key( sandbox.id() , its_reach );
 		let line = self.write_input( asked , ends , &key.reveal() );
 		let limits = Limits { output: self.settings.call_size , time: until( ends ) };
+		let telling = self.sandboxes.exits().tell( sandbox.id() , self.tell( asked ) );
 		let mut stderr = Stderr::default();
 		let mut lines = self.logs.lines( instance , lambda , asked.request_id );
 		let outcome = sandbox.call( line , &limits , &mut |bytes| {
@@ -204,7 +206,7 @@ impl Lambdas {
 				lines.add( bytes );
 			}
 		} );
-		drop( key );
+		drop( ( key , telling ) );
 		instance.locks.release_all( &ending );
 		drop( lines );
 		stderr.write( asked.request_id , &instance.secrets );
@@ -226,6 +228,21 @@ impl Lambdas {
 			call.keep( held , outcome.stdout.len() )?;
 		}
 		result.map_err( Ended::Failed )
+	}
+
+	/// Puts what the sandbox of a call is refused in the logs.
+	fn tell( &self , asked: &Asked<'_> ) -> Tell {
+		let ( id , is_keyed , logs ) = ( asked.request_id , asked.is_keyed , Arc::clone( &self.logs ) );
+		let ( instance , lambda ) = ( Arc::clone( asked.instance ) , Arc::clone( asked.lambda ) );
+		Arc::new( move |text| {
+			if is_keyed {
+				// The name of a site can hold what is in a doc.
+				log!( "[outside] {id} {} was refused a site" , lambda.name );
+			} else {
+				log!( "[outside] {id} {}" , instance.secrets.hide( text ) );
+				logs.host_says( &instance , &lambda , id , text );
+			}
+		} )
 	}
 
 	/// Finds out which end-to-end docs the lambda can open. A page sends their keys, and a
@@ -285,8 +302,8 @@ impl Lambdas {
 struct Asked<'a> {
 	call: &'a Call ,
 	reach: &'a Reach ,
-	lambda: &'a Piece ,
-	instance: &'a Instance ,
+	lambda: &'a Arc<Piece> ,
+	instance: &'a Arc<Instance> ,
 	member: Member ,
 	input: &'a Input ,
 	request_id: Uuid ,

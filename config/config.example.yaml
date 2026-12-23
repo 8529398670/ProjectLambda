@@ -22,6 +22,7 @@ sandboxes:
     longest: 1h             # the longest that one stays ready after a call
     most: 5                 # the most that are ready for one lambda
   used_for: 5m              # how long the sandbox of a warm lambda waits for the next call of the same person
+  private_addresses: []     # addresses on the local network, or ranges such as 192.168.1.0/28, that lambdas can reach if they also list the site's name; all others there are refused
 people:                     # what the running lambdas of one person get together; the owner has no such limits
   memory: 2GB
   cpu: 2

@@ -39,6 +39,8 @@ use crate::json::Json;
 use crate::lambdas::{ self as lambda_calls , Lambdas };
 use crate::locks::LockVerbs;
 use crate::logs::Logs;
+use crate::outside::Outside;
+use crate::outside::tests::Web;
 use crate::people::{ self , People };
 use crate::pieces::Pieces;
 use crate::retries::{ self , Retries };
@@ -305,7 +307,12 @@ impl Host {
 		let listener = runtime().block_on( TcpListener::bind( "127.0.0.1:0" ) ).unwrap();
 		let for_lambdas = runtime().block_on( async {
 			match &link {
-				Some( link ) => ForLambdas::at_socket( link ).unwrap() ,
+				Some( link ) => {
+					let exits = Arc::clone( sandboxes.exits() );
+					let outside =
+						Outside::with_ways( exits , Vec::new() , Arc::new( Web::default() ) );
+					ForLambdas::at_socket( link , outside ).unwrap()
+				}
 				None => ForLambdas::at_port().await.unwrap() ,
 			}
 		} );

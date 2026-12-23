@@ -14,8 +14,10 @@ use link::{ HOST_PORT , HOST_SOCKET };
 use tokio::net::{ TcpListener , UnixListener };
 use tokio::sync::Semaphore;
 
+use super::listener::FromRunner;
 use super::{ FOR_LAMBDAS , Response , api , plain , serve };
 use crate::encryption::Uuid;
+use crate::outside::Outside;
 use crate::room::{ Held , Part , Seat , Share };
 use crate::wire::{ Came , Dispatcher , Sent , Site };
 
@@ -24,7 +26,7 @@ pub enum ForLambdas {
 	/// A port of this machine, for lambdas that run right on it.
 	Port( TcpListener ) ,
 	/// A socket to which the runner brings what comes from sandboxes.
-	Socket( UnixListener ) ,
+	Socket( FromRunner ) ,
 }
 
 impl ForLambdas {
@@ -38,13 +40,13 @@ impl ForLambdas {
 		Ok( Self::Port( TcpListener::bind( ( Ipv4Addr::LOCALHOST , 0 ) ).await? ) )
 	}
 
-	/// Listens at the socket in the folder that the runner shares. It has to be called inside a
-	/// runtime.
+	/// Listens at the socket in the folder that the runner shares. What wants to leave the host
+	/// goes to `outside`. It has to be called inside a runtime.
 	///
 	/// # Errors
 	///
 	/// If the folder is not there, or not the host's.
-	pub fn at_socket( folder: &Path ) -> io::Result<Self> {
+	pub fn at_socket( folder: &Path , outside: Arc<Outside> ) -> io::Result<Self> {
 		let file = folder.join( HOST_SOCKET );
 		// One is left if the host was killed.
 		if let Err( error ) = fs::remove_file( &file )
@@ -55,7 +57,7 @@ impl ForLambdas {
 		let listener = UnixListener::bind( &file )?;
 		// The runner is in the group of the folder.
 		fs::set_permissions( &file , Permissions::from_mode( 0o660 ) )?;
-		Ok( Self::Socket( listener ) )
+		Ok( Self::Socket( FromRunner { listener , outside } ) )
 	}
 
 	/// The whole address that lambdas are told. In a sandbox the same port always leads here.

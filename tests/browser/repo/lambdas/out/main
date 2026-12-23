@@ -1,0 +1,22 @@
+#!/usr/bin/env python3
+"""Asks other sites for their pages, with no setting of its own, and gives back how each of them
+answered."""
+
+import json
+import sys
+import urllib.error
+import urllib.request
+
+
+def ask( address ):
+	try:
+		with urllib.request.urlopen( address , timeout=20 ) as answer:
+			return [ answer.status , answer.reason ]
+	except urllib.error.HTTPError as error:
+		return [ error.code , error.reason ]
+	except OSError as error:
+		return [ 0 , str( error ) ]
+
+
+addresses = json.load( sys.stdin )[ "input" ][ "addresses" ]
+json.dump( { "result": [ ask( address ) for address in addresses ] } , sys.stdout )
