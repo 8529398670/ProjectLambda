@@ -43,10 +43,24 @@ fn the_shell_fits_together() {
         assert_eq!(sends, name == "shell/js/transport.js", "{name} and the API");
     }
     let verbs = [
+        "apps.list",
+        "docs.batch",
+        "docs.create",
+        "docs.delete",
+        "docs.get",
+        "docs.list",
+        "docs.remove",
+        "docs.replace",
+        "docs.set",
+        "host.describe",
+        "lambdas.call",
         "links.look",
         "links.use",
+        "page.go",
+        "people.me",
         "session.me",
         "session.new_link",
+        "session.open_page",
         "session.sign_out",
         "setup.finish",
     ];

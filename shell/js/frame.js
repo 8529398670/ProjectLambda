@@ -1,0 +1,57 @@
+// The locked frame that an app's page runs in, and the channel to it. Nothing
+// here knows what a message means.
+const Frame = {
+  element: null,
+  port: null,
+  // What the page is told at its start, and who answers its requests.
+  greet: null,
+  answer: null,
+
+  start() {
+    addEventListener( "message" , ( event ) => this.hear( event ) );
+  },
+
+  // open is the only place that makes a frame. These three permissions are all
+  // a page ever gets, and the host sends the same three as a header.
+  open( address , title , { greet , answer } ) {
+    this.close();
+    const frame = document.createElement( "iframe" );
+    frame.setAttribute( "sandbox" , "allow-scripts allow-forms allow-modals" );
+    frame.setAttribute( "allow" , "" );
+    frame.setAttribute( "referrerpolicy" , "no-referrer" );
+    frame.title = title;
+    frame.src = address;
+    Object.assign( this , { element: frame , greet , answer } );
+    document.getElementById( "frame-place" ).append( frame );
+    document.body.classList.add( "has-page" );
+  },
+
+  close() {
+    this.port?.close();
+    this.element?.remove();
+    Object.assign( this , { element: null , port: null , greet: null , answer: null } );
+    document.body.classList.remove( "has-page" );
+  },
+
+  // hear takes only the page's word that it is ready. A page that loads again
+  // says so again, and gets a new channel in place of the old one.
+  hear( event ) {
+    if ( !this.element || event.source !== this.element.contentWindow || event.origin !== "null" ) return;
+    if ( event.data?.host !== "ready" ) return;
+    this.port?.close();
+    const { port1: port , port2: theirs } = new MessageChannel();
+    const answer = this.answer;
+    port.onmessage = async ( { data } ) => {
+      if ( typeof data !== "object" || data === null || typeof data.id !== "number" ) return;
+      port.postMessage( { ...await answer( data ) , id: data.id } );
+    };
+    this.port = port;
+    // A locked page has no address that could be named here, so whatever is in
+    // the frame gets this. It has nothing secret in it.
+    event.source.postMessage( { ...this.greet() , host: "start" } , "*" , [ theirs ] );
+  },
+
+  tell( message ) {
+    this.port?.postMessage( message );
+  },
+};

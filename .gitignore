@@ -54,3 +54,8 @@ $RECYCLE.BIN/
 .#*
 \#*\#
 *.sublime-workspace
+
+# What the browser tests install and leave behind.
+node_modules/
+test-results/
+playwright-report/

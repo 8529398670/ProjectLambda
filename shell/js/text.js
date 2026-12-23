@@ -11,7 +11,6 @@ const Text = {
       element.textContent = text;
       if ( text === "" ) element.hidden = true;
     }
-    document.title = this.get( "host.name" );
   },
 
   // get gives a text, with each {name} in it replaced from values.

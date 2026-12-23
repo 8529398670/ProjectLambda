@@ -29,6 +29,52 @@ body {
   color: var(--host-accent);
 }
 
+.shell-bar > * {
+  min-width: 0;
+}
+
+/* Whoever has a long name still sees where they are. */
+.shell-bar span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.shell-bar-app {
+  flex: 1;
+  font-weight: 600;
+  text-align: center;
+}
+
+/* With a page open, the bar and the frame fill the window and only the page
+   scrolls. */
+.shell-frame {
+  display: none;
+}
+
+.has-page {
+  height: 100vh;
+  height: 100dvh;
+  overflow: hidden;
+}
+
+.has-page .shell-main {
+  display: none;
+}
+
+.has-page .shell-frame {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  padding: 0 env(safe-area-inset-right) 0 env(safe-area-inset-left);
+}
+
+.shell-frame iframe {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+}
+
 .shell-main {
   width: 100%;
   max-width: 40rem;
@@ -57,7 +103,7 @@ body {
 /* A name can be one long word. */
 .shell-main h1,
 .shell-main p,
-.shell-bar span {
+.shell-app-words {
   overflow-wrap: anywhere;
 }
 
@@ -71,6 +117,39 @@ body {
   background: var(--host-second);
   color: #ffffff;
   font-size: 1.5rem;
+}
+
+.shell-apps {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 16rem), 1fr));
+  gap: 1rem;
+}
+
+.shell-app {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  padding: 1rem;
+  background: var(--host-surface);
+  border: 1px solid var(--host-border);
+  border-radius: 1rem;
+  box-shadow: var(--host-shadow);
+  color: var(--host-text);
+  text-decoration: none;
+}
+
+.shell-app:hover {
+  border-color: var(--host-accent);
+}
+
+.shell-app .shell-mark {
+  flex: none;
+  margin: 0;
+}
+
+.shell-app-words {
+  display: grid;
+  min-width: 0;
 }
 
 .shell-link {

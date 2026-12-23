@@ -25,6 +25,7 @@
       },
       "base": "/test",
       "page": "/reports",
+      "pages": ["/", "/reports"],
       "view": "/k7",
       "files": "*",
       "key": "*",

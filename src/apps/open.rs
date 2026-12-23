@@ -116,6 +116,8 @@ impl Apps {
             ("instance", instance.to_json()),
             ("base", base.into()),
             ("page", path.into()),
+            // So that the shell knows which addresses belong to another page.
+            ("pages", app.pages.keys().cloned().collect::<Vec<_>>().into()),
             ("view", view.into()),
             ("files", format!("/_host/files/{secret}/").into()),
             ("key", key.into()),

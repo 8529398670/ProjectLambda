@@ -1,0 +1,155 @@
+// The page that is open: its key, its views, and what it may ask for.
+const Page = {
+  // Everything a page can use, besides page.go. The host checks it as well.
+  verbs: new Set( [
+    "docs.get" , "docs.create" , "docs.set" , "docs.replace" , "docs.remove" , "docs.delete" , "docs.list" , "docs.batch",
+    "lambdas.call" , "people.me" , "host.describe",
+  ] ),
+
+  // How many requests of one page can wait at once.
+  mostWaiting: 100,
+
+  // How long before its end a key is replaced.
+  renewBefore: 2 * 60 * 1000,
+
+  current: null,
+
+  // ask finds the page of an address and gets a key for it.
+  ask( path ) {
+    const time_zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    return Transport.ask( { verb: "session.open_page" , input: { path , time_zone } } );
+  },
+
+  show( opened ) {
+    const start = opened.base + ( opened.page === "/" ? "" : opened.page );
+    const page = { ...opened , start , waiting: 0 , renewing: null };
+    this.takeKey( page , opened );
+    this.current = page;
+    // The host reads some addresses that it would write in another way.
+    const path = this.pathOf( page , page.view );
+    if ( path !== location.pathname ) history.replaceState( null , "" , path );
+    Frame.open( `${location.origin}${page.files}index.html` , page.app.name , {
+      greet: () => ( { view: page.view , text: page.text , me: page.me , app: page.app , instance: page.instance } ),
+      answer: ( message ) => this.answer( page , message ),
+    } );
+  },
+
+  close() {
+    this.current = null;
+    Frame.close();
+  },
+
+  async answer( page , { verb , input = {} , action_id } ) {
+    if ( verb === "page.go" ) return this.go( page , input );
+    if ( !this.verbs.has( verb ) ) return Transport.failed( 403 , "not_allowed" , "A page cannot use this verb." );
+    if ( page.waiting >= this.mostWaiting ) {
+      return Transport.failed( 429 , "too_many_requests" , "Too many requests of this page are waiting." , { retry_after: 1 } );
+    }
+    page.waiting++;
+    try { return await this.send( page , { verb , input , action_id } ); } finally { page.waiting--; }
+  },
+
+  async send( page , request ) {
+    // The key still works for a while, so nothing has to wait for the next one.
+    if ( Date.now() >= page.renewAt ) this.renew( page , page.key );
+    const key = page.key;
+    const envelope = await Transport.ask( { ...request , key } );
+    if ( envelope.error?.code !== "key_expired" ) return envelope;
+    // The host did nothing yet, so the same request can go again.
+    const problem = await this.renew( page , key );
+    return problem ?? Transport.ask( { ...request , key: page.key } );
+  },
+
+  // renew replaces a key, once for everyone who asks at the same time. It gives
+  // the envelope of what went wrong, if something did.
+  renew( page , old ) {
+    if ( page.key !== old ) return null;
+    page.renewing ??= this.getKey( page ).finally( () => { page.renewing = null; } );
+    return page.renewing;
+  },
+
+  async getKey( page ) {
+    const envelope = await this.ask( page.start );
+    if ( page !== this.current ) return Transport.failed( 401 , "key_expired" , "This page is not open any more." );
+    if ( envelope.error ) {
+      if ( Shell.isRefusal( envelope.error.code ) ) Shell.open();
+      return envelope;
+    }
+    if ( envelope.result.files !== page.files ) {
+      // The app has another page at this address now.
+      Shell.open();
+      return Transport.failed( 401 , "key_expired" , "This page is not open any more." );
+    }
+    this.takeKey( page , envelope.result );
+    return null;
+  },
+
+  takeKey( page , { key , key_ends } ) {
+    page.key = key;
+    page.renewAt = Date.parse( key_ends ) - this.renewBefore;
+    // On a device whose clock is wrong this would be all the time. The host says
+    // when a key has ended, and that is enough.
+    if ( page.renewAt <= Date.now() ) page.renewAt = Infinity;
+  },
+
+  // go changes the address to another view of the page.
+  go( page , input ) {
+    const refuse = ( message ) => Transport.failed( 400 , "bad_input" , message , { details: { field: "view" } } );
+    if ( page !== this.current ) return refuse( "This page is not open any more." );
+    if ( !this.isView( input?.view ) ) return refuse( "A view starts with a / and has only letters, digits and signs that need no % in an address." );
+    const path = this.pathOf( page , input.view );
+    const view = this.viewAt( page , path );
+    if ( view === null ) return refuse( "This address belongs to another page." );
+    if ( path !== location.pathname ) {
+      try {
+        if ( input.replace === true ) history.replaceState( null , "" , path );
+        else history.pushState( null , "" , path );
+      } catch {
+        // Browsers allow only so many in a short time.
+        return Transport.failed( 429 , "too_many_requests" , "The view changed too often." , { retry_after: 10 } );
+      }
+    }
+    page.view = view;
+    return { status: 200 , request_id: Transport.newId() , result: { view } };
+  },
+
+  // isView takes only what every browser leaves as it is in an address, so that
+  // the host reads the same view again after a reload.
+  isView( view ) {
+    return typeof view === "string"
+      && view.length <= 2000
+      && /^\/[A-Za-z0-9\-._~!$&'()*+,;=:@/]*$/.test( view )
+      && !view.includes( "//" )
+      && !view.split( "/" ).some( ( part ) => part === "." || part === ".." );
+  },
+
+  pathOf( page , view ) {
+    return ( page.start + view ).replace( /\/$/ , "" );
+  },
+
+  // viewAt gives the view that an address is of this page, or null if the host
+  // would open something else there.
+  viewAt( page , path ) {
+    path = path.replace( /\/$/ , "" );
+    const isAt = ( path , start ) => path === start || path.startsWith( start + "/" );
+    if ( !isAt( path , page.start ) ) return null;
+    const rest = path.slice( page.base.length );
+    // Right after the slug, an instance is named.
+    if ( rest.startsWith( "/~" ) && !page.base.includes( "/~" ) ) return null;
+    if ( page.pages.some( ( other ) => other.length > page.page.length && isAt( rest , other ) ) ) return null;
+    return path.slice( page.start.length ) || "/";
+  },
+
+  // moveTo tells the page that back or forward led to another of its views. It
+  // gives false if the address is not one of them.
+  moveTo( path ) {
+    const page = this.current;
+    const view = page && this.viewAt( page , path );
+    if ( !view ) return false;
+    if ( view !== page.view ) {
+      page.view = view;
+      Frame.tell( { event: "view" , view } );
+    }
+    return true;
+  },
+};

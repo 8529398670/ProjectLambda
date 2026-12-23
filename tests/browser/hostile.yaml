@@ -1,0 +1,4 @@
+name: "<img src=x id=broken>"
+slug: hostile
+pages:
+  /: test/pages/hostile
