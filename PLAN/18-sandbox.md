@@ -65,10 +65,12 @@ The host learns which lambdas are used most, and when, and keeps those ready. Th
 - **Ready sandboxes**: the lambda is started and waiting, but has not handled a call or seen anyone’s data, so it can take the first call from any user. After that call, a fresh lambda’s sandbox is thrown away and a warm lambda’s belongs to that user.
 - **What it learns**: for each lambda, the time between calls, how long it takes to start, and how much memory it uses. Recent calls count more, so old habits fade.
 - **How long to keep one ready**: long enough to cover about 95% of that lambda’s usual gaps between calls, up to a maximum. A new lambda with no history gets 10 minutes after its last call. If the gaps are too long to be worth it, none is kept and the next call starts cold.
+- **How many to keep ready**: enough for about 95% of the times that calls to that lambda overlapped, up to 5 by default. One that is taken is replaced right away, while the lambda is still busy. A new lambda with no history gets one.
+- **Calls with doc keys count most here.** They can never reuse a sandbox, even for a warm lambda, and end-to-end docs are the default. So each one takes a ready sandbox, and the host counts these calls when it works out how many to keep. It is still a sandbox that has handled no call, and it is thrown away afterwards.
 - **Starting early**: for a scheduled run or a steady pattern, such as every weekday at 9, the host starts one shortly before.
 - **When memory runs short**: the host first drops used sandboxes that are idle, then the ready ones worth least. Worth is how often the lambda is called, times how long it takes to start, divided by its memory.
 - **Used sandboxes** stay for 5 minutes after that user’s last call by default.
-- **Override**: `config.yaml` can say always ready or never ready. Always ready counts against the owner’s limits.
+- **Override**: `config.yaml` can say always ready, which means at least one, or never ready. Always ready counts against the owner’s limits.
 - **Snapshots (optional, later)**: Firecracker can save a started sandbox to disk and restore it much faster than a cold start. A snapshot is only taken before the first call, so it holds no one’s data. Each restored copy needs new randomness and the right time before it runs. Snapshots use disk, so they count toward the image cache ceiling. The host tries a new snapshot once before using it, and if the lambda does not answer from it, keeps a ready sandbox for that lambda instead.
 
 ### The WebAssembly runner

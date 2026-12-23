@@ -156,7 +156,7 @@ These are the defaults. A collection’s settings can change the first three for
 | Each person’s notification list | 30 days | The host’s `config.yaml` |
 | Live updates, for a device that comes back | 24 hours. After that it compares revisions (see [Coming back](13-offline.md#coming-back)) | The host’s `config.yaml` |
 | Activity log | 1 year | The host’s `config.yaml` |
-| App usage counts | 1 year | The host’s `config.yaml` |
+| App usage counts, and the [daily times of lambdas](23-operations.md#slow-lambdas) | 1 year | The host’s `config.yaml` |
 | Problem reports | Until closed, then 30 days | The host’s `config.yaml` |
 | Lambda images | The live one and the last good one always, older ones until the image cache is full | The host’s `config.yaml` |
 

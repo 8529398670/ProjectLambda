@@ -12,11 +12,32 @@ Most pages and lambdas will be written by Claude, so the plan includes what Clau
 - **Another language** is right when a lambda needs a library that Rust has no good match for. One that runs other programs, such as ffmpeg, stays a `main` in any language.
 - **Lambdas that already work** are not rewritten only for this.
 
+## One lambda or several
+
+A lambda can do one thing or many, because it is [a whole module](02-functions-and-repos.md#functions). Every call to a lambda costs a trip through the host, and sometimes a sandbox to start, so an app cut into many tiny lambdas gets slow.
+
+- **Start with one.** Things that use the same collections and are used together go in one lambda. `cards` can sort, import and tidy up, and the page says which in a field of the input, such as `"action": "sort"`.
+- **No lambda for simple changes.** A page adds, changes and deletes docs itself with the [doc verbs](09-data.md#data-without-versions). A lambda is for work that needs code away from the page.
+- **Split one off** when a part needs something the rest should not have, or would hold the rest back:
+
+| Reason to split | For example |
+| --- | --- |
+| Other rights | It uses a secret, an outside site or a collection that the rest does not need |
+| Other tools | It needs ffmpeg, and the rest is a small binary |
+| Much more memory or time | It is a long job, and the rest answers in a moment |
+| Another way of running | It is always on, or runs on the person’s computer |
+| Used by other apps | A lambda that turns any doc into a PDF |
+
+- **What combining costs**: every action gets the rights, memory, timeout and retries of the whole lambda, a mistake in one can break them all, and a Claude connector shows one tool for all of them. This is why the table comes first and speed second.
+- **One call for many things**: a page that changes 50 cards sends them in one call, not in 50. A job over hundreds of slow items is different, and [splits into calls](17-calls-and-jobs.md#long-jobs) so that each can be tried again.
+- **Shared code instead of a chain**: a small step that several lambdas need goes in a [shared folder](02-functions-and-repos.md#shared-code), and each runs it itself. One lambda calls another only when that one has rights or tools of its own.
+- **The host never combines lambdas by itself**, because that would mix their rights without anyone deciding it. It shows when combining would help (see [Slow lambdas](23-operations.md#slow-lambdas)), and the change is made in the repo.
+
 ## The skill
 
 The `host-app` skill does for apps on the host what go-webserver does for whole servers. Asking for a new app starts it.
 
-- **What it knows**: the folder layout, every key in `config.yaml`, the verbs, the rules for pages, and when to use a doc, a collection, a job, a schedule or an [always-on lambda](17-calls-and-jobs.md#always-on-lambdas). It also knows when a collection [has to be host-readable](10-encryption.md#which-mode-to-pick), and says so.
+- **What it knows**: the folder layout, every key in `config.yaml`, the verbs, the rules for pages, when to [combine or split lambdas](#one-lambda-or-several), and when to use a doc, a collection, a job, a schedule or an [always-on lambda](17-calls-and-jobs.md#always-on-lambdas). It also knows when a collection [has to be host-readable](10-encryption.md#which-mode-to-pick), and says so.
 - **What it copies in**: a working page with a `language.yaml`, and a working lambda in each of Go, Python, JavaScript and Rust. It starts from the Rust one unless there is a reason not to (see [Which language](#which-language)). Each has its `config.yaml`, a sample input for the health check and a test.
 - **What it produces**: the folders in a repo, and the app’s `config.yaml` for the owner to paste in or send by API.
 - **Where it lives**: in the host’s own repo, beside the code it describes. The lists of verbs, keys and error codes in it are made from the host’s code by its build, never typed by hand, so they cannot fall behind.

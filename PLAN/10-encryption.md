@@ -165,7 +165,7 @@ A call that carries a doc key is a **keyed call**. Nothing readable from it is w
 - **Saved results**: a job’s result, or a result kept for an idempotency key, is sealed to the caller’s public user key before it is saved. The shell opens it. A caller with no user key, such as a view link, can only wait for the result, and it is not saved.
 - **Logs**: the host keeps only the lambda, caller, times, status and error code. Log lines, stderr, error messages, progress text and stream chunks go live to the caller and are not saved.
 - **Callbacks** carry only the job ID and status.
-- **Memory**: keyed calls always use a fresh sandbox, which is never snapshotted. The host runs with crash dumps off, and with swap off or encrypted.
+- **Memory**: keyed calls always use a fresh sandbox, which is never snapshotted once it has the call. It can be a [ready one](18-sandbox.md#keeping-lambdas-warm), started earlier, because that has handled no call yet. The host runs with crash dumps off, and with swap off or encrypted.
 - **The lambda itself**: a lambda given a key can read that doc and could copy it elsewhere. The page shows which lambda gets the doc, and the member’s trust in that lambda is part of the choice.
 
 ## Keys that open end-to-end docs

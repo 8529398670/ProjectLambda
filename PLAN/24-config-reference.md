@@ -82,7 +82,7 @@ health: {title: "Test card"}
 | `secrets` | The names of the secrets it needs, never the values | None |
 | `memory`, `cpu` | What its sandbox gets | The owner’s default, up to the user’s cap |
 | `scratch` | The size of its temporary disk | No disk |
-| `ready` | `auto`, `always` or `never` keep a sandbox ready | `auto` |
+| `ready` | `auto`, `always` (at least one) or `never` keep a sandbox ready | `auto` |
 | `runner` | Which sandbox runner to use | The host’s, or WebAssembly for a `main.wasm` or `main.js` |
 | `runs_on` | `host`, or `computer` for the person’s own (see [Lambdas on your own computer](20-on-your-computer.md)). `computer` needs a `main.wasm` or `main.js`, and cannot be used with `secrets` | `host` |
 | `computer` | With `runs_on: computer`, what it asks the person for: `folders` (each `read` or `write`), `addresses` and `print` | Nothing |
@@ -210,7 +210,7 @@ services:
 | Sandboxes | The runner, and the most memory and CPU all sandboxes use together | Firecracker; 8 GB and 4 threads on the first machine |
 | Nested calls | The part of that memory kept for them, and how deep they can go | 2 GB, 5 deep |
 | One sandbox | The memory and CPU a lambda gets if it does not ask | 256 MB, 1 CPU |
-| Keeping warm | How long a sandbox stays ready for a lambda with no history, and how long a used one waits for its user | 10 minutes, 5 minutes |
+| Keeping warm | How long a sandbox stays ready for a lambda with no history, how long a used one waits for its user, and the most kept ready for one lambda | 10 minutes, 5 minutes, 5 |
 | Private addresses | The ones on the local network that lambdas, builds and outgoing webhooks may reach | None |
 | Disk | The most disk the host uses, and how much of it is for images | 20 GB on the first machine, 8 GB of it for images |
 | People | The default limits for each user: memory, CPU, running lambdas, storage, requests a minute, and calls and jobs waiting | 2 GB, 2 threads, 10, 2 GB, 600, 1,000 |
@@ -220,6 +220,7 @@ services:
 | Jobs | The most a lambda can ask for in `max_run` | 24 hours |
 | Always-on lambdas | How many can be switched on, the memory they share out of what all sandboxes get, and how long one may be quiet | 5, 1.5 GB, 60 seconds |
 | Logs | The most one page or lambda can write in a day in one instance, and the most all logs take together | 10 MB, 1 GB |
+| Slow lambdas | How many calls in 7 days, and how long they usually take, before the Logs screen [suggests something](23-operations.md#slow-lambdas) | 100, 300 ms |
 | Locks | How long one lasts if it is not renewed | 30 seconds |
 | Linked computers | Whether people can link one, how many each, and the most memory and CPU one run may use there | Yes; 5; 1 GB and 1 CPU |
 | Sizes | The largest doc, call, batch, entry, message and job note | See [Size limits](09-data.md#size-limits) |

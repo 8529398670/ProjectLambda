@@ -10,6 +10,13 @@ A lambda takes JSON in and gives JSON out, not the raw HTTP request. The JSON in
 - **Progress, logs and streams** use the same address. Anything on stderr also goes to the logs. Stdout is only for the result.
 - **Logs have a limit**: each page and lambda can write 10 MB a day in each instance, and all logs together take 1 GB at most. Past either, the oldest lines go first, so a lambda stuck in a loop cannot fill the disk.
 - **Warm lambdas** read one line of JSON per call on stdin and write one line back, one call at a time. A warm sandbox that has handled a call serves only that same user, in that same instance, who came in the same way: their signed-in pages share one, and each API key, connector, schedule and trigger has its own. A call with nobody signed in behind it, from a view link or a webhook, always gets a fresh sandbox, and so does one that carries a doc key. So nothing left in memory reaches anyone else, or a key with fewer rights.
+- **Several calls at once**: a sandbox handles one call at a time, so calls that overlap each get their own. The host picks the first of these that it can:
+  1. The caller’s own used sandbox, if the lambda is warm, it is idle and the call may reuse it.
+  2. A [ready sandbox](18-sandbox.md#keeping-lambdas-warm).
+  3. A new one, if the person’s limits and the machine’s memory allow it.
+  4. A place in the [fair queue](07-people-and-permissions.md#limits-and-secrets).
+
+  A warm lambda can therefore have several sandboxes for one person, and must not count on the same one next time. Anything it has to remember goes in a doc.
 
 - Anything can call a lambda. Lambdas are not tied to particular docs in config; the caller brings the keys.
 - Lambdas can call other lambdas, but only through the host, which checks the key and logs the call. A lambda lists the lambdas it calls in its own `config.yaml`, so a page lists only the ones it calls itself. For each call the host makes a new call key: it reaches only the lambdas on that list and the collections described below, and never a doc or a right that the person behind the call does not have. The two exceptions are secrets and [collections that only lambdas write](09-data.md#collections-that-only-lambdas-write): a lambda can use the ones that list it, whoever calls. A chain never gets more access than whoever started it. Doc keys go further only if the lambda passes them on. A depth limit, 5 by default, stops loops.

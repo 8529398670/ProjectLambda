@@ -46,7 +46,7 @@ The host has one set of screens for everything outside the apps. Home is at `/`,
 | Apps | Set up, change, remove, import and export apps, and see [how much each is used](08-everyday-management.md#app-usage) | The owner |
 | Repos and releases | Add repos, see what is live, what failed and what is waiting, roll back, pin and rebuild | The owner |
 | Webhooks and services | Incoming webhooks, and the services people can connect to | The owner |
-| Logs | Output and errors of every page and lambda, found by request ID | The owner |
+| Logs | Output and errors of every page and lambda, found by request ID, and [where slow lambdas spend their time](#slow-lambdas) | The owner |
 | Security | The [overall pick](10-encryption.md#the-overall-pick), its details, and the instances and people that differ | The owner |
 | Host | The host’s settings, instances, use of memory and disk, backups, alerts, and [announcements and maintenance](08-everyday-management.md#announcements-and-planned-maintenance) | The owner |
 
@@ -60,6 +60,24 @@ The host tells the owner when something needs attention, and the admins of an in
 - **The person comes first**: someone whose own schedule fails or whose storage is nearly full is told too.
 - **Once for each problem**: an alert is not repeated while the problem lasts. It stays under [Needs attention](08-everyday-management.md#needs-attention) until it is fixed. Each admin picks their senders and can turn kinds of alert off, but not take them off that screen.
 - A small check on a different machine watches the host itself, because a host that is down cannot report it. It uses the host’s public address, so it also notices when the tunnel is down. The owner names that machine in the host’s `config.yaml`. Until then, the Host screen says that nothing is watching.
+
+## Slow lambdas
+
+For every call the host notes how long it waited in the queue, how long its sandbox took to start, how long the lambda ran, and how much of that it spent waiting for other lambdas. The Logs screen shows the usual and the slow case of each for every lambda, so it is clear where the time goes. They are only times, so calls with doc keys are counted too.
+
+When a lambda had at least 100 calls in 7 days and usually takes longer than 300 ms, the screen says what would help most:
+
+| Where most of the time goes | What the screen suggests |
+| --- | --- |
+| Starting sandboxes | `ready: always`, or `run: warm` if its calls carry no doc keys |
+| Many calls from one page close together | Send them as one call, or [combine the lambdas](22-building-apps.md#one-lambda-or-several), with their names |
+| Waiting for other lambdas | Move the small ones into shared code, or combine them, with their names |
+| Waiting in the queue | More memory for sandboxes or a higher limit. Combining is not the answer here |
+| Its own code | The lambda itself is slow, so the fix is in its code |
+
+- If the lambdas it names have different secrets, outside sites or collections, it lists what each would gain by being combined.
+- It is a suggestion and not an alert, and nothing changes by itself. The owner can dismiss it for that lambda.
+- The daily times are kept as long as the [app usage counts](08-everyday-management.md#app-usage).
 
 ## Removing apps, data and instances
 
