@@ -6,7 +6,7 @@ use blake2::digest::consts::U32;
 use serde::{ Deserialize , Deserializer , Serialize , Serializer , de };
 use subtle::ConstantTimeEq as _;
 
-use super::subkeys::{ CsrfKey , DocIdKey , PageFileKey , keyed_hash };
+use super::subkeys::{ CsrfKey , DocIdKey , PageFileKey , RequestKey , keyed_hash };
 use super::{ KEY_SIZE , Uuid };
 
 /// What the host keeps of a secret it gave out. The secrets are 32 random bytes,
@@ -112,6 +112,15 @@ fn first_half( hash: &[ u8; 32 ] ) -> Uuid {
 #[ must_use ]
 pub fn hash_doc_id( key: &DocIdKey , id: &str ) -> [ u8; 32 ] {
 	keyed_hash( &key.0 , &[ id.as_bytes() ] )
+}
+
+/// Stands for a request or its retry key, whose parts must not be mixed up. `what` says which
+/// of the two it is.
+#[ must_use ]
+pub fn hash_request( key: &RequestKey , what: &str , parts: &[ &[ u8 ] ] ) -> [ u8; 32 ] {
+	let mut all = vec![ what.as_bytes() , &[ 0 ] ];
+	all.extend( parts );
+	keyed_hash( &key.0 , &all )
 }
 
 /// Changes whenever a file does. A browser sends it back to ask whether its copy

@@ -17,8 +17,11 @@ use projectlambda::docs::{ self , Docs };
 use projectlambda::encryption::HostKeys;
 use projectlambda::json::Json;
 use projectlambda::lambdas::{ self , Lambdas };
+use projectlambda::locks::{ LockVerbs , MOST_WAITING };
+use projectlambda::logs::Logs;
 use projectlambda::people::{ self , People };
 use projectlambda::pieces::Pieces;
+use projectlambda::retries::{ self , Retries };
 use projectlambda::runner::{ FirecrackerRunner , ProcessRunner , Runner };
 use projectlambda::sandboxes::Sandboxes;
 use projectlambda::store::Database;
@@ -129,6 +132,9 @@ fn serve() -> Result<()> {
 		link_lasts: settings.link_lasts ,
 	};
 	let connection_key = keys.connections.clone();
+	let logs_database = Database::open_logs( &settings.data_dir , &keys )?;
+	let keep_logs = pieces.iter().map( |piece| ( piece.id , piece.keep_logs ) ).collect();
+	let logs = Logs::open( logs_database , settings.logs , keep_logs )?;
 	let people = Arc::new( People::open( people_settings , database , keys )? );
 	let link = settings.data_dir.join( "link" );
 	let has_sandboxes = settings.sandboxes.runner == RunnerKind::Firecracker;
@@ -151,7 +157,9 @@ fn serve() -> Result<()> {
 
 	let runtime = tokio::runtime::Builder::new_multi_thread()
 		.enable_all()
-		.max_blocking_threads( THREADS + sandboxes.most_calls() )
+		.max_blocking_threads(
+			THREADS + sandboxes.most_calls() + lambdas::MOST_PAUSES + MOST_WAITING ,
+		)
 		.build()?;
 	let for_lambdas = runtime
 		.block_on( async {
@@ -176,12 +184,15 @@ fn serve() -> Result<()> {
 		Arc::clone( &people ) ,
 		Arc::clone( &apps ) ,
 		Arc::clone( &sandboxes ) ,
+		Arc::clone( &logs ) ,
 	) );
 
 	let mut registry = Registry::default();
 	people.register( &mut registry );
 	apps.register( &mut registry );
 	lambdas.register( &mut registry );
+	logs.register( Arc::clone( &people ) , &mut registry );
+	LockVerbs { people: Arc::clone( &people ) , last: settings.locks_last }.register( &mut registry );
 	let limits =
 		Limits { doc: settings.doc_size , call: settings.call_size , batch: settings.batch_size };
 	let docs_settings = docs::Settings {
@@ -193,7 +204,14 @@ fn serve() -> Result<()> {
 	};
 	Docs::new( docs_settings , Arc::clone( &people ) ).register( &mut registry );
 	registry.add_describe( limits );
-	let dispatcher = Arc::new( Dispatcher::new( registry , people.clone() ) );
+	let retry_settings = retries::Settings {
+		keep: settings.retry_keys ,
+		data_dir: settings.data_dir.clone() ,
+		disk: settings.disk ,
+	};
+	let retries = Arc::new( Retries::new( retry_settings , Arc::clone( &people ) ) );
+	let dispatcher = Dispatcher::new( registry , people.clone() ).with_retries( retries );
+	let dispatcher = Arc::new( dispatcher );
 
 	runtime.block_on( async {
 		let place = ( settings.listen_host , settings.port );
@@ -237,6 +255,7 @@ fn serve() -> Result<()> {
 		anyhow::Ok( () )
 	} )?;
 	runtime.shutdown_timeout( LAST_WAIT );
+	logs.flush();
 	log!( "[stop] stopped" );
 	Ok( () )
 }

@@ -5,27 +5,24 @@ use std::time::Duration;
 
 use super::PieceKind;
 use crate::config::reader::Reader;
-use crate::config::units::{ GB , MB };
+use crate::config::units::{ DAY , GB , MB };
 use crate::names;
 use crate::wire::Access;
 use crate::yaml::{ self , Problem };
 
 /// Every setting of a page or a lambda that this host does not have yet. Whoever
 /// wrote one counts on it, so it is a mistake and not a warning.
-const NOT_YET: [ &str; 22 ] = [
+const NOT_YET: [ &str; 19 ] = [
 	"shared" ,
 	"allowed_hosts" ,
 	"browser" ,
 	"wasm" ,
 	"alias" ,
 	"pin" ,
-	"keep_logs" ,
-	"secrets" ,
 	"accounts" ,
 	"jobs_only" ,
 	"undo" ,
 	"max_run" ,
-	"retries" ,
 	"runner" ,
 	"runs_on" ,
 	"computer" ,
@@ -46,7 +43,13 @@ pub( super ) struct Declared {
 	pub collections: BTreeMap<String , Access> ,
 	/// By their full names.
 	pub lambdas: BTreeSet<String> ,
+	/// The names of the secrets that a lambda uses.
+	pub secrets: BTreeSet<String> ,
+	/// How many times a call that failed runs again.
+	pub retries: u32 ,
 	pub timeout: Duration ,
+	/// How long what it wrote to the logs is kept.
+	pub keep_logs: Duration ,
 	pub needs: Needs ,
 }
 
@@ -96,8 +99,7 @@ pub( super ) fn parse(
 	let reader = Reader::default();
 	let top = reader.open( "" , Some( &node ) );
 	for ( key , _ ) in top.keys() {
-		// Only a page calls lambdas so far.
-		if NOT_YET.contains( &key ) || ( key == "lambdas" && kind == PieceKind::Lambda ) {
+		if NOT_YET.contains( &key ) {
 			top.wrong( key , "is not supported yet" );
 		}
 	}
@@ -123,23 +125,45 @@ pub( super ) fn parse(
 	}
 
 	let mut lambdas = BTreeSet::new();
+	for ( written , line ) in top.list( "lambdas" ).unwrap_or_default() {
+		match full_name( &written , PieceKind::Lambda , Some( repo ) ) {
+			Some( name ) => drop( lambdas.insert( name ) ) ,
+			None => reader.add( Problem {
+				line ,
+				message: format!(
+					"lambdas must hold names such as lambdas/add-card, not {written:?}"
+				) ,
+			} ) ,
+		}
+	}
+
+	let keep_logs = top.duration( "keep_logs" , 30 * DAY , DAY , 3650 * DAY );
+	let mut secrets = BTreeSet::new();
+	let mut retries = 0;
 	let mut timeout = LONGEST_CALL;
 	let mut needs = Needs::default();
 	match kind {
 		PieceKind::Page => {
-			for ( written , line ) in top.list( "lambdas" ).unwrap_or_default() {
-				match full_name( &written , PieceKind::Lambda , Some( repo ) ) {
-					Some( name ) => drop( lambdas.insert( name ) ) ,
-					None => reader.add( Problem {
-						line ,
-						message: format!(
-							"lambdas must hold names such as lambdas/add-card, not {written:?}"
-						) ,
-					} ) ,
+			for key in [ "secrets" , "retries" ] {
+				if top.has( key ) {
+					top.wrong( key , "is only for lambdas" );
 				}
 			}
 		}
 		PieceKind::Lambda => {
+			for ( name , line ) in top.list( "secrets" ).unwrap_or_default() {
+				if names::is_plain( &name ) {
+					secrets.insert( name );
+				} else {
+					reader.add( Problem {
+						line ,
+						message: format!(
+							"secrets must hold names such as mail_password, not {name:?}"
+						) ,
+					} );
+				}
+			}
+			retries = u32::try_from( top.number( "retries" , 0 , 0 , 10 ) ).unwrap_or( 0 );
 			let run = top.text( "run" , "fresh" );
 			match run.as_str() {
 				"fresh" => {}
@@ -175,7 +199,10 @@ pub( super ) fn parse(
 	top.finish();
 	let ( warnings , problems ) = reader.finish();
 	if problems.is_empty() {
-		Ok( ( Declared { collections , lambdas , timeout , needs } , warnings ) )
+		Ok( (
+			Declared { collections , lambdas , secrets , retries , timeout , keep_logs , needs } ,
+			warnings ,
+		) )
 	} else {
 		Err( problems )
 	}
@@ -221,6 +248,13 @@ mod tests {
 			ready: Ready::Never ,
 		};
 		assert_eq!( ( lambda.needs , warnings.len() ) , ( want , 0 ) );
+		let text = "lambdas: [lambdas/add]\nsecrets: [mail_password]\nretries: 3";
+		let ( lambda , warnings ) = parse( text , PieceKind::Lambda , "test" ).unwrap();
+		assert!(
+			lambda.lambdas.contains( "test/lambdas/add" )
+				&& lambda.secrets.contains( "mail_password" )
+		);
+		assert_eq!( ( lambda.retries , warnings.len() ) , ( 3 , 0 ) );
 		let ( empty , warnings ) = parse( "" , PieceKind::Lambda , "test" ).unwrap();
 		assert_eq!( ( empty.timeout , warnings.len() ) , ( LONGEST_CALL , 0 ) );
 		assert_eq!( empty.needs , Needs::default() );
@@ -244,8 +278,11 @@ mod tests {
 			( Page , "wasm: true" , 1 , "wasm is not supported yet" ) ,
 			( Page , "a: 1\na: 2" , 2 , "twice" ) ,
 			( Page , "- a" , 1 , "the file must have keys" ) ,
-			( Lambda , "secrets: [a]" , 1 , "secrets is not supported yet" ) ,
-			( Lambda , "lambdas: [lambdas/add]" , 1 , "lambdas is not supported yet" ) ,
+			( Page , "secrets: [a]" , 1 , "secrets is only for lambdas" ) ,
+			( Page , "retries: 2" , 1 , "retries is only for lambdas" ) ,
+			( Lambda , "secrets:\n  - a\n  - A key" , 3 , "not \"A key\"" ) ,
+			( Lambda , "lambdas: [pages/add]" , 1 , "must hold names" ) ,
+			( Lambda , "retries: 11" , 1 , "retries must be" ) ,
 			( Lambda , "run: always" , 1 , "run always is not supported yet" ) ,
 			( Lambda , "run: often" , 1 , "must be fresh or warm" ) ,
 			( Lambda , "memory: 100MB" , 1 , "memory must be from" ) ,

@@ -1,4 +1,5 @@
 // Pages whose docs the host can read, which the owner has signed.
+import { add , count , loseAnswers , report } from "./calls.js";
 import { callsOf , expect , frameOf , openBoard , test } from "./fixtures.js";
 import { useAllVerbs } from "./verbs.js";
 
@@ -68,4 +69,17 @@ test( "the board adds, sorts and searches" , async ( { owner } ) => {
 	// The host does the search.
 	expect( calls.some( ( { verb } ) => verb === "docs.query" ) ).toBe( true );
 	expect( calls.some( ( { verb } ) => verb === "docs.changes" ) ).toBe( false );
+} );
+
+test( "the report of a mistake has its message, and no address of a file" , async ( { owner } ) => {
+	const [ thrown , rejected ] = await report( owner );
+	expect( [ thrown.message , rejected.message ] ).toEqual( [ "Milk in js/broken.js" , "Eggs" ] );
+} );
+
+test( "a change whose answer is lost goes again, and is made once" , async ( { owner , host } ) => {
+	await owner.goto( "/test" );
+	const frame = await frameOf( owner );
+	loseAnswers( host , 2 );
+	expect( await add( frame ) ).toBe( "fine" );
+	expect( await count( frame ) ).toBe( 1 );
 } );

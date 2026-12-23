@@ -155,13 +155,14 @@ fn ask( number: u8 , account: u8 ) -> Ask {
 		who ,
 		is_owner: false ,
 		is_keyed: false ,
+		above: None ,
 		ends: Instant::now() + LONG ,
 	}
 }
 
 /// Room for this many of 256 MB.
 fn room_for( count: u64 ) -> Settings {
-	Settings { memory: count * 256 * MB , ..usual() }
+	Settings { memory: count * 256 * MB , nested_memory: 0 , ..usual() }
 }
 
 fn limits( running: usize , queue: usize ) -> PeopleLimits {
@@ -182,9 +183,9 @@ fn a_used_one_is_only_for_the_same() {
 	for ( what , other ) in [
 		( "another lambda" , ask( 2 , 1 ) ) ,
 		( "another account" , ask( 1 , 2 ) ) ,
-		( "another instance" , Ask { who: Who { instance: lambda( 8 ) , ..who } , ..first } ) ,
-		( "another way in" , Ask { who: Who { way: Way::Own( lambda( 7 ) ) , ..who } , ..first } ) ,
-		( "keys of docs" , Ask { is_keyed: true , ..first } ) ,
+		( "another instance" , Ask { who: Who { instance: lambda( 8 ) , ..who } , ..first.clone() } ) ,
+		( "another way in" , Ask { who: Who { way: Way::Own( lambda( 7 ) ) , ..who } , ..first.clone() } ) ,
+		( "keys of docs" , Ask { is_keyed: true , ..first.clone() } ) ,
 	] {
 		assert_ne!( setup.call( &other , "" ).unwrap() , id , "{what}" );
 	}
@@ -410,4 +411,50 @@ fn the_times_are_saved() {
 	// After a restart the host still knows when it was called.
 	setup.add( 1 , Ready::Auto , 256 * MB , true );
 	assert!( setup.all.lock().known[ &lambda( 1 ) ].latest.is_some() );
+}
+
+/// Runs a call whose lambda makes one of its own, and so on for as many as `rest` says.
+fn chain( setup: &Setup , ask: &Ask , rest: usize ) -> Result<() , NoSandbox> {
+	let taken = setup.all.take( ask )?;
+	if rest > 0 {
+		chain( setup , &Ask { above: Some( taken.step() ) , ..ask.clone() } , rest - 1 )?;
+	}
+	let limits = Limits { output: 100 , time: LONG };
+	let _ = taken.call( Zeroizing::new( b"1".to_vec() ) , &limits , &mut |_| {} );
+	Ok( () )
+}
+
+#[ test ]
+fn nested_calls_on_a_full_machine_all_finish() {
+	let settings = Settings { memory: 5 * 256 * MB , nested_memory: 2 * 256 * MB , ..usual() };
+	let setup = setup( settings , limits( 2 , 100 ) );
+	setup.add( 1 , Ready::Auto , 256 * MB , true );
+	setup.add( 3 , Ready::Auto , 256 * MB , false );
+	thread::scope( |scope| {
+		for number in 0..60 {
+			let setup = &setup;
+			let lambda = if number % 2 == 0 { 1 } else { 3 };
+			scope.spawn( move || {
+				assert_eq!( chain( setup , &ask( lambda , number % 7 ) , 2 ) , Ok( () ) );
+			} );
+		}
+	} );
+	assert!( setup.pretend.0.lock().unwrap().most <= 5 );
+	let state = setup.all.lock();
+	assert!( state.loads.is_empty() && state.running.is_empty() && state.waiting.is_empty() );
+}
+
+#[ test ]
+fn a_chain_has_its_limits() {
+	let settings =
+		Settings { memory: 9 * 256 * MB , nested_memory: 5 * 256 * MB , depth: 5 , ..usual() };
+	let setup = setup( settings , limits( 1 , 1 ) );
+	setup.add( 3 , Ready::Never , 256 * MB , false );
+	setup.add( 4 , Ready::Never , 3 * 256 * MB , false );
+	// One that only waits does not count, or not even the second could run.
+	assert_eq!( chain( &setup , &ask( 3 , 1 ) , 4 ) , Ok( () ) );
+	assert_eq!( chain( &setup , &ask( 3 , 1 ) , 5 ) , Err( NoSandbox::TooDeep ) );
+	assert_eq!( chain( &setup , &ask( 4 , 1 ) , 1 ) , Ok( () ) );
+	assert_eq!( chain( &setup , &ask( 4 , 1 ) , 2 ) , Err( NoSandbox::ChainTooLarge ) );
+	assert!( setup.all.lock().loads.is_empty() );
 }

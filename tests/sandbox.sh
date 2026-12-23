@@ -103,7 +103,7 @@ try_host() {
 			--tmpfs "/tmp:rw,nosuid,nodev,size=512m,uid=$container_user,gid=$container_user" \
 			--cap-drop ALL --volume "$folder/data/link:/link" --env TEST_LINK=/link "$name:host-tests" "$@"
 	}
-	host_tests web::tests::lambdas web::tests::accounts web::tests::contract web::tests::shell \
+	host_tests web::tests::lambdas web::tests::chains web::tests::accounts web::tests::contract web::tests::shell \
 		|| failed=1
 	if [ "$failed" = 1 ]; then
 		echo "The runner's log:"

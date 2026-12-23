@@ -11,7 +11,7 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use projectlambda::config;
 use projectlambda::encryption::{ HostKeys , InstanceKeys , Uuid , open_body , unwrap_doc_key };
 use projectlambda::store::{
-	DOC_BODY , DOC_META , Database , HOST_BUCKETS , INSTANCE_BUCKETS , INSTANCES , Tx ,
+	DOC_BODY , DOC_META , Database , HOST_BUCKETS , INSTANCE_BUCKETS , INSTANCES , LINES , LOG_SIZES , Tx ,
 };
 use serde_json::Value;
 
@@ -19,6 +19,10 @@ fn main() -> Result<()> {
 	let ( settings , _ ) = config::load()?;
 	let ( secret , _ ) = config::load_secret( &settings )?;
 	let keys = HostKeys::new( secret );
+	Database::open_logs( &settings.data_dir , &keys )?.view( |tx| {
+		show( tx.all( LINES )? )?;
+		show( tx.all( LOG_SIZES )? )
+	} )?;
 	let host = Database::open_host( &settings.data_dir , &keys )?;
 	let places = host.view( |tx| {
 		for bucket in HOST_BUCKETS {

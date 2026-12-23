@@ -2,9 +2,9 @@
 //! the account that says which of them it may change. All of it is only in memory, and is
 //! wiped when the call ends.
 
-use std::collections::HashMap;
+use std::collections::{ HashMap , HashSet };
 use std::fmt;
-use std::sync::{ Mutex , MutexGuard , PoisonError };
+use std::sync::{ Arc , Mutex , MutexGuard , PoisonError };
 
 use anyhow::Result;
 use base64::Engine as _;
@@ -35,9 +35,14 @@ pub struct Keyed {
 	pub signature: String ,
 	/// Which key of the account signed it. New docs get their keys sealed to the same.
 	pub key_number: u64 ,
-	permit: Permit ,
-	signer: SignKey ,
+	permit: Arc<Permit> ,
+	/// The key of the lambda in the permit, which covers what that one calls too.
+	signer: Arc<SignKey> ,
 	account: BoxPublicKey ,
+	/// The collections in which the lambda may change something, as far as the permit goes.
+	writes: HashSet<Uuid> ,
+	/// What the lambda has that called this one, if one did.
+	above: Option<Arc<Self>> ,
 	/// By the UUIDs of the collection and the doc.
 	keys: Mutex<HashMap<( Uuid , Uuid ) , DocKey>> ,
 }
@@ -154,11 +159,60 @@ impl Keyed {
 			text: text.to_owned() ,
 			signature: signature.to_owned() ,
 			key_number: newest.number ,
-			permit ,
-			signer ,
+			writes: permit.collections.keys().copied().collect() ,
+			permit: Arc::new( permit ) ,
+			signer: Arc::new( signer ) ,
 			account: newest.seal.clone() ,
+			above: None ,
 			keys: Mutex::new( keys ) ,
 		} ) )
+	}
+
+	/// Makes what a lambda gets that this one calls: the keys of the docs that it names, by
+	/// their collections.
+	///
+	/// # Errors
+	///
+	/// If this one does not have such a key itself, or the other one does not list the
+	/// collection.
+	pub fn below(
+		self: &Arc<Self> ,
+		lambda: &Piece ,
+		instance: &Instance ,
+		named: HashMap<Uuid , Vec<Uuid>> ,
+	) -> Result<Self , Failure> {
+		let listed: HashMap<_ , _> = lambda
+			.collections
+			.iter()
+			.filter_map( |( name , access )| Some( ( instance.collections.find( name )?.id , *access ) ) )
+			.collect();
+		let mut keys = HashMap::new();
+		let mut writes = HashSet::new();
+		for ( collection , docs ) in named {
+			let Some( access ) = listed.get( &collection ) else {
+				let message = "The lambda does not list the collection of these docs.";
+				return Err( Failure::not_allowed( message ) );
+			};
+			if *access == Access::Write && self.writes.contains( &collection ) {
+				writes.insert( collection );
+			}
+			for doc in docs {
+				let key = self.key( collection , doc ).ok_or_else( Failure::no_key_to_pass )?;
+				keys.insert( ( collection , doc ) , key );
+			}
+		}
+		Ok( Self {
+			id: self.id ,
+			text: self.text.clone() ,
+			signature: self.signature.clone() ,
+			key_number: self.key_number ,
+			permit: Arc::clone( &self.permit ) ,
+			signer: Arc::clone( &self.signer ) ,
+			account: self.account.clone() ,
+			writes ,
+			above: Some( Arc::clone( self ) ) ,
+			keys: Mutex::new( keys ) ,
+		} )
 	}
 
 	/// The key of a doc, if this call has it.
@@ -171,7 +225,8 @@ impl Keyed {
 	/// call.
 	#[ must_use ]
 	pub fn may_change( &self , collection: Uuid , doc: Uuid , id: &str ) -> bool {
-		self.permit.collections.get( &collection ).is_some_and( |rights| {
+		let rights = self.permit.collections.get( &collection );
+		rights.filter( |_| self.writes.contains( &collection ) ).is_some_and( |rights| {
 			rights.change.contains_key( &doc )
 				|| rights.create && made_doc_id( self.permit.action , collection , id ) == doc
 		} )
@@ -181,14 +236,20 @@ impl Keyed {
 	/// if the lambda may not add docs there.
 	#[ must_use ]
 	pub fn make( &self , collection: Uuid , id: &str ) -> Option<( Uuid , DocKey , Vec<u8> )> {
-		if !self.permit.collections.get( &collection )?.create {
+		if !self.writes.contains( &collection ) || !self.permit.collections.get( &collection )?.create
+		{
 			return None;
 		}
 		let doc = made_doc_id( self.permit.action , collection , id );
 		let key = DocKey::random();
 		let sealed =
 			seal_doc_key_for_account( &self.account , collection , doc , self.key_number , &key );
-		self.lock().insert( ( collection , doc ) , key.clone() );
+		// Those that called this one get its ID with the answer, and can open it too.
+		let mut has = Some( self );
+		while let Some( keyed ) = has {
+			keyed.lock().insert( ( collection , doc ) , key.clone() );
+			has = keyed.above.as_deref();
+		}
 		Some( ( doc , key , sealed ) )
 	}
 

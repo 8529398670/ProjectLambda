@@ -1,6 +1,7 @@
 //! Everything here goes over a real connection, as a browser would.
 
 mod accounts;
+mod chains;
 mod client;
 mod contract;
 mod lambdas;
@@ -12,13 +13,13 @@ mod shell;
 mod sign_in;
 mod sites;
 
-use std::collections::BTreeSet;
+use std::collections::HashMap;
 use std::future::pending;
 use std::path::{ Path , PathBuf };
 use std::sync::Arc;
 use std::sync::OnceLock;
 use std::thread::sleep;
-use std::time::Duration;
+use std::time::{ Duration , Instant };
 
 use anyhow::bail;
 use serde_json::Value;
@@ -35,10 +36,12 @@ use crate::config::{ Repo , Settings , load_file };
 use crate::docs::{ self , Docs };
 use crate::encryption::{ HostKeys , Key , SignPublicKey , Uuid };
 use crate::json::Json;
-use crate::keys::Ending;
 use crate::lambdas::{ self as lambda_calls , Lambdas };
+use crate::locks::LockVerbs;
+use crate::logs::Logs;
 use crate::people::{ self , People };
 use crate::pieces::Pieces;
+use crate::retries::{ self , Retries };
 use crate::runner::{ FirecrackerRunner , ProcessRunner , Runner };
 use crate::sandboxes::Sandboxes;
 use crate::store::{ DOC_BODY , DOC_CHANGES , DOC_IDS , DOC_INDEX , DOC_META , Database , WriteTx };
@@ -63,7 +66,9 @@ fn settings( folder: &TempDir ) -> Settings {
 	// In the container's build this is a fixed path.
 	settings.data_dir = folder.path().join( "data" );
 	// Four lambdas can run at once.
-	settings.sandboxes.memory = 4 * settings.sandboxes.one_memory;
+	settings.sandboxes.nested_memory = 4 * settings.sandboxes.one_memory;
+	settings.sandboxes.memory =
+		4 * settings.sandboxes.one_memory + settings.sandboxes.nested_memory;
 	settings
 }
 
@@ -96,15 +101,13 @@ impl TestCallers {
 			( "not-made" , Access::Write ) ,
 		];
 		let collections = collections.map( |( name , access )| ( name.to_owned() , access ) ).into();
-		let ( instance , account , repo ) = ( self.instance , Uuid( [ account; 16 ] ) , "test".to_owned() );
+		let ( instance , account ) = ( self.instance , Uuid( [ account; 16 ] ) );
 		Arc::new( Reach {
 			instance ,
 			account ,
 			collections ,
-			lambdas: BTreeSet::new() ,
-			repo ,
-			keyed: None ,
-			ending: Ending::default() ,
+			name: "test/pages/board".to_owned() ,
+			..Reach::nothing( instance , account )
 		} )
 	}
 }
@@ -161,6 +164,7 @@ struct Host {
 	/// Where lambdas reach it.
 	for_lambdas: String ,
 	sandboxes: Arc<Sandboxes> ,
+	logs: Arc<Logs> ,
 	dispatcher: Arc<Dispatcher> ,
 	people: Arc<People> ,
 	apps: Arc<Apps> ,
@@ -170,7 +174,10 @@ struct Host {
 	ended: Option<JoinHandle<()>> ,
 	/// It has the runner of `link_folder` until it is dropped.
 	turn: Option<SemaphorePermit<'static>> ,
-	_folder: TempDir ,
+	serving: JoinHandle<()> ,
+	folder: Arc<TempDir> ,
+	settings: Settings ,
+	key: Key ,
 }
 
 /// How far a host is.
@@ -191,13 +198,50 @@ impl Host {
 	}
 
 	fn start_with( setup: Setup , change: impl FnOnce( &mut Settings ) ) -> Self {
-		let folder = TempDir::new().unwrap();
+		let repo = Path::new( env!( "CARGO_MANIFEST_DIR" ) ).join( "tests/browser/repo" );
+		Self::start_from( setup , &repo , change )
+	}
+
+	/// Starts one whose pages and lambdas are in this folder.
+	fn start_from( setup: Setup , repo: &Path , change: impl FnOnce( &mut Settings ) ) -> Self {
+		let folder = Arc::new( TempDir::new().unwrap() );
 		let mut settings = settings( &folder );
 		change( &mut settings );
-		let keys = HostKeys::new( Key::random() );
+		Self::start_in( folder , settings , Key::random() , setup , repo )
+	}
+
+	/// Stops it and starts it again with the same data.
+	fn restart( mut self , repo: &Path ) -> Self {
+		let ( folder , settings , key ) =
+			( Arc::clone( &self.folder ) , self.settings.clone() , self.key.clone() );
+		let setup = if self.turn.is_some() { Setup::WithLambdas } else { Setup::New };
+		self.stop();
+		let people = Arc::downgrade( &self.people );
+		drop( self );
+		let started = Instant::now();
+		let keys = HostKeys::new( key.clone() );
+		// A database can be open only once, and some thread can still have it for a moment.
+		while people.strong_count() > 0
+			|| Database::open_host( &settings.data_dir , &keys ).is_err()
+			|| Database::open_logs( &settings.data_dir , &keys ).is_err()
+		{
+			assert!( started.elapsed() < Duration::from_secs( 20 ) , "something still has the data" );
+			sleep( Duration::from_millis( 10 ) );
+		}
+		Self::start_in( folder , settings , key , setup , repo )
+	}
+
+	fn start_in(
+		folder: Arc<TempDir> ,
+		settings: Settings ,
+		key: Key ,
+		setup: Setup ,
+		repo: &Path ,
+	) -> Self {
+		let ( own_key , own_settings ) = ( key.clone() , settings.clone() );
+		let keys = HostKeys::new( key );
 		let database = Database::open_host( &settings.data_dir , &keys ).unwrap();
-		let folder_of_repo = Path::new( env!( "CARGO_MANIFEST_DIR" ) ).join( "tests/browser/repo" );
-		let repos = [ Repo { name: "test".to_owned() , folder: folder_of_repo } ];
+		let repos = [ Repo { name: "test".to_owned() , folder: repo.to_owned() } ];
 		let pieces = Pieces::read( &repos , &database ).unwrap();
 		let mut files = files();
 		files.add_pages( &pieces ).unwrap();
@@ -207,6 +251,8 @@ impl Host {
 			data_dir: settings.data_dir.clone() ,
 			link_lasts: settings.link_lasts ,
 		};
+		let logs_database = Database::open_logs( &settings.data_dir , &keys ).unwrap();
+		let logs = Logs::open( logs_database , settings.logs , HashMap::new() ).unwrap();
 		let people = Arc::new( People::open( people_settings , database , keys ).unwrap() );
 		let link = link_folder().filter( |_| setup == Setup::WithLambdas );
 		let turn = link.as_ref().map( |_| runtime().block_on( RUNNER.acquire() ).unwrap() );
@@ -267,15 +313,32 @@ impl Host {
 		let lambda_settings =
 			lambda_calls::Settings { address: address.clone() , call_size: settings.call_size };
 		let ( some_people , some_apps ) = ( Arc::clone( &people ) , Arc::clone( &apps ) );
-		Arc::new( Lambdas::new( lambda_settings , some_people , some_apps , Arc::clone( &sandboxes ) ) )
+		let some_sandboxes = Arc::clone( &sandboxes );
+		let calls = Lambdas::new(
+			lambda_settings ,
+			some_people ,
+			some_apps ,
+			some_sandboxes ,
+			Arc::clone( &logs ) ,
+		);
+		Arc::new( calls ).register( &mut registry );
+		logs.register( Arc::clone( &people ) , &mut registry );
+		LockVerbs { people: Arc::clone( &people ) , last: settings.locks_last }
 			.register( &mut registry );
 		registry.add_describe( limits );
 		let callers = TestCallers { people: Arc::clone( &people ) , pretends , instance };
-		let dispatcher = Arc::new( Dispatcher::new( registry , Arc::new( callers ) ) );
+		let retry_settings = retries::Settings {
+			keep: settings.retry_keys ,
+			data_dir: settings.data_dir.clone() ,
+			disk: settings.disk ,
+		};
+		let retries = Arc::new( Retries::new( retry_settings , Arc::clone( &people ) ) );
+		let dispatcher = Dispatcher::new( registry , Arc::new( callers ) ).with_retries( retries );
+		let dispatcher = Arc::new( dispatcher );
 		let call_size = settings.call_size;
-		// It ends with the test.
+		// It ends when this is dropped.
 		let serving = serve_lambdas( for_lambdas , Arc::clone( &dispatcher ) , call_size , pending() );
-		runtime().spawn( serving );
+		let serving = runtime().spawn( serving );
 
 		let server = Arc::new( Server::new(
 			settings ,
@@ -293,6 +356,7 @@ impl Host {
 			port ,
 			for_lambdas ,
 			sandboxes ,
+			logs ,
 			dispatcher ,
 			people ,
 			apps ,
@@ -300,7 +364,10 @@ impl Host {
 			stop ,
 			ended ,
 			turn ,
-			_folder: folder ,
+			serving ,
+			folder ,
+			settings: own_settings ,
+			key: own_key ,
 		}
 	}
 
@@ -358,5 +425,6 @@ impl Drop for Host {
 		// Without waiting, because a test that failed should say why at once.
 		drop( self.stop.take() );
 		self.sandboxes.stop();
+		self.serving.abort();
 	}
 }

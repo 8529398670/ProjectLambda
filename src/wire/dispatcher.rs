@@ -10,6 +10,7 @@ use super::{ Envelope , Failure };
 use crate::encryption::Uuid;
 use crate::json::Json;
 use crate::log;
+use crate::retries::{ Repeat , Retries };
 use crate::room::{ Held , Share };
 
 /// All that is for a shell at an app's own address, besides what it does with a page
@@ -32,12 +33,20 @@ const ONLY_AT_AN_APP: [ &str; 3 ] = [ "app_keys.read" , "app_keys.save" , "passe
 pub struct Dispatcher {
 	registry: Registry ,
 	callers: Arc<dyn Callers> ,
+	/// Without it there are no idempotency keys.
+	retries: Option<Arc<Retries>> ,
 }
 
 impl Dispatcher {
 	#[ must_use ]
 	pub fn new( registry: Registry , callers: Arc<dyn Callers> ) -> Self {
-		Self { registry , callers }
+		Self { registry , callers , retries: None }
+	}
+
+	/// Lets pages and lambdas send idempotency keys.
+	#[ must_use ]
+	pub fn with_retries( self , retries: Arc<Retries> ) -> Self {
+		Self { retries: Some( retries ) , ..self }
 	}
 
 	/// Who shows a cookie or a key is asked here, so that a sealed connection and the
@@ -108,13 +117,44 @@ impl Dispatcher {
 			seat: sent.seat ,
 			set_cookie: None ,
 			held: Mutex::new( Held::of( Share::Answers ) ) ,
+			retry: None ,
 		};
-		let outcome: Result<Json , Failure> =
-			( found.run )( &mut call , &request.input ).map_err( |error| as_failure( id , error ) );
+		let outcome = self.run_once( &mut call , request , found );
 		// A verb that failed gives no cookie.
 		let set_cookie = call.set_cookie.filter( |_| outcome.is_ok() );
 		let held = call.held.into_inner().unwrap_or_else( PoisonError::into_inner );
 		Envelope { request_id: id , outcome , set_cookie , held: Some( held ) }
+	}
+
+	/// Runs the verb, unless the same request was done before.
+	fn run_once(
+		&self ,
+		call: &mut Call ,
+		request: &Request ,
+		found: &Registered ,
+	) -> Result<Json , Failure> {
+		let id = call.request_id;
+		// A repeat of one that only reads changes nothing.
+		if let Some( key ) = request.idempotency_key.as_ref().filter( |_| found.verb.changes ) {
+			let ( Some( retries ) , Ok( reach ) ) = ( &self.retries , call.reach() ) else {
+				let message = "Only pages and lambdas can send an idempotency key.";
+				return Err( Failure::not_supported( message ) );
+			};
+			let begun = retries.begin( reach , found.verb.name , key , &request.input );
+			match begun.map_err( |error| as_failure( id , error ) )? {
+				Repeat::No( retry ) => call.retry = Some( retry ) ,
+				Repeat::Done( result , held ) => {
+					let size = result.as_ref().map_or( 0 , Json::texts );
+					call.keep( held , size )?;
+					return result;
+				}
+			}
+		}
+		let outcome = ( found.run )( call , &request.input ).map_err( |error| as_failure( id , error ) );
+		if let Some( retry ) = call.retry.take() {
+			retry.finish( &outcome );
+		}
+		outcome
 	}
 
 	/// Decides whether this request may use this verb, and as whom.

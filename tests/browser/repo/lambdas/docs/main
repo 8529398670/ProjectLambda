@@ -1,15 +1,26 @@
 #!/usr/bin/env python3
-"""Sends requests to the host, one after the other, and gives back the answers."""
+"""Sends requests to the host, one after the other, and gives back the answers.
+
+One can be {"sleep": seconds} instead, and one with "with_lock" gets the number of the lock that
+was taken last. With "say" the answers go to stderr too, and with "fail_below" it fails if the
+last answer has a lower revision."""
 
 import json
 import sys
+import time
 import urllib.error
 import urllib.request
 
 got = json.load( sys.stdin )
 context = got[ "context" ]
 answers = []
+number = None
 for sent in got[ "input" ][ "requests" ]:
+	if "sleep" in sent:
+		time.sleep( sent[ "sleep" ] )
+		continue
+	if sent.pop( "with_lock" , False ):
+		sent[ "input" ][ "number" if sent[ "verb" ].startswith( "locks." ) else "lock" ] = number
 	body = { name: context[ name ] for name in ( "key" , "request_id" , "action_id" ) } | sent
 	request = urllib.request.Request(
 		context[ "address" ] ,
@@ -21,4 +32,10 @@ for sent in got[ "input" ][ "requests" ]:
 			answers.append( json.load( answer ) )
 	except urllib.error.HTTPError as error:
 		answers.append( json.load( error ) )
+	result = answers[ -1 ].get( "result" )
+	number = result.get( "number" , number ) if isinstance( result , dict ) else number
+if got[ "input" ].get( "say" ):
+	print( json.dumps( answers ) , file=sys.stderr )
+if answers and answers[ -1 ].get( "result" , {} ).get( "revision" , 1000 ) < got[ "input" ].get( "fail_below" , 0 ):
+	sys.exit( 1 )
 json.dump( { "result": { "answers": answers , "context": context } } , sys.stdout )

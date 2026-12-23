@@ -1,4 +1,5 @@
 // Lambdas that open the docs which a page names, and hosts that make more of it.
+import { loseAnswers } from "./calls.js";
 import { another , callsOf , expect , frameOf , signIn , test } from "./fixtures.js";
 
 async function openTest( page , address = "" ) {
@@ -226,4 +227,19 @@ test( "a permit is good for one call" , async ( { owner } ) => {
 		];
 	} , id );
 	expect( codes ).toEqual( [ 1 , "not_allowed" , "not_allowed" ] );
+} );
+
+test( "a call whose answer is lost goes again, and its lambda runs once" , async ( { owner , host } ) => {
+	const id = newId();
+	const frame = await openTest( owner );
+	await create( frame , id , { n: 0 } );
+	const add = [ [ "docs.add_to_number" , { id , field: "n" , by: 1 } ] ];
+	// Some messages come before the call, so each one is lost in turn.
+	for ( let after = 0; after < 4; after++ ) {
+		loseAnswers( host , 1 , after );
+		const [ answer ] = await run( frame , [ { collection: "cards" , ids: [ id ] , change: true } ] , add );
+		host.tunnel.meddle = null;
+		expect( answer.value , `message ${after}` ).toBe( after + 1 );
+	}
+	expect( await get( frame , id ) ).toEqual( { n: 4 } );
 } );

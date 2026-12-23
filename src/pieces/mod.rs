@@ -60,10 +60,16 @@ pub struct Piece {
 	pub folder: PathBuf ,
 	/// The collections it lists.
 	pub collections: BTreeMap<String , Access> ,
-	/// The full names of the lambdas a page lists. They do not have to be there.
+	/// The full names of the lambdas it lists. They do not have to be there.
 	pub lambdas: BTreeSet<String> ,
+	/// The names of the secrets that a lambda lists.
+	pub secrets: BTreeSet<String> ,
+	/// How many times a call of a lambda runs again after it failed.
+	pub retries: u32 ,
 	/// How long one call of a lambda may take.
 	pub timeout: Duration ,
+	/// How long what it wrote to the logs is kept.
+	pub keep_logs: Duration ,
 	/// What the sandboxes of a lambda get.
 	pub needs: Needs ,
 	/// Stands for exactly what is in the folder of a lambda. A page has none.
@@ -135,7 +141,8 @@ impl Pieces {
 		for one in found {
 			let Found { record , folder , declared , version , texts , files } = one;
 			let ( id , name ) = ( ids[ &record ] , format!( "{}/{}" , record.repo , record.path ) );
-			let Declared { collections , lambdas , timeout , needs } = declared;
+			let Declared { collections , lambdas , secrets , retries , timeout , keep_logs , needs } =
+				declared;
 			let kind = record.kind;
 			let piece = Piece {
 				id ,
@@ -144,7 +151,10 @@ impl Pieces {
 				folder ,
 				collections ,
 				lambdas ,
+				secrets ,
+				retries ,
 				timeout ,
+				keep_logs ,
 				needs ,
 				version ,
 				texts ,

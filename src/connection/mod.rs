@@ -216,7 +216,7 @@ impl Connections {
 			// Nobody proved that this cookie is theirs.
 			cookie: if session.is_some() { outside.cookie } else { String::new() } ,
 			origin: outside.origin ,
-			idempotency: false ,
+			idempotency_key: None ,
 			browser: outside.browser ,
 			take_try: outside.take_try ,
 			part: outside.part ,

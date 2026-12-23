@@ -37,7 +37,7 @@ const Docs = {
 			if ( !( error instanceof HostError ) ) throw error;
 			if ( error.code === "docs_closed" ) this.showClosed( page );
 			const { status , code , message , source , details , retryAfter } = error;
-			return Transport.failed( status , code , message , { source , details , ...retryAfter ? { retry_after: retryAfter } : {} } );
+			return Transport.failed( status , code , message , { source , details , can_repeat: !changes || request.verb === "lambdas.call" , ...retryAfter ? { retry_after: retryAfter } : {} } );
 		} finally {
 			this.writing -= changes;
 		}
@@ -51,7 +51,7 @@ const Docs = {
 		return read;
 	},
 
-	async run( page , { verb , input , action_id } ) {
+	async run( page , { verb , input , action_id , idempotency_key } ) {
 		if ( this.READS.has( verb ) ) {
 			const collection = this.collection( page , input );
 			if ( await this.isPlain( page , collection ) ) {
@@ -71,7 +71,7 @@ const Docs = {
 		const plain = await Promise.all( changes.map( ( { collection } ) => this.isPlain( page , collection ) ) );
 		if ( plain.every( Boolean ) ) {
 			for ( const { collection } of changes ) await this.allow( page , collection );
-			const envelope = await Page.send( page , { verb , input , action_id } );
+			const envelope = await Page.send( page , { verb , input , action_id , idempotency_key } );
 			if ( envelope.error?.code !== "end_to_end" ) return { envelope };
 			for ( const { collection } of changes ) this.copy( page , collection ).hasSealed = true;
 		}
@@ -91,7 +91,7 @@ const Docs = {
 	// Lambdas.
 
 	// call lets a lambda open the docs that the page names, and only those.
-	async call( page , { verb , input , action_id = Transport.newId() } ) {
+	async call( page , { verb , input , action_id = Transport.newId() , idempotency_key } ) {
 		const name = this.text( input , "lambda" );
 		const { docs , ...rest } = input;
 		const full = name.split( "/" ).length === 2 ? `${page.repo}/${name}` : name;
@@ -101,10 +101,10 @@ const Docs = {
 		const closed = [];
 		// The host opens the others by itself.
 		for ( const part of parts ) if ( !await this.isPlain( page , part.collection ) ) closed.push( part );
-		if ( closed.length === 0 ) return { envelope: await Page.send( page , { verb , input: rest , action_id } ) };
+		if ( closed.length === 0 ) return { envelope: await Page.send( page , { verb , input: rest , action_id , idempotency_key } ) };
 		for ( let isLast = false; ; isLast = true ) {
 			const given = await this.permit( page , lambda , closed , action_id );
-			const envelope = await Page.send( page , { verb , input: { ...rest , docs: given } , action_id } );
+			const envelope = await Page.send( page , { verb , input: { ...rest , docs: given } , action_id , idempotency_key } );
 			// The account has a newer key. The lambda did not run.
 			const isOld = envelope.error?.source === "host" && envelope.error.code === "changed" && envelope.error.details?.key_number;
 			if ( !isOld || isLast ) return { envelope };

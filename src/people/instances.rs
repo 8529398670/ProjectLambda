@@ -6,11 +6,12 @@ use std::sync::Arc;
 use anyhow::{ Context as _ , Result , bail };
 use serde::{ Deserialize , Serialize };
 
-use super::People;
+use super::{ People , Secrets };
 use crate::collections::Collections;
 use crate::encryption::{ InstanceKeys , Uuid };
 use crate::files::write_new;
 use crate::json::Json;
+use crate::locks::Locks;
 use crate::store::{ Database , INSTANCES , instance_dir , private_folder };
 use crate::yaml::{ self , Value };
 use crate::{ log , names };
@@ -24,6 +25,8 @@ pub struct Instance {
 	pub database: Database ,
 	pub keys: InstanceKeys ,
 	pub collections: Collections ,
+	pub locks: Locks ,
+	pub secrets: Secrets ,
 }
 
 impl Instance {
@@ -96,15 +99,16 @@ impl People {
 
 	fn open_instance( &self , id: Uuid ) -> Result<Instance> {
 		let path = self.instance_file( id );
-		let ( name , short_name ) = fs::read_to_string( &path )
-			.map_err( Into::into )
-			.and_then( |text| read_names( &text ) )
+		let ( ( name , short_name ) , secrets ) = fs::read_to_string( &path )
+			.map_err( anyhow::Error::from )
+			.and_then( |text| Ok( ( read_names( &text )? , Secrets::read( &text )? ) ) )
 			.with_context( || path.display().to_string() )?;
 		let keys = self.keys.instance( id );
 		let database = Database::open_instance( &self.settings.data_dir , id , &keys )?;
 		let folder = instance_dir( &self.settings.data_dir , id ).join( "collections" );
 		let collections = Collections::open( folder , &database )?;
-		Ok( Instance { id , name , short_name , database , keys , collections } )
+		let locks = Locks::default();
+		Ok( Instance { id , name , short_name , database , keys , collections , locks , secrets } )
 	}
 
 	/// Makes the folder and the database of a new instance. Nobody is in it, and

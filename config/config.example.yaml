@@ -15,6 +15,7 @@ sandboxes:
   runner: firecracker       # how lambdas run: each in a virtual machine; process is for development, and it is not a sandbox
   memory: 8GB               # the most memory that all sandboxes get together
   cpu: 4                    # the most processors that they get together
+  nested: {memory: 2GB, depth: 5}  # the part of that memory only for lambdas that others call, and how many can call one another in a row
   one: {memory: 256MB, cpu: 1}  # what one gets, unless its lambda says something else
   ready:                    # sandboxes that are started before they are needed
     for: 10m                # how long one stays ready after a call of a lambda that is new
@@ -33,6 +34,13 @@ sizes:
   doc: 1MB                  # the largest doc
   call: 6MB                 # the largest request, and the largest answer of a lambda
   batch: 500                # the most changes in one batch
+logs:                       # what lambdas and pages write; past either limit the oldest lines go
+  a_day: 10MB               # the most of one page or lambda, in one instance, on one day
+  all: 1GB                  # the most of all together
+locks:
+  last: 30s                 # how long a lock of a lambda lasts, unless it is renewed
+keeping:
+  retry_keys: 24h           # how long the host knows the result of a request, so that a repeat does not run again
 disk: 20GB                  # the most that the data folder may take
 docker:                     # read only by the scripts in docker/
   bind_address: 127.0.0.1   # where the container's port is published

@@ -134,6 +134,17 @@ impl Ending {
 		self.all().map( |one| Some( lock( one ) ).filter( |ended| !**ended ) ).collect()
 	}
 
+	#[ must_use ]
+	pub fn is_over( &self ) -> bool {
+		self.all().any( |one| *lock( one ) )
+	}
+
+	/// Whether both are of the same call.
+	#[ must_use ]
+	pub fn is_same( &self , other: &Self ) -> bool {
+		Arc::ptr_eq( &self.own , &other.own )
+	}
+
 	/// The page that it belongs to. That is only right as long as one of its endings is kept.
 	pub( crate ) fn asker( &self ) -> Asker {
 		Asker( Arc::as_ptr( self.above.last().unwrap_or( &self.own ) ).addr() )
@@ -263,21 +274,10 @@ impl PageKeys {
 
 #[ cfg( test ) ]
 mod tests {
-	use std::collections::{ BTreeMap , BTreeSet };
-
 	use super::*;
 
 	fn reach_to( instance: Uuid , account: Uuid ) -> Reach {
-		let ( collections , lambdas ) = ( BTreeMap::new() , BTreeSet::new() );
-		Reach {
-			instance ,
-			account ,
-			collections ,
-			lambdas ,
-			repo: String::new() ,
-			keyed: None ,
-			ending: Ending::default() ,
-		}
+		Reach::nothing( instance , account )
 	}
 
 	#[ test ]

@@ -1,0 +1,160 @@
+//! The secrets in the `config.yaml` of an instance, such as the key of an outside service.
+
+use std::collections::{ BTreeMap , BTreeSet };
+use std::fmt;
+
+use anyhow::{ Result , bail };
+use zeroize::Zeroizing;
+
+use crate::config::reader::Reader;
+use crate::names;
+use crate::pieces::{ PieceKind , full_name };
+use crate::wire::Failure;
+use crate::yaml;
+
+/// A shorter part of a secret is not looked for in what lambdas write, because it would be
+/// found in ordinary words too.
+const SHORTEST: usize = 4;
+
+/// What the logs have in the place of a secret.
+const HIDDEN: &str = "[secret]";
+
+/// The secrets of one instance. They are wiped when this goes.
+#[ derive( Default ) ]
+pub struct Secrets {
+	all: BTreeMap<String , Secret> ,
+	/// What to look for, the longest first.
+	parts: Vec<Zeroizing<String>> ,
+}
+
+struct Secret {
+	value: Zeroizing<String> ,
+	/// The full names of the lambdas that may open it.
+	lambdas: BTreeSet<String> ,
+}
+
+/// Keeps them out of every log.
+impl fmt::Debug for Secrets {
+	fn fmt( &self , out: &mut fmt::Formatter<'_> ) -> fmt::Result {
+		out.write_str( "[secrets]" )
+	}
+}
+
+impl Secrets {
+	/// Reads them from the text of the `config.yaml`.
+	///
+	/// # Errors
+	///
+	/// With the line of each mistake, and never with a value.
+	pub( super ) fn read( text: &str ) -> Result<Self> {
+		let node = yaml::parse( text )?;
+		let reader = Reader::default();
+		let section = reader.open( "" , Some( &node ) ).child( "secrets" );
+		let mut secrets = Self::default();
+		for ( name , _ ) in section.keys() {
+			let one = section.child( name );
+			let value = Zeroizing::new( one.text( "value" , "" ) );
+			if !names::is_plain( name ) {
+				section.wrong( name , "is not a name: only a-z, 0-9, - and _ can be in it" );
+			}
+			if value.is_empty() {
+				section.wrong( name , "needs a value" );
+			}
+			let lambdas: BTreeSet<_> = one.texts( "lambdas" , &[] ).into_iter().collect();
+			for lambda in &lambdas {
+				if full_name( lambda , PieceKind::Lambda , None ).as_ref() != Some( lambda ) {
+					let help =
+						format!( "must hold names such as tools/lambdas/pay, not {lambda:?}" );
+					one.wrong( "lambdas" , &help );
+				}
+			}
+			one.finish();
+			secrets.add( name , value , lambdas );
+		}
+		let ( _ , problems ) = reader.finish();
+		if !problems.is_empty() {
+			let lines: Vec<_> = problems.iter().map( ToString::to_string ).collect();
+			bail!( "{}" , lines.join( "; " ) );
+		}
+		Ok( secrets )
+	}
+
+	fn add( &mut self , name: &str , value: Zeroizing<String> , lambdas: BTreeSet<String> ) {
+		// As it is, as each of its lines, and as JSON writes it.
+		let written = Zeroizing::new( serde_json::Value::from( value.as_str() ).to_string() );
+		let inside = &written[ 1..written.len() - 1 ];
+		for part in value.lines().chain( [ value.as_str() , inside ] ) {
+			let part = part.trim();
+			if part.len() >= SHORTEST && !self.parts.iter().any( |other| other.as_str() == part ) {
+				self.parts.push( Zeroizing::new( part.to_owned() ) );
+			}
+		}
+		self.parts.sort_by_key( |part| usize::MAX - part.len() );
+		self.all.insert( name.to_owned() , Secret { value , lambdas } );
+	}
+
+	/// Opens a secret for a lambda, which has to list it.
+	///
+	/// # Errors
+	///
+	/// If there is none, or it is not for this lambda.
+	pub fn open( &self , name: &str , lambda: &str ) -> Result<&str , Failure> {
+		let secret = self.all.get( name ).ok_or_else( || Failure::no_secret( name ) )?;
+		if !secret.lambdas.contains( lambda ) {
+			return Err( Failure::secret_not_allowed( name ) );
+		}
+		Ok( &secret.value )
+	}
+
+	/// Gives a text without any of them.
+	#[ must_use ]
+	pub fn hide( &self , text: &str ) -> String {
+		let mut text = text.to_owned();
+		for part in &self.parts {
+			if text.contains( part.as_str() ) {
+				text = text.replace( part.as_str() , HIDDEN );
+			}
+		}
+		text
+	}
+}
+
+#[ cfg( test ) ]
+mod tests {
+	use super::*;
+
+	const GOOD: &str = "name: Lab\nsecrets:\n  shop:\n    value: \"abc \\\"def\\\"\"\n    \
+		lambdas: [tools/lambdas/pay]\n  short:\n    value: ab\n    lambdas: []\n";
+
+	#[ test ]
+	fn only_the_named_lambdas_open_one() {
+		let secrets = Secrets::read( GOOD ).unwrap();
+		assert_eq!( secrets.open( "shop" , "tools/lambdas/pay" ) , Ok( "abc \"def\"" ) );
+		let code = |name , lambda| secrets.open( name , lambda ).unwrap_err().code;
+		assert_eq!( code( "shop" , "other/lambdas/pay" ) , "secret_not_allowed" );
+		assert_eq!( code( "short" , "tools/lambdas/pay" ) , "secret_not_allowed" );
+		assert_eq!( code( "none" , "tools/lambdas/pay" ) , "no_secret" );
+		assert_eq!( format!( "{secrets:?}" ) , "[secrets]" );
+	}
+
+	#[ test ]
+	fn no_text_keeps_one() {
+		let secrets = Secrets::read( GOOD ).unwrap();
+		assert_eq!( secrets.hide( "a abc \"def\" b" ) , "a [secret] b" );
+		assert_eq!( secrets.hide( "{\"a\":\"abc \\\"def\\\"\"}" ) , "{\"a\":\"[secret]\"}" );
+		assert_eq!( secrets.hide( "ab" ) , "ab" );
+	}
+
+	#[ test ]
+	fn mistakes_do_not_show_a_value() {
+		for ( text , says ) in [
+			( "secrets: {a: hunter22}" , "secrets.a" ) ,
+			( "secrets: {a: {value: [hunter22]}}" , "secrets.a.value" ) ,
+			( "secrets: {A b: {value: hunter22}}" , "is not a name" ) ,
+			( "secrets: {a: {value: hunter22, lambdas: [lambdas/pay]}}" , "not \"lambdas/pay\"" ) ,
+		] {
+			let error = format!( "{:#}" , Secrets::read( text ).unwrap_err() );
+			assert!( error.contains( says ) && !error.contains( "hunter22" ) , "{error}" );
+		}
+	}
+}

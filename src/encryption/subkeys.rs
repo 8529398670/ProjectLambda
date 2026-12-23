@@ -64,6 +64,10 @@ pub struct DocIdKey( pub( super ) Key );
 #[ derive( Clone , Debug ) ]
 pub struct WrapKey( pub( super ) Key );
 
+/// Hides requests and their retry keys, which can say something about docs.
+#[ derive( Clone , Debug ) ]
+pub struct RequestKey( pub( super ) Key );
+
 /// Signs the addresses of page files.
 #[ derive( Clone , Debug ) ]
 pub struct PageFileKey( pub( super ) Key );
@@ -99,6 +103,8 @@ pub struct MessageKey( pub( super ) Key );
 #[ derive( Clone , Debug ) ]
 pub struct HostKeys {
 	pub records: RecordKey ,
+	/// For the records of the logs.
+	pub logs: RecordKey ,
 	pub page_files: PageFileKey ,
 	pub csrf: CsrfKey ,
 	/// What the browser opens a connection to.
@@ -112,6 +118,7 @@ pub struct InstanceKeys {
 	pub records: RecordKey ,
 	pub doc_ids: DocIdKey ,
 	pub doc_keys: WrapKey ,
+	pub requests: RequestKey ,
 	root: Key ,
 }
 
@@ -120,6 +127,7 @@ impl HostKeys {
 	pub fn new( secret: Key ) -> Self {
 		Self {
 			records: RecordKey( subkey( &secret , "host.records" , None ) ) ,
+			logs: RecordKey( subkey( &secret , "host.logs" , None ) ) ,
 			page_files: PageFileKey( subkey( &secret , "host.page-files" , None ) ) ,
 			csrf: CsrfKey( subkey( &secret , "host.csrf" , None ) ) ,
 			connections: BoxKey::from_seed( &subkey( &secret , "host.box" , None ) ) ,
@@ -134,6 +142,7 @@ impl HostKeys {
 			records: RecordKey( subkey( &root , "records" , None ) ) ,
 			doc_ids: DocIdKey( subkey( &root , "doc-ids" , None ) ) ,
 			doc_keys: WrapKey( subkey( &root , "doc-keys" , None ) ) ,
+			requests: RequestKey( subkey( &root , "requests" , None ) ) ,
 			root ,
 		}
 	}

@@ -9,7 +9,6 @@ use super::line::with_key;
 use super::sign_in::{ Browser , with_app };
 use super::{ HOME , Host , link_folder , runtime };
 use crate::encryption::Uuid;
-use crate::keys::Ending;
 use crate::log::tests::LINES;
 use crate::store::DOC_META;
 use crate::web::{ ForLambdas , serve_lambdas };
@@ -136,9 +135,9 @@ fn the_port_for_lambdas_takes_only_their_keys() {
 	let page_key = format!( "Bearer {}" , page.key );
 	assert_eq!( ask( &[ ( "Authorization" , &page_key ) ] , "host.describe" ).code() , "not_allowed" );
 	assert_eq!( ask( &[ ( "Authorization" , "Bearer lambda-key" ) ] , "host.describe" ).code() , "" );
-	// The page's own verb is not one of a lambda.
+	// A verb of pages alone.
 	assert_eq!(
-		ask( &[ ( "Authorization" , "Bearer lambda-key" ) ] , "lambdas.call" ).code() ,
+		ask( &[ ( "Authorization" , "Bearer lambda-key" ) ] , "docs.changes" ).code() ,
 		"not_allowed"
 	);
 	for path in [ "/" , "/_host/health" , "/test" ] {
@@ -165,7 +164,7 @@ fn what_a_lambda_reaches() {
 	let ( answers , context ) = page.through_lambda( &requests );
 	let codes: Vec<_> =
 		answers.iter().map( |answer| answer[ "error" ][ "code" ].as_str().unwrap_or( "" ) ).collect();
-	assert_eq!( codes , [ "" , "" , "" , "not_listed" , "not_listed" , "not_allowed" , "" ] );
+	assert_eq!( codes , [ "" , "" , "" , "not_listed" , "not_listed" , "not_listed" , "" ] );
 	assert!( answers.iter().all( |answer| answer[ "request_id" ] == context[ "request_id" ] ) );
 	assert_eq!( answers[ 6 ][ "result" ][ "name" ] , "Sam" );
 
@@ -335,15 +334,7 @@ fn a_key_from_another_sandbox() {
 	let people = &page.host.people;
 	let member = |( name , id ): ( &String , &Uuid )| ( name.clone() , *id );
 	let ( _ , instance ) = people.instance_names().iter().map( member ).next().unwrap();
-	let reach = Reach {
-		instance ,
-		account: Uuid::random() ,
-		collections: Default::default() ,
-		lambdas: Default::default() ,
-		repo: "test".to_owned() ,
-		keyed: None ,
-		ending: Ending::default() ,
-	};
+	let reach = Reach::nothing( instance , Uuid::random() );
 	let ( own , other ) = ( Uuid::random() , Uuid::random() );
 	let key = people.new_call_key( own , reach );
 	let socket = folder.path().join( link::HOST_SOCKET );

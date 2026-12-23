@@ -15,7 +15,7 @@ use std::path::Path;
 /// # Errors
 ///
 /// Those of the disk.
-pub( super ) fn used( folder: &Path ) -> io::Result<u64> {
+pub( crate ) fn used( folder: &Path ) -> io::Result<u64> {
 	let mut sum = 0;
 	for entry in fs::read_dir( folder )? {
 		let entry = entry?;

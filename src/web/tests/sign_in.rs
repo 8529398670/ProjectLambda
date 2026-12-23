@@ -87,7 +87,7 @@ pub fn set_up() -> Host {
 	finish( Host::start( Setup::New ) )
 }
 
-fn finish( host: Host ) -> Host {
+pub fn finish( host: Host ) -> Host {
 	let input = json!( { "name": "Sam" , "instance": "Home" } );
 	let answer = Browser::signed_in( &host ).send( &host , HOME , "setup.finish" , &input );
 	assert_eq!( answer.code() , "" );

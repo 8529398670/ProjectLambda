@@ -207,6 +207,7 @@ fn every_verb_with_the_ids_of_someone_else() {
 		} ) ,
 		) ,
 		( "lambdas.call" , calls ) ,
+		( "logs.write" , json!( { "message": "owner" } ) ) ,
 		( "people.me" , json!( {} ) ) ,
 		( "host.describe" , json!( {} ) ) ,
 	] {

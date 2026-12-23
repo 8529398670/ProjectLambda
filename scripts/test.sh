@@ -115,4 +115,5 @@ cargo test --locked "${crates[@]}"
 cargo test --locked --lib -- --ignored a_page_that_sends_too_much
 cargo build --locked --bins --examples
 node tests/disk.js
+node tests/retries.js
 python3 tests/sort_list.py

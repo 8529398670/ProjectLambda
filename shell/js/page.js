@@ -4,7 +4,7 @@ const Page = {
 	verbs: new Set( [
 		"docs.get" , "docs.create" , "docs.set" , "docs.replace" , "docs.remove" , "docs.delete" , "docs.list" , "docs.query" , "docs.batch",
 		"docs.add_to_number" , "docs.add_to_list" , "docs.remove_from_list",
-		"lambdas.call" , "people.me" , "host.describe",
+		"lambdas.call" , "logs.write" , "people.me" , "host.describe",
 	] ),
 
 	// How many requests of one page can wait at once.
@@ -46,7 +46,7 @@ const Page = {
 		Ask.close();
 	},
 
-	async answer( page , { verb , input = {} , action_id } ) {
+	async answer( page , { verb , input = {} , action_id , idempotency_key } ) {
 		if ( verb === "page.go" ) return this.go( page , input );
 		if ( !this.verbs.has( verb ) ) return Transport.failed( 403 , "not_allowed" , "A page cannot use this verb." );
 		if ( page.waiting >= this.mostWaiting ) {
@@ -54,9 +54,19 @@ const Page = {
 		}
 		page.waiting++;
 		if ( verb.startsWith( "docs." ) || verb === "lambdas.call" && ( input?.docs ?? null ) !== null ) {
-			try { return await Docs.answer( page , { verb , input , action_id } ); } finally { page.waiting--; }
+			try { return await Docs.answer( page , { verb , input , action_id , idempotency_key } ); } finally { page.waiting--; }
 		}
-		try { return await this.send( page , { verb , input , action_id } ); } finally { page.waiting--; }
+		if ( verb === "logs.write" ) input = await this.reportOf( page , input );
+		try { return await this.send( page , { verb , input , action_id , idempotency_key } ); } finally { page.waiting--; }
+	},
+
+	// reportOf gives a line for the log. The message of an error that nothing caught can hold
+	// something of a doc, so it stays here if the page uses docs that the host cannot read.
+	async reportOf( page , input ) {
+		if ( input?.uncaught !== true ) return input;
+		const { uncaught , ...line } = input;
+		const isPlain = await Promise.all( page.collections.map( ( collection ) => Docs.isPlain( page , collection ) ) ).catch( () => [ false ] );
+		return isPlain.every( Boolean ) ? line : { ...line , message: "An error in the page." };
 	},
 
 	async send( page , request ) {

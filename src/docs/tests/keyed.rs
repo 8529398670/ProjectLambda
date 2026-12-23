@@ -56,6 +56,9 @@ impl Docs3 {
 			folder: PathBuf::new() ,
 			collections: names.map( |( name , access )| ( name.to_owned() , access ) ).into() ,
 			lambdas: BTreeSet::new() ,
+			secrets: BTreeSet::new() ,
+			retries: 0 ,
+			keep_logs: Duration::ZERO ,
 			timeout: Duration::from_secs( 1 ) ,
 			needs: Needs {
 				is_warm: false ,

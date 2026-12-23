@@ -51,6 +51,17 @@ pub const DOC_INDEX: Bucket = Bucket( "doc_index" );
 pub const DOC_CHANGES: Bucket = Bucket( "doc_changes" );
 /// What accounts let lambdas change in their end-to-end docs.
 pub const PERMITS: Bucket = Bucket( "permits" );
+/// What requests with a retry key gave, for a while.
+pub const RETRY_KEYS: Bucket = Bucket( "retry_keys" );
+/// The same, by when they were saved.
+pub const RETRY_TIMES: Bucket = Bucket( "retry_times" );
+/// Which numbers no lock has had yet.
+pub const LOCK_NUMBERS: Bucket = Bucket( "lock_numbers" );
+
+// The buckets of the logs.
+pub const LINES: Bucket = Bucket( "lines" );
+/// How much each page and lambda wrote on each day.
+pub const LOG_SIZES: Bucket = Bucket( "log_sizes" );
 
 /// When each lambda was called lately, and what that took.
 pub const LAMBDA_TIMES: Bucket = Bucket( "lambda_times" );
@@ -71,8 +82,18 @@ pub const HOST_BUCKETS: [ Bucket; 12 ] = [
 	LAMBDA_TIMES ,
 ];
 /// Every bucket of an instance's database. The values in `DOC_BODY` are no records.
-pub const INSTANCE_BUCKETS: [ Bucket; 7 ] =
-	[ COLLECTIONS , DOC_META , DOC_BODY , DOC_IDS , DOC_INDEX , DOC_CHANGES , PERMITS ];
+pub const INSTANCE_BUCKETS: [ Bucket; 10 ] = [
+	COLLECTIONS ,
+	DOC_META ,
+	DOC_BODY ,
+	DOC_IDS ,
+	DOC_INDEX ,
+	DOC_CHANGES ,
+	PERMITS ,
+	RETRY_KEYS ,
+	RETRY_TIMES ,
+	LOCK_NUMBERS ,
+];
 
 /// The host's own database in the data folder.
 pub const HOST_FILE: &str = "host.db";
@@ -128,6 +149,16 @@ impl Database {
 	pub fn open_instance( data_dir: &Path , id: Uuid , keys: &InstanceKeys ) -> Result<Self> {
 		let path = instance_dir( data_dir , id ).join( "instance.db" );
 		Self::open( &path , &keys.records , &INSTANCE_BUCKETS )
+	}
+
+	/// Opens the database of the logs, and makes it if there is none. It is one of its own, so
+	/// that many lines do not hold up docs.
+	///
+	/// # Errors
+	///
+	/// As `open_host`.
+	pub fn open_logs( data_dir: &Path , keys: &HostKeys ) -> Result<Self> {
+		Self::open( &data_dir.join( "logs.db" ) , &keys.logs , &[ LINES , LOG_SIZES ] )
 	}
 
 	fn open( path: &Path , key: &RecordKey , buckets: &[ Bucket ] ) -> Result<Self> {

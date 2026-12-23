@@ -53,6 +53,11 @@ pub struct Settings {
 	pub disk: u64 ,
 	pub sandboxes: Sandboxes ,
 	pub people: PeopleLimits ,
+	pub logs: LogLimits ,
+	/// How long a lock lasts that is not renewed.
+	pub locks_last: Duration ,
+	/// How long the result of a request with a retry key is kept.
+	pub retry_keys: Duration ,
 	pub docker: Docker ,
 	/// The SSH name of a machine with KVM, for the tests that need one.
 	pub test_machine: String ,
@@ -63,6 +68,10 @@ pub struct Sandboxes {
 	pub runner: RunnerKind ,
 	/// What all of them may use together, in bytes.
 	pub memory: u64 ,
+	/// How much of it only lambdas get that another lambda calls.
+	pub nested_memory: u64 ,
+	/// How many lambdas can call one another in a row.
+	pub depth: usize ,
 	/// Whole processors.
 	pub cpu: u64 ,
 	/// What one gets whose lambda does not say.
@@ -76,6 +85,14 @@ pub struct Sandboxes {
 	pub ready_most: usize ,
 	/// How long one that was used waits for the next call of the same person.
 	pub used_for: Duration ,
+}
+
+/// How much of the logs is kept, in bytes.
+#[ derive( Clone , Copy , Debug , PartialEq , Eq ) ]
+pub struct LogLimits {
+	/// Of one page or lambda, in one instance and on one day.
+	pub a_day: u64 ,
+	pub all: u64 ,
 }
 
 /// What runs lambdas.
@@ -259,6 +276,19 @@ fn parse( raw: &str , file: &Path ) -> Parsed {
 	}
 	sizes.finish();
 
+	let logs = top.child( "logs" );
+	let log_limits = LogLimits {
+		a_day: logs.size( "a_day" , 10 * MB , 100 * KB , 10 * GB ) ,
+		all: logs.size( "all" , GB , MB , 1000 * GB ) ,
+	};
+	logs.finish();
+	let locks = top.child( "locks" );
+	let locks_last = locks.duration( "last" , 30 * SECOND , SECOND , HOUR );
+	locks.finish();
+	let keeping = top.child( "keeping" );
+	let retry_keys = keeping.duration( "retry_keys" , DAY , MINUTE , 30 * DAY );
+	keeping.finish();
+
 	let disk = top.size( "disk" , 20 * GB , 10 * MB , 100_000 * GB );
 
 	let docker_section = top.child( "docker" );
@@ -293,6 +323,9 @@ fn parse( raw: &str , file: &Path ) -> Parsed {
 		disk ,
 		sandboxes ,
 		people: people_limits ,
+		logs: log_limits ,
+		locks_last ,
+		retry_keys ,
 		docker ,
 		test_machine ,
 	};
@@ -395,10 +428,14 @@ fn read_sandboxes( section: &Section ) -> Sandboxes {
 		}
 	};
 	let ( one , ready ) = ( section.child( "one" ) , section.child( "ready" ) );
+	let nested = section.child( "nested" );
+	let memory = section.size( "memory" , 8 * GB , 256 * MB , 1000 * GB );
 	let most = usize::try_from( ready.number( "most" , 5 , 1 , 100 ) ).unwrap_or( 5 );
 	let sandboxes = Sandboxes {
 		runner ,
-		memory: section.size( "memory" , 8 * GB , 256 * MB , 1000 * GB ) ,
+		memory ,
+		nested_memory: nested.size( "memory" , memory / 4 , 0 , 1000 * GB ) ,
+		depth: usize::try_from( nested.number( "depth" , 5 , 1 , 20 ) ).unwrap_or( 5 ) ,
 		cpu: section.number( "cpu" , 4 , 1 , 1024 ) ,
 		one_memory: one.size( "memory" , 256 * MB , 128 * MB , 1000 * GB ) ,
 		one_cpu: u8::try_from( one.number( "cpu" , 1 , 1 , 32 ) ).unwrap_or( 1 ) ,
@@ -409,8 +446,13 @@ fn read_sandboxes( section: &Section ) -> Sandboxes {
 	};
 	one.finish();
 	ready.finish();
-	if sandboxes.one_memory > sandboxes.memory || u64::from( sandboxes.one_cpu ) > sandboxes.cpu {
-		section.wrong( "one" , "must fit into what all sandboxes get together" );
+	nested.finish();
+	let rest = memory.saturating_sub( sandboxes.nested_memory );
+	if sandboxes.one_memory > rest || u64::from( sandboxes.one_cpu ) > sandboxes.cpu {
+		section.wrong(
+			"one" ,
+			"must fit into what all sandboxes get together, without the nested part" ,
+		);
 	}
 	section.finish();
 	sandboxes

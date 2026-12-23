@@ -2,6 +2,7 @@
 //! or a place in the queue. Everything that decides it is behind one lock, and nothing that
 //! takes long happens there.
 
+mod chain;
 mod habit;
 mod keeper;
 #[ cfg( test ) ]
@@ -19,6 +20,8 @@ use anyhow::Result;
 use jiff::Timestamp;
 use zeroize::Zeroizing;
 
+pub use self::chain::Step;
+use self::chain::{ Pause , Running };
 use self::habit::{ Habit , Past };
 use self::keeper::Day;
 use crate::config::{ PeopleLimits , Sandboxes as Settings };
@@ -61,7 +64,7 @@ pub struct Who {
 }
 
 /// A call that needs a sandbox.
-#[ derive( Clone , Copy , Debug ) ]
+#[ derive( Clone , Debug ) ]
 pub struct Ask {
 	pub lambda: Uuid ,
 	pub who: Who ,
@@ -70,6 +73,8 @@ pub struct Ask {
 	/// Whether it brings keys of docs. Then no other call uses the same sandbox, before or
 	/// after.
 	pub is_keyed: bool ,
+	/// The call whose lambda makes this one, if one does.
+	pub above: Option<Arc<Step>> ,
 	/// The longest it can wait.
 	pub ends: Instant ,
 }
@@ -81,6 +86,10 @@ pub enum NoSandbox {
 	Busy ,
 	/// It could not be started. The log says why.
 	Failed ,
+	/// Too many lambdas call one another in a row.
+	TooDeep ,
+	/// The chain of calls would need more than the part of the memory that is for them.
+	ChainTooLarge ,
 	/// The host stops.
 	Stopped ,
 }
@@ -113,13 +122,17 @@ pub struct Sandboxes {
 #[ derive( Default ) ]
 struct State {
 	is_stopped: bool ,
-	/// What all sandboxes may use that are there, in bytes.
+	/// What all sandboxes may use that are there, in bytes, without those in the reserve.
 	memory: u64 ,
+	/// The calls whose sandboxes are in the reserve, and how large each is.
+	reserve: Vec<( u64 , u64 )> ,
+	/// By their places in the line.
+	running: HashMap<u64 , Running> ,
 	/// The accounts take turns.
 	line: Line<Uuid> ,
 	/// By their places in the line.
 	waiting: HashMap<u64 , Waiting> ,
-	/// What runs of each account.
+	/// What runs of each account, without what waits for a call of its own.
 	loads: HashMap<Uuid , Load> ,
 	/// Those that wait for another call of the same person.
 	used: Vec<Used> ,
@@ -135,6 +148,9 @@ struct Waiting {
 	cpu: u64 ,
 	give: SyncSender<Given> ,
 }
+
+/// The place of a call in the line, its lambda, and the pause of the call above it.
+type Entry = ( Place<Uuid> , Arc<What> , Option<Pause> );
 
 /// What a call gets when it is its turn.
 enum Given {
@@ -190,13 +206,14 @@ struct Alive {
 /// Memory for one sandbox.
 struct Room {
 	bytes: u64 ,
+	/// The call that it is for, if it is in the reserve.
+	reserved_by: Option<u64> ,
 	home: Weak<Sandboxes> ,
 }
 
 /// The place of a running call. It is free again when this goes.
 struct Turn {
 	place: Place<Uuid> ,
-	load: Load ,
 	home: Arc<Sandboxes> ,
 }
 
@@ -208,6 +225,9 @@ pub struct Taken {
 	what: Arc<What> ,
 	at: Timestamp ,
 	turn: Turn ,
+	step: Arc<Step> ,
+	/// The call above counts again when this one is over.
+	pause: Option<Pause> ,
 }
 
 impl Sandboxes {
@@ -237,8 +257,11 @@ impl Sandboxes {
 				is_warm: piece.needs.is_warm ,
 				ready: piece.needs.ready ,
 			};
-			if what.memory > settings.memory {
-				log!( "[config] warning: {} needs more memory than sandboxes.memory" , what.name );
+			if what.memory > settings.memory - settings.nested_memory {
+				log!(
+					"[config] warning: {} needs more memory than sandboxes.memory has without the nested part" ,
+					what.name
+				);
 			}
 			state.known.insert( what.id , Known::read( what , people.database() )? );
 		}
@@ -263,7 +286,14 @@ impl Sandboxes {
 	#[ must_use ]
 	pub fn most_calls( &self ) -> usize {
 		let running = usize::try_from( self.settings.memory / LEAST_MEMORY ).unwrap_or( usize::MAX );
-		self.most_waiting().saturating_add( running )
+		// Each that runs can wait for one of its own.
+		self.most_waiting().saturating_add( running.saturating_mul( 2 ) )
+	}
+
+	/// How many lambdas can call one another in a row.
+	#[ must_use ]
+	pub fn depth( &self ) -> usize {
+		self.settings.depth
 	}
 
 	fn most_waiting( &self ) -> usize {
@@ -277,11 +307,10 @@ impl Sandboxes {
 	/// If there is none in time, or never.
 	pub fn take( &self , ask: &Ask ) -> Result<Taken , NoSandbox> {
 		let ( give , given ) = sync_channel( 1 );
-		let ( place , what ) = self.wait( ask , give )?;
-		let load = Load { running: 1 , memory: what.memory , cpu: what.cpu.into() };
+		let ( place , what , pause ) = self.wait( ask , give )?;
 		let home = self.own.upgrade().ok_or( NoSandbox::Stopped )?;
 		let given = self.wait_for( ask , place , &given )?;
-		let ( at , turn ) = ( Timestamp::now() , Turn { place , load , home } );
+		let ( at , turn ) = ( Timestamp::now() , Turn { place , home } );
 		let ( alive , was_used ) = match given {
 			Given::There { alive , was_used } => ( alive , was_used ) ,
 			Given::Room { room , old } => {
@@ -293,32 +322,33 @@ impl Sandboxes {
 				( started? , false )
 			}
 		};
-		Ok( Taken { alive , was_used , ask: *ask , what , at , turn } )
+		let step = Arc::new( Step::new( place.own , what.memory , ask.above.as_deref() ) );
+		Ok( Taken { alive , was_used , ask: ask.clone() , what , at , turn , step , pause } )
 	}
 
 	/// Puts a call in the line.
-	fn wait(
-		&self ,
-		ask: &Ask ,
-		give: SyncSender<Given> ,
-	) -> Result<( Place<Uuid> , Arc<What> ) , NoSandbox> {
+	fn wait( &self , ask: &Ask , give: SyncSender<Given> ) -> Result<Entry , NoSandbox> {
 		let mut state = self.lock();
 		if state.is_stopped {
 			return Err( NoSandbox::Stopped );
 		}
 		let what = state.known.get( &ask.lambda ).map( |known| Arc::clone( &known.what ) );
-		let what =
-			what.filter( |what| what.memory <= self.settings.memory ).ok_or( NoSandbox::Failed )?;
+		let what = what.filter( |what| what.memory <= self.usual_memory() || ask.above.is_some() );
+		let what = what.ok_or( NoSandbox::Failed )?;
+		self.check_chain( ask , what.memory )?;
 		let account = ask.who.account;
-		let is_full = !ask.is_owner && state.line.waiting_of( account ) >= self.limits.queue;
-		if is_full || state.waiting.len() >= self.most_waiting() {
+		let is_full = !ask.is_owner && state.line.waiting_of( account ) >= self.limits.queue
+			|| state.waiting.len() >= self.most_waiting();
+		if is_full && !Self::is_only_one( &state , ask ) {
 			return Err( NoSandbox::Busy );
 		}
+		let pause = self.pause( &mut state , ask );
 		let place = state.line.add( account );
-		let waiting = Waiting { ask: *ask , memory: what.memory , cpu: what.cpu.into() , give };
+		let waiting =
+			Waiting { ask: ask.clone() , memory: what.memory , cpu: what.cpu.into() , give };
 		state.waiting.insert( place.own , waiting );
 		self.give( state );
-		Ok( ( place , what ) )
+		Ok( ( place , what , pause ) )
 	}
 
 	fn wait_for(
@@ -367,36 +397,46 @@ impl Sandboxes {
 	/// more ends after the state is free again.
 	fn give( &self , mut state: MutexGuard<'_ , State> ) {
 		let mut gone = Vec::new();
+		loop {
+			self.give_usual( &mut state , &mut gone );
+			let Some( ( place , given ) ) = self.open_reserve( &mut state ) else { break };
+			state.hand_over( place , given , &mut gone );
+		}
+		drop( state );
+		self.wake();
+		end( gone );
+	}
+
+	/// Gives what there is without the reserve.
+	fn give_usual( &self , state: &mut State , gone: &mut Vec<Given> ) {
 		let mut is_full = false;
 		for place in state.line.in_order() {
 			let Some( waiting ) = state.waiting.get( &place.own ) else { continue };
-			let ( ask , load ) =
-				( waiting.ask , Load { running: 1 , memory: waiting.memory , cpu: waiting.cpu } );
-			if !ask.is_owner && !self.has_room( &state , ask.who.account , load ) {
+			let load = Load { running: 1 , memory: waiting.memory , cpu: waiting.cpu };
+			let ask = waiting.ask.clone();
+			if !ask.is_owner && !self.has_room( state , ask.who.account , load ) {
 				continue;
 			}
-			let given = if let Some( alive ) = state.take_used( &ask , &mut gone ) {
+			let given = if let Some( alive ) = state.take_used( &ask , gone ) {
 				Given::There { alive , was_used: true }
-			} else if let Some( alive ) = state.take_ready( ask.lambda , &mut gone ) {
+			} else if let Some( alive ) = state.take_ready( ask.lambda , gone ) {
 				Given::There { alive , was_used: false }
 			} else if is_full {
 				continue;
-			} else if let Some( given ) = self.make_room( &mut state , load.memory , f64::INFINITY ) {
+			} else if let Some( given ) = self.make_room( state , load.memory , f64::INFINITY ) {
 				given
 			} else {
 				// Whoever needs less does not get in front of it, or it could wait for ever.
 				is_full = true;
 				continue;
 			};
-			state.begin( place , &ask , load , matches!( given , Given::There { was_used: true , .. } ) );
-			let Some( waiting ) = state.waiting.remove( &place.own ) else { continue };
-			if let Err( SendError( given ) ) = waiting.give.send( given ) {
-				gone.push( given );
-			}
+			state.hand_over( place , given , gone );
 		}
-		drop( state );
-		self.wake();
-		end( gone );
+	}
+
+	/// What all sandboxes together may use without the reserve.
+	fn usual_memory( &self ) -> u64 {
+		self.settings.memory.saturating_sub( self.settings.nested_memory )
 	}
 
 	/// Whether an account can have this much more. One call can always run, whatever it needs.
@@ -410,7 +450,7 @@ impl Sandboxes {
 	/// Finds memory for one more. If there is not enough, some have to end: first used ones,
 	/// then those that are ready and worth less than this, the least first.
 	fn make_room( &self , state: &mut State , bytes: u64 , worth: f64 ) -> Option<Given> {
-		let mut free = self.settings.memory.saturating_sub( state.memory );
+		let mut free = self.usual_memory().saturating_sub( state.memory );
 		let mut old = Vec::new();
 		if free < bytes {
 			let now = Timestamp::now();
@@ -444,7 +484,8 @@ impl Sandboxes {
 			old.extend( state.ready.extract_if( .. , |alive| ending.contains( &alive.id ) ) );
 		}
 		state.memory += bytes;
-		Some( Given::Room { room: Room { bytes , home: self.own.clone() } , old } )
+		let room = Room { bytes , reserved_by: None , home: self.own.clone() };
+		Some( Given::Room { room , old } )
 	}
 
 	/// Ends every call at once and takes no more.
@@ -481,18 +522,24 @@ fn end<T: Send + 'static>( gone: Vec<T> ) {
 }
 
 impl State {
-	/// Begins a call that has waited.
-	fn begin( &mut self , place: Place<Uuid> , ask: &Ask , more: Load , was_used: bool ) {
+	/// Begins a call that has waited, with what it gets.
+	fn hand_over( &mut self , place: Place<Uuid> , given: Given , gone: &mut Vec<Given> ) {
+		let Some( waiting ) = self.waiting.remove( &place.own ) else {
+			gone.push( given );
+			return;
+		};
 		self.line.leave( place );
 		self.line.begin( place );
-		let load = self.loads.entry( ask.who.account ).or_default();
-		load.running += more.running;
-		load.memory += more.memory;
-		load.cpu += more.cpu;
-		if let Some( known ) = self.known.get_mut( &ask.lambda )
-			&& !was_used
+		let load = Load { running: 1 , memory: waiting.memory , cpu: waiting.cpu };
+		self.load( place.asker , load );
+		self.running.insert( place.own , Running { account: place.asker , load , waits: 0 } );
+		if let Some( known ) = self.known.get_mut( &waiting.ask.lambda )
+			&& !matches!( given , Given::There { was_used: true , .. } )
 		{
 			known.latest = Some( Timestamp::now() );
+		}
+		if let Err( SendError( given ) ) = waiting.give.send( given ) {
+			gone.push( given );
 		}
 	}
 
@@ -546,7 +593,10 @@ impl Drop for Room {
 	fn drop( &mut self ) {
 		let Some( home ) = self.home.upgrade() else { return };
 		let mut state = home.lock();
-		state.memory = state.memory.saturating_sub( self.bytes );
+		match self.reserved_by {
+			Some( own ) => state.reserve.retain( |( other , _ )| *other != own ) ,
+			None => state.memory = state.memory.saturating_sub( self.bytes ) ,
+		}
 		home.give( state );
 	}
 }
@@ -555,13 +605,8 @@ impl Drop for Turn {
 	fn drop( &mut self ) {
 		let mut state = self.home.lock();
 		state.line.end( self.place );
-		if let Some( load ) = state.loads.get_mut( &self.place.asker ) {
-			load.running -= self.load.running;
-			load.memory -= self.load.memory;
-			load.cpu -= self.load.cpu;
-			if load.running == 0 {
-				state.loads.remove( &self.place.asker );
-			}
+		if let Some( Running { account , load , waits: 0 } ) = state.running.remove( &self.place.own ) {
+			state.unload( account , load );
 		}
 		self.home.give( state );
 	}
@@ -574,6 +619,12 @@ impl Taken {
 		self.alive.id
 	}
 
+	/// For the calls that its lambda makes.
+	#[ must_use ]
+	pub fn step( &self ) -> Arc<Step> {
+		Arc::clone( &self.step )
+	}
+
 	/// Runs the call. A warm lambda keeps its sandbox for the next one of the same person.
 	#[ must_use ]
 	pub fn call(
@@ -582,7 +633,7 @@ impl Taken {
 		limits: &Limits ,
 		stderr: &mut dyn FnMut( &[ u8 ] ) ,
 	) -> Outcome {
-		let Self { mut alive , was_used , ask , what , at , turn } = self;
+		let Self { mut alive , was_used , ask , what , at , turn , pause: _pause , .. } = self;
 		let Some( sandbox ) = alive.sandbox.as_mut() else {
 			return Outcome {
 				end: End::Gone ,
@@ -600,6 +651,8 @@ impl Taken {
 			reused: was_used ,
 		};
 		let is_kept = what.is_warm && outcome.end == End::Answered && !ask.is_keyed;
+		// The reserve is for the next one.
+		let is_kept = is_kept && alive.room.reserved_by.is_none();
 		let mut gone = Vec::new();
 		{
 			let mut state = home.lock();

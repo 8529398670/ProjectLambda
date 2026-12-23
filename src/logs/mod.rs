@@ -1,0 +1,247 @@
+//! What lambdas and pages write. It is collected in memory and saved a few times a second, in a
+//! database of its own. Nothing of a call that has the keys of end-to-end docs gets here.
+
+mod lines;
+mod store;
+#[ cfg( test ) ]
+mod tests;
+
+use std::collections::{ HashMap , VecDeque };
+use std::mem::take;
+use std::sync::mpsc::{ Receiver , RecvTimeoutError , SyncSender , sync_channel };
+use std::sync::{ Arc , Mutex , MutexGuard , PoisonError , Weak };
+use std::thread;
+use std::time::{ Duration , Instant };
+
+use anyhow::Result;
+use jiff::Timestamp;
+use serde::{ Deserialize , Serialize };
+
+pub use self::lines::Lines;
+use self::store::Store;
+use crate::config::LogLimits;
+use crate::encryption::Uuid;
+use crate::json::{ Json , write_object };
+use crate::log;
+use crate::people::{ Instance , People };
+use crate::pieces::Piece;
+use crate::store::Database;
+use crate::wire::{ Call , Failure , Input , Kind , Registry , Verb };
+
+/// How long lines wait at most before they are saved.
+const EVERY: Duration = Duration::from_millis( 250 );
+
+/// How often old lines are looked for.
+const LOOK_FOR_OLD: Duration = Duration::from_secs( 60 * 60 );
+
+/// How much one page or lambda, and all together, can have in memory. If more comes than can be
+/// saved, the oldest go.
+const MOST_OF_ONE: usize = 2 * 1024 * 1024;
+const MOST_OF_ALL: usize = 32 * 1024 * 1024;
+
+/// The longest text of a line, and the longest fields, in bytes.
+const LONGEST: usize = 16 * 1024;
+
+const LEVELS: [ &str; 4 ] = [ "debug" , "info" , "warn" , "error" ];
+
+/// Whose lines they are.
+#[ derive( Clone , Copy , Debug , PartialEq , Eq , Hash ) ]
+pub( crate ) struct Source {
+	pub instance: Uuid ,
+	pub piece: Uuid ,
+}
+
+#[ derive( Clone , Debug , PartialEq , Eq , Serialize , Deserialize ) ]
+pub( crate ) struct Line {
+	/// In milliseconds since 1970.
+	pub at: i64 ,
+	pub request: Uuid ,
+	/// One of `LEVELS`, or `output` for stderr, or `host` for what the host says about a call.
+	pub level: String ,
+	pub text: String ,
+	/// As JSON, if there are any.
+	pub fields: Option<String> ,
+}
+
+impl Line {
+	/// About what it takes in memory and on the disk, in bytes.
+	fn size( &self ) -> usize {
+		self.text.len() + self.fields.as_ref().map_or( 0 , String::len ) + 120
+	}
+}
+
+/// The logs of everything.
+pub struct Logs {
+	waiting: Mutex<Waiting> ,
+	store: Mutex<Store> ,
+	/// Tells the writer that a lot waits.
+	wake: SyncSender<()> ,
+}
+
+#[ derive( Default ) ]
+struct Waiting {
+	lines: HashMap<Source , Few> ,
+	size: usize ,
+}
+
+#[ derive( Default ) ]
+struct Few {
+	lines: VecDeque<Line> ,
+	size: usize ,
+}
+
+impl Logs {
+	/// Starts to save lines. `keep` says how long those of each page and lambda stay.
+	///
+	/// # Errors
+	///
+	/// Those of the disk.
+	pub fn open(
+		database: Database ,
+		limits: LogLimits ,
+		keep: HashMap<Uuid , Duration> ,
+	) -> Result<Arc<Self>> {
+		let store = Mutex::new( Store::open( database , limits , keep )? );
+		let ( wake , woken ) = sync_channel( 1 );
+		let logs = Arc::new( Self { waiting: Mutex::default() , store , wake } );
+		let weak = Arc::downgrade( &logs );
+		thread::Builder::new().name( "logs".to_owned() ).spawn( move || write( &weak , &woken ) )?;
+		Ok( logs )
+	}
+
+	/// Adds the verb of this module.
+	pub fn register( self: &Arc<Self> , people: Arc<People> , registry: &mut Registry ) {
+		let logs = Arc::clone( self );
+		let verb = Verb {
+			name: "logs.write" ,
+			callers: &[ Kind::Page , Kind::Lambda ] ,
+			changes: true ,
+			before_setup: false ,
+		};
+		registry.add( verb , move |call , input| logs.write( &people , call , input ) );
+	}
+
+	fn write( &self , people: &People , call: &Call , input: &Input ) -> Result<Json> {
+		let reach = call.reach()?;
+		let level = input.optional_text( "level" )?.unwrap_or( "info" );
+		if !LEVELS.contains( &level ) {
+			let message = "level must be debug, info, warn or error.";
+			return Err( Failure::bad_input( "level" , message ).into() );
+		}
+		let text = input.text( "message" )?;
+		let fields = match input.value( "fields" ) {
+			None => None ,
+			Some( _ ) => Some( write_object( input.object( "fields" )? ) ) ,
+		};
+		for size in [ text.len() , fields.as_ref().map_or( 0 , String::len ) ] {
+			if size > LONGEST {
+				return Err( Failure::too_big( LONGEST as u64 , size as u64 ).into() );
+			}
+		}
+		let instance = people.instance( reach.instance ).ok_or_else( Failure::key_expired )?;
+		let kept = !reach.is_keyed;
+		if kept {
+			let source = Source { instance: reach.instance , piece: reach.piece };
+			self.add(
+				source ,
+				Line {
+					at: Timestamp::now().as_millisecond() ,
+					request: reach.run.as_ref().map_or( call.request_id , |run| run.request_id ) ,
+					level: level.to_owned() ,
+					text: instance.secrets.hide( text ) ,
+					fields: fields.map( |fields| instance.secrets.hide( &fields ) ) ,
+				} ,
+			);
+		}
+		Ok( Json::object( [ ( "kept" , kept.into() ) ] ) )
+	}
+
+	/// Collects what a call writes on stderr.
+	#[ must_use ]
+	pub fn lines<'a>(
+		&'a self ,
+		instance: &'a Instance ,
+		lambda: &Piece ,
+		request: Uuid ,
+	) -> Lines<'a> {
+		Lines::new( self , instance , lambda.id , request )
+	}
+
+	/// Adds what the host has to say about a call.
+	pub fn host_says( &self , instance: &Instance , lambda: &Piece , request: Uuid , text: &str ) {
+		let source = Source { instance: instance.id , piece: lambda.id };
+		self.add(
+			source ,
+			Line {
+				at: Timestamp::now().as_millisecond() ,
+				request ,
+				level: "host".to_owned() ,
+				text: instance.secrets.hide( text ) ,
+				fields: None ,
+			} ,
+		);
+	}
+
+	fn add( &self , source: Source , line: Line ) {
+		let is_much = {
+			let mut waiting = lock( &self.waiting );
+			let size = line.size();
+			if waiting.size + size > MOST_OF_ALL {
+				return;
+			}
+			let few = waiting.lines.entry( source ).or_default();
+			few.size += size;
+			few.lines.push_back( line );
+			let mut gone = 0;
+			while few.size - gone > MOST_OF_ONE {
+				let Some( old ) = few.lines.pop_front() else { break };
+				gone += old.size();
+			}
+			few.size -= gone;
+			let is_much = few.size > MOST_OF_ONE / 2;
+			waiting.size = waiting.size + size - gone;
+			is_much
+		};
+		if is_much {
+			// If it is told already, once is enough.
+			let _ = self.wake.try_send( () );
+		}
+	}
+
+	/// Saves everything that waits.
+	pub fn flush( &self ) {
+		let mut store = lock( &self.store );
+		let Waiting { lines , .. } = take( &mut *lock( &self.waiting ) );
+		if lines.is_empty() {
+			return;
+		}
+		let lines = lines.into_iter().map( |( source , few )| ( source , few.lines.into() ) ).collect();
+		if let Err( error ) = store.save( lines ) {
+			log!( "[error] the logs are not saved: {error:#}" );
+		}
+	}
+
+	fn drop_old( &self ) {
+		if let Err( error ) = lock( &self.store ).drop_old( Timestamp::now() ) {
+			log!( "[error] old lines stay in the logs: {error:#}" );
+		}
+	}
+}
+
+/// Saves lines until the logs are gone.
+fn write( logs: &Weak<Logs> , woken: &Receiver<()> ) {
+	let mut looked = None::<Instant>;
+	while woken.recv_timeout( EVERY ) != Err( RecvTimeoutError::Disconnected ) {
+		let Some( logs ) = logs.upgrade() else { return };
+		logs.flush();
+		if looked.is_none_or( |looked| looked.elapsed() > LOOK_FOR_OLD ) {
+			logs.drop_old();
+			looked = Some( Instant::now() );
+		}
+	}
+}
+
+fn lock<T>( what: &Mutex<T> ) -> MutexGuard<'_ , T> {
+	// What is behind them is right after each step.
+	what.lock().unwrap_or_else( PoisonError::into_inner )
+}

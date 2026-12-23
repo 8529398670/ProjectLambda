@@ -149,6 +149,12 @@ impl Failure {
 		Self::new( 403 , "not_listed" , &message ).with( "name" , name )
 	}
 
+	/// For a lambda that passes on a doc that it cannot open itself.
+	#[ must_use ]
+	pub fn no_key_to_pass() -> Self {
+		Self::not_allowed( "This lambda cannot open one of these docs, so it cannot pass it on." )
+	}
+
 	/// For a change to a doc that the host cannot open. A page never sees it, because
 	/// the shell makes such changes itself.
 	#[ must_use ]
@@ -267,6 +273,64 @@ impl Failure {
 		let mut failure = Self::new( 503 , "no_sandbox" , "Lambdas cannot run at the moment." );
 		failure.retry_after = Some( 5 );
 		failure
+	}
+
+	/// For a lambda that is called by too many others in a row, which can be a loop.
+	#[ must_use ]
+	pub fn too_deep( most: usize ) -> Self {
+		let message = format!( "At most {most} lambdas can call one another in a row." );
+		Self::new( 409 , "too_deep" , &message ).with( "limit" , most as u64 )
+	}
+
+	/// For a chain of calls that needs more memory than there is for such calls.
+	#[ must_use ]
+	pub fn no_room_for_nested() -> Self {
+		let message = "The lambdas that call one another need too much memory together.";
+		Self::new( 503 , "no_room_for_nested" , message )
+	}
+
+	#[ must_use ]
+	pub fn lock_taken( name: &str ) -> Self {
+		Self::new( 409 , "lock_taken" , "Another call has the lock." ).with( "name" , name )
+	}
+
+	#[ must_use ]
+	pub fn lock_lost( number: u64 ) -> Self {
+		let message = "Another call can have taken the lock since.";
+		Self::new( 409 , "lock_lost" , message ).with( "number" , number )
+	}
+
+	/// For a repeat that came too early.
+	#[ must_use ]
+	pub fn still_running() -> Self {
+		let mut failure =
+			Self::new( 409 , "still_running" , "The first request with this key still runs." );
+		failure.retry_after = Some( 1 );
+		failure
+	}
+
+	#[ must_use ]
+	pub fn other_request() -> Self {
+		let message = "The idempotency key was used for another request.";
+		Self::new( 422 , "other_request" , message )
+	}
+
+	#[ must_use ]
+	pub fn no_secret( name: &str ) -> Self {
+		let message = format!( "The instance has no secret {name}." );
+		Self::new( 404 , "no_secret" , &message ).with( "name" , name )
+	}
+
+	#[ must_use ]
+	pub fn secret_not_allowed( name: &str ) -> Self {
+		let message = format!( "This lambda may not open the secret {name}." );
+		Self::new( 403 , "secret_not_allowed" , &message ).with( "name" , name )
+	}
+
+	/// Whether it is the lambda's own refusal, and not a fault.
+	#[ must_use ]
+	pub fn is_refusal( &self ) -> bool {
+		matches!( self.code , Cow::Owned( _ ) ) && self.status < 500
 	}
 
 	/// Says nothing about what went wrong. The log does.

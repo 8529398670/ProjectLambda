@@ -98,7 +98,7 @@ pub async fn serve_lambdas(
 				body ,
 				bearer: api::bearer( &parts.headers ) ,
 				origin: api::text_of( &parts.headers , &hyper::header::ORIGIN ) ,
-				idempotency: parts.headers.contains_key( "Idempotency-Key" ) ,
+				idempotency_key: api::text_of( &parts.headers , &api::IDEMPOTENCY_KEY ) ,
 				came: Came::FromLambda( from ) ,
 				handshake: None ,
 				// It is no site, so nothing that names one can be right.
@@ -107,11 +107,10 @@ pub async fn serve_lambdas(
 				browser: String::new() ,
 				take_try: None ,
 				part: Some( part.clone() ) ,
-				seat: Seat::default() ,
+				// One that waits for another lambda or a lock is in nobody's way.
+				seat: Seat::of( turns.acquire_owned().await.expect( "it is never closed" ) ) ,
 			};
-			let turn = turns.acquire_owned().await.expect( "it is never closed" );
-			let response: Response =
-				api::send( api::dispatch( &dispatcher , sent , Some( ( turn , held ) ) ).await );
+			let response: Response = api::send( api::dispatch( &dispatcher , sent , held ).await );
 			response
 		}
 	};

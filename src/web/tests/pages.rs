@@ -324,16 +324,16 @@ fn nothing_private_gets_out() {
 	let host = Host::start( Setup::Pretended );
 	let line = Line::open( &host , "" , None );
 	let mut ids = Vec::new();
-	for verb in [ "test.panic" , "test.fail" , "secretverb.secretverb" , "host.describe" ] {
+	for verb in [ "test.panic" , "test.fail" , "unsaidverb.unsaidverb" , "host.describe" ] {
 		let body = format!(
-			r#"{{"verb":"{verb}","key":"page-key","csrf":"secretcsrf","input":{{"secretname":"secretvalue"}}}}"#
+			r#"{{"verb":"{verb}","key":"page-key","csrf":"unsaidcsrf","input":{{"unsaidname":"unsaidvalue"}}}}"#
 		);
 		let answer = line.ask(
 			&host ,
-			&[ ( "Origin" , HOME ) , ( "Cookie" , "__Host-lambda=secretcookie" ) ] ,
+			&[ ( "Origin" , HOME ) , ( "Cookie" , "__Host-lambda=unsaidcookie" ) ] ,
 			&body ,
 		);
-		assert!( !answer.text().contains( "private" ) && !answer.text().contains( "secret" ) );
+		assert!( !answer.text().contains( "private" ) && !answer.text().contains( "unsaid" ) );
 		assert_eq!( answer.code() == "host_failed" , verb.starts_with( "test." ) , "{verb}" );
 		ids.push( answer.envelope()[ "request_id" ].as_str().unwrap().to_owned() );
 	}
@@ -342,6 +342,6 @@ fn nothing_private_gets_out() {
 		let calls = lines.iter().filter( |line| line.starts_with( &format!( "[call] {id} " ) ) );
 		assert_eq!( calls.count() , 1 );
 	}
-	let shown = lines.iter().any( |line| line.contains( "secret" ) || line.contains( "page-key" ) );
+	let shown = lines.iter().any( |line| line.contains( "unsaid" ) || line.contains( "page-key" ) );
 	assert!( !shown );
 }

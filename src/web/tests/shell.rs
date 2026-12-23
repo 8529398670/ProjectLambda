@@ -81,6 +81,7 @@ fn the_shell_fits_together() {
 		"holders.sign_in" ,
 		"host.describe" ,
 		"lambdas.call" ,
+		"logs.write" ,
 		"links.look" ,
 		"links.use" ,
 		"owner.read" ,

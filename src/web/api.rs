@@ -10,7 +10,6 @@ use hyper::header::{
 };
 use hyper::http::request::Parts;
 use hyper::{ HeaderMap , Method , Request , StatusCode };
-use tokio::sync::OwnedSemaphorePermit;
 use tokio::task::spawn_blocking;
 use tokio::time::timeout;
 
@@ -22,6 +21,8 @@ use crate::room::{ Held , HeldBytes , Seat , Share };
 use crate::wire::{ Came , Dispatcher , Envelope , Failure , Sent , Site };
 
 pub const PATH: &str = "/_host/api";
+/// The same key as in the body of a request.
+pub( super ) const IDEMPOTENCY_KEY: HeaderName = HeaderName::from_static( "idempotency-key" );
 pub( super ) const JSON: &str = "application/json";
 
 /// How long a body can take to arrive.
@@ -58,13 +59,13 @@ impl Server {
 			bearer: bearer( &parts.headers ) ,
 			cookie: self.read_cookie( &parts.headers ) ,
 			origin: text_of( &parts.headers , &ORIGIN ) ,
-			idempotency: parts.headers.contains_key( "Idempotency-Key" ) ,
+			idempotency_key: text_of( &parts.headers , &IDEMPOTENCY_KEY ) ,
 			browser: text_of( &parts.headers , &USER_AGENT ).unwrap_or_default() ,
 			take_try: Some( self.count_tries( visitor ) ) ,
 			part: None ,
 			seat: Seat::default() ,
 		};
-		let envelope = dispatch( &self.dispatcher , sent , None ).await;
+		let envelope = dispatch( &self.dispatcher , sent , () ).await;
 		let set_cookie = envelope.set_cookie.clone();
 		let mut response = send( envelope );
 		self.give_cookie( &mut response , set_cookie.as_deref() );
@@ -149,7 +150,7 @@ pub( super ) async fn take(
 pub( super ) async fn dispatch(
 	dispatcher: &Arc<Dispatcher> ,
 	sent: Sent ,
-	turn: Option<( OwnedSemaphorePermit , Option<Held> )> ,
+	turn: impl Send + 'static ,
 ) -> Envelope {
 	let dispatcher = Arc::clone( dispatcher );
 	let answer = move || {

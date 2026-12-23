@@ -1,7 +1,7 @@
 // Looks for docs that only the owner can read in everything the host leaves behind: its
 // files, its log, and each record that its secret key opens.
 import { execFile } from "node:child_process";
-import { readFile , readdir } from "node:fs/promises";
+import { appendFile , readFile , readdir } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
 import { TestHost } from "./browser/host.js";
@@ -9,6 +9,17 @@ import { TestHost } from "./browser/host.js";
 const OPENER = path.join( import.meta.dirname , "../target/debug/examples/open_data" );
 // One for docs that the host must not know, and one for those that it can.
 const [ HIDDEN , SHOWN ] = [ "Hidden-marker" , "Shown-marker" ];
+// The value of a secret, which must stay in the settings.
+const SECRET = "Secret-marker";
+
+// addSecret writes one in the settings of the instance.
+async function addSecret( host ) {
+	await host.halt();
+	const folder = path.join( host.folder , "data/instances" );
+	const [ name ] = await readdir( folder );
+	await appendFile( path.join( folder , name , "config.yaml" ) , `\nsecrets:\n  shop:\n    value: ${SECRET}\n    lambdas: [test/lambdas/docs]\n` );
+	await host.relaunch();
+}
 
 // use saves docs with a marker in each place that a doc has.
 async function use( host , marker ) {
@@ -29,16 +40,17 @@ async function use( host , marker ) {
 
 // call has the marker in all that goes to a lambda and comes from it.
 async function call( host , page , marker , id ) {
-	const run = ( lambda , input ) => host.client.answer( page , { verb: "lambdas.call" , input: { lambda , input , docs: [ { collection: "cards" , change: true , create: true } ] } } );
+	const run = ( lambda , input ) => host.client.answer( page , { verb: "lambdas.call" , input: { lambda , input , docs: [ { collection: "cards" , change: true , create: true } ] } , idempotency_key: `${marker} ${JSON.stringify( input ).length}` } );
 	const card = ( verb , input ) => ( { verb , input: { collection: "cards" , ...input } } );
 	const { result , error } = await run( "lambdas/docs" , { note: `${marker} 6` , requests: [
 		card( "docs.query" , { where: { field: "note" , op: "is" , value: `${marker} 3` } } ),
 		card( "docs.set" , { id , fields: { lambda: `${marker} 7` } } ),
 		card( "docs.create" , { id: `${id}-made` , data: { title: `${marker} 8` } } ),
 		card( "docs.create" , { id: `${id}-made` , data: { title: `${marker} 9` } } ),
-	] } );
+		{ verb: "logs.write" , input: { message: `${marker} 14` , fields: { more: `${marker} 15` } } },
+	] , say: true } );
 	const codes = result?.answers.map( ( { error } ) => error?.code ?? "" ).join();
-	if ( codes !== ",,,id_taken" ) throw new Error( `the lambda did not work: ${error?.message ?? codes}` );
+	if ( codes !== ",,,id_taken," ) throw new Error( `the lambda did not work: ${error?.message ?? codes}` );
 	const own = JSON.stringify( { error: { code: codeOf( marker ) , message: `${marker} 10` , details: { more: `${marker} 11` } } } );
 	const stderr = `${marker} 12\n`;
 	for ( const [ input , want ] of [
@@ -51,12 +63,20 @@ async function call( host , page , marker , id ) {
 	}
 }
 
+// open has a lambda open the secret and write it wherever it can.
+async function open( host ) {
+	const page = await host.client.page( "/test" );
+	const requests = [ { verb: "secrets.get" , input: { name: "shop" } } , { verb: "logs.write" , input: { message: `It is ${SECRET}.` } } ];
+	const { result } = await host.client.answer( page , { verb: "lambdas.call" , input: { lambda: "lambdas/docs" , input: { requests , say: true } } } );
+	if ( result?.answers[ 0 ].result?.value !== SECRET ) throw new Error( "the secret did not open" );
+}
+
 // codeOf gives the code of an error that a lambda makes up.
 const codeOf = ( marker ) => marker.toLowerCase().replace( "-" , "_" );
 
 async function filesIn( folder ) {
 	const found = await readdir( folder , { recursive: true , withFileTypes: true } );
-	return Promise.all( found.filter( ( one ) => one.isFile() ).map( ( { parentPath , name } ) => readFile( path.join( parentPath , name ) ) ) );
+	return Promise.all( found.filter( ( one ) => one.isFile() && one.name !== "config.yaml" ).map( ( { parentPath , name } ) => readFile( path.join( parentPath , name ) ) ) );
 }
 
 // leftBy gives all that is left of a host's work, and what its key opens.
@@ -78,7 +98,9 @@ const check = ( what , isRight ) => {
 for ( const [ marker , isReadable ] of [ [ HIDDEN , false ] , [ SHOWN , true ] ] ) {
 	const host = await TestHost.start( { isReadable } );
 	try {
+		await addSecret( host );
 		await use( host , marker );
+		await open( host );
 		const { log , files , records } = await leftBy( host );
 		// The log has what a lambda says about docs that the host can read.
 		check( `${marker}: ${isReadable ? "in" : "not in"} the log` , [ marker , codeOf( marker ) ].every( ( text ) => log.includes( text ) === isReadable ) );
@@ -86,6 +108,8 @@ for ( const [ marker , isReadable ] of [ [ HIDDEN , false ] , [ SHOWN , true ] ]
 		// An ID is known to the host in both modes, so this shows that the search works.
 		check( `${marker}: the records are open` , records.includes( marker.toLowerCase() ) );
 		check( `${marker}: ${isReadable ? "in" : "not in"} the records` , records.includes( marker ) === isReadable );
+		check( `${marker}: a secret is in no log, file or record` , ![ log , files , records ].some( ( place ) => place.includes( SECRET ) ) );
+		check( `${marker}: but the lines around it are` , log.includes( "[secret]" ) && records.includes( "It is [secret]." ) );
 	} finally {
 		await host.stop();
 	}

@@ -1,7 +1,5 @@
 //! Signing in, ending devices, and what each of them leaves behind.
 
-use std::collections::{ BTreeMap , BTreeSet };
-
 use super::holders::{ Keys , Owner , SEALED , new_browser , signed };
 use super::*;
 use crate::encryption::SignKey;
@@ -136,15 +134,7 @@ fn an_ended_session_leaves_nothing_behind() {
 	let from = SignedIn { session: other.id.parse().unwrap() , person };
 	assert!( host.people.new_link( Some( from ) , None , None ).is_ok() );
 	let ending = Ending::default();
-	let reach = Reach {
-		instance: Uuid::random() ,
-		account: Uuid::random() ,
-		collections: BTreeMap::new() ,
-		lambdas: BTreeSet::new() ,
-		repo: String::new() ,
-		keyed: None ,
-		ending: ending.clone() ,
-	};
+	let reach = Reach { ending: ending.clone() , ..Reach::nothing( Uuid::random() , Uuid::random() ) };
 	host.people.page_keys.add( from.session , reach , ( host.people.now )() );
 	assert!( ending.hold().is_some() );
 	assert_eq!( end( &mut owner.browser , &host , &json!( { "id": other.id } ) ) , "" );

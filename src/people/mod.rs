@@ -8,6 +8,7 @@ mod holders;
 mod instances;
 mod links;
 mod passes;
+mod secrets;
 mod sessions;
 mod setup;
 #[ cfg( test ) ]
@@ -28,6 +29,7 @@ pub use accounts::Member;
 pub use instances::Instance;
 pub use links::Link;
 use passes::Passes;
+pub use secrets::Secrets;
 
 use crate::encryption::{ HostKeys , SignPublicKey , Uuid , good_csrf_token };
 use crate::keys::{ CallKeys , Credential , PageKeys };

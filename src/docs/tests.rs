@@ -49,13 +49,10 @@ impl Callers for Keys {
 		let collections = collections.map( |( name , access )| ( name.to_owned() , access ) ).into();
 		let account = if account == "one" { ONE } else { OTHER };
 		let reach = Arc::new( Reach {
-			instance: self.instance ,
-			account ,
 			collections ,
-			lambdas: BTreeSet::new() ,
-			repo: String::new() ,
 			keyed: self.given.lock().unwrap().clone().filter( |_| kind == "lambda" ) ,
 			ending: self.ending.clone() ,
+			..Reach::nothing( self.instance , account )
 		} );
 		Ok( if kind == "page" { Caller::Page( reach ) } else { Caller::Lambda( reach ) } )
 	}

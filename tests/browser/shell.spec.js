@@ -197,7 +197,7 @@ test( "the link for another device signs in another browser" , async ( { owner ,
 	await context.close();
 } );
 
-test( "at most 100 requests of a page wait at once" , async ( { owner } ) => {
+test( "at most 100 requests of a page wait at once, and the others go later" , async ( { owner } ) => {
 	await owner.goto( "/test" );
 	const frame = await frameOf( owner );
 	let held = 0;
@@ -209,9 +209,12 @@ test( "at most 100 requests of a page wait at once" , async ( { owner } ) => {
 		return Promise.all( all );
 	} );
 	await expect.poll( () => held ).toBe( 100 );
+	// Time for the others to try once more.
+	await owner.waitForTimeout( 1500 );
+	expect( held ).toBe( 100 );
 	release();
-	const counted = Object.groupBy( await codes , ( code ) => code );
-	expect( [ counted.fine.length , counted.too_many_requests.length ] ).toEqual( [ 100 , 5 ] );
+	expect( new Set( await codes ) ).toEqual( new Set( [ "fine" ] ) );
+	expect( held ).toBe( 105 );
 } );
 
 test( "on a phone the page has the whole window below the bar" , async ( { owner } ) => {

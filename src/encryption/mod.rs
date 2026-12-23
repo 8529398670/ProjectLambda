@@ -18,8 +18,8 @@ pub use boxes::{
 };
 pub use handshake::ConnectionKeys;
 pub use hashes::{
-	SecretHash , code_hash , csrf_token , file_tag , good_csrf_token , hash_doc_id , hash_text ,
-	made_doc_id , page_file_secret , read_page_file_secret , short_hash ,
+	SecretHash , code_hash , csrf_token , file_tag , good_csrf_token , hash_doc_id , hash_request ,
+	hash_text , made_doc_id , page_file_secret , read_page_file_secret , short_hash ,
 };
 pub use sealing::{
 	BODY_GROWS , CannotOpen , WRAPPED_KEY_SIZE , Way , open_body , open_message , open_record ,
@@ -30,7 +30,7 @@ pub use signing::{
 };
 pub use subkeys::{
 	CsrfKey , DocIdKey , DocKey , HostKeys , InstanceKeys , Key , MessageKey , PageFileKey , RecordKey ,
-	WrapKey ,
+	RequestKey , WrapKey ,
 };
 pub use uuid::{ NotUuid , Uuid };
 

@@ -1,4 +1,3 @@
-use std::collections::{ BTreeMap , BTreeSet };
 use std::sync::Arc;
 use std::thread::sleep;
 use std::time::Duration;
@@ -9,23 +8,13 @@ use super::request::read;
 use super::*;
 use crate::encryption::{ SignPublicKey , Uuid , random };
 use crate::json::Json;
-use crate::keys::Ending;
 
 const HOME: &str = "https://lambda.example.com";
 const SOMEONE: SignedIn = SignedIn { session: Uuid( [ 1; 16 ] ) , person: Uuid( [ 2; 16 ] ) };
 
 fn nothing() -> Arc<Reach> {
 	let nobody = Uuid( [ 3; 16 ] );
-	let ( collections , lambdas ) = ( BTreeMap::new() , BTreeSet::new() );
-	Arc::new( Reach {
-		instance: nobody ,
-		account: nobody ,
-		collections ,
-		lambdas ,
-		repo: String::new() ,
-		keyed: None ,
-		ending: Ending::default() ,
-	} )
+	Arc::new( Reach::nothing( nobody , nobody ) )
 }
 
 struct Fake {
@@ -216,7 +205,8 @@ fn requests() {
 	for ( fields , want ) in [
 		( r#""action_id":"0B8E7C9E-5A43-4A39-9F0C-0A4B6F1F2C11""# , "bad_request" ) ,
 		( r#""action_id":1"# , "bad_request" ) ,
-		( r#""idempotency_key":null"# , "not_supported" ) ,
+		( r#""idempotency_key":null"# , "" ) ,
+		( r#""idempotency_key":"a""# , "not_supported" ) ,
 		( r#""csrf":1"# , "bad_request" ) ,
 		( r#""key":"other""# , "bad_request" ) ,
 		( r#""key":"page","unknown":{}"# , "" ) ,

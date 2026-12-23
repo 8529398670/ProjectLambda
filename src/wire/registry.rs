@@ -9,7 +9,9 @@ use crate::encryption::{ SignPublicKey , Uuid };
 use crate::json::{ Json , Object };
 use crate::keys::Ending;
 use crate::lambdas::Keyed;
+use crate::retries::Retry;
 use crate::room::{ Held , Part , Seat };
+use crate::sandboxes::Step;
 
 /// A kind of caller.
 #[ derive( Clone , Copy , Debug , PartialEq , Eq ) ]
@@ -49,12 +51,56 @@ pub struct Reach {
 	pub collections: BTreeMap<String , Access> ,
 	/// The full names of the lambdas it can call.
 	pub lambdas: BTreeSet<String> ,
-	/// The repo of the page or lambda, for the short names of lambdas.
-	pub repo: String ,
+	/// The page or lambda itself, and its full name.
+	pub piece: Uuid ,
+	pub name: String ,
+	/// The names of the secrets that a lambda lists.
+	pub secrets: BTreeSet<String> ,
+	/// The call that a lambda has this for.
+	pub run: Option<Run> ,
+	/// Whether anything of it can come from end-to-end docs. Then nothing of it is kept.
+	pub is_keyed: bool ,
 	/// The end-to-end docs that a lambda can open.
 	pub keyed: Option<Arc<Keyed>> ,
 	/// Ends with the call of a lambda, and with the session of a page.
 	pub ending: Ending ,
+}
+
+/// A running call of a lambda. What the lambda asks for belongs to the same action.
+#[ derive( Clone , Debug , PartialEq , Eq ) ]
+pub struct Run {
+	/// Of the first call in the chain.
+	pub request_id: Uuid ,
+	pub action_id: Uuid ,
+	/// When it is over at the latest.
+	pub ends: Timestamp ,
+	pub step: Arc<Step> ,
+}
+
+impl Reach {
+	/// Makes one that reaches nothing.
+	#[ cfg( test ) ]
+	pub( crate ) fn nothing( instance: Uuid , account: Uuid ) -> Self {
+		Self {
+			instance ,
+			account ,
+			collections: BTreeMap::new() ,
+			lambdas: BTreeSet::new() ,
+			piece: Uuid( [ 0; 16 ] ) ,
+			name: "test/pages/one".to_owned() ,
+			secrets: BTreeSet::new() ,
+			run: None ,
+			is_keyed: false ,
+			keyed: None ,
+			ending: Ending::default() ,
+		}
+	}
+
+	/// The repo of the page or lambda, for the short names of lambdas.
+	#[ must_use ]
+	pub fn repo( &self ) -> &str {
+		self.name.split( '/' ).next().unwrap_or_default()
+	}
 }
 
 /// Who sent a request, once that is proven.
@@ -138,6 +184,8 @@ pub struct Call {
 	pub seat: Seat ,
 	/// The memory that the result takes.
 	pub held: Mutex<Held> ,
+	/// What keeps the result, if the request has an idempotency key.
+	pub retry: Option<Retry> ,
 }
 
 impl Call {
@@ -206,6 +254,13 @@ impl Input {
 	#[ must_use ]
 	pub fn texts( &self ) -> usize {
 		self.0.values().map( Json::texts ).sum()
+	}
+
+	/// Writes all of it but one value.
+	#[ must_use ]
+	pub fn text_without( &self , name: &str ) -> String {
+		let rest = self.0.iter().filter( |( key , _ )| *key != name );
+		rest.map( |( key , value )| format!( "{}:{value}," , Json::from( key.as_str() ) ) ).collect()
 	}
 
 	/// Gives any value, if it is there.
@@ -338,11 +393,11 @@ impl Verb {
 	}
 }
 
-type Run = dyn Fn( &mut Call , &Input ) -> Result<Json> + Send + Sync;
+type Work = dyn Fn( &mut Call , &Input ) -> Result<Json> + Send + Sync;
 
 pub( super ) struct Registered {
 	pub verb: Verb ,
-	pub run: Box<Run> ,
+	pub run: Box<Work> ,
 }
 
 /// The sizes a caller has to keep to.
@@ -361,7 +416,8 @@ pub struct Limits {
 pub struct Registry( pub( super ) BTreeMap<&'static str , Registered> );
 
 /// What this host can do besides what every host can.
-const FEATURES: &[ &str ] = &[ "end-to-end" , "keyed-calls" , "query" ];
+const FEATURES: &[ &str ] =
+	&[ "end-to-end" , "keyed-calls" , "locks" , "nested-calls" , "query" , "retry-keys" ];
 
 impl Registry {
 	/// Adds a verb. An error of `run` that is not a `Failure` reaches the log only,

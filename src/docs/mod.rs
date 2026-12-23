@@ -7,7 +7,7 @@ mod query;
 mod read;
 mod reader;
 mod sealed;
-mod space;
+pub( crate ) mod space;
 #[ cfg( test ) ]
 mod tests;
 mod write;
@@ -158,7 +158,8 @@ impl Docs {
 }
 
 /// Finds the collection that `input` names, if the key reaches it.
-fn collection(
+/// Finds the collection that a request names, if its key reaches it.
+pub( crate ) fn collection(
 	reach: &Reach ,
 	instance: &Instance ,
 	input: &Input ,
@@ -199,6 +200,11 @@ fn doc_place( collection: Uuid , doc: Uuid ) -> Vec<u8> {
 /// Where the UUID for an ID is, in `doc_ids`.
 fn id_place( instance: &Instance , collection: Uuid , id: &str ) -> Vec<u8> {
 	[ collection.as_bytes() , &hash_doc_id( &instance.keys.doc_ids , id )[ .. ] ].concat()
+}
+
+/// The UUID of the doc with this ID, whoever may see it.
+pub( crate ) fn doc_of( instance: &Instance , collection: Uuid , id: &str ) -> Result<Option<Uuid>> {
+	instance.database.view( |tx| tx.get( DOC_IDS , &id_place( instance , collection , id ) ) )
 }
 
 /// Finds a doc by its ID, whoever may see it.

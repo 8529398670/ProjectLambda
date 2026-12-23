@@ -65,8 +65,8 @@ pub struct Sent {
 	pub cookie: String ,
 	/// What the browser says about where it came from.
 	pub origin: Option<String> ,
-	/// Whether there was an `Idempotency-Key` header.
-	pub idempotency: bool ,
+	/// What was in an `Idempotency-Key` header.
+	pub idempotency_key: Option<String> ,
 	/// What the browser calls itself, or nothing.
 	pub browser: String ,
 	/// Uses up one of the visitor's tries at a sign-in link. It gives how long to
@@ -89,7 +89,7 @@ impl Default for Sent {
 			bearer: None ,
 			cookie: String::new() ,
 			origin: None ,
-			idempotency: false ,
+			idempotency_key: None ,
 			browser: String::new() ,
 			take_try: None ,
 			part: None ,
@@ -102,6 +102,8 @@ pub( super ) struct Request {
 	pub verb: String ,
 	pub input: Input ,
 	pub key: Option<String> ,
+	/// The same for a repeat of the same request.
+	pub idempotency_key: Option<String> ,
 	pub csrf: String ,
 	pub action_id: Uuid ,
 	pub deadline: Option<Timestamp> ,
@@ -136,19 +138,13 @@ pub fn not_read( problem: &str ) -> Failure {
 }
 
 fn read_fields( sent: &Sent , mut fields: Object , held: Held ) -> Result<Request , Failure> {
-	if sent.idempotency || fields.contains_key( "idempotency_key" ) {
-		return Err( Failure::not_supported( "The host does not support idempotency keys yet." ) );
-	}
 	let action_id = take_id( &mut fields , "action_id" )?.unwrap_or_else( Uuid::random );
 	let verb = take_text( &mut fields , "verb" )?
 		.filter( |verb| is_verb_name( verb ) )
 		.ok_or_else( || Failure::bad_request( "verb must be a name such as docs.get." ) )?;
-	let key = match ( take_text( &mut fields , "key" )? , sent.bearer.clone() ) {
-		( Some( one ) , Some( other ) ) if one != other => {
-			return Err( Failure::bad_request( "The request has two different keys." ) );
-		}
-		( one , other ) => one.or( other ) ,
-	};
+	let key = one_of( take_text( &mut fields , "key" )? , sent.bearer.as_ref() )?;
+	let idempotency_key =
+		one_of( take_text( &mut fields , "idempotency_key" )? , sent.idempotency_key.as_ref() )?;
 	let csrf = take_text( &mut fields , "csrf" )?.unwrap_or_default();
 	let deadline = take_text( &mut fields , "deadline" )?.map( |text| read_time( &text ) ).transpose()?;
 	let input = match fields.remove( "input" ) {
@@ -156,7 +152,17 @@ fn read_fields( sent: &Sent , mut fields: Object , held: Held ) -> Result<Reques
 		Some( Json::Object( input ) ) => Input( input ) ,
 		Some( _ ) => return Err( Failure::bad_request( "input must be an object." ) ) ,
 	};
-	Ok( Request { verb , input , key , csrf , action_id , deadline , _held: held } )
+	Ok( Request { verb , input , key , idempotency_key , csrf , action_id , deadline , _held: held } )
+}
+
+/// Takes a key from the body or from its header. Both can be there if they are the same.
+fn one_of( field: Option<String> , header: Option<&String> ) -> Result<Option<String> , Failure> {
+	match ( field , header ) {
+		( Some( one ) , Some( other ) ) if one != *other => {
+			Err( Failure::bad_request( "The request has two different keys." ) )
+		}
+		( one , other ) => Ok( one.or_else( || other.cloned() ) ) ,
+	}
 }
 
 /// Reads an optional text. A null is the same as leaving it out.

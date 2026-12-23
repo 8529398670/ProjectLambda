@@ -38,6 +38,8 @@ struct Change {
 	/// Whether to make the doc if there is none.
 	create: bool ,
 	what: What ,
+	/// The number of a lock that nobody else may have taken since.
+	lock: Option<u64> ,
 }
 
 /// One entry of a batch.
@@ -73,7 +75,8 @@ impl Docs {
 		let instance = self.instance( reach )?;
 		let _copies = room_for_copies( call , input )?;
 		let change = read_change( reach , &instance , verb , input )?;
-		self.save( call , reach , &instance , |writer| writer.run( change ) )
+		let locks: Vec<_> = change.lock.into_iter().collect();
+		self.save( call , reach , &instance , &locks , |writer| writer.run( change ) )
 	}
 
 	/// Runs many changes, or none if one of them fails.
@@ -104,7 +107,12 @@ impl Docs {
 		if changes.is_empty() {
 			return Ok( Json::object( [ ( "results" , Json::List( Vec::new() ) ) ] ) );
 		}
-		self.save( call , reach , &instance , |writer| {
+		let locks = changes.iter().filter_map( |change| match change {
+			Entry::Plain( change ) => change.lock ,
+			Entry::Sealed( _ ) => None ,
+		} );
+		let locks: Vec<_> = input.optional_number( "lock" )?.into_iter().chain( locks ).collect();
+		self.save( call , reach , &instance , &locks , |writer| {
 			let mut results = Vec::new();
 			let clock = self.clock();
 			for ( index , change ) in changes.into_iter().enumerate() {
@@ -126,6 +134,7 @@ impl Docs {
 		call: &Call ,
 		reach: &Reach ,
 		instance: &Instance ,
+		locks: &[ u64 ] ,
 		work: impl FnOnce( &mut Writer ) -> Result<Json> ,
 	) -> Result<Json> {
 		let _turn = instance
@@ -137,8 +146,11 @@ impl Docs {
 		// A call that has ended changes nothing more, even if it asked before. Nor does a page
 		// whose device was removed.
 		let mut going = None;
+		// Nobody takes the locks before all of it is saved.
+		let mut still = None;
 		let ( mut indexed , mut unread ) = ( Vec::new() , BTreeSet::new() );
 		let saved = instance.database.update( |tx| {
+			still = instance.locks.check( locks )?;
 			going = Some( reach.ending.hold().ok_or_else( Failure::key_expired )? );
 			// Whole seconds are always written with the same length, so they sort as
 			// texts too.
@@ -159,13 +171,16 @@ impl Docs {
 				unread: BTreeSet::new() ,
 			};
 			let done = work( &mut writer )?;
+			if let Some( retry ) = &call.retry {
+				retry.save_with( tx , &done )?;
+			}
 			( indexed , unread ) = ( writer.indexed , writer.unread );
 			if !indexed.is_empty() || !unread.is_empty() {
 				held = Some( self.indexes.hold() );
 			}
 			Ok( done )
 		} );
-		drop( going );
+		drop( ( going , still ) );
 		if let Some( mut held ) = held {
 			for collection in unread {
 				held.forget( collection );
@@ -240,13 +255,14 @@ fn read_change(
 		What::Set( _ ) | What::Replace( _ ) => input.flag( "create" )? ,
 		_ => false ,
 	};
-	Ok( Change { collection , id , base , create , what } )
+	let lock = input.optional_number( "lock" )?;
+	Ok( Change { collection , id , base , create , what , lock } )
 }
 
 impl Writer<'_> {
 	/// Makes one change, and gives what its verb answers.
 	fn run( &mut self , change: Change ) -> Result<Json> {
-		let Change { collection , id , base , create , what } = change;
+		let Change { collection , id , base , create , what , .. } = change;
 		let found = match &id {
 			Some( id ) => find( self.tx , self.instance , collection.id , id )? ,
 			None => None ,

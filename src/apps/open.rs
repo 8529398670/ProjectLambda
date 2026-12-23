@@ -1,6 +1,7 @@
 //! What the shell asks for: the apps of the home screen, and what it needs to show
 //! one page.
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use anyhow::{ Context as _ , Result };
@@ -183,7 +184,11 @@ impl Apps {
 			account: member.id ,
 			collections: page.collections.clone() ,
 			lambdas: page.lambdas.clone() ,
-			repo: page.repo().to_owned() ,
+			piece: page.id ,
+			name: page.name.clone() ,
+			secrets: BTreeSet::new() ,
+			run: None ,
+			is_keyed: false ,
 			keyed: None ,
 			ending: Ending::default() ,
 		};

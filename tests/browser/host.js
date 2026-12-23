@@ -170,9 +170,14 @@ export class TestHost {
 			const place = path.join( this.folder , file );
 			await writeFile( place , ( await readFile( place , "utf8" ) ).replace( from , to ) );
 		}
+		await this.relaunch();
+	}
+
+	// relaunch starts it after it has ended. A message on the old connection could be one
+	// that it took before, and the shell does not send such a message again, so the client
+	// leaves that connection.
+	async relaunch() {
 		await this.launch();
-		// A message on the old connection could be one that the host took before it stopped,
-		// and the shell does not send such a message again.
 		const { Connection } = this.client;
 		if ( Connection.current ) Connection.end( Connection.current );
 	}
