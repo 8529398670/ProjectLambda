@@ -64,6 +64,15 @@ impl Failure {
 		Self::new( 400 , "bad_input" , message ).with( "field" , field )
 	}
 
+	/// For a query that would have to open too many docs. It names the field that needs an
+	/// index.
+	#[ must_use ]
+	pub fn needs_index( field: &str ) -> Self {
+		let message =
+			format!( "The collection is too large to look through without an index of {field}." );
+		Self::new( 400 , "needs_index" , &message ).with( "field" , field )
+	}
+
 	#[ must_use ]
 	pub fn not_supported( message: &str ) -> Self {
 		Self::new( 400 , "not_supported" , message )

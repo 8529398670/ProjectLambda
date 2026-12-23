@@ -2,7 +2,7 @@
 const Page = {
 	// Everything a page can use, besides page.go. The host checks it as well.
 	verbs: new Set( [
-		"docs.get" , "docs.create" , "docs.set" , "docs.replace" , "docs.remove" , "docs.delete" , "docs.list" , "docs.batch",
+		"docs.get" , "docs.create" , "docs.set" , "docs.replace" , "docs.remove" , "docs.delete" , "docs.list" , "docs.query" , "docs.batch",
 		"docs.add_to_number" , "docs.add_to_list" , "docs.remove_from_list",
 		"lambdas.call" , "people.me" , "host.describe",
 	] ),

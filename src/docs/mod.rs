@@ -1,7 +1,8 @@
 //! The docs of the collections: reading them, changing them, and who may do that.
 
 mod fields;
-mod paths;
+pub mod paths;
+mod query;
 mod read;
 mod space;
 #[ cfg( test ) ]
@@ -20,6 +21,7 @@ use serde::{ Deserialize , Serialize };
 use self::fields::CHANGES;
 use crate::collections::Collection;
 use crate::encryption::{ DocKey , Uuid , hash_doc_id , open_body , unwrap_doc_key };
+use crate::indexes::Memory;
 use crate::json::{ Json , Object };
 use crate::people::{ Instance , People };
 use crate::store::{ DOC_IDS , DOC_META , Tx };
@@ -46,6 +48,7 @@ pub struct Settings {
 pub struct Docs {
 	settings: Settings ,
 	people: Arc<People> ,
+	indexes: Memory<Meta> ,
 }
 
 /// What the host knows of a doc without opening its body.
@@ -77,7 +80,7 @@ fn may( account: Uuid , doc: &Meta , want: Access ) -> bool {
 impl Docs {
 	#[ must_use ]
 	pub fn new( settings: Settings , people: Arc<People> ) -> Self {
-		Self { settings , people }
+		Self { settings , people , indexes: Memory::default() }
 	}
 
 	/// Adds the verbs of this module.
@@ -91,6 +94,7 @@ impl Docs {
 		};
 		add( "docs.get" , false , Self::get );
 		add( "docs.list" , false , Self::list );
+		add( "docs.query" , false , Self::query );
 		add( "docs.batch" , true , Self::batch );
 		for name in CHANGES {
 			let docs = Arc::clone( &docs );

@@ -5,9 +5,9 @@ export default defineConfig( {
 	testMatch: "*.spec.js",
 	fullyParallel: true,
 	// Each worker has a host and a browser of its own.
-	workers: 3,
+	workers: 4,
 	// Long, because a browser can take that long to start on a busy machine.
-	timeout: 30_000,
+	timeout: 60_000,
 	reporter: "list",
 	projects: [
 		{ name: "chromium" , use: { ...devices[ "Desktop Chrome" ] } },

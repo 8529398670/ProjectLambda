@@ -1,13 +1,14 @@
 //! A collection's own `config.yaml`.
 
-use crate::config::reader::Reader;
+use crate::config::reader::{ Reader , Section };
+use crate::docs::paths::Path;
+use crate::indexes::Fields;
 use crate::names;
 use crate::yaml::{ self , Problem };
 
-const NOT_YET: [ &str; 12 ] = [
+const NOT_YET: [ &str; 11 ] = [
 	"written_by" ,
 	"can_add" ,
-	"indexes" ,
 	"storage" ,
 	"join_saves" ,
 	"keep_copies" ,
@@ -20,7 +21,17 @@ const NOT_YET: [ &str; 12 ] = [
 ];
 const NOT_YET_NEW_DOCS: [ &str; 3 ] = [ "seen_by" , "others_can" , "group" ];
 
-/// Reads the name of the collection, and gives the warnings about the file too.
+/// How many fields can be indexed.
+const MOST_INDEXES: usize = 20;
+
+/// What the file says.
+#[ derive( Debug ) ]
+pub( super ) struct Settings {
+	pub name: String ,
+	pub indexes: Fields ,
+}
+
+/// Reads the file, and gives the warnings about it too.
 ///
 /// A setting this host does not have yet is a mistake and not a warning. Whoever
 /// wrote it counts on it.
@@ -28,7 +39,7 @@ const NOT_YET_NEW_DOCS: [ &str; 3 ] = [ "seen_by" , "others_can" , "group" ];
 /// # Errors
 ///
 /// With everything that is wrong in the file.
-pub( super ) fn parse( text: &str ) -> Result<( String , Vec<Problem> ) , Vec<Problem>> {
+pub( super ) fn parse( text: &str ) -> Result<( Settings , Vec<Problem> ) , Vec<Problem>> {
 	let node = yaml::parse( text ).map_err( |problem| vec![ problem ] )?;
 	let reader = Reader::default();
 	let top = reader.open( "" , Some( &node ) );
@@ -56,9 +67,35 @@ pub( super ) fn parse( text: &str ) -> Result<( String , Vec<Problem> ) , Vec<Pr
 		}
 	}
 	new_docs.finish();
+	let indexes = top.child( "indexes" );
+	let fields =
+		Fields { filter: read_fields( &indexes , "filter" ) , text: read_fields( &indexes , "text" ) };
+	if fields.filter.len() + fields.text.len() > MOST_INDEXES {
+		top.wrong( "indexes" , &format!( "can have {MOST_INDEXES} fields at most" ) );
+	}
+	indexes.finish();
 	top.finish();
 	let ( warnings , problems ) = reader.finish();
-	if problems.is_empty() { Ok( ( name , warnings ) ) } else { Err( problems ) }
+	if problems.is_empty() {
+		Ok( ( Settings { name , indexes: fields } , warnings ) )
+	} else {
+		Err( problems )
+	}
+}
+
+fn read_fields( indexes: &Section , key: &str ) -> Vec<Path> {
+	let mut fields = Vec::new();
+	for ( text , line ) in indexes.list( key ).unwrap_or_default() {
+		let wrong = |message| indexes.reader().add( Problem { line , message } );
+		match Path::parse( &text ) {
+			Ok( field ) if fields.contains( &field ) => {
+				wrong( format!( "indexes.{key} has {text} twice" ) );
+			}
+			Ok( field ) => fields.push( field ) ,
+			Err( problem ) => wrong( problem ) ,
+		}
+	}
+	fields
 }
 
 #[ cfg( test ) ]
@@ -67,9 +104,10 @@ mod tests {
 
 	#[ test ]
 	fn good_files() {
-		let ( name , warnings ) =
+		let ( settings , warnings ) =
 			parse( "name: cards\nnew_docs: {encryption: host-readable}\n" ).unwrap();
-		assert_eq!( ( name.as_str() , warnings.len() ) , ( "cards" , 0 ) );
+		assert!( settings.indexes.is_empty() );
+		assert_eq!( ( settings.name.as_str() , warnings.len() ) , ( "cards" , 0 ) );
 		let ( _ , warnings ) = parse(
 			"name: my-cards_2\nother: 1\nnew_docs:\n  encryption: host-readable\n  more: 1" ,
 		)
@@ -77,6 +115,11 @@ mod tests {
 		let mut lines: Vec<_> = warnings.iter().map( |warning| warning.line ).collect();
 		lines.sort_unstable();
 		assert_eq!( lines , [ 2 , 5 ] );
+		let text = "name: a\nnew_docs: {encryption: host-readable}\nindexes:\n  filter: [due, /a/b]\n  text: [due]";
+		let ( settings , warnings ) = parse( text ).unwrap();
+		let shown = |fields: &[ Path ]| fields.iter().map( ToString::to_string ).collect::<Vec<_>>();
+		assert_eq!( shown( &settings.indexes.filter ) , [ "/due" , "/a/b" ] );
+		assert_eq!( ( shown( &settings.indexes.text ) , warnings.len() ) , ( vec![ "/due".to_owned() ] , 0 ) );
 	}
 
 	#[ test ]
@@ -94,7 +137,17 @@ mod tests {
 				3 ,
 				"written_by is not supported yet" ,
 			) ,
-			( format!( "{GOOD}name: cards\nindexes: {{text: [a]}}" ) , 3 , "not supported yet" ) ,
+			( format!( "{GOOD}name: cards\nindexes: {{text: a}}" ) , 3 , "must be a list" ) ,
+			( format!( "{GOOD}name: cards\nindexes: {{text: [a, /a]}}" ) , 3 , "twice" ) ,
+			( format!( "{GOOD}name: cards\nindexes: {{filter: [/a~]}}" ) , 3 , "needs a 0 or 1" ) ,
+			(
+				format!(
+					"{GOOD}name: cards\nindexes: {{filter: [{}]}}" ,
+					( 0..21 ).map( |at| format!( "a{at}" ) ).collect::<Vec<_>>().join( "," )
+				) ,
+				3 ,
+				"20 fields at most" ,
+			) ,
 			(
 				"name: cards\nnew_docs:\n  encryption: host-readable\n  seen_by: group"
 					.to_owned() ,

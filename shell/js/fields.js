@@ -263,18 +263,37 @@ const Fields = {
 		if ( this.isNumber( value ) ) return this.plainNumber( this.digits( value ) );
 		if ( Array.isArray( value ) ) return `[${value.map( ( item ) => this.plain( item ) ).join( "," )}]`;
 		if ( !this.isObject( value ) ) return JSON.stringify( value );
-		return `{${Object.keys( value ).sort().map( ( name ) => `${JSON.stringify( name )}:${this.plain( value[ name ] )}` ).join( "," )}}`;
+		return `{${Object.keys( value ).sort( this.compareTexts ).map( ( name ) => `${JSON.stringify( name )}:${this.plain( value[ name ] )}` ).join( "," )}}`;
 	},
 
 	// One with a power of ten beyond mostPower stays as it is.
 	plainNumber( text ) {
 		const [ , minus , whole , part = "" , power = "0" ] = /^(-?)(\d+)(?:\.(\d+))?(?:[eE]([+-]?\d+))?$/.exec( text );
 		const digits = ( whole + part ).replace( /^0+/ , "" );
-		// A pattern for the zeros at the end would start again at each zero.
+		const short = this.withoutZeros( digits );
+		if ( short === "" ) return "0";
+		if ( Math.abs( Number( power ) ) >= this.mostPower ) return text;
+		return `${minus}${short}e${Number( power ) + digits.length - short.length - part.length}`;
+	},
+
+	// withoutZeros takes off the zeros at the end. A pattern for them would start again at
+	// each zero.
+	withoutZeros( digits ) {
 		let end = digits.length;
 		while ( digits[ end - 1 ] === "0" ) end--;
-		if ( end === 0 ) return "0";
-		if ( Math.abs( Number( power ) ) >= this.mostPower ) return text;
-		return `${minus}${digits.slice( 0 , end )}e${Number( power ) + digits.length - end - part.length}`;
+		return digits.slice( 0 , end );
+	},
+
+	// compareTexts goes by code point, as the host does. JavaScript's own order puts the
+	// halves of large code points before some smaller ones.
+	compareTexts( one , other ) {
+		const length = Math.min( one.length , other.length );
+		for ( let at = 0; at < length; at++ ) {
+			const [ unit , otherUnit ] = [ one.charCodeAt( at ) , other.charCodeAt( at ) ];
+			if ( unit === otherUnit ) continue;
+			const isHalf = ( unit ) => unit >= 0xd800 && unit <= 0xdfff;
+			return isHalf( unit ) === isHalf( otherUnit ) ? unit - otherUnit : isHalf( unit ) ? 1 : -1;
+		}
+		return one.length - other.length;
 	},
 };

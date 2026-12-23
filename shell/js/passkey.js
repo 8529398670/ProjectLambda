@@ -58,7 +58,7 @@ const Passkey = {
 		Crypt.wipe( first , second );
 		this.first = null;
 		this.go( "done" );
-		this.added();
+		await this.added();
 	},
 
 	// make gives the ID of a new passkey, or null if it says that it has no secrets.

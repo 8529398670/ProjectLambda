@@ -175,6 +175,7 @@ test( "a new recovery key ends the old one, and a passkey stays" , async ( { pag
 	const old = await setUp( page , fresh );
 	const secret = await isOpen( page );
 	await addPasskey( page , fresh );
+	await expect( page.locator( "#devices-list li" ) ).toHaveCount( 3 );
 	const replace = rowOf( page , "Recovery key" ).getByRole( "button" );
 	await replace.click();
 	await expect( page.locator( "#recovery-replaces" ) ).toBeVisible();

@@ -7,7 +7,7 @@ use crate::json::{ Json , Object };
 
 /// The names to follow from the top of a doc. There is always at least one.
 #[ derive( Clone , Debug , PartialEq , Eq , PartialOrd , Ord ) ]
-pub( super ) struct Path( Vec<String> );
+pub struct Path( Vec<String> );
 
 /// Shown as a JSON Pointer, whichever way it was written.
 impl fmt::Display for Path {
@@ -125,7 +125,7 @@ fn unescape( name: &str ) -> Option<String> {
 /// # Errors
 ///
 /// With one sentence for the person who sent them.
-pub( super ) fn check_apart<'a>( paths: impl Iterator<Item = &'a Path> ) -> Result<() , String> {
+pub fn check_apart<'a>( paths: impl Iterator<Item = &'a Path> ) -> Result<() , String> {
 	let mut sorted: Vec<_> = paths.collect();
 	// This puts whatever is inside a path right after it.
 	sorted.sort_unstable();

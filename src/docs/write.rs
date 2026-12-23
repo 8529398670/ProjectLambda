@@ -12,9 +12,10 @@ use super::{
 };
 use crate::collections::Collection;
 use crate::encryption::{ DocKey , Uuid , seal_body , wrap_doc_key };
-use crate::json::{ Json , Object };
+use crate::indexes::Entry;
+use crate::json::{ Json , Object , write_object };
 use crate::people::Instance;
-use crate::store::{ DOC_IDS , DOC_META , WriteTx };
+use crate::store::{ DOC_IDS , DOC_INDEX , DOC_META , WriteTx };
 use crate::wire::{ Access , Call , Failure , Input , Reach };
 
 /// About what a doc takes besides its body, in bytes.
@@ -42,6 +43,8 @@ struct Writer<'a> {
 	now: Timestamp ,
 	/// How many bytes can still be written, once that was needed.
 	room: Option<u64> ,
+	/// What the indexes in memory get once all of it is saved.
+	indexed: Vec<( Uuid , Uuid , Option<Entry<Meta>> )> ,
 }
 
 impl Docs {
@@ -88,13 +91,42 @@ impl Docs {
 		instance: &Instance ,
 		work: impl FnOnce( &mut Writer ) -> Result<Json> ,
 	) -> Result<Json> {
-		instance.database.update( |tx| {
+		// While it is held, no query sees the disk without the change or the memory.
+		let mut held = None;
+		let mut indexed = Vec::new();
+		let saved = instance.database.update( |tx| {
 			// Whole seconds are always written with the same length, so they sort as
 			// texts too.
 			let now = Timestamp::from_second( Timestamp::now().as_second() )?;
 			let ( account , action ) = ( reach.account , call.action_id );
-			work( &mut Writer { docs: self , tx , instance , account , action , now , room: None } )
-		} )
+			let room = None;
+			let mut writer = Writer {
+				docs: self ,
+				tx ,
+				instance ,
+				account ,
+				action ,
+				now ,
+				room ,
+				indexed: Vec::new() ,
+			};
+			let done = work( &mut writer )?;
+			indexed = writer.indexed;
+			if !indexed.is_empty() {
+				held = Some( self.indexes.hold() );
+			}
+			Ok( done )
+		} );
+		if let Some( mut held ) = held {
+			for ( collection , doc , entry ) in indexed {
+				if saved.is_ok() {
+					held.put( collection , doc , entry );
+				} else {
+					held.forget( collection );
+				}
+			}
+		}
+		saved
 	}
 }
 
@@ -145,16 +177,15 @@ impl Writer<'_> {
 	/// Makes one change, and gives what its verb answers.
 	fn run( &mut self , change: Change ) -> Result<Json> {
 		let Change { collection , id , base , create , what } = change;
-		let collection = collection.id;
 		let found = match &id {
-			Some( id ) => find( self.tx , self.instance , collection , id )? ,
+			Some( id ) => find( self.tx , self.instance , collection.id , id )? ,
 			None => None ,
 		};
 		if matches!( what , What::Create( _ ) ) {
 			if found.is_some() {
 				return Err( Failure::id_taken().into() );
 			}
-			return self.make( collection , id , what ).map( Json::Object );
+			return self.make( &collection , id , what ).map( Json::Object );
 		}
 
 		if found.as_ref().is_some_and( |( _ , meta )| !may( self.account , meta , Access::Write ) ) {
@@ -167,8 +198,8 @@ impl Writer<'_> {
 		let shows_created = matches!( what , What::Set( _ ) | What::Replace( _ ) );
 		let created = found.is_none();
 		let mut done = match found {
-			Some( ( doc , meta ) ) => self.change( collection , doc , meta , what )? ,
-			None if create => self.make( collection , id , what )? ,
+			Some( ( doc , meta ) ) => self.change( &collection , doc , meta , what )? ,
+			None if create => self.make( &collection , id , what )? ,
 			None => return Err( no_doc().into() ) ,
 		};
 		if shows_created {
@@ -177,10 +208,10 @@ impl Writer<'_> {
 		Ok( Json::Object( done ) )
 	}
 
-	fn make( &mut self , collection: Uuid , id: Option<String> , what: What ) -> Result<Object> {
+	fn make( &mut self , collection: &Collection , id: Option<String> , what: What ) -> Result<Object> {
 		let doc = Uuid::random();
 		let id = id.unwrap_or_else( || doc.to_string() );
-		let ( body , _ ) = self.body( what , Object::new() )?;
+		let ( data , _ ) = self.body( what , Object::new() )?;
 		let key = DocKey::random();
 		let meta = Meta {
 			id ,
@@ -193,13 +224,13 @@ impl Writer<'_> {
 			deleted: false ,
 			key: URL_SAFE_NO_PAD.encode( wrap_doc_key( &self.instance.keys.doc_keys , doc , &key ) ) ,
 		};
-		self.tx.put( DOC_IDS , &id_place( self.instance , collection , &meta.id ) , &doc )?;
-		self.put( collection , doc , &key , &meta , &body )
+		self.tx.put( DOC_IDS , &id_place( self.instance , collection.id , &meta.id ) , &doc )?;
+		self.put( collection , doc , &key , &meta , &data )
 	}
 
 	fn change(
 		&mut self ,
-		collection: Uuid ,
+		collection: &Collection ,
 		doc: Uuid ,
 		mut meta: Meta ,
 		what: What ,
@@ -207,12 +238,12 @@ impl Writer<'_> {
 		let old = if matches!( what , What::Replace( _ ) ) {
 			Object::new()
 		} else {
-			read_data( self.tx , self.instance , collection , doc , &meta )?
+			read_data( self.tx , self.instance , collection.id , doc , &meta )?
 		};
 		// The body is sealed for its revision, so a deleted doc is sealed again too.
-		let ( body , more ) = if matches!( what , What::Delete ) {
+		let ( data , more ) = if matches!( what , What::Delete ) {
 			meta.deleted = true;
-			( Json::Object( old ).to_string() , None )
+			( old , None )
 		} else {
 			self.body( what , old )?
 		};
@@ -220,17 +251,16 @@ impl Writer<'_> {
 		meta.revision += 1;
 		meta.changed_at = self.now;
 		meta.action = self.action;
-		let mut done = self.put( collection , doc , &key , &meta , &body )?;
+		let mut done = self.put( collection , doc , &key , &meta , &data )?;
 		done.extend( more.map( |( name , value )| ( name.to_owned() , value ) ) );
 		Ok( done )
 	}
 
 	/// Makes the new body of a doc, and checks that it may be saved. It also gives what
 	/// the verb answers besides the usual.
-	fn body( &mut self , what: What , old: Object ) -> Result<( String , Option<( &'static str , Json )> )> {
+	fn body( &mut self , what: What , old: Object ) -> Result<( Object , Option<( &'static str , Json )> )> {
 		let Changed { data , more } = what.apply( old )?;
-		let body = Json::Object( data ).to_string();
-		let ( limit , size ) = ( self.docs.settings.limits.doc , body.len() as u64 );
+		let ( limit , size ) = ( self.docs.settings.limits.doc , write_object( &data ).len() as u64 );
 		if size > limit {
 			return Err( Failure::too_big( limit , size ).into() );
 		}
@@ -242,18 +272,32 @@ impl Writer<'_> {
 			}
 		};
 		self.room = Some( room.checked_sub( size + AROUND ).ok_or_else( Failure::out_of_space )? );
-		Ok( ( body , more ) )
+		Ok( ( data , more ) )
 	}
 
 	fn put(
-		&self ,
-		collection: Uuid ,
+		&mut self ,
+		collection: &Collection ,
 		doc: Uuid ,
 		key: &DocKey ,
 		meta: &Meta ,
-		body: &str ,
+		data: &Object ,
 	) -> Result<Object> {
-		let place = doc_place( collection , doc );
+		let place = doc_place( collection.id , doc );
+		if collection.indexes.is_empty() || meta.deleted {
+			self.tx.delete( DOC_INDEX , &place )?;
+		} else {
+			let record = collection.indexes.record( data );
+			let room = self.room.unwrap_or( 0 );
+			self.room =
+				Some( room.checked_sub( record.size() ).ok_or_else( Failure::out_of_space )? );
+			self.tx.put( DOC_INDEX , &place , &record )?;
+			self.indexed.push( ( collection.id , doc , Some( record.open( meta.clone() )? ) ) );
+		}
+		if meta.deleted {
+			self.indexed.push( ( collection.id , doc , None ) );
+		}
+		let body = write_object( data );
 		self.tx.put_body( &place , &seal_body( key , doc , meta.revision , body.as_bytes() ) )?;
 		self.tx.put( DOC_META , &place , meta )?;
 		Ok( Object::from( [

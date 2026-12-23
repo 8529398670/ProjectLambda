@@ -27,6 +27,7 @@ hyper = { version = "1.13", features = ["http1", "server"] }
 hyper-util = { version = "0.1", features = ["tokio", "http1", "server-graceful"] }
 jiff = { version = "1", features = ["serde", "tzdb-bundle-always"] }
 redb = "5"
+regex = "1"
 rustix = { version = "1", features = ["process"] }
 saphyr-parser = "0.4"
 serde = { version = "1", features = ["derive"] }
@@ -38,7 +39,6 @@ x-wing = { version = "0.1.1", features = ["zeroize"] }
 zeroize = { version = "1", features = ["derive"] }
 
 [dev-dependencies]
-regex = "1"
 tempfile = "3"
 
 [lints.rust]
@@ -47,7 +47,10 @@ unsafe_code = "forbid"
 [lints.clippy]
 all = "warn"
 
-# The tests seal and hash a lot, which is slow without this.
+# The tests seal, hash and read a lot, which is slow without these.
+[profile.dev]
+opt-level = 1
+
 [profile.dev.package."*"]
 opt-level = 2
 

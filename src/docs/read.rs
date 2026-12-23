@@ -16,7 +16,7 @@ const MOST: usize = 500;
 const USUAL: usize = 100;
 
 /// How many docs `docs.list` looks at in one step. Not all have to be the caller's.
-const STEP: usize = 200;
+pub( super ) const STEP: usize = 200;
 
 impl Docs {
 	/// Gives one doc for an `id`, and those there are for `ids`.
@@ -142,12 +142,12 @@ fn read_ids( ids: &[ Json ] ) -> Result<Vec<&str> , Failure> {
 	Ok( read )
 }
 
-fn size_of( doc: &Json ) -> u64 {
+pub( super ) fn size_of( doc: &Json ) -> u64 {
 	doc.to_string().len() as u64
 }
 
 /// Makes a doc as a caller sees it, with only the chosen fields if there are any.
-fn show(
+pub( super ) fn show(
 	tx: &Tx ,
 	instance: &Instance ,
 	collection: Uuid ,

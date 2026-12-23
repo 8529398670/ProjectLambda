@@ -41,6 +41,8 @@ pub const DOC_META: Bucket = Bucket( "doc_meta" );
 /// Holds bodies that are sealed with the key of their own doc.
 pub const DOC_BODY: Bucket = Bucket( "doc_body" );
 pub const DOC_IDS: Bucket = Bucket( "doc_ids" );
+/// A few fields of each doc that the host can read, for queries.
+pub const DOC_INDEX: Bucket = Bucket( "doc_index" );
 
 const HOST_BUCKETS: [ Bucket; 10 ] = [
 	PEOPLE ,
@@ -54,7 +56,7 @@ const HOST_BUCKETS: [ Bucket; 10 ] = [
 	HOLDERS ,
 	ACCOUNT_KEYS ,
 ];
-const INSTANCE_BUCKETS: [ Bucket; 4 ] = [ COLLECTIONS , DOC_META , DOC_BODY , DOC_IDS ];
+const INSTANCE_BUCKETS: [ Bucket; 5 ] = [ COLLECTIONS , DOC_META , DOC_BODY , DOC_IDS , DOC_INDEX ];
 
 /// The host's own database in the data folder.
 pub const HOST_FILE: &str = "host.db";

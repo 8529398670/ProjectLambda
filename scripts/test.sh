@@ -10,13 +10,29 @@
 set -euo pipefail
 cd "$( dirname "${BASH_SOURCE[0]}" )/.."
 
+# Every save waits until the disk has it, which is most of the time that the tests take.
+# In memory there is nothing to wait for.
+use_memory() {
+	if [ "$( uname )" = Darwin ]; then
+		local name="host-tests-$$"
+		disk="$( hdiutil attach -nomount ram://4194304 | tr -d '[:space:]' )"
+		trap 'hdiutil detach -quiet -force "$disk"' EXIT
+		diskutil quiet erasevolume APFS "$name" "$disk"
+		export TMPDIR="/Volumes/$name"
+	elif [ -w /dev/shm ]; then
+		export TMPDIR=/dev/shm
+	fi
+}
+
 if [ "${1:-}" = browser ]; then
 	shift
 	cargo build --locked
 	cd tests/browser
 	npm ci --no-audit --no-fund
 	npx playwright install chromium firefox webkit
-	exec npx playwright test "$@"
+	use_memory
+	npx playwright test "$@"
+	exit
 fi
 
 if [ "${1:-}" = container ]; then
@@ -27,5 +43,6 @@ fi
 scripts/format.py --check
 cargo clippy --locked --all-targets -- -D warnings
 cargo clippy --locked --all-targets --features container -- -D warnings
+use_memory
 cargo test --locked
 python3 tests/sort_list.py

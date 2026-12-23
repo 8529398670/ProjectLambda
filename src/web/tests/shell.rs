@@ -68,6 +68,7 @@ fn the_shell_fits_together() {
 		"docs.delete" ,
 		"docs.get" ,
 		"docs.list" ,
+		"docs.query" ,
 		"docs.remove" ,
 		"docs.remove_from_list" ,
 		"docs.replace" ,

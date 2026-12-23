@@ -64,7 +64,7 @@ struct Http {
 fn every_example_call() {
 	let folder = Path::new( env!( "CARGO_MANIFEST_DIR" ) ).join( "tests/contract" );
 	let paths: Vec<_> = folder.read_dir().unwrap().map( |entry| entry.unwrap().path() ).collect();
-	assert!( paths.len() >= 285 , "{}" , paths.len() );
+	assert!( paths.len() >= 300 , "{}" , paths.len() );
 	let ( plain , full ) = ( Host::start( Setup::Pretended ) , with_docs( 0 ) );
 	// Most of the time goes into waiting for the disk.
 	thread::scope( |scope| {

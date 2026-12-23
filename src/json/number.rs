@@ -1,5 +1,7 @@
 //! Numbers as they are written, and adding them as JavaScript does.
 
+use std::cmp::Ordering;
+
 /// The largest power of ten that is worked out, on either side.
 const MOST_POWER: i64 = 1_000_000_000_000_000;
 
@@ -26,10 +28,48 @@ pub( super ) fn plain( text: &str ) -> String {
 	}
 }
 
+/// Compares two numbers by their value, however long they are. Two are equal here only if
+/// `plain` writes them alike.
+#[ must_use ]
+pub fn compare( one: &str , other: &str ) -> Ordering {
+	let ( ( sign , size , digits ) , ( other_sign , other_size , other_digits ) ) =
+		( measure( one ) , measure( other ) );
+	let mut order = ( size , digits ).cmp( &( other_size , other_digits ) );
+	if sign < 0 {
+		order = order.reverse();
+	}
+	sign.cmp( &other_sign ).then( order ).then_with( || plain( one ).cmp( &plain( other ) ) )
+}
+
+/// Gives the sign of a number, how many digits it has before the point, and its digits
+/// without the zeros around them. A power of ten beyond `MOST_POWER` counts as that one.
+fn measure( text: &str ) -> ( i8 , i64 , String ) {
+	let ( sign , rest ) = text.strip_prefix( '-' ).map_or( ( 1 , text ) , |rest| ( -1 , rest ) );
+	let ( digits , power ) = rest.split_once( [ 'e' , 'E' ] ).unwrap_or( ( rest , "0" ) );
+	let ( whole , part ) = digits.split_once( '.' ).unwrap_or( ( digits , "" ) );
+	let joined = format!( "{whole}{part}" );
+	let digits = joined.trim_start_matches( '0' );
+	if digits.is_empty() {
+		return ( 0 , 0 , String::new() );
+	}
+	// One that does not fit is as good as the largest.
+	let beyond = if power.starts_with( '-' ) { -MOST_POWER } else { MOST_POWER };
+	let power = power.parse().unwrap_or( beyond ).clamp( -MOST_POWER , MOST_POWER );
+	let size = power + digits.len() as i64 - part.len() as i64;
+	( sign , size , digits.trim_end_matches( '0' ).to_owned() )
+}
+
+/// Reads a number as JavaScript does, which can change its last digits. There is none if
+/// it is too large.
+#[ must_use ]
+pub fn to_float( text: &str ) -> Option<f64> {
+	text.parse::<f64>().ok().filter( |number| number.is_finite() )
+}
+
 /// Reads a number that JavaScript would write with the same value again. It would
 /// change any other.
 fn hold( text: &str ) -> Option<f64> {
-	let number = text.parse::<f64>().ok().filter( |number| number.is_finite() )?;
+	let number = to_float( text )?;
 	( plain( &write( number ) ) == plain( text ) ).then_some( number )
 }
 
@@ -48,7 +88,8 @@ pub fn add( one: &str , other: &str ) -> Option<String> {
 }
 
 /// Writes a finite number as JavaScript does.
-fn write( number: f64 ) -> String {
+#[ must_use ]
+pub fn write( number: f64 ) -> String {
 	if number == 0.0 {
 		return "0".to_owned();
 	}
@@ -131,6 +172,40 @@ mod tests {
 			( "1.0e-99999999999999999999" , "1.0e-99999999999999999999" ) ,
 		] {
 			assert_eq!( plain( text ) , want , "{text}" );
+		}
+	}
+
+	/// Each is smaller than the next.
+	#[ test ]
+	fn in_order() {
+		let sorted = [
+			"-1e99999999999999999999" ,
+			"-1e400" ,
+			"-12.5" ,
+			"-12" ,
+			"-0.1" ,
+			"-1e-400" ,
+			"0" ,
+			"1e-99999999999999999999" ,
+			"1e-400" ,
+			"0.09" ,
+			"0.1" ,
+			"1" ,
+			"9" ,
+			"10" ,
+			"100.5" ,
+			"9007199254740992" ,
+			"9007199254740993" ,
+			"1e400" ,
+			"1e99999999999999999999" ,
+		];
+		for ( at , one ) in sorted.iter().enumerate() {
+			for ( other_at , other ) in sorted.iter().enumerate() {
+				assert_eq!( compare( one , other ) , at.cmp( &other_at ) , "{one} {other}" );
+			}
+		}
+		for ( one , other ) in [ ( "0" , "-0.0" ) , ( "1" , "1.0" ) , ( "100" , "1e2" ) , ( "-0.5" , "-5E-1" ) ] {
+			assert_eq!( compare( one , other ) , Ordering::Equal , "{one} {other}" );
 		}
 	}
 

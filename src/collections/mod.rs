@@ -14,9 +14,12 @@ use serde::{ Deserialize , Serialize };
 
 use crate::encryption::Uuid;
 use crate::files::write_new;
+use crate::indexes::Fields;
 use crate::log;
 use crate::store::{ COLLECTIONS , Database , private_folder };
 use crate::yaml::Problem;
+
+use self::file::Settings;
 
 /// A group of docs with settings of its own.
 #[ derive( Clone , Debug , PartialEq , Eq ) ]
@@ -24,6 +27,8 @@ pub struct Collection {
 	pub id: Uuid ,
 	/// No other in the instance has it.
 	pub name: String ,
+	/// Which fields of its docs the host keeps for queries.
+	pub indexes: Fields ,
 }
 
 /// What the database has of a collection. The rest is in its file.
@@ -52,7 +57,7 @@ impl Collections {
 		for ( place , record ) in database.view( |tx| tx.all::<Record>( COLLECTIONS ) )? {
 			let id = Uuid::from_slice( &place )?;
 			let path = folder.join( id.to_string() ).join( "config.yaml" );
-			let name = fs::read_to_string( &path )
+			let Settings { name , indexes } = fs::read_to_string( &path )
 				.map_err( Into::into )
 				.and_then( |text| read( &text ) )
 				.with_context( || path.display().to_string() )?;
@@ -69,7 +74,7 @@ impl Collections {
 				) ,
 				Entry::Vacant( free ) => {
 					let name = free.key().clone();
-					free.insert( Arc::new( Collection { id , name } ) );
+					free.insert( Arc::new( Collection { id , name , indexes } ) );
 				}
 			}
 		}
@@ -97,7 +102,7 @@ impl Collections {
 	///
 	/// As `find`.
 	pub fn add( &self , text: &str , database: &Database ) -> Result<Arc<Collection>> {
-		let name = read( text )?;
+		let Settings { name , indexes } = read( text )?;
 		// Held to the end, so that two with one name cannot be made at once.
 		let mut all = self.all.write().expect( "nothing panics with this lock" );
 		if all.contains_key( &name ) {
@@ -119,22 +124,22 @@ impl Collections {
 			}
 			return Err( error );
 		}
-		let made = Arc::new( Collection { id , name: name.clone() } );
+		let made = Arc::new( Collection { id , name: name.clone() , indexes } );
 		all.insert( name , Arc::clone( &made ) );
 		Ok( made )
 	}
 }
 
-/// Reads the name from a collection's file, and logs the warnings about it.
-fn read( text: &str ) -> Result<String> {
+/// Reads a collection's file, and logs the warnings about it.
+fn read( text: &str ) -> Result<Settings> {
 	let lines = |problems: Vec<Problem>| {
 		problems.iter().map( ToString::to_string ).collect::<Vec<_>>().join( "\n  " )
 	};
-	let ( name , warnings ) = file::parse( text ).map_err( |problems| anyhow!( lines( problems ) ) )?;
+	let ( settings , warnings ) = file::parse( text ).map_err( |problems| anyhow!( lines( problems ) ) )?;
 	for warning in warnings {
-		log!( "[config] warning: the collection {name}: {warning}" );
+		log!( "[config] warning: the collection {}: {warning}" , settings.name );
 	}
-	Ok( name )
+	Ok( settings )
 }
 
 #[ cfg( test ) ]

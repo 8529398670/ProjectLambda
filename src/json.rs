@@ -9,7 +9,7 @@ mod number;
 use std::collections::BTreeMap;
 use std::fmt::{ self , Write as _ };
 
-pub use self::number::{ add , is_held };
+pub use self::number::{ add , compare as compare_numbers , is_held , to_float , write as write_number };
 use crate::encryption::Uuid;
 
 /// How deep objects and lists can be inside each other.
@@ -259,7 +259,7 @@ impl Reader<'_> {
 }
 
 /// Writes it without spaces, and with every character as itself where JSON allows
-/// that.
+/// that. `JSON.stringify` writes a text the same way, and hashes count on that.
 impl fmt::Display for Json {
 	fn fmt( &self , out: &mut fmt::Formatter<'_> ) -> fmt::Result {
 		match self {
@@ -277,22 +277,32 @@ impl fmt::Display for Json {
 				}
 				out.write_char( ']' )
 			}
-			Self::Object( object ) => {
-				out.write_char( '{' )?;
-				for ( index , ( name , value ) ) in object.iter().enumerate() {
-					if index > 0 {
-						out.write_char( ',' )?;
-					}
-					write_text( out , name )?;
-					write!( out , ":{value}" )?;
-				}
-				out.write_char( '}' )
-			}
+			Self::Object( object ) => write_members( out , object ) ,
 		}
 	}
 }
 
-fn write_text( out: &mut fmt::Formatter<'_> , text: &str ) -> fmt::Result {
+fn write_members( out: &mut impl fmt::Write , object: &Object ) -> fmt::Result {
+	out.write_char( '{' )?;
+	for ( index , ( name , value ) ) in object.iter().enumerate() {
+		if index > 0 {
+			out.write_char( ',' )?;
+		}
+		write_text( out , name )?;
+		write!( out , ":{value}" )?;
+	}
+	out.write_char( '}' )
+}
+
+/// Writes an object as `Json` would.
+#[ must_use ]
+pub fn write_object( object: &Object ) -> String {
+	let mut out = String::new();
+	write_members( &mut out , object ).expect( "a String takes any text" );
+	out
+}
+
+fn write_text( out: &mut impl fmt::Write , text: &str ) -> fmt::Result {
 	out.write_char( '"' )?;
 	let mut plain = 0;
 	for ( at , byte ) in text.bytes().enumerate() {
@@ -307,6 +317,8 @@ fn write_text( out: &mut fmt::Formatter<'_> , text: &str ) -> fmt::Result {
 			b'\n' => out.write_str( "\\n" )? ,
 			b'\r' => out.write_str( "\\r" )? ,
 			b'\t' => out.write_str( "\\t" )? ,
+			8 => out.write_str( "\\b" )? ,
+			12 => out.write_str( "\\f" )? ,
 			_ => write!( out , "\\u{byte:04x}" )? ,
 		}
 	}

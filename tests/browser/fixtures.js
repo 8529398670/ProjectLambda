@@ -61,9 +61,13 @@ export async function startSetup( page , host ) {
 	await page.locator( "#recovery-saved" ).waitFor();
 }
 
-// isOpen waits until a browser has the owner secret, and gives what stands for it.
+// isOpen waits until a browser has the owner secret, and gives what stands for it. A page
+// that signs in has it for a moment too, and is then loaded again.
 export async function isOpen( page ) {
-	await page.waitForFunction( () => typeof Owner === "object" && Owner.isOpen );
+	await page.waitForFunction( () => {
+		const isSigningIn = [ "screen-sign-in" , "screen-signed-out" ].some( ( id ) => document.getElementById( id )?.hidden === false );
+		return !isSigningIn && typeof Owner === "object" && Owner.isOpen;
+	} );
 	return page.evaluate( () => Crypt.hashText( Crypt.base64( Owner.secret ) ) );
 }
 

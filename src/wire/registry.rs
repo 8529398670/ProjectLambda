@@ -314,6 +314,9 @@ pub struct Limits {
 #[ derive( Default ) ]
 pub struct Registry( BTreeMap<&'static str , Registered> );
 
+/// What this host can do besides what every host can.
+const FEATURES: &[ &str ] = &[ "query" ];
+
 impl Registry {
 	/// Adds a verb. An error of `run` that is not a `Failure` reaches the log only,
 	/// and the caller gets `host_failed`.
@@ -354,7 +357,7 @@ impl Registry {
 						( "batch" , limits.batch.into() ) ,
 					] ) ,
 				) ,
-				( "features" , Json::List( Vec::new() ) ) ,
+				( "features" , FEATURES.to_vec().into() ) ,
 			] ) )
 		} );
 	}

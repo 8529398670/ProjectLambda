@@ -1,0 +1,78 @@
+{
+  "about": "Totals for each month. What is no date goes in the group null.",
+  "as": "page",
+  "host": "docs",
+  "before": [
+    {
+      "as": "page",
+      "request": {
+        "verb": "docs.create",
+        "input": {
+          "collection": "cards",
+          "id": "a",
+          "data": {
+            "title": "Oat milk",
+            "hours": 2
+          }
+        }
+      }
+    },
+    {
+      "as": "page",
+      "request": {
+        "verb": "docs.create",
+        "input": {
+          "collection": "cards",
+          "id": "b",
+          "data": {
+            "title": "Bread"
+          }
+        }
+      }
+    },
+    {
+      "as": "page",
+      "request": {
+        "verb": "docs.create",
+        "input": {
+          "collection": "cards",
+          "id": "c",
+          "data": {
+            "title": "Milk",
+            "hours": 3
+          }
+        }
+      }
+    }
+  ],
+  "request": {
+    "verb": "docs.query",
+    "request_id": "0b8e7c9e-5a43-4a39-9f0c-0a4b6f1f2c11",
+    "input": {
+      "collection": "cards",
+      "where": {
+        "field": "due",
+        "op": "is",
+        "value": "none"
+      },
+      "totals": {
+        "group_by": [
+          {
+            "field": "due",
+            "by": "month",
+            "time_zone": "Europe/Berlin"
+          }
+        ]
+      }
+    }
+  },
+  "answer": {
+    "status": 200,
+    "request_id": "0b8e7c9e-5a43-4a39-9f0c-0a4b6f1f2c11",
+    "result": {
+      "items": [],
+      "next": "",
+      "totals": []
+    }
+  }
+}

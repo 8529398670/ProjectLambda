@@ -12,6 +12,8 @@ use crate::people;
 use crate::store::{ Database , instance_dir };
 use crate::wire::{ Caller , Callers , Came , Dispatcher , Sent , SignedIn };
 
+mod queries;
+
 const HOME: &str = "https://lambda.example.com";
 const LIMITS: Limits = Limits { doc: 1000 , call: 5000 , batch: 4 };
 const GB: u64 = 1_000_000_000;
@@ -73,7 +75,9 @@ impl Host {
 		let people = open_people( &folder );
 		let instance = people.add_test_instance();
 		for name in [ "cards" , "boards" , "reports" ] {
-			let text = format!( "name: {name}\nnew_docs: {{encryption: host-readable}}" );
+			let indexes =
+				if name == "boards" { "\nindexes: {filter: [n, /o/x], text: [t]}" } else { "" };
+			let text = format!( "name: {name}\nnew_docs: {{encryption: host-readable}}{indexes}" );
 			instance.collections.add( &text , &instance.database ).unwrap();
 		}
 		Self::over( folder , people , instance )
@@ -81,13 +85,13 @@ impl Host {
 
 	fn over( folder: TempDir , people: People , instance: Arc<Instance> ) -> Self {
 		let people = Arc::new( people );
-		let dispatcher = dispatcher( &folder , &people , instance.id , GB );
+		let dispatcher = dispatcher( &folder , &people , instance.id , GB , LIMITS );
 		Self { dispatcher , people , instance , folder }
 	}
 
 	/// Sets how much of the disk the data can take.
 	fn limit_disk( &mut self , disk: u64 ) {
-		self.dispatcher = dispatcher( &self.folder , &self.people , self.instance.id , disk );
+		self.dispatcher = dispatcher( &self.folder , &self.people , self.instance.id , disk , LIMITS );
 	}
 
 	/// The same data after a restart.
@@ -128,8 +132,14 @@ impl Host {
 	}
 }
 
-fn dispatcher( folder: &TempDir , people: &Arc<People> , instance: Uuid , disk: u64 ) -> Dispatcher {
-	let settings = Settings { data_dir: folder.path().to_owned() , disk , limits: LIMITS };
+fn dispatcher(
+	folder: &TempDir ,
+	people: &Arc<People> ,
+	instance: Uuid ,
+	disk: u64 ,
+	limits: Limits ,
+) -> Dispatcher {
+	let settings = Settings { data_dir: folder.path().to_owned() , disk , limits };
 	let mut registry = Registry::default();
 	Docs::new( settings , Arc::clone( people ) ).register( &mut registry );
 	Dispatcher::new( registry , Arc::new( Keys( instance ) ) )

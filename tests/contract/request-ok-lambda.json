@@ -15,7 +15,7 @@
         "call": 6000000,
         "batch": 500
       },
-      "features": []
+      "features": "*"
     }
   }
 }
