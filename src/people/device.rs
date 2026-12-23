@@ -44,6 +44,10 @@ impl Device {
 		( self.seal.as_str() , self.sign.as_str() ) == ( seal , sign )
 	}
 
+	pub fn name( &self ) -> &str {
+		&self.name
+	}
+
 	pub fn boxer( &self ) -> Result<BoxPublicKey> {
 		BoxPublicKey::read( &URL_SAFE_NO_PAD.decode( &self.seal )? ).context( "the key of a device" )
 	}

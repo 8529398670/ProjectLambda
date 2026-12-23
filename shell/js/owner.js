@@ -37,6 +37,11 @@ const Owner = {
 			const pair = await Crypt.deviceBox( saved );
 			this.accept( version , await this.unwrap( version , pair , found.holder ) );
 		} );
+		// Someone ended a device, maybe with one that cannot make new keys. If that does
+		// not work now, the next start tries again.
+		if ( this.isOpen && found.holders.some( ( { gone } ) => gone ) ) {
+			await this.renew().catch( ( error ) => console.error( error ) );
+		}
 	},
 
 	read( from ) {
@@ -141,36 +146,133 @@ const Owner = {
 		return { text , signature , version: { number: list.number , hash: Crypt.hashText( text ) , list } };
 	},
 
-	// add puts one more holder on the list. If another device changed it first, it
-	// starts over from what is there now.
-	async add( holder ) {
+	// Changing the list.
+
+	changed() {
+		return new HostError( 412 , { code: "changed" , message: Text.get( "errors.changed" ) , source: "browser" } );
+	},
+
+	// save sends what `make` gives, unless that is nothing. If another device changed the
+	// list first, it starts over from what is there now.
+	async save( make ) {
 		for ( let left = this.TRIES; left > 0; left-- ) {
-			const { version , secret } = this;
-			if ( version.list.holders.some( ( { id } ) => id === holder.id ) ) return Device.remember( version );
-			const list = { ...version.list , number: version.number + 1 , previous: version.hash , holders: [ ...version.list.holders , this.line( holder ) ] };
-			const next = await this.write( list , secret );
-			const change = { list: next.text , signature: next.signature , holders: [ this.record( holder , next.version , secret ) ] , accounts: [] };
+			const change = await make();
+			if ( !change ) return Device.remember( this.version );
+			const { next , secret , holders , accounts } = change;
 			try {
-				await Transport.send( "owner.save" , change );
+				await Transport.send( "owner.save" , { list: next.text , signature: next.signature , holders , accounts } );
 			} catch ( error ) {
 				if ( error.code !== "changed" ) throw error;
 				await this.catchUp();
 				continue;
 			}
-			this.version = next.version;
+			this.accept( next.version , secret );
 			return Device.remember( next.version );
 		}
-		throw new HostError( 412 , { code: "changed" , message: Text.get( "errors.unreachable" ) , source: "browser" } );
+		throw this.changed();
 	},
 
-	// catchUp reads what other devices did to the list.
-	async catchUp() {
-		const { versions } = await this.read( this.version.number );
-		await this.believe( async () => {
-			const version = await this.follow( versions , this.version );
-			await this.checkSecret( version , this.secret );
-			this.version = version;
+	// after gives the list that comes after the newest one, with other holders.
+	after( holders ) {
+		const { list , number , hash } = this.version;
+		return { ...list , number: number + 1 , previous: hash , holders };
+	},
+
+	has( id ) {
+		return this.version.list.holders.some( ( holder ) => holder.id === id );
+	},
+
+	// add puts one more holder on the list.
+	add( holder ) {
+		return this.save( async () => {
+			if ( this.has( holder.id ) ) return null;
+			const { secret } = this;
+			const next = await this.write( this.after( [ ...this.version.list.holders , this.line( holder ) ] ) , secret );
+			return { next , secret , holders: [ this.record( holder , next.version , secret ) ] , accounts: [] };
 		} );
+	},
+
+	// takeOff takes this browser off the list. It wipes what it knows, so the others keep
+	// the same secret.
+	takeOff( id ) {
+		return this.save( async () => {
+			if ( !this.has( id ) ) return null;
+			const { secret } = this;
+			const next = await this.write( this.after( this.version.list.holders.filter( ( holder ) => holder.id !== id ) ) , secret );
+			return { next , secret , holders: [] , accounts: [] };
+		} );
+	},
+
+	// renew takes others off the list: every device without a session, and whoever
+	// `isLeaving` says. They have seen the secret, so everyone who stays gets a new one,
+	// and each account gets new keys.
+	renew( isLeaving = () => false , added = [] ) {
+		return this.save( async () => {
+			const found = await this.catchUp();
+			const gone = new Set( found.holders.filter( ( holder ) => holder.gone ).map( ( { id } ) => id ) );
+			const stays = ( holder ) => holder.id === found.device || !gone.has( holder.id ) && !isLeaving( holder );
+			const staying = this.version.list.holders.filter( stays );
+			// It was done already, by another device or by a try whose answer got lost.
+			if ( staying.length === this.version.list.holders.length ) return null;
+			return this.believe( () => this.renewFor( staying , added , found ) );
+		} );
+	},
+
+	async renewFor( staying , added , found ) {
+		const [ old , secret ] = [ this.secret , Crypt.random( 32 ) ];
+		const list = this.after( [ ...staying , ...added.map( ( holder ) => this.line( holder ) ) ] );
+		list.key_number++;
+		list.sign = Crypt.base64( ( await this.signer( secret ) ).publicKey );
+		// The old key says which one comes after it.
+		const next = await this.write( list , old );
+		const everyone = [ ...staying.map( ( line ) => this.keysOf( line , found.holders ) ) , ...added ];
+		const holders = everyone.map( ( holder ) => this.record( holder , next.version , secret ) );
+
+		const accounts = [];
+		const newest = new Map();
+		for ( const { id , number , key } of found.accounts ) {
+			const own = Crypt.open( Crypt.subkey( old , "owner.accounts" ) , "account.key" , [ id , number ] , Crypt.fromBase64( key ) );
+			accounts.push( { id , number , key: this.sealAccount( id , number , own , secret ) } );
+			Crypt.wipe( own );
+			newest.set( id , Math.max( number , newest.get( id ) ?? 0 ) );
+		}
+		for ( const [ id , number ] of newest ) accounts.push( await this.account( id , number + 1 , secret ) );
+		return { next , secret , holders , accounts };
+	},
+
+	// keysOf gives the whole keys of a holder. The host says what they are, and the list
+	// says whether that is true. What a passkey or the recovery key knows the host by
+	// stays as it is, because only they can write it.
+	keysOf( line , holders ) {
+		const box = Crypt.fromBase64( holders.find( ( { id } ) => id === line.id ).box );
+		if ( Crypt.fingerprint( box ) !== line.box ) throw this.wrong();
+		return { id: line.id , box , sign: Crypt.fromBase64( line.sign ) };
+	},
+
+	// replaceRecovery makes another secret the recovery key. The one before ends.
+	async replaceRecovery( secret ) {
+		const next = await this.holder( "recovery" , Text.get( "recovery.name" ) , secret );
+		return this.renew( ( { id , kind } ) => kind === "recovery" && id !== next.id , [ next ] );
+	},
+
+	// catchUp reads what other devices did to the list. There may be a new secret, which
+	// this browser can open if it is still on the list.
+	async catchUp() {
+		const found = await this.read( this.version.number );
+		await this.believe( async () => {
+			const version = await this.follow( found.versions , this.version );
+			if ( version.list.sign === this.version.list.sign ) {
+				this.version = version;
+				return;
+			}
+			const saved = await Device.read();
+			if ( !saved || found.holder?.id !== found.device ) {
+				this.accept( null , null );
+				throw this.changed();
+			}
+			this.accept( version , await this.unwrap( version , await Crypt.deviceBox( saved ) , found.holder ) );
+		} );
+		return found;
 	},
 
 	// Setup.
@@ -200,9 +302,13 @@ const Owner = {
 		const text = JSON.stringify( { account: id , number , box: Crypt.base64( box ) , sign: Crypt.base64( sign ) } );
 		const { key } = await this.signer( secret );
 		const signature = Crypt.base64( await Crypt.sign( key , "account.public" , [ text ] ) );
-		const sealed = Crypt.seal( Crypt.subkey( secret , "owner.accounts" ) , "account.key" , [ id , number ] , own );
+		const sealed = this.sealAccount( id , number , own , secret );
 		Crypt.wipe( own );
-		return { id , number , key: Crypt.base64( sealed ) , public: text , signature };
+		return { id , number , key: sealed , public: text , signature };
+	},
+
+	sealAccount( id , number , own , secret ) {
+		return Crypt.base64( Crypt.seal( Crypt.subkey( secret , "owner.accounts" ) , "account.key" , [ id , number ] , own ) );
 	},
 
 	// Getting in.
@@ -253,6 +359,24 @@ const Owner = {
 			if ( error.code === "owner_wrong" || !isProved ) await this.leave();
 			throw error;
 		}
+	},
+
+	// signOut leaves nothing in this browser. If it cannot take itself off the list, the
+	// next start of another device does that.
+	async signOut() {
+		try {
+			await this.open();
+			if ( this.isOpen ) await this.takeOff( ( await this.read() ).device );
+		} catch ( error ) {
+			console.error( error );
+		}
+		try {
+			await Transport.send( "session.sign_out" );
+		} catch ( error ) {
+			if ( error.code !== "not_signed_in" ) throw error;
+		}
+		this.accept( null , null );
+		await Device.forget();
 	},
 
 	async leave() {

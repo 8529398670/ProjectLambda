@@ -1,58 +1,6 @@
 // The owner key: every way in, and a host that lies about it.
 import { readFile } from "node:fs/promises";
-import { expect , isOpen , setUp , startSetup , test } from "./fixtures.js";
-
-// another runs with a browser that has never been at the host.
-async function another( browser , work ) {
-	const context = await browser.newContext();
-	try { return await work( await context.newPage() , context ); } finally { await context.close(); }
-}
-
-async function typeKey( page , address , key ) {
-	await page.goto( address );
-	await page.locator( "#paste-link" ).fill( key );
-	await page.locator( "#paste-form button" ).click();
-}
-
-// linkOf makes a link for another device.
-async function linkOf( page , host ) {
-	await page.goto( `${host.address}/_host/account` );
-	await page.locator( "#device-button" ).click();
-	await page.locator( "#device-qr" ).waitFor();
-	return page.locator( "#device-link" ).inputValue();
-}
-
-const holdersOf = ( page ) => page.evaluate( () => Owner.version.list.holders.map( ( { kind } ) => kind ).sort() );
-
-// fakePasskey answers for a passkey with one byte repeated. It says something else each
-// time if it is not steady, and nothing if it has no secrets.
-async function fakePasskey( page , kind = "steady" ) {
-	await page.addInitScript( ( kind ) => {
-		const say = ( results ) => ( { rawId: new Uint8Array( [ 1 , 2 , 3 ] ).buffer , getClientExtensionResults: () => results } );
-		let asked = 0;
-		window.PublicKeyCredential ??= function PublicKeyCredential() {};
-		// WebKit makes the object anew now and then, so what is put on it would get lost.
-		const credentials = {};
-		Object.defineProperty( Navigator.prototype , "credentials" , { get: () => credentials } );
-		credentials.create = async () => say( { prf: { enabled: kind !== "none" } } );
-		credentials.get = async () => {
-			asked++;
-			if ( kind === "none" ) return say( {} );
-			return say( { prf: { results: { first: new Uint8Array( 32 ).fill( kind === "steady" ? 9 : asked ).buffer } } } );
-		};
-	} , kind );
-}
-
-// addPasskey goes through all the steps in My account.
-async function addPasskey( page , host ) {
-	await page.goto( `${host.address}/_host/account` );
-	const [ button , text ] = [ page.locator( "#passkey-button" ) , page.locator( "#passkey-text" ) ];
-	await button.click();
-	await expect( text ).toContainText( "This is the first" );
-	await button.click();
-	await expect( text ).toContainText( "Once more" );
-	await button.click();
-}
+import { addPasskey , another , expect , fakePasskey , holdersOf , isOpen , linkOf , setUp , startSetup , test , typeKey } from "./fixtures.js";
 
 test( "every way in opens the owner key in a new browser" , async ( { page , browser , fresh } ) => {
 	const key = await setUp( page , fresh );
@@ -204,12 +152,12 @@ test( "a mistyped or unknown recovery key says so, and stays to be corrected" , 
 		const wrong = key.slice( 0 , 20 ) + ( key[ 20 ] === "A" ? "B" : "A" ) + key.slice( 21 );
 		await device.goto( fresh.address );
 		await device.locator( "#paste-link" ).waitFor();
-		let sent = 0;
-		device.on( "request" , () => { sent++; } );
+		const sent = [];
+		device.on( "request" , ( request ) => { sent.push( request.url() ); } );
 		await device.locator( "#paste-link" ).fill( wrong );
 		await device.locator( "#paste-form button" ).click();
 		await expect( device.locator( "#problem" ) ).toContainText( "There is a mistake" );
-		expect( [ sent , await device.locator( "#paste-link" ).inputValue() ] ).toEqual( [ 0 , wrong ] );
+		expect( [ sent , await device.locator( "#paste-link" ).inputValue() ] ).toEqual( [ [] , wrong ] );
 
 		const other = await device.evaluate( () => Recovery.write( Crypt.random( 32 ) ) );
 		await typeKey( device , fresh.address , other );

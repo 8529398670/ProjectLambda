@@ -1,7 +1,7 @@
-import { test as base } from "@playwright/test";
+import { expect , test as base } from "@playwright/test";
 import { OtherSite , TestHost } from "./host.js";
 
-export { expect } from "@playwright/test";
+export { expect };
 
 export const test = base.extend( {
 	host: [ async ( {} , use ) => {
@@ -65,6 +65,58 @@ export async function startSetup( page , host ) {
 export async function isOpen( page ) {
 	await page.waitForFunction( () => typeof Owner === "object" && Owner.isOpen );
 	return page.evaluate( () => Crypt.hashText( Crypt.base64( Owner.secret ) ) );
+}
+
+// another runs with a browser that has never been at the host.
+export async function another( browser , work ) {
+	const context = await browser.newContext();
+	try { return await work( await context.newPage() , context ); } finally { await context.close(); }
+}
+
+export async function typeKey( page , address , key ) {
+	await page.goto( address );
+	await page.locator( "#paste-link" ).fill( key );
+	await page.locator( "#paste-form button" ).click();
+}
+
+// linkOf makes a link for another device.
+export async function linkOf( page , host ) {
+	await page.goto( `${host.address}/_host/account` );
+	await page.locator( "#device-button" ).click();
+	await page.locator( "#device-qr" ).waitFor();
+	return page.locator( "#device-link" ).inputValue();
+}
+
+export const holdersOf = ( page ) => page.evaluate( () => Owner.version.list.holders.map( ( { kind } ) => kind ).sort() );
+
+// fakePasskey answers for a passkey with one byte repeated. It says something else each
+// time if it is not steady, and nothing if it has no secrets.
+export async function fakePasskey( page , kind = "steady" ) {
+	await page.addInitScript( ( kind ) => {
+		const say = ( results ) => ( { rawId: new Uint8Array( [ 1 , 2 , 3 ] ).buffer , getClientExtensionResults: () => results } );
+		let asked = 0;
+		window.PublicKeyCredential ??= function PublicKeyCredential() {};
+		// WebKit makes the object anew now and then, so what is put on it would get lost.
+		const credentials = {};
+		Object.defineProperty( Navigator.prototype , "credentials" , { get: () => credentials } );
+		credentials.create = async () => say( { prf: { enabled: kind !== "none" } } );
+		credentials.get = async () => {
+			asked++;
+			if ( kind === "none" ) return say( {} );
+			return say( { prf: { results: { first: new Uint8Array( 32 ).fill( kind === "steady" ? 9 : asked ).buffer } } } );
+		};
+	} , kind );
+}
+
+// addPasskey goes through all the steps in My account.
+export async function addPasskey( page , host ) {
+	await page.goto( `${host.address}/_host/account` );
+	const [ button , text ] = [ page.locator( "#passkey-button" ) , page.locator( "#passkey-text" ) ];
+	await button.click();
+	await expect( text ).toContainText( "This is the first" );
+	await button.click();
+	await expect( text ).toContainText( "Once more" );
+	await button.click();
 }
 
 // frameOf waits for the page in the frame and gives its frame.

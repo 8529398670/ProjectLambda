@@ -3,11 +3,12 @@ use jiff::Timestamp;
 use serde::{ Deserialize , Serialize };
 
 use super::device::Device;
+use super::sessions::end_session;
 use super::{ People , Person , find_owner , read_person };
 use crate::encryption::{ SecretHash , Uuid };
 use crate::json::Json;
 use crate::keys::{ Credential , HOST_SCOPE };
-use crate::store::{ LINKS , PEOPLE , SESSIONS , Tx };
+use crate::store::{ LINKS , PEOPLE , Tx , WriteTx };
 use crate::wire::{ Call , Failure };
 
 /// A sign-in link. It works once.
@@ -16,6 +17,8 @@ pub( super ) struct Record {
 	/// Who it signs in. A link from `host owner-link` has nobody: it is for whoever
 	/// is the owner when it is used, or becomes it.
 	person: Option<Uuid> ,
+	/// The session that made it, if one did. The link ends with it.
+	made_by: Option<Uuid> ,
 	hash: SecretHash ,
 	ends: Timestamp ,
 	used: bool ,
@@ -58,10 +61,15 @@ impl People {
 	///
 	/// Those of the disk.
 	pub fn owner_link( &self ) -> Result<Link> {
-		self.new_link( None , None )
+		self.new_link( None , None , None )
 	}
 
-	pub( super ) fn new_link( &self , person: Option<Uuid> , docs: Option<OpensDocs> ) -> Result<Link> {
+	pub( super ) fn new_link(
+		&self ,
+		person: Option<Uuid> ,
+		made_by: Option<Uuid> ,
+		docs: Option<OpensDocs> ,
+	) -> Result<Link> {
 		let credential = match &docs {
 			Some( docs ) => Credential::with_id( HOST_SCOPE , docs.id ) ,
 			None => Credential::new( HOST_SCOPE ) ,
@@ -69,7 +77,8 @@ impl People {
 		let owner_key = docs.map( |docs| docs.owner_key );
 		let now = ( self.now )();
 		let ends = Timestamp::from_second( ( now + self.settings.link_lasts ).as_second() )?;
-		let record = Record { person , hash: credential.hash() , ends , used: false , owner_key };
+		let record =
+			Record { person , made_by , hash: credential.hash() , ends , used: false , owner_key };
 		self.database.update( |tx| {
 			// Links that are over are of no use to anyone, so they go now.
 			for ( place , found ) in tx.all::<Record>( LINKS )? {
@@ -158,7 +167,7 @@ impl People {
 			let owner_key = found.owner_key.take();
 			tx.put( LINKS , credential.id.as_bytes() , &found )?;
 			if let Ok( old ) = call.signed_in() {
-				tx.delete( SESSIONS , old.session.as_bytes() )?;
+				end_session( tx , old.session )?;
 			}
 			let cookie = self.new_session( tx , id , &call.browser , device.cloned() , None )?;
 			Ok( ( if person.setup_done { "/" } else { "/_host/setup" } , owner_key , cookie ) )
@@ -170,6 +179,27 @@ impl People {
 		}
 		Ok( Json::object( fields ) )
 	}
+}
+
+/// Ends the links that a session made. Whoever ends a stolen device must not have it
+/// come back with one.
+pub( super ) fn end_links_of( tx: &WriteTx , session: Uuid ) -> Result<()> {
+	end_links( tx , |link| link.made_by == Some( session ) )
+}
+
+/// Ends the links that open docs, because the owner secret in them is not the one any
+/// more.
+pub( super ) fn end_links_with_docs( tx: &WriteTx ) -> Result<()> {
+	end_links( tx , |link| link.owner_key.is_some() )
+}
+
+fn end_links( tx: &WriteTx , is_meant: impl Fn( &Record ) -> bool ) -> Result<()> {
+	for ( place , link ) in tx.all::<Record>( LINKS )? {
+		if is_meant( &link ) {
+			tx.delete( LINKS , &place )?;
+		}
+	}
+	Ok( () )
 }
 
 /// Who a link signs in, if there is anyone yet.

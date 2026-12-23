@@ -59,6 +59,8 @@ fn the_shell_fits_together() {
 	let verbs = [
 		"apps.list" ,
 		"connection.open" ,
+		"devices.end" ,
+		"devices.list" ,
 		"docs.batch" ,
 		"docs.create" ,
 		"docs.delete" ,

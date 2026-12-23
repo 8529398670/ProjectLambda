@@ -54,6 +54,8 @@ recovery:
   save: Save as a file
   warning: If you lose every device, every passkey and this key, nobody can open your docs again, and you start empty.
   saved: I have saved it
+  replaces: The old recovery key works until you press the button below. After that only this one does.
+  keep: Keep the old one
 
 passkey:
   heading: Add a passkey
@@ -93,8 +95,21 @@ account:
   copy: Copy
   copied: Copied
   sign_out_heading: Sign out
-  sign_out_body: Signs you out on this device only.
+  sign_out_body: Signs you out on this device only, and wipes its keys.
   sign_out_button: Sign out
+
+devices:
+  heading: Devices and keys
+  body: Everything that gets you in. What you remove is out at once, and your docs get new keys.
+  this: This device
+  used: Last used {time}
+  signed_in: Signed in {time}
+  added: Added {time}
+  closed: Does not open docs
+  remove: Remove
+  replace: Replace
+  sure: Press again
+  others: Remove all other devices
 
 device:
   name: "{browser} on {system}"
@@ -105,6 +120,7 @@ crypt:
   broken: This browser failed a check, so nothing was sent to the host. Load the page again, or use another browser.
 
 errors:
+  changed: Your devices were changed somewhere else at the same moment. Try again.
   offline: The host cannot be reached. Check your connection and try again.
   other_host: This is not the host that this browser knows, so nothing private was sent to it. Ask the owner for a new sign-in link.
   owner_wrong: The host's list of your devices is not right, so this device does not trust it. Someone may have changed the host.

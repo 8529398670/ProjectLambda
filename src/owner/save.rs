@@ -98,7 +98,8 @@ impl Change {
 		}
 	}
 
-	/// Saves it, if everything about it holds. `is_device` says whether a session is
+	/// Saves it, if everything about it holds, and says whether it has a new owner
+	/// secret. `own` is the device that asks, `is_device` says whether a session is
 	/// there and has these two public keys, and `put_public` saves the text and
 	/// signature of an account's public keys, and says whether there is such an account.
 	///
@@ -109,9 +110,10 @@ impl Change {
 	pub fn save(
 		self ,
 		tx: &WriteTx ,
+		own: Option<Uuid> ,
 		is_device: impl Fn( Uuid , &str , &str ) -> Result<bool> ,
 		put_public: impl Fn( Uuid , &str , &str ) -> Result<bool> ,
-	) -> Result<()> {
+	) -> Result<bool> {
 		let before = newest( tx )?;
 		self.list
 			.follows( before.as_ref() , &self.version.text , &self.signature )
@@ -120,19 +122,38 @@ impl Change {
 			before.map( |before| List::read( &before.text ) ).transpose().map_err( Failure::from )?;
 		let new_secret = old.as_ref().is_none_or( |old| old.sign != self.list.sign );
 
+		// Whoever is taken off the list has seen the secret, so it has to change. Only a
+		// device that leaves by itself wipes it.
+		let is_taken_off = |id: Uuid| self.list.holder( id ).is_none() && Some( id ) != own;
+		if !new_secret
+			&& old.as_ref().is_some_and( |old| old.holders.iter().any( |one| is_taken_off( one.id ) ) )
+		{
+			let problem = "Taking something off the list needs a new owner key.";
+			return Err( Failure::bad_input( "holders" , problem ).into() );
+		}
+
 		// Everyone who stays can open the secret, and whoever is gone leaves nothing.
 		for holder in &self.list.holders {
-			let kept = match tx.get::<HolderRecord>( HOLDERS , holder.id.as_bytes() )? {
-				Some( kept ) if !new_secret && !self.holders.contains_key( &holder.id ) => {
-					Some( kept )
+			let kept: Option<HolderRecord> = tx.get( HOLDERS , holder.id.as_bytes() )?;
+			let sent = self.holders.get( &holder.id ).cloned();
+			let is_new = sent.is_some();
+			let record = match ( sent , kept ) {
+				( Some( mut sent ) , kept ) => {
+					// Only the holder itself can make an anchor, and an old one still holds.
+					let same = kept.filter( |kept| kept.sign == sent.sign );
+					sent.anchor = sent.anchor.or( same.and_then( |kept| kept.anchor ) );
+					Some( sent )
 				}
-				_ => None ,
+				( None , kept ) => kept.filter( |_| !new_secret ) ,
 			};
-			let is_new = kept.is_none();
-			let Some( record ) = kept.as_ref().or_else( || self.holders.get( &holder.id ) ) else {
+			let Some( record ) = record else {
 				let problem = "A holder on the list has no sealed secret.";
 				return Err( Failure::bad_input( "holders" , problem ).into() );
 			};
+			// Only a device remembers the host by itself.
+			if holder.kind != HolderKind::Device && record.anchor.is_none() {
+				return Err( Failure::bad_input( "anchor" , "anchor is missing." ).into() );
+			}
 			let seal = read_box_key( &record.seal ).map( |key| key.fingerprint() );
 			if record.kind != holder.kind
 				|| record.sign != holder.sign
@@ -148,7 +169,7 @@ impl Change {
 				return Err( Failure::bad_input( "holders" , "A device is not signed in." ).into() );
 			}
 			if is_new {
-				tx.put( HOLDERS , holder.id.as_bytes() , record )?;
+				tx.put( HOLDERS , holder.id.as_bytes() , &record )?;
 			}
 		}
 		for ( place , _ ) in tx.all::<HolderRecord>( HOLDERS )? {
@@ -158,7 +179,8 @@ impl Change {
 		}
 
 		self.save_accounts( tx , new_secret , put_public )?;
-		tx.put( OWNER_LISTS , &self.list.number.to_be_bytes() , &self.version )
+		tx.put( OWNER_LISTS , &self.list.number.to_be_bytes() , &self.version )?;
+		Ok( new_secret )
 	}
 
 	fn save_accounts(
@@ -250,9 +272,8 @@ fn read_holder( input: &Input , list: &List ) -> Result<( Uuid , HolderRecord ) 
 	if read_box_key( seal ).is_none() || read_sign_key( sign ).is_none() {
 		return Err( wrong( "The keys of a holder are not good." ) );
 	}
-	// Only a device remembers the host by itself.
-	let needs_anchor = kind != HolderKind::Device;
-	let anchor = needs_anchor.then( || read_sealed( input , "anchor" ) ).transpose()?;
+	let has_anchor = kind != HolderKind::Device && input.value( "anchor" ).is_some();
+	let anchor = has_anchor.then( || read_sealed( input , "anchor" ) ).transpose()?;
 	let key = read_sealed( input , "key" )?;
 	Ok( ( id , HolderRecord { kind , seal: seal.to_owned() , sign: sign.to_owned() , key , anchor } ) )
 }

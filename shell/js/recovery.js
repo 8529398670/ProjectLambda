@@ -6,12 +6,16 @@ const Recovery = {
 	SIZE: 56,
 	// What is shown now, as one text without its groups.
 	shown: "",
+	// What happens once the person has saved it.
+	saved: null,
 
 	start() {
 		const on = ( id , work ) => document.getElementById( id ).addEventListener( "click" , ( event ) => work( event.target ) );
 		on( "recovery-print" , () => print() );
 		on( "recovery-copy" , ( button ) => this.copy( button ) );
 		on( "recovery-save" , () => this.save() );
+		on( "recovery-saved" , ( button ) => Screen.busy( button , () => this.saved() ) );
+		on( "recovery-keep" , () => Shell.open() );
 	},
 
 	// check gives the 20 bits that end a key.
@@ -60,7 +64,11 @@ const Recovery = {
 		return new Date().toLocaleDateString( [] , { dateStyle: "long" } );
 	},
 
-	show( secret ) {
+	// show puts a key on the screen. `replaces` says whether there is one already, which
+	// works until this one is saved.
+	show( secret , saved , replaces = false ) {
+		this.saved = saved;
+		for ( const id of [ "recovery-replaces" , "recovery-keep" ] ) document.getElementById( id ).hidden = !replaces;
 		this.shown = this.write( secret );
 		document.getElementById( "recovery-key" ).replaceChildren( ...this.groups( this.shown ).map( ( group ) => {
 			const part = document.createElement( "span" );
@@ -72,6 +80,7 @@ const Recovery = {
 		const canvas = document.getElementById( "recovery-qr" );
 		canvas.setAttribute( "aria-label" , Text.get( "recovery.qr" ) );
 		Qr.draw( canvas , this.address() );
+		Screen.show( "recovery" );
 	},
 
 	copy( button ) {

@@ -8,11 +8,11 @@ use super::*;
 use crate::encryption::{ BoxKey , SignKey , Statement , hash_text };
 use crate::store::{ ACCOUNT_KEYS , HOLDERS , OWNER_LISTS };
 
-const SEALED: &str = "c2VhbGVk";
+pub( super ) const SEALED: &str = "c2VhbGVk";
 
 /// The keys of a device, a passkey or a recovery key.
-struct Keys {
-	id: String ,
+pub( super ) struct Keys {
+	pub( super ) id: String ,
 	kind: &'static str ,
 	seal: BoxKey ,
 	sign: SignKey ,
@@ -23,7 +23,7 @@ fn text_of( raw: &[ u8 ] ) -> String {
 }
 
 impl Keys {
-	fn new( kind: &'static str ) -> Self {
+	pub( super ) fn new( kind: &'static str ) -> Self {
 		let id = Uuid::random().to_string();
 		Self { id , kind , seal: BoxKey::random() , sign: SignKey::random() }
 	}
@@ -48,7 +48,13 @@ impl Keys {
 		} )
 	}
 
-	fn record( &self ) -> Value {
+	/// What the host tells another holder about it.
+	fn public( &self ) -> Value {
+		let keys = self.device();
+		json!( { "id": self.id , "box": keys[ "box" ] , "sign": keys[ "sign" ] , "gone": false } )
+	}
+
+	pub( super ) fn record( &self ) -> Value {
 		let mut record = self.device();
 		record[ "id" ] = self.id.as_str().into();
 		record[ "key" ] = SEALED.into();
@@ -60,17 +66,17 @@ impl Keys {
 }
 
 /// An owner's browser with everything it knows.
-struct Owner {
-	browser: Browser ,
-	key: SignKey ,
+pub( super ) struct Owner {
+	pub( super ) browser: Browser ,
+	pub( super ) key: SignKey ,
 	account: String ,
-	device: Keys ,
-	recovery: Keys ,
+	pub( super ) device: Keys ,
+	pub( super ) recovery: Keys ,
 	/// The newest list.
-	list: Value ,
+	pub( super ) list: Value ,
 }
 
-fn signed( key: &SignKey , list: &Value , holders: &Value , accounts: &Value ) -> Value {
+pub( super ) fn signed( key: &SignKey , list: &Value , holders: &Value , accounts: &Value ) -> Value {
 	let text = list.to_string();
 	let signature = text_of( &key.sign( &Statement::owner_list( &text ) ) );
 	json!( { "list": text , "signature": signature , "holders": holders , "accounts": accounts } )
@@ -87,7 +93,7 @@ fn account( key: &SignKey , id: &str , number: u64 ) -> Value {
 }
 
 /// Signs in with a link, with keys of its own.
-fn new_browser( host: &Host , link: &Value ) -> ( Browser , Keys ) {
+pub( super ) fn new_browser( host: &Host , link: &Value ) -> ( Browser , Keys ) {
 	let ( mut browser , mut device ) = ( Browser::default() , Keys::new( "device" ) );
 	let input = json!( { "link": link[ "link" ] , "device": device.device() } );
 	browser.send( host , "links.use" , &input ).unwrap();
@@ -98,7 +104,7 @@ fn new_browser( host: &Host , link: &Value ) -> ( Browser , Keys ) {
 }
 
 impl Browser {
-	fn start( &mut self , host: &Host ) {
+	pub( super ) fn start( &mut self , host: &Host ) {
 		let me = self.send( host , "session.me" , &json!( {} ) ).unwrap();
 		self.csrf = me[ "csrf" ].as_str().unwrap().to_owned();
 	}
@@ -122,7 +128,7 @@ impl Owner {
 		( Self { browser , key , account: account_id , device , recovery , list } , input )
 	}
 
-	fn set_up( host: &Host ) -> Self {
+	pub( super ) fn set_up( host: &Host ) -> Self {
 		let ( mut owner , input ) = Self::prepare( host );
 		owner.finish( host , &input ).unwrap();
 		owner
@@ -134,7 +140,7 @@ impl Owner {
 	}
 
 	/// The list that comes next, with these holders.
-	fn next( &self , holders: &[ &Keys ] ) -> Value {
+	pub( super ) fn next( &self , holders: &[ &Keys ] ) -> Value {
 		let mut list = self.list.clone();
 		list[ "number" ] = ( list[ "number" ].as_u64().unwrap() + 1 ).into();
 		list[ "previous" ] = hash_text( &self.list.to_string() ).into();
@@ -142,7 +148,23 @@ impl Owner {
 		list
 	}
 
-	fn save( &mut self , host: &Host , input: &Value ) -> String {
+	/// The next list with a new owner secret, and everything that has to come with it.
+	pub( super ) fn renewed(
+		&self ,
+		key: &SignKey ,
+		holders: &[ &Keys ] ,
+		records: &Value ,
+	) -> ( Value , Value ) {
+		let mut list = self.next( holders );
+		list[ "sign" ] = text_of( key.public().as_bytes() ).into();
+		list[ "key_number" ] = ( list[ "key_number" ].as_u64().unwrap() + 1 ).into();
+		let old = json!( { "id": self.account , "number": 1 , "key": SEALED } );
+		let accounts = json!( [ old , account( key , &self.account , 2 ) ] );
+		let input = signed( &self.key , &list , records , &accounts );
+		( list , input )
+	}
+
+	pub( super ) fn save( &mut self , host: &Host , input: &Value ) -> String {
 		code( self.browser.send( host , "owner.save" , input ) )
 	}
 }
@@ -221,10 +243,14 @@ fn setup_saves_the_first_list() {
 	let want = json!( {
 		"device": owner.device.id ,
 		"holder": { "id": owner.device.id , "key": SEALED , "anchor": null } ,
+		"holders": found[ "holders" ] ,
 		"versions": [ { "text": good[ "list" ] , "signature": good[ "signature" ] } ] ,
 		"accounts": [ { "id": owner.account , "number": 1 , "key": SEALED } ] ,
 	} );
 	assert_eq!( found , want );
+	let mut public: Vec<_> = [ &owner.device , &owner.recovery ].map( Keys::public ).into();
+	public.sort_by_key( |keys| keys[ "id" ].to_string() );
+	assert_eq!( found[ "holders" ] , json!( public ) );
 	let id: Uuid = owner.account.parse().unwrap();
 	let saved: Account =
 		host.people.database.view( |tx| tx.get( ACCOUNTS , id.as_bytes() ) ).unwrap().unwrap();
@@ -286,12 +312,11 @@ fn each_list_follows_the_one_before() {
 	assert_eq!( owner.save( &host , &input ) , "" );
 	assert_eq!( owner.save( &host , &input ) , "changed" );
 	owner.list = next;
-	let next = owner.next( &[ &owner.device , &owner.recovery , &other ] );
+	let next = owner.next( &[ &owner.device , &owner.recovery , &passkey , &other ] );
 	let input = signed( &owner.key , &next , &json!( [ other.record() ] ) , &nothing );
 	assert_eq!( owner.save( &host , &input ) , "" );
 	owner.list = next;
-	// The passkey is gone from the list, so nothing of it is left.
-	assert_eq!( ( host.count( OWNER_LISTS ) , host.count( HOLDERS ) ) , ( 3 , 3 ) );
+	assert_eq!( ( host.count( OWNER_LISTS ) , host.count( HOLDERS ) ) , ( 3 , 4 ) );
 	let read = |browser: &mut Browser , from: u64| {
 		let found = browser.send( &host , "owner.read" , &json!( { "from": from } ) ).unwrap();
 		found[ "versions" ].as_array().unwrap().len()
@@ -406,10 +431,11 @@ fn only_the_owner_has_an_owner_key() {
 	let other = Uuid::random();
 	let alex = Person { name: "Alex".to_owned() , setup_done: true , ..Person::default() };
 	host.people.database.update( |tx| tx.put( PEOPLE , other.as_bytes() , &alex ) ).unwrap();
-	let made = host.people.new_link( Some( other ) , None ).unwrap();
+	let made = host.people.new_link( Some( other ) , None , None ).unwrap();
 	let mut browser = Browser::default();
 	browser.send( &host , "links.use" , &json!( { "link": secret_of( &made.address ) } ) ).unwrap();
 	browser.start( &host );
+	// The device takes itself off, which needs no new secret.
 	let next = owner.next( &[ &owner.recovery ] );
 	let input = signed( &owner.key , &next , &json!( [] ) , &json!( [] ) );
 	assert_eq!( code( browser.send( &host , "owner.read" , &json!( {} ) ) ) , "not_allowed" );

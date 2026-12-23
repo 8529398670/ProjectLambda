@@ -3,8 +3,8 @@ use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 
 use super::device::Device;
-use super::links::{ OpensDocs , bad_link };
-use super::sessions::Session;
+use super::links::{ OpensDocs , bad_link , end_links_with_docs };
+use super::sessions::{ Session , end_session };
 use super::{ Account , People , SignedText , find_owner , read_person };
 use crate::encryption::Uuid;
 use crate::json::Json;
@@ -47,7 +47,7 @@ impl People {
 				return Err( bad_link().into() );
 			}
 			if let Ok( old ) = call.signed_in() {
-				tx.delete( SESSIONS , old.session.as_bytes() )?;
+				end_session( tx , old.session )?;
 			}
 			self.new_session( tx , id , &call.browser , Some( device.clone() ) , Some( holder ) )
 		} )?;
@@ -63,20 +63,22 @@ impl People {
 			}
 			let session: Option<Session> = tx.get( SESSIONS , signed_in.session.as_bytes() )?;
 			let holder = session.and_then( |session| session.holder );
-			owner::read( tx , signed_in.session , holder , from )
+			let is_signed_in =
+				|id: Uuid| Ok( tx.get::<Session>( SESSIONS , id.as_bytes() )?.is_some() );
+			owner::read( tx , signed_in.session , holder , from , is_signed_in )
 		} )
 	}
 
 	/// Saves a new version of the owner's list. Setup makes the first one.
-	pub( super ) fn change_owner( &self , person: Uuid , change: Change ) -> Result<()> {
+	pub( super ) fn change_owner( &self , signed_in: SignedIn , change: Change ) -> Result<()> {
 		self.database.update( |tx| {
-			if !read_person( tx , person )?.owner {
+			if !read_person( tx , signed_in.person )?.owner {
 				return Err( not_the_owner().into() );
 			}
 			if !owner::has_list( tx )? {
 				return Err( Failure::not_allowed( "This host has no owner key." ).into() );
 			}
-			save_owner( tx , person , change )
+			save_owner( tx , signed_in.person , Some( signed_in.session ) , change )
 		} )
 	}
 }
@@ -86,7 +88,13 @@ fn not_the_owner() -> Failure {
 }
 
 /// Saves a change of the list, together with whatever else the transaction does.
-pub( super ) fn save_owner( tx: &WriteTx , owner: Uuid , change: Change ) -> Result<()> {
+/// `own` is the session that asks, which may take itself off the list.
+pub( super ) fn save_owner(
+	tx: &WriteTx ,
+	owner: Uuid ,
+	own: Option<Uuid> ,
+	change: Change ,
+) -> Result<()> {
 	let is_device = |id: Uuid , seal: &str , sign: &str| {
 		let session: Option<Session> = tx.get( SESSIONS , id.as_bytes() )?;
 		Ok( session.is_some_and( |session| {
@@ -104,5 +112,8 @@ pub( super ) fn save_owner( tx: &WriteTx , owner: Uuid , change: Change ) -> Res
 		tx.put( ACCOUNTS , id.as_bytes() , &account )?;
 		Ok( true )
 	};
-	change.save( tx , is_device , put_public )
+	if change.save( tx , own , is_device , put_public )? {
+		end_links_with_docs( tx )?;
+	}
+	Ok( () )
 }

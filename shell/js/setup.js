@@ -12,7 +12,6 @@ const Setup = {
 			event.preventDefault();
 			Screen.busy( event.target.querySelector( "button" ) , () => this.showRecovery() );
 		} );
-		document.getElementById( "recovery-saved" ).addEventListener( "click" , ( event ) => Screen.busy( event.target , () => this.finish() ) );
 		document.getElementById( "passkey-later" ).addEventListener( "click" , () => location.replace( "/" ) );
 	},
 
@@ -24,8 +23,7 @@ const Setup = {
 
 	showRecovery() {
 		this.recovery ??= Crypt.random( 32 );
-		Recovery.show( this.recovery );
-		Screen.show( "recovery" );
+		Recovery.show( this.recovery , () => this.finish() );
 	},
 
 	async finish() {

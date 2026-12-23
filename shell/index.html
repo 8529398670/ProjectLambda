@@ -24,6 +24,7 @@
 	<script src="/_host/shell/js/passkey.js" defer></script>
 	<script src="/_host/shell/js/sign_in.js" defer></script>
 	<script src="/_host/shell/js/setup.js" defer></script>
+	<script src="/_host/shell/js/devices.js" defer></script>
 	<script src="/_host/shell/js/account.js" defer></script>
 	<script src="/_host/shell/js/home.js" defer></script>
 	<script src="/_host/shell/js/frame.js" defer></script>
@@ -122,7 +123,9 @@
 					<button id="recovery-save" type="button" class="btn btn-outline-secondary" data-i18n="recovery.save"></button>
 				</div>
 				<p class="alert alert-warning" data-i18n="recovery.warning"></p>
+				<p id="recovery-replaces" data-i18n="recovery.replaces" hidden></p>
 				<button id="recovery-saved" type="button" class="btn btn-primary w-100" data-i18n="recovery.saved"></button>
+				<button id="recovery-keep" type="button" class="btn btn-link w-100 mt-2" data-i18n="recovery.keep" hidden></button>
 			</div>
 		</section>
 
@@ -189,6 +192,14 @@
 							<button id="passkey-button" type="button" class="btn btn-primary"></button>
 						</div>
 					</div>
+				</div>
+			</div>
+			<div id="account-devices" class="card" hidden>
+				<div class="card-body">
+					<h2 class="h5" data-i18n="devices.heading"></h2>
+					<p data-i18n="devices.body"></p>
+					<ul id="devices-list" class="shell-devices"></ul>
+					<button id="devices-others" type="button" class="btn btn-outline-secondary mt-2" data-i18n="devices.others" hidden></button>
 				</div>
 			</div>
 			<div class="card">

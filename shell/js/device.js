@@ -24,8 +24,8 @@ const Device = {
 	// so that no older one is believed.
 	async remember( { number , hash } ) {
 		const saved = await this.read();
-		// Another tab may have signed out.
-		if ( !saved ) return;
+		// Another tab may have signed out, or have seen a newer one.
+		if ( !saved || saved.list?.number > number ) return;
 		delete saved.unproved;
 		await this.change( ( store ) => store.put( { ...saved , list: { number , hash } } , "current" ) );
 	},

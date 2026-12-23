@@ -73,8 +73,13 @@ const Shell = {
 
 	async showAccount( isLate ) {
 		Screen.show( "account" );
-		await Owner.open();
-		if ( !isLate() ) Account.showOwner();
+		// Devices can be ended even if this one cannot open docs.
+		try {
+			await Owner.open();
+			if ( !isLate() ) Account.showOwner();
+		} finally {
+			if ( !isLate() ) await Devices.show();
+		}
 	},
 
 	async openPage( path , isLate ) {
@@ -85,7 +90,10 @@ const Shell = {
 			this.showBar( opened.me.name , opened.app.name );
 			Screen.show( "page" );
 			document.title = opened.app.name;
-			return Page.show( opened );
+			Page.show( opened );
+			// The page does not wait for it, and works without.
+			Owner.open().catch( ( error ) => console.error( error ) );
+			return;
 		}
 		if ( !this.isRefusal( envelope.error.code ) ) throw new HostError( envelope.status , envelope.error );
 		if ( await this.findOut( path , isLate ) ) Screen.show( "nothing" );

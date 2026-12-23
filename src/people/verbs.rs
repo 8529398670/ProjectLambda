@@ -5,10 +5,11 @@ use anyhow::Result;
 use super::People;
 use super::device::Device;
 use super::links::OpensDocs;
+use super::sessions::Ends;
 use crate::json::Json;
 use crate::names;
-use crate::owner::Change;
-use crate::wire::{ Call , Failure , Input , Kind , Registry , Verb };
+use crate::owner::{ Change , read_id };
+use crate::wire::{ Call , Failure , Input , Kind , Registry , SignedIn , Verb };
 
 impl People {
 	/// Adds the verbs for signing in, for setup and for one's own session.
@@ -22,7 +23,14 @@ impl People {
 			changes ,
 			before_setup ,
 		};
-		let verbs: [ ( Verb , Do ); 10 ] = [
+		let verbs: [ ( Verb , Do ); 12 ] = [
+			( session( "devices.end" , true , false ) , |people , call , input| {
+				people.end_devices( call.signed_in()? , read_ends( input )? )?;
+				Ok( Json::Null )
+			} ) ,
+			( session( "devices.list" , false , false ) , |people , call , _| {
+				people.devices( call.signed_in()? )
+			} ) ,
 			( anyone( "holders.sign_in" , true ) , |people , call , input| {
 				people.sign_in_with_holder( input , call )
 			} ) ,
@@ -36,7 +44,7 @@ impl People {
 				people.read_owner( call.signed_in()? , input.optional_number( "from" )? )
 			} ) ,
 			( session( "owner.save" , true , false ) , |people , call , input| {
-				people.change_owner( call.signed_in()?.person , Change::read( input )? )?;
+				people.change_owner( call.signed_in()? , Change::read( input )? )?;
 				Ok( Json::Null )
 			} ) ,
 			(
@@ -50,8 +58,9 @@ impl People {
 			) ,
 			( session( "session.me" , false , true ) , |people , call , _| people.me( call ) ) ,
 			( session( "session.new_link" , true , false ) , |people , call , input| {
-				let person = call.signed_in()?.person;
-				Ok( people.new_link( Some( person ) , OpensDocs::read( input )? )?.into() )
+				let SignedIn { person , session } = call.signed_in()?;
+				let docs = OpensDocs::read( input )?;
+				Ok( people.new_link( Some( person ) , Some( session ) , docs )?.into() )
 			} ) ,
 			( session( "session.sign_out" , true , true ) , |people , call , _| people.sign_out( call ) ) ,
 			( session( "setup.finish" , true , true ) , |people , call , input| {
@@ -69,6 +78,18 @@ impl People {
 			registry.add( verb , move |call , input| run( &people , call , input ) );
 		}
 	}
+}
+
+/// Reads one device, or `others: true`.
+fn read_ends( input: &Input ) -> Result<Ends , Failure> {
+	let others = match input.value( "others" ) {
+		None => return Ok( Ends::One( read_id( input )? ) ) ,
+		Some( others ) => others ,
+	};
+	if input.value( "id" ).is_some() || *others != Json::from( true ) {
+		return Err( Failure::bad_input( "others" , "Give one id, or others as true." ) );
+	}
+	Ok( Ends::Others )
 }
 
 fn read_name( input: &Input , field: &str ) -> Result<String , Failure> {

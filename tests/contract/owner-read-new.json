@@ -12,6 +12,7 @@
     "result": {
       "device": "*",
       "holder": null,
+      "holders": [],
       "versions": [],
       "accounts": []
     }

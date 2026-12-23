@@ -92,7 +92,11 @@ for ( const [ name , { touch , ...viewport } ] of Object.entries( SIZES ) ) {
 			}
 			await page.goto( `${fresh.address}/_host/account` );
 			await page.locator( "#account-passkey" ).waitFor();
+			await page.locator( "#account-devices" ).waitFor();
 			await check( "account-open" );
+			await page.getByRole( "button" , { name: "Replace" } ).click();
+			await page.locator( "#recovery-keep" ).waitFor();
+			await check( "recovery-replace" );
 
 			const context = await browser.newContext( { viewport , hasTouch: touch } );
 			const closed = await context.newPage();
@@ -104,7 +108,13 @@ for ( const [ name , { touch , ...viewport } ] of Object.entries( SIZES ) ) {
 			await checkOf( closed , info )( "home-closed" );
 			await closed.locator( "#home-closed a" ).click();
 			await closed.locator( "#ways-account #ways" ).waitFor();
+			await closed.locator( "#devices-others" ).waitFor();
 			await checkOf( closed , info )( "account-closed" );
+			await page.goto( `${fresh.address}/_host/account` );
+			await page.locator( "#devices-others" ).click();
+			// A name can be this long.
+			await page.locator( "#devices-list p" ).nth( 3 ).evaluate( ( line , long ) => { line.textContent = long; } , LONG );
+			await check( "account-devices" );
 			await context.close();
 		} );
 

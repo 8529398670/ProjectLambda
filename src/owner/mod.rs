@@ -64,12 +64,19 @@ pub fn lets_in( tx: &Tx , sign_in: &SignIn<'_> ) -> Result<bool> {
 
 /// What a device needs to open the owner secret, or what the passkey or recovery key
 /// needs that signed it in: the sealed secret, the list from one version on, and the
-/// sealed keys of the accounts.
+/// sealed keys of the accounts. For a new secret it also needs the public keys of every
+/// holder, and `is_signed_in` tells which devices are gone.
 ///
 /// # Errors
 ///
 /// Those of the disk.
-pub fn read( tx: &Tx , device: Uuid , entered_with: Option<Uuid> , from: Option<u64> ) -> Result<Json> {
+pub fn read(
+	tx: &Tx ,
+	device: Uuid ,
+	entered_with: Option<Uuid> ,
+	from: Option<u64> ,
+	is_signed_in: impl Fn( Uuid ) -> Result<bool> ,
+) -> Result<Json> {
 	let mut holder = Json::Null;
 	for id in [ Some( device ) , entered_with ].into_iter().flatten() {
 		if let Some( found ) = tx.get::<HolderRecord>( HOLDERS , id.as_bytes() )? {
@@ -80,6 +87,17 @@ pub fn read( tx: &Tx , device: Uuid , entered_with: Option<Uuid> , from: Option<
 			] );
 			break;
 		}
+	}
+	let mut holders = Vec::new();
+	for ( place , found ) in tx.all::<HolderRecord>( HOLDERS )? {
+		let id = Uuid::from_slice( &place )?;
+		let gone = found.kind == HolderKind::Device && !is_signed_in( id )?;
+		holders.push( Json::object( [
+			( "id" , id.into() ) ,
+			( "box" , found.seal.into() ) ,
+			( "sign" , found.sign.into() ) ,
+			( "gone" , gone.into() ) ,
+		] ) );
 	}
 	let mut versions = Vec::new();
 	if let Some( from ) = from {
@@ -104,9 +122,19 @@ pub fn read( tx: &Tx , device: Uuid , entered_with: Option<Uuid> , from: Option<
 	Ok( Json::object( [
 		( "device" , device.into() ) ,
 		( "holder" , holder ) ,
+		( "holders" , Json::List( holders ) ) ,
 		( "versions" , Json::List( versions ) ) ,
 		( "accounts" , Json::List( accounts ) ) ,
 	] ) )
+}
+
+/// Whether something is on the list, so that it can open the owner secret.
+///
+/// # Errors
+///
+/// Those of the disk.
+pub fn is_holder( tx: &Tx , id: Uuid ) -> Result<bool> {
+	Ok( tx.get::<HolderRecord>( HOLDERS , id.as_bytes() )?.is_some() )
 }
 
 /// Whether setup has made a first version.

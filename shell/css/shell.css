@@ -152,6 +152,35 @@ body {
 	min-width: 0;
 }
 
+.shell-devices {
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.shell-devices li {
+	display: flex;
+	align-items: center;
+	gap: 0.75rem;
+	padding: 0.75rem 0;
+	border-top: 1px solid var(--host-border);
+}
+
+.shell-devices li > i {
+	flex: none;
+	color: var(--host-second);
+	font-size: 1.25rem;
+}
+
+.shell-devices .btn {
+	flex: none;
+}
+
+.shell-device-words {
+	flex: 1;
+	min-width: 0;
+}
+
 .shell-link {
 	font-family: var(--bs-font-monospace);
 	font-size: 0.875rem;

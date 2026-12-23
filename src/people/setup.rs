@@ -49,7 +49,7 @@ impl People {
 				public: None ,
 			};
 			tx.put( ACCOUNTS , account_id.as_bytes() , &account )?;
-			change.map_or( Ok( () ) , |change| save_owner( tx , owner , change ) )
+			change.map_or( Ok( () ) , |change| save_owner( tx , owner , None , change ) )
 		} );
 		if let Err( error ) = saved {
 			let id = instance.id;
