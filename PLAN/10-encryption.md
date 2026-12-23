@@ -24,14 +24,14 @@ Post-quantum: every wrap to a public key uses a hybrid of X25519 and ML-KEM-768 
   - **End-to-end**: only members’ devices hold the key, along with any API key or connector a member [has allowed](#keys-that-open-end-to-end-docs). A lambda on the host sees the doc only when a caller passes its key with that one call. One on a person’s own computer can open it with that computer’s [device keys](20-on-your-computer.md#end-to-end-docs). The key passes through the host’s memory to the sandbox and is never stored (see [Doc keys in lambda calls](#doc-keys-in-lambda-calls)).
   - **Host-readable**: the doc key is also wrapped with a host key, so schedules and triggers can open it. The host can read it, and the doc says so.
 - **New devices**: a [sign-in link](06-sign-in.md#sign-in-links) made on a device that is already signed in opens everything with one press. A passkey does the same without a link. Otherwise an existing device approves the new one with a QR code. A printed recovery key covers losing every device.
-- **Passkeys (optional)**: WebAuthn with the PRF extension gives each passkey a stable secret in the browser. A passkey counts as a device of its own: it has its own keys on the person’s device list, and the host keeps the private half, sealed with the passkey’s secret, which it never sees. So a passkey can approve a new browser without a second device.
+- **Passkeys (optional)**: WebAuthn with the PRF extension gives each passkey a stable secret in the browser. A passkey counts as a device of its own: it has its own keys on the person’s device list, made from the passkey’s secret each time, so they are stored nowhere and the host never sees them. So a passkey can approve a new browser without a second device.
 - **When a browser loses its keys**: Safari [deletes what a site has saved](https://webkit.org/tracking-prevention/) after 7 days of use without a tap or key press on that site, and anyone can clear their browser. The browser is then signed out as well, because its session is [tied to a key](#the-sealed-connection) that is gone. A passkey signs in and opens the docs again in one step, and so does a sign-in link from another device. A link that carries no keys only signs in, and end-to-end docs then need the recovery key.
 - **Offering a passkey**: the shell offers one the first time a person signs in, because docs are end-to-end by default. One kept in iCloud Keychain, or in another password manager that syncs, is already on the person’s other devices and comes back with that account. Apps added to the home screen are exempt from Safari’s rule.
 - **Not every passkey can do this**, and some browsers say yes when it does not work. So when a passkey is made, the shell asks it for its secret twice. Only if both answers are the same does it become a device with keys of its own. Otherwise it is used for signing in only, and the person is told that end-to-end docs in a new browser need another device or the recovery key. A passkey is never the only way in: there is also the recovery key, and [owner recovery](#owner-recovery) where it is on.
 - **Removing a member**: see [Key hierarchy](#key-hierarchy-and-instances) below. Old revisions stay under the old key.
 - **Routing metadata stays plaintext**: IDs, owner, collection, revision, timestamps. Doc bodies and file contents do not.
 - **Keys and tokens that the owner or an instance admin enters** are not sealed. They are plain text in the `config.yaml` files on the host (see [Keys and tokens](24-config-reference.md#keys-and-tokens)), and encrypted in every backup.
-- **Search and query:** the host can query the body of a host-readable doc, but only the routing metadata of an end-to-end doc. Searching end-to-end bodies happens in the browser, over an index the shell keeps encrypted.
+- **Search and query:** the host can query the body of a host-readable doc, but only the routing metadata of an end-to-end doc. Searching end-to-end bodies happens in the browser, over the docs themselves, of which the shell keeps an encrypted copy.
 - **Actions**, which make undo possible, hold old values, so they are sealed like the doc they belong to: with its key for an end-to-end doc, and as a host record otherwise (see [Actions](12-undo-and-history.md#actions)).
 - **Data saved for working offline** is sealed on the device with a key that the browser keeps. End-to-end docs stay under their own keys there too (see [Offline](13-offline.md#working-offline)).
 - **Lambdas on a person’s computer** are sent and stored as encrypted packages: XChaCha20-Poly1305 with one random key per version, and a SHA-512 of the contents. The host keeps the package key as a host record. It seals the key to the helper’s public key for each run (see [Encrypted until it runs](20-on-your-computer.md#encrypted-until-it-runs)).
@@ -102,10 +102,10 @@ The keys use published standards and drafts, so any language can work with them.
 
 | Where | Library | Notes |
 | --- | --- | --- |
-| Host (Rust) | `chacha20poly1305` 0.11, `blake2` 0.11 and `ed25519-dalek` 3.0, plus X-Wing from libsodium 1.0.22, built into the binary | The `x-wing` crate agrees with it in every test, but has never been independently audited |
-| Browser (WebAssembly) | libsodium.js 0.8.4 | This is the C library compiled to WebAssembly. X-Wing is built in |
+| Host (Rust) | `chacha20poly1305` 0.11, `blake2` 0.11, `ed25519-dalek` 3.0 and `x-wing` 0.1.1 | All Rust, so the host has no C code and no `unsafe` of its own. The `x-wing` crate has never been independently audited, but it agrees with libsodium in every test, and libsodium is always the other side of each exchange with a browser |
+| Browser (WebAssembly) | libsodium.js 0.8.4, and WebCrypto for Ed25519 | The first is the C library compiled to WebAssembly, with X-Wing built in. WebCrypto can keep a signing key that no script can copy |
 | C | libsodium 1.0.22 | The first version with X-Wing |
-| Rust elsewhere | `x-wing` 0.1.1, `chacha20poly1305` 0.11, `ed25519-dalek` 3.0, `blake2` 0.11 | The `x-wing` crate says it has never been independently audited. Prefer libsodium from Rust where that matters |
+| Rust elsewhere | `x-wing` 0.1.1, `chacha20poly1305` 0.11, `ed25519-dalek` 3.0, `blake2` 0.11 | The `x-wing` crate says it has never been independently audited. Where that matters, libsodium can be used from Rust |
 | Rust as WebAssembly | The same crates, built for `wasm32-wasip1` | For lambdas on the WebAssembly runner |
 
 - **Result**: these four, and Go’s own library, agreed with each other in every pairing, in both directions, over five rounds of random keys. The test covered X-Wing, XChaCha20-Poly1305, Ed25519 and keyed BLAKE2b. Changed ciphertexts, associated data and messages were refused, or for X-Wing gave a different secret, as it should.
@@ -122,7 +122,7 @@ There are two key trees, and they follow the same nesting as the data: owner, in
 | Host | `secret.key` | none | Nothing is sealed with it directly; only subkeys |
 | Host records | A BLAKE2b subkey of `secret.key`; seals the host’s own database of people, devices, sessions and apps | none | Kept apart from every instance’s data |
 | Instance | Instance root key, a BLAKE2b subkey of `secret.key`; seals that instance’s own database | none | One instance’s key cannot open another’s database. A request’s scope comes from its credential, so it reaches one instance only |
-| Owner | none | Owner key pair (X25519 + ML-KEM-768), wrapped for each of the owner’s devices and passkeys, and for the owner’s recovery key | One sign-in opens every account under it, and no account can open another |
+| Owner | none | Owner key: one secret that gives a signing key and the key that seals the owner’s own accounts, wrapped for each of the owner’s devices and passkeys, and for the owner’s recovery key | One sign-in opens every account under it, and no account can open another |
 | User | none | User key pair (X25519 + ML-KEM-768), wrapped once for each of the user’s devices, and for the owner key with [owner recovery](#owner-recovery) | A new device needs one wrap, not one per doc |
 | Group | none | Group key, wrapped for each member’s user key | Joining a group = one wrap. Leaving = a new group key |
 | Doc and file | Host key wrap, only on host-readable docs | Doc key, wrapped by a subkey for its collection, which BLAKE2b makes from the group key, or from the user key for a doc that only one person has. A key can therefore be given one collection without the rest. The key of an attached file is wrapped by its doc’s key. An end-to-end drop box also has its own key pair (X25519 + ML-KEM-768), with the private key wrapped the same way | One leaked doc key opens one doc |
@@ -160,7 +160,8 @@ It also delivers the shell’s code, so it could in theory change that code (see
 
 A call that carries a doc key is a **keyed call**. Nothing readable from it is written to disk, by these rules:
 
-- **On the way**: the shell seals the keys and the input to the host’s public key, with the same hybrid sealed box as everything else, and the host seals the result, and anything it sends live, to a one-time key from the shell. Cloudflare carries the call but cannot read it.
+- **On the way**: the keys, the input, the result and anything sent live go through the [sealed connection](#the-sealed-connection). Cloudflare carries the call but cannot read it.
+- **Which docs**: the page names them for each call, and the shell adds their keys and a [permit](11-access-and-sharing.md#lambda-write-rights). The host opens and seals the docs for the lambda, which gets the contents and never a key.
 - **Queue and retries**: the input and the keys wait in memory only, and are wiped when the call ends, including its retries. If the host restarts first, the call fails with an error and the caller sends it again. A keyed call is never saved to run later.
 - **Saved results**: a job’s result, or a result kept for an idempotency key, is sealed to the caller’s public user key before it is saved. The shell opens it. A caller with no user key, such as a view link, can only wait for the result, and it is not saved.
 - **Logs**: the host keeps only the lambda, caller, times, status and error code. Log lines, stderr, error messages, progress text and stream chunks go live to the caller and are not saved.
@@ -184,7 +185,7 @@ An API key or Claude connector can open the end-to-end docs of the account it be
 
 ## The owner key
 
-One key pair sits above every account. With it, the owner signs in once and opens everything of theirs, and can get a locked-out person back in, while the host still cannot read an end-to-end doc.
+One key sits above every account. With it, the owner signs in once and opens everything of theirs, and can get a locked-out person back in, while the host still cannot read an end-to-end doc.
 
 - **Where it is kept**: the owner’s browser makes it when the host is [set up](23-operations.md#setting-up-the-host), and wraps it for each of the owner’s devices and passkeys and for the owner’s recovery key. The host stores only those wraps, which it cannot open.
 - **What it opens**: the user key of each of the [owner’s own accounts](07-people-and-permissions.md#the-owners-own-accounts), and of each person with [owner recovery](#owner-recovery) on. That is one wrap for each account, however many docs it has.

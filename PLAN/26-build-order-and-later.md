@@ -85,6 +85,8 @@ The wire format, the envelope and the algorithm ID byte are in place from here o
 
 ### 2. Private docs
 
+The detailed plan is in [steps/2.md](steps/2.md).
+
 - **Host**: [end-to-end docs](10-encryption.md#data-keys-and-e2ee) as the default, the [owner key](10-encryption.md#the-owner-key) with a passkey and a printed recovery key, sign-in links that open docs, the [sealed connection](10-encryption.md#the-sealed-connection), and [keyed calls](10-encryption.md#doc-keys-in-lambda-calls). Also [queries](09-data.md#collections-and-queries) and indexes, because the host and the browser have to answer them alike, the rest of the [doc verbs](09-data.md#data-without-versions) that change a small part, and the screen that lists sessions and devices.
 - **TodoBoard**: the same board, now end-to-end, with search in the browser.
 - **Done when**: a copy of the host’s disk and its `secret.key` shows no card text, a second device opens everything from one link, the recovery key alone gets everything back, and a board of 500 cards feels no slower than the existing TodoBoard in the same browser.
@@ -149,3 +151,10 @@ One app at a time with the temporary tools, starting with the smallest. Each old
 | Using step 1 | A page could not undo the step that opened a panel, so Back did nothing once | `page.go` has `back` ([Views](steps/1.md#views)) |
 | Using step 1 | A locked page can reach other sites through WebRTC in Chrome and Safari, and no policy stops it | It is written down as a gap, and importing a page points it out ([Threat model](16-threat-model.md)) |
 | Using step 1 | On a touch screen, the field for a sign-in link was small enough that an iPhone zooms in on it. The browser tests looked at no layout | Every screen is checked at five sizes in three browsers, so no step waits for the owner to try a device ([How each step goes](#how-each-step-goes)) |
+| Planning step 2 | The browser cannot keep an X-Wing key that no script can copy, and Safari’s signatures differ each time | The key is sealed by one that cannot be copied, and signatures are only ever checked by verifying ([Sealed and signed bytes](steps/2.md#sealed-and-signed-bytes)) |
+| Planning step 2 | libsodium’s X-Wing in the host would need C code and `unsafe`, and is as new as the Rust crate | The host uses the `x-wing` crate. The browser keeps libsodium, so each side checks the other ([Key libraries](10-encryption.md#key-libraries)) |
+| Planning step 2 | The owner key had no way to sign, and the host could have sealed keys of its own making to a public key | One owner secret gives a signing key and a sealing key ([Keys](steps/2.md#keys)) |
+| Planning step 2 | A lasting right for a lambda would let a dishonest host write in its name at any time | A page’s call carries a permit for that call only ([Lambda write rights](11-access-and-sharing.md#lambda-write-rights)) |
+| Planning step 2 | A lambda does not need the keys of docs, because the host opens them for its verbs | It gets contents only, and its code is the same for both modes ([Keyed calls](steps/2.md#keyed-calls)) |
+| Planning step 2 | A passkey’s own secret can give a signing key | A passkey and the recovery key both sign in by themselves, and the host needs no WebAuthn code until step 5 ([Getting in](steps/2.md#getting-in)) |
+| Planning step 2 | The host and a browser sort text and add up numbers in different ways | The order, folding and arithmetic are written down, and both run the same cases ([Rules for both sides](steps/2.md#rules-for-both-sides)) |

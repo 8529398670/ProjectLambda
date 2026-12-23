@@ -1,6 +1,6 @@
 # Self-hosted serverless host plan
 
-Updated Dec 22, 2026
+Updated Dec 23, 2026
 
 The plan is in parts, in reading order. Each part’s files share a first digit, so a new file can join a part without renumbering the rest.
 
@@ -77,3 +77,4 @@ Every setting in one place, and what was carried over from existing projects.
 | --- | --- |
 | [Build order and later](26-build-order-and-later.md) | [The two test apps](26-build-order-and-later.md#the-two-test-apps), [How each step goes](26-build-order-and-later.md#how-each-step-goes), [Code style](26-build-order-and-later.md#code-style), [Models and effort](26-build-order-and-later.md#models-and-effort), [Build order](26-build-order-and-later.md#build-order), [Later](26-build-order-and-later.md#later), [Findings](26-build-order-and-later.md#findings) |
 | [Step 1: Smallest working host](steps/1.md) | [Scope](steps/1.md#scope), [Code layout](steps/1.md#code-layout), [Wire format](steps/1.md#wire-format), [Sealed bytes](steps/1.md#sealed-bytes), [Pieces in build order](steps/1.md#pieces-in-build-order), [On the EliteDesk and through the tunnel](steps/1.md#on-the-elitedesk-and-through-the-tunnel), [Only the owner can do](steps/1.md#only-the-owner-can-do), [Checklist for done](steps/1.md#checklist-for-done), [Progress](steps/1.md#progress) |
+| [Step 2: Private docs](steps/2.md) | [Scope](steps/2.md#scope), [Keys](steps/2.md#keys), [Sealed and signed bytes](steps/2.md#sealed-and-signed-bytes), [Getting in](steps/2.md#getting-in), [The sealed connection](steps/2.md#the-sealed-connection), [End-to-end docs](steps/2.md#end-to-end-docs), [Queries](steps/2.md#queries), [Keyed calls](steps/2.md#keyed-calls), [Pieces in build order](steps/2.md#pieces-in-build-order), [Only the owner can do](steps/2.md#only-the-owner-can-do), [Checklist for done](steps/2.md#checklist-for-done), [Progress](steps/2.md#progress) |

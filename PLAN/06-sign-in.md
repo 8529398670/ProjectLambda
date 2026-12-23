@@ -30,6 +30,7 @@ No page is public except through a view link or a send link. Signing in works as
 - **On another device of your own**: My account has “Sign in on another device”, which shows the link with Copy, Share and a QR code. It works once, within 30 minutes. The owner’s opens all of [their own accounts](07-people-and-permissions.md#the-owners-own-accounts).
 - **For someone else**: a [new sign-in link](08-everyday-management.md#helping-someone-who-is-stuck) from an admin signs the person in, and leaves end-to-end docs shut. A [restore link](10-encryption.md#owner-recovery) from the owner opens them as well.
 - **Made by a command or an API key**: it only signs in, because neither has the keys to the docs. A passkey or the recovery key then opens them.
+- **Without a link**: a passkey that can hold keys and the recovery key each sign in and open the docs by themselves (see [Getting in](steps/2.md#getting-in)).
 - **Treat it like a key.** Whoever opens a link first and presses the button gets the account, and the docs if the link carries them. So links work once and end soon, and each use sends a notification to the person’s other devices.
 
 ## On the home screen

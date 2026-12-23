@@ -38,7 +38,8 @@ Changing a default affects only docs made afterwards, except that [encryption](1
 - **Permissions come first**: results, counts and totals include only docs the caller can read.
 - **No index**: a query on a field with no index still works by reading each doc, up to 10,000 docs by default. Past that it fails with an error that names the field to index.
 - **One collection at a time.** There are no joins and no SQL. A lambda that needs two collections makes two queries.
-- **End-to-end docs**: the shell runs the same query in the browser and answers in the same shape. The first search on a new device has to download the docs to build its index. A lambda cannot search inside end-to-end docs. When a collection holds both kinds, the client library joins the two sets of results.
+- **End-to-end docs**: the shell runs the same query in the browser and answers in the same shape. The first search on a new device has to download the docs to build its index. A lambda can query only the end-to-end docs that came with its call. When a collection holds both kinds, the client library joins the two sets of results.
+- **The exact rules**, such as how texts are ordered and compared, are in [Queries](steps/2.md#queries).
 - Indexes of host-readable docs are sealed on disk like the docs, and the host opens them in memory to use them.
 
 ### Collections that only lambdas write
