@@ -2,8 +2,10 @@
 
 mod fields;
 pub mod paths;
+mod permits;
 mod query;
 mod read;
+mod reader;
 mod sealed;
 mod space;
 #[ cfg( test ) ]
@@ -184,6 +186,7 @@ fn doc_key( instance: &Instance , doc: Uuid , meta: &Meta ) -> Result<DocKey> {
 	unwrap_doc_key( &instance.keys.doc_keys , doc , &wrapped ).context( "the key of a doc" )
 }
 
+/// What is in a host-readable doc.
 fn read_data(
 	tx: &Tx ,
 	instance: &Instance ,
@@ -194,7 +197,11 @@ fn read_data(
 	let sealed = tx.body( &doc_place( collection , doc ) )?.context( "a doc has no body" )?;
 	let key = doc_key( instance , doc , meta )?;
 	let body = open_body( &key , doc , meta.revision , &sealed ).context( "the body of a doc" )?;
-	match Json::parse( &body ) {
+	parse_body( &body )
+}
+
+fn parse_body( body: &[ u8 ] ) -> Result<Object> {
+	match Json::parse( body ) {
 		Ok( Json::Object( data ) ) => Ok( data ) ,
 		_ => anyhow::bail!( "the body of a doc is not an object" ) ,
 	}

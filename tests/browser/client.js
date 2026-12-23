@@ -1,6 +1,7 @@
 // A browser without a window: the shell's own files, running in Node. What it sends
 // is sealed by the same lines that seal it in a browser.
 import { readFile } from "node:fs/promises";
+import { request } from "node:http";
 import { createRequire } from "node:module";
 import path from "node:path";
 import vm from "node:vm";
@@ -22,6 +23,24 @@ const load = new Function( "Text" , "navigator" , "fetch" , `${files.join( "\n" 
 const Page = { send: ( page , request ) => Transport.ask( { ...request , key: page.key } ) , renew: async () => null };
 return { Device , Connection , Transport , Owner , Keys , Docs , Store };` );
 
+// fetchOnce is fetch with a line of its own for each request. Node's own keeps lines open,
+// and they are no good after the host was started again.
+function fetchOnce( address , { method = "GET" , headers , body } ) {
+	return new Promise( ( resolve , reject ) => {
+		const sent = request( address , { method , headers , agent: false } , async ( answer ) => {
+			try {
+				const parts = [];
+				for await ( const part of answer ) parts.push( part );
+				resolve( new Response( Buffer.concat( parts ) , { status: answer.statusCode , headers: Object.entries( answer.headersDistinct ).flatMap( ( [ name , values ] ) => values.map( ( value ) => [ name , value ] ) ) } ) );
+			} catch ( error ) {
+				reject( error );
+			}
+		} );
+		sent.on( "error" , reject );
+		sent.end( body );
+	} );
+}
+
 export class Client {
 	// open makes one for a host. `place` is where it really is, if that is not its
 	// address.
@@ -29,10 +48,7 @@ export class Client {
 		const client = new Client();
 		client.cookie = "";
 		const go = async ( to , options = {} ) => {
-			const headers = { ...options.headers , Origin: address , Cookie: client.cookie };
-			const send = () => fetch( place + to , { ...options , headers } );
-			// Its lines to the host are no good after the host was started again.
-			const answer = await send().catch( send ).catch( send ).catch( send );
+			const answer = await fetchOnce( place + to , { ...options , headers: { ...options.headers , Origin: address , Cookie: client.cookie } } );
 			client.cookie = answer.headers.get( "Set-Cookie" )?.split( ";" )[ 0 ] ?? client.cookie;
 			return answer;
 		};
@@ -81,7 +97,7 @@ export class Client {
 
 	// answer gives what a page gets for a request.
 	answer( page , request ) {
-		if ( request.verb.startsWith( "docs." ) ) return this.Docs.answer( page , request );
+		if ( request.verb.startsWith( "docs." ) || request.input?.docs ) return this.Docs.answer( page , request );
 		return this.ask( { ...request , key: page.key } );
 	}
 

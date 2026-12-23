@@ -127,6 +127,10 @@ export class TestHost {
 			await writeFile( place , ( await readFile( place , "utf8" ) ).replace( from , to ) );
 		}
 		await this.launch();
+		// A message on the old connection could be one that the host took before it stopped,
+		// and the shell does not send such a message again.
+		const { Connection } = this.client;
+		if ( Connection.current ) Connection.end( Connection.current );
 	}
 
 	async launch() {

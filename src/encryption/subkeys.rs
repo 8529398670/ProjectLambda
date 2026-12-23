@@ -81,6 +81,14 @@ impl DocKey {
 	pub fn random() -> Self {
 		Self( Key::random() )
 	}
+
+	/// Takes one that a device opened for a lambda. The bytes are wiped.
+	#[ must_use ]
+	pub fn read( mut raw: Vec<u8> ) -> Option<Self> {
+		let key = raw.as_slice().try_into().ok().map( |raw| Self( Key( raw ) ) );
+		raw.zeroize();
+		key
+	}
 }
 
 /// Seals the messages of one connection that go one way.

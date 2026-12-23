@@ -32,6 +32,8 @@
       "key_ends": "*",
       "text": {},
       "collections": "*",
+      "repo": "test",
+      "lambdas": "*",
       "me": {
         "id": "*",
         "name": "Sam",

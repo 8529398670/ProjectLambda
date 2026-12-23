@@ -44,6 +44,12 @@ const Keys = {
 		return key.collections.get( collection );
 	},
 
+	// boxOf gives the pair that a lambda seals the keys of new docs to.
+	boxOf( key ) {
+		key.box ??= Crypt.boxPair( Crypt.subkey( key.own , "account.box" ) );
+		return key.box;
+	},
+
 	forget() {
 		Object.assign( this , { from: null , made: null } );
 	},

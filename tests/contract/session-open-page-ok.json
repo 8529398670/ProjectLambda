@@ -36,6 +36,8 @@
         "title": "Start"
       },
       "collections": "*",
+      "repo": "test",
+      "lambdas": "*",
       "me": {
         "id": "*",
         "name": "Sam",

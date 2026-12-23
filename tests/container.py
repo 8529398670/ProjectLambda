@@ -76,6 +76,7 @@ def start( folder ):
 		"--read-only" , "--tmpfs" , "/tmp:rw,noexec,nosuid,nodev,size=64m" ,
 		"--cap-drop" , "ALL" , "--security-opt" , "no-new-privileges:true" ,
 		"--memory" , "512m" , "--memory-swap" , "512m" , "--cpus" , "1" , "--pids-limit" , "128" ,
+		"--ulimit" , "core=0" ,
 		IMAGE ,
 	)  # fmt: skip
 	for _ in range( 100 ):
@@ -109,9 +110,10 @@ def try_todo( browser ):
 	for number , title in enumerate( ( "Milk" , "Bread" ) , start=1 ):
 		data = { "title": title , "list": "todo" , "order": number , "done": False }
 		browser.send( "docs.create" , path="/todo" , input={ "collection": "cards" , "data": data } )
-	given = { "lambda": "lambdas/sort-list" , "input": { "list": "todo" , "by": "title" } }
-	# A lambda cannot open these cards yet, so it finds none.
-	return check( "sorting a list" , browser.send( "lambdas.call" , path="/todo" , input=given ) , { "moved": 0 } )
+	where = { "field": "list" , "op": "is" , "value": "todo" }
+	docs = [ { "collection": "cards" , "where": where , "change": True } ]
+	given = { "lambda": "lambdas/sort-list" , "input": { "list": "todo" , "by": "title" } , "docs": docs }
+	return check( "sorting a list" , browser.send( "lambdas.call" , path="/todo" , input=given ) , { "moved": 2 } )
 
 
 def try_lambdas( browser ):

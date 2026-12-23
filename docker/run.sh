@@ -120,6 +120,7 @@ docker run --detach \
 	--cpus "$docker_cpus" \
 	--cpu-shares 512 \
 	--pids-limit "$docker_pids" \
+	--ulimit core=0 \
 	--log-opt max-size=10m \
 	--log-opt max-file=3 \
 	"$image:latest" >/dev/null

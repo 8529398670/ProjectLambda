@@ -2,7 +2,8 @@ use anyhow::Result;
 
 use super::fields::read_chosen;
 use super::paths::Path;
-use super::read::{ STEP , say_closed , show , size_of };
+use super::read::{ STEP , say_closed , size_of };
+use super::reader::Reader;
 use super::{ Docs , Meta , collection , doc_place , may , read_data };
 use crate::collections::Collection;
 use crate::encryption::Uuid;
@@ -24,9 +25,8 @@ impl Docs {
 		let collection = collection( reach , &instance , input , Access::Read )?;
 		let chosen = read_chosen( input )?;
 		let query = Query::read( input , &collection.indexes.text )?;
-		let shows = |tx: &Tx , found , closed| {
-			let page =
-				self.page( tx , &instance , &collection , &query , found , chosen.as_deref() )?;
+		let shows = |reader: &Reader , found , closed| {
+			let page = self.page( reader , &query , found , chosen.as_deref() )?;
 			Ok( Json::object( page.into_iter().chain( say_closed( closed ) ) ) )
 		};
 		let used = query.fields();
@@ -36,28 +36,31 @@ impl Docs {
 			return instance.database.view( |tx| {
 				let mut docs = all_docs( tx , collection.id )?;
 				docs.retain( |( _ , meta )| may( reach.account , meta , Access::Read ) );
-				let all = docs.len();
-				docs.retain( |( _ , meta )| has_record( meta ) );
-				let closed = ( all - docs.len() ) as u64;
 				if let Some( field ) = unknown
 					&& docs.len() > MOST_OPENED
 				{
 					return Err( Failure::needs_index( &field.to_string() ).into() );
 				}
-				let mut run = query.start();
+				let ( mut run , mut closed ) = ( query.start() , 0 );
+				let reader = Reader::new( tx , &instance , collection.id , call );
 				for ( doc , meta ) in docs {
-					let data = match unknown {
-						Some( _ ) => read_data( tx , &instance , collection.id , doc , &meta )? ,
-						None => Object::new() ,
+					let data = if unknown.is_some() || meta.sealed.is_some() {
+						reader.data( doc , &meta )?
+					} else {
+						Some( Object::new() )
 					};
-					run.take( doc , &data )?;
+					match data {
+						Some( data ) => run.take( doc , &data )? ,
+						None => closed += 1 ,
+					}
 				}
-				shows( tx , run.finish() , closed )
+				shows( &reader , run.finish() , closed )
 			} );
 		}
 		loop {
 			let load = |tx: &Tx| load( tx , &collection );
 			let work = |tx: &Tx , entries: &Entries<Meta>| {
+				let reader = Reader::new( tx , &instance , collection.id , call );
 				let mut run = query.start();
 				for ( doc , entry ) in entries {
 					if may( reach.account , &entry.about , Access::Read ) {
@@ -66,13 +69,17 @@ impl Docs {
 				}
 				let mut closed = 0;
 				if Collection::state( tx , collection.id )?.has_sealed {
-					for ( _ , meta ) in all_docs( tx , collection.id )? {
-						let hides =
-							may( reach.account , &meta , Access::Read ) && !has_record( &meta );
-						closed += u64::from( hides );
+					for ( doc , meta ) in all_docs( tx , collection.id )? {
+						if has_record( &meta ) || !may( reach.account , &meta , Access::Read ) {
+							continue;
+						}
+						match reader.data( doc , &meta )? {
+							Some( data ) => run.take( doc , &data )? ,
+							None => closed += 1 ,
+						}
 					}
 				}
-				shows( tx , run.finish() , closed )
+				shows( &reader , run.finish() , closed )
 			};
 			if let Some( answer ) =
 				self.indexes.read( collection.id , &instance.database , load , work )?
@@ -86,9 +93,7 @@ impl Docs {
 	/// Opens the docs that were found, as many as fit in one answer.
 	fn page(
 		&self ,
-		tx: &Tx ,
-		instance: &Instance ,
-		collection: &Collection ,
+		reader: &Reader ,
 		query: &Query ,
 		found: Found ,
 		chosen: Option<&[ Path ]> ,
@@ -97,9 +102,9 @@ impl Docs {
 		let mut last = None;
 		let mut more = found.more;
 		for place in &found.places {
-			let at = doc_place( collection.id , place.doc );
-			let meta: Meta = tx.get( DOC_META , &at )?.expect( "it was just found" );
-			let doc = show( tx , instance , collection.id , place.doc , &meta , chosen )?;
+			let at = doc_place( reader.collection , place.doc );
+			let meta: Meta = reader.tx.get( DOC_META , &at )?.expect( "it was just found" );
+			let doc = reader.show( place.doc , &meta , chosen )?.expect( "it was just open" );
 			size += size_of( &doc );
 			// A page has at least one doc, or the caller would not get on.
 			if size > self.settings.limits.call && !items.is_empty() {

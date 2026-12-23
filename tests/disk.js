@@ -21,10 +21,38 @@ async function use( host , marker ) {
 	await doc( "docs.delete" , { id: `${id}-gone` } );
 	const { items } = await doc( "docs.query" , { where: { field: "note" , op: "is" , value: `${marker} 3` } , search: { text: marker , fields: [ "title" ] } } );
 	if ( items.length !== 1 ) throw new Error( "the docs were not saved" );
+	await call( host , page , marker , id );
 	// What goes wrong can end up in a log.
 	const failed = await doc( "docs.set" , { id: `${id}-none` , fields: { title: `${marker} 5` } } ).catch( ( error ) => error );
 	if ( !( failed instanceof Error ) ) throw new Error( "a doc was changed that is not there" );
 }
+
+// call has the marker in all that goes to a lambda and comes from it.
+async function call( host , page , marker , id ) {
+	const run = ( lambda , input ) => host.client.answer( page , { verb: "lambdas.call" , input: { lambda , input , docs: [ { collection: "cards" , change: true , create: true } ] } } );
+	const card = ( verb , input ) => ( { verb , input: { collection: "cards" , ...input } } );
+	const { result , error } = await run( "lambdas/docs" , { note: `${marker} 6` , requests: [
+		card( "docs.query" , { where: { field: "note" , op: "is" , value: `${marker} 3` } } ),
+		card( "docs.set" , { id , fields: { lambda: `${marker} 7` } } ),
+		card( "docs.create" , { id: `${id}-made` , data: { title: `${marker} 8` } } ),
+		card( "docs.create" , { id: `${id}-made` , data: { title: `${marker} 9` } } ),
+	] } );
+	const codes = result?.answers.map( ( { error } ) => error?.code ?? "" ).join();
+	if ( codes !== ",,,id_taken" ) throw new Error( `the lambda did not work: ${error?.message ?? codes}` );
+	const own = JSON.stringify( { error: { code: codeOf( marker ) , message: `${marker} 10` , details: { more: `${marker} 11` } } } );
+	const stderr = `${marker} 12\n`;
+	for ( const [ input , want ] of [
+		[ { stdout: own , stderr } , codeOf( marker ) ],
+		[ { stdout: `${marker} 13` , stderr } , "bad_lambda_answer" ],
+		[ { stdout: own.slice( 1 ) , stderr , signal: 11 } , "lambda_failed" ],
+	] ) {
+		const { error } = await run( "lambdas/play" , input );
+		if ( error?.code !== want ) throw new Error( `the lambda ended with ${error?.code}` );
+	}
+}
+
+// codeOf gives the code of an error that a lambda makes up.
+const codeOf = ( marker ) => marker.toLowerCase().replace( "-" , "_" );
 
 async function filesIn( folder ) {
 	const found = await readdir( folder , { recursive: true , withFileTypes: true } );
@@ -52,7 +80,8 @@ for ( const [ marker , isReadable ] of [ [ HIDDEN , false ] , [ SHOWN , true ] ]
 	try {
 		await use( host , marker );
 		const { log , files , records } = await leftBy( host );
-		check( `${marker}: not in the log` , !log.includes( marker ) );
+		// The log has what a lambda says about docs that the host can read.
+		check( `${marker}: ${isReadable ? "in" : "not in"} the log` , [ marker , codeOf( marker ) ].every( ( text ) => log.includes( text ) === isReadable ) );
 		check( `${marker}: not in the files` , files.length > 0 && !files.includes( marker ) );
 		// An ID is known to the host in both modes, so this shows that the search works.
 		check( `${marker}: the records are open` , records.includes( marker.toLowerCase() ) );

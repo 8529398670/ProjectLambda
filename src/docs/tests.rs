@@ -1,5 +1,6 @@
 use std::collections::BTreeSet;
 use std::fs;
+use std::sync::Mutex;
 use std::thread;
 use std::time::Duration;
 
@@ -8,10 +9,12 @@ use tempfile::TempDir;
 
 use super::*;
 use crate::encryption::{ HostKeys , Key , SignPublicKey };
+use crate::lambdas::Keyed;
 use crate::people;
 use crate::store::{ Database , instance_dir };
 use crate::wire::{ Caller , Callers , Came , Dispatcher , Sent , SignedIn };
 
+mod keyed;
 mod queries;
 mod sealed;
 
@@ -22,8 +25,14 @@ const GB: u64 = 1_000_000_000;
 const ONE: Uuid = Uuid( [ 1; 16 ] );
 const OTHER: Uuid = Uuid( [ 2; 16 ] );
 
+/// What the lambdas of a test can open.
+type Given = Arc<Mutex<Option<Arc<Keyed>>>>;
+
 /// A key is `page` or `lambda`, and the account it is for.
-struct Keys( Uuid );
+struct Keys {
+	instance: Uuid ,
+	given: Given ,
+}
 
 impl Callers for Keys {
 	fn by_key( &self , key: &str , _: Came ) -> Result<Caller , Failure> {
@@ -37,11 +46,12 @@ impl Callers for Keys {
 		let collections = collections.map( |( name , access )| ( name.to_owned() , access ) ).into();
 		let account = if account == "one" { ONE } else { OTHER };
 		let reach = Arc::new( Reach {
-			instance: self.0 ,
+			instance: self.instance ,
 			account ,
 			collections ,
 			lambdas: BTreeSet::new() ,
 			repo: String::new() ,
+			keyed: self.given.lock().unwrap().clone().filter( |_| kind == "lambda" ) ,
 		} );
 		Ok( if kind == "page" { Caller::Page( reach ) } else { Caller::Lambda( reach ) } )
 	}
@@ -68,6 +78,7 @@ struct Host {
 	people: Arc<People> ,
 	instance: Arc<Instance> ,
 	folder: TempDir ,
+	given: Given ,
 }
 
 impl Host {
@@ -86,18 +97,20 @@ impl Host {
 
 	fn over( folder: TempDir , people: People , instance: Arc<Instance> ) -> Self {
 		let people = Arc::new( people );
-		let dispatcher = dispatcher( &folder , &people , instance.id , GB , LIMITS );
-		Self { dispatcher , people , instance , folder }
+		let given = Given::default();
+		let dispatcher = dispatcher( &folder , &people , instance.id , &given , GB , LIMITS );
+		Self { dispatcher , people , instance , folder , given }
 	}
 
 	/// Sets how much of the disk the data can take.
 	fn limit_disk( &mut self , disk: u64 ) {
-		self.dispatcher = dispatcher( &self.folder , &self.people , self.instance.id , disk , LIMITS );
+		self.dispatcher =
+			dispatcher( &self.folder , &self.people , self.instance.id , &self.given , disk , LIMITS );
 	}
 
 	/// The same data after a restart.
 	fn reopen( self ) -> Self {
-		let Self { dispatcher , people , instance , folder } = self;
+		let Self { dispatcher , people , instance , folder , .. } = self;
 		let id = instance.id;
 		drop( ( dispatcher , people , instance ) );
 		let people = open_people( &folder );
@@ -137,13 +150,14 @@ fn dispatcher(
 	folder: &TempDir ,
 	people: &Arc<People> ,
 	instance: Uuid ,
+	given: &Given ,
 	disk: u64 ,
 	limits: Limits ,
 ) -> Dispatcher {
 	let settings = Settings { data_dir: folder.path().to_owned() , disk , limits };
 	let mut registry = Registry::default();
 	Docs::new( settings , Arc::clone( people ) ).register( &mut registry );
-	Dispatcher::new( registry , Arc::new( Keys( instance ) ) )
+	Dispatcher::new( registry , Arc::new( Keys { instance , given: Arc::clone( given ) } ) )
 }
 
 fn open_people( folder: &TempDir ) -> People {

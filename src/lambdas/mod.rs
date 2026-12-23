@@ -1,6 +1,7 @@
 //! A call of a lambda, from the page that asks for it to the answer.
 
 mod answer;
+mod keyed;
 #[ cfg( test ) ]
 mod tests;
 
@@ -13,7 +14,9 @@ use jiff::Timestamp;
 use tokio::runtime::Handle;
 use tokio::sync::{ Semaphore , SemaphorePermit };
 use tokio::time::timeout;
+use zeroize::Zeroizing;
 
+pub use self::keyed::Keyed;
 use crate::apps::Apps;
 use crate::encryption::Uuid;
 use crate::json::Json;
@@ -112,9 +115,16 @@ impl Lambdas {
 		let _running = self.wait_for_turn( ends )?;
 
 		let ends = ends.min( Timestamp::now() + lambda.timeout );
-		// It ends together with this function, and so with the process.
-		let key = self.people.new_call_key( reach_of( lambda , reach ) );
+		let instance = self.people.instance( reach.instance ).ok_or_else( Failure::key_expired )?;
+		let newest = self.people.account_keys( reach.account )?;
+		let keyed =
+			Keyed::read( call.action_id , reach , lambda , &instance , newest.as_ref() , input )?;
+		let is_keyed = keyed.is_some();
+		// It ends together with this function, and so with the process. The keys of docs end
+		// with it.
+		let key = self.people.new_call_key( reach_of( lambda , reach , keyed ) );
 		let line = self.write_input( call , reach , lambda , input , ends , &key.reveal() )?;
+		let line = Zeroizing::new( line );
 		let job = Job {
 			folder: &lambda.folder ,
 			input: line.as_bytes() ,
@@ -124,12 +134,15 @@ impl Lambdas {
 		let outcome = self.runner.run( &job )?;
 		drop( key );
 
-		write_stderr( call.request_id , &outcome );
+		// What a lambda says about docs that only their account can open goes to nobody else.
+		if !is_keyed {
+			write_stderr( call.request_id , &outcome );
+		}
 		answer::read( &outcome , self.settings.call_size ).map_err( |wrong| {
 			if let Some( reason ) = wrong.reason {
 				log!( "[lambda] {} {name} {reason}" , call.request_id );
 			}
-			wrong.failure.into()
+			if is_keyed { wrong.failure.hide_code() } else { wrong.failure }.into()
 		} )
 	}
 
@@ -178,7 +191,7 @@ fn until( time: Timestamp ) -> Duration {
 
 /// What a lambda reaches: the collections it lists, and those its caller reached.
 /// Where both have one, the wider access counts.
-fn reach_of( lambda: &Piece , caller: &Reach ) -> Reach {
+fn reach_of( lambda: &Piece , caller: &Reach , keyed: Option<Keyed> ) -> Reach {
 	let mut collections = caller.collections.clone();
 	for ( name , access ) in &lambda.collections {
 		let found = collections.entry( name.clone() ).or_insert( *access );
@@ -191,6 +204,7 @@ fn reach_of( lambda: &Piece , caller: &Reach ) -> Reach {
 		// A lambda cannot call others yet.
 		lambdas: BTreeSet::new() ,
 		repo: lambda.repo().to_owned() ,
+		keyed: keyed.map( Arc::new ) ,
 	}
 }
 

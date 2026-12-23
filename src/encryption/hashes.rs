@@ -83,6 +83,25 @@ pub fn hash_text( text: &str ) -> String {
 	URL_SAFE_NO_PAD.encode( hash( text.as_bytes() ) )
 }
 
+/// Stands for exactly this text, in fewer bytes.
+#[ must_use ]
+pub fn short_hash( text: &str ) -> Uuid {
+	first_half( &hash( text.as_bytes() ) )
+}
+
+/// The UUID of a doc that a lambda makes. It follows from the action, so a device sees
+/// that the doc was made there, and that it is not one from before.
+#[ must_use ]
+pub fn made_doc_id( action: Uuid , collection: Uuid , id: &str ) -> Uuid {
+	let whole =
+		[ b"doc.made" , [ 0 ].as_slice() , action.as_bytes() , collection.as_bytes() , id.as_bytes() ];
+	first_half( &hash( &whole.concat() ) )
+}
+
+fn first_half( hash: &[ u8; 32 ] ) -> Uuid {
+	Uuid( std::array::from_fn( |at| hash[ at ] ) )
+}
+
 /// Hides a doc's ID in the index, where it can still be looked up.
 #[ must_use ]
 pub fn hash_doc_id( key: &DocIdKey , id: &str ) -> [ u8; 32 ] {

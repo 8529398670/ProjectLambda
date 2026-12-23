@@ -4,6 +4,8 @@
 use std::sync::Arc;
 
 use anyhow::{ Context as _ , Result };
+use base64::Engine as _;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 
 use super::{ App , Apps , paths };
 use crate::collections::Collection;
@@ -11,13 +13,17 @@ use crate::docs::paths::Path;
 use crate::encryption::Uuid;
 use crate::json::Json;
 use crate::people::{ Instance , Member };
-use crate::pieces::Piece;
+use crate::pieces::{ Piece , PieceKind };
 use crate::wire::{ Access , Call , Failure , Input , Kind , Reach , Registry , Verb };
 
 /// The one answer for every address that leads nowhere and every app that the person
 /// may not open, so that neither says whether there is such an app.
 fn nowhere() -> Failure {
 	Failure::not_found( "There is nothing here that you can open." )
+}
+
+fn word( access: Access ) -> Json {
+	if access == Access::Write { "write" } else { "read" }.into()
 }
 
 /// What the shell has to know of the collections that a page lists, to open and seal their
@@ -43,7 +49,7 @@ fn collections_of( page: &Piece , instance: &Instance ) -> Result<Json> {
 			shown.push( Json::object( [
 				( "name" , name.as_str().into() ) ,
 				( "id" , found.id.into() ) ,
-				( "access" , if *access == Access::Write { "write" } else { "read" }.into() ) ,
+				( "access" , word( *access ) ) ,
 				( "new_docs" , found.encryption.as_str().into() ) ,
 				( "has_sealed" , state.has_sealed.into() ) ,
 				( "mode" , mode.into() ) ,
@@ -57,6 +63,25 @@ fn collections_of( page: &Piece , instance: &Instance ) -> Result<Json> {
 }
 
 impl Apps {
+	/// What the shell has to know of the lambdas that a page lists, to let them open docs.
+	/// One that is not there is left out.
+	fn lambdas_of( &self , page: &Piece , instance: &Instance ) -> Json {
+		let pieces = self.pieces();
+		let found =
+			page.lambdas.iter().filter_map( |name| pieces.find( name , PieceKind::Lambda ).ok() );
+		let shown = found.map( |lambda| {
+			let collections = lambda.collections.iter();
+			let collections = collections.map( |( name , access )| ( name.clone() , word( *access ) ) );
+			let sign = instance.keys.lambda( lambda.id ).public();
+			Json::object( [
+				( "name" , lambda.name.as_str().into() ) ,
+				( "sign" , URL_SAFE_NO_PAD.encode( sign.as_bytes() ).into() ) ,
+				( "collections" , Json::Object( collections.collect() ) ) ,
+			] )
+		} );
+		Json::List( shown.collect() )
+	}
+
 	/// Adds the verbs of this module.
 	pub fn register( self: &Arc<Self> , registry: &mut Registry ) {
 		type Do = fn( &Apps , &mut Call , &Input ) -> Result<Json>;
@@ -135,6 +160,7 @@ impl Apps {
 			collections: page.collections.clone() ,
 			lambdas: page.lambdas.clone() ,
 			repo: page.repo().to_owned() ,
+			keyed: None ,
 		};
 		let ( key , ends ) = self.people.new_page_key( signed_in.session , reach );
 		// Last, because an answer that fails takes no cookie along.
@@ -166,6 +192,8 @@ impl Apps {
 			( "text" , Json::Object( page.texts.clone() ) ) ,
 			( "me" , Json::object( member.fields() ) ) ,
 			( "collections" , collections_of( page , &instance )? ) ,
+			( "repo" , page.repo().into() ) ,
+			( "lambdas" , self.lambdas_of( page , &instance ) ) ,
 		] ) )
 	}
 

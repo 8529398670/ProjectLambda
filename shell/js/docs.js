@@ -14,6 +14,8 @@ const Docs = {
 	MOST: 500,
 	USUAL: 100,
 	MOST_OPENED: 10_000,
+	// How long after it was signed a lambda can start with a permit, in milliseconds.
+	PERMIT_FOR: 24 * 60 * 60 * 1000,
 
 	// What this tab knows of each collection, by UUID.
 	copies: new Map(),
@@ -24,7 +26,7 @@ const Docs = {
 	async answer( page , request ) {
 		try {
 			const input = this.read( request.input );
-			const result = await this.run( page , { ...request , input } );
+			const result = await this[ request.verb === "lambdas.call" ? "call" : "run" ]( page , { ...request , input } );
 			return "result" in result ? { status: 200 , request_id: Transport.newId() , result: result.result } : result.envelope;
 		} catch ( error ) {
 			if ( !( error instanceof HostError ) ) throw error;
@@ -74,6 +76,80 @@ const Docs = {
 
 	failure( status , code , message , details ) {
 		return new HostError( status , { code , message , source: "host" , details } );
+	},
+
+	// Lambdas.
+
+	// call lets a lambda open the docs that the page names, and only those.
+	async call( page , { verb , input , action_id = Transport.newId() } ) {
+		const name = this.text( input , "lambda" );
+		const { docs , ...rest } = input;
+		const full = name.split( "/" ).length === 2 ? `${page.repo}/${name}` : name;
+		const lambda = page.lambdas.find( ( one ) => one.name === full );
+		if ( !lambda ) throw this.failure( 403 , "not_listed" , `This page or lambda does not list ${name}.` , { name } );
+		const parts = Fields.list( input , "docs" ).map( ( part ) => this.readPart( page , lambda , part ) );
+		const closed = [];
+		// The host opens the others by itself.
+		for ( const part of parts ) if ( !await this.isPlain( page , part.collection ) ) closed.push( part );
+		if ( closed.length === 0 ) return { envelope: await Page.send( page , { verb , input: rest , action_id } ) };
+		for ( let isLast = false; ; isLast = true ) {
+			const given = await this.permit( page , lambda , closed , action_id );
+			const envelope = await Page.send( page , { verb , input: { ...rest , docs: given } , action_id } );
+			// The account has a newer key. The lambda did not run.
+			const isOld = envelope.error?.source === "host" && envelope.error.code === "changed" && envelope.error.details?.key_number;
+			if ( !isOld || isLast ) return { envelope };
+			await Promise.all( closed.map( ( { collection } ) => this.copy( page , collection ).open( true ) ) );
+		}
+	},
+
+	// readPart reads one entry of a call's docs.
+	readPart( page , lambda , part ) {
+		const wrong = ( message ) => Fields.wrong( "docs" , message );
+		if ( !Fields.isObject( part ) ) throw wrong( "docs must be a list of objects." );
+		const [ change , create ] = [ part.change ?? false , part.create ?? false ];
+		if ( typeof change !== "boolean" || typeof create !== "boolean" ) throw wrong( "change and create must be true or false." );
+		const collection = this.collection( page , part , change || create );
+		const { name } = collection;
+		if ( !Object.hasOwn( lambda.collections , name ) ) throw this.failure( 403 , "not_listed" , `This lambda does not list ${name}.` , { name } );
+		if ( ( change || create ) && lambda.collections[ name ] !== "write" ) throw this.failure( 403 , "not_allowed" , `This lambda can only read ${name}.` );
+		if ( ( part.ids ?? null ) !== null && ( part.where ?? null ) !== null ) throw wrong( "Send either ids or where." );
+		const ids = ( part.ids ?? null ) === null ? null : new Set( Fields.list( part , "ids" ).map( ( id ) => this.checkId( id , "docs" ) ) );
+		return { collection , change , create , ids , takes: Query.read( { where: part.where } , [] ).condition ?? ( () => true ) };
+	},
+
+	// permit gives the keys of the docs, and signs what the lambda may change.
+	async permit( page , lambda , parts , action ) {
+		const [ keys , collections ] = [ {} , {} ];
+		let count = 0;
+		for ( const { collection , change , create , ids , takes } of parts ) {
+			const { id } = collection;
+			const copy = this.copy( page , collection );
+			if ( ids && ids.size <= this.FEW ) await this.fetch( page , collection , [ ...ids ] );
+			else await this.sync( page , collection );
+			const all = ids ? [ ...ids ].map( ( one ) => copy.find( one ) ).filter( Boolean ) : [ ...copy.docs.values() ];
+			const docs = all.filter( ( doc ) => doc.item.sealed && !doc.item.deleted && takes( copy.dataOf( doc ) ) );
+			keys[ id ] ??= {};
+			for ( const { item } of docs ) {
+				if ( Object.hasOwn( keys[ id ] , item.uuid ) ) continue;
+				if ( ++count > this.MOST_OPENED ) throw this.failure( 413 , "too_big" , `A lambda can open ${this.MOST_OPENED} docs at most in one call.` , { limit: this.MOST_OPENED } );
+				const key = copy.keyOf( item );
+				keys[ id ][ item.uuid ] = Crypt.base64( key );
+				Crypt.wipe( key );
+			}
+			if ( !change && !create ) continue;
+			const rights = collections[ id ] ??= { change: [] , create: false };
+			rights.create ||= create;
+			if ( change ) rights.change = [ ...new Set( [ ...rights.change , ...docs.map( ( { item } ) => item.uuid ) ] ) ];
+		}
+		const copy = this.copy( page , parts[ 0 ].collection );
+		await copy.open();
+		const { newest , all } = copy.keys;
+		// The action already ties it to one call, so a clock that is a little wrong does not
+		// matter.
+		const ends = new Date( Date.now() + this.PERMIT_FOR ).toISOString();
+		const permit = JSON.stringify( { lambda: lambda.name , sign: lambda.sign , instance: page.instance.id , account: page.me.id , action , ends , collections } );
+		const signature = Crypt.base64( await Crypt.sign( all.get( newest ).signer , "lambda.permit" , [ permit ] ) );
+		return { permit , signature , key_number: newest , keys };
 	},
 
 	// Collections.
@@ -230,10 +306,10 @@ const Docs = {
 		const takesPlain = await this.takesPlain( page , collection );
 		if ( ids.length === 0 ) return;
 		const asked = ++Copy.clock;
-		const { items } = await this.ask( page , "docs.get" , { collection: collection.name , ids } );
+		const answer = await this.ask( page , "docs.get" , { collection: collection.name , ids } );
 		const left = new Set( ids );
-		for ( const { id } of items ) if ( !left.delete( id ) ) throw copy.bad( id );
-		await copy.take( items , asked , takesPlain );
+		for ( const { id } of answer.items ) if ( !left.delete( id ) ) throw copy.bad( id );
+		await copy.take( answer , asked , takesPlain );
 		// One that this browser knows was deleted, or the host hides it.
 		if ( ![ ...left ].some( ( id ) => copy.find( id )?.at < asked ) ) return;
 		await this.sync( page , collection );

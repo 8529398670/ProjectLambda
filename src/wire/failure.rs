@@ -16,6 +16,8 @@ pub struct Failure {
 	pub details: Object ,
 	/// In whole seconds.
 	pub retry_after: Option<u64> ,
+	/// Whether the log leaves out the code.
+	pub hides_code: bool ,
 }
 
 impl fmt::Display for Failure {
@@ -29,7 +31,15 @@ impl std::error::Error for Failure {}
 impl Failure {
 	fn new( status: u16 , code: &'static str , message: &str ) -> Self {
 		let ( code , message , details ) = ( code.into() , message.to_owned() , Object::new() );
-		Self { status , code , message , source: "host" , details , retry_after: None }
+		Self {
+			status ,
+			code ,
+			message ,
+			source: "host" ,
+			details ,
+			retry_after: None ,
+			hides_code: false ,
+		}
 	}
 
 	/// Adds one of the details.
@@ -43,7 +53,27 @@ impl Failure {
 	#[ must_use ]
 	pub fn by_lambda( status: u16 , code: String , message: String , details: Object ) -> Self {
 		let code = code.into();
-		Self { status , code , message , source: "lambda" , details , retry_after: None }
+		Self {
+			status ,
+			code ,
+			message ,
+			source: "lambda" ,
+			details ,
+			retry_after: None ,
+			hides_code: false ,
+		}
+	}
+
+	/// Keeps a code that a lambda made up out of the log.
+	#[ must_use ]
+	pub fn hide_code( self ) -> Self {
+		Self { hides_code: matches!( self.code , Cow::Owned( _ ) ) , ..self }
+	}
+
+	/// The code as the log has it.
+	#[ must_use ]
+	pub fn logged_code( &self ) -> &str {
+		if self.hides_code { "lambda_error" } else { &self.code }
 	}
 
 	/// Says that the lambda is to blame, and not the host.

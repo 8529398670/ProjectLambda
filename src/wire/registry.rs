@@ -7,6 +7,7 @@ use jiff::Timestamp;
 use super::{ Came , Failure };
 use crate::encryption::{ SignPublicKey , Uuid };
 use crate::json::{ Json , Object };
+use crate::lambdas::Keyed;
 
 /// A kind of caller.
 #[ derive( Clone , Copy , Debug , PartialEq , Eq ) ]
@@ -48,6 +49,8 @@ pub struct Reach {
 	pub lambdas: BTreeSet<String> ,
 	/// The repo of the page or lambda, for the short names of lambdas.
 	pub repo: String ,
+	/// The end-to-end docs that a lambda can open.
+	pub keyed: Option<Arc<Keyed>> ,
 }
 
 /// Who sent a request, once that is proven.
@@ -315,7 +318,7 @@ pub struct Limits {
 pub struct Registry( BTreeMap<&'static str , Registered> );
 
 /// What this host can do besides what every host can.
-const FEATURES: &[ &str ] = &[ "end-to-end" , "query" ];
+const FEATURES: &[ &str ] = &[ "end-to-end" , "keyed-calls" , "query" ];
 
 impl Registry {
 	/// Adds a verb. An error of `run` that is not a `Failure` reaches the log only,

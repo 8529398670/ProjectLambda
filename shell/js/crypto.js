@@ -404,6 +404,20 @@ const Crypt = {
 		return this.base64( this.hash( null , this.utf8( text ) ) );
 	},
 
+	// shortHash stands for exactly this text too, as a UUID.
+	shortHash( text ) {
+		this.needsToWork();
+		return this.uuidText( this.hash( null , this.utf8( text ) ).slice( 0 , 16 ) );
+	},
+
+	// madeDoc gives the UUID of a doc that a lambda makes. It follows from the action, so no
+	// doc from before can have it.
+	madeDoc( action , collection , id ) {
+		this.needsToWork();
+		const parts = [ this.utf8( "doc.made" ) , new Uint8Array( 1 ) , this.uuid( action ) , this.uuid( collection ) , this.utf8( id ) ];
+		return this.uuidText( this.hash( null , ...parts ).slice( 0 , 16 ) );
+	},
+
 	// uuidText is the other way round from uuid.
 	uuidText( bytes ) {
 		return sodium.to_hex( this.bytes( bytes , 16 ) ).replace( /^(.{8})(.{4})(.{4})(.{4})/ , "$1-$2-$3-$4-" );

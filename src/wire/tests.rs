@@ -22,6 +22,7 @@ fn nothing() -> Arc<Reach> {
 		collections ,
 		lambdas ,
 		repo: String::new() ,
+		keyed: None ,
 	} )
 }
 

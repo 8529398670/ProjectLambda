@@ -51,7 +51,7 @@ impl Dispatcher {
 					} )
 			}
 		};
-		let code = envelope.outcome.as_ref().err().map_or( "-" , |failure| &failure.code );
+		let code = envelope.outcome.as_ref().err().map_or( "-" , Failure::logged_code );
 		let took = started.elapsed().as_secs_f64() * 1000.0;
 		log!( "[call] {id} {name} {} {code} {took:.1}ms" , envelope.status() );
 		envelope

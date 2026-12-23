@@ -8,13 +8,18 @@ use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde::{ Deserialize , Serialize };
 
+use super::fields::What;
+use super::permits::{ Permits , hold , permit_of , release };
 use super::read::{ STEP , describe , size_of };
-use super::write::Writer;
+use super::reader::Reader;
+use super::write::{ Writer , answer };
 use super::{
 	Docs , Meta , check_id , collection , doc_place , find , id_place , is_own , may , no_doc , read_data ,
 };
 use crate::collections::{ Collection , Encryption , SavedMode };
-use crate::encryption::{ BODY_GROWS , DocChange , SignedMode , Statement , Uuid , WRAPPED_KEY_SIZE };
+use crate::encryption::{
+	BODY_GROWS , DocChange , DocKey , SignedMode , Statement , Uuid , WRAPPED_KEY_SIZE , seal_body ,
+};
 use crate::json::{ Json , Object , write_object };
 use crate::owner::AccountKeys;
 use crate::people::Instance;
@@ -25,10 +30,14 @@ use crate::wire::{ Access , Call , Failure , Input , Kind , Limits };
 /// signature again.
 #[ derive( Clone , Debug , Serialize , Deserialize ) ]
 pub( super ) struct Sealed {
-	/// Which key of the account wrapped the doc's key and signed the doc.
-	key_number: u64 ,
+	/// Which key of the account the doc's key is wrapped for. It signed the doc too, unless
+	/// a lambda did.
+	pub key_number: u64 ,
 	/// In Base64url.
 	signature: String ,
+	/// The permit of the call that changed it, if that was a lambda. The lambda's key signed
+	/// the doc then.
+	pub permit: Option<Uuid> ,
 }
 
 /// The new state of a doc, as `docs.put` has it. All that can be checked without the
@@ -103,7 +112,11 @@ impl Put {
 			revision ,
 			deleted ,
 			key: URL_SAFE_NO_PAD.encode( key ) ,
-			sealed: Sealed { key_number , signature: URL_SAFE_NO_PAD.encode( signature ) } ,
+			sealed: Sealed {
+				key_number ,
+				signature: URL_SAFE_NO_PAD.encode( signature ) ,
+				permit: None ,
+			} ,
 			body ,
 		} )
 	}
@@ -147,6 +160,9 @@ impl Writer<'_> {
 		self.take_room( ( body.len() - BODY_GROWS ) as u64 )?;
 		( meta.revision , meta.deleted ) = ( revision , deleted );
 		( meta.changed_at , meta.action ) = ( self.now , self.action );
+		if let Some( old ) = permit_of( &meta ) {
+			release( self.tx , old )?;
+		}
 		( meta.key , meta.sealed ) = ( key , Some( sealed ) );
 		self.save_doc( &collection , doc , &mut meta , &body )?;
 		Ok( Json::object( [
@@ -156,6 +172,104 @@ impl Writer<'_> {
 			( "created_at" , meta.created_at.into() ) ,
 			( "changed_at" , meta.changed_at.into() ) ,
 		] ) )
+	}
+}
+
+impl Writer<'_> {
+	/// Makes an end-to-end doc for the lambda of a keyed call.
+	pub( super ) fn make_keyed(
+		&mut self ,
+		collection: &Collection ,
+		id: Option<String> ,
+		what: What ,
+	) -> Result<Object> {
+		let keyed = self.keyed.ok_or_else( Failure::end_to_end )?;
+		let id = id.unwrap_or_else( || Uuid::random().to_string() );
+		let ( doc , key , wrapped ) = keyed.make( collection.id , &id ).ok_or_else( || {
+			Failure::not_allowed( "This lambda was not allowed to add docs there." )
+		} )?;
+		let ( data , _ ) = self.body( what , Object::new() )?;
+		let mut meta = self.new_meta( id , Encryption::EndToEnd );
+		meta.key = URL_SAFE_NO_PAD.encode( &wrapped );
+		self.tx.put( DOC_IDS , &id_place( self.instance , collection.id , &meta.id ) , &doc )?;
+		self.save_keyed( collection , doc , &key , meta , keyed.key_number , &data )
+	}
+
+	/// Changes an end-to-end doc for the lambda of a keyed call.
+	pub( super ) fn change_keyed(
+		&mut self ,
+		collection: &Collection ,
+		doc: Uuid ,
+		mut meta: Meta ,
+		what: What ,
+	) -> Result<Object> {
+		let keyed = self.keyed.ok_or_else( Failure::end_to_end )?;
+		let reader = Reader {
+			tx: self.tx ,
+			instance: self.instance ,
+			collection: collection.id ,
+			keyed: Some( keyed ) ,
+			gives_sealed: false ,
+		};
+		let ( Some( old ) , Some( key ) ) = ( reader.data( doc , &meta )? , keyed.key( collection.id , doc ) )
+		else {
+			return Err( Failure::no_key( &meta.id ).into() );
+		};
+		if !keyed.may_change( collection.id , doc , &meta.id ) {
+			let message = "This lambda was not allowed to change that doc.";
+			return Err( Failure::not_allowed( message ).into() );
+		}
+		let ( data , more ) = match what {
+			What::Delete => {
+				meta.deleted = true;
+				( Object::new() , None )
+			}
+			What::Replace( _ ) => self.body( what , Object::new() )? ,
+			_ => self.body( what , old )? ,
+		};
+		( meta.changed_at , meta.action ) = ( self.now , self.action );
+		meta.revision += 1;
+		let key_number = meta.sealed.as_ref().map_or( 0 , |sealed| sealed.key_number );
+		let mut done = self.save_keyed( collection , doc , &key , meta , key_number , &data )?;
+		done.extend( more.map( |( name , value )| ( name.to_owned() , value ) ) );
+		Ok( done )
+	}
+
+	/// Seals and signs a doc as the lambda of a keyed call, and saves it.
+	fn save_keyed(
+		&mut self ,
+		collection: &Collection ,
+		doc: Uuid ,
+		key: &DocKey ,
+		mut meta: Meta ,
+		key_number: u64 ,
+		data: &Object ,
+	) -> Result<Object> {
+		let keyed = self.keyed.ok_or_else( Failure::end_to_end )?;
+		let body = seal_body( key , doc , meta.revision , write_object( data ).as_bytes() );
+		let signature = keyed.sign( &DocChange {
+			instance: self.instance.id ,
+			collection: collection.id ,
+			doc ,
+			account: self.account ,
+			revision: meta.revision ,
+			deleted: meta.deleted ,
+			action: meta.action ,
+			key_number ,
+			key: &URL_SAFE_NO_PAD.decode( &meta.key )? ,
+			body: &body ,
+			id: &meta.id ,
+		} );
+		let old = permit_of( &meta );
+		if old != Some( keyed.id ) {
+			if let Some( old ) = old {
+				release( self.tx , old )?;
+			}
+			hold( self.tx , keyed )?;
+		}
+		meta.sealed = Some( Sealed { key_number , signature , permit: Some( keyed.id ) } );
+		self.save_doc( collection , doc , &mut meta , &body )?;
+		Ok( answer( &meta , doc ) )
 	}
 }
 
@@ -170,15 +284,16 @@ impl Docs {
 		let mut last = input.optional_number( "after" )?.unwrap_or( 0 );
 		instance.database.view( |tx| {
 			let newest = Collection::state( tx , collection.id )?.newest_change;
-			let answer = |items: Vec<Json> , last: u64 , more: bool| {
-				Ok( Json::object( [
+			let answer = |items: Vec<Json> , permits: &Permits , last: u64 , more: bool| {
+				let parts = [
 					( "items" , Json::List( items ) ) ,
 					( "last" , last.into() ) ,
 					( "newest" , newest.into() ) ,
 					( "more" , more.into() ) ,
-				] ) )
+				];
+				Ok( Json::object( parts.into_iter().chain( permits.field( tx )? ) ) )
 			};
-			let ( mut items , mut size ) = ( Vec::new() , 0 );
+			let ( mut items , mut size , mut permits ) = ( Vec::new() , 0 , Permits::default() );
 			loop {
 				let after = change_place( collection.id , last );
 				let found = tx.list::<Uuid>( DOC_CHANGES , prefix , Some( &after ) , STEP )?;
@@ -205,14 +320,15 @@ impl Docs {
 						size += size_of( &shown );
 						// There is at least one, or the caller would not get on.
 						if size > self.settings.limits.call && !items.is_empty() {
-							return answer( items , last , true );
+							return answer( items , &permits , last , true );
 						}
+						size += permits.add( tx , &meta )?;
 						items.push( shown );
 					}
 					last = number;
 				}
 				if end {
-					return answer( items , last , false );
+					return answer( items , &permits , last , false );
 				}
 			}
 		} )
@@ -255,13 +371,14 @@ impl Docs {
 impl Sealed {
 	/// All that a device needs to check and open the doc.
 	pub fn show( &self , meta: &Meta , body: &[ u8 ] ) -> Json {
-		Json::Object( Object::from( [
-			( "action".to_owned() , meta.action.into() ) ,
-			( "key".to_owned() , meta.key.as_str().into() ) ,
-			( "key_number".to_owned() , self.key_number.into() ) ,
-			( "body".to_owned() , URL_SAFE_NO_PAD.encode( body ).into() ) ,
-			( "signature".to_owned() , self.signature.as_str().into() ) ,
-		] ) )
+		let parts = [
+			( "action" , meta.action.into() ) ,
+			( "key" , meta.key.as_str().into() ) ,
+			( "key_number" , self.key_number.into() ) ,
+			( "body" , URL_SAFE_NO_PAD.encode( body ).into() ) ,
+			( "signature" , self.signature.as_str().into() ) ,
+		];
+		Json::object( parts.into_iter().chain( self.permit.map( |id| ( "permit" , id.into() ) ) ) )
 	}
 }
 

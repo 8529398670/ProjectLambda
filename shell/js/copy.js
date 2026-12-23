@@ -54,11 +54,17 @@ class Copy {
 	}
 
 	// take checks items that were asked for at a time and keeps them. `takesPlain` says
-	// whether docs that the host can read belong here.
-	async take( items , asked , takesPlain ) {
+	// whether docs that the host can read belong here. `permits` are those of the lambdas
+	// that changed some of them.
+	async take( { items , permits = {} } , asked , takesPlain ) {
+		const checked = new Map();
+		const permitOf = ( id ) => {
+			if ( !checked.has( id ) ) checked.set( id , this.readPermit( id , permits[ id ] ) );
+			return checked.get( id );
+		};
 		await Promise.all( items.map( async ( item ) => {
 			if ( this.isSame( item ) ) return;
-			const isRight = item.sealed ? await this.isSigned( item ) : takesPlain && "data" in item || takesPlain && item.deleted === true;
+			const isRight = item.sealed ? await this.isSigned( item , permitOf ) : takesPlain && "data" in item || takesPlain && item.deleted === true;
 			if ( !isRight ) throw this.bad( item.id );
 		} ) );
 		for ( const { change = 0 , ...item } of items ) {
@@ -81,7 +87,7 @@ class Copy {
 	isSame( { uuid , id , revision , deleted , sealed } ) {
 		const known = this.docs.get( uuid )?.item;
 		const same = known?.sealed && sealed && known.id === id && known.revision === revision && !known.deleted === !deleted;
-		return Boolean( same ) && [ "action" , "key" , "key_number" , "body" , "signature" ].every( ( name ) => known.sealed[ name ] === sealed[ name ] );
+		return Boolean( same ) && [ "action" , "key" , "key_number" , "body" , "signature" , "permit" ].every( ( name ) => known.sealed[ name ] === sealed[ name ] );
 	}
 
 	// fields are what a doc's signature is about.
@@ -89,14 +95,43 @@ class Copy {
 		return [ this.instance , this.id , uuid , this.account , revision , deleted , action , key_number , key , body , id ];
 	}
 
-	async isSigned( item ) {
+	// keyNumbered gives one key of the account, and asks for newer ones if it has to.
+	async keyNumbered( number ) {
+		if ( !this.keys.all.has( number ) ) this.keys = await Keys.of( this.account , true );
+		return this.keys.all.get( number );
+	}
+
+	// readPermit gives what the account let a lambda do in one call. It is null if the
+	// account did not sign that.
+	async readPermit( id , { text , signature , key_number } ) {
+		const key = await this.keyNumbered( key_number );
+		if ( !key || Crypt.shortHash( text ) !== id ) return null;
+		if ( !await Crypt.check( key.sign , "lambda.permit" , [ text ] , Crypt.fromBase64( signature ) ) ) return null;
+		const permit = JSON.parse( text );
+		if ( permit.instance !== this.instance || permit.account !== this.account ) return null;
+		const { change = [] , create = false } = permit.collections[ this.id ] ?? {};
+		return { action: permit.action , sign: Crypt.fromBase64( permit.sign ) , change: new Set( change ) , create };
+	}
+
+	// signerOf gives the public key that has to have signed a doc's last change: the
+	// account's, or that of a lambda which was allowed to make it.
+	async signerOf( { id , uuid , sealed } , key , permitOf ) {
+		if ( !sealed.permit ) return key.sign;
+		const permit = await permitOf( sealed.permit );
+		if ( !permit || permit.action !== sealed.action ) return null;
+		const isAllowed = permit.change.has( uuid ) || permit.create && Crypt.madeDoc( permit.action , this.id , id ) === uuid;
+		return isAllowed ? permit.sign : null;
+	}
+
+	async isSigned( item , permitOf ) {
 		try {
 			const { sealed } = item;
-			if ( !this.keys.all.has( sealed.key_number ) ) this.keys = await Keys.of( this.account , true );
-			const key = this.keys.all.get( sealed.key_number );
+			const key = await this.keyNumbered( sealed.key_number );
 			if ( !key || item.owner !== this.account ) return false;
+			const signer = await this.signerOf( item , key , permitOf );
+			if ( !signer ) return false;
 			const [ wrapped , body , signature ] = [ sealed.key , sealed.body , sealed.signature ].map( ( text ) => Crypt.fromBase64( text ) );
-			return await Crypt.check( key.sign , "doc.change" , this.fields( item , sealed , wrapped , body ) , signature );
+			return await Crypt.check( signer , "doc.change" , this.fields( item , sealed , wrapped , body ) , signature );
 		} catch ( error ) {
 			if ( error instanceof HostError ) throw error;
 			return false;
@@ -122,8 +157,11 @@ class Copy {
 	}
 
 	keyOf( { uuid , sealed } ) {
-		const lock = Keys.forCollection( this.keys.all.get( sealed.key_number ) , this.id );
-		return Crypt.open( lock , "doc.key.account" , [ this.id , uuid , sealed.key_number ] , Crypt.fromBase64( sealed.key ) );
+		const key = this.keys.all.get( sealed.key_number );
+		const [ fields , wrapped ] = [ [ this.id , uuid , sealed.key_number ] , Crypt.fromBase64( sealed.key ) ];
+		// Only a lambda seals a key to the public half.
+		if ( wrapped[ 0 ] === Crypt.HYBRID ) return Crypt.openBox( Keys.boxOf( key ) , "doc.key.account" , fields , wrapped );
+		return Crypt.open( Keys.forCollection( key , this.id ) , "doc.key.account" , fields , wrapped );
 	}
 
 	// seal makes the next state of a doc, or a new one with that ID. It gives the item as
@@ -131,8 +169,9 @@ class Copy {
 	async seal( before , id , data , deleted , action ) {
 		const { newest , all } = this.keys;
 		const [ uuid , revision ] = before ? [ before.uuid , before.revision + 1 ] : [ Transport.newId() , 1 ];
-		// Whoever had an older key of the account may know the doc's key too.
-		const keeps = before?.sealed.key_number === newest;
+		// Whoever had an older key of the account may know the doc's key too, and so does the
+		// host if a lambda changed the doc.
+		const keeps = before?.sealed.key_number === newest && !before.sealed.permit;
 		const key = keeps ? this.keyOf( before ) : Crypt.random( 32 );
 		const wrapped = keeps ? Crypt.fromBase64( before.sealed.key ) : Crypt.seal( Keys.forCollection( all.get( newest ) , this.id ) , "doc.key.account" , [ this.id , uuid , newest ] , key );
 		const body = Crypt.seal( key , "doc.body" , [ uuid , revision ] , Crypt.utf8( JSON.stringify( data ) ) );
@@ -170,7 +209,7 @@ class Copy {
 				continue;
 			}
 			if ( part.more && part.last <= this.position ) throw this.bad( "" );
-			await this.take( part.items , asked , takesPlain );
+			await this.take( part , asked , takesPlain );
 			this.position = part.last;
 		} while ( part.more );
 		this.save();

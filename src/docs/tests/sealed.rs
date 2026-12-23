@@ -7,20 +7,20 @@ use super::*;
 use crate::encryption::{ BODY_GROWS , DocChange , SignKey , SignedMode , Statement , WRAPPED_KEY_SIZE };
 
 /// A collection called `cards` for end-to-end docs, and an account that signs.
-struct Shell {
-	host: Host ,
-	key: SignKey ,
-	cards: Uuid ,
+pub struct Shell {
+	pub host: Host ,
+	pub key: SignKey ,
+	pub cards: Uuid ,
 }
 
 /// One change, with the signature that belongs to it unless a test spoils something.
-struct Change {
+pub struct Change {
 	input: Value ,
 	action: Uuid ,
 }
 
 impl Shell {
-	fn new() -> Self {
+	pub fn new() -> Self {
 		let folder = TempDir::new().unwrap();
 		let people = open_people( &folder );
 		let instance = people.add_test_instance();
@@ -61,8 +61,25 @@ impl Shell {
 		deleted: bool ,
 		size: usize ,
 	) -> Change {
+		let body = vec![ revision as u8; size + BODY_GROWS ];
+		self.sealed( signer , key_number , account , collection , id , doc , revision , deleted , body )
+	}
+
+	#[ expect( clippy::too_many_arguments , reason = "each is one field of what is signed" ) ]
+	pub fn sealed(
+		&self ,
+		signer: &SignKey ,
+		key_number: u64 ,
+		account: Uuid ,
+		collection: &str ,
+		id: &str ,
+		doc: Uuid ,
+		revision: u64 ,
+		deleted: bool ,
+		body: Vec<u8> ,
+	) -> Change {
 		let action = Uuid::random();
-		let ( key , body ) = ( vec![ 1; WRAPPED_KEY_SIZE ] , vec![ revision as u8; size + BODY_GROWS ] );
+		let key = vec![ 1; WRAPPED_KEY_SIZE ];
 		let place =
 			self.host.instance.collections.find( collection ).map_or( self.cards , |one| one.id );
 		let signature = signer.sign( &Statement::doc_change( &DocChange {
@@ -87,7 +104,7 @@ impl Shell {
 		Change { input , action }
 	}
 
-	fn send_as( &self , caller: &str , change: &Change ) -> Result<Value , Failure> {
+	pub fn send_as( &self , caller: &str , change: &Change ) -> Result<Value , Failure> {
 		let entry = json!( { "verb": "docs.put" , "input": change.input } );
 		self.batch( caller , change.action , &json!( [ entry ] ) )
 			.map( |mut done| done[ "results" ][ 0 ].take() )
@@ -110,15 +127,15 @@ impl Shell {
 		self.send_as( "page one" , &self.change( "cards" , id , doc , revision , deleted ) )
 	}
 
-	fn changes( &self , after: u64 ) -> Value {
+	pub fn changes( &self , after: u64 ) -> Value {
 		self.host
 			.send( "docs.changes" , &json!( { "collection": "cards" , "after": after } ) )
 			.unwrap()
 	}
 }
 
-const A: Uuid = Uuid( [ 10; 16 ] );
-const B: Uuid = Uuid( [ 11; 16 ] );
+pub const A: Uuid = Uuid( [ 10; 16 ] );
+pub const B: Uuid = Uuid( [ 11; 16 ] );
 
 #[ test ]
 fn the_life_of_a_sealed_doc() {

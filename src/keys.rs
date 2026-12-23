@@ -182,7 +182,7 @@ mod tests {
 
 	fn reach_to( instance: Uuid , account: Uuid ) -> Reach {
 		let ( collections , lambdas ) = ( BTreeMap::new() , BTreeSet::new() );
-		Reach { instance , account , collections , lambdas , repo: String::new() }
+		Reach { instance , account , collections , lambdas , repo: String::new() , keyed: None }
 	}
 
 	#[ test ]

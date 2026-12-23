@@ -160,7 +160,8 @@ function renumber( list , all ) {
 
 function sort( list , by ) {
 	save( async () => {
-		await host.call( "lambdas/sort-list" , { list , by } );
+		const docs = [ { collection: "cards" , where: { field: "list" , op: "is" , value: list } , change: true } ];
+		await host.call( "lambdas/sort-list" , { list , by } , { docs } );
 		stale = true;
 	} , "message.not_sorted" );
 }

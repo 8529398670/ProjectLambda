@@ -1,0 +1,87 @@
+//! The permits of keyed calls. Each is kept while a doc's last change was made with it, so
+//! that every device can check that change.
+
+use std::collections::BTreeSet;
+
+use anyhow::{ Context as _ , Result };
+use serde::{ Deserialize , Serialize };
+
+use super::Meta;
+use crate::encryption::Uuid;
+use crate::json::{ Json , Object };
+use crate::lambdas::Keyed;
+use crate::store::{ PERMITS , Tx , WriteTx };
+
+#[ derive( Serialize , Deserialize ) ]
+struct Permit {
+	/// Exactly what the account signed.
+	text: String ,
+	/// In Base64url.
+	signature: String ,
+	/// Which key of the account signed it.
+	key_number: u64 ,
+	/// How many docs were changed last with it.
+	docs: u64 ,
+}
+
+/// The permit of a doc's last change, if a lambda made it.
+pub( super ) fn permit_of( meta: &Meta ) -> Option<Uuid> {
+	meta.sealed.as_ref().and_then( |sealed| sealed.permit )
+}
+
+/// Notes that a doc's last change is now one of this call.
+pub( super ) fn hold( tx: &WriteTx , keyed: &Keyed ) -> Result<()> {
+	let place = keyed.id.as_bytes();
+	let mut permit = tx.get( PERMITS , place )?.unwrap_or_else( || Permit {
+		text: keyed.text.clone() ,
+		signature: keyed.signature.clone() ,
+		key_number: keyed.key_number ,
+		docs: 0 ,
+	} );
+	permit.docs += 1;
+	tx.put( PERMITS , place , &permit )
+}
+
+/// Notes that a doc's last change is no longer one with this permit. The last doc takes the
+/// permit with it.
+pub( super ) fn release( tx: &WriteTx , id: Uuid ) -> Result<()> {
+	let mut permit: Permit = tx.get( PERMITS , id.as_bytes() )?.context( "a permit is missing" )?;
+	permit.docs -= 1;
+	if permit.docs == 0 {
+		tx.delete( PERMITS , id.as_bytes() )
+	} else {
+		tx.put( PERMITS , id.as_bytes() , &permit )
+	}
+}
+
+/// The permits that one answer needs, each once.
+#[ derive( Default ) ]
+pub( super ) struct Permits( BTreeSet<Uuid> );
+
+impl Permits {
+	/// Adds the permit of a doc, and gives how many bytes that adds to the answer.
+	pub fn add( &mut self , tx: &Tx , meta: &Meta ) -> Result<u64> {
+		match permit_of( meta ) {
+			Some( id ) if self.0.insert( id ) => Ok( show( tx , id )?.to_string().len() as u64 ) ,
+			_ => Ok( 0 ) ,
+		}
+	}
+
+	/// The field of the answer, if it needs one.
+	pub fn field( &self , tx: &Tx ) -> Result<Option<( &'static str , Json )>> {
+		if self.0.is_empty() {
+			return Ok( None );
+		}
+		let shown = self.0.iter().map( |id| Ok( ( id.to_string() , show( tx , *id )? ) ) );
+		Ok( Some( ( "permits" , Json::Object( shown.collect::<Result<Object>>()? ) ) ) )
+	}
+}
+
+fn show( tx: &Tx , id: Uuid ) -> Result<Json> {
+	let permit: Permit = tx.get( PERMITS , id.as_bytes() )?.context( "a permit is missing" )?;
+	Ok( Json::object( [
+		( "text" , permit.text.into() ) ,
+		( "signature" , permit.signature.into() ) ,
+		( "key_number" , permit.key_number.into() ) ,
+	] ) )
+}

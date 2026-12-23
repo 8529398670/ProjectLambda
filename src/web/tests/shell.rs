@@ -91,11 +91,12 @@ fn the_shell_fits_together() {
 		"session.sign_out" ,
 		"setup.finish" ,
 	];
-	// Keys that follow from a secret have such names too.
+	// Keys and UUIDs that follow from something else have such names too.
 	let subkeys = [
 		"account.box" ,
 		"account.collection" ,
 		"account.sign" ,
+		"doc.made" ,
 		"holder.anchor" ,
 		"holder.box" ,
 		"holder.id" ,

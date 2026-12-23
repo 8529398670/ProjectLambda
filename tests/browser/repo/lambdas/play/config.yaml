@@ -1,1 +1,3 @@
+collections:
+  cards: write
 timeout: 30s

@@ -15,6 +15,7 @@ use crate::collections::{ Collection , Encryption };
 use crate::encryption::{ DocKey , Uuid , seal_body , wrap_doc_key };
 use crate::indexes::Entry as Indexed;
 use crate::json::{ Json , Object , write_object };
+use crate::lambdas::Keyed;
 use crate::people::Instance;
 use crate::store::{ DOC_CHANGES , DOC_IDS , DOC_INDEX , DOC_META , WriteTx };
 use crate::wire::{ Access , Call , Failure , Input , Reach };
@@ -47,6 +48,8 @@ pub( super ) struct Writer<'a> {
 	pub instance: &'a Instance ,
 	pub account: Uuid ,
 	pub action: Uuid ,
+	/// What a lambda has to open end-to-end docs with.
+	pub keyed: Option<&'a Keyed> ,
 	pub now: Timestamp ,
 	/// How many bytes can still be written, once that was needed.
 	room: Option<u64> ,
@@ -125,6 +128,7 @@ impl Docs {
 				instance ,
 				account ,
 				action ,
+				keyed: reach.keyed.as_deref() ,
 				now ,
 				room ,
 				indexed: Vec::new() ,
@@ -147,6 +151,15 @@ impl Docs {
 		}
 		saved
 	}
+}
+
+/// What every verb answers that changed a doc.
+pub( super ) fn answer( meta: &Meta , doc: Uuid ) -> Object {
+	Object::from( [
+		( "id".to_owned() , meta.id.as_str().into() ) ,
+		( "uuid".to_owned() , doc.into() ) ,
+		( "revision".to_owned() , meta.revision.into() ) ,
+	] )
 }
 
 /// Says which change of a batch an error is about.
@@ -212,7 +225,7 @@ impl Writer<'_> {
 		if found.as_ref().is_some_and( |( _ , meta )| !may( self.account , meta , Access::Write ) ) {
 			return Err( no_doc().into() );
 		}
-		if found.as_ref().is_some_and( |( _ , meta )| meta.sealed.is_some() ) {
+		if self.keyed.is_none() && found.as_ref().is_some_and( |( _ , meta )| meta.sealed.is_some() ) {
 			return Err( Failure::end_to_end().into() );
 		}
 		let revision = found.as_ref().map( |( _ , meta )| meta.revision );
@@ -222,6 +235,9 @@ impl Writer<'_> {
 		let shows_created = matches!( what , What::Set( _ ) | What::Replace( _ ) );
 		let created = found.is_none();
 		let mut done = match found {
+			Some( ( doc , meta ) ) if meta.sealed.is_some() => {
+				self.change_keyed( &collection , doc , meta , what )?
+			}
 			Some( ( doc , meta ) ) => self.change( &collection , doc , meta , what )? ,
 			None if create => self.make( &collection , id , what )? ,
 			None => return Err( no_doc().into() ) ,
@@ -234,7 +250,7 @@ impl Writer<'_> {
 
 	fn make( &mut self , collection: &Collection , id: Option<String> , what: What ) -> Result<Object> {
 		if collection.encryption == Encryption::EndToEnd {
-			return Err( Failure::end_to_end().into() );
+			return self.make_keyed( collection , id , what );
 		}
 		let doc = Uuid::random();
 		let id = id.unwrap_or_else( || doc.to_string() );
@@ -293,7 +309,11 @@ impl Writer<'_> {
 
 	/// Makes the new body of a doc, and checks that it may be saved. It also gives what
 	/// the verb answers besides the usual.
-	fn body( &mut self , what: What , old: Object ) -> Result<( Object , Option<( &'static str , Json )> )> {
+	pub fn body(
+		&mut self ,
+		what: What ,
+		old: Object ,
+	) -> Result<( Object , Option<( &'static str , Json )> )> {
 		let Changed { data , more } = what.apply( old )?;
 		let ( limit , size ) = ( self.docs.settings.limits.doc , write_object( &data ).len() as u64 );
 		if size > limit {
@@ -345,11 +365,7 @@ impl Writer<'_> {
 			meta ,
 			&seal_body( key , doc , meta.revision , body.as_bytes() ) ,
 		)?;
-		Ok( Object::from( [
-			( "id".to_owned() , meta.id.as_str().into() ) ,
-			( "uuid".to_owned() , doc.into() ) ,
-			( "revision".to_owned() , meta.revision.into() ) ,
-		] ) )
+		Ok( answer( meta , doc ) )
 	}
 
 	/// Writes a doc, and gives the change a number.

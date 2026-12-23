@@ -89,7 +89,14 @@ impl TestCallers {
 		];
 		let collections = collections.map( |( name , access )| ( name.to_owned() , access ) ).into();
 		let ( instance , account , repo ) = ( self.instance , Uuid( [ account; 16 ] ) , "test".to_owned() );
-		Arc::new( Reach { instance , account , collections , lambdas: BTreeSet::new() , repo } )
+		Arc::new( Reach {
+			instance ,
+			account ,
+			collections ,
+			lambdas: BTreeSet::new() ,
+			repo ,
+			keyed: None ,
+		} )
 	}
 }
 
