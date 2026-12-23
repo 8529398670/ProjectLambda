@@ -94,9 +94,12 @@ pub fn set_headers(headers: &mut HeaderMap, path: &str, settings: &Settings) {
         set("cross-origin-resource-policy", "same-origin");
     }
 
+    // Cloudflare adds scripts of its own to HTML unless it is told not to.
     match kind {
-        PathKind::ShellPage | PathKind::Other => set("cache-control", "private, no-store"),
-        _ => set("cache-control", "private, no-cache"),
+        PathKind::ShellPage | PathKind::Other => {
+            set("cache-control", "private, no-store, no-transform");
+        }
+        _ => set("cache-control", "private, no-cache, no-transform"),
     }
 }
 

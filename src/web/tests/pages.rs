@@ -22,11 +22,11 @@ fn headers_on_every_kind_of_path() {
         .replace("LIB", "https://lambda.example.com/_host/lib/");
     let features = "camera=(), microphone=(), geolocation=(), payment=(), usb=()";
     // The policy, the features, who may frame it, who may read it, and the cache.
-    let shell = [SHELL, features, "DENY", "", "same-origin", "private, no-store"];
-    let other = [OTHER, "", "DENY", "", "same-origin", "private, no-store"];
-    let page = [page.as_str(), "", "", "*", "cross-origin", "private, no-cache"];
-    let shell_file = [OTHER, "", "DENY", "", "same-origin", "private, no-cache"];
-    let library = [OTHER, "", "DENY", "*", "cross-origin", "private, no-cache"];
+    let shell = [SHELL, features, "DENY", "", "same-origin", "private, no-store, no-transform"];
+    let other = [OTHER, "", "DENY", "", "same-origin", "private, no-store, no-transform"];
+    let page = [page.as_str(), "", "", "*", "cross-origin", "private, no-cache, no-transform"];
+    let shell_file = [OTHER, "", "DENY", "", "same-origin", "private, no-cache, no-transform"];
+    let library = [OTHER, "", "DENY", "*", "cross-origin", "private, no-cache, no-transform"];
     for (path, want) in [
         ("/", shell),
         ("/todo", shell),
