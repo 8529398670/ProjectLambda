@@ -10,7 +10,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use super::client::send;
-use super::sign_in::{Browser, set_up};
+use super::sign_in::{Browser, set_up, with_app};
 use super::{HOME, Host, Setup};
 
 #[derive(Deserialize)]
@@ -23,6 +23,8 @@ struct Example {
     /// - `new` or `ready`, before or after setup, for an example that signs in.
     ///   `{link}`, `{cookie}` and `{csrf}` in the request stand for the ones of its
     ///   owner.
+    /// - `app`, which is `ready` with the app in `tests/browser/app.yaml`. A `page` is
+    ///   its first one there.
     /// - `docs`, for docs. It has the collections `cards` and `reports`. A page can
     ///   write in the first and read in the second, and lists `not-made` too, which
     ///   is not there. A doc can have 200 bytes, a call 10,000, and a batch 3
@@ -61,7 +63,7 @@ struct Http {
 fn every_example_call() {
     let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/contract");
     let paths: Vec<_> = folder.read_dir().unwrap().map(|entry| entry.unwrap().path()).collect();
-    assert!(paths.len() >= 170, "{}", paths.len());
+    assert!(paths.len() >= 185, "{}", paths.len());
     let (plain, full) = (Host::start(Setup::Pretended), with_docs(0));
     // Most of the time goes into waiting for the disk.
     thread::scope(|scope| {
@@ -115,6 +117,10 @@ fn run(shared: &Shared, example: &Example, name: &str) -> Value {
             own = set_up();
             host = &own;
         }
+        "app" => {
+            own = with_app();
+            host = &own;
+        }
         other => panic!("{name}: no host is {other}"),
     }
     for before in &example.before {
@@ -124,7 +130,7 @@ fn run(shared: &Shared, example: &Example, name: &str) -> Value {
         let answer = answer.envelope();
         assert_eq!(answer["status"], 200, "{name}: before it, {answer}");
     }
-    if matches!(example.host.as_str(), "new" | "ready") {
+    if matches!(example.host.as_str(), "new" | "ready" | "app") {
         let owner = if example.r#as.starts_with("owner") {
             Browser::signed_in(host)
         } else {
@@ -145,6 +151,13 @@ fn run(shared: &Shared, example: &Example, name: &str) -> Value {
         }
     }
     match example.r#as.as_str() {
+        "page" if example.host == "app" => {
+            let input = serde_json::json!({"path": "/test"});
+            let opened = Browser::signed_in(host).send(host, HOME, "session.open_page", &input);
+            let key = opened.envelope()["result"]["key"].as_str().unwrap().to_owned();
+            set("Origin", HOME);
+            set("Authorization", &format!("Bearer {key}"));
+        }
         who @ ("page" | "other page") => {
             set("Origin", HOME);
             set("Authorization", bearer(who));

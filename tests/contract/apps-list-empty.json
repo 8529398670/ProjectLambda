@@ -1,0 +1,16 @@
+{
+  "about": "There is no app yet.",
+  "as": "owner",
+  "host": "ready",
+  "request": {
+    "verb": "apps.list",
+    "request_id": "0b8e7c9e-5a43-4a39-9f0c-0a4b6f1f2c11"
+  },
+  "answer": {
+    "status": 200,
+    "request_id": "0b8e7c9e-5a43-4a39-9f0c-0a4b6f1f2c11",
+    "result": {
+      "items": []
+    }
+  }
+}

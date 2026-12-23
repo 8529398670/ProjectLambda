@@ -196,3 +196,20 @@ fn only_this_module_uses_crypto() {
     check(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut seen);
     assert!(seen > 5);
 }
+
+#[test]
+fn page_file_secrets() {
+    let keys = HostKeys::new(Key::random()).page_files;
+    let (session, page) = (Uuid::random(), Uuid::random());
+    let secret = page_file_secret(&keys, session, page);
+    assert_eq!(read_page_file_secret(&keys, &secret), Some((session, page)));
+    assert_eq!(page_file_secret(&keys, session, page), secret);
+    let swapped = page_file_secret(&keys, page, session);
+    assert_eq!(read_page_file_secret(&keys, &swapped), Some((page, session)));
+    let mixed = format!("{}{}", &swapped[..42], &secret[42..]);
+    for bad in ["", "a", &secret[..85], &mixed, &format!("{secret}=")] {
+        assert_eq!(read_page_file_secret(&keys, bad), None, "{bad}");
+    }
+    let other = HostKeys::new(Key::random()).page_files;
+    assert_eq!(read_page_file_secret(&other, &secret), None);
+}

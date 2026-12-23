@@ -49,7 +49,11 @@ impl People {
     }
 
     /// Notes that a session is in use and sends its cookie again, once a day.
-    fn renew(&self, call: &mut Call) -> Result<()> {
+    ///
+    /// # Errors
+    ///
+    /// Those of the disk.
+    pub fn renew(&self, call: &mut Call) -> Result<()> {
         let id = call.signed_in()?.session;
         if self.database.view(|tx| self.old_session(tx, id))?.is_none() {
             return Ok(());

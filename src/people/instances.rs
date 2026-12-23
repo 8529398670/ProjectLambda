@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -26,6 +26,17 @@ pub struct Instance {
     pub collections: Collections,
 }
 
+impl Instance {
+    /// How every caller sees it.
+    pub(crate) fn to_json(&self) -> Json {
+        Json::object([
+            ("id", self.id.into()),
+            ("name", self.name.as_str().into()),
+            ("short_name", self.short_name.as_str().into()),
+        ])
+    }
+}
+
 /// What `host.db` has of an instance. The rest is in the instance's own
 /// `config.yaml`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -42,6 +53,17 @@ impl People {
     #[must_use]
     pub fn instance(&self, id: Uuid) -> Option<Arc<Instance>> {
         self.instances.read().expect("nothing panics with this lock").get(&id).cloned()
+    }
+
+    /// Every instance, by its short name.
+    ///
+    /// # Panics
+    ///
+    /// As `instance`.
+    #[must_use]
+    pub fn instance_names(&self) -> BTreeMap<String, Uuid> {
+        let instances = self.instances.read().expect("nothing panics with this lock");
+        instances.values().map(|one| (one.short_name.clone(), one.id)).collect()
     }
 
     pub(super) fn add_instance(&self, instance: Instance) {

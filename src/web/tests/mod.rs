@@ -2,10 +2,12 @@
 
 mod client;
 mod contract;
+mod page_files;
 mod pages;
 mod shell;
 mod sign_in;
 
+use std::path::Path;
 use std::sync::Arc;
 use std::sync::OnceLock;
 use std::thread::sleep;
@@ -19,11 +21,13 @@ use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 
 use super::{Files, Server};
-use crate::config::{Settings, load_file};
+use crate::apps::Apps;
+use crate::config::{Repo, Settings, load_file};
 use crate::docs::{self, Docs};
 use crate::encryption::{HostKeys, Key, Uuid};
 use crate::json::Json;
 use crate::people::{self, People};
+use crate::pieces::Pieces;
 use crate::store::{DOC_BODY, DOC_IDS, DOC_META, Database, WriteTx};
 use crate::wire::{
     Access, Caller, Callers, Dispatcher, Failure, Kind, Limits, Reach, Registry, SignedIn, Verb,
@@ -58,7 +62,7 @@ fn files() -> Files {
     .unwrap()
 }
 
-/// Real people, and with them two pages and a lambda. The other page is for
+/// Real people with their real keys, and besides them two pages and a lambda. The other page is for
 /// someone else.
 struct TestCallers {
     people: Arc<People>,
@@ -85,7 +89,7 @@ impl Callers for TestCallers {
             "page-key" => Ok(Caller::Page(self.reach(1))),
             "other-page-key" => Ok(Caller::Page(self.reach(2))),
             "lambda-key" => Ok(Caller::Lambda(self.reach(1))),
-            _ => Err(Failure::key_expired()),
+            _ => self.people.by_key(key),
         }
     }
 
@@ -116,6 +120,7 @@ fn add_instance(people: &People) -> Uuid {
 struct Host {
     port: u16,
     people: Arc<People>,
+    apps: Arc<Apps>,
     /// The one of the pages.
     instance: Uuid,
     stop: Option<oneshot::Sender<()>>,
@@ -144,6 +149,11 @@ impl Host {
         change(&mut settings);
         let keys = HostKeys::new(Key::random());
         let database = Database::open_host(&settings.data_dir, &keys).unwrap();
+        let folder_of_repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/browser/repo");
+        let repos = [Repo { name: "test".to_owned(), folder: folder_of_repo }];
+        let pieces = Pieces::read(&repos, &database).unwrap();
+        let mut files = files();
+        files.add_pages(&pieces).unwrap();
         let people_settings = people::Settings {
             address: settings.address.clone(),
             data_dir: settings.data_dir.clone(),
@@ -151,11 +161,15 @@ impl Host {
         };
         let people = Arc::new(People::open(people_settings, database, keys).unwrap());
 
+        let apps = Apps::open(&settings.data_dir, Arc::clone(&people), pieces).unwrap();
+        let apps = Arc::new(apps);
+
         let pretends = setup == Setup::Pretended;
         let instance = if pretends { add_instance(&people) } else { Uuid::random() };
 
         let mut registry = Registry::default();
         people.register(&mut registry);
+        apps.register(&mut registry);
         let limits =
             Limits { doc: settings.doc_size, call: settings.call_size, batch: settings.batch_size };
         let docs_settings =
@@ -173,12 +187,13 @@ impl Host {
         let callers = TestCallers { people: Arc::clone(&people), pretends, instance };
         let dispatcher = Dispatcher::new(registry, Arc::new(callers), &settings.address);
 
-        let server = Arc::new(Server::new(settings, dispatcher, files()));
+        let server = Arc::new(Server::new(settings, dispatcher, files, Arc::clone(&apps)));
         let listener = runtime().block_on(tokio::net::TcpListener::bind("127.0.0.1:0")).unwrap();
         let port = listener.local_addr().unwrap().port();
         let (stop, stopped) = oneshot::channel();
         let ended = runtime().spawn(server.serve(listener, async { drop(stopped.await) }));
-        Self { port, people, instance, stop: Some(stop), ended: Some(ended), _folder: folder }
+        let (stop, ended) = (Some(stop), Some(ended));
+        Self { port, people, apps, instance, stop, ended, _folder: folder }
     }
 
     /// Removes every doc, deleted ones too.

@@ -13,7 +13,7 @@ pub struct Browser {
 }
 
 impl Browser {
-    fn send(&self, host: &Host, origin: &str, verb: &str, input: &Value) -> Answer {
+    pub fn send(&self, host: &Host, origin: &str, verb: &str, input: &Value) -> Answer {
         let body = json!({"verb": verb, "input": input, "csrf": self.csrf}).to_string();
         let mut cookie = format!("other=1; __Host-lambda={}", self.cookie);
         if self.cookie.is_empty() {
@@ -52,6 +52,14 @@ pub fn set_up() -> Host {
     host
 }
 
+/// As `set_up`, and with the app of the browser tests at /test.
+pub fn with_app() -> Host {
+    let host = set_up();
+    let app = include_str!("../../../tests/browser/app.yaml");
+    host.apps.add(app).unwrap().unwrap();
+    host
+}
+
 #[test]
 fn cookies_come_and_go() {
     let host = set_up();
@@ -75,12 +83,14 @@ fn cookies_come_and_go() {
 
 #[test]
 fn every_cookie_verb_needs_the_origin_and_the_token() {
-    let (ready, fresh) = (set_up(), Host::start(Setup::New));
+    let (ready, fresh) = (with_app(), Host::start(Setup::New));
     let (owner, first) = (Browser::signed_in(&ready), Browser::signed_in(&fresh));
-    let input = json!({"name": "Sam", "instance": "Home"});
+    let input = json!({"name": "Sam", "instance": "Home", "path": "/test"});
     for (host, browser, other, verb, changes) in [
         (&ready, &owner, &first, "session.me", false),
         (&ready, &owner, &first, "session.new_link", true),
+        (&ready, &owner, &first, "session.open_page", false),
+        (&ready, &owner, &first, "apps.list", false),
         (&ready, &owner, &first, "session.sign_out", true),
         (&fresh, &first, &owner, "setup.finish", true),
     ] {

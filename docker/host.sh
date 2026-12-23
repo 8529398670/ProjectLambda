@@ -2,6 +2,7 @@
 # Run a command of the host in its running container.
 #
 #   docker/host.sh owner-link    print a sign-in link for the owner
+#   docker/host.sh add-app FILE  add an app; FILE is a path inside the container
 #   docker/host.sh help          every command
 set -euo pipefail
 cd "$( dirname "${BASH_SOURCE[0]}" )/.."

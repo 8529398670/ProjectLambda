@@ -113,6 +113,18 @@ impl<'a> Section<'a> {
         self.scalar(key).unwrap_or(fallback).to_owned()
     }
 
+    pub fn flag(&self, key: &str, fallback: bool) -> bool {
+        match self.scalar(key) {
+            None => fallback,
+            Some("true") => true,
+            Some("false") => false,
+            Some(other) => {
+                self.wrong(key, &format!("must be true or false, not {other:?}"));
+                fallback
+            }
+        }
+    }
+
     pub fn number(&self, key: &str, fallback: u64, least: u64, most: u64) -> u64 {
         let Some(value) = self.scalar(key) else { return fallback };
         let digits = value.bytes().all(|byte| byte.is_ascii_digit());
@@ -161,20 +173,28 @@ impl<'a> Section<'a> {
         fallback
     }
 
-    pub fn texts(&self, key: &str, fallback: &[&str]) -> Vec<String> {
-        let fallback = || fallback.iter().map(|&text| text.to_owned()).collect();
-        let Some(node) = self.take(key) else { return fallback() };
-        let Value::List(list) = &node.value else {
+    /// Gives the values of a list, each with its line. There is none when the key is
+    /// missing or its value is wrong.
+    pub fn list(&self, key: &str) -> Option<Vec<(String, usize)>> {
+        let Value::List(list) = &self.take(key)?.value else {
             self.wrong(key, "must be a list, such as [one, two]");
-            return fallback();
+            return None;
         };
         let texts = list.iter().map(|item| match &item.value {
-            Value::Text(text) => Some(text.clone()),
+            Value::Text(text) => Some((text.clone(), item.line)),
             _ => None,
         });
-        texts.collect::<Option<_>>().unwrap_or_else(|| {
+        let texts: Option<_> = texts.collect();
+        if texts.is_none() {
             self.wrong(key, "must be a list of single values");
-            fallback()
-        })
+        }
+        texts
+    }
+
+    pub fn texts(&self, key: &str, fallback: &[&str]) -> Vec<String> {
+        match self.list(key) {
+            Some(list) => list.into_iter().map(|(text, _)| text).collect(),
+            None => fallback.iter().map(|&text| text.to_owned()).collect(),
+        }
     }
 }

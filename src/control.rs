@@ -18,9 +18,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-use anyhow::{Context as _, Result, bail};
+use anyhow::{Context as _, Result, anyhow, bail};
 
-use crate::json::Json;
+use crate::apps::Added;
+use crate::json::{Json, Object};
 use crate::log;
 use crate::people::Link;
 
@@ -28,9 +29,19 @@ const SOCKET: &str = "host.sock";
 /// What macOS takes for the path of a socket. Linux takes 107.
 const LONGEST_PATH: usize = 103;
 const OWNER_LINK: &str = "owner-link";
+const ADD_APP: &str = "add-app";
 const PATIENCE: Duration = Duration::from_secs(10);
-/// More than any line has.
-const LONGEST_LINE: u64 = 4096;
+/// More than any app's file and any answer has.
+const LONGEST_LINE: u64 = 1_000_000;
+
+/// What a command wants from the host.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Command {
+    /// A sign-in link for the owner.
+    OwnerLink,
+    /// Add the app with this `config.yaml`.
+    AddApp(String),
+}
 
 /// Answers the commands, on a thread of its own, until it is dropped.
 #[derive(Debug)]
@@ -40,7 +51,7 @@ pub struct Control {
     thread: Option<JoinHandle<()>>,
 }
 
-/// Starts answering. `folder` is made if it is missing.
+/// Starts answering with what `run` gives. `folder` is made if it is missing.
 ///
 /// `host.db` has to be open already: that no other host has it is what makes it
 /// safe to remove a socket that is still there.
@@ -50,7 +61,7 @@ pub struct Control {
 /// If others could reach the socket, or it cannot be made.
 pub fn listen(
     folder: &Path,
-    owner_link: impl Fn() -> Result<Link> + Send + 'static,
+    run: impl Fn(Command) -> Result<Json> + Send + 'static,
 ) -> Result<Control> {
     let path = folder.join(SOCKET);
     if path.as_os_str().len() > LONGEST_PATH {
@@ -72,7 +83,7 @@ pub fn listen(
             if stopped.load(Ordering::Acquire) {
                 return;
             }
-            if let Err(error) = stream.and_then(|stream| answer(&stream, &owner_link)) {
+            if let Err(error) = stream.and_then(|stream| answer(&stream, &run)) {
                 log!("[error] a command on the control socket: {error}");
                 // So that an error that stays does not fill the log.
                 thread::sleep(Duration::from_millis(100));
@@ -98,16 +109,19 @@ impl Drop for Control {
     }
 }
 
-fn answer(mut stream: &UnixStream, owner_link: &impl Fn() -> Result<Link>) -> io::Result<()> {
+fn answer(mut stream: &UnixStream, run: &impl Fn(Command) -> Result<Json>) -> io::Result<()> {
     stream.set_read_timeout(Some(PATIENCE))?;
     stream.set_write_timeout(Some(PATIENCE))?;
     let mut line = String::new();
     BufReader::new(stream.take(LONGEST_LINE)).read_line(&mut line)?;
-    if line.trim_end() != OWNER_LINK {
-        return Ok(());
-    }
-    let made = owner_link().map_err(|error| log!("[error] {OWNER_LINK}: {error:#}"));
-    writeln!(stream, "{}", made.map_or(Json::Null, Json::from))
+    let (name, rest) = line.trim_end().split_once(' ').unwrap_or((line.trim_end(), ""));
+    let command = match (name, Json::parse(rest.as_bytes())) {
+        (OWNER_LINK, _) if rest.is_empty() => Command::OwnerLink,
+        (ADD_APP, Ok(Json::Text(file))) => Command::AddApp(file),
+        _ => return Ok(()),
+    };
+    let made = run(command).map_err(|error| log!("[error] {name}: {error:#}"));
+    writeln!(stream, "{}", made.unwrap_or(Json::Null))
 }
 
 fn remove(path: &Path) -> io::Result<()> {
@@ -144,6 +158,41 @@ fn private_folder(folder: &Path) -> Result<()> {
 ///
 /// If the host is not running or could not make one.
 pub fn owner_link(folder: &Path) -> Result<Link> {
+    let Json::Object(made) = ask(folder, OWNER_LINK)? else {
+        bail!("the host could not make a link. Its log says why");
+    };
+    Ok(Link { address: text(&made, "link")?, ends: text(&made, "expires_at")?.parse()? })
+}
+
+/// Has the running host add an app from the text of its `config.yaml`.
+///
+/// # Errors
+///
+/// If the host is not running, or with everything that is wrong in the file.
+pub fn add_app(folder: &Path, file: &str) -> Result<Added> {
+    let line = format!("{ADD_APP} {}", Json::from(file));
+    if line.len() as u64 >= LONGEST_LINE {
+        bail!("the file is too large for an app's settings");
+    }
+    let Json::Object(answer) = ask(folder, &line)? else {
+        bail!("the host could not add the app. Its log says why");
+    };
+    if answer.contains_key("problems") {
+        bail!(
+            "nothing was changed, because the file is wrong:\n  {}",
+            texts(&answer, "problems")?.join("\n  ")
+        );
+    }
+    Ok(Added {
+        name: text(&answer, "name")?,
+        slug: text(&answer, "slug")?,
+        replaced: answer.get("replaced") == Some(&Json::Bool(true)),
+        collections: texts(&answer, "collections")?,
+    })
+}
+
+/// Sends one line to the running host and reads the one it answers with.
+fn ask(folder: &Path, line: &str) -> Result<Json> {
     let mut stream = match UnixStream::connect(folder.join(SOCKET)) {
         Err(error)
             if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::ConnectionRefused) =>
@@ -154,24 +203,36 @@ pub fn owner_link(folder: &Path) -> Result<Link> {
     };
     stream.set_read_timeout(Some(PATIENCE))?;
     stream.set_write_timeout(Some(PATIENCE))?;
-    writeln!(stream, "{OWNER_LINK}")?;
-    let mut line = String::new();
-    BufReader::new(stream.take(LONGEST_LINE)).read_line(&mut line)?;
-    let Ok(Json::Object(made)) = Json::parse(line.as_bytes()) else {
-        bail!("the host could not make a link. Its log says why");
-    };
-    let text = |name: &str| match made.get(name) {
+    writeln!(stream, "{line}")?;
+    let mut answer = String::new();
+    BufReader::new(stream.take(LONGEST_LINE)).read_line(&mut answer)?;
+    Ok(Json::parse(answer.as_bytes()).unwrap_or(Json::Null))
+}
+
+fn other_version(name: &str) -> anyhow::Error {
+    anyhow!("the host gave no {name}. It may be of another version than this command")
+}
+
+fn text(answer: &Object, name: &str) -> Result<String> {
+    match answer.get(name) {
         Some(Json::Text(text)) => Ok(text.clone()),
-        _ => bail!("the host gave no {name}. It may be of another version than this command"),
-    };
-    Ok(Link { address: text("link")?, ends: text("expires_at")?.parse()? })
+        _ => Err(other_version(name)),
+    }
+}
+
+fn texts(answer: &Object, name: &str) -> Result<Vec<String>> {
+    let Some(Json::List(list)) = answer.get(name) else { return Err(other_version(name)) };
+    let texts = list.iter().map(|one| match one {
+        Json::Text(text) => Ok(text.clone()),
+        _ => Err(other_version(name)),
+    });
+    texts.collect()
 }
 
 #[cfg(test)]
 mod tests {
     use std::os::unix::fs::symlink;
 
-    use anyhow::anyhow;
     use tempfile::TempDir;
 
     use super::*;
@@ -187,7 +248,7 @@ mod tests {
     }
 
     #[test]
-    fn owner_link_over_the_socket() {
+    fn commands_over_the_socket() {
         let short = short_folder();
         let folder = short.path().join("control");
         let not_running = |folder: &Path| {
@@ -201,12 +262,29 @@ mod tests {
         };
         let broken = Arc::new(AtomicBool::new(false));
         let (made, fails) = (want.clone(), Arc::clone(&broken));
-        let control = listen(&folder, move || {
-            if fails.load(Ordering::Acquire) { Err(anyhow!("private")) } else { Ok(made.clone()) }
+        let control = listen(&folder, move |command| match command {
+            _ if fails.load(Ordering::Acquire) => Err(anyhow!("private")),
+            Command::OwnerLink => Ok(made.clone().into()),
+            Command::AddApp(file) if file == "wrong" => {
+                Ok(Json::object([("problems", vec!["line 1: a", "line 2: b"].into())]))
+            }
+            Command::AddApp(file) => {
+                let collections = vec!["home/cards".to_owned()];
+                Ok(Added { name: file, slug: "todo".to_owned(), replaced: true, collections }
+                    .into())
+            }
         })
         .unwrap();
         assert_eq!((mode(&folder), mode(&folder.join(SOCKET))), (0o700, 0o600));
         assert_eq!(owner_link(&folder).unwrap(), want);
+        // A file with several lines is still one line on the socket.
+        let file = "name: Todo\npages:\n  /: \"a\"\n";
+        let added = add_app(&folder, file).unwrap();
+        assert_eq!((added.name.as_str(), added.replaced), (file, true));
+        assert_eq!(added.collections, ["home/cards"]);
+        let wrong = add_app(&folder, "wrong").unwrap_err().to_string();
+        assert!(wrong.ends_with(":\n  line 1: a\n  line 2: b"), "{wrong}");
+        assert!(add_app(&folder, &"a".repeat(1_000_000)).is_err());
         // Something else on the socket gets nothing, and does not stop it.
         let mut other = UnixStream::connect(folder.join(SOCKET)).unwrap();
         other.write_all(b"other\n").unwrap();
@@ -215,6 +293,7 @@ mod tests {
         assert_eq!(text, "");
         broken.store(true, Ordering::Release);
         assert!(!owner_link(&folder).unwrap_err().to_string().contains("private"));
+        assert!(!add_app(&folder, file).unwrap_err().to_string().contains("private"));
         drop(control);
         assert!(!folder.join(SOCKET).exists());
         not_running(&folder);
@@ -226,14 +305,14 @@ mod tests {
         fs::set_permissions(folder.path(), Permissions::from_mode(0o700)).unwrap();
         fs::write(folder.path().join(SOCKET), "").unwrap();
         assert!(owner_link(folder.path()).is_err());
-        drop(listen(folder.path(), || Err(anyhow!("no"))).unwrap());
+        drop(listen(folder.path(), |_| Err(anyhow!("no"))).unwrap());
     }
 
     #[test]
     fn a_folder_that_others_can_enter_is_refused() {
         let folder = short_folder();
         let refused = |folder: &Path, says: &str| {
-            let error = listen(folder, || Err(anyhow!("no"))).unwrap_err().to_string();
+            let error = listen(folder, |_| Err(anyhow!("no"))).unwrap_err().to_string();
             assert!(error.contains(says), "{error}");
         };
         fs::set_permissions(folder.path(), Permissions::from_mode(0o755)).unwrap();

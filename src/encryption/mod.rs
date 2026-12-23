@@ -10,7 +10,10 @@ mod uuid;
 #[cfg(test)]
 mod tests;
 
-pub use hashes::{SecretHash, csrf_token, file_tag, good_csrf_token, hash_doc_id};
+pub use hashes::{
+    SecretHash, csrf_token, file_tag, good_csrf_token, hash_doc_id, page_file_secret,
+    read_page_file_secret,
+};
 pub use sealing::{
     CannotOpen, open_body, open_record, seal_body, seal_record, unwrap_doc_key, wrap_doc_key,
 };

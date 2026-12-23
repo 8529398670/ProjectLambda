@@ -64,7 +64,6 @@ pub struct WrapKey(pub(super) Key);
 
 /// Signs the addresses of page files.
 #[derive(Clone, Debug)]
-#[allow(dead_code, reason = "there are no page files yet")]
 pub struct PageFileKey(pub(super) Key);
 
 /// Makes CSRF tokens.

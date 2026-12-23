@@ -1,6 +1,7 @@
 //! Knows who may use the host: the owner, their accounts, the instances those are
 //! in, and the links and sessions they sign in with.
 
+mod accounts;
 mod instances;
 mod links;
 mod sessions;
@@ -19,11 +20,13 @@ use anyhow::{Context as _, Result};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
+pub use accounts::Member;
 pub use instances::Instance;
 pub use links::Link;
 
 use crate::encryption::{HostKeys, Uuid, good_csrf_token};
-use crate::keys::Credential;
+use crate::keys::{Credential, PageKeys};
+use crate::log;
 use crate::store::{Database, PEOPLE, SESSIONS, Tx};
 use crate::wire::{Caller, Callers, Failure, SignedIn};
 
@@ -66,6 +69,7 @@ pub struct People {
     /// Lets one `setup.finish` run at a time.
     setup: Mutex<()>,
     instances: RwLock<HashMap<Uuid, Arc<Instance>>>,
+    page_keys: PageKeys,
 }
 
 impl People {
@@ -85,16 +89,30 @@ impl People {
             set_up: AtomicBool::new(set_up),
             setup: Mutex::default(),
             instances: RwLock::default(),
+            page_keys: PageKeys::default(),
         };
         people.open_instances()?;
         Ok(people)
     }
+
+    /// The host's own database.
+    pub(crate) fn database(&self) -> &Database {
+        &self.database
+    }
 }
 
 impl Callers for People {
-    /// The host has given out no keys yet.
-    fn by_key(&self, _: &str) -> Result<Caller, Failure> {
-        Err(Failure::key_expired())
+    fn by_key(&self, key: &str) -> Result<Caller, Failure> {
+        let found = self.page_keys.find(key, (self.now)()).ok_or_else(Failure::key_expired)?;
+        // However a session ends, its keys end with it.
+        match self.person_of(found.session) {
+            Ok(Some(_)) => Ok(Caller::Page(found.reach)),
+            Ok(None) => Err(Failure::key_expired()),
+            Err(error) => {
+                log!("[error] the session of a page key: {error:#}");
+                Err(Failure::host_failed())
+            }
+        }
     }
 
     fn by_cookie(&self, cookie: &str) -> Result<Option<SignedIn>> {

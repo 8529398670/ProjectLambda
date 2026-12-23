@@ -1,0 +1,45 @@
+{
+  "about": "The first page of an app, with the time zone of the browser.",
+  "as": "owner",
+  "host": "app",
+  "request": {
+    "verb": "session.open_page",
+    "request_id": "0b8e7c9e-5a43-4a39-9f0c-0a4b6f1f2c11",
+    "input": {
+      "path": "/test",
+      "time_zone": "Europe/Berlin"
+    }
+  },
+  "answer": {
+    "status": 200,
+    "request_id": "0b8e7c9e-5a43-4a39-9f0c-0a4b6f1f2c11",
+    "result": {
+      "app": {
+        "name": "Test",
+        "slug": "test",
+        "icon": "check"
+      },
+      "instance": {
+        "id": "*",
+        "name": "Home",
+        "short_name": "home"
+      },
+      "base": "/test",
+      "page": "/",
+      "view": "/",
+      "files": "*",
+      "key": "*",
+      "key_ends": "*",
+      "text": {
+        "board.add": "Add a card",
+        "title": "Start"
+      },
+      "me": {
+        "id": "*",
+        "name": "Sam",
+        "role": "owner",
+        "time_zone": "Europe/Berlin"
+      }
+    }
+  }
+}

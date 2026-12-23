@@ -24,12 +24,15 @@ use hyper::{HeaderMap, Method, Request, StatusCode};
 use hyper_util::rt::{TokioIo, TokioTimer};
 use hyper_util::server::graceful::GracefulShutdown;
 use tokio::net::TcpListener;
+use tokio::task::spawn_blocking;
 use tokio::time::{sleep, timeout};
 
 pub use files::{Files, OWN_FILES};
 pub use health::check_health;
 
+use crate::apps::Apps;
 use crate::config::Settings;
+use crate::encryption::Uuid;
 use crate::log;
 use crate::wire::{Dispatcher, Failure};
 use headers::{PathKind, kind_of, set_headers};
@@ -57,13 +60,14 @@ pub struct Server {
     settings: Settings,
     dispatcher: Dispatcher,
     files: Files,
+    apps: Arc<Apps>,
     limits: Limits,
 }
 
 impl Server {
     #[must_use]
-    pub fn new(settings: Settings, dispatcher: Dispatcher, files: Files) -> Self {
-        Self { settings, dispatcher, files, limits: Limits::default() }
+    pub fn new(settings: Settings, dispatcher: Dispatcher, files: Files, apps: Arc<Apps>) -> Self {
+        Self { settings, dispatcher, files, apps, limits: Limits::default() }
     }
 
     /// Answers until `stop` ends, and then waits for open requests to finish.
@@ -115,14 +119,14 @@ impl Server {
             Some(failure) if is_api => api::failed(failure),
             Some(failure) => too_many(&failure),
             None if is_api => self.clone().api(visitor, request).await,
-            None => self.get(&path, &request),
+            None => self.clone().get(&path, &request).await,
         };
         set_headers(response.headers_mut(), &path, &self.settings);
         response
     }
 
     /// Answers everything but the API. None of it changes anything or takes a body.
-    fn get(&self, path: &str, request: &Request<Incoming>) -> Response {
+    async fn get(self: Arc<Self>, path: &str, request: &Request<Incoming>) -> Response {
         if !matches!(*request.method(), Method::GET | Method::HEAD) {
             let mut response = plain(StatusCode::METHOD_NOT_ALLOWED);
             response.headers_mut().insert(ALLOW, HeaderValue::from_static("GET, HEAD"));
@@ -137,8 +141,27 @@ impl Server {
                 .files
                 .own(path, request.headers())
                 .unwrap_or_else(|| plain(StatusCode::NOT_FOUND)),
-            PathKind::PageFile(_) | PathKind::Other => plain(StatusCode::NOT_FOUND),
+            PathKind::PageFile(start) => {
+                let name = &path[start.len()..];
+                let secret = start.trim_end_matches('/').rsplit('/').next().unwrap_or_default();
+                match self.clone().page_of(secret.to_owned()).await {
+                    Ok(page) => page
+                        .and_then(|page| self.files.of_page(page, name, request.headers()))
+                        .unwrap_or_else(|| plain(StatusCode::NOT_FOUND)),
+                    Err(error) => {
+                        log!("[error] a page file: {error:#}");
+                        plain(StatusCode::INTERNAL_SERVER_ERROR)
+                    }
+                }
+            }
+            PathKind::Other => plain(StatusCode::NOT_FOUND),
         }
+    }
+
+    /// Asks the database whose files a secret opens, away from the threads that
+    /// answer everyone.
+    async fn page_of(self: Arc<Self>, secret: String) -> anyhow::Result<Option<Uuid>> {
+        spawn_blocking(move || self.apps.page_of_secret(&secret)).await?
     }
 
     /// The visitor's own address, which is believed only from the tunnel.

@@ -2,15 +2,20 @@
 //! together. Everything of substance is in the library.
 
 use std::env;
+use std::fs;
 use std::io::{self, Write};
 use std::process::{ExitCode, exit};
 use std::sync::Arc;
 
 use anyhow::{Context as _, Result, bail};
 use jiff::tz::TimeZone;
+use projectlambda::apps::Apps;
+use projectlambda::control::Command;
 use projectlambda::docs::{self, Docs};
 use projectlambda::encryption::HostKeys;
+use projectlambda::json::Json;
 use projectlambda::people::{self, People};
+use projectlambda::pieces::Pieces;
 use projectlambda::store::Database;
 use projectlambda::web::{Files, OWN_FILES, Server, check_health};
 use projectlambda::wire::{Callers as _, Dispatcher, Limits, Registry};
@@ -45,6 +50,7 @@ fn run(arguments: &[&str]) -> Result<()> {
         ["serve"] => serve(),
         ["health"] => check_health(config::load()?.0.port),
         ["owner-link"] => owner_link(),
+        ["add-app", file] => add_app(file, out),
         ["version"] => Ok(writeln!(out, "{COMMIT}")?),
         ["help" | "-h" | "--help"] => usage(out),
         // A mistyped command must not start the host by accident.
@@ -62,6 +68,8 @@ fn usage(out: &mut dyn Write) -> Result<()> {
   host serve                   run the host
   host health                  check that the host on this machine is up
   host owner-link              print a sign-in link for the owner; the host has to be running
+  host add-app <file>          add an app, or replace the one with the same slug; the host has
+                               to be running
 {}  host version                 print the commit it was built from
 ",
         config::USAGE
@@ -82,6 +90,18 @@ fn owner_link() -> Result<()> {
     Ok(())
 }
 
+fn add_app(file: &str, out: &mut dyn Write) -> Result<()> {
+    let (settings, _) = config::load()?;
+    let text = fs::read_to_string(file).with_context(|| file.to_owned())?;
+    let added = control::add_app(&settings.control_dir, &text)?;
+    let done = if added.replaced { "Replaced" } else { "Added" };
+    writeln!(out, "{done} {} at {}/{}", added.name, settings.address, added.slug)?;
+    for collection in added.collections {
+        writeln!(out, "Made the collection {collection}")?;
+    }
+    Ok(())
+}
+
 fn serve() -> Result<()> {
     log::hide_panics();
     let (settings, warnings) = config::load()?;
@@ -96,16 +116,20 @@ fn serve() -> Result<()> {
 
     let keys = HostKeys::new(secret);
     let database = Database::open_host(&settings.data_dir, &keys)?;
+    let pieces = Pieces::read(&settings.repos, &database)?;
     let people_settings = people::Settings {
         address: settings.address.clone(),
         data_dir: settings.data_dir.clone(),
         link_lasts: settings.link_lasts,
     };
     let people = Arc::new(People::open(people_settings, database, keys)?);
-    let files = Files::read(OWN_FILES)?;
+    let mut files = Files::read(OWN_FILES)?;
+    files.add_pages(&pieces)?;
+    let apps = Arc::new(Apps::open(&settings.data_dir, Arc::clone(&people), pieces)?);
 
     let mut registry = Registry::default();
     people.register(&mut registry);
+    apps.register(&mut registry);
     let limits =
         Limits { doc: settings.doc_size, call: settings.call_size, batch: settings.batch_size };
     let docs_settings =
@@ -121,13 +145,24 @@ fn serve() -> Result<()> {
             TcpListener::bind(place).await.with_context(|| format!("port {}", settings.port))?;
         // Last, because from here on commands and signals work.
         let stop = [signal(SignalKind::interrupt())?, signal(SignalKind::terminate())?];
-        let maker = Arc::clone(&people);
-        let _control = control::listen(&settings.control_dir, move || maker.owner_link())?;
+        let (link_maker, adder) = (Arc::clone(&people), Arc::clone(&apps));
+        let _control = control::listen(&settings.control_dir, move |command| match command {
+            Command::OwnerLink => Ok(link_maker.owner_link()?.into()),
+            Command::AddApp(file) => Ok(match adder.add(&file)? {
+                Ok(added) => added.into(),
+                Err(problems) => {
+                    let lines: Vec<_> = problems.iter().map(ToString::to_string).collect();
+                    Json::object([("problems", lines.into())])
+                }
+            }),
+        })?;
         log!("[start] {}, port {}, commit {COMMIT}", settings.address, settings.port);
         if !people.is_set_up() {
             log!("[start] not set up yet. Get a link with: host owner-link");
         }
-        Arc::new(Server::new(settings, dispatcher, files)).serve(listener, stopped(stop)).await;
+        Arc::new(Server::new(settings, dispatcher, files, apps))
+            .serve(listener, stopped(stop))
+            .await;
         anyhow::Ok(())
     })?;
     log!("[stop] stopped");

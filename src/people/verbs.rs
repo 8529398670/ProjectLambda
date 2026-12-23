@@ -19,13 +19,22 @@ impl People {
             changes,
             before_setup,
         };
-        let verbs: [(Verb, Do); 6] = [
+        let verbs: [(Verb, Do); 7] = [
             (anyone("links.look", false), |people, call, input| {
                 people.look(input.text("link")?, call)
             }),
             (anyone("links.use", true), |people, call, input| {
                 people.use_link(input.text("link")?, call)
             }),
+            (
+                Verb {
+                    name: "people.me",
+                    callers: &[Kind::Page, Kind::Lambda],
+                    changes: false,
+                    before_setup: false,
+                },
+                |people, call, _| people.me_in_instance(call),
+            ),
             (session("session.me", false, true), |people, call, _| people.me(call)),
             (session("session.new_link", true, false), |people, call, _| {
                 Ok(people.new_link(Some(call.signed_in()?.person))?.into())

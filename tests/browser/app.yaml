@@ -1,0 +1,6 @@
+name: Test
+slug: test
+icon: check
+pages:
+  /: test/pages/start
+  /reports: test/pages/reports

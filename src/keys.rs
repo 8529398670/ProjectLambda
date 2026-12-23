@@ -1,15 +1,22 @@
 //! The one shape of everything that proves who someone is: links, sessions and
 //! keys.
 
+use std::collections::HashMap;
 use std::fmt;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use jiff::{SignedDuration, Timestamp};
 
 use crate::encryption::{KEY_SIZE, SecretHash, Uuid, random};
+use crate::wire::Reach;
 
 /// The scope of a link or a session. A key has the UUID of its instance there.
 pub const HOST_SCOPE: &str = "host";
+
+/// How long a page key works. The shell gets a new one before that.
+const PAGE_KEY_LASTS: SignedDuration = SignedDuration::from_mins(10);
 
 /// Written as `<scope>.<id>.<secret>`. The ID finds the record, and the record has
 /// only a hash of the secret.
@@ -70,9 +77,88 @@ impl Credential {
     }
 }
 
+/// The keys of the pages that are open. They are only in memory, so a restart ends
+/// all of them.
+#[derive(Debug, Default)]
+pub struct PageKeys(Mutex<HashMap<Uuid, PageKey>>);
+
+/// What the host keeps of one page key.
+#[derive(Clone, Debug)]
+pub struct PageKey {
+    hash: SecretHash,
+    /// The key ends with it, which is for the caller to check.
+    pub session: Uuid,
+    /// Fixed when the key was made.
+    pub reach: Arc<Reach>,
+    ends: Timestamp,
+}
+
+impl PageKeys {
+    /// Makes a key and says when it ends.
+    pub fn add(&self, session: Uuid, reach: Reach, now: Timestamp) -> (String, Timestamp) {
+        let credential = Credential::new(&reach.instance.to_string());
+        let ends = now + PAGE_KEY_LASTS;
+        let key = PageKey { hash: credential.hash(), session, reach: Arc::new(reach), ends };
+        // A panic cannot leave the list half changed.
+        let mut keys = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        keys.retain(|_, key| now < key.ends);
+        keys.insert(credential.id, key);
+        (credential.reveal(), ends)
+    }
+
+    /// Finds a key that has not run out.
+    #[must_use]
+    pub fn find(&self, text: &str, now: Timestamp) -> Option<PageKey> {
+        let credential = Credential::parse(text)?;
+        let keys = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let key = keys.get(&credential.id)?;
+        let good = credential.matches(&key.hash)
+            && credential.scope == key.reach.instance.to_string()
+            && now < key.ends;
+        good.then(|| key.clone())
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+
     use super::*;
+
+    #[test]
+    fn page_keys() {
+        let keys = PageKeys::default();
+        let start: Timestamp = "2026-12-22T12:00:00Z".parse().unwrap();
+        let [instance, session] = [Uuid::random(), Uuid::random()];
+        let reach = |account| Reach { instance, account, collections: BTreeMap::new() };
+        let (one, two) = (Uuid::random(), Uuid::random());
+        let (key, ends) = keys.add(session, reach(one), start);
+        let (other, _) = keys.add(session, reach(two), start);
+        assert_eq!(ends.to_string(), "2026-12-22T12:10:00Z");
+        let account = |key: &str, now| keys.find(key, now).map(|found| found.reach.account);
+        let last = ends - SignedDuration::from_secs(1);
+        assert_eq!((account(&key, start), account(&key, last)), (Some(one), Some(one)));
+        assert_eq!(account(&other, start), Some(two));
+        assert_eq!(account(&key, ends), None);
+        assert_eq!(keys.find(&key, start).unwrap().session, session);
+
+        let [scope, id, secret] = key.split('.').collect::<Vec<_>>().try_into().unwrap();
+        let [_, other_id, other_secret] = other.split('.').collect::<Vec<_>>().try_into().unwrap();
+        for bad in [
+            String::new(),
+            format!("host.{id}.{secret}"),
+            format!("{}.{id}.{secret}", Uuid::random()),
+            format!("{scope}.{other_id}.{secret}"),
+            format!("{scope}.{id}.{other_secret}"),
+            format!("{scope}.{}.{secret}", Uuid::random()),
+            format!("{scope}.{id}.{secret}."),
+        ] {
+            assert_eq!(account(&bad, start), None, "{bad}");
+        }
+        // Those that ran out do not pile up.
+        let _ = keys.add(session, reach(one), ends);
+        assert_eq!(keys.0.lock().unwrap().len(), 1);
+    }
 
     #[test]
     fn credentials() {

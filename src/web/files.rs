@@ -14,20 +14,23 @@ use hyper::{HeaderMap, StatusCode};
 
 use super::Response;
 use super::headers::{HOST_PREFIX, SHELL_PREFIX};
-use crate::encryption::file_tag;
+use crate::encryption::{Uuid, file_tag};
 use crate::json::Json;
 use crate::language;
+use crate::pieces::Pieces;
 
 /// The files that come with the host: `shell/`, `lib/` and `config/language.yaml`.
 /// `build.rs` puts them here.
 pub const OWN_FILES: &[(&str, &[u8])] = include!(concat!(env!("OUT_DIR"), "/own_files.rs"));
 
-/// Those files, ready to send.
+/// Those files and the ones of every page, ready to send.
 #[derive(Debug)]
 pub struct Files {
     shell_page: File,
-    /// The rest, by address.
+    /// The rest of the host's own, by address.
     others: HashMap<String, File>,
+    /// By the page, and then by the path in its folder.
+    pages: HashMap<Uuid, HashMap<String, File>>,
 }
 
 #[derive(Debug)]
@@ -51,17 +54,35 @@ impl Files {
         let mut others = HashMap::new();
         for &(name, body) in source {
             if name == "shell/index.html" {
-                shell_page = Some(File::new(name, body)?);
+                shell_page = Some(File::new(name, copy(body))?);
             } else if name == "config/language.yaml" {
                 let texts = language::read(str::from_utf8(body)?).context(name.to_owned())?;
                 let name = "language.json";
-                let file = File::new(name, Json::Object(texts).to_string().as_bytes())?;
+                let file = File::new(name, Json::Object(texts).to_string().into())?;
                 others.insert(format!("{SHELL_PREFIX}{name}"), file);
             } else {
-                others.insert(format!("{HOST_PREFIX}{name}"), File::new(name, body)?);
+                others.insert(format!("{HOST_PREFIX}{name}"), File::new(name, copy(body))?);
             }
         }
-        Ok(Self { shell_page: shell_page.context("shell/index.html is missing")?, others })
+        let shell_page = shell_page.context("shell/index.html is missing")?;
+        Ok(Self { shell_page, others, pages: HashMap::new() })
+    }
+
+    /// Adds the files of every page. They are what was read at the start, so an
+    /// address can only ever name one of those and never reaches the disk.
+    ///
+    /// # Errors
+    ///
+    /// If one cannot be compressed.
+    pub fn add_pages(&mut self, pieces: &Pieces) -> Result<()> {
+        for piece in pieces.iter() {
+            let mut files = HashMap::new();
+            for (name, body) in &piece.files {
+                files.insert(name.clone(), File::new(name, body.clone())?);
+            }
+            self.pages.insert(piece.id, files);
+        }
+        Ok(())
     }
 
     /// Answers with the shell's one HTML file.
@@ -72,30 +93,62 @@ impl Files {
     /// Answers with one file of the shell or of the library for pages, if there is
     /// one at the address.
     pub(super) fn own(&self, path: &str, asked: &HeaderMap) -> Option<Response> {
-        let file = self.others.get(path)?;
-        let known = list(asked, &IF_NONE_MATCH).any(|tag| tag.as_bytes() == file.tag.as_bytes());
+        Some(self.others.get(path)?.answer(asked))
+    }
+
+    /// Answers with one file of a page. `path` is what the address has after the
+    /// secret.
+    pub(super) fn of_page(&self, page: Uuid, path: &str, asked: &HeaderMap) -> Option<Response> {
+        Some(self.pages.get(&page)?.get(&decode(path)?)?.answer(asked))
+    }
+}
+
+fn copy(body: &[u8]) -> Bytes {
+    Bytes::copy_from_slice(body)
+}
+
+/// Turns the `%20` and the like of an address back into what they stand for. There is
+/// nothing if one is broken or the result is not UTF-8.
+fn decode(path: &str) -> Option<String> {
+    let mut parts = path.split('%');
+    let mut raw = parts.next()?.as_bytes().to_vec();
+    for part in parts {
+        let digits = part.get(..2).filter(|two| two.bytes().all(|one| one.is_ascii_hexdigit()))?;
+        raw.push(u8::from_str_radix(digits, 16).ok()?);
+        raw.extend(&part.as_bytes()[2..]);
+    }
+    String::from_utf8(raw).ok()
+}
+
+impl File {
+    /// Sends the file, or says that the browser has it already.
+    fn answer(&self, asked: &HeaderMap) -> Response {
+        let known = list(asked, &IF_NONE_MATCH).any(|tag| tag.as_bytes() == self.tag.as_bytes());
         let mut response = if known {
             let mut unchanged = Response::default();
             *unchanged.status_mut() = StatusCode::NOT_MODIFIED;
             unchanged
         } else {
-            file.send(asked)
+            self.send(asked)
         };
-        response.headers_mut().insert(ETAG, file.tag.clone());
-        Some(response)
+        response.headers_mut().insert(ETAG, self.tag.clone());
+        response
     }
-}
 
-impl File {
-    fn new(name: &str, body: &[u8]) -> Result<Self> {
-        let mut packer = GzEncoder::new(Vec::new(), Compression::best());
-        packer.write_all(body)?;
-        let packed = packer.finish()?;
+    fn new(name: &str, body: Bytes) -> Result<Self> {
+        let kind = kind_of(name);
+        let mut packed = Vec::new();
+        if is_text(kind) {
+            let mut packer = GzEncoder::new(packed, Compression::best());
+            packer.write_all(&body)?;
+            packed = packer.finish()?;
+        }
+        let smaller = !packed.is_empty() && packed.len() < body.len() / 10 * 9;
         Ok(Self {
-            kind: kind_of(name),
-            tag: HeaderValue::from_str(&format!("W/\"{}\"", file_tag(body)))?,
-            body: Bytes::copy_from_slice(body),
-            packed: (packed.len() < body.len() / 10 * 9).then(|| packed.into()),
+            kind,
+            tag: HeaderValue::from_str(&format!("W/\"{}\"", file_tag(&body)))?,
+            body,
+            packed: smaller.then(|| packed.into()),
         })
     }
 
@@ -115,16 +168,40 @@ impl File {
 }
 
 fn kind_of(name: &str) -> &'static str {
-    match name.rsplit('.').next() {
-        Some("html") => "text/html; charset=utf-8",
-        Some("js") => "text/javascript; charset=utf-8",
-        Some("css") => "text/css; charset=utf-8",
-        Some("json") => "application/json",
-        Some("svg") => "image/svg+xml",
-        Some("png") => "image/png",
-        Some("woff2") => "font/woff2",
+    let ending = name.rsplit_once('.').map_or("", |(_, ending)| ending).to_ascii_lowercase();
+    match ending.as_str() {
+        "html" => "text/html; charset=utf-8",
+        "js" | "mjs" => "text/javascript; charset=utf-8",
+        "css" => "text/css; charset=utf-8",
+        "txt" | "md" | "yaml" => "text/plain; charset=utf-8",
+        "json" | "map" => "application/json",
+        "svg" => "image/svg+xml",
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "avif" => "image/avif",
+        "ico" => "image/x-icon",
+        "woff" => "font/woff",
+        "woff2" => "font/woff2",
+        "ttf" => "font/ttf",
+        "mp3" => "audio/mpeg",
+        "m4a" => "audio/mp4",
+        "ogg" => "audio/ogg",
+        "wav" => "audio/wav",
+        "mp4" => "video/mp4",
+        "webm" => "video/webm",
+        "wasm" => "application/wasm",
+        "pdf" => "application/pdf",
         _ => "application/octet-stream",
     }
+}
+
+/// Whether files of a kind get much smaller. Pictures and sounds are compressed
+/// already.
+fn is_text(kind: &str) -> bool {
+    kind.starts_with("text/")
+        || matches!(kind, "application/json" | "image/svg+xml" | "application/wasm" | "font/ttf")
 }
 
 /// The parts of a header that is a list, from every line of it.

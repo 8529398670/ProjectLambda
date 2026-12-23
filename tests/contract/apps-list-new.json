@@ -1,0 +1,19 @@
+{
+  "about": "Before setup there are no apps.",
+  "as": "owner",
+  "host": "new",
+  "request": {
+    "verb": "apps.list",
+    "request_id": "0b8e7c9e-5a43-4a39-9f0c-0a4b6f1f2c11"
+  },
+  "answer": {
+    "status": 503,
+    "request_id": "0b8e7c9e-5a43-4a39-9f0c-0a4b6f1f2c11",
+    "error": {
+      "code": "not_set_up",
+      "message": "*",
+      "source": "host",
+      "retry_after": 60
+    }
+  }
+}
