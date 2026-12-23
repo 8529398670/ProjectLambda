@@ -16,9 +16,10 @@ use serde::{ Deserialize , Serialize };
 use crate::encryption::{ BoxPublicKey , SignPublicKey , Statement , Uuid };
 use crate::json::Json;
 use crate::store::{ ACCOUNT_KEYS , HOLDERS , OWNER_LISTS , Tx };
-use list::{ HolderKind , Version };
+use crate::wire::Failure;
+use list::{ HolderKind , List , Version };
 pub use save::{ AccountKeys , Change };
-pub( crate ) use save::{ read_id , read_sealed };
+pub( crate ) use save::{ LONGEST_APP_KEYS , LONGEST_KEY , read_id , read_sealed };
 
 /// What the host has of one holder: enough to seal to it and to know it again.
 #[ derive( Clone , Debug , Serialize , Deserialize ) ]
@@ -65,7 +66,8 @@ pub fn lets_in( tx: &Tx , sign_in: &SignIn<'_> ) -> Result<bool> {
 /// What a device needs to open the owner secret, or what the passkey or recovery key
 /// needs that signed it in: the sealed secret, the list from one version on, and the
 /// sealed keys of the accounts. For a new secret it also needs the public keys of every
-/// holder, and `is_signed_in` tells which devices are gone.
+/// holder, and `is_signed_in` tells which devices are gone. `is_due` says that there has
+/// to be one, though nobody on the list is gone.
 ///
 /// # Errors
 ///
@@ -75,6 +77,7 @@ pub fn read(
 	device: Uuid ,
 	entered_with: Option<Uuid> ,
 	from: Option<u64> ,
+	is_due: bool ,
 	is_signed_in: impl Fn( Uuid ) -> Result<bool> ,
 ) -> Result<Json> {
 	let mut holder = Json::Null;
@@ -99,6 +102,39 @@ pub fn read(
 			( "gone" , gone.into() ) ,
 		] ) );
 	}
+	let mut accounts = Vec::new();
+	for ( place , key ) in tx.all::<String>( ACCOUNT_KEYS )? {
+		let ( account , number ) = read_place( &place )?;
+		accounts.push( Json::object( [
+			( "id" , account.into() ) ,
+			( "number" , number.into() ) ,
+			( "key" , key.into() ) ,
+		] ) );
+	}
+	let mut answer = vec![
+		( "device" , device.into() ) ,
+		( "holder" , holder ) ,
+		( "holders" , Json::List( holders ) ) ,
+		( "versions" , versions_from( tx , from )? ) ,
+		( "accounts" , Json::List( accounts ) ) ,
+	];
+	if is_due {
+		answer.push( ( "is_due" , true.into() ) );
+	}
+	Ok( Json::object( answer ) )
+}
+
+/// The list alone, from one version on.
+///
+/// # Errors
+///
+/// Those of the disk.
+pub fn read_list( tx: &Tx , from: Option<u64> ) -> Result<Json> {
+	Ok( Json::object( [ ( "versions" , versions_from( tx , from )? ) ] ) )
+}
+
+/// Without a number there are none.
+fn versions_from( tx: &Tx , from: Option<u64> ) -> Result<Json> {
 	let mut versions = Vec::new();
 	if let Some( from ) = from {
 		let before = from.checked_sub( 1 ).map( u64::to_be_bytes );
@@ -110,22 +146,17 @@ pub fn read(
 			] ) );
 		}
 	}
-	let mut accounts = Vec::new();
-	for ( place , key ) in tx.all::<String>( ACCOUNT_KEYS )? {
-		let ( account , number ) = read_place( &place )?;
-		accounts.push( Json::object( [
-			( "id" , account.into() ) ,
-			( "number" , number.into() ) ,
-			( "key" , key.into() ) ,
-		] ) );
-	}
-	Ok( Json::object( [
-		( "device" , device.into() ) ,
-		( "holder" , holder ) ,
-		( "holders" , Json::List( holders ) ) ,
-		( "versions" , Json::List( versions ) ) ,
-		( "accounts" , Json::List( accounts ) ) ,
-	] ) )
+	Ok( Json::List( versions ) )
+}
+
+/// The number of the newest owner key, or 0 if there is none.
+///
+/// # Errors
+///
+/// Those of the disk.
+pub fn key_number( tx: &Tx ) -> Result<u64> {
+	let Some( newest ) = newest( tx )? else { return Ok( 0 ) };
+	Ok( List::read( &newest.text ).map_err( Failure::from )?.key_number )
 }
 
 /// Whether something is on the list, so that it can open the owner secret.
@@ -161,7 +192,7 @@ fn read_place( place: &[ u8 ] ) -> Result<( Uuid , u64 )> {
 	Ok( ( Uuid::from_slice( account )? , u64::from_be_bytes( number.try_into()? ) ) )
 }
 
-fn read_sign_key( text: &str ) -> Option<SignPublicKey> {
+pub( crate ) fn read_sign_key( text: &str ) -> Option<SignPublicKey> {
 	SignPublicKey::read( &URL_SAFE_NO_PAD.decode( text ).ok()? ).ok()
 }
 

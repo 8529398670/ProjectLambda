@@ -11,6 +11,22 @@ use crate::encryption::Uuid;
 use crate::json::Json;
 use crate::log;
 
+/// All that is for a shell at an app's own address, besides what it does with a page
+/// key. The app's pages need no more, and whoever is signed in there got in with less.
+const AT_AN_APP: [ &str; 8 ] = [
+	"app_keys.read" ,
+	"app_keys.save" ,
+	"links.look" ,
+	"links.use" ,
+	"owner.read" ,
+	"passes.use" ,
+	"session.me" ,
+	"session.open_page" ,
+];
+
+/// Those of them that mean nothing at the host's own address.
+const ONLY_AT_AN_APP: [ &str; 3 ] = [ "app_keys.read" , "app_keys.save" , "passes.use" ];
+
 /// Takes a request and gives back an envelope, whatever happens.
 pub struct Dispatcher {
 	registry: Registry ,
@@ -28,6 +44,12 @@ impl Dispatcher {
 	#[ must_use ]
 	pub fn callers( &self ) -> &dyn Callers {
 		&*self.callers
+	}
+
+	/// Every verb there is.
+	#[ cfg( test ) ]
+	pub fn names( &self ) -> Vec<String> {
+		self.registry.0.keys().map( |name| ( *name ).to_owned() ).collect()
 	}
 
 	/// Handles one request. It can wait for the disk or for a lambda.
@@ -76,6 +98,7 @@ impl Dispatcher {
 			request_id: id ,
 			action_id: request.action_id ,
 			caller ,
+			site: sent.site ,
 			cookie: sent.cookie ,
 			handshake: sent.handshake ,
 			browser: sent.browser ,
@@ -99,7 +122,7 @@ impl Dispatcher {
 	) -> Result<Caller , Failure> {
 		// Another site is refused first, whatever it asks for and with what.
 		// "null" is another site too: it is what a locked page has.
-		if sent.origin.as_ref().is_some_and( |origin| *origin != sent.address ) {
+		if sent.origin.as_ref().is_some_and( |origin| *origin != sent.site.address ) {
 			return Err( Failure::wrong_origin() );
 		}
 		// A link, a cookie or a page key that is sent openly has already been seen on
@@ -134,6 +157,14 @@ impl Dispatcher {
 		if from_lambda || ( !for_anyone && !verb.is_for( Kind::Session ) ) {
 			return Err( Failure::not_signed_in() );
 		}
+		let is_at_home = if sent.site.app.is_some() {
+			AT_AN_APP.contains( &verb.name )
+		} else {
+			!ONLY_AT_AN_APP.contains( &verb.name )
+		};
+		if !is_at_home {
+			return Err( Failure::not_allowed( "This cannot be done at this address." ) );
+		}
 		// A browser adds the cookie by itself, so it has to say where the request
 		// came from.
 		if sent.origin.is_none() {
@@ -145,8 +176,10 @@ impl Dispatcher {
 		{
 			return Err( Failure::too_many_requests( wait ) );
 		}
-		let found =
-			self.callers.by_cookie( &sent.cookie ).map_err( |error| as_failure( id , error ) )?;
+		let found = self
+			.callers
+			.by_cookie( &sent.cookie , &sent.site )
+			.map_err( |error| as_failure( id , error ) )?;
 		if for_anyone {
 			return Ok( Caller::Anyone( found ) );
 		}

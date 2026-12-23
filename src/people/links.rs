@@ -3,13 +3,13 @@ use jiff::Timestamp;
 use serde::{ Deserialize , Serialize };
 
 use super::device::Device;
-use super::sessions::end_session;
+use super::sessions::{ Entry , Way , end_session };
 use super::{ People , Person , find_owner , read_person };
 use crate::encryption::{ SecretHash , Uuid };
 use crate::json::Json;
 use crate::keys::{ Credential , HOST_SCOPE };
 use crate::store::{ LINKS , PEOPLE , Tx , WriteTx };
-use crate::wire::{ Call , Failure };
+use crate::wire::{ Call , Failure , SignedIn , Site };
 
 /// A sign-in link. It works once.
 #[ derive( Clone , Debug , Serialize , Deserialize ) ]
@@ -22,17 +22,19 @@ pub( super ) struct Record {
 	hash: SecretHash ,
 	ends: Timestamp ,
 	used: bool ,
-	/// The owner secret, sealed with a key that only the link has. It is gone once the
-	/// link is used.
-	owner_key: Option<String> ,
+	/// The app's own address where it signs in. Without one it is the host's.
+	site: Option<Site> ,
+	/// The owner secret, or the keys of the one app, sealed with a key that only the link
+	/// has. It is gone once the link is used.
+	sealed: Option<String> ,
 }
 
 /// What a browser that can open docs gives along, so that the link does too.
 #[ derive( Clone , Debug ) ]
 pub( super ) struct OpensDocs {
-	/// The link's ID. The secret is sealed for it, so the browser chooses it.
+	/// The link's ID. What is sealed is for it, so the browser chooses it.
 	pub id: Uuid ,
-	pub owner_key: String ,
+	pub sealed: String ,
 }
 
 /// A new link, as it is shown to the person.
@@ -64,21 +66,41 @@ impl People {
 		self.new_link( None , None , None )
 	}
 
+	/// Makes a link that signs a browser in at the own address of an app, and nowhere
+	/// else. `sealed` is what it opens docs with, for the `id` that the browser chose.
+	///
+	/// # Errors
+	///
+	/// `bad_input` if there is a link with this ID, and those of the disk.
+	pub fn new_app_link(
+		&self ,
+		from: SignedIn ,
+		site: Site ,
+		docs: Option<( Uuid , String )> ,
+	) -> Result<Link> {
+		let docs = docs.map( |( id , sealed )| OpensDocs { id , sealed } );
+		self.new_link( Some( from ) , docs , Some( site ) )
+	}
+
+	/// `from` is who makes it, for themselves.
 	pub( super ) fn new_link(
 		&self ,
-		person: Option<Uuid> ,
-		made_by: Option<Uuid> ,
+		from: Option<SignedIn> ,
 		docs: Option<OpensDocs> ,
+		site: Option<Site> ,
 	) -> Result<Link> {
+		let person = from.map( |from| from.person );
+		let made_by = from.map( |from| from.session );
 		let credential = match &docs {
 			Some( docs ) => Credential::with_id( HOST_SCOPE , docs.id ) ,
 			None => Credential::new( HOST_SCOPE ) ,
 		};
-		let owner_key = docs.map( |docs| docs.owner_key );
+		let sealed = docs.map( |docs| docs.sealed );
 		let now = ( self.now )();
 		let ends = Timestamp::from_second( ( now + self.settings.link_lasts ).as_second() )?;
+		let start = site.as_ref().map_or( &self.settings.address , |site| &site.address ).clone();
 		let record =
-			Record { person , made_by , hash: credential.hash() , ends , used: false , owner_key };
+			Record { person , made_by , hash: credential.hash() , ends , used: false , site , sealed };
 		self.database.update( |tx| {
 			// Links that are over are of no use to anyone, so they go now.
 			for ( place , found ) in tx.all::<Record>( LINKS )? {
@@ -97,8 +119,7 @@ impl People {
 		// Whoever opens it can check with the fingerprint that they talk to this host and
 		// not to someone in between. Browsers send nothing that is after the #.
 		let address = format!(
-			"{}/_host/sign-in#link={}&host={}" ,
-			self.settings.address ,
+			"{start}/_host/sign-in#link={}&host={}" ,
 			credential.reveal() ,
 			self.keys.connections.public().fingerprint()
 		);
@@ -119,6 +140,12 @@ impl People {
 		let credential = Credential::parse_host( text ).ok_or_else( bad_link )?;
 		self.database.view( |tx| {
 			let found = self.find_link( tx , &credential )?;
+			// Whoever has a link can paste it at the host's own address, and gets to know
+			// where it belongs. At the address of another app it is worth nothing.
+			let goes_to = found.site.as_ref().filter( |site| **site != call.site );
+			if call.site.app.is_some() && ( goes_to.is_some() || found.site.is_none() ) {
+				return Err( bad_link().into() );
+			}
 			let target = target( tx , &found )?;
 			let setup_done = target.as_ref().is_some_and( |( _ , person )| person.setup_done );
 			// Nobody is switched if it is the same person.
@@ -134,8 +161,11 @@ impl People {
 				( "name" , target.and_then( |( _ , person )| name_of( &person ) ).into() ) ,
 				( "signed_in_as" , current.into() ) ,
 			];
-			if found.owner_key.is_some() {
+			if found.sealed.is_some() {
 				fields.push( ( "opens_docs" , true.into() ) );
+			}
+			if let Some( site ) = goes_to {
+				fields.push( ( "address" , site.address.as_str().into() ) );
 			}
 			Ok( Json::object( fields ) )
 		} )
@@ -153,8 +183,11 @@ impl People {
 		call: &mut Call ,
 	) -> Result<Json> {
 		let credential = Credential::parse_host( text ).ok_or_else( bad_link )?;
-		let ( next , owner_key , cookie ) = self.database.update( |tx| {
+		let ( next , sealed , ( session , cookie ) ) = self.database.update( |tx| {
 			let mut found = self.find_link( tx , &credential )?;
+			if found.site.as_ref() != call.site.of_app() {
+				return Err( bad_link().into() );
+			}
 			let ( id , person ) = match target( tx , &found )? {
 				Some( target ) => target ,
 				None => {
@@ -164,18 +197,25 @@ impl People {
 				}
 			};
 			found.used = true;
-			let owner_key = found.owner_key.take();
+			let sealed = found.sealed.take();
 			tx.put( LINKS , credential.id.as_bytes() , &found )?;
 			if let Ok( old ) = call.signed_in() {
-				end_session( tx , old.session )?;
+				end_session( tx , old.session , Way::Leaves )?;
 			}
-			let cookie = self.new_session( tx , id , &call.browser , device.cloned() , None )?;
-			Ok( ( if person.setup_done { "/" } else { "/_host/setup" } , owner_key , cookie ) )
+			let entry = Entry { device: device.cloned() , ..Entry::new( id , call ) };
+			let made = self.new_session( tx , entry )?;
+			Ok( ( if person.setup_done { "/" } else { "/_host/setup" } , sealed , made ) )
 		} )?;
 		call.set_cookie = Some( cookie );
 		let mut fields = vec![ ( "next" , next.into() ) ];
-		if let Some( key ) = owner_key {
-			fields.push( ( "owner_key" , key.into() ) );
+		let name = if let Some( app ) = call.site.app {
+			fields.extend( [ ( "app" , app.into() ) , ( "session" , session.into() ) ] );
+			"app_keys"
+		} else {
+			"owner_key"
+		};
+		if let Some( sealed ) = sealed {
+			fields.push( ( name , sealed.into() ) );
 		}
 		Ok( Json::object( fields ) )
 	}
@@ -187,10 +227,20 @@ pub( super ) fn end_links_of( tx: &WriteTx , session: Uuid ) -> Result<()> {
 	end_links( tx , |link| link.made_by == Some( session ) )
 }
 
-/// Ends the links that open docs, because the owner secret in them is not the one any
+/// Ends the links that open docs, because what is sealed in them is not the newest any
 /// more.
 pub( super ) fn end_links_with_docs( tx: &WriteTx ) -> Result<()> {
-	end_links( tx , |link| link.owner_key.is_some() )
+	end_links( tx , |link| link.sealed.is_some() )
+}
+
+/// Ends the links for some addresses.
+pub( super ) fn end_links_to( tx: &WriteTx , is_meant: impl Fn( Option<&Site> ) -> bool ) -> Result<()> {
+	end_links( tx , |link| is_meant( link.site.as_ref() ) )
+}
+
+/// Whether there are any that `end_links_to` would end.
+pub( super ) fn has_links_to( tx: &Tx , is_meant: impl Fn( Option<&Site> ) -> bool ) -> Result<bool> {
+	Ok( tx.all::<Record>( LINKS )?.iter().any( |( _ , link )| is_meant( link.site.as_ref() ) ) )
 }
 
 fn end_links( tx: &WriteTx , is_meant: impl Fn( &Record ) -> bool ) -> Result<()> {

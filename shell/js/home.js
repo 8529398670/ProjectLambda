@@ -9,7 +9,7 @@ const Home = {
 	tile( app ) {
 		const link = document.createElement( "a" );
 		link.className = "shell-app";
-		link.href = "/" + app.slug;
+		link.href = app.address ?? "/" + app.slug;
 
 		const mark = document.createElement( "span" );
 		mark.className = "shell-mark";

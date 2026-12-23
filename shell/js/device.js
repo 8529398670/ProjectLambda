@@ -20,6 +20,52 @@ const Device = {
 		} );
 	},
 
+	// keepAt makes keys the ones of this browser at an app's own address. `site` says which
+	// host and app they are for, where the host's own address is, and whether the browser
+	// came with a pass or a link.
+	async keepAt( saved , site ) {
+		await this.change( ( store ) => {
+			store.clear();
+			store.put( { ...saved , ...site , at: Date.now() } , "current" );
+		} );
+	},
+
+	// preparePass makes the keys for a session at an app's address, and a pair that the
+	// pass for it is sealed to. They wait here, with the view that was open.
+	async preparePass( view ) {
+		const { box , sign , saved } = await Crypt.newDevice();
+		const [ seed , state ] = [ Crypt.random( 32 ) , Crypt.base64( Crypt.random( 32 ) ) ];
+		const pair = Crypt.boxPair( seed );
+		const device = { box: Crypt.base64( box ) , sign: Crypt.base64( sign ) , name: this.name() };
+		const waiting = { saved , device , view , state , at: Date.now() , seed: await Crypt.sealHere( saved.lock , "pass" , seed ) };
+		Crypt.wipe( seed , pair.privateKey );
+		// Each tab waits for its own.
+		await this.change( ( store ) => store.put( waiting , `pass/${state}` ) );
+		return { box: Crypt.base64( pair.publicKey ) , sign: device.sign , state };
+	},
+
+	// passOf opens a sealed pass, if this browser asked for it in the last while. It is
+	// null for any other. What waited for it is gone after that.
+	async passOf( sealed , app , lasts ) {
+		let all;
+		await this.change( ( store ) => { all = store.getAll( IDBKeyRange.bound( "pass/" , "pass0" ) ); } );
+		const isOld = ( { at } ) => Math.abs( Date.now() - at ) > lasts;
+		let found = null;
+		for ( const waiting of all.result.filter( ( one ) => !isOld( one ) ) ) {
+			try {
+				const pair = Crypt.boxPair( await Crypt.openHere( waiting.saved.lock , "pass" , waiting.seed ) );
+				const inside = JSON.parse( new TextDecoder().decode( Crypt.openBox( pair , "app.pass" , [ app , location.origin ] , Crypt.fromBase64( sealed ) ) ) );
+				Crypt.wipe( pair.privateKey );
+				if ( inside.state === waiting.state ) found = { ...inside , ...waiting };
+			} catch {
+				// It is for another tab, or nobody here asked for it.
+			}
+		}
+		const done = all.result.filter( ( one ) => isOld( one ) || one.state === found?.state );
+		await this.change( ( store ) => { for ( const { state } of done ) store.delete( `pass/${state}` ); } );
+		return found;
+	},
+
 	// remember keeps the newest list of the owner's devices that this browser has seen,
 	// so that no older one is believed.
 	async remember( { number , hash } ) {

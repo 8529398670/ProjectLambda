@@ -266,7 +266,7 @@ fn known_subkeys() {
 		let made = subkey( &key( line , "parent" ) , text( line , "label" ) , of );
 		assert!( made == key( line , "key" ) , "{line}" );
 	}
-	assert_eq!( lines( &known , "subkeys" ).len() , 11 );
+	assert_eq!( lines( &known , "subkeys" ).len() , 12 );
 
 	// The two that the host makes itself.
 	let host = HostKeys::new( key( &known , "secret_key" ) );
@@ -301,7 +301,7 @@ fn known_sealed_values() {
 			assert!( open_message( &key , way , connection , number + 1 , &sealed ).is_err() );
 		}
 	}
-	assert_eq!( labels.len() , 9 );
+	assert_eq!( labels.len() , 11 );
 }
 
 #[ test ]
@@ -324,7 +324,7 @@ fn known_boxes() {
 		);
 		assert_eq!( open_box( &pair , label , &fields , &sealed ).unwrap() , value , "{label}" );
 	}
-	assert_eq!( lines( &known , "boxes" ).len() , 2 );
+	assert_eq!( lines( &known , "boxes" ).len() , 3 );
 }
 
 #[ test ]

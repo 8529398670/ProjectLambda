@@ -105,7 +105,8 @@ fn add_app( file: &str , out: &mut dyn Write ) -> Result<()> {
 	let text = fs::read_to_string( file ).with_context( || file.to_owned() )?;
 	let added = control::add_app( &settings.control_dir , &text )?;
 	let done = if added.replaced { "Replaced" } else { "Added" };
-	writeln!( out , "{done} {} at {}/{}" , added.name , settings.address , added.slug )?;
+	let place = added.address.unwrap_or_else( || format!( "{}/{}" , settings.address , added.slug ) );
+	writeln!( out , "{done} {} at {place}" , added.name )?;
 	for collection in added.collections {
 		writeln!( out , "Made the collection {collection}" )?;
 	}

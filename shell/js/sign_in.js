@@ -10,6 +10,7 @@ const SignIn = {
 			const field = document.getElementById( "paste-link" );
 			const found = this.read( field.value );
 			if ( !found ) return Screen.problem( Text.get( "signed_out.not_a_link" ) );
+			if ( Shell.main && found.recovery !== undefined ) return Screen.problem( Text.get( "pass.only_links" ) );
 			Screen.busy( event.submitter ?? event.target.querySelector( "button" ) , async () => {
 				// A key with a mistake in it stays, so that only the mistake is typed again.
 				if ( found.recovery !== undefined ) return this.useRecovery( found.recovery );
@@ -19,13 +20,14 @@ const SignIn = {
 		} );
 		document.getElementById( "sign-in-button" ).addEventListener( "click" , ( event ) => Screen.busy( event.target , () => this.use() ) );
 		const passkey = document.getElementById( "sign-in-passkey" );
-		passkey.hidden = !Passkey.isPossible();
 		passkey.addEventListener( "click" , () => Screen.busy( passkey , () => this.usePasskey() ) );
 	},
 
 	// showWays puts the ways to get in somewhere: on the screen of someone signed out,
-	// or in My account if this browser cannot open docs.
+	// or in My account if this browser cannot open docs. At an app's address, only a link
+	// for the app gets in.
 	showWays( place ) {
+		document.getElementById( "sign-in-passkey" ).hidden = Shell.main !== "" || !Passkey.isPossible();
 		document.getElementById( place ).append( document.getElementById( "ways" ) );
 	},
 
@@ -78,6 +80,11 @@ const SignIn = {
 			if ( error.code !== "not_found" ) throw error;
 			return this.bad( "sign_in.bad_link" );
 		}
+		// It is for one app, and only good at its address.
+		if ( found.address ) {
+			const parts = Object.entries( { link: link.secret , host: link.host , key: link.key } ).filter( ( [ , value ] ) => value );
+			return location.replace( `${found.address}/_host/sign-in#${new URLSearchParams( parts )}` );
+		}
 		this.with = link;
 		const setup = found.kind === "setup";
 		let heading = Text.get( setup ? "sign_in.heading_setup" : "sign_in.heading" );
@@ -102,9 +109,25 @@ const SignIn = {
 			if ( error.code !== "not_found" ) throw error;
 			return this.bad( "sign_in.bad_link" );
 		}
+		if ( used.app ) return this.useAppLink( used , secret.split( "." )[ 1 ] , key );
 		await Device.keep( Transport.hostKey() );
 		if ( !key || !used.owner_key ) return this.go( used.next );
 		await this.enter( used.next , () => Owner.enterWithLink( secret.split( "." )[ 1 ] , key , used.owner_key ) );
+	},
+
+	// useAppLink goes on after a link for one app, which brings the keys for it.
+	async useAppLink( used , id , key ) {
+		const saved = await Device.read( "next" );
+		await Device.keepAt( saved , { host: Transport.hostKey() , main: await Transport.main() , app: used.app , by: "link" } );
+		await this.enter( used.next , async () => {
+			await Transport.restart();
+			if ( !key || !used.app_keys ) return;
+			const keys = await Owner.believe( () => {
+				const opened = Crypt.open( Crypt.fromBase64( key ) , "app.link" , [ id , used.app ] , Crypt.fromBase64( used.app_keys ) );
+				return JSON.parse( new TextDecoder().decode( opened ) );
+			} );
+			await AppKeys.save( used , keys );
+		} );
 	},
 
 	async usePasskey() {
@@ -162,19 +185,26 @@ const SignIn = {
 			}
 			console.error( error );
 		}
-		this.go( next );
+		await this.go( next );
 	},
 
-	go( next ) {
+	async go( next ) {
 		this.with = null;
+		// An app's address is waiting for a pass, which only this opening knows of.
+		if ( Pass.asked ) {
+			await Transport.restart();
+			return Shell.open();
+		}
 		// Whoever pasted a link at an address gets that address.
 		const asked = location.pathname;
 		if ( next === "/" && asked !== "/_host/sign-in" ) next = asked;
 		location.replace( next );
 	},
 
-	bad( text ) {
-		this.showSignedOut();
+	async bad( text ) {
+		// Nothing was asked of the host at this address before, if a link opened it.
+		Shell.setMain( await Transport.main() );
+		if ( Shell.main ) Pass.show( "signed_out" ); else this.showSignedOut();
 		Screen.problem( Text.get( text ) );
 	},
 };

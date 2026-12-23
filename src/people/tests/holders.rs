@@ -419,7 +419,7 @@ fn a_link_can_carry_the_owner_secret() {
 	let used = once( &host , "links.use" , &link ).unwrap();
 	assert_eq!( used , json!( { "next": "/" , "owner_key": SEALED } ) );
 	let left: Vec<( Vec<u8> , Value )> = host.people.database.view( |tx| tx.all( LINKS ) ).unwrap();
-	assert!( left.iter().all( |( _ , link )| link[ "owner_key" ].is_null() ) );
+	assert!( left.iter().all( |( _ , link )| link[ "sealed" ].is_null() ) );
 	assert_eq!( code( once( &host , "links.use" , &link ) ) , "not_found" );
 }
 
@@ -431,7 +431,10 @@ fn only_the_owner_has_an_owner_key() {
 	let other = Uuid::random();
 	let alex = Person { name: "Alex".to_owned() , setup_done: true , ..Person::default() };
 	host.people.database.update( |tx| tx.put( PEOPLE , other.as_bytes() , &alex ) ).unwrap();
-	let made = host.people.new_link( Some( other ) , None , None ).unwrap();
+	let made = host
+		.people
+		.new_link( Some( SignedIn { session: Uuid::random() , person: other } ) , None , None )
+		.unwrap();
 	let mut browser = Browser::default();
 	browser.send( &host , "links.use" , &json!( { "link": secret_of( &made.address ) } ) ).unwrap();
 	browser.start( &host );

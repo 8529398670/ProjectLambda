@@ -14,6 +14,9 @@ const Crypt = {
 		"owner.key": [ "number" , "uuid" ],
 		"owner.link": [ "uuid" ],
 		"owner.anchor": [ "uuid" ],
+		"app.pass": [ "uuid" , "text" ],
+		"app.link": [ "uuid" , "uuid" ],
+		"app.keys": [ "uuid" , "uuid" ],
 		"account.key": [ "uuid" , "number" ],
 		"doc.key.account": [ "uuid" , "uuid" , "number" ],
 		"wire.to-host": [ "uuid" , "number" ],
@@ -372,6 +375,13 @@ const Crypt = {
 		this.needsToWork();
 		const secret = new Uint8Array( await crypto.subtle.decrypt( { name: "AES-GCM" , iv: nonce } , lock , sealed ) );
 		try { return this.pairFrom( secret ); } finally { this.wipe( secret ); }
+	},
+
+	// appKeysLock gives what the saved device seals its keys for an app with.
+	async appKeysLock( { lock , nonce , sealed } ) {
+		this.needsToWork();
+		const secret = new Uint8Array( await crypto.subtle.decrypt( { name: "AES-GCM" , iv: nonce } , lock , sealed ) );
+		try { return this.subkey( secret , "device.app-keys" ); } finally { this.wipe( secret ); }
 	},
 
 	// sealHere seals something that only this browser keeps, tied to its place.

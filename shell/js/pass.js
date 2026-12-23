@@ -1,0 +1,144 @@
+// Getting in at an app's own address without signing in again. The browser goes to the
+// host's own address, where it is signed in, and comes back with a pass. Only the browser
+// that asked for a pass can open it, and it takes none that it did not ask for.
+const Pass = {
+	// How long the keys that wait for a pass are kept. The person may have to sign in first.
+	LASTS: 10 * 60 * 1000,
+
+	// Whether this opening went for a pass already. A second time needs a press of the
+	// button, so a browser that keeps nothing does not go in circles.
+	isTried: false,
+
+	// What an app's address asks for, at the host's own.
+	asked: null,
+
+	start() {
+		const button = document.getElementById( "pass-button" );
+		button.addEventListener( "click" , () => Screen.busy( button , () => this.go() ) );
+	},
+
+	// open goes on with what the address says, and takes it out of there.
+	async open( isLate ) {
+		const parts = new URLSearchParams( location.hash.slice( 1 ) );
+		if ( location.hash ) history.replaceState( null , "" , location.pathname );
+		if ( parts.has( "pass" ) ) return this.take( parts.get( "pass" ) , parts.get( "app" ) );
+		if ( parts.has( "app" ) ) this.asked = Object.fromEntries( parts );
+		if ( !this.asked ) return location.replace( "/" );
+		return this.give( isLate );
+	},
+
+	// At the app's address.
+
+	// begin is for a browser that is not signed in here. What an earlier session left goes.
+	async begin() {
+		try {
+			await Device.forget();
+			await Docs.forget();
+			if ( !this.isTried ) return await this.go();
+		} catch ( error ) {
+			console.error( error );
+		}
+		this.show( "signed_out" );
+	},
+
+	// go asks for a pass, and comes back to the view that is open now.
+	async go() {
+		this.isTried = true;
+		const main = await Transport.main();
+		const view = location.pathname.startsWith( "/_host/" ) ? "/" : location.pathname;
+		const { box , sign , state } = await Device.preparePass( view );
+		location.replace( `${main}/_host/pass#${new URLSearchParams( { app: location.origin , box , sign , state } )}` );
+	},
+
+	// take uses a pass that came back.
+	async take( sealed , app ) {
+		this.isTried = true;
+		await navigator.locks.request( "lambda-pass" , async () => {
+			const found = await Device.passOf( sealed , app , this.LASTS );
+			history.replaceState( null , "" , found?.view ?? "/" );
+			if ( found ) await this.use( found , app );
+		} );
+		await Shell.open();
+	},
+
+	async use( { saved , device , at , pass , host , app_keys } , app ) {
+		// Another tab got in while this one was away.
+		if ( ( await Device.read() )?.at > at ) return;
+		const main = await Transport.main();
+		Transport.expect( host );
+		let used;
+		try {
+			used = await Transport.send( "passes.use" , { pass , device } );
+		} catch ( error ) {
+			if ( error.code !== "not_found" ) throw error;
+			return;
+		}
+		if ( used.app !== app ) throw Owner.wrong();
+		await Device.keepAt( saved , { host: Transport.hostKey() , main , app , by: "pass" } );
+		try {
+			await Transport.restart();
+		} catch ( error ) {
+			// The browser did not keep the cookie. The next screen says so.
+			if ( error.code !== "not_signed_in" ) throw error;
+			return;
+		}
+		if ( app_keys ) await AppKeys.save( used , app_keys );
+	},
+
+	// show says why the app is not open here, and what to do about it.
+	show( why ) {
+		const texts = {
+			signed_out: [ "pass.heading" , "pass.body" ],
+			closed: [ "account.closed_heading" , "pass.body_closed" ],
+			link: [ "account.closed_heading" , "pass.body_link" ],
+		}[ why ];
+		const address = Shell.main.replace( /^https?:\/\// , "" );
+		document.getElementById( "pass-heading" ).textContent = Text.get( texts[ 0 ] );
+		document.getElementById( "pass-body" ).textContent = Text.get( texts[ 1 ] , { address } );
+		document.getElementById( "pass-button" ).hidden = why === "link";
+		document.getElementById( "pass-account" ).hidden = why !== "closed";
+		document.getElementById( "ways-pass" ).hidden = why === "closed";
+		SignIn.showWays( "ways-pass" );
+		Screen.show( "pass" );
+	},
+
+	// At the host's own address.
+
+	// give makes the pass, once somebody is signed in, and goes back with it. The address
+	// is the one that the host gives, and so always one of an app that this person has.
+	async give( isLate ) {
+		if ( !await Shell.findOut( "/_host/pass" , isLate ) ) return;
+		const { app: address , box , sign , state } = this.asked;
+		let made;
+		try {
+			made = await Transport.send( "session.new_pass" , { address , sign } );
+		} catch ( error ) {
+			if ( ![ "not_found" , "bad_input" ].includes( error.code ) ) throw error;
+			this.asked = null;
+			return Screen.show( "nothing" );
+		}
+		const app_keys = await this.keysFor( made.accounts );
+		const inside = { pass: made.pass , state , host: Crypt.fingerprint( Transport.hostKey() ) , app_keys };
+		let sealed;
+		try {
+			sealed = Crypt.sealBox( Crypt.fromBase64( box ) , "app.pass" , [ made.id , made.address ] , Crypt.utf8( JSON.stringify( inside ) ) );
+		} catch ( error ) {
+			console.error( error );
+			this.asked = null;
+			return Screen.show( "nothing" );
+		}
+		if ( isLate() ) return;
+		location.replace( `${made.address}/_host/pass#${new URLSearchParams( { pass: Crypt.base64( sealed ) , app: made.id } )}` );
+	},
+
+	// keysFor gives nothing if this browser cannot open docs. The app says so there.
+	async keysFor( accounts ) {
+		try {
+			await Owner.open();
+			return Owner.isOpen ? await AppKeys.gather( accounts ) : null;
+		} catch ( error ) {
+			console.error( error );
+			return null;
+		}
+	},
+};

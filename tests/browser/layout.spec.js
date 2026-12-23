@@ -61,6 +61,13 @@ for ( const [ name , { touch , ...viewport } ] of Object.entries( SIZES ) ) {
 			await owner.goto( "/_host/account" );
 			await owner.locator( "#device-button" ).click();
 			await owner.locator( "#device-qr" ).waitFor();
+			// No app of this host has an address of its own, so their names are put in.
+			await owner.evaluate( ( name ) => {
+				document.getElementById( "device-opens" ).add( new Option( Text.get( "account.device_app" , { name } ) , "x" , true , true ) );
+				document.getElementById( "device-choice" ).hidden = false;
+				const line = document.querySelector( "#devices-list p:last-child" );
+				line.textContent = Text.get( "devices.also" , { names: `${name}, ${name}, Todo` } );
+			} , LONG );
 			await check( "account" );
 			await owner.goto( "/nothing-here" );
 			await owner.locator( "#screen-nothing" ).waitFor();
@@ -80,6 +87,13 @@ for ( const [ name , { touch , ...viewport } ] of Object.entries( SIZES ) ) {
 					for ( const section of document.querySelectorAll( "#main > section" ) ) section.hidden = section.id !== `screen-${screen}`;
 				} , screen );
 				await check( screen );
+			}
+			for ( const why of [ "signed_out" , "closed" , "link" ] ) {
+				await owner.evaluate( ( [ why , name ] ) => {
+					Shell.main = `https://${name.toLowerCase()}.example.com`;
+					Pass.show( why );
+				} , [ why , LONG ] );
+				await check( `pass-${why}` );
 			}
 			const context = await browser.newContext( { viewport , hasTouch: touch , baseURL: host.address } );
 			const visitor = await context.newPage();

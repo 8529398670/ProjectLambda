@@ -1,0 +1,101 @@
+// What a browser at an app's own address opens docs with. It never has the owner secret,
+// only the keys that the app's pages need. The host keeps them, sealed with a key that
+// only this browser has.
+const AppKeys = {
+	loading: null,
+
+	// At the host's own address.
+
+	// gather makes the keys for the accounts and collections that the host names. The list
+	// goes along, so that nobody can show an older one there.
+	async gather( accounts ) {
+		await Owner.catchUp();
+		const { number , hash , list } = Owner.version;
+		const keys = { key_number: list.key_number , list: { number , hash } , accounts: [] };
+		for ( const { id , collections } of accounts ) {
+			const { all } = await Keys.of( id );
+			const subkey = ( { own } , ...of ) => Crypt.base64( Crypt.subkey( own , ...of ) );
+			keys.accounts.push( { id , keys: [ ...all ].map( ( [ number , key ] ) => ( {
+				number,
+				box: subkey( key , "account.box" ),
+				sign: subkey( key , "account.sign" ),
+				collections: Object.fromEntries( collections.map( ( one ) => [ one , subkey( key , "account.collection" , one ) ] ) ),
+			} ) ) } );
+		}
+		return keys;
+	},
+
+	// At the app's address.
+
+	// save gives the host the keys that came with a pass or a link, sealed.
+	async save( { session , app } , keys ) {
+		const lock = await Crypt.appKeysLock( await Device.read() );
+		const sealed = Crypt.seal( lock , "app.keys" , [ session , app ] , Crypt.utf8( JSON.stringify( keys ) ) );
+		await Transport.send( "app_keys.save" , { app_keys: Crypt.base64( sealed ) } );
+		await Device.remember( keys.list );
+		this.forget();
+	},
+
+	// of gives the keys of an account, as Keys.of does. With `fresh` it asks the host
+	// whether there are newer ones first.
+	async of( account , fresh ) {
+		if ( fresh ) this.forget();
+		this.loading ??= this.load().catch( ( error ) => {
+			this.loading = null;
+			throw error;
+		} );
+		const found = await this.loading;
+		if ( !found ) throw await this.missing( false );
+		if ( !found.isNewest || !found.accounts.has( account ) ) throw await this.missing();
+		return found.accounts.get( account );
+	},
+
+	// load gives nothing if this browser never got any.
+	async load() {
+		const saved = await Device.read();
+		const { app , session , app_keys } = await Transport.send( "app_keys.read" );
+		if ( !app_keys || !saved?.list ) return null;
+		return Owner.believe( async () => {
+			if ( app !== saved.app ) throw Owner.wrong();
+			const lock = await Crypt.appKeysLock( saved );
+			const keys = JSON.parse( new TextDecoder().decode( Crypt.open( lock , "app.keys" , [ session , app ] , Crypt.fromBase64( app_keys ) ) ) );
+			const version = await Owner.follow( ( await Owner.read( saved.list.number ) ).versions , saved.list );
+			await Device.remember( version );
+			return { isNewest: version.list.key_number === keys.key_number , accounts: await this.unpack( keys ) };
+		} );
+	},
+
+	// unpack gives each account in the form that Keys.make has.
+	async unpack( { accounts } ) {
+		const found = new Map();
+		for ( const { id , keys } of accounts ) {
+			const all = new Map();
+			for ( const { number , box , sign , collections } of keys ) {
+				const { publicKey , key: signer } = await Crypt.signer( Crypt.fromBase64( sign ) );
+				const opened = Object.entries( collections ).map( ( [ one , key ] ) => [ one , Crypt.fromBase64( key ) ] );
+				all.set( number , { own: null , signer , sign: publicKey , box: Crypt.boxPair( Crypt.fromBase64( box ) ) , collections: new Map( opened ) } );
+			}
+			found.set( id , { newest: Math.max( ...all.keys() ) , all } );
+		}
+		return found;
+	},
+
+	// missing is for a browser that does not have the keys it needs. If it had some, there
+	// are newer ones, or the app has more collections now. Then it gets another pass by
+	// itself, unless it came in with a link.
+	async missing( hadSome = true ) {
+		const saved = await Device.read();
+		const isLink = saved?.by === "link";
+		if ( hadSome && !isLink && !Pass.isTried ) {
+			await Pass.go();
+		} else {
+			Page.close();
+			Pass.show( isLink ? "link" : "closed" );
+		}
+		return Keys.closed();
+	},
+
+	forget() {
+		this.loading = null;
+	},
+};

@@ -1,0 +1,95 @@
+//! Apps that have an address of their own, and how a browser gets in there.
+
+use std::sync::Arc;
+
+use anyhow::Result;
+
+use super::open::nowhere;
+use super::{ App , Apps };
+use crate::encryption::Uuid;
+use crate::json::Json;
+use crate::owner::{ LONGEST_APP_KEYS , read_id , read_sealed , read_sign_key };
+use crate::wire::{ Call , Failure , Input , Site };
+
+impl Apps {
+	/// What an address belongs to, if it is that of an app.
+	#[ must_use ]
+	pub fn site_at( &self , address: &str ) -> Option<Site> {
+		let all = self.all.read().expect( "nothing panics with this lock" );
+		all.values().find( |app| app.address.as_deref() == Some( address ) )?.site()
+	}
+
+	pub( super ) fn by_id( &self , id: Uuid ) -> Option<Arc<App>> {
+		self.list().into_iter().find( |app| app.id == id )
+	}
+
+	/// What a shell has to know of an app with its own address to give a browser there
+	/// the keys for it: which accounts the person has it with, and the collections that
+	/// its pages list. For any other app there is nothing.
+	pub( super ) fn way_in( &self , person: Uuid , app: &App ) -> Result<Vec<( &'static str , Json )>> {
+		let Some( address ) = &app.address else { return Ok( Vec::new() ) };
+		let mut accounts = Vec::new();
+		for id in &app.instances {
+			let Some( member ) = self.may_open( person , app , *id )? else { continue };
+			let Some( instance ) = self.people.instance( *id ) else { continue };
+			let mut collections: Vec<Uuid> = app
+				.pages
+				.values()
+				.flat_map( |page| page.collections.keys() )
+				.filter_map( |name| instance.collections.find( name ) )
+				.map( |found| found.id )
+				.collect();
+			collections.sort_unstable();
+			collections.dedup();
+			let collections = collections.into_iter().map( Json::from ).collect();
+			accounts.push( Json::object( [
+				( "id" , member.id.into() ) ,
+				( "collections" , Json::List( collections ) ) ,
+			] ) );
+		}
+		Ok( vec![
+			( "id" , app.id.into() ) ,
+			( "address" , address.as_str().into() ) ,
+			( "accounts" , Json::List( accounts ) ) ,
+		] )
+	}
+
+	/// Finds the app at an address, if the person may open it. An address without an app
+	/// gets the same answer as an app of somebody else.
+	fn app_for( &self , person: Uuid , address: &str ) -> Result<( Arc<App> , Site )> {
+		let app = self.list().into_iter().find( |app| app.address.as_deref() == Some( address ) );
+		let app = app.ok_or_else( nowhere )?;
+		let site = app.site().ok_or_else( nowhere )?;
+		if !self.may_open_any( person , &app )? {
+			return Err( nowhere().into() );
+		}
+		Ok( ( app , site ) )
+	}
+
+	/// Lets a browser that asks at an app's own address in there. The shell goes to the
+	/// address in the answer, and to no other.
+	pub( super ) fn new_pass( &self , call: &mut Call , input: &Input ) -> Result<Json> {
+		let from = call.signed_in()?;
+		let sign = input.text( "sign" )?;
+		if read_sign_key( sign ).is_none() {
+			return Err( Failure::bad_input( "sign" , "This key is not good." ).into() );
+		}
+		let ( app , site ) = self.app_for( from.person , input.text( "address" )? )?;
+		let mut answer = self.way_in( from.person , &app )?;
+		answer.push( ( "name" , app.name.as_str().into() ) );
+		answer.push( ( "pass" , self.people.new_pass( from , site , sign ).into() ) );
+		Ok( Json::object( answer ) )
+	}
+
+	/// Makes a link that signs a browser in to one app only.
+	pub( super ) fn new_app_link( &self , call: &mut Call , input: &Input ) -> Result<Json> {
+		let from = call.signed_in()?;
+		let ( _ , site ) = self.app_for( from.person , input.text( "address" )? )?;
+		let docs = if input.value( "app_keys" ).is_some() {
+			Some( ( read_id( input )? , read_sealed( input , "app_keys" , LONGEST_APP_KEYS )? ) )
+		} else {
+			None
+		};
+		Ok( self.people.new_app_link( from , site , docs )?.into() )
+	}
+}

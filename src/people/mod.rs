@@ -2,10 +2,12 @@
 //! in, and the links and sessions they sign in with.
 
 mod accounts;
+mod app_keys;
 mod device;
 mod holders;
 mod instances;
 mod links;
+mod passes;
 mod sessions;
 mod setup;
 #[ cfg( test ) ]
@@ -25,12 +27,13 @@ use serde::{ Deserialize , Serialize };
 pub use accounts::Member;
 pub use instances::Instance;
 pub use links::Link;
+use passes::Passes;
 
 use crate::encryption::{ HostKeys , SignPublicKey , Uuid , good_csrf_token };
 use crate::keys::{ CallKeys , Credential , PageKeys };
 use crate::log;
 use crate::store::{ Database , PEOPLE , SESSIONS , Tx };
-use crate::wire::{ Caller , Callers , Came , Failure , SignedIn };
+use crate::wire::{ Caller , Callers , Came , Failure , SignedIn , Site };
 
 /// One human being. There is one record for each, above all instances.
 #[ derive( Clone , Debug , Default , Serialize , Deserialize ) ]
@@ -39,6 +42,10 @@ struct Person {
 	owner: bool ,
 	setup_done: bool ,
 	time_zone: String ,
+	/// The number that the owner key had when a browser at an app's own address was last
+	/// put out. That browser had keys of the accounts, so they are new only once the
+	/// number is higher.
+	put_out: u64 ,
 }
 
 /// A person in one instance.
@@ -82,6 +89,7 @@ pub struct People {
 	instances: RwLock<HashMap<Uuid , Arc<Instance>>> ,
 	page_keys: PageKeys ,
 	call_keys: Arc<CallKeys> ,
+	passes: Passes ,
 }
 
 impl People {
@@ -103,9 +111,16 @@ impl People {
 			instances: RwLock::default() ,
 			page_keys: PageKeys::default() ,
 			call_keys: Arc::default() ,
+			passes: Passes::default() ,
 		};
 		people.open_instances()?;
 		Ok( people )
+	}
+
+	/// The host's own address.
+	#[ must_use ]
+	pub fn address( &self ) -> &str {
+		&self.settings.address
 	}
 
 	/// The host's own database.
@@ -138,12 +153,12 @@ impl Callers for People {
 		}
 	}
 
-	fn by_cookie( &self , cookie: &str ) -> Result<Option<SignedIn>> {
+	fn by_cookie( &self , cookie: &str , site: &Site ) -> Result<Option<SignedIn>> {
 		let Some( credential ) = Credential::parse_host( cookie ) else { return Ok( None ) };
 		let session: Option<sessions::Session> =
 			self.database.view( |tx| tx.get( SESSIONS , credential.id.as_bytes() ) )?;
 		Ok( session
-			.filter( |session| credential.matches( &session.hash ) )
+			.filter( |session| credential.matches( &session.hash ) && session.is_at( site ) )
 			.map( |session| SignedIn { session: credential.id , person: session.person } ) )
 	}
 

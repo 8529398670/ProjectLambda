@@ -80,7 +80,7 @@ const Page = {
 	},
 
 	async getKey( page ) {
-		const envelope = await this.ask( page.start );
+		const envelope = await this.ask( page.start || "/" );
 		if ( page !== this.current ) return Transport.failed( 401 , "key_expired" , "This page is not open any more." );
 		if ( envelope.error ) {
 			if ( Shell.isRefusal( envelope.error.code ) ) Shell.open();
@@ -164,7 +164,7 @@ const Page = {
 	},
 
 	pathOf( page , view ) {
-		return ( page.start + view ).replace( /\/$/ , "" );
+		return ( page.start + view ).replace( /\/$/ , "" ) || "/";
 	},
 
 	// viewAt gives the view that an address is of this page, or null if the host
@@ -172,9 +172,9 @@ const Page = {
 	viewAt( page , path ) {
 		path = path.replace( /\/$/ , "" );
 		const isAt = ( path , start ) => path === start || path.startsWith( start + "/" );
-		if ( !isAt( path , page.start ) ) return null;
+		if ( !isAt( path , page.start ) || isAt( path , "/_host" ) ) return null;
 		const rest = path.slice( page.base.length );
-		// Right after the slug, an instance is named.
+		// Right after the slug, or first at an app's own address, an instance is named.
 		if ( rest.startsWith( "/~" ) && !page.base.includes( "/~" ) ) return null;
 		if ( page.pages.some( ( other ) => other.length > page.page.length && isAt( rest , other ) ) ) return null;
 		return path.slice( page.start.length ) || "/";

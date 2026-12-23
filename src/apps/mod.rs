@@ -3,6 +3,7 @@
 mod file;
 mod open;
 mod paths;
+mod sites;
 #[ cfg( test ) ]
 mod tests;
 
@@ -21,14 +22,19 @@ use crate::log;
 use crate::people::People;
 use crate::pieces::{ Piece , PieceKind , Pieces };
 use crate::store::{ APPS , private_folder };
+use crate::wire::Site;
 use crate::yaml::Problem;
 
 /// One app, with everything its file names already found.
 #[ derive( Debug ) ]
 struct App {
+	/// Never changes, whatever its file says.
+	id: Uuid ,
 	name: String ,
 	/// No other app has it.
 	slug: String ,
+	/// Its own address, if it has one. Then it is only there.
+	address: Option<String> ,
 	icon: Option<String> ,
 	color: Option<String> ,
 	description: Option<String> ,
@@ -40,6 +46,13 @@ struct App {
 	pages: BTreeMap<String , Arc<Piece>> ,
 	/// Those the file lists. Its pages can list others.
 	lambdas: Vec<Arc<Piece>> ,
+}
+
+impl App {
+	/// Its own address, if it has one.
+	fn site( &self ) -> Option<Site> {
+		Some( Site { address: self.address.clone()? , app: Some( self.id ) } )
+	}
 }
 
 /// What `host.db` has of an app. The rest is in the app's own `config.yaml`.
@@ -65,6 +78,8 @@ pub struct Apps {
 pub struct Added {
 	pub name: String ,
 	pub slug: String ,
+	/// Its own address, if it has one.
+	pub address: Option<String> ,
 	/// Whether there was an app with this slug.
 	pub replaced: bool ,
 	/// The collections it made, each with the short name of its instance in front,
@@ -77,6 +92,7 @@ impl From<Added> for Json {
 		Self::object( [
 			( "name" , added.name.into() ) ,
 			( "slug" , added.slug.into() ) ,
+			( "address" , added.address.into() ) ,
 			( "replaced" , added.replaced.into() ) ,
 			( "collections" , added.collections.into() ) ,
 		] )
@@ -96,12 +112,19 @@ impl Apps {
 		let database = people.database();
 		let mut all: BTreeMap<String , Arc<App>> = BTreeMap::new();
 		for ( place , record ) in database.view( |tx| tx.all::<Record>( APPS ) )? {
-			let path = file_of( &folder , Uuid::from_slice( &place )? );
+			let id = Uuid::from_slice( &place )?;
+			let path = file_of( &folder , id );
 			let read = fs::read_to_string( &path ).map_err( |error| error.to_string() );
 			let parsed = read.and_then( |text| {
-				file::parse( &text , &pieces , &instances ).map_err( |problems| lines( &problems ) )
+				let known = file::Known {
+					pieces: &pieces ,
+					instances: &instances ,
+					main: people.address() ,
+					addresses: addresses_of( &all ) ,
+				};
+				file::parse( &text , &known ).map_err( |problems| lines( &problems ) )
 			} );
-			let app = match parsed {
+			let mut app = match parsed {
 				Ok( ( app , _ ) ) if all.contains_key( &app.slug ) => {
 					let slug = &app.slug;
 					log!(
@@ -116,6 +139,9 @@ impl Apps {
 					continue;
 				}
 			};
+			app.id = id;
+			// The file can have been changed while the host was off.
+			people.move_app( id , app.address.as_deref() )?;
 			if record.slug != app.slug {
 				let record = Record { slug: app.slug.clone() };
 				database.update( |tx| tx.put( APPS , &place , &record ) )?;
@@ -172,7 +198,13 @@ impl Apps {
 			}
 			text += &format!( "instances: [{first}]\n" );
 		}
-		let ( app , warnings ) = match file::parse( &text , &self.pieces , &instances ) {
+		let known = file::Known {
+			pieces: &self.pieces ,
+			instances: &instances ,
+			main: self.people.address() ,
+			addresses: addresses_of( &self.all.read().expect( "nothing panics with this lock" ) ) ,
+		};
+		let ( mut app , warnings ) = match file::parse( &text , &known ) {
 			Ok( parsed ) => parsed ,
 			Err( problems ) => return Ok( Err( problems ) ) ,
 		};
@@ -182,11 +214,15 @@ impl Apps {
 
 		// They come first, so that an app that can be opened has all of them.
 		let collections = self.make_collections( &app )?;
-		let replaced = self.save( &app.slug , &text )?;
-		let ( name , slug ) = ( app.name.clone() , app.slug.clone() );
+		let replaced = self.save( &mut app , &text )?;
+		let ( name , slug , address ) = ( app.name.clone() , app.slug.clone() , app.address.clone() );
+		let id = app.id;
 		let mut all = self.all.write().expect( "nothing panics with this lock" );
 		all.insert( slug.clone() , Arc::new( app ) );
-		Ok( Ok( Added { name , slug , replaced , collections } ) )
+		drop( all );
+		// Nobody can sign in at the old one any more, so nobody is left out here.
+		self.people.move_app( id , address.as_deref() )?;
+		Ok( Ok( Added { name , slug , address , replaced , collections } ) )
 	}
 
 	/// Makes the collections that the app's pages and lambdas list, in each of its
@@ -215,25 +251,32 @@ impl Apps {
 		Ok( made )
 	}
 
-	/// Writes an app's file, and says whether it took the place of another one.
-	fn save( &self , slug: &str , text: &str ) -> Result<bool> {
+	/// Writes an app's file, and says whether it took the place of another one. Then the
+	/// app gets the ID of that one.
+	fn save( &self , app: &mut App , text: &str ) -> Result<bool> {
 		let database = self.people.database();
 		// Also finds an app that was left out at the start, so that it can be mended.
 		let known = database.view( |tx| tx.all::<Record>( APPS ) )?;
-		if let Some( ( place , _ ) ) = known.iter().find( |( _ , record )| record.slug == slug ) {
-			write_over( &file_of( &self.folder , Uuid::from_slice( place )? ) , text.as_bytes() )?;
+		if let Some( ( place , _ ) ) = known.iter().find( |( _ , record )| record.slug == app.slug ) {
+			app.id = Uuid::from_slice( place )?;
+			write_over( &file_of( &self.folder , app.id ) , text.as_bytes() )?;
 			return Ok( true );
 		}
-		let id = Uuid::random();
-		let path = file_of( &self.folder , id );
+		let path = file_of( &self.folder , app.id );
 		// The file comes first. If the host stops before host.db knows it, a folder
 		// without use is left.
 		private_folder( path.parent().context( "it has no folder" )? )?;
 		write_new( &path , text.as_bytes() )?;
-		let record = Record { slug: slug.to_owned() };
-		database.update( |tx| tx.put( APPS , id.as_bytes() , &record ) )?;
+		let record = Record { slug: app.slug.clone() };
+		database.update( |tx| tx.put( APPS , app.id.as_bytes() , &record ) )?;
 		Ok( false )
 	}
+}
+
+/// The slugs of the apps that have an address of their own, by the address.
+fn addresses_of( all: &BTreeMap<String , Arc<App>> ) -> BTreeMap<String , String> {
+	let own = |app: &Arc<App>| Some( ( app.address.clone()? , app.slug.clone() ) );
+	all.values().filter_map( own ).collect()
 }
 
 fn file_of( folder: &Path , id: Uuid ) -> PathBuf {

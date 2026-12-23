@@ -24,6 +24,8 @@
 	<script src="/_host/shell/js/qr.js" defer></script>
 	<script src="/_host/shell/js/owner.js" defer></script>
 	<script src="/_host/shell/js/keys.js" defer></script>
+	<script src="/_host/shell/js/app_keys.js" defer></script>
+	<script src="/_host/shell/js/pass.js" defer></script>
 	<script src="/_host/shell/js/store.js" defer></script>
 	<script src="/_host/shell/js/copy.js" defer></script>
 	<script src="/_host/shell/js/docs.js" defer></script>
@@ -156,6 +158,18 @@
 			</div>
 		</section>
 
+		<!-- Only at an app's own address. -->
+		<section id="screen-pass" class="card" hidden>
+			<div class="card-body">
+				<div class="shell-mark"><i class="bi bi-key" aria-hidden="true"></i></div>
+				<h1 id="pass-heading" class="h4"></h1>
+				<p id="pass-body"></p>
+				<button id="pass-button" type="button" class="btn btn-primary w-100" data-i18n="pass.button"></button>
+				<a id="pass-account" class="btn btn-outline-secondary w-100 mt-3" href="/_host/account" data-i18n="pass.account" hidden></a>
+				<div id="ways-pass" class="mt-3"></div>
+			</div>
+		</section>
+
 		<section id="screen-nothing" class="card" hidden>
 			<div class="card-body">
 				<div class="shell-mark"><i class="bi bi-signpost-split" aria-hidden="true"></i></div>
@@ -185,6 +199,10 @@
 						</div>
 						<canvas id="device-qr" class="shell-qr" role="img"></canvas>
 						<p id="device-ends" class="text-body-secondary small"></p>
+					</div>
+					<div id="device-choice" class="mb-3" hidden>
+						<label for="device-opens" class="form-label" data-i18n="account.device_opens"></label>
+						<select id="device-opens" class="form-select"></select>
 					</div>
 					<button id="device-button" type="button" class="btn btn-primary" data-i18n="account.device_button"></button>
 				</div>

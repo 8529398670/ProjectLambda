@@ -244,23 +244,30 @@ fn parse( raw: &str , file: &Path ) -> Parsed {
 /// Reads the host's one address. It is compared with the Origin that a browser
 /// sends, so it has to be written exactly as a browser does.
 fn read_address( top: &Section ) -> ( String , bool ) {
-	let address = top.text( "address" , "" ).to_lowercase();
-	let https = address.starts_with( "https://" );
-	let good = match address.strip_prefix( "https://" ) {
-		Some( name ) => is_host_name( name ) ,
-		None => is_local( &address ) ,
-	};
-	if !good {
+	let given = top.text( "address" , "" );
+	let address = clean_address( &given ).unwrap_or_else( || {
 		top.wrong(
 			"address" ,
 			"must be the host's own address, such as https://lambda.example.com, with nothing \
                 after the name. Only http://localhost and http://127.0.0.1, for development, can \
                 start with http:// and have a port" ,
 		);
-	}
-	// A browser leaves out port 80 in the Origin.
-	let address = address.strip_suffix( ":80" ).unwrap_or( &address ).to_owned();
+		given
+	} );
+	let https = address.starts_with( "https://" );
 	( address , https )
+}
+
+/// Writes an address as a browser does. There is none for what cannot be one.
+#[ must_use ]
+pub fn clean_address( given: &str ) -> Option<String> {
+	let address = given.to_lowercase();
+	let good = match address.strip_prefix( "https://" ) {
+		Some( name ) => is_host_name( name ) ,
+		None => is_local( &address ) ,
+	};
+	// A browser leaves out port 80 in the Origin.
+	good.then( || address.strip_suffix( ":80" ).unwrap_or( &address ).to_owned() )
 }
 
 /// Whether it is a domain name with at least one dot, and not an IP address.

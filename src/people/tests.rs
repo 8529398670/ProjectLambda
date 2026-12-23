@@ -297,7 +297,10 @@ fn switching_people_is_said() {
 	let other = Uuid::random();
 	let alex = Person { name: "Alex".to_owned() , setup_done: true , ..Person::default() };
 	host.people.database.update( |tx| tx.put( PEOPLE , other.as_bytes() , &alex ) ).unwrap();
-	let made = host.people.new_link( Some( other ) , None , None ).unwrap();
+	let made = host
+		.people
+		.new_link( Some( SignedIn { session: Uuid::random() , person: other } ) , None , None )
+		.unwrap();
 	let link = json!( { "link": secret_of( &made.address ) } );
 	let found = owner.send( &host , "links.look" , &link ).unwrap();
 	assert_eq!( ( &found[ "name" ] , &found[ "signed_in_as" ] ) , ( &json!( "Alex" ) , &json!( "Sam" ) ) );

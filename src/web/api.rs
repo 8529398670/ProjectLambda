@@ -16,7 +16,7 @@ use tokio::time::timeout;
 use super::{ Response , Server , set_retry };
 use crate::encryption::Uuid;
 use crate::log;
-use crate::wire::{ Came , Dispatcher , Envelope , Failure , Sent };
+use crate::wire::{ Came , Dispatcher , Envelope , Failure , Sent , Site };
 
 pub const PATH: &str = "/_host/api";
 pub( super ) const JSON: &str = "application/json";
@@ -37,7 +37,7 @@ impl Server {
 	pub( super ) async fn api(
 		self: Arc<Self> ,
 		visitor: String ,
-		address: String ,
+		site: Site ,
 		request: Request<Incoming> ,
 	) -> Response {
 		let ( parts , body ) = match take( request , JSON , self.settings.call_size ).await {
@@ -48,7 +48,7 @@ impl Server {
 			body ,
 			came: Came::Plain ,
 			handshake: None ,
-			address ,
+			site ,
 			bearer: bearer( &parts.headers ) ,
 			cookie: self.read_cookie( &parts.headers ) ,
 			origin: text_of( &parts.headers , &ORIGIN ) ,

@@ -40,6 +40,7 @@ fn headers_on_every_kind_of_path() {
 		( "/_host/sign-in?a=/_host/lib/" , shell ) ,
 		( "/_host/setup" , shell ) ,
 		( "/_host/account" , shell ) ,
+		( "/_host/pass" , shell ) ,
 		( "/_host/shell/js/a.js" , shell_file ) ,
 		( "/_host/shell/none.js" , shell_file ) ,
 		( "/_host/lib/host.css" , library ) ,
@@ -88,7 +89,8 @@ fn no_https_promise_in_development() {
 		settings.address = "http://localhost:7363".to_owned();
 		settings.https = false;
 	} );
-	let answer = get( &host , "/" , &[ ( "X-Forwarded-Proto" , "https" ) ] );
+	let answer = get( &host , "/" , &[ ( "Host" , "localhost:7363" ) , ( "X-Forwarded-Proto" , "https" ) ] );
+	assert_eq!( answer.status , 200 );
 	assert_eq!( answer.header( "Strict-Transport-Security" ) , "" );
 }
 
@@ -219,7 +221,7 @@ fn sizes() {
 #[ test ]
 fn odd_bodies() {
 	let host = Host::start( Setup::Pretended );
-	let head = "POST /_host/api HTTP/1.1\r\nHost: x\r\nContent-Type: application/json; charset=utf-8\r\nAuthorization: bearer page-key\r\n";
+	let head = "POST /_host/api HTTP/1.1\r\nHost: lambda.example.com\r\nContent-Type: application/json; charset=utf-8\r\nAuthorization: bearer page-key\r\n";
 	let describe = r#"{"verb":"host.describe"}"#;
 	let mut connection = Connection::open( &host );
 	// Without a length, small and then too big, and the connection is still good
@@ -255,12 +257,12 @@ fn a_stop_finishes_open_requests() {
 	let mut host = Host::start( Setup::Pretended );
 	check_health( host.port ).unwrap();
 	let mut idle = Connection::open( &host );
-	idle.write( b"GET /_host/health HTTP/1.1\r\nHost: x\r\n\r\n" );
+	idle.write( b"GET /_host/health HTTP/1.1\r\nHost: lambda.example.com\r\n\r\n" );
 	assert_eq!( idle.read().text() , "ok" );
 	let mut slow = Connection::open( &host );
 	let line = Line::open( &host , "" , None );
 	let ( number , body ) = line.seal( r#"{"verb":"test.slow","key":"page-key"}"# );
-	let head = "POST /_host/sealed HTTP/1.1\r\nHost: x\r\nContent-Type: application/octet-stream";
+	let head = "POST /_host/sealed HTTP/1.1\r\nHost: lambda.example.com\r\nContent-Type: application/octet-stream";
 	let head = format!( "{head}\r\nOrigin: {HOME}\r\nContent-Length: {}\r\n\r\n" , body.len() );
 	slow.write( &[ head.as_bytes() , &body ].concat() );
 	thread::sleep( Duration::from_millis( 100 ) );

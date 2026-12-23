@@ -41,9 +41,9 @@ const Owner = {
 			this.accept( version , await this.unwrap( version , pair , found.holder ) );
 			this.found = found;
 		} );
-		// Someone ended a device, maybe with one that cannot make new keys. If that does
+		// Someone ended a device or a browser at an app's address, maybe with one that cannot make new keys. If that does
 		// not work now, the next start tries again.
-		if ( this.isOpen && found.holders.some( ( { gone } ) => gone ) ) {
+		if ( this.isOpen && ( found.is_due || found.holders.some( ( { gone } ) => gone ) ) ) {
 			await this.renew().catch( ( error ) => console.error( error ) );
 		}
 	},
@@ -210,7 +210,8 @@ const Owner = {
 
 	// renew takes others off the list: every device without a session, and whoever
 	// `isLeaving` says. They have seen the secret, so everyone who stays gets a new one,
-	// and each account gets new keys.
+	// and each account gets new keys. A browser at an app's address had keys too and is on
+	// no list, so the host says if one was removed.
 	renew( isLeaving = () => false , added = [] ) {
 		return this.save( async () => {
 			const found = await this.catchUp();
@@ -218,7 +219,7 @@ const Owner = {
 			const stays = ( holder ) => holder.id === found.device || !gone.has( holder.id ) && !isLeaving( holder );
 			const staying = this.version.list.holders.filter( stays );
 			// It was done already, by another device or by a try whose answer got lost.
-			if ( staying.length === this.version.list.holders.length ) return null;
+			if ( staying.length === this.version.list.holders.length && !found.is_due ) return null;
 			return this.believe( () => this.renewFor( staying , added , found ) );
 		} );
 	},

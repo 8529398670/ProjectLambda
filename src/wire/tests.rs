@@ -39,7 +39,7 @@ impl Callers for Fake {
 		}
 	}
 
-	fn by_cookie( &self , cookie: &str ) -> Result<Option<SignedIn>> {
+	fn by_cookie( &self , cookie: &str , _: &Site ) -> Result<Option<SignedIn>> {
 		match cookie {
 			"session" => Ok( Some( SOMEONE ) ) ,
 			"broken" => bail!( "private details" ) ,

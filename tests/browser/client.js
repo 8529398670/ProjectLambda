@@ -16,12 +16,13 @@ const Crypt = vm.runInThisContext( "Crypt" );
 await Crypt.start();
 if ( Crypt.trouble ) throw new Error( `the shell's checks failed: ${Crypt.trouble}` );
 
-const names = [ "device" , "connection" , "transport" , "fields" , "query" , "owner" , "keys" , "store" , "copy" , "docs" ];
+const names = [ "device" , "connection" , "transport" , "fields" , "query" , "owner" , "keys" , "app_keys" , "store" , "copy" , "docs" ];
 const files = await Promise.all( names.map( ( name ) => read( `js/${name}.js` ) ) );
 // Each client gets a connection of its own from this.
 const load = new Function( "Text" , "navigator" , "fetch" , `${files.join( "\n" )}\n// Docs asks the page that is open, and there are no screens here.
+const Shell = { main: "" };
 const Page = { send: ( page , request ) => Transport.ask( { ...request , key: page.key } ) , renew: async () => null };
-return { Device , Connection , Transport , Owner , Keys , Docs , Store };` );
+return { Device , Connection , Transport , Owner , Keys , AppKeys , Docs , Store };` );
 
 // fetchOnce is fetch with a line of its own for each request. Node's own keeps lines open,
 // and they are no good after the host was started again.
@@ -48,7 +49,7 @@ export class Client {
 		const client = new Client();
 		client.cookie = "";
 		const go = async ( to , options = {} ) => {
-			const answer = await fetchOnce( place + to , { ...options , headers: { ...options.headers , Origin: address , Cookie: client.cookie } } );
+			const answer = await fetchOnce( place + to , { ...options , headers: { ...options.headers , Host: new URL( address ).host , Origin: address , Cookie: client.cookie } } );
 			client.cookie = answer.headers.get( "Set-Cookie" )?.split( ";" )[ 0 ] ?? client.cookie;
 			return answer;
 		};

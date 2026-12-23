@@ -44,6 +44,11 @@ impl Device {
 		( self.seal.as_str() , self.sign.as_str() ) == ( seal , sign )
 	}
 
+	/// Whether this is its public key for signatures, in base64url.
+	pub fn signs_with( &self , sign: &str ) -> bool {
+		self.sign == sign
+	}
+
 	pub fn name( &self ) -> &str {
 		&self.name
 	}

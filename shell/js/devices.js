@@ -20,10 +20,12 @@ const Devices = {
 		return new Date( text ).toLocaleString( [] , { dateStyle: "medium" , timeStyle: "short" } );
 	},
 
-	device( { id , name , signed_in_at , used_at , opens_docs , is_this } ) {
+	device( { id , name , signed_in_at , used_at , opens_docs , is_this , site , sites = [] } ) {
 		const details = [ is_this ? Text.get( "devices.this" ) : Text.get( "devices.used" , { time: this.time( used_at ) } ) ];
 		details.push( Text.get( "devices.signed_in" , { time: this.time( signed_in_at ) } ) );
-		if ( !opens_docs ) details.push( Text.get( "devices.closed" ) );
+		if ( site ) details.push( Text.get( "devices.only" , { name: Account.nameAt( site ) } ) );
+		if ( sites.length > 0 ) details.push( Text.get( "devices.also" , { names: sites.map( ( one ) => Account.nameAt( one ) ).join( ", " ) } ) );
+		if ( !opens_docs && !site ) details.push( Text.get( "devices.closed" ) );
 		const button = is_this ? null : this.button( "devices.remove" , () => this.end( { id } ) );
 		return this.row( /iPhone|iPad|Android/.test( name ) ? "bi-phone" : "bi-laptop" , name ?? Text.get( "device.unknown" ) , details , button );
 	},

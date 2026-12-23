@@ -1,0 +1,22 @@
+{
+  "about": "Before setup nobody can sign in anywhere.",
+  "as": "owner",
+  "host": "new",
+  "request": {
+    "verb": "session.new_app_link",
+    "request_id": "0b8e7c9e-5a43-4a39-9f0c-0a4b6f1f2c11",
+    "input": {
+      "address": "https://todo.example.com"
+    }
+  },
+  "answer": {
+    "status": 503,
+    "request_id": "0b8e7c9e-5a43-4a39-9f0c-0a4b6f1f2c11",
+    "error": {
+      "code": "not_set_up",
+      "message": "*",
+      "source": "host",
+      "retry_after": 60
+    }
+  }
+}

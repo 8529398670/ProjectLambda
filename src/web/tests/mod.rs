@@ -9,6 +9,7 @@ mod pages;
 mod sealed;
 mod shell;
 mod sign_in;
+mod sites;
 
 use std::collections::BTreeSet;
 use std::future::pending;
@@ -38,7 +39,7 @@ use crate::runner::ProcessRunner;
 use crate::store::{ DOC_BODY , DOC_CHANGES , DOC_IDS , DOC_INDEX , DOC_META , Database , WriteTx };
 use crate::wire::{
 	Access , Caller , Callers , Came , Dispatcher , Failure , Kind , Limits , Reach , Registry , SignedIn ,
-	Verb ,
+	Site , Verb ,
 };
 
 const HOME: &str = "https://lambda.example.com";
@@ -110,8 +111,8 @@ impl Callers for TestCallers {
 		}
 	}
 
-	fn by_cookie( &self , cookie: &str ) -> anyhow::Result<Option<SignedIn>> {
-		self.people.by_cookie( cookie )
+	fn by_cookie( &self , cookie: &str , site: &Site ) -> anyhow::Result<Option<SignedIn>> {
+		self.people.by_cookie( cookie , site )
 	}
 
 	fn good_csrf( &self , signed_in: &SignedIn , token: &str ) -> bool {

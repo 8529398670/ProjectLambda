@@ -1,18 +1,19 @@
 use std::cmp::Reverse;
+use std::collections::BTreeMap;
 
 use anyhow::Result;
 use jiff::{ SignedDuration , Timestamp };
 use serde::{ Deserialize , Serialize };
 
 use super::device::Device;
-use super::links::end_links_of;
+use super::links::{ end_links_of , end_links_to , has_links_to };
 use super::{ People , ROLE_OWNER , read_person };
 use crate::encryption::{ SecretHash , Uuid , csrf_token };
 use crate::json::Json;
 use crate::keys::{ Credential , HOST_SCOPE };
 use crate::owner;
-use crate::store::{ SESSIONS , Tx , WriteTx };
-use crate::wire::{ Call , Failure , SignedIn };
+use crate::store::{ APP_KEYS , PEOPLE , SESSIONS , Tx , WriteTx };
+use crate::wire::{ Call , Failure , SignedIn , Site };
 
 /// One browser that is signed in. It has no end of its own.
 #[ derive( Clone , Debug , Serialize , Deserialize ) ]
@@ -29,10 +30,48 @@ pub( super ) struct Session {
 	/// The passkey or recovery key that made it. With that one's sealed secret, the
 	/// browser puts itself on the owner's list.
 	pub holder: Option<Uuid> ,
-	/// The app whose own address it is for. It is empty at the main address.
-	app: String ,
+	/// The app's own address that it is for. There is none at the host's own.
+	pub site: Option<Site> ,
 	/// The session that it was made from, and ends with.
 	parent: Option<Uuid> ,
+}
+
+impl Session {
+	/// Whether its cookie is good at an address. One that an app had before is not, also
+	/// if another app has it now.
+	pub fn is_at( &self , site: &Site ) -> bool {
+		self.site.as_ref() == site.of_app()
+	}
+}
+
+/// Who signs in, and from where.
+pub( super ) struct Entry<'a> {
+	pub person: Uuid ,
+	pub browser: &'a str ,
+	/// As in [`Session`].
+	pub site: Option<Site> ,
+	pub device: Option<Device> ,
+	/// As in [`Session`].
+	pub holder: Option<Uuid> ,
+	/// As in [`Session`].
+	pub parent: Option<Uuid> ,
+}
+
+impl<'a> Entry<'a> {
+	/// Signs a person in at the address that the call was sent to.
+	pub fn new( person: Uuid , call: &'a Call ) -> Self {
+		let site = call.site.of_app().cloned();
+		Self { person , browser: &call.browser , site , device: None , holder: None , parent: None }
+	}
+}
+
+/// How a session ends.
+#[ derive( Clone , Copy , Debug , PartialEq , Eq ) ]
+pub( super ) enum Way {
+	/// The browser itself does it, and it wipes what it has.
+	Leaves ,
+	/// Somebody else does it, so the browser may keep what it has seen.
+	PutOut ,
 }
 
 /// Which devices of a person end.
@@ -55,15 +94,9 @@ const NOTE_AFTER: SignedDuration = SignedDuration::from_mins( 5 );
 const RENEW_AFTER: SignedDuration = SignedDuration::from_hours( 24 );
 
 impl People {
-	/// Gives the cookie.
-	pub( super ) fn new_session(
-		&self ,
-		tx: &WriteTx ,
-		person: Uuid ,
-		browser: &str ,
-		device: Option<Device> ,
-		holder: Option<Uuid> ,
-	) -> Result<String> {
+	/// Gives the session and its cookie.
+	pub( super ) fn new_session( &self , tx: &WriteTx , entry: Entry<'_> ) -> Result<( Uuid , String )> {
+		let Entry { person , browser , site , device , holder , parent } = entry;
 		let credential = Credential::new( HOST_SCOPE );
 		let now = ( self.now )();
 		let session = Session {
@@ -75,11 +108,11 @@ impl People {
 			browser: browser.chars().take( LONGEST_BROWSER ).collect() ,
 			device ,
 			holder ,
-			app: String::new() ,
-			parent: None ,
+			site ,
+			parent ,
 		};
 		tx.put( SESSIONS , credential.id.as_bytes() , &session )?;
-		Ok( credential.reveal() )
+		Ok( ( credential.id , credential.reveal() ) )
 	}
 
 	/// Finds a session whose last use was noted too long ago.
@@ -117,7 +150,7 @@ impl People {
 
 	pub( super ) fn sign_out( &self , call: &mut Call ) -> Result<Json> {
 		let id = call.signed_in()?.session;
-		self.database.update( |tx| end_session( tx , id ) )?;
+		self.database.update( |tx| end_session( tx , id , Way::Leaves ) )?;
 		call.set_cookie = Some( String::new() );
 		Ok( Json::Null )
 	}
@@ -125,23 +158,27 @@ impl People {
 	/// Lists the browsers in which a person is signed in: the one that asks first, and
 	/// then the one that was used last.
 	pub( super ) fn devices( &self , signed_in: SignedIn ) -> Result<Json> {
-		let mut devices = self.database.view( |tx| {
+		let ( mut devices , inside ) = self.database.view( |tx| {
 			let mut found = Vec::new();
 			for ( id , session ) in devices_of( tx , signed_in.person )? {
 				found.push( ( id , session , owner::is_holder( tx , id )? ) );
 			}
-			Ok( found )
+			Ok( ( found , sites_by_parent( tx )? ) )
 		} )?;
 		devices.sort_by_key( |( id , session , _ )| ( *id != signed_in.session , Reverse( session.used ) ) );
 		let shown = devices.into_iter().map( |( id , session , opens_docs )| {
-			Json::object( [
+			let mut device = vec![
 				( "id" , id.into() ) ,
 				( "name" , session.device.map( |device| device.name().to_owned() ).into() ) ,
 				( "signed_in_at" , session.made.into() ) ,
 				( "used_at" , session.used.into() ) ,
 				( "opens_docs" , opens_docs.into() ) ,
 				( "is_this" , ( id == signed_in.session ).into() ) ,
-			] )
+			];
+			// The one app that it is signed in to, or those that it went on to.
+			device.extend( session.site.map( |site| ( "site" , site.address.into() ) ) );
+			device.extend( inside.get( &id ).map( |sites| ( "sites" , sites.clone().into() ) ) );
+			Json::object( device )
 		} );
 		Ok( Json::object( [ ( "devices" , Json::List( shown.collect() ) ) ] ) )
 	}
@@ -160,7 +197,7 @@ impl People {
 					Ends::Others => id != signed_in.session ,
 				};
 				if is_meant {
-					end_session( tx , id )?;
+					end_session( tx , id , Way::PutOut )?;
 					found = true;
 				}
 			}
@@ -168,6 +205,37 @@ impl People {
 				return Err( Failure::not_found( "This device is not signed in any more." ).into() );
 			}
 			Ok( () )
+		} )
+	}
+
+	/// Ends whatever leads into an app at another address than `now`, because the app had
+	/// that one before: sign-ins, links and passes.
+	///
+	/// # Errors
+	///
+	/// Those of the disk.
+	pub fn move_app( &self , app: Uuid , now: Option<&str> ) -> Result<()> {
+		let was_before = |site: Option<&Site>| {
+			site.is_some_and( |site| site.app == Some( app ) && Some( site.address.as_str() ) != now )
+		};
+		self.passes.end( |site| was_before( Some( site ) ) );
+		let ending = self.database.view( |tx| {
+			let mut found = Vec::new();
+			for ( place , session ) in tx.all::<Session>( SESSIONS )? {
+				if was_before( session.site.as_ref() ) {
+					found.push( Uuid::from_slice( &place )? );
+				}
+			}
+			Ok( ( found , has_links_to( tx , was_before )? ) )
+		} )?;
+		if ending == ( Vec::new() , false ) {
+			return Ok( () );
+		}
+		self.database.update( |tx| {
+			for id in ending.0 {
+				end_session( tx , id , Way::PutOut )?;
+			}
+			end_links_to( tx , was_before )
 		} )
 	}
 
@@ -195,13 +263,37 @@ fn devices_of( tx: &Tx , person: Uuid ) -> Result<Vec<( Uuid , Session )>> {
 	Ok( found )
 }
 
-/// Ends a session, with everything that came from it: the sessions made from it and
-/// the links it made that nobody has used.
-pub( super ) fn end_session( tx: &WriteTx , id: Uuid ) -> Result<()> {
+/// The apps' own addresses where browsers are signed in, by the session they came from.
+fn sites_by_parent( tx: &Tx ) -> Result<BTreeMap<Uuid , Vec<String>>> {
+	let mut found: BTreeMap<Uuid , Vec<String>> = BTreeMap::new();
+	for ( _ , session ) in tx.all::<Session>( SESSIONS )? {
+		if let ( Some( parent ) , Some( site ) ) = ( session.parent , session.site ) {
+			let sites = found.entry( parent ).or_default();
+			if !sites.contains( &site.address ) {
+				sites.push( site.address );
+				sites.sort_unstable();
+			}
+		}
+	}
+	Ok( found )
+}
+
+/// Ends a session, with everything that came from it: the sessions made from it, the app
+/// keys it had, and the links it made that nobody has used.
+pub( super ) fn end_session( tx: &WriteTx , id: Uuid , way: Way ) -> Result<()> {
 	let all = tx.all::<Session>( SESSIONS )?;
 	let mut ending = vec![ id ];
 	while let Some( id ) = ending.pop() {
+		let session: Option<Session> = tx.get( SESSIONS , id.as_bytes() )?;
+		if way == Way::PutOut
+			&& let Some( session ) = session.filter( |session| session.site.is_some() )
+		{
+			let mut person = read_person( tx , session.person )?;
+			person.put_out = owner::key_number( tx )?;
+			tx.put( PEOPLE , session.person.as_bytes() , &person )?;
+		}
 		tx.delete( SESSIONS , id.as_bytes() )?;
+		tx.delete( APP_KEYS , id.as_bytes() )?;
 		end_links_of( tx , id )?;
 		for ( place , session ) in &all {
 			if session.parent == Some( id ) {

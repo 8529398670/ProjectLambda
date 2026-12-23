@@ -2,6 +2,8 @@ use std::time::Duration;
 
 use jiff::Timestamp;
 
+use serde::{ Deserialize , Serialize };
+
 use super::Failure;
 use super::registry::{ Input , is_verb_name };
 use crate::encryption::Uuid;
@@ -23,6 +25,29 @@ pub enum Came {
 	FromLambda ,
 }
 
+/// One of the host's addresses: its own, or that of one app.
+#[ derive( Clone , Debug , PartialEq , Eq , Serialize , Deserialize ) ]
+pub struct Site {
+	/// As a browser writes it in `Origin`.
+	pub address: String ,
+	/// The app whose own address it is. At the host's own there is none.
+	pub app: Option<Uuid> ,
+}
+
+impl Site {
+	/// The host's own address, where every app is that has none.
+	#[ must_use ]
+	pub fn main( address: String ) -> Self {
+		Self { address , app: None }
+	}
+
+	/// The same address, if it is that of an app.
+	#[ must_use ]
+	pub fn of_app( &self ) -> Option<&Self> {
+		self.app.map( |_| self )
+	}
+}
+
 /// A request as it arrived, with what the way it came says about it. The
 /// dispatcher knows nothing else about HTTP.
 pub struct Sent {
@@ -30,8 +55,8 @@ pub struct Sent {
 	pub came: Came ,
 	/// The hash of the sealed connection it came through, if it did.
 	pub handshake: Option<[ u8; 32 ]> ,
-	/// The host's address that it was sent to, which is the only good Origin.
-	pub address: String ,
+	/// Where it was sent to. Its address is the only good Origin.
+	pub site: Site ,
 	/// The key from an `Authorization` header.
 	pub bearer: Option<String> ,
 	/// The sign-in cookie, or nothing.
@@ -54,7 +79,7 @@ impl Default for Sent {
 			body: Vec::new() ,
 			came: Came::default() ,
 			handshake: None ,
-			address: "https://lambda.example.com".to_owned() ,
+			site: Site::main( "https://lambda.example.com".to_owned() ) ,
 			bearer: None ,
 			cookie: String::new() ,
 			origin: None ,

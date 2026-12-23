@@ -2,10 +2,9 @@
 
 use std::collections::BTreeMap;
 
-/// The parts of an address such as `/todo/~family/reports/k7`.
+/// The parts of an address such as `/todo/~family/reports/k7` after its slug.
 #[ derive( Debug , PartialEq , Eq ) ]
 pub( super ) struct Address<'a> {
-	pub slug: &'a str ,
 	/// The short name of an instance. A plain address has none.
 	pub instance: Option<&'a str> ,
 	/// The page's path and the view, either empty or starting with a /.
@@ -13,18 +12,28 @@ pub( super ) struct Address<'a> {
 }
 
 /// Reads a path exactly as it was sent, except that one / at the end is dropped.
-/// There is none for a path that leads nowhere, whatever apps there are.
-pub( super ) fn read( path: &str ) -> Option<Address<'_>> {
-	if !is_clean( path ) {
-		return None;
-	}
-	let path = path.strip_suffix( '/' ).unwrap_or( path );
-	let ( slug , rest ) = split( path )?;
+/// There is none for a path that leads nowhere, whatever apps there are. Gives the slug
+/// of the app too.
+pub( super ) fn read( path: &str ) -> Option<( &str , Address<'_> )> {
+	let ( slug , rest ) = split( clean( path )? )?;
+	Some( ( slug , after_slug( rest ) ) )
+}
+
+/// The same at an app's own address, where a path has no slug.
+pub( super ) fn read_at_app( path: &str ) -> Option<Address<'_>> {
+	clean( path ).map( after_slug )
+}
+
+fn clean( path: &str ) -> Option<&str> {
+	is_clean( path ).then( || path.strip_suffix( '/' ).unwrap_or( path ) )
+}
+
+fn after_slug( rest: &str ) -> Address<'_> {
 	match split( rest ) {
 		Some( ( part , rest ) ) if part.starts_with( '~' ) => {
-			Some( Address { slug , instance: Some( &part[ 1.. ] ) , rest } )
+			Address { instance: Some( &part[ 1.. ] ) , rest }
 		}
-		_ => Some( Address { slug , instance: None , rest } ) ,
+		_ => Address { instance: None , rest } ,
 	}
 }
 
@@ -83,9 +92,13 @@ mod tests {
 	fn found( path: &str ) -> Option<String> {
 		let pages = [ "/" , "/reports" , "/reports/old/all" , "/Cards" ];
 		let pages = pages.map( |path| ( path.to_owned() , () ) ).into();
-		let address = read( path )?;
+		let ( slug , address ) = read( path )?;
+		// Without its slug, it means the same at an app's own address.
+		let short = path.strip_prefix( &format!( "/{slug}" ) )?;
+		let short = if short.is_empty() { "/" } else { short };
+		assert_eq!( read_at_app( short ) , read( path ).map( |( _ , address )| address ) , "{path}" );
 		let ( page , () , view ) = find( &pages , address.rest )?;
-		Some( format!( "{} {} {page} {view}" , address.slug , address.instance.unwrap_or( "-" ) ) )
+		Some( format!( "{slug} {} {page} {view}" , address.instance.unwrap_or( "-" ) ) )
 	}
 
 	#[ test ]
@@ -140,6 +153,13 @@ mod tests {
 			"/./todo" ,
 		] {
 			assert_eq!( found( path ) , None , "{path}" );
+		}
+	}
+
+	#[ test ]
+	fn no_path_at_an_app_leads_out_of_it() {
+		for path in [ "" , "todo" , "//" , "/todo//" , "/todo?a" , "/%61" , "/.." , "/a/./b" ] {
+			assert_eq!( read_at_app( path ) , None , "{path}" );
 		}
 	}
 

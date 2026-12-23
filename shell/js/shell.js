@@ -5,6 +5,10 @@ const Shell = {
 	// since then changes nothing.
 	turn: 0,
 
+	// The host's own address, if this is the one of an app. Home and My account are only
+	// there.
+	main: "",
+
 	async start() {
 		// Nothing is sent before the checks of what seals it.
 		await Promise.all( [ Crypt.start() , Text.load() ] );
@@ -13,13 +17,14 @@ const Shell = {
 		SignIn.start();
 		Recovery.start();
 		Passkey.start();
+		Pass.start();
 		Setup.start();
 		Account.start();
 		Frame.start();
 		Ask.start();
 		// A second link opened in the same tab changes only the part after #, and
 		// the browser does not load the page again for that.
-		addEventListener( "hashchange" , () => { if ( location.pathname === "/_host/sign-in" ) this.open(); } );
+		addEventListener( "hashchange" , () => { if ( [ "/_host/sign-in" , "/_host/pass" ].includes( location.pathname ) ) this.open(); } );
 		addEventListener( "popstate" , () => { if ( !location.hash && !Page.moveTo( location.pathname ) ) this.open(); } );
 		document.addEventListener( "click" , ( event ) => this.follow( event ) );
 		await this.open();
@@ -38,6 +43,8 @@ const Shell = {
 	follow( event ) {
 		const link = event.target.closest( "a[href]" );
 		if ( !link || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey ) return;
+		// An app with its own address, or the way back from there.
+		if ( link.origin !== location.origin ) return;
 		event.preventDefault();
 		if ( link.pathname !== location.pathname ) history.pushState( null , "" , link.pathname );
 		this.open();
@@ -56,7 +63,11 @@ const Shell = {
 			const found = SignIn.fromAddress();
 			if ( found ) return SignIn.open( found );
 		}
-		if ( path !== "/" && !path.startsWith( "/_host/" ) ) return this.openPage( path , isLate );
+		await this.findMain();
+		if ( isLate() ) return;
+		if ( path === "/_host/pass" ) return Pass.open( isLate );
+		if ( this.main && path.startsWith( "/_host/" ) ) return location.replace( "/" );
+		if ( this.main || path !== "/" && !path.startsWith( "/_host/" ) ) return this.openPage( path , isLate );
 
 		// Both at once, because home needs both.
 		const apps = path === "/" ? Transport.send( "apps.list" ) : null;
@@ -72,8 +83,21 @@ const Shell = {
 		if ( !isLate() ) document.getElementById( "home-closed" ).hidden = Owner.isOpen;
 	},
 
+	// findMain finds out whose address this is. A browser that is signed in knows it.
+	async findMain() {
+		const saved = await Device.read().catch( () => null );
+		this.setMain( saved ? saved.main ?? "" : await Transport.main() );
+	},
+
+	setMain( main ) {
+		this.main = main;
+		for ( const link of document.querySelectorAll( "#bar a, #screen-nothing a, #pass-account" ) ) link.href = main + link.pathname;
+	},
+
 	async showAccount( isLate ) {
 		Screen.show( "account" );
+		await Account.showApps();
+		if ( isLate() ) return;
 		// Devices can be ended even if this one cannot open docs.
 		try {
 			await Owner.open();
@@ -88,12 +112,14 @@ const Shell = {
 		if ( isLate() ) return;
 		if ( !envelope.error ) {
 			const opened = envelope.result;
+			// The app has its own address, and opens only there.
+			if ( opened.address ) return location.replace( opened.address );
 			this.showBar( opened.me.name , opened.app.name );
 			Screen.show( "page" );
 			document.title = opened.app.name;
 			Page.show( opened );
 			// The page does not wait for it, and works without.
-			Owner.open().catch( ( error ) => console.error( error ) );
+			if ( !this.main ) Owner.open().catch( ( error ) => console.error( error ) );
 			return;
 		}
 		if ( !this.isRefusal( envelope.error.code ) ) throw new HostError( envelope.status , envelope.error );
@@ -117,7 +143,7 @@ const Shell = {
 			const screen = { not_set_up: "not-set-up" , not_signed_in: "signed-out" }[ error.code ];
 			if ( !screen ) throw error;
 			document.getElementById( "bar" ).hidden = true;
-			if ( screen === "signed-out" ) SignIn.showSignedOut(); else Screen.show( screen );
+			if ( screen === "signed-out" ) await this.showSignedOut(); else Screen.show( screen );
 			return false;
 		}
 		if ( isLate() ) return false;
@@ -128,6 +154,11 @@ const Shell = {
 		}
 		this.showBar( me.name , "" );
 		return true;
+	},
+
+	async showSignedOut() {
+		this.setMain( await Transport.main() );
+		if ( this.main ) await Pass.begin(); else SignIn.showSignedOut();
 	},
 
 	showBar( person , app ) {

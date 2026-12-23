@@ -3,7 +3,7 @@
 use super::holders::{ Keys , Owner , SEALED , new_browser , signed };
 use super::*;
 use crate::encryption::SignKey;
-use crate::people::sessions::{ Session , end_session };
+use crate::people::sessions::{ Entry , Session , Way , end_session };
 use crate::store::{ HOLDERS , OWNER_LISTS };
 
 fn list( browser: &mut Browser , host: &Host ) -> Vec<Value> {
@@ -109,7 +109,10 @@ fn only_ones_own_devices() {
 	let other = Uuid::random();
 	let alex = Person { name: "Alex".to_owned() , setup_done: true , ..Person::default() };
 	host.people.database.update( |tx| tx.put( PEOPLE , other.as_bytes() , &alex ) ).unwrap();
-	let made = host.people.new_link( Some( other ) , None , None ).unwrap();
+	let made = host
+		.people
+		.new_link( Some( SignedIn { session: Uuid::random() , person: other } ) , None , None )
+		.unwrap();
 	let mut browser = Browser::default();
 	browser.send( &host , "links.use" , &json!( { "link": secret_of( &made.address ) } ) ).unwrap();
 	browser.start( &host );
@@ -134,7 +137,6 @@ fn a_session_ends_with_its_parent() {
 			let record: Option<Value> = tx.get( SESSIONS , parent.as_bytes() )?;
 			for ( id , parent ) in [ ( child , parent ) , ( grandchild , child ) ] {
 				let mut made = record.clone().unwrap();
-				made[ "app" ] = "todo".into();
 				made[ "parent" ] = parent.to_string().into();
 				tx.put( SESSIONS , id.as_bytes() , &made )?;
 			}
@@ -146,7 +148,7 @@ fn a_session_ends_with_its_parent() {
 
 	// If it breaks before the end, all of them are still there.
 	let broken = database.update( |tx| {
-		end_session( tx , parent )?;
+		end_session( tx , parent , Way::PutOut )?;
 		Err::<() , _>( anyhow::anyhow!( "broken" ) )
 	} );
 	assert!( broken.is_err() );
@@ -205,4 +207,42 @@ fn a_device_that_is_gone_gets_no_new_secret() {
 	assert_eq!( anchor.iter().filter( |( _ , one )| one[ "anchor" ] == SEALED ).count() , 1 );
 	// The link had the old secret in it.
 	assert_eq!( code( once( &host , "links.use" , &link ) ) , "not_found" );
+}
+
+#[ test ]
+fn new_keys_are_due_when_an_app_browser_is_put_out() {
+	let folder = TempDir::new().unwrap();
+	let host = Host::open( &folder );
+	let mut owner = Owner::set_up( &host );
+	let ( person , _ ) = host.people.database.view( find_owner ).unwrap().unwrap();
+	let site = Site { address: "https://todo.example.com".to_owned() , app: Some( Uuid::random() ) };
+	let enter = || {
+		let site = Some( site.clone() );
+		let entry = Entry { person , browser: "" , site , device: None , holder: None , parent: None };
+		host.people.database.update( |tx| host.people.new_session( tx , entry ) ).unwrap().0
+	};
+	let is_due = |owner: &mut Owner| {
+		let read = owner.browser.send( &host , "owner.read" , &json!( {} ) ).unwrap();
+		read.get( "is_due" ).cloned()
+	};
+
+	// The browser leaves by itself, and has wiped what it had.
+	let left = enter();
+	host.people.database.update( |tx| end_session( tx , left , Way::Leaves ) ).unwrap();
+	assert_eq!( is_due( &mut owner ) , None );
+
+	let put_out = enter();
+	assert_eq!( end( &mut owner.browser , &host , &json!( { "id": put_out.to_string() } ) ) , "" );
+	assert_eq!( is_due( &mut owner ) , Some( json!( true ) ) );
+	assert_eq!( host.count( SESSIONS ) , 1 );
+
+	// A new owner key with the same holders is what settles it.
+	let key = SignKey::random();
+	let records = json!( [ owner.device.record() , owner.recovery.record() ] );
+	let ( _ , input ) = owner.renewed( &key , &[ &owner.device , &owner.recovery ] , &records );
+	assert_eq!( owner.save( &host , &input ) , "" );
+	assert_eq!( is_due( &mut owner ) , None );
+	let again = enter();
+	assert_eq!( end( &mut owner.browser , &host , &json!( { "id": again.to_string() } ) ) , "" );
+	assert_eq!( is_due( &mut owner ) , Some( json!( true ) ) );
 }

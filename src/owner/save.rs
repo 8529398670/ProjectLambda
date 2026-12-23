@@ -12,7 +12,11 @@ use crate::store::{ ACCOUNT_KEYS , HOLDERS , OWNER_LISTS , WriteTx };
 use crate::wire::{ Failure , Input };
 
 /// More than any sealed secret or anchor has, in letters.
-const LONGEST_SEALED: usize = 4_000;
+pub( crate ) const LONGEST_KEY: usize = 4_000;
+
+/// More than the keys of one app have, in letters: about a thousand collections, or
+/// fewer with several keys each.
+pub( crate ) const LONGEST_APP_KEYS: usize = 100_000;
 
 /// A new version of the list, with everything that belongs to it. All of it is saved,
 /// or nothing.
@@ -281,12 +285,10 @@ pub( crate ) fn read_id( input: &Input ) -> Result<Uuid , Failure> {
 ///
 /// # Errors
 ///
-/// `bad_input` if it is not in base64url or is far too long.
-pub( crate ) fn read_sealed( input: &Input , name: &str ) -> Result<String , Failure> {
+/// `bad_input` if it is not in base64url or has more than `longest` letters.
+pub( crate ) fn read_sealed( input: &Input , name: &str , longest: usize ) -> Result<String , Failure> {
 	let text = input.text( name )?;
-	if text.len() > LONGEST_SEALED
-		|| URL_SAFE_NO_PAD.decode( text ).map_or( true , |raw| raw.is_empty() )
-	{
+	if text.len() > longest || URL_SAFE_NO_PAD.decode( text ).map_or( true , |raw| raw.is_empty() ) {
 		return Err( Failure::bad_input( name , "This is not something sealed." ) );
 	}
 	Ok( text.to_owned() )
@@ -301,8 +303,8 @@ fn read_holder( input: &Input , list: &List ) -> Result<( Uuid , HolderRecord ) 
 		return Err( wrong( "The keys of a holder are not good." ) );
 	}
 	let has_anchor = kind != HolderKind::Device && input.value( "anchor" ).is_some();
-	let anchor = has_anchor.then( || read_sealed( input , "anchor" ) ).transpose()?;
-	let key = read_sealed( input , "key" )?;
+	let anchor = has_anchor.then( || read_sealed( input , "anchor" , LONGEST_KEY ) ).transpose()?;
+	let key = read_sealed( input , "key" , LONGEST_KEY )?;
 	Ok( ( id , HolderRecord { kind , seal: seal.to_owned() , sign: sign.to_owned() , key , anchor } ) )
 }
 
@@ -310,7 +312,7 @@ fn read_account( input: &Input , list: &List ) -> Result<AccountKey , Failure> {
 	let account = read_id( input )?;
 	let number = input.optional_number( "number" )?;
 	let number = number.ok_or_else( || Failure::bad_input( "number" , "number is missing." ) )?;
-	let key = read_sealed( input , "key" )?;
+	let key = read_sealed( input , "key" , LONGEST_KEY )?;
 	let public = match input.optional_text( "public" )? {
 		None => None ,
 		Some( text ) => {

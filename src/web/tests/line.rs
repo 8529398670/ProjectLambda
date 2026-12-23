@@ -25,18 +25,26 @@ pub struct Line {
 impl Line {
 	/// Makes a connection, and sends nothing on it yet.
 	pub fn connect( host: &Host ) -> Self {
+		Self::connect_from( host , &[ ( "Origin" , HOME ) ] ).unwrap()
+	}
+
+	/// As `connect`, from any address. There is none if the host refuses.
+	pub fn connect_from( host: &Host , headers: &[ ( &str , &str ) ] ) -> Option<Self> {
 		let key = BoxPublicKey::read( &get( host , "/_host/key" , &[] ).body ).unwrap();
 		let one_time = BoxKey::random();
 		let ( carrier , first ) = key.share();
 		let sent = [ &[ 1 ] , one_time.public().as_bytes() , &carrier ].concat();
 		assert_eq!( sent.len() , 1 + BOX_PUBLIC_SIZE + carrier.len() );
-		let headers = [ BYTES , ( "Origin" , HOME ) ];
+		let headers: Vec<_> = [ BYTES ].into_iter().chain( headers.iter().copied() ).collect();
 		let answer = send( host , "POST" , "/_host/connect" , &headers , &sent );
-		assert_eq!( ( answer.status , answer.header( "Content-Type" ) ) , ( 200 , BYTES.1 ) );
+		if answer.status != 200 {
+			return None;
+		}
+		assert_eq!( answer.header( "Content-Type" ) , BYTES.1 );
 		let ( id , carrier ) = answer.body.split_at( 16 );
 		let second = one_time.receive( carrier ).unwrap();
 		let keys = ConnectionKeys::new( &key , &sent , &answer.body , &first , &second );
-		Self { id: Uuid::from_slice( id ).unwrap() , keys , next: AtomicU64::new( 1 ) }
+		Some( Self { id: Uuid::from_slice( id ).unwrap() , keys , next: AtomicU64::new( 1 ) } )
 	}
 
 	/// Makes a connection for whoever has this cookie and this key.

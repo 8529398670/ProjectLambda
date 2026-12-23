@@ -12,7 +12,7 @@ use crate::encryption::{ HostKeys , Key , SignPublicKey };
 use crate::lambdas::Keyed;
 use crate::people;
 use crate::store::{ Database , instance_dir };
-use crate::wire::{ Caller , Callers , Came , Dispatcher , Sent , SignedIn };
+use crate::wire::{ Caller , Callers , Came , Dispatcher , Sent , SignedIn , Site };
 
 mod keyed;
 mod queries;
@@ -56,7 +56,7 @@ impl Callers for Keys {
 		Ok( if kind == "page" { Caller::Page( reach ) } else { Caller::Lambda( reach ) } )
 	}
 
-	fn by_cookie( &self , _: &str ) -> Result<Option<SignedIn>> {
+	fn by_cookie( &self , _: &str , _: &Site ) -> Result<Option<SignedIn>> {
 		Ok( None )
 	}
 

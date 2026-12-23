@@ -1,6 +1,8 @@
 use hyper::HeaderMap;
 use hyper::header::{ HeaderName , HeaderValue };
 
+use crate::wire::Site;
+
 /// Which group of addresses a path belongs to. The headers follow from it alone, so
 /// an answer that is an error has them too.
 #[ derive( Clone , Copy , Debug , PartialEq , Eq ) ]
@@ -24,12 +26,15 @@ const FONTS_PREFIX: &str = "/_host/lib/vendor/fonts/";
 const FILES_PREFIX: &str = "/_host/files/";
 
 /// The shell's own addresses under /_host/.
-const SHELL_PAGES: [ &str; 3 ] = [ "/_host/sign-in" , "/_host/setup" , "/_host/account" ];
+const SHELL_PAGES: [ &str; 4 ] = [ "/_host/sign-in" , "/_host/pass" , "/_host/setup" , "/_host/account" ];
+/// Those of them that an app's own address has too.
+const SHELL_PAGES_OF_AN_APP: [ &str; 2 ] = [ "/_host/sign-in" , "/_host/pass" ];
 
-pub fn kind_of( path: &str ) -> PathKind<'_> {
+pub fn kind_of<'a>( path: &'a str , site: &Site ) -> PathKind<'a> {
+	let pages: &[ &str ] = if site.app.is_some() { &SHELL_PAGES_OF_AN_APP } else { &SHELL_PAGES };
 	if path == "/_host" {
 		PathKind::Other
-	} else if !path.starts_with( HOST_PREFIX ) || SHELL_PAGES.contains( &path ) {
+	} else if !path.starts_with( HOST_PREFIX ) || pages.contains( &path ) {
 		PathKind::ShellPage
 	} else if path.starts_with( SHELL_PREFIX ) {
 		PathKind::ShellFile
@@ -50,8 +55,9 @@ fn page_files( path: &str ) -> Option<&str> {
 }
 
 /// Puts on an answer everything that depends only on its address.
-pub fn set_headers( headers: &mut HeaderMap , path: &str , address: &str , https: bool ) {
-	let kind = kind_of( path );
+pub fn set_headers( headers: &mut HeaderMap , path: &str , site: &Site , https: bool ) {
+	let kind = kind_of( path , site );
+	let address = &site.address;
 	let mut set = |name: &'static str , value: &str| {
 		// The address was checked at the start and the path just now.
 		let value = HeaderValue::from_str( value ).expect( "every value is plain text" );

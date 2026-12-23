@@ -9,10 +9,16 @@ use crate::docs::{ self , Docs };
 use crate::encryption::{ HostKeys , Key };
 use crate::people;
 use crate::store::Database;
-use crate::wire::{ Dispatcher , Limits , Registry , Sent };
+use crate::wire::{ Dispatcher , Limits , Registry , Sent , Site };
+
+mod sites;
 
 const HOME: &str = "https://lambda.example.com";
 const APP: &str = "name: Todo\npages: {/: test/pages/start, /reports: test/pages/reports}\n";
+
+fn main() -> Site {
+	Site::main( HOME.to_owned() )
+}
 
 /// A host that is set up, with one instance called Home, and the browser of its owner.
 struct Host {
@@ -60,11 +66,24 @@ impl Host {
 		verb: &str ,
 		input: &Value ,
 	) -> ( String , Result<Value , String> ) {
-		let body = json!( { "verb": verb , "input": input , "csrf": self.csrf , "key": key } );
+		self.send_at( main() , ( &self.cookie , &self.csrf ) , key , verb , input )
+	}
+
+	/// Sends a request to one address, with the cookie and token of any browser.
+	fn send_at(
+		&self ,
+		site: Site ,
+		( cookie , csrf ): ( &str , &str ) ,
+		key: Option<&str> ,
+		verb: &str ,
+		input: &Value ,
+	) -> ( String , Result<Value , String> ) {
+		let body = json!( { "verb": verb , "input": input , "csrf": csrf , "key": key } );
 		let envelope = self.dispatcher.answer( Sent {
 			body: body.to_string().into() ,
-			origin: Some( HOME.to_owned() ) ,
-			cookie: self.cookie.clone() ,
+			origin: Some( site.address.clone() ) ,
+			site ,
+			cookie: cookie.to_owned() ,
 			..Sent::default()
 		} );
 		let outcome = envelope.outcome.map_err( |failure| failure.code.into_owned() );
@@ -113,6 +132,7 @@ fn adding_and_replacing_an_app() {
 	let want = Added {
 		name: "Todo".to_owned() ,
 		slug: "todo".to_owned() ,
+		address: None ,
 		replaced: false ,
 		collections: [ "home/cards" , "home/notes" , "home/reports" ].map( str::to_owned ).into() ,
 	};
@@ -334,14 +354,14 @@ fn keys_and_files_end_with_the_session() {
 	let open = |host: &Host| {
 		let opened = host.open_path( "/todo" ).unwrap();
 		let secret = opened[ "files" ].as_str().unwrap().split( '/' ).nth( 3 ).unwrap().to_owned();
-		assert!( host.apps.page_of_secret( &secret ).unwrap().is_some() );
+		assert!( host.apps.page_of_secret( &secret , &main() ).unwrap().is_some() );
 		let key = opened[ "key" ].as_str().unwrap().to_owned();
 		host.page( &key , "people.me" , &none ).unwrap();
 		( key , secret )
 	};
 	let ended = |host: &Host , ( key , secret ): &( String , String )| {
 		assert_eq!( code( host.page( key , "people.me" , &none ) ) , "key_expired" );
-		assert_eq!( host.apps.page_of_secret( secret ).unwrap() , None );
+		assert_eq!( host.apps.page_of_secret( secret , &main() ).unwrap() , None );
 	};
 
 	// Signing in again in the same browser ends the session before.
@@ -357,7 +377,7 @@ fn keys_and_files_end_with_the_session() {
 	host.sign_in();
 	let third = open( &host );
 	host.add( "name: Todo\npages: {/: test/pages/reports}" ).unwrap();
-	assert_eq!( host.apps.page_of_secret( &third.1 ).unwrap() , None );
+	assert_eq!( host.apps.page_of_secret( &third.1 , &main() ).unwrap() , None );
 	// A restart ends the keys, but not the session.
 	let fourth = host.key( "/todo" );
 	let cookie = host.cookie.clone();

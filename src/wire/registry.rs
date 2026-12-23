@@ -4,7 +4,7 @@ use std::sync::Arc;
 use anyhow::Result;
 use jiff::Timestamp;
 
-use super::{ Came , Failure };
+use super::{ Came , Failure , Site };
 use crate::encryption::{ SignPublicKey , Uuid };
 use crate::json::{ Json , Object };
 use crate::lambdas::Keyed;
@@ -85,12 +85,13 @@ pub trait Callers: Send + Sync {
 	/// key is good only through a connection of the session it was made for.
 	fn by_key( &self , key: &str , came: Came ) -> Result<Caller , Failure>;
 
-	/// Finds who is signed in with a cookie, if anyone is.
+	/// Finds who is signed in with a cookie, if anyone is. At any address but the one
+	/// it was given at, it is worth nothing.
 	///
 	/// # Errors
 	///
 	/// Those of the disk.
-	fn by_cookie( &self , cookie: &str ) -> Result<Option<SignedIn>>;
+	fn by_cookie( &self , cookie: &str , site: &Site ) -> Result<Option<SignedIn>>;
 
 	/// Finds the key that a session's device signs with. There is none if the session
 	/// has ended or was made without one.
@@ -114,6 +115,8 @@ pub struct Call {
 	/// Saved with every change the call makes.
 	pub action_id: Uuid ,
 	pub caller: Caller ,
+	/// The address that it was sent to.
+	pub site: Site ,
 	/// The sign-in cookie as it was sent, or nothing.
 	pub cookie: String ,
 	/// The hash of the sealed connection it came through, if it did.
@@ -315,7 +318,7 @@ pub struct Limits {
 
 /// Holds every verb. It is filled at the start and only read after.
 #[ derive( Default ) ]
-pub struct Registry( BTreeMap<&'static str , Registered> );
+pub struct Registry( pub( super ) BTreeMap<&'static str , Registered> );
 
 /// What this host can do besides what every host can.
 const FEATURES: &[ &str ] = &[ "end-to-end" , "keyed-calls" , "query" ];

@@ -11,7 +11,7 @@ use crate::json::Json;
 use crate::keys::CallKey;
 use crate::owner::AccountKeys;
 use crate::store::{ ACCOUNTS , PEOPLE , SESSIONS };
-use crate::wire::{ Call , Failure , Reach };
+use crate::wire::{ Call , Failure , Reach , Site };
 
 /// A person as an instance sees them.
 #[ derive( Clone , Debug , PartialEq , Eq ) ]
@@ -111,12 +111,23 @@ impl People {
 		Ok( Some( name.to_owned() ) )
 	}
 
+	/// Whose session it is, if it has not ended and is for this address.
+	///
+	/// # Errors
+	///
+	/// Those of the disk.
+	pub fn person_at( &self , session: Uuid , site: &Site ) -> Result<Option<Uuid>> {
+		let found: Option<Session> =
+			self.database.view( |tx| tx.get( SESSIONS , session.as_bytes() ) )?;
+		Ok( found.filter( |session| session.is_at( site ) ).map( |session| session.person ) )
+	}
+
 	/// Whose session it is, if it has not ended.
 	///
 	/// # Errors
 	///
 	/// Those of the disk.
-	pub fn person_of( &self , session: Uuid ) -> Result<Option<Uuid>> {
+	pub( super ) fn person_of( &self , session: Uuid ) -> Result<Option<Uuid>> {
 		let found: Option<Session> =
 			self.database.view( |tx| tx.get( SESSIONS , session.as_bytes() ) )?;
 		Ok( found.map( |session| session.person ) )

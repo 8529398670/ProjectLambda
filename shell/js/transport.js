@@ -53,6 +53,16 @@ const Transport = {
 		return Connection.current.trusted;
 	},
 
+	// main gives the host's own address if this is the one of an app, and nothing if it
+	// is the host's own.
+	async main() {
+		try {
+			return ( await Connection.ready( null ) ).main;
+		} catch ( error ) {
+			throw error instanceof NotConnected ? new HostError( error.envelope.status , error.envelope.error ) : error;
+		}
+	},
+
 	// handshake gives the hash of the connection in use, which a signature can be tied to.
 	async handshake() {
 		return ( await Connection.ready( null ) ).hash;

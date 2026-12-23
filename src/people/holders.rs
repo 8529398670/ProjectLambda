@@ -4,11 +4,11 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 
 use super::device::Device;
 use super::links::{ OpensDocs , bad_link , end_links_with_docs };
-use super::sessions::{ Session , end_session };
+use super::sessions::{ Entry , Session , Way , end_session };
 use super::{ Account , People , SignedText , find_owner , read_person };
 use crate::encryption::Uuid;
 use crate::json::Json;
-use crate::owner::{ self , Change , SignIn , read_id , read_sealed };
+use crate::owner::{ self , Change , LONGEST_KEY , SignIn , read_id , read_sealed };
 use crate::store::{ ACCOUNTS , SESSIONS , WriteTx };
 use crate::wire::{ Call , Failure , Input , SignedIn };
 
@@ -18,7 +18,8 @@ impl OpensDocs {
 		if input.value( "id" ).is_none() && input.value( "owner_key" ).is_none() {
 			return Ok( None );
 		}
-		Ok( Some( Self { id: read_id( input )? , owner_key: read_sealed( input , "owner_key" )? } ) )
+		let sealed = read_sealed( input , "owner_key" , LONGEST_KEY )?;
+		Ok( Some( Self { id: read_id( input )? , sealed } ) )
 	}
 }
 
@@ -47,25 +48,33 @@ impl People {
 				return Err( bad_link().into() );
 			}
 			if let Ok( old ) = call.signed_in() {
-				end_session( tx , old.session )?;
+				end_session( tx , old.session , Way::Leaves )?;
 			}
-			self.new_session( tx , id , &call.browser , Some( device.clone() ) , Some( holder ) )
+			let ( device , holder ) = ( Some( device.clone() ) , Some( holder ) );
+			self.new_session( tx , Entry { device , holder , ..Entry::new( id , call ) } )
 		} )?;
-		call.set_cookie = Some( cookie );
+		call.set_cookie = Some( cookie.1 );
 		Ok( Json::object( [ ( "next" , "/".into() ) ] ) )
 	}
 
 	/// Gives what this browser needs to open the owner secret.
-	pub( super ) fn read_owner( &self , signed_in: SignedIn , from: Option<u64> ) -> Result<Json> {
+	pub( super ) fn read_owner( &self , call: &Call , from: Option<u64> ) -> Result<Json> {
+		let signed_in = call.signed_in()?;
 		self.database.view( |tx| {
-			if !read_person( tx , signed_in.person )?.owner {
+			let person = read_person( tx , signed_in.person )?;
+			if !person.owner {
 				return Err( not_the_owner().into() );
 			}
+			// There it follows who the owner is, and that is all.
+			if call.site.app.is_some() {
+				return owner::read_list( tx , from );
+			}
+			let is_due = person.put_out > 0 && person.put_out >= owner::key_number( tx )?;
 			let session: Option<Session> = tx.get( SESSIONS , signed_in.session.as_bytes() )?;
 			let holder = session.and_then( |session| session.holder );
 			let is_signed_in =
 				|id: Uuid| Ok( tx.get::<Session>( SESSIONS , id.as_bytes() )?.is_some() );
-			owner::read( tx , signed_in.session , holder , from , is_signed_in )
+			owner::read( tx , signed_in.session , holder , from , is_due , is_signed_in )
 		} )
 	}
 

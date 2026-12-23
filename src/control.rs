@@ -186,6 +186,10 @@ pub fn add_app( folder: &Path , file: &str ) -> Result<Added> {
 	Ok( Added {
 		name: text( &answer , "name" )? ,
 		slug: text( &answer , "slug" )? ,
+		address: match answer.get( "address" ) {
+			Some( Json::Text( address ) ) => Some( address.clone() ) ,
+			_ => None ,
+		} ,
 		replaced: answer.get( "replaced" ) == Some( &Json::Bool( true ) ) ,
 		collections: texts( &answer , "collections" )? ,
 	} )
@@ -270,8 +274,14 @@ mod tests {
 			}
 			Command::AddApp( file ) => {
 				let collections = vec![ "home/cards".to_owned() ];
-				Ok( Added { name: file , slug: "todo".to_owned() , replaced: true , collections }
-					.into() )
+				Ok( Added {
+					name: file ,
+					slug: "todo".to_owned() ,
+					address: None ,
+					replaced: true ,
+					collections ,
+				}
+				.into() )
 			}
 		} )
 		.unwrap();

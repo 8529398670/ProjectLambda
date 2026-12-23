@@ -19,7 +19,7 @@ use std::time::{ Duration , Instant };
 use bytes::Bytes;
 use http_body_util::Full;
 use hyper::body::Incoming;
-use hyper::header::{ ALLOW , CONTENT_TYPE , HeaderValue , RETRY_AFTER };
+use hyper::header::{ ALLOW , CONTENT_TYPE , HOST , HeaderValue , RETRY_AFTER };
 use hyper::server::conn::http1;
 use hyper::service::service_fn;
 use hyper::{ HeaderMap , Method , Request , StatusCode };
@@ -38,7 +38,7 @@ use crate::config::Settings;
 use crate::connection::Connections;
 use crate::encryption::{ BoxKey , Uuid };
 use crate::log;
-use crate::wire::{ Dispatcher , Failure };
+use crate::wire::{ Dispatcher , Failure , Site };
 use headers::{ PathKind , kind_of , set_headers };
 use limits::{ Limits , visitor_of };
 
@@ -82,7 +82,9 @@ impl Server {
 		files: Files ,
 		apps: Arc<Apps> ,
 	) -> Self {
-		let connections = Connections::new( key , Arc::clone( &dispatcher ) , settings.call_size );
+		let main = settings.address.clone();
+		let connections =
+			Connections::new( key , Arc::clone( &dispatcher ) , main , settings.call_size );
 		Self { settings , dispatcher , connections , files , apps , limits: Limits::default() }
 	}
 
@@ -95,9 +97,14 @@ impl Server {
 		let path = request.uri().path().to_owned();
 		let visitor = visitor_of( self.address_of( peer , request.headers() ) );
 		let wait = self.limits.take( "general" , &visitor , GENERAL_LIMIT , Instant::now() );
-		let is_api = path == api::PATH;
-		let site = self.site_of( request.headers() ).to_owned();
+		let site = self.site_of( request.headers() );
+		let is_known = site.is_some();
+		let site = site.unwrap_or_else( || Site::main( self.settings.address.clone() ) );
+		// An app's shell has nothing to send there.
+		let is_api = path == api::PATH && site.app.is_none();
 		let mut response = match wait.map( Failure::too_many_requests ) {
+			// Whoever watches the host asks for it by its number.
+			_ if !is_known && path != health::PATH => plain( StatusCode::NOT_FOUND ) ,
 			// Only a sealed answer is believed there, so it gives one of its own.
 			_ if path == sealed::SEALED_PATH => {
 				self.clone().sealed( visitor , wait , site.clone() , request ).await
@@ -105,27 +112,44 @@ impl Server {
 			Some( failure ) if is_api || path == sealed::CONNECT_PATH => api::failed( failure ) ,
 			Some( failure ) => too_many( &failure ) ,
 			None if is_api => self.clone().api( visitor , site.clone() , request ).await ,
-			None if path == sealed::CONNECT_PATH => self.clone().connect( &site , request ).await ,
-			None => self.clone().get( &path , &request ).await ,
+			None if path == sealed::CONNECT_PATH => {
+				self.clone().connect( &site.address , request ).await
+			}
+			None => self.clone().get( &path , &site , &request ).await ,
 		};
 		set_headers( response.headers_mut() , &path , &site , self.settings.https );
 		response
 	}
 
-	/// The host's address that a request was sent to. Everything that depends on it
-	/// asks here. So far there is only one.
-	fn site_of( &self , _: &HeaderMap ) -> &str {
-		&self.settings.address
+	/// The address that a request was sent to, if it is the host's or that of an app.
+	/// Everything that depends on it asks here. The name is believed, because only the
+	/// tunnel reaches the port.
+	fn site_of( &self , headers: &HeaderMap ) -> Option<Site> {
+		let mut names = headers.get_all( HOST ).iter();
+		let ( Some( name ) , None ) = ( names.next() , names.next() ) else { return None };
+		let name = name.to_str().ok()?.to_ascii_lowercase();
+		let ( scheme , port ) =
+			if self.settings.https { ( "https" , ":443" ) } else { ( "http" , ":80" ) };
+		let address = format!( "{scheme}://{}" , name.strip_suffix( port ).unwrap_or( &name ) );
+		if address == self.settings.address {
+			return Some( Site::main( address ) );
+		}
+		self.apps.site_at( &address )
 	}
 
 	/// Answers everything but the API. None of it changes anything or takes a body.
-	async fn get( self: Arc<Self> , path: &str , request: &Request<Incoming> ) -> Response {
+	async fn get(
+		self: Arc<Self> ,
+		path: &str ,
+		site: &Site ,
+		request: &Request<Incoming> ,
+	) -> Response {
 		if !matches!( *request.method() , Method::GET | Method::HEAD ) {
 			let mut response = plain( StatusCode::METHOD_NOT_ALLOWED );
 			response.headers_mut().insert( ALLOW , HeaderValue::from_static( "GET, HEAD" ) );
 			return response;
 		}
-		match kind_of( path ) {
+		match kind_of( path , site ) {
 			_ if path == health::PATH => text( StatusCode::OK , "ok" ) ,
 			_ if path == sealed::KEY_PATH => self.host_key() ,
 			// The same at every address, so an address says nothing about whether
@@ -138,7 +162,7 @@ impl Server {
 			PathKind::PageFile( start ) => {
 				let name = &path[ start.len().. ];
 				let secret = start.trim_end_matches( '/' ).rsplit( '/' ).next().unwrap_or_default();
-				match self.clone().page_of( secret.to_owned() ).await {
+				match self.clone().page_of( secret.to_owned() , site.clone() ).await {
 					Ok( page ) => page
 						.and_then( |page| self.files.of_page( page , name , request.headers() ) )
 						.unwrap_or_else( || plain( StatusCode::NOT_FOUND ) ) ,
@@ -154,8 +178,8 @@ impl Server {
 
 	/// Asks the database whose files a secret opens, away from the threads that
 	/// answer everyone.
-	async fn page_of( self: Arc<Self> , secret: String ) -> anyhow::Result<Option<Uuid>> {
-		spawn_blocking( move || self.apps.page_of_secret( &secret ) ).await?
+	async fn page_of( self: Arc<Self> , secret: String , site: Site ) -> anyhow::Result<Option<Uuid>> {
+		spawn_blocking( move || self.apps.page_of_secret( &secret , &site ) ).await?
 	}
 
 	/// The visitor's own address, which is believed only from the tunnel.

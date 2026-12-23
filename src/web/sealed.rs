@@ -15,7 +15,7 @@ use super::{ Response , Server , api };
 use crate::connection::{ Answer , Outside };
 use crate::encryption::Uuid;
 use crate::log;
-use crate::wire::{ Envelope , Failure };
+use crate::wire::{ Envelope , Failure , Site };
 
 pub const KEY_PATH: &str = "/_host/key";
 pub const CONNECT_PATH: &str = "/_host/connect";
@@ -66,7 +66,7 @@ impl Server {
 		self: Arc<Self> ,
 		visitor: String ,
 		wait: Option<Duration> ,
-		address: String ,
+		site: Site ,
 		request: Request<Incoming> ,
 	) -> Response {
 		let limit = self.settings.call_size + SEALED_ROOM;
@@ -75,7 +75,7 @@ impl Server {
 			Err( response ) => return *response ,
 		};
 		let outside = Outside {
-			address ,
+			site ,
 			origin: api::text_of( &parts.headers , &ORIGIN ) ,
 			cookie: self.read_cookie( &parts.headers ) ,
 			browser: api::text_of( &parts.headers , &USER_AGENT ).unwrap_or_default() ,

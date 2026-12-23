@@ -34,6 +34,8 @@ pub const OWNER_LISTS: Bucket = Bucket( "owner_lists" );
 pub const HOLDERS: Bucket = Bucket( "holders" );
 /// By the account and the number of its key.
 pub const ACCOUNT_KEYS: Bucket = Bucket( "account_keys" );
+/// What browsers at an app's own address open docs with, sealed, by their session.
+pub const APP_KEYS: Bucket = Bucket( "app_keys" );
 
 // The buckets of an instance's database.
 pub const COLLECTIONS: Bucket = Bucket( "collections" );
@@ -49,7 +51,7 @@ pub const DOC_CHANGES: Bucket = Bucket( "doc_changes" );
 pub const PERMITS: Bucket = Bucket( "permits" );
 
 /// Every bucket of host.db.
-pub const HOST_BUCKETS: [ Bucket; 10 ] = [
+pub const HOST_BUCKETS: [ Bucket; 11 ] = [
 	PEOPLE ,
 	ACCOUNTS ,
 	INSTANCES ,
@@ -60,6 +62,7 @@ pub const HOST_BUCKETS: [ Bucket; 10 ] = [
 	OWNER_LISTS ,
 	HOLDERS ,
 	ACCOUNT_KEYS ,
+	APP_KEYS ,
 ];
 /// Every bucket of an instance's database. The values in `DOC_BODY` are no records.
 pub const INSTANCE_BUCKETS: [ Bucket; 7 ] =

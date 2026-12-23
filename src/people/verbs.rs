@@ -9,7 +9,7 @@ use super::sessions::Ends;
 use crate::json::Json;
 use crate::names;
 use crate::owner::{ Change , read_id };
-use crate::wire::{ Call , Failure , Input , Kind , Registry , SignedIn , Verb };
+use crate::wire::{ Call , Failure , Input , Kind , Registry , Verb };
 
 impl People {
 	/// Adds the verbs for signing in, for setup and for one's own session.
@@ -23,7 +23,14 @@ impl People {
 			changes ,
 			before_setup ,
 		};
-		let verbs: [ ( Verb , Do ); 12 ] = [
+		let verbs: [ ( Verb , Do ); 15 ] = [
+			( session( "app_keys.read" , false , false ) , |people , call , _| {
+				people.read_app_keys( call )
+			} ) ,
+			( session( "app_keys.save" , true , false ) , |people , call , input| {
+				people.save_app_keys( call , input )?;
+				Ok( Json::Null )
+			} ) ,
 			( session( "devices.end" , true , false ) , |people , call , input| {
 				people.end_devices( call.signed_in()? , read_ends( input )? )?;
 				Ok( Json::Null )
@@ -41,12 +48,13 @@ impl People {
 				people.use_link( input.text( "link" )? , Device::read( input )?.as_ref() , call )
 			} ) ,
 			( session( "owner.read" , false , true ) , |people , call , input| {
-				people.read_owner( call.signed_in()? , input.optional_number( "from" )? )
+				people.read_owner( call , input.optional_number( "from" )? )
 			} ) ,
 			( session( "owner.save" , true , false ) , |people , call , input| {
 				people.change_owner( call.signed_in()? , Change::read( input )? )?;
 				Ok( Json::Null )
 			} ) ,
+			( anyone( "passes.use" , true ) , |people , call , input| people.use_pass( input , call ) ) ,
 			(
 				Verb {
 					name: "people.me" ,
@@ -58,9 +66,8 @@ impl People {
 			) ,
 			( session( "session.me" , false , true ) , |people , call , _| people.me( call ) ) ,
 			( session( "session.new_link" , true , false ) , |people , call , input| {
-				let SignedIn { person , session } = call.signed_in()?;
 				let docs = OpensDocs::read( input )?;
-				Ok( people.new_link( Some( person ) , Some( session ) , docs )?.into() )
+				Ok( people.new_link( Some( call.signed_in()? ) , docs , None )?.into() )
 			} ) ,
 			( session( "session.sign_out" , true , true ) , |people , call , _| people.sign_out( call ) ) ,
 			( session( "setup.finish" , true , true ) , |people , call , input| {

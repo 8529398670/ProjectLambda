@@ -83,6 +83,15 @@ ask:
   allow: Allow
   not_now: Not now
 
+pass:
+  heading: Sign in
+  body: You sign in to this app at {address}, and then come back here. If this screen comes back, this browser may not keep cookies for this address.
+  body_closed: This browser does not have the key to your docs. Open them in My account at {address} first, and then press the button here.
+  body_link: This browser came in with a link, and does not have all the keys to this app now. Make a new link for the app in My account, on a device that opens your docs, and paste it here.
+  button: Continue
+  account: My account
+  only_links: Only a sign-in link for this app works here. Everything else works at the main address.
+
 nothing:
   heading: Nothing here
   body: There is nothing at this address, or you cannot open it.
@@ -93,6 +102,9 @@ account:
   closed_body: You are signed in, but this device does not have the key to your docs. Use a passkey or the recovery key, or make a link on a device that opens them and paste it here.
   device_heading: Sign in on another device
   device_body: Make a link and open it on the other device, or scan its code with a phone. It works once.
+  device_opens: What it opens
+  device_everything: Everything
+  device_app: "Only {name}"
   device_button: Make a link
   device_again: Make another link
   device_link: Sign-in link
@@ -112,6 +124,8 @@ devices:
   signed_in: Signed in {time}
   added: Added {time}
   closed: Does not open docs
+  only: "Only {name}"
+  also: "Also in {names}"
   remove: Remove
   replace: Replace
   sure: Press again

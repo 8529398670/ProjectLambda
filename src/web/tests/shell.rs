@@ -57,6 +57,8 @@ fn the_shell_fits_together() {
 		assert!( !script.contains( "/_host/api" ) , "{name} sends without sealing" );
 	}
 	let verbs = [
+		"app_keys.read" ,
+		"app_keys.save" ,
 		"apps.list" ,
 		"collections.sign_mode" ,
 		"connection.open" ,
@@ -84,9 +86,12 @@ fn the_shell_fits_together() {
 		"owner.read" ,
 		"owner.save" ,
 		"page.go" ,
+		"passes.use" ,
 		"people.me" ,
 		"session.me" ,
+		"session.new_app_link" ,
 		"session.new_link" ,
+		"session.new_pass" ,
 		"session.open_page" ,
 		"session.sign_out" ,
 		"setup.finish" ,

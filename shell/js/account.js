@@ -1,10 +1,15 @@
 // My account.
 const Account = {
+	// The apps with an address of their own.
+	apps: [],
+
 	start() {
 		const link = document.getElementById( "device-link" );
 		document.getElementById( "device-button" ).addEventListener( "click" , ( event ) => Screen.busy( event.target , () => this.makeLink( event.target ) ) );
 		document.getElementById( "device-copy" ).addEventListener( "click" , ( event ) => Screen.copy( event.target , link.value , link ) );
 		Devices.start();
+		// What is shown is for the choice before.
+		document.getElementById( "device-opens" ).addEventListener( "change" , () => { document.getElementById( "device-result" ).hidden = true; } );
 		link.addEventListener( "focus" , () => link.select() );
 		document.getElementById( "sign-out-button" ).addEventListener( "click" , ( event ) => Screen.busy( event.target , async () => {
 			await Owner.signOut();
@@ -16,10 +21,14 @@ const Account = {
 		await Owner.open();
 		// Another device may have made a new secret since this was opened.
 		if ( Owner.isOpen ) await Owner.catchUp();
+		const { value } = document.getElementById( "device-opens" );
+		const app = this.apps.find( ( { id } ) => id === value );
 		// Only a browser that can open docs can pass that on. The link's own key is added
 		// here, and the host never sees it.
-		const docs = Owner.isOpen ? Owner.forLink() : null;
-		const made = await Transport.send( "session.new_link" , docs?.input );
+		const docs = !Owner.isOpen ? null : app ? await this.forAppLink( app ) : Owner.forLink();
+		const made = await ( app
+			? Transport.send( "session.new_app_link" , { address: app.address , ...docs?.input } )
+			: Transport.send( "session.new_link" , docs?.input ) );
 		if ( docs ) made.link += "&key=" + docs.key;
 		document.getElementById( "device-link" ).value = made.link;
 		const canvas = document.getElementById( "device-qr" );
@@ -29,6 +38,27 @@ const Account = {
 		document.getElementById( "device-ends" ).textContent = Text.get( "account.device_ends" , { time } );
 		document.getElementById( "device-result" ).hidden = false;
 		button.textContent = Text.get( "account.device_again" );
+	},
+
+	// forAppLink is what Owner.forLink is, for a link that opens one app.
+	async forAppLink( { id: app , accounts } ) {
+		const [ id , key ] = [ Transport.newId() , Crypt.random( 32 ) ];
+		const sealed = Crypt.seal( key , "app.link" , [ id , app ] , Crypt.utf8( JSON.stringify( await AppKeys.gather( accounts ) ) ) );
+		return { key: Crypt.base64( key ) , input: { id , app_keys: Crypt.base64( sealed ) } };
+	},
+
+	// showApps offers links for the apps that have an address of their own.
+	async showApps() {
+		this.apps = ( await Transport.send( "apps.list" ) ).items.filter( ( { address } ) => address );
+		const select = document.getElementById( "device-opens" );
+		const options = this.apps.map( ( { id , name } ) => new Option( Text.get( "account.device_app" , { name } ) , id ) );
+		select.replaceChildren( new Option( Text.get( "account.device_everything" ) , "" ) , ...options );
+		document.getElementById( "device-choice" ).hidden = options.length === 0;
+	},
+
+	// nameAt gives the name of the app at an address.
+	nameAt( address ) {
+		return this.apps.find( ( app ) => app.address === address )?.name ?? address;
 	},
 
 	// showOwner says whether this browser can open the owner's docs, and offers what is

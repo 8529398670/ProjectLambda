@@ -23,7 +23,7 @@ use crate::encryption::{
 };
 use crate::json::Json;
 use crate::log;
-use crate::wire::{ Came , Dispatcher , Envelope , Failure , Input , Sent };
+use crate::wire::{ Came , Dispatcher , Envelope , Failure , Input , Sent , Site };
 use memory::{ Memory , State };
 
 /// The first byte of what opens a connection, which names this way of doing it.
@@ -40,6 +40,8 @@ pub struct Connections {
 	key: BoxKey ,
 	public: BoxPublicKey ,
 	dispatcher: Arc<Dispatcher> ,
+	/// The host's own address.
+	main: String ,
 	/// The size of the biggest request, in bytes.
 	call_size: u64 ,
 	memory: Memory ,
@@ -47,7 +49,8 @@ pub struct Connections {
 
 /// What comes with a sealed message and is not in it.
 pub struct Outside {
-	pub address: String ,
+	/// The address that it was sent to.
+	pub site: Site ,
 	pub origin: Option<String> ,
 	pub cookie: String ,
 	pub browser: String ,
@@ -70,9 +73,9 @@ pub enum Answer {
 
 impl Connections {
 	#[ must_use ]
-	pub fn new( key: BoxKey , dispatcher: Arc<Dispatcher> , call_size: u64 ) -> Self {
+	pub fn new( key: BoxKey , dispatcher: Arc<Dispatcher> , main: String , call_size: u64 ) -> Self {
 		let ( public , memory ) = ( key.public() , Memory::new( Instant::now() ) );
-		Self { key , public , dispatcher , call_size , memory }
+		Self { key , public , dispatcher , main , call_size , memory }
 	}
 
 	/// What a shell seals the first secret to.
@@ -124,7 +127,7 @@ impl Connections {
 		let mut broken = None;
 		if let Some( session ) = was_session {
 			// With any other cookie, or none, the message is left as if it never came.
-			match self.dispatcher.callers().by_cookie( &outside.cookie ) {
+			match self.dispatcher.callers().by_cookie( &outside.cookie , &outside.site ) {
 				Ok( found ) if found.is_some_and( |found| found.session == session ) => {}
 				Ok( _ ) => return None ,
 				Err( error ) => {
@@ -165,7 +168,7 @@ impl Connections {
 			body ,
 			came: Came::Sealed( session ) ,
 			handshake: Some( keys.hash ) ,
-			address: outside.address ,
+			site: outside.site ,
 			bearer: None ,
 			// Nobody proved that this cookie is theirs.
 			cookie: if session.is_some() { outside.cookie } else { String::new() } ,
@@ -183,8 +186,7 @@ impl Connections {
 		let mut request_id = Uuid::random();
 		let outcome = read_opening( request ).and_then( |opening| {
 			request_id = opening.request_id.unwrap_or( request_id );
-			let session =
-				self.session_of( opening.signature.as_deref() , keys , &outside.cookie )?;
+			let session = self.session_of( opening.signature.as_deref() , keys , &outside )?;
 			let others = opening.old.iter().filter( |old| old.connection != id );
 			let taken = others.map( |old| {
 				let taken = self.memory.close( old.connection , &old.numbers );
@@ -193,19 +195,24 @@ impl Connections {
 			let taken = Json::List( taken.collect() );
 			let remembers = self.memory.remembers( Instant::now() ).as_millis();
 			self.memory.open( id , session );
+			// A browser signs in at the host's own address, and at that of an app nothing
+			// else says where that is.
+			let main = outside.site.app.map( |_| self.main.clone() );
 			let first = opening.request.map( |request| {
 				let envelope = self.pass_on( request.into_bytes() , session , keys , outside );
 				let written = Json::Text( envelope.write() );
 				set_cookie = envelope.set_cookie;
 				written
 			} );
-			Ok( Json::object( [
+			let mut answer = vec![
 				( "signed_in" , session.is_some().into() ) ,
 				( "call_size" , self.call_size.into() ) ,
 				( "remembers_ms" , u64::try_from( remembers ).unwrap_or( u64::MAX ).into() ) ,
 				( "old" , taken ) ,
 				( "answer" , first.unwrap_or( Json::Null ) ) ,
-			] ) )
+			];
+			answer.extend( main.map( |main| ( "main" , main.into() ) ) );
+			Ok( Json::object( answer ) )
 		} );
 		if let Err( failure ) = &outcome {
 			code = failure.code.to_string();
@@ -222,14 +229,16 @@ impl Connections {
 		&self ,
 		signature: Option<&str> ,
 		keys: &ConnectionKeys ,
-		cookie: &str ,
+		outside: &Outside ,
 	) -> Result<Option<Uuid> , Failure> {
 		let Some( signature ) = signature else { return Ok( None ) };
 		let signature =
 			URL_SAFE_NO_PAD.decode( signature ).map_err( |_| Failure::bad_signature() )?;
 		let callers = self.dispatcher.callers();
 		let find = || -> anyhow::Result<_> {
-			let Some( found ) = callers.by_cookie( cookie )? else { return Ok( None ) };
+			let Some( found ) = callers.by_cookie( &outside.cookie , &outside.site )? else {
+				return Ok( None );
+			};
 			Ok( callers.device_of( found.session )?.map( |device| ( found.session , device ) ) )
 		};
 		let found = find().map_err( |error| {

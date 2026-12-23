@@ -109,7 +109,10 @@ pub fn send_to(
 	headers: &[ ( &str , &str ) ] ,
 	body: &[ u8 ] ,
 ) -> Answer {
-	let mut request = format!( "{method} {path} HTTP/1.1\r\nHost: x\r\n" );
+	let mut request = format!( "{method} {path} HTTP/1.1\r\n" );
+	if !headers.iter().any( |( name , _ )| *name == "Host" ) {
+		request += "Host: lambda.example.com\r\n";
+	}
 	if !body.is_empty() {
 		request += &format!( "Content-Length: {}\r\n" , body.len() );
 	}

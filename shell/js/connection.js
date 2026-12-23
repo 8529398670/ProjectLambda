@@ -224,6 +224,7 @@ const Connection = {
 			this.hear( ended , envelope.result );
 			if ( rides ) rider.answer = this.parse( Crypt.utf8( envelope.result.answer ) ) ?? this.unreachable();
 			connection.callSize = envelope.result.call_size;
+			connection.main = envelope.result.main ?? "";
 			this.current = connection;
 			return connection;
 		}
@@ -269,6 +270,8 @@ const Connection = {
 			next: 1,
 			pending: new Set(),
 			callSize: 0,
+			// The host's own address, if this is the one of an app.
+			main: "",
 			// Which of its messages the host had taken, once a later connection knows.
 			verdict: null,
 		};

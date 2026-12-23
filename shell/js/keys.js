@@ -8,6 +8,7 @@ const Keys = {
 	// of gives { newest , all } with every key of an account by its number. With `fresh`
 	// it asks the host for newer ones first.
 	async of( account , fresh = false ) {
+		if ( Shell.main ) return AppKeys.of( account , fresh );
 		await Owner.open();
 		if ( !Owner.isOpen ) throw this.closed();
 		if ( fresh || !Owner.found ) await Owner.catchUp();
@@ -40,6 +41,10 @@ const Keys = {
 
 	// forCollection gives what the keys of a collection's docs are sealed with.
 	forCollection( key , collection ) {
+		if ( !key.collections.has( collection ) && !key.own ) {
+			AppKeys.missing().catch( ( error ) => console.error( error ) );
+			throw this.closed();
+		}
 		if ( !key.collections.has( collection ) ) key.collections.set( collection , Crypt.subkey( key.own , "account.collection" , collection ) );
 		return key.collections.get( collection );
 	},
@@ -52,5 +57,6 @@ const Keys = {
 
 	forget() {
 		Object.assign( this , { from: null , made: null } );
+		AppKeys.forget();
 	},
 };

@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use super::{ App , paths };
+use crate::config::clean_address;
 use crate::config::reader::{ Reader , Section };
 use crate::encryption::Uuid;
 use crate::names;
@@ -15,6 +16,17 @@ const NOT_YET: [ &str; 2 ] = [ "offline" , "links" ];
 /// What a description can have, in characters.
 const LONGEST_DESCRIPTION: usize = 500;
 
+/// What the file is compared with.
+pub( super ) struct Known<'a> {
+	pub pieces: &'a Pieces ,
+	/// By their short names.
+	pub instances: &'a BTreeMap<String , Uuid> ,
+	/// The host's own address.
+	pub main: &'a str ,
+	/// The slugs of the apps that have an address of their own, by the address.
+	pub addresses: BTreeMap<String , String> ,
+}
+
 /// Whether the file says who has the app.
 pub( super ) fn names_instances( text: &str ) -> bool {
 	let reader = Reader::default();
@@ -23,16 +35,12 @@ pub( super ) fn names_instances( text: &str ) -> bool {
 }
 
 /// Reads the file and finds everything it names, and gives the warnings too.
-/// `instances` has every instance by its short name.
 ///
 /// # Errors
 ///
 /// With everything that is wrong in the file.
-pub( super ) fn parse(
-	text: &str ,
-	pieces: &Pieces ,
-	instances: &BTreeMap<String , Uuid> ,
-) -> Result<( App , Vec<Problem> ) , Vec<Problem>> {
+pub( super ) fn parse( text: &str , known: &Known<'_> ) -> Result<( App , Vec<Problem> ) , Vec<Problem>> {
+	let pieces = known.pieces;
 	let node = yaml::parse( text ).map_err( |problem| vec![ problem ] )?;
 	let reader = Reader::default();
 	let top = reader.open( "" , Some( &node ) );
@@ -44,8 +52,12 @@ pub( super ) fn parse(
 		top.wrong( "name" , "must be a name of at most 80 characters" );
 		String::new()
 	} );
+	let slug = read_slug( &top , &name );
 	let app = App {
-		slug: read_slug( &top , &name ) ,
+		// A new one. Whoever knows that the app is there already puts in the one it has.
+		id: Uuid::random() ,
+		address: read_address( &top , known , &slug ) ,
+		slug ,
 		name ,
 		icon: read_look( &top , "icon" , names::is_plain , "the name of an icon, such as check" ) ,
 		color: read_look( &top , "color" , is_color , "a color in quotes, such as \"#3478f6\"" ) ,
@@ -56,7 +68,7 @@ pub( super ) fn parse(
 			"a text of 1 to 500 characters" ,
 		) ,
 		listed: top.flag( "listed" , true ) ,
-		instances: read_instances( &top , instances ) ,
+		instances: read_instances( &top , known.instances ) ,
 		pages: read_pages( &top , pieces ) ,
 		lambdas: read_lambdas( &top , pieces ) ,
 	};
@@ -80,6 +92,30 @@ fn read_slug( top: &Section , name: &str ) -> String {
 		}
 		String::new()
 	} )
+}
+
+/// Reads the app's own address, if it has one. It follows the rules of the host's own.
+fn read_address( top: &Section , known: &Known<'_> , slug: &str ) -> Option<String> {
+	if top.line( "address" ) == 0 {
+		return None;
+	}
+	let secure = known.main.starts_with( "https://" );
+	let address = clean_address( &top.text( "address" , "" ) )
+		.filter( |address| address.starts_with( "https://" ) == secure );
+	let Some( address ) = address else {
+		let example = if secure { "https://todo.example.com" } else { "http://127.0.0.1:7363" };
+		let help = format!(
+			"must be an address of the app's own, such as {example}, with nothing after the name"
+		);
+		top.wrong( "address" , &help );
+		return None;
+	};
+	if address == known.main {
+		top.wrong( "address" , "is the host's own. Without one, the app is at it under its slug" );
+	} else if let Some( other ) = known.addresses.get( &address ).filter( |other| *other != slug ) {
+		top.wrong( "address" , &format!( "is that of the app {other} already" ) );
+	}
+	Some( address )
 }
 
 /// Reads one of the settings for how the app looks. One without a value is a mistake,

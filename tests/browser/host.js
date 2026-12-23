@@ -3,6 +3,7 @@ import { execFile , spawn } from "node:child_process";
 import { randomInt } from "node:crypto";
 import { mkdir , mkdtemp , readFile , readdir , rm , writeFile } from "node:fs/promises";
 import { createServer , request as sendOn } from "node:http";
+import { createServer as createSecure } from "node:https";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -13,6 +14,12 @@ const here = import.meta.dirname;
 const testApps = path.join( here , "../../test-apps" );
 const program = path.join( here , "../../target/debug/host" );
 const run = promisify( execFile );
+
+// The host's own address and those of two apps, for a host that has names. A browser takes
+// the first two for one site and the last one for another.
+export const MAIN = "https://lambda.site-one.test";
+export const TODO = "https://todo.site-one.test";
+export const TEST = "https://test.site-two.test";
 
 async function listen( server ) {
 	await new Promise( ( resolve ) => server.listen( 0 , "127.0.0.1" , resolve ) );
@@ -41,6 +48,9 @@ class Tunnel {
 	// A request has a path and a body, and an answer has a status, headers and a body.
 	meddle = null;
 
+	// The name of an address whose cookies are lost on the way, if there is one.
+	loses = null;
+
 	static async open( port ) {
 		const tunnel = new Tunnel();
 		tunnel.port = port;
@@ -52,10 +62,29 @@ class Tunnel {
 		return tunnel;
 	}
 
+	// serveNames makes the tunnel a proxy too. A browser that uses it finds the host at
+	// every https name, as it would if a domain led there.
+	async serveNames( folder ) {
+		const [ key , cert ] = [ "key.pem" , "cert.pem" ].map( ( name ) => path.join( folder , name ) );
+		await run( "openssl" , [ "req" , "-x509" , "-newkey" , "rsa:2048" , "-nodes" , "-days" , "2" , "-subj" , "/CN=site.test" , "-keyout" , key , "-out" , cert ] );
+		this.names = createSecure( { key: await readFile( key ) , cert: await readFile( cert ) } , ( request , answer ) => {
+			this.pass( request , answer ).catch( () => request.socket.destroy() );
+		} );
+		this.sockets = new Set();
+		this.server.on( "connect" , ( request , socket , head ) => {
+			this.sockets.add( socket );
+			socket.on( "close" , () => this.sockets.delete( socket ) ).on( "error" , () => {} );
+			socket.write( "HTTP/1.1 200 OK\r\n\r\n" );
+			if ( head.length > 0 ) socket.unshift( head );
+			this.names.emit( "connection" , socket );
+		} );
+	}
+
 	async pass( request , answer ) {
 		const { method , url , headers } = request;
 		if ( !this.meddle || !/^\/_host\/(key|connect|sealed)$/.test( url ) ) {
 			const got = await this.forward( { method , url , headers } , request );
+			if ( headers.host === this.loses ) delete got.headers[ "set-cookie" ];
 			answer.writeHead( got.statusCode , got.headers );
 			return got.pipe( answer );
 		}
@@ -64,7 +93,7 @@ class Tunnel {
 			const got = await this.forward( { method , url , headers: { ...headers , "content-length": changed.length } } , changed );
 			return { status: got.statusCode , headers: got.headers , body: await bytesOf( got ) };
 		};
-		const got = await this.meddle( { path: url , body } , forward );
+		const got = await this.meddle( { path: url , body , name: headers.host } , forward );
 		if ( !got ) return request.socket.destroy();
 		answer.writeHead( got.status , { ...got.headers , "content-length": got.body.length } );
 		answer.end( got.body );
@@ -80,6 +109,7 @@ class Tunnel {
 	}
 
 	close() {
+		for ( const socket of this.sockets ?? [] ) socket.destroy();
 		this.server.closeAllConnections();
 		this.server.close();
 	}
@@ -88,12 +118,13 @@ class Tunnel {
 export class TestHost {
 	// start gives one that is set up, or one that nobody has used yet. With isReadable,
 	// the host can read every collection, and the owner has signed that.
-	static async start( { isSetUp = true , isReadable = false } = {} ) {
+	static async start( { isSetUp = true , isReadable = false , hasNames = false } = {} ) {
 		const host = new TestHost();
 		host.folder = await mkdtemp( path.join( tmpdir() , "host-" ) );
 		host.port = await freePort();
 		host.tunnel = await Tunnel.open( host.port );
-		host.address = host.tunnel.address;
+		host.address = hasNames ? MAIN : host.tunnel.address;
+		if ( hasNames ) await host.tunnel.serveNames( host.folder );
 		await mkdir( path.join( host.folder , "config" ) );
 		await writeFile( path.join( host.folder , "config/config.yaml" ) , [
 			`address: ${host.address}`,
@@ -108,12 +139,20 @@ export class TestHost {
 		await client.setUp( "Sam" , "Home" );
 		host.client = client;
 		const apps = [ path.join( here , "app.yaml" ) , path.join( here , "hostile.yaml" ) , path.join( testApps , "setup/todo.yaml" ) ];
-		for ( const app of apps ) await host.command( "add-app" , app );
+		for ( const [ at , app ] of apps.entries() ) await host.addApp( app , hasNames ? [ TEST , "" , TODO ][ at ] : "" );
 		if ( isReadable ) {
 			await host.change( "encryption: end-to-end" , "encryption: host-readable" );
 			for ( const page of [ "/test" , "/test/reports" , "/hostile" , "/todo" ] ) await client.allow( page );
 		}
 		return host;
+	}
+
+	// addApp adds an app, with an address of its own if there is one.
+	async addApp( app , address = "" ) {
+		if ( !address ) return this.command( "add-app" , app );
+		const file = path.join( this.folder , path.basename( app ) );
+		await writeFile( file , `${await readFile( app , "utf8" )}\naddress: ${address}\n` );
+		return this.command( "add-app" , file );
 	}
 
 	// change writes something else in the settings of every collection, and starts the
