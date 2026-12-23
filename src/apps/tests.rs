@@ -8,6 +8,7 @@ use crate::config::Repo;
 use crate::docs::{ self , Docs };
 use crate::encryption::{ HostKeys , Key };
 use crate::people;
+use crate::runner::ProcessRunner;
 use crate::store::Database;
 use crate::wire::{ Dispatcher , Limits , Registry , Sent , Site };
 
@@ -49,8 +50,13 @@ impl Host {
 		people.register( &mut registry );
 		apps.register( &mut registry );
 		let limits = Limits { doc: 1_000_000 , call: 6_000_000 , batch: 500 };
-		let settings =
-			docs::Settings { data_dir , disk: 1_000_000_000 , limits , time: docs::LONGEST };
+		let settings = docs::Settings {
+			data_dir ,
+			disk: 1_000_000_000 ,
+			runner: Arc::new( ProcessRunner::default() ) ,
+			limits ,
+			time: docs::LONGEST ,
+		};
 		Docs::new( settings , Arc::clone( &people ) ).register( &mut registry );
 		let dispatcher = Dispatcher::new( registry , people.clone() );
 		let mut host =

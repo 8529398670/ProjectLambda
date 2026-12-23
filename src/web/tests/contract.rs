@@ -132,7 +132,7 @@ fn run( shared: &Shared , example: &Example , name: &str ) -> Value {
 		let answer = if before.r#as == "lambda" {
 			let headers =
 				[ ( "Content-Type" , "application/json" ) , ( "Authorization" , "Bearer lambda-key" ) ];
-			send_to( host.lambda_port , "POST" , "/_host/api" , &headers , body.as_bytes() )
+			host.send_as_lambda( "POST" , "/_host/api" , &headers , body.as_bytes() )
 		} else {
 			let body = with_key( &body , key_of( &before.r#as ) );
 			owner.ask( host , &[ ( "Origin" , HOME ) ] , &body )
@@ -189,7 +189,7 @@ fn run( shared: &Shared , example: &Example , name: &str ) -> Value {
 		headers.iter().map( |( name , value )| ( name.as_str() , value.as_str() ) ).collect();
 	let method = if example.http.method.is_empty() { "POST" } else { &example.http.method };
 	let answer = if example.r#as == "lambda" {
-		send_to( host.lambda_port , method , "/_host/api" , &headers , body.as_bytes() )
+		host.send_as_lambda( method , "/_host/api" , &headers , body.as_bytes() )
 	} else if is_plain {
 		send_to( host.port , method , "/_host/api" , &headers , body.as_bytes() )
 	} else {

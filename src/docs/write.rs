@@ -369,8 +369,9 @@ impl Writer<'_> {
 		let room = match self.room {
 			Some( room ) => room ,
 			None => {
-				let used = space::used( &self.docs.settings.data_dir )?;
-				self.docs.settings.disk.saturating_sub( used )
+				let settings = &self.docs.settings;
+				let used = space::used( &settings.data_dir )? + settings.runner.usage().disk;
+				settings.disk.saturating_sub( used )
 			}
 		};
 		self.room = Some( room.checked_sub( size + AROUND ).ok_or_else( Failure::out_of_space )? );

@@ -1,24 +1,39 @@
 #!/usr/bin/env bash
-# Build the runner and try it on this machine, which needs KVM and Docker.
+# Build the runner and the host, and try both on this machine, which needs KVM and Docker.
 #
 # scripts/test.sh sandbox runs it. Everything it makes has names of its own, so the
 # live containers are left alone, and all of it is removed at the end. The runner
 # gets less than a live one, so that the machine's other work goes on: 3 GB and 2
 # processors.
+#
+# It has three parts, and does those that are named, or all:
+#   machines     the runner by itself
+#   host         the host's own tests of lambdas, with the runner
+#   containers   both real containers together
 set -euo pipefail
 cd "$( dirname "${BASH_SOURCE[0]}" )/.."
 source docker/lib.sh
 
 [ -c /dev/kvm ] || fail "this machine has no /dev/kvm"
+parts=" ${*:-machines host containers} "
+for part in $parts; do
+	case "$part" in
+		machines | host | containers) ;;
+		*) fail "there is no part $part. The parts are machines, host and containers" ;;
+	esac
+done
+has() {
+	[[ "$parts" = *" $1 "* ]]
+}
 name=projectlambda-sandbox-test
 helper=alpine:3.24
 folder="$PWD/target/sandbox-test"
 
 clean_up() {
-	docker rm --force "$name" "$name-host" >/dev/null 2>&1 || true
+	docker rm --force "$name" "$name-host" "$name-real" >/dev/null 2>&1 || true
 	[ ! -d "$folder" ] || as_root -v "$folder:/all" "$helper" -c 'rm -rf /all/data' || true
 	rm -rf "$folder"
-	docker image rm "$name:runner" "$name:tests" "$name:lint" >/dev/null 2>&1 || true
+	docker image rm "$name:runner" "$name:tests" "$name:lint" "$name:host" "$name:host-tests" >/dev/null 2>&1 || true
 }
 trap clean_up EXIT
 # What a run that was cut short has left.
@@ -27,41 +42,98 @@ clean_up
 mkdir -p "$folder/data" "$folder/parts"
 make_runner_folders "$helper" "$folder/data"
 get_parts "$helper" "$folder/data/vm" "$folder/parts"
-build_runner lint "$folder/parts" "$name:lint" test
-build_runner tests "$folder/parts" "$name:tests" test
+if has machines; then
+	build_runner lint "$folder/parts" "$name:lint" test
+	build_runner tests "$folder/parts" "$name:tests" test
+fi
 build_runner runner "$folder/parts" "$name:runner" test
+build_host() { # <docker options>
+	docker build --file docker/Dockerfile --build-context "test-files=tests" --build-arg COMMIT=test "$@" .
+}
+building=
+if has host; then
+	build_host --target tests --tag "$name:host-tests" &
+	building=$!
+fi
+! has containers || build_host --tag "$name:host"
+[ -z "$building" ] || wait "$building"
 
 start_runner "$name" "$name:runner" "$folder/data" 3000000000 2
 wait_until_healthy "$name"
 failed=0
-# The tests see the runner's folder, but cannot change it.
-timeout 170 docker run --rm --name "$name-host" --network none --read-only \
-	--tmpfs "/tmp:rw,nosuid,nodev,size=64m,uid=$runner_user,gid=$runner_user" \
-	--user "$runner_user:$runner_user" --group-add "$container_user" --cap-drop ALL \
-	--volume "$folder/data/link:/link" --volume "$folder/data/vm:/vm:ro" "$name:tests" || failed=1
-if [ "$failed" = 1 ]; then
-	echo "The runner's log:"
-	docker logs --tail 60 "$name"
-	fail "the lines with WRONG above"
-fi
 
-# A runner that is killed in the middle of its work leaves nothing for the next one.
-docker run --rm --interactive --name "$name-host" --network none --user "$runner_user:$runner_user" \
-	--group-add "$container_user" --cap-drop ALL --volume "$folder/data/link:/link" \
-	--entrypoint /app/runner "$name:tests" try /apps/tests/lambdas/greedy --scratch 50 \
-	<<<$'secret\nmarker' >"$folder/said" 2>&1 &
-scratch() {
-	as_root -v "$folder/data/vm:/vm:ro" "$helper" -c 'ls /vm/scratch | wc -l'
+try_machines() {
+	# The tests see the runner's folder, but cannot change it.
+	timeout 170 docker run --rm --name "$name-host" --network none --read-only \
+		--tmpfs "/tmp:rw,nosuid,nodev,size=64m,uid=$runner_user,gid=$runner_user" \
+		--user "$runner_user:$runner_user" --group-add "$container_user" --cap-drop ALL \
+		--volume "$folder/data/link:/link" --volume "$folder/data/vm:/vm:ro" "$name:tests" || failed=1
+	if [ "$failed" = 1 ]; then
+		echo "The runner's log:"
+		docker logs --tail 60 "$name"
+		fail "the lines with WRONG above"
+	fi
+
+	# A runner that is killed in the middle of its work leaves nothing for the next one.
+	docker run --rm --interactive --name "$name-host" --network none --user "$runner_user:$runner_user" \
+		--group-add "$container_user" --cap-drop ALL --volume "$folder/data/link:/link" \
+		--entrypoint /app/runner "$name:tests" try /apps/tests/lambdas/greedy --scratch 50 \
+		<<<$'secret\nmarker' >"$folder/said" 2>&1 &
+	scratch() {
+		as_root -v "$folder/data/vm:/vm:ro" "$helper" -c 'ls /vm/scratch | wc -l'
+	}
+	for _ in $( seq 20 ); do
+		! grep -q 600000 "$folder/said" || break
+		sleep 0.5
+	done
+	[ "$( scratch )" = 1 ] || fail "there is no scratch disk to leave behind: $( cat "$folder/said" )"
+	docker kill "$name" >/dev/null
+	wait || true
+	[ "$( scratch )" = 1 ] || fail "the killed runner still cleaned up, so this shows nothing"
+	docker start "$name" >/dev/null
+	wait_until_healthy "$name"
+	[ "$( scratch )" = 0 ] || fail "a scratch disk is left after the runner was killed"
+	echo "ok     a killed runner leaves nothing for the next one"
 }
-for _ in $( seq 20 ); do
-	! grep -q 600000 "$folder/said" || break
-	sleep 0.5
-done
-[ "$( scratch )" = 1 ] || fail "there is no scratch disk to leave behind: $( cat "$folder/said" )"
-docker kill "$name" >/dev/null
-wait || true
-[ "$( scratch )" = 1 ] || fail "the killed runner still cleaned up, so this shows nothing"
-docker start "$name" >/dev/null
-wait_until_healthy "$name"
-[ "$( scratch )" = 0 ] || fail "a scratch disk is left after the runner was killed"
-echo "ok     a killed runner leaves nothing for the next one"
+
+try_host() {
+	# The host's own tests of lambdas, with its side of the link.
+	host_tests() {
+		docker run --rm --name "$name-host" --network none --read-only \
+			--tmpfs "/tmp:rw,nosuid,nodev,size=512m,uid=$container_user,gid=$container_user" \
+			--cap-drop ALL --volume "$folder/data/link:/link" --env TEST_LINK=/link "$name:host-tests" "$@"
+	}
+	host_tests web::tests::lambdas web::tests::accounts web::tests::contract web::tests::shell \
+		|| failed=1
+	if [ "$failed" = 1 ]; then
+		echo "The runner's log:"
+		docker logs --tail 60 "$name"
+		fail "the failures above"
+	fi
+
+	# The runner is killed during a call, and comes back.
+	host_tests --ignored a_runner_that_is_killed >"$folder/said" 2>&1 &
+	waiting=$!
+	link() {
+		as_root -v "$folder/data/link:/link" "$helper" -c "$1"
+	}
+	for _ in $( seq 40 ); do
+		! link 'test -e /link/kill-now' || break
+		sleep 0.5
+	done
+	docker kill "$name" >/dev/null
+	link 'rm /link/kill-now' || fail "the test did not get far: $( cat "$folder/said" )"
+	docker start "$name" >/dev/null
+	wait "$waiting" || fail "a call while the runner is killed: $( cat "$folder/said" )"
+	echo "ok     a runner that is killed ends the calls, and the next one works"
+}
+
+try_containers() {
+	# Both real containers together.
+	as_root -v "$folder/data:/data" "$helper" -c 'chown "$1:$1" /data && chmod 700 /data' sh "$container_user"
+	python3 tests/container.py "$name" "$folder/data"
+}
+
+! has machines || try_machines
+! has host || try_host
+! has containers || try_containers

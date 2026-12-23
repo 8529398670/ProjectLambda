@@ -1,0 +1,265 @@
+//! Runs each lambda in a virtual machine of its own. The machines are in the runner's
+//! container, and this is the host's side of the link to it.
+
+use std::collections::{ BTreeMap , HashSet };
+use std::net::Shutdown;
+use std::os::unix::net::UnixStream;
+use std::path::PathBuf;
+use std::sync::mpsc::SyncSender;
+use std::sync::{ Arc , Mutex , MutexGuard , PoisonError };
+use std::thread::{ self , sleep };
+use std::time::{ Duration , Instant };
+
+use anyhow::{ Context as _ , Result , bail , ensure };
+use link::Ended;
+use link::client::{ Client , Machine , Said };
+use link::pack::pack;
+use zeroize::Zeroizing;
+
+use super::talk::{ Event , Talk , feed };
+use super::{ End , Limits , Outcome , Runner , Sandbox , Start , Usage };
+use crate::encryption::{ Uuid , code_hash };
+use crate::log;
+
+/// How long to wait for a runner that is not there. One that was just started again is there
+/// before that.
+const CONNECT_WAIT: Duration = Duration::from_secs( 3 );
+
+/// How long nobody tries again after that.
+const AFTER_NO_RUNNER: Duration = Duration::from_secs( 2 );
+
+/// How long an answer about the disk is good for.
+const USAGE_LASTS: Duration = Duration::from_secs( 10 );
+
+const MIB: u64 = 1024 * 1024;
+
+pub struct FirecrackerRunner {
+	/// The folder with the sockets.
+	folder: PathBuf ,
+	commit: &'static str ,
+	/// The versions whose disks are kept.
+	versions: HashSet<Uuid> ,
+	state: Mutex<State> ,
+	usage: Mutex<Option<( Instant , Usage )>> ,
+}
+
+#[ derive( Default ) ]
+struct State {
+	is_stopped: bool ,
+	link: Option<Arc<Link>> ,
+	/// When there was no runner, the last time.
+	failed: Option<Instant> ,
+}
+
+/// The connection to one runner. A new one knows nothing of the machines before it.
+struct Link {
+	client: Client ,
+	/// The disks that are there.
+	disks: Mutex<HashSet<String>> ,
+}
+
+fn lock<T>( mutex: &Mutex<T> ) -> MutexGuard<'_ , T> {
+	// A panic cannot leave any of them half changed.
+	mutex.lock().unwrap_or_else( PoisonError::into_inner )
+}
+
+fn disk_of( version: Uuid ) -> String {
+	format!( "code-{version}" )
+}
+
+impl Runner for FirecrackerRunner {
+	fn start( &self , what: &Start ) -> Result<Box<dyn Sandbox>> {
+		let link = self.link()?;
+		let disk = link.disk( what )?;
+		let start = link::Start {
+			id: what.id.to_string() ,
+			root: None ,
+			code: Some( disk ) ,
+			scratch: what.scratch ,
+			memory: what.memory / MIB ,
+			cpu: what.cpu ,
+			longest: what.longest.as_secs() ,
+		};
+		let machine = link.client.start( &start , &BTreeMap::new() )?;
+		let ( mut input , connection ) = ( machine.input()? , machine.link().try_clone()? );
+		let ( talk , ends ) = Talk::new( what.is_warm );
+		let events = ends.events.clone();
+		let vm = Vm { link , id: start.id , connection , talk };
+		feed( ends , what.is_warm , move |bytes| match bytes {
+			Some( bytes ) => input.write( bytes ) ,
+			None => input.end() ,
+		} )?;
+		thread::Builder::new()
+			.name( "output".to_owned() )
+			.spawn( move || listen( machine , &events ) )?;
+		Ok( Box::new( vm ) )
+	}
+
+	fn usage( &self ) -> Usage {
+		let mut last = lock( &self.usage );
+		if let Some( ( _ , usage ) ) = last.filter( |( at , _ )| at.elapsed() < USAGE_LASTS ) {
+			return usage;
+		}
+		// Whoever saves a doc waits for this, so nobody connects here.
+		let link = self.state.try_lock().ok().and_then( |state| state.link.clone() );
+		let ask = || -> Result<Usage> {
+			let link = link.context( "there is no connection" )?;
+			let disks: u64 = link.client.disks()?.iter().map( |disk| disk.bytes ).sum();
+			Ok( Usage { disk: disks + link.client.usage()?.scratch } )
+		};
+		// Without a runner nothing there changes.
+		let usage = ask().unwrap_or_else( |_| last.map( |( _ , usage )| usage ).unwrap_or_default() );
+		*last = Some( ( Instant::now() , usage ) );
+		usage
+	}
+
+	fn stop( &self ) {
+		let mut state = lock( &self.state );
+		state.is_stopped = true;
+		if let Some( link ) = state.link.take() {
+			link.client.close();
+		}
+	}
+}
+
+impl FirecrackerRunner {
+	/// `folder` has the sockets. The runner has to be built from the same commit. Disks of any
+	/// version but `versions` are deleted.
+	#[ must_use ]
+	pub fn new( folder: PathBuf , commit: &'static str , versions: HashSet<Uuid> ) -> Self {
+		let ( state , usage ) = ( Mutex::default() , Mutex::default() );
+		Self { folder , commit , versions , state , usage }
+	}
+
+	/// The connection to the runner. If that was started again, it is a new one.
+	fn link( &self ) -> Result<Arc<Link>> {
+		let mut state = lock( &self.state );
+		ensure!( !state.is_stopped , "the host stops" );
+		if let Some( link ) = state.link.as_ref().filter( |link| link.client.is_there() ) {
+			return Ok( Arc::clone( link ) );
+		}
+		if state.failed.is_some_and( |at| at.elapsed() < AFTER_NO_RUNNER ) {
+			bail!( "there was no runner a moment ago" );
+		}
+		state.link = None;
+		match self.connect() {
+			Ok( link ) => {
+				let link = Arc::new( link );
+				state.link = Some( Arc::clone( &link ) );
+				Ok( link )
+			}
+			Err( error ) => {
+				state.failed = Some( Instant::now() );
+				Err( error )
+			}
+		}
+	}
+
+	fn connect( &self ) -> Result<Link> {
+		let started = Instant::now();
+		let client = loop {
+			match Client::connect( &self.folder , self.commit ) {
+				Ok( client ) => break client ,
+				Err( error ) if started.elapsed() > CONNECT_WAIT => {
+					return Err( error ).context( "the runner" );
+				}
+				Err( _ ) => sleep( Duration::from_millis( 100 ) ) ,
+			}
+		};
+		let kept: HashSet<_> = self.versions.iter().copied().map( disk_of ).collect();
+		let mut disks = HashSet::new();
+		for disk in client.disks()? {
+			if kept.contains( &disk.id ) {
+				disks.insert( disk.id );
+			} else if let Err( error ) = client.delete_disk( &disk.id ) {
+				log!( "[error] the old disk {} is still there: {error}" , disk.id );
+			}
+		}
+		log!( "[runner] connected" );
+		Ok( Link { client , disks: Mutex::new( disks ) } )
+	}
+}
+
+impl Link {
+	/// Makes the disk of a lambda if it is not there yet, and gives its name.
+	fn disk( &self , what: &Start ) -> Result<String> {
+		let name = disk_of( what.version );
+		// Whoever wants the same one waits here until it is made.
+		let mut disks = lock( &self.disks );
+		if !disks.contains( &name ) {
+			let tar = pack( what.folder ).with_context( || what.folder.display().to_string() )?;
+			ensure!(
+				code_hash( &tar ) == what.version ,
+				"{} has changed since the host started" ,
+				what.folder.display()
+			);
+			self.client.make_disk( &name , &mut &tar[ .. ] , tar.len() as u64 )?;
+			disks.insert( name.clone() );
+		}
+		Ok( name )
+	}
+}
+
+/// Passes on what a machine says until it ends, or until nobody listens.
+fn listen( mut machine: Machine , events: &SyncSender<Event> ) {
+	loop {
+		let event = match machine.hear() {
+			Ok( Said::Ready ) => continue ,
+			Ok( Said::Stdout( bytes ) ) => Event::Stdout( bytes.to_vec() ) ,
+			Ok( Said::Stderr( bytes ) ) => Event::Stderr( bytes.to_vec() ) ,
+			Ok( Said::Ended( ended ) ) => {
+				let memory = ended.memory;
+				Event::Ended( end_of( ended ) , Some( memory ) )
+			}
+			Ok( Said::Gone ) | Err( _ ) => Event::Ended( End::Gone , None ) ,
+		};
+		let is_last = matches!( event , Event::Ended( .. ) );
+		if events.send( event ).is_err() || is_last {
+			return;
+		}
+	}
+}
+
+fn end_of( ended: Ended ) -> End {
+	match ended.not_started {
+		Some( reason ) => End::NotStarted( reason ) ,
+		None if ended.out_of_memory => End::OutOfMemory ,
+		None => End::Exited( ended.code ) ,
+	}
+}
+
+/// One virtual machine.
+struct Vm {
+	link: Arc<Link> ,
+	id: String ,
+	/// Its connection, to end it.
+	connection: UnixStream ,
+	talk: Talk ,
+}
+
+impl Sandbox for Vm {
+	fn is_waiting( &mut self ) -> bool {
+		self.talk.is_waiting()
+	}
+
+	fn call(
+		&mut self ,
+		input: Zeroizing<Vec<u8>> ,
+		limits: &Limits ,
+		stderr: &mut dyn FnMut( &[ u8 ] ) ,
+	) -> Outcome {
+		self.talk.call( input , limits , stderr )
+	}
+
+	fn end( self: Box<Self> ) {
+		// Without a runner there is no machine either.
+		let _ = self.link.client.stop( &self.id );
+	}
+}
+
+impl Drop for Vm {
+	fn drop( &mut self ) {
+		// Its two threads end with the connection, and so does the machine.
+		let _ = self.connection.shutdown( Shutdown::Both );
+	}
+}

@@ -22,7 +22,14 @@ pub mod pieces;
 pub mod query;
 pub mod room;
 pub mod runner;
+pub mod sandboxes;
 pub mod store;
 pub mod web;
 pub mod wire;
 pub mod yaml;
+
+/// The commit that this was built from. The scripts that build the host set it.
+pub const COMMIT: &str = match option_env!( "HOST_COMMIT" ) {
+	Some( commit ) => commit ,
+	None => "unknown" ,
+};

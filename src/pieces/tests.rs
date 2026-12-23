@@ -105,7 +105,7 @@ fn every_reason_a_folder_is_not_imported() {
 	setup.write( "lambdas/js/main.js" , "" );
 	setup.lambda( "two" , "" );
 	setup.write( "lambdas/two/main.js" , "" );
-	setup.lambda( "warm" , "run: warm" );
+	setup.lambda( "always" , "run: always" );
 
 	let pieces = setup.read();
 	assert_eq!( pieces.iter().count() , 0 );
@@ -128,7 +128,7 @@ fn every_reason_a_folder_is_not_imported() {
 		( "lambdas/wasm" , "main.wasm is not supported yet" ) ,
 		( "lambdas/js" , "main.js is not supported yet" ) ,
 		( "lambdas/two" , "it has more than one of main, main.js" ) ,
-		( "lambdas/warm" , "config.yaml: line 1: run warm is not supported yet" ) ,
+		( "lambdas/always" , "config.yaml: line 1: run always is not supported yet" ) ,
 	];
 	assert_eq!( pieces.refused.len() , want.len() , "{:?}" , pieces.refused );
 	for ( name , says ) in want {

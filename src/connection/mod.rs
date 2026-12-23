@@ -23,7 +23,7 @@ use crate::encryption::{
 };
 use crate::json::Json;
 use crate::log;
-use crate::room::{ Held , Part , Share };
+use crate::room::{ Held , Part , Seat , Share };
 use crate::wire::{ Came , Dispatcher , Envelope , Failure , Input , Sent , Site , not_read };
 use memory::{ Memory , State };
 
@@ -64,6 +64,7 @@ pub struct Outside {
 	pub take_try: Option<Box<dyn Fn() -> Option<Duration> + Send>> ,
 	/// As in [`Sent`].
 	pub part: Option<Part> ,
+	pub seat: Seat ,
 }
 
 /// The answer to a sealed message.
@@ -219,6 +220,7 @@ impl Connections {
 			browser: outside.browser ,
 			take_try: outside.take_try ,
 			part: outside.part ,
+			seat: outside.seat ,
 		} )
 	}
 

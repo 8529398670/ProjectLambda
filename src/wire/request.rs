@@ -8,7 +8,7 @@ use super::Failure;
 use super::registry::{ Input , is_verb_name };
 use crate::encryption::Uuid;
 use crate::json::{ Json , NO_ROOM , Object };
-use crate::room::{ Held , Part , Share };
+use crate::room::{ Held , Part , Seat , Share };
 
 /// The way a request came in.
 #[ derive( Clone , Copy , Debug , PartialEq , Eq ) ]
@@ -22,8 +22,9 @@ pub enum Came {
 	Sealed( Option<Uuid> ) ,
 	/// Over plain HTTP, where whatever carries it can read it.
 	Plain ,
-	/// Where only lambdas can. Then nothing but a call key is good.
-	FromLambda ,
+	/// Where only lambdas can, and from which sandbox if that is known. Then nothing but a
+	/// call key is good.
+	FromLambda( Option<Uuid> ) ,
 }
 
 /// One of the host's addresses: its own, or that of one app.
@@ -73,6 +74,8 @@ pub struct Sent {
 	pub take_try: Option<Box<dyn Fn() -> Option<Duration> + Send>> ,
 	/// What the memory for it counts toward, besides its share.
 	pub part: Option<Part> ,
+	/// What it takes from the others while it is worked on.
+	pub seat: Seat ,
 }
 
 #[ cfg( test ) ]
@@ -90,6 +93,7 @@ impl Default for Sent {
 			browser: String::new() ,
 			take_try: None ,
 			part: None ,
+			seat: Seat::default() ,
 		}
 	}
 }

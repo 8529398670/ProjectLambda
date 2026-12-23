@@ -72,6 +72,18 @@ impl Client {
 		Ok( Self { socket , control: Mutex::new( control ) , number: AtomicU64::new( 1 ) , waiting } )
 	}
 
+	/// Whether the runner is still there. It says nothing about the next moment.
+	#[ must_use ]
+	pub fn is_there( &self ) -> bool {
+		lock( &self.waiting ).is_some()
+	}
+
+	/// Ends the connection, and so every virtual machine.
+	pub fn close( &self ) {
+		// The thread that reads has a copy of it, so dropping this one is not enough.
+		let _ = lock( &self.control ).shutdown( Shutdown::Both );
+	}
+
 	fn ask( &self , ask: Ask ) -> io::Result<Reply> {
 		let number = self.number.fetch_add( 1 , Ordering::Relaxed );
 		let ( sender , answer ) = channel();
@@ -150,8 +162,7 @@ impl Client {
 
 impl Drop for Client {
 	fn drop( &mut self ) {
-		// The thread that reads has a copy of it, so closing this one is not enough.
-		let _ = lock( &self.control ).shutdown( Shutdown::Both );
+		self.close();
 	}
 }
 

@@ -1,9 +1,11 @@
 # Built by docker/run.sh, with the project's own folder as the context.
 
-FROM rust:1.99-alpine3.24 AS build
+FROM rust:1.99-alpine3.24 AS code
 WORKDIR /build
 COPY . .
 ARG COMMIT=unknown
+
+FROM code AS build
 # The downloads and the compiled crates stay in two cache mounts, so a build
 # compiles only the host itself and leaves no layers of hundreds of MB behind.
 # The host's own part is cleaned first: cargo goes by the times of files, and
@@ -14,13 +16,27 @@ RUN --mount=type=cache,id=projectlambda-cargo,target=/usr/local/cargo/registry,s
  && HOST_COMMIT="$COMMIT" cargo build --release --locked --features container \
  && cp target/release/host /host
 
+# The host's own tests. Only for scripts/test.sh sandbox. They have cache mounts of
+# their own, so both builds can run at the same time.
+FROM code AS build-tests
+COPY --from=test-files . tests/
+RUN --mount=type=cache,id=projectlambda-tests-cargo,target=/usr/local/cargo/registry,sharing=locked \
+    --mount=type=cache,id=projectlambda-tests-target,target=/build/target,sharing=locked \
+    cargo clean --locked --package projectlambda --package link \
+ && HOST_COMMIT="$COMMIT" cargo test --locked --lib --no-run \
+ && cp "$( find target/debug/deps -name 'projectlambda-*' -type f -perm -u+x )" /host-tests
+
+FROM alpine:3.24 AS tests
+COPY --from=build-tests /host-tests /host-tests
+COPY --from=test-files browser/repo /build/tests/browser/repo
+COPY --from=test-files contract /build/tests/contract
+USER 10001:10001
+ENTRYPOINT ["/host-tests", "--test-threads=1"]
+
 FROM alpine:3.24
-# Python is there for lambdas only.
-#
 # The user has a high, fixed number, because docker/run.sh gives it the data
 # folder of the machine, and a low number could be somebody's there.
-RUN apk add --no-cache python3 \
- && addgroup -S -g 10001 host \
+RUN addgroup -S -g 10001 host \
  && adduser -S -D -H -u 10001 -G host -h /app -s /sbin/nologin host \
  && mkdir -p /app/config /app/data
 WORKDIR /app

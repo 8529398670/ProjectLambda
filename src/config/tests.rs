@@ -12,6 +12,11 @@ fn read( text: &str ) -> Parsed {
 	parse( text , Path::new( "/project/config/config.yaml" ) )
 }
 
+/// What the settings of sandboxes are without a file.
+pub( crate ) fn sandboxes() -> Sandboxes {
+	read( GOOD ).settings.sandboxes
+}
+
 /// Everything the example says has to be what the host does without it.
 #[ test ]
 fn the_example_holds_the_defaults() {
@@ -98,7 +103,7 @@ fn bad_values_name_their_line() {
 		( "listen:\n  trusted_proxies: 127.0.0.1" , 3 , "listen.trusted_proxies" ) ,
 		( "listen:\n  trusted_proxies: [everyone]" , 3 , "listen.trusted_proxies" ) ,
 		( "listen: 7363" , 2 , "listen" ) ,
-		( "sandboxes:\n  runner: firecracker" , 3 , "sandboxes.runner" ) ,
+		( "sandboxes:\n  runner: docker" , 3 , "sandboxes.runner" ) ,
 		( "signing_in:\n  tries: -1" , 3 , "signing_in.tries" ) ,
 		( "signing_in:\n  link_lasts: 30" , 3 , "signing_in.link_lasts" ) ,
 		( "signing_in:\n  link_lasts: 0m" , 3 , "from 1m to 30d" ) ,
@@ -121,6 +126,10 @@ fn bad_values_name_their_line() {
 		( "docker:\n  cpus: NaN" , 3 , "docker.cpus" ) ,
 		( "docker:\n  memory: 512" , 3 , "docker.memory" ) ,
 		( "sandboxes:\n  memory: 100MB" , 3 , "sandboxes.memory" ) ,
+		( "sandboxes:\n  one: {memory: 9GB}" , 3 , "sandboxes.one" ) ,
+		( "sandboxes:\n  used_for: 0s" , 3 , "sandboxes.used_for" ) ,
+		( "sandboxes:\n  ready:\n    most: 0" , 4 , "sandboxes.ready.most" ) ,
+		( "people:\n  queue: 2000" , 3 , "people.queue" ) ,
 		( "sandboxes:\n  cpu: 1.5" , 3 , "sandboxes.cpu" ) ,
 		( "tests:\n  machine: -oProxyCommand=x" , 3 , "tests.machine" ) ,
 	] {

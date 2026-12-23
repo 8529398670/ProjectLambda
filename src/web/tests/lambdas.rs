@@ -4,12 +4,16 @@ use std::time::{ Duration , Instant };
 use jiff::Timestamp;
 use serde_json::{ Value , json };
 
-use super::client::{ Answer , send_to };
+use super::client::{ Answer , send_from };
 use super::line::with_key;
 use super::sign_in::{ Browser , with_app };
-use super::{ HOME , Host };
+use super::{ HOME , Host , link_folder , runtime };
+use crate::encryption::Uuid;
+use crate::keys::Ending;
 use crate::log::tests::LINES;
 use crate::store::DOC_META;
+use crate::web::{ ForLambdas , serve_lambdas };
+use crate::wire::Reach;
 
 const ACTION: &str = "c1a7a1de-0d0b-4a53-8a53-1d1f3b1f0f77";
 
@@ -73,8 +77,7 @@ fn what_a_lambda_gets() {
 		( &context[ "request_id" ] , &context[ "action_id" ] ) ,
 		( &envelope[ "request_id" ] , &json!( ACTION ) )
 	);
-	let address = format!( "http://127.0.0.1:{}/_host/api" , page.host.lambda_port );
-	assert_eq!( context[ "address" ] , *address );
+	assert_eq!( context[ "address" ] , *page.host.for_lambdas );
 	assert_eq!(
 		( &context[ "caller" ][ "name" ] , &context[ "caller" ][ "role" ] ) ,
 		( &json!( "Sam" ) , &json!( "owner" ) )
@@ -87,16 +90,22 @@ fn what_a_lambda_gets() {
 	let left = Duration::try_from( deadline.duration_since( before ) ).unwrap();
 	assert!( ( Duration::from_secs( 29 )..Duration::from_secs( 35 ) ).contains( &left ) , "{left:?}" );
 	// macOS adds one that begins with "__", which the lambda leaves out.
-	let around = json!( {
-		"folder": "echo" , "variables": [ "PATH" , "TMPDIR" ] , "temporary": [] , "lines": 1 ,
-	} );
+	let ( folder , variables ) = if link_folder().is_some() {
+		let proxies = [ "HTTPS_PROXY" , "HTTP_PROXY" , "LANG" , "NO_PROXY" , "PATH" , "TMPDIR" ];
+		let small = [ "http_proxy" , "https_proxy" , "no_proxy" ];
+		( "lambda" , [ &[ "HOME" ] , &proxies[ .. ] , &small ].concat() )
+	} else {
+		( "echo" , vec![ "PATH" , "TMPDIR" ] )
+	};
+	let around =
+		json!( { "folder": folder , "variables": variables , "temporary": [] , "lines": 1 } );
 	assert_eq!( result[ "around" ] , around );
 
 	// Its key ended with it.
 	let key = format!( "Bearer {}" , context[ "key" ].as_str().unwrap() );
 	let body = json!( { "verb": "host.describe" } ).to_string();
 	let headers = [ ( "Content-Type" , "application/json" ) , ( "Authorization" , &*key ) ];
-	let late = send_to( page.host.lambda_port , "POST" , "/_host/api" , &headers , body.as_bytes() );
+	let late = page.host.send_as_lambda( "POST" , "/_host/api" , &headers , body.as_bytes() );
 	assert_eq!( late.code() , "key_expired" );
 
 	// Without input it is an empty object, and it can be any other value.
@@ -111,12 +120,11 @@ fn what_a_lambda_gets() {
 #[ test ]
 fn the_port_for_lambdas_takes_only_their_keys() {
 	let page = Page::open();
-	let port = page.host.lambda_port;
 	let ask = |headers: &[ ( &str , &str ) ] , verb: &str| {
 		let mut all = vec![ ( "Content-Type" , "application/json" ) ];
 		all.extend( headers );
 		let body = json!( { "verb": verb , "input": { "link": "x" } } ).to_string();
-		send_to( port , "POST" , "/_host/api" , &all , body.as_bytes() )
+		page.host.send_as_lambda( "POST" , "/_host/api" , &all , body.as_bytes() )
 	};
 	let owner = Browser::signed_in( &page.host );
 	let cookie = format!( "__Host-lambda={}" , owner.cookie );
@@ -134,7 +142,7 @@ fn the_port_for_lambdas_takes_only_their_keys() {
 		"not_allowed"
 	);
 	for path in [ "/" , "/_host/health" , "/test" ] {
-		assert_eq!( send_to( port , "GET" , path , &[] , b"" ).status , 404 , "{path}" );
+		assert_eq!( page.host.send_as_lambda( "GET" , path , &[] , b"" ).status , 404 , "{path}" );
 	}
 }
 
@@ -258,12 +266,9 @@ fn many_at_once() {
 		let first = [ (); 4 ].map( |()| scope.spawn( || page.send( &long ) ) );
 		thread::sleep( Duration::from_millis( 300 ) );
 		let waiting = [ (); 8 ].map( |()| scope.spawn( || page.send( &short ) ) );
-		thread::sleep( Duration::from_millis( 300 ) );
-		let refused = page.send( &short );
-		assert_eq!( error( &refused ).1 , "too_many_requests" );
-		assert!( refused.envelope()[ "error" ][ "retry_after" ].is_number() );
 		for answer in waiting.map( |one| one.join().unwrap() ) {
-			assert_eq!( error( &answer ) , ( 500 , "timed_out".into() , "host".into() ) );
+			assert_eq!( error( &answer ) , ( 429 , "too_busy".into() , "host".into() ) );
+			assert!( answer.envelope()[ "error" ][ "retry_after" ].is_number() );
 		}
 		for answer in first.map( |one| one.join().unwrap() ) {
 			assert_eq!( error( &answer ) , ( 500 , "timed_out".into() , "lambda".into() ) );
@@ -276,4 +281,104 @@ fn many_at_once() {
 	short[ "deadline" ] = ( Timestamp::now() + Duration::from_millis( 500 ) ).to_string().into();
 	assert_eq!( error( &page.send( &short ) ).2 , "lambda" );
 	assert!( started.elapsed() < Duration::from_millis( 990 ) , "{:?}" , started.elapsed() );
+}
+
+/// Each call gets a line of its own, and the sandbox stays for the next one of the same person.
+#[ test ]
+fn a_warm_lambda() {
+	let page = Page::open();
+	let call = |input: Value| page.call( "lambdas/counter" , &input );
+	let told = |answer: &Answer| {
+		let result = &answer.envelope()[ "result" ];
+		( result[ "own" ].as_str().unwrap().to_owned() , result[ "calls" ].as_u64().unwrap() )
+	};
+	let first = call( json!( {} ) );
+	let ( own , calls ) = told( &first );
+	assert_eq!( calls , 1 );
+	let second = call( json!( {} ) );
+	assert_eq!( told( &second ) , ( own.clone() , 2 ) );
+	let key = |answer: &Answer| answer.envelope()[ "result" ][ "context" ][ "key" ].clone();
+	assert_ne!( key( &first ) , key( &second ) );
+
+	// While it is busy another one works.
+	thread::scope( |scope| {
+		let slow = scope.spawn( || told( &call( json!( { "sleep": 1 } ) ) ) );
+		thread::sleep( Duration::from_millis( 300 ) );
+		assert_ne!( told( &call( json!( {} ) ) ).0 , own );
+		assert_eq!( slow.join().unwrap() , ( own.clone() , 3 ) );
+	} );
+
+	// One that ends, or says more than its answer, gets no more calls.
+	for bad in [ json!( { "exit": 0 } ) , json!( { "exit": 3 } ) ] {
+		assert_eq!( error( &call( bad ) ).1 , "lambda_failed" );
+	}
+	let ( own , _ ) = told( &call( json!( { "twice": true } ) ) );
+	thread::sleep( Duration::from_millis( 300 ) );
+	let ( other , calls ) = told( &call( json!( {} ) ) );
+	assert_ne!( other , own );
+	assert_eq!( calls , 1 );
+}
+
+/// The runner says from which sandbox a request is. A key that got out of its own is no use.
+#[ test ]
+fn a_key_from_another_sandbox() {
+	let page = Page::open();
+	let folder = tempfile::TempDir::new().unwrap();
+	let _inside = runtime().enter();
+	let door = ForLambdas::at_socket( folder.path() ).unwrap();
+	runtime().spawn( serve_lambdas(
+		door ,
+		page.host.dispatcher.clone() ,
+		6_000_000 ,
+		std::future::pending() ,
+	) );
+	let people = &page.host.people;
+	let member = |( name , id ): ( &String , &Uuid )| ( name.clone() , *id );
+	let ( _ , instance ) = people.instance_names().iter().map( member ).next().unwrap();
+	let reach = Reach {
+		instance ,
+		account: Uuid::random() ,
+		collections: Default::default() ,
+		lambdas: Default::default() ,
+		repo: "test".to_owned() ,
+		keyed: None ,
+		ending: Ending::default() ,
+	};
+	let ( own , other ) = ( Uuid::random() , Uuid::random() );
+	let key = people.new_call_key( own , reach );
+	let socket = folder.path().join( link::HOST_SOCKET );
+	let ask = |from: Uuid| {
+		let bearer = format!( "Bearer {}" , &*key.reveal() );
+		let headers = [ ( "Content-Type" , "application/json" ) , ( "Authorization" , &*bearer ) ];
+		let body = json!( { "verb": "host.describe" } ).to_string();
+		send_from( from , &socket , "POST" , "/_host/api" , &headers , body.as_bytes() ).code()
+	};
+	assert_eq!( ask( own ) , "" );
+	assert_eq!( ask( other ) , "key_expired" );
+	assert_eq!( ask( own ) , "" );
+}
+
+/// `tests/sandbox.sh` kills the runner when the file is there, and starts it again.
+#[ test ]
+#[ ignore = "only tests/sandbox.sh can do its part" ]
+fn a_runner_that_is_killed() {
+	let page = Page::open();
+	let now = link_folder().expect( "a runner" ).join( "kill-now" );
+	let long = json!( { "sleep": 20 } );
+	thread::scope( |scope| {
+		let running = scope.spawn( || page.call( "lambdas/counter" , &long ) );
+		thread::sleep( Duration::from_secs( 2 ) );
+		std::fs::write( &now , "" ).unwrap();
+		assert_eq!( error( &running.join().unwrap() ) , ( 500 , "sandbox_ended".into() , "host".into() ) );
+	} );
+	let killed = Instant::now();
+	loop {
+		let answer = page.call( "lambdas/counter" , &json!( {} ) );
+		if answer.status == 200 {
+			break;
+		}
+		assert_eq!( error( &answer ) , ( 503 , "no_sandbox".into() , "host".into() ) );
+		assert!( killed.elapsed() < Duration::from_secs( 40 ) , "it never came back" );
+		thread::sleep( Duration::from_secs( 1 ) );
+	}
 }

@@ -89,6 +89,12 @@ pub fn short_hash( text: &str ) -> Uuid {
 	first_half( &hash( text.as_bytes() ) )
 }
 
+/// The version of a lambda, from its packed folder.
+#[ must_use ]
+pub fn code_hash( packed: &[ u8 ] ) -> Uuid {
+	first_half( &hash( packed ) )
+}
+
 /// The UUID of a doc that a lambda makes. It follows from the action, so a device sees
 /// that the doc was made there, and that it is not one from before.
 #[ must_use ]

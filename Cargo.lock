@@ -492,6 +492,8 @@ version = "0.0.0"
 dependencies = [
  "serde",
  "serde_json",
+ "tar",
+ "tempfile",
 ]
 
 [[package]]
@@ -633,6 +635,7 @@ dependencies = [
  "hyper",
  "hyper-util",
  "jiff",
+ "link",
  "redb",
  "regex",
  "rustix",
@@ -715,7 +718,6 @@ dependencies = [
  "rustix",
  "serde",
  "serde_json",
- "tar",
  "tempfile",
  "tokio",
 ]

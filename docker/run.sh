@@ -54,6 +54,8 @@ if ! run_once -v "$config_file:/app/config/config.yaml:ro" -- config check; then
 fi
 settings="$( run_once -v "$config_file:/app/config/config.yaml:ro" -- config shell )"
 eval "$settings"
+[ "$sandboxes_runner" = firecracker ] \
+	|| fail "sandboxes.runner is $sandboxes_runner, which is only for development. Nothing was changed"
 
 # The data folder. It is handed to the container's user, so it must not be a
 # folder with anything else in it.

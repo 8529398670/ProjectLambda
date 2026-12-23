@@ -1,5 +1,6 @@
 //! What the host, the runner and the first program in a virtual machine say to
-//! each other. Only the types and the bytes, and the host's side of the link.
+//! each other. Only the types and the bytes, the host's side of the link, and
+//! how a folder is packed for a disk.
 //!
 //! Every connection starts with one line of JSON that says what it is for. A
 //! connection to a virtual machine goes on with frames, which the runner passes on
@@ -7,6 +8,7 @@
 
 pub mod client;
 pub mod frame;
+pub mod pack;
 
 use std::collections::BTreeMap;
 use std::io::{ self , Read , Write };

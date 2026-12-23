@@ -5,13 +5,14 @@ use std::time::Duration;
 
 use super::PieceKind;
 use crate::config::reader::Reader;
+use crate::config::units::{ GB , MB };
 use crate::names;
 use crate::wire::Access;
 use crate::yaml::{ self , Problem };
 
 /// Every setting of a page or a lambda that this host does not have yet. Whoever
 /// wrote one counts on it, so it is a mistake and not a warning.
-const NOT_YET: [ &str; 26 ] = [
+const NOT_YET: [ &str; 22 ] = [
 	"shared" ,
 	"allowed_hosts" ,
 	"browser" ,
@@ -25,10 +26,6 @@ const NOT_YET: [ &str; 26 ] = [
 	"undo" ,
 	"max_run" ,
 	"retries" ,
-	"memory" ,
-	"cpu" ,
-	"scratch" ,
-	"ready" ,
 	"runner" ,
 	"runs_on" ,
 	"computer" ,
@@ -50,6 +47,38 @@ pub( super ) struct Declared {
 	/// By their full names.
 	pub lambdas: BTreeSet<String> ,
 	pub timeout: Duration ,
+	pub needs: Needs ,
+}
+
+/// What a lambda says about its sandboxes.
+#[ derive( Clone , Copy , Debug , PartialEq , Eq ) ]
+pub struct Needs {
+	/// Whether a sandbox takes one call after the other.
+	pub is_warm: bool ,
+	/// In bytes, if it is not the usual amount.
+	pub memory: Option<u64> ,
+	/// Whole processors, if it is not the usual number.
+	pub cpu: Option<u8> ,
+	/// The size of the folder `/scratch`, in bytes. 0 is for none.
+	pub scratch: u64 ,
+	pub ready: Ready ,
+}
+
+/// Whether some of a lambda's sandboxes are started before they are needed.
+#[ derive( Clone , Copy , Debug , Default , PartialEq , Eq ) ]
+pub enum Ready {
+	/// As the calls so far say.
+	#[ default ]
+	Auto ,
+	/// At least one.
+	Always ,
+	Never ,
+}
+
+impl Default for Needs {
+	fn default() -> Self {
+		Self { is_warm: false , memory: None , cpu: None , scratch: 0 , ready: Ready::Auto }
+	}
 }
 
 /// Reads the file, and gives the warnings about it too. `repo` is the one it is in,
@@ -95,6 +124,7 @@ pub( super ) fn parse(
 
 	let mut lambdas = BTreeSet::new();
 	let mut timeout = LONGEST_CALL;
+	let mut needs = Needs::default();
 	match kind {
 		PieceKind::Page => {
 			for ( written , line ) in top.list( "lambdas" ).unwrap_or_default() {
@@ -113,9 +143,31 @@ pub( super ) fn parse(
 			let run = top.text( "run" , "fresh" );
 			match run.as_str() {
 				"fresh" => {}
-				"warm" | "always" => top.wrong( "run" , &format!( "{run} is not supported yet" ) ) ,
-				_ => top.wrong( "run" , &format!( "must be fresh, not {run:?}" ) ) ,
+				"warm" => needs.is_warm = true ,
+				"always" => top.wrong( "run" , "always is not supported yet" ) ,
+				_ => top.wrong( "run" , &format!( "must be fresh or warm, not {run:?}" ) ) ,
 			}
+			if top.has( "memory" ) {
+				needs.memory = Some( top.size( "memory" , 0 , 128 * MB , 1000 * GB ) );
+			}
+			if top.has( "cpu" ) {
+				needs.cpu = u8::try_from( top.number( "cpu" , 1 , 1 , 32 ) ).ok();
+			}
+			if top.has( "scratch" ) {
+				needs.scratch = top.size( "scratch" , 0 , MB , 1000 * GB );
+			}
+			needs.ready = match top.text( "ready" , "auto" ).as_str() {
+				"auto" => Ready::Auto ,
+				"always" => Ready::Always ,
+				"never" => Ready::Never ,
+				other => {
+					top.wrong(
+						"ready" ,
+						&format!( "must be auto, always or never, not {other:?}" ) ,
+					);
+					Ready::Auto
+				}
+			};
 			timeout =
 				top.duration( "timeout" , LONGEST_CALL , Duration::from_secs( 1 ) , LONGEST_CALL );
 		}
@@ -123,7 +175,7 @@ pub( super ) fn parse(
 	top.finish();
 	let ( warnings , problems ) = reader.finish();
 	if problems.is_empty() {
-		Ok( ( Declared { collections , lambdas , timeout } , warnings ) )
+		Ok( ( Declared { collections , lambdas , timeout , needs } , warnings ) )
 	} else {
 		Err( problems )
 	}
@@ -159,8 +211,19 @@ mod tests {
 
 		let ( lambda , _ ) = parse( "run: fresh\ntimeout: 30s" , PieceKind::Lambda , "test" ).unwrap();
 		assert_eq!( lambda.timeout , Duration::from_secs( 30 ) );
+		let text = "run: warm\nmemory: 1GB\ncpu: 2\nscratch: 50MB\nready: never";
+		let ( lambda , warnings ) = parse( text , PieceKind::Lambda , "test" ).unwrap();
+		let want = Needs {
+			is_warm: true ,
+			memory: Some( GB ) ,
+			cpu: Some( 2 ) ,
+			scratch: 50 * MB ,
+			ready: Ready::Never ,
+		};
+		assert_eq!( ( lambda.needs , warnings.len() ) , ( want , 0 ) );
 		let ( empty , warnings ) = parse( "" , PieceKind::Lambda , "test" ).unwrap();
 		assert_eq!( ( empty.timeout , warnings.len() ) , ( LONGEST_CALL , 0 ) );
+		assert_eq!( empty.needs , Needs::default() );
 	}
 
 	#[ test ]
@@ -183,9 +246,13 @@ mod tests {
 			( Page , "- a" , 1 , "the file must have keys" ) ,
 			( Lambda , "secrets: [a]" , 1 , "secrets is not supported yet" ) ,
 			( Lambda , "lambdas: [lambdas/add]" , 1 , "lambdas is not supported yet" ) ,
-			( Lambda , "run: warm" , 1 , "run warm is not supported yet" ) ,
 			( Lambda , "run: always" , 1 , "run always is not supported yet" ) ,
-			( Lambda , "run: often" , 1 , "must be fresh" ) ,
+			( Lambda , "run: often" , 1 , "must be fresh or warm" ) ,
+			( Lambda , "memory: 100MB" , 1 , "memory must be from" ) ,
+			( Lambda , "cpu: 0" , 1 , "from 1 to 32" ) ,
+			( Lambda , "cpu: 1.5" , 1 , "cpu must be" ) ,
+			( Lambda , "scratch: 10" , 1 , "scratch must be" ) ,
+			( Lambda , "ready: often" , 1 , "must be auto, always or never" ) ,
 			( Lambda , "timeout: 101s" , 1 , "timeout must be from" ) ,
 			( Lambda , "timeout: 0s" , 1 , "timeout must be from" ) ,
 		] {

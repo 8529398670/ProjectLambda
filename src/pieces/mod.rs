@@ -18,10 +18,12 @@ use bytes::Bytes;
 use serde::{ Deserialize , Serialize };
 
 pub( crate ) use file::{ LONGEST_CALL , full_name };
+pub use file::{ Needs , Ready };
 
 use crate::config::Repo;
 use crate::encryption::Uuid;
 use crate::json::Object;
+use crate::runner::version_of;
 use crate::store::{ Database , PIECES };
 use crate::wire::Access;
 use crate::yaml::Problem;
@@ -62,6 +64,10 @@ pub struct Piece {
 	pub lambdas: BTreeSet<String> ,
 	/// How long one call of a lambda may take.
 	pub timeout: Duration ,
+	/// What the sandboxes of a lambda get.
+	pub needs: Needs ,
+	/// Stands for exactly what is in the folder of a lambda. A page has none.
+	pub version: Option<Uuid> ,
 	/// The texts of a page, by their dotted names.
 	pub texts: Object ,
 	/// The files of a page, by their paths in its folder.
@@ -100,6 +106,7 @@ struct Found {
 	record: Record ,
 	folder: PathBuf ,
 	declared: Declared ,
+	version: Option<Uuid> ,
 	texts: Object ,
 	files: BTreeMap<String , Bytes> ,
 }
@@ -126,12 +133,23 @@ impl Pieces {
 		let ids = give_ids( &found , database )?;
 		let mut all = BTreeMap::new();
 		for one in found {
-			let Found { record , folder , declared , texts , files } = one;
+			let Found { record , folder , declared , version , texts , files } = one;
 			let ( id , name ) = ( ids[ &record ] , format!( "{}/{}" , record.repo , record.path ) );
-			let Declared { collections , lambdas , timeout } = declared;
+			let Declared { collections , lambdas , timeout , needs } = declared;
 			let kind = record.kind;
-			let piece =
-				Piece { id , name , kind , folder , collections , lambdas , timeout , texts , files };
+			let piece = Piece {
+				id ,
+				name ,
+				kind ,
+				folder ,
+				collections ,
+				lambdas ,
+				timeout ,
+				needs ,
+				version ,
+				texts ,
+				files ,
+			};
 			all.insert( piece.name.clone() , Arc::new( piece ) );
 		}
 		let pieces = Self { all , refused };
@@ -227,9 +245,9 @@ fn read_repo(
 			};
 			match outcome {
 				Err( reason ) => drop( refused.insert( full , reason ) ) ,
-				Ok( ( declared , texts , files ) ) => {
+				Ok( Read { declared , version , texts , files } ) => {
 					let record = Record { repo: repo.name.clone() , path , kind };
-					found.push( Found { record , folder , declared , texts , files } );
+					found.push( Found { record , folder , declared , version , texts , files } );
 				}
 			}
 		}
@@ -240,13 +258,24 @@ fn read_repo(
 	Ok( () )
 }
 
-type Read = ( Declared , Object , BTreeMap<String , Bytes> );
+struct Read {
+	declared: Declared ,
+	version: Option<Uuid> ,
+	texts: Object ,
+	files: BTreeMap<String , Bytes> ,
+}
 
 /// Reads and checks the folder of one page or lambda.
 fn read_piece( repo: &str , name: &str , kind: PieceKind , folder: &Path ) -> Result<Read , String> {
 	let ( mut texts , mut files ) = ( Object::new() , BTreeMap::new() );
+	let mut version = None;
 	match kind {
-		PieceKind::Lambda => check_main( folder )? ,
+		PieceKind::Lambda => {
+			check_main( folder )?;
+			let found =
+				version_of( folder ).map_err( |error| format!( "it cannot be read: {error}" ) )?;
+			version = Some( found );
+		}
 		PieceKind::Page => {
 			let found = folder::read( folder )?;
 			if !found.files.contains_key( "index.html" ) {
@@ -278,7 +307,7 @@ fn read_piece( repo: &str , name: &str , kind: PieceKind , folder: &Path ) -> Re
 	for warning in warnings {
 		log!( "[pieces] warning: {name}: config.yaml: {warning}" );
 	}
-	Ok( ( declared , texts , files ) )
+	Ok( Read { declared , version , texts , files } )
 }
 
 /// Checks that a lambda has something to start.

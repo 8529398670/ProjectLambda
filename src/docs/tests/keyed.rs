@@ -9,7 +9,7 @@ use super::sealed::{ A , B , Shell };
 use super::*;
 use crate::docs::permits::permit_of;
 use crate::encryption::{ DocChange , DocKey , SignKey , Statement , made_doc_id , seal_body };
-use crate::pieces::{ Piece , PieceKind };
+use crate::pieces::{ Needs , Piece , PieceKind , Ready };
 use crate::store::PERMITS;
 
 const C: Uuid = Uuid( [ 12; 16 ] );
@@ -57,6 +57,14 @@ impl Docs3 {
 			collections: names.map( |( name , access )| ( name.to_owned() , access ) ).into() ,
 			lambdas: BTreeSet::new() ,
 			timeout: Duration::from_secs( 1 ) ,
+			needs: Needs {
+				is_warm: false ,
+				memory: None ,
+				cpu: None ,
+				scratch: 0 ,
+				ready: Ready::Auto ,
+			} ,
+			version: None ,
 			texts: Object::new() ,
 			files: BTreeMap::new() ,
 		}

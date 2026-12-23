@@ -72,6 +72,13 @@ impl<'a> Section<'a> {
 		( !matches!( entry.node.value , Value::Empty ) ).then_some( &entry.node )
 	}
 
+	/// Whether a key is in the file, with a value.
+	pub fn has( &self , key: &str ) -> bool {
+		self.entries
+			.iter()
+			.any( |entry| entry.key == key && !matches!( entry.node.value , Value::Empty ) )
+	}
+
 	pub fn child( &self , key: &str ) -> Section<'a> {
 		self.reader.open( &self.name( key ) , self.take( key ) )
 	}

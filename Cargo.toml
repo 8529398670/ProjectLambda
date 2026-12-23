@@ -35,6 +35,7 @@ http-body-util = "0.1"
 hyper = { version = "1.13", features = ["http1", "server"] }
 hyper-util = { version = "0.1", features = ["tokio", "http1", "server-graceful"] }
 jiff = { version = "1", features = ["serde", "tzdb-bundle-always"] }
+link = { path = "crates/link" }
 redb = "5"
 regex = "1"
 rustix = { version = "1", features = ["process"] }

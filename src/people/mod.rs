@@ -132,7 +132,8 @@ impl People {
 impl Callers for People {
 	fn by_key( &self , key: &str , came: Came ) -> Result<Caller , Failure> {
 		// It ends with its call, also when the person has signed out.
-		if let Some( reach ) = self.call_keys.find( key ) {
+		let from = if let Came::FromLambda( from ) = came { from } else { None };
+		if let Some( reach ) = self.call_keys.find( key , from ) {
 			return Ok( Caller::Lambda( reach ) );
 		}
 		let found = self.page_keys.find( key , ( self.now )() ).ok_or_else( Failure::key_expired )?;

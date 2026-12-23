@@ -30,6 +30,7 @@ use crate::indexes::Memory;
 use crate::json::{ Json , NO_ROOM , Object };
 use crate::people::{ Instance , People };
 use crate::room::{ Held , Turns };
+use crate::runner::Runner;
 use crate::store::{ DOC_IDS , DOC_META , Tx };
 use crate::wire::{ Access , Call , Failure , Input , Kind , Limits , Reach , Registry , Verb };
 
@@ -39,11 +40,13 @@ use crate::wire::{ Access , Call , Failure , Input , Kind , Limits , Reach , Reg
 const DEEPEST: usize = 100;
 
 /// What this module needs to know from the settings.
-#[ derive( Clone , Debug ) ]
+#[ derive( Clone ) ]
 pub struct Settings {
 	pub data_dir: PathBuf ,
 	/// How much of the disk all data together can take, in bytes.
 	pub disk: u64 ,
+	/// What takes room in the part of the data folder that the host cannot look into.
+	pub runner: Arc<dyn Runner> ,
 	pub limits: Limits ,
 	/// How long a call can open docs or save them. One that shows many stops there and says
 	/// where to go on.

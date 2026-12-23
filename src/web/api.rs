@@ -18,7 +18,7 @@ use super::{ Response , Server , set_retry };
 use crate::connection::{ PLACE_SIZE , STRANGER_SIZE };
 use crate::encryption::Uuid;
 use crate::log;
-use crate::room::{ Held , HeldBytes , Share };
+use crate::room::{ Held , HeldBytes , Seat , Share };
 use crate::wire::{ Came , Dispatcher , Envelope , Failure , Sent , Site };
 
 pub const PATH: &str = "/_host/api";
@@ -62,6 +62,7 @@ impl Server {
 			browser: text_of( &parts.headers , &USER_AGENT ).unwrap_or_default() ,
 			take_try: Some( self.count_tries( visitor ) ) ,
 			part: None ,
+			seat: Seat::default() ,
 		};
 		let envelope = dispatch( &self.dispatcher , sent , None ).await;
 		let set_cookie = envelope.set_cookie.clone();

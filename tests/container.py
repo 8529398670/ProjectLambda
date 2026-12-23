@@ -1,10 +1,13 @@
-"""Runs lambdas in the container, with the limits that docker/run.sh sets.
+"""Runs lambdas with both containers, and with the limits that docker/run.sh sets.
 
-scripts/test.sh builds the image first. The container and its data are thrown away.
+tests/sandbox.sh starts the runner and builds the image first. The container and its data are
+thrown away.
 """
 
 import json
 import subprocess
+import sys
+import tarfile
 import tempfile
 import threading
 import time
@@ -12,14 +15,16 @@ import urllib.request
 from concurrent.futures import Future , ThreadPoolExecutor
 from pathlib import Path
 
-IMAGE = "projectlambda:test"
-NAME = "projectlambda-test"
+RUNNER , DATA = sys.argv[ 1: ]
+IMAGE = f"{RUNNER}:host"
+NAME = f"{RUNNER}-real"
 PORT = 7399
 ADDRESS = f"http://localhost:{PORT}"
 APPS = Path( __file__ ).resolve().parent / "browser"
 # Docker on macOS sees the project, but not the usual place for temporary files.
 SCRATCH = APPS.parent.parent / "target"
 TIMEOUTS = 200
+MARKER = "Hidden-marker"
 
 
 def docker( *words ):
@@ -64,7 +69,10 @@ def start( folder ):
 	mount = f"{folder}:/app/config"
 	docker( "run" , "--rm" , "--user" , "0:0" , "-v" , mount , IMAGE , "config" , "init" )
 	settings = f"address: {ADDRESS}\nlisten: {{port: {PORT}}}\n"
+	settings += "sandboxes: {memory: 2GB, cpu: 2}\n"
 	settings += "repos: {test: {folder: /tests/repo}, test-apps: {folder: ./test-apps}}\n"
+	# On Linux this one belongs to root.
+	( folder / "config.yaml" ).unlink()
 	( folder / "config.yaml" ).write_text( settings )
 	script = "chmod 644 /app/config/*"
 	docker( "run" , "--rm" , "--user" , "0:0" , "-v" , mount , "--entrypoint" , "sh" , IMAGE , "-c" , script )
@@ -72,10 +80,10 @@ def start( folder ):
 		"run" , "--detach" , "--name" , NAME , "--init" , "--stop-timeout" , "20" ,
 		"--publish" , f"127.0.0.1:{PORT}:{PORT}" ,
 		"--volume" , f"{mount}:ro" , "--volume" , f"{APPS}:/tests:ro" ,
-		"--tmpfs" , "/app/data:uid=10001,gid=10001,mode=700" ,
+		"--volume" , f"{DATA}:/app/data" ,
 		"--read-only" , "--tmpfs" , "/tmp:rw,noexec,nosuid,nodev,size=64m" ,
 		"--cap-drop" , "ALL" , "--security-opt" , "no-new-privileges:true" ,
-		"--memory" , "512m" , "--memory-swap" , "512m" , "--cpus" , "1" , "--pids-limit" , "128" ,
+		"--memory" , "1g" , "--memory-swap" , "1g" , "--cpus" , "1" , "--pids-limit" , "4096" ,
 		"--ulimit" , "core=0" ,
 		IMAGE ,
 	)  # fmt: skip
@@ -96,8 +104,32 @@ def set_up():
 	return browser
 
 
-def processes():
-	return len( docker( "top" , NAME , "-eo" , "pid,stat,args" ).splitlines() ) - 1
+def machines():
+	"""How many virtual machines there are."""
+	lines = docker( "top" , RUNNER , "-eo" , "pid,args" ).splitlines()
+	return sum( "firecracker" in line for line in lines )
+
+
+AS_ROOT = [ "run" , "--rm" , "--network" , "none" , "--user" , "0:0" , "--volume" , f"{DATA}:/data:ro" ]
+
+
+def scratch_disks():
+	return docker( *AS_ROOT , "--entrypoint" , "ls" , IMAGE , "/data/vm/scratch" ).split()
+
+
+def files_with( marker , control ):
+	"""Which files of the data folder have it. The control comes last, so it shows that all
+	of them were read."""
+	words = [ "docker" , *AS_ROOT , "--volume" , f"{control}:/control:ro" , "--entrypoint" , "tar" ]
+	words += [ IMAGE , "-cf" , "-" , "/data" , "/control" ]
+	found = []
+	quiet = subprocess.DEVNULL
+	with subprocess.Popen( words , stdout=subprocess.PIPE , stderr=quiet ) as packing:
+		with tarfile.open( fileobj=packing.stdout , mode="r|" ) as files:
+			for file in files:
+				if file.isfile() and marker in files.extractfile( file ).read():
+					found.append( file.name )
+	return found
 
 
 def check( what , found , wanted ):
@@ -116,26 +148,48 @@ def try_todo( browser ):
 	return check( "sorting a list" , browser.send( "lambdas.call" , path="/todo" , input=given ) , { "moved": 2 } )
 
 
+def try_scratch( browser , folder ):
+	"""What a call with keys writes to its disk is nowhere on the machine as it is."""
+	data = { "title": MARKER }
+	browser.send( "docs.create" , path="/test" , input={ "collection": "cards" , "data": data } )
+	docs = [ { "collection": "cards" , "change": True } ]
+	given = { "note": MARKER , "seconds": 20 }
+	given = { "lambda": "lambdas/scratch" , "input": given , "docs": docs }
+	( folder / "control" ).write_text( MARKER )
+	with ThreadPoolExecutor( 1 ) as pool:
+		call = pool.submit( browser.send , "lambdas.call" , path="/test" , input=given )
+		time.sleep( 3 )
+		disks = scratch_disks()
+		found = files_with( MARKER.encode() , folder / "control" )
+		good = [
+			check( "the call still runs" , call.done() , False ) ,
+			check( "it has a scratch disk" , len( disks ) > 0 , True ) ,
+			check( "its text is in no file" , found , [ "control" ] ) ,
+			check( "it read what it wrote" , call.result() , { "size": 1000 * len( MARKER ) } ) ,
+		]
+	for name in ( NAME , RUNNER ):
+		log = subprocess.run( [ "docker" , "logs" , name ] , check=True , capture_output=True )
+		good.append( check( f"nor in the log of {name}" , MARKER.encode() in log.stdout + log.stderr , False ) )
+	return all( good )
+
+
 def try_lambdas( browser ):
 	def call( name , answer_of="result" , **given ):
 		given = { "lambda": f"lambdas/{name}" , "input": given }
 		return browser.send( "lambdas.call" , answer_of , path="/test" , input=given )
 
-	before = processes()
-	temporary = docker( "exec" , NAME , "ls" , "/tmp" )
 	listed = { "verb": "docs.list" , "input": { "collection": "notes" } }
 	good = [
 		check( "a lambda" , call( "echo" , a=1 )[ "input" ] , { "a": 1 } ) ,
 		check( "its request" , call( "docs" , requests=[ listed ] )[ "answers" ][ 0 ][ "status" ] , 200 ) ,
 	]
-	# Four run at once, and none may wait so long that it gets no turn. One page can have 12.
+	# Eight run at once, and the others wait for them.
 	with ThreadPoolExecutor( 12 ) as pool:
 		errors = pool.map( lambda _: call( "sleeper" , "error" ) , range( TIMEOUTS ) )
 		ends = { ( error[ "code" ] , error[ "source" ] ) for error in errors }
 	good += [
 		check( f"{TIMEOUTS} timeouts" , ends , { ( "timed_out" , "lambda" ) } ) ,
-		check( "processes, as before" , processes() , before ) ,
-		check( "temporary files, as before" , docker( "exec" , NAME , "ls" , "/tmp" ) , temporary ) ,
+		check( "no more machines than fit" , machines() <= 8 , True ) ,
 		check( "a lambda after that" , call( "echo" , a=2 )[ "input" ] , { "a": 2 } ) ,
 	]
 	with ThreadPoolExecutor( 1 ) as pool:
@@ -143,6 +197,9 @@ def try_lambdas( browser ):
 		time.sleep( 0.3 )
 		docker( "stop" , NAME )
 		good.append( check( "a lambda during a stop" , last.result()[ "source" ] , "lambda" ) )
+	time.sleep( 1 )
+	good.append( check( "machines after the stop" , machines() , 0 ) )
+	good.append( check( "scratch disks after the stop" , scratch_disks() , [] ) )
 	good.append( check( "exit code" , docker( "inspect" , "-f" , "{{.State.ExitCode}}" , NAME ) , "0" ) )
 	return all( good )
 
@@ -154,7 +211,8 @@ def main():
 		try:
 			start( Path( folder ) )
 			browser = set_up()
-			good = try_todo( browser ) and try_lambdas( browser )
+			good = try_todo( browser ) and try_scratch( browser , Path( folder ) )
+			good = try_lambdas( browser ) and good
 		finally:
 			if not good:
 				subprocess.run( [ "docker" , "logs" , "--tail" , "40" , NAME ] , check=False )

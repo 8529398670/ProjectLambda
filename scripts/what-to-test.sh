@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# Say which tests the changes since the last commit need, one group in each line, as
+# scripts/test.sh changed runs them. File names on stdin take the place of the changes.
+set -euo pipefail
+cd "$( dirname "${BASH_SOURCE[0]}" )/.."
+
+if [ -t 0 ] || [ "${1:-}" = changes ]; then
+	changed="$( git -c core.quotePath=false status --porcelain --untracked-files=all --no-renames | cut -c4- )"
+else
+	changed="$( cat )"
+fi
+# touches <pattern for the names of files>
+touches() {
+	grep -qE "$1" <<<"$changed"
+}
+
+# Text for people is in no test.
+! grep -vE '^PLAN/|\.md$|^$' <<<"$changed" | grep -q . || echo "main"
+
+# One browser is enough here, because all three are in the full tests.
+specs=()
+if touches '^shell/|^lib/|^src/(web|wire|people|connection|encryption|main\.rs)|^tests/browser/[a-z.]+\.(js|json|yaml)$' \
+	&& grep -vE '^src/web/(tests|listener|lambdas)|\.spec\.js$|^tests/browser/(ask|speed)\.js$' <<<"$changed" \
+		| grep -qE '^shell/|^lib/|^src/(web|wire|people|connection|encryption|main\.rs)|^tests/browser/[a-z.]+\.(js|json|yaml)$'; then
+	echo "browser --project=chromium"
+else
+	! touches '^src/(docs|query|store|room)|^tests/browser/repo/' \
+		|| specs+=( docs query fields sealed keyed readable )
+	! touches '^src/(lambdas|sandboxes|runner|pieces|keys)|^src/web/lambdas' || specs+=( keyed readable todo )
+	! touches '^src/apps|^src/pieces' || specs+=( owner )
+	! touches '^test-apps/' || specs+=( todo )
+	while read -r spec; do
+		[ -z "$spec" ] || specs+=( "$spec" )
+	done <<<"$( sed -nE 's|^tests/browser/([a-z]+)\.spec\.js$|\1|p' <<<"$changed" )"
+	if [ "${#specs[@]}" -gt 0 ]; then
+		names="$( printf '%s.spec.js\n' "${specs[@]}" | sort -u | tr '\n' ' ' )"
+		echo "browser --project=chromium ${names% }"
+	fi
+fi
+
+parts=()
+! touches '^crates/(runner|guest|link)/|^docker/runner|^tests/apps/' || parts+=( machines )
+! touches '^src/(runner|sandboxes|lambdas)|^src/web/(listener|lambdas|tests/)|^crates/link/|^tests/browser/repo/lambdas/' \
+	|| parts+=( host )
+! touches '^docker/|^src/main\.rs$|^tests/(container\.py|sandbox\.sh)$' || parts+=( containers )
+[ "${#parts[@]}" -eq 0 ] || echo "sandbox ${parts[*]}"

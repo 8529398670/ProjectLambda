@@ -1,19 +1,21 @@
 use std::time::Duration;
 
 use super::answer::read;
-use crate::runner::{ End , Outcome };
+use crate::runner::{ End , Limits , Outcome };
 
-const LIMIT: u64 = 100;
+const LIMITS: Limits = Limits { output: 100 , time: Duration::ZERO };
 
 fn outcome( end: End , stdout: &str ) -> Outcome {
 	let took = Duration::from_millis( 1234 );
-	Outcome { end , stdout: stdout.into() , stderr: Vec::new() , stderr_cut: false , took }
+	Outcome { end , stdout: stdout.into() , took , memory: None }
 }
 
 /// The result, or the status, the code and whether the log gets a reason.
 fn answer( end: End , stdout: &str ) -> Result<String , ( u16 , String , bool )> {
-	read( &outcome( end , stdout ) , LIMIT ).map( |( result , _ )| result.to_string() ).map_err( |wrong| {
-		assert_eq!( wrong.failure.source , "lambda" );
+	let read = read( &outcome( end , stdout ) , &LIMITS , false );
+	read.map( |( result , _ )| result.to_string() ).map_err( |wrong| {
+		let is_lost = wrong.failure.code == "sandbox_ended";
+		assert_eq!( wrong.failure.source , if is_lost { "host" } else { "lambda" } );
 		( wrong.failure.status , wrong.failure.code.into_owned() , wrong.reason.is_some() )
 	} )
 }
@@ -47,7 +49,7 @@ fn a_result_of_many_values() {
 	let details = "{},".repeat( 1000 );
 	let error =
 		format!( r#"{{"error":{{"code":"a","message":"b","details":{{"list":[{details}0]}}}}}}"# );
-	let wrong = read( &outcome( End::Exited( Some( 1 ) ) , &error ) , LIMIT ).unwrap_err();
+	let wrong = read( &outcome( End::Exited( Some( 1 ) ) , &error ) , &LIMITS , false ).unwrap_err();
 	assert_eq!( wrong.failure.code , "a" );
 	assert!( wrong.held.is_some() );
 }
@@ -105,7 +107,8 @@ fn errors_of_a_lambda() {
 		}
 	}
 	let stdout = r#"{"error": {"code": "busy", "message": "Later.", "details": {"tries": 3}}}"#;
-	let failure = read( &outcome( End::Exited( Some( 0 ) ) , stdout ) , LIMIT ).unwrap_err().failure;
+	let failure =
+		read( &outcome( End::Exited( Some( 0 ) ) , stdout ) , &LIMITS , false ).unwrap_err().failure;
 	assert_eq!( ( &*failure.message , failure.details[ "tries" ].to_string() ) , ( "Later." , "3".into() ) );
 }
 
@@ -116,7 +119,23 @@ fn stopped_and_not_started() {
 		( End::TimedOut , 500 , "timed_out" ) ,
 		( End::TooMuchOutput( 101 ) , 413 , "too_big" ) ,
 		( End::NotStarted( "no".to_owned() ) , 500 , "lambda_failed" ) ,
+		( End::OutOfMemory , 500 , "out_of_memory" ) ,
+		( End::Gone , 500 , "sandbox_ended" ) ,
 	] {
 		assert_eq!( answer( end , result ) , Err( ( status , code.to_owned() , true ) ) );
 	}
+}
+
+/// Its answer is the line. One that ends has not finished it.
+#[ test ]
+fn a_warm_lambda() {
+	let ask = |end , stdout| {
+		let read = read( &outcome( end , stdout ) , &LIMITS , true );
+		read.map( |( result , _ )| result.to_string() ).map_err( |wrong| wrong.failure.code )
+	};
+	let ( line , error ) = ( "{\"result\": 1}\n" , r#"{"error": {"code": "busy", "message": "b"}}"# );
+	assert_eq!( ask( End::Answered , line ).unwrap() , "1" );
+	assert_eq!( ask( End::Answered , error ).unwrap_err() , "busy" );
+	assert_eq!( ask( End::Exited( Some( 0 ) ) , line.trim() ).unwrap_err() , "lambda_failed" );
+	assert_eq!( ask( End::Exited( Some( 1 ) ) , error ).unwrap_err() , "busy" );
 }

@@ -83,6 +83,7 @@ fn check( out: &mut dyn Write ) -> Result<()> {
 fn shell( out: &mut dyn Write ) -> Result<()> {
 	let ( settings , _ ) = load()?;
 	let docker = settings.docker;
+	let is_process = settings.sandboxes.runner == super::RunnerKind::Process;
 	for ( name , value ) in [
 		( "address" , settings.address ) ,
 		( "port" , settings.port.to_string() ) ,
@@ -94,6 +95,7 @@ fn shell( out: &mut dyn Write ) -> Result<()> {
 		( "docker_cpus" , docker.cpus ) ,
 		( "docker_pids" , docker.pids.to_string() ) ,
 		( "docker_data_dir" , docker.data_dir ) ,
+		( "sandboxes_runner" , if is_process { "process" } else { "firecracker" }.to_owned() ) ,
 		( "sandboxes_memory" , settings.sandboxes.memory.to_string() ) ,
 		( "sandboxes_cpu" , settings.sandboxes.cpu.to_string() ) ,
 		( "tests_machine" , settings.test_machine ) ,

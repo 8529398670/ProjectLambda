@@ -105,6 +105,7 @@ impl Dispatcher {
 			browser: sent.browser ,
 			deadline: request.deadline ,
 			part: sent.part ,
+			seat: sent.seat ,
 			set_cookie: None ,
 			held: Mutex::new( Held::of( Share::Answers ) ) ,
 		};
@@ -137,7 +138,7 @@ impl Dispatcher {
 		if sent.came == Came::Plain && shows_secret {
 			return Err( Failure::not_sealed() );
 		}
-		let from_lambda = sent.came == Came::FromLambda;
+		let from_lambda = matches!( sent.came , Came::FromLambda( _ ) );
 		let verb = verb.ok_or_else( Failure::unknown_verb )?;
 		let for_anyone = verb.is_for( Kind::Anyone );
 		let set_up = self.callers.is_set_up();

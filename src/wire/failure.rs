@@ -238,6 +238,37 @@ impl Failure {
 		Self::too_many_requests( Duration::from_secs( 1 ) )
 	}
 
+	/// For a call that got no sandbox, because too much else runs.
+	#[ must_use ]
+	pub fn too_busy( wait: Duration ) -> Self {
+		let message = "Too much is running at the moment. Try again soon.";
+		Self {
+			code: "too_busy".into() ,
+			message: message.to_owned() ,
+			..Self::too_many_requests( wait )
+		}
+	}
+
+	/// For a call whose sandbox went away in the middle of it.
+	#[ must_use ]
+	pub fn sandbox_ended() -> Self {
+		Self::new( 500 , "sandbox_ended" , "The sandbox of the lambda ended before it was done." )
+	}
+
+	#[ must_use ]
+	pub fn out_of_memory() -> Self {
+		let message = "The lambda needed more memory than it can have.";
+		Self::new( 500 , "out_of_memory" , message ).from_lambda()
+	}
+
+	/// For a lambda that cannot be started at all now. The log says why.
+	#[ must_use ]
+	pub fn no_sandbox() -> Self {
+		let mut failure = Self::new( 503 , "no_sandbox" , "Lambdas cannot run at the moment." );
+		failure.retry_after = Some( 5 );
+		failure
+	}
+
 	/// Says nothing about what went wrong. The log does.
 	#[ must_use ]
 	pub fn host_failed() -> Self {

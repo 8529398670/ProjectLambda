@@ -1,7 +1,4 @@
-use std::thread;
-
 use rustix::process::test_kill_process;
-use tokio::runtime::Runtime;
 
 use super::*;
 
@@ -11,95 +8,152 @@ fn folder( name: &str ) -> PathBuf {
 	Path::new( env!( "CARGO_MANIFEST_DIR" ) ).join( "tests/browser/repo/lambdas" ).join( name )
 }
 
-fn run( runner: &ProcessRunner , name: &str , input: &str , time: Duration ) -> Outcome {
-	let line = format!( "{{\"input\": {input}}}\n" );
-	let job = Job { folder: &folder( name ) , input: line.as_bytes() , output_limit: LIMIT , time };
-	runner.run( &job ).unwrap()
+/// An outcome, with what was on stderr.
+struct Run {
+	outcome: Outcome ,
+	stderr: Vec<u8> ,
 }
 
-fn play( input: &str ) -> Outcome {
-	let runtime = Runtime::new().unwrap();
-	run( &ProcessRunner::new( runtime.handle().clone() ) , "play" , input , Duration::from_secs( 30 ) )
+fn start( runner: &ProcessRunner , name: &str , is_warm: bool ) -> Box<dyn Sandbox> {
+	let what = Start {
+		id: Uuid::random() ,
+		folder: &folder( name ) ,
+		version: Uuid::random() ,
+		memory: 0 ,
+		cpu: 1 ,
+		scratch: 0 ,
+		longest: Duration::from_secs( 100 ) ,
+		is_warm ,
+	};
+	runner.start( &what ).unwrap()
+}
+
+fn ask( sandbox: &mut dyn Sandbox , input: &str , time: Duration ) -> Run {
+	let line = format!( "{{\"input\": {input}}}\n" ).into_bytes().into();
+	let mut stderr = Vec::new();
+	let limits = Limits { output: LIMIT , time };
+	let outcome = sandbox.call( line , &limits , &mut |part| stderr.extend_from_slice( part ) );
+	Run { outcome , stderr }
+}
+
+fn run( runner: &ProcessRunner , name: &str , input: &str , time: Duration ) -> Run {
+	let mut sandbox = start( runner , name , false );
+	let run = ask( &mut *sandbox , input , time );
+	sandbox.end();
+	run
+}
+
+fn play( input: &str ) -> Run {
+	run( &ProcessRunner::default() , "play" , input , Duration::from_secs( 30 ) )
 }
 
 /// The process whose number a lambda wrote on stderr.
-fn child_of( outcome: &Outcome ) -> Pid {
-	let text = str::from_utf8( &outcome.stderr ).unwrap();
+fn child_of( run: &Run ) -> Pid {
+	let text = str::from_utf8( &run.stderr ).unwrap();
 	Pid::from_raw( text.trim().parse().unwrap() ).unwrap()
 }
 
 #[ test ]
 fn output_and_ends() {
-	let outcome = play( r#"{"stdout": "out", "stderr": "err"}"# );
+	let Run { outcome , stderr } = play( r#"{"stdout": "out", "stderr": "err"}"# );
 	assert_eq!( outcome.end , End::Exited( Some( 0 ) ) );
-	assert_eq!( ( &*outcome.stdout , &*outcome.stderr ) , ( &b"out"[ .. ] , &b"err"[ .. ] ) );
-	assert!( !outcome.stderr_cut && outcome.took > Duration::ZERO );
-	let outcome = play( r#"{"stdout": "out", "exit": 7}"# );
+	assert_eq!( ( &*outcome.stdout , &*stderr ) , ( &b"out"[ .. ] , &b"err"[ .. ] ) );
+	assert!( outcome.took > Duration::ZERO );
+	let outcome = play( r#"{"stdout": "out", "exit": 7}"# ).outcome;
 	assert_eq!( ( outcome.end , &*outcome.stdout ) , ( End::Exited( Some( 7 ) ) , &b"out"[ .. ] ) );
-	assert_eq!( play( r#"{"signal": 15}"# ).end , End::Exited( None ) );
+	assert_eq!( play( r#"{"signal": 15}"# ).outcome.end , End::Exited( None ) );
 }
 
 #[ test ]
 fn a_lot_of_output() {
-	let outcome = play( r#"{"stdout_size": 7000000}"# );
-	assert!(
-		matches!( outcome.end , End::TooMuchOutput( size ) if size > LIMIT ) ,
-		"{:?}" ,
-		outcome.end
-	);
-	let outcome = play( r#"{"stdout_size": 6000000}"# );
+	let end = play( r#"{"stdout_size": 7000000}"# ).outcome.end;
+	assert!( matches!( end , End::TooMuchOutput( size ) if size > LIMIT ) , "{end:?}" );
+	let outcome = play( r#"{"stdout_size": 6000000}"# ).outcome;
 	assert_eq!( ( outcome.end , outcome.stdout.len() ) , ( End::Exited( Some( 0 ) ) , 6_000_000 ) );
-	// All of stderr is read, or the lambda would get stuck.
-	let outcome = play( r#"{"stdout": "out", "stderr_size": 1000000}"# );
+	let Run { outcome , stderr } = play( r#"{"stdout": "out", "stderr_size": 1000000}"# );
 	assert_eq!( ( outcome.end , &*outcome.stdout ) , ( End::Exited( Some( 0 ) ) , &b"out"[ .. ] ) );
-	assert_eq!( ( outcome.stderr.len() , outcome.stderr_cut ) , ( STDERR_LIMIT , true ) );
+	assert_eq!( stderr.len() , 1_000_000 );
 }
 
 #[ test ]
 fn nothing_is_left_behind() {
 	let started = Instant::now();
-	let outcome = play( r#"{"stdout": "out", "leave": 600}"# );
+	let run_of_play = play( r#"{"stdout": "out", "leave": 600}"# );
+	let outcome = &run_of_play.outcome;
 	assert_eq!( ( &outcome.end , &*outcome.stdout ) , ( &End::Exited( Some( 0 ) ) , &b"out"[ .. ] ) );
-	assert!( test_kill_process( child_of( &outcome ) ).is_err() );
+	assert!( test_kill_process( child_of( &run_of_play ) ).is_err() );
 
-	let runtime = Runtime::new().unwrap();
-	let runner = ProcessRunner::new( runtime.handle().clone() );
-	let outcome = run( &runner , "sleeper" , "{}" , Duration::from_millis( 500 ) );
-	assert_eq!( outcome.end , End::TimedOut );
-	assert!( outcome.took >= Duration::from_millis( 500 ) );
-	assert!( test_kill_process( child_of( &outcome ) ).is_err() );
+	let slow = run( &ProcessRunner::default() , "sleeper" , "{}" , Duration::from_millis( 500 ) );
+	assert_eq!( slow.outcome.end , End::TimedOut );
+	assert!( slow.outcome.took >= Duration::from_millis( 500 ) );
+	assert!( test_kill_process( child_of( &slow ) ).is_err() );
 	assert!( started.elapsed() < Duration::from_secs( 20 ) );
 }
 
 #[ test ]
 fn a_lambda_that_does_not_read_or_start() {
-	let runtime = Runtime::new().unwrap();
-	let runner = ProcessRunner::new( runtime.handle().clone() );
+	let runner = ProcessRunner::default();
 	// More than a pipe holds.
 	let input = format!( "\"{}\"" , "i".repeat( 1_000_000 ) );
-	let outcome = run( &runner , "not-listed" , &input , Duration::from_secs( 30 ) );
-	assert_eq!( outcome.end , End::Exited( Some( 0 ) ) );
-	let outcome = run( &runner , "not-there" , "{}" , Duration::from_secs( 30 ) );
-	assert!( matches!( outcome.end , End::NotStarted( _ ) ) , "{:?}" , outcome.end );
+	let end = run( &runner , "not-listed" , &input , Duration::from_secs( 30 ) ).outcome.end;
+	assert_eq!( end , End::Exited( Some( 0 ) ) );
+	let end = run( &runner , "not-there" , "{}" , Duration::from_secs( 30 ) ).outcome.end;
+	assert!( matches!( end , End::NotStarted( _ ) ) , "{end:?}" );
+	assert!( !start( &runner , "not-there" , false ).is_waiting() );
+}
+
+#[ test ]
+fn a_warm_one_takes_call_after_call() {
+	let ( runner , long ) = ( ProcessRunner::default() , Duration::from_secs( 30 ) );
+	let mut warm = start( &runner , "counter" , true );
+	for number in 1..=3 {
+		assert!( warm.is_waiting() );
+		let run = ask( &mut *warm , "{}" , long );
+		assert_eq!( run.outcome.end , End::Answered );
+		let answer: serde_json::Value = serde_json::from_slice( &run.outcome.stdout ).unwrap();
+		assert_eq!( answer[ "result" ][ "calls" ] , number );
+	}
+	// Whoever writes a line that nobody asked for has to go.
+	assert_eq!( ask( &mut *warm , r#"{"twice": true}"# , long ).outcome.end , End::Answered );
+	sleep( Duration::from_millis( 200 ) );
+	assert!( !warm.is_waiting() );
+	warm.end();
+
+	let mut warm = start( &runner , "counter" , true );
+	assert_eq!( ask( &mut *warm , r#"{"exit": 3}"# , long ).outcome.end , End::Exited( Some( 3 ) ) );
+	assert!( !warm.is_waiting() );
+	warm.end();
+	assert!( lock( &runner.0 ).groups.is_empty() );
 }
 
 #[ test ]
 fn stop_ends_all() {
-	let runtime = Runtime::new().unwrap();
-	let runner = ProcessRunner::new( runtime.handle().clone() );
+	let runner = ProcessRunner::default();
 	let long = Duration::from_secs( 60 );
 	thread::scope( |scope| {
 		let runs = [ (); 3 ].map( |()| scope.spawn( || run( &runner , "sleeper" , "{}" , long ) ) );
-		while runner.running().groups.len() < 3 {
-			thread::sleep( Duration::from_millis( 10 ) );
+		while lock( &runner.0 ).groups.len() < 3 {
+			sleep( Duration::from_millis( 10 ) );
 		}
 		runner.stop();
 		for run in runs {
-			let outcome = run.join().unwrap();
+			let outcome = run.join().unwrap().outcome;
 			assert_eq!( outcome.end , End::Exited( None ) );
 			assert!( outcome.took < long );
 		}
 	} );
-	assert_eq!( run( &runner , "sleeper" , "{}" , long ).end , End::Exited( None ) );
-	assert!( runner.running().groups.is_empty() );
+	let folder = folder( "sleeper" );
+	let ( id , version ) = ( Uuid::random() , Uuid::random() );
+	let what = Start {
+		id ,
+		folder: &folder ,
+		version ,
+		memory: 0 ,
+		cpu: 1 ,
+		scratch: 0 ,
+		longest: long ,
+		is_warm: false ,
+	};
+	assert!( runner.start( &what ).is_err() );
+	assert!( lock( &runner.0 ).groups.is_empty() );
 }

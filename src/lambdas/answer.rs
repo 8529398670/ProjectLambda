@@ -2,7 +2,7 @@
 
 use crate::json::{ Json , NO_ROOM , Object , TOO_MANY };
 use crate::room::{ Held , Share };
-use crate::runner::{ End , Outcome };
+use crate::runner::{ End , Limits , Outcome };
 use crate::wire::Failure;
 
 /// Why there is no result.
@@ -16,14 +16,18 @@ pub( super ) struct Wrong {
 	pub held: Option<Held> ,
 }
 
-/// Gives the result of a run, with the memory that it takes. `limit` is the most it could
-/// write.
-pub( super ) fn read( outcome: &Outcome , limit: u64 ) -> Result<( Json , Held ) , Box<Wrong>> {
+/// Gives the result of a call, with the memory that it takes. The answer of a warm lambda ends
+/// with its line, and that of any other with the lambda.
+pub( super ) fn read(
+	outcome: &Outcome ,
+	limits: &Limits ,
+	is_warm: bool ,
+) -> Result<( Json , Held ) , Box<Wrong>> {
 	let wrong = |failure , reason| Box::new( Wrong { failure , reason , held: None } );
 	let failed = |reason| wrong( Failure::lambda_failed() , Some( reason ) );
 	let code = match &outcome.end {
 		End::TooMuchOutput( size ) => {
-			let failure = Failure::too_big( limit , *size ).from_lambda();
+			let failure = Failure::too_big( limits.output , *size ).from_lambda();
 			return Err( wrong( failure , Some( "wrote too much on stdout".to_owned() ) ) );
 		}
 		End::TimedOut => {
@@ -31,6 +35,15 @@ pub( super ) fn read( outcome: &Outcome , limit: u64 ) -> Result<( Json , Held )
 			return Err( wrong( Failure::timed_out().from_lambda() , Some( reason ) ) );
 		}
 		End::NotStarted( reason ) => return Err( failed( format!( "could not start: {reason}" ) ) ) ,
+		End::OutOfMemory => {
+			let reason = "used all the memory it can have".to_owned();
+			return Err( wrong( Failure::out_of_memory() , Some( reason ) ) );
+		}
+		End::Gone => {
+			let reason = "lost its sandbox".to_owned();
+			return Err( wrong( Failure::sandbox_ended() , Some( reason ) ) );
+		}
+		End::Answered => &Some( 0 ) ,
 		End::Exited( code ) => code ,
 	};
 	let parsed = parse( &outcome.stdout );
@@ -43,6 +56,9 @@ pub( super ) fn read( outcome: &Outcome , limit: u64 ) -> Result<( Json , Held )
 		return Err( Box::new( Wrong { failure , reason: None , held } ) );
 	}
 	match code {
+		Some( 0 ) if is_warm && outcome.end != End::Answered => {
+			return Err( failed( "ended before the line with its answer did".to_owned() ) );
+		}
 		Some( 0 ) => {}
 		Some( code ) => return Err( failed( format!( "ended with the exit code {code}" ) ) ) ,
 		None => return Err( failed( "was ended by a signal".to_owned() ) ) ,

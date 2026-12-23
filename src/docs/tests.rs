@@ -12,6 +12,7 @@ use crate::encryption::{ HostKeys , Key , SignPublicKey };
 use crate::keys::Ending;
 use crate::lambdas::Keyed;
 use crate::people;
+use crate::runner::ProcessRunner;
 use crate::store::{ Database , instance_dir };
 use crate::wire::{ Caller , Callers , Came , Dispatcher , Sent , SignedIn , Site };
 
@@ -178,7 +179,13 @@ fn dispatcher_with(
 	limits: Limits ,
 	time: Duration ,
 ) -> Dispatcher {
-	let settings = Settings { data_dir: folder.path().to_owned() , disk , limits , time };
+	let settings = Settings {
+		data_dir: folder.path().to_owned() ,
+		disk ,
+		runner: Arc::new( ProcessRunner::default() ) ,
+		limits ,
+		time ,
+	};
 	let mut registry = Registry::default();
 	Docs::new( settings , Arc::clone( people ) ).register( &mut registry );
 	Dispatcher::new(

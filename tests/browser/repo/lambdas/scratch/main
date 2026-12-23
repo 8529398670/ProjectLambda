@@ -1,0 +1,20 @@
+#!/usr/bin/env python3
+"""Writes its input to the disk that it can use, waits, and reads it again."""
+
+import json
+import os
+import sys
+import time
+
+FOLDER = "/scratch" if os.path.isdir( "/scratch" ) else os.environ[ "TMPDIR" ]
+
+given = json.load( sys.stdin )[ "input" ]
+print( given[ "note" ] , file=sys.stderr )
+path = os.path.join( FOLDER , "note" )
+with open( path , "w" ) as file:
+	file.write( given[ "note" ] * 1000 )
+	file.flush()
+	os.fsync( file.fileno() )
+time.sleep( given[ "seconds" ] )
+with open( path ) as file:
+	json.dump( { "result": { "size": len( file.read() ) } } , sys.stdout )

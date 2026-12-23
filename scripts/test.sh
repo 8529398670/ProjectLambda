@@ -2,14 +2,56 @@
 # Check the format, look for mistakes in this machine's build and in the
 # container's, and run every test.
 #
-#   scripts/test.sh             everything but the three below
-#   scripts/test.sh browser     the shell and its frame in three browsers
-#   scripts/test.sh container   lambdas in the real container, with its limits
-#   scripts/test.sh sandbox     virtual machines, on a machine that has KVM
+#   scripts/test.sh changed     only what the changes since the last commit need
+#   scripts/test.sh minimal     the basics, in about a minute
+#   scripts/test.sh full        all of the ones below
 #
-# What follows "browser" goes to Playwright, such as --project=webkit.
+#   scripts/test.sh             everything but the two below
+#   scripts/test.sh browser     the shell and its frame in three browsers
+#   scripts/test.sh sandbox     lambdas in virtual machines and in the real containers,
+#                               on a machine that has KVM
+#
+# What follows "browser" goes to Playwright, such as --project=webkit. After "sandbox"
+# can be the parts to do: machines, host or containers.
 set -euo pipefail
 cd "$( dirname "${BASH_SOURCE[0]}" )/.."
+
+# The machine with KVM works at the same time as this one. Everything here goes one after
+# the other, because some tests look at how long something takes.
+groups=
+case "${1:-}" in
+	full) groups=$'main\nbrowser\nsandbox' ;;
+	minimal) groups=$'main\nbrowser --project=chromium shell.spec.js docs.spec.js todo.spec.js' ;;
+	changed) groups="$( scripts/what-to-test.sh changes )" ;;
+esac
+if [ "${1:-}" = changed ] || [ -n "$groups" ]; then
+	echo "To test:"
+	echo "${groups:-nothing}"
+	there=
+	if machines="$( grep '^sandbox' <<<"$groups" )"; then
+		log="$( mktemp )"
+		# shellcheck disable=SC2086
+		scripts/test.sh $machines >"$log" 2>&1 &
+		there=$!
+	fi
+	failed=0
+	while read -r group; do
+		case "$group" in
+			main) scripts/test.sh </dev/null || failed=1 ;;
+			# shellcheck disable=SC2086
+			browser*) scripts/test.sh $group </dev/null || failed=1 ;;
+		esac
+	done <<<"$groups"
+	if [ -n "$there" ]; then
+		wait "$there" || failed=1
+		# The builds of the images say a lot.
+		grep -vE '^#[0-9]+ |^$' "$log" || true
+		rm -f "$log"
+	fi
+	[ "$failed" = 0 ] || { echo "error: some tests failed" >&2; exit 1; }
+	echo "All of them passed"
+	exit
+fi
 
 # Every save waits until the disk has it, which is most of the time that the tests take.
 # In memory there is nothing to wait for.
@@ -36,14 +78,9 @@ if [ "${1:-}" = browser ]; then
 	exit
 fi
 
-if [ "${1:-}" = container ]; then
-	docker build --file docker/Dockerfile --tag projectlambda:test .
-	exec python3 tests/container.py
-fi
-
 if [ "${1:-}" = sandbox ]; then
 	if [ -c /dev/kvm ]; then
-		exec tests/sandbox.sh
+		exec tests/sandbox.sh "${@:2}"
 	fi
 	settings="$( cargo run --quiet --locked --bin host -- config shell )"
 	eval "$settings"
@@ -59,7 +96,7 @@ if [ "${1:-}" = sandbox ]; then
 	rsync --archive --delete --exclude /.git --exclude /target --exclude /data --exclude /.run \
 		--exclude node_modules --exclude /config/config.yaml --exclude '/config/secret.key*' \
 		./ "$tests_machine:$folder/"
-	ssh "$tests_machine" "cd $folder && tests/sandbox.sh"
+	ssh "$tests_machine" "cd $folder && tests/sandbox.sh ${*:2}"
 	exit
 fi
 
@@ -74,7 +111,8 @@ cargo clippy --locked "${crates[@]}" --all-targets -- -D warnings
 use_memory
 cargo test --locked
 cargo test --locked "${crates[@]}"
-cargo test --locked --lib -- --ignored --test-threads=1
+# The other test that is left out above needs tests/sandbox.sh.
+cargo test --locked --lib -- --ignored a_page_that_sends_too_much
 cargo build --locked --bins --examples
 node tests/disk.js
 python3 tests/sort_list.py

@@ -1,31 +1,86 @@
 //! The address where running lambdas reach the host. It takes the same requests as
 //! the public one, but only with a call key, and nobody is counted.
 
-use std::net::SocketAddr;
+use std::fs::{ self , Permissions };
+use std::io;
+use std::net::Ipv4Addr;
+use std::os::unix::fs::PermissionsExt as _;
+use std::path::Path;
 use std::sync::Arc;
 
-use tokio::net::TcpListener;
+use hyper::Request;
+use hyper::body::Incoming;
+use link::{ HOST_PORT , HOST_SOCKET };
+use tokio::net::{ TcpListener , UnixListener };
 use tokio::sync::Semaphore;
 
-use super::{ FOR_LAMBDAS , api , plain , serve };
-use crate::room::{ Held , Part , Share };
+use super::{ FOR_LAMBDAS , Response , api , plain , serve };
+use crate::encryption::Uuid;
+use crate::room::{ Held , Part , Seat , Share };
 use crate::wire::{ Came , Dispatcher , Sent , Site };
 
-/// The whole address that lambdas are told, for a listener at `place`.
-#[ must_use ]
-pub fn address_for_lambdas( place: SocketAddr ) -> String {
-	format!( "http://{place}{}" , api::PATH )
+/// Where lambdas reach the host.
+pub enum ForLambdas {
+	/// A port of this machine, for lambdas that run right on it.
+	Port( TcpListener ) ,
+	/// A socket to which the runner brings what comes from sandboxes.
+	Socket( UnixListener ) ,
+}
+
+impl ForLambdas {
+	/// Listens at any free port. Only this machine can reach it, and only the lambdas are told
+	/// where it is.
+	///
+	/// # Errors
+	///
+	/// If there is none.
+	pub async fn at_port() -> io::Result<Self> {
+		Ok( Self::Port( TcpListener::bind( ( Ipv4Addr::LOCALHOST , 0 ) ).await? ) )
+	}
+
+	/// Listens at the socket in the folder that the runner shares. It has to be called inside a
+	/// runtime.
+	///
+	/// # Errors
+	///
+	/// If the folder is not there, or not the host's.
+	pub fn at_socket( folder: &Path ) -> io::Result<Self> {
+		let file = folder.join( HOST_SOCKET );
+		// One is left if the host was killed.
+		if let Err( error ) = fs::remove_file( &file )
+			&& error.kind() != io::ErrorKind::NotFound
+		{
+			return Err( error );
+		}
+		let listener = UnixListener::bind( &file )?;
+		// The runner is in the group of the folder.
+		fs::set_permissions( &file , Permissions::from_mode( 0o660 ) )?;
+		Ok( Self::Socket( listener ) )
+	}
+
+	/// The whole address that lambdas are told. In a sandbox the same port always leads here.
+	///
+	/// # Errors
+	///
+	/// Those of the listener.
+	pub fn address( &self ) -> io::Result<String> {
+		let port = match self {
+			Self::Port( listener ) => listener.local_addr()?.port() ,
+			Self::Socket( _ ) => HOST_PORT ,
+		};
+		Ok( format!( "http://{}:{port}{}" , Ipv4Addr::LOCALHOST , api::PATH ) )
+	}
 }
 
 /// Answers lambdas until `stop` ends, and then waits for open requests to finish.
 pub async fn serve_lambdas(
-	listener: TcpListener ,
+	listener: ForLambdas ,
 	dispatcher: Arc<Dispatcher> ,
 	call_size: u64 ,
 	stop: impl Future<Output = ()> ,
 ) {
 	let ( turns , part ) = ( Arc::new( Semaphore::new( FOR_LAMBDAS ) ) , Part::default() );
-	let answer = move |_ , request: hyper::Request<hyper::body::Incoming>| {
+	let answer = move |from: Option<Uuid> , request: Request<Incoming>| {
 		let ( dispatcher , turns , part ) =
 			( Arc::clone( &dispatcher ) , Arc::clone( &turns ) , part.clone() );
 		async move {
@@ -44,7 +99,7 @@ pub async fn serve_lambdas(
 				bearer: api::bearer( &parts.headers ) ,
 				origin: api::text_of( &parts.headers , &hyper::header::ORIGIN ) ,
 				idempotency: parts.headers.contains_key( "Idempotency-Key" ) ,
-				came: Came::FromLambda ,
+				came: Came::FromLambda( from ) ,
 				handshake: None ,
 				// It is no site, so nothing that names one can be right.
 				site: Site::main( String::new() ) ,
@@ -52,10 +107,20 @@ pub async fn serve_lambdas(
 				browser: String::new() ,
 				take_try: None ,
 				part: Some( part.clone() ) ,
+				seat: Seat::default() ,
 			};
 			let turn = turns.acquire_owned().await.expect( "it is never closed" );
-			api::send( api::dispatch( &dispatcher , sent , Some( ( turn , held ) ) ).await )
+			let response: Response =
+				api::send( api::dispatch( &dispatcher , sent , Some( ( turn , held ) ) ).await );
+			response
 		}
 	};
-	serve( listener , stop , answer ).await;
+	match listener {
+		ForLambdas::Port( listener ) => {
+			serve( listener , stop , move |_ , request| answer( None , request ) ).await;
+		}
+		ForLambdas::Socket( listener ) => {
+			serve( listener , stop , move |from , request| answer( Some( from ) , request ) ).await;
+		}
+	}
 }

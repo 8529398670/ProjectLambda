@@ -4,7 +4,6 @@
 use std::env;
 use std::fs;
 use std::io::{ self , Write };
-use std::net::Ipv4Addr;
 use std::process::{ ExitCode , exit };
 use std::sync::Arc;
 use std::time::Duration;
@@ -12,6 +11,7 @@ use std::time::Duration;
 use anyhow::{ Context as _ , Result , bail };
 use jiff::tz::TimeZone;
 use projectlambda::apps::Apps;
+use projectlambda::config::RunnerKind;
 use projectlambda::control::Command;
 use projectlambda::docs::{ self , Docs };
 use projectlambda::encryption::HostKeys;
@@ -19,24 +19,19 @@ use projectlambda::json::Json;
 use projectlambda::lambdas::{ self , Lambdas };
 use projectlambda::people::{ self , People };
 use projectlambda::pieces::Pieces;
-use projectlambda::runner::{ ProcessRunner , Runner };
+use projectlambda::runner::{ FirecrackerRunner , ProcessRunner , Runner };
+use projectlambda::sandboxes::Sandboxes;
 use projectlambda::store::Database;
 use projectlambda::web::{
-	Files , OWN_FILES , Server , THREADS , address_for_lambdas , check_health , serve_lambdas ,
+	Files , ForLambdas , OWN_FILES , Server , THREADS , check_health , serve_lambdas ,
 };
 use projectlambda::wire::{ Callers as _ , Dispatcher , Limits , Registry };
-use projectlambda::{ config , control , log };
+use projectlambda::{ COMMIT , config , control , log };
 use tokio::net::TcpListener;
 use tokio::signal::unix::{ Signal , SignalKind , signal };
 use tokio::sync::oneshot;
 
 const EXAMPLE_SETTINGS: &str = include_str!( "../config/config.example.yaml" );
-
-/// Set by the scripts that build the host.
-const COMMIT: &str = match option_env!( "HOST_COMMIT" ) {
-	Some( commit ) => commit ,
-	None => "unknown" ,
-};
 
 /// How long a stop waits for work that nobody waits for any more.
 const LAST_WAIT: Duration = Duration::from_secs( 2 );
@@ -135,27 +130,52 @@ fn serve() -> Result<()> {
 	};
 	let connection_key = keys.connections.clone();
 	let people = Arc::new( People::open( people_settings , database , keys )? );
+	let link = settings.data_dir.join( "link" );
+	let has_sandboxes = settings.sandboxes.runner == RunnerKind::Firecracker;
+	let runner: Arc<dyn Runner> = if has_sandboxes {
+		let versions = pieces.iter().filter_map( |piece| piece.version ).collect();
+		Arc::new( FirecrackerRunner::new( link.clone() , COMMIT , versions ) )
+	} else {
+		Arc::new( ProcessRunner::default() )
+	};
+	let sandboxes = Sandboxes::open(
+		settings.sandboxes.clone() ,
+		settings.people.clone() ,
+		Arc::clone( &runner ) ,
+		Arc::clone( &people ) ,
+		pieces.iter() ,
+	)?;
 	let mut files = Files::read( OWN_FILES )?;
 	files.add_pages( &pieces )?;
 	let apps = Arc::new( Apps::open( &settings.data_dir , Arc::clone( &people ) , pieces )? );
 
 	let runtime = tokio::runtime::Builder::new_multi_thread()
 		.enable_all()
-		.max_blocking_threads( THREADS )
+		.max_blocking_threads( THREADS + sandboxes.most_calls() )
 		.build()?;
-	// Only this machine can reach it, and only the lambdas are told where it is.
 	let for_lambdas = runtime
-		.block_on( TcpListener::bind( ( Ipv4Addr::LOCALHOST , 0 ) ) )
-		.context( "the port for lambdas" )?;
-	let runner: Arc<dyn Runner> = Arc::new( ProcessRunner::new( runtime.handle().clone() ) );
+		.block_on( async {
+			if has_sandboxes {
+				ForLambdas::at_socket( &link )
+			} else {
+				ForLambdas::at_port().await
+			}
+		} )
+		.with_context( || {
+			if has_sandboxes {
+				format!(
+					"{} is made by docker/run.sh. Without it, sandboxes.runner has to be process" ,
+					link.display()
+				)
+			} else {
+				"the port for lambdas".to_owned()
+			}
+		} )?;
 	let lambdas = Arc::new( Lambdas::new(
-		lambdas::Settings {
-			address: address_for_lambdas( for_lambdas.local_addr()? ) ,
-			call_size: settings.call_size ,
-		} ,
+		lambdas::Settings { address: for_lambdas.address()? , call_size: settings.call_size } ,
 		Arc::clone( &people ) ,
 		Arc::clone( &apps ) ,
-		runner ,
+		Arc::clone( &sandboxes ) ,
 	) );
 
 	let mut registry = Registry::default();
@@ -167,6 +187,7 @@ fn serve() -> Result<()> {
 	let docs_settings = docs::Settings {
 		data_dir: settings.data_dir.clone() ,
 		disk: settings.disk ,
+		runner ,
 		limits ,
 		time: docs::LONGEST ,
 	};
@@ -192,7 +213,9 @@ fn serve() -> Result<()> {
 			} ) ,
 		} )?;
 		log!( "[start] {}, port {}, commit {COMMIT}" , settings.address , settings.port );
-		log!( "[start] lambdas run without a sandbox, and can read all that this host can" );
+		if !has_sandboxes {
+			log!( "[start] lambdas run without a sandbox, and can read all that this host can" );
+		}
 		if !people.is_set_up() {
 			log!( "[start] not set up yet. Get a link with: host owner-link" );
 		}
@@ -203,12 +226,12 @@ fn serve() -> Result<()> {
 			settings.call_size ,
 			async { drop( no_lambda_left.await ) } ,
 		) );
-		let at_once = Arc::clone( &lambdas );
+		let at_once = Arc::clone( &sandboxes );
 		Arc::new( Server::new( settings , dispatcher , connection_key , files , apps ) )
 			.serve( listener , stopped( stop , move || at_once.stop() ) )
 			.await;
 		// Lambdas can use the host until the last call has ended.
-		lambdas.stop();
+		sandboxes.stop();
 		drop( finished );
 		serving_lambdas.await?;
 		anyhow::Ok( () )

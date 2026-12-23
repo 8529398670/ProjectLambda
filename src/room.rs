@@ -1,6 +1,8 @@
 //! How much memory all requests together can use. The container ends a host that uses more
 //! than it has, so a request that would need more is refused instead.
 
+use std::any::Any;
+use std::fmt;
 use std::sync::atomic::{ AtomicUsize , Ordering };
 use std::sync::{ Arc , Condvar , Mutex , MutexGuard , PoisonError };
 use std::time::Duration;
@@ -16,7 +18,8 @@ pub enum Share {
 }
 
 impl Share {
-	/// In bytes. The container gives the host 512 MB, and the rest of it needs some too.
+	/// In bytes. The container gives the host 1 GB, and calls that wait and the rest of it
+	/// need some too.
 	pub fn most( self ) -> usize {
 		match self {
 			Self::Strangers => 40 * 1000 * 1000 ,
@@ -113,6 +116,28 @@ impl Drop for Held {
 	}
 }
 
+/// What a request takes from the others for as long as it is worked on. A call that waits for
+/// something slow gives it up before.
+#[ derive( Clone , Default ) ]
+pub struct Seat( Arc<Mutex<Option<Box<dyn Any + Send>>>> );
+
+impl Seat {
+	#[ must_use ]
+	pub fn of( what: impl Send + 'static ) -> Self {
+		Self( Arc::new( Mutex::new( Some( Box::new( what ) ) ) ) )
+	}
+
+	pub fn leave( &self ) {
+		self.0.lock().unwrap_or_else( PoisonError::into_inner ).take();
+	}
+}
+
+impl fmt::Debug for Seat {
+	fn fmt( &self , out: &mut fmt::Formatter<'_> ) -> fmt::Result {
+		out.write_str( "[seat]" )
+	}
+}
+
 /// The page that something is for.
 #[ derive( Clone , Copy , Debug , PartialEq , Eq ) ]
 pub struct Asker( pub( crate ) usize );
@@ -131,32 +156,51 @@ pub struct Turns {
 
 #[ derive( Debug , Default ) ]
 struct Counts {
-	running: Vec<Place> ,
-	waiting: Vec<Place> ,
+	line: Line<Asker> ,
+	is_closed: bool ,
+}
+
+/// Those that have a turn and those that wait for one, in a fair order.
+#[ derive( Debug ) ]
+pub( crate ) struct Line<Who> {
+	running: Vec<Place<Who>> ,
+	waiting: Vec<Place<Who>> ,
 	newest: u64 ,
 	/// The round of the turn that began last.
 	round: u64 ,
 	/// Who had a turn in that round. They are behind those that wait for the next one.
-	had: Vec<Asker> ,
-	is_closed: bool ,
+	had: Vec<Who> ,
 }
 
 /// Where someone stands in the order: by round, and in one by who came first.
 #[ derive( Clone , Copy , Debug , PartialEq , Eq ) ]
-struct Place {
+pub( crate ) struct Place<Who> {
 	round: u64 ,
-	own: u64 ,
-	asker: Asker ,
+	/// No other place has it.
+	pub own: u64 ,
+	pub asker: Who ,
 }
 
-impl Counts {
-	/// Everyone who has a turn or waits for one, of this page.
-	fn of( &self , asker: Asker ) -> impl Iterator<Item = &Place> {
+impl<Who> Default for Line<Who> {
+	fn default() -> Self {
+		let ( running , waiting , had ) = ( Vec::new() , Vec::new() , Vec::new() );
+		Self { running , waiting , newest: 0 , round: 0 , had }
+	}
+}
+
+impl<Who: Copy + PartialEq> Line<Who> {
+	/// Everyone who has a turn or waits for one, of this asker.
+	fn of( &self , asker: Who ) -> impl Iterator<Item = &Place<Who>> {
 		self.running.iter().chain( &self.waiting ).filter( move |place| place.asker == asker )
 	}
 
-	/// The place for one more. A page has one turn a round.
-	fn add( &mut self , asker: Asker ) -> Place {
+	/// How many of this asker wait.
+	pub fn waiting_of( &self , asker: Who ) -> usize {
+		self.waiting.iter().filter( |place| place.asker == asker ).count()
+	}
+
+	/// The place for one more. An asker has one turn a round.
+	pub fn add( &mut self , asker: Who ) -> Place<Who> {
 		let had = self.had.contains( &asker ).then_some( self.round + 1 );
 		let after = self.of( asker ).map( |place| place.round + 1 ).chain( had ).max().unwrap_or( 0 );
 		self.newest += 1;
@@ -165,7 +209,13 @@ impl Counts {
 		place
 	}
 
-	fn begin( &mut self , place: Place ) {
+	/// Takes a place out of those that wait.
+	pub fn leave( &mut self , place: Place<Who> ) {
+		self.waiting.retain( |other| other.own != place.own );
+	}
+
+	/// Gives a turn to one that has left.
+	pub fn begin( &mut self , place: Place<Who> ) {
 		if place.round > self.round {
 			self.round = place.round;
 			self.had.clear();
@@ -174,8 +224,20 @@ impl Counts {
 		self.running.push( place );
 	}
 
-	fn next( &self ) -> Option<&Place> {
+	pub fn end( &mut self , place: Place<Who> ) {
+		self.running.retain( |other| other.own != place.own );
+	}
+
+	/// Whose turn is next.
+	fn next( &self ) -> Option<&Place<Who>> {
 		self.waiting.iter().min_by_key( |place| ( place.round , place.own ) )
+	}
+
+	/// Everyone who waits, the next one first.
+	pub fn in_order( &self ) -> Vec<Place<Who>> {
+		let mut all = self.waiting.clone();
+		all.sort_by_key( |place| ( place.round , place.own ) );
+		all
 	}
 }
 
@@ -191,7 +253,7 @@ pub enum NoTurn {
 
 /// Is over when it goes.
 #[ derive( Debug ) ]
-pub struct Turn<'a>( &'a Turns , Place );
+pub struct Turn<'a>( &'a Turns , Place<Asker> );
 
 impl Turns {
 	#[ must_use ]
@@ -211,18 +273,19 @@ impl Turns {
 	/// If it takes too long, if the page has too many, or if there are none any more.
 	pub fn take( &self , asker: Asker , longest: Duration ) -> Result<Turn<'_> , NoTurn> {
 		let mut counts = self.counts();
-		if counts.of( asker ).count() >= self.most_of_one {
+		if counts.line.of( asker ).count() >= self.most_of_one {
 			return Err( NoTurn::TooMany );
 		}
-		let place = counts.add( asker );
+		let place = counts.line.add( asker );
 		let has_to_wait = |counts: &Counts| {
 			!counts.is_closed
-				&& ( counts.running.len() >= self.at_once || counts.next() != Some( &place ) )
+				&& ( counts.line.running.len() >= self.at_once
+					|| counts.line.next() != Some( &place ) )
 		};
 		let waited = self.freed.wait_timeout_while( counts , longest , |counts| has_to_wait( counts ) );
 		let ( mut counts , _ ) = waited.unwrap_or_else( PoisonError::into_inner );
 		let is_too_late = has_to_wait( &counts );
-		counts.waiting.retain( |other| *other != place );
+		counts.line.leave( place );
 		// Another one can be the next now.
 		self.freed.notify_all();
 		if counts.is_closed {
@@ -231,7 +294,7 @@ impl Turns {
 		if is_too_late {
 			return Err( NoTurn::TooLate );
 		}
-		counts.begin( place );
+		counts.line.begin( place );
 		Ok( Turn( self , place ) )
 	}
 
@@ -248,7 +311,7 @@ impl Turns {
 
 impl Drop for Turn<'_> {
 	fn drop( &mut self ) {
-		self.0.counts().running.retain( |place| *place != self.1 );
+		self.0.counts().line.end( self.1 );
 		self.0.freed.notify_all();
 	}
 }
@@ -316,7 +379,7 @@ mod tests {
 				let _turn = turns.take( one , long ).unwrap();
 				was_there.store( 1 , Ordering::Relaxed );
 			} );
-			while turns.counts().waiting.is_empty() {
+			while turns.counts().line.waiting.is_empty() {
 				std::thread::yield_now();
 			}
 			drop( first );
@@ -344,7 +407,7 @@ mod tests {
 					let _turn = turns.take( asker , long ).unwrap();
 					order.lock().unwrap().push( at );
 				} );
-				while turns.counts().waiting.len() <= at {
+				while turns.counts().line.waiting.len() <= at {
 					std::thread::yield_now();
 				}
 			}
@@ -362,24 +425,23 @@ mod tests {
 	#[ test ]
 	fn whoever_waits_gets_a_turn() {
 		let [ a , b , c ] = [ 1 , 2 , 3 ].map( Asker );
-		let turns = Turns::new( 1 );
-		let mut counts = turns.counts();
-		let begin = |counts: &mut Counts| {
-			let place = *counts.next().unwrap();
-			counts.waiting.retain( |other| *other != place );
-			counts.begin( place );
-			counts.running.clear();
+		let mut line = Line::default();
+		let begin = |line: &mut Line<Asker>| {
+			let place = *line.next().unwrap();
+			line.leave( place );
+			line.begin( place );
+			line.end( place );
 			place.asker
 		};
 		for asker in [ a , a , a , b , c ] {
-			counts.add( asker );
+			line.add( asker );
 		}
 		let mut order = Vec::new();
 		for _ in 0..9 {
-			let asker = begin( &mut counts );
+			let asker = begin( &mut line );
 			order.push( asker );
 			if asker != a {
-				counts.add( asker );
+				line.add( asker );
 			}
 		}
 		assert_eq!( order , [ a , b , c , a , b , c , a , b , c ] );

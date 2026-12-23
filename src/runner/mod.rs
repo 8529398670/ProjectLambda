@@ -1,65 +1,127 @@
-//! Runs lambdas. A runner is told what to start and gives back what came out. It
-//! knows nothing of docs, people or keys, so that another one can take its place.
+//! Starts sandboxes and passes on what goes in and comes out. A runner knows nothing
+//! of docs, people or keys, so that another one can take its place.
 
+mod firecracker;
 mod process;
+mod talk;
 
 use std::path::Path;
 use std::time::Duration;
 
 use anyhow::Result;
+use zeroize::Zeroizing;
 
+pub use firecracker::FirecrackerRunner;
 pub use process::ProcessRunner;
 
-/// How much of a call's stderr is kept.
-pub const STDERR_LIMIT: usize = 64_000;
+use crate::encryption::{ Uuid , code_hash };
 
-/// One run of one lambda.
+/// A sandbox to start.
 #[ derive( Clone , Copy , Debug ) ]
-pub struct Job<'a> {
+pub struct Start<'a> {
+	/// One that no other sandbox had.
+	pub id: Uuid ,
 	/// The lambda's folder, with its `main`.
 	pub folder: &'a Path ,
-	/// What it reads on stdin.
-	pub input: &'a [ u8 ] ,
+	/// What `version_of` gave for the folder.
+	pub version: Uuid ,
+	/// The most memory it can use, in bytes.
+	pub memory: u64 ,
+	/// Whole processors.
+	pub cpu: u8 ,
+	/// The size of the scratch disk, in bytes. 0 is for none.
+	pub scratch: u64 ,
+	/// It ends after this long, whatever the host does.
+	pub longest: Duration ,
+	/// Whether it can take another call after the first. Then an answer is one line, and stdin
+	/// stays open.
+	pub is_warm: bool ,
+}
+
+/// What one call may use.
+#[ derive( Clone , Copy , Debug ) ]
+pub struct Limits {
 	/// The most it may write on stdout, in bytes.
-	pub output_limit: u64 ,
-	/// How long it may take.
+	pub output: u64 ,
 	pub time: Duration ,
 }
 
-/// How a run ended.
+/// How a call ended.
 #[ derive( Clone , Debug , PartialEq , Eq ) ]
 pub enum End {
-	/// By itself. There is no exit code if a signal ended it.
+	/// With one line, and the sandbox waits for the next call.
+	Answered ,
+	/// The lambda ended by itself. There is no exit code if a signal ended it.
 	Exited( Option<i32> ) ,
 	/// The runner stopped it, because its time was up.
 	TimedOut ,
 	/// The runner stopped it when it had written this many bytes.
 	TooMuchOutput( u64 ) ,
+	/// It used all the memory it could have.
+	OutOfMemory ,
+	/// The sandbox itself is not there any more.
+	Gone ,
 	/// It never ran, for a reason that is for the log.
 	NotStarted( String ) ,
 }
 
-/// What came out of a run. Nothing of it runs any more.
+/// What came out of a call.
 #[ derive( Clone , Debug ) ]
 pub struct Outcome {
 	pub end: End ,
 	pub stdout: Vec<u8> ,
-	/// The first `STDERR_LIMIT` bytes.
-	pub stderr: Vec<u8> ,
-	/// Whether there was more than that.
-	pub stderr_cut: bool ,
 	pub took: Duration ,
+	/// The most memory it used, in bytes, where the runner knows.
+	pub memory: Option<u64> ,
+}
+
+/// What a runner takes besides the memory that was asked for.
+#[ derive( Clone , Copy , Debug , Default , PartialEq , Eq ) ]
+pub struct Usage {
+	/// In bytes, in a part of the data folder that the host cannot look into.
+	pub disk: u64 ,
 }
 
 /// Many threads use one at the same time.
 pub trait Runner: Send + Sync {
-	/// Runs a lambda and waits until it has ended.
+	/// Starts a lambda, which then waits for its first call.
 	///
 	/// # Errors
 	///
-	/// Those of the host itself. What is wrong with the lambda is in the outcome.
-	fn run( &self , job: &Job ) -> Result<Outcome>;
+	/// If there can be no sandbox. What is wrong with the lambda is in the outcome of its
+	/// first call.
+	fn start( &self , what: &Start ) -> Result<Box<dyn Sandbox>>;
 
-	/// Ends everything that runs, at once, and lets nothing run after.
+	fn usage( &self ) -> Usage;
+
+	/// Ends everything that runs, at once, and lets nothing start after.
 	fn stop( &self );
+}
+
+/// One lambda that was started. It ends when this is dropped.
+pub trait Sandbox: Send {
+	/// Whether it still waits for a call. One that has ended does not, and neither does a warm
+	/// one that has written something on stdout.
+	fn is_waiting( &mut self ) -> bool;
+
+	/// Gives it one call and waits for the end of that. `stderr` gets what it writes there, and
+	/// what it wrote since the last call. Unless it answered, all that is left to do is `end`.
+	fn call(
+		&mut self ,
+		input: Zeroizing<Vec<u8>> ,
+		limits: &Limits ,
+		stderr: &mut dyn FnMut( &[ u8 ] ) ,
+	) -> Outcome;
+
+	/// Ends it, and waits until nothing of it is left.
+	fn end( self: Box<Self> );
+}
+
+/// Stands for exactly what is in a folder.
+///
+/// # Errors
+///
+/// A file cannot be read.
+pub fn version_of( folder: &Path ) -> std::io::Result<Uuid> {
+	Ok( code_hash( &link::pack::pack( folder )? ) )
 }

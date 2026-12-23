@@ -1,13 +1,17 @@
-use std::io::{ BufRead as _ , BufReader , Read as _ , Write as _ };
+use std::io::{ BufRead as _ , BufReader , Read , Write };
 use std::net::TcpStream;
+use std::os::unix::net::UnixStream;
+use std::path::Path;
 use std::time::Duration;
 
+use link::{ Arrived , Door };
 use serde_json::Value;
 
 use super::{ HOME , Host };
+use crate::encryption::Uuid;
 
 /// A small HTTP client that sends exactly what a test says.
-pub struct Connection( BufReader<TcpStream> );
+pub struct Connection<Stream = TcpStream>( BufReader<Stream> );
 
 pub struct Answer {
 	pub status: u16 ,
@@ -60,8 +64,10 @@ impl Connection {
 		stream.set_read_timeout( Some( Duration::from_secs( 20 ) ) ).unwrap();
 		Self( BufReader::new( stream ) )
 	}
+}
 
-	pub fn stream( &mut self ) -> &mut TcpStream {
+impl<Stream: Read + Write> Connection<Stream> {
+	pub fn stream( &mut self ) -> &mut Stream {
 		self.0.get_mut()
 	}
 
@@ -109,6 +115,32 @@ pub fn send_to(
 	headers: &[ ( &str , &str ) ] ,
 	body: &[ u8 ] ,
 ) -> Answer {
+	send_over( Connection::open_port( port ) , method , path , headers , body )
+}
+
+/// As `send`, as a lambda does it that runs in this sandbox.
+pub fn send_from(
+	sandbox: Uuid ,
+	socket: &Path ,
+	method: &str ,
+	path: &str ,
+	headers: &[ ( &str , &str ) ] ,
+	body: &[ u8 ] ,
+) -> Answer {
+	let mut stream = UnixStream::connect( socket ).unwrap();
+	stream.set_read_timeout( Some( Duration::from_secs( 20 ) ) ).unwrap();
+	let arrived = Arrived { from: sandbox.to_string() , to: Door::Host };
+	link::send( &mut stream , &arrived ).unwrap();
+	send_over( Connection( BufReader::new( stream ) ) , method , path , headers , body )
+}
+
+fn send_over(
+	mut connection: Connection<impl Read + Write> ,
+	method: &str ,
+	path: &str ,
+	headers: &[ ( &str , &str ) ] ,
+	body: &[ u8 ] ,
+) -> Answer {
 	let mut request = format!( "{method} {path} HTTP/1.1\r\n" );
 	if !headers.iter().any( |( name , _ )| *name == "Host" ) {
 		request += "Host: lambda.example.com\r\n";
@@ -119,7 +151,6 @@ pub fn send_to(
 	for ( name , value ) in headers.iter().filter( |( _ , value )| !value.is_empty() ) {
 		request += &format!( "{name}: {value}\r\n" );
 	}
-	let mut connection = Connection::open_port( port );
 	connection.write( &[ request.as_bytes() , b"\r\n" , body ].concat() );
 	connection.read()
 }

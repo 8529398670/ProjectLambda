@@ -3,7 +3,6 @@
 //! who may run what, for how long and what it reaches is for the host to say.
 
 pub mod disks;
-pub mod pack;
 pub mod serve;
 pub mod try_one;
 pub mod vms;

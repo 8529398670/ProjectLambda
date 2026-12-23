@@ -84,7 +84,10 @@ pub fn secret_of( address: &str ) -> &str {
 }
 
 pub fn set_up() -> Host {
-	let host = Host::start( Setup::New );
+	finish( Host::start( Setup::New ) )
+}
+
+fn finish( host: Host ) -> Host {
 	let input = json!( { "name": "Sam" , "instance": "Home" } );
 	let answer = Browser::signed_in( &host ).send( &host , HOME , "setup.finish" , &input );
 	assert_eq!( answer.code() , "" );
@@ -94,7 +97,7 @@ pub fn set_up() -> Host {
 /// As `set_up`, and with the app of the browser tests at /test. The host can read its
 /// collections.
 pub fn with_app() -> Host {
-	let host = set_up();
+	let host = finish( Host::start( Setup::WithLambdas ) );
 	let id = *host.people.instance_names().values().next().unwrap();
 	let instance = host.people.instance( id ).unwrap();
 	for name in [ "cards" , "notes" , "reports" ] {

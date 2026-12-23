@@ -11,8 +11,8 @@ use std::time::Instant;
 use anyhow::{ Context as _ , Result , bail };
 use link::Start;
 use link::client::{ Client , Said };
+use link::pack::pack;
 
-use crate::pack::pack;
 use crate::{ COMMIT , LINK };
 
 /// # Errors

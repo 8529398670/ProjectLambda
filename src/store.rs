@@ -52,8 +52,11 @@ pub const DOC_CHANGES: Bucket = Bucket( "doc_changes" );
 /// What accounts let lambdas change in their end-to-end docs.
 pub const PERMITS: Bucket = Bucket( "permits" );
 
+/// When each lambda was called lately, and what that took.
+pub const LAMBDA_TIMES: Bucket = Bucket( "lambda_times" );
+
 /// Every bucket of host.db.
-pub const HOST_BUCKETS: [ Bucket; 11 ] = [
+pub const HOST_BUCKETS: [ Bucket; 12 ] = [
 	PEOPLE ,
 	ACCOUNTS ,
 	INSTANCES ,
@@ -65,6 +68,7 @@ pub const HOST_BUCKETS: [ Bucket; 11 ] = [
 	HOLDERS ,
 	ACCOUNT_KEYS ,
 	APP_KEYS ,
+	LAMBDA_TIMES ,
 ];
 /// Every bucket of an instance's database. The values in `DOC_BODY` are no records.
 pub const INSTANCE_BUCKETS: [ Bucket; 7 ] =

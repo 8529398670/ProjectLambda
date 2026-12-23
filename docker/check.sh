@@ -67,7 +67,7 @@ try "the settings cannot be changed" '! touch /app/config/config.yaml'
 try "the data can be written" 'touch /app/data/.check && rm /app/data/.check'
 try "no Docker socket" '! test -e /var/run/docker.sock'
 try "no /dev/kvm" '! test -e /dev/kvm'
-try "Python is there" 'python3 --version'
+try "nothing that could run a lambda" '! command -v python3 && ! command -v node'
 try "the disks of the virtual machines cannot be read" '! ls /app/data/vm'
 try "the runner's socket is there" 'test -S /app/data/link/runner.sock'
 

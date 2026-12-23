@@ -5,7 +5,7 @@ use jiff::Timestamp;
 use jiff::tz::TimeZone;
 
 use super::sessions::Session;
-use super::{ Account , People , read_person };
+use super::{ Account , People , ROLE_OWNER , read_person };
 use crate::encryption::{ Uuid , page_file_secret , read_page_file_secret };
 use crate::json::Json;
 use crate::keys::CallKey;
@@ -25,6 +25,11 @@ pub struct Member {
 }
 
 impl Member {
+	/// Whether it is the owner of the host. No limits are for them.
+	pub( crate ) fn is_owner( &self ) -> bool {
+		self.role == ROLE_OWNER
+	}
+
 	/// How every caller sees them.
 	pub( crate ) fn fields( self ) -> [ ( &'static str , Json ); 4 ] {
 		[
@@ -141,8 +146,8 @@ impl People {
 
 	/// Makes a key for one call of a lambda.
 	#[ must_use ]
-	pub fn new_call_key( &self , reach: Reach ) -> CallKey {
-		self.call_keys.add( reach )
+	pub fn new_call_key( &self , sandbox: Uuid , reach: Reach ) -> CallKey {
+		self.call_keys.add( sandbox , reach )
 	}
 
 	/// The part of an address that opens the files of a page in one session.

@@ -14,7 +14,7 @@ mod sites;
 
 use std::collections::BTreeSet;
 use std::future::pending;
-use std::path::Path;
+use std::path::{ Path , PathBuf };
 use std::sync::Arc;
 use std::sync::OnceLock;
 use std::thread::sleep;
@@ -23,11 +23,13 @@ use std::time::Duration;
 use anyhow::bail;
 use serde_json::Value;
 use tempfile::TempDir;
+use tokio::net::TcpListener;
 use tokio::runtime::Runtime;
-use tokio::sync::oneshot;
+use tokio::sync::{ Semaphore , SemaphorePermit , oneshot };
 use tokio::task::JoinHandle;
 
-use super::{ Files , Server , address_for_lambdas , serve_lambdas };
+use self::client::{ Answer , send_from , send_to };
+use super::{ Files , ForLambdas , Server , serve_lambdas };
 use crate::apps::Apps;
 use crate::config::{ Repo , Settings , load_file };
 use crate::docs::{ self , Docs };
@@ -37,7 +39,8 @@ use crate::keys::Ending;
 use crate::lambdas::{ self as lambda_calls , Lambdas };
 use crate::people::{ self , People };
 use crate::pieces::Pieces;
-use crate::runner::ProcessRunner;
+use crate::runner::{ FirecrackerRunner , ProcessRunner , Runner };
+use crate::sandboxes::Sandboxes;
 use crate::store::{ DOC_BODY , DOC_CHANGES , DOC_IDS , DOC_INDEX , DOC_META , Database , WriteTx };
 use crate::wire::{
 	Access , Caller , Callers , Came , Dispatcher , Failure , Kind , Limits , Reach , Registry , SignedIn ,
@@ -59,6 +62,8 @@ fn settings( folder: &TempDir ) -> Settings {
 	let mut settings = load_file( &file ).unwrap().0;
 	// In the container's build this is a fixed path.
 	settings.data_dir = folder.path().join( "data" );
+	// Four lambdas can run at once.
+	settings.sandboxes.memory = 4 * settings.sandboxes.one_memory;
 	settings
 }
 
@@ -141,17 +146,30 @@ fn add_instance( people: &People ) -> Uuid {
 	instance.id
 }
 
+/// A runner takes one host at a time.
+static RUNNER: Semaphore = Semaphore::const_new( 1 );
+
+/// Where a runner has its sockets, if the lambdas of these tests should run in sandboxes.
+/// `tests/sandbox.sh` says it.
+fn link_folder() -> Option<PathBuf> {
+	std::env::var_os( "TEST_LINK" ).map( PathBuf::from )
+}
+
 /// A running host.
 struct Host {
 	port: u16 ,
-	/// The one for lambdas.
-	lambda_port: u16 ,
+	/// Where lambdas reach it.
+	for_lambdas: String ,
+	sandboxes: Arc<Sandboxes> ,
+	dispatcher: Arc<Dispatcher> ,
 	people: Arc<People> ,
 	apps: Arc<Apps> ,
 	/// The one of the pages.
 	instance: Uuid ,
 	stop: Option<oneshot::Sender<()>> ,
 	ended: Option<JoinHandle<()>> ,
+	/// It has the runner of `link_folder` until it is dropped.
+	turn: Option<SemaphorePermit<'static>> ,
 	_folder: TempDir ,
 }
 
@@ -160,6 +178,8 @@ struct Host {
 enum Setup {
 	/// Nobody has used a link.
 	New ,
+	/// As `New`, for a host whose lambdas will run.
+	WithLambdas ,
 	/// It says it is set up, though there is nobody. The pages and the lambda have
 	/// their collections.
 	Pretended ,
@@ -188,6 +208,23 @@ impl Host {
 			link_lasts: settings.link_lasts ,
 		};
 		let people = Arc::new( People::open( people_settings , database , keys ).unwrap() );
+		let link = link_folder().filter( |_| setup == Setup::WithLambdas );
+		let turn = link.as_ref().map( |_| runtime().block_on( RUNNER.acquire() ).unwrap() );
+		let runner: Arc<dyn Runner> = match &link {
+			Some( link ) => {
+				let versions = pieces.iter().filter_map( |piece| piece.version ).collect();
+				Arc::new( FirecrackerRunner::new( link.clone() , crate::COMMIT , versions ) )
+			}
+			None => Arc::new( ProcessRunner::default() ) ,
+		};
+		let sandboxes = Sandboxes::open(
+			settings.sandboxes.clone() ,
+			settings.people.clone() ,
+			Arc::clone( &runner ) ,
+			Arc::clone( &people ) ,
+			pieces.iter() ,
+		)
+		.unwrap();
 
 		let apps = Apps::open( &settings.data_dir , Arc::clone( &people ) , pieces ).unwrap();
 		let apps = Arc::new( apps );
@@ -206,6 +243,7 @@ impl Host {
 		let docs_settings = docs::Settings {
 			data_dir: settings.data_dir.clone() ,
 			disk: settings.disk ,
+			runner ,
 			limits ,
 			time: docs::LONGEST ,
 		};
@@ -218,17 +256,18 @@ impl Host {
 			sleep( Duration::from_millis( 300 ) );
 			Ok( Json::from( "done" ) )
 		} );
-		let bind = || runtime().block_on( tokio::net::TcpListener::bind( "127.0.0.1:0" ) ).unwrap();
-		let ( listener , for_lambdas ) = ( bind() , bind() );
-		let place = for_lambdas.local_addr().unwrap();
-		let lambda_settings = lambda_calls::Settings {
-			address: address_for_lambdas( place ) ,
-			call_size: settings.call_size ,
-		};
-		let handle = runtime().handle();
-		let runner = Arc::new( ProcessRunner::new( handle.clone() ) );
+		let listener = runtime().block_on( TcpListener::bind( "127.0.0.1:0" ) ).unwrap();
+		let for_lambdas = runtime().block_on( async {
+			match &link {
+				Some( link ) => ForLambdas::at_socket( link ).unwrap() ,
+				None => ForLambdas::at_port().await.unwrap() ,
+			}
+		} );
+		let address = for_lambdas.address().unwrap();
+		let lambda_settings =
+			lambda_calls::Settings { address: address.clone() , call_size: settings.call_size };
 		let ( some_people , some_apps ) = ( Arc::clone( &people ) , Arc::clone( &apps ) );
-		Arc::new( Lambdas::new( lambda_settings , some_people , some_apps , runner ) )
+		Arc::new( Lambdas::new( lambda_settings , some_people , some_apps , Arc::clone( &sandboxes ) ) )
 			.register( &mut registry );
 		registry.add_describe( limits );
 		let callers = TestCallers { people: Arc::clone( &people ) , pretends , instance };
@@ -240,7 +279,7 @@ impl Host {
 
 		let server = Arc::new( Server::new(
 			settings ,
-			dispatcher ,
+			Arc::clone( &dispatcher ) ,
 			connection_key ,
 			files ,
 			Arc::clone( &apps ) ,
@@ -249,8 +288,36 @@ impl Host {
 		let ( stop , stopped ) = oneshot::channel();
 		let ended = runtime().spawn( server.serve( listener , async { drop( stopped.await ) } ) );
 		let ( stop , ended ) = ( Some( stop ) , Some( ended ) );
-		let lambda_port = place.port();
-		Self { port , lambda_port , people , apps , instance , stop , ended , _folder: folder }
+		let for_lambdas = address;
+		Self {
+			port ,
+			for_lambdas ,
+			sandboxes ,
+			dispatcher ,
+			people ,
+			apps ,
+			instance ,
+			stop ,
+			ended ,
+			turn ,
+			_folder: folder ,
+		}
+	}
+
+	/// Sends a request to where lambdas reach the host.
+	fn send_as_lambda(
+		&self ,
+		method: &str ,
+		path: &str ,
+		headers: &[ ( &str , &str ) ] ,
+		body: &[ u8 ] ,
+	) -> Answer {
+		if let ( Some( link ) , true ) = ( link_folder() , self.turn.is_some() ) {
+			let socket = link.join( link::HOST_SOCKET );
+			return send_from( Uuid::random() , &socket , method , path , headers , body );
+		}
+		let port = self.for_lambdas.split( [ ':' , '/' ] ).nth( 4 ).unwrap().parse().unwrap();
+		send_to( port , method , path , headers , body )
 	}
 
 	/// Removes every doc, deleted ones too.
@@ -290,5 +357,6 @@ impl Drop for Host {
 	fn drop( &mut self ) {
 		// Without waiting, because a test that failed should say why at once.
 		drop( self.stop.take() );
+		self.sandboxes.stop();
 	}
 }

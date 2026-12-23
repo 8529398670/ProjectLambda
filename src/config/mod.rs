@@ -8,8 +8,8 @@ mod network;
 pub( crate ) mod reader;
 mod secret;
 #[ cfg( test ) ]
-mod tests;
-mod units;
+pub( crate ) mod tests;
+pub( crate ) mod units;
 
 use std::net::{ IpAddr , Ipv4Addr };
 use std::path::{ Path , PathBuf };
@@ -25,7 +25,7 @@ pub use secret::load_secret;
 use crate::names::is_plain;
 use crate::yaml::{ self , Problem };
 use reader::{ Reader , Section };
-use units::{ DAY , GB , KB , MB , MINUTE };
+use units::{ DAY , GB , HOUR , KB , MB , MINUTE , SECOND };
 
 /// The whole `config.yaml`, checked, with its defaults filled in and its paths
 /// made absolute.
@@ -52,17 +52,50 @@ pub struct Settings {
 	pub batch_size: u64 ,
 	pub disk: u64 ,
 	pub sandboxes: Sandboxes ,
+	pub people: PeopleLimits ,
 	pub docker: Docker ,
 	/// The SSH name of a machine with KVM, for the tests that need one.
 	pub test_machine: String ,
 }
 
-/// What all sandboxes may use together.
 #[ derive( Clone , Debug , PartialEq , Eq ) ]
 pub struct Sandboxes {
+	pub runner: RunnerKind ,
+	/// What all of them may use together, in bytes.
 	pub memory: u64 ,
 	/// Whole processors.
 	pub cpu: u64 ,
+	/// What one gets whose lambda does not say.
+	pub one_memory: u64 ,
+	pub one_cpu: u8 ,
+	/// How long one of a lambda that is new stays ready after a call.
+	pub ready_for: Duration ,
+	/// The longest that one stays ready after a call.
+	pub ready_longest: Duration ,
+	/// How many of a lambda are ready at most.
+	pub ready_most: usize ,
+	/// How long one that was used waits for the next call of the same person.
+	pub used_for: Duration ,
+}
+
+/// What runs lambdas.
+#[ derive( Clone , Copy , Debug , PartialEq , Eq ) ]
+pub enum RunnerKind {
+	/// Virtual machines, in a container next to the host's.
+	Firecracker ,
+	/// Processes of the host itself, which is no sandbox.
+	Process ,
+}
+
+/// What the running calls of one person may use together. The owner has no such limits.
+#[ derive( Clone , Debug , PartialEq , Eq ) ]
+pub struct PeopleLimits {
+	/// In bytes.
+	pub memory: u64 ,
+	pub cpu: u64 ,
+	pub running: usize ,
+	/// How many more can wait.
+	pub queue: usize ,
 }
 
 /// A folder with pages and lambdas.
@@ -190,17 +223,19 @@ fn parse( raw: &str , file: &Path ) -> Parsed {
 
 	let repos = read_repos( &top.child( "repos" ) , root );
 
-	let sandboxes = top.child( "sandboxes" );
-	let runner = sandboxes.text( "runner" , "process" );
-	if runner != "process" {
-		let help = format!( "must be process, the only runner so far, not {runner:?}" );
-		sandboxes.wrong( "runner" , &help );
-	}
-	let all = Sandboxes {
-		memory: sandboxes.size( "memory" , 8 * GB , 256 * MB , 1000 * GB ) ,
-		cpu: sandboxes.number( "cpu" , 4 , 1 , 1024 ) ,
+	let sandboxes = read_sandboxes( &top.child( "sandboxes" ) );
+	let people = top.child( "people" );
+	let number = |key , usual , most| {
+		usize::try_from( people.number( key , usual , 1 , most ) ).unwrap_or( usize::MAX )
 	};
-	sandboxes.finish();
+	let people_limits = PeopleLimits {
+		memory: people.size( "memory" , 2 * GB , 128 * MB , 1000 * GB ) ,
+		cpu: people.number( "cpu" , 2 , 1 , 1024 ) ,
+		running: number( "running" , 10 , 1000 ) ,
+		// Each that waits has a thread.
+		queue: number( "queue" , 1000 , 1000 ) ,
+	};
+	people.finish();
 
 	let signing_in = top.child( "signing_in" );
 	let sign_in_tries =
@@ -224,7 +259,7 @@ fn parse( raw: &str , file: &Path ) -> Parsed {
 	}
 	sizes.finish();
 
-	let disk = top.size( "disk" , GB , 10 * MB , 100_000 * GB );
+	let disk = top.size( "disk" , 20 * GB , 10 * MB , 100_000 * GB );
 
 	let docker_section = top.child( "docker" );
 	let docker = read_docker( &docker_section );
@@ -256,7 +291,8 @@ fn parse( raw: &str , file: &Path ) -> Parsed {
 		call_size ,
 		batch_size ,
 		disk ,
-		sandboxes: all ,
+		sandboxes ,
+		people: people_limits ,
 		docker ,
 		test_machine ,
 	};
@@ -349,6 +385,37 @@ fn read_repos( repos: &Section , root: &Path ) -> Vec<Repo> {
 	result
 }
 
+fn read_sandboxes( section: &Section ) -> Sandboxes {
+	let runner = match section.text( "runner" , "firecracker" ).as_str() {
+		"firecracker" => RunnerKind::Firecracker ,
+		"process" => RunnerKind::Process ,
+		other => {
+			section.wrong( "runner" , &format!( "must be firecracker or process, not {other:?}" ) );
+			RunnerKind::Firecracker
+		}
+	};
+	let ( one , ready ) = ( section.child( "one" ) , section.child( "ready" ) );
+	let most = usize::try_from( ready.number( "most" , 5 , 1 , 100 ) ).unwrap_or( 5 );
+	let sandboxes = Sandboxes {
+		runner ,
+		memory: section.size( "memory" , 8 * GB , 256 * MB , 1000 * GB ) ,
+		cpu: section.number( "cpu" , 4 , 1 , 1024 ) ,
+		one_memory: one.size( "memory" , 256 * MB , 128 * MB , 1000 * GB ) ,
+		one_cpu: u8::try_from( one.number( "cpu" , 1 , 1 , 32 ) ).unwrap_or( 1 ) ,
+		ready_for: ready.duration( "for" , 10 * MINUTE , SECOND , DAY ) ,
+		ready_longest: ready.duration( "longest" , HOUR , SECOND , DAY ) ,
+		ready_most: most ,
+		used_for: section.duration( "used_for" , 5 * MINUTE , SECOND , DAY ) ,
+	};
+	one.finish();
+	ready.finish();
+	if sandboxes.one_memory > sandboxes.memory || u64::from( sandboxes.one_cpu ) > sandboxes.cpu {
+		section.wrong( "one" , "must fit into what all sandboxes get together" );
+	}
+	section.finish();
+	sandboxes
+}
+
 fn read_docker( docker: &Section ) -> Docker {
 	let bind_address = docker.text( "bind_address" , "127.0.0.1" );
 	if bind_address.parse::<IpAddr>().is_err() {
@@ -374,12 +441,12 @@ fn read_docker( docker: &Section ) -> Docker {
 			docker.wrong( "subnet" , &help );
 		}
 	}
-	let memory = docker.size( "memory" , 512 * MB , 64 * MB , 1000 * GB );
+	let memory = docker.size( "memory" , GB , 64 * MB , 1000 * GB );
 	let cpus = docker.text( "cpus" , "1" );
 	if !cpus.parse::<f64>().is_ok_and( |cpus| ( 0.1..=1024.0 ).contains( &cpus ) ) {
 		docker.wrong( "cpus" , &format!( "must be a number from 0.1 to 1024, not {cpus:?}" ) );
 	}
-	let pids = docker.number( "pids" , 128 , 16 , 100_000 );
+	let pids = docker.number( "pids" , 4096 , 16 , 100_000 );
 	let data_dir = docker.text( "data_dir" , "./data" );
 	docker.finish();
 	Docker { bind_address , network , subnet , gateway , memory , cpus , pids , data_dir }

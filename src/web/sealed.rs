@@ -13,7 +13,7 @@ use tokio::task::spawn_blocking;
 use super::{ Response , Server , api };
 use crate::connection::{ Answer , Outside };
 use crate::log;
-use crate::room::{ Held , Share };
+use crate::room::{ Held , Seat , Share };
 use crate::wire::{ Failure , Site };
 
 pub const KEY_PATH: &str = "/_host/key";
@@ -95,6 +95,11 @@ impl Server {
 			return ended();
 		}
 		let one = one.into_inner().flatten();
+		let turn = match one.clone() {
+			Some( one ) => Some( self.turn_of( one ).await ) ,
+			None => None ,
+		};
+		let seat = Seat::of( turn );
 		let outside = Outside {
 			site ,
 			origin: api::text_of( &parts.headers , &ORIGIN ) ,
@@ -102,16 +107,15 @@ impl Server {
 			browser: api::text_of( &parts.headers , &USER_AGENT ).unwrap_or_default() ,
 			wait ,
 			take_try: Some( self.count_tries( visitor ) ) ,
-			part: one.as_ref().map( |one| one.part.clone() ) ,
-		};
-		let turn = match one {
-			Some( one ) => Some( self.turn_of( one ).await ) ,
-			None => None ,
+			part: one.map( |one| one.part ) ,
+			seat: seat.clone() ,
 		};
 		let server = Arc::clone( &self );
 		match spawn_blocking( move || {
-			let _held = ( held , turn );
-			server.connections.answer( &body , outside )
+			let _held = held;
+			let answer = server.connections.answer( &body , outside );
+			seat.leave();
+			answer
 		} )
 		.await
 		{

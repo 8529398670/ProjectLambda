@@ -9,7 +9,7 @@ use crate::encryption::{ SignPublicKey , Uuid };
 use crate::json::{ Json , Object };
 use crate::keys::Ending;
 use crate::lambdas::Keyed;
-use crate::room::{ Held , Part };
+use crate::room::{ Held , Part , Seat };
 
 /// A kind of caller.
 #[ derive( Clone , Copy , Debug , PartialEq , Eq ) ]
@@ -134,6 +134,8 @@ pub struct Call {
 	pub set_cookie: Option<String> ,
 	/// What the memory for the request counts toward, besides its share.
 	pub part: Option<Part> ,
+	/// For a verb that takes long to leave.
+	pub seat: Seat ,
 	/// The memory that the result takes.
 	pub held: Mutex<Held> ,
 }

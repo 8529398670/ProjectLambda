@@ -133,6 +133,7 @@ export class TestHost {
 		await writeFile( path.join( host.folder , "config/config.yaml" ) , [
 			`address: ${host.address}`,
 			`listen: {port: ${host.port}}`,
+			"sandboxes: {runner: process}",
 			`repos: {test: {folder: ${JSON.stringify( path.join( here , "repo" ) )}}, test-apps: {folder: ${JSON.stringify( testApps )}}}`,
 		].join( "\n" ) );
 		await host.launch();

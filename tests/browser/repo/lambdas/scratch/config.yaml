@@ -1,0 +1,4 @@
+scratch: 50MB
+timeout: 30s
+collections:
+  cards: write

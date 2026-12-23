@@ -91,7 +91,16 @@ pub struct PageKeys( Mutex<HashMap<Uuid , PageKey>> );
 
 /// The keys of the lambdas that run.
 #[ derive( Debug , Default ) ]
-pub struct CallKeys( Mutex<HashMap<Uuid , ( SecretHash , Arc<Reach> )>> );
+pub struct CallKeys( Mutex<HashMap<Uuid , KeyOfCall>> );
+
+/// What the host keeps of one of them.
+#[ derive( Debug ) ]
+struct KeyOfCall {
+	hash: SecretHash ,
+	/// The sandbox of the call.
+	sandbox: Uuid ,
+	reach: Arc<Reach> ,
+}
 
 /// Whether a call is over. Every copy knows it as soon as one does.
 #[ derive( Clone , Debug , Default ) ]
@@ -152,25 +161,30 @@ pub struct CallKey {
 }
 
 impl CallKeys {
+	/// Makes the key of a call in this sandbox.
 	#[ must_use ]
-	pub fn add( self: &Arc<Self> , reach: Reach ) -> CallKey {
+	pub fn add( self: &Arc<Self> , sandbox: Uuid , reach: Reach ) -> CallKey {
 		let credential = Credential::new( &reach.instance.to_string() );
 		let ending = reach.ending.clone();
-		self.lock().insert( credential.id , ( credential.hash() , Arc::new( reach ) ) );
+		let key = KeyOfCall { hash: credential.hash() , sandbox , reach: Arc::new( reach ) };
+		self.lock().insert( credential.id , key );
 		CallKey { credential , ending , keys: Arc::clone( self ) }
 	}
 
-	/// Finds what a key reaches, if its call has not ended.
+	/// Finds what a key reaches, if its call has not ended. In any sandbox but its own, where
+	/// that is known, it is worth nothing.
 	#[ must_use ]
-	pub fn find( &self , text: &str ) -> Option<Arc<Reach>> {
+	pub fn find( &self , text: &str , from: Option<Uuid> ) -> Option<Arc<Reach>> {
 		let credential = Credential::parse( text )?;
 		let keys = self.lock();
-		let ( hash , reach ) = keys.get( &credential.id )?;
-		let good = credential.matches( hash ) && credential.scope == reach.instance.to_string();
-		good.then( || Arc::clone( reach ) )
+		let key = keys.get( &credential.id )?;
+		let good = credential.matches( &key.hash )
+			&& credential.scope == key.reach.instance.to_string()
+			&& from.is_none_or( |from| from == key.sandbox );
+		good.then( || Arc::clone( &key.reach ) )
 	}
 
-	fn lock( &self ) -> MutexGuard<'_ , HashMap<Uuid , ( SecretHash , Arc<Reach> )>> {
+	fn lock( &self ) -> MutexGuard<'_ , HashMap<Uuid , KeyOfCall>> {
 		// A panic cannot leave the list half changed.
 		self.0.lock().unwrap_or_else( PoisonError::into_inner )
 	}
@@ -282,10 +296,11 @@ mod tests {
 		let keys = Arc::new( CallKeys::default() );
 		let [ instance , one , two ] = [ Uuid::random() , Uuid::random() , Uuid::random() ];
 		let ( first , second ) =
-			( keys.add( reach_to( instance , one ) ) , keys.add( reach_to( instance , two ) ) );
+			( keys.add( one , reach_to( instance , one ) ) , keys.add( two , reach_to( instance , two ) ) );
 		let ( text , other ) = ( first.reveal() , second.reveal() );
-		let account = |key: &str| keys.find( key ).map( |reach| reach.account );
+		let account = |key: &str| keys.find( key , None ).map( |reach| reach.account );
 		assert_eq!( ( account( &text ) , account( &other ) ) , ( Some( one ) , Some( two ) ) );
+		assert!( keys.find( &text , Some( one ) ).is_some() && keys.find( &text , Some( two ) ).is_none() );
 
 		let [ scope , id , secret ] = text.split( '.' ).collect::<Vec<_>>().try_into().unwrap();
 		let other_secret = other.rsplit( '.' ).next().unwrap();
@@ -298,7 +313,7 @@ mod tests {
 		] {
 			assert_eq!( account( &bad ) , None , "{bad}" );
 		}
-		let ending = keys.find( &text ).unwrap().ending.clone();
+		let ending = keys.find( &text , None ).unwrap().ending.clone();
 		assert!( ending.hold().is_some() );
 		drop( first );
 		assert!( ending.hold().is_none() );

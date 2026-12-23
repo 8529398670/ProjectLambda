@@ -7,6 +7,7 @@ mod headers;
 mod health;
 mod lambdas;
 mod limits;
+mod listener;
 mod sealed;
 #[ cfg( test ) ]
 mod tests;
@@ -33,7 +34,7 @@ use tokio::time::{ sleep , timeout };
 
 pub use files::{ Files , OWN_FILES };
 pub use health::check_health;
-pub use lambdas::{ address_for_lambdas , serve_lambdas };
+pub use lambdas::{ ForLambdas , serve_lambdas };
 
 use crate::apps::Apps;
 use crate::config::Settings;
@@ -44,6 +45,7 @@ use crate::room::Part;
 use crate::wire::{ Dispatcher , Failure , Site };
 use headers::{ PathKind , kind_of , set_headers };
 use limits::{ Limits , visitor_of };
+use listener::Listener;
 
 type Response = hyper::Response<Full<Bytes>>;
 
@@ -241,10 +243,10 @@ impl Server {
 
 /// Answers every request of a listener until `stop` ends, and then waits for open
 /// ones to finish.
-async fn serve<Answer>(
-	listener: TcpListener ,
+async fn serve<From: Listener , Answer>(
+	listener: From ,
 	stop: impl Future<Output = ()> ,
-	answer: impl Fn( SocketAddr , Request<Incoming> ) -> Answer + Clone + Send + 'static ,
+	answer: impl Fn( From::Peer , Request<Incoming> ) -> Answer + Clone + Send + 'static ,
 ) where
 	Answer: Future<Output = Response> + Send + 'static ,
 {
@@ -257,7 +259,7 @@ async fn serve<Answer>(
 			() = &mut stop => break ,
 			accepted = listener.accept() => accepted ,
 		};
-		let ( stream , peer ) = match accepted {
+		let accepted = match accepted {
 			Ok( accepted ) => accepted ,
 			Err( error ) => {
 				// Such as too many open files. The next one may work.
@@ -266,16 +268,18 @@ async fn serve<Answer>(
 				continue;
 			}
 		};
-		// It only makes answers faster, so it does not matter if it fails.
-		let _ = stream.set_nodelay( true );
-		let answer = answer.clone();
-		let service = service_fn( move |request| {
-			let answered = answer( peer , request );
-			async move { Ok::<_ , Infallible>( answered.await ) }
+		let ( answer , http , watcher ) = ( answer.clone() , http.clone() , connections.watcher() );
+		tokio::spawn( async move {
+			let greeted = timeout( HEADER_WAIT , From::greet( accepted ) ).await;
+			let Ok( Some( ( stream , peer ) ) ) = greeted else { return };
+			let service = service_fn( move |request| {
+				let answered = answer( peer , request );
+				async move { Ok::<_ , Infallible>( answered.await ) }
+			} );
+			let connection = http.serve_connection( TokioIo::new( stream ) , service );
+			// A connection that breaks is the other side's business.
+			drop( watcher.watch( connection ).await );
 		} );
-		let connection = connections.watch( http.serve_connection( TokioIo::new( stream ) , service ) );
-		// A connection that breaks is the other side's business.
-		tokio::spawn( async move { drop( connection.await ) } );
 	}
 	drop( listener );
 	if timeout( DRAIN_WAIT , connections.shutdown() ).await.is_err() {
