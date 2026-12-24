@@ -4,6 +4,7 @@ import { readFile } from "node:fs/promises";
 import { request } from "node:http";
 import { createRequire } from "node:module";
 import path from "node:path";
+import { Readable } from "node:stream";
 import vm from "node:vm";
 
 const shell = path.join( import.meta.dirname , "../../shell" );
@@ -16,23 +17,21 @@ const Crypt = vm.runInThisContext( "Crypt" );
 await Crypt.start();
 if ( Crypt.trouble ) throw new Error( `the shell's checks failed: ${Crypt.trouble}` );
 
-const names = [ "device" , "connection" , "transport" , "fields" , "query" , "owner" , "keys" , "app_keys" , "store" , "copy" , "docs" , "files" ];
+const names = [ "device" , "connection" , "transport" , "fields" , "query" , "owner" , "keys" , "app_keys" , "store" , "copy" , "docs" , "files" , "stream" ];
 const files = await Promise.all( names.map( ( name ) => read( `js/${name}.js` ) ) );
 // Each client gets a connection of its own from this.
 const load = new Function( "Text" , "navigator" , "fetch" , `${files.join( "\n" )}\n// Docs asks the page that is open, and there are no screens here.
 const Shell = { main: "" };
 const Page = { send: ( page , request , beside ) => Transport.ask( { ...request , key: page.key } , beside ) , renew: async () => null , current: null };
-return { Device , Connection , Transport , Owner , Keys , AppKeys , Docs , Files , Page , Store };` );
+return { Device , Connection , Transport , Owner , Keys , AppKeys , Docs , Files , Page , Store , Jobs };` );
 
 // fetchOnce is fetch with a line of its own for each request. Node's own keeps lines open,
 // and they are no good after the host was started again.
-function fetchOnce( address , { method = "GET" , headers , body } ) {
+function fetchOnce( address , { method = "GET" , headers , body , signal } ) {
 	return new Promise( ( resolve , reject ) => {
-		const sent = request( address , { method , headers , agent: false } , async ( answer ) => {
+		const sent = request( address , { method , headers , agent: false , signal } , ( answer ) => {
 			try {
-				const parts = [];
-				for await ( const part of answer ) parts.push( part );
-				resolve( new Response( Buffer.concat( parts ) , { status: answer.statusCode , headers: Object.entries( answer.headersDistinct ).flatMap( ( [ name , values ] ) => values.map( ( value ) => [ name , value ] ) ) } ) );
+				resolve( new Response( Readable.toWeb( answer ) , { status: answer.statusCode , headers: Object.entries( answer.headersDistinct ).flatMap( ( [ name , values ] ) => values.map( ( value ) => [ name , value ] ) ) } ) );
 			} catch ( error ) {
 				reject( error );
 			}
@@ -104,7 +103,16 @@ export class Client {
 			this.Page.current = page;
 			return this.Files.answer( page , request , () => {} );
 		}
+		if ( request.verb === "lambdas.result" ) return this.Jobs.result( page , request );
 		return this.ask( { ...request , key: page.key } );
+	}
+
+	// follow gives all events of a job, until its end.
+	async follow( page , id ) {
+		const events = [];
+		const { error } = await this.Jobs.follow( page , { id } , ( event ) => events.push( event ) , new AbortController().signal );
+		if ( error ) throw new Error( `${error.code}: ${error.message}` );
+		return events;
 	}
 
 	// doc uses a verb of docs or files of a page as the page would.

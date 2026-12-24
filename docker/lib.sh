@@ -101,7 +101,7 @@ start_runner() {
 	docker run --detach \
 		--name "$1" \
 		--restart unless-stopped \
-		--stop-timeout 20 \
+		--stop-timeout 45 \
 		--init \
 		--network none \
 		--device /dev/kvm \

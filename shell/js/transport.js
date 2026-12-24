@@ -38,6 +38,11 @@ const Transport = {
 		return Connection.send( request , body , beside );
 	},
 
+	// follow sends a request whose answer goes on, as the connection's stream does.
+	follow( request , tell , signal ) {
+		return Connection.stream( request , tell , signal );
+	},
+
 	// expect says which host a link is for, by the fingerprint in it.
 	expect( fingerprint ) {
 		Connection.expect( fingerprint );

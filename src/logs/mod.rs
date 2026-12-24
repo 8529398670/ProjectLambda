@@ -21,6 +21,7 @@ pub use self::lines::Lines;
 use self::store::Store;
 use crate::config::LogLimits;
 use crate::encryption::Uuid;
+use crate::jobs::{ InJob , Live };
 use crate::json::{ Json , write_object };
 use crate::log;
 use crate::people::{ Instance , People };
@@ -55,7 +56,7 @@ pub( crate ) struct Source {
 }
 
 #[ derive( Clone , Debug , PartialEq , Eq , Serialize , Deserialize ) ]
-pub( crate ) struct Line {
+pub struct Line {
 	/// In milliseconds since 1970.
 	pub at: i64 ,
 	pub request: Uuid ,
@@ -70,6 +71,18 @@ impl Line {
 	/// About what it takes in memory and on the disk, in bytes.
 	fn size( &self ) -> usize {
 		self.text.len() + self.fields.as_ref().map_or( 0 , String::len ) + 120
+	}
+
+	/// How a page sees it in the log of its job.
+	pub( crate ) fn for_job( &self ) -> Json {
+		let time = Timestamp::from_millisecond( self.at ).unwrap_or_default();
+		let fields = self.fields.as_ref().and_then( |fields| Json::parse( fields.as_bytes() ).ok() );
+		let line = [
+			( "time" , time.into() ) ,
+			( "level" , self.level.as_str().into() ) ,
+			( "text" , self.text.as_str().into() ) ,
+		];
+		Json::object( line.into_iter().chain( fields.map( |fields| ( "fields" , fields ) ) ) )
 	}
 }
 
@@ -148,6 +161,10 @@ impl Logs {
 		}
 		let instance = people.instance( reach.instance ).ok_or_else( Failure::key_expired )?;
 		let kept = !reach.is_keyed;
+		if let Some( InJob { live , .. } ) = reach.run.as_ref().and_then( |run| run.job.as_ref() ) {
+			let fields = fields.as_ref().map( |fields| instance.secrets.hide( fields ) );
+			live.line( level , instance.secrets.hide( text ) , fields );
+		}
 		if kept {
 			let source = Source { instance: reach.instance , piece: reach.piece };
 			self.add(
@@ -164,15 +181,37 @@ impl Logs {
 		Ok( Json::object( [ ( "kept" , kept.into() ) ] ) )
 	}
 
-	/// Collects what a call writes on stderr.
+	/// Collects what a call writes on stderr. The job that it is a part of gets it too. Without
+	/// `is_kept` nobody else does.
 	#[ must_use ]
 	pub fn lines<'a>(
 		&'a self ,
 		instance: &'a Instance ,
 		lambda: &Piece ,
 		request: Uuid ,
+		job: Option<&'a Live> ,
+		is_kept: bool ,
 	) -> Lines<'a> {
-		Lines::new( self , instance , lambda.id , request )
+		let source = Source { instance: instance.id , piece: lambda.id };
+		Lines { logs: self , instance , source , request , job , is_kept , open: Vec::new() }
+	}
+
+	/// Gives what one request wrote since this time, the oldest first and at most the last
+	/// `most` lines. Whether some are left out is in front.
+	///
+	/// # Errors
+	///
+	/// Those of the disk.
+	pub fn of_request(
+		&self ,
+		( instance , lambda ): ( &Instance , Uuid ) ,
+		request: Uuid ,
+		since: Timestamp ,
+		most: usize ,
+	) -> Result<( bool , Vec<Line> )> {
+		self.flush();
+		let source = Source { instance: instance.id , piece: lambda };
+		lock( &self.store ).of_request( source , request , since.as_millisecond() , most )
 	}
 
 	/// Adds what the host has to say about a call.

@@ -59,7 +59,7 @@ fn start_version(
 fn ask( sandbox: &mut dyn Sandbox , input: &str , time: Duration ) -> Run {
 	let line = format!( "{{\"input\": {input}}}\n" ).into_bytes().into();
 	let mut stderr = Vec::new();
-	let limits = Limits { output: LIMIT , time };
+	let limits = Limits { output: LIMIT , time , stop: None };
 	let outcome = sandbox.call( line , &limits , &mut |part| stderr.extend_from_slice( part ) );
 	Run { outcome , stderr }
 }

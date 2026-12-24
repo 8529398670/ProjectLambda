@@ -56,6 +56,10 @@ pub struct Settings {
 	pub batch_size: u64 ,
 	/// How much of a file is in one piece.
 	pub piece_size: u64 ,
+	/// The largest note of a job, in bytes.
+	pub note_size: u64 ,
+	/// The longest that a job can ask to run.
+	pub longest_job: Duration ,
 	pub disk: u64 ,
 	/// How much of it images and the caches of builds may take.
 	pub images: u64 ,
@@ -361,6 +365,7 @@ fn parse( raw: &str , file: &Path ) -> Parsed {
 	let batch_size = sizes.number( "batch" , 500 , 1 , 10_000 );
 	// `room::Part` has no room for three larger ones at once.
 	let piece_size = sizes.size( "piece" , 8 * MB , MB , 8 * MB );
+	let note_size = sizes.size( "note" , 64 * KB , KB , MB );
 	if doc_size > call_size {
 		// The line of whichever of the two is in the file.
 		reader.add( Problem {
@@ -372,6 +377,9 @@ fn parse( raw: &str , file: &Path ) -> Parsed {
 	}
 	sizes.finish();
 
+	let jobs = top.child( "jobs" );
+	let longest_job = jobs.duration( "longest" , DAY , MINUTE , 7 * DAY );
+	jobs.finish();
 	let logs = top.child( "logs" );
 	let log_limits = LogLimits {
 		a_day: logs.size( "a_day" , 10 * MB , 100 * KB , 10 * GB ) ,
@@ -419,6 +427,8 @@ fn parse( raw: &str , file: &Path ) -> Parsed {
 		call_size ,
 		batch_size ,
 		piece_size ,
+		note_size ,
+		longest_job ,
 		disk ,
 		images ,
 		sandboxes ,

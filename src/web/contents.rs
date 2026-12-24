@@ -226,7 +226,14 @@ pub async fn take( mut envelope: Envelope , mut body: Incoming ) -> Response {
 		}
 	};
 	let is_good = outcome.is_ok();
-	let envelope = Envelope { request_id , outcome , set_cookie: None , held: None , beside: None };
+	let envelope = Envelope {
+		request_id ,
+		outcome ,
+		set_cookie: None ,
+		held: None ,
+		beside: None ,
+		is_job: false ,
+	};
 	let response = api::send( envelope );
 	if is_good { response } else { refuse( response , &mut body ).await }
 }

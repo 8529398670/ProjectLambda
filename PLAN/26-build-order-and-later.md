@@ -62,9 +62,9 @@ These parts are built on high, because a mistake there is hard to see and expens
 | 3 | Firecracker and how the host uses it, image builds, the network proxy, files, jobs and streams | Repos, releases, the other calls, screens, the skill, both apps |
 | 4 | Backup and restore, updates of the host, how a packed app runs its lambdas | Undo, history, trash, alerts, exports, the rest of packing |
 | 5 | Access rights, group keys, recovery and escrow, offline clashes | Screens, invites, live updates, both apps |
-| 6 | What a key or connector may open, webhooks that add to end-to-end collections, what can be published and the site server’s walls | Schedules, notifications, connected accounts, both apps |
-| 7 | The helper and its encrypted packages, mirrors, public endpoints | Everything else |
-| 8 | Checking that all of an app’s data arrived | The moves themselves |
+| 6 | What a key or connector may open, webhooks that add to end-to-end collections, client keys, lambdas that reach any site, what can be published and the site server’s walls | Schedules, notifications, connected accounts, both apps |
+| 7 | The helper and its encrypted packages, mirrors, public endpoints, private datasets | Everything else |
+| 8 | Checking that all of an app’s data arrived, and deleting the old copy | The moves themselves |
 
 - **One step at a time.** The detailed plan of a step is written only when the one before it is done, because its findings change what comes next.
 - **The step’s plan** is a file in `PLAN/steps/`, such as `PLAN/steps/1.md`. It lists the pieces in the order they are built, the files each one touches, how each is tested, and which effort it needs. The build session keeps it up to date with what is finished, so a new session can carry on from it.
@@ -102,9 +102,9 @@ The detailed plan is in [steps/3.md](steps/3.md).
 
 ### 4. Safe for real data
 
-- **Host**: [backups](15-backups-and-exports.md#backups-and-recovery) with the restore test, [app export and import](15-backups-and-exports.md#app-export-and-import), [packing an app to run by itself](15-backups-and-exports.md#running-an-app-without-the-host), with or without ProjectPortal, trash, [undo and history](12-undo-and-history.md#undo-and-redo), [themes and shortcuts](04-ui-pages.md#look-text-and-shortcuts), [alerts](23-operations.md#alerts), [updates of the host](19-runtimes-and-updates.md#updating-the-host) and [getting the owner back in](08-everyday-management.md#getting-the-owner-back-in).
-- **Both apps**: undo, history and trash work without code of their own. VideoToSlides adds picking, cropping and exporting to PDF and PowerPoint.
-- **Done when**: last night’s backup opens on another machine with every doc and file in place, a failed host update puts the old version back by itself, both apps run packed on another machine with their exported data while the main host is off, one packed with `--portal` shows up in ProjectPortal, and the owner starts to keep real boards here.
+- **Host**: [backups](15-backups-and-exports.md#backups-and-recovery) with the restore test, [app export and import](15-backups-and-exports.md#app-export-and-import), [packing an app to run by itself](15-backups-and-exports.md#running-an-app-without-the-host), with or without ProjectPortal, trash, [undo and history](12-undo-and-history.md#undo-and-redo), [themes and shortcuts](04-ui-pages.md#look-text-and-shortcuts), the [ready-made pieces](04-ui-pages.md#ready-made-pieces) with [accessibility](04-ui-pages.md#accessibility) on every screen there is so far, [alerts](23-operations.md#alerts), [updates of the host](19-runtimes-and-updates.md#updating-the-host) and [getting the owner back in](08-everyday-management.md#getting-the-owner-back-in).
+- **Both apps**: undo, history and trash work without code of their own. VideoToSlides adds picking, cropping and exporting to PDF and PowerPoint. Both change over to the ready-made pieces.
+- **Done when**: last night’s backup opens on another machine with every doc and file in place, a failed host update puts the old version back by itself, both apps run packed on another machine with their exported data while the main host is off, one packed with `--portal` shows up in ProjectPortal, both apps can be used with the keyboard alone and the checker finds nothing in any theme, and the owner starts to keep real boards here.
 
 ### 5. Other people, and many accounts
 
@@ -115,20 +115,42 @@ The detailed plan is in [steps/3.md](steps/3.md).
 
 ### 6. Claude, and work while nobody is there
 
-- **Host**: [Claude connectors](21-outside-services.md#claude-connectors) and [the one for everything](21-outside-services.md#one-connector-for-everything), [API keys](05-contract.md#api-keys-and-scripts), [schedules and triggers](17-calls-and-jobs.md#schedules-and-triggers), [notifications](21-outside-services.md#notifications) with the [home screen icon](06-sign-in.md#on-the-home-screen) an iPhone needs for them, [incoming webhooks](21-outside-services.md#incoming-webhooks), [connected accounts](21-outside-services.md#connected-accounts) and [public sites](21-outside-services.md#public-sites).
-- **TodoBoard**: Claude reads and adds cards in the collections it was given, a reminder arrives on the day a card is due, and a webhook adds a card to an end-to-end board.
-- **VideoToSlides**: takes a video from a link, tells the person when it is done, exports to Google Slides, and publishes a set of slides as a public site.
-- **Done when**: all of that works with every page closed, a collection that was not ticked stays shut to Claude, and someone with no account can open the published slides while the host itself is stopped.
+- **Host**: [Claude connectors](21-outside-services.md#claude-connectors) and [the one for everything](21-outside-services.md#one-connector-for-everything), [API keys](05-contract.md#api-keys-and-scripts), [clients outside the host](05-contract.md#clients-outside-the-host), lambdas that may reach [any public site](18-sandbox.md#any-public-site), [schedules and triggers](17-calls-and-jobs.md#schedules-and-triggers), [notifications](21-outside-services.md#notifications) with the [home screen icon](06-sign-in.md#on-the-home-screen) an iPhone needs for them, [incoming webhooks](21-outside-services.md#incoming-webhooks), [connected accounts](21-outside-services.md#connected-accounts) and [public sites](21-outside-services.md#public-sites).
+- **TodoBoard**: Claude reads and adds cards in the collections it was given, a reminder arrives on the day a card is due, a webhook adds a card to an end-to-end board, and a small browser extension adds the page being read as a card.
+- **VideoToSlides**: takes a video from any link, with a small lambda that only fetches, tells the person when it is done, exports to Google Slides, and publishes a set of slides as a public site.
+- **Done when**: all of that works with every page closed, a collection that was not ticked stays shut to Claude, the extension reaches nothing but its one app, the lambda that fetches reaches no doc, no secret and nothing on the home network, and someone with no account can open the published slides while the host itself is stopped.
 
 ### 7. Everything else
 
-- **Host**: [always-on lambdas](17-calls-and-jobs.md#always-on-lambdas), [collections that only lambdas write](09-data.md#collections-that-only-lambdas-write), [public endpoints](21-outside-services.md#public-endpoints), which need those, the [helper](20-on-your-computer.md#the-helper) for a person’s own computer with the [WebAssembly runner](18-sandbox.md#the-webassembly-runner) it needs, [copies, moves and mirrors](14-copies-and-mirrors.md), the rest of [what the shell does for a page](04-ui-pages.md#what-the-shell-does-for-a-page), and the rest of [everyday management](08-everyday-management.md).
-- **Three more small apps**, because the first two need none of the first three parts: one that watches for something all the time, like FlyoverNotifier, a card game with hidden hands, like Rook, and a blog with comments.
-- **Done when**: every part of this plan has been used by at least one app, a new menu on a blog of 10,000 posts is one changed file, and a crawler running flat out on the public endpoints does not make the other apps noticeably slower.
+- **Host**: [always-on lambdas](17-calls-and-jobs.md#always-on-lambdas), [collections that only lambdas write](09-data.md#collections-that-only-lambdas-write), [public endpoints](21-outside-services.md#public-endpoints), which need those, live messages on their docs, [datasets](09-data.md#datasets), the [helper](20-on-your-computer.md#the-helper) for a person’s own computer with the [WebAssembly runner](18-sandbox.md#the-webassembly-runner) it needs, [copies, moves and mirrors](14-copies-and-mirrors.md), the rest of [what the shell does for a page](04-ui-pages.md#what-the-shell-does-for-a-page), and the rest of [everyday management](08-everyday-management.md).
+- **Three more small apps**, because the first two need none of the first three parts: one that watches for something all the time, like FlyoverNotifier, and follows the person on a map, a card game with hidden hands, like Rook, where players see each other’s cards move, and a blog with comments and a search over all its posts from a dataset.
+- **Done when**: every part of this plan has been used by at least one app, a new menu on a blog of 10,000 posts is one changed file, a lambda with 512 MB answers from a dataset of 4 GB while a new one is built, a dragged card shows on the other screens with no lambda call, and a crawler running flat out on the public endpoints does not make the other apps noticeably slower.
 
 ### 8. Moving the existing apps
 
 One app at a time with the temporary tools, starting with the smallest. Each old app stays up until its replacement is checked, and the tools are removed after the last move.
+
+#### Room on the disk
+
+Measured on the first machine on Dec 24, 2026:
+
+| What | Size |
+| --- | --- |
+| Data of all live apps | 58 GB |
+| The largest app | 40 GB, of which 12 GB is a cache that does not move |
+| The next two | 10 GB, and 4 GB that becomes a [dataset](09-data.md#datasets) |
+| All others together | About 4 GB |
+| **Left to move** | **46 GB** |
+| Free on the disk | 114 GB of 457 GB |
+| Docker’s build cache | 70 GB, of which 68 GB can go |
+
+- **The ceiling goes from 20 to 100 GB** when this step starts, with 12 GB of it for images. That holds the 46 GB, the images, about 15 GB of old copies, trash, logs and datasets that are being built, and the [15%](09-data.md#when-the-disk-fills-up) that stays free.
+- **Docker’s build cache is cut to 20 GB first**, and kept there. It gives back about 50 GB. The next build of each app takes longer once.
+- **Before each move**, the tool measures the app again, leaves out its caches, and says how much it needs and how much there is. It does not start unless the data and a fifth more fit, under the ceiling and on the real disk, with the 15% still free.
+- **One move at a time**, so only one app is there twice. When its replacement is checked, the old app is stopped, and its data stays for 14 days. Then the owner is asked, and it is deleted only after a yes and with a tested backup of the new one.
+- **Limits for people**: the default of 2 GB each is too small for some. The tool lists who would go past their limit, and the owner sets theirs before the move.
+- **No extra copies**: an import makes one copy of each doc and no old ones.
+- **Backups**: each file goes to Google Drive once, so the first nights after a move send all of it. The tool checks beforehand that Drive has room.
 
 ## Later
 
@@ -179,3 +201,10 @@ One app at a time with the temporary tools, starting with the smallest. Each old
 | Planning step 3 | The real apps get a repo of their own, `ProjectLambdaApps` | TodoBoard moves there, and `test-apps/` goes away ([Step 3](steps/3.md#8-todoboard-in-its-own-repo)) |
 | Planning step 3 | The nightly backup of the EliteDesk copies everything that a container mounts, so also the disks of the sandboxes | It leaves out what can be made again ([On the EliteDesk](steps/3.md#on-the-elitedesk)) |
 | Planning a blog as an app | Nothing could be opened by someone with no account and no link | An app can have [public sites](21-outside-services.md#public-sites) of frozen files, and [public endpoints](21-outside-services.md#public-endpoints) for the little that has to be live |
+| Checking the plan against the existing apps | A lambda could reach only sites named ahead of time, but step 6 takes a video from any link | A lambda with no docs or secrets can be allowed [any public site](18-sandbox.md#any-public-site) |
+| Checking the plan against the existing apps | There was no place for large data that many sandboxes share, such as 4 GB of road maps | [Datasets](09-data.md#datasets), which are read-only disks |
+| Checking the plan against the existing apps | Browser extensions and add-ins had no way in, because the host answers no other site | An app lists its [clients outside the host](05-contract.md#clients-outside-the-host), and a person connects one with a button |
+| Checking the plan against the existing apps | In a game that only lambdas write, every small live update would have been a lambda call | The lambda says who may send on the doc’s [channel](05-contract.md#live-updates-and-channels) |
+| Checking the plan against the existing apps | A page could get the location once, but not follow it or keep the screen on | The shell [does both](04-ui-pages.md#what-the-shell-does-for-a-page) |
+| Checking the plan against the existing apps | Nothing was said about screen readers, contrast or use by keyboard, and each app would have drawn its own dialogs and lists | [Accessibility](04-ui-pages.md#accessibility) rules with tests, and [ready-made pieces](04-ui-pages.md#ready-made-pieces) |
+| Checking the plan against the existing apps | The existing apps hold 58 GB, and the host may use 20 | The ceiling goes up in step 8, with a check before each move ([Room on the disk](#room-on-the-disk)) |

@@ -13,7 +13,7 @@ What the host is, how apps are laid out, and how pages and lambdas talk to it.
 | [Overview](01-overview.md) | [Goal](01-overview.md#goal) |
 | [Functions and repos](02-functions-and-repos.md) | [Functions](02-functions-and-repos.md#functions), [Repos and layout](02-functions-and-repos.md#repos-and-layout) |
 | [Routes and addresses](03-routes-and-addresses.md) | [Routes and names](03-routes-and-addresses.md#routes-and-names), [Reaching the host](03-routes-and-addresses.md#reaching-the-host) |
-| [UI pages](04-ui-pages.md) | [The shell](04-ui-pages.md#the-shell), [What a page has to do differently](04-ui-pages.md#what-a-page-has-to-do-differently), [What the shell does for a page](04-ui-pages.md#what-the-shell-does-for-a-page), [Look, text and shortcuts](04-ui-pages.md#look-text-and-shortcuts), [Rules for pages](04-ui-pages.md#rules-for-pages) |
+| [UI pages](04-ui-pages.md) | [The shell](04-ui-pages.md#the-shell), [What a page has to do differently](04-ui-pages.md#what-a-page-has-to-do-differently), [What the shell does for a page](04-ui-pages.md#what-the-shell-does-for-a-page), [Look, text and shortcuts](04-ui-pages.md#look-text-and-shortcuts), [Ready-made pieces](04-ui-pages.md#ready-made-pieces), [Accessibility](04-ui-pages.md#accessibility), [Rules for pages](04-ui-pages.md#rules-for-pages) |
 | [Contract](05-contract.md) | [Interface verbs](05-contract.md#interface-verbs), [Live updates and channels](05-contract.md#live-updates-and-channels), [Calling contract](05-contract.md#calling-contract) |
 
 ## 2. People
@@ -32,7 +32,7 @@ Docs and files, encryption, sharing, history, offline, copies, backups, and what
 
 | File | Sections |
 | --- | --- |
-| [Data](09-data.md) | [Collections and queries](09-data.md#collections-and-queries), [Files](09-data.md#files), [Data without versions](09-data.md#data-without-versions), [Size limits](09-data.md#size-limits), [How long things are kept](09-data.md#how-long-things-are-kept) |
+| [Data](09-data.md) | [Collections and queries](09-data.md#collections-and-queries), [Files](09-data.md#files), [Datasets](09-data.md#datasets), [Data without versions](09-data.md#data-without-versions), [Size limits](09-data.md#size-limits), [How long things are kept](09-data.md#how-long-things-are-kept) |
 | [Encryption](10-encryption.md) | [Data, keys and E2EE](10-encryption.md#data-keys-and-e2ee), [The overall pick](10-encryption.md#the-overall-pick), [Key libraries](10-encryption.md#key-libraries), [Key hierarchy and instances](10-encryption.md#key-hierarchy-and-instances), [The sealed connection](10-encryption.md#the-sealed-connection), [Doc keys in lambda calls](10-encryption.md#doc-keys-in-lambda-calls), [Keys that open end-to-end docs](10-encryption.md#keys-that-open-end-to-end-docs), [The owner key](10-encryption.md#the-owner-key) |
 | [Access and sharing](11-access-and-sharing.md) | [Access modes](11-access-and-sharing.md#access-modes) |
 | [Undo and history](12-undo-and-history.md) | [Actions](12-undo-and-history.md#actions), [Undo and redo](12-undo-and-history.md#undo-and-redo), [Back and forward](12-undo-and-history.md#back-and-forward), [History panel](12-undo-and-history.md#history-panel), [Actions by lambdas](12-undo-and-history.md#actions-by-lambdas), [How long it lasts](12-undo-and-history.md#how-long-it-lasts) |
@@ -68,7 +68,7 @@ Every setting in one place, and what was carried over from existing projects.
 
 | File | Sections |
 | --- | --- |
-| [Config reference](24-config-reference.md) | [Which file is which](24-config-reference.md#which-file-is-which), [Page](24-config-reference.md#page), [Lambda](24-config-reference.md#lambda), [App](24-config-reference.md#app), [Instance](24-config-reference.md#instance), [Collection](24-config-reference.md#collection), [Host](24-config-reference.md#host), [Set on a screen, not in a file](24-config-reference.md#set-on-a-screen-not-in-a-file) |
+| [Config reference](24-config-reference.md) | [Which file is which](24-config-reference.md#which-file-is-which), [Page](24-config-reference.md#page), [Lambda](24-config-reference.md#lambda), [App](24-config-reference.md#app), [Instance](24-config-reference.md#instance), [Collection](24-config-reference.md#collection), [Dataset](24-config-reference.md#dataset), [Host](24-config-reference.md#host), [Set on a screen, not in a file](24-config-reference.md#set-on-a-screen-not-in-a-file) |
 | [Features from existing projects](25-existing-features.md) | [Taken from the webserver spec](25-existing-features.md#taken-from-the-webserver-spec), [Taken from ProjectPortal](25-existing-features.md#taken-from-projectportal) |
 
 ## 7. Build order

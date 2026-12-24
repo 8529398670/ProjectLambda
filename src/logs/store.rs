@@ -1,7 +1,7 @@
 //! Lines on the disk. A few of one page or lambda are always one record. Past a limit, the
 //! oldest go.
 
-use std::collections::HashMap;
+use std::collections::{ HashMap , VecDeque };
 use std::time::Duration;
 
 use anyhow::{ Context as _ , Result };
@@ -14,6 +14,9 @@ use crate::store::{ Database , LINES , LOG_SIZES , WriteTx };
 
 /// About how large a record is, in bytes.
 const RECORD: usize = 64 * 1024;
+
+/// How many records are read at once.
+const AT_ONCE: usize = 50;
 
 /// What a record takes on the disk besides its lines, in bytes.
 const AROUND: u64 = 200;
@@ -119,6 +122,39 @@ impl Store {
 		} )?;
 		( self.size , self.newest ) = ( size , newest );
 		Ok( () )
+	}
+
+	/// Gives the lines of one request, as [`super::Logs::of_request`] does.
+	pub fn of_request(
+		&self ,
+		source: Source ,
+		request: Uuid ,
+		since: i64 ,
+		most: usize ,
+	) -> Result<( bool , Vec<Line> )> {
+		let mut found = VecDeque::new();
+		let mut is_cut = false;
+		for number in day_of( since )..=day_of( Timestamp::now().as_millisecond() ) {
+			let ( prefix , mut after ) = ( Day { number , source }.prefix() , None::<Vec<u8>> );
+			loop {
+				// One day can have a lot, so not all of it is in memory at once.
+				let part = self.database.view( |tx| {
+					tx.list::<Vec<Line>>( LINES , &prefix , after.as_deref() , AT_ONCE )
+				} )?;
+				let is_end = part.len() < AT_ONCE;
+				for ( place , few ) in part {
+					found.extend( few.into_iter().filter( |line| line.request == request ) );
+					after = Some( place );
+				}
+				let more = found.len().saturating_sub( most );
+				drop( found.drain( ..more ) );
+				is_cut |= more > 0;
+				if is_end {
+					break;
+				}
+			}
+		}
+		Ok( ( is_cut , found.into() ) )
 	}
 
 	/// Removes what was kept for long enough.

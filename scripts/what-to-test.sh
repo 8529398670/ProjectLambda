@@ -27,7 +27,7 @@ else
 	! touches '^src/(docs|query|store|room)|^tests/browser/repo/' \
 		|| specs+=( docs query fields sealed keyed readable )
 	! touches '^src/(attached|disk|docs|room)|^tests/browser/files\.js$|^src/web/contents' || specs+=( files filesreadable )
-	! touches '^src/(lambdas|sandboxes|runner|pieces|releases|repos|keys)|^src/web/lambdas' || specs+=( keyed readable )
+	! touches '^src/(jobs|lambdas|sandboxes|runner|pieces|releases|repos|keys)|^src/web/lambdas' || specs+=( jobs keyed readable )
 	! touches '^src/outside/hosts' || specs+=( outside )
 	! touches '^src/apps|^src/pieces' || specs+=( owner )
 	while read -r spec; do
@@ -42,7 +42,7 @@ fi
 parts=()
 ! touches '^crates/(runner|guest|link)/|^docker/runner|^tests/apps/lambdas/' || parts+=( machines )
 ! touches '^crates/(runner|guest|link)/|^docker/(runner|builder)' || parts+=( builds )
-! touches '^src/(runner|sandboxes|lambdas|outside)|^src/web/(listener|lambdas|tests/)|^crates/link/|^tests/browser/repo/lambdas/' \
+! touches '^src/(runner|sandboxes|jobs|lambdas|outside)|^src/web/(listener|lambdas|tests/)|^crates/link/|^tests/browser/repo/lambdas/' \
 	|| parts+=( host )
 ! touches '^docker/|^src/(outside|repos)/|^src/main\.rs$|^tests/(container\.py|sandbox\.sh)$' || parts+=( containers )
 ! touches '^docker/builder/|^src/releases/|^src/runner/firecracker|^tests/(images\.py$|apps/(bad-)?images/)' \

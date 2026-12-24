@@ -503,7 +503,7 @@ impl Sandbox for Vm {
 	fn call(
 		&mut self ,
 		input: Zeroizing<Vec<u8>> ,
-		limits: &Limits ,
+		limits: &Limits<'_> ,
 		stderr: &mut dyn FnMut( &[ u8 ] ) ,
 	) -> Outcome {
 		self.talk.call( input , limits , stderr )

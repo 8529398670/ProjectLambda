@@ -25,6 +25,8 @@ const Crypt = {
 		"doc.key.account": [ "uuid" , "uuid" , "number" ],
 		"wire.to-host": [ "uuid" , "number" ],
 		"wire.to-shell": [ "uuid" , "number" ],
+		"wire.event": [ "uuid" , "number" , "number" ],
+		"job.result": [ "uuid" , "uuid" , "number" ],
 	},
 	signed: {
 		"owner.list": [ "text" ],

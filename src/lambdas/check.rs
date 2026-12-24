@@ -12,10 +12,9 @@ use crate::json::{ Json , Object };
 use crate::keys::Ending;
 use crate::people::Instance;
 use crate::pieces::{ Piece , Trial };
-use crate::room::{ Held , Seat , Share };
 use crate::runner::End;
 use crate::sandboxes::{ Ask , NoSandbox , Way , Who };
-use crate::wire::{ Call , Caller , Input , Reach , Site };
+use crate::wire::{ Call , Input , Reach };
 
 /// How the note starts about one that was not called, because it lacks a secret.
 pub( crate ) const ONLY_STARTED: &str = "it was only started and not called";
@@ -85,6 +84,7 @@ impl Lambdas {
 			is_keyed: false ,
 			above: None ,
 			ends: Instant::now() + LONGEST_WAIT ,
+			stop: None ,
 		};
 		let sandbox = self.sandboxes.take( &ask ).map_err( |why| {
 			match why {
@@ -104,7 +104,7 @@ impl Lambdas {
 			End::OutOfMemory => {
 				"it used all the memory it can have before it was called".to_owned()
 			}
-			End::Gone => "it lost its sandbox".to_owned() ,
+			End::Gone | End::Stopped => "it lost its sandbox".to_owned() ,
 			End::NotStarted( reason ) => format!( "it cannot be started: {reason}" ) ,
 		} )
 	}
@@ -134,23 +134,7 @@ impl Lambdas {
 		} );
 		let member = self.people.member_of( &reach ).map_err( |error| format!( "{error:#}" ) )?;
 		let ends = Timestamp::now() + LONGEST_WAIT + lambda.timeout;
-		let call = Call {
-			request_id: Uuid::random() ,
-			action_id: Uuid::random() ,
-			caller: Caller::Page( Arc::clone( &reach ) ) ,
-			site: Site::main( self.settings.address.clone() ) ,
-			cookie: String::new() ,
-			handshake: None ,
-			browser: String::new() ,
-			deadline: Some( ends ) ,
-			set_cookie: None ,
-			part: None ,
-			seat: Seat::default() ,
-			held: Mutex::new( Held::of( Share::Answers ) ) ,
-			retry: None ,
-			came_beside: None ,
-			gives_beside: None ,
-		};
+		let call = Call::by_host( Arc::clone( &reach ) );
 		let asked = Asked {
 			call: &call ,
 			reach: &reach ,
@@ -163,6 +147,7 @@ impl Lambdas {
 			action_id: call.action_id ,
 			ends ,
 			is_keyed: false ,
+			job: None ,
 			said: Mutex::default() ,
 		};
 		let failure = match self.run( &asked ) {

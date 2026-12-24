@@ -9,7 +9,7 @@ use std::time::{ Duration , Instant };
 
 use zeroize::Zeroizing;
 
-use super::{ End , Limits , Outcome };
+use super::{ End , Limits , Outcome , Stop };
 
 /// How many pieces of output can wait to be read. The lambda waits with the rest.
 const WAITING: usize = 16;
@@ -19,6 +19,9 @@ const EARLY_LIMIT: usize = 1_000_000;
 
 /// How long the input of a call can still be on its way when the answer is there.
 const INPUT_WAIT: Duration = Duration::from_millis( 100 );
+
+/// How often a call looks whether it has to stop.
+const LOOKS: Duration = Duration::from_millis( 200 );
 
 /// How long a lambda has to stay after its start to count as one that runs.
 const STAYS: Duration = Duration::from_secs( 1 );
@@ -103,7 +106,7 @@ impl Talk {
 	pub fn call(
 		&mut self ,
 		input: Zeroizing<Vec<u8>> ,
-		limits: &Limits ,
+		limits: &Limits<'_> ,
 		stderr: &mut dyn FnMut( &[ u8 ] ) ,
 	) -> Outcome {
 		let started = Instant::now();
@@ -115,10 +118,15 @@ impl Talk {
 			if left.is_zero() {
 				break ( End::TimedOut , None );
 			}
-			match self.next( left ) {
-				// Either the time is up or everyone who could say something is gone.
-				None if started.elapsed() < limits.time => break ( End::Gone , None ) ,
-				None => break ( End::TimedOut , None ) ,
+			if limits.stop.is_some_and( Stop::is_over ) {
+				break ( End::Stopped , None );
+			}
+			let wait = if limits.stop.is_some() { left.min( LOOKS ) } else { left };
+			let asked = Instant::now();
+			match self.next( wait ) {
+				// Everyone who could say something is gone.
+				None if asked.elapsed() < wait => break ( End::Gone , None ) ,
+				None => {}
 				Some( Event::Ready ) => {}
 				Some( Event::Stderr( bytes ) ) => stderr( &bytes ) ,
 				Some( Event::Taken( is_all ) ) => is_taken = is_all ,

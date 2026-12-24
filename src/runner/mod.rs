@@ -7,7 +7,8 @@ mod talk;
 
 use std::collections::{ BTreeMap , HashSet };
 use std::path::Path;
-use std::time::Duration;
+use std::sync::{ Condvar , Mutex , MutexGuard , PoisonError };
+use std::time::{ Duration , Instant };
 
 use anyhow::Result;
 use zeroize::Zeroizing;
@@ -77,12 +78,55 @@ pub enum Built {
 	Stopped ,
 }
 
+/// Ends a call before its time is up. Many can look at it.
+#[ derive( Debug , Default ) ]
+pub struct Stop {
+	/// When it ends, if someone wants it to.
+	at: Mutex<Option<Instant>> ,
+	asked: Condvar ,
+}
+
+impl Stop {
+	/// Lets the call go on for this long at most. An earlier end that was asked for stays.
+	pub fn within( &self , time: Duration ) {
+		let end = Instant::now() + time;
+		let mut at = self.lock();
+		*at = Some( at.map_or( end , |old| old.min( end ) ) );
+		self.asked.notify_all();
+	}
+
+	/// Whether someone wants it to end.
+	#[ must_use ]
+	pub fn is_asked( &self ) -> bool {
+		self.lock().is_some()
+	}
+
+	/// Whether it has to be over by now.
+	#[ must_use ]
+	pub fn is_over( &self ) -> bool {
+		self.lock().is_some_and( |at| at <= Instant::now() )
+	}
+
+	/// Waits this long, or until someone wants it to end. Then this is false.
+	#[ must_use ]
+	pub fn rest( &self , time: Duration ) -> bool {
+		let waited = self.asked.wait_timeout_while( self.lock() , time , |at| at.is_none() );
+		waited.unwrap_or_else( PoisonError::into_inner ).0.is_none()
+	}
+
+	fn lock( &self ) -> MutexGuard<'_ , Option<Instant>> {
+		self.at.lock().unwrap_or_else( PoisonError::into_inner )
+	}
+}
+
 /// What one call may use.
 #[ derive( Clone , Copy , Debug ) ]
-pub struct Limits {
+pub struct Limits<'a> {
 	/// The most it may write on stdout, in bytes.
 	pub output: u64 ,
 	pub time: Duration ,
+	/// Can end it earlier.
+	pub stop: Option<&'a Stop> ,
 }
 
 /// How a call ended.
@@ -94,6 +138,8 @@ pub enum End {
 	Exited( Option<i32> ) ,
 	/// The runner stopped it, because its time was up.
 	TimedOut ,
+	/// The runner stopped it, because its [`Stop`] was over.
+	Stopped ,
 	/// The runner stopped it when it had written this many bytes.
 	TooMuchOutput( u64 ) ,
 	/// It used all the memory it could have.
@@ -192,7 +238,7 @@ pub trait Sandbox: Send {
 	fn call(
 		&mut self ,
 		input: Zeroizing<Vec<u8>> ,
-		limits: &Limits ,
+		limits: &Limits<'_> ,
 		stderr: &mut dyn FnMut( &[ u8 ] ) ,
 	) -> Outcome;
 

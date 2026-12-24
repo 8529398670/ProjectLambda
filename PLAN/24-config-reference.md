@@ -11,6 +11,7 @@ Every setting in one place. The other parts explain why each one exists.
 | An app’s `config.yaml` | On the host | The owner |
 | An instance’s `config.yaml` | On the host | The owner and its instance admins |
 | A collection’s `config.yaml` | On the host | The owner, or someone who manages the collection |
+| A dataset’s `config.yaml` | On the host | The owner, or an instance admin for one of their instance |
 | The host’s `config.yaml` | On the host | The owner |
 
 - Every key is optional unless the table says otherwise.
@@ -47,8 +48,8 @@ allowed_hosts: [tiles.example.com]
 | `lambdas` | The lambdas the page can call | None |
 | `collections` | The collections it uses itself, each `read` or `write`. What its lambdas use is in their own files | None |
 | `shared` | The [shared folders](02-functions-and-repos.md#shared-code) it uses | None |
-| `allowed_hosts` | The other sites it may load images, media, fonts and styles from, and send requests to, written as for a [lambda](#lambda) | None |
-| `browser` | The browser features it may ask the person for, such as `camera`, `microphone`, `location` and `clipboard` | None |
+| `allowed_hosts` | The other sites it may load images, media, fonts and styles from, and send requests to, written as for a [lambda](#lambda), but never `any` | None |
+| `browser` | The browser features it may ask the person for, such as `camera`, `microphone`, `location` (once), `follow_location`, `keep_awake` and `clipboard` | None |
 | `wasm` | Whether it may run WebAssembly | `false` |
 | `alias` | A readable name in place of the folder path | The folder path |
 | `pin` | A commit to stay on | The latest commit |
@@ -77,8 +78,9 @@ health: {title: "Test card"}
 | `lambdas` | The lambdas it calls | None |
 | `collections` | The collections it uses, each `read` or `write` (see [Calls](17-calls-and-jobs.md#calls)) | None, so only those its caller can reach |
 | `shared` | The [shared folders](02-functions-and-repos.md#shared-code) it uses | None |
+| `datasets` | The [datasets](09-data.md#datasets) it reads, by name, such as `[roads]` | None |
 | `accounts` | The connected services it uses, and the access it needs from each, or `key` for a [service that uses a key](21-outside-services.md#services-that-use-a-key) | None |
-| `allowed_hosts` | The outside hosts it may reach, such as `api.example.com`, `*.example.com` for all below it, or `example.com:8443` | None |
+| `allowed_hosts` | The outside hosts it may reach, such as `api.example.com`, `*.example.com` for all below it, or `example.com:8443`. `any` in place of the list is [any public site](18-sandbox.md#any-public-site), for a lambda that lists no `collections`, `datasets`, `secrets`, `accounts` or `lambdas` | None |
 | `secrets` | The names of the secrets it needs, never the values | None |
 | `memory`, `cpu` | What its sandbox gets. `cpu` is a whole number | The owner’s default, up to the user’s cap |
 | `scratch` | The size of its temporary disk, at `/scratch` | No disk |
@@ -110,8 +112,9 @@ An example is in [Setting up an app](02-functions-and-repos.md#setting-up-an-app
 | `listed` | Whether it shows on the home screen | `true` |
 | `offline` | `edit`, `read` or `off` (see [What an admin can set](13-offline.md#what-an-admin-can-set)) | `edit`. The strictest of the app, instance and collection wins |
 | `links` | Other links to show with it, such as its repo or its board | None |
-| `sites` | Its [public sites](21-outside-services.md#public-sites), by name. Each has an `address`, an `instance`, the `published_by` lambdas, and `allowed_hosts` as for a [page](#page) | None |
-| `endpoints` | Its [public endpoints](21-outside-services.md#public-endpoints), by name. Each has the `site` whose address it is at, its `path`, `methods`, `lambda`, `instance`, `collections`, `add_to` for end-to-end collections, `secrets`, the `query` fields that count, and `keep_answer` | None |
+| `clients` | Its [clients outside the host](05-contract.md#clients-outside-the-host), by name. Each has its `origins`, and its `lambdas` and `collections` as for a [page](#page) | None |
+| `sites` | Its [public sites](21-outside-services.md#public-sites), by name. Each has an `address`, an `instance`, the `published_by` lambdas, `allowed_hosts` as for a [page](#page), and `framed_by`, the sites that may show it inside their own pages | None |
+| `endpoints` | Its [public endpoints](21-outside-services.md#public-endpoints), by name. Each has the `site` whose address it is at, its `path`, `methods`, `lambda`, `instance`, `collections`, `add_to` for end-to-end collections, `secrets`, `datasets`, the `query` fields that count, and `keep_answer` | None |
 
 An app with a site and one endpoint:
 
@@ -132,6 +135,15 @@ endpoints:
     lambda: tools/lambdas/comment
     instance: family
     collections: {comments: write}
+```
+
+An app with a browser extension:
+
+```yaml
+clients:
+  extension:
+    origins: ["chrome-extension://abcdefghijklmnopabcdefghijklmnop", moz-extension]
+    collections: {cards: write}
 ```
 
 `sites` and `endpoints` are changed only on the screen, signed in. A save by API that changes either is refused.
@@ -207,6 +219,22 @@ written_by: [tools/lambdas/play-turn]
 | `offline` | `edit`, `read` or `off`. With `written_by`, `edit` counts as `read` | `edit`, or `off` with `throwaway` |
 | `clash` | What happens when an offline change meets a newer value in the same field: `ask`, `last` or `first` (see [Clashes](13-offline.md#clashes)) | `ask` |
 
+## Dataset
+
+```yaml
+name: roads
+size: 6GB
+built_by: tools/lambdas/build-roads
+public: true
+```
+
+| Key | What it sets | Default |
+| --- | --- | --- |
+| `name` | Its name, which is unique in the instance, or among the ones that every instance shares. Required | |
+| `size` | The most it can hold, up to 100 GB. Above 5 GB only the owner can set it. Required | |
+| `built_by` | The only lambda that can build it. Required | |
+| `public` | Whether it is made only from public data (see [Datasets](09-data.md#datasets)) | `false` |
+
 ## Host
 
 The names of the keys are settled in the plan of the step that builds them, starting with [step 1](steps/1.md#the-hosts-configyaml).
@@ -240,10 +268,11 @@ services:
 | One sandbox | The memory and CPU a lambda gets if it does not ask | 256 MB, 1 CPU |
 | Keeping warm | How long a sandbox stays ready for a lambda with no history, the longest for one with a history, how long a used one waits for its user, and the most kept ready for one lambda | 10 minutes, 1 hour, 5 minutes, 5 |
 | Private addresses | The ones on the local network that lambdas, builds and outgoing webhooks may reach | None |
-| Disk | The most disk the host uses, and how much of it is for images | 20 GB on the first machine, 8 GB of it for images |
+| Any public site | How many calls of [lambdas that may reach any site](18-sandbox.md#any-public-site) run at once, and the most downloads and connections for each | 2; 4 GB, 20 |
+| Disk | The most disk the host uses, and how much of it is for images | 20 GB on the first machine, 8 GB of it for images. 100 GB and 12 GB [from step 8 on](26-build-order-and-later.md#room-on-the-disk) |
 | People | The default limits for each user: memory, CPU, running lambdas, storage, requests a minute, and calls and jobs waiting | 2 GB, 2 threads, 10, 2 GB, 600, 1,000 |
 | Signing in | Whether passwords can be used, who must have 2FA (`nobody`, `admins` or `everyone`), how many tries a minute one address gets, how many wrong codes lock an account’s codes and for how long, and how long a [home screen link](06-sign-in.md#on-the-home-screen) and a [link for another device](06-sign-in.md#sign-in-links) work | No; `nobody`; 60; 5, for 15 minutes; 30 minutes each |
-| API keys | How long a new one lasts if its maker does not say, and how long a connector key can go unused before it stops | 90 days, 90 days |
+| API keys | How long a new one lasts if its maker does not say, and how long a connector or client key can go unused before it stops | 90 days, 90 days |
 | View links | How many requests a minute one visitor address gets, how many lambda calls one link can start in a day, and how much its saved results take | 120; 1,000; 50 MB |
 | Jobs | The most a lambda can ask for in `max_run` | 24 hours |
 | Always-on lambdas | How many can be switched on, the memory they share out of what all sandboxes get, and how long one may be quiet | 5, 1.5 GB, 60 seconds |
@@ -254,9 +283,10 @@ services:
 | Sizes | The largest doc, call, batch, entry, message and job note | See [Size limits](09-data.md#size-limits) |
 | Queries | The most docs one can read when no index fits | 10,000 |
 | Updates | How often images are rebuilt, the hosts a build may reach, how many builds run at once, and the most time, download and disk one gets | Monthly; the usual package sites; 1; 10 minutes, 2 GB, 4 GB |
-| Updating the host | How long it waits for keyed jobs, and how long the check may take | 10 minutes, 60 seconds |
+| Updating the host | How long jobs have to save their place, and how long the check may take | 30 seconds, 60 seconds |
 | Keeping | Unfinished uploads, idempotency results, the activity log, app usage counts, closed problem reports, and removed collections and instances | 24 hours, 24 hours, 1 year, 1 year, 30 days, 30 days |
 | Notifications | Whether devices can be notified, the other senders, such as iPB and Pushover, with their app tokens, how long the list is kept, how long a failed one is tried again, and the most one app can send a person | Devices on, no others; 30 days; 1 day; 60 an hour |
+| Channels | How many messages a second one person can send on one | 20 |
 | Coming back online | How long live updates are kept for a device that was away, and how much of a job’s output | 24 hours, 1 MB |
 | Alerts | Where the owner’s go, how many failures in a row set one off, and how full a storage limit gets first | The owner’s notifications; 3; 90% |
 | Invites | How long one lasts if its maker does not say | 7 days |

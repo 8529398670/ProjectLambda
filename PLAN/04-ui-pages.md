@@ -49,11 +49,15 @@ A locked frame cannot open a tab, save a file or, in some browsers, use the came
 | Ask something: a message, yes or no, or one line of text | The shell draws the dialog in the person’s theme, and the page waits for the answer. It always shows the app’s name, so a page cannot pass its dialog off as the host’s |
 | Print | The browser prints the page’s own frame. If the browser refuses, the shell opens the same view in a tab of its own, locked in the same way, to print from there |
 | Take a photo, record sound or video, scan a code, or get the location | The shell shows its own panel over the page and hands back the result. The page has to list it under `browser` |
+| Follow where the person is, such as on a map while driving | The shell follows the location and hands the page each new position, with its accuracy, speed and direction where the device knows them. The page picks between exact and saving battery. The bar shows that it is on, and a tap there stops it. The page has to list `follow_location` |
+| Keep the screen on | The shell does it, and takes it up again when the person comes back to the tab. The page has to list `keep_awake`. Where the browser cannot or the battery is low, the verb says so |
 | Use the camera or microphone live, inside its own screen | The shell passes the permission to the frame. Where the browser refuses, the verb says so with the code `not_in_frame`, and the page uses the panel instead |
 | Fill the screen | The shell hides its bar and, where the browser allows it, goes full screen |
 
 - A page can choose a file or take a dropped one without the shell.
 - The shell opens a tab, saves, copies or shares only right after the person taps or presses a key, which browsers require too.
+- **Following the location** starts only after a tap, and the first time in each app the shell asks, because the browser’s own yes counts for every app at that address. It ends when the page closes or another app opens. The host never gets a position unless the page saves one.
+- **Only while the page is open and in front.** Browsers give no location to a page that is closed or behind another app. What has to go on without it, such as a warning that something is near a saved place, is a [schedule or an always-on lambda](17-calls-and-jobs.md#schedules-and-triggers) with a notification.
 
 ## Look, text and shortcuts
 
@@ -65,6 +69,33 @@ The host gives these to every page, so apps look alike and each person sets them
 - **Shortcuts**: a page adds each one with an ID, a name, its default keys and what it does. They all show in one list, opened with `?`, together with the host’s own. A person can change or switch off any of them, and the choice follows them to every device. `Mod` stands for Cmd on a Mac and Ctrl elsewhere.
 - **Clashes**: a page’s shortcut cannot take the keys of one of the host’s, such as undo. The library refuses it and says which one has them.
 - **Anywhere on the screen**: keys work whether the page or the shell’s bar has the focus, but not while someone is typing in a field.
+
+## Ready-made pieces
+
+Every app needs the same few things on its screen. The host gives them once, so they look alike, work by keyboard and touch, and are fixed in one place.
+
+- **What there is**: a dialog, a side panel, a menu, tabs, a list whose items can be moved, a field with its label and error, a date and time field, a picker for people and groups, a file field with progress, a short message at the edge of the screen, and an empty, a loading and an error state.
+- **How a page uses them**: they are HTML elements with names that start with `host-`, such as `<host-dialog>`, in one script beside the client library. They need no framework and no build step, and work with any. They have the person’s theme, and their text comes from the page’s `language.yaml`.
+- **They are optional.** A page can draw its own, and then follows the [rules below](#accessibility) itself.
+- **The shell’s own screens** use the same ones, so they are tried all the time.
+- **They only gain things**, like the verbs. An element never loses a setting or changes what one means.
+
+## Accessibility
+
+Every screen of the host and every page can be used with a keyboard alone, with a screen reader, and by someone who sees poorly or cannot tell colors apart. The measure is WCAG 2.2, level AA.
+
+- **Keyboard**: everything that can be tapped can be reached with Tab and used with Enter or Space, in the order it is on the screen. What has the focus is always visible. A dialog takes the focus, closes with Escape and gives the focus back. One shortcut moves between the bar and the page.
+- **Dragging always has another way**, such as a menu with “Move to”.
+- **Names**: every button, field and picture has a name that a screen reader can say, also one that shows only an icon. The names are in the `language.yaml` with the rest of the text. The frame has the name of the app.
+- **Changes are said**: the library has a verb, `announce`, for something that changes away from the focus, such as “Saved” or a card that someone else moved. The ready-made pieces use it by themselves.
+- **Color**: text stands out from its background by 4.5 to 1, and large text and the edges of controls by 3 to 1, in every theme. Color is never the only sign of something.
+- **Size**: text can be twice as large with nothing cut off, zooming is never blocked, and what is tapped on a touch screen is at least 44 pixels in each direction.
+- **Movement**: when the device asks for less motion, the theme and the pieces leave out what moves.
+
+How it is kept:
+
+- **`host check`** finds what can be seen in the files: a button, field or picture with no name, a page with no language, zooming that is blocked (see [The check command](22-building-apps.md#the-check-command)).
+- **The browser tests** run a checker (axe-core) on every screen of the host and every view of the test apps, in every theme, and go through the main tasks with the keyboard alone. The skill gives each new app the same tests.
 
 ## Rules for pages
 

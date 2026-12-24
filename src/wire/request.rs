@@ -79,6 +79,8 @@ pub struct Sent {
 	pub part: Option<Part> ,
 	/// What it takes from the others while it is worked on.
 	pub seat: Seat ,
+	/// Whether more can follow after the answer.
+	pub can_follow: bool ,
 }
 
 #[ cfg( test ) ]
@@ -98,6 +100,7 @@ impl Default for Sent {
 			take_try: None ,
 			part: None ,
 			seat: Seat::default() ,
+			can_follow: false ,
 		}
 	}
 }

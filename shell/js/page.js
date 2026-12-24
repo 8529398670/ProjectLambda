@@ -5,7 +5,8 @@ const Page = {
 		"docs.get" , "docs.create" , "docs.set" , "docs.replace" , "docs.remove" , "docs.delete" , "docs.list" , "docs.query" , "docs.batch",
 		"docs.add_to_number" , "docs.add_to_list" , "docs.remove_from_list",
 		"files.put" , "files.get" , "files.list" , "files.rename" , "files.delete",
-		"lambdas.call" , "logs.write" , "people.me" , "host.describe",
+		"lambdas.call" , "lambdas.start" , "lambdas.status" , "lambdas.result" , "lambdas.cancel" , "lambdas.jobs" , "lambdas.log" , "lambdas.follow",
+		"logs.write" , "people.me" , "host.describe",
 	] ),
 
 	// How many requests of one page can wait at once.
@@ -37,7 +38,7 @@ const Page = {
 		if ( path !== location.pathname ) history.replaceState( history.state , "" , path );
 		Frame.open( `${location.origin}${page.files}index.html` , page.app.name , {
 			greet: () => ( { view: page.view , text: page.text , me: page.me , app: page.app , instance: page.instance } ),
-			answer: ( message , tell ) => this.answer( page , message , tell ),
+			answer: ( message , tell , signal ) => this.answer( page , message , tell , signal ),
 		} );
 	},
 
@@ -47,19 +48,26 @@ const Page = {
 		Ask.close();
 	},
 
-	// answer gives the envelope for a request of the page. `tell` is for how far it is.
-	async answer( page , { verb , input = {} , action_id , idempotency_key } , tell ) {
+	// answer gives the envelope for a request of the page. `tell` is for how far it is, and
+	// `signal` ends one that goes on until then.
+	async answer( page , { verb , input = {} , action_id , idempotency_key } , tell , signal ) {
 		if ( verb === "page.go" ) return this.go( page , input );
 		if ( !this.verbs.has( verb ) ) return Transport.failed( 403 , "not_allowed" , "A page cannot use this verb." );
 		if ( page.waiting >= this.mostWaiting ) {
 			return Transport.failed( 429 , "too_many_requests" , "Too many requests of this page are waiting." , { retry_after: 1 } );
 		}
 		page.waiting++;
-		if ( verb.startsWith( "docs." ) || verb === "lambdas.call" && ( input?.docs ?? null ) !== null ) {
+		if ( verb.startsWith( "docs." ) || Docs.CALLS.has( verb ) && ( input?.docs ?? null ) !== null ) {
 			try { return await Docs.answer( page , { verb , input , action_id , idempotency_key } ); } finally { page.waiting--; }
 		}
 		if ( verb.startsWith( "files." ) ) {
 			try { return await Files.answer( page , { verb , input } , tell ); } finally { page.waiting--; }
+		}
+		if ( verb === "lambdas.follow" ) {
+			try { return await Jobs.follow( page , input ?? {} , tell , signal ); } finally { page.waiting--; }
+		}
+		if ( verb === "lambdas.result" ) {
+			try { return await Jobs.result( page , { verb , input } ); } finally { page.waiting--; }
 		}
 		if ( verb === "logs.write" ) input = await this.reportOf( page , input );
 		try { return await this.send( page , { verb , input , action_id , idempotency_key } ); } finally { page.waiting--; }

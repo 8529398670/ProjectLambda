@@ -66,6 +66,7 @@ impl Server {
 			take_try: Some( self.count_tries( visitor ) ) ,
 			part: None ,
 			seat: Seat::default() ,
+			can_follow: false ,
 		};
 		let envelope = dispatch( &self.dispatcher , sent , () ).await;
 		let set_cookie = envelope.set_cookie.clone();

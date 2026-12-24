@@ -100,6 +100,12 @@ pub struct Piece {
 	pub retries: u32 ,
 	/// How long one call of a lambda may take.
 	pub timeout: Duration ,
+	/// Whether every call of a lambda is a job.
+	pub jobs_only: bool ,
+	/// How long one job of a lambda may run.
+	pub max_run: Duration ,
+	/// How long the result of a job is kept.
+	pub keep_results: Duration ,
 	/// How long what it wrote to the logs is kept.
 	pub keep_logs: Duration ,
 	/// What the sandboxes of a lambda get.
@@ -373,6 +379,9 @@ impl Pieces {
 			secrets ,
 			retries ,
 			timeout ,
+			jobs_only ,
+			max_run ,
+			keep_results ,
 			keep_logs ,
 			needs ,
 			shared ,
@@ -398,6 +407,9 @@ impl Pieces {
 			secrets ,
 			retries ,
 			timeout ,
+			jobs_only ,
+			max_run ,
+			keep_results ,
 			keep_logs ,
 			needs ,
 			shared: shared.into_values().collect() ,

@@ -48,6 +48,12 @@ export class Tunnel {
 	// A request has a path and a body, and an answer has a status, headers and a body.
 	meddle = null;
 
+	// stream( events , number ) changes the events of one stream on the way: it gets them one
+	// after the other, as an async list of texts, and gives those that go on. An end before
+	// the last one is a break.
+	stream = null;
+	streams = 0;
+
 	// The name of an address whose cookies are lost on the way, if there is one.
 	loses = null;
 
@@ -86,6 +92,7 @@ export class Tunnel {
 	async pass( request , answer ) {
 		if ( this.delay ) await sleep( this.delay );
 		const { method , url , headers } = request;
+		if ( this.stream && url === "/_host/sealed-stream" ) return this.passStream( request , answer );
 		if ( !this.meddle || !/^\/_host\/(key|connect|sealed|sealed-bytes)$/.test( url ) ) {
 			const got = await this.forward( { method , url , headers } , request );
 			if ( headers.host === this.loses ) delete got.headers[ "set-cookie" ];
@@ -101,6 +108,31 @@ export class Tunnel {
 		if ( !got ) return request.socket.destroy();
 		answer.writeHead( got.status , { ...got.headers , "content-length": got.body.length } );
 		answer.end( got.body );
+	}
+
+	async passStream( request , answer ) {
+		const { method , url , headers } = request;
+		const got = await this.forward( { method , url , headers } , request );
+		answer.writeHead( got.statusCode , got.headers );
+		// A browser that left takes its stream at the host with it.
+		const gone = new Promise( ( resolve ) => answer.once( "close" , () => { got.destroy(); resolve(); } ) );
+		got.on( "error" , () => {} );
+		async function* events() {
+			let text = "";
+			for await ( const part of got.iterator( { destroyOnReturn: false } ) ) {
+				const parts = ( text + part ).split( "\n\n" );
+				text = parts.pop();
+				yield* parts;
+			}
+		}
+		for await ( const event of this.stream( events() , ++this.streams ) ) {
+			if ( answer.destroyed ) break;
+			await Promise.race( [ gone , new Promise( ( resolve ) => answer.write( `${event}\n\n` , resolve ) ) ] );
+		}
+		if ( got.readableEnded ) return answer.end();
+		// What was sent has to arrive before the line breaks.
+		await sleep( 50 );
+		answer.destroy();
 	}
 
 	forward( { method , url , headers } , body ) {
@@ -200,13 +232,21 @@ export class TestHost {
 		throw new Error( `the host did not start:\n${this.log}` );
 	}
 
-	async halt() {
+	// halt stops it. If it is patient, jobs have the time that they get after a real stop.
+	async halt( { isPatient = false } = {} ) {
 		const ended = new Promise( ( resolve ) => this.process.once( "exit" , resolve ) );
 		this.process.kill( "SIGTERM" );
 		// A second signal ends it without waiting for connections that are open.
-		const timer = setTimeout( () => this.process.kill( "SIGTERM" ) , 500 );
+		const timer = setTimeout( () => this.process.kill( "SIGTERM" ) , isPatient ? 60_000 : 500 );
 		await ended;
 		clearTimeout( timer );
+	}
+
+	// kill ends it as a power cut does.
+	async kill() {
+		const ended = new Promise( ( resolve ) => this.process.once( "exit" , resolve ) );
+		this.process.kill( "SIGKILL" );
+		await ended;
 	}
 
 	async stop() {

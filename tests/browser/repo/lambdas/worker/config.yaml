@@ -1,0 +1,5 @@
+collections:
+  cards: write
+timeout: 30s
+max_run: 1m
+retries: 1

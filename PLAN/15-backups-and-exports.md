@@ -6,7 +6,7 @@ Every app now depends on one machine, so a full restore to a new machine must be
 
 - Backups go to Google Drive, encrypted, at least once a day. They use the nightly backup job that already runs on the EliteDesk. The place is a setting in the host’s `config.yaml` and can be swapped. They cover the databases, files, the live files of [public sites](21-outside-services.md#public-sites) and the updates that wait, config, and a copy of every repo with its history, so no code is lost if a repo disappears from its Git host.
 - secret.key is saved separately from the data when the host is [set up](23-operations.md#saving-the-keys), and never goes to Drive. Without it, host-sealed records cannot be opened.
-- [Throwaway data](09-data.md#throwaway-data) is left out, so a restore brings those collections back empty.
+- [Throwaway data](09-data.md#throwaway-data) is left out, so a restore brings those collections back empty. The files of [datasets](09-data.md#datasets) are left out too, and are built again.
 - The default is to keep 7 daily, 4 weekly and 12 monthly backups. This can be changed in the config.
 - The key that opens backups is kept with the copy of secret.key, away from both Drive and the EliteDesk. Someone who gets into the Drive account cannot read the backups, and losing the EliteDesk does not lose the key. The host itself has only the public half, so it can make backups but not open them.
 - A scheduled test restores the latest backup into an empty host and checks that it starts. It runs on another machine that holds the key, because the EliteDesk does not. The owner names that machine in the host’s `config.yaml`, and until then the Host screen says that backups are not being tested. The test opens real data, so it deletes what it opened when it ends, and it never starts schedules or always-on lambdas, or sends anything out.
@@ -56,6 +56,7 @@ Every app can be exported to one file and imported again, on the same host or a 
 - The collections that those pages and lambdas list, or that those lambdas write, with their settings, docs, files, revisions, groups and shares. The person exporting picks one instance or all of them. An app owns no data, so the export screen lists these collections first and marks any that another app also uses.
 - Schedules, triggers and which always-on lambdas were on. All of them are imported switched off.
 - The settings and live files of its public sites, and the settings of its public endpoints. They are imported switched off and without their addresses, and the owner gives new ones.
+- The settings of the datasets that its lambdas list, without their files. They are built again after the import.
 - Never sessions, API keys, sign-in links, or connected accounts and their keys. Secrets are left out and listed by name, so they can be entered again.
 
 **Two kinds of export**
@@ -91,7 +92,7 @@ Every app can also be packed to run by itself in Docker, on a machine that has n
 - The host program, at the version that made the file.
 - The app’s own `config.yaml`, its pages and lambdas at their live versions, every lambda that those call in turn, and the [shared folders](02-functions-and-repos.md#shared-code) they list. The host finds all of these from the `config.yaml` files. If one is missing, nothing is packed and the owner is told which.
 - The built image of each lambda, so nothing is built or downloaded on the other machine.
-- The settings of the collections it uses, without their docs.
+- The settings of the collections and datasets it uses, without their docs and files. A dataset is built on the other machine, before the lambdas that need it can answer.
 - Never secrets, keys, accounts or people. The secrets it needs are listed by name in the example `config.yaml` that comes with it.
 
 **How it runs**

@@ -68,7 +68,7 @@ No role gives the right to read someone else’s docs. The owner can still read 
 - **Lambdas follow the apps**: a person can call a lambda if it belongs to an app they can open, either because the app lists it or because one of the app’s pages does. A lambda that is in no app can be called only by the owner.
 - **Docs are separate**: opening an app does not show anyone’s docs. Each doc’s own sharing decides that (see [Access and sharing](11-access-and-sharing.md#access-modes)).
 - **API keys** act for the person who made them, in one instance (see [API keys and scripts](05-contract.md#api-keys-and-scripts)), and stop when that person is removed. A key starts with the rights of a user, or a viewer if its maker is one. Admin or owner rights have to be ticked for that key, and never go past its maker’s own. It can also be limited to chosen lambdas and collections, and the owner can make one that only reads [releases](22-building-apps.md#after-a-push).
-- **How long a key lasts**: 90 days by default, and its maker can pick another date or none. They are told 7 days before it ends, and can extend it with one press. A connector key has no end date, because Claude cannot renew it, but stops after 90 days without use.
+- **How long a key lasts**: 90 days by default, and its maker can pick another date or none. They are told 7 days before it ends, and can extend it with one press. Connector keys and [client keys](05-contract.md#clients-outside-the-host) have no end date, because nobody is there to renew them, but stop after 90 days without use.
 
 ## Limits and secrets
 

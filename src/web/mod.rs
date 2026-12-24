@@ -103,6 +103,8 @@ pub struct Server {
 struct One {
 	turns: Arc<Semaphore> ,
 	part: Part ,
+	/// The streams that it can have open.
+	streams: Arc<Semaphore> ,
 }
 
 impl Server {
@@ -141,8 +143,16 @@ impl Server {
 	/// What the requests of this session use together.
 	fn one_of( &self , session: Uuid ) -> One {
 		let mut all = self.ones.lock().unwrap_or_else( PoisonError::into_inner );
-		all.retain( |_ , one| one.part.is_used() || Arc::strong_count( &one.turns ) > 1 );
-		let new = || One { turns: Arc::new( Semaphore::new( FOR_ONE ) ) , part: Part::default() };
+		all.retain( |_ , one| {
+			one.part.is_used()
+				|| Arc::strong_count( &one.turns ) > 1
+				|| Arc::strong_count( &one.streams ) > 1
+		} );
+		let new = || One {
+			turns: Arc::new( Semaphore::new( FOR_ONE ) ) ,
+			part: Part::default() ,
+			streams: Arc::new( Semaphore::new( sealed::MOST_STREAMS ) ) ,
+		};
 		all.entry( session ).or_insert_with( new ).clone()
 	}
 
@@ -172,7 +182,7 @@ impl Server {
 			// Whoever watches the host asks for it by its number.
 			_ if !is_known && path != health::PATH => plain( StatusCode::NOT_FOUND ) ,
 			// Only a sealed answer is believed there, so it gives one of its own.
-			_ if path == sealed::SEALED_PATH || path == sealed::BYTES_PATH => {
+			_ if sealed::is_sealed( &path ) => {
 				self.clone().sealed( visitor , wait , site.clone() , request ).await
 			}
 			Some( failure ) if is_api || path == sealed::CONNECT_PATH => api::failed( failure ) ,

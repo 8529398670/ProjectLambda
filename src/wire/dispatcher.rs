@@ -120,13 +120,16 @@ impl Dispatcher {
 			retry: None ,
 			came_beside: sent.beside ,
 			gives_beside: None ,
+			can_follow: sent.can_follow ,
+			is_job: false ,
 		};
 		let outcome = self.run_once( &mut call , request , found );
 		// A verb that failed gives no cookie.
 		let set_cookie = call.set_cookie.filter( |_| outcome.is_ok() );
 		let beside = call.gives_beside.filter( |_| outcome.is_ok() );
 		let held = call.held.into_inner().unwrap_or_else( PoisonError::into_inner );
-		Envelope { request_id: id , outcome , set_cookie , held: Some( held ) , beside }
+		let is_job = call.is_job;
+		Envelope { request_id: id , outcome , set_cookie , held: Some( held ) , beside , is_job }
 	}
 
 	/// Runs the verb, unless the same request was done before.
@@ -146,16 +149,17 @@ impl Dispatcher {
 			let begun = retries.begin( reach , found.verb.name , key , &request.input );
 			match begun.map_err( |error| as_failure( id , error ) )? {
 				Repeat::No( retry ) => call.retry = Some( retry ) ,
-				Repeat::Done( result , held ) => {
+				Repeat::Done { result , held , is_job } => {
 					let size = result.as_ref().map_or( 0 , Json::texts );
 					call.keep( held , size )?;
+					call.is_job = is_job;
 					return result;
 				}
 			}
 		}
 		let outcome = ( found.run )( call , &request.input ).map_err( |error| as_failure( id , error ) );
 		if let Some( retry ) = call.retry.take() {
-			retry.finish( &outcome );
+			retry.finish( &outcome , call.is_job );
 		}
 		outcome
 	}
@@ -246,7 +250,7 @@ impl Dispatcher {
 }
 
 /// Turns any error into one the caller may see.
-fn as_failure( id: Uuid , error: anyhow::Error ) -> Failure {
+pub( crate ) fn as_failure( id: Uuid , error: anyhow::Error ) -> Failure {
 	error.downcast().unwrap_or_else( |error| {
 		log!( "[error] {id} {error:#}" );
 		Failure::host_failed()

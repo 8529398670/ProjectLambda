@@ -19,8 +19,9 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 
 use crate::encryption::{
 	BOX_PUBLIC_SIZE , BoxKey , BoxPublicKey , CARRIER_SIZE , ConnectionKeys , Statement , Uuid , Way ,
-	open_message , seal_message ,
+	open_message , seal_event , seal_message ,
 };
+use crate::jobs::Follower;
 use crate::json::Json;
 use crate::log;
 use crate::room::{ Held , HeldBytes , Part , Seat , Share };
@@ -67,6 +68,7 @@ pub struct Outside {
 	/// As in [`Sent`].
 	pub part: Option<Part> ,
 	pub seat: Seat ,
+	pub can_follow: bool ,
 }
 
 /// The answer to a sealed message.
@@ -80,9 +82,35 @@ pub enum Answer {
 		held: Option<Held> ,
 		/// A piece of a file, sealed for the shell already.
 		piece: Option<HeldBytes> ,
+		/// What comes after it.
+		events: Option<Events> ,
 	} ,
 	/// There is no such connection, or not for this message. Nothing was done.
 	Ended ,
+}
+
+/// What comes after an answer, each sealed for its place.
+#[ derive( Debug ) ]
+pub struct Events {
+	pub follower: Box<Follower> ,
+	keys: Arc<ConnectionKeys> ,
+	connection: Uuid ,
+	message: u64 ,
+	last: u64 ,
+}
+
+impl Events {
+	/// Seals the next one.
+	pub fn seal( &mut self , event: &str ) -> Vec<u8> {
+		self.last += 1;
+		seal_event(
+			&self.keys.to_shell ,
+			self.connection ,
+			self.message ,
+			self.last ,
+			event.as_bytes() ,
+		)
+	}
 }
 
 impl Connections {
@@ -194,17 +222,25 @@ impl Connections {
 			.or_else( || ( size > most ).then( || Failure::too_big( most , size ) ) );
 		let envelope = match refused {
 			Some( failure ) => Envelope::failed( Uuid::random() , failure ) ,
-			None if state == State::New => self.open( id , &keys , &request , outside ) ,
+			// Nothing can follow the request that comes along with an opening.
+			None if state == State::New => {
+				self.open( id , &keys , &request , Outside { can_follow: false , ..outside } )
+			}
 			None => self.pass_on( request , was_session , &keys , outside ) ,
 		};
 		let body = envelope.write();
 		let held = envelope.held;
 		let body = seal_message( &keys.to_shell , Way::ToShell , id , number , body.as_bytes() );
-		let piece = match envelope.beside {
-			Some( Beside::Piece( piece ) ) => Some( piece ) ,
-			_ => None ,
-		};
-		Some( Answer::Sealed { body , set_cookie: envelope.set_cookie , held , piece } )
+		let ( mut piece , mut events ) = ( None , None );
+		match envelope.beside {
+			Some( Beside::Piece( given ) ) => piece = Some( given ) ,
+			Some( Beside::Follow( follower ) ) => {
+				events =
+					Some( Events { follower , keys , connection: id , message: number , last: 0 } );
+			}
+			_ => {}
+		}
+		Some( Answer::Sealed { body , set_cookie: envelope.set_cookie , held , piece , events } )
 	}
 
 	/// Lets the dispatcher answer a request that came sealed.
@@ -230,6 +266,7 @@ impl Connections {
 			take_try: outside.take_try ,
 			part: outside.part ,
 			seat: outside.seat ,
+			can_follow: outside.can_follow ,
 		} )
 	}
 
@@ -285,7 +322,7 @@ impl Connections {
 		if let Err( failure ) = &outcome {
 			code = failure.code.to_string();
 		}
-		let envelope = Envelope { request_id , outcome , set_cookie , held , beside };
+		let envelope = Envelope { request_id , outcome , set_cookie , held , beside , is_job: false };
 		let took = started.elapsed().as_secs_f64() * 1000.0;
 		log!( "[call] {request_id} {OPEN} {} {code} {took:.1}ms" , envelope.status() );
 		envelope

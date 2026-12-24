@@ -16,7 +16,7 @@ use jiff::Timestamp;
 use serde::{ Deserialize , Serialize };
 
 use crate::disk::{ Space , Stage };
-use crate::encryption::hash_request;
+use crate::encryption::{ Uuid , hash_request };
 use crate::json::{ Json , Object , write_object };
 use crate::log;
 use crate::people::{ Instance , People };
@@ -71,6 +71,7 @@ struct InMemory {
 	hash: Place ,
 	/// None if the result is in the database.
 	result: Option<Result<Json , Failure>> ,
+	is_job: bool ,
 	size: usize ,
 }
 
@@ -86,6 +87,8 @@ struct Record {
 enum Saved {
 	/// As JSON.
 	Done( String ) ,
+	/// It began this job.
+	Job( Uuid ) ,
 	/// An error that a lambda gave itself.
 	Refused { status: u16 , code: String , message: String , details: String } ,
 }
@@ -95,7 +98,7 @@ pub enum Repeat {
 	/// It is the first one.
 	No( Retry ) ,
 	/// It was done before, with this result.
-	Done( Result<Json , Failure> , Held ) ,
+	Done { result: Result<Json , Failure> , held: Held , is_job: bool } ,
 }
 
 /// A request that runs, and whose result is kept.
@@ -140,7 +143,7 @@ impl Retries {
 		let instance = self.people.instance( reach.instance ).ok_or_else( Failure::key_expired )?;
 		let is_call = verb.starts_with( "lambdas." );
 		// The permit of a keyed call is a new one each time.
-		let sent = input.text_without( if is_call { "docs" } else { "" } );
+		let sent = input.text_without( if is_call { &[ "docs" , "about" ] } else { &[] } );
 		let hashes = &instance.keys.requests;
 		let ids = [ reach.account.as_bytes() , reach.piece.as_bytes() ].concat();
 		let place = hash_request( hashes , "key" , &[ &ids , key.as_bytes() ] );
@@ -159,7 +162,8 @@ impl Retries {
 					return Err( Failure::other_request().into() );
 				}
 				if let Some( result ) = &kept.result {
-					return Ok( Repeat::Done( result.clone() , Held::of( Share::Answers ) ) );
+					let ( result , held ) = ( result.clone() , Held::of( Share::Answers ) );
+					return Ok( Repeat::Done { result , held , is_job: kept.is_job } );
 				}
 			}
 			state.running.insert( place , hash );
@@ -177,8 +181,9 @@ impl Retries {
 		if record.hash.is_some_and( |other| other != hash ) {
 			return Err( Failure::other_request().into() );
 		}
+		let is_job = matches!( record.result , Saved::Job( _ ) );
 		let ( result , held ) = record.result.open()?;
-		Ok( Repeat::Done( result , held ) )
+		Ok( Repeat::Done { result , held , is_job } )
 	}
 
 	/// Whether a result can go to the disk. The last of the room is for docs.
@@ -232,6 +237,7 @@ impl Saved {
 	fn size( &self ) -> usize {
 		match self {
 			Self::Done( text ) => text.len() ,
+			Self::Job( _ ) => 0 ,
 			Self::Refused { message , details , .. } => message.len() + details.len() ,
 		}
 	}
@@ -246,6 +252,7 @@ impl Saved {
 				let ( result , held ) = read( &text )?;
 				Ok( ( Ok( result ) , held ) )
 			}
+			Self::Job( id ) => Ok( ( Ok( id.into() ) , Held::of( Share::Answers ) ) ) ,
 			Self::Refused { status , code , message , details } => {
 				let ( details , held ) = read( &details )?;
 				let details = match details {
@@ -271,6 +278,17 @@ impl Retry {
 		Ok( () )
 	}
 
+	/// Saves that the request began a job, together with the job.
+	///
+	/// # Errors
+	///
+	/// Those of the disk.
+	pub fn save_job( &self , tx: &WriteTx , id: Uuid ) -> Result<()> {
+		self.put( tx , Saved::Job( id ) )?;
+		self.is_saved.store( true , Ordering::Relaxed );
+		Ok( () )
+	}
+
 	fn put( &self , tx: &WriteTx , result: Saved ) -> Result<()> {
 		let now = Timestamp::now().as_millisecond();
 		let place_of = |at: i64| at.max( 0 ).to_be_bytes();
@@ -292,7 +310,7 @@ impl Retry {
 
 	/// Keeps what came out of it, unless a repeat should run again: after a fault, nothing
 	/// says that it would fail the next time too.
-	pub fn finish( self , result: &Result<Json , Failure> ) {
+	pub fn finish( self , result: &Result<Json , Failure> , is_job: bool ) {
 		let kept = match result {
 			Ok( _ ) => true ,
 			Err( failure ) => failure.is_refusal() ,
@@ -316,7 +334,7 @@ impl Retry {
 			let takes = |result: &Json| result.takes() + result.texts();
 			let size = AROUND + if is_saved { 0 } else { result.as_ref().map_or( 0 , takes ) };
 			let result = ( !is_saved ).then( || result.clone() );
-			self.all.lock().keep( self.place , InMemory { hash: self.hash , result , size } );
+			self.all.lock().keep( self.place , InMemory { hash: self.hash , result , is_job , size } );
 		}
 	}
 }

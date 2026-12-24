@@ -33,6 +33,7 @@ async function use( host , marker ) {
 	const { items } = await doc( "docs.query" , { where: { field: "note" , op: "is" , value: `${marker} 3` } , search: { text: marker , fields: [ "title" ] } } );
 	if ( items.length !== 1 ) throw new Error( "the docs were not saved" );
 	await call( host , page , marker , id );
+	await work( host , page , marker , id );
 	await attach( host , page , marker , id );
 	// What goes wrong can end up in a log.
 	const failed = await doc( "docs.set" , { id: `${id}-none` , fields: { title: `${marker} 5` } } ).catch( ( error ) => error );
@@ -62,6 +63,27 @@ async function call( host , page , marker , id ) {
 		const { error } = await run( "lambdas/play" , input );
 		if ( error?.code !== want ) throw new Error( `the lambda ended with ${error?.code}` );
 	}
+}
+
+// work has the marker in all that a job gets, says and gives. One that failed says it in its error.
+async function work( host , page , marker , id ) {
+	const start = async ( input ) => ( await host.client.answer( page , { verb: "lambdas.start" , input: { lambda: "lambdas/worker" , input , docs: [ { collection: "cards" , ids: [ id ] } ] } , idempotency_key: `${marker} ${JSON.stringify( input ).length}` } ) ).job;
+	const job = await start( { note: `${marker} 22` , steps: [
+		{ say: `${marker} 23` },
+		{ verb: "run.save" , input: { note: `${marker} 24` } },
+		{ verb: "run.progress" , input: { done: 0.5 , text: `${marker} 25` } },
+		{ verb: "run.send" , input: { chunk: `${marker} 26` } },
+		{ verb: "docs.get" , input: { collection: "cards" , id } },
+		{ crash: 1 },
+	] } );
+	const events = JSON.stringify( await host.client.follow( page , job ) );
+	for ( const number of [ 23 , 25 , 26 ] ) if ( !events.includes( `${marker} ${number}` ) ) throw new Error( `the stream has no ${number}: ${events}` );
+	const { result } = await host.client.answer( page , { verb: "lambdas.result" , input: { id: job } } );
+	if ( !JSON.stringify( result ).includes( `${marker} 3` ) || result.job.note !== `${marker} 24` ) throw new Error( "the job gave something else" );
+	const failed = await start( { steps: [ { fail: codeOf( marker ) } ] } );
+	await host.client.follow( page , failed );
+	const { error } = await host.client.answer( page , { verb: "lambdas.result" , input: { id: failed } } );
+	if ( error?.code !== codeOf( marker ) ) throw new Error( `the job failed with ${error?.code}` );
 }
 
 // attach has the marker in a file, in its name and in its small copy. A page sends one, and a

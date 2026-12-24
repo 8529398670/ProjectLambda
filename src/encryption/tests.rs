@@ -5,7 +5,9 @@ use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 
 use super::boxes::{ open_box , seal_box };
-use super::sealing::{ LABEL_DOC_BODY , LABEL_DOC_KEY , LABEL_RECORD , body_fields , open , seal };
+use super::sealing::{
+	LABEL_DOC_BODY , LABEL_DOC_KEY , LABEL_RECORD , body_fields , event_fields , open , seal ,
+};
 use super::signing::signed_bytes;
 use super::subkeys::{ instance_root , subkey };
 use super::*;
@@ -345,10 +347,14 @@ fn known_sealed_values() {
 				assert_eq!( open_piece( &key , field( 0 ) , number() , &sealed ).unwrap() , value );
 				assert!( open_piece( &key , field( 0 ) , number() + 1 , &sealed ).is_err() );
 			}
+			"wire.event" => {
+				let last = line[ "fields" ][ 2 ].as_u64().unwrap();
+				assert_eq!( event_fields( field( 0 ) , number() , last ) , fields );
+			}
 			_ => {}
 		}
 	}
-	assert_eq!( labels.len() , 15 );
+	assert_eq!( labels.len() , 16 );
 }
 
 #[ test ]
@@ -371,7 +377,7 @@ fn known_boxes() {
 		);
 		assert_eq!( open_box( &pair , label , &fields , &sealed ).unwrap() , value , "{label}" );
 	}
-	assert_eq!( lines( &known , "boxes" ).len() , 3 );
+	assert_eq!( lines( &known , "boxes" ).len() , 4 );
 }
 
 #[ test ]

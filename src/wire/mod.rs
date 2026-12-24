@@ -15,6 +15,7 @@ mod request;
 mod tests;
 
 pub use dispatcher::Dispatcher;
+pub( crate ) use dispatcher::as_failure;
 pub use envelope::{ Beside , Envelope };
 pub use failure::Failure;
 pub use registry::{

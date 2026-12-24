@@ -12,6 +12,7 @@ pub mod disk;
 pub mod docs;
 pub mod encryption;
 pub mod indexes;
+pub mod jobs;
 pub mod json;
 pub mod keys;
 pub mod lambdas;

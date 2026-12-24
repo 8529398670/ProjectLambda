@@ -106,7 +106,13 @@ fi
 others="$( docker ps --filter "publish=$port" --format '{{.Names}}' | grep -vx "$container" || true )"
 [ -z "$others" ] || fail "port $port is taken by the container $others"
 
-# The new containers, both from the same commit.
+# The new containers, both from the same commit. The host stops first, so that its jobs have
+# the time to save where they are while their sandboxes still run.
+old_image="$( inspect '{{.Image}}' )"
+if [ -n "$old_image" ]; then
+	trap 'rm -rf "$parts"; docker start "$container" >/dev/null 2>&1 || true' EXIT
+	docker stop "$container" >/dev/null
+fi
 old_runner="$( inspect '{{.Image}}' "$runner" )"
 docker tag "$runner:next" "$runner:latest"
 docker image rm "$runner:next" >/dev/null
@@ -119,13 +125,11 @@ start_runner "$runner" "$runner:latest" "$data_dir" \
 	"$(( sandboxes_memory + 1000000000 ))" "$sandboxes_cpu"
 wait_until_healthy "$runner"
 
-old_image="$( inspect '{{.Image}}' )"
+# Without a new runner the old host goes on, for the pages at least.
+trap 'rm -rf "$parts"' EXIT
 docker tag "$image:next" "$image:latest"
 docker image rm "$image:next" >/dev/null
-if [ -n "$old_image" ]; then
-	docker stop "$container" >/dev/null
-	docker rm "$container" >/dev/null
-fi
+[ -z "$old_image" ] || docker rm "$container" >/dev/null
 # The host writes the repos that are added into the settings. It builds images again at night,
 # by the clock of this machine.
 clock=()
@@ -133,7 +137,7 @@ clock=()
 docker run --detach \
 	--name "$container" \
 	--restart unless-stopped \
-	--stop-timeout 20 \
+	--stop-timeout 45 \
 	--init \
 	--network "$docker_network" \
 	--publish "$docker_bind_address:$port:$port" \

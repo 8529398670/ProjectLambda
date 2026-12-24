@@ -5,6 +5,7 @@ mod chains;
 mod client;
 mod contract;
 mod files;
+mod jobs;
 mod lambdas;
 mod line;
 mod page_files;
@@ -39,6 +40,7 @@ use crate::config::{ Settings , load_file };
 use crate::disk::Space;
 use crate::docs::{ self , Docs };
 use crate::encryption::{ HostKeys , Key , SignPublicKey , Uuid };
+use crate::jobs::{ Jobs , Settings as JobsSettings };
 use crate::json::Json;
 use crate::lambdas::{ self as lambda_calls , Lambdas };
 use crate::locks::LockVerbs;
@@ -187,6 +189,7 @@ struct Host {
 	/// It has the runner of `link_folder` until it is dropped.
 	turn: Option<SemaphorePermit<'static>> ,
 	serving: JoinHandle<()> ,
+	jobs: Arc<Jobs> ,
 	/// For a host with repos of its own. It does something only when a test says so.
 	engine: Option<Arc<Engine>> ,
 	folder: Arc<TempDir> ,
@@ -374,6 +377,22 @@ impl Host {
 		);
 		let calls = Arc::new( calls );
 		calls.register( &mut registry );
+		let jobs_settings = JobsSettings {
+			note_size: settings.note_size ,
+			longest: settings.longest_job ,
+			storage: settings.people.storage ,
+			running: settings.people.running ,
+			queue: settings.people.queue ,
+			space: space.clone() ,
+		};
+		let jobs = Jobs::open(
+			jobs_settings ,
+			Arc::clone( &people ) ,
+			Arc::clone( &calls ) ,
+			Arc::clone( &logs ) ,
+		)
+		.unwrap();
+		jobs.register( &mut registry );
 		logs.register( Arc::clone( &people ) , &mut registry );
 		LockVerbs { people: Arc::clone( &people ) , last: settings.locks_last }
 			.register( &mut registry );
@@ -388,6 +407,7 @@ impl Host {
 		// It ends when this is dropped.
 		let serving = serve_lambdas( for_lambdas , Arc::clone( &dispatcher ) , call_size , pending() );
 		let serving = runtime().spawn( serving );
+		jobs.begin();
 
 		let engine = ( !settings.repos.is_empty() ).then( || {
 			let host = engine::Host {
@@ -438,6 +458,7 @@ impl Host {
 			ended ,
 			turn ,
 			serving ,
+			jobs ,
 			engine ,
 			folder ,
 			settings: own_settings ,
@@ -494,8 +515,10 @@ impl Host {
 	/// Stops it and waits until it has.
 	fn stop( &mut self ) {
 		if let ( Some( stop ) , Some( ended ) ) = ( self.stop.take() , self.ended.take() ) {
+			self.jobs.stop();
 			let _ = stop.send( () );
 			runtime().block_on( ended ).unwrap();
+			self.jobs.wait();
 		}
 	}
 }

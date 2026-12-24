@@ -8,7 +8,8 @@ use zeroize::Zeroizing;
 
 use super::hashes::fingerprint;
 use super::sealing::{
-	CannotOpen , HYBRID , LABEL_ACCOUNT_DOC_KEY , NONCE_SIZE , account_doc_key_fields , encrypt ,
+	CannotOpen , HYBRID , LABEL_ACCOUNT_DOC_KEY , LABEL_JOB_RESULT , NONCE_SIZE ,
+	account_doc_key_fields , encrypt ,
 };
 #[ cfg( test ) ]
 use super::sealing::{ TAG_SIZE , decrypt };
@@ -149,6 +150,19 @@ pub fn seal_doc_key_for_account(
 		&fields ,
 		&doc_key.0.0 ,
 	)
+}
+
+/// Seals what came out of a job for the account that it is of.
+#[ must_use ]
+pub fn seal_job_result(
+	to: &BoxPublicKey ,
+	job: Uuid ,
+	account: Uuid ,
+	key_number: u64 ,
+	result: &[ u8 ] ,
+) -> Vec<u8> {
+	let fields = account_doc_key_fields( job , account , key_number );
+	seal_box( to , &Zeroizing::new( random() ) , random() , LABEL_JOB_RESULT , &fields , result )
 }
 
 /// The hybrid sealed box: the algorithm, the carrier, the nonce, and what is sealed

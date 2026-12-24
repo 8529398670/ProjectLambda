@@ -6,12 +6,13 @@ use jiff::Timestamp;
 
 use super::{ Beside , Came , Failure , Site };
 use crate::encryption::{ SignPublicKey , Uuid };
+use crate::jobs::InJob;
 use crate::json::{ Json , Object };
 use crate::keys::Ending;
 use crate::lambdas::Keyed;
 use crate::pieces::Trial;
 use crate::retries::Retry;
-use crate::room::{ Held , Part , Seat };
+use crate::room::{ Held , Part , Seat , Share };
 use crate::sandboxes::Step;
 
 /// A kind of caller.
@@ -80,6 +81,10 @@ pub struct Run {
 	/// When it is over at the latest.
 	pub ends: Timestamp ,
 	pub step: Arc<Step> ,
+	/// The page that all of it began with.
+	pub page: Uuid ,
+	/// The job that it is a part of, if there is one.
+	pub job: Option<InJob> ,
 }
 
 impl Reach {
@@ -191,9 +196,38 @@ pub struct Call {
 	pub came_beside: Option<Vec<u8>> ,
 	/// For the verb to fill in, if something came or could have come with the request.
 	pub gives_beside: Option<Beside> ,
+	/// Whether more can follow after the answer.
+	pub can_follow: bool ,
+	/// For the verb to fill in: whether the result is the ID of a job that has begun.
+	pub is_job: bool ,
 }
 
 impl Call {
+	/// Makes one for what the host does by itself, with this reach.
+	#[ must_use ]
+	pub( crate ) fn by_host( reach: Arc<Reach> ) -> Self {
+		Self {
+			request_id: Uuid::random() ,
+			action_id: Uuid::random() ,
+			caller: Caller::Page( reach ) ,
+			// It is no site, so nothing that names one can be right.
+			site: Site::main( String::new() ) ,
+			cookie: String::new() ,
+			handshake: None ,
+			browser: String::new() ,
+			deadline: None ,
+			set_cookie: None ,
+			part: None ,
+			seat: Seat::default() ,
+			held: Mutex::new( Held::of( Share::Answers ) ) ,
+			retry: None ,
+			came_beside: None ,
+			gives_beside: None ,
+			can_follow: false ,
+			is_job: false ,
+		}
+	}
+
 	/// Takes the memory for one more doc of the result, whose text has this size. It needs it
 	/// three times: as values, as text and sealed.
 	///
@@ -261,10 +295,10 @@ impl Input {
 		self.0.values().map( Json::texts ).sum()
 	}
 
-	/// Writes all of it but one value.
+	/// Writes all of it but some values.
 	#[ must_use ]
-	pub fn text_without( &self , name: &str ) -> String {
-		let rest = self.0.iter().filter( |( key , _ )| *key != name );
+	pub fn text_without( &self , names: &[ &str ] ) -> String {
+		let rest = self.0.iter().filter( |( key , _ )| !names.contains( &key.as_str() ) );
 		rest.map( |( key , value )| format!( "{}:{value}," , Json::from( key.as_str() ) ) ).collect()
 	}
 
@@ -423,8 +457,17 @@ pub struct Limits {
 pub struct Registry( pub( super ) BTreeMap<&'static str , Registered> );
 
 /// What this host can do besides what every host can.
-const FEATURES: &[ &str ] =
-	&[ "end-to-end" , "files" , "keyed-calls" , "locks" , "nested-calls" , "query" , "retry-keys" ];
+const FEATURES: &[ &str ] = &[
+	"end-to-end" ,
+	"files" ,
+	"jobs" ,
+	"keyed-calls" ,
+	"locks" ,
+	"nested-calls" ,
+	"query" ,
+	"retry-keys" ,
+	"streams" ,
+];
 
 impl Registry {
 	/// Adds a verb. An error of `run` that is not a `Failure` reaches the log only,

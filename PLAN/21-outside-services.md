@@ -60,7 +60,7 @@ One small program of the host’s own serves every site. It runs in a container 
 - **It stays up**: the sites are still served while the host is being updated or is down.
 - **Its limits**: 128 MB of memory, half a CPU, and 5 MB a second for all sites together. Past 300 requests a minute, one visitor address gets 429. A crawler can therefore make the sites slow, but not the apps.
 - **Only the tunnel can connect**, as for [the host](03-routes-and-addresses.md#reaching-the-host). It answers an address that is not a site with a plain 404.
-- **Headers**: a page can load scripts, styles and frames only from its own site and the site’s `allowed_hosts`, and inline scripts never run. A script that slips into a post or comment is therefore not run.
+- **Headers**: a page can load scripts, styles and frames only from its own site and the site’s `allowed_hosts`, and inline scripts never run. A script that slips into a post or comment is therefore not run. No other site can show the pages inside its own, except those in `framed_by`, which the panel of an [add-in](05-contract.md#clients-outside-the-host) needs.
 - **No copies at Cloudflare**: answers carry a tag of their contents, part texts included, and are checked before a browser uses its copy. Something taken down is gone at once, except from what others have saved.
 - **A real flood** has to be stopped at Cloudflare, before it takes up the connection. The owner sets that up there.
 - **Logs** hold counts and errors, never who visited.
@@ -83,7 +83,7 @@ The call acts for **nobody**. It has no person, no role and no rights of the own
 | --- | --- |
 | Reading and changing docs | Only in [collections that only lambdas write](09-data.md#collections-that-only-lambdas-write) that list its lambda, each ticked as `read` or `write` |
 | End-to-end collections | It can be allowed to [add new docs](#adding-to-end-to-end-collections), as a webhook can, and never to read one. On [Most private](10-encryption.md#the-overall-pick) this is all it can do |
-| Secrets | Only the ones ticked, even if others list its lambda |
+| Secrets and [datasets](09-data.md#datasets) | Only the ones ticked, even if its lambda lists others |
 | Other lambdas | The ones its lambda lists, within the same limits |
 | Never | Connected accounts, people and groups, notifications, schedules, jobs, publishing to a site, and lambdas on a person’s computer |
 

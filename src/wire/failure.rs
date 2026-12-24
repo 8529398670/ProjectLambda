@@ -64,6 +64,21 @@ impl Failure {
 		}
 	}
 
+	/// Reads one that `to_json` wrote. There is none if it is not whole.
+	pub( crate ) fn read( status: u16 , mut error: Object ) -> Option<Self> {
+		let mut text = |name| match error.remove( name ) {
+			Some( Json::Text( text ) ) => Some( text ) ,
+			_ => None ,
+		};
+		let ( code , message , source ) = ( text( "code" )? , text( "message" )? , text( "source" )? );
+		let details = match error.remove( "details" ) {
+			Some( Json::Object( details ) ) => details ,
+			_ => Object::new() ,
+		};
+		let source = if source == "lambda" { "lambda" } else { "host" };
+		Some( Self { source , ..Self::by_lambda( status , code , message , details ) } )
+	}
+
 	/// Keeps a code that a lambda made up out of the log.
 	#[ must_use ]
 	pub fn hide_code( self ) -> Self {
@@ -370,6 +385,44 @@ impl Failure {
 		Self::new( 507 , "out_of_space" , "The host has no room left to save this." )
 	}
 
+	/// For a job that is not there, or that the caller cannot see.
+	#[ must_use ]
+	pub fn no_job() -> Self {
+		Self::new( 404 , "no_job" , "There is no such job." )
+	}
+
+	/// For the result of a job that has not ended.
+	#[ must_use ]
+	pub fn job_still_runs() -> Self {
+		let message = "The job is not done yet.".to_owned();
+		Self { message , ..Self::still_running() }
+	}
+
+	/// For the result of a job that was only kept for a while.
+	#[ must_use ]
+	pub fn result_gone() -> Self {
+		Self::new( 410 , "result_gone" , "The result of this job is not kept any more." )
+	}
+
+	#[ must_use ]
+	pub fn cancelled() -> Self {
+		Self::new( 500 , "cancelled" , "The job was cancelled." )
+	}
+
+	/// For a private job that a stop of the host has ended.
+	#[ must_use ]
+	pub fn keys_lost() -> Self {
+		let message = "Private jobs cannot go on after the host was restarted. Start it again.";
+		Self::new( 500 , "keys_lost" , message )
+	}
+
+	/// For a job in which the host ended too often.
+	#[ must_use ]
+	pub fn host_restarted() -> Self {
+		let message = "The host stopped several times while this job ran, so it was given up.";
+		Self::new( 500 , "host_restarted" , message )
+	}
+
 	/// For a file that does not fit into what one person can store.
 	#[ must_use ]
 	pub fn storage_full( limit: u64 ) -> Self {
@@ -389,7 +442,7 @@ impl Failure {
 		Self::new( 400 , "bad_file" , message )
 	}
 
-	pub( super ) fn to_json( &self ) -> Json {
+	pub( crate ) fn to_json( &self ) -> Json {
 		let mut object = Object::from( [
 			( "code".to_owned() , self.code.as_ref().into() ) ,
 			( "message".to_owned() , self.message.as_str().into() ) ,

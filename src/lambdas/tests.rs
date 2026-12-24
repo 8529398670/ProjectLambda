@@ -3,7 +3,7 @@ use std::time::Duration;
 use super::answer::read;
 use crate::runner::{ End , Limits , Outcome };
 
-const LIMITS: Limits = Limits { output: 100 , time: Duration::ZERO };
+const LIMITS: Limits = Limits { output: 100 , time: Duration::ZERO , stop: None };
 
 fn outcome( end: End , stdout: &str ) -> Outcome {
 	let took = Duration::from_millis( 1234 );

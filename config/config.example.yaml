@@ -69,6 +69,9 @@ sizes:
   call: 6MB                 # the largest request, and the largest answer of a lambda
   batch: 500                # the most changes in one batch
   piece: 8MB                # how much of a file is sent at once
+  note: 64KB                # the largest note that a job keeps for its next try
+jobs:
+  longest: 24h              # the longest that any job can run, whatever its lambda asks for
 logs:                       # what lambdas and pages write; past either limit the oldest lines go
   a_day: 10MB               # the most of one page or lambda, in one instance, on one day
   all: 1GB                  # the most of all together

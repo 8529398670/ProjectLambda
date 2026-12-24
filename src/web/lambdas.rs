@@ -101,6 +101,7 @@ pub async fn serve_lambdas(
 				browser: String::new() ,
 				take_try: None ,
 				part: Some( part.clone() ) ,
+				can_follow: false ,
 				// One that waits for another lambda or a lock is in nobody's way.
 				seat: Seat::of( turns.acquire_owned().await.expect( "it is never closed" ) ) ,
 			};

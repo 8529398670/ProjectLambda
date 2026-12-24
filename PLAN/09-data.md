@@ -47,6 +47,7 @@ Changing a default affects only docs made afterwards, except that [encryption](1
 Some data has rules that only code can keep, such as a game board, a balance or a payment status. If people could change those docs directly, they could skip the rules. So a collection’s settings can list the lambdas that write it, under `written_by`.
 
 - **People can only read.** Only the listed lambdas can make, change, share or delete a doc there, whoever called them. The host refuses everyone else, the owner included, whether it comes from a page, an API key or a connector. A page that uses the collection lists it as `read`.
+- **Short live messages** are the exception, because they are not saved. The lambda can let people send them on the doc’s [channel](05-contract.md#live-updates-and-channels), such as how far each player is in a race.
 - **The lambda keeps the rules.** The host tells it who is calling and with which role, and it has to refuse what they may not do. A call started by a viewer or a view link still changes nothing. One from a [public endpoint](21-outside-services.md#public-endpoints) has nobody behind it, and reaches the collection only if the owner ticked it for that endpoint.
 - **Who sees each doc**: the lambda decides when it makes the doc, and can change it later. It can name any person or group in the instance, everyone, or nobody. A doc that nobody sees can be opened only by the listed lambdas, like the cards still in the deck.
 - **A doc belongs to the collection, not to a person.** Removing someone does not touch it, and it counts toward the collection’s own storage limit. Whoever manages the collection can bring one back from the trash, without being able to read it.
@@ -91,6 +92,31 @@ There is one kind of file, whatever its size. A file has its own key and never c
 - **Never run as a page**: the host sends every file as a download, never as a web page, so an uploaded HTML file cannot run as part of the app. A page can still show pictures and videos, because showing them runs nothing. Publishing a file on a [public site](21-outside-services.md#public-sites) makes a copy there, at another address, and changes nothing here.
 - **On its own**: the file has its own owner and sharing, like a doc.
 - Which doc a file is attached to is routing metadata, so the host can see it even when both are end-to-end.
+
+## Datasets
+
+Some lambdas need a lot of data that rarely changes and that everyone shares, such as the roads of a whole country or a search index over thousands of texts. A **dataset** is a disk with ready-made files that any number of sandboxes read at once. A lambda opens a file on it like any other, or maps it into memory, and nothing is copied or loaded first.
+
+- **Setting one up**: like a collection. An instance admin makes one for their instance, or the owner makes one that every instance shares. It has a name, a size and one lambda that builds it, all in a `config.yaml` on the host (see [Dataset](24-config-reference.md#dataset)).
+- **Using it**: a lambda lists it under `datasets` in its `config.yaml` and finds it at `/datasets/<name>`, read-only. The name means the one of the instance the call runs in, or else the shared one. A missing or never built dataset is an error that names it.
+- **Building it**: the lambda in `built_by` runs as a [job](17-calls-and-jobs.md#long-jobs) and starts a build. It has an empty disk of the dataset’s size at `/build/<name>`, writes its files there, and says that it is finished. It can list the dataset too, and copy over what stays the same.
+- **Going live**: the host first runs the health samples of the lambdas that list it on the new disk. If one fails, the old dataset stays and the owner is told. Calls that are running keep the disk they started with, ready sandboxes are replaced, and an always-on lambda starts again as for a [new version](17-calls-and-jobs.md#always-on-lambdas). The old disk is deleted when nothing uses it any more.
+- **A build that stops** halfway or fails changes nothing, and its disk is deleted.
+- **Memory**: what a lambda reads counts toward the memory of its sandbox only while there is room, so 512 MB is enough for a dataset of many GB. The machine keeps the parts that are read most in its own free memory, so the next sandbox gets them quickly.
+
+**Public or private**
+
+| | `public: true` | Private, the default |
+| --- | --- | --- |
+| What it is made from | Only the internet and the build lambda’s own files. The build job reaches no docs, files, secrets or accounts | Anything the build job can read |
+| On the machine’s disk | As it is, so it is read at full speed | Encrypted. The host has the key and gives it only to the sandboxes that use the dataset. Reading is slower, about 40 MB a second on the first machine |
+| On [Most private](10-encryption.md#the-overall-pick) | Allowed | Not possible, because the host can open it |
+
+- **A keyed call can never build one**, so nothing from an end-to-end doc gets in.
+- **Whoever can call a lambda that lists it** can learn what that lambda gives away of it. A private dataset therefore holds only what all of them may see, or its lambda checks who is calling. The screen that makes one says so.
+- **Only what can be made again.** Datasets are not in backups. After a restore the host starts the builds by itself, and until one is done, the lambdas that need it answer 503. Whatever cannot be made again belongs in docs or files.
+- **Space**: a dataset takes its place under the disk ceiling, and during a build the new one does as well. A build that would not leave [15% free](#when-the-disk-fills-up) is not started, and says how much is missing.
+- **Only for lambdas in a VM on the host.** The WebAssembly runner and a person’s computer have no disks to attach.
 
 ## Data without versions
 
@@ -161,6 +187,7 @@ These are the defaults. A collection’s settings can change the first three for
 | App usage counts, and the [daily times of lambdas](23-operations.md#slow-lambdas) | 1 year | The host’s `config.yaml` |
 | Problem reports | Until closed, then 30 days | The host’s `config.yaml` |
 | Lambda images | The live one and the last good one always, older ones until the image cache is full | The host’s `config.yaml` |
+| [Datasets](#datasets) | The live one. The one before it until no sandbox uses it | |
 
 A doc deleted for good stays in backups until the last backup that has it is gone, but a restore never brings it back (see [Restoring](15-backups-and-exports.md#restoring)).
 
@@ -168,7 +195,7 @@ A doc deleted for good stays in backups until the last backup that has it is gon
 
 The host has a ceiling on all the disk it uses (see [Sandbox and network](18-sandbox.md#sandbox-and-network)). What is left is the space under that ceiling or the free space on the real disk, whichever is less, because other apps can fill the disk too. Both are measured as a share of the ceiling. The host gives things up in this order, so that saving docs is the last thing to stop:
 
-1. **Under 15% left** (3 GB of a 20 GB ceiling): the owner is told, old images are dropped and monthly rebuilds wait.
+1. **Under 15% left** (3 GB of a 20 GB ceiling): the owner is told, old images are dropped, and monthly rebuilds and builds of [datasets](#datasets) wait.
 2. **Under 5% left** (1 GB): new uploads and image builds are refused with 507. Docs still save.
 3. **Under 1% left** (200 MB): nothing new is saved, and the answer is 507. People can still sign in, read and delete.
 

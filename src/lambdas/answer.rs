@@ -20,7 +20,7 @@ pub( super ) struct Wrong {
 /// with its line, and that of any other with the lambda.
 pub( super ) fn read(
 	outcome: &Outcome ,
-	limits: &Limits ,
+	limits: &Limits<'_> ,
 	is_warm: bool ,
 ) -> Result<( Json , Held ) , Box<Wrong>> {
 	let wrong = |failure , reason| Box::new( Wrong { failure , reason , held: None } );
@@ -33,6 +33,10 @@ pub( super ) fn read(
 		End::TimedOut => {
 			let reason = format!( "was stopped after {:.1}s" , outcome.took.as_secs_f64() );
 			return Err( wrong( Failure::timed_out().from_lambda() , Some( reason ) ) );
+		}
+		End::Stopped => {
+			let reason = "was stopped before its end".to_owned();
+			return Err( wrong( Failure::cancelled() , Some( reason ) ) );
 		}
 		End::NotStarted( reason ) => return Err( failed( format!( "could not start: {reason}" ) ) ) ,
 		End::OutOfMemory => {

@@ -219,6 +219,20 @@ fn every_verb_with_the_ids_of_someone_else() {
 		answers.push( answer );
 		tried.push( verb );
 	}
+	let input = json!( { "lambda": "lambdas/echo" , "input": { "by": "owner" } } );
+	let job = owner.page( &host , "lambdas.start" , &input );
+	for verb in [ "status" , "result" , "cancel" , "log" , "follow" ] {
+		let verb = format!( "lambdas.{verb}" );
+		let answer = other.page( &host , &verb , &json!( { "id": job[ "job" ] } ) );
+		assert_eq!( answer[ "error" ][ "code" ] , "no_job" , "{verb}: {answer}" );
+	}
+	tried.extend( [
+		"lambdas.status" ,
+		"lambdas.result" ,
+		"lambdas.cancel" ,
+		"lambdas.log" ,
+		"lambdas.follow" ,
+	] );
 	// An ID is there once in a collection, whoever has it.
 	let same = json!( { "collection": "cards" , "id": "mine" , "data": {} } );
 	answers.push( other.page( &host , "docs.create" , &same ) );
@@ -246,7 +260,9 @@ fn every_verb_with_the_ids_of_someone_else() {
 			"collection": "cards" , "mode": "end-to-end" , "number": 1 , "key_number": 1 , "signature": "AAAA" ,
 		} ) ,
 		) ,
-		( "lambdas.call" , calls ) ,
+		( "lambdas.call" , calls.clone() ) ,
+		( "lambdas.start" , calls ) ,
+		( "lambdas.jobs" , json!( {} ) ) ,
 		( "logs.write" , json!( { "message": "owner" } ) ) ,
 		( "people.me" , json!( {} ) ) ,
 		( "host.describe" , json!( {} ) ) ,

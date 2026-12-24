@@ -14,8 +14,9 @@ The host has one fixed set of verbs, like the sandbox runner, and no API version
 | Lambda → host | People | who called me (user, name, picture, groups, role, time zone, instance), can I (permission check), look up users and groups, as far as the caller can see them |
 | Lambda → host | Other | get a secret, get a token or a key for a connected account, notify, log, report progress, save its place in a job, send a stream chunk, was I cancelled, publish to a channel, take, renew and release a lock. For an always-on lambda also: listen on a channel, and say it is still alive |
 | Lambda → host | Public sites | start an update, add a file, a part, a redirect or a file that is in the host, remove, finish now or at a set time, cancel, list what the site has and which updates wait, delete a page from the kept versions. Only for a [site](21-outside-services.md#public-sites) that lists it |
+| Lambda → host | Datasets | start a build, finish it, cancel it. Only for a [dataset](09-data.md#datasets) that names it in `built_by`. Any lambda can ask when a dataset it lists was built |
 | Lambda → helper | On a person’s computer only | list, read, write and delete files in an approved folder, send a request to an approved address, print, read a file from its own package (see [What it can touch](20-on-your-computer.md#what-it-can-touch)) |
-| Lambda → host | Sharing | share and unshare, only for docs in a [collection it writes](09-data.md#collections-that-only-lambdas-write) |
+| Lambda → host | Sharing | share and unshare, and say who may send on the doc’s channel, only for docs in a [collection it writes](09-data.md#collections-that-only-lambdas-write) |
 | API key → host | Most of what a page has | the same doc, file, call, schedule, trigger, sharing, view link, drop box, group, live, history and notification verbs as a page, and who am I (see [API keys and scripts](#api-keys-and-scripts)) |
 | UI page → host | Session and auth | who am I (user, name, picture, groups, role, time zone, instance), sign out, can I (permission check), invite by sign-in link, switch instance; the session key refreshes by itself |
 | UI page → host | Lambdas | the same call verbs as above, limited to the page’s `config.yaml` |
@@ -35,8 +36,8 @@ The host has one fixed set of verbs, like the sandbox runner, and no API version
 | UI page → host | Live | watch a doc, a query or a collection, listen and publish on a channel, presence |
 | UI page → host | Notifications | notify, list mine, mark as read, read and change my own choices, turn this device on or off (the shell asks the person), send a test |
 | UI page → host | Page | read its own config, make a link to a view here or in another app, go to a view (which changes the address), back, forward, hide the shell’s bar, remember small things on this device, report errors to the host logs, open the panel to [report a problem](08-everyday-management.md#reporting-a-problem) |
-| UI page → host | Shell | open a link, save a file to the device, print, copy, share with another app, show a message, ask yes or no, ask for a line of text, take a photo, record, scan a code, get the location, fill the screen (see [What the shell does for a page](04-ui-pages.md#what-the-shell-does-for-a-page)) |
-| UI page → host | Look and text | read the theme and hear when it changes, get a text, add, list and remove shortcuts (see [Look, text and shortcuts](04-ui-pages.md#look-text-and-shortcuts)) |
+| UI page → host | Shell | open a link, save a file to the device, print, copy, share with another app, show a message, ask yes or no, ask for a line of text, take a photo, record, scan a code, get the location, follow it and stop, keep the screen on and let it go, fill the screen (see [What the shell does for a page](04-ui-pages.md#what-the-shell-does-for-a-page)) |
+| UI page → host | Look and text | read the theme and hear when it changes, get a text, say something to a screen reader, add, list and remove shortcuts (see [Look, text and shortcuts](04-ui-pages.md#look-text-and-shortcuts)) |
 
 A UI page is plain files that use these verbs through the host’s client library. The host does not pin a page to any UI framework.
 
@@ -51,10 +52,36 @@ A script on any machine can use the host with an API key, for a person or a serv
 - **Names**: a script has no `config.yaml`, so it names a lambda by its full alias or its UUID.
 - **What it cannot do**: anything that needs a browser or a device. That is connecting an outside account, signing out and switching instance.
 
+### Clients outside the host
+
+Some parts of an app cannot be one of its pages, because they live inside another program: a browser extension, an add-in in a word processor, or a program on a computer. Such a **client** uses the same verbs as a script, with a key that the person gives it by pressing one button.
+
+- **The app lists it** under `clients` in its `config.yaml`, with a name, where it runs, and the lambdas and collections it can use, as a page’s own `config.yaml` does. A client that is on no list cannot ask for a key.
+- **Connecting**: the client asks the host for a short code and opens the host’s address with it. The person signs in if needed, and sees the name of the client, where it runs, the app, what it will reach and the code, which the client shows too. After a yes, the client gets its key, sealed so that nobody on the way can read it. The code works once, within 10 minutes, and nobody ever copies a key by hand.
+- **The key** is for one person, one app, one instance and one client. It reaches what the app lists for the client and never more than the person can, and it never has admin rights. The person sees it in My account and can stop it at any time. It ends after 90 days without use, like a connector key.
+- **From a browser**: the host answers a request from another site only if the request comes from an origin that is listed for a client, and a key is good only from the origins of its own client. It tells the browser so (CORS) for the API at the main address and for nothing else, and never accepts a cookie there.
+- **Where it runs** is one or more of these:
+
+| In `origins` | What it is |
+| --- | --- |
+| `https://addin.example.org` | A web page, such as the panel of an add-in. Its files can be a [public site](21-outside-services.md#public-sites) |
+| `chrome-extension://<id>` | An extension in Chrome or Edge |
+| `moz-extension` | An extension in Firefox, which has another address in every browser. The key is then tied to the address it was made for |
+| `program` | A program or a server that is not in a browser and sends no origin |
+
+- **End-to-end docs** open for it as for any [key that may](10-encryption.md#keys-that-open-end-to-end-docs), with the ticks on the screen where the person says yes. The host’s small library for scripts also runs in a browser, and seals what the client sends.
+- **No host inside another page**: the shell still refuses to be [framed](04-ui-pages.md#the-shell). A client draws its own screen, and opens the app in a tab for the rest.
+
 ## Live updates and channels
 
 - **Watching**: a page can watch one doc, a query or a whole collection, and gets each change as it happens, so a screen with many docs needs only one watch. It only hears about docs the person can read. For end-to-end docs the host sends the sealed change, and the shell opens it and applies the query.
 - **Channels** carry short messages that are not saved, such as who is typing. Each channel belongs to a doc or a group. Whoever can read that doc, or is in that group, can listen. Whoever can write to it can publish. No channel is open to everyone.
+- **On a doc that only lambdas write**, nobody else could publish by that rule. So the lambda says who may, with `can_send`, when it makes or shares the doc: `nobody` (the default), `readers`, or the people and groups it names, who must be able to read the doc. Players of a game can then show each other a card being dragged, or how far they are in a race, several times a second and with no lambda call.
+	- **A message changes nothing.** What counts, such as a move or a result, still goes through the lambda, which checks it. A page treats a message as something to show and never as a fact.
+	- **It goes to everyone who can read the doc**, so nothing hidden belongs in it. The lambda can give one player a doc of their own for that.
+	- A viewer or a view link can listen and never send.
+- **Who sent it** is added to each message by the host, so nobody can speak for someone else.
+- **How many**: one person can send 20 messages a second on a channel. Past that the answer is 429, and the library sends only the newest one of each kind.
 - **Presence** (who is here now) follows the same rule.
 - On an end-to-end doc, the shell seals channel messages with the doc’s key, so the host cannot read them.
 - After a lost connection, a page picks up from the last change it saw. Each event has an ID, and the client library sends the last one back in the standard `Last-Event-ID` header. If too much time has passed, it compares revisions and loads only what changed (see [Coming back](13-offline.md#coming-back)).

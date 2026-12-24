@@ -31,6 +31,9 @@ const Connection = {
 	// twice.
 	RIDES: 60_000,
 	BYTES: "application/octet-stream",
+	// How long nothing can come over a stream before it is broken, in milliseconds. The host
+	// sends something every 20 seconds.
+	QUIET: 45_000,
 	// What may be sent before anybody proved which host this is. Neither says anything
 	// that is worth something elsewhere.
 	UNPROVED: [ "session.me" , "holders.sign_in" ],
@@ -123,6 +126,73 @@ const Connection = {
 		if ( envelope ) return envelope;
 		if ( this.parse( answer.bytes )?.error?.code === "connection_ended" ) return null;
 		return this.unreachable( answer.status );
+	},
+
+	// stream sends a request whose answer more can follow, and tells each of these events. It
+	// gives an envelope: the host's own if that is an error, one with a result when the stream
+	// was complete, and otherwise that the host cannot be reached. Whoever asked can try again,
+	// because such a request changes nothing.
+	async stream( request , tell , signal ) {
+		const quiet = new AbortController();
+		const stop = () => quiet.abort();
+		let timer;
+		const wait = () => { clearTimeout( timer ); timer = setTimeout( stop , this.QUIET ); };
+		signal.addEventListener( "abort" , stop );
+		let attempt = null;
+		try {
+			const connection = await this.ready( null );
+			if ( !connection.trusted ) return Transport.failed( 401 , "key_expired" , "Nobody is signed in in this browser." );
+			attempt = this.attempt( connection );
+			const { number } = attempt;
+			const { id , keys } = connection;
+			const bytes = Crypt.utf8( JSON.stringify( { ...request , request_id: Transport.newId() } ) );
+			const message = Crypt.join( Crypt.uuid( id ) , Crypt.number( number ) , Crypt.seal( keys.toHost , "wire.to-host" , [ id , number ] , bytes ) );
+			wait();
+			const answer = await fetch( "/_host/sealed-stream" , { method: "POST" , headers: { "Content-Type": this.BYTES } , body: message , signal: quiet.signal } );
+			if ( !answer.headers.get( "Content-Type" )?.startsWith( "text/event-stream" ) ) {
+				// Anyone in between can have written it. The next one that is opened knows more.
+				if ( this.parse( new Uint8Array( await answer.arrayBuffer() ) )?.error?.code === "connection_ended" ) this.end( connection );
+				return this.unreachable( answer.status );
+			}
+			// The first one is the answer. Each of the others only opens in its own place, so
+			// none can be left out, changed, or come twice.
+			let next = 0;
+			for await ( const sealed of this.eventsOf( answer.body , wait ) ) {
+				if ( next === 0 ) {
+					const envelope = this.parse( Crypt.open( keys.toShell , "wire.to-shell" , [ id , number ] , sealed ) );
+					if ( !envelope || envelope.error ) return envelope ?? this.unreachable();
+				} else {
+					const event = JSON.parse( new TextDecoder().decode( Crypt.open( keys.toShell , "wire.event" , [ id , number , next ] , sealed ) ) );
+					tell( event );
+					if ( event.kind === "end" ) return { status: 200 , request_id: Transport.newId() , result: {} };
+				}
+				next++;
+			}
+			return this.unreachable();
+		} catch ( error ) {
+			// It broke in the middle, or somebody changed it.
+			return error instanceof NotConnected ? error.envelope : this.unreachable();
+		} finally {
+			clearTimeout( timer );
+			signal.removeEventListener( "abort" , stop );
+			quiet.abort();
+			this.settle( attempt );
+		}
+	},
+
+	// eventsOf gives the bytes of each event of a stream. `hear` is told that something came.
+	async *eventsOf( body , hear ) {
+		const reader = body.pipeThrough( new TextDecoderStream() ).getReader();
+		let text = "";
+		for ( ;; ) {
+			const { done , value } = await reader.read();
+			if ( done ) return;
+			hear();
+			const parts = ( text + value ).split( "\n\n" );
+			text = parts.pop();
+			// The others only say that the line is open.
+			for ( const part of parts ) if ( part.startsWith( "data: " ) ) yield Uint8Array.from( atob( part.slice( 6 ) ) , ( sign ) => sign.charCodeAt( 0 ) );
+		}
 	},
 
 	// pack puts bytes after a message, with the length of the message in front.

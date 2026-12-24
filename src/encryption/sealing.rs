@@ -27,6 +27,8 @@ pub( super ) const LABEL_RECORD: &str = "record";
 pub( super ) const LABEL_DOC_BODY: &str = "doc.body";
 pub( super ) const LABEL_DOC_KEY: &str = "doc.key";
 pub( super ) const LABEL_ACCOUNT_DOC_KEY: &str = "doc.key.account";
+pub( super ) const LABEL_JOB_RESULT: &str = "job.result";
+pub( super ) const LABEL_EVENT: &str = "wire.event";
 const LABEL_DOC_FILES: &str = "doc.files";
 const LABEL_FILE_KEY: &str = "file.key";
 const LABEL_FILE_INFO: &str = "file.info";
@@ -210,6 +212,22 @@ pub fn open_message(
 	sealed: &[ u8 ] ,
 ) -> Result<Vec<u8> , CannotOpen> {
 	open( &key.0 , way.label() , &message_fields( connection , number ) , sealed )
+}
+
+/// Seals one event of the stream that answers a message. The first one has the number 1.
+#[ must_use ]
+pub fn seal_event(
+	key: &MessageKey ,
+	connection: Uuid ,
+	message: u64 ,
+	number: u64 ,
+	event: &[ u8 ] ,
+) -> Vec<u8> {
+	seal( &key.0 , random() , LABEL_EVENT , &event_fields( connection , message , number ) , event )
+}
+
+pub( super ) fn event_fields( connection: Uuid , message: u64 , number: u64 ) -> Vec<u8> {
+	[ connection.as_bytes() , &message.to_be_bytes()[ .. ] , &number.to_be_bytes() ].concat()
 }
 
 fn message_fields( connection: Uuid , number: u64 ) -> Vec<u8> {

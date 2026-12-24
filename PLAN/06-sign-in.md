@@ -19,6 +19,7 @@ No page of an app is public except through a view link or a send link. A [public
 - **Hook, schedule and trigger keys**: the host makes one for each [incoming webhook](21-outside-services.md#incoming-webhooks), [schedule and trigger](17-calls-and-jobs.md#schedules-and-triggers). It never leaves the host.
 - **Endpoint keys**: the host makes one for each call to a [public endpoint](21-outside-services.md#public-endpoints), with nobody behind it. It reaches only what the owner ticked for that endpoint, ends with the call, and never leaves the host.
 - **Connector keys**: an API key that a person makes to connect Claude to one app, for one instance, or that the owner makes for [everything of theirs](21-outside-services.md#one-connector-for-everything).
+- **Client keys**: an API key for a [client outside the host](05-contract.md#clients-outside-the-host), such as a browser extension. The person gives it with a yes on the host’s screen. It is for one app, one instance and one client.
 - **Helper keys**: each linked computer has one. It can only collect the jobs, packages and helper updates for the person who linked it, and send back results. Each job brings its own call key (see [Lambdas on your own computer](20-on-your-computer.md)).
 - API keys are `<scope>.<id>.<secret>`; the host stores only a hash of the secret. One can be allowed to [open end-to-end docs](10-encryption.md#keys-that-open-end-to-end-docs) while a call runs.
 - Sign-in has guessing limits per address and per account.

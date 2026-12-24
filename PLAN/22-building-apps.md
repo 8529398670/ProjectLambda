@@ -23,6 +23,7 @@ A lambda can do one thing or many, because it is [a whole module](02-functions-a
 | Reason to split | For example |
 | --- | --- |
 | Other rights | It uses a secret, an outside site or a collection that the rest does not need |
+| Any site | It has to [fetch from any address](18-sandbox.md#any-public-site), which only a lambda with no docs or secrets may do |
 | Other tools | It needs ffmpeg, and the rest is a small binary |
 | Much more memory or time | It is a long job, and the rest answers in a moment |
 | Another way of running | It is always on, or runs on the person’s computer |
@@ -39,6 +40,7 @@ The `host-app` skill does for apps on the host what go-webserver does for whole 
 
 - **What it knows**: the folder layout, every key in `config.yaml`, the verbs, the rules for pages, when to [combine or split lambdas](#one-lambda-or-several), and when to use a doc, a collection, a job, a schedule or an [always-on lambda](17-calls-and-jobs.md#always-on-lambdas). It also knows when a collection [has to be host-readable](10-encryption.md#which-mode-to-pick), and says so.
 - **For a public site**, it splits pages into files and [shared parts](21-outside-services.md#updating-a-site), so that few changes touch every page. Lists that grow are numbered from the oldest page, so a new post changes only the newest one. It reaches for a [public endpoint](21-outside-services.md#public-endpoints) only when frozen files cannot do it.
+- **For the screen**, it uses the [ready-made pieces](04-ui-pages.md#ready-made-pieces) and draws its own only for what is special about the app, and it adds the [accessibility](04-ui-pages.md#accessibility) tests.
 - **What it copies in**: a working page with a `language.yaml`, and a working lambda in each of Go, Python, JavaScript and Rust. It starts from the Rust one unless there is a reason not to (see [Which language](#which-language)). Each has its `config.yaml`, a sample input for the health check and a test.
 - **What it produces**: the folders in a repo, and the app’s `config.yaml` for the owner to paste in or send by API.
 - **Where it lives**: in the host’s own repo, beside the code it describes. The lists of verbs, keys and error codes in it are made from the host’s code by its build, never typed by hand, so they cannot fall behind.
@@ -58,6 +60,7 @@ The `host-app` skill does for apps on the host what go-webserver does for whole 
 | Things that do not work in the locked frame | `localStorage`, cookies or a service worker |
 | Lists that do not match the code | A verb call that names a lambda or collection the `config.yaml` leaves out |
 | Text | A key the page uses that is not in its `language.yaml` |
+| [Accessibility](04-ui-pages.md#accessibility) | A button, field or picture with no name, or zooming that is blocked |
 
 - Each problem has the file, the line and what to do instead. An error stops the import, and a warning does not. What is only seen in the code of a page or lambda is always a warning, and the import shows the first few of these with the release.
 - It reads the folder as a push would send it, so without what Git ignores. Code in `vendor/` and tests is not looked through.

@@ -33,10 +33,11 @@ use crate::outside::{ Exit , Exits , Whose };
 use crate::people::People;
 use crate::pieces::{ Piece , PieceKind , Ready };
 use crate::room::{ Line , Place };
-use crate::runner::{ End , Limits , Outcome , Runner , Sandbox , Start };
+use crate::runner::{ End , Limits , Outcome , Runner , Sandbox , Start , Stop };
 
-/// How long a sandbox lives at most. The runner ends it then.
-const LIVES: Duration = Duration::from_secs( 24 * 60 * 60 );
+/// How long a sandbox lives at most. The runner ends it then. The longest job has room in it
+/// after the last moment at which it can get one that was ready.
+const LIVES: Duration = Duration::from_secs( 8 * 24 * 60 * 60 );
 
 /// After this long it gets no more calls, so that none is cut short by its end.
 const OLD: Duration = Duration::from_secs( 12 * 60 * 60 );
@@ -44,6 +45,9 @@ const OLD: Duration = Duration::from_secs( 12 * 60 * 60 );
 /// How many accounts could have a full queue at the same time. Each call that waits has a
 /// thread.
 const FULL_QUEUES: usize = 2;
+
+/// How often one that waits looks whether it still should.
+const LOOKS: Duration = Duration::from_millis( 200 );
 
 /// The least memory that a lambda can have.
 const LEAST_MEMORY: u64 = 128 * 1000 * 1000;
@@ -80,6 +84,8 @@ pub struct Ask {
 	pub above: Option<Arc<Step>> ,
 	/// The longest it can wait.
 	pub ends: Instant ,
+	/// Can end the wait earlier.
+	pub stop: Option<Arc<Stop>> ,
 }
 
 /// Why a call gets no sandbox.
@@ -354,6 +360,11 @@ impl Sandboxes {
 		self.what( piece ).memory <= self.usual_memory()
 	}
 
+	/// What a call of this version needs, in bytes.
+	pub( crate ) fn memory_of( &self , piece: &Piece ) -> u64 {
+		self.what( piece ).memory
+	}
+
 	/// How many calls can wait or run at the same time. Each has a thread.
 	#[ must_use ]
 	pub fn most_calls( &self ) -> usize {
@@ -441,10 +452,18 @@ impl Sandboxes {
 		place: Place<Uuid> ,
 		given: &Receiver<Given> ,
 	) -> Result<Given , NoSandbox> {
-		match given.recv_timeout( ask.ends.saturating_duration_since( Instant::now() ) ) {
-			Ok( given ) => return Ok( given ) ,
-			Err( RecvTimeoutError::Disconnected ) => return Err( NoSandbox::Stopped ) ,
-			Err( RecvTimeoutError::Timeout ) => {}
+		loop {
+			let left = ask.ends.saturating_duration_since( Instant::now() );
+			let is_stopped = ask.stop.as_ref().is_some_and( |stop| stop.is_asked() );
+			if left.is_zero() || is_stopped {
+				break;
+			}
+			let wait = if ask.stop.is_some() { left.min( LOOKS ) } else { left };
+			match given.recv_timeout( wait ) {
+				Ok( given ) => return Ok( given ) ,
+				Err( RecvTimeoutError::Disconnected ) => return Err( NoSandbox::Stopped ) ,
+				Err( RecvTimeoutError::Timeout ) => {}
+			}
 		}
 		let mut state = self.lock();
 		if state.waiting.remove( &place.own ).is_some() {
@@ -524,7 +543,7 @@ impl Sandboxes {
 	}
 
 	/// What all sandboxes together may use without the reserve.
-	fn usual_memory( &self ) -> u64 {
+	pub( crate ) fn usual_memory( &self ) -> u64 {
 		self.settings.memory.saturating_sub( self.settings.nested_memory )
 	}
 
@@ -728,7 +747,7 @@ impl Taken {
 	pub fn call(
 		self ,
 		input: Zeroizing<Vec<u8>> ,
-		limits: &Limits ,
+		limits: &Limits<'_> ,
 		stderr: &mut dyn FnMut( &[ u8 ] ) ,
 	) -> Outcome {
 		let Self { mut alive , was_used , ask , what , at , turn , pause: _pause , .. } = self;

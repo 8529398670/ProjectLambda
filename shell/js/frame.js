@@ -6,6 +6,8 @@ const Frame = {
 	// What the page is told at its start, and who answers its requests.
 	greet: null,
 	answer: null,
+	// What ends each request that is not answered yet, by its number.
+	requests: new Map(),
 
 	start() {
 		addEventListener( "message" , ( event ) => this.hear( event ) );
@@ -27,10 +29,17 @@ const Frame = {
 	},
 
 	close() {
+		this.stopAll();
 		this.port?.close();
 		this.element?.remove();
 		Object.assign( this , { element: null , port: null , greet: null , answer: null } );
 		document.body.classList.remove( "has-page" );
+	},
+
+	// stopAll is for when nobody waits for an answer any more.
+	stopAll() {
+		for ( const stop of this.requests.values() ) stop.abort();
+		this.requests = new Map();
 	},
 
 	// hear takes only the page's word that it is ready. A page that loads again
@@ -38,13 +47,21 @@ const Frame = {
 	hear( event ) {
 		if ( !this.element || event.source !== this.element.contentWindow || event.origin !== "null" ) return;
 		if ( event.data?.host !== "ready" ) return;
+		this.stopAll();
 		this.port?.close();
 		const { port1: port , port2: theirs } = new MessageChannel();
-		const answer = this.answer;
+		const { answer , requests } = this;
 		port.onmessage = async ( { data } ) => {
-			if ( typeof data !== "object" || data === null || typeof data.id !== "number" ) return;
+			if ( typeof data !== "object" || data === null ) return;
+			// The page does not need the answer to this one any more.
+			requests.get( data.stop )?.abort();
+			if ( typeof data.id !== "number" ) return;
 			const { id } = data;
-			port.postMessage( { ...await answer( data , ( progress ) => port.postMessage( { id , progress } ) ) , id } );
+			const stop = new AbortController();
+			requests.set( id , stop );
+			const envelope = await answer( data , ( progress ) => port.postMessage( { id , progress } ) , stop.signal );
+			if ( requests.get( id ) === stop ) requests.delete( id );
+			port.postMessage( { ...envelope , id } );
 		};
 		this.port = port;
 		// A locked page has no address that could be named here, so whatever is in

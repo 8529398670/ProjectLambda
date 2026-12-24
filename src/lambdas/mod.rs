@@ -22,6 +22,7 @@ pub use self::keyed::Keyed;
 use crate::apps::Apps;
 use crate::docs::doc_of;
 use crate::encryption::Uuid;
+use crate::jobs::{ InJob , Live };
 use crate::json::Json;
 use crate::log;
 use crate::logs::Logs;
@@ -30,7 +31,7 @@ use crate::people::{ Instance , Member , People , Secrets };
 use crate::pieces::{ LONGEST_CALL , Piece , PieceKind , full_name };
 use crate::runner::Limits;
 use crate::sandboxes::{ Ask , NoSandbox , Sandboxes , Way , Who };
-use crate::wire::{ Call , Failure , Input , Kind , Reach , Registry , Run , Verb };
+use crate::wire::{ Call , Failure , Input , Kind , Reach , Registry , Run , Verb , as_failure };
 
 /// How much of a call's stderr reaches the log: this many bytes and lines.
 const MOST_STDERR: usize = 64_000;
@@ -45,6 +46,9 @@ const AFTER_BUSY: Duration = Duration::from_secs( 2 );
 /// The longest wait before a call that failed runs again.
 const LONGEST_PAUSE: Duration = Duration::from_secs( 60 );
 
+/// How long a job waits for a sandbox at most. There is one much earlier.
+const LONGEST_LINE_WAIT: Duration = Duration::from_secs( 30 * 24 * 60 * 60 );
+
 /// How many calls can wait for that at the same time.
 pub const MOST_PAUSES: usize = 100;
 
@@ -58,7 +62,7 @@ pub struct Settings {
 	pub call_size: u64 ,
 }
 
-/// The `lambdas.*` verbs.
+/// Runs lambdas. What asks for that is in `jobs`.
 pub struct Lambdas {
 	settings: Settings ,
 	people: Arc<People> ,
@@ -80,16 +84,8 @@ impl Lambdas {
 		Self { settings , people , apps , sandboxes , logs , pauses: Pauses::default() }
 	}
 
-	/// Adds the verbs of this module.
+	/// Adds the verb of this module.
 	pub fn register( self: &Arc<Self> , registry: &mut Registry ) {
-		let lambdas = Arc::clone( self );
-		let verb = Verb {
-			name: "lambdas.call" ,
-			callers: &[ Kind::Page , Kind::Lambda ] ,
-			changes: true ,
-			before_setup: false ,
-		};
-		registry.add( verb , move |call , input| lambdas.call( call , input ) );
 		let lambdas = Arc::clone( self );
 		let verb = Verb {
 			name: "secrets.get" ,
@@ -113,8 +109,12 @@ impl Lambdas {
 		Ok( Json::object( [ ( "value" , value.into() ) ] ) )
 	}
 
-	fn call( &self , call: &Call , input: &Input ) -> Result<Json> {
-		let reach = call.reach()?;
+	/// Finds the lambda that an input names, if this caller lists it.
+	///
+	/// # Errors
+	///
+	/// If it does not, or there is none.
+	pub( crate ) fn find( &self , reach: &Reach , input: &Input ) -> Result<Found> {
 		let written = input.text( "lambda" )?;
 		let name = full_name( written , PieceKind::Lambda , Some( &reach.repo ) ).ok_or_else( || {
 			Failure::bad_input( "lambda" , "lambda must be a name such as lambdas/add-card." )
@@ -128,7 +128,39 @@ impl Lambdas {
 			.pieces()
 			.find_in( reach.trial.as_deref() , &name , PieceKind::Lambda )
 			.map_err( |_| Failure::not_found( &format!( "There is no lambda {written}." ) ) )?;
+		Ok( Found { lambda , called: name } )
+	}
 
+	/// How many lambdas can call one another in a row.
+	pub( crate ) fn depth( &self ) -> usize {
+		self.sandboxes.depth()
+	}
+
+	/// What a call of this lambda needs, in bytes.
+	pub( crate ) fn memory_of( &self , lambda: &Piece ) -> u64 {
+		self.sandboxes.memory_of( lambda )
+	}
+
+	/// What all calls outside the reserve can have together, in bytes.
+	pub( crate ) fn usual_memory( &self ) -> u64 {
+		self.sandboxes.usual_memory()
+	}
+
+	/// Finds the live version of a lambda by the name that its caller lists.
+	pub( crate ) fn find_live( &self , called: &str ) -> Result<Found , Failure> {
+		let found = self.apps.pieces().find_in( None , called , PieceKind::Lambda );
+		let lambda =
+			found.map_err( |_| Failure::not_found( &format!( "There is no lambda {called}." ) ) )?;
+		Ok( Found { lambda , called: called.to_owned() } )
+	}
+
+	/// Runs a call, and waits for its end.
+	///
+	/// # Errors
+	///
+	/// Those of the lambda, and all that can keep it from running.
+	pub( crate ) fn call( &self , call: &Call , input: &Input , found: &Found ) -> Result<Json> {
+		let ( reach , Found { lambda , called } ) = ( call.reach()? , found );
 		let longest = Timestamp::now() + LONGEST_CALL;
 		let above = reach.run.as_ref();
 		let ends = [ call.deadline , above.map( |above| above.ends ) ];
@@ -139,8 +171,8 @@ impl Lambdas {
 		let asked = Asked {
 			call ,
 			reach ,
-			lambda: &lambda ,
-			called: &name ,
+			lambda ,
+			called ,
 			instance: &instance ,
 			member ,
 			input ,
@@ -148,6 +180,7 @@ impl Lambdas {
 			action_id: above.map_or( call.action_id , |above| above.action_id ) ,
 			ends: ends.into_iter().flatten().fold( longest , Timestamp::min ) ,
 			is_keyed: reach.is_keyed || input.value( "docs" ).is_some() ,
+			job: None ,
 			said: Mutex::default() ,
 		};
 		let mut tried = 0;
@@ -157,20 +190,79 @@ impl Lambdas {
 				Err( Ended::Before( error ) ) => return Err( error ) ,
 				Err( Ended::Failed( failure ) ) => failure ,
 			};
-			let wait = Duration::from_secs( 1 << tried.min( 6 ) ).min( LONGEST_PAUSE );
+			let wait = pause_after( tried );
 			let goes_on =
 				tried < lambda.retries && !why.is_refusal() && wait < until( asked.ends );
 			if !goes_on || !self.pauses.rest( wait ) {
 				return Err( why.into() );
 			}
 			tried += 1;
-			log!( "[lambda] {} {name} runs again, for the {tried}. time" , asked.request_id );
+			log!( "[lambda] {} {called} runs again, for the {tried}. time" , asked.request_id );
+		}
+	}
+
+	/// Runs the lambda of a job until it gives something, or may not run again.
+	///
+	/// # Errors
+	///
+	/// As `call`. If the job was stopped, the error says nothing about why.
+	pub( crate ) fn run_job( &self , job: &JobRun<'_> ) -> Result<Json , Failure> {
+		let JobRun { live , reach , found , instance , input , .. } = *job;
+		let prepare = || self.people.member_of( reach );
+		let member = prepare().map_err( |error| as_failure( live.id , error ) )?;
+		let call = Call::by_host( Arc::clone( reach ) );
+		let asked = Asked {
+			call: &call ,
+			reach ,
+			lambda: &found.lambda ,
+			called: &found.called ,
+			instance ,
+			member ,
+			input ,
+			request_id: live.id ,
+			action_id: job.action_id ,
+			ends: Timestamp::now() + LONGEST_LINE_WAIT ,
+			is_keyed: reach.is_keyed ,
+			job: Some( job ) ,
+			said: Mutex::default() ,
+		};
+		let mut failed = 0;
+		loop {
+			let why = match self.run( &asked ) {
+				Ok( result ) => return Ok( result ) ,
+				Err( Ended::Before( error ) ) => {
+					let why = as_failure( live.id , error );
+					// It only had no place in the line for a sandbox.
+					if why.code == Failure::too_busy( AFTER_BUSY ).code
+						&& live.stop.rest( AFTER_BUSY )
+					{
+						continue;
+					}
+					return Err( why );
+				}
+				Err( Ended::Failed( failure ) ) => failure ,
+			};
+			let wait = pause_after( failed );
+			let has_time = live.ends().is_none_or( |ends| wait < until( ends ) );
+			let goes_on = failed < found.lambda.retries && !why.is_refusal() && has_time;
+			if !goes_on || !live.stop.rest( wait ) {
+				return Err( why );
+			}
+			failed += 1;
+			log!( "[lambda] {} {} runs again, for the {failed}. time" , live.id , found.called );
 		}
 	}
 
 	/// Runs the lambda once.
 	fn run( &self , asked: &Asked<'_> ) -> Result<Json , Ended> {
-		let Asked { call , reach , lambda , instance , ends , .. } = *asked;
+		let Asked { call , reach , lambda , instance , ends , job , .. } = *asked;
+		let within = match job {
+			Some( job ) => Some( InJob { live: Arc::clone( job.live ) , is_own: true } ) ,
+			None => {
+				let above = reach.run.as_ref().and_then( |run| run.job.as_ref() );
+				above.map( |above| InJob { is_own: false , ..above.clone() } )
+			}
+		};
 		let ask = Ask {
 			what: self.sandboxes.what( lambda ) ,
 			who: Who { account: reach.account , instance: reach.instance , way: Way::Pages } ,
@@ -178,6 +270,7 @@ impl Lambdas {
 			is_keyed: asked.is_keyed ,
 			above: reach.run.as_ref().map( |above| Arc::clone( &above.step ) ) ,
 			ends: Instant::now() + until( ends ) ,
+			stop: within.as_ref().map( |within| Arc::clone( &within.live.stop ) ) ,
 		};
 		let sandbox = self.sandboxes.take( &ask ).map_err( |why| match why {
 			NoSandbox::Busy => Failure::too_busy( AFTER_BUSY ).into() ,
@@ -189,13 +282,20 @@ impl Lambdas {
 		// The device can have been removed in between.
 		drop( reach.ending.hold().ok_or_else( Failure::key_expired )? );
 
-		let ends = ends.min( Timestamp::now() + lambda.timeout );
-		let keyed = self.read_docs( asked )?;
+		let ( ends , keyed ) = if let Some( job ) = job {
+			( ( job.begin )()? , job.keyed.cloned() )
+		} else {
+			let whose = ( lambda.as_ref() , asked.called );
+			let keyed = self.read_docs( asked.action_id , reach , whose , instance , asked.input )?;
+			( ends.min( Timestamp::now() + lambda.timeout ) , keyed.map( Arc::new ) )
+		};
 		let run = Run {
 			request_id: asked.request_id ,
 			action_id: asked.action_id ,
 			ends ,
 			step: sandbox.step() ,
+			page: page_of( reach , job ) ,
+			job: within.clone() ,
 		};
 		let its_reach = reach_of( asked , keyed , run );
 		let ending = its_reach.ending.clone();
@@ -203,17 +303,23 @@ impl Lambdas {
 		// with it.
 		let key = self.people.new_call_key( sandbox.id() , its_reach );
 		let line = self.write_input( asked , ends , &key.reveal() );
-		let limits = Limits { output: self.settings.call_size , time: until( ends ) };
+		let live = within.as_ref().map( |within| &*within.live );
+		let limits = Limits {
+			output: self.settings.call_size ,
+			time: until( ends ) ,
+			stop: live.map( |live| &*live.stop ) ,
+		};
 		let telling = self.sandboxes.exits().tell( sandbox.id() , self.tell( asked ) );
 		let mut stderr = Stderr::default();
-		let mut lines = self.logs.lines( instance , lambda , asked.request_id );
+		let mut lines =
+			self.logs.lines( instance , lambda , asked.request_id , live , !asked.is_keyed );
 		let outcome = sandbox.call( line , &limits , &mut |bytes| {
 			// What a lambda says about docs that only their account can open goes to nobody
 			// else.
 			if !asked.is_keyed {
 				stderr.add( bytes );
-				lines.add( bytes );
 			}
+			lines.add( bytes );
 		} );
 		drop( ( key , telling ) );
 		instance.locks.release_all( &ending );
@@ -223,6 +329,9 @@ impl Lambdas {
 		let read = answer::read( &outcome , &limits , lambda.needs.is_warm ).map_err( |wrong| {
 			if let Some( reason ) = wrong.reason {
 				log!( "[lambda] {} {} {reason}" , asked.request_id , lambda.name );
+				if let Some( live ) = live {
+					live.line( "host" , reason.clone() , None );
+				}
 				if !asked.is_keyed {
 					let said = last.map_or_else(
 						|| reason.clone() ,
@@ -263,19 +372,22 @@ impl Lambdas {
 
 	/// Finds out which end-to-end docs the lambda can open. A page sends their keys, and a
 	/// lambda the IDs of some that it can open itself.
-	fn read_docs( &self , asked: &Asked<'_> ) -> Result<Option<Keyed>> {
-		let Asked { reach , lambda , instance , input , .. } = *asked;
+	///
+	/// # Errors
+	///
+	/// If the account did not allow it, or the lambda does not have such a key itself.
+	pub( crate ) fn read_docs(
+		&self ,
+		action: Uuid ,
+		reach: &Reach ,
+		( lambda , called ): ( &Piece , &str ) ,
+		instance: &Instance ,
+		input: &Input ,
+	) -> Result<Option<Keyed>> {
 		if reach.run.is_none() {
 			let newest = self.people.account_keys( reach.account )?;
-			let read = Keyed::read(
-				asked.action_id ,
-				reach ,
-				( lambda , asked.called ) ,
-				instance ,
-				newest.as_ref() ,
-				input ,
-			);
-			return Ok( read? );
+			let whose = ( lambda , called );
+			return Ok( Keyed::read( action , reach , whose , instance , newest.as_ref() , input )? );
 		}
 		if input.value( "docs" ).is_none() {
 			return Ok( None );
@@ -304,7 +416,8 @@ impl Lambdas {
 
 	/// Writes the one line that a lambda gets.
 	fn write_input( &self , asked: &Asked<'_> , ends: Timestamp , key: &str ) -> Zeroizing<Vec<u8>> {
-		let context = Json::object( [
+		let job = asked.job.map( |job| ( "job" , job.live.for_lambda() ) );
+		let context = [
 			( "lambda" , asked.lambda.name.as_str().into() ) ,
 			( "address" , self.settings.address.as_str().into() ) ,
 			( "key" , key.into() ) ,
@@ -313,7 +426,8 @@ impl Lambdas {
 			( "deadline" , ends.into() ) ,
 			( "caller" , Json::object( asked.member.clone().fields() ) ) ,
 			( "instance" , asked.instance.to_json() ) ,
-		] );
+		];
+		let context = Json::object( context.into_iter().chain( job ) );
 		let nothing = Json::Object( Default::default() );
 		let input = asked.input.value( "input" ).unwrap_or( &nothing );
 		Zeroizing::new( format!( "{{\"input\":{input},\"context\":{context}}}\n" ).into_bytes() )
@@ -335,8 +449,33 @@ struct Asked<'a> {
 	ends: Timestamp ,
 	/// Whether anything in it can come from end-to-end docs.
 	is_keyed: bool ,
+	/// The job that this runs for.
+	job: Option<&'a JobRun<'a>> ,
 	/// What a check says when it fails.
 	said: Mutex<String> ,
+}
+
+/// A lambda, and the name that its caller lists it by.
+pub( crate ) struct Found {
+	pub lambda: Arc<Piece> ,
+	pub called: String ,
+}
+
+/// What it takes to run a job.
+#[ derive( Clone , Copy ) ]
+pub( crate ) struct JobRun<'a> {
+	pub live: &'a Arc<Live> ,
+	/// That of whoever started it.
+	pub reach: &'a Arc<Reach> ,
+	/// The page that all of it began with.
+	pub page: Uuid ,
+	pub found: &'a Found ,
+	pub instance: &'a Arc<Instance> ,
+	pub input: &'a Input ,
+	pub action_id: Uuid ,
+	pub keyed: Option<&'a Arc<Keyed>> ,
+	/// Is called each time it has a sandbox, and says until when it can run.
+	pub begin: &'a dyn Fn() -> Result<Timestamp> ,
 }
 
 /// Why a run gave no result.
@@ -374,6 +513,17 @@ impl Pauses {
 	}
 }
 
+/// How long a lambda rests that has failed, by how often it has before.
+fn pause_after( failed: u32 ) -> Duration {
+	Duration::from_secs( 1 << failed.min( 6 ) ).min( LONGEST_PAUSE )
+}
+
+/// The page that a call began with.
+fn page_of( caller: &Reach , job: Option<&JobRun<'_>> ) -> Uuid {
+	let above = caller.run.as_ref().map( |run| run.page );
+	job.map( |job| job.page ).or( above ).unwrap_or( caller.piece )
+}
+
 /// How long it is until then.
 fn until( time: Timestamp ) -> Duration {
 	Duration::try_from( time.duration_since( Timestamp::now() ) ).unwrap_or_default()
@@ -381,7 +531,7 @@ fn until( time: Timestamp ) -> Duration {
 
 /// What a lambda reaches: the collections it lists, and those its caller reached. Where both
 /// have one, the wider access counts. The lambdas and secrets are only its own.
-fn reach_of( asked: &Asked<'_> , keyed: Option<Keyed> , run: Run ) -> Reach {
+fn reach_of( asked: &Asked<'_> , keyed: Option<Arc<Keyed>> , run: Run ) -> Reach {
 	let ( lambda , caller ) = ( asked.lambda , asked.reach );
 	let mut collections = caller.collections.clone();
 	for ( name , access ) in &lambda.collections {
@@ -400,7 +550,7 @@ fn reach_of( asked: &Asked<'_> , keyed: Option<Keyed> , run: Run ) -> Reach {
 		secrets: lambda.secrets.clone() ,
 		run: Some( run ) ,
 		is_keyed: asked.is_keyed ,
-		keyed: keyed.map( Arc::new ) ,
+		keyed ,
 		ending: caller.ending.below() ,
 	}
 }

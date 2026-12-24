@@ -142,6 +142,7 @@ impl Setup {
 			is_keyed: false ,
 			above: None ,
 			ends: Instant::now() + LONG ,
+			stop: None ,
 		}
 	}
 
@@ -149,7 +150,7 @@ impl Setup {
 	fn call( &self , ask: &Ask , input: &str ) -> Result<Uuid , NoSandbox> {
 		let taken = self.all.take( ask )?;
 		let id = taken.id();
-		let limits = Limits { output: 100 , time: LONG };
+		let limits = Limits { output: 100 , time: LONG , stop: None };
 		let _ = taken.call( Zeroizing::new( input.as_bytes().to_vec() ) , &limits , &mut |_| {} );
 		Ok( id )
 	}
@@ -434,7 +435,7 @@ fn chain( setup: &Setup , ask: &Ask , rest: usize ) -> Result<() , NoSandbox> {
 	if rest > 0 {
 		chain( setup , &Ask { above: Some( taken.step() ) , ..ask.clone() } , rest - 1 )?;
 	}
-	let limits = Limits { output: 100 , time: LONG };
+	let limits = Limits { output: 100 , time: LONG , stop: None };
 	let _ = taken.call( Zeroizing::new( b"1".to_vec() ) , &limits , &mut |_| {} );
 	Ok( () )
 }

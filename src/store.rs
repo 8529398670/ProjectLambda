@@ -69,6 +69,11 @@ pub const RETRY_TIMES: Bucket = Bucket( "retry_times" );
 /// Which numbers no lock has had yet.
 pub const LOCK_NUMBERS: Bucket = Bucket( "lock_numbers" );
 
+/// What is known of each job, besides its input and its result.
+pub const JOBS: Bucket = Bucket( "jobs" );
+/// Those two, by the job.
+pub const JOB_DATA: Bucket = Bucket( "job_data" );
+
 // The buckets of the logs.
 pub const LINES: Bucket = Bucket( "lines" );
 /// How much each page and lambda wrote on each day.
@@ -101,7 +106,7 @@ pub const HOST_BUCKETS: [ Bucket; 17 ] = [
 	IMAGES ,
 ];
 /// Every bucket of an instance's database. The values in `DOC_BODY` are no records.
-pub const INSTANCE_BUCKETS: [ Bucket; 12 ] = [
+pub const INSTANCE_BUCKETS: [ Bucket; 14 ] = [
 	COLLECTIONS ,
 	DOC_META ,
 	DOC_BODY ,
@@ -114,6 +119,8 @@ pub const INSTANCE_BUCKETS: [ Bucket; 12 ] = [
 	RETRY_KEYS ,
 	RETRY_TIMES ,
 	LOCK_NUMBERS ,
+	JOBS ,
+	JOB_DATA ,
 ];
 
 /// The host's own database in the data folder.

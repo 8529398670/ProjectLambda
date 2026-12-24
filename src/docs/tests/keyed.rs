@@ -68,6 +68,9 @@ impl Docs3 {
 			secrets: BTreeSet::new() ,
 			retries: 0 ,
 			keep_logs: Duration::ZERO ,
+			jobs_only: false ,
+			max_run: Duration::ZERO ,
+			keep_results: Duration::ZERO ,
 			timeout: Duration::from_secs( 1 ) ,
 			needs: Needs {
 				is_warm: false ,

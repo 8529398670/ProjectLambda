@@ -80,7 +80,7 @@ def make_config( folder , more ):
 def run_host( folder , apps ):
 	"""Starts the host, which sees the folder with the repos as /tests."""
 	docker(
-		"run" , "--detach" , "--name" , NAME , "--init" , "--stop-timeout" , "20" ,
+		"run" , "--detach" , "--name" , NAME , "--init" , "--stop-timeout" , "45" ,
 		"--publish" , f"127.0.0.1:{PORT}:{PORT}" ,
 		"--volume" , f"{folder}:/app/config:ro" , "--volume" , f"{apps}:/tests:ro" ,
 		"--volume" , f"{DATA}:/app/data" ,

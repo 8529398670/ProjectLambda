@@ -16,6 +16,8 @@ pub enum Body {
 		/// How many bytes are still to come. The other side is told before.
 		left: u64 ,
 	} ,
+	/// What comes as it happens. Nobody knows how much that will be.
+	Events( Receiver<Bytes> ) ,
 }
 
 impl Default for Body {
@@ -49,6 +51,9 @@ impl HyperBody for Body {
 	) -> Poll<Option<io::Result<Frame<Bytes>>>> {
 		match self.get_mut() {
 			Self::Whole( parts ) => Poll::Ready( parts.pop().map( |part| Ok( Frame::data( part ) ) ) ) ,
+			Self::Events( events ) => {
+				events.poll_recv( context ).map( |event| event.map( |event| Ok( Frame::data( event ) ) ) )
+			}
 			Self::Stream { left: 0 , .. } => Poll::Ready( None ) ,
 			Self::Stream { pieces , left } => pieces.poll_recv( context ).map( |piece| {
 				// Whoever reads the file has given up. An end here would look like the real one.
@@ -66,9 +71,12 @@ impl HyperBody for Body {
 	}
 
 	fn size_hint( &self ) -> SizeHint {
-		SizeHint::with_exact( match self {
-			Self::Whole( parts ) => parts.iter().map( |part| part.len() as u64 ).sum() ,
-			Self::Stream { left , .. } => *left ,
-		} )
+		match self {
+			Self::Whole( parts ) => {
+				SizeHint::with_exact( parts.iter().map( |part| part.len() as u64 ).sum() )
+			}
+			Self::Stream { left , .. } => SizeHint::with_exact( *left ) ,
+			Self::Events( _ ) => SizeHint::default() ,
+		}
 	}
 }

@@ -19,6 +19,7 @@ use projectlambda::control::{ Command , RepoStatus , Status };
 use projectlambda::disk::Space;
 use projectlambda::docs::{ self , Docs };
 use projectlambda::encryption::HostKeys;
+use projectlambda::jobs::{ self , Jobs };
 use projectlambda::json::Json;
 use projectlambda::lambdas::{ self , Lambdas };
 use projectlambda::locks::{ LockVerbs , MOST_WAITING };
@@ -343,6 +344,17 @@ fn serve() -> Result<()> {
 	people.register( &mut registry );
 	apps.register( &mut registry );
 	lambdas.register( &mut registry );
+	let jobs_settings = jobs::Settings {
+		note_size: settings.note_size ,
+		longest: settings.longest_job ,
+		storage: settings.people.storage ,
+		running: settings.people.running ,
+		queue: settings.people.queue ,
+		space: space.clone() ,
+	};
+	let jobs =
+		Jobs::open( jobs_settings , Arc::clone( &people ) , Arc::clone( &lambdas ) , Arc::clone( &logs ) )?;
+	jobs.register( &mut registry );
 	logs.register( Arc::clone( &people ) , &mut registry );
 	LockVerbs { people: Arc::clone( &people ) , last: settings.locks_last }.register( &mut registry );
 	let limits = Limits {
@@ -428,12 +440,15 @@ fn serve() -> Result<()> {
 		) );
 		// From here on a new version can go live, because lambdas can use the host.
 		let releasing = engine.start()?;
-		let at_once = Arc::clone( &sandboxes );
+		jobs.begin();
+		let ( at_once , first ) = ( Arc::clone( &sandboxes ) , Arc::clone( &jobs ) );
 		let server = Server::new( settings , dispatcher , connection_key , files , apps );
 		Arc::new( server.with_engine( Arc::clone( &engine ) ) )
-			.serve( listener , stopped( stop , move || at_once.stop() ) )
+			.serve( listener , stopped( stop , move || first.stop() , move || at_once.stop() ) )
 			.await;
-		// Lambdas can use the host until the last call has ended.
+		// Lambdas can use the host until the last call has ended. Jobs have longer for that than
+		// the calls that someone waits for.
+		tokio::task::spawn_blocking( move || jobs.wait() ).await?;
 		engine.stop();
 		sandboxes.stop();
 		drop( releasing );
@@ -447,10 +462,11 @@ fn serve() -> Result<()> {
 	Ok( () )
 }
 
-/// Ends at the first signal, so that the host stops cleanly. A second one stops it
-/// at once, after `at_once`.
+/// Ends at the first signal, after `first`, so that the host stops cleanly. A second one stops
+/// it at once, after `at_once`.
 async fn stopped(
 	[ mut interrupt , mut terminate ]: [ Signal; 2 ] ,
+	first: impl FnOnce() ,
 	at_once: impl FnOnce() + Send + 'static ,
 ) {
 	async fn either( one: &mut Signal , other: &mut Signal ) {
@@ -461,6 +477,7 @@ async fn stopped(
 	}
 	either( &mut interrupt , &mut terminate ).await;
 	log!( "[stop] finishing open requests" );
+	first();
 	tokio::spawn( async move {
 		either( &mut interrupt , &mut terminate ).await;
 		at_once();

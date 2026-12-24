@@ -3,18 +3,22 @@
 
 use std::sync::atomic::{ AtomicBool , Ordering };
 use std::sync::{ Arc , OnceLock };
-use std::time::Duration;
+use std::time::{ Duration , Instant };
 
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
 use bytes::Bytes;
 use hyper::Request;
 use hyper::body::Incoming;
 use hyper::header::{ CONTENT_TYPE , HeaderValue , ORIGIN , USER_AGENT };
+use tokio::sync::mpsc::{ Receiver , Sender , channel };
 use tokio::task::spawn_blocking;
+use tokio::time::timeout;
 
 use super::api::Copies;
 use super::body::Body;
 use super::{ Response , Server , api };
-use crate::connection::{ Answer , Outside };
+use crate::connection::{ Answer , Events , Outside };
 use crate::encryption::BODY_GROWS;
 use crate::log;
 use crate::room::{ Held , HeldBytes , Seat , Share };
@@ -26,6 +30,27 @@ pub const SEALED_PATH: &str = "/_host/sealed";
 /// The same, with a piece of a file after the message.
 pub const BYTES_PATH: &str = "/_host/sealed-bytes";
 
+/// The same, but after the answer there can be more: what happens in a job, as it happens. Every
+/// part of it is an event of its own, in Base64.
+pub const STREAM_PATH: &str = "/_host/sealed-stream";
+
+/// How many streams one session can have open.
+pub const MOST_STREAMS: usize = 6;
+
+/// How long to wait before another one is tried, if a session has that many.
+const NO_STREAM: Duration = Duration::from_secs( 5 );
+
+/// How often something goes over a stream in which nothing happens. Whatever is in between would
+/// close it otherwise.
+const SIGN_OF_LIFE: Duration = Duration::from_secs( 20 );
+
+/// How long a browser can leave what was sent to it.
+const LONGEST_REST: Duration = Duration::from_secs( 60 );
+
+/// The last thing in a stream that is complete. Without it, the browser comes back for the rest.
+const END: &str = r#"{"kind":"end"}"#;
+
+const EVENTS: &str = "text/event-stream";
 const BYTES: &str = "application/octet-stream";
 
 /// How many bytes say how long the message before a piece is.
@@ -38,6 +63,11 @@ const CONNECT_LIMIT: u64 = 4096;
 /// to say in a sealed answer that a request is too big. The shell knows the size and
 /// does not send one.
 const SEALED_ROOM: u64 = 128 * 1024;
+
+/// Whether sealed messages go to this path.
+pub fn is_sealed( path: &str ) -> bool {
+	[ SEALED_PATH , BYTES_PATH , STREAM_PATH ].contains( &path )
+}
 
 impl Server {
 	pub( super ) fn host_key( &self ) -> Response {
@@ -73,9 +103,10 @@ impl Server {
 
 	/// Answers a sealed message. The HTTP status says nothing about what is in it.
 	///
-	/// At one of the two addresses a piece of a file can come with it, and with its answer. The
+	/// At one of the addresses a piece of a file can come with it, and with its answer. The
 	/// length of the message is in front then, in four bytes. The piece is sealed for whoever can
-	/// open the file, so the connection does not seal it again.
+	/// open the file, so the connection does not seal it again. At another one the answer is the
+	/// first event of a stream.
 	pub( super ) async fn sealed(
 		self: Arc<Self> ,
 		visitor: String ,
@@ -87,6 +118,7 @@ impl Server {
 			( Arc::clone( &self ) , self.read_cookie( request.headers() ) , site.clone() );
 		let ( is_known , one ) = ( AtomicBool::new( true ) , OnceLock::new() );
 		let has_bytes = request.uri().path() == BYTES_PATH;
+		let is_stream = request.uri().path() == STREAM_PATH;
 		let copies = if has_bytes { Copies::One } else { Copies::Two };
 		let piece = self.settings.piece_size + BODY_GROWS as u64;
 		let limit = async |start: &[ u8 ]| {
@@ -121,6 +153,11 @@ impl Server {
 			( body , None )
 		};
 		let one = one.into_inner().flatten();
+		// A new connection has no session yet, and nothing can follow its first message.
+		let known = one.as_ref().filter( |_| is_stream );
+		let stream = known.map( |one| Arc::clone( &one.streams ).try_acquire_owned() );
+		let wait = wait.or_else( || matches!( stream , Some( Err( _ ) ) ).then_some( NO_STREAM ) );
+		let stream = stream.and_then( Result::ok );
 		let turn = match one.clone() {
 			Some( one ) => Some( self.turn_of( one ).await ) ,
 			None => None ,
@@ -136,6 +173,7 @@ impl Server {
 			take_try: Some( self.count_tries( visitor ) ) ,
 			part: one.map( |one| one.part ) ,
 			seat: seat.clone() ,
+			can_follow: stream.is_some() ,
 		};
 		let server = Arc::clone( &self );
 		match spawn_blocking( move || {
@@ -146,8 +184,13 @@ impl Server {
 		} )
 		.await
 		{
-			Ok( Answer::Sealed { body , set_cookie , held , piece } ) => {
-				let mut response = if has_bytes {
+			Ok( Answer::Sealed { body , set_cookie , held , piece , events } ) => {
+				let mut response = if is_stream {
+					let first = event_of( &body );
+					let ( sender , receiver ) = channel( 1 );
+					tokio::spawn( send_events( first , events , sender , ( stream , held ) ) );
+					events_of( receiver )
+				} else if has_bytes {
 					let length = u32::try_from( body.len() ).unwrap_or( u32::MAX ).to_be_bytes();
 					let body = Bytes::from_owner( HeldBytes { bytes: body , held } );
 					let piece = piece.map( Bytes::from_owner ).unwrap_or_default();
@@ -164,6 +207,53 @@ impl Server {
 				api::failed( Failure::host_failed() )
 			}
 		}
+	}
+}
+
+/// Writes one sealed part of a stream.
+fn event_of( sealed: &[ u8 ] ) -> String {
+	format!( "data: {}\n\n" , STANDARD.encode( sealed ) )
+}
+
+fn events_of( events: Receiver<Bytes> ) -> Response {
+	let mut response = Response::new( Body::Events( events ) );
+	response.headers_mut().insert( CONTENT_TYPE , HeaderValue::from_static( EVENTS ) );
+	response
+}
+
+/// Sends the answer and then every event, until there will be no more, nobody listens any more,
+/// or the host stops. `_kept` goes with the stream.
+async fn send_events(
+	first: String ,
+	events: Option<Events> ,
+	sender: Sender<Bytes> ,
+	_kept: impl Send ,
+) {
+	let send = async |text: String| {
+		timeout( LONGEST_REST , sender.send( text.into() ) ).await.is_ok_and( |sent| sent.is_ok() )
+	};
+	if !send( first ).await {
+		return;
+	}
+	let Some( mut events ) = events else { return };
+	let mut sent = Instant::now();
+	while !events.follower.is_cut() && !sender.is_closed() {
+		let ( found , is_end ) = events.follower.take();
+		let end = is_end.then( || END.to_owned() );
+		let new: String =
+			found.into_iter().chain( end ).map( |event| event_of( &events.seal( &event ) ) ).collect();
+		if !new.is_empty() {
+			if !send( new ).await || is_end {
+				return;
+			}
+			sent = Instant::now();
+		} else if sent.elapsed() >= SIGN_OF_LIFE {
+			if !send( ":\n\n".to_owned() ).await {
+				return;
+			}
+			sent = Instant::now();
+		}
+		events.follower.wait().await;
 	}
 }
 

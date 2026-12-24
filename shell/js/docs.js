@@ -17,6 +17,10 @@ const Docs = {
 	MOST: 500,
 	USUAL: 100,
 	MOST_OPENED: 10_000,
+	// The verbs that run a lambda. The host can do these again.
+	CALLS: new Set( [ "lambdas.call" , "lambdas.start" ] ),
+	// How many docs a job can be found by.
+	MOST_ABOUT: 100,
 	// How long after it was signed a lambda can start with a permit, in milliseconds.
 	PERMIT_FOR: 24 * 60 * 60 * 1000,
 
@@ -31,10 +35,10 @@ const Docs = {
 		this.writing += changes;
 		try {
 			const input = this.read( request.input );
-			const result = await this[ request.verb === "lambdas.call" ? "call" : "run" ]( page , { ...request , input } );
+			const result = await this[ this.CALLS.has( request.verb ) ? "call" : "run" ]( page , { ...request , input } );
 			return "result" in result ? { status: 200 , request_id: Transport.newId() , result: result.result } : result.envelope;
 		} catch ( error ) {
-			return this.failed( page , error , !changes || request.verb === "lambdas.call" );
+			return this.failed( page , error , !changes || this.CALLS.has( request.verb ) );
 		} finally {
 			this.writing -= changes;
 		}
@@ -103,6 +107,8 @@ const Docs = {
 		const lambda = page.lambdas.find( ( one ) => one.name === full );
 		if ( !lambda ) throw this.failure( 403 , "not_listed" , `This page or lambda does not list ${name}.` , { name } );
 		const parts = Fields.list( input , "docs" ).map( ( part ) => this.readPart( page , lambda , part ) );
+		// A job can be found again by the docs that it is for.
+		rest.about ??= parts.flatMap( ( { collection , ids } ) => [ ...ids ?? [] ].map( ( id ) => ( { collection: collection.name , id } ) ) ).slice( 0 , this.MOST_ABOUT );
 		const closed = [];
 		// The host opens the others by itself.
 		for ( const part of parts ) if ( !await this.isPlain( page , part.collection ) ) closed.push( part );

@@ -31,6 +31,7 @@ use crate::encryption::{
 	BODY_GROWS , FileKey , FilesKey , Uuid , WRAPPED_KEY_SIZE , hash_piece , open_file_info ,
 	seal_file_info , unwrap_file_key , wrap_file_key ,
 };
+use crate::jobs::size_of as size_of_jobs;
 use crate::json::Json;
 use crate::log;
 use crate::people::{ Instance , People };
@@ -176,9 +177,8 @@ impl Attached {
 		if self.people.member_of( reach )?.is_owner() {
 			return Ok( None );
 		}
-		let all = tx.all::<Record>( FILES )?.into_iter();
-		let own = all.filter( |( id , one )| one.account == reach.account && id != but.as_bytes() );
-		let used = own.map( |( _ , one )| one.size ).sum();
+		let files = size_without( tx , reach.account , Some( but ) )?;
+		let used = files + size_of_jobs( tx , reach.account )?;
 		Ok( Some( self.settings.storage.saturating_sub( used ) ) )
 	}
 
@@ -681,6 +681,22 @@ impl Attached {
 			Ok( () )
 		} )
 	}
+}
+
+/// What the files of an account take, in bytes.
+///
+/// # Errors
+///
+/// Those of the disk.
+pub( crate ) fn size_of_files( tx: &Tx , account: Uuid ) -> Result<u64> {
+	size_without( tx , account , None )
+}
+
+fn size_without( tx: &Tx , account: Uuid , but: Option<Uuid> ) -> Result<u64> {
+	let all = tx.all::<Record>( FILES )?.into_iter();
+	let is_other = |id: &[ u8 ]| but.is_none_or( |but| id != but.as_bytes() );
+	let own = all.filter( |( id , one )| one.account == account && is_other( id ) );
+	Ok( own.map( |( _ , one )| one.size ).sum() )
 }
 
 /// Runs until the module is gone.

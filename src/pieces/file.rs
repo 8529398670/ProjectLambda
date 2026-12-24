@@ -16,27 +16,27 @@ use crate::yaml::{ self , Problem };
 
 /// Every setting of a page or a lambda that this host does not have yet. Whoever
 /// wrote one counts on it, so it is a mistake and not a warning.
-const NOT_YET: [ &str; 13 ] = [
+const NOT_YET: [ &str; 10 ] = [
 	"browser" ,
 	"wasm" ,
 	"accounts" ,
-	"jobs_only" ,
 	"undo" ,
-	"max_run" ,
 	"runner" ,
 	"runs_on" ,
 	"computer" ,
 	"wait_for_computer" ,
 	"input" ,
 	"output" ,
-	"keep_results" ,
 ];
 
 /// The longest a call may take. Cloudflare waits only a little longer.
 pub( crate ) const LONGEST_CALL: Duration = Duration::from_secs( 100 );
 
+/// How long a job may run if its lambda says nothing.
+const USUAL_JOB: Duration = Duration::from_secs( 15 * 60 );
+
 /// What only a lambda can have. The defaults of a repo can have it for its lambdas.
-const FOR_LAMBDAS: [ &str; 13 ] = [
+const FOR_LAMBDAS: [ &str; 14 ] = [
 	"secrets" ,
 	"retries" ,
 	"run" ,
@@ -50,6 +50,7 @@ const FOR_LAMBDAS: [ &str; 13 ] = [
 	"jobs_only" ,
 	"undo" ,
 	"max_run" ,
+	"keep_results" ,
 ];
 
 /// What a page or a lambda says about itself.
@@ -65,6 +66,12 @@ pub( crate ) struct Declared {
 	/// How many times a call that failed runs again.
 	pub retries: u32 ,
 	pub timeout: Duration ,
+	/// Whether every call is a job.
+	pub jobs_only: bool ,
+	/// How long one job may run.
+	pub max_run: Duration ,
+	/// How long the result of a job is kept.
+	pub keep_results: Duration ,
 	/// How long what it wrote to the logs is kept.
 	pub keep_logs: Duration ,
 	pub needs: Needs ,
@@ -216,6 +223,7 @@ pub( super ) fn parse(
 	let mut secrets = BTreeSet::new();
 	let mut retries = 0;
 	let mut timeout = LONGEST_CALL;
+	let ( mut jobs_only , mut max_run , mut keep_results ) = ( false , USUAL_JOB , 7 * DAY );
 	let mut needs = Needs::default();
 	match kind {
 		PieceKind::Page => {
@@ -275,6 +283,11 @@ pub( super ) fn parse(
 			}
 			timeout =
 				top.duration( "timeout" , LONGEST_CALL , Duration::from_secs( 1 ) , LONGEST_CALL );
+			jobs_only = top.flag( "jobs_only" , false );
+			// The host has a limit of its own, which can be less.
+			max_run = top.duration( "max_run" , USUAL_JOB , Duration::from_secs( 1 ) , 7 * DAY );
+			keep_results =
+				top.duration( "keep_results" , 7 * DAY , Duration::from_secs( 60 ) , 3650 * DAY );
 		}
 	}
 	top.finish();
@@ -288,6 +301,9 @@ pub( super ) fn parse(
 				secrets ,
 				retries ,
 				timeout ,
+				jobs_only ,
+				max_run ,
+				keep_results ,
 				keep_logs ,
 				needs ,
 				shared ,
