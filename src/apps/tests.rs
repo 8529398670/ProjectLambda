@@ -273,7 +273,10 @@ fn opening_a_page() {
 	assert_eq!( opened[ "instance" ] , instance );
 	let parts = [ "base" , "page" , "view" ].map( |name| opened[ name ].as_str().unwrap() );
 	assert_eq!( parts , [ "/todo" , "/" , "/card/k7" ] );
-	assert_eq!( opened[ "text" ] , json!( { "title": "Start" , "board.add": "Add a card" } ) );
+	assert_eq!(
+		opened[ "text" ] ,
+		json!( { "title": "Start" , "board.add": "Add a card" , "shortcuts.add": "Add a card" , "shortcuts.search": "Search" } )
+	);
 	assert_eq!( opened[ "me" ][ "time_zone" ] , "America/Los_Angeles" );
 	let key = opened[ "key" ].as_str().unwrap();
 	assert!( key.starts_with( &format!( "{home}." ) ) );

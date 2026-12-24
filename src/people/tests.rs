@@ -133,8 +133,8 @@ fn from_the_first_link_to_a_restart() {
 	// The browser is closed before setup is finished. A new link carries on.
 	let mut owner = host.set_up();
 	let me = owner.send( &host , "session.me" , &none ).unwrap();
-	let want =
-		json!( { "name": "Sam" , "role": "owner" , "setup_done": true , "csrf": owner.csrf } );
+	let look = json!( { "theme": "" , "themes": [] , "of_host": {} } );
+	let want = json!( { "name": "Sam" , "role": "owner" , "setup_done": true , "look": look , "csrf": owner.csrf } );
 	assert_eq!( me , want );
 	assert_eq!( [ PEOPLE , ACCOUNTS , INSTANCES ].map( |bucket| host.count( bucket ) ) , [ 1 , 1 , 1 ] );
 
@@ -415,4 +415,36 @@ fn a_broken_instance_stops_the_start() {
 	let record: Option<instances::Record> =
 		host.people.database.view( |tx| tx.get( INSTANCES , id.as_bytes() ) ).unwrap();
 	assert_eq!( record.unwrap().short_name , "lab" );
+}
+
+#[ test ]
+fn a_look_is_there_on_every_device() {
+	let folder = TempDir::new().unwrap();
+	let host = Host::open( &folder );
+	let mut first = host.set_up();
+	let theme = json!( {
+		"id": "mine" , "name": "Mine" , "mode": "dark" , "accent": "#8c7cff" , "second": "#ffb86b" ,
+	} );
+	first.send( &host , "look.save" , &json!( { "theme": "mine" , "themes": [ theme ] } ) ).unwrap();
+	let app = Uuid::random();
+	let shortcut = |id: &str , keys: Option<&str>| json!( { "app": app.to_string() , "id": id , "keys": keys } );
+	first.send( &host , "shortcuts.save" , &shortcut( "new" , Some( "n" ) ) ).unwrap();
+	first.send( &host , "shortcuts.save" , &shortcut( "find" , Some( "" ) ) ).unwrap();
+	first.send( &host , "shortcuts.save" , &shortcut( "new" , None ) ).unwrap();
+	first.send( &host , "shortcuts.save" , &json!( { "id": "list" , "keys": "Mod+k" } ) ).unwrap();
+
+	let mut second = host.signed_in();
+	let look = second.send( &host , "session.me" , &json!( {} ) ).unwrap()[ "look" ].clone();
+	assert_eq!( look[ "theme" ] , "mine" );
+	assert_eq!( look[ "themes" ][ 0 ][ "accent" ] , "#8c7cff" );
+	assert_eq!( look[ "of_host" ] , json!( { "list": "Mod+k" } ) );
+	let instance = host.people.instances().into_iter().next().unwrap();
+	let owner = host.people.database.view( |tx| Ok( find_owner( tx )?.unwrap().0 ) ).unwrap();
+	let account = host.people.member( owner , instance.id ).unwrap().unwrap().id;
+	let look = host.people.look_of( account , Some( app ) ).unwrap().to_string();
+	assert!( look.contains( r#""of_app":{"find":""}"# ) , "{look}" );
+
+	let many = ( 0..41 ).map( |at| json!( { "id": format!( "t{at}" ) , "name": "T" , "mode": "light" , "accent": "#000000" , "second": "#000000" } ) );
+	let many = json!( { "themes": many.collect::<Vec<_>>() } );
+	assert_eq!( code( first.send( &host , "look.save" , &many ) ) , "bad_input" );
 }

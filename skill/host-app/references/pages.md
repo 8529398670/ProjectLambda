@@ -12,7 +12,7 @@ pages/notes/
   vendor/         code of others, with its license named in the README
 ```
 
-It runs in a locked frame inside the host's shell, which draws the bar with the app's name, the way home and the account. A page draws none of that.
+It runs in a locked frame inside the host's shell, which draws the bar: Home, back, forward, the app's name, and a menu with the shortcuts, the look and the account. A page draws none of that. One that needs the whole window calls `host.bar.hide()`, and then has buttons of its own for `host.back()` and `host.forward()`.
 
 ## What does not work in the frame
 
@@ -43,7 +43,7 @@ host.on( "view" , show );
 await show();
 ```
 
-After `host.ready` there are `host.view` (such as `/note/k7`), `host.me` (`id`, `name`, `role`, `time_zone`), `host.app` and `host.instance`.
+After `host.ready` there are `host.view` (such as `/note/k7`), `host.me` (`id`, `name`, `role`, `time_zone`), `host.app`, `host.instance` and `host.theme`.
 
 ## Docs
 
@@ -125,14 +125,36 @@ Every function throws a `host.Error` with `code`, `status`, `source` (`host`, `l
 
 `language.yaml` has groups of texts. An element with `data-i18n="list.add"` gets its text by itself, and `host.text( "list.counted" , { notes: 3 } )` gives one with `{notes}` filled in. A label for a button that has only an icon is set in the script, with `setAttribute( "aria-label" , host.text( … ) )`.
 
+## Shortcuts
+
+```js
+await host.shortcuts.add( { id: "add" , keys: "n" , run: () => add() } );        // the name is shortcuts.add in language.yaml
+await host.shortcuts.add( { id: "search" , keys: [ "/" , "Mod+k" ] , run: () => search.focus() } );
+```
+
+- **Keys** are written as `n`, `?`, `Escape`, `Alt+ArrowUp` or `Mod+Shift+k`, where `Mod` is Cmd on a Mac and Ctrl elsewhere. While someone types in a field, only those with `Mod` and `Escape` count, and none does while a dialog is open.
+- **The host has** `?` for the list of all shortcuts and `Mod+/` for going to the bar and back. Taking one of its keys fails with `shortcut_taken`.
+- **Each person can choose other keys** or switch one off, in the list that `?` opens. Show the keys that `host.shortcuts.list()` gives, never the ones written in the page.
+- Every main task has one, besides its button.
+
 ## Look
 
 Text in a button that changes by itself, such as a progress, goes into a `span` in it, and a row in which something changes is changed and not made again. Otherwise Safari drops a press that is under way.
 
-`host.css` is Bootstrap 5.3 with its icons (`<i class="bi bi-trash" aria-hidden="true">`) and the host's look. Use its classes (`btn btn-primary`, `form-control`, `card`, `alert`) and these variables, and no colors of your own unless the app is about them: `--host-text`, `--host-muted`, `--host-accent`, `--host-accent-text`, `--host-second`, `--host-background`, `--host-surface`, `--host-bar`, `--host-border`, `--host-danger`, `--host-radius`, `--host-shadow`.
+`host.css` is Bootstrap 5.3 with its icons (`<i class="bi bi-trash" aria-hidden="true">`) and the host's look. Use its classes (`btn btn-primary`, `form-control`, `card`, `alert`). Each person chooses a theme, light or dark, and the page gets its colors by itself, so use these variables and no colors of your own unless the app is about them:
+
+| For | Variables |
+| --- | --- |
+| What is behind everything | `--host-background`, `--host-surface` for cards, `--host-bar` for heads of tables and the like |
+| Text on any of those | `--host-text`, `--host-muted`, `--host-link`, `--host-second-ink`, `--host-danger` |
+| Areas with text on them | `--host-accent` with `--host-accent-text`, `--host-second` with `--host-second-text`, `--host-danger` with `--host-danger-text` |
+| Lines | `--host-border` between things, `--host-edge` around what can be used |
+| The rest | `--host-radius`, `--host-shadow` |
+
+`--host-accent` and `--host-second` are never the color of a text or an icon, because they can be too close to what is behind them. What is drawn in a canvas takes the colors from `host.theme.colors`, and draws again in `host.onTheme( work )`.
 
 - **From 320 pixels wide**, with nothing that scrolls sideways. Give long words `overflow-wrap: anywhere`, and flex children `min-width: 0`.
 - **On a touch screen** a button is at least 44 pixels high, and text in a field at least 16 pixels, or an iPhone zooms in.
 - **A dialog of the page** is a `<dialog>` with `showModal()`, which keeps the focus inside.
-- **Every field has a `<label>`**, every button a text or an `aria-label`, and what appears by itself has `role="status"`, or `role="alert"` for an error.
+- **Every field has a `<label>`**, every button a text or an `aria-label`, and what appears by itself has `role="status"`, or `role="alert"` for an error. What changed elsewhere on the screen is said with `host.announce( text )`.
 - **Works with the keyboard alone**, and what can be dragged can also be moved with a button.

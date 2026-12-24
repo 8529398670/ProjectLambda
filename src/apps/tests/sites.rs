@@ -196,6 +196,7 @@ fn what_a_session_of_one_app_may_do() {
 		"passes.use" ,
 		"session.me" ,
 		"session.open_page" ,
+		"shortcuts.save" ,
 	];
 	let mut checked = 0;
 	for verb in host.dispatcher.names() {

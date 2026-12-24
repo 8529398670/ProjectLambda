@@ -41,11 +41,16 @@ A page uses the functions of `host`, or `host.send( verb , input )` for a verb t
 | `locks.renew` | | Yes |
 | `locks.take` | | Yes |
 | `logs.write` | Yes | Yes |
+| `page.announce` | Yes | |
 | `page.ask` | Yes | |
 | `page.ask_text` | Yes | |
+| `page.back` | Yes | |
+| `page.bar` | Yes | |
+| `page.forward` | Yes | |
 | `page.go` | Yes | |
 | `page.save_file` | Yes | |
 | `page.say` | Yes | |
+| `page.shortcuts` | Yes | |
 | `people.me` | Yes | Yes |
 | `run.cancelled` | | Yes |
 | `run.progress` | | Yes |
@@ -99,6 +104,7 @@ A lambda can give codes of its own besides these. `offline` means that there was
 | `result_gone` | 410 | The result of this job is not kept any more. |
 | `sandbox_ended` | 500 | The sandbox of the lambda ended before it was done. |
 | `secret_not_allowed` | 403 | This lambda may not open the secret …. |
+| `shortcut_taken` | 409 |  |
 | `still_running` | 409 | The first request with this key still runs. |
 | `storage_full` | 507 | There is no room left for your files. |
 | `timed_out` | 500 | It took too long. |

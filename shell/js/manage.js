@@ -8,6 +8,7 @@ const Manage = {
 		"/_host/logs": () => LogList,
 		"/_host/jobs": () => JobList,
 		"/_host/usage": () => Usage,
+		"/_host/look": () => Look,
 	},
 
 	// What the next screen says first, such as that something was saved.
@@ -41,6 +42,7 @@ const Manage = {
 		for ( const link of document.querySelectorAll( "#manage-nav a" ) ) {
 			if ( link.pathname === path ) link.setAttribute( "aria-current" , "page" ); else link.removeAttribute( "aria-current" );
 		}
+		document.getElementById( "screen-manage" ).classList.toggle( "is-own" , screen.isOwn === true );
 		Screen.show( "manage" );
 		document.title = Text.get( screen.HEADING );
 		this.tell( this.said );
@@ -161,13 +163,12 @@ const Attention = {
 
 	count( count ) {
 		this.asked = performance.now();
-		const [ bell , manage ] = [ document.getElementById( "bar-attention" ) , document.getElementById( "bar-manage" ) ];
-		bell.hidden = count === 0;
+		for ( const id of [ "bar-attention" , "bar-count" ] ) document.getElementById( id ).hidden = count === 0;
 		document.getElementById( "bar-count" ).textContent = count;
-		bell.setAttribute( "aria-label" , Text.get( "attention.count" , { count } ) );
-		manage.hidden = false;
-		manage.setAttribute( "aria-label" , Text.get( "manage.settings" ) );
-		document.getElementById( "manage-nav" ).hidden = false;
+		const text = Text.get( "attention.count" , { count } );
+		document.getElementById( "bar-attention-text" ).textContent = text;
+		document.getElementById( "bar-menu" ).setAttribute( "aria-label" , count === 0 ? Text.get( "nav.menu" ) : `${Text.get( "nav.menu" )}, ${text}` );
+		for ( const id of [ "bar-manage" , "manage-nav" ] ) document.getElementById( id ).hidden = false;
 	},
 
 	// look asks for the number. Only the owner gets one, and nobody else sees the settings.
@@ -178,7 +179,7 @@ const Attention = {
 			this.count( ( await Transport.send( "attention.list" ) ).items.length );
 		} catch ( error ) {
 			if ( error.code !== "not_allowed" ) return;
-			for ( const id of [ "bar-attention" , "bar-manage" , "manage-nav" ] ) document.getElementById( id ).hidden = true;
+			for ( const id of [ "bar-attention" , "bar-count" , "bar-manage" , "manage-nav" ] ) document.getElementById( id ).hidden = true;
 		}
 	},
 };

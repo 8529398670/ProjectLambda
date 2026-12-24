@@ -6,7 +6,76 @@ host:
   name: Lambda
 nav:
   home: Home
+  back: Back
+  forward: Forward
+  menu: Menu
   account: My account
+
+shortcuts:
+  heading: Shortcuts
+  close: Close
+  everywhere: Everywhere
+  list: Show all shortcuts
+  bar: Go to the bar and back
+  change: Change
+  "off": Switch off
+  usual: Usual keys
+  none: "Off"
+  press: Press the new keys.
+  taken: "Its usual keys now belong to “{name}”."
+  used: "{keys} already belongs to “{name}”."
+
+look:
+  heading: Look
+  body: The colors of every screen and app, on all your devices.
+  link: Choose colors
+  make: Make my own
+  change: Change
+  delete: Delete
+  copy_of: "{name} 2"
+  name: Name
+  mode: Kind
+  light: Light
+  dark: Dark
+  accent: Buttons and links
+  second: Second color
+  background: Background
+  surface: Cards
+  fine: All colors stand out well enough.
+  too_close: "{front} on {back} is too hard to read: {ratio} to 1, and it needs {least} to 1."
+  color_text: Text
+  color_muted: Quiet text
+  color_link: A link
+  color_second_ink: The second color
+  color_danger: A warning
+  color_accent_text: The text of a button
+  color_accent: a button
+  color_accent_strong: a pressed button
+  color_second_text: The text on the second color
+  color_second: the second color
+  color_danger_text: The text of a red button
+  color_background: the background
+  color_surface: a card
+  color_bar: the bar
+  color_edge: The edge of a field
+  sample: The bar
+  sample_text: Text looks like this.
+  sample_muted: Less important text looks like this.
+  sample_link: A link
+  sample_second: The second color
+  sample_button: A button
+  sample_danger: Delete
+  theme_default: Default
+  theme_ocean: Ocean
+  theme_forest: Forest
+  theme_sepia: Sepia
+  theme_grape: Grape
+  theme_pink: Pink
+  theme_wsu: WSU
+  theme_osu: OSU
+  theme_cerise: Cerise
+  theme_midnight: Midnight
+  theme_slate: Slate
 
 not_set_up:
   heading: Not set up yet
@@ -165,7 +234,7 @@ editor:
 
 attention:
   heading: What needs you
-  count: "{count} things need you"
+  count: "Needs you: {count}"
   nothing: Nothing needs you now.
   app: "The app {name} is left out"
   config: The config.yaml of the host was replaced on its machine, so nothing in it can be changed here. Run docker/run.sh there.

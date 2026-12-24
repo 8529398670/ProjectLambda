@@ -42,8 +42,8 @@ const Press = {
 	},
 };
 
-// What a page can ask the shell to show: a dialog, or a file to save. Every one of them has
-// the name of the app over it, whatever the page writes.
+// What a page can ask the shell to do in the window. A dialog and a question about a file have
+// the name of the app over them, whatever the page writes.
 const Dialogs = {
 	// How long the texts of a page can be.
 	MOST: 2000,
@@ -53,11 +53,48 @@ const Dialogs = {
 
 	async answer( page , { verb , input } , signal ) {
 		try {
-			const work = { "page.say": "say" , "page.ask": "ask" , "page.ask_text": "askText" , "page.save_file": "saveFile" }[ verb ];
+			const work = {
+				"page.say": "say",
+				"page.ask": "ask",
+				"page.ask_text": "askText",
+				"page.save_file": "saveFile",
+				"page.announce": "announce",
+				"page.bar": "bar",
+				"page.back": "back",
+				"page.forward": "forward",
+				"page.shortcuts": "shortcuts",
+			}[ verb ];
 			return { status: 200 , request_id: Transport.newId() , result: await this[ work ]( page , Fields.isObject( input ) ? input : {} , signal ) };
 		} catch ( error ) {
 			return Docs.failed( page , error , true );
 		}
+	},
+
+	announce( page , input ) {
+		if ( page === Page.current ) Screen.announce( this.text( input , "text" ) );
+		return {};
+	},
+
+	bar( page , { hidden } ) {
+		if ( typeof hidden !== "boolean" ) throw Fields.wrong( "hidden" , "hidden must be true or false." );
+		if ( page === Page.current ) Bar.hide( hidden );
+		return {};
+	},
+
+	back: ( page ) => Dialogs.step( page , -1 ),
+	forward: ( page ) => Dialogs.step( page , 1 ),
+
+	// step goes back or forward as the buttons in the bar do. This can lead out of the page, so
+	// somebody has to have pressed something.
+	step( page , by ) {
+		if ( page !== Page.current || !navigator.userActivation?.isActive ) throw Docs.failure( 403 , "not_allowed" , "A page can go back or forward only after someone pressed something." );
+		history.go( by );
+		return {};
+	},
+
+	shortcuts( page , input ) {
+		if ( page !== Page.current ) throw Docs.failure( 401 , "key_expired" , "This page is not open any more." );
+		return Shortcuts.answer( input );
 	},
 
 	// text reads one that the page gave, or gives the usual one.

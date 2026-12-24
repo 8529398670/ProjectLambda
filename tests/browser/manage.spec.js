@@ -1,6 +1,6 @@
 // The settings screens, and what a page asks the shell to show.
 import { readFile } from "node:fs/promises";
-import { breakCalls , callsOf , expect , frameOf , isOpen , mendCalls , test } from "./fixtures.js";
+import { breakCalls , callsOf , expect , frameOf , fromMenu , isOpen , mendCalls , test } from "./fixtures.js";
 
 const body = ( page ) => page.locator( "#manage-body" );
 const button = ( page , name ) => body( page ).getByRole( "button" , { name , exact: true } );
@@ -12,7 +12,7 @@ async function sure( page , name ) {
 }
 
 test( "an app is changed in a form and as text" , async ( { owner } ) => {
-	await owner.locator( "#bar-manage" ).click();
+	await fromMenu( owner , "#bar-manage" );
 	await row( owner , "/notes" ).click();
 	const name = owner.getByLabel( "Name" , { exact: true } );
 	const before = await name.inputValue();
@@ -145,7 +145,7 @@ test( "a private job shows its result" , async ( { owner } ) => {
 } );
 
 test( "what needs the owner is a number that leads to it" , async ( { owner } ) => {
-	await expect( owner.locator( "#bar-manage" ) ).toBeVisible();
+	await expect( owner.locator( "#bar-manage" ) ).not.toHaveAttribute( "hidden" );
 	await owner.evaluate( () => {
 		const { send } = Transport;
 		Transport.send = async function ( verb , input ) {
@@ -154,7 +154,7 @@ test( "what needs the owner is a number that leads to it" , async ( { owner } ) 
 		return Attention.look( true );
 	} );
 	await expect( owner.locator( "#bar-count" ) ).toHaveText( "1" );
-	await owner.locator( "#bar-attention" ).click();
+	await fromMenu( owner , "#bar-attention" );
 	await expect( body( owner ) ).toContainText( "It ended with exit code 7." );
 	await row( owner , "test/lambdas/echo" ).click();
 	await expect( owner ).toHaveURL( "/_host/repos" );
@@ -233,7 +233,7 @@ const isAsked = ( page ) => page.evaluate( () => {
 } );
 
 test( "a change that did not reach the text is sent again, or nothing is saved" , async ( { owner } ) => {
-	await owner.locator( "#bar-manage" ).click();
+	await fromMenu( owner , "#bar-manage" );
 	await row( owner , "/notes" ).click();
 	const field = owner.getByLabel( "Description" );
 	const before = await field.inputValue();
@@ -257,7 +257,7 @@ test( "a change that did not reach the text is sent again, or nothing is saved" 
 } );
 
 test( "the changes of two fields that were lost go in the order they were made" , async ( { owner } ) => {
-	await owner.locator( "#bar-manage" ).click();
+	await fromMenu( owner , "#bar-manage" );
 	await row( owner , "/notes" ).click();
 	const field = owner.getByLabel( "Description" );
 	const before = await field.inputValue();
@@ -280,7 +280,7 @@ test( "the changes of two fields that were lost go in the order they were made" 
 } );
 
 test( "what is typed while the host reads the text is kept" , async ( { owner , host } ) => {
-	await owner.locator( "#bar-manage" ).click();
+	await fromMenu( owner , "#bar-manage" );
 	await row( owner , "/notes" ).click();
 	await button( owner , "Text" ).click();
 	const text = body( owner ).locator( "textarea" );
@@ -303,7 +303,7 @@ test( "what is typed while the host reads the text is kept" , async ( { owner , 
 } );
 
 test( "a form with changes that are not saved asks before it is left" , async ( { owner } ) => {
-	await owner.locator( "#bar-manage" ).click();
+	await fromMenu( owner , "#bar-manage" );
 	await row( owner , "/notes" ).click();
 	const [ heading , stay , leave ] = [ "#ask-heading" , "#ask-no" , "#ask-yes" ].map( ( id ) => owner.locator( id ) );
 	const field = owner.getByLabel( "Description" );

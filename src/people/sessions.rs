@@ -260,6 +260,7 @@ impl People {
 			( "role" , ROLE_OWNER.into() ) ,
 			( "setup_done" , person.setup_done.into() ) ,
 			( "csrf" , csrf_token( &self.keys.csrf , signed_in.session ).into() ) ,
+			( "look" , self.own_look( signed_in.person )? ) ,
 		] ) )
 	}
 }

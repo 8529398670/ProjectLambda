@@ -57,7 +57,7 @@ main p {
 }
 
 .row-button:focus-visible {
-	outline: 2px solid var(--host-accent);
+	outline: 2px solid var(--host-link);
 	outline-offset: -2px;
 }
 

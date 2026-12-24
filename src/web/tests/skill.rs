@@ -19,6 +19,7 @@ const APP_KEYS: &str = include_str!( "../../apps/file.rs" );
 const BY_SHELL: &[ &str ] = &[
 	include_str!( "../../../shell/js/docs.js" ) ,
 	include_str!( "../../../shell/js/files.js" ) ,
+	include_str!( "../../../shell/js/shortcuts.js" ) ,
 	include_str!( "../../../shell/js/transport.js" ) ,
 	include_str!( "../../../shell/js/connection.js" ) ,
 ];

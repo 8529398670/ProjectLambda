@@ -466,7 +466,9 @@ const FEATURES: &[ &str ] = &[
 	"nested-calls" ,
 	"query" ,
 	"retry-keys" ,
+	"shortcuts" ,
 	"streams" ,
+	"themes" ,
 ];
 
 impl Registry {

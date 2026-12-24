@@ -23,6 +23,8 @@ const Shell = {
 		Frame.start();
 		Ask.start();
 		Press.start();
+		Bar.start();
+		Shortcuts.start();
 		// A second link opened in the same tab changes only the part after #, and
 		// the browser does not load the page again for that.
 		addEventListener( "hashchange" , () => { if ( [ "/_host/sign-in" , "/_host/pass" ].includes( location.pathname ) ) this.open(); } );
@@ -186,6 +188,8 @@ const Shell = {
 		}
 		if ( isLate() ) return false;
 		Transport.csrf = me.csrf;
+		Themes.take( me.look );
+		Shortcuts.take( me.look );
 		if ( !me.setup_done ) {
 			if ( path === "/_host/setup" ) Setup.show(); else location.replace( "/_host/setup" );
 			return false;
@@ -196,13 +200,14 @@ const Shell = {
 
 	async showSignedOut() {
 		this.setMain( await Transport.main() );
-		if ( this.main ) await Pass.begin(); else SignIn.showSignedOut();
+		if ( this.main ) return Pass.begin();
+		Themes.forget();
+		SignIn.showSignedOut();
 	},
 
 	showBar( person , app ) {
-		document.getElementById( "bar-name" ).textContent = person || Text.get( "nav.account" );
-		document.getElementById( "bar-app" ).textContent = app;
-		document.getElementById( "bar" ).hidden = false;
+		document.getElementById( "bar-name" ).textContent = person;
+		Bar.show( app );
 		// Nothing waits for the number. In the settings it is a new one each time.
 		Attention.look( Manage.has( location.pathname ) );
 	},

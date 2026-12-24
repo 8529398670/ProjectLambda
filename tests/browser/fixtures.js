@@ -89,6 +89,12 @@ export async function typeKey( page , address , key ) {
 	await page.locator( "#paste-form button" ).click();
 }
 
+// fromMenu presses something in the menu of the bar.
+export async function fromMenu( page , item ) {
+	await page.locator( "#bar-menu" ).click();
+	await page.locator( item ).click();
+}
+
 // linkOf makes a link for another device.
 export async function linkOf( page , host ) {
 	await page.goto( `${host.address}/_host/account` );

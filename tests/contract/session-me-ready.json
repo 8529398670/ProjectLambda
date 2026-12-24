@@ -13,7 +13,12 @@
       "name": "Sam",
       "role": "owner",
       "setup_done": true,
-      "csrf": "*"
+      "csrf": "*",
+      "look": {
+        "theme": "",
+        "themes": [],
+        "of_host": {}
+      }
     }
   }
 }

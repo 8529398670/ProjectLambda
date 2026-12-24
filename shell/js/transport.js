@@ -18,9 +18,14 @@ const Transport = {
 
 	// send uses a verb and gives its result, or throws a HostError.
 	async send( verb , input = {} ) {
-		const request = { verb , input };
-		if ( this.csrf ) request.csrf = this.csrf;
-		const envelope = await this.ask( request );
+		const ask = () => this.ask( { verb , input , ...this.csrf && { csrf: this.csrf } } );
+		let envelope = await ask();
+		if ( envelope.error?.code === "bad_csrf" ) {
+			// Nothing was done. A window that began with a page has no token yet, and another tab
+			// can have begun a new session.
+			this.csrf = ( await this.send( "session.me" ) ).csrf;
+			envelope = await ask();
+		}
 		if ( envelope.error ) throw new HostError( envelope.status , envelope.error );
 		return envelope.result;
 	},

@@ -21,10 +21,22 @@ const Screen = {
 		document.getElementById( "problem" ).hidden = true;
 	},
 
-	// explain shows an error. The host's own message is one plain sentence.
 	explain( error ) {
+		this.problem( this.sayingOf( error ) );
+	},
+
+	// sayingOf gives what to say about an error. The host's own message is one plain sentence.
+	sayingOf( error ) {
 		if ( !( error instanceof HostError ) ) console.error( error );
-		this.problem( Text.get( "errors." + error.code ) || ( error instanceof HostError && error.message ) || Text.get( "errors.unreachable" ) );
+		return Text.get( "errors." + error.code ) || ( error instanceof HostError && error.message ) || Text.get( "errors.unreachable" );
+	},
+
+	// announce lets a screen reader say something that changed elsewhere on the screen.
+	announce( text ) {
+		const said = document.getElementById( "announced" );
+		said.textContent = "";
+		// The same text a second time is said again only if it was gone in between.
+		setTimeout( () => { said.textContent = text; } , 50 );
 	},
 
 	// copy puts a text on the clipboard and says so on the button.

@@ -8,6 +8,7 @@ const Page = {
 		"lambdas.call" , "lambdas.start" , "lambdas.status" , "lambdas.result" , "lambdas.cancel" , "lambdas.jobs" , "lambdas.log" , "lambdas.follow",
 		"logs.write" , "people.me" , "host.describe",
 		"page.say" , "page.ask" , "page.ask_text" , "page.save_file",
+		"page.announce" , "page.bar" , "page.back" , "page.forward" , "page.shortcuts",
 	] ),
 
 	// How many requests of one page can wait at once.
@@ -34,12 +35,19 @@ const Page = {
 		const page = { ...opened , start , waiting: 0 , renewing: null };
 		this.takeKey( page , opened );
 		this.current = page;
+		Themes.take( opened.look );
+		Shortcuts.open( opened );
 		// The host reads some addresses that it would write in another way.
 		const path = this.pathOf( page , page.view );
 		if ( path !== location.pathname ) history.replaceState( history.state , "" , path );
 		Frame.open( `${location.origin}${page.files}index.html` , page.app.name , {
-			greet: () => ( { view: page.view , text: page.text , me: page.me , app: page.app , instance: page.instance } ),
+			greet: () => {
+				Shortcuts.again();
+				Bar.hide( false );
+				return { view: page.view , text: page.text , me: page.me , app: page.app , instance: page.instance , theme: Themes.forPage() , shortcuts: Shortcuts.forPage().host };
+			},
 			answer: ( message , tell , signal ) => this.answer( page , message , tell , signal ),
+			press: ( id ) => Shortcuts.run( id ),
 		} );
 	},
 
@@ -53,6 +61,8 @@ const Page = {
 
 	close() {
 		this.current = null;
+		Shortcuts.close();
+		Bar.isAway = false;
 		Frame.close();
 		Ask.close();
 	},
@@ -127,6 +137,10 @@ const Page = {
 			return Transport.failed( 401 , "key_expired" , "This page is not open any more." );
 		}
 		this.takeKey( page , envelope.result );
+		// Another device may have changed the colors or the keys.
+		Themes.take( envelope.result.look );
+		Shortcuts.take( envelope.result.look );
+		Frame.tell( { event: "shortcuts" , ...Shortcuts.forPage() } );
 		return null;
 	},
 

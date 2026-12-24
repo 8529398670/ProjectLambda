@@ -27,6 +27,9 @@ pub const OWN_FILES: &[ ( &str , &[ u8 ] ) ] = include!( concat!( env!( "OUT_DIR
 
 /// The host's own stylesheet, which every page can load.
 const STYLES: &str = "lib/host.css";
+/// The library for pages, and what it has in place of a line that names it.
+const SCRIPT: &str = "lib/host.js";
+const STROKES: ( &str , &str ) = ( "	/* strokes.js */\n" , "lib/strokes.js" );
 
 /// How long the files of an old version of a page stay in memory after they were asked for.
 const OLD_LASTS: Duration = Duration::from_secs( 60 * 60 );
@@ -79,6 +82,12 @@ impl Files {
 				others.insert( format!( "{SHELL_PREFIX}{name}" ) , file );
 			} else if name == STYLES {
 				let whole = join_styles( source , str::from_utf8( body )? )?;
+				others.insert( format!( "{HOST_PREFIX}{name}" ) , File::new( name , whole.into() )? );
+			} else if name == SCRIPT {
+				let ( place , part ) = STROKES;
+				let found = source.iter().find( |( other , _ )| *other == part );
+				let ( _ , part ) = found.with_context( || format!( "{part} is missing" ) )?;
+				let whole = str::from_utf8( body )?.replace( place , str::from_utf8( part )? );
 				others.insert( format!( "{HOST_PREFIX}{name}" ) , File::new( name , whole.into() )? );
 			} else {
 				others.insert( format!( "{HOST_PREFIX}{name}" ) , File::new( name , copy( body ) )? );

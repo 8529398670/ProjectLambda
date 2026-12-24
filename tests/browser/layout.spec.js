@@ -29,6 +29,17 @@ for ( const [ name , { touch , ...viewport } ] of Object.entries( SIZES ) ) {
 			await check( "nothing" );
 			await owner.goto( "/test" );
 			await frameOf( owner );
+			await owner.locator( "#bar-menu" ).click();
+			await check( "menu" );
+			await owner.keyboard.press( "Escape" );
+			// As full as the list can be.
+			await owner.evaluate( ( name ) => {
+				Shortcuts.page.text[ "shortcuts.long" ] = name;
+				Shortcuts.answer( { add: { id: "long" , keys: [ "Mod+Shift+ArrowDown" , "Mod+Alt+Shift+ArrowLeft" , "x" ] } } );
+				Shortcuts.showList();
+			} , LONG );
+			await check( "shortcuts" );
+			await owner.keyboard.press( "Escape" );
 			await owner.evaluate( ( name ) => {
 				Ask.show( Text.get( "ask.mode_heading" ) , Text.get( "ask.mode" , { name , app: "Test" } ) , Text.get( "ask.allow" ) , Text.get( "ask.not_now" ) );
 			} , LONG );
@@ -73,9 +84,9 @@ for ( const [ name , { touch , ...viewport } ] of Object.entries( SIZES ) ) {
 				const { showBar } = Shell;
 				Shell.showBar = function () { showBar.call( this , name , "" ); };
 			} , LONG );
-			const open = async ( path ) => {
+			const open = async ( path , shown = `#manage-nav a[href$="${path}"][aria-current]` ) => {
 				await owner.evaluate( ( path ) => Manage.goTo( path ) , path );
-				await owner.locator( `#manage-nav a[href$="${path}"][aria-current]` ).waitFor();
+				await owner.locator( shown ).waitFor();
 			};
 			await open( "/_host/apps" );
 			await check( "apps" );
@@ -115,6 +126,16 @@ for ( const [ name , { touch , ...viewport } ] of Object.entries( SIZES ) ) {
 			await check( "job-result" );
 			await open( "/_host/usage" );
 			await check( "usage" );
+			await open( "/_host/look" , "#manage-body .shell-theme[aria-pressed=true]" );
+			await check( "look" );
+			await body.getByRole( "button" , { name: "Make my own" } ).click();
+			await body.locator( ".shell-sample" ).waitFor();
+			// A color that nothing can be read on, for every line of the list.
+			await body.getByLabel( "Background" ).fill( "#000000" );
+			await body.locator( ".alert-warning" ).waitFor();
+			await check( "look-own" );
+			await body.getByLabel( "Name" ).fill( LONG );
+			await owner.evaluate( () => { Manage.draft = null; } );
 			await owner.evaluate( ( name ) => {
 				const { send } = Transport;
 				Transport.send = async function ( verb , input ) {

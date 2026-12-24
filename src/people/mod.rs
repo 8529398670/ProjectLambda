@@ -7,6 +7,7 @@ mod device;
 mod holders;
 mod instances;
 mod links;
+mod looks;
 mod passes;
 mod secrets;
 mod sessions;

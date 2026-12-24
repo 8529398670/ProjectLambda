@@ -45,6 +45,8 @@ pub const HOLDERS: Bucket = Bucket( "holders" );
 pub const ACCOUNT_KEYS: Bucket = Bucket( "account_keys" );
 /// What browsers at an app's own address open docs with, sealed, by their session.
 pub const APP_KEYS: Bucket = Bucket( "app_keys" );
+/// The theme and the shortcuts of each account.
+pub const LOOKS: Bucket = Bucket( "looks" );
 
 // The buckets of an instance's database.
 pub const COLLECTIONS: Bucket = Bucket( "collections" );
@@ -86,7 +88,7 @@ pub const LAMBDA_TIMES: Bucket = Bucket( "lambda_times" );
 pub const IMAGES: Bucket = Bucket( "images" );
 
 /// Every bucket of host.db.
-pub const HOST_BUCKETS: [ Bucket; 17 ] = [
+pub const HOST_BUCKETS: [ Bucket; 18 ] = [
 	PEOPLE ,
 	ACCOUNTS ,
 	INSTANCES ,
@@ -102,6 +104,7 @@ pub const HOST_BUCKETS: [ Bucket; 17 ] = [
 	HOLDERS ,
 	ACCOUNT_KEYS ,
 	APP_KEYS ,
+	LOOKS ,
 	LAMBDA_TIMES ,
 	IMAGES ,
 ];

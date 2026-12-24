@@ -31,6 +31,7 @@
       "piece": "*",
       "key": "*",
       "key_ends": "*",
+      "look": "*",
       "text": {},
       "collections": "*",
       "repo": "test",

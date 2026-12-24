@@ -7,10 +7,15 @@
 	<link rel="icon" href="/_host/shell/icon.svg" type="image/svg+xml">
 	<!-- Every screen waits for the texts, so they are asked for at once. -->
 	<link rel="preload" href="/_host/shell/language.json" as="fetch" crossorigin>
+	<!-- The colors are there before anything is drawn. -->
+	<script src="/_host/shell/js/themes.js"></script>
 	<link rel="stylesheet" href="/_host/lib/host.css">
+	<link rel="stylesheet" href="/_host/lib/pieces.css">
 	<link rel="stylesheet" href="/_host/shell/css/shell.css">
 	<script src="/_host/shell/vendor/qrcode.js" defer></script>
 	<script src="/_host/shell/vendor/sodium.js" defer></script>
+	<script src="/_host/lib/strokes.js" defer></script>
+	<script src="/_host/lib/pieces.js" defer></script>
 	<script src="/_host/shell/js/known_answers.js" defer></script>
 	<script src="/_host/shell/js/crypto.js" defer></script>
 	<script src="/_host/shell/js/text.js" defer></script>
@@ -47,6 +52,8 @@
 	<script src="/_host/shell/js/logs.js" defer></script>
 	<script src="/_host/shell/js/jobs.js" defer></script>
 	<script src="/_host/shell/js/usage.js" defer></script>
+	<script src="/_host/shell/js/look.js" defer></script>
+	<script src="/_host/shell/js/shortcuts.js" defer></script>
 	<script src="/_host/shell/js/dialogs.js" defer></script>
 	<script src="/_host/shell/js/frame.js" defer></script>
 	<script src="/_host/shell/js/page.js" defer></script>
@@ -56,14 +63,23 @@
 	<!-- The same file is sent at every address and to everyone. What it shows is
 		decided by shell.js, and every section starts hidden. -->
 	<header id="bar" class="shell-bar" hidden>
-		<a href="/"><i class="bi bi-house-heart" aria-hidden="true"></i><span data-i18n="nav.home"></span></a>
+		<a id="bar-home" href="/"><i class="bi bi-house-heart" aria-hidden="true"></i><span class="visually-hidden" data-i18n="nav.home"></span></a>
+		<button id="bar-back" type="button"><i class="bi bi-chevron-left" aria-hidden="true"></i><span class="visually-hidden" data-i18n="nav.back"></span></button>
+		<button id="bar-forward" type="button"><i class="bi bi-chevron-right" aria-hidden="true"></i><span class="visually-hidden" data-i18n="nav.forward"></span></button>
 		<span id="bar-app" class="shell-bar-app"></span>
-		<a id="bar-attention" class="shell-bar-count" href="/_host/attention" hidden><i class="bi bi-bell-fill" aria-hidden="true"></i><span id="bar-count"></span></a>
-		<a id="bar-manage" href="/_host/apps" hidden><i class="bi bi-sliders" aria-hidden="true"></i></a>
-		<a href="/_host/account"><i class="bi bi-person-circle" aria-hidden="true"></i><span id="bar-name" data-i18n="nav.account"></span></a>
+		<host-menu>
+			<button id="bar-menu" type="button"><i class="bi bi-list" aria-hidden="true"></i><span id="bar-count" class="shell-bar-count" hidden></span><span class="visually-hidden" data-i18n="nav.menu"></span></button>
+			<div hidden>
+				<a id="bar-attention" href="/_host/attention" hidden><i class="bi bi-bell-fill" aria-hidden="true"></i><span id="bar-attention-text"></span></a>
+				<a id="bar-manage" href="/_host/apps" hidden><i class="bi bi-sliders" aria-hidden="true"></i><span data-i18n="manage.settings"></span></a>
+				<button id="bar-shortcuts" type="button"><i class="bi bi-keyboard" aria-hidden="true"></i><span data-i18n="shortcuts.heading"></span></button>
+				<a id="bar-look" href="/_host/look"><i class="bi bi-palette" aria-hidden="true"></i><span data-i18n="look.heading"></span></a>
+				<a id="bar-account" href="/_host/account"><i class="bi bi-person-circle" aria-hidden="true"></i><span class="shell-bar-words"><span data-i18n="nav.account"></span><span id="bar-name" class="small text-body-secondary"></span></span></a>
+			</div>
+		</host-menu>
 	</header>
 
-	<main id="main" class="shell-main">
+	<main id="main" class="shell-main" tabindex="-1">
 		<div id="crypt-problem" class="alert alert-warning" role="alert" hidden></div>
 		<div id="problem" class="alert alert-warning" role="alert" hidden></div>
 
@@ -243,6 +259,13 @@
 			</div>
 			<div class="card">
 				<div class="card-body">
+					<h2 class="h5" data-i18n="look.heading"></h2>
+					<p data-i18n="look.body"></p>
+					<a href="/_host/look" class="btn btn-outline-secondary" data-i18n="look.link"></a>
+				</div>
+			</div>
+			<div class="card">
+				<div class="card-body">
 					<h2 class="h5" data-i18n="jobs.heading"></h2>
 					<p data-i18n="jobs.body"></p>
 					<a href="/_host/jobs" class="btn btn-outline-secondary" data-i18n="jobs.link"></a>
@@ -275,6 +298,19 @@
 
 	<!-- An app's page runs in a frame that js/frame.js puts here. -->
 	<div id="frame-place" class="shell-frame"></div>
+
+	<!-- What a screen reader says when something changed elsewhere. -->
+	<div id="announced" class="visually-hidden" role="status"></div>
+
+	<!-- Every shortcut, and other keys for them. js/shortcuts.js fills it. -->
+	<host-dialog id="shortcuts">
+		<div class="shell-between">
+			<h2 class="h5" data-i18n="shortcuts.heading"></h2>
+			<button type="button" class="btn btn-outline-secondary btn-sm" data-close data-i18n="shortcuts.close"></button>
+		</div>
+		<div id="shortcuts-list"></div>
+		<p id="shortcuts-problem" class="text-danger mt-3 mb-0" role="alert"></p>
+	</host-dialog>
 
 	<!-- A question of js/ask.js, over all of it. -->
 	<dialog id="ask" class="shell-ask" aria-labelledby="ask-heading" aria-describedby="ask-text">

@@ -7,27 +7,62 @@
 
 :root {
 	color-scheme: light;
+	/* The usual theme. The shell and lib/host.js put those of another one over them. */
 	--host-text: #212529;
-	--host-muted: #5c6668;
+	--host-muted: #5c5f62;
+	/* What can be pressed, with the text on it, and as a text of its own in --host-link. */
 	--host-accent: #1f5fd6;
 	--host-accent-text: #ffffff;
+	--host-accent-strong: #1a50b4;
+	--host-link: #1f5fd6;
+	/* What says where someone is, in the same way. */
 	--host-second: #0b7a75;
+	--host-second-text: #ffffff;
+	--host-second-ink: #0b7a75;
+	--host-danger: #c13954;
+	--host-danger-text: #ffffff;
 	--host-background: #eff4f5;
 	--host-surface: #fbfdfd;
 	--host-bar: #e7f2f1;
+	/* A line between things, and one that has to be seen, such as around a field. */
 	--host-border: #cfd2d3;
-	--host-danger: #c53a56;
+	--host-edge: #87898b;
 	--host-radius: 0.75rem;
 	--host-shadow: 0 1px 2px rgba(0, 0, 0, 0.06), 0 6px 20px rgba(0, 0, 0, 0.06);
 
 	--bs-body-color: var(--host-text);
 	--bs-body-bg: var(--host-background);
 	--bs-secondary-color: var(--host-muted);
+	--bs-emphasis-color: var(--host-text);
+	--bs-heading-color: var(--host-text);
 	--bs-primary: var(--host-accent);
-	--bs-link-color: var(--host-accent);
-	--bs-link-color-rgb: 31, 95, 214;
-	--bs-link-hover-color-rgb: 24, 74, 168;
+	--bs-link-color: var(--host-link);
 	--bs-border-color: var(--host-border);
+}
+
+:root[data-bs-theme="dark"] {
+	color-scheme: dark;
+	--host-shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 6px 20px rgba(0, 0, 0, 0.3);
+}
+
+/* Bootstrap makes these from three numbers, which a color in a variable does not have. */
+a,
+.btn-link {
+	color: var(--host-link);
+}
+
+a:hover,
+.btn-link:hover {
+	color: var(--host-text);
+}
+
+.text-danger {
+	color: var(--host-danger) !important;
+}
+
+:focus-visible {
+	outline: 3px solid var(--host-link);
+	outline-offset: 2px;
 }
 
 [hidden] {
@@ -58,12 +93,28 @@ button * {
 	--bs-btn-bg: var(--host-accent);
 	--bs-btn-border-color: var(--host-accent);
 	--bs-btn-color: var(--host-accent-text);
-	--bs-btn-hover-bg: #194fb4;
-	--bs-btn-hover-border-color: #194fb4;
-	--bs-btn-active-bg: #16469f;
-	--bs-btn-active-border-color: #16469f;
+	--bs-btn-hover-bg: var(--host-accent-strong);
+	--bs-btn-hover-border-color: var(--host-accent-strong);
+	--bs-btn-hover-color: var(--host-accent-text);
+	--bs-btn-active-bg: var(--host-accent-strong);
+	--bs-btn-active-border-color: var(--host-accent-strong);
+	--bs-btn-active-color: var(--host-accent-text);
 	--bs-btn-disabled-bg: var(--host-accent);
 	--bs-btn-disabled-border-color: var(--host-accent);
+	--bs-btn-disabled-color: var(--host-accent-text);
+}
+
+.btn-outline-secondary {
+	--bs-btn-color: var(--host-text);
+	--bs-btn-border-color: var(--host-edge);
+	--bs-btn-hover-bg: var(--host-bar);
+	--bs-btn-hover-border-color: var(--host-text);
+	--bs-btn-hover-color: var(--host-text);
+	--bs-btn-active-bg: var(--host-bar);
+	--bs-btn-active-border-color: var(--host-text);
+	--bs-btn-active-color: var(--host-text);
+	--bs-btn-disabled-color: var(--host-muted);
+	--bs-btn-disabled-border-color: var(--host-edge);
 }
 
 .btn-outline-danger {
@@ -71,12 +122,35 @@ button * {
 	--bs-btn-border-color: var(--host-danger);
 	--bs-btn-hover-bg: var(--host-danger);
 	--bs-btn-hover-border-color: var(--host-danger);
+	--bs-btn-hover-color: var(--host-danger-text);
 	--bs-btn-active-bg: var(--host-danger);
 	--bs-btn-active-border-color: var(--host-danger);
+	--bs-btn-active-color: var(--host-danger-text);
 }
 
-.form-control {
+.form-control,
+.form-select {
+	border-color: var(--host-edge);
 	border-radius: var(--host-radius);
+}
+
+.form-control:focus,
+.form-select:focus {
+	border-color: var(--host-link);
+	box-shadow: 0 0 0 1px var(--host-link);
+}
+
+.form-control::placeholder {
+	color: var(--host-muted);
+}
+
+.form-check-input {
+	border-color: var(--host-edge);
+}
+
+.form-check-input:checked {
+	background-color: var(--host-accent);
+	border-color: var(--host-accent);
 }
 
 /* Under 16 pixels, an iPhone zooms in on a field when it is tapped. */

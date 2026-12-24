@@ -1,6 +1,6 @@
 // Apps with an address of their own: how a browser gets in there from the host's own
 // address, what it can do there, and how it ends.
-import { another , expect , frameOf , signIn , test as base } from "./fixtures.js";
+import { another , expect , frameOf , fromMenu , signIn , test as base } from "./fixtures.js";
 import { MAIN , TEST , NOTES , TestHost } from "./host.js";
 
 const test = base.extend( {
@@ -102,7 +102,7 @@ test( "the host's own address leads to an app's, and the bar leads back" , async
 	await home.locator( ".shell-app" , { hasText: "Notes" } ).click();
 	await frameOf( home );
 	await isAt( home , `${NOTES}/` );
-	await home.locator( "#bar a" ).last().click();
+	await fromMenu( home , "#bar-account" );
 	await home.locator( "#account-devices" ).waitFor();
 	await isAt( home , `${MAIN}/_host/account` );
 	await expect( home.locator( "#devices-list li" , { hasText: "This device" } ) ).toContainText( "Also in Notes, Test" );

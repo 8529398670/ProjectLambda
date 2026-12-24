@@ -23,7 +23,7 @@ impl People {
 			changes ,
 			before_setup ,
 		};
-		let verbs: [ ( Verb , Do ); 15 ] = [
+		let verbs: [ ( Verb , Do ); 17 ] = [
 			( session( "app_keys.read" , false , false ) , |people , call , _| {
 				people.read_app_keys( call )
 			} ) ,
@@ -46,6 +46,9 @@ impl People {
 			} ) ,
 			( anyone( "links.use" , true ) , |people , call , input| {
 				people.use_link( input.text( "link" )? , Device::read( input )?.as_ref() , call )
+			} ) ,
+			( session( "look.save" , true , false ) , |people , call , input| {
+				people.save_look( call , input )
 			} ) ,
 			( session( "owner.read" , false , true ) , |people , call , input| {
 				people.read_owner( call , input.optional_number( "from" )? )
@@ -70,6 +73,9 @@ impl People {
 				Ok( people.new_link( Some( call.signed_in()? ) , docs , None )?.into() )
 			} ) ,
 			( session( "session.sign_out" , true , true ) , |people , call , _| people.sign_out( call ) ) ,
+			( session( "shortcuts.save" , true , false ) , |people , call , input| {
+				people.save_shortcut( call , input )
+			} ) ,
 			( session( "setup.finish" , true , true ) , |people , call , input| {
 				let name = read_name( input , "name" )?;
 				let instance = read_name( input , "instance" )?;

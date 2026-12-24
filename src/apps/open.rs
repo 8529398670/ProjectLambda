@@ -221,6 +221,7 @@ impl Apps {
 			( "key_ends" , ends.into() ) ,
 			( "text" , Json::Object( page.texts.clone() ) ) ,
 			( "me" , Json::object( member.fields() ) ) ,
+			( "look" , self.people.look_of( account , Some( app.id ) )? ) ,
 			( "collections" , collections_of( &page , &instance , account )? ) ,
 			( "repo" , page.repo.as_str().into() ) ,
 			( "lambdas" , self.lambdas_of( &page , &instance ) ) ,

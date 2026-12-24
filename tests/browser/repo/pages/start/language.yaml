@@ -1,3 +1,6 @@
 title: Start
 board:
   add: Add a card
+shortcuts:
+  add: Add a card
+  search: Search

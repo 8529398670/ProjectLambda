@@ -36,15 +36,23 @@ fn the_shell_fits_together() {
 	let labels = all( r#"(?m)^\t\t"([a-z-]+(?:\.[a-z-]+)+)": \["# , read( "shell/js/crypto.js" ) );
 	assert!( labels.contains( "doc.body" ) && labels.contains( "owner.list" ) );
 	let mut used = all( r#"data-i18n="([^"]+)""# , page );
+	// What a script puts the end of a name to, such as the ID of a theme.
+	let mut begun = BTreeSet::new();
 	let crypto = Regex::new( r"\b(sodium|crypto\.subtle)\b" ).unwrap();
 	let scripts = OWN_FILES.iter().map( |( name , _ )| *name );
+	// They share one place for their names, and the second of two would not run at all.
+	let mut globals = all( r"(?m)^(?:const|class|let) (\w+)" , read( "lib/strokes.js" ) );
 	for name in scripts.filter( |name| name.starts_with( "shell/js/" ) ) {
 		let script = read( name );
+		for global in all( r"(?m)^(?:const|class|let) (\w+)" , script ) {
+			assert!( globals.insert( global.clone() ) , "{name} makes a second {global}" );
+		}
 		assert_eq!( crypto.is_match( script ) , name == "shell/js/crypto.js" , "{name} and crypto" );
 		assert!( page.contains( &format!( "\"/_host/{name}\"" ) ) , "the page does not load {name}" );
 		if name != "shell/js/known_answers.js" {
 			used.extend( all( r#""([a-z_]+\.[a-z_]+)""# , script ) );
 		}
+		begun.extend( all( r"`([a-z_]+\.[a-z_]*)\$\{" , script ) );
 		for id in all( r#"getElementById\( "([^"]+)" \)"# , script ) {
 			assert!( page.contains( &format!( "id=\"{id}\"" ) ) , "{name} wants #{id}" );
 		}
@@ -124,13 +132,19 @@ fn the_shell_fits_together() {
 		"logs.sources" ,
 		"logs.times" ,
 		"logs.write" ,
+		"look.save" ,
 		"owner.read" ,
 		"owner.save" ,
+		"page.announce" ,
 		"page.ask" ,
 		"page.ask_text" ,
+		"page.back" ,
+		"page.bar" ,
+		"page.forward" ,
 		"page.go" ,
 		"page.save_file" ,
 		"page.say" ,
+		"page.shortcuts" ,
 		"passes.use" ,
 		"people.me" ,
 		"releases.build" ,
@@ -152,6 +166,7 @@ fn the_shell_fits_together() {
 		"session.open_page" ,
 		"session.sign_out" ,
 		"setup.finish" ,
+		"shortcuts.save" ,
 	];
 	// Keys and UUIDs that follow from something else have such names too.
 	let subkeys = [
@@ -176,6 +191,7 @@ fn the_shell_fits_together() {
 		assert!( known || verbs.contains( &name.as_str() ) , "no text {name}" );
 	}
 	for name in texts.keys() {
-		assert!( used.contains( name ) || name.starts_with( "errors." ) , "nothing uses {name}" );
+		let is_used = used.contains( name ) || begun.iter().any( |start| name.starts_with( start ) );
+		assert!( is_used || name.starts_with( "errors." ) , "nothing uses {name}" );
 	}
 }

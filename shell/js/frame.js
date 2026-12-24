@@ -6,6 +6,14 @@ const Frame = {
 	// What the page is told at its start, and who answers its requests.
 	greet: null,
 	answer: null,
+	// Who hears which shortcut of the host was pressed in the page.
+	press: null,
+
+	// How long a page that has loaded can stay covered, in milliseconds. One without the library
+	// never says that it has its colors.
+	COVERED: 1000,
+	covered: 0,
+
 	// What ends each request that is not answered yet, by its number.
 	requests: new Map(),
 
@@ -15,7 +23,7 @@ const Frame = {
 
 	// open is the only place that makes a frame. These three permissions are all
 	// a page ever gets, and the host sends the same three as a header.
-	open( address , title , { greet , answer } ) {
+	open( address , title , { greet , answer , press } ) {
 		this.close();
 		const frame = document.createElement( "iframe" );
 		frame.setAttribute( "sandbox" , "allow-scripts allow-forms allow-modals" );
@@ -23,16 +31,26 @@ const Frame = {
 		frame.setAttribute( "referrerpolicy" , "no-referrer" );
 		frame.title = title;
 		frame.src = address;
-		Object.assign( this , { element: frame , greet , answer } );
+		// Until the page has its colors, only the background of the theme is there. The page can
+		// have the focus already.
+		frame.className = "is-covered";
+		frame.addEventListener( "load" , () => { this.covered = setTimeout( () => this.uncover() , this.COVERED ); } , { once: true } );
+		Object.assign( this , { element: frame , greet , answer , press } );
 		document.getElementById( "frame-place" ).append( frame );
 		document.body.classList.add( "has-page" );
 	},
 
+	uncover() {
+		clearTimeout( this.covered );
+		this.element?.classList.remove( "is-covered" );
+	},
+
 	close() {
+		clearTimeout( this.covered );
 		this.stopAll();
 		this.port?.close();
 		this.element?.remove();
-		Object.assign( this , { element: null , port: null , greet: null , answer: null } );
+		Object.assign( this , { element: null , port: null , greet: null , answer: null , press: null } );
 		document.body.classList.remove( "has-page" );
 	},
 
@@ -53,6 +71,8 @@ const Frame = {
 		const { answer , requests } = this;
 		port.onmessage = async ( { data } ) => {
 			if ( typeof data !== "object" || data === null ) return;
+			if ( data.drawn === true ) this.uncover();
+			if ( typeof data.shortcut === "string" ) this.press?.( data.shortcut );
 			// The page does not need the answer to this one any more.
 			requests.get( data.stop )?.abort();
 			if ( typeof data.id !== "number" ) return;
@@ -69,6 +89,15 @@ const Frame = {
 		event.source.postMessage( { ...this.greet() , host: "start" } , "*" , [ theirs ] );
 		// Keys go to the page from the start, unless someone is using the bar.
 		if ( document.activeElement === document.body ) this.element.focus();
+	},
+
+	// focus gives the keys to the page, and then does `work`. Firefox does not do that while it
+	// still handles a key.
+	focus( work ) {
+		setTimeout( () => {
+			this.element?.focus();
+			work?.();
+		} );
 	},
 
 	tell( message ) {

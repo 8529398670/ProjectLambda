@@ -1,0 +1,24 @@
+{
+  "about": "Empty keys switch it off.",
+  "as": "owner",
+  "host": "ready",
+  "request": {
+    "verb": "shortcuts.save",
+    "request_id": "0b8e7c9e-5a43-4a39-9f0c-0a4b6f1f2c11",
+    "input": {
+      "id": "list",
+      "keys": ""
+    }
+  },
+  "answer": {
+    "status": 200,
+    "request_id": "0b8e7c9e-5a43-4a39-9f0c-0a4b6f1f2c11",
+    "result": {
+      "theme": "",
+      "themes": [],
+      "of_host": {
+        "list": ""
+      }
+    }
+  }
+}

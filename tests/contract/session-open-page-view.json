@@ -31,8 +31,11 @@
       "piece": "*",
       "key": "*",
       "key_ends": "*",
+      "look": "*",
       "text": {
         "board.add": "Add a card",
+        "shortcuts.add": "Add a card",
+        "shortcuts.search": "Search",
         "title": "Start"
       },
       "collections": "*",

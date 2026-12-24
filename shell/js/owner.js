@@ -44,14 +44,8 @@ const Owner = {
 		// Someone ended a device or a browser at an app's address, maybe with one that cannot make new keys. If that does
 		// not work now, the next start tries again.
 		if ( this.isOpen && ( found.is_due || found.holders.some( ( { gone } ) => gone ) ) ) {
-			await this.renewAtStart().catch( ( error ) => console.error( error ) );
+			await this.renew().catch( ( error ) => console.error( error ) );
 		}
-	},
-
-	async renewAtStart() {
-		// The page of an app opens without asking who is signed in, which gives the token.
-		if ( !Transport.csrf ) Transport.csrf = ( await Transport.send( "session.me" ) ).csrf;
-		await this.renew();
 	},
 
 	read( from ) {
