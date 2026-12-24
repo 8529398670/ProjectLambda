@@ -34,6 +34,14 @@
 	display: none !important;
 }
 
+/*
+  The button itself is what is pressed, and never what is in it. Safari drops a
+  press when that changes under the finger, such as the text of a progress.
+*/
+button * {
+	pointer-events: none;
+}
+
 .card {
 	--bs-card-bg: var(--host-surface);
 	--bs-card-border-color: var(--host-border);

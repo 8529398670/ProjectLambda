@@ -97,6 +97,8 @@ export class Tunnel {
 			const got = await this.forward( { method , url , headers } , request );
 			if ( headers.host === this.loses ) delete got.headers[ "set-cookie" ];
 			answer.writeHead( got.statusCode , got.headers );
+			// An answer that breaks off at the host does so here too.
+			got.once( "close" , () => { if ( !got.complete ) answer.destroy(); } );
 			return got.pipe( answer );
 		}
 		const body = await bytesOf( request );

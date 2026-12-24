@@ -30,3 +30,25 @@ test( "a page writes in its log" , async ( { owner } ) => {
 	expect( await frame.evaluate( () => host.log( "warn" , "Hello" , { a: 1 } ) ) ).toEqual( { kept: true } );
 	expect( await frame.evaluate( () => host.log( "loud" , "Hello" ).catch( ( error ) => error.code ) ) ).toBe( "bad_input" );
 } );
+
+test( "a press counts when the text in the button changes under it" , async ( { owner } ) => {
+	await owner.goto( "/test" );
+	const frame = await frameOf( owner );
+	await frame.evaluate( () => {
+		const button = document.createElement( "button" );
+		button.id = "changing";
+		button.style = "position: fixed; top: 40%; left: 0; z-index: 9";
+		const holder = button.appendChild( document.createElement( "span" ) );
+		holder.textContent = "Looking for slides 90%";
+		button.addEventListener( "pointerdown" , () => { setTimeout( () => { holder.textContent = "Done"; } ); } );
+		button.addEventListener( "click" , () => { button.dataset.pressed = "yes"; } );
+		document.body.append( button );
+	} );
+	const button = frame.locator( "#changing" );
+	const { x , y , height } = await button.boundingBox();
+	await owner.mouse.move( x + 20 , y + height / 2 );
+	await owner.mouse.down();
+	await owner.waitForTimeout( 100 );
+	await owner.mouse.up();
+	await expect( button ).toHaveAttribute( "data-pressed" , "yes" );
+} );

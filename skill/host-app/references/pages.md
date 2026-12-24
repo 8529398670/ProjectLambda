@@ -127,6 +127,8 @@ Every function throws a `host.Error` with `code`, `status`, `source` (`host`, `l
 
 ## Look
 
+Text in a button that changes by itself, such as a progress, goes into a `span` in it, and a row in which something changes is changed and not made again. Otherwise Safari drops a press that is under way.
+
 `host.css` is Bootstrap 5.3 with its icons (`<i class="bi bi-trash" aria-hidden="true">`) and the host's look. Use its classes (`btn btn-primary`, `form-control`, `card`, `alert`) and these variables, and no colors of your own unless the app is about them: `--host-text`, `--host-muted`, `--host-accent`, `--host-accent-text`, `--host-second`, `--host-background`, `--host-surface`, `--host-bar`, `--host-border`, `--host-danger`, `--host-radius`, `--host-shadow`.
 
 - **From 320 pixels wide**, with nothing that scrolls sideways. Give long words `overflow-wrap: anywhere`, and flex children `min-width: 0`.
