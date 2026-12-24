@@ -422,3 +422,117 @@ fn logs_times_and_usage() {
 	}
 	assert!( usage[ "disk" ][ "left" ].as_u64().unwrap() > 0 );
 }
+
+#[ test ]
+fn a_change_of_the_settings_goes_back() {
+	let host = with_app();
+	let owner = Owner::new( &host );
+	let take = |direction: &str| owner.ask( "settings.undo" , &json!( { "direction": direction } ) );
+	let texts = || {
+		let apps = owner.get( "apps.all" , &json!( {} ) );
+		let collections = owner.get( "collections.all" , &json!( {} ) );
+		let list = |all: &Value| -> Vec<String> {
+			let mut texts: Vec<_> = all[ "items" ]
+				.as_array()
+				.unwrap()
+				.iter()
+				.map( |one| one[ "text" ].to_string() )
+				.collect();
+			texts.sort();
+			texts
+		};
+		( list( &apps ) , list( &collections ) )
+	};
+	assert_eq!( take( "undo" )[ "error" ][ "code" ] , "nothing_to_undo" );
+
+	let mut states = vec![ texts() ];
+	let instance = owner.get( "collections.all" , &json!( {} ) )[ "instances" ][ 0 ][ "id" ].clone();
+	let app = owner.get( "apps.all" , &json!( {} ) )[ "items" ][ 0 ].clone();
+	let text = app[ "text" ].as_str().unwrap();
+	let changed = format!( "{text}description: Changed\n" );
+	owner.get( "apps.save" , &json!( { "id": app[ "id" ] , "base": text , "text": changed } ) );
+	states.push( texts() );
+	// One that changes nothing is no step.
+	owner.get( "apps.save" , &json!( { "id": app[ "id" ] , "base": changed , "text": changed } ) );
+	let made = owner
+		.get( "collections.save" , &json!( { "instance": instance , "text": "name: plants\n" } ) );
+	states.push( texts() );
+	let more = "name: plants\nkeep_trash: 5d\n";
+	owner.get(
+		"collections.save" ,
+		&json!( { "instance": instance , "id": made[ "id" ] , "base": "name: plants\n" , "text": more } ) ,
+	);
+	states.push( texts() );
+	owner.get( "collections.remove" , &json!( { "instance": instance , "id": made[ "id" ] } ) );
+	states.push( texts() );
+	owner.get( "apps.remove" , &json!( { "id": app[ "id" ] } ) );
+	states.push( texts() );
+
+	for _ in 0..2 {
+		for state in states.iter().rev().skip( 1 ) {
+			let done = take( "undo" );
+			assert_eq!( done[ "error" ] , Value::Null , "{done}" );
+			assert_eq!( texts() , *state );
+		}
+		assert_eq!( take( "undo" )[ "error" ][ "code" ] , "nothing_to_undo" );
+		for state in &states[ 1.. ] {
+			let done = take( "redo" );
+			assert_eq!( done[ "error" ] , Value::Null , "{done}" );
+			assert_eq!( texts() , *state );
+		}
+		assert_eq!( take( "redo" )[ "error" ][ "code" ] , "nothing_to_undo" );
+	}
+
+	// What is gone for good is passed over, and then what came before it is next.
+	owner.get( "trash.purge" , &json!( { "id": app[ "id" ] } ) );
+	assert_eq!( take( "undo" )[ "error" ][ "code" ] , "cannot_undo" );
+	assert_eq!( take( "undo" )[ "result" ][ "name" ] , "plants" );
+	// Something new ends what could be done again.
+	owner.get( "collections.save" , &json!( { "instance": instance , "text": "name: other\n" } ) );
+	assert_eq!( take( "redo" )[ "error" ][ "code" ] , "nothing_to_undo" );
+}
+
+#[ test ]
+fn a_change_of_a_repo_goes_back() {
+	let repo = Repo::new();
+	repo.lambda( "add" , "one" );
+	repo.commit();
+	let all = Releasing::new( &repo );
+	let text = format!(
+		"address: {HOME}\nrepos:\n  apps:\n    address: \"{}\"\n    token: first-token\n" ,
+		repo.address()
+	);
+	std::fs::write( &all.host.settings.file , text ).unwrap();
+	finish_in( &all.host );
+	let owner = Owner::new( &all.host );
+	let take = |direction: &str| {
+		let done = owner.get( "settings.undo" , &json!( { "direction": direction } ) );
+		assert_eq!( done[ "name" ] , "apps" );
+		all.turn();
+	};
+	// How often it is looked at, and which token the file has.
+	let state = || {
+		let shown = owner.get( "repos.all" , &json!( {} ) );
+		let every = shown.pointer( "/items/0/check_every" ).and_then( Value::as_u64 );
+		let text = std::fs::read_to_string( &all.host.settings.file ).unwrap();
+		let tokens = [ "first-token" , "second-token" ].map( |token| text.contains( token ) );
+		( every , tokens )
+	};
+	let mut states = vec![ state() ];
+	let input = json!( { "name": "apps" , "token": "second-token" , "check_every": 120 } );
+	assert_eq!( owner.get( "repos.change" , &input )[ "problem" ] , Value::Null );
+	states.push( state() );
+	assert_eq!( states[ 1 ] , ( Some( 120 ) , [ false , true ] ) );
+	assert_eq!( owner.get( "repos.remove" , &json!( { "name": "apps" } ) )[ "problem" ] , Value::Null );
+	states.push( state() );
+	for _ in 0..2 {
+		for state_then in states.iter().rev().skip( 1 ) {
+			take( "undo" );
+			assert_eq!( state() , *state_then );
+		}
+		for state_then in &states[ 1.. ] {
+			take( "redo" );
+			assert_eq!( state() , *state_then );
+		}
+	}
+}

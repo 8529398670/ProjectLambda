@@ -28,6 +28,11 @@ async function use( host , marker ) {
 	const id = marker.toLowerCase();
 	await doc( "docs.create" , { id , data: { title: `${marker} 1` , [ `${marker}-field` ]: [ `${marker} 2` ] } } );
 	await doc( "docs.set" , { id , fields: { note: `${marker} 3` } } );
+	// The note for an undo has what was there before, and what the page calls the change. The shell
+	// never sends that for a doc that the host cannot read, but here the host gets it.
+	const { error } = await host.client.answer( page , { verb: "docs.set" , input: { collection: "cards" , id , fields: { old: `${marker} 27` } } , label: `${marker} 28` } );
+	if ( error ) throw new Error( `the change was not saved: ${error.message}` );
+	await doc( "docs.remove" , { id , fields: [ "old" ] } );
 	await doc( "docs.create" , { id: `${id}-gone` , data: { title: `${marker} 4` } } );
 	await doc( "docs.delete" , { id: `${id}-gone` } );
 	const { items } = await doc( "docs.query" , { where: { field: "note" , op: "is" , value: `${marker} 3` } , search: { text: marker , fields: [ "title" ] } } );
@@ -121,10 +126,14 @@ async function filesIn( folder ) {
 async function leftBy( host ) {
 	const { log , folder } = host;
 	await host.halt();
-	const files = Buffer.concat( await filesIn( path.join( folder , "data" ) ) );
-	const { stdout } = await promisify( execFile )( OPENER , [] , { cwd: folder , maxBuffer: 2 ** 28 } );
-	await host.launch();
-	return { log , files , records: stdout };
+	try {
+		const files = Buffer.concat( await filesIn( path.join( folder , "data" ) ) );
+		const { stdout } = await promisify( execFile )( OPENER , [] , { cwd: folder , maxBuffer: 2 ** 28 } );
+		return { log , files , records: stdout };
+	} finally {
+		// One that does not run cannot be stopped.
+		await host.launch();
+	}
 }
 
 let isGood = true;

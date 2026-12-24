@@ -33,15 +33,17 @@ const Fields = {
 		const own = field && this.get( data , this.path( field , "name_field" ) , "name_field" )?.value;
 		const first = ( value ) => {
 			if ( isName( value ) ) return value;
-			for ( const one of typeof value === "object" && value !== null ? Object.values( value ) : [] ) {
+			// The host has the names in this order.
+			const inside = Array.isArray( value ) ? value : this.isObject( value ) ? Object.keys( value ).sort( this.compareTexts ).map( ( name ) => value[ name ] ) : [];
+			for ( const one of inside ) {
 				const found = first( one );
 				if ( found ) return found;
 			}
 			return "";
 		};
 		const name = [ own , data.title , data.name , data.text ].find( isName ) ?? first( data );
-		const [ line ] = name.trim().split( "\n" );
-		return line.length > this.LONGEST_NAME ? line.slice( 0 , this.LONGEST_NAME ).trimEnd() + "…" : line;
+		const line = [ ...name.trim().split( "\n" )[ 0 ].trimEnd() ];
+		return line.length > this.LONGEST_NAME ? line.slice( 0 , this.LONGEST_NAME ).join( "" ).trimEnd() + "…" : line.join( "" );
 	},
 
 	// change gives the new data of a doc, and in more what the verb answers besides the

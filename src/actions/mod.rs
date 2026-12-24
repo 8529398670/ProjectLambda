@@ -1,0 +1,81 @@
+//! What each person did, and how it is taken back. Every change of a doc or a file is a part of
+//! one action.
+
+mod back;
+mod note;
+mod store;
+#[ cfg( test ) ]
+mod tests;
+
+use serde::{ Deserialize , Serialize };
+
+use crate::wire::{ Call , Kind , Reach };
+
+pub use back::{ Clash , Outcome , take_back };
+pub use note::{ Change , How , Note , name_of };
+pub use store::{
+	About , Action , BUCKETS , FileChange , Kept , LambdaCall , Maker , Numbered , Origin , Part , Recorder ,
+	SealedNote , Subject , before , find , forget , mark_back , next , note , parts , save , save_stack ,
+	size_of , stack , sweep ,
+};
+
+/// The verbs whose changes can be taken back, as a page calls them. What they do in a collection
+/// for throwaway docs cannot, and neither can what a lambda does elsewhere.
+pub const TAKEN_BACK: &[ &str ] = &[
+	"docs.add_to_list" ,
+	"docs.add_to_number" ,
+	"docs.batch" ,
+	"docs.create" ,
+	"docs.delete" ,
+	"docs.go_back" ,
+	"docs.remove" ,
+	"docs.remove_from_list" ,
+	"docs.replace" ,
+	"docs.restore" ,
+	"docs.set" ,
+	"files.delete" ,
+	"files.put" ,
+	"files.rename" ,
+	"files.restore" ,
+	"lambdas.call" ,
+	"lambdas.start" ,
+];
+
+/// Which way one goes through what was done.
+#[ derive( Clone , Copy , Debug , PartialEq , Eq , Serialize , Deserialize ) ]
+pub enum Direction {
+	Undo ,
+	Redo ,
+}
+
+impl Origin {
+	/// Whose changes those of a call are.
+	#[ must_use ]
+	pub fn of( call: &Call , reach: &Reach ) -> Self {
+		let run = reach.run.as_ref();
+		let above = run.map( |run| run.about.part_of.unwrap_or( run.action_id ) );
+		// What a lambda says for itself comes first, and then what started it.
+		let mut about = run.map_or_else( || call.about.clone() , |run| run.about.clone() );
+		if call.about.label.is_some() {
+			about.label.clone_from( &call.about.label );
+		}
+		Self {
+			account: reach.account ,
+			app: reach.app ,
+			maker: if call.caller.kind() == Kind::Lambda { Maker::Lambda } else { Maker::Page } ,
+			group: call.about.part_of.or( above ).unwrap_or( call.action_id ) ,
+			undoes: about.undoes ,
+			about ,
+			is_closed: reach.is_keyed ,
+		}
+	}
+}
+
+impl About {
+	/// What a lambda gets that runs for this call.
+	#[ must_use ]
+	pub fn below( call: &Call , reach: &Reach ) -> Self {
+		let origin = Origin::of( call , reach );
+		Self { part_of: Some( origin.group ) , ..origin.about }
+	}
+}

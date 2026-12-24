@@ -68,6 +68,7 @@ impl Docs3 {
 			secrets: BTreeSet::new() ,
 			retries: 0 ,
 			keep_logs: Duration::ZERO ,
+			undo: None ,
 			jobs_only: false ,
 			max_run: Duration::ZERO ,
 			keep_results: Duration::ZERO ,
@@ -246,7 +247,8 @@ fn changes_of_a_lambda() {
 		json!( { "n": 7 } )
 	);
 	docs.send( "docs.create" , json!( { "data": {} } ) ).unwrap();
-	assert_eq!( docs.permits() , [ 3 ] );
+	// Three docs, and a note for each of the five changes.
+	assert_eq!( docs.permits() , [ 8 ] );
 
 	// All that a device needs to check it comes along.
 	let changes = docs.shell.changes( 0 );
@@ -310,9 +312,9 @@ fn changes_of_a_lambda() {
 	docs.send( "docs.delete" , json!( { "id": "new" } ) ).unwrap();
 	assert!( kept() < before );
 	// The state before is an old copy now, which needs it too.
-	assert_eq!( docs.permits() , [ 4 ] );
+	assert_eq!( docs.permits() , [ 10 ] );
 	docs.put( "a" , A , 4 , &json!( { "n": 10 } ) );
-	assert_eq!( docs.permits() , [ 3 ] );
+	assert_eq!( docs.permits() , [ 9 ] );
 	let b = json!( { "collection": "cards" , "ids": [ "a" , "b" ] } );
 	assert!( docs.shell.host.send( "docs.get" , &b ).unwrap().get( "permits" ).is_none() );
 	let batch = json!( { "changes": [
@@ -321,10 +323,10 @@ fn changes_of_a_lambda() {
 	] } );
 	let failure = docs.send( "docs.batch" , batch ).unwrap_err();
 	assert_eq!( ( &*failure.code , &failure.details[ "index" ] ) , ( "not_allowed" , &Json::from( 1 ) ) );
-	assert_eq!( docs.permits() , [ 3 ] );
+	assert_eq!( docs.permits() , [ 9 ] );
 	// Nothing is left of the other one, so it needs none.
 	docs.shell.host.send( "docs.purge" , &json!( { "collection": "cards" , "id": "new" } ) ).unwrap();
-	assert_eq!( docs.permits() , [ 2 ] );
+	assert_eq!( docs.permits() , [ 5 ] );
 	let tx = |tx: &Tx| find( tx , &docs.shell.host.instance , docs.shell.cards , "a" );
 	let ( _ , meta ) = docs.shell.host.instance.database.view( tx ).unwrap().unwrap();
 	assert_eq!( permit_of( &meta ) , None );

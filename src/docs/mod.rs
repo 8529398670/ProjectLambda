@@ -12,15 +12,19 @@ mod sealed;
 #[ cfg( test ) ]
 mod tests;
 mod trash;
+mod undo;
 mod write;
 
 pub( crate ) use copies::size_of_copies;
+#[ cfg( test ) ]
+pub( crate ) use fields::try_change;
 pub( crate ) use holder::{ FilesKeys , Holder };
+pub( crate ) use permits::release;
 pub( crate ) use sealed::read_bytes;
 pub( crate ) use trash::{ Due , read_cursor , show_gone , write_cursor };
 
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{ Arc , OnceLock };
 use std::time::{ Duration , Instant };
 
 use anyhow::{ Context as _ , Result };
@@ -32,12 +36,14 @@ use serde::{ Deserialize , Serialize };
 use self::fields::CHANGES;
 use self::sealed::Sealed;
 use self::trash::Gone;
+use crate::actions;
 use crate::attached;
 use crate::collections::{ Collection , Encryption };
 use crate::disk::Space;
 use crate::encryption::{ DocKey , Uuid , hash_doc_id , open_body , unwrap_doc_key };
 use crate::indexes::Memory;
 use crate::json::{ Json , NO_ROOM , Object };
+use crate::lambdas::TakeBack;
 use crate::people::{ Instance , People };
 use crate::room::{ Held , Turns };
 use crate::store::{ DOC_BODY , DOC_CHANGES , DOC_IDS , DOC_INDEX , DOC_META , TO_DELETE , Tx };
@@ -75,6 +81,8 @@ pub struct Docs {
 	indexes: Memory<Meta> ,
 	/// Those of queries.
 	turns: Turns ,
+	/// What takes back what lambdas did elsewhere.
+	taker: OnceLock<Arc<dyn TakeBack>> ,
 }
 
 /// What the host knows of a doc without opening its body.
@@ -142,7 +150,12 @@ impl Docs {
 	#[ must_use ]
 	pub fn new( settings: Settings , people: Arc<People> ) -> Arc<Self> {
 		let ( indexes , turns ) = ( Memory::default() , Turns::new( 2 ) );
-		Arc::new( Self { settings , people , indexes , turns } )
+		Arc::new( Self { settings , people , indexes , turns , taker: OnceLock::new() } )
+	}
+
+	/// Says what takes back what lambdas did elsewhere. There is nothing before that.
+	pub fn take_calls_back_with( &self , taker: Arc<dyn TakeBack> ) {
+		drop( self.taker.set( taker ) );
 	}
 
 	/// Forgets what is in memory of an instance, after its database was put back.
@@ -220,6 +233,7 @@ impl Docs {
 			for bucket in [ DOC_META , DOC_BODY , DOC_IDS , DOC_INDEX , DOC_CHANGES , TO_DELETE ] {
 				tx.delete_all( bucket , prefix )?;
 			}
+			actions::forget( tx , collection , None )?;
 			attached::remove_of_collection( tx , collection )
 		} )?;
 		attached::unlink( &self.settings.data_dir , instance.id , &gone );
@@ -246,6 +260,9 @@ impl Docs {
 			( "docs.changes" , false , Self::changes as fn( &Self , &Call , &Input ) -> Result<Json> ) ,
 			( "docs.copies" , false , Self::copies ) ,
 			( "docs.go_back" , true , Self::go_back ) ,
+			( "actions.next" , false , Self::next_action ) ,
+			( "actions.undo" , true , Self::undo ) ,
+			( "actions.redo" , true , Self::redo ) ,
 			( "collections.sign_mode" , true , Self::sign_mode ) ,
 		] {
 			let docs = Arc::clone( &docs );

@@ -8,6 +8,7 @@ use anyhow::{ Context as _ , Result , bail };
 use jiff::{ SignedDuration , Timestamp };
 use serde::{ Deserialize , Serialize };
 
+use crate::actions;
 use crate::encryption::Uuid;
 use crate::json::Json;
 use crate::keys::Ending;
@@ -69,6 +70,10 @@ pub struct Record {
 	/// The page that all of it began with.
 	pub page: Uuid ,
 	pub action: Uuid ,
+	/// The app it began in.
+	pub app: Uuid ,
+	/// What its changes are a part of.
+	pub within: actions::About ,
 	pub depth: usize ,
 	pub about: Vec<About> ,
 	/// Whether anything in it can come from end-to-end docs. Then its input is not saved, and
@@ -99,6 +104,7 @@ impl Record {
 		Reach {
 			instance ,
 			account: self.account ,
+			app: self.app ,
 			collections: collections
 				.map( |( name , writes )| ( name.clone() , access( *writes ) ) )
 				.collect() ,

@@ -353,6 +353,13 @@ fn known_sealed_values() {
 				assert_eq!( open_piece( &key , field( 0 ) , number() , &sealed ).unwrap() , value );
 				assert!( open_piece( &key , field( 0 ) , number() + 1 , &sealed ).is_err() );
 			}
+			"doc.undo" => {
+				let ( key , doc , action ) = ( DocKey( key ) , field( 0 ) , field( 2 ) );
+				let open = |revision| open_note( &key , doc , revision , action , &sealed );
+				assert_eq!( open( number() ).unwrap() , value );
+				assert!( open( number() + 1 ).is_err() );
+				assert!( open_note( &key , doc , number() , doc , &sealed ).is_err() );
+			}
 			"wire.event" => {
 				let last = line[ "fields" ][ 2 ].as_u64().unwrap();
 				assert_eq!( event_fields( field( 0 ) , number() , last ) , fields );
@@ -360,7 +367,7 @@ fn known_sealed_values() {
 			_ => {}
 		}
 	}
-	assert_eq!( labels.len() , 16 );
+	assert_eq!( labels.len() , 17 );
 }
 
 #[ test ]
@@ -442,6 +449,16 @@ fn known_signatures() {
 				files_keys: &bytes( 10 ) ,
 				id: fields[ 11 ].as_str().unwrap() ,
 			} ) ,
+			"doc.undo" => Statement::doc_undo( &DocNote {
+				instance: uuid( &fields[ 0 ] ) ,
+				collection: uuid( &fields[ 1 ] ) ,
+				doc: uuid( &fields[ 2 ] ) ,
+				account: uuid( &fields[ 3 ] ) ,
+				revision: fields[ 4 ].as_u64().unwrap() ,
+				action: uuid( &fields[ 5 ] ) ,
+				key_number: fields[ 6 ].as_u64().unwrap() ,
+				note: b"note" ,
+			} ) ,
 			"collection.mode" => {
 				let number = fields[ 2 ].as_u64().unwrap();
 				Statement::collection_mode(
@@ -472,7 +489,7 @@ fn known_signatures() {
 		assert_eq!( signer.public().check( &statement , &signature ) , Ok( () ) );
 		labels.insert( label );
 	}
-	assert_eq!( labels.len() , 7 );
+	assert_eq!( labels.len() , 8 );
 }
 
 #[ test ]

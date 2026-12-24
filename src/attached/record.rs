@@ -9,6 +9,7 @@ use anyhow::Result;
 use jiff::Timestamp;
 use serde::{ Deserialize , Serialize };
 
+use crate::actions;
 use crate::docs::Due;
 use crate::encryption::{ BODY_GROWS , Uuid };
 use crate::log;
@@ -151,6 +152,7 @@ pub fn remove( tx: &WriteTx , id: Uuid , record: &Record ) -> Result<Vec<Uuid>> 
 	leave_trash( tx , id , record )?;
 	let gone: Vec<_> = with_copies( tx , id , record )?.into_iter().map( |( id , _ )| id ).collect();
 	for id in &gone {
+		actions::forget( tx , record.collection , Some( *id ) )?;
 		tx.delete( FILES , id.as_bytes() )?;
 		tx.delete( FILES_OF_DOC , &doc_place( record , *id ) )?;
 	}
@@ -164,6 +166,7 @@ pub fn remove_of_doc( tx: &WriteTx , collection: Uuid , doc: Uuid ) -> Result<Ve
 		if let Some( record ) = find( tx , *id )? {
 			leave_trash( tx , *id , &record )?;
 		}
+		actions::forget( tx , collection , Some( *id ) )?;
 		tx.delete( FILES , id.as_bytes() )?;
 		tx.delete( FILES_OF_DOC , &[ &doc_prefix( collection , doc ) , id.as_bytes() ].concat() )?;
 	}

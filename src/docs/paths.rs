@@ -37,6 +37,40 @@ impl Path {
 		names.map( Self ).ok_or_else( || format!( "In the path {text}, a ~ needs a 0 or 1 after it." ) )
 	}
 
+	/// The field at the top with this name.
+	#[ must_use ]
+	pub fn at_top( name: &str ) -> Self {
+		Self( vec![ name.to_owned() ] )
+	}
+
+	/// How many objects on the way to the field are not there.
+	#[ must_use ]
+	pub fn missing( &self , data: &Object ) -> usize {
+		let ( _ , parents ) = self.split();
+		let mut object = data;
+		for ( at , name ) in parents.iter().enumerate() {
+			match object.get( name ) {
+				None => return parents.len() - at ,
+				Some( Json::Object( inside ) ) => object = inside ,
+				Some( _ ) => return 0 ,
+			}
+		}
+		0
+	}
+
+	/// Takes out the `most` innermost objects on the way, as far as nothing is in them.
+	pub fn prune( &self , data: &mut Object , most: usize ) {
+		for left in ( 1..self.0.len() ).rev().take( most ) {
+			let object = Self( self.0[ ..left ].to_vec() );
+			match object.get( data ) {
+				Ok( Some( Json::Object( inside ) ) ) if inside.is_empty() => {
+					object.remove( data ).expect( "it is there" );
+				}
+				_ => return ,
+			}
+		}
+	}
+
 	/// Finds the object the field is in, and the field's own name.
 	fn split( &self ) -> ( &str , &[ String ] ) {
 		let ( last , parents ) = self.0.split_last().expect( "a path has a name" );

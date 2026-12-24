@@ -5,6 +5,7 @@ mod info;
 mod record;
 mod stream;
 mod trash;
+mod undo;
 
 use std::collections::{ BTreeMap , BTreeSet , HashSet };
 use std::fs::{ self , File , OpenOptions };
@@ -26,6 +27,9 @@ use self::record::{ Gone , Record , add , find , folder_of , mark , of_doc , rem
 pub( crate ) use self::record::{ remove_of_collection , remove_of_doc , sizes , unlink };
 use self::stream::read_sealed;
 pub use self::stream::{ FileReader , FileWriter };
+use self::undo::note_change;
+pub( crate ) use self::undo::take_back;
+use crate::actions::{ FileChange , Origin , size_of as size_of_actions };
 use crate::disk::{ Space , Stage };
 use crate::docs::{ FilesKeys , Holder , read_bytes , size_of_copies };
 use crate::encryption::{
@@ -182,7 +186,9 @@ impl Attached {
 			return Ok( None );
 		}
 		let files = size_without( tx , reach.account , Some( but ) )?;
-		let used = files + size_of_jobs( tx , reach.account )? + size_of_copies( tx , reach.account )?;
+		let account = reach.account;
+		let old = size_of_copies( tx , account )? + size_of_actions( tx , account )?;
+		let used = files + size_of_jobs( tx , account )? + old;
 		Ok( Some( self.settings.storage.saturating_sub( used ) ) )
 	}
 
@@ -277,6 +283,7 @@ impl Attached {
 			attached: Arc::clone( self ) ,
 			instance: Arc::clone( &from.instance ) ,
 			reach: from.reach.clone() ,
+			origin: Origin::of( call , from.reach ) ,
 			file ,
 			key ,
 			id ,
@@ -422,7 +429,9 @@ impl Attached {
 				let failure = Failure::bad_file( "Some pieces of the file are missing." );
 				return Err( failure.with( "missing" , missing ).into() );
 			}
-			complete( tx , id , &mut record )
+			let gone = complete( tx , id , &mut record )?;
+			note_change( tx , call , &from , id , FileChange::Added )?;
+			Ok( gone )
 		};
 		let ( gone , answer ) =
 			self.change( call , &from , work , |_| Json::object( [ ( "id" , id.into() ) ] ) )?;
@@ -450,6 +459,7 @@ impl Attached {
 			record.size = size;
 			record.info = URL_SAFE_NO_PAD.encode( &sealed );
 			let gone = complete( tx , id , &mut record )?;
+			undo::record_change( tx , new.origin.clone() , &from.instance , id , FileChange::Added )?;
 			let files = holder.files_keys( tx , &from.instance , from.reach )?;
 			let answer = self.show( tx , &from , &holder , Some( &files ) , ( id , &record ) )?;
 			Ok( ( gone , answer ) )
@@ -491,7 +501,9 @@ impl Attached {
 				return remove( tx , id , &record );
 			}
 			let gone = Gone { at: Timestamp::now() , by: from.reach.account };
-			mark( tx , id , &record , Some( gone ) ).map( |()| Vec::new() )
+			mark( tx , id , &record , Some( gone ) )?;
+			note_change( tx , call , &from , id , FileChange::Deleted )?;
+			Ok( Vec::new() )
 		};
 		let ( gone , answer ) =
 			self.change( call , &from , work , |_| Json::object( [ ( "id" , id.into() ) ] ) )?;
@@ -666,8 +678,10 @@ impl Attached {
 				}
 				sealed
 			};
-			record.info = URL_SAFE_NO_PAD.encode( sealed );
-			save( tx , id , &record )
+			let after = URL_SAFE_NO_PAD.encode( sealed );
+			let before = std::mem::replace( &mut record.info , after.clone() );
+			save( tx , id , &record )?;
+			note_change( tx , call , &from , id , FileChange::Renamed { before , after } )
 		};
 		self.change( call , &from , work , |()| Json::object( [ ( "id" , id.into() ) ] ) )
 			.map( |( () , json )| json )

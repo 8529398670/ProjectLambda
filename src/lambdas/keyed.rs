@@ -13,7 +13,7 @@ use jiff::Timestamp;
 use serde::Deserialize;
 
 use crate::encryption::{
-	BoxPublicKey , DocChange , DocKey , SignKey , Statement , Uuid , made_doc_id ,
+	BoxPublicKey , DocChange , DocKey , DocNote , SignKey , Statement , Uuid , made_doc_id ,
 	seal_doc_key_for_account , short_hash ,
 };
 use crate::json::{ Json , Object };
@@ -257,6 +257,11 @@ impl Keyed {
 	#[ must_use ]
 	pub fn sign( &self , change: &DocChange<'_> ) -> String {
 		URL_SAFE_NO_PAD.encode( self.signer.sign( &Statement::doc_change( change ) ) )
+	}
+
+	/// The same for the note about it.
+	pub fn sign_note( &self , note: &DocNote<'_> ) -> String {
+		URL_SAFE_NO_PAD.encode( self.signer.sign( &Statement::doc_undo( note ) ) )
 	}
 
 	fn lock( &self ) -> MutexGuard<'_ , HashMap<( Uuid , Uuid ) , DocKey>> {

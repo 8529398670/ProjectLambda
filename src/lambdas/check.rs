@@ -6,7 +6,8 @@ use std::time::{ Duration , Instant };
 
 use jiff::Timestamp;
 
-use super::{ Asked , Ended , Lambdas };
+use super::{ Asked , Ended , Lambdas , Outside };
+use crate::actions::About;
 use crate::encryption::Uuid;
 use crate::json::{ Json , Object };
 use crate::keys::Ending;
@@ -123,6 +124,7 @@ impl Lambdas {
 		let reach = Arc::new( Reach {
 			instance: instance.id ,
 			account ,
+			app: Uuid( [ 0; 16 ] ) ,
 			collections: BTreeMap::new() ,
 			lambdas: BTreeSet::from( [ lambda.name.clone() ] ) ,
 			piece: lambda.id ,
@@ -148,10 +150,12 @@ impl Lambdas {
 			input ,
 			request_id: call.request_id ,
 			action_id: call.action_id ,
+			about: About::default() ,
 			ends ,
 			is_keyed: false ,
 			job: None ,
 			said: Mutex::default() ,
+			outside: Outside::default() ,
 		};
 		let failure = match self.run( &asked ) {
 			Ok( _ ) => return Ok( () ) ,

@@ -11,11 +11,31 @@ nav:
   menu: Menu
   account: My account
 
+undo:
+  undo: Undo
+  redo: Redo
+  nothing_to_undo: There is nothing to undo.
+  nothing_to_redo: There is nothing to redo.
+  undone: Undone.
+  undone_what: "Undone: {what}"
+  redone: Done again.
+  redone_what: "Done again: {what}"
+  # After one of those, for what was done in another browser.
+  elsewhere: "(from {browser})"
+  and_more: "{name} and {count} more"
+  clash_undo: "{names} was changed since then, so that part cannot be undone. Undo the rest?"
+  clash_redo: "{names} was changed since then, so that part cannot be done again. Do the rest again?"
+  something: Something
+  rest_undo: Undo the rest
+  rest_redo: Do the rest
+
 shortcuts:
   heading: Shortcuts
   close: Close
   everywhere: Everywhere
   list: Show all shortcuts
+  undo: Undo
+  redo: Redo
   bar: Go to the bar and back
   change: Change
   "off": Switch off

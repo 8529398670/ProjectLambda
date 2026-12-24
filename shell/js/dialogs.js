@@ -63,6 +63,10 @@ const Dialogs = {
 				"page.back": "back",
 				"page.forward": "forward",
 				"page.shortcuts": "shortcuts",
+				"page.undo": "undo",
+				"page.redo": "redo",
+				"page.step": "addStep",
+				"page.listen": "listen",
 			}[ verb ];
 			return { status: 200 , request_id: Transport.newId() , result: await this[ work ]( page , Fields.isObject( input ) ? input : {} , signal ) };
 		} catch ( error ) {
@@ -89,6 +93,26 @@ const Dialogs = {
 	step( page , by ) {
 		if ( page !== Page.current || !navigator.userActivation?.isActive ) throw Docs.failure( 403 , "not_allowed" , "A page can go back or forward only after someone pressed something." );
 		history.go( by );
+		return {};
+	},
+
+	undo: ( page ) => Dialogs.take( page , "undo" ),
+	redo: ( page ) => Dialogs.take( page , "redo" ),
+
+	// The page may be loaded again before it has the answer.
+	async take( page , direction ) {
+		if ( page !== Page.current ) return { done: false };
+		return { done: await Undo.press( direction ) };
+	},
+
+	addStep( page , input ) {
+		if ( page === Page.current ) Undo.add( page , input );
+		return {};
+	},
+
+	// listen is for a page that shows by itself what an undo changed.
+	listen( page , { on } ) {
+		page.hears = on === true;
 		return {};
 	},
 

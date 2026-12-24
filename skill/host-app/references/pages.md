@@ -104,6 +104,16 @@ await host.saveFile( file.id , "Lecture.mp4" );                                 
 
 A new doc with a file is made first, and the file after it. If the file fails, say so and keep the form, and try only the file again, or delete the doc. `host.files.list( collection , docId )`, `rename( id , name )` and `delete( id )` do the rest. A file belongs to one doc and goes to the trash with it. Deleted by itself it goes there too, and `delete( id , { forGood: true } )` leaves nothing. `host.files.trash( collection )`, `restore( id )` and `purge( id )` are like those of docs. It never changes. `saveFile` takes the ID of a file or a Blob, and a name. If making the Blob took more than a few seconds, the shell asks for one more press by itself. Of pictures the library makes a small copy (512 pixels) and a medium one (2048). An upload that broke off goes on when the person chooses the same file again.
 
+## Undo
+
+The bar has Undo and Redo, and the keys work everywhere. The host keeps what every change did, so a page needs no code for it, and never asks "are you sure" before it deletes something. After an undo the page is loaded again at the same view, with its scroll position and focus.
+
+- **Several changes that are one step for the person** go into one `batch`. If they cannot, use `await host.group( "Move all cards" , async () => { … } )`. The text is what the message says after an undo. Changes of the same field within 2 seconds are one step already.
+- **Without loading again**: `host.onChange( ( docs ) => { … } )` is told which docs an undo changed, as `{ collection , id , deleted }` and for a file also `file`. Read those again and draw them. Use it for a page that takes long to load, or in which someone types for a long time.
+- **Buttons of your own**: `host.undo()` and `host.redo()`. They give whether anything was undone.
+- **Something that is only on the screen**, such as a selection, can be a step too: `host.steps.add( { label , undo , redo } )` with two functions.
+- **What cannot be undone**: `purge`, and what a lambda did outside the host if it has no [undo lambda](lambdas.md#undo). `await host.canUndo( "docs.purge" )` says so for a verb. Only there a question before it makes sense.
+
 ## Lambdas and jobs
 
 ```js

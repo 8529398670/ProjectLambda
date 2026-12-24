@@ -220,6 +220,30 @@ impl Failure {
 	}
 
 	#[ must_use ]
+	pub fn nothing_to_undo() -> Self {
+		Self::new( 409 , "nothing_to_undo" , "There is nothing to take back or to do again." )
+	}
+
+	/// For an action that did more than change docs and files.
+	#[ must_use ]
+	pub fn cannot_undo() -> Self {
+		Self::new( 409 , "cannot_undo" , "This cannot be taken back." )
+	}
+
+	/// For settings that cannot go back as they are, with the reason.
+	#[ must_use ]
+	pub fn not_possible( message: &str ) -> Self {
+		Self::new( 409 , "not_possible" , message )
+	}
+
+	/// Gives what someone else changed since.
+	#[ must_use ]
+	pub fn clashes( clashes: Vec<Json> ) -> Self {
+		Self::new( 412 , "changed" , "Something of this was changed since." )
+			.with( "clashes" , Json::List( clashes ) )
+	}
+
+	#[ must_use ]
 	pub fn id_taken() -> Self {
 		Self::new( 409 , "id_taken" , "There is already a doc with this ID." )
 	}

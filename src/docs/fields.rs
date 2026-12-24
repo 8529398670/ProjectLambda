@@ -5,6 +5,7 @@ use std::collections::HashSet;
 
 use super::DEEPEST;
 use super::paths::{ Path , check_apart };
+use crate::actions::How;
 use crate::json::{ Json , Object , add , is_held };
 use crate::wire::{ Failure , Input };
 
@@ -76,6 +77,24 @@ impl What {
 			}
 			other => unreachable!( "{other} does not change one doc" ) ,
 		} )
+	}
+
+	/// What the note about it has to know.
+	pub fn how( &self ) -> How {
+		match self {
+			Self::Create( _ ) => How::Made ,
+			Self::Set( fields ) => {
+				How::Fields( fields.iter().map( |( path , _ )| path.clone() ).collect() )
+			}
+			Self::Replace( _ ) => How::Whole ,
+			Self::Remove( paths ) => How::Fields( paths.clone() ) ,
+			Self::Delete => How::Deleted ,
+			Self::AddToNumber { field , by } => {
+				How::Number { path: field.clone() , by: by.clone() }
+			}
+			Self::AddToList { field , .. } => How::Added( field.clone() ) ,
+			Self::RemoveFromList { field , .. } => How::Removed( field.clone() ) ,
+		}
 	}
 
 	/// Makes the new `data` of a doc from the old.
@@ -222,4 +241,12 @@ fn is_deeper( value: &Json , most: usize ) -> bool {
 		Json::List( list ) => most == 0 || list.iter().any( inside ) ,
 		_ => false ,
 	}
+}
+
+/// Does what a verb does to a doc that is there, for tests of what takes it back.
+#[ cfg( test ) ]
+pub( crate ) fn try_change( verb: &str , input: &Object , data: Object ) -> ( Object , How ) {
+	let what = What::read( verb , &Input::from( input.clone() ) ).unwrap();
+	let how = what.how();
+	( what.apply( data ).unwrap().data , how )
 }

@@ -3,7 +3,7 @@ use std::fmt;
 use ed25519_dalek::{ Signature , Signer as _ , SigningKey , VerifyingKey };
 
 use super::boxes::{ BoxPublicKey , NotPublicKey };
-use super::hashes::fingerprint;
+use super::hashes::{ fingerprint , hash };
 use super::subkeys::Key;
 use super::{ KEY_SIZE , Uuid };
 
@@ -80,6 +80,20 @@ pub struct DocChange<'a> {
 	pub id: &'a str ,
 }
 
+/// The note about one change of a doc, which says how it is taken back.
+#[ derive( Clone , Copy , Debug ) ]
+pub struct DocNote<'a> {
+	pub instance: Uuid ,
+	pub collection: Uuid ,
+	pub doc: Uuid ,
+	pub account: Uuid ,
+	pub revision: u64 ,
+	pub action: Uuid ,
+	pub key_number: u64 ,
+	/// As it was sealed.
+	pub note: &'a [ u8 ] ,
+}
+
 impl Statement {
 	/// One version of the list of who holds the owner key, as the exact text.
 	#[ must_use ]
@@ -119,6 +133,23 @@ impl Statement {
 				&size( change.files_keys ) ,
 				change.files_keys ,
 				change.id.as_bytes() ,
+			] ,
+		)
+	}
+
+	#[ must_use ]
+	pub fn doc_undo( note: &DocNote<'_> ) -> Self {
+		Self::of(
+			"doc.undo" ,
+			&[
+				note.instance.as_bytes() ,
+				note.collection.as_bytes() ,
+				note.doc.as_bytes() ,
+				note.account.as_bytes() ,
+				&note.revision.to_be_bytes() ,
+				note.action.as_bytes() ,
+				&note.key_number.to_be_bytes() ,
+				&hash( note.note ) ,
 			] ,
 		)
 	}

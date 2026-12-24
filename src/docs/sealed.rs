@@ -13,14 +13,15 @@ use super::fields::What;
 use super::permits::{ Permits , hold };
 use super::read::{ STEP , describe , size_of };
 use super::trash::{ describe_gone , read_delete_at };
-use super::write::{ Writer , answer };
+use super::write::{ KeptNote , Noted , Writer , answer };
 use super::{
 	Docs , Meta , check_id , collection , doc_place , id_place , is_own , may , no_doc , read_data ,
 };
+use crate::actions::{ self , How , Note , SealedNote };
 use crate::collections::{ Collection , Encryption , SavedMode };
 use crate::encryption::{
-	BODY_GROWS , DocChange , DocKey , SignedMode , Statement , Uuid , WRAPPED_KEY_SIZE ,
-	count_files_keys , seal_body ,
+	BODY_GROWS , DocChange , DocKey , DocNote , SignedMode , Statement , Uuid , WRAPPED_KEY_SIZE ,
+	count_files_keys , seal_body , seal_note ,
 };
 use crate::json::{ Json , Object , write_object };
 use crate::keys::Ending;
@@ -65,9 +66,57 @@ pub( super ) struct Put {
 	older: u64 ,
 	sealed: Sealed ,
 	body: Vec<u8> ,
+	/// How it is taken back, and whether nothing became different. Docs that nobody keeps have
+	/// none.
+	note: Option<KeptNote> ,
+	/// How many changes of the doc this one takes back, if it is a part of that.
+	pub parts: Option<u64> ,
+}
+
+/// How much longer a note can be than the largest doc has. It has what was there before and what
+/// is there now.
+const NOTE_TAKES: u64 = 3;
+
+/// Reads the note of a change, and checks who signed it.
+fn read_note(
+	input: &Input ,
+	keys: &AccountKeys ,
+	change: &DocChange ,
+	most: u64 ,
+) -> Result<KeptNote , Failure> {
+	let ( note , signature ) = ( read_bytes( input , "note" )? , read_bytes( input , "note_signature" )? );
+	if note.len() < BODY_GROWS {
+		return Err( Failure::bad_input( "note" , "This is not a sealed note." ) );
+	}
+	if note.len() as u64 > most {
+		return Err( Failure::too_big( most , note.len() as u64 ) );
+	}
+	let statement = Statement::doc_undo( &DocNote {
+		instance: change.instance ,
+		collection: change.collection ,
+		doc: change.doc ,
+		account: change.account ,
+		revision: change.revision ,
+		action: change.action ,
+		key_number: change.key_number ,
+		note: &note ,
+	} );
+	keys.sign.check( &statement , &signature ).map_err( |_| Failure::bad_signature() )?;
+	let kept = SealedNote {
+		key: URL_SAFE_NO_PAD.encode( change.key ) ,
+		key_number: change.key_number ,
+		note: URL_SAFE_NO_PAD.encode( note ) ,
+		signature: URL_SAFE_NO_PAD.encode( signature ) ,
+		permit: None ,
+	};
+	Ok( ( actions::Kept::Sealed( kept ) , input.flag( "same" )? ) )
 }
 
 impl Put {
+	pub fn doc( &self ) -> Uuid {
+		self.doc
+	}
+
 	/// Reads an entry of a batch. `keys` are the newest ones of the account.
 	pub fn read(
 		call: &Call ,
@@ -127,6 +176,12 @@ impl Put {
 		keys.sign
 			.check( &Statement::doc_change( &change ) , &signature )
 			.map_err( |_| Failure::bad_signature() )?;
+		let most = NOTE_TAKES * limits.doc;
+		let note = if collection.keep.is_throwaway {
+			None
+		} else {
+			Some( read_note( input , keys , &change , most )? )
+		};
 		Ok( Self {
 			collection ,
 			doc ,
@@ -144,6 +199,8 @@ impl Put {
 				permit: None ,
 			} ,
 			body ,
+			note ,
+			parts: input.optional_number( "parts" )? ,
 		} )
 	}
 }
@@ -204,7 +261,10 @@ impl Writer<'_> {
 		( meta.files_keys , meta.has_new_files ) = ( put.files_keys , false );
 		meta.delete_at = put.delete_at.unwrap_or( meta.delete_at );
 		( meta.key , meta.sealed ) = ( put.key , Some( put.sealed ) );
-		self.save_doc( &collection , doc , old.as_ref() , &mut meta , &put.body )?;
+		if let Some( ( actions::Kept::Sealed( note ) , _ ) ) = put.note.as_ref().filter( |_| !deleted ) {
+			self.take_room( note.note.len() as u64 )?;
+		}
+		self.save_doc( &collection , doc , old.as_ref() , &mut meta , &put.body , put.note )?;
 		Ok( Json::object( [
 			( "id" , meta.id.into() ) ,
 			( "uuid" , doc.into() ) ,
@@ -230,11 +290,12 @@ impl Writer<'_> {
 			Failure::not_allowed( "This lambda was not allowed to add docs there." )
 		} )?;
 		let ( data , _ ) = self.body( what , Object::new() )?;
+		let noted = self.noted( collection , How::Made , &Object::new() , &data );
 		let mut meta = self.new_meta( id , Encryption::EndToEnd );
 		meta.key = URL_SAFE_NO_PAD.encode( &wrapped );
 		meta.delete_at = delete_at.flatten();
 		self.tx.put( DOC_IDS , &id_place( self.instance , collection.id , &meta.id ) , &doc )?;
-		self.save_keyed( collection , doc , &key , None , meta , &data )
+		self.save_keyed( collection , ( doc , &key ) , None , meta , &data , noted )
 	}
 
 	/// The key of an end-to-end doc, if the lambda of a keyed call may change it.
@@ -272,11 +333,11 @@ impl Writer<'_> {
 	pub( super ) fn save_keyed(
 		&mut self ,
 		collection: &Collection ,
-		doc: Uuid ,
-		key: &DocKey ,
+		( doc , key ): ( Uuid , &DocKey ) ,
 		old: Option<&Meta> ,
 		mut meta: Meta ,
 		data: &Object ,
+		noted: Option<Noted> ,
 	) -> Result<Object> {
 		let keyed = self.keyed.ok_or_else( Failure::end_to_end )?;
 		// It leaves the key of a doc as it is.
@@ -301,7 +362,34 @@ impl Writer<'_> {
 		// First, so that the permit stays if the state before has it too.
 		hold( self.tx , keyed )?;
 		meta.sealed = Some( Sealed { key_number , signature , permit: Some( keyed.id ) } );
-		self.save_doc( collection , doc , old , &mut meta , &body )?;
+		let kept = noted.map( |Noted { name , changes }| {
+			let is_same = changes.is_empty();
+			let label = self.recorder.as_ref().and_then( |recorder| recorder.label() );
+			let note = Note { label: label.map( str::to_owned ) , name , changes }.write();
+			let note = seal_note( key , doc , meta.revision , meta.action , note.as_bytes() );
+			let signature = keyed.sign_note( &DocNote {
+				instance: self.instance.id ,
+				collection: collection.id ,
+				doc ,
+				account: self.account ,
+				revision: meta.revision ,
+				action: meta.action ,
+				key_number ,
+				note: &note ,
+			} );
+			let kept = SealedNote {
+				key: meta.key.clone() ,
+				key_number ,
+				note: URL_SAFE_NO_PAD.encode( note ) ,
+				signature ,
+				permit: Some( keyed.id ) ,
+			};
+			( actions::Kept::Sealed( kept ) , is_same )
+		} );
+		if kept.is_some() && !meta.is_gone_for_good() {
+			hold( self.tx , keyed )?;
+		}
+		self.save_doc( collection , doc , old , &mut meta , &body , kept )?;
 		Ok( answer( &meta , doc ) )
 	}
 }

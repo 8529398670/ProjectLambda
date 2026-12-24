@@ -50,6 +50,7 @@ fn collections_of( page: &Piece , instance: &Instance , account: Uuid ) -> Resul
 				( "filter" , paths( &found.indexes.filter ) ) ,
 				( "text" , paths( &found.indexes.text ) ) ,
 				( "delete_after" , found.keep.delete_after.map( |time| time.as_secs() ).into() ) ,
+				( "is_throwaway" , found.keep.is_throwaway.into() ) ,
 				( "name_field" , found.keep.name_field.as_ref().map( ToString::to_string ).into() ) ,
 			] ) );
 		}
@@ -179,6 +180,7 @@ impl Apps {
 		let reach = Reach {
 			instance: instance.id ,
 			account: member.id ,
+			app: app.id ,
 			collections: page.collections.clone() ,
 			lambdas: page.lambdas.clone() ,
 			piece: page.id ,

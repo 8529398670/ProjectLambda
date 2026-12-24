@@ -16,11 +16,10 @@ use crate::yaml::{ self , Problem };
 
 /// Every setting of a page or a lambda that this host does not have yet. Whoever
 /// wrote one counts on it, so it is a mistake and not a warning.
-const NOT_YET: [ &str; 10 ] = [
+const NOT_YET: [ &str; 9 ] = [
 	"browser" ,
 	"wasm" ,
 	"accounts" ,
-	"undo" ,
 	"runner" ,
 	"runs_on" ,
 	"computer" ,
@@ -77,6 +76,8 @@ pub( crate ) struct Declared {
 	pub keep_results: Duration ,
 	/// How long what it wrote to the logs is kept.
 	pub keep_logs: Duration ,
+	/// The full name of the lambda that takes back what this one did outside.
+	pub undo: Option<String> ,
 	pub needs: Needs ,
 	/// The full names of the shared folders it uses, such as `tools/shared/dates`, by the last
 	/// part of them.
@@ -188,6 +189,21 @@ pub( super ) fn parse(
 				) ,
 			} ) ,
 		}
+	}
+
+	// It is one that the lambda lists, so that everything that looks for those finds it too.
+	let mut undo = None;
+	if kind == PieceKind::Page && top.has( "undo" ) {
+		top.wrong( "undo" , "is only for lambdas" );
+	} else if top.has( "undo" ) {
+		let written = top.text( "undo" , "" );
+		undo = full_name( &written , PieceKind::Lambda , Some( repo ) );
+		if undo.is_none() {
+			let help =
+				format!( "must be the name of a lambda such as lambdas/unsend, not {written:?}" );
+			top.wrong( "undo" , &help );
+		}
+		lambdas.extend( undo.clone() );
 	}
 
 	let mut allowed_hosts = Hosts::default();
@@ -322,6 +338,7 @@ pub( super ) fn parse(
 				max_run ,
 				keep_results ,
 				keep_logs ,
+				undo ,
 				needs ,
 				shared ,
 				alias ,

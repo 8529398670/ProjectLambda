@@ -385,6 +385,7 @@ impl Host {
 			Arc::clone( &logs ) ,
 		);
 		let calls = Arc::new( calls );
+		docs.take_calls_back_with( Arc::<Lambdas>::clone( &calls ) );
 		calls.register( &mut registry );
 		let jobs_settings = JobsSettings {
 			note_size: settings.note_size ,
@@ -515,7 +516,8 @@ impl Host {
 			for ( place , _ ) in tx.all::<Uuid>( DOC_CHANGES )? {
 				tx.delete( DOC_CHANGES , &place )?;
 			}
-			for bucket in [ COPIES , COPY_BODY , TO_DELETE ] {
+			let old = [ COPIES , COPY_BODY , TO_DELETE ];
+			for bucket in old.into_iter().chain( crate::actions::BUCKETS ) {
 				for place in tx.places( bucket , &[] , None , usize::MAX )? {
 					tx.delete( bucket , &place )?;
 				}

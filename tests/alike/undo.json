@@ -1,0 +1,65 @@
+{
+  "about": "How the changes of a doc are taken back, for every program that has these rules. The steps are made one after the other on data, or on no doc without it. The first of them, as many as own says or all, are one action, and the others are by someone else. Then the action is taken back, which gives want, or no doc if that is null, with clashes. Doing it again gives again, or without that what was there before. notes are the changes of the steps, where they matter. names say what a doc is called.",
+  "cases": [
+    {"about": "a doc that was made goes", "steps": [["docs.create", {"data": {"a": 1}}]], "want": null, "again": {"a": 1}, "notes": [[{"kind": "made"}]]},
+    {"about": "a doc that was made goes, also if it changed since", "own": 1, "steps": [["docs.create", {"data": {"a": 1}}], ["docs.set", {"fields": {"a": 2}}]], "want": null},
+    {"about": "made and changed in one action", "steps": [["docs.create", {"data": {"a": 1}}], ["docs.set", {"fields": {"a": 2}}]], "want": null},
+    {"about": "made and deleted in one action", "steps": [["docs.create", {"data": {"a": 1}}], ["docs.delete", {}]], "want": null},
+    {"about": "a deleted doc comes back", "data": {"a": 1.0}, "steps": [["docs.delete", {}]], "want": {"a": 1.0}, "notes": [[{"kind": "deleted"}]]},
+    {"about": "changed and deleted in one action", "data": {"a": 1}, "steps": [["docs.set", {"fields": {"a": 2}}], ["docs.delete", {}]], "want": {"a": 1}},
+    {"about": "a restored doc goes again", "data": {"a": 1}, "steps": [["docs.delete", {}], ["docs.restore", {}]], "want": {"a": 1}},
+    {"about": "a change of a doc that someone deleted", "data": {"a": 1}, "own": 1, "steps": [["docs.set", {"fields": {"a": 2}}], ["docs.delete", {}]], "want": null, "clashes": [{}]},
+
+    {"about": "set puts the old value back", "data": {"a": 1, "b": 2}, "steps": [["docs.set", {"fields": {"a": 5}}]], "want": {"a": 1, "b": 2}, "notes": [[{"kind": "fields", "fields": [{"path": "/a", "made": 0, "before": 1, "after": 5}]}]]},
+    {"about": "a number keeps its digits", "data": {"a": 12345678901234567890.10}, "steps": [["docs.set", {"fields": {"a": 5}}]], "want": {"a": 12345678901234567890.10}},
+    {"about": "a null is not the same as nothing", "data": {"a": null}, "steps": [["docs.set", {"fields": {"a": 1, "b": null}}]], "want": {"a": null}},
+    {"about": "a field that was not there goes", "data": {}, "steps": [["docs.set", {"fields": {"a": 1}}]], "want": {}},
+    {"about": "the objects that were made for a field go too", "data": {"x": {}}, "steps": [["docs.set", {"fields": {"/a/b/c": 1, "/a/d": 2, "/x/y": 3}}]], "want": {"x": {}}, "notes": [[{"kind": "fields", "fields": [{"path": "/a/b/c", "made": 2, "after": 1}, {"path": "/a/d", "made": 0, "after": 2}, {"path": "/x/y", "made": 0, "after": 3}]}]]},
+    {"about": "but not if someone put something in", "data": {}, "own": 1, "steps": [["docs.set", {"fields": {"/a/b/c": 1}}], ["docs.set", {"fields": {"/a/x": 2}}]], "want": {"a": {"x": 2}}},
+    {"about": "an object that was empty before stays", "data": {"a": {"b": {}}}, "steps": [["docs.set", {"fields": {"/a/b/c": 1}}]], "want": {"a": {"b": {}}}},
+    {"about": "names with a slash and a tilde", "data": {"a/b": {"c~d": 1}}, "steps": [["docs.set", {"fields": {"/a~1b/c~0d": 2, "x/y": 3, "": 4}}]], "want": {"a/b": {"c~d": 1}}},
+    {"about": "the same field twice in one action", "data": {"a": 1}, "steps": [["docs.set", {"fields": {"a": 2}}], ["docs.set", {"fields": {"a": 3}}]], "want": {"a": 1}},
+    {"about": "set to what it was is no change", "data": {"a": 1}, "steps": [["docs.set", {"fields": {"a": 1.0}}]], "want": {"a": 1.0}, "notes": [[]]},
+    {"about": "remove puts it back", "data": {"a": {"b": [1, 2]}, "c": 3}, "steps": [["docs.remove", {"fields": ["/a/b", "c", "none"]}]], "want": {"a": {"b": [1, 2]}, "c": 3}},
+    {"about": "someone else changed the field", "data": {"a": 1, "b": 1}, "own": 1, "steps": [["docs.set", {"fields": {"a": 2, "b": 2}}], ["docs.set", {"fields": {"a": 3}}]], "want": {"a": 3, "b": 1}, "clashes": [{"path": "/a", "value": 3}], "again": {"a": 3, "b": 2}},
+    {"about": "someone else changed another field", "data": {"a": 1, "b": 1}, "own": 1, "steps": [["docs.set", {"fields": {"a": 2}}], ["docs.set", {"fields": {"b": 7}}]], "want": {"a": 1, "b": 7}, "again": {"a": 2, "b": 7}},
+    {"about": "someone else took the field out", "data": {"a": 1}, "own": 1, "steps": [["docs.set", {"fields": {"a": 2}}], ["docs.remove", {"fields": ["a"]}]], "want": {}, "clashes": [{"path": "/a"}], "again": {}},
+    {"about": "someone else put it back already", "data": {"a": 1}, "own": 1, "steps": [["docs.set", {"fields": {"a": 2}}], ["docs.set", {"fields": {"a": 1}}]], "want": {"a": 1}, "again": {"a": 1}},
+    {"about": "something on the way is no object any more", "data": {"a": {"b": 1}}, "own": 1, "steps": [["docs.set", {"fields": {"/a/b": 2}}], ["docs.set", {"fields": {"a": "text"}}]], "want": {"a": "text"}, "clashes": [{"path": "/a/b"}], "again": {"a": "text"}},
+
+    {"about": "replace puts each field back", "data": {"a": 1, "b": {"c": 2}}, "steps": [["docs.replace", {"data": {"b": {"c": 3}, "d": 4}}]], "want": {"a": 1, "b": {"c": 2}}},
+    {"about": "replace, and someone else changed one of them", "data": {"a": 1, "b": 2}, "own": 1, "steps": [["docs.replace", {"data": {"a": 5, "b": 6}}], ["docs.set", {"fields": {"b": 7}}]], "want": {"a": 1, "b": 7}, "clashes": [{"path": "/b", "value": 7}], "again": {"a": 5, "b": 7}},
+
+    {"about": "a number goes back exactly", "data": {"n": 0.1}, "steps": [["docs.add_to_number", {"field": "n", "by": 0.2}]], "want": {"n": 0.1}, "notes": [[{"kind": "number", "path": "/n", "by": 0.2, "made": 0, "before": 0.1, "after": 0.30000000000000004}]]},
+    {"about": "a number that was not there goes", "data": {}, "steps": [["docs.add_to_number", {"field": "/a/n", "by": 2}]], "want": {}},
+    {"about": "what others added still counts", "data": {"n": 1}, "own": 1, "steps": [["docs.add_to_number", {"field": "n", "by": 5}], ["docs.add_to_number", {"field": "n", "by": 3}]], "want": {"n": 4}, "again": {"n": 9}},
+    {"about": "someone took the number out", "data": {"n": 1}, "own": 1, "steps": [["docs.add_to_number", {"field": "n", "by": 5}], ["docs.remove", {"fields": ["n"]}]], "want": {}, "again": {}},
+    {"about": "someone made a text of the number", "data": {"n": 1}, "own": 1, "steps": [["docs.add_to_number", {"field": "n", "by": 5}], ["docs.set", {"fields": {"n": "x"}}]], "want": {"n": "x"}, "clashes": [{"path": "/n", "value": "x"}], "again": {"n": "x"}},
+    {"about": "a number that would be too large", "data": {"n": 1}, "own": 1, "steps": [["docs.add_to_number", {"field": "n", "by": 1e308}], ["docs.set", {"fields": {"n": -1.7976931348623157e308}}]], "want": {"n": -1.7976931348623157e308}, "clashes": [{"path": "/n", "value": -1.7976931348623157e308}], "again": {"n": -1.7976931348623157e308}},
+
+    {"about": "items that were added go", "data": {"l": [1, 2]}, "steps": [["docs.add_to_list", {"field": "l", "items": [2, 3]}]], "want": {"l": [1, 2]}, "notes": [[{"kind": "added", "path": "/l", "items": [{"at": 2, "value": 2}, {"at": 3, "value": 3}], "length": 4, "made": 0, "is_new": false}]]},
+    {"about": "with the list that was made for them", "data": {}, "steps": [["docs.add_to_list", {"field": "/a/l", "items": [1]}]], "want": {}},
+    {"about": "a list that was made empty goes", "data": {}, "steps": [["docs.add_to_list", {"field": "l", "items": []}]], "want": {}},
+    {"about": "the last equal ones go if the list changed", "data": {"l": ["a"]}, "own": 1, "steps": [["docs.add_to_list", {"field": "l", "items": ["a", "b"]}], ["docs.add_to_list", {"field": "l", "items": ["c"]}]], "want": {"l": ["a", "c"]}, "again": {"l": ["a", "a", "b", "c"]}},
+    {"about": "one that someone took out already is no clash", "data": {"l": []}, "own": 1, "steps": [["docs.add_to_list", {"field": "l", "items": ["a", "b"]}], ["docs.remove_from_list", {"field": "l", "items": ["a"]}]], "want": {"l": []}, "again": {"l": ["b"]}},
+    {"about": "nothing was new", "data": {"l": [1]}, "steps": [["docs.add_to_list", {"field": "l", "items": [1.0], "skip_present": true}]], "want": {"l": [1]}, "notes": [[]]},
+    {"about": "someone made a text of the list", "data": {"l": [1]}, "own": 1, "steps": [["docs.add_to_list", {"field": "l", "items": [2]}], ["docs.set", {"fields": {"l": "x"}}]], "want": {"l": "x"}, "clashes": [{"path": "/l", "value": "x"}], "again": {"l": "x"}},
+
+    {"about": "items that were taken out go where they were", "data": {"l": [1, 2, 3, 2, 4]}, "steps": [["docs.remove_from_list", {"field": "l", "items": [2, 9]}]], "want": {"l": [1, 2, 3, 2, 4]}, "notes": [[{"kind": "removed", "path": "/l", "items": [{"at": 1, "value": 2}, {"at": 3, "value": 2}], "length": 3, "made": 0, "is_new": false}]]},
+    {"about": "or at the end if the list changed", "data": {"l": [1, 2, 3]}, "own": 1, "steps": [["docs.remove_from_list", {"field": "l", "items": [2]}], ["docs.add_to_list", {"field": "l", "items": [4]}]], "want": {"l": [1, 3, 4, 2]}, "again": {"l": [1, 3, 4]}},
+    {"about": "the list itself is not there any more", "data": {"l": [1, 2]}, "own": 1, "steps": [["docs.remove_from_list", {"field": "l", "items": [2]}], ["docs.remove", {"fields": ["l"]}]], "want": {"l": [2]}, "again": {}},
+    {"about": "no list and nothing to take out", "data": {}, "steps": [["docs.remove_from_list", {"field": "l", "items": [2]}]], "want": {}, "notes": [[]]},
+    {"about": "all of it in one action", "data": {"n": 1, "l": [1], "a": "x"}, "steps": [["docs.add_to_number", {"field": "n", "by": 1}], ["docs.add_to_list", {"field": "l", "items": [{"b": 1}]}], ["docs.set", {"fields": {"a": "y"}}], ["docs.remove_from_list", {"field": "l", "items": [{"b": 1.0}, 1]}], ["docs.remove", {"fields": ["n"]}]], "want": {"n": 1, "l": [1], "a": "x"}}
+  ],
+  "names": [
+    {"data": {"text": "c", "name": "b", "title": "a"}, "want": "a"},
+    {"data": {"text": "c", "name": " ", "title": 5}, "want": "c"},
+    {"data": {"x": {"y": "own"}, "title": "a"}, "field": "/x/y", "want": "own"},
+    {"data": {"x": {"y": ""}, "title": " a \n b"}, "field": "/x/y", "want": "a"},
+    {"data": {"z": "last", "b": [1, {"q": "in a list"}]}, "want": "in a list"},
+    {"data": {"10": "ten", "9": "nine"}, "want": "ten"},
+    {"data": {"a": 1}, "want": ""},
+    {"data": {"title": "🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍"}, "want": "🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍…"}
+  ],
+  "rows": {"about": "Made by the generator that each test has, from 1 on. The digest is over each state on the way there, back, and there again.", "count": 2000, "digest": 1413709313}
+}

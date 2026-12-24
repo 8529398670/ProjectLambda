@@ -12,10 +12,12 @@ use super::fields::{ CHANGES , Changed , What };
 use super::reader::Reader;
 use super::sealed::{ Put , change_place };
 use super::trash::{ Gone , list_due , read_delete_at };
+use super::undo::{ self , Undoes };
 use super::{
 	Docs , LONGEST_WAIT , Meta , check_id , collection , doc_key , doc_place , find , id_place , may ,
 	no_doc , read_data ,
 };
+use crate::actions::{ self , Change as Step , How , Note , Origin , Part , Recorder , Subject , name_of };
 use crate::attached;
 use crate::collections::{ Collection , Encryption };
 use crate::disk::Stage;
@@ -27,7 +29,7 @@ use crate::lambdas::Keyed;
 use crate::people::Instance;
 use crate::room::{ Held , Share };
 use crate::store::{ COPIES , DOC_CHANGES , DOC_IDS , DOC_INDEX , DOC_META , WriteTx };
-use crate::wire::{ Access , Call , Failure , Input , Reach };
+use crate::wire::{ Access , Call , Failure , Input , Kind , Reach };
 
 /// About what a doc takes besides its body, in bytes.
 const AROUND: u64 = 1024;
@@ -55,19 +57,30 @@ struct Change {
 }
 
 /// Whose changes a writer makes.
-#[ derive( Clone , Copy ) ]
 pub( super ) struct Who<'a> {
-	account: Uuid ,
-	action: Uuid ,
-	keyed: Option<&'a Keyed> ,
+	pub( super ) account: Uuid ,
+	pub( super ) action: Uuid ,
+	pub( super ) keyed: Option<&'a Keyed> ,
 	/// Without one it is the moment when the turn comes.
-	now: Option<Timestamp> ,
+	pub( super ) now: Option<Timestamp> ,
+	/// What the changes are a part of. What the host does by itself cannot be taken back.
+	pub( super ) origin: Option<Origin> ,
 }
+
+/// What a change did to a doc, for the note that says how it is taken back.
+pub( super ) struct Noted {
+	pub name: String ,
+	pub changes: Vec<Step> ,
+}
+
+/// The note of a change, as it is saved, and whether nothing became different.
+pub( super ) type KeptNote = ( actions::Kept , bool );
 
 impl Who<'_> {
 	/// The host itself, when something's time is over.
 	pub fn host( now: Timestamp ) -> Self {
-		Self { account: Uuid( [ 0; 16 ] ) , action: Uuid::random() , keyed: None , now: Some( now ) }
+		let account = Uuid( [ 0; 16 ] );
+		Self { account , action: Uuid::random() , keyed: None , now: Some( now ) , origin: None }
 	}
 }
 
@@ -97,6 +110,7 @@ pub( super ) struct Writer<'a> {
 	unread: BTreeSet<Uuid> ,
 	/// The files that go from the disk once all of it is saved.
 	pub gone: Vec<Uuid> ,
+	pub recorder: Option<Recorder> ,
 }
 
 impl Docs {
@@ -121,6 +135,25 @@ impl Docs {
 			return Err( Failure::too_big( most , count ).into() );
 		}
 		let keys = self.people.account_keys( reach.account )?;
+		if let Some( undoes ) = Undoes::read( input )? {
+			if call.caller.kind() != Kind::Page {
+				return Err( Failure::not_allowed( "Only a page can do that." ).into() );
+			}
+			let mut entries = Vec::new();
+			for ( index , one ) in sent.iter().enumerate() {
+				let read = read_entry( one ).and_then( |( verb , input )| match verb {
+					"docs.undo" => undo::Entry::read( &input ) ,
+					"docs.put" => {
+						let limits = &self.settings.limits;
+						Put::read( call , &instance , limits , keys.as_ref() , &input )
+							.map( |put| undo::Entry::Sealed( Box::new( put ) ) )
+					}
+					_ => Err( Failure::bad_input( "changes" , "That verb takes nothing back." ) ) ,
+				} );
+				entries.push( read.map_err( |failure| failure.with( "index" , index as u64 ) )? );
+			}
+			return self.undo_batch( call , reach , &instance , &undoes , entries );
+		}
 		// Reading them all first keeps other writers waiting less.
 		let mut changes = Vec::new();
 		for ( index , one ) in sent.iter().enumerate() {
@@ -129,6 +162,8 @@ impl Docs {
 					let limits = &self.settings.limits;
 					Put::read( call , &instance , limits , keys.as_ref() , &input )
 						.map( Entry::Sealed )
+				} else if verb == "docs.undo" {
+					Err( Failure::bad_input( "undoes" , "undoes must say what is taken back." ) )
 				} else {
 					read_change( reach , &instance , verb , &input ).map( Entry::Plain )
 				}
@@ -194,6 +229,19 @@ impl Docs {
 		locks: &[ u64 ] ,
 		work: impl FnOnce( &mut Writer ) -> Result<Json> ,
 	) -> Result<Json> {
+		self.save_as( Origin::of( call , reach ) , call , reach , instance , locks , work )
+	}
+
+	/// The same as a part of any action.
+	pub( super ) fn save_as(
+		&self ,
+		origin: Origin ,
+		call: &Call ,
+		reach: &Reach ,
+		instance: &Instance ,
+		locks: &[ u64 ] ,
+		work: impl FnOnce( &mut Writer ) -> Result<Json> ,
+	) -> Result<Json> {
 		let _turn = instance
 			.database
 			.turn( reach.ending.asker() , LONGEST_WAIT )
@@ -208,6 +256,7 @@ impl Docs {
 			action: call.action_id ,
 			keyed: reach.keyed.as_deref() ,
 			now: None ,
+			origin: Some( origin ) ,
 		};
 		let saved = self.commit( instance , who , |writer| {
 			still = instance.locks.check( locks )?;
@@ -236,6 +285,7 @@ impl Docs {
 			// Whole seconds are always written with the same length, so they sort as
 			// texts too.
 			let now = who.now.unwrap_or_else( Timestamp::now );
+			let now = Timestamp::from_second( now.as_second() )?;
 			let mut writer = Writer {
 				docs: self ,
 				tx ,
@@ -243,14 +293,18 @@ impl Docs {
 				account: who.account ,
 				action: who.action ,
 				keyed: who.keyed ,
-				now: Timestamp::from_second( now.as_second() )? ,
+				now ,
 				room: None ,
 				indexed: Vec::new() ,
 				indexed_size: 0 ,
 				unread: BTreeSet::new() ,
 				gone: Vec::new() ,
+				recorder: who.origin.map( |origin| Recorder::new( origin , now ) ) ,
 			};
 			let done = work( &mut writer )?;
+			if let Some( recorder ) = writer.recorder.take() {
+				recorder.finish( tx )?;
+			}
 			( indexed , unread , gone ) = ( writer.indexed , writer.unread , writer.gone );
 			if !indexed.is_empty() || !unread.is_empty() {
 				held = Some( self.indexes.hold() );
@@ -306,7 +360,9 @@ fn read_entry( entry: &Json ) -> Result<( &str , Input ) , Failure> {
 	let Json::Object( entry ) = entry else { return wrong( "A change must be an object." ) };
 	match ( entry.get( "verb" ) , entry.get( "input" ) ) {
 		( Some( Json::Text( verb ) ) , _ )
-			if verb != "docs.put" && !CHANGES.contains( &verb.as_str() ) =>
+			if verb != "docs.put"
+				&& verb != "docs.undo"
+				&& !CHANGES.contains( &verb.as_str() ) =>
 		{
 			wrong( "A batch cannot have that verb in it." )
 		}
@@ -411,7 +467,24 @@ impl Writer<'_> {
 		meta.key = URL_SAFE_NO_PAD.encode( wrap_doc_key( &self.instance.keys.doc_keys , doc , &key ) );
 		meta.delete_at = delete_at.flatten();
 		self.tx.put( DOC_IDS , &id_place( self.instance , collection.id , &meta.id ) , &doc )?;
-		self.put( collection , doc , &key , None , meta , &data )
+		let noted = self.noted( collection , How::Made , &Object::new() , &data );
+		self.put( collection , ( doc , &key ) , None , meta , &data , noted )
+	}
+
+	/// What the note about a change says. Docs that nobody keeps have none.
+	pub fn noted(
+		&self ,
+		collection: &Collection ,
+		how: How ,
+		before: &Object ,
+		after: &Object ,
+	) -> Option<Noted> {
+		if collection.keep.is_throwaway || self.recorder.is_none() {
+			return None;
+		}
+		let shown = if matches!( how , How::Deleted ) { before } else { after };
+		let name = name_of( shown , collection.keep.name_field.as_ref() );
+		Some( Noted { name , changes: how.changes( before , after ) } )
 	}
 
 	/// What a doc has before it is saved for the first time.
@@ -468,13 +541,9 @@ impl Writer<'_> {
 			self.open_keyed( collection , doc , old )?
 		} else {
 			let key = doc_key( self.instance , doc , old )?;
-			let data = if is_gone || matches!( what , What::Replace( _ ) ) {
-				( Object::new() , Held::of( Share::Answers ) )
-			} else {
-				read_data( self.tx , self.instance , collection.id , doc , old )?
-			};
-			( key , data )
+			( key , read_data( self.tx , self.instance , collection.id , doc , old )? )
 		};
+		let ( how , before ) = ( what.how() , data.clone() );
 		let ( data , more ) = match what {
 			// This always works, also when the disk is full.
 			What::Delete => ( Object::new() , None ) ,
@@ -483,7 +552,8 @@ impl Writer<'_> {
 		};
 		let mut meta = self.next_meta( collection , old , is_gone );
 		meta.delete_at = delete_at.unwrap_or( meta.delete_at );
-		let mut done = self.put( collection , doc , &key , Some( old ) , meta , &data )?;
+		let noted = self.noted( collection , how , &before , &data );
+		let mut done = self.put( collection , ( doc , &key ) , Some( old ) , meta , &data , noted )?;
 		done.extend( more.map( |( name , value )| ( name.to_owned() , value ) ) );
 		Ok( done )
 	}
@@ -496,10 +566,11 @@ impl Writer<'_> {
 		old: &Meta ,
 		key: &DocKey ,
 		data: Object ,
+		noted: Option<Noted> ,
 	) -> Result<Object> {
 		let ( data , _ ) = self.body( What::Replace( data ) , Object::new() )?;
 		let meta = self.next_meta( collection , old , false );
-		self.put( collection , doc , key , Some( old ) , meta , &data )
+		self.put( collection , ( doc , key ) , Some( old ) , meta , &data , noted )
 	}
 
 	fn go_back( &mut self , collection: &Collection , id: &str , revision: u64 ) -> Result<Object> {
@@ -515,7 +586,9 @@ impl Writer<'_> {
 		let body = body_of( self.tx , collection.id , doc , revision )?;
 		let ( data , _held ) = self.open_state( collection , doc , &kept.meta , &body )?;
 		let key = doc_key( self.instance , doc , &meta )?;
-		self.bring( collection , doc , &meta , &key , data )
+		let ( before , _held ) = read_data( self.tx , self.instance , collection.id , doc , &meta )?;
+		let noted = self.noted( collection , How::Whole , &before , &data );
+		self.bring( collection , doc , &meta , &key , data , noted )
 	}
 
 	fn restore( &mut self , collection: &Collection , id: &str ) -> Result<Object> {
@@ -527,7 +600,8 @@ impl Writer<'_> {
 			self.key_to_change( collection.id , doc , &meta )?
 		};
 		let ( data , _held ) = self.open_state( collection , doc , &was , &body )?;
-		self.bring( collection , doc , &meta , &key , data )
+		let noted = self.noted( collection , How::Restored , &Object::new() , &data );
+		self.bring( collection , doc , &meta , &key , data , noted )
 	}
 
 	/// Opens any state of a doc.
@@ -579,17 +653,17 @@ impl Writer<'_> {
 		Ok( () )
 	}
 
-	fn put(
+	pub fn put(
 		&mut self ,
 		collection: &Collection ,
-		doc: Uuid ,
-		key: &DocKey ,
+		( doc , key ): ( Uuid , &DocKey ) ,
 		old: Option<&Meta> ,
 		mut meta: Meta ,
 		data: &Object ,
+		noted: Option<Noted> ,
 	) -> Result<Object> {
 		if meta.mode == Encryption::EndToEnd {
-			return self.save_keyed( collection , doc , key , old , meta , data );
+			return self.save_keyed( collection , ( doc , key ) , old , meta , data , noted );
 		}
 		let place = doc_place( collection.id , doc );
 		if meta.gone.is_some() {
@@ -611,8 +685,44 @@ impl Writer<'_> {
 			}
 		}
 		let body = seal_body( key , doc , meta.revision , write_object( data ).as_bytes() );
-		self.save_doc( collection , doc , old , &mut meta , &body )?;
+		let kept = noted.map( |Noted { name , changes }| {
+			let is_same = changes.is_empty();
+			( actions::Kept::Open( Note { label: None , name , changes }.write() ) , is_same )
+		} );
+		self.save_doc( collection , doc , old , &mut meta , &body , kept )?;
 		Ok( answer( &meta , doc ) )
+	}
+
+	/// Adds a change of a doc to the action.
+	fn record(
+		&mut self ,
+		collection: &Collection ,
+		doc: Uuid ,
+		old: Option<&Meta> ,
+		meta: &Meta ,
+		( kept , is_same ): KeptNote ,
+	) -> Result<()> {
+		let part = Part {
+			collection: collection.id ,
+			subject: Subject::Doc( doc ) ,
+			revision: meta.revision ,
+			action: meta.action ,
+			at: self.now ,
+			delete_at: ( old.and_then( |old| old.delete_at ) , meta.delete_at ) ,
+			is_same: is_same && old.is_some_and( |old| old.delete_at == meta.delete_at ) ,
+			is_back: false ,
+			size: 0 ,
+		};
+		// Deleting always works, also when the disk is full.
+		if meta.gone.is_none()
+			&& let actions::Kept::Open( note ) = &kept
+		{
+			self.take_room( note.len() as u64 )?;
+		}
+		match &mut self.recorder {
+			Some( recorder ) => recorder.add( self.tx , part , &kept ) ,
+			None => Ok( () ) ,
+		}
 	}
 
 	/// No query finds a deleted doc.
@@ -639,6 +749,7 @@ impl Writer<'_> {
 		old: Option<&Meta> ,
 		meta: &mut Meta ,
 		body: &[ u8 ] ,
+		kept: Option<KeptNote> ,
 	) -> Result<()> {
 		// The owner can have changed its settings or removed it while this call waited.
 		if !self.instance.collections.is_current( collection ) {
@@ -655,6 +766,11 @@ impl Writer<'_> {
 		self.number( collection.id , doc , meta )?;
 		let place = doc_place( collection.id , doc );
 		self.tx.put_body( &place , body )?;
-		self.tx.put( DOC_META , &place , meta )
+		self.tx.put( DOC_META , &place , meta )?;
+		// Nothing of a doc that is gone for good can come back.
+		if meta.is_gone_for_good() {
+			return actions::forget( self.tx , collection.id , Some( doc ) );
+		}
+		kept.map_or( Ok( () ) , |kept| self.record( collection , doc , old , meta , kept ) )
 	}
 }

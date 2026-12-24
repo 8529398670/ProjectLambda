@@ -17,22 +17,29 @@ const Files = {
 	// The files that this tab is sending. A second one that is the same does not get mixed up
 	// with it.
 	sending: new Set(),
+	// How many of them pages wait for.
+	uploads: 0,
 	// The last part of a file that is read, or was.
 	reading: Promise.resolve(),
 
 	// answer gives the envelope for a request of a page.
-	async answer( page , { verb , input } , tell , signal ) {
+	async answer( page , { verb , input , action_id , idempotency_key , ...about } , tell , signal ) {
 		const changes = [ "files.get" , "files.list" , "files.trash" ].includes( verb ) ? 0 : 1;
+		const uploads = verb === "files.put" ? 1 : 0;
 		Docs.writing += changes;
+		this.uploads += uploads;
+		// A file takes several requests, and what they change belongs together.
+		const act = { part_of: action_id , ...about };
 		try {
 			if ( !Fields.isObject( input ) ) throw Docs.failure( 400 , "bad_request" , "The input must be an object." );
-			const result = await this[ verb.slice( "files.".length ) ]( page , input , tell , signal );
+			const result = await this[ verb.slice( "files.".length ) ]( page , input , act , tell , signal );
 			return { status: 200 , request_id: Transport.newId() , result };
 		} catch ( error ) {
 			// Each of these can go again. What was sent of a file is not sent twice.
 			return Docs.failed( page , error , true );
 		} finally {
 			Docs.writing -= changes;
+			this.uploads -= uploads;
 		}
 	},
 
@@ -41,13 +48,13 @@ const Files = {
 	},
 
 	// ask uses a verb of the host and gives its result.
-	async ask( page , verb , input , beside ) {
-		return ( await this.send( page , verb , input , beside ) ).result;
+	async ask( page , verb , input , beside , act ) {
+		return ( await this.send( page , verb , input , beside , act ) ).result;
 	},
 
 	// send does it again and again after what passes, and gives the whole envelope.
-	async send( page , verb , input , beside ) {
-		const request = { verb , input , idempotency_key: Transport.newId() };
+	async send( page , verb , input , beside , act ) {
+		const request = { verb , input , ...act , idempotency_key: Transport.newId() };
 		// Only these are not the same when they are done twice.
 		if ( ![ "files.delete" , "files.restore" , "files.purge" ].includes( verb ) ) delete request.idempotency_key;
 		const end = Date.now() + this.TRY_FOR;
@@ -194,7 +201,7 @@ const Files = {
 
 	// Sending.
 
-	async put( page , input , tell , signal ) {
+	async put( page , input , act , tell , signal ) {
 		const { file , copies = {} } = input;
 		if ( !( file instanceof Blob ) ) throw Fields.wrong( "file" , "file must be a File or a Blob." );
 		if ( !Fields.isObject( copies ) || Object.entries( copies ).some( ( [ name , copy ] ) => !this.COPIES.includes( name ) || !( copy instanceof Blob ) ) ) throw Fields.wrong( "copies" , "copies can have small and medium, each a Blob." );
@@ -203,11 +210,11 @@ const Files = {
 		// With this it can be known again after a break. Two others can be just as large.
 		if ( isFile ) info.changed = file.lastModified;
 		const place = await this.place( page , input , true );
-		const id = await this.upload( page , place , file , info , null , tell , signal );
+		const id = await this.upload( page , place , file , info , null , act , tell , signal );
 		for ( const [ copy , blob ] of Object.entries( copies ) ) {
 			try {
 				const info = { name: copy , type: this.type( blob ) , size: blob.size , copy_of: id , copy };
-				await this.upload( page , place , blob , info , { copy_of: id , copy } , () => {} , signal );
+				await this.upload( page , place , blob , info , { copy_of: id , copy } , act , () => {} , signal );
 			} catch ( error ) {
 				if ( !( error instanceof HostError ) ) throw error;
 				// The file itself is there, and whoever wants a small one gets that.
@@ -219,8 +226,8 @@ const Files = {
 
 	// upload sends a whole file and gives its UUID. If this is a file that was begun before, it
 	// goes on with that.
-	async upload( page , place , blob , info , copy , tell , signal ) {
-		const file = !copy && await this.goOn( page , place , info ) || await this.start( page , place , info , copy );
+	async upload( page , place , blob , info , copy , act , tell , signal ) {
+		const file = !copy && await this.goOn( page , place , info ) || await this.start( page , place , info , copy , act );
 		const { id , key , piece } = file;
 		this.sending.add( id );
 		// A page that is closed did not mean to stop, and can go on with it later.
@@ -241,7 +248,7 @@ const Files = {
 				tell( { sent , size: blob.size } );
 			} );
 			stopIfAsked();
-			await this.ask( page , "files.finish" , { file: id } );
+			await this.ask( page , "files.finish" , { file: id } , undefined , act );
 			return id;
 		} catch ( error ) {
 			// Nobody can go on with this one, or wants to.
@@ -303,7 +310,7 @@ const Files = {
 	},
 
 	// start begins a new file.
-	async start( page , place , info , copy ) {
+	async start( page , place , info , copy , act ) {
 		const key = Crypt.random( 32 );
 		const id = Crypt.fileId( key );
 		const { collection , id: doc } = place;
@@ -312,7 +319,7 @@ const Files = {
 		return Docs.inTurn( [ place ] , async () => {
 			for ( let left = this.TRIES; ; left-- ) {
 				try {
-					await this.renew( page , place );
+					await this.renew( page , place , act );
 					const more = place.item ? this.wrap( place , id , key ) : { file_key: Crypt.base64( key ) };
 					const { piece , arrived } = await this.ask( page , "files.start" , { ...input , ...more } );
 					if ( !( Number.isSafeInteger( piece ) && piece > 0 ) ) throw this.bad( id );
@@ -329,10 +336,10 @@ const Files = {
 
 	// renew gives the doc a new key if the account got one since the last change. A device that
 	// was removed knows the one that the doc has, and has to open nothing that is new.
-	async renew( page , place ) {
+	async renew( page , place , act ) {
 		const { collection , id , item , copy } = place;
 		if ( !this.isOld( place ) ) return;
-		await Docs.write( page , [ { verb: "docs.set" , input: { fields: {} } , collection , isNew: false , id , base: null , create: false } ] );
+		await Docs.write( page , [ { verb: "docs.set" , input: { fields: {} } , collection , isNew: false , id , base: null , create: false } ] , { ...act , action_id: Transport.newId() } );
 		place.item = copy.find( id )?.item ?? item;
 	},
 
@@ -412,20 +419,20 @@ const Files = {
 		return { items: opened.map( ( one ) => this.show( place , one ) ) };
 	},
 
-	async rename( page , input ) {
+	async rename( page , input , act ) {
 		const name = this.name( input.name );
 		const file = await this.find( page , input , true );
 		file.info.name = name;
-		await this.ask( page , "files.rename" , { file: file.item.id , info: this.sealInfo( file.key , file.item.id , file.info ) } );
+		await this.ask( page , "files.rename" , { file: file.item.id , info: this.sealInfo( file.key , file.item.id , file.info ) } , undefined , act );
 		return this.show( file.place , file );
 	},
 
-	async delete( page , input ) {
-		return this.ask( page , "files.delete" , { file: Docs.text( input , "file" ) , for_good: input.for_good } );
+	async delete( page , input , act ) {
+		return this.ask( page , "files.delete" , { file: Docs.text( input , "file" ) , for_good: input.for_good } , undefined , act );
 	},
 
-	async restore( page , input ) {
-		return this.ask( page , "files.restore" , { file: Docs.text( input , "file" ) } );
+	async restore( page , input , act ) {
+		return this.ask( page , "files.restore" , { file: Docs.text( input , "file" ) } , undefined , act );
 	},
 
 	async purge( page , { file , collection , all } ) {

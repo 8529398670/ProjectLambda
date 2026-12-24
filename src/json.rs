@@ -9,7 +9,9 @@ mod number;
 use std::collections::BTreeMap;
 use std::fmt::{ self , Write as _ };
 
-pub use self::number::{ add , compare as compare_numbers , is_held , to_float , write as write_number };
+pub use self::number::{
+	add , compare as compare_numbers , is_held , negate , to_float , write as write_number ,
+};
 use crate::encryption::Uuid;
 use crate::room::{ Held , Share };
 

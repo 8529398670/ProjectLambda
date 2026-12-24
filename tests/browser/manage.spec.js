@@ -424,3 +424,34 @@ test( "a long entry in the logs shows about 6 lines and a button for all of it" 
 	}
 	expect( await owner.evaluate( () => document.documentElement.scrollWidth - innerWidth ) ).toBeLessThanOrEqual( 0 );
 } );
+
+test( "a change on these screens can be undone" , async ( { owner } ) => {
+	const press = async ( direction ) => {
+		await owner.locator( `#bar-${direction}` ).click();
+		await owner.evaluate( () => Undo.turn );
+	};
+	await fromMenu( owner , "#bar-manage" );
+	await row( owner , "/notes" ).click();
+	await owner.getByLabel( "Name" , { exact: true } ).fill( "Renamed" );
+	await button( owner , "Save" ).click();
+	await expect( row( owner , "Renamed" ) ).toBeVisible();
+	await row( owner , "Renamed" ).click();
+	await sure( owner , "Remove" );
+	await expect( row( owner , "/notes" ) ).toHaveCount( 0 );
+	await press( "undo" );
+	await expect( owner.locator( "#manage-said" ) ).toContainText( "Undone: Renamed" );
+	await expect( row( owner , "Renamed" ) ).toBeVisible();
+	await press( "undo" );
+	await expect( row( owner , "/notes" ) ).not.toContainText( "Renamed" );
+	await press( "redo" );
+	await expect( row( owner , "Renamed" ) ).toBeVisible();
+	await owner.locator( "#manage-said" ).getByRole( "button" , { name: "Undo" } ).click();
+	await expect( row( owner , "/notes" ) ).not.toContainText( "Renamed" );
+
+	// What is not saved is not lost for it.
+	await row( owner , "/notes" ).click();
+	await owner.getByLabel( "Name" , { exact: true } ).fill( "Half" );
+	await owner.locator( "#bar-redo" ).click();
+	await owner.locator( "#ask-no" ).click();
+	await expect( owner.getByLabel( "Name" , { exact: true } ) ).toHaveValue( "Half" );
+} );

@@ -7,7 +7,9 @@ use anyhow::{ Context as _ , Result };
 use jiff::Timestamp;
 
 use super::record::{ Record , find , mark , remove , unlink };
+use super::undo::note_change;
 use super::{ Attached , From , LONGEST_WAIT , STEP , read_id };
+use crate::actions::FileChange;
 use crate::collections::Collection;
 use crate::docs::{ Due , Holder , collection , read_cursor , show_gone , write_cursor };
 use crate::encryption::Uuid;
@@ -88,7 +90,8 @@ impl Attached {
 		let ( from , id ) = ( self.from( call )? , read_id( input , "file" )? );
 		let work = |tx: &WriteTx| {
 			let ( _ , record ) = find_gone( tx , &from , id , Access::Write )?;
-			mark( tx , id , &record , None )
+			mark( tx , id , &record , None )?;
+			note_change( tx , call , &from , id , FileChange::Restored )
 		};
 		let answer = |(): &()| Json::object( [ ( "id" , id.into() ) ] );
 		self.change( call , &from , work , answer ).map( |( () , json )| json )

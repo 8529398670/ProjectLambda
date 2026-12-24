@@ -10,6 +10,7 @@ const Page = {
 		"logs.write" , "people.me" , "host.describe",
 		"page.say" , "page.ask" , "page.ask_text" , "page.save_file",
 		"page.announce" , "page.bar" , "page.back" , "page.forward" , "page.shortcuts",
+		"page.undo" , "page.redo" , "page.step" , "page.listen",
 	] ),
 
 	// How many requests of one page can wait at once.
@@ -17,6 +18,9 @@ const Page = {
 
 	// How long before its end a key is replaced.
 	renewBefore: 2 * 60 * 1000,
+
+	// How long the name of an action can be, in characters.
+	LONGEST_LABEL: 200,
 
 	current: null,
 
@@ -47,6 +51,7 @@ const Page = {
 		const start = opened.base + ( opened.page === "/" ? "" : opened.page );
 		const page = { ...opened , start , waiting: 0 , renewing: null };
 		this.takeKey( page , opened );
+		Undo.begin( page );
 		this.current = page;
 		Trash.path = start || "/";
 		Themes.take( opened.look );
@@ -58,7 +63,10 @@ const Page = {
 			greet: () => {
 				Shortcuts.again();
 				Bar.hide( false );
-				return { view: page.view , text: page.text , words: Text.part( "pieces" ) , me: page.me , app: page.app , instance: page.instance , theme: Themes.forPage() , shortcuts: Shortcuts.forPage().host };
+				Undo.forget( page );
+				const { place } = page;
+				page.place = null;
+				return { place , view: page.view , text: page.text , words: Text.part( "pieces" ) , me: page.me , app: page.app , instance: page.instance , theme: Themes.forPage() , shortcuts: Shortcuts.forPage().host };
 			},
 			answer: ( message , tell , signal ) => this.answer( page , message , tell , signal ),
 			press: ( id ) => Shortcuts.run( id ),
@@ -83,21 +91,29 @@ const Page = {
 
 	// answer gives the envelope for a request of the page. `tell` is for how far it is, and
 	// `signal` ends one that goes on until then.
-	async answer( page , { verb , input = {} , action_id , idempotency_key } , tell , signal ) {
+	async answer( page , message , tell , signal ) {
+		const { verb , idempotency_key } = message;
+		let { input = {} } = message;
 		if ( verb === "page.go" ) return this.go( page , input );
 		if ( !this.verbs.has( verb ) ) return Transport.failed( 403 , "not_allowed" , "A page cannot use this verb." );
 		if ( page.waiting >= this.mostWaiting ) {
 			return Transport.failed( 429 , "too_many_requests" , "Too many requests of this page are waiting." , { retry_after: 1 } );
 		}
 		page.waiting++;
-		if ( verb.startsWith( "docs." ) || Docs.CALLS.has( verb ) && ( input?.docs ?? null ) !== null ) {
-			try { return await Docs.answer( page , { verb , input , action_id , idempotency_key } ); } finally { page.waiting--; }
+		const act = this.actOf( page , message );
+		const isOf = ( kind ) => verb.startsWith( `${kind}.` );
+		const isDone = ( envelope ) => {
+			if ( !envelope.error && Undo.isStep( verb , input ) ) Undo.note( page , act.part_of ?? act.action_id );
+			return envelope;
+		};
+		if ( isOf( "docs" ) || Docs.CALLS.has( verb ) && ( input?.docs ?? null ) !== null ) {
+			try { return isDone( await Docs.answer( page , { verb , input , idempotency_key , ...act } ) ); } finally { page.waiting--; }
 		}
-		if ( verb.startsWith( "page." ) ) {
+		if ( isOf( "page" ) ) {
 			try { return await Dialogs.answer( page , { verb , input } , signal ); } finally { page.waiting--; }
 		}
-		if ( verb.startsWith( "files." ) ) {
-			try { return await Files.answer( page , { verb , input } , tell , signal ); } finally { page.waiting--; }
+		if ( isOf( "files" ) ) {
+			try { return isDone( await Files.answer( page , { verb , input , ...act } , tell , signal ) ); } finally { page.waiting--; }
 		}
 		if ( verb === "lambdas.follow" ) {
 			try { return await Jobs.follow( page , input ?? {} , tell , signal ); } finally { page.waiting--; }
@@ -106,7 +122,24 @@ const Page = {
 			try { return await Jobs.result( page , { verb , input } ); } finally { page.waiting--; }
 		}
 		if ( verb === "logs.write" ) input = await this.reportOf( page , input );
-		try { return await this.send( page , { verb , input , action_id , idempotency_key } ); } finally { page.waiting--; }
+		try { return isDone( await this.send( page , { verb , input , idempotency_key , ...Undo.isStep( verb , input ) && act } ) ); } finally { page.waiting--; }
+	},
+
+	// actOf gives what a request says about the action that it belongs to.
+	actOf( page , { action_id , part_of , label } ) {
+		const text = typeof label === "string" ? [ ...label.trim() ].slice( 0 , this.LONGEST_LABEL ).join( "" ) : "";
+		return { action_id: typeof action_id === "string" ? action_id : Transport.newId() , part_of: part_of ?? undefined , view: this.addressOf( page ) , label: text || undefined };
+	},
+
+	// addressOf is where a page is in its app. A page that no frame shows is nowhere.
+	addressOf( page ) {
+		return page.view === undefined || page.isApart ? "" : page.start.slice( page.base.length ) + page.view;
+	},
+
+	// isAllPlain says whether the host can read everything that a page uses.
+	async isAllPlain( page ) {
+		const isPlain = await Promise.all( page.collections.map( ( collection ) => Docs.isPlain( page , collection ) ) ).catch( () => [ false ] );
+		return isPlain.every( Boolean );
 	},
 
 	// reportOf gives a line for the log. The message of an error that nothing caught can hold
@@ -114,11 +147,12 @@ const Page = {
 	async reportOf( page , input ) {
 		if ( input?.uncaught !== true ) return input;
 		const { uncaught , ...line } = input;
-		const isPlain = await Promise.all( page.collections.map( ( collection ) => Docs.isPlain( page , collection ) ) ).catch( () => [ false ] );
-		return isPlain.every( Boolean ) ? line : { ...line , message: "An error in the page." };
+		return await this.isAllPlain( page ) ? line : { ...line , message: "An error in the page." };
 	},
 
 	async send( page , request , beside ) {
+		// What a page calls something can say what is in a doc.
+		if ( request.label !== undefined && !await this.isAllPlain( page ) ) request = { ...request , label: undefined };
 		// The key still works for a while, so nothing has to wait for the next one.
 		if ( Date.now() >= page.renewAt ) this.renew( page , page.key );
 		const key = page.key;
@@ -203,6 +237,16 @@ const Page = {
 		if ( view !== page.view ) Ask.drop( page );
 		page.view = view;
 		return { status: 200 , request_id: Transport.newId() , result: { view } };
+	},
+
+	// moveOn leads the page to another of its views, as a new step.
+	moveOn( page , path ) {
+		const view = this.viewAt( page , path );
+		if ( view === null || path === location.pathname ) return;
+		history.pushState( { before: location.pathname } , "" , path );
+		Ask.drop( page );
+		page.view = view;
+		Frame.tell( { event: "view" , view } );
 	},
 
 	// goBack goes one step back and waits until the browser is there.

@@ -26,12 +26,13 @@ pub use hashes::{
 pub use hooks::HookCheck;
 pub use sealing::{
 	BODY_GROWS , CannotOpen , WRAPPED_KEY_SIZE , Way , count_files_keys , open_body , open_file_info ,
-	open_message , open_piece , open_record , seal_body , seal_event , seal_file_info , seal_message ,
-	seal_piece , seal_record , unwrap_doc_key , unwrap_file_key , unwrap_files_keys , wrap_doc_key ,
-	wrap_file_key , wrap_files_keys ,
+	open_message , open_note , open_piece , open_record , seal_body , seal_event , seal_file_info ,
+	seal_message , seal_note , seal_piece , seal_record , unwrap_doc_key , unwrap_file_key ,
+	unwrap_files_keys , wrap_doc_key , wrap_file_key , wrap_files_keys ,
 };
 pub use signing::{
-	BadSignature , DocChange , SIGNATURE_SIZE , SignKey , SignPublicKey , SignedMode , Statement ,
+	BadSignature , DocChange , DocNote , SIGNATURE_SIZE , SignKey , SignPublicKey , SignedMode ,
+	Statement ,
 };
 pub use subkeys::{
 	CsrfKey , DocIdKey , DocKey , FileKey , FilesKey , HostKeys , InstanceKeys , Key , MessageKey ,

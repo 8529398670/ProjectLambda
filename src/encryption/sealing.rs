@@ -29,6 +29,7 @@ pub( super ) const LABEL_DOC_KEY: &str = "doc.key";
 pub( super ) const LABEL_ACCOUNT_DOC_KEY: &str = "doc.key.account";
 pub( super ) const LABEL_JOB_RESULT: &str = "job.result";
 pub( super ) const LABEL_EVENT: &str = "wire.event";
+const LABEL_DOC_UNDO: &str = "doc.undo";
 const LABEL_DOC_FILES: &str = "doc.files";
 const LABEL_FILE_KEY: &str = "file.key";
 const LABEL_FILE_INFO: &str = "file.info";
@@ -82,6 +83,29 @@ pub fn open_body(
 	sealed: &[ u8 ] ,
 ) -> Result<Vec<u8> , CannotOpen> {
 	open( &key.0 , LABEL_DOC_BODY , &body_fields( doc , revision ) , sealed )
+}
+
+/// Seals the note about one change of a doc: how it is taken back.
+#[ must_use ]
+pub fn seal_note( key: &DocKey , doc: Uuid , revision: u64 , action: Uuid , note: &[ u8 ] ) -> Vec<u8> {
+	seal( &key.0 , random() , LABEL_DOC_UNDO , &note_fields( doc , revision , action ) , note )
+}
+
+/// # Errors
+///
+/// If it was not sealed with this key for this change.
+pub fn open_note(
+	key: &DocKey ,
+	doc: Uuid ,
+	revision: u64 ,
+	action: Uuid ,
+	sealed: &[ u8 ] ,
+) -> Result<Vec<u8> , CannotOpen> {
+	open( &key.0 , LABEL_DOC_UNDO , &note_fields( doc , revision , action ) , sealed )
+}
+
+fn note_fields( doc: Uuid , revision: u64 , action: Uuid ) -> Vec<u8> {
+	[ doc.as_bytes() , &revision.to_be_bytes()[ .. ] , action.as_bytes() ].concat()
 }
 
 /// Seals a doc's key, so that the host can open that doc.

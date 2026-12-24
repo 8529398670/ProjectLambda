@@ -34,10 +34,11 @@ const Docs = {
 	// How long leaving an app waits for that, in milliseconds.
 	SETTLES: 5000,
 
-	// settle waits until nothing is written any more.
-	async settle() {
+	// settle waits until nothing is written any more. It does not wait for as many as `others`
+	// gives.
+	async settle( others = () => 0 ) {
 		const end = Date.now() + this.SETTLES;
-		while ( this.writing > 0 && Date.now() < end ) await new Promise( ( resolve ) => { setTimeout( resolve , this.WAIT ); } );
+		while ( this.writing > others() && Date.now() < end ) await new Promise( ( resolve ) => { setTimeout( resolve , this.WAIT ); } );
 	},
 
 	// answer gives the envelope for a request of a page.
@@ -71,7 +72,8 @@ const Docs = {
 		return read;
 	},
 
-	async run( page , { verb , input , action_id , idempotency_key } ) {
+	async run( page , { verb , input , idempotency_key , ...act } ) {
+		act.action_id ??= Transport.newId();
 		if ( this.READS.has( verb ) ) {
 			const collection = this.collection( page , input );
 			if ( await this.isPlain( page , collection ) ) {
@@ -86,20 +88,20 @@ const Docs = {
 			return { result: await this[ verb === "docs.copies" ? "copiesOf" : verb.slice( "docs.".length ) ]( page , collection , input ) };
 		}
 		// It needs nothing that is in them.
-		if ( verb === "docs.purge" ) return { envelope: await Page.send( page , { verb , input , action_id , idempotency_key } ) };
-		if ( this.BACK.has( verb ) ) return this.bringBack( page , { verb , input , action_id , idempotency_key } );
+		if ( verb === "docs.purge" ) return { envelope: await Page.send( page , { verb , input , idempotency_key , ...act } ) };
+		if ( this.BACK.has( verb ) ) return this.bringBack( page , { verb , input , idempotency_key } , act );
 
 		const isBatch = verb === "docs.batch";
 		const changes = isBatch ? this.readBatch( page , input ) : [ this.readChange( page , verb , input ) ];
 		const plain = await Promise.all( changes.map( ( { collection } ) => this.isPlain( page , collection ) ) );
 		if ( plain.every( Boolean ) ) {
 			for ( const { collection } of changes ) await this.allow( page , collection );
-			const envelope = await Page.send( page , { verb , input , action_id , idempotency_key } );
+			const envelope = await Page.send( page , { verb , input , idempotency_key , ...act } );
 			if ( envelope.error?.code !== "end_to_end" ) return { envelope };
 			for ( const { collection } of changes ) this.copy( page , collection ).hasSealed = true;
 		}
 		try {
-			const results = await this.inTurn( changes , () => this.write( page , changes , action_id ) );
+			const results = await this.inTurn( changes , () => this.write( page , changes , act ) );
 			return { result: isBatch ? { results } : results[ 0 ] };
 		} catch ( error ) {
 			if ( !isBatch && error instanceof HostError ) delete error.details.index;
@@ -114,7 +116,8 @@ const Docs = {
 	// Lambdas.
 
 	// call lets a lambda open the docs that the page names, and only those.
-	async call( page , { verb , input , action_id = Transport.newId() , idempotency_key } ) {
+	async call( page , { verb , input , idempotency_key , ...act } ) {
+		const action_id = act.action_id ??= Transport.newId();
 		const name = this.text( input , "lambda" );
 		const { docs , ...rest } = input;
 		const full = name.split( "/" ).length === 2 ? `${page.repo}/${name}` : name;
@@ -126,10 +129,10 @@ const Docs = {
 		const closed = [];
 		// The host opens the others by itself.
 		for ( const part of parts ) if ( !await this.isPlain( page , part.collection ) ) closed.push( part );
-		if ( closed.length === 0 ) return { envelope: await Page.send( page , { verb , input: rest , action_id , idempotency_key } ) };
+		if ( closed.length === 0 ) return { envelope: await Page.send( page , { verb , input: rest , idempotency_key , ...act } ) };
 		for ( let isLast = false; ; isLast = true ) {
 			const given = await this.permit( page , lambda , closed , action_id );
-			const envelope = await Page.send( page , { verb , input: { ...rest , docs: given } , action_id , idempotency_key } );
+			const envelope = await Page.send( page , { verb , input: { ...rest , docs: given } , idempotency_key , ...act } );
 			// The account has a newer key. The lambda did not run.
 			const isOld = envelope.error?.source === "host" && envelope.error.code === "changed" && envelope.error.details?.key_number;
 			if ( typeof envelope.job === "string" ) Jobs.keyed.add( envelope.job );
@@ -327,8 +330,8 @@ const Docs = {
 	},
 
 	// ask uses a verb with the key of the page.
-	async ask( page , verb , input , action_id ) {
-		const envelope = await Page.send( page , { verb , input , action_id } );
+	async ask( page , verb , input , act ) {
+		const envelope = await Page.send( page , { verb , input , ...act } );
 		if ( envelope.error ) throw new HostError( envelope.status , envelope.error );
 		return envelope.result;
 	},
@@ -478,34 +481,34 @@ const Docs = {
 
 	// bringBack makes an earlier state of a doc the newest one: the last one of a doc in the
 	// trash, or any old copy.
-	async bringBack( page , { verb , input , action_id = Transport.newId() , idempotency_key } ) {
+	async bringBack( page , { verb , input , idempotency_key } , act ) {
 		const collection = this.collection( page , input , true );
 		const id = this.checkId( this.text( input , "id" ) , "id" );
 		if ( await this.isPlain( page , collection ) ) {
 			// The host has that state already, so nobody has to allow it.
-			const envelope = await Page.send( page , { verb , input , action_id , idempotency_key } );
+			const envelope = await Page.send( page , { verb , input , idempotency_key , ...act } );
 			if ( envelope.error?.code !== "end_to_end" ) return { envelope };
 			this.copy( page , collection ).hasSealed = true;
 		}
-		const send = () => Page.send( page , { verb , input , action_id , idempotency_key } );
-		const work = { "docs.restore": () => this.restore( page , collection , id , action_id ) , "docs.go_back": () => this.goBack( page , collection , id , input.revision , action_id ) }[ verb ];
+		const send = () => Page.send( page , { verb , input , idempotency_key , ...act } );
+		const work = { "docs.restore": () => this.restore( page , collection , id , act ) , "docs.go_back": () => this.goBack( page , collection , id , input.revision , act ) }[ verb ];
 		const result = await this.inTurn( [ { collection , id } ] , work );
 		// The host does it with a doc that it can read, and says why with any other.
 		return result ? { result } : { envelope: await send() };
 	},
 
-	async goBack( page , collection , id , revision , action_id ) {
+	async goBack( page , collection , id , revision , act ) {
 		if ( !Number.isSafeInteger( revision ) || revision < 1 ) throw Fields.wrong( "revision" , "revision must be 1 or more." );
 		const { copy , answer } = await this.old( page , collection , "docs.copies" , { collection: collection.name , id , revision } );
 		const [ item ] = answer.items;
 		if ( !item?.sealed ) return null;
 		if ( item.id !== id || item.revision !== revision || item.uuid !== copy.ids.get( id ) ) throw copy.bad( id );
 		const change = { verb: "docs.replace" , input: { data: await copy.openOld( item , answer.permits ) } , collection , isNew: false , id , base: null , create: false };
-		const [ { created , ...done } ] = await this.write( page , [ change ] , action_id );
+		const [ { created , ...done } ] = await this.write( page , [ change ] , act );
 		return done;
 	},
 
-	async restore( page , collection , id , action_id ) {
+	async restore( page , collection , id , act ) {
 		for ( const end = Date.now() + this.TRY_FOR; ; ) {
 			const { copy , answer } = await this.old( page , collection , "docs.trash" , { collection: collection.name , id } );
 			const [ item ] = answer.items;
@@ -515,17 +518,22 @@ const Docs = {
 			const before = copy.docs.get( item.uuid ).item;
 			// It is the last state, and no older one.
 			if ( before.deleted ? item.revision !== before.revision - 1 : !before.expired ) throw copy.bad( id );
-			const next = await copy.seal( before , id , data , false , action_id );
+			const { item: next , note } = await copy.seal( before , id , data , false , act , this.about( collection , [ { kind: "restored" } ] , data ) );
 			try {
-				const { results: [ done ] } = await this.ask( page , "docs.batch" , { changes: [ this.entryOf( collection , next , { restore: true } ) ] } , action_id );
-				if ( !( copy.docs.get( next.uuid ).item.revision >= next.revision ) ) copy.put( { ...next , created_at: done.created_at , changed_at: done.changed_at } );
-				copy.saveNew();
+				const { results: [ done ] } = await this.ask( page , "docs.batch" , { changes: [ this.entryOf( collection , next , { ...note , restore: true } ) ] } , act );
+				copy.learn( next , done );
 				return { id , uuid: next.uuid , revision: next.revision };
 			} catch ( error ) {
 				if ( error.code !== "changed" || Date.now() > end ) throw error;
 				if ( error.details.key_number ) await copy.open( true );
 			}
 		}
+	},
+
+	// about says what a note has to have in it. Nothing is taken back in a collection for
+	// throwaway docs.
+	about( { is_throwaway , name_field } , changes , data ) {
+		return is_throwaway ? null : { name: Fields.nameOf( data , name_field ) , changes };
 	},
 
 	// entryOf is how a sealed doc goes to the host.
@@ -588,7 +596,7 @@ const Docs = {
 
 	// write makes changes on what this tab knows. If that turns out to be old, it gets the
 	// newest and makes them again.
-	async write( page , changes , action_id = Transport.newId() ) {
+	async write( page , changes , act ) {
 		const isKnown = ( { collection , id } ) => this.copy( page , collection ).find( id ) !== null;
 		await Promise.all( changes.map( ( { collection } ) => this.copy( page , collection ).open() ) );
 		let stale = changes.filter( ( change ) => !change.isNew && !isKnown( change ) );
@@ -597,7 +605,7 @@ const Docs = {
 			await this.refresh( page , stale );
 			let made;
 			try {
-				made = await this.make( page , changes , action_id );
+				made = await this.make( page , changes , act );
 			} catch ( error ) {
 				if ( isFresh || !( error instanceof HostError ) ) throw error;
 				[ stale , isFresh ] = [ changes.filter( ( { isNew } ) => !isNew ) , true ];
@@ -605,15 +613,13 @@ const Docs = {
 			}
 			for ( const { isPlain , collection } of made ) if ( isPlain ) await this.allow( page , collection );
 			try {
-				const { results } = await this.ask( page , "docs.batch" , { changes: made.map( ( { entry } ) => entry ) } , action_id );
+				const { results } = await this.ask( page , "docs.batch" , { changes: made.map( ( { entry } ) => entry ) } , act );
 				const answers = made.map( ( { item , collection , more } , at ) => {
 					if ( !item ) return results[ at ];
 					const { id , uuid , revision } = item;
-					const copy = this.copy( page , collection );
-					if ( !( copy.docs.get( uuid )?.item.revision >= revision ) ) copy.put( { ...item , created_at: results[ at ].created_at , changed_at: results[ at ].changed_at } );
+					this.copy( page , collection ).learn( item , results[ at ] );
 					return { id , uuid , revision , ...more };
 				} );
-				for ( const { collection } of changes ) this.copy( page , collection ).saveNew();
 				return answers;
 			} catch ( error ) {
 				if ( !( error instanceof HostError ) || Date.now() > end ) throw error;
@@ -651,12 +657,12 @@ const Docs = {
 
 	// make gives the entry of docs.batch for each change. Later ones of the same doc build
 	// on earlier ones.
-	async make( page , changes , action_id ) {
+	async make( page , changes , act ) {
 		// The state of each doc after the changes so far, by its place.
 		const now = new Map();
 		const made = [];
 		for ( const [ index , change ] of changes.entries() ) {
-			try { made.push( await this.makeOne( page , change , action_id , now ) ); } catch ( error ) {
+			try { made.push( await this.makeOne( page , change , act , now ) ); } catch ( error ) {
 				if ( error instanceof HostError ) error.details.index = index;
 				throw error;
 			}
@@ -664,7 +670,7 @@ const Docs = {
 		return made;
 	},
 
-	async makeOne( page , { verb , input , collection , isNew , id , base , create , delete_at } , action_id , now ) {
+	async makeOne( page , { verb , input , collection , isNew , id , base , create , delete_at } , act , now ) {
 		const copy = this.copy( page , collection );
 		const place = `${collection.id}/${id}`;
 		const known = id === null ? null : copy.find( id );
@@ -689,10 +695,13 @@ const Docs = {
 		const old = isThere ? before.read() : {};
 		const { data , more } = Fields.change( verb , input , old );
 		const ends = delete_at === undefined ? isThere ? before.item.delete_at : undefined : delete_at;
-		const item = { ...await copy.seal( isThere ? before.item : null , id , data , verb === "docs.delete" , action_id ) , ...ends && { delete_at: ends } };
+		const isDeleted = verb === "docs.delete";
+		const about = this.about( collection , isThere ? Back.changesOf( verb , input , old , data ) : [ { kind: "made" } ] , isDeleted ? old : data );
+		const { item: next , note } = await copy.seal( isThere ? before.item : null , id , data , isDeleted , act , about );
+		const item = { ...next , ...ends && { delete_at: ends } };
 		now.set( `${collection.id}/${item.id}` , { item , read: () => data } );
 		if ( verb === "docs.set" || verb === "docs.replace" ) more.created = !isThere;
-		return { collection , item , more , entry: this.entryOf( collection , item , delete_at === undefined ? {} : { delete_at } ) };
+		return { collection , item , more , entry: this.entryOf( collection , item , { ...note , ...delete_at !== undefined && { delete_at } } ) };
 	},
 
 	// forget leaves nothing of the docs in this browser.

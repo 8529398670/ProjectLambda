@@ -6,6 +6,7 @@ use serde::{ Deserialize , Serialize };
 
 use super::Failure;
 use super::registry::{ Input , is_verb_name };
+use crate::actions::About;
 use crate::encryption::Uuid;
 use crate::json::{ Json , NO_ROOM , Object };
 use crate::room::{ Held , Part , Seat , Share };
@@ -113,6 +114,7 @@ pub( super ) struct Request {
 	pub idempotency_key: Option<String> ,
 	pub csrf: String ,
 	pub action_id: Uuid ,
+	pub about: About ,
 	pub deadline: Option<Timestamp> ,
 	/// The memory that it needs.
 	_held: Held ,
@@ -146,6 +148,14 @@ pub fn not_read( problem: &str ) -> Failure {
 
 fn read_fields( sent: &Sent , mut fields: Object , held: Held ) -> Result<Request , Failure> {
 	let action_id = take_id( &mut fields , "action_id" )?.unwrap_or_else( Uuid::random );
+	let about = About {
+		part_of: take_id( &mut fields , "part_of" )? ,
+		view: take_text( &mut fields , "view" )?.unwrap_or_default() ,
+		label: take_text( &mut fields , "label" )? ,
+		undoes: None ,
+		browser: sent.browser.clone() ,
+	};
+	let about = about.cut();
 	let verb = take_text( &mut fields , "verb" )?
 		.filter( |verb| is_verb_name( verb ) )
 		.ok_or_else( || Failure::bad_request( "verb must be a name such as docs.get." ) )?;
@@ -159,7 +169,17 @@ fn read_fields( sent: &Sent , mut fields: Object , held: Held ) -> Result<Reques
 		Some( Json::Object( input ) ) => Input( input ) ,
 		Some( _ ) => return Err( Failure::bad_request( "input must be an object." ) ) ,
 	};
-	Ok( Request { verb , input , key , idempotency_key , csrf , action_id , deadline , _held: held } )
+	Ok( Request {
+		verb ,
+		input ,
+		key ,
+		idempotency_key ,
+		csrf ,
+		action_id ,
+		about ,
+		deadline ,
+		_held: held ,
+	} )
 }
 
 /// Takes a key from the body or from its header. Both can be there if they are the same.

@@ -3,11 +3,15 @@
 const Frame = {
 	element: null,
 	port: null,
+	hadFocus: false,
 	// What the page is told at its start, and who answers its requests.
 	greet: null,
 	answer: null,
 	// Who hears which shortcut of the host was pressed in the page.
 	press: null,
+
+	// How long a page has to say where it is, before it is loaded again, in milliseconds.
+	LEAVES: 300,
 
 	// How long a page that has loaded can stay covered, in milliseconds. One without the library
 	// never says that it has its colors.
@@ -16,6 +20,11 @@ const Frame = {
 
 	// Why a request ends when the page asked for that, and was not just closed.
 	ASKED: "asked",
+
+	// The one that is shown until the next one has its colors.
+	old: null,
+	// Who waits for the page to say where it is.
+	leaves: null,
 
 	// What ends each request that is not answered yet, by its number.
 	requests: new Map(),
@@ -28,6 +37,12 @@ const Frame = {
 	// a page ever gets, and the host sends the same three as a header.
 	open( address , title , { greet , answer , press } ) {
 		this.close();
+		Object.assign( this , { greet , answer , press } );
+		this.add( address , title );
+		document.body.classList.add( "has-page" );
+	},
+
+	add( address , title ) {
 		const frame = document.createElement( "iframe" );
 		frame.setAttribute( "sandbox" , "allow-scripts allow-forms allow-modals" );
 		frame.setAttribute( "allow" , "" );
@@ -38,14 +53,39 @@ const Frame = {
 		// have the focus already.
 		frame.className = "is-covered";
 		frame.addEventListener( "load" , () => { this.covered = setTimeout( () => this.uncover() , this.COVERED ); } , { once: true } );
-		Object.assign( this , { element: frame , greet , answer , press } );
+		this.element = frame;
 		document.getElementById( "frame-place" ).append( frame );
-		document.body.classList.add( "has-page" );
+	},
+
+	// again loads the page anew. What there was stays to be seen until the new one is drawn, and
+	// `place` takes where the page was, for the start of the next.
+	async again( take ) {
+		const old = this.element;
+		if ( !old || this.old ) return;
+		const place = await new Promise( ( resolve ) => {
+			this.leaves = resolve;
+			setTimeout( resolve , this.LEAVES , null );
+			this.tell( { event: "leave" } );
+		} );
+		this.leaves = null;
+		if ( this.element !== old ) return;
+		take( place );
+		clearTimeout( this.covered );
+		this.stopAll();
+		this.port?.close();
+		this.port = null;
+		old.inert = true;
+		old.classList.add( "is-old" );
+		this.old = old;
+		this.hadFocus = document.activeElement === old;
+		this.add( old.src , old.title );
 	},
 
 	uncover() {
 		clearTimeout( this.covered );
 		this.element?.classList.remove( "is-covered" );
+		this.old?.remove();
+		this.old = null;
 	},
 
 	close() {
@@ -53,7 +93,9 @@ const Frame = {
 		this.stopAll();
 		this.port?.close();
 		this.element?.remove();
-		Object.assign( this , { element: null , port: null , greet: null , answer: null , press: null } );
+		this.old?.remove();
+		this.leaves?.( null );
+		Object.assign( this , { element: null , old: null , port: null , greet: null , answer: null , press: null } );
 		document.body.classList.remove( "has-page" );
 	},
 
@@ -75,6 +117,7 @@ const Frame = {
 		port.onmessage = async ( { data } ) => {
 			if ( typeof data !== "object" || data === null ) return;
 			if ( data.drawn === true ) this.uncover();
+			if ( "place" in data ) this.leaves?.( data.place );
 			if ( typeof data.shortcut === "string" ) this.press?.( data.shortcut );
 			// The page does not need the answer to this one any more.
 			requests.get( data.stop )?.abort( this.ASKED );
@@ -91,7 +134,8 @@ const Frame = {
 		// the frame gets this. It has nothing secret in it.
 		event.source.postMessage( { ...this.greet() , host: "start" } , "*" , [ theirs ] );
 		// Keys go to the page from the start, unless someone is using the bar.
-		if ( document.activeElement === document.body ) this.element.focus();
+		if ( document.activeElement === document.body || this.hadFocus ) this.element.focus();
+		this.hadFocus = false;
 	},
 
 	// focus gives the keys to the page, and then does `work`. Firefox does not do that while it

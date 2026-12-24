@@ -108,6 +108,7 @@ impl Dispatcher {
 		let mut call = Call {
 			request_id: id ,
 			action_id: request.action_id ,
+			about: request.about.clone() ,
 			caller ,
 			site: sent.site ,
 			cookie: sent.cookie ,

@@ -5,6 +5,7 @@ mod check;
 mod keyed;
 #[ cfg( test ) ]
 mod tests;
+mod undo;
 
 use std::collections::HashMap;
 use std::sync::atomic::{ AtomicUsize , Ordering };
@@ -19,6 +20,8 @@ use zeroize::Zeroizing;
 pub( crate ) use self::check::ONLY_STARTED;
 pub use self::check::Tester;
 pub use self::keyed::Keyed;
+pub use self::undo::{ Outside , TakeBack };
+use crate::actions::About;
 use crate::apps::Apps;
 use crate::docs::doc_of;
 use crate::encryption::Uuid;
@@ -84,7 +87,7 @@ impl Lambdas {
 		Self { settings , people , apps , sandboxes , logs , pauses: Pauses::default() }
 	}
 
-	/// Adds the verb of this module.
+	/// Adds the verbs of this module.
 	pub fn register( self: &Arc<Self> , registry: &mut Registry ) {
 		let lambdas = Arc::clone( self );
 		let verb = Verb {
@@ -94,6 +97,9 @@ impl Lambdas {
 			before_setup: false ,
 		};
 		registry.add( verb , move |call , input| lambdas.secret( call.reach()? , input ) );
+		let lambdas = Arc::clone( self );
+		let verb = Verb { name: "run.outside" , changes: true , ..verb };
+		registry.add( verb , move |call , _| lambdas.outside( call ) );
 	}
 
 	/// Opens a secret for a lambda. Its own list and that of the instance must both allow it.
@@ -160,6 +166,11 @@ impl Lambdas {
 	///
 	/// Those of the lambda, and all that can keep it from running.
 	pub( crate ) fn call( &self , call: &Call , input: &Input , found: &Found ) -> Result<Json> {
+		self.call_as( call , input , found , About::below( call , call.reach()? ) )
+	}
+
+	/// The same with something else that its changes belong to.
+	fn call_as( &self , call: &Call , input: &Input , found: &Found , about: About ) -> Result<Json> {
 		let ( reach , Found { lambda , called } ) = ( call.reach()? , found );
 		let longest = Timestamp::now() + LONGEST_CALL;
 		let above = reach.run.as_ref();
@@ -178,22 +189,31 @@ impl Lambdas {
 			input ,
 			request_id: above.map_or( call.request_id , |above| above.request_id ) ,
 			action_id: above.map_or( call.action_id , |above| above.action_id ) ,
+			about ,
 			ends: ends.into_iter().flatten().fold( longest , Timestamp::min ) ,
 			is_keyed: reach.is_keyed || input.value( "docs" ).is_some() ,
 			job: None ,
 			said: Mutex::default() ,
+			outside: Outside::default() ,
 		};
 		let mut tried = 0;
 		loop {
 			let why = match self.run( &asked ) {
-				Ok( result ) => return Ok( result ) ,
-				Err( Ended::Before( error ) ) => return Err( error ) ,
+				Ok( result ) => {
+					self.keep_for_undo( &asked , Some( &result ) );
+					return Ok( result );
+				}
+				Err( Ended::Before( error ) ) => {
+					self.keep_for_undo( &asked , None );
+					return Err( error );
+				}
 				Err( Ended::Failed( failure ) ) => failure ,
 			};
 			let wait = pause_after( tried );
 			let goes_on =
 				tried < lambda.retries && !why.is_refusal() && wait < until( asked.ends );
 			if !goes_on || !self.pauses.rest( wait ) {
+				self.keep_for_undo( &asked , None );
 				return Err( why.into() );
 			}
 			tried += 1;
@@ -221,15 +241,20 @@ impl Lambdas {
 			input ,
 			request_id: live.id ,
 			action_id: job.action_id ,
+			about: job.about.clone() ,
 			ends: Timestamp::now() + LONGEST_LINE_WAIT ,
 			is_keyed: reach.is_keyed ,
 			job: Some( job ) ,
 			said: Mutex::default() ,
+			outside: Outside::default() ,
 		};
 		let mut failed = 0;
 		loop {
 			let why = match self.run( &asked ) {
-				Ok( result ) => return Ok( result ) ,
+				Ok( result ) => {
+					self.keep_for_undo( &asked , Some( &result ) );
+					return Ok( result );
+				}
 				Err( Ended::Before( error ) ) => {
 					let why = as_failure( live.id , error );
 					// It only had no place in the line for a sandbox.
@@ -238,6 +263,7 @@ impl Lambdas {
 					{
 						continue;
 					}
+					self.keep_for_undo( &asked , None );
 					return Err( why );
 				}
 				Err( Ended::Failed( failure ) ) => failure ,
@@ -246,6 +272,7 @@ impl Lambdas {
 			let has_time = live.ends().is_none_or( |ends| wait < until( ends ) );
 			let goes_on = failed < found.lambda.retries && !why.is_refusal() && has_time;
 			if !goes_on || !live.stop.rest( wait ) {
+				self.keep_for_undo( &asked , None );
 				return Err( why );
 			}
 			failed += 1;
@@ -294,10 +321,12 @@ impl Lambdas {
 		let run = Run {
 			request_id: asked.request_id ,
 			action_id: asked.action_id ,
+			about: asked.about.clone() ,
 			ends ,
 			step: sandbox.step() ,
 			page: page_of( reach , job ) ,
 			job: within.clone() ,
+			outside: asked.outside.clone() ,
 		};
 		let its_reach = reach_of( asked , keyed , run );
 		let ending = its_reach.ending.clone();
@@ -448,6 +477,7 @@ struct Asked<'a> {
 	input: &'a Input ,
 	request_id: Uuid ,
 	action_id: Uuid ,
+	about: About ,
 	ends: Timestamp ,
 	/// Whether anything in it can come from end-to-end docs.
 	is_keyed: bool ,
@@ -455,6 +485,8 @@ struct Asked<'a> {
 	job: Option<&'a JobRun<'a>> ,
 	/// What a check says when it fails.
 	said: Mutex<String> ,
+	/// Whether it did something outside, in any of its runs.
+	outside: Outside ,
 }
 
 /// A lambda, and the name that its caller lists it by.
@@ -475,6 +507,7 @@ pub( crate ) struct JobRun<'a> {
 	pub instance: &'a Arc<Instance> ,
 	pub input: &'a Input ,
 	pub action_id: Uuid ,
+	pub about: &'a About ,
 	pub keyed: Option<&'a Arc<Keyed>> ,
 	/// Is called each time it has a sandbox, and says until when it can run.
 	pub begin: &'a dyn Fn() -> Result<Timestamp> ,
@@ -543,6 +576,7 @@ fn reach_of( asked: &Asked<'_> , keyed: Option<Arc<Keyed>> , run: Run ) -> Reach
 	Reach {
 		instance: caller.instance ,
 		account: caller.account ,
+		app: caller.app ,
 		collections ,
 		lambdas: lambda.lambdas.clone() ,
 		piece: lambda.id ,

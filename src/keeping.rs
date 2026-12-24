@@ -12,6 +12,7 @@ use jiff::civil::Date;
 use jiff::tz::TimeZone;
 use serde::{ Deserialize , Serialize };
 
+use crate::actions;
 use crate::collections::Collections;
 use crate::config::edit::New;
 use crate::encryption::Uuid;
@@ -312,7 +313,11 @@ impl Keeping {
 		let host = self.engine.host();
 		for instance in host.people.instances() {
 			say( "what is past its time" , host.docs.sweep( &instance , now ) );
-			for collection in instance.collections.all() {
+			let all = instance.collections.all();
+			let ends = all.iter().map( |one| ( one.id , now - one.keep.undo ) ).collect();
+			let swept = instance.database.update( |tx| actions::sweep( tx , &ends ) );
+			say( "what cannot be undone any more" , swept );
+			for collection in all {
 				let end = now - collection.keep.in_trash();
 				say( "deleted files" , host.attached.empty_trash( &instance , &collection , end ) );
 			}

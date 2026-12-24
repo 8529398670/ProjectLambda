@@ -9,6 +9,7 @@ const Crypt = {
 	// A label never stands for two kinds of things, so one never passes as another.
 	sealed: {
 		"doc.body": [ "uuid" , "number" ],
+		"doc.undo": [ "uuid" , "number" , "uuid" ],
 		"doc.key": [ "uuid" ],
 		"doc.files": [ "uuid" ],
 		"file.key": [ "uuid" , "uuid" ],
@@ -33,6 +34,7 @@ const Crypt = {
 		"account.public": [ "text" ],
 		"lambda.permit": [ "text" ],
 		"doc.change": [ "uuid" , "uuid" , "uuid" , "uuid" , "number" , "flag" , "uuid" , "number" , "sized" , "sized" , "sized" , "text" ],
+		"doc.undo": [ "uuid" , "uuid" , "uuid" , "uuid" , "number" , "uuid" , "number" , "hash" ],
 		"collection.mode": [ "uuid" , "uuid" , "number" , "byte" ],
 		"connection.open": [ "hash" ],
 		"holder.sign-in": [ "hash" , "boxKey" , "signKey" ],

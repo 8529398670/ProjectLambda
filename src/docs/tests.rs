@@ -23,6 +23,7 @@ mod keyed;
 mod old;
 mod queries;
 mod sealed;
+mod undo;
 
 const HOME: &str = "https://lambda.example.com";
 const LIMITS: Limits = Limits { doc: 1000 , call: 5000 , batch: 4 , piece: 1000 };
@@ -959,7 +960,7 @@ fn a_full_disk() {
 	// The changes of a batch count together.
 	let taken = used( host.folder.path() ).unwrap();
 	// The last hundredth is for nobody.
-	host.limit_disk( ( taken + 3000 ) * 100 / 99 + 100 );
+	host.limit_disk( ( taken + 5500 ) * 100 / 99 + 100 );
 	let batch = |count: usize| {
 		let one = change( "docs.create" , json!( { "data": { "t": "a".repeat( 100 ) } } ) );
 		json!( { "changes": vec![ one; count ] } )

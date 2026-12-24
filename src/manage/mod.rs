@@ -9,6 +9,7 @@ mod logs;
 mod releases;
 mod repos;
 mod trash;
+mod undo;
 mod usage;
 
 use std::collections::BTreeMap;
@@ -36,7 +37,7 @@ pub struct Manage {
 type Do = fn( &Manage , &Call , &Input ) -> Result<Json>;
 
 /// Every verb with whether it changes something.
-const VERBS: [ ( &str , bool , Do ); 33 ] = [
+const VERBS: [ ( &str , bool , Do ); 34 ] = [
 	( "apps.all" , false , Manage::all_apps ) ,
 	( "apps.go_back" , true , Manage::go_back_app ) ,
 	( "apps.look" , false , Manage::look_at_app ) ,
@@ -67,6 +68,7 @@ const VERBS: [ ( &str , bool , Do ); 33 ] = [
 	( "repos.remove" , true , Manage::remove_repo ) ,
 	// It changes nothing, but it gives a secret.
 	( "repos.show" , true , Manage::show_secret ) ,
+	( "settings.undo" , true , Manage::take_back ) ,
 	( "trash.list" , false , Manage::all_removed ) ,
 	( "trash.purge" , true , Manage::purge_removed ) ,
 	( "trash.restore" , true , Manage::restore_removed ) ,
@@ -94,7 +96,12 @@ impl Manage {
 				if !manage.people().is_owner( call.signed_in()?.person )? {
 					return Err( Failure::not_allowed( "Only the owner can do this." ).into() );
 				}
-				run( &manage , call , input )
+				let watched = manage.watch( name , input )?;
+				let answer = run( &manage , call , input )?;
+				if let Some( watched ) = watched {
+					manage.note( call , watched , input , &answer )?;
+				}
+				Ok( answer )
 			} );
 		}
 	}

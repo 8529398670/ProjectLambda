@@ -29,6 +29,7 @@ health: {by: title}
 | `allowed_hosts` | Both | Other sites: `api.example.com`, `*.example.com` for all below it, `example.com:8443` for another port. For a page only for pictures, media, fonts, styles and requests | None |
 | `shared` | Both | Folders in `shared/` that are put inside this one, such as `shared/dates` | None |
 | `keep_logs` | Both | How long its log is kept, in days | `30d` |
+| `undo` | Lambda | The lambda that [takes back what this one did outside](lambdas.md#undo), such as `lambdas/unsend` | None |
 | `alias` | Both | Another name in the same repo, such as `lambdas/new` | The folder |
 | `pin` | Both | A commit to stay on | The newest |
 | `timeout` | Lambda | The longest that a call may take, `100s` at most | `100s` |

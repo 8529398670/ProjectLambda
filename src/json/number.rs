@@ -87,6 +87,12 @@ pub fn add( one: &str , other: &str ) -> Option<String> {
 	sum.is_finite().then( || write( sum ) )
 }
 
+/// Gives the opposite of a number that is held. Any other stays as it is.
+#[ must_use ]
+pub fn negate( text: &str ) -> String {
+	hold( text ).map_or_else( || text.to_owned() , |number| write( -number ) )
+}
+
 /// Writes a finite number as JavaScript does.
 #[ must_use ]
 pub fn write( number: f64 ) -> String {

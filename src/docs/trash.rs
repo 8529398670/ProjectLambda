@@ -12,6 +12,7 @@ use super::reader::Reader;
 use super::sealed::change_place;
 use super::write::{ Who , Writer };
 use super::{ Docs , LONGEST_WAIT , Meta , check_id , collection , doc_place , id_place , is_own };
+use crate::actions;
 use crate::attached;
 use crate::collections::{ Collection , Keep };
 use crate::encryption::Uuid;
@@ -133,7 +134,12 @@ pub( super ) fn list_due(
 }
 
 /// The last state of a deleted doc.
-fn last_state( tx: &Tx , collection: Uuid , doc: Uuid , meta: &Meta ) -> Result<( Meta , Vec<u8> )> {
+pub( super ) fn last_state(
+	tx: &Tx ,
+	collection: Uuid ,
+	doc: Uuid ,
+	meta: &Meta ,
+) -> Result<( Meta , Vec<u8> )> {
 	if !meta.says_deleted() {
 		let body = tx.body( &doc_place( collection , doc ) )?.context( "a doc has no body" )?;
 		return Ok( ( meta.clone() , body ) );
@@ -163,6 +169,7 @@ impl Writer<'_> {
 	/// Leaves nothing of a doc.
 	fn erase( &mut self , collection: Uuid , doc: Uuid , meta: &Meta ) -> Result<()> {
 		let place = doc_place( collection , doc );
+		actions::forget( self.tx , collection , Some( doc ) )?;
 		self.remove_files( collection , doc , meta )?;
 		copies::remove_all( self.tx , &place )?;
 		if let Some( permit ) = permit_of( meta ) {
@@ -184,6 +191,7 @@ impl Writer<'_> {
 	/// it, so that a device which was away sees that nobody hides the doc.
 	pub fn purge( &mut self , collection: Uuid , doc: Uuid , old: &Meta ) -> Result<()> {
 		let place = doc_place( collection , doc );
+		actions::forget( self.tx , collection , Some( doc ) )?;
 		self.remove_files( collection , doc , old )?;
 		copies::remove_all( self.tx , &place )?;
 		let mut meta = old.clone();

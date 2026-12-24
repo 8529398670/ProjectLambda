@@ -5,11 +5,12 @@ use anyhow::Result;
 use jiff::Timestamp;
 
 use super::{ Beside , Came , Failure , Site };
+use crate::actions::{ About , TAKEN_BACK };
 use crate::encryption::{ SignPublicKey , Uuid };
 use crate::jobs::InJob;
 use crate::json::{ Json , Object };
 use crate::keys::Ending;
-use crate::lambdas::Keyed;
+use crate::lambdas::{ Keyed , Outside };
 use crate::pieces::Trial;
 use crate::retries::Retry;
 use crate::room::{ Held , Part , Seat , Share };
@@ -49,6 +50,8 @@ pub struct Reach {
 	pub instance: Uuid ,
 	/// The account it acts for.
 	pub account: Uuid ,
+	/// The app that all of it began in.
+	pub app: Uuid ,
 	/// By the name of the collection.
 	pub collections: BTreeMap<String , Access> ,
 	/// The full names of the lambdas it can call.
@@ -78,6 +81,8 @@ pub struct Run {
 	/// Of the first call in the chain.
 	pub request_id: Uuid ,
 	pub action_id: Uuid ,
+	/// What its changes are a part of.
+	pub about: About ,
 	/// When it is over at the latest.
 	pub ends: Timestamp ,
 	pub step: Arc<Step> ,
@@ -85,6 +90,8 @@ pub struct Run {
 	pub page: Uuid ,
 	/// The job that it is a part of, if there is one.
 	pub job: Option<InJob> ,
+	/// Whether it did something that the host cannot take back.
+	pub outside: Outside ,
 }
 
 impl Reach {
@@ -94,6 +101,7 @@ impl Reach {
 		Self {
 			instance ,
 			account ,
+			app: Uuid( [ 0; 16 ] ) ,
 			collections: BTreeMap::new() ,
 			lambdas: BTreeSet::new() ,
 			piece: Uuid( [ 0; 16 ] ) ,
@@ -170,6 +178,7 @@ pub struct Call {
 	pub request_id: Uuid ,
 	/// Saved with every change the call makes.
 	pub action_id: Uuid ,
+	pub about: About ,
 	pub caller: Caller ,
 	/// The address that it was sent to.
 	pub site: Site ,
@@ -209,6 +218,7 @@ impl Call {
 		Self {
 			request_id: Uuid::random() ,
 			action_id: Uuid::random() ,
+			about: About::default() ,
 			caller: Caller::Page( reach ) ,
 			// It is no site, so nothing that names one can be right.
 			site: Site::main( String::new() ) ,
@@ -478,6 +488,7 @@ const FEATURES: &[ &str ] = &[
 	"streams" ,
 	"themes" ,
 	"trash" ,
+	"undo" ,
 ];
 
 impl Registry {
@@ -521,6 +532,7 @@ impl Registry {
 						( "piece" , limits.piece.into() ) ,
 					] ) ,
 				) ,
+				( "undoes" , TAKEN_BACK.to_vec().into() ) ,
 				( "features" , FEATURES.to_vec().into() ) ,
 			] ) )
 		} );

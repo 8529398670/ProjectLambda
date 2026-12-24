@@ -73,6 +73,14 @@ The verbs around them, each with the ID as `file`: `files.details`, `files.renam
 
 Read and write them in chunks. A file can be larger than the memory. The call needs the doc in `docs`, with `change` to write a file.
 
+## Undo
+
+The docs and files that a lambda changes are part of what the person did, and go back with it. The lambda has nothing to do for that. What it does outside the host, such as sending a mail or adding an event to a calendar, is another matter:
+
+- **Say so** with the verb `run.outside`, without any input, right before it does that. Otherwise an undo takes back the docs and nobody hears that the event is still there. Then the action cannot be undone, and the person is told.
+- **Or take it back**: name another lambda under `undo` in `config.yaml`, such as `undo: lambdas/remove-event`. An undo calls it with `{ action , direction , input , result }`: the ID of the action, `undo` or `redo`, and what the first call got and gave. If it fails, nothing is undone. It must stand being called twice.
+- **Calls with keys**, so with `docs`, never have their input saved. If they do something outside, they cannot be undone.
+
 ## Jobs
 
 A job runs for up to `max_run`. Besides the verbs above it has:

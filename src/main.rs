@@ -381,6 +381,7 @@ fn serve() -> Result<()> {
 		time: docs::LONGEST ,
 	};
 	let docs = Docs::new( docs_settings , Arc::clone( &people ) );
+	docs.take_calls_back_with( Arc::<Lambdas>::clone( &lambdas ) );
 	Arc::clone( &docs ).register( &mut registry );
 	let attached_settings = attached::Settings {
 		data_dir: settings.data_dir.clone() ,

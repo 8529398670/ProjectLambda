@@ -1,0 +1,596 @@
+//! The actions on the disk. An action has parts, one for each new revision of a doc and each
+//! change of a file, and each part has a note that says how it is taken back.
+
+use std::collections::BTreeMap;
+use std::time::Duration;
+
+use anyhow::{ Context as _ , Result };
+use jiff::Timestamp;
+use serde::{ Deserialize , Serialize };
+
+use super::Direction;
+use crate::docs::release;
+use crate::encryption::Uuid;
+use crate::store::{
+	ACTION_NOTES , ACTION_NUMBERS , ACTION_PARTS , ACTION_STACKS , ACTIONS , ACTIONS_BY ,
+	ACTIONS_OF_DOC , Bucket , Tx , WriteTx ,
+};
+
+/// How long after its last change an action of a page still takes another one.
+const LONGEST_GROUP: Duration = Duration::from_secs( 10 * 60 );
+
+/// How many characters are kept of what a page or a browser says about an action.
+const LONGEST_TEXT: usize = 200;
+
+/// How long an address in an app can be. The shell takes no longer one of a page.
+const LONGEST_VIEW: usize = 4000;
+
+/// How many parts are read at once.
+const AT_ONCE: usize = 500;
+
+/// Who made an action.
+#[ derive( Clone , Copy , Debug , PartialEq , Eq , Serialize , Deserialize ) ]
+pub enum Maker {
+	Page ,
+	Lambda ,
+}
+
+/// What a request says about the action that it belongs to. A lambda has that of the request
+/// that it runs for.
+#[ derive( Clone , Debug , Default , PartialEq , Eq , Serialize , Deserialize ) ]
+pub struct About {
+	/// The action that its changes join. Without one that is the one of the request itself.
+	pub part_of: Option<Uuid> ,
+	/// The address in the app that it was done at.
+	pub view: String ,
+	/// What the page calls it, if the host may know.
+	pub label: Option<String> ,
+	/// What the browser calls itself.
+	pub browser: String ,
+	/// The action that all of it takes back or does again. Only the host says that.
+	pub undoes: Option<( Uuid , Direction )> ,
+}
+
+impl About {
+	/// Without what is too long.
+	#[ must_use ]
+	pub fn cut( mut self ) -> Self {
+		let cut = |text: &str| text.chars().take( LONGEST_TEXT ).collect::<String>();
+		// Half an address would lead somewhere else.
+		if self.view.len() > LONGEST_VIEW || !self.view.starts_with( '/' ) {
+			self.view = String::new();
+		}
+		self.browser = cut( &self.browser );
+		self.label = self.label.map( |label| cut( label.trim() ) ).filter( |label| !label.is_empty() );
+		self
+	}
+}
+
+/// Something that one person did in one app.
+#[ derive( Clone , Debug , Serialize , Deserialize ) ]
+pub struct Action {
+	pub account: Uuid ,
+	pub app: Uuid ,
+	/// They count up, over all actions of an instance.
+	pub number: u64 ,
+	pub first: Timestamp ,
+	pub last: Timestamp ,
+	pub maker: Maker ,
+	pub about: About ,
+	/// The action that this one takes back, or does again.
+	pub undoes: Option<( Uuid , Direction )> ,
+	/// The action whose parts say what is now to be taken back: itself, or what undid or redid it
+	/// last.
+	pub standing: Uuid ,
+	pub is_undone: bool ,
+	/// What is taking it back right now, or broke off in the middle.
+	pub taking: Option<Uuid> ,
+	/// Where later changes go that say they belong to this one.
+	pub goes_on_in: Option<Uuid> ,
+	pub parts: u64 ,
+	/// How many of the parts changed anything.
+	pub steps: u64 ,
+	/// Of all its notes, in bytes.
+	pub size: u64 ,
+	/// Whether something was done that the host cannot take back, such as sending a mail.
+	pub is_outside: bool ,
+	/// Whether it was tried and cannot be taken back, so what came before is next.
+	pub is_passed: bool ,
+}
+
+/// What a part is about.
+#[ derive( Clone , Copy , Debug , PartialEq , Eq , Hash , Serialize , Deserialize ) ]
+pub enum Subject {
+	Doc( Uuid ) ,
+	File( Uuid ) ,
+	/// What a lambda did elsewhere.
+	Call( Uuid ) ,
+}
+
+impl Subject {
+	pub fn id( self ) -> Uuid {
+		match self {
+			Self::Doc( id ) | Self::File( id ) | Self::Call( id ) => id ,
+		}
+	}
+}
+
+/// One part, without its note.
+#[ derive( Clone , Debug , Serialize , Deserialize ) ]
+pub struct Part {
+	pub collection: Uuid ,
+	pub subject: Subject ,
+	/// The one that a doc had after it, or 0.
+	pub revision: u64 ,
+	/// The action that is signed with that revision.
+	pub action: Uuid ,
+	pub at: Timestamp ,
+	/// When the doc would have deleted itself, before and after.
+	pub delete_at: ( Option<Timestamp> , Option<Timestamp> ) ,
+	/// Whether nothing became different.
+	pub is_same: bool ,
+	/// Whether it was taken back already, by an action that is not finished.
+	pub is_back: bool ,
+	pub size: u64 ,
+}
+
+impl Part {
+	/// What a lambda did in one call.
+	pub fn of_call( id: Uuid , action: Uuid , at: Timestamp ) -> Self {
+		Self {
+			collection: NOWHERE ,
+			subject: Subject::Call( id ) ,
+			revision: 0 ,
+			action ,
+			at ,
+			delete_at: ( None , None ) ,
+			is_same: false ,
+			is_back: false ,
+			size: 0 ,
+		}
+	}
+}
+
+/// The collection of what is in none.
+const NOWHERE: Uuid = Uuid( [ 0; 16 ] );
+
+/// What another lambda gets to take back a call, as JSON.
+#[ derive( Clone , Debug , Serialize , Deserialize ) ]
+pub struct LambdaCall {
+	/// The full name of that lambda.
+	pub undo: String ,
+	pub input: String ,
+	pub result: String ,
+}
+
+/// The note of a part.
+#[ derive( Clone , Debug , Serialize , Deserialize ) ]
+pub enum Kept {
+	/// As [`super::Note`] writes it.
+	Open( String ) ,
+	Sealed( SealedNote ) ,
+	File( FileChange ) ,
+	Call( LambdaCall ) ,
+}
+
+/// The note about an end-to-end doc. Only its account can open it.
+#[ derive( Clone , Debug , Serialize , Deserialize ) ]
+pub struct SealedNote {
+	/// The doc's key after the change, wrapped as in the doc. All of these are in Base64url.
+	pub key: String ,
+	pub key_number: u64 ,
+	pub note: String ,
+	pub signature: String ,
+	/// The permit of the call that made the change, if that was a lambda.
+	pub permit: Option<Uuid> ,
+}
+
+#[ derive( Clone , Debug , PartialEq , Eq , Serialize , Deserialize ) ]
+pub enum FileChange {
+	Added ,
+	Deleted ,
+	Restored ,
+	/// What was known of the file before and after, sealed with its own key.
+	Renamed {
+		before: String ,
+		after: String ,
+	} ,
+}
+
+/// One part with its place in the order of all parts of an instance.
+#[ derive( Clone , Debug ) ]
+pub struct Numbered {
+	pub number: u64 ,
+	pub part: Part ,
+}
+
+fn part_place( action: Uuid , number: u64 ) -> Vec<u8> {
+	[ action.as_bytes() , &number.to_be_bytes()[ .. ] ].concat()
+}
+
+fn by_prefix( account: Uuid , app: Uuid ) -> Vec<u8> {
+	[ account.as_bytes() , app.as_bytes() ].concat()
+}
+
+fn by_place( action: &Action ) -> Vec<u8> {
+	[ &by_prefix( action.account , action.app )[ .. ] , &action.number.to_be_bytes() ].concat()
+}
+
+fn subject_place( collection: Uuid , subject: Uuid , number: u64 ) -> Vec<u8> {
+	[ collection.as_bytes() , subject.as_bytes() , &number.to_be_bytes()[ .. ] ].concat()
+}
+
+/// The last eight bytes of a place.
+fn number_of( place: &[ u8 ] ) -> Result<u64> {
+	let bytes = place.last_chunk().context( "a place has no number" )?;
+	Ok( u64::from_be_bytes( *bytes ) )
+}
+
+fn next_number( tx: &WriteTx , kind: &[ u8 ] ) -> Result<u64> {
+	let number = tx.get::<u64>( ACTION_NUMBERS , kind )?.unwrap_or( 0 ) + 1;
+	tx.put( ACTION_NUMBERS , kind , &number )?;
+	Ok( number )
+}
+
+pub fn find( tx: &Tx , id: Uuid ) -> Result<Option<Action>> {
+	tx.get( ACTIONS , id.as_bytes() )
+}
+
+pub fn save( tx: &WriteTx , id: Uuid , action: &Action ) -> Result<()> {
+	tx.put( ACTIONS , id.as_bytes() , action )
+}
+
+/// The parts of an action from after `after` on, in the order in which they were made.
+pub fn parts( tx: &Tx , action: Uuid , after: Option<u64> , most: usize ) -> Result<Vec<Numbered>> {
+	let after = after.map( |after| part_place( action , after ) );
+	let found = tx.list::<Part>( ACTION_PARTS , action.as_bytes() , after.as_deref() , most )?;
+	found.into_iter()
+		.map( |( place , part )| Ok( Numbered { number: number_of( &place )? , part } ) )
+		.collect()
+}
+
+pub fn note( tx: &Tx , action: Uuid , number: u64 ) -> Result<Kept> {
+	tx.get( ACTION_NOTES , &part_place( action , number ) )?.context( "a part has no note" )
+}
+
+/// Notes that a part was taken back.
+pub fn mark_back( tx: &WriteTx , action: Uuid , part: Numbered ) -> Result<()> {
+	let Numbered { number , part } = part;
+	tx.put( ACTION_PARTS , &part_place( action , number ) , &Part { is_back: true , ..part } )
+}
+
+/// What was undone and can be done again, the last one last.
+pub fn stack( tx: &Tx , account: Uuid , app: Uuid ) -> Result<Vec<Uuid>> {
+	Ok( tx.get( ACTION_STACKS , &by_prefix( account , app ) )?.unwrap_or_default() )
+}
+
+pub fn save_stack( tx: &WriteTx , account: Uuid , app: Uuid , stack: &[ Uuid ] ) -> Result<()> {
+	let place = by_prefix( account , app );
+	if stack.is_empty() {
+		tx.delete( ACTION_STACKS , &place )
+	} else {
+		tx.put( ACTION_STACKS , &place , &stack )
+	}
+}
+
+/// The actions of an account in an app before a number, the newest first.
+pub fn before(
+	tx: &Tx ,
+	account: Uuid ,
+	app: Uuid ,
+	number: Option<u64> ,
+	most: usize ,
+) -> Result<Vec<( Uuid , Action )>> {
+	let prefix = by_prefix( account , app );
+	let before = number.map( |number| [ &prefix[ .. ] , &number.to_be_bytes() ].concat() );
+	let found = tx.list_back::<Uuid>( ACTIONS_BY , &prefix , before.as_deref() , most )?;
+	let read = |( _ , id ): ( Vec<u8> , Uuid )| Ok( ( id , find( tx , id )?.context( "an action is missing" )? ) );
+	found.into_iter().map( read ).collect()
+}
+
+/// The action that is undone or redone next.
+pub fn next(
+	tx: &Tx ,
+	account: Uuid ,
+	app: Uuid ,
+	direction: Direction ,
+) -> Result<Option<( Uuid , Action )>> {
+	if direction == Direction::Redo {
+		for id in stack( tx , account , app )?.into_iter().rev() {
+			// Its time can be over.
+			if let Some( action ) = find( tx , id )? {
+				return Ok( Some( ( id , action ) ) );
+			}
+		}
+		return Ok( None );
+	}
+	let mut last = None;
+	loop {
+		let found = before( tx , account , app , last , 50 )?;
+		let Some( ( _ , oldest ) ) = found.last() else { return Ok( None ) };
+		last = Some( oldest.number );
+		let is_next = |action: &Action| {
+			action.undoes.is_none() && !action.is_undone && !action.is_passed && action.steps > 0
+		};
+		if let Some( one ) = found.into_iter().find( |( _ , action )| is_next( action ) ) {
+			return Ok( Some( one ) );
+		}
+	}
+}
+
+/// Whose changes are recorded, and as what.
+#[ derive( Clone , Debug ) ]
+pub struct Origin {
+	pub account: Uuid ,
+	pub app: Uuid ,
+	pub maker: Maker ,
+	/// The action that the changes join.
+	pub group: Uuid ,
+	pub about: About ,
+	/// The action that they take back or do again.
+	pub undoes: Option<( Uuid , Direction )> ,
+	/// Whether a label can say something that only the account may know.
+	pub is_closed: bool ,
+}
+
+/// Adds the changes of one call to their action.
+pub struct Recorder {
+	origin: Origin ,
+	now: Timestamp ,
+	action: Option<( Uuid , Action )> ,
+	/// How many steps the action had before.
+	had: u64 ,
+}
+
+impl Recorder {
+	#[ must_use ]
+	pub fn new( origin: Origin , now: Timestamp ) -> Self {
+		Self { origin , now , action: None , had: 0 }
+	}
+
+	/// Whether the changes take something back.
+	#[ must_use ]
+	pub fn undoes( &self ) -> bool {
+		self.origin.undoes.is_some()
+	}
+
+	/// What the page calls it, for a note that only the account can open.
+	#[ must_use ]
+	pub fn label( &self ) -> Option<&str> {
+		self.origin.about.label.as_deref()
+	}
+
+	/// Finds the action, or makes it.
+	fn open( &mut self , tx: &WriteTx ) -> Result<&mut ( Uuid , Action )> {
+		if self.action.is_none() {
+			let origin = &self.origin;
+			let mut id = origin.group;
+			let mut found = find( tx , id )?;
+			let is_own = |action: &Action| {
+				action.account == origin.account
+					&& action.app == origin.app
+					&& action.undoes == origin.undoes
+			};
+			while let Some( next ) =
+				found.as_ref().filter( |one| is_own( one ) ).and_then( |one| one.goes_on_in )
+			{
+				( id , found ) = ( next , find( tx , next )? );
+			}
+			let fits = |action: &Action| {
+				let is_open = origin.undoes.is_some()
+					|| !action.is_undone && action.taking.is_none() && action.standing == id;
+				let is_old = origin.maker == Maker::Page
+					&& origin.undoes.is_none()
+					&& action.last + LONGEST_GROUP < self.now;
+				is_own( action ) && is_open && !is_old
+			};
+			let action = match found {
+				Some( action ) if fits( &action ) => ( id , action ) ,
+				None => ( id , self.make( tx , id )? ) ,
+				Some( mut old ) => {
+					// A save never fails because its action is over.
+					let new = Uuid::random();
+					if is_own( &old ) {
+						old.goes_on_in = Some( new );
+						save( tx , id , &old )?;
+					}
+					( new , self.make( tx , new )? )
+				}
+			};
+			self.had = action.1.steps;
+			self.action = Some( action );
+		}
+		Ok( self.action.as_mut().expect( "it was just made" ) )
+	}
+
+	fn make( &self , tx: &WriteTx , id: Uuid ) -> Result<Action> {
+		let origin = &self.origin;
+		let action = Action {
+			account: origin.account ,
+			app: origin.app ,
+			number: next_number( tx , b"action" )? ,
+			first: self.now ,
+			last: self.now ,
+			maker: origin.maker ,
+			about: About {
+				part_of: None ,
+				label: origin.about.label.clone().filter( |_| !origin.is_closed ) ,
+				..origin.about.clone()
+			} ,
+			undoes: origin.undoes ,
+			standing: id ,
+			is_undone: false ,
+			taking: None ,
+			goes_on_in: None ,
+			parts: 0 ,
+			steps: 0 ,
+			size: 0 ,
+			is_outside: false ,
+			is_passed: false ,
+		};
+		tx.put( ACTIONS_BY , &by_place( &action ) , &id )?;
+		Ok( action )
+	}
+
+	/// Adds one part.
+	pub fn add( &mut self , tx: &WriteTx , mut part: Part , kept: &Kept ) -> Result<()> {
+		let number = next_number( tx , b"part" )?;
+		part.size = serde_json::to_vec( kept )?.len() as u64;
+		let now = self.now;
+		let ( id , action ) = self.open( tx )?;
+		action.last = now;
+		action.parts += 1;
+		action.steps += u64::from( !part.is_same );
+		action.size += part.size;
+		// The shell keeps it to itself for such a doc. This is for one that does not.
+		if matches!( kept , Kept::Sealed( _ ) ) {
+			action.about.label = None;
+		}
+		let place = part_place( *id , number );
+		tx.put( ACTION_NOTES , &place , kept )?;
+		let own = subject_place( part.collection , part.subject.id() , number );
+		tx.put( ACTIONS_OF_DOC , &own , id )?;
+		tx.put( ACTION_PARTS , &place , &part )
+	}
+
+	/// Notes that something of it cannot be taken back.
+	pub fn mark_outside( &mut self , tx: &WriteTx ) -> Result<()> {
+		let now = self.now;
+		let ( _ , action ) = self.open( tx )?;
+		( action.is_outside , action.last ) = ( true , now );
+		action.steps = action.steps.max( 1 );
+		Ok( () )
+	}
+
+	/// The action, also if nothing was added to it.
+	pub fn id( &mut self , tx: &WriteTx ) -> Result<Uuid> {
+		Ok( self.open( tx )?.0 )
+	}
+
+	/// Saves the action itself.
+	pub fn finish( self , tx: &WriteTx ) -> Result<()> {
+		let Some( ( id , action ) ) = self.action else { return Ok( () ) };
+		// What was undone before cannot be done again on top of something new. What goes on by
+		// itself is nothing new.
+		let is_new = action.steps > self.had && ( self.had == 0 || action.maker == Maker::Page );
+		if action.undoes.is_none() && is_new {
+			save_stack( tx , action.account , action.app , &[] )?;
+		}
+		save( tx , id , &action )
+	}
+}
+
+fn remove_part( tx: &WriteTx , action: Uuid , Numbered { number , part }: &Numbered ) -> Result<()> {
+	let place = part_place( action , *number );
+	if let Kept::Sealed( SealedNote { permit: Some( permit ) , .. } ) = note( tx , action , *number )? {
+		release( tx , permit )?;
+	}
+	tx.delete( ACTION_NOTES , &place )?;
+	tx.delete( ACTION_PARTS , &place )?;
+	tx.delete( ACTIONS_OF_DOC , &subject_place( part.collection , part.subject.id() , *number ) )
+}
+
+/// Removes an action with all its parts, and what it took back, as that cannot be done again.
+fn remove( tx: &WriteTx , id: Uuid , action: &Action ) -> Result<()> {
+	let mut going = vec![ ( id , action.clone() ) ];
+	while let Some( ( id , action ) ) = going.pop() {
+		for one in parts( tx , id , None , usize::MAX )? {
+			remove_part( tx , id , &one )?;
+		}
+		tx.delete( ACTIONS , id.as_bytes() )?;
+		tx.delete( ACTIONS_BY , &by_place( &action ) )?;
+		let mut stack = stack( tx , action.account , action.app )?;
+		if stack.contains( &id ) {
+			stack.retain( |one| *one != id );
+			save_stack( tx , action.account , action.app , &stack )?;
+		}
+		if let Some( ( target , _ ) ) = action.undoes
+			&& let Some( found ) = find( tx , target )?
+			&& found.standing == id
+		{
+			going.push( ( target , found ) );
+		}
+	}
+	Ok( () )
+}
+
+/// Takes parts off an action. One without any goes.
+fn lessen( tx: &WriteTx , id: Uuid , gone: &[ Numbered ] ) -> Result<()> {
+	let mut action = find( tx , id )?.context( "an action is missing" )?;
+	for one in gone {
+		remove_part( tx , id , one )?;
+		action.parts -= 1;
+		action.steps = action.steps.saturating_sub( u64::from( !one.part.is_same ) );
+		action.size -= one.part.size;
+	}
+	action.steps = action.steps.max( u64::from( action.is_outside ) );
+	if action.parts == 0 { remove( tx , id , &action ) } else { save( tx , id , &action ) }
+}
+
+/// Forgets how something is taken back that is gone for good: a doc, a file, or without `subject`
+/// all of a collection.
+pub fn forget( tx: &WriteTx , collection: Uuid , subject: Option<Uuid> ) -> Result<()> {
+	let prefix =
+		[ collection.as_bytes() , subject.as_ref().map_or( &[][ .. ] , Uuid::as_bytes ) ].concat();
+	loop {
+		let found = tx.list::<Uuid>( ACTIONS_OF_DOC , &prefix , None , AT_ONCE )?;
+		if found.is_empty() {
+			return Ok( () );
+		}
+		let mut by_action: BTreeMap<Uuid , Vec<Numbered>> = BTreeMap::new();
+		for ( place , action ) in found {
+			let number = number_of( &place )?;
+			let part = tx.get( ACTION_PARTS , &part_place( action , number ) )?;
+			let part = part.context( "a part is missing" )?;
+			by_action.entry( action ).or_default().push( Numbered { number , part } );
+		}
+		for ( action , gone ) in by_action {
+			// Another one that went can have taken it along.
+			if find( tx , action )?.is_some() {
+				lessen( tx , action , &gone )?;
+			}
+		}
+	}
+}
+
+/// Removes the parts whose time is over. `ends` says for a collection what was made at the
+/// latest then.
+pub fn sweep( tx: &WriteTx , ends: &BTreeMap<Uuid , Timestamp> ) -> Result<()> {
+	let ( Some( newest ) , Some( oldest ) ) =
+		( ends.values().max().copied() , ends.values().min().copied() )
+	else {
+		return Ok( () );
+	};
+	// What a lambda did elsewhere is kept as long as anything.
+	let mut ends = ends.clone();
+	ends.insert( NOWHERE , oldest );
+	for ( place , action ) in tx.all::<Action>( ACTIONS )? {
+		let id = Uuid::from_slice( &place )?;
+		if action.first > newest || find( tx , id )?.is_none() {
+			continue;
+		}
+		let mut gone = parts( tx , id , None , usize::MAX )?;
+		gone.retain( |one| ends.get( &one.part.collection ).is_none_or( |end| one.part.at <= *end ) );
+		if !gone.is_empty() || action.parts == 0 && action.last <= newest {
+			lessen( tx , id , &gone )?;
+		}
+	}
+	Ok( () )
+}
+
+/// What the notes of an account take, in bytes.
+pub fn size_of( tx: &Tx , account: Uuid ) -> Result<u64> {
+	let all = tx.all::<Action>( ACTIONS )?.into_iter();
+	Ok( all.filter( |( _ , action )| action.account == account ).map( |( _ , action )| action.size ).sum() )
+}
+
+/// Every bucket of this module.
+pub const BUCKETS: [ Bucket; 7 ] = [
+	ACTIONS ,
+	ACTION_PARTS ,
+	ACTION_NOTES ,
+	ACTIONS_BY ,
+	ACTIONS_OF_DOC ,
+	ACTION_STACKS ,
+	ACTION_NUMBERS ,
+];

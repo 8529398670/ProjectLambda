@@ -77,6 +77,20 @@ pub const RETRY_KEYS: Bucket = Bucket( "retry_keys" );
 pub const RETRY_TIMES: Bucket = Bucket( "retry_times" );
 /// Which numbers no lock has had yet.
 pub const LOCK_NUMBERS: Bucket = Bucket( "lock_numbers" );
+/// What each person did, by the UUID of the action.
+pub const ACTIONS: Bucket = Bucket( "actions" );
+/// What an action changed, by the action and the number of the part.
+pub const ACTION_PARTS: Bucket = Bucket( "action_parts" );
+/// How that is taken back, by the same.
+pub const ACTION_NOTES: Bucket = Bucket( "action_notes" );
+/// The actions of an account in an app, in their order.
+pub const ACTIONS_BY: Bucket = Bucket( "actions_by" );
+/// Finds the actions that changed a doc or a file.
+pub const ACTIONS_OF_DOC: Bucket = Bucket( "actions_of_doc" );
+/// What was undone and can be done again, by the account and the app.
+pub const ACTION_STACKS: Bucket = Bucket( "action_stacks" );
+/// The last numbers of an action and of a part.
+pub const ACTION_NUMBERS: Bucket = Bucket( "action_numbers" );
 
 /// What is known of each job, besides its input and its result.
 pub const JOBS: Bucket = Bucket( "jobs" );
@@ -93,6 +107,8 @@ pub const LAMBDA_TIMES: Bucket = Bucket( "lambda_times" );
 
 /// The apps and repos that were removed and can come back.
 pub const REMOVED: Bucket = Bucket( "removed" );
+/// What the owner changed on the screens of the host, so that it can go back.
+pub const SETTING_CHANGES: Bucket = Bucket( "setting_changes" );
 /// What time it was when the host looked last.
 pub const CLOCK: Bucket = Bucket( "clock" );
 
@@ -100,7 +116,7 @@ pub const CLOCK: Bucket = Bucket( "clock" );
 pub const IMAGES: Bucket = Bucket( "images" );
 
 /// Every bucket of host.db.
-pub const HOST_BUCKETS: [ Bucket; 20 ] = [
+pub const HOST_BUCKETS: [ Bucket; 21 ] = [
 	PEOPLE ,
 	ACCOUNTS ,
 	INSTANCES ,
@@ -120,10 +136,11 @@ pub const HOST_BUCKETS: [ Bucket; 20 ] = [
 	LAMBDA_TIMES ,
 	IMAGES ,
 	REMOVED ,
+	SETTING_CHANGES ,
 	CLOCK ,
 ];
 /// Every bucket of an instance's database. The values in `BODIES` are no records.
-pub const INSTANCE_BUCKETS: [ Bucket; 17 ] = [
+pub const INSTANCE_BUCKETS: [ Bucket; 24 ] = [
 	COLLECTIONS ,
 	DOC_META ,
 	DOC_BODY ,
@@ -136,6 +153,13 @@ pub const INSTANCE_BUCKETS: [ Bucket; 17 ] = [
 	FILES ,
 	FILES_OF_DOC ,
 	PERMITS ,
+	ACTIONS ,
+	ACTION_PARTS ,
+	ACTION_NOTES ,
+	ACTIONS_BY ,
+	ACTIONS_OF_DOC ,
+	ACTION_STACKS ,
+	ACTION_NUMBERS ,
 	RETRY_KEYS ,
 	RETRY_TIMES ,
 	LOCK_NUMBERS ,

@@ -149,6 +149,8 @@ export async function appFrameOf( page ) {
 
 // frameOf waits for the page in the frame and gives its frame. It is for those in repo/.
 export async function frameOf( page ) {
+	// After an undo the page from before is there until the next one is drawn.
+	await expect( page.locator( "#frame-place iframe.is-old" ) ).toHaveCount( 0 );
 	await page.frameLocator( "#frame-place iframe" ).locator( "html[data-started]" ).waitFor();
 	return page.frames().find( ( frame ) => frame.parentFrame() === page.mainFrame() );
 }

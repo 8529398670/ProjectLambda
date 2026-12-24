@@ -28,9 +28,10 @@ use self::record::{
 	About , Data , From , Output , Place , Record , State , drop_data , find_record , forget , read_outcome ,
 	save , write_outcome ,
 };
+use crate::actions::{ self , size_of as size_of_actions };
 use crate::attached::size_of_files;
 use crate::disk::{ Space , Stage };
-use crate::docs::check_id;
+use crate::docs::{ check_id , size_of_copies };
 use crate::encryption::{ Uuid , seal_job_result };
 use crate::json::{ Json , Object , to_float };
 use crate::lambdas::{ Found , JobRun , Keyed , Lambdas };
@@ -314,6 +315,8 @@ impl Jobs {
 			} ,
 			page: run.map_or( reach.piece , |run| run.page ) ,
 			action ,
+			app: reach.app ,
+			within: actions::About::below( call , reach ) ,
 			depth ,
 			about ,
 			is_keyed ,
@@ -345,7 +348,10 @@ impl Jobs {
 			// Whoever was signed out in between starts nothing.
 			going = Some( reach.ending.hold().ok_or_else( Failure::key_expired )? );
 			if !is_owner {
-				let used = size_of( tx , reach.account )? + size_of_files( tx , reach.account )?;
+				let old =
+					size_of_copies( tx , reach.account )? + size_of_actions( tx , reach.account )?;
+				let used =
+					size_of( tx , reach.account )? + size_of_files( tx , reach.account )? + old;
 				if used + record.size > self.settings.storage {
 					return Err( Failure::storage_full( self.settings.storage ).into() );
 				}
@@ -770,6 +776,7 @@ impl Jobs {
 			instance ,
 			input: &input ,
 			action_id: record.action ,
+			about: &record.within ,
 			keyed: job.keyed.as_ref() ,
 			begin: &begin ,
 		} )

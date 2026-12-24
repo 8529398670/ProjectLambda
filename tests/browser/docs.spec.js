@@ -210,7 +210,7 @@ test( "an old doc, an old key and a late answer" , async ( { page , fresh } ) =>
 			await copy.open();
 			return copy;
 		};
-		const make = ( copy , before , data ) => copy.seal( before , "card" , data , false , newId() );
+		const make = ( copy , before , data ) => copy.seal( before , "card" , data , false , { action_id: newId() } , null ).then( ( { item } ) => item );
 		const answer = ( items , last , permits = {} ) => ( { items , last , newest: last , more: false , permits } );
 		const take = ( copy , given , asked ) => copy.take( given , asked ?? ++Copy.clock , false ).then( () => copy.dataOf( copy.find( "card" ) ).t , ( { code } ) => code );
 		// permit gives a lambda's change of a doc, and the permit for it.
@@ -291,7 +291,7 @@ test( "an old doc, an old key and a late answer" , async ( { page , fresh } ) =>
 
 		// Many docs with a key that this tab has not seen are one question.
 		copy = await start();
-		const many = await Promise.all( [ 1 , 2 , 3 , 4 ].map( ( n ) => copy.seal( null , `many-${n}` , { n } , false , newId() ) ) );
+		const many = await Promise.all( [ 1 , 2 , 3 , 4 ].map( ( n ) => copy.seal( null , `many-${n}` , { n } , false , { action_id: newId() } , null ).then( ( { item } ) => item ) ) );
 		copy.keys = { ...copy.keys , all: new Map( [ ...copy.keys.all ].filter( ( [ number ] ) => number !== 2 ) ) };
 		const { of } = Keys;
 		found.asked = 0;
@@ -310,7 +310,7 @@ test( "an old doc, an old key and a late answer" , async ( { page , fresh } ) =>
 		const { saved } = await Crypt.newDevice();
 		const device = await Device.read();
 		await Device.change( ( store ) => store.put( { ...device , lock: saved.lock } , "current" ) );
-		const more = await copy.seal( null , "more" , { t: "more" } , false , newId() );
+		const { item: more } = await copy.seal( null , "more" , { t: "more" } , false , { action_id: newId() } , null );
 		await copy.sync( async () => answer( [ { ...more , change: 2 } ] , 2 ) , false );
 		await copy.saving;
 		copy = await start( copy.id );

@@ -476,9 +476,9 @@ fn how_much_fits() {
 	let start = |size: usize| Own::new( size ).start( "a" );
 	let failure = host.send_as( "page other" , "files.start" , &start( 2001 ) ).unwrap_err();
 	assert_eq!( ( failure.status , &*failure.code ) , ( 507 , "storage_full" ) );
-	// What is begun counts too.
-	host.send_as( "page other" , "files.start" , &start( 1500 ) ).unwrap();
-	assert_eq!( write( &host , 501 ).unwrap_err() , "storage_full" );
+	// What is begun counts too, and so do the notes that undo needs.
+	host.send_as( "page other" , "files.start" , &start( 1300 ) ).unwrap();
+	assert_eq!( write( &host , 701 ).unwrap_err() , "storage_full" );
 	write( &host , 500 ).unwrap();
 	// The owner has no such limit.
 	host.card( "own" , &json!( {} ) );

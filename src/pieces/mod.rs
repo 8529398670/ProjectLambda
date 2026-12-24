@@ -116,6 +116,8 @@ pub struct Piece {
 	pub keep_results: Duration ,
 	/// How long what it wrote to the logs is kept.
 	pub keep_logs: Duration ,
+	/// The full name of the lambda that takes back what this one did outside.
+	pub undo: Option<String> ,
 	/// What the sandboxes of a lambda get.
 	pub needs: Needs ,
 	/// The full names of the shared folders that it uses.
@@ -391,6 +393,7 @@ impl Pieces {
 			max_run ,
 			keep_results ,
 			keep_logs ,
+			undo ,
 			needs ,
 			shared ,
 			alias ,
@@ -419,6 +422,7 @@ impl Pieces {
 			max_run ,
 			keep_results ,
 			keep_logs ,
+			undo ,
 			needs ,
 			shared: shared.into_values().collect() ,
 			alias ,

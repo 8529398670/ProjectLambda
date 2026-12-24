@@ -56,11 +56,16 @@ A page uses the functions of `host`, or `host.send( verb , input )` for a verb t
 | `page.bar` | Yes | |
 | `page.forward` | Yes | |
 | `page.go` | Yes | |
+| `page.listen` | Yes | |
+| `page.redo` | Yes | |
 | `page.save_file` | Yes | |
 | `page.say` | Yes | |
 | `page.shortcuts` | Yes | |
+| `page.step` | Yes | |
+| `page.undo` | Yes | |
 | `people.me` | Yes | Yes |
 | `run.cancelled` | | Yes |
+| `run.outside` | | Yes |
 | `run.progress` | | Yes |
 | `run.save` | | Yes |
 | `run.send` | | Yes |
@@ -79,7 +84,8 @@ A lambda can give codes of its own besides these. `offline` means that there was
 | `bad_request` | 400 |  |
 | `bad_signature` | 403 | The signature does not hold. |
 | `cancelled` | 500 | The job was cancelled. |
-| `changed` | 412 | The doc changed since it was read. |
+| `cannot_undo` | 409 | This cannot be taken back. |
+| `changed` | 412 | Something of this was changed since. |
 | `connection_ended` | 401 | The sealed connection has ended. |
 | `end_to_end` | 409 | The host cannot open these docs. |
 | `gone_for_good` | 410 | This was deleted for good. |
@@ -102,12 +108,14 @@ A lambda can give codes of its own besides these. `offline` means that there was
 | `not_allowed` | 403 |  |
 | `not_found` | 404 |  |
 | `not_listed` | 403 | This page or lambda does not list …. |
+| `not_possible` | 409 |  |
 | `not_post` | 405 | This address takes only POST. |
 | `not_sealed` | 403 | This has to come through a sealed connection. |
 | `not_set_up` | 503 | This host is not set up yet. |
 | `not_signed_in` | 401 | You are not signed in. |
 | `not_supported` | 400 |  |
 | `not_sure` | 409 |  |
+| `nothing_to_undo` | 409 | There is nothing to take back or to do again. |
 | `other_request` | 422 | The idempotency key was used for another request. |
 | `out_of_memory` | 500 | The lambda needed more memory than it can have. |
 | `out_of_space` | 507 | The host has no room left to save this. |

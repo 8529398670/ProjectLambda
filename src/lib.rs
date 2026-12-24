@@ -1,6 +1,7 @@
 //! ProjectLambda's host: the parts every app shares, so that an app is only its
 //! pages and lambdas. `main.rs` puts these together.
 
+pub mod actions;
 pub mod apps;
 pub mod attached;
 pub mod check;

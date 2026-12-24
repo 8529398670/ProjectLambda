@@ -4,7 +4,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 
 use super::*;
-use crate::encryption::{ BODY_GROWS , DocChange , SignedMode , Statement , WRAPPED_KEY_SIZE };
+use crate::encryption::{ BODY_GROWS , DocChange , DocNote , SignedMode , Statement , WRAPPED_KEY_SIZE };
 
 /// A collection called `cards` for end-to-end docs, and an account that signs.
 pub struct Shell {
@@ -16,7 +16,7 @@ pub struct Shell {
 /// One change, with the signature that belongs to it unless a test spoils something.
 pub struct Change {
 	pub input: Value ,
-	action: Uuid ,
+	pub action: Uuid ,
 }
 
 impl Shell {
@@ -37,7 +37,7 @@ impl Shell {
 		Self { host: Host::over( folder , people , instance ) , key , cards }
 	}
 
-	fn change(
+	pub fn change(
 		&self ,
 		collection: &str ,
 		id: &str ,
@@ -132,6 +132,18 @@ impl Shell {
 			"deleted": deleted , "key": text( &key ) , "key_number": key_number , "body": text( &body ) ,
 			"signature": text( &signature ) ,
 		} );
+		let note = vec![ 7; 1 + BODY_GROWS ];
+		let signature = signer.sign( &Statement::doc_undo( &DocNote {
+			instance: self.host.instance.id ,
+			collection: place ,
+			doc ,
+			account ,
+			revision ,
+			action ,
+			key_number ,
+			note: &note ,
+		} ) );
+		( input[ "note" ] , input[ "note_signature" ] ) = ( text( &note ).into() , text( &signature ).into() );
 		if !files_keys.is_empty() {
 			input[ "files_keys" ] = text( files_keys ).into();
 		}

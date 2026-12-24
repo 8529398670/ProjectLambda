@@ -11,6 +11,7 @@ use anyhow::{ Context as _ , Result };
 use super::Attached;
 use super::info::Info;
 use super::record::Record;
+use crate::actions::Origin;
 use crate::encryption::{ BODY_GROWS , FileKey , Uuid , open_piece , seal_piece };
 use crate::json::Json;
 use crate::keys::Ending;
@@ -70,6 +71,8 @@ pub struct FileWriter {
 	pub( super ) attached: Arc<Attached> ,
 	pub( super ) instance: Arc<Instance> ,
 	pub( super ) reach: Reach ,
+	/// The action that the file is a part of.
+	pub( super ) origin: Origin ,
 	pub( super ) file: File ,
 	pub( super ) key: FileKey ,
 	pub( super ) id: Uuid ,

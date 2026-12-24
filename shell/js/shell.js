@@ -25,6 +25,7 @@ const Shell = {
 		document.getElementById( "again" ).addEventListener( "click" , ( event ) => Screen.busy( event.target , () => this.open() ) );
 		Press.start();
 		Bar.start();
+		Undo.start();
 		Shortcuts.start();
 		// A second link opened in the same tab changes only the part after #, and
 		// the browser does not load the page again for that.
@@ -64,7 +65,7 @@ const Shell = {
 	async visit( path ) {
 		if ( !await Manage.canLeave() ) return;
 		if ( path !== location.pathname ) history.pushState( null , "" , path );
-		this.open();
+		return this.open();
 	},
 
 	// arrive is for Back and Forward. A form with changes that are not saved asks first, and

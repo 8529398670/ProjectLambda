@@ -17,6 +17,35 @@ use crate::log::tests::LINES;
 const MAIN: &str = include_str!( "../../../tests/browser/repo/lambdas/docs/main" );
 const SECRET: &str = "hunter-\\\"22";
 
+/// Takes back what another lambda did outside. It notes what it got in a doc, and fails as long as
+/// there is a doc that says so.
+const TAKER: &str = r#"#!/usr/bin/env python3
+import json
+import sys
+import urllib.error
+import urllib.request
+
+got = json.load( sys.stdin )
+context = got[ "context" ]
+
+def ask( verb , data ):
+	body = { name: context[ name ] for name in ( "key" , "request_id" , "action_id" ) }
+	body.update( { "verb": verb , "input": { "collection": "a" , **data } } )
+	request = urllib.request.Request( context[ "address" ] , data=json.dumps( body ).encode() , headers={ "Content-Type": "application/json" } )
+	try:
+		with urllib.request.urlopen( request ) as answer:
+			return json.load( answer )
+	except urllib.error.HTTPError:
+		return None
+
+if ask( "docs.get" , { "id": "broken" } ):
+	sys.exit( 1 )
+sent = got[ "input" ]
+fields = { "direction": sent[ "direction" ] , "input": sent[ "input" ][ "to" ] , "result": len( sent[ "result" ][ "answers" ] ) }
+ask( "docs.set" , { "id": "noted" , "fields": fields , "create": True } )
+json.dump( { "result": None } , sys.stdout )
+"#;
+
 /// A repo whose lambdas each reach other things. Every one of them does what `lambdas/docs` in
 /// the test repo does.
 fn repo() -> TempDir {
@@ -30,7 +59,7 @@ fn repo() -> TempDir {
 	write(
 		"pages/start" ,
 		"config.yaml" ,
-		"collections: {a: write, b: read}\nlambdas: [lambdas/one, lambdas/flaky, lambdas/leaky]\n" ,
+		"collections: {a: write, b: read}\nlambdas: [lambdas/one, lambdas/flaky, lambdas/leaky, lambdas/mail]\n" ,
 	);
 	for ( name , config ) in [
 		(
@@ -41,10 +70,12 @@ fn repo() -> TempDir {
 		( "three" , "collections: {a: read, e: write}\nlambdas: [lambdas/three]\n" ) ,
 		( "flaky" , "collections: {a: write}\nretries: 2\n" ) ,
 		( "leaky" , "secrets: [shop]\n" ) ,
+		( "mail" , "undo: lambdas/unmail\n" ) ,
+		( "unmail" , "" ) ,
 	] {
 		let place = format!( "lambdas/{name}" );
 		write( &place , "config.yaml" , &format!( "{config}timeout: 30s\n" ) );
-		write( &place , "main" , MAIN );
+		write( &place , "main" , if name == "unmail" { TAKER } else { MAIN } );
 		let main = folder.path().join( place ).join( "main" );
 		use std::os::unix::fs::PermissionsExt as _;
 		fs::set_permissions( main , fs::Permissions::from_mode( 0o755 ) ).unwrap();
@@ -113,6 +144,7 @@ impl Page {
 		}
 		let mut answer = self.send( &call( first , &inner ) );
 		for _ in rest {
+			assert_eq!( answer[ "error" ] , Value::Null , "{names:?}" );
 			answer = answer[ "result" ][ "answers" ][ 0 ].take();
 		}
 		let answers = answer[ "result" ][ "answers" ].as_array().cloned();
@@ -327,4 +359,63 @@ fn a_call_that_failed_runs_again() {
 	// Two more tries are all that it gets.
 	assert_eq!( code( &run( "bad" , 9 ) ) , "lambda_failed" );
 	assert_eq!( code( &run( "bad" , 4 ) ) , "" );
+}
+
+#[ test ]
+fn what_a_lambda_did_outside_goes_back() {
+	let page = Page::open();
+	let outside = json!( { "verb": "run.outside" , "input": {} } );
+	let set = |id: &str , n: u64| {
+		let input =
+			json!( { "collection": "a" , "id": id , "fields": { "n": n } , "create": true } );
+		json!( { "verb": "docs.set" , "input": input } )
+	};
+	let get = |id: &str| {
+		let doc = page
+			.send( &json!( { "verb": "docs.get" , "input": { "collection": "a" , "id": id } } ) );
+		doc[ "result" ][ "data" ].clone()
+	};
+	let take = |direction: &str| {
+		page.send( &json!( { "verb": format!( "actions.{direction}" ) , "input": {} } ) )
+	};
+
+	let input = json!( { "to": "someone" , "requests": [ outside , set( "x" , 1 ) ] } );
+	let sent = page.send(
+		&json!( { "verb": "lambdas.call" , "input": { "lambda": "lambdas/mail" , "input": input } } ) ,
+	);
+	assert_eq!( code( &sent ) , "" , "{sent}" );
+	let noted =
+		|direction: &str| json!( { "direction": direction , "input": "someone" , "result": 2 } );
+
+	// If it fails, all of it stays, and the next press tries again. Someone else made that doc.
+	let id = *page.host.people.instance_names().values().next().unwrap();
+	let instance = page.host.people.instance( id ).unwrap();
+	let ids = |bucket| instance.database.view( |tx| tx.all::<Value>( bucket ) ).unwrap().len();
+	let parts = ids( crate::store::ACTION_PARTS );
+	page.through( &[ "one" ] , &[ outside.clone() , set( "broken" , 1 ) ] );
+	assert_eq!( code( &take( "undo" ) ) , "cannot_undo" );
+	assert_eq!( code( &take( "undo" ) ) , "lambda_failed" );
+	assert_eq!( get( "x" ) , json!( { "n": 1 } ) );
+	assert_eq!( ids( crate::store::ACTION_PARTS ) , parts + 1 );
+	drop( instance );
+
+	// It runs once for each direction, and what it saves is not in its own way.
+	for verb in [ "docs.delete" , "docs.purge" ] {
+		page.send( &json!( { "verb": verb , "input": { "collection": "a" , "id": "broken" } } ) );
+	}
+	for _ in 0..2 {
+		let undone = take( "undo" );
+		assert_eq!( code( &undone ) , "" , "{undone}" );
+		assert_eq!( ( get( "x" ) , get( "noted" ) ) , ( Value::Null , noted( "undo" ) ) );
+		let done = take( "redo" );
+		assert_eq!( code( &done ) , "" , "{done}" );
+		assert_eq!( ( get( "x" ) , get( "noted" ) ) , ( json!( { "n": 1 } ) , noted( "redo" ) ) );
+	}
+
+	// One that names none cannot be taken back. The next press is about what was before it.
+	page.send( &set( "before" , 1 ) );
+	page.through( &[ "one" ] , &[ outside , set( "after" , 1 ) ] );
+	assert_eq!( code( &take( "undo" ) ) , "cannot_undo" );
+	assert_eq!( code( &take( "undo" ) ) , "" );
+	assert_eq!( ( get( "before" ) , get( "after" ) ) , ( Value::Null , json!( { "n": 1 } ) ) );
 }

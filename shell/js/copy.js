@@ -304,9 +304,35 @@ class Copy {
 		}
 	}
 
-	// seal makes the next state of a doc, or a new one with that ID. It gives the item as
-	// the host will have it.
-	async seal( before , id , data , deleted , action ) {
+	// openNotes checks and opens what the host kept about changes of a doc, the last one first.
+	openNotes( { id , uuid , revision } , notes , permitOf ) {
+		return Promise.all( notes.map( async ( { action , key , key_number , permit , note , signature , ...rest } , at ) => {
+			try {
+				if ( !( rest.revision <= revision ) || at > 0 && !( rest.revision < notes[ at - 1 ].revision ) ) throw new CannotOpen();
+				const account = await this.keyNumbered( key_number );
+				const sealed = { action , key , key_number , permit };
+				const signer = account && await this.signerOf( { id , uuid , sealed } , account , permitOf , true );
+				const bytes = Crypt.fromBase64( note );
+				if ( !signer || !await Crypt.check( signer , "doc.undo" , this.noteFields( uuid , rest.revision , action , key_number , bytes ) , Crypt.fromBase64( signature ) ) ) throw new CannotOpen();
+				const opened = Crypt.open( this.keyOf( { uuid , sealed } ) , "doc.undo" , [ uuid , rest.revision , action ] , bytes );
+				return Fields.read( new TextDecoder( "utf-8" , { fatal: true } ).decode( opened ) );
+			} catch ( error ) {
+				if ( error instanceof HostError ) throw error;
+				console.error( error );
+				throw this.bad( id );
+			}
+		} ) );
+	}
+
+	// noteFields are what the signature of a note is about.
+	noteFields( uuid , revision , action , key_number , note ) {
+		return [ this.instance , this.id , uuid , this.account , revision , action , key_number , Crypt.hash( null , note ) ];
+	}
+
+	// seal makes the next state of a doc, or a new one with that ID. It gives the item as the
+	// host will have it, and in `note` how the change is taken back. `about` has the name of the
+	// doc and the changes, or is null in a collection where nothing is.
+	async seal( before , id , data , deleted , { action_id: action , label } , about ) {
 		const { newest , all } = this.keys;
 		const [ uuid , revision ] = before ? [ before.uuid , before.revision + 1 ] : [ Transport.newId() , 1 ];
 		// The key is always a new one. A lambda may have opened the doc, and then the host saw
@@ -318,11 +344,26 @@ class Copy {
 		const known = before ? this.filesKeysOf( before ) : [];
 		const older = Crypt.join( ...before?.sealed.new_files ? known : known.slice( 0 , -1 ) );
 		const files_keys = older.length > 0 && Crypt.base64( Crypt.seal( key , "doc.files" , [ uuid ] , older ) );
+		const signer = all.get( newest ).signer;
+		const note = {};
+		if ( about ) {
+			const text = JSON.stringify( { ...label && { label } , name: about.name , changes: about.changes } );
+			const bytes = Crypt.seal( key , "doc.undo" , [ uuid , revision , action ] , Crypt.utf8( text ) );
+			note.note = Crypt.base64( bytes );
+			note.note_signature = Crypt.base64( await Crypt.sign( signer , "doc.undo" , this.noteFields( uuid , revision , action , newest , bytes ) ) );
+			if ( about.changes.length === 0 ) note.same = true;
+		}
 		Crypt.wipe( key , older , ...known );
 		const item = { id: id ?? uuid , uuid , revision , deleted };
 		const sealed = { action , key: Crypt.base64( wrapped ) , key_number: newest , body: Crypt.base64( body ) , ...files_keys && { files_keys } };
-		sealed.signature = Crypt.base64( await Crypt.sign( all.get( newest ).signer , "doc.change" , this.fields( item , sealed , wrapped , body ) ) );
-		return { ...item , mode: "end-to-end" , owner: this.account , sealed };
+		sealed.signature = Crypt.base64( await Crypt.sign( signer , "doc.change" , this.fields( item , sealed , wrapped , body ) ) );
+		return { item: { ...item , mode: "end-to-end" , owner: this.account , sealed } , note };
+	}
+
+	// learn takes a state that this tab made and the host has saved.
+	learn( item , { created_at , changed_at } ) {
+		if ( !( this.docs.get( item.uuid )?.item.revision >= item.revision ) ) this.put( { ...item , created_at , changed_at } );
+		this.saveNew();
 	}
 
 	// proofOf goes along with a signed mode. The browsers at another app's address can sign one

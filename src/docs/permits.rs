@@ -44,7 +44,7 @@ pub( super ) fn hold( tx: &WriteTx , keyed: &Keyed ) -> Result<()> {
 
 /// Notes that a doc's last change is no longer one with this permit. The last doc takes the
 /// permit with it.
-pub( super ) fn release( tx: &WriteTx , id: Uuid ) -> Result<()> {
+pub( crate ) fn release( tx: &WriteTx , id: Uuid ) -> Result<()> {
 	let mut permit: Permit = tx.get( PERMITS , id.as_bytes() )?.context( "a permit is missing" )?;
 	permit.docs -= 1;
 	if permit.docs == 0 {
@@ -61,10 +61,12 @@ pub( super ) struct Permits( BTreeSet<Uuid> );
 impl Permits {
 	/// Adds the permit of a doc, and gives how many bytes that adds to the answer.
 	pub fn add( &mut self , tx: &Tx , meta: &Meta ) -> Result<u64> {
-		match permit_of( meta ) {
-			Some( id ) if self.0.insert( id ) => Ok( show( tx , id )?.to_string().len() as u64 ) ,
-			_ => Ok( 0 ) ,
-		}
+		permit_of( meta ).map_or( Ok( 0 ) , |id| self.add_id( tx , id ) )
+	}
+
+	/// The same for a permit itself.
+	pub fn add_id( &mut self , tx: &Tx , id: Uuid ) -> Result<u64> {
+		if self.0.insert( id ) { Ok( show( tx , id )?.to_string().len() as u64 ) } else { Ok( 0 ) }
 	}
 
 	/// The field of the answer, if it needs one.
