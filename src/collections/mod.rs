@@ -12,8 +12,8 @@ use std::sync::{ Arc , RwLock };
 use anyhow::{ Context as _ , Result , anyhow , bail };
 use serde::{ Deserialize , Serialize };
 
+use crate::disk::write_new;
 use crate::encryption::Uuid;
-use crate::files::write_new;
 use crate::indexes::Fields;
 use crate::log;
 use crate::store::{ COLLECTIONS , Database , Tx , WriteTx , private_folder };

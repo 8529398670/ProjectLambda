@@ -10,10 +10,12 @@ use super::fields::{ CHANGES , Changed , What };
 use super::sealed::{ Put , change_place };
 use super::{
 	Docs , LONGEST_WAIT , Meta , check_id , collection , doc_key , doc_place , find , id_place , may ,
-	no_doc , read_data , space ,
+	no_doc , read_data ,
 };
+use crate::attached;
 use crate::collections::{ Collection , Encryption };
-use crate::encryption::{ DocKey , Uuid , seal_body , wrap_doc_key };
+use crate::disk::Stage;
+use crate::encryption::{ DocKey , Uuid , seal_body , unwrap_files_key , wrap_doc_key , wrap_files_key };
 use crate::indexes::Entry as Indexed;
 use crate::json::{ Json , MOST_VALUES , Object , write_object };
 use crate::lambdas::Keyed;
@@ -66,6 +68,8 @@ pub( super ) struct Writer<'a> {
 	indexed_size: u64 ,
 	/// The collections whose entries took too much. The next query reads them again.
 	unread: BTreeSet<Uuid> ,
+	/// The files that go from the disk once all of it is saved.
+	gone: Vec<Uuid> ,
 }
 
 impl Docs {
@@ -148,7 +152,7 @@ impl Docs {
 		let mut going = None;
 		// Nobody takes the locks before all of it is saved.
 		let mut still = None;
-		let ( mut indexed , mut unread ) = ( Vec::new() , BTreeSet::new() );
+		let ( mut indexed , mut unread , mut gone ) = ( Vec::new() , BTreeSet::new() , Vec::new() );
 		let saved = instance.database.update( |tx| {
 			still = instance.locks.check( locks )?;
 			going = Some( reach.ending.hold().ok_or_else( Failure::key_expired )? );
@@ -169,18 +173,22 @@ impl Docs {
 				indexed: Vec::new() ,
 				indexed_size: 0 ,
 				unread: BTreeSet::new() ,
+				gone: Vec::new() ,
 			};
 			let done = work( &mut writer )?;
 			if let Some( retry ) = &call.retry {
 				retry.save_with( tx , &done )?;
 			}
-			( indexed , unread ) = ( writer.indexed , writer.unread );
+			( indexed , unread , gone ) = ( writer.indexed , writer.unread , writer.gone );
 			if !indexed.is_empty() || !unread.is_empty() {
 				held = Some( self.indexes.hold() );
 			}
 			Ok( done )
 		} );
 		drop( ( going , still ) );
+		if saved.is_ok() {
+			attached::unlink( &self.settings.data_dir , instance.id , &gone );
+		}
 		if let Some( mut held ) = held {
 			for collection in unread {
 				held.forget( collection );
@@ -328,6 +336,7 @@ impl Writer<'_> {
 			key: String::new() ,
 			sealed: None ,
 			change: 0 ,
+			files_key: None ,
 		}
 	}
 
@@ -351,6 +360,7 @@ impl Writer<'_> {
 			self.body( what , old )?
 		};
 		let key = doc_key( self.instance , doc , &meta )?;
+		self.keep_files( collection.id , doc , &mut meta , &key )?;
 		meta.revision += 1;
 		meta.changed_at = self.now;
 		meta.action = self.action;
@@ -384,11 +394,7 @@ impl Writer<'_> {
 	pub fn take_room( &mut self , size: u64 ) -> Result<()> {
 		let room = match self.room {
 			Some( room ) => room ,
-			None => {
-				let settings = &self.docs.settings;
-				let used = space::used( &settings.data_dir )? + settings.runner.usage().disk;
-				settings.disk.saturating_sub( used )
-			}
+			None => self.docs.settings.space.left_in( Stage::OnlyDocs )? ,
 		};
 		self.room = Some( room.checked_sub( size + AROUND ).ok_or_else( Failure::out_of_space )? );
 		Ok( () )
@@ -430,6 +436,37 @@ impl Writer<'_> {
 			&seal_body( key , doc , meta.revision , body.as_bytes() ) ,
 		)?;
 		Ok( answer( meta , doc ) )
+	}
+
+	/// Wraps the key for a doc's files for its next revision, for which the doc keeps its own key.
+	/// The files of a deleted doc go with it.
+	pub fn keep_files(
+		&mut self ,
+		collection: Uuid ,
+		doc: Uuid ,
+		meta: &mut Meta ,
+		key: &DocKey ,
+	) -> Result<()> {
+		let Some( wrapped ) = &meta.files_key else { return Ok( () ) };
+		if meta.deleted {
+			return self.remove_files( collection , doc , meta );
+		}
+		let wrapped = URL_SAFE_NO_PAD.decode( wrapped )?;
+		let files = unwrap_files_key( key , doc , meta.revision , &wrapped );
+		// One that a device wrapped wrongly opens for nobody, and must not keep the doc from
+		// being saved.
+		if let Ok( files ) = files {
+			let wrapped = wrap_files_key( key , doc , meta.revision + 1 , &files );
+			meta.files_key = Some( URL_SAFE_NO_PAD.encode( wrapped ) );
+		}
+		Ok( () )
+	}
+
+	pub fn remove_files( &mut self , collection: Uuid , doc: Uuid , meta: &mut Meta ) -> Result<()> {
+		if meta.files_key.take().is_some() {
+			self.gone.extend( attached::remove_of_doc( self.tx , collection , doc )? );
+		}
+		Ok( () )
 	}
 
 	/// Writes a doc, and gives the change a number.

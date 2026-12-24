@@ -148,6 +148,8 @@ impl Lambdas {
 			seat: Seat::default() ,
 			held: Mutex::new( Held::of( Share::Answers ) ) ,
 			retry: None ,
+			came_beside: None ,
+			gives_beside: None ,
 		};
 		let asked = Asked {
 			call: &call ,

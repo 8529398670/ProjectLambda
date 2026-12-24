@@ -3,8 +3,8 @@ use std::{ fs , io };
 use anyhow::{ Context as _ , Result , bail };
 
 use super::Settings;
+use crate::disk::write_new;
 use crate::encryption::Key;
-use crate::files::write_new;
 use crate::store::HOST_FILE;
 
 /// Reads `secret.key`, and makes it on the first start. The second value is

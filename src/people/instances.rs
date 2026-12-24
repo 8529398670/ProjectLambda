@@ -8,8 +8,8 @@ use serde::{ Deserialize , Serialize };
 
 use super::{ People , Secrets };
 use crate::collections::Collections;
+use crate::disk::write_new;
 use crate::encryption::{ InstanceKeys , Uuid };
-use crate::files::write_new;
 use crate::json::Json;
 use crate::locks::Locks;
 use crate::store::{ ACCOUNTS , Database , INSTANCES , PEOPLE , instance_dir , private_folder };
@@ -60,6 +60,12 @@ impl People {
 	#[ must_use ]
 	pub fn instance( &self , id: Uuid ) -> Option<Arc<Instance>> {
 		self.instances.read().expect( "nothing panics with this lock" ).get( &id ).cloned()
+	}
+
+	/// Every instance, with the one for tests.
+	pub( crate ) fn instances( &self ) -> Vec<Arc<Instance>> {
+		let instances = self.instances.read().expect( "nothing panics with this lock" );
+		instances.values().cloned().collect()
 	}
 
 	/// Every instance but the one for tests, by its short name.
@@ -225,9 +231,31 @@ impl People {
 			role: super::ROLE_OWNER.to_owned() ,
 			public: Some( public ) ,
 		};
-		self.database
-			.update( |tx| tx.put( crate::store::ACCOUNTS , id.as_bytes() , &account ) )
-			.unwrap();
+		self.save_test_account( id , &account );
+	}
+
+	/// Makes an account that is not the owner's, and has no keys.
+	#[ cfg( test ) ]
+	pub( crate ) fn add_test_member( &self , id: Uuid , instance: Uuid ) {
+		let account = super::Account {
+			person: id ,
+			instance ,
+			name: "Other".to_owned() ,
+			role: "user".to_owned() ,
+			public: None ,
+		};
+		self.save_test_account( id , &account );
+	}
+
+	/// Saves an account and its person, who have the same ID.
+	#[ cfg( test ) ]
+	fn save_test_account( &self , id: Uuid , account: &super::Account ) {
+		let person = super::Person { name: account.name.clone() , ..super::Person::default() };
+		let save = |tx: &crate::store::WriteTx| {
+			tx.put( crate::store::PEOPLE , id.as_bytes() , &person )?;
+			tx.put( crate::store::ACCOUNTS , id.as_bytes() , account )
+		};
+		self.database.update( save ).unwrap();
 	}
 
 	/// Makes a second person with an account in an instance, which no verb can do yet.

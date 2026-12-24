@@ -24,7 +24,7 @@ impl Host {
 			json!( { "verb": "docs.create" , "input": input } )
 		};
 		let changes: Vec<_> = docs.map( create ).collect();
-		let limits = Limits { doc: 1000 , call: GB , batch: 100_000 };
+		let limits = Limits { doc: 1000 , call: GB , batch: 100_000 , piece: 1000 };
 		let send = |changes: &[ Value ]| Sent {
 			body: json!( { "verb": "docs.batch" , "input": { "changes": changes } } )
 				.to_string()
@@ -127,7 +127,7 @@ fn a_page_is_no_larger_than_a_call() {
 #[ test ]
 fn an_index_too_large_for_memory() {
 	let mut host = Host::new();
-	let limits = Limits { doc: 1000 , call: GB , batch: 1000 };
+	let limits = Limits { doc: 1000 , call: GB , batch: 1000 , piece: 1000 };
 	let ending = ( &host.given , &host.ending );
 	host.dispatcher = dispatcher( &host.folder , &host.people , host.instance.id , ending , GB , limits );
 	// These go past `fill`, which has an index of its own in memory.

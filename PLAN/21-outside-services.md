@@ -21,6 +21,89 @@ A hook can save what arrives in an end-to-end collection without being able to r
 - **On the way in**, Cloudflare and the host can read the event, because the outside service sends it that way. The host keeps the input only until the lambda has run, and saves no result or logs of the call.
 - A schedule, a trigger or an always-on lambda can be allowed to add in the same way.
 
+## Public sites
+
+An app can have a website that anyone can open with no account, such as a blog. It is made of **frozen files**: a lambda builds the pages ahead of time, and a separate small web server hands them out. A visit never runs a lambda and never reaches the host.
+
+- **Setting one up**: the owner adds a route for the site’s address to the tunnel by hand, to the port of the site server, and adds the site to the app’s `config.yaml` with its instance and the lambdas that may publish to it. This is done on a screen, signed in, and never with an API key, by a connector or from a repo.
+- **An address of its own**: a site is never at the main address or at [an app’s own address](03-routes-and-addresses.md#an-apps-own-address), and no two sites share one. There is no shell there, no sign-in and no cookie.
+- **Who can publish**: only the lambdas listed for the site. As in a [collection that only lambdas write](09-data.md#collections-that-only-lambdas-write), the lambda keeps the rules about which person may publish what. A call from a viewer, a view link or a [public endpoint](#public-endpoints) can never publish.
+- **What it can hold**: HTML, CSS, scripts, pictures, fonts, video, feeds, a sitemap and plain downloads. A lambda can name a file that is in the host by its ID, so a picture does not pass through the lambda. The site gets a copy, and the file in the host stays as private as it was.
+- **The type** of a file comes from its name, from a fixed list. Anything not on the list is sent as a download.
+- **Redirects and missing pages**: an update can also hold redirects, and a page to show for an address that does not exist.
+- **Unlisted pages** have an address that nobody can guess. The lambda leaves them out of lists, feeds and the sitemap, and marks them so that search engines are told not to list them.
+
+### Updating a site
+
+A lambda starts an update, adds and removes files, and finishes it. Until then visitors see the site as it was, and then all of the update shows at once. An update that is cancelled or fails changes nothing.
+
+- **Only what changed**: an update names the files that are new, different or gone, and everything else stays. Files are saved by a hash of their contents, so one that comes out the same costs nothing. Editing a post updates that post and the few pages that list it, however many others there are.
+- **Shared parts**: whatever is the same on many pages, such as the header, menu, footer or list of recent posts, is saved once as a **part**. A page has only a mark where the part goes, and the site server puts it in as it sends the page. A new menu is then one changed file, and every page shows it at once.
+- **Parts are plain**: the server only puts text in place of a mark. A part holds no logic and no other parts, and an update that uses a part the site does not have is refused.
+- **Styles and scripts** are files of their own, so new colors, fonts or spacing also change one file.
+- **When every page really has to change**, such as a new layout of the HTML itself, a [job](17-calls-and-jobs.md#long-jobs) builds them all as one update. Visitors keep the old site until it is done.
+- **One update at a time** for each site. A second one waits its turn, and the lambda reads its docs after its turn has come, so an older list of posts never lands on top of a newer one. An update that is left alone for 15 minutes is cancelled.
+- **Going back**: the host keeps the last 5 versions of each site for up to 30 days, and the owner or an instance admin can go back to one. A version from before a page was taken down would bring that page back, so the screen lists what would return. Someone who can take a page down can also delete it from the kept versions.
+
+### Timed posts and private drafts
+
+- **From host-readable docs**: a [schedule](17-calls-and-jobs.md#schedules-and-triggers) runs the lambda at the time a post should appear or go away.
+- **From end-to-end docs**: a page passes the draft to the lambda in a [keyed call](10-encryption.md#doc-keys-in-lambda-calls), so drafts can stay end-to-end. What is published is public from then on.
+- **Ready ahead of time**: no schedule can open an end-to-end doc, so an update can also be finished now and given a time. The host can read it, keeps it sealed on disk, away from the site server, and puts it live at that time. The screen says that the host can read it.
+- **No old page over a newer one**: while an update waits, another one that touches the same files is refused with 409, which names the waiting one. The lambda then replaces or cancels that one as part of the new update.
+
+### The site server
+
+One small program of the host’s own serves every site. It runs in a container of its own, so it holds no app code and one is enough.
+
+- **What it can reach**: one folder, which it can only read, with the live files of the sites. It has no database, keys, `config.yaml` or sockets, no way to the host or the runner, and no connections out. Whoever broke into it would find only what is public already. Kept versions and waiting updates are not in that folder.
+- **It stays up**: the sites are still served while the host is being updated or is down.
+- **Its limits**: 128 MB of memory, half a CPU, and 5 MB a second for all sites together. Past 300 requests a minute, one visitor address gets 429. A crawler can therefore make the sites slow, but not the apps.
+- **Only the tunnel can connect**, as for [the host](03-routes-and-addresses.md#reaching-the-host). It answers an address that is not a site with a plain 404.
+- **Headers**: a page can load scripts, styles and frames only from its own site and the site’s `allowed_hosts`, and inline scripts never run. A script that slips into a post or comment is therefore not run.
+- **No copies at Cloudflare**: answers carry a tag of their contents, part texts included, and are checked before a browser uses its copy. Something taken down is gone at once, except from what others have saved.
+- **A real flood** has to be stopped at Cloudflare, before it takes up the connection. The owner sets that up there.
+- **Logs** hold counts and errors, never who visited.
+
+## Public endpoints
+
+Some things cannot be frozen, such as a comment, a form, a search through a lot of text, or a server that talks to other servers. For these, an app can have a few live addresses that run a lambda for anyone. None exist until the owner adds one, and most apps need none.
+
+- **Setting one up**: like a site, by the owner on a screen, in the app’s `config.yaml`. Each names its lambda, instance, path, methods, collections and secrets.
+- **Where it is**: at the address of a public site, under `/_live/`. The owner adds a second route to the tunnel for that path, to the host’s own port, so the site server still has no way to the host. An endpoint that has to be at another path, such as `/.well-known/webfinger`, gets a route for that one. At a site’s address the host answers only the paths of its endpoints, and everything else is a plain 404.
+- **What the lambda gets** is as for an [incoming webhook](#incoming-webhooks): the method, headers, query and exact raw body. Cookies and the visitor’s address are left out. In place of the address it gets a code that is the same for one visitor for a day.
+- **What it gives**: the status, a type from a fixed list, a few allowed headers, and the body. Cookies are dropped, and the page rules are those of the site. The answer has to come within 10 seconds.
+- **Text from a visitor** is never trusted. The lambda checks it, and it is escaped before it goes on a page.
+
+### What an endpoint can reach
+
+The call acts for **nobody**. It has no person, no role and no rights of the owner, and reaches only what the owner ticked for that endpoint:
+
+| What | Rule |
+| --- | --- |
+| Reading and changing docs | Only in [collections that only lambdas write](09-data.md#collections-that-only-lambdas-write) that list its lambda, each ticked as `read` or `write` |
+| End-to-end collections | It can be allowed to [add new docs](#adding-to-end-to-end-collections), as a webhook can, and never to read one. On [Most private](10-encryption.md#the-overall-pick) this is all it can do |
+| Secrets | Only the ones ticked, even if others list its lambda |
+| Other lambdas | The ones its lambda lists, within the same limits |
+| Never | Connected accounts, people and groups, notifications, schedules, jobs, publishing to a site, and lambdas on a person’s computer |
+
+- **Work that needs more** is done afterwards. The endpoint saves a doc, and a [trigger or schedule](17-calls-and-jobs.md#schedules-and-triggers) of a real person takes it from there. A comment, for example, is saved, looked at, and then published with the page.
+- **The sandbox** is always a fresh one, thrown away after the call.
+
+### Keeping the apps fast
+
+Every call costs a sandbox, so a crawler or a flood must never take what the apps need.
+
+- **A small part of the machine**: all public calls together get one sandbox at a time, with 1 CPU and 512 MB, out of what [all sandboxes](24-config-reference.md#host) use. Lambdas called by it count too, and never use the reserve for nested calls.
+- **Apps go first**: a public call starts only when no call of a signed-in person is waiting, and never takes a sandbox that is kept ready for one.
+- **A short queue**: 20 calls can wait, for 10 seconds at most. Past that the answer is 503 with `Retry-After`.
+- **Limits**: one visitor address gets 30 calls a minute, and one endpoint 5,000 a day. A request can have 64 KB. The host also keeps few connections open for all endpoints together, so slow visitors cannot use them up.
+- **Saved answers**: an endpoint that only reads can set how long its answer is kept, and the same question is then answered without a sandbox. Several that ask it at once wait for one run. Only the query fields the endpoint names count, and any other is ignored, so made-up ones cannot get around it.
+- **Crawlers are told to stay out** of `/_live/`, in the `robots.txt` of each site and in every answer. The limits are for those that do not listen.
+- **One switch** on the Public screen turns off every endpoint, or everything public, at once.
+
+These numbers are starting points, and are settings in the host’s `config.yaml`. The step that builds this tries them with a crawler running flat out while the time of a normal app call is measured.
+
 ## Connected accounts
 
 A person can connect an outside account, such as Google, Microsoft or Spotify, and lambdas can then use it for them. The host does this once, for every app, with OAuth 2.0, the sign-in standard these services share. Services that only have an API key work too (see [Services that use a key](#services-that-use-a-key)).

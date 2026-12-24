@@ -16,13 +16,13 @@ const Crypt = vm.runInThisContext( "Crypt" );
 await Crypt.start();
 if ( Crypt.trouble ) throw new Error( `the shell's checks failed: ${Crypt.trouble}` );
 
-const names = [ "device" , "connection" , "transport" , "fields" , "query" , "owner" , "keys" , "app_keys" , "store" , "copy" , "docs" ];
+const names = [ "device" , "connection" , "transport" , "fields" , "query" , "owner" , "keys" , "app_keys" , "store" , "copy" , "docs" , "files" ];
 const files = await Promise.all( names.map( ( name ) => read( `js/${name}.js` ) ) );
 // Each client gets a connection of its own from this.
 const load = new Function( "Text" , "navigator" , "fetch" , `${files.join( "\n" )}\n// Docs asks the page that is open, and there are no screens here.
 const Shell = { main: "" };
-const Page = { send: ( page , request ) => Transport.ask( { ...request , key: page.key } ) , renew: async () => null };
-return { Device , Connection , Transport , Owner , Keys , AppKeys , Docs , Store };` );
+const Page = { send: ( page , request , beside ) => Transport.ask( { ...request , key: page.key } , beside ) , renew: async () => null , current: null };
+return { Device , Connection , Transport , Owner , Keys , AppKeys , Docs , Files , Page , Store };` );
 
 // fetchOnce is fetch with a line of its own for each request. Node's own keeps lines open,
 // and they are no good after the host was started again.
@@ -100,10 +100,14 @@ export class Client {
 	// answer gives what a page gets for a request.
 	answer( page , request ) {
 		if ( request.verb.startsWith( "docs." ) || request.input?.docs ) return this.Docs.answer( page , request );
+		if ( request.verb.startsWith( "files." ) ) {
+			this.Page.current = page;
+			return this.Files.answer( page , request , () => {} );
+		}
 		return this.ask( { ...request , key: page.key } );
 	}
 
-	// doc uses a doc verb of a page as the page would.
+	// doc uses a verb of docs or files of a page as the page would.
 	async doc( page , verb , input ) {
 		const { result , error } = await this.answer( page , { verb , input } );
 		if ( error ) throw new Error( `${error.code}: ${error.message}` );

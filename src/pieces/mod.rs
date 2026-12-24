@@ -28,8 +28,8 @@ pub use read::{ Package , gather };
 pub( crate ) use read::{ Read , gather_known , listing , read as read_code };
 
 use crate::check;
+use crate::disk::write_new;
 use crate::encryption::Uuid;
-use crate::files::write_new;
 use crate::json::Object;
 use crate::log;
 use crate::outside::Hosts;

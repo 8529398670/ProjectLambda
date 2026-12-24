@@ -75,7 +75,7 @@ fn fake( set_up: bool ) -> Dispatcher {
 		call.set_cookie = Some( "private".to_owned() );
 		bail!( "private details" )
 	} );
-	registry.add_describe( Limits { doc: 1 , call: 2 , batch: 3 } );
+	registry.add_describe( Limits { doc: 1 , call: 2 , batch: 3 , piece: 4 } );
 	Dispatcher::new( registry , Arc::new( Fake { set_up } ) )
 }
 

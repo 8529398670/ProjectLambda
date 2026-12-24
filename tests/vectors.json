@@ -83,6 +83,12 @@
       "parent": "404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f",
       "of": null,
       "key": "4724f08c432ed3a25eb82552a36f6d1e80eea8f147e7721bce1567c8cc07fdac"
+    },
+    {
+      "label": "file.id",
+      "parent": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedf",
+      "of": null,
+      "key": "4d426ad57c5744314e94f3d55c08efdbede9c33716284d51fa94e8380c6e58e5"
     }
   ],
   "sealed": [
@@ -215,6 +221,53 @@
       "nonce": "808182838485868788898a8b8c8d8e8f9091929394959697",
       "value": "Ünlocked 🔑 value",
       "sealed": "01808182838485868788898a8b8c8d8e8f9091929394959697c13f1895af5132114eac0c8612fee323cf4ba4dc3ee34ed23f5b3fd3f15fa7b9fdfbc07e"
+    },
+    {
+      "label": "doc.files",
+      "key": "404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f",
+      "fields": [
+        "20212223-2425-2627-2829-2a2b2c2d2e2f",
+        1
+      ],
+      "raw": "202122232425262728292a2b2c2d2e2f0000000000000001",
+      "nonce": "808182838485868788898a8b8c8d8e8f9091929394959697",
+      "value": "Ünlocked 🔑 value",
+      "sealed": "01808182838485868788898a8b8c8d8e8f9091929394959697c13f1895af5132114eac0c8612fee323cf4ba4dc2103a4c4ad568599d51be34368235c56"
+    },
+    {
+      "label": "file.key",
+      "key": "606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f",
+      "fields": [
+        "20212223-2425-2627-2829-2a2b2c2d2e2f",
+        "a0a1a2a3-a4a5-a6a7-a8a9-aaabacadaeaf"
+      ],
+      "raw": "202122232425262728292a2b2c2d2e2fa0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+      "nonce": "808182838485868788898a8b8c8d8e8f9091929394959697",
+      "value": "Ünlocked 🔑 value",
+      "sealed": "01808182838485868788898a8b8c8d8e8f9091929394959697adc6abae10dff211f47510c93cf156629ecac7a29bfe2c5c92ece8a996ac61002b19d1b5"
+    },
+    {
+      "label": "file.info",
+      "key": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedf",
+      "fields": [
+        "a0a1a2a3-a4a5-a6a7-a8a9-aaabacadaeaf"
+      ],
+      "raw": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+      "nonce": "808182838485868788898a8b8c8d8e8f9091929394959697",
+      "value": "{\"name\":\"Ünlocked 🔑.txt\"}",
+      "sealed": "01808182838485868788898a8b8c8d8e8f909192939495969746f2f9aac73d14c1064f20c8ad11917378e42b9e0244be4858af0862bed3607c94fd2f9e811a0b6ce97ffc01f1"
+    },
+    {
+      "label": "file.piece",
+      "key": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedf",
+      "fields": [
+        "a0a1a2a3-a4a5-a6a7-a8a9-aaabacadaeaf",
+        2
+      ],
+      "raw": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf0000000000000002",
+      "nonce": "808182838485868788898a8b8c8d8e8f9091929394959697",
+      "value": "Ünlocked 🔑 value",
+      "sealed": "01808182838485868788898a8b8c8d8e8f9091929394959697fe4cf9a7c53b5d9e40ac4c3955efd26e7cec7e0b60be751c82b8c64f46443cfcb3ec8495"
     }
   ],
   "boxes": [

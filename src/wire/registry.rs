@@ -4,7 +4,7 @@ use std::sync::{ Arc , Mutex , PoisonError };
 use anyhow::Result;
 use jiff::Timestamp;
 
-use super::{ Came , Failure , Site };
+use super::{ Beside , Came , Failure , Site };
 use crate::encryption::{ SignPublicKey , Uuid };
 use crate::json::{ Json , Object };
 use crate::keys::Ending;
@@ -187,6 +187,10 @@ pub struct Call {
 	pub held: Mutex<Held> ,
 	/// What keeps the result, if the request has an idempotency key.
 	pub retry: Option<Retry> ,
+	/// What came with the request, as in [`super::Sent`].
+	pub came_beside: Option<Vec<u8>> ,
+	/// For the verb to fill in, if something came or could have come with the request.
+	pub gives_beside: Option<Beside> ,
 }
 
 impl Call {
@@ -410,6 +414,8 @@ pub struct Limits {
 	pub call: u64 ,
 	/// In changes.
 	pub batch: u64 ,
+	/// One piece of a file, in bytes.
+	pub piece: u64 ,
 }
 
 /// Holds every verb. It is filled at the start and only read after.
@@ -418,7 +424,7 @@ pub struct Registry( pub( super ) BTreeMap<&'static str , Registered> );
 
 /// What this host can do besides what every host can.
 const FEATURES: &[ &str ] =
-	&[ "end-to-end" , "keyed-calls" , "locks" , "nested-calls" , "query" , "retry-keys" ];
+	&[ "end-to-end" , "files" , "keyed-calls" , "locks" , "nested-calls" , "query" , "retry-keys" ];
 
 impl Registry {
 	/// Adds a verb. An error of `run` that is not a `Failure` reaches the log only,
@@ -458,6 +464,7 @@ impl Registry {
 						( "doc" , limits.doc.into() ) ,
 						( "call" , limits.call.into() ) ,
 						( "batch" , limits.batch.into() ) ,
+						( "piece" , limits.piece.into() ) ,
 					] ) ,
 				) ,
 				( "features" , FEATURES.to_vec().into() ) ,

@@ -1,6 +1,9 @@
 use std::collections::HashSet;
 use std::path::Path;
 
+use base64::Engine as _;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+
 use super::boxes::{ open_box , seal_box };
 use super::sealing::{ LABEL_DOC_BODY , LABEL_DOC_KEY , LABEL_RECORD , body_fields , open , seal };
 use super::signing::signed_bytes;
@@ -96,6 +99,36 @@ fn nothing_opens_in_another_place() {
 	assert!( unwrap_doc_key( &host.instance( doc ).doc_keys , doc , &wrapped ).is_ok() );
 	assert!( unwrap_doc_key( &host.instance( doc ).doc_keys , other , &wrapped ).is_err() );
 	assert!( unwrap_doc_key( &host.instance( other ).doc_keys , doc , &wrapped ).is_err() );
+}
+
+#[ test ]
+fn keys_of_files_open_in_one_place() {
+	let ( doc , other ) = ( Uuid::random() , Uuid::random() );
+	let ( key , files , own ) = ( DocKey::random() , FilesKey::random() , FileKey::random() );
+	let wrapped = wrap_files_key( &key , doc , 4 , &files );
+	assert!( unwrap_files_key( &key , doc , 4 , &wrapped ).unwrap() == files );
+	assert_eq!( wrapped.len() , WRAPPED_KEY_SIZE );
+	assert!( unwrap_files_key( &key , doc , 5 , &wrapped ).is_err() );
+	assert!( unwrap_files_key( &key , other , 4 , &wrapped ).is_err() );
+	assert!( unwrap_files_key( &DocKey::random() , doc , 4 , &wrapped ).is_err() );
+
+	let file = own.id();
+	assert_ne!( file , FileKey::random().id() );
+	let wrapped = wrap_file_key( &files , doc , file , &own );
+	assert!( unwrap_file_key( &files , doc , file , &wrapped ).unwrap() == own );
+	assert!( unwrap_file_key( &files , other , file , &wrapped ).is_err() );
+	assert!( unwrap_file_key( &files , doc , other , &wrapped ).is_err() );
+	assert!( unwrap_file_key( &FilesKey::random() , doc , file , &wrapped ).is_err() );
+	let info = seal_file_info( &own , file , b"{}" );
+	assert!( open_file_info( &own , other , &info ).is_err() );
+	assert!( open_piece( &own , file , 0 , &info ).is_err() );
+	let raw = URL_SAFE_NO_PAD.decode( own.reveal() ).unwrap();
+	assert!( FileKey::read( raw ).unwrap() == own );
+
+	let known = vectors();
+	let line = lines( &known , "subkeys" ).iter().find( |line| line[ "label" ] == "file.id" ).unwrap();
+	let id = FileKey( self::key( line , "parent" ) ).id();
+	assert_eq!( id.as_bytes() , &self::raw( line , "key" )[ ..16 ] );
 }
 
 #[ test ]
@@ -266,7 +299,7 @@ fn known_subkeys() {
 		let made = subkey( &key( line , "parent" ) , text( line , "label" ) , of );
 		assert!( made == key( line , "key" ) , "{line}" );
 	}
-	assert_eq!( lines( &known , "subkeys" ).len() , 12 );
+	assert_eq!( lines( &known , "subkeys" ).len() , 13 );
 
 	// The two that the host makes itself.
 	let host = HostKeys::new( key( &known , "secret_key" ) );
@@ -299,9 +332,23 @@ fn known_sealed_values() {
 			let key = MessageKey( key );
 			assert_eq!( open_message( &key , way , connection , number , &sealed ).unwrap() , value );
 			assert!( open_message( &key , way , connection , number + 1 , &sealed ).is_err() );
+			continue;
+		}
+		let field = |at: usize| uuid( &line[ "fields" ][ at ] );
+		let number = || line[ "fields" ][ 1 ].as_u64().unwrap();
+		match label {
+			"file.info" => {
+				assert_eq!( open_file_info( &FileKey( key ) , field( 0 ) , &sealed ).unwrap() , value );
+			}
+			"file.piece" => {
+				let key = FileKey( key );
+				assert_eq!( open_piece( &key , field( 0 ) , number() , &sealed ).unwrap() , value );
+				assert!( open_piece( &key , field( 0 ) , number() + 1 , &sealed ).is_err() );
+			}
+			_ => {}
 		}
 	}
-	assert_eq!( labels.len() , 11 );
+	assert_eq!( labels.len() , 15 );
 }
 
 #[ test ]

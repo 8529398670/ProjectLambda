@@ -15,6 +15,8 @@ pub enum Share {
 	Known ,
 	/// What docs take on their way out, until they are sent.
 	Answers ,
+	/// The pieces of files on their way in, and those that lambdas read.
+	Files ,
 }
 
 impl Share {
@@ -25,11 +27,12 @@ impl Share {
 			Self::Strangers => 40 * 1000 * 1000 ,
 			Self::Known => 165 * 1000 * 1000 ,
 			Self::Answers => 120 * 1000 * 1000 ,
+			Self::Files => 70 * 1000 * 1000 ,
 		}
 	}
 
 	fn used( self ) -> &'static AtomicUsize {
-		static USED: [ AtomicUsize; 3 ] = [ const { AtomicUsize::new( 0 ) }; 3 ];
+		static USED: [ AtomicUsize; 4 ] = [ const { AtomicUsize::new( 0 ) }; 4 ];
 		&USED[ self as usize ]
 	}
 }
@@ -322,6 +325,12 @@ pub struct HeldBytes {
 	pub held: Option<Held> ,
 }
 
+impl fmt::Debug for HeldBytes {
+	fn fmt( &self , out: &mut fmt::Formatter<'_> ) -> fmt::Result {
+		write!( out , "[{} bytes]" , self.bytes.len() )
+	}
+}
+
 impl AsRef<[ u8 ]> for HeldBytes {
 	fn as_ref( &self ) -> &[ u8 ] {
 		&self.bytes
@@ -456,7 +465,8 @@ mod tests {
 		assert!( Share::Strangers.used().load( Ordering::Relaxed ) >= 1000 );
 		strangers.shrink( 400 );
 		assert_eq!( strangers.bytes , 600 );
-		let together = [ Share::Strangers , Share::Known , Share::Answers ].map( Share::most );
+		let together =
+			[ Share::Strangers , Share::Known , Share::Answers , Share::Files ].map( Share::most );
 		assert!( together.iter().sum::<usize>() < 400 * 1000 * 1000 );
 	}
 }

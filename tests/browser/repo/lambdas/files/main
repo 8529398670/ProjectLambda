@@ -1,0 +1,55 @@
+#!/usr/bin/env python3
+"""Reads and writes files of docs, one step after the other, and gives back what came of each.
+
+A step has "get" with the ID of a file, and can have "size" and "range". Or it has "put" with what
+the header says of a new file, and "text" for its contents, which can be written many "times"."""
+
+import base64
+import hashlib
+import json
+import sys
+import urllib.error
+import urllib.request
+
+CHUNK = 1024 * 1024
+got = json.load( sys.stdin )
+context = got[ "context" ]
+address = context[ "address" ].removesuffix( "/api" ) + "/file"
+
+
+def request_for( step ):
+	headers = { "Authorization": f"Bearer {context['key']}" }
+	if "get" in step:
+		if "range" in step:
+			headers[ "Range" ] = step[ "range" ]
+		size = f"?size={step['size']}" if "size" in step else ""
+		return urllib.request.Request( f"{address}/{step['get']}{size}" , headers=headers )
+	text , times = step[ "text" ].encode() , step.get( "times" , 1 )
+	headers[ "Host-File" ] = base64.urlsafe_b64encode( json.dumps( step[ "put" ] ).encode() ).decode().rstrip( "=" )
+	headers[ "Content-Length" ] = str( len( text ) * times )
+	return urllib.request.Request( address , data=( text for _ in range( times ) ) , headers=headers )
+
+
+answers = []
+for step in got[ "input" ][ "steps" ]:
+	try:
+		with urllib.request.urlopen( request_for( step ) ) as answer:
+			if "put" in step:
+				answers.append( json.load( answer ) )
+				continue
+			digest , length , start = hashlib.sha256() , 0 , b""
+			while chunk := answer.read( CHUNK ):
+				digest.update( chunk )
+				length += len( chunk )
+				start = start or chunk[ :100 ]
+			about = answer.headers[ "Host-File" ]
+			answers.append( {
+				"status": answer.status ,
+				"about": json.loads( base64.urlsafe_b64decode( about + "=" * ( -len( about ) % 4 ) ) ) ,
+				"length": length ,
+				"sha256": digest.hexdigest() ,
+				"text": start.decode( "utf-8" , "replace" ) ,
+			} )
+	except urllib.error.HTTPError as error:
+		answers.append( json.load( error ) )
+json.dump( { "result": { "answers": answers } } , sys.stdout )

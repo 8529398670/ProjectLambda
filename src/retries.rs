@@ -7,7 +7,6 @@
 //! changed.
 
 use std::collections::{ HashMap , VecDeque };
-use std::path::PathBuf;
 use std::sync::atomic::{ AtomicBool , Ordering };
 use std::sync::{ Arc , Mutex , MutexGuard , PoisonError };
 use std::time::{ Duration , Instant };
@@ -16,7 +15,7 @@ use anyhow::{ Context as _ , Result };
 use jiff::Timestamp;
 use serde::{ Deserialize , Serialize };
 
-use crate::docs::space;
+use crate::disk::{ Space , Stage };
 use crate::encryption::hash_request;
 use crate::json::{ Json , Object , write_object };
 use crate::log;
@@ -44,13 +43,11 @@ const GONE_AT_ONCE: usize = 10;
 /// Stands for one key of one page or lambda, for one account.
 type Place = [ u8; 32 ];
 
-#[ derive( Clone , Debug ) ]
+#[ derive( Clone ) ]
 pub struct Settings {
 	/// How long a result is kept at least.
 	pub keep: Duration ,
-	pub data_dir: PathBuf ,
-	/// The most that the data folder may take, in bytes.
-	pub disk: u64 ,
+	pub space: Space ,
 }
 
 /// The results of requests with a key.
@@ -184,11 +181,10 @@ impl Retries {
 		Ok( Repeat::Done( result , held ) )
 	}
 
-	/// Whether a result can go to the disk. The last tenth of it is for docs.
+	/// Whether a result can go to the disk. The last of the room is for docs.
 	fn has_room( &self , size: usize ) -> bool {
-		let disk = self.settings.disk;
 		size <= MOST_ON_DISK
-			&& space::used( &self.settings.data_dir ).is_ok_and( |used| used < disk - disk / 10 )
+			&& self.settings.space.stage().is_ok_and( |stage| stage > Stage::OnlyDocs )
 	}
 
 	fn lock( &self ) -> MutexGuard<'_ , State> {

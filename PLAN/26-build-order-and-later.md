@@ -62,13 +62,13 @@ These parts are built on high, because a mistake there is hard to see and expens
 | 3 | Firecracker and how the host uses it, image builds, the network proxy, files, jobs and streams | Repos, releases, the other calls, screens, the skill, both apps |
 | 4 | Backup and restore, updates of the host, how a packed app runs its lambdas | Undo, history, trash, alerts, exports, the rest of packing |
 | 5 | Access rights, group keys, recovery and escrow, offline clashes | Screens, invites, live updates, both apps |
-| 6 | What a key or connector may open, webhooks that add to end-to-end collections | Schedules, notifications, connected accounts, both apps |
-| 7 | The helper and its encrypted packages, mirrors | Everything else |
+| 6 | What a key or connector may open, webhooks that add to end-to-end collections, what can be published and the site server’s walls | Schedules, notifications, connected accounts, both apps |
+| 7 | The helper and its encrypted packages, mirrors, public endpoints | Everything else |
 | 8 | Checking that all of an app’s data arrived | The moves themselves |
 
 - **One step at a time.** The detailed plan of a step is written only when the one before it is done, because its findings change what comes next.
 - **The step’s plan** is a file in `PLAN/steps/`, such as `PLAN/steps/1.md`. It lists the pieces in the order they are built, the files each one touches, how each is tested, and which effort it needs. The build session keeps it up to date with what is finished, so a new session can carry on from it.
-- **The review** checks the code against the step’s “Done when” and the parts of the plan it links to, and tries both apps itself. For steps 2, 3 and 5 it also tries to break in: to read a doc without its key, to leave the sandbox, and to reach another account’s data.
+- **The review** checks the code against the step’s “Done when” and the parts of the plan it links to, and tries both apps itself. For steps 2, 3, 5, 6 and 7 it also tries to break in: to read a doc without its key, to leave the sandbox, to reach another account’s data, and to get from a public address to anything that is not public.
 - **When medium is not enough**: if the same problem survives two attempts, that piece goes to high.
 
 ## Build order
@@ -115,16 +115,16 @@ The detailed plan is in [steps/3.md](steps/3.md).
 
 ### 6. Claude, and work while nobody is there
 
-- **Host**: [Claude connectors](21-outside-services.md#claude-connectors) and [the one for everything](21-outside-services.md#one-connector-for-everything), [API keys](05-contract.md#api-keys-and-scripts), [schedules and triggers](17-calls-and-jobs.md#schedules-and-triggers), [notifications](21-outside-services.md#notifications) with the [home screen icon](06-sign-in.md#on-the-home-screen) an iPhone needs for them, [incoming webhooks](21-outside-services.md#incoming-webhooks) and [connected accounts](21-outside-services.md#connected-accounts).
+- **Host**: [Claude connectors](21-outside-services.md#claude-connectors) and [the one for everything](21-outside-services.md#one-connector-for-everything), [API keys](05-contract.md#api-keys-and-scripts), [schedules and triggers](17-calls-and-jobs.md#schedules-and-triggers), [notifications](21-outside-services.md#notifications) with the [home screen icon](06-sign-in.md#on-the-home-screen) an iPhone needs for them, [incoming webhooks](21-outside-services.md#incoming-webhooks), [connected accounts](21-outside-services.md#connected-accounts) and [public sites](21-outside-services.md#public-sites).
 - **TodoBoard**: Claude reads and adds cards in the collections it was given, a reminder arrives on the day a card is due, and a webhook adds a card to an end-to-end board.
-- **VideoToSlides**: takes a video from a link, tells the person when it is done, and exports to Google Slides.
-- **Done when**: all of that works with every page closed, and a collection that was not ticked stays shut to Claude.
+- **VideoToSlides**: takes a video from a link, tells the person when it is done, exports to Google Slides, and publishes a set of slides as a public site.
+- **Done when**: all of that works with every page closed, a collection that was not ticked stays shut to Claude, and someone with no account can open the published slides while the host itself is stopped.
 
 ### 7. Everything else
 
-- **Host**: [always-on lambdas](17-calls-and-jobs.md#always-on-lambdas), [collections that only lambdas write](09-data.md#collections-that-only-lambdas-write), the [helper](20-on-your-computer.md#the-helper) for a person’s own computer with the [WebAssembly runner](18-sandbox.md#the-webassembly-runner) it needs, [copies, moves and mirrors](14-copies-and-mirrors.md), the rest of [what the shell does for a page](04-ui-pages.md#what-the-shell-does-for-a-page), and the rest of [everyday management](08-everyday-management.md).
-- **Two more small apps**, because the first two need neither of the first two parts: one that watches for something all the time, like FlyoverNotifier, and a card game with hidden hands, like Rook.
-- **Done when**: every part of this plan has been used by at least one app.
+- **Host**: [always-on lambdas](17-calls-and-jobs.md#always-on-lambdas), [collections that only lambdas write](09-data.md#collections-that-only-lambdas-write), [public endpoints](21-outside-services.md#public-endpoints), which need those, the [helper](20-on-your-computer.md#the-helper) for a person’s own computer with the [WebAssembly runner](18-sandbox.md#the-webassembly-runner) it needs, [copies, moves and mirrors](14-copies-and-mirrors.md), the rest of [what the shell does for a page](04-ui-pages.md#what-the-shell-does-for-a-page), and the rest of [everyday management](08-everyday-management.md).
+- **Three more small apps**, because the first two need none of the first three parts: one that watches for something all the time, like FlyoverNotifier, a card game with hidden hands, like Rook, and a blog with comments.
+- **Done when**: every part of this plan has been used by at least one app, a new menu on a blog of 10,000 posts is one changed file, and a crawler running flat out on the public endpoints does not make the other apps noticeably slower.
 
 ### 8. Moving the existing apps
 
@@ -178,3 +178,4 @@ One app at a time with the temporary tools, starting with the smallest. Each old
 | Planning step 3 | The host and the runner do not need to share the folder with the disks | They share two sockets only ([Around the VM](18-sandbox.md#around-the-vm)) |
 | Planning step 3 | The real apps get a repo of their own, `ProjectLambdaApps` | TodoBoard moves there, and `test-apps/` goes away ([Step 3](steps/3.md#8-todoboard-in-its-own-repo)) |
 | Planning step 3 | The nightly backup of the EliteDesk copies everything that a container mounts, so also the disks of the sandboxes | It leaves out what can be made again ([On the EliteDesk](steps/3.md#on-the-elitedesk)) |
+| Planning a blog as an app | Nothing could be opened by someone with no account and no link | An app can have [public sites](21-outside-services.md#public-sites) of frozen files, and [public endpoints](21-outside-services.md#public-endpoints) for the little that has to be live |

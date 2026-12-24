@@ -54,6 +54,8 @@ pub struct Settings {
 	pub doc_size: u64 ,
 	pub call_size: u64 ,
 	pub batch_size: u64 ,
+	/// How much of a file is in one piece.
+	pub piece_size: u64 ,
 	pub disk: u64 ,
 	/// How much of it images and the caches of builds may take.
 	pub images: u64 ,
@@ -65,6 +67,8 @@ pub struct Settings {
 	pub locks_last: Duration ,
 	/// How long the result of a request with a retry key is kept.
 	pub retry_keys: Duration ,
+	/// How long an upload is kept to which nothing more comes.
+	pub uploads: Duration ,
 	pub docker: Docker ,
 	/// The SSH name of a machine with KVM, for the tests that need one.
 	pub test_machine: String ,
@@ -127,7 +131,8 @@ pub enum RunnerKind {
 	Process ,
 }
 
-/// What the running calls of one person may use together. The owner has no such limits.
+/// What the running calls of one person may use together, and what they can store. The owner has
+/// no such limits.
 #[ derive( Clone , Debug , PartialEq , Eq ) ]
 pub struct PeopleLimits {
 	/// In bytes.
@@ -136,6 +141,8 @@ pub struct PeopleLimits {
 	pub running: usize ,
 	/// How many more can wait.
 	pub queue: usize ,
+	/// For their files, in bytes.
+	pub storage: u64 ,
 }
 
 /// Where pages and lambdas come from.
@@ -337,6 +344,7 @@ fn parse( raw: &str , file: &Path ) -> Parsed {
 		running: number( "running" , 10 , 1000 ) ,
 		// Each that waits has a thread.
 		queue: number( "queue" , 1000 , 1000 ) ,
+		storage: people.size( "storage" , 2 * GB , MB , 100_000 * GB ) ,
 	};
 	people.finish();
 
@@ -351,6 +359,8 @@ fn parse( raw: &str , file: &Path ) -> Parsed {
 	// `room::Part` has no room for the texts of larger ones.
 	let call_size = sizes.size( "call" , 6 * MB , 10 * KB , 10 * MB );
 	let batch_size = sizes.number( "batch" , 500 , 1 , 10_000 );
+	// `room::Part` has no room for three larger ones at once.
+	let piece_size = sizes.size( "piece" , 8 * MB , MB , 8 * MB );
 	if doc_size > call_size {
 		// The line of whichever of the two is in the file.
 		reader.add( Problem {
@@ -373,6 +383,7 @@ fn parse( raw: &str , file: &Path ) -> Parsed {
 	locks.finish();
 	let keeping = top.child( "keeping" );
 	let retry_keys = keeping.duration( "retry_keys" , DAY , MINUTE , 30 * DAY );
+	let uploads = keeping.duration( "uploads" , DAY , HOUR , 30 * DAY );
 	keeping.finish();
 
 	let disk = top.size( "disk" , 20 * GB , 10 * MB , 100_000 * GB );
@@ -407,6 +418,7 @@ fn parse( raw: &str , file: &Path ) -> Parsed {
 		doc_size ,
 		call_size ,
 		batch_size ,
+		piece_size ,
 		disk ,
 		images ,
 		sandboxes ,
@@ -415,6 +427,7 @@ fn parse( raw: &str , file: &Path ) -> Parsed {
 		logs: log_limits ,
 		locks_last ,
 		retry_keys ,
+		uploads ,
 		docker ,
 		test_machine ,
 	};

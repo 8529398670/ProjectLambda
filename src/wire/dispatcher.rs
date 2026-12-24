@@ -118,12 +118,15 @@ impl Dispatcher {
 			set_cookie: None ,
 			held: Mutex::new( Held::of( Share::Answers ) ) ,
 			retry: None ,
+			came_beside: sent.beside ,
+			gives_beside: None ,
 		};
 		let outcome = self.run_once( &mut call , request , found );
 		// A verb that failed gives no cookie.
 		let set_cookie = call.set_cookie.filter( |_| outcome.is_ok() );
+		let beside = call.gives_beside.filter( |_| outcome.is_ok() );
 		let held = call.held.into_inner().unwrap_or_else( PoisonError::into_inner );
-		Envelope { request_id: id , outcome , set_cookie , held: Some( held ) }
+		Envelope { request_id: id , outcome , set_cookie , held: Some( held ) , beside }
 	}
 
 	/// Runs the verb, unless the same request was done before.

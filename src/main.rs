@@ -13,8 +13,10 @@ use std::time::Duration;
 use anyhow::{ Context as _ , Result , bail };
 use jiff::tz::TimeZone;
 use projectlambda::apps::Apps;
+use projectlambda::attached::{ self , Attached };
 use projectlambda::config::{ Hidden , RunnerKind };
 use projectlambda::control::{ Command , RepoStatus , Status };
+use projectlambda::disk::Space;
 use projectlambda::docs::{ self , Docs };
 use projectlambda::encryption::HostKeys;
 use projectlambda::json::Json;
@@ -288,10 +290,11 @@ fn serve() -> Result<()> {
 		Arc::clone( &people ) ,
 		&pieces.all() ,
 	)?;
+	let space = Space::new( &settings.data_dir , settings.disk , Arc::clone( &runner ) );
 	let build_settings = releases::Settings {
 		builds: settings.builds.clone() ,
 		data_dir: settings.data_dir.clone() ,
-		disk: settings.disk ,
+		space: space.clone() ,
 	};
 	let files = Arc::new( Files::read( OWN_FILES )? );
 	for page in pieces.all().iter().filter( |piece| piece.kind == PieceKind::Page ) {
@@ -342,23 +345,31 @@ fn serve() -> Result<()> {
 	lambdas.register( &mut registry );
 	logs.register( Arc::clone( &people ) , &mut registry );
 	LockVerbs { people: Arc::clone( &people ) , last: settings.locks_last }.register( &mut registry );
-	let limits =
-		Limits { doc: settings.doc_size , call: settings.call_size , batch: settings.batch_size };
+	let limits = Limits {
+		doc: settings.doc_size ,
+		call: settings.call_size ,
+		batch: settings.batch_size ,
+		piece: settings.piece_size ,
+	};
 	let docs_settings = docs::Settings {
 		data_dir: settings.data_dir.clone() ,
-		disk: settings.disk ,
-		runner: Arc::clone( &runner ) ,
+		space: space.clone() ,
 		limits ,
 		time: docs::LONGEST ,
 	};
 	let docs = Docs::new( docs_settings , Arc::clone( &people ) );
 	Arc::clone( &docs ).register( &mut registry );
-	registry.add_describe( limits );
-	let retry_settings = retries::Settings {
-		keep: settings.retry_keys ,
+	let attached_settings = attached::Settings {
 		data_dir: settings.data_dir.clone() ,
-		disk: settings.disk ,
+		space: space.clone() ,
+		piece: settings.piece_size ,
+		storage: settings.people.storage ,
+		uploads: settings.uploads ,
 	};
+	let attached = Attached::new( attached_settings , Arc::clone( &people ) )?;
+	Arc::clone( &attached ).register( &mut registry );
+	registry.add_describe( limits );
+	let retry_settings = retries::Settings { keep: settings.retry_keys , space };
 	let retries = Arc::new( Retries::new( retry_settings , Arc::clone( &people ) ) );
 	let dispatcher = Dispatcher::new( registry , people.clone() ).with_retries( retries );
 	let dispatcher = Arc::new( dispatcher );
@@ -367,6 +378,7 @@ fn serve() -> Result<()> {
 		apps: Arc::clone( &apps ) ,
 		lambdas ,
 		docs ,
+		attached ,
 		sandboxes: Arc::clone( &sandboxes ) ,
 		runner ,
 		logs: Arc::clone( &logs ) ,

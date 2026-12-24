@@ -86,18 +86,29 @@ class Copy {
 			if ( known?.item.sealed && item.revision > known.item.revision && item.sealed.key_number < known.item.sealed.key_number ) throw this.bad( item.id );
 			// This tab can have changed the doc during the check.
 			if ( item.sealed?.permit && this.isPassed( item , allowed.get( item.uuid ) ) ) throw this.bad( item.id );
-			if ( known && ( item.revision < known.item.revision || item.revision === known.item.revision && item.sealed ) ) throw this.bad( item.id );
+			if ( known && ( item.revision < known.item.revision || item.revision === known.item.revision && item.sealed && !this.isFirstFile( item ) ) ) throw this.bad( item.id );
 			this.put( item );
 		}
 	}
 
 	// isLate says whether this tab learned of something newer while the host was answering.
-	isLate( { uuid , id , revision } , asked ) {
+	isLate( { uuid , id , revision , sealed } , asked ) {
 		const known = this.docs.get( uuid );
-		return known?.item.id === id && revision < known.item.revision && known.at > asked;
+		if ( known?.item.id !== id || known.at <= asked ) return false;
+		return revision < known.item.revision || revision === known.item.revision && Boolean( known.item.sealed?.files_key ) && !sealed?.files_key;
 	}
 
-	isSame( { uuid , id , revision , deleted , sealed } ) {
+	isSame( item ) {
+		return this.isSameDoc( item ) && this.docs.get( item.uuid ).item.sealed.files_key === item.sealed.files_key;
+	}
+
+	// isFirstFile says whether all that is new is that the doc has files now. That is not signed,
+	// because a key for them that opens can only come from someone who has the doc's key.
+	isFirstFile( item ) {
+		return this.isSameDoc( item ) && !this.docs.get( item.uuid ).item.sealed.files_key && Boolean( item.sealed.files_key );
+	}
+
+	isSameDoc( { uuid , id , revision , deleted , sealed } ) {
 		const known = this.docs.get( uuid )?.item;
 		const same = known?.sealed && sealed && known.id === id && known.revision === revision && !known.deleted === !deleted;
 		return Boolean( same ) && [ "action" , "key" , "key_number" , "body" , "signature" , "permit" ].every( ( name ) => known.sealed[ name ] === sealed[ name ] );
@@ -194,6 +205,24 @@ class Copy {
 		return Crypt.open( Keys.forCollection( key , this.id ) , "doc.key.account" , fields , wrapped );
 	}
 
+	// filesKeyOf opens the key for a doc's files. It is null if there are none yet.
+	filesKeyOf( { id , uuid , revision , sealed } ) {
+		if ( !sealed.files_key ) return null;
+		try {
+			const key = this.keyOf( { uuid , sealed } );
+			try { return Crypt.open( key , "doc.files" , [ uuid , revision ] , Crypt.fromBase64( sealed.files_key ) ); } finally { Crypt.wipe( key ); }
+		} catch ( error ) {
+			console.error( error );
+			throw this.bad( id );
+		}
+	}
+
+	// wrapFilesKey makes the field that a doc has for it.
+	wrapFilesKey( { uuid , revision , sealed } , files ) {
+		const key = this.keyOf( { uuid , sealed } );
+		try { return Crypt.base64( Crypt.seal( key , "doc.files" , [ uuid , revision ] , files ) ); } finally { Crypt.wipe( key ); }
+	}
+
 	// seal makes the next state of a doc, or a new one with that ID. It gives the item as
 	// the host will have it.
 	async seal( before , id , data , deleted , action ) {
@@ -204,9 +233,12 @@ class Copy {
 		const key = Crypt.random( 32 );
 		const wrapped = Crypt.seal( Keys.forCollection( all.get( newest ) , this.id ) , "doc.key.account" , [ this.id , uuid , newest ] , key );
 		const body = Crypt.seal( key , "doc.body" , [ uuid , revision ] , Crypt.utf8( JSON.stringify( data ) ) );
-		Crypt.wipe( key );
+		// The files of a deleted doc go with it.
+		const files = before && !deleted ? this.filesKeyOf( before ) : null;
+		const files_key = files && Crypt.base64( Crypt.seal( key , "doc.files" , [ uuid , revision ] , files ) );
+		Crypt.wipe( key , ...files ? [ files ] : [] );
 		const item = { id: id ?? uuid , uuid , revision , deleted };
-		const sealed = { action , key: Crypt.base64( wrapped ) , key_number: newest , body: Crypt.base64( body ) };
+		const sealed = { action , key: Crypt.base64( wrapped ) , key_number: newest , body: Crypt.base64( body ) , ...files_key && { files_key } };
 		sealed.signature = Crypt.base64( await Crypt.sign( all.get( newest ).signer , "doc.change" , this.fields( item , sealed , wrapped , body ) ) );
 		return { ...item , mode: "end-to-end" , owner: this.account , sealed };
 	}

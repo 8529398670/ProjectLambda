@@ -84,6 +84,12 @@ pub fn hash_text( text: &str ) -> String {
 	URL_SAFE_NO_PAD.encode( hash( text.as_bytes() ) )
 }
 
+/// Stands for exactly these bytes, in base64url.
+#[ must_use ]
+pub fn hash_piece( piece: &[ u8 ] ) -> String {
+	URL_SAFE_NO_PAD.encode( hash( piece ) )
+}
+
 /// Stands for exactly this text, in fewer bytes.
 #[ must_use ]
 pub fn short_hash( text: &str ) -> Uuid {

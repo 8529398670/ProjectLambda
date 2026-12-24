@@ -43,7 +43,8 @@ const Frame = {
 		const answer = this.answer;
 		port.onmessage = async ( { data } ) => {
 			if ( typeof data !== "object" || data === null || typeof data.id !== "number" ) return;
-			port.postMessage( { ...await answer( data ) , id: data.id } );
+			const { id } = data;
+			port.postMessage( { ...await answer( data , ( progress ) => port.postMessage( { id , progress } ) ) , id } );
 		};
 		this.port = port;
 		// A locked page has no address that could be named here, so whatever is in

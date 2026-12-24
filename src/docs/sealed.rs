@@ -49,6 +49,8 @@ pub( super ) struct Put {
 	revision: u64 ,
 	deleted: bool ,
 	key: String ,
+	/// The key for its files, if it has some. The device wraps it with each new key of the doc.
+	files_key: Option<String> ,
 	sealed: Sealed ,
 	body: Vec<u8> ,
 }
@@ -77,6 +79,7 @@ impl Put {
 		if key.len() != WRAPPED_KEY_SIZE {
 			return Err( Failure::bad_input( "key" , "This is not the key of a doc." ) );
 		}
+		let files_key = read_files_key( input )?;
 		let Some( size ) = body.len().checked_sub( BODY_GROWS ) else {
 			return Err( Failure::bad_input( "body" , "This is not a sealed doc." ) );
 		};
@@ -112,6 +115,7 @@ impl Put {
 			revision ,
 			deleted ,
 			key: URL_SAFE_NO_PAD.encode( key ) ,
+			files_key ,
 			sealed: Sealed {
 				key_number ,
 				signature: URL_SAFE_NO_PAD.encode( signature ) ,
@@ -125,7 +129,7 @@ impl Put {
 impl Writer<'_> {
 	/// Saves what `docs.put` has.
 	pub( super ) fn put_sealed( &mut self , put: Put ) -> Result<Json> {
-		let Put { collection , doc , id , revision , deleted , key , sealed , body } = put;
+		let Put { collection , doc , id , revision , deleted , key , files_key , sealed , body } = put;
 		let found = find( self.tx , self.instance , collection.id , &id )?;
 		let mut meta = if let Some( ( saved , meta ) ) = found {
 			if revision == 1 {
@@ -162,6 +166,14 @@ impl Writer<'_> {
 		let was = self.tx.body( &doc_place( collection.id , doc ) )?.map_or( 0 , |old| old.len() );
 		if !deleted || body.len() > was {
 			self.take_room( ( body.len() - BODY_GROWS ) as u64 )?;
+		}
+		if deleted {
+			self.remove_files( collection.id , doc , &mut meta )?;
+		} else if meta.files_key.is_some() != files_key.is_some() {
+			// The device does not know yet that the doc has files, so it has to look again.
+			return Err( Failure::changed( Some( meta.revision ) ).into() );
+		} else {
+			meta.files_key = files_key;
 		}
 		( meta.revision , meta.deleted ) = ( revision , deleted );
 		( meta.changed_at , meta.action ) = ( self.now , self.action );
@@ -235,6 +247,7 @@ impl Writer<'_> {
 			_ => self.body( what , old )? ,
 		};
 		( meta.changed_at , meta.action ) = ( self.now , self.action );
+		self.keep_files( collection.id , doc , &mut meta , &key )?;
 		meta.revision += 1;
 		let key_number = meta.sealed.as_ref().map_or( 0 , |sealed| sealed.key_number );
 		let mut done = self.save_keyed( collection , doc , &key , meta , key_number , &data )?;
@@ -407,8 +420,22 @@ impl Sealed {
 			( "body" , URL_SAFE_NO_PAD.encode( body ).into() ) ,
 			( "signature" , self.signature.as_str().into() ) ,
 		];
-		Json::object( parts.into_iter().chain( self.permit.map( |id| ( "permit" , id.into() ) ) ) )
+		let files_key = meta.files_key.as_ref().map( |key| ( "files_key" , key.as_str().into() ) );
+		let permit = self.permit.map( |id| ( "permit" , id.into() ) );
+		Json::object( parts.into_iter().chain( permit ).chain( files_key ) )
 	}
+}
+
+/// Reads the wrapped key for the files of a doc, if it is there.
+pub( super ) fn read_files_key( input: &Input ) -> Result<Option<String> , Failure> {
+	if input.value( "files_key" ).is_none() {
+		return Ok( None );
+	}
+	let key = read_bytes( input , "files_key" )?;
+	if key.len() != WRAPPED_KEY_SIZE {
+		return Err( Failure::bad_input( "files_key" , "This is not the key for files." ) );
+	}
+	Ok( Some( URL_SAFE_NO_PAD.encode( key ) ) )
 }
 
 fn read_number( input: &Input , name: &str ) -> Result<u64 , Failure> {
@@ -416,7 +443,7 @@ fn read_number( input: &Input , name: &str ) -> Result<u64 , Failure> {
 	input.optional_number( name )?.filter( |number| *number > 0 ).ok_or_else( wrong )
 }
 
-fn read_bytes( input: &Input , name: &str ) -> Result<Vec<u8> , Failure> {
+pub( crate ) fn read_bytes( input: &Input , name: &str ) -> Result<Vec<u8> , Failure> {
 	let wrong = |_| Failure::bad_input( name , &format!( "{name} must be in base64url." ) );
 	URL_SAFE_NO_PAD.decode( input.text( name )? ).map_err( wrong )
 }

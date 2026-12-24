@@ -19,20 +19,22 @@ pub use boxes::{
 };
 pub use handshake::ConnectionKeys;
 pub use hashes::{
-	SecretHash , code_hash , csrf_token , file_tag , good_csrf_token , hash_doc_id , hash_request ,
-	hash_text , made_doc_id , page_file_secret , read_page_file_secret , short_hash ,
+	SecretHash , code_hash , csrf_token , file_tag , good_csrf_token , hash_doc_id , hash_piece ,
+	hash_request , hash_text , made_doc_id , page_file_secret , read_page_file_secret , short_hash ,
 };
 pub use hooks::HookCheck;
 pub use sealing::{
-	BODY_GROWS , CannotOpen , WRAPPED_KEY_SIZE , Way , open_body , open_message , open_record ,
-	seal_body , seal_message , seal_record , unwrap_doc_key , wrap_doc_key ,
+	BODY_GROWS , CannotOpen , WRAPPED_KEY_SIZE , Way , open_body , open_file_info , open_message ,
+	open_piece , open_record , seal_body , seal_file_info , seal_message , seal_piece , seal_record ,
+	unwrap_doc_key , unwrap_file_key , unwrap_files_key , wrap_doc_key , wrap_file_key ,
+	wrap_files_key ,
 };
 pub use signing::{
 	BadSignature , DocChange , SIGNATURE_SIZE , SignKey , SignPublicKey , SignedMode , Statement ,
 };
 pub use subkeys::{
-	CsrfKey , DocIdKey , DocKey , HostKeys , InstanceKeys , Key , MessageKey , PageFileKey , RecordKey ,
-	RequestKey , WrapKey ,
+	CsrfKey , DocIdKey , DocKey , FileKey , FilesKey , HostKeys , InstanceKeys , Key , MessageKey ,
+	PageFileKey , RecordKey , RequestKey , WrapKey ,
 };
 pub use uuid::{ NotUuid , Uuid };
 

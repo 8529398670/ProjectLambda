@@ -6,7 +6,8 @@
 #   scripts/test.sh minimal     the basics, in about a minute
 #   scripts/test.sh full        all of the ones below
 #
-#   scripts/test.sh             everything but the two below
+#   scripts/test.sh             everything but the three below
+#   scripts/test.sh large       a file of 3 GB, which takes that much of the disk for a while
 #   scripts/test.sh browser     the shell and its frame in three browsers
 #   scripts/test.sh sandbox     lambdas in virtual machines and in the real containers,
 #                               on a machine that has KVM
@@ -20,7 +21,7 @@ cd "$( dirname "${BASH_SOURCE[0]}" )/.."
 # the other, because some tests look at how long something takes.
 groups=
 case "${1:-}" in
-	full) groups=$'main\nbrowser\nsandbox' ;;
+	full) groups=$'main\nlarge\nbrowser\nsandbox' ;;
 	minimal) groups=$'main\nbrowser --project=chromium shell.spec.js docs.spec.js keyed.spec.js' ;;
 	changed) groups="$( scripts/what-to-test.sh changes )" ;;
 esac
@@ -38,6 +39,7 @@ if [ "${1:-}" = changed ] || [ -n "$groups" ]; then
 	while read -r group; do
 		case "$group" in
 			main) scripts/test.sh </dev/null || failed=1 ;;
+			large) scripts/test.sh large </dev/null || failed=1 ;;
 			# shellcheck disable=SC2086
 			browser*) scripts/test.sh $group </dev/null || failed=1 ;;
 		esac
@@ -66,6 +68,11 @@ use_memory() {
 		export TMPDIR=/dev/shm
 	fi
 }
+
+if [ "${1:-}" = large ]; then
+	cargo build --locked
+	exec node tests/large.js
+fi
 
 if [ "${1:-}" = browser ]; then
 	shift

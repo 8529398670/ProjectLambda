@@ -4,6 +4,7 @@ use serde_json::{ Value , json };
 use tempfile::TempDir;
 
 use super::*;
+use crate::disk::Space;
 use crate::docs::{ self , Docs };
 use crate::encryption::{ HostKeys , Key };
 use crate::people;
@@ -48,11 +49,10 @@ impl Host {
 		let mut registry = Registry::default();
 		people.register( &mut registry );
 		apps.register( &mut registry );
-		let limits = Limits { doc: 1_000_000 , call: 6_000_000 , batch: 500 };
+		let limits = Limits { doc: 1_000_000 , call: 6_000_000 , batch: 500 , piece: 1000 };
 		let settings = docs::Settings {
-			data_dir ,
-			disk: 1_000_000_000 ,
-			runner: Arc::new( ProcessRunner::default() ) ,
+			data_dir: data_dir.clone() ,
+			space: Space::new( &data_dir , 1_000_000_000 , Arc::new( ProcessRunner::default() ) ) ,
 			limits ,
 			time: docs::LONGEST ,
 		};

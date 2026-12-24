@@ -4,6 +4,7 @@ const Page = {
 	verbs: new Set( [
 		"docs.get" , "docs.create" , "docs.set" , "docs.replace" , "docs.remove" , "docs.delete" , "docs.list" , "docs.query" , "docs.batch",
 		"docs.add_to_number" , "docs.add_to_list" , "docs.remove_from_list",
+		"files.put" , "files.get" , "files.list" , "files.rename" , "files.delete",
 		"lambdas.call" , "logs.write" , "people.me" , "host.describe",
 	] ),
 
@@ -36,7 +37,7 @@ const Page = {
 		if ( path !== location.pathname ) history.replaceState( history.state , "" , path );
 		Frame.open( `${location.origin}${page.files}index.html` , page.app.name , {
 			greet: () => ( { view: page.view , text: page.text , me: page.me , app: page.app , instance: page.instance } ),
-			answer: ( message ) => this.answer( page , message ),
+			answer: ( message , tell ) => this.answer( page , message , tell ),
 		} );
 	},
 
@@ -46,7 +47,8 @@ const Page = {
 		Ask.close();
 	},
 
-	async answer( page , { verb , input = {} , action_id , idempotency_key } ) {
+	// answer gives the envelope for a request of the page. `tell` is for how far it is.
+	async answer( page , { verb , input = {} , action_id , idempotency_key } , tell ) {
 		if ( verb === "page.go" ) return this.go( page , input );
 		if ( !this.verbs.has( verb ) ) return Transport.failed( 403 , "not_allowed" , "A page cannot use this verb." );
 		if ( page.waiting >= this.mostWaiting ) {
@@ -55,6 +57,9 @@ const Page = {
 		page.waiting++;
 		if ( verb.startsWith( "docs." ) || verb === "lambdas.call" && ( input?.docs ?? null ) !== null ) {
 			try { return await Docs.answer( page , { verb , input , action_id , idempotency_key } ); } finally { page.waiting--; }
+		}
+		if ( verb.startsWith( "files." ) ) {
+			try { return await Files.answer( page , { verb , input } , tell ); } finally { page.waiting--; }
 		}
 		if ( verb === "logs.write" ) input = await this.reportOf( page , input );
 		try { return await this.send( page , { verb , input , action_id , idempotency_key } ); } finally { page.waiting--; }
@@ -69,16 +74,16 @@ const Page = {
 		return isPlain.every( Boolean ) ? line : { ...line , message: "An error in the page." };
 	},
 
-	async send( page , request ) {
+	async send( page , request , beside ) {
 		// The key still works for a while, so nothing has to wait for the next one.
 		if ( Date.now() >= page.renewAt ) this.renew( page , page.key );
 		const key = page.key;
-		const envelope = await Transport.ask( { ...request , key } );
+		const envelope = await Transport.ask( { ...request , key } , beside );
 		// A lambda can give this code too, and must not run a second time for it.
 		if ( envelope.error?.code !== "key_expired" || envelope.error.source !== "host" ) return envelope;
 		// The host did nothing yet, so the same request can go again.
 		const problem = await this.renew( page , key );
-		return problem ?? Transport.ask( { ...request , key: page.key } );
+		return problem ?? Transport.ask( { ...request , key: page.key } , beside );
 	},
 
 	// renew replaces a key, once for everyone who asks at the same time. It gives

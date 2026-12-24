@@ -45,6 +45,10 @@ Any app can have its own address, on the same domain as the host or on another o
 - **Links to the app** that the host makes, such as in notifications, view links and send links, use its own address.
 - **Changing or removing it** ends the sign-ins at the old address, which then gets a 404. Without one, the app opens at its slug again.
 
+### Public addresses
+
+A [public site](21-outside-services.md#public-sites) has an address of its own, which is never the main address or an app’s. Its route in the tunnel leads to the port of the site server and not to the host. [Public endpoints](21-outside-services.md#public-endpoints) are at the same address, under `/_live/`, with a route to the host’s port. There the host answers only the paths of the endpoints, never the shell, sign-in or anything under `/_host/`.
+
 ### Page addresses
 
 Each page of an app is a path after the app’s slug. The rest of the path says what the page is showing, so every view has its own link:
@@ -63,14 +67,14 @@ Each page of an app is a path after the app’s slug. The rest of the path says 
 
 ## Reaching the host
 
-All traffic reaches the host through a Cloudflare tunnel, always. It needs one route, which the owner adds by hand (see [One address](#one-address)), and one more for each app with [its own address](#an-apps-own-address). Cloudflare holds the certificates and ends HTTPS, and the tunnel passes each request to the host as plain HTTP on the same machine. The host has no code for domains or certificates.
+All traffic reaches the host through a Cloudflare tunnel, always. It needs one route, which the owner adds by hand (see [One address](#one-address)), and one more for each app with [its own address](#an-apps-own-address). [Public addresses](#public-addresses) need routes too. Cloudflare holds the certificates and ends HTTPS, and the tunnel passes each request to the host as plain HTTP on the same machine. The host has no code for domains or certificates.
 
 - **Only the tunnel can connect**: the host is reachable only on its own machine (127.0.0.1), never on the network. In Docker it also gets a Docker network of its own. The live apps share one, and there any of them could connect to the host directly and skip the tunnel.
 - **Visitor addresses**: every request seems to come from the tunnel, so the host reads the visitor’s real address from the `CF-Connecting-IP` header, and accepts that header only from the tunnel. In Docker, the tunnel’s requests arrive from the gateway address of the host’s own Docker network. Rate limits and sign-in guessing limits use it.
 - **Sealed inside**: what the shell and the host send each other is sealed once more, so Cloudflare carries it but cannot read it (see [The sealed connection](10-encryption.md#the-sealed-connection)).
 - **Cookies stay Secure**: the browser always sees HTTPS, even though the host receives plain HTTP.
 
-- **Cloudflare keeps no copies**: by default it [caches files by their extension](https://developers.cloudflare.com/cache/concepts/default-cache-behavior/), so it could hand a page’s `app.js` to someone who is signed out. The host marks every answer `Cache-Control: private`, with `no-cache` for page files, the client library and the shell’s own scripts and styles, and `no-store` for everything else. `no-transform` on all of them asks it not to change them either. Only the browser keeps those files, and it checks with the host before using them again. The one exception is the sealed copy the shell keeps for [working offline](13-offline.md#working-offline).
+- **Cloudflare keeps no copies**: by default it [caches files by their extension](https://developers.cloudflare.com/cache/concepts/default-cache-behavior/), so it could hand a page’s `app.js` to someone who is signed out. The host marks every answer `Cache-Control: private`, with `no-cache` for page files, the client library and the shell’s own scripts and styles, and `no-store` for everything else. `no-transform` on all of them asks it not to change them either. Only the browser keeps those files, and it checks with the host before using them again. The one exception is the sealed copy the shell keeps for [working offline](13-offline.md#working-offline). The files of a [public site](21-outside-services.md#the-site-server) are checked in the same way, so a page that is taken down is gone at once.
 
 The tunnel sets two limits that the host works within. Both are settings in the host’s `config.yaml`, in case Cloudflare changes them.
 

@@ -10,12 +10,13 @@ use std::sync::Arc;
 
 use hyper::Request;
 use hyper::body::Incoming;
+use hyper::http::request::Parts;
 use link::{ HOST_PORT , HOST_SOCKET };
 use tokio::net::{ TcpListener , UnixListener };
 use tokio::sync::Semaphore;
 
 use super::listener::FromRunner;
-use super::{ FOR_LAMBDAS , Response , api , plain , serve };
+use super::{ FOR_LAMBDAS , Response , api , contents , plain , serve };
 use crate::encryption::Uuid;
 use crate::outside::Outside;
 use crate::room::{ Held , Part , Seat , Share };
@@ -86,18 +87,9 @@ pub async fn serve_lambdas(
 		let ( dispatcher , turns , part ) =
 			( Arc::clone( &dispatcher ) , Arc::clone( &turns ) , part.clone() );
 		async move {
-			if request.uri().path() != api::PATH {
-				return plain( hyper::StatusCode::NOT_FOUND );
-			}
-			let limit = async |_: &[ u8 ]| {
-				( call_size , Some( Held::within( Share::Known , Some( part.clone() ) ) ) )
-			};
-			let ( parts , body , held ) = match api::take( request , api::JSON , limit ).await {
-				Ok( taken ) => taken ,
-				Err( response ) => return *response ,
-			};
-			let sent = Sent {
+			let sent = async |parts: &Parts , body: Vec<u8> , beside: Option<Vec<u8>>| Sent {
 				body ,
+				beside ,
 				bearer: api::bearer( &parts.headers ) ,
 				origin: api::text_of( &parts.headers , &hyper::header::ORIGIN ) ,
 				idempotency_key: api::text_of( &parts.headers , &api::IDEMPOTENCY_KEY ) ,
@@ -112,6 +104,37 @@ pub async fn serve_lambdas(
 				// One that waits for another lambda or a lock is in nobody's way.
 				seat: Seat::of( turns.acquire_owned().await.expect( "it is never closed" ) ) ,
 			};
+			let path = request.uri().path();
+			if contents::is_file( path ) {
+				let query = request.uri().query();
+				let asked = contents::asked( request.method() , path , query , request.headers() );
+				let asked = match asked {
+					None => return plain( hyper::StatusCode::METHOD_NOT_ALLOWED ) ,
+					Some( Err( failure ) ) => return api::failed( failure ) ,
+					Some( Ok( asked ) ) => asked.to_string().into_bytes() ,
+				};
+				let is_new = request.method() == hyper::Method::POST;
+				let ( parts , body ) = request.into_parts();
+				let sent = sent( &parts , asked , Some( Vec::new() ) ).await;
+				let envelope = api::dispatch( &dispatcher , sent , () ).await;
+				return if is_new {
+					contents::take( envelope , body ).await
+				} else {
+					contents::send( envelope , &parts.headers )
+				};
+			}
+			if path != api::PATH {
+				return plain( hyper::StatusCode::NOT_FOUND );
+			}
+			let limit = async |_: &[ u8 ]| {
+				( call_size , Some( Held::within( Share::Known , Some( part.clone() ) ) ) )
+			};
+			let ( parts , body , held ) =
+				match api::take( request , api::JSON , api::Copies::Two , limit ).await {
+					Ok( taken ) => taken ,
+					Err( response ) => return *response ,
+				};
+			let sent = sent( &parts , body , None ).await;
 			let response: Response = api::send( api::dispatch( &dispatcher , sent , held ).await );
 			response
 		}

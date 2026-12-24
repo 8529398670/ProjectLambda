@@ -1,9 +1,15 @@
-//! Writes files that hold something private.
+//! Writes files that hold something private, and knows how much room there is on the disk.
+
+mod space;
+mod used;
 
 use std::fs::{ self , OpenOptions };
 use std::io::{ self , Write as _ };
 use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::Path;
+
+pub use space::{ Space , Stage };
+pub( crate ) use used::used;
 
 use crate::encryption::Uuid;
 

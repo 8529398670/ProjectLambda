@@ -4,7 +4,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 
 use super::*;
-use crate::encryption::{ BODY_GROWS , DocChange , SignKey , SignedMode , Statement , WRAPPED_KEY_SIZE };
+use crate::encryption::{ BODY_GROWS , DocChange , SignedMode , Statement , WRAPPED_KEY_SIZE };
 
 /// A collection called `cards` for end-to-end docs, and an account that signs.
 pub struct Shell {
@@ -15,7 +15,7 @@ pub struct Shell {
 
 /// One change, with the signature that belongs to it unless a test spoils something.
 pub struct Change {
-	input: Value ,
+	pub input: Value ,
 	action: Uuid ,
 }
 
@@ -358,8 +358,8 @@ fn what_changed_since() {
 fn deleting_on_a_full_disk() {
 	let mut shell = Shell::new();
 	shell.put( "a" , A , 1 , false ).unwrap();
-	let used = space::used( shell.host.folder.path() ).unwrap();
-	shell.host.limit_disk( used );
+	let taken = used( shell.host.folder.path() ).unwrap();
+	shell.host.limit_disk( taken );
 	assert_eq!( code( shell.put( "a" , A , 2 , false ) ) , "out_of_space" );
 	// A larger body would be a way around the limit.
 	let larger = shell.signed( &shell.key , 2 , ONE , "cards" , "a" , A , 2 , true , 21 );

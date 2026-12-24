@@ -4,6 +4,7 @@ mod accounts;
 mod chains;
 mod client;
 mod contract;
+mod files;
 mod lambdas;
 mod line;
 mod page_files;
@@ -33,7 +34,9 @@ use tokio::task::JoinHandle;
 use self::client::{ Answer , send_from , send_to };
 use super::{ Files , ForLambdas , Server , serve_lambdas };
 use crate::apps::Apps;
+use crate::attached::{ self , Attached };
 use crate::config::{ Settings , load_file };
+use crate::disk::Space;
 use crate::docs::{ self , Docs };
 use crate::encryption::{ HostKeys , Key , SignPublicKey , Uuid };
 use crate::json::Json;
@@ -49,7 +52,9 @@ use crate::releases::{ self as engine , Engine , Images , kept };
 use crate::retries::{ self , Retries };
 use crate::runner::{ FirecrackerRunner , ProcessRunner , Runner };
 use crate::sandboxes::Sandboxes;
-use crate::store::{ DOC_BODY , DOC_CHANGES , DOC_IDS , DOC_INDEX , DOC_META , Database , WriteTx };
+use crate::store::{
+	DOC_BODY , DOC_CHANGES , DOC_IDS , DOC_INDEX , DOC_META , Database , FILES , FILES_OF_DOC , WriteTx ,
+};
 use crate::wire::{
 	Access , Caller , Callers , Came , Dispatcher , Failure , Kind , Limits , Reach , Registry , SignedIn ,
 	Site , Verb ,
@@ -71,6 +76,8 @@ fn settings( folder: &TempDir ) -> Settings {
 	// In the container's build this is a fixed path.
 	settings.data_dir = folder.path().join( "data" );
 	// Four lambdas can run at once.
+	// The tests run in memory, where there is not much room.
+	( settings.disk , settings.builds.disk ) = ( 1_000_000_000 , 100_000_000 );
 	settings.sandboxes.nested_memory = 4 * settings.sandboxes.one_memory;
 	settings.sandboxes.memory =
 		4 * settings.sandboxes.one_memory + settings.sandboxes.nested_memory;
@@ -313,16 +320,26 @@ impl Host {
 			doc: settings.doc_size ,
 			call: settings.call_size ,
 			batch: settings.batch_size ,
+			piece: settings.piece_size ,
 		};
+		let space = Space::new( &settings.data_dir , settings.disk , Arc::clone( &runner ) );
 		let docs_settings = docs::Settings {
 			data_dir: settings.data_dir.clone() ,
-			disk: settings.disk ,
-			runner: Arc::clone( &runner ) ,
+			space: space.clone() ,
 			limits ,
 			time: docs::LONGEST ,
 		};
 		let docs = Docs::new( docs_settings , Arc::clone( &people ) );
 		Arc::clone( &docs ).register( &mut registry );
+		let attached_settings = attached::Settings {
+			data_dir: settings.data_dir.clone() ,
+			space: space.clone() ,
+			piece: settings.piece_size ,
+			storage: settings.people.storage ,
+			uploads: settings.uploads ,
+		};
+		let attached = Attached::new( attached_settings , Arc::clone( &people ) ).unwrap();
+		Arc::clone( &attached ).register( &mut registry );
 		let verb =
 			|name| Verb { name , callers: &[ Kind::Page ] , changes: false , before_setup: false };
 		registry.add( verb( "test.panic" ) , |_ , _| panic!( "private details" ) );
@@ -362,11 +379,8 @@ impl Host {
 			.register( &mut registry );
 		registry.add_describe( limits );
 		let callers = TestCallers { people: Arc::clone( &people ) , pretends , instance };
-		let retry_settings = retries::Settings {
-			keep: settings.retry_keys ,
-			data_dir: settings.data_dir.clone() ,
-			disk: settings.disk ,
-		};
+		let retry_settings =
+			retries::Settings { keep: settings.retry_keys , space: space.clone() };
 		let retries = Arc::new( Retries::new( retry_settings , Arc::clone( &people ) ) );
 		let dispatcher = Dispatcher::new( registry , Arc::new( callers ) ).with_retries( retries );
 		let dispatcher = Arc::new( dispatcher );
@@ -381,6 +395,7 @@ impl Host {
 				apps: Arc::clone( &apps ) ,
 				lambdas: calls ,
 				docs ,
+				attached ,
 				sandboxes: Arc::clone( &sandboxes ) ,
 				runner ,
 				logs: Arc::clone( &logs ) ,
@@ -390,7 +405,7 @@ impl Host {
 			let build_settings = engine::Settings {
 				builds: settings.builds.clone() ,
 				data_dir: settings.data_dir.clone() ,
-				disk: settings.disk ,
+				space ,
 			};
 			Engine::new( host , build_settings , settings.repos.clone() ).unwrap()
 		} );
@@ -458,6 +473,12 @@ impl Host {
 				tx.delete( DOC_META , &place )?;
 				tx.delete( DOC_BODY , &place )?;
 				tx.delete( DOC_INDEX , &place )?;
+			}
+			for ( place , _ ) in tx.all::<Value>( FILES )? {
+				tx.delete( FILES , &place )?;
+			}
+			for ( place , _ ) in tx.all::<()>( FILES_OF_DOC )? {
+				tx.delete( FILES_OF_DOC , &place )?;
 			}
 			for ( place , _ ) in tx.all::<Uuid>( DOC_IDS )? {
 				tx.delete( DOC_IDS , &place )?;

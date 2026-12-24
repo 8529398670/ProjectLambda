@@ -38,6 +38,7 @@ A lambda can do one thing or many, because it is [a whole module](02-functions-a
 The `host-app` skill does for apps on the host what go-webserver does for whole servers. Asking for a new app starts it.
 
 - **What it knows**: the folder layout, every key in `config.yaml`, the verbs, the rules for pages, when to [combine or split lambdas](#one-lambda-or-several), and when to use a doc, a collection, a job, a schedule or an [always-on lambda](17-calls-and-jobs.md#always-on-lambdas). It also knows when a collection [has to be host-readable](10-encryption.md#which-mode-to-pick), and says so.
+- **For a public site**, it splits pages into files and [shared parts](21-outside-services.md#updating-a-site), so that few changes touch every page. Lists that grow are numbered from the oldest page, so a new post changes only the newest one. It reaches for a [public endpoint](21-outside-services.md#public-endpoints) only when frozen files cannot do it.
 - **What it copies in**: a working page with a `language.yaml`, and a working lambda in each of Go, Python, JavaScript and Rust. It starts from the Rust one unless there is a reason not to (see [Which language](#which-language)). Each has its `config.yaml`, a sample input for the health check and a test.
 - **What it produces**: the folders in a repo, and the app’s `config.yaml` for the owner to paste in or send by API.
 - **Where it lives**: in the host’s own repo, beside the code it describes. The lists of verbs, keys and error codes in it are made from the host’s code by its build, never typed by hand, so they cannot fall behind.
@@ -71,6 +72,7 @@ The `host-app` skill does for apps on the host what go-webserver does for whole 
 One command runs the host on a laptop with a folder of lambdas and pages, using the local process runner and test data. Firecracker needs Linux with KVM, so Macs use the local process or container runner for daily work. Firecracker tests run over SSH on a Linux machine with KVM, whose address is set in the config, in a separate test copy of the host with its own data and with CPU, memory and disk caps, so they cannot disturb the live apps.
 
 - Saving a file reloads the lambda or page.
+- A public site opens at a port of its own on the laptop, served by the same site server.
 - One command calls a lambda with sample JSON and prints the envelope and logs.
 - `host check` finds mistakes before a push (see [The check command](#the-check-command)).
 - The same tests run against the local runner and Firecracker, to catch differences before release.

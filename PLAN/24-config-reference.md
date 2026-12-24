@@ -110,6 +110,31 @@ An example is in [Setting up an app](02-functions-and-repos.md#setting-up-an-app
 | `listed` | Whether it shows on the home screen | `true` |
 | `offline` | `edit`, `read` or `off` (see [What an admin can set](13-offline.md#what-an-admin-can-set)) | `edit`. The strictest of the app, instance and collection wins |
 | `links` | Other links to show with it, such as its repo or its board | None |
+| `sites` | Its [public sites](21-outside-services.md#public-sites), by name. Each has an `address`, an `instance`, the `published_by` lambdas, and `allowed_hosts` as for a [page](#page) | None |
+| `endpoints` | Its [public endpoints](21-outside-services.md#public-endpoints), by name. Each has the `site` whose address it is at, its `path`, `methods`, `lambda`, `instance`, `collections`, `add_to` for end-to-end collections, `secrets`, the `query` fields that count, and `keep_answer` | None |
+
+An app with a site and one endpoint:
+
+```yaml
+name: Journal
+instances: [family]
+pages: {/: tools/pages/journal}
+sites:
+  main:
+    address: https://journal.example.org
+    instance: family
+    published_by: [tools/lambdas/publish]
+endpoints:
+  comment:
+    site: main
+    path: /_live/comment
+    methods: [POST]
+    lambda: tools/lambdas/comment
+    instance: family
+    collections: {comments: write}
+```
+
+`sites` and `endpoints` are changed only on the screen, signed in. A save by API that changes either is refused.
 
 Who in an instance can open the app is not in this file. An admin sets it on the host’s screen, for their own instance.
 
@@ -207,6 +232,8 @@ services:
 | Repos | Each repo’s name, address and access token, or a `folder` on the machine in place of the address, for development, how the host hears about new commits (a webhook, a timer or both), and whether it watches for new folders | None |
 | Services | The [outside services](21-outside-services.md#connected-accounts) that lambdas can use: sign-in and token addresses, client ID and client secret, or the host’s own key and its daily limit | None |
 | Incoming webhooks | For each one, its lambda, instance, collections, rate limit and size limit, and whether it waits for the lambda | None |
+| Public sites | The port and container of the site server: its memory, CPU, speed and requests a minute from one visitor address. For each site, the most it can store and how many versions are kept, for how long | 7364; 128 MB, half a CPU, 5 MB a second, 300; 2 GB, 5 versions, 30 days |
+| Public endpoints | How many run at once with how much memory and CPU, how many wait and for how long, the longest a call takes, calls a minute from one visitor address, calls a day for one endpoint, and the largest request | 1, with 512 MB and 1 CPU; 20, for 10 seconds; 10 seconds; 30; 5,000; 64 KB |
 | Cloudflare’s limits | The longest wait for an answer, the size of each upload piece, and the time between heartbeats on a stream | 100 seconds, 8 MB, 20 seconds |
 | Sandboxes | The runner, and the most memory and CPU all sandboxes use together | Firecracker; 8 GB and 4 threads on the first machine |
 | Nested calls | The part of that memory kept for them, and how deep they can go | 2 GB, 5 deep |

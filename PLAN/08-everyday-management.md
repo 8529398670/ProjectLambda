@@ -142,7 +142,7 @@ On the People screen, an admin can tick several people, or everyone that a searc
 When the owner makes an instance, it can start from the settings of another one.
 
 - **Copied**: limits, offline settings, the [overall pick](10-encryption.md#the-overall-pick) with its details, collections with their settings, the groups’ names and settings with nobody in them, which apps it has, and which groups each app is limited to. An app that was limited is never open to everyone in the new one: the groups come along, and one that was limited only to chosen people starts open to admins alone.
-- **Never copied**: people, docs, files, secrets, service keys, outgoing webhooks, incoming webhooks, schedules and triggers. Always-on lambdas start switched off.
+- **Never copied**: people, docs, files, secrets, service keys, outgoing webhooks, incoming webhooks, public sites, public endpoints, schedules and triggers. Always-on lambdas start switched off.
 - The new instance goes last in each app’s list, so plain links keep opening the one they did.
 - The owner sees the whole list and can untick any of it first. Secrets that are still missing then show under [Needs attention](#needs-attention).
 
@@ -152,6 +152,6 @@ Each app’s screen shows how much it is used, so the owner can tell what is saf
 
 - **For each instance**: how many people opened it in the last 7, 30 and 90 days, when it was last opened, and how many calls and errors it had.
 - **Who**: the people who use it and the day each last opened it. Never what they looked at.
-- **Other uses are counted apart**: API keys, Claude connectors, view links, schedules and webhooks. An app that nobody opens can still be busy.
+- **Other uses are counted apart**: API keys, Claude connectors, view links, schedules, webhooks and public endpoints. An app that nobody opens can still be busy.
 - **Unused pieces**: the owner also sees pages, lambdas and collections that are in no app and had no use for 90 days.
 - The daily counts are kept for a year. The test instance is never counted.

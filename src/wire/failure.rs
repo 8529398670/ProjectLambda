@@ -370,6 +370,25 @@ impl Failure {
 		Self::new( 507 , "out_of_space" , "The host has no room left to save this." )
 	}
 
+	/// For a file that does not fit into what one person can store.
+	#[ must_use ]
+	pub fn storage_full( limit: u64 ) -> Self {
+		let message = "There is no room left for your files.";
+		Self::new( 507 , "storage_full" , message ).with( "limit" , limit )
+	}
+
+	/// For a file that is not there, or that the caller cannot see.
+	#[ must_use ]
+	pub fn no_file() -> Self {
+		Self::new( 404 , "no_file" , "There is no such file." )
+	}
+
+	/// For a piece that does not fit into its file.
+	#[ must_use ]
+	pub fn bad_file( message: &str ) -> Self {
+		Self::new( 400 , "bad_file" , message )
+	}
+
 	pub( super ) fn to_json( &self ) -> Json {
 		let mut object = Object::from( [
 			( "code".to_owned() , self.code.as_ref().into() ) ,

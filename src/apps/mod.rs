@@ -15,8 +15,8 @@ use std::sync::{ Arc , Mutex , PoisonError , RwLock };
 use anyhow::{ Context as _ , Result };
 use serde::{ Deserialize , Serialize };
 
+use crate::disk::{ write_new , write_over };
 use crate::encryption::Uuid;
-use crate::files::{ write_new , write_over };
 use crate::json::Json;
 use crate::log;
 use crate::people::People;

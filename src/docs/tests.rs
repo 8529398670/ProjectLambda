@@ -8,7 +8,9 @@ use serde_json::{ Value , json };
 use tempfile::TempDir;
 
 use super::*;
-use crate::encryption::{ HostKeys , Key , SignPublicKey };
+use crate::attached::{ self , Attached };
+use crate::disk::used;
+use crate::encryption::{ HostKeys , Key , SignKey , SignPublicKey };
 use crate::keys::Ending;
 use crate::lambdas::Keyed;
 use crate::people;
@@ -16,13 +18,16 @@ use crate::runner::ProcessRunner;
 use crate::store::{ Database , instance_dir };
 use crate::wire::{ Caller , Callers , Came , Dispatcher , Sent , SignedIn , Site };
 
+mod files;
 mod keyed;
 mod queries;
 mod sealed;
 
 const HOME: &str = "https://lambda.example.com";
-const LIMITS: Limits = Limits { doc: 1000 , call: 5000 , batch: 4 };
+const LIMITS: Limits = Limits { doc: 1000 , call: 5000 , batch: 4 , piece: 1000 };
 const GB: u64 = 1_000_000_000;
+/// For the files of anyone but the owner.
+const STORAGE: u64 = 5000;
 
 const ONE: Uuid = Uuid( [ 1; 16 ] );
 const OTHER: Uuid = Uuid( [ 2; 16 ] );
@@ -95,10 +100,12 @@ impl Host {
 			let text = format!( "name: {name}\nnew_docs: {{encryption: host-readable}}{indexes}" );
 			instance.collections.add( &text , &instance.database ).unwrap();
 		}
+		people.add_test_account( ONE , instance.id , 1 , &SignKey::random().public() );
 		Self::over( folder , people , instance )
 	}
 
 	fn over( folder: TempDir , people: People , instance: Arc<Instance> ) -> Self {
+		people.add_test_member( OTHER , instance.id );
 		let people = Arc::new( people );
 		let given = Given::default();
 		let ending = Ending::default();
@@ -176,14 +183,17 @@ fn dispatcher_with(
 	limits: Limits ,
 	time: Duration ,
 ) -> Dispatcher {
-	let settings = Settings {
-		data_dir: folder.path().to_owned() ,
-		disk ,
-		runner: Arc::new( ProcessRunner::default() ) ,
-		limits ,
-		time ,
-	};
+	let space = Space::new( folder.path() , disk , Arc::new( ProcessRunner::default() ) );
 	let mut registry = Registry::default();
+	let attached = attached::Settings {
+		data_dir: folder.path().to_owned() ,
+		space: space.clone() ,
+		piece: limits.piece ,
+		storage: STORAGE ,
+		uploads: Duration::from_secs( 60 ) ,
+	};
+	Attached::new( attached , Arc::clone( people ) ).unwrap().register( &mut registry );
+	let settings = Settings { data_dir: folder.path().to_owned() , space , limits , time };
 	Docs::new( settings , Arc::clone( people ) ).register( &mut registry );
 	Dispatcher::new(
 		registry ,
@@ -937,9 +947,9 @@ fn a_full_disk() {
 	let mut host = Host::new();
 	host.card( "a" , &json!( { "n": 1 } ) );
 	// Exactly full, so not one byte can be added.
-	let used = space::used( host.folder.path() ).unwrap();
-	assert!( used > 0 );
-	host.limit_disk( used );
+	let taken = used( host.folder.path() ).unwrap();
+	assert!( taken > 0 );
+	host.limit_disk( taken );
 	let set = json!( { "collection": "cards" , "id": "a" , "fields": { "n": 2 } } );
 	let failure = host.send( "docs.set" , &set ).unwrap_err();
 	assert_eq!( ( failure.status , &*failure.code ) , ( 507 , "out_of_space" ) );
@@ -947,8 +957,9 @@ fn a_full_disk() {
 	host.send( "docs.delete" , &json!( { "collection": "cards" , "id": "a" } ) ).unwrap();
 
 	// The changes of a batch count together.
-	let used = space::used( host.folder.path() ).unwrap();
-	host.limit_disk( used + 3000 );
+	let taken = used( host.folder.path() ).unwrap();
+	// The last hundredth is for nobody.
+	host.limit_disk( ( taken + 3000 ) * 100 / 99 + 100 );
 	let batch = |count: usize| {
 		let one = change( "docs.create" , json!( { "data": { "t": "a".repeat( 100 ) } } ) );
 		json!( { "changes": vec![ one; count ] } )
@@ -962,18 +973,18 @@ fn a_full_disk() {
 #[ test ]
 fn space_counts_what_the_disk_gives() {
 	let folder = TempDir::new().unwrap();
-	assert_eq!( space::used( folder.path() ).unwrap() , 0 );
+	assert_eq!( used( folder.path() ).unwrap() , 0 );
 	fs::create_dir( folder.path().join( "a" ) ).unwrap();
 	fs::write( folder.path().join( "a/b" ) , vec![ 1; 100_000 ] ).unwrap();
-	let used = space::used( folder.path() ).unwrap();
-	assert!( ( 100_000..200_000 ).contains( &used ) , "{used}" );
+	let taken = used( folder.path() ).unwrap();
+	assert!( ( 100_000..200_000 ).contains( &taken ) , "{taken}" );
 }
 
 /// Many small values take far more memory than text, also if they came one by one.
 #[ test ]
 fn how_many_values_a_doc_can_have() {
 	let mut host = Host::new();
-	let limits = Limits { doc: 1_000_000 , call: 5_000_000 , batch: 4 };
+	let limits = Limits { doc: 1_000_000 , call: 5_000_000 , batch: 4 , piece: 1000 };
 	let ending = ( &host.given , &host.ending );
 	host.dispatcher = dispatcher( &host.folder , &host.people , host.instance.id , ending , GB , limits );
 	let zeros = |count: usize| json!( vec![ 0; count ] );

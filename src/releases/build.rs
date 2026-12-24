@@ -9,8 +9,8 @@ use std::time::{ Duration , Instant };
 use anyhow::Result;
 
 use crate::config::Builds;
-use crate::config::units::{ GB , size_text , time_text };
-use crate::docs::space;
+use crate::config::units::{ GB , MB , size_text , time_text };
+use crate::disk::{ Space , Stage };
 use crate::encryption::Uuid;
 use crate::json::Json;
 use crate::log;
@@ -35,12 +35,11 @@ const AFTER_CALLS: Duration = Duration::from_secs( 30 );
 const SPARE_TIME: Duration = Duration::from_secs( 60 );
 
 /// What this module needs to know from the settings.
-#[ derive( Clone , Debug ) ]
+#[ derive( Clone ) ]
 pub struct Settings {
 	pub builds: Builds ,
 	pub data_dir: PathBuf ,
-	/// The most that the data may take, in bytes.
-	pub disk: u64 ,
+	pub space: Space ,
 }
 
 /// Builds images.
@@ -119,14 +118,14 @@ impl Builder {
 			return Ok( Some( "it has no Dockerfile, so there is nothing to build".to_owned() ) );
 		}
 		let Builds { hosts , time , download , disk , .. } = &self.settings.builds;
-		let used = space::used( &self.settings.data_dir )? + self.runner.usage().disk;
-		// The last tenth is for docs.
-		if used + disk > self.settings.disk / 10 * 9 {
+		// The last of it is for docs.
+		let left = self.settings.space.left_in( Stage::Low )?;
+		if left < *disk {
 			return Ok( Some( format!(
-				"there is no room for it: {} of the {} that the setting disk allows are used, and a \
+				"there is no room for it: {} are left of the {} that the setting disk allows, and a \
 				 build can take {}" ,
-				size_text( used / GB * GB ) ,
-				size_text( self.settings.disk ) ,
+				size_text( left / MB * MB ) ,
+				size_text( self.settings.space.most() ) ,
 				size_text( *disk )
 			) ) );
 		}

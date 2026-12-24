@@ -86,7 +86,7 @@ export class Tunnel {
 	async pass( request , answer ) {
 		if ( this.delay ) await sleep( this.delay );
 		const { method , url , headers } = request;
-		if ( !this.meddle || !/^\/_host\/(key|connect|sealed)$/.test( url ) ) {
+		if ( !this.meddle || !/^\/_host\/(key|connect|sealed|sealed-bytes)$/.test( url ) ) {
 			const got = await this.forward( { method , url , headers } , request );
 			if ( headers.host === this.loses ) delete got.headers[ "set-cookie" ];
 			answer.writeHead( got.statusCode , got.headers );

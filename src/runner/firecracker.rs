@@ -168,8 +168,13 @@ impl Runner for FirecrackerRunner {
 			self.images.add( what.image , env.clone() )?;
 		}
 		deleted?;
-		self.make_room( &link , what )?;
+		self.make_room( &link , Some( what ) , self.most )?;
 		Ok( built )
+	}
+
+	fn drop_old( &self ) -> Result<()> {
+		let link = self.link()?;
+		self.make_room( &link , None , 0 )
 	}
 
 	fn has_image( &self , image: Uuid ) -> bool {
@@ -219,25 +224,27 @@ impl FirecrackerRunner {
 
 	/// Deletes caches, and then images of old versions, until the others fit. Those of the
 	/// versions in the repos stay, and what the last build needed goes last.
-	fn make_room( &self , link: &Link , last: &Build ) -> Result<()> {
+	fn make_room( &self , link: &Link , last: Option<&Build> , most: u64 ) -> Result<()> {
 		let sizes: Vec<_> =
 			link.client.disks()?.into_iter().map( |disk| ( disk.id , disk.bytes ) ).collect();
 		let is_ours = |id: &str| id.starts_with( "image-" ) || id.starts_with( "cache-" );
 		let mut used: u64 =
 			sizes.iter().filter( |( id , _ )| is_ours( id ) ).map( |( _ , bytes )| bytes ).sum();
-		let own = cache_of( last.repo );
+		let own = last.map( |last| cache_of( last.repo ) );
 		let mut caches: Vec<_> = sizes
 			.iter()
 			.map( |( id , _ )| id.clone() )
 			.filter( |id| id.starts_with( "cache-" ) )
 			.collect();
-		caches.sort_by_key( |id| *id == own );
+		caches.sort_by_key( |id| Some( id ) == own.as_ref() );
 		let old = self.images.oldest_first().into_iter();
 		let kept = lock( &self.kept ).images.clone();
-		let old = old.filter( |image| !kept.contains( image ) && *image != last.image );
+		let old = old.filter( |image| {
+			!kept.contains( image ) && last.is_none_or( |last| *image != last.image )
+		} );
 		let all = caches.into_iter().map( |id| ( id , None ) );
 		for ( id , version ) in all.chain( old.map( |version| ( image_of( version ) , Some( version ) ) ) ) {
-			if used <= self.most {
+			if used <= most {
 				return Ok( () );
 			}
 			let bytes =
@@ -248,7 +255,7 @@ impl FirecrackerRunner {
 			link.client.delete_disk( &id )?;
 			used = used.saturating_sub( bytes );
 		}
-		if used > self.most {
+		if last.is_some() && used > most {
 			log!(
 				"[build] warning: the images of the lambdas in the repos take more than the setting images"
 			);

@@ -4,12 +4,14 @@
 use std::thread;
 use std::time::{ Duration , Instant };
 
+use base64::Engine as _;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde_json::{ Value , json };
 
 use super::line::new_device;
 use super::sign_in::{ Browser , link , secret_of , with_app };
 use super::{ HOME , Host };
-use crate::encryption::Uuid;
+use crate::encryption::{ FileKey , Uuid , seal_file_info };
 use crate::keys::Ending;
 
 /// One of them, with the first page of the app open.
@@ -127,6 +129,19 @@ fn a_page_that_sends_too_much() {
 	} );
 }
 
+/// The UUID of a new file, and what begins it in the doc of the owner.
+fn new_file() -> ( String , Value ) {
+	let key = FileKey::random();
+	let id = key.id();
+	let info = json!( { "name": "Owner words" , "type": "text/plain" , "size": 5 } ).to_string();
+	let info = URL_SAFE_NO_PAD.encode( seal_file_info( &key , id , info.as_bytes() ) );
+	let start = json!( {
+		"collection": "cards" , "doc": "mine" , "id": id.to_string() , "size": 5 , "info": info ,
+		"file_key": key.reveal() ,
+	} );
+	( id.to_string() , start )
+}
+
 #[ test ]
 fn every_verb_with_the_ids_of_someone_else() {
 	let host = with_app();
@@ -138,6 +153,11 @@ fn every_verb_with_the_ids_of_someone_else() {
 		&json!( { "collection": "cards" , "id": "mine" , "data": data } ) ,
 	);
 	let doc = made[ "result" ][ "uuid" ].as_str().unwrap().to_owned();
+	let ( file , start ) = new_file();
+	let begun = owner.page( &host , "files.start" , &start );
+	assert_eq!( begun[ "error" ] , Value::Null , "{begun}" );
+	let files = json!( { "collection": "cards" , "doc": "mine" } );
+	let files_before = owner.page( &host , "files.list" , &files )[ "result" ].take();
 	let new_link = owner.shell( &host , "session.new_link" , &json!( {} ) );
 	let made_link = secret_of( new_link[ "result" ][ "link" ].as_str().unwrap() ).to_owned();
 	let before = owner.sees( &host );
@@ -179,10 +199,30 @@ fn every_verb_with_the_ids_of_someone_else() {
 			assert_eq!( answer[ "error" ][ "code" ] , "not_found" , "batch, {verb} {id}: {answer}" );
 		}
 	}
+	for ( verb , input , codes ) in [
+		( "files.start" , new_file().1 , &[ "not_found" ][ .. ] ) ,
+		( "files.start" , start , &[ "not_found" , "id_taken" ] ) ,
+		( "files.list" , files.clone() , &[ "not_found" ] ) ,
+		( "files.details" , json!( { "file": file } ) , &[ "no_file" ] ) ,
+		( "files.arrived" , json!( { "file": file } ) , &[ "no_file" ] ) ,
+		( "files.finish" , json!( { "file": file } ) , &[ "no_file" ] ) ,
+		( "files.rename" , json!( { "file": file , "info": "AAAA" } ) , &[ "no_file" , "bad_input" ] ) ,
+		( "files.cancel" , json!( { "file": file } ) , &[ "no_file" ] ) ,
+		( "files.delete" , json!( { "file": file } ) , &[ "no_file" ] ) ,
+		// What these two carry has no place here. The tests of docs try them with it.
+		( "files.send" , json!( { "file": file , "piece": 0 , "hash": "x" } ) , &[ "bad_request" ] ) ,
+		( "files.read" , json!( { "file": file , "piece": 0 } ) , &[ "not_supported" ] ) ,
+	] {
+		let answer = other.page( &host , verb , &input );
+		let code = answer[ "error" ][ "code" ].as_str().unwrap_or_default();
+		assert!( codes.contains( &code ) , "{verb}: {answer}" );
+		answers.push( answer );
+		tried.push( verb );
+	}
 	// An ID is there once in a collection, whoever has it.
 	let same = json!( { "collection": "cards" , "id": "mine" , "data": {} } );
 	answers.push( other.page( &host , "docs.create" , &same ) );
-	assert_eq!( answers[ 0 ][ "error" ][ "code" ] , "id_taken" );
+	assert_eq!( answers.last().unwrap()[ "error" ][ "code" ] , "id_taken" );
 	let cards = json!( { "collection": "cards" } );
 	let after = |field: &str , value: Value| json!( { "collection": "cards" , field: value } );
 	let whole = json!( {
@@ -263,4 +303,5 @@ fn every_verb_with_the_ids_of_someone_else() {
 		}
 	}
 	assert_eq!( owner.sees( &host ) , before );
+	assert_eq!( owner.page( &host , "files.list" , &files )[ "result" ] , files_before );
 }

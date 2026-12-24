@@ -73,6 +73,7 @@ impl Engine {
 		let checked = self.host.lambdas.check( lambda , &Arc::new( Trial::new( set ) ) , &self.tester );
 		instance.database.undo()?;
 		self.host.docs.forget( instance );
+		self.host.attached.sweep( instance )?;
 		Ok( checked )
 	}
 

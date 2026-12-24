@@ -1,0 +1,805 @@
+//! The files that are attached to docs. Each has a key of its own and is sealed in pieces. For a
+//! page the shell seals and opens them, for a lambda the host does.
+
+mod info;
+mod record;
+mod stream;
+
+use std::collections::{ BTreeMap , BTreeSet , HashSet };
+use std::fs::{ self , File , OpenOptions };
+use std::io;
+use std::os::unix::fs::{ FileExt as _ , OpenOptionsExt as _ };
+use std::path::PathBuf;
+use std::sync::mpsc::{ Receiver , RecvTimeoutError , SyncSender , sync_channel };
+use std::sync::{ Arc , Condvar , Mutex , PoisonError , Weak };
+use std::thread;
+use std::time::Duration;
+
+use anyhow::{ Context as _ , Result };
+use base64::Engine as _;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use jiff::Timestamp;
+
+use self::info::{ COPIES , Info };
+use self::record::{ Record , add , find , folder_of , of_doc , remove , save };
+pub( crate ) use self::record::{ remove_of_doc , unlink };
+use self::stream::read_sealed;
+pub use self::stream::{ FileReader , FileWriter };
+use crate::disk::{ Space , Stage };
+use crate::docs::{ Holder , read_bytes };
+use crate::encryption::{
+	BODY_GROWS , FileKey , FilesKey , Uuid , WRAPPED_KEY_SIZE , hash_piece , open_file_info ,
+	seal_file_info , unwrap_file_key , wrap_file_key ,
+};
+use crate::json::Json;
+use crate::log;
+use crate::people::{ Instance , People };
+use crate::room::{ Held , HeldBytes , Share };
+use crate::store::{ FILES , Tx , WriteTx , private_folder };
+use crate::wire::{ Access , Beside , Call , Failure , Input , Kind , Reach , Registry , Verb };
+
+/// How often old uploads are looked for.
+const LOOK_FOR_OLD: Duration = Duration::from_secs( 60 * 60 );
+
+/// How long a change can wait for its turn.
+const LONGEST_WAIT: Duration = Duration::from_secs( 10 );
+
+/// The longest that what is known of a file can be, sealed.
+const LONGEST_INFO: usize = 4096;
+
+/// The most of a file that a lambda sends which is in one piece. The host has a whole piece of
+/// each such file in memory, so smaller ones let more lambdas write at once.
+const LAMBDA_PIECE: u64 = 2_000_000;
+
+/// How many files one answer has.
+const STEP: usize = 200;
+
+/// What this module needs to know from the settings.
+#[ derive( Clone ) ]
+pub struct Settings {
+	pub data_dir: PathBuf ,
+	pub space: Space ,
+	/// How much of a file is in one piece, in bytes.
+	pub piece: u64 ,
+	/// How much the files of one person can have together, in bytes. The owner has no such limit.
+	pub storage: u64 ,
+	/// How long an upload is kept to which nothing more comes.
+	pub uploads: Duration ,
+}
+
+/// The `files.*` verbs.
+pub struct Attached {
+	settings: Settings ,
+	people: Arc<People> ,
+	/// The pieces that are written right now. The same one can come twice at once, each time
+	/// sealed anew, and the two must not get mixed up.
+	writing: Mutex<HashSet<( Uuid , u64 )>> ,
+	written: Condvar ,
+	/// Its thread ends when this goes.
+	_going: SyncSender<()> ,
+}
+
+/// What a request says about the caller.
+struct From<'a> {
+	reach: &'a Reach ,
+	instance: Arc<Instance> ,
+	is_lambda: bool ,
+}
+
+impl Attached {
+	/// # Errors
+	///
+	/// If there can be no thread.
+	pub fn new( settings: Settings , people: Arc<People> ) -> Result<Arc<Self>> {
+		let ( going , gone ) = sync_channel( 0 );
+		let attached = Arc::new( Self {
+			settings ,
+			people ,
+			writing: Mutex::default() ,
+			written: Condvar::new() ,
+			_going: going ,
+		} );
+		let weak = Arc::downgrade( &attached );
+		thread::Builder::new()
+			.name( "files".to_owned() )
+			.spawn( move || sweep_often( &weak , &gone ) )?;
+		Ok( attached )
+	}
+
+	/// Adds the verbs of this module.
+	pub fn register( self: Arc<Self> , registry: &mut Registry ) {
+		const BOTH: &[ Kind ] = &[ Kind::Page , Kind::Lambda ];
+		// Lambdas send the whole contents at once.
+		const PAGE: &[ Kind ] = &[ Kind::Page ];
+		type Run = fn( &Arc<Attached> , &mut Call , &Input ) -> Result<Json>;
+		let verbs: [ ( _ , _ , _ , Run ); 10 ] = [
+			( "files.start" , BOTH , true , Self::start ) ,
+			( "files.send" , PAGE , true , Self::send ) ,
+			( "files.arrived" , PAGE , false , Self::arrived ) ,
+			( "files.finish" , PAGE , true , Self::finish ) ,
+			( "files.cancel" , PAGE , true , Self::cancel ) ,
+			( "files.read" , BOTH , false , Self::read ) ,
+			( "files.details" , BOTH , false , Self::details ) ,
+			( "files.list" , BOTH , false , Self::list ) ,
+			( "files.rename" , BOTH , true , Self::rename ) ,
+			( "files.delete" , BOTH , true , Self::delete ) ,
+		];
+		for ( name , callers , changes , run ) in verbs {
+			let attached = Arc::clone( &self );
+			let verb = Verb { name , callers , changes , before_setup: false };
+			registry.add( verb , move |call , input| run( &attached , call , input ) );
+		}
+	}
+
+	fn from<'a>( &self , call: &'a Call ) -> Result<From<'a>> {
+		let reach = call.reach()?;
+		let instance =
+			self.people.instance( reach.instance ).context( "a key without an instance" )?;
+		Ok( From { reach , instance , is_lambda: call.caller.kind() == Kind::Lambda } )
+	}
+
+	/// Saves something, unless the caller's key has ended.
+	fn change<T>(
+		&self ,
+		call: &Call ,
+		from: &From<'_> ,
+		work: impl FnOnce( &WriteTx ) -> Result<T> ,
+		answer: impl FnOnce( &T ) -> Json ,
+	) -> Result<( T , Json )> {
+		let database = &from.instance.database;
+		let _turn = database
+			.turn( from.reach.ending.asker() , LONGEST_WAIT )
+			.ok_or_else( Failure::no_room )?;
+		let mut going = None;
+		let saved = database.update( |tx| {
+			going = Some( from.reach.ending.hold().ok_or_else( Failure::key_expired )? );
+			let done = work( tx )?;
+			let answer = answer( &done );
+			if let Some( retry ) = &call.retry {
+				retry.save_with( tx , &answer )?;
+			}
+			Ok( ( done , answer ) )
+		} );
+		drop( going );
+		saved
+	}
+
+	/// Checks that this much more can go to the disk.
+	fn check_room( &self , more: u64 ) -> Result<()> {
+		let left = self.settings.space.left_in( Stage::Low )?;
+		if more > left { Err( Failure::out_of_space().into() ) } else { Ok( () ) }
+	}
+
+	/// How much an account can still store, without counting one file. The owner can store all
+	/// that fits.
+	fn room_of( &self , tx: &Tx , reach: &Reach , but: Uuid ) -> Result<Option<u64>> {
+		if self.people.member_of( reach )?.is_owner() {
+			return Ok( None );
+		}
+		let all = tx.all::<Record>( FILES )?.into_iter();
+		let own = all.filter( |( id , one )| one.account == reach.account && id != but.as_bytes() );
+		let used = own.map( |( _ , one )| one.size ).sum();
+		Ok( Some( self.settings.storage.saturating_sub( used ) ) )
+	}
+
+	/// Begins a file. A page sends its pieces after that, and can go on with one that it began
+	/// before. For a lambda the answer has what takes the contents.
+	fn start( self: &Arc<Self> , call: &mut Call , input: &Input ) -> Result<Json> {
+		let from = self.from( call )?;
+		if from.is_lambda {
+			return self.start_for_lambda( call , input );
+		}
+		let id = read_id( input , "id" )?;
+		let size = input.optional_number( "size" )?.ok_or_else( || missing( "size" ) )?;
+		let info = read_info( input )?;
+		let copy_of = read_copy( input )?;
+		let work = |tx: &WriteTx| {
+			let mut holder =
+				Holder::named( tx , &from.instance , from.reach , input , Access::Write )?;
+			if let Some( record ) = find( tx , id )? {
+				let is_same = ( record.collection , record.doc )
+					== ( holder.collection.id , holder.doc )
+					&& record.size == size
+					&& !record.is_done && record.copy_of == copy_of;
+				return if is_same { Ok( record ) } else { Err( Failure::id_taken().into() ) };
+			}
+			let key = if holder.is_sealed() {
+				holder.take_files_key( tx , input )?;
+				let key = read_bytes( input , "key" )?;
+				if key.len() != WRAPPED_KEY_SIZE {
+					return Err(
+						Failure::bad_input( "key" , "This is not the key of a file." ).into()
+					);
+				}
+				key
+			} else {
+				let wrong = || Failure::bad_input( "file_key" , "This is not the key of a file." );
+				let key = FileKey::read( read_bytes( input , "file_key" )? ).ok_or_else( wrong )?;
+				if key.id() != id {
+					return Err( wrong().into() );
+				}
+				check_info( &key , id , &info , Some( size ) )?;
+				let files = holder.make_files_key( tx , &from.instance , from.reach )?;
+				wrap_file_key( &files , holder.doc , id , &key )
+			};
+			if self.room_of( tx , from.reach , id )?.is_some_and( |room| size > room ) {
+				return Err( Failure::storage_full( self.settings.storage ).into() );
+			}
+			self.check_room( size )?;
+			let mut record = self.new_record( &holder , from.reach.account , &key , &info );
+			( record.size , record.copy_of ) = ( size , copy_of );
+			check_original( tx , &record )?;
+			self.make( &from.instance , id )?;
+			add( tx , id , &record )?;
+			Ok( record )
+		};
+		self.change( call , &from , work , |record| progress( id , record ) ).map( |( _ , json )| json )
+	}
+
+	fn start_for_lambda( self: &Arc<Self> , call: &mut Call , input: &Input ) -> Result<Json> {
+		if call.came_beside.is_none() {
+			let message = "A lambda sends the contents of a file to /_host/file.";
+			return Err( Failure::not_supported( message ).into() );
+		}
+		let from = self.from( call )?;
+		let key = FileKey::random();
+		let id = key.id();
+		let copy_of = read_copy( input )?;
+		let mut info = Info::new( input.text( "name" )? , input.optional_text( "type" )? , 0 )?;
+		if let Some( ( original , copy ) ) = &copy_of {
+			info = info.copy_of( &original.to_string() , copy );
+		}
+		let work = |tx: &WriteTx| {
+			let mut holder =
+				Holder::named( tx , &from.instance , from.reach , input , Access::Write )?;
+			let files = holder.make_files_key( tx , &from.instance , from.reach )?;
+			let wrapped = wrap_file_key( &files , holder.doc , id , &key );
+			let sealed = seal_file_info( &key , id , info.write().as_bytes() );
+			let mut record = self.new_record( &holder , from.reach.account , &wrapped , &sealed );
+			record.copy_of = copy_of;
+			record.piece = record.piece.min( LAMBDA_PIECE );
+			check_original( tx , &record )?;
+			self.check_room( 0 )?;
+			let file = self.make( &from.instance , id )?;
+			add( tx , id , &record )?;
+			Ok( ( record , file , self.room_of( tx , from.reach , id )? ) )
+		};
+		let ( ( record , file , room ) , answer ) =
+			self.change( call , &from , work , |_| Json::object( [ ( "id" , id.into() ) ] ) )?;
+		let writer = FileWriter {
+			attached: Arc::clone( self ) ,
+			instance: Arc::clone( &from.instance ) ,
+			reach: from.reach.clone() ,
+			file ,
+			key ,
+			id ,
+			info ,
+			record ,
+			room ,
+			buffer: Vec::new() ,
+			is_done: false ,
+		};
+		call.gives_beside = Some( Beside::Writer( Box::new( writer ) ) );
+		Ok( answer )
+	}
+
+	fn new_record( &self , holder: &Holder , account: Uuid , key: &[ u8 ] , info: &[ u8 ] ) -> Record {
+		let now = Timestamp::now();
+		Record {
+			collection: holder.collection.id ,
+			doc: holder.doc ,
+			account ,
+			key: URL_SAFE_NO_PAD.encode( key ) ,
+			info: URL_SAFE_NO_PAD.encode( info ) ,
+			size: 0 ,
+			piece: self.settings.piece ,
+			arrived: BTreeSet::new() ,
+			is_done: false ,
+			created_at: now ,
+			touched_at: now ,
+			copy_of: None ,
+			copies: BTreeMap::new() ,
+		}
+	}
+
+	fn make( &self , instance: &Instance , id: Uuid ) -> Result<File> {
+		let folder = folder_of( &self.settings.data_dir , instance.id );
+		private_folder( &folder )?;
+		let mut options = OpenOptions::new();
+		// One can be left of a start that was not saved.
+		options.read( true ).write( true ).create( true ).truncate( true ).mode( 0o600 );
+		Ok( options.open( folder.join( id.to_string() ) )? )
+	}
+
+	fn open( &self , instance: &Instance , id: Uuid ) -> Result<File> {
+		let path = folder_of( &self.settings.data_dir , instance.id ).join( id.to_string() );
+		match OpenOptions::new().read( true ).write( true ).open( path ) {
+			// It was deleted a moment ago.
+			Err( error ) if error.kind() == io::ErrorKind::NotFound => {
+				Err( Failure::no_file().into() )
+			}
+			opened => Ok( opened? ) ,
+		}
+	}
+
+	/// Finds a file that the caller can see, with its doc.
+	fn find(
+		tx: &Tx ,
+		from: &From<'_> ,
+		id: Uuid ,
+		want: Access ,
+		is_done: bool ,
+	) -> Result<( Holder , Record )> {
+		let record = find( tx , id )?.filter( |record| record.is_done == is_done );
+		let record = record.ok_or_else( Failure::no_file )?;
+		let place = ( record.collection , record.doc );
+		let holder = Holder::of( tx , &from.instance , from.reach , place , want )?;
+		Ok( ( holder.ok_or_else( Failure::no_file )? , record ) )
+	}
+
+	/// Saves one piece of a file, as the shell sealed it.
+	fn send( self: &Arc<Self> , call: &mut Call , input: &Input ) -> Result<Json> {
+		let bytes = call.came_beside.take().ok_or_else( || {
+			Failure::bad_request( "A piece of a file has to come with this request." )
+		} )?;
+		let from = self.from( call )?;
+		let id = read_id( input , "file" )?;
+		let number = input.optional_number( "piece" )?.ok_or_else( || missing( "piece" ) )?;
+		if hash_piece( &bytes ) != input.text( "hash" )? {
+			return Err( Failure::bad_file( "The piece did not arrive as it was sent." ).into() );
+		}
+		let _writing = self.begin( id , number );
+		let look = |tx: &Tx| Self::find( tx , &from , id , Access::Write , false );
+		let ( _ , record ) = from.instance.database.view( look )?;
+		if number >= record.pieces()
+			|| bytes.len() as u64 != record.length_of( number ) + BODY_GROWS as u64
+		{
+			return Err( Failure::bad_file( "This piece does not fit into its file." ).into() );
+		}
+		if !record.arrived.contains( &number ) {
+			self.check_room( bytes.len() as u64 )?;
+			let file = self.open( &from.instance , id )?;
+			file.write_all_at( &bytes , record.start_of( number ) )?;
+			// It counts only once the disk has it.
+			file.sync_data()?;
+		}
+		drop( bytes );
+		let work = |tx: &WriteTx| {
+			let ( _ , mut record ) = Self::find( tx , &from , id , Access::Write , false )?;
+			record.arrived.insert( number );
+			record.touched_at = Timestamp::now();
+			save( tx , id , &record )?;
+			Ok( record )
+		};
+		let answer =
+			|record: &Record| Json::object( [ ( "arrived" , ( record.arrived.len() as u64 ).into() ) ] );
+		self.change( call , &from , work , answer ).map( |( _ , json )| json )
+	}
+
+	/// Waits until nobody else writes this piece.
+	fn begin( &self , id: Uuid , number: u64 ) -> Writing<'_> {
+		let mut writing = self.writing.lock().unwrap_or_else( PoisonError::into_inner );
+		while !writing.insert( ( id , number ) ) {
+			writing = self.written.wait( writing ).unwrap_or_else( PoisonError::into_inner );
+		}
+		Writing { attached: self , piece: ( id , number ) }
+	}
+
+	/// Says which pieces are there of a file that is not finished.
+	fn arrived( self: &Arc<Self> , call: &mut Call , input: &Input ) -> Result<Json> {
+		let ( from , id ) = ( self.from( call )? , read_id( input , "file" )? );
+		from.instance.database.view( |tx| {
+			let ( _ , record ) = Self::find( tx , &from , id , Access::Read , false )?;
+			Ok( progress( id , &record ) )
+		} )
+	}
+
+	/// Makes a file count, once every piece is there.
+	fn finish( self: &Arc<Self> , call: &mut Call , input: &Input ) -> Result<Json> {
+		let ( from , id ) = ( self.from( call )? , read_id( input , "file" )? );
+		let work = |tx: &WriteTx| {
+			// The answer can have been lost.
+			if find( tx , id )?.is_some_and( |record| record.is_done ) {
+				return Self::find( tx , &from , id , Access::Write , true ).map( |_| Vec::new() );
+			}
+			let ( _ , mut record ) = Self::find( tx , &from , id , Access::Write , false )?;
+			let missing = record.pieces() - record.arrived.len() as u64;
+			if missing > 0 {
+				let failure = Failure::bad_file( "Some pieces of the file are missing." );
+				return Err( failure.with( "missing" , missing ).into() );
+			}
+			complete( tx , id , &mut record )
+		};
+		let ( gone , answer ) =
+			self.change( call , &from , work , |_| Json::object( [ ( "id" , id.into() ) ] ) )?;
+		unlink( &self.settings.data_dir , from.instance.id , &gone );
+		Ok( answer )
+	}
+
+	/// Makes a file of a lambda count.
+	fn keep_new( self: Arc<Self> , new: &mut FileWriter ) -> Result<Json> {
+		let from =
+			From { reach: &new.reach , instance: Arc::clone( &new.instance ) , is_lambda: true };
+		new.info.size = new.record.size;
+		let sealed = seal_file_info( &new.key , new.id , new.info.write().as_bytes() );
+		let ( id , size ) = ( new.id , new.record.size );
+		let database = &from.instance.database;
+		let _turn = database
+			.turn( from.reach.ending.asker() , LONGEST_WAIT )
+			.ok_or_else( Failure::no_room )?;
+		let ( gone , answer ) = database.update( |tx| {
+			let _going = from.reach.ending.hold().ok_or_else( Failure::key_expired )?;
+			let ( holder , mut record ) = Self::find( tx , &from , id , Access::Write , false )?;
+			if self.room_of( tx , from.reach , id )?.is_some_and( |room| size > room ) {
+				return Err( Failure::storage_full( self.settings.storage ).into() );
+			}
+			record.size = size;
+			record.info = URL_SAFE_NO_PAD.encode( &sealed );
+			let gone = complete( tx , id , &mut record )?;
+			let files = holder.files_key( &from.instance , from.reach )?;
+			let answer = self.show( tx , &from , &holder , files.as_ref() , ( id , &record ) )?;
+			Ok( ( gone , answer ) )
+		} )?;
+		unlink( &self.settings.data_dir , new.instance.id , &gone );
+		Ok( answer )
+	}
+
+	/// Forgets a file of a lambda that did not come whole.
+	fn drop_new( &self , instance: &Instance , id: Uuid ) {
+		let dropped = instance.database.update( |tx| match find( tx , id )? {
+			Some( record ) if !record.is_done => remove( tx , id , &record ) ,
+			_ => Ok( Vec::new() ) ,
+		} );
+		match dropped {
+			Ok( gone ) => unlink( &self.settings.data_dir , instance.id , &gone ) ,
+			Err( error ) => log!( "[error] a file that did not come whole: {error:#}" ) ,
+		}
+	}
+
+	fn cancel( self: &Arc<Self> , call: &mut Call , input: &Input ) -> Result<Json> {
+		self.remove( call , input , false )
+	}
+
+	fn delete( self: &Arc<Self> , call: &mut Call , input: &Input ) -> Result<Json> {
+		self.remove( call , input , true )
+	}
+
+	fn remove( &self , call: &Call , input: &Input , is_done: bool ) -> Result<Json> {
+		let ( from , id ) = ( self.from( call )? , read_id( input , "file" )? );
+		let work = |tx: &WriteTx| {
+			let ( _ , record ) = Self::find( tx , &from , id , Access::Write , is_done )?;
+			remove( tx , id , &record )
+		};
+		let ( gone , answer ) =
+			self.change( call , &from , work , |_| Json::object( [ ( "id" , id.into() ) ] ) )?;
+		unlink( &self.settings.data_dir , from.instance.id , &gone );
+		Ok( answer )
+	}
+
+	/// Gives a page one sealed piece of a file, and a lambda what opens all of it.
+	fn read( self: &Arc<Self> , call: &mut Call , input: &Input ) -> Result<Json> {
+		if call.came_beside.is_none() {
+			let message = "The contents of a file do not come with this kind of request.";
+			return Err( Failure::not_supported( message ).into() );
+		}
+		let ( from , id ) = ( self.from( call )? , read_id( input , "file" )? );
+		let ( holder , record ) =
+			from.instance.database.view( |tx| Self::find( tx , &from , id , Access::Read , true ) )?;
+		if !from.is_lambda {
+			let number = input.optional_number( "piece" )?.ok_or_else( || missing( "piece" ) )?;
+			if number >= record.pieces() {
+				return Err( Failure::bad_file( "The file has no such piece." ).into() );
+			}
+			let mut held = Held::of( Share::Answers );
+			let size = usize::try_from( record.length_of( number ) )? + BODY_GROWS;
+			if !held.grow( size ) {
+				return Err( Failure::no_room().into() );
+			}
+			let bytes = read_sealed( &self.open( &from.instance , id )? , &record , number )?;
+			call.gives_beside = Some( Beside::Piece( HeldBytes { bytes , held: Some( held ) } ) );
+			return Ok( Json::object( [ ( "id" , id.into() ) , ( "piece" , number.into() ) ] ) );
+		}
+		// Which copy it is, if the caller wants a small one.
+		let ( id , record ) = match input.optional_text( "copy" )? {
+			None => ( id , record ) ,
+			Some( name ) => {
+				check_copy( name )?;
+				match record.copies.get( name ) {
+					None => ( id , record ) ,
+					Some( copy ) => {
+						let find = |tx: &Tx| Self::find( tx , &from , *copy , Access::Read , true );
+						( *copy , from.instance.database.view( find )?.1 )
+					}
+				}
+			}
+		};
+		let files = holder.files_key( &from.instance , from.reach )?.context( "the key for files" )?;
+		let key = key_of( &files , id , &record )?;
+		let answer = from
+			.instance
+			.database
+			.view( |tx| self.show( tx , &from , &holder , Some( &files ) , ( id , &record ) ) )?;
+		let file = self.open( &from.instance , id )?;
+		let reader = FileReader { file , key , id , record , ending: from.reach.ending.clone() };
+		call.gives_beside = Some( Beside::Reader( Box::new( reader ) ) );
+		Ok( answer )
+	}
+
+	fn details( self: &Arc<Self> , call: &mut Call , input: &Input ) -> Result<Json> {
+		let ( from , id ) = ( self.from( call )? , read_id( input , "file" )? );
+		from.instance.database.view( |tx| {
+			let ( holder , record ) = Self::find( tx , &from , id , Access::Read , true )?;
+			let files = self.key_to_show( &from , &holder )?;
+			self.show( tx , &from , &holder , files.as_ref() , ( id , &record ) )
+		} )
+	}
+
+	/// Gives the files of a doc, but not the small copies by themselves. A page can also ask for
+	/// those that are not finished.
+	fn list( self: &Arc<Self> , call: &mut Call , input: &Input ) -> Result<Json> {
+		let from = self.from( call )?;
+		let is_done = !input.flag( "unfinished" )?;
+		let mut after =
+			input.value( "after" ).is_some().then( || read_id( input , "after" ) ).transpose()?;
+		from.instance.database.view( |tx| {
+			let holder = Holder::named( tx , &from.instance , from.reach , input , Access::Read )?;
+			let files = self.key_to_show( &from , &holder )?;
+			let mut items = Vec::new();
+			loop {
+				let found = of_doc( tx , ( holder.collection.id , holder.doc ) , after , STEP )?;
+				let is_end = found.len() < STEP;
+				for id in found {
+					after = Some( id );
+					let record =
+						find( tx , id )?.context( "a doc has a file that is not there" )?;
+					if record.is_done != is_done || record.copy_of.is_some() {
+						continue;
+					}
+					let shown =
+						self.show( tx , &from , &holder , files.as_ref() , ( id , &record ) )?;
+					call.hold( &shown , shown.texts() as u64 )?;
+					items.push( shown );
+				}
+				if is_end || items.len() >= STEP {
+					let after = after.filter( |_| !is_end ).map( |id| ( "after" , id.into() ) );
+					let items = ( "items" , Json::List( items ) );
+					return Ok( Json::object( [ items ].into_iter().chain( after ) ) );
+				}
+			}
+		} )
+	}
+
+	/// The key for the files of a doc, if the caller gets anything that only it opens.
+	fn key_to_show( &self , from: &From<'_> , holder: &Holder ) -> Result<Option<FilesKey>> {
+		if holder.is_sealed() && !from.is_lambda {
+			return Ok( None );
+		}
+		holder.files_key( &from.instance , from.reach )
+	}
+
+	/// How a caller sees a file. A lambda gets what is known of it. A page gets that sealed, with
+	/// the file's key: wrapped if the host does not know it.
+	fn show(
+		&self ,
+		tx: &Tx ,
+		from: &From<'_> ,
+		holder: &Holder ,
+		files: Option<&FilesKey> ,
+		( id , record ): ( Uuid , &Record ) ,
+	) -> Result<Json> {
+		let part = |id: Uuid , record: &Record| -> Result<Vec<( &'static str , Json )>> {
+			let mut parts = vec![ ( "id" , id.into() ) , ( "size" , record.size.into() ) ];
+			if from.is_lambda {
+				let key = key_of( files.context( "the key for files" )? , id , record )?;
+				let info = open_info( &key , id , record )?;
+				parts.extend( [ ( "name" , info.name.into() ) , ( "type" , info.kind.into() ) ] );
+				return Ok( parts );
+			}
+			parts.extend( [
+				( "piece" , record.piece.into() ) ,
+				( "info" , record.info.as_str().into() ) ,
+				match files {
+					None => ( "key" , record.key.as_str().into() ) ,
+					Some( files ) => ( "file_key" , key_of( files , id , record )?.reveal().into() ) ,
+				} ,
+			] );
+			Ok( parts )
+		};
+		let mut copies = BTreeMap::new();
+		for ( name , copy ) in &record.copies {
+			let found = find( tx , *copy )?.context( "a file has a copy that is not there" )?;
+			copies.insert( name.clone() , Json::object( part( *copy , &found )? ) );
+		}
+		let mut parts = part( id , record )?;
+		parts.extend( [
+			( "collection" , holder.collection.name.as_str().into() ) ,
+			( "doc" , holder.id().into() ) ,
+			( "created_at" , record.created_at.into() ) ,
+			( "copies" , Json::Object( copies ) ) ,
+		] );
+		Ok( Json::object( parts ) )
+	}
+
+	/// Gives a file another name. A page sends all that is known of it, sealed anew.
+	fn rename( self: &Arc<Self> , call: &mut Call , input: &Input ) -> Result<Json> {
+		let ( from , id ) = ( self.from( call )? , read_id( input , "file" )? );
+		let work = |tx: &WriteTx| {
+			let ( holder , mut record ) = Self::find( tx , &from , id , Access::Write , true )?;
+			let files = self.key_to_show( &from , &holder )?;
+			let key = files.map( |files| key_of( &files , id , &record ) ).transpose()?;
+			let sealed = if from.is_lambda {
+				let key = key.context( "the key for files" )?;
+				let mut info = open_info( &key , id , &record )?;
+				input.text( "name" )?.clone_into( &mut info.name );
+				info::check_name( &info.name )?;
+				seal_file_info( &key , id , info.write().as_bytes() )
+			} else {
+				let sealed = read_info( input )?;
+				if let Some( key ) = key {
+					check_info( &key , id , &sealed , Some( record.size ) )?;
+				}
+				sealed
+			};
+			record.info = URL_SAFE_NO_PAD.encode( sealed );
+			save( tx , id , &record )
+		};
+		self.change( call , &from , work , |()| Json::object( [ ( "id" , id.into() ) ] ) )
+			.map( |( () , json )| json )
+	}
+
+	/// Removes uploads to which nothing came for long, and bytes that no record names. Those are
+	/// left by a stop of the host, or by a check that was undone.
+	///
+	/// # Errors
+	///
+	/// Those of the disk.
+	pub fn sweep( &self , instance: &Instance ) -> Result<()> {
+		let folder = folder_of( &self.settings.data_dir , instance.id );
+		if !folder.exists() {
+			return Ok( () );
+		}
+		let oldest = Timestamp::now() - self.settings.uploads;
+		// No upload can begin before this is done, so whatever has no record now is left over.
+		instance.database.update( |tx| {
+			let mut known = HashSet::new();
+			for ( place , record ) in tx.all::<Record>( FILES )? {
+				let id = Uuid::from_slice( &place )?;
+				if record.is_done || record.touched_at >= oldest {
+					known.insert( id.to_string() );
+				} else {
+					remove( tx , id , &record )?;
+				}
+			}
+			for entry in fs::read_dir( &folder )? {
+				let entry = entry?;
+				let is_known =
+					entry.file_name().to_str().is_some_and( |name| known.contains( name ) );
+				if !is_known {
+					fs::remove_file( entry.path() )?;
+				}
+			}
+			Ok( () )
+		} )
+	}
+}
+
+/// Runs until the module is gone.
+fn sweep_often( attached: &Weak<Attached> , gone: &Receiver<()> ) {
+	loop {
+		if let Some( attached ) = attached.upgrade() {
+			for instance in attached.people.instances() {
+				if let Err( error ) = attached.sweep( &instance ) {
+					log!( "[error] old uploads: {error:#}" );
+				}
+			}
+		}
+		if !matches!( gone.recv_timeout( LOOK_FOR_OLD ) , Err( RecvTimeoutError::Timeout ) ) {
+			return;
+		}
+	}
+}
+
+/// One piece that is written. Another one of the same number can come when this goes.
+struct Writing<'a> {
+	attached: &'a Attached ,
+	piece: ( Uuid , u64 ) ,
+}
+
+impl Drop for Writing<'_> {
+	fn drop( &mut self ) {
+		let mut writing = self.attached.writing.lock().unwrap_or_else( PoisonError::into_inner );
+		writing.remove( &self.piece );
+		self.attached.written.notify_all();
+	}
+}
+
+/// Marks a file as finished. If it is a small copy, its original gets it, and the one that it
+/// had before is given.
+fn complete( tx: &WriteTx , id: Uuid , record: &mut Record ) -> Result<Vec<Uuid>> {
+	let mut gone = Vec::new();
+	( record.is_done , record.touched_at ) = ( true , Timestamp::now() );
+	record.arrived.clear();
+	if let Some( ( original , name ) ) = &record.copy_of {
+		let mut found = find( tx , *original )?.ok_or_else( Failure::no_file )?;
+		if let Some( old ) = found.copies.insert( name.clone() , id )
+			&& let Some( old_record ) = find( tx , old )?
+		{
+			save( tx , *original , &found )?;
+			gone = remove( tx , old , &old_record )?;
+		} else {
+			save( tx , *original , &found )?;
+		}
+	}
+	save( tx , id , record )?;
+	Ok( gone )
+}
+
+/// Checks that a small copy is one of a file of the same doc, and not of another copy.
+fn check_original( tx: &Tx , record: &Record ) -> Result<()> {
+	let Some( ( original , _ ) ) = &record.copy_of else { return Ok( () ) };
+	let found = find( tx , *original )?.filter( |found| {
+		( found.collection , found.doc ) == ( record.collection , record.doc )
+			&& found.copy_of.is_none()
+	} );
+	found.map( |_| () ).ok_or_else( || Failure::no_file().into() )
+}
+
+/// What a page needs to send the pieces of a file, or the rest of them.
+fn progress( id: Uuid , record: &Record ) -> Json {
+	let arrived = record.arrived.iter().map( |number| ( *number ).into() ).collect();
+	Json::object( [
+		( "id" , id.into() ) ,
+		( "piece" , record.piece.into() ) ,
+		( "pieces" , record.pieces().into() ) ,
+		( "arrived" , Json::List( arrived ) ) ,
+	] )
+}
+
+fn key_of( files: &FilesKey , id: Uuid , record: &Record ) -> Result<FileKey> {
+	let wrapped = URL_SAFE_NO_PAD.decode( &record.key )?;
+	unwrap_file_key( files , record.doc , id , &wrapped ).context( "the key of a file" )
+}
+
+fn open_info( key: &FileKey , id: Uuid , record: &Record ) -> Result<Info> {
+	let sealed = URL_SAFE_NO_PAD.decode( &record.info )?;
+	Ok( Info::read( &open_file_info( key , id , &sealed ).context( "what is known of a file" )? )? )
+}
+
+/// Checks what a shell says of a file whose key the host knows.
+fn check_info( key: &FileKey , id: Uuid , sealed: &[ u8 ] , size: Option<u64> ) -> Result<() , Failure> {
+	let wrong = || Failure::bad_input( "info" , "This does not describe the file." );
+	let info = Info::read( &open_file_info( key , id , sealed ).map_err( |_| wrong() )? )?;
+	size.is_none_or( |size| size == info.size ).then_some( () ).ok_or_else( wrong )
+}
+
+fn read_info( input: &Input ) -> Result<Vec<u8> , Failure> {
+	let info = read_bytes( input , "info" )?;
+	if ( BODY_GROWS..=LONGEST_INFO ).contains( &info.len() ) {
+		return Ok( info );
+	}
+	Err( Failure::bad_input( "info" , "This does not describe a file." ) )
+}
+
+/// Reads which file this is a small copy of, if it is one.
+fn read_copy( input: &Input ) -> Result<Option<( Uuid , String )> , Failure> {
+	if input.value( "copy_of" ).is_none() {
+		return Ok( None );
+	}
+	let name = input.text( "copy" )?;
+	check_copy( name )?;
+	Ok( Some( ( read_id( input , "copy_of" )? , name.to_owned() ) ) )
+}
+
+fn check_copy( name: &str ) -> Result<() , Failure> {
+	let wrong = || Failure::bad_input( "copy" , "A small copy is small or medium." );
+	COPIES.contains( &name ).then_some( () ).ok_or_else( wrong )
+}
+
+fn read_id( input: &Input , name: &str ) -> Result<Uuid , Failure> {
+	let wrong = |_| Failure::bad_input( name , &format!( "{name} must be a UUID in lowercase." ) );
+	input.text( name )?.parse().map_err( wrong )
+}
+
+fn missing( name: &str ) -> Failure {
+	Failure::bad_input( name , &format!( "{name} is missing." ) )
+}

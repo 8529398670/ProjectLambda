@@ -1,5 +1,5 @@
 collections:
   cards: write
   reports: read
-lambdas: [lambdas/echo, lambdas/play, lambdas/sleeper, lambdas/docs, lambdas/counter, lambdas/scratch, lambdas/out]
+lambdas: [lambdas/echo, lambdas/play, lambdas/sleeper, lambdas/docs, lambdas/counter, lambdas/scratch, lambdas/out, lambdas/files]
 allowed_hosts: [pictures.example.com]

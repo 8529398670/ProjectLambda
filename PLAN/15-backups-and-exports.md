@@ -4,7 +4,7 @@
 
 Every app now depends on one machine, so a full restore to a new machine must be a tested routine.
 
-- Backups go to Google Drive, encrypted, at least once a day. They use the nightly backup job that already runs on the EliteDesk. The place is a setting in the host’s `config.yaml` and can be swapped. They cover the databases, files, config, and a copy of every repo with its history, so no code is lost if a repo disappears from its Git host.
+- Backups go to Google Drive, encrypted, at least once a day. They use the nightly backup job that already runs on the EliteDesk. The place is a setting in the host’s `config.yaml` and can be swapped. They cover the databases, files, the live files of [public sites](21-outside-services.md#public-sites) and the updates that wait, config, and a copy of every repo with its history, so no code is lost if a repo disappears from its Git host.
 - secret.key is saved separately from the data when the host is [set up](23-operations.md#saving-the-keys), and never goes to Drive. Without it, host-sealed records cannot be opened.
 - [Throwaway data](09-data.md#throwaway-data) is left out, so a restore brings those collections back empty.
 - The default is to keep 7 daily, 4 weekly and 12 monthly backups. This can be changed in the config.
@@ -55,6 +55,7 @@ Every app can be exported to one file and imported again, on the same host or a 
 - The app’s own `config.yaml`, and its pages and lambdas with their UUIDs, aliases, `config.yaml` files, and code at the exact commit, with the shared folders they list.
 - The collections that those pages and lambdas list, or that those lambdas write, with their settings, docs, files, revisions, groups and shares. The person exporting picks one instance or all of them. An app owns no data, so the export screen lists these collections first and marks any that another app also uses.
 - Schedules, triggers and which always-on lambdas were on. All of them are imported switched off.
+- The settings and live files of its public sites, and the settings of its public endpoints. They are imported switched off and without their addresses, and the owner gives new ones.
 - Never sessions, API keys, sign-in links, or connected accounts and their keys. Secrets are left out and listed by name, so they can be entered again.
 
 **Two kinds of export**
@@ -98,6 +99,7 @@ Every app can also be packed to run by itself in Docker, on a machine that has n
 - **One container**, with a `config.yaml`, a `secret.key` and a data folder of its own. The first start is the usual [setup](23-operations.md#setting-up-the-host), with an owner of its own.
 - **It opens in the app.** `/` leads to the app, and there is no home screen. The app keeps its slug, so its paths stay the same (`/todo/card/...`).
 - **Its address** is written in its own `config.yaml`, and an [address the app has on the host](03-routes-and-addresses.md#an-apps-own-address) is not packed. It is a tunnel of its own, or `localhost` on the same machine, as for [the host](03-routes-and-addresses.md#reaching-the-host).
+- **Public sites and endpoints** are packed switched off and without their addresses. The site server is in the same container, as a user of its own that can read only the folder of the sites.
 - **Its data** starts empty, or comes from a [sealed export](#app-export-and-import) of the app. The two copies are separate from then on.
 - **It is frozen.** It watches no repo and does not update itself, security updates included. A newer version is a new file, started with the same settings and data folder.
 - **Backups** are up to whoever runs it. It can make exports, but the host’s nightly backup does not include it.

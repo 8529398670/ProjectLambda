@@ -11,7 +11,7 @@ use anyhow::{ Context as _ , Result , bail };
 
 use super::edit::{ self , New };
 use super::parse;
-use crate::files::write_over;
+use crate::disk::write_over;
 use crate::log;
 
 /// The new text is here until the file has all of it.

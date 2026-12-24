@@ -15,7 +15,7 @@ mod request;
 mod tests;
 
 pub use dispatcher::Dispatcher;
-pub use envelope::Envelope;
+pub use envelope::{ Beside , Envelope };
 pub use failure::Failure;
 pub use registry::{
 	Access , Call , Caller , Callers , Input , Kind , Limits , Reach , Registry , Run , SignedIn , Verb ,

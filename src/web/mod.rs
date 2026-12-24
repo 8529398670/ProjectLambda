@@ -2,6 +2,8 @@
 //! means is decided elsewhere.
 
 mod api;
+mod body;
+mod contents;
 mod files;
 mod headers;
 mod health;
@@ -20,7 +22,6 @@ use std::sync::{ Arc , Mutex , PoisonError };
 use std::time::{ Duration , Instant };
 
 use bytes::Bytes;
-use http_body_util::Full;
 use hyper::body::Incoming;
 use hyper::header::{ ALLOW , CONTENT_TYPE , HOST , HeaderValue , RETRY_AFTER };
 use hyper::server::conn::http1;
@@ -46,12 +47,13 @@ use crate::outside::Hosts;
 use crate::releases::Engine;
 use crate::room::Part;
 use crate::wire::{ Dispatcher , Failure , Site };
+use body::Body;
 use files::Page;
 use headers::{ PathKind , kind_of , set_headers };
 use limits::{ Limits , visitor_of };
 use listener::Listener;
 
-type Response = hyper::Response<Full<Bytes>>;
+type Response = hyper::Response<Body>;
 
 /// Leaves room for the cookies of other sites on the domain.
 const HEADER_LIMIT: usize = 16 * 1024;
@@ -170,7 +172,7 @@ impl Server {
 			// Whoever watches the host asks for it by its number.
 			_ if !is_known && path != health::PATH => plain( StatusCode::NOT_FOUND ) ,
 			// Only a sealed answer is believed there, so it gives one of its own.
-			_ if path == sealed::SEALED_PATH => {
+			_ if path == sealed::SEALED_PATH || path == sealed::BYTES_PATH => {
 				self.clone().sealed( visitor , wait , site.clone() , request ).await
 			}
 			Some( failure ) if is_api || path == sealed::CONNECT_PATH => api::failed( failure ) ,
@@ -318,7 +320,7 @@ async fn serve<From: Listener , Answer>(
 }
 
 fn text( status: StatusCode , body: &'static str ) -> Response {
-	let mut response = Response::new( Full::new( Bytes::from_static( body.as_bytes() ) ) );
+	let mut response = Response::new( Bytes::from_static( body.as_bytes() ).into() );
 	*response.status_mut() = status;
 	let kind = HeaderValue::from_static( "text/plain; charset=utf-8" );
 	response.headers_mut().insert( CONTENT_TYPE , kind );

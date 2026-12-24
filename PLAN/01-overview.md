@@ -24,5 +24,6 @@ Each piece is isolated, so it can be reused.
 - **Lambda**: stands alone. It does not know which pages or apps use it.
 - **UI page**: stands alone. It happens to call some lambdas.
 - **App**: a name, an icon, a slug (its place in the host’s address, such as `/todo`), an address of its own if the owner wants one, and a list of pages and lambdas. It is set up once, owns nothing and runs nothing by itself. The same page or lambda can be in several apps.
+- **Public site**: frozen files that a lambda builds and anyone can open, at an address of its own. It belongs to an app (see [Public sites](21-outside-services.md#public-sites)).
 - **Collection**: a named set of docs and files, such as all the cards in a todo app. It stands alone too, so several apps can use the same data (see [Collections and queries](09-data.md#collections-and-queries)).
 - **Instance**: one set of people with their own walled-off data, such as a lab or a family. The same app can serve several, and none sees another’s data (see [People and permissions](07-people-and-permissions.md#instances-and-groups)).

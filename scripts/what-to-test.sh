@@ -26,6 +26,7 @@ if touches '^shell/|^lib/|^src/(web|wire|people|connection|encryption|main\.rs)|
 else
 	! touches '^src/(docs|query|store|room)|^tests/browser/repo/' \
 		|| specs+=( docs query fields sealed keyed readable )
+	! touches '^src/(attached|disk|docs|room)|^tests/browser/files\.js$|^src/web/contents' || specs+=( files filesreadable )
 	! touches '^src/(lambdas|sandboxes|runner|pieces|releases|repos|keys)|^src/web/lambdas' || specs+=( keyed readable )
 	! touches '^src/outside/hosts' || specs+=( outside )
 	! touches '^src/apps|^src/pieces' || specs+=( owner )

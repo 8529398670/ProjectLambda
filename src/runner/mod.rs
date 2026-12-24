@@ -146,6 +146,15 @@ pub trait Runner: Send + Sync {
 	/// Says what is needed from now on.
 	fn keep( &self , _: Kept ) {}
 
+	/// Deletes every image and cache that nothing needs.
+	///
+	/// # Errors
+	///
+	/// Those of the runner.
+	fn drop_old( &self ) -> Result<()> {
+		Ok( () )
+	}
+
 	/// Whether an image is there.
 	fn has_image( &self , _: Uuid ) -> bool {
 		false

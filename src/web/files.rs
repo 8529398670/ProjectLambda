@@ -7,7 +7,6 @@ use anyhow::{ Context as _ , Result };
 use bytes::Bytes;
 use flate2::Compression;
 use flate2::write::GzEncoder;
-use http_body_util::Full;
 use hyper::header::{
 	ACCEPT_ENCODING , CONTENT_ENCODING , CONTENT_TYPE , ETAG , HeaderName , HeaderValue , IF_NONE_MATCH ,
 	VARY ,
@@ -236,7 +235,7 @@ impl File {
 
 	fn send( &self , asked: &HeaderMap ) -> Response {
 		let packed = self.packed.as_ref().filter( |_| takes_gzip( asked ) );
-		let mut response = Response::new( Full::new( packed.unwrap_or( &self.body ).clone() ) );
+		let mut response = Response::new( packed.unwrap_or( &self.body ).clone().into() );
 		let headers = response.headers_mut();
 		headers.insert( CONTENT_TYPE , HeaderValue::from_static( self.kind ) );
 		if self.packed.is_some() {

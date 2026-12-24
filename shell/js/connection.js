@@ -50,13 +50,14 @@ const Connection = {
 	},
 
 	// send gives the envelope that answers a request. The request is never done twice,
-	// even if it had to be sent again.
-	async send( { verb , key } , body ) {
+	// even if it had to be sent again. `beside` has bytes that go along, which are sealed
+	// already. Then the envelope has those that came back.
+	async send( { verb , key } , body , beside = null ) {
 		const bytes = Crypt.utf8( body );
 		let attempt = null;
 		try {
 			for ( let left = this.TRIES; left > 0; left-- ) {
-				const rider = attempt ? null : this.rider( verb , body , bytes );
+				const rider = attempt || beside ? null : this.rider( verb , body , bytes );
 				const connection = await this.ready( rider );
 				if ( rider?.answer ) return rider.answer;
 				attempt ??= rider?.attempt;
@@ -74,7 +75,7 @@ const Connection = {
 				}
 				this.settle( attempt );
 				attempt = this.attempt( connection );
-				const answer = await this.exchange( attempt , bytes );
+				const answer = await this.exchange( attempt , bytes , beside );
 				if ( answer ) return answer;
 				this.end( connection );
 			}
@@ -108,15 +109,33 @@ const Connection = {
 	// exchange sends one message and gives the envelope that answers it, or null if
 	// the connection is said to have ended. Anyone in between can say that, so it only
 	// leads to a new connection.
-	async exchange( { connection , number } , bytes ) {
+	async exchange( { connection , number } , bytes , beside = null ) {
 		const { id , keys } = connection;
 		const sealed = Crypt.seal( keys.toHost , "wire.to-host" , [ id , number ] , bytes );
-		const answer = await this.post( "/_host/sealed" , Crypt.join( Crypt.uuid( id ) , Crypt.number( number ) , sealed ) );
+		const message = Crypt.join( Crypt.uuid( id ) , Crypt.number( number ) , sealed );
+		const answer = await ( beside ? this.post( "/_host/sealed-bytes" , this.pack( message , beside ) ) : this.post( "/_host/sealed" , message ) );
 		let envelope = null;
-		try { envelope = this.parse( Crypt.open( keys.toShell , "wire.to-shell" , [ id , number ] , answer.bytes ) ); } catch {}
+		try {
+			const [ sealed , more ] = beside ? this.unpack( answer.bytes ) : [ answer.bytes ];
+			envelope = this.parse( Crypt.open( keys.toShell , "wire.to-shell" , [ id , number ] , sealed ) );
+			if ( envelope && beside ) envelope.beside = more;
+		} catch {}
 		if ( envelope ) return envelope;
 		if ( this.parse( answer.bytes )?.error?.code === "connection_ended" ) return null;
 		return this.unreachable( answer.status );
+	},
+
+	// pack puts bytes after a message, with the length of the message in front.
+	pack( message , beside ) {
+		const length = new Uint8Array( 4 );
+		new DataView( length.buffer ).setUint32( 0 , message.length );
+		return Crypt.join( length , message , beside );
+	},
+
+	// unpack takes the two apart again.
+	unpack( bytes ) {
+		const end = 4 + new DataView( bytes.buffer , bytes.byteOffset ).getUint32( 0 );
+		return [ bytes.subarray( 4 , end ) , bytes.subarray( end ) ];
 	},
 
 	// parse gives the envelope in some bytes, or null.

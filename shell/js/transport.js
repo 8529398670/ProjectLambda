@@ -26,8 +26,8 @@ const Transport = {
 	},
 
 	// ask sends a request and always gives an envelope. When the host did not
-	// answer, it is one made here.
-	async ask( request ) {
+	// answer, it is one made here. `beside` has bytes for the host to go along with it.
+	async ask( request , beside ) {
 		request = { ...request , request_id: this.newId() };
 		let body;
 		try {
@@ -35,7 +35,7 @@ const Transport = {
 		} catch {
 			return this.failed( 400 , "bad_request" , "This cannot be written as JSON." );
 		}
-		return Connection.send( request , body );
+		return Connection.send( request , body , beside );
 	},
 
 	// expect says which host a link is for, by the fingerprint in it.

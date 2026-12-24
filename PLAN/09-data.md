@@ -47,7 +47,7 @@ Changing a default affects only docs made afterwards, except that [encryption](1
 Some data has rules that only code can keep, such as a game board, a balance or a payment status. If people could change those docs directly, they could skip the rules. So a collection’s settings can list the lambdas that write it, under `written_by`.
 
 - **People can only read.** Only the listed lambdas can make, change, share or delete a doc there, whoever called them. The host refuses everyone else, the owner included, whether it comes from a page, an API key or a connector. A page that uses the collection lists it as `read`.
-- **The lambda keeps the rules.** The host tells it who is calling and with which role, and it has to refuse what they may not do. A call started by a viewer or a view link still changes nothing.
+- **The lambda keeps the rules.** The host tells it who is calling and with which role, and it has to refuse what they may not do. A call started by a viewer or a view link still changes nothing. One from a [public endpoint](21-outside-services.md#public-endpoints) has nobody behind it, and reaches the collection only if the owner ticked it for that endpoint.
 - **Who sees each doc**: the lambda decides when it makes the doc, and can change it later. It can name any person or group in the instance, everyone, or nobody. A doc that nobody sees can be opened only by the listed lambdas, like the cards still in the deck.
 - **A doc belongs to the collection, not to a person.** Removing someone does not touch it, and it counts toward the collection’s own storage limit. Whoever manages the collection can bring one back from the trash, without being able to read it.
 - **Who picks the lambdas**: whoever manages the collection, on the host’s screen or by API. Nothing in a repo can add one. If a listed lambda is removed, the docs stay readable and the manager can pick another. A lambda that runs [on a person’s computer](20-on-your-computer.md#what-the-host-does-not-trust-it-with) cannot be listed, because that person could skip its rules.
@@ -80,15 +80,15 @@ In a throwaway collection:
 
 ## Files
 
-There is one kind of file, whatever its size. A file has its own key and never changes after it is uploaded, so a new picture is a new file. It is either attached to a doc or on its own.
+There is one kind of file, whatever its size. A file has its own key and never changes after it is uploaded, so a new picture is a new file. Its ID follows from its key, so a dishonest host cannot pass off another file. It is either attached to a doc or on its own.
 
 - **Attached to a doc**: the file follows the doc. Whoever can open the doc can open the file, through a share, a group or a view link, with nothing more to set. It is end-to-end when the doc is.
 - **Keys**: a doc with files has one more key, which wraps the keys of its files. The doc’s own key wraps that one, so a new doc key means one more thing to wrap, not one for each file.
 - **Deleting and restoring**: the file goes to the trash with its doc, and comes back with it.
 - **Old copies**: a file stays as long as any kept copy of the doc still uses it, or an action that can still be undone needs it, so undo never brings back a broken picture.
 - **Name**: the name is kept beside the contents, so a file can be renamed without a new upload. The name of an end-to-end file is sealed like its contents.
-- **Small copies of pictures**: when a page uploads a picture, the client library first makes two smaller ones in the browser, 512 and 2,048 pixels on the longest side, turned the right way up. `get` can ask for `small` or `medium`, so a grid of photos loads quickly. They have their own keys, wrapped by the file’s key, so this works for end-to-end files too, and the host never has to open a picture. A script or lambda can send its own small copies with the upload. If there is none, because the browser could not read the picture or nothing was sent, `get` returns the original and says so.
-- **Never run as a page**: the host sends every file as a download, never as a web page, so an uploaded HTML file cannot run as part of the app. A page can still show pictures and videos, because showing them runs nothing.
+- **Small copies of pictures**: when a page uploads a picture, the client library first makes two smaller ones in the browser, 512 and 2,048 pixels on the longest side, turned the right way up. `get` can ask for `small` or `medium`, so a grid of photos loads quickly. They are files of their own, with their own keys, and what is sealed in them says of which file they are. So this works for end-to-end files too, and the host never has to open a picture. A script or lambda can send its own small copies with the upload. If there is none, because the browser could not read the picture or nothing was sent, `get` returns the original and says so.
+- **Never run as a page**: the host sends every file as a download, never as a web page, so an uploaded HTML file cannot run as part of the app. A page can still show pictures and videos, because showing them runs nothing. Publishing a file on a [public site](21-outside-services.md#public-sites) makes a copy there, at another address, and changes nothing here.
 - **On its own**: the file has its own owner and sharing, like a doc.
 - Which doc a file is attached to is routing metadata, so the host can see it even when both are end-to-end.
 

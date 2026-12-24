@@ -2,14 +2,15 @@
 //! pages and lambdas. `main.rs` puts these together.
 
 pub mod apps;
+pub mod attached;
 pub mod check;
 pub mod collections;
 pub mod config;
 pub mod connection;
 pub mod control;
+pub mod disk;
 pub mod docs;
 pub mod encryption;
-pub mod files;
 pub mod indexes;
 pub mod json;
 pub mod keys;

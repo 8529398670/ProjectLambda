@@ -34,13 +34,18 @@ const Docs = {
 			const result = await this[ request.verb === "lambdas.call" ? "call" : "run" ]( page , { ...request , input } );
 			return "result" in result ? { status: 200 , request_id: Transport.newId() , result: result.result } : result.envelope;
 		} catch ( error ) {
-			if ( !( error instanceof HostError ) ) throw error;
-			if ( error.code === "docs_closed" ) this.showClosed( page );
-			const { status , code , message , source , details , retryAfter } = error;
-			return Transport.failed( status , code , message , { source , details , can_repeat: !changes || request.verb === "lambdas.call" , ...retryAfter ? { retry_after: retryAfter } : {} } );
+			return this.failed( page , error , !changes || request.verb === "lambdas.call" );
 		} finally {
 			this.writing -= changes;
 		}
+	},
+
+	// failed gives the envelope for something that went wrong.
+	failed( page , error , can_repeat ) {
+		if ( !( error instanceof HostError ) ) throw error;
+		if ( error.code === "docs_closed" ) this.showClosed( page );
+		const { status , code , message , source , details , retryAfter } = error;
+		return Transport.failed( status , code , message , { source , details , can_repeat , ...retryAfter ? { retry_after: retryAfter } : {} } );
 	},
 
 	// read takes an input as the host would read it.

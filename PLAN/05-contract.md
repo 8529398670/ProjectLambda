@@ -13,6 +13,7 @@ The host has one fixed set of verbs, like the sandbox runner, and no API version
 | Lambda → host | Schedules | make one for the caller, and list, change or delete the ones it made (see [Schedules and triggers](17-calls-and-jobs.md#schedules-and-triggers)) |
 | Lambda → host | People | who called me (user, name, picture, groups, role, time zone, instance), can I (permission check), look up users and groups, as far as the caller can see them |
 | Lambda → host | Other | get a secret, get a token or a key for a connected account, notify, log, report progress, save its place in a job, send a stream chunk, was I cancelled, publish to a channel, take, renew and release a lock. For an always-on lambda also: listen on a channel, and say it is still alive |
+| Lambda → host | Public sites | start an update, add a file, a part, a redirect or a file that is in the host, remove, finish now or at a set time, cancel, list what the site has and which updates wait, delete a page from the kept versions. Only for a [site](21-outside-services.md#public-sites) that lists it |
 | Lambda → helper | On a person’s computer only | list, read, write and delete files in an approved folder, send a request to an approved address, print, read a file from its own package (see [What it can touch](20-on-your-computer.md#what-it-can-touch)) |
 | Lambda → host | Sharing | share and unshare, only for docs in a [collection it writes](09-data.md#collections-that-only-lambdas-write) |
 | API key → host | Most of what a page has | the same doc, file, call, schedule, trigger, sharing, view link, drop box, group, live, history and notification verbs as a page, and who am I (see [API keys and scripts](#api-keys-and-scripts)) |
@@ -65,6 +66,7 @@ The wire format is the contract, not the client library. Every verb is one POST 
 - **File downloads and range reads**: a GET with the standard HTTP Range header, answered with raw bytes.
 - **File uploads**: a POST with the raw bytes. A small file goes whole, with its name and collection in headers. A piece of a bigger one carries its upload ID and piece number instead. Starting and finishing an upload in pieces are normal JSON verbs, and every answer uses the envelope.
 - **Incoming webhooks**: the request and answer follow the outside service’s format (see [Incoming webhooks](21-outside-services.md#incoming-webhooks)).
+- **Public endpoints**: the request and answer are plain HTTP, as for a webhook (see [Public endpoints](21-outside-services.md#public-endpoints)).
 - **Claude connectors**: these follow MCP, which is JSON-RPC (see [Claude connectors](21-outside-services.md#claude-connectors)).
 
 From the shell, all of this travels inside the [sealed connection](10-encryption.md#the-sealed-connection), the verb and the status code included, so only the host and the shell see which call it was. The format inside is the same. File bytes are sealed there too. Outside services, Claude connectors and plain scripts use the format as it is.

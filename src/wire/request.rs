@@ -54,6 +54,9 @@ impl Site {
 /// dispatcher knows nothing else about HTTP.
 pub struct Sent {
 	pub body: Vec<u8> ,
+	/// What came with it and is not JSON. There is nothing if the way it came has no place for
+	/// that.
+	pub beside: Option<Vec<u8>> ,
 	pub came: Came ,
 	/// The hash of the sealed connection it came through, if it did.
 	pub handshake: Option<[ u8; 32 ]> ,
@@ -83,6 +86,7 @@ impl Default for Sent {
 	fn default() -> Self {
 		Self {
 			body: Vec::new() ,
+			beside: None ,
 			came: Came::default() ,
 			handshake: None ,
 			site: Site::main( "https://lambda.example.com".to_owned() ) ,

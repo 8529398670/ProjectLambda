@@ -2,7 +2,7 @@
 
 ## Sign-in and session keys
 
-No page is public except through a view link or a send link. Signing in works as it does in ProjectPortal: open a link and press **Sign in**. That sets a permanent, secure, HttpOnly cookie, so it is needed once for each browser, until the browser is cleared. Browsers keep any cookie for 400 days at most, so the host renews it while it is in use.
+No page of an app is public except through a view link or a send link. A [public site](21-outside-services.md#public-sites) is not a page of an app: it is a set of finished files at an address of its own, with no shell and no sign-in. Signing in works as it does in ProjectPortal: open a link and press **Sign in**. That sets a permanent, secure, HttpOnly cookie, so it is needed once for each browser, until the browser is cleared. Browsers keep any cookie for 400 days at most, so the host renews it while it is in use.
 
 - **One cookie**: the host and every app share one address (see [One address](03-routes-and-addresses.md#one-address)), so one sign-in cookie covers them all. Only an app with an address of its own has its own cookie, and it gets that [by itself](#at-an-apps-own-address).
 - It is Secure, HttpOnly and SameSite=Lax, and uses the `__Host-` prefix, so browsers never share it with another site on the same domain or let one overwrite it. Every change needs a CSRF token, as in the webserver spec. Signing out or revoking the session ends it.
@@ -17,6 +17,7 @@ No page is public except through a view link or a send link. Signing in works as
 - **Send-link keys**: opening a send link trades its ID and secret for a short-lived key with no user behind it. It can only add entries to that one drop box, through that one page. It cannot read anything, or call lambdas.
 - **Call keys**: the host makes one for each lambda call (see [Calls](17-calls-and-jobs.md#calls)). It ends with the call.
 - **Hook, schedule and trigger keys**: the host makes one for each [incoming webhook](21-outside-services.md#incoming-webhooks), [schedule and trigger](17-calls-and-jobs.md#schedules-and-triggers). It never leaves the host.
+- **Endpoint keys**: the host makes one for each call to a [public endpoint](21-outside-services.md#public-endpoints), with nobody behind it. It reaches only what the owner ticked for that endpoint, ends with the call, and never leaves the host.
 - **Connector keys**: an API key that a person makes to connect Claude to one app, for one instance, or that the owner makes for [everything of theirs](21-outside-services.md#one-connector-for-everything).
 - **Helper keys**: each linked computer has one. It can only collect the jobs, packages and helper updates for the person who linked it, and send back results. Each job brings its own call key (see [Lambdas on your own computer](20-on-your-computer.md)).
 - API keys are `<scope>.<id>.<secret>`; the host stores only a hash of the secret. One can be allowed to [open end-to-end docs](10-encryption.md#keys-that-open-end-to-end-docs) while a call runs.

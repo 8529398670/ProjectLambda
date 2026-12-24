@@ -49,6 +49,8 @@ End-to-end is the default. A collection has to be host-readable when something m
 | Schedules, triggers and always-on lambdas | Only a schedule or trigger that runs on a [linked computer](20-on-your-computer.md#end-to-end-docs) | Yes |
 | Incoming webhooks | [Can add new docs](21-outside-services.md#adding-to-end-to-end-collections), but not read or change any | Yes |
 | [Collections that only lambdas write](09-data.md#collections-that-only-lambdas-write) | No | Yes |
+| Publishing on a [public site](21-outside-services.md#public-sites) | Yes, from a page, at once or [at a set time](21-outside-services.md#timed-posts-and-private-drafts). What is published can be read by anyone | Yes |
+| [Public endpoints](21-outside-services.md#public-endpoints) | Can add new docs, but not read or change any | Only in collections that only lambdas write |
 
 - **With [host escrow](#host-escrow) on**, every row works as in the host-readable column, and nothing has to be switched. What a connector or API key reaches still follows [`key_access`](#the-overall-pick).
 - **With the [overall pick](#the-overall-pick) on Most private**, no collection can be host-readable, and connectors and API keys open no docs.

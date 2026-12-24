@@ -10,6 +10,10 @@ const Crypt = {
 	sealed: {
 		"doc.body": [ "uuid" , "number" ],
 		"doc.key": [ "uuid" ],
+		"doc.files": [ "uuid" , "number" ],
+		"file.key": [ "uuid" , "uuid" ],
+		"file.info": [ "uuid" ],
+		"file.piece": [ "uuid" , "number" ],
 		"record": [ "text" , "zero" , "bytes" ],
 		"owner.key": [ "number" , "uuid" ],
 		"owner.link": [ "uuid" ],
@@ -427,6 +431,18 @@ const Crypt = {
 		this.needsToWork();
 		const parts = [ this.utf8( "doc.made" ) , new Uint8Array( 1 ) , this.uuid( action ) , this.uuid( collection ) , this.utf8( id ) ];
 		return this.uuidText( this.hash( null , ...parts ).slice( 0 , 16 ) );
+	},
+
+	// fileId gives the UUID of a file. It follows from the file's key, so nobody can pass off
+	// a file as another one.
+	fileId( key ) {
+		return this.uuidText( this.subkey( key , "file.id" ).slice( 0 , 16 ) );
+	},
+
+	// hashBytes stands for exactly these bytes.
+	hashBytes( bytes ) {
+		this.needsToWork();
+		return this.base64( this.hash( null , bytes ) );
 	},
 
 	// uuidText is the other way round from uuid.

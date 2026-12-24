@@ -16,8 +16,11 @@ use serde::{ Deserialize , Serialize };
 use super::build::{ Builder , Report , Settings };
 use super::record::{ self , Release , State };
 use crate::apps::Apps;
+use crate::attached::Attached;
 use crate::config::edit::New;
+use crate::config::units::{ MB , size_text };
 use crate::config::{ self , Hidden , Repo , Source };
+use crate::disk::Stage;
 use crate::docs::Docs;
 use crate::encryption::Uuid;
 use crate::json::Json;
@@ -53,6 +56,8 @@ pub struct Host {
 	pub apps: Arc<Apps> ,
 	pub lambdas: Arc<Lambdas> ,
 	pub docs: Arc<Docs> ,
+	/// The files that are attached to docs.
+	pub attached: Arc<Attached> ,
 	pub sandboxes: Arc<Sandboxes> ,
 	pub runner: Arc<dyn Runner> ,
 	pub logs: Arc<Logs> ,
@@ -113,6 +118,8 @@ pub( super ) struct Work {
 	pub report: Option<Report> ,
 	/// The images that were built again this night.
 	night: ( Option<Date> , HashSet<Uuid> ) ,
+	/// How much room there was on the disk the last time.
+	stage: Stage ,
 }
 
 /// What `host.db` has of a repo.
@@ -167,6 +174,7 @@ impl Engine {
 		let ( instance , account ) = host.people.test_user()?;
 		if instance.database.undo()? {
 			host.docs.forget( &instance );
+			host.attached.sweep( &instance )?;
 		}
 		let builder = Builder::new(
 			settings.clone() ,
@@ -187,6 +195,7 @@ impl Engine {
 			wanted: None ,
 			report: None ,
 			night: Default::default() ,
+			stage: Stage::Good ,
 		};
 		let engine = Self {
 			host ,
@@ -268,13 +277,37 @@ impl Engine {
 			work.is_due = false;
 		}
 		lock( &self.inbox ).done = asked;
-		if let Some( piece ) = self.old_image( &mut work , now )? {
+		self.look_at_disk( &mut work )?;
+		// A new image takes room before the old one goes.
+		if work.stage == Stage::Good
+			&& let Some( piece ) = self.old_image( &mut work , now )?
+		{
 			log!( "[releases] the image of {} is old, so it is built again" , piece.name );
 			self.rebuild( &mut work , &piece , true )?;
 			return Ok( Duration::ZERO );
 		}
 		let next = work.repos.next().map( |next| next.saturating_duration_since( Instant::now() ) );
 		Ok( next.unwrap_or( LONGEST_SLEEP ).min( LONGEST_SLEEP ) )
+	}
+
+	/// Gives back what nothing needs once there is little room left, and says so in the log.
+	fn look_at_disk( &self , work: &mut Work ) -> Result<()> {
+		let stage = self.settings.space.stage()?;
+		let was = std::mem::replace( &mut work.stage , stage );
+		if stage >= was {
+			return Ok( () );
+		}
+		let left = size_text( self.settings.space.left()? / MB * MB );
+		let what = match stage {
+			Stage::Low => "old images are deleted, and images are not built again by themselves" ,
+			Stage::OnlyDocs => "there are no new files and no builds" ,
+			_ => "nothing new can be saved" ,
+		};
+		log!( "[disk] warning: only {left} are left, so {what}" );
+		if let Err( error ) = self.host.runner.drop_old() {
+			log!( "[error] old images are still there: {error:#}" );
+		}
+		Ok( () )
 	}
 
 	/// Looks at the repos whose time has come.

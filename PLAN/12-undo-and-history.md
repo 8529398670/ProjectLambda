@@ -47,6 +47,7 @@ Some things are final. The library knows which ones, so a page can say so and as
 - signing out
 - moving a person to another instance, and [ending a mirror](14-copies-and-mirrors.md#ending-a-mirror)
 - a notification that was sent
+- an update of a public site, which has [versions of its own](21-outside-services.md#updating-a-site) to go back to
 - anything a lambda did outside the host, unless it has an [undo lambda](#actions-by-lambdas)
 
 ## Back and forward

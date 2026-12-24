@@ -18,7 +18,7 @@ use rustix::process::{ Pid , Signal , kill_process_group };
 use zeroize::Zeroizing;
 
 use super::snapshot::{ Entry , What };
-use crate::docs::space;
+use crate::disk::used;
 
 /// The longest that one run may take.
 const LONGEST: Duration = Duration::from_secs( 2 * 60 );
@@ -160,7 +160,7 @@ impl Git {
 
 	/// Files come and go while it runs, so one that cannot be read right now is no error.
 	fn is_too_large( &self ) -> bool {
-		space::used( &self.folder ).is_ok_and( |used| used > self.largest )
+		used( &self.folder ).is_ok_and( |used| used > self.largest )
 	}
 
 	/// Runs one that has to work, and gives what it wrote.

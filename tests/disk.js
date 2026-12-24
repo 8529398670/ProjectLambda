@@ -33,6 +33,7 @@ async function use( host , marker ) {
 	const { items } = await doc( "docs.query" , { where: { field: "note" , op: "is" , value: `${marker} 3` } , search: { text: marker , fields: [ "title" ] } } );
 	if ( items.length !== 1 ) throw new Error( "the docs were not saved" );
 	await call( host , page , marker , id );
+	await attach( host , page , marker , id );
 	// What goes wrong can end up in a log.
 	const failed = await doc( "docs.set" , { id: `${id}-none` , fields: { title: `${marker} 5` } } ).catch( ( error ) => error );
 	if ( !( failed instanceof Error ) ) throw new Error( "a doc was changed that is not there" );
@@ -61,6 +62,21 @@ async function call( host , page , marker , id ) {
 		const { error } = await run( "lambdas/play" , input );
 		if ( error?.code !== want ) throw new Error( `the lambda ended with ${error?.code}` );
 	}
+}
+
+// attach has the marker in a file, in its name and in its small copy. A page sends one, and a
+// lambda opens it and writes another.
+async function attach( host , page , marker , id ) {
+	const file = ( text ) => new File( [ `${marker} ${text} ` ] , `${marker} 18.txt` );
+	const use = ( verb , input ) => host.client.doc( page , verb , input );
+	const { id: kept } = await use( "files.put" , { collection: "cards" , doc: id , file: file( 16 ) , copies: { small: file( 17 ) } } );
+	const about = { collection: "cards" , doc: id , name: `${marker} 19` };
+	const { result , error } = await host.client.answer( page , { verb: "lambdas.call" , input: { lambda: "lambdas/files" , input: { steps: [ { get: kept } , { put: about , text: `${marker} 20 ` , times: 1000 } ] } , docs: [ { collection: "cards" , ids: [ id ] , change: true } ] } } );
+	if ( !result?.answers[ 0 ].text?.includes( marker ) || !result.answers[ 1 ].result ) throw new Error( `the lambda had no file: ${error?.message ?? JSON.stringify( result )}` );
+	await use( "files.rename" , { file: kept , name: `${marker} 21` } );
+	const { blob } = await use( "files.get" , { file: kept , size: "small" } );
+	const { items } = await use( "files.list" , { collection: "cards" , doc: id } );
+	if ( await blob.text() !== `${marker} 17 ` || items.map( ( { name } ) => name ).join() !== `${marker} 21,${marker} 19` ) throw new Error( "the files are not right" );
 }
 
 // open has a lambda open the secret and write it wherever it can.

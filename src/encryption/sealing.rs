@@ -3,7 +3,7 @@ use std::fmt;
 use chacha20poly1305::aead::{ Aead , Payload };
 use chacha20poly1305::{ KeyInit , XChaCha20Poly1305 , XNonce };
 
-use super::subkeys::{ DocKey , Key , MessageKey , RecordKey , WrapKey };
+use super::subkeys::{ DocKey , FileKey , FilesKey , Key , MessageKey , RecordKey , WrapKey };
 use super::{ KEY_SIZE , Uuid , random };
 
 // Every sealed value starts with one byte that names its algorithm. This list is
@@ -27,6 +27,10 @@ pub( super ) const LABEL_RECORD: &str = "record";
 pub( super ) const LABEL_DOC_BODY: &str = "doc.body";
 pub( super ) const LABEL_DOC_KEY: &str = "doc.key";
 pub( super ) const LABEL_ACCOUNT_DOC_KEY: &str = "doc.key.account";
+const LABEL_DOC_FILES: &str = "doc.files";
+const LABEL_FILE_KEY: &str = "file.key";
+const LABEL_FILE_INFO: &str = "file.info";
+const LABEL_FILE_PIECE: &str = "file.piece";
 
 /// The one answer for sealed bytes that do not open. Whether the key was wrong or
 /// the bytes were changed cannot be told apart.
@@ -88,9 +92,83 @@ pub fn wrap_doc_key( key: &WrapKey , doc: Uuid , doc_key: &DocKey ) -> Vec<u8> {
 ///
 /// If it was not wrapped with this key for this doc.
 pub fn unwrap_doc_key( key: &WrapKey , doc: Uuid , wrapped: &[ u8 ] ) -> Result<DocKey , CannotOpen> {
-	let raw = zeroize::Zeroizing::new( open( &key.0 , LABEL_DOC_KEY , doc.as_bytes() , wrapped )? );
-	let bytes = <[ u8; KEY_SIZE ]>::try_from( raw.as_slice() ).map_err( |_| CannotOpen )?;
-	Ok( DocKey( Key( bytes ) ) )
+	unwrap( &key.0 , LABEL_DOC_KEY , doc.as_bytes() , wrapped ).map( DocKey )
+}
+
+/// Seals the key for a doc's files with the doc's own key, for one revision of the doc.
+#[ must_use ]
+pub fn wrap_files_key( key: &DocKey , doc: Uuid , revision: u64 , files: &FilesKey ) -> Vec<u8> {
+	seal( &key.0 , random() , LABEL_DOC_FILES , &body_fields( doc , revision ) , &files.0.0 )
+}
+
+/// # Errors
+///
+/// If it was not wrapped with this key for this doc and revision.
+pub fn unwrap_files_key(
+	key: &DocKey ,
+	doc: Uuid ,
+	revision: u64 ,
+	wrapped: &[ u8 ] ,
+) -> Result<FilesKey , CannotOpen> {
+	unwrap( &key.0 , LABEL_DOC_FILES , &body_fields( doc , revision ) , wrapped ).map( FilesKey )
+}
+
+/// Seals the key of a file with the one for all files of its doc.
+#[ must_use ]
+pub fn wrap_file_key( key: &FilesKey , doc: Uuid , file: Uuid , own: &FileKey ) -> Vec<u8> {
+	seal( &key.0 , random() , LABEL_FILE_KEY , &file_key_fields( doc , file ) , &own.0.0 )
+}
+
+/// # Errors
+///
+/// If it was not wrapped with this key for this file of this doc.
+pub fn unwrap_file_key(
+	key: &FilesKey ,
+	doc: Uuid ,
+	file: Uuid ,
+	wrapped: &[ u8 ] ,
+) -> Result<FileKey , CannotOpen> {
+	unwrap( &key.0 , LABEL_FILE_KEY , &file_key_fields( doc , file ) , wrapped ).map( FileKey )
+}
+
+/// Seals what is known of a file besides its contents.
+#[ must_use ]
+pub fn seal_file_info( key: &FileKey , file: Uuid , info: &[ u8 ] ) -> Vec<u8> {
+	seal( &key.0 , random() , LABEL_FILE_INFO , file.as_bytes() , info )
+}
+
+/// # Errors
+///
+/// If it was not sealed with this key for this file.
+pub fn open_file_info( key: &FileKey , file: Uuid , sealed: &[ u8 ] ) -> Result<Vec<u8> , CannotOpen> {
+	open( &key.0 , LABEL_FILE_INFO , file.as_bytes() , sealed )
+}
+
+/// Seals one piece of a file. The first one has the number 0.
+#[ must_use ]
+pub fn seal_piece( key: &FileKey , file: Uuid , number: u64 , piece: &[ u8 ] ) -> Vec<u8> {
+	seal( &key.0 , random() , LABEL_FILE_PIECE , &body_fields( file , number ) , piece )
+}
+
+/// # Errors
+///
+/// If it was not sealed with this key as this piece of this file.
+pub fn open_piece(
+	key: &FileKey ,
+	file: Uuid ,
+	number: u64 ,
+	sealed: &[ u8 ] ,
+) -> Result<Vec<u8> , CannotOpen> {
+	open( &key.0 , LABEL_FILE_PIECE , &body_fields( file , number ) , sealed )
+}
+
+fn unwrap( key: &Key , label: &str , fields: &[ u8 ] , wrapped: &[ u8 ] ) -> Result<Key , CannotOpen> {
+	let raw = zeroize::Zeroizing::new( open( key , label , fields , wrapped )? );
+	<[ u8; KEY_SIZE ]>::try_from( raw.as_slice() ).map( Key ).map_err( |_| CannotOpen )
+}
+
+fn file_key_fields( doc: Uuid , file: Uuid ) -> Vec<u8> {
+	[ doc.as_bytes() , file.as_bytes() ].concat()
 }
 
 /// Which way a message on a sealed connection goes. Each has a key of its own.

@@ -5,7 +5,7 @@ use std::{ env , fs , io };
 use anyhow::{ Context as _ , Result , bail };
 
 use super::{ LAYOUT , load , load_secret , parse };
-use crate::files::write_new;
+use crate::disk::write_new;
 use crate::json::Json;
 use crate::yaml;
 

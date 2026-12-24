@@ -2,7 +2,7 @@ use std::sync::Arc;
 use std::time::{ Duration , Instant };
 
 use bytes::Bytes;
-use http_body_util::{ BodyExt as _ , Full };
+use http_body_util::BodyExt as _;
 use hyper::body::{ Body as _ , Incoming };
 use hyper::header::{
 	ALLOW , AUTHORIZATION , CONNECTION , CONTENT_TYPE , COOKIE , HeaderName , HeaderValue , ORIGIN ,
@@ -13,6 +13,7 @@ use hyper::{ HeaderMap , Method , Request , StatusCode };
 use tokio::task::spawn_blocking;
 use tokio::time::timeout;
 
+use super::body::Body;
 use super::{ Response , Server , set_retry };
 use crate::connection::{ PLACE_SIZE , STRANGER_SIZE };
 use crate::encryption::Uuid;
@@ -47,12 +48,13 @@ impl Server {
 		// Whatever says who sends it is refused here, so nobody needs more.
 		let most = self.settings.call_size.min( STRANGER_SIZE );
 		let limit = async |_: &[ u8 ]| ( most , Some( Held::of( Share::Strangers ) ) );
-		let ( parts , body , _held ) = match take( request , JSON , limit ).await {
+		let ( parts , body , _held ) = match take( request , JSON , Copies::Two , limit ).await {
 			Ok( taken ) => taken ,
 			Err( response ) => return *response ,
 		};
 		let sent = Sent {
 			body ,
+			beside: None ,
 			came: Came::Plain ,
 			handshake: None ,
 			site ,
@@ -106,16 +108,26 @@ impl Server {
 }
 
 /// How many bytes of a body are there before its limit is decided.
-const START: usize = PLACE_SIZE;
+const START: usize = PLACE_SIZE + 4;
 
 /// The biggest body, and what its memory is counted with. The smallest are not counted.
 pub( super ) type Limit = ( u64 , Option<Held> );
+
+/// How often a body is in memory while it is worked on.
+#[ derive( Clone , Copy , Debug ) ]
+pub( super ) enum Copies {
+	/// Nobody opens most of it.
+	One = 1 ,
+	/// As it came, and once it is opened.
+	Two = 2 ,
+}
 
 /// Reads a POST with one kind of body, or gives the answer to one that is not good. `limit`
 /// gets how the body starts. The body can be used as long as its memory is held.
 pub( super ) async fn take(
 	request: Request<Incoming> ,
 	wanted: &str ,
+	copies: Copies ,
 	limit: impl AsyncFnOnce( &[ u8 ] ) -> Limit ,
 ) -> Result<( Parts , Vec<u8> , Option<Held> ) , Box<Response>> {
 	// A browser asks with OPTIONS before it sends JSON to another site. That gets
@@ -132,7 +144,7 @@ pub( super ) async fn take(
 		return Err( failed( Failure::bad_request( &message ) ).into() );
 	}
 	let ( parts , body ) = request.into_parts();
-	match read_body( body , limit ).await {
+	match read_body( body , copies , limit ).await {
 		Ok( ( body , held ) ) => Ok( ( parts , body , held ) ) ,
 		Err( Unread { failure , hang_up } ) => {
 			let mut response = failed( failure );
@@ -174,6 +186,7 @@ struct Unread {
 /// unpacked, because it could be of any size inside.
 async fn read_body(
 	mut body: Incoming ,
+	copies: Copies ,
 	limit: impl AsyncFnOnce( &[ u8 ] ) -> Limit ,
 ) -> Result<( Vec<u8> , Option<Held> ) , Unread> {
 	let cut = || Unread {
@@ -199,9 +212,8 @@ async fn read_body(
 				let ( most , counted ) = decide( &whole ).await;
 				( limit , held , more ) = ( most , counted , whole.len() );
 			}
-			// There is a second copy once it is opened.
 			if let Some( held ) = &mut held {
-				has_room = has_room && ( size > limit || held.grow( 2 * more ) );
+				has_room = has_room && ( size > limit || held.grow( copies as usize * more ) );
 			}
 			if !has_room || size > limit {
 				( whole , held ) = ( Vec::new() , None );
@@ -251,8 +263,8 @@ pub( super ) fn write_cookie( https: bool , value: &str ) -> String {
 }
 
 /// Makes a body that holds its memory until it is sent.
-pub( super ) fn body_of( bytes: Vec<u8> , held: Option<Held> ) -> Full<Bytes> {
-	Full::new( Bytes::from_owner( HeldBytes { bytes , held } ) )
+pub( super ) fn body_of( bytes: Vec<u8> , held: Option<Held> ) -> Body {
+	Bytes::from_owner( HeldBytes { bytes , held } ).into()
 }
 
 pub( super ) fn send( mut envelope: Envelope ) -> Response {

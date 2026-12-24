@@ -142,7 +142,7 @@ function watch( pattern ) {
 		if ( typeof Connection !== "object" || window.broken !== undefined ) return;
 		window.broken = pattern;
 		const exchange = Connection.exchange;
-		Connection.exchange = function ( attempt , bytes ) {
+		Connection.exchange = function ( attempt , bytes , beside ) {
 			const request = JSON.parse( new TextDecoder().decode( bytes ) );
 			// The first one goes along with the opening.
 			const inside = request.verb === "connection.open" ? request.input.request : JSON.stringify( request );
@@ -150,7 +150,7 @@ function watch( pattern ) {
 			if ( inside && window.broken && new RegExp( window.broken ).test( JSON.parse( inside ).verb ) ) {
 				throw new NotConnected( Transport.failed( 0 , "offline" , Text.get( "errors.offline" ) , { source: "browser" } ) );
 			}
-			return exchange.call( this , attempt , bytes );
+			return exchange.call( this , attempt , bytes , beside );
 		};
 	};
 	if ( window !== top ) return;

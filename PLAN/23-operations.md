@@ -30,7 +30,7 @@ If someone may have seen `secret.key`, the owner replaces it with `host new-secr
 
 ## The host’s screens
 
-The host has one set of screens for everything outside the apps. Home is at `/`, and the others are under `/_host/`. Each person sees only the ones their role allows. Whatever a screen can do, the host’s API can do too. A screen for settings or keys edits the `config.yaml` they are in, so there is only one copy.
+The host has one set of screens for everything outside the apps. Home is at `/`, and the others are under `/_host/`. Each person sees only the ones their role allows. Whatever a screen can do, the host’s API can do too. The exceptions are what takes a device’s signature, and anything that makes something public. A screen for settings or keys edits the `config.yaml` they are in, so there is only one copy.
 
 | Screen | What it is for | Who sees it |
 | --- | --- | --- |
@@ -46,6 +46,7 @@ The host has one set of screens for everything outside the apps. Home is at `/`,
 | Apps | Set up, change, remove, import and export apps, and see [how much each is used](08-everyday-management.md#app-usage) | The owner |
 | Repos and releases | Add repos, see what is live, what failed and what is waiting, roll back, pin and rebuild | The owner |
 | Webhooks and services | Incoming webhooks, and the services people can connect to | The owner |
+| Public | Every [public site](21-outside-services.md#public-sites) and [public endpoint](21-outside-services.md#public-endpoints) in one list: its address, what it can reach, its last update and versions, how busy it is, and the switches that turn off one, every endpoint, or everything | The owner. Instance admins see the sites of their instance, and can go back to a version or turn one off |
 | Logs | Output and errors of every page and lambda, found by request ID, and [where slow lambdas spend their time](#slow-lambdas) | The owner |
 | Security | The [overall pick](10-encryption.md#the-overall-pick), its details, and the instances and people that differ | The owner |
 | Host | The host’s settings, instances, use of memory and disk, backups, alerts, and [announcements and maintenance](08-everyday-management.md#announcements-and-planned-maintenance) | The owner |
@@ -84,6 +85,7 @@ When a lambda had at least 100 calls in 7 days and usually takes longer than 300
 - Removing an app removes only its `config.yaml`. Its pages, lambdas and data stay, because another app may use them.
 - Each piece can be removed on its own. Removing a lambda stops its schedules, triggers and webhooks at once, and its always-on copies. Deleted docs and files go to the trash (see [How long things are kept](09-data.md#how-long-things-are-kept)).
 - If a lambda or page disappears from its repo, it stops being served, but its data is kept.
+- **Public sites and endpoints** go offline at once when their app, or the instance they are for, is removed. If only the lambda is gone, its endpoints stop, and a site stays up as it is with nobody to update it.
 - **Removing a collection**: the owner or an instance admin does it. The host first shows how many docs it has and which apps use it. The whole collection goes to the trash for 30 days, with its docs and files, and can be brought back as it was.
 - **Removing an instance**: only the owner does it. The host offers a sealed export first, and asks the owner to type the instance’s name. It is switched off at once: nobody can open it, and its schedules, triggers, webhooks and always-on lambdas stop. Its data and keys are kept for 30 days, so the owner can bring it back, and are then deleted for good. Someone who was only in that instance can no longer sign in.
 - Removing a person is covered in [Removing a user](07-people-and-permissions.md#removing-a-user).

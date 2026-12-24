@@ -1,16 +1,19 @@
 //! The docs of the collections: reading them, changing them, and who may do that.
 
 mod fields;
+mod holder;
 pub mod paths;
 mod permits;
 mod query;
 mod read;
 mod reader;
 mod sealed;
-pub( crate ) mod space;
 #[ cfg( test ) ]
 mod tests;
 mod write;
+
+pub( crate ) use holder::Holder;
+pub( crate ) use sealed::read_bytes;
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -25,12 +28,12 @@ use serde::{ Deserialize , Serialize };
 use self::fields::CHANGES;
 use self::sealed::Sealed;
 use crate::collections::{ Collection , Encryption };
+use crate::disk::Space;
 use crate::encryption::{ DocKey , Uuid , hash_doc_id , open_body , unwrap_doc_key };
 use crate::indexes::Memory;
 use crate::json::{ Json , NO_ROOM , Object };
 use crate::people::{ Instance , People };
 use crate::room::{ Held , Turns };
-use crate::runner::Runner;
 use crate::store::{ DOC_IDS , DOC_META , Tx };
 use crate::wire::{ Access , Call , Failure , Input , Kind , Limits , Reach , Registry , Verb };
 
@@ -43,10 +46,7 @@ const DEEPEST: usize = 100;
 #[ derive( Clone ) ]
 pub struct Settings {
 	pub data_dir: PathBuf ,
-	/// How much of the disk all data together can take, in bytes.
-	pub disk: u64 ,
-	/// What takes room in the part of the data folder that the host cannot look into.
-	pub runner: Arc<dyn Runner> ,
+	pub space: Space ,
 	pub limits: Limits ,
 	/// How long a call can open docs or save them. One that shows many stops there and says
 	/// where to go on.
@@ -89,6 +89,9 @@ struct Meta {
 	sealed: Option<Sealed> ,
 	/// The number of its last change in its collection.
 	change: u64 ,
+	/// The key for its files, wrapped with the doc's own key for this revision, in Base64url. A
+	/// doc has one since its first file.
+	files_key: Option<String> ,
 }
 
 impl Clock {
@@ -166,7 +169,6 @@ impl Docs {
 	}
 }
 
-/// Finds the collection that `input` names, if the key reaches it.
 /// Finds the collection that a request names, if its key reaches it.
 pub( crate ) fn collection(
 	reach: &Reach ,

@@ -23,8 +23,8 @@ use crate::encryption::{
 };
 use crate::json::Json;
 use crate::log;
-use crate::room::{ Held , Part , Seat , Share };
-use crate::wire::{ Came , Dispatcher , Envelope , Failure , Input , Sent , Site , not_read };
+use crate::room::{ Held , HeldBytes , Part , Seat , Share };
+use crate::wire::{ Beside , Came , Dispatcher , Envelope , Failure , Input , Sent , Site , not_read };
 use memory::{ Memory , State };
 
 /// The first byte of what opens a connection, which names this way of doing it.
@@ -56,6 +56,8 @@ pub struct Connections {
 pub struct Outside {
 	/// The address that it was sent to.
 	pub site: Site ,
+	/// A piece of a file, or nothing if the way it came has none.
+	pub beside: Option<Vec<u8>> ,
 	pub origin: Option<String> ,
 	pub cookie: String ,
 	pub browser: String ,
@@ -76,6 +78,8 @@ pub enum Answer {
 		set_cookie: Option<String> ,
 		/// The memory that the body takes.
 		held: Option<Held> ,
+		/// A piece of a file, sealed for the shell already.
+		piece: Option<HeldBytes> ,
 	} ,
 	/// There is no such connection, or not for this message. Nothing was done.
 	Ended ,
@@ -196,7 +200,11 @@ impl Connections {
 		let body = envelope.write();
 		let held = envelope.held;
 		let body = seal_message( &keys.to_shell , Way::ToShell , id , number , body.as_bytes() );
-		Some( Answer::Sealed { body , set_cookie: envelope.set_cookie , held } )
+		let piece = match envelope.beside {
+			Some( Beside::Piece( piece ) ) => Some( piece ) ,
+			_ => None ,
+		};
+		Some( Answer::Sealed { body , set_cookie: envelope.set_cookie , held , piece } )
 	}
 
 	/// Lets the dispatcher answer a request that came sealed.
@@ -209,6 +217,7 @@ impl Connections {
 	) -> Envelope {
 		self.dispatcher.answer( Sent {
 			body ,
+			beside: outside.beside ,
 			came: Came::Sealed( session ) ,
 			handshake: Some( keys.hash ) ,
 			site: outside.site ,
@@ -228,6 +237,7 @@ impl Connections {
 	fn open( &self , id: Uuid , keys: &ConnectionKeys , request: &[ u8 ] , outside: Outside ) -> Envelope {
 		let started = Instant::now();
 		let ( mut code , mut set_cookie , mut held ) = ( "-".to_owned() , None , None );
+		let mut beside = None;
 		let share = share_of( self.session_by( &outside.cookie , &outside.site ).is_some() );
 		let mut request_id = Uuid::random();
 		let outcome = read_opening( request , Held::within( share , outside.part.clone() ) ).and_then(
@@ -257,7 +267,8 @@ impl Connections {
 						self.pass_on( request.into_bytes() , session , keys , outside )
 					};
 					let written = Json::Text( envelope.write() );
-					( set_cookie , held ) = ( envelope.set_cookie , envelope.held );
+					( set_cookie , held , beside ) =
+						( envelope.set_cookie , envelope.held , envelope.beside );
 					written
 				} );
 				let mut answer = vec![
@@ -274,7 +285,7 @@ impl Connections {
 		if let Err( failure ) = &outcome {
 			code = failure.code.to_string();
 		}
-		let envelope = Envelope { request_id , outcome , set_cookie , held };
+		let envelope = Envelope { request_id , outcome , set_cookie , held , beside };
 		let took = started.elapsed().as_secs_f64() * 1000.0;
 		log!( "[call] {request_id} {OPEN} {} {code} {took:.1}ms" , envelope.status() );
 		envelope

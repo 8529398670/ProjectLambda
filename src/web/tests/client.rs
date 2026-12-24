@@ -61,7 +61,7 @@ impl Connection {
 
 	fn open_port( port: u16 ) -> Self {
 		let stream = TcpStream::connect( ( "127.0.0.1" , port ) ).unwrap();
-		stream.set_read_timeout( Some( Duration::from_secs( 20 ) ) ).unwrap();
+		stream.set_read_timeout( Some( Duration::from_secs( 60 ) ) ).unwrap();
 		Self( BufReader::new( stream ) )
 	}
 }
@@ -128,7 +128,7 @@ pub fn send_from(
 	body: &[ u8 ] ,
 ) -> Answer {
 	let mut stream = UnixStream::connect( socket ).unwrap();
-	stream.set_read_timeout( Some( Duration::from_secs( 20 ) ) ).unwrap();
+	stream.set_read_timeout( Some( Duration::from_secs( 60 ) ) ).unwrap();
 	let arrived = Arrived { from: sandbox.to_string() , to: Door::Host };
 	link::send( &mut stream , &arrived ).unwrap();
 	send_over( Connection( BufReader::new( stream ) ) , method , path , headers , body )

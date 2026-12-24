@@ -18,9 +18,9 @@ const ACTION: Uuid = Uuid( [ 31; 16 ] );
 const LATER: Uuid = Uuid( [ 32; 16 ] );
 
 /// Three docs that the lambda may change, may read, and gets no key for.
-struct Docs3 {
-	shell: Shell ,
-	keys: BTreeMap<Uuid , ( DocKey , String )> ,
+pub struct Docs3 {
+	pub shell: Shell ,
+	pub keys: BTreeMap<Uuid , ( DocKey , String )> ,
 }
 
 fn text( raw: &[ u8 ] ) -> String {
@@ -28,7 +28,7 @@ fn text( raw: &[ u8 ] ) -> String {
 }
 
 impl Docs3 {
-	fn new() -> Self {
+	pub fn new() -> Self {
 		let mut docs = Self { shell: Shell::new() , keys: BTreeMap::new() };
 		for ( id , doc , n ) in [ ( "a" , A , 1 ) , ( "b" , B , 2 ) , ( "c" , C , 3 ) ] {
 			let raw = [ doc.0[ 0 ]; 32 ];
@@ -136,7 +136,7 @@ impl Docs3 {
 	}
 
 	/// Starts a call with a good permit.
-	fn start( &self ) {
+	pub fn start( &self ) {
 		let keyed =
 			self.read( &self.sent( &self.permit( ACTION ) , &self.shell.key ) ).unwrap().unwrap();
 		*self.shell.host.given.lock().unwrap() = Some( Arc::new( keyed ) );

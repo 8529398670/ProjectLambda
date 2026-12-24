@@ -10,6 +10,7 @@ use tempfile::TempDir;
 use super::{ Builder , Images , Settings };
 use crate::config::tests::sandboxes;
 use crate::config::{ Builds , PeopleLimits };
+use crate::disk::Space;
 use crate::encryption::{ HostKeys , Key , Uuid };
 use crate::outside::Hosts;
 use crate::people::{ self , People };
@@ -20,6 +21,7 @@ use crate::sandboxes::Sandboxes;
 use crate::store::Database;
 
 const GB: u64 = 1_000_000_000;
+const MB: u64 = 1_000_000;
 
 type Step =
 	Box<dyn FnOnce( &Build , &mut dyn FnMut( &[ u8 ] ) , &mut dyn FnMut() -> bool ) -> Built + Send>;
@@ -85,7 +87,7 @@ impl Setup {
 		let people = Arc::new( People::open( people_settings , database , keys ).unwrap() );
 		let pretend = Arc::new( Pretend::default() );
 		let runner: Arc<dyn Runner> = pretend.clone();
-		let limits = PeopleLimits { memory: 4 * GB , cpu: 4 , running: 4 , queue: 4 };
+		let limits = PeopleLimits { memory: 4 * GB , cpu: 4 , running: 4 , queue: 4 , storage: GB };
 		let settings =
 			crate::config::Sandboxes { memory: 4 * GB , nested_memory: 0 , ..sandboxes() };
 		let shared = Arc::clone( &runner );
@@ -93,14 +95,20 @@ impl Setup {
 			Sandboxes::open( settings , limits , shared , Arc::clone( &people ) , &[] ).unwrap();
 		let mut hosts = Hosts::default();
 		hosts.add( "example.com" ).unwrap();
-		let builds =
-			Builds { hosts , time , download: 1000 , disk: 2 * GB , every: Duration::from_secs( 1 ) };
-		let builder = Builder::new( Settings { builds , data_dir , disk } , runner , sandboxes );
+		let builds = Builds {
+			hosts ,
+			time ,
+			download: 1000 ,
+			disk: 200 * MB ,
+			every: Duration::from_secs( 1 ) ,
+		};
+		let space = Space::new( &data_dir , disk , Arc::clone( &runner ) );
+		let builder = Builder::new( Settings { builds , data_dir , space } , runner , sandboxes );
 		Self { pretend , builder , pieces , people , _folder: folder }
 	}
 
 	fn usual() -> Self {
-		Self::new( Duration::from_secs( 60 ) , 100 * GB )
+		Self::new( Duration::from_secs( 60 ) , 4 * GB )
 	}
 
 	fn next(
@@ -131,7 +139,7 @@ impl Setup {
 fn what_comes_out_of_a_build() {
 	let setup = Setup::usual();
 	setup.next( |what , log , goes_on| {
-		assert_eq!( ( what.repo , what.memory , what.disk ) , ( "test" , GB , 2 * GB ) );
+		assert_eq!( ( what.repo , what.memory , what.disk ) , ( "test" , GB , 200 * MB ) );
 		log( b"one\x1b[31m\ntwo\r\n" );
 		assert!( goes_on() );
 		Built::Done( BTreeMap::new() )
@@ -172,7 +180,7 @@ fn a_bad_cache_is_left_out_once() {
 
 #[ test ]
 fn a_build_that_takes_too_long() {
-	let setup = Setup::new( Duration::from_millis( 50 ) , 100 * GB );
+	let setup = Setup::new( Duration::from_millis( 50 ) , 4 * GB );
 	setup.next( |_ , _ , goes_on| {
 		while goes_on() {
 			thread::sleep( Duration::from_millis( 5 ) );
@@ -185,8 +193,8 @@ fn a_build_that_takes_too_long() {
 
 #[ test ]
 fn there_has_to_be_room_on_the_disk() {
-	// Nine tenths of it are less than a build can take.
-	let setup = Setup::new( Duration::from_secs( 60 ) , 2 * GB );
+	// Without the last part, which is for docs, it is less than a build can take.
+	let setup = Setup::new( Duration::from_secs( 60 ) , 200 * MB );
 	let problem = setup.build().0.unwrap();
 	assert!( problem.contains( "no room" ) , "{problem}" );
 	assert!( setup.seen().is_empty() );

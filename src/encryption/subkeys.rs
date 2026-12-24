@@ -1,5 +1,7 @@
 use std::fmt;
 
+use base64::Engine as _;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use blake2::Blake2bMac;
 use blake2::digest::consts::U32;
 use blake2::digest::{ KeyInit , Mac };
@@ -92,6 +94,48 @@ impl DocKey {
 		let key = raw.as_slice().try_into().ok().map( |raw| Self( Key( raw ) ) );
 		raw.zeroize();
 		key
+	}
+}
+
+/// Wraps the keys of all files of one doc.
+#[ derive( Clone , Debug , PartialEq , Eq ) ]
+pub struct FilesKey( pub( super ) Key );
+
+impl FilesKey {
+	#[ must_use ]
+	pub fn random() -> Self {
+		Self( Key::random() )
+	}
+}
+
+/// Seals one file.
+#[ derive( Clone , Debug , PartialEq , Eq ) ]
+pub struct FileKey( pub( super ) Key );
+
+impl FileKey {
+	#[ must_use ]
+	pub fn random() -> Self {
+		Self( Key::random() )
+	}
+
+	/// Takes one that a device made. The bytes are wiped.
+	#[ must_use ]
+	pub fn read( raw: Vec<u8> ) -> Option<Self> {
+		DocKey::read( raw ).map( |key| Self( key.0 ) )
+	}
+
+	/// The key itself, in Base64url, for a device that may open the file.
+	#[ must_use ]
+	pub fn reveal( &self ) -> String {
+		URL_SAFE_NO_PAD.encode( self.0.0 )
+	}
+
+	/// The UUID of the file, which follows from its key. So nobody can pass off a file of
+	/// another key as this one.
+	#[ must_use ]
+	pub fn id( &self ) -> Uuid {
+		let whole = subkey( &self.0 , "file.id" , None );
+		Uuid( std::array::from_fn( |at| whole.0[ at ] ) )
 	}
 }
 

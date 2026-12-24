@@ -1,0 +1,374 @@
+// The files of a page. Each is sealed here in pieces, with a key of its own, before anything
+// goes to the host. The page only ever has the whole file, as a Blob.
+const Files = {
+	COPIES: [ "small" , "medium" ],
+	// How many pieces are on their way at once.
+	AT_ONCE: 3,
+	// For how long the same piece is sent or asked for again, in milliseconds.
+	TRY_FOR: 120_000,
+	WAIT: 500,
+	LONGEST_WAIT: 8000,
+	// How often a doc is looked at again that others change at the same time.
+	TRIES: 20,
+
+	// The files that this tab is sending. A second one that is the same does not get mixed up
+	// with it.
+	sending: new Set(),
+
+	// answer gives the envelope for a request of a page.
+	async answer( page , { verb , input } , tell ) {
+		const changes = [ "files.get" , "files.list" ].includes( verb ) ? 0 : 1;
+		Docs.writing += changes;
+		try {
+			if ( !Fields.isObject( input ) ) throw Docs.failure( 400 , "bad_request" , "The input must be an object." );
+			const result = await this[ verb.slice( "files.".length ) ]( page , input , tell );
+			return { status: 200 , request_id: Transport.newId() , result };
+		} catch ( error ) {
+			// Each of these can go again. What was sent of a file is not sent twice.
+			return Docs.failed( page , error , true );
+		} finally {
+			Docs.writing -= changes;
+		}
+	},
+
+	bad( file ) {
+		return new HostError( 500 , { code: "bad_file" , message: "The host gave a file that is not right." , source: "host" , details: { file: String( file ) } } );
+	},
+
+	// ask uses a verb of the host and gives its result.
+	async ask( page , verb , input , beside ) {
+		return ( await this.send( page , verb , input , beside ) ).result;
+	},
+
+	// send does it again and again after what passes, and gives the whole envelope.
+	async send( page , verb , input , beside ) {
+		const request = { verb , input , idempotency_key: Transport.newId() };
+		// Only this one is not the same when it is done twice.
+		if ( verb !== "files.delete" ) delete request.idempotency_key;
+		const end = Date.now() + this.TRY_FOR;
+		for ( let tried = 0; ; tried++ ) {
+			const envelope = await Page.send( page , request , beside );
+			if ( !envelope.error ) return envelope;
+			const wait = Math.max( ( envelope.error.retry_after ?? 0 ) * 1000 , Math.min( this.WAIT * 2 ** tried , this.LONGEST_WAIT ) * ( 0.75 + Math.random() / 2 ) );
+			if ( !this.isPassing( envelope , tried ) || Date.now() + wait > end || page !== Page.current ) throw new HostError( envelope.status , envelope.error );
+			await new Promise( ( resolve ) => { setTimeout( resolve , wait ); } );
+		}
+	},
+
+	isPassing( { status , error: { code , source } } , tried ) {
+		if ( source === "browser" ) return code === "unreachable" || code === "offline";
+		// A piece can arrive broken.
+		return status === 429 || status === 503 || code === "bad_file" && tried < 2;
+	},
+
+	// each does something for every number, a few at once. It ends once none of them runs any
+	// more, also after one that failed.
+	async each( numbers , work ) {
+		const left = [ ...numbers ];
+		const go = async () => {
+			try {
+				while ( left.length > 0 ) await work( left.shift() );
+			} finally {
+				left.length = 0;
+			}
+		};
+		const ends = await Promise.allSettled( Array.from( { length: this.AT_ONCE } , go ) );
+		const failed = ends.find( ( { status } ) => status === "rejected" );
+		if ( failed ) throw failed.reason;
+	},
+
+	// The doc of a file.
+
+	// place finds the doc that an input names, as the host has it now. `item` is null if the
+	// host can read the doc.
+	async place( page , input , writes ) {
+		const collection = Docs.collection( page , input , writes );
+		const id = Docs.checkId( Docs.text( input , "doc" ) , "doc" );
+		const place = { collection , id , copy: Docs.copy( page , collection ) , item: null };
+		if ( await Docs.isPlain( page , collection ) ) {
+			const { sealed } = await Docs.ask( page , "docs.get" , { collection: collection.name , id } );
+			if ( !sealed ) {
+				if ( writes ) await Docs.allow( page , collection );
+				return place;
+			}
+			place.copy.hasSealed = true;
+		}
+		await this.lookAgain( page , place );
+		if ( writes && !place.item ) await Docs.allow( page , collection );
+		return place;
+	},
+
+	async lookAgain( page , place ) {
+		const { collection , id , copy } = place;
+		await Docs.fetch( page , collection , [ id ] );
+		const doc = copy.find( id );
+		if ( !doc ) throw Docs.noDoc();
+		place.item = doc.item.sealed ? doc.item : null;
+	},
+
+	// keyOf opens the key of a file. For a doc that the host cannot read, only one counts that
+	// the doc's own key leads to.
+	keyOf( place , { id , key , file_key } ) {
+		try {
+			const files = place.item && place.copy.filesKeyOf( place.item );
+			if ( place.item ? !files : typeof file_key !== "string" ) throw new CannotOpen();
+			const opened = place.item ? Crypt.open( files , "file.key" , [ place.item.uuid , id ] , Crypt.fromBase64( key ) ) : Crypt.fromBase64( file_key );
+			if ( Crypt.fileId( opened ) !== id ) throw new CannotOpen();
+			return opened;
+		} catch ( error ) {
+			if ( error instanceof HostError ) throw error;
+			console.error( error );
+			throw this.bad( id );
+		}
+	},
+
+	// open gives what is known of a file, and its key.
+	open( place , item ) {
+		const key = this.keyOf( place , item );
+		try {
+			const info = JSON.parse( new TextDecoder( "utf-8" , { fatal: true } ).decode( Crypt.open( key , "file.info" , [ item.id ] , Crypt.fromBase64( item.info ) ) ) );
+			const isRight = Fields.isObject( info ) && typeof info.name === "string" && typeof info.type === "string" && info.size === item.size;
+			if ( !isRight || !Number.isSafeInteger( item.size ) || !( Number.isSafeInteger( item.piece ) && item.piece > 0 ) ) throw new CannotOpen();
+			return { item , key , info };
+		} catch ( error ) {
+			console.error( error );
+			throw this.bad( item.id );
+		}
+	},
+
+	sealInfo( key , id , info ) {
+		return Crypt.base64( Crypt.seal( key , "file.info" , [ id ] , Crypt.utf8( JSON.stringify( info ) ) ) );
+	},
+
+	// find gives an open file by its UUID.
+	async find( page , input , writes ) {
+		const file = Docs.text( input , "file" );
+		const item = await this.ask( page , "files.details" , { file } );
+		// The host may write an ID in another way than the page did.
+		if ( item.id !== file.toLowerCase() ) throw this.bad( file );
+		const collection = Docs.collection( page , item , writes );
+		const place = { collection , id: Docs.checkId( Docs.text( item , "doc" ) , "doc" ) , copy: Docs.copy( page , collection ) , item: null };
+		if ( typeof item.file_key !== "string" ) {
+			// A doc never gets another key for its files, so any state of it will do.
+			await place.copy.open();
+			const known = place.copy.find( place.id )?.item;
+			if ( known?.sealed?.files_key ) place.item = known; else await this.lookAgain( page , place );
+		} else if ( writes ) {
+			await Docs.allow( page , collection );
+		}
+		return { ...this.open( place , item ) , place };
+	},
+
+	// show is what a page gets to know of a file.
+	show( { collection , id } , { item , info } ) {
+		return { id: item.id , name: info.name , type: info.type , size: info.size , collection: collection.name , doc: id , created_at: item.created_at , copies: Object.keys( item.copies ) };
+	},
+
+	// name takes the names that the host takes. It cannot check one that it cannot read.
+	name( name ) {
+		const isBad = typeof name !== "string" || !name.isWellFormed() || [ ...name ].length > 255 || name.trim() === "" || [ "." , ".." ].includes( name ) || /[\u0000-\u001f\u007f-\u009f/\\\u200e\u200f\u202a-\u202e\u2066-\u2069]/.test( name );
+		if ( isBad ) throw Fields.wrong( "name" , "The name of a file has 1 to 255 letters and signs, and no slashes." );
+		return name;
+	},
+
+	// type gives that of a Blob if it is one, without what can come after it.
+	type( { type } ) {
+		const plain = type.split( ";" )[ 0 ].trim();
+		return plain.length <= 100 && /^[\w!#$&^.+-]+\/[\w!#$&^.+-]+$/.test( plain ) ? plain : "application/octet-stream";
+	},
+
+	// Sending.
+
+	async put( page , input , tell ) {
+		const { file , copies = {} } = input;
+		if ( !( file instanceof Blob ) ) throw Fields.wrong( "file" , "file must be a File or a Blob." );
+		if ( !Fields.isObject( copies ) || Object.entries( copies ).some( ( [ name , copy ] ) => !this.COPIES.includes( name ) || !( copy instanceof Blob ) ) ) throw Fields.wrong( "copies" , "copies can have small and medium, each a Blob." );
+		const isFile = file instanceof File;
+		const info = { name: this.name( input.name ?? ( isFile ? file.name : "file" ) ) , type: this.type( file ) , size: file.size };
+		// With this it can be known again after a break. Two others can be just as large.
+		if ( isFile ) info.changed = file.lastModified;
+		const place = await this.place( page , input , true );
+		const id = await this.upload( page , place , file , info , null , tell );
+		for ( const [ copy , blob ] of Object.entries( copies ) ) {
+			try {
+				const info = { name: copy , type: this.type( blob ) , size: blob.size , copy_of: id , copy };
+				await this.upload( page , place , blob , info , { copy_of: id , copy } , () => {} );
+			} catch ( error ) {
+				if ( !( error instanceof HostError ) ) throw error;
+				// The file itself is there, and whoever wants a small one gets that.
+				console.warn( "A small copy was not saved:" , error );
+			}
+		}
+		return this.show( place , await this.find( page , { file: id } , false ) );
+	},
+
+	// upload sends a whole file and gives its UUID. If this is a file that was begun before, it
+	// goes on with that.
+	async upload( page , place , blob , info , copy , tell ) {
+		const file = !copy && await this.goOn( page , place , info ) || await this.start( page , place , info , copy );
+		const { id , key , piece } = file;
+		this.sending.add( id );
+		try {
+			const arrived = new Set( file.arrived );
+			const sizeOf = ( number ) => Math.min( piece , blob.size - number * piece );
+			let sent = [ ...arrived ].reduce( ( sum , number ) => sum + sizeOf( number ) , 0 );
+			tell( { sent , size: blob.size } );
+			const missing = Array.from( { length: Math.ceil( blob.size / piece ) } , ( _ , number ) => number ).filter( ( number ) => !arrived.has( number ) );
+			await this.each( missing , async ( number ) => {
+				if ( page !== Page.current ) throw Docs.failure( 401 , "key_expired" , "This page is not open any more." );
+				const sealed = Crypt.seal( key , "file.piece" , [ id , number ] , await this.bytesOf( blob.slice( number * piece , ( number + 1 ) * piece ) ) );
+				await this.ask( page , "files.send" , { file: id , piece: number , hash: Crypt.hashBytes( sealed ) } , sealed );
+				sent += sizeOf( number );
+				tell( { sent , size: blob.size } );
+			} );
+			await this.ask( page , "files.finish" , { file: id } );
+			return id;
+		} catch ( error ) {
+			// Nobody can go on with this one.
+			if ( info.changed === undefined ) this.ask( page , "files.cancel" , { file: id } ).catch( () => {} );
+			throw error;
+		} finally {
+			this.sending.delete( id );
+			Crypt.wipe( key );
+		}
+	},
+
+	// bytesOf reads a part of a file. One that was moved or changed meanwhile cannot be read.
+	async bytesOf( blob ) {
+		try {
+			return new Uint8Array( await blob.arrayBuffer() );
+		} catch {
+			throw new HostError( 400 , { code: "bad_file" , message: "The browser cannot read this file any more." , source: "browser" } );
+		}
+	},
+
+	// goOn finds the file among those of the doc that were begun and never finished.
+	async goOn( page , place , info ) {
+		if ( info.changed === undefined ) return null;
+		const { items } = await this.listOf( page , place , true );
+		for ( const item of items ) {
+			let opened;
+			// One of those is no reason to not send this one.
+			try { opened = this.open( place , item ); } catch { continue; }
+			const isIt = !this.sending.has( item.id ) && [ "name" , "type" , "size" , "changed" ].every( ( name ) => opened.info[ name ] === info[ name ] );
+			if ( !isIt ) continue;
+			try {
+				return { ...await this.ask( page , "files.arrived" , { file: item.id } ) , id: item.id , key: opened.key , piece: item.piece };
+			} catch ( error ) {
+				// It is gone, or another tab has just finished it.
+				if ( error.code !== "no_file" ) throw error;
+			}
+		}
+		return null;
+	},
+
+	// start begins a new file.
+	async start( page , place , info , copy ) {
+		const key = Crypt.random( 32 );
+		const id = Crypt.fileId( key );
+		const { collection , id: doc } = place;
+		const input = { collection: collection.name , doc , id , size: info.size , info: this.sealInfo( key , id , info ) , ...copy };
+		// One change after the other, so that a doc does not get two keys for its files.
+		return Docs.inTurn( [ place ] , async () => {
+			for ( let left = this.TRIES; ; left-- ) {
+				try {
+					const more = place.item ? this.wrap( place , id , key ) : { file_key: Crypt.base64( key ) };
+					const { piece , arrived } = await this.ask( page , "files.start" , { ...input , ...more } );
+					if ( !( Number.isSafeInteger( piece ) && piece > 0 ) ) throw this.bad( id );
+					if ( more.files_key ) this.keep( place , more );
+					return { id , key , piece , arrived };
+				} catch ( error ) {
+					if ( error.code !== "changed" || left === 0 ) throw error;
+					await this.lookAgain( page , place );
+				}
+			}
+		} );
+	},
+
+	// wrap seals the key of a new file for those who can open the doc. The first file of a doc
+	// brings the key for all of them.
+	wrap( { item , copy } , id , key ) {
+		const known = copy.filesKeyOf( item );
+		const files = known ?? Crypt.random( 32 );
+		const wrapped = { key: Crypt.base64( Crypt.seal( files , "file.key" , [ item.uuid , id ] , key ) ) };
+		if ( !known ) Object.assign( wrapped , { files_key: copy.wrapFilesKey( item , files ) , revision: item.revision } );
+		Crypt.wipe( files );
+		return wrapped;
+	},
+
+	// keep notes the key that a doc has just got, unless the doc changed since.
+	keep( place , { files_key , revision } ) {
+		const { copy , item } = place;
+		place.item = { ...item , sealed: { ...item.sealed , files_key } };
+		const known = copy.docs.get( item.uuid )?.item;
+		if ( known?.revision !== revision || known.sealed.files_key ) return;
+		copy.put( place.item );
+		copy.saveNew();
+	},
+
+	// Everything else.
+
+	async get( page , input ) {
+		const { size = null } = input;
+		if ( size !== null && !this.COPIES.includes( size ) ) throw Fields.wrong( "size" , "size can be small or medium." );
+		const file = await this.find( page , input , false );
+		const found = size !== null && Object.hasOwn( file.item.copies , size ) ? this.open( file.place , file.item.copies[ size ] ) : file;
+		const isCopy = found !== file;
+		if ( isCopy && ( found.info.copy_of !== file.item.id || found.info.copy !== size ) ) throw this.bad( file.item.id );
+		const { item: { id , piece , size: length } , key , info } = found;
+		const parts = [];
+		await this.each( Array.from( { length: Math.ceil( length / piece ) } , ( _ , number ) => number ) , async ( number ) => {
+			if ( page !== Page.current ) throw Docs.failure( 401 , "key_expired" , "This page is not open any more." );
+			const bytes = await this.piece( page , id , key , number );
+			if ( bytes.length !== Math.min( piece , length - number * piece ) ) throw this.bad( id );
+			// The browser can put a Blob on the disk.
+			parts[ number ] = new Blob( [ bytes ] );
+		} );
+		return { ...this.show( file.place , file ) , blob: new Blob( parts , { type: info.type } ) , copy: isCopy ? size : null };
+	},
+
+	// piece gets one piece and opens it. It asks a second time for one that does not open, in
+	// case it broke on the way.
+	async piece( page , id , key , number ) {
+		for ( let isLast = false; ; isLast = true ) {
+			// The bytes come beside the envelope, not in it.
+			const { beside } = await this.send( page , "files.read" , { file: id , piece: number } , new Uint8Array() );
+			try { return Crypt.open( key , "file.piece" , [ id , number ] , beside ); } catch ( error ) {
+				if ( isLast ) { console.error( error ); throw this.bad( id ); }
+			}
+		}
+	},
+
+	async listOf( page , { collection , id } , unfinished ) {
+		const items = [];
+		let after;
+		do {
+			const part = await this.ask( page , "files.list" , { collection: collection.name , doc: id , unfinished , after } );
+			items.push( ...part.items );
+			if ( part.after !== undefined && !( part.after > ( after ?? "" ) ) ) throw this.bad( part.after );
+			after = part.after;
+		} while ( after );
+		return { items };
+	},
+
+	async list( page , input ) {
+		const place = await this.place( page , input , false );
+		const { items } = await this.listOf( page , place , false );
+		// Another device can have added the first one since.
+		if ( items.length > 0 && place.item && !place.item.sealed.files_key ) await this.lookAgain( page , place );
+		items.sort( ( one , other ) => Fields.compareTexts( one.created_at , other.created_at ) || Fields.compareTexts( one.id , other.id ) );
+		return { items: items.map( ( item ) => this.show( place , this.open( place , item ) ) ) };
+	},
+
+	async rename( page , input ) {
+		const name = this.name( input.name );
+		const file = await this.find( page , input , true );
+		file.info.name = name;
+		await this.ask( page , "files.rename" , { file: file.item.id , info: this.sealInfo( file.key , file.item.id , file.info ) } );
+		return this.show( file.place , file );
+	},
+
+	async delete( page , input ) {
+		return this.ask( page , "files.delete" , { file: Docs.text( input , "file" ) } );
+	},
+};

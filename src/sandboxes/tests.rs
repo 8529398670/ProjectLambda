@@ -182,7 +182,7 @@ fn room_for( count: u64 ) -> Settings {
 }
 
 fn limits( running: usize , queue: usize ) -> PeopleLimits {
-	PeopleLimits { memory: 100_000 * MB , cpu: 100 , running , queue }
+	PeopleLimits { memory: 100_000 * MB , cpu: 100 , running , queue , storage: 0 }
 }
 
 #[ test ]
