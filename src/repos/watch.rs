@@ -202,11 +202,7 @@ impl Repos {
 	pub fn at( &self , repo: &str , commit: &str ) -> Result<Snapshot> {
 		let git = self.all.get( repo ).and_then( |known| known.git.as_ref() );
 		let git = git.with_context( || format!( "{repo} is a folder, which has no commits" ) )?;
-		if commit.len() < 7 || !commit.bytes().all( |byte| byte.is_ascii_hexdigit() ) {
-			bail!( "a commit has at least 7 signs, each 0 to 9 or a to f, not {commit:?}" );
-		}
-		let whole = git.find( commit )?.with_context( || format!( "there is no commit {commit}" ) )?;
-		Snapshot::of_commit( git , &whole )
+		Snapshot::at( git , commit )
 	}
 
 	/// Which files were moved since an older commit, as the old and the new path of each. There is

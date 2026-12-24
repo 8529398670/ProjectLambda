@@ -51,15 +51,17 @@ The `host-app` skill does for apps on the host what go-webserver does for whole 
 | --- | --- |
 | Folders that would not be imported | No `index.html`, two entry points, a `main` that is not executable |
 | Mistakes in a `config.yaml` | An unknown key, a wrong value, or a file that `.gitignore` leaves out |
+| Files that are not there | A script, style or picture that the HTML names |
 | Names that lead nowhere | A lambda or shared folder in this repo that does not exist |
-| Pages the browser would block | Inline scripts, `eval`, or a site missing from `allowed_hosts` |
+| Pages the browser would block | Inline scripts and styles, `eval`, or a site missing from `allowed_hosts` |
 | Things that do not work in the locked frame | `localStorage`, cookies or a service worker |
 | Lists that do not match the code | A verb call that names a lambda or collection the `config.yaml` leaves out |
 | Text | A key the page uses that is not in its `language.yaml` |
 
-- Each problem has the file, the line and what to do instead. An error stops the import, and a warning does not.
+- Each problem has the file, the line and what to do instead. An error stops the import, and a warning does not. What is only seen in the code of a page or lambda is always a warning, and the import shows the first few of these with the release.
+- It reads the folder as a push would send it, so without what Git ignores. Code in `vendor/` and tests is not looked through.
 - Names in another repo can only be checked against a host. With an API key for one, `host check` asks it; without one, it lists them as not checked.
-- `host check --run` also builds each lambda that changed and runs it on its sample input with the local runner (see [Local development](#local-development)).
+- `host check --run` also builds each lambda that changed since the last push and runs it on its sample input with the local runner (see [Local development](#local-development)), as far as the machine has the tools for it.
 
 ## After a push
 

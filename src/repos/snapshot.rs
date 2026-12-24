@@ -8,10 +8,11 @@ use std::os::unix::fs::{ MetadataExt as _ , PermissionsExt as _ };
 use std::path::{ Path , PathBuf };
 use std::sync::Arc;
 
-use anyhow::{ Context as _ , Result };
+use anyhow::{ Context as _ , Result , bail };
 use bytes::Bytes;
 
 use super::git::Git;
+use super::tree::{ Ignored , Tree };
 use crate::encryption::{ Uuid , code_hash };
 use crate::pieces::{ Code , File , PieceKind };
 
@@ -79,12 +80,32 @@ impl Snapshot {
 		Ok( Self { commit: commit.to_owned() , from: From::Git( git.clone() ) , entries } )
 	}
 
+	/// Reads the commit whose name starts like this.
+	///
+	/// # Errors
+	///
+	/// With a reason for the owner.
+	pub( super ) fn at( git: &Git , commit: &str ) -> Result<Self> {
+		if commit.len() < 7 || !commit.bytes().all( |byte| byte.is_ascii_hexdigit() ) {
+			bail!( "a commit has at least 7 signs, each 0 to 9 or a to f, not {commit:?}" );
+		}
+		let whole = git.find( commit )?.with_context( || format!( "there is no commit {commit}" ) )?;
+		Self::of_commit( git , &whole )
+	}
+
 	/// Reads a folder as it is now.
 	///
 	/// # Errors
 	///
 	/// If something in it cannot be read.
 	pub fn of_folder( folder: &Path ) -> Result<Self> {
+		let mut snapshot = Self::unnamed( folder )?;
+		snapshot.commit = snapshot.hash_folder( folder )?;
+		Ok( snapshot )
+	}
+
+	/// The same without the hash of all files, so it reads none of them.
+	fn unnamed( folder: &Path ) -> Result<Self> {
 		let mut entries = BTreeMap::new();
 		look( folder , &mut |path , about| {
 			let kind = about.file_type();
@@ -99,9 +120,30 @@ impl Snapshot {
 		} )
 		.with_context( || folder.display().to_string() )?;
 		let from = From::Folder( folder.to_owned() );
-		let mut snapshot = Self { commit: String::new() , from , entries };
-		snapshot.commit = snapshot.hash_folder( folder )?;
-		Ok( snapshot )
+		Ok( Self { commit: String::new() , from , entries } )
+	}
+
+	/// Reads a folder as a push would send it: without what Git ignores, and with the
+	/// submodules as such.
+	///
+	/// # Errors
+	///
+	/// If something cannot be read.
+	pub( super ) fn of_work( folder: &Path , tree: Option<&Tree> ) -> Result<( Self , Ignored )> {
+		let mut snapshot = Self::unnamed( folder )?;
+		let mut ignored = Ignored::new();
+		if let Some( tree ) = tree {
+			for path in tree.submodules( snapshot.entries.keys() )? {
+				let before = format!( "{path}/" );
+				snapshot.entries.retain( |one , _| !one.starts_with( &before ) );
+				let entry =
+					Entry { what: What::Other , size: 0 , object: "submodule".to_owned() };
+				snapshot.entries.insert( path , entry );
+			}
+			ignored = tree.ignored( snapshot.entries.keys() )?;
+			snapshot.entries.retain( |path , _| !ignored.contains_key( path ) );
+		}
+		Ok( ( snapshot , ignored ) )
 	}
 
 	fn hash_folder( &self , folder: &Path ) -> Result<String> {

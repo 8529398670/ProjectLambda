@@ -2,6 +2,7 @@
 
 mod code;
 mod file;
+mod note;
 mod read;
 pub mod records;
 #[ cfg( test ) ]
@@ -20,10 +21,13 @@ use jiff::{ SignedDuration , Timestamp };
 use serde::{ Deserialize , Serialize };
 
 pub use code::{ Code , File };
-pub( crate ) use file::{ LONGEST_CALL , full_name };
+pub( crate ) use file::{ Declared , LONGEST_CALL , full_name };
 pub use file::{ Needs , Ready };
+pub use note::{ Note , Notes , Place };
 pub use read::{ Package , gather };
+pub( crate ) use read::{ Read , gather_known , listing , read as read_code };
 
+use crate::check;
 use crate::encryption::Uuid;
 use crate::files::write_new;
 use crate::json::Object;
@@ -31,12 +35,14 @@ use crate::log;
 use crate::outside::Hosts;
 use crate::store::{ ALIASES , Database , PIECES , VERSIONS , private_folder };
 use crate::wire::Access;
-use file::Declared;
 use records::{ Failed , Record , Version };
 
 /// The folder of a repo with files that several pages and lambdas use. They are in a folder of
 /// the same name in each of those.
 const SHARED: &str = "shared";
+
+/// How much of what the check finds in the code is shown with a release.
+const MOST_FOUND: usize = 5;
 
 /// How many versions of each page and lambda are always kept.
 const MOST_VERSIONS: usize = 10;
@@ -428,7 +434,14 @@ impl Pieces {
 		}
 		let read = read::read( kind , repo , &package.code , &package.defaults )
 			.map_err( anyhow::Error::msg )?;
-		let mut warnings = [ &package.code.warnings[ .. ] , &read.warnings ].concat();
+		let mut warnings = package.code.warnings.clone();
+		warnings.extend( read.warnings.iter().map( ToString::to_string ) );
+		let found = check::look( kind , &package.code , &read );
+		warnings.extend( found.iter().take( MOST_FOUND ).map( ToString::to_string ) );
+		if found.len() > MOST_FOUND {
+			let more = found.len() - MOST_FOUND;
+			warnings.push( format!( "and {more} more, which host check shows" ) );
+		}
 		let wanted = read.declared.alias.unwrap_or_else( || format!( "{repo}/{path}" ) );
 		let ( id , record , found , is_named ) = database.update( |tx| {
 			let known = tx.all::<Record>( PIECES )?;

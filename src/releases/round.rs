@@ -228,7 +228,7 @@ impl Engine {
 			}
 			let found = match reason {
 				Some( reason ) => Err( reason.to_owned() ) ,
-				None => gather( snapshots , repo , path , *kind ) ,
+				None => gather( snapshots , repo , path , *kind ).map_err( |why| why.to_string() ) ,
 			};
 			let found = match found {
 				Ok( package ) if is_live( package.version ) => {

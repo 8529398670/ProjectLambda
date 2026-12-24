@@ -29,7 +29,7 @@ pub fn import( data_dir: &Path , database: &Database , repos: &[ ( &str , &Path 
 			for ( name , reason ) in snapshot.folders( kind.parent() ) {
 				let path = format!( "{}/{name}" , kind.parent() );
 				let found = reason.map_or_else(
-					|| gather( &snapshots , repo , &path , kind ) ,
+					|| gather( &snapshots , repo , &path , kind ).map_err( |why| why.to_string() ) ,
 					|why| Err( why.to_owned() ) ,
 				);
 				match found {
@@ -179,12 +179,15 @@ fn every_reason_a_folder_is_not_imported() {
 	];
 	let problems = pieces.problems();
 	assert_eq!( problems.len() , want.len() , "{problems:?}" );
+	// The check before a push finds the same ones, and no other.
+	let refused = crate::check::tests::refused( &setup.folder.path().join( "repo" ) );
+	assert_eq!( refused , want.iter().map( |( name , _ )| ( *name ).to_owned() ).collect() );
 	for ( name , says ) in want {
 		let reason = &problems[ &format!( "test/{name}" ) ];
 		assert!( reason.starts_with( says ) , "{name}: {reason}" );
 	}
 	let error = pieces.find( "test/pages/no-index" , PieceKind::Page ).unwrap_err();
-	assert_eq!( error , "test/pages/no-index is not live: it has no index.html" );
+	assert!( error.starts_with( "test/pages/no-index is not live: it has no index.html" ) );
 }
 
 #[ test ]

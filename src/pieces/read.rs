@@ -7,6 +7,7 @@ use bytes::Bytes;
 
 use super::code::{ Code , version_of };
 use super::file::{ self , Declared };
+use super::note::{ Note , Notes , Place };
 use super::{ PieceKind , SHARED };
 use crate::json::Object;
 use crate::language;
@@ -19,13 +20,13 @@ const LARGEST_PAGE: u64 = 50_000_000;
 const LARGEST_LAMBDA: u64 = 200_000_000;
 
 /// What the files of a page or a lambda say.
-pub( super ) struct Read {
+pub( crate ) struct Read {
 	pub declared: Declared ,
 	pub has_dockerfile: bool ,
 	pub texts: Object ,
 	/// What a page serves.
 	pub files: BTreeMap<String , Bytes> ,
-	pub warnings: Vec<String> ,
+	pub warnings: Vec<Note> ,
 }
 
 /// Everything that one version consists of.
@@ -49,12 +50,12 @@ fn is_served( path: &str ) -> bool {
 /// # Errors
 ///
 /// With a reason for the owner.
-pub( super ) fn read(
+pub( crate ) fn read(
 	kind: PieceKind ,
 	repo: &str ,
 	code: &Code ,
 	defaults: &str ,
-) -> Result<Read , String> {
+) -> Result<Read , Notes> {
 	let ( mut texts , mut files , mut warnings ) = ( Object::new() , BTreeMap::new() , Vec::new() );
 	let has_dockerfile = kind == PieceKind::Lambda && code.files.contains_key( "Dockerfile" );
 	match kind {
@@ -65,11 +66,13 @@ pub( super ) fn read(
 			let served = code.files.iter().filter( |( path , _ )| is_served( path ) );
 			files = served.map( |( path , file )| ( path.clone() , file.body.clone() ) ).collect();
 			if !files.contains_key( "index.html" ) {
-				return Err( "it has no index.html".to_owned() );
+				return Err( "it has no index.html, which is what opens. Add one".into() );
 			}
 			if let Some( raw ) = files.get( "language.yaml" ) {
 				let text = str::from_utf8( raw ).map_err( |_| "language.yaml is not UTF-8" )?;
-				texts = language::read( text ).map_err( |one| format!( "language.yaml: {one}" ) )?;
+				texts = language::read( text ).map_err( |one| {
+					Note::new( Place::File( "language.yaml".to_owned() ) , one.line , one.message )
+				} )?;
 			}
 		}
 	}
@@ -77,11 +80,14 @@ pub( super ) fn read(
 		str::from_utf8( &file.body ).map_err( |_| "config.yaml is not UTF-8" )?
 	} else {
 		// Some .gitignore files skip every config.yaml.
-		warnings.push( "it has no config.yaml, so it reaches nothing of its own".to_owned() );
+		warnings.push( Note::new(
+			Place::Folder ,
+			0 ,
+			"it has no config.yaml, so it reaches nothing of its own. Add one, even if it is empty" ,
+		) );
 		""
 	};
-	let ( declared , more ) =
-		file::parse( text , defaults , kind , repo ).map_err( |problems| problems.join( "; " ) )?;
+	let ( declared , more ) = file::parse( text , defaults , kind , repo )?;
 	warnings.extend( more );
 	Ok( Read { declared , has_dockerfile , texts , files , warnings } )
 }
@@ -91,7 +97,8 @@ fn check_main( code: &Code ) -> Result<() , String> {
 	let there = |name: &&str| code.files.contains_key( *name );
 	let mains: Vec<_> = [ "main" , "main.wasm" , "main.js" ].into_iter().filter( there ).collect();
 	match mains.as_slice() {
-		[] => Err( "it has no main".to_owned() ) ,
+		[] => Err( "it has no main. Add a program with that name, or a Dockerfile that makes one"
+			.to_owned() ) ,
 		[ "main" ] if !code.files[ "main" ].runs => {
 			Err( "its main is not executable. Run: chmod +x main".to_owned() )
 		}
@@ -112,9 +119,51 @@ pub fn gather(
 	repo: &str ,
 	path: &str ,
 	kind: PieceKind ,
-) -> Result<Package , String> {
+) -> Result<Package , Notes> {
+	let mut unknown = Vec::new();
+	let package = gather_known( repos , repo , path , kind , &mut unknown )?;
+	match unknown.first() {
+		Some( name ) => Err( no_shared( &package.code , name ).into() ) ,
+		None => Ok( package ) ,
+	}
+}
+
+fn no_shared( code: &Code , name: &str ) -> Note {
+	let message = format!( "it lists {name}, but there is no such folder" );
+	listing( code , name , message )
+}
+
+/// A note about a name that the settings of a page or a lambda list, at the line with it. Names
+/// can be written there without their repo.
+pub( crate ) fn listing( code: &Code , name: &str , message: String ) -> Note {
+	let own = code.files.get( SETTINGS ).map( |file| String::from_utf8_lossy( &file.body ) );
+	let short = name.split_once( '/' ).map_or( name , |( _ , short )| short );
+	let has = |line: &str| {
+		let is_part = |sign: char| sign.is_ascii_alphanumeric() || "-_/".contains( sign );
+		let line = line.split( '#' ).next().unwrap_or_default();
+		line.split( |sign| !is_part( sign ) ).any( |word| word == name || word == short )
+	};
+	match own.as_deref().unwrap_or_default().lines().position( has ) {
+		Some( at ) => Note::new( Place::File( SETTINGS.to_owned() ) , at + 1 , message ) ,
+		// It can only be in the settings of the whole repo.
+		None => Note::new( Place::Defaults , 0 , message ) ,
+	}
+}
+
+/// As `gather`, but shared folders in repos that are not here only get into `unknown`.
+///
+/// # Errors
+///
+/// As `gather`.
+pub( crate ) fn gather_known(
+	repos: &Snapshots ,
+	repo: &str ,
+	path: &str ,
+	kind: PieceKind ,
+	unknown: &mut Vec<String> ,
+) -> Result<Package , Notes> {
 	if !is_plain( path.rsplit( '/' ).next().unwrap_or_default() ) {
-		return Err( "its name can have only lowercase letters, digits, - and _".to_owned() );
+		return Err( "its name can have only lowercase letters, digits, - and _".into() );
 	}
 	let own = repos.get( repo ).ok_or_else( || format!( "there is no repo {repo}" ) )?;
 	let ( counts , most ): ( fn( &str ) -> bool , u64 ) = match kind {
@@ -126,18 +175,16 @@ pub fn gather(
 	let defaults = own.defaults()?;
 	let shared = read( kind , repo , &code , &defaults )?.declared.shared;
 	if !shared.is_empty() && code.files.keys().any( |path| path.starts_with( "shared/" ) ) {
-		return Err(
-			"it lists shared folders, so it cannot have a folder shared itself".to_owned()
-		);
+		return Err( "it lists shared folders, so it cannot have a folder shared itself".into() );
 	}
 	for ( last , name ) in &shared {
 		let ( from , path ) = name.split_once( '/' ).unwrap_or_default();
-		let found = match repos.get( from ) {
-			Some( from ) => folder( from , path ).map_err( |why| format!( "{name}: {why}" ) )? ,
-			None => None ,
+		let Some( from ) = repos.get( from ) else {
+			unknown.push( name.clone() );
+			continue;
 		};
-		let found =
-			found.ok_or_else( || format!( "it lists {name}, but there is no such folder" ) )?;
+		let found = folder( from , path ).map_err( |why| format!( "{name}: {why}" ) )?;
+		let found = found.ok_or_else( || no_shared( &code , name ) )?;
 		code.warnings.extend( found.warnings.into_iter().map( |one| format!( "{name}: {one}" ) ) );
 		for ( path , file ) in found.files.into_iter().filter( |( path , _ )| path != SETTINGS ) {
 			code.files.insert( format!( "{SHARED}/{last}/{path}" ) , file );
@@ -145,7 +192,7 @@ pub fn gather(
 	}
 	let size: usize = code.files.values().map( |file| file.body.len() ).sum();
 	if size as u64 > most {
-		return Err( format!( "its files are larger than {} MB together" , most / 1_000_000 ) );
+		return Err( format!( "its files are larger than {} MB together" , most / 1_000_000 ).into() );
 	}
 	let packed = code.pack().map_err( |error| format!( "its files cannot be kept: {error:#}" ) )?;
 	Ok( Package { version: version_of( &packed , &defaults ) , packed , defaults , code } )

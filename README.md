@@ -6,6 +6,8 @@ A self-hosted serverless host. It holds the parts every app shares (sign-in, ses
 
 Pages and lambdas come from Git repos, or from folders during development. `docker/host.sh add-repo <name> <address>` adds one, and from then on each new commit on its main branch goes live by itself once its lambdas pass their checks. `docker/host.sh releases` shows how far everything is.
 
+`host check <folder>` says what is wrong with a repo before it is pushed, and with `--run` it also calls the lambdas that changed with their samples, on this machine and without a sandbox. In development it is `scripts/run.sh check <folder>`, with the whole path of the folder.
+
 `scripts/run.sh` builds the host and runs it at http://localhost:7363, and `scripts/test.sh` runs the tests: `full` for all of them, `minimal` for the basics, and `changed` for what the changes since the last commit need. Those of the virtual machines need a machine with KVM. `scripts/format.py` formats the Rust, Python and JavaScript, in place of `cargo fmt`, which would take the spacing out again.
 
 ## Files from others

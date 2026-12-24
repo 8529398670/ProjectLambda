@@ -3,6 +3,7 @@
 use std::collections::{ BTreeMap , BTreeSet };
 use std::time::Duration;
 
+use super::note::{ Note , Notes , Place };
 use super::{ PieceKind , SHARED };
 use crate::config::reader::Reader;
 use crate::config::units::{ DAY , GB , MB };
@@ -53,7 +54,7 @@ const FOR_LAMBDAS: [ &str; 13 ] = [
 
 /// What a page or a lambda says about itself.
 #[ derive( Debug , PartialEq , Eq ) ]
-pub( super ) struct Declared {
+pub( crate ) struct Declared {
 	pub collections: BTreeMap<String , Access> ,
 	/// By their full names.
 	pub lambdas: BTreeSet<String> ,
@@ -122,13 +123,13 @@ pub( super ) fn parse(
 	defaults: &str ,
 	kind: PieceKind ,
 	repo: &str ,
-) -> Result<( Declared , Vec<String> ) , Vec<String>> {
-	let show = |problems: Vec<Problem>| -> Vec<String> {
-		problems.iter().map( |one| one.show( "config.yaml" , "config.yaml of the repo" ) ).collect()
+) -> Result<( Declared , Vec<Note> ) , Notes> {
+	let show = |problems: Vec<Problem>| -> Vec<Note> {
+		problems.into_iter().map( Note::of_settings ).collect()
 	};
-	let node = yaml::parse( text ).map_err( |problem| show( vec![ problem ] ) )?;
+	let node = yaml::parse( text ).map_err( Note::of_settings )?;
 	let defaults = yaml::parse( defaults )
-		.map_err( |problem| vec![ format!( "config.yaml of the repo: {problem}" ) ] )?;
+		.map_err( |problem| Note::new( Place::Defaults , problem.line , problem.message ) )?;
 	let counts = |key: &str| kind == PieceKind::Lambda || !FOR_LAMBDAS.contains( &key );
 	let node = yaml::with_defaults( node , defaults , counts );
 	let reader = Reader::default();
@@ -298,7 +299,7 @@ pub( super ) fn parse(
 			show( warnings ) ,
 		) )
 	} else {
-		Err( show( problems ) )
+		Err( Notes( show( problems ) ) )
 	}
 }
 
@@ -337,7 +338,10 @@ mod tests {
 		let collections = [ ( "cards" , Access::Write ) , ( "reports" , Access::Read ) ]
 			.map( |( a , b )| ( a.to_owned() , b ) );
 		assert_eq!( page.collections , collections.into() );
-		assert!( warnings.len() == 1 && warnings[ 0 ].starts_with( "config.yaml: line 3: other" ) );
+		assert!(
+			warnings.len() == 1
+				&& warnings[ 0 ].to_string().starts_with( "config.yaml: line 3: other" )
+		);
 
 		let ( lambda , _ ) =
 			parse( "run: fresh\ntimeout: 30s" , "" , PieceKind::Lambda , "test" ).unwrap();
@@ -413,7 +417,10 @@ mod tests {
 		] {
 			let problems = parse( text , "" , kind , "test" ).unwrap_err();
 			let start = format!( "config.yaml: line {line}: " );
-			let found = problems.iter().any( |one| one.starts_with( &start ) && one.contains( says ) );
+			let found = problems.0.iter().any( |one| {
+				let one = one.to_string();
+				one.starts_with( &start ) && one.contains( says )
+			} );
 			assert!( found , "{text}: {problems:?}" );
 		}
 	}
@@ -429,7 +436,7 @@ mod tests {
 		assert_eq!( ( lambda.pin.as_deref() , lambda.rebuild ) , ( Some( "0123abcd" ) , false ) );
 		let sample = Json::Object( lambda.health.unwrap() ).to_string();
 		assert_eq!( sample , r#"{"code":"5","count":5,"of":[true],"title":"Test"}"# );
-		assert_eq!( warnings , Vec::<String>::new() );
+		assert_eq!( warnings , Vec::<Note>::new() );
 	}
 
 	#[ test ]
@@ -440,7 +447,7 @@ mod tests {
 		assert_eq!( ( lambda.timeout , lambda.retries ) , ( Duration::from_secs( 9 ) , 2 ) );
 		assert_eq!( lambda.keep_logs , 3 * DAY );
 		assert!(
-			warnings[ 0 ].starts_with( "config.yaml of the repo: line 4: other" ) ,
+			warnings[ 0 ].to_string().starts_with( "config.yaml of the repo: line 4: other" ) ,
 			"{warnings:?}"
 		);
 		// What is only for lambdas is no mistake for a page.
@@ -451,7 +458,7 @@ mod tests {
 			( "a: 1\ntimeout: 5" , "config.yaml of the repo: line 2: timeout" ) ,
 		] {
 			let problems = parse( "" , defaults , PieceKind::Lambda , "test" ).unwrap_err();
-			assert!( problems[ 0 ].starts_with( says ) , "{problems:?}" );
+			assert!( problems.to_string().starts_with( says ) , "{problems:?}" );
 		}
 	}
 }

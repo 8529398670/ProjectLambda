@@ -33,7 +33,7 @@ use projectlambda::web::{
 	Files , ForLambdas , OWN_FILES , Server , THREADS , check_health , serve_lambdas ,
 };
 use projectlambda::wire::{ Callers as _ , Dispatcher , Limits , Registry };
-use projectlambda::{ COMMIT , config , control , log };
+use projectlambda::{ COMMIT , check , config , control , log };
 use tokio::net::TcpListener;
 use tokio::signal::unix::{ Signal , SignalKind , signal };
 use tokio::sync::oneshot;
@@ -76,6 +76,14 @@ fn run( arguments: &[ &str ] ) -> Result<()> {
 		[ "go-back" , name ] => go_back( name , None , out ) ,
 		[ "go-back" , name , commit ] => go_back( name , Some( commit ) , out ) ,
 		[ "follow" , name ] => follow( name , out ) ,
+		[ "check" ] => check::run( Path::new( "." ) , false , out ) ,
+		[ "check" , "--run" ] => check::run( Path::new( "." ) , true , out ) ,
+		[ "check" , folder , "--run" ] | [ "check" , "--run" , folder ] => {
+			check::run( Path::new( folder ) , true , out )
+		}
+		[ "check" , folder ] if !folder.starts_with( '-' ) => {
+			check::run( Path::new( folder ) , false , out )
+		}
 		[ "version" ] => Ok( writeln!( out , "{COMMIT}" )? ) ,
 		[ "help" | "-h" | "--help" ] => usage( out ) ,
 		// A mistyped command must not start the host by accident.
@@ -107,6 +115,9 @@ fn usage( out: &mut dyn Write ) -> Result<()> {
                                first, waits until all of it is done, and fails if any did
   host go-back <name> [commit] go back to the version before, or to that of a commit, and stay there
   host follow <name>           let one that went back take new commits again
+  host check [folder] [--run]  say what is wrong with a repo of pages and lambdas before it is pushed;
+                               --run also calls the lambdas that changed since the last push with
+                               their samples, on this machine and without a sandbox
 {}  host version                 print the commit it was built from
 " ,
 		config::USAGE

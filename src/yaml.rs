@@ -90,14 +90,13 @@ impl Node {
 const DEFAULTS: usize = 1 << 32;
 
 impl Problem {
-	/// Says in which of the two files it is, after `with_defaults`.
+	/// After `with_defaults`: whether it is in the file with the defaults, and where it is in
+	/// its own file.
 	#[ must_use ]
-	pub fn show( &self , own: &str , defaults: &str ) -> String {
-		if self.line < DEFAULTS {
-			return format!( "{own}: {self}" );
-		}
-		let line = self.line - DEFAULTS;
-		format!( "{defaults}: {}" , Self { line , message: self.message.clone() } )
+	pub fn settle( self ) -> ( bool , Self ) {
+		let is_default = self.line >= DEFAULTS;
+		let line = if is_default { self.line - DEFAULTS } else { self.line };
+		( is_default , Self { line , message: self.message } )
 	}
 }
 

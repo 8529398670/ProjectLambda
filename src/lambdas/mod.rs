@@ -16,6 +16,7 @@ use anyhow::Result;
 use jiff::Timestamp;
 use zeroize::Zeroizing;
 
+pub( crate ) use self::check::ONLY_STARTED;
 pub use self::check::Tester;
 pub use self::keyed::Keyed;
 use crate::apps::Apps;

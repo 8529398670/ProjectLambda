@@ -4,8 +4,10 @@ mod git;
 mod snapshot;
 #[ cfg( test ) ]
 mod tests;
+mod tree;
 mod watch;
 
 pub( crate ) use snapshot::SETTINGS;
 pub use snapshot::{ Snapshot , Snapshots };
+pub( crate ) use tree::{ Work , work };
 pub use watch::Repos;

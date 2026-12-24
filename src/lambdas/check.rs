@@ -17,6 +17,9 @@ use crate::runner::End;
 use crate::sandboxes::{ Ask , NoSandbox , Way , Who };
 use crate::wire::{ Call , Caller , Input , Reach , Site };
 
+/// How the note starts about one that was not called, because it lacks a secret.
+pub( crate ) const ONLY_STARTED: &str = "it was only started and not called";
+
 /// How long a check waits for its turn. Calls of people go on meanwhile.
 const LONGEST_WAIT: Duration = Duration::from_secs( 10 * 60 );
 
@@ -54,7 +57,7 @@ impl Lambdas {
 			( Some( _ ) , Some( name ) ) => {
 				self.check_start( lambda , tester )?;
 				Ok( Some( format!(
-					"it was only started and not called, because the test instance has no secret {name} \
+					"{ONLY_STARTED}, because the test instance has no secret {name} \
 					 for it. Add it in instances/{}/config.yaml in the data folder" ,
 					instance.id
 				) ) )

@@ -2,6 +2,7 @@
 //! pages and lambdas. `main.rs` puts these together.
 
 pub mod apps;
+pub mod check;
 pub mod collections;
 pub mod config;
 pub mod connection;
