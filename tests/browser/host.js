@@ -1,4 +1,5 @@
-// Runs a real host with a folder of its own, set up and with the test apps.
+// Runs a real host with a folder of its own, set up and with the test apps. Other repos use it
+// too, with apps of their own.
 import { execFile , spawn } from "node:child_process";
 import { randomInt } from "node:crypto";
 import { mkdir , mkdtemp , readFile , readdir , rm , writeFile } from "node:fs/promises";
@@ -11,14 +12,13 @@ import { promisify } from "node:util";
 import { Client } from "./client.js";
 
 const here = import.meta.dirname;
-const testApps = path.join( here , "../../test-apps" );
 const program = path.join( here , "../../target/debug/host" );
 const run = promisify( execFile );
 
 // The host's own address and those of two apps, for a host that has names. A browser takes
 // the first two for one site and the last one for another.
 export const MAIN = "https://lambda.site-one.test";
-export const TODO = "https://todo.site-one.test";
+export const NOTES = "https://notes.site-one.test";
 export const TEST = "https://test.site-two.test";
 
 async function listen( server ) {
@@ -121,8 +121,9 @@ export class Tunnel {
 
 export class TestHost {
 	// start gives one that is set up, or one that nobody has used yet. With isReadable,
-	// the host can read every collection, and the owner has signed that.
-	static async start( { isSetUp = true , isReadable = false , hasNames = false } = {} ) {
+	// the host can read every collection, and the owner has signed that. `more` has apps of
+	// another repo: its name and folder, the files of its apps, and the addresses of their pages.
+	static async start( { isSetUp = true , isReadable = false , hasNames = false , more = null } = {} ) {
 		const host = new TestHost();
 		host.folder = await mkdtemp( path.join( tmpdir() , "host-" ) );
 		host.port = await freePort();
@@ -134,7 +135,9 @@ export class TestHost {
 			`address: ${host.address}`,
 			`listen: {port: ${host.port}}`,
 			"sandboxes: {runner: process}",
-			`repos: {test: {folder: ${JSON.stringify( path.join( here , "repo" ) )}}, test-apps: {folder: ${JSON.stringify( testApps )}}}`,
+			"repos:",
+			...Object.entries( { test: path.join( here , "repo" ) , ...( more && { [ more.name ]: more.folder } ) } )
+				.map( ( [ name , folder ] ) => `  ${name}: {folder: ${JSON.stringify( folder )}}` ),
 		].join( "\n" ) );
 		await host.launch();
 		if ( !isSetUp ) return host;
@@ -145,11 +148,11 @@ export class TestHost {
 		// Pages and lambdas are live once they are checked.
 		await host.command( "releases" , "--wait" );
 		host.client = client;
-		const apps = [ path.join( here , "app.yaml" ) , path.join( here , "hostile.yaml" ) , path.join( testApps , "setup/todo.yaml" ) ];
-		for ( const [ at , app ] of apps.entries() ) await host.addApp( app , hasNames ? [ TEST , "" , TODO ][ at ] : "" );
+		const apps = [ path.join( here , "app.yaml" ) , path.join( here , "hostile.yaml" ) , path.join( here , "notes.yaml" ) , ...( more?.apps ?? [] ) ];
+		for ( const [ at , app ] of apps.entries() ) await host.addApp( app , hasNames ? [ TEST , "" , NOTES ][ at ] : "" );
 		if ( isReadable ) {
 			await host.change( "encryption: end-to-end" , "encryption: host-readable" );
-			for ( const page of [ "/test" , "/test/reports" , "/hostile" , "/todo" ] ) await client.allow( page );
+			for ( const page of [ "/test" , "/test/reports" , "/hostile" , "/notes" , ...( more?.pages ?? [] ) ] ) await client.allow( page );
 		}
 		return host;
 	}

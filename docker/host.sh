@@ -2,7 +2,8 @@
 # Run a command of the host in its running container.
 #
 #   docker/host.sh owner-link    print a sign-in link for the owner
-#   docker/host.sh add-app FILE  add an app; FILE is a path inside the container
+#   docker/host.sh add-app FILE  add an app; FILE is a path inside the container, or - for
+#                                one of this machine, such as: add-app - < todo.yaml
 #   docker/host.sh add-repo NAME ADDRESS [--token]
 #                                add a repo with pages and lambdas; with --token it asks for one
 #   docker/host.sh releases      show how far every page and lambda is
@@ -17,5 +18,5 @@ source docker/lib.sh
 [ "$( inspect '{{.State.Running}}' )" = true ] || fail "the host is not running. Start it with docker/run.sh"
 [ $# -gt 0 ] || set -- help
 [ "$1" != serve ] || fail "the host is already running"
-# It reads a token from here.
+# It reads a token or an app from here.
 exec docker exec --interactive "$container" /app/host "$@"

@@ -101,8 +101,8 @@ fn usage( out: &mut dyn Write ) -> Result<()> {
   host serve                   run the host
   host health                  check that the host on this machine is up
   host owner-link              print a sign-in link for the owner; the host has to be running
-  host add-app <file>          add an app, or replace the one with the same slug; the host has
-                               to be running
+  host add-app <file>          add an app, or replace the one with the same slug; - reads it from
+                               stdin; the host has to be running
   host build <lambda> [--fresh]
                                build the image of a lambda such as tools/lambdas/send-report from
                                its Dockerfile once more, or try again what has failed; --fresh
@@ -140,7 +140,12 @@ fn owner_link() -> Result<()> {
 
 fn add_app( file: &str , out: &mut dyn Write ) -> Result<()> {
 	let ( settings , _ ) = config::load()?;
-	let text = fs::read_to_string( file ).with_context( || file.to_owned() )?;
+	// In a container, a file of the machine can only come in this way.
+	let text = if file == "-" {
+		io::read_to_string( io::stdin() ).context( "stdin" )?
+	} else {
+		fs::read_to_string( file ).with_context( || file.to_owned() )?
+	};
 	let added = control::add_app( &settings.control_dir , &text )?;
 	let done = if added.replaced { "Replaced" } else { "Added" };
 	let place = added.address.unwrap_or_else( || format!( "{}/{}" , settings.address , added.slug ) );

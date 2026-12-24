@@ -2,13 +2,13 @@
 
 A self-hosted serverless host. It holds the parts every app shares (sign-in, sessions, users, sharing and storage), so each app is just its lambdas and UI pages.
 
-**Status:** steps 1 and 2 of [the plan](PLAN/README.md) are done. [The progress of step 2](PLAN/steps/2.md#progress) says what was built. [Step 3](PLAN/steps/3.md) is being built: [its progress](PLAN/steps/3.md#progress). The first app is a small todo board in `test-apps/`.
+**Status:** steps 1 and 2 of [the plan](PLAN/README.md) are done. [The progress of step 2](PLAN/steps/2.md#progress) says what was built. [Step 3](PLAN/steps/3.md) is being built: [its progress](PLAN/steps/3.md#progress). The first app is a small todo board in [ProjectLambdaApps](https://github.com/8529398670/ProjectLambdaApps), where the apps have a repo of their own.
 
-Pages and lambdas come from Git repos, or from folders during development. `docker/host.sh add-repo <name> <address>` adds one, and from then on each new commit on its main branch goes live by itself once its lambdas pass their checks. `docker/host.sh releases` shows how far everything is.
+Pages and lambdas come from Git repos, or from folders during development. `docker/host.sh add-repo <name> <address>` adds one, and from then on each new commit on its main branch goes live by itself once its lambdas pass their checks. `docker/host.sh releases` shows how far everything is, and `docker/host.sh add-app - < app.yaml` adds an app that uses them.
 
 `host check <folder>` says what is wrong with a repo before it is pushed, and with `--run` it also calls the lambdas that changed with their samples, on this machine and without a sandbox. In development it is `scripts/run.sh check <folder>`, with the whole path of the folder.
 
-`scripts/run.sh` builds the host and runs it at http://localhost:7363, and `scripts/test.sh` runs the tests: `full` for all of them, `minimal` for the basics, and `changed` for what the changes since the last commit need. Those of the virtual machines need a machine with KVM. `scripts/format.py` formats the Rust, Python and JavaScript, in place of `cargo fmt`, which would take the spacing out again.
+`scripts/run.sh` builds the host and runs it at http://localhost:7363, and `scripts/test.sh` runs the tests: `full` for all of them, `minimal` for the basics, and `changed` for what the changes since the last commit need. Those of the virtual machines need a machine with KVM. The repo with the apps has tests of its own, which use the host in this folder and the helpers in `tests/browser/`. `scripts/format.py` formats the Rust, Python and JavaScript, in place of `cargo fmt`, which would take the spacing out again.
 
 ## Files from others
 
@@ -20,4 +20,3 @@ They are taken as they are, and `scripts/format.py` leaves them alone.
 | `shell/vendor/qrcode.js` | [QR Code Generator](http://www.d-project.com/) | MIT |
 | `lib/vendor/bootstrap.min.css` | [Bootstrap](https://getbootstrap.com/) 5.3.8 | MIT |
 | `lib/vendor/bootstrap-icons.min.css` and its font | [Bootstrap Icons](https://icons.getbootstrap.com/) 1.13.1 | MIT |
-| `test-apps/pages/todo-board/vendor/Sortable.min.js` | [SortableJS](https://github.com/SortableJS/Sortable) 1.15.6 | MIT |

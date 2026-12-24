@@ -1,7 +1,7 @@
 // Apps with an address of their own: how a browser gets in there from the host's own
 // address, what it can do there, and how it ends.
 import { another , expect , frameOf , signIn , test as base } from "./fixtures.js";
-import { MAIN , TEST , TODO , TestHost } from "./host.js";
+import { MAIN , TEST , NOTES , TestHost } from "./host.js";
 
 const test = base.extend( {
 	named: async ( {} , use ) => {
@@ -99,17 +99,17 @@ test( "the host's own address leads to an app's, and the bar leads back" , async
 	await frameOf( home );
 	await isAt( home , `${TEST}/some/view` );
 	await home.locator( "#bar a" ).first().click();
-	await home.locator( ".shell-app" , { hasText: "Todo" } ).click();
+	await home.locator( ".shell-app" , { hasText: "Notes" } ).click();
 	await frameOf( home );
-	await isAt( home , `${TODO}/` );
+	await isAt( home , `${NOTES}/` );
 	await home.locator( "#bar a" ).last().click();
 	await home.locator( "#account-devices" ).waitFor();
 	await isAt( home , `${MAIN}/_host/account` );
-	await expect( home.locator( "#devices-list li" , { hasText: "This device" } ) ).toContainText( "Also in Test, Todo" );
+	await expect( home.locator( "#devices-list li" , { hasText: "This device" } ) ).toContainText( "Also in Notes, Test" );
 	// Neither has a page that goes nowhere.
-	await home.goto( `${TODO}/_host/sign-in` );
+	await home.goto( `${NOTES}/_host/sign-in` );
 	await frameOf( home );
-	await isAt( home , `${TODO}/` );
+	await isAt( home , `${NOTES}/` );
 } );
 
 test( "someone signed out signs in on the way" , async ( { page , named } ) => {
@@ -269,15 +269,15 @@ test( "a link for one app opens that app and nothing else" , async ( { home , br
 } );
 
 test( "a link for one app can be pasted at the host's own address" , async ( { home , browser } ) => {
-	const link = await appLink( home , "Todo" );
+	const link = await appLink( home , "Notes" );
 	await another( browser , async ( device ) => {
 		await device.goto( `${MAIN}/` );
 		await device.locator( "#paste-link" ).fill( link );
 		await device.locator( "#paste-form button" ).click();
-		await expect( device ).toHaveURL( `${TODO}/_host/sign-in` );
+		await expect( device ).toHaveURL( `${NOTES}/_host/sign-in` );
 		await device.locator( "#sign-in-button" ).click();
 		await frameOf( device );
-		await isAt( device , `${TODO}/` );
+		await isAt( device , `${NOTES}/` );
 	} );
 } );
 
@@ -298,7 +298,7 @@ test( "removing a device ends it at every app" , async ( { home , browser , name
 test( "after new keys, a pass is renewed by itself and a link is not" , async ( { home , browser } ) => {
 	await home.goto( `${TEST}/` );
 	expect( await save( await frameOf( home ) , "before" ) ).toBe( "saved" );
-	const [ kept , removed ] = [ await appLink( home , "Test" ) , await appLink( home , "Todo" ) ];
+	const [ kept , removed ] = [ await appLink( home , "Test" ) , await appLink( home , "Notes" ) ];
 	await another( browser , async ( device ) => {
 		const frame = await useLink( device , kept );
 		expect( await read( frame , "before" ) ).toBe( "Milk" );
@@ -306,7 +306,7 @@ test( "after new keys, a pass is renewed by itself and a link is not" , async ( 
 		const number = () => home.evaluate( () => Owner.version?.list.key_number );
 		await home.goto( `${MAIN}/_host/account` );
 		await expect.poll( number ).toBe( 1 );
-		await removeDevice( home , "Only Todo" );
+		await removeDevice( home , "Only Notes" );
 		await expect.poll( number ).toBe( 2 );
 		const removeAnother = async ( late ) => {
 			await late.goto( `${MAIN}/` );
@@ -345,7 +345,7 @@ test( "after new keys, a pass is renewed by itself and a link is not" , async ( 
 } );
 
 test( "the keys held at an app open no other collection" , async ( { home } ) => {
-	await home.goto( `${TODO}/` );
+	await home.goto( `${NOTES}/` );
 	await frameOf( home );
 	const [ held , listed , all ] = await home.evaluate( async () => {
 		const page = Page.current;

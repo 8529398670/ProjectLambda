@@ -180,10 +180,10 @@ fn try_connections( results: &Results , link: &Path ) {
 
 fn make_disks( results: &Results , client: &Client ) {
 	let all = [
+		( "ask-host" , "/apps/tests/lambdas/ask-host" ) ,
 		( "echo" , "/apps/tests/lambdas/echo" ) ,
 		( "look" , "/apps/tests/lambdas/look" ) ,
 		( "greedy" , "/apps/tests/lambdas/greedy" ) ,
-		( "sort-list" , "/apps/todo/lambdas/sort-list" ) ,
 	];
 	for ( id , folder ) in all {
 		let tar = pack( Path::new( folder ) ).unwrap();
@@ -203,7 +203,7 @@ fn make_disks( results: &Results , client: &Client ) {
 	let path = client.make_disk( "../up" , &mut &tar[ .. ] , tar.len() as u64 );
 	results.check( "a disk with a path for a name is refused" , path.is_err() , format!( "{path:?}" ) );
 	let names: Vec<String> = client.disks().unwrap().into_iter().map( |disk| disk.id ).collect();
-	results.check( "the disks" , names == [ "echo" , "greedy" , "look" , "sort-list" ] , names.join( " " ) );
+	results.check( "the disks" , names == [ "ask-host" , "echo" , "greedy" , "look" ] , names.join( " " ) );
 	let none = client
 		.start( &machine( "a" , "none" ) , &BTreeMap::new() )
 		.err()
@@ -378,17 +378,21 @@ fn try_host( results: &Results , client: &Client , link: &Path ) {
 		}
 	} );
 	let context = json!( { "address": "http://127.0.0.1:7363/" , "key": "k" , "request_id": "r" , "action_id": "a" } );
-	let given = json!( { "input": { "list": "todo" , "by": "title" } , "context": context } );
-	let run = call( client , &machine( "sorter" , "sort-list" ) , given.to_string().as_bytes() );
-	results.check( "sort-list" , run.json() == json!( { "result": { "moved": 2 } } ) , run.json() );
+	let given = json!( { "input": {} , "context": context } );
+	let run = call( client , &machine( "asker" , "ask-host" ) , given.to_string().as_bytes() );
+	results.check(
+		"a lambda that asks the host" ,
+		run.json() == json!( { "result": [ "b" , "a" ] } ) ,
+		run.json() ,
+	);
 	let seen = seen.lock().unwrap();
 	let good =
-		seen.len() == 2 && seen.iter().all( |one| one.from == "sorter" && one.to == Door::Host );
+		seen.len() == 2 && seen.iter().all( |one| one.from == "asker" && one.to == Door::Host );
 	results.check( "the host knows who asks" , good , format!( "{seen:?}" ) );
 	fs::remove_file( path ).unwrap();
 }
 
-/// Has two cards in the wrong order, and takes any change.
+/// Has two cards, and takes any change.
 fn answer( mut connection: UnixStream , seen: &Mutex<Vec<Arrived>> ) {
 	seen.lock().unwrap().push( receive( &mut connection ).unwrap() );
 	let mut from = BufReader::new( connection.try_clone().unwrap() );
@@ -406,11 +410,12 @@ fn answer( mut connection: UnixStream , seen: &Mutex<Vec<Arrived>> ) {
 	let mut body = vec![ 0; size ];
 	from.read_exact( &mut body ).unwrap();
 	let request: Value = serde_json::from_slice( &body ).unwrap();
-	let card = |id: &str , order: u32| json!( { "id": id , "revision": 1 , "data": { "title": id , "list": "todo" , "order": order } } );
+	let card =
+		|id: &str , order: u32| json!( { "id": id , "revision": 1 , "data": { "order": order } } );
 	let result = if request[ "verb" ] == "docs.list" {
 		json!( { "items": [ card( "b" , 1 ) , card( "a" , 2 ) ] , "next": "" } )
 	} else {
-		json!( { "results": [] } )
+		json!( { "revision": 2 } )
 	};
 	let text = json!( { "status": 200 , "result": result } ).to_string();
 	let _ = write!( connection , "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{text}" , text.len() );

@@ -21,7 +21,7 @@ cd "$( dirname "${BASH_SOURCE[0]}" )/.."
 groups=
 case "${1:-}" in
 	full) groups=$'main\nbrowser\nsandbox' ;;
-	minimal) groups=$'main\nbrowser --project=chromium shell.spec.js docs.spec.js todo.spec.js' ;;
+	minimal) groups=$'main\nbrowser --project=chromium shell.spec.js docs.spec.js keyed.spec.js' ;;
 	changed) groups="$( scripts/what-to-test.sh changes )" ;;
 esac
 if [ "${1:-}" = changed ] || [ -n "$groups" ]; then
@@ -116,4 +116,3 @@ cargo test --locked --lib -- --ignored a_page_that_sends_too_much
 cargo build --locked --bins --examples
 node tests/disk.js
 node tests/retries.js
-python3 tests/sort_list.py

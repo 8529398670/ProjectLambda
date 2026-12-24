@@ -104,7 +104,6 @@ def set_up():
 	browser.send( "setup.finish" , input={ "name": "Sam" , "instance": "Home" } )
 	docker( "exec" , NAME , "/app/host" , "releases" , "--wait" )
 	docker( "exec" , NAME , "/app/host" , "add-app" , "/tests/app.yaml" )
-	docker( "exec" , NAME , "/app/host" , "add-app" , "/app/test-apps/setup/todo.yaml" )
 	return browser
 
 
@@ -141,15 +140,21 @@ def check( what , found , wanted ):
 	return found == wanted
 
 
-def try_todo( browser ):
-	"""The app that is in the image itself."""
-	for number , title in enumerate( ( "Milk" , "Bread" ) , start=1 ):
-		data = { "title": title , "list": "todo" , "order": number , "done": False }
-		browser.send( "docs.create" , path="/todo" , input={ "collection": "cards" , "data": data } )
-	where = { "field": "list" , "op": "is" , "value": "todo" }
-	docs = [ { "collection": "cards" , "where": where , "change": True } ]
-	given = { "lambda": "lambdas/sort-list" , "input": { "list": "todo" , "by": "title" } , "docs": docs }
-	return check( "sorting a list" , browser.send( "lambdas.call" , path="/todo" , input=given ) , { "moved": 2 } )
+def try_keys( browser ):
+	"""A lambda that opens and changes docs with the keys that came with its call."""
+	for name in ( "milk" , "bread" ):
+		given = { "collection": "cards" , "id": name , "data": { "title": name , "n": 1 } }
+		browser.send( "docs.create" , path="/test" , input=given )
+	set_n = { "verb": "docs.set" , "input": { "collection": "cards" , "id": "milk" , "fields": { "n": 2 } } }
+	requests = [ { "verb": "docs.list" , "input": { "collection": "cards" } } , set_n ]
+	docs = [ { "collection": "cards" , "ids": [ "milk" , "bread" ] , "change": True } ]
+	given = { "lambda": "lambdas/docs" , "input": { "requests": requests } , "docs": docs }
+	listed , changed = browser.send( "lambdas.call" , path="/test" , input=given )[ "answers" ]
+	titles = sorted( one[ "data" ][ "title" ] for one in listed[ "result" ][ "items" ] )
+	return all( [
+		check( "a lambda opens docs" , titles , [ "bread" , "milk" ] ) ,
+		check( "and changes one" , changed[ "result" ][ "revision" ] , 2 ) ,
+	] )
 
 
 def try_scratch( browser , folder ):
@@ -262,11 +267,11 @@ def main():
 	with tempfile.TemporaryDirectory( dir=SCRATCH ) as folder:
 		try:
 			settings = "sandboxes: {memory: 2GB, cpu: 2}\n"
-			settings += "repos: {test: {folder: /tests/repo}, test-apps: {folder: ./test-apps}}\n"
+			settings += "repos: {test: {folder: /tests/repo}}\n"
 			make_config( Path( folder ) , settings )
 			run_host( Path( folder ) , APPS )
 			browser = set_up()
-			good = try_todo( browser ) and try_scratch( browser , Path( folder ) )
+			good = try_keys( browser ) and try_scratch( browser , Path( folder ) )
 			good = try_outside( browser ) and good
 			good = try_repos() and good
 			good = try_lambdas( browser ) and good

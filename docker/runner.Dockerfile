@@ -64,5 +64,4 @@ CMD ["serve"]
 FROM runner AS tests
 COPY --from=build /out/try_all /app/try_all
 COPY tests/apps /apps/tests
-COPY test-apps /apps/todo
 ENTRYPOINT ["/app/try_all"]

@@ -1,6 +1,0 @@
-name: Todo
-slug: todo
-icon: check2-square
-description: One board with three lists
-pages:
-  /: test-apps/pages/todo-board

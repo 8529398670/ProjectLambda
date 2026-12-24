@@ -9,13 +9,13 @@ address: ""                 # required: the one address of the host, such as htt
 listen:
   port: 7363                # on 127.0.0.1, where the tunnel sends its requests
   trusted_proxies: [127.0.0.1, 172.31.27.1]  # where the tunnel's requests come from; only these are believed about the visitor's address
-repos:
-  test-apps: {folder: ./test-apps}  # a name, and the folder with its pages and lambdas; new versions go live by themselves
+repos:                      # where pages and lambdas come from, each with a name; new versions go live by themselves
   # tools:                    # one from Git, of which the main branch counts
   #   address: https://github.com/someone/tools
   #   token: ""               # for a private one: a token that can only read this repo
   #   check_every: 60s        # how often the host looks for new commits
   #   webhook_secret: ""      # so that GitHub can say at once that there are some, at /_host/hooks/repo/tools
+  # mine: {folder: ../my-apps}  # a folder on this machine, for development
 sandboxes:
   runner: firecracker       # how lambdas run: each in a virtual machine; process is for development, and it is not a sandbox
   memory: 8GB               # the most memory that all sandboxes get together

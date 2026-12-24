@@ -21,7 +21,7 @@ pub( crate ) fn sandboxes() -> Sandboxes {
 #[ test ]
 fn the_example_holds_the_defaults() {
 	let filled = EXAMPLE.replacen( "address: \"\"" , GOOD.trim() , 1 );
-	let ( mut example , nothing ) = ( read( &filled ) , read( GOOD ) );
+	let ( example , nothing ) = ( read( &filled ) , read( GOOD ) );
 	for parsed in [ &example , &nothing ] {
 		assert!(
 			parsed.warnings.is_empty() && parsed.problems.is_empty() ,
@@ -29,14 +29,6 @@ fn the_example_holds_the_defaults() {
 			parsed.problems
 		);
 	}
-	let repo = Repo {
-		name: "test-apps".to_owned() ,
-		source: Source::Folder( "/project/test-apps".into() ) ,
-		check_every: SECOND ,
-		webhook_secret: None ,
-	};
-	assert_eq!( example.settings.repos , [ repo ] );
-	example.settings.repos.clear(); // no repo is a default
 	assert_eq!( example.settings , nothing.settings );
 	let settings = nothing.settings;
 	assert_eq!( ( settings.doc_size , settings.link_lasts ) , ( 1_000_000 , 30 * MINUTE ) );

@@ -20,16 +20,15 @@ touches() {
 # One browser is enough here, because all three are in the full tests.
 specs=()
 if touches '^shell/|^lib/|^src/(web|wire|people|connection|encryption|main\.rs)|^tests/browser/[a-z.]+\.(js|json|yaml)$' \
-	&& grep -vE '^src/web/(tests|listener|lambdas)|\.spec\.js$|^tests/browser/(ask|speed)\.js$' <<<"$changed" \
+	&& grep -vE '^src/web/(tests|listener|lambdas)|\.spec\.js$|^tests/browser/ask\.js$' <<<"$changed" \
 		| grep -qE '^shell/|^lib/|^src/(web|wire|people|connection|encryption|main\.rs)|^tests/browser/[a-z.]+\.(js|json|yaml)$'; then
 	echo "browser --project=chromium"
 else
 	! touches '^src/(docs|query|store|room)|^tests/browser/repo/' \
 		|| specs+=( docs query fields sealed keyed readable )
-	! touches '^src/(lambdas|sandboxes|runner|pieces|releases|repos|keys)|^src/web/lambdas' || specs+=( keyed readable todo )
+	! touches '^src/(lambdas|sandboxes|runner|pieces|releases|repos|keys)|^src/web/lambdas' || specs+=( keyed readable )
 	! touches '^src/outside/hosts' || specs+=( outside )
 	! touches '^src/apps|^src/pieces' || specs+=( owner )
-	! touches '^test-apps/' || specs+=( todo )
 	while read -r spec; do
 		[ -z "$spec" ] || specs+=( "$spec" )
 	done <<<"$( sed -nE 's|^tests/browser/([a-z]+)\.spec\.js$|\1|p' <<<"$changed" )"

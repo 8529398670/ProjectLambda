@@ -18,6 +18,8 @@ reported, because only its writer knows how deep it belongs.
 
     scripts/format.py            formats every file
     scripts/format.py --check    changes nothing, and lists what is not formatted
+
+With a folder after that, it does the files of the repo there, such as one with apps.
 """
 
 import io
@@ -268,13 +270,13 @@ def style( path ):
 	return None
 
 
-def format_file( path , check ):
+def format_file( root , path , check ):
 	"""Formats one file. Gives what is still wrong with it, a line for each."""
 	found = style( path )
 	if not found:
 		return []
 	work , indents = found
-	name , text = path.relative_to( ROOT ) , path.read_text( encoding="utf-8" )
+	name , text = path.relative_to( root ) , path.read_text( encoding="utf-8" )
 	try:
 		done = work( text ) if work else text
 		rows = list( indents( done ) )
@@ -291,13 +293,17 @@ def format_file( path , check ):
 
 
 def main():
-	if sys.argv[ 1: ] not in ( [] , [ "--check" ] ):
+	words = sys.argv[ 1: ]
+	is_check = words[ :1 ] == [ "--check" ]
+	folders = words[ is_check: ]
+	if len( folders ) > 1 or any( folder.startswith( "-" ) for folder in folders ):
 		sys.exit( __doc__ )
+	root = Path( folders[ 0 ] ).resolve() if folders else ROOT
 	listed = [ "git" , "ls-files" , "-z" , "--cached" , "--others" , "--exclude-standard" ]
-	names = subprocess.run( listed , cwd=ROOT , capture_output=True , text=True , check=True ).stdout
-	paths = [ ROOT / name for name in names.split( "\0" ) if name and ( ROOT / name ).is_file() ]
+	names = subprocess.run( listed , cwd=root , capture_output=True , text=True , check=True ).stdout
+	paths = [ root / name for name in names.split( "\0" ) if name and ( root / name ).is_file() ]
 	with ThreadPoolExecutor( 4 ) as pool:
-		found = pool.map( lambda path: format_file( path , bool( sys.argv[ 1: ] ) ) , paths )
+		found = pool.map( lambda path: format_file( root , path , is_check ) , paths )
 		problems = [ line for lines in found for line in lines ]
 	if problems:
 		sys.exit( "\n".join( problems ) )
