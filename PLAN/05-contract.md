@@ -164,7 +164,7 @@ Where a published format already fits, the host uses it and does not invent one.
 ### On every call
 
 - **Request ID**: every call carries one, and it follows nested lambda calls, so one action can be traced end to end in the logs.
-- **Action ID**: on every call that changes something. Calls with the same ID are undone together, and it follows nested lambda calls (see [Actions](12-undo-and-history.md#actions)). The library adds it, and the host makes one if it is missing.
+- **Action ID**: on every call that changes something, one for each call. It follows nested lambda calls (see [Actions](12-undo-and-history.md#actions)). The library adds it, and the host makes one if it is missing. A call that belongs to an earlier action names it in `part_of`, and the two are then undone together.
 - **Idempotency key**: optional on any call that changes something, as `idempotency_key` in the JSON or the `Idempotency-Key` header. A retry with the same key returns the first result if the call finished, and gets 409 if it is still running. The same key on a different request gets 422.
 - **Deadline**: the caller can set one. The host passes it, less the time used, to nested calls.
 - **Cancel**: a cancel passes down to every nested call.

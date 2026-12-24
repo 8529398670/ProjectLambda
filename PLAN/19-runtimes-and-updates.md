@@ -54,7 +54,7 @@ One broken lambda must not hold back the rest of the repo, and a page must not g
 
 An update to the host touches every app at once, so it needs its own steps. On the EliteDesk, auto-deploy notices a push and runs the project’s deploy command. It does not take a backup first or undo a failed deploy, so the host’s own deploy command does all of this, in order:
 
-1. **Build and test** the new version while the old one keeps running. The tests for the calling contract run here, so an update cannot break existing pages or lambdas unnoticed. If anything fails, it stops here and nothing has changed.
+1. **Build and test** the new version while the old one keeps running. The new image answers every example of the calling contract here, so an update cannot break existing pages or lambdas unnoticed. The full tests ran before the push. If anything fails, it stops here and nothing has changed.
 2. **Take a backup**, which stays on the machine until a later one has reached Google Drive.
 3. **Wait for keyed jobs, with everything else still working.** They cannot be saved, so they get up to 10 minutes to finish, and a new one gets 503 with Retry-After. Ordinary calls, other jobs, schedules and always-on lambdas carry on. Only when that wait is over do running jobs and always-on lambdas stop at a saved point, within 30 seconds, and carry on after the update (see [Long jobs](17-calls-and-jobs.md#long-jobs)). New jobs wait in the queue from then on.
 4. **Swap**: from here new calls get 503 with Retry-After. Calls already running get up to 100 seconds to finish, the most any of them may take. Then the old version stops and the new one starts on the same data. The two never run together, because only one can have the data open.

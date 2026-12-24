@@ -66,7 +66,7 @@ In a throwaway collection:
 
 - **Undo and history** do not cover its docs. Undoing an action that also changed other docs puts those back and leaves these alone.
 - **After a restore** the collection is there, but empty, so nothing that matters belongs in it. The screen says so when the setting is turned on.
-- **On time**: a doc past its time is never served, even if its space is given back a little later. Its attached files go with it.
+- **On time**: a doc past its time is never served, even if its space is given back a little later. Its attached files go with it. No device signs that an end-to-end doc went this way, so the shell believes the host about it (see [Threat model](16-threat-model.md)).
 - **Triggers** are not set off when the time runs out.
 - **Offline** is `off` unless the collection says otherwise.
 - **Storage** counts its docs only while they exist.
@@ -76,7 +76,7 @@ In a throwaway collection:
 
 - **Unique in its collection.** Whoever makes a doc can choose its ID, such as `settings` or `2026-12-17`. Another collection or instance can have the same one, so every verb names the collection and every link names the instance.
 - **A UUID underneath.** Every doc also gets a random UUID that is never used again. If nobody chooses an ID, the UUID is the ID. Keys, signatures, old copies, attached files, view links and the list of removed docs all go by the UUID, so a new doc that takes a free ID is never mixed up with the old one.
-- **In the trash, an ID is still taken**, so a restored doc always gets its own back. It is free again once the doc is deleted for good.
+- **In the trash, an ID is still taken**, so a restored doc always gets its own back. It is free again once the doc is deleted for good. A small signed record without data stays, so that a device which was away can tell that the doc was deleted and not hidden.
 - **IDs are not private.** The host can read them, they show in links, and `create` has to say when one is taken, even to someone who cannot see that doc. So nothing personal belongs in a chosen ID.
 
 ## Files
@@ -176,7 +176,7 @@ These are the defaults. A collection’s settings can change the first three for
 | Actions, for undo and history | 30 days (see [Undo and history](12-undo-and-history.md#how-long-it-lasts)) | The collection |
 | Trash | 30 days, then deleted for good. Anyone who can delete a doc can also empty it from the trash sooner | The collection |
 | A removed collection or instance | 30 days, then deleted for good | The host’s `config.yaml` |
-| Attached files | As long as their doc, and any kept copy or action that uses them | |
+| Attached files | As long as their doc, also in the trash. One that is deleted by itself stays as long as the trash or the actions do, whichever is more. An older copy of the doc can then name a file that is gone | |
 | Uploads that never finished | 24 hours | The host’s `config.yaml` |
 | Job inputs and results | The input until the job ends, the result for 7 days. After that the host answers 410 | The lambda’s `config.yaml` |
 | Results kept for an idempotency key | 24 hours | The host’s `config.yaml` |

@@ -10,7 +10,7 @@ An **action** is one thing a person did, such as moving a card, however many doc
 - **Grouping**: a page can put several changes under one action and give it a label, such as “Moved 5 cards”. Without a label, the library makes one from the verb. Quick repeats of the same change, such as typing or dragging a slider, are joined into one.
 - **Lambdas**: changes that a lambda makes during a person’s call join the action that started the call. The action’s ID follows nested calls, like the request ID.
 - **Exact values**: an action keeps the old values of only the fields it changed. Undo therefore never depends on old copies of a doc, which join saves made within 5 minutes.
-- **End-to-end docs**: the shell makes the old values and the label, and seals them with the doc’s key. The host sees only the IDs, who and when.
+- **End-to-end docs**: the shell makes the old values and the label, seals them with the doc’s key and signs them. The host sees only the IDs, who and when.
 
 ## Undo and redo
 
@@ -35,6 +35,7 @@ Undo is a new change that puts the old values back. Nothing is ever erased from 
 - **Whose actions**: Ctrl+Z (Cmd+Z on a Mac) undoes the person’s own latest action in that app and instance, from any of their devices. A message says what was undone, and from which device if it was another one. Other people’s actions are only in the [History panel](#history-panel).
 - **Redo** is Ctrl+Y or Ctrl+Shift+Z. Both can be changed with the other shortcuts. On a phone, use the [buttons](#back-and-forward).
 - **Text fields** keep the browser’s own undo while the cursor is in them.
+- **The page shows it by itself**: the shell loads the page again in the same view, unless the page has asked to hear about changes and draws them itself.
 - **Changes only on the screen**, such as a filter or a folded panel, are not docs. The page hands the library a way to do each one and a way to undo it, and they join the same order of steps. They last until the tab closes.
 - **The host’s screens** work the same way, for settings, apps and collections.
 
@@ -64,7 +65,7 @@ It lists every action on the docs that the person can read, newest first, and ca
 
 - **Stepping through**: the person can step back and forward through the actions and see the app as it was at each one. The page draws its normal screen, the host answers its reads as of that moment, and nothing can be changed until the person leaves.
 - **Today’s permissions apply**: an old moment never shows a doc that the person cannot read now. Docs deleted for good are missing from it.
-- **Go back to this point**: the host first shows what would change. It covers the person’s own actions in that app unless they pick everyone’s, and it changes only docs they may change. Fields that clash are listed and left alone. Going back is one action, so it can be undone too. One past the [batch limit](09-data.md#size-limits) runs as a job.
+- **Go back to this point**: the host first shows what would change. It covers the person’s own actions in that app unless they pick everyone’s, and it changes only docs they may change. Fields that clash are listed and left alone. Going back is one action, so it can be undone too. One past the [batch limit](09-data.md#size-limits) is saved in several batches, and goes on where it was if it breaks off.
 - **End-to-end docs**: the shell works out the earlier state in the browser.
 - **View links** show no history.
 

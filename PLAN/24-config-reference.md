@@ -112,6 +112,7 @@ An example is in [Setting up an app](02-functions-and-repos.md#setting-up-an-app
 | `listed` | Whether it shows on the home screen | `true` |
 | `offline` | `edit`, `read` or `off` (see [What an admin can set](13-offline.md#what-an-admin-can-set)) | `edit`. The strictest of the app, instance and collection wins |
 | `links` | Other links to show with it, such as its repo or its board | None |
+| `export_every` | How often a sealed [export](15-backups-and-exports.md#app-export-and-import) goes to the same place as the backups. The newest 4 are kept | Never |
 | `clients` | Its [clients outside the host](05-contract.md#clients-outside-the-host), by name. Each has its `origins`, and its `lambdas` and `collections` as for a [page](#page) | None |
 | `sites` | Its [public sites](21-outside-services.md#public-sites), by name. Each has an `address`, an `instance`, the `published_by` lambdas, `allowed_hosts` as for a [page](#page), and `framed_by`, the sites that may show it inside their own pages | None |
 | `endpoints` | Its [public endpoints](21-outside-services.md#public-endpoints), by name. Each has the `site` whose address it is at, its `path`, `methods`, `lambda`, `instance`, `collections`, `add_to` for end-to-end collections, `secrets`, `datasets`, the `query` fields that count, and `keep_answer` | None |
@@ -216,6 +217,7 @@ written_by: [tools/lambdas/play-turn]
 | `keep_trash` | How long the trash is kept | 30 days |
 | `delete_after` | How long after its last save a doc is deleted (see [Throwaway data](09-data.md#throwaway-data)) | Never |
 | `throwaway` | Keeps no old copies, actions, trash or backups of the docs. Needs `delete_after` | `false` |
+| `name_field` | The field that names a doc in the trash and the history | `title`, `name` or `text`, or else the first text in it |
 | `offline` | `edit`, `read` or `off`. With `written_by`, `edit` counts as `read` | `edit`, or `off` with `throwaway` |
 | `clash` | What happens when an offline change meets a newer value in the same field: `ask`, `last` or `first` (see [Clashes](13-offline.md#clashes)) | `ask` |
 
@@ -283,7 +285,7 @@ services:
 | Sizes | The largest doc, call, batch, entry, message and job note | See [Size limits](09-data.md#size-limits) |
 | Queries | The most docs one can read when no index fits | 10,000 |
 | Updates | How often images are rebuilt, the hosts a build may reach, how many builds run at once, and the most time, download and disk one gets | Monthly; the usual package sites; 1; 10 minutes, 2 GB, 4 GB |
-| Updating the host | How long jobs have to save their place, and how long the check may take | 30 seconds, 60 seconds |
+| Updating the host | How long private jobs and running calls may take to end, how long jobs have to save their place, how long the check may take, and how much of the disk has to be free | 10 minutes, 100 seconds, 30 seconds, 60 seconds, 5 GB |
 | Keeping | Unfinished uploads, idempotency results, the activity log, app usage counts, closed problem reports, and removed collections and instances | 24 hours, 24 hours, 1 year, 1 year, 30 days, 30 days |
 | Notifications | Whether devices can be notified, the other senders, such as iPB and Pushover, with their app tokens, how long the list is kept, how long a failed one is tried again, and the most one app can send a person | Devices on, no others; 30 days; 1 day; 60 an hour |
 | Channels | How many messages a second one person can send on one | 20 |
@@ -291,7 +293,7 @@ services:
 | Alerts | Where the owner’s go, how many failures in a row set one off, and how full a storage limit gets first | The owner’s notifications; 3; 90% |
 | Invites | How long one lasts if its maker does not say | 7 days |
 | Asking for access | How many times a day one person can ask | 10 |
-| Backups | Where they go, and how many are kept | Google Drive; 7 daily, 4 weekly and 12 monthly |
+| Backups | Where they go, when, how many are kept, and when one is late | None; 02:00; 7 daily, 4 weekly and 12 monthly; 26 hours |
 | Encryption | `encryption.level`: the [overall pick](10-encryption.md#the-overall-pick), `private`, `balanced` or `convenient`. Four details follow it unless they are set too: `encryption.host_access` and `encryption.key_access` (`none`, `chosen` or `all`), `encryption.owner_recovery` (`true` or `false`) and `encryption.show_recovery` (`shown` or `hidden`) | `balanced`; the details follow it |
 | Tests | The machine with KVM that Firecracker tests run on | None |
 | Restore test | The machine that holds the backup key and tests the latest backup, how often, and how many backups it keeps out of the EliteDesk’s reach | None; weekly; 4 |

@@ -71,6 +71,7 @@ If the owner loses every device, one command on the machine that runs the host m
 - It works while the host is running or stopped, and there is no page or API for it. Whoever can run commands on that machine can already read the host’s keys, so this gives them nothing new.
 - Its use goes in the activity log and sets off an [alert](23-operations.md#alerts).
 - Host-readable docs, apps and settings are all there again after signing in. End-to-end docs need the owner’s passkey or recovery key, and either one opens all of the owner’s accounts.
+- **If those are lost too**, `host start-over` gives the owner new keys. Apps, settings and host-readable docs stay. The end-to-end docs go to the trash, and come back only if the recovery key turns up within 30 days.
 
 ## Needs attention
 
