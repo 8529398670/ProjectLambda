@@ -12,7 +12,7 @@ mod sealed;
 mod tests;
 mod write;
 
-pub( crate ) use holder::Holder;
+pub( crate ) use holder::{ FilesKeys , Holder };
 pub( crate ) use sealed::read_bytes;
 
 use std::path::PathBuf;
@@ -93,9 +93,11 @@ struct Meta {
 	sealed: Option<Sealed> ,
 	/// The number of its last change in its collection.
 	change: u64 ,
-	/// The key for its files, wrapped with the doc's own key for this revision, in Base64url. A
-	/// doc has one since its first file.
-	files_key: Option<String> ,
+	/// The keys of files that were attached while the doc had another key, wrapped with the one
+	/// it has, in Base64url.
+	files_keys: Option<String> ,
+	/// Whether files were attached with the key that it has.
+	has_new_files: bool ,
 }
 
 impl Clock {
@@ -248,7 +250,7 @@ fn no_doc() -> Failure {
 
 /// Checks an ID. It has to be good in an address, where `.` and `..` mean
 /// something else.
-fn check_id<'a>( field: &str , id: &'a str ) -> Result<&'a str , Failure> {
+pub( crate ) fn check_id<'a>( field: &str , id: &'a str ) -> Result<&'a str , Failure> {
 	let plain = |byte: u8| byte.is_ascii_alphanumeric() || b"._~-".contains( &byte );
 	let good = ( 1..=128 ).contains( &id.len() ) && id.bytes().all( plain ) && id != "." && id != "..";
 	if good {

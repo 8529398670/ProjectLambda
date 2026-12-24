@@ -97,25 +97,35 @@ pub fn unwrap_doc_key( key: &WrapKey , doc: Uuid , wrapped: &[ u8 ] ) -> Result<
 	unwrap( &key.0 , LABEL_DOC_KEY , doc.as_bytes() , wrapped ).map( DocKey )
 }
 
-/// Seals the key for a doc's files with the doc's own key, for one revision of the doc.
+/// Seals the keys that older files of a doc were attached with, the oldest first, with the doc's
+/// own key.
 #[ must_use ]
-pub fn wrap_files_key( key: &DocKey , doc: Uuid , revision: u64 , files: &FilesKey ) -> Vec<u8> {
-	seal( &key.0 , random() , LABEL_DOC_FILES , &body_fields( doc , revision ) , &files.0.0 )
+pub fn wrap_files_keys( key: &DocKey , doc: Uuid , older: &[ FilesKey ] ) -> Vec<u8> {
+	let all = zeroize::Zeroizing::new( older.iter().flat_map( |one| one.0.0 ).collect::<Vec<_>>() );
+	seal( &key.0 , random() , LABEL_DOC_FILES , doc.as_bytes() , &all )
 }
 
 /// # Errors
 ///
-/// If it was not wrapped with this key for this doc and revision.
-pub fn unwrap_files_key(
+/// If they were not wrapped with this key for this doc.
+pub fn unwrap_files_keys(
 	key: &DocKey ,
 	doc: Uuid ,
-	revision: u64 ,
 	wrapped: &[ u8 ] ,
-) -> Result<FilesKey , CannotOpen> {
-	unwrap( &key.0 , LABEL_DOC_FILES , &body_fields( doc , revision ) , wrapped ).map( FilesKey )
+) -> Result<Vec<FilesKey> , CannotOpen> {
+	let all = zeroize::Zeroizing::new( open( &key.0 , LABEL_DOC_FILES , doc.as_bytes() , wrapped )? );
+	let ( keys , rest ) = all.as_chunks::<KEY_SIZE>();
+	rest.is_empty().then( || keys.iter().map( |one| FilesKey( Key( *one ) ) ).collect() ).ok_or( CannotOpen )
 }
 
-/// Seals the key of a file with the one for all files of its doc.
+/// How many keys are in so many wrapped bytes. There is always one at least.
+#[ must_use ]
+pub fn count_files_keys( size: usize ) -> Option<u64> {
+	let all = size.checked_sub( BODY_GROWS ).filter( |all| *all > 0 && all % KEY_SIZE == 0 )?;
+	Some( ( all / KEY_SIZE ) as u64 )
+}
+
+/// Seals the key of a file with the one that the files of its doc have at the time.
 #[ must_use ]
 pub fn wrap_file_key( key: &FilesKey , doc: Uuid , file: Uuid , own: &FileKey ) -> Vec<u8> {
 	seal( &key.0 , random() , LABEL_FILE_KEY , &file_key_fields( doc , file ) , &own.0.0 )

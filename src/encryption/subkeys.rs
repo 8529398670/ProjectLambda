@@ -97,14 +97,16 @@ impl DocKey {
 	}
 }
 
-/// Wraps the keys of all files of one doc.
+/// Wraps the keys of the files that are attached to a doc while it has one key.
 #[ derive( Clone , Debug , PartialEq , Eq ) ]
 pub struct FilesKey( pub( super ) Key );
 
 impl FilesKey {
+	/// It follows from the doc's own key, so files that are attached after a device gave the doc a
+	/// new one do not open with anything from before.
 	#[ must_use ]
-	pub fn random() -> Self {
-		Self( Key::random() )
+	pub fn of( key: &DocKey ) -> Self {
+		Self( subkey( &key.0 , "doc.files-key" , None ) )
 	}
 }
 

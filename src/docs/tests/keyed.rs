@@ -283,6 +283,7 @@ fn changes_of_a_lambda() {
 			key_number: 2 ,
 			key: &bytes( &sealed[ "key" ] ) ,
 			body: &bytes( &sealed[ "body" ] ) ,
+			files_keys: &[] ,
 			id ,
 		};
 		let signature = bytes( &sealed[ "signature" ] );

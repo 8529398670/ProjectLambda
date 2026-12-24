@@ -1,7 +1,7 @@
 //! Looks at the repos and brings what is new in them to life, on a thread of its own. Commands
 //! leave their wishes in its inbox.
 
-use std::collections::{ BTreeMap , HashMap , HashSet };
+use std::collections::{ BTreeMap , BTreeSet , HashMap , HashSet };
 use std::path::PathBuf;
 use std::sync::mpsc::{ Receiver , RecvTimeoutError , SyncSender , sync_channel };
 use std::sync::{ Arc , Condvar , Mutex , MutexGuard , PoisonError };
@@ -115,6 +115,8 @@ pub( super ) struct Work {
 	pub repos: Repos ,
 	/// Whether something may have to be released.
 	pub is_due: bool ,
+	/// The repos that have got something new since the round began.
+	pub newer: BTreeSet<String> ,
 	/// The newest release of each repo.
 	pub releases: BTreeMap<String , Release> ,
 	/// The lambda whose image the owner wants now, whether it is a fresh one, and what came out.
@@ -195,6 +197,7 @@ impl Engine {
 		let work = Work {
 			repos: Repos::new( &settings.data_dir , repos ) ,
 			is_due: true ,
+			newer: BTreeSet::new() ,
 			releases: BTreeMap::new() ,
 			wanted: None ,
 			report: None ,
@@ -278,10 +281,13 @@ impl Engine {
 			if !self.round( &mut work )? {
 				return Ok( Duration::ZERO );
 			}
-			work.is_due = false;
+			work.is_due = !work.newer.is_empty();
 		}
 		lock( &self.inbox ).done = asked;
 		self.look_at_disk( &mut work )?;
+		if work.is_due || lock( &self.inbox ).asked != asked {
+			return Ok( Duration::ZERO );
+		}
 		// A new image takes room before the old one goes.
 		if work.stage == Stage::Good
 			&& let Some( piece ) = self.old_image( &mut work , now )?
@@ -314,30 +320,36 @@ impl Engine {
 		Ok( () )
 	}
 
-	/// Looks at the repos whose time has come.
-	fn look( &self , work: &mut Work ) {
-		work.is_due |= work.repos.look();
+	/// Looks at the repos whose time has come, and gives those with something new.
+	fn look( &self , work: &mut Work ) -> BTreeSet<String> {
+		let new = work.repos.look();
+		work.is_due |= !new.is_empty();
 		let problems = work.repos.problems();
 		for ( name , problem ) in &problems {
 			self.pieces().set_problem( name , problem.clone() );
 		}
 		lock( &self.inbox ).problems = problems;
+		new
 	}
 
-	/// Whether what is done now has to start again, because there is something newer.
-	pub( super ) fn is_newer( &self , work: &mut Work ) -> bool {
-		if work.wanted.is_some() {
-			// What the owner asked for goes to its end.
-			return self.is_stopped();
+	/// Whether everything that is done now has to stop, because the owner wants something else.
+	pub( super ) fn is_cut_off( &self , work: &Work ) -> bool {
+		// What the owner asked for goes to its end.
+		self.is_stopped() || work.wanted.is_none() && lock( &self.inbox ).has_orders()
+	}
+
+	/// Whether what is done with something of these repos has to start again, because there is
+	/// something newer. News of other repos wait, or one that always has some would hold up all.
+	pub( super ) fn is_newer( &self , work: &mut Work , repos: &BTreeSet<String> ) -> bool {
+		if work.wanted.is_some() || self.is_cut_off( work ) {
+			return self.is_cut_off( work );
 		}
-		if lock( &self.inbox ).has_news() {
-			return true;
+		for name in std::mem::take( &mut lock( &self.inbox ).hurry ) {
+			work.repos.hurry( name.as_deref() );
 		}
-		let was_due = std::mem::take( &mut work.is_due );
-		self.look( work );
-		let is_new = work.is_due;
-		work.is_due |= was_due;
-		is_new
+		let new = self.look( work );
+		work.newer.extend( new );
+		!work.newer.is_disjoint( repos )
 	}
 
 	pub( super ) fn pieces( &self ) -> &Arc<Pieces> {
@@ -417,6 +429,11 @@ impl Engine {
 	pub fn build_log( &self , lambda: Uuid , version: Uuid ) -> Result<( bool , Vec<Line> )> {
 		let since = Timestamp::now() - LOGS_LAST;
 		self.host.logs.of_request( ( &self.tester.instance , lambda ) , version , since , MOST_OF_LOG )
+	}
+
+	#[ cfg( test ) ]
+	pub fn set_repos_for_test( &self , repos: Vec<Repo> ) {
+		lock( &self.inbox ).repos = Some( repos );
 	}
 
 	/// Has every repo looked at now. What this gives tells `status` which look is meant.
@@ -599,10 +616,11 @@ impl Engine {
 
 impl Inbox {
 	fn has_news( &self ) -> bool {
-		self.is_stopped
-			|| self.repos.is_some()
-			|| !self.orders.is_empty()
-			|| !self.hurry.is_empty()
+		self.has_orders() || !self.hurry.is_empty()
+	}
+
+	fn has_orders( &self ) -> bool {
+		self.is_stopped || self.repos.is_some() || !self.orders.is_empty()
 	}
 }
 

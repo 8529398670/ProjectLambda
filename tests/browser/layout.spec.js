@@ -168,3 +168,35 @@ for ( const [ name , { touch , ...viewport } ] of Object.entries( SIZES ) ) {
 		} );
 	} );
 }
+
+// What a page writes in a dialog cannot push the name of the app, the field or the buttons out of the window.
+for ( const [ size , width , height ] of [ [ "phone" , 360 , 640 ] , [ "phone on its side" , 640 , 360 ] , [ "computer" , 1280 , 800 ] ] ) {
+	test( `a long dialog of a page keeps its heading, field and buttons in view on a ${size}` , async ( { owner } ) => {
+		await owner.setViewportSize( { width , height } );
+		await owner.goto( "/test" );
+		const frame = await frameOf( owner );
+		const texts = { lines: "line\n".repeat( 399 ) , word: "W".repeat( 2000 ) , both: "line of words\n".repeat( 60 ) + "W".repeat( 1000 ) };
+		const long = ( letter ) => letter.repeat( 30 );
+		for ( const [ name , text ] of Object.entries( texts ) ) {
+			const answer = frame.evaluate( ( [ text , yes , no ] ) => host.askText( text , { yes , no } ) , [ text , long( "W" ) , long( "M" ) ] );
+			await expect( owner.locator( "#ask-text" ) ).toBeVisible();
+			await expect( owner.locator( "#ask-yes" ) ).toBeEnabled();
+			const seen = await owner.evaluate( () => Object.fromEntries( [ "ask-heading" , "ask-input" , "ask-yes" , "ask-no" , "ask" ].map( ( id ) => {
+				const box = document.getElementById( id ).getBoundingClientRect();
+				return [ id , { top: box.top , bottom: box.bottom , left: box.left , right: box.right , height: box.height } ];
+			} ) ) );
+			for ( const [ id , box ] of Object.entries( seen ) ) {
+				expect( [ name , id , box.top >= 0 , box.left >= 0 , box.bottom <= height , box.right <= width ] , JSON.stringify( box ) ).toEqual( [ name , id , true , true , true , true ] );
+			}
+			for ( const id of [ "ask-yes" , "ask-no" ] ) expect( seen[ id ].height , `${name} ${id}` ).toBeGreaterThanOrEqual( 44 );
+			await expect( owner.locator( "#ask-heading" ) ).toHaveText( "Test" );
+			// Only the text scrolls.
+			const scrolls = await owner.locator( "#ask-text" ).evaluate( ( text ) => text.scrollHeight > text.clientHeight );
+			expect( scrolls , name ).toBe( true );
+			expect( await owner.evaluate( () => document.documentElement.scrollWidth - innerWidth ) ).toBeLessThanOrEqual( 0 );
+			expect( await owner.locator( "#ask" ).evaluate( ( ask ) => ask.scrollWidth - ask.clientWidth ) , `${name} sideways` ).toBeLessThanOrEqual( 0 );
+			await owner.locator( "#ask-no" ).click();
+			expect( await answer ).toBe( null );
+		}
+	} );
+}

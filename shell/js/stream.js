@@ -4,6 +4,8 @@ const Jobs = {
 	// How many streams one tab has open at most. The host allows a few more for one browser.
 	MOST: 4,
 	open: 0,
+	// The jobs that this tab gave the keys of docs. What comes out of them is always sealed.
+	keyed: new Set(),
 	// How long to wait before a broken stream is opened again, in milliseconds.
 	FIRST_WAIT: 500,
 	LONGEST_WAIT: 15_000,
@@ -58,13 +60,20 @@ const Jobs = {
 	async result( page , request ) {
 		const envelope = await Page.send( page , request );
 		if ( envelope.error ) return envelope;
-		if ( envelope.result.sealed === undefined ) return { ...envelope , result: envelope.result.value };
+		const id = String( request.input.id ).toLowerCase();
+		const isOpen = envelope.result.sealed === undefined;
+		if ( isOpen && !this.keyed.has( id ) ) return { ...envelope , result: envelope.result.value };
 		try {
-			const { status = 200 , ...outcome } = await this.outcomeOf( page.me.id , String( request.input.id ).toLowerCase() , envelope.result );
+			if ( isOpen ) throw this.bad();
+			const { status = 200 , ...outcome } = await this.outcomeOf( page.me.id , id , envelope.result );
 			return { status , request_id: envelope.request_id , ...outcome };
 		} catch ( error ) {
 			return Docs.failed( page , error , true );
 		}
+	},
+
+	bad() {
+		return new HostError( 500 , { code: "bad_result" , message: "The host gave a result that is not right." , source: "host" } );
 	},
 
 	// outcomeOf opens what came out of a private job. It has a result or an error.
@@ -75,7 +84,7 @@ const Jobs = {
 			const opened = Crypt.openBox( Keys.boxOf( key ) , "job.result" , [ id , account , key_number ] , Crypt.fromBase64( sealed ) );
 			return JSON.parse( new TextDecoder().decode( opened ) );
 		} catch {
-			throw new HostError( 500 , { code: "bad_result" , message: "The host gave a result that is not right." , source: "host" } );
+			throw this.bad();
 		}
 	},
 };

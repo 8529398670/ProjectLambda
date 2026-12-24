@@ -16,7 +16,7 @@ use super::{
 use crate::attached;
 use crate::collections::{ Collection , Encryption };
 use crate::disk::Stage;
-use crate::encryption::{ DocKey , Uuid , seal_body , unwrap_files_key , wrap_doc_key , wrap_files_key };
+use crate::encryption::{ DocKey , Uuid , seal_body , wrap_doc_key };
 use crate::indexes::Entry as Indexed;
 use crate::json::{ Json , MOST_VALUES , Object , write_object };
 use crate::lambdas::Keyed;
@@ -340,7 +340,8 @@ impl Writer<'_> {
 			key: String::new() ,
 			sealed: None ,
 			change: 0 ,
-			files_key: None ,
+			files_keys: None ,
+			has_new_files: false ,
 		}
 	}
 
@@ -364,7 +365,9 @@ impl Writer<'_> {
 			self.body( what , old )?
 		};
 		let key = doc_key( self.instance , doc , &meta )?;
-		self.keep_files( collection.id , doc , &mut meta , &key )?;
+		if meta.deleted {
+			self.remove_files( collection.id , doc , &mut meta )?;
+		}
 		meta.revision += 1;
 		meta.changed_at = self.now;
 		meta.action = self.action;
@@ -442,32 +445,10 @@ impl Writer<'_> {
 		Ok( answer( meta , doc ) )
 	}
 
-	/// Wraps the key for a doc's files for its next revision, for which the doc keeps its own key.
 	/// The files of a deleted doc go with it.
-	pub fn keep_files(
-		&mut self ,
-		collection: Uuid ,
-		doc: Uuid ,
-		meta: &mut Meta ,
-		key: &DocKey ,
-	) -> Result<()> {
-		let Some( wrapped ) = &meta.files_key else { return Ok( () ) };
-		if meta.deleted {
-			return self.remove_files( collection , doc , meta );
-		}
-		let wrapped = URL_SAFE_NO_PAD.decode( wrapped )?;
-		let files = unwrap_files_key( key , doc , meta.revision , &wrapped );
-		// One that a device wrapped wrongly opens for nobody, and must not keep the doc from
-		// being saved.
-		if let Ok( files ) = files {
-			let wrapped = wrap_files_key( key , doc , meta.revision + 1 , &files );
-			meta.files_key = Some( URL_SAFE_NO_PAD.encode( wrapped ) );
-		}
-		Ok( () )
-	}
-
 	pub fn remove_files( &mut self , collection: Uuid , doc: Uuid , meta: &mut Meta ) -> Result<()> {
-		if meta.files_key.take().is_some() {
+		let had_new = std::mem::take( &mut meta.has_new_files );
+		if meta.files_keys.take().is_some() || had_new {
 			self.gone.extend( attached::remove_of_doc( self.tx , collection , doc )? );
 		}
 		Ok( () )

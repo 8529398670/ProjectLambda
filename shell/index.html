@@ -279,11 +279,12 @@
 	<!-- A question of js/ask.js, over all of it. -->
 	<dialog id="ask" class="shell-ask" aria-labelledby="ask-heading" aria-describedby="ask-text">
 		<h2 id="ask-heading" class="h5" tabindex="-1"></h2>
-		<p id="ask-text"></p>
+		<p id="ask-text" tabindex="0"></p>
 		<input id="ask-input" class="form-control mb-3" type="text" maxlength="2000" autocomplete="off" aria-labelledby="ask-text" hidden>
 		<div class="shell-buttons">
 			<button id="ask-no" type="button" class="btn btn-outline-secondary"></button>
 			<button id="ask-yes" type="button" class="btn btn-primary"></button>
+			<button id="ask-leave" type="button" class="btn btn-outline-secondary" data-i18n="ask.leave" hidden></button>
 		</div>
 	</dialog>
 </body>

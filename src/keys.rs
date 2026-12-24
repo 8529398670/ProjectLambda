@@ -150,6 +150,11 @@ impl Ending {
 		Asker( Arc::as_ptr( self.above.last().unwrap_or( &self.own ) ).addr() )
 	}
 
+	/// Whether anything besides the one who asks still goes by it.
+	fn is_used( &self ) -> bool {
+		Arc::strong_count( &self.own ) > 1
+	}
+
 	pub( crate ) fn end( &self ) {
 		*lock( &self.own ) = true;
 	}
@@ -236,8 +241,12 @@ impl PageKeys {
 		let key = PageKey { hash: credential.hash() , session , reach: Arc::new( reach ) , ends };
 		// A panic cannot leave the list half changed.
 		let mut keys = self.0.lock().unwrap_or_else( PoisonError::into_inner );
-		// Something that was asked with it can still wait, and has to end with the session.
-		keys.retain( |_ , key| now < key.ends + PAGE_KEY_LASTS );
+		// What was asked with it can still go on, such as a stream, and has to end with the
+		// session.
+		keys.retain( |_ , key| {
+			let is_used = Arc::strong_count( &key.reach ) > 1 || key.reach.ending.is_used();
+			now < key.ends + PAGE_KEY_LASTS || is_used
+		} );
 		keys.insert( credential.id , key );
 		( credential.reveal() , ends )
 	}
@@ -289,6 +298,23 @@ mod tests {
 		assert!( page.hold().is_some() && second.hold().is_some() );
 		page.end();
 		assert!( second.hold().is_none() );
+	}
+
+	#[ test ]
+	fn what_goes_on_for_long_ends_with_its_session() {
+		let ( keys , now ) = ( PageKeys::default() , Timestamp::now() );
+		let [ instance , account , session ] = [ Uuid::random() , Uuid::random() , Uuid::random() ];
+		let ( text , _ ) = keys.add( session , reach_to( instance , account ) , now );
+		let stream = keys.find( &text , now ).unwrap().reach.ending.clone();
+		let later = now + PAGE_KEY_LASTS * 5;
+		keys.add( session , reach_to( instance , account ) , later );
+		assert_eq!( keys.0.lock().unwrap().len() , 2 );
+		keys.keep( |_| false );
+		assert!( stream.is_over() );
+		// What nobody uses any more is forgotten.
+		keys.add( session , reach_to( instance , account ) , now );
+		keys.add( session , reach_to( instance , account ) , later );
+		assert_eq!( keys.0.lock().unwrap().len() , 1 );
 	}
 
 	#[ test ]

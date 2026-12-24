@@ -39,8 +39,9 @@ pub struct Locks {
 	changed: Condvar ,
 }
 
-/// The collection and the name.
-type Place = ( Uuid , String );
+/// The collection, the account and the name. Each account has docs of its own, so nobody waits for
+/// another one.
+type Place = ( Uuid , Uuid , String );
 
 #[ derive( Debug , Default ) ]
 struct State {
@@ -248,7 +249,7 @@ impl LockVerbs {
 		} );
 		// It can take long, and is in nobody's way.
 		call.seat.leave();
-		let place = ( found.id , name.to_owned() );
+		let place = ( found.id , reach.account , name.to_owned() );
 		let wait = wait.min( left ).min( crate::pieces::LONGEST_CALL );
 		let number =
 			instance.locks.take( &instance.database , &place , &reach.ending , self.last , wait )?;

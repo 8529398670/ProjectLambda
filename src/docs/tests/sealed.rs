@@ -78,6 +78,35 @@ impl Shell {
 		deleted: bool ,
 		body: Vec<u8> ,
 	) -> Change {
+		self.with_files(
+			signer ,
+			key_number ,
+			account ,
+			collection ,
+			id ,
+			doc ,
+			revision ,
+			deleted ,
+			body ,
+			&[] ,
+		)
+	}
+
+	/// The same for a doc that has older files.
+	#[ expect( clippy::too_many_arguments , reason = "each is one field of what is signed" ) ]
+	pub fn with_files(
+		&self ,
+		signer: &SignKey ,
+		key_number: u64 ,
+		account: Uuid ,
+		collection: &str ,
+		id: &str ,
+		doc: Uuid ,
+		revision: u64 ,
+		deleted: bool ,
+		body: Vec<u8> ,
+		files_keys: &[ u8 ] ,
+	) -> Change {
 		let action = Uuid::random();
 		let key = vec![ 1; WRAPPED_KEY_SIZE ];
 		let place =
@@ -93,14 +122,18 @@ impl Shell {
 			key_number ,
 			key: &key ,
 			body: &body ,
+			files_keys ,
 			id ,
 		} ) );
 		let text = |raw: &[ u8 ]| URL_SAFE_NO_PAD.encode( raw );
-		let input = json!( {
+		let mut input = json!( {
 			"collection": collection , "id": id , "uuid": doc.to_string() , "revision": revision ,
 			"deleted": deleted , "key": text( &key ) , "key_number": key_number , "body": text( &body ) ,
 			"signature": text( &signature ) ,
 		} );
+		if !files_keys.is_empty() {
+			input[ "files_keys" ] = text( files_keys ).into();
+		}
 		Change { input , action }
 	}
 

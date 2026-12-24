@@ -16,6 +16,8 @@ use crate::repos::{ SETTINGS , Snapshot , Snapshots };
 
 /// The most that the files of one page take, in bytes. They stay in memory.
 const LARGEST_PAGE: u64 = 50_000_000;
+/// How much memory the pages of one repo can take together, in bytes.
+pub( crate ) const MOST_PAGES: usize = 200_000_000;
 /// The same for a lambda. What is larger belongs in its image.
 const LARGEST_LAMBDA: u64 = 200_000_000;
 
@@ -174,8 +176,10 @@ pub( crate ) fn gather_known(
 	let mut code = folder( own , path )?.ok_or( "its folder is empty" )?;
 	let defaults = own.defaults()?;
 	let shared = read( kind , repo , &code , &defaults )?.declared.shared;
-	if !shared.is_empty() && code.files.keys().any( |path| path.starts_with( "shared/" ) ) {
-		return Err( "it lists shared folders, so it cannot have a folder shared itself".into() );
+	if !shared.is_empty() && code.files.keys().any( |path| path.split( '/' ).next() == Some( SHARED ) ) {
+		return Err(
+			"it lists shared folders, so it cannot have something called shared itself".into()
+		);
 	}
 	for ( last , name ) in &shared {
 		let ( from , path ) = name.split_once( '/' ).unwrap_or_default();

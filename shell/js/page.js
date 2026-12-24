@@ -43,6 +43,14 @@ const Page = {
 		} );
 	},
 
+	// leaving is for when the person goes elsewhere. The page asks nothing more, and what it
+	// is writing still has the time to arrive before close.
+	leaving() {
+		if ( !this.current ) return;
+		this.current.isLeaving = true;
+		Ask.drop( this.current );
+	},
+
 	close() {
 		this.current = null;
 		Frame.close();
@@ -62,7 +70,7 @@ const Page = {
 			try { return await Docs.answer( page , { verb , input , action_id , idempotency_key } ); } finally { page.waiting--; }
 		}
 		if ( verb.startsWith( "page." ) ) {
-			try { return await Dialogs.answer( page , { verb , input } ); } finally { page.waiting--; }
+			try { return await Dialogs.answer( page , { verb , input } , signal ); } finally { page.waiting--; }
 		}
 		if ( verb.startsWith( "files." ) ) {
 			try { return await Files.answer( page , { verb , input } , tell ); } finally { page.waiting--; }
@@ -159,6 +167,8 @@ const Page = {
 				return Transport.failed( 429 , "too_many_requests" , "The view changed too often." , { retry_after: 10 } );
 			}
 		}
+		// A question was about the view that is left.
+		if ( view !== page.view ) Ask.drop( page );
 		page.view = view;
 		return { status: 200 , request_id: Transport.newId() , result: { view } };
 	},
@@ -216,6 +226,7 @@ const Page = {
 		const view = page && this.viewAt( page , path );
 		if ( !view ) return false;
 		if ( view !== page.view ) {
+			Ask.drop( page );
 			page.view = view;
 			Frame.tell( { event: "view" , view } );
 		}

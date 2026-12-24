@@ -10,7 +10,7 @@ const Crypt = {
 	sealed: {
 		"doc.body": [ "uuid" , "number" ],
 		"doc.key": [ "uuid" ],
-		"doc.files": [ "uuid" , "number" ],
+		"doc.files": [ "uuid" ],
 		"file.key": [ "uuid" , "uuid" ],
 		"file.info": [ "uuid" ],
 		"file.piece": [ "uuid" , "number" ],
@@ -32,7 +32,7 @@ const Crypt = {
 		"owner.list": [ "text" ],
 		"account.public": [ "text" ],
 		"lambda.permit": [ "text" ],
-		"doc.change": [ "uuid" , "uuid" , "uuid" , "uuid" , "number" , "flag" , "uuid" , "number" , "sized" , "sized" , "text" ],
+		"doc.change": [ "uuid" , "uuid" , "uuid" , "uuid" , "number" , "flag" , "uuid" , "number" , "sized" , "sized" , "sized" , "text" ],
 		"collection.mode": [ "uuid" , "uuid" , "number" , "byte" ],
 		"connection.open": [ "hash" ],
 		"holder.sign-in": [ "hash" , "boxKey" , "signKey" ],

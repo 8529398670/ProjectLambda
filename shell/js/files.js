@@ -8,6 +8,9 @@ const Files = {
 	TRY_FOR: 120_000,
 	WAIT: 500,
 	LONGEST_WAIT: 8000,
+	// When a part of a file that the browser does not give is asked for again, in milliseconds.
+	READ_AGAIN: 1000,
+	READ_TRIES: 8,
 	// How often a doc is looked at again that others change at the same time.
 	TRIES: 20,
 
@@ -110,11 +113,11 @@ const Files = {
 
 	// keyOf opens the key of a file. For a doc that the host cannot read, only one counts that
 	// the doc's own key leads to.
-	keyOf( place , { id , key , file_key } ) {
+	keyOf( place , { id , key , file_key , older_keys } ) {
 		try {
-			const files = place.item && place.copy.filesKeyOf( place.item );
-			if ( place.item ? !files : typeof file_key !== "string" ) throw new CannotOpen();
-			const opened = place.item ? Crypt.open( files , "file.key" , [ place.item.uuid , id ] , Crypt.fromBase64( key ) ) : Crypt.fromBase64( file_key );
+			const files = place.item && place.copy.filesKeysOf( place.item );
+			if ( place.item ? !files[ older_keys ] : typeof file_key !== "string" ) throw new CannotOpen();
+			const opened = place.item ? Crypt.open( files[ older_keys ] , "file.key" , [ place.item.uuid , id ] , Crypt.fromBase64( key ) ) : Crypt.fromBase64( file_key );
 			if ( Crypt.fileId( opened ) !== id ) throw new CannotOpen();
 			return opened;
 		} catch ( error ) {
@@ -122,6 +125,16 @@ const Files = {
 			console.error( error );
 			throw this.bad( id );
 		}
+	},
+
+	// openAll opens several files of a doc. Another device can have given the doc a new key and
+	// then attached one of them, so it looks at the doc again if one does not open.
+	async openAll( page , place , items ) {
+		try { return items.map( ( item ) => this.open( place , item ) ); } catch ( error ) {
+			if ( !place.item || !( error instanceof HostError ) ) throw error;
+		}
+		await this.lookAgain( page , place );
+		return items.map( ( item ) => this.open( place , item ) );
 	},
 
 	// open gives what is known of a file, and its key.
@@ -151,14 +164,14 @@ const Files = {
 		const collection = Docs.collection( page , item , writes );
 		const place = { collection , id: Docs.checkId( Docs.text( item , "doc" ) , "doc" ) , copy: Docs.copy( page , collection ) , item: null };
 		if ( typeof item.file_key !== "string" ) {
-			// A doc never gets another key for its files, so any state of it will do.
 			await place.copy.open();
 			const known = place.copy.find( place.id )?.item;
-			if ( known?.sealed?.files_key ) place.item = known; else await this.lookAgain( page , place );
+			if ( known?.sealed ) place.item = known; else await this.lookAgain( page , place );
 		} else if ( writes ) {
 			await Docs.allow( page , collection );
 		}
-		return { ...this.open( place , item ) , place };
+		const [ opened ] = await this.openAll( page , place , [ item ] );
+		return { ...opened , place };
 	},
 
 	// show is what a page gets to know of a file.
@@ -236,10 +249,9 @@ const Files = {
 	},
 
 	// bytesOf reads a part of a file. One that was moved or changed meanwhile cannot be read.
-	// Firefox sometimes never gives a part of a page's file while it reads another one, so
-	// they take turns.
+	// They take turns, because Firefox gets stuck more often when it reads several at once.
 	async bytesOf( blob ) {
-		const bytes = this.reading.then( () => blob.arrayBuffer() );
+		const bytes = this.reading.then( () => this.read( blob ) );
 		this.reading = bytes.catch( () => {} );
 		try {
 			return new Uint8Array( await bytes );
@@ -248,9 +260,26 @@ const Files = {
 		}
 	},
 
+	// read asks again if nothing comes. Firefox sometimes never answers for a part of a page's
+	// file, and gives it at once when it is asked a second time. The first answer counts, so a
+	// slow disk is no problem.
+	read( blob ) {
+		return new Promise( ( resolve , reject ) => {
+			let timer;
+			const go = ( tried ) => {
+				if ( tried === this.READ_TRIES ) { reject( new Error( "The browser does not give this file." ) ); return; }
+				timer = setTimeout( go , this.READ_AGAIN * 2 ** tried , tried + 1 );
+				blob.arrayBuffer().then( resolve , reject ).finally( () => clearTimeout( timer ) );
+			};
+			go( 0 );
+		} );
+	},
+
 	// goOn finds the file among those of the doc that were begun and never finished.
 	async goOn( page , place , info ) {
 		if ( info.changed === undefined ) return null;
+		// What a removed device can open is sent anew.
+		if ( this.isOld( place ) ) return null;
 		const { items } = await this.listOf( page , place , true );
 		for ( const item of items ) {
 			let opened;
@@ -278,36 +307,49 @@ const Files = {
 		return Docs.inTurn( [ place ] , async () => {
 			for ( let left = this.TRIES; ; left-- ) {
 				try {
+					await this.renew( page , place );
 					const more = place.item ? this.wrap( place , id , key ) : { file_key: Crypt.base64( key ) };
 					const { piece , arrived } = await this.ask( page , "files.start" , { ...input , ...more } );
 					if ( !( Number.isSafeInteger( piece ) && piece > 0 ) ) throw this.bad( id );
-					if ( more.files_key ) this.keep( place , more );
+					if ( place.item ) this.keep( place );
 					return { id , key , piece , arrived };
 				} catch ( error ) {
 					if ( error.code !== "changed" || left === 0 ) throw error;
+					if ( error.details.key_number ) await place.copy.open( true );
 					await this.lookAgain( page , place );
 				}
 			}
 		} );
 	},
 
-	// wrap seals the key of a new file for those who can open the doc. The first file of a doc
-	// brings the key for all of them.
+	// renew gives the doc a new key if the account got one since the last change. A device that
+	// was removed knows the one that the doc has, and has to open nothing that is new.
+	async renew( page , place ) {
+		const { collection , id , item , copy } = place;
+		if ( !this.isOld( place ) ) return;
+		await Docs.write( page , [ { verb: "docs.set" , input: { fields: {} } , collection , isNew: false , id , base: null , create: false } ] );
+		place.item = copy.find( id )?.item ?? item;
+	},
+
+	isOld( { item , copy } ) {
+		return Boolean( item ) && item.sealed.key_number < copy.keys.newest;
+	},
+
+	// wrap seals the key of a new file for those who can open the doc.
 	wrap( { item , copy } , id , key ) {
-		const known = copy.filesKeyOf( item );
-		const files = known ?? Crypt.random( 32 );
-		const wrapped = { key: Crypt.base64( Crypt.seal( files , "file.key" , [ item.uuid , id ] , key ) ) };
-		if ( !known ) Object.assign( wrapped , { files_key: copy.wrapFilesKey( item , files ) , revision: item.revision } );
-		Crypt.wipe( files );
+		const keys = copy.filesKeysOf( item );
+		const wrapped = { key: Crypt.base64( Crypt.seal( keys.at( -1 ) , "file.key" , [ item.uuid , id ] , key ) ) , revision: item.revision };
+		Crypt.wipe( ...keys );
 		return wrapped;
 	},
 
-	// keep notes the key that a doc has just got, unless the doc changed since.
-	keep( place , { files_key , revision } ) {
+	// keep notes that a doc has new files, unless it changed since.
+	keep( place ) {
 		const { copy , item } = place;
-		place.item = { ...item , sealed: { ...item.sealed , files_key } };
+		if ( item.sealed.new_files ) return;
+		place.item = { ...item , sealed: { ...item.sealed , new_files: true } };
 		const known = copy.docs.get( item.uuid )?.item;
-		if ( known?.revision !== revision || known.sealed.files_key ) return;
+		if ( known?.revision !== item.revision || known.sealed.new_files ) return;
 		copy.put( place.item );
 		copy.saveNew();
 	},
@@ -318,7 +360,7 @@ const Files = {
 		const { size = null } = input;
 		if ( size !== null && !this.COPIES.includes( size ) ) throw Fields.wrong( "size" , "size can be small or medium." );
 		const file = await this.find( page , input , false );
-		const found = size !== null && Object.hasOwn( file.item.copies , size ) ? this.open( file.place , file.item.copies[ size ] ) : file;
+		const found = size !== null && Object.hasOwn( file.item.copies , size ) ? ( await this.openAll( page , file.place , [ file.item.copies[ size ] ] ) )[ 0 ] : file;
 		const isCopy = found !== file;
 		if ( isCopy && ( found.info.copy_of !== file.item.id || found.info.copy !== size ) ) throw this.bad( file.item.id );
 		const { item: { id , piece , size: length } , key , info } = found;
@@ -360,10 +402,9 @@ const Files = {
 	async list( page , input ) {
 		const place = await this.place( page , input , false );
 		const { items } = await this.listOf( page , place , false );
-		// Another device can have added the first one since.
-		if ( items.length > 0 && place.item && !place.item.sealed.files_key ) await this.lookAgain( page , place );
 		items.sort( ( one , other ) => Fields.compareTexts( one.created_at , other.created_at ) || Fields.compareTexts( one.id , other.id ) );
-		return { items: items.map( ( item ) => this.show( place , this.open( place , item ) ) ) };
+		const opened = await this.openAll( page , place , items );
+		return { items: opened.map( ( one ) => this.show( place , one ) ) };
 	},
 
 	async rename( page , input ) {

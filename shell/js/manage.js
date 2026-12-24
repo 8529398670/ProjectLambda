@@ -13,11 +13,20 @@ const Manage = {
 	// What the next screen says first, such as that something was saved.
 	said: "",
 
+	// The editor on the screen, which knows if it has changes that are not saved. `entry`
+	// numbers the places in the history that `enter` makes, to find the form's again.
+	draft: null,
+	entries: 0,
+	entry: 0,
+	isAsking: false,
+	isReturning: false,
+
 	has( path ) {
 		return Object.hasOwn( this.SCREENS , path );
 	},
 
 	async open( path , isLate ) {
+		this.draft = null;
 		const screen = this.SCREENS[ path ]();
 		let shown;
 		try {
@@ -53,9 +62,14 @@ const Manage = {
 	// heading and what to show.
 	async enter( work ) {
 		const turn = Shell.turn;
+		this.draft = null;
 		const [ heading , ...shown ] = await work();
-		if ( turn !== Shell.turn ) return;
-		history.pushState( null , "" , location.pathname );
+		if ( turn !== Shell.turn ) {
+			this.draft = null;
+			return;
+		}
+		history.pushState( { form: ++this.entries } , "" , location.pathname );
+		this.entry = this.entries;
 		this.tell( "" );
 		this.put( heading , [ this.back() , ...shown ] );
 		scrollTo( 0 , 0 );
@@ -71,7 +85,39 @@ const Manage = {
 	// leave goes back to the list and says something there.
 	leave( text ) {
 		this.said = text;
+		this.draft = null;
 		history.back();
+	},
+
+	isChanged() {
+		return this.draft?.isChanged() ?? false;
+	},
+
+	// canLeave asks if what is on the screen has changes that are not saved.
+	async canLeave() {
+		if ( !this.isChanged() ) return true;
+		this.isAsking = true;
+		let isYes;
+		try {
+			isYes = await Ask.show( Text.get( "manage.leave_heading" ) , Text.get( "manage.leave_text" ) , Text.get( "manage.leave_yes" ) , Text.get( "manage.leave_no" ) );
+		} finally {
+			this.isAsking = false;
+		}
+		if ( isYes ) this.draft = null;
+		return isYes;
+	},
+
+	// returnToForm goes forward in the history until the place of the form is there again.
+	// Every step is heard as Back or Forward, and is not a change of screen.
+	returnToForm() {
+		if ( history.state?.form === this.entry ) {
+			this.isReturning = false;
+			return;
+		}
+		this.isReturning = true;
+		// If there is nothing to go forward to, no step comes, and nothing should wait for it.
+		setTimeout( () => { this.isReturning = false; } , 1000 );
+		history.forward();
 	},
 
 	// goTo opens another of the screens.

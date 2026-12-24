@@ -259,6 +259,21 @@ body {
 	overflow-wrap: anywhere;
 }
 
+/* The heading, the field and the buttons stay in view, and only the text scrolls. */
+.shell-ask[open] {
+	display: flex;
+	flex-direction: column;
+	max-height: calc(100vh - 2rem);
+	max-height: calc(100dvh - 2rem);
+	overflow: hidden;
+}
+
+.shell-ask h2,
+.shell-ask input,
+.shell-ask .shell-buttons {
+	flex: none;
+}
+
 .shell-ask::backdrop {
 	background: rgba(0, 0, 0, 0.35);
 }
@@ -271,7 +286,19 @@ body {
 	margin-bottom: 0;
 }
 
+/* A long word or a long text wraps in a button, and the buttons go under each other if they must. */
+.shell-ask .shell-buttons .btn {
+	flex: 1 1 8rem;
+	min-width: 0;
+	min-height: 44px;
+	white-space: normal;
+	overflow-wrap: anywhere;
+}
+
 .shell-ask p {
+	flex: 0 1 auto;
+	min-height: 0;
+	overflow-y: auto;
 	white-space: pre-line;
 }
 
@@ -441,6 +468,18 @@ button.shell-row:hover strong {
 
 .shell-said {
 	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+
+/* An entry shows about 6 lines until More is pressed. */
+.shell-said.is-clipped {
+	max-height: 9em;
+	max-height: 6lh;
+	overflow: hidden;
+}
+
+.shell-line .shell-tap {
+	min-height: 44px;
 }
 
 .shell-between {

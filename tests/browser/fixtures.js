@@ -190,3 +190,28 @@ export async function breakCalls( page , pattern ) {
 export function mendCalls( page ) {
 	return page.evaluate( () => { window.broken = ""; } );
 }
+
+// countPresses makes the window count presses as a browser does: one in the shell, such as a
+// click on a button of a dialog, starts a while in which the window counts as pressed. What a
+// test runs counts as a press in a real browser, and these tests need some without any.
+export async function countPresses( page ) {
+	await page.evaluate( () => {
+		const state = { isActive: false };
+		Object.defineProperty( navigator , "userActivation" , { value: state , configurable: true } );
+		for ( const name of [ "pointerdown" , "keydown" ] ) addEventListener( name , ( event ) => { if ( event.isTrusted ) state.isActive = true; } , true );
+	} );
+}
+
+// setPressed says whether the window counts as pressed. The browser does that for a press in
+// a page too, which the shell cannot see.
+export function setPressed( page , isPressed ) {
+	return page.evaluate( ( isPressed ) => { navigator.userActivation.isActive = isPressed; } , isPressed );
+}
+
+// pressAgain lets the window count as not pressed, which the browser does after a while, and then
+// as pressed by a new press.
+export async function pressAgain( page ) {
+	await setPressed( page , false );
+	await page.waitForFunction( () => !Press.isActive );
+	await setPressed( page , true );
+}

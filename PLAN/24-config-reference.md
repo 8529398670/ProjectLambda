@@ -51,7 +51,7 @@ allowed_hosts: [tiles.example.com]
 | `allowed_hosts` | The other sites it may load images, media, fonts and styles from, and send requests to, written as for a [lambda](#lambda), but never `any` | None |
 | `browser` | The browser features it may ask the person for, such as `camera`, `microphone`, `location` (once), `follow_location`, `keep_awake` and `clipboard` | None |
 | `wasm` | Whether it may run WebAssembly | `false` |
-| `alias` | A readable name in place of the folder path | The folder path |
+| `alias` | Another name in the same repo, such as `pages/new` | The folder path |
 | `pin` | A commit to stay on | The latest commit |
 | `keep_logs` | How long its error reports are kept | 30 days |
 
@@ -68,7 +68,7 @@ health: {title: "Test card"}
 
 | Key | What it sets | Default |
 | --- | --- | --- |
-| `alias` | A readable name in place of the folder path | The folder path |
+| `alias` | Another name in the same repo, such as `lambdas/new` | The folder path |
 | `run` | `fresh`: a new sandbox for each call. `warm`: kept between calls from the same user who came in the same way (see [Calls](17-calls-and-jobs.md#calls)). `always`: stays running, one copy per instance (see [Always-on lambdas](17-calls-and-jobs.md#always-on-lambdas)) | `fresh` |
 | `jobs_only` | Always gives back a job ID, even to a `call` | `false` |
 | `undo` | The lambda that undoes and redoes what this one did (see [Actions by lambdas](12-undo-and-history.md#actions-by-lambdas)) | None, so the host undoes only its doc changes |

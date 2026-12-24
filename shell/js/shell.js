@@ -22,10 +22,18 @@ const Shell = {
 		Account.start();
 		Frame.start();
 		Ask.start();
+		Press.start();
 		// A second link opened in the same tab changes only the part after #, and
 		// the browser does not load the page again for that.
 		addEventListener( "hashchange" , () => { if ( [ "/_host/sign-in" , "/_host/pass" ].includes( location.pathname ) ) this.open(); } );
-		addEventListener( "popstate" , () => { if ( !location.hash && !Page.moveTo( location.pathname ) ) this.open(); } );
+		addEventListener( "popstate" , () => this.arrive() );
+		// The browser asks in its own words, and only if something would be lost.
+		addEventListener( "beforeunload" , ( event ) => {
+			if ( Manage.isChanged() || Docs.writing > 0 ) {
+				event.preventDefault();
+				event.returnValue = "";
+			}
+		} );
 		document.addEventListener( "click" , ( event ) => this.follow( event ) );
 		await this.open();
 	},
@@ -46,13 +54,37 @@ const Shell = {
 		// An app with its own address, or the way back from there.
 		if ( link.origin !== location.origin ) return;
 		event.preventDefault();
-		if ( link.pathname !== location.pathname ) history.pushState( null , "" , link.pathname );
+		this.visit( link.pathname );
+	},
+
+	// visit goes to a link of the shell, after the question if something would be lost.
+	async visit( path ) {
+		if ( !await Manage.canLeave() ) return;
+		if ( path !== location.pathname ) history.pushState( null , "" , path );
 		this.open();
+	},
+
+	// arrive is for Back and Forward. A form with changes that are not saved asks first, and
+	// goes back to where it was if the answer is no.
+	async arrive() {
+		if ( location.hash ) return;
+		if ( Manage.isReturning ) return Manage.returnToForm();
+		if ( Manage.isAsking ) return;
+		if ( !Manage.isChanged() ) {
+			if ( !Page.moveTo( location.pathname ) ) this.open();
+			return;
+		}
+		if ( await Manage.canLeave() ) return this.open();
+		Manage.returnToForm();
 	},
 
 	async open() {
 		const turn = ++this.turn;
 		const isLate = () => turn !== this.turn;
+		Page.leaving();
+		// What the page is writing has the time to be sent, and the page stays until then.
+		if ( Page.current && Docs.writing > 0 ) await Docs.settle();
+		if ( isLate() ) return;
 		Page.close();
 		Screen.clear();
 		try { await this.route( location.pathname , isLate ); } catch ( error ) { if ( !isLate() ) Screen.explain( error ); }

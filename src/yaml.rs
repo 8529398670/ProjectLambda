@@ -1,12 +1,20 @@
 //! YAML as a tree with line numbers, so that every mistake in a file can be
 //! pointed at. Values stay as they were written: `1.10` is not a number here.
 
+use std::collections::HashSet;
+
 use saphyr_parser::{ Event , Parser , ScalarStyle };
 
 use crate::json::Json;
 
 /// How deep a file can be nested.
 const DEEPEST: usize = 64;
+
+/// The largest file, in bytes.
+pub const MOST: u64 = 1_000_000;
+
+/// How much of a key a message shows.
+const SHOWN: usize = 100;
 
 /// Something wrong in a file. `line` is 0 when there is no line to point at, such
 /// as for a key that is missing.
@@ -123,6 +131,9 @@ pub fn with_defaults( mut own: Node , mut defaults: Node , counts: impl Fn( &str
 ///
 /// With the first thing that is not YAML, or not a kind of it that is used here.
 pub fn parse( text: &str ) -> Result<Node , Problem> {
+	if text.len() as u64 > MOST {
+		return Err( problem( 0 , format!( "it is larger than {} MB" , MOST / 1_000_000 ) ) );
+	}
 	let mut reader = Reader { parser: Parser::new_from_str( text ) };
 	let mut result = Node { line: 1 , value: Value::Empty , is_plain: false };
 	let mut documents = 0;
@@ -194,6 +205,7 @@ impl<'a> Reader<'a> {
 
 	fn map( &mut self , depth: usize ) -> Result<Value , Problem> {
 		let mut entries: Vec<Entry> = Vec::new();
+		let mut keys = HashSet::new();
 		loop {
 			let ( event , line ) = self.next()?;
 			let key = match event {
@@ -201,7 +213,8 @@ impl<'a> Reader<'a> {
 				Event::Scalar( key , .. ) => key.into_owned() ,
 				_ => return Err( problem( line , "a key must be one word" ) ) ,
 			};
-			if entries.iter().any( |entry| entry.key == key ) {
+			if !keys.insert( key.clone() ) {
+				let key: String = key.chars().take( SHOWN ).collect();
 				return Err( problem( line , format!( "{key} is there twice" ) ) );
 			}
 			let ( event , value_line ) = self.next()?;
@@ -247,5 +260,11 @@ mod tests {
 		}
 		assert!( parse( &"[".repeat( 1000 ) ).is_err() );
 		assert!( parse( "a: [1" ).is_err() );
+		let long = format!( "{0}: 1\n{0}: 2" , "k".repeat( 900 ) );
+		assert!( parse( &long ).unwrap_err().message.len() < 200 );
+		// So many keys are read in one go, and more is no file with settings.
+		let many: String = ( 0..60_000 ).map( |at| format!( "k{at}: {at}\n" ) ).collect();
+		assert!( parse( &many ).is_ok() );
+		assert!( parse( &"a".repeat( 1_000_001 ) ).is_err() );
 	}
 }

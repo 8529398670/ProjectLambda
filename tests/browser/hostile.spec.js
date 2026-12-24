@@ -1,5 +1,5 @@
 // A page that tries everything it must not be able to do.
-import { callsOf , expect , frameOf , test } from "./fixtures.js";
+import { appFrameOf , callsOf , countPresses , expect , frameOf , pressAgain , setPressed , test } from "./fixtures.js";
 
 const open = async ( owner ) => {
 	await owner.goto( "/hostile" );
@@ -139,4 +139,144 @@ test( "another site cannot put the host in a frame" , async ( { owner , host , o
 	}
 	await owner.goto( "/" );
 	expect( loadsShell() ).toBe( true );
+} );
+
+const ask = ( owner , id ) => owner.locator( `#ask-${id}` );
+
+test( "a press in a dialog of the shell is not a press in the page" , async ( { owner } ) => {
+	await owner.goto( "/test" );
+	const frame = await frameOf( owner );
+	await countPresses( owner );
+	const files = [];
+	owner.on( "download" , ( one ) => files.push( one.suggestedFilename() ) );
+	// Nobody presses anything in the page, and it saves one file after the other.
+	const answers = frame.evaluate( async () => {
+		const found = [];
+		for ( let at = 0 ; at < 3 ; at++ ) found.push( await host.saveFile( new File( [ "x" ] , `file${at}.txt` ) ) );
+		return found;
+	} );
+	await expect( ask( owner , "text" ) ).toContainText( "file0.txt" );
+	await ask( owner , "no" ).click();
+	// The press on Cancel does not allow the next one.
+	await expect( ask( owner , "text" ) ).toContainText( "file1.txt" );
+	expect( files ).toEqual( [] );
+	await Promise.all( [ owner.waitForEvent( "download" ) , ask( owner , "yes" ).click() ] );
+	await expect( ask( owner , "text" ) ).toContainText( "file2.txt" );
+	await ask( owner , "no" ).click();
+	expect( await answers ).toEqual( [ false , true , false ] );
+	expect( files ).toEqual( [ "file1.txt" ] );
+} );
+
+test( "one press in the page is for one file" , async ( { owner } ) => {
+	await owner.goto( "/test" );
+	const frame = await frameOf( owner );
+	await countPresses( owner );
+	const files = [];
+	owner.on( "download" , ( one ) => files.push( one.suggestedFilename() ) );
+	await frame.evaluate( () => {
+		document.body.addEventListener( "click" , () => {
+			for ( let at = 0 ; at < 5 ; at++ ) host.saveFile( new File( [ "x" ] , `many${at}.txt` ) ).catch( () => {} );
+		} , { once: true } );
+	} );
+	await setPressed( owner , true );
+	await frame.locator( "body" ).click( { position: { x: 5 , y: 5 } } );
+	await expect( ask( owner , "text" ) ).toContainText( ".txt" );
+	await expect.poll( () => files.length ).toBe( 1 );
+} );
+
+test( "every press in the page allows one file" , async ( { owner } ) => {
+	await owner.goto( "/test" );
+	const frame = await frameOf( owner );
+	await countPresses( owner );
+	for ( const at of [ 0 , 1 , 2 ] ) {
+		await pressAgain( owner );
+		const save = () => frame.evaluate( ( at ) => host.saveFile( new File( [ "x" ] , `press${at}.txt` ) ) , at );
+		const [ file ] = await Promise.all( [ owner.waitForEvent( "download" ) , save() ] );
+		expect( file.suggestedFilename() ).toBe( `press${at}.txt` );
+	}
+	await expect( ask( owner , "text" ) ).toBeHidden();
+} );
+
+test( "a page that asks for ever can be left" , async ( { owner } ) => {
+	await owner.goto( "/test" );
+	const frame = await frameOf( owner );
+	await countPresses( owner );
+	await frame.evaluate( () => { ( async () => { for ( let at = 1 ; ; at++ ) await host.say( `Dialog ${at}` ); } )(); } );
+	for ( const at of [ 1 , 2 , 3 ] ) {
+		await expect( ask( owner , "text" ) ).toHaveText( `Dialog ${at}` );
+		await expect( ask( owner , "leave" ) ).toBeHidden();
+		await ask( owner , "yes" ).click();
+	}
+	await expect( ask( owner , "text" ) ).toHaveText( "Dialog 4" );
+	await expect( ask( owner , "leave" ) ).toBeVisible();
+	expect( ( await ask( owner , "leave" ).boundingBox() ).height ).toBeGreaterThanOrEqual( 44 );
+	await ask( owner , "leave" ).click();
+	await owner.locator( ".shell-app" ).first().waitFor();
+	await expect( owner ).toHaveURL( "/" );
+	await expect( owner.locator( "#ask" ) ).toBeHidden();
+	// The page is gone, so it cannot ask again.
+	expect( await owner.evaluate( () => Page.current ) ).toBeNull();
+	await expect( owner.locator( "iframe" ) ).toHaveCount( 0 );
+} );
+
+test( "a press in the page starts the count of dialogs again" , async ( { owner } ) => {
+	await owner.goto( "/test" );
+	const frame = await frameOf( owner );
+	await countPresses( owner );
+	const say = ( text ) => frame.evaluate( ( text ) => host.say( text ) , text );
+	for ( const at of [ 1 , 2 , 3 ] ) {
+		const done = say( `Dialog ${at}` );
+		await expect( ask( owner , "text" ) ).toHaveText( `Dialog ${at}` );
+		await ask( owner , "yes" ).click();
+		await done;
+	}
+	// Three are answered, and nobody pressed anything in the page.
+	let done = say( "Dialog 4" );
+	await expect( ask( owner , "leave" ) ).toBeVisible();
+	await ask( owner , "yes" ).click();
+	await done;
+	await pressAgain( owner );
+	done = say( "After a press" );
+	await expect( ask( owner , "text" ) ).toHaveText( "After a press" );
+	await expect( ask( owner , "leave" ) ).toBeHidden();
+	await ask( owner , "yes" ).click();
+	await done;
+} );
+
+test( "a dialog of a page goes with its view and with the page" , async ( { owner } ) => {
+	await owner.goto( "/test" );
+	let frame = await frameOf( owner );
+	const dialog = owner.locator( "#ask" );
+	const asking = ( work ) => frame.evaluate( work );
+	await asking( () => host.go( "/card/k7" ) );
+
+	// Back and Forward.
+	let answer = asking( () => host.ask( "Delete?" ) );
+	await expect( dialog ).toBeVisible();
+	await owner.goBack();
+	expect( await answer ).toBe( false );
+	await expect( dialog ).toBeHidden();
+	answer = asking( () => host.ask( "Delete?" ) );
+	await expect( dialog ).toBeVisible();
+	await owner.goForward();
+	expect( await answer ).toBe( false );
+	await expect( dialog ).toBeHidden();
+
+	// The page changes its own view.
+	answer = asking( () => { const asked = host.ask( "Delete?" ); return host.go( "/card/k9" ).then( () => asked ); } );
+	expect( await answer ).toBe( false );
+	await expect( dialog ).toBeHidden();
+
+	// The frame loads again.
+	await asking( () => { host.ask( "Delete?" ).catch( () => {} ); setTimeout( () => location.reload() , 50 ); } ).catch( () => {} );
+	await expect( dialog ).toBeVisible();
+	await expect( dialog ).toBeHidden();
+
+	// The app is left.
+	frame = await appFrameOf( owner );
+	// The page goes with its frame, so its own call ends with an error and not with an answer.
+	asking( () => host.ask( "Delete?" ) ).catch( () => {} );
+	await expect( dialog ).toBeVisible();
+	await owner.evaluate( () => { history.pushState( null , "" , "/" ); return Shell.open(); } );
+	await expect( dialog ).toBeHidden();
 } );

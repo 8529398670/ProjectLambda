@@ -18,8 +18,10 @@ pub struct Record {
 	pub doc: Uuid ,
 	/// The account whose storage it takes.
 	pub account: Uuid ,
-	/// The file's own key, wrapped with the one for all files of the doc, in Base64url.
+	/// The file's own key, wrapped with the one that new files of the doc had, in Base64url.
 	pub key: String ,
+	/// How many keys for files the doc had before that one.
+	pub older_keys: u64 ,
 	/// What only those can read who can open the file, in Base64url.
 	pub info: String ,
 	/// Of the contents, in bytes. For what a lambda sends it is not known before the end.
@@ -29,6 +31,8 @@ pub struct Record {
 	/// The numbers of the pieces that are on the disk, until all are.
 	pub arrived: BTreeSet<u64> ,
 	pub is_done: bool ,
+	/// Whether a lambda sends it. Then only the end of that says that all of it is there.
+	pub is_from_lambda: bool ,
 	pub created_at: Timestamp ,
 	/// When the last piece came.
 	pub touched_at: Timestamp ,

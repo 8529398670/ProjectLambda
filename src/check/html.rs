@@ -52,8 +52,12 @@ pub fn tags( text: &str ) -> Vec<Tag> {
 		at = attributes( text , at , &mut tag.attributes );
 		if matches!( &*tag.name , "script" | "style" | "textarea" | "title" ) {
 			// Only its own end counts in it.
-			let rest = text[ at.. ].to_ascii_lowercase();
-			let end = rest.find( &format!( "</{}" , tag.name ) ).unwrap_or( rest.len() );
+			let rest = &text[ at.. ];
+			let is_end = |( place , _ ): &( usize , &str )| {
+				let name = rest.as_bytes().get( place + 2..place + 2 + tag.name.len() );
+				name.is_some_and( |name| name.eq_ignore_ascii_case( tag.name.as_bytes() ) )
+			};
+			let end = rest.match_indices( "</" ).find( is_end ).map_or( rest.len() , |( end , _ )| end );
 			tag.has_content = !rest[ ..end ].trim().is_empty();
 			at += end;
 		}
@@ -125,6 +129,13 @@ mod tests {
 		let found = tags( "<script>if ( a < b ) '<p>'</SCRIPT><script src=a>\n</script><p>" );
 		let shown: Vec<_> = found.iter().map( |tag| ( &*tag.name , tag.has_content ) ).collect();
 		assert_eq!( shown , [ ( "script" , true ) , ( "script" , false ) , ( "p" , false ) ] );
+	}
+
+	#[ test ]
+	fn many_tags_take_no_longer_than_their_text() {
+		let start = std::time::Instant::now();
+		assert_eq!( tags( &"<title></TITLE>".repeat( 200_000 ) ).len() , 200_000 );
+		assert!( start.elapsed() < std::time::Duration::from_secs( 20 ) );
 	}
 
 	#[ test ]

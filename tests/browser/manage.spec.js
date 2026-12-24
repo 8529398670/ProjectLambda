@@ -1,6 +1,6 @@
 // The settings screens, and what a page asks the shell to show.
 import { readFile } from "node:fs/promises";
-import { callsOf , expect , frameOf , isOpen , test } from "./fixtures.js";
+import { breakCalls , callsOf , expect , frameOf , isOpen , mendCalls , test } from "./fixtures.js";
 
 const body = ( page ) => page.locator( "#manage-body" );
 const button = ( page , name ) => body( page ).getByRole( "button" , { name , exact: true } );
@@ -216,9 +216,197 @@ test( "a page saves files" , async ( { owner } ) => {
 		button.addEventListener( "click" , async () => { button.dataset.saved = await host.saveFile( file.id ); } );
 		document.body.prepend( button );
 	} );
+	// The press on Save was one in the shell, so the one in the page has to come after its while.
+	await owner.waitForFunction( () => !Press.isActive );
 	const [ second ] = await Promise.all( [ owner.waitForEvent( "download" ) , frame.locator( "#save-it" ).click() ] );
 	expect( [ second.suggestedFilename() , await readFile( await second.path() , "utf8" ) ] ).toEqual( [ "two.txt" , "two" ] );
 	await expect( frame.locator( "#save-it" ) ).toHaveAttribute( "data-saved" , "true" );
 	const wrong = await frame.evaluate( () => host.saveFile( new Blob( [ "" ] ) , "../a" ).catch( ( error ) => error.code ) );
 	expect( wrong ).toBe( "bad_input" );
+} );
+
+// isAsked says whether the browser would ask before the tab is closed.
+const isAsked = ( page ) => page.evaluate( () => {
+	const event = new Event( "beforeunload" , { cancelable: true } );
+	dispatchEvent( event );
+	return event.defaultPrevented;
+} );
+
+test( "a change that did not reach the text is sent again, or nothing is saved" , async ( { owner } ) => {
+	await owner.locator( "#bar-manage" ).click();
+	await row( owner , "/notes" ).click();
+	const field = owner.getByLabel( "Description" );
+	const before = await field.inputValue();
+	await breakCalls( owner , "apps.look" );
+	await field.fill( "This text matters" );
+	await field.press( "Tab" );
+	await expect( owner.locator( "#problem" ) ).toContainText( "cannot be reached" );
+	// The host still cannot be asked, so the form is not saved as if it were all there.
+	await button( owner , "Save" ).click();
+	await expect( owner.locator( "#problem" ) ).toContainText( "cannot be reached" );
+	await expect( owner.locator( "#manage-said" ) ).toBeHidden();
+	await expect( field ).toHaveValue( "This text matters" );
+	await mendCalls( owner );
+	await button( owner , "Save" ).click();
+	await expect( owner.locator( "#manage-said" ) ).toHaveText( "Saved." );
+	await row( owner , "/notes" ).click();
+	await expect( owner.getByLabel( "Description" ) ).toHaveValue( "This text matters" );
+	await owner.getByLabel( "Description" ).fill( before );
+	await button( owner , "Save" ).click();
+	await expect( owner.locator( "#manage-said" ) ).toHaveText( "Saved." );
+} );
+
+test( "the changes of two fields that were lost go in the order they were made" , async ( { owner } ) => {
+	await owner.locator( "#bar-manage" ).click();
+	await row( owner , "/notes" ).click();
+	const field = owner.getByLabel( "Description" );
+	const before = await field.inputValue();
+	await breakCalls( owner , "apps.look" );
+	await field.fill( "first" );
+	await field.press( "Tab" );
+	await expect( owner.locator( "#problem" ) ).toContainText( "cannot be reached" );
+	await field.fill( "second" );
+	await field.press( "Tab" );
+	await mendCalls( owner );
+	// The form changes to the text and back, and shows what the text has.
+	await button( owner , "Text" ).click();
+	await expect( body( owner ).locator( "textarea" ) ).toHaveValue( /description: second/ );
+	await button( owner , "Form" ).click();
+	await expect( field ).toHaveValue( "second" );
+	await field.fill( before );
+	await field.press( "Tab" );
+	await button( owner , "Save" ).click();
+	await expect( owner.locator( "#manage-said" ) ).toHaveText( "Saved." );
+} );
+
+test( "what is typed while the host reads the text is kept" , async ( { owner , host } ) => {
+	await owner.locator( "#bar-manage" ).click();
+	await row( owner , "/notes" ).click();
+	await button( owner , "Text" ).click();
+	const text = body( owner ).locator( "textarea" );
+	host.tunnel.delay = 1500;
+	await text.focus();
+	await owner.keyboard.press( "ControlOrMeta+End" );
+	await owner.keyboard.type( "# one\n" );
+	// Leaving the field sends the text to the host, which takes its time.
+	await text.blur();
+	await text.focus();
+	await owner.keyboard.press( "ControlOrMeta+End" );
+	await owner.keyboard.type( "# two" );
+	host.tunnel.delay = 0;
+	// Whatever the host reads, it is done when the editor has no more to read.
+	await owner.evaluate( async () => { await Manage.draft.turn; } );
+	await expect( text ).toHaveValue( /# one\n# two$/ );
+	await text.blur();
+	await owner.evaluate( async () => { await Manage.draft.turn; } );
+	await expect( text ).toHaveValue( /# one\n# two\n?$/ );
+} );
+
+test( "a form with changes that are not saved asks before it is left" , async ( { owner } ) => {
+	await owner.locator( "#bar-manage" ).click();
+	await row( owner , "/notes" ).click();
+	const [ heading , stay , leave ] = [ "#ask-heading" , "#ask-no" , "#ask-yes" ].map( ( id ) => owner.locator( id ) );
+	const field = owner.getByLabel( "Description" );
+	const address = owner.url();
+
+	// Nothing changed, so nothing is asked.
+	await expect( field ).toBeVisible();
+	await owner.goBack();
+	await expect( row( owner , "/notes" ) ).toBeVisible();
+	await expect( owner.locator( "#ask" ) ).toBeHidden();
+
+	await row( owner , "/notes" ).click();
+	await expect( field ).toBeVisible();
+	await field.fill( "Not saved" );
+	await field.press( "Tab" );
+	await expect.poll( () => isAsked( owner ) ).toBe( true );
+
+	// Back, and the answer is no: the form and the address are as they were.
+	await owner.goBack();
+	await expect( heading ).toHaveText( "Leave without saving?" );
+	await stay.click();
+	await expect( owner.locator( "#ask" ) ).toBeHidden();
+	await expect( field ).toHaveValue( "Not saved" );
+	await expect.poll( () => owner.url() ).toBe( address );
+	expect( await owner.evaluate( () => history.state.form === Manage.entry ) ).toBe( true );
+
+	// A link of the shell asks too.
+	await owner.locator( "#manage-nav a" , { hasText: "Collections" } ).click();
+	await expect( heading ).toHaveText( "Leave without saving?" );
+	await stay.click();
+	await expect( field ).toHaveValue( "Not saved" );
+	await expect( owner ).toHaveURL( address );
+
+	// The button in the form too, and yes leaves it and drops the changes.
+	await button( owner , "Back" ).click();
+	await expect( heading ).toHaveText( "Leave without saving?" );
+	await leave.click();
+	await expect( row( owner , "/notes" ) ).toBeVisible();
+	await expect( owner.locator( "#ask" ) ).toBeHidden();
+	expect( await isAsked( owner ) ).toBe( false );
+	await row( owner , "/notes" ).click();
+	await expect( owner.getByLabel( "Description" ) ).not.toHaveValue( "Not saved" );
+
+	// A change in the text counts too, and so does one that is saved: that leaves without a question.
+	await button( owner , "Text" ).click();
+	await body( owner ).locator( "textarea" ).fill( "name: Notes\n" );
+	await expect.poll( () => isAsked( owner ) ).toBe( true );
+	await owner.goBack();
+	await expect( heading ).toHaveText( "Leave without saving?" );
+	await leave.click();
+	await expect( row( owner , "/notes" ) ).toBeVisible();
+} );
+
+test( "a second tab that saves old settings is told what happened" , async ( { owner , context } ) => {
+	await owner.goto( "/_host/apps" );
+	const second = await context.newPage();
+	await second.goto( "/_host/apps" );
+	for ( const page of [ owner , second ] ) await row( page , "/notes" ).click();
+	const before = await owner.getByLabel( "Description" ).inputValue();
+	await owner.getByLabel( "Description" ).fill( "from one" );
+	await button( owner , "Save" ).click();
+	await expect( owner.locator( "#manage-said" ) ).toHaveText( "Saved." );
+	await second.getByLabel( "Description" ).fill( "from two" );
+	await button( second , "Save" ).click();
+	await expect( second.locator( "#problem" ) ).toContainText( "These settings were changed somewhere else" );
+	await expect( second.locator( "#problem" ) ).not.toContainText( "devices" );
+	await expect( second.locator( "#problem" ) ).toContainText( "Open them again" );
+	await expect( second.getByLabel( "Description" ) ).toHaveValue( "from two" );
+	await second.close();
+	await row( owner , "/notes" ).click();
+	await owner.getByLabel( "Description" ).fill( before );
+	await button( owner , "Save" ).click();
+	await expect( owner.locator( "#manage-said" ) ).toHaveText( "Saved." );
+} );
+
+test( "a long entry in the logs shows about 6 lines and a button for all of it" , async ( { owner } ) => {
+	await owner.goto( "/test" );
+	const frame = await frameOf( owner );
+	await frame.evaluate( async () => {
+		await host.log( "info" , "tall-entry\n" + "line\n".repeat( 299 ) );
+		await host.log( "info" , "wide-entry " + "W".repeat( 3000 ) );
+		await host.log( "info" , "short-entry" );
+	} );
+	await owner.goto( "/_host/logs" );
+	const entry = ( text ) => body( owner ).locator( ".shell-line" , { hasText: text } );
+	const height = ( text ) => entry( text ).locator( ".shell-said" ).evaluate( ( said ) => said.clientHeight );
+	const full = ( text ) => entry( text ).locator( ".shell-said" ).evaluate( ( said ) => said.scrollHeight );
+	await expect( entry( "short-entry" ) ).toBeVisible();
+	await expect( entry( "short-entry" ).getByRole( "button" , { name: "More" , exact: true } ) ).toHaveCount( 0 );
+	for ( const name of [ "tall-entry" , "wide-entry" ] ) {
+		const more = entry( name ).getByRole( "button" , { name: "More" , exact: true } );
+		await expect( more ).toBeVisible();
+		expect( ( await more.boundingBox() ).height ).toBeGreaterThanOrEqual( 44 );
+		const lineHeight = await entry( name ).locator( ".shell-said" ).evaluate( ( said ) => parseFloat( getComputedStyle( said ).lineHeight ) );
+		expect( await height( name ) ).toBeLessThanOrEqual( lineHeight * 6 + 2 );
+		await more.click();
+		const less = entry( name ).getByRole( "button" , { name: "Less" , exact: true } );
+		await expect( less ).toBeVisible();
+		expect( await height( name ) ).toBe( await full( name ) );
+		expect( await height( name ) ).toBeGreaterThan( lineHeight * 20 );
+		await less.click();
+		await expect( more ).toBeVisible();
+		expect( await height( name ) ).toBeLessThanOrEqual( lineHeight * 6 + 2 );
+	}
+	expect( await owner.evaluate( () => document.documentElement.scrollWidth - innerWidth ) ).toBeLessThanOrEqual( 0 );
 } );

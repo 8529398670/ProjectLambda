@@ -15,6 +15,11 @@ fn answer( problem: Option<String> ) -> Json {
 	Json::object( [ ( "problem" , problem.into() ) ] )
 }
 
+/// Everything of an address up to the repo, which says whose server it is.
+fn server_of( address: &str ) -> Option<String> {
+	Some( address.strip_prefix( "https://" )?.split( '/' ).next()?.to_ascii_lowercase() )
+}
+
 fn secret<'a>( repo: &'a Repo , name: &str ) -> Option<&'a Hidden> {
 	match ( name , &repo.source ) {
 		( "token" , Source::Git { token , .. } ) => token.as_ref() ,
@@ -86,6 +91,16 @@ impl Manage {
 				let new = Some( text ).filter( |text| !text.is_empty() );
 				changes.push( ( name , new.map( |text| New::Text( text.to_owned() ) ) ) );
 			}
+		}
+		// A token is for the server that it was made on.
+		let is_elsewhere = |new: &str| match &repo.source {
+			Source::Git { address , .. } => server_of( new ) != server_of( address ) ,
+			Source::Folder( _ ) => false ,
+		};
+		if input.optional_text( "address" )?.is_some_and( is_elsewhere )
+			&& changes.iter().all( |( key , _ )| *key != "token" )
+		{
+			changes.push( ( "token" , None ) );
 		}
 		let paths: Vec<_> = changes.iter().map( |( key , _ )| [ "repos" , &repo.name , key ] ).collect();
 		let changes =

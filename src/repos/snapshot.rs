@@ -15,6 +15,7 @@ use super::git::Git;
 use super::tree::{ Ignored , Tree };
 use crate::encryption::{ Uuid , code_hash };
 use crate::pieces::{ Code , File , PieceKind };
+use crate::yaml;
 
 /// The folders of a repo that the host looks into, and the file with its defaults.
 const FOLDERS: [ &str; 3 ] = [ "pages" , "lambdas" , "shared" ];
@@ -22,6 +23,9 @@ pub( crate ) const SETTINGS: &str = "config.yaml";
 
 /// How many links can lead from one to the next.
 const MOST_LINKS: usize = 10;
+
+/// The longest place that a link can name, in bytes.
+const LONGEST_LINK: u64 = 4096;
 
 /// Where the contents of a repo come from.
 #[ derive( Clone , Debug ) ]
@@ -183,6 +187,11 @@ impl Snapshot {
 		found
 	}
 
+	/// How many files count in it.
+	pub( crate ) fn count( &self ) -> usize {
+		self.entries.len()
+	}
+
 	/// Whether it has pages or lambdas at all.
 	pub( crate ) fn has_pieces( &self ) -> bool {
 		[ PieceKind::Page , PieceKind::Lambda ]
@@ -204,6 +213,9 @@ impl Snapshot {
 	pub( crate ) fn defaults( &self ) -> Result<String , String> {
 		if !self.entries.contains_key( SETTINGS ) {
 			return Ok( String::new() );
+		}
+		if self.entries[ SETTINGS ].size > yaml::MOST {
+			return Err( format!( "config.yaml is larger than {} MB" , yaml::MOST / 1_000_000 ) );
 		}
 		let paths = BTreeSet::from( [ SETTINGS.to_owned() ] );
 		let mut read = self.read( &paths ).map_err( |error| format!( "config.yaml: {error:#}" ) )?;
@@ -237,6 +249,9 @@ impl Snapshot {
 				What::File { runs } => {
 					size += entry.size;
 					wanted.insert( name.to_owned() , ( format!( "{before}{name}" ) , runs ) );
+				}
+				What::Link if entry.size > LONGEST_LINK => {
+					return Err( format!( "the link {name} is too long" ) );
 				}
 				What::Link => links.push( name.to_owned() ) ,
 				What::Other if entry.is_submodule() => {
@@ -314,7 +329,9 @@ impl Snapshot {
 				let object =
 					|path: &String| self.entries.get( path ).map( |one| one.object.clone() );
 				let objects: BTreeSet<_> = paths.iter().filter_map( object ).collect();
-				let bodies = git.objects( &objects )?;
+				let size =
+					paths.iter().filter_map( |path| Some( self.entries.get( path )?.size ) ).sum();
+				let bodies = git.objects( &objects , size )?;
 				let find =
 					|path: &String| Some( ( path.clone() , bodies.get( &object( path )? )?.clone() ) );
 				Ok( paths.iter().filter_map( find ).collect() )

@@ -1,6 +1,7 @@
 //! A second person with an account of their own in the same instance, who knows every ID
 //! of the owner. Nothing makes one yet, so the test does.
 
+use std::sync::Arc;
 use std::thread;
 use std::time::{ Duration , Instant };
 
@@ -11,13 +12,29 @@ use serde_json::{ Value , json };
 use super::line::new_device;
 use super::sign_in::{ Browser , link , secret_of , with_app };
 use super::{ HOME , Host };
+use crate::disk::Space;
 use crate::encryption::{ FileKey , Uuid , seal_file_info };
+use crate::json::Object;
 use crate::keys::Ending;
+use crate::retries::{ self , Repeat , Retries };
+use crate::runner::ProcessRunner;
+use crate::store::{ FILES , WriteTx };
+use crate::wire::{ Failure , Input , Reach };
 
 /// One of them, with the first page of the app open.
 struct Someone {
 	browser: Browser ,
 	key: String ,
+}
+
+/// A host with its owner and somebody else.
+fn with_two() -> ( Host , Someone , Someone ) {
+	let host = with_app();
+	let owner = Someone::new( &host , &link( &host ) );
+	let instance = *host.people.instance_names().values().next().unwrap();
+	let other = host.people.add_test_person( instance , "Kim" );
+	let other = Someone::new( &host , secret_of( &other.address ) );
+	( host , owner , other )
 }
 
 impl Someone {
@@ -320,4 +337,88 @@ fn every_verb_with_the_ids_of_someone_else() {
 	}
 	assert_eq!( owner.sees( &host ) , before );
 	assert_eq!( owner.page( &host , "files.list" , &files )[ "result" ] , files_before );
+}
+
+/// What one of them locks is in nobody else's way.
+#[ test ]
+fn each_account_has_its_own_locks() {
+	let ( host , owner , other ) = with_two();
+	let take =
+		json!( { "verb": "locks.take" , "input": { "collection": "cards" , "name": "board" } } );
+	let run = |who: &Someone , requests: Value| {
+		let input = json!( { "lambda": "lambdas/docs" , "input": { "requests": requests } } );
+		who.page( &host , "lambdas.call" , &input )[ "result" ][ "answers" ].take()
+	};
+	thread::scope( |scope| {
+		let held = scope.spawn( || run( &other , json!( [ &take , { "sleep": 4 } ] ) ) );
+		thread::sleep( Duration::from_secs( 2 ) );
+		assert_eq!( run( &owner , json!( [ &take ] ) )[ 0 ][ "status" ] , 200 );
+		assert_eq!( run( &other , json!( [ &take ] ) )[ 0 ][ "error" ][ "code" ] , "lock_taken" );
+		assert_eq!( held.join().unwrap()[ 0 ][ "status" ] , 200 );
+	} );
+}
+
+/// Only the ID of a doc can be there, because the host keeps it readable.
+#[ test ]
+fn a_job_is_about_docs_and_nothing_else() {
+	let ( host , _ , other ) = with_two();
+	let start = |id: &str| {
+		let about = json!( [ { "collection": "cards" , "id": id } ] );
+		other.page(
+			&host ,
+			"lambdas.start" ,
+			&json!( { "lambda": "lambdas/echo" , "about": about } ) ,
+		)
+	};
+	assert!( start( "a.b-c" )[ "job" ].is_string() );
+	for id in [ "private words" , "" , &"x".repeat( 129 ) ] {
+		assert_eq!( start( id )[ "error" ][ "code" ] , "bad_input" , "{id}" );
+	}
+}
+
+/// A call without keys never gets what one with keys gave, whatever their retry key is.
+#[ test ]
+fn what_came_from_sealed_docs_is_not_given_to_an_open_call() {
+	let host = with_app();
+	let instance = *host.people.instance_names().values().next().unwrap();
+	let runner = Arc::new( ProcessRunner::default() );
+	let space = Space::new( &host.settings.data_dir , host.settings.disk , runner );
+	let settings = retries::Settings { keep: Duration::from_secs( 60 ) , space };
+	let retries = Arc::new( Retries::new( settings , Arc::clone( &host.people ) ) );
+	let input = Input::from( Object::new() );
+	let account = Uuid::random();
+	let begin = |is_keyed: bool| {
+		let mut reach = Reach::nothing( instance , account );
+		reach.is_keyed = is_keyed;
+		retries.begin( &reach , "lambdas.call" , "same" , &input )
+	};
+	let Ok( Repeat::No( first ) ) = begin( true ) else { panic!( "it was not made before" ) };
+	first.finish( &Ok( "private".into() ) , false );
+	assert!( matches!( begin( true ) , Ok( Repeat::Done { .. } ) ) );
+	let refused = begin( false ).err().unwrap();
+	assert_eq!( refused.downcast::<Failure>().unwrap().code , "other_request" );
+}
+
+/// Until the lambda has sent all of a file, nobody can say that it is whole.
+#[ test ]
+fn a_page_cannot_finish_the_file_of_a_lambda() {
+	let host = with_app();
+	let owner = Someone::new( &host , &link( &host ) );
+	owner.page(
+		&host ,
+		"docs.create" ,
+		&json!( { "collection": "cards" , "id": "mine" , "data": {} } ) ,
+	);
+	let ( file , start ) = new_file();
+	assert_eq!( owner.page( &host , "files.start" , &start )[ "error" ] , Value::Null );
+	let instance = *host.people.instance_names().values().next().unwrap();
+	let place = file.parse::<Uuid>().unwrap();
+	let as_of_a_lambda = |tx: &WriteTx| {
+		let mut record: Value = tx.get( FILES , place.as_bytes() )?.unwrap();
+		( record[ "is_from_lambda" ] , record[ "size" ] ) = ( true.into() , 0.into() );
+		tx.put( FILES , place.as_bytes() , &record )
+	};
+	host.people.instance( instance ).unwrap().database.update( as_of_a_lambda ).unwrap();
+	let answer = owner.page( &host , "files.finish" , &json!( { "file": file } ) );
+	assert_eq!( answer[ "error" ][ "message" ] , "A lambda still sends this file." );
 }

@@ -142,12 +142,15 @@ impl Retries {
 		}
 		let instance = self.people.instance( reach.instance ).ok_or_else( Failure::key_expired )?;
 		let is_call = verb.starts_with( "lambdas." );
-		// The permit of a keyed call is a new one each time.
+		let is_keyed = reach.is_keyed || is_call && input.value( "docs" ).is_some();
+		// The permit of a keyed call is a new one each time. What came out of one never goes to a
+		// call without keys, whose result the host saves readable.
 		let sent = input.text_without( if is_call { &[ "docs" , "about" ] } else { &[] } );
 		let hashes = &instance.keys.requests;
 		let ids = [ reach.account.as_bytes() , reach.piece.as_bytes() ].concat();
 		let place = hash_request( hashes , "key" , &[ &ids , key.as_bytes() ] );
-		let hash = hash_request( hashes , "request" , &[ verb.as_bytes() , b"\0" , sent.as_bytes() ] );
+		let kind: &[ u8 ] = if is_keyed { b"\0keyed\0" } else { b"\0" };
+		let hash = hash_request( hashes , "request" , &[ verb.as_bytes() , kind , sent.as_bytes() ] );
 		let retry = {
 			let mut state = self.lock();
 			if let Some( other ) = state.running.get( &place ) {
@@ -172,13 +175,14 @@ impl Retries {
 				instance: Arc::clone( &instance ) ,
 				place ,
 				hash ,
-				is_keyed: reach.is_keyed || is_call && input.value( "docs" ).is_some() ,
+				is_keyed ,
 				is_saved: AtomicBool::new( false ) ,
 			}
 		};
 		let record = instance.database.view( |tx| tx.get::<Record>( RETRY_KEYS , &place ) )?;
 		let Some( record ) = record else { return Ok( Repeat::No( retry ) ) };
-		if record.hash.is_some_and( |other| other != hash ) {
+		// One without a hash was keyed.
+		if record.hash.map_or( !is_keyed , |other| other != hash ) {
 			return Err( Failure::other_request().into() );
 		}
 		let is_job = matches!( record.result , Saved::Job( _ ) );

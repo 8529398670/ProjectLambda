@@ -2,15 +2,15 @@
 
 ## Routes and names
 
-Every lambda gets a UUID that never changes, and the folder path is a readable alias on top. Renames do not break anything, because an old alias keeps working.
+Every lambda gets a UUID that never changes, and the folder path is a readable alias on top. Renames do not break anything, because an old alias keeps working until something new takes it.
 
-- The alias defaults to the folder path, starting with the repo’s name on the host, such as `tools/lambdas/add-card`. A `config.yaml` can override it.
+- The alias defaults to the folder path, starting with the repo’s name on the host, such as `tools/lambdas/add-card`. A `config.yaml` can override it, with another name in the same repo. So no repo can take a name from another one.
 - **Repo names**: each repo has a name on the host, which defaults to its own name and must be unique. If the name is taken, the owner picks another.
 - **Inside one repo**: a page or lambda names another one in its own repo by the short form, such as `lambdas/add-card`. That always means the same repo, so its name on the host can change and nothing breaks. The full alias is for something in another repo.
-- Names can repeat, but aliases cannot. A clash can come from an override, or from a new folder at a path that is still reserved as an old alias.
-- A clash made by hand gives a warning at creation and is blocked. A clash found during an automatic import does not stop the import: the new lambda works by its UUID but gets no alias, and the owner is told to pick one or release the old one.
+- Names can repeat, but aliases cannot. A folder always gets the alias of its own path, also if another one had that from an override or from before a rename.
+- An override that clashes with a name in use does not stop an import: that lambda works by its UUID but gets no alias, and the owner is told to pick another one.
 - **Renames**: the host stores the UUID with the folder path. When a folder disappears and another appears in the same commit, Git's rename detection matches them, and the lambda keeps its UUID and data. If there is no clear match, the new folder is a new lambda, and the owner can link it to the old one on the host.
-- **Old aliases**: after a rename, the old alias still points to the same UUID. It stays reserved, so nothing else can take it, until the owner releases it.
+- **Old aliases**: after a rename, the old alias still points to the same UUID, until there is a new folder at that path. Then the alias is the new folder’s, because that is what whoever lists it now means.
 
 ### One address
 
@@ -23,7 +23,7 @@ The host and every app share one address, the **main address**. The owner adds o
 | `/_host/...` | Everything else of the host’s: its other screens, sign-in, the API, page files, view links, send links, webhooks and Claude connectors |
 
 - **Slug**: each app has one, made from its name, so `Todo` becomes `todo`. It uses lowercase letters, numbers and dashes, so it can never clash with `/_host`. No two apps can have the same one.
-- **Changing a slug**: the old one keeps working and stays reserved until the owner releases it, like an old alias.
+- **Changing a slug**: the old one keeps working and stays reserved until the owner releases it.
 - A slug that no app has gets the same no-access page as an app the person may not open.
 
 ### An app’s own address

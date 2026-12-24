@@ -75,6 +75,8 @@ pub struct DocChange<'a> {
 	/// The wrapped key and the body, both sealed.
 	pub key: &'a [ u8 ] ,
 	pub body: &'a [ u8 ] ,
+	/// The wrapped keys of its older files, or nothing.
+	pub files_keys: &'a [ u8 ] ,
 	pub id: &'a str ,
 }
 
@@ -114,6 +116,8 @@ impl Statement {
 				change.key ,
 				&size( change.body ) ,
 				change.body ,
+				&size( change.files_keys ) ,
+				change.files_keys ,
 				change.id.as_bytes() ,
 			] ,
 		)

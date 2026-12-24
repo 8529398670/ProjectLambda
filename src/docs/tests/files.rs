@@ -1,5 +1,7 @@
 //! Files that are attached to docs. The tests seal them as the shell does.
 
+use std::slice;
+
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 
@@ -7,8 +9,9 @@ use super::keyed::Docs3;
 use super::sealed::{ A , B };
 use super::*;
 use crate::encryption::{
-	BODY_GROWS , FileKey , FilesKey , hash_piece , open_file_info , open_piece , seal_body ,
-	seal_file_info , seal_piece , unwrap_file_key , unwrap_files_key , wrap_file_key , wrap_files_key ,
+	BODY_GROWS , DocKey , FileKey , FilesKey , hash_piece , open_file_info , open_piece , seal_body ,
+	seal_file_info , seal_piece , unwrap_file_key , unwrap_files_keys , wrap_file_key ,
+	wrap_files_keys ,
 };
 use crate::store::{ FILES , FILES_OF_DOC };
 use crate::wire::Beside;
@@ -474,59 +477,65 @@ fn what_nobody_needs_is_deleted() {
 	host.send( "files.arrived" , &named( begun.id ) ).unwrap();
 }
 
-/// The host has no key of these. A device wraps the one for the files again with each write, and
-/// a lambda that has the doc's key uses it through the host.
+/// The host has no key of these. New files get another key each time a device gives the doc one,
+/// and those of the older files go along. A lambda that has the doc's key opens all of them.
 #[ test ]
 fn files_of_sealed_docs() {
 	let docs = Docs3::new();
 	let host = &docs.shell.host;
 	let doc_key = &docs.keys[ &A ].0;
-	let files = FilesKey::random();
+	let before = DocKey::read( vec![ 9; 32 ] ).unwrap();
+	let [ old , files ] = [ &before , doc_key ].map( FilesKey::of );
 	let own = Own::new( 2500 );
+	// A device saved it with another key, attached the file, and then gave it the one it has.
+	let put = |revision: u64 , key: &DocKey , older: &[ FilesKey ]| {
+		let body = seal_body( key , A , revision , b"{}" );
+		let keys = if older.is_empty() { Vec::new() } else { wrap_files_keys( key , A , older ) };
+		let signer = &docs.shell.key;
+		let change =
+			docs.shell.with_files( signer , 2 , ONE , "cards" , "a" , A , revision , false , body , &keys );
+		code( docs.shell.send_as( "page one" , &change ) )
+	};
+	assert_eq!( put( 2 , &before , &[] ) , "" );
 	let mut start = json!( {
 		"collection": "cards" , "doc": "a" , "id": own.id.to_string() , "size": 2500 ,
-		"info": own.info( "a.txt" ) , "key": text( &wrap_file_key( &files , A , own.id , &own.key ) ) ,
+		"info": own.info( "a.txt" ) , "key": text( &wrap_file_key( &old , A , own.id , &own.key ) ) ,
 	} );
-	assert_eq!( code( host.send( "files.start" , &start ) ) , "changed" );
-	start[ "files_key" ] = text( &wrap_files_key( doc_key , A , 1 , &files ) ).into();
+	for revision in [ None , Some( 1 ) , Some( 3 ) ] {
+		start[ "revision" ] = revision.into();
+		assert_eq!( code( host.send( "files.start" , &start ) ) , "changed" );
+	}
 	start[ "revision" ] = 2.into();
-	assert_eq!( code( host.send( "files.start" , &start ) ) , "changed" );
-	start[ "revision" ] = 1.into();
-	let before = docs.shell.changes( 0 )[ "last" ].clone();
+	let last = docs.shell.changes( 0 )[ "last" ].as_u64().unwrap();
 	host.send( "files.start" , &start ).unwrap();
-	// The other devices hear of the key.
-	let changes = docs.shell.changes( before.as_u64().unwrap() );
+	// The other devices hear of it.
+	let changes = docs.shell.changes( last );
 	assert_eq!( changes[ "items" ].as_array().unwrap().len() , 1 );
-	assert_eq!( changes[ "items" ][ 0 ][ "sealed" ][ "files_key" ] , start[ "files_key" ] );
+	assert_eq!( changes[ "items" ][ 0 ][ "sealed" ][ "new_files" ] , true );
 	for ( at , piece ) in own.pieces().iter().enumerate() {
 		host.piece( own.id , at , piece ).unwrap();
 	}
 	host.send( "files.finish" , &named( own.id ) ).unwrap();
 	let shown = host.send( "files.details" , &named( own.id ) ).unwrap();
 	assert_eq!( ( &shown[ "key" ] , shown.get( "file_key" ) ) , ( &start[ "key" ] , None ) );
+	assert_eq!( shown[ "older_keys" ] , 0 );
 	assert!( host.download( &own ) == own.bytes );
 
-	// Another device has to send the key with its next write.
-	let put = |revision: u64 , files_key: Option<String>| {
-		let body = seal_body( doc_key , A , revision , b"{}" );
-		let key = &docs.shell.key;
-		let mut change = docs.shell.sealed( key , 2 , ONE , "cards" , "a" , A , revision , false , body );
-		if let Some( files_key ) = files_key {
-			change.input[ "files_key" ] = files_key.into();
-		}
-		code( docs.shell.send_as( "page one" , &change ) )
-	};
-	assert_eq!( put( 2 , None ) , "changed" );
-	for revision in 2..=100 {
-		let wrapped = text( &wrap_files_key( doc_key , A , revision , &files ) );
-		assert_eq!( put( revision , Some( wrapped ) ) , "" );
+	// The next write has to have the key of that file along, and no other number of them.
+	assert_eq!( put( 3 , doc_key , &[] ) , "changed" );
+	assert_eq!( put( 3 , doc_key , &[ old.clone() , old.clone() ] ) , "changed" );
+	assert_eq!( put( 3 , doc_key , slice::from_ref( &old ) ) , "" );
+	// Without new files it stays at that.
+	assert_eq!( put( 4 , doc_key , &[ old.clone() , files.clone() ] ) , "changed" );
+	for revision in 4..=100 {
+		assert_eq!( put( revision , doc_key , slice::from_ref( &old ) ) , "" );
 	}
 
 	assert_eq!( host.read_as( "lambda one" , &named( own.id ) ).unwrap_err() , "no_key" );
 	docs.start();
 	let ( about , bytes ) = host.read_as( "lambda one" , &named( own.id ) ).unwrap();
 	assert!( bytes == own.bytes && about[ "name" ] == "a.txt" );
-	// What the lambda changes keeps the key.
+	// What the lambda changes keeps the keys, and it signs them too.
 	let set = json!( { "collection": "cards" , "id": "a" , "fields": { "n": 5 } } );
 	host.send_as( "lambda one" , "docs.set" , &set ).unwrap();
 	let input = json!( { "collection": "cards" , "doc": "a" , "name": "made" } );
@@ -534,10 +543,11 @@ fn files_of_sealed_docs() {
 	let changes = docs.shell.changes( 0 );
 	let items = changes[ "items" ].as_array().unwrap();
 	let sealed = &items.iter().find( |item| item[ "id" ] == "a" ).unwrap()[ "sealed" ];
-	let found = unwrap_files_key( doc_key , A , 101 , &raw( &sealed[ "files_key" ] ) ).unwrap();
-	assert!( found == files );
+	let found = unwrap_files_keys( doc_key , A , &raw( &sealed[ "files_keys" ] ) ).unwrap();
+	assert!( found == [ old ] && sealed[ "new_files" ] == true );
 	let id: Uuid = made[ "id" ].as_str().unwrap().parse().unwrap();
 	let shown = host.send( "files.details" , &named( id ) ).unwrap();
+	assert_eq!( shown[ "older_keys" ] , 1 );
 	let key = unwrap_file_key( &files , A , id , &raw( &shown[ "key" ] ) ).unwrap();
 	assert_eq!( key.id() , id );
 	assert!( host.download( &Own { key , id , bytes: contents( 1500 ) } ) == contents( 1500 ) );
@@ -547,9 +557,14 @@ fn files_of_sealed_docs() {
 	assert_eq!( host.write( "lambda one" , &input( "b" ) , b"" ).unwrap_err() , "not_allowed" );
 	assert_eq!( host.write( "lambda one" , &input( "c" ) , b"" ).unwrap_err() , "no_key" );
 	assert!( docs.keys.contains_key( &B ) );
+	// Once a device gave the doc another key, the lambda opens and attaches nothing there.
+	let other = DocKey::read( vec![ 8; 32 ] ).unwrap();
+	assert_eq!( put( 102 , &other , &[ FilesKey::of( &before ) , files ] ) , "" );
+	assert_eq!( host.read_as( "lambda one" , &named( own.id ) ).unwrap_err() , "no_key" );
+	assert_eq!( host.write( "lambda one" , &input( "a" ) , b"" ).unwrap_err() , "no_key" );
 	// Deleting it on a device takes its files along.
-	let body = seal_body( doc_key , A , 102 , b"{}" );
-	let gone = docs.shell.sealed( &docs.shell.key , 2 , ONE , "cards" , "a" , A , 102 , true , body );
+	let body = seal_body( doc_key , A , 103 , b"{}" );
+	let gone = docs.shell.sealed( &docs.shell.key , 2 , ONE , "cards" , "a" , A , 103 , true , body );
 	docs.shell.send_as( "page one" , &gone ).unwrap();
 	assert_eq!( ( host.records() , host.on_disk() ) , ( 0 , 0 ) );
 }

@@ -6,12 +6,14 @@ use std::collections::{ BTreeMap , BTreeSet , HashMap };
 use std::sync::Arc;
 
 use anyhow::Result;
+use bytes::Bytes;
 use jiff::Timestamp;
 
 use super::engine::{ Done , Engine , Work , set_done };
 use super::record::{ self , Part , Release , State };
 use crate::encryption::{ Uuid , code_hash };
 use crate::log;
+use crate::pieces::read::MOST_PAGES;
 use crate::pieces::records::{ Failed , Record };
 use crate::pieces::{ Code , Piece , PieceKind , Trial , gather };
 use crate::repos::{ Snapshot , Snapshots };
@@ -39,21 +41,22 @@ impl Target {
 }
 
 impl Engine {
-	/// Releases everything that is new. It says no if it has to be asked again, because something
-	/// newer came in between.
+	/// Releases everything that is new. It says no if it was cut off. What came in between is left
+	/// for the next one, and noted.
 	pub( super ) fn round( &self , work: &mut Work ) -> Result<bool> {
+		work.newer.clear();
 		let snapshots = work.repos.snapshots();
 		let mut targets = self.read( work , &snapshots )?;
 		for set in sets( &targets , |name| self.pieces().id_of( name ) ) {
-			if self.is_newer( work ) {
-				return Ok( false );
-			}
 			let mut set: Vec<&mut Target> = pick( &mut targets , &set );
-			if !self.release( work , &mut set )? {
+			if !self.release( work , &mut set )? && self.is_cut_off( work ) {
 				return Ok( false );
 			}
 		}
 		for ( repo , snapshot ) in &snapshots {
+			if work.newer.contains( repo ) {
+				continue;
+			}
 			let Some( release ) = work.releases.get_mut( repo ) else { continue };
 			if release.ended.is_none() {
 				release.ended = Some( Timestamp::now() );
@@ -270,6 +273,12 @@ impl Engine {
 					self.settle( work , &target , piece.version , ( State::Held , note ) )?;
 					continue;
 				}
+				Ok( piece ) if self.pages_of( repo , &piece , targets ) > MOST_PAGES => {
+					let most = MOST_PAGES / 1_000_000;
+					target.problem = Some( format!(
+						"the pages of its repo are larger than {most} MB together"
+					) );
+				}
 				Ok( piece ) => {
 					target.lists.clone_from( &piece.lambdas );
 					target.piece = Some( Arc::new( piece ) );
@@ -279,6 +288,19 @@ impl Engine {
 			targets.push( target );
 		}
 		Ok( () )
+	}
+
+	/// How much memory the pages of a repo take with this one, in bytes.
+	fn pages_of( &self , repo: &str , new: &Piece , targets: &[ Target ] ) -> usize {
+		if new.kind != PieceKind::Page {
+			return 0;
+		}
+		let mut all: BTreeMap<_ , _> =
+			self.pieces().all().into_iter().map( |piece| ( piece.id , piece ) ).collect();
+		all.extend( targets.iter().filter_map( |one| one.piece.clone() ).map( |one| ( one.id , one ) ) );
+		all.remove( &new.id );
+		let others = all.values().filter( |piece| piece.repo == repo ).map( |piece| &**piece );
+		others.chain( [ new ] ).flat_map( |piece| piece.files.values() ).map( Bytes::len ).sum()
 	}
 
 	/// The version that a page or a lambda had in the commit that it wants to stay on.
@@ -318,6 +340,10 @@ impl Engine {
 	/// Brings one set to life, or says why that does not work. It says no if there is something
 	/// newer.
 	fn release( &self , work: &mut Work , set: &mut [ &mut Target ] ) -> Result<bool> {
+		let repos: BTreeSet<_> = set.iter().map( |target| target.repo.clone() ).collect();
+		if self.is_newer( work , &repos ) {
+			return Ok( false );
+		}
 		let number = Uuid::random();
 		self.find_missing( set );
 		let tried = self.tried( set );
@@ -354,7 +380,7 @@ impl Engine {
 				}
 				Err( reason ) => fail( target , reason )? ,
 			}
-			if self.is_newer( work ) {
+			if self.is_newer( work , &repos ) {
 				return Ok( false );
 			}
 		}
@@ -378,7 +404,7 @@ impl Engine {
 					Ok( Some( note ) ) => target.note = Some( add( target.note.take() , &note ) ) ,
 					Err( reason ) => fail( target , reason )? ,
 				}
-				if self.is_newer( work ) {
+				if self.is_newer( work , &repos ) {
 					return Ok( false );
 				}
 			}

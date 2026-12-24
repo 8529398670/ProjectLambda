@@ -14,8 +14,30 @@ macro_rules! log {
 pub fn line( text: &str ) {
 	#[ cfg( test ) ]
 	tests::LINES.lock().unwrap().push( text.to_owned() );
+	let text = plain( text );
 	let now = jiff::Timestamp::now().strftime( "%Y-%m-%dT%H:%M:%SZ" );
 	eprintln!( "{now} {text}" );
+}
+
+/// The longest line, in letters.
+const LONGEST: usize = 4000;
+
+/// Keeps a line one line, whatever names of folders and such are in it: without what controls a
+/// terminal, ends a line or turns the text around.
+fn plain( text: &str ) -> String {
+	let is_bad = |sign: char| {
+		sign.is_control()
+			|| matches!( sign , '\u{200e}' | '\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}' )
+	};
+	let mut line = String::new();
+	for sign in text.chars().take( LONGEST ) {
+		if is_bad( sign ) {
+			line.extend( sign.escape_default() );
+		} else {
+			line.push( sign );
+		}
+	}
+	line
 }
 
 /// Makes a panic write only where it was. Its message can hold any value, a
@@ -34,4 +56,11 @@ pub mod tests {
 	/// Every line of every test, so that a test can look for what must not be in
 	/// any.
 	pub static LINES: Mutex<Vec<String>> = Mutex::new( Vec::new() );
+
+	#[ test ]
+	fn a_line_stays_one_line() {
+		let line = super::plain( "a\n[releases] b \u{1b}[2J \u{202e}c \u{e9}" );
+		assert_eq!( line , "a\\n[releases] b \\u{1b}[2J \\u{202e}c \u{e9}" );
+		assert_eq!( super::plain( &"a".repeat( 9000 ) ).len() , super::LONGEST );
+	}
 }

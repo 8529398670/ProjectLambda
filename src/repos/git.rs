@@ -7,6 +7,8 @@ use std::io::{ self , BufRead as _ , BufReader , Read , Write as _ };
 use std::os::unix::process::CommandExt as _;
 use std::path::{ Path , PathBuf };
 use std::process::{ Child , Command , Output , Stdio };
+use std::sync::atomic::{ AtomicBool , Ordering };
+use std::sync::{ Arc , Mutex , PoisonError };
 use std::thread;
 use std::time::{ Duration , Instant };
 
@@ -28,6 +30,10 @@ const LARGEST: u64 = 1_000_000_000;
 const LOOK: Duration = Duration::from_millis( 100 );
 /// The most of its messages that is read, in bytes.
 const MESSAGES: u64 = 100_000;
+/// The same for a list of files.
+const MOST_LISTED: u64 = 20_000_000;
+/// The most files that count in one repo.
+pub( crate ) const MOST_FILES: usize = 50_000;
 
 /// What the host keeps in a copy: the newest commit, and the one whose release is done. The
 /// second is there for when a forced push removes it from the branch.
@@ -48,6 +54,8 @@ pub( super ) struct Git {
 	/// The ways that it may use to get something.
 	protocols: &'static str ,
 	largest: u64 ,
+	/// Only one at a time gets something into the copy.
+	busy: Arc<Mutex<()>> ,
 }
 
 /// Why a run was ended.
@@ -55,17 +63,18 @@ pub( super ) struct Git {
 enum Ended {
 	TooLong ,
 	TooLarge ,
+	SaysTooMuch ,
 }
 
 impl Git {
 	pub fn new( folder: PathBuf ) -> Self {
-		Self { folder , protocols: "https" , largest: LARGEST }
+		Self { folder , protocols: "https" , largest: LARGEST , busy: Arc::default() }
 	}
 
 	/// One that also gets repos from folders of this machine.
 	#[ cfg( test ) ]
 	pub fn for_tests( folder: PathBuf , largest: u64 ) -> Self {
-		Self { folder , protocols: "file:http" , largest }
+		Self { folder , protocols: "file:http" , largest , busy: Arc::default() }
 	}
 
 	/// Prepares a run that sees only what it is given here.
@@ -91,6 +100,9 @@ impl Git {
 			( "fetch.fsckObjects" , "true".to_owned() ) ,
 			( "transfer.fsckObjects" , "true".to_owned() ) ,
 			( "http.followRedirects" , "false".to_owned() ) ,
+			// A server that says nothing for half a minute is not waited for.
+			( "http.lowSpeedLimit" , "1".to_owned() ) ,
+			( "http.lowSpeedTime" , "30".to_owned() ) ,
 			( "gc.auto" , "0".to_owned() ) ,
 			( "maintenance.auto" , "false".to_owned() ) ,
 			( "diff.renameLimit" , "5000".to_owned() ) ,
@@ -112,20 +124,29 @@ impl Git {
 		command
 	}
 
-	/// Runs one to its end, or ends it when it takes too much. What it is given on stdin is `input`.
-	fn run( &self , mut command: Command , input: Vec<u8> ) -> Result<Result<Output , Ended>> {
+	/// Runs one to its end, or ends it when it takes too much, or says more than `most` bytes. What
+	/// it is given on stdin is `input`.
+	fn run(
+		&self ,
+		mut command: Command ,
+		input: Vec<u8> ,
+		most: u64 ,
+	) -> Result<Result<Output , Ended>> {
 		if !input.is_empty() {
 			command.stdin( Stdio::piped() );
 		}
 		let mut child = command.spawn().context( "git cannot be started" )?;
 		let ( stdin , stdout , stderr ) =
 			( child.stdin.take() , child.stdout.take() , child.stderr.take() );
+		let says_too_much = AtomicBool::new( false );
 		thread::scope( |scope| {
+			let says_too_much = &says_too_much;
 			// It may end before it has read everything, which its own answer shows.
 			scope.spawn( move || stdin.map( |mut stdin| stdin.write_all( &input ) ) );
-			let stdout = scope.spawn( move || read_all( stdout , u64::MAX ) );
-			let stderr = scope.spawn( move || read_all( stderr , MESSAGES ) );
-			let ended = self.watch( &mut child );
+			let stdout = scope.spawn( move || read_all( stdout , most , says_too_much ) );
+			let stderr =
+				scope.spawn( move || read_all( stderr , MESSAGES , &AtomicBool::new( false ) ) );
+			let ended = self.watch( &mut child , says_too_much );
 			if !matches!( ended , Ok( None ) ) {
 				kill( &child );
 			}
@@ -136,17 +157,21 @@ impl Git {
 			let ( stdout , stderr ) = ( read( stdout )?? , read( stderr )?? );
 			Ok( match ended? {
 				Some( why ) => Err( why ) ,
+				None if says_too_much.load( Ordering::Relaxed ) => Err( Ended::SaysTooMuch ) ,
 				None => Ok( Output { status , stdout , stderr } ) ,
 			} )
 		} )
 	}
 
-	fn watch( &self , child: &mut Child ) -> Result<Option<Ended>> {
+	fn watch( &self , child: &mut Child , says_too_much: &AtomicBool ) -> Result<Option<Ended>> {
 		let started = Instant::now();
 		let mut looks = 0_u32;
 		while child.try_wait()?.is_none() {
 			if started.elapsed() > LONGEST {
 				return Ok( Some( Ended::TooLong ) );
+			}
+			if says_too_much.load( Ordering::Relaxed ) {
+				return Ok( Some( Ended::SaysTooMuch ) );
 			}
 			looks += 1;
 			if looks.is_multiple_of( 5 ) && self.is_too_large() {
@@ -163,15 +188,16 @@ impl Git {
 		used( &self.folder ).is_ok_and( |used| used > self.largest )
 	}
 
-	/// Runs one that has to work, and gives what it wrote.
-	fn ask( &self , words: &[ &str ] , input: Vec<u8> ) -> Result<Vec<u8>> {
+	/// Runs one that has to work, and gives what it wrote, which can be `most` bytes.
+	fn ask( &self , words: &[ &str ] , input: Vec<u8> , most: u64 ) -> Result<Vec<u8>> {
 		let mut command = self.command( None );
 		command.args( words );
-		match self.run( command , input )? {
+		match self.run( command , input , most )? {
 			Ok( output ) if output.status.success() => Ok( output.stdout ) ,
 			Ok( output ) => bail!( "git {}: {}" , words[ 0 ] , said( &output ) ) ,
 			Err( Ended::TooLong ) => bail!( "git {} took too long" , words[ 0 ] ) ,
 			Err( Ended::TooLarge ) => bail!( "{}" , self.too_large() ) ,
+			Err( Ended::SaysTooMuch ) => bail!( "it has too many files" ) ,
 		}
 	}
 
@@ -185,6 +211,8 @@ impl Git {
 	///
 	/// With a reason for the owner. The copy is as before then, or is gone if it was too large.
 	pub fn fetch( &self , source: Source ) -> Result<String> {
+		// It guards nothing that a panic could leave half done.
+		let _busy = self.busy.lock().unwrap_or_else( PoisonError::into_inner );
 		let had_one = self.folder.join( "HEAD" ).exists();
 		match self.try_fetch( source ) {
 			Ok( Err( Ended::TooLarge ) ) if had_one => {
@@ -193,12 +221,12 @@ impl Git {
 				match self.try_fetch( source )? {
 					Ok( commit ) => return Ok( commit ) ,
 					Err( Ended::TooLong ) => bail!( "it took longer than 2 minutes" ) ,
-					Err( Ended::TooLarge ) => {}
+					Err( _ ) => {}
 				}
 			}
 			Ok( Ok( commit ) ) => return Ok( commit ) ,
 			Ok( Err( Ended::TooLong ) ) => bail!( "it took longer than 2 minutes" ) ,
-			Ok( Err( Ended::TooLarge ) ) => {}
+			Ok( Err( _ ) ) => {}
 			Err( error ) => return Err( error ) ,
 		}
 		self.remove()?;
@@ -217,13 +245,13 @@ impl Git {
 			// One that was cut off while it was made.
 			self.remove()?;
 			crate::store::private_folder( &self.folder )?;
-			self.ask( &[ "init" , "--quiet" , "--bare" , "--template=" ] , Vec::new() )?;
+			self.ask( &[ "init" , "--quiet" , "--bare" , "--template=" ] , Vec::new() , MOST_LISTED )?;
 		}
 		let mut command = self.command( source.token );
 		command.args( [ "fetch" , "--quiet" , "--no-tags" , "--no-recurse-submodules" ] );
 		command.args( [ "--no-write-fetch-head" , "--end-of-options" , source.address ] );
 		command.arg( format!( "+HEAD:{NEWEST}" ) );
-		let output = self.run( command , Vec::new() );
+		let output = self.run( command , Vec::new() , MOST_LISTED );
 		self.sweep();
 		let output = match output? {
 			Ok( output ) => output ,
@@ -252,7 +280,7 @@ impl Git {
 		let mut command = self.command( None );
 		command.args( [ "rev-parse" , "--verify" , "--quiet" , "--end-of-options" ] );
 		command.arg( format!( "{commit}^{{commit}}" ) );
-		let output = self.run( command , Vec::new() )?;
+		let output = self.run( command , Vec::new() , MOST_LISTED )?;
 		let Ok( output ) = output else { bail!( "git rev-parse did not end well" ) };
 		let name = String::from_utf8( output.stdout )?.trim().to_owned();
 		Ok( ( output.status.success() && !name.is_empty() ).then_some( name ) )
@@ -265,14 +293,14 @@ impl Git {
 
 	/// Remembers the commit whose release is done.
 	pub fn set_done( &self , commit: &str ) -> Result<()> {
-		self.ask( &[ "update-ref" , DONE , commit ] , Vec::new() ).map( drop )
+		self.ask( &[ "update-ref" , DONE , commit ] , Vec::new() , MOST_LISTED ).map( drop )
 	}
 
 	/// Everything in a commit that counts, by its path. What has a name that is no UTF-8 is left out.
 	pub fn entries( &self , commit: &str ) -> Result<BTreeMap<String , Entry>> {
 		let words = [ "ls-tree" , "-r" , "-z" , "-l" , "--full-tree" , commit , "--" ];
 		let words = [ &words[ .. ] , &[ "pages" , "lambdas" , "shared" , super::SETTINGS ] ].concat();
-		let listed = self.ask( &words , Vec::new() )?;
+		let listed = self.ask( &words , Vec::new() , MOST_LISTED )?;
 		let mut entries = BTreeMap::new();
 		for line in listed.split( |byte| *byte == 0 ).filter( |line| !line.is_empty() ) {
 			let Ok( line ) = str::from_utf8( line ) else { continue };
@@ -285,6 +313,7 @@ impl Git {
 				"120000" => What::Link ,
 				_ => What::Other ,
 			};
+			ensure!( entries.len() < MOST_FILES , "it has more than {MOST_FILES} files" );
 			let entry =
 				Entry { what , size: size.parse().unwrap_or( 0 ) , object: object.to_owned() };
 			entries.insert( path.to_owned() , entry );
@@ -292,14 +321,17 @@ impl Git {
 		Ok( entries )
 	}
 
-	/// Reads some objects.
-	pub fn objects( &self , names: &BTreeSet<String> ) -> Result<BTreeMap<String , Bytes>> {
+	/// Reads some objects, which are so many bytes together.
+	pub fn objects( &self , names: &BTreeSet<String> , size: u64 ) -> Result<BTreeMap<String , Bytes>> {
 		let mut found = BTreeMap::new();
 		if names.is_empty() {
 			return Ok( found );
 		}
 		let input: String = names.iter().map( |name| format!( "{name}\n" ) ).collect();
-		let answer = Bytes::from( self.ask( &[ "cat-file" , "--batch" ] , input.into_bytes() )? );
+		// With each comes a line about it.
+		let most = size + 200 * names.len() as u64;
+		let answer = self.ask( &[ "cat-file" , "--batch" ] , input.into_bytes() , most )?;
+		let answer = Bytes::from( answer );
 		let mut at = 0;
 		for name in names {
 			let line = answer[ at.. ].split( |byte| *byte == b'\n' ).next().unwrap_or_default();
@@ -319,7 +351,7 @@ impl Git {
 	/// Which files were moved between two commits, as the old and the new path of each.
 	pub fn moved( &self , old: &str , new: &str ) -> Result<Vec<( String , String )>> {
 		let words = [ "diff-tree" , "-r" , "-M" , "-z" , "--name-status" , "--diff-filter=R" , old , new ];
-		let said = self.ask( &words , Vec::new() )?;
+		let said = self.ask( &words , Vec::new() , MOST_LISTED )?;
 		let text = String::from_utf8_lossy( &said );
 		let mut parts = text.split( '\0' );
 		let mut moved = Vec::new();
@@ -337,13 +369,14 @@ fn kill( child: &Child ) {
 	}
 }
 
-/// Reads to the end, but keeps no more than `most` bytes.
-fn read_all( from: Option<impl Read> , most: u64 ) -> io::Result<Vec<u8>> {
+/// Reads to the end, but keeps no more than `most` bytes, and notes if there are more.
+fn read_all( from: Option<impl Read> , most: u64 , has_more: &AtomicBool ) -> io::Result<Vec<u8>> {
 	let mut kept = Vec::new();
 	if let Some( from ) = from {
 		let mut from = BufReader::new( from );
 		( &mut from ).take( most ).read_to_end( &mut kept )?;
 		while !from.fill_buf()?.is_empty() {
+			has_more.store( true , Ordering::Relaxed );
 			let read = from.buffer().len();
 			from.consume( read );
 		}

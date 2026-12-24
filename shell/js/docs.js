@@ -29,6 +29,15 @@ const Docs = {
 	// The last change of each doc that this tab is making. The next one waits for it.
 	busy: new Map(),
 
+	// How long leaving an app waits for that, in milliseconds.
+	SETTLES: 5000,
+
+	// settle waits until nothing is written any more.
+	async settle() {
+		const end = Date.now() + this.SETTLES;
+		while ( this.writing > 0 && Date.now() < end ) await new Promise( ( resolve ) => { setTimeout( resolve , this.WAIT ); } );
+	},
+
 	// answer gives the envelope for a request of a page.
 	async answer( page , request ) {
 		const changes = this.READS.has( request.verb ) ? 0 : 1;
@@ -118,6 +127,7 @@ const Docs = {
 			const envelope = await Page.send( page , { verb , input: { ...rest , docs: given } , action_id , idempotency_key } );
 			// The account has a newer key. The lambda did not run.
 			const isOld = envelope.error?.source === "host" && envelope.error.code === "changed" && envelope.error.details?.key_number;
+			if ( typeof envelope.job === "string" ) Jobs.keyed.add( envelope.job );
 			if ( !isOld || isLast ) return { envelope };
 			await Promise.all( closed.map( ( { collection } ) => this.copy( page , collection ).open( true ) ) );
 		}

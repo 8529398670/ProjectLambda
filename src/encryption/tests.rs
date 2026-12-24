@@ -106,13 +106,19 @@ fn nothing_opens_in_another_place() {
 #[ test ]
 fn keys_of_files_open_in_one_place() {
 	let ( doc , other ) = ( Uuid::random() , Uuid::random() );
-	let ( key , files , own ) = ( DocKey::random() , FilesKey::random() , FileKey::random() );
-	let wrapped = wrap_files_key( &key , doc , 4 , &files );
-	assert!( unwrap_files_key( &key , doc , 4 , &wrapped ).unwrap() == files );
-	assert_eq!( wrapped.len() , WRAPPED_KEY_SIZE );
-	assert!( unwrap_files_key( &key , doc , 5 , &wrapped ).is_err() );
-	assert!( unwrap_files_key( &key , other , 4 , &wrapped ).is_err() );
-	assert!( unwrap_files_key( &DocKey::random() , doc , 4 , &wrapped ).is_err() );
+	let ( key , next , own ) = ( DocKey::random() , DocKey::random() , FileKey::random() );
+	let files = FilesKey::of( &key );
+	assert!( files != FilesKey::of( &next ) );
+	let older = [ files.clone() , FilesKey::of( &DocKey::random() ) ];
+	for keys in [ &older[ ..1 ] , &older[ .. ] ] {
+		let wrapped = wrap_files_keys( &next , doc , keys );
+		assert!( unwrap_files_keys( &next , doc , &wrapped ).unwrap() == keys );
+		assert_eq!( count_files_keys( wrapped.len() ) , Some( keys.len() as u64 ) );
+		assert_eq!( count_files_keys( wrapped.len() - 1 ) , None );
+		assert!( unwrap_files_keys( &next , other , &wrapped ).is_err() );
+		assert!( unwrap_files_keys( &key , doc , &wrapped ).is_err() );
+	}
+	assert_eq!( count_files_keys( wrap_files_keys( &next , doc , &[] ).len() ) , None );
 
 	let file = own.id();
 	assert_ne!( file , FileKey::random().id() );
@@ -120,7 +126,7 @@ fn keys_of_files_open_in_one_place() {
 	assert!( unwrap_file_key( &files , doc , file , &wrapped ).unwrap() == own );
 	assert!( unwrap_file_key( &files , other , file , &wrapped ).is_err() );
 	assert!( unwrap_file_key( &files , doc , other , &wrapped ).is_err() );
-	assert!( unwrap_file_key( &FilesKey::random() , doc , file , &wrapped ).is_err() );
+	assert!( unwrap_file_key( &older[ 1 ] , doc , file , &wrapped ).is_err() );
 	let info = seal_file_info( &own , file , b"{}" );
 	assert!( open_file_info( &own , other , &info ).is_err() );
 	assert!( open_piece( &own , file , 0 , &info ).is_err() );
@@ -301,7 +307,7 @@ fn known_subkeys() {
 		let made = subkey( &key( line , "parent" ) , text( line , "label" ) , of );
 		assert!( made == key( line , "key" ) , "{line}" );
 	}
-	assert_eq!( lines( &known , "subkeys" ).len() , 13 );
+	assert_eq!( lines( &known , "subkeys" ).len() , 14 );
 
 	// The two that the host makes itself.
 	let host = HostKeys::new( key( &known , "secret_key" ) );
@@ -433,7 +439,8 @@ fn known_signatures() {
 				key_number: fields[ 7 ].as_u64().unwrap() ,
 				key: &bytes( 8 ) ,
 				body: &bytes( 9 ) ,
-				id: fields[ 10 ].as_str().unwrap() ,
+				files_keys: &bytes( 10 ) ,
+				id: fields[ 11 ].as_str().unwrap() ,
 			} ) ,
 			"collection.mode" => {
 				let number = fields[ 2 ].as_u64().unwrap();
@@ -563,7 +570,7 @@ fn a_signature_holds_for_one_thing_only() {
 #[ test ]
 fn the_parts_of_a_change_cannot_move() {
 	let id = id( 1 );
-	let of = |key: &[ u8 ] , body: &[ u8 ] , name: &str| {
+	let of = |key: &[ u8 ] , body: &[ u8 ] , files_keys: &[ u8 ] , name: &str| {
 		Statement::doc_change( &DocChange {
 			instance: id ,
 			collection: id ,
@@ -575,12 +582,14 @@ fn the_parts_of_a_change_cannot_move() {
 			key_number: 1 ,
 			key ,
 			body ,
+			files_keys ,
 			id: name ,
 		} )
 	};
-	assert_eq!( of( b"ab" , b"cd" , "ef" ) , of( b"ab" , b"cd" , "ef" ) );
-	assert_ne!( of( b"ab" , b"cd" , "ef" ) , of( b"a" , b"bcd" , "ef" ) );
-	assert_ne!( of( b"ab" , b"cd" , "ef" ) , of( b"ab" , b"cde" , "f" ) );
+	assert_eq!( of( b"ab" , b"cd" , b"ef" , "gh" ) , of( b"ab" , b"cd" , b"ef" , "gh" ) );
+	assert_ne!( of( b"ab" , b"cd" , b"ef" , "gh" ) , of( b"a" , b"bcd" , b"ef" , "gh" ) );
+	assert_ne!( of( b"ab" , b"cd" , b"ef" , "gh" ) , of( b"ab" , b"cde" , b"f" , "gh" ) );
+	assert_ne!( of( b"ab" , b"cd" , b"ef" , "gh" ) , of( b"ab" , b"cd" , b"efg" , "h" ) );
 }
 
 #[ test ]

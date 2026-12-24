@@ -32,6 +32,9 @@ const NOT_YET: [ &str; 10 ] = [
 /// The longest a call may take. Cloudflare waits only a little longer.
 pub( crate ) const LONGEST_CALL: Duration = Duration::from_secs( 100 );
 
+/// The most collections that one of them can list.
+const MOST_COLLECTIONS: usize = 100;
+
 /// How long a job may run if its lambda says nothing.
 const USUAL_JOB: Duration = Duration::from_secs( 15 * 60 );
 
@@ -158,6 +161,13 @@ pub( super ) fn parse(
 				continue;
 			}
 		};
+		if collections.len() == MOST_COLLECTIONS {
+			section.wrong(
+				name ,
+				&format!( "is one more than the {MOST_COLLECTIONS} that there can be" ) ,
+			);
+			break;
+		}
 		if !names::is_plain( name ) {
 			section.wrong(
 				name ,
@@ -204,12 +214,19 @@ pub( super ) fn parse(
 		}
 	}
 	let alias = top.has( "alias" ).then( || top.text( "alias" , "" ) );
+	// Never one in another repo, or that one could not have it.
+	let named = alias.as_ref().filter( |alias| alias.split( '/' ).count() == 2 );
+	let named = named.and_then( |alias| name_in( alias , kind.parent() , Some( repo ) ) );
 	if let Some( alias ) = &alias
-		&& name_in( alias , kind.parent() , None ).is_none()
+		&& named.is_none()
 	{
-		let help = format!( "must be a name such as tools/{}/new, not {alias:?}" , kind.parent() );
+		let help = format!(
+			"must be a name in the same repo such as {}/new, not {alias:?}" ,
+			kind.parent()
+		);
 		top.wrong( "alias" , &help );
 	}
+	let alias = named;
 	let pin = top.has( "pin" ).then( || top.text( "pin" , "" ).to_ascii_lowercase() );
 	if let Some( pin ) = &pin
 		&& !( ( 7..=64 ).contains( &pin.len() ) && pin.bytes().all( |byte| byte.is_ascii_hexdigit() ) )
@@ -403,9 +420,9 @@ mod tests {
 			( Page , "lambdas: [lambdas/../x]" , 1 , "must hold names" ) ,
 			( Page , "\nshared: [lambdas/cards]" , 2 , "not \"lambdas/cards\"" ) ,
 			( Page , "shared:\n  - shared/a\n  - other/shared/a" , 3 , "would be one folder" ) ,
-			( Page , "alias: tools/lambdas/a" , 1 , "such as tools/pages/new" ) ,
+			( Page , "alias: tools/pages/a" , 1 , "such as pages/new" ) ,
 			( Page , "health: {}" , 1 , "health is only for lambdas" ) ,
-			( Lambda , "alias: add" , 1 , "such as tools/lambdas/new" ) ,
+			( Lambda , "alias: add" , 1 , "such as lambdas/new" ) ,
 			( Lambda , "pin: main" , 1 , "pin must be at least" ) ,
 			( Lambda , "health: 5" , 1 , "health must have keys" ) ,
 			( Lambda , "rebuild: often" , 1 , "rebuild must be" ) ,
@@ -443,12 +460,12 @@ mod tests {
 
 	#[ test ]
 	fn what_belongs_to_releases() {
-		let text = "shared: [shared/cards, tools/shared/dates]\nalias: mail/lambdas/send\n\
+		let text = "shared: [shared/cards, tools/shared/dates]\nalias: lambdas/send\n\
 			pin: \"0123abcD\"\nrebuild: false\nhealth: {title: Test, count: 5, code: \"5\", of: [true]}";
 		let ( lambda , warnings ) = parse( text , "" , PieceKind::Lambda , "test" ).unwrap();
 		let shared = [ ( "cards" , "test/shared/cards" ) , ( "dates" , "tools/shared/dates" ) ];
 		assert_eq!( lambda.shared , shared.map( |( a , b )| ( a.to_owned() , b.to_owned() ) ).into() );
-		assert_eq!( lambda.alias.as_deref() , Some( "mail/lambdas/send" ) );
+		assert_eq!( lambda.alias.as_deref() , Some( "test/lambdas/send" ) );
 		assert_eq!( ( lambda.pin.as_deref() , lambda.rebuild ) , ( Some( "0123abcd" ) , false ) );
 		let sample = Json::Object( lambda.health.unwrap() ).to_string();
 		assert_eq!( sample , r#"{"code":"5","count":5,"of":[true],"title":"Test"}"# );

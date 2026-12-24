@@ -225,3 +225,28 @@ test( "on a phone the page has the whole window below the bar" , async ( { owner
 	expect( frame ).toEqual( { x: 0 , y: bar.height , width: 375 , height: 667 - bar.height } );
 	expect( await owner.evaluate( () => document.documentElement.scrollHeight ) ).toBe( 667 );
 } );
+
+test( "a page that is writing keeps the tab from closing, and Home waits for its writes" , async ( { owner , host } ) => {
+	// isAsked says whether the browser would ask before the tab is closed.
+	const isAsked = () => owner.evaluate( () => {
+		const event = new Event( "beforeunload" , { cancelable: true } );
+		dispatchEvent( event );
+		return event.defaultPrevented;
+	} );
+	await owner.goto( "/test" );
+	let frame = await frameOf( owner );
+	expect( await isAsked() ).toBe( false );
+	const title = `late ${Date.now()}`;
+	host.tunnel.delay = 300;
+	// The writes are handed to the shell, and the page does not wait for them.
+	await frame.evaluate( ( title ) => { for ( let at = 0 ; at < 4 ; at++ ) host.docs.create( "cards" , { title: `${title} ${at}` } ).catch( () => {} ); } , title );
+	expect( await isAsked() ).toBe( true );
+	await owner.getByRole( "link" , { name: "Home" } ).click();
+	await owner.locator( ".shell-app" ).first().waitFor();
+	host.tunnel.delay = 0;
+	expect( await isAsked() ).toBe( false );
+	await owner.goto( "/test" );
+	frame = await frameOf( owner );
+	const found = await frame.evaluate( async ( title ) => ( await host.docs.list( "cards" ) ).filter( ( card ) => card.data?.title?.startsWith( title ) ).length , title );
+	expect( found ).toBe( 4 );
+} );

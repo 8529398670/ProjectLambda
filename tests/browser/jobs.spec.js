@@ -159,6 +159,13 @@ test( "a private job" , async ( { owner , browser , host } ) => {
 		try { return await Jobs.result( Page.current , { verb: "lambdas.result" , input: { id: job } } ); } finally { Page.send = send; }
 	} , [ job , failed ] );
 	expect( swapped.error.code ).toBe( "bad_result" );
+	// Nor does one that the host made up in the open.
+	const open = await owner.evaluate( async ( job ) => {
+		const send = Page.send;
+		Page.send = async () => ( { status: 200 , result: { value: "made up" } } );
+		try { return await Jobs.result( Page.current , { verb: "lambdas.result" , input: { id: job } } ); } finally { Page.send = send; }
+	} , job );
+	expect( open.error.code ).toBe( "bad_result" );
 } );
 
 test( "jobs after a stop and after a power cut" , async ( { owner , host } ) => {

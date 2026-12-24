@@ -3,7 +3,7 @@
 mod code;
 mod file;
 mod note;
-mod read;
+pub( crate ) mod read;
 pub mod records;
 #[ cfg( test ) ]
 pub( crate ) mod tests;
@@ -477,8 +477,10 @@ impl Pieces {
 				tx.put( PIECES , id.as_bytes() , &record )?;
 				( id , record )
 			};
-			let has: Option<Uuid> = tx.get( ALIASES , wanted.as_bytes() )?;
-			if has.is_none() {
+			let has: Option<Uuid> = tx.get( ALIASES , wanted.as_bytes() )?.filter( |has| *has != id );
+			// An old name of another one ends when there is a folder with it again.
+			let is_named = has.is_none() || wanted == record.folder();
+			if is_named {
 				tx.put( ALIASES , wanted.as_bytes() , &id )?;
 			}
 			let found = if let Some( found ) = records::version( tx , id , package.version )? {
@@ -498,14 +500,14 @@ impl Pieces {
 				records::put_version( tx , id , package.version , &found )?;
 				found
 			};
-			Ok( ( id , record , found , has.is_none_or( |has| has == id ) ) )
+			Ok( ( id , record , found , is_named ) )
 		} )?;
 		if is_named {
-			self.write().aliases.insert( wanted , id );
+			self.name( database , wanted , id )?;
 		} else {
 			warnings.push( format!(
-				"the name {wanted} is that of another one, or was before a rename. This one works only \
-				 by its UUID, {id}. Give it an alias in its config.yaml"
+				"another one has the name {wanted}. This one works only by its UUID, {id}. Give it \
+				 another alias in its config.yaml"
 			) );
 		}
 		Ok( ( self.make( id , &record , package.version , &found , &package.code )? , warnings ) )
@@ -663,23 +665,28 @@ impl Pieces {
 	///
 	/// Those of the disk.
 	pub fn rename( &self , database: &Database , id: Uuid , path: &str ) -> Result<()> {
-		let ( name , is_free , live ) = database.update( |tx| {
+		let ( name , live ) = database.update( |tx| {
 			let mut record: Record =
 				tx.get( PIECES , id.as_bytes() )?.context( "a piece is gone" )?;
 			path.clone_into( &mut record.path );
 			tx.put( PIECES , id.as_bytes() , &record )?;
 			let name = record.folder();
-			let is_free = tx.get::<Uuid>( ALIASES , name.as_bytes() )?.is_none();
-			if is_free {
-				tx.put( ALIASES , name.as_bytes() , &id )?;
-			}
-			Ok( ( name , is_free , record.live ) )
+			tx.put( ALIASES , name.as_bytes() , &id )?;
+			Ok( ( name , record.live ) )
 		} )?;
-		if is_free {
-			self.write().aliases.insert( name , id );
-		}
+		self.name( database , name , id )?;
 		if let Some( live ) = live {
 			self.put( Arc::new( self.load( database , id , live )? ) );
+		}
+		Ok( () )
+	}
+
+	/// Lets a name lead to this one. Another live one that had it is called by what it has left.
+	fn name( &self , database: &Database , name: String , id: Uuid ) -> Result<()> {
+		let before = self.write().aliases.insert( name , id ).filter( |before| *before != id );
+		let before = before.and_then( |before| self.by_id( before ) );
+		if let Some( before ) = before {
+			self.put( Arc::new( self.load( database , before.id , before.version )? ) );
 		}
 		Ok( () )
 	}

@@ -1,12 +1,13 @@
 //! Looks at every repo now and then, and has the newest state of each.
 
-use std::collections::BTreeMap;
+use std::collections::{ BTreeMap , BTreeSet };
 use std::path::{ Path , PathBuf };
 use std::sync::Arc;
-use std::thread::sleep;
+use std::sync::mpsc::{ Receiver , RecvTimeoutError , sync_channel };
+use std::thread::{ Builder , sleep };
 use std::time::{ Duration , Instant };
 
-use anyhow::{ Context as _ , Result , bail };
+use anyhow::{ Context as _ , Result , anyhow , bail };
 
 use super::git::{ self , Git };
 use super::snapshot::stamp_of;
@@ -23,6 +24,11 @@ const MOST_SETTLES: usize = 20;
 
 /// The longest that a repo which cannot be reached is left alone.
 const LONGEST_REST: Duration = Duration::from_secs( 10 * 60 );
+
+/// How long one look waits for servers. What takes longer goes on beside everything else.
+const PATIENCE: Duration = Duration::from_secs( 10 );
+/// How often it is seen then whether it is there.
+const SEES: Duration = Duration::from_secs( 1 );
 
 /// Every repo of the settings.
 #[ derive( Debug ) ]
@@ -41,6 +47,10 @@ struct Known {
 	/// Changes when a file of a folder does.
 	stamp: Option<Uuid> ,
 	next: Instant ,
+	/// Gives the newest commit once Git has it.
+	coming: Option<Receiver<Result<String>>> ,
+	/// Whether someone asked for a look while that was under way.
+	is_wanted: bool ,
 	/// How often in a row it could not be read, and why.
 	fails: u32 ,
 	problem: Option<String> ,
@@ -56,17 +66,54 @@ impl Known {
 			}
 			Source::Git { .. } => Some( Git::new( git::folder_of( data_dir , &repo.name ) ) ) ,
 		};
-		let next = Instant::now();
-		Self { repo , git , snapshot: None , stamp: None , next , fails: 0 , problem: None }
+		Self {
+			repo ,
+			git ,
+			snapshot: None ,
+			stamp: None ,
+			next: Instant::now() ,
+			coming: None ,
+			is_wanted: false ,
+			fails: 0 ,
+			problem: None ,
+		}
 	}
 
-	/// Gives the newest state, if it is another one than before.
-	fn look( &mut self ) -> Result<Option<Snapshot>> {
+	/// Starts to get what is new, so that a slow server holds up nothing else.
+	fn start( &mut self ) -> Result<()> {
+		let ( Source::Git { address , token } , Some( git ) ) = ( &self.repo.source , &self.git ) else {
+			return Ok( () );
+		};
+		let ( address , token , git ) = ( address.clone() , token.clone() , git.clone() );
+		let ( send , coming ) = sync_channel( 1 );
+		let fetch = move || {
+			let token = token.as_ref().map( |token| token.reveal() );
+			// Nobody waits for it any more if the settings have changed.
+			let _ = send.send( git.fetch( git::Source { address: &address , token } ) );
+		};
+		Builder::new().name( "fetch".to_owned() ).spawn( fetch )?;
+		self.coming = Some( coming );
+		Ok( () )
+	}
+
+	/// What has come until then. There is nothing if it still takes time.
+	fn come( &mut self , until: Instant ) -> Option<Result<String>> {
+		let coming = self.coming.as_ref()?;
+		let found = match coming.recv_timeout( until.saturating_duration_since( Instant::now() ) ) {
+			Err( RecvTimeoutError::Timeout ) => return None ,
+			Err( RecvTimeoutError::Disconnected ) => Err( anyhow!( "getting it was cut off" ) ) ,
+			Ok( found ) => found ,
+		};
+		self.coming = None;
+		Some( found )
+	}
+
+	/// Gives the newest state, if it is another one than before. `commit` is that of a Git repo.
+	fn look( &mut self , commit: Option<String> ) -> Result<Option<Snapshot>> {
 		let known = self.snapshot.as_ref().map( |snapshot| &snapshot.commit );
 		let snapshot = match ( &self.repo.source , &self.git ) {
-			( Source::Git { address , token } , Some( git ) ) => {
-				let token = token.as_ref().map( |token| token.reveal() );
-				let commit = git.fetch( git::Source { address , token } )?;
+			( Source::Git { .. } , Some( git ) ) => {
+				let commit = commit.context( "it has no commit yet" )?;
 				if known == Some( &commit ) {
 					return Ok( None );
 				}
@@ -127,7 +174,10 @@ impl Repos {
 	///
 	/// With a reason for the owner.
 	pub fn try_out( data_dir: &Path , repo: Repo ) -> Result<()> {
-		Known::new( data_dir , repo ).look().map( drop )
+		let mut known = Known::new( data_dir , repo );
+		known.start()?;
+		let commit = known.coming.take().map( |coming| coming.recv()? ).transpose()?;
+		known.look( commit ).map( drop )
 	}
 
 	/// When the next one has to be looked at.
@@ -142,17 +192,33 @@ impl Repos {
 			self.all.values_mut().filter( |one| name.is_none_or( |name| one.repo.name == name ) )
 		{
 			known.next = Instant::now();
+			// What is under way can be from before the news.
+			known.is_wanted = known.coming.is_some();
 		}
 	}
 
-	/// Looks at every one whose time has come, and says whether anything is new.
-	pub fn look( &mut self ) -> bool {
-		let mut is_new = false;
+	/// Looks at every one whose time has come, and gives the names of those with something new.
+	pub fn look( &mut self ) -> BTreeSet<String> {
+		let mut new = BTreeSet::new();
+		let ( now , mut until ) = ( Instant::now() , Instant::now() );
+		for known in self.all.values_mut().filter( |known| known.next <= now ) {
+			if known.coming.is_none() && known.git.is_some() {
+				until = now + PATIENCE;
+				if let Err( error ) = known.start() {
+					log!( "[error] {} cannot be looked at: {error:#}" , known.repo.name );
+				}
+			}
+		}
 		for ( name , known ) in &mut self.all {
-			if known.next > Instant::now() {
+			if known.next > now {
 				continue;
 			}
-			let mut found = known.look();
+			let commit = known.come( until );
+			if commit.is_none() && known.git.is_some() {
+				known.next = Instant::now() + SEES;
+				continue;
+			}
+			let mut found = commit.transpose().and_then( |commit| known.look( commit ) );
 			let every = known.repo.check_every;
 			match &found {
 				Ok( _ ) => ( known.fails , known.problem ) = ( 0 , None ) ,
@@ -160,24 +226,26 @@ impl Repos {
 					let problem = format!( "{error:#}" );
 					if known.problem.as_ref() != Some( &problem ) {
 						log!( "[repos] {name} cannot be read: {problem}" );
-						is_new = true;
+						new.insert( name.clone() );
 					}
 					known.problem = Some( problem );
 					known.fails = ( known.fails + 1 ).min( 16 );
 				}
 			}
 			let rest = every.saturating_mul( 1 << known.fails.saturating_sub( 1 ) );
-			known.next = Instant::now() + rest.min( LONGEST_REST.max( every ) );
+			let rest = rest.min( LONGEST_REST.max( every ) );
+			let is_wanted = std::mem::take( &mut known.is_wanted );
+			known.next = Instant::now() + if is_wanted { Duration::ZERO } else { rest };
 			if found.is_err() && known.snapshot.is_none() {
 				// What it had when it could be reached is better than nothing.
 				found = known.last();
 			}
 			if let Ok( Some( snapshot ) ) = found {
 				known.snapshot = Some( Arc::new( snapshot ) );
-				is_new = true;
+				new.insert( name.clone() );
 			}
 		}
-		is_new
+		new
 	}
 
 	/// The newest state of each. One that could not be read yet is not there.

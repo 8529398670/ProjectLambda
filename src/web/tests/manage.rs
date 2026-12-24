@@ -241,6 +241,21 @@ fn a_token_is_only_shown_when_asked_for() {
 		owner.code( "repos.show" , &json!( { "name": "apps" , "secret": "address" } ) ) ,
 		"bad_input"
 	);
+	// A token never goes along to another server.
+	for ( address , stays ) in [ ( "https://127.0.0.1:1/a" , false ) , ( "https://127.0.0.1:1/b" , true ) ] {
+		if stays {
+			owner.get(
+				"repos.change" ,
+				&json!( { "name": "apps" , "token": "very-private-token" } ) ,
+			);
+		}
+		let input = json!( { "name": "apps" , "address": address } );
+		assert_eq!( owner.get( "repos.change" , &input )[ "problem" ] , Value::Null );
+		let text = std::fs::read_to_string( &host.settings.file ).unwrap();
+		assert_eq!( text.contains( "very-private-token" ) , stays , "{text}" );
+	}
+	let back = json!( { "name": "apps" , "address": repo.address() } );
+	assert_eq!( owner.get( "repos.change" , &back )[ "problem" ] , Value::Null );
 	// An empty one takes it away, and what is wrong changes nothing.
 	assert_eq!(
 		owner.get( "repos.change" , &json!( { "name": "apps" , "token": "" } ) )[ "problem" ] ,

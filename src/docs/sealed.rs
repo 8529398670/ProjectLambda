@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use anyhow::Result;
+use anyhow::{ Context as _ , Result };
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde::{ Deserialize , Serialize };
@@ -18,7 +18,8 @@ use super::{
 };
 use crate::collections::{ Collection , Encryption , SavedMode };
 use crate::encryption::{
-	BODY_GROWS , DocChange , DocKey , SignedMode , Statement , Uuid , WRAPPED_KEY_SIZE , seal_body ,
+	BODY_GROWS , DocChange , DocKey , SignedMode , Statement , Uuid , WRAPPED_KEY_SIZE ,
+	count_files_keys , seal_body ,
 };
 use crate::json::{ Json , Object , write_object };
 use crate::keys::Ending;
@@ -50,8 +51,10 @@ pub( super ) struct Put {
 	revision: u64 ,
 	deleted: bool ,
 	key: String ,
-	/// The key for its files, if it has some. The device wraps it with each new key of the doc.
-	files_key: Option<String> ,
+	/// The keys of its older files, if it has some, and how many. The device wraps them with each
+	/// new key of the doc.
+	files_keys: Option<String> ,
+	older: u64 ,
 	sealed: Sealed ,
 	body: Vec<u8> ,
 }
@@ -80,7 +83,10 @@ impl Put {
 		if key.len() != WRAPPED_KEY_SIZE {
 			return Err( Failure::bad_input( "key" , "This is not the key of a doc." ) );
 		}
-		let files_key = read_files_key( input )?;
+		let files_keys = input.value( "files_keys" ).map( |_| bytes( "files_keys" ) ).transpose()?;
+		let older = files_keys.as_ref().map_or( Some( 0 ) , |keys| count_files_keys( keys.len() ) );
+		let wrong = || Failure::bad_input( "files_keys" , "These are not the keys of files." );
+		let older = older.ok_or_else( wrong )?;
 		let Some( size ) = body.len().checked_sub( BODY_GROWS ) else {
 			return Err( Failure::bad_input( "body" , "This is not a sealed doc." ) );
 		};
@@ -104,6 +110,7 @@ impl Put {
 			key_number ,
 			key: &key ,
 			body: &body ,
+			files_keys: files_keys.as_deref().unwrap_or_default() ,
 			id ,
 		};
 		keys.sign
@@ -116,7 +123,8 @@ impl Put {
 			revision ,
 			deleted ,
 			key: URL_SAFE_NO_PAD.encode( key ) ,
-			files_key ,
+			files_keys: files_keys.map( |keys| URL_SAFE_NO_PAD.encode( keys ) ) ,
+			older ,
 			sealed: Sealed {
 				key_number ,
 				signature: URL_SAFE_NO_PAD.encode( signature ) ,
@@ -130,7 +138,8 @@ impl Put {
 impl Writer<'_> {
 	/// Saves what `docs.put` has.
 	pub( super ) fn put_sealed( &mut self , put: Put ) -> Result<Json> {
-		let Put { collection , doc , id , revision , deleted , key , files_key , sealed , body } = put;
+		let Put { collection , doc , id , revision , deleted , key , files_keys , older , sealed , body } =
+			put;
 		let found = find( self.tx , self.instance , collection.id , &id )?;
 		let mut meta = if let Some( ( saved , meta ) ) = found {
 			if revision == 1 {
@@ -170,11 +179,11 @@ impl Writer<'_> {
 		}
 		if deleted {
 			self.remove_files( collection.id , doc , &mut meta )?;
-		} else if meta.files_key.is_some() != files_key.is_some() {
-			// The device does not know yet that the doc has files, so it has to look again.
+		} else if meta.older_files_keys()? + u64::from( meta.has_new_files ) != older {
+			// The device does not know yet of the newest files, so it has to look again.
 			return Err( Failure::changed( Some( meta.revision ) ).into() );
 		} else {
-			meta.files_key = files_key;
+			( meta.files_keys , meta.has_new_files ) = ( files_keys , false );
 		}
 		( meta.revision , meta.deleted ) = ( revision , deleted );
 		( meta.changed_at , meta.action ) = ( self.now , self.action );
@@ -248,7 +257,9 @@ impl Writer<'_> {
 			_ => self.body( what , old )? ,
 		};
 		( meta.changed_at , meta.action ) = ( self.now , self.action );
-		self.keep_files( collection.id , doc , &mut meta , &key )?;
+		if meta.deleted {
+			self.remove_files( collection.id , doc , &mut meta )?;
+		}
 		meta.revision += 1;
 		let key_number = meta.sealed.as_ref().map_or( 0 , |sealed| sealed.key_number );
 		let mut done = self.save_keyed( collection , doc , &key , meta , key_number , &data )?;
@@ -279,6 +290,8 @@ impl Writer<'_> {
 			key_number ,
 			key: &URL_SAFE_NO_PAD.decode( &meta.key )? ,
 			body: &body ,
+			files_keys: &URL_SAFE_NO_PAD
+				.decode( meta.files_keys.as_deref().unwrap_or_default() )? ,
 			id: &meta.id ,
 		} );
 		let old = permit_of( &meta );
@@ -434,22 +447,20 @@ impl Sealed {
 			( "body" , URL_SAFE_NO_PAD.encode( body ).into() ) ,
 			( "signature" , self.signature.as_str().into() ) ,
 		];
-		let files_key = meta.files_key.as_ref().map( |key| ( "files_key" , key.as_str().into() ) );
+		let files_keys =
+			meta.files_keys.as_ref().map( |keys| ( "files_keys" , keys.as_str().into() ) );
+		let new_files = meta.has_new_files.then( || ( "new_files" , true.into() ) );
 		let permit = self.permit.map( |id| ( "permit" , id.into() ) );
-		Json::object( parts.into_iter().chain( permit ).chain( files_key ) )
+		Json::object( parts.into_iter().chain( permit ).chain( files_keys ).chain( new_files ) )
 	}
 }
 
-/// Reads the wrapped key for the files of a doc, if it is there.
-pub( super ) fn read_files_key( input: &Input ) -> Result<Option<String> , Failure> {
-	if input.value( "files_key" ).is_none() {
-		return Ok( None );
+impl Meta {
+	/// How many keys older files were attached with.
+	pub fn older_files_keys( &self ) -> Result<u64> {
+		let Some( keys ) = &self.files_keys else { return Ok( 0 ) };
+		count_files_keys( URL_SAFE_NO_PAD.decode( keys )?.len() ).context( "the keys of older files" )
 	}
-	let key = read_bytes( input , "files_key" )?;
-	if key.len() != WRAPPED_KEY_SIZE {
-		return Err( Failure::bad_input( "files_key" , "This is not the key for files." ) );
-	}
-	Ok( Some( URL_SAFE_NO_PAD.encode( key ) ) )
 }
 
 fn read_number( input: &Input , name: &str ) -> Result<u64 , Failure> {

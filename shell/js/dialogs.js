@@ -1,14 +1,60 @@
+// Whether the person has pressed something in a page. The browser says only that someone
+// pressed something in the window, for a while, and a press in a dialog of the shell is one
+// too. So this watches for the start of that while, and what the shell saw itself pressed
+// then is not the page's. A second press in the page within that while cannot be seen, and the
+// word of the page for it would be worth nothing.
+const Press = {
+	// How often it looks, in milliseconds.
+	EVERY: 100,
+
+	isActive: false,
+	// When the shell last saw a press of its own, and when it last looked.
+	ownAt: -Infinity,
+	lookedAt: 0,
+	// Whether a press of the page is not used yet, and how many there were.
+	isFree: false,
+	count: 0,
+
+	start() {
+		for ( const name of [ "pointerdown" , "pointerup" , "touchend" , "keydown" , "click" ] ) {
+			addEventListener( name , ( event ) => { if ( event.isTrusted ) this.ownAt = performance.now(); } , true );
+		}
+		setInterval( () => this.look() , this.EVERY );
+	},
+
+	look() {
+		const isActive = navigator.userActivation?.isActive ?? false;
+		if ( isActive && !this.isActive && this.ownAt < this.lookedAt ) {
+			this.isFree = true;
+			this.count++;
+		}
+		if ( !isActive ) this.isFree = false;
+		this.isActive = isActive;
+		this.lookedAt = performance.now();
+	},
+
+	// use gives true for a press of the page that nothing has used yet, and then it is used.
+	use() {
+		this.look();
+		const isFree = this.isFree;
+		this.isFree = false;
+		return isFree;
+	},
+};
+
 // What a page can ask the shell to show: a dialog, or a file to save. Every one of them has
 // the name of the app over it, whatever the page writes.
 const Dialogs = {
 	// How long the texts of a page can be.
 	MOST: 2000,
 	MOST_ON_BUTTON: 30,
+	// After so many dialogs of a page without a press in it, they have a button to leave.
+	IN_A_ROW: 3,
 
-	async answer( page , { verb , input } ) {
+	async answer( page , { verb , input } , signal ) {
 		try {
 			const work = { "page.say": "say" , "page.ask": "ask" , "page.ask_text": "askText" , "page.save_file": "saveFile" }[ verb ];
-			return { status: 200 , request_id: Transport.newId() , result: await this[ work ]( page , Fields.isObject( input ) ? input : {} ) };
+			return { status: 200 , request_id: Transport.newId() , result: await this[ work ]( page , Fields.isObject( input ) ? input : {} , signal ) };
 		} catch ( error ) {
 			return Docs.failed( page , error , true );
 		}
@@ -21,41 +67,45 @@ const Dialogs = {
 		return text;
 	},
 
-	show( page , text , yes , no , value ) {
-		return Ask.show( Text.get( "ask.from_app" , { app: page.app.name } ) , text , yes , no , { value , isWanted: () => page === Page.current } );
+	show( page , text , yes , no , value , signal ) {
+		Press.look();
+		if ( page.pressesSeen !== Press.count ) Object.assign( page , { pressesSeen: Press.count , inARow: 0 } );
+		const canLeave = page.inARow++ >= this.IN_A_ROW;
+		const isWanted = () => page === Page.current && !page.isLeaving;
+		return Ask.show( Text.get( "ask.from_app" , { app: page.app.name } ) , text , yes , no , { value , isWanted , by: page , signal , canLeave } );
 	},
 
 	buttons( input ) {
 		return [ this.text( input , "yes" , Text.get( "ask.yes" ) , this.MOST_ON_BUTTON ) , this.text( input , "no" , Text.get( "ask.no" ) , this.MOST_ON_BUTTON ) ];
 	},
 
-	async say( page , input ) {
-		await this.show( page , this.text( input , "text" ) , this.text( input , "yes" , Text.get( "ask.ok" ) , this.MOST_ON_BUTTON ) , "" );
+	async say( page , input , signal ) {
+		await this.show( page , this.text( input , "text" ) , this.text( input , "yes" , Text.get( "ask.ok" ) , this.MOST_ON_BUTTON ) , "" , undefined , signal );
 		return {};
 	},
 
-	async ask( page , input ) {
-		return { yes: await this.show( page , this.text( input , "text" ) , ...this.buttons( input ) ) };
+	async ask( page , input , signal ) {
+		return { yes: await this.show( page , this.text( input , "text" ) , ...this.buttons( input ) , undefined , signal ) };
 	},
 
-	async askText( page , input ) {
-		return { text: await this.show( page , this.text( input , "text" ) , ...this.buttons( input ) , this.text( input , "value" , "" ) ) };
+	async askText( page , input , signal ) {
+		return { text: await this.show( page , this.text( input , "text" ) , ...this.buttons( input ) , this.text( input , "value" , "" ) , signal ) };
 	},
 
-	// saveFile gives a file to the browser. A page that nobody has just pressed something in
-	// needs a yes first, and so does one whose file took long to arrive.
-	async saveFile( page , input ) {
+	// saveFile gives a file to the browser. Each press in the page is for one file. After
+	// that, and for a page that nobody has pressed something in, the shell asks first, and a
+	// yes is for that one file.
+	async saveFile( page , input , signal ) {
 		const isGiven = input.file instanceof Blob;
 		const found = isGiven ? { blob: input.file , name: input.file.name ?? "file" } : await Files.get( page , { file: Docs.text( input , "file" ) } );
 		const name = Files.name( input.name ?? found.name );
 		const file = new File( [ found.blob ] , name , { type: Files.type( found.blob ) } );
 		if ( page !== Page.current ) throw Docs.failure( 401 , "key_expired" , "This page is not open any more." );
-		const isPressed = navigator.userActivation?.isActive ?? false;
-		if ( isPressed ) {
+		if ( Press.use() ) {
 			const isSaved = await this.give( file );
 			if ( isSaved !== null ) return { saved: isSaved };
 		}
-		const isYes = await this.show( page , Text.get( "ask.save" , { name } ) , Text.get( "ask.save_button" ) , Text.get( "ask.no" ) );
+		const isYes = await this.show( page , Text.get( "ask.save" , { name } ) , Text.get( "ask.save_button" ) , Text.get( "ask.no" ) , undefined , signal );
 		return { saved: isYes && await this.give( file ) === true };
 	},
 

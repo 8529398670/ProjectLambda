@@ -19,10 +19,11 @@ use anyhow::{ Result , bail };
 pub( crate ) use self::code::look;
 use self::code::shared_name;
 use crate::encryption::Uuid;
+use crate::pieces::read::MOST_PAGES;
 use crate::pieces::{
 	Code , Declared , Note , Notes , PieceKind , Place , gather_known , listing , read_code ,
 };
-use crate::repos::{ SETTINGS , Snapshot , Snapshots , Work , work };
+use crate::repos::{ MOST_FILES , SETTINGS , Snapshot , Snapshots , Work , work };
 
 /// What the repo is called here. Its real name is only in the settings of the host.
 const REPO: &str = "this-repo";
@@ -71,6 +72,8 @@ struct Checked {
 	findings: BTreeSet<Finding> ,
 	/// What cannot be known here, and why.
 	unknown: BTreeSet<String> ,
+	/// How much the pages take together so far, in bytes.
+	pages: usize ,
 }
 
 /// Is `host check`. With `runs` it also calls the lambdas that changed.
@@ -112,8 +115,16 @@ fn show( findings: &BTreeSet<Finding> , out: &mut dyn Write ) -> Result<()> {
 
 fn check( folder: &Path ) -> Result<Checked> {
 	let work = work( folder )?;
-	let mut checked =
-		Checked { work , good: Vec::new() , findings: BTreeSet::new() , unknown: BTreeSet::new() };
+	let mut checked = Checked {
+		work ,
+		good: Vec::new() ,
+		findings: BTreeSet::new() ,
+		unknown: BTreeSet::new() ,
+		pages: 0 ,
+	};
+	if checked.work.snapshot.count() > MOST_FILES {
+		checked.find( true , "." , 0 , &format!( "it has more than {MOST_FILES} files" ) );
+	}
 	if !checked.work.snapshot.has_pieces() {
 		let message = "it has no pages and no lambdas in the folders pages and lambdas";
 		checked.find( true , "." , 0 , message );
@@ -197,6 +208,12 @@ impl Checked {
 				return notes.iter().for_each( |note| self.note( true , &path , &none , note ) );
 			}
 		};
+		self.pages += read.files.values().map( bytes::Bytes::len ).sum::<usize>();
+		if kind == PieceKind::Page && self.pages > MOST_PAGES {
+			let most = MOST_PAGES / 1_000_000;
+			let message = format!( "the pages of its repo are larger than {most} MB together" );
+			return self.find( true , &path , 0 , &message );
+		}
 		for warning in &code.warnings {
 			self.find( false , &path , 0 , warning );
 		}

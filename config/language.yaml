@@ -88,6 +88,7 @@ ask:
   no: Cancel
   save: "Save “{name}” on this device?"
   save_button: Save
+  leave: Leave this app
 
 pass:
   heading: Sign in
@@ -150,6 +151,10 @@ crypt:
 manage:
   settings: Settings
   back: Back
+  leave_heading: Leave without saving?
+  leave_text: What you changed here is not saved yet.
+  leave_yes: Leave
+  leave_no: Stay
 
 editor:
   form: Form
@@ -289,6 +294,8 @@ logs:
   older: Show older ones
   none: Nothing here.
   same_request: All of this request
+  more: More
+  less: Less
   fields: More
   no_times: No lambda has been called yet.
   usual: "Half of the calls take less than {usual}, and 19 of 20 less than {slow}."
@@ -340,6 +347,7 @@ usage:
   commit: "Version {commit}"
 
 errors:
+  settings_changed: These settings were changed somewhere else. Open them again to see how they are now. What you typed is still in the form.
   changed: Your devices were changed somewhere else at the same moment. Try again.
   offline: The host cannot be reached. Check your connection and try again.
   other_host: This is not the host that this browser knows, so nothing private was sent to it. Ask the owner for a new sign-in link.

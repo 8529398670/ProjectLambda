@@ -92,6 +92,8 @@ export class Client {
 
 	// link makes one for another browser that opens docs too.
 	async link() {
+		// Another browser may have made a new secret since then.
+		await this.Owner.catchUp();
 		const { key , input } = this.Owner.forLink();
 		return `${( await this.send( "session.new_link" , input ) ).link}&key=${key}`;
 	}

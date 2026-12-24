@@ -24,12 +24,12 @@ health: {by: title}
 
 | Key | For | What it sets | Without it |
 | --- | --- | --- | --- |
-| `collections` | Both | All the collections it uses, each `read` or `write`, also those in a `batch`. One that is new is made with the release. A page that passes docs to a lambda has to list the collection too | None |
+| `collections` | Both | All the collections it uses, 100 at most, each `read` or `write`, also those in a `batch`. One that is new is made with the release. A page that passes docs to a lambda has to list the collection too | None |
 | `lambdas` | Both | The lambdas it calls: `lambdas/<name>` in the same repo, `<repo>/lambdas/<name>` in another | None |
 | `allowed_hosts` | Both | Other sites: `api.example.com`, `*.example.com` for all below it, `example.com:8443` for another port. For a page only for pictures, media, fonts, styles and requests | None |
 | `shared` | Both | Folders in `shared/` that are put inside this one, such as `shared/dates` | None |
 | `keep_logs` | Both | How long its log is kept, in days | `30d` |
-| `alias` | Both | A full name in place of the one from its folder | The folder |
+| `alias` | Both | Another name in the same repo, such as `lambdas/new` | The folder |
 | `pin` | Both | A commit to stay on | The newest |
 | `timeout` | Lambda | The longest that a call may take, `100s` at most | `100s` |
 | `health` | Lambda | A sample input, for the check before each release. It has to be safe at any time | It is only started |
@@ -45,6 +45,8 @@ health: {by: title}
 | `rebuild` | Lambda | Whether its image is built again each month | `true` |
 
 Times are written as `30s`, `15m`, `1h` or `7d`, and sizes as `500KB`, `1MB` or `2GB`.
+
+The files of a page take 50 MB at most, those of a lambda 200 MB, and all pages of a repo 200 MB together. A YAML file takes 1 MB, and a repo has 50,000 files in `pages`, `lambdas` and `shared` at most. A large model or library belongs in the image of a lambda.
 
 ## `setup/<app>.yaml`
 

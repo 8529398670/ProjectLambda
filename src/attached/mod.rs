@@ -26,10 +26,10 @@ pub( crate ) use self::record::{ remove_of_collection , remove_of_doc , sizes , 
 use self::stream::read_sealed;
 pub use self::stream::{ FileReader , FileWriter };
 use crate::disk::{ Space , Stage };
-use crate::docs::{ Holder , read_bytes };
+use crate::docs::{ FilesKeys , Holder , read_bytes };
 use crate::encryption::{
-	BODY_GROWS , FileKey , FilesKey , Uuid , WRAPPED_KEY_SIZE , hash_piece , open_file_info ,
-	seal_file_info , unwrap_file_key , wrap_file_key ,
+	BODY_GROWS , FileKey , Uuid , WRAPPED_KEY_SIZE , hash_piece , open_file_info , seal_file_info ,
+	unwrap_file_key , wrap_file_key ,
 };
 use crate::jobs::size_of as size_of_jobs;
 use crate::json::Json;
@@ -193,6 +193,7 @@ impl Attached {
 		let size = input.optional_number( "size" )?.ok_or_else( || missing( "size" ) )?;
 		let info = read_info( input )?;
 		let copy_of = read_copy( input )?;
+		let account_keys = self.people.account_keys( from.reach.account )?;
 		let work = |tx: &WriteTx| {
 			let mut holder =
 				Holder::named( tx , &from.instance , from.reach , input , Access::Write )?;
@@ -204,7 +205,7 @@ impl Attached {
 				return if is_same { Ok( record ) } else { Err( Failure::id_taken().into() ) };
 			}
 			let key = if holder.is_sealed() {
-				holder.take_files_key( tx , input )?;
+				holder.is_newest( input , account_keys.as_ref() )?;
 				let key = read_bytes( input , "key" )?;
 				if key.len() != WRAPPED_KEY_SIZE {
 					return Err(
@@ -219,14 +220,15 @@ impl Attached {
 					return Err( wrong().into() );
 				}
 				check_info( &key , id , &info , Some( size ) )?;
-				let files = holder.make_files_key( tx , &from.instance , from.reach )?;
-				wrap_file_key( &files , holder.doc , id , &key )
+				let files = holder.files_keys( tx , &from.instance , from.reach )?;
+				wrap_file_key( &files.own , holder.doc , id , &key )
 			};
 			if self.room_of( tx , from.reach , id )?.is_some_and( |room| size > room ) {
 				return Err( Failure::storage_full( self.settings.storage ).into() );
 			}
 			self.check_room( size )?;
 			let mut record = self.new_record( &holder , from.reach.account , &key , &info );
+			record.older_keys = holder.attach( tx )?;
 			( record.size , record.copy_of ) = ( size , copy_of );
 			check_original( tx , &record )?;
 			self.make( &from.instance , id )?;
@@ -252,11 +254,12 @@ impl Attached {
 		let work = |tx: &WriteTx| {
 			let mut holder =
 				Holder::named( tx , &from.instance , from.reach , input , Access::Write )?;
-			let files = holder.make_files_key( tx , &from.instance , from.reach )?;
-			let wrapped = wrap_file_key( &files , holder.doc , id , &key );
+			let files = holder.files_keys( tx , &from.instance , from.reach )?;
+			let wrapped = wrap_file_key( &files.own , holder.doc , id , &key );
 			let sealed = seal_file_info( &key , id , info.write().as_bytes() );
 			let mut record = self.new_record( &holder , from.reach.account , &wrapped , &sealed );
-			record.copy_of = copy_of;
+			( record.copy_of , record.is_from_lambda ) = ( copy_of , true );
+			record.older_keys = holder.attach( tx )?;
 			record.piece = record.piece.min( LAMBDA_PIECE );
 			check_original( tx , &record )?;
 			self.check_room( 0 )?;
@@ -290,11 +293,13 @@ impl Attached {
 			doc: holder.doc ,
 			account ,
 			key: URL_SAFE_NO_PAD.encode( key ) ,
+			older_keys: 0 ,
 			info: URL_SAFE_NO_PAD.encode( info ) ,
 			size: 0 ,
 			piece: self.settings.piece ,
 			arrived: BTreeSet::new() ,
 			is_done: false ,
+			is_from_lambda: false ,
 			created_at: now ,
 			touched_at: now ,
 			copy_of: None ,
@@ -403,6 +408,9 @@ impl Attached {
 				return Self::find( tx , &from , id , Access::Write , true ).map( |_| Vec::new() );
 			}
 			let ( _ , mut record ) = Self::find( tx , &from , id , Access::Write , false )?;
+			if record.is_from_lambda {
+				return Err( Failure::bad_file( "A lambda still sends this file." ).into() );
+			}
 			let missing = record.pieces() - record.arrived.len() as u64;
 			if missing > 0 {
 				let failure = Failure::bad_file( "Some pieces of the file are missing." );
@@ -436,8 +444,8 @@ impl Attached {
 			record.size = size;
 			record.info = URL_SAFE_NO_PAD.encode( &sealed );
 			let gone = complete( tx , id , &mut record )?;
-			let files = holder.files_key( &from.instance , from.reach )?;
-			let answer = self.show( tx , &from , &holder , files.as_ref() , ( id , &record ) )?;
+			let files = holder.files_keys( tx , &from.instance , from.reach )?;
+			let answer = self.show( tx , &from , &holder , Some( &files ) , ( id , &record ) )?;
 			Ok( ( gone , answer ) )
 		} )?;
 		unlink( &self.settings.data_dir , new.instance.id , &gone );
@@ -513,12 +521,11 @@ impl Attached {
 				}
 			}
 		};
-		let files = holder.files_key( &from.instance , from.reach )?.context( "the key for files" )?;
-		let key = key_of( &files , id , &record )?;
-		let answer = from
-			.instance
-			.database
-			.view( |tx| self.show( tx , &from , &holder , Some( &files ) , ( id , &record ) ) )?;
+		let ( key , answer ) = from.instance.database.view( |tx| {
+			let files = holder.files_keys( tx , &from.instance , from.reach )?;
+			let answer = self.show( tx , &from , &holder , Some( &files ) , ( id , &record ) )?;
+			Ok( ( key_of( &files , id , &record )? , answer ) )
+		} )?;
 		let file = self.open( &from.instance , id )?;
 		let reader = FileReader { file , key , id , record , ending: from.reach.ending.clone() };
 		call.gives_beside = Some( Beside::Reader( Box::new( reader ) ) );
@@ -529,7 +536,7 @@ impl Attached {
 		let ( from , id ) = ( self.from( call )? , read_id( input , "file" )? );
 		from.instance.database.view( |tx| {
 			let ( holder , record ) = Self::find( tx , &from , id , Access::Read , true )?;
-			let files = self.key_to_show( &from , &holder )?;
+			let files = Self::keys_to_show( tx , &from , &holder )?;
 			self.show( tx , &from , &holder , files.as_ref() , ( id , &record ) )
 		} )
 	}
@@ -543,7 +550,7 @@ impl Attached {
 			input.value( "after" ).is_some().then( || read_id( input , "after" ) ).transpose()?;
 		from.instance.database.view( |tx| {
 			let holder = Holder::named( tx , &from.instance , from.reach , input , Access::Read )?;
-			let files = self.key_to_show( &from , &holder )?;
+			let files = Self::keys_to_show( tx , &from , &holder )?;
 			let mut items = Vec::new();
 			loop {
 				let found = of_doc( tx , ( holder.collection.id , holder.doc ) , after , STEP )?;
@@ -569,12 +576,12 @@ impl Attached {
 		} )
 	}
 
-	/// The key for the files of a doc, if the caller gets anything that only it opens.
-	fn key_to_show( &self , from: &From<'_> , holder: &Holder ) -> Result<Option<FilesKey>> {
+	/// The keys for the files of a doc, if the caller gets anything that only they open.
+	fn keys_to_show( tx: &Tx , from: &From<'_> , holder: &Holder ) -> Result<Option<FilesKeys>> {
 		if holder.is_sealed() && !from.is_lambda {
 			return Ok( None );
 		}
-		holder.files_key( &from.instance , from.reach )
+		holder.files_keys( tx , &from.instance , from.reach ).map( Some )
 	}
 
 	/// How a caller sees a file. A lambda gets what is known of it. A page gets that sealed, with
@@ -584,7 +591,7 @@ impl Attached {
 		tx: &Tx ,
 		from: &From<'_> ,
 		holder: &Holder ,
-		files: Option<&FilesKey> ,
+		files: Option<&FilesKeys> ,
 		( id , record ): ( Uuid , &Record ) ,
 	) -> Result<Json> {
 		let part = |id: Uuid , record: &Record| -> Result<Vec<( &'static str , Json )>> {
@@ -598,6 +605,7 @@ impl Attached {
 			parts.extend( [
 				( "piece" , record.piece.into() ) ,
 				( "info" , record.info.as_str().into() ) ,
+				( "older_keys" , record.older_keys.into() ) ,
 				match files {
 					None => ( "key" , record.key.as_str().into() ) ,
 					Some( files ) => ( "file_key" , key_of( files , id , record )?.reveal().into() ) ,
@@ -625,7 +633,7 @@ impl Attached {
 		let ( from , id ) = ( self.from( call )? , read_id( input , "file" )? );
 		let work = |tx: &WriteTx| {
 			let ( holder , mut record ) = Self::find( tx , &from , id , Access::Write , true )?;
-			let files = self.key_to_show( &from , &holder )?;
+			let files = Self::keys_to_show( tx , &from , &holder )?;
 			let key = files.map( |files| key_of( &files , id , &record ) ).transpose()?;
 			let sealed = if from.is_lambda {
 				let key = key.context( "the key for files" )?;
@@ -771,8 +779,9 @@ fn progress( id: Uuid , record: &Record ) -> Json {
 	] )
 }
 
-fn key_of( files: &FilesKey , id: Uuid , record: &Record ) -> Result<FileKey> {
+fn key_of( files: &FilesKeys , id: Uuid , record: &Record ) -> Result<FileKey> {
 	let wrapped = URL_SAFE_NO_PAD.decode( &record.key )?;
+	let files = files.of( record.older_keys ).context( "the key for files" )?;
 	unwrap_file_key( files , record.doc , id , &wrapped ).context( "the key of a file" )
 }
 

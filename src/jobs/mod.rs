@@ -30,6 +30,7 @@ use self::record::{
 };
 use crate::attached::size_of_files;
 use crate::disk::{ Space , Stage };
+use crate::docs::check_id;
 use crate::encryption::{ Uuid , seal_job_result };
 use crate::json::{ Json , Object , to_float };
 use crate::lambdas::{ Found , JobRun , Keyed , Lambdas };
@@ -1038,5 +1039,7 @@ fn read_about( reach: &Reach , input: &Input ) -> Result<Vec<About> , Failure> {
 fn read_doc( doc: &Input , field: &str ) -> Result<About , Failure> {
 	let wrong = |_| Failure::bad_input( field , "A doc here needs its collection and its id." );
 	let read = |name| doc.text( name ).map( str::to_owned ).map_err( wrong );
-	Ok( About { collection: read( "collection" )? , id: read( "id" )? } )
+	let id = read( "id" )?;
+	check_id( field , &id )?;
+	Ok( About { collection: read( "collection" )? , id } )
 }

@@ -334,10 +334,7 @@ fn names_in_other_repos() {
 	let repo = Repo::good();
 	repo.add( "lambdas/sort/config.yaml" , "lambdas: [mail/lambdas/send]\n" );
 	repo.write( "lambdas/late/main" , "" );
-	repo.write(
-		"lambdas/late/config.yaml" ,
-		"alias: mail/lambdas/late\nshared: [tools/shared/dates]\n" ,
-	);
+	repo.write( "lambdas/late/config.yaml" , "alias: lambdas/last\nshared: [tools/shared/dates]\n" );
 	let ( is_good , said ) = repo.check();
 	assert!( is_good , "{said}" );
 	assert!( said.contains( "not checked: mail/lambdas/send, which lambdas/sort calls" ) , "{said}" );
@@ -345,18 +342,18 @@ fn names_in_other_repos() {
 	// The other name of one in this repo is known, and its usual one is not the name any more.
 	repo.write(
 		"lambdas/sort/config.yaml" ,
-		"collections: {cards: write}\nlambdas:\n  - mail/lambdas/late\n  - lambdas/late\n" ,
+		"collections: {cards: write}\nlambdas:\n  - lambdas/last\n  - lambdas/late\n" ,
 	);
 	let ( is_good , said ) = repo.check();
 	assert!( is_good && !said.contains( "mail/lambdas/late, which" ) , "{said}" );
 	assert!(
 		said.contains(
-			"lambdas/sort/config.yaml:4: warning: lambdas/late has the name mail/lambdas/late now"
+			"lambdas/sort/config.yaml:4: warning: lambdas/late has the name lambdas/last now"
 		) ,
 		"{said}"
 	);
 	repo.write( "lambdas/twin/main" , "" );
-	repo.write( "lambdas/twin/config.yaml" , "\nalias: mail/lambdas/late\n" );
+	repo.write( "lambdas/twin/config.yaml" , "\nalias: lambdas/last\n" );
 	let said = repo.check().1;
 	assert!(
 		said.contains( "lambdas/twin/config.yaml:2: warning: lambdas/late has the name" ) ,
@@ -445,4 +442,20 @@ fn no_repo_at_all() {
 	fs::create_dir_all( folder.path().join( "pages" ) ).unwrap();
 	symlink( "/tmp" , folder.path().join( "pages/a" ) ).unwrap();
 	assert_eq!( refused( folder.path() ) , BTreeSet::from( [ "pages/a".to_owned() ] ) );
+}
+
+#[ test ]
+fn pages_that_are_too_large_together() {
+	let repo = Repo::good();
+	for at in 0..5 {
+		repo.write( &format!( "pages/p{at}/index.html" ) , "<p>" );
+		repo.write( &format!( "pages/p{at}/large.txt" ) , &"a".repeat( 45_000_000 ) );
+	}
+	let ( is_good , said ) = repo.check();
+	assert!(
+		!is_good
+			&& said.contains( "pages/p4: error: the pages of its repo are larger than 200 MB" ) ,
+		"{said}"
+	);
+	assert!( !said.contains( "pages/p3: error" ) , "{said}" );
 }

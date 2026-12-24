@@ -72,7 +72,24 @@ const LogList = {
 		const when = new Date( time ).toLocaleString( [] , { dateStyle: "short" , timeStyle: "medium" } );
 		const head = Build.make( "p" , "mb-0 small text-body-secondary" , Build.make( "span" , `badge ${look}` , level ) , ` ${when} · ${[ name , instance?.name ].filter( Boolean ).join( " · " )}` );
 		const only = request !== this.wanted.request && Build.button( Text.get( "logs.same_request" ) , () => { this.wanted = { request , since: "all" }; return Shell.open(); } , "btn-link btn-sm p-0" );
-		return Build.make( "div" , "shell-line" , head , Build.make( "p" , "mb-0 shell-said" , text ) , fields && Build.more( Text.get( "logs.fields" ) , Build.code( JSON.stringify( fields , null , 2 ) ) ) , only );
+		return Build.make( "div" , "shell-line" , head , ...this.said( text ) , fields && Build.more( Text.get( "logs.fields" ) , Build.code( JSON.stringify( fields , null , 2 ) ) ) , only );
+	},
+
+	// said is the text of an entry, cut to about 6 lines with a button to read all of it. The
+	// button is only there when something is cut, which is known once the lines are laid out.
+	said( text ) {
+		const said = Build.make( "p" , "mb-0 shell-said is-clipped" , text );
+		const button = Build.button( Text.get( "logs.more" ) , () => {
+			const isCut = said.classList.toggle( "is-clipped" );
+			button.textContent = Text.get( isCut ? "logs.more" : "logs.less" );
+			button.setAttribute( "aria-expanded" , String( !isCut ) );
+		} , "btn-link btn-sm p-0 shell-tap" );
+		button.setAttribute( "aria-expanded" , "false" );
+		button.hidden = true;
+		new ResizeObserver( () => {
+			if ( said.classList.contains( "is-clipped" ) ) button.hidden = said.scrollHeight <= said.clientHeight + 1;
+		} ).observe( said );
+		return [ said , button ];
 	},
 
 	// The times.

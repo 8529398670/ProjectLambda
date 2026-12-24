@@ -36,9 +36,18 @@ pub fn finish( file: &Path , data_dir: &Path ) -> Result<()> {
 		Err( error ) if error.kind() == io::ErrorKind::NotFound => return Ok( () ) ,
 		other => other.with_context( || saved.display().to_string() )? ,
 	};
-	overwrite( file , &text ).with_context( || file.display().to_string() )?;
+	let shown = file.display();
+	let now = fs::read( file ).with_context( || shown.to_string() )?;
+	// One that is whole was repaired since then, or the change never began. A longer one can still
+	// have the end of the old text.
+	let is_whole = str::from_utf8( &now ).is_ok_and( |now| parse( now , file ).problems.is_empty() );
+	if is_whole && !now.starts_with( &text ) {
+		log!( "[config] left out a change of {shown} that was cut short" );
+	} else {
+		overwrite( file , &text ).with_context( || shown.to_string() )?;
+		log!( "[config] finished a change of {shown}" );
+	}
 	fs::remove_file( &saved )?;
-	log!( "[config] finished a change of {}" , file.display() );
 	Ok( () )
 }
 
@@ -139,5 +148,17 @@ mod tests {
 		finish( &file , data ).unwrap();
 		assert_eq!( fs::read_to_string( &file ).unwrap() , TEXT );
 		assert!( !pending( data ).exists() );
+		// Someone has repaired the file by hand before the host started again.
+		let own = "address: https://other.example.com\n";
+		fs::write( &file , own ).unwrap();
+		fs::write( pending( data ) , TEXT ).unwrap();
+		finish( &file , data ).unwrap();
+		assert_eq!( fs::read_to_string( &file ).unwrap() , own );
+		assert!( !pending( data ).exists() );
+		// The new text is shorter, and the end of the old one was still there.
+		fs::write( &file , format!( "{TEXT}# old\n" ) ).unwrap();
+		fs::write( pending( data ) , TEXT ).unwrap();
+		finish( &file , data ).unwrap();
+		assert_eq!( fs::read_to_string( &file ).unwrap() , TEXT );
 	}
 }
