@@ -69,8 +69,8 @@ pub struct Apps {
 	folder: PathBuf ,
 	/// By their slugs.
 	all: RwLock<BTreeMap<String , Arc<App>>> ,
-	/// Lets one app be added at a time.
-	adding: Mutex<()> ,
+	/// Lets one app be added at a time. It has why others are left out.
+	adding: Mutex<BTreeMap<Uuid , String>> ,
 }
 
 /// What `host add-app` did.
@@ -100,57 +100,83 @@ impl From<Added> for Json {
 }
 
 impl Apps {
-	/// Reads every app. One that cannot be opened, such as after a page was
-	/// removed, is named in the log and stops nothing else.
+	/// Reads every app.
 	///
 	/// # Errors
 	///
 	/// Those of the database.
 	pub fn open( data_dir: &Path , people: Arc<People> , pieces: Arc<Pieces> ) -> Result<Self> {
 		let folder = data_dir.join( "apps" );
-		let instances = people.instance_names();
-		let database = people.database();
-		let mut all: BTreeMap<String , Arc<App>> = BTreeMap::new();
+		let ( all , adding ) = ( RwLock::default() , Mutex::default() );
+		let apps = Self { people , pieces , folder , all , adding };
+		apps.read_missing()?;
+		Ok( apps )
+	}
+
+	/// Reads the apps that are not there yet. One that cannot be opened, such as when a page of
+	/// it is not live, is named in the log and stops nothing else. It is read again once
+	/// something new is live.
+	///
+	/// # Errors
+	///
+	/// Those of the disk.
+	///
+	/// # Panics
+	///
+	/// If another thread panicked while it changed the list.
+	pub fn read_missing( &self ) -> Result<()> {
+		let mut left_out = self.adding.lock().unwrap_or_else( PoisonError::into_inner );
+		let instances = self.people.instance_names();
+		let database = self.people.database();
+		let known: BTreeSet<_> = self.list().iter().map( |app| app.id ).collect();
 		for ( place , record ) in database.view( |tx| tx.all::<Record>( APPS ) )? {
 			let id = Uuid::from_slice( &place )?;
-			let path = file_of( &folder , id );
-			let read = fs::read_to_string( &path ).map_err( |error| error.to_string() );
-			let parsed = read.and_then( |text| {
-				let known = file::Known {
-					pieces: &pieces ,
-					is_new: false ,
-					instances: &instances ,
-					main: people.address() ,
-					addresses: addresses_of( &all ) ,
-				};
-				file::parse( &text , &known ).map_err( |problems| lines( &problems ) )
-			} );
-			let mut app = match parsed {
-				Ok( ( app , _ ) ) if all.contains_key( &app.slug ) => {
-					let slug = &app.slug;
-					log!(
-						"[apps] {} is left out: another app has the slug {slug}" ,
-						path.display()
-					);
-					continue;
-				}
-				Ok( ( app , _ ) ) => app ,
+			if known.contains( &id ) {
+				continue;
+			}
+			let path = file_of( &self.folder , id );
+			let mut app = match self.read( &path , &instances ) {
+				Ok( app ) => app ,
 				Err( reason ) => {
-					log!( "[apps] {} is left out: {reason}" , path.display() );
+					if left_out.insert( id , reason.clone() ).as_ref() != Some( &reason ) {
+						log!( "[apps] {} is left out: {reason}" , path.display() );
+					}
 					continue;
 				}
 			};
 			app.id = id;
 			// The file can have been changed while the host was off.
-			people.move_app( id , app.address.as_deref() )?;
+			self.people.move_app( id , app.address.as_deref() )?;
 			if record.slug != app.slug {
 				let record = Record { slug: app.slug.clone() };
 				database.update( |tx| tx.put( APPS , &place , &record ) )?;
 			}
+			self.make_collections( &app , &Trial::default() )?;
+			if left_out.remove( &id ).is_some() {
+				log!( "[apps] {} is there now" , app.slug );
+			}
+			let mut all = self.all.write().expect( "nothing panics with this lock" );
 			all.insert( app.slug.clone() , Arc::new( app ) );
 		}
-		let ( all , adding ) = ( RwLock::new( all ) , Mutex::default() );
-		Ok( Self { people , pieces , folder , all , adding } )
+		Ok( () )
+	}
+
+	/// Reads the file of an app that is not in the list.
+	fn read( &self , path: &Path , instances: &BTreeMap<String , Uuid> ) -> Result<App , String> {
+		let text = fs::read_to_string( path ).map_err( |error| error.to_string() )?;
+		let all = self.all.read().expect( "nothing panics with this lock" );
+		let known = file::Known {
+			pieces: &self.pieces ,
+			is_new: false ,
+			instances ,
+			main: self.people.address() ,
+			addresses: addresses_of( &all ) ,
+		};
+		let ( app , _ ) = file::parse( &text , &known ).map_err( |problems| lines( &problems ) )?;
+		if all.contains_key( &app.slug ) {
+			return Err( format!( "another app has the slug {}" , app.slug ) );
+		}
+		Ok( app )
 	}
 
 	/// Every page and lambda there is.

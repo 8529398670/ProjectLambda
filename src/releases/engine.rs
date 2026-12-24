@@ -455,6 +455,7 @@ impl Engine {
 	///
 	/// Those of the disk.
 	pub( super ) fn publish( &self ) -> Result<()> {
+		self.host.apps.read_missing()?;
 		let live = self.pieces().all();
 		self.host.sandboxes.change( &live )?;
 		self.host.logs.set_keep( live.iter().map( |piece| ( piece.id , piece.keep_logs ) ).collect() );

@@ -4,6 +4,7 @@ use std::io::Write as _;
 use tempfile::NamedTempFile;
 
 use super::*;
+use crate::encryption::code_hash;
 use crate::pieces::{ PieceKind , gather };
 use crate::repos::Snapshot;
 
@@ -26,15 +27,25 @@ struct Run {
 }
 
 fn start( runner: &ProcessRunner , name: &str , is_warm: bool ) -> Box<dyn Sandbox> {
-	start_package( runner , package( name ).path() , is_warm )
+	// The same version each time, so that a runner unpacks it only once.
+	start_version( runner , package( name ).path() , code_hash( name.as_bytes() ) , is_warm )
 }
 
 fn start_package( runner: &ProcessRunner , package: &Path , is_warm: bool ) -> Box<dyn Sandbox> {
+	start_version( runner , package , Uuid::random() , is_warm )
+}
+
+fn start_version(
+	runner: &ProcessRunner ,
+	package: &Path ,
+	version: Uuid ,
+	is_warm: bool ,
+) -> Box<dyn Sandbox> {
 	let what = Start {
 		id: Uuid::random() ,
 		image: None ,
 		package ,
-		version: Uuid::random() ,
+		version ,
 		has_dockerfile: false ,
 		memory: 0 ,
 		cpu: 1 ,
@@ -100,9 +111,12 @@ fn nothing_is_left_behind() {
 	assert_eq!( ( &outcome.end , &*outcome.stdout ) , ( &End::Exited( Some( 0 ) ) , &b"out"[ .. ] ) );
 	assert!( test_kill_process( child_of( &run_of_play ) ).is_err() );
 
-	let slow = run( &ProcessRunner::default() , "sleeper" , "{}" , Duration::from_secs( 4 ) );
+	// macOS looks through a new program first, which can take longer than this on a busy machine.
+	let runner = ProcessRunner::default();
+	run( &runner , "sleeper" , "{}" , Duration::from_secs( 8 ) );
+	let slow = run( &runner , "sleeper" , "{}" , Duration::from_secs( 2 ) );
 	assert_eq!( slow.outcome.end , End::TimedOut );
-	assert!( slow.outcome.took >= Duration::from_secs( 4 ) );
+	assert!( slow.outcome.took >= Duration::from_secs( 2 ) );
 	assert!( test_kill_process( child_of( &slow ) ).is_err() );
 	assert!( started.elapsed() < Duration::from_secs( 20 ) );
 }

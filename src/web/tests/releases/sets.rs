@@ -171,6 +171,33 @@ fn a_page_that_is_open_keeps_its_files() {
 }
 
 #[ test ]
+fn an_app_whose_page_comes_back() {
+	let repo = usual();
+	repo.commit();
+	let mut all = Releasing::new( &repo );
+	all.turn();
+	all.host = sign_in::finish( all.host );
+	let app = "name: Todo\nslug: todo\ninstance: home\npages: {/: apps/pages/todo-board}\n";
+	all.host.apps.add( app ).unwrap().unwrap();
+	fs::remove_dir_all( repo.folder.path().join( "pages" ) ).unwrap();
+	repo.commit();
+	all.turn();
+	// A host that starts without the page does not have the app either.
+	let again = super::crashes::again( &all , &repo.address() );
+	let owner = Browser::signed_in( &again.host );
+	let open = || {
+		let input = json!( { "path": "/todo" } );
+		owner.send( &again.host , HOME , "session.open_page" , &input ).code()
+	};
+	again.turn();
+	assert_eq!( open() , "not_found" );
+	repo.page( "todo-board" , "back" , "lambdas/add-card" );
+	repo.commit();
+	again.turn();
+	assert_eq!( open() , "" );
+}
+
+#[ test ]
 fn what_can_be_wrong_with_a_repo() {
 	let repo = usual();
 	let first = repo.commit();
