@@ -21,12 +21,12 @@ const Files = {
 	reading: Promise.resolve(),
 
 	// answer gives the envelope for a request of a page.
-	async answer( page , { verb , input } , tell ) {
+	async answer( page , { verb , input } , tell , signal ) {
 		const changes = [ "files.get" , "files.list" ].includes( verb ) ? 0 : 1;
 		Docs.writing += changes;
 		try {
 			if ( !Fields.isObject( input ) ) throw Docs.failure( 400 , "bad_request" , "The input must be an object." );
-			const result = await this[ verb.slice( "files.".length ) ]( page , input , tell );
+			const result = await this[ verb.slice( "files.".length ) ]( page , input , tell , signal );
 			return { status: 200 , request_id: Transport.newId() , result };
 		} catch ( error ) {
 			// Each of these can go again. What was sent of a file is not sent twice.
@@ -194,7 +194,7 @@ const Files = {
 
 	// Sending.
 
-	async put( page , input , tell ) {
+	async put( page , input , tell , signal ) {
 		const { file , copies = {} } = input;
 		if ( !( file instanceof Blob ) ) throw Fields.wrong( "file" , "file must be a File or a Blob." );
 		if ( !Fields.isObject( copies ) || Object.entries( copies ).some( ( [ name , copy ] ) => !this.COPIES.includes( name ) || !( copy instanceof Blob ) ) ) throw Fields.wrong( "copies" , "copies can have small and medium, each a Blob." );
@@ -203,11 +203,11 @@ const Files = {
 		// With this it can be known again after a break. Two others can be just as large.
 		if ( isFile ) info.changed = file.lastModified;
 		const place = await this.place( page , input , true );
-		const id = await this.upload( page , place , file , info , null , tell );
+		const id = await this.upload( page , place , file , info , null , tell , signal );
 		for ( const [ copy , blob ] of Object.entries( copies ) ) {
 			try {
 				const info = { name: copy , type: this.type( blob ) , size: blob.size , copy_of: id , copy };
-				await this.upload( page , place , blob , info , { copy_of: id , copy } , () => {} );
+				await this.upload( page , place , blob , info , { copy_of: id , copy } , () => {} , signal );
 			} catch ( error ) {
 				if ( !( error instanceof HostError ) ) throw error;
 				// The file itself is there, and whoever wants a small one gets that.
@@ -219,10 +219,13 @@ const Files = {
 
 	// upload sends a whole file and gives its UUID. If this is a file that was begun before, it
 	// goes on with that.
-	async upload( page , place , blob , info , copy , tell ) {
+	async upload( page , place , blob , info , copy , tell , signal ) {
 		const file = !copy && await this.goOn( page , place , info ) || await this.start( page , place , info , copy );
 		const { id , key , piece } = file;
 		this.sending.add( id );
+		// A page that is closed did not mean to stop, and can go on with it later.
+		const isStopped = () => signal.reason === Frame.ASKED;
+		const stopIfAsked = () => { if ( isStopped() ) throw Docs.failure( 400 , "stopped" , "The page stopped sending this file." ); };
 		try {
 			const arrived = new Set( file.arrived );
 			const sizeOf = ( number ) => Math.min( piece , blob.size - number * piece );
@@ -230,17 +233,19 @@ const Files = {
 			tell( { sent , size: blob.size } );
 			const missing = Array.from( { length: Math.ceil( blob.size / piece ) } , ( _ , number ) => number ).filter( ( number ) => !arrived.has( number ) );
 			await this.each( missing , async ( number ) => {
+				stopIfAsked();
 				if ( page !== Page.current ) throw Docs.failure( 401 , "key_expired" , "This page is not open any more." );
 				const sealed = Crypt.seal( key , "file.piece" , [ id , number ] , await this.bytesOf( blob.slice( number * piece , ( number + 1 ) * piece ) ) );
 				await this.ask( page , "files.send" , { file: id , piece: number , hash: Crypt.hashBytes( sealed ) } , sealed );
 				sent += sizeOf( number );
 				tell( { sent , size: blob.size } );
 			} );
+			stopIfAsked();
 			await this.ask( page , "files.finish" , { file: id } );
 			return id;
 		} catch ( error ) {
-			// Nobody can go on with this one.
-			if ( info.changed === undefined ) this.ask( page , "files.cancel" , { file: id } ).catch( () => {} );
+			// Nobody can go on with this one, or wants to.
+			if ( info.changed === undefined || isStopped() ) this.ask( page , "files.cancel" , { file: id } ).catch( () => {} );
 			throw error;
 		} finally {
 			this.sending.delete( id );

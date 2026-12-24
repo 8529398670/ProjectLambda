@@ -51,8 +51,7 @@ const Manage = {
 
 	tell( text ) {
 		const said = document.getElementById( "manage-said" );
-		said.textContent = text;
-		said.hidden = text === "";
+		if ( text ) said.show( text ); else said.close();
 	},
 
 	put( heading , shown ) {

@@ -464,6 +464,7 @@ const FEATURES: &[ &str ] = &[
 	"keyed-calls" ,
 	"locks" ,
 	"nested-calls" ,
+	"pieces" ,
 	"query" ,
 	"retry-keys" ,
 	"shortcuts" ,

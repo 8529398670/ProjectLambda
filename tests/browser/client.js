@@ -103,7 +103,7 @@ export class Client {
 		if ( request.verb.startsWith( "docs." ) || request.input?.docs ) return this.Docs.answer( page , request );
 		if ( request.verb.startsWith( "files." ) ) {
 			this.Page.current = page;
-			return this.Files.answer( page , request , () => {} );
+			return this.Files.answer( page , request , () => {} , new AbortController().signal );
 		}
 		if ( request.verb === "lambdas.result" ) return this.Jobs.result( page , request );
 		return this.ask( { ...request , key: page.key } );

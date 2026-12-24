@@ -5,8 +5,10 @@
 		<meta name="viewport" content="width=device-width, initial-scale=1">
 		<title>Notes</title>
 		<link rel="stylesheet" href="/_host/lib/host.css">
+		<link rel="stylesheet" href="/_host/lib/pieces.css">
 		<link rel="stylesheet" href="style.css">
 		<script src="/_host/lib/host.js"></script>
+		<script src="/_host/lib/pieces.js" defer></script>
 		<script type="module" src="app.js"></script>
 	</head>
 	<body>
@@ -29,10 +31,14 @@
 		<main id="note" hidden>
 			<button id="note-back" class="btn" type="button"><i class="bi bi-chevron-left" aria-hidden="true"></i><span data-i18n="note.back"></span></button>
 			<div id="note-fields">
-				<label for="note-title" data-i18n="note.title"></label>
-				<input id="note-title" class="form-control" type="text" maxlength="200" autocomplete="off">
-				<label for="note-text" data-i18n="note.text"></label>
-				<textarea id="note-text" class="form-control" rows="12"></textarea>
+				<host-field>
+					<label data-i18n="note.title"></label>
+					<input id="note-title" type="text" maxlength="200" autocomplete="off">
+				</host-field>
+				<host-field>
+					<label data-i18n="note.text"></label>
+					<textarea id="note-text" rows="12"></textarea>
+				</host-field>
 				<button id="note-delete" class="btn btn-outline-danger" type="button" data-i18n="note.delete"></button>
 			</div>
 			<p id="note-missing" data-i18n="note.missing" hidden></p>

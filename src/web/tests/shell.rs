@@ -64,6 +64,17 @@ fn the_shell_fits_together() {
 		assert_eq!( sends , want , "{name} and the connection" );
 		assert!( !script.contains( "/_host/api" ) , "{name} sends without sealing" );
 	}
+	// The pieces are in pages too, so they name their words without the part in front.
+	let pieces = read( "lib/pieces.js" );
+	used.extend(
+		all( r#""([a-z_]+)""# , pieces )
+			.into_iter()
+			.map( |word| format!( "pieces.{word}" ) )
+			.filter( |name| texts.contains_key( name ) ) ,
+	);
+	for word in all( r#"\bword\( "([a-z_]+)""# , pieces ) {
+		assert!( texts.contains_key( &format!( "pieces.{word}" ) ) , "there is no text pieces.{word}" );
+	}
 	let verbs = [
 		"app_keys.read" ,
 		"app_keys.save" ,

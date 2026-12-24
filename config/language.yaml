@@ -25,6 +25,32 @@ shortcuts:
   taken: "Its usual keys now belong to “{name}”."
   used: "{keys} already belongs to “{name}”."
 
+# The words of the ready-made pieces, also in the pages of apps.
+pieces:
+  close: Close
+  cancel: Cancel
+  cancel_file: Cancel {name}
+  try_again: Try again
+  loading: Loading
+  empty: Nothing here yet.
+  error: This did not work.
+  move: Move {name}
+  up: Move up
+  down: Move down
+  top: Move to the top
+  bottom: Move to the bottom
+  left: Move left
+  right: Move right
+  first: Move to the start
+  last: Move to the end
+  to_list: Move to {name}
+  moved: "{name} moved, {at} of {of}"
+  moved_to: "{name} moved to {list}, {at} of {of}"
+  choose_file: Choose a file
+  choose_files: Choose files
+  drop: or drop it here
+  file_done: "{name} is there"
+
 look:
   heading: Look
   body: The colors of every screen and app, on all your devices.
@@ -226,6 +252,7 @@ manage:
   leave_no: Stay
 
 editor:
+  tabs: Form or text
   form: Form
   text: Text
   save: Save

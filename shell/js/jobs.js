@@ -25,7 +25,7 @@ const JobList = {
 	},
 
 	fill( list , jobs ) {
-		list.replaceChildren( ...jobs.length > 0 ? jobs.map( ( job ) => this.row( job ) ) : [ Build.line( Text.get( "jobs.empty" ) , "text-body-secondary" ) ] );
+		list.replaceChildren( ...jobs.length > 0 ? jobs.map( ( job ) => this.row( job ) ) : [ Build.empty( Text.get( "jobs.empty" ) ) ] );
 	},
 
 	isGoing( { state } ) {

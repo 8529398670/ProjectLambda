@@ -8,6 +8,8 @@ pub struct Tag {
 	pub attributes: Vec<Attribute> ,
 	/// Where it starts in the file.
 	pub at: usize ,
+	/// Where what is in it starts.
+	pub end: usize ,
 	/// Whether there is something in a script or a style. Others have nothing here.
 	pub has_content: bool ,
 }
@@ -47,9 +49,11 @@ pub fn tags( text: &str ) -> Vec<Tag> {
 			name: name.to_ascii_lowercase() ,
 			attributes: Vec::new() ,
 			at: start ,
+			end: 0 ,
 			has_content: false ,
 		};
 		at = attributes( text , at , &mut tag.attributes );
+		tag.end = at;
 		if matches!( &*tag.name , "script" | "style" | "textarea" | "title" ) {
 			// Only its own end counts in it.
 			let rest = &text[ at.. ];

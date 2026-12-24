@@ -18,7 +18,7 @@ Both files are in `ProjectLambda/tests/browser/`, and `tests/notes.js` in the ex
 | --- | --- |
 | `SIZES` | Five sizes from a small phone to a computer |
 | `LONG` | A word that is too long for a small phone. Put it into every text that people write |
-| `checkOf( page , info , touch , special )` | Gives a function that takes the name of a screen, saves its picture and checks that nothing is cut off, covered, too small or outside. `special` has selectors for what follows other rules: `scrolls` for a part that scrolls by itself, `column` for columns that scroll sideways, `menu` for what opens over other things, and `also` for more elements to check |
+| `checkOf( page , info , touch , special )` | Gives a function that takes the name of a screen, saves its picture and checks that nothing is cut off, covered, outside or too small for a finger. On a small phone and a computer it also runs axe-core, in every theme on the computer, looks at text of twice the size, and finds what still moves when the device asks for less. It uses `page.frames()`, so it looks at the app and at the shell around it. `special` has selectors for what follows other rules: `scrolls` for a part that scrolls by itself, `column` for columns that scroll sideways, `menu` for what opens over other things, and `also` for more elements to check |
 
 - **Docs for a test**: `frame.evaluate( async () => { … } )` can use `host` as the page does. All tests of a file can share a host, so begin with none, as `openNotes` does.
 - **A doc with a file**: make the Blob in there, such as with a canvas and `convertToBlob`, and use `host.files.put`. Give the picture strong colors, so that you can see in the pictures whether it is shown.

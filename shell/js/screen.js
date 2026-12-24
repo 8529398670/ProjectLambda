@@ -18,11 +18,17 @@ const Screen = {
 	},
 
 	clear() {
-		document.getElementById( "problem" ).hidden = true;
+		for ( const id of [ "problem" , "again" ] ) document.getElementById( id ).hidden = true;
 	},
 
 	explain( error ) {
 		this.problem( this.sayingOf( error ) );
+	},
+
+	// failed explains why a whole screen is not there, with a button to open it again.
+	failed( error ) {
+		this.explain( error );
+		document.getElementById( "again" ).hidden = false;
 	},
 
 	// sayingOf gives what to say about an error. The host's own message is one plain sentence.

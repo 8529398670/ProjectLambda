@@ -153,13 +153,56 @@ button * {
 	border-color: var(--host-accent);
 }
 
-/* Under 16 pixels, an iPhone zooms in on a field when it is tapped. */
+/* Under 16 pixels, an iPhone zooms in on a field when it is tapped. A finger needs 44. */
 @media (pointer: coarse) {
-	.form-control {
+	.form-control,
+	textarea.form-control,
+	.form-select {
+		min-height: 44px;
 		font-size: max(1rem, 16px);
+	}
+
+	.btn-sm {
+		min-width: 44px;
+	}
+
+	/* All of it is pressed, with the text beside it. */
+	.form-check {
+		display: flex;
+		align-items: center;
+		gap: 0.5rem;
+		min-height: 44px;
+	}
+
+	.form-check-label {
+		flex: 1;
+		min-width: 0;
+		padding: 0.5rem 0;
+	}
+
+	.form-check-input {
+		flex: none;
+		margin-top: 0;
+	}
+
+	summary {
+		min-height: 44px;
+		line-height: 2;
 	}
 
 	.btn {
 		min-height: 44px;
+	}
+}
+
+/* Whoever wants less movement gets none, also from the page's own styles. */
+@media (prefers-reduced-motion: reduce) {
+	*,
+	*::before,
+	*::after {
+		animation-duration: 0s !important;
+		animation-iteration-count: 1 !important;
+		scroll-behavior: auto !important;
+		transition-duration: 0s !important;
 	}
 }

@@ -106,6 +106,7 @@ A lambda can give codes of its own besides these. `offline` means that there was
 | `secret_not_allowed` | 403 | This lambda may not open the secret …. |
 | `shortcut_taken` | 409 |  |
 | `still_running` | 409 | The first request with this key still runs. |
+| `stopped` | 400 | The page stopped sending this file. |
 | `storage_full` | 507 | There is no room left for your files. |
 | `timed_out` | 500 | It took too long. |
 | `too_big` | 413 | That is larger than the host takes. |

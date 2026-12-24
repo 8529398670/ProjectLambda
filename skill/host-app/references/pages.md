@@ -32,8 +32,10 @@ Links to other sites are normal `<a href>` and open in a new tab. Choosing a fil
 
 ```html
 <link rel="stylesheet" href="/_host/lib/host.css">
+<link rel="stylesheet" href="/_host/lib/pieces.css">
 <link rel="stylesheet" href="style.css">
 <script src="/_host/lib/host.js"></script>
+<script src="/_host/lib/pieces.js" defer></script>
 <script type="module" src="app.js"></script>
 ```
 
@@ -137,6 +139,25 @@ await host.shortcuts.add( { id: "search" , keys: [ "/" , "Mod+k" ] , run: () => 
 - **Each person can choose other keys** or switch one off, in the list that `?` opens. Show the keys that `host.shortcuts.list()` gives, never the ones written in the page.
 - Every main task has one, besides its button.
 
+## Ready-made pieces
+
+Elements from `pieces.js` that work with the keyboard, by touch and with a screen reader, in the person's theme. Use them before writing one. They have no shadow root, so classes and styles of the page reach what is in them, and the few words of their own come from the host. `skill/host-app/example` uses some.
+
+| Element | How it is written | What the script does |
+| --- | --- | --- |
+| `<host-dialog>` | A heading, which is its name, and what is in it. A button with `data-close="yes"` closes it with that | `await dialog.show()` gives what it was closed with, or nothing for Escape. `close( answer )`, `isOpen` |
+| `<host-panel>` | The same, at the side and full width on a phone. It has its own Close | `panel.show( "/card/7" )` gives it an address: closing it goes back, and Back closes it. At the start, and in `host.on( "view" , … )`, the page shows it for the view that is open |
+| `<host-menu>` | First the button, then a `<div>` with the buttons and links | It sends `open` before it opens, to fill the list then |
+| `<host-tabs aria-label="…">` | First a `<div>` with the buttons, then one element for each | `change` with `event.detail`, the number of the tab, and `tabs.at` |
+| `<host-list aria-label="…">` | Its children are the items. `group` lets them go to other lists with the same one, and `across` is for items beside each other. A `<div data-fixed>` stays, such as one with the button to add an item. The menu for moving goes into the element with `data-move`, or at the end of the item. `data-name` is the name of an item that is said | `move` with `{ item , from , to , before }`. Save it there. `preventDefault()` leaves the item where it was |
+| `<host-field>` | A `<label>`, one input, select, textarea or `<host-date>`, and a `<div data-help>` if wanted. No `for` and no IDs | `field.error = "…"`, and `""` when it is right |
+| `<host-date kind="datetime">` | `kind` is `date`, `time` or `datetime` | `value` as in RFC 3339, or null, and the usual `change` |
+| `<host-file collection="videos" doc="…" multiple accept="image/*">` | Nothing in it | `done` with what the host knows of the file. `place.send = async ( file , { onProgress , signal } ) => …` does something else with it |
+| `<host-message>` | Empty, once in the page | `message.show( text , { button , run } )`. It goes away after 8 seconds |
+| `<host-state>` | What is there as usual, and an element with `data-state="empty"` for when there is nothing | `state` is `"loading"`, `"empty"`, `"error"` or `""`. `fail( error )` shows an error, and Try again sends `retry` |
+
+A page that draws its own dialog uses `<dialog>` with `showModal()`, and follows the rules below itself.
+
 ## Look
 
 Text in a button that changes by itself, such as a progress, goes into a `span` in it, and a row in which something changes is changed and not made again. Otherwise Safari drops a press that is under way.
@@ -154,7 +175,7 @@ Text in a button that changes by itself, such as a progress, goes into a `span` 
 `--host-accent` and `--host-second` are never the color of a text or an icon, because they can be too close to what is behind them. What is drawn in a canvas takes the colors from `host.theme.colors`, and draws again in `host.onTheme( work )`.
 
 - **From 320 pixels wide**, with nothing that scrolls sideways. Give long words `overflow-wrap: anywhere`, and flex children `min-width: 0`.
-- **On a touch screen** a button is at least 44 pixels high, and text in a field at least 16 pixels, or an iPhone zooms in.
-- **A dialog of the page** is a `<dialog>` with `showModal()`, which keeps the focus inside.
+- **On a touch screen** what is pressed is at least 44 pixels high and wide, and text in a field at least 16 pixels, or an iPhone zooms in.
+- **Text at twice its size** still fits, and zooming is never blocked.
 - **Every field has a `<label>`**, every button a text or an `aria-label`, and what appears by itself has `role="status"`, or `role="alert"` for an error. What changed elsewhere on the screen is said with `host.announce( text )`.
 - **Works with the keyboard alone**, and what can be dragged can also be moved with a button.

@@ -4,6 +4,7 @@ import { breakCalls , callsOf , expect , frameOf , fromMenu , isOpen , mendCalls
 
 const body = ( page ) => page.locator( "#manage-body" );
 const button = ( page , name ) => body( page ).getByRole( "button" , { name , exact: true } );
+const tab = ( owner , name ) => body( owner ).getByRole( "tab" , { name , exact: true } );
 const row = ( page , name ) => body( page ).locator( "button.shell-row" , { hasText: name } );
 
 async function sure( page , name ) {
@@ -18,7 +19,7 @@ test( "an app is changed in a form and as text" , async ( { owner } ) => {
 	const before = await name.inputValue();
 	await name.fill( "Notes: all of them" );
 	await owner.getByLabel( "Show it on Home" ).uncheck();
-	await button( owner , "Text" ).click();
+	await tab( owner , "Text" ).click();
 	const text = body( owner ).locator( "textarea" );
 	await expect( text ).toHaveValue( /name: "Notes: all of them"/ );
 	await expect( text ).toHaveValue( /listed: false/ );
@@ -26,7 +27,7 @@ test( "an app is changed in a form and as text" , async ( { owner } ) => {
 	await button( owner , "Save" ).click();
 	await expect( body( owner ).locator( ".alert-danger" ) ).toContainText( "offline is not supported yet" );
 	await text.fill( ( await text.inputValue() ).replace( "offline: 1\n" , "" ) );
-	await button( owner , "Form" ).click();
+	await tab( owner , "Form" ).click();
 	await expect( owner.getByLabel( "Description" ) ).toHaveValue( "From the text" );
 	await button( owner , "Save" ).click();
 	await expect( owner.locator( "#manage-said" ) ).toHaveText( "Saved." );
@@ -115,9 +116,9 @@ test( "logs, times and what the host uses" , async ( { owner } ) => {
 	await button( owner , "All of this request" ).click();
 	await expect( owner.getByLabel( "Request ID" ) ).toHaveValue( /^[0-9a-f-]{36}$/ );
 	await expect( line ).toHaveCount( 1 );
-	await button( owner , "Times of lambdas" ).click();
+	await tab( owner , "Times of lambdas" ).click();
 	await expect( body( owner ).locator( ".card" , { hasText: "test/lambdas/echo" } ) ).toContainText( "Half of the calls" );
-	await button( owner , "Lines" ).click();
+	await tab( owner , "Lines" ).click();
 	await owner.goto( "/_host/usage" );
 	for ( const text of [ "left of the" , "Logs" , "Checks of new versions" , "docker/run.sh" ] ) await expect( body( owner ) ).toContainText( text );
 	await owner.locator( "#manage-nav a" , { hasText: "Jobs" } ).click();
@@ -269,9 +270,9 @@ test( "the changes of two fields that were lost go in the order they were made" 
 	await field.press( "Tab" );
 	await mendCalls( owner );
 	// The form changes to the text and back, and shows what the text has.
-	await button( owner , "Text" ).click();
+	await tab( owner , "Text" ).click();
 	await expect( body( owner ).locator( "textarea" ) ).toHaveValue( /description: second/ );
-	await button( owner , "Form" ).click();
+	await tab( owner , "Form" ).click();
 	await expect( field ).toHaveValue( "second" );
 	await field.fill( before );
 	await field.press( "Tab" );
@@ -282,7 +283,7 @@ test( "the changes of two fields that were lost go in the order they were made" 
 test( "what is typed while the host reads the text is kept" , async ( { owner , host } ) => {
 	await fromMenu( owner , "#bar-manage" );
 	await row( owner , "/notes" ).click();
-	await button( owner , "Text" ).click();
+	await tab( owner , "Text" ).click();
 	const text = body( owner ).locator( "textarea" );
 	host.tunnel.delay = 1500;
 	await text.focus();
@@ -348,7 +349,7 @@ test( "a form with changes that are not saved asks before it is left" , async ( 
 	await expect( owner.getByLabel( "Description" ) ).not.toHaveValue( "Not saved" );
 
 	// A change in the text counts too, and so does one that is saved: that leaves without a question.
-	await button( owner , "Text" ).click();
+	await tab( owner , "Text" ).click();
 	await body( owner ).locator( "textarea" ).fill( "name: Notes\n" );
 	await expect.poll( () => isAsked( owner ) ).toBe( true );
 	await owner.goBack();

@@ -1,8 +1,9 @@
 // A question or a message over everything else, also over the page of an app.
 const Ask = {
 	turn: Promise.resolve(),
-	finish: null,
-	// Whose dialog is open: a page, or nobody if the shell asks for itself.
+	// What stands for the question that is open, and whose it is: a page's, or nobody's if the
+	// shell asks for itself.
+	open: null,
 	by: null,
 
 	// How long the buttons do nothing at first. A page can choose when it is asked, and so
@@ -11,20 +12,14 @@ const Ask = {
 	resting: 0,
 
 	start() {
-		document.getElementById( "ask-yes" ).addEventListener( "click" , () => this.close( true ) );
-		document.getElementById( "ask-no" ).addEventListener( "click" , () => this.close( false ) );
 		// Whatever the page asks, there is a way out of it.
 		document.getElementById( "ask-leave" ).addEventListener( "click" , () => {
-			this.close( false );
+			this.close();
 			history.pushState( null , "" , "/" );
 			Shell.open();
 		} );
 		document.getElementById( "ask-input" ).addEventListener( "keydown" , ( event ) => {
 			if ( event.key === "Enter" && !event.isComposing ) document.getElementById( "ask-yes" ).click();
-		} );
-		document.getElementById( "ask" ).addEventListener( "cancel" , ( event ) => {
-			event.preventDefault();
-			this.close( false );
 		} );
 	},
 
@@ -44,14 +39,18 @@ const Ask = {
 			const input = document.getElementById( "ask-input" );
 			input.hidden = !hasField;
 			input.value = value ?? "";
-			const finish = ( isYes ) => resolve( !hasField ? isYes : isYes ? input.value : null );
-			this.finish = finish;
+			const open = this.open = {};
 			this.by = by;
-			signal?.addEventListener( "abort" , () => { if ( this.finish === finish ) this.close( false ); } , { once: true } );
+			signal?.addEventListener( "abort" , () => { if ( this.open === open ) this.close(); } , { once: true } );
 			this.rest( true );
 			this.resting = setTimeout( () => this.rest( false ) , this.REST );
-			document.getElementById( "ask" ).showModal();
-			document.getElementById( hasField ? "ask-input" : "ask-heading" ).focus();
+			document.getElementById( "ask" ).show().then( ( said ) => {
+				clearTimeout( this.resting );
+				Object.assign( this , { open: null , by: null } );
+				const isYes = said === "yes";
+				resolve( !hasField ? isYes : isYes ? input.value : null );
+			} );
+			if ( hasField ) input.focus();
 		} ) );
 		this.turn = answer;
 		return answer;
@@ -63,14 +62,11 @@ const Ask = {
 
 	// drop ends the question of a page, if that is the one that is open.
 	drop( by ) {
-		if ( by !== null && this.by === by ) this.close( false );
+		if ( by !== null && this.by === by ) this.close();
 	},
 
-	close( isYes = false ) {
-		clearTimeout( this.resting );
+	// close says no.
+	close() {
 		document.getElementById( "ask" ).close();
-		this.finish?.( isYes );
-		this.finish = null;
-		this.by = null;
 	},
 };

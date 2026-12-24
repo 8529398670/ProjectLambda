@@ -44,7 +44,7 @@ const Page = {
 			greet: () => {
 				Shortcuts.again();
 				Bar.hide( false );
-				return { view: page.view , text: page.text , me: page.me , app: page.app , instance: page.instance , theme: Themes.forPage() , shortcuts: Shortcuts.forPage().host };
+				return { view: page.view , text: page.text , words: Text.part( "pieces" ) , me: page.me , app: page.app , instance: page.instance , theme: Themes.forPage() , shortcuts: Shortcuts.forPage().host };
 			},
 			answer: ( message , tell , signal ) => this.answer( page , message , tell , signal ),
 			press: ( id ) => Shortcuts.run( id ),
@@ -83,7 +83,7 @@ const Page = {
 			try { return await Dialogs.answer( page , { verb , input } , signal ); } finally { page.waiting--; }
 		}
 		if ( verb.startsWith( "files." ) ) {
-			try { return await Files.answer( page , { verb , input } , tell ); } finally { page.waiting--; }
+			try { return await Files.answer( page , { verb , input } , tell , signal ); } finally { page.waiting--; }
 		}
 		if ( verb === "lambdas.follow" ) {
 			try { return await Jobs.follow( page , input ?? {} , tell , signal ); } finally { page.waiting--; }

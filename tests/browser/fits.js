@@ -1,4 +1,7 @@
-// Whether everything on a screen fits, at the sizes of phones, a tablet and a computer.
+// Whether everything on a screen fits, at the sizes of phones, a tablet and a computer, and
+// whether everyone can use it.
+import { readFile } from "node:fs/promises";
+import { createRequire } from "node:module";
 import { expect } from "./fixtures.js";
 
 export const SIZES = {
@@ -16,11 +19,12 @@ export const LONG = "Donaudampfschifffahrtsgesellschaftskapitänsmützenabzeiche
 const NOTHING = { also: "x-none" , column: "x-none" , scrolls: "x-none" , menu: "x-none" };
 
 // problemsIn runs inside a page and gives a line for everything that does not fit.
-function problemsIn( { touch , also , column , scrolls , menu } ) {
+// With `large`, the text is twice its size, and only that is looked at.
+function problemsIn( { touch , also , column , scrolls , menu , large = false } ) {
 	const problems = [];
 	const wide = document.documentElement.clientWidth;
 	if ( document.documentElement.scrollWidth > wide ) problems.push( `it scrolls sideways, ${document.documentElement.scrollWidth} in ${wide}` );
-	const dialog = document.querySelector( "dialog[open]" );
+	const dialog = [ ...document.querySelectorAll( "dialog[open]" ) ].at( -1 );
 	for ( const element of ( dialog ?? document ).querySelectorAll( `a, button, summary, input, select, textarea, canvas, h1, h2, p, ${also}` ) ) {
 		const box = element.getBoundingClientRect();
 		if ( !element.checkVisibility() || !box.width ) continue;
@@ -28,26 +32,86 @@ function problemsIn( { touch , also , column , scrolls , menu } ) {
 		// The columns are beside each other and scroll, so there the column is the limit.
 		const limit = element.closest( column )?.getBoundingClientRect() ?? { left: 0 , right: wide };
 		if ( !element.closest( menu ) && ( box.left < limit.left - 0.5 || box.right > limit.right + 0.5 ) ) problems.push( `${name} sticks out, ${box.left} to ${box.right}` );
-		if ( element.closest( menu ) && ( box.left < 0 || box.right > wide ) ) problems.push( `${name} is outside the window` );
+		// Text that gets larger while a menu is open can push its column out, and the menu with it.
+		const [ least , most ] = large ? [ Math.min( 0 , limit.left ) , Math.max( wide , limit.right ) ] : [ 0 , wide ];
+		if ( element.closest( menu ) && ( box.left < least || box.right > most ) ) problems.push( `${name} is outside the window, ${box.left} to ${box.right}` );
 		if ( !element.matches( "input, textarea, canvas" ) && element.scrollWidth > element.clientWidth + 1 && element.clientWidth ) problems.push( `${name} is cut off` );
 		if ( !element.matches( "a, button, summary, input, select, textarea" ) ) continue;
+		if ( large ) continue;
 		if ( touch && element.matches( "input:not([type=checkbox]), select, textarea" ) && parseFloat( getComputedStyle( element ).fontSize ) < 16 ) problems.push( `${name} makes an iPhone zoom in` );
-		const target = element.matches( "[type=checkbox]" ) ? element.parentElement.getBoundingClientRect() : box;
-		if ( touch && ( target.height < 24 || target.width < 24 ) ) problems.push( `${name} is too small for a finger, ${target.width} by ${target.height}` );
+		const target = element.matches( "[type=checkbox], [type=radio]" ) ? element.parentElement.getBoundingClientRect() : box;
+		// A link in the middle of a text is as high as its line.
+		const isInText = element.matches( "a" ) && getComputedStyle( element ).display === "inline";
+		if ( touch && !isInText && ( target.height < 43.5 || target.width < 43.5 ) ) problems.push( `${name} is too small for a finger, ${target.width} by ${target.height}` );
 		const [ x , y ] = [ box.left + box.width / 2 , box.top + box.height / 2 ];
 		const part = element.closest( scrolls )?.getBoundingClientRect() ?? { top: 0 , bottom: innerHeight };
 		if ( x < 0 || x >= wide || y < Math.max( 0 , part.top ) || y >= Math.min( innerHeight , part.bottom ) ) continue;
 		const top = document.elementFromPoint( x , y );
 		// An open menu covers what is below it on purpose.
-		if ( top && !element.contains( top ) && !top.contains( element ) && !top.closest( menu ) ) problems.push( `${name} is covered by ${top.tagName.toLowerCase()} ${top.id || top.className}` );
+		if ( top && !element.contains( top ) && !top.contains( element ) && !top.closest( `${menu}, [popover]` ) ) problems.push( `${name} is covered by ${top.tagName.toLowerCase()} ${top.id || top.className}` );
 	}
 	return problems;
+}
+
+// movesIn gives what still moves when the device asks for less.
+function movesIn() {
+	const moves = [];
+	for ( const element of document.querySelectorAll( "*" ) ) {
+		const style = getComputedStyle( element );
+		const long = [ ...style.transitionDuration.split( "," ) , ...style.animationName === "none" ? [] : style.animationDuration.split( "," ) ].some( ( time ) => parseFloat( time ) > 0.01 );
+		if ( long && element.checkVisibility() ) moves.push( `${element.tagName.toLowerCase()} ${element.id || element.className} moves` );
+	}
+	return moves;
+}
+
+const axe = readFile( createRequire( import.meta.url ).resolve( "axe-core/axe.min.js" ) , "utf8" );
+
+// barriersIn runs axe-core in a frame, and gives a line for each thing it finds. The rules are
+// those of WCAG 2.2, level AA. In each other theme only the colors can differ.
+export async function barriersIn( frame , onlyColors = false ) {
+	if ( !await frame.evaluate( () => typeof window.axe === "object" ) ) await frame.evaluate( await axe );
+	return frame.evaluate( async ( onlyColors ) => {
+		const runOnly = onlyColors ? { type: "rule" , values: [ "color-contrast" ] } : { type: "tag" , values: [ "wcag2a" , "wcag2aa" , "wcag21a" , "wcag21aa" , "wcag22aa" ] };
+		// The sample of a theme shows colors that are not right yet.
+		const context = { include: [ document ] , exclude: [ ...document.querySelectorAll( ".shell-sample" ) ] };
+		const { violations } = await window.axe.run( context , { runOnly , iframes: false , resultTypes: [ "violations" ] } );
+		return violations.flatMap( ( { id , nodes } ) => nodes.map( ( { target , failureSummary } ) => `${id}: ${target.join( " " )}: ${failureSummary.replaceAll( "\n" , " " )}` ) );
+	} , onlyColors );
+}
+
+// inEveryTheme does something in each built-in theme of the shell and of the page in its frame.
+export async function inEveryTheme( page , work ) {
+	const put = ( id ) => page.evaluate( ( id ) => Themes.use( Themes.find( id ) ) , id );
+	const [ usual , ...others ] = await page.evaluate( () => [ Themes.current.id , ...Themes.BUILT_IN.map( ( { id } ) => id ).filter( ( id ) => id !== Themes.current.id ) ] );
+	for ( const id of others ) {
+		await put( id );
+		// A page draws its theme once it has heard of it.
+		await page.waitForTimeout( 50 );
+		await work( id );
+	}
+	await put( usual );
 }
 
 // checkOf looks at the shell and at the page in its frame, and leaves a picture of both.
 export const checkOf = ( page , info , touch , special = {} ) => async ( screen ) => {
 	await page.screenshot( { path: info.outputPath( `${screen}.png` ) } );
-	for ( const frame of page.frames() ) {
-		expect.soft( await frame.evaluate( problemsIn , { ...NOTHING , ...special , touch } ) , `${screen}, ${frame === page.mainFrame() ? "the shell" : "the page"}` ).toEqual( [] );
-	}
+	const each = async ( what , look ) => {
+		for ( const frame of page.frames() ) expect.soft( await look( frame ) , `${screen}, ${frame === page.mainFrame() ? "the shell" : "the page"}${what}` ).toEqual( [] );
+	};
+	const fits = ( more ) => ( frame ) => frame.evaluate( problemsIn , { ...NOTHING , ...special , ...more , touch } );
+	await each( "" , fits() );
+	const { width } = page.viewportSize();
+	// Between the smallest and the largest one nothing here can differ.
+	if ( width !== SIZES[ "a small phone" ].width && width !== SIZES[ "a computer" ].width ) return;
+	// A color that is still on its way to another one is none of the theme's.
+	await page.emulateMedia( { reducedMotion: "reduce" } );
+	await each( ", with less movement" , ( frame ) => frame.evaluate( movesIn ) );
+	await each( ", for everyone" , ( frame ) => barriersIn( frame ) );
+	// The colors are the same at every size.
+	if ( !touch ) await inEveryTheme( page , ( theme ) => each( `, colors of ${theme}` , ( frame ) => barriersIn( frame , true ) ) );
+	await page.emulateMedia( { reducedMotion: null } );
+	const size = ( size ) => Promise.all( page.frames().map( ( frame ) => frame.evaluate( ( size ) => { document.documentElement.style.fontSize = size; return new Promise( ( resolve ) => { requestAnimationFrame( () => requestAnimationFrame( () => resolve() ) ); } ); } , size ) ) );
+	await size( "200%" );
+	await each( ", at twice the text" , fits( { large: true } ) );
+	await size( "" );
 };

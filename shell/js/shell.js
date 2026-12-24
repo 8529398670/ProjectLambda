@@ -22,6 +22,7 @@ const Shell = {
 		Account.start();
 		Frame.start();
 		Ask.start();
+		document.getElementById( "again" ).addEventListener( "click" , ( event ) => Screen.busy( event.target , () => this.open() ) );
 		Press.start();
 		Bar.start();
 		Shortcuts.start();
@@ -89,7 +90,7 @@ const Shell = {
 		if ( isLate() ) return;
 		Page.close();
 		Screen.clear();
-		try { await this.route( location.pathname , isLate ); } catch ( error ) { if ( !isLate() ) Screen.explain( error ); }
+		try { await this.route( location.pathname , isLate ); } catch ( error ) { if ( !isLate() ) Screen.failed( error ); }
 	},
 
 	async route( path , isLate ) {

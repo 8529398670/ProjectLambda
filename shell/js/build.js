@@ -51,22 +51,33 @@ const Build = {
 
 	// rows is a list of them, or what to say if there are none.
 	rows( rows , empty ) {
-		return rows.length > 0 ? this.make( "div" , "shell-rows" , ...rows ) : this.line( empty , "text-body-secondary" );
+		return rows.length > 0 ? this.make( "div" , "shell-rows" , ...rows ) : this.empty( empty );
 	},
 
 	// field puts a label and a help around something to fill in.
 	field( label , control , help ) {
-		control.id ||= "field-" + Transport.newId();
-		const name = this.make( "label" , "form-label" , label );
-		name.htmlFor = control.id;
-		const field = this.make( "div" , "mb-3" , name , control );
-		if ( help ) {
-			const about = this.make( "div" , "form-text" , help );
-			about.id = control.id + "-help";
-			control.setAttribute( "aria-describedby" , about.id );
-			field.append( about );
-		}
-		return field;
+		const about = help && this.make( "div" , "form-text" , help );
+		if ( about ) about.dataset.help = "";
+		return this.make( "host-field" , "" , this.make( "label" , "form-label" , label ) , control , about );
+	},
+
+	// tabs has the names of the tabs and what each shows. `changed` hears the number of the one
+	// that was chosen.
+	tabs( label , names , at , changed , ...panels ) {
+		const tabs = this.make( "host-tabs" , "" , this.make( "div" , "" , ...names.map( ( name ) => this.make( "button" , "" , name ) ) ) , ...panels );
+		tabs.setAttribute( "aria-label" , label );
+		tabs.at = at;
+		tabs.addEventListener( "change" , ( { target , detail } ) => { if ( target === tabs ) changed( detail ); } );
+		return tabs;
+	},
+
+	// empty is what a list says that has nothing in it.
+	empty( text ) {
+		const said = this.make( "p" , "mb-0 text-body-secondary" , text );
+		said.dataset.state = "empty";
+		const state = this.make( "host-state" , "" , said );
+		state.state = "empty";
+		return state;
 	},
 
 	input( value = "" , type = "text" ) {

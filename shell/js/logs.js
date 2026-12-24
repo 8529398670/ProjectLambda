@@ -10,14 +10,18 @@ const LogList = {
 	HOURS: { hour: 1 , day: 24 , week: 24 * 7 , all: 0 },
 
 	async show() {
-		const choose = ( isTimes ) => {
-			const button = Build.button( isTimes ? Text.get( "logs.times_tab" ) : Text.get( "logs.lines_tab" ) , () => { this.isTimes = isTimes; return Shell.open(); } );
-			button.setAttribute( "aria-pressed" , String( isTimes === this.isTimes ) );
-			button.classList.toggle( "active" , isTimes === this.isTimes );
-			return button;
+		const place = Build.make( "div" , "shell-manage" );
+		const fill = async () => {
+			const { isTimes } = this;
+			const turn = Shell.turn;
+			const shown = await ( isTimes ? this.times() : this.lines() );
+			if ( isTimes === this.isTimes && turn === Shell.turn ) place.replaceChildren( ...shown );
 		};
-		const tabs = Build.make( "div" , "shell-buttons" , choose( false ) , choose( true ) );
-		return [ tabs , ...await ( this.isTimes ? this.times() : this.lines() ) ];
+		await fill();
+		return [ Build.tabs( Text.get( "logs.heading" ) , [ Text.get( "logs.lines_tab" ) , Text.get( "logs.times_tab" ) ] , Number( this.isTimes ) , ( at ) => {
+			this.isTimes = at === 1;
+			fill().catch( ( error ) => Screen.explain( error ) );
+		} , place ) ];
 	},
 
 	async lines() {
@@ -62,7 +66,7 @@ const LogList = {
 		if ( this.HOURS[ since ] ) input.since = new Date( Date.now() - this.HOURS[ since ] * 3_600_000 ).toISOString();
 		const { items , next } = await Transport.send( "logs.read" , { ...input , cursor: older.dataset.next } );
 		list.append( ...items.map( ( line ) => this.line( line ) ) );
-		if ( !list.firstChild ) list.append( Build.line( Text.get( "logs.none" ) , "text-body-secondary" ) );
+		if ( !list.firstChild ) list.append( Build.empty( Text.get( "logs.none" ) ) );
 		older.dataset.next = next;
 		older.hidden = next === "";
 	},

@@ -14,6 +14,9 @@ const Frame = {
 	COVERED: 1000,
 	covered: 0,
 
+	// Why a request ends when the page asked for that, and was not just closed.
+	ASKED: "asked",
+
 	// What ends each request that is not answered yet, by its number.
 	requests: new Map(),
 
@@ -74,7 +77,7 @@ const Frame = {
 			if ( data.drawn === true ) this.uncover();
 			if ( typeof data.shortcut === "string" ) this.press?.( data.shortcut );
 			// The page does not need the answer to this one any more.
-			requests.get( data.stop )?.abort();
+			requests.get( data.stop )?.abort( this.ASKED );
 			if ( typeof data.id !== "number" ) return;
 			const { id } = data;
 			const stop = new AbortController();

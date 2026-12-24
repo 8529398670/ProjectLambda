@@ -3,6 +3,7 @@
 
 mod code;
 mod html;
+mod names;
 mod run;
 mod script;
 #[ cfg( test ) ]

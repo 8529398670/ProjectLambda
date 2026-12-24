@@ -24,7 +24,7 @@ impl Repo {
 		let index = "<!doctype html>\n<link rel=\"stylesheet\" href=\"/_host/lib/host.css\">\n\
 			<link rel=\"stylesheet\" href=\"css/style.css?1\">\n<script src=\"/_host/lib/host.js\"></script>\n\
 			<script type=\"module\" src=\"./app.js\"></script>\n<script type=\"application/json\">{}</script>\n\
-			<h1 data-i18n=\"board.add\"></h1><img src=\"https://pictures.example.com/a.png\">\n\
+			<h1 data-i18n=\"board.add\"></h1><img alt=\"\" src=\"https://pictures.example.com/a.png\">\n\
 			<a href=\"https://example.org\">out</a><!-- <p onclick=\"a()\"> -->\n";
 		repo.write( "pages/board/index.html" , index );
 		let app = "// eval( localStorage )\nconst CARDS = \"cards\";\nawait host.docs.set( CARDS , id , {} );\n\
@@ -174,7 +174,7 @@ fn every_kind_of_mistake() {
 			"never runs" ,
 		) ,
 		(
-			( "+pages/board/index.html" , "<img src=//b.example.com/a.png>" ) ,
+			( "+pages/board/index.html" , "<img alt=B src=//b.example.com/a.png>" ) ,
 			"pages/board/index.html:9: warning: " ,
 			"Add b.example.com to allowed_hosts" ,
 		) ,
@@ -184,7 +184,7 @@ fn every_kind_of_mistake() {
 			"no <iframe>" ,
 		) ,
 		(
-			( "+pages/board/index.html" , "<img src=/a.png>" ) ,
+			( "+pages/board/index.html" , "<img alt=A src=/a.png>" ) ,
 			"pages/board/index.html:9: warning: " ,
 			"start without /" ,
 		) ,
@@ -283,6 +283,40 @@ fn every_kind_of_mistake() {
 			"shared/dates/dates.sh:2: warning: " ,
 			"Add other: read" ,
 		) ,
+		// What keeps someone from using it.
+		(
+			( "+pages/board/index.html" , "<button><i class=x></i>\n</button>" ) ,
+			"pages/board/index.html:9: warning: this button has no name" ,
+			"aria-label" ,
+		) ,
+		(
+			( "+pages/board/index.html" , "<label>A</label><input type=text>" ) ,
+			"pages/board/index.html:9: warning: this field has no name" ,
+			"host-field" ,
+		) ,
+		(
+			( "+pages/board/index.html" , "<img src=data:,>" ) ,
+			"pages/board/index.html:9: warning: this picture has no name" ,
+			"alt" ,
+		) ,
+		(
+			( "+pages/board/index.html" , "<html>" ) ,
+			"pages/board/index.html:9: warning: the page does not say its language" ,
+			"lang" ,
+		) ,
+		(
+			(
+				"+pages/board/index.html" ,
+				"<meta name=viewport content='width=device-width, maximum-scale=1.0'>" ,
+			) ,
+			"pages/board/index.html:9: warning: this keeps people from zooming" ,
+			"maximum-scale" ,
+		) ,
+		(
+			( "+pages/board/index.html" , "<meta name=viewport content='user-scalable=no'>" ) ,
+			"pages/board/index.html:9: warning: this keeps people from zooming" ,
+			"user-scalable" ,
+		) ,
 		// Texts.
 		(
 			( "+pages/board/app.js" , "host.text( 'none' );" ) ,
@@ -313,6 +347,23 @@ fn every_kind_of_mistake() {
 		assert_eq!( is_good , !start.contains( "error" ) , "{path} {text}: {said}" );
 		assert!( !said.contains( REPO ) , "{said}" );
 	}
+}
+
+#[ test ]
+fn names_that_are_there() {
+	let repo = Repo::good();
+	let before = repo.check().1;
+	repo.add( "pages/board/app.js" , "document.getElementById( 'late' ).ariaLabel = 'a';" );
+	repo.add(
+		"pages/board/index.html" ,
+		"<button>Go</button><button aria-label=Go></button><button id=late></button>\n\
+		 <button><img src=data:, alt=Go></button><label>A <input></label>\n\
+		 <label for=b>B</label><select id=b></select><input type=hidden>\n\
+		 <host-field><label>C</label><textarea></textarea></host-field>\n\
+		 <template><button></button><input></template><img alt='' src=data:,>\n\
+		 <meta name=viewport content='width=device-width, maximum-scale=5'>\n" ,
+	);
+	assert_eq!( repo.check().1 , before );
 }
 
 #[ test ]

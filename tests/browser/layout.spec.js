@@ -93,7 +93,7 @@ for ( const [ name , { touch , ...viewport } ] of Object.entries( SIZES ) ) {
 			await body.locator( "button.shell-row" ).first().click();
 			await owner.locator( ".shell-form" ).waitFor();
 			await check( "app-form" );
-			await body.getByRole( "button" , { name: "Text" , exact: true } ).click();
+			await body.getByRole( "tab" , { name: "Text" , exact: true } ).click();
 			await body.locator( ".shell-form textarea" ).fill( `name: ${LONG}${LONG}\n${LONG}: 1\n` );
 			await body.getByRole( "button" , { name: "Save" , exact: true } ).click();
 			await body.locator( ".alert-danger" ).waitFor();
@@ -116,7 +116,7 @@ for ( const [ name , { touch , ...viewport } ] of Object.entries( SIZES ) ) {
 			await open( "/_host/logs" );
 			await body.locator( ".shell-line details" ).first().evaluate( ( one ) => { one.open = true; } );
 			await check( "logs" );
-			await body.getByRole( "button" , { name: "Times of lambdas" } ).click();
+			await body.getByRole( "tab" , { name: "Times of lambdas" } ).click();
 			await body.locator( ".card" ).first().waitFor();
 			await check( "times" );
 			await open( "/_host/jobs" );
@@ -203,7 +203,8 @@ for ( const [ size , width , height ] of [ [ "phone" , 360 , 640 ] , [ "phone on
 			await expect( owner.locator( "#ask-text" ) ).toBeVisible();
 			await expect( owner.locator( "#ask-yes" ) ).toBeEnabled();
 			const seen = await owner.evaluate( () => Object.fromEntries( [ "ask-heading" , "ask-input" , "ask-yes" , "ask-no" , "ask" ].map( ( id ) => {
-				const box = document.getElementById( id ).getBoundingClientRect();
+				const element = document.getElementById( id );
+				const box = ( id === "ask" ? element.firstElementChild : element ).getBoundingClientRect();
 				return [ id , { top: box.top , bottom: box.bottom , left: box.left , right: box.right , height: box.height } ];
 			} ) ) );
 			for ( const [ id , box ] of Object.entries( seen ) ) {
@@ -215,7 +216,7 @@ for ( const [ size , width , height ] of [ [ "phone" , 360 , 640 ] , [ "phone on
 			const scrolls = await owner.locator( "#ask-text" ).evaluate( ( text ) => text.scrollHeight > text.clientHeight );
 			expect( scrolls , name ).toBe( true );
 			expect( await owner.evaluate( () => document.documentElement.scrollWidth - innerWidth ) ).toBeLessThanOrEqual( 0 );
-			expect( await owner.locator( "#ask" ).evaluate( ( ask ) => ask.scrollWidth - ask.clientWidth ) , `${name} sideways` ).toBeLessThanOrEqual( 0 );
+			expect( await owner.locator( "#ask dialog" ).evaluate( ( ask ) => ask.scrollWidth - ask.clientWidth ) , `${name} sideways` ).toBeLessThanOrEqual( 0 );
 			await owner.locator( "#ask-no" ).click();
 			expect( await answer ).toBe( null );
 		}

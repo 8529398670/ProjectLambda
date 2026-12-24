@@ -82,6 +82,7 @@
 	<main id="main" class="shell-main" tabindex="-1">
 		<div id="crypt-problem" class="alert alert-warning" role="alert" hidden></div>
 		<div id="problem" class="alert alert-warning" role="alert" hidden></div>
+		<button id="again" type="button" class="btn btn-outline-secondary mb-3" data-i18n="pieces.try_again" hidden></button>
 
 		<section id="screen-not-set-up" class="card" hidden>
 			<div class="card-body">
@@ -101,8 +102,10 @@
 						open docs. -->
 					<div id="ways">
 						<form id="paste-form" autocomplete="off">
-							<label for="paste-link" class="form-label" data-i18n="signed_out.link_label"></label>
-							<input id="paste-link" class="form-control shell-link mb-3" type="text" autocapitalize="none" autocorrect="off" spellcheck="false" required>
+							<host-field>
+								<label data-i18n="signed_out.link_label"></label>
+								<input id="paste-link" class="form-control shell-link" type="text" autocapitalize="none" autocorrect="off" spellcheck="false" required>
+							</host-field>
 							<button type="submit" class="btn btn-primary w-100" data-i18n="signed_out.button"></button>
 						</form>
 						<button id="sign-in-passkey" type="button" class="btn btn-outline-secondary w-100 mt-3" data-i18n="signed_out.passkey"></button>
@@ -128,16 +131,16 @@
 				<h1 class="h4" data-i18n="setup.heading"></h1>
 				<p data-i18n="setup.body"></p>
 				<form id="setup-form" autocomplete="off">
-					<div class="mb-3">
-						<label for="setup-name" class="form-label" data-i18n="setup.name_label"></label>
-						<input id="setup-name" class="form-control" type="text" maxlength="80" autocomplete="name" aria-describedby="setup-name-help" required>
-						<div id="setup-name-help" class="form-text" data-i18n="setup.name_help"></div>
-					</div>
-					<div class="mb-3">
-						<label for="setup-instance" class="form-label" data-i18n="setup.instance_label"></label>
-						<input id="setup-instance" class="form-control" type="text" maxlength="80" aria-describedby="setup-instance-help" required>
-						<div id="setup-instance-help" class="form-text" data-i18n="setup.instance_help"></div>
-					</div>
+					<host-field>
+						<label data-i18n="setup.name_label"></label>
+						<input id="setup-name" type="text" maxlength="80" autocomplete="name" required>
+						<div data-help data-i18n="setup.name_help"></div>
+					</host-field>
+					<host-field>
+						<label data-i18n="setup.instance_label"></label>
+						<input id="setup-instance" type="text" maxlength="80" required>
+						<div data-help data-i18n="setup.instance_help"></div>
+					</host-field>
 					<button type="submit" class="btn btn-primary w-100" data-i18n="setup.button"></button>
 				</form>
 			</div>
@@ -222,18 +225,20 @@
 					<h2 class="h5" data-i18n="account.device_heading"></h2>
 					<p data-i18n="account.device_body"></p>
 					<div id="device-result" hidden>
-						<label for="device-link" class="form-label" data-i18n="account.device_link"></label>
-						<div class="input-group">
-							<input id="device-link" class="form-control shell-link" type="text" readonly>
-							<button id="device-copy" type="button" class="btn btn-outline-secondary" data-i18n="account.copy"></button>
-						</div>
+						<host-field>
+							<label data-i18n="account.device_link"></label>
+							<div class="input-group">
+								<input id="device-link" class="form-control shell-link" type="text" readonly>
+								<button id="device-copy" type="button" class="btn btn-outline-secondary" data-i18n="account.copy"></button>
+							</div>
+						</host-field>
 						<canvas id="device-qr" class="shell-qr" role="img"></canvas>
 						<p id="device-ends" class="text-body-secondary small"></p>
 					</div>
-					<div id="device-choice" class="mb-3" hidden>
-						<label for="device-opens" class="form-label" data-i18n="account.device_opens"></label>
-						<select id="device-opens" class="form-select"></select>
-					</div>
+					<host-field id="device-choice" hidden>
+						<label data-i18n="account.device_opens"></label>
+						<select id="device-opens"></select>
+					</host-field>
 					<button id="device-button" type="button" class="btn btn-primary" data-i18n="account.device_button"></button>
 				</div>
 			</div>
@@ -291,13 +296,15 @@
 				<a href="/_host/usage" data-i18n="usage.heading"></a>
 			</nav>
 			<h1 id="manage-heading" class="h4" tabindex="-1"></h1>
-			<p id="manage-said" class="alert alert-success" role="status" hidden></p>
 			<div id="manage-body" class="shell-manage"></div>
 		</section>
 	</main>
 
 	<!-- An app's page runs in a frame that js/frame.js puts here. -->
 	<div id="frame-place" class="shell-frame"></div>
+
+	<!-- What was done, such as that something was saved. -->
+	<host-message id="manage-said"></host-message>
 
 	<!-- What a screen reader says when something changed elsewhere. -->
 	<div id="announced" class="visually-hidden" role="status"></div>
@@ -313,15 +320,15 @@
 	</host-dialog>
 
 	<!-- A question of js/ask.js, over all of it. -->
-	<dialog id="ask" class="shell-ask" aria-labelledby="ask-heading" aria-describedby="ask-text">
-		<h2 id="ask-heading" class="h5" tabindex="-1"></h2>
+	<host-dialog id="ask" class="shell-ask" aria-describedby="ask-text">
+		<h2 id="ask-heading" class="h5"></h2>
 		<p id="ask-text" tabindex="0"></p>
 		<input id="ask-input" class="form-control mb-3" type="text" maxlength="2000" autocomplete="off" aria-labelledby="ask-text" hidden>
 		<div class="shell-buttons">
-			<button id="ask-no" type="button" class="btn btn-outline-secondary"></button>
-			<button id="ask-yes" type="button" class="btn btn-primary"></button>
+			<button id="ask-no" type="button" data-close class="btn btn-outline-secondary"></button>
+			<button id="ask-yes" type="button" data-close="yes" class="btn btn-primary"></button>
 			<button id="ask-leave" type="button" class="btn btn-outline-secondary" data-i18n="ask.leave" hidden></button>
 		</div>
-	</dialog>
+	</host-dialog>
 </body>
 </html>

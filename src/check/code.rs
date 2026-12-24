@@ -7,6 +7,7 @@ use std::sync::LazyLock;
 use regex::{ Captures , Regex };
 
 use super::html::{ self , Attribute , Tag };
+use super::names;
 use super::script::Script;
 use crate::outside::Hosts;
 use crate::pieces::{ Code , Declared , Note , PieceKind , Place , Read , full_name };
@@ -95,6 +96,12 @@ static STYLE_COMMENT: LazyLock<Regex> = LazyLock::new( || regex( r"(?s)/\*.*?\*/
 /// Looks through the code of a page or a lambda. `code` has the shared folders in it.
 pub fn look( kind: PieceKind , code: &Code , read: &Read ) -> Vec<Note> {
 	let mut found = Vec::new();
+	let scripts: Vec<_> = code
+		.files
+		.iter()
+		.filter( |( path , file )| path.ends_with( "js" ) && file.body.len() <= LARGEST )
+		.filter_map( |( _ , file )| str::from_utf8( &file.body ).ok() )
+		.collect();
 	for ( path , file ) in &code.files {
 		let is_left_out =
 			path.split( '/' ).any( |part| LEFT_OUT.contains( &part ) || part.starts_with( '.' ) );
@@ -105,7 +112,7 @@ pub fn look( kind: PieceKind , code: &Code , read: &Read ) -> Vec<Note> {
 		let mut look = Look { path , text , read , found: Vec::new() };
 		let end = path.rsplit_once( '.' ).map_or( "" , |( _ , end )| end );
 		match ( kind , end ) {
-			( PieceKind::Page , "html" | "htm" ) => look.html() ,
+			( PieceKind::Page , "html" | "htm" ) => look.html( &scripts ) ,
 			( PieceKind::Page , "js" | "mjs" ) if !path.ends_with( ".min.js" ) => look.script() ,
 			( PieceKind::Page , "css" ) => look.style() ,
 			( PieceKind::Page , _ ) | ( _ , "md" | "yaml" | "yml" | "lock" | "toml" | "json" ) => {}
@@ -140,8 +147,12 @@ impl Look<'_> {
 		self.found.push( Note::new( Place::File( self.path.to_owned() ) , line , message ) );
 	}
 
-	fn html( &mut self ) {
-		for tag in html::tags( self.text ) {
+	fn html( &mut self , scripts: &[ &str ] ) {
+		let tags = html::tags( self.text );
+		for ( at , message ) in names::look( self.text , &tags , scripts ) {
+			self.say( at , message );
+		}
+		for tag in tags {
 			if tag.name == "script"
 				&& tag.has_content
 				&& tag.get( "src" ).is_none()

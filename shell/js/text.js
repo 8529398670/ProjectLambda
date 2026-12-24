@@ -13,6 +13,11 @@ const Text = {
 		}
 	},
 
+	// part gives every text of one part, by the rest of its name.
+	part( name ) {
+		return Object.fromEntries( Object.entries( this.all ).filter( ( [ one ] ) => one.startsWith( `${name}.` ) ).map( ( [ one , text ] ) => [ one.slice( name.length + 1 ) , text ] ) );
+	},
+
 	// get gives a text, with each {name} in it replaced from values.
 	get( name , values = {} ) {
 		const text = this.all[ name ] ?? "";

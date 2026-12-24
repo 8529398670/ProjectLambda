@@ -10,9 +10,8 @@ class Editor {
 		// Whoever starts with nothing knows that things are missing.
 		this.isQuiet = text === "";
 		this.isForm = true;
-		this.formTab = Build.button( Text.get( "editor.form" ) , () => this.choose( true ) );
-		this.textTab = Build.button( Text.get( "editor.text" ) , () => this.choose( false ) );
 		this.place = Build.make( "div" , "shell-form" );
+		this.tabs = Build.tabs( Text.get( "editor.tabs" ) , [ Text.get( "editor.form" ) , Text.get( "editor.text" ) ] , 0 , ( at ) => this.choose( at === 0 ) , this.place );
 		this.said = Build.make( "div" );
 		this.said.setAttribute( "aria-live" , "polite" );
 		this.area = Build.area( text , 18 );
@@ -28,21 +27,22 @@ class Editor {
 		Manage.draft = this;
 		this.show();
 		const save = Build.button( Text.get( "editor.save" ) , () => this.finish() , "btn-primary" );
-		return Build.card( "" , Build.make( "div" , "shell-buttons" , this.formTab , this.textTab ) , this.place , this.said , Build.buttons( save ) );
+		return Build.card( "" , this.tabs , this.said , Build.buttons( save ) );
 	}
 
 	show() {
-		for ( const [ tab , isIt ] of [ [ this.formTab , this.isForm ] , [ this.textTab , !this.isForm ] ] ) {
-			tab.setAttribute( "aria-pressed" , String( isIt ) );
-			tab.classList.toggle( "active" , isIt );
-		}
+		this.tabs.at = this.isForm ? 0 : 1;
 		this.place.replaceChildren( ...this.isForm ? this.form( this ) : [ this.area ] );
 	}
 
 	async choose( isForm ) {
-		await this.take();
-		// A text that nobody can read has no fields.
-		this.isForm = isForm && this.fields !== null;
+		try {
+			await this.take();
+			// A text that nobody can read has no fields.
+			this.isForm = isForm && this.fields !== null;
+		} catch ( error ) {
+			Screen.explain( error );
+		}
 		this.show();
 	}
 
