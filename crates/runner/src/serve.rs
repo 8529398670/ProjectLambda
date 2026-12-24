@@ -4,12 +4,11 @@ use std::fs;
 use std::io;
 use std::os::unix::net::UnixStream as Connection;
 use std::path::{ Path , PathBuf };
-use std::sync::Arc;
-use std::sync::atomic::{ AtomicBool , Ordering };
+use std::sync::{ Arc , Mutex , MutexGuard , PoisonError };
 use std::time::Duration;
 
-use anyhow::{ Context as _ , Result , bail };
-use link::{ Answer , Ask , LINE_LIMIT , Open , RUNNER_SOCKET , Reply , Request , receive , send };
+use anyhow::{ Context as _ , Result , bail , ensure };
+use link::{ Answer , Ask , LINE_LIMIT , Open , Pass , RUNNER_SOCKET , Reply , Request , receive , send };
 use rustix::fs::Mode;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -22,7 +21,7 @@ use tokio::time::{ sleep , timeout };
 
 use crate::disks::Disks;
 use crate::vms::{ Machines , Parts };
-use crate::{ COMMIT , LINK };
+use crate::{ COMMIT , LINK , confine };
 
 /// How long a new connection may take to say what it is for.
 const FIRST_LINE: Duration = Duration::from_secs( 10 );
@@ -52,7 +51,8 @@ impl Default for Places {
 
 struct Runner {
 	machines: Arc<Machines> ,
-	has_host: AtomicBool ,
+	/// The pass of the host, while there is one.
+	host: Mutex<Option<Pass>> ,
 }
 
 /// Runs until the container is stopped.
@@ -70,12 +70,17 @@ pub fn serve( places: &Places ) -> Result<()> {
 		}
 		let disks = Disks::open( &places.disks )?;
 		let machines = Machines::new( places.parts.clone() , &places.sockets , &places.link , disks )?;
-		let runner =
-			Arc::new( Runner { machines: Arc::new( machines ) , has_host: AtomicBool::new( false ) } );
+		let runner = Arc::new( Runner { machines: Arc::new( machines ) , host: Mutex::default() } );
 		let mut stop = signal( SignalKind::terminate() )?;
 		let mut interrupt = signal( SignalKind::interrupt() )?;
 		let listener = listen( &places.link.join( RUNNER_SOCKET ) )?;
 		eprintln!( "[start] commit {COMMIT}" );
+		match confine::check() {
+			Ok( () ) => eprintln!( "[start] each machine gets a wall of its own" ) ,
+			Err( error ) => eprintln!(
+				"[start] warning: the machines have no wall, or only a part of it: {error:#}"
+			) ,
+		}
 		loop {
 			tokio::select! {
 				arrived = listener.accept() => match arrived {
@@ -129,6 +134,29 @@ pub fn health( link: &Path ) -> Result<()> {
 type Stream = BufReader<UnixStream>;
 
 impl Runner {
+	fn host( &self ) -> MutexGuard<'_ , Option<Pass>> {
+		// A panic cannot leave it half changed.
+		self.host.lock().unwrap_or_else( PoisonError::into_inner )
+	}
+
+	/// Whether there was no host yet. This one is it then.
+	fn take_host( &self , pass: &Pass ) -> bool {
+		let mut host = self.host();
+		let is_free = host.is_none();
+		if is_free {
+			*host = Some( pass.clone() );
+		}
+		is_free
+	}
+
+	/// # Errors
+	///
+	/// It is not the pass of the host.
+	fn check( &self , pass: &Pass ) -> Result<()> {
+		ensure!( self.host().as_ref() == Some( pass ) , "it does not have the host's pass" );
+		Ok( () )
+	}
+
 	async fn answer( self: Arc<Self> , connection: UnixStream ) {
 		let mut stream = BufReader::new( connection );
 		let open = match timeout( FIRST_LINE , read_line( &mut stream ) ).await {
@@ -139,29 +167,35 @@ impl Runner {
 		};
 		let sent = match open {
 			Open::Health => write_line( &mut stream , &Reply::Done ).await ,
-			Open::Control { .. } if self.has_host.swap( true , Ordering::AcqRel ) => {
+			Open::Control { pass , .. } if !self.take_host( &pass ) => {
 				let reply = Reply::Failed( "the runner has a host already".to_owned() );
 				write_line( &mut stream , &Answer { number: 0 , reply } ).await
 			}
-			Open::Control { commit } => {
-				let ended = self.control( stream , &commit ).await;
+			Open::Control { commit , pass } => {
+				let ended = self.control( stream , &commit , &pass ).await;
 				// Nothing runs on without the host, whatever ended it.
 				self.machines.stop_all().await;
-				self.has_host.store( false , Ordering::Release );
+				self.host().take();
 				ended
 			}
-			Open::Sandbox { id } => self.machines.join( &id , stream ).with_context( || id ) ,
-			Open::Files { id , size } => {
-				let made = self.machines.disks.make( &id , &mut stream , size ).await;
-				write_line( &mut stream , &reply( made ) ).await
-			}
+			Open::Sandbox { id , pass } => self
+				.check( &pass )
+				.and_then( |()| self.machines.join( &id , stream ) )
+				.with_context( || id ) ,
+			Open::Files { id , size , pass } => match self.check( &pass ) {
+				Ok( () ) => {
+					let made = self.machines.disks.make( &id , &mut stream , size ).await;
+					write_line( &mut stream , &reply( made ) ).await
+				}
+				Err( error ) => Err( error ).with_context( || id ) ,
+			} ,
 		};
 		if let Err( error ) = sent {
 			eprintln!( "[error] a connection of the host: {error:#}" );
 		}
 	}
 
-	async fn control( &self , stream: Stream , commit: &str ) -> Result<()> {
+	async fn control( &self , stream: Stream , commit: &str , pass: &Pass ) -> Result<()> {
 		let ( from , mut to ) = tokio::io::split( stream );
 		let mut from = BufReader::new( from );
 		let first = Answer { number: 0 , reply: Reply::Commit( COMMIT.to_owned() ) };
@@ -182,10 +216,11 @@ impl Runner {
 		let mut work = JoinSet::new();
 		let read = async {
 			while let Some( Request { number , ask } ) = read_line( &mut from ).await? {
-				let ( all , answers ) = ( Arc::clone( &self.machines ) , answers.clone() );
+				let ( all , answers , pass ) =
+					( Arc::clone( &self.machines ) , answers.clone() , pass.clone() );
 				while work.try_join_next().is_some() {}
 				work.spawn( async move {
-					let reply = answer_one( &all , ask ).await;
+					let reply = answer_one( &all , ask , &pass ).await;
 					let _ = answers.send( Answer { number , reply } );
 				} );
 			}
@@ -201,9 +236,9 @@ impl Runner {
 	}
 }
 
-async fn answer_one( machines: &Arc<Machines> , ask: Ask ) -> Reply {
+async fn answer_one( machines: &Arc<Machines> , ask: Ask , pass: &Pass ) -> Reply {
 	match ask {
-		Ask::Start( what ) => reply( machines.start( &what ).await ) ,
+		Ask::Start( what ) => reply( machines.start( &what , pass ).await ) ,
 		Ask::Stop { id } => {
 			machines.stop( &id ).await;
 			Reply::Done

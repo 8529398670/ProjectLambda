@@ -12,13 +12,14 @@ use std::thread;
 
 use crate::frame::{ self , Kind };
 use crate::{
-	Answer , Ask , Disk , Ended , Finished , Open , RUNNER_SOCKET , Reply , Request , Settings , Start ,
-	Usage , receive , send ,
+	Answer , Ask , Disk , Ended , Finished , Open , Pass , RUNNER_SOCKET , Reply , Request , Settings ,
+	Start , Usage , receive , send ,
 };
 
 /// The control connection. When it is dropped, every virtual machine ends.
 pub struct Client {
 	socket: PathBuf ,
+	pass: Pass ,
 	control: Mutex<UnixStream> ,
 	number: AtomicU64 ,
 	waiting: Arc<Mutex<Waiting>> ,
@@ -48,15 +49,17 @@ fn done( reply: &Reply ) -> io::Result<()> {
 }
 
 impl Client {
-	/// Connects to the runner whose socket is in `folder`.
+	/// Connects to the runner whose socket is in `folder`. What the runner brings to the host has
+	/// this pass then.
 	///
 	/// # Errors
 	///
 	/// There is no runner, it was built from another commit, or it has a host already.
-	pub fn connect( folder: &Path , commit: &str ) -> io::Result<Self> {
+	pub fn connect( folder: &Path , commit: &str , pass: &Pass ) -> io::Result<Self> {
 		let socket = folder.join( RUNNER_SOCKET );
 		let mut control = UnixStream::connect( &socket )?;
-		send( &mut control , &Open::Control { commit: commit.to_owned() } )?;
+		let open = Open::Control { commit: commit.to_owned() , pass: pass.clone() };
+		send( &mut control , &open )?;
 		let first: Answer = receive( &mut control )?;
 		match first.reply {
 			Reply::Commit( other ) if other == commit => {}
@@ -69,7 +72,8 @@ impl Client {
 		let waiting = Arc::new( Mutex::new( Some( HashMap::new() ) ) );
 		let ( from , answers ) = ( BufReader::new( control.try_clone()? ) , Arc::clone( &waiting ) );
 		thread::spawn( move || hand_out( from , &answers ) );
-		Ok( Self { socket , control: Mutex::new( control ) , number: AtomicU64::new( 1 ) , waiting } )
+		let ( control , number ) = ( Mutex::new( control ) , AtomicU64::new( 1 ) );
+		Ok( Self { socket , pass: pass.clone() , control , number , waiting } )
 	}
 
 	/// Whether the runner is still there. It says nothing about the next moment.
@@ -100,7 +104,7 @@ impl Client {
 	pub fn start( &self , what: &Start , env: &BTreeMap<String , String> ) -> io::Result<Machine> {
 		done( &self.ask( Ask::Start( what.clone() ) )? )?;
 		let mut link = UnixStream::connect( &self.socket )?;
-		send( &mut link , &Open::Sandbox { id: what.id.clone() } )?;
+		send( &mut link , &Open::Sandbox { id: what.id.clone() , pass: self.pass.clone() } )?;
 		let settings = serde_json::to_vec( &Settings { env: env.clone() } )?;
 		frame::write( &mut link , Kind::Settings , &settings )?;
 		Ok( Machine { link , bytes: Vec::new() } )
@@ -134,10 +138,11 @@ impl Client {
 	///
 	/// # Errors
 	///
-	/// Those of the runner.
+	/// Those of the runner, such as a disk with this ID that is there already.
 	pub fn make_disk( &self , id: &str , tar: &mut dyn Read , size: u64 ) -> io::Result<()> {
 		let mut link = UnixStream::connect( &self.socket )?;
-		send( &mut link , &Open::Files { id: id.to_owned() , size } )?;
+		let open = Open::Files { id: id.to_owned() , size , pass: self.pass.clone() };
+		send( &mut link , &open )?;
 		// If the runner stops reading, its answer says why.
 		let copied = io::copy( tar , &mut link );
 		let _ = link.shutdown( Shutdown::Write );

@@ -13,8 +13,17 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["rt-multi-thread", "net", "signal", "time", "macros", "io-util", "sync", "process", "fs"] }
 
+# Virtual machines start only on Linux, and this does not compile anywhere else.
+[target.'cfg(target_os = "linux")'.dependencies]
+landlock = "0.4.2"
+
 [dev-dependencies]
 tempfile = "3"
 
-[lints]
-workspace = true
+# As in the workspace, but src/confine/linux.rs may do what has no safe form: lock a new
+# process into its own files before it runs.
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+all = "warn"

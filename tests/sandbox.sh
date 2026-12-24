@@ -35,7 +35,7 @@ clean_up() {
 	docker rm --force "$name" "$name-host" "$name-real" >/dev/null 2>&1 || true
 	[ ! -d "$folder" ] || as_root -v "$folder:/all" "$helper" -c 'rm -rf /all/data' || true
 	rm -rf "$folder"
-	docker image rm "$name:runner" "$name:tests" "$name:lint" "$name:host" "$name:host-tests" >/dev/null 2>&1 || true
+	docker image rm "$name:runner" "$name:tests" "$name:intruder" "$name:lint" "$name:host" "$name:host-tests" >/dev/null 2>&1 || true
 }
 trap clean_up EXIT
 # What a run that was cut short has left.
@@ -49,6 +49,7 @@ if has machines || has builds; then
 	build_runner tests "$folder/parts" "$name:tests" test
 fi
 build_runner runner "$folder/parts" "$name:runner" test
+! has machines || build_runner intruder "$folder/parts" "$name:intruder" test
 build_host() { # <docker options>
 	docker build --file docker/Dockerfile --build-context "test-files=tests" --build-arg COMMIT=test "$@" .
 }
@@ -103,6 +104,17 @@ try_machines() {
 	wait_until_healthy "$name"
 	[ "$( scratch )" = 0 ] || fail "a scratch disk is left after the runner was killed"
 	echo "ok     a killed runner leaves nothing for the next one"
+
+	# The wall is what this part is about, so the runner has to say that it has it.
+	docker logs "$name" 2>&1 | grep -q 'each machine gets a wall of its own' \
+		|| fail "the runner has no wall: $( docker logs --tail 5 "$name" 2>&1 )"
+	docker rm --force "$name" >/dev/null
+	start_runner "$name" "$name:intruder" "$folder/data" 3000000000 2
+	wait_until_healthy "$name"
+	try_runner intruder
+	docker rm --force "$name" >/dev/null
+	start_runner "$name" "$name:runner" "$folder/data" 3000000000 2
+	wait_until_healthy "$name"
 }
 
 try_host() {

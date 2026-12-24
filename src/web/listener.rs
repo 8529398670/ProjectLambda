@@ -2,13 +2,14 @@
 
 use std::io;
 use std::net::SocketAddr;
-use std::sync::Arc;
+use std::sync::{ Arc , Once };
 
-use link::{ Arrived , Door , LINE_LIMIT };
+use link::{ Arrived , Door , LINE_LIMIT , Pass };
 use tokio::io::{ AsyncBufReadExt as _ , AsyncRead , AsyncReadExt as _ , AsyncWrite , BufReader };
 use tokio::net::{ TcpListener , TcpStream , UnixListener , UnixStream };
 
 use crate::encryption::Uuid;
+use crate::log;
 use crate::outside::Outside;
 
 pub( super ) trait Listener {
@@ -44,23 +45,33 @@ impl Listener for TcpListener {
 /// from which one it is, and whether it wants to go to the host or to another site.
 pub struct FromRunner {
 	pub( super ) listener: UnixListener ,
+	/// What the runner has to show.
+	pub( super ) pass: Pass ,
 	pub( super ) outside: Arc<Outside> ,
 }
 
 impl Listener for FromRunner {
-	type New = ( UnixStream , Arc<Outside> );
+	type New = ( UnixStream , Pass , Arc<Outside> );
 	type Stream = BufReader<UnixStream>;
 	type Peer = Uuid;
 
 	async fn accept( &self ) -> io::Result<Self::New> {
-		Ok( ( self.listener.accept().await?.0 , Arc::clone( &self.outside ) ) )
+		Ok( ( self.listener.accept().await?.0 , self.pass.clone() , Arc::clone( &self.outside ) ) )
 	}
 
-	async fn greet( ( new , outside ): Self::New ) -> Option<( Self::Stream , Uuid )> {
+	async fn greet( ( new , wanted , outside ): Self::New ) -> Option<( Self::Stream , Uuid )> {
 		let mut stream = BufReader::new( new );
 		let mut line = Vec::new();
 		( &mut stream ).take( LINE_LIMIT ).read_until( b'\n' , &mut line ).await.ok()?;
-		let Arrived { from , to } = serde_json::from_slice( &line ).ok()?;
+		let Arrived { from , to , pass } = serde_json::from_slice( &line ).ok()?;
+		if pass != wanted {
+			// Said once, or whoever does this could fill the log.
+			static SAID: Once = Once::new();
+			SAID.call_once( || {
+				log!( "[error] a connection from sandbox {from:?} has no right pass" )
+			} );
+			return None;
+		}
 		let from = from.parse().ok()?;
 		match to {
 			Door::Host => Some( ( stream , from ) ) ,
@@ -82,10 +93,18 @@ mod tests {
 	#[ tokio::test ]
 	async fn who_a_connection_is_from() {
 		let id = Uuid::random();
+		let pass = Pass::random().unwrap();
+		let line = |from: &str , to: Door , pass: &Pass| {
+			let line = Arrived { from: from.to_owned() , to , pass: pass.clone() };
+			format!( "{}\nGET /" , serde_json::to_string( &line ).unwrap() )
+		};
+		let own = id.to_string();
 		for ( line , good ) in [
-			( format!( "{{\"from\":\"{id}\",\"to\":\"host\"}}\nGET /" ) , true ) ,
-			( format!( "{{\"from\":\"{id}\",\"to\":\"outside\"}}\nGET /" ) , false ) ,
-			( "{\"from\":\"a-1\",\"to\":\"host\"}\nGET /".to_owned() , false ) ,
+			( line( &own , Door::Host , &pass ) , true ) ,
+			( line( &own , Door::Host , &Pass::random().unwrap() ) , false ) ,
+			( format!( "{{\"from\":\"{id}\",\"to\":\"host\"}}\nGET /" ) , false ) ,
+			( line( &own , Door::Outside , &pass ) , false ) ,
+			( line( "a-1" , Door::Host , &pass ) , false ) ,
 			( "GET / HTTP/1.1\n".to_owned() , false ) ,
 			( " ".repeat( 70_000 ) , false ) ,
 			( String::new() , false ) ,
@@ -94,7 +113,7 @@ mod tests {
 			let sent = line.clone();
 			tokio::spawn( async move { here.write_all( sent.as_bytes() ).await } );
 			let outside = Outside::new( Arc::default() , Vec::new() );
-			let greeted = FromRunner::greet( ( there , outside ) ).await;
+			let greeted = FromRunner::greet( ( there , pass.clone() , outside ) ).await;
 			assert_eq!( greeted.is_some() , good , "{:.60}" , line );
 			if let Some( ( mut stream , from ) ) = greeted {
 				let mut rest = String::new();

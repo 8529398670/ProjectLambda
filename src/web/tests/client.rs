@@ -4,7 +4,7 @@ use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::time::Duration;
 
-use link::{ Arrived , Door };
+use link::{ Arrived , Door , Pass };
 use serde_json::Value;
 
 use super::{ HOME , Host };
@@ -121,6 +121,7 @@ pub fn send_to(
 /// As `send`, as a lambda does it that runs in this sandbox.
 pub fn send_from(
 	sandbox: Uuid ,
+	pass: &Pass ,
 	socket: &Path ,
 	method: &str ,
 	path: &str ,
@@ -129,7 +130,7 @@ pub fn send_from(
 ) -> Answer {
 	let mut stream = UnixStream::connect( socket ).unwrap();
 	stream.set_read_timeout( Some( Duration::from_secs( 60 ) ) ).unwrap();
-	let arrived = Arrived { from: sandbox.to_string() , to: Door::Host };
+	let arrived = Arrived { from: sandbox.to_string() , to: Door::Host , pass: pass.clone() };
 	link::send( &mut stream , &arrived ).unwrap();
 	send_over( Connection( BufReader::new( stream ) ) , method , path , headers , body )
 }

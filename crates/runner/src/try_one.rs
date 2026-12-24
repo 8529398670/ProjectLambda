@@ -9,9 +9,9 @@ use std::thread;
 use std::time::Instant;
 
 use anyhow::{ Context as _ , Result , bail };
-use link::Start;
 use link::client::{ Client , Said };
 use link::pack::pack;
+use link::{ Pass , Start };
 
 use crate::{ COMMIT , LINK };
 
@@ -31,9 +31,12 @@ pub fn run( folder: &Path , options: &[ &str ] ) -> Result<ExitCode> {
 			_ => bail!( "there is no option {name}" ) ,
 		}
 	}
-	let client = Client::connect( Path::new( LINK ) , COMMIT ).context( "the runner" )?;
+	let client =
+		Client::connect( Path::new( LINK ) , COMMIT , &Pass::random()? ).context( "the runner" )?;
 	let tar = pack( folder ).with_context( || folder.display().to_string() )?;
 	let id = format!( "try-{}" , process::id() );
+	// One is left if this was killed.
+	client.delete_disk( &id )?;
 	client.make_disk( &id , &mut &tar[ .. ] , tar.len() as u64 )?;
 	let start = Start {
 		id: id.clone() ,

@@ -10,7 +10,7 @@ RUN --mount=type=cache,id=projectlambda-cargo,target=/usr/local/cargo/registry,s
     --mount=type=cache,id=projectlambda-target,target=/build/target,sharing=locked \
     cargo clean --release --locked --package link --package runner --package guest \
  && HOST_COMMIT="$COMMIT" cargo build --release --locked --package runner --package guest --bins --examples \
- && mkdir -p /out/start && cp target/release/runner target/release/examples/try_all /out/ \
+ && mkdir -p /out/start && cp target/release/runner target/release/examples/try_all target/release/examples/intruder /out/ \
  && cp target/release/guest /out/start/init \
  && cd /out/start && echo init | cpio -o -H newc > /out/start.cpio
 
@@ -65,3 +65,7 @@ FROM runner AS tests
 COPY --from=build /out/try_all /app/try_all
 COPY tests/apps /apps/tests
 ENTRYPOINT ["/app/try_all"]
+
+# A runner whose machines are all taken over. Only for scripts/test.sh sandbox.
+FROM runner AS intruder
+COPY --from=build /out/intruder /app/parts/firecracker

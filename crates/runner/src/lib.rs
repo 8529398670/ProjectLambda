@@ -2,6 +2,7 @@
 //! makes their disks, and passes bytes on. It has no keys and decides nothing:
 //! who may run what, for how long and what it reaches is for the host to say.
 
+mod confine;
 pub mod disks;
 pub mod serve;
 pub mod try_one;

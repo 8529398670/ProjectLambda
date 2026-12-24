@@ -16,7 +16,7 @@ use std::time::{ Duration , Instant };
 
 use anyhow::{ Context as _ , Result , bail , ensure };
 use link::client::{ Client , Machine , Said };
-use link::{ Ended , Finished };
+use link::{ Ended , Finished , Pass };
 use serde::Deserialize;
 use zeroize::Zeroizing;
 
@@ -54,6 +54,7 @@ pub struct FirecrackerRunner {
 	/// The folder with the sockets.
 	folder: PathBuf ,
 	commit: &'static str ,
+	pass: Pass ,
 	/// Whose disks are kept.
 	kept: Mutex<Kept> ,
 	images: Arc<Images> ,
@@ -164,8 +165,12 @@ impl Runner for FirecrackerRunner {
 		let built = link.build( what , &context , log , goes_on );
 		let deleted = link.client.delete_disk( &context );
 		let built = built?;
-		if let Built::Done( env ) = &built {
-			self.images.add( what.image , env.clone() )?;
+		if let Built::Done( env ) = &built
+			&& let Err( error ) = self.images.add( what.image , env.clone() )
+		{
+			// Nobody knows of the disk, and it would be in the way of the next build.
+			let _ = link.client.delete_disk( &image_of( what.image ) );
+			return Err( error );
 		}
 		deleted?;
 		self.make_room( &link , Some( what ) , self.most )?;
@@ -207,19 +212,21 @@ impl Runner for FirecrackerRunner {
 }
 
 impl FirecrackerRunner {
-	/// `folder` has the sockets. The runner has to be built from the same commit. The code of
+	/// `folder` has the sockets. The runner has to be built from the same commit, and gets the
+	/// pass that the socket for lambdas wants. The code of
 	/// versions that are not in `kept` is deleted, and so are the caches of other repos. Images
 	/// and caches may take `most` bytes.
 	#[ must_use ]
 	pub fn new(
 		folder: PathBuf ,
 		commit: &'static str ,
+		pass: Pass ,
 		kept: Kept ,
 		images: Arc<Images> ,
 		most: u64 ,
 	) -> Self {
 		let ( state , usage ) = ( Mutex::default() , Mutex::default() );
-		Self { folder , commit , kept: Mutex::new( kept ) , images , most , state , usage }
+		Self { folder , commit , pass , kept: Mutex::new( kept ) , images , most , state , usage }
 	}
 
 	/// Deletes caches, and then images of old versions, until the others fit. Those of the
@@ -290,7 +297,7 @@ impl FirecrackerRunner {
 	fn connect( &self ) -> Result<Link> {
 		let started = Instant::now();
 		let client = loop {
-			match Client::connect( &self.folder , self.commit ) {
+			match Client::connect( &self.folder , self.commit , &self.pass ) {
 				Ok( client ) => break client ,
 				Err( error ) if started.elapsed() > CONNECT_WAIT => {
 					return Err( error ).context( "the runner" );

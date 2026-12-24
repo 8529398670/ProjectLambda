@@ -12,6 +12,7 @@ use std::time::Duration;
 
 use anyhow::{ Context as _ , Result , bail };
 use jiff::tz::TimeZone;
+use link::Pass;
 use projectlambda::apps::Apps;
 use projectlambda::attached::{ self , Attached };
 use projectlambda::config::{ Hidden , RunnerKind };
@@ -279,9 +280,17 @@ fn serve() -> Result<()> {
 	let people = Arc::new( People::open( people_settings , database , keys )? );
 	let link = settings.data_dir.join( "link" );
 	let has_sandboxes = settings.sandboxes.runner == RunnerKind::Firecracker;
+	let pass = Pass::random()?;
 	let runner: Arc<dyn Runner> = if has_sandboxes {
 		let images = Arc::new( Images::open( Arc::clone( &people ) , &kept.images )? );
-		Arc::new( FirecrackerRunner::new( link.clone() , COMMIT , kept , images , settings.images ) )
+		Arc::new( FirecrackerRunner::new(
+			link.clone() ,
+			COMMIT ,
+			pass.clone() ,
+			kept ,
+			images ,
+			settings.images ,
+		) )
 	} else {
 		Arc::new( ProcessRunner::default() )
 	};
@@ -318,7 +327,7 @@ fn serve() -> Result<()> {
 			if has_sandboxes {
 				let private = settings.sandboxes.private_addresses.clone();
 				let outside = Outside::new( Arc::clone( sandboxes.exits() ) , private );
-				ForLambdas::at_socket( &link , outside )
+				ForLambdas::at_socket( &link , pass , outside )
 			} else {
 				ForLambdas::at_port().await
 			}

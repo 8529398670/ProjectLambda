@@ -9,12 +9,15 @@
 pub mod client;
 pub mod frame;
 pub mod pack;
+mod pass;
 
 use std::collections::BTreeMap;
 use std::io::{ self , Read , Write };
 
 use serde::de::DeserializeOwned;
 use serde::{ Deserialize , Serialize };
+
+pub use self::pass::Pass;
 
 /// In the folder that the host and the runner share. The runner listens on it.
 pub const RUNNER_SOCKET: &str = "runner.sock";
@@ -36,12 +39,13 @@ pub const LINE_LIMIT: u64 = 64 * 1024;
 #[ serde( tag = "open" , rename_all = "snake_case" ) ]
 pub enum Open {
 	/// Requests and their answers, one a line. There is only one such connection, and
-	/// every virtual machine ends with it. The first answer has the number 0.
-	Control { commit: String } ,
+	/// every virtual machine ends with it. The first answer has the number 0. For as long as it
+	/// lasts, each connection below, and each one to the host, needs its pass.
+	Control { commit: String , pass: Pass } ,
 	/// Frames to and from one virtual machine, which ends with this connection.
-	Sandbox { id: String } ,
+	Sandbox { id: String , pass: Pass } ,
 	/// A tar file of this many bytes, to make a disk from. One `Reply` comes back.
-	Files { id: String , size: u64 } ,
+	Files { id: String , size: u64 , pass: Pass } ,
 	/// Whether the runner works. One `Reply` comes back.
 	Health ,
 }
@@ -52,6 +56,8 @@ pub struct Arrived {
 	/// The sandbox it comes from. The runner knows it, and the lambda has no say in it.
 	pub from: String ,
 	pub to: Door ,
+	/// The one of the control connection.
+	pub pass: Pass ,
 }
 
 #[ derive( Clone , Copy , Debug , PartialEq , Eq , Serialize , Deserialize ) ]
@@ -233,10 +239,11 @@ mod tests {
 	#[ test ]
 	fn lines_read_as_they_are_in_the_plan() {
 		let mut out = Vec::new();
-		send( &mut out , &Open::Sandbox { id: "a-1".to_owned() } ).unwrap();
-		send( &mut out , &Arrived { from: "a-1".to_owned() , to: Door::Outside } ).unwrap();
-		let wanted =
-			"{\"open\":\"sandbox\",\"id\":\"a-1\"}\n{\"from\":\"a-1\",\"to\":\"outside\"}\n";
+		let pass: Pass = serde_json::from_str( "\"ab12\"" ).unwrap();
+		send( &mut out , &Open::Sandbox { id: "a-1".to_owned() , pass: pass.clone() } ).unwrap();
+		send( &mut out , &Arrived { from: "a-1".to_owned() , to: Door::Outside , pass } ).unwrap();
+		let wanted = "{\"open\":\"sandbox\",\"id\":\"a-1\",\"pass\":\"ab12\"}\n\
+			{\"from\":\"a-1\",\"to\":\"outside\",\"pass\":\"ab12\"}\n";
 		assert_eq!( String::from_utf8( out ).unwrap() , wanted );
 	}
 

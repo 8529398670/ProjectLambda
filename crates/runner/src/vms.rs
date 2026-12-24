@@ -3,6 +3,7 @@
 
 use std::collections::HashMap;
 use std::fs::{ self , DirBuilder };
+use std::io;
 use std::os::unix::fs::DirBuilderExt as _;
 use std::path::{ Path , PathBuf };
 use std::process::Stdio;
@@ -11,8 +12,8 @@ use std::time::Duration;
 
 use anyhow::{ Context as _ , Result , ensure };
 use link::{
-	Arrived , Door , FRAMES_PORT , Finished , HOST_PORT , HOST_SOCKET , OUTSIDE_PORT , Running , Start ,
-	Usage , is_id ,
+	Arrived , Door , FRAMES_PORT , Finished , HOST_PORT , HOST_SOCKET , OUTSIDE_PORT , Pass , Running ,
+	Start , Usage , is_id ,
 };
 use rustix::process::{ Pid , setpriority_process };
 use serde_json::json;
@@ -24,10 +25,14 @@ use tokio::sync::{ Semaphore , oneshot , watch };
 use tokio::task::JoinSet;
 use tokio::time::sleep;
 
+use crate::confine::Wall;
 use crate::disks::{ Disks , Scratch };
 
 /// How many connections one machine can have through each door.
 const CONNECTIONS: usize = 64;
+
+/// The device that Firecracker needs besides its own files.
+const KVM: &str = "/dev/kvm";
 
 /// How far builds stand behind everything else that wants a processor.
 const BUILD_PRIORITY: i32 = 10;
@@ -100,12 +105,12 @@ impl Machines {
 	}
 
 	/// Starts a machine. It ends by itself, by `stop`, when its time is up, or with the
-	/// host's connection.
+	/// host's connection. What it sends to the host goes there with `pass`.
 	///
 	/// # Errors
 	///
 	/// Something is wrong with what was asked for, or with the runner.
-	pub async fn start( self: &Arc<Self> , what: &Start ) -> Result<()> {
+	pub async fn start( self: &Arc<Self> , what: &Start , pass: &Pass ) -> Result<()> {
 		ensure!( is_id( &what.id ) , "{:?} cannot be the ID of a sandbox" , what.id );
 		ensure!( !self.running().contains_key( &what.id ) , "{} is running already" , what.id );
 		let folder = Folder::make( self.sockets.join( &what.id ) )?;
@@ -120,9 +125,14 @@ impl Machines {
 		let root =
 			what.root.as_ref().map_or_else( || Ok( usual.clone() ) , |id| self.disks.find( id ) )?;
 		let mut drives = vec![ drive( "root" , &root , true ) ];
+		// The files Firecracker may touch, besides the parts that every machine reads.
+		let mut reads = vec![ root.clone() ];
+		let mut writes = Vec::new();
 		if let Some( code ) = &what.code {
 			let name = if what.build.is_some() { "context" } else { "code" };
-			drives.push( drive( name , &self.disks.find( code )? , true ) );
+			let path = self.disks.find( code )?;
+			drives.push( drive( name , &path , true ) );
+			reads.push( path );
 		}
 		let mut build = None;
 		if let Some( link::Build { cache , disk } ) = &what.build {
@@ -130,12 +140,15 @@ impl Machines {
 			let out = self.disks.out( &what.id , *disk )?;
 			drives.push( drive( "cache" , cache.path() , false ) );
 			drives.push( drive( "out" , out.path() , false ) );
+			writes.push( cache.path().to_owned() );
+			writes.push( out.path().to_owned() );
 			build = Some( BuildDisks { cache , out } );
 		}
 		let mut scratch = None;
 		if what.scratch > 0 {
 			let disk = self.disks.scratch( &what.id , what.scratch ).await?;
 			drives.push( drive( "scratch" , disk.path() , false ) );
+			writes.push( disk.path().to_owned() );
 			scratch = Some( disk );
 		}
 		// They are /dev/vda, /dev/vdb and so on, in this order.
@@ -158,16 +171,27 @@ impl Machines {
 
 		let ( reader , writer ) = std::io::pipe()?;
 		let words = pipe::Receiver::from_owned_fd( reader.into() )?;
-		let mut child = Command::new( &self.parts.firecracker )
+		let mut command = std::process::Command::new( &self.parts.firecracker );
+		command
 			.args( [ "--no-api" , "--config-file" ] )
 			.arg( &file )
 			.env_clear()
 			.stdin( Stdio::null() )
-			.stdout( writer.try_clone()? )
-			.stderr( writer )
-			.kill_on_drop( true )
-			.spawn()
-			.context( "firecracker" )?;
+			.stdout( Stdio::from( writer.try_clone()? ) )
+			.stderr( Stdio::from( writer ) );
+		// Even one that breaks out of its machine can open only these files.
+		let Parts { firecracker , kernel , start , .. } = &self.parts;
+		reads.extend( [ kernel.clone() , start.clone() ] );
+		let wall = Wall {
+			own: vec![ folder.0.clone() ] ,
+			reads ,
+			writes ,
+			runs: vec![ firecracker.clone() ] ,
+			devices: vec![ KVM.into() ] ,
+		};
+		wall.around( &mut command )?;
+		let mut child =
+			Command::from( command ).kill_on_drop( true ).spawn().context( "firecracker" )?;
 		let process = child.id().context( "a new process has no number" )?;
 		// If the container runs out of memory, a machine goes and not the runner.
 		if let Err( error ) = fs::write( format!( "/proc/{process}/oom_score_adj" ) , "900" ) {
@@ -190,14 +214,15 @@ impl Machines {
 
 		let mut work = JoinSet::new();
 		for ( listener , door ) in [ ( host , Door::Host ) , ( outside , Door::Outside ) ] {
-			let line = Arrived { from: what.id.clone() , to: door };
-			work.spawn( pass_on( listener , line , self.link.join( HOST_SOCKET ) ) );
+			let line = Arrived { from: what.id.clone() , to: door , pass: pass.clone() };
+			work.spawn( pass_on( listener , process , line , self.link.join( HOST_SOCKET ) ) );
 		}
 		let ( all , id , longest ) =
 			( Arc::clone( self ) , what.id.clone() , Duration::from_secs( what.longest ) );
 		tokio::spawn( async move {
 			let why =
-				wait_for_end( &mut child , words , frames , host_arrives , ending , longest ).await;
+				wait_for_end( &mut child , process , words , frames , host_arrives , ending , longest )
+					.await;
 			if let Some( why ) = why {
 				eprintln!( "[machine] {id} {why}" );
 			}
@@ -294,6 +319,7 @@ fn drive( name: &str , path: &Path , read_only: bool ) -> serde_json::Value {
 /// machine. Gives a line for the log if that is not how it should end.
 async fn wait_for_end(
 	child: &mut Child ,
+	process: u32 ,
 	mut words: pipe::Receiver ,
 	frames: UnixListener ,
 	host: oneshot::Receiver<BufReader<UnixStream>> ,
@@ -311,12 +337,12 @@ async fn wait_for_end(
 			}
 		};
 		let joined = async {
-			let machine = frames.accept();
+			let machine = accept_from( &frames , process );
 			let ( machine , host ) = tokio::join!( machine , host );
 			// Only the first connection is the first program's. Nothing in the machine can
 			// open another one.
 			drop( frames );
-			if let ( Ok( ( machine , _ ) ) , Ok( host ) ) = ( machine , host ) {
+			if let ( Ok( machine ) , Ok( host ) ) = ( machine , host ) {
 				splice( machine , host ).await;
 			}
 		};
@@ -341,9 +367,22 @@ async fn splice( machine: UnixStream , host: BufReader<UnixStream> ) {
 	}
 }
 
+/// Waits for the next connection from this process. All machines have the same user, so one that
+/// broke out could connect here too, and is turned away.
+async fn accept_from( listener: &UnixListener , process: u32 ) -> io::Result<UnixStream> {
+	loop {
+		let ( connection , _ ) = listener.accept().await?;
+		let from = connection.peer_cred()?.pid().and_then( |from| u32::try_from( from ).ok() );
+		if from == Some( process ) {
+			return Ok( connection );
+		}
+		eprintln!( "[error] process {from:?} came to the socket of machine process {process}" );
+	}
+}
+
 /// Takes the connections that a machine opens to one door, and passes each on to
 /// the host with a line that says where it comes from.
-async fn pass_on( listener: UnixListener , line: Arrived , host: PathBuf ) {
+async fn pass_on( listener: UnixListener , process: u32 , line: Arrived , host: PathBuf ) {
 	let mut first = serde_json::to_vec( &line ).unwrap_or_default();
 	first.push( b'\n' );
 	let ( first , host ) = ( Arc::new( first ) , Arc::new( host ) );
@@ -353,7 +392,7 @@ async fn pass_on( listener: UnixListener , line: Arrived , host: PathBuf ) {
 	loop {
 		let Ok( place ) = Arc::clone( &room ).acquire_owned().await else { return };
 		while open.try_join_next().is_some() {}
-		let Ok( ( mut machine , _ ) ) = listener.accept().await else {
+		let Ok( mut machine ) = accept_from( &listener , process ).await else {
 			sleep( Duration::from_millis( 100 ) ).await;
 			continue;
 		};

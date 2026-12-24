@@ -16,10 +16,13 @@ use std::time::Duration;
 
 use anyhow::{ Context as _ , Result , bail , ensure };
 use link::{ Disk , is_id };
+use rustix::fs::{ CWD , RenameFlags , renameat_with };
 use tokio::io::{ AsyncRead , AsyncReadExt as _ , AsyncWriteExt as _ };
 use tokio::process::Command;
 use tokio::sync::Semaphore;
 use tokio::time::timeout;
+
+use crate::confine::Wall;
 
 /// How many are made at the same time.
 const AT_ONCE: usize = 2;
@@ -90,12 +93,12 @@ impl Disks {
 		Ok( self.disks.join( format!( "{id}.{CODE}" ) ) )
 	}
 
-	/// Makes a disk from a tar file of `size` bytes. One with the same ID stays until
-	/// the new one is whole.
+	/// Makes a disk from a tar file of `size` bytes. It never takes the place of another one,
+	/// so what a version runs is the same for as long as the version is there.
 	///
 	/// # Errors
 	///
-	/// The tar file is broken or cut short, or the machine's disk is full.
+	/// There is one with this ID, the tar file is broken or cut short, or the machine's disk is full.
 	pub async fn make( &self , id: &str , from: impl AsyncRead + Unpin , size: u64 ) -> Result<()> {
 		self.make_for( id , from , size , Owner::Root ).await
 	}
@@ -124,6 +127,7 @@ impl Disks {
 	) -> Result<()> {
 		let path = self.path( id )?;
 		let _turn = self.making.acquire().await?;
+		ensure!( !path.exists() , "there is a disk {id} already" );
 		let part = path.with_extension( "part" );
 		let made = timeout( LONGEST , pack( &part , from , size , owner ) ).await;
 		let made = made.unwrap_or_else( |_| bail!( "a disk took too long to make" ) );
@@ -131,7 +135,11 @@ impl Disks {
 			let _ = fs::remove_file( &part );
 		}
 		made?;
-		fs::rename( &part , &path )?;
+		// Another one can have been made meanwhile.
+		if let Err( error ) = renameat_with( CWD , &part , CWD , &path , RenameFlags::NOREPLACE ) {
+			let _ = fs::remove_file( &part );
+			return Err( error ).with_context( || format!( "the disk {id}" ) );
+		}
 		Ok( () )
 	}
 
@@ -292,19 +300,29 @@ async fn pack( to: &Path , from: impl AsyncRead + Unpin , size: u64 , owner: Own
 	};
 	// The limit is in blocks of 512 bytes.
 	let most = ( size + size / 8 + SPARE ) / 512;
-	let mut child = Command::new( "sh" )
+	// It can write to this file only, and not make another one. It reads what a build made, so it
+	// is behind a wall too.
+	File::create_new( to )?;
+	let wall = Wall {
+		writes: vec![ to.to_owned() ] ,
+		runs: [ "/bin" , "/lib" , "/usr" ].map( PathBuf::from ).to_vec() ,
+		..Wall::default()
+	};
+	let mut command = std::process::Command::new( "/bin/sh" );
+	command
+		.env_clear()
+		.env( "PATH" , "/usr/bin:/bin" )
 		.args( [ "-c" , "ulimit -f \"$0\" && exec sqfstar \"$@\"" ] )
 		.arg( most.to_string() )
-		.args( [ "-quiet" , "-no-progress" , "-no-xattrs" ] )
+		.args( [ "-force" , "-quiet" , "-no-progress" , "-no-xattrs" ] )
 		.args( owners )
 		.args( [ "-comp" , "zstd" , "-Xcompression-level" , "3" , "-processors" , "1" , "-mem" , "64M" ] )
 		.arg( to )
 		.stdin( Stdio::piped() )
 		.stdout( Stdio::null() )
-		.stderr( Stdio::piped() )
-		.kill_on_drop( true )
-		.spawn()
-		.context( "sqfstar" )?;
+		.stderr( Stdio::piped() );
+	wall.around( &mut command )?;
+	let mut child = Command::from( command ).kill_on_drop( true ).spawn().context( "sqfstar" )?;
 	let mut stdin = child.stdin.take().context( "no stdin" )?;
 	let feed = async {
 		let copied = tokio::io::copy( &mut from.take( size ) , &mut stdin ).await;

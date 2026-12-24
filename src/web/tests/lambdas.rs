@@ -326,8 +326,13 @@ fn a_key_from_another_sandbox() {
 	let page = Page::open();
 	let folder = tempfile::TempDir::new().unwrap();
 	let _inside = runtime().enter();
-	let door =
-		ForLambdas::at_socket( folder.path() , Outside::new( Arc::default() , Vec::new() ) ).unwrap();
+	let pass = link::Pass::random().unwrap();
+	let door = ForLambdas::at_socket(
+		folder.path() ,
+		pass.clone() ,
+		Outside::new( Arc::default() , Vec::new() ) ,
+	)
+	.unwrap();
 	runtime().spawn( serve_lambdas(
 		door ,
 		page.host.dispatcher.clone() ,
@@ -345,7 +350,7 @@ fn a_key_from_another_sandbox() {
 		let bearer = format!( "Bearer {}" , &*key.reveal() );
 		let headers = [ ( "Content-Type" , "application/json" ) , ( "Authorization" , &*bearer ) ];
 		let body = json!( { "verb": "host.describe" } ).to_string();
-		send_from( from , &socket , "POST" , "/_host/api" , &headers , body.as_bytes() ).code()
+		send_from( from , &pass , &socket , "POST" , "/_host/api" , &headers , body.as_bytes() ).code()
 	};
 	assert_eq!( ask( own ) , "" );
 	assert_eq!( ask( other ) , "key_expired" );

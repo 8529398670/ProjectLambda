@@ -45,12 +45,13 @@ Tested on the first machine on Dec 17, 2026, with Firecracker 1.18.0 and a 6.1 g
 
 #### Around the VM
 
-Firecracker’s [jailer](https://github.com/firecracker-microvm/firecracker/blob/main/docs/jailer.md) sets up its own walls, and needs extra permissions to do it. In Docker the container already is that wall, so the jailer is not used there, and the container keeps no permissions beyond `/dev/kvm`:
+Firecracker’s [jailer](https://github.com/firecracker-microvm/firecracker/blob/main/docs/jailer.md) sets up its own walls, and needs extra permissions to do it. In Docker the container already is that wall, so the jailer is not used there, and the container keeps no permissions beyond `/dev/kvm`. Inside it, each Firecracker process gets a smaller wall of its own from the kernel, with Landlock, which needs no permissions:
 
 - **Two containers**: the host runs in one, and the VMs in another, the **runner**. They share only a folder with two sockets, one for each direction. The VM disks are in a folder that only the runner opens. `secret.key`, the `config.yaml` files and the databases are never in the runner’s container, and only it has `/dev/kvm`.
 - **Public sites are apart from both.** A third container [serves them](21-outside-services.md#the-site-server). It shares one folder with the host, which it can only read, and nothing with the runner.
 - **What the runner has**: every capability dropped, no new privileges, a read-only disk, a normal user, and no network. Traffic goes over the socket to the egress proxy, which runs beside the host. Firecracker’s own filter on system calls stays on, as it is by default.
-- **If code ever broke out of its VM**, it would be in a container with no keys, no network and no way to the live apps. It could still reach the other VMs that are running at that moment. The jailer would stop that too, so bare metal uses it.
+- **What each Firecracker process has**: Landlock lets it open only its own folder, its own disks, the parts that every VM starts from, and `/dev/kvm`. It cannot send a signal to another process. On a kernel without Landlock the VMs start without this wall, and the runner’s log has a warning each time the runner starts. The program that makes disks from the files of a build has such a wall too, and can write only the one disk.
+- **If code ever broke out of its VM**, it would be in a container with no keys, no network and no way to the live apps, and could not open the disks of other VMs. It could still connect to the sockets of the link and of the other VMs, because Landlock has no rule for sockets with a path in the kernel used here. That gives it nothing: the link wants [the host’s pass](steps/3.md#the-link), and the socket of a VM takes only the process of that VM. What stays is the kernel itself, which the container shares with the machine.
 
 ### Building images
 

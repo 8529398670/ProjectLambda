@@ -17,7 +17,8 @@ use std::time::{ Duration , Instant , SystemTime , UNIX_EPOCH };
 use link::client::{ Client , Input , Machine , Said };
 use link::pack::pack;
 use link::{
-	Arrived , Build , Door , Ended , Finished , HOST_SOCKET , Open , RUNNER_SOCKET , Start , receive , send ,
+	Arrived , Build , Door , Ended , Finished , HOST_SOCKET , Open , Pass , RUNNER_SOCKET , Start , receive ,
+	send ,
 };
 use runner::{ COMMIT , LINK };
 use serde_json::{ Value , json };
@@ -119,11 +120,16 @@ fn middle( mut times: Vec<Duration> ) -> ( u128 , u128 ) {
 fn main() -> ExitCode {
 	let results = Results::default();
 	let link = Path::new( LINK );
+	let pass = Pass::random().unwrap();
 	try_connections( &results , link );
-	let client = Client::connect( link , COMMIT ).expect( "the runner" );
+	let client = Client::connect( link , COMMIT , &pass ).expect( "the runner" );
 	let only = std::env::args().nth( 1 );
 	if only.as_deref() == Some( "builds" ) {
 		try_builds( &results , &client );
+		return results.end();
+	}
+	if only.as_deref() == Some( "intruder" ) {
+		try_intruder( &results , &client , link , &pass );
 		return results.end();
 	}
 	make_disks( &results , &client );
@@ -136,7 +142,7 @@ fn main() -> ExitCode {
 	thread::scope( |all| {
 		all.spawn( || try_walls( &results , &client ) );
 		all.spawn( || try_ends( &results , &client ) );
-		all.spawn( || try_host( &results , &client , link ) );
+		all.spawn( || try_host( &results , &client , link , &pass ) );
 		all.spawn( || try_scratch( &results , &client ) );
 	} );
 	try_greed( &results , &client );
@@ -146,14 +152,15 @@ fn main() -> ExitCode {
 
 /// Who gets a control connection, and what the runner makes of nonsense.
 fn try_connections( results: &Results , link: &Path ) {
-	let other = Client::connect( link , "another" ).err().map( |error| error.to_string() );
+	let pass = Pass::random().unwrap();
+	let other = Client::connect( link , "another" , &pass ).err().map( |error| error.to_string() );
 	results.check( "another commit is refused" , other.is_some() , format!( "{other:?}" ) );
 	// The runner lets go of that one in its own time.
 	let first = ( 0..50 ).find_map( |_| {
 		thread::sleep( Duration::from_millis( 20 ) );
-		Client::connect( link , COMMIT ).ok()
+		Client::connect( link , COMMIT , &pass ).ok()
 	} );
-	let second = Client::connect( link , COMMIT ).err().map( |error| error.to_string() );
+	let second = Client::connect( link , COMMIT , &pass ).err().map( |error| error.to_string() );
 	results.check(
 		"a second host is refused" ,
 		first.is_some() && second.is_some() ,
@@ -168,9 +175,20 @@ fn try_connections( results: &Results , link: &Path ) {
 		let _ = connection.read_to_end( &mut rest );
 		results.check( "nonsense is refused" , rest.is_empty() , rest.len() );
 	}
+	let other = Pass::random().unwrap();
+	for open in [
+		Open::Sandbox { id: "a".to_owned() , pass: other.clone() } ,
+		Open::Files { id: "a".to_owned() , size: 0 , pass: other } ,
+	] {
+		let mut connection = UnixStream::connect( link.join( RUNNER_SOCKET ) ).unwrap();
+		send( &mut connection , &open ).unwrap();
+		let mut rest = Vec::new();
+		let _ = connection.read_to_end( &mut rest );
+		results.check( "another pass is refused" , rest.is_empty() , rest.len() );
+	}
 	drop( first );
 	for _ in 0..50 {
-		if Client::connect( link , COMMIT ).is_ok() {
+		if Client::connect( link , COMMIT , &pass ).is_ok() {
 			break;
 		}
 		thread::sleep( Duration::from_millis( 20 ) );
@@ -202,6 +220,8 @@ fn make_disks( results: &Results , client: &Client ) {
 	);
 	let path = client.make_disk( "../up" , &mut &tar[ .. ] , tar.len() as u64 );
 	results.check( "a disk with a path for a name is refused" , path.is_err() , format!( "{path:?}" ) );
+	let twice = client.make_disk( "echo" , &mut &tar[ .. ] , tar.len() as u64 );
+	results.check( "a disk is never replaced" , twice.is_err() , format!( "{twice:?}" ) );
 	let names: Vec<String> = client.disks().unwrap().into_iter().map( |disk| disk.id ).collect();
 	results.check( "the disks" , names == [ "ask-host" , "echo" , "greedy" , "look" ] , names.join( " " ) );
 	let none = client
@@ -252,6 +272,67 @@ fn try_speed( results: &Results , client: &Client ) {
 		half < 40 ,
 		format!( "{half} ms, at most {most} ms" ) ,
 	);
+}
+
+/// What a process gets that is in the place of Firecracker: examples/intruder.rs, which the runner
+/// starts here as it starts every machine.
+fn try_intruder( results: &Results , client: &Client , link: &Path , pass: &Pass ) {
+	let path = link.join( HOST_SOCKET );
+	let _ = fs::remove_file( &path );
+	let listener = UnixListener::bind( &path ).unwrap();
+	fs::set_permissions( &path , fs::Permissions::from_mode( 0o666 ) ).unwrap();
+	let seen: Arc<Mutex<Vec<Arrived>>> = Arc::default();
+	let kept = Arc::clone( &seen );
+	thread::spawn( move || {
+		for mut connection in listener.incoming().flatten() {
+			// Without a pass it is no line that the host takes.
+			if let Ok( arrived ) = receive( &mut connection ) {
+				kept.lock().unwrap().push( arrived );
+			}
+		}
+	} );
+	let tar = pack( Path::new( "/apps/tests/lambdas/echo" ) ).unwrap();
+	for id in [ "own" , "other" ] {
+		client.make_disk( id , &mut &tar[ .. ] , tar.len() as u64 ).unwrap();
+	}
+	// Earlier tests have left some too.
+	let before = client.disks().unwrap();
+	let mut neighbour = machine( "neighbour" , "other" );
+	neighbour.scratch = 10 * MB;
+	let ( _neighbour , _input ) = begin( client , &neighbour );
+	let mut start = machine( "intruder" , "own" );
+	start.scratch = 10 * MB;
+	let run = call( client , &start , b"" );
+	let said = run.json();
+	let Some( tried ) = said.as_object().filter( |tried| tried.len() > 10 ) else {
+		return results.check( "an intruder" , false , said );
+	};
+	for ( what , how ) in tried {
+		let how = how.as_str().unwrap_or_default();
+		// Something that is not there would be refused too, and show nothing.
+		let refused = [ "denied" , "not permitted" , "closed without" , "reset" , "Broken pipe" ];
+		let is_own = what.starts_with( "its own" );
+		let good =
+			if is_own { how == "worked" } else { refused.iter().any( |word| how.contains( word ) ) };
+		results.check( &format!( "an intruder, {what}" ) , good , how );
+	}
+	thread::sleep( Duration::from_millis( 200 ) );
+	let seen = seen.lock().unwrap();
+	let right = seen.iter().all( |one| one.from == "intruder" && one.pass == *pass );
+	results.check(
+		"the host knows it as itself only" ,
+		right && seen.len() == 1 ,
+		format!( "{seen:?}" ) ,
+	);
+	let there = client.usage().unwrap().sandboxes.iter().any( |one| one.id == "neighbour" );
+	results.check( "its neighbour is still there" , there , there );
+	let after = client.disks().unwrap();
+	results.check( "the disks are the same" , before == after , format!( "{} disks" , after.len() ) );
+	client.stop( "neighbour" ).unwrap();
+	for id in [ "own" , "other" ] {
+		client.delete_disk( id ).unwrap();
+	}
+	fs::remove_file( path ).unwrap();
 }
 
 /// What a lambda sees of its machine, and what it cannot reach.
@@ -365,7 +446,7 @@ fn try_ends( results: &Results , client: &Client ) {
 }
 
 /// A lambda that asks the host, which knows from which machine that comes.
-fn try_host( results: &Results , client: &Client , link: &Path ) {
+fn try_host( results: &Results , client: &Client , link: &Path , pass: &Pass ) {
 	let path = link.join( HOST_SOCKET );
 	let _ = fs::remove_file( &path );
 	let listener = UnixListener::bind( &path ).unwrap();
@@ -386,8 +467,10 @@ fn try_host( results: &Results , client: &Client , link: &Path ) {
 		run.json() ,
 	);
 	let seen = seen.lock().unwrap();
-	let good =
-		seen.len() == 2 && seen.iter().all( |one| one.from == "asker" && one.to == Door::Host );
+	let good = seen.len() == 2
+		&& seen
+			.iter()
+			.all( |one| one.from == "asker" && one.to == Door::Host && one.pass == *pass );
 	results.check( "the host knows who asks" , good , format!( "{seen:?}" ) );
 	fs::remove_file( path ).unwrap();
 }
@@ -687,6 +770,7 @@ fn cache_of( name: &str ) -> u64 {
 
 /// No machine stays when the host goes.
 fn try_end_of_host( results: &Results , client: Client , link: &Path ) {
+	let pass = Pass::random().unwrap();
 	let mut start = machine( "left-1" , "greedy" );
 	start.scratch = 10 * MB;
 	let ( mut first , _one ) = begin( &client , &start );
@@ -706,7 +790,7 @@ fn try_end_of_host( results: &Results , client: Client , link: &Path ) {
 	);
 	let mut again = None;
 	while again.is_none() && began.elapsed() < Duration::from_secs( 5 ) {
-		again = Client::connect( link , COMMIT ).ok();
+		again = Client::connect( link , COMMIT , &pass ).ok();
 		thread::sleep( Duration::from_millis( 20 ) );
 	}
 	let usage = again.as_ref().map( |client| client.usage().unwrap() );
@@ -715,7 +799,7 @@ fn try_end_of_host( results: &Results , client: Client , link: &Path ) {
 	results.check( "nothing is left" , good , format!( "{usage:?}, {left} scratch disks" ) );
 	// A connection to a machine that is gone is closed.
 	let mut late = UnixStream::connect( link.join( RUNNER_SOCKET ) ).unwrap();
-	send( &mut late , &Open::Sandbox { id: "left-1".to_owned() } ).unwrap();
+	send( &mut late , &Open::Sandbox { id: "left-1".to_owned() , pass } ).unwrap();
 	let rest = io::copy( &mut late , &mut io::sink() );
 	results.check( "a connection to it is closed" , matches!( rest , Ok( 0 ) ) , format!( "{rest:?}" ) );
 }
