@@ -9,7 +9,7 @@ use serde_json::{ Value , json };
 use tempfile::TempDir;
 
 use super::line::with_key;
-use super::sign_in::{ Browser , finish };
+use super::sign_in::{ Browser , finish , secret_of };
 use super::{ HOME , Host , Setup };
 use crate::store::{ JOB_DATA , JOBS };
 
@@ -260,6 +260,40 @@ fn who_sees_a_job() {
 			assert_eq!( code( &page.send_with( key , &request ) ) , "no_job" , "{verb} {id}" );
 		}
 	}
+	// The Jobs screen has all of them, and only for the one who started them.
+	let id = *page.host.people.instance_names().values().next().unwrap();
+	let link = page.host.people.add_test_person( id , "Kim" );
+	let other = Browser::signed_in_with( &page.host , secret_of( &link.address ) );
+	let screen = |browser: &Browser , verb: &str , input: &Value| {
+		browser.send( &page.host , HOME , verb , input ).envelope()
+	};
+	let mut seen = Vec::new();
+	let mut cursor = json!( "" );
+	loop {
+		let input = json!( { "limit": 2 , "cursor": cursor } );
+		let mut part = screen( &page.browser , "jobs.list" , &input )[ "result" ].take();
+		for job in part[ "items" ].as_array().unwrap() {
+			assert_eq!(
+				( &job[ "page" ] , &job[ "instance" ][ "id" ] ) ,
+				( &json!( "test/pages/start" ) , &json!( id ) )
+			);
+			seen.push( job[ "id" ].as_str().unwrap().to_owned() );
+		}
+		cursor = part[ "next" ].take();
+		if cursor == "" {
+			break;
+		}
+	}
+	assert_eq!( seen , all );
+	let none = screen( &other , "jobs.list" , &json!( {} ) );
+	assert_eq!( none[ "result" ][ "items" ] , json!( [] ) );
+	for verb in [ "jobs.result" , "jobs.log" , "jobs.cancel" ] {
+		let refused = screen( &other , verb , &json!( { "id": deaf } ) );
+		assert_eq!( code( &refused ) , "no_job" , "{verb}" );
+	}
+	assert_eq!( code( &screen( &other , "jobs.list" , &json!( { "cursor": deaf } ) ) ) , "no_job" );
+	assert_eq!( code( &screen( &page.browser , "jobs.log" , &json!( { "id": deaf } ) ) ) , "" );
+
 	assert_eq!( code( &page.of_job( "lambdas.follow" , &ids[ 0 ] ) ) , "not_supported" );
 	assert_eq!( code( &page.of_job( "lambdas.result" , &deaf ) ) , "still_running" );
 	page.of_job( "lambdas.cancel" , &deaf );

@@ -5,9 +5,11 @@
 //! always ends.
 
 use std::sync::{ Arc , MutexGuard };
-use std::time::Instant;
+use std::time::{ Duration , Instant };
 
-use super::{ Ask , Given , Load , NoSandbox , Room , Sandboxes , State };
+use jiff::Timestamp;
+
+use super::{ Ask , Given , Load , NoSandbox , Room , Sandboxes , State , What };
 use crate::encryption::Uuid;
 use crate::room::Place;
 
@@ -51,6 +53,12 @@ pub( super ) struct Running {
 	pub load: Load ,
 	/// How many of its own calls it waits for.
 	pub waits: usize ,
+	/// Since when it waits for any, and how long it did before that.
+	pub paused: Option<Instant> ,
+	pub nested: Duration ,
+	/// What runs, and since when.
+	pub what: Arc<What> ,
+	pub since: Timestamp ,
 }
 
 /// Leaves the call above out of the limits until this goes.
@@ -124,6 +132,7 @@ impl State {
 		call.waits += 1;
 		let ( account , load , waits ) = ( call.account , call.load , call.waits );
 		if waits == 1 {
+			call.paused = Some( Instant::now() );
 			self.unload( account , load );
 		}
 		true
@@ -136,6 +145,7 @@ impl State {
 		call.waits -= 1;
 		let ( account , load , waits ) = ( call.account , call.load , call.waits );
 		if waits == 0 {
+			call.nested += call.paused.take().map_or( Duration::ZERO , |since| since.elapsed() );
 			self.load( account , load );
 		}
 	}

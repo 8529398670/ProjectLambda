@@ -1,0 +1,136 @@
+# Pages
+
+A page is a folder in `pages/` with an `index.html`. Its name has lowercase letters, digits, `-` and `_`. The host serves the files as they are. There is no build step, and none should be added.
+
+```
+pages/notes/
+  index.html
+  app.js          a module, so that errors in the log say where they came from
+  style.css
+  language.yaml   every text
+  config.yaml     what the page may use
+  vendor/         code of others, with its license named in the README
+```
+
+It runs in a locked frame inside the host's shell, which draws the bar with the app's name, the way home and the account. A page draws none of that.
+
+## What does not work in the frame
+
+| Not | But |
+| --- | --- |
+| A script inside the HTML, `onclick=`, `style=`, `<style>`, `eval`, `innerHTML` with styles | A file of its own. In a script, `element.style.width = …` is fine |
+| Scripts from another site | A copy in `vendor/` |
+| `localStorage`, IndexedDB, cookies, service workers | Docs, the view, or a variable |
+| `alert`, `confirm`, `prompt` | `host.say`, `host.ask`, `host.askText` |
+| A download link | `host.saveFile` |
+| `fetch` to the host | The functions of `host` |
+| `location`, `history.pushState` | `host.go` and `host.on( "view" , … )` |
+
+Links to other sites are normal `<a href>` and open in a new tab. Choosing a file with `<input type="file">` and dropping one work as usual.
+
+## The start
+
+```html
+<link rel="stylesheet" href="/_host/lib/host.css">
+<link rel="stylesheet" href="style.css">
+<script src="/_host/lib/host.js"></script>
+<script type="module" src="app.js"></script>
+```
+
+```js
+await host.ready;
+host.on( "view" , show );
+await show();
+```
+
+After `host.ready` there are `host.view` (such as `/note/k7`), `host.me` (`id`, `name`, `role`, `time_zone`), `host.app` and `host.instance`.
+
+## Docs
+
+A doc is `{ id , uuid , revision , created_at , changed_at , data }`, and what the app saved is in `data`.
+
+```js
+const { id } = await host.docs.create( "cards" , { title: "Milk" } );
+await host.docs.set( "cards" , id , { done: true } );              // only these fields
+await host.docs.addToNumber( "cards" , id , "count" , 1 );
+await host.docs.remove( "cards" , id , [ "due" ] );                // takes fields away
+await host.docs.delete( "cards" , id );
+const all = await host.docs.list( "cards" , { fields: [ "title" ] } );
+const { items , missing } = await host.docs.get( "cards" , [ id ] );
+await host.docs.batch( [                                           // all of them or none, also in several collections
+	{ verb: "docs.set" , input: { collection: "books" , id , fields: { page: 80 } } },
+	{ verb: "docs.create" , input: { collection: "readings" , data: { book: id , pages: 30 , read_on: "2026-12-20" } } },
+] );
+```
+
+- **`get` with one ID** throws `not_found` if there is no such doc. With a list, `missing` names those.
+- **An ID** has 1 to 128 of `A–Z a–z 0–9 . _ ~ -`. One of a deleted doc cannot be used again. With an ID that the page makes itself, a doc can be shown before the host has answered.
+- **A field inside another** is written as a path: `"/address/city"`.
+- **A doc has 1 MB at most, a batch 500 changes.** What gets larger is a file.
+- **`base_revision`** in the options makes a change fail with `changed` if someone else was first. Without it the last one wins, field by field, which is usually right.
+- **A day** is saved as `2026-12-20`, and a moment as `new Date().toISOString()`. Today for the person is `new Date().toLocaleDateString( "sv-SE" , { timeZone: host.me.time_zone } )`. Show a day or a month with `Intl.DateTimeFormat` and `timeZone: "UTC"`, or it can be the one before.
+- **Order**: for lists that people sort by hand, save a number and put a moved one halfway between its neighbors.
+
+`host.docs.query` finds, sorts, counts and adds up:
+
+```js
+const { items , next , count , totals } = await host.docs.query( "cards" , {
+	where: { and: [ { field: "list" , op: "in" , value: [ "todo" , "doing" ] } , { field: "done" , op: "is" , value: false , if_missing: false } ] },
+	search: { text: "oat milk" , fields: [ "title" , "note" ] },
+	sort: [ { field: "due" } , { field: "title" , descending: true } ],
+	limit: 50 , cursor: "" , count: true,
+	totals: { group_by: [ { field: "due" , by: "month" , time_zone: host.me.time_zone } ] , values: [ { field: "hours" , give: [ "sum" , "average" ] } ] },
+} );
+// totals: [ { group: [ "2026-12" ] , count: 7 , values: [ { field: "hours" , count: 6 , left_out: 1 , sum: 12.5 , average: 2.0833 } ] } ]
+```
+
+The groups come sorted, the smallest first, and `left_out` counts the docs without a number there. `by` can be `day`, `week`, `month` or `year`, and the field is then a date such as `2026-12-20` or a moment such as `created_at`.
+
+The conditions are `is`, `is_not`, `over`, `under`, `at_least`, `at_most`, `contains`, `starts_with`, `in` and `is_missing`, with `and` and `or` around them. Everything can be left out. Search does not care about case or accents. For end-to-end docs the browser does all of it itself, so it works the same and needs no index.
+
+## Files
+
+```js
+const file = await host.files.put( "videos" , docId , blob , { name , onProgress: ( { sent , size } ) => … } );
+const { blob , copy } = await host.files.get( file.id , { size: "small" } );   // or medium, or none for the original
+picture.src = URL.createObjectURL( blob );                                       // and revokeObjectURL when it is gone
+await host.saveFile( file.id , "Lecture.mp4" );                                  // right after a press
+```
+
+A new doc with a file is made first, and the file after it. If the file fails, say so and keep the form, and try only the file again, or delete the doc. `host.files.list( collection , docId )`, `rename( id , name )` and `delete( id )` do the rest. A file belongs to one doc and goes when that is deleted. It never changes. `saveFile` takes the ID of a file or a Blob, and a name. If making the Blob took more than a few seconds, the shell asks for one more press by itself. Of pictures the library makes a small copy (512 pixels) and a medium one (2048). An upload that broke off goes on when the person chooses the same file again.
+
+## Lambdas and jobs
+
+```js
+const docs = [ { collection: "cards" , where: { field: "list" , op: "is" , value: "todo" } , change: true } ];
+const result = await host.call( "lambdas/sort-list" , { by: "title" } , { docs } );
+
+const job = await host.start( "lambdas/find-slides" , {} , { docs: [ { collection: "videos" , ids: [ id ] , change: true } ] } );
+for await ( const event of host.follow( job ) ) if ( event.kind === "progress" ) show( event.done , event.text );
+const result = await host.result( job );                                         // waits, and throws the job's error
+
+const { items: [ last ] } = await host.jobs( { doc: { collection: "videos" , id } , limit: 1 } );
+```
+
+- **`docs` names what the lambda gets**: for each collection `ids`, `where`, or neither for all of it. `change` lets it change them and `create` lets it add others. Without `docs` it can read nothing that is end-to-end encrypted.
+- **While a job works on a doc, the page must not write to that doc.** That gives the doc a new key, and the job then gets `no_key`.
+- **After a reload**, find the job again with `host.jobs`. Its `state` is `waiting`, `running`, `finished`, `failed` or `cancelled`.
+- **A private job cannot go on after a restart of the host.** It fails with `keys_lost`, and its message says to start it again. Show the message and a button.
+
+## Errors
+
+Every function throws a `host.Error` with `code`, `status`, `source` (`host`, `lambda` or `browser`), `message` and `details`. Decide by `code`, never by `message`. The library has already tried again after what passes, so show it, keep what the person wrote, and offer a button. `unreachable` for a change can mean that it was made and only the answer got lost.
+
+## Texts
+
+`language.yaml` has groups of texts. An element with `data-i18n="list.add"` gets its text by itself, and `host.text( "list.counted" , { notes: 3 } )` gives one with `{notes}` filled in. A label for a button that has only an icon is set in the script, with `setAttribute( "aria-label" , host.text( … ) )`.
+
+## Look
+
+`host.css` is Bootstrap 5.3 with its icons (`<i class="bi bi-trash" aria-hidden="true">`) and the host's look. Use its classes (`btn btn-primary`, `form-control`, `card`, `alert`) and these variables, and no colors of your own unless the app is about them: `--host-text`, `--host-muted`, `--host-accent`, `--host-accent-text`, `--host-second`, `--host-background`, `--host-surface`, `--host-bar`, `--host-border`, `--host-danger`, `--host-radius`, `--host-shadow`.
+
+- **From 320 pixels wide**, with nothing that scrolls sideways. Give long words `overflow-wrap: anywhere`, and flex children `min-width: 0`.
+- **On a touch screen** a button is at least 44 pixels high, and text in a field at least 16 pixels, or an iPhone zooms in.
+- **A dialog of the page** is a `<dialog>` with `showModal()`, which keeps the focus inside.
+- **Every field has a `<label>`**, every button a text or an `aria-label`, and what appears by itself has `role="status"`, or `role="alert"` for an error.
+- **Works with the keyboard alone**, and what can be dragged can also be moved with a button.

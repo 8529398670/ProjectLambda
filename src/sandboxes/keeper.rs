@@ -84,6 +84,13 @@ impl Known {
 		*day = day.and( more );
 	}
 
+	pub fn dismiss( &mut self , advice: &str ) {
+		self.habit.dismiss( advice );
+		// So that it is saved.
+		let today = Timestamp::now().strftime( "%Y-%m-%d" ).to_string();
+		self.days.entry( today ).or_default();
+	}
+
 	/// How many should be ready now.
 	fn wanted( &self , now: Timestamp , settings: &super::Settings ) -> usize {
 		let least = usize::from( self.what.ready == Ready::Always );

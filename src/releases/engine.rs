@@ -3,7 +3,7 @@
 
 use std::collections::{ BTreeMap , HashMap , HashSet };
 use std::path::PathBuf;
-use std::sync::mpsc::{ SyncSender , sync_channel };
+use std::sync::mpsc::{ Receiver , RecvTimeoutError , SyncSender , sync_channel };
 use std::sync::{ Arc , Condvar , Mutex , MutexGuard , PoisonError };
 use std::thread::{ self , JoinHandle };
 use std::time::{ Duration , Instant };
@@ -26,7 +26,7 @@ use crate::encryption::Uuid;
 use crate::json::Json;
 use crate::lambdas::{ Lambdas , Tester };
 use crate::log;
-use crate::logs::Logs;
+use crate::logs::{ Line , Logs };
 use crate::names::is_plain;
 use crate::people::People;
 use crate::pieces::records::versions;
@@ -41,6 +41,10 @@ use crate::web::Files;
 const LONGEST_SLEEP: Duration = Duration::from_secs( 60 );
 /// How long it waits after an error of the host itself.
 const AFTER_ERROR: Duration = Duration::from_secs( 30 );
+
+/// How far back the log of a build is looked for, and how many lines of it are given.
+const LOGS_LAST: Duration = Duration::from_secs( 60 * 24 * 60 * 60 );
+const MOST_OF_LOG: usize = 2000;
 
 /// How long the end of the host waits for it.
 const LONGEST_END: Duration = Duration::from_secs( 5 );
@@ -350,16 +354,69 @@ impl Engine {
 	///
 	/// If the host stops before that.
 	pub fn order( &self , order: Order ) -> Result<Json> {
+		let answer = self.wish( order );
+		answer.recv().map_err( |_| anyhow!( "a wish of the owner was dropped" ) )
+	}
+
+	/// The same, but it does not wait longer than this. There is no answer then, and the thread
+	/// goes on.
+	///
+	/// # Errors
+	///
+	/// As `order`.
+	pub fn order_within( &self , order: Order , longest: Duration ) -> Result<Option<Json>> {
+		match self.wish( order ).recv_timeout( longest ) {
+			Ok( answer ) => Ok( Some( answer ) ) ,
+			Err( RecvTimeoutError::Timeout ) => Ok( None ) ,
+			Err( RecvTimeoutError::Disconnected ) => {
+				Err( anyhow!( "a wish of the owner was dropped" ) )
+			}
+		}
+	}
+
+	fn wish( &self , order: Order ) -> Receiver<Json> {
 		let ( reply , answer ) = sync_channel( 1 );
 		{
 			let mut inbox = lock( &self.inbox );
 			if inbox.is_stopped {
-				return Ok( problem( "the host stops" ) );
+				let _ = reply.try_send( problem( "the host stops" ) );
+				return answer;
 			}
 			inbox.orders.push( ( order , reply ) );
 		}
 		self.bell.notify_all();
-		answer.recv().map_err( |_| anyhow!( "a wish of the owner was dropped" ) )
+		answer
+	}
+
+	/// Why each repo cannot be read, if so, by its name.
+	#[ must_use ]
+	pub fn problems( &self ) -> BTreeMap<String , Option<String>> {
+		lock( &self.inbox ).problems.clone()
+	}
+
+	/// Whether the look that `ask` began is done.
+	#[ must_use ]
+	pub fn is_done( &self , asked: u64 ) -> bool {
+		lock( &self.inbox ).done >= asked
+	}
+
+	/// The parts of the host that it works with.
+	pub( crate ) fn host( &self ) -> &Host {
+		&self.host
+	}
+
+	pub( crate ) fn settings( &self ) -> &Settings {
+		&self.settings
+	}
+
+	/// What the build of a version said, and whether there was more.
+	///
+	/// # Errors
+	///
+	/// Those of the disk.
+	pub fn build_log( &self , lambda: Uuid , version: Uuid ) -> Result<( bool , Vec<Line> )> {
+		let since = Timestamp::now() - LOGS_LAST;
+		self.host.logs.of_request( ( &self.tester.instance , lambda ) , version , since , MOST_OF_LOG )
 	}
 
 	/// Has every repo looked at now. What this gives tells `status` which look is meant.
@@ -466,17 +523,28 @@ impl Engine {
 		if let Err( error ) = Repos::try_out( &self.settings.data_dir , repo ) {
 			return Ok( Err( format!( "{error:#}. Nothing was changed" ) ) );
 		}
+		self.change_repos( &[ ( &[ "repos" , name ] , Some( &New::Map( own ) ) ) ] )
+	}
+
+	/// Changes the settings of repos and takes them at once. What is wrong is in the inner
+	/// error.
+	///
+	/// # Errors
+	///
+	/// Those of the disk.
+	pub fn change_repos( &self , changes: &[ ( &[ &str ] , Option<&New> ) ] ) -> Result<Result<() , String>> {
 		let ( file , data ) = ( &self.host.config_file , &self.settings.data_dir );
-		if let Err( error ) =
-			config::write::change( file , data , &[ "repos" , name ] , Some( &New::Map( own ) ) )
-		{
+		if let Err( error ) = config::write::change_all( file , data , changes ) {
 			return Ok( Err( format!( "{error:#}" ) ) );
 		}
 		let ( settings , _ ) = config::load_file( file )?;
 		let mut inbox = lock( &self.inbox );
-		for repo in &settings.repos {
-			inbox.problems.entry( repo.name.clone() ).or_default();
-		}
+		let mut before = std::mem::take( &mut inbox.problems );
+		inbox.problems = settings
+			.repos
+			.iter()
+			.map( |repo| ( repo.name.clone() , before.remove( &repo.name ).flatten() ) )
+			.collect();
 		inbox.repos = Some( settings.repos );
 		self.bell.notify_all();
 		Ok( Ok( () ) )

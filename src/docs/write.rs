@@ -1,5 +1,6 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
+use std::time::Duration;
 
 use anyhow::Result;
 use base64::Engine as _;
@@ -29,6 +30,9 @@ const AROUND: u64 = 1024;
 
 /// How much the index entries of one call can take in memory, in bytes.
 const MOST_INDEXED: u64 = 4 * 1024 * 1024;
+
+/// When a change can go again that met one of the settings of its collection.
+const AFTER_SETTINGS: Duration = Duration::from_secs( 1 );
 
 /// One change that was asked for. All that can be checked without the database is
 /// checked.
@@ -419,14 +423,14 @@ impl Writer<'_> {
 			self.tx.put( DOC_INDEX , &place , &record )?;
 			let entry = record.open( meta.clone() )?;
 			self.indexed_size += entry.size();
-			self.indexed.push( ( collection.id , doc , Some( entry ) ) );
+			self.indexed.push( ( collection.stamp , doc , Some( entry ) ) );
 			if self.indexed_size > MOST_INDEXED {
 				self.unread.extend( self.indexed.drain( .. ).map( |( collection , .. )| collection ) );
 				self.indexed_size = 0;
 			}
 		}
 		if meta.deleted {
-			self.indexed.push( ( collection.id , doc , None ) );
+			self.indexed.push( ( collection.stamp , doc , None ) );
 		}
 		let body = write_object( data );
 		self.save_doc(
@@ -477,6 +481,10 @@ impl Writer<'_> {
 		meta: &mut Meta ,
 		body: &[ u8 ] ,
 	) -> Result<()> {
+		// The owner can have changed its settings or removed it while this call waited.
+		if !self.instance.collections.is_current( collection ) {
+			return Err( Failure::too_busy( AFTER_SETTINGS ).into() );
+		}
 		if meta.change > 0 {
 			self.tx.delete( DOC_CHANGES , &change_place( collection.id , meta.change ) )?;
 		}

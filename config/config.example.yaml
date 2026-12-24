@@ -77,6 +77,9 @@ logs:                       # what lambdas and pages write; past either limit th
   all: 1GB                  # the most of all together
 locks:
   last: 30s                 # how long a lock of a lambda lasts, unless it is renewed
+slow_lambdas:               # when the Logs screen says what would make a lambda faster
+  calls: 100                # it had this many calls in 7 days, 200 at most
+  time: 300ms               # and the usual one takes longer than this
 keeping:
   retry_keys: 24h           # how long the host knows the result of a request, so that a repeat does not run again
   uploads: 24h              # how long a file that was not sent to its end is kept, so that a page can go on

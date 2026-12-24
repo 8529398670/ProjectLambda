@@ -2,7 +2,6 @@
 //! requests that are made twice.
 
 use std::fs;
-use std::path::Path;
 use std::slice::from_ref;
 use std::thread;
 use std::time::Duration;
@@ -76,7 +75,7 @@ impl Page {
 		}
 		let app = "name: Test\nslug: test\nicon: check\npages: {/: test/pages/start}\n";
 		host.apps.add( app ).unwrap().unwrap();
-		let file = find( &host.folder.path().join( "data/instances" ) );
+		let file = host.folder.path().join( format!( "data/instances/{id}/config.yaml" ) );
 		let secrets = format!(
 			"{}secrets:\n  shop:\n    value: \"{SECRET}\"\n    \
 				lambdas: [test/lambdas/one, test/lambdas/leaky]\n" ,
@@ -119,12 +118,6 @@ impl Page {
 		let answers = answer[ "result" ][ "answers" ].as_array().cloned();
 		answers.unwrap_or_else( || panic!( "{answer}" ) )
 	}
-}
-
-/// The settings of the one instance.
-fn find( folder: &Path ) -> std::path::PathBuf {
-	let mut found = fs::read_dir( folder ).unwrap();
-	found.next().unwrap().unwrap().path().join( "config.yaml" )
 }
 
 fn call( name: &str , requests: &Value ) -> Value {

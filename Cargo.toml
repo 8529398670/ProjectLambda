@@ -1,5 +1,7 @@
 [workspace]
 members = ["crates/link", "crates/runner", "crates/guest"]
+# Its lambdas are built by themselves, as in any repo with apps.
+exclude = ["skill"]
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

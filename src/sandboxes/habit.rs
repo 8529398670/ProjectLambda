@@ -8,6 +8,7 @@ use jiff::Timestamp;
 use serde::{ Deserialize , Serialize };
 
 use crate::config::Sandboxes as Settings;
+use crate::encryption::Uuid;
 
 /// How many calls are kept.
 const KEPT: usize = 200;
@@ -25,6 +26,9 @@ const HALF: Duration = Duration::from_secs( 7 * 24 * 60 * 60 );
 #[ derive( Clone , Debug , Default , Serialize , Deserialize ) ]
 pub struct Habit {
 	calls: VecDeque<Past> ,
+	/// The names of the advice that the owner does not want to see again.
+	#[ serde( default ) ]
+	dismissed: Vec<String> ,
 }
 
 /// One call that has ended.
@@ -38,6 +42,45 @@ pub struct Past {
 	/// Whether it had a sandbox that its person had used before. Then it had no use for one
 	/// that is ready.
 	pub reused: bool ,
+	/// How long it waited for room, how long its sandbox took to start, and how long it waited
+	/// for the lambdas that it called, all in milliseconds.
+	#[ serde( default ) ]
+	pub wait: u64 ,
+	#[ serde( default ) ]
+	pub start: u64 ,
+	#[ serde( default ) ]
+	pub nested: u64 ,
+	/// The page that it was for, if one asked.
+	#[ serde( default ) ]
+	pub page: Option<Uuid> ,
+	#[ serde( default ) ]
+	pub is_job: bool ,
+	#[ serde( default ) ]
+	pub is_keyed: bool ,
+}
+
+impl Past {
+	/// Makes one that only took time.
+	#[ cfg( test ) ]
+	pub fn new( at: Timestamp , took: u64 ) -> Self {
+		Self {
+			at ,
+			took ,
+			memory: 0 ,
+			reused: false ,
+			wait: 0 ,
+			start: 0 ,
+			nested: 0 ,
+			page: None ,
+			is_job: false ,
+			is_keyed: false ,
+		}
+	}
+
+	/// How long whoever called it waited, in milliseconds.
+	pub fn whole( &self ) -> u64 {
+		self.wait.saturating_add( self.start ).saturating_add( self.took )
+	}
 }
 
 /// How many should be ready, and until when.
@@ -54,6 +97,21 @@ impl Habit {
 		self.calls.insert( place , past );
 		if self.calls.len() > KEPT {
 			self.calls.pop_front();
+		}
+	}
+
+	/// The calls that are kept, the oldest first.
+	pub fn calls( &self ) -> impl Iterator<Item = &Past> {
+		self.calls.iter()
+	}
+
+	pub fn dismissed( &self ) -> &[ String ] {
+		&self.dismissed
+	}
+
+	pub fn dismiss( &mut self , advice: &str ) {
+		if !self.dismissed.iter().any( |one| one == advice ) {
+			self.dismissed.push( advice.to_owned() );
 		}
 	}
 
@@ -136,7 +194,7 @@ mod tests {
 	fn habit( calls: impl IntoIterator<Item = ( u64 , u64 )> ) -> Habit {
 		let mut habit = Habit::default();
 		for ( at , took ) in calls {
-			habit.add( Past { at: time( at ) , took , memory: 0 , reused: false } );
+			habit.add( Past::new( time( at ) , took ) );
 		}
 		habit
 	}
@@ -207,7 +265,7 @@ mod tests {
 	fn calls_that_had_no_use_for_one() {
 		let mut one = habit( [ ( 0 , 100 ) ] );
 		for second in 1..100 {
-			one.add( Past { at: time( second ) , took: 100 , memory: 0 , reused: true } );
+			one.add( Past { reused: true , ..Past::new( time( second ) , 100 ) } );
 		}
 		assert_eq!( one.latest() , Some( time( 0 ) ) );
 		assert_eq!( wanted( &one , 100 ) , ( 1 , 10 * MINUTE ) );
@@ -219,7 +277,7 @@ mod tests {
 		let mut all = habit( ( 0..500 ).rev().map( |second| ( second , 1 ) ) );
 		assert_eq!( all.calls.len() , KEPT );
 		assert!( all.calls.iter().is_sorted_by_key( |past| past.at ) );
-		all.add( Past { at: time( 900 ) , took: 1 , memory: 0 , reused: false } );
+		all.add( Past::new( time( 900 ) , 1 ) );
 		assert_eq!( ( all.calls.len() , all.latest() ) , ( KEPT , Some( time( 900 ) ) ) );
 	}
 }

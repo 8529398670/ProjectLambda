@@ -1,0 +1,110 @@
+# Verbs and error codes
+
+Made from the host’s code by its tests. Do not change it by hand.
+
+## Verbs
+
+A page uses the functions of `host`, or `host.send( verb , input )` for a verb that has none.
+
+| Verb | Page | Lambda |
+| --- | --- | --- |
+| `docs.add_to_list` | Yes | Yes |
+| `docs.add_to_number` | Yes | Yes |
+| `docs.batch` | Yes | Yes |
+| `docs.create` | Yes | Yes |
+| `docs.delete` | Yes | Yes |
+| `docs.get` | Yes | Yes |
+| `docs.list` | Yes | Yes |
+| `docs.query` | Yes | Yes |
+| `docs.remove` | Yes | Yes |
+| `docs.remove_from_list` | Yes | Yes |
+| `docs.replace` | Yes | Yes |
+| `docs.set` | Yes | Yes |
+| `files.delete` | Yes | Yes |
+| `files.details` | | Yes |
+| `files.get` | Yes | |
+| `files.list` | Yes | Yes |
+| `files.put` | Yes | |
+| `files.read` | | Yes |
+| `files.rename` | Yes | Yes |
+| `files.start` | | Yes |
+| `host.describe` | Yes | Yes |
+| `lambdas.call` | Yes | Yes |
+| `lambdas.cancel` | Yes | Yes |
+| `lambdas.follow` | Yes | |
+| `lambdas.jobs` | Yes | Yes |
+| `lambdas.log` | Yes | Yes |
+| `lambdas.result` | Yes | Yes |
+| `lambdas.start` | Yes | Yes |
+| `lambdas.status` | Yes | Yes |
+| `locks.release` | | Yes |
+| `locks.renew` | | Yes |
+| `locks.take` | | Yes |
+| `logs.write` | Yes | Yes |
+| `page.ask` | Yes | |
+| `page.ask_text` | Yes | |
+| `page.go` | Yes | |
+| `page.save_file` | Yes | |
+| `page.say` | Yes | |
+| `people.me` | Yes | Yes |
+| `run.cancelled` | | Yes |
+| `run.progress` | | Yes |
+| `run.save` | | Yes |
+| `run.send` | | Yes |
+| `secrets.get` | | Yes |
+
+## Error codes
+
+A lambda can give codes of its own besides these. `offline` means that there was no answer at all, and `unreachable` that it did not come from the host.
+
+| Code | Status | Message |
+| --- | --- | --- |
+| `bad_csrf` | 403 | The page is out of date. Load it again. |
+| `bad_file` | 400 |  |
+| `bad_input` | 400 |  |
+| `bad_lambda_answer` | 500 | The lambda gave an answer that the host cannot read. |
+| `bad_request` | 400 |  |
+| `bad_signature` | 403 | The signature does not hold. |
+| `cancelled` | 500 | The job was cancelled. |
+| `changed` | 412 | The doc changed since it was read. |
+| `connection_ended` | 401 | The sealed connection has ended. |
+| `end_to_end` | 409 | The host cannot open these docs. |
+| `host_failed` | 500 | Something went wrong in the host. |
+| `host_restarted` | 500 | The host stopped several times while this job ran, so it was given up. |
+| `id_taken` | 409 | There is already a doc with this ID. |
+| `key_expired` | 401 | The key has ended. |
+| `keys_lost` | 500 | Private jobs cannot go on after the host was restarted. Start it again. |
+| `lambda_failed` | 500 | Something went wrong in the lambda. |
+| `lock_lost` | 409 | Another call can have taken the lock since. |
+| `lock_taken` | 409 | Another call has the lock. |
+| `mode_not_allowed` | 403 | The owner did not allow the host to read this collection. |
+| `needs_index` | 400 | The collection is too large to look through without an index of …. |
+| `no_file` | 404 | There is no such file. |
+| `no_job` | 404 | There is no such job. |
+| `no_key` | 403 | This lambda was not given that doc. |
+| `no_room_for_nested` | 503 | The lambdas that call one another need too much memory together. |
+| `no_sandbox` | 503 | Lambdas cannot run at the moment. |
+| `no_secret` | 404 | The instance has no secret …. |
+| `not_allowed` | 403 |  |
+| `not_found` | 404 |  |
+| `not_listed` | 403 | This page or lambda does not list …. |
+| `not_post` | 405 | This address takes only POST. |
+| `not_sealed` | 403 | This has to come through a sealed connection. |
+| `not_set_up` | 503 | This host is not set up yet. |
+| `not_signed_in` | 401 | You are not signed in. |
+| `not_supported` | 400 |  |
+| `other_request` | 422 | The idempotency key was used for another request. |
+| `out_of_memory` | 500 | The lambda needed more memory than it can have. |
+| `out_of_space` | 507 | The host has no room left to save this. |
+| `result_gone` | 410 | The result of this job is not kept any more. |
+| `sandbox_ended` | 500 | The sandbox of the lambda ended before it was done. |
+| `secret_not_allowed` | 403 | This lambda may not open the secret …. |
+| `still_running` | 409 | The first request with this key still runs. |
+| `storage_full` | 507 | There is no room left for your files. |
+| `timed_out` | 500 | It took too long. |
+| `too_big` | 413 | That is larger than the host takes. |
+| `too_busy` | 429 | Too much is running at the moment. Try again soon. |
+| `too_deep` | 409 | At most … lambdas can call one another in a row. |
+| `too_many_requests` | 429 | Too many requests. Wait a moment. |
+| `unknown_verb` | 404 | The host has no such verb. |
+| `wrong_origin` | 403 | The request came from another site. |

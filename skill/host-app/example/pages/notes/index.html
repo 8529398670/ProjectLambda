@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8">
+		<meta name="viewport" content="width=device-width, initial-scale=1">
+		<title>Notes</title>
+		<link rel="stylesheet" href="/_host/lib/host.css">
+		<link rel="stylesheet" href="style.css">
+		<script src="/_host/lib/host.js"></script>
+		<script type="module" src="app.js"></script>
+	</head>
+	<body>
+		<div id="message" class="alert alert-danger" role="alert" hidden>
+			<span id="message-text"></span>
+			<button id="message-again" class="btn btn-sm btn-primary" type="button" data-i18n="message.try_again"></button>
+		</div>
+
+		<main id="list" hidden>
+			<h1 data-i18n="title"></h1>
+			<div id="list-notes" class="card" hidden></div>
+			<p id="list-empty" data-i18n="list.empty"></p>
+			<div class="buttons">
+				<button id="list-add" class="btn btn-primary" type="button" data-i18n="list.add"></button>
+				<button id="list-count" class="btn btn-outline-secondary" type="button" data-i18n="list.count"></button>
+			</div>
+			<p id="list-counted" role="status"></p>
+		</main>
+
+		<main id="note" hidden>
+			<button id="note-back" class="btn" type="button"><i class="bi bi-chevron-left" aria-hidden="true"></i><span data-i18n="note.back"></span></button>
+			<div id="note-fields">
+				<label for="note-title" data-i18n="note.title"></label>
+				<input id="note-title" class="form-control" type="text" maxlength="200" autocomplete="off">
+				<label for="note-text" data-i18n="note.text"></label>
+				<textarea id="note-text" class="form-control" rows="12"></textarea>
+				<button id="note-delete" class="btn btn-outline-danger" type="button" data-i18n="note.delete"></button>
+			</div>
+			<p id="note-missing" data-i18n="note.missing" hidden></p>
+		</main>
+
+		<template id="row">
+			<button class="row-button" type="button"></button>
+		</template>
+	</body>
+</html>

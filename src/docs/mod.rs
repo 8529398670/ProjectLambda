@@ -27,6 +27,7 @@ use serde::{ Deserialize , Serialize };
 
 use self::fields::CHANGES;
 use self::sealed::Sealed;
+use crate::attached;
 use crate::collections::{ Collection , Encryption };
 use crate::disk::Space;
 use crate::encryption::{ DocKey , Uuid , hash_doc_id , open_body , unwrap_doc_key };
@@ -34,7 +35,7 @@ use crate::indexes::Memory;
 use crate::json::{ Json , NO_ROOM , Object };
 use crate::people::{ Instance , People };
 use crate::room::{ Held , Turns };
-use crate::store::{ DOC_IDS , DOC_META , Tx };
+use crate::store::{ DOC_BODY , DOC_CHANGES , DOC_IDS , DOC_INDEX , DOC_META , Tx };
 use crate::wire::{ Access , Call , Failure , Input , Kind , Limits , Reach , Registry , Verb };
 
 /// How deep objects and lists can be inside each other in a doc, with `data`
@@ -55,6 +56,9 @@ pub struct Settings {
 
 /// How long a call can take to open docs or save them, as nobody else can save meanwhile.
 pub const LONGEST: Duration = Duration::from_secs( 3 );
+
+/// How many records are read at once.
+const AT_ONCE: usize = 1000;
 
 /// How long a call can wait for its turn.
 const LONGEST_WAIT: Duration = Duration::from_secs( 10 );
@@ -131,8 +135,60 @@ impl Docs {
 	pub fn forget( &self , instance: &Instance ) {
 		let mut held = self.indexes.hold();
 		for collection in instance.collections.all() {
-			held.forget( collection.id );
+			held.forget( collection.stamp );
 		}
+	}
+
+	/// How many docs of a collection are not deleted, and what all of them take on the disk, in
+	/// bytes.
+	///
+	/// # Errors
+	///
+	/// Those of the disk.
+	pub( crate ) fn size_of( instance: &Instance , collection: Uuid ) -> Result<( u64 , u64 )> {
+		instance.database.view( |tx| {
+			let prefix = collection.as_bytes();
+			let mut bytes = 0;
+			for bucket in [ DOC_META , DOC_BODY , DOC_INDEX ] {
+				bytes += tx.size_of( bucket , prefix )?;
+			}
+			let ( mut count , mut after ) = ( 0 , None::<Vec<u8>> );
+			loop {
+				let part = tx.list::<Meta>( DOC_META , prefix , after.as_deref() , AT_ONCE )?;
+				count += part.iter().filter( |( _ , meta )| !meta.deleted ).count() as u64;
+				if part.len() < AT_ONCE {
+					return Ok( ( count , bytes ) );
+				}
+				after = part.last().map( |( place , _ )| place.clone() );
+			}
+		} )
+	}
+
+	/// Removes a collection with every doc and file in it.
+	///
+	/// # Errors
+	///
+	/// Those of the disk.
+	pub( crate ) fn remove_collection(
+		&self ,
+		instance: &Instance ,
+		collection: &Collection ,
+	) -> Result<()> {
+		let prefix = collection.id.as_bytes();
+		let gone = instance.collections.remove( collection , &instance.database , |tx| {
+			for ( _ , meta ) in tx.list::<Meta>( DOC_META , prefix , None , usize::MAX )? {
+				if let Some( permit ) = permits::permit_of( &meta ) {
+					permits::release( tx , permit )?;
+				}
+			}
+			for bucket in [ DOC_META , DOC_BODY , DOC_IDS , DOC_INDEX , DOC_CHANGES ] {
+				tx.delete_all( bucket , prefix )?;
+			}
+			attached::remove_of_collection( tx , collection.id )
+		} )?;
+		self.indexes.hold().forget( collection.stamp );
+		attached::unlink( &self.settings.data_dir , instance.id , &gone );
+		Ok( () )
 	}
 
 	/// Adds the verbs of this module.

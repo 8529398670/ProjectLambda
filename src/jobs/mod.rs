@@ -6,6 +6,7 @@
 //! it. One that has the keys of docs is only in memory, apart from what the host knows anyway.
 
 mod live;
+mod own;
 mod record;
 
 use std::collections::{ HashMap , VecDeque };
@@ -213,6 +214,7 @@ impl Jobs {
 			let verb = Verb { name , callers , changes , before_setup: false };
 			registry.add( verb , move |call , input| run( &jobs , call , input ) );
 		}
+		self.register_own( registry );
 	}
 
 	/// Lets jobs run, now that their lambdas can use the host.
@@ -394,6 +396,16 @@ impl Jobs {
 
 	fn result( self: &Arc<Self> , call: &mut Call , input: &Input ) -> Result<Json> {
 		let ( instance , id , record ) = self.find( call.reach()? , input )?;
+		self.result_of( call , &instance , id , &record )
+	}
+
+	fn result_of(
+		&self ,
+		call: &mut Call ,
+		instance: &Instance ,
+		id: Uuid ,
+		record: &Record ,
+	) -> Result<Json> {
 		if !record.state.is_end() {
 			return Err( Failure::job_still_runs().into() );
 		}
@@ -419,6 +431,10 @@ impl Jobs {
 
 	fn cancel( self: &Arc<Self> , call: &mut Call , input: &Input ) -> Result<Json> {
 		let ( instance , id , _ ) = self.find( call.reach()? , input )?;
+		self.cancel_job( &instance , id )
+	}
+
+	fn cancel_job( &self , instance: &Instance , id: Uuid ) -> Result<Json> {
 		let mut queue = self.lock();
 		if let Some( at ) = queue.waiting.iter().position( |job| job.live.id == id ) {
 			let job = queue.waiting.remove( at );
@@ -494,12 +510,16 @@ impl Jobs {
 
 	fn log( self: &Arc<Self> , call: &mut Call , input: &Input ) -> Result<Json> {
 		let ( instance , id , record ) = self.find( call.reach()? , input )?;
+		self.log_of( &instance , id , &record )
+	}
+
+	fn log_of( &self , instance: &Instance , id: Uuid , record: &Record ) -> Result<Json> {
 		let live = self.live( id );
 		let ( is_cut , lines ) = if record.is_keyed {
 			// They are nowhere else.
 			live.map_or( ( true , Vec::new() ) , |live| live.lines() )
 		} else {
-			let whose = ( &*instance , record.lambda_id );
+			let whose = ( instance , record.lambda_id );
 			let ( is_cut , lines ) =
 				self.logs.of_request( whose , id , record.created_at , MOST_LINES )?;
 			( is_cut , lines.iter().map( crate::logs::Line::for_job ).collect() )

@@ -90,14 +90,6 @@ const Recovery = {
 	// save gives the same page as a text file.
 	save() {
 		const text = [ Text.get( "recovery.paper" ) , location.origin , this.date() , this.groups( this.shown ).join( " " ) , this.address() ].join( "\n\n" );
-		const link = document.createElement( "a" );
-		link.href = URL.createObjectURL( new Blob( [ text + "\n" ] , { type: "text/plain" } ) );
-		link.download = "recovery-key.txt";
-		// The shell follows links of its own, and this is none.
-		link.addEventListener( "click" , ( event ) => event.stopPropagation() );
-		document.body.append( link );
-		link.click();
-		link.remove();
-		setTimeout( () => URL.revokeObjectURL( link.href ) , 60_000 );
+		Dialogs.download( new Blob( [ text + "\n" ] , { type: "text/plain" } ) , "recovery-key.txt" );
 	},
 };

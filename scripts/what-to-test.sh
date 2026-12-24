@@ -15,7 +15,7 @@ touches() {
 }
 
 # Text for people is in no test.
-! grep -vE '^PLAN/|\.md$|^$' <<<"$changed" | grep -q . || echo "main"
+! grep -vE '^PLAN/|^[^/]*\.md$|^$' <<<"$changed" | grep -q . || echo "main"
 
 # One browser is enough here, because all three are in the full tests.
 specs=()
@@ -38,6 +38,8 @@ else
 		echo "browser --project=chromium ${names% }"
 	fi
 fi
+
+! touches '^skill/|^src/check/|^lib/|^tests/browser/(fixtures|host|fits|playwright\.config)\.js$' || echo "skill"
 
 parts=()
 ! touches '^crates/(runner|guest|link)/|^docker/runner|^tests/apps/lambdas/' || parts+=( machines )

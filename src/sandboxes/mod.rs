@@ -8,6 +8,7 @@ mod habit;
 mod keeper;
 #[ cfg( test ) ]
 mod tests;
+mod times;
 
 use std::collections::{ BTreeMap , HashMap };
 use std::mem::take;
@@ -86,6 +87,9 @@ pub struct Ask {
 	pub ends: Instant ,
 	/// Can end the wait earlier.
 	pub stop: Option<Arc<Stop>> ,
+	/// The page that asks, and whether it is for a job. That is only for the times.
+	pub page: Option<Uuid> ,
+	pub is_job: bool ,
 }
 
 /// Why a call gets no sandbox.
@@ -261,6 +265,9 @@ pub struct Taken {
 	ask: Ask ,
 	what: Arc<What> ,
 	at: Timestamp ,
+	/// How long it waited, and how long the start took.
+	wait: Duration ,
+	start: Duration ,
 	turn: Turn ,
 	step: Arc<Step> ,
 	/// The call above counts again when this one is over.
@@ -395,11 +402,13 @@ impl Sandboxes {
 	///
 	/// If there is none in time, or never.
 	pub fn take( &self , ask: &Ask ) -> Result<Taken , NoSandbox> {
+		let asked = Instant::now();
 		let ( give , given ) = sync_channel( 1 );
 		let ( place , what , pause ) = self.wait( ask , give )?;
 		let home = self.own.upgrade().ok_or( NoSandbox::Stopped )?;
 		let given = self.wait_for( ask , place , &given )?;
-		let ( at , turn ) = ( Timestamp::now() , Turn { place , home } );
+		let ( at , wait , given_at ) = ( Timestamp::now() , asked.elapsed() , Instant::now() );
+		let turn = Turn { place , home };
 		let ( alive , was_used ) = match given {
 			Given::There { alive , was_used } => ( alive , was_used ) ,
 			Given::Room { room , old } => {
@@ -411,8 +420,10 @@ impl Sandboxes {
 				( started? , false )
 			}
 		};
+		let start = if was_used { Duration::ZERO } else { given_at.elapsed() };
 		let step = Arc::new( Step::new( place.own , what.memory , ask.above.as_deref() ) );
-		Ok( Taken { alive , was_used , ask: ask.clone() , what , at , turn , step , pause } )
+		let ask = ask.clone();
+		Ok( Taken { alive , was_used , ask , what , at , wait , start , turn , step , pause } )
 	}
 
 	/// Puts a call in the line.
@@ -596,6 +607,22 @@ impl Sandboxes {
 		Some( Given::Room { room , old } )
 	}
 
+	/// What runs now, the oldest first: the lambda, and since when.
+	pub( crate ) fn running( &self ) -> Vec<( Uuid , Timestamp )> {
+		let state = self.lock();
+		let running = state.running.values();
+		let mut all: Vec<_> = running.map( |one| ( one.what.id , one.since ) ).collect();
+		all.sort_by_key( |( _ , since )| *since );
+		all
+	}
+
+	/// What all sandboxes take and may take, in bytes, and how many wait for a call.
+	pub( crate ) fn memory( &self ) -> ( u64 , u64 , usize ) {
+		let state = self.lock();
+		let reserve: u64 = state.reserve.iter().map( |( _ , bytes )| bytes ).sum();
+		( state.memory + reserve , self.settings.memory , state.used.len() + state.ready.len() )
+	}
+
 	/// Ends every call at once and takes no more.
 	pub fn stop( &self ) {
 		let ( waiting , used , ready ) = {
@@ -621,6 +648,10 @@ impl Sandboxes {
 	}
 }
 
+fn millis( time: Duration ) -> u64 {
+	u64::try_from( time.as_millis() ).unwrap_or( u64::MAX )
+}
+
 /// Lets sandboxes end, which takes a moment, while the others go on.
 fn end<T: Send + 'static>( gone: Vec<T> ) {
 	if !gone.is_empty() {
@@ -640,7 +671,18 @@ impl State {
 		self.line.begin( place );
 		let load = Load { running: 1 , memory: waiting.memory , cpu: waiting.cpu };
 		self.load( place.asker , load );
-		self.running.insert( place.own , Running { account: place.asker , load , waits: 0 } );
+		self.running.insert(
+			place.own ,
+			Running {
+				account: place.asker ,
+				load ,
+				waits: 0 ,
+				paused: None ,
+				nested: Duration::ZERO ,
+				what: Arc::clone( &waiting.ask.what ) ,
+				since: Timestamp::now() ,
+			} ,
+		);
 		if let Some( known ) = self.known.get_mut( &waiting.ask.what.id )
 			&& !matches!( given , Given::There { was_used: true , .. } )
 		{
@@ -716,7 +758,9 @@ impl Drop for Turn {
 	fn drop( &mut self ) {
 		let mut state = self.home.lock();
 		state.line.end( self.place );
-		if let Some( Running { account , load , waits: 0 } ) = state.running.remove( &self.place.own ) {
+		if let Some( Running { account , load , waits: 0 , .. } ) =
+			state.running.remove( &self.place.own )
+		{
 			state.unload( account , load );
 		}
 		self.home.give( state );
@@ -750,7 +794,8 @@ impl Taken {
 		limits: &Limits<'_> ,
 		stderr: &mut dyn FnMut( &[ u8 ] ) ,
 	) -> Outcome {
-		let Self { mut alive , was_used , ask , what , at , turn , pause: _pause , .. } = self;
+		let Self { mut alive , was_used , ask , what , at , wait , start , turn , pause: _pause , .. } =
+			self;
 		let Some( sandbox ) = alive.sandbox.as_mut() else {
 			return Outcome {
 				end: End::Gone ,
@@ -761,11 +806,18 @@ impl Taken {
 		};
 		let outcome = sandbox.call( input , limits , stderr );
 		let home = Arc::clone( &turn.home );
-		let past = Past {
+		let took = millis( outcome.took );
+		let mut past = Past {
 			at ,
-			took: u64::try_from( outcome.took.as_millis() ).unwrap_or( u64::MAX ) ,
+			took ,
 			memory: outcome.memory.unwrap_or( 0 ) ,
 			reused: was_used ,
+			wait: millis( wait ) ,
+			start: millis( start ) ,
+			nested: 0 ,
+			page: ask.page ,
+			is_job: ask.is_job ,
+			is_keyed: ask.is_keyed ,
 		};
 		let is_kept = what.is_warm && outcome.end == End::Answered && !ask.is_keyed;
 		// The reserve is for the next one.
@@ -773,6 +825,8 @@ impl Taken {
 		let mut gone = Vec::new();
 		{
 			let mut state = home.lock();
+			let nested = state.running.get( &turn.place.own ).map( |running| running.nested );
+			past.nested = nested.map_or( 0 , millis ).min( took );
 			let mut is_live = false;
 			if let Some( known ) = state.known.get_mut( &what.id ) {
 				is_live = known.what.stamp == what.stamp;

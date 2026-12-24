@@ -6,9 +6,10 @@
 #   scripts/test.sh minimal     the basics, in about a minute
 #   scripts/test.sh full        all of the ones below
 #
-#   scripts/test.sh             everything but the three below
+#   scripts/test.sh             everything but the four below
 #   scripts/test.sh large       a file of 3 GB, which takes that much of the disk for a while
 #   scripts/test.sh browser     the shell and its frame in three browsers
+#   scripts/test.sh skill       the example of the skill, as a repo of its own
 #   scripts/test.sh sandbox     lambdas in virtual machines and in the real containers,
 #                               on a machine that has KVM
 #
@@ -21,7 +22,7 @@ cd "$( dirname "${BASH_SOURCE[0]}" )/.."
 # the other, because some tests look at how long something takes.
 groups=
 case "${1:-}" in
-	full) groups=$'main\nlarge\nbrowser\nsandbox' ;;
+	full) groups=$'main\nlarge\nbrowser\nskill\nsandbox' ;;
 	minimal) groups=$'main\nbrowser --project=chromium shell.spec.js docs.spec.js keyed.spec.js' ;;
 	changed) groups="$( scripts/what-to-test.sh changes )" ;;
 esac
@@ -40,6 +41,7 @@ if [ "${1:-}" = changed ] || [ -n "$groups" ]; then
 		case "$group" in
 			main) scripts/test.sh </dev/null || failed=1 ;;
 			large) scripts/test.sh large </dev/null || failed=1 ;;
+			skill) scripts/test.sh skill </dev/null || failed=1 ;;
 			# shellcheck disable=SC2086
 			browser*) scripts/test.sh $group </dev/null || failed=1 ;;
 		esac
@@ -82,6 +84,17 @@ if [ "${1:-}" = browser ]; then
 	npx playwright install chromium firefox webkit
 	use_memory
 	npx playwright test "$@"
+	exit
+fi
+
+if [ "${1:-}" = skill ]; then
+	# Where a new app would be: in a repo beside this one.
+	folder="$( mktemp -d )"
+	trap 'rm -rf "$folder"' EXIT
+	ln -s "$PWD" "$folder/ProjectLambda"
+	cp -R skill/host-app/example "$folder/apps"
+	git init --quiet "$folder/apps"
+	"$folder/apps/scripts/test.sh"
 	exit
 fi
 

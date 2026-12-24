@@ -250,32 +250,41 @@ const Docs = {
 	},
 
 	async askFor( page , collection ) {
-		let found = await this.modeOf( page , collection );
+		const found = await this.modeOf( page , collection );
 		if ( found.isReadable && found.isNewest ) return true;
 		const { name } = collection;
 		// What the owner allowed before is only signed again with the newest key.
 		const isYes = found.isReadable && found.isSure || await Ask.show( Text.get( "ask.mode_heading" ) , Text.get( "ask.mode" , { name , app: page.app.name } ) , Text.get( "ask.allow" ) , Text.get( "ask.not_now" ) );
 		if ( !isYes || page !== Page.current ) return false;
+		await this.signMode( page , collection , true , ( mode ) => this.ask( page , "collections.sign_mode" , { collection: name , ...mode } ) , async () => {
+			await this.lookAgain( page );
+			return page.collections.find( ( { id } ) => id === collection.id );
+		} );
+		return true;
+	},
+
+	// signMode signs whether the host can read what is saved in a collection. `send` gives
+	// that to the host, and `lookAgain` gets the collection as it is now.
+	async signMode( page , collection , isReadable , send , lookAgain ) {
 		const copy = this.copy( page , collection );
 		for ( const end = Date.now() + this.TRY_FOR; ; ) {
 			const { newest , all } = copy.keys;
 			const number = Math.max( copy.modeNumber , collection.mode?.number ?? 0 ) + 1;
-			const signature = await Crypt.sign( all.get( newest ).signer , "collection.mode" , [ copy.instance , collection.id , number , 1 ] );
-			const mode = { mode: "host-readable" , number , key_number: newest , signature: Crypt.base64( signature ) , proof: copy.proofOf( all.get( newest ) , signature ) };
+			const signature = await Crypt.sign( all.get( newest ).signer , "collection.mode" , [ copy.instance , collection.id , number , isReadable ? 1 : 2 ] );
+			const mode = { mode: isReadable ? "host-readable" : "end-to-end" , number , key_number: newest , signature: Crypt.base64( signature ) , proof: copy.proofOf( all.get( newest ) , signature ) };
 			try {
-				await this.ask( page , "collections.sign_mode" , { collection: name , ...mode } );
+				await send( mode );
 				copy.modeNumber = copy.modeSure = number;
 				collection.mode = mode;
 				copy.save();
-				return true;
+				return;
 			} catch ( error ) {
 				if ( error.code !== "changed" || Date.now() > end ) throw error;
 				if ( error.details.key_number ) await copy.open( true );
 				// Another device has just signed one.
-				else await this.lookAgain( page );
-				collection = page.collections.find( ( { id } ) => id === collection.id ) ?? collection;
-				found = await this.modeOf( page , collection );
-				if ( found.isReadable && found.isNewest ) return true;
+				else collection = await lookAgain() ?? collection;
+				const found = await this.modeOf( page , collection );
+				if ( found.isReadable === isReadable && found.isNewest ) return;
 			}
 		}
 	},

@@ -102,7 +102,7 @@ impl Docs {
 				shows( &reader , run.finish() , closed )
 			};
 			if let Some( answer ) =
-				self.indexes.read( collection.id , &instance.database , load , look , finish )?
+				self.indexes.read( collection.stamp , &instance.database , load , look , finish )?
 			{
 				return Ok( answer );
 			}

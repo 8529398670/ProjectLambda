@@ -13,6 +13,8 @@ use crate::yaml::{ self , Entry , Node , Problem , Value };
 #[ derive( Clone , Debug , PartialEq , Eq ) ]
 pub enum New {
 	Text( String ) ,
+	/// A number, or `true` or `false`, which is written without quotes.
+	Plain( String ) ,
 	List( Vec<New> ) ,
 	Map( Vec<( String , New )> ) ,
 }
@@ -86,7 +88,7 @@ fn to_value( new: &New ) -> Value {
 	let node = |new: &New| Node { line: 0 , value: to_value( new ) , is_plain: false };
 	let entry = |( key , new ): &( String , New )| Entry { key: key.clone() , line: 0 , node: node( new ) };
 	match new {
-		New::Text( text ) => Value::Text( text.clone() ) ,
+		New::Text( text ) | New::Plain( text ) => Value::Text( text.clone() ) ,
 		New::List( items ) => Value::List( items.iter().map( node ).collect() ) ,
 		New::Map( pairs ) => Value::Map( pairs.iter().map( entry ).collect() ) ,
 	}
@@ -124,6 +126,7 @@ fn same( one: &Value , other: &Value ) -> bool {
 fn flow( new: &New ) -> String {
 	match new {
 		New::Text( text ) => scalar( text , false ) ,
+		New::Plain( text ) => text.clone() ,
 		New::List( items ) => {
 			format!( "[{}]" , items.iter().map( flow ).collect::<Vec<_>>().join( ", " ) )
 		}

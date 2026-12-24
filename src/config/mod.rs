@@ -78,6 +78,15 @@ pub struct Settings {
 	pub test_machine: String ,
 }
 
+/// From when on the owner is told what would make a lambda faster.
+#[ derive( Clone , Copy , Debug , PartialEq , Eq ) ]
+pub struct Slow {
+	/// How many calls it had in the last 7 days.
+	pub calls: usize ,
+	/// How long the usual one takes.
+	pub time: Duration ,
+}
+
 #[ derive( Clone , Debug , PartialEq , Eq ) ]
 pub struct Sandboxes {
 	pub runner: RunnerKind ,
@@ -102,6 +111,7 @@ pub struct Sandboxes {
 	pub used_for: Duration ,
 	/// Addresses that are not public and that lambdas can still reach.
 	pub private_addresses: Vec<Network> ,
+	pub slow: Slow ,
 }
 
 /// What one build of an image may use.
@@ -336,7 +346,7 @@ fn parse( raw: &str , file: &Path ) -> Parsed {
 
 	let repos = read_repos( &top.child( "repos" ) , root );
 
-	let sandboxes = read_sandboxes( &top.child( "sandboxes" ) );
+	let sandboxes = read_sandboxes( &top.child( "sandboxes" ) , read_slow( &top.child( "slow_lambdas" ) ) );
 	let builds = read_builds( &top.child( "builds" ) );
 	let people = top.child( "people" );
 	let number = |key , usual , most| {
@@ -592,7 +602,16 @@ pub fn is_token( token: &str ) -> bool {
 	!token.is_empty() && token.bytes().all( |byte| byte.is_ascii_graphic() )
 }
 
-fn read_sandboxes( section: &Section ) -> Sandboxes {
+fn read_slow( section: &Section ) -> Slow {
+	// The host remembers the last 200 calls of a lambda.
+	let calls = usize::try_from( section.number( "calls" , 100 , 1 , 200 ) ).unwrap_or( 100 );
+	let time =
+		section.duration( "time" , Duration::from_millis( 300 ) , Duration::from_millis( 1 ) , HOUR );
+	section.finish();
+	Slow { calls , time }
+}
+
+fn read_sandboxes( section: &Section , slow: Slow ) -> Sandboxes {
 	let runner = match section.text( "runner" , "firecracker" ).as_str() {
 		"firecracker" => RunnerKind::Firecracker ,
 		"process" => RunnerKind::Process ,
@@ -619,6 +638,7 @@ fn read_sandboxes( section: &Section ) -> Sandboxes {
 		ready_most: most ,
 		used_for: section.duration( "used_for" , 5 * MINUTE , SECOND , DAY ) ,
 		private_addresses ,
+		slow ,
 	};
 	one.finish();
 	ready.finish();

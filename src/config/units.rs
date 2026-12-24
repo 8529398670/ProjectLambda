@@ -13,32 +13,34 @@ pub const DAY: Duration = Duration::from_secs( 24 * 60 * 60 );
 
 /// An ending a value can have, and what it multiplies by. Longer ones come first,
 /// so "MB" is not read as "B".
-type Units = [ ( &'static str , u64 ); 4 ];
+type Units = [ ( &'static str , u64 ) ];
 
-const SIZES: Units = [ ( "KB" , KB ) , ( "MB" , MB ) , ( "GB" , GB ) , ( "B" , 1 ) ];
-const TIMES: Units = [
-	( "s" , SECOND.as_secs() ) ,
-	( "m" , MINUTE.as_secs() ) ,
-	( "h" , HOUR.as_secs() ) ,
-	( "d" , DAY.as_secs() ) ,
+const SIZES: &Units = &[ ( "KB" , KB ) , ( "MB" , MB ) , ( "GB" , GB ) , ( "B" , 1 ) ];
+/// In milliseconds.
+const TIMES: &Units = &[
+	( "ms" , 1 ) ,
+	( "s" , 1000 * SECOND.as_secs() ) ,
+	( "m" , 1000 * MINUTE.as_secs() ) ,
+	( "h" , 1000 * HOUR.as_secs() ) ,
+	( "d" , 1000 * DAY.as_secs() ) ,
 ];
 
 /// Reads a size such as 1MB into bytes.
 pub fn parse_size( text: &str ) -> Option<u64> {
-	parse( text , &SIZES )
+	parse( text , SIZES )
 }
 
 /// Reads a time such as 30m.
 pub fn parse_time( text: &str ) -> Option<Duration> {
-	parse( text , &TIMES ).map( Duration::from_secs )
+	parse( text , TIMES ).map( Duration::from_millis )
 }
 
 pub fn size_text( bytes: u64 ) -> String {
-	write( bytes , &SIZES )
+	write( bytes , SIZES )
 }
 
 pub fn time_text( time: Duration ) -> String {
-	write( time.as_secs() , &TIMES )
+	write( u64::try_from( time.as_millis() ).unwrap_or( u64::MAX ) , TIMES )
 }
 
 /// Reads a whole number without a sign, followed by one of the units.

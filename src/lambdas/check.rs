@@ -85,6 +85,9 @@ impl Lambdas {
 			above: None ,
 			ends: Instant::now() + LONGEST_WAIT ,
 			stop: None ,
+			page: None ,
+			// It says nothing about the calls of people.
+			is_job: true ,
 		};
 		let sandbox = self.sandboxes.take( &ask ).map_err( |why| {
 			match why {

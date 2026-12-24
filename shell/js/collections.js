@@ -1,0 +1,91 @@
+// The Collections screen.
+const CollectionList = {
+	HEADING: "collections.heading",
+
+	instances: [],
+
+	async show() {
+		const { items , instances } = await Transport.send( "collections.all" );
+		this.instances = instances;
+		const cards = instances.map( ( { id , name } ) => {
+			const own = items.filter( ( { instance } ) => instance.id === id );
+			return Build.card( name , Build.rows( own.map( ( one ) => this.row( one ) ) , Text.get( "collections.empty" ) ) );
+		} );
+		const add = Build.button( Text.get( "collections.add" ) , () => Manage.enter( () => this.add() ) , "btn-primary" );
+		return [ ...cards , Build.buttons( add ) ];
+	},
+
+	row( one ) {
+		const details = [ one.new_docs === "host-readable" ? Text.get( "collections.host_readable" ) : Text.get( "collections.end_to_end" ) , this.usedBy( one ) ];
+		return Build.row( { icon: "collection" , name: one.name , details , open: () => Manage.enter( () => this.one( one ) ) } );
+	},
+
+	usedBy( { used_by } ) {
+		return used_by.length > 0 ? Text.get( "collections.used_by" , { names: used_by.join( ", " ) } ) : Text.get( "collections.unused" );
+	},
+
+	editor( text , where ) {
+		return new Editor( {
+			text,
+			look: ( input ) => Transport.send( "collections.look" , input ),
+			form: ( editor ) => this.form( editor ),
+			save: async ( now ) => ( await Transport.send( "collections.save" , { ...where() , text: now , base: text } ) ).problems,
+		} );
+	},
+
+	form( editor ) {
+		const readers = [ [ "end-to-end" , Text.get( "collections.end_to_end" ) ] , [ "host-readable" , Text.get( "collections.host_readable" ) ] ];
+		return [
+			editor.line( Text.get( "collections.name" ) , [ "name" ] , Text.get( "collections.name_help" ) ),
+			editor.choice( Text.get( "collections.new_docs" ) , [ "new_docs" , "encryption" ] , readers , "end-to-end" , Text.get( "collections.new_docs_help" ) ),
+			editor.lines( Text.get( "collections.filter" ) , [ "indexes" , "filter" ] , Text.get( "collections.filter_help" ) ),
+			editor.lines( Text.get( "collections.text" ) , [ "indexes" , "text" ] , Text.get( "collections.text_help" ) ),
+		];
+	},
+
+	async add() {
+		const instance = Build.select( this.instances.map( ( { id , name } ) => [ id , name ] ) , this.instances[ 0 ]?.id );
+		const editor = this.editor( "" , () => ( { instance: instance.value } ) );
+		return [ Text.get( "collections.add" ) , Build.card( "" , Build.field( Text.get( "collections.instance" ) , instance ) ) , await editor.open() ];
+	},
+
+	async one( one ) {
+		const place = { instance: one.instance.id , id: one.id };
+		const [ count , editor , mode ] = await Promise.all( [ Transport.send( "collections.count" , place ) , this.editor( one.text , () => place ).open() , this.mode( one ) ] );
+		const holds = Text.get( "collections.holds" , { docs: count.docs , bytes: Build.bytes( count.bytes ) , files: count.files , file_bytes: Build.bytes( count.file_bytes ) } );
+		const remove = Devices.button( "devices.remove" , async () => {
+			await Transport.send( "collections.remove" , place );
+			Manage.leave( Text.get( "collections.removed" ) );
+		} );
+		return [
+			`${one.name} · ${one.instance.name}`,
+			Build.card( "" , Build.line( holds , "" ) , Build.line( this.usedBy( one ) ) ),
+			mode,
+			editor,
+			Build.card( Text.get( "collections.remove_heading" ) , Build.line( Text.get( "collections.remove_help" ) , "" ) , Build.buttons( remove ) ),
+		];
+	},
+
+	// mode shows whether the owner signed that the host can read what is saved here. The
+	// settings alone do not let it, because the host could change those.
+	async mode( one ) {
+		if ( !one.account ) return null;
+		const heading = Text.get( "ask.mode_heading" );
+		const page = { instance: one.instance , me: { id: one.account } };
+		let found;
+		try {
+			found = await Docs.modeOf( page , one );
+		} catch ( error ) {
+			if ( error.code !== "docs_closed" ) throw error;
+			return Build.card( heading , Build.line( Text.get( "home.closed" ) , "" ) );
+		}
+		const { isReadable } = found;
+		const change = Build.button( isReadable ? Text.get( "collections.end_mode" ) : Text.get( "ask.allow" ) , async () => {
+			const lookAgain = async () => ( await Transport.send( "collections.all" ) ).items.find( ( { id } ) => id === one.id ) ?? one;
+			const send = ( mode ) => Transport.send( "collections.set_mode" , { instance: one.instance.id , id: one.id , ...mode } );
+			await Docs.signMode( page , one , !isReadable , send , lookAgain );
+			Manage.leave( Text.get( "editor.saved" ) );
+		} );
+		return Build.card( heading , Build.line( isReadable ? Text.get( "collections.is_allowed" ) : Text.get( "collections.not_allowed" ) , "" ) , Build.buttons( change ) );
+	},
+};

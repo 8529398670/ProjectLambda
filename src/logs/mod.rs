@@ -19,6 +19,7 @@ use serde::{ Deserialize , Serialize };
 
 pub use self::lines::Lines;
 use self::store::Store;
+pub( crate ) use self::store::{ Found , Mark , Wanted };
 use crate::config::LogLimits;
 use crate::encryption::Uuid;
 use crate::jobs::{ InJob , Live };
@@ -212,6 +213,18 @@ impl Logs {
 		self.flush();
 		let source = Source { instance: instance.id , piece: lambda };
 		lock( &self.store ).of_request( source , request , since.as_millisecond() , most )
+	}
+
+	/// Gives the newest lines that fit, the newest first.
+	pub( crate ) fn read( &self , wanted: &Wanted , most: usize ) -> Result<Found> {
+		self.flush();
+		lock( &self.store ).read( wanted , most )
+	}
+
+	/// How much all lines take, in bytes.
+	#[ must_use ]
+	pub fn size( &self ) -> u64 {
+		lock( &self.store ).size()
 	}
 
 	/// Adds what the host has to say about a call.

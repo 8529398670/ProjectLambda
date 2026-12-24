@@ -21,8 +21,21 @@ body {
 	align-items: center;
 	gap: 0.5rem;
 	min-height: 44px;
+	min-width: 44px;
 	color: var(--host-text);
 	text-decoration: none;
+}
+
+/* Those with only a mark, which nothing makes smaller. */
+#bar-attention,
+#bar-manage {
+	flex: none;
+	justify-content: center;
+}
+
+#bar-attention {
+	color: var(--host-accent);
+	font-weight: 600;
 }
 
 .shell-bar a:hover {
@@ -256,6 +269,208 @@ body {
 
 .shell-ask .shell-buttons {
 	margin-bottom: 0;
+}
+
+.shell-ask p {
+	white-space: pre-line;
+}
+
+/* The settings screens. */
+.shell-nav {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.25rem;
+	margin-bottom: 1rem;
+}
+
+.shell-nav a {
+	padding: 0.5rem 0.75rem;
+	border-radius: var(--host-radius);
+	color: var(--host-text);
+	text-decoration: none;
+}
+
+.shell-nav a:hover {
+	color: var(--host-accent);
+}
+
+.shell-nav a[aria-current] {
+	background: var(--host-surface);
+	box-shadow: var(--host-shadow);
+	font-weight: 600;
+}
+
+#manage-heading:focus {
+	outline: none;
+}
+
+.shell-manage {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	gap: 1rem;
+}
+
+.shell-manage > .card:not([hidden]) ~ .card {
+	margin-top: 0;
+}
+
+.shell-manage .shell-buttons .btn {
+	flex: 0 1 auto;
+	white-space: normal;
+}
+
+.shell-back {
+	justify-self: start;
+	padding-left: 0;
+}
+
+.shell-row {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 0.75rem;
+	width: 100%;
+	padding: 0.75rem 0;
+	background: none;
+	border: 0;
+	color: var(--host-text);
+	text-align: start;
+}
+
+.shell-rows > * + * {
+	border-top: 1px solid var(--host-border);
+}
+
+.shell-row-buttons {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.5rem;
+}
+
+button.shell-row {
+	flex-wrap: nowrap;
+}
+
+button.shell-row:hover strong {
+	color: var(--host-accent);
+}
+
+.shell-row > i {
+	flex: none;
+	color: var(--host-second);
+}
+
+.shell-row-words {
+	display: grid;
+	flex: 1 1 10rem;
+	min-width: 0;
+	overflow-wrap: anywhere;
+}
+
+.shell-manage :is(label, legend, summary, code) {
+	overflow-wrap: anywhere;
+}
+
+.shell-manage legend {
+	float: none;
+	font-size: inherit;
+}
+
+.shell-check {
+	padding-top: 0.25rem;
+	padding-bottom: 0.25rem;
+}
+
+.shell-page {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) auto;
+	align-items: center;
+	gap: 0.5rem;
+	margin-bottom: 0.5rem;
+}
+
+.shell-code {
+	font-family: var(--bs-font-monospace);
+	font-size: 0.875rem;
+}
+
+.shell-log {
+	max-height: 60vh;
+	margin: 0;
+	padding: 0.75rem;
+	overflow: auto;
+	background: var(--host-bar);
+	border: 1px solid var(--host-border);
+	border-radius: var(--host-radius);
+	overflow-wrap: anywhere;
+	white-space: pre-wrap;
+}
+
+.shell-more {
+	margin-top: 0.5rem;
+}
+
+.shell-more summary {
+	padding: 0.375rem 0;
+}
+
+.shell-more .shell-more,
+.shell-set {
+	margin-left: 1rem;
+}
+
+.shell-set {
+	padding: 0.25rem 0;
+}
+
+.shell-filter {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr));
+	gap: 0 1rem;
+	align-items: end;
+}
+
+.shell-filter .btn {
+	margin-bottom: 1rem;
+}
+
+.shell-line {
+	padding: 0.5rem 0;
+	border-bottom: 1px solid var(--host-border);
+}
+
+.shell-said {
+	white-space: pre-wrap;
+}
+
+.shell-between {
+	display: flex;
+	justify-content: space-between;
+	gap: 1rem;
+}
+
+.shell-part {
+	display: block;
+	width: 100%;
+	height: 0.5rem;
+	accent-color: var(--host-accent);
+}
+
+@media (max-width: 30rem) {
+	.shell-page {
+		grid-template-columns: minmax(0, 1fr) auto;
+	}
+
+	.shell-page select {
+		grid-column: 1 / -1;
+		grid-row: 2;
+	}
+}
+
+@media (pointer: coarse) {
+	.shell-code {
+		font-size: max(1rem, 16px);
+	}
 }
 
 @media print {

@@ -36,16 +36,7 @@ fn collections_of( page: &Piece , instance: &Instance , account: Uuid ) -> Resul
 		for ( name , access ) in &page.collections {
 			let Some( found ) = instance.collections.find( name ) else { continue };
 			let state = Collection::state( tx , found.id )?;
-			let mode = state.modes.get( &account ).map( |mode| {
-				Json::object( [
-					( "number" , mode.number.into() ) ,
-					( "mode" , mode.encryption.as_str().into() ) ,
-					( "account" , account.into() ) ,
-					( "key_number" , mode.key_number.into() ) ,
-					( "signature" , mode.signature.as_str().into() ) ,
-					( "proof" , mode.proof.as_str().into() ) ,
-				] )
-			} );
+			let mode = state.modes.get( &account ).map( |mode| mode.to_json( account ) );
 			let paths = |fields: &[ Path ]| -> Json {
 				fields.iter().map( ToString::to_string ).collect::<Vec<_>>().into()
 			};

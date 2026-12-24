@@ -8,6 +8,7 @@ mod files;
 mod jobs;
 mod lambdas;
 mod line;
+mod manage;
 mod page_files;
 mod pages;
 mod releases;
@@ -15,6 +16,7 @@ mod sealed;
 mod shell;
 mod sign_in;
 mod sites;
+mod skill;
 
 use std::collections::{ HashMap , HashSet };
 use std::future::pending;
@@ -45,6 +47,7 @@ use crate::json::Json;
 use crate::lambdas::{ self as lambda_calls , Lambdas };
 use crate::locks::LockVerbs;
 use crate::logs::Logs;
+use crate::manage::Manage;
 use crate::outside::Outside;
 use crate::outside::tests::Web;
 use crate::people::{ self , People };
@@ -191,7 +194,7 @@ struct Host {
 	serving: JoinHandle<()> ,
 	jobs: Arc<Jobs> ,
 	/// For a host with repos of its own. It does something only when a test says so.
-	engine: Option<Arc<Engine>> ,
+	engine: Arc<Engine> ,
 	folder: Arc<TempDir> ,
 	settings: Settings ,
 	key: Key ,
@@ -396,6 +399,25 @@ impl Host {
 		logs.register( Arc::clone( &people ) , &mut registry );
 		LockVerbs { people: Arc::clone( &people ) , last: settings.locks_last }
 			.register( &mut registry );
+		let host = engine::Host {
+			people: Arc::clone( &people ) ,
+			apps: Arc::clone( &apps ) ,
+			lambdas: calls ,
+			docs ,
+			attached ,
+			sandboxes: Arc::clone( &sandboxes ) ,
+			runner ,
+			logs: Arc::clone( &logs ) ,
+			files: Arc::clone( &files ) ,
+			config_file: settings.file.clone() ,
+		};
+		let build_settings = engine::Settings {
+			builds: settings.builds.clone() ,
+			data_dir: settings.data_dir.clone() ,
+			space: space.clone() ,
+		};
+		let engine = Engine::new( host , build_settings , settings.repos.clone() ).unwrap();
+		Manage::new( Arc::clone( &engine ) , Arc::clone( &jobs ) ).register( &mut registry );
 		registry.add_describe( limits );
 		let callers = TestCallers { people: Arc::clone( &people ) , pretends , instance };
 		let retry_settings =
@@ -409,37 +431,14 @@ impl Host {
 		let serving = runtime().spawn( serving );
 		jobs.begin();
 
-		let engine = ( !settings.repos.is_empty() ).then( || {
-			let host = engine::Host {
-				people: Arc::clone( &people ) ,
-				apps: Arc::clone( &apps ) ,
-				lambdas: calls ,
-				docs ,
-				attached ,
-				sandboxes: Arc::clone( &sandboxes ) ,
-				runner ,
-				logs: Arc::clone( &logs ) ,
-				files: Arc::clone( &files ) ,
-				config_file: settings.file.clone() ,
-			};
-			let build_settings = engine::Settings {
-				builds: settings.builds.clone() ,
-				data_dir: settings.data_dir.clone() ,
-				space ,
-			};
-			Engine::new( host , build_settings , settings.repos.clone() ).unwrap()
-		} );
-		let mut server = Server::new(
+		let server = Server::new(
 			settings ,
 			Arc::clone( &dispatcher ) ,
 			connection_key ,
 			files ,
 			Arc::clone( &apps ) ,
 		);
-		if let Some( engine ) = &engine {
-			server = server.with_engine( Arc::clone( engine ) );
-		}
-		let server = Arc::new( server );
+		let server = Arc::new( server.with_engine( Arc::clone( &engine ) ) );
 		let port = listener.local_addr().unwrap().port();
 		let ( stop , stopped ) = oneshot::channel();
 		let ended = runtime().spawn( server.serve( listener , async { drop( stopped.await ) } ) );

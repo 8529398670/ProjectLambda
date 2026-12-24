@@ -271,6 +271,8 @@ impl Lambdas {
 			above: reach.run.as_ref().map( |above| Arc::clone( &above.step ) ) ,
 			ends: Instant::now() + until( ends ) ,
 			stop: within.as_ref().map( |within| Arc::clone( &within.live.stop ) ) ,
+			page: Some( page_of( reach , job ) ) ,
+			is_job: job.is_some() || reach.trial.is_some() ,
 		};
 		let sandbox = self.sandboxes.take( &ask ).map_err( |why| match why {
 			NoSandbox::Busy => Failure::too_busy( AFTER_BUSY ).into() ,

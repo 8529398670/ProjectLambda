@@ -300,7 +300,10 @@ def main():
 		sys.exit( __doc__ )
 	root = Path( folders[ 0 ] ).resolve() if folders else ROOT
 	listed = [ "git" , "ls-files" , "-z" , "--cached" , "--others" , "--exclude-standard" ]
-	names = subprocess.run( listed , cwd=root , capture_output=True , text=True , check=True ).stdout
+	found = subprocess.run( listed , cwd=root , capture_output=True , text=True )
+	if found.returncode != 0:
+		sys.exit( f"error: {root} is not in a Git repo" )
+	names = found.stdout
 	paths = [ root / name for name in names.split( "\0" ) if name and ( root / name ).is_file() ]
 	with ThreadPoolExecutor( 4 ) as pool:
 		found = pool.map( lambda path: format_file( root , path , is_check ) , paths )

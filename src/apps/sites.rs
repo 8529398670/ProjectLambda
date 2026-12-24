@@ -19,10 +19,6 @@ impl Apps {
 		all.values().find( |app| app.address.as_deref() == Some( address ) )?.site()
 	}
 
-	pub( super ) fn by_id( &self , id: Uuid ) -> Option<Arc<App>> {
-		self.list().into_iter().find( |app| app.id == id )
-	}
-
 	/// What a shell has to know of an app with its own address to give a browser there
 	/// the keys for it: which accounts the person has it with, and the collections that
 	/// its pages list. For any other app there is nothing.

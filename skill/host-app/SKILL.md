@@ -1,0 +1,64 @@
+---
+name: host-app
+description: Build an app for ProjectLambda, the owner's self-hosted serverless host. An app is a page and, if it needs one, a lambda in a Git repo, and the host does sign-in, storage, encryption, files and jobs. Use this whenever the user wants a new app, page, tool, tracker, board or lambda "for the host", "on ProjectLambda" or in ProjectLambdaApps, wants to change one that is there, or wants an existing web app rebuilt for the host. Not for a server of its own, which is what the webserver skills are for.
+---
+
+# An app for the host
+
+An app is one or more **pages** (plain HTML, CSS and JavaScript) and **lambdas** (a program for each call). The host has everything that apps share: accounts, sign-in, docs, end-to-end encryption, files, jobs, logs and releases. So never write a server, a login, a database or a build step for the page.
+
+This skill is a folder in the host's own repo. `example/` beside this file is a whole repo with one small app that works. The host's tests run it, so copy from it and not from memory.
+
+| Read | When |
+| --- | --- |
+| [references/pages.md](references/pages.md) | Always, before writing a page |
+| [references/lambdas.md](references/lambdas.md) | Before writing a lambda |
+| [references/tests.md](references/tests.md) | Before writing tests |
+| [references/config.md](references/config.md) | For every key of each `config.yaml` |
+| [references/lists.md](references/lists.md) | For the exact names of verbs and error codes. It is made from the host's code |
+| `lib/host.js` in the host's repo | For what each function of the page library takes and gives |
+
+The host's repo is two folders above this one. Find it with `cd -P "$( dirname <this file> )/../.."`, because this folder is usually reached through a link.
+
+## The way to work
+
+1. **Find the repo.** Apps go into the repo that the user names, or else into `ProjectLambdaApps` beside the host's repo. If that is there, look at an app in it first and follow its style. For a new repo, copy `example/` to a folder beside the host's repo, with `cp -R <this folder>/example <new folder>` and whole paths, and then `git init`. Take out what is not needed: the notes, the lambdas in other languages, and their tests. These files name the example: `scripts/test.sh` (the line with `count_words.py`), `tests/playwright.config.js` (the app and its page), `tests/notes.js`, and `setup/notes.yaml`. Never change the host's repo for an app. Before a command that writes, make sure that you are in the right folder: `cd <folder> && …`.
+2. **Decide the parts**, with the table below. Do not ask the user about what the table answers.
+3. **Write the page**, starting from `example/pages/notes/`.
+4. **Write the lambda**, only if there has to be one, starting from the folder in `example/lambdas/` for its language.
+5. **Write `setup/<app>.yaml`**, with the pages of the app.
+6. **Write tests**, starting from `example/tests/`: what the app does, and its layout at five sizes.
+7. **Run `scripts/test.sh`** of the repo. It runs `host check --run`, which says at its end that the host would take all of it, the tests of the lambdas and the browser tests. The first time it builds the host, which takes minutes, so give it a long time or run it in the background. `scripts/test.sh browser --project=chromium` is enough while you build. Look at **every** picture of one browser in `tests/test-results/`, also those of the phone on its side. A layout can pass the test and still look wrong.
+8. **Ship it** as the repo does it. After the push, `docker/host.sh releases --wait` on the host's machine says whether all of it is live. A new app needs one command there, once: `docker/host.sh add-app - < setup/<app>.yaml`.
+
+## Deciding the parts
+
+| The app has to | Use |
+| --- | --- |
+| Save something | A doc for each thing that is changed or listed by itself: a card, a note, a recipe. Not one doc with everything in it, and not one for each field |
+| Say how something went over time, such as pages read or money spent | A second collection with a doc for each time, with its day, written in the same `batch`. Add them up with `totals`. When the thing itself is deleted, decide what goes with it, and delete that in the same `batch` |
+| Add, change, delete, sort, search or count its docs | The page itself, with `host.docs`. No lambda |
+| Do many changes together | `host.docs.batch`, which does all of them or none |
+| Keep a picture, a recording or a document | A file attached to a doc, with `host.files` |
+| Reach another site, use a secret, or run a program such as ffmpeg | A lambda. A page can only load pictures, media, fonts and styles, and send requests, from sites in its `allowed_hosts` |
+| Do something that takes more than a few seconds | A job: `host.start`, then `host.follow`. The page can be closed meanwhile |
+| Show an answer bit by bit | `host.stream` |
+| Remember something only for now, such as an open tab | The view, which is in the address, or a variable |
+
+**Which language**: Rust, unless something speaks against it. Python is right for a library or a program that Rust has no match for, such as numpy or ffmpeg.
+
+**One lambda or several**: start with one, and tell it what to do in a field such as `action`. Split one off only if it needs another secret, site, collection, tool or much more memory, or if it is a long job and the rest answers at once.
+
+**Who can read the docs**: nothing has to be decided. Collections are end-to-end encrypted, and the same code works if the owner makes one host-readable. So always pass `docs` to `host.call` and `host.start`. A collection has to be host-readable only if something must read it while nobody has the page open. Then say so to the user, because it is their choice.
+
+**Not there yet**: schedules, webhooks, sharing with other people, live updates from other devices, notifications, trash and undo, public sites, WebAssembly, and `localStorage` or anything else that stays on the device. The host refuses the keys for them. Tell the user when an app would need one, and build what works without it.
+
+## Rules that `host check` cannot find
+
+- **A page never has the last word.** Any page or lambda that lists the collection can write a doc, so a field can be missing or have another type. Read it as `String( doc.data.title ?? "" )`.
+- **Say it when something was not saved**, keep what the person wrote, and offer to try again. The library already tries again for 30 seconds.
+- **Every view has an address**, set with `host.go`, so that Back, a reload and a bookmark work.
+- **Nothing that is private goes into a log**: not in `host.log`, not in stderr.
+- **A lambda can run twice.** A call that broke off is made again. Docs change once anyway, but anything outside the host has to stand a repeat.
+- **No personal details in the repo**, as it can be public: no names, addresses, links or keys. A secret is only named in `config.yaml`, and the owner enters its value on the host.
+- **Plain, short texts** in `language.yaml`, and none in the HTML or the code.

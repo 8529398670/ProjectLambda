@@ -58,18 +58,24 @@ const Jobs = {
 	async result( page , request ) {
 		const envelope = await Page.send( page , request );
 		if ( envelope.error ) return envelope;
-		const { value , sealed , key_number } = envelope.result;
-		if ( sealed === undefined ) return { ...envelope , result: value };
+		if ( envelope.result.sealed === undefined ) return { ...envelope , result: envelope.result.value };
 		try {
-			const known = ( await Keys.of( page.me.id ) ).all.get( key_number );
-			const key = known ?? ( await Keys.of( page.me.id , true ) ).all.get( key_number );
-			const id = String( request.input.id ).toLowerCase();
-			const opened = Crypt.openBox( Keys.boxOf( key ) , "job.result" , [ id , page.me.id , key_number ] , Crypt.fromBase64( sealed ) );
-			const { status = 200 , ...outcome } = JSON.parse( new TextDecoder().decode( opened ) );
+			const { status = 200 , ...outcome } = await this.outcomeOf( page.me.id , String( request.input.id ).toLowerCase() , envelope.result );
 			return { status , request_id: envelope.request_id , ...outcome };
 		} catch ( error ) {
-			if ( error instanceof HostError ) return Docs.failed( page , error , true );
-			return Transport.failed( 500 , "bad_result" , "The host gave a result that is not right." );
+			return Docs.failed( page , error , true );
+		}
+	},
+
+	// outcomeOf opens what came out of a private job. It has a result or an error.
+	async outcomeOf( account , id , { sealed , key_number } ) {
+		const known = ( await Keys.of( account ) ).all.get( key_number );
+		const key = known ?? ( await Keys.of( account , true ) ).all.get( key_number );
+		try {
+			const opened = Crypt.openBox( Keys.boxOf( key ) , "job.result" , [ id , account , key_number ] , Crypt.fromBase64( sealed ) );
+			return JSON.parse( new TextDecoder().decode( opened ) );
+		} catch {
+			throw new HostError( 500 , { code: "bad_result" , message: "The host gave a result that is not right." , source: "host" } );
 		}
 	},
 };

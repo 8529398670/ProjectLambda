@@ -1,0 +1,6 @@
+# What the tests and the compilers leave behind.
+node_modules/
+test-results/
+target/
+__pycache__/
+.DS_Store

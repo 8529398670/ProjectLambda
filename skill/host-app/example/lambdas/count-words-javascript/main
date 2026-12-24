@@ -1,0 +1,23 @@
+#!/usr/bin/env node
+// Counts the notes, and the words in them.
+import { json } from "node:stream/consumers";
+import { Failure , Host } from "./host.js";
+
+// Any page or lambda can write a doc, so a field can be missing or have another type.
+const wordsIn = ( value ) => ( typeof value === "string" ? value.match( /\S+/g )?.length ?? 0 : 0 );
+
+async function run( input , host ) {
+	const notes = await host.list( "notes" );
+	const words = notes.reduce( ( sum , { data } ) => sum + wordsIn( data.title ) + wordsIn( data.text ) , 0 );
+	return { notes: notes.length , words };
+}
+
+const { input , context } = await json( process.stdin );
+let answer;
+try {
+	answer = { result: await run( input , new Host( context ) ) };
+} catch ( error ) {
+	if ( !( error instanceof Failure ) ) throw error;
+	answer = { error: error.error };
+}
+process.stdout.write( JSON.stringify( answer ) );

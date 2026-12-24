@@ -3,12 +3,15 @@
 import { add , count , loseAnswers , report } from "./calls.js";
 import { expect , frameOf , test } from "./fixtures.js";
 
-test( "the report of a mistake has no message" , async ( { owner } ) => {
+test( "the report of a mistake has no message" , async ( { owner , browserName } ) => {
 	const [ thrown , rejected ] = await report( owner );
 	expect( thrown ).toEqual( {
 		level: "error",
 		message: "An error in the page.",
-		fields: { kind: "TypeError" , file: "js/broken.js" , line: 3 , column: expect.any( Number ) },
+		// Safari does not say what it was.
+		fields: browserName === "webkit"
+			? { kind: "unknown" , file: "" , line: 0 , column: 0 }
+			: { kind: "TypeError" , file: "js/broken.js" , line: 3 , column: expect.any( Number ) },
 	} );
 	expect( [ rejected.message , rejected.fields.kind ] ).toEqual( [ "An error in the page." , "RangeError" ] );
 } );

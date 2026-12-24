@@ -9,6 +9,7 @@ mod tests;
 
 use std::collections::{ BTreeMap , BTreeSet };
 use std::fs;
+use std::io;
 use std::path::{ Path , PathBuf };
 use std::sync::{ Arc , Mutex , PoisonError , RwLock };
 
@@ -22,7 +23,7 @@ use crate::log;
 use crate::people::People;
 use crate::pieces::{ Piece , PieceKind , Pieces , Trial };
 use crate::store::{ APPS , private_folder };
-use crate::wire::Site;
+use crate::wire::{ Failure , Site };
 use crate::yaml::Problem;
 
 /// One app, with everything its file names already found.
@@ -85,6 +86,32 @@ pub struct Added {
 	/// The collections it made, each with the short name of its instance in front,
 	/// such as `home/cards`.
 	pub collections: Vec<String> ,
+}
+
+/// Which app a text is for.
+#[ derive( Clone , Copy , Debug ) ]
+pub enum Goal<'a> {
+	/// The one with the same slug, or a new one.
+	Slug ,
+	/// A new one. It is wrong if there is one with this slug.
+	New ,
+	/// This one, if its text is still what it was when the change began.
+	Change { id: Uuid , was: &'a str } ,
+}
+
+/// One app as the owner sees it.
+#[ derive( Debug ) ]
+pub struct Shown {
+	pub id: Uuid ,
+	/// The slug, if it is left out.
+	pub name: String ,
+	pub slug: String ,
+	/// Its `config.yaml`.
+	pub text: String ,
+	/// Why nobody can open it, if so.
+	pub problem: Option<String> ,
+	/// Whether there is a version before this one.
+	pub has_before: bool ,
 }
 
 impl From<Added> for Json {
@@ -234,8 +261,161 @@ impl Apps {
 	///
 	/// If another thread panicked while it changed the list.
 	pub fn add( &self , text: &str ) -> Result<Result<Added , Vec<Problem>>> {
+		self.save( text , Goal::Slug )
+	}
+
+	/// Reads the text of an app and changes nothing. It gives the warnings.
+	///
+	/// # Errors
+	///
+	/// With what is wrong with it.
+	///
+	/// # Panics
+	///
+	/// As `add`.
+	pub fn look( &self , text: &str , own: Option<Uuid> ) -> Result<Vec<Problem> , Vec<Problem>> {
+		self.parse( text , own ).map( |( _ , warnings )| warnings )
+	}
+
+	/// `own` is the app that the text is for, if there is one already.
+	fn parse( &self , text: &str , own: Option<Uuid> ) -> Result<( App , Vec<Problem> ) , Vec<Problem>> {
+		let mut others = self.all.read().expect( "nothing panics with this lock" ).clone();
+		others.retain( |_ , app| Some( app.id ) != own );
+		let known = file::Known {
+			pieces: &self.pieces ,
+			is_new: own.is_none() ,
+			instances: &self.people.instance_names() ,
+			main: self.people.address() ,
+			addresses: addresses_of( &others ) ,
+		};
+		file::parse( text , &known )
+	}
+
+	/// Every app there is, also those that are left out.
+	///
+	/// # Errors
+	///
+	/// Those of the disk.
+	pub fn shown( &self ) -> Result<Vec<Shown>> {
+		let left_out = self.adding.lock().unwrap_or_else( PoisonError::into_inner );
+		let mut shown = Vec::new();
+		for ( place , record ) in self.people.database().view( |tx| tx.all::<Record>( APPS ) )? {
+			let id = Uuid::from_slice( &place )?;
+			let path = file_of( &self.folder , id );
+			let text = match fs::read_to_string( &path ) {
+				Err( error ) if error.kind() != io::ErrorKind::NotFound => {
+					return Err( error ).with_context( || path.display().to_string() );
+				}
+				// Without its file it is one of those that are left out.
+				found => found.unwrap_or_default() ,
+			};
+			let ( problem , has_before ) = ( left_out.get( &id ).cloned() , before( &path ).exists() );
+			let slug = record.slug;
+			let name = self.by_id( id ).map_or_else( || slug.clone() , |app| app.name.clone() );
+			shown.push( Shown { id , name , slug , text , problem , has_before } );
+		}
+		shown.sort_by( |one , other| one.slug.cmp( &other.slug ) );
+		Ok( shown )
+	}
+
+	/// The name of an app by its UUID.
+	fn by_id( &self , id: Uuid ) -> Option<Arc<App>> {
+		self.list().into_iter().find( |app| app.id == id )
+	}
+
+	/// The names of the apps that have one of these pages, or a lambda of theirs, by its UUID.
+	#[ must_use ]
+	pub fn using( &self ) -> BTreeMap<Uuid , BTreeSet<String>> {
+		let mut using = BTreeMap::<Uuid , BTreeSet<String>>::new();
+		for app in self.list() {
+			for id in app.pages.values().chain( &app.lambdas ) {
+				using.entry( *id ).or_default().insert( app.name.clone() );
+				let lambdas = self.pieces.by_id( *id ).map( |piece| piece.lambdas.clone() );
+				for lambda in
+					lambdas.iter().flatten().filter_map( |name| self.pieces.id_of( name ) )
+				{
+					using.entry( lambda ).or_default().insert( app.name.clone() );
+				}
+			}
+		}
+		using
+	}
+
+	/// The instances in which apps use each page and lambda.
+	#[ must_use ]
+	pub fn places( &self ) -> BTreeMap<Uuid , BTreeSet<Uuid>> {
+		let mut places = BTreeMap::<Uuid , BTreeSet<Uuid>>::new();
+		for app in self.list() {
+			for id in app.pages.values().chain( &app.lambdas ) {
+				places.entry( *id ).or_default().extend( &app.instances );
+				let lambdas = self.pieces.by_id( *id ).map( |piece| piece.lambdas.clone() );
+				for lambda in
+					lambdas.iter().flatten().filter_map( |name| self.pieces.id_of( name ) )
+				{
+					places.entry( lambda ).or_default().extend( &app.instances );
+				}
+			}
+		}
+		places
+	}
+
+	/// Brings back the file from before the last change. The one of now is then the one before.
+	///
+	/// # Errors
+	///
+	/// Those of `save`, and `not_found`.
+	pub fn go_back( &self , id: Uuid , was: &str ) -> Result<Result<Added , Vec<Problem>>> {
+		let old = before( &file_of( &self.folder , id ) );
+		if !old.exists() {
+			return Err( Failure::not_found( "There is no version before this one." ).into() );
+		}
+		self.save( &fs::read_to_string( &old )? , Goal::Change { id , was } )
+	}
+
+	/// Removes an app. What its pages have saved stays, because another app may use it.
+	///
+	/// # Errors
+	///
+	/// Those of the disk, and `not_found`.
+	///
+	/// # Panics
+	///
+	/// As `add`.
+	pub fn remove( &self , id: Uuid ) -> Result<()> {
+		let mut left_out = self.adding.lock().unwrap_or_else( PoisonError::into_inner );
+		self.people.database().update( |tx| {
+			tx.get::<Record>( APPS , id.as_bytes() )?.ok_or_else( no_app )?;
+			tx.delete( APPS , id.as_bytes() )
+		} )?;
+		left_out.remove( &id );
+		self.all.write().expect( "nothing panics with this lock" ).retain( |_ , app| app.id != id );
+		self.people.move_app( id , None )?;
+		if let Err( error ) = fs::remove_dir_all( self.folder.join( id.to_string() ) ) {
+			log!( "[error] the folder of an app that is gone is still there: {error}" );
+		}
+		Ok( () )
+	}
+
+	/// Checks the text of an app and saves it. What is wrong with it is in the inner error.
+	///
+	/// # Errors
+	///
+	/// Those of the disk, and `not_found` or `changed` for an app that is not as it was.
+	///
+	/// # Panics
+	///
+	/// As `add`.
+	pub fn save( &self , text: &str , goal: Goal<'_> ) -> Result<Result<Added , Vec<Problem>>> {
 		// Nothing is kept inside the lock, so a panic leaves nothing broken in it.
-		let _one_at_a_time = self.adding.lock().unwrap_or_else( PoisonError::into_inner );
+		let mut left_out = self.adding.lock().unwrap_or_else( PoisonError::into_inner );
+		if let Goal::Change { id , was } = goal {
+			let known =
+				self.people.database().view( |tx| tx.get::<Record>( APPS , id.as_bytes() ) )?;
+			known.ok_or_else( no_app )?;
+			if fs::read_to_string( file_of( &self.folder , id ) ).unwrap_or_default() != was {
+				return Err( Failure::changed( None ).into() );
+			}
+		}
 		let instances = self.people.instance_names();
 		let mut text = text.to_owned();
 		if !file::names_instances( &text ) {
@@ -249,14 +429,8 @@ impl Apps {
 			}
 			text += &format!( "instances: [{first}]\n" );
 		}
-		let known = file::Known {
-			pieces: &self.pieces ,
-			is_new: true ,
-			instances: &instances ,
-			main: self.people.address() ,
-			addresses: addresses_of( &self.all.read().expect( "nothing panics with this lock" ) ) ,
-		};
-		let ( mut app , warnings ) = match file::parse( &text , &known ) {
+		let own = if let Goal::Change { id , .. } = goal { Some( id ) } else { None };
+		let ( mut app , warnings ) = match self.parse( &text , own ) {
 			Ok( parsed ) => parsed ,
 			Err( problems ) => return Ok( Err( problems ) ) ,
 		};
@@ -265,13 +439,20 @@ impl Apps {
 		}
 
 		// They come first, so that an app that can be opened has all of them.
+		let place = match self.place_for( &app , goal )? {
+			Ok( place ) => place ,
+			Err( message ) => return Ok( Err( vec![ Problem { line: 0 , message } ] ) ) ,
+		};
 		let collections = self.make_collections( &app , &Trial::default() )?;
-		let replaced = self.save( &mut app , &text )?;
+		let replaced = self.write( &mut app , place , &text )?;
 		let ( name , slug , address ) = ( app.name.clone() , app.slug.clone() , app.address.clone() );
 		let id = app.id;
 		let mut all = self.all.write().expect( "nothing panics with this lock" );
+		// It can have another slug now.
+		all.retain( |_ , other| other.id != id );
 		all.insert( slug.clone() , Arc::new( app ) );
 		drop( all );
+		left_out.remove( &id );
 		// Nobody can sign in at the old one any more, so nobody is left out here.
 		self.people.move_app( id , address.as_deref() )?;
 		Ok( Ok( Added { name , slug , address , replaced , collections } ) )
@@ -310,15 +491,36 @@ impl Apps {
 		Ok( made )
 	}
 
-	/// Writes an app's file, and says whether it took the place of another one. Then the
-	/// app gets the ID of that one.
-	fn save( &self , app: &mut App , text: &str ) -> Result<bool> {
+	/// Finds the app that a text replaces, if it does. The inner error says why it cannot.
+	fn place_for( &self , app: &App , goal: Goal<'_> ) -> Result<Result<Option<Uuid> , String>> {
 		let database = self.people.database();
 		// Also finds an app that was left out at the start, so that it can be mended.
 		let known = database.view( |tx| tx.all::<Record>( APPS ) )?;
-		if let Some( ( place , _ ) ) = known.iter().find( |( _ , record )| record.slug == app.slug ) {
-			app.id = Uuid::from_slice( place )?;
-			write_over( &file_of( &self.folder , app.id ) , text.as_bytes() )?;
+		let taken = known.iter().find( |( _ , record )| record.slug == app.slug );
+		let taken = taken.map( |( place , _ )| Uuid::from_slice( place ) ).transpose()?;
+		let is_free = |own: Option<Uuid>| taken.is_none() || taken == own;
+		Ok( match goal {
+			Goal::Slug => Ok( taken ) ,
+			Goal::New if is_free( None ) => Ok( None ) ,
+			Goal::Change { id , .. } if is_free( Some( id ) ) => Ok( Some( id ) ) ,
+			_ => Err( format!( "another app has the slug {}" , app.slug ) ) ,
+		} )
+	}
+
+	/// Writes the file and the record of an app. It says whether there was one before.
+	fn write( &self , app: &mut App , place: Option<Uuid> , text: &str ) -> Result<bool> {
+		let database = self.people.database();
+		if let Some( id ) = place {
+			app.id = id;
+			let path = file_of( &self.folder , id );
+			if let Ok( old ) = fs::read( &path )
+				&& old != text.as_bytes()
+			{
+				write_over( &before( &path ) , &old )?;
+			}
+			write_over( &path , text.as_bytes() )?;
+			let record = Record { slug: app.slug.clone() };
+			database.update( |tx| tx.put( APPS , id.as_bytes() , &record ) )?;
 			return Ok( true );
 		}
 		let path = file_of( &self.folder , app.id );
@@ -333,6 +535,15 @@ impl Apps {
 }
 
 /// The slugs of the apps that have an address of their own, by the address.
+/// The file of an app from before its last change, beside the one of now.
+fn before( file: &Path ) -> PathBuf {
+	file.with_extension( "yaml.before" )
+}
+
+fn no_app() -> Failure {
+	Failure::not_found( "There is no such app." )
+}
+
 fn addresses_of( all: &BTreeMap<String , Arc<App>> ) -> BTreeMap<String , String> {
 	let own = |app: &Arc<App>| Some( ( app.address.clone()? , app.slug.clone() ) );
 	all.values().filter_map( own ).collect()

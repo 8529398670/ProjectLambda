@@ -82,6 +82,12 @@ ask:
   mode: "{app} wants to save in “{name}”. The host can read what is saved there."
   allow: Allow
   not_now: Not now
+  from_app: "{app}"
+  ok: OK
+  yes: "Yes"
+  no: Cancel
+  save: "Save “{name}” on this device?"
+  save_button: Save
 
 pass:
   heading: Sign in
@@ -140,6 +146,198 @@ device:
 crypt:
   old_browser: This browser is too old to talk to the host safely. Update it, or use another one.
   broken: This browser failed a check, so nothing was sent to the host. Load the page again, or use another browser.
+
+manage:
+  settings: Settings
+  back: Back
+
+editor:
+  form: Form
+  text: Text
+  save: Save
+  saved: Saved.
+  line: "Line {line}: {message}"
+
+attention:
+  heading: What needs you
+  count: "{count} things need you"
+  nothing: Nothing needs you now.
+  app: "The app {name} is left out"
+  config: The config.yaml of the host was replaced on its machine, so nothing in it can be changed here. Run docker/run.sh there.
+  disk: The disk of the host is getting full.
+  release: "{name} did not go live"
+  repo: "The repo {name} cannot be used"
+  secret: "{name} needs a secret that is not there"
+  slow: "{name} is slow, and something would help"
+
+apps:
+  heading: Apps
+  add: Add an app
+  name: Name
+  slug: Address on this host
+  slug_help: The part after the slash. Without one it is made from the name.
+  description: Description
+  icon: Icon
+  icon_help: The name of a Bootstrap icon, such as check2-square.
+  color: Color
+  color_help: "Such as #3478f6."
+  listed: Show it on Home
+  pages: Pages
+  page: Page
+  page_path: Address of the page in the app
+  page_choose: Choose a page
+  page_add: Add
+  page_remove: "Remove {path}"
+  lambdas: Lambdas that can be called from outside its pages
+  instances: Instances that have it
+  address: An address of its own
+  address_help: Only if the app has one, such as https://todo.example.com. The host does not set up the address itself.
+  more: Undo and remove
+  remove_help: Removing an app keeps its data, and the app can be added again.
+  go_back_button: Go back to the version before
+  went_back: The version before is back.
+  removed: The app is removed.
+
+collections:
+  heading: Collections
+  add: Add a collection
+  empty: No collections yet.
+  instance: Instance
+  name: Name
+  name_help: Lowercase letters, digits, - and _. Pages and lambdas use this name.
+  new_docs: New docs
+  new_docs_help: Docs that are there already stay as they are.
+  end_to_end: Only your devices can read them
+  host_readable: The host can read them too
+  filter: Fields to find and sort by
+  filter_help: One on each line. It makes queries of docs that the host can read faster.
+  text: Fields to search for words
+  text_help: One on each line.
+  used_by: "Used by {names}"
+  unused: Nothing uses it.
+  holds: "{docs} docs ({bytes}) and {files} files ({file_bytes})"
+  is_allowed: You allowed the host to read what is saved here.
+  not_allowed: You did not allow the host to read what is saved here. If the settings below say that it can, the next save asks you.
+  end_mode: Take that back
+  remove_heading: Remove the collection
+  remove_help: This removes every doc and file in it for good. It works only once no page or lambda uses it.
+  removed: The collection is removed.
+
+repos:
+  heading: Repos and releases
+  empty: No repos yet.
+  look_button: Look for new commits
+  looked: Everything is up to date.
+  still_going: It is still being worked on. Look again in a moment.
+  add_button: Add a repo
+  added: The repo is added. Its pages and lambdas are checked now.
+  settings: Settings
+  no_pieces: Nothing from it is live yet.
+  releases: Releases
+  going: "since {time}, not done yet"
+  live: "Live: {commit}"
+  not_live: Not live yet.
+  stays: It stays on this version.
+  state_found: Found.
+  state_building: Building.
+  state_checking: Checking.
+  state_live: Live.
+  state_failed: Failed.
+  state_waiting: Waiting.
+  state_held: Held back.
+  state_gone: Not in the repo any more.
+  name: Name
+  name_help: Lowercase letters, digits and dashes. It is the first part of the name of each page and lambda.
+  address: Address
+  token: Token
+  token_help: A private repo needs one that can read it, and nothing more.
+  show: Show
+  every: Minutes between two looks
+  secret: Secret of the webhook
+  secret_help: "With one, GitHub can tell the host at once about a new commit, at {address}."
+  remove_heading: Remove the repo
+  remove_help: Its pages and lambdas end. Their data stays.
+  removed: The repo is removed.
+  versions: Versions
+  go_back_help: After going back, it stays on that version until it follows new ones again.
+  stays_help: New commits leave it alone until it follows them again.
+  go_back: Go back to this
+  previous: Go back to the version before
+  follow: Follow new versions again
+  build: Build it again
+  done: Done.
+  others: "These changed with it: {names}."
+  log: Build log
+  log_cut: Only the end of the log is kept.
+
+logs:
+  heading: Logs
+  lines_tab: Lines
+  times_tab: Times of lambdas
+  piece: Page or lambda
+  instance: Instance
+  level: Level
+  since: Since
+  text: Has the words
+  request: Request ID
+  any: Any
+  hour: The last hour
+  day: The last day
+  week: The last week
+  all: The start
+  search: Search
+  older: Show older ones
+  none: Nothing here.
+  same_request: All of this request
+  fields: More
+  no_times: No lambda has been called yet.
+  usual: "Half of the calls take less than {usual}, and 19 of 20 less than {slow}."
+  parts: "On average: {wait} waiting for room, {start} for the start, {own} in the code, {nested} waiting for other lambdas."
+  memory: "At most {used} of {most} memory. From the last {calls} calls."
+  dismiss_button: Do not show this again
+  advice_ready: "Most of the time is for the start. “ready: always” in its config.yaml keeps one ready."
+  advice_warm: "Most of the time is for the start, even with one ready. “run: warm” in its config.yaml uses the same one again."
+  advice_room: Calls wait for room. More memory for all sandboxes in the config.yaml of the host would help.
+  advice_nested: Most of the time it waits for other lambdas that it calls. Code that both share would be faster.
+  advice_combine: "{page} calls it many times in a row. One call for all of them would be faster."
+  advice_code: Its own code takes most of the time.
+
+jobs:
+  heading: Jobs
+  body: What lambdas do for you, also while no page is open.
+  link: Show my jobs
+  empty: No jobs yet.
+  waiting: Waiting
+  running: Running
+  finished: Finished
+  failed: Failed
+  cancelled: Cancelled
+  log_button: Log
+  result_button: Result
+  cancel_button: Cancel
+
+usage:
+  heading: Host
+  disk: Disk
+  left: "{left} left of the {most} that the host can use."
+  instance: "{name}"
+  tests: Checks of new versions
+  logs: Logs
+  repos: Repos
+  versions: Versions of pages and lambdas
+  images: Built images
+  rest: Everything else
+  collections: By collection
+  collection: "{instance} · {name}: docs {bytes}, files {file_bytes}"
+  memory: Memory of lambdas
+  memory_used: "{used} of {most}, with {idle} that wait for a call."
+  running: Running now
+  since: "Since {time}"
+  nothing_runs: No lambda is running.
+  jobs: "Jobs: {running} running, {waiting} waiting"
+  settings: Settings of the host
+  settings_help: They are in config.yaml on its machine. A change to the repos works at once. Any other change there needs a restart with docker/run.sh.
+  commit: "Version {commit}"
 
 errors:
   changed: Your devices were changed somewhere else at the same moment. Try again.

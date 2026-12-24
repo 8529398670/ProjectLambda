@@ -27,12 +27,12 @@ use crate::store::DOC_META;
 const HOUR: std::time::Duration = std::time::Duration::from_secs( 60 * 60 );
 
 /// A repo that a test makes.
-struct Repo {
+pub( super ) struct Repo {
 	folder: TempDir ,
 }
 
 impl Repo {
-	fn new() -> Self {
+	pub( super ) fn new() -> Self {
 		let repo = Self { folder: TempDir::new().unwrap() };
 		repo.git( &[ "init" , "--quiet" , "--initial-branch=main" ] );
 		repo
@@ -70,14 +70,14 @@ impl Repo {
 	}
 
 	/// Writes a lambda that answers with this text.
-	fn lambda( &self , name: &str , says: &str ) {
+	pub( super ) fn lambda( &self , name: &str , says: &str ) {
 		let main = format!( "#!/bin/sh\ncat >/dev/null\necho '{{\"result\": \"{says}\"}}'\n" );
 		self.write( &format!( "lambdas/{name}/main" ) , &main );
 		self.write( &format!( "lambdas/{name}/config.yaml" ) , "timeout: 20s\nhealth: {}\n" );
 	}
 
 	/// Writes one that fails.
-	fn broken( &self , name: &str ) {
+	pub( super ) fn broken( &self , name: &str ) {
 		self.lambda( name , "" );
 		self.write( &format!( "lambdas/{name}/main" ) , "#!/bin/sh\necho no luck >&2\nexit 7\n" );
 	}
@@ -87,13 +87,13 @@ impl Repo {
 		self.write( &format!( "pages/{name}/config.yaml" ) , &format!( "lambdas: [{lambdas}]\n" ) );
 	}
 
-	fn commit( &self ) -> String {
+	pub( super ) fn commit( &self ) -> String {
 		self.git( &[ "add" , "--all" ] );
 		self.git( &[ "commit" , "--quiet" , "--allow-empty" , "--message=test" ] );
 		self.git( &[ "rev-parse" , "HEAD" ] )
 	}
 
-	fn address( &self ) -> String {
+	pub( super ) fn address( &self ) -> String {
 		format!( "file://{}" , self.folder.path().display() )
 	}
 }
@@ -166,13 +166,13 @@ impl Runner for Hooked {
 }
 
 /// A host with a repo called `apps`.
-struct Releasing {
-	host: Host ,
+pub( super ) struct Releasing {
+	pub( super ) host: Host ,
 	seen: Arc<Seen> ,
 }
 
 impl Releasing {
-	fn new( repo: &Repo ) -> Self {
+	pub( super ) fn new( repo: &Repo ) -> Self {
 		let folder = Arc::new( TempDir::new().unwrap() );
 		Self::start_in( folder , &repo.address() , Key::random() , Arc::default() )
 	}
@@ -193,11 +193,11 @@ impl Releasing {
 	}
 
 	fn engine( &self ) -> &Engine {
-		self.host.engine.as_ref().unwrap()
+		&self.host.engine
 	}
 
 	/// Looks at the repo now and does everything that is to do.
-	fn turn( &self ) {
+	pub( super ) fn turn( &self ) {
 		self.engine().ask();
 		self.finish( "2026-01-01T12:00:00+00:00[UTC]" );
 	}

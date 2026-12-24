@@ -24,6 +24,7 @@ use projectlambda::json::Json;
 use projectlambda::lambdas::{ self , Lambdas };
 use projectlambda::locks::{ LockVerbs , MOST_WAITING };
 use projectlambda::logs::Logs;
+use projectlambda::manage::Manage;
 use projectlambda::outside::{ MOST_LOOKUPS , Outside };
 use projectlambda::people::{ self , People };
 use projectlambda::pieces::{ PieceKind , Pieces };
@@ -380,11 +381,6 @@ fn serve() -> Result<()> {
 	};
 	let attached = Attached::new( attached_settings , Arc::clone( &people ) )?;
 	Arc::clone( &attached ).register( &mut registry );
-	registry.add_describe( limits );
-	let retry_settings = retries::Settings { keep: settings.retry_keys , space };
-	let retries = Arc::new( Retries::new( retry_settings , Arc::clone( &people ) ) );
-	let dispatcher = Dispatcher::new( registry , people.clone() ).with_retries( retries );
-	let dispatcher = Arc::new( dispatcher );
 	let host = Host {
 		people: Arc::clone( &people ) ,
 		apps: Arc::clone( &apps ) ,
@@ -398,6 +394,12 @@ fn serve() -> Result<()> {
 		config_file: settings.file.clone() ,
 	};
 	let engine = Engine::new( host , build_settings , settings.repos.clone() )?;
+	Manage::new( Arc::clone( &engine ) , Arc::clone( &jobs ) ).register( &mut registry );
+	registry.add_describe( limits );
+	let retry_settings = retries::Settings { keep: settings.retry_keys , space };
+	let retries = Arc::new( Retries::new( retry_settings , Arc::clone( &people ) ) );
+	let dispatcher = Dispatcher::new( registry , people.clone() ).with_retries( retries );
+	let dispatcher = Arc::new( dispatcher );
 
 	runtime.block_on( async {
 		let place = ( settings.listen_host , settings.port );

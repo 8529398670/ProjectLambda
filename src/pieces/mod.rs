@@ -60,6 +60,14 @@ impl PieceKind {
 	/// Both of them.
 	pub const ALL: [ Self; 2 ] = [ Self::Page , Self::Lambda ];
 
+	#[ must_use ]
+	pub fn as_str( self ) -> &'static str {
+		match self {
+			Self::Page => "page" ,
+			Self::Lambda => "lambda" ,
+		}
+	}
+
 	/// The folder of a repo that has all of this kind.
 	#[ must_use ]
 	pub fn parent( self ) -> &'static str {

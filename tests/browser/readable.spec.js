@@ -49,9 +49,9 @@ test( "every doc verb" , async ( { owner } ) => {
 	await expect( owner.locator( "#ask" ) ).toBeHidden();
 } );
 
-test( "the report of a mistake has its message, and no address of a file" , async ( { owner } ) => {
+test( "the report of a mistake has its message, and no address of a file" , async ( { owner , browserName } ) => {
 	const [ thrown , rejected ] = await report( owner );
-	expect( [ thrown.message , rejected.message ] ).toEqual( [ "Milk in js/broken.js" , "Eggs" ] );
+	expect( [ thrown.message , rejected.message ] ).toEqual( [ browserName === "webkit" ? "An error in a script. This browser does not say which." : "Milk in js/broken.js" , "Eggs" ] );
 } );
 
 test( "a change whose answer is lost goes again, and is made once" , async ( { owner , host } ) => {

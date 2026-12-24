@@ -56,19 +56,38 @@ fn overwrite( file: &Path , text: &[ u8 ] ) -> io::Result<()> {
 ///
 /// With a reason for the owner.
 pub fn change( file: &Path , data_dir: &Path , path: &[ &str ] , new: Option<&New> ) -> Result<()> {
+	change_all( file , data_dir , &[ ( path , new ) ] )
+}
+
+/// Whether another file was put under the name since the host started. Then it cannot change
+/// what is there.
+#[ must_use ]
+pub fn is_replaced( file: &Path ) -> bool {
+	File::open( file ).and_then( |file| file.metadata() ).is_ok_and( |about| about.nlink() == 0 )
+}
+
+/// Changes some settings at once, or none.
+///
+/// # Errors
+///
+/// As `change`.
+pub fn change_all( file: &Path , data_dir: &Path , changes: &[ ( &[ &str ] , Option<&New> ) ] ) -> Result<()> {
 	let _one = ONE.lock().unwrap_or_else( PoisonError::into_inner );
 	let shown = file.display();
 	// An editor often puts a new file under the name. A container still has the old one then,
 	// which has no name any more.
-	if File::open( file )?.metadata()?.nlink() == 0 {
+	if is_replaced( file ) {
 		bail!(
 			"{shown} was replaced on the machine after the host started, so the host cannot change it. \
 			 Run docker/run.sh and try again. Nothing was changed"
 		);
 	}
 	let text = fs::read_to_string( file ).with_context( || shown.to_string() )?;
-	let changed = edit::change( &text , path , new )
-		.map_err( |problem| anyhow::anyhow!( "{shown}: {problem}. Nothing was changed" ) )?;
+	let mut changed = text;
+	for ( path , new ) in changes {
+		changed = edit::change( &changed , path , *new )
+			.map_err( |problem| anyhow::anyhow!( "{shown}: {problem}. Nothing was changed" ) )?;
+	}
 	if let Some( problem ) = parse( &changed , file ).problems.first() {
 		bail!( "{problem}. Nothing was changed" );
 	}

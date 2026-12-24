@@ -38,6 +38,16 @@
 	<script src="/_host/shell/js/devices.js" defer></script>
 	<script src="/_host/shell/js/account.js" defer></script>
 	<script src="/_host/shell/js/home.js" defer></script>
+	<script src="/_host/shell/js/build.js" defer></script>
+	<script src="/_host/shell/js/editor.js" defer></script>
+	<script src="/_host/shell/js/manage.js" defer></script>
+	<script src="/_host/shell/js/apps.js" defer></script>
+	<script src="/_host/shell/js/collections.js" defer></script>
+	<script src="/_host/shell/js/repos.js" defer></script>
+	<script src="/_host/shell/js/logs.js" defer></script>
+	<script src="/_host/shell/js/jobs.js" defer></script>
+	<script src="/_host/shell/js/usage.js" defer></script>
+	<script src="/_host/shell/js/dialogs.js" defer></script>
 	<script src="/_host/shell/js/frame.js" defer></script>
 	<script src="/_host/shell/js/page.js" defer></script>
 	<script src="/_host/shell/js/shell.js" defer></script>
@@ -48,6 +58,8 @@
 	<header id="bar" class="shell-bar" hidden>
 		<a href="/"><i class="bi bi-house-heart" aria-hidden="true"></i><span data-i18n="nav.home"></span></a>
 		<span id="bar-app" class="shell-bar-app"></span>
+		<a id="bar-attention" class="shell-bar-count" href="/_host/attention" hidden><i class="bi bi-bell-fill" aria-hidden="true"></i><span id="bar-count"></span></a>
+		<a id="bar-manage" href="/_host/apps" hidden><i class="bi bi-sliders" aria-hidden="true"></i></a>
 		<a href="/_host/account"><i class="bi bi-person-circle" aria-hidden="true"></i><span id="bar-name" data-i18n="nav.account"></span></a>
 	</header>
 
@@ -231,11 +243,33 @@
 			</div>
 			<div class="card">
 				<div class="card-body">
+					<h2 class="h5" data-i18n="jobs.heading"></h2>
+					<p data-i18n="jobs.body"></p>
+					<a href="/_host/jobs" class="btn btn-outline-secondary" data-i18n="jobs.link"></a>
+				</div>
+			</div>
+			<div class="card">
+				<div class="card-body">
 					<h2 class="h5" data-i18n="account.sign_out_heading"></h2>
 					<p data-i18n="account.sign_out_body"></p>
 					<button id="sign-out-button" type="button" class="btn btn-outline-danger" data-i18n="account.sign_out_button"></button>
 				</div>
 			</div>
+		</section>
+
+		<!-- Every settings screen. js/manage.js and those after it fill it. -->
+		<section id="screen-manage" hidden>
+			<nav id="manage-nav" class="shell-nav" hidden>
+				<a href="/_host/apps" data-i18n="apps.heading"></a>
+				<a href="/_host/collections" data-i18n="collections.heading"></a>
+				<a href="/_host/repos" data-i18n="repos.heading"></a>
+				<a href="/_host/logs" data-i18n="logs.heading"></a>
+				<a href="/_host/jobs" data-i18n="jobs.heading"></a>
+				<a href="/_host/usage" data-i18n="usage.heading"></a>
+			</nav>
+			<h1 id="manage-heading" class="h4" tabindex="-1"></h1>
+			<p id="manage-said" class="alert alert-success" role="status" hidden></p>
+			<div id="manage-body" class="shell-manage"></div>
 		</section>
 	</main>
 
@@ -246,6 +280,7 @@
 	<dialog id="ask" class="shell-ask" aria-labelledby="ask-heading" aria-describedby="ask-text">
 		<h2 id="ask-heading" class="h5" tabindex="-1"></h2>
 		<p id="ask-text"></p>
+		<input id="ask-input" class="form-control mb-3" type="text" maxlength="2000" autocomplete="off" aria-labelledby="ask-text" hidden>
 		<div class="shell-buttons">
 			<button id="ask-no" type="button" class="btn btn-outline-secondary"></button>
 			<button id="ask-yes" type="button" class="btn btn-primary"></button>

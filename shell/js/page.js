@@ -7,6 +7,7 @@ const Page = {
 		"files.put" , "files.get" , "files.list" , "files.rename" , "files.delete",
 		"lambdas.call" , "lambdas.start" , "lambdas.status" , "lambdas.result" , "lambdas.cancel" , "lambdas.jobs" , "lambdas.log" , "lambdas.follow",
 		"logs.write" , "people.me" , "host.describe",
+		"page.say" , "page.ask" , "page.ask_text" , "page.save_file",
 	] ),
 
 	// How many requests of one page can wait at once.
@@ -59,6 +60,9 @@ const Page = {
 		page.waiting++;
 		if ( verb.startsWith( "docs." ) || Docs.CALLS.has( verb ) && ( input?.docs ?? null ) !== null ) {
 			try { return await Docs.answer( page , { verb , input , action_id , idempotency_key } ); } finally { page.waiting--; }
+		}
+		if ( verb.startsWith( "page." ) ) {
+			try { return await Dialogs.answer( page , { verb , input } ); } finally { page.waiting--; }
 		}
 		if ( verb.startsWith( "files." ) ) {
 			try { return await Files.answer( page , { verb , input } , tell ); } finally { page.waiting--; }

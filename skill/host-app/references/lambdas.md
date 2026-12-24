@@ -1,0 +1,94 @@
+# Lambdas
+
+A lambda is a folder in `lambdas/` with a program named `main`. The host starts it for a call in a virtual machine of its own, writes one line of JSON to its stdin and closes it, and reads one JSON object from its stdout.
+
+```json
+{"input": {"by": "title"},
+ "context": {"address": "http://127.0.0.1:7363/_host/api", "key": "…", "request_id": "…", "action_id": "…",
+             "deadline": "2026-12-22T17:00:30Z", "lambda": "apps/lambdas/sort-list",
+             "caller": {"id": "…", "name": "…", "role": "owner", "time_zone": "America/Los_Angeles"},
+             "instance": {"id": "…", "name": "Home", "short_name": "home"},
+             "job": {"id": "…", "try": 1, "note": null}}}
+```
+
+```json
+{"result": {"moved": 7}}
+{"error": {"code": "unknown_list", "message": "There is no such list.", "status": 400}}
+```
+
+- **Only the answer goes to stdout.** What is written to stderr goes to the log, line by line. For a call with end-to-end docs nothing is logged.
+- **An error for the person** has a `code` in lowercase with `_`, one plain sentence, and a `status` from 400 to 499 if the input was wrong. A crash is `lambda_failed`, and the log has the reason.
+- **`job` is there only in a job.**
+
+## The image
+
+| Language | What the folder needs |
+| --- | --- |
+| Python with only its own library | `main` with `#!/usr/bin/env python3`, executable. No `Dockerfile`. The usual image has Python 3 on Alpine and nothing else |
+| Python with packages or programs | The same, and a `Dockerfile`: `FROM python:3.14-alpine3.24`, `WORKDIR /lambda`, `RUN apk add --no-cache ffmpeg` for programs, `COPY . .`, and for packages `RUN pip install --no-cache-dir -r requirements.txt`. Name each package there with its version. `host check --run` and the tests install them on this machine too, but not the programs |
+| Rust, Go | A `Dockerfile` that compiles it, and `Cargo.lock` or `go.sum` committed |
+| JavaScript | `main` with `#!/usr/bin/env node`, and a `Dockerfile` with `FROM node:24-alpine` |
+
+- The image has to hold `/lambda/main`, executable. `ENTRYPOINT`, `CMD` and `USER` are not used.
+- `git update-index --chmod=+x lambdas/<name>/main` if Git does not know that it is executable.
+- It runs as user 1000, and only `/tmp` (in memory) and `/scratch` can be written. `/scratch` is a disk that is there if `scratch` in `config.yaml` gives its size. Large files belong there.
+- A build has 10 minutes, 2 GB of downloads and 4 GB of disk, and reaches only the usual package sites.
+
+## Using the host
+
+Everything is one POST to `address` with `key`, `request_id` and `action_id` from the context, a `verb` and its `input`. The answer has a `status` and either a `result` or an `error`. The module `host` in each example does that. Keep all of it there, so that the rest of the lambda never knows how the host is reached.
+
+| Verb | Input | Result |
+| --- | --- | --- |
+| `docs.list` | `collection`, `limit` (up to 500), `cursor`, `fields` | `items`, and `next` for `cursor`, empty at the end. `closed` says how many docs this call cannot open |
+| `docs.query` | As in a page | As in a page |
+| `docs.get` | `collection`, and `id` or `ids` | The doc, or `items` and `missing` |
+| `docs.create` | `collection`, `data`, `id` if wanted | `id`, `uuid`, `revision` |
+| `docs.set`, `docs.replace` | `collection`, `id`, `fields` or `data`, and `base_revision` and `create` if wanted | `id`, `revision`, `created` |
+| `docs.remove`, `docs.delete` | `collection`, `id`, and `fields` for `remove` | `id`, `revision` |
+| `docs.add_to_number` | `collection`, `id`, `field`, `by` | `value`, `revision` |
+| `docs.add_to_list`, `docs.remove_from_list` | `collection`, `id`, `field`, `items`, `skip_present` | `revision` |
+| `docs.batch` | `changes`: up to 500 of `{"verb": …, "input": …}` | `results`. All or nothing |
+| `secrets.get` | `name` | `value` |
+| `lambdas.call` | `lambda`, `input`, `docs` | What that lambda gave |
+| `locks.take` | `collection`, `name`, `wait` in seconds | `number`, which goes as `lock` into a doc change |
+| `locks.renew`, `locks.release` | `collection`, `name`, `number` | |
+| `logs.write` | `level`, `message`, `fields` | |
+
+**A change that clashes**: read the docs, send the changes with the `base_revision` that each had, and start over on the code `changed`, up to three times.
+
+## Files
+
+They are not JSON. The address is that of the API with `/file` in place of `/api`, and the key goes in `Authorization: Bearer <key>`.
+
+- **Read**: `GET …/_host/file/<id>`, with `Range` if only a part is wanted, and `?size=small` for a small copy.
+- **Write**: `POST …/_host/file` with the bytes as the body, a `Content-Length`, and the header `Host-File`: base64url without `=` of `{"collection": …, "doc": …, "name": …, "type": …}`. The answer's `result` has the `id`.
+
+A small copy of a picture for `size: "small"` in a page is written after it, in the same way, with `"copy_of": <its ID>` and `"copy": "small"` in the header too. In a page the library does that by itself.
+
+The verbs around them, each with the ID as `file`: `files.details`, `files.rename` with `name`, and `files.delete`. `files.list` takes `collection` and `doc` and gives `items`.
+
+Read and write them in chunks. A file can be larger than the memory. The call needs the doc in `docs`, with `change` to write a file.
+
+## Jobs
+
+A job runs for up to `max_run`. Besides the verbs above it has:
+
+| Verb | Input | |
+| --- | --- | --- |
+| `run.progress` | `done` from 0 to 1, `text` | What the page shows. Once a second is enough |
+| `run.save` | `note`, any JSON up to 64 KB | Where it is. After a restart of the host the same job starts again, with it as `context.job.note` |
+| `run.cancelled` | | `cancelled`. Look at it between two parts of the work, and end if it is true |
+| `run.send` | `chunk`, any JSON | For whoever listens with `host.follow` or `host.stream` |
+
+## Other sites
+
+List each in `allowed_hosts`. Everything goes through the proxy in `HTTPS_PROXY`, which the usual libraries of each language follow by themselves. Another site gets a 403 that names the setting. On a Mac nothing is refused, so `host check` and the log of the host show what is missing.
+
+## Many calls in a row
+
+`run: warm` keeps the program for the next call of the same person, for a lambda that is slow to load. It then has to read one line for each call and write its answer as one line, until stdin ends. Do this only if a measurement says so, and never for one that works with end-to-end docs, which always get a new one.
+
+## Tests
+
+`tests/lambdas.py` runs any lambda against a pretend host, with docs, files and jobs. `health` in `config.yaml` is an input with which each new version is called before it goes live, in an instance of its own with empty collections. So it has to work without any docs.

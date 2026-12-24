@@ -129,7 +129,19 @@ export async function addPasskey( page , host ) {
 	await button.click();
 }
 
-// frameOf waits for the page in the frame and gives its frame.
+// appFrameOf does the same as frameOf for the page of any app, which has no mark that it started.
+export async function appFrameOf( page ) {
+	let found;
+	const isReady = async () => {
+		found = page.frames().find( ( frame ) => frame.parentFrame() === page.mainFrame() );
+		// While it loads, there is nothing to ask.
+		return await found?.evaluate( () => Boolean( host.me ) ).catch( () => false ) ?? false;
+	};
+	await expect.poll( isReady , { timeout: 30_000 } ).toBe( true );
+	return found;
+}
+
+// frameOf waits for the page in the frame and gives its frame. It is for those in repo/.
 export async function frameOf( page ) {
 	await page.frameLocator( "#frame-place iframe" ).locator( "html[data-started]" ).waitFor();
 	return page.frames().find( ( frame ) => frame.parentFrame() === page.mainFrame() );

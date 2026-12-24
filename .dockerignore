@@ -18,6 +18,7 @@ docker/*
 # What goes into the system that builds images.
 !docker/builder/
 scripts/
+skill/
 tests/*
 # The lambdas that the runner's own tests use.
 !tests/apps/

@@ -123,6 +123,29 @@ pub fn remove_of_doc( tx: &WriteTx , collection: Uuid , doc: Uuid ) -> Result<Ve
 	Ok( gone )
 }
 
+/// How many files each collection has, small copies too, and what they take in bytes.
+pub fn sizes( tx: &Tx ) -> Result<BTreeMap<Uuid , ( u64 , u64 )>> {
+	let mut sizes = BTreeMap::new();
+	for ( _ , record ) in tx.all::<Record>( FILES )? {
+		let ( count , bytes ) = sizes.entry( record.collection ).or_default();
+		*count += 1;
+		*bytes += record.size;
+	}
+	Ok( sizes )
+}
+
+/// The same for all files of a collection.
+pub fn remove_of_collection( tx: &WriteTx , collection: Uuid ) -> Result<Vec<Uuid>> {
+	let mut gone = Vec::new();
+	for ( place , () ) in tx.list::<()>( FILES_OF_DOC , collection.as_bytes() , None , usize::MAX )? {
+		let id = Uuid::from_slice( &place[ 32.. ] )?;
+		tx.delete( FILES , id.as_bytes() )?;
+		gone.push( id );
+	}
+	tx.delete_all( FILES_OF_DOC , collection.as_bytes() )?;
+	Ok( gone )
+}
+
 pub fn folder_of( data_dir: &Path , instance: Uuid ) -> PathBuf {
 	instance_dir( data_dir , instance ).join( "files" )
 }

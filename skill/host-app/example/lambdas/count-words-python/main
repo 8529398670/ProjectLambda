@@ -1,0 +1,31 @@
+#!/usr/bin/env python3
+"""Counts the notes, and the words in them."""
+
+import json
+import sys
+
+from host import Failure , Host
+
+
+def words_in( value ):
+	# Any page or lambda can write a doc, so a field can be missing or have another type.
+	return len( value.split() ) if isinstance( value , str ) else 0
+
+
+def run( given , host ):
+	notes = [ note[ "data" ] for note in host.list( "notes" ) ]
+	words = sum( words_in( note.get( name ) ) for note in notes for name in ( "title" , "text" ) )
+	return { "notes": len( notes ) , "words": words }
+
+
+def main():
+	call = json.load( sys.stdin )
+	try:
+		answer = { "result": run( call[ "input" ] , Host( call[ "context" ] ) ) }
+	except Failure as failure:
+		answer = { "error": failure.error }
+	json.dump( answer , sys.stdout )
+
+
+if __name__ == "__main__":
+	main()

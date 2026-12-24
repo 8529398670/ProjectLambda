@@ -14,6 +14,8 @@ const Files = {
 	// The files that this tab is sending. A second one that is the same does not get mixed up
 	// with it.
 	sending: new Set(),
+	// The last part of a file that is read, or was.
+	reading: Promise.resolve(),
 
 	// answer gives the envelope for a request of a page.
 	async answer( page , { verb , input } , tell ) {
@@ -234,9 +236,13 @@ const Files = {
 	},
 
 	// bytesOf reads a part of a file. One that was moved or changed meanwhile cannot be read.
+	// Firefox sometimes never gives a part of a page's file while it reads another one, so
+	// they take turns.
 	async bytesOf( blob ) {
+		const bytes = this.reading.then( () => blob.arrayBuffer() );
+		this.reading = bytes.catch( () => {} );
 		try {
-			return new Uint8Array( await blob.arrayBuffer() );
+			return new Uint8Array( await bytes );
 		} catch {
 			throw new HostError( 400 , { code: "bad_file" , message: "The browser cannot read this file any more." , source: "browser" } );
 		}

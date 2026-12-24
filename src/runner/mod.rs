@@ -14,7 +14,7 @@ use anyhow::Result;
 use zeroize::Zeroizing;
 
 pub use firecracker::FirecrackerRunner;
-pub use process::ProcessRunner;
+pub use process::{ Compiled , ProcessRunner , compile };
 
 use crate::encryption::Uuid;
 
@@ -203,6 +203,11 @@ pub trait Runner: Send + Sync {
 
 	/// Whether an image is there.
 	fn has_image( &self , _: Uuid ) -> bool {
+		false
+	}
+
+	/// Whether a build takes only little room, whatever its limit is.
+	fn builds_are_small( &self ) -> bool {
 		false
 	}
 

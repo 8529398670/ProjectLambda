@@ -20,6 +20,7 @@ pub mod language;
 pub mod locks;
 pub mod log;
 pub mod logs;
+pub mod manage;
 pub mod names;
 pub mod outside;
 pub mod owner;

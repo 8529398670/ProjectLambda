@@ -1,0 +1,21 @@
+title: Notes
+list:
+  add: New note
+  empty: There are no notes yet.
+  untitled: Untitled
+  count: Count the words
+  counted: "Notes: {notes}, words: {words}"
+note:
+  back: All notes
+  title: Title
+  text: Text
+  delete: Delete
+  delete_question: Delete this note? It cannot be brought back.
+  delete_yes: Delete
+  delete_no: Keep
+  missing: This note is not here any more.
+message:
+  not_read: The notes cannot be read right now.
+  not_saved: That was not saved. Check the connection and change it again.
+  not_counted: The words could not be counted. Try again.
+  try_again: Try again

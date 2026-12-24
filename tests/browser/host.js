@@ -256,7 +256,12 @@ export class TestHost {
 	}
 
 	async command( ...words ) {
-		return ( await run( program , words , { cwd: this.folder } ) ).stdout.trim();
+		try {
+			return ( await run( program , words , { cwd: this.folder } ) ).stdout.trim();
+		} catch ( error ) {
+			// What is not live, and why, is in what it wrote.
+			throw new Error( `${error.message}\n${error.stdout ?? ""}` , { cause: error } );
+		}
 	}
 
 	// link makes a sign-in link for the owner. A browser that uses it opens docs, unless

@@ -1,0 +1,3 @@
+collections:
+  notes: write
+lambdas: [lambdas/count-words]

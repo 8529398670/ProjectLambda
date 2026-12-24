@@ -75,6 +75,7 @@ const Shell = {
 		if ( !await this.findOut( path , isLate ) ) return;
 		if ( path === "/_host/setup" || path === "/_host/sign-in" ) return location.replace( "/" );
 		if ( path === "/_host/account" ) return this.showAccount( isLate );
+		if ( Manage.has( path ) ) return Manage.open( path , isLate );
 		if ( !apps ) return Screen.show( "nothing" );
 		const { items } = await apps;
 		if ( isLate() ) return;
@@ -170,6 +171,8 @@ const Shell = {
 		document.getElementById( "bar-name" ).textContent = person || Text.get( "nav.account" );
 		document.getElementById( "bar-app" ).textContent = app;
 		document.getElementById( "bar" ).hidden = false;
+		// Nothing waits for the number. In the settings it is a new one each time.
+		Attention.look( Manage.has( location.pathname ) );
 	},
 };
 

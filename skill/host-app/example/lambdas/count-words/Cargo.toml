@@ -1,0 +1,11 @@
+[package]
+name = "main"
+version = "0.0.0"
+edition = "2024"
+
+[dependencies]
+minreq = "2"
+serde_json = "1"
+
+[profile.release]
+strip = true

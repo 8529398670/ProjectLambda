@@ -106,7 +106,7 @@ fn a_stop_in_order() {
 		write( &repo , "one" , "" );
 		let commit = repo.commit();
 		let all = Releasing::new( &repo );
-		let engine = Arc::downgrade( all.host.engine.as_ref().unwrap() );
+		let engine = Arc::downgrade( &all.host.engine );
 		*all.seen.moment.lock().unwrap() = Some( Box::new( move |what| {
 			if what == at {
 				engine.upgrade().unwrap().stop();

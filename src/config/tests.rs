@@ -128,6 +128,8 @@ fn bad_values_name_their_line() {
 		( "sandboxes:\n  nested: {depth: 0}" , 3 , "sandboxes.nested.depth" ) ,
 		( "logs:\n  a_day: 1KB" , 3 , "logs.a_day" ) ,
 		( "locks:\n  last: 0s" , 3 , "locks.last" ) ,
+		( "slow_lambdas:\n  calls: 201" , 3 , "slow_lambdas.calls" ) ,
+		( "slow_lambdas:\n  time: 0ms" , 3 , "slow_lambdas.time" ) ,
 		( "keeping:\n  retry_keys: 1s" , 3 , "keeping.retry_keys" ) ,
 		( "sandboxes:\n  used_for: 0s" , 3 , "sandboxes.used_for" ) ,
 		( "sandboxes:\n  private_addresses: [nas.local]" , 3 , "sandboxes.private_addresses" ) ,

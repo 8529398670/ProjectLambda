@@ -120,7 +120,7 @@ impl Builder {
 		let Builds { hosts , time , download , disk , .. } = &self.settings.builds;
 		// The last of it is for docs.
 		let left = self.settings.space.left_in( Stage::Low )?;
-		if left < *disk {
+		if left < *disk && !self.runner.builds_are_small() {
 			return Ok( Some( format!(
 				"there is no room for it: {} are left of the {} that the setting disk allows, and a \
 				 build can take {}" ,

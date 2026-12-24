@@ -143,6 +143,8 @@ impl Setup {
 			above: None ,
 			ends: Instant::now() + LONG ,
 			stop: None ,
+			page: None ,
+			is_job: false ,
 		}
 	}
 

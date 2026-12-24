@@ -61,6 +61,15 @@ impl People {
 		} )
 	}
 
+	/// Whether a person is the owner of the host.
+	///
+	/// # Errors
+	///
+	/// Those of the disk, or that there is no such person.
+	pub fn is_owner( &self , person: Uuid ) -> Result<bool> {
+		self.database.view( |tx| Ok( read_person( tx , person )?.owner ) )
+	}
+
 	/// Finds the account that a key acts for.
 	///
 	/// # Errors

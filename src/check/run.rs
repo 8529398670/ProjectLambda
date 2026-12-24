@@ -19,10 +19,10 @@ use rustix::process::{ Pid , Signal , kill_process };
 use super::{ BEFORE , Checked , Good , REPO };
 use crate::control::{ self , PartStatus };
 use crate::encryption::Uuid;
-use crate::json::Json;
 use crate::lambdas::ONLY_STARTED;
 use crate::pieces::{ Code , PieceKind };
 use crate::repos::SETTINGS;
+use crate::runner::{ Compiled , compile };
 
 /// Short, because the path of a socket cannot be long.
 const PLACE: &str = "/tmp";
@@ -30,8 +30,6 @@ const PLACE: &str = "/tmp";
 const LONGEST_START: Duration = Duration::from_secs( 30 );
 const LONGEST_STOP: Duration = Duration::from_secs( 10 );
 const LOOK_AGAIN: Duration = Duration::from_millis( 50 );
-/// How much of what a compiler says is shown, in signs.
-const LONGEST_REASON: usize = 300;
 
 pub fn run( checked: &mut Checked , out: &mut dyn Write ) -> Result<()> {
 	if cfg!( feature = "container" ) {
@@ -152,9 +150,10 @@ fn prepare( checked: &Checked , path: &str , place: &Path ) -> Result<Prepared> 
 	if one.code.files.contains_key( "Dockerfile" ) && !one.code.files.contains_key( "main" ) {
 		let folder = place.join( "build" ).join( path );
 		write( &one.code , &folder )?;
-		match build( &folder )? {
-			Ok( program ) => main = Some( program ) ,
-			Err( prepared ) => return Ok( prepared ) ,
+		match compile( &folder )? {
+			Compiled::Main( program ) => main = Some( program ) ,
+			Compiled::Not( why ) => return Ok( Prepared::Not( why ) ) ,
+			Compiled::Broken( why ) => return Ok( Prepared::Broken( why ) ) ,
 		}
 	}
 	let ( repo , mut own ) = ( place.join( "repo" ) , Code::default() );
@@ -169,7 +168,7 @@ fn prepare( checked: &Checked , path: &str , place: &Path ) -> Result<Prepared> 
 				..Code::default()
 			};
 			write( &only , &repo.join( name ) )?;
-		} else if file != "Dockerfile" {
+		} else if file != "Dockerfile" || main.is_none() {
 			own.files.insert( file.clone() , body.clone() );
 		}
 	}
@@ -190,67 +189,6 @@ fn write( code: &Code , folder: &Path ) -> Result<()> {
 		fs::set_permissions( &path , Permissions::from_mode( mode ) )?;
 	}
 	Ok( () )
-}
-
-/// Compiles a lambda whose image would do that, if it is in Rust or Go, and gives the program.
-fn build( folder: &Path ) -> Result<Result<PathBuf , Prepared>> {
-	let mut command;
-	let is_rust = folder.join( "Cargo.toml" ).exists();
-	if is_rust {
-		command = Command::new( "cargo" );
-		command.args( [ "build" , "--release" , "--message-format=json-render-diagnostics" ] );
-		// What it uses from others is compiled only once.
-		let home = env::home_dir().context( "this user has no home folder" )?;
-		command.arg( "--target-dir" ).arg( home.join( ".cache/projectlambda/check" ) );
-	} else if folder.join( "go.mod" ).exists() {
-		command = Command::new( "go" );
-		command.args( [ "build" , "-o" , "main" , "." ] );
-	} else {
-		let why = "only its image can make its main. The host builds that after a push";
-		return Ok( Err( Prepared::Not( why.to_owned() ) ) );
-	}
-	let program = command.get_program().to_string_lossy().into_owned();
-	let output = match command.current_dir( folder ).stdin( Stdio::null() ).output() {
-		Ok( output ) => output ,
-		Err( error ) => {
-			let why = format!( "{program} cannot be started on this machine: {error}" );
-			return Ok( Err( Prepared::Not( why ) ) );
-		}
-	};
-	if !output.status.success() {
-		let said = String::from_utf8_lossy( &output.stderr );
-		// Go has no word for it, and begins with the name of the package.
-		let lines: Vec<_> = said
-			.lines()
-			.filter( |line| !line.starts_with( '#' ) && !line.trim().is_empty() )
-			.collect();
-		let first = lines.iter().position( |line| line.starts_with( "error" ) ).unwrap_or( 0 );
-		let shown = lines[ first.min( lines.len() ).. ].iter().take( 2 ).map( |line| line.trim() );
-		let shown: String =
-			shown.collect::<Vec<_>>().join( " " ).chars().take( LONGEST_REASON ).collect();
-		return Ok( Err( Prepared::Broken( format!( "it does not compile: {shown}" ) ) ) );
-	}
-	if !is_rust {
-		return Ok( Ok( folder.join( "main" ) ) );
-	}
-	let said = String::from_utf8_lossy( &output.stdout );
-	let programs: Vec<_> = said
-		.lines()
-		.filter_map( |line| match Json::parse( line.as_bytes() ) {
-			Ok( Json::Object( mut about ) ) => match about.remove( "executable" ) {
-				Some( Json::Text( path ) ) => Some( PathBuf::from( path ) ) ,
-				_ => None ,
-			} ,
-			_ => None ,
-		} )
-		.collect();
-	Ok( match programs.as_slice() {
-		[ one ] => Ok( one.clone() ) ,
-		_ => Err( Prepared::Not( format!(
-			"it makes {} programs, and only its Dockerfile says which is main" ,
-			programs.len()
-		) ) ) ,
-	} )
 }
 
 /// Has the second host release everything in its repo, and gives how that went.

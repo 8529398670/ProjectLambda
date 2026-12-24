@@ -21,6 +21,7 @@ use crate::encryption::{
 	BODY_GROWS , DocChange , DocKey , SignedMode , Statement , Uuid , WRAPPED_KEY_SIZE , seal_body ,
 };
 use crate::json::{ Json , Object , write_object };
+use crate::keys::Ending;
 use crate::owner::AccountKeys;
 use crate::people::Instance;
 use crate::store::{ DOC_CHANGES , DOC_IDS , DOC_META };
@@ -371,6 +372,18 @@ impl Docs {
 		let reach = call.reach()?;
 		let instance = self.instance( reach )?;
 		let collection = collection( reach , &instance , input , Access::Write )?;
+		self.save_mode( &instance , collection.id , reach.account , Some( &reach.ending ) , input )
+	}
+
+	/// The same for an account and a collection that were found in another way.
+	pub( crate ) fn save_mode(
+		&self ,
+		instance: &Instance ,
+		collection: Uuid ,
+		account: Uuid ,
+		ending: Option<&Ending> ,
+		input: &Input ,
+	) -> Result<Json> {
 		let ( encryption , signed ) = match input.text( "mode" )? {
 			"host-readable" => ( Encryption::HostReadable , SignedMode::HostReadable ) ,
 			"end-to-end" => ( Encryption::EndToEnd , SignedMode::EndToEnd ) ,
@@ -382,12 +395,11 @@ impl Docs {
 		let number = read_number( input , "number" )?;
 		let key_number = read_number( input , "key_number" )?;
 		let signature = read_bytes( input , "signature" )?;
-		let account = reach.account;
 		let keys = self.people.account_keys( account )?.ok_or_else( Failure::bad_signature )?;
 		if keys.number != key_number {
 			return Err( Failure::other_account_key( keys.number ).into() );
 		}
-		let statement = Statement::collection_mode( instance.id , collection.id , number , signed );
+		let statement = Statement::collection_mode( instance.id , collection , number , signed );
 		keys.sign.check( &statement , &signature ).map_err( |_| Failure::bad_signature() )?;
 		// Only a browser with the key of this collection can make or check it.
 		let proof = URL_SAFE_NO_PAD.encode( read_bytes( input , "proof" )? );
@@ -399,8 +411,10 @@ impl Docs {
 		// A device that was removed while its request waited changes nothing more.
 		let mut going = None;
 		let is_newest = instance.database.update( |tx| {
-			going = Some( reach.ending.hold().ok_or_else( Failure::key_expired )? );
-			Collection::save_mode( tx , collection.id , account , mode )
+			if let Some( ending ) = ending {
+				going = Some( ending.hold().ok_or_else( Failure::key_expired )? );
+			}
+			Collection::save_mode( tx , collection , account , mode )
 		} )?;
 		drop( going );
 		if !is_newest {

@@ -1,0 +1,92 @@
+// The Jobs screen: everyone's own jobs, whichever page started them.
+const JobList = {
+	HEADING: "jobs.heading",
+
+	// How often jobs that are not done are looked at again, in milliseconds.
+	LOOK_EVERY: 3000,
+
+	async show() {
+		const list = Build.make( "div" , "shell-rows" );
+		const older = Build.button( Text.get( "logs.older" ) , async () => {
+			const { items , next } = await Transport.send( "jobs.list" , { cursor: older.dataset.next } );
+			list.append( ...items.map( ( job ) => this.row( job ) ) );
+			this.offer( older , next );
+		} );
+		const { items , next } = await Transport.send( "jobs.list" );
+		this.fill( list , items );
+		this.offer( older , next );
+		this.watch( list , items );
+		return [ Build.card( "" , list , Build.buttons( older ) ) ];
+	},
+
+	offer( older , next ) {
+		older.dataset.next = next;
+		older.hidden = next === "";
+	},
+
+	fill( list , jobs ) {
+		list.replaceChildren( ...jobs.length > 0 ? jobs.map( ( job ) => this.row( job ) ) : [ Build.line( Text.get( "jobs.empty" ) , "text-body-secondary" ) ] );
+	},
+
+	isGoing( { state } ) {
+		return state === "waiting" || state === "running";
+	},
+
+	// watch draws the rows of jobs again that go on, and leaves the others.
+	async watch( list , jobs ) {
+		const turn = Shell.turn;
+		let shown = jobs;
+		while ( shown.some( this.isGoing ) ) {
+			await new Promise( ( resolve ) => { setTimeout( resolve , this.LOOK_EVERY ); } );
+			if ( turn !== Shell.turn ) return;
+			const { items } = await Transport.send( "jobs.list" ).catch( () => ( { items: shown } ) );
+			for ( const job of items ) {
+				const before = shown.find( ( { id } ) => id === job.id );
+				const row = [ ...list.children ].find( ( { dataset } ) => dataset.id === job.id );
+				if ( before && row && JSON.stringify( before ) !== JSON.stringify( job ) ) row.replaceWith( this.row( job ) );
+			}
+			shown = shown.map( ( job ) => items.find( ( { id } ) => id === job.id ) ?? job );
+		}
+	},
+
+	state( { state } ) {
+		return Text.get( { waiting: "jobs.waiting" , running: "jobs.running" , finished: "jobs.finished" , failed: "jobs.failed" , cancelled: "jobs.cancelled" }[ state ] );
+	},
+
+	row( job ) {
+		const { done , text } = job.progress ?? {};
+		const isGoing = this.isGoing( job );
+		const progress = typeof done === "number" && isGoing && `${new Intl.NumberFormat( [] , { style: "percent" } ).format( done )} ${text ?? ""}`;
+		const small = "btn-outline-secondary btn-sm";
+		const row = Build.row( {
+			icon: "gear",
+			name: job.lambda,
+			details: [ `${this.state( job )} · ${Build.time( job.created_at )}` , progress , `${job.page} · ${job.instance.name}` ],
+			buttons: [
+				Build.button( Text.get( "jobs.log_button" ) , () => this.log( job ) , small ),
+				!isGoing && Build.button( Text.get( "jobs.result_button" ) , () => this.result( job ) , small ),
+				isGoing && Build.button( Text.get( "jobs.cancel_button" ) , () => Transport.send( "jobs.cancel" , { id: job.id } ) , small ),
+			],
+		} );
+		row.dataset.id = job.id;
+		return row;
+	},
+
+	log( { id , lambda } ) {
+		return Manage.enter( async () => {
+			const { lines } = await Transport.send( "jobs.log" , { id } );
+			const text = lines.map( ( { time , level , text } ) => `${new Date( time ).toLocaleTimeString()} ${level} ${text}` ).join( "\n" );
+			return [ lambda , Build.card( Text.get( "jobs.log_button" ) , Build.code( text || Text.get( "logs.none" ) ) ) ];
+		} );
+	},
+
+	// result shows what came out. A private one is opened here, and the host cannot read it.
+	result( { id , lambda , account } ) {
+		return Manage.enter( async () => {
+			const found = await Transport.send( "jobs.result" , { id } );
+			const outcome = found.sealed === undefined ? { result: found.value } : await Jobs.outcomeOf( account , id , found );
+			const text = outcome.error ? outcome.error.message : JSON.stringify( outcome.result , null , 2 );
+			return [ lambda , Build.card( Text.get( "jobs.result_button" ) , Build.code( text ?? "" ) ) ];
+		} );
+	},
+};

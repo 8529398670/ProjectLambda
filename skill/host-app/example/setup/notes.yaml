@@ -1,0 +1,6 @@
+name: Notes
+slug: notes
+icon: journal-text
+description: Short texts, each with a title
+pages:
+  /: apps/pages/notes

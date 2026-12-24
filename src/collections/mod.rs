@@ -12,9 +12,10 @@ use std::sync::{ Arc , RwLock };
 use anyhow::{ Context as _ , Result , anyhow , bail };
 use serde::{ Deserialize , Serialize };
 
-use crate::disk::write_new;
+use crate::disk::{ write_new , write_over };
 use crate::encryption::Uuid;
 use crate::indexes::Fields;
+use crate::json::Json;
 use crate::log;
 use crate::store::{ COLLECTIONS , Database , Tx , WriteTx , private_folder };
 use crate::yaml::Problem;
@@ -31,6 +32,8 @@ pub struct Collection {
 	pub indexes: Fields ,
 	/// What its new docs are.
 	pub encryption: Encryption ,
+	/// Another one each time that its settings change, so that nothing in memory is mixed up.
+	pub stamp: Uuid ,
 }
 
 /// Who can read a doc.
@@ -87,7 +90,27 @@ pub struct SavedMode {
 	pub proof: String ,
 }
 
+impl SavedMode {
+	/// What the shell needs to check it.
+	#[ must_use ]
+	pub fn to_json( &self , account: Uuid ) -> Json {
+		Json::object( [
+			( "number" , self.number.into() ) ,
+			( "mode" , self.encryption.as_str().into() ) ,
+			( "account" , account.into() ) ,
+			( "key_number" , self.key_number.into() ) ,
+			( "signature" , self.signature.as_str().into() ) ,
+			( "proof" , self.proof.as_str().into() ) ,
+		] )
+	}
+}
+
 impl Collection {
+	fn new( id: Uuid , settings: Settings ) -> Self {
+		let Settings { name , indexes , encryption } = settings;
+		Self { id , name , indexes , encryption , stamp: Uuid::random() }
+	}
+
 	/// # Errors
 	///
 	/// Those of the disk, or that there is no such collection.
@@ -151,10 +174,11 @@ impl Collections {
 		for ( place , record ) in database.view( |tx| tx.all::<Record>( COLLECTIONS ) )? {
 			let id = Uuid::from_slice( &place )?;
 			let path = folder.join( id.to_string() ).join( "config.yaml" );
-			let Settings { name , indexes , encryption } = fs::read_to_string( &path )
+			let settings = fs::read_to_string( &path )
 				.map_err( Into::into )
 				.and_then( |text| read( &text ) )
 				.with_context( || path.display().to_string() )?;
+			let name = settings.name.clone();
 			if record.name != name {
 				database.update( |tx| {
 					tx.put(
@@ -171,8 +195,7 @@ impl Collections {
 					other.key()
 				) ,
 				Entry::Vacant( free ) => {
-					let name = free.key().clone();
-					free.insert( Arc::new( Collection { id , name , indexes , encryption } ) );
+					free.insert( Arc::new( Collection::new( id , settings ) ) );
 				}
 			}
 		}
@@ -210,32 +233,144 @@ impl Collections {
 	///
 	/// As `find`.
 	pub fn add( &self , text: &str , database: &Database ) -> Result<Arc<Collection>> {
-		let Settings { name , indexes , encryption } = read( text )?;
-		// Held to the end, so that two with one name cannot be made at once.
-		let mut all = self.all.write().expect( "nothing panics with this lock" );
-		if all.contains_key( &name ) {
-			bail!( "there is already a collection with the name {name}" );
-		}
-		let id = Uuid::random();
+		let settings = read( text )?;
+		let ( id , name ) = ( Uuid::random() , settings.name.clone() );
 		let folder = self.folder.join( id.to_string() );
-		// The file comes first. If the host stops before the database knows it, a
-		// folder without use is left.
-		let make = || {
+		// Nobody else writes during this, so two with one name cannot be made at once.
+		let made = database.update( |tx| {
+			let mut all = self.all.write().expect( "nothing panics with this lock" );
+			if all.contains_key( &name ) {
+				bail!( "there is already a collection with the name {name}" );
+			}
+			// The file comes first. If the host stops before the database knows it, a
+			// folder without use is left.
 			private_folder( &folder )?;
 			write_new( &folder.join( "config.yaml" ) , text.as_bytes() )?;
 			let record = Record { name: name.clone() , state: State::default() };
-			database.update( |tx| tx.put( COLLECTIONS , id.as_bytes() , &record ) )
-		};
-		if let Err( error ) = make() {
-			if let Err( left ) = fs::remove_dir_all( &folder ) {
+			tx.put( COLLECTIONS , id.as_bytes() , &record )?;
+			let made = Arc::new( Collection::new( id , settings ) );
+			all.insert( name.clone() , Arc::clone( &made ) );
+			Ok( made )
+		} );
+		if made.is_err() {
+			let mut all = self.all.write().expect( "nothing panics with this lock" );
+			all.retain( |_ , one| one.id != id );
+			drop( all );
+			if folder.exists()
+				&& let Err( left ) = fs::remove_dir_all( &folder )
+			{
 				log!( "[error] the unfinished collection {id} is still there: {left}" );
 			}
-			return Err( error );
 		}
-		let made = Arc::new( Collection { id , name: name.clone() , indexes , encryption } );
-		all.insert( name , Arc::clone( &made ) );
-		Ok( made )
+		made
 	}
+
+	/// Finds one by its UUID.
+	#[ must_use ]
+	pub fn by_id( &self , id: Uuid ) -> Option<Arc<Collection>> {
+		self.all().into_iter().find( |one| one.id == id )
+	}
+
+	/// Whether its settings are still these. Whoever writes asks this inside the transaction, and
+	/// a change of the settings happens in one too.
+	#[ must_use ]
+	pub fn is_current( &self , collection: &Collection ) -> bool {
+		self.find( &collection.name ).is_some_and( |now| now.stamp == collection.stamp )
+	}
+
+	/// The text of its settings.
+	///
+	/// # Errors
+	///
+	/// Those of the disk.
+	pub fn text( &self , id: Uuid ) -> Result<String> {
+		let path = self.file_of( id );
+		fs::read_to_string( &path ).with_context( || path.display().to_string() )
+	}
+
+	fn file_of( &self , id: Uuid ) -> PathBuf {
+		self.folder.join( id.to_string() ).join( "config.yaml" )
+	}
+
+	/// Gives one other settings. What is wrong with them is in the inner error.
+	///
+	/// # Errors
+	///
+	/// Those of the disk.
+	///
+	/// # Panics
+	///
+	/// As `find`.
+	pub fn change(
+		&self ,
+		old: &Collection ,
+		text: &str ,
+		database: &Database ,
+	) -> Result<Result<Arc<Collection> , String>> {
+		let settings = match read( text ) {
+			Ok( settings ) => settings ,
+			Err( error ) => return Ok( Err( format!( "{error:#}" ) ) ) ,
+		};
+		database.update( |tx| {
+			let mut all = self.all.write().expect( "nothing panics with this lock" );
+			let name = settings.name.clone();
+			if name != old.name && all.contains_key( &name ) {
+				return Ok( Err( format!( "There is already a collection with the name {name}." ) ) );
+			}
+			let mut record = Record::read( tx , old.id )?;
+			record.name.clone_from( &name );
+			tx.put( COLLECTIONS , old.id.as_bytes() , &record )?;
+			// If the transaction fails after this, the next start copies the name again.
+			write_over( &self.file_of( old.id ) , text.as_bytes() )?;
+			all.remove( &old.name );
+			let new = Arc::new( Collection::new( old.id , settings ) );
+			all.insert( name , Arc::clone( &new ) );
+			Ok( Ok( new ) )
+		} )
+	}
+
+	/// Removes one, with everything that `work` removes in the same transaction.
+	///
+	/// # Errors
+	///
+	/// Those of the disk and of `work`.
+	///
+	/// # Panics
+	///
+	/// As `find`.
+	pub fn remove<T>(
+		&self ,
+		old: &Collection ,
+		database: &Database ,
+		work: impl FnOnce( &WriteTx ) -> Result<T> ,
+	) -> Result<T> {
+		let done = database.update( |tx| {
+			let done = work( tx )?;
+			tx.delete( COLLECTIONS , old.id.as_bytes() )?;
+			// Whoever waits to write there finds that it is gone.
+			self.all.write().expect( "nothing panics with this lock" ).remove( &old.name );
+			Ok( done )
+		} );
+		if done.is_err() {
+			let text = self.text( old.id )?;
+			let mut all = self.all.write().expect( "nothing panics with this lock" );
+			all.insert( old.name.clone() , Arc::new( Collection::new( old.id , read( &text )? ) ) );
+			return done;
+		}
+		if let Err( error ) = fs::remove_dir_all( self.folder.join( old.id.to_string() ) ) {
+			log!( "[error] the folder of a collection that is gone is still there: {error}" );
+		}
+		done
+	}
+}
+
+/// Reads the text of a collection's settings, and gives its name and the warnings.
+///
+/// # Errors
+///
+/// With what is wrong with it.
+pub fn check( text: &str ) -> Result<( String , Vec<Problem> ) , Vec<Problem>> {
+	file::parse( text ).map( |( settings , warnings )| ( settings.name , warnings ) )
 }
 
 /// Reads a collection's file, and logs the warnings about it.
@@ -315,7 +450,7 @@ mod tests {
 		assert_eq!( ( kept.newest_change , kept.has_sealed ) , ( 3 , true ) );
 
 		let again = open( &folder , &database ).unwrap();
-		assert_eq!( again.find( "cards" ) , Some( cards.clone() ) );
+		assert_eq!( again.find( "cards" ).unwrap().id , cards.id );
 		assert_eq!( ( again.find( "other" ) , again.find( "" ) ) , ( None , None ) );
 
 		// The name in the file is the one that counts.

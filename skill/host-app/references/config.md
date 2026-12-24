@@ -1,0 +1,73 @@
+# Settings
+
+A wrong value stops the release of that page or lambda, and `host check` says which line it is. A key that is not here gives a warning.
+
+## `pages/<name>/config.yaml`
+
+```yaml
+collections:
+  cards: write          # read, or write, which includes reading
+lambdas: [lambdas/sort-list]
+allowed_hosts: [tiles.example.com]
+```
+
+## `lambdas/<name>/config.yaml`
+
+```yaml
+timeout: 30s
+collections:
+  cards: write
+allowed_hosts: [api.example.com]
+secrets: [example_api_key]
+health: {by: title}
+```
+
+| Key | For | What it sets | Without it |
+| --- | --- | --- | --- |
+| `collections` | Both | All the collections it uses, each `read` or `write`, also those in a `batch`. One that is new is made with the release. A page that passes docs to a lambda has to list the collection too | None |
+| `lambdas` | Both | The lambdas it calls: `lambdas/<name>` in the same repo, `<repo>/lambdas/<name>` in another | None |
+| `allowed_hosts` | Both | Other sites: `api.example.com`, `*.example.com` for all below it, `example.com:8443` for another port. For a page only for pictures, media, fonts, styles and requests | None |
+| `shared` | Both | Folders in `shared/` that are put inside this one, such as `shared/dates` | None |
+| `keep_logs` | Both | How long its log is kept, in days | `30d` |
+| `alias` | Both | A full name in place of the one from its folder | The folder |
+| `pin` | Both | A commit to stay on | The newest |
+| `timeout` | Lambda | The longest that a call may take, `100s` at most | `100s` |
+| `health` | Lambda | A sample input, for the check before each release. It has to be safe at any time | It is only started |
+| `secrets` | Lambda | The names of the secrets that it opens | None |
+| `retries` | Lambda | How often a call that failed runs again, 10 at most | 0 |
+| `memory`, `cpu` | Lambda | What it gets, such as `1GB` and `2` | `256MB` and `1` |
+| `scratch` | Lambda | The size of the disk at `/scratch` | No disk |
+| `run` | Lambda | `fresh` for a new sandbox for each call, or `warm` | `fresh` |
+| `ready` | Lambda | Whether a sandbox waits for the next call: `auto`, `always` or `never` | `auto` |
+| `jobs_only` | Lambda | Whether each call is a job | `false` |
+| `max_run` | Lambda | The longest that a job may take | `15m` |
+| `keep_results` | Lambda | How long the result of a job is kept | `7d` |
+| `rebuild` | Lambda | Whether its image is built again each month | `true` |
+
+Times are written as `30s`, `15m`, `1h` or `7d`, and sizes as `500KB`, `1MB` or `2GB`.
+
+## `setup/<app>.yaml`
+
+It is not read from the repo. The owner adds it to the host once, or fills in the same in the form under Apps.
+
+```yaml
+name: Todo
+slug: todo
+icon: check2-square
+description: One board with three lists
+pages:
+  /: apps/pages/todo-board
+```
+
+| Key | What it sets | Without it |
+| --- | --- | --- |
+| `name` | The app's name | Required |
+| `pages` | Which page is at which path: `<repo>/pages/<name>`. The name of the repo is the one it has on the host | Required |
+| `slug` | Its place in the host's address, such as `/todo` | Made from the name |
+| `icon` | The name of a Bootstrap icon | A plain one |
+| `color` | A color in quotes, such as `"#3478f6"` | Plain |
+| `description` | One line for the home screen | None |
+| `listed` | Whether it is on the home screen | `true` |
+| `instances` | Who has the app, by the short names of the instances | `add-app` puts in the first one |
+| `lambdas` | More lambdas that belong to it | Those of its pages |
+| `address` | An address of its own, which the owner has to set up first | Its slug |

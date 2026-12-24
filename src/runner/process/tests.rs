@@ -1,6 +1,7 @@
 use rustix::process::test_kill_process;
 
 use std::io::Write as _;
+use std::os::unix::fs::PermissionsExt as _;
 use tempfile::NamedTempFile;
 
 use super::*;
@@ -195,4 +196,62 @@ fn stop_ends_all() {
 	};
 	assert!( runner.start( &what ).is_err() );
 	assert!( lock( &runner.0 ).groups.is_empty() );
+}
+
+/// Packs a lambda with an image and these files.
+fn pack( files: &[ ( &str , &str ) ] ) -> NamedTempFile {
+	let folder = tempfile::TempDir::new().unwrap();
+	let place = folder.path().join( "lambdas/hello" );
+	fs::create_dir_all( place.join( "src" ) ).unwrap();
+	for ( file , text ) in files.iter().chain( &[ ( "Dockerfile" , "FROM scratch" ) ] ) {
+		fs::write( place.join( file ) , text ).unwrap();
+		let mode = if *file == "main" { 0o755 } else { 0o644 };
+		fs::set_permissions( place.join( file ) , fs::Permissions::from_mode( mode ) ).unwrap();
+	}
+	let repos =
+		[ ( "test".to_owned() , Arc::new( Snapshot::of_folder( folder.path() ).unwrap() ) ) ].into();
+	let package = gather( &repos , "test" , "lambdas/hello" , PieceKind::Lambda ).unwrap();
+	let mut file = NamedTempFile::new().unwrap();
+	file.write_all( &package.packed ).unwrap();
+	file
+}
+
+#[ test ]
+fn a_lambda_with_packages() {
+	let main =
+		"#!/usr/bin/env python3\nimport sys\nprint( sys.prefix != sys.base_prefix , end=\"\" )\n";
+	// No package is needed to see that it has a place for them.
+	let package = pack( &[ ( "main" , main ) , ( "requirements.txt" , "" ) ] );
+	let runner = ProcessRunner::default();
+	let mut sandbox = start_package( &runner , package.path() , false );
+	let run = ask( &mut *sandbox , "1" , Duration::from_secs( 20 ) );
+	assert_eq!( &*run.outcome.stdout , b"True" , "{}" , String::from_utf8_lossy( &run.stderr ) );
+}
+
+#[ test ]
+fn a_program_that_an_image_would_make() {
+	let about = "[package]\nname = \"hello\"\nversion = \"0.1.0\"\nedition = \"2024\"\n";
+	let program = |text: &str| pack( &[ ( "Cargo.toml" , about ) , ( "src/main.rs" , text ) ] );
+	let build = |package: &NamedTempFile| {
+		let what = Build {
+			id: Uuid::random() ,
+			package: package.path() ,
+			image: Uuid::random() ,
+			repo: "test" ,
+			is_fresh: false ,
+			memory: 0 ,
+			disk: 0 ,
+			longest: Duration::from_secs( 100 ) ,
+		};
+		ProcessRunner::default().build( &what , &mut |_| {} , &mut || true ).unwrap()
+	};
+	let good = program( "fn main() { println!( \"{{\\\"result\\\": 7}}\" ); }\n" );
+	assert_eq!( build( &good ) , Built::Done( BTreeMap::new() ) );
+	// Another runner has it too, as after a restart.
+	let runner = ProcessRunner::default();
+	let mut sandbox = start_package( &runner , good.path() , false );
+	let run = ask( &mut *sandbox , "1" , Duration::from_secs( 20 ) );
+	assert_eq!( &*run.outcome.stdout , b"{\"result\": 7}\n" );
+	let Built::Failed( reason ) = build( &program( "fn main() { nothing() }\n" ) ) else { panic!() };
+	assert!( reason.starts_with( "it does not compile: error" ) , "{reason}" );
 }

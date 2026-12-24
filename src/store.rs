@@ -364,6 +364,18 @@ impl Tx {
 		self.raw( DOC_BODY , place )
 	}
 
+	/// What the records take whose place starts with `prefix`, in bytes. It opens none.
+	///
+	/// # Errors
+	///
+	/// Those of the disk.
+	pub fn size_of( &self , bucket: Bucket , prefix: &[ u8 ] ) -> Result<u64> {
+		match &self.inner {
+			Inner::Read( tx ) => add_up( &tx.open_table( bucket.table() )? , prefix ) ,
+			Inner::Write( tx ) => add_up( &tx.open_table( bucket.table() )? , prefix ) ,
+		}
+	}
+
 	fn read<T: DeserializeOwned>( &self , bucket: Bucket , place: &[ u8 ] , sealed: &[ u8 ] ) -> Result<T> {
 		let read = || -> Result<T> {
 			Ok( serde_json::from_slice( &open_record( &self.key , bucket.0 , place , sealed )? )? )
@@ -420,6 +432,18 @@ fn scan(
 	Ok( found )
 }
 
+fn add_up( table: &impl ReadableTable<&'static [ u8 ] , &'static [ u8 ]> , prefix: &[ u8 ] ) -> Result<u64> {
+	let mut sum = 0;
+	for entry in table.range( prefix.. )? {
+		let ( place , value ) = entry?;
+		if !place.value().starts_with( prefix ) {
+			break;
+		}
+		sum += ( place.value().len() + value.value().len() ) as u64;
+	}
+	Ok( sum )
+}
+
 /// A transaction that can also write. Everything done in it happens, or nothing.
 pub struct WriteTx( Tx );
 
@@ -458,6 +482,27 @@ impl WriteTx {
 	/// Those of the disk.
 	pub fn delete( &self , bucket: Bucket , place: &[ u8 ] ) -> Result<()> {
 		self.transaction()?.open_table( bucket.table() )?.remove( place )?;
+		Ok( () )
+	}
+
+	/// Removes everything whose place starts with `prefix`.
+	///
+	/// # Errors
+	///
+	/// Those of the disk.
+	pub fn delete_all( &self , bucket: Bucket , prefix: &[ u8 ] ) -> Result<()> {
+		let mut table = self.transaction()?.open_table( bucket.table() )?;
+		let mut places = Vec::new();
+		for entry in table.range( prefix.. )? {
+			let ( place , _ ) = entry?;
+			if !place.value().starts_with( prefix ) {
+				break;
+			}
+			places.push( place.value().to_vec() );
+		}
+		for place in places {
+			table.remove( &place[ .. ] )?;
+		}
 		Ok( () )
 	}
 

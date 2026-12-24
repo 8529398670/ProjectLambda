@@ -58,6 +58,77 @@ for ( const [ name , { touch , ...viewport } ] of Object.entries( SIZES ) ) {
 			await context.close();
 		} );
 
+		test( "the settings fit" , async ( { owner } , info ) => {
+			const check = checkOf( owner , info , touch );
+			const body = owner.locator( "#manage-body" );
+			await owner.goto( "/test" );
+			const frame = await frameOf( owner );
+			await frame.evaluate( async ( long ) => {
+				await host.log( "error" , `${long} ${long}` , { [ long ]: long } );
+				await host.result( await host.start( "lambdas/echo" , { a: long } ) );
+			} , LONG );
+			// The bar is as full as it can be.
+			await owner.evaluate( ( name ) => {
+				Attention.look = () => Attention.count( 12 );
+				const { showBar } = Shell;
+				Shell.showBar = function () { showBar.call( this , name , "" ); };
+			} , LONG );
+			const open = async ( path ) => {
+				await owner.evaluate( ( path ) => Manage.goTo( path ) , path );
+				await owner.locator( `#manage-nav a[href$="${path}"][aria-current]` ).waitFor();
+			};
+			await open( "/_host/apps" );
+			await check( "apps" );
+			await body.locator( "button.shell-row" ).first().click();
+			await owner.locator( ".shell-form" ).waitFor();
+			await check( "app-form" );
+			await body.getByRole( "button" , { name: "Text" , exact: true } ).click();
+			await body.locator( ".shell-form textarea" ).fill( `name: ${LONG}${LONG}\n${LONG}: 1\n` );
+			await body.getByRole( "button" , { name: "Save" , exact: true } ).click();
+			await body.locator( ".alert-danger" ).waitFor();
+			await check( "app-text" );
+			await open( "/_host/collections" );
+			await check( "collections" );
+			await body.locator( "button.shell-row" ).first().click();
+			await owner.locator( ".shell-form" ).waitFor();
+			await check( "collection" );
+			await open( "/_host/repos" );
+			await body.locator( "details" ).first().evaluate( ( all ) => { for ( const one of [ all , ...all.querySelectorAll( "details" ) ] ) one.open = true; } );
+			await check( "repos" );
+			await body.locator( "button.shell-row" ).first().click();
+			await owner.locator( ".shell-back" ).waitFor();
+			await check( "versions" );
+			await owner.evaluate( ( name ) => Manage.enter( () => RepoList.settings( { name , address: `https://example.com/${name}` , has_token: true , has_webhook_secret: true , check_every: 300 , hook: `https://${name}.example.com/hook` } ) ) , LONG );
+			await check( "repo-settings" );
+			await owner.evaluate( () => Manage.enter( () => RepoList.add() ) );
+			await check( "repo-add" );
+			await open( "/_host/logs" );
+			await body.locator( ".shell-line details" ).first().evaluate( ( one ) => { one.open = true; } );
+			await check( "logs" );
+			await body.getByRole( "button" , { name: "Times of lambdas" } ).click();
+			await body.locator( ".card" ).first().waitFor();
+			await check( "times" );
+			await open( "/_host/jobs" );
+			await check( "jobs" );
+			await body.getByRole( "button" , { name: "Result" } ).first().click();
+			await body.locator( "pre" ).waitFor();
+			await check( "job-result" );
+			await open( "/_host/usage" );
+			await check( "usage" );
+			await owner.evaluate( ( name ) => {
+				const { send } = Transport;
+				Transport.send = async function ( verb , input ) {
+					const items = [ "app" , "config" , "disk" , "release" , "repo" , "secret" , "slow" ].map( ( kind ) => ( { kind , name , reason: `it is ${name} ${name}` } ) );
+					return verb === "attention.list" ? { items } : send.call( this , verb , input );
+				};
+			} , LONG );
+			await owner.evaluate( () => Manage.goTo( "/_host/attention" ) );
+			await body.locator( "button.shell-row" ).nth( 6 ).waitFor();
+			await check( "attention" );
+			await owner.evaluate( ( name ) => { Ask.show( name , `${name} `.repeat( 30 ) , name.slice( 0 , 30 ) , name.slice( 0 , 30 ) , { value: name } ); } , LONG );
+			await check( "ask-text" );
+		} );
+
 		test( "the screens of the owner key fit" , async ( { page , browser , fresh } , info ) => {
 			const check = checkOf( page , info , touch );
 			await startSetup( page , fresh );

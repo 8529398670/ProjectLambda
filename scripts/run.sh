@@ -3,7 +3,9 @@
 #
 #   scripts/run.sh               build and run it at http://localhost:7363
 #   scripts/run.sh <command>     build and run one command, such as: config check
+#   scripts/run.sh check <folder> [--run]
 set -euo pipefail
+from="$PWD"
 cd "$( dirname "${BASH_SOURCE[0]}" )/.."
 
 HOST_COMMIT="$( git rev-parse --short HEAD 2>/dev/null || echo unknown )"
@@ -11,7 +13,10 @@ export HOST_COMMIT
 cargo build --locked --quiet
 
 if [ $# -gt 0 ]; then
-	exec target/debug/host "$@"
+	program="$PWD/target/debug/host"
+	# The folder of a repo is named as it is from where this was started.
+	[ "$1" != check ] || cd "$from"
+	exec "$program" "$@"
 fi
 if [ ! -f config/config.yaml ]; then
 	target/debug/host config init http://localhost:7363

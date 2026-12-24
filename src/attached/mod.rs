@@ -22,7 +22,7 @@ use jiff::Timestamp;
 
 use self::info::{ COPIES , Info };
 use self::record::{ Record , add , find , folder_of , of_doc , remove , save };
-pub( crate ) use self::record::{ remove_of_doc , unlink };
+pub( crate ) use self::record::{ remove_of_collection , remove_of_doc , sizes , unlink };
 use self::stream::read_sealed;
 pub use self::stream::{ FileReader , FileWriter };
 use crate::disk::{ Space , Stage };
