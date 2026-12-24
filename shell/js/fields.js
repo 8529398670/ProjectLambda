@@ -3,6 +3,9 @@
 //
 // Everything here takes values that read made, and never changes one it was given.
 const Fields = {
+	// Of a doc in a list, in characters.
+	LONGEST_NAME: 100,
+
 	// How deep objects and lists can be inside each other, with the doc as the first.
 	deepest: 100,
 
@@ -21,6 +24,24 @@ const Fields = {
 			if ( !name.isWellFormed() || typeof value === "string" && !value.isWellFormed() ) throw new SyntaxError( "It has half of a character in it." );
 			return typeof value === "number" && String( value ) !== source ? JSON.rawJSON( source ) : value;
 		} );
+	},
+
+	// nameOf gives what a doc is called in a list: the field that its collection says, or one
+	// that is usually the name, or the first text in it.
+	nameOf( data , field ) {
+		const isName = ( value ) => typeof value === "string" && value.trim() !== "";
+		const own = field && this.get( data , this.path( field , "name_field" ) , "name_field" )?.value;
+		const first = ( value ) => {
+			if ( isName( value ) ) return value;
+			for ( const one of typeof value === "object" && value !== null ? Object.values( value ) : [] ) {
+				const found = first( one );
+				if ( found ) return found;
+			}
+			return "";
+		};
+		const name = [ own , data.title , data.name , data.text ].find( isName ) ?? first( data );
+		const [ line ] = name.trim().split( "\n" );
+		return line.length > this.LONGEST_NAME ? line.slice( 0 , this.LONGEST_NAME ).trimEnd() + "…" : line;
 	},
 
 	// change gives the new data of a doc, and in more what the verb answers besides the
@@ -45,7 +66,7 @@ const Fields = {
 			case "docs.remove":
 				return { data: this.paths( this.list( input , "fields" ) ).reduce( ( data , path ) => this.remove( data , path ) , data ) };
 			case "docs.delete":
-				return { data };
+				return { data: {} };
 			case "docs.add_to_number": {
 				const [ path , by ] = [ this.field( input ) , input.by ];
 				if ( !this.isNumber( by ) ) throw this.wrong( "by" , "by must be a number." );

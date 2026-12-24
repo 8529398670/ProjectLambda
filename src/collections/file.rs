@@ -1,25 +1,16 @@
 //! A collection's own `config.yaml`.
 
-use super::Encryption;
+use std::time::Duration;
+
+use super::{ Encryption , Keep };
 use crate::config::reader::{ Reader , Section };
+use crate::config::units::{ DAY , SECOND };
 use crate::docs::paths::Path;
 use crate::indexes::Fields;
 use crate::names;
 use crate::yaml::{ self , Problem };
 
-const NOT_YET: [ &str; 11 ] = [
-	"written_by" ,
-	"can_add" ,
-	"storage" ,
-	"join_saves" ,
-	"keep_copies" ,
-	"keep_undo" ,
-	"keep_trash" ,
-	"delete_after" ,
-	"throwaway" ,
-	"offline" ,
-	"clash" ,
-];
+const NOT_YET: [ &str; 5 ] = [ "written_by" , "can_add" , "storage" , "offline" , "clash" ];
 const NOT_YET_NEW_DOCS: [ &str; 3 ] = [ "seen_by" , "others_can" , "group" ];
 
 /// How many fields can be indexed.
@@ -31,7 +22,11 @@ pub( super ) struct Settings {
 	pub name: String ,
 	pub indexes: Fields ,
 	pub encryption: Encryption ,
+	pub keep: Keep ,
 }
+
+/// The longest that something can be kept.
+const LONGEST: Duration = Duration::from_secs( 100 * 365 * 24 * 60 * 60 );
 
 /// Reads the file, and gives the warnings about it too.
 ///
@@ -73,13 +68,43 @@ pub( super ) fn parse( text: &str ) -> Result<( Settings , Vec<Problem> ) , Vec<
 		top.wrong( "indexes" , &format!( "can have {MOST_INDEXES} fields at most" ) );
 	}
 	indexes.finish();
+	let keep = read_keep( &top );
 	top.finish();
 	let ( warnings , problems ) = reader.finish();
 	if problems.is_empty() {
-		Ok( ( Settings { name , indexes: fields , encryption } , warnings ) )
+		Ok( ( Settings { name , indexes: fields , encryption , keep } , warnings ) )
 	} else {
 		Err( problems )
 	}
+}
+
+/// Reads how long what is not there any more can come back.
+fn read_keep( top: &Section ) -> Keep {
+	let usual = Keep::default();
+	let copies = top.child( "keep_copies" );
+	let time =
+		|section: &Section , key , usual| section.duration( key , usual , Duration::ZERO , LONGEST );
+	let delete_after = match top.text( "delete_after" , "0" ).as_str() {
+		"0" => None ,
+		_ => Some( top.duration( "delete_after" , DAY , SECOND , LONGEST ) ) ,
+	};
+	let keep = Keep {
+		join_saves: top.duration( "join_saves" , usual.join_saves , Duration::ZERO , DAY ) ,
+		all_copies: time( &copies , "all" , usual.all_copies ) ,
+		daily_copies: time( &copies , "daily" , usual.daily_copies ) ,
+		undo: time( top , "keep_undo" , usual.undo ) ,
+		trash: time( top , "keep_trash" , usual.trash ) ,
+		delete_after ,
+		is_throwaway: top.flag( "throwaway" , false ) ,
+		name_field: top.has( "name_field" ).then( || top.text( "name_field" , "" ) ).and_then( |text| {
+			Path::parse( &text ).map_err( |problem| top.wrong( "name_field" , &problem ) ).ok()
+		} ) ,
+	};
+	copies.finish();
+	if keep.is_throwaway && keep.delete_after.is_none() {
+		top.wrong( "throwaway" , "needs a delete_after" );
+	}
+	keep
 }
 
 fn read_fields( indexes: &Section , key: &str ) -> Vec<Path> {
@@ -126,6 +151,27 @@ mod tests {
 	}
 
 	#[ test ]
+	fn how_long_things_are_kept() {
+		let keep = |text: &str| parse( &format!( "name: a\n{text}" ) ).unwrap().0.keep;
+		assert_eq!( keep( "" ) , Keep::default() );
+		assert_eq!( keep( "delete_after: 0" ).delete_after , None );
+		let own = keep(
+			"join_saves: 0s\nkeep_copies: {all: 1d, daily: 7d}\nkeep_undo: 2d\nkeep_trash: 3d\ndelete_after: 10m\nthrowaway: true\nname_field: a/b" ,
+		);
+		let want = Keep {
+			join_saves: Duration::ZERO ,
+			all_copies: DAY ,
+			daily_copies: 7 * DAY ,
+			undo: 2 * DAY ,
+			trash: 3 * DAY ,
+			delete_after: Some( Duration::from_secs( 600 ) ) ,
+			is_throwaway: true ,
+			name_field: Some( Path::parse( "a/b" ).unwrap() ) ,
+		};
+		assert_eq!( own , want );
+	}
+
+	#[ test ]
 	fn every_mistake_names_its_line() {
 		const GOOD: &str = "new_docs: {encryption: host-readable}\n";
 		for ( text , line , says ) in [
@@ -157,6 +203,10 @@ mod tests {
 			) ,
 			( "name: a\nname: b".to_owned() , 2 , "twice" ) ,
 			( "- a".to_owned() , 1 , "keys and values" ) ,
+			( "name: a\nthrowaway: true".to_owned() , 2 , "needs a delete_after" ) ,
+			( "name: a\ndelete_after: 5".to_owned() , 2 , "must be a time" ) ,
+			( "name: a\nkeep_copies: {all: often}".to_owned() , 2 , "must be a time" ) ,
+			( "name: a\nname_field: /a~".to_owned() , 2 , "needs a 0 or 1" ) ,
 		] {
 			let problems = parse( &text ).unwrap_err();
 			let found =

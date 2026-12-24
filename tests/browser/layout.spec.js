@@ -126,6 +126,16 @@ for ( const [ name , { touch , ...viewport } ] of Object.entries( SIZES ) ) {
 			await check( "job-result" );
 			await open( "/_host/usage" );
 			await check( "usage" );
+			await owner.evaluate( async ( title ) => {
+				const page = await Page.openApart( "/test" );
+				const { id } = await Trash.ask( page , Docs , "docs.create" , { collection: "cards" , data: { title } } );
+				await Trash.ask( page , Docs , "docs.delete" , { collection: "cards" , id } );
+				Trash.path = "/test";
+			} , LONG );
+			await open( "/_host/trash" , "#manage-body select" );
+			await body.locator( "select" ).selectOption( "test" );
+			await body.locator( ".shell-row" , { hasText: LONG } ).first().waitFor();
+			await check( "trash" );
 			await open( "/_host/look" , "#manage-body .shell-theme[aria-pressed=true]" );
 			await check( "look" );
 			await body.getByRole( "button" , { name: "Make my own" } ).click();

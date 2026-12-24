@@ -49,6 +49,8 @@ fn collections_of( page: &Piece , instance: &Instance , account: Uuid ) -> Resul
 				( "mode" , mode.into() ) ,
 				( "filter" , paths( &found.indexes.filter ) ) ,
 				( "text" , paths( &found.indexes.text ) ) ,
+				( "delete_after" , found.keep.delete_after.map( |time| time.as_secs() ).into() ) ,
+				( "name_field" , found.keep.name_field.as_ref().map( ToString::to_string ).into() ) ,
 			] ) );
 		}
 		Ok( shown )

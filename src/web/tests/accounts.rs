@@ -204,7 +204,13 @@ fn every_verb_with_the_ids_of_someone_else() {
 			( "docs.delete" , on( json!( {} ) ) ) ,
 			( "docs.remove" , on( json!( { "fields": [ "title" ] } ) ) ) ,
 		];
-		let read = [ ( "docs.get" , on( json!( {} ) ) ) ];
+		let read = [
+			( "docs.get" , on( json!( {} ) ) ) ,
+			( "docs.copies" , on( json!( {} ) ) ) ,
+			( "docs.go_back" , on( json!( { "revision": 1 } ) ) ) ,
+			( "docs.restore" , on( json!( {} ) ) ) ,
+			( "docs.purge" , on( json!( {} ) ) ) ,
+		];
 		for ( verb , input ) in changes.iter().chain( &read ) {
 			let answer = other.page( &host , verb , input );
 			assert_eq!( answer[ "error" ][ "code" ] , "not_found" , "{verb} {id}: {answer}" );
@@ -226,6 +232,8 @@ fn every_verb_with_the_ids_of_someone_else() {
 		( "files.rename" , json!( { "file": file , "info": "AAAA" } ) , &[ "no_file" , "bad_input" ] ) ,
 		( "files.cancel" , json!( { "file": file } ) , &[ "no_file" ] ) ,
 		( "files.delete" , json!( { "file": file } ) , &[ "no_file" ] ) ,
+		( "files.restore" , json!( { "file": file } ) , &[ "no_file" ] ) ,
+		( "files.purge" , json!( { "file": file } ) , &[ "no_file" ] ) ,
 		// What these two carry has no place here. The tests of docs try them with it.
 		( "files.send" , json!( { "file": file , "piece": 0 , "hash": "x" } ) , &[ "bad_request" ] ) ,
 		( "files.read" , json!( { "file": file , "piece": 0 } ) , &[ "not_supported" ] ) ,
@@ -269,6 +277,10 @@ fn every_verb_with_the_ids_of_someone_else() {
 		( "docs.list" , after( "cursor" , json!( "00000000-0000-0000-0000-000000000000" ) ) ) ,
 		( "docs.query" , after( "search" , json!( { "text": "owner" , "fields": [ "title" ] } ) ) ) ,
 		( "docs.query" , after( "count" , json!( true ) ) ) ,
+		( "docs.trash" , cards.clone() ) ,
+		( "docs.purge" , after( "all" , json!( true ) ) ) ,
+		( "files.trash" , cards.clone() ) ,
+		( "files.purge" , after( "all" , json!( true ) ) ) ,
 		( "docs.changes" , after( "after" , json!( 0 ) ) ) ,
 		( "docs.batch" , json!( { "changes": [ { "verb": "docs.put" , "input": whole } ] } ) ) ,
 		(

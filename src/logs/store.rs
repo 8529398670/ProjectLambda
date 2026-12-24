@@ -155,6 +155,10 @@ impl Store {
 		Ok( Self { database , limits , keep , size , newest: 0 } )
 	}
 
+	pub fn shrink( &self , least: u64 ) -> Result<u64> {
+		self.database.shrink( least )
+	}
+
 	/// Says how long the lines of each page and lambda stay from now on.
 	pub fn set_keep( &mut self , keep: HashMap<Uuid , Duration> ) {
 		self.keep = keep;

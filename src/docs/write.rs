@@ -7,8 +7,11 @@ use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use jiff::Timestamp;
 
+use super::copies::{ Kept , body_of , copy_place };
 use super::fields::{ CHANGES , Changed , What };
+use super::reader::Reader;
 use super::sealed::{ Put , change_place };
+use super::trash::{ Gone , list_due , read_delete_at };
 use super::{
 	Docs , LONGEST_WAIT , Meta , check_id , collection , doc_key , doc_place , find , id_place , may ,
 	no_doc , read_data ,
@@ -19,10 +22,11 @@ use crate::disk::Stage;
 use crate::encryption::{ DocKey , Uuid , seal_body , wrap_doc_key };
 use crate::indexes::Entry as Indexed;
 use crate::json::{ Json , MOST_VALUES , Object , write_object };
+use crate::keeping::trusted_now;
 use crate::lambdas::Keyed;
 use crate::people::Instance;
 use crate::room::{ Held , Share };
-use crate::store::{ DOC_CHANGES , DOC_IDS , DOC_INDEX , DOC_META , WriteTx };
+use crate::store::{ COPIES , DOC_CHANGES , DOC_IDS , DOC_INDEX , DOC_META , WriteTx };
 use crate::wire::{ Access , Call , Failure , Input , Reach };
 
 /// About what a doc takes besides its body, in bytes.
@@ -44,8 +48,27 @@ struct Change {
 	/// Whether to make the doc if there is none.
 	create: bool ,
 	what: What ,
+	/// When the doc deletes itself, if that is to change.
+	delete_at: Option<Option<Timestamp>> ,
 	/// The number of a lock that nobody else may have taken since.
 	lock: Option<u64> ,
+}
+
+/// Whose changes a writer makes.
+#[ derive( Clone , Copy ) ]
+pub( super ) struct Who<'a> {
+	account: Uuid ,
+	action: Uuid ,
+	keyed: Option<&'a Keyed> ,
+	/// Without one it is the moment when the turn comes.
+	now: Option<Timestamp> ,
+}
+
+impl Who<'_> {
+	/// The host itself, when something's time is over.
+	pub fn host( now: Timestamp ) -> Self {
+		Self { account: Uuid( [ 0; 16 ] ) , action: Uuid::random() , keyed: None , now: Some( now ) }
+	}
 }
 
 /// One entry of a batch.
@@ -73,7 +96,7 @@ pub( super ) struct Writer<'a> {
 	/// The collections whose entries took too much. The next query reads them again.
 	unread: BTreeSet<Uuid> ,
 	/// The files that go from the disk once all of it is saved.
-	gone: Vec<Uuid> ,
+	pub gone: Vec<Uuid> ,
 }
 
 impl Docs {
@@ -137,7 +160,33 @@ impl Docs {
 		} )
 	}
 
-	fn save(
+	/// Makes the earlier state of a doc the newest one.
+	pub( super ) fn go_back( &self , call: &Call , input: &Input ) -> Result<Json> {
+		let reach = call.reach()?;
+		let instance = self.instance( reach )?;
+		let collection = collection( reach , &instance , input , Access::Write )?;
+		let id = check_id( "id" , input.text( "id" )? )?;
+		let revision = input.optional_number( "revision" )?;
+		let wrong = || Failure::bad_input( "revision" , "revision must be 1 or more." );
+		let revision = revision.filter( |revision| *revision > 0 ).ok_or_else( wrong )?;
+		self.save( call , reach , &instance , &[] , |writer| {
+			writer.go_back( &collection , id , revision ).map( Json::Object )
+		} )
+	}
+
+	/// Brings a doc back from the trash.
+	pub( super ) fn restore( &self , call: &Call , input: &Input ) -> Result<Json> {
+		let reach = call.reach()?;
+		let instance = self.instance( reach )?;
+		let collection = collection( reach , &instance , input , Access::Write )?;
+		let id = check_id( "id" , input.text( "id" )? )?;
+		self.end_due( &instance , &collection , trusted_now() )?;
+		self.save( call , reach , &instance , &[] , |writer| {
+			writer.restore( &collection , id ).map( Json::Object )
+		} )
+	}
+
+	pub( super ) fn save(
 		&self ,
 		call: &Call ,
 		reach: &Reach ,
@@ -149,47 +198,65 @@ impl Docs {
 			.database
 			.turn( reach.ending.asker() , LONGEST_WAIT )
 			.ok_or_else( Failure::no_room )?;
-		// While it is held, no query sees the disk without the change or the memory.
-		let mut held = None;
 		// A call that has ended changes nothing more, even if it asked before. Nor does a page
 		// whose device was removed.
 		let mut going = None;
 		// Nobody takes the locks before all of it is saved.
 		let mut still = None;
-		let ( mut indexed , mut unread , mut gone ) = ( Vec::new() , BTreeSet::new() , Vec::new() );
-		let saved = instance.database.update( |tx| {
+		let who = Who {
+			account: reach.account ,
+			action: call.action_id ,
+			keyed: reach.keyed.as_deref() ,
+			now: None ,
+		};
+		let saved = self.commit( instance , who , |writer| {
 			still = instance.locks.check( locks )?;
 			going = Some( reach.ending.hold().ok_or_else( Failure::key_expired )? );
+			let done = work( writer )?;
+			if let Some( retry ) = &call.retry {
+				retry.save_with( writer.tx , &done )?;
+			}
+			Ok( done )
+		} );
+		drop( ( going , still ) );
+		saved
+	}
+
+	/// Saves all that `work` does, or nothing of it. The indexes in memory change with it.
+	pub( super ) fn commit<T>(
+		&self ,
+		instance: &Instance ,
+		who: Who ,
+		work: impl FnOnce( &mut Writer ) -> Result<T> ,
+	) -> Result<T> {
+		// While it is held, no query sees the disk without the change or the memory.
+		let mut held = None;
+		let ( mut indexed , mut unread , mut gone ) = ( Vec::new() , BTreeSet::new() , Vec::new() );
+		let saved = instance.database.update( |tx| {
 			// Whole seconds are always written with the same length, so they sort as
 			// texts too.
-			let now = Timestamp::from_second( Timestamp::now().as_second() )?;
-			let ( account , action ) = ( reach.account , call.action_id );
-			let room = None;
+			let now = who.now.unwrap_or_else( Timestamp::now );
 			let mut writer = Writer {
 				docs: self ,
 				tx ,
 				instance ,
-				account ,
-				action ,
-				keyed: reach.keyed.as_deref() ,
-				now ,
-				room ,
+				account: who.account ,
+				action: who.action ,
+				keyed: who.keyed ,
+				now: Timestamp::from_second( now.as_second() )? ,
+				room: None ,
 				indexed: Vec::new() ,
 				indexed_size: 0 ,
 				unread: BTreeSet::new() ,
 				gone: Vec::new() ,
 			};
 			let done = work( &mut writer )?;
-			if let Some( retry ) = &call.retry {
-				retry.save_with( tx , &done )?;
-			}
 			( indexed , unread , gone ) = ( writer.indexed , writer.unread , writer.gone );
 			if !indexed.is_empty() || !unread.is_empty() {
 				held = Some( self.indexes.hold() );
 			}
 			Ok( done )
 		} );
-		drop( ( going , still ) );
 		if saved.is_ok() {
 			attached::unlink( &self.settings.data_dir , instance.id , &gone );
 		}
@@ -267,26 +334,33 @@ fn read_change(
 		What::Set( _ ) | What::Replace( _ ) => input.flag( "create" )? ,
 		_ => false ,
 	};
+	let delete_at = match what {
+		What::Create( _ ) | What::Set( _ ) => read_delete_at( input )? ,
+		_ => None ,
+	};
 	let lock = input.optional_number( "lock" )?;
-	Ok( Change { collection , id , base , create , what , lock } )
+	Ok( Change { collection , id , base , create , what , delete_at , lock } )
 }
 
 impl Writer<'_> {
 	/// Makes one change, and gives what its verb answers.
 	fn run( &mut self , change: Change ) -> Result<Json> {
-		let Change { collection , id , base , create , what , .. } = change;
+		let Change { collection , id , base , create , what , delete_at , .. } = change;
 		let found = match &id {
-			Some( id ) => find( self.tx , self.instance , collection.id , id )? ,
+			Some( id ) => self.look_up( &collection , id )? ,
 			None => None ,
 		};
+		// Its ID is free again.
+		let found = found.filter( |( _ , meta )| !meta.is_gone_for_good() );
 		if matches!( what , What::Create( _ ) ) {
 			if found.is_some() {
 				return Err( Failure::id_taken().into() );
 			}
-			return self.make( &collection , id , what ).map( Json::Object );
+			return self.make( &collection , id , what , delete_at ).map( Json::Object );
 		}
 
-		if found.as_ref().is_some_and( |( _ , meta )| !may( self.account , meta , Access::Write ) ) {
+		let may = |meta: &Meta| may( self.account , &collection , meta , Access::Write );
+		if found.as_ref().is_some_and( |( _ , meta )| !may( meta ) ) {
 			return Err( no_doc().into() );
 		}
 		if self.keyed.is_none() && found.as_ref().is_some_and( |( _ , meta )| meta.sealed.is_some() ) {
@@ -299,11 +373,8 @@ impl Writer<'_> {
 		let shows_created = matches!( what , What::Set( _ ) | What::Replace( _ ) );
 		let created = found.is_none();
 		let mut done = match found {
-			Some( ( doc , meta ) ) if meta.sealed.is_some() => {
-				self.change_keyed( &collection , doc , meta , what )?
-			}
-			Some( ( doc , meta ) ) => self.change( &collection , doc , meta , what )? ,
-			None if create => self.make( &collection , id , what )? ,
+			Some( ( doc , meta ) ) => self.change( &collection , doc , &meta , what , delete_at )? ,
+			None if create => self.make( &collection , id , what , delete_at )? ,
 			None => return Err( no_doc().into() ) ,
 		};
 		if shows_created {
@@ -312,9 +383,25 @@ impl Writer<'_> {
 		Ok( Json::Object( done ) )
 	}
 
-	fn make( &mut self , collection: &Collection , id: Option<String> , what: What ) -> Result<Object> {
+	/// Finds a doc by its ID, whoever may see it. One whose time is over is deleted first.
+	pub fn look_up( &mut self , collection: &Collection , id: &str ) -> Result<Option<( Uuid , Meta )>> {
+		match find( self.tx , self.instance , collection.id , id )? {
+			Some( ( doc , meta ) ) if meta.is_over( &collection.keep ) => {
+				Ok( self.end( collection , doc , meta )?.map( |meta| ( doc , meta ) ) )
+			}
+			found => Ok( found ) ,
+		}
+	}
+
+	fn make(
+		&mut self ,
+		collection: &Collection ,
+		id: Option<String> ,
+		what: What ,
+		delete_at: Option<Option<Timestamp>> ,
+	) -> Result<Object> {
 		if collection.encryption == Encryption::EndToEnd {
-			return self.make_keyed( collection , id , what );
+			return self.make_keyed( collection , id , what , delete_at );
 		}
 		let doc = Uuid::random();
 		let id = id.unwrap_or_else( || doc.to_string() );
@@ -322,8 +409,9 @@ impl Writer<'_> {
 		let key = DocKey::random();
 		let mut meta = self.new_meta( id , Encryption::HostReadable );
 		meta.key = URL_SAFE_NO_PAD.encode( wrap_doc_key( &self.instance.keys.doc_keys , doc , &key ) );
+		meta.delete_at = delete_at.flatten();
 		self.tx.put( DOC_IDS , &id_place( self.instance , collection.id , &meta.id ) , &doc )?;
-		self.put( collection , doc , &key , &mut meta , &data )
+		self.put( collection , doc , &key , None , meta , &data )
 	}
 
 	/// What a doc has before it is saved for the first time.
@@ -336,7 +424,10 @@ impl Writer<'_> {
 			created_at: self.now ,
 			changed_at: self.now ,
 			action: self.action ,
-			deleted: false ,
+			by: self.account ,
+			joined_at: self.now ,
+			gone: None ,
+			delete_at: None ,
 			key: String::new() ,
 			sealed: None ,
 			change: 0 ,
@@ -345,35 +436,116 @@ impl Writer<'_> {
 		}
 	}
 
+	/// What a doc has after its next change, besides what is in it.
+	pub fn next_meta( &self , collection: &Collection , old: &Meta , is_gone: bool ) -> Meta {
+		let gone = is_gone.then_some( Gone {
+			at: self.now ,
+			by: Some( self.account ) ,
+			for_good: collection.keep.is_throwaway ,
+		} );
+		Meta {
+			revision: old.revision + 1 ,
+			changed_at: self.now ,
+			action: self.action ,
+			by: self.account ,
+			gone ,
+			// One that comes back would go again at once.
+			delete_at: old.delete_at.filter( |at| *at > self.now ) ,
+			..old.clone()
+		}
+	}
+
 	fn change(
 		&mut self ,
 		collection: &Collection ,
 		doc: Uuid ,
-		mut meta: Meta ,
+		old: &Meta ,
 		what: What ,
+		delete_at: Option<Option<Timestamp>> ,
 	) -> Result<Object> {
-		let ( old , _held ) = if matches!( what , What::Replace( _ ) ) {
-			( Object::new() , Held::of( Share::Answers ) )
+		let is_gone = matches!( what , What::Delete );
+		let ( key , ( data , _held ) ) = if old.sealed.is_some() {
+			self.open_keyed( collection , doc , old )?
 		} else {
-			read_data( self.tx , self.instance , collection.id , doc , &meta )?
+			let key = doc_key( self.instance , doc , old )?;
+			let data = if is_gone || matches!( what , What::Replace( _ ) ) {
+				( Object::new() , Held::of( Share::Answers ) )
+			} else {
+				read_data( self.tx , self.instance , collection.id , doc , old )?
+			};
+			( key , data )
 		};
-		// The body is sealed for its revision, so a deleted doc is sealed again too.
-		let ( data , more ) = if matches!( what , What::Delete ) {
-			meta.deleted = true;
-			( old , None )
-		} else {
-			self.body( what , old )?
+		let ( data , more ) = match what {
+			// This always works, also when the disk is full.
+			What::Delete => ( Object::new() , None ) ,
+			What::Replace( _ ) => self.body( what , Object::new() )? ,
+			_ => self.body( what , data )? ,
 		};
-		let key = doc_key( self.instance , doc , &meta )?;
-		if meta.deleted {
-			self.remove_files( collection.id , doc , &mut meta )?;
-		}
-		meta.revision += 1;
-		meta.changed_at = self.now;
-		meta.action = self.action;
-		let mut done = self.put( collection , doc , &key , &mut meta , &data )?;
+		let mut meta = self.next_meta( collection , old , is_gone );
+		meta.delete_at = delete_at.unwrap_or( meta.delete_at );
+		let mut done = self.put( collection , doc , &key , Some( old ) , meta , &data )?;
 		done.extend( more.map( |( name , value )| ( name.to_owned() , value ) ) );
 		Ok( done )
+	}
+
+	/// Makes `data` what is in a doc, which can be deleted.
+	fn bring(
+		&mut self ,
+		collection: &Collection ,
+		doc: Uuid ,
+		old: &Meta ,
+		key: &DocKey ,
+		data: Object ,
+	) -> Result<Object> {
+		let ( data , _ ) = self.body( What::Replace( data ) , Object::new() )?;
+		let meta = self.next_meta( collection , old , false );
+		self.put( collection , doc , key , Some( old ) , meta , &data )
+	}
+
+	fn go_back( &mut self , collection: &Collection , id: &str , revision: u64 ) -> Result<Object> {
+		let found = self.look_up( collection , id )?;
+		let found = found.filter( |( _ , meta )| may( self.account , collection , meta , Access::Write ) );
+		let ( doc , meta ) = found.ok_or_else( no_doc )?;
+		let place = copy_place( collection.id , doc , revision );
+		let kept: Option<Kept> = self.tx.get( COPIES , &place )?;
+		let kept = kept.ok_or_else( || Failure::not_found( "There is no such old copy." ) )?;
+		if meta.sealed.is_some() || kept.meta.sealed.is_some() {
+			return Err( Failure::end_to_end().into() );
+		}
+		let body = body_of( self.tx , collection.id , doc , revision )?;
+		let ( data , _held ) = self.open_state( collection , doc , &kept.meta , &body )?;
+		let key = doc_key( self.instance , doc , &meta )?;
+		self.bring( collection , doc , &meta , &key , data )
+	}
+
+	fn restore( &mut self , collection: &Collection , id: &str ) -> Result<Object> {
+		let ( doc , meta ) = self.in_trash( collection , id )?;
+		let ( was , body ) = self.before_trash( collection.id , doc , &meta )?;
+		let key = if was.sealed.is_none() {
+			doc_key( self.instance , doc , &meta )?
+		} else {
+			self.key_to_change( collection.id , doc , &meta )?
+		};
+		let ( data , _held ) = self.open_state( collection , doc , &was , &body )?;
+		self.bring( collection , doc , &meta , &key , data )
+	}
+
+	/// Opens any state of a doc.
+	pub fn open_state(
+		&self ,
+		collection: &Collection ,
+		doc: Uuid ,
+		meta: &Meta ,
+		body: &[ u8 ] ,
+	) -> Result<( Object , Held )> {
+		let reader = Reader {
+			tx: self.tx ,
+			instance: self.instance ,
+			collection: collection.id ,
+			keyed: self.keyed ,
+			gives_sealed: false ,
+		};
+		Ok( reader.data_of( doc , meta , body )?.ok_or_else( || Failure::no_key( &meta.id ) )? )
 	}
 
 	/// Makes the new body of a doc, and checks that it may be saved. It also gives what
@@ -412,11 +584,17 @@ impl Writer<'_> {
 		collection: &Collection ,
 		doc: Uuid ,
 		key: &DocKey ,
-		meta: &mut Meta ,
+		old: Option<&Meta> ,
+		mut meta: Meta ,
 		data: &Object ,
 	) -> Result<Object> {
+		if meta.mode == Encryption::EndToEnd {
+			return self.save_keyed( collection , doc , key , old , meta , data );
+		}
 		let place = doc_place( collection.id , doc );
-		if collection.indexes.is_empty() || meta.deleted {
+		if meta.gone.is_some() {
+			self.leave_index( collection , doc )?;
+		} else if collection.indexes.is_empty() {
 			self.tx.delete( DOC_INDEX , &place )?;
 		} else {
 			let record = collection.indexes.record( data );
@@ -432,33 +610,33 @@ impl Writer<'_> {
 				self.indexed_size = 0;
 			}
 		}
-		if meta.deleted {
-			self.indexed.push( ( collection.stamp , doc , None ) );
-		}
-		let body = write_object( data );
-		self.save_doc(
-			collection ,
-			doc ,
-			meta ,
-			&seal_body( key , doc , meta.revision , body.as_bytes() ) ,
-		)?;
-		Ok( answer( meta , doc ) )
+		let body = seal_body( key , doc , meta.revision , write_object( data ).as_bytes() );
+		self.save_doc( collection , doc , old , &mut meta , &body )?;
+		Ok( answer( &meta , doc ) )
 	}
 
-	/// The files of a deleted doc go with it.
-	pub fn remove_files( &mut self , collection: Uuid , doc: Uuid , meta: &mut Meta ) -> Result<()> {
-		let had_new = std::mem::take( &mut meta.has_new_files );
-		if meta.files_keys.take().is_some() || had_new {
-			self.gone.extend( attached::remove_of_doc( self.tx , collection , doc )? );
-		}
+	/// No query finds a deleted doc.
+	pub fn leave_index( &mut self , collection: &Collection , doc: Uuid ) -> Result<()> {
+		self.tx.delete( DOC_INDEX , &doc_place( collection.id , doc ) )?;
+		self.indexed.push( ( collection.stamp , doc , None ) );
 		Ok( () )
 	}
 
-	/// Writes a doc, and gives the change a number.
+	/// Gives the last change of a doc a number, so that every device hears of it.
+	pub fn number( &self , collection: Uuid , doc: Uuid , meta: &mut Meta ) -> Result<()> {
+		if meta.change > 0 {
+			self.tx.delete( DOC_CHANGES , &change_place( collection , meta.change ) )?;
+		}
+		meta.change = Collection::next_change( self.tx , collection , meta.sealed.is_some() )?;
+		self.tx.put( DOC_CHANGES , &change_place( collection , meta.change ) , &doc )
+	}
+
+	/// Writes a doc, and keeps the state from before.
 	pub fn save_doc(
-		&self ,
+		&mut self ,
 		collection: &Collection ,
 		doc: Uuid ,
+		old: Option<&Meta> ,
 		meta: &mut Meta ,
 		body: &[ u8 ] ,
 	) -> Result<()> {
@@ -466,11 +644,15 @@ impl Writer<'_> {
 		if !self.instance.collections.is_current( collection ) {
 			return Err( Failure::too_busy( AFTER_SETTINGS ).into() );
 		}
-		if meta.change > 0 {
-			self.tx.delete( DOC_CHANGES , &change_place( collection.id , meta.change ) )?;
+		if let Some( old ) = old {
+			self.keep_old( collection , doc , old , meta )?;
+			if meta.is_gone_for_good() {
+				self.remove_files( collection.id , doc , old )?;
+				meta.has_new_files = false;
+			}
 		}
-		meta.change = Collection::next_change( self.tx , collection.id , meta.sealed.is_some() )?;
-		self.tx.put( DOC_CHANGES , &change_place( collection.id , meta.change ) , &doc )?;
+		list_due( self.tx , collection.id , doc , old , Some( meta ) )?;
+		self.number( collection.id , doc , meta )?;
 		let place = doc_place( collection.id , doc );
 		self.tx.put_body( &place , body )?;
 		self.tx.put( DOC_META , &place , meta )

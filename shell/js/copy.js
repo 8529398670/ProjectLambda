@@ -4,6 +4,8 @@
 class Copy {
 	// Goes up with everything that is asked and learned, to tell which came first.
 	static clock = 0;
+	// How far the clocks of this device and the host can be apart, in milliseconds.
+	static CLOCKS = 10 * 60 * 1000;
 
 	constructor( id , instance , account ) {
 		// `docs` has { item , at , data , isKept } by UUID. An item is what the host gave.
@@ -15,6 +17,8 @@ class Copy {
 		this.modeSure = 0;
 		// Whether a doc was seen that the host cannot open.
 		this.hasSealed = false;
+		// After how many seconds without a change its docs delete themselves, if they do.
+		this.deleteAfter = null;
 		this.loading = null;
 		this.running = Promise.resolve();
 		this.waiting = null;
@@ -44,7 +48,43 @@ class Copy {
 
 	find( id ) {
 		const doc = this.docs.get( this.ids.get( id ) );
-		return doc && !doc.item.deleted ? doc : null;
+		if ( !doc || !this.isThere( doc ) ) return null;
+		if ( this.isDoubted( doc.item ) ) throw this.bad( id );
+		return doc;
+	}
+
+	isThere( { item } ) {
+		return !item.deleted && !( item.expired && !this.isDoubted( item ) ) && !this.isOver( item );
+	}
+
+	// isOver says whether the time of a doc that deletes itself is past. With `slack` it is
+	// also if the clock of the host can be that far ahead. Nobody signs that time.
+	isOver( { delete_at , changed_at } , slack = 0 ) {
+		const ends = [ delete_at && Date.parse( delete_at ) , this.deleteAfter && Date.parse( changed_at ) + this.deleteAfter * 1000 ].filter( Boolean );
+		return ends.length > 0 && Math.min( ...ends ) <= Date.now() + slack;
+	}
+
+	// isDoubted says whether the host let a doc end that had no time of its own, as far as this
+	// browser knew.
+	isDoubted( { had_no_end } ) {
+		return had_no_end === true && !this.deleteAfter;
+	}
+
+	// isGone says whether the ID of a doc can belong to another one now.
+	isGone( { item } ) {
+		return item.deleted || !this.isDoubted( item ) && ( item.expired || this.isOver( item , Copy.CLOCKS ) );
+	}
+
+	// isHidden says whether the host has to give a doc that it left out after `asked`.
+	isHidden( id , asked ) {
+		const doc = this.docs.get( this.ids.get( id ) );
+		return Boolean( doc ) && doc.at < asked && !this.isGone( doc );
+	}
+
+	// isReplaced says whether an item has the ID of another doc that was there before.
+	isReplaced( { id , uuid } ) {
+		const old = this.ids.get( id );
+		return old !== undefined && old !== uuid && !this.isGone( this.docs.get( old ) );
 	}
 
 	bad( id ) {
@@ -56,7 +96,9 @@ class Copy {
 		const mode = item.sealed ? "end-to-end" : "host-readable";
 		const doc = { item: { ...item , mode } , at: ++Copy.clock , data: undefined , isKept: false };
 		this.docs.set( item.uuid , doc );
-		this.ids.set( item.id , item.uuid );
+		// What is deleted takes no ID from a doc that has it now.
+		const holder = this.docs.get( this.ids.get( item.id ) );
+		if ( !holder || holder === doc || !item.deleted && !item.expired || this.isGone( holder ) ) this.ids.set( item.id , item.uuid );
 		if ( item.sealed ) this.hasSealed = true;
 		return doc;
 	}
@@ -65,6 +107,8 @@ class Copy {
 	// whether docs that the host can read belong here. `permits` are those of the lambdas
 	// that changed some of them.
 	async take( { items , permits = {} } , asked , takesPlain ) {
+		// Of one whose time is over nothing can be left but that.
+		items = items.filter( ( item ) => !item.expired || item.sealed || takesPlain && !this.docs.get( item.uuid )?.item.sealed || this.end( item , asked ) );
 		const checked = new Map();
 		const permitOf = ( id ) => {
 			if ( !checked.has( id ) ) checked.set( id , this.readPermit( id , permits[ id ] ) );
@@ -72,7 +116,7 @@ class Copy {
 		};
 		await Promise.all( items.map( async ( item ) => {
 			if ( this.isSame( item ) || this.isLate( item , asked ) ) return;
-			const isRight = item.sealed ? await this.isSigned( item , permitOf ) : takesPlain && "data" in item || takesPlain && item.deleted === true;
+			const isRight = item.sealed ? await this.isSigned( item , permitOf ) : takesPlain && "data" in item || takesPlain && ( item.deleted === true || item.expired === true );
 			if ( !isRight && !this.isLate( item , asked ) ) throw this.bad( item.id );
 		} ) );
 		const allowed = new Map();
@@ -80,32 +124,53 @@ class Copy {
 		for ( const { change , ...item } of items ) {
 			const [ known , uuid ] = [ this.docs.get( item.uuid ) , this.ids.get( item.id ) ];
 			if ( this.isSame( item ) || this.isLate( item , asked ) ) continue;
-			if ( uuid && uuid !== item.uuid || known && known.item.id !== item.id ) throw this.bad( item.id );
+			const isOther = uuid && uuid !== item.uuid && !item.deleted && !item.expired && this.isReplaced( item );
+			if ( isOther || known && known.item.id !== item.id ) throw this.bad( item.id );
 			if ( known?.item.sealed && !item.sealed ) throw this.bad( item.id );
 			// Nobody writes with an older key again, except a device that was removed.
 			if ( known?.item.sealed && item.revision > known.item.revision && item.sealed.key_number < known.item.sealed.key_number ) throw this.bad( item.id );
 			// This tab can have changed the doc during the check.
 			if ( item.sealed?.permit && this.isPassed( item , allowed.get( item.uuid ) ) ) throw this.bad( item.id );
-			if ( known && ( item.revision < known.item.revision || item.revision === known.item.revision && item.sealed && !this.hasNewFiles( item ) ) ) throw this.bad( item.id );
-			this.put( item );
+			if ( known && ( item.revision < known.item.revision || item.revision === known.item.revision && item.sealed && !this.isNews( item ) ) ) throw this.bad( item.id );
+			this.put( item.expired ? { ...item , ...this.hadNoEnd( item ) } : item );
 		}
 	}
 
+	hadNoEnd( { uuid , revision } ) {
+		const known = this.docs.get( uuid )?.item;
+		const had_no_end = known !== undefined && known.revision === revision && ( known.had_no_end ?? ( !known.delete_at && !this.deleteAfter ) );
+		return had_no_end && { had_no_end };
+	}
+
+	// end marks a doc whose time is over, if the host has nothing else of it any more.
+	end( item , asked ) {
+		const known = this.docs.get( item.uuid );
+		if ( !known || known.at > asked ) return false;
+		if ( known.item.id !== item.id || item.revision < known.item.revision ) throw this.bad( item.id );
+		if ( !known.item.deleted && !known.item.expired ) this.put( { ...known.item , ...this.hadNoEnd( item ) , revision: item.revision , expired: true } );
+		return false;
+	}
+
 	// isLate says whether this tab learned of something newer while the host was answering.
-	isLate( { uuid , id , revision , sealed } , asked ) {
+	isLate( { uuid , id , revision , sealed , expired } , asked ) {
 		const known = this.docs.get( uuid );
 		if ( known?.item.id !== id || known.at <= asked ) return false;
-		return revision < known.item.revision || revision === known.item.revision && Boolean( known.item.sealed?.new_files ) && !sealed?.new_files;
+		return revision < known.item.revision || revision === known.item.revision && ( Boolean( known.item.sealed?.new_files ) && !sealed?.new_files || Boolean( known.item.expired ) && !expired );
 	}
 
 	isSame( item ) {
-		return this.isSameDoc( item ) && Boolean( this.docs.get( item.uuid ).item.sealed.new_files ) === Boolean( item.sealed.new_files );
+		if ( !this.isSameDoc( item ) ) return false;
+		const known = this.docs.get( item.uuid ).item;
+		return Boolean( known.sealed.new_files ) === Boolean( item.sealed.new_files ) && Boolean( known.expired ) === Boolean( item.expired );
 	}
 
-	// hasNewFiles says whether all that is new is that files were attached with the key that the
-	// doc has. That is not signed, because it only decides whether their key is kept.
-	hasNewFiles( item ) {
-		return this.isSameDoc( item ) && !this.docs.get( item.uuid ).item.sealed.new_files && item.sealed.new_files === true;
+	// isNews says whether all that is new is that files were attached with the key that the doc
+	// has, or that its time is over. That is not signed: the first only decides whether the
+	// key is kept, and no device is there for the second.
+	isNews( item ) {
+		if ( !this.isSameDoc( item ) ) return false;
+		const known = this.docs.get( item.uuid ).item;
+		return ( !known.sealed.new_files || item.sealed.new_files === true ) && ( !known.expired || item.expired === true );
 	}
 
 	isSameDoc( { uuid , id , revision , deleted , sealed } ) {
@@ -143,7 +208,7 @@ class Copy {
 
 	// signerOf gives the public key that has to have signed a doc's last change: the
 	// account's, or that of a lambda which was allowed to make it.
-	async signerOf( { id , uuid , sealed } , key , permitOf ) {
+	async signerOf( { id , uuid , sealed } , key , permitOf , isOld ) {
 		if ( !sealed.permit ) return key.sign;
 		const permit = await permitOf( sealed.permit );
 		// A lambda gets keys as new as the permit at most. With an older permit, it is from a
@@ -153,7 +218,7 @@ class Copy {
 		// nobody who was not there during the call can use the permit for it later.
 		const [ from , key_hash ] = permit.change.get( uuid ) ?? [];
 		if ( from ? Crypt.shortHash( sealed.key ) !== key_hash : !permit.create || Crypt.madeDoc( permit.action , this.id , id ) !== uuid ) return null;
-		return this.isPassed( { uuid , sealed } , from ?? 0 ) ? null : permit.sign;
+		return !isOld && this.isPassed( { uuid , sealed } , from ?? 0 ) ? null : permit.sign;
 	}
 
 	// isPassed says whether a device changed a doc after a lambda was allowed to, at the
@@ -164,12 +229,13 @@ class Copy {
 		return Boolean( known?.sealed ) && known.revision >= from && known.sealed.key !== sealed.key;
 	}
 
-	async isSigned( item , permitOf ) {
+	// isSigned checks one state of a doc. An old one can be from before a device changed it.
+	async isSigned( item , permitOf , isOld = false ) {
 		try {
 			const { sealed } = item;
 			const key = await this.keyNumbered( sealed.key_number );
 			if ( !key || item.owner !== this.account ) return false;
-			const signer = await this.signerOf( item , key , permitOf );
+			const signer = await this.signerOf( item , key , permitOf , isOld );
 			if ( !signer ) return false;
 			const [ wrapped , body , signature ] = [ sealed.key , sealed.body , sealed.signature ].map( ( text ) => Crypt.fromBase64( text ) );
 			return await Crypt.check( signer , "doc.change" , this.fields( item , sealed , wrapped , body ) , signature );
@@ -177,6 +243,18 @@ class Copy {
 			if ( error instanceof HostError ) throw error;
 			return false;
 		}
+	}
+
+	// openOld checks an earlier state of a doc and opens it. It has to be older than what this
+	// tab knows, or be the state that a doc had when its time was over.
+	async openOld( item , permits = {} ) {
+		const known = this.docs.get( item.uuid )?.item;
+		if ( !known || known.id !== item.id || !( item.revision < known.revision || known.expired && item.revision === known.revision ) ) throw this.bad( item.id );
+		if ( Boolean( known.sealed ) !== Boolean( item.sealed ) ) throw this.bad( item.id );
+		// In the trash it says when it was deleted, and nobody signed that.
+		item = { ...item , deleted: false };
+		if ( item.sealed && !await this.isSigned( item , ( id ) => this.readPermit( id , permits[ id ] ) , true ) ) throw this.bad( item.id );
+		return this.read( item );
 	}
 
 	// dataOf opens a doc, once.
@@ -236,8 +314,8 @@ class Copy {
 		const key = Crypt.random( 32 );
 		const wrapped = Crypt.seal( Keys.forCollection( all.get( newest ) , this.id ) , "doc.key.account" , [ this.id , uuid , newest ] , key );
 		const body = Crypt.seal( key , "doc.body" , [ uuid , revision ] , Crypt.utf8( JSON.stringify( data ) ) );
-		// The files of a deleted doc go with it.
-		const known = before && !deleted ? this.filesKeysOf( before ) : [];
+		// Those of a deleted doc too, so that it can come back with its files.
+		const known = before ? this.filesKeysOf( before ) : [];
 		const older = Crypt.join( ...before?.sealed.new_files ? known : known.slice( 0 , -1 ) );
 		const files_keys = older.length > 0 && Crypt.base64( Crypt.seal( key , "doc.files" , [ uuid ] , older ) );
 		Crypt.wipe( key , older , ...known );

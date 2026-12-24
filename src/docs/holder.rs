@@ -50,7 +50,7 @@ impl Holder {
 		let collection = collection( reach , instance , input , want )?;
 		let id = check_id( "doc" , input.text( "doc" )? )?;
 		let found = find( tx , instance , collection.id , id )?;
-		let found = found.filter( |( _ , meta )| may( reach.account , meta , want ) );
+		let found = found.filter( |( _ , meta )| may( reach.account , &collection , meta , want ) );
 		let ( doc , meta ) = found.ok_or_else( no_doc )?;
 		let holder = Self { collection , doc , meta };
 		holder.check( reach , want )?;
@@ -71,7 +71,8 @@ impl Holder {
 		};
 		let Some( access ) = reach.collections.get( &collection.name ) else { return Ok( None ) };
 		let meta: Option<Meta> = tx.get( DOC_META , &doc_place( collection.id , doc ) )?;
-		let Some( meta ) = meta.filter( |meta| may( reach.account , meta , Access::Read ) ) else {
+		let Some( meta ) = meta.filter( |meta| may( reach.account , &collection , meta , Access::Read ) )
+		else {
 			return Ok( None );
 		};
 		if *access < want {

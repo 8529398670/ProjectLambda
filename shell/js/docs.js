@@ -5,7 +5,9 @@ const Docs = {
 	// How many changes and calls of lambdas are not done yet.
 	writing: 0,
 
-	READS: new Set( [ "docs.get" , "docs.list" , "docs.query" ] ),
+	READS: new Set( [ "docs.get" , "docs.list" , "docs.query" , "docs.trash" , "docs.copies" ] ),
+	// Those that bring an earlier state back.
+	BACK: new Set( [ "docs.restore" , "docs.go_back" ] ),
 	CHANGES: new Set( [ "docs.create" , "docs.set" , "docs.replace" , "docs.remove" , "docs.delete" , "docs.add_to_number" , "docs.add_to_list" , "docs.remove_from_list" ] ),
 
 	// For how long a change is made again because someone else was faster, and how long it
@@ -81,8 +83,11 @@ const Docs = {
 				}
 				this.copy( page , collection ).hasSealed = true;
 			}
-			return { result: await this[ { "docs.get": "get" , "docs.list": "list" , "docs.query": "query" }[ verb ] ]( page , collection , input ) };
+			return { result: await this[ verb === "docs.copies" ? "copiesOf" : verb.slice( "docs.".length ) ]( page , collection , input ) };
 		}
+		// It needs nothing that is in them.
+		if ( verb === "docs.purge" ) return { envelope: await Page.send( page , { verb , input , action_id , idempotency_key } ) };
+		if ( this.BACK.has( verb ) ) return this.bringBack( page , { verb , input , action_id , idempotency_key } );
 
 		const isBatch = verb === "docs.batch";
 		const changes = isBatch ? this.readBatch( page , input ) : [ this.readChange( page , verb , input ) ];
@@ -159,7 +164,7 @@ const Docs = {
 			if ( ids && ids.size <= this.FEW ) await this.fetch( page , collection , [ ...ids ] );
 			else await this.sync( page , collection );
 			const all = ids ? [ ...ids ].map( ( one ) => copy.find( one ) ).filter( Boolean ) : [ ...copy.docs.values() ];
-			const docs = all.filter( ( doc ) => doc.item.sealed && !doc.item.deleted && takes( copy.dataOf( doc ) ) );
+			const docs = all.filter( ( doc ) => doc.item.sealed && copy.isThere( doc ) && takes( copy.dataOf( doc ) ) );
 			keys[ id ] ??= Object.create( null );
 			for ( const { item } of docs ) {
 				if ( Object.hasOwn( keys[ id ] , item.uuid ) ) continue;
@@ -205,9 +210,11 @@ const Docs = {
 		return found;
 	},
 
-	copy( page , { id } ) {
+	copy( page , { id , delete_after } ) {
 		if ( !this.copies.has( id ) ) this.copies.set( id , new Copy( id , page.instance.id , page.me.id ) );
-		return this.copies.get( id );
+		const copy = this.copies.get( id );
+		if ( delete_after !== undefined ) copy.deleteAfter = delete_after;
+		return copy;
 	},
 
 	// isPlain says whether the host can answer for a collection by itself. If this browser
@@ -368,12 +375,14 @@ const Docs = {
 		const answer = await this.ask( page , "docs.get" , { collection: collection.name , ids } );
 		const left = new Set( ids );
 		for ( const { id } of answer.items ) if ( !left.delete( id ) ) throw copy.bad( id );
+		// The one that this browser knows with that ID was deleted, which has to be signed.
+		if ( answer.items.some( ( item ) => copy.isReplaced( item ) ) ) await this.sync( page , collection );
 		await copy.take( answer , asked , takesPlain );
 		copy.saveNew();
 		// One that this browser knows was deleted, or the host hides it.
-		if ( ![ ...left ].some( ( id ) => copy.find( id )?.at < asked ) ) return;
+		if ( ![ ...left ].some( ( id ) => copy.isHidden( id , asked ) ) ) return;
 		await this.sync( page , collection );
-		const hidden = [ ...left ].find( ( id ) => copy.find( id )?.at < asked );
+		const hidden = [ ...left ].find( ( id ) => copy.isHidden( id , asked ) );
 		if ( hidden ) throw copy.bad( hidden );
 	},
 
@@ -383,15 +392,19 @@ const Docs = {
 	},
 
 	show( copy , doc , chosen ) {
-		const { id , uuid , revision , mode , owner , created_at , changed_at } = doc.item;
+		return this.showAs( doc.item , copy.dataOf( doc ) , chosen );
+	},
+
+	showAs( { id , uuid , revision , mode , owner , created_at , changed_at , delete_at } , opened , chosen ) {
 		// The page gets plain JavaScript numbers, as from any answer of the host.
-		const data = JSON.parse( JSON.stringify( Fields.pick( copy.dataOf( doc ) , chosen ) ) );
-		return { id , uuid , revision , mode , owner , created_at , changed_at , data };
+		const data = JSON.parse( JSON.stringify( Fields.pick( opened , chosen ) ) );
+		return { id , uuid , revision , mode , owner , created_at , changed_at , ...delete_at && { delete_at } , data };
 	},
 
 	async allOf( page , collection ) {
 		await this.sync( page , collection );
-		return [ ...this.copy( page , collection ).docs.values() ].filter( ( { item } ) => !item.deleted );
+		const copy = this.copy( page , collection );
+		return [ ...copy.docs.values() ].filter( ( doc ) => copy.isThere( doc ) );
 	},
 
 	async list( page , collection , input ) {
@@ -424,6 +437,103 @@ const Docs = {
 		};
 	},
 
+	// Earlier states and the trash.
+
+	// old asks for earlier states, and then for what changed, so that this tab knows of
+	// everything that came after them.
+	async old( page , collection , verb , input ) {
+		const copy = this.copy( page , collection );
+		await copy.open();
+		const { fields , ...rest } = input;
+		const answer = await this.ask( page , verb , rest );
+		await this.sync( page , collection );
+		return { copy , answer };
+	},
+
+	// openOld gives them as the page sees them. `more` is what else the host says of each.
+	async openOld( copy , { items , permits , next } , chosen , more ) {
+		const shown = await Promise.all( items.map( async ( item ) => ( { ...this.showAs( { ...item , mode: item.sealed ? "end-to-end" : "host-readable" } , await copy.openOld( item , permits ) , chosen ) , ...more( item ) } ) ) );
+		return { items: shown , next };
+	},
+
+	async trash( page , collection , input ) {
+		const chosen = Fields.chosen( input );
+		const { copy , answer } = await this.old( page , collection , "docs.trash" , input );
+		// Someone can have brought one back meanwhile.
+		const items = answer.items.filter( ( { uuid , revision } ) => {
+			const known = copy.docs.get( uuid )?.item;
+			return !known || known.expired || known.deleted || known.revision <= revision;
+		} );
+		return this.openOld( copy , { ...answer , items } , chosen , ( { deleted } ) => ( { deleted } ) );
+	},
+
+	async copiesOf( page , collection , input ) {
+		const chosen = Fields.chosen( input );
+		const { copy , answer } = await this.old( page , collection , "docs.copies" , input );
+		const id = this.checkId( this.text( input , "id" ) , "id" );
+		const isRight = ( item , at ) => item.id === id && item.uuid === copy.ids.get( id ) && ( at === 0 || item.revision < answer.items[ at - 1 ].revision ) && ( input.revision ?? item.revision ) === item.revision;
+		if ( !answer.items.every( isRight ) ) throw copy.bad( id );
+		return this.openOld( copy , answer , chosen , ( { by , kept_at } ) => ( { by , kept_at } ) );
+	},
+
+	// bringBack makes an earlier state of a doc the newest one: the last one of a doc in the
+	// trash, or any old copy.
+	async bringBack( page , { verb , input , action_id = Transport.newId() , idempotency_key } ) {
+		const collection = this.collection( page , input , true );
+		const id = this.checkId( this.text( input , "id" ) , "id" );
+		if ( await this.isPlain( page , collection ) ) {
+			// The host has that state already, so nobody has to allow it.
+			const envelope = await Page.send( page , { verb , input , action_id , idempotency_key } );
+			if ( envelope.error?.code !== "end_to_end" ) return { envelope };
+			this.copy( page , collection ).hasSealed = true;
+		}
+		const send = () => Page.send( page , { verb , input , action_id , idempotency_key } );
+		const work = { "docs.restore": () => this.restore( page , collection , id , action_id ) , "docs.go_back": () => this.goBack( page , collection , id , input.revision , action_id ) }[ verb ];
+		const result = await this.inTurn( [ { collection , id } ] , work );
+		// The host does it with a doc that it can read, and says why with any other.
+		return result ? { result } : { envelope: await send() };
+	},
+
+	async goBack( page , collection , id , revision , action_id ) {
+		if ( !Number.isSafeInteger( revision ) || revision < 1 ) throw Fields.wrong( "revision" , "revision must be 1 or more." );
+		const { copy , answer } = await this.old( page , collection , "docs.copies" , { collection: collection.name , id , revision } );
+		const [ item ] = answer.items;
+		if ( !item?.sealed ) return null;
+		if ( item.id !== id || item.revision !== revision || item.uuid !== copy.ids.get( id ) ) throw copy.bad( id );
+		const change = { verb: "docs.replace" , input: { data: await copy.openOld( item , answer.permits ) } , collection , isNew: false , id , base: null , create: false };
+		const [ { created , ...done } ] = await this.write( page , [ change ] , action_id );
+		return done;
+	},
+
+	async restore( page , collection , id , action_id ) {
+		for ( const end = Date.now() + this.TRY_FOR; ; ) {
+			const { copy , answer } = await this.old( page , collection , "docs.trash" , { collection: collection.name , id } );
+			const [ item ] = answer.items;
+			if ( !item?.sealed ) return null;
+			if ( item.id !== id ) throw copy.bad( id );
+			const data = await copy.openOld( item , answer.permits );
+			const before = copy.docs.get( item.uuid ).item;
+			// It is the last state, and no older one.
+			if ( before.deleted ? item.revision !== before.revision - 1 : !before.expired ) throw copy.bad( id );
+			const next = await copy.seal( before , id , data , false , action_id );
+			try {
+				const { results: [ done ] } = await this.ask( page , "docs.batch" , { changes: [ this.entryOf( collection , next , { restore: true } ) ] } , action_id );
+				if ( !( copy.docs.get( next.uuid ).item.revision >= next.revision ) ) copy.put( { ...next , created_at: done.created_at , changed_at: done.changed_at } );
+				copy.saveNew();
+				return { id , uuid: next.uuid , revision: next.revision };
+			} catch ( error ) {
+				if ( error.code !== "changed" || Date.now() > end ) throw error;
+				if ( error.details.key_number ) await copy.open( true );
+			}
+		}
+	},
+
+	// entryOf is how a sealed doc goes to the host.
+	entryOf( collection , { id , uuid , revision , deleted , sealed } , more ) {
+		const { action , ...rest } = sealed;
+		return { verb: "docs.put" , input: { collection: collection.name , id , uuid , revision , deleted , ...rest , ...more } };
+	},
+
 	// Changing.
 
 	readBatch( page , input ) {
@@ -449,7 +559,16 @@ const Docs = {
 		if ( base !== null && !( Number.isSafeInteger( base ) && base >= 0 ) ) throw Fields.wrong( "base_revision" , "base_revision must be a whole number." );
 		const create = [ "docs.set" , "docs.replace" ].includes( verb ) ? input.create ?? false : isNew;
 		if ( typeof create !== "boolean" ) throw Fields.wrong( "create" , "create must be true or false." );
-		return { verb , input , collection , isNew , id , base , create };
+		const isTimed = [ "docs.create" , "docs.set" ].includes( verb ) && input.delete_at !== undefined;
+		return { verb , input , collection , isNew , id , base , create , ...isTimed && { delete_at: this.time( input.delete_at ) } };
+	},
+
+	// time reads when a doc deletes itself, in whole seconds as the host has it.
+	time( text ) {
+		if ( text === null ) return null;
+		const at = typeof text === "string" && /^\d{4}-\d\d-\d\d[Tt ]\d\d:\d\d(:\d\d(\.\d+)?)?([Zz]|[+-]\d\d:?\d\d)$/.test( text ) ? Date.parse( text ) : NaN;
+		if ( !( at > Date.now() ) ) throw Fields.wrong( "delete_at" , "delete_at must be a time to come, in RFC 3339." );
+		return new Date( at ).toISOString().replace( /\.\d+Z$/ , "Z" );
 	},
 
 	// inTurn runs changes after all earlier ones of the same docs, so that a tab never gets
@@ -503,8 +622,11 @@ const Docs = {
 					stale = [];
 					await Promise.all( changes.map( ( { collection } ) => this.copy( page , collection ).open( true ) ) );
 				} else if ( failed?.item && [ "changed" , "id_taken" , "not_found" ].includes( error.code ) && !changes[ error.details.index ].isNew ) {
-					// docs.get does not say whether a doc was deleted.
-					if ( error.code === "id_taken" ) await this.sync( page , failed.collection );
+					// It is in the trash, or someone made it just now. docs.get does not say which.
+					if ( error.code === "id_taken" ) {
+						await this.sync( page , failed.collection );
+						if ( !this.copy( page , failed.collection ).find( failed.item.id ) ) throw this.noDoc();
+					}
 					stale = changes.filter( ( { isNew } ) => !isNew );
 					await new Promise( ( resolve ) => { setTimeout( resolve , Math.random() * this.WAIT ); } );
 				} else if ( failed?.isPlain && error.code === "end_to_end" ) {
@@ -542,21 +664,19 @@ const Docs = {
 		return made;
 	},
 
-	async makeOne( page , { verb , input , collection , isNew , id , base , create } , action_id , now ) {
+	async makeOne( page , { verb , input , collection , isNew , id , base , create , delete_at } , action_id , now ) {
 		const copy = this.copy( page , collection );
 		const place = `${collection.id}/${id}`;
 		const known = id === null ? null : copy.find( id );
 		const before = now.get( place ) ?? ( known && { item: known.item , read: () => copy.dataOf( known ) } );
 		const isThere = Boolean( before ) && !before.item.deleted;
-		// The ID of a deleted doc is never free again.
-		const isGone = !isThere && Boolean( before || id !== null && copy.ids.has( id ) );
 		const plain = { isPlain: true , collection , entry: { verb , input } };
 
-		if ( isNew && ( isThere || isGone ) ) throw this.failure( 409 , "id_taken" , "There is already a doc with this ID." );
+		// Whether the ID of a deleted doc is free again, the host has to say.
+		if ( isNew && isThere ) throw this.failure( 409 , "id_taken" , "There is already a doc with this ID." );
 		// The host knows the newest state of a doc that it can read.
 		if ( isThere && !before.item.sealed ) return plain;
 		if ( !isNew ) {
-			if ( isGone ) throw this.noDoc();
 			const revision = isThere ? before.item.revision : null;
 			if ( base !== null && base !== revision ) throw this.failure( 412 , "changed" , "The doc changed since it was read." , revision === null ? {} : { revision } );
 			if ( !isThere && !create ) throw this.noDoc();
@@ -567,13 +687,12 @@ const Docs = {
 		}
 
 		const old = isThere ? before.read() : {};
-		const { data , more } = verb === "docs.delete" ? { data: old , more: {} } : Fields.change( verb , input , old );
-		const item = await copy.seal( isThere ? before.item : null , id , data , verb === "docs.delete" , action_id );
+		const { data , more } = Fields.change( verb , input , old );
+		const ends = delete_at === undefined ? isThere ? before.item.delete_at : undefined : delete_at;
+		const item = { ...await copy.seal( isThere ? before.item : null , id , data , verb === "docs.delete" , action_id ) , ...ends && { delete_at: ends } };
 		now.set( `${collection.id}/${item.id}` , { item , read: () => data } );
 		if ( verb === "docs.set" || verb === "docs.replace" ) more.created = !isThere;
-		const { uuid , revision , deleted , sealed } = item;
-		const { action , ...rest } = sealed;
-		return { collection , item , more , entry: { verb: "docs.put" , input: { collection: collection.name , id: item.id , uuid , revision , deleted , ...rest } } };
+		return { collection , item , more , entry: this.entryOf( collection , item , delete_at === undefined ? {} : { delete_at } ) };
 	},
 
 	// forget leaves nothing of the docs in this browser.

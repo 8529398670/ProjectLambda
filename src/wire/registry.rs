@@ -302,6 +302,12 @@ impl Input {
 		rest.map( |( key , value )| format!( "{}:{value}," , Json::from( key.as_str() ) ) ).collect()
 	}
 
+	/// Gives what was sent, also if it is null.
+	#[ must_use ]
+	pub fn given( &self , name: &str ) -> Option<&Json> {
+		self.0.get( name )
+	}
+
 	/// Gives any value, if it is there.
 	#[ must_use ]
 	pub fn value( &self , name: &str ) -> Option<&Json> {
@@ -458,6 +464,7 @@ pub struct Registry( pub( super ) BTreeMap<&'static str , Registered> );
 
 /// What this host can do besides what every host can.
 const FEATURES: &[ &str ] = &[
+	"copies" ,
 	"end-to-end" ,
 	"files" ,
 	"jobs" ,
@@ -470,6 +477,7 @@ const FEATURES: &[ &str ] = &[
 	"shortcuts" ,
 	"streams" ,
 	"themes" ,
+	"trash" ,
 ];
 
 impl Registry {

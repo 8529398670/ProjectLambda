@@ -14,6 +14,7 @@ pub mod encryption;
 pub mod indexes;
 pub mod jobs;
 pub mod json;
+pub mod keeping;
 pub mod keys;
 pub mod lambdas;
 pub mod language;

@@ -1,0 +1,46 @@
+{
+  "about": "It says when.",
+  "as": "page",
+  "host": "docs",
+  "before": [
+    {
+      "as": "page",
+      "request": {
+        "verb": "docs.create",
+        "input": {
+          "collection": "cards",
+          "id": "a",
+          "data": {
+            "title": "Milk"
+          },
+          "delete_at": "2099-01-01T00:00:00Z"
+        }
+      }
+    }
+  ],
+  "request": {
+    "verb": "docs.get",
+    "input": {
+      "collection": "cards",
+      "id": "a"
+    },
+    "request_id": "0b8e7c9e-5a43-4a39-9f0c-0a4b6f1f2c11"
+  },
+  "answer": {
+    "status": 200,
+    "request_id": "0b8e7c9e-5a43-4a39-9f0c-0a4b6f1f2c11",
+    "result": {
+      "id": "a",
+      "uuid": "*",
+      "revision": 1,
+      "mode": "host-readable",
+      "owner": "*",
+      "created_at": "*",
+      "changed_at": "*",
+      "data": {
+        "title": "Milk"
+      },
+      "delete_at": "2099-01-01T00:00:00Z"
+    }
+  }
+}

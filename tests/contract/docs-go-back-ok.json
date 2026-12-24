@@ -1,0 +1,71 @@
+{
+  "about": "An old copy becomes the newest state.",
+  "as": "page",
+  "host": "docs",
+  "before": [
+    {
+      "as": "page",
+      "request": {
+        "verb": "docs.create",
+        "input": {
+          "collection": "cards",
+          "id": "a",
+          "data": {
+            "title": "Milk"
+          }
+        }
+      }
+    },
+    {
+      "as": "page",
+      "request": {
+        "verb": "docs.delete",
+        "input": {
+          "collection": "cards",
+          "id": "a"
+        }
+      }
+    },
+    {
+      "as": "page",
+      "request": {
+        "verb": "docs.restore",
+        "input": {
+          "collection": "cards",
+          "id": "a"
+        }
+      }
+    },
+    {
+      "as": "page",
+      "request": {
+        "verb": "docs.set",
+        "input": {
+          "collection": "cards",
+          "id": "a",
+          "fields": {
+            "title": "Bread"
+          }
+        }
+      }
+    }
+  ],
+  "request": {
+    "verb": "docs.go_back",
+    "input": {
+      "collection": "cards",
+      "id": "a",
+      "revision": 1
+    },
+    "request_id": "0b8e7c9e-5a43-4a39-9f0c-0a4b6f1f2c11"
+  },
+  "answer": {
+    "status": 200,
+    "request_id": "0b8e7c9e-5a43-4a39-9f0c-0a4b6f1f2c11",
+    "result": {
+      "id": "a",
+      "uuid": "*",
+      "revision": 5
+    }
+  }
+}

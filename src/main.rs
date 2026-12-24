@@ -22,6 +22,7 @@ use projectlambda::docs::{ self , Docs };
 use projectlambda::encryption::HostKeys;
 use projectlambda::jobs::{ self , Jobs };
 use projectlambda::json::Json;
+use projectlambda::keeping::Keeping;
 use projectlambda::lambdas::{ self , Lambdas };
 use projectlambda::locks::{ LockVerbs , MOST_WAITING };
 use projectlambda::logs::Logs;
@@ -403,7 +404,8 @@ fn serve() -> Result<()> {
 		config_file: settings.file.clone() ,
 	};
 	let engine = Engine::new( host , build_settings , settings.repos.clone() )?;
-	Manage::new( Arc::clone( &engine ) , Arc::clone( &jobs ) ).register( &mut registry );
+	let keeping = Keeping::new( Arc::clone( &engine ) , settings.removed )?;
+	Manage::new( Arc::clone( &engine ) , Arc::clone( &jobs ) , keeping ).register( &mut registry );
 	registry.add_describe( limits );
 	let retry_settings = retries::Settings { keep: settings.retry_keys , space };
 	let retries = Arc::new( Retries::new( retry_settings , Arc::clone( &people ) ) );

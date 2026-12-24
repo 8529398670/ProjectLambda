@@ -53,8 +53,21 @@ test( "an app is added and removed" , async ( { owner } ) => {
 	await owner.goto( "/_host/apps" );
 	await row( owner , "Second" ).click();
 	await sure( owner , "Remove" );
-	await expect( owner.locator( "#manage-said" ) ).toHaveText( "The app is removed." );
+	await expect( owner.locator( "#manage-said" ) ).toHaveText( "The app is in the trash." );
 	await expect( row( owner , "Second" ) ).toHaveCount( 0 );
+	// It comes back as it was.
+	await owner.goto( "/_host/trash" );
+	await body( owner ).locator( "div.shell-row" , { hasText: "Second" } ).getByRole( "button" , { name: "Put back" } ).click();
+	await expect( owner.locator( "#manage-said" ) ).toHaveText( "It is back." );
+	await owner.goto( "/second" );
+	await frameOf( owner );
+	await owner.goto( "/_host/apps" );
+	await row( owner , "Second" ).click();
+	await sure( owner , "Remove" );
+	await owner.goto( "/_host/trash" );
+	await body( owner ).locator( "div.shell-row" , { hasText: "Second" } ).getByRole( "button" , { name: "Delete for good" } ).click();
+	await body( owner ).locator( "div.shell-row" , { hasText: "Second" } ).getByRole( "button" , { name: "Press again" } ).click();
+	await expect( body( owner ).locator( "div.shell-row" , { hasText: "Second" } ) ).toHaveCount( 0 );
 } );
 
 test( "a collection is made, allowed and removed" , async ( { owner } ) => {

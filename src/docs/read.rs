@@ -23,12 +23,13 @@ impl Docs {
 	pub( super ) fn get( &self , call: &Call , input: &Input ) -> Result<Json> {
 		let reach = call.reach()?;
 		let instance = self.instance( reach )?;
-		let place = collection( reach , &instance , input , Access::Read )?.id;
+		let collection = collection( reach , &instance , input , Access::Read )?;
 		let chosen = read_chosen( input )?;
 		let chosen = chosen.as_deref();
-		let read = |tx: &Tx , id: &str| match find( tx , &instance , place , id )? {
-			Some( ( doc , meta ) ) if may( reach.account , &meta , Access::Read ) => {
-				let shown = Reader::new( tx , &instance , place , call ).show( doc , &meta , chosen )?;
+		let read = |tx: &Tx , id: &str| match find( tx , &instance , collection.id , id )? {
+			Some( ( doc , meta ) ) if may( reach.account , &collection , &meta , Access::Read ) => {
+				let shown =
+					Reader::new( tx , &instance , &collection , call ).show( doc , &meta , chosen )?;
 				let shown = shown.ok_or_else( || Failure::no_key( id ) )?;
 				anyhow::Ok( Some( ( shown , meta ) ) )
 			}
@@ -78,16 +79,9 @@ impl Docs {
 	pub( super ) fn list( &self , call: &Call , input: &Input ) -> Result<Json> {
 		let reach = call.reach()?;
 		let instance = self.instance( reach )?;
-		let place = collection( reach , &instance , input , Access::Read )?.id;
-		let chosen = read_chosen( input )?;
-		let limit = match input.optional_number( "limit" )?.map( usize::try_from ) {
-			None => USUAL ,
-			Some( Ok( limit @ 1..=MOST ) ) => limit ,
-			Some( _ ) => {
-				let message = format!( "limit can be 1 to {MOST}." );
-				return Err( Failure::bad_input( "limit" , &message ).into() );
-			}
-		};
+		let collection = collection( reach , &instance , input , Access::Read )?;
+		let place = collection.id;
+		let ( chosen , limit ) = ( read_chosen( input )? , read_limit( input )? );
 		let mut after = match input.optional_text( "cursor" )? {
 			None | Some( "" ) => None ,
 			Some( cursor ) => {
@@ -99,7 +93,7 @@ impl Docs {
 		};
 
 		instance.database.view( |tx| {
-			let reader = Reader::new( tx , &instance , place , call );
+			let reader = Reader::new( tx , &instance , &collection , call );
 			let mut items = Vec::new();
 			let mut size = 0;
 			let mut last = None;
@@ -110,7 +104,7 @@ impl Docs {
 				let found = tx.list::<Meta>( DOC_META , prefix , after.as_deref() , STEP )?;
 				let end = found.len() < STEP;
 				for ( at , meta ) in found {
-					if may( reach.account , &meta , Access::Read ) {
+					if may( reach.account , &collection , &meta , Access::Read ) {
 						if items.len() == limit || !items.is_empty() && clock.is_over() {
 							return Ok( page( items , last , closed ) );
 						}
@@ -139,6 +133,15 @@ impl Docs {
 				}
 			}
 		} )
+	}
+}
+
+/// Reads how many docs one page has at most.
+pub( super ) fn read_limit( input: &Input ) -> Result<usize , Failure> {
+	match input.optional_number( "limit" )?.map( usize::try_from ) {
+		None => Ok( USUAL ) ,
+		Some( Ok( limit @ 1..=MOST ) ) => Ok( limit ) ,
+		Some( _ ) => Err( Failure::bad_input( "limit" , &format!( "limit can be 1 to {MOST}." ) ) ) ,
 	}
 }
 
@@ -178,7 +181,8 @@ pub( super ) fn size_of( doc: &Json ) -> u64 {
 
 /// Gives all that is known of a doc but what is in it.
 pub( super ) fn describe( meta: &Meta , doc: Uuid ) -> Object {
-	[
+	let delete_at = meta.delete_at.map( |at| ( "delete_at".to_owned() , at.into() ) );
+	let parts = [
 		( "id" , meta.id.as_str().into() ) ,
 		( "uuid" , doc.into() ) ,
 		( "revision" , meta.revision.into() ) ,
@@ -187,6 +191,6 @@ pub( super ) fn describe( meta: &Meta , doc: Uuid ) -> Object {
 		( "created_at" , meta.created_at.into() ) ,
 		( "changed_at" , meta.changed_at.into() ) ,
 	]
-	.map( |( name , value ): ( &str , Json )| ( name.to_owned() , value ) )
-	.into()
+	.map( |( name , value ): ( &str , Json )| ( name.to_owned() , value ) );
+	parts.into_iter().chain( delete_at ).collect()
 }

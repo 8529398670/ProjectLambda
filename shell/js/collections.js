@@ -24,12 +24,24 @@ const CollectionList = {
 		return used_by.length > 0 ? Text.get( "collections.used_by" , { names: used_by.join( ", " ) } ) : Text.get( "collections.unused" );
 	},
 
+	// send saves one. If its old copies and its trash would go with that, it asks first.
+	async send( input ) {
+		try {
+			return await Transport.send( "collections.save" , input );
+		} catch ( error ) {
+			if ( error.code !== "not_sure" ) throw error;
+			const isYes = await Ask.show( Text.get( "collections.forget_heading" ) , Text.get( "collections.forget_text" ) , Text.get( "collections.forget_yes" ) , Text.get( "pieces.cancel" ) );
+			if ( !isYes ) throw error;
+			return Transport.send( "collections.save" , { ...input , is_sure: true } );
+		}
+	},
+
 	editor( text , where ) {
 		return new Editor( {
 			text,
 			look: ( input ) => Transport.send( "collections.look" , input ),
 			form: ( editor ) => this.form( editor ),
-			save: async ( now ) => ( await Transport.send( "collections.save" , { ...where() , text: now , base: text } ) ).problems,
+			save: async ( now ) => ( await this.send( { ...where() , text: now , base: text } ) ).problems,
 		} );
 	},
 
@@ -40,6 +52,10 @@ const CollectionList = {
 			editor.choice( Text.get( "collections.new_docs" ) , [ "new_docs" , "encryption" ] , readers , "end-to-end" , Text.get( "collections.new_docs_help" ) ),
 			editor.lines( Text.get( "collections.filter" ) , [ "indexes" , "filter" ] , Text.get( "collections.filter_help" ) ),
 			editor.lines( Text.get( "collections.text" ) , [ "indexes" , "text" ] , Text.get( "collections.text_help" ) ),
+			editor.line( Text.get( "collections.name_field" ) , [ "name_field" ] , Text.get( "collections.name_field_help" ) ),
+			editor.line( Text.get( "collections.keep_trash" ) , [ "keep_trash" ] , Text.get( "collections.keep_trash_help" ) ),
+			editor.line( Text.get( "collections.delete_after" ) , [ "delete_after" ] , Text.get( "collections.delete_after_help" ) ),
+			editor.toggle( Text.get( "collections.throwaway" ) , [ "throwaway" ] , false ),
 		];
 	},
 
@@ -59,7 +75,7 @@ const CollectionList = {
 		} );
 		return [
 			`${one.name} · ${one.instance.name}`,
-			Build.card( "" , Build.line( holds , "" ) , Build.line( this.usedBy( one ) ) ),
+			Build.card( "" , Build.line( holds , "" ) , Build.line( Text.get( "collections.holds_old" , { copies: Build.bytes( count.copy_bytes ) , trash: Build.bytes( count.trash_bytes ) } ) , "" ) , Build.line( this.usedBy( one ) ) ),
 			mode,
 			editor,
 			Build.card( Text.get( "collections.remove_heading" ) , Build.line( Text.get( "collections.remove_help" ) , "" ) , Build.buttons( remove ) ),

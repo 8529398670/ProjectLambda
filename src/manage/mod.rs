@@ -8,6 +8,7 @@ mod draft;
 mod logs;
 mod releases;
 mod repos;
+mod trash;
 mod usage;
 
 use std::collections::BTreeMap;
@@ -19,6 +20,7 @@ use crate::apps::Apps;
 use crate::encryption::Uuid;
 use crate::jobs::Jobs;
 use crate::json::Json;
+use crate::keeping::Keeping;
 use crate::people::{ Instance , People };
 use crate::pieces::PieceKind;
 use crate::releases::Engine;
@@ -28,12 +30,13 @@ use crate::wire::{ Call , Failure , Input , Kind , Registry , Verb };
 pub struct Manage {
 	engine: Arc<Engine> ,
 	jobs: Arc<Jobs> ,
+	keeping: Arc<Keeping> ,
 }
 
 type Do = fn( &Manage , &Call , &Input ) -> Result<Json>;
 
 /// Every verb with whether it changes something.
-const VERBS: [ ( &str , bool , Do ); 29 ] = [
+const VERBS: [ ( &str , bool , Do ); 33 ] = [
 	( "apps.all" , false , Manage::all_apps ) ,
 	( "apps.go_back" , true , Manage::go_back_app ) ,
 	( "apps.look" , false , Manage::look_at_app ) ,
@@ -64,6 +67,10 @@ const VERBS: [ ( &str , bool , Do ); 29 ] = [
 	( "repos.remove" , true , Manage::remove_repo ) ,
 	// It changes nothing, but it gives a secret.
 	( "repos.show" , true , Manage::show_secret ) ,
+	( "trash.list" , false , Manage::all_removed ) ,
+	( "trash.purge" , true , Manage::purge_removed ) ,
+	( "trash.restore" , true , Manage::restore_removed ) ,
+	( "trash.shorten" , true , Manage::shorten ) ,
 ];
 
 /// The name of every verb, for tests.
@@ -74,8 +81,8 @@ pub( crate ) fn verb_names() -> impl Iterator<Item = &'static str> {
 
 impl Manage {
 	#[ must_use ]
-	pub fn new( engine: Arc<Engine> , jobs: Arc<Jobs> ) -> Arc<Self> {
-		Arc::new( Self { engine , jobs } )
+	pub fn new( engine: Arc<Engine> , jobs: Arc<Jobs> , keeping: Arc<Keeping> ) -> Arc<Self> {
+		Arc::new( Self { engine , jobs , keeping } )
 	}
 
 	/// Adds the verbs of this module.

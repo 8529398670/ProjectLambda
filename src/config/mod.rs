@@ -73,6 +73,8 @@ pub struct Settings {
 	pub retry_keys: Duration ,
 	/// How long an upload is kept to which nothing more comes.
 	pub uploads: Duration ,
+	/// How long a removed collection, app or repo can come back.
+	pub removed: Duration ,
 	pub docker: Docker ,
 	/// The SSH name of a machine with KVM, for the tests that need one.
 	pub test_machine: String ,
@@ -402,6 +404,7 @@ fn parse( raw: &str , file: &Path ) -> Parsed {
 	let keeping = top.child( "keeping" );
 	let retry_keys = keeping.duration( "retry_keys" , DAY , MINUTE , 30 * DAY );
 	let uploads = keeping.duration( "uploads" , DAY , HOUR , 30 * DAY );
+	let removed = keeping.duration( "removed" , 30 * DAY , Duration::ZERO , 10_000 * DAY );
 	keeping.finish();
 
 	let disk = top.size( "disk" , 20 * GB , 10 * MB , 100_000 * GB );
@@ -448,6 +451,7 @@ fn parse( raw: &str , file: &Path ) -> Parsed {
 		locks_last ,
 		retry_keys ,
 		uploads ,
+		removed ,
 		docker ,
 		test_machine ,
 	};

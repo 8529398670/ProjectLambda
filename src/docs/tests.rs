@@ -20,6 +20,7 @@ use crate::wire::{ Caller , Callers , Came , Dispatcher , Sent , SignedIn , Site
 
 mod files;
 mod keyed;
+mod old;
 mod queries;
 mod sealed;
 
@@ -255,7 +256,6 @@ fn changes_as_the_shell_makes_them() {
 	};
 	let data_of = |id: &str| {
 		let place = host.instance.collections.find( "cards" ).unwrap().id;
-		// A deleted doc still has its data.
 		let read = |tx: &Tx| {
 			let ( doc , meta ) = find( tx , &host.instance , place , id )?.unwrap();
 			Ok( read_data( tx , &host.instance , place , doc , &meta )?.0 )
@@ -393,15 +393,15 @@ fn the_life_of_a_doc() {
 	let elsewhere = json!( { "collection": "boards" , "id": "a" , "data": {} } );
 	assert_eq!( host.send( "docs.create" , &elsewhere ).unwrap()[ "revision" ] , 1 );
 
-	// What was deleted is kept, and still opens.
+	// Its record says that it is deleted. What was in it is an old copy.
 	let place = host.instance.collections.find( "cards" ).unwrap().id;
 	host.instance
 		.database
 		.view( |tx| {
 			let ( doc , meta ) = find( tx , &host.instance , place , "a" )?.unwrap();
-			assert!( meta.deleted );
+			assert!( meta.gone.is_some() );
 			let ( data , _held ) = read_data( tx , &host.instance , place , doc , &meta )?;
-			assert_eq!( Json::Object( data ).to_string() , r#"{"new":[1]}"# );
+			assert_eq!( Json::Object( data ).to_string() , "{}" );
 			Ok( () )
 		} )
 		.unwrap();

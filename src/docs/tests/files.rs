@@ -350,7 +350,46 @@ fn names_and_small_copies() {
 	assert_eq!( listed[ "items" ].as_array().unwrap().len() , 1 );
 	assert_eq!( listed[ "items" ][ 0 ][ "copies" ][ "small" ][ "size" ] , 6 );
 	host.send( "files.delete" , &named( own.id ) ).unwrap();
+	assert_eq!( code( host.send( "files.details" , &named( own.id ) ) ) , "no_file" );
+	assert_eq!( ( host.records() , host.on_disk() ) , ( 2 , 2 ) );
+	host.send( "files.restore" , &named( own.id ) ).unwrap();
+	assert!( host.download( &own ) == own.bytes );
+	let mut read = named( own.id );
+	read[ "copy" ] = "small".into();
+	assert_eq!( host.read_as( "lambda one" , &read ).unwrap().1.len() , 6 );
+	let mut for_good = named( own.id );
+	for_good[ "for_good" ] = true.into();
+	host.send( "files.delete" , &for_good ).unwrap();
 	assert_eq!( ( host.records() , host.on_disk() ) , ( 0 , 0 ) );
+	assert_eq!( code( host.send( "files.restore" , &named( own.id ) ) ) , "no_file" );
+}
+
+#[ test ]
+fn the_trash_of_files() {
+	let host = Host::new();
+	host.card( "a" , &json!( {} ) );
+	let all = [ Own::new( 10 ) , Own::new( 20 ) , Own::new( 30 ) ];
+	for own in &all {
+		host.upload( own , &own.start( "a" ) );
+		host.send( "files.delete" , &named( own.id ) ).unwrap();
+	}
+	let cards = json!( { "collection": "cards" } );
+	let trash = |caller: &str| {
+		let found = host.send_as( caller , "files.trash" , &cards ).unwrap();
+		found[ "items" ].as_array().unwrap().len()
+	};
+	assert_eq!( ( trash( "page one" ) , trash( "page other" ) ) , ( 3 , 0 ) );
+	for verb in [ "files.restore" , "files.purge" ] {
+		assert_eq!( code( host.send_as( "page other" , verb , &named( all[ 0 ].id ) ) ) , "no_file" );
+	}
+	host.send( "files.purge" , &named( all[ 0 ].id ) ).unwrap();
+	assert_eq!( ( trash( "page one" ) , host.on_disk() ) , ( 2 , 2 ) );
+	host.send( "files.restore" , &named( all[ 1 ].id ) ).unwrap();
+	assert!( host.download( &all[ 1 ] ) == all[ 1 ].bytes );
+	let mut every = cards.clone();
+	every[ "all" ] = true.into();
+	host.send( "files.purge" , &every ).unwrap();
+	assert_eq!( ( trash( "page one" ) , host.on_disk() , host.records() ) , ( 0 , 1 , 1 ) );
 }
 
 #[ test ]
@@ -368,6 +407,16 @@ fn files_go_with_their_doc() {
 		host.send( "docs.set" , &change( "b" ) ).unwrap();
 	}
 	host.send( "docs.delete" , &json!( { "collection": "cards" , "id": "a" } ) ).unwrap();
+	// They are out of reach, and come back with it.
+	let of_a = json!( { "collection": "cards" , "doc": "a" } );
+	assert_eq!( code( host.send( "files.list" , &of_a ) ) , "not_found" );
+	assert_eq!( ( host.records() , host.on_disk() ) , ( 6 , 6 ) );
+	let a = json!( { "collection": "cards" , "id": "a" } );
+	host.send( "docs.restore" , &a ).unwrap();
+	let listed = host.send( "files.list" , &of_a ).unwrap();
+	assert_eq!( listed[ "items" ].as_array().unwrap().len() , 3 );
+	host.send( "docs.delete" , &a ).unwrap();
+	host.send( "docs.purge" , &a ).unwrap();
 	assert_eq!( ( host.records() , host.on_disk() ) , ( 3 , 3 ) );
 	let input = json!( { "collection": "cards" , "doc": "b" , "name": "one more" } );
 	host.write( "lambda one" , &input , b"abc" ).unwrap();
@@ -562,9 +611,13 @@ fn files_of_sealed_docs() {
 	assert_eq!( put( 102 , &other , &[ FilesKey::of( &before ) , files ] ) , "" );
 	assert_eq!( host.read_as( "lambda one" , &named( own.id ) ).unwrap_err() , "no_key" );
 	assert_eq!( host.write( "lambda one" , &input( "a" ) , b"" ).unwrap_err() , "no_key" );
-	// Deleting it on a device takes its files along.
-	let body = seal_body( doc_key , A , 103 , b"{}" );
-	let gone = docs.shell.sealed( &docs.shell.key , 2 , ONE , "cards" , "a" , A , 103 , true , body );
+	// Deleting it for good on a device takes its files along.
+	let body = seal_body( &other , A , 103 , b"{}" );
+	let keys = wrap_files_keys( &other , A , &[ FilesKey::of( &before ) , FilesKey::of( doc_key ) ] );
+	let signer = &docs.shell.key;
+	let gone = docs.shell.with_files( signer , 2 , ONE , "cards" , "a" , A , 103 , true , body , &keys );
 	docs.shell.send_as( "page one" , &gone ).unwrap();
+	assert_eq!( ( host.records() , host.on_disk() ) , ( 2 , 2 ) );
+	host.send( "docs.purge" , &json!( { "collection": "cards" , "id": "a" } ) ).unwrap();
 	assert_eq!( ( host.records() , host.on_disk() ) , ( 0 , 0 ) );
 }

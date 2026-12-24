@@ -95,7 +95,8 @@ impl What {
 					path.remove( &mut data ).map_err( wrong( "fields" ) )?;
 				}
 			}
-			Self::Delete => {}
+			// What it had is kept as an old copy.
+			Self::Delete => data = Object::new() ,
 			Self::AddToNumber { field , by } => {
 				let old = match field.get( &data ).map_err( wrong( "field" ) )? {
 					None => "0" ,

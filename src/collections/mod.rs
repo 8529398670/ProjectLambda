@@ -8,11 +8,15 @@ use std::collections::btree_map::Entry;
 use std::fs;
 use std::path::PathBuf;
 use std::sync::{ Arc , RwLock };
+use std::time::Duration;
 
 use anyhow::{ Context as _ , Result , anyhow , bail };
+use jiff::Timestamp;
 use serde::{ Deserialize , Serialize };
 
+use crate::config::units::DAY;
 use crate::disk::{ write_new , write_over };
+use crate::docs::paths::Path;
 use crate::encryption::Uuid;
 use crate::indexes::Fields;
 use crate::json::Json;
@@ -32,8 +36,51 @@ pub struct Collection {
 	pub indexes: Fields ,
 	/// What its new docs are.
 	pub encryption: Encryption ,
+	pub keep: Keep ,
 	/// Another one each time that its settings change, so that nothing in memory is mixed up.
 	pub stamp: Uuid ,
+}
+
+/// How long what is not there any more can come back.
+#[ derive( Clone , Debug , PartialEq , Eq ) ]
+pub struct Keep {
+	/// For how long the saves of one person become one old copy.
+	pub join_saves: Duration ,
+	/// For how long every old copy stays.
+	pub all_copies: Duration ,
+	/// For how long the last one of each day stays.
+	pub daily_copies: Duration ,
+	pub undo: Duration ,
+	pub trash: Duration ,
+	/// How long after its last change a doc is deleted, if it is.
+	pub delete_after: Option<Duration> ,
+	/// Whether nothing of its docs is kept, and deleting is final.
+	pub is_throwaway: bool ,
+	/// Which field says what a doc is called.
+	pub name_field: Option<Path> ,
+}
+
+impl Default for Keep {
+	fn default() -> Self {
+		Self {
+			join_saves: Duration::from_secs( 5 * 60 ) ,
+			all_copies: 30 * DAY ,
+			daily_copies: 365 * DAY ,
+			undo: 30 * DAY ,
+			trash: 30 * DAY ,
+			delete_after: None ,
+			is_throwaway: false ,
+			name_field: None ,
+		}
+	}
+}
+
+impl Keep {
+	/// How long the trash has something. An undo can need it too.
+	#[ must_use ]
+	pub fn in_trash( &self ) -> Duration {
+		self.trash.max( self.undo )
+	}
 }
 
 /// Who can read a doc.
@@ -61,6 +108,16 @@ impl Encryption {
 struct Record {
 	name: String ,
 	state: State ,
+	/// When it was removed, while it can still come back.
+	removed_at: Option<Timestamp> ,
+}
+
+/// A collection that was removed and can come back.
+#[ derive( Clone , Debug , PartialEq , Eq ) ]
+pub struct Removed {
+	pub id: Uuid ,
+	pub name: String ,
+	pub at: Timestamp ,
 }
 
 /// What changes in a collection while the host runs.
@@ -107,8 +164,8 @@ impl SavedMode {
 
 impl Collection {
 	fn new( id: Uuid , settings: Settings ) -> Self {
-		let Settings { name , indexes , encryption } = settings;
-		Self { id , name , indexes , encryption , stamp: Uuid::random() }
+		let Settings { name , indexes , encryption , keep } = settings;
+		Self { id , name , indexes , encryption , keep , stamp: Uuid::random() }
 	}
 
 	/// # Errors
@@ -172,6 +229,9 @@ impl Collections {
 	pub fn open( folder: PathBuf , database: &Database ) -> Result<Self> {
 		let mut all: BTreeMap<String , Arc<Collection>> = BTreeMap::new();
 		for ( place , record ) in database.view( |tx| tx.all::<Record>( COLLECTIONS ) )? {
+			if record.removed_at.is_some() {
+				continue;
+			}
 			let id = Uuid::from_slice( &place )?;
 			let path = folder.join( id.to_string() ).join( "config.yaml" );
 			let settings = fs::read_to_string( &path )
@@ -181,11 +241,7 @@ impl Collections {
 			let name = settings.name.clone();
 			if record.name != name {
 				database.update( |tx| {
-					tx.put(
-						COLLECTIONS ,
-						&place ,
-						&Record { name: name.clone() , state: record.state } ,
-					)
+					tx.put( COLLECTIONS , &place , &Record { name: name.clone() , ..record } )
 				} )?;
 			}
 			match all.entry( name ) {
@@ -246,7 +302,8 @@ impl Collections {
 			// folder without use is left.
 			private_folder( &folder )?;
 			write_new( &folder.join( "config.yaml" ) , text.as_bytes() )?;
-			let record = Record { name: name.clone() , state: State::default() };
+			let record =
+				Record { name: name.clone() , state: State::default() , removed_at: None };
 			tx.put( COLLECTIONS , id.as_bytes() , &record )?;
 			let made = Arc::new( Collection::new( id , settings ) );
 			all.insert( name.clone() , Arc::clone( &made ) );
@@ -329,38 +386,93 @@ impl Collections {
 		} )
 	}
 
-	/// Removes one, with everything that `work` removes in the same transaction.
+	/// Puts one out of reach, with all that is in it. It can come back.
 	///
 	/// # Errors
 	///
-	/// Those of the disk and of `work`.
+	/// Those of the disk.
 	///
 	/// # Panics
 	///
 	/// As `find`.
-	pub fn remove<T>(
-		&self ,
-		old: &Collection ,
-		database: &Database ,
-		work: impl FnOnce( &WriteTx ) -> Result<T> ,
-	) -> Result<T> {
+	pub fn remove( &self , old: &Collection , database: &Database , now: Timestamp ) -> Result<()> {
 		let done = database.update( |tx| {
-			let done = work( tx )?;
-			tx.delete( COLLECTIONS , old.id.as_bytes() )?;
+			let record = Record { removed_at: Some( now ) , ..Record::read( tx , old.id )? };
+			tx.put( COLLECTIONS , old.id.as_bytes() , &record )?;
 			// Whoever waits to write there finds that it is gone.
 			self.all.write().expect( "nothing panics with this lock" ).remove( &old.name );
-			Ok( done )
+			Ok( () )
 		} );
 		if done.is_err() {
 			let text = self.text( old.id )?;
 			let mut all = self.all.write().expect( "nothing panics with this lock" );
 			all.insert( old.name.clone() , Arc::new( Collection::new( old.id , read( &text )? ) ) );
-			return done;
-		}
-		if let Err( error ) = fs::remove_dir_all( self.folder.join( old.id.to_string() ) ) {
-			log!( "[error] the folder of a collection that is gone is still there: {error}" );
 		}
 		done
+	}
+
+	/// Those that were removed and can come back.
+	///
+	/// # Errors
+	///
+	/// Those of the disk.
+	pub fn removed( database: &Database ) -> Result<Vec<Removed>> {
+		let all = database.view( |tx| tx.all::<Record>( COLLECTIONS ) )?.into_iter();
+		all.filter_map( |( place , record )| Some( ( place , record.name , record.removed_at? ) ) )
+			.map( |( place , name , at )| Ok( Removed { id: Uuid::from_slice( &place )? , name , at } ) )
+			.collect()
+	}
+
+	/// Brings one back as it was. The inner error says why it cannot.
+	///
+	/// # Errors
+	///
+	/// Those of the disk.
+	///
+	/// # Panics
+	///
+	/// As `find`.
+	pub fn bring_back(
+		&self ,
+		id: Uuid ,
+		database: &Database ,
+	) -> Result<Result<Arc<Collection> , String>> {
+		let settings = read( &self.text( id )? )?;
+		database.update( |tx| {
+			let mut all = self.all.write().expect( "nothing panics with this lock" );
+			let name = settings.name.clone();
+			if all.contains_key( &name ) {
+				return Ok( Err( format!( "There is already a collection with the name {name}." ) ) );
+			}
+			let record = Record { removed_at: None , ..Record::read( tx , id )? };
+			tx.put( COLLECTIONS , id.as_bytes() , &record )?;
+			let back = Arc::new( Collection::new( id , settings ) );
+			all.insert( name , Arc::clone( &back ) );
+			Ok( Ok( back ) )
+		} )
+	}
+
+	/// Deletes a removed one for good, with everything that `work` deletes in the same
+	/// transaction.
+	///
+	/// # Errors
+	///
+	/// Those of the disk and of `work`.
+	pub fn purge<T>(
+		&self ,
+		id: Uuid ,
+		database: &Database ,
+		work: impl FnOnce( &WriteTx ) -> Result<T> ,
+	) -> Result<T> {
+		let done = database.update( |tx| {
+			let done = work( tx )?;
+			tx.delete( COLLECTIONS , id.as_bytes() )?;
+			Ok( done )
+		} )?;
+		if let Err( error ) = fs::remove_dir_all( self.folder.join( id.to_string() ) ) {
+			log!( "[error] the folder of a collection that is gone is still there: {error}" );
+		}
+		Ok( done )
 	}
 }
 
@@ -369,8 +481,8 @@ impl Collections {
 /// # Errors
 ///
 /// With what is wrong with it.
-pub fn check( text: &str ) -> Result<( String , Vec<Problem> ) , Vec<Problem>> {
-	file::parse( text ).map( |( settings , warnings )| ( settings.name , warnings ) )
+pub fn check( text: &str ) -> Result<( String , Keep , Vec<Problem> ) , Vec<Problem>> {
+	file::parse( text ).map( |( settings , warnings )| ( settings.name , settings.keep , warnings ) )
 }
 
 /// Reads a collection's file, and logs the warnings about it.
@@ -461,7 +573,26 @@ mod tests {
 		assert!( renamed.find( "cards" ).is_none() );
 		let record: Option<Record> =
 			database.view( |tx| tx.get( COLLECTIONS , cards.id.as_bytes() ) ).unwrap();
-		assert_eq!( record , Some( Record { name: "tasks".to_owned() , state: kept } ) );
+		assert_eq!(
+			record ,
+			Some( Record { name: "tasks".to_owned() , state: kept.clone() , removed_at: None } )
+		);
+
+		// A removed one gives its name free, and comes back as it was.
+		let now = Timestamp::now();
+		renamed.remove( &renamed.find( "tasks" ).unwrap() , &database , now ).unwrap();
+		assert!( renamed.find( "tasks" ).is_none() && renamed.by_id( cards.id ).is_none() );
+		let renamed = open( &folder , &database ).unwrap();
+		assert!( renamed.find( "tasks" ).is_none() );
+		let removed = Removed { id: cards.id , name: "tasks".to_owned() , at: now };
+		assert_eq!( Collections::removed( &database ).unwrap() , [ removed ] );
+		let other = renamed.add( &text( "tasks" ) , &database ).unwrap();
+		assert!( renamed.bring_back( cards.id , &database ).unwrap().is_err() );
+		renamed.remove( &other , &database , now ).unwrap();
+		renamed.purge( other.id , &database , |_| Ok( () ) ).unwrap();
+		assert!( !renamed.folder.join( other.id.to_string() ).exists() );
+		assert_eq!( renamed.bring_back( cards.id , &database ).unwrap().unwrap().id , cards.id );
+		assert_eq!( ( state( &cards ) , Collections::removed( &database ).unwrap() ) , ( kept , vec![] ) );
 
 		fs::write( &file , text( "boards" ) ).unwrap();
 		let error = open( &folder , &database ).unwrap_err().to_string();

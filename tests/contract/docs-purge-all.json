@@ -1,0 +1,68 @@
+{
+  "about": "The whole trash.",
+  "as": "page",
+  "host": "docs",
+  "before": [
+    {
+      "as": "page",
+      "request": {
+        "verb": "docs.create",
+        "input": {
+          "collection": "cards",
+          "id": "a",
+          "data": {
+            "title": "Milk"
+          }
+        }
+      }
+    },
+    {
+      "as": "page",
+      "request": {
+        "verb": "docs.delete",
+        "input": {
+          "collection": "cards",
+          "id": "a"
+        }
+      }
+    },
+    {
+      "as": "page",
+      "request": {
+        "verb": "docs.create",
+        "input": {
+          "collection": "cards",
+          "id": "b",
+          "data": {
+            "title": "Milk"
+          }
+        }
+      }
+    },
+    {
+      "as": "page",
+      "request": {
+        "verb": "docs.delete",
+        "input": {
+          "collection": "cards",
+          "id": "b"
+        }
+      }
+    }
+  ],
+  "request": {
+    "verb": "docs.purge",
+    "input": {
+      "collection": "cards",
+      "all": true
+    },
+    "request_id": "0b8e7c9e-5a43-4a39-9f0c-0a4b6f1f2c11"
+  },
+  "answer": {
+    "status": 200,
+    "request_id": "0b8e7c9e-5a43-4a39-9f0c-0a4b6f1f2c11",
+    "result": {
+      "purged": 2
+    }
+  }
+}

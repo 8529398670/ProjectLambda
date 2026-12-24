@@ -66,7 +66,10 @@ await host.docs.batch( [                                           // all of the
 ```
 
 - **`get` with one ID** throws `not_found` if there is no such doc. With a list, `missing` names those.
-- **An ID** has 1 to 128 of `A–Z a–z 0–9 . _ ~ -`. One of a deleted doc cannot be used again. With an ID that the page makes itself, a doc can be shown before the host has answered.
+- **An ID** has 1 to 128 of `A–Z a–z 0–9 . _ ~ -`. One of a deleted doc is taken until that doc is deleted for good. With an ID that the page makes itself, a doc can be shown before the host has answered.
+- **Deleting is not the end**: a deleted doc is in the trash for 30 days, with its files. The host has a screen for that, so an app needs none. For a button of its own there are `host.docs.trash( "cards" )`, `restore( "cards" , id )` and `purge( "cards" , id )`, which deletes for good.
+- **Earlier states**: `host.docs.copies( "cards" , id )` gives `items` with `data`, `revision` and `kept_at`, and `goBack( "cards" , id , revision )` brings one back. What one person saves within five minutes becomes one state.
+- **A doc that deletes itself**: `{ delete_at: "2026-12-31T00:00:00Z" }` in the options of `create` or `set`, and `null` takes it back. If all docs of a collection should, the owner sets `delete_after` for it.
 - **A field inside another** is written as a path: `"/address/city"`.
 - **A doc has 1 MB at most, a batch 500 changes.** What gets larger is a file.
 - **`base_revision`** in the options makes a change fail with `changed` if someone else was first. Without it the last one wins, field by field, which is usually right.
@@ -99,7 +102,7 @@ picture.src = URL.createObjectURL( blob );                                      
 await host.saveFile( file.id , "Lecture.mp4" );                                  // right after a press
 ```
 
-A new doc with a file is made first, and the file after it. If the file fails, say so and keep the form, and try only the file again, or delete the doc. `host.files.list( collection , docId )`, `rename( id , name )` and `delete( id )` do the rest. A file belongs to one doc and goes when that is deleted. It never changes. `saveFile` takes the ID of a file or a Blob, and a name. If making the Blob took more than a few seconds, the shell asks for one more press by itself. Of pictures the library makes a small copy (512 pixels) and a medium one (2048). An upload that broke off goes on when the person chooses the same file again.
+A new doc with a file is made first, and the file after it. If the file fails, say so and keep the form, and try only the file again, or delete the doc. `host.files.list( collection , docId )`, `rename( id , name )` and `delete( id )` do the rest. A file belongs to one doc and goes to the trash with it. Deleted by itself it goes there too, and `delete( id , { forGood: true } )` leaves nothing. `host.files.trash( collection )`, `restore( id )` and `purge( id )` are like those of docs. It never changes. `saveFile` takes the ID of a file or a Blob, and a name. If making the Blob took more than a few seconds, the shell asks for one more press by itself. Of pictures the library makes a small copy (512 pixels) and a medium one (2048). An upload that broke off goes on when the person chooses the same file again.
 
 ## Lambdas and jobs
 

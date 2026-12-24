@@ -22,7 +22,7 @@ const Files = {
 
 	// answer gives the envelope for a request of a page.
 	async answer( page , { verb , input } , tell , signal ) {
-		const changes = [ "files.get" , "files.list" ].includes( verb ) ? 0 : 1;
+		const changes = [ "files.get" , "files.list" , "files.trash" ].includes( verb ) ? 0 : 1;
 		Docs.writing += changes;
 		try {
 			if ( !Fields.isObject( input ) ) throw Docs.failure( 400 , "bad_request" , "The input must be an object." );
@@ -48,8 +48,8 @@ const Files = {
 	// send does it again and again after what passes, and gives the whole envelope.
 	async send( page , verb , input , beside ) {
 		const request = { verb , input , idempotency_key: Transport.newId() };
-		// Only this one is not the same when it is done twice.
-		if ( verb !== "files.delete" ) delete request.idempotency_key;
+		// Only these are not the same when they are done twice.
+		if ( ![ "files.delete" , "files.restore" , "files.purge" ].includes( verb ) ) delete request.idempotency_key;
 		const end = Date.now() + this.TRY_FOR;
 		for ( let tried = 0; ; tried++ ) {
 			const envelope = await Page.send( page , request , beside );
@@ -421,6 +421,41 @@ const Files = {
 	},
 
 	async delete( page , input ) {
-		return this.ask( page , "files.delete" , { file: Docs.text( input , "file" ) } );
+		return this.ask( page , "files.delete" , { file: Docs.text( input , "file" ) , for_good: input.for_good } );
+	},
+
+	async restore( page , input ) {
+		return this.ask( page , "files.restore" , { file: Docs.text( input , "file" ) } );
+	},
+
+	async purge( page , { file , collection , all } ) {
+		return this.ask( page , "files.purge" , { file , collection , all } );
+	},
+
+	// trash gives the files of a collection that were deleted by themselves.
+	async trash( page , input ) {
+		const collection = Docs.collection( page , input );
+		const items = [];
+		let cursor;
+		do {
+			const part = await this.ask( page , "files.trash" , { collection: collection.name , cursor } );
+			items.push( ...part.items );
+			cursor = part.next;
+		} while ( cursor );
+		const copy = Docs.copy( page , collection );
+		const shown = [];
+		for ( const [ doc , files ] of Map.groupBy( items , ( { doc } ) => doc ) ) {
+			const place = { collection , id: Docs.checkId( doc , "doc" ) , copy , item: null };
+			if ( files.some( ( { file_key } ) => typeof file_key !== "string" ) ) {
+				try { await this.lookAgain( page , place ); } catch ( error ) {
+					// The doc went meanwhile, and its files with it.
+					if ( error.code !== "not_found" ) throw error;
+					continue;
+				}
+			}
+			for ( const file of await this.openAll( page , place , files ) ) shown.push( { ...this.show( place , file ) , deleted: file.item.deleted } );
+		}
+		shown.sort( ( one , other ) => Fields.compareTexts( other.deleted.at , one.deleted.at ) );
+		return { items: shown };
 	},
 };

@@ -45,11 +45,12 @@ impl Shell {
 		revision: u64 ,
 		deleted: bool ,
 	) -> Change {
-		self.signed( &self.key , 2 , ONE , collection , id , doc , revision , deleted , 20 )
+		let size = if deleted { 2 } else { 20 };
+		self.signed( &self.key , 2 , ONE , collection , id , doc , revision , deleted , size )
 	}
 
 	#[ expect( clippy::too_many_arguments , reason = "each is one field of what is signed" ) ]
-	fn signed(
+	pub fn signed(
 		&self ,
 		signer: &SignKey ,
 		key_number: u64 ,
@@ -223,7 +224,6 @@ fn everything_in_a_change_is_signed() {
 		( "id" , json!( "b" ) ) ,
 		( "uuid" , json!( B.to_string() ) ) ,
 		( "revision" , json!( 3 ) ) ,
-		( "deleted" , json!( true ) ) ,
 		( "key" , text( &[ 2; WRAPPED_KEY_SIZE ] ) ) ,
 		( "body" , text( &[ 3; 20 + BODY_GROWS ] ) ) ,
 		( "signature" , text( &[ 0x81; 65 ] ) ) ,
@@ -242,6 +242,9 @@ fn everything_in_a_change_is_signed() {
 	] {
 		assert_eq!( spoiled( name , value ) , "bad_input" , "{name}" );
 	}
+	let mut kept = shell.change( "cards" , "a" , A , 2 , true );
+	kept.input[ "deleted" ] = json!( false );
+	assert_eq!( code( shell.send_as( "page one" , &kept ) ) , "bad_signature" );
 	let mut other_action = shell.change( "cards" , "a" , A , 2 , false );
 	other_action.action = Uuid::random();
 	assert_eq!( code( shell.send_as( "page one" , &other_action ) ) , "bad_signature" );
@@ -394,9 +397,9 @@ fn deleting_on_a_full_disk() {
 	let taken = used( shell.host.folder.path() ).unwrap();
 	shell.host.limit_disk( taken );
 	assert_eq!( code( shell.put( "a" , A , 2 , false ) ) , "out_of_space" );
-	// A larger body would be a way around the limit.
-	let larger = shell.signed( &shell.key , 2 , ONE , "cards" , "a" , A , 2 , true , 21 );
-	assert_eq!( code( shell.send_as( "page one" , &larger ) ) , "out_of_space" );
+	// A body would be a way around the limit.
+	let larger = shell.signed( &shell.key , 2 , ONE , "cards" , "a" , A , 2 , true , 3 );
+	assert_eq!( code( shell.send_as( "page one" , &larger ) ) , "bad_input" );
 	assert_eq!( code( shell.put( "a" , A , 2 , true ) ) , "" );
 }
 

@@ -38,9 +38,9 @@ impl Docs {
 		// Runs it over the docs themselves.
 		let scan = |tx: &Tx| {
 			let ( mut run , mut closed ) = ( query.start() , 0 );
-			let reader = Reader::new( tx , &instance , collection.id , call );
+			let reader = Reader::new( tx , &instance , &collection , call );
 			each_doc( tx , collection.id , |doc , meta| {
-				if !may( reach.account , &meta , Access::Read ) {
+				if !may( reach.account , &collection , &meta , Access::Read ) {
 					return Ok( () );
 				}
 				let data = if !used.is_empty() || meta.sealed.is_some() {
@@ -62,7 +62,12 @@ impl Docs {
 				if let Some( field ) = unknown {
 					let mut count = 0;
 					each_doc( tx , collection.id , |_ , meta| {
-						count += usize::from( may( reach.account , &meta , Access::Read ) );
+						count += usize::from( may(
+							reach.account ,
+							&collection ,
+							&meta ,
+							Access::Read ,
+						) );
 						Ok( () )
 					} )?;
 					if count > MOST_OPENED {
@@ -77,7 +82,7 @@ impl Docs {
 			let look = |entries: &Entries<Meta>| {
 				let mut run = query.start();
 				for ( doc , entry ) in entries {
-					if may( reach.account , &entry.about , Access::Read ) {
+					if may( reach.account , &collection , &entry.about , Access::Read ) {
 						run.take( *doc , &Indexed { fields: &collection.indexes , entry } )?;
 					}
 				}
@@ -85,11 +90,13 @@ impl Docs {
 			};
 			let finish = |tx: &Tx , run: Option<Run>| {
 				let Some( mut run ) = run else { return scan( tx ) };
-				let reader = Reader::new( tx , &instance , collection.id , call );
+				let reader = Reader::new( tx , &instance , &collection , call );
 				let mut closed = 0;
 				if Collection::state( tx , collection.id )?.has_sealed {
 					each_doc( tx , collection.id , |doc , meta| {
-						if has_record( &meta ) || !may( reach.account , &meta , Access::Read ) {
+						if has_record( &meta )
+							|| !may( reach.account , &collection , &meta , Access::Read )
+						{
 							return Ok( () );
 						}
 						match reader.data( doc , &meta )? {
@@ -182,7 +189,7 @@ fn each_doc(
 
 /// Whether the host can find a doc by what is in it.
 fn has_record( meta: &Meta ) -> bool {
-	!meta.deleted && meta.sealed.is_none()
+	meta.gone.is_none() && meta.sealed.is_none()
 }
 
 /// Reads the index records of a collection, as long as they take no more than `most` bytes.

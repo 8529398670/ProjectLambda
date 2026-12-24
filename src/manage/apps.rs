@@ -1,6 +1,7 @@
 //! The Apps screen.
 
 use anyhow::Result;
+use jiff::Timestamp;
 
 use super::draft::{ Draft , show };
 use super::{ Manage , id_in , optional_id };
@@ -75,7 +76,7 @@ impl Manage {
 	}
 
 	pub( super ) fn remove_app( &self , _: &Call , input: &Input ) -> Result<Json> {
-		self.apps().remove( id_in( input , "id" )? )?;
+		self.apps().remove( id_in( input , "id" )? , Timestamp::now() )?;
 		Ok( Json::object( [] ) )
 	}
 }

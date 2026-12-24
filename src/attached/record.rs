@@ -1,5 +1,6 @@
 //! What the host saves of each file, and where its bytes are.
 
+use std::collections::btree_map::Entry;
 use std::collections::{ BTreeMap , BTreeSet };
 use std::path::{ Path , PathBuf };
 use std::{ fs , io };
@@ -8,9 +9,10 @@ use anyhow::Result;
 use jiff::Timestamp;
 use serde::{ Deserialize , Serialize };
 
+use crate::docs::Due;
 use crate::encryption::{ BODY_GROWS , Uuid };
 use crate::log;
-use crate::store::{ FILES , FILES_OF_DOC , Tx , WriteTx , instance_dir };
+use crate::store::{ FILES , FILES_OF_DOC , TO_DELETE , Tx , WriteTx , instance_dir };
 
 #[ derive( Clone , Debug , PartialEq , Eq , Serialize , Deserialize ) ]
 pub struct Record {
@@ -40,6 +42,16 @@ pub struct Record {
 	pub copy_of: Option<( Uuid , String )> ,
 	/// Its own small copies.
 	pub copies: BTreeMap<String , Uuid> ,
+	/// Whether it is in the trash. Its small copies are there with it.
+	pub gone: Option<Gone> ,
+}
+
+/// That a file is in the trash.
+#[ derive( Clone , Copy , Debug , PartialEq , Eq , Serialize , Deserialize ) ]
+pub struct Gone {
+	pub at: Timestamp ,
+	/// The account that deleted it.
+	pub by: Uuid ,
 }
 
 impl Record {
@@ -92,6 +104,40 @@ pub fn of_doc(
 	found.into_iter().map( |( place , () )| Ok( Uuid::from_slice( &place[ prefix.len().. ] )? ) ).collect()
 }
 
+/// A file with its small copies, also those that are not finished. These are not in the list of
+/// the original yet.
+fn with_copies( tx: &Tx , id: Uuid , record: &Record ) -> Result<Vec<( Uuid , Record )>> {
+	let mut all = vec![ ( id , record.clone() ) ];
+	for other in of_doc( tx , ( record.collection , record.doc ) , None , usize::MAX )? {
+		if let Some( found ) = find( tx , other )?
+			&& found.copy_of.as_ref().is_some_and( |( original , _ )| *original == id )
+		{
+			all.push( ( other , found ) );
+		}
+	}
+	Ok( all )
+}
+
+/// Puts a file into the trash with its small copies, or takes it out again if `gone` is nothing.
+pub fn mark( tx: &WriteTx , id: Uuid , record: &Record , gone: Option<Gone> ) -> Result<()> {
+	for ( own , mut one ) in with_copies( tx , id , record )? {
+		one.gone = gone;
+		save( tx , own , &one )?;
+	}
+	leave_trash( tx , id , record )?;
+	if let Some( gone ) = gone {
+		tx.put( TO_DELETE , &Due::File.place( record.collection , gone.at , id ) , &() )?;
+	}
+	Ok( () )
+}
+
+fn leave_trash( tx: &WriteTx , id: Uuid , record: &Record ) -> Result<()> {
+	match record.gone {
+		Some( gone ) => tx.delete( TO_DELETE , &Due::File.place( record.collection , gone.at , id ) ) ,
+		None => Ok( () ) ,
+	}
+}
+
 /// Removes a file with its small copies. It gives those whose bytes have to go once that is
 /// saved.
 pub fn remove( tx: &WriteTx , id: Uuid , record: &Record ) -> Result<Vec<Uuid>> {
@@ -102,14 +148,8 @@ pub fn remove( tx: &WriteTx , id: Uuid , record: &Record ) -> Result<Vec<Uuid>> 
 		original_record.copies.remove( name );
 		save( tx , *original , &original_record )?;
 	}
-	let mut gone = vec![ id ];
-	// An unfinished copy is not in the list of the original yet.
-	for other in of_doc( tx , ( record.collection , record.doc ) , None , usize::MAX )? {
-		let found = find( tx , other )?;
-		if found.is_some_and( |found| found.copy_of.is_some_and( |( original , _ )| original == id ) ) {
-			gone.push( other );
-		}
-	}
+	leave_trash( tx , id , record )?;
+	let gone: Vec<_> = with_copies( tx , id , record )?.into_iter().map( |( id , _ )| id ).collect();
 	for id in &gone {
 		tx.delete( FILES , id.as_bytes() )?;
 		tx.delete( FILES_OF_DOC , &doc_place( record , *id ) )?;
@@ -121,19 +161,39 @@ pub fn remove( tx: &WriteTx , id: Uuid , record: &Record ) -> Result<Vec<Uuid>> 
 pub fn remove_of_doc( tx: &WriteTx , collection: Uuid , doc: Uuid ) -> Result<Vec<Uuid>> {
 	let gone = of_doc( tx , ( collection , doc ) , None , usize::MAX )?;
 	for id in &gone {
+		if let Some( record ) = find( tx , *id )? {
+			leave_trash( tx , *id , &record )?;
+		}
 		tx.delete( FILES , id.as_bytes() )?;
 		tx.delete( FILES_OF_DOC , &[ &doc_prefix( collection , doc ) , id.as_bytes() ].concat() )?;
 	}
 	Ok( gone )
 }
 
-/// How many files each collection has, small copies too, and what they take in bytes.
-pub fn sizes( tx: &Tx ) -> Result<BTreeMap<Uuid , ( u64 , u64 )>> {
-	let mut sizes = BTreeMap::new();
+/// The files of one collection, small copies too.
+#[ derive( Clone , Copy , Debug , Default ) ]
+pub struct Sizes {
+	pub count: u64 ,
+	pub bytes: u64 ,
+	/// What those in the trash take, and those of deleted docs. The others are in `bytes`.
+	pub trash: u64 ,
+}
+
+/// How many files each collection has, and what they take in bytes.
+pub fn sizes( tx: &Tx ) -> Result<BTreeMap<Uuid , Sizes>> {
+	let ( mut sizes , mut deleted ) = ( BTreeMap::<_ , Sizes>::new() , BTreeMap::new() );
 	for ( _ , record ) in tx.all::<Record>( FILES )? {
-		let ( count , bytes ) = sizes.entry( record.collection ).or_default();
-		*count += 1;
-		*bytes += record.size;
+		let own = sizes.entry( record.collection ).or_default();
+		if let Entry::Vacant( entry ) = deleted.entry( record.collection ) {
+			let docs = Due::Trash.until( tx , record.collection , Timestamp::MAX , usize::MAX )?;
+			entry.insert( docs.into_iter().collect::<BTreeSet<_>>() );
+		}
+		if record.gone.is_some() || deleted[ &record.collection ].contains( &record.doc ) {
+			own.trash += record.size;
+		} else {
+			own.count += 1;
+			own.bytes += record.size;
+		}
 	}
 	Ok( sizes )
 }

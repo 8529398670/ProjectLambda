@@ -11,23 +11,31 @@ A page uses the functions of `host`, or `host.send( verb , input )` for a verb t
 | `docs.add_to_list` | Yes | Yes |
 | `docs.add_to_number` | Yes | Yes |
 | `docs.batch` | Yes | Yes |
+| `docs.copies` | Yes | |
 | `docs.create` | Yes | Yes |
 | `docs.delete` | Yes | Yes |
 | `docs.get` | Yes | Yes |
+| `docs.go_back` | Yes | |
 | `docs.list` | Yes | Yes |
+| `docs.purge` | Yes | Yes |
 | `docs.query` | Yes | Yes |
 | `docs.remove` | Yes | Yes |
 | `docs.remove_from_list` | Yes | Yes |
 | `docs.replace` | Yes | Yes |
+| `docs.restore` | Yes | Yes |
 | `docs.set` | Yes | Yes |
+| `docs.trash` | Yes | Yes |
 | `files.delete` | Yes | Yes |
 | `files.details` | | Yes |
 | `files.get` | Yes | |
 | `files.list` | Yes | Yes |
+| `files.purge` | Yes | Yes |
 | `files.put` | Yes | |
 | `files.read` | | Yes |
 | `files.rename` | Yes | Yes |
+| `files.restore` | Yes | Yes |
 | `files.start` | | Yes |
+| `files.trash` | Yes | Yes |
 | `host.describe` | Yes | Yes |
 | `lambdas.call` | Yes | Yes |
 | `lambdas.cancel` | Yes | Yes |
@@ -74,6 +82,7 @@ A lambda can give codes of its own besides these. `offline` means that there was
 | `changed` | 412 | The doc changed since it was read. |
 | `connection_ended` | 401 | The sealed connection has ended. |
 | `end_to_end` | 409 | The host cannot open these docs. |
+| `gone_for_good` | 410 | This was deleted for good. |
 | `host_failed` | 500 | Something went wrong in the host. |
 | `host_restarted` | 500 | The host stopped several times while this job ran, so it was given up. |
 | `id_taken` | 409 | There is already a doc with this ID. |
@@ -98,6 +107,7 @@ A lambda can give codes of its own besides these. `offline` means that there was
 | `not_set_up` | 503 | This host is not set up yet. |
 | `not_signed_in` | 401 | You are not signed in. |
 | `not_supported` | 400 |  |
+| `not_sure` | 409 |  |
 | `other_request` | 422 | The idempotency key was used for another request. |
 | `out_of_memory` | 500 | The lambda needed more memory than it can have. |
 | `out_of_space` | 507 | The host has no room left to save this. |

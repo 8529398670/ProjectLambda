@@ -126,6 +126,15 @@ impl Logs {
 		Ok( logs )
 	}
 
+	/// Makes the database smaller if most of it is empty.
+	///
+	/// # Errors
+	///
+	/// Those of the disk.
+	pub fn shrink( &self , least: u64 ) -> Result<u64> {
+		lock( &self.store ).shrink( least )
+	}
+
 	/// Says how long the lines of each page and lambda stay from now on.
 	pub fn set_keep( &self , keep: HashMap<Uuid , Duration> ) {
 		lock( &self.store ).set_keep( keep );

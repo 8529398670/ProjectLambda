@@ -101,6 +101,7 @@ const Shell = {
 		await this.findMain();
 		if ( isLate() ) return;
 		if ( path === "/_host/pass" ) return Pass.open( isLate );
+		if ( this.main && path === "/_host/trash" ) return Manage.open( path , isLate );
 		if ( this.main && path.startsWith( "/_host/" ) ) return location.replace( "/" );
 		if ( this.main || path !== "/" && !path.startsWith( "/_host/" ) ) return this.openPage( path , isLate );
 
@@ -127,7 +128,7 @@ const Shell = {
 
 	setMain( main ) {
 		this.main = main;
-		for ( const link of document.querySelectorAll( "#bar a, #screen-nothing a, #pass-account" ) ) link.href = main + link.pathname;
+		for ( const link of document.querySelectorAll( "#bar a:not( #bar-trash ), #screen-nothing a, #pass-account" ) ) link.href = main + link.pathname;
 	},
 
 	// showAccount shows the screen when all of it is there. If parts came later, they would

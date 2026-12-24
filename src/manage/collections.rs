@@ -4,6 +4,7 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use anyhow::Result;
+use jiff::Timestamp;
 
 use super::draft::{ Draft , show };
 use super::{ Manage , id_in , optional_id };
@@ -79,18 +80,21 @@ impl Manage {
 		let ( instance , collection ) = self.collection( input )?;
 		let ( docs , bytes ) = Docs::size_of( &instance , collection.id )?;
 		let sizes = instance.database.view( attached::sizes )?;
-		let ( files , file_bytes ) = sizes.get( &collection.id ).copied().unwrap_or_default();
+		let files = sizes.get( &collection.id ).copied().unwrap_or_default();
+		let ( copies , trash ) = Docs::size_of_old( &instance , collection.id )?;
 		Ok( Json::object( [
 			( "docs" , docs.into() ) ,
 			( "bytes" , bytes.into() ) ,
-			( "files" , files.into() ) ,
-			( "file_bytes" , file_bytes.into() ) ,
+			( "files" , files.count.into() ) ,
+			( "file_bytes" , files.bytes.into() ) ,
+			( "copy_bytes" , copies.into() ) ,
+			( "trash_bytes" , ( trash + files.trash ).into() ) ,
 		] ) )
 	}
 
 	pub( super ) fn look_at_collection( &self , _: &Call , input: &Input ) -> Result<Json> {
 		let draft = Draft::read( input )?;
-		let found = collections::check( &draft.text ).map( |( _ , warnings )| warnings );
+		let found = collections::check( &draft.text ).map( |( .. , warnings )| warnings );
 		Ok( draft.show( found ) )
 	}
 
@@ -99,8 +103,8 @@ impl Manage {
 		if let Some( problem ) = draft.problem {
 			return Ok( answer( Json::Null , &[ problem ] ) );
 		}
-		let name = match collections::check( &draft.text ) {
-			Ok( ( name , _ ) ) => name ,
+		let ( name , is_throwaway ) = match collections::check( &draft.text ) {
+			Ok( ( name , keep , _ ) ) => ( name , keep.is_throwaway ) ,
 			Err( problems ) => return Ok( answer( Json::Null , &problems ) ) ,
 		};
 		if optional_id( input , "id" )?.is_none() {
@@ -126,13 +130,27 @@ impl Manage {
 				return Ok( answer( Json::Null , &whole( message ) ) );
 			}
 		}
+		// Nothing old is kept there from now on.
+		let ends_old = is_throwaway && !old.keep.is_throwaway;
+		if ends_old && !input.flag( "is_sure" )? && Docs::size_of( &instance , old.id )?.0 > 0 {
+			let message = "Its old copies and its trash are deleted for good with this.";
+			return Err( Failure::not_sure( message ).into() );
+		}
 		Ok( match instance.collections.change( &old , &draft.text , &instance.database )? {
-			Ok( new ) => answer( new.id.into() , &[] ) ,
+			Ok( new ) => {
+				if ends_old {
+					let ( host , now ) = ( self.engine.host() , Timestamp::now() );
+					host.docs.shorten( &instance , &new , ( true , true ) , now )?;
+					host.attached.empty_trash( &instance , &new , now )?;
+				}
+				answer( new.id.into() , &[] )
+			}
 			Err( message ) => answer( Json::Null , &whole( message ) ) ,
 		} )
 	}
 
-	/// Removes one with all that is in it, unless something still uses it.
+	/// Puts one out of reach with all that is in it, unless something still uses it. It can
+	/// come back.
 	pub( super ) fn remove_collection( &self , _: &Call , input: &Input ) -> Result<Json> {
 		let ( instance , collection ) = self.collection( input )?;
 		let users = self.users_of( &instance , &collection.name );
@@ -140,7 +158,7 @@ impl Manage {
 			let message = format!( "These still use it: {}." , users.join( ", " ) );
 			return Err( Failure::not_allowed( &message ).into() );
 		}
-		self.engine.host().docs.remove_collection( &instance , &collection )?;
+		self.engine.host().docs.remove_collection( &instance , &collection , Timestamp::now() )?;
 		Ok( Json::object( [] ) )
 	}
 

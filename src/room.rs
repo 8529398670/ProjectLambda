@@ -145,6 +145,11 @@ impl fmt::Debug for Seat {
 #[ derive( Clone , Copy , Debug , PartialEq , Eq ) ]
 pub struct Asker( pub( crate ) usize );
 
+impl Asker {
+	/// The host itself, when it tidies up.
+	pub const HOST: Self = Self( usize::MAX );
+}
+
 /// Lets only a few do something at once, because it takes memory that cannot be counted well
 /// before. The others wait, and the pages take turns: one that asks for a lot is only in its own
 /// way.

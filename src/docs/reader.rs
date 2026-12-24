@@ -7,6 +7,7 @@ use super::fields::pick;
 use super::paths::Path;
 use super::read::describe;
 use super::{ Meta , doc_key , doc_place , parse_body };
+use crate::collections::Collection;
 use crate::encryption::{ Uuid , open_body };
 use crate::json::{ Json , Object };
 use crate::lambdas::Keyed;
@@ -26,14 +27,24 @@ pub( super ) struct Reader<'a> {
 }
 
 impl<'a> Reader<'a> {
-	pub fn new( tx: &'a Tx , instance: &'a Instance , collection: Uuid , call: &'a Call ) -> Self {
+	pub fn new(
+		tx: &'a Tx ,
+		instance: &'a Instance ,
+		collection: &Collection ,
+		call: &'a Call ,
+	) -> Self {
 		let keyed = call.reach().ok().and_then( |reach| reach.keyed.as_deref() );
 		let gives_sealed = call.caller.kind() == Kind::Page;
-		Self { tx , instance , collection , keyed , gives_sealed }
+		Self { tx , instance , collection: collection.id , keyed , gives_sealed }
 	}
 
 	/// What is in a doc. There is nothing if this call cannot open it.
 	pub fn data( &self , doc: Uuid , meta: &Meta ) -> Result<Option<( Object , Held )>> {
+		self.data_of( doc , meta , &self.body( doc )? )
+	}
+
+	/// The same for any state of a doc.
+	pub fn data_of( &self , doc: Uuid , meta: &Meta , body: &[ u8 ] ) -> Result<Option<( Object , Held )>> {
 		let key = if meta.sealed.is_some() {
 			match self.keyed.and_then( |keyed| keyed.key( self.collection , doc ) ) {
 				Some( key ) => key ,
@@ -42,7 +53,7 @@ impl<'a> Reader<'a> {
 		} else {
 			doc_key( self.instance , doc , meta )?
 		};
-		match open_body( &key , doc , meta.revision , &self.body( doc )? ) {
+		match open_body( &key , doc , meta.revision , body ) {
 			Ok( body ) => parse_body( &body ).map( Some ) ,
 			// The key can be from before another device gave the doc a new one.
 			Err( _ ) if meta.sealed.is_some() => Ok( None ) ,
@@ -53,12 +64,23 @@ impl<'a> Reader<'a> {
 	/// Makes a doc as the caller sees it, with only the chosen fields if there are any.
 	/// There is nothing if this call cannot open it.
 	pub fn show( &self , doc: Uuid , meta: &Meta , chosen: Option<&[ Path ]> ) -> Result<Option<Json>> {
+		self.show_as( doc , meta , &self.body( doc )? , chosen )
+	}
+
+	/// The same for any state of a doc.
+	pub fn show_as(
+		&self ,
+		doc: Uuid ,
+		meta: &Meta ,
+		body: &[ u8 ] ,
+		chosen: Option<&[ Path ]> ,
+	) -> Result<Option<Json>> {
 		let mut shown = describe( meta , doc );
 		if let Some( sealed ) = meta.sealed.as_ref().filter( |_| self.gives_sealed ) {
-			shown.insert( "sealed".to_owned() , sealed.show( meta , &self.body( doc )? ) );
+			shown.insert( "sealed".to_owned() , sealed.show( meta , body ) );
 			return Ok( Some( Json::Object( shown ) ) );
 		}
-		let Some( ( mut data , _held ) ) = self.data( doc , meta )? else { return Ok( None ) };
+		let Some( ( mut data , _held ) ) = self.data_of( doc , meta , body )? else { return Ok( None ) };
 		if let Some( chosen ) = chosen {
 			data = pick( &data , chosen );
 		}

@@ -1,11 +1,12 @@
 //! The host's databases. Every value in them is sealed for its own place, so a
 //! copied file shows only bucket names and UUIDs.
 
-use std::fs::{ DirBuilder , OpenOptions };
+use std::fs::{ self , DirBuilder , File , OpenOptions };
 use std::io;
 use std::ops::{ Bound , Deref };
 use std::os::unix::fs::{ DirBuilderExt as _ , OpenOptionsExt as _ };
 use std::path::{ Path , PathBuf };
+use std::sync::{ Arc , Mutex , MutexGuard , PoisonError , RwLock };
 use std::time::Duration;
 
 use anyhow::{ Context as _ , Result , anyhow };
@@ -56,6 +57,12 @@ pub const DOC_BODY: Bucket = Bucket( "doc_body" );
 pub const DOC_IDS: Bucket = Bucket( "doc_ids" );
 /// A few fields of each doc that the host can read, for queries.
 pub const DOC_INDEX: Bucket = Bucket( "doc_index" );
+/// Earlier states of docs, by the collection, the doc and the revision.
+pub const COPIES: Bucket = Bucket( "copies" );
+/// Their bodies, sealed as those in `DOC_BODY`.
+pub const COPY_BODY: Bucket = Bucket( "copy_body" );
+/// What goes once its time is over, by the collection, what it is, and the time.
+pub const TO_DELETE: Bucket = Bucket( "to_delete" );
 /// Finds docs by when they changed last.
 pub const DOC_CHANGES: Bucket = Bucket( "doc_changes" );
 /// What is known of each file, besides its pieces.
@@ -84,11 +91,16 @@ pub const LOG_SIZES: Bucket = Bucket( "log_sizes" );
 /// When each lambda was called lately, and what that took.
 pub const LAMBDA_TIMES: Bucket = Bucket( "lambda_times" );
 
+/// The apps and repos that were removed and can come back.
+pub const REMOVED: Bucket = Bucket( "removed" );
+/// What time it was when the host looked last.
+pub const CLOCK: Bucket = Bucket( "clock" );
+
 /// The images that are built, by the version of the lambda.
 pub const IMAGES: Bucket = Bucket( "images" );
 
 /// Every bucket of host.db.
-pub const HOST_BUCKETS: [ Bucket; 18 ] = [
+pub const HOST_BUCKETS: [ Bucket; 20 ] = [
 	PEOPLE ,
 	ACCOUNTS ,
 	INSTANCES ,
@@ -107,15 +119,20 @@ pub const HOST_BUCKETS: [ Bucket; 18 ] = [
 	LOOKS ,
 	LAMBDA_TIMES ,
 	IMAGES ,
+	REMOVED ,
+	CLOCK ,
 ];
-/// Every bucket of an instance's database. The values in `DOC_BODY` are no records.
-pub const INSTANCE_BUCKETS: [ Bucket; 14 ] = [
+/// Every bucket of an instance's database. The values in `BODIES` are no records.
+pub const INSTANCE_BUCKETS: [ Bucket; 17 ] = [
 	COLLECTIONS ,
 	DOC_META ,
 	DOC_BODY ,
 	DOC_IDS ,
 	DOC_INDEX ,
 	DOC_CHANGES ,
+	COPIES ,
+	COPY_BODY ,
+	TO_DELETE ,
 	FILES ,
 	FILES_OF_DOC ,
 	PERMITS ,
@@ -125,6 +142,9 @@ pub const INSTANCE_BUCKETS: [ Bucket; 14 ] = [
 	JOBS ,
 	JOB_DATA ,
 ];
+
+/// The buckets whose values are sealed with the key of their own doc.
+const BODIES: [ Bucket; 2 ] = [ DOC_BODY , COPY_BODY ];
 
 /// The host's own database in the data folder.
 pub const HOST_FILE: &str = "host.db";
@@ -141,7 +161,13 @@ impl Bucket {
 /// One open file. Only one process can have it open.
 #[ derive( Debug ) ]
 pub struct Database {
-	file: redb::Database ,
+	path: PathBuf ,
+	buckets: Vec<Bucket> ,
+	/// Another one takes its place when it is made smaller. Whoever reads the old one then
+	/// keeps it until they are done.
+	file: RwLock<Arc<redb::Database>> ,
+	/// Held by whoever writes, so that nothing is written to a file that is being replaced.
+	writing: Mutex<()> ,
 	key: RecordKey ,
 	turns: Turns ,
 }
@@ -195,20 +221,27 @@ impl Database {
 	fn open( path: &Path , key: &RecordKey , buckets: &[ Bucket ] ) -> Result<Self> {
 		let open = || -> Result<Self> {
 			private_folder( path.parent().context( "it has no folder" )? )?;
-			// Made here first, so that only this user can read it.
-			OpenOptions::new().append( true ).create( true ).mode( 0o600 ).open( path )?;
-			let file = match redb::Builder::new().set_cache_size( CACHE ).create( path ) {
-				Err( DatabaseError::DatabaseAlreadyOpen ) => {
-					return Err( anyhow!( "another host is already using it" ) );
-				}
-				other => other? ,
-			};
-			let database = Self { file , key: key.clone() , turns: Turns::new( 1 ) };
-			let tx = database.file.begin_write()?;
+			let file = make_file( path )?;
+			let tx = file.begin_write()?;
 			for bucket in buckets {
 				tx.open_table( bucket.table() )?;
 			}
 			tx.commit()?;
+			// The host stopped while it made this.
+			match fs::remove_file( smaller( path ) ) {
+				Err( error ) if error.kind() != io::ErrorKind::NotFound => {
+					return Err( error.into() );
+				}
+				_ => {}
+			}
+			let database = Self {
+				path: path.to_owned() ,
+				buckets: buckets.to_vec() ,
+				file: RwLock::new( Arc::new( file ) ) ,
+				writing: Mutex::default() ,
+				key: key.clone() ,
+				turns: Turns::new( 1 ) ,
+			};
 			database.check_key( buckets )?;
 			Ok( database )
 		};
@@ -219,7 +252,7 @@ impl Database {
 	/// start and not the first person who signs in.
 	fn check_key( &self , buckets: &[ Bucket ] ) -> Result<()> {
 		self.view( |tx| {
-			for bucket in buckets.iter().filter( |bucket| **bucket != DOC_BODY ) {
+			for bucket in buckets.iter().filter( |bucket| !BODIES.contains( bucket ) ) {
 				for ( place , sealed ) in tx.sealed( *bucket , &[] , None , 1 )? {
 					open_record( &self.key , bucket.0 , &place , &sealed ).map_err( |_| {
 						anyhow!(
@@ -238,7 +271,8 @@ impl Database {
 	///
 	/// Those of `work`, and those of the disk.
 	pub fn view<T>( &self , work: impl FnOnce( &Tx ) -> Result<T> ) -> Result<T> {
-		work( &Tx { inner: Inner::Read( self.file.begin_read()? ) , key: self.key.clone() } )
+		let file = self.file();
+		work( &Tx { inner: Inner::Read( file.begin_read()? ) , key: self.key.clone() } )
 	}
 
 	/// Waits until nobody else saves docs, which can take a while. There is no turn if it takes
@@ -255,8 +289,9 @@ impl Database {
 	///
 	/// Those of `work`, and those of the disk.
 	pub fn update<T>( &self , work: impl FnOnce( &WriteTx ) -> Result<T> ) -> Result<T> {
+		let _writing = self.writing();
 		let tx = WriteTx( Tx {
-			inner: Inner::Write( self.file.begin_write()?.into() ) ,
+			inner: Inner::Write( self.file().begin_write()?.into() ) ,
 			key: self.key.clone() ,
 		} );
 		let result = work( &tx )?;
@@ -276,7 +311,8 @@ impl Database {
 	///
 	/// Those of the disk.
 	pub fn remember( &self ) -> Result<()> {
-		let tx = self.file.begin_write()?;
+		let _writing = self.writing();
+		let tx = self.file().begin_write()?;
 		tx.persistent_savepoint()?;
 		Ok( tx.commit()? )
 	}
@@ -287,19 +323,98 @@ impl Database {
 	///
 	/// Those of the disk.
 	pub fn undo( &self ) -> Result<bool> {
-		let mut tx = self.file.begin_write()?;
+		let ( _writing , file ) = ( self.writing() , self.file() );
+		let mut tx = file.begin_write()?;
 		let saved: Vec<_> = tx.list_persistent_savepoints()?.collect();
 		let Some( first ) = saved.iter().min() else { return Ok( false ) };
 		let savepoint = tx.get_persistent_savepoint( *first )?;
 		tx.restore_savepoint( &savepoint )?;
 		tx.commit()?;
 		drop( savepoint );
-		let tx = self.file.begin_write()?;
+		let tx = file.begin_write()?;
 		for id in tx.list_persistent_savepoints()?.collect::<Vec<_>>() {
 			tx.delete_persistent_savepoint( id )?;
 		}
 		tx.commit()?;
 		Ok( true )
+	}
+}
+
+/// A database only grows by itself. What is deleted leaves room in it for later.
+impl Database {
+	/// Copies everything into a smaller file if more than half of this one is empty, and says
+	/// how many bytes that gave back. Whoever wants to write waits for it. Nobody else notices.
+	///
+	/// # Errors
+	///
+	/// Those of the disk. Then everything is as it was.
+	pub fn shrink( &self , least: u64 ) -> Result<u64> {
+		let _writing = self.writing();
+		let ( file , before ) = ( self.file() , fs::metadata( &self.path )?.len() );
+		if before < least {
+			return Ok( 0 );
+		}
+		let tx = file.begin_write()?;
+		let stats = tx.stats()?;
+		let in_use = stats.allocated_pages() * stats.page_size() as u64;
+		// It would not be possible to go back to what is remembered.
+		let is_remembered = tx.list_persistent_savepoints()?.next().is_some();
+		tx.abort()?;
+		if is_remembered || in_use > before / 2 {
+			return Ok( 0 );
+		}
+		let new_path = smaller( &self.path );
+		let copy = || -> Result<redb::Database> {
+			let new = make_file( &new_path )?;
+			let ( from , to ) = ( file.begin_read()? , new.begin_write()? );
+			for bucket in &self.buckets {
+				let ( old , mut table ) =
+					( from.open_table( bucket.table() )? , to.open_table( bucket.table() )? );
+				for entry in old.iter()? {
+					let ( place , value ) = entry?;
+					table.insert( place.value() , value.value() )?;
+				}
+			}
+			to.commit()?;
+			if fs::metadata( &new_path )?.len() < before {
+				fs::rename( &new_path , &self.path )?;
+				File::open( self.path.parent().context( "it has no folder" )? )?.sync_all()?;
+			}
+			Ok( new )
+		};
+		let new = match copy() {
+			Ok( new ) if !new_path.exists() => new ,
+			failed => {
+				let _ = fs::remove_file( &new_path );
+				return failed.map( |_| 0 );
+			}
+		};
+		*self.file.write().unwrap_or_else( PoisonError::into_inner ) = Arc::new( new );
+		Ok( before.saturating_sub( fs::metadata( &self.path )?.len() ) )
+	}
+
+	fn file( &self ) -> Arc<redb::Database> {
+		Arc::clone( &self.file.read().unwrap_or_else( PoisonError::into_inner ) )
+	}
+
+	fn writing( &self ) -> MutexGuard<'_ , ()> {
+		self.writing.lock().unwrap_or_else( PoisonError::into_inner )
+	}
+}
+
+/// Where the smaller copy of a database is while it is made.
+fn smaller( path: &Path ) -> PathBuf {
+	path.with_extension( "db.new" )
+}
+
+/// Opens a file, which only this user can read, and makes it if there is none.
+fn make_file( path: &Path ) -> Result<redb::Database> {
+	OpenOptions::new().append( true ).create( true ).mode( 0o600 ).open( path )?;
+	match redb::Builder::new().set_cache_size( CACHE ).create( path ) {
+		Err( DatabaseError::DatabaseAlreadyOpen ) => {
+			Err( anyhow!( "another host is already using it" ) )
+		}
+		other => Ok( other? ) ,
 	}
 }
 
@@ -367,6 +482,68 @@ impl Tx {
 		self.raw( DOC_BODY , place )
 	}
 
+	/// The same for an earlier state of a doc.
+	///
+	/// # Errors
+	///
+	/// Those of the disk.
+	pub fn old_body( &self , place: &[ u8 ] ) -> Result<Option<Vec<u8>>> {
+		self.raw( COPY_BODY , place )
+	}
+
+	/// Reads the last records whose place starts with `prefix` and comes before `before`, the
+	/// last one first, and `most` of them at most.
+	///
+	/// # Errors
+	///
+	/// As `get`.
+	pub fn list_back<T: DeserializeOwned>(
+		&self ,
+		bucket: Bucket ,
+		prefix: &[ u8 ] ,
+		before: Option<&[ u8 ]> ,
+		most: usize ,
+	) -> Result<Vec<( Vec<u8> , T )>> {
+		let found = self.sealed_back( bucket , prefix , before , most )?;
+		let read = |( place , sealed ): ( Vec<u8> , Vec<u8> )| {
+			let value = self.read( bucket , &place , &sealed )?;
+			Ok( ( place , value ) )
+		};
+		found.into_iter().map( read ).collect()
+	}
+
+	/// The places alone of what `list` would give. It opens no record.
+	///
+	/// # Errors
+	///
+	/// Those of the disk.
+	pub fn places(
+		&self ,
+		bucket: Bucket ,
+		prefix: &[ u8 ] ,
+		after: Option<&[ u8 ]> ,
+		most: usize ,
+	) -> Result<Vec<Vec<u8>>> {
+		let found = self.sealed( bucket , prefix , after , most )?;
+		Ok( found.into_iter().map( |( place , _ )| place ).collect() )
+	}
+
+	/// The places alone of what `list_back` would give.
+	///
+	/// # Errors
+	///
+	/// Those of the disk.
+	pub fn places_back(
+		&self ,
+		bucket: Bucket ,
+		prefix: &[ u8 ] ,
+		before: Option<&[ u8 ]> ,
+		most: usize ,
+	) -> Result<Vec<Vec<u8>>> {
+		let found = self.sealed_back( bucket , prefix , before , most )?;
+		Ok( found.into_iter().map( |( place , _ )| place ).collect() )
+	}
+
 	/// What the records take whose place starts with `prefix`, in bytes. It opens none.
 	///
 	/// # Errors
@@ -412,6 +589,19 @@ impl Tx {
 			Inner::Write( tx ) => scan( &tx.open_table( bucket.table() )? , prefix , after , most ) ,
 		}
 	}
+
+	fn sealed_back(
+		&self ,
+		bucket: Bucket ,
+		prefix: &[ u8 ] ,
+		before: Option<&[ u8 ]> ,
+		most: usize ,
+	) -> Result<Sealed> {
+		match &self.inner {
+			Inner::Read( tx ) => scan_back( &tx.open_table( bucket.table() )? , prefix , before , most ) ,
+			Inner::Write( tx ) => scan_back( &tx.open_table( bucket.table() )? , prefix , before , most ) ,
+		}
+	}
 }
 
 fn scan(
@@ -430,6 +620,33 @@ fn scan(
 		if found.len() == most || !place.value().starts_with( prefix ) {
 			break;
 		}
+		found.push( ( place.value().to_vec() , value.value().to_vec() ) );
+	}
+	Ok( found )
+}
+
+fn scan_back(
+	table: &impl ReadableTable<&'static [ u8 ] , &'static [ u8 ]> ,
+	prefix: &[ u8 ] ,
+	before: Option<&[ u8 ]> ,
+	most: usize ,
+) -> Result<Sealed> {
+	// The first place after all those with the prefix.
+	let mut end = prefix.to_vec();
+	while end.last() == Some( &u8::MAX ) {
+		end.pop();
+	}
+	if let Some( last ) = end.last_mut() {
+		*last += 1;
+	}
+	let end = match before {
+		Some( before ) if before.starts_with( prefix ) => Bound::Excluded( before ) ,
+		_ if end.is_empty() => Bound::Unbounded ,
+		_ => Bound::Excluded( &end[ .. ] ) ,
+	};
+	let mut found = Vec::new();
+	for entry in table.range( ( Bound::Included( prefix ) , end ) )?.rev().take( most ) {
+		let ( place , value ) = entry?;
 		found.push( ( place.value().to_vec() , value.value().to_vec() ) );
 	}
 	Ok( found )
@@ -476,6 +693,15 @@ impl WriteTx {
 	/// Those of the disk.
 	pub fn put_body( &self , place: &[ u8 ] , sealed: &[ u8 ] ) -> Result<()> {
 		self.put_raw( DOC_BODY , place , sealed )
+	}
+
+	/// The same for an earlier state of a doc.
+	///
+	/// # Errors
+	///
+	/// Those of the disk.
+	pub fn put_old_body( &self , place: &[ u8 ] , sealed: &[ u8 ] ) -> Result<()> {
+		self.put_raw( COPY_BODY , place , sealed )
 	}
 
 	/// Removes a record or a body. It is no error if there is none.
@@ -566,6 +792,57 @@ mod tests {
 	}
 
 	#[ test ]
+	fn a_mostly_empty_database_gets_smaller() {
+		let ( database , dir , keys ) = open();
+		let size = || fs::metadata( &database.path ).unwrap().len();
+		let place = |number: u64| number.to_be_bytes();
+		database
+			.update( |tx| {
+				let long = record( &"x".repeat( 10_000 ) );
+				( 0..1000 ).try_for_each( |number| tx.put( PEOPLE , &place( number ) , &long ) )
+			} )
+			.unwrap();
+		let full = size();
+		assert_eq!( database.shrink( 0 ).unwrap() , 0 );
+		database
+			.update( |tx| ( 10..1000 ).try_for_each( |number| tx.delete( PEOPLE , &place( number ) ) ) )
+			.unwrap();
+		assert_eq!( database.shrink( 1_000_000_000 ).unwrap() , 0 );
+		// Others read and write all the while, and lose nothing.
+		let shared = &database;
+		std::thread::scope( |scope| {
+			let writing = scope.spawn( || {
+				for number in 0..200 {
+					database
+						.update( |tx| tx.put( LINKS , &place( number ) , &record( "new" ) ) )
+						.unwrap();
+				}
+			} );
+			scope.spawn( move || {
+				while !writing.is_finished() {
+					shared
+						.view( |tx| {
+							let before = tx.all::<Record>( PEOPLE )?.len();
+							assert_eq!( ( before , tx.all::<Record>( PEOPLE )?.len() ) , ( 10 , 10 ) );
+							Ok( () )
+						} )
+						.unwrap();
+				}
+			} );
+			assert!( database.shrink( 0 ).unwrap() > full / 2 );
+		} );
+		assert!( size() < full / 2 && !smaller( &database.path ).exists() );
+		drop( database );
+		// What is left of a copy that was never finished goes.
+		let left = dir.path().join( "host.db.new" );
+		fs::write( &left , "half" ).unwrap();
+		let database = Database::open_host( dir.path() , &keys ).unwrap();
+		assert!( !left.exists() );
+		assert_eq!( database.view( |tx| tx.all::<Record>( LINKS ) ).unwrap().len() , 200 );
+		assert_eq!( database.view( |tx| tx.all::<Record>( PEOPLE ) ).unwrap().len() , 10 );
+	}
+
+	#[ test ]
 	fn an_error_undoes_everything() {
 		let ( database , _dir , _ ) = open();
 		let result: Result<()> = database.update( |tx| {
@@ -608,6 +885,20 @@ mod tests {
 			}
 			let names: Vec<_> = found.iter().map( |( _ , value )| value.name.as_str() ).collect();
 			assert_eq!( names , want , "{prefix} {after:?}" );
+		}
+		for ( prefix , before , most , want ) in [
+			( "" , None , 9 , vec![ "b1" , "a3" , "a2" , "a1" ] ) ,
+			( "a" , None , 2 , vec![ "a3" , "a2" ] ) ,
+			( "a" , Some( "a3" ) , 9 , vec![ "a2" , "a1" ] ) ,
+			( "a" , Some( "a1" ) , 9 , vec![] ) ,
+			( "\u{7f}" , None , 9 , vec![] ) ,
+		] {
+			let before = before.map( str::as_bytes );
+			let found: Vec<( Vec<u8> , Record )> = database
+				.view( |tx| tx.list_back( PEOPLE , prefix.as_bytes() , before , most ) )
+				.unwrap();
+			let names: Vec<_> = found.iter().map( |( _ , value )| value.name.as_str() ).collect();
+			assert_eq!( names , want , "{prefix} back from {before:?}" );
 		}
 	}
 

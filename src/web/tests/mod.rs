@@ -45,6 +45,7 @@ use crate::docs::{ self , Docs };
 use crate::encryption::{ HostKeys , Key , SignPublicKey , Uuid };
 use crate::jobs::{ Jobs , Settings as JobsSettings };
 use crate::json::Json;
+use crate::keeping::Keeping;
 use crate::lambdas::{ self as lambda_calls , Lambdas };
 use crate::locks::LockVerbs;
 use crate::logs::Logs;
@@ -59,7 +60,8 @@ use crate::retries::{ self , Retries };
 use crate::runner::{ FirecrackerRunner , ProcessRunner , Runner };
 use crate::sandboxes::Sandboxes;
 use crate::store::{
-	DOC_BODY , DOC_CHANGES , DOC_IDS , DOC_INDEX , DOC_META , Database , FILES , FILES_OF_DOC , WriteTx ,
+	COPIES , COPY_BODY , DOC_BODY , DOC_CHANGES , DOC_IDS , DOC_INDEX , DOC_META , Database , FILES ,
+	FILES_OF_DOC , TO_DELETE , WriteTx ,
 };
 use crate::wire::{
 	Access , Caller , Callers , Came , Dispatcher , Failure , Kind , Limits , Reach , Registry , SignedIn ,
@@ -421,7 +423,9 @@ impl Host {
 			space: space.clone() ,
 		};
 		let engine = Engine::new( host , build_settings , settings.repos.clone() ).unwrap();
-		Manage::new( Arc::clone( &engine ) , Arc::clone( &jobs ) ).register( &mut registry );
+		let keeping = Keeping::new( Arc::clone( &engine ) , settings.removed ).unwrap();
+		Manage::new( Arc::clone( &engine ) , Arc::clone( &jobs ) , Arc::clone( &keeping ) )
+			.register( &mut registry );
 		registry.add_describe( limits );
 		let callers = TestCallers { people: Arc::clone( &people ) , pretends , instance };
 		let retry_settings =
@@ -510,6 +514,11 @@ impl Host {
 			}
 			for ( place , _ ) in tx.all::<Uuid>( DOC_CHANGES )? {
 				tx.delete( DOC_CHANGES , &place )?;
+			}
+			for bucket in [ COPIES , COPY_BODY , TO_DELETE ] {
+				for place in tx.places( bucket , &[] , None , usize::MAX )? {
+					tx.delete( bucket , &place )?;
+				}
 			}
 			Ok( () )
 		};

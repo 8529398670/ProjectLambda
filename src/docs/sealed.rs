@@ -6,15 +6,16 @@ use std::sync::Arc;
 use anyhow::{ Context as _ , Result };
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use jiff::Timestamp;
 use serde::{ Deserialize , Serialize };
 
 use super::fields::What;
-use super::permits::{ Permits , hold , permit_of , release };
+use super::permits::{ Permits , hold };
 use super::read::{ STEP , describe , size_of };
-use super::reader::Reader;
+use super::trash::{ describe_gone , read_delete_at };
 use super::write::{ Writer , answer };
 use super::{
-	Docs , Meta , check_id , collection , doc_place , find , id_place , is_own , may , no_doc , read_data ,
+	Docs , Meta , check_id , collection , doc_place , id_place , is_own , may , no_doc , read_data ,
 };
 use crate::collections::{ Collection , Encryption , SavedMode };
 use crate::encryption::{
@@ -25,6 +26,7 @@ use crate::json::{ Json , Object , write_object };
 use crate::keys::Ending;
 use crate::owner::AccountKeys;
 use crate::people::Instance;
+use crate::room::Held;
 use crate::store::{ DOC_CHANGES , DOC_IDS , DOC_META };
 use crate::wire::{ Access , Call , Failure , Input , Kind , Limits };
 
@@ -42,6 +44,9 @@ pub( super ) struct Sealed {
 	pub permit: Option<Uuid> ,
 }
 
+/// How long an object with nothing in it is.
+const EMPTY: usize = 2;
+
 /// The new state of a doc, as `docs.put` has it. All that can be checked without the
 /// database is checked.
 pub( super ) struct Put {
@@ -50,6 +55,9 @@ pub( super ) struct Put {
 	id: String ,
 	revision: u64 ,
 	deleted: bool ,
+	/// Whether the doc is in the trash and comes back.
+	restore: bool ,
+	delete_at: Option<Option<Timestamp>> ,
 	key: String ,
 	/// The keys of its older files, if it has some, and how many. The device wraps them with each
 	/// new key of the doc.
@@ -93,7 +101,10 @@ impl Put {
 		if size as u64 > limits.doc {
 			return Err( Failure::too_big( limits.doc , size as u64 ) );
 		}
-		let deleted = input.flag( "deleted" )?;
+		let ( deleted , restore ) = ( input.flag( "deleted" )? , input.flag( "restore" )? );
+		if deleted && size > EMPTY {
+			return Err( Failure::bad_input( "body" , "A deleted doc has nothing in it." ) );
+		}
 
 		let keys = keys.ok_or_else( Failure::bad_signature )?;
 		if keys.number != key_number {
@@ -122,6 +133,8 @@ impl Put {
 			id: id.to_owned() ,
 			revision ,
 			deleted ,
+			restore ,
+			delete_at: read_delete_at( input )? ,
 			key: URL_SAFE_NO_PAD.encode( key ) ,
 			files_keys: files_keys.map( |keys| URL_SAFE_NO_PAD.encode( keys ) ) ,
 			older ,
@@ -138,14 +151,16 @@ impl Put {
 impl Writer<'_> {
 	/// Saves what `docs.put` has.
 	pub( super ) fn put_sealed( &mut self , put: Put ) -> Result<Json> {
-		let Put { collection , doc , id , revision , deleted , key , files_keys , older , sealed , body } =
-			put;
-		let found = find( self.tx , self.instance , collection.id , &id )?;
-		let mut meta = if let Some( ( saved , meta ) ) = found {
+		let Put { collection , doc , id , revision , deleted , restore , .. } = put;
+		let found = self.look_up( &collection , &id )?;
+		let found = found.filter( |( _ , meta )| !meta.is_gone_for_good() );
+		let old = if let Some( ( saved , meta ) ) = found {
 			if revision == 1 {
 				return Err( Failure::id_taken().into() );
 			}
-			if !may( self.account , &meta , Access::Write ) {
+			let is_there = may( self.account , &collection , &meta , Access::Write );
+			let is_in_trash = meta.gone.is_some() && is_own( self.account , &meta );
+			if if restore { !is_in_trash } else { !is_there } {
 				return Err( no_doc().into() );
 			}
 			if meta.sealed.is_none() || saved != doc {
@@ -155,8 +170,15 @@ impl Writer<'_> {
 			if meta.revision + 1 != revision {
 				return Err( Failure::changed( Some( meta.revision ) ).into() );
 			}
-			meta
+			if meta.older_files_keys()? + u64::from( meta.has_new_files ) != put.older {
+				// The device does not know yet of the newest files, so it has to look again.
+				return Err( Failure::changed( Some( meta.revision ) ).into() );
+			}
+			Some( meta )
 		} else {
+			if restore {
+				return Err( no_doc().into() );
+			}
 			if revision != 1 {
 				return Err( Failure::changed( None ).into() );
 			}
@@ -169,29 +191,20 @@ impl Writer<'_> {
 				return Err( Failure::bad_input( "uuid" , message ).into() );
 			}
 			self.tx.put( DOC_IDS , &id_place( self.instance , collection.id , &id ) , &doc )?;
-			self.new_meta( id , Encryption::EndToEnd )
+			None
 		};
-		// Deleting always works, also when the disk is full. The data stays as it was, so that
-		// the doc can come back.
-		let was = self.tx.body( &doc_place( collection.id , doc ) )?.map_or( 0 , |old| old.len() );
-		if !deleted || body.len() > was {
-			self.take_room( ( body.len() - BODY_GROWS ) as u64 )?;
+		// Deleting always works, also when the disk is full.
+		if !deleted {
+			self.take_room( ( put.body.len() - BODY_GROWS ) as u64 )?;
 		}
-		if deleted {
-			self.remove_files( collection.id , doc , &mut meta )?;
-		} else if meta.older_files_keys()? + u64::from( meta.has_new_files ) != older {
-			// The device does not know yet of the newest files, so it has to look again.
-			return Err( Failure::changed( Some( meta.revision ) ).into() );
-		} else {
-			( meta.files_keys , meta.has_new_files ) = ( files_keys , false );
-		}
-		( meta.revision , meta.deleted ) = ( revision , deleted );
-		( meta.changed_at , meta.action ) = ( self.now , self.action );
-		if let Some( old ) = permit_of( &meta ) {
-			release( self.tx , old )?;
-		}
-		( meta.key , meta.sealed ) = ( key , Some( sealed ) );
-		self.save_doc( &collection , doc , &mut meta , &body )?;
+		let mut meta = match &old {
+			Some( old ) => self.next_meta( &collection , old , deleted ) ,
+			None => self.new_meta( id , Encryption::EndToEnd ) ,
+		};
+		( meta.files_keys , meta.has_new_files ) = ( put.files_keys , false );
+		meta.delete_at = put.delete_at.unwrap_or( meta.delete_at );
+		( meta.key , meta.sealed ) = ( put.key , Some( put.sealed ) );
+		self.save_doc( &collection , doc , old.as_ref() , &mut meta , &put.body )?;
 		Ok( Json::object( [
 			( "id" , meta.id.into() ) ,
 			( "uuid" , doc.into() ) ,
@@ -209,6 +222,7 @@ impl Writer<'_> {
 		collection: &Collection ,
 		id: Option<String> ,
 		what: What ,
+		delete_at: Option<Option<Timestamp>> ,
 	) -> Result<Object> {
 		let keyed = self.keyed.ok_or_else( Failure::end_to_end )?;
 		let id = id.unwrap_or_else( || Uuid::random().to_string() );
@@ -218,66 +232,56 @@ impl Writer<'_> {
 		let ( data , _ ) = self.body( what , Object::new() )?;
 		let mut meta = self.new_meta( id , Encryption::EndToEnd );
 		meta.key = URL_SAFE_NO_PAD.encode( &wrapped );
+		meta.delete_at = delete_at.flatten();
 		self.tx.put( DOC_IDS , &id_place( self.instance , collection.id , &meta.id ) , &doc )?;
-		self.save_keyed( collection , doc , &key , meta , keyed.key_number , &data )
+		self.save_keyed( collection , doc , &key , None , meta , &data )
 	}
 
-	/// Changes an end-to-end doc for the lambda of a keyed call.
-	pub( super ) fn change_keyed(
-		&mut self ,
-		collection: &Collection ,
+	/// The key of an end-to-end doc, if the lambda of a keyed call may change it.
+	pub( super ) fn key_to_change(
+		&self ,
+		collection: Uuid ,
 		doc: Uuid ,
-		mut meta: Meta ,
-		what: What ,
-	) -> Result<Object> {
+		meta: &Meta ,
+	) -> Result<DocKey> {
 		let keyed = self.keyed.ok_or_else( Failure::end_to_end )?;
-		let reader = Reader {
-			tx: self.tx ,
-			instance: self.instance ,
-			collection: collection.id ,
-			keyed: Some( keyed ) ,
-			gives_sealed: false ,
-		};
-		let ( Some( ( old , _held ) ) , Some( key ) ) =
-			( reader.data( doc , &meta )? , keyed.key( collection.id , doc ) )
-		else {
-			return Err( Failure::no_key( &meta.id ).into() );
-		};
-		if !keyed.may_change( collection.id , doc , &meta.id ) {
+		let key = keyed.key( collection , doc ).ok_or_else( || Failure::no_key( &meta.id ) )?;
+		if !keyed.may_change( collection , doc , &meta.id ) {
 			let message = "This lambda was not allowed to change that doc.";
 			return Err( Failure::not_allowed( message ).into() );
 		}
-		let ( data , more ) = match what {
-			What::Delete => {
-				// The data stays, so that the doc can come back.
-				meta.deleted = true;
-				( old , None )
-			}
-			What::Replace( _ ) => self.body( what , Object::new() )? ,
-			_ => self.body( what , old )? ,
-		};
-		( meta.changed_at , meta.action ) = ( self.now , self.action );
-		if meta.deleted {
-			self.remove_files( collection.id , doc , &mut meta )?;
-		}
-		meta.revision += 1;
-		let key_number = meta.sealed.as_ref().map_or( 0 , |sealed| sealed.key_number );
-		let mut done = self.save_keyed( collection , doc , &key , meta , key_number , &data )?;
-		done.extend( more.map( |( name , value )| ( name.to_owned() , value ) ) );
-		Ok( done )
+		Ok( key )
+	}
+
+	/// Opens an end-to-end doc that the lambda of a keyed call is about to change.
+	pub( super ) fn open_keyed(
+		&self ,
+		collection: &Collection ,
+		doc: Uuid ,
+		meta: &Meta ,
+	) -> Result<( DocKey , ( Object , Held ) )> {
+		let body = self.tx.body( &doc_place( collection.id , doc ) )?;
+		let body = body.context( "a doc has no body" )?;
+		// Also when it is to be deleted. The key can be from before another device gave the doc
+		// a new one, and then no device would take what is signed here.
+		let data = self.open_state( collection , doc , meta , &body )?;
+		Ok( ( self.key_to_change( collection.id , doc , meta )? , data ) )
 	}
 
 	/// Seals and signs a doc as the lambda of a keyed call, and saves it.
-	fn save_keyed(
+	pub( super ) fn save_keyed(
 		&mut self ,
 		collection: &Collection ,
 		doc: Uuid ,
 		key: &DocKey ,
+		old: Option<&Meta> ,
 		mut meta: Meta ,
-		key_number: u64 ,
 		data: &Object ,
 	) -> Result<Object> {
 		let keyed = self.keyed.ok_or_else( Failure::end_to_end )?;
+		// It leaves the key of a doc as it is.
+		let key_number =
+			meta.sealed.as_ref().map_or( keyed.key_number , |sealed| sealed.key_number );
 		let body = seal_body( key , doc , meta.revision , write_object( data ).as_bytes() );
 		let signature = keyed.sign( &DocChange {
 			instance: self.instance.id ,
@@ -285,7 +289,7 @@ impl Writer<'_> {
 			doc ,
 			account: self.account ,
 			revision: meta.revision ,
-			deleted: meta.deleted ,
+			deleted: meta.gone.is_some() ,
 			action: meta.action ,
 			key_number ,
 			key: &URL_SAFE_NO_PAD.decode( &meta.key )? ,
@@ -294,15 +298,10 @@ impl Writer<'_> {
 				.decode( meta.files_keys.as_deref().unwrap_or_default() )? ,
 			id: &meta.id ,
 		} );
-		let old = permit_of( &meta );
-		if old != Some( keyed.id ) {
-			if let Some( old ) = old {
-				release( self.tx , old )?;
-			}
-			hold( self.tx , keyed )?;
-		}
+		// First, so that the permit stays if the state before has it too.
+		hold( self.tx , keyed )?;
 		meta.sealed = Some( Sealed { key_number , signature , permit: Some( keyed.id ) } );
-		self.save_doc( collection , doc , &mut meta , &body )?;
+		self.save_doc( collection , doc , old , &mut meta , &body )?;
 		Ok( answer( &meta , doc ) )
 	}
 }
@@ -343,13 +342,11 @@ impl Docs {
 						}
 						let mut shown = describe( &meta , doc );
 						shown.insert( "change".to_owned() , number.into() );
-						if meta.deleted {
-							shown.insert( "deleted".to_owned() , true.into() );
-						}
+						shown.extend( describe_gone( &meta ) );
 						if let Some( sealed ) = &meta.sealed {
 							let body = tx.body( &place )?.expect( "every doc has a body" );
 							shown.insert( "sealed".to_owned() , sealed.show( &meta , &body ) );
-						} else if !meta.deleted {
+						} else if meta.gone.is_none() {
 							let ( data , _held ) =
 								read_data( tx , &instance , collection.id , doc , &meta )?;
 							// As text, so that no JSON reader on the way loses digits.

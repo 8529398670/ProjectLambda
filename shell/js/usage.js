@@ -17,6 +17,7 @@ const Usage = {
 		const parts = disk.parts.filter( ( { bytes } ) => bytes > 0 ).sort( ( one , other ) => other.bytes - one.bytes );
 		const largest = parts[ 0 ]?.bytes ?? 1;
 		const collections = disk.collections.filter( ( { bytes , file_bytes } ) => bytes + file_bytes > 0 );
+		const sum = ( name ) => disk.collections.reduce( ( all , one ) => all + one[ name ] , 0 );
 		return [
 			is_replaced && Build.make( "p" , "alert alert-warning" , Text.get( "attention.config" ) ),
 			disk.stage !== "good" && Build.make( "p" , "alert alert-warning" , Text.get( "attention.disk" ) ),
@@ -27,6 +28,11 @@ const Usage = {
 					name: one.name , instance: one.instance , bytes: Build.bytes( one.bytes ) , file_bytes: Build.bytes( one.file_bytes ),
 				} ) ) ) ),
 			),
+			Build.card( Text.get( "usage.old" ),
+				Build.line( Text.get( "usage.trash" , { bytes: Build.bytes( sum( "trash_bytes" ) ) } ) , "" ),
+				Build.line( Text.get( "usage.copies" , { bytes: Build.bytes( sum( "copy_bytes" ) ) } ) , "mb-3" ),
+				...this.shorten(),
+			),
 			Build.card( Text.get( "usage.memory" ) , Build.line( Text.get( "usage.memory_used" , { used: Build.bytes( memory.used ) , most: Build.bytes( memory.most ) , idle: memory.idle } ) , "" ) ),
 			Build.card( Text.get( "usage.running" ),
 				Build.rows( running.map( ( { name , since } ) => Build.row( { icon: "lightning" , name: name ?? "" , details: [ Text.get( "usage.since" , { time: Build.time( since ) } ) ] } ) ) , Text.get( "usage.nothing_runs" ) ),
@@ -34,6 +40,18 @@ const Usage = {
 			),
 			Build.card( Text.get( "usage.settings" ) , Build.line( Text.get( "usage.settings_help" ) , "" ) , commit && Build.line( Text.get( "usage.commit" , { commit } ) , "small text-body-secondary mt-2" ) ),
 		];
+	},
+
+	// shorten deletes what is old before its time.
+	shorten() {
+		const day = 24 * 60 * 60;
+		const age = Build.select( [ [ "0" , Text.get( "usage.any_age" ) ] , ...[ 7 , 30 , 90 ].map( ( days ) => [ String( days * day ) , Text.get( "usage.older" , { days } ) ] ) ] , "0" );
+		const button = ( text , what ) => Devices.button( text , async () => {
+			await Transport.send( "trash.shorten" , { ...what , older_than: Number( age.value ) } );
+			Manage.said = Text.get( "usage.shortened" );
+			await Shell.open();
+		} );
+		return [ Build.field( Text.get( "usage.age" ) , age , Text.get( "usage.age_help" ) ) , Build.buttons( button( "usage.empty_trash" , { trash: true } ) , button( "usage.delete_copies" , { copies: true } ) ) ];
 	},
 
 	part( name , bytes , largest ) {

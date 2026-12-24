@@ -4,7 +4,8 @@ const Page = {
 	verbs: new Set( [
 		"docs.get" , "docs.create" , "docs.set" , "docs.replace" , "docs.remove" , "docs.delete" , "docs.list" , "docs.query" , "docs.batch",
 		"docs.add_to_number" , "docs.add_to_list" , "docs.remove_from_list",
-		"files.put" , "files.get" , "files.list" , "files.rename" , "files.delete",
+		"docs.trash" , "docs.restore" , "docs.purge" , "docs.copies" , "docs.go_back",
+		"files.put" , "files.get" , "files.list" , "files.rename" , "files.delete" , "files.trash" , "files.restore" , "files.purge",
 		"lambdas.call" , "lambdas.start" , "lambdas.status" , "lambdas.result" , "lambdas.cancel" , "lambdas.jobs" , "lambdas.log" , "lambdas.follow",
 		"logs.write" , "people.me" , "host.describe",
 		"page.say" , "page.ask" , "page.ask_text" , "page.save_file",
@@ -30,11 +31,24 @@ const Page = {
 		return Transport.ask( { verb: "session.open_page" , input: { path , time_zone } } );
 	},
 
+	// openApart gives a page for a screen of the shell that needs its docs. No frame shows it.
+	async openApart( path ) {
+		const envelope = await this.ask( path );
+		if ( envelope.error ) throw new HostError( envelope.status , envelope.error );
+		const opened = envelope.result;
+		if ( opened.address ) return opened;
+		const start = opened.base + ( opened.page === "/" ? "" : opened.page );
+		const page = { ...opened , start , renewing: null , isApart: true };
+		this.takeKey( page , opened );
+		return page;
+	},
+
 	show( opened ) {
 		const start = opened.base + ( opened.page === "/" ? "" : opened.page );
 		const page = { ...opened , start , waiting: 0 , renewing: null };
 		this.takeKey( page , opened );
 		this.current = page;
+		Trash.path = start || "/";
 		Themes.take( opened.look );
 		Shortcuts.open( opened );
 		// The host reads some addresses that it would write in another way.
@@ -126,6 +140,10 @@ const Page = {
 
 	async getKey( page ) {
 		const envelope = await this.ask( page.start || "/" );
+		if ( page.isApart ) {
+			if ( !envelope.error ) this.takeKey( page , envelope.result );
+			return envelope.error ? envelope : null;
+		}
 		if ( page !== this.current ) return Transport.failed( 401 , "key_expired" , "This page is not open any more." );
 		if ( envelope.error ) {
 			if ( Shell.isRefusal( envelope.error.code ) ) Shell.open();

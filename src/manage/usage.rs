@@ -60,12 +60,15 @@ impl Manage {
 			let files = instance.database.view( attached::sizes )?;
 			for one in instance.collections.all() {
 				let ( _ , bytes ) = Docs::size_of( &instance , one.id )?;
-				let ( _ , file_bytes ) = files.get( &one.id ).copied().unwrap_or_default();
+				let files = files.get( &one.id ).copied().unwrap_or_default();
+				let ( copies , trash ) = Docs::size_of_old( &instance , one.id )?;
 				collections.push( Json::object( [
 					( "name" , one.name.as_str().into() ) ,
 					( "instance" , instance.name.as_str().into() ) ,
 					( "bytes" , bytes.into() ) ,
-					( "file_bytes" , file_bytes.into() ) ,
+					( "file_bytes" , files.bytes.into() ) ,
+					( "copy_bytes" , copies.into() ) ,
+					( "trash_bytes" , ( trash + files.trash ).into() ) ,
 				] ) );
 			}
 		}

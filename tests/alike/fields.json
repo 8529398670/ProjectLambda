@@ -37,7 +37,7 @@
     {"about": "remove takes no overlap", "verb": "docs.remove", "input": {"fields": ["a", "/a/b"]}, "data": {}, "error": "fields"},
     {"about": "remove takes no field twice", "verb": "docs.remove", "input": {"fields": ["a", "a"]}, "data": {}, "error": "fields"},
 
-    {"about": "delete keeps the data", "verb": "docs.delete", "input": {}, "data": {"a": 1.0}, "want": {"a": 1.0}},
+    {"about": "delete leaves nothing", "verb": "docs.delete", "input": {}, "data": {"a": 1.0}, "want": {}},
 
     {"about": "add to a number", "verb": "docs.add_to_number", "input": {"field": "n", "by": 2}, "data": {"n": 40, "m": 1.0}, "want": {"n": 42, "m": 1.0}, "more": {"value": 42}},
     {"about": "take away", "verb": "docs.add_to_number", "input": {"field": "n", "by": -2.5}, "data": {"n": 1}, "want": {"n": -1.5}, "more": {"value": -1.5}},

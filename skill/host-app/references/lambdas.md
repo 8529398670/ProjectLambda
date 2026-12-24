@@ -46,6 +46,9 @@ Everything is one POST to `address` with `key`, `request_id` and `action_id` fro
 | `docs.create` | `collection`, `data`, `id` if wanted | `id`, `uuid`, `revision` |
 | `docs.set`, `docs.replace` | `collection`, `id`, `fields` or `data`, and `base_revision` and `create` if wanted | `id`, `revision`, `created` |
 | `docs.remove`, `docs.delete` | `collection`, `id`, and `fields` for `remove` | `id`, `revision` |
+| `docs.trash` | `collection`, and `id`, `limit`, `cursor` if wanted | `items` as they were, with `deleted`, and `next` |
+| `docs.restore` | `collection`, `id` | `id`, `revision` |
+| `docs.purge` | `collection`, and `id` or `all` | `purged`, and `more` if it has to be sent again |
 | `docs.add_to_number` | `collection`, `id`, `field`, `by` | `value`, `revision` |
 | `docs.add_to_list`, `docs.remove_from_list` | `collection`, `id`, `field`, `items`, `skip_present` | `revision` |
 | `docs.batch` | `changes`: up to 500 of `{"verb": …, "input": …}` | `results`. All or nothing |
@@ -66,7 +69,7 @@ They are not JSON. The address is that of the API with `/file` in place of `/api
 
 A small copy of a picture for `size: "small"` in a page is written after it, in the same way, with `"copy_of": <its ID>` and `"copy": "small"` in the header too. In a page the library does that by itself.
 
-The verbs around them, each with the ID as `file`: `files.details`, `files.rename` with `name`, and `files.delete`. `files.list` takes `collection` and `doc` and gives `items`.
+The verbs around them, each with the ID as `file`: `files.details`, `files.rename` with `name`, and `files.delete`. `files.list` takes `collection` and `doc` and gives `items`. A deleted file can come back for 30 days (`files.trash`, `files.restore`, `files.purge`). What the lambda makes anew each time, such as an export, it deletes with `for_good: true`, so that it does not fill the trash. `docs.create` and `docs.set` take `delete_at`, a time at which the doc deletes itself.
 
 Read and write them in chunks. A file can be larger than the memory. The call needs the doc in `docs`, with `change` to write a file.
 

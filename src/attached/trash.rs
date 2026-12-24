@@ -1,0 +1,156 @@
+//! Files that were deleted by themselves, until they are deleted for good. Those of a deleted doc
+//! are not here, because they come and go with it.
+
+use std::sync::Arc;
+
+use anyhow::{ Context as _ , Result };
+use jiff::Timestamp;
+
+use super::record::{ Record , find , mark , remove , unlink };
+use super::{ Attached , From , LONGEST_WAIT , STEP , read_id };
+use crate::collections::Collection;
+use crate::docs::{ Due , Holder , collection , read_cursor , show_gone , write_cursor };
+use crate::encryption::Uuid;
+use crate::json::Json;
+use crate::people::Instance;
+use crate::room::Asker;
+use crate::store::{ TO_DELETE , Tx , WriteTx };
+use crate::wire::{ Access , Call , Failure , Input };
+
+/// How many files go in one step. Others can save in between.
+const AT_ONCE: usize = 100;
+
+/// Leaves out what this caller cannot open.
+fn if_open<T>( found: Result<T> ) -> Result<Option<T>> {
+	match found {
+		Ok( found ) => Ok( Some( found ) ) ,
+		Err( error ) if error.is::<Failure>() => Ok( None ) ,
+		Err( error ) => Err( error ) ,
+	}
+}
+
+fn find_gone( tx: &Tx , from: &From<'_> , id: Uuid , want: Access ) -> Result<( Holder , Record )> {
+	let record = find( tx , id )?.filter( |one| one.gone.is_some() && one.copy_of.is_none() );
+	let record = record.ok_or_else( Failure::no_file )?;
+	let place = ( record.collection , record.doc );
+	let holder = Holder::of( tx , &from.instance , from.reach , place , want )?;
+	Ok( ( holder.ok_or_else( Failure::no_file )? , record ) )
+}
+
+impl Attached {
+	/// Gives the deleted files of a collection, the last deleted first.
+	pub( super ) fn trash( self: &Arc<Self> , call: &mut Call , input: &Input ) -> Result<Json> {
+		let from = self.from( call )?;
+		let collection = collection( from.reach , &from.instance , input , Access::Read )?;
+		let prefix = Due::File.prefix( collection.id );
+		let mut before = read_cursor( input , &prefix )?;
+		from.instance.database.view( |tx| {
+			let mut items = Vec::new();
+			loop {
+				let found = tx.places_back( TO_DELETE , &prefix , before.as_deref() , STEP )?;
+				let is_end = found.len() < STEP;
+				for place in found {
+					let id = Uuid::from_slice( &place[ prefix.len() + 8.. ] )?;
+					before = Some( place );
+					let look = || {
+						let ( holder , record ) = find_gone( tx , &from , id , Access::Read )?;
+						let files = Self::keys_to_show( tx , &from , &holder )?;
+						let shown =
+							self.show( tx , &from , &holder , files.as_ref() , ( id , &record ) )?;
+						Ok( ( shown , record.gone.context( "it is in the trash" )? ) )
+					};
+					if let Some( ( Json::Object( mut shown ) , gone ) ) = if_open( look() )? {
+						let until = gone.at + collection.keep.in_trash();
+						shown.insert(
+							"deleted".to_owned() ,
+							show_gone( gone.at , Some( gone.by ) , until ) ,
+						);
+						let shown = Json::Object( shown );
+						call.hold( &shown , shown.texts() as u64 )?;
+						items.push( shown );
+					}
+				}
+				if is_end || items.len() >= STEP {
+					let next = before.filter( |_| !is_end );
+					let next =
+						next.map( |place| write_cursor( &place , &prefix ) ).unwrap_or_default();
+					return Ok( Json::object( [
+						( "items" , Json::List( items ) ) ,
+						( "next" , next.into() ) ,
+					] ) );
+				}
+			}
+		} )
+	}
+
+	/// Brings a file back, with its small copies.
+	pub( super ) fn restore( self: &Arc<Self> , call: &mut Call , input: &Input ) -> Result<Json> {
+		let ( from , id ) = ( self.from( call )? , read_id( input , "file" )? );
+		let work = |tx: &WriteTx| {
+			let ( _ , record ) = find_gone( tx , &from , id , Access::Write )?;
+			mark( tx , id , &record , None )
+		};
+		let answer = |(): &()| Json::object( [ ( "id" , id.into() ) ] );
+		self.change( call , &from , work , answer ).map( |( () , json )| json )
+	}
+
+	/// Deletes files of the trash for good, one or all of a collection.
+	pub( super ) fn purge( self: &Arc<Self> , call: &mut Call , input: &Input ) -> Result<Json> {
+		let from = self.from( call )?;
+		let is_all = input.flag( "all" )?;
+		if is_all && input.value( "file" ).is_some() {
+			return Err( Failure::bad_input( "file" , "Send either file or all." ).into() );
+		}
+		let work = |tx: &WriteTx| {
+			if !is_all {
+				let id = read_id( input , "file" )?;
+				let ( _ , record ) = find_gone( tx , &from , id , Access::Write )?;
+				return Ok( ( remove( tx , id , &record )? , 1_u64 ) );
+			}
+			let collection = collection( from.reach , &from.instance , input , Access::Write )?;
+			let ( mut gone , mut count ) = ( Vec::new() , 0 );
+			for id in Due::File.until( tx , collection.id , Timestamp::MAX , usize::MAX )? {
+				if let Some( ( _ , record ) ) = if_open( find_gone( tx , &from , id , Access::Write ) )? {
+					gone.extend( remove( tx , id , &record )? );
+					count += 1;
+				}
+			}
+			Ok( ( gone , count ) )
+		};
+		let answer = |( _ , count ): &( Vec<Uuid> , u64 )| Json::object( [ ( "purged" , ( *count ).into() ) ] );
+		let ( ( gone , _ ) , answer ) = self.change( call , &from , work , answer )?;
+		unlink( &self.settings.data_dir , from.instance.id , &gone );
+		Ok( answer )
+	}
+
+	/// Deletes for good what was deleted until `end`, whoever's it is.
+	///
+	/// # Errors
+	///
+	/// Those of the disk.
+	pub( crate ) fn empty_trash(
+		&self ,
+		instance: &Instance ,
+		collection: &Collection ,
+		end: Timestamp ,
+	) -> Result<()> {
+		loop {
+			let turn = instance.database.turn( Asker::HOST , LONGEST_WAIT );
+			let _turn = turn.ok_or_else( Failure::no_room )?;
+			let ( gone , count ) = instance.database.update( |tx| {
+				let files = Due::File.until( tx , collection.id , end , AT_ONCE )?;
+				let mut gone = Vec::new();
+				for id in &files {
+					let record =
+						find( tx , *id )?.context( "the trash has a file that is not there" )?;
+					gone.extend( remove( tx , *id , &record )? );
+				}
+				Ok( ( gone , files.len() ) )
+			} )?;
+			unlink( &self.settings.data_dir , instance.id , &gone );
+			if count < AT_ONCE {
+				return Ok( () );
+			}
+		}
+	}
+}

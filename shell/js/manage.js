@@ -9,6 +9,7 @@ const Manage = {
 		"/_host/jobs": () => JobList,
 		"/_host/usage": () => Usage,
 		"/_host/look": () => Look,
+		"/_host/trash": () => Trash,
 	},
 
 	// What the next screen says first, such as that something was saved.

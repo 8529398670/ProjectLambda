@@ -209,6 +209,17 @@ impl Failure {
 	}
 
 	#[ must_use ]
+	pub fn gone_for_good() -> Self {
+		Self::new( 410 , "gone_for_good" , "This was deleted for good." )
+	}
+
+	/// For something of the owner's that has to be asked first.
+	#[ must_use ]
+	pub fn not_sure( message: &str ) -> Self {
+		Self::new( 409 , "not_sure" , message )
+	}
+
+	#[ must_use ]
 	pub fn id_taken() -> Self {
 		Self::new( 409 , "id_taken" , "There is already a doc with this ID." )
 	}

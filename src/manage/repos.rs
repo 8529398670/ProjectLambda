@@ -108,10 +108,31 @@ impl Manage {
 		Ok( answer( self.engine.change_repos( &changes.collect::<Vec<_>>() )?.err() ) )
 	}
 
-	/// Takes one out of the settings. Its pages and lambdas end, and their data stays.
+	/// Takes one out of the settings. Its pages and lambdas end, and their data stays. It can
+	/// come back.
 	pub( super ) fn remove_repo( &self , _: &Call , input: &Input ) -> Result<Json> {
 		let repo = self.repo( input )?;
-		Ok( answer( self.engine.change_repos( &[ ( &[ "repos" , &repo.name ] , None ) ] )?.err() ) )
+		let mut settings = Vec::new();
+		let mut add = |key: &str , value: &str , is_text| {
+			settings.push( ( key.to_owned() , value.to_owned() , is_text ) );
+		};
+		match &repo.source {
+			Source::Git { address , .. } => add( "address" , address , true ) ,
+			Source::Folder( folder ) => add( "folder" , &folder.display().to_string() , true ) ,
+		}
+		for name in SECRETS {
+			if let Some( secret ) = secret( &repo , name ) {
+				add( name , secret.reveal() , true );
+			}
+		}
+		add( "check_every" , &format!( "{}s" , repo.check_every.as_secs() ) , false );
+		// First, so that a stop in between loses nothing.
+		let noted = self.keeping.note_repo( &repo.name , settings )?;
+		let problem = self.engine.change_repos( &[ ( &[ "repos" , &repo.name ] , None ) ] )?.err();
+		if problem.is_some() {
+			self.keeping.forget( noted )?;
+		}
+		Ok( answer( problem ) )
 	}
 
 	/// The one verb that gives a token or a secret as it is.

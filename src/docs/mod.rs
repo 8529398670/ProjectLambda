@@ -1,5 +1,6 @@
 //! The docs of the collections: reading them, changing them, and who may do that.
 
+mod copies;
 mod fields;
 mod holder;
 pub mod paths;
@@ -10,10 +11,13 @@ mod reader;
 mod sealed;
 #[ cfg( test ) ]
 mod tests;
+mod trash;
 mod write;
 
+pub( crate ) use copies::size_of_copies;
 pub( crate ) use holder::{ FilesKeys , Holder };
 pub( crate ) use sealed::read_bytes;
+pub( crate ) use trash::{ Due , read_cursor , show_gone , write_cursor };
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -27,6 +31,7 @@ use serde::{ Deserialize , Serialize };
 
 use self::fields::CHANGES;
 use self::sealed::Sealed;
+use self::trash::Gone;
 use crate::attached;
 use crate::collections::{ Collection , Encryption };
 use crate::disk::Space;
@@ -35,7 +40,7 @@ use crate::indexes::Memory;
 use crate::json::{ Json , NO_ROOM , Object };
 use crate::people::{ Instance , People };
 use crate::room::{ Held , Turns };
-use crate::store::{ DOC_BODY , DOC_CHANGES , DOC_IDS , DOC_INDEX , DOC_META , Tx };
+use crate::store::{ DOC_BODY , DOC_CHANGES , DOC_IDS , DOC_INDEX , DOC_META , TO_DELETE , Tx };
 use crate::wire::{ Access , Call , Failure , Input , Kind , Limits , Reach , Registry , Verb };
 
 /// How deep objects and lists can be inside each other in a doc, with `data`
@@ -84,8 +89,14 @@ struct Meta {
 	changed_at: Timestamp ,
 	/// The action that changed it last.
 	action: Uuid ,
-	/// A deleted doc keeps its place, so that its ID is not used again.
-	deleted: bool ,
+	/// Whose change that was.
+	by: Uuid ,
+	/// Since when its states are joined and none of them was kept.
+	joined_at: Timestamp ,
+	/// Whether it is deleted. Its record stays, so that every device can see that.
+	gone: Option<Gone> ,
+	/// When it deletes itself, if someone chose a time.
+	delete_at: Option<Timestamp> ,
 	/// The doc's own key, wrapped, in Base64url.
 	key: String ,
 	/// Only for an end-to-end doc. Its key is wrapped for its account and not for the
@@ -108,9 +119,10 @@ impl Clock {
 
 /// Decides whether an account may read or change a doc. Every verb asks here, and
 /// nowhere else.
-fn may( account: Uuid , doc: &Meta , want: Access ) -> bool {
+fn may( account: Uuid , collection: &Collection , doc: &Meta , want: Access ) -> bool {
+	let is_there = doc.gone.is_none() && !doc.is_over( &collection.keep );
 	match want {
-		Access::Read | Access::Write => !doc.deleted && is_own( account , doc ) ,
+		Access::Read | Access::Write => is_there && is_own( account , doc ) ,
 	}
 }
 
@@ -157,7 +169,7 @@ impl Docs {
 			let ( mut count , mut after ) = ( 0 , None::<Vec<u8>> );
 			loop {
 				let part = tx.list::<Meta>( DOC_META , prefix , after.as_deref() , AT_ONCE )?;
-				count += part.iter().filter( |( _ , meta )| !meta.deleted ).count() as u64;
+				count += part.iter().filter( |( _ , meta )| meta.gone.is_none() ).count() as u64;
 				if part.len() < AT_ONCE {
 					return Ok( ( count , bytes ) );
 				}
@@ -166,7 +178,16 @@ impl Docs {
 		} )
 	}
 
-	/// Removes a collection with every doc and file in it.
+	/// How much the old copies of a collection take, and those of its deleted docs, in bytes.
+	///
+	/// # Errors
+	///
+	/// Those of the disk.
+	pub( crate ) fn size_of_old( instance: &Instance , collection: Uuid ) -> Result<( u64 , u64 )> {
+		instance.database.view( |tx| trash::size_of_old( tx , collection ) )
+	}
+
+	/// Puts a collection out of reach, with every doc and file in it.
 	///
 	/// # Errors
 	///
@@ -175,20 +196,32 @@ impl Docs {
 		&self ,
 		instance: &Instance ,
 		collection: &Collection ,
+		now: Timestamp ,
 	) -> Result<()> {
-		let prefix = collection.id.as_bytes();
-		let gone = instance.collections.remove( collection , &instance.database , |tx| {
+		instance.collections.remove( collection , &instance.database , now )?;
+		self.indexes.hold().forget( collection.stamp );
+		Ok( () )
+	}
+
+	/// Deletes a removed collection for good, with every doc and file in it.
+	///
+	/// # Errors
+	///
+	/// Those of the disk.
+	pub( crate ) fn purge_collection( &self , instance: &Instance , collection: Uuid ) -> Result<()> {
+		let prefix = collection.as_bytes();
+		let gone = instance.collections.purge( collection , &instance.database , |tx| {
+			copies::remove_all( tx , prefix )?;
 			for ( _ , meta ) in tx.list::<Meta>( DOC_META , prefix , None , usize::MAX )? {
 				if let Some( permit ) = permits::permit_of( &meta ) {
 					permits::release( tx , permit )?;
 				}
 			}
-			for bucket in [ DOC_META , DOC_BODY , DOC_IDS , DOC_INDEX , DOC_CHANGES ] {
+			for bucket in [ DOC_META , DOC_BODY , DOC_IDS , DOC_INDEX , DOC_CHANGES , TO_DELETE ] {
 				tx.delete_all( bucket , prefix )?;
 			}
-			attached::remove_of_collection( tx , collection.id )
+			attached::remove_of_collection( tx , collection )
 		} )?;
-		self.indexes.hold().forget( collection.stamp );
 		attached::unlink( &self.settings.data_dir , instance.id , &gone );
 		Ok( () )
 	}
@@ -206,8 +239,13 @@ impl Docs {
 		add( "docs.list" , false , Self::list );
 		add( "docs.query" , false , Self::query );
 		add( "docs.batch" , true , Self::batch );
+		add( "docs.trash" , false , Self::trash );
+		add( "docs.restore" , true , Self::restore );
+		add( "docs.purge" , true , Self::purge );
 		for ( name , changes , run ) in [
 			( "docs.changes" , false , Self::changes as fn( &Self , &Call , &Input ) -> Result<Json> ) ,
+			( "docs.copies" , false , Self::copies ) ,
+			( "docs.go_back" , true , Self::go_back ) ,
 			( "collections.sign_mode" , true , Self::sign_mode ) ,
 		] {
 			let docs = Arc::clone( &docs );

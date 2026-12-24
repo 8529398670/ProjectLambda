@@ -4,6 +4,7 @@
 mod info;
 mod record;
 mod stream;
+mod trash;
 
 use std::collections::{ BTreeMap , BTreeSet , HashSet };
 use std::fs::{ self , File , OpenOptions };
@@ -21,12 +22,12 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use jiff::Timestamp;
 
 use self::info::{ COPIES , Info };
-use self::record::{ Record , add , find , folder_of , of_doc , remove , save };
+use self::record::{ Gone , Record , add , find , folder_of , mark , of_doc , remove , save };
 pub( crate ) use self::record::{ remove_of_collection , remove_of_doc , sizes , unlink };
 use self::stream::read_sealed;
 pub use self::stream::{ FileReader , FileWriter };
 use crate::disk::{ Space , Stage };
-use crate::docs::{ FilesKeys , Holder , read_bytes };
+use crate::docs::{ FilesKeys , Holder , read_bytes , size_of_copies };
 use crate::encryption::{
 	BODY_GROWS , FileKey , Uuid , WRAPPED_KEY_SIZE , hash_piece , open_file_info , seal_file_info ,
 	unwrap_file_key , wrap_file_key ,
@@ -113,7 +114,7 @@ impl Attached {
 		// Lambdas send the whole contents at once.
 		const PAGE: &[ Kind ] = &[ Kind::Page ];
 		type Run = fn( &Arc<Attached> , &mut Call , &Input ) -> Result<Json>;
-		let verbs: [ ( _ , _ , _ , Run ); 10 ] = [
+		let verbs: [ ( _ , _ , _ , Run ); 13 ] = [
 			( "files.start" , BOTH , true , Self::start ) ,
 			( "files.send" , PAGE , true , Self::send ) ,
 			( "files.arrived" , PAGE , false , Self::arrived ) ,
@@ -124,6 +125,9 @@ impl Attached {
 			( "files.list" , BOTH , false , Self::list ) ,
 			( "files.rename" , BOTH , true , Self::rename ) ,
 			( "files.delete" , BOTH , true , Self::delete ) ,
+			( "files.trash" , BOTH , false , Self::trash ) ,
+			( "files.restore" , BOTH , true , Self::restore ) ,
+			( "files.purge" , BOTH , true , Self::purge ) ,
 		];
 		for ( name , callers , changes , run ) in verbs {
 			let attached = Arc::clone( &self );
@@ -178,7 +182,7 @@ impl Attached {
 			return Ok( None );
 		}
 		let files = size_without( tx , reach.account , Some( but ) )?;
-		let used = files + size_of_jobs( tx , reach.account )?;
+		let used = files + size_of_jobs( tx , reach.account )? + size_of_copies( tx , reach.account )?;
 		Ok( Some( self.settings.storage.saturating_sub( used ) ) )
 	}
 
@@ -304,6 +308,7 @@ impl Attached {
 			touched_at: now ,
 			copy_of: None ,
 			copies: BTreeMap::new() ,
+			gone: None ,
 		}
 	}
 
@@ -335,7 +340,8 @@ impl Attached {
 		want: Access ,
 		is_done: bool ,
 	) -> Result<( Holder , Record )> {
-		let record = find( tx , id )?.filter( |record| record.is_done == is_done );
+		let record =
+			find( tx , id )?.filter( |record| record.is_done == is_done && record.gone.is_none() );
 		let record = record.ok_or_else( Failure::no_file )?;
 		let place = ( record.collection , record.doc );
 		let holder = Holder::of( tx , &from.instance , from.reach , place , want )?;
@@ -474,9 +480,18 @@ impl Attached {
 
 	fn remove( &self , call: &Call , input: &Input , is_done: bool ) -> Result<Json> {
 		let ( from , id ) = ( self.from( call )? , read_id( input , "file" )? );
+		let for_good = input.flag( "for_good" )?;
 		let work = |tx: &WriteTx| {
-			let ( _ , record ) = Self::find( tx , &from , id , Access::Write , is_done )?;
-			remove( tx , id , &record )
+			let ( holder , record ) = Self::find( tx , &from , id , Access::Write , is_done )?;
+			// A small copy can be made again.
+			if !is_done
+				|| for_good || record.copy_of.is_some()
+				|| holder.collection.keep.is_throwaway
+			{
+				return remove( tx , id , &record );
+			}
+			let gone = Gone { at: Timestamp::now() , by: from.reach.account };
+			mark( tx , id , &record , Some( gone ) ).map( |()| Vec::new() )
 		};
 		let ( gone , answer ) =
 			self.change( call , &from , work , |_| Json::object( [ ( "id" , id.into() ) ] ) )?;
@@ -559,7 +574,10 @@ impl Attached {
 					after = Some( id );
 					let record =
 						find( tx , id )?.context( "a doc has a file that is not there" )?;
-					if record.is_done != is_done || record.copy_of.is_some() {
+					if record.is_done != is_done
+						|| record.copy_of.is_some()
+						|| record.gone.is_some()
+					{
 						continue;
 					}
 					let shown =
@@ -744,7 +762,8 @@ fn complete( tx: &WriteTx , id: Uuid , record: &mut Record ) -> Result<Vec<Uuid>
 	( record.is_done , record.touched_at ) = ( true , Timestamp::now() );
 	record.arrived.clear();
 	if let Some( ( original , name ) ) = &record.copy_of {
-		let mut found = find( tx , *original )?.ok_or_else( Failure::no_file )?;
+		let found = find( tx , *original )?.filter( |found| found.gone.is_none() );
+		let mut found = found.ok_or_else( Failure::no_file )?;
 		if let Some( old ) = found.copies.insert( name.clone() , id )
 			&& let Some( old_record ) = find( tx , old )?
 		{
@@ -764,6 +783,7 @@ fn check_original( tx: &Tx , record: &Record ) -> Result<()> {
 	let found = find( tx , *original )?.filter( |found| {
 		( found.collection , found.doc ) == ( record.collection , record.doc )
 			&& found.copy_of.is_none()
+			&& found.gone.is_none()
 	} );
 	found.map( |_| () ).ok_or_else( || Failure::no_file().into() )
 }

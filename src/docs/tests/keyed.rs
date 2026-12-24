@@ -308,11 +308,11 @@ fn changes_of_a_lambda() {
 	};
 	let before = kept();
 	docs.send( "docs.delete" , json!( { "id": "new" } ) ).unwrap();
-	// What was in it stays, so that it can come back.
-	assert_eq!( kept() , before );
-	assert_eq!( docs.permits() , [ 3 ] );
+	assert!( kept() < before );
+	// The state before is an old copy now, which needs it too.
+	assert_eq!( docs.permits() , [ 4 ] );
 	docs.put( "a" , A , 4 , &json!( { "n": 10 } ) );
-	assert_eq!( docs.permits() , [ 2 ] );
+	assert_eq!( docs.permits() , [ 3 ] );
 	let b = json!( { "collection": "cards" , "ids": [ "a" , "b" ] } );
 	assert!( docs.shell.host.send( "docs.get" , &b ).unwrap().get( "permits" ).is_none() );
 	let batch = json!( { "changes": [
@@ -321,6 +321,9 @@ fn changes_of_a_lambda() {
 	] } );
 	let failure = docs.send( "docs.batch" , batch ).unwrap_err();
 	assert_eq!( ( &*failure.code , &failure.details[ "index" ] ) , ( "not_allowed" , &Json::from( 1 ) ) );
+	assert_eq!( docs.permits() , [ 3 ] );
+	// Nothing is left of the other one, so it needs none.
+	docs.shell.host.send( "docs.purge" , &json!( { "collection": "cards" , "id": "new" } ) ).unwrap();
 	assert_eq!( docs.permits() , [ 2 ] );
 	let tx = |tx: &Tx| find( tx , &docs.shell.host.instance , docs.shell.cards , "a" );
 	let ( _ , meta ) = docs.shell.host.instance.database.view( tx ).unwrap().unwrap();

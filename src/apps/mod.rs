@@ -14,15 +14,17 @@ use std::path::{ Path , PathBuf };
 use std::sync::{ Arc , Mutex , PoisonError , RwLock };
 
 use anyhow::{ Context as _ , Result };
+use jiff::Timestamp;
 use serde::{ Deserialize , Serialize };
 
 use crate::disk::{ write_new , write_over };
 use crate::encryption::Uuid;
 use crate::json::Json;
+use crate::keeping::{ Removed , What };
 use crate::log;
 use crate::people::People;
 use crate::pieces::{ Piece , PieceKind , Pieces , Trial };
-use crate::store::{ APPS , private_folder };
+use crate::store::{ APPS , REMOVED , private_folder };
 use crate::wire::{ Failure , Site };
 use crate::yaml::Problem;
 
@@ -372,7 +374,8 @@ impl Apps {
 		self.save( &fs::read_to_string( &old )? , Goal::Change { id , was } )
 	}
 
-	/// Removes an app. What its pages have saved stays, because another app may use it.
+	/// Takes an app away. It can come back. What its pages have saved stays, because another app
+	/// may use it.
 	///
 	/// # Errors
 	///
@@ -381,15 +384,52 @@ impl Apps {
 	/// # Panics
 	///
 	/// As `add`.
-	pub fn remove( &self , id: Uuid ) -> Result<()> {
+	pub fn remove( &self , id: Uuid , now: Timestamp ) -> Result<()> {
 		let mut left_out = self.adding.lock().unwrap_or_else( PoisonError::into_inner );
+		let name = self.by_id( id ).map( |app| app.name.clone() );
 		self.people.database().update( |tx| {
-			tx.get::<Record>( APPS , id.as_bytes() )?.ok_or_else( no_app )?;
-			tx.delete( APPS , id.as_bytes() )
+			let record: Option<Record> = tx.get( APPS , id.as_bytes() )?;
+			let Record { slug } = record.ok_or_else( no_app )?;
+			tx.delete( APPS , id.as_bytes() )?;
+			let what = What::App { slug: slug.clone() };
+			Removed { name: name.unwrap_or( slug ) , at: now , what }.put( tx , id )
 		} )?;
 		left_out.remove( &id );
 		self.all.write().expect( "nothing panics with this lock" ).retain( |_ , app| app.id != id );
-		self.people.move_app( id , None )?;
+		self.people.move_app( id , None )
+	}
+
+	/// Brings a removed app back. The inner error says why it cannot.
+	///
+	/// # Errors
+	///
+	/// Those of the disk.
+	pub fn bring_back( &self , id: Uuid , slug: &str ) -> Result<Result<() , String>> {
+		let one_at_a_time = self.adding.lock().unwrap_or_else( PoisonError::into_inner );
+		let text = fs::read_to_string( file_of( &self.folder , id ) )?;
+		if let Err( problems ) = self.parse( &text , Some( id ) ) {
+			return Ok( Err( lines( &problems ) ) );
+		}
+		let database = self.people.database();
+		let all = database.view( |tx| tx.all::<Record>( APPS ) )?;
+		if all.iter().any( |( _ , record )| record.slug == slug ) {
+			return Ok( Err( format!( "another app has the slug {slug}" ) ) );
+		}
+		database.update( |tx| {
+			tx.put( APPS , id.as_bytes() , &Record { slug: slug.to_owned() } )?;
+			tx.delete( REMOVED , id.as_bytes() )
+		} )?;
+		drop( one_at_a_time );
+		self.read_missing().map( Ok )
+	}
+
+	/// Deletes a removed app for good.
+	///
+	/// # Errors
+	///
+	/// Those of the disk.
+	pub fn purge( &self , id: Uuid ) -> Result<()> {
+		self.people.database().update( |tx| tx.delete( REMOVED , id.as_bytes() ) )?;
 		if let Err( error ) = fs::remove_dir_all( self.folder.join( id.to_string() ) ) {
 			log!( "[error] the folder of an app that is gone is still there: {error}" );
 		}
@@ -534,7 +574,6 @@ impl Apps {
 	}
 }
 
-/// The slugs of the apps that have an address of their own, by the address.
 /// The file of an app from before its last change, beside the one of now.
 fn before( file: &Path ) -> PathBuf {
 	file.with_extension( "yaml.before" )
@@ -544,6 +583,7 @@ fn no_app() -> Failure {
 	Failure::not_found( "There is no such app." )
 }
 
+/// The slugs of the apps that have an address of their own, by the address.
 fn addresses_of( all: &BTreeMap<String , Arc<App>> ) -> BTreeMap<String , String> {
 	let own = |app: &Arc<App>| Some( ( app.address.clone()? , app.slug.clone() ) );
 	all.values().filter_map( own ).collect()

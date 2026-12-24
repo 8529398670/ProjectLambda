@@ -27,12 +27,13 @@ const FONTS_PREFIX: &str = "/_host/lib/vendor/fonts/";
 const FILES_PREFIX: &str = "/_host/files/";
 
 /// The shell's own addresses under /_host/.
-const SHELL_PAGES: [ &str; 12 ] = [
+const SHELL_PAGES: [ &str; 13 ] = [
 	"/_host/sign-in" ,
 	"/_host/pass" ,
 	"/_host/setup" ,
 	"/_host/account" ,
 	"/_host/attention" ,
+	"/_host/trash" ,
 	"/_host/apps" ,
 	"/_host/collections" ,
 	"/_host/repos" ,
@@ -42,7 +43,7 @@ const SHELL_PAGES: [ &str; 12 ] = [
 	"/_host/look" ,
 ];
 /// Those of them that an app's own address has too.
-const SHELL_PAGES_OF_AN_APP: [ &str; 2 ] = [ "/_host/sign-in" , "/_host/pass" ];
+const SHELL_PAGES_OF_AN_APP: [ &str; 3 ] = [ "/_host/sign-in" , "/_host/pass" , "/_host/trash" ];
 
 pub fn kind_of<'a>( path: &'a str , site: &Site ) -> PathKind<'a> {
 	let pages: &[ &str ] = if site.app.is_some() { &SHELL_PAGES_OF_AN_APP } else { &SHELL_PAGES };

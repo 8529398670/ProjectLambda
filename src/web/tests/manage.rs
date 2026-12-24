@@ -200,6 +200,55 @@ fn collections_change_and_go() {
 	owner.get( "apps.remove" , &json!( { "id": app } ) );
 	assert_eq!( find( "cards" )[ "used_by" ] , json!( [] ) );
 	owner.get( "collections.remove" , &place( &cards ) );
+	assert_eq!( owner.code( "collections.count" , &place( &cards ) ) , "not_found" );
+
+	// All of it can come back.
+	let removed = || {
+		let mut all = owner.get( "trash.list" , &json!( {} ) );
+		all[ "items" ].take().as_array().unwrap().clone()
+	};
+	let named = |one: &Value| format!( "{} {}" , one[ "kind" ] , one[ "name" ] ).replace( '"' , "" );
+	let mut names: Vec<_> = removed().iter().map( named ).collect();
+	names.sort();
+	assert_eq!( names , [ "app Test" , "collection cards" , "collection more" ] );
+	for one in removed() {
+		let done = owner.get( "trash.restore" , &json!( { "id": one[ "id" ] } ) );
+		assert_eq!( done , json!( { "problem": null } ) , "{one}" );
+	}
+	assert_eq!( removed() , [ Value::Null; 0 ] );
+	assert_eq!( owner.get( "collections.count" , &place( &find( "cards" ) ) )[ "docs" ] , 2 );
+	let key = owner.key_of( "/test" );
+	let found = owner.page( &key , "docs.query" , &query );
+	assert_eq!( found[ "result" ][ "items" ].as_array().unwrap().len() , 1 , "{found}" );
+
+	// Nothing old is kept where everything is thrown away, so that is asked first.
+	let cards = find( "cards" );
+	let delete = json!( { "collection": "cards" , "id": "a" } );
+	assert_eq!( owner.page( &key , "docs.delete" , &delete )[ "error" ] , Value::Null );
+	let size = || {
+		let now = owner.get( "collections.count" , &place( &cards ) );
+		( now[ "copy_bytes" ].as_u64().unwrap() , now[ "trash_bytes" ].as_u64().unwrap() )
+	};
+	assert!( size().1 > 0 );
+	owner.get( "trash.shorten" , &json!( { "trash": true } ) );
+	assert_eq!( size() , ( 0 , 0 ) );
+	assert_eq!( owner.code( "trash.shorten" , &json!( {} ) ) , "bad_input" );
+	let mut input = place( &cards );
+	input[ "text" ] = cards[ "text" ].clone();
+	input[ "base" ] = cards[ "text" ].clone();
+	input[ "changes" ] = json!( [
+		{ "path": [ "delete_after" ] , "value": "1d" } , { "path": [ "throwaway" ] , "value": true } ,
+	] );
+	assert_eq!( owner.code( "collections.save" , &input ) , "not_sure" );
+	input[ "is_sure" ] = true.into();
+	assert_eq!( owner.get( "collections.save" , &input )[ "problems" ] , json!( [] ) );
+
+	owner.get( "apps.remove" , &json!( { "id": app } ) );
+	owner.get( "collections.remove" , &place( &cards ) );
+	for one in removed() {
+		owner.get( "trash.purge" , &json!( { "id": one[ "id" ] } ) );
+		assert_eq!( owner.code( "trash.restore" , &json!( { "id": one[ "id" ] } ) ) , "not_found" );
+	}
 	let instance = host.people.instance( id.as_str().unwrap().parse().unwrap() ).unwrap();
 	for bucket in [ crate::store::DOC_META , crate::store::DOC_IDS , crate::store::DOC_CHANGES ] {
 		let left = instance.database.view( |tx| tx.all::<Value>( bucket ) ).unwrap();
@@ -277,6 +326,17 @@ fn a_token_is_only_shown_when_asked_for() {
 	all.turn();
 	assert_eq!( owner.get( "repos.all" , &json!( {} ) )[ "items" ] , json!( [] ) );
 	assert!( host.apps.pieces().all().is_empty() );
+	// It comes back with its settings.
+	let removed = owner.get( "trash.list" , &json!( {} ) );
+	let one = &removed[ "items" ][ 0 ];
+	assert_eq!( ( &one[ "kind" ] , &one[ "name" ] ) , ( &json!( "repo" ) , &json!( "apps" ) ) );
+	assert!( !removed.to_string().contains( "private" ) , "{removed}" );
+	let back = owner.get( "trash.restore" , &json!( { "id": one[ "id" ] } ) );
+	assert_eq!( back[ "problem" ] , Value::Null );
+	let mut again = owner.get( "repos.all" , &json!( {} ) );
+	assert_eq!( again[ "items" ][ 0 ][ "check_every" ] , 120 , "{again}" );
+	assert_eq!( again[ "items" ].take().as_array().unwrap().len() , 1 );
+	assert_eq!( owner.get( "trash.list" , &json!( {} ) )[ "items" ] , json!( [] ) );
 }
 
 /// Finishes the setup of a host that is there already.

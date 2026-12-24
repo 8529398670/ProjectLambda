@@ -51,6 +51,26 @@ pieces:
   drop: or drop it here
   file_done: "{name} is there"
 
+trash:
+  heading: Trash
+  app: App
+  empty: The trash is empty.
+  no_name: Without a name
+  doc: "{collection} · deleted {time}, stays until {until}"
+  ended: "{collection} · its time was over {time}, stays until {until}"
+  file: "File in {collection} · deleted {time}, stays until {until}"
+  restore: Put back
+  purge: Delete for good
+  all: Empty this trash
+  more: Show more
+  restored: It is back.
+  purged: It is deleted for good.
+  host: Of the host
+  kind_app: "App · removed {time}, stays until {until}"
+  kind_repo: "Repo · removed {time}, stays until {until}"
+  kind_collection: "Collection in {instance} with {docs} docs · removed {time}, stays until {until}"
+  closed: This browser cannot open the docs, so it cannot show them here.
+
 look:
   heading: Look
   body: The colors of every screen and app, on all your devices.
@@ -294,10 +314,10 @@ apps:
   address: An address of its own
   address_help: Only if the app has one, such as https://todo.example.com. The host does not set up the address itself.
   more: Undo and remove
-  remove_help: Removing an app keeps its data, and the app can be added again.
+  remove_help: Removing an app keeps its data. The app can come back from the trash for a while.
   go_back_button: Go back to the version before
   went_back: The version before is back.
-  removed: The app is removed.
+  removed: The app is in the trash.
 
 collections:
   heading: Collections
@@ -321,8 +341,19 @@ collections:
   not_allowed: You did not allow the host to read what is saved here. If the settings below say that it can, the next save asks you.
   end_mode: Take that back
   remove_heading: Remove the collection
-  remove_help: This removes every doc and file in it for good. It works only once no page or lambda uses it.
-  removed: The collection is removed.
+  remove_help: It works only once no page or lambda uses it. Its docs and files go with it, and all of it can come back from the trash for a while.
+  removed: The collection is in the trash.
+  holds_old: "Old copies {copies}, trash {trash}"
+  name_field: Field that names a doc
+  name_field_help: For lists such as the trash. Without one it is title, name or text.
+  keep_trash: How long deleted docs can come back
+  keep_trash_help: "Such as 30d, which is the usual time."
+  delete_after: Docs delete themselves after
+  delete_after_help: "Such as 14d without a change. Without it they stay."
+  throwaway: Keep no old copies and no trash
+  forget_heading: Delete the old copies too?
+  forget_text: From now on nothing old is kept here. The old copies and the trash that are there now are deleted for good.
+  forget_yes: Delete them
 
 repos:
   heading: Repos and releases
@@ -357,8 +388,8 @@ repos:
   secret: Secret of the webhook
   secret_help: "With one, GitHub can tell the host at once about a new commit, at {address}."
   remove_heading: Remove the repo
-  remove_help: Its pages and lambdas end. Their data stays.
-  removed: The repo is removed.
+  remove_help: Its pages and lambdas end. Their data stays. The repo can come back from the trash for a while.
+  removed: The repo is in the trash.
   versions: Versions
   go_back_help: After going back, it stays on that version until it follows new ones again.
   stays_help: New commits leave it alone until it follows them again.
@@ -432,6 +463,16 @@ usage:
   rest: Everything else
   collections: By collection
   collection: "{instance} · {name}: docs {bytes}, files {file_bytes}"
+  old: Trash and old copies
+  trash: "Trash: {bytes}"
+  copies: "Old copies of docs: {bytes}"
+  age: What to delete
+  age_help: Everything goes by itself in time. This is only for when the room is needed sooner.
+  any_age: All of it
+  older: "What is older than {days} days"
+  empty_trash: Empty the trash
+  delete_copies: Delete old copies
+  shortened: It is deleted.
   memory: Memory of lambdas
   memory_used: "{used} of {most}, with {idle} that wait for a call."
   running: Running now

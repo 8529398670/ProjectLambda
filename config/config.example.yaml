@@ -83,6 +83,7 @@ slow_lambdas:               # when the Logs screen says what would make a lambda
 keeping:
   retry_keys: 24h           # how long the host knows the result of a request, so that a repeat does not run again
   uploads: 24h              # how long a file that was not sent to its end is kept, so that a page can go on
+  removed: 30d              # how long a removed collection, app or repo can come back
 disk: 20GB                  # the most that the data folder may take
 images: 8GB                 # how much of it images and the caches of builds may take; the ones in use always stay
 docker:                     # read only by the scripts in docker/
