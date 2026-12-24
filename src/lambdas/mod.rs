@@ -1,13 +1,14 @@
 //! A call of a lambda, from the page or lambda that asks for it to the answer.
 
 mod answer;
+mod check;
 mod keyed;
 #[ cfg( test ) ]
 mod tests;
 
 use std::collections::HashMap;
-use std::sync::Arc;
 use std::sync::atomic::{ AtomicUsize , Ordering };
+use std::sync::{ Arc , Mutex , PoisonError };
 use std::thread;
 use std::time::{ Duration , Instant };
 
@@ -15,6 +16,7 @@ use anyhow::Result;
 use jiff::Timestamp;
 use zeroize::Zeroizing;
 
+pub use self::check::Tester;
 pub use self::keyed::Keyed;
 use crate::apps::Apps;
 use crate::docs::doc_of;
@@ -32,6 +34,9 @@ use crate::wire::{ Call , Failure , Input , Kind , Reach , Registry , Run , Verb
 /// How much of a call's stderr reaches the log: this many bytes and lines.
 const MOST_STDERR: usize = 64_000;
 const MOST_LINES: usize = 1000;
+
+/// How many signs of a line the owner sees when a check fails.
+const LONGEST_LINE: usize = 300;
 
 /// When to try again if too much runs.
 const AFTER_BUSY: Duration = Duration::from_secs( 2 );
@@ -101,17 +106,18 @@ impl Lambdas {
 			return Err( Failure::secret_not_allowed( name ).into() );
 		}
 		let instance = self.people.instance( reach.instance ).ok_or_else( Failure::key_expired )?;
-		let value = instance.secrets.open( name , &reach.name )?;
+		let value = instance
+			.secrets
+			.open( name , |one| self.apps.pieces().is_name_of( one , reach.piece ) )?;
 		Ok( Json::object( [ ( "value" , value.into() ) ] ) )
 	}
 
 	fn call( &self , call: &Call , input: &Input ) -> Result<Json> {
 		let reach = call.reach()?;
 		let written = input.text( "lambda" )?;
-		let name =
-			full_name( written , PieceKind::Lambda , Some( reach.repo() ) ).ok_or_else( || {
-				Failure::bad_input( "lambda" , "lambda must be a name such as lambdas/add-card." )
-			} )?;
+		let name = full_name( written , PieceKind::Lambda , Some( &reach.repo ) ).ok_or_else( || {
+			Failure::bad_input( "lambda" , "lambda must be a name such as lambdas/add-card." )
+		} )?;
 		if !reach.lambdas.contains( &name ) {
 			return Err( Failure::not_listed( written ).into() );
 		}
@@ -119,7 +125,7 @@ impl Lambdas {
 		let lambda = self
 			.apps
 			.pieces()
-			.find( &name , PieceKind::Lambda )
+			.find_in( reach.trial.as_deref() , &name , PieceKind::Lambda )
 			.map_err( |_| Failure::not_found( &format!( "There is no lambda {written}." ) ) )?;
 
 		let longest = Timestamp::now() + LONGEST_CALL;
@@ -132,7 +138,8 @@ impl Lambdas {
 		let asked = Asked {
 			call ,
 			reach ,
-			lambda ,
+			lambda: &lambda ,
+			called: &name ,
 			instance: &instance ,
 			member ,
 			input ,
@@ -140,6 +147,7 @@ impl Lambdas {
 			action_id: above.map_or( call.action_id , |above| above.action_id ) ,
 			ends: ends.into_iter().flatten().fold( longest , Timestamp::min ) ,
 			is_keyed: reach.is_keyed || input.value( "docs" ).is_some() ,
+			said: Mutex::default() ,
 		};
 		let mut tried = 0;
 		loop {
@@ -163,7 +171,7 @@ impl Lambdas {
 	fn run( &self , asked: &Asked<'_> ) -> Result<Json , Ended> {
 		let Asked { call , reach , lambda , instance , ends , .. } = *asked;
 		let ask = Ask {
-			lambda: lambda.id ,
+			what: self.sandboxes.what( lambda ) ,
 			who: Who { account: reach.account , instance: reach.instance , way: Way::Pages } ,
 			is_owner: asked.member.is_owner() ,
 			is_keyed: asked.is_keyed ,
@@ -209,11 +217,18 @@ impl Lambdas {
 		drop( ( key , telling ) );
 		instance.locks.release_all( &ending );
 		drop( lines );
+		let last = stderr.last( &instance.secrets );
 		stderr.write( asked.request_id , &instance.secrets );
 		let read = answer::read( &outcome , &limits , lambda.needs.is_warm ).map_err( |wrong| {
 			if let Some( reason ) = wrong.reason {
 				log!( "[lambda] {} {} {reason}" , asked.request_id , lambda.name );
 				if !asked.is_keyed {
+					let said = last.map_or_else(
+						|| reason.clone() ,
+						|line| format!( "{reason}. It wrote: {line}" ) ,
+					);
+					*asked.said.lock().unwrap_or_else( PoisonError::into_inner ) =
+						format!( "it {said}" );
 					self.logs.host_says( instance , lambda , asked.request_id , &reason );
 				}
 			}
@@ -251,8 +266,14 @@ impl Lambdas {
 		let Asked { reach , lambda , instance , input , .. } = *asked;
 		if reach.run.is_none() {
 			let newest = self.people.account_keys( reach.account )?;
-			let read =
-				Keyed::read( asked.action_id , reach , lambda , instance , newest.as_ref() , input );
+			let read = Keyed::read(
+				asked.action_id ,
+				reach ,
+				( lambda , asked.called ) ,
+				instance ,
+				newest.as_ref() ,
+				input ,
+			);
 			return Ok( read? );
 		}
 		if input.value( "docs" ).is_none() {
@@ -303,6 +324,8 @@ struct Asked<'a> {
 	call: &'a Call ,
 	reach: &'a Reach ,
 	lambda: &'a Arc<Piece> ,
+	/// The name that the caller lists it by.
+	called: &'a str ,
 	instance: &'a Arc<Instance> ,
 	member: Member ,
 	input: &'a Input ,
@@ -311,6 +334,8 @@ struct Asked<'a> {
 	ends: Timestamp ,
 	/// Whether anything in it can come from end-to-end docs.
 	is_keyed: bool ,
+	/// What a check says when it fails.
+	said: Mutex<String> ,
 }
 
 /// Why a run gave no result.
@@ -369,6 +394,8 @@ fn reach_of( asked: &Asked<'_> , keyed: Option<Keyed> , run: Run ) -> Reach {
 		lambdas: lambda.lambdas.clone() ,
 		piece: lambda.id ,
 		name: lambda.name.clone() ,
+		repo: lambda.repo.clone() ,
+		trial: caller.trial.clone() ,
 		secrets: lambda.secrets.clone() ,
 		run: Some( run ) ,
 		is_keyed: asked.is_keyed ,
@@ -389,6 +416,13 @@ impl Stderr {
 		let fits = bytes.len().min( MOST_STDERR - self.kept.len() );
 		self.kept.extend_from_slice( &bytes[ ..fits ] );
 		self.is_cut |= fits < bytes.len();
+	}
+
+	/// The last line of it.
+	fn last( &self , secrets: &Secrets ) -> Option<String> {
+		let text = secrets.hide( &String::from_utf8_lossy( &self.kept ) );
+		let line = text.lines().rev().find( |line| !line.trim().is_empty() )?;
+		Some( line.trim().chars().filter( |sign| !sign.is_control() ).take( LONGEST_LINE ).collect() )
 	}
 
 	/// Copies it to the log, each line with the request's ID in front, so that none can pass

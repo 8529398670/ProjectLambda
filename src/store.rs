@@ -31,6 +31,13 @@ pub const SESSIONS: Bucket = Bucket( "sessions" );
 pub const LINKS: Bucket = Bucket( "links" );
 pub const APPS: Bucket = Bucket( "apps" );
 pub const PIECES: Bucket = Bucket( "pieces" );
+/// The page or lambda that each full name leads to.
+pub const ALIASES: Bucket = Bucket( "aliases" );
+/// By the page or lambda and the version.
+pub const VERSIONS: Bucket = Bucket( "versions" );
+pub const REPOS: Bucket = Bucket( "repos" );
+/// By the UUID of the release.
+pub const RELEASES: Bucket = Bucket( "releases" );
 /// By the number of the version.
 pub const OWNER_LISTS: Bucket = Bucket( "owner_lists" );
 pub const HOLDERS: Bucket = Bucket( "holders" );
@@ -70,7 +77,7 @@ pub const LAMBDA_TIMES: Bucket = Bucket( "lambda_times" );
 pub const IMAGES: Bucket = Bucket( "images" );
 
 /// Every bucket of host.db.
-pub const HOST_BUCKETS: [ Bucket; 13 ] = [
+pub const HOST_BUCKETS: [ Bucket; 17 ] = [
 	PEOPLE ,
 	ACCOUNTS ,
 	INSTANCES ,
@@ -78,6 +85,10 @@ pub const HOST_BUCKETS: [ Bucket; 13 ] = [
 	LINKS ,
 	APPS ,
 	PIECES ,
+	ALIASES ,
+	VERSIONS ,
+	REPOS ,
+	RELEASES ,
 	OWNER_LISTS ,
 	HOLDERS ,
 	ACCOUNT_KEYS ,
@@ -238,6 +249,41 @@ impl Database {
 			tx.commit()?;
 		}
 		Ok( result )
+	}
+}
+
+/// What a check changes in the database of the test instance can be undone.
+impl Database {
+	/// Remembers everything as it is now, also through a stop of the host.
+	///
+	/// # Errors
+	///
+	/// Those of the disk.
+	pub fn remember( &self ) -> Result<()> {
+		let tx = self.file.begin_write()?;
+		tx.persistent_savepoint()?;
+		Ok( tx.commit()? )
+	}
+
+	/// Goes back to what `remember` has seen, and says whether there was something.
+	///
+	/// # Errors
+	///
+	/// Those of the disk.
+	pub fn undo( &self ) -> Result<bool> {
+		let mut tx = self.file.begin_write()?;
+		let saved: Vec<_> = tx.list_persistent_savepoints()?.collect();
+		let Some( first ) = saved.iter().min() else { return Ok( false ) };
+		let savepoint = tx.get_persistent_savepoint( *first )?;
+		tx.restore_savepoint( &savepoint )?;
+		tx.commit()?;
+		drop( savepoint );
+		let tx = self.file.begin_write()?;
+		for id in tx.list_persistent_savepoints()?.collect::<Vec<_>>() {
+			tx.delete_persistent_savepoint( id )?;
+		}
+		tx.commit()?;
+		Ok( true )
 	}
 }
 

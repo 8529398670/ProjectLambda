@@ -26,7 +26,7 @@ if touches '^shell/|^lib/|^src/(web|wire|people|connection|encryption|main\.rs)|
 else
 	! touches '^src/(docs|query|store|room)|^tests/browser/repo/' \
 		|| specs+=( docs query fields sealed keyed readable )
-	! touches '^src/(lambdas|sandboxes|runner|pieces|keys)|^src/web/lambdas' || specs+=( keyed readable todo )
+	! touches '^src/(lambdas|sandboxes|runner|pieces|releases|repos|keys)|^src/web/lambdas' || specs+=( keyed readable todo )
 	! touches '^src/outside/hosts' || specs+=( outside )
 	! touches '^src/apps|^src/pieces' || specs+=( owner )
 	! touches '^test-apps/' || specs+=( todo )
@@ -44,7 +44,7 @@ parts=()
 ! touches '^crates/(runner|guest|link)/|^docker/(runner|builder)' || parts+=( builds )
 ! touches '^src/(runner|sandboxes|lambdas|outside)|^src/web/(listener|lambdas|tests/)|^crates/link/|^tests/browser/repo/lambdas/' \
 	|| parts+=( host )
-! touches '^docker/|^src/outside/|^src/main\.rs$|^tests/(container\.py|sandbox\.sh)$' || parts+=( containers )
+! touches '^docker/|^src/(outside|repos)/|^src/main\.rs$|^tests/(container\.py|sandbox\.sh)$' || parts+=( containers )
 ! touches '^docker/builder/|^src/releases/|^src/runner/firecracker|^tests/(images\.py$|apps/(bad-)?images/)' \
 	|| parts+=( images )
 [ "${#parts[@]}" -eq 0 ] || echo "sandbox ${parts[*]}"

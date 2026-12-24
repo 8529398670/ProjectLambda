@@ -3,9 +3,11 @@
 use std::collections::{ BTreeMap , BTreeSet };
 use std::time::Duration;
 
-use super::PieceKind;
+use super::{ PieceKind , SHARED };
 use crate::config::reader::Reader;
 use crate::config::units::{ DAY , GB , MB };
+use crate::encryption::Uuid;
+use crate::json::{ Json , Object };
 use crate::names;
 use crate::outside::Hosts;
 use crate::wire::Access;
@@ -13,12 +15,9 @@ use crate::yaml::{ self , Problem };
 
 /// Every setting of a page or a lambda that this host does not have yet. Whoever
 /// wrote one counts on it, so it is a mistake and not a warning.
-const NOT_YET: [ &str; 18 ] = [
-	"shared" ,
+const NOT_YET: [ &str; 13 ] = [
 	"browser" ,
 	"wasm" ,
-	"alias" ,
-	"pin" ,
 	"accounts" ,
 	"jobs_only" ,
 	"undo" ,
@@ -29,13 +28,28 @@ const NOT_YET: [ &str; 18 ] = [
 	"wait_for_computer" ,
 	"input" ,
 	"output" ,
-	"health" ,
-	"rebuild" ,
 	"keep_results" ,
 ];
 
 /// The longest a call may take. Cloudflare waits only a little longer.
 pub( crate ) const LONGEST_CALL: Duration = Duration::from_secs( 100 );
+
+/// What only a lambda can have. The defaults of a repo can have it for its lambdas.
+const FOR_LAMBDAS: [ &str; 13 ] = [
+	"secrets" ,
+	"retries" ,
+	"run" ,
+	"memory" ,
+	"cpu" ,
+	"scratch" ,
+	"ready" ,
+	"timeout" ,
+	"health" ,
+	"rebuild" ,
+	"jobs_only" ,
+	"undo" ,
+	"max_run" ,
+];
 
 /// What a page or a lambda says about itself.
 #[ derive( Debug , PartialEq , Eq ) ]
@@ -53,6 +67,17 @@ pub( super ) struct Declared {
 	/// How long what it wrote to the logs is kept.
 	pub keep_logs: Duration ,
 	pub needs: Needs ,
+	/// The full names of the shared folders it uses, such as `tools/shared/dates`, by the last
+	/// part of them.
+	pub shared: BTreeMap<String , String> ,
+	/// A full name in place of the one that its folder gives it.
+	pub alias: Option<String> ,
+	/// The commit it stays on.
+	pub pin: Option<String> ,
+	/// The input for the check of a new version.
+	pub health: Option<Object> ,
+	/// Whether its image is built again every now and then.
+	pub rebuild: bool ,
 }
 
 /// What a lambda says about its sandboxes.
@@ -86,18 +111,26 @@ impl Default for Needs {
 	}
 }
 
-/// Reads the file, and gives the warnings about it too. `repo` is the one it is in,
-/// for the short names of lambdas.
+/// Reads the file, and gives the warnings about it too. `defaults` is the file of the whole
+/// repo, or empty, and `repo` the name of that, for the short names of lambdas.
 ///
 /// # Errors
 ///
 /// With everything that is wrong in the file.
 pub( super ) fn parse(
 	text: &str ,
+	defaults: &str ,
 	kind: PieceKind ,
 	repo: &str ,
-) -> Result<( Declared , Vec<Problem> ) , Vec<Problem>> {
-	let node = yaml::parse( text ).map_err( |problem| vec![ problem ] )?;
+) -> Result<( Declared , Vec<String> ) , Vec<String>> {
+	let show = |problems: Vec<Problem>| -> Vec<String> {
+		problems.iter().map( |one| one.show( "config.yaml" , "config.yaml of the repo" ) ).collect()
+	};
+	let node = yaml::parse( text ).map_err( |problem| show( vec![ problem ] ) )?;
+	let defaults = yaml::parse( defaults )
+		.map_err( |problem| vec![ format!( "config.yaml of the repo: {problem}" ) ] )?;
+	let counts = |key: &str| kind == PieceKind::Lambda || !FOR_LAMBDAS.contains( &key );
+	let node = yaml::with_defaults( node , defaults , counts );
 	let reader = Reader::default();
 	let top = reader.open( "" , Some( &node ) );
 	for ( key , _ ) in top.keys() {
@@ -147,6 +180,37 @@ pub( super ) fn parse(
 		}
 	}
 
+	let mut shared = BTreeMap::new();
+	for ( written , line ) in top.list( SHARED ).unwrap_or_default() {
+		let Some( name ) = name_in( &written , SHARED , Some( repo ) ) else {
+			let message =
+				format!( "shared must hold names such as shared/cards, not {written:?}" );
+			reader.add( Problem { line , message } );
+			continue;
+		};
+		let last = name.rsplit( '/' ).next().unwrap_or_default().to_owned();
+		if let Some( other ) = shared.insert( last , name.clone() ) {
+			let message =
+				format!( "shared has both {other} and {name}, which would be one folder" );
+			reader.add( Problem { line , message } );
+		}
+	}
+	let alias = top.has( "alias" ).then( || top.text( "alias" , "" ) );
+	if let Some( alias ) = &alias
+		&& name_in( alias , kind.parent() , None ).is_none()
+	{
+		let help = format!( "must be a name such as tools/{}/new, not {alias:?}" , kind.parent() );
+		top.wrong( "alias" , &help );
+	}
+	let pin = top.has( "pin" ).then( || top.text( "pin" , "" ).to_ascii_lowercase() );
+	if let Some( pin ) = &pin
+		&& !( ( 7..=64 ).contains( &pin.len() ) && pin.bytes().all( |byte| byte.is_ascii_hexdigit() ) )
+	{
+		top.wrong( "pin" , &format!( "must be at least 7 signs of a commit in quotes, not {pin:?}" ) );
+	}
+	let mut health = None;
+	let rebuild = top.flag( "rebuild" , true );
+
 	let keep_logs = top.duration( "keep_logs" , 30 * DAY , DAY , 3650 * DAY );
 	let mut secrets = BTreeSet::new();
 	let mut retries = 0;
@@ -154,7 +218,7 @@ pub( super ) fn parse(
 	let mut needs = Needs::default();
 	match kind {
 		PieceKind::Page => {
-			for key in [ "secrets" , "retries" ] {
+			for key in [ "secrets" , "retries" , "health" , "rebuild" ] {
 				if top.has( key ) {
 					top.wrong( key , "is only for lambdas" );
 				}
@@ -202,6 +266,12 @@ pub( super ) fn parse(
 					Ready::Auto
 				}
 			};
+			if let Some( node ) = top.node( "health" ) {
+				match node.to_json() {
+					Json::Object( sample ) => health = Some( sample ) ,
+					_ => top.wrong( "health" , "must have keys and values under it, or be {}" ) ,
+				}
+			}
 			timeout =
 				top.duration( "timeout" , LONGEST_CALL , Duration::from_secs( 1 ) , LONGEST_CALL );
 		}
@@ -219,23 +289,37 @@ pub( super ) fn parse(
 				timeout ,
 				keep_logs ,
 				needs ,
+				shared ,
+				alias ,
+				pin ,
+				health ,
+				rebuild ,
 			} ,
-			warnings ,
+			show( warnings ) ,
 		) )
 	} else {
-		Err( problems )
+		Err( show( problems ) )
 	}
 }
 
 /// Reads the name of a page or a lambda, such as `tools/lambdas/add-card`. Without
 /// the repo in front it is one in `repo`, if there is one here.
 pub( crate ) fn full_name( written: &str , kind: PieceKind , repo: Option<&str> ) -> Option<String> {
+	// Something without an alias has only its UUID.
+	if written.parse::<Uuid>().is_ok() {
+		return Some( written.to_owned() );
+	}
+	name_in( written , kind.parent() , repo )
+}
+
+/// The same for any of the folders of a repo.
+fn name_in( written: &str , folder: &str , repo: Option<&str> ) -> Option<String> {
 	let parts: Vec<_> = written.split( '/' ).collect();
 	let ( repo , parent , name ) = match ( parts.as_slice() , repo ) {
 		( &[ repo , parent , name ] , _ ) | ( &[ parent , name ] , Some( repo ) ) => ( repo , parent , name ) ,
 		_ => return None ,
 	};
-	let good = parent == kind.parent() && names::is_plain( repo ) && names::is_plain( name );
+	let good = parent == folder && names::is_plain( repo ) && names::is_plain( name );
 	good.then( || format!( "{repo}/{parent}/{name}" ) )
 }
 
@@ -247,18 +331,19 @@ mod tests {
 	fn good_files() {
 		let text = "lambdas: [lambdas/add, tools/lambdas/send, test/lambdas/add]\n\
                          collections: {cards: write, reports: read}\nother: 1\n";
-		let ( page , warnings ) = parse( text , PieceKind::Page , "test" ).unwrap();
+		let ( page , warnings ) = parse( text , "" , PieceKind::Page , "test" ).unwrap();
 		let lambdas: Vec<_> = page.lambdas.iter().map( String::as_str ).collect();
 		assert_eq!( lambdas , [ "test/lambdas/add" , "tools/lambdas/send" ] );
 		let collections = [ ( "cards" , Access::Write ) , ( "reports" , Access::Read ) ]
 			.map( |( a , b )| ( a.to_owned() , b ) );
 		assert_eq!( page.collections , collections.into() );
-		assert_eq!( warnings.iter().map( |one| one.line ).collect::<Vec<_>>() , [ 3 ] );
+		assert!( warnings.len() == 1 && warnings[ 0 ].starts_with( "config.yaml: line 3: other" ) );
 
-		let ( lambda , _ ) = parse( "run: fresh\ntimeout: 30s" , PieceKind::Lambda , "test" ).unwrap();
+		let ( lambda , _ ) =
+			parse( "run: fresh\ntimeout: 30s" , "" , PieceKind::Lambda , "test" ).unwrap();
 		assert_eq!( lambda.timeout , Duration::from_secs( 30 ) );
 		let text = "run: warm\nmemory: 1GB\ncpu: 2\nscratch: 50MB\nready: never";
-		let ( lambda , warnings ) = parse( text , PieceKind::Lambda , "test" ).unwrap();
+		let ( lambda , warnings ) = parse( text , "" , PieceKind::Lambda , "test" ).unwrap();
 		let want = Needs {
 			is_warm: true ,
 			memory: Some( GB ) ,
@@ -268,7 +353,7 @@ mod tests {
 		};
 		assert_eq!( ( lambda.needs , warnings.len() ) , ( want , 0 ) );
 		let text = "lambdas: [lambdas/add]\nsecrets: [mail_password]\nretries: 3";
-		let ( lambda , warnings ) = parse( text , PieceKind::Lambda , "test" ).unwrap();
+		let ( lambda , warnings ) = parse( text , "" , PieceKind::Lambda , "test" ).unwrap();
 		assert!(
 			lambda.lambdas.contains( "test/lambdas/add" )
 				&& lambda.secrets.contains( "mail_password" )
@@ -276,10 +361,10 @@ mod tests {
 		assert_eq!( ( lambda.retries , warnings.len() ) , ( 3 , 0 ) );
 		for kind in [ PieceKind::Page , PieceKind::Lambda ] {
 			let ( piece , warnings ) =
-				parse( "allowed_hosts: ['*.example.com']" , kind , "test" ).unwrap();
+				parse( "allowed_hosts: ['*.example.com']" , "" , kind , "test" ).unwrap();
 			assert!( piece.allowed_hosts.have( "a.example.com" , 443 ) && warnings.is_empty() );
 		}
-		let ( empty , warnings ) = parse( "" , PieceKind::Lambda , "test" ).unwrap();
+		let ( empty , warnings ) = parse( "" , "" , PieceKind::Lambda , "test" ).unwrap();
 		assert_eq!( ( empty.timeout , warnings.len() ) , ( LONGEST_CALL , 0 ) );
 		assert_eq!( empty.needs , Needs::default() );
 	}
@@ -296,7 +381,14 @@ mod tests {
 			( Page , "lambdas:\n  - lambdas/add\n  - pages/add" , 3 , "not \"pages/add\"" ) ,
 			( Page , "lambdas: [add]" , 1 , "not \"add\"" ) ,
 			( Page , "lambdas: [lambdas/../x]" , 1 , "must hold names" ) ,
-			( Page , "\nshared: [shared/cards]" , 2 , "shared is not supported yet" ) ,
+			( Page , "\nshared: [lambdas/cards]" , 2 , "not \"lambdas/cards\"" ) ,
+			( Page , "shared:\n  - shared/a\n  - other/shared/a" , 3 , "would be one folder" ) ,
+			( Page , "alias: tools/lambdas/a" , 1 , "such as tools/pages/new" ) ,
+			( Page , "health: {}" , 1 , "health is only for lambdas" ) ,
+			( Lambda , "alias: add" , 1 , "such as tools/lambdas/new" ) ,
+			( Lambda , "pin: main" , 1 , "pin must be at least" ) ,
+			( Lambda , "health: 5" , 1 , "health must have keys" ) ,
+			( Lambda , "rebuild: often" , 1 , "rebuild must be" ) ,
 			( Page , "allowed_hosts: example.com" , 1 , "must be a list" ) ,
 			( Page , "allowed_hosts:\n  - example.com\n  - https://a.com" , 3 , "without https://" ) ,
 			( Lambda , "allowed_hosts: [192.168.1.1]" , 1 , "is an address" ) ,
@@ -319,10 +411,47 @@ mod tests {
 			( Lambda , "timeout: 101s" , 1 , "timeout must be from" ) ,
 			( Lambda , "timeout: 0s" , 1 , "timeout must be from" ) ,
 		] {
-			let problems = parse( text , kind , "test" ).unwrap_err();
-			let found =
-				problems.iter().any( |one| one.line == line && one.message.contains( says ) );
+			let problems = parse( text , "" , kind , "test" ).unwrap_err();
+			let start = format!( "config.yaml: line {line}: " );
+			let found = problems.iter().any( |one| one.starts_with( &start ) && one.contains( says ) );
 			assert!( found , "{text}: {problems:?}" );
+		}
+	}
+
+	#[ test ]
+	fn what_belongs_to_releases() {
+		let text = "shared: [shared/cards, tools/shared/dates]\nalias: mail/lambdas/send\n\
+			pin: \"0123abcD\"\nrebuild: false\nhealth: {title: Test, count: 5, code: \"5\", of: [true]}";
+		let ( lambda , warnings ) = parse( text , "" , PieceKind::Lambda , "test" ).unwrap();
+		let shared = [ ( "cards" , "test/shared/cards" ) , ( "dates" , "tools/shared/dates" ) ];
+		assert_eq!( lambda.shared , shared.map( |( a , b )| ( a.to_owned() , b.to_owned() ) ).into() );
+		assert_eq!( lambda.alias.as_deref() , Some( "mail/lambdas/send" ) );
+		assert_eq!( ( lambda.pin.as_deref() , lambda.rebuild ) , ( Some( "0123abcd" ) , false ) );
+		let sample = Json::Object( lambda.health.unwrap() ).to_string();
+		assert_eq!( sample , r#"{"code":"5","count":5,"of":[true],"title":"Test"}"# );
+		assert_eq!( warnings , Vec::<String>::new() );
+	}
+
+	#[ test ]
+	fn the_defaults_of_a_repo() {
+		let defaults = "timeout: 5s\nkeep_logs: 3d\nretries: 2\nother: 1";
+		let ( lambda , warnings ) =
+			parse( "timeout: 9s" , defaults , PieceKind::Lambda , "test" ).unwrap();
+		assert_eq!( ( lambda.timeout , lambda.retries ) , ( Duration::from_secs( 9 ) , 2 ) );
+		assert_eq!( lambda.keep_logs , 3 * DAY );
+		assert!(
+			warnings[ 0 ].starts_with( "config.yaml of the repo: line 4: other" ) ,
+			"{warnings:?}"
+		);
+		// What is only for lambdas is no mistake for a page.
+		let ( page , _ ) = parse( "" , defaults , PieceKind::Page , "test" ).unwrap();
+		assert_eq!( ( page.keep_logs , page.retries ) , ( 3 * DAY , 0 ) );
+		for ( defaults , says ) in [
+			( "a: [" , "config.yaml of the repo: line" ) ,
+			( "a: 1\ntimeout: 5" , "config.yaml of the repo: line 2: timeout" ) ,
+		] {
+			let problems = parse( "" , defaults , PieceKind::Lambda , "test" ).unwrap_err();
+			assert!( problems[ 0 ].starts_with( says ) , "{problems:?}" );
 		}
 	}
 }

@@ -4,10 +4,10 @@ use serde_json::{ Value , json };
 use tempfile::TempDir;
 
 use super::*;
-use crate::config::Repo;
 use crate::docs::{ self , Docs };
 use crate::encryption::{ HostKeys , Key };
 use crate::people;
+use crate::pieces::tests::import;
 use crate::runner::ProcessRunner;
 use crate::store::Database;
 use crate::wire::{ Dispatcher , Limits , Registry , Sent , Site };
@@ -37,8 +37,7 @@ impl Host {
 		let data_dir = folder.path().to_owned();
 		let database = Database::open_host( &data_dir , &keys ).unwrap();
 		let repo = Path::new( env!( "CARGO_MANIFEST_DIR" ) ).join( "tests/browser/repo" );
-		let repos = [ Repo { name: "test".to_owned() , folder: repo } ];
-		let pieces = Pieces::read( &repos , &database ).unwrap();
+		let pieces = import( &data_dir , &database , &[ ( "test" , &repo ) ] );
 		let settings = people::Settings {
 			address: HOME.to_owned() ,
 			data_dir: data_dir.clone() ,
@@ -249,7 +248,7 @@ fn an_app_needs_an_instance() {
 	let folder = TempDir::new().unwrap();
 	let keys = HostKeys::new( Key::random() );
 	let database = Database::open_host( folder.path() , &keys ).unwrap();
-	let pieces = Pieces::read( &[] , &database ).unwrap();
+	let pieces = import( folder.path() , &database , &[] );
 	let settings = people::Settings {
 		address: HOME.to_owned() ,
 		data_dir: folder.path().to_owned() ,

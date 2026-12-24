@@ -4,7 +4,7 @@
 #[ cfg( test ) ]
 mod tests;
 
-use std::collections::HashSet;
+use std::collections::{ HashMap , HashSet };
 use std::fs::{ self , DirBuilder };
 use std::io::{ Read , Write as _ };
 use std::os::unix::fs::DirBuilderExt as _;
@@ -24,9 +24,10 @@ use rustix::process::{
 use zeroize::Zeroizing;
 
 use super::talk::{ Event , Talk , feed };
-use super::{ Build , Built , End , Limits , Outcome , Runner , Sandbox , Start , Usage };
+use super::{ Build , Built , End , Kept , Limits , Outcome , Runner , Sandbox , Start , Usage };
 use crate::encryption::Uuid;
 use crate::log;
+use crate::pieces::Code;
 
 /// Where a lambda finds programs. It is the same on every machine, whatever the
 /// host itself was started with.
@@ -49,6 +50,9 @@ struct Running {
 	/// The process group of each lambda. One is taken out before its first process is
 	/// reaped, because the number can be somebody else's after that.
 	groups: HashSet<Pid> ,
+	/// The unpacked files of each version. All its processes share them, because macOS looks
+	/// through every new program before it runs, which takes a while.
+	code: HashMap<Uuid , Arc<Scratch>> ,
 }
 
 fn lock( running: &Mutex<Running> ) -> MutexGuard<'_ , Running> {
@@ -64,8 +68,10 @@ impl Runner for ProcessRunner {
 		// Nothing starts after a stop, because that takes the same lock.
 		let mut running = lock( &self.0 );
 		ensure!( !running.is_stopped , "the host stops" );
-		let spawned = Command::new( what.folder.join( "main" ) )
-			.current_dir( what.folder )
+		let code = running.code_of( what ).context( "the files of a lambda" )?;
+		let folder = code.0.join( "code" );
+		let spawned = Command::new( folder.join( "main" ) )
+			.current_dir( &folder )
 			.env_clear()
 			.env( "PATH" , PATH )
 			.env( "TMPDIR" , &scratch.0 )
@@ -86,6 +92,8 @@ impl Runner for ProcessRunner {
 				} ) );
 			}
 		};
+		// Nobody has taken anything yet, so there is room for it.
+		events.send( Event::Ready )?;
 		let group = Pid::from_child( &child );
 		running.groups.insert( group );
 		drop( running );
@@ -99,7 +107,7 @@ impl Runner for ProcessRunner {
 			}
 		} );
 		let all = Arc::clone( &self.0 );
-		let watch = move || watch( child , group , &all , &events , scratch );
+		let watch = move || watch( child , group , &all , &events , ( scratch , code ) );
 		let last = thread::Builder::new().name( "lambda".to_owned() ).spawn( watch );
 		let last = last.inspect_err( |_| kill( group ) )?;
 		let process =
@@ -125,6 +133,29 @@ impl Runner for ProcessRunner {
 		let mut running = lock( &self.0 );
 		running.is_stopped = true;
 		running.groups.iter().copied().for_each( kill );
+		running.code.clear();
+	}
+
+	fn keep( &self , kept: Kept ) {
+		// One that still runs has its folder until it ends.
+		lock( &self.0 ).code.retain( |version , _| kept.versions.contains( version ) );
+	}
+}
+
+impl Running {
+	/// The folder with the files of a version, which are unpacked the first time.
+	fn code_of( &mut self , what: &Start ) -> Result<Arc<Scratch>> {
+		if let Some( code ) = self.code.get( &what.version ) {
+			return Ok( Arc::clone( code ) );
+		}
+		let packed = fs::read( what.package )?;
+		let code = Scratch::make()?;
+		let folder = code.0.join( "code" );
+		DirBuilder::new().mode( 0o700 ).create( &folder )?;
+		Code::write_to( &packed , &folder )?;
+		let code = Arc::new( code );
+		self.code.insert( what.version , Arc::clone( &code ) );
+		Ok( code )
 	}
 }
 
@@ -134,7 +165,7 @@ fn watch(
 	group: Pid ,
 	running: &Mutex<Running> ,
 	events: &SyncSender<Event> ,
-	scratch: Scratch ,
+	folders: ( Scratch , Arc<Scratch> ) ,
 ) {
 	let ( done , finished ) = channel();
 	let ( stdout , stderr ) = ( child.stdout.take() , child.stderr.take() );
@@ -152,7 +183,7 @@ fn watch(
 	wait_until_gone( group );
 	// Both end with an error, because nobody ever sends anything.
 	let _ = finished.recv_timeout( LAST_WAIT );
-	drop( scratch );
+	drop( folders );
 	let end = match ( waited , status ) {
 		( Ok( _ ) , Ok( status ) ) => End::Exited( status.code() ) ,
 		( waited , status ) => {
@@ -219,6 +250,10 @@ struct Process {
 impl Sandbox for Process {
 	fn is_waiting( &mut self ) -> bool {
 		self.talk.is_waiting()
+	}
+
+	fn check( &mut self , longest: Duration ) -> Option<End> {
+		self.talk.check( longest )
 	}
 
 	fn call(

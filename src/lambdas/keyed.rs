@@ -90,7 +90,7 @@ impl Eq for Keyed {}
 
 impl Keyed {
 	/// Reads what the shell sent for a call, if it sent something. `newest` are the newest
-	/// keys of the account.
+	/// keys of the account. With the lambda is the name that its caller lists it by.
 	///
 	/// # Errors
 	///
@@ -98,7 +98,7 @@ impl Keyed {
 	pub fn read(
 		action: Uuid ,
 		reach: &Reach ,
-		lambda: &Piece ,
+		( lambda , called ): ( &Piece , &str ) ,
 		instance: &Instance ,
 		newest: Option<&AccountKeys> ,
 		input: &Input ,
@@ -122,7 +122,7 @@ impl Keyed {
 		let permit: Permit = serde_json::from_str( text )
 			.map_err( |_| Failure::bad_input( "docs" , "This is not a permit." ) )?;
 		let signer = instance.keys.lambda( lambda.id );
-		let fits = permit.lambda == lambda.name
+		let fits = permit.lambda == called
 			&& permit.sign == URL_SAFE_NO_PAD.encode( signer.public().as_bytes() )
 			&& permit.instance == instance.id
 			&& permit.account == reach.account

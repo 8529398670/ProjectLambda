@@ -150,16 +150,16 @@ impl People {
 		self.call_keys.add( sandbox , reach )
 	}
 
-	/// The part of an address that opens the files of a page in one session.
+	/// The part of an address that opens the files of one version of a page in one session.
 	#[ must_use ]
-	pub fn page_file_secret( &self , session: Uuid , page: Uuid ) -> String {
-		page_file_secret( &self.keys.page_files , session , page )
+	pub fn page_file_secret( &self , session: Uuid , page: Uuid , version: Uuid ) -> String {
+		page_file_secret( &self.keys.page_files , session , page , version )
 	}
 
-	/// Gives the session and the page of such a secret, if the host made it. The
+	/// Gives the session, the page and the version of such a secret, if the host made it. The
 	/// session can have ended.
 	#[ must_use ]
-	pub fn read_page_file_secret( &self , secret: &str ) -> Option<( Uuid , Uuid )> {
+	pub fn read_page_file_secret( &self , secret: &str ) -> Option<[ Uuid; 3 ]> {
 		read_page_file_secret( &self.keys.page_files , secret )
 	}
 }

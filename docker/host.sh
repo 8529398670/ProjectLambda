@@ -3,6 +3,11 @@
 #
 #   docker/host.sh owner-link    print a sign-in link for the owner
 #   docker/host.sh add-app FILE  add an app; FILE is a path inside the container
+#   docker/host.sh add-repo NAME ADDRESS [--token]
+#                                add a repo with pages and lambdas; with --token it asks for one
+#   docker/host.sh releases      show how far every page and lambda is
+#   docker/host.sh go-back NAME  bring back the version before, such as of tools/pages/film
+#   docker/host.sh follow NAME   take new versions again after that
 #   docker/host.sh build NAME    build the image of a lambda, such as tools/lambdas/film
 #   docker/host.sh help          every command
 set -euo pipefail
@@ -12,4 +17,5 @@ source docker/lib.sh
 [ "$( inspect '{{.State.Running}}' )" = true ] || fail "the host is not running. Start it with docker/run.sh"
 [ $# -gt 0 ] || set -- help
 [ "$1" != serve ] || fail "the host is already running"
-exec docker exec "$container" /app/host "$@"
+# It reads a token from here.
+exec docker exec --interactive "$container" /app/host "$@"

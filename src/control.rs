@@ -22,10 +22,11 @@ use std::time::Duration;
 use anyhow::{ Context as _ , Result , anyhow , bail };
 
 use crate::apps::Added;
+use crate::config::Hidden;
 use crate::json::{ Json , Object };
 use crate::log;
 use crate::people::Link;
-use crate::releases::Report;
+use crate::releases::{ Order , Report };
 
 const SOCKET: &str = "host.sock";
 /// What macOS takes for the path of a socket. Linux takes 107.
@@ -34,6 +35,11 @@ const OWNER_LINK: &str = "owner-link";
 const ADD_APP: &str = "add-app";
 const BUILD: &str = "build";
 const BUILD_FRESH: &str = "build-fresh";
+const LOOK: &str = "look";
+const RELEASES: &str = "releases";
+const ADD_REPO: &str = "add-repo";
+const GO_BACK: &str = "go-back";
+const FOLLOW: &str = "follow";
 const PATIENCE: Duration = Duration::from_secs( 10 );
 /// A build can wait for memory for an hour, before each time that it runs.
 const BUILD_PATIENCE: Duration = Duration::from_secs( 3 * 60 * 60 );
@@ -49,8 +55,17 @@ pub enum Command {
 	OwnerLink ,
 	/// Add the app with this `config.yaml`.
 	AddApp( String ) ,
-	/// Build the image of the lambda with this name.
-	Build { lambda: String , is_fresh: bool } ,
+	/// Something for the releases.
+	Order( Order ) ,
+	/// Look at every repo now. The answer is a number for `Releases`.
+	Look ,
+	/// How far everything is, and whether the look with this number is done.
+	Releases( u64 ) ,
+	AddRepo {
+		name: String ,
+		address: String ,
+		token: Option<Hidden> ,
+	} ,
 }
 
 /// Answers the commands, on a thread of its own, until it is dropped.
@@ -132,21 +147,50 @@ fn answer(
 		( OWNER_LINK , _ ) if rest.is_empty() => Command::OwnerLink ,
 		( ADD_APP , Ok( Json::Text( file ) ) ) => Command::AddApp( file ) ,
 		( BUILD | BUILD_FRESH , Ok( Json::Text( lambda ) ) ) => {
-			Command::Build { lambda , is_fresh: name == BUILD_FRESH }
+			Command::Order( Order::Build { name: lambda , is_fresh: name == BUILD_FRESH } )
+		}
+		( FOLLOW , Ok( Json::Text( name ) ) ) => Command::Order( Order::Follow { name } ) ,
+		( GO_BACK , Ok( Json::Object( mut what ) ) ) => {
+			match ( taken( &mut what , "name" ) , taken( &mut what , "commit" ) ) {
+				( Some( name ) , commit ) => Command::Order( Order::GoBack { name , commit } ) ,
+				_ => return Ok( () ) ,
+			}
+		}
+		( LOOK , _ ) if rest.is_empty() => Command::Look ,
+		( RELEASES , Ok( Json::Number( digits ) ) ) => Command::Releases( digits.parse().unwrap_or( 0 ) ) ,
+		( ADD_REPO , Ok( Json::Object( mut what ) ) ) => {
+			match ( taken( &mut what , "name" ) , taken( &mut what , "address" ) ) {
+				( Some( name ) , Some( address ) ) => Command::AddRepo {
+					name ,
+					address ,
+					token: taken( &mut what , "token" ).map( Hidden::new ) ,
+				} ,
+				_ => return Ok( () ) ,
+			}
 		}
 		_ => return Ok( () ) ,
 	};
-	let ( name , run , is_long ) =
-		( name.to_owned() , Arc::clone( run ) , matches!( command , Command::Build { .. } ) );
+	let is_long = matches!( command , Command::Order( _ ) | Command::AddRepo { .. } );
+	let ( name , run ) = ( name.to_owned() , Arc::clone( run ) );
 	let work = move || {
 		let made = run( command ).map_err( |error| log!( "[error] {name}: {error:#}" ) );
 		writeln!( &stream , "{}" , made.unwrap_or( Json::Null ) )
 	};
 	if is_long {
 		// Whoever asked can have left before it is done.
-		return thread::Builder::new().name( "build".to_owned() ).spawn( || drop( work() ) ).map( drop );
+		return thread::Builder::new()
+			.name( "command".to_owned() )
+			.spawn( || drop( work() ) )
+			.map( drop );
 	}
 	work()
+}
+
+fn taken( what: &mut Object , name: &str ) -> Option<String> {
+	match what.remove( name ) {
+		Some( Json::Text( text ) ) => Some( text ) ,
+		_ => None ,
+	}
 }
 
 fn remove( path: &Path ) -> io::Result<()> {
@@ -231,6 +275,7 @@ pub fn build( folder: &Path , lambda: &str , is_fresh: bool ) -> Result<Report> 
 		bail!( "the host gave no answer. It may have stopped, and its log can say more" );
 	};
 	Ok( Report {
+		image: None ,
 		problem: match answer.get( "problem" ) {
 			Some( Json::Text( problem ) ) => Some( problem.clone() ) ,
 			_ => None ,
@@ -239,6 +284,125 @@ pub fn build( folder: &Path , lambda: &str , is_fresh: bool ) -> Result<Report> 
 		refused: texts( &answer , "refused" )? ,
 		took: Duration::from_millis( number( &answer , "took" )? ) ,
 	} )
+}
+
+/// How far the releases of all repos are.
+#[ derive( Clone , Debug , PartialEq , Eq ) ]
+pub struct Status {
+	/// Whether the look that was meant is done.
+	pub is_done: bool ,
+	pub repos: Vec<RepoStatus> ,
+}
+
+#[ derive( Clone , Debug , PartialEq , Eq ) ]
+pub struct RepoStatus {
+	pub name: String ,
+	/// The newest commit that the host has.
+	pub commit: Option<String> ,
+	/// Why it cannot be read.
+	pub problem: Option<String> ,
+	pub parts: Vec<PartStatus> ,
+}
+
+/// A page or a lambda.
+#[ derive( Clone , Debug , PartialEq , Eq ) ]
+pub struct PartStatus {
+	pub name: String ,
+	pub state: String ,
+	pub reason: Option<String> ,
+}
+
+impl RepoStatus {
+	/// Whether something in it is not as its newest commit wants it.
+	#[ must_use ]
+	pub fn has_failed( &self ) -> bool {
+		self.problem.is_some()
+			|| self.parts.iter().any( |part| matches!( part.state.as_str() , "failed" | "waiting" ) )
+	}
+}
+
+/// Has the running host look at every repo now, and gives the number of that look.
+///
+/// # Errors
+///
+/// If the host is not running.
+pub fn look( folder: &Path ) -> Result<u64> {
+	let Json::Object( answer ) = ask( folder , LOOK , PATIENCE )? else {
+		return Err( other_version( LOOK ) );
+	};
+	number( &answer , "look" )
+}
+
+/// Asks the running host how far its releases are.
+///
+/// # Errors
+///
+/// If the host is not running.
+pub fn releases( folder: &Path , look: u64 ) -> Result<Status> {
+	let Json::Object( answer ) = ask( folder , &format!( "{RELEASES} {look}" ) , PATIENCE )? else {
+		return Err( other_version( RELEASES ) );
+	};
+	let repos = objects( &answer , "repos" )?.into_iter().map( |repo| {
+		let parts = objects( repo , "parts" )?.into_iter().map( |part| {
+			let reason = maybe( part , "reason" );
+			Ok( PartStatus { name: text( part , "name" )? , state: text( part , "state" )? , reason } )
+		} );
+		Ok( RepoStatus {
+			name: text( repo , "name" )? ,
+			commit: maybe( repo , "commit" ) ,
+			problem: maybe( repo , "problem" ) ,
+			parts: parts.collect::<Result<_>>()? ,
+		} )
+	} );
+	let is_done = answer.get( "done" ) == Some( &Json::Bool( true ) );
+	Ok( Status { is_done , repos: repos.collect::<Result<_>>()? } )
+}
+
+/// Has the running host add a repo to its settings.
+///
+/// # Errors
+///
+/// If the host is not running, or with the reason why it cannot be added.
+pub fn add_repo( folder: &Path , name: &str , address: &str , token: Option<&Hidden> ) -> Result<()> {
+	let what = Json::object( [
+		( "name" , name.into() ) ,
+		( "address" , address.into() ) ,
+		( "token" , token.map( |token| token.reveal().to_owned() ).into() ) ,
+	] );
+	// Getting it can take a while.
+	ask_for( folder , &format!( "{ADD_REPO} {what}" ) ).map( drop )
+}
+
+/// Has the running host go back to an earlier version of a page or a lambda. Gives the commit of
+/// that, and what else went live together with the one that was live.
+///
+/// # Errors
+///
+/// As `add_repo`.
+pub fn go_back( folder: &Path , name: &str , commit: Option<&str> ) -> Result<( String , Vec<String> )> {
+	let what = Json::object( [ ( "name" , name.into() ) , ( "commit" , commit.map( str::to_owned ).into() ) ] );
+	let answer = ask_for( folder , &format!( "{GO_BACK} {what}" ) )?;
+	Ok( ( text( &answer , "commit" )? , texts( &answer , "others" )? ) )
+}
+
+/// Has a page or a lambda take new commits again.
+///
+/// # Errors
+///
+/// As `add_repo`.
+pub fn follow( folder: &Path , name: &str ) -> Result<()> {
+	ask_for( folder , &format!( "{FOLLOW} {}" , Json::from( name ) ) ).map( drop )
+}
+
+/// Asks for something that can take long, and that the host can refuse.
+fn ask_for( folder: &Path , line: &str ) -> Result<Object> {
+	let Json::Object( answer ) = ask( folder , line , BUILD_PATIENCE )? else {
+		bail!( "the host gave no answer. It may have stopped, and its log can say more" );
+	};
+	match maybe( &answer , "problem" ) {
+		Some( problem ) => bail!( problem ) ,
+		None => Ok( answer ) ,
+	}
 }
 
 /// Sends one line to the running host and reads the one it answers with.
@@ -268,6 +432,22 @@ fn text( answer: &Object , name: &str ) -> Result<String> {
 		Some( Json::Text( text ) ) => Ok( text.clone() ) ,
 		_ => Err( other_version( name ) ) ,
 	}
+}
+
+fn maybe( answer: &Object , name: &str ) -> Option<String> {
+	match answer.get( name ) {
+		Some( Json::Text( text ) ) => Some( text.clone() ) ,
+		_ => None ,
+	}
+}
+
+fn objects<'a>( answer: &'a Object , name: &str ) -> Result<Vec<&'a Object>> {
+	let Some( Json::List( list ) ) = answer.get( name ) else { return Err( other_version( name ) ) };
+	let objects = list.iter().map( |one| match one {
+		Json::Object( object ) => Ok( object ) ,
+		_ => Err( other_version( name ) ) ,
+	} );
+	objects.collect()
 }
 
 fn number( answer: &Object , name: &str ) -> Result<u64> {
@@ -304,6 +484,25 @@ mod tests {
 		fs::metadata( path ).unwrap().mode() & 0o777
 	}
 
+	fn status( look: u64 ) -> Json {
+		let repo = |problem: Option<String> , state: &str| {
+			let part =
+				[ ( "name" , "a".into() ) , ( "state" , state.into() ) , ( "reason" , "a reason".into() ) ];
+			Json::object( [
+				( "name" , "tools".into() ) ,
+				( "commit" , Json::Null ) ,
+				( "problem" , problem.into() ) ,
+				( "parts" , Json::List( vec![ Json::object( part ) ] ) ) ,
+			] )
+		};
+		let repos = vec![
+			repo( Some( "gone".to_owned() ) , "live" ) ,
+			repo( None , "live" ) ,
+			repo( None , "failed" ) ,
+		];
+		Json::object( [ ( "done" , ( look < 8 ).into() ) , ( "repos" , Json::List( repos ) ) ] )
+	}
+
 	#[ test ]
 	fn commands_over_the_socket() {
 		let short = short_folder();
@@ -338,11 +537,31 @@ mod tests {
 				}
 				.into() )
 			}
-			Command::Build { lambda , is_fresh } => {
+			Command::Look => Ok( Json::object( [ ( "look" , 7_u64.into() ) ] ) ) ,
+			Command::Releases( look ) => Ok( status( look ) ) ,
+			Command::AddRepo { name , address , token } => Ok( Json::object( [ (
+				"problem" ,
+				format!( "{name} {address} {}" , token.unwrap().reveal() ).into() ,
+			) ] ) ) ,
+			Command::Order( Order::Follow { name } ) => {
+				assert_eq!( name , "a/pages/b" );
+				Ok( Json::object( [] ) )
+			}
+			Command::Order( Order::GoBack { name , commit } ) => {
+				Ok( Json::object( [ ( "commit" , commit.into() ) , ( "others" , vec![ name ].into() ) ] ) )
+			}
+			Command::Order( Order::Build { name: lambda , is_fresh } ) => {
 				waits.lock().unwrap().recv().unwrap();
 				let problem = Some( format!( "{lambda} {is_fresh}" ) );
 				let ( log , refused ) = ( "a\n\"b\"".repeat( 100_000 ) , vec![ "c".to_owned() ] );
-				Ok( Report { problem , log , refused , took: Duration::from_millis( 5 ) }.into() )
+				Ok( Report {
+					image: None ,
+					problem ,
+					log ,
+					refused ,
+					took: Duration::from_millis( 5 ) ,
+				}
+				.into() )
 			}
 		} )
 		.unwrap();
@@ -356,6 +575,21 @@ mod tests {
 		let wrong = add_app( &folder , "wrong" ).unwrap_err().to_string();
 		assert!( wrong.ends_with( ":\n  line 1: a\n  line 2: b" ) , "{wrong}" );
 		assert!( add_app( &folder , &"a".repeat( 1_000_000 ) ).is_err() );
+		assert_eq!( look( &folder ).unwrap() , 7 );
+		let found = releases( &folder , 7 ).unwrap();
+		assert!( found.is_done && !releases( &folder , 8 ).unwrap().is_done );
+		assert_eq!(
+			found.repos.iter().map( RepoStatus::has_failed ).collect::<Vec<_>>() ,
+			[ true , false , true ]
+		);
+		assert_eq!( found.repos[ 2 ].parts[ 0 ].reason.as_deref() , Some( "a reason" ) );
+		let token = Hidden::new( "secret".to_owned() );
+		let refused =
+			add_repo( &folder , "tools" , "https://a.example/b" , Some( &token ) ).unwrap_err();
+		assert_eq!( refused.to_string() , "tools https://a.example/b secret" );
+		follow( &folder , "a/pages/b" ).unwrap();
+		let went = go_back( &folder , "a/pages/b" , Some( "abc" ) ).unwrap();
+		assert_eq!( went , ( "abc".to_owned() , vec![ "a/pages/b".to_owned() ] ) );
 		// Others are answered during a build.
 		thread::scope( |scope| {
 			let building = scope.spawn( || build( &folder , "a/lambdas/b" , true ).unwrap() );

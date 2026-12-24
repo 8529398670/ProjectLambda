@@ -1,14 +1,55 @@
 use std::fs::{ self , Permissions };
-use std::os::unix::fs::symlink;
+use std::os::unix::fs::{ PermissionsExt as _ , symlink };
 
 use tempfile::TempDir;
 
 use super::*;
 use crate::encryption::{ HostKeys , Key };
+use crate::repos::{ Snapshot , Snapshots };
 
 /// Makes a file one that can run.
 pub fn make_executable( path: &Path ) {
 	fs::set_permissions( path , Permissions::from_mode( 0o755 ) ).unwrap();
+}
+
+/// Opens the pages and lambdas, and makes everything live that is in these folders, each with the
+/// name of its repo. Why the others are not is in `problems`.
+pub fn import( data_dir: &Path , database: &Database , repos: &[ ( &str , &Path ) ] ) -> Arc<Pieces> {
+	let pieces = Pieces::open( data_dir , database ).unwrap();
+	let mut snapshots = Snapshots::new();
+	for ( name , folder ) in repos {
+		match Snapshot::of_folder( folder ) {
+			Ok( snapshot ) => drop( snapshots.insert( ( *name ).to_owned() , Arc::new( snapshot ) ) ) ,
+			Err( error ) => pieces.set_problem( name , Some( format!( "{error:#}" ) ) ) ,
+		}
+	}
+	let mut live = HashSet::new();
+	for ( repo , snapshot ) in &snapshots {
+		for kind in PieceKind::ALL {
+			for ( name , reason ) in snapshot.folders( kind.parent() ) {
+				let path = format!( "{}/{name}" , kind.parent() );
+				let found = reason.map_or_else(
+					|| gather( &snapshots , repo , &path , kind ) ,
+					|why| Err( why.to_owned() ) ,
+				);
+				match found {
+					Ok( package ) => {
+						let place = ( &repo[ .. ] , &path[ .. ] , kind );
+						let kept = pieces
+							.keep( database , place , &snapshot.commit , &package )
+							.unwrap();
+						live.insert( kept.0.id );
+						pieces.go_live( database , &[ Arc::new( kept.0 ) ] ).unwrap();
+					}
+					Err( reason ) => pieces.set_problem( &format!( "{repo}/{path}" ) , Some( reason ) ) ,
+				}
+			}
+		}
+	}
+	let gone: Vec<_> =
+		pieces.all().iter().map( |piece| piece.id ).filter( |id| !live.contains( id ) ).collect();
+	pieces.end( database , &gone ).unwrap();
+	Arc::new( pieces )
 }
 
 struct Setup {
@@ -37,9 +78,9 @@ impl Setup {
 		make_executable( &main );
 	}
 
-	fn read( &self ) -> Pieces {
+	fn read( &self ) -> Arc<Pieces> {
 		let folder = self.folder.path().join( "repo" );
-		Pieces::read( &[ Repo { name: "test".to_owned() , folder } ] , &self.database ).unwrap()
+		import( &self.folder.path().join( "data" ) , &self.database , &[ ( "test" , &folder ) ] )
 	}
 }
 
@@ -58,11 +99,11 @@ fn what_is_found() {
 	// Its main comes from the build.
 	setup.write( "lambdas/film/Dockerfile" , "FROM alpine" );
 	let pieces = setup.read();
-	let names: Vec<_> = pieces.iter().map( |piece| piece.name.as_str() ).collect();
+	let names: Vec<_> = pieces.all().iter().map( |piece| piece.name.clone() ).collect();
 	let want = [ "test/lambdas/add" , "test/lambdas/film" , "test/pages/bare" , "test/pages/todo" ];
 	assert_eq!( names , want );
-	assert_eq!( pieces.iter().filter( |piece| piece.has_dockerfile ).count() , 1 );
-	assert_eq!( pieces.refused , BTreeMap::new() );
+	assert_eq!( pieces.all().iter().filter( |piece| piece.has_dockerfile ).count() , 1 );
+	assert_eq!( pieces.problems() , BTreeMap::new() );
 	let todo = pieces.find( "test/pages/todo" , PieceKind::Page ).unwrap();
 	assert_eq!( todo.collections.get( "cards" ) , Some( &Access::Write ) );
 	assert!( todo.lambdas.contains( "test/lambdas/add" ) );
@@ -94,7 +135,7 @@ fn every_reason_a_folder_is_not_imported() {
 	setup.write( "pages/a b/index.html" , "" );
 	for ( name , config ) in [
 		( "broken" , "a: [" ) ,
-		( "later" , "a: 1\nshared: [shared/cards]\nbrowser: [camera]" ) ,
+		( "later" , "a: 1\nbrowser: [camera]" ) ,
 		( "access" , "collections: {cards: all}" ) ,
 	] {
 		setup.write( &format!( "pages/{name}/index.html" ) , "" );
@@ -117,17 +158,14 @@ fn every_reason_a_folder_is_not_imported() {
 	setup.lambda( "always" , "run: always" );
 
 	let pieces = setup.read();
-	assert_eq!( pieces.iter().count() , 0 );
+	assert_eq!( pieces.all().len() , 0 );
 	let want = [
 		( "pages/no-index" , "it has no index.html" ) ,
 		( "pages/index-folder" , "it has no index.html" ) ,
 		( "pages/Capital" , "its name can have only lowercase" ) ,
 		( "pages/a b" , "its name can have only lowercase" ) ,
 		( "pages/broken" , "config.yaml: line 2: " ) ,
-		(
-			"pages/later" ,
-			"config.yaml: line 2: shared is not supported yet; line 3: browser is not supported yet" ,
-		) ,
+		( "pages/later" , "config.yaml: line 2: browser is not supported yet" ) ,
 		( "pages/access" , "config.yaml: line 1: collections.cards must be read or write" ) ,
 		( "pages/texts" , "language.yaml: line 2: " ) ,
 		( "pages/large" , "its files are larger than 50 MB together" ) ,
@@ -139,26 +177,34 @@ fn every_reason_a_folder_is_not_imported() {
 		( "lambdas/two" , "it has more than one of main, main.js" ) ,
 		( "lambdas/always" , "config.yaml: line 1: run always is not supported yet" ) ,
 	];
-	assert_eq!( pieces.refused.len() , want.len() , "{:?}" , pieces.refused );
+	let problems = pieces.problems();
+	assert_eq!( problems.len() , want.len() , "{problems:?}" );
 	for ( name , says ) in want {
-		let reason = &pieces.refused[ &format!( "test/{name}" ) ];
+		let reason = &problems[ &format!( "test/{name}" ) ];
 		assert!( reason.starts_with( says ) , "{name}: {reason}" );
 	}
 	let error = pieces.find( "test/pages/no-index" , PieceKind::Page ).unwrap_err();
-	assert_eq!( error , "test/pages/no-index is not imported: it has no index.html" );
+	assert_eq!( error , "test/pages/no-index is not live: it has no index.html" );
 }
 
 #[ test ]
 fn a_repo_that_cannot_be_read() {
 	let setup = Setup::new();
 	let reason = || setup.read().find( "test/pages/a" , PieceKind::Page ).unwrap_err();
-	assert!( reason().contains( "there is no folder" ) , "{}" , reason() );
-	setup.write( "README.md" , "" );
-	assert!( reason().contains( "has no folder pages/ or lambdas/" ) , "{}" , reason() );
+	assert!( reason().contains( "No such file" ) , "{}" , reason() );
 	setup.write( "pages/a/index.html" , "" );
 	setup.read().find( "test/pages/a" , PieceKind::Page ).unwrap();
+	// What is there for the whole repo counts where a lambda says nothing.
+	setup.lambda( "own" , "timeout: 7s" );
+	setup.lambda( "usual" , "" );
 	setup.write( "config.yaml" , "timeout: 5s" );
-	assert!( reason().contains( "for the whole repo is not supported yet" ) , "{}" , reason() );
+	let pieces = setup.read();
+	let timeout = |name: &str| pieces.find( name , PieceKind::Lambda ).unwrap().timeout.as_secs();
+	assert_eq!( ( timeout( "test/lambdas/own" ) , timeout( "test/lambdas/usual" ) ) , ( 7 , 5 ) );
+	setup.write( "config.yaml" , "timeout: long" );
+	let pieces = setup.read();
+	let problem = pieces.problems()[ "test/lambdas/usual" ].clone();
+	assert!( problem.contains( "line 1" ) && problem.contains( "timeout" ) , "{problem}" );
 }
 
 /// Only these can ever be served.
@@ -183,9 +229,7 @@ fn the_files_of_a_page() {
 	let page = setup.folder.path().join( "repo/pages/todo" );
 	for ( target , link ) in [
 		( "js/a.js" , "good.js" ) ,
-		( "../../secret" , "out" ) ,
-		( "../other/index.html" , "other.html" ) ,
-		( "../other" , "folder" ) ,
+		( "good.js" , "again.js" ) ,
 		( "js" , "inside" ) ,
 		( ".env" , "env" ) ,
 		( "js/config.yaml" , "settings" ) ,
@@ -196,6 +240,17 @@ fn the_files_of_a_page() {
 	let pieces = setup.read();
 	let files = &pieces.find( "test/pages/todo" , PieceKind::Page ).unwrap().files;
 	let names: Vec<_> = files.keys().map( String::as_str ).collect();
-	assert_eq!( names , [ "a b" , "good.js" , "index.html" , "js/a.js" ] );
-	assert_eq!( files[ "good.js" ] , "text: js/a.js" );
+	assert_eq!( names , [ "a b" , "again.js" , "good.js" , "index.html" , "js/a.js" ] );
+	for name in [ "again.js" , "good.js" ] {
+		assert_eq!( files[ name ] , "text: js/a.js" );
+	}
+
+	let out = page.join( "out" );
+	for target in [ "../../secret" , "../other/index.html" , "../other" , "/etc/passwd" , "out" ] {
+		symlink( target , &out ).unwrap();
+		let problem = setup.read().problems().remove( "test/pages/todo" ).unwrap();
+		assert!( problem.starts_with( "the link out leads " ) , "{target}: {problem}" );
+		fs::remove_file( &out ).unwrap();
+	}
+	assert_eq!( setup.read().problems() , BTreeMap::new() );
 }

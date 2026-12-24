@@ -28,6 +28,7 @@
       "pages": ["/", "/reports"],
       "view": "/k7",
       "files": "*",
+      "piece": "*",
       "key": "*",
       "key_ends": "*",
       "text": {},

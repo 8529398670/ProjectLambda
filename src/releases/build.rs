@@ -55,7 +55,9 @@ pub struct Builder {
 /// What came out of a build.
 #[ derive( Clone , Debug , Default , PartialEq , Eq ) ]
 pub struct Report {
-	/// Why there is no image, if there is none.
+	/// What the image is called, if there is one.
+	pub image: Option<Uuid> ,
+	/// Why there is none.
 	pub problem: Option<String> ,
 	/// What it said.
 	pub log: String ,
@@ -92,7 +94,8 @@ impl Builder {
 		};
 		let started = Instant::now();
 		let ( mut log , refused ) = ( Log::default() , Arc::new( Mutex::new( Vec::new() ) ) );
-		let done = self.run( lambda , is_fresh , &mut log , &refused );
+		let image = Uuid::random();
+		let done = self.run( ( lambda , image ) , is_fresh , &mut log , &refused );
 		let problem = done.unwrap_or_else( |error| Some( format!( "{error:#}" ) ) );
 		let name = &lambda.name;
 		match &problem {
@@ -100,21 +103,22 @@ impl Builder {
 			Some( problem ) => log!( "[build] {name} is not built: {problem}" ) ,
 		}
 		let refused = refused.lock().unwrap_or_else( PoisonError::into_inner ).clone();
-		Report { problem , log: log.text() , refused , took: started.elapsed() }
+		let image = problem.is_none().then_some( image );
+		Report { image , problem , log: log.text() , refused , took: started.elapsed() }
 	}
 
 	/// Builds until there is an image, or a reason why there is none.
 	fn run(
 		&self ,
-		lambda: &Piece ,
+		( lambda , image ): ( &Piece , Uuid ) ,
 		mut is_fresh: bool ,
 		log: &mut Log ,
 		refused: &Arc<Mutex<Vec<String>>> ,
 	) -> Result<Option<String>> {
-		let Some( version ) = lambda.version.filter( |_| lambda.has_dockerfile ) else {
+		if !lambda.has_dockerfile {
 			return Ok( Some( "it has no Dockerfile, so there is nothing to build".to_owned() ) );
-		};
-		let Builds { hosts , time , download , disk } = &self.settings.builds;
+		}
+		let Builds { hosts , time , download , disk , .. } = &self.settings.builds;
 		let used = space::used( &self.settings.data_dir )? + self.runner.usage().disk;
 		// The last tenth is for docs.
 		if used + disk > self.settings.disk / 10 * 9 {
@@ -153,9 +157,9 @@ impl Builder {
 			let ( began , mut why ) = ( Instant::now() , None );
 			let what = Build {
 				id ,
-				folder: &lambda.folder ,
-				version ,
-				repo: lambda.repo() ,
+				package: &lambda.package ,
+				image ,
+				repo: &lambda.repo ,
 				is_fresh ,
 				memory: MEMORY ,
 				disk: *disk ,

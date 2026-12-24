@@ -35,8 +35,9 @@ impl Apps {
 			let mut collections: Vec<Uuid> = app
 				.pages
 				.values()
-				.flat_map( |page| page.collections.keys() )
-				.filter_map( |name| instance.collections.find( name ) )
+				.filter_map( |page| self.pieces().by_id( *page ) )
+				.flat_map( |page| page.collections.keys().cloned().collect::<Vec<_>>() )
+				.filter_map( |name| instance.collections.find( &name ) )
 				.map( |found| found.id )
 				.collect();
 			collections.sort_unstable();

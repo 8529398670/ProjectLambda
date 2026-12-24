@@ -5,6 +5,7 @@ mod api;
 mod files;
 mod headers;
 mod health;
+mod hooks;
 mod lambdas;
 mod limits;
 mod listener;
@@ -42,8 +43,10 @@ use crate::connection::Connections;
 use crate::encryption::{ BoxKey , Uuid };
 use crate::log;
 use crate::outside::Hosts;
+use crate::releases::Engine;
 use crate::room::Part;
 use crate::wire::{ Dispatcher , Failure , Site };
+use files::Page;
 use headers::{ PathKind , kind_of , set_headers };
 use limits::{ Limits , visitor_of };
 use listener::Listener;
@@ -82,8 +85,10 @@ pub struct Server {
 	settings: Settings ,
 	dispatcher: Arc<Dispatcher> ,
 	connections: Connections ,
-	files: Files ,
+	files: Arc<Files> ,
 	apps: Arc<Apps> ,
+	/// Takes the webhooks of repos.
+	engine: Option<Arc<Engine>> ,
 	limits: Limits ,
 	/// For the threads that answer people who are signed in.
 	turns: Arc<Semaphore> ,
@@ -104,7 +109,7 @@ impl Server {
 		settings: Settings ,
 		dispatcher: Arc<Dispatcher> ,
 		key: BoxKey ,
-		files: Files ,
+		files: Arc<Files> ,
 		apps: Arc<Apps> ,
 	) -> Self {
 		let main = settings.address.clone();
@@ -117,10 +122,18 @@ impl Server {
 			connections ,
 			files ,
 			apps ,
+			engine: None ,
 			limits: Limits::default() ,
 			turns ,
 			ones: Mutex::default() ,
 		}
+	}
+
+	/// Has webhooks reach the releases.
+	#[ must_use ]
+	pub fn with_engine( mut self , engine: Arc<Engine> ) -> Self {
+		self.engine = Some( engine );
+		self
 	}
 
 	/// What the requests of this session use together.
@@ -166,7 +179,12 @@ impl Server {
 			None if path == sealed::CONNECT_PATH => {
 				self.clone().connect( &site.address , request ).await
 			}
-			None => self.clone().get( &path , &site , &request ).await ,
+			None => match ( &self.engine , hooks::repo_of( &path ) ) {
+				( Some( engine ) , Some( repo ) ) if site.app.is_none() => {
+					hooks::answer( engine , repo , request ).await
+				}
+				_ => self.clone().get( &path , &site , &request ).await ,
+			} ,
 		};
 		let hosts = response.extensions_mut().remove::<Hosts>().unwrap_or_default();
 		set_headers( response.headers_mut() , &path , &site , self.settings.https , &hosts );
@@ -216,7 +234,7 @@ impl Server {
 				let secret = start.trim_end_matches( '/' ).rsplit( '/' ).next().unwrap_or_default();
 				match self.clone().page_of( secret.to_owned() , site.clone() ).await {
 					Ok( page ) => page
-						.and_then( |page| self.files.of_page( page , name , request.headers() ) )
+						.and_then( |page| page.answer( name , request.headers() ) )
 						.unwrap_or_else( || plain( StatusCode::NOT_FOUND ) ) ,
 					Err( error ) => {
 						log!( "[error] a page file: {error:#}" );
@@ -230,8 +248,18 @@ impl Server {
 
 	/// Asks the database whose files a secret opens, away from the threads that
 	/// answer everyone.
-	async fn page_of( self: Arc<Self> , secret: String , site: Site ) -> anyhow::Result<Option<Uuid>> {
-		spawn_blocking( move || self.apps.page_of_secret( &secret , &site ) ).await?
+	async fn page_of(
+		self: Arc<Self> ,
+		secret: String ,
+		site: Site ,
+	) -> anyhow::Result<Option<Arc<Page>>> {
+		let find = move || {
+			let Some( ( page , version ) ) = self.apps.page_of_secret( &secret , &site )? else {
+				return Ok( None );
+			};
+			self.files.page( version , || self.apps.load( page , version ) ).map( Some )
+		};
+		spawn_blocking( find ).await?
 	}
 
 	/// The visitor's own address, which is believed only from the tunnel.

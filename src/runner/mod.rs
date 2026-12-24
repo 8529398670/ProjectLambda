@@ -5,7 +5,7 @@ mod firecracker;
 mod process;
 mod talk;
 
-use std::collections::BTreeMap;
+use std::collections::{ BTreeMap , HashSet };
 use std::path::Path;
 use std::time::Duration;
 
@@ -15,19 +15,21 @@ use zeroize::Zeroizing;
 pub use firecracker::FirecrackerRunner;
 pub use process::ProcessRunner;
 
-use crate::encryption::{ Uuid , code_hash };
+use crate::encryption::Uuid;
 
 /// A sandbox to start.
 #[ derive( Clone , Copy , Debug ) ]
 pub struct Start<'a> {
 	/// One that no other sandbox had.
 	pub id: Uuid ,
-	/// The lambda's folder, with its `main`.
-	pub folder: &'a Path ,
-	/// What `version_of` gave for the folder.
+	/// The lambda's files as a tar file, with its `main`.
+	pub package: &'a Path ,
+	/// Stands for exactly those files.
 	pub version: Uuid ,
-	/// Whether it runs in an image of its own, which has to be built before.
+	/// Whether it runs in an image of its own.
 	pub has_dockerfile: bool ,
+	/// That image, once it is built.
+	pub image: Option<Uuid> ,
 	/// The most memory it can use, in bytes.
 	pub memory: u64 ,
 	/// Whole processors.
@@ -41,14 +43,15 @@ pub struct Start<'a> {
 	pub is_warm: bool ,
 }
 
-/// An image to build from the `Dockerfile` in a folder.
+/// An image to build from the `Dockerfile` of a lambda.
 #[ derive( Clone , Copy , Debug ) ]
 pub struct Build<'a> {
 	/// One that no other sandbox had.
 	pub id: Uuid ,
-	pub folder: &'a Path ,
-	/// What `version_of` gave for the folder.
-	pub version: Uuid ,
+	/// The lambda's files as a tar file.
+	pub package: &'a Path ,
+	/// What the image is called after that. No other one had it.
+	pub image: Uuid ,
 	/// Its cache is shared with the other lambdas of this repo, and with nobody else.
 	pub repo: &'a str ,
 	/// Whether everything is downloaded and built again.
@@ -118,6 +121,16 @@ pub struct Usage {
 	pub disk: u64 ,
 }
 
+/// What a runner has to keep for the next start. It can delete the rest.
+#[ derive( Clone , Debug , Default , PartialEq , Eq ) ]
+pub struct Kept {
+	/// The versions of lambdas whose files are needed.
+	pub versions: HashSet<Uuid> ,
+	pub images: HashSet<Uuid> ,
+	/// The repos, for the caches of their builds.
+	pub repos: HashSet<String> ,
+}
+
 /// Many threads use one at the same time.
 pub trait Runner: Send + Sync {
 	/// Starts a lambda, which then waits for its first call.
@@ -129,6 +142,14 @@ pub trait Runner: Send + Sync {
 	fn start( &self , what: &Start ) -> Result<Box<dyn Sandbox>>;
 
 	fn usage( &self ) -> Usage;
+
+	/// Says what is needed from now on.
+	fn keep( &self , _: Kept ) {}
+
+	/// Whether an image is there.
+	fn has_image( &self , _: Uuid ) -> bool {
+		false
+	}
 
 	/// Builds an image, which `start` uses after that. `log` gets what the build says, and
 	/// `goes_on` is asked every now and then.
@@ -153,6 +174,10 @@ pub trait Sandbox: Send {
 	/// one that has written something on stdout.
 	fn is_waiting( &mut self ) -> bool;
 
+	/// Waits until its lambda runs, and for a moment to see that it stays. If it does not, this
+	/// gives how it ended.
+	fn check( &mut self , longest: Duration ) -> Option<End>;
+
 	/// Gives it one call and waits for the end of that. `stderr` gets what it writes there, and
 	/// what it wrote since the last call. Unless it answered, all that is left to do is `end`.
 	fn call(
@@ -164,13 +189,4 @@ pub trait Sandbox: Send {
 
 	/// Ends it, and waits until nothing of it is left.
 	fn end( self: Box<Self> );
-}
-
-/// Stands for exactly what is in a folder.
-///
-/// # Errors
-///
-/// A file cannot be read.
-pub fn version_of( folder: &Path ) -> std::io::Result<Uuid> {
-	Ok( code_hash( &link::pack::pack( folder )? ) )
 }

@@ -1,14 +1,13 @@
 //! An app's own `config.yaml`.
 
 use std::collections::BTreeMap;
-use std::sync::Arc;
 
 use super::{ App , paths };
 use crate::config::clean_address;
 use crate::config::reader::{ Reader , Section };
 use crate::encryption::Uuid;
 use crate::names;
-use crate::pieces::{ Piece , PieceKind , Pieces , full_name };
+use crate::pieces::{ PieceKind , Pieces , full_name };
 use crate::yaml::{ self , Problem };
 
 const NOT_YET: [ &str; 2 ] = [ "offline" , "links" ];
@@ -19,6 +18,8 @@ const LONGEST_DESCRIPTION: usize = 500;
 /// What the file is compared with.
 pub( super ) struct Known<'a> {
 	pub pieces: &'a Pieces ,
+	/// Whether the app is added now. Then everything it names has to be live.
+	pub is_new: bool ,
 	/// By their short names.
 	pub instances: &'a BTreeMap<String , Uuid> ,
 	/// The host's own address.
@@ -40,7 +41,6 @@ pub( super ) fn names_instances( text: &str ) -> bool {
 ///
 /// With everything that is wrong in the file.
 pub( super ) fn parse( text: &str , known: &Known<'_> ) -> Result<( App , Vec<Problem> ) , Vec<Problem>> {
-	let pieces = known.pieces;
 	let node = yaml::parse( text ).map_err( |problem| vec![ problem ] )?;
 	let reader = Reader::default();
 	let top = reader.open( "" , Some( &node ) );
@@ -69,8 +69,8 @@ pub( super ) fn parse( text: &str , known: &Known<'_> ) -> Result<( App , Vec<Pr
 		) ,
 		listed: top.flag( "listed" , true ) ,
 		instances: read_instances( &top , known.instances ) ,
-		pages: read_pages( &top , pieces ) ,
-		lambdas: read_lambdas( &top , pieces ) ,
+		pages: read_pages( &top , known ) ,
+		lambdas: read_lambdas( &top , known ) ,
 	};
 	top.finish();
 	let ( warnings , problems ) = reader.finish();
@@ -160,7 +160,7 @@ fn read_instances( top: &Section , known: &BTreeMap<String , Uuid> ) -> Vec<Uuid
 	found
 }
 
-fn read_pages( top: &Section , pieces: &Pieces ) -> BTreeMap<String , Arc<Piece>> {
+fn read_pages( top: &Section , known: &Known<'_> ) -> BTreeMap<String , Uuid> {
 	let section = top.child( "pages" );
 	let mut found = BTreeMap::new();
 	if section.keys().next().is_none() {
@@ -170,7 +170,7 @@ fn read_pages( top: &Section , pieces: &Pieces ) -> BTreeMap<String , Arc<Piece>
 		if let Err( what ) = paths::check( path ) {
 			section.wrong( path , what );
 		}
-		match find( pieces , &section.text( path , "" ) , PieceKind::Page ) {
+		match find( known , &section.text( path , "" ) , PieceKind::Page ) {
 			Ok( page ) => drop( found.insert( path.to_owned() , page ) ) ,
 			Err( reason ) => section.wrong( path , &format!( "is wrong: {reason}" ) ) ,
 		}
@@ -178,10 +178,10 @@ fn read_pages( top: &Section , pieces: &Pieces ) -> BTreeMap<String , Arc<Piece>
 	found
 }
 
-fn read_lambdas( top: &Section , pieces: &Pieces ) -> Vec<Arc<Piece>> {
+fn read_lambdas( top: &Section , known: &Known<'_> ) -> Vec<Uuid> {
 	let mut found = Vec::new();
 	for ( name , line ) in top.list( "lambdas" ).unwrap_or_default() {
-		match find( pieces , &name , PieceKind::Lambda ) {
+		match find( known , &name , PieceKind::Lambda ) {
 			Ok( lambda ) => found.push( lambda ) ,
 			Err( message ) => top.reader().add( Problem { line , message } ) ,
 		}
@@ -190,9 +190,14 @@ fn read_lambdas( top: &Section , pieces: &Pieces ) -> Vec<Arc<Piece>> {
 }
 
 /// Finds a page or a lambda by the name that an app's file gives it.
-fn find( pieces: &Pieces , written: &str , kind: PieceKind ) -> Result<Arc<Piece> , String> {
+fn find( known: &Known<'_> , written: &str , kind: PieceKind ) -> Result<Uuid , String> {
 	let name = full_name( written , kind , None ).ok_or_else( || {
 		format!( "{written:?} is not a name such as tools/{}/todo" , kind.parent() )
 	} )?;
-	pieces.find( &name , kind ).cloned()
+	match known.pieces.find( &name , kind ) {
+		Ok( piece ) => Ok( piece.id ) ,
+		// It comes back when its folder does, or when a new version is good.
+		Err( reason ) if known.is_new => Err( reason ) ,
+		Err( reason ) => known.pieces.id_of( &name ).ok_or( reason ) ,
+	}
 }

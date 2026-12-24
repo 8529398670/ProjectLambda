@@ -79,6 +79,11 @@ impl<'a> Section<'a> {
 			.any( |entry| entry.key == key && !matches!( entry.node.value , Value::Empty ) )
 	}
 
+	/// Gives what a key has as it is, if it has something.
+	pub fn node( &self , key: &str ) -> Option<&'a Node> {
+		self.take( key )
+	}
+
 	pub fn child( &self , key: &str ) -> Section<'a> {
 		self.reader.open( &self.name( key ) , self.take( key ) )
 	}

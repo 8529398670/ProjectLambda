@@ -12,7 +12,7 @@ use crate::encryption::{ InstanceKeys , Uuid };
 use crate::files::write_new;
 use crate::json::Json;
 use crate::locks::Locks;
-use crate::store::{ Database , INSTANCES , instance_dir , private_folder };
+use crate::store::{ ACCOUNTS , Database , INSTANCES , PEOPLE , instance_dir , private_folder };
 use crate::yaml::{ self , Value };
 use crate::{ log , names };
 
@@ -27,6 +27,8 @@ pub struct Instance {
 	pub collections: Collections ,
 	pub locks: Locks ,
 	pub secrets: Secrets ,
+	/// Whether it is the one in which new versions are checked. People do not see it.
+	pub is_test: bool ,
 }
 
 impl Instance {
@@ -45,6 +47,8 @@ impl Instance {
 #[ derive( Clone , Debug , PartialEq , Eq , Serialize , Deserialize ) ]
 pub( super ) struct Record {
 	pub short_name: String ,
+	#[ serde( default ) ]
+	pub is_test: bool ,
 }
 
 impl People {
@@ -58,7 +62,7 @@ impl People {
 		self.instances.read().expect( "nothing panics with this lock" ).get( &id ).cloned()
 	}
 
-	/// Every instance, by its short name.
+	/// Every instance but the one for tests, by its short name.
 	///
 	/// # Panics
 	///
@@ -66,7 +70,8 @@ impl People {
 	#[ must_use ]
 	pub fn instance_names( &self ) -> BTreeMap<String , Uuid> {
 		let instances = self.instances.read().expect( "nothing panics with this lock" );
-		instances.values().map( |one| ( one.short_name.clone() , one.id ) ).collect()
+		let real = instances.values().filter( |one| !one.is_test );
+		real.map( |one| ( one.short_name.clone() , one.id ) ).collect()
 	}
 
 	pub( super ) fn add_instance( &self , instance: Instance ) {
@@ -80,13 +85,20 @@ impl People {
 		let mut taken = HashMap::new();
 		for ( place , record ) in self.database.view( |tx| tx.all::<Record>( INSTANCES ) )? {
 			let id = Uuid::from_slice( &place )?;
-			let instance = self.open_instance( id )?;
+			let mut instance = self.open_instance( id )?;
+			if record.is_test {
+				instance.is_test = true;
+				self.add_instance( instance );
+				continue;
+			}
 			let short_name = instance.short_name.clone();
 			if let Some( other ) = taken.insert( short_name.clone() , id ) {
 				bail!( "the instances {other} and {id} both have the short name {short_name}" );
 			}
 			if record.short_name != short_name {
-				self.database.update( |tx| tx.put( INSTANCES , &place , &Record { short_name } ) )?;
+				self.database.update( |tx| {
+					tx.put( INSTANCES , &place , &Record { short_name , is_test: false } )
+				} )?;
 			}
 			self.add_instance( instance );
 		}
@@ -108,7 +120,17 @@ impl People {
 		let folder = instance_dir( &self.settings.data_dir , id ).join( "collections" );
 		let collections = Collections::open( folder , &database )?;
 		let locks = Locks::default();
-		Ok( Instance { id , name , short_name , database , keys , collections , locks , secrets } )
+		Ok( Instance {
+			id ,
+			name ,
+			short_name ,
+			database ,
+			keys ,
+			collections ,
+			locks ,
+			secrets ,
+			is_test: false ,
+		} )
 	}
 
 	/// Makes the folder and the database of a new instance. Nobody is in it, and
@@ -125,12 +147,53 @@ impl People {
 		make().inspect_err( |_| self.remove_instance( id ) )
 	}
 
+	/// Gives the instance in which new versions are checked, and the account of its only user, who
+	/// nobody can sign in as. The first time it makes both.
+	///
+	/// # Errors
+	///
+	/// Those of the disk.
+	///
+	/// # Panics
+	///
+	/// As `instance`.
+	pub fn test_user( &self ) -> Result<( Arc<Instance> , Uuid )> {
+		let there = {
+			let instances = self.instances.read().expect( "nothing panics with this lock" );
+			instances.values().find( |one| one.is_test ).cloned()
+		};
+		if let Some( instance ) = there {
+			let accounts = self.database.view( |tx| tx.all::<super::Account>( ACCOUNTS ) )?;
+			let ( place , _ ) = accounts
+				.iter()
+				.find( |( _ , account )| account.instance == instance.id )
+				.context( "the test instance has no user" )?;
+			return Ok( ( instance , Uuid::from_slice( place )? ) );
+		}
+		let mut made = self.make_instance( "Test" )?;
+		made.is_test = true;
+		let ( id , person , account ) = ( made.id , Uuid::random() , Uuid::random() );
+		let name = "Test".to_owned();
+		let record = Record { short_name: made.short_name.clone() , is_test: true };
+		let user =
+			super::Person { name: name.clone() , setup_done: true , ..super::Person::default() };
+		let role = "user".to_owned();
+		let own = super::Account { person , instance: id , name , role , public: None };
+		self.database.update( |tx| {
+			tx.put( INSTANCES , id.as_bytes() , &record )?;
+			tx.put( PEOPLE , person.as_bytes() , &user )?;
+			tx.put( ACCOUNTS , account.as_bytes() , &own )
+		} )?;
+		self.add_instance( made );
+		Ok( ( self.instance( id ).context( "it was just made" )? , account ) )
+	}
+
 	/// Makes an instance for a test, with nobody in it.
 	#[ cfg( test ) ]
 	pub( crate ) fn add_test_instance( &self ) -> Arc<Instance> {
 		let made = self.make_instance( "Test" ).unwrap();
 		let id = made.id;
-		let record = Record { short_name: made.short_name.clone() };
+		let record = Record { short_name: made.short_name.clone() , is_test: false };
 		self.database.update( |tx| tx.put( INSTANCES , id.as_bytes() , &record ) ).unwrap();
 		self.add_instance( made );
 		self.instance( id ).unwrap()

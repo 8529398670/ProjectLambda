@@ -29,6 +29,7 @@
       "pages": ["/", "/reports"],
       "view": "/",
       "files": "*",
+      "piece": "*",
       "key": "*",
       "key_ends": "*",
       "text": {

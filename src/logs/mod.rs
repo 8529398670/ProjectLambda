@@ -42,6 +42,9 @@ const MOST_OF_ALL: usize = 32 * 1024 * 1024;
 /// The longest text of a line, and the longest fields, in bytes.
 const LONGEST: usize = 16 * 1024;
 
+/// How many lines of a build are kept.
+const MOST_OF_BUILD: usize = 2000;
+
 const LEVELS: [ &str; 4 ] = [ "debug" , "info" , "warn" , "error" ];
 
 /// Whose lines they are.
@@ -107,6 +110,11 @@ impl Logs {
 		let weak = Arc::downgrade( &logs );
 		thread::Builder::new().name( "logs".to_owned() ).spawn( move || write( &weak , &woken ) )?;
 		Ok( logs )
+	}
+
+	/// Says how long the lines of each page and lambda stay from now on.
+	pub fn set_keep( &self , keep: HashMap<Uuid , Duration> ) {
+		lock( &self.store ).set_keep( keep );
 	}
 
 	/// Adds the verb of this module.
@@ -180,6 +188,31 @@ impl Logs {
 				fields: None ,
 			} ,
 		);
+	}
+
+	/// Keeps what the build of an image said. Its version stands in the place of a request.
+	pub fn build_says<'a>(
+		&self ,
+		instance: &Instance ,
+		lambda: &Piece ,
+		lines: impl Iterator<Item = &'a str> ,
+	) {
+		let source = Source { instance: instance.id , piece: lambda.id };
+		let lines: Vec<_> = lines.filter( |line| !line.trim().is_empty() ).collect();
+		// What went wrong is at the end.
+		for line in &lines[ lines.len().saturating_sub( MOST_OF_BUILD ).. ] {
+			let end = ( 0..=LONGEST.min( line.len() ) ).rev().find( |at| line.is_char_boundary( *at ) );
+			self.add(
+				source ,
+				Line {
+					at: Timestamp::now().as_millisecond() ,
+					request: lambda.version ,
+					level: "output".to_owned() ,
+					text: line[ ..end.unwrap_or( 0 ) ].to_owned() ,
+					fields: None ,
+				} ,
+			);
+		}
 	}
 
 	fn add( &self , source: Source , line: Line ) {

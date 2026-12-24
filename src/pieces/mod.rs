@@ -1,38 +1,49 @@
-//! The pages and lambdas in the repos. They are found once, when the host starts.
+//! The pages and lambdas that are live. A release changes them while the host runs.
 
+mod code;
 mod file;
-mod folder;
+mod read;
+pub mod records;
 #[ cfg( test ) ]
 pub( crate ) mod tests;
 
-use std::collections::{ BTreeMap , BTreeSet , HashMap };
+use std::collections::{ BTreeMap , BTreeSet , HashMap , HashSet };
 use std::fs;
 use std::io;
-use std::os::unix::fs::PermissionsExt as _;
 use std::path::{ Path , PathBuf };
-use std::sync::Arc;
+use std::sync::{ Arc , PoisonError , RwLock , RwLockReadGuard , RwLockWriteGuard };
 use std::time::Duration;
 
-use anyhow::Result;
+use anyhow::{ Context as _ , Result };
 use bytes::Bytes;
+use jiff::{ SignedDuration , Timestamp };
 use serde::{ Deserialize , Serialize };
 
+pub use code::{ Code , File };
 pub( crate ) use file::{ LONGEST_CALL , full_name };
 pub use file::{ Needs , Ready };
+pub use read::{ Package , gather };
 
-use crate::config::Repo;
 use crate::encryption::Uuid;
+use crate::files::write_new;
 use crate::json::Object;
+use crate::log;
 use crate::outside::Hosts;
-use crate::runner::version_of;
-use crate::store::{ Database , PIECES };
+use crate::store::{ ALIASES , Database , PIECES , VERSIONS , private_folder };
 use crate::wire::Access;
-use crate::yaml::Problem;
-use crate::{ language , log , names };
 use file::Declared;
-use folder::SETTINGS;
+use records::{ Failed , Record , Version };
 
-#[ derive( Clone , Copy , Debug , PartialEq , Eq , Hash , Serialize , Deserialize ) ]
+/// The folder of a repo with files that several pages and lambdas use. They are in a folder of
+/// the same name in each of those.
+const SHARED: &str = "shared";
+
+/// How many versions of each page and lambda are always kept.
+const MOST_VERSIONS: usize = 10;
+/// How long one is kept that was live. A browser can have a page open that long.
+const KEPT_FOR: SignedDuration = SignedDuration::from_hours( 7 * 24 );
+
+#[ derive( Clone , Copy , Debug , PartialEq , Eq , Hash , PartialOrd , Ord , Serialize , Deserialize ) ]
 #[ serde( rename_all = "lowercase" ) ]
 pub enum PieceKind {
 	Page ,
@@ -40,6 +51,9 @@ pub enum PieceKind {
 }
 
 impl PieceKind {
+	/// Both of them.
+	pub const ALL: [ Self; 2 ] = [ Self::Page , Self::Lambda ];
+
 	/// The folder of a repo that has all of this kind.
 	#[ must_use ]
 	pub fn parent( self ) -> &'static str {
@@ -50,18 +64,27 @@ impl PieceKind {
 	}
 }
 
-/// A page or a lambda that can be used.
-#[ derive( Debug ) ]
+/// One version of a page or a lambda, ready to be used.
+#[ derive( Clone , Debug ) ]
 pub struct Piece {
-	/// It stays the same for as long as the folder has its name.
+	/// It stays the same through every version, and when the folder gets another name.
 	pub id: Uuid ,
-	/// Such as `tools/pages/todo-board`.
+	/// Its alias, such as `tools/pages/todo-board`, or the UUID if another one has that name.
 	pub name: String ,
+	/// The name of the repo it is in.
+	pub repo: String ,
 	pub kind: PieceKind ,
-	pub folder: PathBuf ,
+	/// Stands for exactly its files and settings.
+	pub version: Uuid ,
+	/// The first commit that had this version.
+	pub commit: String ,
+	/// Has all its files, as a tar file.
+	pub package: PathBuf ,
+	/// The image that its sandboxes use, once there is one.
+	pub image: Option<Uuid> ,
 	/// The collections it lists.
 	pub collections: BTreeMap<String , Access> ,
-	/// The full names of the lambdas it lists. They do not have to be there.
+	/// The full names of the lambdas it lists.
 	pub lambdas: BTreeSet<String> ,
 	/// The other sites it can reach.
 	pub allowed_hosts: Hosts ,
@@ -75,295 +98,582 @@ pub struct Piece {
 	pub keep_logs: Duration ,
 	/// What the sandboxes of a lambda get.
 	pub needs: Needs ,
-	/// Stands for exactly what is in the folder of a lambda. A page has none.
-	pub version: Option<Uuid> ,
+	/// The full names of the shared folders that it uses.
+	pub shared: BTreeSet<String> ,
+	/// The name that it asks for in place of that of its folder.
+	pub alias: Option<String> ,
+	/// The commit that it stays on.
+	pub pin: Option<String> ,
+	/// The input for the check of a new version.
+	pub health: Option<Object> ,
+	/// Whether its image is built again every now and then.
+	pub rebuild: bool ,
 	/// Whether a lambda has a `Dockerfile`, and so an image of its own.
 	pub has_dockerfile: bool ,
 	/// The texts of a page, by their dotted names.
 	pub texts: Object ,
-	/// The files of a page, by their paths in its folder.
+	/// The files that a page serves, by their paths.
 	pub files: BTreeMap<String , Bytes> ,
 }
 
 impl Piece {
-	/// The name of the repo it is in.
+	/// What its sandboxes are made of. Two pieces with the same are the same to them.
 	#[ must_use ]
-	pub fn repo( &self ) -> &str {
-		self.name.split( '/' ).next().unwrap_or_default()
+	pub fn stamp( &self ) -> ( Uuid , Option<Uuid> ) {
+		( self.version , self.image )
 	}
 }
 
-/// What `host.db` has of a page or a lambda. It is kept when the folder is gone, so
-/// one that comes back is still the same.
-#[ derive( Clone , Debug , PartialEq , Eq , Hash , Serialize , Deserialize ) ]
-struct Record {
-	repo: String ,
-	/// Inside the repo, such as `pages/todo-board`.
-	path: String ,
-	kind: PieceKind ,
+/// What there is of the pages and lambdas right now.
+#[ derive( Debug , Default ) ]
+struct State {
+	live: HashMap<Uuid , Arc<Piece>> ,
+	/// Which one each alias leads to, also those from before a rename.
+	aliases: BTreeMap<String , Uuid> ,
+	/// Why something is not live, by its name. A whole repo can be one too.
+	problems: BTreeMap<String , String> ,
+}
+
+/// New versions that are checked together before they go live. In the check they take the place
+/// of the live ones.
+#[ derive( Debug , Default ) ]
+pub struct Trial( HashMap<Uuid , Arc<Piece>> );
+
+/// Each check has one of its own.
+impl PartialEq for Trial {
+	fn eq( &self , other: &Self ) -> bool {
+		std::ptr::eq( self , other )
+	}
+}
+
+impl Eq for Trial {}
+
+impl Trial {
+	#[ must_use ]
+	pub fn new( pieces: &[ Arc<Piece> ] ) -> Self {
+		Self( pieces.iter().map( |piece| ( piece.id , Arc::clone( piece ) ) ).collect() )
+	}
 }
 
 /// Every page and lambda there is.
-#[ derive( Debug , Default ) ]
+#[ derive( Debug ) ]
 pub struct Pieces {
-	/// By their full names.
-	all: BTreeMap<String , Arc<Piece>> ,
-	/// Why the others are not here. A whole repo can be one too.
-	refused: BTreeMap<String , String> ,
-}
-
-/// One folder, before it has its UUID.
-struct Found {
-	record: Record ,
+	/// Has the packed files of each version.
 	folder: PathBuf ,
-	declared: Declared ,
-	version: Option<Uuid> ,
-	has_dockerfile: bool ,
-	texts: Object ,
-	files: BTreeMap<String , Bytes> ,
+	state: RwLock<State> ,
 }
 
 impl Pieces {
-	/// Finds and checks everything in the folders of the repos. What is wrong with
-	/// one of them goes to the log and stops nothing else.
+	/// Reads what is live. What is wrong with one of them goes to the log and stops nothing else.
 	///
 	/// # Errors
 	///
 	/// Those of the database.
-	pub fn read( repos: &[ Repo ] , database: &Database ) -> Result<Self> {
-		let mut refused = BTreeMap::new();
-		let mut found = Vec::new();
-		for repo in repos {
-			if let Err( reason ) = read_repo( repo , &mut found , &mut refused ) {
-				refused.insert( repo.name.clone() , reason );
+	pub fn open( data_dir: &Path , database: &Database ) -> Result<Self> {
+		let folder = data_dir.join( "versions" );
+		private_folder( &folder )?;
+		let pieces = Self { folder , state: RwLock::default() };
+		let ( records , aliases ) =
+			database.view( |tx| Ok( ( tx.all::<Record>( PIECES )? , tx.all::<Uuid>( ALIASES )? ) ) )?;
+		{
+			let mut state = pieces.write();
+			for ( name , id ) in aliases {
+				state.aliases.insert( String::from_utf8( name )? , id );
 			}
 		}
-		for ( name , reason ) in &refused {
-			log!( "[pieces] {name} is not imported: {reason}" );
-		}
-
-		let ids = give_ids( &found , database )?;
-		let mut all = BTreeMap::new();
-		for one in found {
-			let Found { record , folder , declared , version , has_dockerfile , texts , files } = one;
-			let ( id , name ) = ( ids[ &record ] , format!( "{}/{}" , record.repo , record.path ) );
-			let Declared {
-				collections ,
-				lambdas ,
-				allowed_hosts ,
-				secrets ,
-				retries ,
-				timeout ,
-				keep_logs ,
-				needs ,
-			} = declared;
-			let kind = record.kind;
-			let piece = Piece {
-				id ,
-				name ,
-				kind ,
-				folder ,
-				collections ,
-				lambdas ,
-				allowed_hosts ,
-				secrets ,
-				retries ,
-				timeout ,
-				keep_logs ,
-				needs ,
-				version ,
-				has_dockerfile ,
-				texts ,
-				files ,
-			};
-			all.insert( piece.name.clone() , Arc::new( piece ) );
-		}
-		let pieces = Self { all , refused };
-		for piece in pieces.all.values() {
-			for lambda in &piece.lambdas {
-				if let Err( reason ) = pieces.find( lambda , PieceKind::Lambda ) {
-					log!( "[pieces] warning: {} lists a lambda, but {reason}" , piece.name );
+		for ( place , record ) in records {
+			let ( id , Some( live ) ) = ( Uuid::from_slice( &place )? , record.live ) else { continue };
+			match pieces.load( database , id , live ) {
+				Ok( piece ) => pieces.put( Arc::new( piece ) ) ,
+				Err( error ) => {
+					let ( name , reason ) = ( record.folder() , format!( "{error:#}" ) );
+					log!( "[pieces] {name} cannot be used: {reason}" );
+					pieces.set_problem( &name , Some( reason ) );
 				}
 			}
 		}
 		Ok( pieces )
 	}
 
-	/// Finds a page or a lambda by its full name.
+	fn read( &self ) -> RwLockReadGuard<'_ , State> {
+		// Each change of it is one step, so a panic leaves nothing half done.
+		self.state.read().unwrap_or_else( PoisonError::into_inner )
+	}
+
+	fn write( &self ) -> RwLockWriteGuard<'_ , State> {
+		self.state.write().unwrap_or_else( PoisonError::into_inner )
+	}
+
+	/// Finds a live page or lambda by one of its aliases or its UUID.
 	///
 	/// # Errors
 	///
 	/// With the reason why it is not there, for the owner.
-	pub fn find( &self , name: &str , kind: PieceKind ) -> Result<&Arc<Piece> , String> {
-		if let Some( piece ) = self.all.get( name ).filter( |piece| piece.kind == kind ) {
-			return Ok( piece );
+	pub fn find( &self , name: &str , kind: PieceKind ) -> Result<Arc<Piece> , String> {
+		let state = self.read();
+		let id = name.parse().ok().or_else( || state.aliases.get( name ).copied() );
+		let piece = id.and_then( |id| state.live.get( &id ) ).filter( |piece| piece.kind == kind );
+		if let Some( piece ) = piece {
+			return Ok( Arc::clone( piece ) );
 		}
 		let repo = name.split( '/' ).next().unwrap_or_default();
-		let reason = [ name , repo ].iter().find_map( |name| self.refused.get( *name ) );
+		let reason = [ name , repo ].iter().find_map( |name| state.problems.get( *name ) );
 		Err( match reason {
-			Some( reason ) => format!( "{name} is not imported: {reason}" ) ,
+			Some( reason ) => format!( "{name} is not live: {reason}" ) ,
+			None if id.is_some() => format!( "{name} is not live yet" ) ,
 			None => format!( "there is no {name}" ) ,
 		} )
 	}
 
-	/// Every page and lambda, by name.
-	pub fn iter( &self ) -> impl Iterator<Item = &Arc<Piece>> {
-		self.all.values()
+	/// The same, but a version in the trial goes before the live one.
+	///
+	/// # Errors
+	///
+	/// As `find`.
+	pub fn find_in(
+		&self ,
+		trial: Option<&Trial> ,
+		name: &str ,
+		kind: PieceKind ,
+	) -> Result<Arc<Piece> , String> {
+		let new = trial.and_then( |trial| trial.0.get( &self.id_of( name )? ) );
+		match new.filter( |piece| piece.kind == kind ) {
+			Some( piece ) => Ok( Arc::clone( piece ) ) ,
+			None => self.find( name , kind ) ,
+		}
 	}
-}
 
-/// Gives a UUID to every folder that has none yet.
-fn give_ids( found: &[ Found ] , database: &Database ) -> Result<HashMap<Record , Uuid>> {
-	let mut ids = HashMap::new();
-	for ( place , record ) in database.view( |tx| tx.all::<Record>( PIECES ) )? {
-		ids.insert( record , Uuid::from_slice( &place )? );
+	/// The version in the trial, or else the live one.
+	#[ must_use ]
+	pub fn by_id_in( &self , trial: &Trial , id: Uuid ) -> Option<Arc<Piece>> {
+		trial.0.get( &id ).cloned().or_else( || self.by_id( id ) )
 	}
-	let new: Vec<_> =
-		found.iter().map( |one| &one.record ).filter( |one| !ids.contains_key( *one ) ).collect();
-	if !new.is_empty() {
-		let made: Vec<_> = new.into_iter().map( |one| ( one.clone() , Uuid::random() ) ).collect();
-		database.update( |tx| {
-			made.iter().try_for_each( |( record , id )| tx.put( PIECES , id.as_bytes() , record ) )
+
+	/// The one that is live under a UUID.
+	#[ must_use ]
+	pub fn by_id( &self , id: Uuid ) -> Option<Arc<Piece>> {
+		self.read().live.get( &id ).cloned()
+	}
+
+	/// Which page or lambda an alias or a UUID leads to, also when that is not live.
+	#[ must_use ]
+	pub fn id_of( &self , name: &str ) -> Option<Uuid> {
+		name.parse().ok().or_else( || self.read().aliases.get( name ).copied() )
+	}
+
+	/// Whether a name leads to this page or lambda.
+	#[ must_use ]
+	pub fn is_name_of( &self , name: &str , id: Uuid ) -> bool {
+		self.id_of( name ) == Some( id )
+	}
+
+	/// Everything that is live, by name.
+	#[ must_use ]
+	pub fn all( &self ) -> Vec<Arc<Piece>> {
+		let mut all: Vec<_> = self.read().live.values().cloned().collect();
+		all.sort_by( |one , other| one.name.cmp( &other.name ) );
+		all
+	}
+
+	/// Everything that there is or was.
+	///
+	/// # Errors
+	///
+	/// Those of the database.
+	pub fn records( &self , database: &Database ) -> Result<Vec<( Uuid , Record )>> {
+		let all = database.view( |tx| tx.all::<Record>( PIECES ) )?;
+		all.into_iter().map( |( place , record )| Ok( ( Uuid::from_slice( &place )? , record ) ) ).collect()
+	}
+
+	/// What is known of one version, if it is still there.
+	///
+	/// # Errors
+	///
+	/// Those of the database.
+	pub fn version(
+		&self ,
+		database: &Database ,
+		id: Uuid ,
+		version: Uuid ,
+	) -> Result<Option<Version>> {
+		database.view( |tx| records::version( tx , id , version ) )
+	}
+
+	/// The files of a version.
+	///
+	/// # Errors
+	///
+	/// If they are gone.
+	pub fn code( &self , version: Uuid ) -> Result<Code> {
+		Code::unpack(
+			&fs::read( self.package( version ) ).context( "the files of this version are gone" )? ,
+		)
+	}
+
+	/// Sets or clears why something is not live.
+	pub fn set_problem( &self , name: &str , reason: Option<String> ) {
+		let mut state = self.write();
+		match reason {
+			Some( reason ) => drop( state.problems.insert( name.to_owned() , reason ) ) ,
+			None => drop( state.problems.remove( name ) ) ,
+		}
+	}
+
+	/// Why something is not live, by its name.
+	#[ must_use ]
+	pub fn problems( &self ) -> BTreeMap<String , String> {
+		self.read().problems.clone()
+	}
+
+	/// Puts one in the place of its version before. The database has it already.
+	fn put( &self , piece: Arc<Piece> ) {
+		self.write().live.insert( piece.id , piece );
+	}
+
+	fn package( &self , version: Uuid ) -> PathBuf {
+		self.folder.join( format!( "{version}.tar" ) )
+	}
+
+	/// Reads one version from what the host has kept of it.
+	///
+	/// # Errors
+	///
+	/// If it is not there any more, or this host cannot use it.
+	pub fn load( &self , database: &Database , id: Uuid , version: Uuid ) -> Result<Piece> {
+		let ( record , found ) = database.view( |tx| {
+			let record: Record = tx.get( PIECES , id.as_bytes() )?.context( "it is not there" )?;
+			Ok( ( record , records::version( tx , id , version )?.context( "this version is gone" )? ) )
 		} )?;
-		ids.extend( made );
+		let package = self.package( version );
+		let packed = fs::read( &package ).context( "the files of this version are gone" )?;
+		let code = Code::unpack( &packed )?;
+		self.make( id , &record , version , &found , &code )
 	}
-	Ok( ids )
-}
 
-/// Reads one repo. An error is about all of it.
-fn read_repo(
-	repo: &Repo ,
-	found: &mut Vec<Found> ,
-	refused: &mut BTreeMap<String , String> ,
-) -> Result<() , String> {
-	let shown = repo.folder.display();
-	if !repo.folder.is_dir() {
-		return Err( format!( "there is no folder {shown}" ) );
+	fn make(
+		&self ,
+		id: Uuid ,
+		record: &Record ,
+		version: Uuid ,
+		found: &Version ,
+		code: &Code ,
+	) -> Result<Piece> {
+		let read = read::read( record.kind , &record.repo , code , &found.defaults )
+			.map_err( anyhow::Error::msg )?;
+		let Declared {
+			collections ,
+			lambdas ,
+			allowed_hosts ,
+			secrets ,
+			retries ,
+			timeout ,
+			keep_logs ,
+			needs ,
+			shared ,
+			alias ,
+			pin ,
+			health ,
+			rebuild ,
+		} = read.declared;
+		let wanted = alias.clone().unwrap_or_else( || record.folder() );
+		let has_it = self.is_name_of( &wanted , id );
+		Ok( Piece {
+			id ,
+			name: if has_it { wanted } else { id.to_string() } ,
+			repo: record.repo.clone() ,
+			kind: record.kind ,
+			version ,
+			commit: found.commit.clone() ,
+			package: self.package( version ) ,
+			image: found.image ,
+			collections ,
+			lambdas ,
+			allowed_hosts ,
+			secrets ,
+			retries ,
+			timeout ,
+			keep_logs ,
+			needs ,
+			shared: shared.into_values().collect() ,
+			alias ,
+			pin ,
+			health ,
+			rebuild ,
+			has_dockerfile: read.has_dockerfile ,
+			texts: read.texts ,
+			files: read.files ,
+		} )
 	}
-	if repo.folder.join( SETTINGS ).exists() {
-		return Err( "a config.yaml for the whole repo is not supported yet".to_owned() );
-	}
-	let mut parents = 0;
-	for kind in [ PieceKind::Page , PieceKind::Lambda ] {
-		let parent = repo.folder.join( kind.parent() );
-		let entries = match fs::read_dir( &parent ) {
-			Err( error ) if error.kind() == io::ErrorKind::NotFound => continue ,
-			other => other.map_err( |error| format!( "{}: {error}" , parent.display() ) )? ,
-		};
-		parents += 1;
-		for entry in entries {
-			let entry = entry.map_err( |error| format!( "{}: {error}" , parent.display() ) )?;
-			let folder = entry.path();
-			let name = entry.file_name().to_string_lossy().into_owned();
-			// The host ignores everything but folders. A link to one was meant to be
-			// one, so that is said.
-			if name.starts_with( '.' ) || !folder.is_dir() {
-				continue;
+
+	/// Keeps a version of a page or a lambda, which is not live by that. It gets its UUID and its
+	/// alias here if they are new. With it come warnings for the owner.
+	///
+	/// # Errors
+	///
+	/// Those of the disk.
+	pub fn keep(
+		&self ,
+		database: &Database ,
+		( repo , path , kind ): ( &str , &str , PieceKind ) ,
+		commit: &str ,
+		package: &Package ,
+	) -> Result<( Piece , Vec<String> )> {
+		// What reads it later needs all of it, so the files come before the record.
+		match write_new( &self.package( package.version ) , &package.packed ) {
+			// The name says what is in it.
+			Err( error ) if error.kind() != io::ErrorKind::AlreadyExists => {
+				return Err( error.into() );
 			}
-			let path = format!( "{}/{name}" , kind.parent() );
-			let full = format!( "{}/{path}" , repo.name );
-			let outcome = if names::is_plain( &name ) && !folder.is_symlink() {
-				read_piece( &repo.name , &full , kind , &folder )
-			} else if folder.is_symlink() {
-				Err( "it is a link and not a folder".to_owned() )
+			_ => {}
+		}
+		let read = read::read( kind , repo , &package.code , &package.defaults )
+			.map_err( anyhow::Error::msg )?;
+		let mut warnings = [ &package.code.warnings[ .. ] , &read.warnings ].concat();
+		let wanted = read.declared.alias.unwrap_or_else( || format!( "{repo}/{path}" ) );
+		let ( id , record , found , is_named ) = database.update( |tx| {
+			let known = tx.all::<Record>( PIECES )?;
+			let known = known
+				.into_iter()
+				.find( |( _ , one )| one.kind == kind && one.repo == repo && one.path == path );
+			let ( id , record ) = if let Some( ( place , record ) ) = known {
+				( Uuid::from_slice( &place )? , record )
 			} else {
-				Err( "its name can have only lowercase letters, digits, - and _".to_owned() )
+				let ( id , repo , path ) = ( Uuid::random() , repo.to_owned() , path.to_owned() );
+				let record =
+					Record { repo , path , kind , live: None , previous: None , stays: false };
+				tx.put( PIECES , id.as_bytes() , &record )?;
+				( id , record )
 			};
-			match outcome {
-				Err( reason ) => drop( refused.insert( full , reason ) ) ,
-				Ok( Read { declared , version , has_dockerfile , texts , files } ) => {
-					let record = Record { repo: repo.name.clone() , path , kind };
-					found.push( Found {
-						record ,
-						folder ,
-						declared ,
-						version ,
-						has_dockerfile ,
-						texts ,
-						files ,
-					} );
+			let has: Option<Uuid> = tx.get( ALIASES , wanted.as_bytes() )?;
+			if has.is_none() {
+				tx.put( ALIASES , wanted.as_bytes() , &id )?;
+			}
+			let found = if let Some( found ) = records::version( tx , id , package.version )? {
+				found
+			} else {
+				let found = Version {
+					commit: commit.to_owned() ,
+					defaults: package.defaults.clone() ,
+					image: None ,
+					previous_image: None ,
+					built: None ,
+					size: package.packed.len() as u64 ,
+					found: Timestamp::now() ,
+					lived: None ,
+					failed: None ,
+				};
+				records::put_version( tx , id , package.version , &found )?;
+				found
+			};
+			Ok( ( id , record , found , has.is_none_or( |has| has == id ) ) )
+		} )?;
+		if is_named {
+			self.write().aliases.insert( wanted , id );
+		} else {
+			warnings.push( format!(
+				"the name {wanted} is that of another one, or was before a rename. This one works only \
+				 by its UUID, {id}. Give it an alias in its config.yaml"
+			) );
+		}
+		Ok( ( self.make( id , &record , package.version , &found , &package.code )? , warnings ) )
+	}
+
+	/// Makes some versions live, all of them at once.
+	///
+	/// # Errors
+	///
+	/// Those of the disk. Then nothing has changed.
+	pub fn go_live( &self , database: &Database , new: &[ Arc<Piece> ] ) -> Result<()> {
+		database.update( |tx| {
+			for piece in new {
+				let place = piece.id.as_bytes();
+				let mut record: Record = tx.get( PIECES , place )?.context( "a piece is gone" )?;
+				if record.live != Some( piece.version ) {
+					if let Some( old ) = record.live
+						&& let Some( mut version ) = records::version( tx , piece.id , old )?
+					{
+						version.lived = Some( Timestamp::now() );
+						records::put_version( tx , piece.id , old , &version )?;
+					}
+					record.previous = record.live;
+				}
+				record.live = Some( piece.version );
+				tx.put( PIECES , place , &record )?;
+				let mut version = records::version( tx , piece.id , piece.version )?
+					.context( "a version is gone" )?;
+				version.lived = Some( Timestamp::now() );
+				version.failed = None;
+				if version.image != piece.image {
+					version.previous_image = version.image;
+					version.image = piece.image;
+					version.built = Some( Timestamp::now() );
+				}
+				records::put_version( tx , piece.id , piece.version , &version )?;
+			}
+			Ok( () )
+		} )?;
+		let mut state = self.write();
+		for piece in new {
+			state.live.insert( piece.id , Arc::clone( piece ) );
+		}
+		Ok( () )
+	}
+
+	/// Remembers the image of a version that is not live, so that it is not built again.
+	///
+	/// # Errors
+	///
+	/// Those of the disk.
+	pub fn set_image( &self , database: &Database , piece: &Piece , image: Uuid ) -> Result<()> {
+		database.update( |tx| {
+			let mut version =
+				records::version( tx , piece.id , piece.version )?.context( "a version is gone" )?;
+			version.image = Some( image );
+			version.built = Some( Timestamp::now() );
+			records::put_version( tx , piece.id , piece.version , &version )
+		} )
+	}
+
+	/// Remembers why a version could not go live, or forgets that for all of them.
+	///
+	/// # Errors
+	///
+	/// Those of the disk.
+	pub fn set_failed(
+		&self ,
+		database: &Database ,
+		id: Uuid ,
+		failed: Option<( Uuid , Failed )> ,
+	) -> Result<()> {
+		database.update( |tx| {
+			let mut versions = records::versions( tx , id )?;
+			if let Some( ( version , _ ) ) = &failed {
+				versions.retain( |( one , _ )| one == version );
+			}
+			for ( id_of_version , mut version ) in versions {
+				let failed = failed.as_ref().map( |( _ , failed )| failed.clone() );
+				if version.failed != failed {
+					version.failed = failed;
+					records::put_version( tx , id , id_of_version , &version )?;
+				}
+			}
+			Ok( () )
+		} )
+	}
+
+	/// Forgets versions that nobody can want any more.
+	///
+	/// # Errors
+	///
+	/// Those of the disk.
+	pub fn prune( &self , database: &Database ) -> Result<()> {
+		let is_new = |time: Timestamp| Timestamp::now().duration_since( time ) < KEPT_FOR;
+		database.update( |tx| {
+			for ( place , record ) in tx.all::<Record>( PIECES )? {
+				let id = Uuid::from_slice( &place )?;
+				for ( version , about ) in
+					records::versions( tx , id )?.into_iter().skip( MOST_VERSIONS )
+				{
+					let is_used = [ record.live , record.previous ].contains( &Some( version ) );
+					if !is_used && !about.lived.is_some_and( is_new ) {
+						tx.delete( VERSIONS , &records::place_of( id , version ) )?;
+					}
+				}
+			}
+			Ok( () )
+		} )?;
+		self.sweep( database )
+	}
+
+	/// Sets whether a page or a lambda stays on its version, whatever new commits have.
+	///
+	/// # Errors
+	///
+	/// Those of the disk.
+	pub fn set_stays( &self , database: &Database , id: Uuid , stays: bool ) -> Result<()> {
+		database.update( |tx| {
+			let mut record: Record =
+				tx.get( PIECES , id.as_bytes() )?.context( "a piece is gone" )?;
+			record.stays = stays;
+			tx.put( PIECES , id.as_bytes() , &record )
+		} )
+	}
+
+	/// Takes some out of use, because their folders are gone. They keep their UUIDs and aliases.
+	///
+	/// # Errors
+	///
+	/// Those of the disk.
+	pub fn end( &self , database: &Database , gone: &[ Uuid ] ) -> Result<()> {
+		if gone.is_empty() {
+			return Ok( () );
+		}
+		database.update( |tx| {
+			for id in gone {
+				let mut record: Record =
+					tx.get( PIECES , id.as_bytes() )?.context( "a piece is gone" )?;
+				record.previous = record.live.take().or( record.previous );
+				tx.put( PIECES , id.as_bytes() , &record )?;
+			}
+			Ok( () )
+		} )?;
+		let mut state = self.write();
+		for id in gone {
+			state.live.remove( id );
+		}
+		Ok( () )
+	}
+
+	/// Gives a page or a lambda another folder, and that name. The old alias still leads to it.
+	///
+	/// # Errors
+	///
+	/// Those of the disk.
+	pub fn rename( &self , database: &Database , id: Uuid , path: &str ) -> Result<()> {
+		let ( name , is_free , live ) = database.update( |tx| {
+			let mut record: Record =
+				tx.get( PIECES , id.as_bytes() )?.context( "a piece is gone" )?;
+			path.clone_into( &mut record.path );
+			tx.put( PIECES , id.as_bytes() , &record )?;
+			let name = record.folder();
+			let is_free = tx.get::<Uuid>( ALIASES , name.as_bytes() )?.is_none();
+			if is_free {
+				tx.put( ALIASES , name.as_bytes() , &id )?;
+			}
+			Ok( ( name , is_free , record.live ) )
+		} )?;
+		if is_free {
+			self.write().aliases.insert( name , id );
+		}
+		if let Some( live ) = live {
+			self.put( Arc::new( self.load( database , id , live )? ) );
+		}
+		Ok( () )
+	}
+
+	/// Removes the files of versions that no record names any more.
+	///
+	/// # Errors
+	///
+	/// Those of the disk.
+	pub fn sweep( &self , database: &Database ) -> Result<()> {
+		let mut used = HashSet::new();
+		for ( place , _ ) in database.view( |tx| tx.all::<Version>( VERSIONS ) )? {
+			used.insert( Uuid::from_slice( &place[ 16.. ] )? );
+		}
+		for entry in fs::read_dir( &self.folder )? {
+			let entry = entry?;
+			let name = entry.file_name();
+			let id = name.to_str().and_then( |name| name.strip_suffix( ".tar" )?.parse().ok() );
+			if id.is_none_or( |id: Uuid| !used.contains( &id ) ) {
+				match fs::remove_file( entry.path() ) {
+					Err( error ) if error.kind() != io::ErrorKind::NotFound => {
+						return Err( error.into() );
+					}
+					_ => {}
 				}
 			}
 		}
-	}
-	if parents == 0 {
-		return Err( format!( "{shown} has no folder pages/ or lambdas/" ) );
-	}
-	Ok( () )
-}
-
-struct Read {
-	declared: Declared ,
-	version: Option<Uuid> ,
-	has_dockerfile: bool ,
-	texts: Object ,
-	files: BTreeMap<String , Bytes> ,
-}
-
-/// Reads and checks the folder of one page or lambda.
-fn read_piece( repo: &str , name: &str , kind: PieceKind , folder: &Path ) -> Result<Read , String> {
-	let ( mut texts , mut files ) = ( Object::new() , BTreeMap::new() );
-	let ( mut version , mut has_dockerfile ) = ( None , false );
-	match kind {
-		PieceKind::Lambda => {
-			has_dockerfile = folder.join( "Dockerfile" ).is_file();
-			// Its image can have a main that is not in the folder. The build looks for it.
-			if !has_dockerfile {
-				check_main( folder )?;
-			}
-			let found =
-				version_of( folder ).map_err( |error| format!( "it cannot be read: {error}" ) )?;
-			version = Some( found );
-		}
-		PieceKind::Page => {
-			let found = folder::read( folder )?;
-			if !found.files.contains_key( "index.html" ) {
-				return Err( "it has no index.html".to_owned() );
-			}
-			for warning in found.warnings {
-				log!( "[pieces] warning: {name}: {warning}" );
-			}
-			files = found.files;
-			if let Some( raw ) = files.get( "language.yaml" ) {
-				let text = str::from_utf8( raw ).map_err( |_| "language.yaml is not UTF-8" )?;
-				texts = language::read( text ).map_err( |one| format!( "language.yaml: {one}" ) )?;
-			}
-		}
-	}
-	let text = match fs::read_to_string( folder.join( SETTINGS ) ) {
-		Ok( text ) => text ,
-		Err( error ) if error.kind() == io::ErrorKind::NotFound => {
-			// Some .gitignore files skip every config.yaml.
-			log!( "[pieces] warning: {name} has no config.yaml, so it reaches nothing" );
-			String::new()
-		}
-		Err( error ) => return Err( format!( "config.yaml cannot be read: {error}" ) ) ,
-	};
-	let ( declared , warnings ) = file::parse( &text , kind , repo ).map_err( |problems| {
-		let lines: Vec<_> = problems.iter().map( Problem::to_string ).collect();
-		format!( "config.yaml: {}" , lines.join( "; " ) )
-	} )?;
-	for warning in warnings {
-		log!( "[pieces] warning: {name}: config.yaml: {warning}" );
-	}
-	Ok( Read { declared , version , has_dockerfile , texts , files } )
-}
-
-/// Checks that a lambda has something to start.
-fn check_main( folder: &Path ) -> Result<() , String> {
-	let there = |name: &&str| folder.join( name ).is_file();
-	let mains: Vec<_> = [ "main" , "main.wasm" , "main.js" ].into_iter().filter( there ).collect();
-	match mains.as_slice() {
-		[] => Err( "it has no main".to_owned() ) ,
-		[ "main" ] => {
-			let found = fs::metadata( folder.join( "main" ) )
-				.map_err( |error| format!( "main cannot be read: {error}" ) )?;
-			if found.permissions().mode() & 0o111 == 0 {
-				return Err( "its main is not executable. Run: chmod +x main".to_owned() );
-			}
-			Ok( () )
-		}
-		[ one ] => Err( format!( "{one} is not supported yet" ) ) ,
-		several => Err( format!( "it has more than one of {}" , several.join( ", " ) ) ) ,
+		Ok( () )
 	}
 }

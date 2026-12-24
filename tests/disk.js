@@ -16,8 +16,8 @@ const SECRET = "Secret-marker";
 async function addSecret( host ) {
 	await host.halt();
 	const folder = path.join( host.folder , "data/instances" );
-	const [ name ] = await readdir( folder );
-	await appendFile( path.join( folder , name , "config.yaml" ) , `\nsecrets:\n  shop:\n    value: ${SECRET}\n    lambdas: [test/lambdas/docs]\n` );
+	// Besides the owner's there is the one for checks.
+	for ( const name of await readdir( folder ) ) await appendFile( path.join( folder , name , "config.yaml" ) , `\nsecrets:\n  shop:\n    value: ${SECRET}\n    lambdas: [test/lambdas/docs]\n` );
 	await host.relaunch();
 }
 

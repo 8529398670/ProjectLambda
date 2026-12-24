@@ -96,7 +96,7 @@ fn what_a_lambda_gets() {
 		let small = [ "http_proxy" , "https_proxy" , "no_proxy" ];
 		( "lambda" , [ &[ "HOME" ] , &proxies[ .. ] , &small ].concat() )
 	} else {
-		( "echo" , vec![ "PATH" , "TMPDIR" ] )
+		( "code" , vec![ "PATH" , "TMPDIR" ] )
 	};
 	let around =
 		json!( { "folder": folder , "variables": variables , "temporary": [] , "lines": 1 } );

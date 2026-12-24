@@ -102,6 +102,7 @@ def run_host( folder , apps ):
 def set_up():
 	browser = Browser( docker( "exec" , NAME , "/app/host" , "owner-link" ).split()[ -1 ] )
 	browser.send( "setup.finish" , input={ "name": "Sam" , "instance": "Home" } )
+	docker( "exec" , NAME , "/app/host" , "releases" , "--wait" )
 	docker( "exec" , NAME , "/app/host" , "add-app" , "/tests/app.yaml" )
 	docker( "exec" , NAME , "/app/host" , "add-app" , "/app/test-apps/setup/todo.yaml" )
 	return browser
@@ -210,6 +211,20 @@ def try_outside( browser ):
 	return all( good )
 
 
+def try_repos():
+	"""Gets real repos, which needs Git and the certificates in the image."""
+	def add( address ):
+		words = [ "docker" , "exec" , NAME , "/app/host" , "add-repo" , "more" , address ]
+		return subprocess.run( words , check=False , capture_output=True , text=True ).stderr
+
+	empty = add( "https://github.com/octocat/Hello-World" )
+	none = add( "https://github.com/octocat/there-is-no-such-repo" )
+	return all( [
+		check( "a repo without pages" , "no pages and no lambdas" in empty or empty , True ) ,
+		check( "a repo that is not there" , "it is private or is not there" in none or none , True ) ,
+	] )
+
+
 def try_lambdas( browser ):
 	def call( name , answer_of="result" , **given ):
 		given = { "lambda": f"lambdas/{name}" , "input": given }
@@ -253,6 +268,7 @@ def main():
 			browser = set_up()
 			good = try_todo( browser ) and try_scratch( browser , Path( folder ) )
 			good = try_outside( browser ) and good
+			good = try_repos() and good
 			good = try_lambdas( browser ) and good
 		finally:
 			if not good:

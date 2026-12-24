@@ -70,14 +70,17 @@ impl Apps {
 	/// One that is not there is left out.
 	fn lambdas_of( &self , page: &Piece , instance: &Instance ) -> Json {
 		let pieces = self.pieces();
-		let found =
-			page.lambdas.iter().filter_map( |name| pieces.find( name , PieceKind::Lambda ).ok() );
-		let shown = found.map( |lambda| {
+		let found = page
+			.lambdas
+			.iter()
+			.filter_map( |name| Some( ( name , pieces.find( name , PieceKind::Lambda ).ok()? ) ) );
+		let shown = found.map( |( name , lambda )| {
 			let collections = lambda.collections.iter();
 			let collections = collections.map( |( name , access )| ( name.clone() , word( *access ) ) );
 			let sign = instance.keys.lambda( lambda.id ).public();
 			Json::object( [
-				( "name" , lambda.name.as_str().into() ) ,
+				// As the page lists it, which can be a name from before a rename.
+				( "name" , name.as_str().into() ) ,
 				( "sign" , URL_SAFE_NO_PAD.encode( sign.as_bytes() ).into() ) ,
 				( "collections" , Json::Object( collections.collect() ) ) ,
 			] )
@@ -165,6 +168,7 @@ impl Apps {
 		let instance = self.instance_of( &app , address.instance )?;
 		let member = self.may_open( signed_in.person , &app , instance.id )?.ok_or_else( nowhere )?;
 		let ( path , page , view ) = paths::find( &app.pages , address.rest ).ok_or_else( nowhere )?;
+		let page = self.pieces().by_id( *page ).ok_or_else( nowhere )?;
 		if call.site.app.is_none()
 			&& let Some( own ) = &app.address
 		{
@@ -186,6 +190,8 @@ impl Apps {
 			lambdas: page.lambdas.clone() ,
 			piece: page.id ,
 			name: page.name.clone() ,
+			repo: page.repo.clone() ,
+			trial: None ,
 			secrets: BTreeSet::new() ,
 			run: None ,
 			is_keyed: false ,
@@ -201,7 +207,7 @@ impl Apps {
 		if app.instances.first() != Some( &instance.id ) {
 			base += &format!( "/~{}" , instance.short_name );
 		}
-		let secret = self.people.page_file_secret( signed_in.session , page.id );
+		let secret = self.people.page_file_secret( signed_in.session , page.id , page.version );
 		Ok( Json::object( [
 			(
 				"app" ,
@@ -214,6 +220,8 @@ impl Apps {
 			( "instance" , instance.to_json() ) ,
 			( "base" , base.into() ) ,
 			( "page" , path.into() ) ,
+			// It stays the same after a release, unlike the address of the files.
+			( "piece" , page.id.into() ) ,
 			// So that the shell knows which addresses belong to another page.
 			( "pages" , app.pages.keys().cloned().collect::<Vec<_>>().into() ) ,
 			( "view" , view.into() ) ,
@@ -222,9 +230,9 @@ impl Apps {
 			( "key_ends" , ends.into() ) ,
 			( "text" , Json::Object( page.texts.clone() ) ) ,
 			( "me" , Json::object( member.fields() ) ) ,
-			( "collections" , collections_of( page , &instance , account )? ) ,
-			( "repo" , page.repo().into() ) ,
-			( "lambdas" , self.lambdas_of( page , &instance ) ) ,
+			( "collections" , collections_of( &page , &instance , account )? ) ,
+			( "repo" , page.repo.as_str().into() ) ,
+			( "lambdas" , self.lambdas_of( &page , &instance ) ) ,
 		] ) )
 	}
 
@@ -238,23 +246,23 @@ impl Apps {
 		Ok( all.find( |instance| instance.short_name == name ).ok_or_else( nowhere )? )
 	}
 
-	/// Gives the page whose files the secret in an address opens. The session has to
+	/// Gives the page whose files the secret in an address opens, and the version. The session has to
 	/// be alive still and for this address, and its person has to be able to open an app
 	/// with the page there.
 	///
 	/// # Errors
 	///
 	/// Those of the disk.
-	pub fn page_of_secret( &self , secret: &str , site: &Site ) -> Result<Option<Uuid>> {
-		let Some( ( session , page ) ) = self.people.read_page_file_secret( secret ) else {
+	pub fn page_of_secret( &self , secret: &str , site: &Site ) -> Result<Option<( Uuid , Uuid )>> {
+		let Some( [ session , page , version ] ) = self.people.read_page_file_secret( secret ) else {
 			return Ok( None );
 		};
 		let Some( person ) = self.people.person_at( session , site )? else { return Ok( None ) };
 		for app in self.list() {
 			let is_here = app.site().as_ref() == site.of_app();
-			let has_it = is_here && app.pages.values().any( |one| one.id == page );
+			let has_it = is_here && app.pages.values().any( |one| *one == page );
 			if has_it && self.may_open_any( person , &app )? {
-				return Ok( Some( page ) );
+				return Ok( Some( ( page , version ) ) );
 			}
 		}
 		Ok( None )

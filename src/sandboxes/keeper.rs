@@ -211,6 +211,16 @@ impl Sandboxes {
 				drop( state );
 				drop( alive );
 			}
+			// A release can have come in between.
+			Ok( alive )
+				if state
+					.known
+					.get( &what.id )
+					.is_none_or( |known| known.what.stamp != alive.stamp ) =>
+			{
+				drop( state );
+				drop( alive );
+			}
 			Ok( alive ) => {
 				state.ready.push( alive );
 				self.give( state );

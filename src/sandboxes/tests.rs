@@ -62,6 +62,10 @@ impl Runner for Arc<Pretend> {
 }
 
 impl Sandbox for One {
+	fn check( &mut self , _: Duration ) -> Option<End> {
+		( !self.is_waiting() ).then_some( End::Gone )
+	}
+
 	fn is_waiting( &mut self ) -> bool {
 		self.all.0.lock().unwrap().alive.contains( &self.id )
 	}
@@ -105,7 +109,7 @@ fn setup( settings: Settings , limits: PeopleLimits ) -> Setup {
 	let people = Arc::new( People::open( people_settings , database , keys ).unwrap() );
 	let pretend = Arc::new( Pretend::default() );
 	let runner = Arc::new( Arc::clone( &pretend ) );
-	let all = Sandboxes::open( settings , limits , runner , Arc::clone( &people ) , [].iter() ).unwrap();
+	let all = Sandboxes::open( settings , limits , runner , Arc::clone( &people ) , &[] ).unwrap();
 	Setup { all , pretend , people , _folder: folder }
 }
 
@@ -114,8 +118,8 @@ impl Setup {
 		let what = What {
 			id: lambda( number ) ,
 			name: format!( "test/lambdas/{number}" ) ,
-			folder: PathBuf::new() ,
-			version: lambda( number ) ,
+			package: PathBuf::new() ,
+			stamp: ( lambda( number ) , None ) ,
 			has_dockerfile: false ,
 			memory ,
 			cpu: 1 ,
@@ -127,6 +131,18 @@ impl Setup {
 		let known = Known::read( what , self.people.database() ).unwrap();
 		self.all.lock().known.insert( lambda( number ) , known );
 		self.all.wake();
+	}
+
+	fn ask( &self , number: u8 , account: u8 ) -> Ask {
+		let who = Who { account: Uuid( [ account; 16 ] ) , instance: Uuid( [ 9; 16 ] ) , way: Way::Pages };
+		Ask {
+			what: Arc::clone( &self.all.lock().known[ &lambda( number ) ].what ) ,
+			who ,
+			is_owner: false ,
+			is_keyed: false ,
+			above: None ,
+			ends: Instant::now() + LONG ,
+		}
 	}
 
 	/// Runs a call and says which sandbox it had.
@@ -160,18 +176,6 @@ fn lambda( number: u8 ) -> Uuid {
 	Uuid( [ number; 16 ] )
 }
 
-fn ask( number: u8 , account: u8 ) -> Ask {
-	let who = Who { account: Uuid( [ account; 16 ] ) , instance: Uuid( [ 9; 16 ] ) , way: Way::Pages };
-	Ask {
-		lambda: lambda( number ) ,
-		who ,
-		is_owner: false ,
-		is_keyed: false ,
-		above: None ,
-		ends: Instant::now() + LONG ,
-	}
-}
-
 /// Room for this many of 256 MB.
 fn room_for( count: u64 ) -> Settings {
 	Settings { memory: count * 256 * MB , nested_memory: 0 , ..usual() }
@@ -187,14 +191,14 @@ fn a_used_one_is_only_for_the_same() {
 	setup.add( 1 , Ready::Never , 256 * MB , true );
 	setup.add( 2 , Ready::Never , 256 * MB , true );
 	setup.add( 3 , Ready::Never , 256 * MB , false );
-	let first = ask( 1 , 1 );
+	let first = setup.ask( 1 , 1 );
 	let id = setup.call( &first , "" ).unwrap();
 	assert_eq!( setup.call( &first , "" ) , Ok( id ) );
 
 	let who = first.who;
 	for ( what , other ) in [
-		( "another lambda" , ask( 2 , 1 ) ) ,
-		( "another account" , ask( 1 , 2 ) ) ,
+		( "another lambda" , setup.ask( 2 , 1 ) ) ,
+		( "another account" , setup.ask( 1 , 2 ) ) ,
 		( "another instance" , Ask { who: Who { instance: lambda( 8 ) , ..who } , ..first.clone() } ) ,
 		( "another way in" , Ask { who: Who { way: Way::Own( lambda( 7 ) ) , ..who } , ..first.clone() } ) ,
 		( "keys of docs" , Ask { is_keyed: true , ..first.clone() } ) ,
@@ -203,11 +207,11 @@ fn a_used_one_is_only_for_the_same() {
 	}
 	// One that had keys is not used again, and neither is one of a lambda that is not warm, or
 	// one that did not answer.
-	let keyed = Ask { is_keyed: true , ..ask( 1 , 5 ) };
+	let keyed = Ask { is_keyed: true , ..setup.ask( 1 , 5 ) };
 	let had_keys = setup.call( &keyed , "" ).unwrap();
 	assert_ne!( setup.call( &keyed , "" ).unwrap() , had_keys );
-	assert_ne!( setup.call( &ask( 1 , 5 ) , "" ).unwrap() , had_keys );
-	assert_ne!( setup.call( &ask( 3 , 1 ) , "" ) , setup.call( &ask( 3 , 1 ) , "" ) );
+	assert_ne!( setup.call( &setup.ask( 1 , 5 ) , "" ).unwrap() , had_keys );
+	assert_ne!( setup.call( &setup.ask( 3 , 1 ) , "" ) , setup.call( &setup.ask( 3 , 1 ) , "" ) );
 	assert_eq!( setup.call( &first , "out" ) , Ok( id ) );
 	assert_ne!( setup.call( &first , "" ).unwrap() , id );
 
@@ -221,7 +225,7 @@ fn a_used_one_ends_after_a_while() {
 	let settings = Settings { used_for: Duration::from_millis( 100 ) , ..room_for( 4 ) };
 	let setup = setup( settings , limits( 10 , 10 ) );
 	setup.add( 1 , Ready::Never , 256 * MB , true );
-	setup.call( &ask( 1 , 1 ) , "" ).unwrap();
+	setup.call( &setup.ask( 1 , 1 ) , "" ).unwrap();
 	assert_eq!( setup.alive() , 1 );
 	soon( "it ends" , || setup.alive() == 0 );
 	soon( "its memory is free" , || setup.all.lock().memory == 0 );
@@ -238,7 +242,7 @@ fn many_calls_take_turns() {
 		for account in [ 1 , 2 ] {
 			for _ in 0..100 {
 				scope.spawn( move || {
-					setup.call( &ask( 3 , account ) , "10" ).unwrap();
+					setup.call( &setup.ask( 3 , account ) , "10" ).unwrap();
 					done.lock().unwrap().push( account );
 				} );
 			}
@@ -271,23 +275,23 @@ fn what_one_person_can_have() {
 	let take = |ask| setup.all.take( &ask ).map( |_| () );
 	{
 		// Two of 256 MB fit into 600 MB.
-		let _running = [ (); 2 ].map( |()| setup.all.take( &ask( 1 , 1 ) ).unwrap() );
-		assert_eq!( take( short( ask( 1 , 1 ) ) ) , Err( NoSandbox::Busy ) );
+		let _running = [ (); 2 ].map( |()| setup.all.take( &setup.ask( 1 , 1 ) ).unwrap() );
+		assert_eq!( take( short( setup.ask( 1 , 1 ) ) ) , Err( NoSandbox::Busy ) );
 		// Neither others nor the owner are held up by it.
-		assert_eq!( take( ask( 1 , 2 ) ) , Ok( () ) );
-		assert_eq!( take( Ask { is_owner: true , ..ask( 1 , 1 ) } ) , Ok( () ) );
+		assert_eq!( take( setup.ask( 1 , 2 ) ) , Ok( () ) );
+		assert_eq!( take( Ask { is_owner: true , ..setup.ask( 1 , 1 ) } ) , Ok( () ) );
 		thread::scope( |scope| {
 			let waiting = [ (); 2 ].map( |()| {
 				scope.spawn( || {
 					take( Ask {
 						ends: Instant::now() + Duration::from_millis( 500 ) ,
-						..ask( 1 , 1 )
+						..setup.ask( 1 , 1 )
 					} )
 				} )
 			} );
 			soon( "two wait" , || setup.all.lock().waiting.len() == 2 );
 			let started = Instant::now();
-			assert_eq!( take( ask( 1 , 1 ) ) , Err( NoSandbox::Busy ) );
+			assert_eq!( take( setup.ask( 1 , 1 ) ) , Err( NoSandbox::Busy ) );
 			assert!( started.elapsed() < Duration::from_millis( 300 ) );
 			// Twice the queue of one person is what everyone has together.
 			let others = [ (); 2 ].map( |()| {
@@ -295,7 +299,7 @@ fn what_one_person_can_have() {
 					take( Ask {
 						ends: Instant::now() + Duration::from_millis( 500 ) ,
 						is_owner: false ,
-						..ask( 1 , 1 )
+						..setup.ask( 1 , 1 )
 					} )
 				} )
 			} );
@@ -305,10 +309,9 @@ fn what_one_person_can_have() {
 		} );
 	}
 	// More than they can have, but nothing else of theirs runs.
-	assert_eq!( take( ask( 2 , 1 ) ) , Ok( () ) );
+	assert_eq!( take( setup.ask( 2 , 1 ) ) , Ok( () ) );
 	// More than there is.
-	assert_eq!( take( ask( 4 , 1 ) ) , Err( NoSandbox::Failed ) );
-	assert_eq!( take( ask( 99 , 1 ) ) , Err( NoSandbox::Failed ) );
+	assert_eq!( take( setup.ask( 4 , 1 ) ) , Err( NoSandbox::Failed ) );
 }
 
 #[ test ]
@@ -318,10 +321,10 @@ fn those_that_only_wait_make_room() {
 		setup.add( number , Ready::Never , 256 * MB , true );
 	}
 	for account in [ 1 , 2 , 3 ] {
-		setup.call( &ask( 1 , account ) , "" ).unwrap();
+		setup.call( &setup.ask( 1 , account ) , "" ).unwrap();
 	}
 	assert_eq!( setup.alive() , 3 );
-	setup.call( &ask( 2 , 1 ) , "" ).unwrap();
+	setup.call( &setup.ask( 2 , 1 ) , "" ).unwrap();
 	assert_eq!( setup.alive() , 3 );
 	// The first one had waited the longest.
 	let left: Vec<_> = setup.all.lock().used.iter().map( |used| used.who.account.0[ 0 ] ).collect();
@@ -339,12 +342,12 @@ fn a_big_one_gets_its_turn() {
 		for _ in 0..6 {
 			scope.spawn( || {
 				while !*done.lock().unwrap() && started.elapsed() < LONG {
-					setup.call( &ask( 3 , 1 ) , "5" ).unwrap();
+					setup.call( &setup.ask( 3 , 1 ) , "5" ).unwrap();
 				}
 			} );
 		}
 		sleep( Duration::from_millis( 50 ) );
-		setup.call( &ask( 2 , 2 ) , "" ).unwrap();
+		setup.call( &setup.ask( 2 , 2 ) , "" ).unwrap();
 		*done.lock().unwrap() = true;
 	} );
 	assert!( started.elapsed() < Duration::from_secs( 5 ) , "{:?}" , started.elapsed() );
@@ -356,17 +359,17 @@ fn ready_ones() {
 	setup.add( 3 , Ready::Auto , 256 * MB , false );
 	sleep( Duration::from_millis( 100 ) );
 	assert_eq!( setup.ready() , 0 , "nobody has called it" );
-	setup.call( &ask( 3 , 1 ) , "" ).unwrap();
+	setup.call( &setup.ask( 3 , 1 ) , "" ).unwrap();
 	soon( "one is ready after the call" , || setup.ready() == 1 );
 	let ready = setup.all.lock().ready[ 0 ].id;
-	assert_eq!( setup.call( &ask( 3 , 2 ) , "" ) , Ok( ready ) );
+	assert_eq!( setup.call( &setup.ask( 3 , 2 ) , "" ) , Ok( ready ) );
 	soon( "and another one" , || setup.ready() == 1 );
 
 	setup.add( 1 , Ready::Always , 256 * MB , true );
 	soon( "this one always is" , || setup.ready() == 2 );
 	// A call that waits is worth more than any of them.
 	setup.add( 2 , Ready::Never , 256 * MB , true );
-	let _running = [ (); 3 ].map( |()| setup.all.take( &ask( 2 , 1 ) ).unwrap() );
+	let _running = [ (); 3 ].map( |()| setup.all.take( &setup.ask( 2 , 1 ) ).unwrap() );
 	assert_eq!( setup.ready() , 0 );
 }
 
@@ -380,10 +383,10 @@ fn one_that_ends_by_itself_is_not_made_again_at_once() {
 	sleep( Duration::from_millis( 1200 ) );
 	assert_eq!( setup.pretend.0.lock().unwrap().started , 1 );
 	// A call gets one anyway.
-	setup.call( &ask( 1 , 1 ) , "" ).unwrap();
+	setup.call( &setup.ask( 1 , 1 ) , "" ).unwrap();
 
 	setup.pretend.0.lock().unwrap().is_broken = true;
-	assert_eq!( setup.call( &ask( 1 , 2 ) , "" ) , Err( NoSandbox::Failed ) );
+	assert_eq!( setup.call( &setup.ask( 1 , 2 ) , "" ) , Err( NoSandbox::Failed ) );
 	assert!( setup.all.lock().loads.is_empty() );
 	soon( "its memory is free" , || setup.all.lock().memory == 256 * MB );
 }
@@ -393,15 +396,15 @@ fn a_stop() {
 	let setup = setup( room_for( 1 ) , limits( 10 , 10 ) );
 	setup.add( 1 , Ready::Never , 256 * MB , true );
 	thread::scope( |scope| {
-		let running = scope.spawn( || setup.call( &ask( 1 , 1 ) , "300" ) );
+		let running = scope.spawn( || setup.call( &setup.ask( 1 , 1 ) , "300" ) );
 		soon( "it runs" , || setup.alive() == 1 );
-		let waiting = scope.spawn( || setup.call( &ask( 1 , 2 ) , "" ) );
+		let waiting = scope.spawn( || setup.call( &setup.ask( 1 , 2 ) , "" ) );
 		soon( "one waits" , || setup.all.lock().waiting.len() == 1 );
 		setup.all.stop();
 		assert_eq!( waiting.join().unwrap() , Err( NoSandbox::Stopped ) );
 		assert!( running.join().unwrap().is_ok() );
 	} );
-	assert_eq!( setup.call( &ask( 1 , 1 ) , "" ) , Err( NoSandbox::Stopped ) );
+	assert_eq!( setup.call( &setup.ask( 1 , 1 ) , "" ) , Err( NoSandbox::Stopped ) );
 	assert!( setup.all.lock().used.is_empty() );
 }
 
@@ -409,9 +412,9 @@ fn a_stop() {
 fn the_times_are_saved() {
 	let setup = setup( room_for( 4 ) , limits( 10 , 10 ) );
 	setup.add( 1 , Ready::Never , 256 * MB , true );
-	setup.call( &ask( 1 , 1 ) , "20" ).unwrap();
+	setup.call( &setup.ask( 1 , 1 ) , "20" ).unwrap();
 	setup.all.save();
-	setup.call( &ask( 1 , 1 ) , "5" ).unwrap();
+	setup.call( &setup.ask( 1 , 1 ) , "5" ).unwrap();
 	setup.all.stop();
 	let database = setup.people.database();
 	let all = database.view( |tx| tx.all::<serde_json::Value>( LAMBDA_TIMES ) ).unwrap();
@@ -447,7 +450,7 @@ fn nested_calls_on_a_full_machine_all_finish() {
 			let setup = &setup;
 			let lambda = if number % 2 == 0 { 1 } else { 3 };
 			scope.spawn( move || {
-				assert_eq!( chain( setup , &ask( lambda , number % 7 ) , 2 ) , Ok( () ) );
+				assert_eq!( chain( setup , &setup.ask( lambda , number % 7 ) , 2 ) , Ok( () ) );
 			} );
 		}
 	} );
@@ -464,10 +467,10 @@ fn a_chain_has_its_limits() {
 	setup.add( 3 , Ready::Never , 256 * MB , false );
 	setup.add( 4 , Ready::Never , 3 * 256 * MB , false );
 	// One that only waits does not count, or not even the second could run.
-	assert_eq!( chain( &setup , &ask( 3 , 1 ) , 4 ) , Ok( () ) );
-	assert_eq!( chain( &setup , &ask( 3 , 1 ) , 5 ) , Err( NoSandbox::TooDeep ) );
-	assert_eq!( chain( &setup , &ask( 4 , 1 ) , 1 ) , Ok( () ) );
-	assert_eq!( chain( &setup , &ask( 4 , 1 ) , 2 ) , Err( NoSandbox::ChainTooLarge ) );
+	assert_eq!( chain( &setup , &setup.ask( 3 , 1 ) , 4 ) , Ok( () ) );
+	assert_eq!( chain( &setup , &setup.ask( 3 , 1 ) , 5 ) , Err( NoSandbox::TooDeep ) );
+	assert_eq!( chain( &setup , &setup.ask( 4 , 1 ) , 1 ) , Ok( () ) );
+	assert_eq!( chain( &setup , &setup.ask( 4 , 1 ) , 2 ) , Err( NoSandbox::ChainTooLarge ) );
 	assert!( setup.all.lock().loads.is_empty() );
 }
 
@@ -479,16 +482,16 @@ fn a_build_gives_way_to_calls() {
 	setup.add( 2 , Ready::Never , 512 * MB , true );
 	let soon_over = || Instant::now() + Duration::from_millis( 50 );
 	assert!( setup.all.room_for_build( 513 * MB , Instant::now() + LONG ).is_none() );
-	let running = setup.all.take( &ask( 1 , 1 ) ).unwrap();
+	let running = setup.all.take( &setup.ask( 1 , 1 ) ).unwrap();
 	assert!( setup.all.room_for_build( 512 * MB , soon_over() ).is_none() );
 	drop( running );
 	soon( "it has ended" , || setup.alive() == 0 );
 	let room = setup.all.room_for_build( 256 * MB , Instant::now() + LONG ).unwrap();
 	// There is room for this one beside it.
-	setup.call( &ask( 1 , 2 ) , "" ).unwrap();
+	setup.call( &setup.ask( 1 , 2 ) , "" ).unwrap();
 	assert!( !room.is_needed() );
 	thread::scope( |scope| {
-		let call = scope.spawn( || setup.call( &ask( 2 , 3 ) , "" ) );
+		let call = scope.spawn( || setup.call( &setup.ask( 2 , 3 ) , "" ) );
 		soon( "it waits" , || !setup.all.lock().waiting.is_empty() );
 		assert!( !room.is_needed() );
 		soon( "it is needed" , || room.is_needed() );

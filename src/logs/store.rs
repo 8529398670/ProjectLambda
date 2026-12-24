@@ -74,6 +74,11 @@ impl Store {
 		Ok( Self { database , limits , keep , size , newest: 0 } )
 	}
 
+	/// Says how long the lines of each page and lambda stay from now on.
+	pub fn set_keep( &mut self , keep: HashMap<Uuid , Duration> ) {
+		self.keep = keep;
+	}
+
 	pub fn save( &mut self , all: Vec<( Source , Vec<Line> )> ) -> Result<()> {
 		let now = Timestamp::now().as_millisecond();
 		let number = day_of( now );

@@ -20,8 +20,13 @@ const EARLY_LIMIT: usize = 1_000_000;
 /// How long the input of a call can still be on its way when the answer is there.
 const INPUT_WAIT: Duration = Duration::from_millis( 100 );
 
+/// How long a lambda has to stay after its start to count as one that runs.
+const STAYS: Duration = Duration::from_secs( 1 );
+
 /// What comes from a lambda.
 pub( super ) enum Event {
+	/// It runs.
+	Ready ,
 	Stdout( Vec<u8> ) ,
 	Stderr( Vec<u8> ) ,
 	/// The input is written, all of it or not.
@@ -74,6 +79,26 @@ impl Talk {
 		}
 	}
 
+	/// Waits until the lambda runs, and then for a moment. If it does not stay, this gives how
+	/// it ended. It gets no call after this.
+	pub fn check( &mut self , longest: Duration ) -> Option<End> {
+		let mut ends = Instant::now() + longest;
+		let mut is_ready = false;
+		loop {
+			match self.next( ends.saturating_duration_since( Instant::now() ) ) {
+				Some( Event::Ready ) => {
+					is_ready = true;
+					ends = Instant::now() + STAYS;
+				}
+				Some( Event::Ended( end , _ ) ) => return Some( end ) ,
+				Some( _ ) if Instant::now() < ends => {}
+				_ if is_ready => return None ,
+				None if Instant::now() < ends => return Some( End::Gone ) ,
+				_ => return Some( End::TimedOut ) ,
+			}
+		}
+	}
+
 	/// Sends one call and waits for its end. Unless that is `Answered`, the talk is over.
 	pub fn call(
 		&mut self ,
@@ -94,6 +119,7 @@ impl Talk {
 				// Either the time is up or everyone who could say something is gone.
 				None if started.elapsed() < limits.time => break ( End::Gone , None ) ,
 				None => break ( End::TimedOut , None ) ,
+				Some( Event::Ready ) => {}
 				Some( Event::Stderr( bytes ) ) => stderr( &bytes ) ,
 				Some( Event::Taken( is_all ) ) => is_taken = is_all ,
 				Some( Event::Ended( end , memory ) ) => break ( end , memory ) ,
@@ -129,6 +155,7 @@ impl Talk {
 		while !is_taken && !self.is_over {
 			match self.next( ends.saturating_duration_since( Instant::now() ) ) {
 				Some( Event::Taken( true ) ) => is_taken = true ,
+				Some( Event::Ready ) => {}
 				Some( Event::Stderr( bytes ) ) if Instant::now() < ends => stderr( &bytes ) ,
 				_ => self.is_over = true ,
 			}

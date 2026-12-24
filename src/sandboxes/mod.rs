@@ -31,7 +31,7 @@ use crate::encryption::Uuid;
 use crate::log;
 use crate::outside::{ Exit , Exits , Whose };
 use crate::people::People;
-use crate::pieces::{ Piece , Ready };
+use crate::pieces::{ Piece , PieceKind , Ready };
 use crate::room::{ Line , Place };
 use crate::runner::{ End , Limits , Outcome , Runner , Sandbox , Start };
 
@@ -69,7 +69,7 @@ pub struct Who {
 /// A call that needs a sandbox.
 #[ derive( Clone , Debug ) ]
 pub struct Ask {
-	pub lambda: Uuid ,
+	pub what: Arc<What> ,
 	pub who: Who ,
 	/// For the owner only what the machine has counts.
 	pub is_owner: bool ,
@@ -97,12 +97,15 @@ pub enum NoSandbox {
 	Stopped ,
 }
 
-/// A lambda, as far as its sandboxes go.
-struct What {
+/// One version of a lambda, as far as its sandboxes go.
+#[ derive( Debug ) ]
+pub struct What {
 	id: Uuid ,
 	name: String ,
-	folder: PathBuf ,
-	version: Uuid ,
+	/// Its files.
+	package: PathBuf ,
+	/// Its version and its image. Sandboxes with another one are never used for it.
+	stamp: ( Uuid , Option<Uuid> ) ,
 	has_dockerfile: bool ,
 	memory: u64 ,
 	cpu: u8 ,
@@ -111,6 +114,24 @@ struct What {
 	ready: Ready ,
 	/// Where its sandboxes can go.
 	whose: Arc<Whose> ,
+}
+
+impl What {
+	fn new( piece: &Piece , settings: &Settings ) -> Self {
+		Self {
+			id: piece.id ,
+			name: piece.name.clone() ,
+			package: piece.package.clone() ,
+			stamp: piece.stamp() ,
+			has_dockerfile: piece.has_dockerfile ,
+			memory: piece.needs.memory.unwrap_or( settings.one_memory ) ,
+			cpu: piece.needs.cpu.unwrap_or( settings.one_cpu ) ,
+			scratch: piece.needs.scratch ,
+			is_warm: piece.needs.is_warm ,
+			ready: piece.needs.ready ,
+			whose: Arc::new( Whose::lambda( &piece.name , piece.allowed_hosts.clone() ) ) ,
+		}
+	}
 }
 
 /// All sandboxes of the host.
@@ -205,6 +226,7 @@ struct Known {
 struct Alive {
 	id: Uuid ,
 	lambda: Uuid ,
+	stamp: ( Uuid , Option<Uuid> ) ,
 	born: Instant ,
 	sandbox: Option<Box<dyn Sandbox>> ,
 	_exit: Exit ,
@@ -245,37 +267,13 @@ impl Sandboxes {
 	/// # Errors
 	///
 	/// Those of the disk.
-	pub fn open<'a>(
+	pub fn open(
 		settings: Settings ,
 		limits: PeopleLimits ,
 		runner: Arc<dyn Runner> ,
 		people: Arc<People> ,
-		pieces: impl Iterator<Item = &'a Arc<Piece>> ,
+		pieces: &[ Arc<Piece> ] ,
 	) -> Result<Arc<Self>> {
-		let mut state = State::default();
-		for piece in pieces {
-			let Some( version ) = piece.version else { continue };
-			let what = What {
-				id: piece.id ,
-				name: piece.name.clone() ,
-				folder: piece.folder.clone() ,
-				version ,
-				has_dockerfile: piece.has_dockerfile ,
-				memory: piece.needs.memory.unwrap_or( settings.one_memory ) ,
-				cpu: piece.needs.cpu.unwrap_or( settings.one_cpu ) ,
-				scratch: piece.needs.scratch ,
-				is_warm: piece.needs.is_warm ,
-				ready: piece.needs.ready ,
-				whose: Arc::new( Whose::lambda( &piece.name , piece.allowed_hosts.clone() ) ) ,
-			};
-			if what.memory > settings.memory - settings.nested_memory {
-				log!(
-					"[config] warning: {} needs more memory than sandboxes.memory has without the nested part" ,
-					what.name
-				);
-			}
-			state.known.insert( what.id , Known::read( what , people.database() )? );
-		}
 		let ( wake , woken ) = sync_channel( 1 );
 		let all = Arc::new_cyclic( |own| Self {
 			settings ,
@@ -283,15 +281,77 @@ impl Sandboxes {
 			runner ,
 			people ,
 			exits: Arc::default() ,
-			state: Mutex::new( state ) ,
+			state: Mutex::default() ,
 			wake ,
 			own: own.clone() ,
 		} );
+		all.change( pieces )?;
 		let own = all.own.clone();
 		thread::Builder::new()
 			.name( "keeper".to_owned() )
 			.spawn( move || keeper::keep( &own , &woken ) )?;
 		Ok( all )
+	}
+
+	/// Takes these for the lambdas that are live. Calls that run go on with what they have, and
+	/// sandboxes of another version that wait for a call end.
+	///
+	/// # Errors
+	///
+	/// Those of the disk. Then nothing has changed.
+	pub fn change( &self , pieces: &[ Arc<Piece> ] ) -> Result<()> {
+		let mut new = HashMap::new();
+		for piece in pieces.iter().filter( |piece| piece.kind == PieceKind::Lambda ) {
+			let what = What::new( piece , &self.settings );
+			if what.memory > self.usual_memory() {
+				log!(
+					"[config] warning: {} needs more memory than sandboxes.memory has without the nested part" ,
+					what.name
+				);
+			}
+			new.insert( what.id , Known::read( what , self.people.database() )? );
+		}
+		let gone = {
+			let mut state = self.lock();
+			let before = take( &mut state.known );
+			for ( id , mut known ) in before {
+				// What is known of its calls stays true.
+				if let Some( new ) = new.get_mut( &id ) {
+					std::mem::swap( &mut known.what , &mut new.what );
+					std::mem::swap( &mut known , new );
+				}
+			}
+			state.known = new;
+			let State { known , used , ready , .. } = &mut *state;
+			let is_old = |alive: &Alive| {
+				known.get( &alive.lambda ).is_none_or( |known| known.what.stamp != alive.stamp )
+			};
+			let used = used.extract_if( .. , |used| is_old( &used.alive ) ).map( |used| used.alive );
+			let mut gone: Vec<_> = used.collect();
+			gone.extend( ready.extract_if( .. , |alive| is_old( alive ) ) );
+			gone
+		};
+		end( gone );
+		self.wake();
+		Ok( () )
+	}
+
+	/// What a call of this version needs. It can be one that is not live.
+	#[ must_use ]
+	pub fn what( &self , piece: &Piece ) -> Arc<What> {
+		let state = self.lock();
+		let known = state.known.get( &piece.id ).filter( |known| known.what.stamp == piece.stamp() );
+		known.map_or_else(
+			|| Arc::new( What::new( piece , &self.settings ) ) ,
+			|known| Arc::clone( &known.what ) ,
+		)
+	}
+
+	/// Whether the sandboxes that calls outside the reserve share are large enough for one of
+	/// this version.
+	#[ must_use ]
+	pub fn fits( &self , piece: &Piece ) -> bool {
+		self.what( piece ).memory <= self.usual_memory()
 	}
 
 	/// How many calls can wait or run at the same time. Each has a thread.
@@ -350,9 +410,10 @@ impl Sandboxes {
 		if state.is_stopped {
 			return Err( NoSandbox::Stopped );
 		}
-		let what = state.known.get( &ask.lambda ).map( |known| Arc::clone( &known.what ) );
-		let what = what.filter( |what| what.memory <= self.usual_memory() || ask.above.is_some() );
-		let what = what.ok_or( NoSandbox::Failed )?;
+		let what = Arc::clone( &ask.what );
+		if what.memory > self.usual_memory() && ask.above.is_none() {
+			return Err( NoSandbox::Failed );
+		}
 		self.check_chain( ask , what.memory )?;
 		let account = ask.who.account;
 		let is_full = !ask.is_owner && state.line.waiting_of( account ) >= self.limits.queue
@@ -404,9 +465,10 @@ impl Sandboxes {
 		let exit = self.exits.add( id , Arc::clone( &what.whose ) );
 		let sandbox = self.runner.start( &Start {
 			id ,
-			folder: &what.folder ,
-			version: what.version ,
+			package: &what.package ,
+			version: what.stamp.0 ,
 			has_dockerfile: what.has_dockerfile ,
+			image: what.stamp.1 ,
 			memory: what.memory ,
 			cpu: what.cpu ,
 			scratch: what.scratch ,
@@ -416,7 +478,8 @@ impl Sandboxes {
 		if let Some( known ) = self.lock().known.get_mut( &what.id ) {
 			known.start = born.elapsed();
 		}
-		Ok( Alive { id , lambda: what.id , born , sandbox: Some( sandbox ) , _exit: exit , room } )
+		let ( lambda , stamp , sandbox ) = ( what.id , what.stamp , Some( sandbox ) );
+		Ok( Alive { id , lambda , stamp , born , sandbox , _exit: exit , room } )
 	}
 
 	/// Gives everyone in the line what there is for them, in their order. What is not good any
@@ -445,7 +508,7 @@ impl Sandboxes {
 			}
 			let given = if let Some( alive ) = state.take_used( &ask , gone ) {
 				Given::There { alive , was_used: true }
-			} else if let Some( alive ) = state.take_ready( ask.lambda , gone ) {
+			} else if let Some( alive ) = state.take_ready( &ask.what , gone ) {
 				Given::There { alive , was_used: false }
 			} else if is_full {
 				continue;
@@ -559,7 +622,7 @@ impl State {
 		let load = Load { running: 1 , memory: waiting.memory , cpu: waiting.cpu };
 		self.load( place.asker , load );
 		self.running.insert( place.own , Running { account: place.asker , load , waits: 0 } );
-		if let Some( known ) = self.known.get_mut( &waiting.ask.lambda )
+		if let Some( known ) = self.known.get_mut( &waiting.ask.what.id )
 			&& !matches!( given , Given::There { was_used: true , .. } )
 		{
 			known.latest = Some( Timestamp::now() );
@@ -574,7 +637,9 @@ impl State {
 		if ask.is_keyed {
 			return None;
 		}
-		let fits = |used: &Used| used.alive.lambda == ask.lambda && used.who == ask.who;
+		let is_same =
+			|alive: &Alive| alive.lambda == ask.what.id && alive.stamp == ask.what.stamp;
+		let fits = |used: &Used| is_same( &used.alive ) && used.who == ask.who;
 		// The last one first, so that those that are not needed can end.
 		while let Some( place ) = self.used.iter().rposition( fits ) {
 			let mut alive = self.used.remove( place ).alive;
@@ -586,13 +651,14 @@ impl State {
 		None
 	}
 
-	fn take_ready( &mut self , lambda: Uuid , gone: &mut Vec<Given> ) -> Option<Alive> {
-		while let Some( place ) = self.ready.iter().position( |alive| alive.lambda == lambda ) {
+	fn take_ready( &mut self , what: &What , gone: &mut Vec<Given> ) -> Option<Alive> {
+		let fits = |alive: &Alive| alive.lambda == what.id && alive.stamp == what.stamp;
+		while let Some( place ) = self.ready.iter().position( fits ) {
 			let mut alive = self.ready.remove( place );
 			if alive.is_good() {
 				return Some( alive );
 			}
-			self.pause( lambda );
+			self.pause( what.id );
 			gone.push( Given::There { alive , was_used: false } );
 		}
 		None
@@ -651,6 +717,12 @@ impl Taken {
 		Arc::clone( &self.step )
 	}
 
+	/// Waits until the lambda runs, and gives what is wrong if it does not stay.
+	#[ must_use ]
+	pub fn check( mut self , longest: Duration ) -> Option<End> {
+		self.alive.sandbox.as_mut().map_or( Some( End::Gone ) , |sandbox| sandbox.check( longest ) )
+	}
+
 	/// Runs the call. A warm lambda keeps its sandbox for the next one of the same person.
 	#[ must_use ]
 	pub fn call(
@@ -682,9 +754,14 @@ impl Taken {
 		let mut gone = Vec::new();
 		{
 			let mut state = home.lock();
+			let mut is_live = false;
 			if let Some( known ) = state.known.get_mut( &what.id ) {
-				known.add( past );
+				is_live = known.what.stamp == what.stamp;
+				if is_live {
+					known.add( past );
+				}
 			}
+			let is_kept = is_kept && is_live;
 			if is_kept && !state.is_stopped {
 				let until = Instant::now() + home.settings.used_for;
 				state.used.push( Used { alive , who: ask.who , until } );

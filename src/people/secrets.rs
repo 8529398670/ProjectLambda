@@ -93,17 +93,24 @@ impl Secrets {
 		self.all.insert( name.to_owned() , Secret { value , lambdas } );
 	}
 
-	/// Opens a secret for a lambda, which has to list it.
+	/// Opens a secret for a lambda, which has to list it. `is_its_name` tells whether a full name
+	/// is one of that lambda, which can have several after a rename.
 	///
 	/// # Errors
 	///
 	/// If there is none, or it is not for this lambda.
-	pub fn open( &self , name: &str , lambda: &str ) -> Result<&str , Failure> {
+	pub fn open( &self , name: &str , is_its_name: impl Fn( &str ) -> bool ) -> Result<&str , Failure> {
 		let secret = self.all.get( name ).ok_or_else( || Failure::no_secret( name ) )?;
-		if !secret.lambdas.contains( lambda ) {
+		if !secret.lambdas.iter().any( |name| is_its_name( name ) ) {
 			return Err( Failure::secret_not_allowed( name ) );
 		}
 		Ok( &secret.value )
+	}
+
+	/// Whether there is one with this name.
+	#[ must_use ]
+	pub fn has( &self , name: &str ) -> bool {
+		self.all.contains_key( name )
 	}
 
 	/// Gives a text without any of them.
@@ -129,8 +136,8 @@ mod tests {
 	#[ test ]
 	fn only_the_named_lambdas_open_one() {
 		let secrets = Secrets::read( GOOD ).unwrap();
-		assert_eq!( secrets.open( "shop" , "tools/lambdas/pay" ) , Ok( "abc \"def\"" ) );
-		let code = |name , lambda| secrets.open( name , lambda ).unwrap_err().code;
+		assert_eq!( secrets.open( "shop" , |name| name == "tools/lambdas/pay" ) , Ok( "abc \"def\"" ) );
+		let code = |name , lambda| secrets.open( name , |one| one == lambda ).unwrap_err().code;
 		assert_eq!( code( "shop" , "other/lambdas/pay" ) , "secret_not_allowed" );
 		assert_eq!( code( "short" , "tools/lambdas/pay" ) , "secret_not_allowed" );
 		assert_eq!( code( "none" , "tools/lambdas/pay" ) , "no_secret" );

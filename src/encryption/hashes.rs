@@ -55,26 +55,27 @@ pub fn good_csrf_token( key: &CsrfKey , session: Uuid , token: &str ) -> bool {
 	csrf_token( key , session ).as_bytes().ct_eq( token.as_bytes() ).into()
 }
 
-/// The part of an address that opens the files of one page in one session. It follows
-/// from the two, so it does not have to be kept, and a browser can use its files
+/// The part of an address that opens the files of one version of a page in one session. It
+/// follows from the three, so it does not have to be kept, and a browser can use its files
 /// again.
 #[ must_use ]
-pub fn page_file_secret( key: &PageFileKey , session: Uuid , page: Uuid ) -> String {
-	let ids = [ session.0 , page.0 ].concat();
+pub fn page_file_secret( key: &PageFileKey , session: Uuid , page: Uuid , version: Uuid ) -> String {
+	let ids = [ session.0 , page.0 , version.0 ].concat();
 	let proof = keyed_hash( &key.0 , &[ &ids ] );
 	URL_SAFE_NO_PAD.encode( [ &ids[ .. ] , &proof ].concat() )
 }
 
-/// Gives the session and the page that a secret is for, if the host made it. Whether
+/// Gives the session, the page and the version that a secret is for, if the host made it. Whether
 /// the session is still there is for the caller to check.
 #[ must_use ]
-pub fn read_page_file_secret( key: &PageFileKey , secret: &str ) -> Option<( Uuid , Uuid )> {
-	let raw: [ u8; 64 ] = URL_SAFE_NO_PAD.decode( secret ).ok()?.try_into().ok()?;
-	let ( ids , proof ) = raw.split_at( 32 );
+pub fn read_page_file_secret( key: &PageFileKey , secret: &str ) -> Option<[ Uuid; 3 ]> {
+	let raw: [ u8; 80 ] = URL_SAFE_NO_PAD.decode( secret ).ok()?.try_into().ok()?;
+	let ( ids , proof ) = raw.split_at( 48 );
 	if !bool::from( keyed_hash( &key.0 , &[ ids ] ).ct_eq( proof ) ) {
 		return None;
 	}
-	Some( ( Uuid::from_slice( &ids[ ..16 ] ).ok()? , Uuid::from_slice( &ids[ 16.. ] ).ok()? ) )
+	let id = |at: usize| Uuid::from_slice( &ids[ at..at + 16 ] ).ok();
+	Some( [ id( 0 )? , id( 16 )? , id( 32 )? ] )
 }
 
 /// Stands for exactly this text, in base64url.

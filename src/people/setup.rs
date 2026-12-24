@@ -39,7 +39,7 @@ impl People {
 			name.clone_into( &mut person.name );
 			person.setup_done = true;
 			tx.put( PEOPLE , owner.as_bytes() , &person )?;
-			let record = Record { short_name: instance.short_name.clone() };
+			let record = Record { short_name: instance.short_name.clone() , is_test: false };
 			tx.put( INSTANCES , instance.id.as_bytes() , &record )?;
 			let account = Account {
 				person: owner ,

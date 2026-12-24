@@ -119,14 +119,23 @@ impl Docs {
 	}
 
 	#[ must_use ]
-	pub fn new( settings: Settings , people: Arc<People> ) -> Self {
-		Self { settings , people , indexes: Memory::default() , turns: Turns::new( 2 ) }
+	pub fn new( settings: Settings , people: Arc<People> ) -> Arc<Self> {
+		let ( indexes , turns ) = ( Memory::default() , Turns::new( 2 ) );
+		Arc::new( Self { settings , people , indexes , turns } )
+	}
+
+	/// Forgets what is in memory of an instance, after its database was put back.
+	pub fn forget( &self , instance: &Instance ) {
+		let mut held = self.indexes.hold();
+		for collection in instance.collections.all() {
+			held.forget( collection.id );
+		}
 	}
 
 	/// Adds the verbs of this module.
-	pub fn register( self , registry: &mut Registry ) {
+	pub fn register( self: Arc<Self> , registry: &mut Registry ) {
 		const CALLERS: &[ Kind ] = &[ Kind::Page , Kind::Lambda ];
-		let docs = Arc::new( self );
+		let docs = self;
 		let mut add = |name , changes , run: fn( &Self , &Call , &Input ) -> Result<Json>| {
 			let docs = Arc::clone( &docs );
 			let verb = Verb { name , callers: CALLERS , changes , before_setup: false };

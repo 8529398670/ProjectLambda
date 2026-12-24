@@ -189,6 +189,16 @@ impl Collections {
 		self.all.read().expect( "nothing panics with this lock" ).get( name ).cloned()
 	}
 
+	/// Every collection.
+	///
+	/// # Panics
+	///
+	/// As `find`.
+	#[ must_use ]
+	pub fn all( &self ) -> Vec<Arc<Collection>> {
+		self.all.read().expect( "nothing panics with this lock" ).values().cloned().collect()
+	}
+
 	/// Makes a collection from the text of its `config.yaml`. `database` is the one
 	/// of the same instance.
 	///

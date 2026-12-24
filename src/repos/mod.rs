@@ -1,0 +1,11 @@
+//! Gets the repos: from Git, or from a folder of this machine for development.
+
+mod git;
+mod snapshot;
+#[ cfg( test ) ]
+mod tests;
+mod watch;
+
+pub( crate ) use snapshot::SETTINGS;
+pub use snapshot::{ Snapshot , Snapshots };
+pub use watch::Repos;

@@ -142,6 +142,8 @@ export class TestHost {
 		const client = await Client.open( host.address , `http://127.0.0.1:${host.port}` );
 		await client.signIn( await host.command( "owner-link" ) );
 		await client.setUp( "Sam" , "Home" );
+		// Pages and lambdas are live once they are checked.
+		await host.command( "releases" , "--wait" );
 		host.client = client;
 		const apps = [ path.join( here , "app.yaml" ) , path.join( here , "hostile.yaml" ) , path.join( testApps , "setup/todo.yaml" ) ];
 		for ( const [ at , app ] of apps.entries() ) await host.addApp( app , hasNames ? [ TEST , "" , TODO ][ at ] : "" );

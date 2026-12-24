@@ -9,10 +9,11 @@ use tempfile::TempDir;
 
 use super::{ Builder , Images , Settings };
 use crate::config::tests::sandboxes;
-use crate::config::{ Builds , PeopleLimits , Repo };
+use crate::config::{ Builds , PeopleLimits };
 use crate::encryption::{ HostKeys , Key , Uuid };
 use crate::outside::Hosts;
 use crate::people::{ self , People };
+use crate::pieces::tests::import;
 use crate::pieces::{ Piece , PieceKind , Pieces };
 use crate::runner::{ Build , Built , Runner , Sandbox , Start , Usage };
 use crate::sandboxes::Sandboxes;
@@ -57,7 +58,7 @@ impl Runner for Pretend {
 struct Setup {
 	pretend: Arc<Pretend> ,
 	builder: Builder ,
-	pieces: Pieces ,
+	pieces: Arc<Pieces> ,
 	people: Arc<People> ,
 	_folder: TempDir ,
 }
@@ -75,7 +76,7 @@ impl Setup {
 		let keys = HostKeys::new( Key::random() );
 		let data_dir = folder.path().join( "data" );
 		let database = Database::open_host( &data_dir , &keys ).unwrap();
-		let pieces = Pieces::read( &[ Repo { name: "test".to_owned() , folder: repo } ] , &database );
+		let pieces = import( &data_dir , &database , &[ ( "test" , &repo ) ] );
 		let people_settings = people::Settings {
 			address: "https://lambda.example.com".to_owned() ,
 			data_dir: data_dir.clone() ,
@@ -89,12 +90,13 @@ impl Setup {
 			crate::config::Sandboxes { memory: 4 * GB , nested_memory: 0 , ..sandboxes() };
 		let shared = Arc::clone( &runner );
 		let sandboxes =
-			Sandboxes::open( settings , limits , shared , Arc::clone( &people ) , [].iter() ).unwrap();
+			Sandboxes::open( settings , limits , shared , Arc::clone( &people ) , &[] ).unwrap();
 		let mut hosts = Hosts::default();
 		hosts.add( "example.com" ).unwrap();
-		let builds = Builds { hosts , time , download: 1000 , disk: 2 * GB };
+		let builds =
+			Builds { hosts , time , download: 1000 , disk: 2 * GB , every: Duration::from_secs( 1 ) };
 		let builder = Builder::new( Settings { builds , data_dir , disk } , runner , sandboxes );
-		Self { pretend , builder , pieces: pieces.unwrap() , people , _folder: folder }
+		Self { pretend , builder , pieces , people , _folder: folder }
 	}
 
 	fn usual() -> Self {
@@ -110,13 +112,13 @@ impl Setup {
 		self.pretend.steps.lock().unwrap().push( Box::new( step ) );
 	}
 
-	fn lambda( &self , name: &str ) -> &Piece {
+	fn lambda( &self , name: &str ) -> Arc<Piece> {
 		self.pieces.find( name , PieceKind::Lambda ).unwrap()
 	}
 
 	/// Builds, and gives the problem with what was said.
 	fn build( &self ) -> ( Option<String> , String ) {
-		let report = self.builder.build( self.lambda( "test/lambdas/film" ) , false );
+		let report = self.builder.build( &self.lambda( "test/lambdas/film" ) , false );
 		( report.problem , report.log )
 	}
 
@@ -145,7 +147,7 @@ fn what_comes_out_of_a_build() {
 	assert_eq!( problem.as_deref() , Some( "it broke" ) );
 	assert!( log.starts_with( "(the start is left out)\na" ) && log.ends_with( "athe end" ) );
 	assert!( log.len() < 1_000_100 , "{}" , log.len() );
-	let bare = setup.builder.build( setup.lambda( "test/lambdas/bare" ) , false );
+	let bare = setup.builder.build( &setup.lambda( "test/lambdas/bare" ) , false );
 	assert!( bare.problem.unwrap().contains( "no Dockerfile" ) );
 	assert_eq!( setup.seen() , [ false , false ] );
 }

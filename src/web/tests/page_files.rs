@@ -96,7 +96,7 @@ fn only_a_good_secret_opens_files() {
 	let owner = Browser::signed_in( &host );
 	let files = files_of( &host , &owner , "/test" );
 	let ( start , secret ) = files.trim_end_matches( '/' ).rsplit_once( '/' ).unwrap();
-	assert_eq!( secret.len() , 86 );
+	assert_eq!( secret.len() , 107 );
 	let status = |secret: &str| get( &host , &format!( "{start}/{secret}/index.html" ) , &[] ).status;
 	assert_eq!( status( secret ) , 200 );
 	// Each part of it counts: the session, the page and the proof.

@@ -20,7 +20,7 @@ use crate::files::{ write_new , write_over };
 use crate::json::Json;
 use crate::log;
 use crate::people::People;
-use crate::pieces::{ Piece , PieceKind , Pieces };
+use crate::pieces::{ Piece , PieceKind , Pieces , Trial };
 use crate::store::{ APPS , private_folder };
 use crate::wire::Site;
 use crate::yaml::Problem;
@@ -43,9 +43,9 @@ struct App {
 	/// Who has it. A plain address means the first.
 	instances: Vec<Uuid> ,
 	/// By their paths in the app.
-	pages: BTreeMap<String , Arc<Piece>> ,
+	pages: BTreeMap<String , Uuid> ,
 	/// Those the file lists. Its pages can list others.
-	lambdas: Vec<Arc<Piece>> ,
+	lambdas: Vec<Uuid> ,
 }
 
 impl App {
@@ -64,7 +64,7 @@ struct Record {
 /// Every app of the host.
 pub struct Apps {
 	people: Arc<People> ,
-	pieces: Pieces ,
+	pieces: Arc<Pieces> ,
 	/// Has one folder for each app.
 	folder: PathBuf ,
 	/// By their slugs.
@@ -106,7 +106,7 @@ impl Apps {
 	/// # Errors
 	///
 	/// Those of the database.
-	pub fn open( data_dir: &Path , people: Arc<People> , pieces: Pieces ) -> Result<Self> {
+	pub fn open( data_dir: &Path , people: Arc<People> , pieces: Arc<Pieces> ) -> Result<Self> {
 		let folder = data_dir.join( "apps" );
 		let instances = people.instance_names();
 		let database = people.database();
@@ -118,6 +118,7 @@ impl Apps {
 			let parsed = read.and_then( |text| {
 				let known = file::Known {
 					pieces: &pieces ,
+					is_new: false ,
 					instances: &instances ,
 					main: people.address() ,
 					addresses: addresses_of( &all ) ,
@@ -154,8 +155,32 @@ impl Apps {
 
 	/// Every page and lambda there is.
 	#[ must_use ]
-	pub fn pieces( &self ) -> &Pieces {
+	pub fn pieces( &self ) -> &Arc<Pieces> {
 		&self.pieces
+	}
+
+	/// Reads one version of a page or a lambda, which does not have to be live.
+	///
+	/// # Errors
+	///
+	/// If the host has not kept it.
+	pub fn load( &self , piece: Uuid , version: Uuid ) -> Result<Piece> {
+		self.pieces.load( self.people.database() , piece , version )
+	}
+
+	/// Makes the collections that the apps will need once these versions are live.
+	///
+	/// # Errors
+	///
+	/// Those of the disk.
+	pub fn prepare( &self , trial: &Trial ) -> Result<()> {
+		let _one_at_a_time = self.adding.lock().unwrap_or_else( PoisonError::into_inner );
+		for app in self.list() {
+			for made in self.make_collections( &app , trial )? {
+				log!( "[apps] {} has the new collection {made}" , app.slug );
+			}
+		}
+		Ok( () )
 	}
 
 	fn find( &self , slug: &str ) -> Option<Arc<App>> {
@@ -200,6 +225,7 @@ impl Apps {
 		}
 		let known = file::Known {
 			pieces: &self.pieces ,
+			is_new: true ,
 			instances: &instances ,
 			main: self.people.address() ,
 			addresses: addresses_of( &self.all.read().expect( "nothing panics with this lock" ) ) ,
@@ -213,7 +239,7 @@ impl Apps {
 		}
 
 		// They come first, so that an app that can be opened has all of them.
-		let collections = self.make_collections( &app )?;
+		let collections = self.make_collections( &app , &Trial::default() )?;
 		let replaced = self.save( &mut app , &text )?;
 		let ( name , slug , address ) = ( app.name.clone() , app.slug.clone() , app.address.clone() );
 		let id = app.id;
@@ -227,12 +253,19 @@ impl Apps {
 
 	/// Makes the collections that the app's pages and lambdas list, in each of its
 	/// instances. Gives the names of the new ones.
-	fn make_collections( &self , app: &App ) -> Result<Vec<String>> {
+	fn make_collections( &self , app: &App , trial: &Trial ) -> Result<Vec<String>> {
 		let mut names = BTreeSet::new();
-		let called = app.pages.values().flat_map( |page| &page.lambdas );
-		let called = called.filter_map( |name| self.pieces.find( name , PieceKind::Lambda ).ok() );
-		for piece in app.pages.values().chain( &app.lambdas ).chain( called ) {
-			names.extend( piece.collections.keys() );
+		let own = app.pages.values().chain( &app.lambdas );
+		for piece in own.filter_map( |id| self.pieces.by_id_in( trial , *id ) ) {
+			names.extend( piece.collections.keys().cloned() );
+			if piece.kind == PieceKind::Page {
+				for lambda in &piece.lambdas {
+					let found = self.pieces.find_in( Some( trial ) , lambda , PieceKind::Lambda );
+					names.extend(
+						found.iter().flat_map( |lambda| lambda.collections.keys().cloned() ) ,
+					);
+				}
+			}
 		}
 		let mut made = Vec::new();
 		for id in &app.instances {

@@ -4,15 +4,17 @@
 use std::env;
 use std::fs;
 use std::io::{ self , Write };
+use std::path::Path;
 use std::process::{ ExitCode , exit };
 use std::sync::Arc;
+use std::thread::sleep;
 use std::time::Duration;
 
 use anyhow::{ Context as _ , Result , bail };
 use jiff::tz::TimeZone;
 use projectlambda::apps::Apps;
-use projectlambda::config::RunnerKind;
-use projectlambda::control::Command;
+use projectlambda::config::{ Hidden , RunnerKind };
+use projectlambda::control::{ Command , RepoStatus , Status };
 use projectlambda::docs::{ self , Docs };
 use projectlambda::encryption::HostKeys;
 use projectlambda::json::Json;
@@ -22,7 +24,7 @@ use projectlambda::logs::Logs;
 use projectlambda::outside::{ MOST_LOOKUPS , Outside };
 use projectlambda::people::{ self , People };
 use projectlambda::pieces::{ PieceKind , Pieces };
-use projectlambda::releases::{ self , Builder , Images , Report };
+use projectlambda::releases::{ self , Engine , Host , Images };
 use projectlambda::retries::{ self , Retries };
 use projectlambda::runner::{ FirecrackerRunner , ProcessRunner , Runner };
 use projectlambda::sandboxes::Sandboxes;
@@ -35,11 +37,15 @@ use projectlambda::{ COMMIT , config , control , log };
 use tokio::net::TcpListener;
 use tokio::signal::unix::{ Signal , SignalKind , signal };
 use tokio::sync::oneshot;
+use zeroize::Zeroizing;
 
 const EXAMPLE_SETTINGS: &str = include_str!( "../config/config.example.yaml" );
 
 /// How long a stop waits for work that nobody waits for any more.
 const LAST_WAIT: Duration = Duration::from_secs( 2 );
+
+/// How often `host releases --wait` asks.
+const LOOK_AGAIN: Duration = Duration::from_millis( 300 );
 
 fn main() -> ExitCode {
 	let arguments: Vec<String> = env::args().skip( 1 ).collect();
@@ -63,6 +69,13 @@ fn run( arguments: &[ &str ] ) -> Result<()> {
 		[ "add-app" , file ] => add_app( file , out ) ,
 		[ "build" , lambda ] => build( lambda , false , out ) ,
 		[ "build" , lambda , "--fresh" ] => build( lambda , true , out ) ,
+		[ "releases" ] => releases( false , out ) ,
+		[ "releases" , "--wait" ] => releases( true , out ) ,
+		[ "add-repo" , name , address ] => add_repo( name , address , false , out ) ,
+		[ "add-repo" , name , address , "--token" ] => add_repo( name , address , true , out ) ,
+		[ "go-back" , name ] => go_back( name , None , out ) ,
+		[ "go-back" , name , commit ] => go_back( name , Some( commit ) , out ) ,
+		[ "follow" , name ] => follow( name , out ) ,
 		[ "version" ] => Ok( writeln!( out , "{COMMIT}" )? ) ,
 		[ "help" | "-h" | "--help" ] => usage( out ) ,
 		// A mistyped command must not start the host by accident.
@@ -84,8 +97,16 @@ fn usage( out: &mut dyn Write ) -> Result<()> {
                                to be running
   host build <lambda> [--fresh]
                                build the image of a lambda such as tools/lambdas/send-report from
-                               its Dockerfile; --fresh downloads everything again; the host has
-                               to be running
+                               its Dockerfile once more, or try again what has failed; --fresh
+                               downloads everything again; the host has to be running
+  host add-repo <name> <address> [--token]
+                               add a Git repo with pages and lambdas, such as
+                               https://github.com/owner/repo; --token asks for the token that a
+                               private one needs
+  host releases [--wait]       show how far every page and lambda is; --wait looks for new commits
+                               first, waits until all of it is done, and fails if any did
+  host go-back <name> [commit] go back to the version before, or to that of a commit, and stay there
+  host follow <name>           let one that went back take new commits again
 {}  host version                 print the commit it was built from
 " ,
 		config::USAGE
@@ -134,8 +155,83 @@ fn build( lambda: &str , is_fresh: bool , out: &mut dyn Write ) -> Result<()> {
 	Ok( () )
 }
 
+fn releases( waits: bool , out: &mut dyn Write ) -> Result<()> {
+	let folder = config::load()?.0.control_dir;
+	let status = if waits { wait_for_releases( &folder )? } else { control::releases( &folder , 0 )? };
+	show( &status.repos , out )
+}
+
+fn wait_for_releases( folder: &Path ) -> Result<Status> {
+	let look = control::look( folder )?;
+	loop {
+		let status = control::releases( folder , look )?;
+		if status.is_done {
+			return Ok( status );
+		}
+		sleep( LOOK_AGAIN );
+	}
+}
+
+fn show( repos: &[ RepoStatus ] , out: &mut dyn Write ) -> Result<()> {
+	for repo in repos {
+		writeln!( out , "{} {}" , repo.name , repo.commit.as_deref().unwrap_or( "(nothing yet)" ) )?;
+		if let Some( problem ) = &repo.problem {
+			writeln!( out , "  cannot be read: {problem}" )?;
+		}
+		for part in &repo.parts {
+			let reason =
+				part.reason.as_ref().map( |reason| format!( ": {reason}" ) ).unwrap_or_default();
+			writeln!( out , "  {:<9}{}{reason}" , part.state , part.name )?;
+		}
+	}
+	if repos.iter().any( RepoStatus::has_failed ) {
+		bail!( "not everything is live" );
+	}
+	Ok( () )
+}
+
+fn add_repo( name: &str , address: &str , has_token: bool , out: &mut dyn Write ) -> Result<()> {
+	let folder = config::load()?.0.control_dir;
+	let token = if has_token {
+		eprintln!( "Paste the token and press Enter" );
+		let mut line = Zeroizing::new( String::new() );
+		io::stdin().read_line( &mut line )?;
+		Some( Hidden::new( line.trim().to_owned() ) )
+	} else {
+		None
+	};
+	control::add_repo( &folder , name , address , token.as_ref() )?;
+	writeln!( out , "Added {name}. Its pages and lambdas are built and checked now" )?;
+	let mut status = wait_for_releases( &folder )?;
+	status.repos.retain( |repo| repo.name == name );
+	show( &status.repos , out )
+}
+
+fn go_back( name: &str , commit: Option<&str> , out: &mut dyn Write ) -> Result<()> {
+	let folder = config::load()?.0.control_dir;
+	let ( commit , others ) = control::go_back( &folder , name , commit )?;
+	writeln!( out , "{name} is back on {commit}, and stays there until: host follow {name}" )?;
+	if !others.is_empty() {
+		writeln!(
+			out ,
+			"These went live together with the version it had, and may have to go back too:"
+		)?;
+		for other in others {
+			writeln!( out , "  {other}" )?;
+		}
+	}
+	Ok( () )
+}
+
+fn follow( name: &str , out: &mut dyn Write ) -> Result<()> {
+	control::follow( &config::load()?.0.control_dir , name )?;
+	writeln!( out , "{name} takes new commits again. See: host releases" )?;
+	Ok( () )
+}
+
 fn serve() -> Result<()> {
 	log::hide_panics();
+	config::finish_change()?;
 	let ( settings , warnings ) = config::load()?;
 	for warning in warnings {
 		log!( "[config] warning: {warning}" );
@@ -148,7 +244,9 @@ fn serve() -> Result<()> {
 
 	let keys = HostKeys::new( secret );
 	let database = Database::open_host( &settings.data_dir , &keys )?;
-	let pieces = Pieces::read( &settings.repos , &database )?;
+	let pieces = Arc::new( Pieces::open( &settings.data_dir , &database )? );
+	let repos = settings.repos.iter().map( |repo| repo.name.clone() ).collect();
+	let kept = releases::kept( &pieces , &database , &[] , repos )?;
 	let people_settings = people::Settings {
 		address: settings.address.clone() ,
 		data_dir: settings.data_dir.clone() ,
@@ -156,22 +254,14 @@ fn serve() -> Result<()> {
 	};
 	let connection_key = keys.connections.clone();
 	let logs_database = Database::open_logs( &settings.data_dir , &keys )?;
-	let keep_logs = pieces.iter().map( |piece| ( piece.id , piece.keep_logs ) ).collect();
+	let keep_logs = pieces.all().iter().map( |piece| ( piece.id , piece.keep_logs ) ).collect();
 	let logs = Logs::open( logs_database , settings.logs , keep_logs )?;
 	let people = Arc::new( People::open( people_settings , database , keys )? );
 	let link = settings.data_dir.join( "link" );
 	let has_sandboxes = settings.sandboxes.runner == RunnerKind::Firecracker;
 	let runner: Arc<dyn Runner> = if has_sandboxes {
-		let versions = pieces.iter().filter_map( |piece| piece.version ).collect();
-		let images = Arc::new( Images::open( Arc::clone( &people ) , &versions )? );
-		for piece in pieces.iter().filter( |piece| piece.has_dockerfile ) {
-			if piece.version.is_some_and( |version| images.find( version ).is_none() ) {
-				log!( "[pieces] {0} cannot run yet. Build it with: host build {0}" , piece.name );
-			}
-		}
-		let repos = settings.repos.iter().map( |repo| repo.name.as_str() );
-		let most = settings.images;
-		Arc::new( FirecrackerRunner::new( link.clone() , COMMIT , versions , repos , images , most ) )
+		let images = Arc::new( Images::open( Arc::clone( &people ) , &kept.images )? );
+		Arc::new( FirecrackerRunner::new( link.clone() , COMMIT , kept , images , settings.images ) )
 	} else {
 		Arc::new( ProcessRunner::default() )
 	};
@@ -180,16 +270,17 @@ fn serve() -> Result<()> {
 		settings.people.clone() ,
 		Arc::clone( &runner ) ,
 		Arc::clone( &people ) ,
-		pieces.iter() ,
+		&pieces.all() ,
 	)?;
 	let build_settings = releases::Settings {
 		builds: settings.builds.clone() ,
 		data_dir: settings.data_dir.clone() ,
 		disk: settings.disk ,
 	};
-	let builder = Builder::new( build_settings , Arc::clone( &runner ) , Arc::clone( &sandboxes ) );
-	let mut files = Files::read( OWN_FILES )?;
-	files.add_pages( &pieces )?;
+	let files = Arc::new( Files::read( OWN_FILES )? );
+	for page in pieces.all().iter().filter( |piece| piece.kind == PieceKind::Page ) {
+		files.add( page )?;
+	}
 	let apps = Arc::new( Apps::open( &settings.data_dir , Arc::clone( &people ) , pieces )? );
 
 	let runtime = tokio::runtime::Builder::new_multi_thread()
@@ -240,11 +331,12 @@ fn serve() -> Result<()> {
 	let docs_settings = docs::Settings {
 		data_dir: settings.data_dir.clone() ,
 		disk: settings.disk ,
-		runner ,
+		runner: Arc::clone( &runner ) ,
 		limits ,
 		time: docs::LONGEST ,
 	};
-	Docs::new( docs_settings , Arc::clone( &people ) ).register( &mut registry );
+	let docs = Docs::new( docs_settings , Arc::clone( &people ) );
+	Arc::clone( &docs ).register( &mut registry );
 	registry.add_describe( limits );
 	let retry_settings = retries::Settings {
 		keep: settings.retry_keys ,
@@ -254,6 +346,18 @@ fn serve() -> Result<()> {
 	let retries = Arc::new( Retries::new( retry_settings , Arc::clone( &people ) ) );
 	let dispatcher = Dispatcher::new( registry , people.clone() ).with_retries( retries );
 	let dispatcher = Arc::new( dispatcher );
+	let host = Host {
+		people: Arc::clone( &people ) ,
+		apps: Arc::clone( &apps ) ,
+		lambdas ,
+		docs ,
+		sandboxes: Arc::clone( &sandboxes ) ,
+		runner ,
+		logs: Arc::clone( &logs ) ,
+		files: Arc::clone( &files ) ,
+		config_file: settings.file.clone() ,
+	};
+	let engine = Engine::new( host , build_settings , settings.repos.clone() )?;
 
 	runtime.block_on( async {
 		let place = ( settings.listen_host , settings.port );
@@ -262,6 +366,7 @@ fn serve() -> Result<()> {
 		// Last, because from here on commands and signals work.
 		let stop = [ signal( SignalKind::interrupt() )? , signal( SignalKind::terminate() )? ];
 		let ( link_maker , adder ) = ( Arc::clone( &people ) , Arc::clone( &apps ) );
+		let for_commands = Arc::clone( &engine );
 		let _control = control::listen( &settings.control_dir , move |command| match command {
 			Command::OwnerLink => Ok( link_maker.owner_link()?.into() ) ,
 			Command::AddApp( file ) => Ok( match adder.add( &file )? {
@@ -271,13 +376,12 @@ fn serve() -> Result<()> {
 					Json::object( [ ( "problems" , lines.into() ) ] )
 				}
 			} ) ,
-			Command::Build { lambda , is_fresh } => {
-				let found = adder.pieces().find( &lambda , PieceKind::Lambda );
-				let report = found.map_or_else(
-					|problem| Report { problem: Some( problem ) , ..Report::default() } ,
-					|lambda| builder.build( lambda , is_fresh ) ,
-				);
-				Ok( report.into() )
+			Command::Order( order ) => for_commands.order( order ) ,
+			Command::Look => Ok( Json::object( [ ( "look" , for_commands.ask().into() ) ] ) ) ,
+			Command::Releases( look ) => for_commands.status( look ) ,
+			Command::AddRepo { name , address , token } => {
+				let problem = for_commands.add_repo( &name , &address , token )?.err();
+				Ok( Json::object( [ ( "problem" , problem.into() ) ] ) )
 			}
 		} )?;
 		log!( "[start] {}, port {}, commit {COMMIT}" , settings.address , settings.port );
@@ -294,12 +398,17 @@ fn serve() -> Result<()> {
 			settings.call_size ,
 			async { drop( no_lambda_left.await ) } ,
 		) );
+		// From here on a new version can go live, because lambdas can use the host.
+		let releasing = engine.start()?;
 		let at_once = Arc::clone( &sandboxes );
-		Arc::new( Server::new( settings , dispatcher , connection_key , files , apps ) )
+		let server = Server::new( settings , dispatcher , connection_key , files , apps );
+		Arc::new( server.with_engine( Arc::clone( &engine ) ) )
 			.serve( listener , stopped( stop , move || at_once.stop() ) )
 			.await;
 		// Lambdas can use the host until the last call has ended.
+		engine.stop();
 		sandboxes.stop();
+		drop( releasing );
 		drop( finished );
 		serving_lambdas.await?;
 		anyhow::Ok( () )

@@ -1,5 +1,7 @@
-use std::collections::HashMap;
+use std::collections::{ HashMap , HashSet };
 use std::io::Write as _;
+use std::sync::{ Arc , Mutex , MutexGuard , PoisonError };
+use std::time::{ Duration , Instant };
 
 use anyhow::{ Context as _ , Result };
 use bytes::Bytes;
@@ -18,7 +20,7 @@ use crate::encryption::{ Uuid , file_tag };
 use crate::json::Json;
 use crate::language;
 use crate::outside::Hosts;
-use crate::pieces::Pieces;
+use crate::pieces::Piece;
 
 /// The files that come with the host: `shell/`, `lib/` and `config/language.yaml`.
 /// `build.rs` puts them here.
@@ -27,18 +29,23 @@ pub const OWN_FILES: &[ ( &str , &[ u8 ] ) ] = include!( concat!( env!( "OUT_DIR
 /// The host's own stylesheet, which every page can load.
 const STYLES: &str = "lib/host.css";
 
+/// How long the files of an old version of a page stay in memory after they were asked for.
+const OLD_LASTS: Duration = Duration::from_secs( 60 * 60 );
+
 /// Those files and the ones of every page, ready to send.
 #[ derive( Debug ) ]
 pub struct Files {
 	shell_page: File ,
 	/// The rest of the host's own, by address.
 	others: HashMap<String , File> ,
-	/// By the page, and then by the path in its folder.
-	pages: HashMap<Uuid , Page> ,
+	/// By the version of the page, with when it was used last.
+	pages: Mutex<HashMap<Uuid , ( Arc<Page> , Instant )>> ,
 }
 
+/// The files of one version of a page.
 #[ derive( Debug ) ]
-struct Page {
+pub struct Page {
+	/// By their paths in its folder.
 	files: HashMap<String , File> ,
 	/// The other sites it can load things from.
 	hosts: Hosts ,
@@ -79,24 +86,54 @@ impl Files {
 			}
 		}
 		let shell_page = shell_page.context( "shell/index.html is missing" )?;
-		Ok( Self { shell_page , others , pages: HashMap::new() } )
+		Ok( Self { shell_page , others , pages: Mutex::default() } )
 	}
 
-	/// Adds the files of every page. They are what was read at the start, so an
-	/// address can only ever name one of those and never reaches the disk.
+	fn pages( &self ) -> MutexGuard<'_ , HashMap<Uuid , ( Arc<Page> , Instant )>> {
+		// A panic cannot leave the list half changed.
+		self.pages.lock().unwrap_or_else( PoisonError::into_inner )
+	}
+
+	/// Prepares the files of a page.
 	///
 	/// # Errors
 	///
 	/// If one cannot be compressed.
-	pub fn add_pages( &mut self , pieces: &Pieces ) -> Result<()> {
-		for piece in pieces.iter() {
-			let mut files = HashMap::new();
-			for ( name , body ) in &piece.files {
-				files.insert( name.clone() , File::new( name , body.clone() )? );
-			}
-			self.pages.insert( piece.id , Page { files , hosts: piece.allowed_hosts.clone() } );
+	pub fn add( &self , page: &Piece ) -> Result<Arc<Page>> {
+		if let Some( ( found , _ ) ) = self.pages().get( &page.version ) {
+			return Ok( Arc::clone( found ) );
 		}
-		Ok( () )
+		let mut files = HashMap::new();
+		for ( name , body ) in &page.files {
+			files.insert( name.clone() , File::new( name , body.clone() )? );
+		}
+		let made = Arc::new( Page { files , hosts: page.allowed_hosts.clone() } );
+		self.pages().insert( page.version , ( Arc::clone( &made ) , Instant::now() ) );
+		Ok( made )
+	}
+
+	/// Forgets the versions that are not live, unless someone used one lately.
+	pub fn sweep( &self , live: &HashSet<Uuid> ) {
+		self.pages()
+			.retain( |version , ( _ , used )| live.contains( version ) || used.elapsed() < OLD_LASTS );
+	}
+
+	/// The files of one version. A browser can still have a page open whose version is not live
+	/// any more, and `load` reads that one again.
+	///
+	/// # Errors
+	///
+	/// Those of `load`.
+	pub( super ) fn page(
+		&self ,
+		version: Uuid ,
+		load: impl FnOnce() -> Result<Piece> ,
+	) -> Result<Arc<Page>> {
+		if let Some( ( page , used ) ) = self.pages().get_mut( &version ) {
+			*used = Instant::now();
+			return Ok( Arc::clone( page ) );
+		}
+		self.add( &load()? )
 	}
 
 	/// Answers with the shell's one HTML file.
@@ -109,13 +146,15 @@ impl Files {
 	pub( super ) fn own( &self , path: &str , asked: &HeaderMap ) -> Option<Response> {
 		Some( self.others.get( path )?.answer( asked ) )
 	}
+}
 
-	/// Answers with one file of a page. `path` is what the address has after the
-	/// secret. The sites of the page go along, for the headers.
-	pub( super ) fn of_page( &self , page: Uuid , path: &str , asked: &HeaderMap ) -> Option<Response> {
-		let page = self.pages.get( &page )?;
-		let mut response = page.files.get( &decode( path )? )?.answer( asked );
-		response.extensions_mut().insert( page.hosts.clone() );
+impl Page {
+	/// Answers with one file. `path` is what the address has after the secret, and can only name
+	/// one that was read before, so it never reaches the disk. The sites of the page go along,
+	/// for the headers.
+	pub( super ) fn answer( &self , path: &str , asked: &HeaderMap ) -> Option<Response> {
+		let mut response = self.files.get( &decode( path )? )?.answer( asked );
+		response.extensions_mut().insert( self.hosts.clone() );
 		Some( response )
 	}
 }

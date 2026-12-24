@@ -4,19 +4,22 @@
 //! line number. Nothing reads environment variables.
 
 mod command;
+pub mod edit;
 mod network;
 pub( crate ) mod reader;
 mod secret;
 #[ cfg( test ) ]
 pub( crate ) mod tests;
 pub( crate ) mod units;
+pub mod write;
 
 use std::net::{ IpAddr , Ipv4Addr };
 use std::path::{ Path , PathBuf };
 use std::time::Duration;
-use std::{ env , fs , io };
+use std::{ env , fmt , fs , io };
 
 use anyhow::{ Context as _ , Result , bail };
+use zeroize::Zeroizing;
 
 pub use command::{ USAGE , run };
 pub use network::Network;
@@ -103,6 +106,8 @@ pub struct Builds {
 	pub download: u64 ,
 	/// The size of its disk, and the most that the finished image can have, in bytes.
 	pub disk: u64 ,
+	/// After how long an image is built again, for what is new in the one it starts from.
+	pub every: Duration ,
 }
 
 /// How much of the logs is kept, in bytes.
@@ -133,11 +138,45 @@ pub struct PeopleLimits {
 	pub queue: usize ,
 }
 
-/// A folder with pages and lambdas.
+/// Where pages and lambdas come from.
 #[ derive( Clone , Debug , PartialEq , Eq ) ]
 pub struct Repo {
 	pub name: String ,
-	pub folder: PathBuf ,
+	pub source: Source ,
+	/// How often it is looked at.
+	pub check_every: Duration ,
+	/// What signs the webhooks that say that there is something new.
+	pub webhook_secret: Option<Hidden> ,
+}
+
+#[ derive( Clone , Debug , PartialEq , Eq ) ]
+pub enum Source {
+	/// A folder of this machine, for development.
+	Folder( PathBuf ) ,
+	/// A Git repo, with the token that a private one needs.
+	Git { address: String , token: Option<Hidden> } ,
+}
+
+/// A setting that is kept out of every log.
+#[ derive( Clone , PartialEq , Eq ) ]
+pub struct Hidden( Zeroizing<String> );
+
+impl Hidden {
+	#[ must_use ]
+	pub fn new( value: String ) -> Self {
+		Self( Zeroizing::new( value ) )
+	}
+
+	#[ must_use ]
+	pub fn reveal( &self ) -> &str {
+		&self.0
+	}
+}
+
+impl fmt::Debug for Hidden {
+	fn fmt( &self , out: &mut fmt::Formatter<'_> ) -> fmt::Result {
+		out.write_str( "[hidden]" )
+	}
 }
 
 /// What the scripts in docker/ need. The host itself does not use it.
@@ -188,6 +227,20 @@ const LAYOUT: Layout = Layout {
 	data_dir: None ,
 	control_dir: None ,
 };
+
+/// Finishes a change of `config.yaml` that a stop of the host has cut short.
+///
+/// # Errors
+///
+/// Those of the disk.
+pub fn finish_change() -> Result<()> {
+	let file = env::current_dir()?.join( LAYOUT.config_file );
+	let Ok( raw ) = fs::read_to_string( &file ) else { return Ok( () ) };
+	// Half of a file can have lost the name of the data folder, so the usual one counts too.
+	let usual = parse( "" , &file ).settings.data_dir;
+	write::finish( &file , &parse( &raw , &file ).settings.data_dir )?;
+	write::finish( &file , &usual )
+}
 
 /// Reads the `config.yaml` this build uses.
 ///
@@ -452,22 +505,68 @@ fn read_repos( repos: &Section , root: &Path ) -> Vec<Repo> {
 	let mut result = Vec::new();
 	for ( name , line ) in repos.keys() {
 		let repo = repos.child( name );
-		let folder = repo.text( "folder" , "" );
 		let wrong = |message: String| repos.reader().add( Problem { line , message } );
 		if !is_plain( name ) {
 			wrong( format!(
 				"repos.{name}: a repo's name has only lowercase letters, digits, - and _"
 			) );
-		} else if folder.is_empty() {
-			wrong( format!(
-				"repos.{name} needs a folder. Repos from an address are not supported yet"
-			) );
-		} else {
-			result.push( Repo { name: name.to_owned() , folder: join( root , &folder ) } );
 		}
+		let ( folder , address ) = ( repo.text( "folder" , "" ) , repo.text( "address" , "" ) );
+		let hidden = |key| repo.has( key ).then( || Hidden::new( repo.text( key , "" ) ) );
+		let ( token , webhook_secret ) = ( hidden( "token" ) , hidden( "webhook_secret" ) );
+		let source = match ( folder.is_empty() , address.is_empty() ) {
+			( false , true ) => {
+				for key in [ "token" , "webhook_secret" ].into_iter().filter( |key| repo.has( key ) ) {
+					repo.wrong( key , "is only for a repo with an address" );
+				}
+				Source::Folder( join( root , &folder ) )
+			}
+			( true , false ) => {
+				if !is_repo_address( &address ) {
+					repo.wrong(
+						"address" ,
+						"must start with https:// and have no name, password or spaces in it" ,
+					);
+				}
+				if token.as_ref().is_some_and( |token| !is_token( token.reveal() ) ) {
+					repo.wrong( "token" , "has a sign that no token has" );
+				}
+				if webhook_secret.as_ref().is_some_and( |secret| secret.reveal().len() < 16 ) {
+					repo.wrong( "webhook_secret" , "must have at least 16 signs" );
+				}
+				Source::Git { address , token }
+			}
+			_ => {
+				wrong( format!( "repos.{name} needs either an address or a folder" ) );
+				continue;
+			}
+		};
+		let is_folder = matches!( source , Source::Folder( _ ) );
+		let usual = if is_folder { SECOND } else { MINUTE };
+		let check_every = repo.duration( "check_every" , usual , SECOND , DAY );
 		repo.finish();
+		result.push( Repo { name: name.to_owned() , source , check_every , webhook_secret } );
 	}
 	result
+}
+
+/// Whether a repo can be got from there, and nothing in it is private.
+#[ must_use ]
+pub fn is_repo_address( address: &str ) -> bool {
+	if cfg!( test ) && address.starts_with( "file://" ) {
+		return true;
+	}
+	let Some( rest ) = address.strip_prefix( "https://" ) else { return false };
+	let ( host , path ) = rest.split_once( '/' ).unwrap_or( ( rest , "" ) );
+	let bad =
+		|sign: char| sign.is_whitespace() || sign.is_control() || matches!( sign , '@' | '?' | '#' );
+	!host.is_empty() && !path.is_empty() && !rest.contains( bad )
+}
+
+/// Whether it can go into a header.
+#[ must_use ]
+pub fn is_token( token: &str ) -> bool {
+	!token.is_empty() && token.bytes().all( |byte| byte.is_ascii_graphic() )
 }
 
 fn read_sandboxes( section: &Section ) -> Sandboxes {
@@ -526,6 +625,7 @@ fn read_builds( section: &Section ) -> Builds {
 		time: section.duration( "time" , 10 * MINUTE , 10 * SECOND , DAY ) ,
 		download: section.size( "download" , 2 * GB , MB , 1000 * GB ) ,
 		disk: section.size( "disk" , 4 * GB , 100 * MB , 1000 * GB ) ,
+		every: section.duration( "every" , 30 * DAY , DAY , 3650 * DAY ) ,
 	};
 	section.finish();
 	builds

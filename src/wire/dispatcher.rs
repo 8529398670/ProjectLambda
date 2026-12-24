@@ -183,7 +183,11 @@ impl Dispatcher {
 		let for_anyone = verb.is_for( Kind::Anyone );
 		let set_up = self.callers.is_set_up();
 		if !set_up && !for_anyone && ( !verb.before_setup || request.key.is_some() ) {
-			return Err( Failure::not_set_up() );
+			// The host itself checks lambdas before there is anybody.
+			let key = request.key.as_ref().filter( |_| from_lambda && verb.is_for( Kind::Lambda ) );
+			let caller = key.and_then( |key| self.callers.by_key( key , sent.came ).ok() );
+			let is_trial = |caller: &Caller| matches!( caller , Caller::Lambda( reach ) if reach.trial.is_some() );
+			return caller.filter( is_trial ).ok_or_else( Failure::not_set_up );
 		}
 
 		// A key beats a cookie: with one, the cookie is not looked at, so a page can

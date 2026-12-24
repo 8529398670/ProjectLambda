@@ -3,6 +3,8 @@
 
 use saphyr_parser::{ Event , Parser , ScalarStyle };
 
+use crate::json::Json;
+
 /// How deep a file can be nested.
 const DEEPEST: usize = 64;
 
@@ -29,6 +31,8 @@ impl std::error::Error for Problem {}
 pub struct Node {
 	pub line: usize ,
 	pub value: Value ,
+	/// Whether it is a text without quotes, which can also mean a number.
+	pub is_plain: bool ,
 }
 
 #[ derive( Clone , Debug ) ]
@@ -48,6 +52,72 @@ pub struct Entry {
 	pub node: Node ,
 }
 
+impl Node {
+	/// What it is in JSON.
+	#[ must_use ]
+	pub fn to_json( &self ) -> Json {
+		match &self.value {
+			Value::Empty => Json::Null ,
+			Value::Text( text ) => match Json::parse( text.as_bytes() ) {
+				Ok( value @ ( Json::Number( _ ) | Json::Bool( _ ) ) ) if self.is_plain => value ,
+				_ => text.as_str().into() ,
+			} ,
+			Value::List( list ) => Json::List( list.iter().map( Self::to_json ).collect() ) ,
+			Value::Map( entries ) => Json::Object(
+				entries.iter().map( |entry| ( entry.key.clone() , entry.node.to_json() ) ).collect() ,
+			) ,
+		}
+	}
+
+	/// Moves it and everything in it down by some lines.
+	fn move_down( &mut self , lines: usize ) {
+		self.line += lines;
+		match &mut self.value {
+			Value::Empty | Value::Text( _ ) => {}
+			Value::List( list ) => list.iter_mut().for_each( |one| one.move_down( lines ) ) ,
+			Value::Map( entries ) => {
+				for entry in entries {
+					entry.line += lines;
+					entry.node.move_down( lines );
+				}
+			}
+		}
+	}
+}
+
+/// Added to the lines of a file with defaults, so that they are told from those of the file
+/// that has the rest.
+const DEFAULTS: usize = 1 << 32;
+
+impl Problem {
+	/// Says in which of the two files it is, after `with_defaults`.
+	#[ must_use ]
+	pub fn show( &self , own: &str , defaults: &str ) -> String {
+		if self.line < DEFAULTS {
+			return format!( "{own}: {self}" );
+		}
+		let line = self.line - DEFAULTS;
+		format!( "{defaults}: {}" , Self { line , message: self.message.clone() } )
+	}
+}
+
+/// Adds what only `defaults` has, as far as `counts` takes the key.
+#[ must_use ]
+pub fn with_defaults( mut own: Node , mut defaults: Node , counts: impl Fn( &str ) -> bool ) -> Node {
+	defaults.move_down( DEFAULTS );
+	if matches!( own.value , Value::Empty ) {
+		own.value = Value::Map( Vec::new() );
+	}
+	if let ( Value::Map( own ) , Value::Map( defaults ) ) = ( &mut own.value , defaults.value ) {
+		for entry in defaults {
+			if counts( &entry.key ) && own.iter().all( |other| other.key != entry.key ) {
+				own.push( entry );
+			}
+		}
+	}
+	own
+}
+
 /// Reads a file with one document. An empty file is `Value::Empty`.
 ///
 /// # Errors
@@ -55,7 +125,7 @@ pub struct Entry {
 /// With the first thing that is not YAML, or not a kind of it that is used here.
 pub fn parse( text: &str ) -> Result<Node , Problem> {
 	let mut reader = Reader { parser: Parser::new_from_str( text ) };
-	let mut result = Node { line: 1 , value: Value::Empty };
+	let mut result = Node { line: 1 , value: Value::Empty , is_plain: false };
 	let mut documents = 0;
 	loop {
 		let ( event , line ) = reader.next()?;
@@ -97,6 +167,7 @@ impl<'a> Reader<'a> {
 		if depth > DEEPEST {
 			return Err( problem( line , "this is nested too deep" ) );
 		}
+		let is_plain = matches!( event , Event::Scalar( _ , ScalarStyle::Plain , .. ) );
 		let value = match event {
 			Event::Scalar( text , style , _ , _ ) => {
 				let empty = matches!( &*text , "" | "~" | "null" | "Null" | "NULL" );
@@ -119,7 +190,7 @@ impl<'a> Reader<'a> {
 			Event::Alias( _ ) => return Err( problem( line , "an alias (*) cannot be used here" ) ) ,
 			_ => return Err( problem( line , "this is not valid YAML" ) ) ,
 		};
-		Ok( Node { line , value } )
+		Ok( Node { line , value , is_plain } )
 	}
 
 	fn map( &mut self , depth: usize ) -> Result<Value , Problem> {

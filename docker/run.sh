@@ -77,8 +77,8 @@ as_root -v "$data_dir:/data" "$image:next" -c '
 	find /data -path /data/vm -prune -o -exec chown -h "$1:$1" {} + && chmod 700 /data' sh "$container_user" \
 	|| fail "$data_dir holds something else, or cannot be handed to the container's user"
 as_root -v "$config_file:/config.yaml" -v "$secret_file:/secret.key" "$image:next" -c '
-	chgrp "$1" /config.yaml /secret.key && chmod 640 /config.yaml /secret.key' sh "$container_user" \
-	|| fail "the container's user cannot be allowed to read the files in config/"
+	chgrp "$1" /config.yaml /secret.key && chmod 660 /config.yaml && chmod 640 /secret.key' sh "$container_user" \
+	|| fail "the container's user cannot be allowed to use the files in config/"
 
 make_runner_folders "$image:next" "$data_dir" || fail "the runner has no folder in $data_dir"
 
@@ -126,6 +126,10 @@ if [ -n "$old_image" ]; then
 	docker stop "$container" >/dev/null
 	docker rm "$container" >/dev/null
 fi
+# The host writes the repos that are added into the settings. It builds images again at night,
+# by the clock of this machine.
+clock=()
+[ ! -f /etc/localtime ] || clock=( --volume "$( readlink -f /etc/localtime ):/etc/localtime:ro" )
 docker run --detach \
 	--name "$container" \
 	--restart unless-stopped \
@@ -133,7 +137,8 @@ docker run --detach \
 	--init \
 	--network "$docker_network" \
 	--publish "$docker_bind_address:$port:$port" \
-	--volume "$config_file:/app/config/config.yaml:ro" \
+	--volume "$config_file:/app/config/config.yaml" \
+	"${clock[@]}" \
 	--volume "$secret_file:/app/config/secret.key:ro" \
 	--volume "$data_dir:/app/data" \
 	--read-only \

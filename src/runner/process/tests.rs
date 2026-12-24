@@ -1,11 +1,22 @@
 use rustix::process::test_kill_process;
 
+use std::io::Write as _;
+use tempfile::NamedTempFile;
+
 use super::*;
+use crate::pieces::{ PieceKind , gather };
+use crate::repos::Snapshot;
 
 const LIMIT: u64 = 6_000_000;
 
-fn folder( name: &str ) -> PathBuf {
-	Path::new( env!( "CARGO_MANIFEST_DIR" ) ).join( "tests/browser/repo/lambdas" ).join( name )
+/// Packs a lambda as the host keeps it.
+fn package( name: &str ) -> NamedTempFile {
+	let repo = Path::new( env!( "CARGO_MANIFEST_DIR" ) ).join( "tests/browser/repo" );
+	let repos = [ ( "test".to_owned() , Arc::new( Snapshot::of_folder( &repo ).unwrap() ) ) ].into();
+	let package = gather( &repos , "test" , &format!( "lambdas/{name}" ) , PieceKind::Lambda ).unwrap();
+	let mut file = NamedTempFile::new().unwrap();
+	file.write_all( &package.packed ).unwrap();
+	file
 }
 
 /// An outcome, with what was on stderr.
@@ -15,9 +26,14 @@ struct Run {
 }
 
 fn start( runner: &ProcessRunner , name: &str , is_warm: bool ) -> Box<dyn Sandbox> {
+	start_package( runner , package( name ).path() , is_warm )
+}
+
+fn start_package( runner: &ProcessRunner , package: &Path , is_warm: bool ) -> Box<dyn Sandbox> {
 	let what = Start {
 		id: Uuid::random() ,
-		folder: &folder( name ) ,
+		image: None ,
+		package ,
 		version: Uuid::random() ,
 		has_dockerfile: false ,
 		memory: 0 ,
@@ -84,9 +100,9 @@ fn nothing_is_left_behind() {
 	assert_eq!( ( &outcome.end , &*outcome.stdout ) , ( &End::Exited( Some( 0 ) ) , &b"out"[ .. ] ) );
 	assert!( test_kill_process( child_of( &run_of_play ) ).is_err() );
 
-	let slow = run( &ProcessRunner::default() , "sleeper" , "{}" , Duration::from_millis( 500 ) );
+	let slow = run( &ProcessRunner::default() , "sleeper" , "{}" , Duration::from_secs( 4 ) );
 	assert_eq!( slow.outcome.end , End::TimedOut );
-	assert!( slow.outcome.took >= Duration::from_millis( 500 ) );
+	assert!( slow.outcome.took >= Duration::from_secs( 4 ) );
 	assert!( test_kill_process( child_of( &slow ) ).is_err() );
 	assert!( started.elapsed() < Duration::from_secs( 20 ) );
 }
@@ -98,9 +114,15 @@ fn a_lambda_that_does_not_read_or_start() {
 	let input = format!( "\"{}\"" , "i".repeat( 1_000_000 ) );
 	let end = run( &runner , "not-listed" , &input , Duration::from_secs( 30 ) ).outcome.end;
 	assert_eq!( end , End::Exited( Some( 0 ) ) );
-	let end = run( &runner , "not-there" , "{}" , Duration::from_secs( 30 ) ).outcome.end;
+	let mut empty = NamedTempFile::new().unwrap();
+	empty.write_all( &link::pack::pack_files( std::iter::empty() ).unwrap() ).unwrap();
+	assert_eq!( start( &runner , "sleeper" , true ).check( Duration::from_secs( 30 ) ) , None );
+	let mut without_main = start_package( &runner , empty.path() , false );
+	let end = ask( &mut *without_main , "{}" , Duration::from_secs( 30 ) ).outcome.end;
 	assert!( matches!( end , End::NotStarted( _ ) ) , "{end:?}" );
-	assert!( !start( &runner , "not-there" , false ).is_waiting() );
+	let mut again = start_package( &runner , empty.path() , false );
+	assert!( matches!( again.check( Duration::from_secs( 30 ) ) , Some( End::NotStarted( _ ) ) ) );
+	assert!( !start_package( &runner , empty.path() , false ).is_waiting() );
 }
 
 #[ test ]
@@ -143,11 +165,12 @@ fn stop_ends_all() {
 			assert!( outcome.took < long );
 		}
 	} );
-	let folder = folder( "sleeper" );
+	let package = package( "sleeper" );
 	let ( id , version ) = ( Uuid::random() , Uuid::random() );
 	let what = Start {
 		id ,
-		folder: &folder ,
+		image: None ,
+		package: package.path() ,
 		version ,
 		has_dockerfile: false ,
 		memory: 0 ,

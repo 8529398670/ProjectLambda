@@ -9,6 +9,7 @@ use crate::encryption::{ SignPublicKey , Uuid };
 use crate::json::{ Json , Object };
 use crate::keys::Ending;
 use crate::lambdas::Keyed;
+use crate::pieces::Trial;
 use crate::retries::Retry;
 use crate::room::{ Held , Part , Seat };
 use crate::sandboxes::Step;
@@ -54,6 +55,10 @@ pub struct Reach {
 	/// The page or lambda itself, and its full name.
 	pub piece: Uuid ,
 	pub name: String ,
+	/// The repo that it is in, for the short names of lambdas.
+	pub repo: String ,
+	/// The versions that are checked right now, if this is a part of such a check.
+	pub trial: Option<Arc<Trial>> ,
 	/// The names of the secrets that a lambda lists.
 	pub secrets: BTreeSet<String> ,
 	/// The call that a lambda has this for.
@@ -88,18 +93,14 @@ impl Reach {
 			lambdas: BTreeSet::new() ,
 			piece: Uuid( [ 0; 16 ] ) ,
 			name: "test/pages/one".to_owned() ,
+			repo: "test".to_owned() ,
+			trial: None ,
 			secrets: BTreeSet::new() ,
 			run: None ,
 			is_keyed: false ,
 			keyed: None ,
 			ending: Ending::default() ,
 		}
-	}
-
-	/// The repo of the page or lambda, for the short names of lambdas.
-	#[ must_use ]
-	pub fn repo( &self ) -> &str {
-		self.name.split( '/' ).next().unwrap_or_default()
 	}
 }
 

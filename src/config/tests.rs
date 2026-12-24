@@ -29,7 +29,12 @@ fn the_example_holds_the_defaults() {
 			parsed.problems
 		);
 	}
-	let repo = Repo { name: "test-apps".to_owned() , folder: "/project/test-apps".into() };
+	let repo = Repo {
+		name: "test-apps".to_owned() ,
+		source: Source::Folder( "/project/test-apps".into() ) ,
+		check_every: SECOND ,
+		webhook_secret: None ,
+	};
 	assert_eq!( example.settings.repos , [ repo ] );
 	example.settings.repos.clear(); // no repo is a default
 	assert_eq!( example.settings , nothing.settings );
@@ -117,7 +122,7 @@ fn bad_values_name_their_line() {
 		( "sizes:\n  doc: 7MB" , 3 , "sizes.doc" ) ,
 		( "disk: lots" , 2 , "disk" ) ,
 		( "disk: 1GB\ndisk: 2GB" , 3 , "twice" ) ,
-		( "repos:\n  tools: {}" , 3 , "needs a folder" ) ,
+		( "repos:\n  tools: {}" , 3 , "needs either an address or a folder" ) ,
 		( "repos:\n  Tools: {folder: x}" , 3 , "lowercase" ) ,
 		( "docker:\n  bind_address: all" , 3 , "docker.bind_address" ) ,
 		( "docker:\n  network: a b" , 3 , "docker.network" ) ,
@@ -160,12 +165,12 @@ fn mistakes_and_warnings() {
 	assert!( broken.len() == 1 && broken[ 0 ].line > 0 , "{broken:?}" );
 	assert_eq!( read( "address: x\nlisten: {port: x}\ndisk: x" ).problems.len() , 3 );
 
-	let unknown = "backups: {to: drive}\nlisten:\n  prot: 80\nrepos:\n  a: {folder: a, token: b}";
+	let unknown = "backups: {to: drive}\nlisten:\n  prot: 80\nrepos:\n  a: {folder: a, branch: b}";
 	let parsed = read( &format!( "{GOOD}{unknown}" ) );
 	assert_eq!( parsed.problems , [] );
 	let names: Vec<_> = parsed.warnings.iter().map( ToString::to_string ).collect();
 	let names: Vec<_> = names.iter().filter_map( |text| text.split( " is " ).next() ).collect();
-	assert_eq!( names , [ "line 4: listen.prot" , "line 6: repos.a.token" , "line 2: backups" ] );
+	assert_eq!( names , [ "line 4: listen.prot" , "line 6: repos.a.branch" , "line 2: backups" ] );
 }
 
 #[ test ]

@@ -8,12 +8,13 @@ mod lambdas;
 mod line;
 mod page_files;
 mod pages;
+mod releases;
 mod sealed;
 mod shell;
 mod sign_in;
 mod sites;
 
-use std::collections::HashMap;
+use std::collections::{ HashMap , HashSet };
 use std::future::pending;
 use std::path::{ Path , PathBuf };
 use std::sync::Arc;
@@ -32,7 +33,7 @@ use tokio::task::JoinHandle;
 use self::client::{ Answer , send_from , send_to };
 use super::{ Files , ForLambdas , Server , serve_lambdas };
 use crate::apps::Apps;
-use crate::config::{ Repo , Settings , load_file };
+use crate::config::{ Settings , load_file };
 use crate::docs::{ self , Docs };
 use crate::encryption::{ HostKeys , Key , SignPublicKey , Uuid };
 use crate::json::Json;
@@ -42,8 +43,9 @@ use crate::logs::Logs;
 use crate::outside::Outside;
 use crate::outside::tests::Web;
 use crate::people::{ self , People };
-use crate::pieces::Pieces;
-use crate::releases::Images;
+use crate::pieces::tests::import;
+use crate::pieces::{ PieceKind , Pieces };
+use crate::releases::{ self as engine , Engine , Images , kept };
 use crate::retries::{ self , Retries };
 use crate::runner::{ FirecrackerRunner , ProcessRunner , Runner };
 use crate::sandboxes::Sandboxes;
@@ -178,6 +180,8 @@ struct Host {
 	/// It has the runner of `link_folder` until it is dropped.
 	turn: Option<SemaphorePermit<'static>> ,
 	serving: JoinHandle<()> ,
+	/// For a host with repos of its own. It does something only when a test says so.
+	engine: Option<Arc<Engine>> ,
 	folder: Arc<TempDir> ,
 	settings: Settings ,
 	key: Key ,
@@ -241,13 +245,32 @@ impl Host {
 		setup: Setup ,
 		repo: &Path ,
 	) -> Self {
+		Self::start_on( folder , settings , key , setup , repo , None )
+	}
+
+	/// The same with this runner, if there is one.
+	fn start_on(
+		folder: Arc<TempDir> ,
+		settings: Settings ,
+		key: Key ,
+		setup: Setup ,
+		repo: &Path ,
+		given: Option<Arc<dyn Runner>> ,
+	) -> Self {
 		let ( own_key , own_settings ) = ( key.clone() , settings.clone() );
 		let keys = HostKeys::new( key );
 		let database = Database::open_host( &settings.data_dir , &keys ).unwrap();
-		let repos = [ Repo { name: "test".to_owned() , folder: repo.to_owned() } ];
-		let pieces = Pieces::read( &repos , &database ).unwrap();
-		let mut files = files();
-		files.add_pages( &pieces ).unwrap();
+		// With repos of its own, only a release brings something to life.
+		let pieces = if settings.repos.is_empty() {
+			import( &settings.data_dir , &database , &[ ( "test" , repo ) ] )
+		} else {
+			Arc::new( Pieces::open( &settings.data_dir , &database ).unwrap() )
+		};
+		let files = Arc::new( files() );
+		for page in pieces.all().iter().filter( |piece| piece.kind == PieceKind::Page ) {
+			files.add( page ).unwrap();
+		}
+		let kept = kept( &pieces , &database , &[] , HashSet::from( [ "test".to_owned() ] ) ).unwrap();
 		let connection_key = keys.connections.clone();
 		let people_settings = people::Settings {
 			address: settings.address.clone() ,
@@ -259,29 +282,21 @@ impl Host {
 		let people = Arc::new( People::open( people_settings , database , keys ).unwrap() );
 		let link = link_folder().filter( |_| setup == Setup::WithLambdas );
 		let turn = link.as_ref().map( |_| runtime().block_on( RUNNER.acquire() ).unwrap() );
-		let runner: Arc<dyn Runner> = match &link {
-			Some( link ) => {
-				let versions = pieces.iter().filter_map( |piece| piece.version ).collect();
-				let images = Arc::new( Images::open( Arc::clone( &people ) , &versions ).unwrap() );
+		let runner: Arc<dyn Runner> = match ( &link , given ) {
+			( _ , Some( given ) ) => given ,
+			( Some( link ) , None ) => {
+				let images = Arc::new( Images::open( Arc::clone( &people ) , &kept.images ).unwrap() );
 				let ( commit , most ) = ( crate::COMMIT , settings.images );
-				let runner = FirecrackerRunner::new(
-					link.clone() ,
-					commit ,
-					versions ,
-					[ "test" ].into_iter() ,
-					images ,
-					most ,
-				);
-				Arc::new( runner )
+				Arc::new( FirecrackerRunner::new( link.clone() , commit , kept , images , most ) )
 			}
-			None => Arc::new( ProcessRunner::default() ) ,
+			( None , None ) => Arc::new( ProcessRunner::default() ) ,
 		};
 		let sandboxes = Sandboxes::open(
 			settings.sandboxes.clone() ,
 			settings.people.clone() ,
 			Arc::clone( &runner ) ,
 			Arc::clone( &people ) ,
-			pieces.iter() ,
+			&pieces.all() ,
 		)
 		.unwrap();
 
@@ -302,11 +317,12 @@ impl Host {
 		let docs_settings = docs::Settings {
 			data_dir: settings.data_dir.clone() ,
 			disk: settings.disk ,
-			runner ,
+			runner: Arc::clone( &runner ) ,
 			limits ,
 			time: docs::LONGEST ,
 		};
-		Docs::new( docs_settings , Arc::clone( &people ) ).register( &mut registry );
+		let docs = Docs::new( docs_settings , Arc::clone( &people ) );
+		Arc::clone( &docs ).register( &mut registry );
 		let verb =
 			|name| Verb { name , callers: &[ Kind::Page ] , changes: false , before_setup: false };
 		registry.add( verb( "test.panic" ) , |_ , _| panic!( "private details" ) );
@@ -339,7 +355,8 @@ impl Host {
 			some_sandboxes ,
 			Arc::clone( &logs ) ,
 		);
-		Arc::new( calls ).register( &mut registry );
+		let calls = Arc::new( calls );
+		calls.register( &mut registry );
 		logs.register( Arc::clone( &people ) , &mut registry );
 		LockVerbs { people: Arc::clone( &people ) , last: settings.locks_last }
 			.register( &mut registry );
@@ -358,13 +375,36 @@ impl Host {
 		let serving = serve_lambdas( for_lambdas , Arc::clone( &dispatcher ) , call_size , pending() );
 		let serving = runtime().spawn( serving );
 
-		let server = Arc::new( Server::new(
+		let engine = ( !settings.repos.is_empty() ).then( || {
+			let host = engine::Host {
+				people: Arc::clone( &people ) ,
+				apps: Arc::clone( &apps ) ,
+				lambdas: calls ,
+				docs ,
+				sandboxes: Arc::clone( &sandboxes ) ,
+				runner ,
+				logs: Arc::clone( &logs ) ,
+				files: Arc::clone( &files ) ,
+				config_file: settings.file.clone() ,
+			};
+			let build_settings = engine::Settings {
+				builds: settings.builds.clone() ,
+				data_dir: settings.data_dir.clone() ,
+				disk: settings.disk ,
+			};
+			Engine::new( host , build_settings , settings.repos.clone() ).unwrap()
+		} );
+		let mut server = Server::new(
 			settings ,
 			Arc::clone( &dispatcher ) ,
 			connection_key ,
 			files ,
 			Arc::clone( &apps ) ,
-		) );
+		);
+		if let Some( engine ) = &engine {
+			server = server.with_engine( Arc::clone( engine ) );
+		}
+		let server = Arc::new( server );
 		let port = listener.local_addr().unwrap().port();
 		let ( stop , stopped ) = oneshot::channel();
 		let ended = runtime().spawn( server.serve( listener , async { drop( stopped.await ) } ) );
@@ -383,6 +423,7 @@ impl Host {
 			ended ,
 			turn ,
 			serving ,
+			engine ,
 			folder ,
 			settings: own_settings ,
 			key: own_key ,

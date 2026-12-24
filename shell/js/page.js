@@ -96,7 +96,7 @@ const Page = {
 			if ( Shell.isRefusal( envelope.error.code ) ) Shell.open();
 			return envelope;
 		}
-		if ( envelope.result.files !== page.files ) {
+		if ( envelope.result.piece !== page.piece ) {
 			// The app has another page at this address now.
 			Shell.open();
 			return Transport.failed( 401 , "key_expired" , "This page is not open any more." );

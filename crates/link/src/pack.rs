@@ -1,5 +1,6 @@
 //! Makes a tar file from a folder, in the form that the runner takes for a disk.
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::io;
 use std::os::unix::fs::PermissionsExt as _;
@@ -45,6 +46,35 @@ fn add( tar: &mut Builder<Vec<u8>> , folder: &Path , inside: &Path ) -> io::Resu
 	Ok( () )
 }
 
+/// Packs files that are in memory: the path of each, whether it can be run, and what is in it.
+/// They have to be sorted by their paths.
+///
+/// # Errors
+///
+/// A path is too long.
+pub fn pack_files<'a>(
+	files: impl Iterator<Item = ( &'a str , bool , &'a [ u8 ] )> ,
+) -> io::Result<Vec<u8>> {
+	let mut tar = Builder::new( Vec::new() );
+	let mut folders = BTreeSet::new();
+	for ( path , runs , bytes ) in files {
+		for ( at , _ ) in path.match_indices( '/' ) {
+			if folders.insert( &path[ ..at ] ) {
+				let mut header = Header::new_gnu();
+				header.set_entry_type( EntryType::Directory );
+				header.set_mode( 0o755 );
+				header.set_size( 0 );
+				tar.append_data( &mut header , &path[ ..at ] , io::empty() )?;
+			}
+		}
+		let mut header = Header::new_gnu();
+		header.set_mode( if runs { 0o755 } else { 0o644 } );
+		header.set_size( bytes.len() as u64 );
+		tar.append_data( &mut header , path , bytes )?;
+	}
+	tar.into_inner()
+}
+
 #[ cfg( test ) ]
 mod tests {
 	use std::io::Read as _;
@@ -72,6 +102,9 @@ mod tests {
 		}
 		let wanted =
 			[ ( "data" , 0o755 , "" ) , ( "data/a.txt" , 0o644 , "hello" ) , ( "main" , 0o755 , "#!/bin/sh" ) ];
+		let files: [ ( &str , bool , &[ u8 ] ); 2 ] =
+			[ ( "data/a.txt" , false , b"hello" ) , ( "main" , true , b"#!/bin/sh" ) ];
+		assert_eq!( pack_files( files.into_iter() ).unwrap() , bytes );
 		assert_eq!(
 			found ,
 			wanted.map( |( name , mode , text )| ( name.to_owned() , mode , text.to_owned() ) )
