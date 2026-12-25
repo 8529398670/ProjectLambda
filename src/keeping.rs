@@ -250,7 +250,7 @@ impl Keeping {
 	fn purge_one( &self , one: &Shown ) -> Result<()> {
 		let host = self.engine.host();
 		match &one.instance {
-			Some( instance ) => host.docs.purge_collection( instance , one.id ) ,
+			Some( instance ) => host.docs.purge_collection( instance , one.id , one.until ) ,
 			None if one.kind == "app" => host.apps.purge( one.id ) ,
 			None => self.forget( one.id ) ,
 		}

@@ -13,6 +13,7 @@
       "name": "Sam",
       "role": "owner",
       "setup_done": true,
+      "needs_keys": true,
       "csrf": "*",
       "look": {
         "theme": "",

@@ -53,9 +53,16 @@ export async function setUp( page , host ) {
 	const key = await page.evaluate( () => Recovery.shown );
 	await page.locator( "#recovery-saved" ).click();
 	await page.locator( "#passkey-later" ).click();
+	await confirmKeys( page , host );
 	await page.locator( "#home-empty" ).waitFor();
 	await isOpen( page );
 	return key;
+}
+
+// confirmKeys does the last step of the setup.
+export async function confirmKeys( page , host ) {
+	await page.locator( "#keys-code input" ).fill( await host.saveKeys() );
+	await page.locator( "#keys-code button" ).click();
 }
 
 // startSetup goes as far as the recovery key.
@@ -149,8 +156,9 @@ export async function appFrameOf( page ) {
 
 // frameOf waits for the page in the frame and gives its frame. It is for those in repo/.
 export async function frameOf( page ) {
-	// After an undo the page from before is there until the next one is drawn.
-	await expect( page.locator( "#frame-place iframe.is-old" ) ).toHaveCount( 0 );
+	// After an undo or a step in the history the page from before is asked where it is, and is there
+	// until the next one is drawn.
+	await page.waitForFunction( () => !Frame.leaves && !Frame.old && Frame.port && !document.getElementById( "past-older" ).disabled );
 	await page.frameLocator( "#frame-place iframe" ).locator( "html[data-started]" ).waitFor();
 	return page.frames().find( ( frame ) => frame.parentFrame() === page.mainFrame() );
 }

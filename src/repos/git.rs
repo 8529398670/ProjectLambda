@@ -417,3 +417,37 @@ fn explain( said: &str , has_token: bool ) -> String {
 pub( super ) fn folder_of( data_dir: &Path , repo: &str ) -> PathBuf {
 	data_dir.join( "repos" ).join( format!( "{repo}.git" ) )
 }
+
+/// Every repo of which there is a copy, with the commits that the host knows in it.
+pub( crate ) fn histories( data_dir: &Path ) -> Result<Vec<( String , String )>> {
+	let mut found = Vec::new();
+	let entries = match fs::read_dir( data_dir.join( "repos" ) ) {
+		Err( error ) if error.kind() == io::ErrorKind::NotFound => return Ok( found ) ,
+		entries => entries? ,
+	};
+	for entry in entries {
+		let name = entry?.file_name();
+		let Some( name ) = name.to_str().and_then( |name| name.strip_suffix( ".git" ) ) else {
+			continue;
+		};
+		let git = Git::new( folder_of( data_dir , name ) );
+		let commits = [ git.newest()? , git.find( DONE )? ].map( Option::unwrap_or_default );
+		// One that never came has nothing to keep.
+		if !commits[ 0 ].is_empty() {
+			found.push( ( name.to_owned() , commits.join( " " ) ) );
+		}
+	}
+	found.sort();
+	Ok( found )
+}
+
+/// Writes a repo with its history into one file, which Git can read as a repo.
+pub( crate ) fn bundle( data_dir: &Path , repo: &str , to: &Path ) -> Result<()> {
+	let git = Git::new( folder_of( data_dir , repo ) );
+	let to = to.to_str().context( "the path of the data folder is no UTF-8" )?;
+	let mut words = vec![ "bundle" , "create" , "--quiet" , to , NEWEST ];
+	if git.find( DONE )?.is_some() {
+		words.push( DONE );
+	}
+	git.ask( &words , Vec::new() , MOST_LISTED ).map( drop )
+}

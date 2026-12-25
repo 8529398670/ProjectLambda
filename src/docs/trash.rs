@@ -14,6 +14,7 @@ use super::write::{ Who , Writer };
 use super::{ Docs , LONGEST_WAIT , Meta , check_id , collection , doc_place , id_place , is_own };
 use crate::actions;
 use crate::attached;
+use crate::backup::early;
 use crate::collections::{ Collection , Keep };
 use crate::encryption::Uuid;
 use crate::json::Json;
@@ -189,8 +190,12 @@ impl Writer<'_> {
 
 	/// Deletes a doc of the trash for good. The record that it was deleted stays, with nothing in
 	/// it, so that a device which was away sees that nobody hides the doc.
-	pub fn purge( &mut self , collection: Uuid , doc: Uuid , old: &Meta ) -> Result<()> {
-		let place = doc_place( collection , doc );
+	pub fn purge( &mut self , from: &Collection , doc: Uuid , old: &Meta ) -> Result<()> {
+		let ( collection , place ) = ( from.id , doc_place( from.id , doc ) );
+		if let Some( gone ) = old.gone.filter( |_| !from.keep.is_throwaway ) {
+			let until = gone.at + from.keep.in_trash();
+			early::note( self.tx , early::Kind::Doc , collection , doc , until )?;
+		}
 		actions::forget( self.tx , collection , Some( doc ) )?;
 		self.remove_files( collection , doc , old )?;
 		copies::remove_all( self.tx , &place )?;
@@ -317,7 +322,7 @@ impl Docs {
 			let id = check_id( "id" , input.text( "id" )? )?.to_owned();
 			return self.save( call , reach , &instance , &[] , |writer| {
 				let ( doc , meta ) = writer.in_trash( &collection , &id )?;
-				writer.purge( collection.id , doc , &meta )?;
+				writer.purge( &collection , doc , &meta )?;
 				Ok( Json::object( [ ( "purged" , 1_u64.into() ) ] ) )
 			} );
 		}
@@ -339,7 +344,7 @@ impl Docs {
 							( "more" , true.into() ) ,
 						] ) );
 					}
-					writer.purge( collection.id , doc , &meta )?;
+					writer.purge( &collection , doc , &meta )?;
 					purged += 1;
 				}
 			}
@@ -439,7 +444,7 @@ impl Docs {
 					let place = doc_place( collection.id , *doc );
 					let meta: Option<Meta> = writer.tx.get( DOC_META , &place )?;
 					let meta = meta.context( "the trash has a doc that is not there" )?;
-					writer.purge( collection.id , *doc , &meta )?;
+					writer.purge( collection , *doc , &meta )?;
 				}
 				Ok( docs.len() )
 			} )?;

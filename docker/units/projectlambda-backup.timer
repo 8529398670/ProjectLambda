@@ -1,0 +1,9 @@
+[Unit]
+Description=Send the backups of the host every few minutes
+
+[Timer]
+OnBootSec=2min
+OnUnitInactiveSec=2min
+
+[Install]
+WantedBy=timers.target

@@ -11,10 +11,13 @@ use std::thread::sleep;
 use std::time::Duration;
 
 use anyhow::{ Context as _ , Result , bail };
+use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use link::Pass;
 use projectlambda::apps::Apps;
 use projectlambda::attached::{ self , Attached };
+use projectlambda::backup::keys::Saved;
+use projectlambda::backup::{ Backups , Next };
 use projectlambda::config::{ Hidden , RunnerKind };
 use projectlambda::control::{ Command , RepoStatus , Status };
 use projectlambda::disk::Space;
@@ -82,6 +85,9 @@ fn run( arguments: &[ &str ] ) -> Result<()> {
 		[ "go-back" , name ] => go_back( name , None , out ) ,
 		[ "go-back" , name , commit ] => go_back( name , Some( commit ) , out ) ,
 		[ "follow" , name ] => follow( name , out ) ,
+		[ "save-keys" ] => save_keys( out ) ,
+		[ "backups" ] => backups( out ) ,
+		[ "backup" , rest @ .. ] => backup( rest , out ) ,
 		[ "check" ] => check::run( Path::new( "." ) , false , out ) ,
 		[ "check" , "--run" ] => check::run( Path::new( "." ) , true , out ) ,
 		[ "check" , folder , "--run" ] | [ "check" , "--run" , folder ] => {
@@ -121,6 +127,11 @@ fn usage( out: &mut dyn Write ) -> Result<()> {
                                first, waits until all of it is done, and fails if any did
   host go-back <name> [commit] go back to the version before, or to that of a commit, and stay there
   host follow <name>           let one that went back take new commits again
+  host save-keys               print new keys that open backups, for the owner to save; the code at
+                               the end is typed in on the host's own screen
+  host backups                 show what is backed up
+  host backup next|read|done|listed|failed
+                               what docker/backup.sh uses to send backups
   host check [folder] [--run]  say what is wrong with a repo of pages and lambdas before it is pushed;
                                --run also calls the lambdas that changed since the last push with
                                their samples, on this machine and without a sandbox
@@ -129,6 +140,88 @@ fn usage( out: &mut dyn Write ) -> Result<()> {
 		config::USAGE
 	)?;
 	Ok( () )
+}
+
+/// What the host says when there is nothing to say.
+fn good() -> Json {
+	Json::object( [ ( "problem" , Json::Null ) ] )
+}
+
+/// Makes the keys here and not in the running host, which never sees the private halves.
+fn save_keys( out: &mut dyn Write ) -> Result<()> {
+	let ( settings , _ ) = config::load()?;
+	let ( secret , made ) = config::load_secret( &settings )?;
+	if made {
+		bail!( "there was no secret.key, so the host was never started. Start it first" );
+	}
+	let saved = Saved::new( secret );
+	control::new_keys( &settings.control_dir , &saved.public() )?;
+	let day = Timestamp::now().to_zoned_datetime( TimeZone::system() ).date().to_string();
+	write!( out , "{}" , *saved.to_text( &settings.address , &day ) )?;
+	out.flush()?;
+	eprintln!(
+		"\nSave all of it where only you can get to it, such as in a password manager, and not on this \
+		machine. The host does not have it. Then type the code of the last line on the host's own \
+		screen. Until then these keys do not count."
+	);
+	Ok( () )
+}
+
+fn backups( out: &mut dyn Write ) -> Result<()> {
+	let shown = control::backups( &config::load()?.0.control_dir )?;
+	let shown: serde_json::Value = serde_json::from_str( &shown.to_string() )?;
+	let text = |value: &serde_json::Value| value.as_str().unwrap_or_default().to_owned();
+	let megabytes = |value: &serde_json::Value| value.as_u64().unwrap_or( 0 ).div_ceil( 1_000_000 );
+	if shown[ "keys_since" ].is_null() {
+		writeln!( out , "There are none yet, because the keys are not saved: host save-keys" )?;
+		return Ok( () );
+	}
+	if text( &shown[ "to" ] ).is_empty() {
+		writeln!(
+			out ,
+			"There are none, because backups.to in config.yaml does not say where they go"
+		)?;
+		return Ok( () );
+	}
+	for item in shown[ "items" ].as_array().into_iter().flatten() {
+		let lost = if item[ "is_there" ] == true { "" } else { ", lost" };
+		writeln!(
+			out ,
+			"{}  {} files, {} MB{lost}" ,
+			text( &item[ "at" ] ) ,
+			item[ "files" ] ,
+			megabytes( &item[ "bytes" ] )
+		)?;
+	}
+	writeln!( out , "{} MB in {}" , megabytes( &shown[ "bytes" ] ) , text( &shown[ "to" ] ) )?;
+	if !shown[ "problem" ].is_null() {
+		bail!( "{}" , text( &shown[ "problem" ] ) );
+	}
+	Ok( () )
+}
+
+/// What docker/backup.sh asks and says. What rclone said comes from stdin.
+fn backup( arguments: &[ &str ] , out: &mut dyn Write ) -> Result<()> {
+	let folder = config::load()?.0.control_dir;
+	let said = || io::read_to_string( io::stdin() ).context( "what rclone said" );
+	match arguments {
+		[ "next" ] => {
+			let ( next , to ) = control::backup_next( &folder )?;
+			// The place is last, because it can have spaces.
+			match next {
+				Next::Nothing => writeln!( out , "nothing" )? ,
+				Next::Send( name , size ) => writeln!( out , "send {name} {size} {to}" )? ,
+				Next::Delete( name ) => writeln!( out , "delete {name} 0 {to}" )? ,
+				Next::List => writeln!( out , "list all 0 {to}" )? ,
+			}
+			Ok( () )
+		}
+		[ "read" , name ] => control::backup_read( &folder , name , out ) ,
+		[ "done" , name ] => control::backup_done( &folder , name , &said()? ) ,
+		[ "listed" ] => control::backup_listed( &folder , &said()? ) ,
+		[ "failed" ] => control::backup_failed( &folder , &said()? ) ,
+		_ => bail!( "there is no such command. See host help" ) ,
+	}
 }
 
 fn owner_link() -> Result<()> {
@@ -406,7 +499,14 @@ fn serve() -> Result<()> {
 	};
 	let engine = Engine::new( host , build_settings , settings.repos.clone() )?;
 	let keeping = Keeping::new( Arc::clone( &engine ) , settings.removed )?;
-	Manage::new( Arc::clone( &engine ) , Arc::clone( &jobs ) , keeping ).register( &mut registry );
+	let backups = Backups::open(
+		Arc::clone( &people ) ,
+		settings.data_dir.clone() ,
+		settings.file.clone() ,
+		settings.backups.clone() ,
+	)?;
+	Manage::new( Arc::clone( &engine ) , Arc::clone( &jobs ) , keeping , Arc::clone( &backups ) )
+		.register( &mut registry );
 	registry.add_describe( limits );
 	let retry_settings = retries::Settings { keep: settings.retry_keys , space };
 	let retries = Arc::new( Retries::new( retry_settings , Arc::clone( &people ) ) );
@@ -436,6 +536,34 @@ fn serve() -> Result<()> {
 			Command::AddRepo { name , address , token } => {
 				let problem = for_commands.add_repo( &name , &address , token )?.err();
 				Ok( Json::object( [ ( "problem" , problem.into() ) ] ) )
+			}
+			Command::NewKeys( public ) => backups.new_keys( public ).map( |()| good() ) ,
+			Command::Backups => backups.show() ,
+			Command::BackupNext => {
+				let next = backups
+					.next()
+					.inspect_err( |error| backups.failed( &format!( "{error:#}" ) ) )?;
+				Ok( control::say_next( next , backups.place() ) )
+			}
+			Command::BackupRead { name , to } => {
+				let reading = match backups.read( &name ) {
+					Ok( reading ) => reading ,
+					Err( error ) => {
+						return Ok( Json::object( [ ( "problem" , format!( "{error:#}" ).into() ) ] ) );
+					}
+				};
+				let mut to = to.writer();
+				writeln!( to , "{}" , Json::object( [ ( "size" , reading.size.into() ) ] ) )?;
+				reading.send( &mut to ).map( |()| good() )
+			}
+			Command::BackupDone { name , said } => {
+				let problem = backups.done( &name , &said )?.err();
+				Ok( Json::object( [ ( "problem" , problem.into() ) ] ) )
+			}
+			Command::BackupListed( said ) => backups.listed( &said ).map( |()| good() ) ,
+			Command::BackupFailed( said ) => {
+				backups.failed( &said );
+				Ok( good() )
 			}
 		} )?;
 		log!( "[start] {}, port {}, commit {COMMIT}" , settings.address , settings.port );

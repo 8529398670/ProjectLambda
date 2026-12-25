@@ -167,5 +167,18 @@ for old in "$old_image" "$old_runner"; do
 		docker image rm "$old" >/dev/null 2>&1 || true
 	fi
 done
+# The timer that sends the backups. It runs as this user, whose rclone knows the place.
+units="$HOME/.config/systemd/user"
+if command -v systemctl >/dev/null && systemctl --user show-environment >/dev/null 2>&1; then
+	mkdir -p "$units"
+	for unit in projectlambda-backup.service projectlambda-backup.timer; do
+		sed "s|FOLDER|$PWD|" "docker/units/$unit" > "$units/$unit"
+	done
+	systemctl --user daemon-reload
+	systemctl --user enable --quiet --now projectlambda-backup.timer \
+		|| echo "The timer for the backups could not be started: systemctl --user status projectlambda-backup.timer" >&2
+else
+	echo "This user has no systemd, so something else has to run docker/backup.sh every few minutes" >&2
+fi
 echo "The host and its runner are up with commit $commit, on $docker_bind_address:$port"
 echo "A sign-in link for the owner: docker/host.sh owner-link"

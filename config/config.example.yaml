@@ -84,6 +84,11 @@ keeping:
   retry_keys: 24h           # how long the host knows the result of a request, so that a repeat does not run again
   uploads: 24h              # how long a file that was not sent to its end is kept, so that a page can go on
   removed: 30d              # how long a removed collection, app or repo can come back
+backups:
+  to: ""                    # where they go: a place that rclone on the machine knows, such as gdrive:HostBackups; without one there are none
+  at: "02:00"               # the time of the day for the one of the night
+  keep: {daily: 7, weekly: 4, monthly: 12}  # how many stay: the last one of each of so many days, weeks and months
+  late_after: 26h           # how old the newest one can be before the host says that something is wrong
 disk: 20GB                  # the most that the data folder may take
 images: 8GB                 # how much of it images and the caches of builds may take; the ones in use always stay
 docker:                     # read only by the scripts in docker/

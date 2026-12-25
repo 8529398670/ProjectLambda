@@ -19,6 +19,7 @@ use std::time::Duration;
 use std::{ env , fmt , fs , io };
 
 use anyhow::{ Context as _ , Result , bail };
+use jiff::civil::Time;
 use zeroize::Zeroizing;
 
 pub use command::{ USAGE , run };
@@ -75,9 +76,29 @@ pub struct Settings {
 	pub uploads: Duration ,
 	/// How long a removed collection, app or repo can come back.
 	pub removed: Duration ,
+	pub backups: Backups ,
 	pub docker: Docker ,
 	/// The SSH name of a machine with KVM, for the tests that need one.
 	pub test_machine: String ,
+}
+
+/// Where backups go and how many stay.
+#[ derive( Clone , Debug , PartialEq , Eq ) ]
+pub struct Backups {
+	/// A place that rclone knows, on the machine and not in the container.
+	pub to: String ,
+	/// The time of the day.
+	pub at: Time ,
+	pub keep: KeepBackups ,
+	/// How old the newest one can be before the owner is told.
+	pub late_after: Duration ,
+}
+
+#[ derive( Clone , Copy , Debug , PartialEq , Eq ) ]
+pub struct KeepBackups {
+	pub daily: u64 ,
+	pub weekly: u64 ,
+	pub monthly: u64 ,
 }
 
 /// From when on the owner is told what would make a lambda faster.
@@ -406,6 +427,7 @@ fn parse( raw: &str , file: &Path ) -> Parsed {
 	let uploads = keeping.duration( "uploads" , DAY , HOUR , 30 * DAY );
 	let removed = keeping.duration( "removed" , 30 * DAY , Duration::ZERO , 10_000 * DAY );
 	keeping.finish();
+	let backups = read_backups( &top.child( "backups" ) );
 
 	let disk = top.size( "disk" , 20 * GB , 10 * MB , 100_000 * GB );
 	let images = top.size( "images" , 8 * GB , 10 * MB , 100_000 * GB );
@@ -452,6 +474,7 @@ fn parse( raw: &str , file: &Path ) -> Parsed {
 		retry_keys ,
 		uploads ,
 		removed ,
+		backups ,
 		docker ,
 		test_machine ,
 	};
@@ -460,6 +483,29 @@ fn parse( raw: &str , file: &Path ) -> Parsed {
 		problems.truncate( 1 );
 	}
 	Parsed { settings , warnings , problems }
+}
+
+fn read_backups( section: &Section ) -> Backups {
+	let to = section.text( "to" , "" );
+	// It goes to rclone, which would take one that starts with - for an option.
+	if to.starts_with( '-' ) || to.chars().any( char::is_control ) {
+		section.wrong( "to" , "must be a place that rclone knows, such as gdrive:HostBackups" );
+	}
+	let at = section.text( "at" , "02:00" );
+	let at = Time::strptime( "%H:%M" , &at ).unwrap_or_else( |_| {
+		section.wrong( "at" , &format!( "must be a time such as \"02:00\", not {at:?}" ) );
+		Time::midnight()
+	} );
+	let keep = section.child( "keep" );
+	let kept = KeepBackups {
+		daily: keep.number( "daily" , 7 , 1 , 1000 ) ,
+		weekly: keep.number( "weekly" , 4 , 0 , 1000 ) ,
+		monthly: keep.number( "monthly" , 12 , 0 , 1000 ) ,
+	};
+	keep.finish();
+	let late_after = section.duration( "late_after" , 26 * HOUR , HOUR , 365 * DAY );
+	section.finish();
+	Backups { to , at , keep: kept , late_after }
 }
 
 /// Reads the host's one address. It is compared with the Origin that a browser

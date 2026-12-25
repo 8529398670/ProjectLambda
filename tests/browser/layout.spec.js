@@ -1,7 +1,7 @@
 // The layout of every screen at the sizes of phones, a tablet and a computer, so
 // that nobody has to look at each device after a change. Each test also leaves a
 // picture of every screen in test-results/.
-import { expect , frameOf , startSetup , test } from "./fixtures.js";
+import { confirmKeys , expect , frameOf , startSetup , test } from "./fixtures.js";
 import { checkOf , LONG , SIZES } from "./fits.js";
 
 for ( const [ name , { touch , ...viewport } ] of Object.entries( SIZES ) ) {
@@ -141,6 +141,8 @@ for ( const [ name , { touch , ...viewport } ] of Object.entries( SIZES ) ) {
 			await check( "job-result" );
 			await open( "/_host/usage" );
 			await check( "usage" );
+			await open( "/_host/backups" );
+			await check( "backups" );
 			await owner.evaluate( async ( title ) => {
 				const page = await Page.openApart( "/test" );
 				const { id } = await Trash.ask( page , Docs , "docs.create" , { collection: "cards" , data: { title } } );
@@ -164,12 +166,12 @@ for ( const [ name , { touch , ...viewport } ] of Object.entries( SIZES ) ) {
 			await owner.evaluate( ( name ) => {
 				const { send } = Transport;
 				Transport.send = async function ( verb , input ) {
-					const items = [ "app" , "config" , "disk" , "release" , "repo" , "secret" , "slow" ].map( ( kind ) => ( { kind , name , reason: `it is ${name} ${name}` } ) );
+					const items = [ "app" , "backup_late" , "backup_place" , "config" , "disk" , "keys" , "release" , "repo" , "secret" , "slow" ].map( ( kind ) => ( { kind , name , reason: `it is ${name} ${name}` } ) );
 					return verb === "attention.list" ? { items } : send.call( this , verb , input );
 				};
 			} , LONG );
 			await owner.evaluate( () => Manage.goTo( "/_host/attention" ) );
-			await body.locator( "button.shell-row" ).nth( 6 ).waitFor();
+			await body.locator( "button.shell-row" ).nth( 9 ).waitFor();
 			await check( "attention" );
 			await owner.evaluate( ( name ) => { Ask.show( name , `${name} `.repeat( 30 ) , name.slice( 0 , 30 ) , name.slice( 0 , 30 ) , { value: name } ); } , LONG );
 			await check( "ask-text" );
@@ -185,6 +187,11 @@ for ( const [ name , { touch , ...viewport } ] of Object.entries( SIZES ) ) {
 				await page.evaluate( ( step ) => Passkey.go( step ) , step );
 				await check( `passkey-${step}` );
 			}
+			await page.goto( `${fresh.address}/_host/account` );
+			await page.locator( "#keys-code input" ).waitFor();
+			await check( "keys" );
+			await confirmKeys( page , fresh );
+			await page.locator( "#home-empty" ).waitFor();
 			await page.goto( `${fresh.address}/_host/account` );
 			await page.locator( "#account-passkey" ).waitFor();
 			await page.locator( "#account-devices" ).waitFor();

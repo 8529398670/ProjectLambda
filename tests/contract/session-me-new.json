@@ -13,6 +13,7 @@
       "name": "",
       "role": "owner",
       "setup_done": false,
+      "needs_keys": false,
       "csrf": "*",
       "look": null
     }

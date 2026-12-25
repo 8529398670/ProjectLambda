@@ -8,11 +8,9 @@ use zeroize::Zeroizing;
 
 use super::hashes::fingerprint;
 use super::sealing::{
-	CannotOpen , HYBRID , LABEL_ACCOUNT_DOC_KEY , LABEL_JOB_RESULT , NONCE_SIZE ,
-	account_doc_key_fields , encrypt ,
+	CannotOpen , HYBRID , LABEL_ACCOUNT_DOC_KEY , LABEL_JOB_RESULT , NONCE_SIZE , TAG_SIZE ,
+	account_doc_key_fields , decrypt , encrypt ,
 };
-#[ cfg( test ) ]
-use super::sealing::{ TAG_SIZE , decrypt };
 use super::subkeys::{ DocKey , Key , keyed_hash };
 use super::{ Uuid , random };
 
@@ -69,6 +67,12 @@ impl BoxKey {
 	#[ must_use ]
 	pub fn random() -> Self {
 		Self::from_seed( &Key::random() )
+	}
+
+	/// The one that follows from a key which only the owner has.
+	#[ must_use ]
+	pub fn saved( key: &Key ) -> Self {
+		Self::from_seed( key )
 	}
 
 	/// # Panics
@@ -181,9 +185,8 @@ pub( super ) fn seal_box(
 	[ &[ HYBRID ] , carrier.as_slice() , &nonce , &sealed ].concat()
 }
 
-/// Only the browser opens boxes. The host has this to check that both sides mean
-/// the same bytes.
-#[ cfg( test ) ]
+/// The browser opens the boxes of docs. The host opens only files, and only with a key that it is
+/// given for that.
 pub( super ) fn open_box(
 	key: &BoxKey ,
 	label: &str ,

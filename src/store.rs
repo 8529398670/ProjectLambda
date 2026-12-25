@@ -6,8 +6,9 @@ use std::io;
 use std::ops::{ Bound , Deref };
 use std::os::unix::fs::{ DirBuilderExt as _ , OpenOptionsExt as _ };
 use std::path::{ Path , PathBuf };
-use std::sync::{ Arc , Mutex , MutexGuard , PoisonError , RwLock };
-use std::time::Duration;
+use std::sync::{ Arc , Mutex , MutexGuard , PoisonError , RwLock , TryLockError };
+use std::thread;
+use std::time::{ Duration , Instant };
 
 use anyhow::{ Context as _ , Result , anyhow };
 use redb::{
@@ -97,6 +98,10 @@ pub const JOBS: Bucket = Bucket( "jobs" );
 /// Those two, by the job.
 pub const JOB_DATA: Bucket = Bucket( "job_data" );
 
+/// What was deleted for good before its time in the trash was over. A backup from before that
+/// must not bring it back.
+pub const GONE_EARLY: Bucket = Bucket( "gone_early" );
+
 // The buckets of the logs.
 pub const LINES: Bucket = Bucket( "lines" );
 /// How much each page and lambda wrote on each day.
@@ -115,8 +120,15 @@ pub const CLOCK: Bucket = Bucket( "clock" );
 /// The images that are built, by the version of the lambda.
 pub const IMAGES: Bucket = Bucket( "images" );
 
+/// The public halves of what backups are sealed to, and what the owner still has to confirm.
+pub const BACKUP_KEYS: Bucket = Bucket( "backup_keys" );
+/// Each backup, and beside it the names of the files that it needs.
+pub const BACKUPS: Bucket = Bucket( "backups" );
+/// What was sent to the place of the backups, by its name there.
+pub const BACKUP_FILES: Bucket = Bucket( "backup_files" );
+
 /// Every bucket of host.db.
-pub const HOST_BUCKETS: [ Bucket; 21 ] = [
+pub const HOST_BUCKETS: [ Bucket; 24 ] = [
 	PEOPLE ,
 	ACCOUNTS ,
 	INSTANCES ,
@@ -138,9 +150,12 @@ pub const HOST_BUCKETS: [ Bucket; 21 ] = [
 	REMOVED ,
 	SETTING_CHANGES ,
 	CLOCK ,
+	BACKUP_KEYS ,
+	BACKUPS ,
+	BACKUP_FILES ,
 ];
 /// Every bucket of an instance's database. The values in `BODIES` are no records.
-pub const INSTANCE_BUCKETS: [ Bucket; 24 ] = [
+pub const INSTANCE_BUCKETS: [ Bucket; 25 ] = [
 	COLLECTIONS ,
 	DOC_META ,
 	DOC_BODY ,
@@ -165,6 +180,7 @@ pub const INSTANCE_BUCKETS: [ Bucket; 24 ] = [
 	LOCK_NUMBERS ,
 	JOBS ,
 	JOB_DATA ,
+	GONE_EARLY ,
 ];
 
 /// The buckets whose values are sealed with the key of their own doc.
@@ -177,6 +193,11 @@ pub const HOST_FILE: &str = "host.db";
 const CACHE: usize = 16 * 1024 * 1024;
 
 impl Bucket {
+	#[ must_use ]
+	pub fn name( self ) -> &'static str {
+		self.0
+	}
+
 	fn table( self ) -> TableDefinition<'static , &'static [ u8 ] , &'static [ u8 ]> {
 		TableDefinition::new( self.0 )
 	}
@@ -327,6 +348,78 @@ impl Database {
 	}
 }
 
+/// A database as it was at one moment. Whatever is written later does not show in it.
+pub struct Snapshot {
+	tx: Tx ,
+	buckets: Vec<Bucket> ,
+	/// Another file can take its place meanwhile. It goes after what reads it.
+	_file: Arc<redb::Database> ,
+}
+
+impl Snapshot {
+	#[ must_use ]
+	pub fn tx( &self ) -> &Tx {
+		&self.tx
+	}
+
+	#[ must_use ]
+	pub fn buckets( &self ) -> &[ Bucket ] {
+		&self.buckets
+	}
+
+	/// Goes through a bucket in order, with each value as it is sealed.
+	///
+	/// # Errors
+	///
+	/// Those of `work`, and those of the disk.
+	pub fn each(
+		&self ,
+		bucket: Bucket ,
+		mut work: impl FnMut( &[ u8 ] , &[ u8 ] ) -> Result<()> ,
+	) -> Result<()> {
+		let Inner::Read( tx ) = &self.tx.inner else { return Ok( () ) };
+		for entry in tx.open_table( bucket.table() )?.iter()? {
+			let ( place , value ) = entry?;
+			work( place.value() , value.value() )?;
+		}
+		Ok( () )
+	}
+}
+
+/// How long to wait for one database before those that are held are let go again.
+const HOLD: Duration = Duration::from_millis( 40 );
+
+/// Reads several databases at one moment: nobody writes in any of them until all are open and
+/// `work` is done, which has to be quick. There is nothing if they were too busy for `longest`.
+///
+/// # Errors
+///
+/// Those of `work`, and those of the disk.
+pub fn at_one_moment<T>(
+	databases: &[ &Database ] ,
+	longest: Duration ,
+	work: impl FnOnce() -> Result<T> ,
+) -> Result<Option<( Vec<Snapshot> , T )>> {
+	let started = Instant::now();
+	// Whoever holds one of them may wait for another, so all are let go if one does not come.
+	let _held = loop {
+		let held: Option<Vec<_>> =
+			databases.iter().map( |database| database.writing_within( HOLD ) ).collect();
+		match held {
+			Some( held ) => break held ,
+			None if started.elapsed() > longest => return Ok( None ) ,
+			None => thread::sleep( Duration::from_millis( 5 ) ) ,
+		}
+	};
+	let open = |database: &&Database| {
+		let file = database.file();
+		let tx = Tx { inner: Inner::Read( file.begin_read()? ) , key: database.key.clone() };
+		Ok( Snapshot { tx , buckets: database.buckets.clone() , _file: file } )
+	};
+	let snapshots = databases.iter().map( open ).collect::<Result<_>>()?;
+	Ok( Some( ( snapshots , work()? ) ) )
+}
+
 /// What a check changes in the database of the test instance can be undone.
 impl Database {
 	/// Remembers everything as it is now, also through a stop of the host.
@@ -339,6 +432,19 @@ impl Database {
 		let tx = self.file().begin_write()?;
 		tx.persistent_savepoint()?;
 		Ok( tx.commit()? )
+	}
+
+	/// Whether there is something to go back to, because a check is running.
+	///
+	/// # Errors
+	///
+	/// Those of the disk.
+	pub fn is_remembered( &self ) -> Result<bool> {
+		let _writing = self.writing();
+		let tx = self.file().begin_write()?;
+		let is_remembered = tx.list_persistent_savepoints()?.next().is_some();
+		tx.abort()?;
+		Ok( is_remembered )
 	}
 
 	/// Goes back to what `remember` has seen, and says whether there was something.
@@ -423,6 +529,18 @@ impl Database {
 
 	fn writing( &self ) -> MutexGuard<'_ , ()> {
 		self.writing.lock().unwrap_or_else( PoisonError::into_inner )
+	}
+
+	fn writing_within( &self , longest: Duration ) -> Option<MutexGuard<'_ , ()>> {
+		let started = Instant::now();
+		loop {
+			match self.writing.try_lock() {
+				Ok( held ) => return Some( held ) ,
+				Err( TryLockError::Poisoned( held ) ) => return Some( held.into_inner() ) ,
+				Err( TryLockError::WouldBlock ) if started.elapsed() > longest => return None ,
+				Err( TryLockError::WouldBlock ) => thread::sleep( Duration::from_micros( 200 ) ) ,
+			}
+		}
 	}
 }
 
@@ -601,7 +719,12 @@ impl Tx {
 		}
 	}
 
-	fn sealed(
+	/// The same with each value as it is sealed.
+	///
+	/// # Errors
+	///
+	/// Those of the disk.
+	pub( crate ) fn sealed(
 		&self ,
 		bucket: Bucket ,
 		prefix: &[ u8 ] ,

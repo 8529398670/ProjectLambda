@@ -4,6 +4,7 @@
 pub mod actions;
 pub mod apps;
 pub mod attached;
+pub mod backup;
 pub mod check;
 pub mod collections;
 pub mod config;

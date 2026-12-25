@@ -169,6 +169,7 @@ export class TestHost {
 			`address: ${host.address}`,
 			`listen: {port: ${host.port}}`,
 			"sandboxes: {runner: process}",
+			`backups: {to: ${JSON.stringify( path.join( host.folder , "drive" ) )}}`,
 			"repos:",
 			...Object.entries( { test: path.join( here , "repo" ) , ...( more && { [ more.name ]: more.folder } ) } )
 				.map( ( [ name , folder ] ) => `  ${name}: {folder: ${JSON.stringify( folder )}}` ),
@@ -179,6 +180,7 @@ export class TestHost {
 		const client = await Client.open( host.address , `http://127.0.0.1:${host.port}` );
 		await client.signIn( await host.command( "owner-link" ) );
 		await client.setUp( "Sam" , "Home" );
+		await client.send( "keys.confirm" , { code: await host.saveKeys() } );
 		// Pages and lambdas are live once they are checked.
 		await host.command( "releases" , "--wait" );
 		host.client = client;
@@ -264,6 +266,12 @@ export class TestHost {
 			// What is not live, and why, is in what it wrote.
 			throw new Error( `${error.message}\n${error.stdout ?? ""}` , { cause: error } );
 		}
+	}
+
+	// saveKeys makes the keys that open backups, and gives their code.
+	async saveKeys() {
+		this.keys = await this.command( "save-keys" );
+		return this.keys.split( "code: " ).at( -1 );
 	}
 
 	// link makes a sign-in link for the owner. A browser that uses it opens docs, unless

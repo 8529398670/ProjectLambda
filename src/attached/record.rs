@@ -229,3 +229,10 @@ pub fn unlink( data_dir: &Path , instance: Uuid , gone: &[ Uuid ] ) {
 		}
 	}
 }
+
+/// Every file by its UUID, with its collection, and whether all of it is there.
+pub fn all_of( tx: &Tx ) -> Result<Vec<( Uuid , Uuid , bool )>> {
+	let all = tx.all::<Record>( FILES )?.into_iter();
+	all.map( |( place , record )| Ok( ( Uuid::from_slice( &place )? , record.collection , record.is_done ) ) )
+		.collect()
+}

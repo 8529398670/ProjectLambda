@@ -180,6 +180,7 @@ impl Releasing {
 
 	fn start_in( folder: Arc<TempDir> , address: &str , key: Key , seen: Arc<Seen> ) -> Self {
 		let mut settings = settings( &folder );
+		settings.backups.to = "drive".to_owned();
 		settings.repos = vec![ config::Repo {
 			name: "apps".to_owned() ,
 			source: Source::Git { address: address.to_owned() , token: None } ,

@@ -1,6 +1,6 @@
 // The owner key: every way in, and a host that lies about it.
 import { readFile } from "node:fs/promises";
-import { addPasskey , another , expect , fakePasskey , holdersOf , isOpen , linkOf , setUp , startSetup , test , typeKey } from "./fixtures.js";
+import { addPasskey , another , confirmKeys , expect , fakePasskey , holdersOf , isOpen , linkOf , setUp , startSetup , test , typeKey } from "./fixtures.js";
 
 test( "every way in opens the owner key in a new browser" , async ( { page , browser , fresh } ) => {
 	const key = await setUp( page , fresh );
@@ -115,6 +115,7 @@ test( "setup can offer a passkey" , async ( { page , fresh } ) => {
 		await expect( page.locator( "#passkey-text" ) ).toContainText( text );
 		await page.locator( "#passkey-button" ).click();
 	}
+	await confirmKeys( page , fresh );
 	await page.locator( "#home-empty" ).waitFor();
 	await isOpen( page );
 	expect( await holdersOf( page ) ).toEqual( [ "device" , "passkey" , "recovery" ] );
@@ -415,6 +416,7 @@ test( "setup can break off at any point" , async ( { page , browser , fresh } ) 
 	await expect( save ).toBeEnabled();
 	fresh.tunnel.meddle = null;
 	await save.click();
+	await confirmKeys( page , fresh );
 	await page.locator( "#home-empty" ).waitFor();
 
 	// The browser closes before the passkey.

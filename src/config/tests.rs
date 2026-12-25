@@ -159,12 +159,12 @@ fn mistakes_and_warnings() {
 	assert!( broken.len() == 1 && broken[ 0 ].line > 0 , "{broken:?}" );
 	assert_eq!( read( "address: x\nlisten: {port: x}\ndisk: x" ).problems.len() , 3 );
 
-	let unknown = "backups: {to: drive}\nlisten:\n  prot: 80\nrepos:\n  a: {folder: a, branch: b}";
+	let unknown = "cloud: {to: drive}\nlisten:\n  prot: 80\nrepos:\n  a: {folder: a, branch: b}";
 	let parsed = read( &format!( "{GOOD}{unknown}" ) );
 	assert_eq!( parsed.problems , [] );
 	let names: Vec<_> = parsed.warnings.iter().map( ToString::to_string ).collect();
 	let names: Vec<_> = names.iter().filter_map( |text| text.split( " is " ).next() ).collect();
-	assert_eq!( names , [ "line 4: listen.prot" , "line 6: repos.a.branch" , "line 2: backups" ] );
+	assert_eq!( names , [ "line 4: listen.prot" , "line 6: repos.a.branch" , "line 2: cloud" ] );
 }
 
 #[ test ]

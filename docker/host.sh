@@ -10,6 +10,8 @@
 #   docker/host.sh go-back NAME  bring back the version before, such as of tools/pages/film
 #   docker/host.sh follow NAME   take new versions again after that
 #   docker/host.sh build NAME    build the image of a lambda, such as tools/lambdas/film
+#   docker/host.sh save-keys     print new keys that open backups, for the owner to save
+#   docker/host.sh backups       show what is backed up
 #   docker/host.sh help          every command
 set -euo pipefail
 cd "$( dirname "${BASH_SOURCE[0]}" )/.."

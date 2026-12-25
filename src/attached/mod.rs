@@ -23,8 +23,10 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use jiff::Timestamp;
 
 use self::info::{ COPIES , Info };
-use self::record::{ Gone , Record , add , find , folder_of , mark , of_doc , remove , save };
-pub( crate ) use self::record::{ remove_of_collection , remove_of_doc , sizes , unlink };
+use self::record::{ Gone , Record , add , find , mark , of_doc , remove , save };
+pub( crate ) use self::record::{
+	all_of , folder_of , remove_of_collection , remove_of_doc , sizes , unlink ,
+};
 use self::stream::read_sealed;
 pub use self::stream::{ FileReader , FileWriter };
 use self::undo::note_change;

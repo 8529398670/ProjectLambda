@@ -3,6 +3,7 @@
 //! how that is done.
 
 mod boxes;
+mod files;
 mod handshake;
 mod hashes;
 mod hooks;
@@ -17,6 +18,10 @@ mod tests;
 pub use boxes::{
 	BOX_PUBLIC_SIZE , BoxKey , BoxPublicKey , CARRIER_SIZE , NotPublicKey , seal_doc_key_for_account ,
 	seal_job_result ,
+};
+pub use files::{
+	FileOpener , FileSealer , PART_GROWS , PART_SIZE , START_SIZE , SealedKind , SentSum , Sum ,
+	sealed_size ,
 };
 pub use handshake::ConnectionKeys;
 pub use hashes::{

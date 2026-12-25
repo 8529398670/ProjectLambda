@@ -185,6 +185,39 @@ look:
   theme_midnight: Midnight
   theme_slate: Slate
 
+save_keys:
+  heading: Save the keys
+  body: If the machine of this host is ever lost, everything can come back from a backup. That takes keys that only you have. The host does not keep them.
+  how: "Print them on the machine of the host, in its folder:"
+  where: Save all that it prints where only you can get to it, such as in a password manager, and not on that machine. Its last line is a code.
+
+backups:
+  heading: Backups
+  problem: "The last try did not work. {problem}"
+  keys: Keys
+  no_keys: The keys that open backups are not saved, so there are no backups.
+  keys_since: "Backups are sealed to the keys that you saved {time}. The host cannot open them."
+  older_keys: "Some are still sealed to the keys from {since}. Keep these until {until}."
+  older_keys_long: "Some are still sealed to the keys from {since}. Keep these."
+  make_keys: "To make them, run docker/host.sh save-keys on the machine of the host, and save all that it prints where only you can get to it."
+  new_keys: "For new ones, run docker/host.sh save-keys on the machine of the host. Everything is sent again after that."
+  code: Code
+  code_help: The last line of the keys that you saved. Typing it says that you have them.
+  confirm: They are saved
+  confirmed: The keys count now.
+  all: Backups
+  no_place: "Nobody said where backups go. Set backups.to in config.yaml to a place that rclone on the machine knows, and run docker/run.sh."
+  place: "They go to {to}. Everything there takes {bytes}."
+  one: "With {files} files, {bytes} together"
+  lost: It is not there any more, or not as it was
+  none: There are none yet.
+  waiting: "{waiting} files wait to be sent."
+  asked: "The machine asked last {time} if there is something to send."
+  never_asked: The machine did not ask yet if there is something to send. A timer runs docker/backup.sh there.
+  start: Back up now
+  started: It starts within a few minutes.
+  wanted: One is made within a few minutes.
+
 not_set_up:
   heading: Not set up yet
   body: This host is not set up yet. Come back a little later.
@@ -346,8 +379,11 @@ attention:
   count: "Needs you: {count}"
   nothing: Nothing needs you now.
   app: "The app {name} is left out"
+  backup_late: There is no new backup
+  backup_place: The host does not know where backups go
   config: The config.yaml of the host was replaced on its machine, so nothing in it can be changed here. Run docker/run.sh there.
   disk: The disk of the host is getting full.
+  keys: The keys that open backups are not saved
   release: "{name} did not go live"
   repo: "The repo {name} cannot be used"
   secret: "{name} needs a secret that is not there"

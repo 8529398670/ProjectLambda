@@ -1,6 +1,7 @@
 //! Everything here goes over a real connection, as a browser would.
 
 mod accounts;
+mod backups;
 mod chains;
 mod client;
 mod contract;
@@ -39,6 +40,7 @@ use self::client::{ Answer , send_from , send_to };
 use super::{ Files , ForLambdas , Server , serve_lambdas };
 use crate::apps::Apps;
 use crate::attached::{ self , Attached };
+use crate::backup::Backups;
 use crate::config::{ Settings , load_file };
 use crate::disk::Space;
 use crate::docs::{ self , Docs };
@@ -200,6 +202,7 @@ struct Host {
 	jobs: Arc<Jobs> ,
 	/// For a host with repos of its own. It does something only when a test says so.
 	engine: Arc<Engine> ,
+	backups: Arc<Backups> ,
 	folder: Arc<TempDir> ,
 	settings: Settings ,
 	key: Key ,
@@ -425,8 +428,18 @@ impl Host {
 		};
 		let engine = Engine::new( host , build_settings , settings.repos.clone() ).unwrap();
 		let keeping = Keeping::new( Arc::clone( &engine ) , settings.removed ).unwrap();
-		Manage::new( Arc::clone( &engine ) , Arc::clone( &jobs ) , Arc::clone( &keeping ) )
-			.register( &mut registry );
+		let backups = Backups::open(
+			Arc::clone( &people ) ,
+			settings.data_dir.clone() ,
+			settings.file.clone() ,
+			settings.backups.clone() ,
+		)
+		.unwrap();
+		{
+			let ( engine , jobs ) = ( Arc::clone( &engine ) , Arc::clone( &jobs ) );
+			Manage::new( engine , jobs , Arc::clone( &keeping ) , Arc::clone( &backups ) )
+				.register( &mut registry );
+		}
 		registry.add_describe( limits );
 		let callers = TestCallers { people: Arc::clone( &people ) , pretends , instance };
 		let retry_settings =
@@ -469,6 +482,7 @@ impl Host {
 			serving ,
 			jobs ,
 			engine ,
+			backups ,
 			folder ,
 			settings: own_settings ,
 			key: own_key ,

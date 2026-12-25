@@ -198,6 +198,10 @@ const Shell = {
 			if ( path === "/_host/setup" ) Setup.show(); else location.replace( "/_host/setup" );
 			return false;
 		}
+		if ( me.needs_keys ) {
+			Setup.showKeys();
+			return false;
+		}
 		this.showBar( me.name , "" );
 		return true;
 	},

@@ -41,6 +41,7 @@ use self::sealed::Sealed;
 use self::trash::Gone;
 use crate::actions;
 use crate::attached;
+use crate::backup::early;
 use crate::collections::{ Collection , Encryption };
 use crate::disk::Space;
 use crate::encryption::{ DocKey , Uuid , hash_doc_id , open_body , unwrap_doc_key };
@@ -219,14 +220,21 @@ impl Docs {
 		Ok( () )
 	}
 
-	/// Deletes a removed collection for good, with every doc and file in it.
+	/// Deletes a removed collection for good, with every doc and file in it. It could have come
+	/// back until `until`.
 	///
 	/// # Errors
 	///
 	/// Those of the disk.
-	pub( crate ) fn purge_collection( &self , instance: &Instance , collection: Uuid ) -> Result<()> {
+	pub( crate ) fn purge_collection(
+		&self ,
+		instance: &Instance ,
+		collection: Uuid ,
+		until: Timestamp ,
+	) -> Result<()> {
 		let prefix = collection.as_bytes();
 		let gone = instance.collections.purge( collection , &instance.database , |tx| {
+			early::note( tx , early::Kind::Collection , collection , collection , until )?;
 			copies::remove_all( tx , prefix )?;
 			for ( _ , meta ) in tx.list::<Meta>( DOC_META , prefix , None , usize::MAX )? {
 				if let Some( permit ) = permits::permit_of( &meta ) {

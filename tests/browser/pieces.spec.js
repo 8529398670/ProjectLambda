@@ -369,6 +369,10 @@ test.describe( "with the keyboard alone" , () => {
 		await page.keyboard.press( "Enter" );
 		await pressOn( page , page.locator( "#recovery-saved" ) );
 		await pressOn( page , page.locator( "#passkey-later" ) );
+		await page.locator( "#keys-code input" ).waitFor();
+		await tabTo( page , page.locator( "#keys-code input" ) );
+		await page.keyboard.type( await fresh.saveKeys() );
+		await page.keyboard.press( "Enter" );
 		await page.locator( "#home-empty" ).waitFor();
 
 		const second = await browser.newContext( { baseURL: fresh.address } );

@@ -5,6 +5,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 
 use super::boxes::{ open_box , seal_box };
+use super::files::{ LABEL_FILE_BOX , LABEL_FILE_PART , box_fields , part_fields };
 use super::sealing::{
 	LABEL_DOC_BODY , LABEL_DOC_KEY , LABEL_RECORD , body_fields , event_fields , open , seal ,
 };
@@ -244,6 +245,7 @@ fn only_this_module_uses_crypto() {
 				"subtle" ,
 				"rand" ,
 				"sha2" ,
+				"md5" ,
 				"x_wing" ,
 				"ed25519_dalek" ,
 			] {
@@ -627,4 +629,78 @@ fn public_keys_are_checked() {
 	for text in [ format!( "{pair:?}" ) , format!( "{signer:?}" ) ] {
 		assert_eq!( text , "[key]" );
 	}
+}
+
+/// These were made with libsodium in JavaScript.
+#[ test ]
+fn known_files() {
+	let known = vectors();
+	let ( line , parts ) = ( &known[ "files" ][ "box" ] , lines( &known[ "files" ] , "parts" ) );
+	let ( pair , file ) = ( BoxKey::from_seed( &key( line , "secret" ) ) , uuid( &line[ "file" ] ) );
+	assert_eq!( line[ "kind" ] , SealedKind::Nightly as u8 );
+	let sealed = seal_box(
+		&pair.public() ,
+		&raw( line , "randomness" ).try_into().unwrap() ,
+		raw( line , "nonce" ).try_into().unwrap() ,
+		LABEL_FILE_BOX ,
+		&box_fields( file , SealedKind::Nightly ) ,
+		&raw( line , "key" ) ,
+	);
+	assert_eq!( sealed , raw( line , "sealed" ) );
+	for part in parts {
+		let fields = part_fields(
+			file ,
+			part[ "number" ].as_u64().unwrap() ,
+			part[ "is_last" ].as_bool().unwrap() ,
+		);
+		let nonce = raw( part , "nonce" ).try_into().unwrap();
+		let value = text( part , "value" ).as_bytes();
+		assert_eq!(
+			seal( &key( line , "key" ) , nonce , LABEL_FILE_PART , &fields , value ) ,
+			raw( part , "sealed" )
+		);
+	}
+	// A whole file of the first two, as one that restores it reads it.
+	let start = [ &[ 1 , 1 ] , file.as_bytes() , &sealed ].concat();
+	assert_eq!( start.len() , START_SIZE );
+	let mut opener = FileOpener::new( &pair , SealedKind::Nightly , &start ).unwrap();
+	assert_eq!( opener.file() , file );
+	assert_eq!( opener.open( &raw( &parts[ 0 ] , "sealed" ) , false ).unwrap() , b"The first piece" );
+	assert_eq!( opener.open( &raw( &parts[ 1 ] , "sealed" ) , true ).unwrap() , b"and the last" );
+}
+
+#[ test ]
+fn a_file_opens_only_as_it_was_made() {
+	let ( pair , file ) = ( BoxKey::random() , Uuid::random() );
+	let ( mut sealer , start ) = FileSealer::new( &pair.public() , file , SealedKind::Repo );
+	let ( one , two ) = ( sealer.seal( b"one" , false ) , sealer.seal( b"two" , true ) );
+	assert_eq!( sealed_size( 6 ) + PART_GROWS as u64 , ( start.len() + one.len() + two.len() ) as u64 );
+	assert_eq!( sealed_size( 0 ) , ( START_SIZE + PART_GROWS ) as u64 );
+	let full = PART_SIZE as u64;
+	assert_eq!( sealed_size( full + 1 ) - sealed_size( full ) , 1 + PART_GROWS as u64 );
+	let open = || FileOpener::new( &pair , SealedKind::Repo , &start ).unwrap();
+	assert_eq!( open().open( &one , false ).unwrap() , b"one" );
+	// In another place, as the last although more follows, and as if something were left out.
+	assert!( open().open( &two , true ).is_err() );
+	assert!( open().open( &one , true ).is_err() );
+	let mut opener = open();
+	opener.open( &one , false ).unwrap();
+	assert!( opener.open( &two , false ).is_err() );
+	assert_eq!( opener.open( &two , true ).unwrap() , b"two" );
+	assert!( FileOpener::new( &pair , SealedKind::Nightly , &start ).is_err() );
+	assert!( FileOpener::new( &BoxKey::random() , SealedKind::Repo , &start ).is_err() );
+	for at in [ 0 , 1 , 2 , 17 , 18 , 19 , START_SIZE - 1 ] {
+		let mut other = start.clone();
+		other[ at ] ^= 1;
+		assert!( FileOpener::new( &pair , SealedKind::Repo , &other ).is_err() , "byte {at}" );
+	}
+	assert!( FileOpener::new( &pair , SealedKind::Repo , &start[ ..START_SIZE - 1 ] ).is_err() );
+
+	let ( mut sum , mut sent ) = ( Sum::default() , SentSum::default() );
+	for part in [ &b"ab"[ .. ] , b"" , b"c" ] {
+		sum.add( part );
+		sent.add( part );
+	}
+	assert_eq!( sum.end() , ( 3 , hash_piece( b"abc" ) ) );
+	assert_eq!( sent.end() , ( 3 , "900150983cd24fb0d6963f7d28e17f72".to_owned() ) );
 }

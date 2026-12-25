@@ -1,6 +1,6 @@
 // What is on the screen: one section at a time, and a line for what went wrong.
 const Screen = {
-	single: [ "not-set-up" , "signed-out" , "sign-in" , "setup" , "recovery" , "passkey" , "pass" , "nothing" ],
+	single: [ "not-set-up" , "signed-out" , "sign-in" , "setup" , "recovery" , "passkey" , "keys" , "pass" , "nothing" ],
 
 	// show puts one section on the screen and hides the others. There is none for
 	// page, which has the whole screen below the bar.

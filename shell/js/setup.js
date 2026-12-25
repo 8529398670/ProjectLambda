@@ -1,6 +1,6 @@
-// Setup, in three parts: the names, the recovery key and a passkey. Everything is
-// saved together after the second one, so a browser that closes before that starts
-// again.
+// Setup, in four parts: the names, the recovery key, a passkey, and the keys that open
+// backups. The first two are saved together, so a browser that closes before that starts
+// again. The last one is asked for until it is done, in whichever browser.
 const Setup = {
 	// They stay the same for as long as this is open, because the recovery key may be
 	// on paper already.
@@ -45,5 +45,13 @@ const Setup = {
 		if ( !Passkey.isPossible() ) return location.replace( "/" );
 		Screen.show( "passkey" );
 		Passkey.show( document.getElementById( "passkey-setup" ) , () => location.replace( "/" ) );
+	},
+
+	// showKeys waits for the code of the keys that open backups. The host never sees them, so
+	// the owner makes them on its machine.
+	showKeys() {
+		document.getElementById( "bar" ).hidden = true;
+		document.getElementById( "keys-code" ).replaceChildren( BackupList.code( () => location.replace( "/" ) ) );
+		Screen.show( "keys" );
 	},
 };

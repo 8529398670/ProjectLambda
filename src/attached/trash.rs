@@ -10,6 +10,7 @@ use super::record::{ Record , find , mark , remove , unlink };
 use super::undo::note_change;
 use super::{ Attached , From , LONGEST_WAIT , STEP , read_id };
 use crate::actions::FileChange;
+use crate::backup::early;
 use crate::collections::Collection;
 use crate::docs::{ Due , Holder , collection , read_cursor , show_gone , write_cursor };
 use crate::encryption::Uuid;
@@ -37,6 +38,18 @@ fn find_gone( tx: &Tx , from: &From<'_> , id: Uuid , want: Access ) -> Result<( 
 	let place = ( record.collection , record.doc );
 	let holder = Holder::of( tx , &from.instance , from.reach , place , want )?;
 	Ok( ( holder.ok_or_else( Failure::no_file )? , record ) )
+}
+
+/// Remembers a file that is deleted for good while it could still come back. Its small copies go
+/// with it.
+fn note_early( tx: &WriteTx , collection: &Collection , id: Uuid , record: &Record ) -> Result<()> {
+	match record.gone {
+		Some( gone ) if !collection.keep.is_throwaway => {
+			let until = gone.at + collection.keep.in_trash();
+			early::note( tx , early::Kind::File , collection.id , id , until )
+		}
+		_ => Ok( () ) ,
+	}
 }
 
 impl Attached {
@@ -107,13 +120,15 @@ impl Attached {
 		let work = |tx: &WriteTx| {
 			if !is_all {
 				let id = read_id( input , "file" )?;
-				let ( _ , record ) = find_gone( tx , &from , id , Access::Write )?;
+				let ( holder , record ) = find_gone( tx , &from , id , Access::Write )?;
+				note_early( tx , &holder.collection , id , &record )?;
 				return Ok( ( remove( tx , id , &record )? , 1_u64 ) );
 			}
 			let collection = collection( from.reach , &from.instance , input , Access::Write )?;
 			let ( mut gone , mut count ) = ( Vec::new() , 0 );
 			for id in Due::File.until( tx , collection.id , Timestamp::MAX , usize::MAX )? {
 				if let Some( ( _ , record ) ) = if_open( find_gone( tx , &from , id , Access::Write ) )? {
+					note_early( tx , &collection , id , &record )?;
 					gone.extend( remove( tx , id , &record )? );
 					count += 1;
 				}
@@ -146,6 +161,7 @@ impl Attached {
 				for id in &files {
 					let record =
 						find( tx , *id )?.context( "the trash has a file that is not there" )?;
+					note_early( tx , collection , *id , &record )?;
 					gone.extend( remove( tx , *id , &record )? );
 				}
 				Ok( ( gone , files.len() ) )

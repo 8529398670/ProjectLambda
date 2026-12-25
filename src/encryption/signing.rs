@@ -198,6 +198,12 @@ impl SignKey {
 		Self( SigningKey::from_bytes( &seed.0 ) )
 	}
 
+	/// The one that follows from a key which only the owner has.
+	#[ must_use ]
+	pub fn saved( key: &Key ) -> Self {
+		Self::from_seed( key )
+	}
+
 	/// The key of a device in a test. Real ones are made in browsers.
 	#[ cfg( test ) ]
 	pub fn random() -> Self {

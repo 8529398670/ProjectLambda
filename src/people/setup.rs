@@ -6,6 +6,7 @@ use anyhow::Result;
 use super::holders::save_owner;
 use super::instances::Record;
 use super::{ Account , People , ROLE_OWNER , read_person };
+use crate::backup::keys;
 use crate::encryption::Uuid;
 use crate::owner::Change;
 use crate::store::{ ACCOUNTS , INSTANCES , PEOPLE };
@@ -49,6 +50,7 @@ impl People {
 				public: None ,
 			};
 			tx.put( ACCOUNTS , account_id.as_bytes() , &account )?;
+			keys::ask( tx )?;
 			change.map_or( Ok( () ) , |change| save_owner( tx , owner , None , change ) )
 		} );
 		if let Err( error ) = saved {

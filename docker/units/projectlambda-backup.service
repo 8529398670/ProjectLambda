@@ -1,0 +1,9 @@
+# docker/run.sh puts this in the place of the user's units, with the folder filled in.
+[Unit]
+Description=Send the backups of the host
+
+[Service]
+Type=oneshot
+ExecStart=FOLDER/docker/backup.sh
+Nice=19
+IOSchedulingClass=idle

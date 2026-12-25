@@ -90,6 +90,20 @@ pub fn hash_piece( piece: &[ u8 ] ) -> String {
 	URL_SAFE_NO_PAD.encode( hash( piece ) )
 }
 
+/// The same for what comes bit by bit.
+#[ derive( Default ) ]
+pub( super ) struct Hasher( Blake2b<U32> );
+
+impl Hasher {
+	pub fn add( &mut self , bytes: &[ u8 ] ) {
+		self.0.update( bytes );
+	}
+
+	pub fn end( self ) -> String {
+		URL_SAFE_NO_PAD.encode( self.0.finalize() )
+	}
+}
+
 /// Stands for exactly this text, in fewer bytes.
 #[ must_use ]
 pub fn short_hash( text: &str ) -> Uuid {

@@ -340,7 +340,7 @@ fn a_token_is_only_shown_when_asked_for() {
 }
 
 /// Finishes the setup of a host that is there already.
-fn finish_in( host: &Host ) {
+pub( super ) fn finish_in( host: &Host ) {
 	let input = json!( { "name": "Sam" , "instance": "Home" } );
 	assert_eq!( Browser::signed_in( host ).send( host , HOME , "setup.finish" , &input ).code() , "" );
 }
@@ -356,12 +356,14 @@ fn what_needs_the_owner() {
 	all.turn();
 	let owner = Owner::new( &all.host );
 	let items = owner.get( "attention.list" , &json!( {} ) )[ "items" ].take();
-	assert_eq!( items.as_array().unwrap().len() , 1 , "{items}" );
+	// Nobody has saved the keys of this one.
+	assert_eq!( items.as_array().unwrap().len() , 2 , "{items}" );
+	assert_eq!( items[ 0 ][ "kind" ] , "keys" );
 	assert_eq!(
-		( &items[ 0 ][ "kind" ] , &items[ 0 ][ "name" ] ) ,
+		( &items[ 1 ][ "kind" ] , &items[ 1 ][ "name" ] ) ,
 		( &json!( "release" ) , &json!( "apps/lambdas/bad" ) )
 	);
-	assert!( items[ 0 ][ "reason" ].as_str().unwrap().contains( "exit code 7" ) , "{items}" );
+	assert!( items[ 1 ][ "reason" ].as_str().unwrap().contains( "exit code 7" ) , "{items}" );
 }
 
 #[ test ]

@@ -5,6 +5,7 @@ use anyhow::Result;
 use jiff::Timestamp;
 
 use super::Manage;
+use crate::backup::Needs;
 use crate::config::write;
 use crate::disk::Stage;
 use crate::json::Json;
@@ -25,6 +26,12 @@ impl Manage {
 		let stage = self.engine.settings().space.stage()?;
 		if stage < Stage::Good {
 			items.push( entry( "disk" , "" , None ) );
+		}
+		match self.backups.needs()? {
+			Needs::Nothing => {}
+			Needs::Keys => items.push( entry( "keys" , "" , None ) ) ,
+			Needs::Place => items.push( entry( "backup_place" , "" , None ) ) ,
+			Needs::Late( problem ) => items.push( entry( "backup_late" , "" , problem ) ) ,
 		}
 		for ( name , problem ) in self.engine.problems() {
 			if let Some( problem ) = problem {

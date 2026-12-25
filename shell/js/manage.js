@@ -8,6 +8,7 @@ const Manage = {
 		"/_host/logs": () => LogList,
 		"/_host/jobs": () => JobList,
 		"/_host/usage": () => Usage,
+		"/_host/backups": () => BackupList,
 		"/_host/look": () => Look,
 		"/_host/trash": () => Trash,
 	},
@@ -140,8 +141,11 @@ const Attention = {
 	// What each kind says, and the screen for it.
 	KINDS: {
 		app: [ "attention.app" , "/_host/apps" ],
+		backup_late: [ "attention.backup_late" , "/_host/backups" ],
+		backup_place: [ "attention.backup_place" , "/_host/backups" ],
 		config: [ "attention.config" , "/_host/usage" ],
 		disk: [ "attention.disk" , "/_host/usage" ],
+		keys: [ "attention.keys" , "/_host/backups" ],
 		release: [ "attention.release" , "/_host/repos" ],
 		repo: [ "attention.repo" , "/_host/repos" ],
 		secret: [ "attention.secret" , "/_host/repos" ],

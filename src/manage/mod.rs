@@ -3,6 +3,7 @@
 
 mod apps;
 mod attention;
+mod backups;
 mod collections;
 mod draft;
 mod logs;
@@ -18,6 +19,7 @@ use std::sync::Arc;
 use anyhow::Result;
 
 use crate::apps::Apps;
+use crate::backup::Backups;
 use crate::encryption::Uuid;
 use crate::jobs::Jobs;
 use crate::json::Json;
@@ -32,18 +34,21 @@ pub struct Manage {
 	engine: Arc<Engine> ,
 	jobs: Arc<Jobs> ,
 	keeping: Arc<Keeping> ,
+	backups: Arc<Backups> ,
 }
 
 type Do = fn( &Manage , &Call , &Input ) -> Result<Json>;
 
 /// Every verb with whether it changes something.
-const VERBS: [ ( &str , bool , Do ); 35 ] = [
+const VERBS: [ ( &str , bool , Do ); 38 ] = [
 	( "apps.all" , false , Manage::all_apps ) ,
 	( "apps.go_back" , true , Manage::go_back_app ) ,
 	( "apps.look" , false , Manage::look_at_app ) ,
 	( "apps.remove" , true , Manage::remove_app ) ,
 	( "apps.save" , true , Manage::save_app ) ,
 	( "attention.list" , false , Manage::attention ) ,
+	( "backups.list" , false , Manage::all_backups ) ,
+	( "backups.start" , true , Manage::start_backup ) ,
 	( "collections.all" , false , Manage::all_collections ) ,
 	( "collections.count" , false , Manage::count_collection ) ,
 	( "collections.look" , false , Manage::look_at_collection ) ,
@@ -51,6 +56,7 @@ const VERBS: [ ( &str , bool , Do ); 35 ] = [
 	( "collections.save" , true , Manage::save_collection ) ,
 	( "collections.set_mode" , true , Manage::set_mode ) ,
 	( "host.usage" , false , Manage::usage ) ,
+	( "keys.confirm" , true , Manage::confirm_keys ) ,
 	( "logs.dismiss" , true , Manage::dismiss ) ,
 	( "logs.read" , false , Manage::read_logs ) ,
 	( "logs.sources" , false , Manage::log_sources ) ,
@@ -84,8 +90,13 @@ pub( crate ) fn verb_names() -> impl Iterator<Item = &'static str> {
 
 impl Manage {
 	#[ must_use ]
-	pub fn new( engine: Arc<Engine> , jobs: Arc<Jobs> , keeping: Arc<Keeping> ) -> Arc<Self> {
-		Arc::new( Self { engine , jobs , keeping } )
+	pub fn new(
+		engine: Arc<Engine> ,
+		jobs: Arc<Jobs> ,
+		keeping: Arc<Keeping> ,
+		backups: Arc<Backups> ,
+	) -> Arc<Self> {
+		Arc::new( Self { engine , jobs , keeping , backups } )
 	}
 
 	/// Adds the verbs of this module.

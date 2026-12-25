@@ -10,7 +10,7 @@
 //! long, so others are answered meanwhile.
 
 use std::fs::{ self , DirBuilder , Permissions };
-use std::io::{ self , BufRead as _ , BufReader , ErrorKind , Read as _ , Write as _ };
+use std::io::{ self , BufRead as _ , BufReader , ErrorKind , Read as _ , Write };
 use std::os::unix::fs::{ DirBuilderExt as _ , MetadataExt as _ , PermissionsExt as _ };
 use std::os::unix::net::{ UnixListener , UnixStream };
 use std::path::{ Path , PathBuf };
@@ -22,6 +22,8 @@ use std::time::Duration;
 use anyhow::{ Context as _ , Result , anyhow , bail };
 
 use crate::apps::Added;
+use crate::backup::Next;
+use crate::backup::keys::Public;
 use crate::config::Hidden;
 use crate::json::{ Json , Object };
 use crate::log;
@@ -40,11 +42,22 @@ const RELEASES: &str = "releases";
 const ADD_REPO: &str = "add-repo";
 const GO_BACK: &str = "go-back";
 const FOLLOW: &str = "follow";
+const NEW_KEYS: &str = "new-keys";
+const BACKUPS: &str = "backups";
+const BACKUP_NEXT: &str = "backup-next";
+const BACKUP_READ: &str = "backup-read";
+const BACKUP_DONE: &str = "backup-done";
+const BACKUP_LISTED: &str = "backup-listed";
+const BACKUP_FAILED: &str = "backup-failed";
 const PATIENCE: Duration = Duration::from_secs( 10 );
 /// A build can wait for memory for an hour, before each time that it runs.
 const BUILD_PATIENCE: Duration = Duration::from_secs( 3 * 60 * 60 );
+/// How long the one who reads a backup can take for a part of it.
+const SEND_PATIENCE: Duration = Duration::from_secs( 10 * 60 );
 /// More than any app's file has.
 const LONGEST_LINE: u64 = 1_000_000;
+/// The same for what rclone says. The longest is the list of what is at the place of the backups.
+const LONGEST_LIST: u64 = 200_000_000;
 /// More than any answer has. The log of a build is 1 MB, and JSON can make it longer.
 const LONGEST_ANSWER: u64 = 10_000_000;
 
@@ -66,7 +79,43 @@ pub enum Command {
 		address: String ,
 		token: Option<Hidden> ,
 	} ,
+	/// Take the public halves of new keys for backups.
+	NewKeys( Public ) ,
+	Backups ,
+	BackupNext ,
+	/// Write a file that was asked for into the pipe: its size as one line of JSON, and then so
+	/// many bytes. The answer comes after them.
+	BackupRead {
+		name: String ,
+		to: Pipe ,
+	} ,
+	/// With what is there now under that name.
+	BackupDone {
+		name: String ,
+		said: String ,
+	} ,
+	BackupListed( String ) ,
+	BackupFailed( String ) ,
 }
+
+/// The way back to a command that reads more than one line.
+#[ derive( Clone , Debug ) ]
+pub struct Pipe( Arc<UnixStream> );
+
+impl Pipe {
+	#[ must_use ]
+	pub fn writer( &self ) -> impl Write + '_ {
+		&*self.0
+	}
+}
+
+impl PartialEq for Pipe {
+	fn eq( &self , other: &Self ) -> bool {
+		Arc::ptr_eq( &self.0 , &other.0 )
+	}
+}
+
+impl Eq for Pipe {}
 
 /// Answers the commands, on a thread of its own, until it is dropped.
 #[ derive( Debug ) ]
@@ -141,7 +190,11 @@ fn answer(
 	stream.set_read_timeout( Some( PATIENCE ) )?;
 	stream.set_write_timeout( Some( PATIENCE ) )?;
 	let mut line = String::new();
-	BufReader::new( ( &stream ).take( LONGEST_LINE ) ).read_line( &mut line )?;
+	let mut from = BufReader::new( &stream );
+	( &mut from ).take( LONGEST_LINE ).read_line( &mut line )?;
+	if !line.ends_with( '\n' ) && line.starts_with( "backup-" ) {
+		( &mut from ).take( LONGEST_LIST ).read_line( &mut line )?;
+	}
 	let ( name , rest ) = line.trim_end().split_once( ' ' ).unwrap_or( ( line.trim_end() , "" ) );
 	let command = match ( name , Json::parse( rest.as_bytes() ) ) {
 		( OWNER_LINK , _ ) if rest.is_empty() => Command::OwnerLink ,
@@ -168,9 +221,38 @@ fn answer(
 				_ => return Ok( () ) ,
 			}
 		}
+		( NEW_KEYS , Ok( Json::Object( mut what ) ) ) => {
+			let mut part = |name| taken( &mut what , name ).unwrap_or_default();
+			match Public::read( part( "backup" ) , part( "report" ) , part( "code" ) ) {
+				Ok( public ) => Command::NewKeys( public ) ,
+				Err( _ ) => return Ok( () ) ,
+			}
+		}
+		( BACKUPS , _ ) if rest.is_empty() => Command::Backups ,
+		( BACKUP_NEXT , _ ) if rest.is_empty() => Command::BackupNext ,
+		( BACKUP_READ , Ok( Json::Text( name ) ) ) => {
+			stream.set_write_timeout( Some( SEND_PATIENCE ) )?;
+			Command::BackupRead { name , to: Pipe( Arc::new( stream.try_clone()? ) ) }
+		}
+		( BACKUP_DONE , Ok( Json::Object( mut what ) ) ) => {
+			match ( taken( &mut what , "name" ) , taken( &mut what , "said" ) ) {
+				( Some( name ) , Some( said ) ) => Command::BackupDone { name , said } ,
+				_ => return Ok( () ) ,
+			}
+		}
+		( BACKUP_LISTED , Ok( Json::Text( said ) ) ) => Command::BackupListed( said ) ,
+		( BACKUP_FAILED , Ok( Json::Text( said ) ) ) => Command::BackupFailed( said ) ,
 		_ => return Ok( () ) ,
 	};
-	let is_long = matches!( command , Command::Order( _ ) | Command::AddRepo { .. } );
+	let is_long = matches!(
+		command ,
+		Command::Order( _ )
+			| Command::AddRepo { .. }
+			| Command::BackupNext
+			| Command::BackupRead { .. }
+			| Command::BackupDone { .. }
+			| Command::BackupListed( _ )
+	);
 	let ( name , run ) = ( name.to_owned() , Arc::clone( run ) );
 	let work = move || {
 		let made = run( command ).map_err( |error| log!( "[error] {name}: {error:#}" ) );
@@ -394,6 +476,124 @@ pub fn follow( folder: &Path , name: &str ) -> Result<()> {
 	ask_for( folder , &format!( "{FOLLOW} {}" , Json::from( name ) ) ).map( drop )
 }
 
+/// Has the running host take new keys for its backups, which count once their code is typed in.
+///
+/// # Errors
+///
+/// If the host is not running.
+pub fn new_keys( folder: &Path , public: &Public ) -> Result<()> {
+	let [ backup , report , code ] = public.parts();
+	let what = Json::object( [
+		( "backup" , backup.into() ) ,
+		( "report" , report.into() ) ,
+		( "code" , code.into() ) ,
+	] );
+	ask_for( folder , &format!( "{NEW_KEYS} {what}" ) ).map( drop )
+}
+
+/// Asks the running host what there is of backups, as the screen shows it.
+///
+/// # Errors
+///
+/// If the host is not running.
+pub fn backups( folder: &Path ) -> Result<Json> {
+	Ok( Json::Object( ask_for( folder , BACKUPS )? ) )
+}
+
+/// Asks the running host what to do next for the backups, and where they go.
+///
+/// # Errors
+///
+/// If the host is not running, or cannot tell.
+pub fn backup_next( folder: &Path ) -> Result<( Next , String )> {
+	let answer = ask_for( folder , BACKUP_NEXT )?;
+	let next = match text( &answer , "do" )?.as_str() {
+		"send" => Next::Send( text( &answer , "name" )? , number( &answer , "size" )? ) ,
+		"delete" => Next::Delete( text( &answer , "name" )? ) ,
+		"list" => Next::List ,
+		_ => Next::Nothing ,
+	};
+	Ok( ( next , text( &answer , "to" )? ) )
+}
+
+/// Says that as an answer.
+#[ must_use ]
+pub fn say_next( next: Next , to: &str ) -> Json {
+	let ( what , name , size ) = match next {
+		Next::Nothing => ( "nothing" , None , 0 ) ,
+		Next::Send( name , size ) => ( "send" , Some( name ) , size ) ,
+		Next::Delete( name ) => ( "delete" , Some( name ) , 0 ) ,
+		Next::List => ( "list" , None , 0 ) ,
+	};
+	Json::object( [
+		( "do" , what.into() ) ,
+		( "name" , name.into() ) ,
+		( "size" , size.into() ) ,
+		( "to" , to.into() ) ,
+	] )
+}
+
+/// Reads a file for the backups from the running host.
+///
+/// # Errors
+///
+/// If the host is not running or does not have it, and if not all of it came. Then it must not
+/// count.
+pub fn backup_read( folder: &Path , name: &str , out: &mut dyn Write ) -> Result<()> {
+	let stream = send( folder , &format!( "{BACKUP_READ} {}" , Json::from( name ) ) , SEND_PATIENCE )?;
+	let mut from = BufReader::with_capacity( 256 * 1024 , stream );
+	let mut line = || -> Result<Object> {
+		let mut line = String::new();
+		( &mut from ).take( LONGEST_ANSWER ).read_line( &mut line )?;
+		match Json::parse( line.as_bytes() ) {
+			Ok( Json::Object( answer ) ) => match maybe( &answer , "problem" ) {
+				Some( problem ) => bail!( problem ) ,
+				None => Ok( answer ) ,
+			} ,
+			_ => bail!( "the host broke off. Its log can say more" ) ,
+		}
+	};
+	let size = number( &line()? , "size" )?;
+	let copied = io::copy( &mut ( &mut from ).take( size ) , out )?;
+	if copied < size {
+		bail!( "the host broke off after {copied} of {size} bytes. Its log can say more" );
+	}
+	let mut end = String::new();
+	( &mut from ).take( LONGEST_ANSWER ).read_line( &mut end )?;
+	match Json::parse( end.as_bytes() ) {
+		Ok( Json::Object( answer ) ) if maybe( &answer , "problem" ).is_none() => Ok( out.flush()? ) ,
+		_ => bail!( "the host could not read all of it. Its log can say more" ) ,
+	}
+}
+
+/// Tells the running host what is there now under the name of something that was sent or deleted.
+///
+/// # Errors
+///
+/// If the host is not running, or that is not what has to be there.
+pub fn backup_done( folder: &Path , name: &str , said: &str ) -> Result<()> {
+	let what = Json::object( [ ( "name" , name.into() ) , ( "said" , said.into() ) ] );
+	ask_for( folder , &format!( "{BACKUP_DONE} {what}" ) ).map( drop )
+}
+
+/// Tells the running host everything that is there.
+///
+/// # Errors
+///
+/// If the host is not running or cannot read the list.
+pub fn backup_listed( folder: &Path , said: &str ) -> Result<()> {
+	ask_for( folder , &format!( "{BACKUP_LISTED} {}" , Json::from( said ) ) ).map( drop )
+}
+
+/// Tells the running host why a backup did not go on.
+///
+/// # Errors
+///
+/// If the host is not running.
+pub fn backup_failed( folder: &Path , said: &str ) -> Result<()> {
+	ask_for( folder , &format!( "{BACKUP_FAILED} {}" , Json::from( said ) ) ).map( drop )
+}
+
 /// Asks for something that can take long, and that the host can refuse.
 fn ask_for( folder: &Path , line: &str ) -> Result<Object> {
 	let Json::Object( answer ) = ask( folder , line , BUILD_PATIENCE )? else {
@@ -407,6 +607,13 @@ fn ask_for( folder: &Path , line: &str ) -> Result<Object> {
 
 /// Sends one line to the running host and reads the one it answers with.
 fn ask( folder: &Path , line: &str , patience: Duration ) -> Result<Json> {
+	let stream = send( folder , line , patience )?;
+	let mut answer = String::new();
+	BufReader::new( stream.take( LONGEST_ANSWER ) ).read_line( &mut answer )?;
+	Ok( Json::parse( answer.as_bytes() ).unwrap_or( Json::Null ) )
+}
+
+fn send( folder: &Path , line: &str , patience: Duration ) -> Result<UnixStream> {
 	let mut stream = match UnixStream::connect( folder.join( SOCKET ) ) {
 		Err( error )
 			if matches!( error.kind() , ErrorKind::NotFound | ErrorKind::ConnectionRefused ) =>
@@ -418,9 +625,7 @@ fn ask( folder: &Path , line: &str , patience: Duration ) -> Result<Json> {
 	stream.set_read_timeout( Some( patience ) )?;
 	stream.set_write_timeout( Some( PATIENCE ) )?;
 	writeln!( stream , "{line}" )?;
-	let mut answer = String::new();
-	BufReader::new( stream.take( LONGEST_ANSWER ) ).read_line( &mut answer )?;
-	Ok( Json::parse( answer.as_bytes() ).unwrap_or( Json::Null ) )
+	Ok( stream )
 }
 
 fn other_version( name: &str ) -> anyhow::Error {
@@ -538,6 +743,29 @@ mod tests {
 				.into() )
 			}
 			Command::Look => Ok( Json::object( [ ( "look" , 7_u64.into() ) ] ) ) ,
+			Command::NewKeys( public ) => {
+				Ok( Json::object( [ ( "problem" , public.parts()[ 2 ].to_owned().into() ) ] ) )
+			}
+			Command::Backups => Ok( Json::object( [ ( "to" , "drive".into() ) ] ) ) ,
+			Command::BackupNext => Ok( say_next( Next::Send( "files/a".to_owned() , 5 ) , "a place:" ) ) ,
+			// One is whole, one breaks off, and one fails at its end.
+			Command::BackupRead { name , to } => {
+				let mut to = to.writer();
+				if name == "unknown" {
+					return Ok( Json::object( [ ( "problem" , "there is none".into() ) ] ) );
+				}
+				writeln!( to , "{{\"size\":5}}" )?;
+				to.write_all( if name == "short" { b"abc" } else { b"a\nb\0c" } )?;
+				anyhow::ensure!( name == "whole" , "it broke off" );
+				Ok( Json::object( [ ( "problem" , Json::Null ) ] ) )
+			}
+			Command::BackupDone { name , said } => {
+				Ok( Json::object( [ ( "problem" , format!( "{name} {}" , said.len() ).into() ) ] ) )
+			}
+			Command::BackupListed( said ) | Command::BackupFailed( said ) => {
+				assert!( said.starts_with( "[\n" ) );
+				Ok( Json::object( [] ) )
+			}
 			Command::Releases( look ) => Ok( status( look ) ) ,
 			Command::AddRepo { name , address , token } => Ok( Json::object( [ (
 				"problem" ,
@@ -576,6 +804,22 @@ mod tests {
 		assert!( wrong.ends_with( ":\n  line 1: a\n  line 2: b" ) , "{wrong}" );
 		assert!( add_app( &folder , &"a".repeat( 1_000_000 ) ).is_err() );
 		assert_eq!( look( &folder ).unwrap() , 7 );
+		let keys = crate::backup::keys::Saved::new( crate::encryption::Key::random() );
+		assert_eq!( new_keys( &folder , &keys.public() ).unwrap_err().to_string() , keys.code() );
+		assert_eq!( backups( &folder ).unwrap().to_string() , r#"{"to":"drive"}"# );
+		let next = ( Next::Send( "files/a".to_owned() , 5 ) , "a place:".to_owned() );
+		assert_eq!( backup_next( &folder ).unwrap() , next );
+		let mut out = Vec::new();
+		backup_read( &folder , "whole" , &mut out ).unwrap();
+		assert_eq!( out , b"a\nb\0c" );
+		for name in [ "short" , "broken" , "unknown" ] {
+			assert!( backup_read( &folder , name , &mut Vec::new() ).is_err() , "{name}" );
+		}
+		let list = format!( "[\n{}]" , "{\"Path\":\"files/a\"},\n".repeat( 100_000 ) );
+		let said = backup_done( &folder , "files/a" , &list ).unwrap_err().to_string();
+		assert_eq!( said , format!( "files/a {}" , list.len() ) );
+		backup_listed( &folder , &list ).unwrap();
+		backup_failed( &folder , &list ).unwrap();
 		let found = releases( &folder , 7 ).unwrap();
 		assert!( found.is_done && !releases( &folder , 8 ).unwrap().is_done );
 		assert_eq!(

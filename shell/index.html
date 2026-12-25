@@ -53,6 +53,7 @@
 	<script src="/_host/shell/js/logs.js" defer></script>
 	<script src="/_host/shell/js/jobs.js" defer></script>
 	<script src="/_host/shell/js/usage.js" defer></script>
+	<script src="/_host/shell/js/backups.js" defer></script>
 	<script src="/_host/shell/js/look.js" defer></script>
 	<script src="/_host/shell/js/trash.js" defer></script>
 	<script src="/_host/shell/js/shortcuts.js" defer></script>
@@ -188,6 +189,18 @@
 			</div>
 		</section>
 
+		<section id="screen-keys" class="card" hidden>
+			<div class="card-body">
+				<div class="shell-mark"><i class="bi bi-archive" aria-hidden="true"></i></div>
+				<h1 class="h4" data-i18n="save_keys.heading"></h1>
+				<p data-i18n="save_keys.body"></p>
+				<p data-i18n="save_keys.how"></p>
+				<pre class="shell-log">docker/host.sh save-keys</pre>
+				<p data-i18n="save_keys.where"></p>
+				<div id="keys-code"></div>
+			</div>
+		</section>
+
 		<section id="screen-home" hidden>
 			<div id="home-closed" class="alert alert-warning" hidden>
 				<p data-i18n="home.closed"></p>
@@ -302,6 +315,7 @@
 				<a href="/_host/logs" data-i18n="logs.heading"></a>
 				<a href="/_host/jobs" data-i18n="jobs.heading"></a>
 				<a href="/_host/usage" data-i18n="usage.heading"></a>
+				<a href="/_host/backups" data-i18n="backups.heading"></a>
 			</nav>
 			<h1 id="manage-heading" class="h4" tabindex="-1"></h1>
 			<div id="manage-body" class="shell-manage"></div>
