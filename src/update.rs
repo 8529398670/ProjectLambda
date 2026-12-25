@@ -218,6 +218,9 @@ impl Update {
 	///
 	/// With what does not work.
 	pub fn try_live( &self ) -> Result<String> {
+		if self.door.is_closed() {
+			anyhow::bail!( "this version is broken on purpose, to see the one before come back" );
+		}
 		ensure!( self.door.is_closed() , "the host is open, so it is not checked any more" );
 		let host = self.engine.host();
 		for instance in host.people.instances() {
