@@ -6,6 +6,8 @@ const Imports = {
 	// How many docs are saved between two notes of how far it is.
 	SOME: 100,
 	CHOICES: [ "here" , "file" , "both" ],
+	// The import that somebody just said yes to here, by its ID.
+	taking: "",
 
 	row( one ) {
 		const said = {
@@ -155,6 +157,7 @@ const Imports = {
 		if ( secrets.length > 0 ) parts.push( Build.make( "p" , "alert alert-warning mt-3" , Text.get( "moving.secrets" , { names: secrets.join( ", " ) } ) ) );
 		const take = Build.button( Text.get( "moving.take" ) , async () => {
 			await Transport.send( "imports.take" , input );
+			this.taking = id;
 			await again();
 		} , "btn-primary" );
 		return [ Build.card( Text.get( "moving.preview" ) , ...parts , Build.buttons( take ) ) ];
@@ -185,6 +188,10 @@ const Imports = {
 			await this.finish( one , waiting , choices.of , () => { said.textContent = Text.get( "moving.progress" , { done: ++done , all } ); } );
 			await again();
 		} , "btn-primary" );
+		// Whoever just pressed Import has nothing more to say, unless something is different here.
+		const goesOn = this.taking === one.id && choices.fields.length === 0;
+		this.taking = "";
+		if ( goesOn ) setTimeout( () => { if ( go.isConnected ) go.click(); } );
 		return [ Build.card( Text.get( "moving.taken" , { count: one.added } ) , ...parts , ...choices.fields , Build.buttons( go ) ) ];
 	},
 

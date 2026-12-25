@@ -108,6 +108,15 @@ export function testExports( { isReadable } ) {
 		const before = await frameOf( owner );
 		await expect.poll( () => read( before , "other" ) ).toEqual( { title: "Changed" } );
 		expect( ( await read( before , "both" ) ).title ).toBe( "Changed too" );
+
+		// With nothing to choose, one press is enough.
+		for ( const { id } of await before.evaluate( () => host.docs.list( "cards" ) ) ) await remove( before , id );
+		await owner.goto( "/_host/apps" );
+		await button( owner , "Import" ).click();
+		await choose( owner , body( owner ) , file );
+		await button( owner , "Import" ).click();
+		await expect( body( owner ) ).toContainText( "Everything is in." );
+		expect( ( await read( await openTest( owner ) , "other" ) ).title ).toBe( "The other one" );
 	} );
 
 	test( "a readable export is a zip file that comes back" , async ( { owner } , info ) => {

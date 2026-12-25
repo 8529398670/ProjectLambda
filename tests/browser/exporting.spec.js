@@ -60,8 +60,9 @@ test( "an upload that was stopped goes on with the same file" , async ( { owner 
 	host.tunnel.meddle = async ( { path } , forward ) => path === "/_host/sealed-bytes" && ++count > 1 ? null : forward();
 	await body( owner ).locator( "input[type=file]" ).setInputFiles( file );
 	await expect.poll( () => count ).toBeGreaterThan( 2 );
-	host.tunnel.meddle = null;
 	await owner.goto( "/_host/apps" );
+	// Only now, or the page before would still have finished it.
+	host.tunnel.meddle = null;
 	await row( owner , "Import: large.export" ).click();
 	const other = info.outputPath( "other.export" );
 	await copyFile( file , other );
