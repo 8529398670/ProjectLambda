@@ -17,6 +17,8 @@ pub fn end_all_others() -> io::Result<()> {
 	no()
 }
 
+pub fn remove_shared() {}
+
 pub fn most_memory() -> u64 {
 	0
 }

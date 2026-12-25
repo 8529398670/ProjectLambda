@@ -20,6 +20,19 @@ pub struct Note {
 	pub changes: Vec<Change> ,
 }
 
+impl Note {
+	/// What was done to the doc, in one word.
+	#[ must_use ]
+	pub fn kind( &self ) -> &'static str {
+		match self.changes.last() {
+			Some( Change::Made ) => "made" ,
+			Some( Change::Deleted ) => "deleted" ,
+			Some( Change::Restored ) => "restored" ,
+			_ => "changed" ,
+		}
+	}
+}
+
 /// One thing that was done to a doc.
 #[ derive( Clone , Debug , PartialEq , Eq ) ]
 pub enum Change {

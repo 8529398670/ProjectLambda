@@ -160,6 +160,24 @@ def fork( given ):
 		count += 1
 
 
+def share( given ):
+	"""Leaves shared memory, semaphores and message queues, which do not end with a process. One of
+	them is given to somebody else."""
+	private , new = 0 , 0o1000
+	memory = LIBC.shmget( private , 1_000_000 , new )
+	LIBC.shmget( 7363 , 1_000_000 , new | 0o666 )
+	about = ctypes.create_string_buffer( 512 )
+	call( "shmctl" , LIBC.shmget( 7363 , 0 , 0 ) , 2 , about )
+	# The user is the second number there.
+	ctypes.c_uint32.from_buffer( about , 4 ).value = 20_999
+	call( "shmctl" , LIBC.shmget( 7363 , 0 , 0 ) , 1 , about )
+	made = [ memory , LIBC.semget( private , 1 , new ) , LIBC.msgget( private , new ) ]
+	# The wall refuses to open this one, but by then the kernel has made it.
+	LIBC.mq_open( b"/left" , os.O_CREAT | os.O_RDWR , 0o600 , None )
+	LIBC.mq_open( b"/left" , os.O_CREAT | os.O_EXCL | os.O_RDWR , 0o600 , None )
+	return [ one >= 0 for one in made ] + [ ctypes.get_errno() == errno.EEXIST ]
+
+
 def wait( given ):
 	with open( "/scratch/marker" , "w" ) as file:
 		file.write( given[ "marker" ] )
@@ -173,5 +191,5 @@ def clean( given ):
 
 
 given = json.load( sys.stdin )[ "input" ]
-does = { one.__name__: one for one in ( look , leave , fill , lock , fork , wait , clean ) }
+does = { one.__name__: one for one in ( look , leave , fill , lock , fork , share , wait , clean ) }
 json.dump( { "result": does[ given[ "do" ] ]( given ) } , sys.stdout )

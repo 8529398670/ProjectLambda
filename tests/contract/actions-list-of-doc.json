@@ -58,6 +58,7 @@
             {
               "collection": "cards",
               "id": "a",
+              "kind": "made",
               "uuid": "*",
               "name": "Milk"
             }

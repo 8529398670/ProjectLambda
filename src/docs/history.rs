@@ -362,21 +362,24 @@ fn show_action(
 		let place = doc_place( collection.id , doc );
 		let Some( meta ) = tx.get::<Meta>( DOC_META , &place )? else { continue };
 		let said = match actions::note( tx , id , one.number )? {
-			Kept::Open( note ) => ( "name" , Note::read( note.as_bytes() )?.name.into() ) ,
+			Kept::Open( note ) => {
+				let note = Note::read( note.as_bytes() )?;
+				vec![ ( "kind" , note.kind().into() ) , ( "name" , note.name.into() ) ]
+			}
 			Kept::Sealed( note ) => {
 				if let Some( permit ) = note.permit {
 					permits.add_id( tx , permit )?;
 				}
-				( "note" , show_note( &one , &note ) )
+				vec![ ( "note" , show_note( &one , &note ) ) ]
 			}
 			Kept::File( _ ) | Kept::Call( _ ) => continue ,
 		};
-		shown.push( Json::object( [
+		let about = [
 			( "collection" , collection.name.as_str().into() ) ,
 			( "id" , meta.id.into() ) ,
 			( "uuid" , doc.into() ) ,
-			said ,
-		] ) );
+		];
+		shown.push( Json::object( about.into_iter().chain( said ) ) );
 	}
 	let undoes = action.undoes.map( |( of , direction )| {
 		Json::object( [ ( "action" , of.into() ) , ( "direction" , show_direction( direction ) ) ] )

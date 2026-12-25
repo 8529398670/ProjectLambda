@@ -80,7 +80,8 @@ if [ "${1:-}" = browser ]; then
 	shift
 	cargo build --locked
 	cd tests/browser
-	npm ci --no-audit --no-fund
+	# Only if something changed, because another run may be using what is there.
+	[ node_modules/.package-lock.json -nt package-lock.json ] || npm ci --no-audit --no-fund
 	npx playwright install chromium firefox webkit
 	use_memory
 	npx playwright test "$@"
@@ -146,3 +147,7 @@ python3 tests/swap.py
 cargo build --locked --bins --examples
 node tests/disk.js
 node tests/retries.js
+node tests/full_disk.js
+node tests/breaking.js
+node tests/closed.js
+node tests/closed.js readable

@@ -2,6 +2,7 @@
 // cannot.
 import { another , callsOf , expect , frameOf , signIn , test } from "./fixtures.js";
 import { get as getFile , newId , openTest , put } from "./files.js";
+import { randomly } from "./random.js";
 import { use } from "./trash.js";
 
 const said = ( page ) => page.locator( "#manage-said .host-message" );
@@ -23,14 +24,6 @@ const stateOf = async ( page , prefix ) => {
 	const { items } = await ask( page , "docs.list" , { collection: "cards" , limit: 500 } );
 	return Object.fromEntries( items.filter( ( { id } ) => id.startsWith( prefix ) ).map( ( { id , data } ) => [ id , data ] ).sort() );
 };
-
-// randomly gives numbers that are the same each time.
-export function randomly( seed ) {
-	return ( below ) => {
-		seed = Math.imul( seed , 1_103_515_245 ) + 12_345 >>> 0;
-		return ( seed >>> 8 ) % below;
-	};
-}
 
 // change makes up one change of one of five docs.
 export function change( random , prefix , state ) {
@@ -107,6 +100,9 @@ export function testUndo( { isReadable } ) {
 		expect( await numbers() ).toEqual( [ 1 , 9 , 1 ] );
 		await press( owner , "redo" );
 		expect( await numbers() ).toEqual( [ 2 , 9 , 2 ] );
+		// The next change has nothing to do with that, and what the page says of it is seen.
+		await use( await frameOf( owner ) , "docs" , "create" , "cards" , { title: "New" } , { id: newId() } );
+		await expect( said( owner ) ).toBeHidden( { timeout: 1000 } );
 	} );
 
 	test( "files are taken back too" , async ( { owner } ) => {

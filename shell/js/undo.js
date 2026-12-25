@@ -38,7 +38,8 @@ const Undo = {
 	},
 
 	say( text , button ) {
-		document.getElementById( "manage-said" ).show( text , button );
+		const said = document.getElementById( "manage-said" );
+		if ( text ) said.show( text , button ); else said.close();
 	},
 
 	other: ( direction ) => direction === "undo" ? "redo" : "undo",
@@ -321,6 +322,8 @@ const Undo = {
 	// note remembers that something was saved here.
 	note( page , action ) {
 		page.undone = [];
+		// What it offers is about something before that, and it would hide what the page says.
+		this.say( "" );
 		if ( !page.done.some( ( one ) => one.action === action ) ) page.done.push( { action } );
 	},
 

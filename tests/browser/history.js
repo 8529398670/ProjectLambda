@@ -3,7 +3,8 @@
 import { callsOf , expect , frameOf , fromMenu , test } from "./fixtures.js";
 import { get as getFile , newId , openTest , put } from "./files.js";
 import { use } from "./trash.js";
-import { ask , change , press , randomly } from "./undo.js";
+import { randomly } from "./random.js";
+import { ask , change , press } from "./undo.js";
 
 const said = ( page ) => page.locator( "#manage-said .host-message" );
 const panel = ( page ) => page.locator( "#history dialog" );
@@ -99,6 +100,11 @@ export function testHistory() {
 
 		await open( owner );
 		await expect( panel( owner ).locator( ".shell-row strong" ).first() ).toHaveText( "Bread" );
+		// What was done is there in a word, unless the page has said it.
+		const rows = panel( owner ).locator( ".shell-row" );
+		await expect( rows.nth( 0 ) ).toContainText( "deleted" );
+		await expect( rows.nth( 1 ) ).toContainText( "added" );
+		await expect( rows.nth( 2 ) ).toContainText( "changed" );
 		await owner.keyboard.press( "Escape" );
 		frame = await look( owner , "Bread" );
 		// The last one is that the doc was deleted.

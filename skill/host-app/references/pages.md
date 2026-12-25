@@ -109,6 +109,7 @@ A new doc with a file is made first, and the file after it. If the file fails, s
 The bar has Undo and Redo, and the keys work everywhere. The host keeps what every change did, so a page needs no code for it, and never asks "are you sure" before it deletes something. After an undo the page is loaded again at the same view, with its scroll position and focus.
 
 - **Several changes that are one step for the person** go into one `batch`. If they cannot, use `await host.group( "Move all cards" , async () => { … } )`. The text is what the message says after an undo. Changes of the same field within 2 seconds are one step already.
+- **A field that is saved by itself** does so a moment after the typing, on `input`, as the notes of the example do. `change` comes only when the field is left, and not before a reload.
 - **Without loading again**: `host.onChange( ( docs ) => { … } )` is told which docs an undo changed, as `{ collection , id , deleted }` and for a file also `file`. Read those again and draw them. Use it for a page that takes long to load, or in which someone types for a long time.
 - **Buttons of your own**: `host.undo()` and `host.redo()`. They give whether anything was undone.
 - **Something that is only on the screen**, such as a selection, can be a step too: `host.steps.add( { label , undo , redo } )` with two functions.
@@ -166,10 +167,10 @@ Elements from `pieces.js` that work with the keyboard, by touch and with a scree
 | Element | How it is written | What the script does |
 | --- | --- | --- |
 | `<host-dialog>` | A heading, which is its name, and what is in it. A button with `data-close="yes"` closes it with that | `await dialog.show()` gives what it was closed with, or nothing for Escape. `close( answer )`, `isOpen` |
-| `<host-panel>` | The same, at the side and full width on a phone. It has its own Close | `panel.show( "/card/7" )` gives it an address: closing it goes back, and Back closes it. At the start, and in `host.on( "view" , … )`, the page shows it for the view that is open |
+| `<host-panel>` | The same, at the side and full width on a phone. It has its own Close | `panel.show( "/card/7" )` gives it an address: closing it goes back, and Back closes it. At the start, and in `host.on( "view" , … )`, the page shows it for the view that is open. That event is only for Back and Forward, and not for what the page does itself with `show`, `close` or `host.go`, so fill the panel before `show`. `show` gives what the panel was closed with, as in a dialog |
 | `<host-menu>` | First the button, then a `<div>` with the buttons and links | It sends `open` before it opens, to fill the list then |
 | `<host-tabs aria-label="…">` | First a `<div>` with the buttons, then one element for each | `change` with `event.detail`, the number of the tab, and `tabs.at` |
-| `<host-list aria-label="…">` | Its children are the items. `group` lets them go to other lists with the same one, `across` is for items beside each other, and with `disabled` nothing can be moved for now, such as during a search. A `<div data-fixed>` stays, such as one with the button to add an item. The menu for moving goes into the element with `data-move`, or at the end of the item. `data-name` is the name of an item that is said | `move` with `{ item , from , to , before }`. Save it there. `preventDefault()` leaves the item where it was |
+| `<host-list aria-label="…">` | Its children are the items. `group` lets them go to other lists with the same one, `across` is for items beside each other, and with `disabled` nothing can be moved for now, such as during a search. A `<div data-fixed>` stays, such as one with the button to add an item. The menu for moving goes into the element with `data-move`, or at the end of the item. `data-name` is the name of an item that is said | `move`, with `{ item , from , to , before }` in `event.detail`. All four are elements: the child that moved, the two lists, and the item that it goes in front of, or null for the end. So give each child a `data-id` of your own. Save it there. `preventDefault()` leaves the item where it was |
 | `<host-field>` | A `<label>`, one input, select, textarea or `<host-date>`, and a `<div data-help>` if wanted. No `for` and no IDs | `field.error = "…"`, and `""` when it is right |
 | `<host-date kind="datetime">` | `kind` is `date`, `time` or `datetime` | `value` as in RFC 3339, or null, and the usual `change` |
 | `<host-file collection="videos" doc="…" multiple accept="image/*">` | Nothing in it | `done` with what the host knows of the file. `place.send = async ( file , { onProgress , signal } ) => …` does something else with it |
@@ -196,8 +197,8 @@ Text in a button that changes by itself, such as a progress, goes into a `span` 
 
 `--host-accent` and `--host-second` are never the color of a text or an icon, because they can be too close to what is behind them. What is drawn in a canvas takes the colors from `host.theme.colors`, and draws again in `host.onTheme( work )`.
 
-- **From 320 pixels wide**, with nothing that scrolls sideways. Give long words `overflow-wrap: anywhere`, and flex children `min-width: 0`.
+- **From 320 pixels wide**, with nothing that scrolls sideways. Give long words `overflow-wrap: anywhere`, and flex children `min-width: 0`. A `.btn` with a text that people write also needs `white-space: normal`.
 - **On a touch screen** what is pressed is at least 44 pixels high and wide, and text in a field at least 16 pixels, or an iPhone zooms in.
-- **Text at twice its size** still fits, and zooming is never blocked.
+- **Text at twice its size** still fits, and zooming is never blocked. A row with a name and a few buttons has no room for that on a small phone, so let it wrap: `flex-wrap: wrap` for the row and `flex: 1 1 8rem` for the name. `<host-list>` adds one more button to each item.
 - **Every field has a `<label>`**, every button a text or an `aria-label`, and what appears by itself has `role="status"`, or `role="alert"` for an error. What changed elsewhere on the screen is said with `host.announce( text )`.
 - **Works with the keyboard alone**, and what can be dragged can also be moved with a button.

@@ -23,6 +23,8 @@ Both files are in `ProjectLambda/tests/browser/`, and `tests/notes.js` in the ex
 - **Docs for a test**: `frame.evaluate( async () => { … } )` can use `host` as the page does. All tests of a file can share a host, so begin with none, as `openNotes` does.
 - **A doc with a file**: make the Blob in there, such as with a canvas and `convertToBlob`, and use `host.files.put`. Give the picture strong colors, so that you can see in the pictures whether it is shown.
 - **Choosing a file**: `frame.locator( "input[type=file]" ).setInputFiles( path )`.
+- **After an undo** the page is loaded again, so the frame from before is gone: call `appFrameOf( page )` again. The buttons are `page.locator( "#bar-undo" )` and `#bar-redo`. The message about it has a button with the same name.
+- **Moving an item** of a `<host-list>`: `frame.getByRole( "button" , { name: "Move Milk" } )` opens its menu, with “Move up”, “Move down” and the other lists.
 - **A download**: `const download = page.waitForEvent( "download" )` before the press, then `await ( await download ).path()`.
 - **A job** takes a moment to start. Give the first `expect` after it 45 seconds.
 - **The time limit of a test is a minute**, also for a click on something that never comes.

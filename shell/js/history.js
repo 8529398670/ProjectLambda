@@ -12,6 +12,9 @@ const Past = {
 	// What the host is asked for as it was.
 	AT: new Set( [ "files.list" , "files.details" , "files.read" ] ),
 
+	// What can have been done to a doc besides changing it.
+	KINDS: new Set( [ "made" , "deleted" , "restored" ] ),
+
 	// What the panel lists: { page , filter , items , next }.
 	list: null,
 	// What the page shows: { base , instance , action , at , what , list , states }. It stays
@@ -107,6 +110,8 @@ const Past = {
 					if ( !known ) return;
 					const [ said ] = await copy.openNotes( known , [ doc.note ] , permitOf );
 					doc.name = said.name;
+					const { kind } = said.changes.at( -1 ) ?? {};
+					doc.kind = this.KINDS.has( kind ) ? kind : "changed";
 					item.label ??= said.label ?? null;
 				} ) );
 			} catch ( error ) {
@@ -159,7 +164,9 @@ const Past = {
 			can_visit && this.button( Text.get( "history.look" ) , () => this.visit( list , item ) , what ),
 			doc && doc_count === 1 && !list.filter.doc && this.button( Text.get( "history.only" ) , () => again( { doc } ) , what ),
 		];
-		return Build.row( { icon: item.back_to || item.undoes ? "arrow-counterclockwise" : "clock-history" , name: what , details: [ this.from( item ) , is_undone && Text.get( "history.is_undone" ) ] , buttons } );
+		// What it says already, or what is about more than that, needs no word for it.
+		const kind = doc?.kind && doc_count === 1 && !item.label && !item.undoes && !item.back_to && Text.get( `history.was_${doc.kind}` );
+		return Build.row( { icon: item.back_to || item.undoes ? "arrow-counterclockwise" : "clock-history" , name: what , details: [ kind , this.from( item ) , is_undone && Text.get( "history.is_undone" ) ] , buttons } );
 	},
 
 	// How it was.

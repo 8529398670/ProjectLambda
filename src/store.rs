@@ -1,7 +1,7 @@
 //! The host's databases. Every value in them is sealed for its own place, so a
 //! copied file shows only bucket names and UUIDs.
 
-use std::fs::{ self , DirBuilder , File , OpenOptions };
+use std::fs::{ self , DirBuilder , OpenOptions };
 use std::io;
 use std::ops::{ Bound , Deref };
 use std::os::unix::fs::{ DirBuilderExt as _ , OpenOptionsExt as _ };
@@ -12,13 +12,15 @@ use std::time::{ Duration , Instant };
 
 use anyhow::{ Context as _ , Result , anyhow , ensure };
 use redb::{
-	DatabaseError , ReadTransaction , ReadableDatabase as _ , ReadableTable , TableDefinition ,
-	WriteTransaction ,
+	CommitError , DatabaseError , ReadTransaction , ReadableDatabase as _ , ReadableTable ,
+	StorageError , TableDefinition , TableError , TransactionError , WriteTransaction ,
 };
 use serde::Serialize;
 use serde::de::{ DeserializeOwned , IgnoredAny };
 
+use crate::disk::sync_folder;
 use crate::encryption::{ HostKeys , InstanceKeys , RecordKey , Uuid , open_record , seal_record };
+use crate::log;
 use crate::room::{ Asker , Turn , Turns };
 
 /// One group of records in a database.
@@ -229,6 +231,9 @@ pub const HOST_FILE: &str = "host.db";
 /// It is in the data folder while databases of an old and a new `secret.key` are there.
 pub const MARKER: &str = "new-key";
 
+/// How long to wait for those who still read a file that failed.
+const LET_GO: Duration = Duration::from_millis( 200 );
+
 /// How much of a database is kept in memory, at most.
 const CACHE: usize = 16 * 1024 * 1024;
 
@@ -249,8 +254,9 @@ pub struct Database {
 	path: PathBuf ,
 	buckets: Vec<Bucket> ,
 	/// Another one takes its place when it is made smaller. Whoever reads the old one then
-	/// keeps it until they are done.
-	file: RwLock<Arc<redb::Database>> ,
+	/// keeps it until they are done. There is none after an error of the disk, because redb
+	/// then refuses everything until the file is opened again.
+	file: RwLock<Option<Arc<redb::Database>>> ,
 	/// Held by whoever writes, so that nothing is written to a file that is being replaced.
 	writing: Mutex<()> ,
 	key: RecordKey ,
@@ -326,7 +332,7 @@ impl Database {
 			let database = Self {
 				path: path.to_owned() ,
 				buckets: buckets.to_vec() ,
-				file: RwLock::new( Arc::new( file ) ) ,
+				file: RwLock::new( Some( Arc::new( file ) ) ) ,
 				writing: Mutex::default() ,
 				key: key.clone() ,
 				turns: Turns::new( 1 ) ,
@@ -371,7 +377,7 @@ impl Database {
 	///
 	/// Those of the disk.
 	pub( crate ) fn check_all( &self , mut wrong: impl FnMut( Bucket , &[ u8 ] ) ) -> Result<u64> {
-		let tx = self.file().begin_read()?;
+		let tx = self.file()?.begin_read()?;
 		let mut count = 0;
 		for bucket in &self.buckets {
 			for entry in tx.open_table( bucket.table() )?.iter()? {
@@ -394,8 +400,9 @@ impl Database {
 	///
 	/// Those of `work`, and those of the disk.
 	pub fn view<T>( &self , work: impl FnOnce( &Tx ) -> Result<T> ) -> Result<T> {
-		let file = self.file();
-		work( &Tx { inner: Inner::Read( file.begin_read()? ) , key: self.key.clone() } )
+		self.mending( |file| {
+			work( &Tx { inner: Inner::Read( file.begin_read()? ) , key: self.key.clone() } )
+		} )
 	}
 
 	/// Waits until nobody else saves docs, which can take a while. There is no turn if it takes
@@ -413,16 +420,32 @@ impl Database {
 	/// Those of `work`, and those of the disk.
 	pub fn update<T>( &self , work: impl FnOnce( &WriteTx ) -> Result<T> ) -> Result<T> {
 		let _writing = self.writing();
-		let tx = WriteTx( Tx {
-			inner: Inner::Write( self.file().begin_write()?.into() ) ,
-			key: self.key.clone() ,
-		} );
-		let result = work( &tx )?;
-		// Without the commit, dropping it undoes everything.
-		if let Inner::Write( tx ) = tx.0.inner {
-			tx.commit()?;
+		self.mending( |file| {
+			let tx = WriteTx( Tx {
+				inner: Inner::Write( file.begin_write()?.into() ) ,
+				key: self.key.clone() ,
+			} );
+			let result = work( &tx )?;
+			// Without the commit, dropping it undoes everything.
+			if let Inner::Write( tx ) = tx.0.inner {
+				tx.commit()?;
+			}
+			Ok( result )
+		} )
+	}
+
+	/// Uses the open file, and lets go of it if the disk failed. The next one to use the
+	/// database opens it again, with all that was saved.
+	fn mending<T>( &self , work: impl FnOnce( &redb::Database ) -> Result<T> ) -> Result<T> {
+		let file = self.file()?;
+		let done = work( &file );
+		if done.as_ref().is_err_and( is_of_disk ) {
+			let mut now = self.file.write().unwrap_or_else( PoisonError::into_inner );
+			if now.take_if( |now| Arc::ptr_eq( now , &file ) ).is_some() {
+				log!( "[error] the disk failed. {} is opened again" , self.path.display() );
+			}
 		}
-		Ok( result )
+		done
 	}
 }
 
@@ -490,7 +513,7 @@ pub fn at_one_moment<T>(
 		}
 	};
 	let open = |database: &&Database| {
-		let file = database.file();
+		let file = database.file()?;
 		let tx = Tx { inner: Inner::Read( file.begin_read()? ) , key: database.key.clone() };
 		Ok( Snapshot { tx , buckets: database.buckets.clone() , _file: file } )
 	};
@@ -507,7 +530,7 @@ impl Database {
 	/// Those of the disk.
 	pub fn remember( &self ) -> Result<()> {
 		let _writing = self.writing();
-		let tx = self.file().begin_write()?;
+		let tx = self.file()?.begin_write()?;
 		tx.persistent_savepoint()?;
 		Ok( tx.commit()? )
 	}
@@ -519,7 +542,7 @@ impl Database {
 	/// Those of the disk.
 	pub fn is_remembered( &self ) -> Result<bool> {
 		let _writing = self.writing();
-		let tx = self.file().begin_write()?;
+		let tx = self.file()?.begin_write()?;
 		let is_remembered = tx.list_persistent_savepoints()?.next().is_some();
 		tx.abort()?;
 		Ok( is_remembered )
@@ -531,7 +554,7 @@ impl Database {
 	///
 	/// Those of the disk.
 	pub fn undo( &self ) -> Result<bool> {
-		let ( _writing , file ) = ( self.writing() , self.file() );
+		let ( _writing , file ) = ( self.writing() , self.file()? );
 		let mut tx = file.begin_write()?;
 		let saved: Vec<_> = tx.list_persistent_savepoints()?.collect();
 		let Some( first ) = saved.iter().min() else { return Ok( false ) };
@@ -585,7 +608,7 @@ impl Database {
 	/// Those of the disk. Then everything is as it was.
 	pub fn shrink( &self , least: u64 ) -> Result<u64> {
 		let _writing = self.writing();
-		let ( file , before ) = ( self.file() , fs::metadata( &self.path )?.len() );
+		let ( file , before ) = ( self.file()? , fs::metadata( &self.path )?.len() );
 		if before < least {
 			return Ok( 0 );
 		}
@@ -599,7 +622,7 @@ impl Database {
 			return Ok( 0 );
 		}
 		let new_path = smaller( &self.path );
-		let copy = || -> Result<redb::Database> {
+		let copy = || -> Result<Option<redb::Database>> {
 			let new = make_file( &new_path )?;
 			let ( from , to ) = ( file.begin_read()? , new.begin_write()? );
 			for bucket in &self.buckets {
@@ -611,25 +634,45 @@ impl Database {
 				}
 			}
 			to.commit()?;
-			if fs::metadata( &new_path )?.len() < before {
-				fs::rename( &new_path , &self.path )?;
-				File::open( self.path.parent().context( "it has no folder" )? )?.sync_all()?;
+			if fs::metadata( &new_path )?.len() >= before {
+				return Ok( None );
 			}
-			Ok( new )
+			fs::rename( &new_path , &self.path )?;
+			Ok( Some( new ) )
 		};
 		let new = match copy() {
-			Ok( new ) if !new_path.exists() => new ,
-			failed => {
+			Ok( Some( new ) ) => new ,
+			other => {
 				let _ = fs::remove_file( &new_path );
-				return failed.map( |_| 0 );
+				return other.map( |_| 0 );
 			}
 		};
-		*self.file.write().unwrap_or_else( PoisonError::into_inner ) = Arc::new( new );
+		// From the rename on, the old file has no name any more. Whatever fails after it, nothing
+		// may be written there.
+		*self.file.write().unwrap_or_else( PoisonError::into_inner ) = Some( Arc::new( new ) );
+		sync_folder( &self.path )?;
 		Ok( before.saturating_sub( fs::metadata( &self.path )?.len() ) )
 	}
 
-	fn file( &self ) -> Arc<redb::Database> {
-		Arc::clone( &self.file.read().unwrap_or_else( PoisonError::into_inner ) )
+	fn file( &self ) -> Result<Arc<redb::Database>> {
+		if let Some( file ) = &*self.file.read().unwrap_or_else( PoisonError::into_inner ) {
+			return Ok( Arc::clone( file ) );
+		}
+		let mut file = self.file.write().unwrap_or_else( PoisonError::into_inner );
+		if let Some( file ) = &*file {
+			return Ok( Arc::clone( file ) );
+		}
+		// Whoever still reads the old one has it locked.
+		let started = Instant::now();
+		let new = loop {
+			match open_file( &self.path ) {
+				Err( DatabaseError::DatabaseAlreadyOpen ) if started.elapsed() < LET_GO => {
+					thread::sleep( Duration::from_millis( 5 ) );
+				}
+				other => break other.with_context( || self.path.display().to_string() )? ,
+			}
+		};
+		Ok( Arc::clone( file.insert( Arc::new( new ) ) ) )
 	}
 
 	fn writing( &self ) -> MutexGuard<'_ , ()> {
@@ -657,12 +700,35 @@ pub( crate ) fn smaller( path: &Path ) -> PathBuf {
 /// Opens a file, which only this user can read, and makes it if there is none.
 fn make_file( path: &Path ) -> Result<redb::Database> {
 	OpenOptions::new().append( true ).create( true ).mode( 0o600 ).open( path )?;
-	match redb::Builder::new().set_cache_size( CACHE ).create( path ) {
+	match open_file( path ) {
 		Err( DatabaseError::DatabaseAlreadyOpen ) => {
 			Err( anyhow!( "another host is already using it" ) )
 		}
 		other => Ok( other? ) ,
 	}
+}
+
+fn open_file( path: &Path ) -> Result<redb::Database , DatabaseError> {
+	redb::Builder::new().set_cache_size( CACHE ).create( path )
+}
+
+/// Whether redb met an error of the disk. After one, it refuses everything.
+fn is_of_disk( error: &anyhow::Error ) -> bool {
+	let is_one =
+		|error: &StorageError| matches!( error , StorageError::Io( _ ) | StorageError::PreviousIo );
+	error.chain().any( |error| {
+		if let Some( error ) = error.downcast_ref::<StorageError>() {
+			is_one( error )
+		} else if let Some( TableError::Storage( error ) ) = error.downcast_ref() {
+			is_one( error )
+		} else if let Some( TransactionError::Storage( error ) ) = error.downcast_ref() {
+			is_one( error )
+		} else if let Some( CommitError::Storage( error ) ) = error.downcast_ref() {
+			is_one( error )
+		} else {
+			false
+		}
+	} )
 }
 
 enum Inner {

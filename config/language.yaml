@@ -42,6 +42,10 @@ history:
   redid: "Done again: {what}"
   went_back: "Went back to {time}"
   is_undone: undone since
+  was_made: added
+  was_changed: changed
+  was_deleted: deleted
+  was_restored: brought back
   from: "{time} · {browser}"
   look: Show how it was
   only: Only this

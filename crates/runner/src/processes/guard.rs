@@ -22,7 +22,7 @@ use anyhow::{ Context as _ , Result , bail , ensure };
 use link::frame::{ self , Kind };
 use link::program::{ feed , pass_on , send , variables , wait_for };
 use link::{ Ended , PLAIN_OUTSIDE_PORT , Settings };
-use rustix::fs::{ Dir , Mode , OFlags , openat };
+use rustix::fs::{ AtFlags , Dir , Mode , OFlags , openat , unlinkat };
 use rustix::io::Errno;
 use rustix::process::{ Pid , Resource , Rlimit , WaitOptions , getrlimit , setrlimit , umask , wait };
 
@@ -43,6 +43,8 @@ const LONGEST_END: Duration = Duration::from_secs( 5 );
 /// The folders that a lambda can write to. Those in memory in a virtual machine, and the disk.
 const TEMPORARY: [ &str; 2 ] = [ "/tmp" , "/dev/shm" ];
 const SCRATCH: &str = "/scratch";
+/// Where the kernel shows the message queues that have a name. A lambda can make some without it.
+const QUEUES: &str = "/dev/mqueue";
 
 /// Goes into the tree and becomes the user with this number there, for good.
 fn enter( tree: &Path , slot: u32 ) -> Result<u32> {
@@ -201,7 +203,8 @@ fn used( folders: &[ &str ] ) -> Option<u64> {
 	Some( bytes )
 }
 
-/// Ends what is left of a sandbox and empties the folders of its user.
+/// Ends what is left of a sandbox, empties the folders of its user, and removes what that shared in
+/// memory.
 ///
 /// # Errors
 ///
@@ -210,6 +213,7 @@ pub fn sweep( words: &[ &str ] ) -> Result<()> {
 	let [ tree , slot ] = words else { bail!( "the sweeper needs a folder and a number" ) };
 	// There is none of it in the tree.
 	let processes = File::open( "/proc" )?;
+	let queues = File::open( QUEUES );
 	let user = enter( Path::new( tree ) , slot.parse()? )?;
 	let began = Instant::now();
 	loop {
@@ -219,6 +223,14 @@ pub fn sweep( words: &[ &str ] ) -> Result<()> {
 		}
 		ensure!( began.elapsed() < LONGEST_END , "its processes do not end" );
 		sleep( Duration::from_millis( 1 ) );
+	}
+	// Nobody is there any more who could make another one.
+	system::remove_shared();
+	if let Ok( queues ) = queues {
+		for entry in Dir::read_from( &queues )? {
+			// Those of others stay, because the kernel refuses that.
+			let _ = unlinkat( &queues , entry?.file_name() , AtFlags::empty() );
+		}
 	}
 	for folder in TEMPORARY.iter().chain( [ &SCRATCH ] ).map( Path::new ) {
 		// One that was only half made does not have all of them, and one without a scratch disk

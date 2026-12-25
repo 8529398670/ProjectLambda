@@ -60,7 +60,10 @@ a:hover,
 	color: var(--host-danger) !important;
 }
 
-:focus-visible {
+/* Bootstrap takes the outline away from its buttons, and has nothing in its place for a plain one. */
+:focus-visible,
+.btn:focus-visible,
+.form-check-input:focus-visible {
 	outline: 3px solid var(--host-link);
 	outline-offset: 2px;
 }

@@ -17,7 +17,7 @@ use crate::activity::{ self , By };
 use crate::alerts;
 use crate::backup::keys;
 use crate::config::Settings;
-use crate::disk::{ write_new , write_over };
+use crate::disk::{ sync_folder , write_new , write_over };
 use crate::docs;
 use crate::encryption::{ HostKeys , Key };
 use crate::people;
@@ -186,8 +186,4 @@ fn own_as( path: &Path , new: &Path ) -> io::Result<()> {
 		chown( new , Some( as_it_was.uid() ) , Some( as_it_was.gid() ) )?;
 	}
 	Ok( () )
-}
-
-fn sync_folder( path: &Path ) -> Result<()> {
-	Ok( File::open( path.parent().context( "it has no folder" )? )?.sync_all()? )
 }

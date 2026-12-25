@@ -3,7 +3,7 @@
 mod space;
 mod used;
 
-use std::fs::{ self , OpenOptions };
+use std::fs::{ self , File , OpenOptions };
 use std::io::{ self , Write as _ };
 use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::Path;
@@ -44,8 +44,20 @@ fn write( path: &Path , content: &[ u8 ] , put: impl FnOnce( &Path ) -> io::Resu
 		put( &draft )
 	};
 	let written = write();
-	match fs::remove_file( &draft ) {
+	let left = match fs::remove_file( &draft ) {
 		Err( error ) if error.kind() != io::ErrorKind::NotFound => written.and( Err( error ) ) ,
 		_ => written ,
-	}
+	};
+	// Without this a power cut can take the name back, although whoever asked for the file goes
+	// on as if it were there.
+	left.and_then( |()| sync_folder( path ) )
+}
+
+/// Waits until the disk has the names in the folder of a file.
+///
+/// # Errors
+///
+/// Those of the disk.
+pub fn sync_folder( path: &Path ) -> io::Result<()> {
+	File::open( path.parent().ok_or( io::ErrorKind::InvalidInput )? )?.sync_all()
 }

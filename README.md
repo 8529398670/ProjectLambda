@@ -24,7 +24,7 @@ docker run -d --name todo --stop-timeout 45 -p 127.0.0.1:7363:7363 \
 docker exec todo host owner-link
 ```
 
-The first screen can take in an export with its docs. A newer file with the same volume brings a newer version of the app. The volume has everything, also the key that opens it, so whoever has a copy of it can read what the host can read. On a machine without `/dev/kvm`, leave out `--device` and write `runner: processes` in `config.yaml`. Then each lambda has a user and a folder of its own in place of a virtual machine, which keeps it less apart from the rest. The Host screen says how.
+The first screen can take in an export with its docs. A newer file with the same volume brings a newer version of the app. The volume has everything, also the key that opens it, so whoever has a copy of it can read what the host can read. On a machine without `/dev/kvm`, leave out `--device` and write `runner: processes` in `config.yaml`. Then each lambda has a user and a folder of its own in place of a virtual machine, which keeps it less apart from the rest: it can also reach sites that its `allowed_hosts` leaves out. The Host screen lists what else is weaker.
 
 With `docker/pack.sh <app> --portal`, ProjectPortal can show the app, check it and sign the owner in. The Host screen of the packed app has a button that makes a key for that, and so does `docker exec todo host portal-connect [--days 90] [--sign-me-in]`. The key opens no docs, and making another one ends the one before. Without `--portal`, nothing of this is in the file.
 

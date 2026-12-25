@@ -222,14 +222,20 @@ def users():
 	return [ int( line.split()[ 0 ] ) for line in lines ]
 
 
+def shared():
+	"""The shared memory, semaphores and message queues there."""
+	script = "tail -q -n +2 /proc/sysvipc/shm /proc/sysvipc/sem /proc/sysvipc/msg; ls /dev/mqueue"
+	return as_root( "sh" , "-c" , script )
+
+
 def nothing_left( what ):
-	"""No process of a lambda or a guard, and no tree of files."""
+	"""No process of a lambda or a guard, no tree of files, and nothing in memory."""
 	for _ in range( 100 ):
-		left = [ user for user in users() if user >= 20_000 ] , as_root( "ls" , "/app/data/roots/run" )
-		if left == ( [] , "" ):
+		left = [ user for user in users() if user >= 20_000 ] , as_root( "ls" , "/app/data/roots/run" ) , shared()
+		if left == ( [] , "" , "" ):
 			break
 		time.sleep( 0.1 )
-	return check( f"nothing is left after {what}" , left , ( [] , "" ) )
+	return check( f"nothing is left after {what}" , left , ( [] , "" , "" ) )
 
 
 def image_sum():
@@ -262,6 +268,8 @@ def try_to_get_out( app ):
 	good.append( check( "it leaves processes" , app.call( "pry" , do="leave" ) , "left" ) )
 	good.append( nothing_left( "that" ) )
 	good.append( check( "it starts as many as it can" , app.call( "pry" , do="fork" ) , True ) )
+	good.append( nothing_left( "that" ) )
+	good.append( check( "it shares memory" , app.call( "pry" , do="share" ) , [ True ] * 4 ) )
 	good.append( nothing_left( "that" ) )
 	for folder in ( "/tmp" , "/dev/shm" , "/scratch" ):
 		error = app.call( "pry" , "error" , do="fill" , folder=folder )

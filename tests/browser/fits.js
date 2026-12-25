@@ -35,7 +35,9 @@ function problemsIn( { touch , also , column , scrolls , menu , large = false } 
 		// Text that gets larger while a menu is open can push its column out, and the menu with it.
 		const [ least , most ] = large ? [ Math.min( 0 , limit.left ) , Math.max( wide , limit.right ) ] : [ 0 , wide ];
 		if ( element.closest( menu ) && ( box.left < least || box.right > most ) ) problems.push( `${name} is outside the window, ${box.left} to ${box.right}` );
-		if ( !element.matches( "input, textarea, canvas" ) && element.scrollWidth > element.clientWidth + 1 && element.clientWidth ) problems.push( `${name} is cut off` );
+		// While what is in it is out of sight and not drawn, Safari still gives the width from before.
+		const isDrawn = element.firstElementChild?.checkVisibility( { contentVisibilityAuto: true } ) ?? true;
+		if ( isDrawn && !element.matches( "input, textarea, canvas" ) && element.scrollWidth > element.clientWidth + 1 && element.clientWidth ) problems.push( `${name} is cut off` );
 		if ( !element.matches( "a, button, summary, input, select, textarea" ) ) continue;
 		if ( large ) continue;
 		if ( touch && element.matches( "input:not([type=checkbox]), select, textarea" ) && parseFloat( getComputedStyle( element ).fontSize ) < 16 ) problems.push( `${name} makes an iPhone zoom in` );
@@ -62,6 +64,44 @@ function movesIn() {
 		if ( long && element.checkVisibility() ) moves.push( `${element.tagName.toLowerCase()} ${element.id || element.className} moves` );
 	}
 	return moves;
+}
+
+// ringsIn gives what does not show that it has the focus, or is cut off so that this cannot be seen
+// all around it.
+function ringsIn() {
+	const problems = [];
+	const within = [ ...document.querySelectorAll( "dialog[open]" ) ].at( -1 ) ?? document;
+	// A menu closes when the focus goes elsewhere.
+	if ( document.querySelector( "[role=menu]:not([hidden])" )?.checkVisibility() ) return problems;
+	const before = document.activeElement;
+	for ( const element of within.querySelectorAll( "a[href], button, summary, input, select, textarea, [tabindex='0']" ) ) {
+		if ( element.disabled || element.tabIndex < 0 || !element.checkVisibility() ) continue;
+		element.focus( { focusVisible: true , preventScroll: true } );
+		if ( document.activeElement !== element ) continue;
+		const name = `${element.tagName.toLowerCase()} ${element.id || element.className} "${( element.getAttribute( "aria-label" ) ?? element.textContent ).trim().slice( 0 , 30 )}"`;
+		const style = getComputedStyle( element );
+		const hasOutline = style.outlineStyle !== "none" && parseFloat( style.outlineWidth ) > 0;
+		if ( !hasOutline && style.boxShadow === "none" ) problems.push( `${name} does not show the focus` );
+		if ( !hasOutline ) continue;
+		// So much of it has to be there on each side. The rest can be under an edge.
+		const grows = parseFloat( style.outlineOffset ) + 1.5;
+		const box = element.getBoundingClientRect();
+		for ( let around = element.parentElement; around; around = around.parentElement ) {
+			const { overflowX , overflowY , contentVisibility , display } = getComputedStyle( around );
+			if ( display === "contents" || overflowX === "visible" && overflowY === "visible" && contentVisibility !== "auto" ) continue;
+			const edge = around.getBoundingClientRect();
+			const [ left , top ] = [ edge.left + around.clientLeft - around.scrollLeft , edge.top + around.clientTop - around.scrollTop ];
+			const [ right , bottom ] = [ left + around.scrollWidth , top + around.scrollHeight ];
+			if ( box.left - grows < left - 0.5 || box.top - grows < top - 0.5 || box.right + grows > right + 0.5 || box.bottom + grows > bottom + 0.5 ) {
+				problems.push( `${name} has its ring cut off by ${around.tagName.toLowerCase()} ${around.id || around.className}` );
+				break;
+			}
+			// It scrolls until all of it is there, so what is around that cuts off nothing.
+			if ( around.scrollHeight > around.clientHeight + 1 && overflowY !== "hidden" ) break;
+		}
+	}
+	if ( before?.isConnected ) before.focus( { preventScroll: true } ); else document.activeElement?.blur();
+	return problems;
 }
 
 const axe = readFile( createRequire( import.meta.url ).resolve( "axe-core/axe.min.js" ) , "utf8" );
@@ -107,6 +147,11 @@ export const checkOf = ( page , info , touch , special = {} ) => async ( screen 
 	await page.emulateMedia( { reducedMotion: "reduce" } );
 	await each( ", with less movement" , ( frame ) => frame.evaluate( movesIn ) );
 	await each( ", for everyone" , ( frame ) => barriersIn( frame ) );
+	if ( !touch ) {
+		// Only after a key does a browser show it for everything.
+		await page.keyboard.press( "Shift" );
+		await each( ", with the focus" , ( frame ) => frame.evaluate( ringsIn ) );
+	}
 	// The colors are the same at every size.
 	if ( !touch ) await inEveryTheme( page , ( theme ) => each( `, colors of ${theme}` , ( frame ) => barriersIn( frame , true ) ) );
 	await page.emulateMedia( { reducedMotion: null } );

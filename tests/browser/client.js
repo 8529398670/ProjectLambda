@@ -130,6 +130,13 @@ export class Client {
 		return result;
 	}
 
+	// raw asks the host itself, and gives what it says before anything is opened here.
+	async raw( page , verb , input ) {
+		const { result , error } = await this.Page.send( page , { verb , input } );
+		if ( error ) throw new Error( `${verb}: ${error.code}: ${error.message}` );
+		return result;
+	}
+
 	async signIn( address ) {
 		const { Transport , Device , Connection } = this;
 		const parts = new URLSearchParams( address.trim().split( "#" )[ 1 ] );

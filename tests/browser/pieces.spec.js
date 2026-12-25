@@ -84,6 +84,11 @@ test( "a dialog keeps the focus, closes with Escape and gives the focus back" , 
 	await expect( frame.getByRole( "heading" , { name: "Rename" } ) ).toBeFocused();
 	await owner.keyboard.press( "Tab" );
 	await expect( frame.getByRole( "button" , { name: "Yes" } ) ).toBeFocused();
+	// Tab goes round in it, and never out of it.
+	for ( const key of [ "Tab" , "Tab" , "Shift+Tab" , "Shift+Tab" ] ) {
+		await owner.keyboard.press( key );
+		await expect( frame.getByRole( "button" , { name: "Yes" } ) , key ).toBeFocused();
+	}
 	await owner.keyboard.press( "Enter" );
 	expect( await answer ).toBe( "yes" );
 	await expect( frame.locator( "#from" ) ).toBeFocused();
