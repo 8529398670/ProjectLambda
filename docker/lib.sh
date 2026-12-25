@@ -34,6 +34,17 @@ run_once() {
 		"${options[@]}" "$image:next" "$@"
 }
 
+# Whether the host in a container knows a command. Older ones know fewer.
+knows() { # <container> <command>
+	local all
+	all="$( docker exec "$1" /app/host help 2>/dev/null || true )"
+	[[ "$all" = *"$2"* ]]
+}
+
+is_there() { # <container>
+	[ -n "$( inspect '{{.Id}}' "$1" )" ]
+}
+
 # Runs a shell command as root, with only what is mounted.
 #
 #   as_root <docker options> <image> -c <command> sh <its arguments>
@@ -96,11 +107,11 @@ build_runner() { # <target> <folder with the parts> <tag> <commit>
 # Starts a runner. It has no network, no settings and no key, and it is the first to
 # go when the machine runs out of memory.
 #
-#   start_runner <name> <image> <the data folder> <memory in bytes> <processors>
+#   start_runner <name> <image> <the data folder> <memory in bytes> <processors> [when it restarts]
 start_runner() {
 	docker run --detach \
 		--name "$1" \
-		--restart unless-stopped \
+		--restart "${6:-unless-stopped}" \
 		--stop-timeout 45 \
 		--init \
 		--network none \

@@ -20,7 +20,7 @@ use projectlambda::attached::{ self , Attached };
 use projectlambda::backup::keys::Saved;
 use projectlambda::backup::{ Backups , Next };
 use projectlambda::config::{ Hidden , RunnerKind };
-use projectlambda::control::{ Command , RepoStatus , Status };
+use projectlambda::control::{ Command , RepoStatus , Status , Step };
 use projectlambda::disk::Space;
 use projectlambda::docs::{ self , Docs };
 use projectlambda::encryption::HostKeys;
@@ -40,6 +40,7 @@ use projectlambda::retries::{ self , Retries };
 use projectlambda::runner::{ FirecrackerRunner , ProcessRunner , Runner };
 use projectlambda::sandboxes::Sandboxes;
 use projectlambda::store::Database;
+use projectlambda::update::{ Door , Update };
 use projectlambda::web::{
 	Files , ForLambdas , OWN_FILES , Server , THREADS , check_health , serve_lambdas ,
 };
@@ -54,6 +55,9 @@ const EXAMPLE_SETTINGS: &str = include_str!( "../config/config.example.yaml" );
 
 /// How long a stop waits for work that nobody waits for any more.
 const LAST_WAIT: Duration = Duration::from_secs( 2 );
+
+/// How long `host backup local` waits while a new version of a lambda is checked.
+const BACKUP_PATIENCE: Duration = Duration::from_secs( 10 * 60 );
 
 /// How often `host releases --wait` asks.
 const LOOK_AGAIN: Duration = Duration::from_millis( 300 );
@@ -74,8 +78,17 @@ fn run( arguments: &[ &str ] ) -> Result<()> {
 	let out = &mut io::stdout();
 	match arguments {
 		[ "config" , rest @ .. ] => config::run( rest , EXAMPLE_SETTINGS , out ) ,
-		[ "serve" ] => serve( None ) ,
-		[ "serve" , "--alone" , port ] => serve( Some( port.parse().context( "the port" )? ) ) ,
+		[ "serve" ] => serve( None , None ) ,
+		[ "serve" , "--closed" , name ] => serve( None , Some( ( *name ).to_owned() ) ) ,
+		[ "serve" , "--alone" , port ] => serve( Some( port.parse().context( "the port" )? ) , None ) ,
+		[ "stop-soon" ] => update( &Step::StopSoon , out ) ,
+		[ "close" ] => update( &Step::Close , out ) ,
+		[ "try-live" ] => update( &Step::TryLive , out ) ,
+		[ "open" ] => update( &Step::Open , out ) ,
+		[ "went-back" ] => {
+			let why = io::read_to_string( io::stdin() ).context( "why it went back" )?;
+			update( &Step::WentBack( why ) , out )
+		}
 		[ "health" ] => check_health( config::load()?.0.port ) ,
 		[ "owner-link" ] => owner_link() ,
 		[ "add-app" , file ] => add_app( file , out ) ,
@@ -141,8 +154,12 @@ fn usage( out: &mut dyn Write ) -> Result<()> {
   host save-keys               print new keys that open backups, for the owner to save; the code at
                                the end is typed in on the host's own screen
   host backups                 show what is backed up
-  host backup next|read|done|listed|failed
+  host backup next|read|done|listed|failed|local
                                what docker/backup.sh uses to send backups
+  host serve --closed <name>   run it, but let nobody in before host open; the name is that of this
+                               start, and once it was opened it is open after each restart
+  host stop-soon|close|try-live|open|went-back
+                               what docker/run.sh uses to put a new version in the place of the old
   host restore <folder> [--from <day>] [--without-missing]
                                put a backup back into this empty folder; it reads the keys that were
                                saved from stdin, and <folder> is laid out like the backups are;
@@ -190,6 +207,12 @@ fn save_keys( out: &mut dyn Write ) -> Result<()> {
 		screen. Until then these keys do not count."
 	);
 	Ok( () )
+}
+
+/// The host's part of an update.
+fn update( step: &Step , out: &mut dyn Write ) -> Result<()> {
+	let said = control::update( &config::load()?.0.control_dir , step )?;
+	Ok( writeln!( out , "{said}" )? )
 }
 
 fn backups( out: &mut dyn Write ) -> Result<()> {
@@ -245,6 +268,13 @@ fn backup( arguments: &[ &str ] , out: &mut dyn Write ) -> Result<()> {
 		[ "done" , name ] => control::backup_done( &folder , name , &said()? ) ,
 		[ "listed" ] => control::backup_listed( &folder , &said()? ) ,
 		[ "failed" ] => control::backup_failed( &folder , &said()? ) ,
+		[ "local" ] => {
+			let size = control::backup_local( &folder )?.map( |size| size.div_ceil( 1_000_000 ) );
+			Ok( match size {
+				Some( size ) => writeln!( out , "A backup of {size} MB is on this disk" ) ,
+				None => writeln!( out , "There is no backup, because the keys are not saved" ) ,
+			}? )
+		}
 		_ => bail!( "there is no such command. See host help" ) ,
 	}
 }
@@ -474,8 +504,8 @@ fn follow( name: &str , out: &mut dyn Write ) -> Result<()> {
 }
 
 /// Runs the host. With a port it is only for this machine, to see if its data is good: it begins
-/// nothing by itself, and takes no commands.
-fn serve( alone: Option<u16> ) -> Result<()> {
+/// nothing by itself, and takes no commands. With a name it lets nobody in before `host open`.
+fn serve( alone: Option<u16> , closed: Option<String> ) -> Result<()> {
 	log::hide_panics();
 	config::finish_change()?;
 	let ( mut settings , warnings ) = config::load()?;
@@ -584,7 +614,9 @@ fn serve( alone: Option<u16> ) -> Result<()> {
 	people.register( &mut registry );
 	apps.register( &mut registry );
 	lambdas.register( &mut registry );
+	let door = Arc::new( Door::default() );
 	let jobs_settings = jobs::Settings {
+		door: Arc::clone( &door ) ,
 		note_size: settings.note_size ,
 		longest: settings.longest_job ,
 		storage: settings.people.storage ,
@@ -649,6 +681,14 @@ fn serve( alone: Option<u16> ) -> Result<()> {
 	let retries = Arc::new( Retries::new( retry_settings , Arc::clone( &people ) ) );
 	let dispatcher = Dispatcher::new( registry , people.clone() ).with_retries( retries );
 	let dispatcher = Arc::new( dispatcher );
+	let update = Update::new(
+		settings.updating ,
+		Arc::clone( &door ) ,
+		Arc::clone( &jobs ) ,
+		Arc::clone( &engine ) ,
+		Arc::clone( &dispatcher ) ,
+		closed ,
+	);
 
 	runtime.block_on( async {
 		let place = ( settings.listen_host , settings.port );
@@ -659,6 +699,7 @@ fn serve( alone: Option<u16> ) -> Result<()> {
 		let ( link_maker , adder ) = ( Arc::clone( &people ) , Arc::clone( &apps ) );
 		let for_commands = Arc::clone( &engine );
 		let for_reports = Arc::clone( &backups );
+		let updated = Arc::clone( &update );
 		let answer = move |command| match command {
 			Command::OwnerLink => Ok( link_maker.owner_link()?.into() ) ,
 			Command::AddApp( file ) => Ok( match adder.add( &file )? {
@@ -703,6 +744,14 @@ fn serve( alone: Option<u16> ) -> Result<()> {
 				backups.failed( &said );
 				Ok( good() )
 			}
+			Command::BackupLocal => {
+				let size = backups.local( BACKUP_PATIENCE )?;
+				Ok( Json::object( [ ( "size" , size.unwrap_or( 0 ).into() ) ] ) )
+			}
+			Command::Update( step ) => Ok( match updated.run( step ) {
+				Ok( said ) => Json::object( [ ( "said" , said.into() ) ] ) ,
+				Err( error ) => Json::object( [ ( "problem" , format!( "{error:#}" ).into() ) ] ) ,
+			} ) ,
 		};
 		let _control = match alone {
 			Some( _ ) => None ,
@@ -723,23 +772,22 @@ fn serve( alone: Option<u16> ) -> Result<()> {
 			async { drop( no_lambda_left.await ) } ,
 		) );
 		// From here on a new version can go live, because lambdas can use the host.
-		let releasing = if alone.is_none() {
-			jobs.begin();
-			Some( engine.start()? )
-		} else {
-			None
-		};
+		if alone.is_none() {
+			update.start()?;
+		}
 		let ( at_once , first ) = ( Arc::clone( &sandboxes ) , Arc::clone( &jobs ) );
 		let server = Server::new( settings , dispatcher , connection_key , files , apps );
-		Arc::new( server.with_engine( Arc::clone( &engine ) ).with_backups( for_reports ) )
-			.serve( listener , stopped( stop , move || first.stop() , move || at_once.stop() ) )
-			.await;
+		Arc::new(
+			server.with_engine( Arc::clone( &engine ) ).with_backups( for_reports ).with_door( door ) ,
+		)
+		.serve( listener , stopped( stop , move || first.stop() , move || at_once.stop() ) )
+		.await;
 		// Lambdas can use the host until the last call has ended. Jobs have longer for that than
 		// the calls that someone waits for.
 		tokio::task::spawn_blocking( move || jobs.wait() ).await?;
 		engine.stop();
 		sandboxes.stop();
-		drop( releasing );
+		update.end();
 		drop( finished );
 		serving_lambdas.await?;
 		anyhow::Ok( () )

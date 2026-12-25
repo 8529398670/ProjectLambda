@@ -17,12 +17,13 @@ const Crypt = vm.runInThisContext( "Crypt" );
 await Crypt.start();
 if ( Crypt.trouble ) throw new Error( `the shell's checks failed: ${Crypt.trouble}` );
 
-const names = [ "device" , "connection" , "transport" , "fields" , "query" , "owner" , "keys" , "app_keys" , "store" , "back" , "copy" , "docs" , "files" , "stream" ];
+const names = [ "device" , "updating" , "connection" , "transport" , "fields" , "query" , "owner" , "keys" , "app_keys" , "store" , "back" , "copy" , "docs" , "files" , "stream" ];
 const files = await Promise.all( names.map( ( name ) => read( `js/${name}.js` ) ) );
 // Each client gets a connection of its own from this.
 const load = new Function( "Text" , "navigator" , "fetch" , `${files.join( "\n" )}\n// Docs asks the page that is open, and there are no screens here.
 const Shell = { main: "" };
 const Frame = { ASKED: "asked" };
+Updating.heard = () => {};
 const Past = { inputOf: ( page , verb , input ) => input };
 const Page = { send: ( page , request , beside ) => Transport.ask( { ...request , key: page.key } , beside ) , renew: async () => null , current: null };
 return { Device , Connection , Transport , Owner , Keys , AppKeys , Docs , Files , Page , Store , Jobs };` );

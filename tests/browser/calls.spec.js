@@ -16,11 +16,11 @@ test( "the report of a mistake has no message" , async ( { owner , browserName }
 	expect( [ rejected.message , rejected.fields.kind ] ).toEqual( [ "An error in the page." , "RangeError" ] );
 } );
 
-test( "a change whose answer is lost is not made again" , async ( { owner , host } ) => {
+test( "a change whose answer is lost is sent again and made once" , async ( { owner , host } ) => {
 	await owner.goto( "/test" );
 	const frame = await frameOf( owner );
 	loseAnswers( host , 1 );
-	expect( await add( frame ) ).toBe( "unreachable" );
+	expect( await add( frame ) ).toBe( "fine" );
 	expect( await count( frame ) ).toBe( 1 );
 } );
 

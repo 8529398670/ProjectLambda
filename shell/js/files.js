@@ -5,7 +5,7 @@ const Files = {
 	// How many pieces are on their way at once.
 	AT_ONCE: 3,
 	// For how long the same piece is sent or asked for again, in milliseconds.
-	TRY_FOR: 120_000,
+	TRY_FOR: 180_000,
 	WAIT: 500,
 	LONGEST_WAIT: 8000,
 	// When a part of a file that the browser does not give is asked for again, in milliseconds.

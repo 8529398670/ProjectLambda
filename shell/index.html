@@ -26,6 +26,7 @@
 	<script src="/_host/shell/js/back.js" defer></script>
 	<script src="/_host/shell/js/query.js" defer></script>
 	<script src="/_host/shell/js/screen.js" defer></script>
+	<script src="/_host/shell/js/updating.js" defer></script>
 	<script src="/_host/shell/js/ask.js" defer></script>
 	<script src="/_host/shell/js/qr.js" defer></script>
 	<script src="/_host/shell/js/owner.js" defer></script>
@@ -337,6 +338,9 @@
 
 	<!-- What was done, such as that something was saved. -->
 	<host-message id="manage-said"></host-message>
+
+	<!-- As long as the host is away because of an update. js/updating.js shows it. -->
+	<p id="updating" class="shell-updating" data-i18n="updating.line" hidden></p>
 
 	<!-- What a screen reader says when something changed elsewhere. -->
 	<div id="announced" class="visually-hidden" role="status"></div>

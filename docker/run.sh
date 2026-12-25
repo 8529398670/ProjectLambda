@@ -1,15 +1,22 @@
 #!/usr/bin/env bash
 # Build the two images, of the host and of its runner, and put new containers in the
-# place of the old ones.
+# place of the old ones. If the new ones do not work, the old ones come back.
+#
+#   docker/run.sh             build this version and start it
+#   docker/run.sh previous    go back to the version before, which is still there
 #
 # The first run makes config/config.yaml and config/secret.key and stops, so
-# that the address can be filled in. Everything that can go wrong is checked
-# before the old containers are removed.
+# that the address can be filled in. It can break off at any time, and the next run
+# puts things right first (docker/swap.sh).
 set -euo pipefail
 cd "$( dirname "${BASH_SOURCE[0]}" )/.."
 source docker/lib.sh
+source docker/swap.sh
 
-[ $# -eq 0 ] || fail "docker/run.sh takes nothing. The settings are in config/config.yaml"
+case "$*" in
+	"" | previous) ;;
+	*) fail "docker/run.sh takes nothing but previous. The settings are in config/config.yaml" ;;
+esac
 docker info >/dev/null 2>&1 || fail "Docker is not running, or this user cannot use it"
 [ -c /dev/kvm ] || fail "this machine has no /dev/kvm, and lambdas run in virtual machines"
 for file in "$config_file" "$secret_file"; do
@@ -17,9 +24,23 @@ for file in "$config_file" "$secret_file"; do
 	[ ! -d "$file" ] || fail "$file is a folder. Remove it and start again"
 done
 
+# One at a time.
+if command -v flock >/dev/null; then
+	exec 9<"${BASH_SOURCE[0]}"
+	flock --timeout 120 9 || fail "docker/run.sh is running already"
+fi
+parts="$( mktemp -d )"
+watch_the_end
+recover
+if [ "${1:-}" = previous ]; then
+	go_to_previous
+	exit 0
+fi
+
 commit="$( git rev-parse --short HEAD 2>/dev/null || echo unknown )"
 echo "Building commit $commit"
 docker build --file docker/Dockerfile --build-arg "COMMIT=$commit" --tag "$image:next" .
+try_examples
 
 # Settings.
 if [ ! -f "$config_file" ] || [ ! -f "$secret_file" ]; then
@@ -84,8 +105,6 @@ make_runner_folders "$image:next" "$data_dir" || fail "the runner has no folder 
 
 # The runner. Its parts are in a folder of their own, because all of that folder goes
 # to the build.
-parts="$( mktemp -d )"
-trap 'rm -rf "$parts"' EXIT
 get_parts "$image:next" "$data_dir/vm" "$parts"
 build_runner runner "$parts" "$runner:next" "$commit"
 
@@ -106,66 +125,20 @@ fi
 others="$( docker ps --filter "publish=$port" --format '{{.Names}}' | grep -vx "$container" || true )"
 [ -z "$others" ] || fail "port $port is taken by the container $others"
 
-# The new containers, both from the same commit. The host stops first, so that its jobs have
-# the time to save where they are while their sandboxes still run.
-old_image="$( inspect '{{.Image}}' )"
-if [ -n "$old_image" ]; then
-	trap 'rm -rf "$parts"; docker start "$container" >/dev/null 2>&1 || true' EXIT
-	docker stop "$container" >/dev/null
+# The new containers, both from the same commit.
+root="$( docker info --format '{{.DockerRootDir}}' )"
+free="$( df -Pk "$data_dir" "$root" 2>/dev/null | awk 'NR > 1 { print $4 * 1024 }' | sort -n | head -n 1 )"
+if [ "${free%.*}" -lt "$updating_free" ]; then
+	docker image rm "$image:next" "$runner:next" >/dev/null 2>&1 || true
+	fail "only $(( free / 1000000 )) MB of the disk are free, and updating.free says $(( updating_free / 1000000 )). Nothing was changed"
 fi
-old_runner="$( inspect '{{.Image}}' "$runner" )"
-docker tag "$runner:next" "$runner:latest"
-docker image rm "$runner:next" >/dev/null
-if [ -n "$old_runner" ]; then
-	docker stop "$runner" >/dev/null
-	docker rm "$runner" >/dev/null
-fi
-# What the runner itself and Firecracker need comes on top.
-start_runner "$runner" "$runner:latest" "$data_dir" \
-	"$(( sandboxes_memory + 1000000000 ))" "$sandboxes_cpu"
-wait_until_healthy "$runner"
+stamp="$commit-$( date +%s )"
+take_the_place
 
-# Without a new runner the old host goes on, for the pages at least.
-trap 'rm -rf "$parts"' EXIT
-docker tag "$image:next" "$image:latest"
-docker image rm "$image:next" >/dev/null
-[ -z "$old_image" ] || docker rm "$container" >/dev/null
-# The host writes the repos that are added into the settings. It builds images again at night,
-# by the clock of this machine.
-clock=()
-[ ! -f /etc/localtime ] || clock=( --volume "$( readlink -f /etc/localtime ):/etc/localtime:ro" )
-docker run --detach \
-	--name "$container" \
-	--restart unless-stopped \
-	--stop-timeout 45 \
-	--init \
-	--network "$docker_network" \
-	--publish "$docker_bind_address:$port:$port" \
-	--volume "$config_file:/app/config/config.yaml" \
-	"${clock[@]}" \
-	--volume "$secret_file:/app/config/secret.key:ro" \
-	--volume "$data_dir:/app/data" \
-	--read-only \
-	--tmpfs /tmp:rw,noexec,nosuid,nodev,size=64m \
-	--cap-drop ALL \
-	--security-opt no-new-privileges:true \
-	--memory "$docker_memory" \
-	--memory-swap "$docker_memory" \
-	--cpus "$docker_cpus" \
-	--cpu-shares 512 \
-	--pids-limit "$docker_pids" \
-	--ulimit core=0 \
-	--log-opt max-size=10m \
-	--log-opt max-file=3 \
-	"$image:latest" >/dev/null
-wait_until_healthy "$container"
-
-# The images before these are of no use any more, and would stay on the disk.
-for old in "$old_image" "$old_runner"; do
-	if [ -n "$old" ] && [ "$old" != "$( inspect '{{.Image}}' )" ] \
-		&& [ "$old" != "$( inspect '{{.Image}}' "$runner" )" ]; then
-		docker image rm "$old" >/dev/null 2>&1 || true
-	fi
+# The images are named by what they are now.
+for one in "$image" "$runner"; do
+	docker tag "$one:next" "$one:latest"
+	docker image rm "$one:next" >/dev/null
 done
 # The timer that sends the backups. It runs as this user, whose rclone knows the place.
 units="$HOME/.config/systemd/user"

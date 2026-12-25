@@ -19,6 +19,7 @@ mod shell;
 mod sign_in;
 mod sites;
 mod skill;
+mod updating;
 
 use std::collections::{ HashMap , HashSet };
 use std::future::pending;
@@ -66,6 +67,7 @@ use crate::store::{
 	COPIES , COPY_BODY , DOC_BODY , DOC_CHANGES , DOC_IDS , DOC_INDEX , DOC_META , Database , FILES ,
 	FILES_OF_DOC , TO_DELETE , WriteTx ,
 };
+use crate::update::{ Door , Update };
 use crate::wire::{
 	Access , Caller , Callers , Came , Dispatcher , Failure , Kind , Limits , Reach , Registry , SignedIn ,
 	Site , Verb ,
@@ -203,6 +205,8 @@ struct Host {
 	jobs: Arc<Jobs> ,
 	/// For a host with repos of its own. It does something only when a test says so.
 	engine: Arc<Engine> ,
+	update: Arc<Update> ,
+	door: Arc<Door> ,
 	backups: Arc<Backups> ,
 	folder: Arc<TempDir> ,
 	settings: Settings ,
@@ -391,7 +395,9 @@ impl Host {
 		let calls = Arc::new( calls );
 		docs.take_calls_back_with( Arc::<Lambdas>::clone( &calls ) );
 		calls.register( &mut registry );
+		let door = Arc::new( Door::default() );
 		let jobs_settings = JobsSettings {
+			door: Arc::clone( &door ) ,
 			note_size: settings.note_size ,
 			longest: settings.longest_job ,
 			storage: settings.people.storage ,
@@ -453,6 +459,14 @@ impl Host {
 		// It ends when this is dropped.
 		let serving = serve_lambdas( for_lambdas , Arc::clone( &dispatcher ) , call_size , pending() );
 		let serving = runtime().spawn( serving );
+		let update = Update::new(
+			settings.updating ,
+			Arc::clone( &door ) ,
+			Arc::clone( &jobs ) ,
+			Arc::clone( &engine ) ,
+			Arc::clone( &dispatcher ) ,
+			None ,
+		);
 		jobs.begin();
 
 		let server = Server::new(
@@ -462,8 +476,12 @@ impl Host {
 			files ,
 			Arc::clone( &apps ) ,
 		);
-		let server =
-			Arc::new( server.with_engine( Arc::clone( &engine ) ).with_backups( Arc::clone( &backups ) ) );
+		let server = Arc::new(
+			server
+				.with_engine( Arc::clone( &engine ) )
+				.with_backups( Arc::clone( &backups ) )
+				.with_door( Arc::clone( &door ) ) ,
+		);
 		let port = listener.local_addr().unwrap().port();
 		let ( stop , stopped ) = oneshot::channel();
 		let ended = runtime().spawn( server.serve( listener , async { drop( stopped.await ) } ) );
@@ -485,6 +503,8 @@ impl Host {
 			serving ,
 			jobs ,
 			engine ,
+			update ,
+			door ,
 			backups ,
 			folder ,
 			settings: own_settings ,

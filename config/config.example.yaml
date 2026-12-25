@@ -94,6 +94,12 @@ restore_test:
   every: 7d                 # how often it does that
   keep: 4                   # how many of the backups that were good it keeps
   longest: 4h               # how long that can take before the host says so
+updating:                   # how docker/run.sh puts a new version of the host in the place of the old one
+  private_jobs: 10m         # how long it waits for jobs with end-to-end docs, which cannot go on after it
+  calls: 100s               # how long calls have that still run
+  jobs: 30s                 # how long other jobs have to save their place; they go on after it
+  check: 60s                # how long the new version has to show that it works; if it does not, the old one comes back
+  free: 5GB                 # how much of the disk has to stay free
 disk: 20GB                  # the most that the data folder may take
 images: 8GB                 # how much of it images and the caches of builds may take; the ones in use always stay
 docker:                     # read only by the scripts in docker/

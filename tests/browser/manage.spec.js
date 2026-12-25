@@ -64,6 +64,7 @@ test( "an app is added and removed" , async ( { owner } ) => {
 	await owner.goto( "/_host/apps" );
 	await row( owner , "Second" ).click();
 	await sure( owner , "Remove" );
+	await expect( owner.locator( "#manage-said" ) ).toHaveText( "The app is in the trash." );
 	await owner.goto( "/_host/trash" );
 	await body( owner ).locator( "div.shell-row" , { hasText: "Second" } ).getByRole( "button" , { name: "Delete for good" } ).click();
 	await body( owner ).locator( "div.shell-row" , { hasText: "Second" } ).getByRole( "button" , { name: "Press again" } ).click();

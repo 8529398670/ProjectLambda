@@ -400,6 +400,7 @@ attention:
   release: "{name} did not go live"
   repo: "The repo {name} cannot be used"
   restore_test_failed: The newest backup is not good
+  update_failed: A new version of the host did not work, so the one before is back
   restore_test_late: No backup was tested for a while
   restore_test_machine: No other machine tests the backups
   restore_test_slow: Testing a backup takes too long
@@ -597,6 +598,13 @@ usage:
   settings: Settings of the host
   settings_help: They are in config.yaml on its machine. A change to the repos works at once. Any other change there needs a restart with docker/run.sh.
   commit: "Version {commit}"
+
+# While a new version of the host takes over: the page of a browser that comes then, and the line
+# in one that is open.
+updating:
+  heading: The host is being updated
+  body: This page opens by itself in a moment.
+  line: The host is being updated. It goes on by itself in a moment.
 
 errors:
   settings_changed: These settings were changed somewhere else. Open them again to see how they are now. What you typed is still in the form.

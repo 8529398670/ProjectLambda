@@ -49,6 +49,12 @@ const BACKUP_READ: &str = "backup-read";
 const BACKUP_DONE: &str = "backup-done";
 const BACKUP_LISTED: &str = "backup-listed";
 const BACKUP_FAILED: &str = "backup-failed";
+const BACKUP_LOCAL: &str = "backup-local";
+const STOP_SOON: &str = "stop-soon";
+const CLOSE: &str = "close";
+const TRY_LIVE: &str = "try-live";
+const OPEN: &str = "open";
+const WENT_BACK: &str = "went-back";
 const PATIENCE: Duration = Duration::from_secs( 10 );
 /// A build can wait for memory for an hour, before each time that it runs.
 const BUILD_PATIENCE: Duration = Duration::from_secs( 3 * 60 * 60 );
@@ -96,6 +102,24 @@ pub enum Command {
 	} ,
 	BackupListed( String ) ,
 	BackupFailed( String ) ,
+	/// Write one to this disk.
+	BackupLocal ,
+	Update( Step ) ,
+}
+
+/// What docker/run.sh has the two hosts do when one takes the place of the other.
+#[ derive( Clone , Debug , PartialEq , Eq ) ]
+pub enum Step {
+	/// Take no new private jobs, and wait for the others.
+	StopSoon ,
+	/// Let nobody in, and wait until everything has ended.
+	Close ,
+	/// See whether this version works.
+	TryLive ,
+	/// Let everyone in.
+	Open ,
+	/// Remember why an update went back to this version.
+	WentBack( String ) ,
 }
 
 /// The way back to a command that reads more than one line.
@@ -242,6 +266,12 @@ fn answer(
 		}
 		( BACKUP_LISTED , Ok( Json::Text( said ) ) ) => Command::BackupListed( said ) ,
 		( BACKUP_FAILED , Ok( Json::Text( said ) ) ) => Command::BackupFailed( said ) ,
+		( BACKUP_LOCAL , _ ) if rest.is_empty() => Command::BackupLocal ,
+		( STOP_SOON , _ ) if rest.is_empty() => Command::Update( Step::StopSoon ) ,
+		( CLOSE , _ ) if rest.is_empty() => Command::Update( Step::Close ) ,
+		( TRY_LIVE , _ ) if rest.is_empty() => Command::Update( Step::TryLive ) ,
+		( OPEN , _ ) if rest.is_empty() => Command::Update( Step::Open ) ,
+		( WENT_BACK , Ok( Json::Text( why ) ) ) => Command::Update( Step::WentBack( why ) ) ,
 		_ => return Ok( () ) ,
 	};
 	let is_long = matches!(
@@ -252,6 +282,8 @@ fn answer(
 			| Command::BackupRead { .. }
 			| Command::BackupDone { .. }
 			| Command::BackupListed( _ )
+			| Command::BackupLocal
+			| Command::Update( _ )
 	);
 	let ( name , run ) = ( name.to_owned() , Arc::clone( run ) );
 	let work = move || {
@@ -594,6 +626,33 @@ pub fn backup_failed( folder: &Path , said: &str ) -> Result<()> {
 	ask_for( folder , &format!( "{BACKUP_FAILED} {}" , Json::from( said ) ) ).map( drop )
 }
 
+/// Has the running host write a backup to its own disk, and gives its size. There is none without
+/// keys.
+///
+/// # Errors
+///
+/// If the host is not running, or it did not work.
+pub fn backup_local( folder: &Path ) -> Result<Option<u64>> {
+	let answer = ask_for( folder , BACKUP_LOCAL )?;
+	Ok( number( &answer , "size" ).ok().filter( |size| *size > 0 ) )
+}
+
+/// Has the running host do its part of an update, and gives what it says about it.
+///
+/// # Errors
+///
+/// If the host is not running, or with what does not work.
+pub fn update( folder: &Path , step: &Step ) -> Result<String> {
+	let line = match step {
+		Step::StopSoon => STOP_SOON.to_owned() ,
+		Step::Close => CLOSE.to_owned() ,
+		Step::TryLive => TRY_LIVE.to_owned() ,
+		Step::Open => OPEN.to_owned() ,
+		Step::WentBack( why ) => format!( "{WENT_BACK} {}" , Json::from( why.as_str() ) ) ,
+	};
+	text( &ask_for( folder , &line )? , "said" )
+}
+
 /// Asks for something that can take long, and that the host can refuse.
 fn ask_for( folder: &Path , line: &str ) -> Result<Object> {
 	let Json::Object( answer ) = ask( folder , line , BUILD_PATIENCE )? else {
@@ -766,6 +825,11 @@ mod tests {
 				assert!( said.starts_with( "[\n" ) );
 				Ok( Json::object( [] ) )
 			}
+			Command::BackupLocal => Ok( Json::object( [ ( "size" , 0_u64.into() ) ] ) ) ,
+			Command::Update( Step::TryLive ) => {
+				Ok( Json::object( [ ( "problem" , "it is broken".into() ) ] ) )
+			}
+			Command::Update( step ) => Ok( Json::object( [ ( "said" , format!( "{step:?}" ).into() ) ] ) ) ,
 			Command::Releases( look ) => Ok( status( look ) ) ,
 			Command::AddRepo { name , address , token } => Ok( Json::object( [ (
 				"problem" ,
@@ -820,6 +884,13 @@ mod tests {
 		assert_eq!( said , format!( "files/a {}" , list.len() ) );
 		backup_listed( &folder , &list ).unwrap();
 		backup_failed( &folder , &list ).unwrap();
+		assert_eq!( backup_local( &folder ).unwrap() , None );
+		let refused = update( &folder , &Step::TryLive ).unwrap_err();
+		assert_eq!( refused.to_string() , "it is broken" );
+		let back = Step::WentBack( "two\nlines".to_owned() );
+		for step in [ Step::StopSoon , Step::Close , Step::Open , back ] {
+			assert_eq!( update( &folder , &step ).unwrap() , format!( "{step:?}" ) );
+		}
 		let found = releases( &folder , 7 ).unwrap();
 		assert!( found.is_done && !releases( &folder , 8 ).unwrap().is_done );
 		assert_eq!(

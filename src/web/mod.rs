@@ -48,6 +48,7 @@ use crate::log;
 use crate::outside::Hosts;
 use crate::releases::Engine;
 use crate::room::Part;
+use crate::update::Door;
 use crate::wire::{ Dispatcher , Failure , Site };
 use body::Body;
 use files::Page;
@@ -68,6 +69,9 @@ const HEADER_WAIT: Duration = Duration::from_secs( 75 );
 /// How long a stop waits for requests to finish. It has to be shorter than what
 /// `docker stop` allows.
 const DRAIN_WAIT: Duration = Duration::from_secs( 10 );
+
+/// When someone can come again who found the host closed.
+const WHILE_CLOSED: Duration = Duration::from_secs( 2 );
 
 /// How many threads can wait for the disk or for a lambda at the same time. Each
 /// counts as a process in the container, which has a limit on them.
@@ -95,6 +99,8 @@ pub struct Server {
 	engine: Option<Arc<Engine>> ,
 	/// Takes the reports of the restore test.
 	backups: Option<Arc<Backups>> ,
+	/// Nobody gets in while it is closed.
+	door: Arc<Door> ,
 	limits: Limits ,
 	/// For the threads that answer people who are signed in.
 	turns: Arc<Semaphore> ,
@@ -132,6 +138,7 @@ impl Server {
 			apps ,
 			engine: None ,
 			backups: None ,
+			door: Arc::default() ,
 			limits: Limits::default() ,
 			turns ,
 			ones: Mutex::default() ,
@@ -149,6 +156,13 @@ impl Server {
 	#[ must_use ]
 	pub fn with_backups( mut self , backups: Arc<Backups> ) -> Self {
 		self.backups = Some( backups );
+		self
+	}
+
+	/// Has an update of the host decide who gets in.
+	#[ must_use ]
+	pub fn with_door( mut self , door: Arc<Door> ) -> Self {
+		self.door = door;
 		self
 	}
 
@@ -190,9 +204,13 @@ impl Server {
 		let site = site.unwrap_or_else( || Site::main( self.settings.address.clone() ) );
 		// An app's shell has nothing to send there.
 		let is_api = path == api::PATH && site.app.is_none();
+		let inside = self.door.enter();
 		let mut response = match wait.map( Failure::too_many_requests ) {
 			// Whoever watches the host asks for it by its number.
 			_ if !is_known && path != health::PATH => plain( StatusCode::NOT_FOUND ) ,
+			_ if inside.is_none() && path != health::PATH => {
+				self.closed( &path , &site , request.method() )
+			}
 			// Only a sealed answer is believed there, so it gives one of its own.
 			_ if sealed::is_sealed( &path ) => {
 				self.clone().sealed( visitor , wait , site.clone() , request ).await
@@ -216,6 +234,21 @@ impl Server {
 		};
 		let hosts = response.extensions_mut().remove::<Hosts>().unwrap_or_default();
 		set_headers( response.headers_mut() , &path , &site , self.settings.https , &hosts );
+		response
+	}
+
+	/// What everyone gets while another version takes over. A browser that opens a page comes
+	/// again by itself.
+	fn closed( &self , path: &str , site: &Site , method: &Method ) -> Response {
+		let failure = Failure::updating( WHILE_CLOSED );
+		if method != Method::GET && method != Method::HEAD {
+			return api::failed( failure );
+		}
+		let mut response = match kind_of( path , site ) {
+			PathKind::ShellPage => self.files.closed_page() ,
+			_ => plain( StatusCode::SERVICE_UNAVAILABLE ) ,
+		};
+		set_retry( response.headers_mut() , &failure );
 		response
 	}
 

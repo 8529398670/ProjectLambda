@@ -112,6 +112,25 @@ body {
 	overflow-wrap: anywhere;
 }
 
+/* Over everything, also a page, and in nobody's way. */
+.shell-updating:not([hidden]) {
+	position: fixed;
+	z-index: 1080;
+	left: 50%;
+	bottom: max(1rem, env(safe-area-inset-bottom));
+	transform: translateX(-50%);
+	width: max-content;
+	max-width: calc(100vw - 2rem);
+	margin: 0;
+	padding: 0.5rem 1rem;
+	border: 1px solid var(--host-border);
+	border-radius: 0.5rem;
+	background: var(--host-second);
+	color: var(--host-second-text);
+	overflow-wrap: anywhere;
+	pointer-events: none;
+}
+
 .shell-past p {
 	flex: 1 1 12rem;
 	min-width: 0;

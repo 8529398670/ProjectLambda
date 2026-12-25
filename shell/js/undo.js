@@ -120,7 +120,7 @@ const Undo = {
 	async ask( page , verb , input , act ) {
 		const idempotency_key = Transport.newId();
 		for ( let left = this.TRIES; ; left-- ) {
-			const envelope = await Page.send( page , { verb , input , idempotency_key , ...act } );
+			const envelope = await Updating.insist( page , () => Page.send( page , { verb , input , idempotency_key , ...act } ) );
 			if ( !envelope.error ) return envelope.result;
 			const { source , code } = envelope.error;
 			const isLost = source === "browser" && code === "unreachable" || source === "host" && [ 429 , 503 ].includes( envelope.status );

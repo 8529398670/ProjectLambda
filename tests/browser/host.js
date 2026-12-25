@@ -57,6 +57,9 @@ export class Tunnel {
 	// The name of an address whose cookies are lost on the way, if there is one.
 	loses = null;
 
+	// Whether there is an answer without the host too, as Cloudflare gives one.
+	answersAlone = false;
+
 	// How long each request takes on the way, in milliseconds.
 	delay = 0;
 
@@ -65,7 +68,9 @@ export class Tunnel {
 		tunnel.port = port;
 		tunnel.server = createServer( ( request , answer ) => {
 			// Without the host there is no answer at all.
-			tunnel.pass( request , answer ).catch( () => request.socket.destroy() );
+			tunnel.pass( request , answer ).catch( () => {
+				if ( tunnel.answersAlone && !answer.headersSent ) answer.writeHead( 502 ).end( "Bad gateway" ); else request.socket.destroy();
+			} );
 		} );
 		tunnel.address = `http://localhost:${await listen( tunnel.server )}`;
 		return tunnel;
@@ -223,9 +228,10 @@ export class TestHost {
 		if ( Connection.current ) Connection.end( Connection.current );
 	}
 
-	async launch() {
+	// launch starts it. With a name nobody gets in before `host open`.
+	async launch( name = null ) {
 		this.log = "";
-		this.process = spawn( program , [ "serve" ] , { cwd: this.folder , stdio: [ "ignore" , "pipe" , "pipe" ] } );
+		this.process = spawn( program , name ? [ "serve" , "--closed" , name ] : [ "serve" ] , { cwd: this.folder , stdio: [ "ignore" , "pipe" , "pipe" ] } );
 		for ( const stream of [ this.process.stdout , this.process.stderr ] ) stream.on( "data" , ( data ) => { this.log += data; } );
 		for ( let tries = 0; tries < 200; tries++ ) {
 			if ( this.process.exitCode !== null ) break;

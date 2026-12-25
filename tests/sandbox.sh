@@ -170,5 +170,5 @@ try_both() { # <file>
 if has deploy; then
 	# It has a runner of its own, and the machine has other work.
 	docker rm --force "$name" >/dev/null 2>&1 || true
-	python3 tests/deploy.py "$folder/deploy"
+	python3 -u tests/deploy.py "$folder/deploy"
 fi

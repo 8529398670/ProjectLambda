@@ -332,7 +332,8 @@ const Docs = {
 
 	// ask uses a verb with the key of the page.
 	async ask( page , verb , input , act ) {
-		const envelope = await Page.send( page , { verb , input , ...act } );
+		const idempotency_key = Transport.newId();
+		const envelope = await Updating.insist( page , () => Page.send( page , { verb , input , idempotency_key , ...act } ) );
 		if ( envelope.error ) throw new HostError( envelope.status , envelope.error );
 		return envelope.result;
 	},
@@ -605,6 +606,8 @@ const Docs = {
 		let stale = changes.filter( ( change ) => !change.isNew && !isKnown( change ) );
 		let isFresh = stale.length === changes.length;
 		for ( const end = Date.now() + this.TRY_FOR; ; ) {
+			// One try can take as long as an update of the host.
+			const isLast = Date.now() > end;
 			await this.refresh( page , stale );
 			let made;
 			try {
@@ -625,7 +628,7 @@ const Docs = {
 				} );
 				return answers;
 			} catch ( error ) {
-				if ( !( error instanceof HostError ) || Date.now() > end ) throw error;
+				if ( !( error instanceof HostError ) || isLast ) throw error;
 				const failed = made[ error.details.index ];
 				if ( error.code === "changed" && error.details.key_number ) {
 					stale = [];

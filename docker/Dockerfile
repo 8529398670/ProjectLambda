@@ -21,7 +21,8 @@ RUN --mount=type=cache,id=projectlambda-cargo,target=/usr/local/cargo/registry,s
 FROM scratch AS program
 COPY --from=build /host /host
 
-# The host's own tests. Only for scripts/test.sh sandbox. They have cache mounts of
+# The host's own tests. For docker/run.sh, which answers the examples with them, and for
+# scripts/test.sh sandbox. They have cache mounts of
 # their own, so both builds can run at the same time.
 FROM code AS build-tests
 COPY --from=test-files . tests/
@@ -32,6 +33,8 @@ RUN --mount=type=cache,id=projectlambda-tests-cargo,target=/usr/local/cargo/regi
  && cp "$( find target/debug/deps -name 'projectlambda-*' -type f -perm -u+x )" /host-tests
 
 FROM alpine:3.24 AS tests
+# The lambdas of the tests run in it.
+RUN apk add --no-cache python3
 COPY --from=build-tests /host-tests /host-tests
 COPY --from=test-files browser/repo /build/tests/browser/repo
 COPY --from=test-files contract /build/tests/contract

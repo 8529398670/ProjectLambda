@@ -8,6 +8,7 @@ use std::time::{ Duration , Instant };
 
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use jiff::tz::TimeZone;
 use jiff::{ SignedDuration , Timestamp };
 use serde_json::{ Value , json };
 
@@ -208,7 +209,7 @@ impl Opened {
 		Self { list , texts , records }
 	}
 
-	fn of( &self , instance: Uuid ) -> &HashSet<At> {
+	pub fn of( &self , instance: Uuid ) -> &HashSet<At> {
 		&self.records[ &format!( "instances/{instance}/instance.db" ) ]
 	}
 }
@@ -274,9 +275,16 @@ pub( super ) fn later( host: &Host , hours: i64 ) {
 	*host.backups.later.lock().unwrap() += SignedDuration::from_hours( hours );
 }
 
+/// Goes on to noon, so that an hour more is the same day whenever the tests run.
+fn at_noon( host: &Host ) {
+	let hour = Timestamp::now().to_zoned_datetime( TimeZone::system() ).hour();
+	later( host , ( 36 - i64::from( hour ) ) % 24 );
+}
+
 #[ test ]
 fn a_backup_has_everything_and_shows_nothing() {
 	let ( host , saved ) = started();
+	at_noon( &host );
 	let file = attach( &host , "readable.txt" , &b"readable".repeat( 1000 ) );
 	let throwaway = "name: scratch\ndelete_after: 1d\nthrowaway: true\n";
 	let instance = host.people.instance( host.instance ).unwrap();
@@ -508,6 +516,7 @@ fn pairs_are_whole_at_every_moment() {
 #[ test ]
 fn two_years_of_nights() {
 	let ( host , saved ) = started();
+	at_noon( &host );
 	let instance = host.people.instance( host.instance ).unwrap();
 	let mut place = Place::default();
 	let ( mut lists , mut files ) = ( HashMap::new() , Vec::<String>::new() );

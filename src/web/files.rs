@@ -9,14 +9,14 @@ use flate2::Compression;
 use flate2::write::GzEncoder;
 use hyper::header::{
 	ACCEPT_ENCODING , CONTENT_ENCODING , CONTENT_TYPE , ETAG , HeaderName , HeaderValue , IF_NONE_MATCH ,
-	VARY ,
+	REFRESH , VARY ,
 };
 use hyper::{ HeaderMap , StatusCode };
 
 use super::Response;
 use super::headers::{ HOST_PREFIX , SHELL_PREFIX };
 use crate::encryption::{ Uuid , file_tag };
-use crate::json::Json;
+use crate::json::{ Json , Object };
 use crate::language;
 use crate::outside::Hosts;
 use crate::pieces::Piece;
@@ -38,6 +38,8 @@ const OLD_LASTS: Duration = Duration::from_secs( 60 * 60 );
 #[ derive( Debug ) ]
 pub struct Files {
 	shell_page: File ,
+	/// What is there in its place while the host is updated.
+	closed_page: Bytes ,
 	/// The rest of the host's own, by address.
 	others: HashMap<String , File> ,
 	/// By the version of the page, with when it was used last.
@@ -70,13 +72,14 @@ impl Files {
 	///
 	/// If the shell's page is missing or its texts cannot be read.
 	pub fn read( source: &[ ( &str , &[ u8 ] ) ] ) -> Result<Self> {
-		let mut shell_page = None;
+		let ( mut shell_page , mut closed_page ) = ( None , Bytes::new() );
 		let mut others = HashMap::new();
 		for &( name , body ) in source {
 			if name == "shell/index.html" {
 				shell_page = Some( File::new( name , copy( body ) )? );
 			} else if name == "config/language.yaml" {
 				let texts = language::read( str::from_utf8( body )? ).context( name.to_owned() )?;
+				closed_page = write_closed( &texts );
 				let name = "language.json";
 				let file = File::new( name , Json::Object( texts ).to_string().into() )?;
 				others.insert( format!( "{SHELL_PREFIX}{name}" ) , file );
@@ -94,7 +97,7 @@ impl Files {
 			}
 		}
 		let shell_page = shell_page.context( "shell/index.html is missing" )?;
-		Ok( Self { shell_page , others , pages: Mutex::default() } )
+		Ok( Self { shell_page , closed_page , others , pages: Mutex::default() } )
 	}
 
 	fn pages( &self ) -> MutexGuard<'_ , HashMap<Uuid , ( Arc<Page> , Instant )>> {
@@ -149,6 +152,16 @@ impl Files {
 		self.shell_page.send( asked )
 	}
 
+	/// Answers with a page that loads itself again after a moment.
+	pub( super ) fn closed_page( &self ) -> Response {
+		let mut response = Response::new( self.closed_page.clone().into() );
+		*response.status_mut() = StatusCode::SERVICE_UNAVAILABLE;
+		let headers = response.headers_mut();
+		headers.insert( CONTENT_TYPE , HeaderValue::from_static( "text/html; charset=utf-8" ) );
+		headers.insert( REFRESH , HeaderValue::from_static( "3" ) );
+		response
+	}
+
 	/// Answers with one file of the shell or of the library for pages, if there is
 	/// one at the address.
 	pub( super ) fn own( &self , path: &str , asked: &HeaderMap ) -> Option<Response> {
@@ -190,6 +203,24 @@ fn join_styles( source: &[ ( &str , &[ u8 ] ) ] , styles: &str ) -> Result<Strin
 		whole.push( '\n' );
 	}
 	Ok( whole )
+}
+
+/// It has to do without any other file, because nobody gets one then.
+fn write_closed( texts: &Object ) -> Bytes {
+	let text = |name| match texts.get( name ) {
+		Some( Json::Text( text ) ) => {
+			text.replace( '&' , "&amp;" ).replace( '<' , "&lt;" ).replace( '"' , "&quot;" )
+		}
+		_ => String::new() ,
+	};
+	let ( title , line ) = ( text( "updating.heading" ) , text( "updating.body" ) );
+	format!(
+		"<!doctype html><html lang=\"en\"><meta charset=\"utf-8\">\
+		<meta name=\"viewport\" content=\"width=device-width\">\
+		<meta name=\"color-scheme\" content=\"light dark\"><title>{title}</title>\
+		<h1>{title}</h1><p>{line}</p>"
+	)
+	.into()
 }
 
 fn copy( body: &[ u8 ] ) -> Bytes {

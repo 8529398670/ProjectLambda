@@ -11,6 +11,7 @@ use crate::disk::Stage;
 use crate::json::Json;
 use crate::pieces::PieceKind;
 use crate::releases::record::{ self , State };
+use crate::update;
 use crate::wire::{ Call , Input };
 
 fn entry( kind: &str , name: &str , reason: Option<String> ) -> Json {
@@ -41,6 +42,9 @@ impl Manage {
 			}
 			TestNeeds::Slow => items.push( entry( "restore_test_slow" , "" , None ) ) ,
 			TestNeeds::Late => items.push( entry( "restore_test_late" , "" , None ) ) ,
+		}
+		if let Some( back ) = self.people().database().view( update::went_back )? {
+			items.push( entry( "update_failed" , "" , Some( back.reason ) ) );
 		}
 		for ( name , problem ) in self.engine.problems() {
 			if let Some( problem ) = problem {

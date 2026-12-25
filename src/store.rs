@@ -128,9 +128,11 @@ pub const BACKUP_KEYS: Bucket = Bucket( "backup_keys" );
 pub const BACKUPS: Bucket = Bucket( "backups" );
 /// What was sent to the place of the backups, by its name there.
 pub const BACKUP_FILES: Bucket = Bucket( "backup_files" );
+/// The last update of the host that went back.
+pub const UPDATES: Bucket = Bucket( "updates" );
 
 /// Every bucket of host.db.
-pub const HOST_BUCKETS: [ Bucket; 25 ] = [
+pub const HOST_BUCKETS: [ Bucket; 26 ] = [
 	PEOPLE ,
 	ACCOUNTS ,
 	INSTANCES ,
@@ -156,6 +158,7 @@ pub const HOST_BUCKETS: [ Bucket; 25 ] = [
 	BACKUP_KEYS ,
 	BACKUPS ,
 	BACKUP_FILES ,
+	UPDATES ,
 ];
 /// Every bucket of an instance's database. The values in `BODIES` are no records.
 pub const INSTANCE_BUCKETS: [ Bucket; 25 ] = [

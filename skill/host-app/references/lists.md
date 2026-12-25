@@ -134,4 +134,5 @@ A lambda can give codes of its own besides these. `offline` means that there was
 | `too_deep` | 409 | At most … lambdas can call one another in a row. |
 | `too_many_requests` | 429 | Too many requests. Wait a moment. |
 | `unknown_verb` | 404 | The host has no such verb. |
+| `updating` | 503 | The host is being updated. Try again in a moment. |
 | `wrong_origin` | 403 | The request came from another site. |

@@ -4,11 +4,11 @@ use std::time::Instant;
 
 use jiff::Timestamp;
 
-use super::registry::{ Call , Caller , Callers , Kind , Registered , Registry , Verb };
+use super::registry::{ Call , Caller , Callers , Kind , Reach , Registered , Registry , Verb };
 use super::request::{ self , Came , Request , Sent };
 use super::{ Envelope , Failure };
 use crate::encryption::Uuid;
-use crate::json::Json;
+use crate::json::{ Json , Object };
 use crate::log;
 use crate::retries::{ Repeat , Retries };
 use crate::room::{ Held , Share };
@@ -88,6 +88,23 @@ impl Dispatcher {
 		let took = started.elapsed().as_secs_f64() * 1000.0;
 		log!( "[call] {id} {name} {} {code} {took:.1}ms" , envelope.status() );
 		envelope
+	}
+
+	/// Uses a verb for the host itself, with this reach.
+	///
+	/// # Errors
+	///
+	/// Those of the verb.
+	pub( crate ) fn run_by_host(
+		&self ,
+		reach: &Arc<Reach> ,
+		verb: &str ,
+		input: Object ,
+	) -> Result<Json , Failure> {
+		let found = self.registry.find( verb ).ok_or_else( Failure::unknown_verb )?;
+		let mut call = Call::by_host( Arc::clone( reach ) );
+		let id = call.request_id;
+		( found.run )( &mut call , &input.into() ).map_err( |error| as_failure( id , error ) )
 	}
 
 	fn run(

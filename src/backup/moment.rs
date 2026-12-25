@@ -238,6 +238,12 @@ impl Moment {
 		serde_json::to_vec( &list ).expect( "a list is JSON" )
 	}
 
+	/// Its name at the place of the backups.
+	#[ must_use ]
+	pub fn name( &self ) -> String {
+		format!( "nightly/{}" , self.at.strftime( "%Y-%m-%dT%H%M%SZ" ) )
+	}
+
 	/// How large `write` makes it.
 	#[ must_use ]
 	pub fn size( &self , list: &[ u8 ] ) -> u64 {

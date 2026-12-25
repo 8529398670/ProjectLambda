@@ -20,6 +20,11 @@ for await ( const line of createInterface( { input: process.stdin } ) ) {
 async function answer( { path , ...request } ) {
 	if ( request.verb === "setup.finish" ) return { result: await client.setUp( request.input.name , request.input.instance ) };
 	if ( !path ) return client.ask( { ...request , csrf: client.Transport.csrf } );
-	if ( !pages.has( path ) ) pages.set( path , await client.page( path ) );
-	return client.answer( pages.get( path ) , request );
+	for ( let isAgain = false; ; isAgain = true ) {
+		if ( !pages.has( path ) ) pages.set( path , await client.page( path ) );
+		const envelope = await client.answer( pages.get( path ) , request );
+		// The key of a page ends with the host, and nothing was done.
+		if ( envelope.error?.code !== "key_expired" || isAgain ) return envelope;
+		pages.delete( path );
+	}
 }

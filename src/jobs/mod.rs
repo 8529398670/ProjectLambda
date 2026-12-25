@@ -40,6 +40,7 @@ use crate::logs::Logs;
 use crate::people::{ Instance , People };
 use crate::room::{ Held , Share };
 use crate::store::JOBS;
+use crate::update::Door;
 use crate::wire::{ Access , Beside , Call , Failure , Input , Kind , Reach , Registry , Verb , as_failure };
 
 /// How long a job has to end after someone cancelled it.
@@ -75,6 +76,9 @@ const LOOK_FOR_OLD: Duration = Duration::from_secs( 60 * 60 );
 /// When someone can try again whose job had no place.
 const AFTER_BUSY: Duration = Duration::from_secs( 5 );
 
+/// The same for a private job, while the host waits for these to end.
+const WHILE_UPDATING: Duration = Duration::from_secs( 30 );
+
 /// The most of one chunk, in bytes.
 const MOST_CHUNK: usize = 64 * 1024;
 
@@ -105,6 +109,8 @@ pub struct Settings {
 	pub running: usize ,
 	pub queue: usize ,
 	pub space: Space ,
+	/// Says when there can be no private jobs.
+	pub door: Arc<Door> ,
 }
 
 /// The verbs for jobs, and `lambdas.call`.
@@ -125,7 +131,8 @@ pub struct Jobs {
 struct Queue {
 	/// Whether jobs can run yet.
 	is_open: bool ,
-	is_stopping: bool ,
+	/// When every job has to have ended, once the host stops.
+	ends: Option<Instant> ,
 	/// The next one first.
 	waiting: Vec<Arc<Job>> ,
 	running: Vec<Arc<Job>> ,
@@ -227,19 +234,53 @@ impl Jobs {
 
 	/// Tells every job that the host stops, and ends all streams. It does not wait.
 	pub fn stop( &self ) {
+		self.stop_within( STOP_WAIT );
+	}
+
+	/// The same with another time that they have.
+	pub fn stop_within( &self , time: Duration ) {
 		let mut queue = self.lock();
-		queue.is_stopping = true;
+		if queue.ends.is_some() {
+			return;
+		}
+		queue.ends = Some( Instant::now() + time + SAVE_WAIT );
 		for job in &queue.running {
-			job.live.ask_to_stop( Why::HostStops , STOP_WAIT );
+			job.live.ask_to_stop( Why::HostStops , time );
 		}
 		drop( queue );
 		self.stopping.send_replace( true );
 	}
 
+	/// Whether `stop` was there.
+	#[ must_use ]
+	pub fn is_stopping( &self ) -> bool {
+		self.lock().ends.is_some()
+	}
+
+	/// Waits until no private job is left, and gives how many still are. They cannot go on after
+	/// a stop, because nobody but their sandboxes can read what they work on.
+	#[ must_use ]
+	pub fn wait_for_private( &self , time: Duration ) -> usize {
+		let ends = Instant::now() + time;
+		let mut queue = self.lock();
+		loop {
+			let all = queue.waiting.iter().chain( &queue.running );
+			let count = all.filter( |job| job.lock().is_keyed ).count();
+			let left = ends.saturating_duration_since( Instant::now() );
+			if count == 0 || left.is_zero() {
+				return count;
+			}
+			// Not every way in which one leaves the queue tells it.
+			let wait = left.min( Duration::from_secs( 1 ) );
+			queue =
+				self.ended.wait_timeout( queue , wait ).unwrap_or_else( PoisonError::into_inner ).0;
+		}
+	}
+
 	/// Waits until every job has ended or is saved to run again. `stop` comes first.
 	pub fn wait( &self ) {
-		let ends = Instant::now() + STOP_WAIT + SAVE_WAIT;
 		let mut queue = self.lock();
+		let ends = queue.ends.unwrap_or_else( Instant::now );
 		while !queue.running.is_empty() {
 			let left = ends.saturating_duration_since( Instant::now() );
 			if left.is_zero() {
@@ -296,6 +337,10 @@ impl Jobs {
 		let whose = ( &*found.lambda , &*found.called );
 		let keyed = self.lambdas.read_docs( action , reach , whose , &instance , input )?;
 		let is_keyed = reach.is_keyed || input.value( "docs" ).is_some();
+		// One that runs already has to be able to end.
+		if is_keyed && above.is_none() && !self.settings.door.takes_private() {
+			return Err( Failure::updating( WHILE_UPDATING ).into() );
+		}
 		let sent = input.value( "input" ).cloned().unwrap_or( Json::Object( Object::new() ) );
 		let text = sent.to_string();
 		let id = Uuid::random();
@@ -392,7 +437,7 @@ impl Jobs {
 		let own = queue.waiting.iter().filter( |job| job.account == account ).count();
 		let has_room = queue.waiting.len() < MOST_WAITING
 			&& ( is_owner || own < self.settings.queue )
-			&& !queue.is_stopping;
+			&& queue.ends.is_none();
 		if has_room { Ok( () ) } else { Err( Failure::too_busy( AFTER_BUSY ) ) }
 	}
 
@@ -663,7 +708,7 @@ impl Jobs {
 	/// run after that.
 	fn add( &self , job: Arc<Job> ) -> bool {
 		let mut queue = self.lock();
-		if queue.is_stopping && job.input.is_some() {
+		if queue.ends.is_some() && job.input.is_some() {
 			drop( queue );
 			self.close( &job , End::Is( Err( Failure::keys_lost() ) ) , None );
 			return false;
@@ -706,7 +751,7 @@ impl Jobs {
 	/// The place in the line of the job that can run now. Calls that a page waits for always
 	/// have some room besides the jobs.
 	fn next( &self , queue: &Queue ) -> Option<usize> {
-		if !queue.is_open || queue.is_stopping || queue.running.len() >= MOST_RUNNING {
+		if !queue.is_open || queue.ends.is_some() || queue.running.len() >= MOST_RUNNING {
 			return None;
 		}
 		let most_of_one = self.settings.running.saturating_sub( 1 ).max( 1 );

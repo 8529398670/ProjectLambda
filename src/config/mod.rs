@@ -78,6 +78,7 @@ pub struct Settings {
 	pub removed: Duration ,
 	pub backups: Backups ,
 	pub restore_test: RestoreTest ,
+	pub updating: Updating ,
 	pub docker: Docker ,
 	/// The SSH name of a machine with KVM, for the tests that need one.
 	pub test_machine: String ,
@@ -93,6 +94,21 @@ pub struct RestoreTest {
 	pub keep: u64 ,
 	/// How long it can take before the owner is told.
 	pub longest: Duration ,
+}
+
+/// How another version of the host takes over.
+#[ derive( Clone , Copy , Debug , PartialEq , Eq ) ]
+pub struct Updating {
+	/// How long private jobs have before that. They cannot go on after it.
+	pub private_jobs: Duration ,
+	/// How long calls have that still run.
+	pub calls: Duration ,
+	/// How long jobs have to save their place.
+	pub jobs: Duration ,
+	/// How long the new version has to show that it works.
+	pub check: Duration ,
+	/// How much of the disk has to stay free, in bytes.
+	pub free: u64 ,
 }
 
 /// Where backups go and how many stay.
@@ -457,6 +473,7 @@ fn parse( raw: &str , file: &Path ) -> Parsed {
 	keeping.finish();
 	let backups = read_backups( &top.child( "backups" ) );
 	let restore_test = read_restore_test( &top.child( "restore_test" ) );
+	let updating = read_updating( &top.child( "updating" ) );
 
 	let disk = top.size( "disk" , 20 * GB , 10 * MB , 100_000 * GB );
 	let images = top.size( "images" , 8 * GB , 10 * MB , 100_000 * GB );
@@ -503,6 +520,7 @@ fn parse( raw: &str , file: &Path ) -> Parsed {
 		removed ,
 		backups ,
 		restore_test ,
+		updating ,
 		docker ,
 		test_machine ,
 	};
@@ -523,6 +541,18 @@ fn read_restore_test( section: &Section ) -> RestoreTest {
 	let longest = section.duration( "longest" , 4 * HOUR , MINUTE , 30 * DAY );
 	section.finish();
 	RestoreTest { machine , every , keep , longest }
+}
+
+fn read_updating( section: &Section ) -> Updating {
+	let updating = Updating {
+		private_jobs: section.duration( "private_jobs" , 10 * MINUTE , Duration::ZERO , 6 * HOUR ) ,
+		calls: section.duration( "calls" , 100 * SECOND , Duration::ZERO , HOUR ) ,
+		jobs: section.duration( "jobs" , 30 * SECOND , Duration::ZERO , 10 * MINUTE ) ,
+		check: section.duration( "check" , MINUTE , 5 * SECOND , HOUR ) ,
+		free: section.size( "free" , 5 * GB , 0 , 1000 * GB ) ,
+	};
+	section.finish();
+	updating
 }
 
 /// Whether ssh can get it. It would take one that starts with - for an option.

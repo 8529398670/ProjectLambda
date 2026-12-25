@@ -232,7 +232,10 @@ fn the_shell_fits_together() {
 		assert!( known || verbs.contains( &name.as_str() ) , "no text {name}" );
 	}
 	for name in texts.keys() {
-		let is_used = used.contains( name ) || begun.iter().any( |start| name.starts_with( start ) );
+		// The page of a host that is closed is made without the shell.
+		let is_used = used.contains( name )
+			|| include_str!( "../files.rs" ).contains( &format!( "\"{name}\"" ) )
+			|| begun.iter().any( |start| name.starts_with( start ) );
 		assert!( is_used || name.starts_with( "errors." ) , "nothing uses {name}" );
 	}
 }

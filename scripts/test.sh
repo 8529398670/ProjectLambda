@@ -133,6 +133,7 @@ cargo test --locked
 cargo test --locked "${crates[@]}"
 # The other test that is left out above needs tests/sandbox.sh.
 cargo test --locked --lib -- --ignored a_page_that_sends_too_much
+python3 tests/swap.py
 cargo build --locked --bins --examples
 node tests/disk.js
 node tests/retries.js

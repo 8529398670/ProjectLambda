@@ -102,6 +102,8 @@ fn shell( out: &mut dyn Write ) -> Result<()> {
 		( "restore_test_machine" , settings.restore_test.machine ) ,
 		( "restore_test_every" , settings.restore_test.every.as_secs().to_string() ) ,
 		( "restore_test_keep" , settings.restore_test.keep.to_string() ) ,
+		( "updating_check" , settings.updating.check.as_secs().to_string() ) ,
+		( "updating_free" , settings.updating.free.to_string() ) ,
 		( "tests_machine" , settings.test_machine ) ,
 	] {
 		writeln!( out , "{name}={}" , quote( &value ) )?;

@@ -421,6 +421,15 @@ impl Failure {
 		failure
 	}
 
+	/// For whoever comes while another version of the host takes over. Nothing was done.
+	#[ must_use ]
+	pub fn updating( wait: Duration ) -> Self {
+		let message = "The host is being updated. Try again in a moment.";
+		let mut failure = Self::new( 503 , "updating" , message );
+		failure.retry_after = Some( wait.as_secs() );
+		failure
+	}
+
 	#[ must_use ]
 	pub fn out_of_space() -> Self {
 		Self::new( 507 , "out_of_space" , "The host has no room left to save this." )

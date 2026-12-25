@@ -417,6 +417,10 @@ impl Engine {
 		&self.host
 	}
 
+	pub( crate ) fn tester( &self ) -> &Tester {
+		&self.tester
+	}
+
 	pub( crate ) fn settings( &self ) -> &Settings {
 		&self.settings
 	}

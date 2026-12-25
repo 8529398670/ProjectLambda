@@ -16,10 +16,12 @@ pub mod report;
 mod tests;
 
 use std::collections::{ BTreeMap , HashMap , HashSet , VecDeque };
-use std::fs::{ self , File };
+use std::fs::{ self , File , OpenOptions };
 use std::io::{ self , Read as _ , Write };
+use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::{ Path , PathBuf };
 use std::sync::{ Arc , Mutex , MutexGuard , PoisonError };
+use std::thread;
 use std::time::{ Duration , Instant };
 
 use anyhow::{ Context as _ , Result , bail , ensure };
@@ -465,6 +467,7 @@ impl Backups {
 		lock( &self.state ).asked = Some( now );
 		let keys = self.database().view( keys::current )?;
 		self.forget_early()?;
+		self.forget_local()?;
 		let Some( keys ) = keys.filter( |_| !self.settings.to.is_empty() ) else {
 			return Ok( Next::Nothing );
 		};
@@ -637,17 +640,95 @@ impl Backups {
 				return Ok( Next::Nothing );
 			}
 		}
-		let files = {
-			let state = lock( &self.state );
-			let needed = moment.needs.iter().filter_map( |what| state.sent( what , keys.id ) );
-			let needed = needed.filter( |( _ , sent )| sent.is_there );
-			needed.map( |( name , sent )| ( name.clone() , sent.clone() ) ).collect()
-		};
+		let files = self.sent_of( &moment , keys.id );
 		let list = Arc::new( moment.list( files ) );
-		let name = format!( "nightly/{}" , moment.at.strftime( "%Y-%m-%dT%H%M%SZ" ) );
+		let name = moment.name();
 		let ( what , at ) = ( What::Nightly( moment.backup ) , moment.at );
 		let content = Content::Moment( moment , list );
 		self.offer( self.send( name , what , content , keys , at , None )? )
+	}
+
+	/// Writes a file as for the night to this disk, for the moment before an update. The attached
+	/// files are not in it, and it goes once a later one was sent. Gives its size, or nothing if
+	/// there are no keys that it could be sealed to.
+	///
+	/// # Errors
+	///
+	/// Those of the disk, and if the databases are too busy all the time.
+	pub fn local( &self , patience: Duration ) -> Result<Option<u64>> {
+		let Some( keys ) = self.database().view( keys::current )? else { return Ok( None ) };
+		let ends = Instant::now() + patience;
+		let moment = loop {
+			let taken = Moment::take(
+				&self.data_dir ,
+				&self.config_file ,
+				self.database() ,
+				&self.instances() ,
+				|| self.now() ,
+			)?;
+			match taken {
+				Some( taken ) => break taken ,
+				None if Instant::now() >= ends => {
+					bail!( "the databases are too busy for a backup" )
+				}
+				None => thread::sleep( Duration::from_millis( 500 ) ) ,
+			}
+		};
+		// So that nothing is removed meanwhile.
+		let _turn = lock( &self.turn );
+		let files = self.sent_of( &moment , keys.id );
+		let ( list , name ) = ( moment.list( files ) , moment.name() );
+		let folder = self.local_folder().join( "nightly" );
+		private_folder( &folder )?;
+		let draft = folder.join( ".draft" );
+		let mut options = OpenOptions::new();
+		let mut file =
+			options.write( true ).create( true ).truncate( true ).mode( 0o600 ).open( &draft )?;
+		let to = keys.public.seal_to()?;
+		let sealer = FileSealer::new( &to , Uuid::random() , SealedKind::Nightly );
+		let mut out = Outgoing::sealed( &mut file , sealer )?;
+		let mut slowly = io::BufWriter::with_capacity( AT_ONCE , &mut out );
+		moment.write( &list , &mut slowly )?;
+		slowly.flush()?;
+		drop( slowly );
+		let size = out.end()?.size;
+		file.sync_all()?;
+		for old in fs::read_dir( &folder )? {
+			let old = old?.path();
+			if old != draft {
+				fs::remove_file( old )?;
+			}
+		}
+		fs::rename( &draft , folder.join( name.trim_start_matches( "nightly/" ) ) )?;
+		Ok( Some( size ) )
+	}
+
+	/// What a moment needs and is at the place of the backups.
+	fn sent_of( &self , moment: &Moment , key: Uuid ) -> BTreeMap<String , Sent> {
+		let state = lock( &self.state );
+		let needed = moment.needs.iter().filter_map( |what| state.sent( what , key ) );
+		let needed = needed.filter( |( _ , sent )| sent.is_there );
+		needed.map( |( name , sent )| ( name.clone() , sent.clone() ) ).collect()
+	}
+
+	/// It is laid out like the place of the backups.
+	fn local_folder( &self ) -> PathBuf {
+		self.data_dir.join( "backups" )
+	}
+
+	/// Removes what `local` wrote, once there is a later one at the place of the backups.
+	fn forget_local( &self ) -> Result<()> {
+		let folder = self.local_folder();
+		let Ok( entries ) = fs::read_dir( folder.join( "nightly" ) ) else { return Ok( () ) };
+		let newest = lock( &self.state ).newest().map( |backup| backup.name.clone() );
+		for entry in entries {
+			let name = format!( "nightly/{}" , entry?.file_name().to_string_lossy() );
+			// The names are times, so they are in order.
+			if newest.as_ref().is_none_or( |newest| *newest < name ) {
+				return Ok( () );
+			}
+		}
+		Ok( fs::remove_dir_all( folder )? )
 	}
 
 	/// What a restore has to know from after the backup, if there is something new.

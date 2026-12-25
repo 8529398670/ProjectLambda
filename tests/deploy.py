@@ -4,10 +4,14 @@ tests/sandbox.sh runs it. The scripts work in copies of this folder in which the
 images and the network have names of their own, so the live ones are left alone.
 """
 
+import json
 import re
 import shutil
 import subprocess
 import sys
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 NAME = "projectlambda-deploy-test"
@@ -21,23 +25,50 @@ from container import Browser , check , docker  # noqa: E402
 container.ADDRESS = ADDRESS
 
 PROJECT = Path( __file__ ).resolve().parent.parent
-LEFT_OUT = [ ".git" , "target" , "data" , ".run" , "node_modules" , "config.yaml" , "secret.key*" ]
+LEFT_OUT = [ ".git" , "target" , "data" , ".run" , "node_modules" , "secret.key*" ]
 SETTINGS = f"""
 address: {ADDRESS}
 listen: {{port: {PORT}}}
 sandboxes: {{memory: 2GB, cpu: 2, nested: {{memory: 0MB}}}}
 docker: {{network: {NAME}, subnet: 172.31.28.0/24, gateway: 172.31.28.1}}
 backups: {{to: {FOLDER / "drive"}}}
+updating: {{check: 8s, free: 1GB}}
+repos:
+  test: {{folder: /app/data/test-repo}}
 """
+
+# What makes a version broken: the file of the image, the line that stays, and what comes after it.
+# Each is another way to find out, and none compiles the host again.
+IN_HOST = """USER 0:0
+RUN mv /app/host /app/real && printf '#!/bin/sh\\ncase "$1" in {what} esac\\nexec /app/real "$@"\\n' >/app/host && chmod 755 /app/host
+USER 10001:10001
+"""
+HOST_FILE = ( "docker/Dockerfile" , "COPY --from=build /host /app/host\n" )
+BROKEN = {
+	"ends": ( *HOST_FILE , IN_HOST.format( what="serve) exit 1;;" ) ) ,
+	"does not pass its check": ( *HOST_FILE , IN_HOST.format( what="try-live) echo it is broken >&2; exit 1;;" ) ) ,
+	"never ends its check": ( *HOST_FILE , IN_HOST.format( what="try-live) sleep 600;;" ) ) ,
+	"cannot run a lambda": (
+		"docker/runner.Dockerfile" , "COPY --from=build /out/runner /app/runner\n" ,
+		"USER 0:0\nRUN echo broken >/app/parts/vmlinux\n" ,
+	) ,
+	"answers an example in another way": (
+		"docker/Dockerfile" , "COPY --from=test-files contract /build/tests/contract\n" ,
+		"RUN sed -i 's/404/405/' /build/tests/contract/*.json\n" ,
+	) ,
+}  # fmt: skip
+
+
+def environment():
+	# The timer for the backups belongs to the live host, so there is no systemd here.
+	path = f"{FOLDER / 'bin'}:/usr/local/bin:/usr/bin:/bin"
+	return { "PATH": path , "HOME": str( Path.home() ) , "RCLONE_CONFIG": "/dev/null" }
 
 
 def run( folder , *words , text="" ):
 	"""Runs a script of a copy, and gives whether it worked, with everything that was said."""
-	# The timer for the backups belongs to the live host, so there is no systemd here.
-	path = f"{FOLDER / 'bin'}:/usr/local/bin:/usr/bin:/bin"
-	env = { "PATH": path , "HOME": str( Path.home() ) , "RCLONE_CONFIG": "/dev/null" }
 	done = subprocess.run(
-		words , cwd=folder , env=env , input=text , check=False , text=True ,
+		words , cwd=folder , env=environment() , input=text , check=False , text=True ,
 		stdout=subprocess.PIPE , stderr=subprocess.STDOUT , timeout=900 ,
 	)  # fmt: skip
 	return done.returncode == 0 , done.stdout
@@ -54,6 +85,8 @@ def checkout( name ):
 	"""A copy of the project, as after a clone."""
 	folder = FOLDER / name
 	shutil.copytree( PROJECT , folder , ignore=shutil.ignore_patterns( *LEFT_OUT ) )
+	# Only the one of the host. Every lambda has one too.
+	( folder / "config/config.yaml" ).unlink( missing_ok=True )
 	names = folder / "docker/lib.sh"
 	text , found = re.subn( r"(?m)^(container|image|runner)=projectlambda" , rf"\1={NAME}" , names.read_text() )
 	if found != 3:
@@ -66,9 +99,13 @@ def sign_in( folder ):
 	return Browser( re.search( r"http\S+" , must( folder , "docker/host.sh" , "owner-link" ) )[ 0 ] )
 
 
-def clean_up():
-	for name in ( NAME , f"{NAME}-runner" ):
+def remove_containers():
+	for name in ( f"{one}{end}" for one in ( NAME , f"{NAME}-runner" ) for end in ( "" , "-old" , "-previous" ) ):
 		subprocess.run( [ "docker" , "rm" , "--force" , name ] , check=False , capture_output=True )
+
+
+def clean_up():
+	remove_containers()
 	subprocess.run( [ "docker" , "network" , "rm" , NAME ] , check=False , capture_output=True )
 	for image in ( NAME , f"{NAME}-runner" ):
 		found = docker( "image" , "ls" , "--quiet" , image ).split()
@@ -76,14 +113,126 @@ def clean_up():
 			subprocess.run( [ "docker" , "image" , "rm" , "--force" , *found ] , check=False , capture_output=True )
 
 
+class Saver:
+	"""A page that saves all the time, and tries again until it knows that a doc is there."""
+
+	def __init__( self , browser ):
+		self.browser , self.made , self.goes_on = browser , 0 , True
+		self.longest = 0
+		self.thread = threading.Thread( target=self.save , daemon=True )
+		self.thread.start()
+
+	def save( self ):
+		while self.goes_on:
+			start = time.monotonic()
+			given = { "collection": "cards" , "id": f"saved-{self.made}" , "data": { "n": self.made } }
+			while True:
+				try:
+					self.browser.send( "docs.create" , path="/test" , input=given )
+					break
+				except SystemExit as problem:
+					# The answer to the last try was lost.
+					if "id_taken" in str( problem ):
+						break
+					time.sleep( 0.3 )
+			self.made += 1
+			self.longest = max( self.longest , time.monotonic() - start )
+			time.sleep( 0.02 )
+
+	def all_there( self ):
+		"""Whether every doc is there now, as someone else sees it."""
+		made , cursor , seen = self.made , None , set()
+		while True:
+			given = { "collection": "cards" , "limit": 500 , **( { "cursor": cursor } if cursor else {} ) }
+			page = self.browser.send( "docs.list" , path="/test" , input=given )
+			seen |= { one[ "id" ] for one in page[ "items" ] }
+			cursor = page.get( "next" )
+			if not cursor:
+				return made > 0 and all( f"saved-{n}" in seen for n in range( made ) )
+
+
+def stamps():
+	"""Which containers are up. The names of those that wait are in docker ps too."""
+	return { name: docker( "inspect" , "--format" , "{{.Created}} {{.State.Running}} {{.HostConfig.RestartPolicy.Name}}" , name ) for name in ( NAME , f"{NAME}-runner" ) }
+
+
+def left_behind():
+	names = docker( "ps" , "--all" , "--format" , "{{.Names}}" , "--filter" , f"name={NAME}" ).split()
+	return [ name for name in names if name.endswith( "-old" ) ]
+
+
+def add_app( folder ):
+	"""An app with a lambda, in a folder that the host can read."""
+	repo = PROJECT / "tests/browser"
+	words = [ "run" , "--rm" , "--user" , "0:0" , "--volume" , f"{folder}/data:/data" , "--volume" , f"{repo}:/from:ro" ]
+	docker( *words , "alpine:3.24" , "sh" , "-c" , "cp -r /from/repo /data/test-repo && chown -R 10001:10001 /data/test-repo" )
+	docker( "restart" , NAME )
+	for _ in range( 100 ):
+		if docker( "inspect" , "--format" , "{{.State.Health.Status}}" , NAME ) == "healthy":
+			break
+		time.sleep( 0.2 )
+	must( folder , "docker/host.sh" , "releases" , "--wait" )
+	must( folder , "docker/host.sh" , "add-app" , "-" , text=( repo / "app.yaml" ).read_text() )
+
+
+def try_updates( first ):
+	"""Versions that are broken, a deploy that is killed, a good one, and the way back."""
+	browser = sign_in( first )
+	browser.send( "setup.finish" , input={ "name": "Sam" , "instance": "Home" } )
+	add_app( first )
+	saver , good = Saver( browser ) , []
+	for what , ( file , line , more ) in BROKEN.items():
+		path = first / file
+		text = path.read_text()
+		if text.count( line ) != 1:
+			raise SystemExit( f"{file} has no line {line}" )
+		before , started = stamps() , time.monotonic()
+		path.write_text( text.replace( line , line + more ) )
+		worked , said = run( first , "docker/run.sh" )
+		path.write_text( text )
+		print( f"       {time.monotonic() - started:.0f} s for one that {what}" )
+		right = not worked and stamps() == before and not left_behind() and saver.all_there()
+		good.append( check( f"one that {what} makes room for the old one" , right or said[ -3000: ] , True ) )
+	seen = json.dumps( browser.send( "attention.list" ) )
+	good.append( check( "the owner sees it" , "update_failed" in seen or seen , True ) )
+
+	# It is killed once the old host is out of the way.
+	process = subprocess.Popen( [ "docker/run.sh" ] , cwd=first , env=environment() , stdout=subprocess.DEVNULL , stderr=subprocess.DEVNULL )
+	while process.poll() is None and not left_behind():
+		time.sleep( 0.05 )
+	process.kill()
+	process.wait()
+	good.append( check( "a deploy is killed" , bool( left_behind() ) , True ) )
+	worked , said = run( first , "docker/run.sh" )
+	good.append( check( "the next one puts it right and goes on" , worked and not left_behind() or said[ -3000: ] , True ) )
+	good.append( check( "nothing is lost" , saver.all_there() , True ) )
+	good.append( check( "all limits are there" , run( first , "docker/check.sh" )[ 0 ] , True ) )
+	seen = json.dumps( browser.send( "attention.list" ) )
+	good.append( check( "the owner sees nothing any more" , "update_failed" in seen , False ) )
+
+	saver.longest = 0
+	worked , said = run( first , "docker/run.sh" )
+	good.append( check( "a good one" , worked or said[ -3000: ] , True ) )
+	print( f"       nobody could save for {saver.longest:.1f} s" )
+	now = stamps()
+	worked , said = run( first , "docker/run.sh" , "previous" )
+	good.append( check( "the one before comes back" , worked and stamps() != now or said[ -3000: ] , True ) )
+	worked , said = run( first , "docker/run.sh" , "previous" )
+	good.append( check( "and the newest again" , worked and stamps() == now or said[ -3000: ] , True ) )
+	good.append( check( "nothing is lost" , saver.all_there() , True ) )
+	saver.goes_on = False
+	saver.thread.join( 30 )
+	print( f"       {saver.made} docs were saved meanwhile" )
+	return all( good )
+
+
 def try_restore( first ):
 	"""All of it is gone but the backups and the saved keys."""
 	browser = sign_in( first )
-	browser.send( "setup.finish" , input={ "name": "Sam" , "instance": "Home" } )
 	keys = must( first , "docker/host.sh" , "save-keys" )
 	browser.send( "keys.confirm" , input={ "code": re.search( r"code: (.+)" , keys )[ 1 ] } )
 	must( first , "docker/backup.sh" )
-	docker( "rm" , "--force" , NAME , f"{NAME}-runner" )
+	remove_containers()
 
 	second = checkout( "second" )
 	drive = str( FOLDER / "drive" )
@@ -121,8 +270,11 @@ def main():
 		first = checkout( "first" )
 		( first / "config/config.yaml" ).write_text( SETTINGS )
 		must( first , "docker/run.sh" )
-		good = try_restore( first )
-		good = try_program() and good
+		with ThreadPoolExecutor( 1 ) as pool:
+			program = pool.submit( try_program )
+			good = try_updates( first )
+			good = try_restore( first ) and good
+			good = program.result() and good
 	finally:
 		if not good:
 			subprocess.run( [ "docker" , "logs" , "--tail" , "40" , NAME ] , check=False )

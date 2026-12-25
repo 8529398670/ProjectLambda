@@ -98,6 +98,12 @@ impl Reach {
 	/// Makes one that reaches nothing.
 	#[ cfg( test ) ]
 	pub( crate ) fn nothing( instance: Uuid , account: Uuid ) -> Self {
+		let ( name , repo ) = ( "test/pages/one".to_owned() , "test".to_owned() );
+		Self { name , repo , ..Self::of_host( instance , account ) }
+	}
+
+	/// For what the host does by itself, with nothing listed yet.
+	pub( crate ) fn of_host( instance: Uuid , account: Uuid ) -> Self {
 		Self {
 			instance ,
 			account ,
@@ -105,8 +111,8 @@ impl Reach {
 			collections: BTreeMap::new() ,
 			lambdas: BTreeSet::new() ,
 			piece: Uuid( [ 0; 16 ] ) ,
-			name: "test/pages/one".to_owned() ,
-			repo: "test".to_owned() ,
+			name: "host".to_owned() ,
+			repo: String::new() ,
 			trial: None ,
 			secrets: BTreeSet::new() ,
 			run: None ,

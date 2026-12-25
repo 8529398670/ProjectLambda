@@ -57,13 +57,19 @@ check "networks" "$docker_network " '{{range $name, $_ := .NetworkSettings.Netwo
 check "gateway" "$docker_gateway" '{{range .NetworkSettings.Networks}}{{.Gateway}}{{end}}'
 check "published" "$port/tcp $docker_bind_address:$port " \
 	'{{range $inside, $all := .HostConfig.PortBindings}}{{$inside}} {{range $all}}{{.HostIp}}:{{.HostPort}} {{end}}{{end}}'
-check "mounts that can be written" "/app/data " \
-	'{{range .Mounts}}{{if .RW}}{{.Destination}} {{end}}{{end}}'
-check "number of mounts" 3 '{{len .Mounts}}'
+# It writes the repos and apps that are added into its settings.
+check "writes its data" true '{{range .Mounts}}{{if eq .Destination "/app/data"}}{{.RW}}{{end}}{{end}}'
+check "writes its settings" true '{{range .Mounts}}{{if eq .Destination "/app/config/config.yaml"}}{{.RW}}{{end}}{{end}}'
+check "writes its key" false '{{range .Mounts}}{{if eq .Destination "/app/config/secret.key"}}{{.RW}}{{end}}{{end}}'
+clock=0
+[ ! -f /etc/localtime ] || clock=1
+check "number of mounts" "$(( 3 + clock ))" '{{len .Mounts}}'
+check "starts again by itself" unless-stopped '{{.HostConfig.RestartPolicy.Name}}'
 
 # What the settings above are for, tried from the inside.
 try "the program cannot be changed" '! touch /app/host'
-try "the settings cannot be changed" '! touch /app/config/config.yaml'
+try "the key cannot be changed" '! touch /app/config/secret.key'
+try "nothing else can be put beside the settings" '! touch /app/config/.check'
 try "the data can be written" 'touch /app/data/.check && rm /app/data/.check'
 try "no Docker socket" '! test -e /var/run/docker.sock'
 try "no /dev/kvm" '! test -e /dev/kvm'
@@ -93,6 +99,7 @@ check "security" '[no-new-privileges:true]' '{{.HostConfig.SecurityOpt}}'
 check "devices" "/dev/kvm " '{{range .HostConfig.Devices}}{{.PathOnHost}} {{end}}'
 check "temporary files" "map[/tmp:$runner_tmp]" '{{.HostConfig.Tmpfs}}'
 check "log" 'map[max-file:3 max-size:10m]' '{{.HostConfig.LogConfig.Config}}'
+check "starts again by itself" unless-stopped '{{.HostConfig.RestartPolicy.Name}}'
 check "network" none '{{.HostConfig.NetworkMode}}'
 check "published" 0 '{{len .HostConfig.PortBindings}}'
 check "number of mounts" 2 '{{len .Mounts}}'

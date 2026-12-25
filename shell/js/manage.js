@@ -154,6 +154,7 @@ const Attention = {
 		restore_test_slow: [ "attention.restore_test_slow" , "/_host/backups" ],
 		secret: [ "attention.secret" , "/_host/repos" ],
 		slow: [ "attention.slow" , "/_host/logs" ],
+		update_failed: [ "attention.update_failed" , "/_host/logs" ],
 	},
 
 	async show() {

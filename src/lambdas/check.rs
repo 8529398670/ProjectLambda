@@ -1,6 +1,6 @@
 //! The check of a new version of a lambda, before it goes live.
 
-use std::collections::{ BTreeMap , BTreeSet };
+use std::collections::BTreeSet;
 use std::sync::{ Arc , Mutex , PoisonError };
 use std::time::{ Duration , Instant };
 
@@ -10,7 +10,6 @@ use super::{ Asked , Ended , Lambdas , Outside };
 use crate::actions::About;
 use crate::encryption::Uuid;
 use crate::json::{ Json , Object };
-use crate::keys::Ending;
 use crate::people::Instance;
 use crate::pieces::{ Piece , Trial };
 use crate::runner::End;
@@ -72,7 +71,11 @@ impl Lambdas {
 	}
 
 	/// Sees whether it can run at all.
-	fn check_start( &self , lambda: &Piece , tester: &Tester ) -> Result<() , String> {
+	///
+	/// # Errors
+	///
+	/// As `check`.
+	pub fn check_start( &self , lambda: &Piece , tester: &Tester ) -> Result<() , String> {
 		let who = Who {
 			account: tester.account ,
 			instance: tester.instance.id ,
@@ -122,20 +125,12 @@ impl Lambdas {
 		input: &Input ,
 	) -> Result<() , String> {
 		let reach = Arc::new( Reach {
-			instance: instance.id ,
-			account ,
-			app: Uuid( [ 0; 16 ] ) ,
-			collections: BTreeMap::new() ,
 			lambdas: BTreeSet::from( [ lambda.name.clone() ] ) ,
 			piece: lambda.id ,
 			name: lambda.name.clone() ,
 			repo: lambda.repo.clone() ,
 			trial: Some( Arc::clone( trial ) ) ,
-			secrets: BTreeSet::new() ,
-			run: None ,
-			is_keyed: false ,
-			keyed: None ,
-			ending: Ending::default() ,
+			..Reach::of_host( instance.id , account )
 		} );
 		let member = self.people.member_of( &reach ).map_err( |error| format!( "{error:#}" ) )?;
 		let ends = Timestamp::now() + LONGEST_WAIT + lambda.timeout;

@@ -229,6 +229,7 @@ const Connection = {
 		} catch {
 			throw new NotConnected( Transport.failed( 0 , "offline" , Text.get( "errors.offline" ) , { source: "browser" } ) );
 		}
+		Updating.heard( answer.status );
 		try {
 			return { status: answer.status , bytes: new Uint8Array( await answer.arrayBuffer() ) };
 		} catch {

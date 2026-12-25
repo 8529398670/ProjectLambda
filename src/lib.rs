@@ -38,6 +38,7 @@ pub mod room;
 pub mod runner;
 pub mod sandboxes;
 pub mod store;
+pub mod update;
 pub mod web;
 pub mod wire;
 pub mod yaml;
