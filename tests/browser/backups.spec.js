@@ -3,6 +3,7 @@
 import { mkdir , readdir , readFile , rm } from "node:fs/promises";
 import path from "node:path";
 import { confirmKeys , expect , startSetup , test } from "./fixtures.js";
+import { TestHost } from "./host.js";
 import { run , sender } from "./sender.js";
 
 const drive = async ( host ) => ( await readdir( path.join( host.folder , "drive" ) , { recursive: true , withFileTypes: true } ) )
@@ -94,4 +95,22 @@ test( "setup ends once the keys are saved" , async ( { page , fresh } ) => {
 	await page.locator( "#manage-body form button" ).click();
 	await expect( page.locator( "#manage-said" ) ).toContainText( "count now" );
 	await expect( page.locator( "#manage-body form" ) ).toHaveCount( 0 );
+} );
+
+test( "without a place for backups nothing asks for them" , async ( { page } ) => {
+	const host = await TestHost.start( { isSetUp: false , hasBackups: false } );
+	try {
+		await startSetup( page , host );
+		await page.locator( "#recovery-saved" ).click();
+		await page.locator( "#passkey-later" ).click();
+		await page.locator( "#home-empty" ).waitFor();
+		await page.goto( `${host.address}/_host/backups` );
+		await expect( page.locator( "#manage-body" ) ).toContainText( "Backups are off" );
+		await expect( page.locator( "#manage-body .card" ) ).toHaveCount( 1 );
+		const { items } = await page.evaluate( () => Transport.send( "attention.list" ) );
+		// The disk of the tests can be small.
+		expect( items.map( ( { kind } ) => kind ).filter( ( kind ) => kind !== "disk" ) ).toEqual( [ "senders" ] );
+	} finally {
+		await host.stop();
+	}
 } );

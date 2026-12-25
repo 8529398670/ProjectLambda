@@ -86,6 +86,7 @@ fn write( part: &Part<'_> , folder: &Path , file: &mut fs::File , out: &mut dyn 
 		address: String::new() ,
 		data_dir: data_dir.clone() ,
 		link_lasts: std::time::Duration::ZERO ,
+		has_backups: false ,
 		pack: None ,
 	};
 	let people = Arc::new( People::open( settings , host , keys )? );

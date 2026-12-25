@@ -105,6 +105,7 @@ fn setup( settings: Settings , limits: PeopleLimits ) -> Setup {
 		address: "https://lambda.example.com".to_owned() ,
 		data_dir: folder.path().to_owned() ,
 		link_lasts: LONG ,
+		has_backups: false ,
 		pack: None ,
 	};
 	let people = Arc::new( People::open( people_settings , database , keys ).unwrap() );

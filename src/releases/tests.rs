@@ -83,6 +83,7 @@ impl Setup {
 			address: "https://lambda.example.com".to_owned() ,
 			data_dir: data_dir.clone() ,
 			link_lasts: Duration::from_secs( 60 ) ,
+			has_backups: false ,
 			pack: None ,
 		};
 		let people = Arc::new( People::open( people_settings , database , keys ).unwrap() );

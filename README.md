@@ -8,7 +8,7 @@ Pages and lambdas come from Git repos, or from folders during development. `dock
 
 `docker/run.sh` is also how a new version of the host comes. It tries the version before anyone gets in, and puts the old one back if it does not work. `docker/run.sh previous` goes back by hand.
 
-Backups go to any place that [rclone](https://rclone.org) on the machine knows, such as Google Drive. `docker/host.sh save-keys` prints the keys that open them, which only the owner keeps, and `backups.to` in `config/config.yaml` says where they go. `docker/run.sh` sets up a timer that sends them. `docker/restore.sh <place> < saved-keys` puts the whole host back in an empty checkout. `scripts/restore-test.sh install <ssh name>` has another machine do that each week and look at all of it, and the host says so when that fails or stops.
+Backups are optional. They go to any place that [rclone](https://rclone.org) on the machine knows, such as Google Drive. `docker/host.sh save-keys` prints the keys that open them, which only the owner keeps, and `backups.to` in `config/config.yaml` says where they go. `docker/run.sh` sets up a timer that sends them. `docker/restore.sh <place> < saved-keys` puts the whole host back in an empty checkout. `scripts/restore-test.sh install <ssh name>` has another machine do that each week and look at all of it, and the host says so when that fails or stops.
 
 An app moves with its data as an export: the Apps screen or `docker/host.sh export <app> > file` makes one, and the Apps screen of another host, its setup, or `docker/host.sh import - < file` takes it in. `docker/restore.sh <place> --only <what> --to <file>` makes one from a backup.
 

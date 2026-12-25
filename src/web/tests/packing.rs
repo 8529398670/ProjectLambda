@@ -56,6 +56,7 @@ impl Place {
 			address: "http://localhost".to_owned() ,
 			data_dir: data.clone() ,
 			link_lasts: Duration::from_secs( 60 ) ,
+			has_backups: false ,
 			pack: Some( Arc::clone( &pack ) ) ,
 		};
 		let people = Arc::new( People::open( settings , database , keys )? );

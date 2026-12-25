@@ -4,6 +4,8 @@ const BackupList = {
 
 	async show() {
 		const found = await Transport.send( "backups.list" );
+		// Without a place there are none, and nothing else to say about them.
+		if ( !found.to && found.items.length === 0 ) return [ Build.card( Text.get( "backups.all" ) , ...this.all( found ) ) ];
 		return [
 			found.problem && Build.make( "p" , "alert alert-warning" , Text.get( "backups.problem" , { problem: Build.sentence( found.problem ) } ) ),
 			Build.card( Text.get( "backups.keys" ) , ...this.keys( found ) ),

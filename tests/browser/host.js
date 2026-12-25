@@ -162,7 +162,7 @@ export class TestHost {
 	// start gives one that is set up, or one that nobody has used yet. With isReadable,
 	// the host can read every collection, and the owner has signed that. `more` has apps of
 	// another repo: its name and folder, the files of its apps, and the addresses of their pages.
-	static async start( { isSetUp = true , isReadable = false , hasNames = false , more = null } = {} ) {
+	static async start( { isSetUp = true , isReadable = false , hasNames = false , hasBackups = true , more = null } = {} ) {
 		const host = new TestHost();
 		host.folder = await mkdtemp( path.join( tmpdir() , "host-" ) );
 		host.port = await freePort();
@@ -174,7 +174,7 @@ export class TestHost {
 			`address: ${host.address}`,
 			`listen: {port: ${host.port}}`,
 			"sandboxes: {runner: process}",
-			`backups: {to: ${JSON.stringify( path.join( host.folder , "drive" ) )}}`,
+			...( hasBackups ? [ `backups: {to: ${JSON.stringify( path.join( host.folder , "drive" ) )}}` ] : [] ),
 			"repos:",
 			...Object.entries( { test: path.join( here , "repo" ) , ...( more && { [ more.name ]: more.folder } ) } )
 				.map( ( [ name , folder ] ) => `  ${name}: {folder: ${JSON.stringify( folder )}}` ),

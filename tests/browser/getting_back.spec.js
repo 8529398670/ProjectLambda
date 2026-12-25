@@ -158,7 +158,7 @@ alone( "the owner sees what happened, and puts off what can wait" , async ( { pa
 	const before = Number( await count.textContent() );
 	expect( before ).toBeGreaterThan( 1 );
 	await fromMenu( page , "#bar-attention" );
-	const row = lines.filter( { hasText: "No other machine looks" } );
+	const row = lines.filter( { hasText: "Nobody is told" } );
 	await row.getByRole( "button" , { name: "Later" } ).click();
 	await row.getByRole( "menuitem" , { name: "In a week" } ).click();
 	await expect( row ).toHaveCount( 0 );

@@ -27,6 +27,7 @@ fn open_people( folder: &Path ) -> Result<People> {
 		address: HOME.to_owned() ,
 		data_dir: folder.to_owned() ,
 		link_lasts: HALF_AN_HOUR ,
+		has_backups: true ,
 		pack: None ,
 	};
 	People::open( settings , Database::open_host( folder , &keys() )? , keys() )

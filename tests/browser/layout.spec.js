@@ -185,7 +185,7 @@ for ( const [ name , { touch , ...viewport } ] of Object.entries( SIZES ) ) {
 			await owner.evaluate( ( name ) => {
 				const { send } = Transport;
 				Transport.send = async function ( verb , input ) {
-					const items = [ "app" , "backup_late" , "backup_place" , "config" , "disk" , "keys" , "release" , "repo" , "secret" , "slow" ].map( ( kind ) => ( { kind , name , reason: `it is ${name} ${name}` } ) );
+					const items = [ "app" , "backup_late" , "restore_test_late" , "config" , "disk" , "keys" , "release" , "repo" , "secret" , "slow" ].map( ( kind ) => ( { kind , name , reason: `it is ${name} ${name}` } ) );
 					return verb === "attention.list" ? { items } : send.call( this , verb , input );
 				};
 			} , LONG );

@@ -13,7 +13,7 @@
       "name": "Sam",
       "role": "owner",
       "setup_done": true,
-      "needs_keys": true,
+      "needs_keys": false,
       "starts_over": null,
       "restored": null,
       "csrf": "*",

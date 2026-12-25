@@ -708,6 +708,7 @@ fn serve( alone: Option<u16> , closed: Option<String> ) -> Result<()> {
 		address: settings.address.clone() ,
 		data_dir: settings.data_dir.clone() ,
 		link_lasts: settings.link_lasts ,
+		has_backups: !settings.backups.to.is_empty() ,
 		pack: pack.clone() ,
 	};
 	let connection_key = keys.connections.clone();

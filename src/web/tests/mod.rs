@@ -313,6 +313,7 @@ impl Host {
 			address: settings.address.clone() ,
 			data_dir: settings.data_dir.clone() ,
 			link_lasts: settings.link_lasts ,
+			has_backups: !settings.backups.to.is_empty() ,
 			pack: None ,
 		};
 		let logs_database = Database::open_logs( &settings.data_dir , &keys ).unwrap();

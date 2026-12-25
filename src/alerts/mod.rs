@@ -313,9 +313,6 @@ impl Alerts {
 		if self.settings.to.is_empty() {
 			found.push( entry( "senders" , "" , None ) );
 		}
-		if self.settings.watched_by.is_empty() {
-			found.push( entry( "watcher" , "" , None ) );
-		}
 		for ( kind , problem ) in &*lock( &self.problems ) {
 			found.push( entry( "sender_failed" , kind , Some( problem.clone() ) ) );
 		}

@@ -207,7 +207,7 @@ backups:
   confirm: They are saved
   confirmed: The keys count now.
   all: Backups
-  no_place: "Nobody said where backups go. Set backups.to in config.yaml to a place that rclone on the machine knows, and run docker/run.sh."
+  no_place: "Backups are off. For some every night, set backups.to in config.yaml to a place that rclone on the machine knows, and run docker/run.sh."
   place: "They go to {to}. Everything there takes {bytes}."
   one: "With {files} files, {bytes} together"
   lost: It is not there any more, or not as it was
@@ -216,7 +216,7 @@ backups:
   asked: "The machine asked last {time} if there is something to send."
   never_asked: The machine did not ask yet if there is something to send. A timer runs docker/backup.sh there.
   test: Test
-  test_none: "No other machine tests them yet. Set restore_test.machine in config.yaml, and run scripts/restore-test.sh install there."
+  test_none: "No other machine tests them. For one that does, set restore_test.machine in config.yaml and run scripts/restore-test.sh install for it."
   test_waiting: "{machine} tests them. It did not report yet."
   test_good: "{machine} put back the newest one {time}, and all of it was right. That took {minutes} min."
   test_bad: "{machine} tried the newest one {time}, and it was not right. {problem}"
@@ -409,7 +409,6 @@ attention:
   put_off: "Put off for later: {count}"
   app: "The app {name} is left out"
   backup_late: There is no new backup
-  backup_place: The host does not know where backups go
   config: The config.yaml of the host was replaced on its machine, so nothing in it can be changed here. Run docker/run.sh there.
   disk: The disk of the host is getting full.
   keys: The keys that open backups are not saved
@@ -419,13 +418,11 @@ attention:
   restore_test_failed: The newest backup is not good
   update_failed: A new version of the host did not work, so the one before is back
   restore_test_late: No backup was tested for a while
-  restore_test_machine: No other machine tests the backups
   restore_test_slow: Testing a backup takes too long
   secret: "{name} needs a secret that is not there"
   sender_failed: Messages about what needs you do not arrive
   senders: Nobody is told when something needs you
   slow: "{name} is slow, and something would help"
-  watcher: No other machine looks if the host is up
 
 # What a phone shows. Nothing of a doc or a log is in it.
 alerts:
@@ -760,7 +757,7 @@ usage:
   test_alert: Send a test
   tested_alert: The test was sent.
   watched_by: "{name} looks every 5 minutes if the host is up."
-  not_watched: No other machine looks if the host is up. Set alerts.watched_by in config.yaml, and run scripts/watch.sh install there.
+  not_watched: "No other machine looks if the host is up. For one that does, set alerts.watched_by in config.yaml and run scripts/watch.sh install for it."
 
 # While a new version of the host takes over: the page of a browser that comes then, and the line
 # in one that is open.

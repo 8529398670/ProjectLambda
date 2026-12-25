@@ -339,7 +339,7 @@ pub enum Needs {
 	Nothing ,
 	/// The keys are not saved.
 	Keys ,
-	/// Nobody said where the backups go.
+	/// Nobody said where the backups go, so there are none.
 	Place ,
 	/// The newest one is too old, with the reason if one is known.
 	Late( Option<String> ) ,
@@ -349,8 +349,6 @@ pub enum Needs {
 #[ derive( Clone , Debug , PartialEq , Eq ) ]
 pub enum TestNeeds {
 	Nothing ,
-	/// No machine does it.
-	Machine ,
 	/// The last one says that the backup is not good.
 	Failed( String ) ,
 	/// It works, but took longer than it may.
@@ -1123,10 +1121,10 @@ impl Backups {
 	///
 	/// Those of the disk.
 	pub fn needs( &self ) -> Result<Needs> {
-		let Some( keys ) = self.database().view( keys::current )? else { return Ok( Needs::Keys ) };
 		if self.settings.to.is_empty() {
 			return Ok( Needs::Place );
 		}
+		let Some( keys ) = self.database().view( keys::current )? else { return Ok( Needs::Keys ) };
 		let state = lock( &self.state );
 		let since = state.newest().map_or( keys.at.max( self.started ) , |newest| newest.at );
 		if since + self.settings.late_after >= self.now() {
@@ -1159,8 +1157,9 @@ impl Backups {
 	pub fn test_needs( &self ) -> Result<TestNeeds> {
 		let oldest = lock( &self.state ).backups.first().map( |( _ , backup )| backup.at );
 		let Some( oldest ) = oldest else { return Ok( TestNeeds::Nothing ) };
-		if self.test.machine.is_empty() {
-			return Ok( TestNeeds::Machine );
+		// Neither backups nor the test are a must.
+		if self.settings.to.is_empty() || self.test.machine.is_empty() {
+			return Ok( TestNeeds::Nothing );
 		}
 		let last: Option<Report> = self.database().view( |tx| tx.get( BACKUPS , TESTED ) )?;
 		let since = last.as_ref().map_or( oldest.max( self.started ) , |last| last.at );

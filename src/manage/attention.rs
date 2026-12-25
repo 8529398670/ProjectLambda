@@ -91,16 +91,15 @@ impl Manage {
 		// Nothing there makes backups of a packed app. Whoever runs it has its folder.
 		let is_packed = self.people().pack().is_some();
 		match self.backups.needs()? {
-			Needs::Nothing => {}
+			// Without a place the owner wants none.
+			Needs::Nothing | Needs::Place => {}
 			_ if is_packed => {}
 			Needs::Keys => items.push( entry( "keys" , "" , None ) ) ,
-			Needs::Place => items.push( entry( "backup_place" , "" , None ) ) ,
 			Needs::Late( problem ) => items.push( entry( "backup_late" , "" , problem ) ) ,
 		}
 		match self.backups.test_needs()? {
 			TestNeeds::Nothing => {}
 			_ if is_packed => {}
-			TestNeeds::Machine => items.push( entry( "restore_test_machine" , "" , None ) ) ,
 			TestNeeds::Failed( problem ) => {
 				items.push( entry( "restore_test_failed" , "" , Some( problem ) ) );
 			}

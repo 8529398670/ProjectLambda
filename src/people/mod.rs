@@ -89,6 +89,8 @@ pub struct Settings {
 	pub address: String ,
 	pub data_dir: PathBuf ,
 	pub link_lasts: Duration ,
+	/// Without backups, nobody has to save keys that would open them.
+	pub has_backups: bool ,
 	/// The only app there is, if this host came with one.
 	pub pack: Option<Arc<Pack>> ,
 }

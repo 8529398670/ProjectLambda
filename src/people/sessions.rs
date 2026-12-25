@@ -336,7 +336,8 @@ impl People {
 		let ( person , needs_keys , starts_over , from_backup ) = self.database.view( |tx| {
 			let person = read_person( tx , signed_in.person )?;
 			// Nothing makes backups of a packed app that these keys would open.
-			let needs_keys = self.pack().is_none() && keys::is_asked( tx )?;
+			let needs_keys =
+				self.settings.has_backups && self.pack().is_none() && keys::is_asked( tx )?;
 			Ok( ( person , needs_keys , start_over::show( tx )? , restored( tx )? ) )
 		} )?;
 		self.renew( call )?;

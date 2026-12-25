@@ -59,6 +59,7 @@ pub fn try_data( data_dir: &Path , secret: Key ) -> Result<Checked> {
 		address: String::new() ,
 		data_dir: data_dir.to_owned() ,
 		link_lasts: std::time::Duration::ZERO ,
+		has_backups: false ,
 		pack: None ,
 	};
 	let people = People::open( settings , host , keys )?;

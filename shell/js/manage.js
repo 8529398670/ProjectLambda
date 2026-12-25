@@ -143,7 +143,6 @@ const Attention = {
 	KINDS: {
 		app: [ "attention.app" , "/_host/apps" ],
 		backup_late: [ "attention.backup_late" , "/_host/backups" ],
-		backup_place: [ "attention.backup_place" , "/_host/backups" ],
 		config: [ "attention.config" , "/_host/usage" ],
 		disk: [ "attention.disk" , "/_host/usage" ],
 		keys: [ "attention.keys" , "/_host/backups" ],
@@ -152,14 +151,12 @@ const Attention = {
 		repo: [ "attention.repo" , "/_host/repos" ],
 		restore_test_failed: [ "attention.restore_test_failed" , "/_host/backups" ],
 		restore_test_late: [ "attention.restore_test_late" , "/_host/backups" ],
-		restore_test_machine: [ "attention.restore_test_machine" , "/_host/backups" ],
 		restore_test_slow: [ "attention.restore_test_slow" , "/_host/backups" ],
 		secret: [ "attention.secret" , "/_host/repos" ],
 		sender_failed: [ "attention.sender_failed" , "/_host/usage" ],
 		senders: [ "attention.senders" , "/_host/usage" ],
 		slow: [ "attention.slow" , "/_host/logs" ],
 		update_failed: [ "attention.update_failed" , "/_host/logs" ],
-		watcher: [ "attention.watcher" , "/_host/usage" ],
 	},
 
 	async show() {
