@@ -168,6 +168,17 @@ test( "items of a list move with the menu alone, and each move is said" , async 
 	await frame.evaluate( () => document.addEventListener( "move" , ( event ) => { window.asked = [ event.detail.to.id , event.detail.before?.firstChild.textContent ?? null ]; event.preventDefault(); } ) );
 	await move( "Eggs" , "Move up" );
 	expect( [ await texts( frame , "one" ) , await frame.evaluate( () => asked ) ] ).toEqual( [ [ "Bread" , "Eggs" ] , [ "one" , "Bread" ] ] );
+	// Nothing can be moved in a list that is disabled.
+	await frame.evaluate( () => { document.getElementById( "one" ).setAttribute( "disabled" , "" ); } );
+	await expect( frame.getByRole( "button" , { name: "Move Eggs" } ) ).toBeHidden();
+	const eggs = await frame.locator( "#one > *" , { hasText: "Eggs" } ).boundingBox();
+	await owner.mouse.move( eggs.x + 5 , eggs.y + 5 );
+	await owner.mouse.down();
+	await owner.mouse.move( eggs.x + 5 , eggs.y - 40 , { steps: 5 } );
+	await owner.waitForTimeout( 100 );
+	await expect( frame.locator( ".host-list-picture" ) ).toHaveCount( 0 );
+	await owner.mouse.up();
+	await frame.evaluate( () => { document.getElementById( "one" ).removeAttribute( "disabled" ); } );
 	// One that is added later has the menu too.
 	await frame.evaluate( () => { document.getElementById( "two" ).append( Object.assign( document.createElement( "div" ) , { textContent: "Late" } ) ); } );
 	await expect( frame.getByRole( "button" , { name: "Move Late" } ) ).toBeVisible();

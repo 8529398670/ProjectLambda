@@ -178,6 +178,11 @@ host-list {
 	color: var(--host-link);
 }
 
+/* The menus keep their place, so that nothing jumps. */
+host-list[disabled] host-menu[data-piece-move] {
+	visibility: hidden;
+}
+
 [data-piece-moving] {
 	opacity: 0.4;
 }

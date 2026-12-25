@@ -169,12 +169,14 @@ Elements from `pieces.js` that work with the keyboard, by touch and with a scree
 | `<host-panel>` | The same, at the side and full width on a phone. It has its own Close | `panel.show( "/card/7" )` gives it an address: closing it goes back, and Back closes it. At the start, and in `host.on( "view" , … )`, the page shows it for the view that is open |
 | `<host-menu>` | First the button, then a `<div>` with the buttons and links | It sends `open` before it opens, to fill the list then |
 | `<host-tabs aria-label="…">` | First a `<div>` with the buttons, then one element for each | `change` with `event.detail`, the number of the tab, and `tabs.at` |
-| `<host-list aria-label="…">` | Its children are the items. `group` lets them go to other lists with the same one, and `across` is for items beside each other. A `<div data-fixed>` stays, such as one with the button to add an item. The menu for moving goes into the element with `data-move`, or at the end of the item. `data-name` is the name of an item that is said | `move` with `{ item , from , to , before }`. Save it there. `preventDefault()` leaves the item where it was |
+| `<host-list aria-label="…">` | Its children are the items. `group` lets them go to other lists with the same one, `across` is for items beside each other, and with `disabled` nothing can be moved for now, such as during a search. A `<div data-fixed>` stays, such as one with the button to add an item. The menu for moving goes into the element with `data-move`, or at the end of the item. `data-name` is the name of an item that is said | `move` with `{ item , from , to , before }`. Save it there. `preventDefault()` leaves the item where it was |
 | `<host-field>` | A `<label>`, one input, select, textarea or `<host-date>`, and a `<div data-help>` if wanted. No `for` and no IDs | `field.error = "…"`, and `""` when it is right |
 | `<host-date kind="datetime">` | `kind` is `date`, `time` or `datetime` | `value` as in RFC 3339, or null, and the usual `change` |
 | `<host-file collection="videos" doc="…" multiple accept="image/*">` | Nothing in it | `done` with what the host knows of the file. `place.send = async ( file , { onProgress , signal } ) => …` does something else with it |
 | `<host-message>` | Empty, once in the page | `message.show( text , { button , run } )`. It goes away after 8 seconds |
 | `<host-state>` | What is there as usual, and an element with `data-state="empty"` for when there is nothing | `state` is `"loading"`, `"empty"`, `"error"` or `""`. `fail( error )` shows an error, and Try again sends `retry` |
+
+A menu opens over everything, but not out of an element with `content-visibility: auto`, `transform` or `contain`. Give such an item `:has( [aria-expanded="true"] ) { content-visibility: visible; }`.
 
 A page that draws its own dialog uses `<dialog>` with `showModal()`, and follows the rules below itself.
 

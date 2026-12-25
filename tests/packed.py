@@ -111,14 +111,18 @@ def of_todo( app ):
 
 
 def of_slides( app ):
-	"""Its lambda makes a video for this, and finds the slides in it."""
-	job = app.send( "lambdas.start" , { "lambda": "lambdas/find-slides" , "input": {} } , "job" )
-	for _ in range( 200 ):
-		state = app.send( "lambdas.status" , { "id": job } )
-		if state[ "state" ] not in ( "waiting" , "running" ):
-			break
-		time.sleep( 0.5 )
-	return { "state": state[ "state" ] , "result": app.send( "lambdas.result" , { "id": job } ) }
+	"""One lambda makes a video for this and finds the slides in it, and the other one makes files of
+	pictures, and says what is in the PDF."""
+	found = {}
+	for name in ( "find-slides" , "export-slides" ):
+		job = app.send( "lambdas.start" , { "lambda": f"lambdas/{name}" , "input": {} } , "job" )
+		for _ in range( 200 ):
+			state = app.send( "lambdas.status" , { "id": job } )
+			if state[ "state" ] not in ( "waiting" , "running" ):
+				break
+			time.sleep( 0.5 )
+		found[ name ] = { "state": state[ "state" ] , "result": app.send( "lambdas.result" , { "id": job } ) }
+	return found
 
 
 # The apps, by their slugs: where each is, and what is asked there.
