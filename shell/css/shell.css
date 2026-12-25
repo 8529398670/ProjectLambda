@@ -98,6 +98,41 @@ body {
 	background: var(--host-background);
 }
 
+/* What is shown is not how it is now. */
+.shell-past:not([hidden]) {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: 0.5rem 1rem;
+	padding: 0.5rem max(0.75rem, env(safe-area-inset-right)) 0.5rem max(0.75rem, env(safe-area-inset-left));
+	background: var(--host-second);
+	border-bottom: 1px solid var(--host-border);
+	color: var(--host-second-text);
+	overflow-wrap: anywhere;
+}
+
+.shell-past p {
+	flex: 1 1 12rem;
+	min-width: 0;
+}
+
+.shell-past-buttons {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.5rem;
+}
+
+.shell-past-buttons .btn {
+	min-width: 44px;
+	min-height: 44px;
+}
+
+.shell-past .btn-outline-secondary {
+	background: var(--host-surface);
+	color: var(--host-text);
+}
+
 .shell-frame iframe {
 	flex: 1;
 	min-width: 0;

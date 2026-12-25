@@ -6,14 +6,17 @@ use anyhow::{ Context as _ , Result };
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 
+use super::past::{ check_known , was_there };
+use super::query::each_doc;
 use super::sealed::change_place;
-use super::{ Meta , check_id , collection , doc_key , doc_place , find , may , no_doc };
+use super::{ Meta , check_id , collection , doc_key , doc_place , find , is_own , may , no_doc };
+use crate::actions::Moment;
 use crate::collections::Collection;
 use crate::encryption::{ DocKey , FilesKey , Uuid , open_body , unwrap_files_keys };
 use crate::owner::AccountKeys;
 use crate::people::Instance;
 use crate::store::{ DOC_CHANGES , DOC_META , Tx , WriteTx };
-use crate::wire::{ Access , Failure , Input , Reach };
+use crate::wire::{ Access , Call , Failure , Input , Reach };
 
 /// A doc that a caller can see, with what it takes to open its files.
 pub( crate ) struct Holder {
@@ -82,6 +85,64 @@ impl Holder {
 		let holder = Self { collection , doc , meta };
 		holder.check( reach , want )?;
 		Ok( Some( holder ) )
+	}
+
+	/// The same two for a doc as it was after an action.
+	pub fn named_past(
+		tx: &Tx ,
+		call: &Call ,
+		instance: &Instance ,
+		input: &Input ,
+		moment: &Moment ,
+	) -> Result<Self> {
+		let collection = collection( call.reach()? , instance , input , Access::Read )?;
+		check_known( tx , &collection , moment )?;
+		let id = check_id( "doc" , input.text( "doc" )? )?;
+		let account = call.reach()?.account;
+		let was = |doc: Uuid , meta: &Meta| {
+			Ok::<_ , anyhow::Error>(
+				is_own( account , meta ) && was_there( tx , &collection , doc , meta , moment )? ,
+			)
+		};
+		let mut found = None;
+		if let Some( ( doc , meta ) ) = find( tx , instance , collection.id , id )?
+			&& was( doc , &meta )?
+		{
+			found = Some( ( doc , meta ) );
+		}
+		if found.is_none() {
+			each_doc( tx , collection.id , |doc , meta| {
+				if found.is_none() && meta.id == id && was( doc , &meta )? {
+					found = Some( ( doc , meta ) );
+				}
+				Ok( () )
+			} )?;
+		}
+		let ( doc , meta ) = found.ok_or_else( no_doc )?;
+		Ok( Self { collection , doc , meta } )
+	}
+
+	pub fn past(
+		tx: &Tx ,
+		instance: &Instance ,
+		reach: &Reach ,
+		( collection , doc ): ( Uuid , Uuid ) ,
+		moment: &Moment ,
+	) -> Result<Option<Self>> {
+		let all = instance.collections.all();
+		let Some( collection ) = all.into_iter().find( |one| one.id == collection ) else {
+			return Ok( None );
+		};
+		if !reach.collections.contains_key( &collection.name ) {
+			return Ok( None );
+		}
+		check_known( tx , &collection , moment )?;
+		let meta: Option<Meta> = tx.get( DOC_META , &doc_place( collection.id , doc ) )?;
+		let Some( meta ) = meta.filter( |meta| is_own( reach.account , meta ) ) else {
+			return Ok( None );
+		};
+		let is_there = was_there( tx , &collection , doc , &meta , moment )?;
+		Ok( is_there.then_some( Self { collection , doc , meta } ) )
 	}
 
 	/// Checks what a lambda may do with a doc that the host cannot open.

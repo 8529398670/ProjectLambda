@@ -3,6 +3,7 @@ use std::collections::HashSet;
 use anyhow::Result;
 
 use super::fields::read_chosen;
+use super::past::Past;
 use super::permits::Permits;
 use super::reader::Reader;
 use super::{ Docs , Meta , check_id , collection , doc_place , find , may , no_doc };
@@ -39,8 +40,17 @@ impl Docs {
 		let ids = match ( input.optional_text( "id" )? , input.optional_list( "ids" )? ) {
 			( Some( id ) , None ) => {
 				let id = check_id( "id" , id )?;
-				let doc = instance.database.view( |tx| read( tx , id ) )?;
-				let doc = doc.ok_or_else( no_doc )?.0;
+				let doc = instance.database.view( |tx| {
+					let Some( past ) = Past::read( tx , &instance , &collection , call , input )?
+					else {
+						return Ok( read( tx , id )?.map( |( doc , _ )| doc ) );
+					};
+					match past.find( &[ id ] )?.get( id ) {
+						Some( ( doc , meta ) ) => past.show( *doc , meta , chosen ) ,
+						None => Ok( None ) ,
+					}
+				} )?;
+				let doc = doc.ok_or_else( no_doc )?;
 				call.hold( &doc , size_of( &doc ) )?;
 				return Ok( doc );
 			}
@@ -51,11 +61,21 @@ impl Docs {
 			let ( mut items , mut missing ) = ( Vec::new() , Vec::new() );
 			let ( mut size , mut permits ) = ( 0 , Permits::default() );
 			let clock = self.clock();
+			let past = Past::read( tx , &instance , &collection , call , input )?;
+			let found = past.as_ref().map( |past| past.find( &ids ) ).transpose()?;
+			let read = |id: &str| match ( &past , &found ) {
+				( Some( past ) , Some( found ) ) => {
+					let Some( ( doc , meta ) ) = found.get( id ) else { return Ok( None ) };
+					let shown = past.show( *doc , meta , chosen )?;
+					Ok( shown.map( |shown| ( shown , meta.clone() ) ) )
+				}
+				_ => read( tx , id ) ,
+			};
 			for ( index , id ) in ids.into_iter().enumerate() {
 				if index > 0 && clock.is_over() {
 					return Err( Failure::timed_out().into() );
 				}
-				let Some( ( doc , meta ) ) = read( tx , id )? else {
+				let Some( ( doc , meta ) ) = read( id )? else {
 					missing.push( id.into() );
 					continue;
 				};
@@ -94,6 +114,7 @@ impl Docs {
 
 		instance.database.view( |tx| {
 			let reader = Reader::new( tx , &instance , &collection , call );
+			let past = Past::read( tx , &instance , &collection , call , input )?;
 			let mut items = Vec::new();
 			let mut size = 0;
 			let mut last = None;
@@ -104,12 +125,20 @@ impl Docs {
 				let found = tx.list::<Meta>( DOC_META , prefix , after.as_deref() , STEP )?;
 				let end = found.len() < STEP;
 				for ( at , meta ) in found {
-					if may( reach.account , &collection , &meta , Access::Read ) {
-						if items.len() == limit || !items.is_empty() && clock.is_over() {
+					if past.is_some() || may( reach.account , &collection , &meta , Access::Read ) {
+						if items.len() == limit || last.is_some() && clock.is_over() {
 							return Ok( page( items , last , closed ) );
 						}
 						let uuid = Uuid::from_slice( &at[ prefix.len().. ] )?;
-						let Some( doc ) = reader.show( uuid , &meta , chosen.as_deref() )? else {
+						let shown = match &past {
+							Some( past ) => past.show( uuid , &meta , chosen.as_deref() )? ,
+							None => reader.show( uuid , &meta , chosen.as_deref() )? ,
+						};
+						if past.is_some() && shown.is_none() {
+							( last , after ) = ( Some( uuid ) , Some( at ) );
+							continue;
+						}
+						let Some( doc ) = shown else {
 							closed += 1;
 							// Or the next page would count it again.
 							last = Some( uuid );

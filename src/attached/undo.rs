@@ -6,10 +6,10 @@ use jiff::Timestamp;
 
 use super::From;
 use super::record::{ Gone , Record , find , mark , save };
-use crate::actions::{ FileChange , Kept , Origin , Part , Recorder , Subject };
+use crate::actions::{ self , FileChange , Kept , Moment , Origin , Part , Recorder , Subject };
 use crate::encryption::Uuid;
 use crate::people::Instance;
-use crate::store::WriteTx;
+use crate::store::{ Tx , WriteTx };
 use crate::wire::Call;
 
 /// Adds a change of a file to the action of a call.
@@ -34,8 +34,11 @@ pub( super ) fn record_change(
 	let collection =
 		instance.collections.all().into_iter().find( |one| one.id == record.collection );
 	// A small copy can be made again, and is no step of anybody.
-	if record.copy_of.is_some() || collection.is_none_or( |one| one.keep.is_throwaway ) {
+	if record.copy_of.is_some() {
 		return Ok( () );
+	}
+	if collection.is_none_or( |one| one.keep.is_throwaway ) {
+		return actions::skip( tx , record.collection );
 	}
 	let now = Timestamp::from_second( Timestamp::now().as_second() )?;
 	let mut recorder = Recorder::new( origin , now );
@@ -51,10 +54,47 @@ fn part_of( id: Uuid , record: &Record , at: Timestamp ) -> Part {
 		action: id ,
 		at ,
 		delete_at: ( None , None ) ,
+		before: None ,
 		is_same: false ,
 		is_back: false ,
 		size: 0 ,
 	}
+}
+
+/// What a file would be without changes, of which the first is the last one that was made:
+/// whether it is there, what is known of it, and whether something of that was changed since.
+fn without( record: &Record , changes: &[ FileChange ] ) -> ( bool , String , bool ) {
+	let ( mut is_there , mut info , mut is_clash ) =
+		( record.gone.is_none() , record.info.clone() , false );
+	for change in changes {
+		match change {
+			FileChange::Added | FileChange::Restored => is_there = false ,
+			FileChange::Deleted => is_there = true ,
+			FileChange::Renamed { before , .. } if info == *before => {}
+			FileChange::Renamed { before , after } if info == *after => info.clone_from( before ) ,
+			FileChange::Renamed { .. } => is_clash = true ,
+		}
+	}
+	( is_there , info , is_clash )
+}
+
+/// Whether taking back changes of a file makes any difference.
+pub( crate ) fn is_other( tx: &Tx , id: Uuid , changes: &[ FileChange ] ) -> Result<bool> {
+	let Some( record ) = find( tx , id )? else { return Ok( false ) };
+	let ( is_there , info , _ ) = without( &record , changes );
+	Ok( is_there != record.gone.is_none() || is_there && info != record.info )
+}
+
+/// A file as it was, if it was there.
+pub( super ) fn at( tx: &Tx , moment: &Moment , id: Uuid , record: Record ) -> Result<Option<Record>> {
+	let mut changes = Vec::new();
+	for ( action , one ) in moment.since( tx , record.collection , id )? {
+		if let Kept::File( change ) = actions::note( tx , action , one.number )? {
+			changes.push( change );
+		}
+	}
+	let ( is_there , info , _ ) = without( &record , &changes );
+	Ok( is_there.then_some( Record { info , gone: None , ..record } ) )
 }
 
 /// Takes back changes of one file, of which the first is the last one that was made. It gives
@@ -68,16 +108,7 @@ pub( crate ) fn take_back(
 ) -> Result<Option<( Uuid , bool )>> {
 	let Some( mut record ) = find( tx , id )? else { return Ok( None ) };
 	let was_there = record.gone.is_none();
-	let ( mut is_there , mut info , mut is_clash ) = ( was_there , record.info.clone() , false );
-	for change in changes {
-		match change {
-			FileChange::Added | FileChange::Restored => is_there = false ,
-			FileChange::Deleted => is_there = true ,
-			FileChange::Renamed { before , .. } if info == *before => {}
-			FileChange::Renamed { before , after } if info == *after => info.clone_from( before ) ,
-			FileChange::Renamed { .. } => is_clash = true ,
-		}
-	}
+	let ( is_there , info , is_clash ) = without( &record , changes );
 	let mut done = Vec::new();
 	if is_there != was_there {
 		let gone = ( !is_there ).then_some( Gone { at: now , by: account } );

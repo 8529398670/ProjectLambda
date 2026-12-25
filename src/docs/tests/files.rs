@@ -32,30 +32,30 @@ fn contents( size: usize ) -> Vec<u8> {
 }
 
 /// A file as the shell has it.
-struct Own {
+pub struct Own {
 	key: FileKey ,
-	id: Uuid ,
+	pub id: Uuid ,
 	bytes: Vec<u8> ,
 }
 
 impl Own {
-	fn new( size: usize ) -> Self {
+	pub fn new( size: usize ) -> Self {
 		let key = FileKey::random();
 		Self { id: key.id() , key , bytes: contents( size ) }
 	}
 
-	fn info( &self , name: &str ) -> String {
+	pub fn info( &self , name: &str ) -> String {
 		let info = json!( { "name": name , "type": "text/plain" , "size": self.bytes.len() } );
 		text( &seal_file_info( &self.key , self.id , info.to_string().as_bytes() ) )
 	}
 
-	fn pieces( &self ) -> Vec<Vec<u8>> {
+	pub fn pieces( &self ) -> Vec<Vec<u8>> {
 		let pieces = self.bytes.chunks( PIECE ).enumerate();
 		pieces.map( |( at , piece )| seal_piece( &self.key , self.id , at as u64 , piece ) ).collect()
 	}
 
 	/// What begins it in a doc that the host can open.
-	fn start( &self , doc: &str ) -> Value {
+	pub fn start( &self , doc: &str ) -> Value {
 		json!( {
 			"collection": "cards" , "doc": doc , "id": self.id.to_string() , "size": self.bytes.len() ,
 			"info": self.info( "a.txt" ) , "file_key": self.key.reveal() ,
@@ -88,7 +88,7 @@ impl Host {
 		( outcome , envelope.beside )
 	}
 
-	fn piece( &self , file: Uuid , number: usize , bytes: &[ u8 ] ) -> Result<Value , Failure> {
+	pub fn piece( &self , file: Uuid , number: usize , bytes: &[ u8 ] ) -> Result<Value , Failure> {
 		let input = json!( { "file": file.to_string() , "piece": number , "hash": hash_piece( bytes ) } );
 		self.with_bytes( "page one" , "files.send" , &input , bytes ).0
 	}

@@ -477,6 +477,7 @@ const FEATURES: &[ &str ] = &[
 	"copies" ,
 	"end-to-end" ,
 	"files" ,
+	"history" ,
 	"jobs" ,
 	"keyed-calls" ,
 	"locks" ,

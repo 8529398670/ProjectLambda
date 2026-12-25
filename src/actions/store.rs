@@ -96,6 +96,8 @@ pub struct Action {
 	pub is_outside: bool ,
 	/// Whether it was tried and cannot be taken back, so what came before is next.
 	pub is_passed: bool ,
+	/// The moment that it went back to, if it did that.
+	pub back_to: Option<Timestamp> ,
 }
 
 /// What a part is about.
@@ -127,11 +129,23 @@ pub struct Part {
 	pub at: Timestamp ,
 	/// When the doc would have deleted itself, before and after.
 	pub delete_at: ( Option<Timestamp> , Option<Timestamp> ) ,
+	/// What else was known of a doc before it.
+	pub before: Option<Before> ,
 	/// Whether nothing became different.
 	pub is_same: bool ,
 	/// Whether it was taken back already, by an action that is not finished.
 	pub is_back: bool ,
 	pub size: u64 ,
+}
+
+/// What history needs of a state that is gone.
+#[ derive( Clone , Copy , Debug , Serialize , Deserialize ) ]
+pub struct Before {
+	pub changed_at: Timestamp ,
+	/// Whether someone had deleted it.
+	pub is_deleted: bool ,
+	/// When its time was over, if it was. Nobody did that, so there is no part about it.
+	pub ended_at: Option<Timestamp> ,
 }
 
 impl Part {
@@ -144,6 +158,7 @@ impl Part {
 			action ,
 			at ,
 			delete_at: ( None , None ) ,
+			before: None ,
 			is_same: false ,
 			is_back: false ,
 			size: 0 ,
@@ -318,6 +333,88 @@ pub fn next(
 	}
 }
 
+fn lost_place( collection: Uuid ) -> Vec<u8> {
+	[ &b"lost"[ .. ] , collection.as_bytes() ].concat()
+}
+
+/// Notes that the changes of a collection up to a number are not all known any more.
+fn lose( tx: &WriteTx , collection: Uuid , number: u64 ) -> Result<()> {
+	if lost( tx , collection )? < number {
+		tx.put( ACTION_NUMBERS , &lost_place( collection ) , &number )?;
+	}
+	Ok( () )
+}
+
+/// The last number that something about a collection is missing for.
+fn lost( tx: &Tx , collection: Uuid ) -> Result<u64> {
+	Ok( tx.get( ACTION_NUMBERS , &lost_place( collection ) )?.unwrap_or( 0 ) )
+}
+
+/// Notes that something changed in a collection for throwaway docs, which has no parts.
+pub fn skip( tx: &WriteTx , collection: Uuid ) -> Result<()> {
+	lose( tx , collection , tx.get( ACTION_NUMBERS , b"part" )?.unwrap_or( 0 ) )
+}
+
+/// Right after an action, in the order of all changes of an instance.
+#[ derive( Clone , Copy , Debug ) ]
+pub struct Moment {
+	/// The number of its last part.
+	pub number: u64 ,
+	pub at: Timestamp ,
+}
+
+impl Moment {
+	/// There is none if the host has nothing of the action any more.
+	pub fn after( tx: &Tx , action: Uuid ) -> Result<Option<Self>> {
+		let found = tx.list_back::<Part>( ACTION_PARTS , action.as_bytes() , None , 1 )?;
+		let read = |( place , part ): ( Vec<u8> , Part )| {
+			Ok( Self { number: number_of( &place )? , at: part.at } )
+		};
+		found.into_iter().next().map( read ).transpose()
+	}
+
+	/// Whether everything is known that changed in a collection since.
+	pub fn is_known( &self , tx: &Tx , collection: Uuid ) -> Result<bool> {
+		Ok( lost( tx , collection )? <= self.number )
+	}
+
+	/// What changed a doc or a file since, the last change first, each with its action.
+	pub fn since(
+		&self ,
+		tx: &Tx ,
+		collection: Uuid ,
+		subject: Uuid ,
+	) -> Result<Vec<( Uuid , Numbered )>> {
+		let prefix = subject_place( collection , subject , self.number );
+		let of_subject = &prefix[ ..32 ];
+		let found = tx.list::<Uuid>( ACTIONS_OF_DOC , of_subject , Some( &prefix ) , usize::MAX )?;
+		let read = |( place , action ): ( Vec<u8> , Uuid )| {
+			let number = number_of( &place )?;
+			let part = tx.get( ACTION_PARTS , &part_place( action , number ) )?;
+			Ok( ( action , Numbered { number , part: part.context( "a part is missing" )? } ) )
+		};
+		found.into_iter().rev().map( read ).collect()
+	}
+}
+
+/// Makes an action one of another app, for tests.
+#[ cfg( test ) ]
+pub fn give_away( tx: &WriteTx , id: Uuid , app: Uuid ) -> Result<()> {
+	let mut action = find( tx , id )?.context( "an action is missing" )?;
+	tx.delete( ACTIONS_BY , &by_place( &action ) )?;
+	action.app = app;
+	tx.put( ACTIONS_BY , &by_place( &action ) , &id )?;
+	save( tx , id , &action )
+}
+
+/// The actions that changed a doc, the last one first, each once.
+pub fn of_doc( tx: &Tx , collection: Uuid , doc: Uuid ) -> Result<Vec<Uuid>> {
+	let prefix = [ collection.as_bytes() , doc.as_bytes() ].concat();
+	let found = tx.list::<Uuid>( ACTIONS_OF_DOC , &prefix , None , usize::MAX )?;
+	let mut seen = std::collections::HashSet::new();
+	Ok( found.into_iter().rev().map( |( _ , id )| id ).filter( |id| seen.insert( *id ) ).collect() )
+}
+
 /// Whose changes are recorded, and as what.
 #[ derive( Clone , Debug ) ]
 pub struct Origin {
@@ -331,6 +428,8 @@ pub struct Origin {
 	pub undoes: Option<( Uuid , Direction )> ,
 	/// Whether a label can say something that only the account may know.
 	pub is_closed: bool ,
+	/// The moment that the changes go back to, if they do.
+	pub back_to: Option<Timestamp> ,
 }
 
 /// Adds the changes of one call to their action.
@@ -427,6 +526,7 @@ impl Recorder {
 			size: 0 ,
 			is_outside: false ,
 			is_passed: false ,
+			back_to: origin.back_to ,
 		};
 		tx.put( ACTIONS_BY , &by_place( &action ) , &id )?;
 		Ok( action )
@@ -480,8 +580,24 @@ impl Recorder {
 	}
 }
 
-fn remove_part( tx: &WriteTx , action: Uuid , Numbered { number , part }: &Numbered ) -> Result<()> {
+/// A doc or a file that is gone for good, or without one all of a collection.
+type Gone = ( Uuid , Option<Uuid> );
+
+fn remove_part(
+	tx: &WriteTx ,
+	action: Uuid ,
+	Numbered { number , part }: &Numbered ,
+	gone: Option<Gone> ,
+) -> Result<()> {
 	let place = part_place( action , *number );
+	let is_gone = |( collection , subject ): Gone| {
+		part.collection == collection
+			&& subject.is_none_or( |subject| subject == part.subject.id() )
+	};
+	// Nobody asks what something was that is not there any more.
+	if !gone.is_some_and( is_gone ) && part.collection != NOWHERE {
+		lose( tx , part.collection , *number )?;
+	}
 	if let Kept::Sealed( SealedNote { permit: Some( permit ) , .. } ) = note( tx , action , *number )? {
 		release( tx , permit )?;
 	}
@@ -491,11 +607,11 @@ fn remove_part( tx: &WriteTx , action: Uuid , Numbered { number , part }: &Numbe
 }
 
 /// Removes an action with all its parts, and what it took back, as that cannot be done again.
-fn remove( tx: &WriteTx , id: Uuid , action: &Action ) -> Result<()> {
+fn remove( tx: &WriteTx , id: Uuid , action: &Action , gone: Option<Gone> ) -> Result<()> {
 	let mut going = vec![ ( id , action.clone() ) ];
 	while let Some( ( id , action ) ) = going.pop() {
 		for one in parts( tx , id , None , usize::MAX )? {
-			remove_part( tx , id , &one )?;
+			remove_part( tx , id , &one , gone )?;
 		}
 		tx.delete( ACTIONS , id.as_bytes() )?;
 		tx.delete( ACTIONS_BY , &by_place( &action ) )?;
@@ -515,16 +631,16 @@ fn remove( tx: &WriteTx , id: Uuid , action: &Action ) -> Result<()> {
 }
 
 /// Takes parts off an action. One without any goes.
-fn lessen( tx: &WriteTx , id: Uuid , gone: &[ Numbered ] ) -> Result<()> {
+fn lessen( tx: &WriteTx , id: Uuid , parts: &[ Numbered ] , gone: Option<Gone> ) -> Result<()> {
 	let mut action = find( tx , id )?.context( "an action is missing" )?;
-	for one in gone {
-		remove_part( tx , id , one )?;
+	for one in parts {
+		remove_part( tx , id , one , gone )?;
 		action.parts -= 1;
 		action.steps = action.steps.saturating_sub( u64::from( !one.part.is_same ) );
 		action.size -= one.part.size;
 	}
 	action.steps = action.steps.max( u64::from( action.is_outside ) );
-	if action.parts == 0 { remove( tx , id , &action ) } else { save( tx , id , &action ) }
+	if action.parts == 0 { remove( tx , id , &action , gone ) } else { save( tx , id , &action ) }
 }
 
 /// Forgets how something is taken back that is gone for good: a doc, a file, or without `subject`
@@ -547,7 +663,7 @@ pub fn forget( tx: &WriteTx , collection: Uuid , subject: Option<Uuid> ) -> Resu
 		for ( action , gone ) in by_action {
 			// Another one that went can have taken it along.
 			if find( tx , action )?.is_some() {
-				lessen( tx , action , &gone )?;
+				lessen( tx , action , &gone , Some( ( collection , subject ) ) )?;
 			}
 		}
 	}
@@ -572,7 +688,7 @@ pub fn sweep( tx: &WriteTx , ends: &BTreeMap<Uuid , Timestamp> ) -> Result<()> {
 		let mut gone = parts( tx , id , None , usize::MAX )?;
 		gone.retain( |one| ends.get( &one.part.collection ).is_none_or( |end| one.part.at <= *end ) );
 		if !gone.is_empty() || action.parts == 0 && action.last <= newest {
-			lessen( tx , id , &gone )?;
+			lessen( tx , id , &gone , None )?;
 		}
 	}
 	Ok( () )

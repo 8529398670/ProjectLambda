@@ -29,6 +29,47 @@ undo:
   rest_undo: Undo the rest
   rest_redo: Do the rest
 
+history:
+  heading: History
+  close: Close
+  doc: Only for {name}
+  all: Everything
+  until: Up to
+  empty: Nothing was done here yet.
+  something: Something
+  files: Files
+  undid: "Undone: {what}"
+  redid: "Done again: {what}"
+  went_back: "Went back to {time}"
+  is_undone: undone since
+  from: "{time} · {browser}"
+  look: Show how it was
+  only: Only this
+  more: Show more
+  at: "As it was {time}, after: {what}"
+  older: One step back
+  newer: One step forward
+  back: Go back to this point
+  leave: Leave
+  oldest: There is nothing before this.
+  busy: A file is still being sent. Try again after that.
+  in_the_past: This shows how it was, so nothing can be changed here.
+  question: "{count} things in {app} change back to how they were."
+  question_one: "One thing in {app} changes back to how it was."
+  question_clash: "{names} was changed elsewhere since then, and that part stays as it is."
+  question_outside: What was done outside of the host since then stays.
+  question_undo: You can undo this.
+  nothing: Nothing of yours changed since then.
+  done: "Back at {time}."
+  kind_app: App
+  kind_collection: Collection
+  kind_repo: Repo
+  added: "{kind} {name} was added"
+  changed: "{kind} {name} was changed"
+  removed: "{kind} {name} was removed"
+  settings_question: "Everything that you changed in the settings after {time} is undone."
+  passed: "{count} of the changes could not go back."
+
 shortcuts:
   heading: Shortcuts
   close: Close
@@ -36,6 +77,7 @@ shortcuts:
   list: Show all shortcuts
   undo: Undo
   redo: Redo
+  history: Show the history
   bar: Go to the bar and back
   change: Change
   "off": Switch off

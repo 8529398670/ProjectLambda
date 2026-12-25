@@ -1,0 +1,313 @@
+//! Docs as they were right after an action. The state of now goes back through every change that
+//! came since, so nothing else has to be kept for it.
+
+use std::collections::HashMap;
+
+use anyhow::{ Context as _ , Result , ensure };
+
+use super::fields::pick;
+use super::paths::Path;
+use super::permits::Permits;
+use super::query::each_doc;
+use super::read::{ describe , size_of };
+use super::reader::Reader;
+use super::sealed::show_note;
+use super::trash::last_state;
+use super::{ Docs , Meta , collection , doc_place , find , is_own };
+use crate::actions::{ self , Change , Kept , Moment , Note , Numbered , take_back };
+use crate::collections::Collection;
+use crate::encryption::{ NotUuid , Uuid };
+use crate::json::{ Json , Object , write_object };
+use crate::people::Instance;
+use crate::room::Held;
+use crate::store::Tx;
+use crate::wire::{ Access , Call , Failure , Input , Kind , Reach };
+
+/// The moment that a page asks for with `at`. Everyone else sees only what is there now.
+pub( crate ) fn moment_of( tx: &Tx , call: &Call , input: &Input ) -> Result<Option<Moment>> {
+	if call.caller.kind() != Kind::Page || input.value( "at" ).is_none() {
+		return Ok( None );
+	}
+	find_moment( tx , call.reach()? , input , "at" ).map( Some )
+}
+
+pub( super ) fn find_moment( tx: &Tx , reach: &Reach , input: &Input , name: &str ) -> Result<Moment> {
+	let wrong = |_: NotUuid| Failure::bad_input( name , "That is not the ID of an action." );
+	let id: Uuid = input.text( name )?.parse().map_err( wrong )?;
+	let action = actions::find( tx , id )?;
+	let is_own = action.is_some_and( |one| one.account == reach.account && one.app == reach.app );
+	let moment = if is_own { Moment::after( tx , id )? } else { None };
+	Ok( moment.ok_or_else( Failure::not_kept )? )
+}
+
+/// Fails if the host has not kept everything that changed in a collection since.
+pub( super ) fn check_known( tx: &Tx , collection: &Collection , moment: &Moment ) -> Result<()> {
+	if collection.keep.is_throwaway || moment.is_known( tx , collection.id )? {
+		Ok( () )
+	} else {
+		Err( Failure::not_kept().into() )
+	}
+}
+
+/// The changes that a note says, the last one first, as far as they came after a moment. One that
+/// brought a doc back whose time was over is none if the doc was still there then.
+pub( super ) fn changes_since(
+	one: &Numbered ,
+	note: &str ,
+	moment: Option<&Moment> ,
+) -> Result<Vec<Change>> {
+	let mut changes = Note::read( note.as_bytes() )?.changes;
+	let ended_at = one.part.before.and_then( |before| before.ended_at );
+	if moment.is_some_and( |moment| ended_at.is_some_and( |at| at > moment.at ) ) {
+		changes.retain( |change| *change != Change::Restored );
+	}
+	changes.reverse();
+	Ok( changes )
+}
+
+/// Reads the docs of one collection as they were.
+pub( super ) struct Past<'a> {
+	reader: Reader<'a> ,
+	instance: &'a Instance ,
+	collection: &'a Collection ,
+	account: Uuid ,
+	moment: Moment ,
+}
+
+type State = ( Meta , Object , Held );
+
+impl<'a> Past<'a> {
+	/// There is none if the call does not ask for a moment.
+	pub fn read(
+		tx: &'a Tx ,
+		instance: &'a Instance ,
+		collection: &'a Collection ,
+		call: &'a Call ,
+		input: &Input ,
+	) -> Result<Option<Self>> {
+		let Some( moment ) = moment_of( tx , call , input )? else { return Ok( None ) };
+		Self::new( tx , instance , collection , call , moment ).map( Some )
+	}
+
+	pub fn new(
+		tx: &'a Tx ,
+		instance: &'a Instance ,
+		collection: &'a Collection ,
+		call: &'a Call ,
+		moment: Moment ,
+	) -> Result<Self> {
+		check_known( tx , collection , &moment )?;
+		let reader = Reader::new( tx , instance , collection , call );
+		Ok( Self { reader , instance , collection , account: call.reach()?.account , moment } )
+	}
+
+	/// What a doc was, if it was there and is one of this account.
+	pub fn state( &self , doc: Uuid , meta: &Meta ) -> Result<Option<State>> {
+		if !is_own( self.account , meta ) || meta.is_gone_for_good() {
+			return Ok( None );
+		}
+		let ( tx , id ) = ( self.reader.tx , self.collection.id );
+		if self.collection.keep.is_throwaway {
+			if meta.gone.is_some() || meta.is_over( &self.collection.keep ) {
+				return Ok( None );
+			}
+			let body = tx.body( &doc_place( id , doc ) )?.context( "a doc has no body" )?;
+			return self.open( doc , meta.clone() , &body ).map( Some );
+		}
+		let since = self.moment.since( tx , id , doc )?;
+		// It was made later.
+		if since.last().is_some_and( |( _ , one )| one.part.revision == 1 ) {
+			return Ok( None );
+		}
+		let ( was , body ) = last_state( tx , id , doc , meta )?;
+		let was_there =
+			meta.gone.is_none_or( |gone| gone.by.is_none() && gone.at > self.moment.at );
+		if since.is_empty() && !was_there {
+			return Ok( None );
+		}
+		let ( mut was , mut data , held ) = self.open( doc , was , &body )?;
+		was.gone = None;
+		if let Some( ( _ , oldest ) ) = since.last() {
+			let mut changes = Vec::new();
+			for ( action , one ) in &since {
+				let Kept::Open( note ) = actions::note( tx , *action , one.number )? else {
+					return Err( Failure::end_to_end().into() );
+				};
+				changes.extend( changes_since( one , &note , Some( &self.moment ) )? );
+			}
+			let outcome = take_back( &changes , was_there , &data );
+			ensure!(
+				outcome.clashes.is_empty() ,
+				"the notes of a doc are not about what is in it"
+			);
+			if !outcome.is_there {
+				return Ok( None );
+			}
+			data = outcome.data;
+			let before = oldest.part.before.context( "a change has nothing before it" )?;
+			was.revision = oldest.part.revision - 1;
+			( was.changed_at , was.delete_at ) = ( before.changed_at , oldest.part.delete_at.0 );
+		}
+		let is_over = was.ends_at( &self.collection.keep ).is_some_and( |end| end <= self.moment.at );
+		Ok( ( !is_over ).then_some( ( was , data , held ) ) )
+	}
+
+	fn open( &self , doc: Uuid , meta: Meta , body: &[ u8 ] ) -> Result<State> {
+		// The shell works that out.
+		if meta.sealed.is_some() {
+			return Err( Failure::end_to_end().into() );
+		}
+		let ( data , held ) = self.reader.data_of( doc , &meta , body )?.context( "a doc is closed" )?;
+		Ok( ( meta , data , held ) )
+	}
+
+	pub fn show( &self , doc: Uuid , meta: &Meta , chosen: Option<&[ Path ]> ) -> Result<Option<Json>> {
+		let state = self.state( doc , meta )?;
+		Ok( state.map( |( meta , data , _held )| {
+			let data = chosen.map_or_else( || data.clone() , |chosen| pick( &data , chosen ) );
+			let mut shown = describe( &meta , doc );
+			shown.insert( "data".to_owned() , Json::Object( data ) );
+			Json::Object( shown )
+		} ) )
+	}
+
+	/// The docs that had these IDs. Another one can have the ID now.
+	pub fn find( &self , ids: &[ &str ] ) -> Result<HashMap<String , ( Uuid , Meta )>> {
+		let tx = self.reader.tx;
+		let mut found = HashMap::new();
+		for id in ids {
+			if let Some( ( doc , meta ) ) = find( tx , self.instance , self.collection.id , id )?
+				&& self.state( doc , &meta )?.is_some()
+			{
+				found.insert( ( *id ).to_owned() , ( doc , meta ) );
+			}
+		}
+		if found.len() < ids.len() {
+			each_doc( tx , self.collection.id , |doc , meta| {
+				if ids.contains( &meta.id.as_str() )
+					&& !found.contains_key( &meta.id )
+					&& self.state( doc , &meta )?.is_some()
+				{
+					found.insert( meta.id.clone() , ( doc , meta ) );
+				}
+				Ok( () )
+			} )?;
+		}
+		Ok( found )
+	}
+}
+
+/// Whether an account had a doc at a moment, also if only the shell can say what was in it.
+pub( super ) fn was_there(
+	tx: &Tx ,
+	collection: &Collection ,
+	doc: Uuid ,
+	meta: &Meta ,
+	moment: &Moment ,
+) -> Result<bool> {
+	if meta.is_gone_for_good() {
+		return Ok( false );
+	}
+	if collection.keep.is_throwaway {
+		return Ok( meta.gone.is_none() && !meta.is_over( &collection.keep ) );
+	}
+	let since = moment.since( tx , collection.id , doc )?;
+	let Some( ( _ , oldest ) ) = since.last() else {
+		return Ok( meta.gone.is_none_or( |gone| gone.by.is_none() && gone.at > moment.at ) );
+	};
+	let was_there = |before: actions::Before| {
+		!before.is_deleted && before.ended_at.is_none_or( |at| at > moment.at )
+	};
+	Ok( oldest.part.revision > 1 && oldest.part.before.is_some_and( was_there ) )
+}
+
+impl Docs {
+	/// What a shell needs to work out how the docs of a collection were: everything that changed
+	/// since. Of what the host can open it gives the state itself.
+	pub( super ) fn since( &self , call: &Call , input: &Input ) -> Result<Json> {
+		let reach = call.reach()?;
+		let instance = self.instance( reach )?;
+		let collection = collection( reach , &instance , input , Access::Read )?;
+		let cursor = input.optional_text( "cursor" )?.filter( |cursor| !cursor.is_empty() );
+		let wrong = |_: NotUuid| Failure::bad_input( "cursor" , "That cursor is not good." );
+		let after = cursor.map( str::parse::<Uuid> ).transpose().map_err( wrong )?;
+		instance.database.view( |tx| {
+			let moment = find_moment( tx , reach , input , "at" )?;
+			let past = Past::new( tx , &instance , &collection , call , moment )?;
+			let ( mut docs , mut size , mut permits ) = ( Vec::new() , 0 , Permits::default() );
+			let ( mut last , mut more , clock ) = ( None , false , self.clock() );
+			each_doc( tx , collection.id , |doc , meta| {
+				if more
+					|| after.is_some_and( |after| doc <= after )
+					|| !is_own( reach.account , &meta )
+					|| meta.is_gone_for_good()
+				{
+					return Ok( () );
+				}
+				let since = moment.since( tx , collection.id , doc )?;
+				let ended_at = meta.gone.filter( |gone| gone.by.is_none() ).map( |gone| gone.at );
+				if since.is_empty() && ended_at.is_none() || collection.keep.is_throwaway {
+					return Ok( () );
+				}
+				let mut one = Object::from( [ ( "uuid".to_owned() , doc.into() ) ] );
+				let mut held = 0;
+				if meta.sealed.is_none() {
+					let state = past.state( doc , &meta )?;
+					let state = state.map( |( meta , data , _held )| {
+						let mut shown = describe( &meta , doc );
+						// As text, so that no JSON reader on the way loses digits.
+						shown.insert( "data".to_owned() , write_object( &data ).into() );
+						Json::Object( shown )
+					} );
+					one.insert( "state".to_owned() , state.into() );
+				} else {
+					let mut notes = Vec::new();
+					for ( action , part ) in &since {
+						let Kept::Sealed( note ) = actions::note( tx , *action , part.number )?
+						else {
+							continue;
+						};
+						if let Some( permit ) = note.permit {
+							held += permits.add_id( tx , permit )?;
+						}
+						let by = actions::find( tx , *action )?;
+						let is_own = by.is_some_and( |by| {
+							by.account == reach.account && by.app == reach.app
+						} );
+						let mut shown = show_note( part , &note );
+						if let Json::Object( shown ) = &mut shown {
+							shown.insert( "is_own".to_owned() , is_own.into() );
+						}
+						notes.push( shown );
+					}
+					one.insert( "notes".to_owned() , Json::List( notes ) );
+					one.insert( "ended_at".to_owned() , ended_at.into() );
+					if meta.gone.is_some() && !since.is_empty() {
+						let ( was , body ) = last_state( tx , collection.id , doc , &meta )?;
+						let mut shown = describe( &was , doc );
+						let sealed =
+							was.sealed.as_ref().map( |sealed| sealed.show( &was , &body ) );
+						shown.extend( sealed.map( |sealed| ( "sealed".to_owned() , sealed ) ) );
+						one.insert( "was".to_owned() , Json::Object( shown ) );
+						held += permits.add( tx , &was )?;
+					}
+				}
+				let one = Json::Object( one );
+				let own = size_of( &one );
+				size += own + held;
+				if !docs.is_empty() && ( size > self.settings.limits.call || clock.is_over() ) {
+					more = true;
+					return Ok( () );
+				}
+				call.hold( &one , own )?;
+				docs.push( one );
+				last = Some( doc );
+				Ok( () )
+			} )?;
+			let next = last.filter( |_| more ).map( |doc| doc.to_string() ).unwrap_or_default();
+			let parts =
+				[ ( "docs" , Json::List( docs ) ) , ( "time" , moment.at.into() ) , ( "next" , next.into() ) ];
+			Ok( Json::object( parts.into_iter().chain( permits.field( tx )? ) ) )
+		} )
+	}
+}

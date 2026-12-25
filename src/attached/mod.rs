@@ -28,10 +28,10 @@ pub( crate ) use self::record::{ remove_of_collection , remove_of_doc , sizes , 
 use self::stream::read_sealed;
 pub use self::stream::{ FileReader , FileWriter };
 use self::undo::note_change;
-pub( crate ) use self::undo::take_back;
+pub( crate ) use self::undo::{ is_other , take_back };
 use crate::actions::{ FileChange , Origin , size_of as size_of_actions };
 use crate::disk::{ Space , Stage };
-use crate::docs::{ FilesKeys , Holder , read_bytes , size_of_copies };
+use crate::docs::{ FilesKeys , Holder , moment_of , read_bytes , size_of_copies };
 use crate::encryption::{
 	BODY_GROWS , FileKey , Uuid , WRAPPED_KEY_SIZE , hash_piece , open_file_info , seal_file_info ,
 	unwrap_file_key , wrap_file_key ,
@@ -340,6 +340,33 @@ impl Attached {
 	}
 
 	/// Finds a file that the caller can see, with its doc.
+	/// The same for reading, also as it was after an action that a page names.
+	fn find_at(
+		tx: &Tx ,
+		call: &Call ,
+		from: &From<'_> ,
+		id: Uuid ,
+		input: &Input ,
+	) -> Result<( Holder , Record )> {
+		let Some( moment ) = moment_of( tx , call , input )? else {
+			return Self::find( tx , from , id , Access::Read , true );
+		};
+		let record = find( tx , id )?.filter( |record| record.is_done );
+		let record = record.ok_or_else( Failure::no_file )?;
+		// A small copy is there as long as what it is a copy of.
+		let shown = match &record.copy_of {
+			Some( ( original , _ ) ) => {
+				let original = ( *original , find( tx , *original )?.ok_or_else( Failure::no_file )? );
+				undo::at( tx , &moment , original.0 , original.1 )?.map( |_| record.clone() )
+			}
+			None => undo::at( tx , &moment , id , record.clone() )? ,
+		};
+		let shown = shown.ok_or_else( Failure::no_file )?;
+		let place = ( record.collection , record.doc );
+		let holder = Holder::past( tx , &from.instance , from.reach , place , &moment )?;
+		Ok( ( holder.ok_or_else( Failure::no_file )? , shown ) )
+	}
+
 	fn find(
 		tx: &Tx ,
 		from: &From<'_> ,
@@ -519,7 +546,7 @@ impl Attached {
 		}
 		let ( from , id ) = ( self.from( call )? , read_id( input , "file" )? );
 		let ( holder , record ) =
-			from.instance.database.view( |tx| Self::find( tx , &from , id , Access::Read , true ) )?;
+			from.instance.database.view( |tx| Self::find_at( tx , call , &from , id , input ) )?;
 		if !from.is_lambda {
 			let number = input.optional_number( "piece" )?.ok_or_else( || missing( "piece" ) )?;
 			if number >= record.pieces() {
@@ -562,7 +589,7 @@ impl Attached {
 	fn details( self: &Arc<Self> , call: &mut Call , input: &Input ) -> Result<Json> {
 		let ( from , id ) = ( self.from( call )? , read_id( input , "file" )? );
 		from.instance.database.view( |tx| {
-			let ( holder , record ) = Self::find( tx , &from , id , Access::Read , true )?;
+			let ( holder , record ) = Self::find_at( tx , call , &from , id , input )?;
 			let files = Self::keys_to_show( tx , &from , &holder )?;
 			self.show( tx , &from , &holder , files.as_ref() , ( id , &record ) )
 		} )
@@ -576,7 +603,11 @@ impl Attached {
 		let mut after =
 			input.value( "after" ).is_some().then( || read_id( input , "after" ) ).transpose()?;
 		from.instance.database.view( |tx| {
-			let holder = Holder::named( tx , &from.instance , from.reach , input , Access::Read )?;
+			let moment = moment_of( tx , call , input )?;
+			let holder = match &moment {
+				Some( moment ) => Holder::named_past( tx , call , &from.instance , input , moment )? ,
+				None => Holder::named( tx , &from.instance , from.reach , input , Access::Read )? ,
+			};
 			let files = Self::keys_to_show( tx , &from , &holder )?;
 			let mut items = Vec::new();
 			loop {
@@ -586,12 +617,14 @@ impl Attached {
 					after = Some( id );
 					let record =
 						find( tx , id )?.context( "a doc has a file that is not there" )?;
-					if record.is_done != is_done
-						|| record.copy_of.is_some()
-						|| record.gone.is_some()
-					{
+					if record.is_done != is_done || record.copy_of.is_some() {
 						continue;
 					}
+					let shown = match &moment {
+						Some( moment ) => undo::at( tx , moment , id , record )? ,
+						None => Some( record ).filter( |record| record.gone.is_none() ) ,
+					};
+					let Some( record ) = shown else { continue };
 					let shown =
 						self.show( tx , &from , &holder , files.as_ref() , ( id , &record ) )?;
 					call.hold( &shown , shown.texts() as u64 )?;

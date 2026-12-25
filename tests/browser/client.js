@@ -23,6 +23,7 @@ const files = await Promise.all( names.map( ( name ) => read( `js/${name}.js` ) 
 const load = new Function( "Text" , "navigator" , "fetch" , `${files.join( "\n" )}\n// Docs asks the page that is open, and there are no screens here.
 const Shell = { main: "" };
 const Frame = { ASKED: "asked" };
+const Past = { inputOf: ( page , verb , input ) => input };
 const Page = { send: ( page , request , beside ) => Transport.ask( { ...request , key: page.key } , beside ) , renew: async () => null , current: null };
 return { Device , Connection , Transport , Owner , Keys , AppKeys , Docs , Files , Page , Store , Jobs };` );
 

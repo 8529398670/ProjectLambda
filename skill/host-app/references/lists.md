@@ -56,6 +56,7 @@ A page uses the functions of `host`, or `host.send( verb , input )` for a verb t
 | `page.bar` | Yes | |
 | `page.forward` | Yes | |
 | `page.go` | Yes | |
+| `page.history` | Yes | |
 | `page.listen` | Yes | |
 | `page.redo` | Yes | |
 | `page.save_file` | Yes | |
@@ -107,6 +108,7 @@ A lambda can give codes of its own besides these. `offline` means that there was
 | `no_secret` | 404 | The instance has no secret …. |
 | `not_allowed` | 403 |  |
 | `not_found` | 404 |  |
+| `not_kept` | 410 | What was there then is not kept any more. |
 | `not_listed` | 403 | This page or lambda does not list …. |
 | `not_possible` | 409 |  |
 | `not_post` | 405 | This address takes only POST. |

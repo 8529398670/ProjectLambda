@@ -57,6 +57,7 @@
 	<script src="/_host/shell/js/trash.js" defer></script>
 	<script src="/_host/shell/js/shortcuts.js" defer></script>
 	<script src="/_host/shell/js/undo.js" defer></script>
+	<script src="/_host/shell/js/history.js" defer></script>
 	<script src="/_host/shell/js/dialogs.js" defer></script>
 	<script src="/_host/shell/js/frame.js" defer></script>
 	<script src="/_host/shell/js/page.js" defer></script>
@@ -77,6 +78,7 @@
 			<div hidden>
 				<a id="bar-attention" href="/_host/attention" hidden><i class="bi bi-bell-fill" aria-hidden="true"></i><span id="bar-attention-text"></span></a>
 				<a id="bar-manage" href="/_host/apps" hidden><i class="bi bi-sliders" aria-hidden="true"></i><span data-i18n="manage.settings"></span></a>
+				<button id="bar-history" type="button"><i class="bi bi-clock-history" aria-hidden="true"></i><span data-i18n="history.heading"></span></button>
 				<button id="bar-shortcuts" type="button"><i class="bi bi-keyboard" aria-hidden="true"></i><span data-i18n="shortcuts.heading"></span></button>
 				<a id="bar-trash" href="/_host/trash"><i class="bi bi-trash3" aria-hidden="true"></i><span data-i18n="trash.heading"></span></a>
 				<a id="bar-look" href="/_host/look"><i class="bi bi-palette" aria-hidden="true"></i><span data-i18n="look.heading"></span></a>
@@ -307,6 +309,16 @@
 	</main>
 
 	<!-- An app's page runs in a frame that js/frame.js puts here. -->
+	<!-- Over a page that shows how something was. -->
+	<section id="past" class="shell-past" aria-labelledby="past-text" hidden>
+		<p id="past-text" class="mb-0" role="status"></p>
+		<div class="shell-past-buttons">
+			<button id="past-older" type="button" class="btn btn-outline-secondary"><i class="bi bi-chevron-left" aria-hidden="true"></i><span class="visually-hidden" data-i18n="history.older"></span></button>
+			<button id="past-newer" type="button" class="btn btn-outline-secondary"><i class="bi bi-chevron-right" aria-hidden="true"></i><span class="visually-hidden" data-i18n="history.newer"></span></button>
+			<button id="past-back" type="button" class="btn btn-outline-secondary" data-i18n="history.back"></button>
+			<button id="past-leave" type="button" class="btn btn-primary" data-i18n="history.leave"></button>
+		</div>
+	</section>
 	<div id="frame-place" class="shell-frame"></div>
 
 	<!-- What was done, such as that something was saved. -->
@@ -316,6 +328,14 @@
 	<div id="announced" class="visually-hidden" role="status"></div>
 
 	<!-- Every shortcut, and other keys for them. js/shortcuts.js fills it. -->
+	<host-dialog id="history">
+		<div class="shell-between">
+			<h2 class="h5" data-i18n="history.heading"></h2>
+			<button type="button" class="btn btn-outline-secondary btn-sm" data-close data-i18n="history.close"></button>
+		</div>
+		<div id="history-list"></div>
+		<p id="history-problem" class="text-danger mt-3 mb-0" role="alert"></p>
+	</host-dialog>
 	<host-dialog id="shortcuts">
 		<div class="shell-between">
 			<h2 class="h5" data-i18n="shortcuts.heading"></h2>

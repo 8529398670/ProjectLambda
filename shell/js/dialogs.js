@@ -65,6 +65,7 @@ const Dialogs = {
 				"page.shortcuts": "shortcuts",
 				"page.undo": "undo",
 				"page.redo": "redo",
+				"page.history": "history",
 				"page.step": "addStep",
 				"page.listen": "listen",
 			}[ verb ];
@@ -103,6 +104,11 @@ const Dialogs = {
 	async take( page , direction ) {
 		if ( page !== Page.current ) return { done: false };
 		return { done: await Undo.press( direction ) };
+	},
+
+	history( page ) {
+		if ( page === Page.current ) Past.open();
+		return {};
 	},
 
 	addStep( page , input ) {

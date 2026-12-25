@@ -41,6 +41,21 @@ for ( const [ name , { touch , ...viewport } ] of Object.entries( SIZES ) ) {
 			await check( "shortcuts" );
 			await owner.keyboard.press( "Escape" );
 			await owner.evaluate( ( name ) => {
+				const doc = { collection: "cards" , id: "long" , name };
+				const item = { action: "long" , at: new Date().toISOString() , browser: name , is_here: false , label: name , docs: [ doc ] , doc_count: 1 , file_count: 0 , undoes: null , back_to: null , is_undone: true , can_visit: true , what: name };
+				Past.list = { page: Page.current , filter: { doc } , items: [ item , { ...item , docs: [ doc , doc ] , doc_count: 2 } ] , next: 5 };
+				Past.draw();
+				document.getElementById( "history" ).show();
+			} , LONG );
+			await check( "history" );
+			await owner.keyboard.press( "Escape" );
+			await owner.evaluate( ( name ) => {
+				Page.current.past = { action: "long" , at: new Date().toISOString() , what: name };
+				Past.showLine();
+			} , LONG );
+			await check( "past" );
+			await owner.evaluate( () => Past.forget() );
+			await owner.evaluate( ( name ) => {
 				Ask.show( Text.get( "ask.mode_heading" ) , Text.get( "ask.mode" , { name , app: "Test" } ) , Text.get( "ask.allow" ) , Text.get( "ask.not_now" ) );
 			} , LONG );
 			await owner.locator( "#ask" ).waitFor();

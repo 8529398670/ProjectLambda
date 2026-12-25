@@ -17,7 +17,7 @@ use super::write::{ KeptNote , Noted , Writer , answer };
 use super::{
 	Docs , Meta , check_id , collection , doc_place , id_place , is_own , may , no_doc , read_data ,
 };
-use crate::actions::{ self , How , Note , SealedNote };
+use crate::actions::{ self , How , Note , Numbered , SealedNote };
 use crate::collections::{ Collection , Encryption , SavedMode };
 use crate::encryption::{
 	BODY_GROWS , DocChange , DocKey , DocNote , SignedMode , Statement , Uuid , WRAPPED_KEY_SIZE ,
@@ -538,6 +538,25 @@ impl Sealed {
 		let permit = self.permit.map( |id| ( "permit" , id.into() ) );
 		Json::object( parts.into_iter().chain( permit ).chain( files_keys ).chain( new_files ) )
 	}
+}
+
+/// How a shell gets the note of a part.
+pub( super ) fn show_note( Numbered { part , .. }: &Numbered , note: &SealedNote ) -> Json {
+	let ( before , after ) = part.delete_at;
+	let delete_at = Json::object( [ ( "before" , before.into() ) , ( "after" , after.into() ) ] );
+	let parts = [
+		( "revision" , part.revision.into() ) ,
+		( "action" , part.action.into() ) ,
+		( "key" , note.key.as_str().into() ) ,
+		( "key_number" , note.key_number.into() ) ,
+		( "note" , note.note.as_str().into() ) ,
+		( "signature" , note.signature.as_str().into() ) ,
+		( "delete_at" , delete_at ) ,
+		( "changed_at" , part.before.map( |before| before.changed_at ).into() ) ,
+		( "ended_at" , part.before.and_then( |before| before.ended_at ).into() ) ,
+	];
+	let permit = note.permit.map( |permit| ( "permit" , permit.into() ) );
+	Json::object( parts.into_iter().chain( permit ) )
 }
 
 impl Meta {

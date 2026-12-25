@@ -7,14 +7,15 @@ use std::sync::Arc;
 use anyhow::{ Context as _ , Result };
 use jiff::Timestamp;
 
+use super::past::changes_since;
 use super::permits::Permits;
 use super::read::{ describe , size_of };
-use super::sealed::Put;
+use super::sealed::{ Put , show_note };
 use super::write::{ Noted , Who , Writer , answer };
 use super::{ Clock , Docs , Meta , doc_key , doc_place , read_data };
 use crate::actions::{
-	self , About , Action , Clash , Direction , FileChange , Kept , LambdaCall , Note , Numbered , Origin ,
-	Part , Recorder , Subject , take_back ,
+	self , About , Action , Change , Clash , Direction , FileChange , How , Kept , LambdaCall , Note ,
+	Numbered , Origin , Part , Recorder , Subject , take_back ,
 };
 use crate::attached;
 use crate::collections::Collection;
@@ -25,10 +26,10 @@ use crate::store::{ DOC_META , Tx };
 use crate::wire::{ Access , Call , Failure , Input , Reach };
 
 /// The changes of one doc or file, the last one first.
-struct Group {
-	collection: Uuid ,
-	subject: Subject ,
-	changes: Vec<( Numbered , Kept )> ,
+pub( super ) struct Group {
+	pub collection: Uuid ,
+	pub subject: Subject ,
+	pub changes: Vec<( Numbered , Kept )> ,
 }
 
 impl Group {
@@ -40,7 +41,26 @@ impl Group {
 		}
 	}
 
-	fn is_sealed( &self ) -> bool {
+	/// All changes of a doc that the host can open.
+	pub fn open_changes( &self ) -> Result<Vec<Change>> {
+		let mut changes = Vec::new();
+		for ( one , kept ) in &self.changes {
+			let Kept::Open( note ) = kept else { return Err( Failure::end_to_end().into() ) };
+			changes.extend( changes_since( one , note , None )? );
+		}
+		Ok( changes )
+	}
+
+	/// All changes of a file.
+	pub fn files( &self ) -> Vec<FileChange> {
+		let read = |( _ , kept ): &( Numbered , Kept )| match kept {
+			Kept::File( change ) => Some( change.clone() ) ,
+			_ => None ,
+		};
+		self.changes.iter().filter_map( read ).collect()
+	}
+
+	pub fn is_sealed( &self ) -> bool {
 		self.changes.iter().any( |( _ , kept )| matches!( kept , Kept::Sealed( _ ) ) )
 	}
 }
@@ -72,7 +92,11 @@ fn groups( tx: &Tx , standing: Uuid ) -> Result<Vec<Group>> {
 }
 
 /// The collection of a part, if this page can change it.
-fn collection_of( reach: &Reach , instance: &Instance , id: Uuid ) -> Result<Arc<Collection> , Failure> {
+pub( super ) fn collection_of(
+	reach: &Reach ,
+	instance: &Instance ,
+	id: Uuid ,
+) -> Result<Arc<Collection> , Failure> {
 	let found = instance.collections.all().into_iter().find( |one| one.id == id );
 	let found = found.ok_or_else( Failure::cannot_undo )?;
 	match reach.collections.get( &found.name ) {
@@ -157,15 +181,15 @@ fn read_direction( input: &Input ) -> Result<Direction , Failure> {
 	}
 }
 
-fn show_direction( direction: Direction ) -> Json {
+pub( super ) fn show_direction( direction: Direction ) -> Json {
 	if direction == Direction::Undo { "undo" } else { "redo" }.into()
 }
 
 /// What one run through the changes did.
 #[ derive( Default ) ]
-struct Done {
-	changed: Vec<Json> ,
-	clashes: Vec<Json> ,
+pub( super ) struct Done {
+	pub changed: Vec<Json> ,
+	pub clashes: Vec<Json> ,
 	/// The docs that lambdas saved while they took back what others did elsewhere.
 	by_calls: HashSet<Uuid> ,
 }
@@ -189,7 +213,7 @@ impl Done {
 	}
 }
 
-fn show_clash( collection: &Collection , id: &str , name: String , clash: Clash ) -> Json {
+pub( super ) fn show_clash( collection: &Collection , id: &str , name: String , clash: Clash ) -> Json {
 	let parts = [
 		( "collection" , collection.name.as_str().into() ) ,
 		( "id" , id.into() ) ,
@@ -411,25 +435,12 @@ impl Docs {
 					size += permits.add( tx , &was )?;
 				}
 				let mut notes = Vec::new();
-				for ( Numbered { part , .. } , kept ) in &group.changes {
+				for ( one , kept ) in &group.changes {
 					let Kept::Sealed( note ) = kept else { continue };
 					if let Some( permit ) = note.permit {
 						size += permits.add_id( tx , permit )?;
 					}
-					let ( before , after ) = part.delete_at;
-					let delete_at =
-						Json::object( [ ( "before" , before.into() ) , ( "after" , after.into() ) ] );
-					let parts = [
-						( "revision" , part.revision.into() ) ,
-						( "action" , part.action.into() ) ,
-						( "key" , note.key.as_str().into() ) ,
-						( "key_number" , note.key_number.into() ) ,
-						( "note" , note.note.as_str().into() ) ,
-						( "signature" , note.signature.as_str().into() ) ,
-						( "delete_at" , delete_at ) ,
-					];
-					let permit = note.permit.map( |permit| ( "permit" , permit.into() ) );
-					notes.push( Json::object( parts.into_iter().chain( permit ) ) );
+					notes.push( show_note( one , note ) );
 				}
 				one.insert( "notes".to_owned() , Json::List( notes ) );
 			}
@@ -604,12 +615,7 @@ impl Writer<'_> {
 			let ( was , body ) = self.before_trash( collection.id , doc , &meta )?;
 			self.open_state( collection , doc , &was , &body )?
 		};
-		let mut changes = Vec::new();
-		for ( _ , kept ) in &group.changes {
-			let Kept::Open( note ) = kept else { return Err( Failure::end_to_end().into() ) };
-			changes.extend( Note::read( note.as_bytes() )?.changes.into_iter().rev() );
-		}
-		let outcome = take_back( &changes , was_there , &data );
+		let outcome = take_back( &group.open_changes()? , was_there , &data );
 		Ok( ( Now { id , meta , was_there , data } , outcome ) )
 	}
 
@@ -623,11 +629,26 @@ impl Writer<'_> {
 	) -> Result<()> {
 		let collection = collection_of( reach , self.instance , group.collection )?;
 		match group.subject {
-			Subject::Doc( doc ) => self.take_doc( &collection , doc , group , done )? ,
+			Subject::Doc( doc ) => self.take_doc( &collection , doc , group , false , done )? ,
 			Subject::File( file ) => self.take_file( &collection , file , group , done )? ,
 			Subject::Call( _ ) => return Err( Failure::cannot_undo().into() ) ,
 		}
 		self.mark( standing , group )
+	}
+
+	/// The same for the changes of many actions. Those stay as they are, because this is one
+	/// more, and what it notes is only the difference.
+	pub fn take_all(
+		&mut self ,
+		collection: &Collection ,
+		group: &Group ,
+		done: &mut Done ,
+	) -> Result<()> {
+		match group.subject {
+			Subject::Doc( doc ) => self.take_doc( collection , doc , group , true , done ) ,
+			Subject::File( file ) => self.take_file( collection , file , group , done ) ,
+			Subject::Call( _ ) => Ok( () ) ,
+		}
 	}
 
 	fn take_doc(
@@ -635,10 +656,17 @@ impl Writer<'_> {
 		collection: &Collection ,
 		doc: Uuid ,
 		group: &Group ,
+		is_whole: bool ,
 		done: &mut Done ,
 	) -> Result<()> {
-		let ( Now { id , meta , was_there , data: before } , outcome ) =
+		let ( Now { id , meta , was_there , data: before } , mut outcome ) =
 			self.outcome( collection , doc , group )?;
+		if is_whole && outcome.is_there {
+			outcome.changes = How::Whole.changes( &before , &outcome.data );
+			if !was_there {
+				outcome.changes.insert( 0 , Change::Restored );
+			}
+		}
 		// The lambda wants it there.
 		if was_there && !outcome.is_there && done.by_calls.contains( &doc ) {
 			return Ok( () );
@@ -664,7 +692,7 @@ impl Writer<'_> {
 			( Object::new() , None )
 		};
 		let mut next = self.next_meta( collection , &meta , !outcome.is_there );
-		if was_there && outcome.is_there {
+		if outcome.is_there {
 			next.delete_at = time;
 		}
 		let shown = if outcome.is_there { &data } else { &before };
@@ -685,14 +713,7 @@ impl Writer<'_> {
 		group: &Group ,
 		done: &mut Done ,
 	) -> Result<()> {
-		let changes: Vec<FileChange> = group
-			.changes
-			.iter()
-			.filter_map( |( _ , kept )| match kept {
-				Kept::File( change ) => Some( change.clone() ) ,
-				_ => None ,
-			} )
-			.collect();
+		let changes = group.files();
 		let who = ( self.account , self.now );
 		let recorder = self.recorder.as_mut().context( "an undo has no action" )?;
 		let Some( ( doc , is_clash ) ) = attached::take_back( self.tx , recorder , who , file , &changes )?

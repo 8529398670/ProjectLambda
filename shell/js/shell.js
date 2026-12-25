@@ -26,6 +26,7 @@ const Shell = {
 		Press.start();
 		Bar.start();
 		Undo.start();
+		Past.start();
 		Shortcuts.start();
 		// A second link opened in the same tab changes only the part after #, and
 		// the browser does not load the page again for that.
@@ -209,6 +210,8 @@ const Shell = {
 	},
 
 	showBar( person , app ) {
+		// Whoever went out of the app is not in its past any more.
+		if ( !app ) Past.forget();
 		document.getElementById( "bar-name" ).textContent = person;
 		Bar.show( app );
 		// Nothing waits for the number. In the settings it is a new one each time.

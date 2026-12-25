@@ -1,0 +1,77 @@
+{
+  "about": "Only what changed one doc.",
+  "as": "page",
+  "host": "docs",
+  "before": [
+    {
+      "as": "page",
+      "request": {
+        "verb": "docs.create",
+        "input": {
+          "collection": "cards",
+          "id": "a",
+          "data": {
+            "title": "Milk"
+          }
+        },
+        "action_id": "0b8e7c9e-5a43-4a39-9f0c-0a4b6f1f2c11",
+        "label": "Add milk"
+      }
+    },
+    {
+      "as": "page",
+      "request": {
+        "verb": "docs.create",
+        "input": {
+          "collection": "cards",
+          "id": "b",
+          "data": {
+            "title": "Bread"
+          }
+        },
+        "action_id": "0b8e7c9e-5a43-4a39-9f0c-0a4b6f1f2c12"
+      }
+    }
+  ],
+  "request": {
+    "verb": "actions.list",
+    "input": {
+      "collection": "cards",
+      "id": "a",
+      "limit": 1
+    },
+    "request_id": "0b8e7c9e-5a43-4a39-9f0c-0a4b6f1f2c11"
+  },
+  "answer": {
+    "status": 200,
+    "request_id": "0b8e7c9e-5a43-4a39-9f0c-0a4b6f1f2c11",
+    "result": {
+      "items": [
+        {
+          "action": "0b8e7c9e-5a43-4a39-9f0c-0a4b6f1f2c11",
+          "at": "*",
+          "browser": "*",
+          "is_here": true,
+          "label": "Add milk",
+          "view": "",
+          "docs": [
+            {
+              "collection": "cards",
+              "id": "a",
+              "uuid": "*",
+              "name": "Milk"
+            }
+          ],
+          "doc_count": 1,
+          "file_count": 0,
+          "undoes": null,
+          "back_to": null,
+          "is_undone": false,
+          "is_outside": false,
+          "can_visit": true
+        }
+      ],
+      "next": "*"
+    }
+  }
+}

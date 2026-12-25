@@ -114,6 +114,13 @@ The bar has Undo and Redo, and the keys work everywhere. The host keeps what eve
 - **Something that is only on the screen**, such as a selection, can be a step too: `host.steps.add( { label , undo , redo } )` with two functions.
 - **What cannot be undone**: `purge`, and what a lambda did outside the host if it has no [undo lambda](lambdas.md#undo). `await host.canUndo( "docs.purge" )` says so for a verb. Only there a question before it makes sense.
 
+### History
+
+The menu of the bar has History, and `h` or `await host.showHistory()` opens it. The person can look at the app as it was after any action, and go back to that point. A page needs no code for this either:
+
+- **The page is loaded again and reads what was there then**, with the same `get`, `list`, `query` and files. The shell shows a line above it with the time and the way out.
+- **Whatever it changes or calls then fails with `in_the_past`**. A page that saves something by itself when it opens has to take that as fine, and show what it has read.
+
 ## Lambdas and jobs
 
 ```js

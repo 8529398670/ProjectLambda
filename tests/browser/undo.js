@@ -25,7 +25,7 @@ const stateOf = async ( page , prefix ) => {
 };
 
 // randomly gives numbers that are the same each time.
-function randomly( seed ) {
+export function randomly( seed ) {
 	return ( below ) => {
 		seed = Math.imul( seed , 1_103_515_245 ) + 12_345 >>> 0;
 		return ( seed >>> 8 ) % below;
@@ -33,7 +33,7 @@ function randomly( seed ) {
 }
 
 // change makes up one change of one of five docs.
-function change( random , prefix , state ) {
+export function change( random , prefix , state ) {
 	const id = `${prefix}-${random( 5 )}`;
 	const input = { collection: "cards" , id };
 	const pick = ( ...all ) => all[ random( all.length ) ];

@@ -76,6 +76,9 @@ fn the_shell_fits_together() {
 		assert!( texts.contains_key( &format!( "pieces.{word}" ) ) , "there is no text pieces.{word}" );
 	}
 	let verbs = [
+		"actions.go_back" ,
+		"actions.list" ,
+		"actions.look_back" ,
 		"actions.next" ,
 		"actions.redo" ,
 		"actions.undo" ,
@@ -116,6 +119,7 @@ fn the_shell_fits_together() {
 		"docs.replace" ,
 		"docs.restore" ,
 		"docs.set" ,
+		"docs.since" ,
 		"docs.trash" ,
 		"docs.undo" ,
 		"files.arrived" ,
@@ -165,6 +169,7 @@ fn the_shell_fits_together() {
 		"page.bar" ,
 		"page.forward" ,
 		"page.go" ,
+		"page.history" ,
 		"page.listen" ,
 		"page.redo" ,
 		"page.save_file" ,
@@ -194,6 +199,7 @@ fn the_shell_fits_together() {
 		"session.sign_out" ,
 		"setup.finish" ,
 		"shortcuts.save" ,
+		"settings.changes" ,
 		"settings.undo" ,
 		"trash.list" ,
 		"trash.purge" ,

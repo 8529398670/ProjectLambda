@@ -10,7 +10,7 @@ use crate::store::{ ACTION_NOTES , ACTION_PARTS , ACTIONS , ACTIONS_BY , ACTIONS
 use crate::wire::{ Failure , Sent };
 
 /// Sends a request that says what it is a part of.
-fn send_in( host: &Host , verb: &str , input: &Value , more: &Value ) -> Result<Value , Failure> {
+pub fn send_in( host: &Host , verb: &str , input: &Value , more: &Value ) -> Result<Value , Failure> {
 	let mut body = json!( { "verb": verb , "input": input } );
 	for ( name , value ) in more.as_object().unwrap() {
 		body[ name ] = value.clone();
@@ -24,11 +24,11 @@ fn send_in( host: &Host , verb: &str , input: &Value , more: &Value ) -> Result<
 	Ok( serde_json::from_str( &result.to_string() ).unwrap() )
 }
 
-fn undo( host: &Host ) -> Value {
+pub fn undo( host: &Host ) -> Value {
 	host.send( "actions.undo" , &json!( {} ) ).unwrap()
 }
 
-fn redo( host: &Host ) -> Value {
+pub fn redo( host: &Host ) -> Value {
 	host.send( "actions.redo" , &json!( {} ) ).unwrap()
 }
 

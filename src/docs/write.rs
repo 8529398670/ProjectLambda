@@ -9,6 +9,7 @@ use jiff::Timestamp;
 
 use super::copies::{ Kept , body_of , copy_place };
 use super::fields::{ CHANGES , Changed , What };
+use super::history::read_back_to;
 use super::reader::Reader;
 use super::sealed::{ Put , change_place };
 use super::trash::{ Gone , list_due , read_delete_at };
@@ -178,7 +179,11 @@ impl Docs {
 			Entry::Sealed( _ ) => None ,
 		} );
 		let locks: Vec<_> = input.optional_number( "lock" )?.into_iter().chain( locks ).collect();
-		self.save( call , reach , &instance , &locks , |writer| {
+		let mut origin = Origin::of( call , reach );
+		if call.caller.kind() == Kind::Page {
+			origin.back_to = instance.database.view( |tx| read_back_to( tx , reach , input ) )?;
+		}
+		self.save_as( origin , call , reach , &instance , &locks , |writer| {
 			let mut results = Vec::new();
 			let clock = self.clock();
 			for ( index , change ) in changes.into_iter().enumerate() {
@@ -709,6 +714,11 @@ impl Writer<'_> {
 			action: meta.action ,
 			at: self.now ,
 			delete_at: ( old.and_then( |old| old.delete_at ) , meta.delete_at ) ,
+			before: old.map( |old| actions::Before {
+				changed_at: old.changed_at ,
+				is_deleted: old.gone.is_some_and( |gone| gone.by.is_some() ) ,
+				ended_at: old.gone.filter( |gone| gone.by.is_none() ).map( |gone| gone.at ) ,
+			} ) ,
 			is_same: is_same && old.is_some_and( |old| old.delete_at == meta.delete_at ) ,
 			is_back: false ,
 			size: 0 ,
@@ -771,6 +781,9 @@ impl Writer<'_> {
 		if meta.is_gone_for_good() {
 			return actions::forget( self.tx , collection.id , Some( doc ) );
 		}
-		kept.map_or( Ok( () ) , |kept| self.record( collection , doc , old , meta , kept ) )
+		match kept {
+			Some( kept ) => self.record( collection , doc , old , meta , kept ) ,
+			None => actions::skip( self.tx , collection.id ) ,
+		}
 	}
 }

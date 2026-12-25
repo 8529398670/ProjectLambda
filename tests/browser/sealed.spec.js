@@ -235,9 +235,10 @@ test( "the keys of this browser cannot be read" , async ( { owner } ) => {
 		const { signer , lock , sealed , host } = await Device.read();
 		const tries = [ crypto.subtle.exportKey( "pkcs8" , signer ) , crypto.subtle.exportKey( "raw" , lock ) ];
 		const results = await Promise.allSettled( tries );
-		return [ signer.extractable , lock.extractable , sealed.length , host.length , results.map( ( { status } ) => status ) , localStorage.length ];
+		return [ signer.extractable , lock.extractable , sealed.length , host.length , results.map( ( { status } ) => status ) , Object.keys( localStorage ).filter( ( name ) => name !== "theme" ) ];
 	} );
-	expect( found ).toEqual( [ false , false , 48 , 1216 , [ "rejected" , "rejected" ] , 0 ] );
+	// The colors of the last theme are the only thing that is kept in the open.
+	expect( found ).toEqual( [ false , false , 48 , 1216 , [ "rejected" , "rejected" ] , [] ] );
 	await owner.goto( "/_host/account" );
 	await owner.getByRole( "button" , { name: "Sign out" } ).click();
 	await expect( owner.getByRole( "heading" , { name: "Sign in" , exact: true } ) ).toBeVisible();

@@ -78,6 +78,10 @@ fn read_direction( input: &Input ) -> Result<bool , Failure> {
 	}
 }
 
+fn number_of( place: &[ u8 ] ) -> Result<u64> {
+	Ok( u64::from_be_bytes( place.try_into()? ) )
+}
+
 /// The next change to take back, or to make again.
 fn next( tx: &Tx , person: Uuid , is_undo: bool ) -> Result<Option<( Vec<u8> , Change )>> {
 	let mut all = tx.all::<Change>( SETTING_CHANGES )?;
@@ -231,6 +235,63 @@ impl Manage {
 	/// Takes back the last change, or makes it again, and says what it was.
 	pub( super ) fn take_back( &self , call: &Call , input: &Input ) -> Result<Json> {
 		let is_undo = read_direction( input )?;
+		let Some( to ) = input.optional_number( "to" )? else {
+			return self.take_one( call , is_undo );
+		};
+		// Up to a point, which stays as it is. What cannot go back is passed over.
+		let person = call.signed_in()?.person;
+		let ( mut count , mut passed ) = ( 0_u64 , 0_u64 );
+		loop {
+			let found = self.people().database().view( |tx| next( tx , person , is_undo ) )?;
+			let is_wanted = |place: &[ u8 ]| {
+				number_of( place )
+					.is_ok_and( |number| if is_undo { number > to } else { number <= to } )
+			};
+			if !found.is_some_and( |( place , _ )| is_wanted( &place ) ) {
+				return Ok( Json::object( [ ( "count" , count.into() ) , ( "passed" , passed.into() ) ] ) );
+			}
+			match self.take_one( call , is_undo ) {
+				Ok( _ ) => count += 1 ,
+				Err( error ) => match error.downcast_ref::<Failure>() {
+					Some( failure ) if failure.code == "cannot_undo" => passed += 1 ,
+					_ => return Err( error ) ,
+				} ,
+			}
+		}
+	}
+
+	/// Gives the changes of these screens, the last one first.
+	pub( super ) fn setting_changes( &self , call: &Call , _: &Input ) -> Result<Json> {
+		let person = call.signed_in()?.person;
+		let all = self.people().database().view( |tx| tx.all::<Change>( SETTING_CHANGES ) )?;
+		let mut items = Vec::new();
+		for ( place , one ) in all.into_iter().rev().filter( |( _ , one )| one.person == person ) {
+			let kind = match one.subject {
+				Subject::App( _ ) => "app" ,
+				Subject::Collection { .. } => "collection" ,
+				Subject::Repo( _ ) => "repo" ,
+			};
+			let what = match ( &one.before , &one.after ) {
+				( None , _ ) => "added" ,
+				( _ , None ) => "removed" ,
+				_ => "changed" ,
+			};
+			let name = one.after.or( one.before ).map( |state| state.name );
+			items.push( Json::object( [
+				( "number" , number_of( &place )?.into() ) ,
+				( "kind" , kind.into() ) ,
+				( "what" , what.into() ) ,
+				( "name" , name.into() ) ,
+				( "at" , one.at.into() ) ,
+				( "browser" , one.browser.as_str().into() ) ,
+				( "is_here" , ( one.browser == call.about.browser ).into() ) ,
+				( "is_undone" , one.is_undone.into() ) ,
+			] ) );
+		}
+		Ok( Json::object( [ ( "items" , Json::List( items ) ) ] ) )
+	}
+
+	fn take_one( &self , call: &Call , is_undo: bool ) -> Result<Json> {
 		let person = call.signed_in()?.person;
 		let database = self.people().database();
 		let found = database.view( |tx| next( tx , person , is_undo ) )?;

@@ -76,6 +76,7 @@ const Docs = {
 		act.action_id ??= Transport.newId();
 		if ( this.READS.has( verb ) ) {
 			const collection = this.collection( page , input );
+			if ( page.past ) return Past.read( page , collection , verb , input );
 			if ( await this.isPlain( page , collection ) ) {
 				const envelope = await Page.send( page , { verb , input } );
 				const items = envelope.result?.items ?? [ envelope.result ];
@@ -345,21 +346,22 @@ const Docs = {
 		return id;
 	},
 
-	async get( page , collection , input ) {
+	// get, list and query take the docs as they were in `past`, if that is what is asked for.
+	async get( page , collection , input , past = null ) {
 		const chosen = Fields.chosen( input );
 		const [ id , ids ] = [ input.id ?? null , input.ids ?? null ];
 		if ( ( id === null ) === ( ids === null ) ) throw Fields.wrong( "id" , "Send either id or ids." );
-		const copy = this.copy( page , collection );
+		const copy = past ?? this.copy( page , collection );
 		if ( ids === null ) {
 			this.checkId( this.text( input , "id" ) , "id" );
-			await this.fetch( page , collection , [ id ] );
+			if ( !past ) await this.fetch( page , collection , [ id ] );
 			const doc = copy.find( id );
 			if ( !doc ) throw this.noDoc();
 			return this.show( copy , doc , chosen );
 		}
 		const wanted = new Set( Fields.list( input , "ids" ).map( ( id ) => this.checkId( id , "ids" ) ) );
 		if ( ids.length > this.MOST ) throw Fields.wrong( "ids" , `ids can have ${this.MOST} at most.` );
-		await this.fetch( page , collection , [ ...wanted ] );
+		if ( !past ) await this.fetch( page , collection , [ ...wanted ] );
 		const items = [ ...wanted ].map( ( id ) => copy.find( id ) ).filter( Boolean );
 		return { items: items.map( ( doc ) => this.show( copy , doc , chosen ) ) , missing: [ ...wanted ].filter( ( id ) => !copy.find( id ) ) };
 	},
@@ -404,29 +406,30 @@ const Docs = {
 		return { id , uuid , revision , mode , owner , created_at , changed_at , ...delete_at && { delete_at } , data };
 	},
 
-	async allOf( page , collection ) {
+	async allOf( page , collection , past ) {
+		if ( past ) return [ ...past.docs.values() ];
 		await this.sync( page , collection );
 		const copy = this.copy( page , collection );
 		return [ ...copy.docs.values() ].filter( ( doc ) => copy.isThere( doc ) );
 	},
 
-	async list( page , collection , input ) {
+	async list( page , collection , input , past = null ) {
 		const chosen = Fields.chosen( input );
 		const [ limit , cursor ] = [ input.limit ?? this.USUAL , input.cursor ?? "" ];
 		if ( !Number.isInteger( limit ) || limit < 1 || limit > this.MOST ) throw Fields.wrong( "limit" , `limit can be 1 to ${this.MOST}.` );
 		if ( typeof cursor !== "string" || cursor !== "" && !/^[\da-f]{8}(-[\da-f]{4}){3}-[\da-f]{12}$/.test( cursor ) ) throw Fields.wrong( "cursor" , "That cursor is not good." );
-		const docs = ( await this.allOf( page , collection ) ).filter( ( { item } ) => item.uuid > cursor );
+		const docs = ( await this.allOf( page , collection , past ) ).filter( ( { item } ) => item.uuid > cursor );
 		docs.sort( ( one , other ) => Fields.compareTexts( one.item.uuid , other.item.uuid ) );
 		const shown = docs.slice( 0 , limit );
-		const copy = this.copy( page , collection );
+		const copy = past ?? this.copy( page , collection );
 		return { items: shown.map( ( doc ) => this.show( copy , doc , chosen ) ) , next: docs.length > limit ? shown.at( -1 ).item.uuid : "" };
 	},
 
-	async query( page , collection , input ) {
+	async query( page , collection , input , past = null ) {
 		const chosen = Fields.chosen( input );
 		const query = Query.read( input , collection.text.map( ( path ) => Fields.path( path , "search" ) ) );
-		const copy = this.copy( page , collection );
-		const all = await this.allOf( page , collection );
+		const copy = past ?? this.copy( page , collection );
+		const all = await this.allOf( page , collection , past );
 		const indexed = new Set( [ ...collection.filter , ...collection.text ].map( ( path ) => Fields.show( Fields.path( path , "where" ) ) ) );
 		const unknown = query.fields.map( ( path ) => Fields.show( path ) ).find( ( path ) => !indexed.has( path ) );
 		if ( unknown && all.length > this.MOST_OPENED ) {

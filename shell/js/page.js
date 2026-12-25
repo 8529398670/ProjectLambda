@@ -10,7 +10,7 @@ const Page = {
 		"logs.write" , "people.me" , "host.describe",
 		"page.say" , "page.ask" , "page.ask_text" , "page.save_file",
 		"page.announce" , "page.bar" , "page.back" , "page.forward" , "page.shortcuts",
-		"page.undo" , "page.redo" , "page.step" , "page.listen",
+		"page.undo" , "page.redo" , "page.history" , "page.step" , "page.listen",
 	] ),
 
 	// How many requests of one page can wait at once.
@@ -53,6 +53,7 @@ const Page = {
 		this.takeKey( page , opened );
 		Undo.begin( page );
 		this.current = page;
+		Past.join( page );
 		Trash.path = start || "/";
 		Themes.take( opened.look );
 		Shortcuts.open( opened );
@@ -83,6 +84,7 @@ const Page = {
 
 	close() {
 		this.current = null;
+		Past.showLine();
 		Shortcuts.close();
 		Bar.isAway = false;
 		Frame.close();
@@ -96,6 +98,8 @@ const Page = {
 		let { input = {} } = message;
 		if ( verb === "page.go" ) return this.go( page , input );
 		if ( !this.verbs.has( verb ) ) return Transport.failed( 403 , "not_allowed" , "A page cannot use this verb." );
+		const refused = Past.refuse( page , verb );
+		if ( refused ) return refused;
 		if ( page.waiting >= this.mostWaiting ) {
 			return Transport.failed( 429 , "too_many_requests" , "Too many requests of this page are waiting." , { retry_after: 1 } );
 		}

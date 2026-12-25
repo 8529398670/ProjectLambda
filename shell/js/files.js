@@ -54,7 +54,7 @@ const Files = {
 
 	// send does it again and again after what passes, and gives the whole envelope.
 	async send( page , verb , input , beside , act ) {
-		const request = { verb , input , ...act , idempotency_key: Transport.newId() };
+		const request = { verb , input: Past.inputOf( page , verb , input ) , ...act , idempotency_key: Transport.newId() };
 		// Only these are not the same when they are done twice.
 		if ( ![ "files.delete" , "files.restore" , "files.purge" ].includes( verb ) ) delete request.idempotency_key;
 		const end = Date.now() + this.TRY_FOR;
@@ -97,6 +97,7 @@ const Files = {
 		const collection = Docs.collection( page , input , writes );
 		const id = Docs.checkId( Docs.text( input , "doc" ) , "doc" );
 		const place = { collection , id , copy: Docs.copy( page , collection ) , item: null };
+		if ( page.past && await Docs.isPlain( page , collection ) ) return place;
 		if ( await Docs.isPlain( page , collection ) ) {
 			const { sealed } = await Docs.ask( page , "docs.get" , { collection: collection.name , id } );
 			if ( !sealed ) {
@@ -112,6 +113,11 @@ const Files = {
 
 	async lookAgain( page , place ) {
 		const { collection , id , copy } = place;
+		if ( page.past ) {
+			const item = await Past.itemOf( page , collection , id );
+			place.item = item.sealed ? item : null;
+			return;
+		}
 		await Docs.fetch( page , collection , [ id ] );
 		const doc = copy.find( id );
 		if ( !doc ) throw Docs.noDoc();
@@ -172,7 +178,7 @@ const Files = {
 		const place = { collection , id: Docs.checkId( Docs.text( item , "doc" ) , "doc" ) , copy: Docs.copy( page , collection ) , item: null };
 		if ( typeof item.file_key !== "string" ) {
 			await place.copy.open();
-			const known = place.copy.find( place.id )?.item;
+			const known = page.past ? null : place.copy.find( place.id )?.item;
 			if ( known?.sealed ) place.item = known; else await this.lookAgain( page , place );
 		} else if ( writes ) {
 			await Docs.allow( page , collection );
@@ -442,6 +448,7 @@ const Files = {
 	// trash gives the files of a collection that were deleted by themselves.
 	async trash( page , input ) {
 		const collection = Docs.collection( page , input );
+		if ( page.past ) return { items: [] };
 		const items = [];
 		let cursor;
 		do {

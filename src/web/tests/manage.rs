@@ -483,6 +483,29 @@ fn a_change_of_the_settings_goes_back() {
 		assert_eq!( take( "redo" )[ "error" ][ "code" ] , "nothing_to_undo" );
 	}
 
+	// The list of them, and all at once back to a point and again.
+	let shown = owner.get( "settings.changes" , &json!( {} ) );
+	let shown = shown[ "items" ].as_array().unwrap();
+	let said: Vec<_> = shown
+		.iter()
+		.map( |one| format!( "{} {}" , one[ "kind" ] , one[ "what" ] ).replace( '"' , "" ) )
+		.collect();
+	let wanted = [
+		"app removed" ,
+		"collection removed" ,
+		"collection changed" ,
+		"collection added" ,
+		"app changed" ,
+	];
+	assert_eq!( said , wanted );
+	let all = |direction: &str , to: &Value| {
+		owner.get( "settings.undo" , &json!( { "direction": direction , "to": to } ) )
+	};
+	assert_eq!( all( "undo" , &shown[ 3 ][ "number" ] ) , json!( { "count": 3 , "passed": 0 } ) );
+	assert_eq!( texts() , states[ 2 ] );
+	assert_eq!( all( "redo" , &shown[ 0 ][ "number" ] ) , json!( { "count": 3 , "passed": 0 } ) );
+	assert_eq!( texts() , *states.last().unwrap() );
+
 	// What is gone for good is passed over, and then what came before it is next.
 	owner.get( "trash.purge" , &json!( { "id": app[ "id" ] } ) );
 	assert_eq!( take( "undo" )[ "error" ][ "code" ] , "cannot_undo" );

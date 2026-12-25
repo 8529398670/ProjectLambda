@@ -10,6 +10,7 @@ const Shortcuts = {
 		{ id: "list" , usual: [ "?" ] , run: () => Shortcuts.showList() },
 		{ id: "undo" , usual: [ "Mod+z" ] , run: () => Undo.press( "undo" ) },
 		{ id: "redo" , usual: Strokes.isMac ? [ "Mod+Shift+z" ] : [ "Mod+Shift+z" , "Mod+y" ] , run: () => Undo.press( "redo" ) },
+		{ id: "history" , usual: [ "h" ] , run: () => Past.open() },
 		{ id: "bar" , usual: [ "Mod+/" ] , run: () => Bar.move() },
 	],
 

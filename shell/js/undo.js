@@ -52,6 +52,10 @@ const Undo = {
 			const page = Page.current;
 			if ( !page ) return this.takeSetting( direction );
 			if ( page.isLeaving ) return false;
+			if ( page.past ) {
+				this.say( Text.get( "history.in_the_past" ) );
+				return false;
+			}
 			const next = await this.next( page , direction );
 			if ( page !== Page.current ) return false;
 			const step = this.stepBefore( page , next , direction );
@@ -187,14 +191,7 @@ const Undo = {
 		const own = docs.filter( ( { notes } ) => !notes ).map( ( { collection , uuid } ) => ( { entry: { verb: "docs.undo" , input: { collection , uuid } } } ) );
 		const left = [ ...own , ...made ];
 		while ( left.length > 0 ) {
-			const batch = [];
-			for ( let characters = 0; left.length > 0 && batch.length < this.MOST && characters < this.MOST_CHARACTERS; ) {
-				const one = left.shift();
-				// Each is sealed only now, as all of them at once can take much memory.
-				if ( one.seal ) await one.seal( act );
-				characters += one.entry.input.body?.length ?? 0;
-				batch.push( one );
-			}
+			const batch = await this.batchOf( left , act );
 			const undoes = { action , standing , direction };
 			const { results , changed , more } = await this.ask( page , "docs.batch" , { changes: batch.map( ( { entry } ) => entry ) , undoes , skip_clashes: skip } , act );
 			done.changed.push( ...changed );
@@ -209,16 +206,30 @@ const Undo = {
 		return done;
 	},
 
+	// batchOf takes as many as go into one batch.
+	async batchOf( left , act ) {
+		const batch = [];
+		for ( let characters = 0; left.length > 0 && batch.length < this.MOST && characters < this.MOST_CHARACTERS; ) {
+			const one = left.shift();
+			// Each is sealed only now, as all of them at once can take much memory.
+			if ( one.seal ) await one.seal( act );
+			characters += one.entry.input.body?.length ?? 0;
+			batch.push( one );
+		}
+		return batch;
+	},
+
 	changed( details = {} ) {
 		return Docs.failure( 412 , "changed" , "This changed at the same moment. Try again." , details );
 	},
 
-	// work says what a doc is without the changes that its notes are about.
-	async work( page , one , permits , checked ) {
+	// work says what a doc is without the changes that its notes are about. With `isWhole` those
+	// are of many actions, and what is noted now is only the difference.
+	async work( page , one , permits , checked , isWhole = false ) {
 		const collection = Docs.collection( page , one , true );
 		const copy = Docs.copy( page , collection );
 		const known = copy.docs.get( one.uuid );
-		if ( !known?.item.sealed || one.notes.length !== one.parts ) throw copy.bad( known?.item.id ?? one.uuid );
+		if ( !known?.item.sealed || !isWhole && one.notes.length !== one.parts ) throw copy.bad( known?.item.id ?? one.uuid );
 		const { item } = known;
 		const isThere = !item.deleted && !item.expired;
 		// Someone deleted it or brought it back since the notes were given.
@@ -239,13 +250,16 @@ const Undo = {
 		// The time that it had before, if nobody chose another since.
 		const now = item.delete_at ?? null;
 		const { before } = one.notes.at( -1 ).delete_at;
-		const isOwn = isThere && back.isThere && ( one.notes[ 0 ].delete_at.after ?? null ) === now;
+		const isOwn = back.isThere && ( one.notes[ 0 ].delete_at.after ?? null ) === now;
 		const time = isOwn ? before && Date.parse( before ) > Date.now() ? before : null : now;
-		if ( back.changes.length === 0 && ( !back.isThere || time === now ) ) return { ...made , entry: { verb: "docs.undo" , input: { collection: collection.name , uuid: one.uuid , leave: true } } };
+		const changes = isWhole && back.isThere ? [ ...isThere ? [] : [ { kind: "restored" } ] , ...Back.changesOf( "docs.replace" , {} , data , back.data ) ] : back.changes;
+		if ( isWhole && changes.length === 0 && ( !back.isThere || time === now ) ) return made;
+		made.isDeleted = !back.isThere;
+		if ( changes.length === 0 && ( !back.isThere || time === now ) ) return { ...made , entry: { verb: "docs.undo" , input: { collection: collection.name , uuid: one.uuid , leave: true } } };
 		made.seal = async ( act ) => {
-			const { item: next , note } = await copy.seal( item , item.id , back.data , !back.isThere , act , { name , changes: back.changes } );
+			const { item: next , note } = await copy.seal( item , item.id , back.data , !back.isThere , act , { name , changes } );
 			made.item = { ...next , ...time && !next.deleted && { delete_at: time } };
-			made.entry = Docs.entryOf( collection , next , { ...note , parts: one.parts , ...!isThere && back.isThere && { restore: true } , ...time !== now && { delete_at: time } } );
+			made.entry = Docs.entryOf( collection , next , { ...note , ...!isWhole && { parts: one.parts } , ...!isThere && back.isThere && { restore: true } , ...time !== now && { delete_at: time } } );
 		};
 		return made;
 	},

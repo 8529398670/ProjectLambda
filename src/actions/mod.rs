@@ -13,10 +13,12 @@ use crate::wire::{ Call , Kind , Reach };
 
 pub use back::{ Clash , Outcome , take_back };
 pub use note::{ Change , How , Note , name_of };
+#[ cfg( test ) ]
+pub use store::give_away;
 pub use store::{
-	About , Action , BUCKETS , FileChange , Kept , LambdaCall , Maker , Numbered , Origin , Part , Recorder ,
-	SealedNote , Subject , before , find , forget , mark_back , next , note , parts , save , save_stack ,
-	size_of , stack , sweep ,
+	About , Action , BUCKETS , Before , FileChange , Kept , LambdaCall , Maker , Moment , Numbered , Origin ,
+	Part , Recorder , SealedNote , Subject , before , find , forget , mark_back , next , note , of_doc ,
+	parts , save , save_stack , size_of , skip , stack , sweep ,
 };
 
 /// The verbs whose changes can be taken back, as a page calls them. What they do in a collection
@@ -67,6 +69,7 @@ impl Origin {
 			undoes: about.undoes ,
 			about ,
 			is_closed: reach.is_keyed ,
+			back_to: None ,
 		}
 	}
 }

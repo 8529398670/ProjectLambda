@@ -230,6 +230,12 @@ impl Failure {
 		Self::new( 409 , "cannot_undo" , "This cannot be taken back." )
 	}
 
+	/// For a moment that the host does not know enough about any more.
+	#[ must_use ]
+	pub fn not_kept() -> Self {
+		Self::new( 410 , "not_kept" , "What was there then is not kept any more." )
+	}
+
 	/// For settings that cannot go back as they are, with the reason.
 	#[ must_use ]
 	pub fn not_possible( message: &str ) -> Self {

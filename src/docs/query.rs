@@ -1,7 +1,7 @@
-use anyhow::Result;
+use anyhow::{ Context as _ , Result };
 
 use super::fields::read_chosen;
-use super::paths::Path;
+use super::past::Past;
 use super::read::{ STEP , say_closed , size_of };
 use super::reader::Reader;
 use super::{ Clock , Docs , LONGEST_WAIT , Meta , collection , doc_place , may , read_data };
@@ -13,7 +13,7 @@ use crate::people::Instance;
 use crate::query::{ Found , Query , Run };
 use crate::room::{ Asker , Held , Share };
 use crate::store::{ DOC_INDEX , DOC_META , Tx };
-use crate::wire::{ Access , Call , Failure , Input };
+use crate::wire::{ Access , Call , Failure , Input , Kind };
 
 /// How many docs one query can open.
 const MOST_OPENED: usize = 10_000;
@@ -29,9 +29,35 @@ impl Docs {
 		let chosen = read_chosen( input )?;
 		let query = Query::read( input , &collection.indexes.text )?;
 		let shows = |reader: &Reader , found , closed| {
-			let page = self.page( call , reader , &query , found , chosen.as_deref() )?;
+			let show = |doc , meta: &Meta| reader.show( doc , meta , chosen.as_deref() );
+			let page = self.page( call , reader , &query , found , show )?;
 			Ok( Json::object( page.into_iter().chain( say_closed( closed ) ) ) )
 		};
+		if call.caller.kind() == Kind::Page && input.value( "at" ).is_some() {
+			// No index knows how it was, so each doc is opened.
+			return instance.database.view( |tx| {
+				let past = Past::read( tx , &instance , &collection , call , input )?;
+				let past = past.context( "a page asked for it" )?;
+				let ( mut run , mut count , clock ) = ( query.start() , 0 , self.clock() );
+				each_doc( tx , collection.id , |doc , meta| {
+					count += 1;
+					if count > MOST_OPENED {
+						return Err( Failure::too_big( MOST_OPENED as u64 , count as u64 ).into() );
+					}
+					if clock.is_over() {
+						return Err( Failure::timed_out().into() );
+					}
+					if let Some( ( _ , data , _held ) ) = past.state( doc , &meta )? {
+						run.take( doc , &data )?;
+					}
+					Ok( () )
+				} )?;
+				let show = |doc , meta: &Meta| past.show( doc , meta , chosen.as_deref() );
+				let reader = Reader::new( tx , &instance , &collection , call );
+				let page = self.page( call , &reader , &query , run.finish() , show )?;
+				Ok( Json::object( page ) )
+			} );
+		}
 		let used = query.fields();
 		let unknown = used.iter().find( |field| !collection.indexes.has( field ) );
 
@@ -124,7 +150,7 @@ impl Docs {
 		reader: &Reader ,
 		query: &Query ,
 		found: Found ,
-		chosen: Option<&[ Path ]> ,
+		show: impl Fn( Uuid , &Meta ) -> Result<Option<Json>> ,
 	) -> Result<Vec<( &'static str , Json )>> {
 		let ( mut items , mut size ) = ( Vec::new() , 0 );
 		for ( _ , extra ) in &found.extras {
@@ -145,7 +171,7 @@ impl Docs {
 			}
 			let at = doc_place( reader.collection , place.doc );
 			let meta: Meta = reader.tx.get( DOC_META , &at )?.expect( "it was just found" );
-			let doc = reader.show( place.doc , &meta , chosen )?.expect( "it was just open" );
+			let doc = show( place.doc , &meta )?.expect( "it was just open" );
 			let own = size_of( &doc );
 			size += own;
 			// A page has at least one doc, or the caller would not get on.
@@ -167,7 +193,7 @@ impl Docs {
 
 /// Goes through every doc of a collection in the order of the UUIDs, also those that are
 /// deleted or someone else's. Only a few of them are in memory at a time.
-fn each_doc(
+pub( super ) fn each_doc(
 	tx: &Tx ,
 	collection: Uuid ,
 	mut work: impl FnMut( Uuid , Meta ) -> Result<()> ,

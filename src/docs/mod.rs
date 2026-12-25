@@ -2,7 +2,9 @@
 
 mod copies;
 mod fields;
+mod history;
 mod holder;
+mod past;
 pub mod paths;
 mod permits;
 mod query;
@@ -19,6 +21,7 @@ pub( crate ) use copies::size_of_copies;
 #[ cfg( test ) ]
 pub( crate ) use fields::try_change;
 pub( crate ) use holder::{ FilesKeys , Holder };
+pub( crate ) use past::moment_of;
 pub( crate ) use permits::release;
 pub( crate ) use sealed::read_bytes;
 pub( crate ) use trash::{ Due , read_cursor , show_gone , write_cursor };
@@ -259,7 +262,11 @@ impl Docs {
 		for ( name , changes , run ) in [
 			( "docs.changes" , false , Self::changes as fn( &Self , &Call , &Input ) -> Result<Json> ) ,
 			( "docs.copies" , false , Self::copies ) ,
+			( "docs.since" , false , Self::since ) ,
 			( "docs.go_back" , true , Self::go_back ) ,
+			( "actions.list" , false , Self::list_actions ) ,
+			( "actions.look_back" , false , Self::look_back ) ,
+			( "actions.go_back" , true , Self::go_back_to ) ,
 			( "actions.next" , false , Self::next_action ) ,
 			( "actions.undo" , true , Self::undo ) ,
 			( "actions.redo" , true , Self::redo ) ,
