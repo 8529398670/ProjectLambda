@@ -43,6 +43,7 @@ impl Host {
 			address: HOME.to_owned() ,
 			data_dir: data_dir.clone() ,
 			link_lasts: Duration::from_secs( 60 ) ,
+			pack: None ,
 		};
 		let people = Arc::new( People::open( settings , database , keys ).unwrap() );
 		let apps = Arc::new( Apps::open( &data_dir , Arc::clone( &people ) , pieces ).unwrap() );
@@ -253,6 +254,7 @@ fn an_app_needs_an_instance() {
 		address: HOME.to_owned() ,
 		data_dir: folder.path().to_owned() ,
 		link_lasts: Duration::from_secs( 60 ) ,
+		pack: None ,
 	};
 	let people = Arc::new( People::open( settings , database , keys ).unwrap() );
 	let apps = Apps::open( folder.path() , people , pieces ).unwrap();

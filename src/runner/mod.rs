@@ -6,11 +6,12 @@ mod process;
 mod talk;
 
 use std::collections::{ BTreeMap , HashSet };
+use std::io::Read;
 use std::path::Path;
 use std::sync::{ Condvar , Mutex , MutexGuard , PoisonError };
 use std::time::{ Duration , Instant };
 
-use anyhow::Result;
+use anyhow::{ Result , bail };
 use zeroize::Zeroizing;
 
 pub use firecracker::FirecrackerRunner;
@@ -63,6 +64,15 @@ pub struct Build<'a> {
 	pub disk: u64 ,
 	/// It ends after this long, whatever the host does.
 	pub longest: Duration ,
+}
+
+/// All of an image, to run it elsewhere.
+pub struct ImageFiles {
+	/// The variables that it sets.
+	pub env: BTreeMap<String , String> ,
+	/// Its files, as a disk of this many bytes.
+	pub disk: Box<dyn Read> ,
+	pub size: u64 ,
 }
 
 /// How a build ended.
@@ -204,6 +214,15 @@ pub trait Runner: Send + Sync {
 	/// Whether an image is there.
 	fn has_image( &self , _: Uuid ) -> bool {
 		false
+	}
+
+	/// Reads an image for another host.
+	///
+	/// # Errors
+	///
+	/// If it is not there, and those of the runner.
+	fn read_image( &self , _: Uuid ) -> Result<ImageFiles> {
+		bail!( "only the runner of virtual machines has images" )
 	}
 
 	/// Whether a build takes only little room, whatever its limit is.

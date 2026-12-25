@@ -166,7 +166,8 @@ export function testHistory() {
 		await use( frame , "docs" , "set" , "cards" , id , { title: "Coffee" } );
 		await press( owner );
 		await frame.evaluate( () => host.showHistory() ).catch( () => {} );
-		if ( !await panel( owner ).isVisible() ) await open( owner );
+		// The page that was asked can be gone by then, because the undo loads it again.
+		if ( !await panel( owner ).waitFor( { timeout: 5000 } ).then( () => true , () => false ) ) await open( owner );
 		const names = panel( owner ).locator( ".shell-row strong" );
 		await expect( names.nth( 0 ) ).toHaveText( "Undone: Coffee" );
 		await expect( names.nth( 1 ) ).toHaveText( "Coffee" );

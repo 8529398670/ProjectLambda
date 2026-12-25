@@ -358,7 +358,7 @@ async fn wait_for_end(
 }
 
 /// Passes bytes on in both directions until one of the two sides has ended.
-async fn splice( machine: UnixStream , host: BufReader<UnixStream> ) {
+pub( crate ) async fn splice( machine: UnixStream , host: BufReader<UnixStream> ) {
 	let ( mut from_machine , mut to_machine ) = machine.into_split();
 	let ( mut from_host , mut to_host ) = tokio::io::split( host );
 	tokio::select! {

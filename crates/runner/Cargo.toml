@@ -7,10 +7,12 @@ publish = false
 
 [dependencies]
 anyhow = "1"
+libc = "0.2"
 link = { path = "../link" }
-rustix = { version = "1", features = ["fs", "param", "process"] }
+rustix = { version = "1", features = ["fs", "param", "process", "thread"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+tar = { version = "0.4", default-features = false }
 tokio = { version = "1", features = ["rt-multi-thread", "net", "signal", "time", "macros", "io-util", "sync", "process", "fs"] }
 
 # Virtual machines start only on Linux, and this does not compile anywhere else.
@@ -20,8 +22,9 @@ landlock = "0.4.2"
 [dev-dependencies]
 tempfile = "3"
 
-# As in the workspace, but src/confine/linux.rs may do what has no safe form: lock a new
-# process into its own files before it runs.
+# As in the workspace, but two files may do what has no safe form: src/confine/linux.rs
+# locks a new process into its own files before it runs, and src/processes/system/ starts
+# and ends those of another user.
 [lints.rust]
 unsafe_code = "deny"
 

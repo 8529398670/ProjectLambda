@@ -268,6 +268,7 @@ fn the_shell_fits_together() {
 		"new_secret_key" ,
 		"owner_link" ,
 		"owner_link_sign_out" ,
+		"pack" ,
 		"restored" ,
 		"save_keys" ,
 		"signed_in" ,

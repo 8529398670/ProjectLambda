@@ -85,6 +85,8 @@ for ( const [ name , { touch , ...viewport } ] of Object.entries( SIZES ) ) {
 		} );
 
 		test( "the settings fit" , async ( { owner } , info ) => {
+			// Every screen in all themes takes more than a minute in some browsers.
+			test.setTimeout( 300_000 );
 			const check = checkOf( owner , info , touch );
 			const body = owner.locator( "#manage-body" );
 			await owner.goto( "/test" );

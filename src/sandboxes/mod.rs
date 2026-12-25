@@ -27,7 +27,7 @@ pub use self::chain::Step;
 use self::chain::{ Pause , Running };
 use self::habit::{ Habit , Past };
 use self::keeper::Day;
-use crate::config::{ PeopleLimits , Sandboxes as Settings };
+use crate::config::{ PeopleLimits , RunnerKind , Sandboxes as Settings };
 use crate::encryption::Uuid;
 use crate::log;
 use crate::outside::{ Exit , Exits , Whose };
@@ -378,6 +378,12 @@ impl Sandboxes {
 		let running = usize::try_from( self.settings.memory / LEAST_MEMORY ).unwrap_or( usize::MAX );
 		// Each that runs can wait for one of its own.
 		self.most_waiting().saturating_add( running.saturating_mul( 2 ) )
+	}
+
+	/// Whether each is a virtual machine.
+	#[ must_use ]
+	pub fn has_machines( &self ) -> bool {
+		self.settings.runner == RunnerKind::Firecracker
 	}
 
 	/// Which of them may go where.

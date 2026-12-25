@@ -5,7 +5,7 @@ use anyhow::{ Context as _ , Result , bail };
 use super::Settings;
 use crate::disk::write_new;
 use crate::encryption::Key;
-use crate::store::HOST_FILE;
+use crate::store::{ HOST_FILE , private_folder };
 
 /// Reads `secret.key`, and makes it on the first start. The second value is
 /// whether it was made.
@@ -33,6 +33,10 @@ pub fn load_secret( settings: &Settings ) -> Result<( Key , bool )> {
                           key back from a backup" ,
 					database.display()
 				);
+			}
+			// In a packed app it is in the data folder, which is not there yet either.
+			if path.starts_with( &settings.data_dir ) {
+				private_folder( &settings.data_dir )?;
 			}
 			let key = Key::random();
 			write_new( path , format!( "{}\n" , key.to_hex() ).as_bytes() )

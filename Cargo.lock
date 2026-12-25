@@ -548,6 +548,7 @@ checksum = "8cccbe505377e09edd634cc071be482879f2a2c6e8503a71693da34dba924308"
 name = "link"
 version = "0.0.0"
 dependencies = [
+ "rustix",
  "serde",
  "serde_json",
  "tar",
@@ -806,10 +807,12 @@ version = "0.0.0"
 dependencies = [
  "anyhow",
  "landlock",
+ "libc",
  "link",
  "rustix",
  "serde",
  "serde_json",
+ "tar",
  "tempfile",
  "tokio",
 ]

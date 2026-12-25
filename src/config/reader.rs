@@ -98,6 +98,11 @@ impl<'a> Section<'a> {
 		self.reader.add( Problem { line: self.line( key ) , message } );
 	}
 
+	pub fn warn( &self , key: &str , what: &str ) {
+		let message = format!( "{} {what}" , self.name( key ) );
+		self.reader.warnings.borrow_mut().push( Problem { line: self.line( key ) , message } );
+	}
+
 	/// Warns about every key that nothing read.
 	pub fn finish( &self ) {
 		let read = self.read.borrow();

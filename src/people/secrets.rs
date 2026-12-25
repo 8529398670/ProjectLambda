@@ -46,7 +46,7 @@ impl Secrets {
 	/// # Errors
 	///
 	/// With the line of each mistake, and never with a value.
-	pub( super ) fn read( text: &str ) -> Result<Self> {
+	pub( crate ) fn read( text: &str ) -> Result<Self> {
 		let node = yaml::parse( text )?;
 		let reader = Reader::default();
 		let section = reader.open( "" , Some( &node ) ).child( "secrets" );

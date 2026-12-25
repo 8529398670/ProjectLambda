@@ -62,6 +62,7 @@ const TRY_LIVE: &str = "try-live";
 const OPEN: &str = "open";
 const WENT_BACK: &str = "went-back";
 const EXPORT: &str = "export";
+const PACK: &str = "pack";
 const IMPORT: &str = "import";
 const TAKE_IMPORT: &str = "take-import";
 const DROP_IMPORT: &str = "drop-import";
@@ -125,6 +126,11 @@ pub enum Command {
 	Export {
 		wanted: Wanted ,
 		phrase: Hidden ,
+		to: Pipe ,
+	} ,
+	/// Write the folder of the packed app with this slug into the pipe, as `BackupRead` does.
+	Pack {
+		app: String ,
 		to: Pipe ,
 	} ,
 	/// Read one from the pipe until it ends, and open it. The host says when it can begin.
@@ -324,6 +330,10 @@ fn answer(
 			let to = Pipe( Arc::new( stream.try_clone()? ) );
 			Command::Export { wanted , phrase: Hidden::new( phrase ) , to }
 		}
+		( PACK , Ok( Json::Text( app ) ) ) => {
+			stream.set_write_timeout( Some( SEND_PATIENCE ) )?;
+			Command::Pack { app , to: Pipe( Arc::new( stream.try_clone()? ) ) }
+		}
 		( IMPORT , Ok( Json::Text( phrase ) ) ) => {
 			stream.set_read_timeout( Some( SEND_PATIENCE ) )?;
 			let from = Pipe( Arc::new( stream.try_clone()? ) );
@@ -362,6 +372,7 @@ fn answer(
 			| Command::BackupLocal
 			| Command::Update( _ )
 			| Command::Export { .. }
+			| Command::Pack { .. }
 			| Command::Import { .. }
 			| Command::TakeImport { .. }
 	);
@@ -679,6 +690,16 @@ pub fn export( folder: &Path , wanted: &[ &str ] , phrase: &str , out: &mut dyn 
 		( "passphrase" , phrase.into() ) ,
 	] );
 	read_all( folder , &format!( "{EXPORT} {what}" ) , out )
+}
+
+/// Has the running host gather the app with this slug for a container of its own, and writes that
+/// folder to `out` as a tar file.
+///
+/// # Errors
+///
+/// As `backup_read`.
+pub fn pack( folder: &Path , app: &str , out: &mut dyn Write ) -> Result<()> {
+	read_all( folder , &format!( "{PACK} {}" , Json::from( app ) ) , out )
 }
 
 /// Brings an export to the running host, and gives its ID and what is in it.
@@ -1008,6 +1029,11 @@ mod tests {
 				write!( to , "{{\"size\":{}}}\n{}" , phrase.reveal().len() , phrase.reveal() )?;
 				Ok( Json::object( [] ) )
 			}
+			Command::Pack { app , to } => {
+				let mut to = to.writer();
+				write!( to , "{{\"size\":{}}}\n{app}" , app.len() )?;
+				Ok( Json::object( [] ) )
+			}
 			Command::Import { phrase , from } => {
 				writeln!( from.writer() , "{{}}" )?;
 				let mut all = Vec::new();
@@ -1069,6 +1095,9 @@ mod tests {
 		export( &folder , &[ "todo" ] , "secret" , &mut out ).unwrap();
 		assert_eq!( out , b"secret" );
 		assert!( export( &folder , &[ "none" ] , "secret" , &mut out ).is_err() );
+		let mut packed = Vec::new();
+		pack( &folder , "todo" , &mut packed ).unwrap();
+		assert_eq!( packed , b"todo" );
 		assert!( export( &folder , &[ "file:a" ] , "secret" , &mut out ).is_err() );
 		let bytes = vec![ b'\n'; 3_000_000 ];
 		let brought = import( &folder , "a b" , &mut &bytes[ .. ] ).unwrap();

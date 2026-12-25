@@ -12,14 +12,19 @@ const Usage = {
 		rest: "usage.rest",
 	},
 
+	// What is less safe without virtual machines.
+	WEAKER: [ "kernel" , "hosts" , "scratch" , "memory" ],
+
 	async show() {
-		const [ { commit , disk , memory , running , jobs_running , jobs_waiting } , { is_replaced } , alerts ] = await Promise.all( [ Transport.send( "host.usage" ) , Transport.send( "repos.all" ) , Transport.send( "alerts.show" ) ] );
+		const [ { commit , disk , memory , running , jobs_running , jobs_waiting , has_machines } , { is_replaced } , alerts ] = await Promise.all( [ Transport.send( "host.usage" ) , Transport.send( "repos.all" ) , Transport.send( "alerts.show" ) ] );
 		const parts = disk.parts.filter( ( { bytes } ) => bytes > 0 ).sort( ( one , other ) => other.bytes - one.bytes );
 		const largest = parts[ 0 ]?.bytes ?? 1;
 		const collections = disk.collections.filter( ( { bytes , file_bytes } ) => bytes + file_bytes > 0 );
 		const sum = ( name ) => disk.collections.reduce( ( all , one ) => all + one[ name ] , 0 );
 		return [
 			is_replaced && Build.make( "p" , "alert alert-warning" , Text.get( "attention.config" ) ),
+			Shell.onlyApp && !has_machines && Build.card( Text.get( "usage.processes" ) , Build.line( Text.get( "usage.processes_help" ) , "" ),
+				Build.make( "ul" , "mb-0 mt-2" , ...this.WEAKER.map( ( name ) => Build.make( "li" , "" , Text.get( `usage.weaker_${name}` ) ) ) ) ),
 			disk.stage !== "good" && Build.make( "p" , "alert alert-warning" , Text.get( "attention.disk" ) ),
 			Build.card( Text.get( "usage.disk" ),
 				Build.line( Text.get( "usage.left" , { left: Build.bytes( disk.left ) , most: Build.bytes( disk.most ) } ) , "mb-3" ),
@@ -39,7 +44,7 @@ const Usage = {
 				Build.line( Text.get( "usage.jobs" , { running: jobs_running , waiting: jobs_waiting } ) , "small text-body-secondary mt-2" ),
 			),
 			this.alerts( alerts ),
-			Build.card( Text.get( "usage.settings" ) , Build.line( Text.get( "usage.settings_help" ) , "" ) , commit && Build.line( Text.get( "usage.commit" , { commit } ) , "small text-body-secondary mt-2" ) ),
+			Build.card( Text.get( "usage.settings" ) , Build.line( Text.get( Shell.onlyApp ? "usage.only_app_help" : "usage.settings_help" ) , "" ) , commit && Build.line( Text.get( "usage.commit" , { commit } ) , "small text-body-secondary mt-2" ) ),
 		];
 	},
 
@@ -55,7 +60,7 @@ const Usage = {
 			if ( tried.every( ( { problem } ) => !problem ) ) Manage.tell( Text.get( "usage.tested_alert" ) );
 		} );
 		return Build.card( Text.get( "usage.alerts" ) , place , senders.length > 0 && Build.buttons( test ),
-			Build.line( watched_by ? Text.get( "usage.watched_by" , { name: watched_by } ) : Text.get( "usage.not_watched" ) , "mt-3" ) );
+			!Shell.onlyApp && Build.line( watched_by ? Text.get( "usage.watched_by" , { name: watched_by } ) : Text.get( "usage.not_watched" ) , "mt-3" ) );
 	},
 
 	// shorten deletes what is old before its time.

@@ -1,0 +1,3 @@
+collections:
+  cards: write
+lambdas: [lambdas/pry, lambdas/image]

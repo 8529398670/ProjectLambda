@@ -123,6 +123,21 @@ const BEFORE_SETUP: [ &str; 7 ] = [
 	"imports.take_over" ,
 ];
 
+/// What a host cannot do that has only the app that it came with.
+const NOT_IN_PACK: [ &str; 11 ] = [
+	"apps.go_back" ,
+	"apps.remove" ,
+	"apps.save" ,
+	"releases.build" ,
+	"releases.follow" ,
+	"releases.go_back" ,
+	"repos.add" ,
+	"repos.change" ,
+	"repos.look" ,
+	"repos.remove" ,
+	"repos.show" ,
+];
+
 /// What changes nothing that anyone would look for later.
 const NOT_TOLD: [ &str; 11 ] = [
 	"alerts.test" ,
@@ -205,6 +220,10 @@ impl Manage {
 			let manage = Arc::clone( self );
 			registry.add( verb( name , changes ) , move |call , input| {
 				manage.check_owner( call )?;
+				if manage.people().pack().is_some() && NOT_IN_PACK.contains( &name ) {
+					let message = "This host has only the app that it came with.";
+					return Err( Failure::not_possible( message ).into() );
+				}
 				let watched = manage.watch( name , input )?;
 				let is_told = changes && !NOT_TOLD.contains( &name );
 				let about =

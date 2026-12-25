@@ -4,6 +4,8 @@
 
 mod confine;
 pub mod disks;
+pub mod packed;
+pub mod processes;
 pub mod serve;
 pub mod try_one;
 pub mod vms;

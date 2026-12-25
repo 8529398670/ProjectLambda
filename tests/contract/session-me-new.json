@@ -17,6 +17,7 @@
       "starts_over": null,
       "restored": null,
       "csrf": "*",
+      "only_app": null,
       "look": null
     }
   }

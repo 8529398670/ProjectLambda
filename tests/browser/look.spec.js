@@ -338,7 +338,7 @@ test( "a page can take the bar away, go back and forward, and say something" , a
 	await expect( owner.locator( "#bar" ) ).toBeVisible();
 } );
 
-test( "nobody signed in means the usual theme, also after signing out" , async ( { owner } ) => {
+test( "nobody signed in means the usual theme, also after signing out" , async ( { owner , host } ) => {
 	await choose( owner , "Slate" );
 	expect( await owner.evaluate( () => Object.keys( localStorage ) ) ).toEqual( [ "theme" ] );
 	await owner.goto( "/_host/account" );
@@ -346,4 +346,7 @@ test( "nobody signed in means the usual theme, also after signing out" , async (
 	await expect( owner.locator( "#screen-signed-out" ) ).toBeVisible();
 	await expect( owner.locator( "html" ) ).not.toHaveAttribute( "data-bs-theme" );
 	expect( await owner.evaluate( () => localStorage.length ) ).toBe( 0 );
+	// The tests after this one have the same host.
+	await signIn( owner , await host.link() );
+	await choose( owner , "Default" );
 } );

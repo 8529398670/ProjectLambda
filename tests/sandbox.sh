@@ -6,23 +6,24 @@
 # gets less than a live one, so that the machine's other work goes on: 3 GB and 2
 # processors.
 #
-# It has six parts, and does those that are named, or all:
+# It has seven parts, and does those that are named, or all:
 #   machines     the runner by itself
 #   builds       the runner with builds of images, which need no other site
 #   host         the host's own tests of lambdas, with the runner
 #   containers   both real containers together
 #   images       the same, with real builds of images over the network
+#   packed       apps in containers of their own, with and without KVM, and without a network
 #   deploy       the scripts in docker/, with containers and data of their own
 set -euo pipefail
 cd "$( dirname "${BASH_SOURCE[0]}" )/.."
 source docker/lib.sh
 
 [ -c /dev/kvm ] || fail "this machine has no /dev/kvm"
-parts=" ${*:-machines builds host containers images deploy} "
+parts=" ${*:-machines builds host containers images packed deploy} "
 for part in $parts; do
 	case "$part" in
-		machines | builds | host | containers | images | deploy) ;;
-		*) fail "there is no part $part. The parts are machines, builds, host, containers, images and deploy" ;;
+		machines | builds | host | containers | images | packed | deploy) ;;
+		*) fail "there is no part $part. The parts are machines, builds, host, containers, images, packed and deploy" ;;
 	esac
 done
 has() {
@@ -33,7 +34,9 @@ helper=alpine:3.24
 folder="$PWD/target/sandbox-test"
 
 clean_up() {
-	docker rm --force "$name" "$name-host" "$name-real" >/dev/null 2>&1 || true
+	docker rm --force "$name" "$name-host" "$name-real" "$name-real-one" >/dev/null 2>&1 || true
+	docker volume rm "$name-real-one" >/dev/null 2>&1 || true
+	docker network rm "$name-real-alone" >/dev/null 2>&1 || true
 	[ ! -d "$folder" ] || as_root -v "$folder:/all" "$helper" -c 'rm -rf /all/data' || true
 	rm -rf "$folder"
 	docker image rm "$name:runner" "$name:tests" "$name:intruder" "$name:lint" "$name:host" "$name:host-tests" >/dev/null 2>&1 || true
@@ -59,7 +62,7 @@ if has host; then
 	build_host --target tests --tag "$name:host-tests" &
 	building=$!
 fi
-if has containers || has images; then
+if has containers || has images || has packed; then
 	build_host --tag "$name:host"
 fi
 [ -z "$building" ] || wait "$building"
@@ -109,7 +112,7 @@ try_machines() {
 	echo "ok     a killed runner leaves nothing for the next one"
 
 	# The wall is what this part is about, so the runner has to say that it has it.
-	docker logs "$name" 2>&1 | grep -q 'each machine gets a wall of its own' \
+	docker logs "$name" 2>&1 | grep -q 'each sandbox gets a wall of its own' \
 		|| fail "the runner has no wall: $( docker logs --tail 5 "$name" 2>&1 )"
 	docker rm --force "$name" >/dev/null
 	start_runner "$name" "$name:intruder" "$folder/data" 3000000000 2
@@ -167,6 +170,7 @@ try_both() { # <file>
 ! has host || try_host
 ! has containers || try_both tests/container.py
 ! has images || try_both tests/images.py
+! has packed || try_both tests/packed.py
 if has deploy; then
 	# It has a runner of its own, and the machine has other work.
 	docker rm --force "$name" >/dev/null 2>&1 || true

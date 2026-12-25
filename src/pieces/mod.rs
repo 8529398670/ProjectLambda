@@ -284,6 +284,34 @@ impl Pieces {
 		name.parse().ok().or_else( || self.read().aliases.get( name ).copied() )
 	}
 
+	/// Every name that leads to this page or lambda.
+	#[ must_use ]
+	pub fn names_of( &self , id: Uuid ) -> Vec<String> {
+		let state = self.read();
+		state.aliases
+			.iter()
+			.filter( |( _ , one )| **one == id )
+			.map( |( name , _ )| name.clone() )
+			.collect()
+	}
+
+	/// Lets these names lead to a page or a lambda too, unless they lead somewhere already.
+	///
+	/// # Errors
+	///
+	/// Those of the disk.
+	pub fn add_names( &self , database: &Database , id: Uuid , names: &[ String ] ) -> Result<()> {
+		let new: Vec<_> = names.iter().filter( |name| self.id_of( name ).is_none() ).collect();
+		if new.is_empty() {
+			return Ok( () );
+		}
+		database.update( |tx| {
+			new.iter().try_for_each( |name| tx.put( ALIASES , name.as_bytes() , &id ) )
+		} )?;
+		self.write().aliases.extend( new.into_iter().map( |name| ( name.clone() , id ) ) );
+		Ok( () )
+	}
+
 	/// Whether a name leads to this page or lambda.
 	#[ must_use ]
 	pub fn is_name_of( &self , name: &str , id: Uuid ) -> bool {

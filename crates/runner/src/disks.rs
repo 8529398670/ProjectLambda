@@ -49,18 +49,21 @@ enum Owner {
 }
 
 pub struct Disks {
+	/// Has the disks that came with a packed app, if this is one. They stay as they are.
+	given: Option<PathBuf> ,
 	disks: PathBuf ,
 	scratch: PathBuf ,
 	making: Semaphore ,
 }
 
 impl Disks {
-	/// Uses `folder`, and removes what an earlier runner left behind in it.
+	/// Uses `folder`, and removes what an earlier runner left behind in it. `given` has more
+	/// disks, which nobody changes.
 	///
 	/// # Errors
 	///
 	/// The folder cannot be written.
-	pub fn open( folder: &Path ) -> Result<Self> {
+	pub fn open( folder: &Path , given: Option<PathBuf> ) -> Result<Self> {
 		let ( disks , scratch ) = ( folder.join( "disks" ) , folder.join( "scratch" ) );
 		if scratch.exists() {
 			fs::remove_dir_all( &scratch ).context( "old scratch disks" )?;
@@ -74,7 +77,7 @@ impl Disks {
 				fs::remove_file( path )?;
 			}
 		}
-		Ok( Self { disks , scratch , making: Semaphore::new( AT_ONCE ) } )
+		Ok( Self { given , disks , scratch , making: Semaphore::new( AT_ONCE ) } )
 	}
 
 	/// Where a disk with code is.
@@ -83,7 +86,10 @@ impl Disks {
 	///
 	/// There is none with this ID.
 	pub fn find( &self , id: &str ) -> Result<PathBuf> {
-		let path = self.path( id )?;
+		let mut path = self.path( id )?;
+		if let ( false , Some( given ) ) = ( path.exists() , &self.given ) {
+			path = given.join( format!( "{id}.{CODE}" ) );
+		}
 		ensure!( path.exists() , "there is no disk {id}" );
 		Ok( path )
 	}
@@ -156,7 +162,7 @@ impl Disks {
 	///
 	/// The folder cannot be read.
 	pub fn list( &self ) -> Result<Vec<Disk>> {
-		let mut disks = Vec::new();
+		let mut disks = self.given.as_deref().map_or_else( || Ok( Vec::new() ) , given )?;
 		for entry in fs::read_dir( &self.disks )? {
 			let entry = entry?;
 			let name = entry.file_name();
@@ -235,6 +241,27 @@ impl Disks {
 		let entries = fs::read_dir( &self.scratch ).into_iter().flatten().flatten();
 		entries.filter_map( |entry| entry.metadata().ok() ).map( |about| about.blocks() * 512 ).sum()
 	}
+}
+
+/// The disks that came with a packed app. There is no folder if it has none.
+///
+/// # Errors
+///
+/// The folder cannot be read.
+pub fn given( folder: &Path ) -> Result<Vec<Disk>> {
+	let entries = match fs::read_dir( folder ) {
+		Err( error ) if error.kind() == io::ErrorKind::NotFound => return Ok( Vec::new() ) ,
+		entries => entries.with_context( || folder.display().to_string() )? ,
+	};
+	let mut disks = Vec::new();
+	for entry in entries {
+		let entry = entry?;
+		let name = entry.file_name();
+		if let Some( ( id , CODE ) ) = name.to_str().and_then( |name| name.rsplit_once( '.' ) ) {
+			disks.push( Disk { id: id.to_owned() , bytes: entry.metadata()?.blocks() * 512 } );
+		}
+	}
+	Ok( disks )
 }
 
 /// A scratch disk that is there for as long as this is.

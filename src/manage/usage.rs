@@ -105,6 +105,7 @@ impl Manage {
 			( "running" , Json::List( running.collect() ) ) ,
 			( "jobs_running" , count( jobs_running ) ) ,
 			( "jobs_waiting" , count( jobs_waiting ) ) ,
+			( "has_machines" , host.sandboxes.has_machines().into() ) ,
 		] ) )
 	}
 }

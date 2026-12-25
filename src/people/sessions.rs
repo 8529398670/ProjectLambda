@@ -333,7 +333,9 @@ impl People {
 		let signed_in = call.signed_in()?;
 		let ( person , needs_keys , starts_over , from_backup ) = self.database.view( |tx| {
 			let person = read_person( tx , signed_in.person )?;
-			Ok( ( person , keys::is_asked( tx )? , start_over::show( tx )? , restored( tx )? ) )
+			// Nothing makes backups of a packed app that these keys would open.
+			let needs_keys = self.pack().is_none() && keys::is_asked( tx )?;
+			Ok( ( person , needs_keys , start_over::show( tx )? , restored( tx )? ) )
 		} )?;
 		self.renew( call )?;
 		Ok( Json::object( [
@@ -344,6 +346,7 @@ impl People {
 			( "starts_over" , starts_over ) ,
 			( "restored" , from_backup.map( FromBackup::to_json ).into() ) ,
 			( "csrf" , csrf_token( &self.keys.csrf , signed_in.session ).into() ) ,
+			( "only_app" , self.pack().map( |pack| pack.slug().to_owned() ).into() ) ,
 			( "look" , self.own_look( signed_in.person )? ) ,
 		] ) )
 	}

@@ -43,6 +43,7 @@ test( "a past that is not right is refused" , async ( { owner } ) => {
 test( "the settings go back to a point" , async ( { owner } ) => {
 	const send = ( verb , input ) => owner.evaluate( ( [ verb , input ] ) => Transport.send( verb , input ) , [ verb , input ] );
 	await owner.goto( "/_host/collections" );
+	await owner.locator( "#manage-body .card" ).first().waitFor();
 	const instance = ( await send( "collections.all" , {} ) ).instances[ 0 ].id;
 	const names = async () => ( await send( "collections.all" , {} ) ).items.map( ( { text } ) => text ).filter( ( text ) => text.includes( "past-" ) );
 	await send( "collections.save" , { instance , text: "name: past-one\n" } );

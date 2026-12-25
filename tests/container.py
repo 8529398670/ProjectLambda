@@ -35,8 +35,9 @@ def docker( *words ):
 class Browser:
 	"""Someone who is signed in. What it sends is sealed by the shell's own files."""
 
-	def __init__( self , link ):
-		words = [ "node" , str( APPS / "ask.js" ) , ADDRESS , link ]
+	def __init__( self , link , *where ):
+		"""`where` is the address of another host, and the place where it really is."""
+		words = [ "node" , str( APPS / "ask.js" ) , *( where or [ ADDRESS ] )[ :1 ] , link , *where[ 1: ] ]
 		pipe = subprocess.PIPE
 		self.process = subprocess.Popen( words , stdin=pipe , stdout=pipe , text=True , bufsize=1 )
 		self.lock = threading.Lock()
@@ -77,8 +78,8 @@ def make_config( folder , more ):
 	docker( "run" , "--rm" , "--user" , "0:0" , "-v" , mount , "--entrypoint" , "sh" , IMAGE , "-c" , script )
 
 
-def run_host( folder , apps ):
-	"""Starts the host, which sees the folder with the repos as /tests."""
+def run_host( folder , apps , *more ):
+	"""Starts the host, which sees the folder with the repos as /tests. `more` is for Docker."""
 	docker(
 		"run" , "--detach" , "--name" , NAME , "--init" , "--stop-timeout" , "45" ,
 		"--publish" , f"127.0.0.1:{PORT}:{PORT}" ,
@@ -87,7 +88,7 @@ def run_host( folder , apps ):
 		"--read-only" , "--tmpfs" , "/tmp:rw,noexec,nosuid,nodev,size=64m" ,
 		"--cap-drop" , "ALL" , "--security-opt" , "no-new-privileges:true" ,
 		"--memory" , "1g" , "--memory-swap" , "1g" , "--cpus" , "1" , "--pids-limit" , "4096" ,
-		"--ulimit" , "core=0" ,
+		"--ulimit" , "core=0" , *more ,
 		IMAGE ,
 	)  # fmt: skip
 	for _ in range( 100 ):

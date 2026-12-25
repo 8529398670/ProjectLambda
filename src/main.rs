@@ -35,6 +35,7 @@ use projectlambda::locks::{ LockVerbs , MOST_WAITING };
 use projectlambda::logs::Logs;
 use projectlambda::manage::Manage;
 use projectlambda::outside::{ MOST_LOOKUPS , Outside };
+use projectlambda::packed::{ Made , Pack };
 use projectlambda::people::{ self , People };
 use projectlambda::pieces::{ PieceKind , Pieces };
 use projectlambda::releases::{ self , Engine , Host , Images };
@@ -55,6 +56,8 @@ use tokio::sync::oneshot;
 use zeroize::Zeroizing;
 
 const EXAMPLE_SETTINGS: &str = include_str!( "../config/config.example.yaml" );
+
+const ONLY_APP: &str = "this host has only the app that it came with";
 
 /// How long a stop waits for work that nobody waits for any more.
 const LAST_WAIT: Duration = Duration::from_secs( 2 );
@@ -111,6 +114,7 @@ fn run( arguments: &[ &str ] ) -> Result<()> {
 		[ "save-keys" ] => save_keys( out ) ,
 		[ "backups" ] => backups( out ) ,
 		[ "export" , wanted @ .. ] if !wanted.is_empty() => export( wanted , out ) ,
+		[ "pack" , app ] => control::pack( &config::load()?.0.control_dir , app , out ) ,
 		[ "import" , rest @ .. ] => import( rest , out ) ,
 		[ "backup" , rest @ .. ] => backup( rest , out ) ,
 		[ "restore" , "names" , folder , rest @ .. ] => restore_names( folder , rest , out ) ,
@@ -176,6 +180,8 @@ fn usage( out: &mut dyn Write ) -> Result<()> {
   host export <what>...        write an export to stdout; <what> is the slug of an app,
                                collection:<name> or doc:<collection>/<id>, and the first line of
                                stdin is a passphrase for it; docker/host.sh asks for that
+  host pack <app>              write the app with this slug to stdout as a folder in a tar file, with
+                               its code and no docs; docker/pack.sh makes a container of it
   host import -                bring an export from stdin, after a line with its passphrase, show
                                what is in it, and print an ID
   host import --take <id> [--data-only | --replace | --as <slug>]
@@ -654,12 +660,18 @@ fn serve( alone: Option<u16> , closed: Option<String> ) -> Result<()> {
 	let keys = HostKeys::new( secret );
 	let database = Database::open_host( &settings.data_dir , &keys )?;
 	let pieces = Arc::new( Pieces::open( &settings.data_dir , &database )? );
+	let pack = settings.pack.as_ref().map( |folder| Pack::open( folder , &settings.file ) );
+	let pack = pack.transpose()?.map( Arc::new );
+	if let Some( pack ) = &pack {
+		pack.install( &pieces , &database )?;
+	}
 	let repos = settings.repos.iter().map( |repo| repo.name.clone() ).collect();
 	let kept = releases::kept( &pieces , &database , &[] , repos )?;
 	let people_settings = people::Settings {
 		address: settings.address.clone() ,
 		data_dir: settings.data_dir.clone() ,
 		link_lasts: settings.link_lasts ,
+		pack: pack.clone() ,
 	};
 	let connection_key = keys.connections.clone();
 	let logs_database = Database::open_logs( &settings.data_dir , &keys )?;
@@ -667,10 +679,14 @@ fn serve( alone: Option<u16> , closed: Option<String> ) -> Result<()> {
 	let logs = Logs::open( logs_database , settings.logs , keep_logs )?;
 	let people = Arc::new( People::open( people_settings , database , keys )? );
 	let link = settings.data_dir.join( "link" );
-	let has_sandboxes = settings.sandboxes.runner == RunnerKind::Firecracker;
+	let are_processes = settings.sandboxes.runner == RunnerKind::Processes;
+	let has_sandboxes = settings.sandboxes.runner != RunnerKind::Process;
 	let pass = Pass::random()?;
 	let runner: Arc<dyn Runner> = if has_sandboxes {
 		let images = Arc::new( Images::open( Arc::clone( &people ) , &kept.images )? );
+		if let Some( pack ) = &pack {
+			pack.add_images( &images )?;
+		}
 		Arc::new( FirecrackerRunner::new(
 			link.clone() ,
 			COMMIT ,
@@ -699,7 +715,19 @@ fn serve( alone: Option<u16> , closed: Option<String> ) -> Result<()> {
 	for page in pieces.all().iter().filter( |piece| piece.kind == PieceKind::Page ) {
 		files.add( page )?;
 	}
+	if let Some( pack ) = &pack {
+		// Before the app is read, which makes those that it does not find.
+		pack.add_collections( &people )?;
+	}
 	let apps = Arc::new( Apps::open( &settings.data_dir , Arc::clone( &people ) , pieces )? );
+	if let Some( pack ) = pack {
+		pack.add_app( &people , &apps )?;
+		let ( of , to ) = ( Arc::downgrade( &people ) , Arc::downgrade( &apps ) );
+		people.after_setup( move || match ( of.upgrade() , to.upgrade() ) {
+			( Some( people ) , Some( apps ) ) => pack.add_app( &people , &apps ) ,
+			_ => Ok( () ) ,
+		} );
+	}
 
 	let runtime = tokio::runtime::Builder::new_multi_thread()
 		.enable_all()
@@ -731,7 +759,10 @@ fn serve( alone: Option<u16> , closed: Option<String> ) -> Result<()> {
 			}
 		} )?;
 	let lambdas = Arc::new( Lambdas::new(
-		lambdas::Settings { address: for_lambdas.address()? , call_size: settings.call_size } ,
+		lambdas::Settings {
+			address: for_lambdas.address( are_processes )? ,
+			call_size: settings.call_size ,
+		} ,
 		Arc::clone( &people ) ,
 		Arc::clone( &apps ) ,
 		Arc::clone( &sandboxes ) ,
@@ -849,7 +880,16 @@ fn serve( alone: Option<u16> , closed: Option<String> ) -> Result<()> {
 		let mover = Arc::clone( &moving );
 		let note = move |what: &str , about: &str| link_maker.note_as( By::Machine , what , about );
 		let link_maker = Arc::clone( &people );
+		let is_packed = people.pack().is_some();
+		let packer = Arc::clone( &engine );
 		let answer = move |command| match command {
+			Command::AddApp( _ ) if is_packed => {
+				let problems = vec![ ONLY_APP.to_owned() ];
+				Ok( Json::object( [ ( "problems" , problems.into() ) ] ) )
+			}
+			Command::AddRepo { .. } | Command::Pack { .. } if is_packed => {
+				Ok( Json::object( [ ( "problem" , ONLY_APP.into() ) ] ) )
+			}
 			Command::OwnerLink { signs_out } => {
 				if signs_out {
 					link_maker.end_all_sessions()?;
@@ -944,6 +984,18 @@ fn serve( alone: Option<u16> , closed: Option<String> ) -> Result<()> {
 					}
 					Err( error ) => problem_of( &error ) ,
 				} )
+			}
+			Command::Pack { app , to } => {
+				let host = packer.host();
+				let made = match Made::gather( &host.people , &host.apps , &*host.runner , &app ) {
+					Ok( made ) => made ,
+					Err( error ) => return Ok( problem_of( &error ) ) ,
+				};
+				let mut out = to.writer();
+				writeln!( out , "{}" , Json::object( [ ( "size" , made.size().into() ) ] ) )?;
+				made.write( &mut out )?;
+				note( "pack" , &app )?;
+				Ok( good() )
 			}
 			Command::Import { phrase , from } => {
 				writeln!( from.writer() , "{}" , good() )?;

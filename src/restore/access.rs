@@ -139,6 +139,7 @@ pub fn apply( folder: &Path , keys: &HostKeys , access: &Access , at: Timestamp 
 		address: String::new() ,
 		data_dir: folder.to_owned() ,
 		link_lasts: Duration::ZERO ,
+		pack: None ,
 	};
 	let people = Arc::new( People::open( settings , host , keys.clone() )? );
 	let settings = docs::Settings {

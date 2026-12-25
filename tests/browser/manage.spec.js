@@ -232,7 +232,7 @@ test( "a page saves files" , async ( { owner } ) => {
 		document.body.prepend( button );
 	} );
 	// The press on Save was one in the shell, so the one in the page has to come after its while.
-	await owner.waitForFunction( () => !Press.isActive );
+	await owner.waitForFunction( () => !navigator.userActivation.isActive && !Press.isActive );
 	const [ second ] = await Promise.all( [ owner.waitForEvent( "download" ) , frame.locator( "#save-it" ).click() ] );
 	expect( [ second.suggestedFilename() , await readFile( await second.path() , "utf8" ) ] ).toEqual( [ "two.txt" , "two" ] );
 	await expect( frame.locator( "#save-it" ) ).toHaveAttribute( "data-saved" , "true" );

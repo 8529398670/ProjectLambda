@@ -75,7 +75,8 @@ for ( const [ name , { touch , ...viewport } ] of Object.entries( SIZES ) ) {
 
 const texts = ( frame , id ) => frame.evaluate( ( id ) => document.getElementById( id ).items.map( ( item ) => item.firstChild.textContent ) , id );
 
-test( "a dialog keeps the focus, closes with Escape and gives the focus back" , async ( { owner } ) => {
+test( "a dialog keeps the focus, closes with Escape and gives the focus back" , async ( { owner , browserName } ) => {
+	test.skip( browserName === "webkit" , "Safari leaves out buttons with Tab, unless its settings say otherwise." );
 	const frame = await openPieces( owner , `<button id="from">From</button>${ALL}` );
 	await frame.locator( "#from" ).focus();
 	const answer = frame.evaluate( () => document.querySelector( "#dialog" ).show() );

@@ -210,6 +210,7 @@ fn open_people( folder: &TempDir ) -> People {
 		address: HOME.to_owned() ,
 		data_dir: folder.path().to_owned() ,
 		link_lasts: Duration::from_secs( 60 ) ,
+		pack: None ,
 	};
 	let database = Database::open_host( folder.path() , &keys ).unwrap();
 	People::open( settings , database , keys ).unwrap()

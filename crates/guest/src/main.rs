@@ -7,17 +7,18 @@ mod machine;
 mod sys;
 
 use std::fs::File;
-use std::io::{ self , Read , Write as _ };
+use std::io::{ self , Read as _ };
 use std::os::unix::net::UnixStream;
 use std::os::unix::process::CommandExt as _;
-use std::process::{ ChildStdin , Command , Stdio };
-use std::sync::{ Arc , Mutex , PoisonError };
+use std::process::{ Command , Stdio };
+use std::sync::{ Arc , Mutex };
 use std::thread;
 
 use link::frame::{ self , Kind };
+use link::program::{ ToHost , feed , pass_on , send , variables , wait_for };
 use link::{ Ended , FRAMES_PORT , HOST_PORT , OUTSIDE_PORT , Settings };
 use rustix::fs::sync;
-use rustix::process::{ Pid , WaitOptions , WaitStatus , wait };
+use rustix::process::{ Pid , WaitStatus };
 use rustix::system::{ RebootCommand , reboot };
 
 use machine::Group;
@@ -27,8 +28,6 @@ const USER: u32 = 1000;
 
 /// What builds an image, from docker/builder/.
 const BUILDER: &str = "/usr/local/bin/build-image";
-
-type Link = Arc<Mutex<UnixStream>>;
 
 fn main() {
 	// Without this connection there is nobody to tell what is wrong.
@@ -49,11 +48,7 @@ fn main() {
 	let _ = reboot( RebootCommand::Restart );
 }
 
-fn send( link: &Link , kind: Kind , bytes: &[ u8 ] ) -> io::Result<()> {
-	frame::write( &mut *link.lock().unwrap_or_else( PoisonError::into_inner ) , kind , bytes )
-}
-
-fn run( link: &mut UnixStream , to_host: &Link ) -> io::Result<Ended> {
+fn run( link: &mut UnixStream , to_host: &ToHost ) -> io::Result<Ended> {
 	let mut bytes = Vec::new();
 	if frame::read( link , &mut bytes )? != Some( Kind::Settings ) {
 		return Err( io::Error::other( "the first frame has to be the settings" ) );
@@ -78,7 +73,7 @@ fn run( link: &mut UnixStream , to_host: &Link ) -> io::Result<Ended> {
 		.env( "LANG" , "C.UTF-8" )
 		.envs( &settings.env )
 		.envs( [ ( "HOME" , "/tmp" ) , ( "TMPDIR" , "/tmp" ) ] )
-		.envs( doors::variables() )
+		.envs( variables( OUTSIDE_PORT ) )
 		.stdin( Stdio::piped() )
 		.stdout( Stdio::piped() )
 		.stderr( Stdio::piped() );
@@ -94,7 +89,11 @@ fn run( link: &mut UnixStream , to_host: &Link ) -> io::Result<Ended> {
 	send( to_host , Kind::Ready , b"" )?;
 
 	let ( stdin , from_host ) = ( child.stdin.take() , link.try_clone()? );
-	thread::spawn( move || feed( from_host , stdin ) );
+	thread::spawn( move || {
+		feed( from_host , stdin );
+		// The host has gone, and nobody wants an answer any more.
+		let _ = reboot( RebootCommand::Restart );
+	} );
 	let outputs = [
 		child.stdout.take().map( |from| pass_on( from , Kind::Stdout , to_host ) ) ,
 		child.stderr.take().map( |from| pass_on( from , Kind::Stderr , to_host ) ) ,
@@ -120,49 +119,6 @@ fn report( group: &Group , status: WaitStatus ) -> Ended {
 		out_of_memory: group.ran_out_of_memory() ,
 		memory: group.most_memory() ,
 	}
-}
-
-/// Waits for one process, and lets go of all others that end before it. They have
-/// no parent any more, so they belong to the first program.
-fn wait_for( main: Pid ) -> io::Result<WaitStatus> {
-	loop {
-		match wait( WaitOptions::empty() ) {
-			Ok( Some( ( process , status ) ) ) if process == main => return Ok( status ) ,
-			Ok( _ ) | Err( rustix::io::Errno::INTR ) => {}
-			Err( error ) => return Err( error.into() ) ,
-		}
-	}
-}
-
-/// Writes what the host sends to the stdin of `main`.
-fn feed( mut from: UnixStream , mut stdin: Option<ChildStdin> ) {
-	let mut bytes = Vec::new();
-	while let Ok( Some( kind ) ) = frame::read( &mut from , &mut bytes ) {
-		// One that does not read its input is free to. The rest is thrown away.
-		let taken =
-			kind == Kind::Input && stdin.as_mut().is_some_and( |to| to.write_all( &bytes ).is_ok() );
-		if !taken {
-			stdin = None;
-		}
-	}
-	// The host has gone, and nobody wants an answer any more.
-	let _ = reboot( RebootCommand::Restart );
-}
-
-fn pass_on(
-	mut from: impl Read + Send + 'static ,
-	kind: Kind ,
-	to_host: &Link ,
-) -> thread::JoinHandle<()> {
-	let to_host = Arc::clone( to_host );
-	thread::spawn( move || {
-		let mut part = vec![ 0; 64 * 1024 ];
-		while let Ok( count @ 1.. ) = from.read( &mut part ) {
-			if send( &to_host , kind , &part[ ..count ] ).is_err() {
-				return;
-			}
-		}
-	} )
 }
 
 /// Reads a small file of the kernel.

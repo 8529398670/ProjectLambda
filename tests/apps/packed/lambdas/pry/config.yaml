@@ -1,0 +1,4 @@
+timeout: 30s
+scratch: 50MB
+memory: 256MB
+secrets: [shop]

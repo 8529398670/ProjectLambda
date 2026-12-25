@@ -1,0 +1,8 @@
+#!/bin/sh
+# Uses a program and a variable that only its image has, and tries to change the image.
+for one in /usr/bin/jq /lambda/main /etc/passwd; do
+	! { echo changed >>"$one"; } 2>/dev/null || changed="$changed $one"
+	! chmod 777 "$one" 2>/dev/null || changed="$changed $one"
+done
+jq --compact-output --arg color "$COLOR" --arg changed "$changed" \
+	'{ result: { sum: ( .input.numbers | add ), color: $color, changed: $changed } }'

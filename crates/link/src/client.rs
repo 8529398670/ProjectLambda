@@ -152,6 +152,20 @@ impl Client {
 		}
 	}
 
+	/// Reads a disk. Gives its size too, and that many bytes come.
+	///
+	/// # Errors
+	///
+	/// Those of the runner, such as a disk that is not there.
+	pub fn read_disk( &self , id: &str ) -> io::Result<( u64 , impl Read + use<> )> {
+		let mut link = UnixStream::connect( &self.socket )?;
+		send( &mut link , &Open::Disk { id: id.to_owned() , pass: self.pass.clone() } )?;
+		match receive( &mut link )? {
+			Reply::Size( size ) => Ok( ( size , link.take( size ) ) ) ,
+			reply => Err( unexpected( &reply ) ) ,
+		}
+	}
+
 	/// # Errors
 	///
 	/// Those of the runner.

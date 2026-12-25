@@ -467,6 +467,7 @@ activity:
   did_imports_take: Took in an import
   did_keys_confirm: Confirmed the keys of backups
   did_new_secret_key: Gave the host a new secret.key
+  did_pack: Packed an app
   did_owner_link: Made a sign-in link for the owner
   did_owner_link_sign_out: Signed out every device, and made a sign-in link for the owner
   did_owner_save: Changed who can open the docs
@@ -744,11 +745,18 @@ usage:
   since: "Since {time}"
   nothing_runs: No lambda is running.
   jobs: "Jobs: {running} running, {waiting} waiting"
+  processes: Lambdas without virtual machines
+  processes_help: "This host was started without /dev/kvm, or with runner: processes in its config.yaml. Each lambda has a user and a folder of its own, and is less apart from the rest than in a virtual machine:"
+  weaker_kernel: They share the kernel of this machine. A mistake in that can let a lambda out.
+  weaker_hosts: The list of sites that a lambda can reach is only a request. It can go around it.
+  weaker_scratch: What is in /scratch is not encrypted while a lambda runs.
+  weaker_memory: The memory is limited for each process of a lambda, and not for all of them together.
   settings: Settings of the host
   settings_help: They are in config.yaml on its machine. A change to the repos works at once. Any other change there needs a restart with docker/run.sh.
+  only_app_help: They are in its config.yaml. A change there needs a restart of its container.
   commit: "Version {commit}"
   alerts: Messages
-  no_senders: Nobody is told when something needs you. Fill in alerts.to in config.yaml, and run docker/run.sh.
+  no_senders: Nobody is told when something needs you. Fill in alerts.to in config.yaml, and start the host again.
   test_alert: Send a test
   tested_alert: The test was sent.
   watched_by: "{name} looks every 5 minutes if the host is up."

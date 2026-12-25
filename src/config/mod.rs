@@ -28,6 +28,7 @@ pub use secret::load_secret;
 
 use crate::names::is_plain;
 use crate::outside::Hosts;
+use crate::packed::is_pack;
 use crate::yaml::{ self , Problem };
 use reader::{ Reader , Section };
 use units::{ DAY , GB , HOUR , KB , MB , MINUTE , SECOND };
@@ -85,6 +86,8 @@ pub struct Settings {
 	pub docker: Docker ,
 	/// The SSH name of a machine with KVM, for the tests that need one.
 	pub test_machine: String ,
+	/// The folder of the only app, if this host came with one.
+	pub pack: Option<PathBuf> ,
 }
 
 /// The machine that puts back the newest backup from time to time, and looks if all of it is there.
@@ -214,6 +217,8 @@ pub struct LogLimits {
 pub enum RunnerKind {
 	/// Virtual machines, in a container next to the host's.
 	Firecracker ,
+	/// Processes with users and folders of their own, in the container of a packed app.
+	Processes ,
 	/// Processes of the host itself, which is no sandbox.
 	Process ,
 }
@@ -295,6 +300,8 @@ struct Layout {
 	/// Where these are fixed. Otherwise the settings decide.
 	data_dir: Option<&'static str> ,
 	control_dir: Option<&'static str> ,
+	/// Where the app is that a host came with.
+	pack: &'static str ,
 }
 
 /// The paths that docker/run.sh mounts into, so they are not settings.
@@ -310,6 +317,7 @@ const LAYOUT: Layout = Layout {
 	listen_host: Ipv4Addr::UNSPECIFIED ,
 	data_dir: Some( "/app/data" ) ,
 	control_dir: Some( "/tmp/control" ) ,
+	pack: "/app/pack" ,
 };
 
 /// The settings are in the folder the command runs in, the data is where they
@@ -320,6 +328,7 @@ const LAYOUT: Layout = Layout {
 	listen_host: Ipv4Addr::LOCALHOST ,
 	data_dir: None ,
 	control_dir: None ,
+	pack: "pack" ,
 };
 
 /// Finishes a change of `config.yaml` that a stop of the host has cut short.
@@ -432,9 +441,23 @@ fn parse( raw: &str , file: &Path ) -> Parsed {
 	let trusted_proxies = read_networks( &listen , "trusted_proxies" , &[ "127.0.0.1" , "172.31.27.1" ] );
 	listen.finish();
 
-	let repos = read_repos( &top.child( "repos" ) , root );
+	let pack = Some( join( root , LAYOUT.pack ) ).filter( |folder| is_pack( folder ) );
+	let mut repos = read_repos( &top.child( "repos" ) , root );
+	if pack.is_some() {
+		if !repos.is_empty() {
+			top.warn(
+				"repos" ,
+				"is not used, because this host has only the app that it came with" ,
+			);
+			repos.clear();
+		}
+		// The instance reads them.
+		top.child( "secrets" );
+	}
 
-	let sandboxes = read_sandboxes( &top.child( "sandboxes" ) , read_slow( &top.child( "slow_lambdas" ) ) );
+	let kinds: &[ _ ] = if pack.is_some() { &RUNNERS } else { &RUNNERS[ ..2 ] };
+	let sandboxes =
+		read_sandboxes( &top.child( "sandboxes" ) , kinds , read_slow( &top.child( "slow_lambdas" ) ) );
 	let builds = read_builds( &top.child( "builds" ) );
 	let people = top.child( "people" );
 	let number = |key , usual , most| {
@@ -514,7 +537,8 @@ fn parse( raw: &str , file: &Path ) -> Parsed {
 
 	let settings = Settings {
 		file: file.to_owned() ,
-		secret_file: config_dir.join( "secret.key" ) ,
+		// Nobody could make it beside the settings of a packed app.
+		secret_file: if pack.is_some() { &data_dir } else { config_dir }.join( "secret.key" ) ,
 		control_dir: LAYOUT.control_dir.map_or_else( || data_dir.join( "control" ) , PathBuf::from ) ,
 		data_dir ,
 		address ,
@@ -548,6 +572,7 @@ fn parse( raw: &str , file: &Path ) -> Parsed {
 		alerts ,
 		docker ,
 		test_machine ,
+		pack ,
 	};
 	let ( warnings , mut problems ) = reader.finish();
 	if broken {
@@ -807,15 +832,21 @@ fn read_slow( section: &Section ) -> Slow {
 	Slow { calls , time }
 }
 
-fn read_sandboxes( section: &Section , slow: Slow ) -> Sandboxes {
-	let runner = match section.text( "runner" , "firecracker" ).as_str() {
-		"firecracker" => RunnerKind::Firecracker ,
-		"process" => RunnerKind::Process ,
-		other => {
-			section.wrong( "runner" , &format!( "must be firecracker or process, not {other:?}" ) );
-			RunnerKind::Firecracker
-		}
-	};
+/// By their names in the settings. The last one is only for a packed app.
+pub( super ) const RUNNERS: [ ( &str , RunnerKind ); 3 ] = [
+	( "firecracker" , RunnerKind::Firecracker ) ,
+	( "process" , RunnerKind::Process ) ,
+	( "processes" , RunnerKind::Processes ) ,
+];
+
+fn read_sandboxes( section: &Section , kinds: &[ ( &str , RunnerKind ) ] , slow: Slow ) -> Sandboxes {
+	let named = section.text( "runner" , "firecracker" );
+	let found = kinds.iter().find( |( name , _ )| *name == named );
+	let runner = found.map_or( RunnerKind::Firecracker , |( _ , kind )| *kind );
+	if found.is_none() {
+		let names: Vec<_> = kinds.iter().map( |( name , _ )| *name ).collect();
+		section.wrong( "runner" , &format!( "must be {}, not {named:?}" , names.join( " or " ) ) );
+	}
 	let ( one , ready ) = ( section.child( "one" ) , section.child( "ready" ) );
 	let nested = section.child( "nested" );
 	let memory = section.size( "memory" , 8 * GB , 256 * MB , 1000 * GB );

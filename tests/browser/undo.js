@@ -172,12 +172,23 @@ export function testUndo( { isReadable } ) {
 		const id = newId();
 		await use( frame , "docs" , "create" , "cards" , { title: "Milk" } , { id } );
 		await frame.locator( "button" , { hasText: "Second" } ).focus();
-		await frame.evaluate( () => scrollTo( 0 , 3000 ) );
+		// The stylesheet has the browser go there slowly, and then it is still on its way.
+		await frame.evaluate( () => scrollTo( { top: 3000 , behavior: "instant" } ) );
+		// What still gets its size above moves it a little.
+		await owner.waitForTimeout( 500 );
+		const place = await frame.evaluate( () => Math.round( scrollY ) );
+		expect( Math.abs( place - 3000 ) ).toBeLessThan( 20 );
 		await owner.evaluate( () => Undo.press( "undo" ) );
 		frame = await frameOf( owner );
-		await expect.poll( () => frame.evaluate( () => [ scrollY , document.activeElement.textContent ] ) ).toEqual( [ 3000 , "Second" ] );
+		await expect.poll( () => frame.evaluate( () => [ Math.round( scrollY ) , document.activeElement.textContent ] ) ).toEqual( [ place , "Second" ] );
+		// What comes above it a moment later does not move it.
+		await frame.evaluate( () => { document.body.insertAdjacentHTML( "afterbegin" , "<div style='height: 150px'></div>" ); } );
+		await expect.poll( () => frame.evaluate( () => Math.round( scrollY ) ) ).toBe( place );
 		// Whoever scrolls on is left alone.
-		await frame.evaluate( () => scrollTo( 0 , 100 ) );
+		await frame.evaluate( () => {
+			dispatchEvent( new WheelEvent( "wheel" ) );
+			scrollTo( { top: 100 , behavior: "instant" } );
+		} );
 		await owner.waitForTimeout( 200 );
 		expect( await frame.evaluate( () => scrollY ) ).toBe( 100 );
 	} );

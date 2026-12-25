@@ -6,26 +6,10 @@ use std::net::{ Ipv4Addr , Shutdown , TcpListener , TcpStream };
 use std::sync::mpsc::sync_channel;
 use std::thread;
 
-use link::OUTSIDE_PORT;
-
 use crate::sys;
 
 /// How many connections one door has at the same time. Others wait.
 const AT_ONCE: usize = 64;
-
-/// What tells programs where the way out is. Different ones read different names.
-pub fn variables() -> [ ( &'static str , String ); 6 ] {
-	let proxy = format!( "http://127.0.0.1:{OUTSIDE_PORT}" );
-	let none = "127.0.0.1,localhost".to_owned();
-	[
-		( "HTTP_PROXY" , proxy.clone() ) ,
-		( "HTTPS_PROXY" , proxy.clone() ) ,
-		( "http_proxy" , proxy.clone() ) ,
-		( "https_proxy" , proxy ) ,
-		( "NO_PROXY" , none.clone() ) ,
-		( "no_proxy" , none ) ,
-	]
-}
 
 pub fn open( ports: &[ u16 ] ) -> io::Result<()> {
 	for port in ports.iter().copied() {

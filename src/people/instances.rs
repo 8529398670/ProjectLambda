@@ -142,10 +142,18 @@ impl People {
 
 	fn open_instance( &self , id: Uuid ) -> Result<Instance> {
 		let path = self.instance_file( id );
-		let ( ( name , short_name ) , secrets ) = fs::read_to_string( &path )
+		let ( ( name , short_name ) , mut secrets ) = fs::read_to_string( &path )
 			.map_err( anyhow::Error::from )
 			.and_then( |text| Ok( ( read_names( &text )? , Secrets::read( &text )? ) ) )
 			.with_context( || path.display().to_string() )?;
+		// With one app and one instance, the owner has one file.
+		if let Some( pack ) = &self.settings.pack {
+			let path = pack.config_file();
+			secrets = fs::read_to_string( path )
+				.map_err( anyhow::Error::from )
+				.and_then( |text| Secrets::read( &text ) )
+				.with_context( || path.display().to_string() )?;
+		}
 		let keys = self.keys.instance( id );
 		let database = Database::open_instance( &self.settings.data_dir , id , &keys )?;
 		let folder = instance_dir( &self.settings.data_dir , id ).join( "collections" );

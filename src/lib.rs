@@ -30,6 +30,7 @@ pub mod manage;
 pub mod names;
 pub mod outside;
 pub mod owner;
+pub mod packed;
 pub mod people;
 pub mod pieces;
 pub mod query;

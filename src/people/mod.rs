@@ -23,7 +23,7 @@ pub( crate ) use verbs::NOTED;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{ AtomicBool , Ordering };
-use std::sync::{ Arc , Mutex , RwLock };
+use std::sync::{ Arc , Mutex , OnceLock , RwLock };
 use std::time::Duration;
 
 use anyhow::{ Context as _ , Result };
@@ -43,6 +43,7 @@ pub use secrets::Secrets;
 use crate::encryption::{ HostKeys , SignPublicKey , Uuid , good_csrf_token };
 use crate::keys::{ CallKeys , Credential , PageKeys };
 use crate::log;
+use crate::packed::Pack;
 use crate::store::{ Database , PEOPLE , SESSIONS , Tx };
 use crate::wire::{ Caller , Callers , Came , Failure , SignedIn , Site };
 
@@ -86,7 +87,11 @@ pub struct Settings {
 	pub address: String ,
 	pub data_dir: PathBuf ,
 	pub link_lasts: Duration ,
+	/// The only app there is, if this host came with one.
+	pub pack: Option<Arc<Pack>> ,
 }
+
+type AfterSetup = Box<dyn Fn() -> Result<()> + Send + Sync>;
 
 /// Answers who someone is. Many requests use it at once.
 pub struct People {
@@ -97,6 +102,8 @@ pub struct People {
 	set_up: AtomicBool ,
 	/// Lets one `setup.finish` run at a time.
 	setup: Mutex<()> ,
+	/// What comes after it.
+	after_setup: OnceLock<AfterSetup> ,
 	instances: RwLock<HashMap<Uuid , Arc<Instance>>> ,
 	page_keys: PageKeys ,
 	call_keys: Arc<CallKeys> ,
@@ -119,6 +126,7 @@ impl People {
 			now: Box::new( Timestamp::now ) ,
 			set_up: AtomicBool::new( set_up ) ,
 			setup: Mutex::default() ,
+			after_setup: OnceLock::new() ,
 			instances: RwLock::default() ,
 			page_keys: PageKeys::default() ,
 			call_keys: Arc::default() ,
@@ -132,6 +140,17 @@ impl People {
 	#[ must_use ]
 	pub fn address( &self ) -> &str {
 		&self.settings.address
+	}
+
+	/// The only app there is, if this host came with one.
+	#[ must_use ]
+	pub fn pack( &self ) -> Option<&Arc<Pack>> {
+		self.settings.pack.as_ref()
+	}
+
+	/// Has something done as soon as the owner has finished the setup. Only the first counts.
+	pub fn after_setup( &self , work: impl Fn() -> Result<()> + Send + Sync + 'static ) {
+		let _ = self.after_setup.set( Box::new( work ) );
 	}
 
 	/// The host's own database.

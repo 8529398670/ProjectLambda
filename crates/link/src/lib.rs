@@ -10,6 +10,7 @@ pub mod client;
 pub mod frame;
 pub mod pack;
 mod pass;
+pub mod program;
 
 use std::collections::BTreeMap;
 use std::io::{ self , Read , Write };
@@ -30,6 +31,10 @@ pub const FRAMES_PORT: u32 = 1024;
 pub const HOST_PORT: u16 = 7363;
 /// The same for the way out.
 pub const OUTSIDE_PORT: u16 = 7364;
+/// Where a lambda without a virtual machine finds the two. All of them share these ports, and
+/// the host of a packed app has the one above for itself.
+pub const PLAIN_HOST_PORT: u16 = 17363;
+pub const PLAIN_OUTSIDE_PORT: u16 = 17364;
 
 /// The most bytes in a line.
 pub const LINE_LIMIT: u64 = 64 * 1024;
@@ -46,6 +51,8 @@ pub enum Open {
 	Sandbox { id: String , pass: Pass } ,
 	/// A tar file of this many bytes, to make a disk from. One `Reply` comes back.
 	Files { id: String , size: u64 , pass: Pass } ,
+	/// The disk of an image. A `Reply` with its size comes back, and then its bytes.
+	Disk { id: String , pass: Pass } ,
 	/// Whether the runner works. One `Reply` comes back.
 	Health ,
 }
@@ -150,6 +157,8 @@ pub enum Reply {
 	Commit( String ) ,
 	Disks( Vec<Disk> ) ,
 	Usage( Usage ) ,
+	/// The number of bytes that follow.
+	Size( u64 ) ,
 	/// Why it did not work, for the log.
 	Failed( String ) ,
 }

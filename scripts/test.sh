@@ -14,7 +14,7 @@
 #                               on a machine that has KVM
 #
 # What follows "browser" goes to Playwright, such as --project=webkit. After "sandbox"
-# can be the parts to do: machines, builds, host, containers, images or deploy.
+# can be the parts to do: machines, builds, host, containers, images, packed or deploy.
 set -euo pipefail
 cd "$( dirname "${BASH_SOURCE[0]}" )/.."
 
@@ -114,8 +114,14 @@ if [ "${1:-}" = sandbox ]; then
 	trap 'ssh "$tests_machine" "rm -rf $folder"' EXIT
 	ssh "$tests_machine" "mkdir -p $folder"
 	rsync --archive --delete --exclude /.git --exclude /target --exclude /data --exclude /.run \
-		--exclude node_modules --exclude /config/config.yaml --exclude '/config/secret.key*' \
+		--exclude node_modules --exclude test-results --exclude /config/config.yaml --exclude '/config/secret.key*' \
 		./ "$tests_machine:$folder/"
+	# The apps in the repo beside this one are packed too.
+	if [ -d ../ProjectLambdaApps/setup ]; then
+		ssh "$tests_machine" "mkdir -p $folder/target/more-apps"
+		rsync --archive --exclude /.git --exclude node_modules --exclude __pycache__ --exclude /tests \
+			../ProjectLambdaApps/ "$tests_machine:$folder/target/more-apps/"
+	fi
 	ssh "$tests_machine" "cd $folder && tests/sandbox.sh ${*:2}"
 	exit
 fi

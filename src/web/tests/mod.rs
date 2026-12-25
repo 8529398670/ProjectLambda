@@ -11,6 +11,7 @@ mod jobs;
 mod lambdas;
 mod line;
 mod manage;
+mod packing;
 mod page_files;
 mod pages;
 mod releases;
@@ -308,6 +309,7 @@ impl Host {
 			address: settings.address.clone() ,
 			data_dir: settings.data_dir.clone() ,
 			link_lasts: settings.link_lasts ,
+			pack: None ,
 		};
 		let logs_database = Database::open_logs( &settings.data_dir , &keys ).unwrap();
 		let logs = Logs::open( logs_database , settings.logs , HashMap::new() ).unwrap();
@@ -386,7 +388,7 @@ impl Host {
 				None => ForLambdas::at_port().await.unwrap() ,
 			}
 		} );
-		let address = for_lambdas.address().unwrap();
+		let address = for_lambdas.address( false ).unwrap();
 		let lambda_settings =
 			lambda_calls::Settings { address: address.clone() , call_size: settings.call_size };
 		let ( some_people , some_apps ) = ( Arc::clone( &people ) , Arc::clone( &apps ) );

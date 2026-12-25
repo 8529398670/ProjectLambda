@@ -21,7 +21,7 @@ use serde::Deserialize;
 use zeroize::Zeroizing;
 
 use super::talk::{ Event , Talk , feed };
-use super::{ Build , Built , End , Kept , Limits , Outcome , Runner , Sandbox , Start , Usage };
+use super::{ Build , Built , End , ImageFiles , Kept , Limits , Outcome , Runner , Sandbox , Start , Usage };
 use crate::encryption::{ Uuid , code_hash };
 use crate::log;
 use crate::releases::Images;
@@ -184,6 +184,12 @@ impl Runner for FirecrackerRunner {
 
 	fn has_image( &self , image: Uuid ) -> bool {
 		self.images.find( image ).is_some()
+	}
+
+	fn read_image( &self , image: Uuid ) -> Result<ImageFiles> {
+		let env = self.images.find( image ).context( "it is gone. Build it again" )?;
+		let ( size , disk ) = self.link()?.client.read_disk( &image_of( image ) )?;
+		Ok( ImageFiles { env , disk: Box::new( disk ) , size } )
 	}
 
 	fn keep( &self , kept: Kept ) {

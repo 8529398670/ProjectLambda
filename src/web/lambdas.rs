@@ -11,7 +11,7 @@ use std::sync::Arc;
 use hyper::Request;
 use hyper::body::Incoming;
 use hyper::http::request::Parts;
-use link::{ HOST_PORT , HOST_SOCKET , Pass };
+use link::{ HOST_PORT , HOST_SOCKET , PLAIN_HOST_PORT , Pass };
 use tokio::net::{ TcpListener , UnixListener };
 use tokio::sync::Semaphore;
 
@@ -61,14 +61,16 @@ impl ForLambdas {
 		Ok( Self::Socket( FromRunner { listener , pass , outside } ) )
 	}
 
-	/// The whole address that lambdas are told. In a sandbox the same port always leads here.
+	/// The whole address that lambdas are told. In a sandbox the same port always leads here, and
+	/// `are_processes` says that it is one without a virtual machine.
 	///
 	/// # Errors
 	///
 	/// Those of the listener.
-	pub fn address( &self ) -> io::Result<String> {
+	pub fn address( &self , are_processes: bool ) -> io::Result<String> {
 		let port = match self {
 			Self::Port( listener ) => listener.local_addr()?.port() ,
+			Self::Socket( _ ) if are_processes => PLAIN_HOST_PORT ,
 			Self::Socket( _ ) => HOST_PORT ,
 		};
 		Ok( format!( "http://{}:{port}{}" , Ipv4Addr::LOCALHOST , api::PATH ) )

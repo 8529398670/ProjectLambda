@@ -61,7 +61,7 @@ impl People {
 		}
 		self.add_instance( instance );
 		self.set_up.store( true , Ordering::Release );
-		Ok( () )
+		self.after_setup.get().map_or( Ok( () ) , |work| work() )
 	}
 
 	/// Finishes setup with the owner and the instance of an export. `from` has the owner's list

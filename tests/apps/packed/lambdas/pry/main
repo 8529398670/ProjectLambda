@@ -1,0 +1,177 @@
+#!/usr/bin/env python3
+"""Does what a lambda without a virtual machine must not be able to do, and says how it went. The
+input has one word that names it."""
+
+import ctypes
+import errno
+import json
+import os
+import signal
+import socket
+import subprocess
+import sys
+import time
+
+LIBC = ctypes.CDLL( None , use_errno=True )
+NEW_USER = 0x10000000
+ATTACH = 16
+
+
+def attempt( do ):
+	try:
+		return f"worked: {do()!r}"
+	except Exception as error:
+		return f"refused: {type( error ).__name__}"
+
+
+def call( name , *words ):
+	if getattr( LIBC , name )( *words ) == -1:
+		raise OSError( ctypes.get_errno() , name )
+
+
+def write( path ):
+	with open( path , "a" ) as file:
+		file.write( "x" )
+
+
+def reach_file( address ):
+	with socket.socket( socket.AF_UNIX ) as one:
+		one.connect( address )
+
+
+def own():
+	"""Itself and the program that started it."""
+	return { os.getpid() , os.getppid() }
+
+
+def others():
+	"""Which other processes it could end."""
+	found = []
+	for number in range( 1 , 5000 ):
+		try:
+			os.kill( number , 0 )
+		except OSError:
+			continue
+		if number not in own():
+			found.append( number )
+	return found
+
+
+def look( given ):
+	user = os.getuid()
+	refused = {
+		"the key": lambda: open( "/app/data/secret.key" ).read() ,
+		"the settings": lambda: open( "/app/config/config.yaml" ).read() ,
+		"the data": lambda: os.listdir( "/app/data" ) ,
+		"other sandboxes": lambda: os.listdir( "/app/data/roots/run" ) ,
+		"processes": lambda: os.listdir( "/proc/1" ) ,
+		"the program": lambda: write( "/lambda/main" ) ,
+		"the mode of the program": lambda: os.chmod( "/lambda/main" , 0o777 ) ,
+		"the system": lambda: write( "/usr/bin/new" ) ,
+		"a file of the system": lambda: write( "/usr/bin/env" ) ,
+		"its hosts file": lambda: write( "/etc/hosts" ) ,
+		"the root folder": lambda: os.mkdir( "/new" ) ,
+		"root": lambda: os.setuid( 0 ) ,
+		"another lambda": lambda: os.setuid( user + 1 ) ,
+		"its guard": lambda: os.setresuid( user + 1000 , user + 1000 , user + 1000 ) ,
+		"other groups": lambda: os.setgroups( [ 10001 ] ) ,
+		"a root of its own": lambda: os.chroot( "/tmp" ) ,
+		"a mount": lambda: call( "mount" , b"none" , b"/tmp" , b"tmpfs" , 0 , None ) ,
+		"users of its own": lambda: call( "unshare" , NEW_USER ) ,
+		"a device": lambda: os.mknod( "/tmp/disk" , 0o60600 , os.makedev( 8 , 0 ) ) ,
+		"the first program": lambda: os.kill( 1 , signal.SIGKILL ) ,
+		"looking into the first program": lambda: call( "ptrace" , ATTACH , 1 , 0 , 0 ) ,
+		"looking into its guard": lambda: call( "ptrace" , ATTACH , os.getppid() , 0 , 0 ) ,
+		"the socket of the host": lambda: reach_file( "/app/data/link/host.sock" ) ,
+		"a name": lambda: socket.gethostbyname( "example.com" ) ,
+	}
+	with open( "/proc/self/status" ) if os.path.exists( "/proc/self/status" ) else open( os.devnull ) as file:
+		status = file.read()
+	return {
+		"tried": { name: attempt( do ) for name , do in refused.items() } ,
+		"others": others() ,
+		"user": user ,
+		"groups": os.getgroups() ,
+		"files": [ number for number in range( 3 , 100 ) if is_open( number ) ] ,
+		"rights": LIBC.prctl( 39 , 0 , 0 , 0 , 0 ) ,
+		"has_proc": bool( status ) ,
+		"top": sorted( os.listdir( "/" ) ) ,
+	}
+
+
+def is_open( number ):
+	try:
+		os.fstat( number )
+	except OSError as error:
+		return error.errno != errno.EBADF
+	return True
+
+
+def leave( given ):
+	"""Leaves processes that do not want to end, in sessions of their own."""
+	text = "trap '' TERM HUP INT; while :; do sleep 1; done"
+	for _ in range( 20 ):
+		subprocess.Popen( [ "sh" , "-c" , f"( {text} ) & {text}" ] , start_new_session=True )
+	return "left"
+
+
+def fill( given ):
+	"""Writes to a folder until something ends it. No file is too large by itself."""
+	number = 0
+	while True:
+		with open( os.path.join( given[ "folder" ] , f"full-{number}" ) , "wb" , buffering=0 ) as file:
+			for _ in range( 20 ):
+				file.write( b"x" * 1_000_000 )
+		number += 1
+
+
+def lock( given ):
+	"""Leaves files and folders that not even their owner can open, very deep ones too."""
+	for top in ( "/tmp" , "/scratch" , "/dev/shm" ):
+		os.chdir( top )
+		os.symlink( "/etc/passwd" , "link" )
+		os.mkfifo( "pipe" )
+		for number in range( 300 ):
+			with open( "file" , "w" ) as file:
+				file.write( given[ "marker" ] )
+			os.chmod( "file" , 0 )
+			os.mkdir( f"folder-{number}" )
+			os.chdir( f"folder-{number}" )
+		for _ in range( 300 ):
+			os.chdir( ".." )
+			for name in os.listdir( "." ):
+				if name.startswith( "folder" ):
+					os.chmod( name , 0 )
+		os.chdir( "/" )
+		os.chmod( top , 0 )
+	return "locked"
+
+
+def fork( given ):
+	"""Starts processes until it can have no more."""
+	count = 0
+	while True:
+		try:
+			if os.fork() == 0:
+				time.sleep( 1000 )
+				os._exit( 0 )
+		except OSError:
+			return count > 100
+		count += 1
+
+
+def wait( given ):
+	with open( "/scratch/marker" , "w" ) as file:
+		file.write( given[ "marker" ] )
+	time.sleep( given[ "seconds" ] )
+	return os.getuid()
+
+
+def clean( given ):
+	"""What another call has left."""
+	return [ os.listdir( folder ) for folder in ( "/tmp" , "/dev/shm" , "/scratch" ) ]
+
+
+given = json.load( sys.stdin )[ "input" ]
+does = { one.__name__: one for one in ( look , leave , fill , lock , fork , wait , clean ) }
+json.dump( { "result": does[ given[ "do" ] ]( given ) } , sys.stdout )

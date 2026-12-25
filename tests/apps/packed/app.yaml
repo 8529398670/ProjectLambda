@@ -1,0 +1,5 @@
+name: Packed
+slug: packed
+icon: check
+pages:
+  /: packed/pages/start

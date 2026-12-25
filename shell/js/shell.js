@@ -9,6 +9,9 @@ const Shell = {
 	// there.
 	main: "",
 
+	// The path of the app that this host came with, if it has only that one. It is what "/" shows.
+	onlyApp: null,
+
 	async start() {
 		// Nothing is sent before the checks of what seals it.
 		await Promise.all( [ Crypt.start() , Text.load() ] );
@@ -120,6 +123,10 @@ const Shell = {
 		if ( path === "/_host/setup" || path === "/_host/sign-in" ) return location.replace( "/" );
 		if ( path === "/_host/account" ) return this.showAccount( isLate );
 		if ( Manage.has( path ) ) return Manage.open( path , isLate );
+		if ( path === "/" && this.onlyApp ) {
+			history.replaceState( null , "" , this.onlyApp );
+			return this.openPage( this.onlyApp , isLate );
+		}
 		if ( !apps ) return Screen.show( "nothing" );
 		const { items } = await apps;
 		if ( isLate() ) return;
@@ -137,6 +144,14 @@ const Shell = {
 	setMain( main ) {
 		this.main = main;
 		for ( const link of document.querySelectorAll( "#bar a:not( #bar-trash ), #screen-nothing a, #pass-account" ) ) link.href = main + link.pathname;
+	},
+
+	// setOnlyApp leaves out the screens of what such a host does not have.
+	setOnlyApp( slug ) {
+		if ( !slug ) return;
+		this.onlyApp = `/${slug}`;
+		for ( const path of [ "repos" , "backups" ] ) document.querySelector( `#manage-nav a[href$="/_host/${path}"]` ).hidden = true;
+		document.querySelector( '#manage-nav a[href$="/_host/apps"]' ).textContent = Text.get( AppList.HEADING );
 	},
 
 	// showAccount shows the screen when all of it is there. If parts came later, they would
@@ -198,6 +213,7 @@ const Shell = {
 		}
 		if ( isLate() ) return false;
 		Transport.csrf = me.csrf;
+		this.setOnlyApp( me.only_app );
 		Themes.take( me.look );
 		Shortcuts.take( me.look );
 		if ( !me.setup_done ) {

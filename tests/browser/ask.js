@@ -3,12 +3,14 @@
 // sent as that page would send it. "test.recovery" gives the recovery key that the setup made,
 // and "test.recover" opens docs with one.
 //
-//   node ask.js <address> <sign-in link>
+// The third word is where the host really is, if that is not its address.
+//
+//   node ask.js <address> <sign-in link> [<place>]
 import { createInterface } from "node:readline";
 import { Client } from "./client.js";
 
-const [ address , link ] = process.argv.slice( 2 );
-const client = await Client.open( address );
+const [ address , link , place ] = process.argv.slice( 2 );
+const client = await Client.open( address , place );
 await client.signIn( link );
 const pages = new Map();
 for await ( const line of createInterface( { input: process.stdin } ) ) {

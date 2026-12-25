@@ -1,12 +1,16 @@
 // The Apps screen.
 const AppList = {
-	HEADING: "apps.heading",
+	// A host with only one app has just its exports here.
+	get HEADING() {
+		return Shell.onlyApp ? "moving.heading" : "apps.heading";
+	},
 
 	// What the form offers: pages, lambdas and instances.
 	offers: null,
 
 	async show() {
 		const { items , ...offers } = await Transport.send( "apps.all" );
+		if ( Shell.onlyApp ) return [ await Exports.card( items ) ];
 		this.offers = offers;
 		const rows = items.map( ( app ) => Build.row( {
 			icon: "grid" , name: app.name , details: [ "/" + app.slug ] , problem: Build.sentence( app.problem ) , open: () => Manage.enter( () => this.one( app ) ),

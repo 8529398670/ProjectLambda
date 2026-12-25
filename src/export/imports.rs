@@ -404,7 +404,8 @@ impl Moving {
 		}
 		let stage = self.stage( id )?;
 		let to = self.goal( &stage )?;
-		if let Some( app ) = &about.app {
+		// A packed app has its settings and its code already.
+		if let Some( app ) = about.app.as_ref().filter( |_| people.pack().is_none() ) {
 			let ( missing , problem ) =
 				code::missing( &self.engine , &self.code_folder() , &about.pieces );
 			let all = self.engine.host().apps.shown()?;
@@ -463,7 +464,8 @@ impl Moving {
 		}
 		// The app is only made once.
 		if import.added.app.is_none() {
-			import.for_app = for_app;
+			let is_packed = self.engine.host().people.pack().is_some();
+			import.for_app = if is_packed { ForApp::Skip } else { for_app };
 		}
 		( import.state , import.problem ) = ( State::Taking , None );
 		self.save_import( id , &import )?;
@@ -558,6 +560,11 @@ impl Moving {
 		to: &Instance ,
 	) -> Result<Result<() , String>> {
 		let ( Some( app ) , Some( text ) ) = ( &stage.about.app , &stage.app ) else { return Ok( Ok( () ) ) };
+		if let Some( pack ) = self.engine.host().people.pack()
+			&& ( pack.id() , to.id ) == ( app.id , stage.about.instance.id )
+		{
+			take_actions( &stage.instance , to )?;
+		}
 		if import.for_app == ForApp::Skip || import.added.app.is_some() {
 			return Ok( Ok( () ) );
 		}
@@ -730,7 +737,14 @@ impl Moving {
 		let stage = self.stage( id )?;
 		let ( of , owner ) = ( &stage.about.instance , &stage.about.owner );
 		let people = &self.engine.host().people;
-		stage.host.view( |tx| people.take_over( tx , owner , ( of.id , &of.name ) ) )
+		stage.host.view( |tx| people.take_over( tx , owner , ( of.id , &of.name ) ) )?;
+		let Some( pack ) = people.pack() else { return Ok( () ) };
+		// They come with what the owner signed about them.
+		let to = self.goal( &stage )?;
+		for one in stage.about.collections.iter().filter( |one| pack.has_collection( one.id ) ) {
+			make( &stage , &to , one , true )?;
+		}
+		pack.add_app( people , &self.engine.host().apps )
 	}
 
 	/// One sealed piece of an attached file of an import.

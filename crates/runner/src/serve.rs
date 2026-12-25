@@ -2,6 +2,7 @@
 
 use std::fs;
 use std::io;
+use std::os::unix::fs::{ MetadataExt as _ , chown };
 use std::os::unix::net::UnixStream as Connection;
 use std::path::{ Path , PathBuf };
 use std::sync::{ Arc , Mutex , MutexGuard , PoisonError };
@@ -20,6 +21,7 @@ use tokio::task::JoinSet;
 use tokio::time::{ sleep , timeout };
 
 use crate::disks::Disks;
+use crate::processes::{ Processes , Roots };
 use crate::vms::{ Machines , Parts };
 use crate::{ COMMIT , LINK , confine };
 
@@ -33,6 +35,18 @@ pub struct Places {
 	pub link: PathBuf ,
 	pub disks: PathBuf ,
 	pub sockets: PathBuf ,
+	/// The files that lambdas without a virtual machine see.
+	pub roots: PathBuf ,
+	/// The disks that came with a packed app.
+	pub given: Option<PathBuf> ,
+}
+
+/// What runs the lambdas.
+#[ derive( Clone , Copy , Debug , PartialEq , Eq ) ]
+pub enum Kind {
+	Machines ,
+	/// Weaker, and only for a packed app.
+	Processes ,
 }
 
 impl Default for Places {
@@ -45,12 +59,24 @@ impl Default for Places {
 			root: part( "root.squashfs" ) ,
 			builder: part( "builder.squashfs" ) ,
 		};
-		Self { parts , link: LINK.into() , disks: "/vm".into() , sockets: "/tmp/machines".into() }
+		Self {
+			parts ,
+			link: LINK.into() ,
+			disks: "/vm".into() ,
+			sockets: "/tmp/machines".into() ,
+			roots: "/roots".into() ,
+			given: None ,
+		}
 	}
 }
 
+enum Sandboxes {
+	Machines( Arc<Machines> ) ,
+	Processes( Arc<Processes> ) ,
+}
+
 struct Runner {
-	machines: Arc<Machines> ,
+	sandboxes: Arc<Sandboxes> ,
 	/// The pass of the host, while there is one.
 	host: Mutex<Option<Pass>> ,
 }
@@ -59,26 +85,21 @@ struct Runner {
 ///
 /// # Errors
 ///
-/// Something is missing that every machine needs.
-pub fn serve( places: &Places ) -> Result<()> {
+/// Something is missing that every sandbox needs.
+pub fn serve( places: &Places , kind: Kind ) -> Result<()> {
 	let threads =
 		tokio::runtime::Builder::new_multi_thread().worker_threads( 2 ).enable_all().build()?;
 	threads.block_on( async {
-		let Parts { firecracker , kernel , start , root , builder } = &places.parts;
-		for path in [ Path::new( "/dev/kvm" ) , firecracker , kernel , start , root , builder ] {
-			fs::File::open( path ).with_context( || path.display().to_string() )?;
-		}
-		let disks = Disks::open( &places.disks )?;
-		let machines = Machines::new( places.parts.clone() , &places.sockets , &places.link , disks )?;
-		let runner = Arc::new( Runner { machines: Arc::new( machines ) , host: Mutex::default() } );
+		let sandboxes = Arc::new( Sandboxes::open( places , kind ).await? );
+		let runner = Arc::new( Runner { sandboxes , host: Mutex::default() } );
 		let mut stop = signal( SignalKind::terminate() )?;
 		let mut interrupt = signal( SignalKind::interrupt() )?;
 		let listener = listen( &places.link.join( RUNNER_SOCKET ) )?;
 		eprintln!( "[start] commit {COMMIT}" );
 		match confine::check() {
-			Ok( () ) => eprintln!( "[start] each machine gets a wall of its own" ) ,
+			Ok( () ) => eprintln!( "[start] each sandbox gets a wall of its own" ) ,
 			Err( error ) => eprintln!(
-				"[start] warning: the machines have no wall, or only a part of it: {error:#}"
+				"[start] warning: the sandboxes have no wall, or only a part of it: {error:#}"
 			) ,
 		}
 		loop {
@@ -97,9 +118,102 @@ pub fn serve( places: &Places ) -> Result<()> {
 			}
 		}
 		drop( listener );
-		runner.machines.stop_all().await;
+		runner.sandboxes.stop_all().await;
 		Ok( () )
 	} )
+}
+
+impl Sandboxes {
+	async fn open( places: &Places , kind: Kind ) -> Result<Self> {
+		let Parts { firecracker , kernel , start , root , builder } = &places.parts;
+		let given = places.given.clone();
+		if kind == Kind::Processes {
+			let given =
+				given.context( "lambdas without virtual machines are only for a packed app" )?;
+			let roots = Roots::open( &places.roots , &given , root ).await?;
+			return Ok( Self::Processes( Processes::new( roots , &places.link ).await? ) );
+		}
+		let mut needed = vec![ Path::new( "/dev/kvm" ) , firecracker , kernel , start , root ];
+		// A packed app has its images already.
+		needed.extend( given.is_none().then_some( builder.as_path() ) );
+		for path in needed {
+			fs::File::open( path ).with_context( || path.display().to_string() )?;
+		}
+		let disks = Disks::open( &places.disks , given )?;
+		let machines = Machines::new( places.parts.clone() , &places.sockets , &places.link , disks )?;
+		Ok( Self::Machines( Arc::new( machines ) ) )
+	}
+
+	fn join( &self , id: &str , stream: Stream ) -> Result<()> {
+		match self {
+			Self::Machines( all ) => all.join( id , stream ) ,
+			Self::Processes( all ) => all.join( id , stream ) ,
+		}
+	}
+
+	async fn stop( &self , id: &str ) {
+		match self {
+			Self::Machines( all ) => all.stop( id ).await ,
+			Self::Processes( all ) => all.stop( id ).await ,
+		}
+	}
+
+	async fn stop_all( &self ) {
+		match self {
+			Self::Machines( all ) => all.stop_all().await ,
+			Self::Processes( all ) => all.stop_all().await ,
+		}
+	}
+
+	async fn make( &self , id: &str , from: &mut Stream , size: u64 ) -> Result<()> {
+		match self {
+			Self::Machines( all ) => all.disks.make( id , from , size ).await ,
+			Self::Processes( all ) => all.roots.make( id , from , size ).await ,
+		}
+	}
+
+	/// Opens the disk of an image, for the host that packs an app.
+	async fn read( &self , id: &str ) -> Result<( tokio::fs::File , u64 )> {
+		let Self::Machines( all ) = self else { bail!( "this app is packed already" ) };
+		ensure!( id.starts_with( "image-" ) , "{id:?} is no image" );
+		let file = tokio::fs::File::open( all.disks.find( id )? ).await?;
+		let size = file.metadata().await?.len();
+		Ok( ( file , size ) )
+	}
+
+	async fn answer( &self , ask: Ask , pass: &Pass ) -> Reply {
+		match ask {
+			Ask::Start( what ) => reply( match self {
+				Self::Machines( all ) => all.start( &what , pass ).await ,
+				Self::Processes( all ) => all.start( &what , pass ).await ,
+			} ) ,
+			Ask::Stop { id } => {
+				self.stop( &id ).await;
+				Reply::Done
+			}
+			Ask::Finish { id , cache , image } => match self {
+				Self::Machines( all ) => {
+					reply( all.finish( &id , cache.as_deref() , image.as_ref() ).await )
+				}
+				Self::Processes( _ ) => Reply::Failed( "nothing is built here".to_owned() ) ,
+			} ,
+			Ask::DeleteDisk { id } => reply( match self {
+				Self::Machines( all ) => all.disks.delete( &id ) ,
+				Self::Processes( all ) => all.roots.delete( &id ) ,
+			} ) ,
+			Ask::ListDisks => {
+				let disks = match self {
+					Self::Machines( all ) => all.disks.list() ,
+					Self::Processes( all ) => all.roots.list() ,
+				};
+				disks.map_or_else( |error| reply( Err( error ) ) , Reply::Disks )
+			}
+			Ask::Usage => Reply::Usage( match self {
+				Self::Machines( all ) => all.usage() ,
+				Self::Processes( all ) => all.usage() ,
+			} ) ,
+		}
+	}
 }
 
 /// Opens the socket for the host's user, who shares the folder's group.
@@ -113,7 +227,11 @@ fn listen( path: &Path ) -> Result<UnixListener> {
 	let before = rustix::process::umask( Mode::from_raw_mode( 0o007 ) );
 	let listener = UnixListener::bind( path ).with_context( || path.display().to_string() );
 	rustix::process::umask( before );
-	listener
+	let listener = listener?;
+	// In a packed app the folder does not pass its group on.
+	let group = path.parent().map( fs::metadata ).transpose()?.map( |about| about.gid() );
+	chown( path , None , group ).with_context( || path.display().to_string() )?;
+	Ok( listener )
 }
 
 /// Whether the runner whose socket is in `link` answers.
@@ -174,25 +292,39 @@ impl Runner {
 			Open::Control { commit , pass } => {
 				let ended = self.control( stream , &commit , &pass ).await;
 				// Nothing runs on without the host, whatever ended it.
-				self.machines.stop_all().await;
+				self.sandboxes.stop_all().await;
 				self.host().take();
 				ended
 			}
 			Open::Sandbox { id , pass } => self
 				.check( &pass )
-				.and_then( |()| self.machines.join( &id , stream ) )
+				.and_then( |()| self.sandboxes.join( &id , stream ) )
 				.with_context( || id ) ,
 			Open::Files { id , size , pass } => match self.check( &pass ) {
 				Ok( () ) => {
-					let made = self.machines.disks.make( &id , &mut stream , size ).await;
+					let made = self.sandboxes.make( &id , &mut stream , size ).await;
 					write_line( &mut stream , &reply( made ) ).await
 				}
+				Err( error ) => Err( error ).with_context( || id ) ,
+			} ,
+			Open::Disk { id , pass } => match self.check( &pass ) {
+				Ok( () ) => self.send_disk( &id , &mut stream ).await ,
 				Err( error ) => Err( error ).with_context( || id ) ,
 			} ,
 		};
 		if let Err( error ) = sent {
 			eprintln!( "[error] a connection of the host: {error:#}" );
 		}
+	}
+
+	async fn send_disk( &self , id: &str , stream: &mut Stream ) -> Result<()> {
+		let ( file , size ) = match self.sandboxes.read( id ).await {
+			Ok( found ) => found ,
+			Err( error ) => return write_line( stream , &reply( Err( error ) ) ).await ,
+		};
+		write_line( stream , &Reply::Size( size ) ).await?;
+		tokio::io::copy( &mut file.take( size ) , stream ).await?;
+		Ok( () )
 	}
 
 	async fn control( &self , stream: Stream , commit: &str , pass: &Pass ) -> Result<()> {
@@ -217,10 +349,10 @@ impl Runner {
 		let read = async {
 			while let Some( Request { number , ask } ) = read_line( &mut from ).await? {
 				let ( all , answers , pass ) =
-					( Arc::clone( &self.machines ) , answers.clone() , pass.clone() );
+					( Arc::clone( &self.sandboxes ) , answers.clone() , pass.clone() );
 				while work.try_join_next().is_some() {}
 				work.spawn( async move {
-					let reply = answer_one( &all , ask , &pass ).await;
+					let reply = all.answer( ask , &pass ).await;
 					let _ = answers.send( Answer { number , reply } );
 				} );
 			}
@@ -233,24 +365,6 @@ impl Runner {
 		};
 		work.shutdown().await;
 		result
-	}
-}
-
-async fn answer_one( machines: &Arc<Machines> , ask: Ask , pass: &Pass ) -> Reply {
-	match ask {
-		Ask::Start( what ) => reply( machines.start( &what , pass ).await ) ,
-		Ask::Stop { id } => {
-			machines.stop( &id ).await;
-			Reply::Done
-		}
-		Ask::Finish { id , cache , image } => {
-			reply( machines.finish( &id , cache.as_deref() , image.as_ref() ).await )
-		}
-		Ask::DeleteDisk { id } => reply( machines.disks.delete( &id ) ) ,
-		Ask::ListDisks => {
-			machines.disks.list().map_or_else( |error| reply( Err( error ) ) , Reply::Disks )
-		}
-		Ask::Usage => Reply::Usage( machines.usage() ) ,
 	}
 }
 

@@ -271,6 +271,15 @@ impl Engine {
 			}
 			( inbox.asked , std::mem::take( &mut inbox.orders ) )
 		};
+		if self.host.people.pack().is_some() {
+			// Its pages and lambdas are in no repo, and would end here.
+			for ( _ , reply ) in orders {
+				let _ = reply.try_send( problem( "this host has only the app that it came with" ) );
+			}
+			lock( &self.inbox ).done = asked;
+			self.look_at_disk( &mut work )?;
+			return Ok( LONGEST_SLEEP );
+		}
 		self.look( &mut work );
 		for ( order , reply ) in orders {
 			let answer = self.obey( &mut work , &order )?;
@@ -413,7 +422,8 @@ impl Engine {
 	}
 
 	/// The parts of the host that it works with.
-	pub( crate ) fn host( &self ) -> &Host {
+	#[ must_use ]
+	pub fn host( &self ) -> &Host {
 		&self.host
 	}
 
