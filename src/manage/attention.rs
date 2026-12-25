@@ -5,7 +5,7 @@ use anyhow::Result;
 use jiff::Timestamp;
 
 use super::Manage;
-use crate::backup::Needs;
+use crate::backup::{ Needs , TestNeeds };
 use crate::config::write;
 use crate::disk::Stage;
 use crate::json::Json;
@@ -32,6 +32,15 @@ impl Manage {
 			Needs::Keys => items.push( entry( "keys" , "" , None ) ) ,
 			Needs::Place => items.push( entry( "backup_place" , "" , None ) ) ,
 			Needs::Late( problem ) => items.push( entry( "backup_late" , "" , problem ) ) ,
+		}
+		match self.backups.test_needs()? {
+			TestNeeds::Nothing => {}
+			TestNeeds::Machine => items.push( entry( "restore_test_machine" , "" , None ) ) ,
+			TestNeeds::Failed( problem ) => {
+				items.push( entry( "restore_test_failed" , "" , Some( problem ) ) );
+			}
+			TestNeeds::Slow => items.push( entry( "restore_test_slow" , "" , None ) ) ,
+			TestNeeds::Late => items.push( entry( "restore_test_late" , "" , None ) ) ,
 		}
 		for ( name , problem ) in self.engine.problems() {
 			if let Some( problem ) = problem {

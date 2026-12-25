@@ -77,9 +77,22 @@ pub struct Settings {
 	/// How long a removed collection, app or repo can come back.
 	pub removed: Duration ,
 	pub backups: Backups ,
+	pub restore_test: RestoreTest ,
 	pub docker: Docker ,
 	/// The SSH name of a machine with KVM, for the tests that need one.
 	pub test_machine: String ,
+}
+
+/// The machine that puts back the newest backup from time to time, and looks if all of it is there.
+#[ derive( Clone , Debug , PartialEq , Eq ) ]
+pub struct RestoreTest {
+	/// Its name for SSH.
+	pub machine: String ,
+	pub every: Duration ,
+	/// How many of the backups that passed it keeps.
+	pub keep: u64 ,
+	/// How long it can take before the owner is told.
+	pub longest: Duration ,
 }
 
 /// Where backups go and how many stay.
@@ -286,6 +299,21 @@ pub fn finish_change() -> Result<()> {
 	write::finish( &file , &usual )
 }
 
+/// Where the `config.yaml` is that this build uses.
+///
+/// # Errors
+///
+/// If there is no folder that this runs in.
+pub fn usual_file() -> Result<PathBuf> {
+	Ok( env::current_dir()?.join( LAYOUT.config_file ) )
+}
+
+/// Where the data goes that the settings in `raw` are for. They do not have to be good, and `file`
+/// is where they will be.
+pub( crate ) fn data_dir_of( raw: &str , file: &Path ) -> PathBuf {
+	parse( raw , file ).settings.data_dir
+}
+
 /// Reads the `config.yaml` this build uses.
 ///
 /// # Errors
@@ -428,6 +456,7 @@ fn parse( raw: &str , file: &Path ) -> Parsed {
 	let removed = keeping.duration( "removed" , 30 * DAY , Duration::ZERO , 10_000 * DAY );
 	keeping.finish();
 	let backups = read_backups( &top.child( "backups" ) );
+	let restore_test = read_restore_test( &top.child( "restore_test" ) );
 
 	let disk = top.size( "disk" , 20 * GB , 10 * MB , 100_000 * GB );
 	let images = top.size( "images" , 8 * GB , 10 * MB , 100_000 * GB );
@@ -436,9 +465,7 @@ fn parse( raw: &str , file: &Path ) -> Parsed {
 	let docker = read_docker( &docker_section );
 	let tests = top.child( "tests" );
 	let test_machine = tests.text( "machine" , "" );
-	// It goes to ssh, which would take one that starts with - for an option.
-	let good = |byte: u8| byte.is_ascii_alphanumeric() || b"-_.@".contains( &byte );
-	if test_machine.starts_with( '-' ) || !test_machine.bytes().all( good ) {
+	if !is_ssh_name( &test_machine ) {
 		tests.wrong( "machine" , &format!( "must be a name for ssh, not {test_machine:?}" ) );
 	}
 	tests.finish();
@@ -475,6 +502,7 @@ fn parse( raw: &str , file: &Path ) -> Parsed {
 		uploads ,
 		removed ,
 		backups ,
+		restore_test ,
 		docker ,
 		test_machine ,
 	};
@@ -483,6 +511,24 @@ fn parse( raw: &str , file: &Path ) -> Parsed {
 		problems.truncate( 1 );
 	}
 	Parsed { settings , warnings , problems }
+}
+
+fn read_restore_test( section: &Section ) -> RestoreTest {
+	let machine = section.text( "machine" , "" );
+	if !is_ssh_name( &machine ) {
+		section.wrong( "machine" , &format!( "must be a name for ssh, not {machine:?}" ) );
+	}
+	let every = section.duration( "every" , 7 * DAY , HOUR , 365 * DAY );
+	let keep = section.number( "keep" , 4 , 1 , 1000 );
+	let longest = section.duration( "longest" , 4 * HOUR , MINUTE , 30 * DAY );
+	section.finish();
+	RestoreTest { machine , every , keep , longest }
+}
+
+/// Whether ssh can get it. It would take one that starts with - for an option.
+fn is_ssh_name( name: &str ) -> bool {
+	let good = |byte: u8| byte.is_ascii_alphanumeric() || b"-_.@".contains( &byte );
+	!name.starts_with( '-' ) && name.bytes().all( good )
 }
 
 fn read_backups( section: &Section ) -> Backups {

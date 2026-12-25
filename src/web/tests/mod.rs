@@ -13,6 +13,7 @@ mod manage;
 mod page_files;
 mod pages;
 mod releases;
+mod restoring;
 mod sealed;
 mod shell;
 mod sign_in;
@@ -433,6 +434,7 @@ impl Host {
 			settings.data_dir.clone() ,
 			settings.file.clone() ,
 			settings.backups.clone() ,
+			settings.restore_test.clone() ,
 		)
 		.unwrap();
 		{
@@ -460,7 +462,8 @@ impl Host {
 			files ,
 			Arc::clone( &apps ) ,
 		);
-		let server = Arc::new( server.with_engine( Arc::clone( &engine ) ) );
+		let server =
+			Arc::new( server.with_engine( Arc::clone( &engine ) ).with_backups( Arc::clone( &backups ) ) );
 		let port = listener.local_addr().unwrap().port();
 		let ( stop , stopped ) = oneshot::channel();
 		let ended = runtime().spawn( server.serve( listener , async { drop( stopped.await ) } ) );

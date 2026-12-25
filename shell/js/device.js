@@ -13,9 +13,11 @@ const Device = {
 	// keep makes the prepared keys the ones of this browser. A host is unproved until its
 	// list of the owner's devices was checked, unless a link said which one it is.
 	async keep( host , isProved = true ) {
-		const saved = await this.read( "next" );
+		const [ saved , old ] = [ await this.read( "next" ) , await this.read() ];
+		// It was signed in to the same host before.
+		const knew = Boolean( old?.host ) && Crypt.base64( old.host ) === Crypt.base64( host );
 		await this.change( ( store ) => {
-			store.put( isProved ? { ...saved , host } : { ...saved , host , unproved: true } , "current" );
+			store.put( { ...saved , host , ...knew && { knew , restored: old.restored } , ...!isProved && { unproved: true } } , "current" );
 			store.delete( "next" );
 		} );
 	},
@@ -86,6 +88,28 @@ const Device = {
 				delete saved.unproved;
 				store.put( { ...saved , list: { number , hash } } , "current" );
 			};
+		} );
+	},
+
+	// allow asks once after the host was put back from a backup, if this browser knew it before.
+	// Then a doc can be older than the person remembers, and nobody but the owner should have done
+	// that. It gives whether to go on. An older list of the owner's devices is never taken.
+	allow( { id , at , moment } ) {
+		return navigator.locks.request( "lambda-restored" , async () => {
+			const saved = await this.read();
+			if ( !saved || saved.restored === id ) return true;
+			const text = Text.get( "restored.text" , { at: Build.time( at ) , moment: Build.time( moment ) } );
+			if ( saved.knew && !await Ask.show( Text.get( "restored.heading" ) , text , Text.get( "restored.yes" ) , Text.get( "restored.no" ) ) ) return false;
+			await this.accept( id );
+			return true;
+		} );
+	},
+
+	// accept keeps that this person knows of a restore.
+	async accept( restored ) {
+		await this.change( ( store ) => {
+			const reading = store.get( "current" );
+			reading.onsuccess = () => { if ( reading.result ) store.put( { ...reading.result , restored } , "current" ); };
 		} );
 	},
 

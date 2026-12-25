@@ -6,6 +6,8 @@ COPY . .
 ARG COMMIT=unknown
 
 FROM code AS build
+# Without it, the program runs in any folder: scripts/restore-test.sh.
+ARG FEATURES=container
 # The downloads and the compiled crates stay in two cache mounts, so a build
 # compiles only the host itself and leaves no layers of hundreds of MB behind.
 # The host's own part is cleaned first: cargo goes by the times of files, and
@@ -13,8 +15,11 @@ FROM code AS build
 RUN --mount=type=cache,id=projectlambda-cargo,target=/usr/local/cargo/registry,sharing=locked \
     --mount=type=cache,id=projectlambda-target,target=/build/target,sharing=locked \
     cargo clean --release --locked --package projectlambda --package link \
- && HOST_COMMIT="$COMMIT" cargo build --release --locked --features container \
+ && HOST_COMMIT="$COMMIT" cargo build --release --locked --features "$FEATURES" \
  && cp target/release/host /host
+
+FROM scratch AS program
+COPY --from=build /host /host
 
 # The host's own tests. Only for scripts/test.sh sandbox. They have cache mounts of
 # their own, so both builds can run at the same time.

@@ -32,6 +32,7 @@ pub mod pieces;
 pub mod query;
 pub mod releases;
 pub mod repos;
+pub mod restore;
 pub mod retries;
 pub mod room;
 pub mod runner;

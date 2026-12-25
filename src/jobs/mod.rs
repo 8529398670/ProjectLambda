@@ -23,11 +23,11 @@ use tokio::sync::watch;
 
 use self::live::Why;
 pub use self::live::{ Follower , InJob , Live };
-pub( crate ) use self::record::size_of;
 use self::record::{
 	About , Data , From , Output , Place , Record , State , drop_data , find_record , forget , read_outcome ,
 	save , write_outcome ,
 };
+pub( crate ) use self::record::{ end_all , size_of };
 use crate::actions::{ self , size_of as size_of_actions };
 use crate::attached::size_of_files;
 use crate::disk::{ Space , Stage };

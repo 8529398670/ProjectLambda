@@ -158,7 +158,7 @@ export async function appFrameOf( page ) {
 export async function frameOf( page ) {
 	// After an undo or a step in the history the page from before is asked where it is, and is there
 	// until the next one is drawn.
-	await page.waitForFunction( () => !Frame.leaves && !Frame.old && Frame.port && !document.getElementById( "past-older" ).disabled );
+	await page.waitForFunction( () => typeof Frame === "object" && !Frame.leaves && !Frame.old && Frame.port && !document.getElementById( "past-older" ).disabled );
 	await page.frameLocator( "#frame-place iframe" ).locator( "html[data-started]" ).waitFor();
 	return page.frames().find( ( frame ) => frame.parentFrame() === page.mainFrame() );
 }

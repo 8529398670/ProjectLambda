@@ -33,6 +33,8 @@ const Crypt = {
 		"owner.list": [ "text" ],
 		"account.public": [ "text" ],
 		"lambda.permit": [ "text" ],
+		// The shell never makes this one. Nothing else may have the same name.
+		"backup.tested": [ "text" ],
 		"doc.change": [ "uuid" , "uuid" , "uuid" , "uuid" , "number" , "flag" , "uuid" , "number" , "sized" , "sized" , "sized" , "text" ],
 		"doc.undo": [ "uuid" , "uuid" , "uuid" , "uuid" , "number" , "uuid" , "number" , "hash" ],
 		"collection.mode": [ "uuid" , "uuid" , "number" , "byte" ],

@@ -14,7 +14,7 @@
 #                               on a machine that has KVM
 #
 # What follows "browser" goes to Playwright, such as --project=webkit. After "sandbox"
-# can be the parts to do: machines, builds, host, containers or images.
+# can be the parts to do: machines, builds, host, containers, images or deploy.
 set -euo pipefail
 cd "$( dirname "${BASH_SOURCE[0]}" )/.."
 

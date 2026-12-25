@@ -49,4 +49,5 @@ parts=()
 ! touches '^docker/|^src/(outside|repos)/|^src/main\.rs$|^tests/(container\.py|sandbox\.sh)$' || parts+=( containers )
 ! touches '^docker/builder/|^src/releases/|^src/runner/firecracker|^tests/(images\.py$|apps/(bad-)?images/)' \
 	|| parts+=( images )
+! touches '^docker/|^tests/deploy\.py$|^src/(restore|backup|update)' || parts+=( deploy )
 [ "${#parts[@]}" -eq 0 ] || echo "sandbox ${parts[*]}"

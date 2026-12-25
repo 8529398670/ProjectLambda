@@ -89,6 +89,11 @@ backups:
   at: "02:00"               # the time of the day for the one of the night
   keep: {daily: 7, weekly: 4, monthly: 12}  # how many stay: the last one of each of so many days, weeks and months
   late_after: 26h           # how old the newest one can be before the host says that something is wrong
+restore_test:
+  machine: ""               # another machine that puts the newest backup back to test it, by its SSH name: scripts/restore-test.sh
+  every: 7d                 # how often it does that
+  keep: 4                   # how many of the backups that were good it keeps
+  longest: 4h               # how long that can take before the host says so
 disk: 20GB                  # the most that the data folder may take
 images: 8GB                 # how much of it images and the caches of builds may take; the ones in use always stay
 docker:                     # read only by the scripts in docker/

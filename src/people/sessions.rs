@@ -8,7 +8,7 @@ use serde::{ Deserialize , Serialize };
 use super::device::Device;
 use super::links::{ end_links_of , end_links_to , has_links_to };
 use super::{ People , ROLE_OWNER , read_person };
-use crate::backup::keys;
+use crate::backup::{ FromBackup , keys , restored };
 use crate::encryption::{ SecretHash , Uuid , csrf_token };
 use crate::json::Json;
 use crate::keys::{ Credential , HOST_SCOPE };
@@ -254,15 +254,16 @@ impl People {
 
 	pub( super ) fn me( &self , call: &mut Call ) -> Result<Json> {
 		let signed_in = call.signed_in()?;
-		let ( person , needs_keys ) = self
-			.database
-			.view( |tx| Ok( ( read_person( tx , signed_in.person )? , keys::is_asked( tx )? ) ) )?;
+		let ( person , needs_keys , from_backup ) = self.database.view( |tx| {
+			Ok( ( read_person( tx , signed_in.person )? , keys::is_asked( tx )? , restored( tx )? ) )
+		} )?;
 		self.renew( call )?;
 		Ok( Json::object( [
 			( "name" , person.name.into() ) ,
 			( "role" , ROLE_OWNER.into() ) ,
 			( "setup_done" , person.setup_done.into() ) ,
 			( "needs_keys" , needs_keys.into() ) ,
+			( "restored" , from_backup.map( FromBackup::to_json ).into() ) ,
 			( "csrf" , csrf_token( &self.keys.csrf , signed_in.session ).into() ) ,
 			( "look" , self.own_look( signed_in.person )? ) ,
 		] ) )

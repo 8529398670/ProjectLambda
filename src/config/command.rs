@@ -98,6 +98,10 @@ fn shell( out: &mut dyn Write ) -> Result<()> {
 		( "sandboxes_runner" , if is_process { "process" } else { "firecracker" }.to_owned() ) ,
 		( "sandboxes_memory" , settings.sandboxes.memory.to_string() ) ,
 		( "sandboxes_cpu" , settings.sandboxes.cpu.to_string() ) ,
+		( "backups_to" , settings.backups.to ) ,
+		( "restore_test_machine" , settings.restore_test.machine ) ,
+		( "restore_test_every" , settings.restore_test.every.as_secs().to_string() ) ,
+		( "restore_test_keep" , settings.restore_test.keep.to_string() ) ,
 		( "tests_machine" , settings.test_machine ) ,
 	] {
 		writeln!( out , "{name}={}" , quote( &value ) )?;

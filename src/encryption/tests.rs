@@ -437,6 +437,7 @@ fn known_signatures() {
 			"owner.list" => Statement::owner_list( fields[ 0 ].as_str().unwrap() ) ,
 			"account.public" => Statement::account_public( fields[ 0 ].as_str().unwrap() ) ,
 			"lambda.permit" => Statement::lambda_permit( fields[ 0 ].as_str().unwrap() ) ,
+			"backup.tested" => Statement::backup_tested( fields[ 0 ].as_str().unwrap() ) ,
 			"doc.change" => Statement::doc_change( &DocChange {
 				instance: uuid( &fields[ 0 ] ) ,
 				collection: uuid( &fields[ 1 ] ) ,
@@ -491,7 +492,7 @@ fn known_signatures() {
 		assert_eq!( signer.public().check( &statement , &signature ) , Ok( () ) );
 		labels.insert( label );
 	}
-	assert_eq!( labels.len() , 8 );
+	assert_eq!( labels.len() , 9 );
 }
 
 #[ test ]

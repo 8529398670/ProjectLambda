@@ -12,6 +12,7 @@ mod lambdas;
 mod limits;
 mod listener;
 mod sealed;
+mod tested;
 #[ cfg( test ) ]
 mod tests;
 
@@ -39,6 +40,7 @@ pub use health::check_health;
 pub use lambdas::{ ForLambdas , serve_lambdas };
 
 use crate::apps::Apps;
+use crate::backup::Backups;
 use crate::config::Settings;
 use crate::connection::Connections;
 use crate::encryption::{ BoxKey , Uuid };
@@ -91,6 +93,8 @@ pub struct Server {
 	apps: Arc<Apps> ,
 	/// Takes the webhooks of repos.
 	engine: Option<Arc<Engine>> ,
+	/// Takes the reports of the restore test.
+	backups: Option<Arc<Backups>> ,
 	limits: Limits ,
 	/// For the threads that answer people who are signed in.
 	turns: Arc<Semaphore> ,
@@ -127,6 +131,7 @@ impl Server {
 			files ,
 			apps ,
 			engine: None ,
+			backups: None ,
 			limits: Limits::default() ,
 			turns ,
 			ones: Mutex::default() ,
@@ -137,6 +142,13 @@ impl Server {
 	#[ must_use ]
 	pub fn with_engine( mut self , engine: Arc<Engine> ) -> Self {
 		self.engine = Some( engine );
+		self
+	}
+
+	/// Has the reports of the restore test reach the backups.
+	#[ must_use ]
+	pub fn with_backups( mut self , backups: Arc<Backups> ) -> Self {
+		self.backups = Some( backups );
 		self
 	}
 
@@ -190,6 +202,10 @@ impl Server {
 			None if is_api => self.clone().api( visitor , site.clone() , request ).await ,
 			None if path == sealed::CONNECT_PATH => {
 				self.clone().connect( &site.address , request ).await
+			}
+			None if path == tested::PATH && site.app.is_none() && self.backups.is_some() => {
+				let backups = self.backups.as_ref().expect( "it was just there" );
+				tested::answer( backups , request ).await
 			}
 			None => match ( &self.engine , hooks::repo_of( &path ) ) {
 				( Some( engine ) , Some( repo ) ) if site.app.is_none() => {

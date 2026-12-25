@@ -39,7 +39,7 @@ pub( super ) struct Sealed {
 	/// a lambda did.
 	pub key_number: u64 ,
 	/// In Base64url.
-	signature: String ,
+	pub signature: String ,
 	/// The permit of the call that changed it, if that was a lambda. The lambda's key signed
 	/// the doc then.
 	pub permit: Option<Uuid> ,

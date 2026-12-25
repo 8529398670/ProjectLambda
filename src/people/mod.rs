@@ -27,6 +27,7 @@ use jiff::Timestamp;
 use serde::{ Deserialize , Serialize };
 
 pub use accounts::Member;
+pub( crate ) use holders::signers;
 pub use instances::Instance;
 pub use links::Link;
 use passes::Passes;

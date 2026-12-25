@@ -4,12 +4,15 @@
 use std::collections::BTreeSet;
 
 use anyhow::{ Context as _ , Result };
+use base64::Engine as _;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde::{ Deserialize , Serialize };
 
 use super::Meta;
-use crate::encryption::Uuid;
+use crate::encryption::{ SignPublicKey , Uuid };
 use crate::json::{ Json , Object };
 use crate::lambdas::Keyed;
+use crate::owner::read_sign_key;
 use crate::store::{ PERMITS , Tx , WriteTx };
 
 #[ derive( Serialize , Deserialize ) ]
@@ -52,6 +55,27 @@ pub( crate ) fn release( tx: &WriteTx , id: Uuid ) -> Result<()> {
 	} else {
 		tx.put( PERMITS , id.as_bytes() , &permit )
 	}
+}
+
+/// What an account signed about a lambda.
+pub( super ) struct OfAccount {
+	/// Which key of the account that was.
+	pub number: u64 ,
+	pub text: String ,
+	pub signature: Vec<u8> ,
+}
+
+/// The key that signs for the lambda of a permit, and what the account signed about it.
+pub( super ) fn signer_of( tx: &Tx , id: Uuid ) -> Result<( SignPublicKey , OfAccount )> {
+	#[ derive( Deserialize ) ]
+	struct Signer {
+		sign: String ,
+	}
+	let permit: Permit = tx.get( PERMITS , id.as_bytes() )?.context( "a permit is missing" )?;
+	let Signer { sign } = serde_json::from_str( &permit.text )?;
+	let signer = read_sign_key( &sign ).context( "a permit has no key" )?;
+	let signature = URL_SAFE_NO_PAD.decode( &permit.signature )?;
+	Ok( ( signer , OfAccount { number: permit.key_number , text: permit.text , signature } ) )
 }
 
 /// The permits that one answer needs, each once.

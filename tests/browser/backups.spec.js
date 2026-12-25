@@ -1,34 +1,9 @@
 // Backups with the real docker/backup.sh and the real rclone, and a folder for the place where
 // they go. Only Docker is not real.
-import { execFile } from "node:child_process";
-import { chmod , mkdir , readdir , readFile , rm , writeFile } from "node:fs/promises";
+import { mkdir , readdir , readFile , rm } from "node:fs/promises";
 import path from "node:path";
-import { promisify } from "node:util";
 import { confirmKeys , expect , startSetup , test } from "./fixtures.js";
-
-const run = promisify( execFile );
-const root = path.join( import.meta.dirname , "../.." );
-
-// sender gives what runs docker/backup.sh for a host. `breaks` is a line of shell that runs
-// before the real rclone, and can end it.
-async function sender( host ) {
-	const bin = path.join( host.folder , "bin" );
-	await mkdir( bin , { recursive: true } );
-	const real = ( await run( "which" , [ "rclone" ] ) ).stdout.trim();
-	const put = async ( name , text ) => {
-		await writeFile( path.join( bin , name ) , `#!/bin/bash\n${text}\n` );
-		await chmod( path.join( bin , name ) , 0o755 );
-	};
-	await put( "docker" , [
-		`if [ "$1" = container ]; then echo true; exit; fi`,
-		`shift 4; cd "${host.folder}" && exec "${root}/target/debug/host" "$@"`,
-	].join( "\n" ) );
-	return async ( breaks = "" ) => {
-		await put( "rclone" , `${breaks}\nexec "${real}" "$@"` );
-		const env = { PATH: `${bin}:${process.env.PATH}` , HOME: host.folder , RCLONE_CONFIG: "/dev/null" };
-		return run( path.join( root , "docker/backup.sh" ) , [] , { env } );
-	};
-}
+import { run , sender } from "./sender.js";
 
 const drive = async ( host ) => ( await readdir( path.join( host.folder , "drive" ) , { recursive: true , withFileTypes: true } ) )
 	.filter( ( entry ) => entry.isFile() ).map( ( entry ) => path.join( path.basename( entry.parentPath ) , entry.name ) ).sort();

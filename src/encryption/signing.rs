@@ -113,6 +113,12 @@ impl Statement {
 		Self::of( "lambda.permit" , &[ text.as_bytes() ] )
 	}
 
+	/// What the restore test says about a backup, as the exact text.
+	#[ must_use ]
+	pub fn backup_tested( text: &str ) -> Self {
+		Self::of( "backup.tested" , &[ text.as_bytes() ] )
+	}
+
 	#[ must_use ]
 	pub fn doc_change( change: &DocChange<'_> ) -> Self {
 		Self::of(

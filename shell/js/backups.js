@@ -8,6 +8,20 @@ const BackupList = {
 			found.problem && Build.make( "p" , "alert alert-warning" , Text.get( "backups.problem" , { problem: Build.sentence( found.problem ) } ) ),
 			Build.card( Text.get( "backups.keys" ) , ...this.keys( found ) ),
 			Build.card( Text.get( "backups.all" ) , ...this.all( found ) ),
+			Build.card( Text.get( "backups.test" ) , ...this.test( found ) ),
+		];
+	},
+
+	test( { test_machine: machine , tested , restored } ) {
+		const said = () => {
+			if ( !machine ) return Text.get( "backups.test_none" );
+			if ( !tested ) return Text.get( "backups.test_waiting" , { machine } );
+			const { at , minutes , problem } = tested;
+			return Text.get( problem ? "backups.test_bad" : "backups.test_good" , { machine , time: Build.time( at ) , minutes , problem: problem && Build.sentence( problem ) } );
+		};
+		return [
+			Build.line( said() , "" ),
+			restored && Build.line( Text.get( "backups.restored" , { at: Build.time( restored.at ) , moment: Build.time( restored.moment ) } ) , "small text-body-secondary mt-2" ),
 		];
 	},
 

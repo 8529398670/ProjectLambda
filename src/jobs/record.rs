@@ -13,7 +13,7 @@ use crate::encryption::Uuid;
 use crate::json::Json;
 use crate::keys::Ending;
 use crate::lambdas::Keyed;
-use crate::store::{ JOB_DATA , JOBS , Tx , WriteTx };
+use crate::store::{ Database , JOB_DATA , JOBS , Tx , WriteTx };
 use crate::wire::{ Access , Failure , Reach };
 
 #[ derive( Clone , Copy , Debug , PartialEq , Eq , Serialize , Deserialize ) ]
@@ -292,4 +292,22 @@ pub fn read_outcome( outcome: Json ) -> Result<Result<Json , Failure>> {
 pub( crate ) fn size_of( tx: &Tx , account: Uuid ) -> Result<u64> {
 	let all = tx.list::<Record>( JOBS , account.as_bytes() , None , usize::MAX )?;
 	Ok( all.iter().map( |( _ , record )| record.size ).sum() )
+}
+
+/// Ends every job that had not ended, after a restore. Each may have run to its end since then, so
+/// none starts again by itself.
+pub( crate ) fn end_all( database: &Database , at: Timestamp ) -> Result<()> {
+	database.update( |tx| {
+		for ( place , mut record ) in tx.all::<Record>( JOBS )? {
+			if !record.state.is_end() {
+				let id = Place::job_in( &place )?;
+				let code = Some( Failure::host_restarted().code.to_string() );
+				record.end( State::Failed , code , at , super::USUAL_KEEP );
+				record.size = 0;
+				drop_data( tx , id )?;
+				save( tx , id , &record )?;
+			}
+		}
+		Ok( () )
+	} )
 }

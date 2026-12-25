@@ -22,7 +22,8 @@ use crate::keeping::trusted_now;
 use crate::people::Instance;
 use crate::room::Asker;
 use crate::store::{
-	COPIES , DOC_BODY , DOC_CHANGES , DOC_IDS , DOC_INDEX , DOC_META , TO_DELETE , Tx , WriteTx ,
+	COLLECTIONS , COPIES , DOC_BODY , DOC_CHANGES , DOC_IDS , DOC_INDEX , DOC_META , GONE_EARLY ,
+	TO_DELETE , Tx , WriteTx ,
 };
 use crate::wire::{ Access , Call , Failure , Input };
 
@@ -80,6 +81,69 @@ impl Due {
 			found.push( Uuid::from_slice( id )? );
 		}
 		Ok( found )
+	}
+}
+
+/// Something that a backup still had, although it was deleted for good since then.
+#[ derive( Clone , Copy , Debug ) ]
+pub( crate ) struct Lost {
+	pub kind: early::Kind ,
+	pub collection: Uuid ,
+	pub id: Uuid ,
+	/// When the host said so, and the number of the file in which it did.
+	pub at: Timestamp ,
+	pub number: u64 ,
+}
+
+impl Docs {
+	/// Leaves nothing of these after a restore, and says how many were still there.
+	pub( crate ) fn lose( &self , instance: &Instance , lost: &[ Lost ] ) -> Result<usize> {
+		let mut count = 0;
+		for one in lost {
+			if one.kind == early::Kind::Collection {
+				let is_there = instance.database.view( |tx| {
+					Ok( !tx.places( COLLECTIONS , one.id.as_bytes() , None , 1 )?.is_empty() )
+				} )?;
+				if is_there {
+					self.purge_collection( instance , one.id , one.at )?;
+					count += 1;
+				}
+			}
+		}
+		for some in lost.chunks( AT_ONCE ) {
+			count += self.commit( instance , Who::host( Timestamp::now() ) , |writer| {
+				let mut count = 0;
+				for one in some {
+					count += usize::from( writer.lose( one )? );
+					// A backup from even earlier has it too.
+					let Lost { kind , collection , at , number , .. } = *one;
+					let early = early::Early { kind , collection , at , sent: Some( number ) };
+					writer.tx.put( GONE_EARLY , one.id.as_bytes() , &early )?;
+				}
+				Ok( count )
+			} )?;
+		}
+		Ok( count )
+	}
+}
+
+impl Writer<'_> {
+	fn lose( &mut self , lost: &Lost ) -> Result<bool> {
+		match lost.kind {
+			early::Kind::Collection => Ok( false ) ,
+			early::Kind::Doc => {
+				let meta: Option<Meta> =
+					self.tx.get( DOC_META , &doc_place( lost.collection , lost.id ) )?;
+				let Some( meta ) = meta else { return Ok( false ) };
+				self.erase( lost.collection , lost.id , &meta )?;
+				Ok( !meta.is_gone_for_good() )
+			}
+			early::Kind::File => {
+				let Some( record ) = attached::find( self.tx , lost.id )? else { return Ok( false ) };
+				self.gone.extend( attached::remove( self.tx , lost.id , &record )? );
+				Ok( true )
+			}
+		}
 	}
 }
 

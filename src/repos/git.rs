@@ -451,3 +451,21 @@ pub( crate ) fn bundle( data_dir: &Path , repo: &str , to: &Path ) -> Result<()>
 	}
 	git.ask( &words , Vec::new() , MOST_LISTED ).map( drop )
 }
+
+/// Makes the copy of a repo again from such a file.
+pub( crate ) fn unbundle( data_dir: &Path , repo: &str , from: &Path ) -> Result<()> {
+	let from = from.to_str().context( "the path of the data folder is no UTF-8" )?;
+	let git = Git { protocols: "file" , ..Git::new( folder_of( data_dir , repo ) ) };
+	crate::store::private_folder( &git.folder )?;
+	git.ask( &[ "init" , "--quiet" , "--bare" , "--template=" ] , Vec::new() , MOST_LISTED )?;
+	let refs = [ NEWEST , DONE ].map( |name| format!( "+{name}:{name}" ) );
+	// The second one is not there before the first release is done.
+	let words =
+		[ "fetch" , "--quiet" , "--no-tags" , "--no-write-fetch-head" , "--end-of-options" , from ];
+	let both = [ &words[ .. ] , &[ &refs[ 0 ] , &refs[ 1 ] ] ].concat();
+	if git.ask( &both , Vec::new() , MOST_LISTED ).is_err() {
+		git.ask( &[ &words[ .. ] , &[ &refs[ 0 ] ] ].concat() , Vec::new() , MOST_LISTED )?;
+	}
+	ensure!( git.newest()?.is_some() , "it has no commit" );
+	Ok( () )
+}

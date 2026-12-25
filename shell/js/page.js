@@ -30,9 +30,15 @@ const Page = {
 	isGoingBack: false,
 
 	// ask finds the page of an address and gets a key for it.
-	ask( path ) {
+	async ask( path ) {
 		const time_zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
-		return Transport.ask( { verb: "session.open_page" , input: { path , time_zone } } );
+		const envelope = await Transport.ask( { verb: "session.open_page" , input: { path , time_zone } } );
+		return envelope.result?.restored && !await Device.allow( envelope.result.restored ) ? this.refused() : envelope;
+	},
+
+	// refused is for when somebody does not go on with a host that was put back.
+	refused() {
+		return Transport.failed( 409 , "not_accepted" , Text.get( "restored.refused" ) );
 	},
 
 	// openApart gives a page for a screen of the shell that needs its docs. No frame shows it.

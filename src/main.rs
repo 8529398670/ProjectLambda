@@ -4,13 +4,14 @@
 use std::env;
 use std::fs;
 use std::io::{ self , Write };
+use std::net::Ipv4Addr;
 use std::path::Path;
 use std::process::{ ExitCode , exit };
 use std::sync::Arc;
 use std::thread::sleep;
 use std::time::Duration;
 
-use anyhow::{ Context as _ , Result , bail };
+use anyhow::{ Context as _ , Result , bail , ensure };
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use link::Pass;
@@ -34,6 +35,7 @@ use projectlambda::outside::{ MOST_LOOKUPS , Outside };
 use projectlambda::people::{ self , People };
 use projectlambda::pieces::{ PieceKind , Pieces };
 use projectlambda::releases::{ self , Engine , Host , Images };
+use projectlambda::restore::{ self , Order };
 use projectlambda::retries::{ self , Retries };
 use projectlambda::runner::{ FirecrackerRunner , ProcessRunner , Runner };
 use projectlambda::sandboxes::Sandboxes;
@@ -72,7 +74,8 @@ fn run( arguments: &[ &str ] ) -> Result<()> {
 	let out = &mut io::stdout();
 	match arguments {
 		[ "config" , rest @ .. ] => config::run( rest , EXAMPLE_SETTINGS , out ) ,
-		[ "serve" ] => serve() ,
+		[ "serve" ] => serve( None ) ,
+		[ "serve" , "--alone" , port ] => serve( Some( port.parse().context( "the port" )? ) ) ,
 		[ "health" ] => check_health( config::load()?.0.port ) ,
 		[ "owner-link" ] => owner_link() ,
 		[ "add-app" , file ] => add_app( file , out ) ,
@@ -88,6 +91,14 @@ fn run( arguments: &[ &str ] ) -> Result<()> {
 		[ "save-keys" ] => save_keys( out ) ,
 		[ "backups" ] => backups( out ) ,
 		[ "backup" , rest @ .. ] => backup( rest , out ) ,
+		[ "restore" , "names" , folder , rest @ .. ] => restore_names( folder , rest , out ) ,
+		[ "restore" , "settings" , folder , rest @ .. ] => restore_settings( folder , rest , out ) ,
+		[ "restore" , folder , rest @ .. ] => restore( folder , rest , out ) ,
+		[ "try-data" ] => try_data( out ) ,
+		[ "test-backup" , folder ] => test_backup( folder , 0 , out ) ,
+		[ "test-backup" , folder , "--took" , seconds ] => {
+			test_backup( folder , seconds.parse().context( "the seconds" )? , out )
+		}
 		[ "check" ] => check::run( Path::new( "." ) , false , out ) ,
 		[ "check" , "--run" ] => check::run( Path::new( "." ) , true , out ) ,
 		[ "check" , folder , "--run" ] | [ "check" , "--run" , folder ] => {
@@ -132,6 +143,20 @@ fn usage( out: &mut dyn Write ) -> Result<()> {
   host backups                 show what is backed up
   host backup next|read|done|listed|failed
                                what docker/backup.sh uses to send backups
+  host restore <folder> [--from <day>] [--without-missing]
+                               put a backup back into this empty folder; it reads the keys that were
+                               saved from stdin, and <folder> is laid out like the backups are;
+                               docker/restore.sh does all of it
+  host restore names <folder> [--from <day>]
+                               print which files a backup needs; the keys come from stdin too
+  host restore settings <folder> [--from <day>]
+                               put only config.yaml and secret.key back
+  host try-data                look if every record, doc and file here can be opened and is right;
+                               the host must not be running
+  host test-backup <folder> [--took <seconds>]
+                               put the newest backup back for a moment, look at all of it, and print
+                               the signed report; the keys come from stdin, and the seconds are what
+                               getting the backup took
   host check [folder] [--run]  say what is wrong with a repo of pages and lambdas before it is pushed;
                                --run also calls the lambdas that changed since the last push with
                                their samples, on this machine and without a sandbox
@@ -222,6 +247,110 @@ fn backup( arguments: &[ &str ] , out: &mut dyn Write ) -> Result<()> {
 		[ "failed" ] => control::backup_failed( &folder , &said()? ) ,
 		_ => bail!( "there is no such command. See host help" ) ,
 	}
+}
+
+/// The keys that the owner saved. They are only in memory here.
+fn read_saved_keys() -> Result<Vec<Saved>> {
+	let text = Zeroizing::new( io::read_to_string( io::stdin() ).context( "the saved keys" )? );
+	restore::read_keys( &text )
+}
+
+/// What `host restore` can be told: the day, and whether to go on without what is missing.
+fn restore_options<'a>( mut rest: &[ &'a str ] ) -> Result<( Option<&'a str> , bool )> {
+	let ( mut day , mut without_missing ) = ( None , false );
+	loop {
+		rest = match rest {
+			[] => return Ok( ( day , without_missing ) ) ,
+			[ "--from" , from , rest @ .. ] => {
+				let _: jiff::civil::Date =
+					from.parse().context( "--from takes a day like 2027-01-31" )?;
+				day = Some( *from );
+				rest
+			}
+			[ "--without-missing" , rest @ .. ] => {
+				without_missing = true;
+				rest
+			}
+			[ other , .. ] => bail!( "{other} is unknown. See host help" ) ,
+		};
+	}
+}
+
+fn restore_names( folder: &str , rest: &[ &str ] , out: &mut dyn Write ) -> Result<()> {
+	let ( day , _ ) = restore_options( rest )?;
+	for name in restore::needed( Path::new( folder ) , &read_saved_keys()? , day )? {
+		writeln!( out , "{name}" )?;
+	}
+	Ok( () )
+}
+
+fn restore_settings( folder: &str , rest: &[ &str ] , out: &mut dyn Write ) -> Result<()> {
+	let ( day , _ ) = restore_options( rest )?;
+	let file = config::usual_file()?;
+	restore::settings( Path::new( folder ) , &read_saved_keys()? , day , &file )?;
+	writeln!( out , "Put back {} and its secret.key" , file.display() )?;
+	Ok( () )
+}
+
+fn restore( folder: &str , rest: &[ &str ] , out: &mut dyn Write ) -> Result<()> {
+	let ( day , without_missing ) = restore_options( rest )?;
+	let keys = read_saved_keys()?;
+	let order = Order {
+		from: Path::new( folder ) ,
+		keys: &keys ,
+		config_file: &config::usual_file()? ,
+		data_dir: None ,
+		day ,
+		without_missing ,
+	};
+	let done = restore::restore( &order , out )?;
+	for missing in &done.missing {
+		writeln!( out , "Left out: {missing}" )?;
+	}
+	let moment = done.at.to_zoned_datetime( TimeZone::system() ).strftime( "%Y-%m-%d %H:%M" );
+	writeln!( out , "Everything is as it was at {moment}, in {}" , done.data_dir.display() )?;
+	writeln!(
+		out ,
+		"{} files, and {} things that were deleted for good since then are gone" ,
+		done.files , done.gone
+	)?;
+	writeln!( out , "Everyone has to sign in again. The owner can use the recovery key" )?;
+	Ok( () )
+}
+
+fn try_data( out: &mut dyn Write ) -> Result<()> {
+	let ( settings , _ ) = config::load()?;
+	let ( secret , made ) = config::load_secret( &settings )?;
+	ensure!( !made , "there was no secret.key" );
+	let found = restore::try_data( &settings.data_dir , secret )?;
+	writeln!(
+		out ,
+		"{} records, {} docs, {} copies, {} notes, {} files and {} versions" ,
+		found.records , found.docs , found.copies , found.notes , found.files , found.versions
+	)?;
+	if found.unknown > 0 {
+		writeln!(
+			out ,
+			"{} of these have nothing that they could be compared with" ,
+			found.unknown
+		)?;
+	}
+	for wrong in &found.wrong {
+		writeln!( out , "{wrong}" )?;
+	}
+	ensure!( found.wrong.is_empty() , "{} things are not right" , found.wrong.len() );
+	writeln!( out , "All of it is right" )?;
+	Ok( () )
+}
+
+/// Runs in an empty folder, and leaves nothing there that is open.
+fn test_backup( folder: &str , took: u64 , out: &mut dyn Write ) -> Result<()> {
+	let keys = read_saved_keys()?;
+	let before = Duration::from_secs( took );
+	let ( report , is_good ) = restore::test( Path::new( folder ) , &keys , before , &mut io::stderr() )?;
+	writeln!( out , "{report}" )?;
+	ensure!( is_good , "the backup is not good" );
+	Ok( () )
 }
 
 fn owner_link() -> Result<()> {
@@ -344,10 +473,17 @@ fn follow( name: &str , out: &mut dyn Write ) -> Result<()> {
 	Ok( () )
 }
 
-fn serve() -> Result<()> {
+/// Runs the host. With a port it is only for this machine, to see if its data is good: it begins
+/// nothing by itself, and takes no commands.
+fn serve( alone: Option<u16> ) -> Result<()> {
 	log::hide_panics();
 	config::finish_change()?;
-	let ( settings , warnings ) = config::load()?;
+	let ( mut settings , warnings ) = config::load()?;
+	if let Some( port ) = alone {
+		( settings.port , settings.listen_host ) = ( port , Ipv4Addr::LOCALHOST.into() );
+		settings.data_dir = env::current_dir()?.join( "data" );
+		settings.sandboxes.runner = RunnerKind::Process;
+	}
 	for warning in warnings {
 		log!( "[config] warning: {warning}" );
 	}
@@ -504,6 +640,7 @@ fn serve() -> Result<()> {
 		settings.data_dir.clone() ,
 		settings.file.clone() ,
 		settings.backups.clone() ,
+		settings.restore_test.clone() ,
 	)?;
 	Manage::new( Arc::clone( &engine ) , Arc::clone( &jobs ) , keeping , Arc::clone( &backups ) )
 		.register( &mut registry );
@@ -521,7 +658,8 @@ fn serve() -> Result<()> {
 		let stop = [ signal( SignalKind::interrupt() )? , signal( SignalKind::terminate() )? ];
 		let ( link_maker , adder ) = ( Arc::clone( &people ) , Arc::clone( &apps ) );
 		let for_commands = Arc::clone( &engine );
-		let _control = control::listen( &settings.control_dir , move |command| match command {
+		let for_reports = Arc::clone( &backups );
+		let answer = move |command| match command {
 			Command::OwnerLink => Ok( link_maker.owner_link()?.into() ) ,
 			Command::AddApp( file ) => Ok( match adder.add( &file )? {
 				Ok( added ) => added.into() ,
@@ -565,7 +703,11 @@ fn serve() -> Result<()> {
 				backups.failed( &said );
 				Ok( good() )
 			}
-		} )?;
+		};
+		let _control = match alone {
+			Some( _ ) => None ,
+			None => Some( control::listen( &settings.control_dir , answer )? ) ,
+		};
 		log!( "[start] {}, port {}, commit {COMMIT}" , settings.address , settings.port );
 		if !has_sandboxes {
 			log!( "[start] lambdas run without a sandbox, and can read all that this host can" );
@@ -581,11 +723,15 @@ fn serve() -> Result<()> {
 			async { drop( no_lambda_left.await ) } ,
 		) );
 		// From here on a new version can go live, because lambdas can use the host.
-		let releasing = engine.start()?;
-		jobs.begin();
+		let releasing = if alone.is_none() {
+			jobs.begin();
+			Some( engine.start()? )
+		} else {
+			None
+		};
 		let ( at_once , first ) = ( Arc::clone( &sandboxes ) , Arc::clone( &jobs ) );
 		let server = Server::new( settings , dispatcher , connection_key , files , apps );
-		Arc::new( server.with_engine( Arc::clone( &engine ) ) )
+		Arc::new( server.with_engine( Arc::clone( &engine ) ).with_backups( for_reports ) )
 			.serve( listener , stopped( stop , move || first.stop() , move || at_once.stop() ) )
 			.await;
 		// Lambdas can use the host until the last call has ended. Jobs have longer for that than

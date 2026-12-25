@@ -42,14 +42,14 @@ enum Trouble {
 
 /// Where the backups go, and what docker/backup.sh does.
 #[ derive( Default ) ]
-struct Place {
-	files: BTreeMap<String , Vec<u8>> ,
+pub( super ) struct Place {
+	pub files: BTreeMap<String , Vec<u8>> ,
 	/// How many things were done.
 	steps: usize ,
 	/// What goes wrong at which of them.
 	trouble: Option<( usize , Trouble )> ,
 	/// The names in the order in which they came.
-	sent: Vec<String> ,
+	pub sent: Vec<String> ,
 }
 
 fn md5( bytes: &[ u8 ] ) -> String {
@@ -68,7 +68,7 @@ impl Place {
 	}
 
 	/// Goes on until there is nothing to do, or something went wrong.
-	fn run( &mut self , backups: &Backups ) -> Result<() , String> {
+	pub fn run( &mut self , backups: &Backups ) -> Result<() , String> {
 		loop {
 			let next = backups.next().unwrap();
 			let trouble = self.trouble.filter( |( at , _ )| *at == self.steps ).map( |( _ , what )| what );
@@ -133,12 +133,12 @@ impl Place {
 		backups.done( name , &self.stat( name ) ).unwrap()
 	}
 
-	fn nights( &self ) -> Vec<String> {
+	pub fn nights( &self ) -> Vec<String> {
 		self.files.keys().filter( |name| name.starts_with( "nightly/" ) ).cloned().collect()
 	}
 
 	/// Opens one backup as only the owner can, and checks everything that it lists.
-	fn open( &self , name: &str , key: &BoxKey ) -> Opened {
+	pub fn open( &self , name: &str , key: &BoxKey ) -> Opened {
 		let opened = Opened::read( &open( &self.files[ name ] , key , SealedKind::Nightly ) );
 		self.check( name , &opened.list , key );
 		opened
@@ -178,7 +178,7 @@ fn open( sealed: &[ u8 ] , key: &BoxKey , kind: SealedKind ) -> Vec<u8> {
 type At = ( String , Vec<u8> );
 
 /// What is in the file of a night.
-struct Opened {
+pub( super ) struct Opened {
 	list: List ,
 	texts: HashMap<String , String> ,
 	/// The places of the records of each database, by the bucket.
@@ -227,7 +227,7 @@ fn places( mut records: &[ u8 ] ) -> HashSet<At> {
 	found
 }
 
-fn save_keys( host: &Host ) -> Saved {
+pub( super ) fn save_keys( host: &Host ) -> Saved {
 	let saved = Saved::new( host.key.clone() );
 	host.backups.new_keys( saved.public() ).unwrap();
 	assert!( !host.backups.confirm( "WRONG" ).unwrap() );
@@ -237,7 +237,7 @@ fn save_keys( host: &Host ) -> Saved {
 }
 
 /// A host with a doc that has files, and keys that the owner saved.
-fn started() -> ( Host , Saved ) {
+pub( super ) fn started() -> ( Host , Saved ) {
 	let host =
 		Host::start_with( Setup::Pretended , |settings| settings.backups.to = "drive".to_owned() );
 	host.people.add_test_member( Uuid( [ 1; 16 ] ) , host.instance );
@@ -252,7 +252,7 @@ fn started() -> ( Host , Saved ) {
 	( host , saved )
 }
 
-fn ask( host: &Host , verb: &str , input: &Value ) -> Value {
+pub( super ) fn ask( host: &Host , verb: &str , input: &Value ) -> Value {
 	let body = json!( { "verb": verb , "input": input } ).to_string();
 	let headers = [ ( "Content-Type" , "application/json" ) , LAMBDA ];
 	let mut answer =
@@ -261,7 +261,7 @@ fn ask( host: &Host , verb: &str , input: &Value ) -> Value {
 	answer[ "result" ].take()
 }
 
-fn attach( host: &Host , name: &str , bytes: &[ u8 ] ) -> String {
+pub( super ) fn attach( host: &Host , name: &str , bytes: &[ u8 ] ) -> String {
 	let about =
 		json!( { "collection": "cards" , "doc": "a" , "name": name , "type": "text/plain" } );
 	let about = URL_SAFE_NO_PAD.encode( about.to_string() );
@@ -270,7 +270,7 @@ fn attach( host: &Host , name: &str , bytes: &[ u8 ] ) -> String {
 	answer.envelope()[ "result" ][ "id" ].as_str().unwrap().to_owned()
 }
 
-fn later( host: &Host , hours: i64 ) {
+pub( super ) fn later( host: &Host , hours: i64 ) {
 	*host.backups.later.lock().unwrap() += SignedDuration::from_hours( hours );
 }
 

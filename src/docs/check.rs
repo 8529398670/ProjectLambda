@@ -1,0 +1,190 @@
+//! Checks every doc of an instance, as the test of a restore does it: the host opens what it can
+//! read, and of anything else it checks who signed it.
+
+use std::collections::HashMap;
+
+use anyhow::{ Context as _ , Result , ensure };
+use base64::Engine as _;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+
+use super::copies::Kept;
+use super::permits::signer_of;
+use super::{ AT_ONCE , Meta , doc_key , doc_place , parse_body };
+use crate::actions::{ self , Action , Part };
+use crate::encryption::{ DocChange , DocNote , SignPublicKey , Statement , Uuid , open_body };
+use crate::people::Instance;
+use crate::store::{ ACTION_PARTS , ACTIONS , Bucket , COPIES , DOC_META , Tx };
+
+/// The public keys of accounts, by the account and the number of the key.
+pub( crate ) type Signers = HashMap<( Uuid , u64 ) , SignPublicKey>;
+
+/// What was found.
+#[ derive( Clone , Debug , Default , PartialEq , Eq ) ]
+pub( crate ) struct Found {
+	pub docs: u64 ,
+	pub copies: u64 ,
+	pub notes: u64 ,
+	/// Those that were signed with a key of which the host has no public half any more.
+	pub unknown: u64 ,
+	/// What is wrong, by what it is about.
+	pub wrong: Vec<String> ,
+}
+
+struct Checker<'a> {
+	tx: &'a Tx ,
+	instance: &'a Instance ,
+	signers: &'a Signers ,
+	found: Found ,
+}
+
+/// Whether a signature could be checked.
+enum Signed {
+	Right ,
+	Unknown ,
+}
+
+pub( crate ) fn check_all( tx: &Tx , instance: &Instance , signers: &Signers ) -> Result<Found> {
+	let mut checker = Checker { tx , instance , signers , found: Found::default() };
+	checker.each::<Meta>( DOC_META , |own , place , meta| {
+		own.found.docs += 1;
+		let ( collection , doc ) = read_place( place )?;
+		let body = tx.body( &doc_place( collection , doc ) )?;
+		match body {
+			None if meta.is_gone_for_good() => Ok( Signed::Right ) ,
+			body => own.state( collection , doc , meta , &body.context( "it has no body" )? ) ,
+		}
+	} )?;
+	checker.each::<Kept>( COPIES , |own , place , kept| {
+		own.found.copies += 1;
+		let ( collection , doc ) = read_place( place )?;
+		let body = tx.old_body( place )?.context( "it has no body" )?;
+		own.state( collection , doc , &kept.meta , &body )
+	} )?;
+	checker.each::<Part>( ACTION_PARTS , |own , place , part| {
+		own.found.notes += 1;
+		own.note( place , part )
+	} )?;
+	Ok( checker.found )
+}
+
+fn read_place( place: &[ u8 ] ) -> Result<( Uuid , Uuid )> {
+	ensure!( place.len() >= 32 , "it is in no place for docs" );
+	Ok( ( Uuid::from_slice( &place[ ..16 ] )? , Uuid::from_slice( &place[ 16..32 ] )? ) )
+}
+
+impl Checker<'_> {
+	/// Goes through a bucket. A record that does not open was found before.
+	fn each<T: serde::de::DeserializeOwned>(
+		&mut self ,
+		bucket: Bucket ,
+		check: impl Fn( &mut Self , &[ u8 ] , &T ) -> Result<Signed> ,
+	) -> Result<()> {
+		let mut after = None::<Vec<u8>>;
+		loop {
+			let places = self.tx.places( bucket , &[] , after.as_deref() , AT_ONCE )?;
+			for place in &places {
+				let checked = self
+					.tx
+					.get::<T>( bucket , place )
+					.and_then( |record| check( self , place , &record.context( "it is gone" )? ) );
+				match checked {
+					Ok( Signed::Right ) => {}
+					Ok( Signed::Unknown ) => self.found.unknown += 1 ,
+					Err( error ) => {
+						let name = place
+							.iter()
+							.map( |byte| format!( "{byte:02x}" ) )
+							.collect::<String>();
+						self.found.wrong.push( format!( "{} {name}: {error:#}" , bucket.name() ) );
+					}
+				}
+			}
+			if places.len() < AT_ONCE {
+				return Ok( () );
+			}
+			after = places.last().cloned();
+		}
+	}
+
+	/// One state of a doc, now or earlier.
+	fn state( &self , collection: Uuid , doc: Uuid , meta: &Meta , body: &[ u8 ] ) -> Result<Signed> {
+		let Some( sealed ) = &meta.sealed else {
+			let key = doc_key( self.instance , doc , meta )?;
+			let body = open_body( &key , doc , meta.revision , body ).context( "its body" )?;
+			return parse_body( &body ).map( |_| Signed::Right );
+		};
+		let ( key , files_keys ) = (
+			URL_SAFE_NO_PAD.decode( &meta.key )? ,
+			URL_SAFE_NO_PAD.decode( meta.files_keys.as_deref().unwrap_or_default() )? ,
+		);
+		let statement = Statement::doc_change( &DocChange {
+			instance: self.instance.id ,
+			collection ,
+			doc ,
+			account: meta.owner ,
+			revision: meta.revision ,
+			deleted: meta.says_deleted() ,
+			action: meta.action ,
+			key_number: sealed.key_number ,
+			key: &key ,
+			body ,
+			files_keys: &files_keys ,
+			id: &meta.id ,
+		} );
+		self.signature(
+			meta.owner ,
+			sealed.key_number ,
+			sealed.permit ,
+			&statement ,
+			&sealed.signature ,
+		)
+	}
+
+	fn note( &self , place: &[ u8 ] , part: &Part ) -> Result<Signed> {
+		let action = Uuid::from_slice( place.get( ..16 ).context( "it is in no place for parts" )? )?;
+		let number = u64::from_be_bytes( place[ 16.. ].try_into()? );
+		let actions::Kept::Sealed( note ) = actions::note( self.tx , action , number )? else {
+			return Ok( Signed::Right );
+		};
+		let own: Action =
+			self.tx.get( ACTIONS , action.as_bytes() )?.context( "its action is gone" )?;
+		let raw = URL_SAFE_NO_PAD.decode( &note.note )?;
+		let statement = Statement::doc_undo( &DocNote {
+			instance: self.instance.id ,
+			collection: part.collection ,
+			doc: part.subject.id() ,
+			account: own.account ,
+			revision: part.revision ,
+			action: part.action ,
+			key_number: note.key_number ,
+			note: &raw ,
+		} );
+		self.signature( own.account , note.key_number , note.permit , &statement , &note.signature )
+	}
+
+	fn signature(
+		&self ,
+		account: Uuid ,
+		number: u64 ,
+		permit: Option<Uuid> ,
+		statement: &Statement ,
+		signature: &str ,
+	) -> Result<Signed> {
+		let signature = URL_SAFE_NO_PAD.decode( signature )?;
+		let Some( permit ) = permit else {
+			let Some( signer ) = self.signers.get( &( account , number ) ) else {
+				return Ok( Signed::Unknown );
+			};
+			signer.check( statement , &signature )?;
+			return Ok( Signed::Right );
+		};
+		// The lambda signed it, and the account what that lambda may do.
+		let ( signer , of_account ) = signer_of( self.tx , permit )?;
+		signer.check( statement , &signature )?;
+		let Some( account ) = self.signers.get( &( account , of_account.number ) ) else {
+			return Ok( Signed::Unknown );
+		};
+		account.check( &Statement::lambda_permit( &of_account.text ) , &of_account.signature )?;
+		Ok( Signed::Right )
+	}
+}

@@ -69,7 +69,8 @@ export class Client {
 
 	// setUp finishes the setup of a host as its owner, who gets a recovery key too.
 	async setUp( name , instance ) {
-		const owner = await this.Owner.prepare( Crypt.random( 32 ) );
+		this.recovery = Crypt.random( 32 );
+		const owner = await this.Owner.prepare( this.recovery );
 		return this.send( "setup.finish" , { name , instance , owner } );
 	}
 

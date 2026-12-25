@@ -7,7 +7,7 @@ mod tests;
 mod tree;
 mod watch;
 
-pub( crate ) use git::{ MOST_FILES , bundle , histories };
+pub( crate ) use git::{ MOST_FILES , bundle , histories , unbundle };
 pub( crate ) use snapshot::SETTINGS;
 pub use snapshot::{ Snapshot , Snapshots };
 pub( crate ) use tree::{ Work , work };

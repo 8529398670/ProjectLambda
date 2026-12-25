@@ -17,7 +17,7 @@ use crate::encryption::{ BoxPublicKey , SignPublicKey , Statement , Uuid };
 use crate::json::Json;
 use crate::store::{ ACCOUNT_KEYS , HOLDERS , OWNER_LISTS , Tx };
 use crate::wire::Failure;
-use list::{ HolderKind , List , Version };
+use list::{ HolderKind , List , Version , Wrong };
 pub use save::{ AccountKeys , Change };
 pub( crate ) use save::{ LONGEST_APP_KEYS , LONGEST_KEY , read_id , read_sealed };
 
@@ -177,17 +177,40 @@ pub fn has_list( tx: &Tx ) -> Result<bool> {
 	Ok( newest( tx )?.is_some() )
 }
 
+/// Checks that each version follows from the one before, and gives every key that the owner had.
+///
+/// # Errors
+///
+/// If one does not, and those of the disk.
+pub( crate ) fn check_lists( tx: &Tx ) -> Result<Vec<SignPublicKey>> {
+	let ( mut before , mut signers ) = ( None::<Version> , Vec::new() );
+	for ( _ , version ) in tx.all::<Version>( OWNER_LISTS )? {
+		let checked = List::read( &version.text ).and_then( |list| {
+			let signature =
+				URL_SAFE_NO_PAD.decode( &version.signature ).map_err( |_| Wrong::Signature )?;
+			list.follows( before.as_ref() , &version.text , &signature )?;
+			list.signer()
+		} );
+		let place = before.as_ref().map_or( 0 , |_| signers.len() ) + 1;
+		let signer = checked
+			.map_err( |_| anyhow::anyhow!( "version {place} of the owner's list is not right" ) )?;
+		signers.push( signer );
+		before = Some( version );
+	}
+	Ok( signers )
+}
+
 /// The newest version, if there is any.
 fn newest( tx: &Tx ) -> Result<Option<Version>> {
 	Ok( tx.all( OWNER_LISTS )?.pop().map( |( _ , version )| version ) )
 }
 
 /// Where the key of an account with this number is.
-fn place_of( account: Uuid , number: u64 ) -> Vec<u8> {
+pub( crate ) fn place_of( account: Uuid , number: u64 ) -> Vec<u8> {
 	[ account.as_bytes() , &number.to_be_bytes() ].concat()
 }
 
-fn read_place( place: &[ u8 ] ) -> Result<( Uuid , u64 )> {
+pub( crate ) fn read_place( place: &[ u8 ] ) -> Result<( Uuid , u64 )> {
 	let ( account , number ) = place.split_at_checked( 16 ).context( "the place of an account key" )?;
 	Ok( ( Uuid::from_slice( account )? , u64::from_be_bytes( number.try_into()? ) ) )
 }

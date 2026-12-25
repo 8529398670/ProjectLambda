@@ -6,22 +6,23 @@
 # gets less than a live one, so that the machine's other work goes on: 3 GB and 2
 # processors.
 #
-# It has five parts, and does those that are named, or all:
+# It has six parts, and does those that are named, or all:
 #   machines     the runner by itself
 #   builds       the runner with builds of images, which need no other site
 #   host         the host's own tests of lambdas, with the runner
 #   containers   both real containers together
 #   images       the same, with real builds of images over the network
+#   deploy       the scripts in docker/, with containers and data of their own
 set -euo pipefail
 cd "$( dirname "${BASH_SOURCE[0]}" )/.."
 source docker/lib.sh
 
 [ -c /dev/kvm ] || fail "this machine has no /dev/kvm"
-parts=" ${*:-machines builds host containers images} "
+parts=" ${*:-machines builds host containers images deploy} "
 for part in $parts; do
 	case "$part" in
-		machines | builds | host | containers | images) ;;
-		*) fail "there is no part $part. The parts are machines, builds, host, containers and images" ;;
+		machines | builds | host | containers | images | deploy) ;;
+		*) fail "there is no part $part. The parts are machines, builds, host, containers, images and deploy" ;;
 	esac
 done
 has() {
@@ -63,8 +64,10 @@ if has containers || has images; then
 fi
 [ -z "$building" ] || wait "$building"
 
-start_runner "$name" "$name:runner" "$folder/data" 3000000000 2
-wait_until_healthy "$name"
+if [ "$parts" != " deploy " ]; then
+	start_runner "$name" "$name:runner" "$folder/data" 3000000000 2
+	wait_until_healthy "$name"
+fi
 failed=0
 
 # Runs the runner's own tests, all or a part of them.
@@ -164,3 +167,8 @@ try_both() { # <file>
 ! has host || try_host
 ! has containers || try_both tests/container.py
 ! has images || try_both tests/images.py
+if has deploy; then
+	# It has a runner of its own, and the machine has other work.
+	docker rm --force "$name" >/dev/null 2>&1 || true
+	python3 tests/deploy.py "$folder/deploy"
+fi

@@ -9,6 +9,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 
 use super::{ App , Apps , paths };
+use crate::backup::{ FromBackup , restored };
 use crate::collections::Collection;
 use crate::docs::paths::Path;
 use crate::encryption::Uuid;
@@ -202,6 +203,7 @@ impl Apps {
 		if app.instances.first() != Some( &instance.id ) {
 			base += &format!( "/~{}" , instance.short_name );
 		}
+		let from_backup = self.people.database().view( restored )?;
 		let secret = self.people.page_file_secret( signed_in.session , page.id , page.version );
 		Ok( Json::object( [
 			(
@@ -229,6 +231,8 @@ impl Apps {
 			( "collections" , collections_of( &page , &instance , account )? ) ,
 			( "repo" , page.repo.as_str().into() ) ,
 			( "lambdas" , self.lambdas_of( &page , &instance ) ) ,
+			// So that the shell knows why docs can be older than those that it had.
+			( "restored" , from_backup.map( FromBackup::to_json ).into() ) ,
 		] ) )
 	}
 

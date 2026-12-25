@@ -202,6 +202,8 @@ const Shell = {
 			Setup.showKeys();
 			return false;
 		}
+		if ( me.restored && !await Device.allow( me.restored ) ) throw new HostError( 409 , Page.refused().error );
+		if ( isLate() ) return false;
 		this.showBar( me.name , "" );
 		return true;
 	},

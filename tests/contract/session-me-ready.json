@@ -14,6 +14,7 @@
       "role": "owner",
       "setup_done": true,
       "needs_keys": true,
+      "restored": null,
       "csrf": "*",
       "look": {
         "theme": "",

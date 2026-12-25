@@ -1,5 +1,6 @@
 //! The docs of the collections: reading them, changing them, and who may do that.
 
+pub( crate ) mod check;
 mod copies;
 mod fields;
 mod history;
@@ -24,7 +25,7 @@ pub( crate ) use holder::{ FilesKeys , Holder };
 pub( crate ) use past::moment_of;
 pub( crate ) use permits::release;
 pub( crate ) use sealed::read_bytes;
-pub( crate ) use trash::{ Due , read_cursor , show_gone , write_cursor };
+pub( crate ) use trash::{ Due , Lost , read_cursor , show_gone , write_cursor };
 
 use std::path::PathBuf;
 use std::sync::{ Arc , OnceLock };

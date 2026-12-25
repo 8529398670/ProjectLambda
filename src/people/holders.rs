@@ -6,10 +6,11 @@ use super::device::Device;
 use super::links::{ OpensDocs , bad_link , end_links_with_docs };
 use super::sessions::{ Entry , Session , Way , end_session , still_signed_in };
 use super::{ Account , People , SignedText , find_owner , read_person };
-use crate::encryption::Uuid;
+use crate::docs::check::Signers;
+use crate::encryption::{ SignPublicKey , Statement , Uuid };
 use crate::json::Json;
-use crate::owner::{ self , Change , LONGEST_KEY , SignIn , read_id , read_sealed };
-use crate::store::{ ACCOUNTS , SESSIONS , WriteTx };
+use crate::owner::{ self , AccountKeys , Change , LONGEST_KEY , SignIn , read_id , read_sealed };
+use crate::store::{ ACCOUNT_PUBLIC , ACCOUNTS , SESSIONS , Tx , WriteTx };
 use crate::wire::{ Call , Failure , Input , SignedIn };
 
 impl OpensDocs {
@@ -93,6 +94,33 @@ impl People {
 	}
 }
 
+/// Gives every public key that an account signs with. The owner signed each, with one of `owners`.
+pub( crate ) fn signers(
+	tx: &Tx ,
+	owners: &[ SignPublicKey ] ,
+	mut wrong: impl FnMut( String ) ,
+) -> Result<Signers> {
+	let mut signers = Signers::new();
+	for ( place , public ) in tx.all::<SignedText>( ACCOUNT_PUBLIC )? {
+		let ( account , number ) = owner::read_place( &place )?;
+		let read = || -> Result<_> {
+			let signature = URL_SAFE_NO_PAD.decode( &public.signature )?;
+			let statement = Statement::account_public( &public.text );
+			let is_signed =
+				owners.iter().any( |owner| owner.check( &statement , &signature ).is_ok() );
+			anyhow::ensure!( is_signed , "the owner did not sign them" );
+			Ok( AccountKeys::read( &public.text )?.sign )
+		};
+		match read() {
+			Ok( signer ) => drop( signers.insert( ( account , number ) , signer ) ) ,
+			Err( error ) => {
+				wrong( format!( "the keys {number} of the account {account}: {error:#}" ) )
+			}
+		}
+	}
+	Ok( signers )
+}
+
 fn not_the_owner() -> Failure {
 	Failure::not_allowed( "Only the owner can do that." )
 }
@@ -120,6 +148,9 @@ pub( super ) fn save_owner(
 		account.public =
 			Some( SignedText { text: text.to_owned() , signature: signature.to_owned() } );
 		tx.put( ACCOUNTS , id.as_bytes() , &account )?;
+		// Docs that were signed with older keys can still be checked with these.
+		let number = AccountKeys::read( text )?.number;
+		tx.put( ACCOUNT_PUBLIC , &owner::place_of( id , number ) , &account.public )?;
 		Ok( true )
 	};
 	if change.save( tx , own , is_device , put_public )? {

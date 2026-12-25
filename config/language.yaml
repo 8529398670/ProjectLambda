@@ -214,9 +214,22 @@ backups:
   waiting: "{waiting} files wait to be sent."
   asked: "The machine asked last {time} if there is something to send."
   never_asked: The machine did not ask yet if there is something to send. A timer runs docker/backup.sh there.
+  test: Test
+  test_none: "No other machine tests them yet. Set restore_test.machine in config.yaml, and run scripts/restore-test.sh install there."
+  test_waiting: "{machine} tests them. It did not report yet."
+  test_good: "{machine} put back the newest one {time}, and all of it was right. That took {minutes} min."
+  test_bad: "{machine} tried the newest one {time}, and it was not right. {problem}"
+  restored: "This host was put back from a backup {at}. It showed how everything was {moment}."
   start: Back up now
   started: It starts within a few minutes.
   wanted: One is made within a few minutes.
+
+restored:
+  heading: The host was restored
+  text: "The host was put back from a backup on {at}, and is as it was on {moment}. What was saved after that is not there any more. If nobody restored it, choose No and ask the owner."
+  yes: Go on
+  no: "No"
+  refused: The host was put back from a backup, and you did not want to go on with that. Load the page again to be asked again.
 
 not_set_up:
   heading: Not set up yet
@@ -386,6 +399,10 @@ attention:
   keys: The keys that open backups are not saved
   release: "{name} did not go live"
   repo: "The repo {name} cannot be used"
+  restore_test_failed: The newest backup is not good
+  restore_test_late: No backup was tested for a while
+  restore_test_machine: No other machine tests the backups
+  restore_test_slow: Testing a backup takes too long
   secret: "{name} needs a secret that is not there"
   slow: "{name} is slow, and something would help"
 

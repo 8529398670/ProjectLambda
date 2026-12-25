@@ -11,6 +11,7 @@ mod keep;
 pub mod keys;
 pub( crate ) mod moment;
 mod outgoing;
+pub mod report;
 #[ cfg( test ) ]
 mod tests;
 
@@ -31,15 +32,16 @@ use self::early::Early;
 use self::keys::{ Known , Public };
 use self::moment::Moment;
 use self::outgoing::{ Outgoing , Read };
+use self::report::Report;
 use crate::attached;
-use crate::config::Backups as Settings;
+use crate::config::{ Backups as Settings , RestoreTest };
 use crate::encryption::{ FileSealer , SealedKind , Sum , Uuid , sealed_size , short_hash };
 use crate::json::Json;
 use crate::log;
 use crate::people::{ Instance , People };
 use crate::store::{
-	ACCOUNT_KEYS , ACCOUNTS , BACKUP_FILES , BACKUPS , Bucket , Database , GONE_EARLY , HOLDERS ,
-	HOST_FILE , OWNER_LISTS , Tx , WriteTx , private_folder ,
+	ACCOUNT_KEYS , ACCOUNT_PUBLIC , ACCOUNTS , BACKUP_FILES , BACKUPS , Bucket , Database , GONE_EARLY ,
+	HOLDERS , HOST_FILE , OWNER_LISTS , Tx , WriteTx , private_folder ,
 };
 
 /// How long the host remembers what it found to send.
@@ -58,9 +60,16 @@ const AT_ONCE: usize = 256 * 1024;
 const BACKUP: u8 = 0;
 const LISTED: u8 = 1;
 const REST: &[ u8 ] = &[ 2 ];
+/// What says that all of the data comes from a backup, and what the restore test found last.
+const RESTORED: &[ u8 ] = &[ 3 ];
+const TESTED: &[ u8 ] = &[ 4 ];
+
+/// How much later than usual a report of the restore test can come. That machine can be asleep.
+const TEST_SLACK: Duration = Duration::from_secs( 3 * 24 * 60 * 60 );
 
 /// The records that say which devices may open what.
-const ACCESS: [ Bucket; 4 ] = [ OWNER_LISTS , HOLDERS , ACCOUNT_KEYS , ACCOUNTS ];
+pub( crate ) const ACCESS: [ Bucket; 5 ] =
+	[ OWNER_LISTS , HOLDERS , ACCOUNT_KEYS , ACCOUNT_PUBLIC , ACCOUNTS ];
 
 /// What a file at the place of the backups is.
 #[ derive( Clone , Debug , PartialEq , Eq , Hash , Serialize , Deserialize ) ]
@@ -80,7 +89,7 @@ pub enum What {
 
 impl What {
 	/// Where the host has it, if it is a file there.
-	fn path( &self , data_dir: &Path ) -> Option<PathBuf> {
+	pub( crate ) fn path( &self , data_dir: &Path ) -> Option<PathBuf> {
 		match self {
 			Self::File { instance , id } => {
 				Some( attached::folder_of( data_dir , *instance ).join( id.to_string() ) )
@@ -138,6 +147,87 @@ struct Rest {
 	access: u64 ,
 	/// Stands for the records about access that it had.
 	owner: String ,
+}
+
+/// That the data was put back from a backup.
+#[ derive( Clone , Copy , Debug , PartialEq , Eq , Serialize , Deserialize ) ]
+pub struct FromBackup {
+	/// Another one for each time.
+	pub id: Uuid ,
+	/// When that was, and the moment that the backup shows.
+	pub at: Timestamp ,
+	pub moment: Timestamp ,
+}
+
+impl FromBackup {
+	pub( crate ) fn to_json( self ) -> Json {
+		Json::object( [
+			( "id" , self.id.into() ) ,
+			( "at" , self.at.into() ) ,
+			( "moment" , self.moment.into() ) ,
+		] )
+	}
+}
+
+/// # Errors
+///
+/// Those of the disk.
+pub( crate ) fn restored( tx: &Tx ) -> Result<Option<FromBackup>> {
+	tx.get( BACKUPS , RESTORED )
+}
+
+/// The number of the last file about access that the host knows.
+pub( crate ) fn last_access( tx: &Tx ) -> Result<u64> {
+	Ok( tx.get::<Rest>( BACKUPS , REST )?.unwrap_or_default().access )
+}
+
+/// How each file has to be that the host has on its disk, as it was when it was sent.
+pub( crate ) fn sums( tx: &Tx ) -> Result<HashMap<What , String>> {
+	let all = tx.all::<Sent>( BACKUP_FILES )?.into_iter().map( |( _ , sent )| sent );
+	Ok( all.filter( |sent| !sent.hash.is_empty() ).map( |sent| ( sent.what , sent.hash ) ).collect() )
+}
+
+/// Has a host that was put back know what is at the place of the backups: the backup that it came
+/// from, and what it did not know of yet at that moment.
+pub( crate ) fn take_over(
+	folder: &Path ,
+	keys: &crate::encryption::HostKeys ,
+	name: &str ,
+	list: &moment::List ,
+	( size , md5 ): ( u64 , String ) ,
+	access: Vec<( String , Sent )> ,
+) -> Result<()> {
+	let now = Timestamp::now();
+	Database::open_host( folder , keys )?.update( |tx| {
+		let last = access.iter().map( |( _ , sent )| match sent.what {
+			What::Access( number ) => number ,
+			_ => 0 ,
+		} );
+		let rest = Rest { access: last.max().unwrap_or( last_access( tx )? ) , owner: String::new() };
+		tx.put( BACKUPS , REST , &rest )?;
+		let restored = FromBackup { id: Uuid::random() , at: now , moment: list.at };
+		tx.put( BACKUPS , RESTORED , &restored )?;
+		for ( name , sent ) in
+			list.files.iter().chain( access.iter().map( |( name , sent )| ( name , sent ) ) )
+		{
+			put_file( tx , name , sent )?;
+		}
+		// Without keys there is nothing that it could be sealed to.
+		let Some( current ) = keys::current( tx )? else { return Ok( () ) };
+		let ( what , key ) = ( What::Nightly( list.backup ) , Some( current.id ) );
+		let own = Sent { what , at: list.at , is_there: true , size , md5 , hash: String::new() , key };
+		put_file( tx , name , &own )?;
+		let backup = Backup {
+			at: list.at ,
+			name: name.to_owned() ,
+			key: current.id ,
+			files: list.files.len() as u64 ,
+			size: size + list.files.values().map( |sent| sent.size ).sum::<u64>() ,
+		};
+		tx.put( BACKUPS , &backup_place( BACKUP , list.backup ) , &backup )?;
+		let names: Vec<_> = list.files.keys().collect();
+		tx.put( BACKUPS , &backup_place( LISTED , list.backup ) , &names )
+	} )
 }
 
 /// What docker/backup.sh has to do.
@@ -228,6 +318,7 @@ pub struct Backups {
 	data_dir: PathBuf ,
 	config_file: PathBuf ,
 	settings: Settings ,
+	test: RestoreTest ,
 	zone: TimeZone ,
 	started: Timestamp ,
 	/// Held as long as it is decided what comes next.
@@ -248,6 +339,20 @@ pub enum Needs {
 	Place ,
 	/// The newest one is too old, with the reason if one is known.
 	Late( Option<String> ) ,
+}
+
+/// What the restore test has to say to the owner.
+#[ derive( Clone , Debug , PartialEq , Eq ) ]
+pub enum TestNeeds {
+	Nothing ,
+	/// No machine does it.
+	Machine ,
+	/// The last one says that the backup is not good.
+	Failed( String ) ,
+	/// It works, but took longer than it may.
+	Slow ,
+	/// None came for a while.
+	Late ,
 }
 
 fn lock<T>( one: &Mutex<T> ) -> MutexGuard<'_ , T> {
@@ -286,6 +391,7 @@ impl Backups {
 		data_dir: PathBuf ,
 		config_file: PathBuf ,
 		settings: Settings ,
+		test: RestoreTest ,
 	) -> Result<Arc<Self>> {
 		let mut state = State::default();
 		people.database().view( |tx| {
@@ -300,6 +406,7 @@ impl Backups {
 			data_dir ,
 			config_file ,
 			settings ,
+			test ,
 			zone: TimeZone::system() ,
 			started: Timestamp::now() ,
 			turn: Mutex::default() ,
@@ -945,6 +1052,45 @@ impl Backups {
 		Ok( Needs::Late( state.problem.as_ref().map( |( _ , problem )| problem.clone() ) ) )
 	}
 
+	/// Takes what the restore test says.
+	///
+	/// # Errors
+	///
+	/// If it is not from there, or an old one.
+	pub fn tested( &self , text: &[ u8 ] ) -> Result<()> {
+		self.database().update( |tx| {
+			let all = keys::current( tx )?.into_iter().chain( keys::known( tx )? );
+			let checkers =
+				all.map( |known| known.public.checker() ).collect::<Result<Vec<_>>>()?;
+			let last: Option<Report> = tx.get( BACKUPS , TESTED )?;
+			let report = Report::read( text , &checkers , last.map( |last| last.at ) , self.now() )?;
+			tx.put( BACKUPS , TESTED , &report )
+		} )
+	}
+
+	/// What the owner has to do about the restore test. Without backups there is nothing to test.
+	///
+	/// # Errors
+	///
+	/// Those of the disk.
+	pub fn test_needs( &self ) -> Result<TestNeeds> {
+		let oldest = lock( &self.state ).backups.first().map( |( _ , backup )| backup.at );
+		let Some( oldest ) = oldest else { return Ok( TestNeeds::Nothing ) };
+		if self.test.machine.is_empty() {
+			return Ok( TestNeeds::Machine );
+		}
+		let last: Option<Report> = self.database().view( |tx| tx.get( BACKUPS , TESTED ) )?;
+		let since = last.as_ref().map_or( oldest.max( self.started ) , |last| last.at );
+		if since + self.test.every + TEST_SLACK < self.now() {
+			return Ok( TestNeeds::Late );
+		}
+		Ok( match last {
+			Some( Report { problem: Some( problem ) , .. } ) => TestNeeds::Failed( problem ) ,
+			Some( last ) if last.seconds > self.test.longest.as_secs() => TestNeeds::Slow ,
+			_ => TestNeeds::Nothing ,
+		} )
+	}
+
 	/// Everything for the screen.
 	///
 	/// # Errors
@@ -954,6 +1100,16 @@ impl Backups {
 		let ( current , offered , known ) = self
 			.database()
 			.view( |tx| Ok( ( keys::current( tx )? , keys::offered( tx )? , keys::known( tx )? ) ) )?;
+		let ( tested , restored ) = self
+			.database()
+			.view( |tx| Ok( ( tx.get::<Report>( BACKUPS , TESTED )? , restored( tx )? ) ) )?;
+		let tested = tested.map( |report| {
+			Json::object( [
+				( "at" , report.at.into() ) ,
+				( "minutes" , report.seconds.div_ceil( 60 ).into() ) ,
+				( "problem" , report.problem.into() ) ,
+			] )
+		} );
 		let state = lock( &self.state );
 		let times: Vec<_> = state.backups.iter().map( |( id , backup )| ( *id , backup.at ) ).collect();
 		let older = known.iter().filter_map( |known| {
@@ -982,6 +1138,9 @@ impl Backups {
 			( "older_keys" , Json::List( older.collect() ) ) ,
 			( "is_wanted" , state.is_wanted.into() ) ,
 			( "asked_at" , state.asked.into() ) ,
+			( "test_machine" , self.test.machine.as_str().into() ) ,
+			( "tested" , tested.into() ) ,
+			( "restored" , restored.map( |restored| restored.to_json() ).into() ) ,
 			( "waiting" , ( state.queue.len() as u64 ).into() ) ,
 			( "bytes" , bytes.into() ) ,
 			( "problem" , state.problem.as_ref().map( |( _ , problem )| problem.clone() ).into() ) ,

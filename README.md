@@ -6,7 +6,7 @@ A self-hosted serverless host. It holds the parts every app shares (sign-in, ses
 
 Pages and lambdas come from Git repos, or from folders during development. `docker/host.sh add-repo <name> <address>` adds one, and from then on each new commit on its main branch goes live by itself once its lambdas pass their checks. `docker/host.sh releases` shows how far everything is, and `docker/host.sh add-app - < app.yaml` adds an app that uses them. The owner can do the same in the browser, in the settings of the host.
 
-Backups go to any place that [rclone](https://rclone.org) on the machine knows, such as Google Drive. `docker/host.sh save-keys` prints the keys that open them, which only the owner keeps, and `backups.to` in `config/config.yaml` says where they go. `docker/run.sh` sets up a timer that sends them.
+Backups go to any place that [rclone](https://rclone.org) on the machine knows, such as Google Drive. `docker/host.sh save-keys` prints the keys that open them, which only the owner keeps, and `backups.to` in `config/config.yaml` says where they go. `docker/run.sh` sets up a timer that sends them. `docker/restore.sh <place> < saved-keys` puts the whole host back in an empty checkout. `scripts/restore-test.sh install <ssh name>` has another machine do that each week and look at all of it, and the host says so when that fails or stops.
 
 `skill/host-app/` is a skill for Claude that builds such apps, and `scripts/skill.sh` links it into the skills folder of this machine. The example in it is a small repo with a page and the same lambda in Rust, Go, Python and JavaScript.
 

@@ -10,13 +10,13 @@ use std::sync::{ Arc , Mutex , MutexGuard , PoisonError , RwLock , TryLockError 
 use std::thread;
 use std::time::{ Duration , Instant };
 
-use anyhow::{ Context as _ , Result , anyhow };
+use anyhow::{ Context as _ , Result , anyhow , ensure };
 use redb::{
 	DatabaseError , ReadTransaction , ReadableDatabase as _ , ReadableTable , TableDefinition ,
 	WriteTransaction ,
 };
 use serde::Serialize;
-use serde::de::DeserializeOwned;
+use serde::de::{ DeserializeOwned , IgnoredAny };
 
 use crate::encryption::{ HostKeys , InstanceKeys , RecordKey , Uuid , open_record , seal_record };
 use crate::room::{ Asker , Turn , Turns };
@@ -45,6 +45,8 @@ pub const OWNER_LISTS: Bucket = Bucket( "owner_lists" );
 pub const HOLDERS: Bucket = Bucket( "holders" );
 /// By the account and the number of its key.
 pub const ACCOUNT_KEYS: Bucket = Bucket( "account_keys" );
+/// The public halves of these keys, with the owner's signature, by the same.
+pub const ACCOUNT_PUBLIC: Bucket = Bucket( "account_public" );
 /// What browsers at an app's own address open docs with, sealed, by their session.
 pub const APP_KEYS: Bucket = Bucket( "app_keys" );
 /// The theme and the shortcuts of each account.
@@ -128,7 +130,7 @@ pub const BACKUPS: Bucket = Bucket( "backups" );
 pub const BACKUP_FILES: Bucket = Bucket( "backup_files" );
 
 /// Every bucket of host.db.
-pub const HOST_BUCKETS: [ Bucket; 24 ] = [
+pub const HOST_BUCKETS: [ Bucket; 25 ] = [
 	PEOPLE ,
 	ACCOUNTS ,
 	INSTANCES ,
@@ -143,6 +145,7 @@ pub const HOST_BUCKETS: [ Bucket; 24 ] = [
 	OWNER_LISTS ,
 	HOLDERS ,
 	ACCOUNT_KEYS ,
+	ACCOUNT_PUBLIC ,
 	APP_KEYS ,
 	LOOKS ,
 	LAMBDA_TIMES ,
@@ -293,21 +296,55 @@ impl Database {
 		open().with_context( || path.display().to_string() )
 	}
 
-	/// Opens one record of each bucket, so that a wrong `secret.key` stops the
-	/// start and not the first person who signs in.
+	/// Opens one record of each bucket, so that a wrong `secret.key` stops the start and not the
+	/// first person who signs in. If any of them opens, the key is right, and one that does not is
+	/// only damaged.
 	fn check_key( &self , buckets: &[ Bucket ] ) -> Result<()> {
 		self.view( |tx| {
+			let ( mut opened , mut closed ) = ( 0 , 0 );
 			for bucket in buckets.iter().filter( |bucket| !BODIES.contains( bucket ) ) {
 				for ( place , sealed ) in tx.sealed( *bucket , &[] , None , 1 )? {
-					open_record( &self.key , bucket.0 , &place , &sealed ).map_err( |_| {
-						anyhow!(
-							"this secret.key does not open it. Put back the secret.key it was made with"
-						)
-					} )?;
+					match open_record( &self.key , bucket.0 , &place , &sealed ) {
+						Ok( _ ) => opened += 1 ,
+						Err( _ ) => closed += 1 ,
+					}
 				}
 			}
+			ensure!(
+				closed == 0 || opened > 0 ,
+				"this secret.key does not open it. Put back the secret.key it was made with"
+			);
 			Ok( () )
 		} )
+	}
+
+	/// The bucket with a name, if this database has it.
+	pub( crate ) fn bucket( &self , name: &str ) -> Option<Bucket> {
+		self.buckets.iter().copied().find( |bucket| bucket.0 == name )
+	}
+
+	/// Goes through every record of every bucket, and says which does not open or is no record.
+	/// It gives how many there are.
+	///
+	/// # Errors
+	///
+	/// Those of the disk.
+	pub( crate ) fn check_all( &self , mut wrong: impl FnMut( Bucket , &[ u8 ] ) ) -> Result<u64> {
+		let tx = self.file().begin_read()?;
+		let mut count = 0;
+		for bucket in &self.buckets {
+			for entry in tx.open_table( bucket.table() )?.iter()? {
+				let ( place , value ) = entry?;
+				count += 1;
+				let opens = BODIES.contains( bucket )
+					|| open_record( &self.key , bucket.0 , place.value() , value.value() )
+						.is_ok_and( |raw| serde_json::from_slice::<IgnoredAny>( &raw ).is_ok() );
+				if !opens {
+					wrong( *bucket , place.value() );
+				}
+			}
+		}
+		Ok( count )
 	}
 
 	/// Reads. What it sees does not change while it runs.
@@ -882,7 +919,12 @@ impl WriteTx {
 		Ok( () )
 	}
 
-	fn put_raw( &self , bucket: Bucket , place: &[ u8 ] , sealed: &[ u8 ] ) -> Result<()> {
+	/// Writes a value that is already sealed for this place, such as one of a backup.
+	///
+	/// # Errors
+	///
+	/// Those of the disk.
+	pub( crate ) fn put_raw( &self , bucket: Bucket , place: &[ u8 ] , sealed: &[ u8 ] ) -> Result<()> {
 		self.transaction()?.open_table( bucket.table() )?.insert( place , sealed )?;
 		Ok( () )
 	}
