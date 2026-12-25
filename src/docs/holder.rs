@@ -41,6 +41,19 @@ impl FilesKeys {
 	}
 }
 
+/// The keys for the files of a doc, if the host can read it.
+pub( super ) fn plain_keys( instance: &Instance , doc: Uuid , meta: &Meta ) -> Result<Option<FilesKeys>> {
+	if meta.sealed.is_some() {
+		return Ok( None );
+	}
+	let key = doc_key( instance , doc , meta )?;
+	let older = match &meta.files_keys {
+		Some( wrapped ) => unwrap_files_keys( &key , doc , &URL_SAFE_NO_PAD.decode( wrapped )? )? ,
+		None => Vec::new() ,
+	};
+	Ok( Some( FilesKeys { older , own: FilesKey::of( &key ) } ) )
+}
+
 impl Holder {
 	/// Finds the doc that a request names.
 	pub fn named(

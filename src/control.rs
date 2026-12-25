@@ -11,6 +11,7 @@
 
 use std::fs::{ self , DirBuilder , Permissions };
 use std::io::{ self , BufRead as _ , BufReader , ErrorKind , Read as _ , Write };
+use std::net::Shutdown;
 use std::os::unix::fs::{ DirBuilderExt as _ , MetadataExt as _ , PermissionsExt as _ };
 use std::os::unix::net::{ UnixListener , UnixStream };
 use std::path::{ Path , PathBuf };
@@ -25,6 +26,8 @@ use crate::apps::Added;
 use crate::backup::Next;
 use crate::backup::keys::Public;
 use crate::config::Hidden;
+use crate::encryption::Uuid;
+use crate::export::{ ForApp , Wanted };
 use crate::json::{ Json , Object };
 use crate::log;
 use crate::people::Link;
@@ -58,6 +61,10 @@ const CLOSE: &str = "close";
 const TRY_LIVE: &str = "try-live";
 const OPEN: &str = "open";
 const WENT_BACK: &str = "went-back";
+const EXPORT: &str = "export";
+const IMPORT: &str = "import";
+const TAKE_IMPORT: &str = "take-import";
+const DROP_IMPORT: &str = "drop-import";
 const PATIENCE: Duration = Duration::from_secs( 10 );
 /// A build can wait for memory for an hour, before each time that it runs.
 const BUILD_PATIENCE: Duration = Duration::from_secs( 3 * 60 * 60 );
@@ -114,6 +121,23 @@ pub enum Command {
 	/// Write one to this disk.
 	BackupLocal ,
 	Update( Step ) ,
+	/// Write an export into the pipe, as `BackupRead` does.
+	Export {
+		wanted: Wanted ,
+		phrase: Hidden ,
+		to: Pipe ,
+	} ,
+	/// Read one from the pipe until it ends, and open it. The host says when it can begin.
+	Import {
+		phrase: Hidden ,
+		from: Pipe ,
+	} ,
+	/// Take in what was opened. Without a choice for its app, the host looks what fits.
+	TakeImport {
+		id: Uuid ,
+		for_app: Option<ForApp> ,
+	} ,
+	DropImport( Uuid ) ,
 }
 
 /// What docker/run.sh has the two hosts do when one takes the place of the other.
@@ -138,6 +162,11 @@ pub struct Pipe( Arc<UnixStream> );
 impl Pipe {
 	#[ must_use ]
 	pub fn writer( &self ) -> impl Write + '_ {
+		&*self.0
+	}
+
+	#[ must_use ]
+	pub fn reader( &self ) -> impl io::Read + '_ {
 		&*self.0
 	}
 }
@@ -283,6 +312,41 @@ fn answer(
 		( CLOSE , _ ) if rest.is_empty() => Command::Update( Step::Close ) ,
 		( TRY_LIVE , _ ) if rest.is_empty() => Command::Update( Step::TryLive ) ,
 		( OPEN , _ ) if rest.is_empty() => Command::Update( Step::Open ) ,
+		( EXPORT , Ok( Json::Object( mut what ) ) ) => {
+			let wanted = texts( &what , "what" )
+				.ok()
+				.map( |all| Wanted::read( all.iter().map( String::as_str ) ) );
+			let ( Some( Ok( wanted ) ) , Some( phrase ) ) = ( wanted , taken( &mut what , "passphrase" ) )
+			else {
+				return Ok( () );
+			};
+			stream.set_write_timeout( Some( SEND_PATIENCE ) )?;
+			let to = Pipe( Arc::new( stream.try_clone()? ) );
+			Command::Export { wanted , phrase: Hidden::new( phrase ) , to }
+		}
+		( IMPORT , Ok( Json::Text( phrase ) ) ) => {
+			stream.set_read_timeout( Some( SEND_PATIENCE ) )?;
+			let from = Pipe( Arc::new( stream.try_clone()? ) );
+			Command::Import { phrase: Hidden::new( phrase ) , from }
+		}
+		( TAKE_IMPORT , Ok( Json::Object( mut what ) ) ) => {
+			let mut part = |name| taken( &mut what , name );
+			let ( id , app , slug ) = ( part( "id" ) , part( "app" ) , part( "slug" ) );
+			let for_app = match app.as_deref() {
+				None => None ,
+				Some( "skip" ) => Some( ForApp::Skip ) ,
+				Some( "replace" ) => Some( ForApp::Replace ) ,
+				Some( _ ) => Some( ForApp::Add( slug ) ) ,
+			};
+			match id.and_then( |id| id.parse().ok() ) {
+				Some( id ) => Command::TakeImport { id , for_app } ,
+				None => return Ok( () ) ,
+			}
+		}
+		( DROP_IMPORT , Ok( Json::Text( id ) ) ) => match id.parse() {
+			Ok( id ) => Command::DropImport( id ) ,
+			Err( _ ) => return Ok( () ) ,
+		} ,
 		( WENT_BACK , Ok( Json::Text( why ) ) ) => Command::Update( Step::WentBack( why ) ) ,
 		_ => return Ok( () ) ,
 	};
@@ -297,6 +361,9 @@ fn answer(
 			| Command::BackupListed( _ )
 			| Command::BackupLocal
 			| Command::Update( _ )
+			| Command::Export { .. }
+			| Command::Import { .. }
+			| Command::TakeImport { .. }
 	);
 	let ( name , run ) = ( name.to_owned() , Arc::clone( run ) );
 	let work = move || {
@@ -596,7 +663,86 @@ pub fn say_next( next: Next , to: &str ) -> Json {
 /// If the host is not running or does not have it, and if not all of it came. Then it must not
 /// count.
 pub fn backup_read( folder: &Path , name: &str , out: &mut dyn Write ) -> Result<()> {
-	let stream = send( folder , &format!( "{BACKUP_READ} {}" , Json::from( name ) ) , SEND_PATIENCE )?;
+	read_all( folder , &format!( "{BACKUP_READ} {}" , Json::from( name ) ) , out )
+}
+
+/// Has the running host make an export of this, and writes it to `out`.
+///
+/// # Errors
+///
+/// As `backup_read`.
+pub fn export( folder: &Path , wanted: &[ &str ] , phrase: &str , out: &mut dyn Write ) -> Result<()> {
+	// What is wrong here is said before anything is asked.
+	Wanted::read( wanted.iter().copied() )?;
+	let what = Json::object( [
+		( "what" , wanted.iter().map( |one| ( *one ).to_owned() ).collect::<Vec<_>>().into() ) ,
+		( "passphrase" , phrase.into() ) ,
+	] );
+	read_all( folder , &format!( "{EXPORT} {what}" ) , out )
+}
+
+/// Brings an export to the running host, and gives its ID and what is in it.
+///
+/// # Errors
+///
+/// If the host is not running, or it does not open.
+pub fn import( folder: &Path , phrase: &str , from: &mut dyn io::Read ) -> Result<( String , String )> {
+	let stream = send( folder , &format!( "{IMPORT} {}" , Json::from( phrase ) ) , BUILD_PATIENCE )?;
+	stream.set_write_timeout( Some( SEND_PATIENCE ) )?;
+	let mut back = BufReader::new( &stream );
+	let mut answer = || -> Result<Object> {
+		let mut line = String::new();
+		( &mut back ).take( LONGEST_ANSWER ).read_line( &mut line )?;
+		match Json::parse( line.as_bytes() ) {
+			Ok( Json::Object( answer ) ) => match maybe( &answer , "problem" ) {
+				Some( problem ) => bail!( problem ) ,
+				None => Ok( answer ) ,
+			} ,
+			_ => bail!( "the host broke off. Its log can say more" ) ,
+		}
+	};
+	answer()?;
+	// If the host has had enough of it, its answer says why.
+	let copied = io::copy( from , &mut &stream );
+	let ended = stream.shutdown( Shutdown::Write );
+	let said = answer()?;
+	copied?;
+	ended?;
+	Ok( ( text( &said , "id" )? , text( &said , "said" )? ) )
+}
+
+/// Has the running host take in what `import` brought, and gives what it says about that. `app` is
+/// `skip`, `add` or `replace`, and `slug` goes with `add`.
+///
+/// # Errors
+///
+/// If the host is not running, or not all of it can be taken.
+pub fn take_import(
+	folder: &Path ,
+	id: &str ,
+	app: Option<&str> ,
+	slug: Option<&str> ,
+) -> Result<String> {
+	let what = Json::object( [
+		( "id" , id.into() ) ,
+		( "app" , app.map( str::to_owned ).into() ) ,
+		( "slug" , slug.map( str::to_owned ).into() ) ,
+	] );
+	text( &ask_for( folder , &format!( "{TAKE_IMPORT} {what}" ) )? , "said" )
+}
+
+/// Has the running host forget what `import` brought.
+///
+/// # Errors
+///
+/// If the host is not running, or is taking it in.
+pub fn drop_import( folder: &Path , id: &str ) -> Result<()> {
+	ask_for( folder , &format!( "{DROP_IMPORT} {}" , Json::from( id ) ) ).map( drop )
+}
+
+/// Reads something with its size before it and an answer after it.
+fn read_all( folder: &Path , line: &str , out: &mut dyn Write ) -> Result<()> {
+	let stream = send( folder , line , SEND_PATIENCE )?;
 	let mut from = BufReader::with_capacity( 256 * 1024 , stream );
 	let mut line = || -> Result<Object> {
 		let mut line = String::new();
@@ -853,6 +999,26 @@ mod tests {
 				assert!( said.starts_with( "[\n" ) );
 				Ok( Json::object( [] ) )
 			}
+			Command::Export { wanted , phrase , to } => {
+				let problem = Json::object( [ ( "problem" , "there is none".into() ) ] );
+				if wanted.app.as_deref() != Some( "todo" ) {
+					return Ok( problem );
+				}
+				let mut to = to.writer();
+				write!( to , "{{\"size\":{}}}\n{}" , phrase.reveal().len() , phrase.reveal() )?;
+				Ok( Json::object( [] ) )
+			}
+			Command::Import { phrase , from } => {
+				writeln!( from.writer() , "{{}}" )?;
+				let mut all = Vec::new();
+				from.reader().read_to_end( &mut all )?;
+				let said = format!( "{} {}" , phrase.reveal() , all.len() );
+				Ok( Json::object( [ ( "id" , "7".into() ) , ( "said" , said.into() ) ] ) )
+			}
+			Command::TakeImport { for_app , .. } => {
+				Ok( Json::object( [ ( "said" , format!( "{for_app:?}" ).into() ) ] ) )
+			}
+			Command::DropImport( id ) => Ok( Json::object( [ ( "problem" , id.to_string().into() ) ] ) ) ,
 			Command::BackupLocal => Ok( Json::object( [ ( "size" , 0_u64.into() ) ] ) ) ,
 			Command::Update( Step::TryLive ) => {
 				Ok( Json::object( [ ( "problem" , "it is broken".into() ) ] ) )
@@ -898,6 +1064,25 @@ mod tests {
 		assert!( wrong.ends_with( ":\n  line 1: a\n  line 2: b" ) , "{wrong}" );
 		assert!( add_app( &folder , &"a".repeat( 1_000_000 ) ).is_err() );
 		assert_eq!( look( &folder ).unwrap() , 7 );
+
+		let mut out = Vec::new();
+		export( &folder , &[ "todo" ] , "secret" , &mut out ).unwrap();
+		assert_eq!( out , b"secret" );
+		assert!( export( &folder , &[ "none" ] , "secret" , &mut out ).is_err() );
+		assert!( export( &folder , &[ "file:a" ] , "secret" , &mut out ).is_err() );
+		let bytes = vec![ b'\n'; 3_000_000 ];
+		let brought = import( &folder , "a b" , &mut &bytes[ .. ] ).unwrap();
+		assert_eq!( brought , ( "7".to_owned() , "a b 3000000".to_owned() ) );
+		let id = Uuid( [ 7; 16 ] ).to_string();
+		for ( app , slug , said ) in [
+			( None , None , "None" ) ,
+			( Some( "skip" ) , None , "Some(Skip)" ) ,
+			( Some( "add" ) , Some( "b" ) , "Some(Add(Some(\"b\")))" ) ,
+			( Some( "replace" ) , None , "Some(Replace)" ) ,
+		] {
+			assert_eq!( take_import( &folder , &id , app , slug ).unwrap() , said );
+		}
+		assert_eq!( drop_import( &folder , &id ).unwrap_err().to_string() , id );
 		let keys = crate::backup::keys::Saved::new( crate::encryption::Key::random() );
 		assert_eq!( new_keys( &folder , &keys.public() ).unwrap_err().to_string() , keys.code() );
 		assert_eq!( backups( &folder ).unwrap().to_string() , r#"{"to":"drive"}"# );

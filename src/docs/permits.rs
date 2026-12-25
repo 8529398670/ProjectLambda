@@ -1,19 +1,21 @@
 //! The permits of keyed calls. Each is kept while a doc's last change was made with it, so
 //! that every device can check that change.
 
-use std::collections::BTreeSet;
+use std::collections::{ BTreeMap , BTreeSet };
 
 use anyhow::{ Context as _ , Result };
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde::{ Deserialize , Serialize };
 
-use super::Meta;
+use super::copies::Kept;
+use super::{ Meta , each };
+use crate::actions;
 use crate::encryption::{ SignPublicKey , Uuid };
 use crate::json::{ Json , Object };
 use crate::lambdas::Keyed;
 use crate::owner::read_sign_key;
-use crate::store::{ PERMITS , Tx , WriteTx };
+use crate::store::{ ACTION_NOTES , COPIES , DOC_META , PERMITS , Tx , WriteTx };
 
 #[ derive( Serialize , Deserialize ) ]
 struct Permit {
@@ -55,6 +57,46 @@ pub( crate ) fn release( tx: &WriteTx , id: Uuid ) -> Result<()> {
 	} else {
 		tx.put( PERMITS , id.as_bytes() , &permit )
 	}
+}
+
+/// Notes that one more thing from another database is there because of a permit.
+pub( super ) fn take( from: &Tx , out: &WriteTx , id: Uuid ) -> Result<()> {
+	let place = id.as_bytes();
+	let permit = match out.get( PERMITS , place )? {
+		Some( permit ) => Some( permit ) ,
+		None => from.get( PERMITS , place )?.map( |permit: Permit| Permit { docs: 0 , ..permit } ) ,
+	};
+	let mut permit = permit.context( "a permit is missing" )?;
+	permit.docs += 1;
+	out.put( PERMITS , place , &permit )
+}
+
+/// Counts anew what each permit is needed for, and leaves only those that are.
+pub( super ) fn recount( tx: &WriteTx ) -> Result<()> {
+	let mut counts = BTreeMap::<Uuid , u64>::new();
+	let mut count = |permit: Option<Uuid>| {
+		if let Some( permit ) = permit {
+			*counts.entry( permit ).or_default() += 1;
+		}
+		Ok( () )
+	};
+	each::<Meta>( tx , DOC_META , |_ , meta| count( permit_of( &meta ) ) )?;
+	each::<Kept>( tx , COPIES , |_ , kept| count( permit_of( &kept.meta ) ) )?;
+	each::<actions::Kept>( tx , ACTION_NOTES , |_ , note| match note {
+		actions::Kept::Sealed( note ) => count( note.permit ) ,
+		_ => Ok( () ) ,
+	} )?;
+	for ( place , mut permit ) in tx.all::<Permit>( PERMITS )? {
+		match counts.remove( &Uuid::from_slice( &place )? ) {
+			Some( docs ) => {
+				permit.docs = docs;
+				tx.put( PERMITS , &place , &permit )?;
+			}
+			None => tx.delete( PERMITS , &place )? ,
+		}
+	}
+	anyhow::ensure!( counts.is_empty() , "a permit is missing" );
+	Ok( () )
 }
 
 /// What an account signed about a lambda.

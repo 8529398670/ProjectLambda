@@ -79,6 +79,7 @@ pub fn test(
 			data_dir ,
 			day: None ,
 			without_missing: false ,
+			with_deleted: false ,
 		};
 		let restored = restore( &order , out )?;
 		( backup , key ) = ( Some( restored.backup ) , restored.key );

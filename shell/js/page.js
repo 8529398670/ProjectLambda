@@ -53,6 +53,22 @@ const Page = {
 		return page;
 	},
 
+	// openData gives a page for docs that no page of an app is asked for: those of an app for its
+	// readable export, or those that an import is about.
+	async openData( input ) {
+		const askKey = () => Transport.send( "data.key" , input );
+		const opened = await askKey();
+		const page = { ...opened , start: "" , renewing: null , isApart: true , askKey };
+		this.takeKey( page , opened );
+		return page;
+	},
+
+	// isOpen says whether a page can go on with what it does. One that no frame shows goes on
+	// until it is done.
+	isOpen( page ) {
+		return page.isApart || page === this.current;
+	},
+
 	show( opened ) {
 		const start = opened.base + ( opened.page === "/" ? "" : opened.page );
 		const page = { ...opened , start , waiting: 0 , renewing: null };
@@ -183,6 +199,13 @@ const Page = {
 	},
 
 	async getKey( page ) {
+		if ( page.askKey ) {
+			try { this.takeKey( page , await page.askKey() ); } catch ( error ) {
+				if ( !( error instanceof HostError ) ) throw error;
+				return Transport.failed( error.status , error.code , error.message , { source: error.source , details: error.details } );
+			}
+			return null;
+		}
 		const envelope = await this.ask( page.start || "/" );
 		if ( page.isApart ) {
 			if ( !envelope.error ) this.takeKey( page , envelope.result );

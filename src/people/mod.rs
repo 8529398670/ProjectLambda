@@ -2,6 +2,7 @@
 //! in, and the links and sessions they sign in with.
 
 mod accounts;
+mod along;
 mod app_keys;
 mod device;
 mod holders;
@@ -30,6 +31,8 @@ use jiff::Timestamp;
 use serde::{ Deserialize , Serialize };
 
 pub use accounts::Member;
+pub use along::Along;
+pub( crate ) use along::{ accounts_in , along };
 pub( crate ) use holders::signers;
 pub use instances::Instance;
 pub( crate ) use instances::instance_ids;

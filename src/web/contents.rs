@@ -91,13 +91,7 @@ pub fn send( mut envelope: Envelope , headers: &HeaderMap ) -> Response {
 	// What is in a file never changes, so its ID says it all.
 	let tag = format!( "\"{id}\"" );
 	let size = reader.size();
-	let is_same = headers.get( IF_RANGE ).is_none_or( |wanted| wanted.as_bytes() == tag.as_bytes() );
-	let wanted = headers.get( RANGE ).filter( |_| is_same ).and_then( |range| range.to_str().ok() );
-	let ( status , range ) = match wanted.map_or( Wanted::All , |range| read_range( range , size ) ) {
-		Wanted::All => ( StatusCode::OK , 0..size ) ,
-		Wanted::Part( range ) => ( StatusCode::PARTIAL_CONTENT , range ) ,
-		Wanted::Nothing => ( StatusCode::RANGE_NOT_SATISFIABLE , 0..0 ) ,
-	};
+	let ( status , range ) = range_of( headers , &tag , size );
 	let place = match status {
 		StatusCode::PARTIAL_CONTENT => {
 			Some( format!( "bytes {}-{}/{size}" , range.start , range.end - 1 ) )
@@ -133,6 +127,17 @@ enum Wanted {
 	Part( Range<u64> ) ,
 	/// None of what was asked for is in the file.
 	Nothing ,
+}
+
+/// Which part of a file a request wants, and the status for that.
+pub fn range_of( headers: &HeaderMap , tag: &str , size: u64 ) -> ( StatusCode , Range<u64> ) {
+	let is_same = headers.get( IF_RANGE ).is_none_or( |wanted| wanted.as_bytes() == tag.as_bytes() );
+	let wanted = headers.get( RANGE ).filter( |_| is_same ).and_then( |range| range.to_str().ok() );
+	match wanted.map_or( Wanted::All , |range| read_range( range , size ) ) {
+		Wanted::All => ( StatusCode::OK , 0..size ) ,
+		Wanted::Part( range ) => ( StatusCode::PARTIAL_CONTENT , range ) ,
+		Wanted::Nothing => ( StatusCode::RANGE_NOT_SATISFIABLE , 0..0 ) ,
+	}
 }
 
 /// Reads one range. Of several, or of anything else, the whole file is a right answer too.

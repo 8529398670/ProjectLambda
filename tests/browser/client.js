@@ -27,7 +27,7 @@ const Ask = { show: async () => true };
 const Frame = { ASKED: "asked" };
 Updating.heard = () => {};
 const Past = { inputOf: ( page , verb , input ) => input };
-const Page = { send: ( page , request , beside ) => Transport.ask( { ...request , key: page.key } , beside ) , renew: async () => null , current: null };
+const Page = { send: ( page , request , beside ) => Transport.ask( { ...request , key: page.key } , beside ) , renew: async () => null , current: null , isOpen: () => true };
 return { Device , Connection , Transport , Owner , Keys , AppKeys , Docs , Files , Page , Store , Jobs };` );
 
 // fetchOnce is fetch with a line of its own for each request. Node's own keeps lines open,

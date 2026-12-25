@@ -11,9 +11,15 @@ use serde::{ Deserialize , Serialize };
 
 use crate::actions;
 use crate::docs::Due;
+use crate::docs::FilesKeys;
 use crate::encryption::{ BODY_GROWS , Uuid };
+use crate::json::Json;
 use crate::log;
 use crate::store::{ FILES , FILES_OF_DOC , TO_DELETE , Tx , WriteTx , instance_dir };
+use crate::wire::Failure;
+
+use super::key_of;
+use super::stream::read_sealed;
 
 #[ derive( Clone , Debug , PartialEq , Eq , Serialize , Deserialize ) ]
 pub struct Record {
@@ -58,6 +64,11 @@ pub struct Gone {
 impl Record {
 	pub fn pieces( &self ) -> u64 {
 		self.size.div_ceil( self.piece )
+	}
+
+	/// How many bytes all of its pieces take.
+	pub fn size_on_disk( &self ) -> u64 {
+		self.size + self.pieces() * BODY_GROWS as u64
 	}
 
 	/// How long a piece is before it is sealed.
@@ -213,6 +224,28 @@ pub fn remove_of_collection( tx: &WriteTx , collection: Uuid ) -> Result<Vec<Uui
 	Ok( gone )
 }
 
+/// Copies what is known of the finished files of some docs into another database, and gives each
+/// with how large it is on the disk.
+pub fn copy_some(
+	from: &Tx ,
+	out: &WriteTx ,
+	has: impl Fn( Uuid , Uuid ) -> bool ,
+) -> Result<Vec<( Uuid , u64 )>> {
+	let mut found = Vec::new();
+	for ( place , record ) in from.all::<Record>( FILES )? {
+		if !record.is_done || !has( record.collection , record.doc ) {
+			continue;
+		}
+		let id = Uuid::from_slice( &place )?;
+		add( out , id , &record )?;
+		if let Some( gone ) = record.gone.filter( |_| record.copy_of.is_none() ) {
+			out.put( TO_DELETE , &Due::File.place( record.collection , gone.at , id ) , &() )?;
+		}
+		found.push( ( id , record.size_on_disk() ) );
+	}
+	Ok( found )
+}
+
 pub fn folder_of( data_dir: &Path , instance: Uuid ) -> PathBuf {
 	instance_dir( data_dir , instance ).join( "files" )
 }
@@ -228,6 +261,76 @@ pub fn unlink( data_dir: &Path , instance: Uuid , gone: &[ Uuid ] ) {
 			log!( "[error] the bytes of a file could not be deleted: {error}" );
 		}
 	}
+}
+
+/// Adds what is known of the finished files of a doc from another database, and gives their UUIDs.
+pub fn take_in(
+	from: &Tx ,
+	out: &WriteTx ,
+	( collection , doc ): ( Uuid , Uuid ) ,
+	to: Uuid ,
+) -> Result<Vec<Uuid>> {
+	let mut taken = Vec::new();
+	for id in of_doc( from , ( collection , doc ) , None , usize::MAX )? {
+		let Some( mut record ) = find( from , id )?.filter( |record| record.is_done ) else { continue };
+		anyhow::ensure!( find( out , id )?.is_none() , "a file of the export is here already" );
+		record.collection = to;
+		add( out , id , &record )?;
+		if let Some( gone ) = record.gone.filter( |_| record.copy_of.is_none() ) {
+			out.put( TO_DELETE , &Due::File.place( to , gone.at , id ) , &() )?;
+		}
+		taken.push( id );
+	}
+	Ok( taken )
+}
+
+/// The files of a doc of an export with all that a browser needs to open them. What is in the
+/// trash is left out. `keys` are those of a doc that the host can read.
+pub fn shown_of(
+	tx: &Tx ,
+	( collection , doc ): ( Uuid , Uuid ) ,
+	keys: Option<&FilesKeys> ,
+) -> Result<Vec<Json>> {
+	let mut shown = Vec::new();
+	for id in of_doc( tx , ( collection , doc ) , None , usize::MAX )? {
+		let Some( record ) = find( tx , id )?.filter( |record| record.gone.is_none() ) else { continue };
+		let ( original , copy ) = record.copy_of.clone().unzip();
+		shown.push( Json::object( [
+			( "id" , id.into() ) ,
+			match keys {
+				None => ( "key" , record.key.as_str().into() ) ,
+				Some( keys ) => ( "file_key" , key_of( keys , id , &record )?.reveal().into() ) ,
+			} ,
+			( "older_keys" , record.older_keys.into() ) ,
+			( "info" , record.info.as_str().into() ) ,
+			( "size" , record.size.into() ) ,
+			( "piece" , record.piece.into() ) ,
+			( "copy_of" , original.into() ) ,
+			( "copy" , copy.into() ) ,
+		] ) );
+	}
+	Ok( shown )
+}
+
+/// Reads one sealed piece of a file that is at `path`.
+pub fn piece_of( tx: &Tx , path: &Path , id: Uuid , number: u64 ) -> Result<Vec<u8>> {
+	let record = find( tx , id )?.filter( |record| number < record.pieces() );
+	let record = record.ok_or_else( Failure::no_file )?;
+	read_sealed( &fs::File::open( path )? , &record , number )
+}
+
+/// Every file by its UUID, with how large it is on the disk.
+///
+/// # Errors
+///
+/// If one is not finished.
+pub fn sizes_of( tx: &Tx ) -> Result<Vec<( Uuid , u64 )>> {
+	let all = tx.all::<Record>( FILES )?.into_iter();
+	all.map( |( place , record )| {
+		anyhow::ensure!( record.is_done && record.piece > 0 , "a file is not finished" );
+		Ok( ( Uuid::from_slice( &place )? , record.size_on_disk() ) )
+	} )
+	.collect()
 }
 
 /// Every file by its UUID, with its collection, and whether all of it is there.

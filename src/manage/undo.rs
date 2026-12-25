@@ -18,12 +18,13 @@ const KEPT_FOR: SignedDuration = SignedDuration::from_hours( 30 * 24 );
 const MOST: usize = 500;
 
 /// The verbs whose changes can be taken back.
-const VERBS: [ &str; 9 ] = [
+const VERBS: [ &str; 10 ] = [
 	"apps.go_back" ,
 	"apps.remove" ,
 	"apps.save" ,
 	"collections.remove" ,
 	"collections.save" ,
+	"imports.take" ,
 	"repos.add" ,
 	"repos.change" ,
 	"repos.remove" ,
@@ -40,6 +41,8 @@ pub( super ) enum Subject {
 	} ,
 	/// By its name, as it has nothing else.
 	Repo( String ) ,
+	/// What an import has added.
+	Import( Uuid ) ,
 }
 
 /// The settings of something, and what it is called.
@@ -150,6 +153,9 @@ impl Manage {
 			return Ok( Some( Subject::Repo( input.text( "name" )?.to_owned() ) ) );
 		}
 		let Some( id ) = optional_id( input , "id" )? else { return Ok( None ) };
+		if verb.starts_with( "imports." ) {
+			return Ok( Some( Subject::Import( id ) ) );
+		}
 		if verb.starts_with( "apps." ) {
 			return Ok( Some( Subject::App( id ) ) );
 		}
@@ -179,6 +185,10 @@ impl Manage {
 					}
 					None => None ,
 				}
+			}
+			Subject::Import( id ) => {
+				let found = self.moving.is_taken( *id )?.filter( |( _ , is_taken )| *is_taken );
+				found.map( |( name , _ )| State { name , text: "taken".to_owned() } )
 			}
 			Subject::Repo( name ) => {
 				let found = self.repos()?.into_iter().find( |repo| repo.name == *name );
@@ -291,6 +301,7 @@ impl Manage {
 				Subject::App( _ ) => "app" ,
 				Subject::Collection { .. } => "collection" ,
 				Subject::Repo( _ ) => "repo" ,
+				Subject::Import( _ ) => "import" ,
 			};
 			let what = match ( &one.before , &one.after ) {
 				( None , _ ) => "added" ,
@@ -348,6 +359,9 @@ impl Manage {
 		from: &Option<State> ,
 		to: &Option<State> ,
 	) -> Result<bool> {
+		if let Subject::Import( id ) = subject {
+			return Ok( self.moving.is_taken( *id )?.is_some() );
+		}
 		Ok( from.is_some() || to.is_none() || self.in_trash( subject )?.is_some() )
 	}
 
@@ -356,6 +370,7 @@ impl Manage {
 		let found = all.find( |one| match subject {
 			Subject::App( id ) | Subject::Collection { id , .. } => one.id == *id ,
 			Subject::Repo( name ) => one.kind == "repo" && one.name == *name ,
+			Subject::Import( _ ) => false ,
 		} );
 		Ok( found.map( |one| one.id ) )
 	}
@@ -368,12 +383,20 @@ impl Manage {
 		from: Option<&State> ,
 		to: Option<&State> ,
 	) -> Result<()> {
+		if let Subject::Import( id ) = subject {
+			return match to {
+				Some( _ ) => self.moving.take_again( *id ) ,
+				None => self.moving.undo_import( *id ).map( drop ) ,
+			};
+		}
 		let mut fields = match subject {
 			Subject::App( id ) => vec![ ( "id" , ( *id ).into() ) ] ,
 			Subject::Collection { instance , id } => {
 				vec![ ( "id" , ( *id ).into() ) , ( "instance" , ( *instance ).into() ) ]
 			}
 			Subject::Repo( name ) => vec![ ( "name" , name.as_str().into() ) ] ,
+			// It was handled above.
+			Subject::Import( _ ) => return Ok( () ) ,
 		};
 		let answer = match ( subject , from , to ) {
 			( _ , None , None ) => return Ok( () ) ,
@@ -385,7 +408,9 @@ impl Manage {
 			( Subject::Collection { .. } , Some( _ ) , None ) => {
 				self.remove_collection( call , &input_of( fields ) )?
 			}
-			( Subject::Repo( _ ) , Some( _ ) , None ) => self.remove_repo( call , &input_of( fields ) )? ,
+			( Subject::Repo( _ ) | Subject::Import( _ ) , Some( _ ) , None ) => {
+				self.remove_repo( call , &input_of( fields ) )?
+			}
 			( Subject::Repo( name ) , Some( from ) , Some( to ) ) => self.put_repo( name , from , to )? ,
 			( _ , Some( from ) , Some( to ) ) => {
 				fields.push( ( "base" , from.text.as_str().into() ) );

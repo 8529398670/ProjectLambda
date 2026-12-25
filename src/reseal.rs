@@ -119,19 +119,22 @@ fn write_all(
 ) -> Result<()> {
 	let data_dir = &settings.data_dir;
 	let ( from , to ) = ( Database::open_host( data_dir , old )? , Database::beside_host( data_dir , new )? );
-	from.write_anew( &to , &[ SESSIONS , LINKS , APP_KEYS ] , |tx| {
-		// The saved keys have the old secret, so the owner has to save them again.
-		keys::end( tx )?;
-		let now = Timestamp::now();
-		activity::note( tx , now , By::Machine , "new_secret_key" , "" )?;
-		alerts::leave( tx , &settings.alerts , "new_secret_key" , "" , now )
+	let stays = |bucket , _: &[ u8 ]| ![ SESSIONS , LINKS , APP_KEYS ].contains( &bucket );
+	from.view( |own| {
+		own.write_anew( &to , stays , |tx| {
+			// The saved keys have the old secret, so the owner has to save them again.
+			keys::end( tx )?;
+			let now = Timestamp::now();
+			activity::note( tx , now , By::Machine , "new_secret_key" , "" )?;
+			alerts::leave( tx , &settings.alerts , "new_secret_key" , "" , now )
+		} )
 	} )?;
 	check( &to )?;
 	step( "host.db" )?;
 
 	let ( logs , new_logs ) =
 		( Database::open_logs( data_dir , old )? , Database::beside_logs( data_dir , new )? );
-	logs.write_anew( &new_logs , &[] , |_| Ok( () ) )?;
+	logs.view( |own| own.write_anew( &new_logs , |_ , _| true , |_| Ok( () ) ) )?;
 	check( &new_logs )?;
 	step( "logs.db" )?;
 
@@ -140,7 +143,7 @@ fn write_all(
 		let ( old , new ) = ( old.instance( *id ) , new.instance( *id ) );
 		let from = Database::open_instance( data_dir , *id , &old )?;
 		let to = Database::beside_instance( data_dir , *id , &new )?;
-		docs::reseal( &from , &to , &old , &new )?;
+		from.view( |tx| docs::reseal( tx , &to , &old , &new ) )?;
 		check( &to )?;
 		step( "instance.db" )?;
 	}

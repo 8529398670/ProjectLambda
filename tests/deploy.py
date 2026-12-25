@@ -278,6 +278,38 @@ def try_restore( first ):
 	me = sign_in( second ).send( "session.me" )
 	good.append( check( "it knows its owner" , me[ "name" ] , "Sam" ) )
 	good.append( check( "and that it was restored" , me[ "restored" ] is not None , True ) )
+	good.append( try_exports( second , drive , keys ) )
+	return all( good )
+
+
+def try_exports( second , drive , keys ):
+	"""The app goes to a new host that has nothing, also from the backups alone."""
+	( FOLDER / "phrase" ).write_text( "correct horse battery staple\n" )
+	phrase = [ "--passphrase-file" , str( FOLDER / "phrase" ) ]
+	export , part = FOLDER / "app.export" , FOLDER / "part.export"
+	in_shell = [ "bash" , "-c" , 'to="$1"; shift; "$@" >"$to"' , "sh" , str( export ) ]
+	worked , said = run( second , *in_shell , "docker/host.sh" , "export" , "test" , *phrase )
+	good = [ check( "an app is exported" , worked and export.stat().st_size > 10_000 or said[ -3000: ] , True ) ]
+	words = [ "docker/restore.sh" , drive , "--only" , "app:test" , "--to" , str( part ) , *phrase ]
+	worked , said = run( second , *words , text=keys )
+	good.append( check( "and from a backup" , worked and part.stat().st_size > 10_000 or said[ -3000: ] , True ) )
+
+	bring = [ "bash" , "-c" , 'from="$1"; shift; "$@" <"$from"' , "sh" ]
+	take = [ "docker/host.sh" , "import" , "-" , *phrase ]
+	_ , said = run( second , *bring , str( export ) , *take )
+	good.append( check( "nothing is taken unasked" , "Nothing was changed" in said or said[ -3000: ] , True ) )
+	_ , said = run( second , *bring , str( part ) , *take , "--yes" )
+	good.append( check( "it is here already" , "Took 0 docs" in said or said[ -3000: ] , True ) )
+
+	remove_containers()
+	third = checkout( "third" )
+	( third / "config/config.yaml" ).write_text( SETTINGS[ :SETTINGS.index( "repos:" ) ] )
+	must( third , "docker/run.sh" )
+	worked , said = run( third , *bring , str( export ) , *take , "--yes" )
+	good.append( check( "a new host takes it" , worked and "The host is yours now" in said or said[ -3000: ] , True ) )
+	good.append( check( "with its code" , run( third , "docker/host.sh" , "releases" )[ 0 ] , True ) )
+	browser = sign_in( third )
+	good.append( check( "and its owner" , browser.send( "session.me" )[ "name" ] , "Sam" ) )
 	return all( good )
 
 
@@ -313,7 +345,7 @@ def main():
 			subprocess.run( [ "docker" , "logs" , "--tail" , "40" , NAME ] , check=False )
 		# The data belongs to the users of the containers.
 		words = [ "run" , "--rm" , "--volume" , f"{FOLDER}:/all" , "alpine:3.24" , "rm" , "-rf" ]
-		docker( *words , *( f"/all/{name}" for name in ( "first" , "second" , "drive" , "bin" , "program" ) ) )
+		docker( *words , *( f"/all/{name}" for name in ( "first" , "second" , "third" , "drive" , "bin" , "program" , "phrase" , "app.export" , "part.export" ) ) )
 		clean_up()
 	raise SystemExit( 0 if good else 1 )
 

@@ -5,6 +5,7 @@ mod backups;
 mod chains;
 mod client;
 mod contract;
+mod exporting;
 mod files;
 mod jobs;
 mod lambdas;
@@ -50,6 +51,7 @@ use crate::config::{ Settings , load_file };
 use crate::disk::Space;
 use crate::docs::{ self , Docs };
 use crate::encryption::{ HostKeys , Key , SignPublicKey , Uuid };
+use crate::export::Moving;
 use crate::jobs::{ Jobs , Settings as JobsSettings };
 use crate::json::Json;
 use crate::keeping::Keeping;
@@ -211,6 +213,7 @@ struct Host {
 	update: Arc<Update> ,
 	door: Arc<Door> ,
 	backups: Arc<Backups> ,
+	moving: Arc<Moving> ,
 	folder: Arc<TempDir> ,
 	settings: Settings ,
 	key: Key ,
@@ -438,6 +441,13 @@ impl Host {
 		};
 		let engine = Engine::new( host , build_settings , settings.repos.clone() ).unwrap();
 		let keeping = Keeping::new( Arc::clone( &engine ) , settings.removed ).unwrap();
+		let moving = Moving::open(
+			Arc::clone( &engine ) ,
+			settings.data_dir.clone() ,
+			space.clone() ,
+			settings.exports ,
+		)
+		.unwrap();
 		let backups = Backups::open(
 			Arc::clone( &people ) ,
 			settings.data_dir.clone() ,
@@ -448,11 +458,19 @@ impl Host {
 		.unwrap();
 		{
 			let ( engine , jobs ) = ( Arc::clone( &engine ) , Arc::clone( &jobs ) );
+			let moving = Arc::clone( &moving );
 			let post = Box::new( Phone::default() );
 			let texts = own_texts().unwrap();
 			let alerts = Alerts::new( settings.alerts.clone() , Arc::clone( &people ) , texts , post );
-			Manage::new( engine , jobs , Arc::clone( &keeping ) , Arc::clone( &backups ) , alerts )
-				.register( &mut registry );
+			Manage::new(
+				engine ,
+				jobs ,
+				Arc::clone( &keeping ) ,
+				Arc::clone( &backups ) ,
+				alerts ,
+				moving ,
+			)
+			.register( &mut registry );
 		}
 		registry.add_describe( limits );
 		let callers = TestCallers { people: Arc::clone( &people ) , pretends , instance };
@@ -486,6 +504,7 @@ impl Host {
 			server
 				.with_engine( Arc::clone( &engine ) )
 				.with_backups( Arc::clone( &backups ) )
+				.with_moving( Arc::clone( &moving ) )
 				.with_door( Arc::clone( &door ) ) ,
 		);
 		let port = listener.local_addr().unwrap().port();
@@ -512,6 +531,7 @@ impl Host {
 			update ,
 			door ,
 			backups ,
+			moving ,
 			folder ,
 			settings: own_settings ,
 			key: own_key ,

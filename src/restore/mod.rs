@@ -4,7 +4,8 @@
 
 mod access;
 mod check;
-mod open;
+pub( crate ) mod open;
+mod part;
 mod test_run;
 
 use std::collections::{ BTreeMap , HashMap };
@@ -19,6 +20,7 @@ use zeroize::Zeroizing;
 
 pub use self::check::{ Checked , try_data };
 use self::open::{ Counted , Opened };
+pub use self::part::{ Part , take_part };
 pub use self::test_run::test;
 use crate::attached;
 use crate::backup::keys::Saved;
@@ -53,6 +55,8 @@ pub struct Order<'a> {
 	pub day: Option<&'a str> ,
 	/// Whether to go on without what is missing or damaged.
 	pub without_missing: bool ,
+	/// Whether what was deleted for good since the backup comes back too.
+	pub with_deleted: bool ,
 }
 
 /// What was put back.
@@ -213,7 +217,10 @@ pub fn restore( order: &Order<'_> , out: &mut dyn Write ) -> Result<Restored> {
 			lost.push( &sent.what );
 		}
 	}
-	let access = access::read( order.from , order.keys , &folder , &keys )?;
+	let mut access = access::read( order.from , order.keys , &folder , &keys )?;
+	if order.with_deleted {
+		access.gone.clear();
+	}
 	missing.extend( access.missing.iter().cloned() );
 	if !missing.is_empty() && !order.without_missing {
 		bail!(
@@ -346,7 +353,7 @@ pub( crate ) fn read_record( from: &mut impl Read ) -> Result<Option<Record>> {
 }
 
 /// Writes records into a new database, and counts them.
-fn import( database: &Database , from: impl Read ) -> Result<BTreeMap<String , u64>> {
+pub( crate ) fn import( database: &Database , from: impl Read ) -> Result<BTreeMap<String , u64>> {
 	let ( mut from , mut counts , mut is_done ) = ( BufReader::new( from ) , BTreeMap::new() , false );
 	while !is_done {
 		database.update( |tx| {

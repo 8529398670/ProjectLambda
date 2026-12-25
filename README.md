@@ -10,6 +10,8 @@ Pages and lambdas come from Git repos, or from folders during development. `dock
 
 Backups go to any place that [rclone](https://rclone.org) on the machine knows, such as Google Drive. `docker/host.sh save-keys` prints the keys that open them, which only the owner keeps, and `backups.to` in `config/config.yaml` says where they go. `docker/run.sh` sets up a timer that sends them. `docker/restore.sh <place> < saved-keys` puts the whole host back in an empty checkout. `scripts/restore-test.sh install <ssh name>` has another machine do that each week and look at all of it, and the host says so when that fails or stops.
 
+An app moves with its data as an export: the Apps screen or `docker/host.sh export <app> > file` makes one, and the Apps screen of another host, its setup, or `docker/host.sh import - < file` takes it in. `docker/restore.sh <place> --only <what> --to <file>` makes one from a backup.
+
 When something needs the owner, the host sends a message through Pushover or iPB, as `alerts` in `config/config.yaml` says. A host that is down cannot do that, so `scripts/watch.sh install <ssh name>` has another machine look every 5 minutes. Three commands help when a key is lost or somebody else has seen one: `docker/host.sh owner-link --sign-out` signs out every device, `docker/host.sh new-secret-key` gives the host another `config/secret.key`, and `docker/host.sh start-over` lets an owner without any passkey, device or recovery key make a new one.
 
 `skill/host-app/` is a skill for Claude that builds such apps, and `scripts/skill.sh` links it into the skills folder of this machine. The example in it is a small repo with a page and the same lambda in Rust, Go, Python and JavaScript.

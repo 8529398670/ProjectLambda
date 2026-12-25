@@ -669,6 +669,43 @@ pub fn forget( tx: &WriteTx , collection: Uuid , subject: Option<Uuid> ) -> Resu
 	}
 }
 
+/// Whether anything was done yet.
+pub fn is_any( tx: &Tx ) -> Result<bool> {
+	Ok( !tx.places( ACTIONS , &[] , None , 1 )?.is_empty() )
+}
+
+/// The permit of each note that has one.
+pub fn permits_of( tx: &Tx ) -> Result<Vec<Uuid>> {
+	let all = tx.all::<Kept>( ACTION_NOTES )?.into_iter();
+	Ok( all
+		.filter_map( |( _ , note )| match note {
+			Kept::Sealed( note ) => note.permit ,
+			_ => None ,
+		} )
+		.collect() )
+}
+
+/// Leaves only what was done in one app, and of that only what is about the collections of `has`.
+pub fn keep_only( tx: &WriteTx , app: Uuid , has: impl Fn( Uuid ) -> bool ) -> Result<()> {
+	for ( place , action ) in tx.all::<Action>( ACTIONS )? {
+		let id = Uuid::from_slice( &place )?;
+		// Another one that went can have taken it along.
+		if find( tx , id )?.is_none() {
+			continue;
+		}
+		if action.app != app {
+			remove( tx , id , &action , None )?;
+			continue;
+		}
+		let mut gone = parts( tx , id , None , usize::MAX )?;
+		gone.retain( |one| one.part.collection != NOWHERE && !has( one.part.collection ) );
+		if !gone.is_empty() {
+			lessen( tx , id , &gone , None )?;
+		}
+	}
+	Ok( () )
+}
+
 /// Removes the parts whose time is over. `ends` says for a collection what was made at the
 /// latest then.
 pub fn sweep( tx: &WriteTx , ends: &BTreeMap<Uuid , Timestamp> ) -> Result<()> {

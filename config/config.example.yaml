@@ -83,6 +83,7 @@ slow_lambdas:               # when the Logs screen says what would make a lambda
 keeping:
   retry_keys: 24h           # how long the host knows the result of a request, so that a repeat does not run again
   uploads: 24h              # how long a file that was not sent to its end is kept, so that a page can go on
+  exports: 24h              # how long an export can be downloaded, and how long one that you bring waits for you
   removed: 30d              # how long a removed collection, app or repo can come back
 backups:
   to: ""                    # where they go: a place that rclone on the machine knows, such as gdrive:HostBackups; without one there are none

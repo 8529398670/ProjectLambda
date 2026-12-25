@@ -62,7 +62,7 @@ const Files = {
 			const envelope = await Page.send( page , request , beside );
 			if ( !envelope.error ) return envelope;
 			const wait = Math.max( ( envelope.error.retry_after ?? 0 ) * 1000 , Math.min( this.WAIT * 2 ** tried , this.LONGEST_WAIT ) * ( 0.75 + Math.random() / 2 ) );
-			if ( !this.isPassing( envelope , tried ) || Date.now() + wait > end || page !== Page.current ) throw new HostError( envelope.status , envelope.error );
+			if ( !this.isPassing( envelope , tried ) || Date.now() + wait > end || !Page.isOpen( page ) ) throw new HostError( envelope.status , envelope.error );
 			await new Promise( ( resolve ) => { setTimeout( resolve , wait ); } );
 		}
 	},
@@ -234,6 +234,16 @@ const Files = {
 	// goes on with that.
 	async upload( page , place , blob , info , copy , act , tell , signal ) {
 		const file = !copy && await this.goOn( page , place , info ) || await this.start( page , place , info , copy , act );
+		return this.sendAll( page , file , blob , info , act , tell , signal );
+	},
+
+	// bring sends a file that had this key before, and so gets the same ID.
+	async bring( page , place , blob , info , copy , key , act ) {
+		const file = await this.start( page , place , info , copy , act , key.slice() );
+		return this.sendAll( page , file , blob , info , act , () => {} , new AbortController().signal );
+	},
+
+	async sendAll( page , file , blob , info , act , tell , signal ) {
 		const { id , key , piece } = file;
 		this.sending.add( id );
 		// A page that is closed did not mean to stop, and can go on with it later.
@@ -247,7 +257,7 @@ const Files = {
 			const missing = Array.from( { length: Math.ceil( blob.size / piece ) } , ( _ , number ) => number ).filter( ( number ) => !arrived.has( number ) );
 			await this.each( missing , async ( number ) => {
 				stopIfAsked();
-				if ( page !== Page.current ) throw Docs.failure( 401 , "key_expired" , "This page is not open any more." );
+				if ( !Page.isOpen( page ) ) throw Docs.failure( 401 , "key_expired" , "This page is not open any more." );
 				const sealed = Crypt.seal( key , "file.piece" , [ id , number ] , await this.bytesOf( blob.slice( number * piece , ( number + 1 ) * piece ) ) );
 				await this.ask( page , "files.send" , { file: id , piece: number , hash: Crypt.hashBytes( sealed ) } , sealed );
 				sent += sizeOf( number );
@@ -316,8 +326,7 @@ const Files = {
 	},
 
 	// start begins a new file.
-	async start( page , place , info , copy , act ) {
-		const key = Crypt.random( 32 );
+	async start( page , place , info , copy , act , key = Crypt.random( 32 ) ) {
 		const id = Crypt.fileId( key );
 		const { collection , id: doc } = place;
 		const input = { collection: collection.name , doc , id , size: info.size , info: this.sealInfo( key , id , info ) , ...copy };
@@ -381,24 +390,29 @@ const Files = {
 		const found = size !== null && Object.hasOwn( file.item.copies , size ) ? ( await this.openAll( page , file.place , [ file.item.copies[ size ] ] ) )[ 0 ] : file;
 		const isCopy = found !== file;
 		if ( isCopy && ( found.info.copy_of !== file.item.id || found.info.copy !== size ) ) throw this.bad( file.item.id );
-		const { item: { id , piece , size: length } , key , info } = found;
+		return { ...this.show( file.place , file ) , blob: await this.whole( page , found ) , copy: isCopy ? size : null };
+	},
+
+	// whole puts the pieces of an open file together. `read` gets a sealed one from somewhere else
+	// than the page's docs.
+	async whole( page , { item: { id , piece , size } , key , info } , read ) {
 		const parts = [];
-		await this.each( Array.from( { length: Math.ceil( length / piece ) } , ( _ , number ) => number ) , async ( number ) => {
-			if ( page !== Page.current ) throw Docs.failure( 401 , "key_expired" , "This page is not open any more." );
-			const bytes = await this.piece( page , id , key , number );
-			if ( bytes.length !== Math.min( piece , length - number * piece ) ) throw this.bad( id );
+		await this.each( Array.from( { length: Math.ceil( size / piece ) } , ( _ , number ) => number ) , async ( number ) => {
+			if ( !Page.isOpen( page ) ) throw Docs.failure( 401 , "key_expired" , "This page is not open any more." );
+			const bytes = await this.piece( page , id , key , number , read );
+			if ( bytes.length !== Math.min( piece , size - number * piece ) ) throw this.bad( id );
 			// The browser can put a Blob on the disk.
 			parts[ number ] = new Blob( [ bytes ] );
 		} );
-		return { ...this.show( file.place , file ) , blob: new Blob( parts , { type: info.type } ) , copy: isCopy ? size : null };
+		return new Blob( parts , { type: info.type } );
 	},
 
 	// piece gets one piece and opens it. It asks a second time for one that does not open, in
 	// case it broke on the way.
-	async piece( page , id , key , number ) {
+	async piece( page , id , key , number , read = async () => ( await this.send( page , "files.read" , { file: id , piece: number } , new Uint8Array() ) ).beside ) {
 		for ( let isLast = false; ; isLast = true ) {
 			// The bytes come beside the envelope, not in it.
-			const { beside } = await this.send( page , "files.read" , { file: id , piece: number } , new Uint8Array() );
+			const beside = await read( id , number );
 			try { return Crypt.open( key , "file.piece" , [ id , number ] , beside ); } catch ( error ) {
 				if ( isLast ) { console.error( error ); throw this.bad( id ); }
 			}

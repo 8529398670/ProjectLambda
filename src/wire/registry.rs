@@ -402,6 +402,20 @@ impl Input {
 		self.optional_list( name )?.ok_or_else( || missing( name ) )
 	}
 
+	/// Reads a list of texts, if it is there.
+	///
+	/// # Errors
+	///
+	/// `bad_input` if it is something else.
+	pub fn optional_texts( &self , name: &str ) -> Result<Option<Vec<String>> , Failure> {
+		let Some( list ) = self.optional_list( name )? else { return Ok( None ) };
+		let read = |one: &Json| match one {
+			Json::Text( text ) => Ok( text.clone() ) ,
+			_ => Err( Failure::bad_input( name , &format!( "{name} must have only texts." ) ) ) ,
+		};
+		list.iter().map( read ).collect::<Result<_ , _>>().map( Some )
+	}
+
 	/// Reads a list, if it is there.
 	///
 	/// # Errors

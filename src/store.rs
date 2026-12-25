@@ -103,6 +103,8 @@ pub const JOB_DATA: Bucket = Bucket( "job_data" );
 /// What was deleted for good before its time in the trash was over. A backup from before that
 /// must not bring it back.
 pub const GONE_EARLY: Bucket = Bucket( "gone_early" );
+/// What became of the docs of imports. By the import, the collection there and the doc.
+pub const IMPORTED: Bucket = Bucket( "imported" );
 
 // The buckets of the logs.
 pub const LINES: Bucket = Bucket( "lines" );
@@ -141,9 +143,12 @@ pub const ACTIVITY: Bucket = Bucket( "activity" );
 pub const FAILING: Bucket = Bucket( "failing" );
 /// What `host start-over` took away and can put back.
 pub const SET_ASIDE: Bucket = Bucket( "set_aside" );
+/// The files that were made for the owner to take along, and those that the owner brought.
+pub const EXPORTS: Bucket = Bucket( "exports" );
+pub const IMPORTS: Bucket = Bucket( "imports" );
 
 /// Every bucket of host.db.
-pub const HOST_BUCKETS: [ Bucket; 31 ] = [
+pub const HOST_BUCKETS: [ Bucket; 33 ] = [
 	PEOPLE ,
 	ACCOUNTS ,
 	INSTANCES ,
@@ -175,9 +180,11 @@ pub const HOST_BUCKETS: [ Bucket; 31 ] = [
 	ACTIVITY ,
 	FAILING ,
 	SET_ASIDE ,
+	EXPORTS ,
+	IMPORTS ,
 ];
 /// Every bucket of an instance's database. The values in `BODIES` are no records.
-pub const INSTANCE_BUCKETS: [ Bucket; 25 ] = [
+pub const INSTANCE_BUCKETS: [ Bucket; 26 ] = [
 	COLLECTIONS ,
 	DOC_META ,
 	DOC_BODY ,
@@ -203,6 +210,7 @@ pub const INSTANCE_BUCKETS: [ Bucket; 25 ] = [
 	JOBS ,
 	JOB_DATA ,
 	GONE_EARLY ,
+	IMPORTED ,
 ];
 
 const LOG_BUCKETS: [ Bucket; 2 ] = [ LINES , LOG_SIZES ];
@@ -560,35 +568,6 @@ impl Database {
 		}
 		Self::open( &path , key , buckets )
 	}
-
-	/// Writes everything into another one under its key, without what is in the buckets `without`,
-	/// and then does `last` there. All of it happens, or nothing.
-	pub( crate ) fn write_anew(
-		&self ,
-		to: &Self ,
-		without: &[ Bucket ] ,
-		last: impl FnOnce( &WriteTx ) -> Result<()> ,
-	) -> Result<()> {
-		let file = self.file();
-		let from = file.begin_read()?;
-		to.update( |tx| {
-			for bucket in self.buckets.iter().filter( |bucket| !without.contains( bucket ) ) {
-				let mut table = tx.transaction()?.open_table( bucket.table() )?;
-				for entry in from.open_table( bucket.table() )?.iter()? {
-					let ( place , value ) = entry?;
-					let ( place , value ) = ( place.value() , value.value() );
-					if BODIES.contains( bucket ) {
-						table.insert( place , value )?;
-						continue;
-					}
-					let raw = open_record( &self.key , bucket.0 , place , value )
-						.with_context( || format!( "a record in {}" , bucket.0 ) )?;
-					table.insert( place , &seal_record( &to.key , bucket.0 , place , &raw )[ .. ] )?;
-				}
-			}
-			last( tx )
-		} )
-	}
 }
 
 /// A database only grows by itself. What is deleted leaves room in it for later.
@@ -838,6 +817,39 @@ impl Tx {
 				Ok( table.get( place )?.map( |value| value.value().to_vec() ) )
 			}
 		}
+	}
+
+	/// Writes the records that `wants` says into another database under its key, and then does
+	/// `last` there. All of it happens, or nothing.
+	pub( crate ) fn write_anew(
+		&self ,
+		to: &Database ,
+		wants: impl Fn( Bucket , &[ u8 ] ) -> bool ,
+		last: impl FnOnce( &WriteTx ) -> Result<()> ,
+	) -> Result<()> {
+		let Inner::Read( from ) = &self.inner else {
+			return Err( anyhow!( "only what is saved can be written anew" ) );
+		};
+		to.update( |tx| {
+			for bucket in &to.buckets {
+				let mut table = tx.transaction()?.open_table( bucket.table() )?;
+				for entry in from.open_table( bucket.table() )?.iter()? {
+					let ( place , value ) = entry?;
+					let ( place , value ) = ( place.value() , value.value() );
+					if !wants( *bucket , place ) {
+						continue;
+					}
+					if BODIES.contains( bucket ) {
+						table.insert( place , value )?;
+						continue;
+					}
+					let raw = open_record( &self.key , bucket.0 , place , value )
+						.with_context( || format!( "a record in {}" , bucket.0 ) )?;
+					table.insert( place , &seal_record( &to.key , bucket.0 , place , &raw )[ .. ] )?;
+				}
+			}
+			last( tx )
+		} )
 	}
 
 	/// The same with each value as it is sealed.

@@ -5,7 +5,10 @@ use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 
 use super::boxes::{ open_box , seal_box };
-use super::files::{ LABEL_FILE_BOX , LABEL_FILE_PART , box_fields , part_fields };
+use super::files::{
+	LABEL_FILE_BOX , LABEL_FILE_PART , LABEL_FILE_PHRASE , PHRASE_COST , box_fields , part_fields ,
+	phrase_fields , phrase_key ,
+};
 use super::sealing::{
 	LABEL_DOC_BODY , LABEL_DOC_KEY , LABEL_RECORD , body_fields , event_fields , open , seal ,
 };
@@ -661,6 +664,16 @@ fn known_files() {
 			raw( part , "sealed" )
 		);
 	}
+	let line = &known[ "files" ][ "phrase" ];
+	let ( file , salt ): ( _ , [ u8; 16 ] ) = ( uuid( &line[ "file" ] ) , raw( line , "salt" ).try_into().unwrap() );
+	// The letters of this one are typed in another way than those that the answer was made with.
+	let wrapping = phrase_key( text( line , "phrase" ) , &salt , PHRASE_COST );
+	assert!( wrapping == key( line , "wrapping_key" ) );
+	let fields = phrase_fields( file , SealedKind::Export , &salt , PHRASE_COST );
+	let nonce = raw( line , "nonce" ).try_into().unwrap();
+	let sealed_key = seal( &wrapping , nonce , LABEL_FILE_PHRASE , &fields , &raw( line , "key" ) );
+	assert_eq!( sealed_key , raw( line , "sealed" ) );
+
 	// A whole file of the first two, as one that restores it reads it.
 	let start = [ &[ 1 , 1 ] , file.as_bytes() , &sealed ].concat();
 	assert_eq!( start.len() , START_SIZE );
@@ -704,4 +717,29 @@ fn a_file_opens_only_as_it_was_made() {
 	}
 	assert_eq!( sum.end() , ( 3 , hash_piece( b"abc" ) ) );
 	assert_eq!( sent.end() , ( 3 , "900150983cd24fb0d6963f7d28e17f72".to_owned() ) );
+}
+
+#[ test ]
+fn a_passphrase_opens_only_its_own_file() {
+	let file = Uuid::random();
+	let ( mut sealer , start ) =
+		FileSealer::with_passphrase( "one two three" , file , SealedKind::Export );
+	assert_eq!( start.len() , PHRASE_START_SIZE );
+	let part = sealer.seal( b"all of it" , true );
+	let mut opener =
+		FileOpener::with_passphrase( "one two three" , SealedKind::Export , &start ).unwrap();
+	assert_eq!( opener.file() , file );
+	assert_eq!( opener.open( &part , true ).unwrap() , b"all of it" );
+	let opens = |phrase: &str , kind: SealedKind , start: &[ u8 ]| {
+		FileOpener::with_passphrase( phrase , kind , start ).is_ok()
+	};
+	assert!( !opens( "one two four" , SealedKind::Export , &start ) );
+	assert!( !opens( "one two three" , SealedKind::Repo , &start ) );
+	assert!( !opens( "one two three" , SealedKind::Export , &start[ ..PHRASE_START_SIZE - 1 ] ) );
+	// The kind of seal, the kind of file, the UUID, the salt, each number, and the key.
+	for at in [ 0 , 1 , 2 , 17 , 18 , 33 , 34 , 37 , 41 , 45 , 46 , PHRASE_START_SIZE - 1 ] {
+		let mut other = start.clone();
+		other[ at ] ^= 1;
+		assert!( !opens( "one two three" , SealedKind::Export , &other ) , "byte {at}" );
+	}
 }

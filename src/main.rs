@@ -26,6 +26,7 @@ use projectlambda::control::{ Command , RepoStatus , Status , Step };
 use projectlambda::disk::Space;
 use projectlambda::docs::{ self , Docs };
 use projectlambda::encryption::HostKeys;
+use projectlambda::export::{ Moving , Wanted };
 use projectlambda::jobs::{ self , Jobs };
 use projectlambda::json::Json;
 use projectlambda::keeping::Keeping;
@@ -37,7 +38,7 @@ use projectlambda::outside::{ MOST_LOOKUPS , Outside };
 use projectlambda::people::{ self , People };
 use projectlambda::pieces::{ PieceKind , Pieces };
 use projectlambda::releases::{ self , Engine , Host , Images };
-use projectlambda::restore::{ self , Order };
+use projectlambda::restore::{ self , Order , Part };
 use projectlambda::retries::{ self , Retries };
 use projectlambda::runner::{ FirecrackerRunner , ProcessRunner , Runner };
 use projectlambda::sandboxes::Sandboxes;
@@ -109,9 +110,14 @@ fn run( arguments: &[ &str ] ) -> Result<()> {
 		[ "follow" , name ] => follow( name , out ) ,
 		[ "save-keys" ] => save_keys( out ) ,
 		[ "backups" ] => backups( out ) ,
+		[ "export" , wanted @ .. ] if !wanted.is_empty() => export( wanted , out ) ,
+		[ "import" , rest @ .. ] => import( rest , out ) ,
 		[ "backup" , rest @ .. ] => backup( rest , out ) ,
 		[ "restore" , "names" , folder , rest @ .. ] => restore_names( folder , rest , out ) ,
 		[ "restore" , "settings" , folder , rest @ .. ] => restore_settings( folder , rest , out ) ,
+		[ "restore" , folder , rest @ .. ] if rest.contains( &"--only" ) => {
+			restore_part( folder , rest , out )
+		}
 		[ "restore" , folder , rest @ .. ] => restore( folder , rest , out ) ,
 		[ "try-data" ] => try_data( out ) ,
 		[ "test-backup" , folder ] => test_backup( folder , 0 , out ) ,
@@ -167,6 +173,15 @@ fn usage( out: &mut dyn Write ) -> Result<()> {
   host save-keys               print new keys that open backups, for the owner to save; the code at
                                the end is typed in on the host's own screen
   host backups                 show what is backed up
+  host export <what>...        write an export to stdout; <what> is the slug of an app,
+                               collection:<name> or doc:<collection>/<id>, and the first line of
+                               stdin is a passphrase for it; docker/host.sh asks for that
+  host import -                bring an export from stdin, after a line with its passphrase, show
+                               what is in it, and print an ID
+  host import --take <id> [--data-only | --replace | --as <slug>]
+                               take it in: without the app, in the place of the one with its slug, or
+                               under another slug
+  host import --drop <id>      forget it
   host backup next|read|done|listed|failed|local
                                what docker/backup.sh uses to send backups
   host serve --closed <name>   run it, but let nobody in before host open; the name is that of this
@@ -177,6 +192,10 @@ fn usage( out: &mut dyn Write ) -> Result<()> {
                                put a backup back into this empty folder; it reads the keys that were
                                saved from stdin, and <folder> is laid out like the backups are;
                                docker/restore.sh does all of it
+  host restore <folder> --only <what> --to <file> [--from <day>] [--without-missing]
+                               make an export of a part of a backup, for the host to import; <what>
+                               is app:<slug>, collection:<name> or doc:<collection>/<id>, and can be
+                               given more than once; a line with a passphrase comes before the keys
   host restore names <folder> [--from <day>]
                                print which files a backup needs; the keys come from stdin too
   host restore settings <folder> [--from <day>]
@@ -200,6 +219,48 @@ fn usage( out: &mut dyn Write ) -> Result<()> {
 /// What the host says when there is nothing to say.
 fn good() -> Json {
 	Json::object( [ ( "problem" , Json::Null ) ] )
+}
+
+/// Why something did not work, as an answer.
+fn problem_of( error: &anyhow::Error ) -> Json {
+	Json::object( [ ( "problem" , format!( "{error:#}" ).into() ) ] )
+}
+
+/// The first line of stdin.
+fn read_phrase() -> Result<Zeroizing<String>> {
+	let mut line = Zeroizing::new( String::new() );
+	io::stdin().read_line( &mut line ).context( "the passphrase" )?;
+	Ok( Zeroizing::new( line.trim_end_matches( [ '\r' , '\n' ] ).to_owned() ) )
+}
+
+fn export( wanted: &[ &str ] , out: &mut dyn Write ) -> Result<()> {
+	control::export( &config::load()?.0.control_dir , wanted , &read_phrase()? , out )
+}
+
+/// What docker/host.sh import does, in steps: it asks the owner between them.
+fn import( arguments: &[ &str ] , out: &mut dyn Write ) -> Result<()> {
+	let folder = config::load()?.0.control_dir;
+	match arguments {
+		[ "-" ] => {
+			let phrase = read_phrase()?;
+			let ( id , said ) = control::import( &folder , &phrase , &mut io::stdin() )?;
+			eprintln!( "{said}" );
+			writeln!( out , "{id}" )?;
+		}
+		[ "--drop" , id ] => control::drop_import( &folder , id )? ,
+		[ "--take" , id , rest @ .. ] => {
+			let ( app , slug ) = match rest {
+				[] => ( None , None ) ,
+				[ "--data-only" ] => ( Some( "skip" ) , None ) ,
+				[ "--replace" ] => ( Some( "replace" ) , None ) ,
+				[ "--as" , slug ] => ( Some( "add" ) , Some( *slug ) ) ,
+				_ => bail!( "an import takes --data-only, --replace or --as <slug>" ) ,
+			};
+			writeln!( out , "{}" , control::take_import( &folder , id , app , slug )? )?;
+		}
+		_ => bail!( "there is no such command. See host help" ) ,
+	}
+	Ok( () )
 }
 
 /// Makes the keys here and not in the running host, which never sees the private halves.
@@ -345,6 +406,7 @@ fn restore( folder: &str , rest: &[ &str ] , out: &mut dyn Write ) -> Result<()>
 		data_dir: None ,
 		day ,
 		without_missing ,
+		with_deleted: false ,
 	};
 	let done = restore::restore( &order , out )?;
 	for missing in &done.missing {
@@ -358,6 +420,36 @@ fn restore( folder: &str , rest: &[ &str ] , out: &mut dyn Write ) -> Result<()>
 		done.files , done.gone
 	)?;
 	writeln!( out , "Everyone has to sign in again. The owner can use the recovery key" )?;
+	Ok( () )
+}
+
+/// Makes an export of a part of a backup. The first line of stdin is a passphrase for it, and after
+/// that come the keys.
+fn restore_part( folder: &str , rest: &[ &str ] , out: &mut dyn Write ) -> Result<()> {
+	let ( mut only , mut to , mut others ) = ( Vec::new() , None , Vec::new() );
+	let mut rest = rest.iter().copied();
+	while let Some( one ) = rest.next() {
+		match one {
+			"--only" => only.push( rest.next().context( "--only takes app:<slug> or the like" )? ) ,
+			"--to" => to = Some( rest.next().context( "--to takes a file" )? ) ,
+			_ => others.push( one ) ,
+		}
+	}
+	let ( day , without_missing ) = restore_options( &others )?;
+	let ( wanted , to ) = ( Wanted::read( only )? , to.context( "--to <file> says where it goes" )? );
+	let phrase = read_phrase()?;
+	let keys = read_saved_keys()?;
+	let part = Part {
+		from: Path::new( folder ) ,
+		keys: &keys ,
+		day ,
+		without_missing ,
+		wanted: &wanted ,
+		phrase: &phrase ,
+		to: Path::new( to ) ,
+	};
+	let size = restore::take_part( &part , &env::current_dir()?.join( "opened" ) , out )?;
+	writeln!( out , "Wrote {to}, {} MB. Import it on the host" , size.div_ceil( 1_000_000 ) )?;
 	Ok( () )
 }
 
@@ -713,12 +805,19 @@ fn serve( alone: Option<u16> , closed: Option<String> ) -> Result<()> {
 	)?;
 	let sender = Box::new( Curl );
 	let alerts = Alerts::new( settings.alerts.clone() , Arc::clone( &people ) , own_texts()? , sender );
+	let moving = Moving::open(
+		Arc::clone( &engine ) ,
+		settings.data_dir.clone() ,
+		space.clone() ,
+		settings.exports ,
+	)?;
 	let manage = Manage::new(
 		Arc::clone( &engine ) ,
 		Arc::clone( &jobs ) ,
 		keeping ,
 		Arc::clone( &backups ) ,
 		Arc::clone( &alerts ) ,
+		Arc::clone( &moving ) ,
 	);
 	manage.register( &mut registry );
 	registry.add_describe( limits );
@@ -747,6 +846,7 @@ fn serve( alone: Option<u16> , closed: Option<String> ) -> Result<()> {
 		let starter = Arc::clone( &sorter );
 		let updated = Arc::clone( &update );
 		let teller = Arc::clone( &alerts );
+		let mover = Arc::clone( &moving );
 		let note = move |what: &str , about: &str| link_maker.note_as( By::Machine , what , about );
 		let link_maker = Arc::clone( &people );
 		let answer = move |command| match command {
@@ -831,6 +931,39 @@ fn serve( alone: Option<u16> , closed: Option<String> ) -> Result<()> {
 				let size = backups.local( BACKUP_PATIENCE )?;
 				Ok( Json::object( [ ( "size" , size.unwrap_or( 0 ).into() ) ] ) )
 			}
+			Command::Export { wanted , phrase , to } => {
+				let mut out = to.writer();
+				let say = |size: u64 , out: &mut dyn Write| {
+					Ok( writeln!( out , "{}" , Json::object( [ ( "size" , size.into() ) ] ) )? )
+				};
+				let sent = mover.send( &wanted , phrase.reveal() , &mut out , say );
+				Ok( match sent {
+					Ok( () ) => {
+						note( "export" , wanted.app.as_deref().unwrap_or_default() )?;
+						good()
+					}
+					Err( error ) => problem_of( &error ) ,
+				} )
+			}
+			Command::Import { phrase , from } => {
+				writeln!( from.writer() , "{}" , good() )?;
+				let opened = mover
+					.add_all( &mut from.reader() )
+					.and_then( |id| mover.open_for_command( id , phrase.reveal() ) );
+				Ok( opened.unwrap_or_else( |error| problem_of( &error ) ) )
+			}
+			Command::TakeImport { id , for_app } => {
+				Ok( match mover.take_for_command( id , for_app ) {
+					Ok( said ) => {
+						note( "import" , "" )?;
+						Json::object( [ ( "said" , said.into() ) ] )
+					}
+					Err( error ) => problem_of( &error ) ,
+				} )
+			}
+			Command::DropImport( id ) => {
+				Ok( mover.remove_import( id ).map_or_else( |error| problem_of( &error ) , |()| good() ) )
+			}
 			Command::Update( step ) => Ok( match updated.run( step ) {
 				Ok( said ) => Json::object( [ ( "said" , said.into() ) ] ) ,
 				Err( error ) => Json::object( [ ( "problem" , format!( "{error:#}" ).into() ) ] ) ,
@@ -869,7 +1002,11 @@ fn serve( alone: Option<u16> , closed: Option<String> ) -> Result<()> {
 		let ( at_once , first ) = ( Arc::clone( &sandboxes ) , Arc::clone( &jobs ) );
 		let server = Server::new( settings , dispatcher , connection_key , files , apps );
 		Arc::new(
-			server.with_engine( Arc::clone( &engine ) ).with_backups( for_reports ).with_door( door ) ,
+			server
+				.with_engine( Arc::clone( &engine ) )
+				.with_backups( for_reports )
+				.with_moving( moving )
+				.with_door( door ) ,
 		)
 		.serve( listener , stopped( stop , move || first.stop() , move || at_once.stop() ) )
 		.await;

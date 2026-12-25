@@ -48,6 +48,10 @@
 	<script src="/_host/shell/js/build.js" defer></script>
 	<script src="/_host/shell/js/editor.js" defer></script>
 	<script src="/_host/shell/js/manage.js" defer></script>
+	<script src="/_host/shell/js/zip.js" defer></script>
+	<script src="/_host/shell/js/arriving.js" defer></script>
+	<script src="/_host/shell/js/exports.js" defer></script>
+	<script src="/_host/shell/js/imports.js" defer></script>
 	<script src="/_host/shell/js/apps.js" defer></script>
 	<script src="/_host/shell/js/collections.js" defer></script>
 	<script src="/_host/shell/js/repos.js" defer></script>
@@ -154,7 +158,14 @@
 					</host-field>
 					<button type="submit" class="btn btn-primary w-100" data-i18n="setup.button"></button>
 				</form>
+				<button id="setup-import" type="button" class="btn btn-link w-100 mt-2" data-i18n="setup.import"></button>
 			</div>
+		</section>
+
+		<section id="screen-take-over" hidden>
+			<h1 class="h4" data-i18n="setup.import"></h1>
+			<p data-i18n="setup.import_body"></p>
+			<div id="take-over-body" class="shell-manage"></div>
 		</section>
 
 		<!-- Only the paper is printed. -->

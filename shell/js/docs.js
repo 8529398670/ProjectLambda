@@ -276,7 +276,7 @@ const Docs = {
 		const { name } = collection;
 		// What the owner allowed before is only signed again with the newest key.
 		const isYes = found.isReadable && found.isSure || await Ask.show( Text.get( "ask.mode_heading" ) , Text.get( "ask.mode" , { name , app: page.app.name } ) , Text.get( "ask.allow" ) , Text.get( "ask.not_now" ) );
-		if ( !isYes || page !== Page.current ) return false;
+		if ( !isYes || !Page.isOpen( page ) ) return false;
 		await this.signMode( page , collection , true , ( mode ) => this.ask( page , "collections.sign_mode" , { collection: name , ...mode } ) , async () => {
 			await this.lookAgain( page );
 			return page.collections.find( ( { id } ) => id === collection.id );

@@ -12,7 +12,7 @@ const AppList = {
 			icon: "grid" , name: app.name , details: [ "/" + app.slug ] , problem: Build.sentence( app.problem ) , open: () => Manage.enter( () => this.one( app ) ),
 		} ) );
 		const add = Build.button( Text.get( "apps.add" ) , () => Manage.enter( () => this.one( null ) ) , "btn-primary" );
-		return [ Build.card( "" , Build.rows( rows , Text.get( "home.empty" ) ) , Build.buttons( add ) ) ];
+		return [ Build.card( "" , Build.rows( rows , Text.get( "home.empty" ) ) , Build.buttons( add ) ) , await Exports.card( items ) ];
 	},
 
 	async one( app ) {

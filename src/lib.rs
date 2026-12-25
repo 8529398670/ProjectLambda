@@ -15,6 +15,7 @@ pub mod control;
 pub mod disk;
 pub mod docs;
 pub mod encryption;
+pub mod export;
 pub mod indexes;
 pub mod jobs;
 pub mod json;

@@ -63,6 +63,7 @@ history:
   done: "Back at {time}."
   kind_app: App
   kind_collection: Collection
+  kind_import: Import
   kind_repo: Repo
   added: "{kind} {name} was added"
   changed: "{kind} {name} was changed"
@@ -233,7 +234,7 @@ restored:
 
 moved:
   heading: The host has a new key
-  text: "This is right if you ran host new-secret-key, which printed the same fingerprint: {fingerprint}. If nobody did that, choose No."
+  text: "This is right if you ran host new-secret-key, which printed the same fingerprint, or if this host is new and has just got its owner from an export. The fingerprint is {fingerprint}. If nobody did that, choose No."
   yes: It is right
   no: "No"
 
@@ -272,6 +273,9 @@ setup:
   instance_help: An instance keeps the data of one group of people apart from all others, such as a family or a lab.
   instance_default: Home
   button: Continue
+  import: I have an export
+  import_body: Choose the sealed export of an app from the host you had. This host gets its owner and its instance, and then all docs in it open here.
+  take_over: This host becomes the one of the owner in the export. You then sign in with your recovery key, and the import goes on under Apps.
 
 recovery:
   heading: Save your recovery key
@@ -455,8 +459,12 @@ activity:
   did_collections_save: Saved a collection
   did_collections_set_mode: Changed who can read a collection
   did_devices_end: Signed out a device
+  did_export: Made an export
+  did_exports_make: Made an export
   did_follow: Lets it take new versions
   did_go_back: Went back to a version
+  did_import: Began an import
+  did_imports_take: Took in an import
   did_keys_confirm: Confirmed the keys of backups
   did_new_secret_key: Gave the host a new secret.key
   did_owner_link: Made a sign-in link for the owner
@@ -511,6 +519,70 @@ apps:
   go_back_button: Go back to the version before
   went_back: The version before is back.
   removed: The app is in the trash.
+
+moving:
+  heading: Export and import
+  body: An export has an app with its settings, code, docs and files. It can come back here, or go to another host.
+  export: Export
+  import: Import
+  app: App
+  export_of: "Export: {name}"
+  import_of: "Import: {name}"
+  download: Download
+  making: The host makes the export.
+  made: "{bytes}, stays until {until}"
+  sealed: Sealed
+  sealed_help: Only the passphrase opens it. The host makes it, and it is ready for download on the Apps screen for a while.
+  passphrase: Passphrase
+  passphrase_help: 12 characters or more. Nobody can open the export without it.
+  again: Passphrase again
+  not_same: The two are not the same.
+  make: Make it
+  readable: Readable
+  readable_help: "A zip file with everything in the open: settings, code, a JSON file for each doc, and the files. This browser makes it, and it is not kept on the host."
+  progress: "{done} of {all} docs"
+  ready: "{name} is ready, with {bytes}."
+  save: Save the file
+  file: File
+  file_help: A sealed or a readable export. A sealed one that was stopped on its way goes on if the same file is chosen.
+  arrived: "{arrived} of {size} arrived"
+  not_open: It waits for its passphrase.
+  opening: The host opens and checks it.
+  not_taken: Nothing of it was taken yet.
+  taking: The host takes it in.
+  taken: "Taken: {count} docs"
+  undone: It was undone.
+  other_file: "This is another file. Choose {name}."
+  open: Open
+  forget: Remove this file
+  about: "{name} from {from}, made {time}"
+  docs: Docs
+  preview: What is in it
+  is_new: The collection is made anew
+  count_new: "{count} new"
+  count_same: "{count} that are here already"
+  count_waiting: "{count} new ones that this browser saves"
+  count_clashes: "{count} that are different here or in the trash"
+  count_closed: "{count} that cannot come here"
+  is_blocked: This collection is in the trash here. Bring it back first.
+  no_docs: There are no docs in it.
+  app_choice: "Settings of {name}"
+  app_skip: Take only the docs
+  app_add: Add the app
+  app_replace: "Replace the settings of /{slug}"
+  code: "Its code comes along, because this host does not have it: {names}"
+  secrets: "These secrets are missing here. Add them to config.yaml on the machine of the host: {names}"
+  take: Import
+  clashes_in: "{name}: {count} docs that are different here or in the trash"
+  keep_here: Keep what is here
+  keep_file: Take the one from the file
+  keep_both: Keep both
+  rest: This browser has to save the rest. Keep this page open until it is done.
+  go_on: Save the rest
+  done: Everything is in.
+  no_app: Add the app first. Its settings are in config.yaml in the zip file.
+  into: Into the app
+  into_help: Its docs are saved as if you had typed them there. The code and the settings in the file are not used.
 
 collections:
   heading: Collections

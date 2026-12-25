@@ -12,6 +12,7 @@ const Setup = {
 			event.preventDefault();
 			Screen.busy( event.target.querySelector( "button" ) , () => this.showRecovery() );
 		} );
+		document.getElementById( "setup-import" ).addEventListener( "click" , () => this.showImport() );
 		document.getElementById( "passkey-later" ).addEventListener( "click" , () => location.replace( "/" ) );
 	},
 
@@ -19,6 +20,18 @@ const Setup = {
 		document.getElementById( "setup-instance" ).value = Text.get( "setup.instance_default" );
 		Screen.show( "setup" );
 		document.getElementById( "setup-name" ).focus();
+	},
+
+	// showImport is for an owner who has an export of another host. This one gets the accounts
+	// from it, and the owner signs in again with the recovery key.
+	showImport() {
+		const box = document.getElementById( "take-over-body" );
+		const work = ( one ) => [ Build.card( "" , Imports.about( one ) , Build.line( Text.get( "setup.take_over" ) , "" ) , Build.buttons( Build.button( Text.get( "setup.button" ) , async () => {
+			await Transport.send( "imports.take_over" , { id: one.id } );
+			location.replace( "/" );
+		} , "btn-primary" ) ) ) ];
+		box.replaceChildren( Imports.picker( box , ( file ) => Imports.take( box , file , { work } ) ) );
+		Screen.show( "take-over" );
 	},
 
 	showRecovery() {

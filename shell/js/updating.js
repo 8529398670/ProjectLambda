@@ -30,7 +30,7 @@ const Updating = {
 			const isLost = error.source === "browser" && error.code === "unreachable";
 			wasAway ||= isLost && ( status === 502 || status === 503 ) || error.source === "host" && error.code === "updating";
 			const wait = Math.min( 500 * 2 ** tried , this.LONGEST_WAIT ) * ( 0.75 + Math.random() / 2 );
-			if ( !wasAway || !isLost && error.code !== "updating" || Date.now() + wait > end || page !== Page.current ) return envelope;
+			if ( !wasAway || !isLost && error.code !== "updating" || Date.now() + wait > end || !Page.isOpen( page ) ) return envelope;
 			await new Promise( ( resolve ) => { setTimeout( resolve , wait ); } );
 		}
 	},

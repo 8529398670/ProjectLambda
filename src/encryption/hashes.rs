@@ -161,3 +161,9 @@ pub( super ) fn fingerprint( public: &[ u8 ] ) -> String {
 pub( super ) fn hash( value: &[ u8 ] ) -> [ u8; 32 ] {
 	Blake2b::<U32>::digest( value ).into()
 }
+
+/// Compares two secrets and takes as long whatever is in them.
+#[ must_use ]
+pub fn is_equal( one: &[ u8 ] , other: &[ u8 ] ) -> bool {
+	one.ct_eq( other ).into()
+}

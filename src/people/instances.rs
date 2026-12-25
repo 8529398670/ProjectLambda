@@ -1,6 +1,6 @@
 use std::collections::{ BTreeMap , HashMap };
 use std::fs;
-use std::path::PathBuf;
+use std::path::{ Path , PathBuf };
 use std::sync::Arc;
 
 use anyhow::{ Context as _ , Result , bail };
@@ -9,7 +9,7 @@ use serde::{ Deserialize , Serialize };
 use super::{ People , Secrets };
 use crate::collections::Collections;
 use crate::disk::write_new;
-use crate::encryption::{ InstanceKeys , Uuid };
+use crate::encryption::{ HostKeys , InstanceKeys , Uuid };
 use crate::json::Json;
 use crate::locks::Locks;
 use crate::store::{ ACCOUNTS , Database , INSTANCES , PEOPLE , Tx , instance_dir , private_folder };
@@ -32,6 +32,25 @@ pub struct Instance {
 }
 
 impl Instance {
+	/// One that is in a folder of its own and that no host has, such as that of an export.
+	pub( crate ) fn at( folder: &Path , ( id , name ): ( Uuid , &str ) , keys: &HostKeys ) -> Result<Self> {
+		let keys = keys.instance( id );
+		let database = Database::open_instance( folder , id , &keys )?;
+		let collections =
+			Collections::open( instance_dir( folder , id ).join( "collections" ) , &database )?;
+		Ok( Self {
+			id ,
+			name: name.to_owned() ,
+			short_name: names::short( name ).unwrap_or_else( || "instance".to_owned() ) ,
+			database ,
+			keys ,
+			collections ,
+			locks: Locks::default() ,
+			secrets: Secrets::default() ,
+			is_test: false ,
+		} )
+	}
+
 	/// How every caller sees it.
 	pub( crate ) fn to_json( &self ) -> Json {
 		Json::object( [
@@ -148,7 +167,11 @@ impl People {
 	/// Makes the folder and the database of a new instance. Nobody is in it, and
 	/// `host.db` does not know it yet.
 	pub( super ) fn make_instance( &self , name: &str ) -> Result<Instance> {
-		let id = Uuid::random();
+		self.make_instance_as( Uuid::random() , name )
+	}
+
+	/// The same with the UUID that it had on another host.
+	pub( super ) fn make_instance_as( &self , id: Uuid , name: &str ) -> Result<Instance> {
 		let make = || {
 			private_folder( &instance_dir( &self.settings.data_dir , id ) )?;
 			// A text in JSON is one in YAML too.

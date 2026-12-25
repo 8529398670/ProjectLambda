@@ -289,10 +289,34 @@ impl Collections {
 	///
 	/// As `find`.
 	pub fn add( &self , text: &str , database: &Database ) -> Result<Arc<Collection>> {
+		self.add_as( Uuid::random() , text , BTreeMap::new() , database )
+	}
+
+	/// The same with a UUID that no other one here has, and with what the accounts said about
+	/// who can read their docs.
+	///
+	/// # Errors
+	///
+	/// As `add`.
+	///
+	/// # Panics
+	///
+	/// As `find`.
+	pub fn add_as(
+		&self ,
+		id: Uuid ,
+		text: &str ,
+		modes: BTreeMap<Uuid , SavedMode> ,
+		database: &Database ,
+	) -> Result<Arc<Collection>> {
 		let settings = read( text )?;
-		let ( id , name ) = ( Uuid::random() , settings.name.clone() );
+		let name = settings.name.clone();
 		let folder = self.folder.join( id.to_string() );
 		// Nobody else writes during this, so two with one name cannot be made at once.
+		let taken = || anyhow!( "there is a collection with the UUID {id} already" );
+		if database.view( |tx| tx.get::<Record>( COLLECTIONS , id.as_bytes() ) )?.is_some() {
+			return Err( taken() );
+		}
 		let made = database.update( |tx| {
 			let mut all = self.all.write().expect( "nothing panics with this lock" );
 			if all.contains_key( &name ) {
@@ -302,8 +326,11 @@ impl Collections {
 			// folder without use is left.
 			private_folder( &folder )?;
 			write_new( &folder.join( "config.yaml" ) , text.as_bytes() )?;
-			let record =
-				Record { name: name.clone() , state: State::default() , removed_at: None };
+			let record = Record {
+				name: name.clone() ,
+				state: State { modes , ..State::default() } ,
+				removed_at: None ,
+			};
 			tx.put( COLLECTIONS , id.as_bytes() , &record )?;
 			let made = Arc::new( Collection::new( id , settings ) );
 			all.insert( name.clone() , Arc::clone( &made ) );

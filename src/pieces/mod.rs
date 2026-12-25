@@ -20,6 +20,7 @@ use bytes::Bytes;
 use jiff::{ SignedDuration , Timestamp };
 use serde::{ Deserialize , Serialize };
 
+pub( crate ) use code::version_of;
 pub use code::{ Code , File };
 pub( crate ) use file::{ Declared , LONGEST_CALL , full_name };
 pub use file::{ Needs , Ready };

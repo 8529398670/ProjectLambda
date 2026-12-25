@@ -1,7 +1,7 @@
 //! What the shell asks for: the apps of the home screen, and what it needs to show
 //! one page.
 
-use std::collections::BTreeSet;
+use std::collections::{ BTreeMap , BTreeSet };
 use std::sync::Arc;
 
 use anyhow::{ Context as _ , Result };
@@ -31,10 +31,14 @@ fn word( access: Access ) -> Json {
 
 /// What the shell has to know of the collections that a page lists, to open and seal their
 /// docs. One that is not there is left out.
-fn collections_of( page: &Piece , instance: &Instance , account: Uuid ) -> Result<Json> {
+fn collections_of(
+	collections: &BTreeMap<String , Access> ,
+	instance: &Instance ,
+	account: Uuid ,
+) -> Result<Json> {
 	let shown = instance.database.view( |tx| {
 		let mut shown = Vec::new();
-		for ( name , access ) in &page.collections {
+		for ( name , access ) in collections {
 			let Some( found ) = instance.collections.find( name ) else { continue };
 			let state = Collection::state( tx , found.id )?;
 			let mode = state.modes.get( &account ).map( |mode| mode.to_json( account ) );
@@ -228,11 +232,50 @@ impl Apps {
 			( "text" , Json::Object( page.texts.clone() ) ) ,
 			( "me" , Json::object( member.fields() ) ) ,
 			( "look" , self.people.look_of( account , Some( app.id ) )? ) ,
-			( "collections" , collections_of( &page , &instance , account )? ) ,
+			( "collections" , collections_of( &page.collections , &instance , account )? ) ,
 			( "repo" , page.repo.as_str().into() ) ,
 			( "lambdas" , self.lambdas_of( &page , &instance ) ) ,
 			// So that the shell knows why docs can be older than those that it had.
 			( "restored" , from_backup.map( FromBackup::to_json ).into() ) ,
+		] ) )
+	}
+
+	/// Gives a key to these collections for a screen of the shell. No page is open there.
+	pub( crate ) fn open_data(
+		&self ,
+		call: &Call ,
+		app: Uuid ,
+		instance: Uuid ,
+		names: &BTreeSet<String> ,
+		access: Access ,
+	) -> Result<Json> {
+		let signed_in = call.signed_in()?;
+		let instance = self.people.instance( instance ).context( "an instance is gone" )?;
+		let member = self.people.member( signed_in.person , instance.id )?.ok_or_else( nowhere )?;
+		let collections: BTreeMap<_ , _> =
+			names.iter().map( |name| ( name.clone() , access ) ).collect();
+		let account = member.id;
+		let reach = Reach {
+			app ,
+			collections: collections.clone() ,
+			..Reach::of_host( instance.id , account )
+		};
+		let ( key , ends ) = self.people.new_page_key( signed_in.session , reach );
+		let shown = self.by_id( app ).map( |app| {
+			Json::object( [
+				( "name" , app.name.as_str().into() ) ,
+				( "slug" , app.slug.as_str().into() ) ,
+			] )
+		} );
+		Ok( Json::object( [
+			( "app" , shown.unwrap_or_else( || Json::object( [ ( "name" , "".into() ) ] ) ) ) ,
+			( "instance" , instance.to_json() ) ,
+			( "key" , key.into() ) ,
+			( "key_ends" , ends.into() ) ,
+			( "me" , Json::object( member.fields() ) ) ,
+			( "collections" , collections_of( &collections , &instance , account )? ) ,
+			( "lambdas" , Json::List( Vec::new() ) ) ,
+			( "repo" , "".into() ) ,
 		] ) )
 	}
 

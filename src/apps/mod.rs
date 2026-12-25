@@ -97,8 +97,27 @@ pub enum Goal<'a> {
 	Slug ,
 	/// A new one. It is wrong if there is one with this slug.
 	New ,
+	/// The same, with this UUID if no other app has or had it.
+	As( Uuid ) ,
 	/// This one, if its text is still what it was when the change began.
 	Change { id: Uuid , was: &'a str } ,
+}
+
+/// What belongs to an app, for an export.
+#[ derive( Debug ) ]
+pub struct Contents {
+	pub id: Uuid ,
+	pub slug: String ,
+	pub name: String ,
+	/// Its `config.yaml`.
+	pub text: String ,
+	/// The first one that has it.
+	pub instance: Uuid ,
+	/// Its pages and lambdas, with every lambda that these list.
+	pub pieces: BTreeSet<Uuid> ,
+	/// The names of the collections and the secrets that these list.
+	pub collections: BTreeSet<String> ,
+	pub secrets: BTreeSet<String> ,
 }
 
 /// One app as the owner sees it.
@@ -240,6 +259,39 @@ impl Apps {
 
 	fn find( &self , slug: &str ) -> Option<Arc<App>> {
 		self.all.read().expect( "nothing panics with this lock" ).get( slug ).cloned()
+	}
+
+	/// Finds everything that belongs to an app.
+	///
+	/// # Errors
+	///
+	/// If a lambda of it is not live, and those of the disk.
+	pub fn contents( &self , slug: &str ) -> Result<Option<Contents>> {
+		let Some( app ) = self.find( slug ) else { return Ok( None ) };
+		let mut contents = Contents {
+			id: app.id ,
+			slug: app.slug.clone() ,
+			name: app.name.clone() ,
+			text: fs::read_to_string( file_of( &self.folder , app.id ) )? ,
+			instance: *app.instances.first().context( "nobody has this app" )? ,
+			pieces: BTreeSet::new() ,
+			collections: BTreeSet::new() ,
+			secrets: BTreeSet::new() ,
+		};
+		let mut left: Vec<_> = app.pages.values().chain( &app.lambdas ).copied().collect();
+		while let Some( id ) = left.pop() {
+			if !contents.pieces.insert( id ) {
+				continue;
+			}
+			let piece = self.pieces.by_id( id ).context( "a page or a lambda of it is not live" )?;
+			contents.collections.extend( piece.collections.keys().cloned() );
+			contents.secrets.extend( piece.secrets.iter().cloned() );
+			for name in piece.lambdas.iter().chain( &piece.undo ) {
+				let found = self.pieces.find( name , PieceKind::Lambda );
+				left.push( found.map_err( anyhow::Error::msg )?.id );
+			}
+		}
+		Ok( Some( contents ) )
 	}
 
 	/// All apps, by slug.
@@ -478,6 +530,17 @@ impl Apps {
 			log!( "[apps] warning: {}: {warning}" , app.slug );
 		}
 
+		if let Goal::As( id ) = goal {
+			let is_known = |bucket| {
+				self.people
+					.database()
+					.view( |tx| Ok( !tx.places( bucket , id.as_bytes() , None , 1 )?.is_empty() ) )
+			};
+			if !is_known( APPS )? && !is_known( REMOVED )? {
+				app.id = id;
+			}
+		}
+
 		// They come first, so that an app that can be opened has all of them.
 		let place = match self.place_for( &app , goal )? {
 			Ok( place ) => place ,
@@ -541,7 +604,7 @@ impl Apps {
 		let is_free = |own: Option<Uuid>| taken.is_none() || taken == own;
 		Ok( match goal {
 			Goal::Slug => Ok( taken ) ,
-			Goal::New if is_free( None ) => Ok( None ) ,
+			Goal::New | Goal::As( _ ) if is_free( None ) => Ok( None ) ,
 			Goal::Change { id , .. } if is_free( Some( id ) ) => Ok( Some( id ) ) ,
 			_ => Err( format!( "another app has the slug {}" , app.slug ) ) ,
 		} )

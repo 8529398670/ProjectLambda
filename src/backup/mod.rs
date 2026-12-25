@@ -10,7 +10,7 @@ pub mod early;
 mod keep;
 pub mod keys;
 pub( crate ) mod moment;
-mod outgoing;
+pub( crate ) mod outgoing;
 pub mod report;
 #[ cfg( test ) ]
 mod tests;

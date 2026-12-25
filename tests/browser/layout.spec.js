@@ -143,6 +143,23 @@ for ( const [ name , { touch , ...viewport } ] of Object.entries( SIZES ) ) {
 			await check( "usage" );
 			await open( "/_host/backups" );
 			await check( "backups" );
+			await open( "/_host/apps" );
+			await body.getByRole( "button" , { name: "Export" , exact: true } ).click();
+			await body.getByLabel( "App" , { exact: true } ).waitFor();
+			await check( "export" );
+			// Every state of an import, with as much to say as there can be.
+			for ( const state of [ "arriving" , "opening" , "ready" , "taking" , "taken" , "undone" ] ) {
+				await owner.evaluate( ( [ state , name ] ) => {
+					const collection = { name , is_new: true , new: 10 , same: 10 , waiting: 10 , clashes: 10 , closed: 10 };
+					const one = { id: "x" , name , size: 10 , arrived: state === "opening" ? 10 : 5 , state , problem: `it is ${name} ${name}` , from: name , made_at: new Date().toISOString() , added: 10 , secrets: [ name , name ] , app: { name , slug: name.toLowerCase().replaceAll( /\W+/g , "-" ) , is_here: true , missing: [ name , name ] , problem: `it is ${name}` } , collections: [ collection , { ...collection , is_blocked: true } ] };
+					const { send } = Transport;
+					Transport.send = async ( verb , input ) => verb === "imports.show" ? one : send.call( Transport , verb , input );
+					const box = Build.make( "div" , "shell-manage" );
+					document.getElementById( "manage-body" ).replaceChildren( box );
+					return Imports.draw( box , "x" ).finally( () => { Transport.send = send; } );
+				} , [ state , LONG ] );
+				await check( `import-${state}` );
+			}
 			await owner.evaluate( async ( title ) => {
 				const page = await Page.openApart( "/test" );
 				const { id } = await Trash.ask( page , Docs , "docs.create" , { collection: "cards" , data: { title } } );

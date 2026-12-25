@@ -1,0 +1,288 @@
+// Imports: the file goes to the host in parts, which opens it and takes in what nothing is in the
+// way of. The rest is saved from here, because only this browser can open and sign it.
+const Imports = {
+	// How much of the file goes at once, in bytes.
+	PART: 4 * 1024 * 1024,
+	// How many docs are saved between two notes of how far it is.
+	SOME: 100,
+	CHOICES: [ "here" , "file" , "both" ],
+
+	row( one ) {
+		const said = {
+			arriving: one.arrived < one.size ? Text.get( "moving.arrived" , { arrived: Build.bytes( one.arrived ) , size: Build.bytes( one.size ) } ) : Text.get( "moving.not_open" ),
+			opening: Text.get( "moving.opening" ),
+			ready: Text.get( "moving.not_taken" ),
+			taking: Text.get( "moving.taking" ),
+			taken: Text.get( "moving.taken" , { count: one.added } ),
+			undone: Text.get( "moving.undone" ),
+		}[ one.state ];
+		return Build.row( { icon: "box-arrow-in-down" , name: Text.get( "moving.import_of" , { name: one.name } ) , details: [ Build.time( one.at ) , said ] , problem: one.problem && Build.sentence( one.problem ) , open: () => Manage.enter( () => this.one( one.id ) ) } );
+	},
+
+	// begin asks for a file, and goes on with what it is.
+	begin( apps ) {
+		const box = Build.make( "div" , "" );
+		box.append( this.picker( box , ( file ) => this.take( box , file , { apps } ) ) );
+		return [ Text.get( "moving.import" ) , box ];
+	},
+
+	async one( id ) {
+		const box = Build.make( "div" , "" );
+		await this.draw( box , id );
+		return [ Text.get( "moving.import" ) , box ];
+	},
+
+	picker( box , work ) {
+		const input = Build.make( "input" , "form-control" );
+		input.type = "file";
+		input.addEventListener( "change" , () => { if ( input.files[ 0 ] ) Screen.busy( input , () => work( input.files[ 0 ] ) ); } );
+		return Build.card( "" , Build.field( Text.get( "moving.file" ) , input , Text.get( "moving.file_help" ) ) );
+	},
+
+	// take begins with a file. `work` gives what to show instead of the preview.
+	async take( box , file , { apps = null , work = null } ) {
+		const start = await Files.bytesOf( file.slice( 0 , 4 ) );
+		if ( apps && Zip.reader( start ).next( Math.min( 4 , start.length ) ) === 0x04034b50 ) return Readable.draw( box , file , apps );
+		// One that a break stopped goes on.
+		const { items } = await Transport.send( "imports.all" );
+		const begun = items.find( ( one ) => one.state === "arriving" && one.name === file.name && one.size === file.size );
+		const { id } = begun ?? await Transport.send( "imports.begin" , { name: file.name , size: file.size } );
+		await this.send( box , id , file , begun?.arrived ?? 0 );
+		await this.draw( box , id , work );
+	},
+
+	// send sends what the host does not have yet.
+	async send( box , id , file , arrived ) {
+		const said = Build.line( "" , "" );
+		said.setAttribute( "role" , "status" );
+		box.replaceChildren( Build.card( "" , said ) );
+		const tell = () => { said.textContent = Text.get( "moving.arrived" , { arrived: Build.bytes( arrived ) , size: Build.bytes( file.size ) } ); };
+		tell();
+		const isShown = () => box.isConnected;
+		for ( let end = Date.now() + Files.TRY_FOR , tried = 0; arrived < file.size; ) {
+			// Whoever left can go on with it later.
+			if ( !isShown() ) return;
+			try {
+				const { result } = await Transport.exchange( "imports.send" , { id , at: arrived } , await Files.bytesOf( file.slice( arrived , arrived + this.PART ) ) );
+				arrived = result.arrived;
+				[ end , tried ] = [ Date.now() + Files.TRY_FOR , 0 ];
+				tell();
+			} catch ( error ) {
+				if ( !( error instanceof HostError ) || Date.now() > end || !Files.isPassing( { status: error.status , error } , tried++ ) ) throw error;
+				await new Promise( ( resolve ) => { setTimeout( resolve , Math.min( Files.WAIT * 2 ** tried , Files.LONGEST_WAIT ) ); } );
+			}
+		}
+	},
+
+	// draw shows how far one is. While the host works on it, that is asked again and again.
+	async draw( box , id , work = null ) {
+		const one = await Transport.send( "imports.show" , { id } );
+		const again = () => this.draw( box , id , work );
+		if ( one.state === "opening" || one.state === "taking" ) Exports.later( box , again );
+		const shown = {
+			arriving: () => one.arrived < one.size ? [ this.picker( box , ( file ) => this.goOn( box , one , file , work ) ) ] : [ this.phrase( one , again ) ],
+			opening: () => [ Build.card( "" , Build.line( Text.get( "moving.opening" ) , "" ) ) ],
+			ready: () => work ? work( one ) : this.preview( one , again ),
+			taking: () => [ Build.card( "" , Build.line( Text.get( "moving.taking" ) , "" ) ) ],
+			taken: () => this.rest( one , again ),
+			undone: () => this.preview( one , again ),
+		}[ one.state ]();
+		const problem = one.problem && Build.make( "p" , "alert alert-warning" , Build.sentence( one.problem ) );
+		const remove = !work && ![ "opening" , "taking" ].includes( one.state ) && Build.buttons( Devices.button( "moving.forget" , async () => {
+			await Transport.send( "imports.remove" , { id } );
+			Manage.leave( "" );
+		} ) );
+		box.replaceChildren( ...[ problem , ...shown , remove ].filter( Boolean ) );
+	},
+
+	async goOn( box , one , file , work ) {
+		if ( file.name !== one.name || file.size !== one.size ) throw new HostError( 400 , { code: "other_file" , message: Text.get( "moving.other_file" , { name: one.name } ) , source: "browser" } );
+		await this.send( box , one.id , file , one.arrived );
+		await this.draw( box , one.id , work );
+	},
+
+	phrase( { id } , again ) {
+		const phrase = Build.input( "" , "password" );
+		phrase.required = true;
+		const button = Build.make( "button" , "btn btn-primary" , Text.get( "moving.open" ) );
+		const form = Build.make( "form" , "" , Build.field( Text.get( "moving.passphrase" ) , phrase ) , button );
+		form.addEventListener( "submit" , ( event ) => {
+			event.preventDefault();
+			Screen.busy( button , async () => {
+				await Transport.send( "imports.open" , { id , passphrase: phrase.value } );
+				await again();
+			} );
+		} );
+		return Build.card( "" , form );
+	},
+
+	about( { app , from , made_at } ) {
+		return Build.line( Text.get( "moving.about" , { name: app?.name ?? Text.get( "moving.docs" ) , from , time: Build.time( made_at ) } ) , "mb-3" );
+	},
+
+	collections( collections ) {
+		return Build.rows( collections.map( ( one ) => Build.row( {
+			icon: "collection" , name: one.name,
+			details: [
+				one.is_new && Text.get( "moving.is_new" ),
+				...[ "new" , "same" , "waiting" , "clashes" ].map( ( name ) => one[ name ] > 0 && Text.get( `moving.count_${name}` , { count: one[ name ] } ) ),
+			],
+			problem: one.is_blocked ? Text.get( "moving.is_blocked" ) : one.closed > 0 && Text.get( "moving.count_closed" , { count: one.closed } ),
+		} ) ) , Text.get( "moving.no_docs" ) );
+	},
+
+	// preview shows what would come in. Nothing is saved before the button.
+	preview( one , again ) {
+		const { id , app , secrets , collections } = one;
+		const parts = [ this.about( one ) , this.collections( collections ) ];
+		const input = { id , app: "skip" };
+		if ( app ) {
+			const choices = app.is_here ? [ "skip" , "replace" , "add" ] : [ "add" , "skip" ];
+			const choice = Build.select( choices.map( ( name ) => [ name , Text.get( `moving.app_${name}` , { slug: app.slug } ) ] ) , choices[ 0 ] );
+			const slug = Build.input( app.is_here ? `${app.slug}-2` : app.slug );
+			const field = Build.field( Text.get( "apps.slug" ) , slug );
+			const change = () => {
+				field.hidden = choice.value !== "add";
+				input.app = choice.value;
+				if ( choice.value === "add" ) input.slug = slug.value; else delete input.slug;
+			};
+			for ( const [ control , kind ] of [ [ choice , "change" ] , [ slug , "input" ] ] ) control.addEventListener( kind , change );
+			change();
+			parts.push( Build.make( "div" , "mt-3" , Build.field( Text.get( "moving.app_choice" , { name: app.name } ) , choice ) , field ) );
+			if ( app.missing.length > 0 ) parts.push( Build.line( Text.get( "moving.code" , { names: app.missing.join( ", " ) } ) ) );
+			if ( app.problem ) parts.push( Build.make( "p" , "alert alert-warning" , Build.sentence( app.problem ) ) );
+		}
+		if ( secrets.length > 0 ) parts.push( Build.make( "p" , "alert alert-warning mt-3" , Text.get( "moving.secrets" , { names: secrets.join( ", " ) } ) ) );
+		const take = Build.button( Text.get( "moving.take" ) , async () => {
+			await Transport.send( "imports.take" , input );
+			await again();
+		} , "btn-primary" );
+		return [ Build.card( Text.get( "moving.preview" ) , ...parts , Build.buttons( take ) ) ];
+	},
+
+	// choices asks for each collection with clashes what happens with them.
+	choices( clashing ) {
+		const chosen = new Map();
+		const fields = clashing.map( ( { name , clashes } ) => {
+			const select = Build.select( this.CHOICES.map( ( choice ) => [ choice , Text.get( `moving.keep_${choice}` ) ] ) , "here" );
+			chosen.set( name , select );
+			return Build.field( Text.get( "moving.clashes_in" , { name , count: clashes } ) , select );
+		} );
+		return { fields , of: ( name ) => chosen.get( name )?.value ?? "here" };
+	},
+
+	// rest is what this browser still has to do after the host.
+	rest( one , again ) {
+		const waiting = one.collections.filter( ( { waiting , clashes } ) => waiting + clashes > 0 );
+		const said = Build.line( waiting.length > 0 ? Text.get( "moving.rest" ) : Text.get( "moving.done" ) , "mt-3" );
+		said.setAttribute( "role" , "status" );
+		const parts = [ this.about( one ) , this.collections( one.collections ) , said ];
+		if ( waiting.length === 0 ) return [ Build.card( Text.get( "moving.taken" , { count: one.added } ) , ...parts ) ];
+		const choices = this.choices( waiting.filter( ( { clashes } ) => clashes > 0 ) );
+		const all = waiting.reduce( ( sum , { waiting , clashes } ) => sum + waiting + clashes , 0 );
+		const go = Build.button( Text.get( "moving.go_on" ) , async () => {
+			let done = 0;
+			await this.finish( one , waiting , choices.of , () => { said.textContent = Text.get( "moving.progress" , { done: ++done , all } ); } );
+			await again();
+		} , "btn-primary" );
+		return [ Build.card( Text.get( "moving.taken" , { count: one.added } ) , ...parts , ...choices.fields , Build.buttons( go ) ) ];
+	},
+
+	async finish( one , waiting , choiceOf , tell ) {
+		await Owner.open();
+		const page = await Page.openData( { import: one.id } );
+		// All of it is one step.
+		const act = { part_of: Transport.newId() };
+		for ( const { id: collection , name } of waiting ) {
+			const here = page.collections.find( ( { id } ) => id === collection ) ?? page.collections.find( ( one ) => one.name === name );
+			const from = new Copy( collection , one.instance , page.me.id );
+			// It is not the one that this browser keeps.
+			from.loading = Promise.resolve();
+			await from.open();
+			for ( let after; ; ) {
+				const { items , permits = {} } = await Transport.send( "imports.waiting" , { id: one.id , collection , after } );
+				if ( items.length === 0 ) break;
+				await Files.each( items , async ( item ) => {
+					await Arriving.save( page , here.name , await this.read( page , one.id , from , item , permits ) , choiceOf( name ) , one.id , act );
+					tell();
+				} );
+				await Transport.send( "imports.done" , { id: one.id , collection , docs: items.map( ( { doc } ) => doc.uuid ) } );
+				after = items.at( -1 ).doc.uuid;
+			}
+		}
+	},
+
+	// read checks and opens a doc of an import, and finds its files.
+	async read( page , id , from , { doc , files , is_clash } , permits ) {
+		if ( doc.sealed && !await from.isSigned( doc , ( permit ) => from.readPermit( permit , permits[ permit ] ) , true ) ) throw from.bad( doc.id );
+		const place = { copy: from , item: doc.sealed ? doc : null };
+		const read = async ( file , piece ) => ( await Transport.exchange( "imports.read" , { id , file , piece } , new Uint8Array() ) ).beside;
+		const open = ( item ) => {
+			const file = Files.open( place , item );
+			return { id: item.id , key: file.key , info: file.info , copy: item.copy , blob: () => Files.whole( page , file , read ) };
+		};
+		const whole = files.filter( ( { copy_of } ) => !copy_of ).map( ( item ) => ( { ...open( item ) , copies: files.filter( ( { copy_of } ) => copy_of === item.id ).map( open ) } ) );
+		return { id: doc.id , data: from.read( doc ) , files: whole , delete_at: doc.delete_at , is_clash };
+	},
+};
+
+// The other kind of export, which comes in as new docs of an app that is here.
+const Readable = {
+	async draw( box , file , apps ) {
+		const files = await Zip.open( file );
+		const json = async ( path ) => Fields.read( await ( await files.get( path ).blob() ).text() );
+		const about = files.has( `about.json` ) && await json( `about.json` );
+		if ( about?.kind !== Exports.KIND || typeof about.id !== "string" ) throw Zip.bad();
+		const docs = Map.groupBy( [ ...files.keys() ].filter( ( path ) => /^docs\/[^/]+\/[^/]+\.json$/.test( path ) ) , ( path ) => path.split( "/" )[ 1 ] );
+		if ( apps.length === 0 ) throw new HostError( 400 , { code: "no_app" , message: Text.get( "moving.no_app" ) , source: "browser" } );
+		const app = Build.select( apps.map( ( { slug , name } ) => [ slug , name ] ) , apps.some( ( { slug } ) => slug === about.app.slug ) ? about.app.slug : apps[ 0 ].slug );
+		const shown = Build.make( "div" , "" );
+		const look = async () => shown.replaceChildren( ...await this.preview( shown , app.value , about , docs , json , files ) );
+		app.addEventListener( "change" , () => Screen.busy( app , look ) );
+		await look();
+		box.replaceChildren( Build.card( Text.get( "moving.preview" ) , Imports.about( { app: about.app , from: about.instance , made_at: about.made_at } ) , Build.field( Text.get( "moving.into" ) , app , Text.get( "moving.into_help" ) ) , shown ) );
+	},
+
+	// preview compares the docs with those that are here.
+	async preview( shown , slug , about , docs , json , files ) {
+		await Owner.open();
+		const page = await Page.openData( { app: slug , write: true } );
+		const [ found , wanted ] = [ [] , [] ];
+		for ( const [ name , paths ] of docs ) {
+			const collection = page.collections.find( ( one ) => one.name === name );
+			const one = { name , new: 0 , same: 0 , waiting: 0 , clashes: 0 , closed: collection ? 0 : paths.length };
+			found.push( one );
+			if ( !collection ) continue;
+			const here = new Map( ( await Docs.allOf( page , collection , null ) ).map( ( doc ) => [ doc.item.id , doc ] ) );
+			const copy = Docs.copy( page , collection );
+			for ( const path of paths ) {
+				const doc = await json( path );
+				const other = here.get( doc.id );
+				const isSame = other !== undefined && Fields.plain( copy.dataOf( other ) ) === Fields.plain( doc.data );
+				one[ isSame ? "same" : other ? "clashes" : "new" ]++;
+				// One that is the same can still lack some of its files.
+				if ( !isSame || doc.files.length > 0 ) wanted.push( { name , path , is_same: isSame , is_clash: other !== undefined && !isSame } );
+			}
+		}
+		const choices = Imports.choices( found.filter( ( { clashes } ) => clashes > 0 ) );
+		const said = Build.line( "" , "mt-3" );
+		said.setAttribute( "role" , "status" );
+		const take = Build.button( Text.get( "moving.take" ) , async () => {
+			const act = { part_of: Transport.newId() };
+			let done = 0;
+			await Files.each( wanted , async ( { name , path , ...is } ) => {
+				const doc = await json( path );
+				await Arriving.save( page , name , { ...doc , files: doc.files.map( ( file ) => this.file( file , files ) ) , ...is } , choices.of( name ) , about.id , act );
+				said.textContent = Text.get( "moving.progress" , { done: ++done , all: wanted.length } );
+			} );
+			Manage.leave( Text.get( "moving.done" ) );
+		} , "btn-primary" );
+		return [ Imports.collections( found ) , said , ...choices.fields , Build.buttons( take ) ];
+	},
+
+	file( { id , key , name , type , path } , files ) {
+		const packed = files.get( path );
+		if ( !packed ) throw Zip.bad();
+		return { id , key: key && Crypt.fromBase64( key ) , info: { name: Files.name( name ) , type: Files.type( { type } ) , size: packed.size } , blob: () => packed.blob() };
+	},
+};

@@ -4,6 +4,7 @@
 mod api;
 mod body;
 mod contents;
+mod downloads;
 mod files;
 mod headers;
 mod health;
@@ -44,6 +45,7 @@ use crate::backup::Backups;
 use crate::config::Settings;
 use crate::connection::Connections;
 use crate::encryption::{ BoxKey , Uuid };
+use crate::export::Moving;
 use crate::log;
 use crate::outside::Hosts;
 use crate::releases::Engine;
@@ -99,6 +101,8 @@ pub struct Server {
 	engine: Option<Arc<Engine>> ,
 	/// Takes the reports of the restore test.
 	backups: Option<Arc<Backups>> ,
+	/// Has the exports that can be downloaded.
+	moving: Option<Arc<Moving>> ,
 	/// Nobody gets in while it is closed.
 	door: Arc<Door> ,
 	limits: Limits ,
@@ -138,6 +142,7 @@ impl Server {
 			apps ,
 			engine: None ,
 			backups: None ,
+			moving: None ,
 			door: Arc::default() ,
 			limits: Limits::default() ,
 			turns ,
@@ -156,6 +161,13 @@ impl Server {
 	#[ must_use ]
 	pub fn with_backups( mut self , backups: Arc<Backups> ) -> Self {
 		self.backups = Some( backups );
+		self
+	}
+
+	/// Has exports be downloaded.
+	#[ must_use ]
+	pub fn with_moving( mut self , moving: Arc<Moving> ) -> Self {
+		self.moving = Some( moving );
 		self
 	}
 
@@ -283,6 +295,12 @@ impl Server {
 		match kind_of( path , site ) {
 			_ if path == health::PATH => text( StatusCode::OK , "ok" ) ,
 			_ if path == sealed::KEY_PATH => self.host_key() ,
+			_ if path.starts_with( downloads::PATH ) && site.app.is_none() => match &self.moving {
+				Some( moving ) => {
+					downloads::answer( moving , path , request.method() , request.headers() ).await
+				}
+				None => plain( StatusCode::NOT_FOUND ) ,
+			} ,
 			// The same at every address, so an address says nothing about whether
 			// there is an app.
 			PathKind::ShellPage => self.files.shell_page( request.headers() ) ,

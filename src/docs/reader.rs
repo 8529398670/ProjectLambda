@@ -16,6 +16,18 @@ use crate::room::Held;
 use crate::store::Tx;
 use crate::wire::{ Call , Kind };
 
+/// Shows a doc of an export as the owner's browser gets any doc.
+pub( super ) fn show_all(
+	tx: &Tx ,
+	instance: &Instance ,
+	collection: Uuid ,
+	doc: Uuid ,
+	meta: &Meta ,
+) -> Result<Json> {
+	let reader = Reader { tx , instance , collection , keyed: None , gives_sealed: true };
+	reader.show( doc , meta , None )?.context( "a doc of the export does not open" )
+}
+
 /// Opens the docs of one collection for one call.
 pub( super ) struct Reader<'a> {
 	pub tx: &'a Tx ,

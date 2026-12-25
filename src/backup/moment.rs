@@ -46,7 +46,7 @@ pub struct List {
 }
 
 /// One database at that moment.
-struct Part {
+pub( crate ) struct Part {
 	/// Its name in the file.
 	name: String ,
 	snapshot: Snapshot ,
@@ -248,8 +248,7 @@ impl Moment {
 	#[ must_use ]
 	pub fn size( &self , list: &[ u8 ] ) -> u64 {
 		let texts = self.texts.iter().map( |( _ , text )| text.len() as u64 );
-		let all = texts.chain( self.parts.iter().map( |part| part.size ) ).chain( [ list.len() as u64 ] );
-		all.map( |size| BLOCK + size.next_multiple_of( BLOCK ) ).sum::<u64>() + 2 * BLOCK
+		tar_size( texts.chain( self.parts.iter().map( |part| part.size ) ).chain( [ list.len() as u64 ] ) )
 	}
 
 	/// # Errors
@@ -269,7 +268,24 @@ impl Moment {
 	}
 }
 
+/// How large a tar file is that has files of these sizes.
+pub fn tar_size( sizes: impl Iterator<Item = u64> ) -> u64 {
+	sizes.map( |size| BLOCK + size.next_multiple_of( BLOCK ) ).sum::<u64>() + 2 * BLOCK
+}
+
 impl Part {
+	/// All of a database as it is now.
+	pub fn whole( database: &Database ) -> Result<Self> {
+		let taken = at_one_moment( &[ database ] , LONGEST_WAIT , || Ok( () ) )?;
+		let ( mut snapshots , () ) = taken.context( "a database is too busy" )?;
+		let snapshot = snapshots.pop().context( "a database has a moment" )?;
+		Self::new( String::new() , snapshot , LeftOut::default() )
+	}
+
+	pub fn size( &self ) -> u64 {
+		self.size
+	}
+
 	fn new( name: String , snapshot: Snapshot , left_out: LeftOut ) -> Result<Self> {
 		let mut part = Self { name , snapshot , left_out , size: 0 , records: BTreeMap::new() };
 		let ( mut size , mut records ) = ( 0 , BTreeMap::new() );
@@ -289,7 +305,7 @@ impl Part {
 	}
 
 	/// Goes through its records, each as `write_record` makes it.
-	fn each( &self , mut work: impl FnMut( &[ u8 ] ) -> Result<()> ) -> Result<()> {
+	pub fn each( &self , mut work: impl FnMut( &[ u8 ] ) -> Result<()> ) -> Result<()> {
 		let mut record = Vec::new();
 		for bucket in self.snapshot.buckets() {
 			self.snapshot.each( *bucket , |place , value| {

@@ -1,15 +1,15 @@
 use std::sync::PoisonError;
 use std::sync::atomic::Ordering;
 
-use anyhow::Result;
+use anyhow::{ Context as _ , Result };
 
 use super::holders::save_owner;
 use super::instances::Record;
-use super::{ Account , People , ROLE_OWNER , read_person };
+use super::{ Account , Along , People , Person , ROLE_OWNER , read_person };
 use crate::backup::keys;
 use crate::encryption::Uuid;
 use crate::owner::Change;
-use crate::store::{ ACCOUNTS , INSTANCES , PEOPLE };
+use crate::store::{ ACCOUNTS , INSTANCES , LINKS , PEOPLE , SESSIONS , Tx };
 use crate::wire::{ Callers as _ , Failure };
 
 impl People {
@@ -55,6 +55,52 @@ impl People {
 		} );
 		if let Err( error ) = saved {
 			let id = instance.id;
+			drop( instance );
+			self.remove_instance( id );
+			return Err( error );
+		}
+		self.add_instance( instance );
+		self.set_up.store( true , Ordering::Release );
+		Ok( () )
+	}
+
+	/// Finishes setup with the owner and the instance of an export. `from` has the owner's list
+	/// and keys. The instance keeps its UUID, which every signature depends on.
+	pub( crate ) fn take_over(
+		&self ,
+		from: &Tx ,
+		along: &Along ,
+		( id , name ): ( Uuid , &str ) ,
+	) -> Result<()> {
+		let ( owner , own_name ) = along.owner().context( "the export has no owner" )?;
+		let _one_at_a_time = self.setup.lock().unwrap_or_else( PoisonError::into_inner );
+		if self.is_set_up() {
+			return Err( Failure::not_allowed( "Setup is already finished." ).into() );
+		}
+		let instance = self.make_instance_as( id , name )?;
+		let saved = from.write_anew(
+			&self.database ,
+			|_ , _| true ,
+			|tx| {
+				for bucket in [ PEOPLE , SESSIONS , LINKS ] {
+					tx.delete_all( bucket , &[] )?;
+				}
+				let person = Person {
+					name: own_name.clone() ,
+					owner: true ,
+					setup_done: true ,
+					..Person::default()
+				};
+				tx.put( PEOPLE , owner.as_bytes() , &person )?;
+				let record = Record { short_name: instance.short_name.clone() , is_test: false };
+				tx.put( INSTANCES , instance.id.as_bytes() , &record )?;
+				for ( id , account ) in &along.accounts {
+					tx.put( ACCOUNTS , id.as_bytes() , account )?;
+				}
+				keys::ask( tx )
+			} ,
+		);
+		if let Err( error ) = saved {
 			drop( instance );
 			self.remove_instance( id );
 			return Err( error );

@@ -20,13 +20,14 @@ pub use boxes::{
 	seal_job_result ,
 };
 pub use files::{
-	FileOpener , FileSealer , PART_GROWS , PART_SIZE , START_SIZE , SealedKind , SentSum , Sum ,
-	sealed_size ,
+	FileOpener , FileSealer , PART_GROWS , PART_SIZE , PHRASE_START_SIZE , START_SIZE , SealedKind ,
+	SentSum , Sum , sealed_size ,
 };
 pub use handshake::ConnectionKeys;
 pub use hashes::{
 	SecretHash , code_hash , csrf_token , file_tag , good_csrf_token , hash_doc_id , hash_piece ,
-	hash_request , hash_text , made_doc_id , page_file_secret , read_page_file_secret , short_hash ,
+	hash_request , hash_text , is_equal , made_doc_id , page_file_secret , read_page_file_secret ,
+	short_hash ,
 };
 pub use hooks::HookCheck;
 pub use sealing::{

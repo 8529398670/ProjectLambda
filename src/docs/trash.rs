@@ -223,7 +223,7 @@ enum Move {
 
 impl Writer<'_> {
 	/// Takes an end-to-end doc out of the trash as it was, although nobody signs that.
-	fn bring_back( &mut self , collection: Uuid , doc: Uuid , old: &Meta ) -> Result<()> {
+	pub fn bring_back( &mut self , collection: Uuid , doc: Uuid , old: &Meta ) -> Result<()> {
 		let mut meta = Meta { gone: None , ..old.clone() };
 		self.number( collection , doc , &mut meta )?;
 		self.tx.put( DOC_META , &doc_place( collection , doc ) , &meta )?;

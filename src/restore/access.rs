@@ -40,7 +40,7 @@ struct About {
 }
 
 #[ derive( Clone , Copy , Debug , Deserialize ) ]
-struct Gone {
+pub struct Gone {
 	instance: Uuid ,
 	collection: Uuid ,
 	kind: Kind ,
@@ -55,7 +55,7 @@ pub struct Access {
 	/// The records of the last file, open, by their bucket.
 	records: Option<Records> ,
 	/// With the number and the time of the file that says it.
-	gone: Vec<( Gone , u64 , Timestamp )> ,
+	pub gone: Vec<( Gone , u64 , Timestamp )> ,
 	/// The files themselves, by their names.
 	pub files: Vec<( String , Sent )> ,
 	/// What is not there or does not open.

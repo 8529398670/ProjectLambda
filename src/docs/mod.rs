@@ -11,7 +11,9 @@ mod permits;
 mod query;
 mod read;
 mod reader;
+mod reseal;
 mod sealed;
+mod take_in;
 #[ cfg( test ) ]
 mod tests;
 mod trash;
@@ -24,7 +26,10 @@ pub( crate ) use fields::try_change;
 pub( crate ) use holder::{ FilesKeys , Holder };
 pub( crate ) use past::moment_of;
 pub( crate ) use permits::release;
+pub( crate ) use reseal::{ Chosen , copy_some , reseal };
 pub( crate ) use sealed::read_bytes;
+pub use take_in::{ Counts , Fit , Taking };
+pub( crate ) use take_in::{ forget_import , take_actions };
 pub( crate ) use trash::{ Due , Lost , read_cursor , show_gone , write_cursor };
 
 use std::path::PathBuf;
@@ -45,17 +50,14 @@ use crate::attached;
 use crate::backup::early;
 use crate::collections::{ Collection , Encryption };
 use crate::disk::Space;
-use crate::encryption::{
-	DocKey , InstanceKeys , Uuid , hash_doc_id , open_body , unwrap_doc_key , wrap_doc_key ,
-};
+use crate::encryption::{ DocKey , Uuid , hash_doc_id , open_body , unwrap_doc_key };
 use crate::indexes::Memory;
 use crate::json::{ Json , NO_ROOM , Object };
 use crate::lambdas::TakeBack;
 use crate::people::{ Instance , People };
 use crate::room::{ Held , Turns };
 use crate::store::{
-	Bucket , COPIES , DOC_BODY , DOC_CHANGES , DOC_IDS , DOC_INDEX , DOC_META , Database , RETRY_KEYS ,
-	RETRY_TIMES , TO_DELETE , Tx ,
+	Bucket , COPIES , DOC_BODY , DOC_CHANGES , DOC_IDS , DOC_INDEX , DOC_META , TO_DELETE , Tx ,
 };
 use crate::wire::{ Access , Call , Failure , Input , Kind , Limits , Reach , Registry , Verb };
 
@@ -352,6 +354,29 @@ pub( crate ) fn doc_of( instance: &Instance , collection: Uuid , id: &str ) -> R
 	instance.database.view( |tx| tx.get( DOC_IDS , &id_place( instance , collection , id ) ) )
 }
 
+/// The same in a transaction, for a doc that is not gone for good.
+pub( crate ) fn find_in(
+	tx: &Tx ,
+	instance: &Instance ,
+	collection: Uuid ,
+	id: &str ,
+) -> Result<Option<Uuid>> {
+	let found = find( tx , instance , collection , id )?;
+	Ok( found.filter( |( _ , meta )| !meta.is_gone_for_good() ).map( |( doc , _ )| doc ) )
+}
+
+/// Checks that every doc and every old copy is in a collection and of an account that `has` knows.
+pub( crate ) fn check_places( tx: &Tx , has: impl Fn( Uuid , Uuid ) -> bool ) -> Result<()> {
+	let check = |place: &[ u8 ] , meta: &Meta| {
+		let collection = Uuid::from_slice( place.get( ..16 ).context( "the place of a doc" )? )?;
+		anyhow::ensure!( has( collection , meta.owner ) , "a doc is of nobody, or in no collection" );
+		check_id( "id" , &meta.id )?;
+		Ok( () )
+	};
+	each::<Meta>( tx , DOC_META , |place , meta| check( place , &meta ) )?;
+	each::<copies::Kept>( tx , COPIES , |place , kept| check( place , &kept.meta ) )
+}
+
 /// Finds a doc by its ID, whoever may see it.
 fn find( tx: &Tx , instance: &Instance , collection: Uuid , id: &str ) -> Result<Option<( Uuid , Meta )>> {
 	let Some( doc ) = tx.get::<Uuid>( DOC_IDS , &id_place( instance , collection , id ) )? else {
@@ -366,69 +391,24 @@ fn doc_key( instance: &Instance , doc: Uuid , meta: &Meta ) -> Result<DocKey> {
 	unwrap_doc_key( &instance.keys.doc_keys , doc , &wrapped ).context( "the key of a doc" )
 }
 
-/// Writes an instance's database into another one, for other keys of the host. The keys of docs that
-/// the host reads are wrapped anew, and the hidden IDs follow from the new key.
-pub( crate ) fn reseal(
-	from: &Database ,
-	to: &Database ,
-	old: &InstanceKeys ,
-	new: &InstanceKeys ,
-) -> Result<()> {
-	let rewrap = |doc: Uuid , meta: &mut Meta| -> Result<()> {
-		if meta.sealed.is_none() && !meta.key.is_empty() {
-			let key = unwrap_doc_key( &old.doc_keys , doc , &URL_SAFE_NO_PAD.decode( &meta.key )? )
-				.context( "the key of a doc" )?;
-			meta.key = URL_SAFE_NO_PAD.encode( wrap_doc_key( &new.doc_keys , doc , &key ) );
-		}
-		Ok( () )
-	};
-	let doc_in = |place: &[ u8 ]| {
-		Uuid::from_slice( place.get( 16..32 ).context( "the place of a doc" )? )
-			.context( "the place of a doc" )
-	};
-	// Requests are known by a hash with the old key.
-	let without = [ DOC_META , COPIES , DOC_IDS , RETRY_KEYS , RETRY_TIMES ];
-	from.write_anew( to , &without , |out| {
-		each::<Meta>( from , DOC_META , |tx , place , mut meta| {
-			let doc = doc_in( place )?;
-			let ( collection , id ) = ( &place[ ..16 ] , meta.id.clone() );
-			let hidden = |keys: &InstanceKeys| {
-				[ collection , &hash_doc_id( &keys.doc_ids , &id )[ .. ] ].concat()
-			};
-			// Another doc can have the ID by now.
-			if tx.get::<Uuid>( DOC_IDS , &hidden( old ) )? == Some( doc ) {
-				out.put( DOC_IDS , &hidden( new ) , &doc )?;
-			}
-			rewrap( doc , &mut meta )?;
-			out.put( DOC_META , place , &meta )
-		} )?;
-		each::<copies::Kept>( from , COPIES , |_ , place , mut kept| {
-			rewrap( doc_in( place )? , &mut kept.meta )?;
-			out.put( COPIES , place , &kept )
-		} )
-	} )
-}
-
 /// Goes through a bucket, some records at a time.
 fn each<T: serde::de::DeserializeOwned>(
-	database: &Database ,
+	tx: &Tx ,
 	bucket: Bucket ,
-	mut work: impl FnMut( &Tx , &[ u8 ] , T ) -> Result<()> ,
+	mut work: impl FnMut( &[ u8 ] , T ) -> Result<()> ,
 ) -> Result<()> {
-	database.view( |tx| {
-		let mut after = None::<Vec<u8>>;
-		loop {
-			let found = tx.list::<T>( bucket , &[] , after.as_deref() , AT_ONCE )?;
-			let is_end = found.len() < AT_ONCE;
-			after = found.last().map( |( place , _ )| place.clone() );
-			for ( place , record ) in found {
-				work( tx , &place , record )?;
-			}
-			if is_end {
-				return Ok( () );
-			}
+	let mut after = None::<Vec<u8>>;
+	loop {
+		let found = tx.list::<T>( bucket , &[] , after.as_deref() , AT_ONCE )?;
+		let is_end = found.len() < AT_ONCE;
+		after = found.last().map( |( place , _ )| place.clone() );
+		for ( place , record ) in found {
+			work( &place , record )?;
 		}
-	} )
+		if is_end {
+			return Ok( () );
+		}
+	}
 }
 
 /// What is in a host-readable doc.

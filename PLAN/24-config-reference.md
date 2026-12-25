@@ -112,7 +112,6 @@ An example is in [Setting up an app](02-functions-and-repos.md#setting-up-an-app
 | `listed` | Whether it shows on the home screen | `true` |
 | `offline` | `edit`, `read` or `off` (see [What an admin can set](13-offline.md#what-an-admin-can-set)) | `edit`. The strictest of the app, instance and collection wins |
 | `links` | Other links to show with it, such as its repo or its board | None |
-| `export_every` | How often a sealed [export](15-backups-and-exports.md#app-export-and-import) goes to the same place as the backups. The newest 4 are kept | Never |
 | `clients` | Its [clients outside the host](05-contract.md#clients-outside-the-host), by name. Each has its `origins`, and its `lambdas` and `collections` as for a [page](#page) | None |
 | `sites` | Its [public sites](21-outside-services.md#public-sites), by name. Each has an `address`, an `instance`, the `published_by` lambdas, `allowed_hosts` as for a [page](#page), and `framed_by`, the sites that may show it inside their own pages | None |
 | `endpoints` | Its [public endpoints](21-outside-services.md#public-endpoints), by name. Each has the `site` whose address it is at, its `path`, `methods`, `lambda`, `instance`, `collections`, `add_to` for end-to-end collections, `secrets`, `datasets`, the `query` fields that count, and `keep_answer` | None |

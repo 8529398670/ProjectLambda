@@ -74,6 +74,8 @@ pub struct Settings {
 	pub retry_keys: Duration ,
 	/// How long an upload is kept to which nothing more comes.
 	pub uploads: Duration ,
+	/// How long an export can be downloaded, and how long one that arrives waits for the owner.
+	pub exports: Duration ,
 	/// How long a removed collection, app or repo can come back.
 	pub removed: Duration ,
 	pub backups: Backups ,
@@ -488,6 +490,7 @@ fn parse( raw: &str , file: &Path ) -> Parsed {
 	let keeping = top.child( "keeping" );
 	let retry_keys = keeping.duration( "retry_keys" , DAY , MINUTE , 30 * DAY );
 	let uploads = keeping.duration( "uploads" , DAY , HOUR , 30 * DAY );
+	let exports = keeping.duration( "exports" , DAY , HOUR , 30 * DAY );
 	let removed = keeping.duration( "removed" , 30 * DAY , Duration::ZERO , 10_000 * DAY );
 	keeping.finish();
 	let backups = read_backups( &top.child( "backups" ) );
@@ -537,6 +540,7 @@ fn parse( raw: &str , file: &Path ) -> Parsed {
 		locks_last ,
 		retry_keys ,
 		uploads ,
+		exports ,
 		removed ,
 		backups ,
 		restore_test ,

@@ -1,0 +1,416 @@
+//! Takes docs from an export into the instance of this host. It only ever adds. A doc that is here
+//! in another state is for the owner's browser, which saves it as any change, so that whoever
+//! follows the doc can check who made it.
+
+use std::collections::BTreeSet;
+
+use anyhow::{ Context as _ , Result };
+use jiff::Timestamp;
+use serde::{ Deserialize , Serialize };
+
+use super::copies::Kept;
+use super::holder::plain_keys;
+use super::permits::Permits;
+use super::reseal::Keys;
+use super::write::{ Who , Writer };
+use super::{ AT_ONCE , Docs , Meta , doc_place , find , id_place , permits };
+use crate::actions;
+use crate::attached;
+use crate::collections::Collection;
+use crate::encryption::Uuid;
+use crate::json::Json;
+use crate::people::Instance;
+use crate::store::{ COPIES , DOC_IDS , DOC_META , IMPORTED , Tx , WriteTx };
+use crate::wire::Failure;
+
+/// How many docs are saved at once.
+const STEP: usize = 100;
+
+/// What an export has for one doc.
+#[ derive( Clone , Copy , Debug , PartialEq , Eq ) ]
+pub enum Fit {
+	/// It is not here, and can be as it is.
+	New ,
+	/// It was here with the same change, and only an undone import took it away.
+	Back ,
+	/// There is nothing to do.
+	Same ,
+	/// The owner's browser has to save it. It says whether something else is here in its place.
+	Waits { is_clash: bool } ,
+	/// Nobody here has the key.
+	Closed ,
+}
+
+/// What became of a doc of an import.
+#[ derive( Clone , Copy , Debug , PartialEq , Eq , Serialize , Deserialize ) ]
+enum Imported {
+	/// The host has added it with this revision.
+	Added( u64 ) ,
+	/// The browser is done with it.
+	Done ,
+}
+
+/// One collection of an export, and where its docs go.
+pub struct Taking<'a> {
+	pub import: Uuid ,
+	pub from: &'a Instance ,
+	pub to: &'a Instance ,
+	/// Its UUID in the export.
+	pub collection: Uuid ,
+	/// The one of this host, if there is one yet.
+	pub here: Option<Uuid> ,
+	/// Whether what was signed there is right here too: it is the same instance and collection.
+	pub is_same: bool ,
+	/// The accounts of this host that the export has too.
+	pub accounts: BTreeSet<Uuid> ,
+	/// Their keys that are the same.
+	pub keys: BTreeSet<( Uuid , u64 )> ,
+}
+
+/// How many docs there are of each kind.
+#[ derive( Clone , Copy , Debug , Default , PartialEq , Eq ) ]
+pub struct Counts {
+	pub new: u64 ,
+	pub same: u64 ,
+	/// Those that wait for a browser although nothing is in their place.
+	pub waiting: u64 ,
+	pub clashes: u64 ,
+	pub closed: u64 ,
+}
+
+impl Taking<'_> {
+	fn place( &self , doc: Uuid ) -> Vec<u8> {
+		[ self.import.as_bytes() , self.collection.as_bytes() , doc.as_bytes() ].concat()
+	}
+
+	/// Says what to do with a doc. There is nothing for one that is gone for good.
+	fn fit( &self , to: &Tx , doc: Uuid , meta: &Meta ) -> Result<Option<Fit>> {
+		if meta.is_gone_for_good() {
+			return Ok( None );
+		}
+		let place = self.here.map( |here| doc_place( here , doc ) );
+		let own: Option<Meta> = match &place {
+			Some( place ) => to.get( DOC_META , place )? ,
+			None => None ,
+		};
+		let ( own , meta_id ) = ( own.filter( |own| !own.is_gone_for_good() ) , &meta.id );
+		let named = match self.here {
+			Some( here ) => find( to , self.to , here , meta_id )? ,
+			None => None ,
+		};
+		let named = named.filter( |( _ , named )| !named.is_gone_for_good() );
+		if let Some( own ) = &own
+			&& own.revision == meta.revision
+			&& own.action == meta.action
+		{
+			let was_undone = own.gone.is_some_and( |gone| gone.by.is_none() );
+			let is_free = named.is_none_or( |( other , _ )| other == doc );
+			let is_back = was_undone && meta.gone.is_none() && is_free;
+			return Ok( Some( if is_back { Fit::Back } else { Fit::Same } ) );
+		}
+		// What is deleted there takes nothing away here.
+		let is_clash = own.is_some() || named.is_some();
+		if is_clash && meta.gone.is_some() {
+			return Ok( Some( Fit::Same ) );
+		}
+		let opens = meta
+			.sealed
+			.as_ref()
+			.is_none_or( |sealed| self.keys.contains( &( meta.owner , sealed.key_number ) ) );
+		if !opens {
+			return Ok( Some( Fit::Closed ) );
+		}
+		// One that is gone for good here is known by its UUID on every device.
+		let is_known = match &place {
+			Some( place ) => to.get::<Meta>( DOC_META , place )?.is_some() ,
+			None => false ,
+		};
+		if !is_clash && !is_known && self.is_same && self.accounts.contains( &meta.owner ) {
+			return Ok( Some( Fit::New ) );
+		}
+		Ok( Some( if meta.gone.is_some() { Fit::Same } else { Fit::Waits { is_clash } } ) )
+	}
+
+	fn is_done( &self , to: &Tx , doc: Uuid ) -> Result<bool> {
+		Ok( to.get::<Imported>( IMPORTED , &self.place( doc ) )? == Some( Imported::Done ) )
+	}
+
+	/// Says what there is to do.
+	///
+	/// # Errors
+	///
+	/// Those of the disk.
+	pub fn count( &self ) -> Result<Counts> {
+		let mut counts = Counts::default();
+		self.each( |doc , meta , to| {
+			let count = match self.fit( to , doc , meta )? {
+				None => return Ok( true ) ,
+				Some( Fit::New | Fit::Back ) => &mut counts.new ,
+				Some( Fit::Same ) => &mut counts.same ,
+				Some( Fit::Closed ) => &mut counts.closed ,
+				Some( Fit::Waits { .. } ) if self.is_done( to , doc )? => &mut counts.same ,
+				Some( Fit::Waits { is_clash: true } ) => &mut counts.clashes ,
+				Some( Fit::Waits { is_clash: false } ) => &mut counts.waiting ,
+			};
+			*count += 1;
+			Ok( true )
+		} )?;
+		Ok( counts )
+	}
+
+	/// Goes through the docs of the collection until `work` says no.
+	fn each( &self , work: impl FnMut( Uuid , &Meta , &Tx ) -> Result<bool> ) -> Result<()> {
+		self.each_after( None , work )
+	}
+
+	fn each_after(
+		&self ,
+		after: Option<Uuid> ,
+		mut work: impl FnMut( Uuid , &Meta , &Tx ) -> Result<bool> ,
+	) -> Result<()> {
+		let mut after = after.map( |doc| doc_place( self.collection , doc ) );
+		loop {
+			let found = self.from.database.view( |tx| {
+				tx.list::<Meta>( DOC_META , self.collection.as_bytes() , after.as_deref() , AT_ONCE )
+			} )?;
+			let is_end = found.len() < AT_ONCE;
+			after = found.last().map( |( place , _ )| place.clone() );
+			let goes_on = self.to.database.view( |to| {
+				for ( place , meta ) in &found {
+					if !work( Uuid::from_slice( &place[ 16.. ] )? , meta , to )? {
+						return Ok( false );
+					}
+				}
+				Ok( true )
+			} )?;
+			if is_end || !goes_on {
+				return Ok( () );
+			}
+		}
+	}
+
+	/// Gives docs that wait for a browser, after that one, as the browser gets any doc, with what
+	/// is here in the place of each. It stops at `most` bytes.
+	///
+	/// # Errors
+	///
+	/// Those of the disk.
+	pub fn waiting( &self , after: Option<Uuid> , count: usize , most: u64 ) -> Result<Json> {
+		let ( mut items , mut size , mut permits ) = ( Vec::new() , 0 , Permits::default() );
+		self.each_after( after , |doc , meta , to| {
+			let Some( Fit::Waits { is_clash } ) = self.fit( to , doc , meta )? else {
+				return Ok( true );
+			};
+			if self.is_done( to , doc )? {
+				return Ok( true );
+			}
+			let shown = self.from.database.view( |tx| {
+				super::reader::show_all( tx , self.from , self.collection , doc , meta )
+			} )?;
+			let keys = plain_keys( self.from , doc , meta )?;
+			let files = self
+				.from
+				.database
+				.view( |tx| attached::shown_of( tx , ( self.collection , doc ) , keys.as_ref() ) )?;
+			size += super::read::size_of( &shown );
+			if !items.is_empty() && size > most {
+				return Ok( false );
+			}
+			items.push( Json::object( [
+				( "doc" , shown ) ,
+				( "files" , Json::List( files ) ) ,
+				( "is_clash" , is_clash.into() ) ,
+			] ) );
+			self.from.database.view( |tx| permits.add( tx , meta ) )?;
+			Ok( items.len() < count )
+		} )?;
+		let field = self.from.database.view( |tx| permits.field( tx ) )?;
+		Ok( Json::object( [ ( "items" , Json::List( items ) ) ].into_iter().chain( field ) ) )
+	}
+
+	/// Remembers that the browser is done with a doc.
+	///
+	/// # Errors
+	///
+	/// Those of the disk.
+	pub fn done( &self , doc: Uuid ) -> Result<()> {
+		self.to.database.update( |tx| tx.put( IMPORTED , &self.place( doc ) , &Imported::Done ) )
+	}
+}
+
+impl Docs {
+	/// Adds every doc that can be here as it is. It can end at any time and be done again.
+	/// `link` puts the bytes of files where they belong.
+	///
+	/// # Errors
+	///
+	/// Those of the disk.
+	pub fn take_in(
+		&self ,
+		taking: &Taking<'_> ,
+		collection: &Collection ,
+		link: impl Fn( Uuid ) -> Result<()> ,
+	) -> Result<u64> {
+		let mut fits = Vec::new();
+		taking.each( |doc , meta , to| {
+			if matches!( taking.fit( to , doc , meta )? , Some( Fit::New | Fit::Back ) ) {
+				fits.push( doc );
+			}
+			Ok( true )
+		} )?;
+		let mut count = 0;
+		for some in fits.chunks( STEP ) {
+			count += self.commit( taking.to , Who::host( Timestamp::now() ) , |writer| {
+				let mut count = 0;
+				taking.from.database.view( |from| {
+					for doc in some {
+						count += u64::from(
+							writer.take_in( taking , collection , from , *doc , &link )? ,
+						);
+					}
+					Ok( () )
+				} )?;
+				Ok( count )
+			} )?;
+		}
+		self.indexes.hold().forget( collection.stamp );
+		Ok( count )
+	}
+
+	/// Moves what an import has added into the trash, unless it was changed since. It gives how
+	/// many went and how many stayed.
+	///
+	/// # Errors
+	///
+	/// Those of the disk.
+	pub fn take_out( &self , instance: &Instance , import: Uuid ) -> Result<( u64 , u64 )> {
+		let all = instance
+			.database
+			.view( |tx| tx.list::<Imported>( IMPORTED , import.as_bytes() , None , usize::MAX ) )?;
+		let ( mut went , mut stayed ) = ( 0 , 0 );
+		for some in all.chunks( STEP ) {
+			let done = self.commit( instance , Who::host( Timestamp::now() ) , |writer| {
+				let ( mut went , mut stayed ) = ( 0 , 0 );
+				for ( place , what ) in some {
+					writer.tx.delete( IMPORTED , place )?;
+					let Imported::Added( revision ) = what else { continue };
+					let doc = Uuid::from_slice( &place[ 32.. ] )?;
+					let id = Uuid::from_slice( &place[ 16..32 ] )?;
+					let Some( collection ) = instance.collections.by_id( id ) else { continue };
+					let meta: Option<Meta> = writer.tx.get( DOC_META , &doc_place( id , doc ) )?;
+					match meta.filter( |meta| meta.gone.is_none() ) {
+						Some( meta ) if meta.revision == *revision => {
+							writer.end( &collection , doc , meta )?;
+							went += 1;
+						}
+						Some( _ ) => stayed += 1 ,
+						None => {}
+					}
+				}
+				Ok( ( went , stayed ) )
+			} )?;
+			( went , stayed ) = ( went + done.0 , stayed + done.1 );
+		}
+		Ok( ( went , stayed ) )
+	}
+}
+
+/// Forgets what was noted about an import.
+pub( crate ) fn forget_import( tx: &WriteTx , import: Uuid ) -> Result<()> {
+	tx.delete_all( IMPORTED , import.as_bytes() )
+}
+
+/// Takes along what was done, so that it can still be undone. It is only for an instance where
+/// nothing was done yet.
+pub( crate ) fn take_actions( from: &Instance , to: &Instance ) -> Result<()> {
+	if to.database.view( actions::is_any )? {
+		return Ok( () );
+	}
+	from.database.view( |tx| {
+		tx.write_anew(
+			&to.database ,
+			|bucket , _| actions::BUCKETS.contains( &bucket ) ,
+			|out| {
+				for permit in actions::permits_of( tx )? {
+					permits::take( tx , out , permit )?;
+				}
+				Ok( () )
+			} ,
+		)
+	} )
+}
+
+impl Writer<'_> {
+	fn take_in(
+		&mut self ,
+		taking: &Taking<'_> ,
+		collection: &Collection ,
+		from: &Tx ,
+		doc: Uuid ,
+		link: &impl Fn( Uuid ) -> Result<()> ,
+	) -> Result<bool> {
+		if !self.instance.collections.is_current( collection ) {
+			return Err( Failure::too_busy( std::time::Duration::from_secs( 1 ) ).into() );
+		}
+		let ( old_place , place ) =
+			( doc_place( taking.collection , doc ) , doc_place( collection.id , doc ) );
+		let meta: Meta = from.get( DOC_META , &old_place )?.context( "a doc of the export" )?;
+		let revision = meta.revision;
+		match taking.fit( self.tx , doc , &meta )? {
+			Some( Fit::Back ) => {
+				let own: Meta = self.tx.get( DOC_META , &place )?.context( "it was just there" )?;
+				self.bring_back( collection.id , doc , &own )?;
+			}
+			Some( Fit::New ) => self.add_as_it_is( taking , collection.id , from , doc , meta , link )? ,
+			_ => return Ok( false ) ,
+		}
+		self.tx.put( IMPORTED , &taking.place( doc ) , &Imported::Added( revision ) )?;
+		Ok( true )
+	}
+
+	fn add_as_it_is(
+		&mut self ,
+		taking: &Taking<'_> ,
+		collection: Uuid ,
+		from: &Tx ,
+		doc: Uuid ,
+		mut meta: Meta ,
+		link: &impl Fn( Uuid ) -> Result<()> ,
+	) -> Result<()> {
+		let keys = Keys { old: &taking.from.keys , new: &self.instance.keys };
+		let place = doc_place( collection , doc );
+		let body = from.body( &doc_place( taking.collection , doc ) )?.context( "a doc has no body" )?;
+		self.take_room( body.len() as u64 )?;
+		keys.rewrap( doc , &mut meta )?;
+		// A deleted one can have lost its ID to another before it was exported.
+		let has_id = find( from , taking.from , taking.collection , &meta.id )?
+			.is_some_and( |( other , _ )| other == doc );
+		if has_id {
+			self.tx.put( DOC_IDS , &id_place( self.instance , collection , &meta.id ) , &doc )?;
+		}
+		meta.change = 0;
+		self.number( collection , doc , &mut meta )?;
+		self.tx.put_body( &place , &body )?;
+		self.tx.put( DOC_META , &place , &meta )?;
+		super::trash::list_due( self.tx , collection , doc , None , Some( &meta ) )?;
+		if let Some( permit ) = permits::permit_of( &meta ) {
+			permits::take( from , self.tx , permit )?;
+		}
+		let prefix = doc_place( taking.collection , doc );
+		for ( old , mut kept ) in from.list::<Kept>( COPIES , &prefix , None , usize::MAX )? {
+			let body = from.old_body( &old )?.context( "an old copy has no body" )?;
+			self.take_room( body.len() as u64 )?;
+			keys.rewrap( doc , &mut kept.meta )?;
+			let own = [ &place[ .. ] , &old[ 32.. ] ].concat();
+			self.tx.put_old_body( &own , &body )?;
+			self.tx.put( COPIES , &own , &kept )?;
+			if let Some( permit ) = permits::permit_of( &kept.meta ) {
+				permits::take( from , self.tx , permit )?;
+			}
+		}
+		for id in attached::take_in( from , self.tx , ( taking.collection , doc ) , collection )? {
+			link( id )?;
+		}
+		Ok( () )
+	}
+}

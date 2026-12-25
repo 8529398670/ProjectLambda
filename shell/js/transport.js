@@ -18,7 +18,12 @@ const Transport = {
 
 	// send uses a verb and gives its result, or throws a HostError.
 	async send( verb , input = {} ) {
-		const ask = () => this.ask( { verb , input , ...this.csrf && { csrf: this.csrf } } );
+		return ( await this.exchange( verb , input ) ).result;
+	},
+
+	// exchange does the same with bytes beside the request, and gives the whole envelope.
+	async exchange( verb , input , beside ) {
+		const ask = () => this.ask( { verb , input , ...this.csrf && { csrf: this.csrf } } , beside );
 		let envelope = await ask();
 		if ( envelope.error?.code === "bad_csrf" ) {
 			// Nothing was done. A window that began with a page has no token yet, and another tab
@@ -27,7 +32,7 @@ const Transport = {
 			envelope = await ask();
 		}
 		if ( envelope.error ) throw new HostError( envelope.status , envelope.error );
-		return envelope.result;
+		return envelope;
 	},
 
 	// ask sends a request and always gives an envelope. When the host did not

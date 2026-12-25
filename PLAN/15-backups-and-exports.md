@@ -61,20 +61,20 @@ Every app can be exported to one file and imported again, on the same host or a 
 | Sealed (default) | Everything. End-to-end docs stay as ciphertext with their wrapped keys. Host-readable docs have their doc keys wrapped with the export’s own key | The owner, or an instance admin for their own instance | Any host. End-to-end docs open only for the same people. On a different host their browser counts as a new device, so they approve it from an existing device or use their recovery key |
 | Readable | Plain JSON and the original files, for use outside the host. Holds host-readable docs, plus the end-to-end docs that the person exporting can open, which their browser decrypts | The owner or an instance admin, for docs they can read; any user, for their own docs | Any host, as new docs, or any other software |
 
-- A sealed export is locked with a passphrase or a recipient’s public key. A readable export is not encrypted unless the person chooses a passphrase, and the screen warns them.
+- A sealed export is locked with a passphrase. A readable export is not encrypted, and the screen says so.
 - A readable export lists every doc it had to leave out, so nobody takes a partial export for a full one.
 - An export is a snapshot from one moment, with a checksum for each item. Large exports run as a job and can resume.
-- Exports can be scheduled per app, sealed only, to the same place as the backups.
+- Exports are not scheduled. The nightly backup has every app, and a part of it can be made into an export at any time (see [Restoring](#restoring)).
 
 **Importing**
 
 - Only the owner can import an app, because it brings code. The host checks the file and shows a preview first: what is new, what clashes, which secrets are missing, and which people it cannot match. Nothing changes and no code runs until the owner confirms.
-- For each clash the choice is skip, replace, or keep both. Replace makes a backup of the current data first.
+- For each clash the choice is skip, replace, or keep both. What is replaced can be undone in the app.
 - Skip and replace keep the original UUIDs and doc IDs, so links still work.
-- Keep both gives the copy new UUIDs and IDs. An end-to-end doc is bound to its UUID, so a member’s device must re-encrypt the copy. Until then it shows as waiting.
+- Keep both gives the copy a new UUID and ID. An end-to-end doc is bound to its UUID, so a member’s device must re-encrypt the copy. Until then it shows as waiting.
 - **A host that is not set up yet** can take its owner from a sealed export, with the recovery key. That is how an app moves to a [packed one](#running-an-app-without-the-host) with its end-to-end docs.
 - On a different host, people are matched by their public key or placed by hand, never by name alone. A person placed by hand gets access to end-to-end docs only when a member shares them again.
-- An import goes in fully or not at all. If another app on that host already has or had the slug, the owner picks a new one. An [address of its own](03-routes-and-addresses.md#an-apps-own-address) is not brought along.
+- An import that is stopped goes on where it was, and can be undone as a whole. If another app on that host already has or had the slug, the owner picks a new one. An [address of its own](03-routes-and-addresses.md#an-apps-own-address) is not brought along.
 - The file format follows the one-version rule: fields are only ever added, so an old export can always be imported.
 
 ## Running an app without the host

@@ -1,6 +1,6 @@
 //! A backup becomes a host again, and each thing that is wrong with one is named.
 
-use std::fs;
+use std::fs::{ self , File };
 use std::path::{ Path , PathBuf };
 use std::sync::Arc;
 use std::time::Duration;
@@ -15,7 +15,10 @@ use crate::backup::TestNeeds;
 use crate::backup::keys::Saved;
 use crate::backup::report::Report;
 use crate::encryption::{ HostKeys , Key , SignKey , Uuid };
-use crate::restore::{ Checked , Order , Restored , needed , read_keys , restore , try_data };
+use crate::export::{ Wanted , unpack };
+use crate::restore::{
+	Checked , Order , Part , Restored , needed , read_keys , restore , take_part , try_data ,
+};
 use crate::store::{
 	ACCOUNT_KEYS , BACKUPS , COPIES , DOC_BODY , DOC_META , Database , FILES , GONE_EARLY ,
 	INSTANCE_BUCKETS , JOBS , OWNER_LISTS , SESSIONS , instance_dir ,
@@ -60,6 +63,7 @@ impl Ground {
 			data_dir: Some( self.data() ) ,
 			day: None ,
 			without_missing ,
+			with_deleted: false ,
 		};
 		restore( &order , &mut Vec::new() ).map_err( |error| format!( "{error:#}" ) )
 	}
@@ -151,6 +155,46 @@ fn everything_comes_back() {
 	// Nothing takes the place of a host that is there.
 	let problem = ground.try_restore( &[ saved ] , false ).unwrap_err();
 	assert!( problem.contains( "already" ) , "{problem}" );
+}
+
+#[ test ]
+fn a_part_becomes_an_export() {
+	let ( host , saved ) = started();
+	let mut place = Place::default();
+	let file = work( &host );
+	let b = json!( { "collection": "cards" , "id": "b" , "data": { "words": "gone soon" } } );
+	ask( &host , "docs.create" , &b );
+	place.run( &host.backups ).unwrap();
+	ask( &host , "docs.delete" , &json!( { "collection": "cards" , "id": "b" } ) );
+	ask( &host , "docs.purge" , &json!( { "collection": "cards" , "id": "b" } ) );
+	place.run( &host.backups ).unwrap();
+	let ground = Ground::new( &place );
+	let ( from , to ) = ( ground.from() , ground.folder.path().join( "part" ) );
+	let phrase = "correct horse battery staple";
+	let folder = ground.folder.path().join( "opened" );
+	let take = |what: &str , phrase: &str| {
+		let part = Part {
+			from: &from ,
+			keys: std::slice::from_ref( &saved ) ,
+			day: None ,
+			without_missing: false ,
+			wanted: &Wanted::read( what.split( ' ' ) ).unwrap() ,
+			phrase ,
+			to: &to ,
+		};
+		let made = take_part( &part , &folder , &mut Vec::new() );
+		assert!( !folder.exists() );
+		assert_eq!( made.is_ok() , to.exists() );
+		made
+	};
+	assert!( take( "doc:cards/b" , "short" ).is_err() );
+	assert!( take( "doc:cards/none" , phrase ).is_err() );
+	take( "doc:cards/a doc:cards/b" , phrase ).unwrap();
+	let stage = ground.folder.path().join( "stage" );
+	let stage = unpack( File::open( &to ).unwrap() , phrase , &stage , 1_000_000_000 ).unwrap();
+	assert!( stage.file( file.parse().unwrap() ).exists() );
+	let docs = stage.instance.database.view( |tx| tx.all::<Value>( DOC_META ) ).unwrap();
+	assert_eq!( docs.len() , 2 );
 }
 
 #[ test ]

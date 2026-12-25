@@ -7,6 +7,7 @@ mod backups;
 mod collections;
 mod draft;
 mod logs;
+mod moving;
 mod releases;
 mod repos;
 mod trash;
@@ -22,6 +23,7 @@ use crate::alerts::Alerts;
 use crate::apps::Apps;
 use crate::backup::Backups;
 use crate::encryption::Uuid;
+use crate::export::Moving;
 use crate::jobs::Jobs;
 use crate::json::Json;
 use crate::keeping::Keeping;
@@ -37,12 +39,13 @@ pub struct Manage {
 	keeping: Arc<Keeping> ,
 	backups: Arc<Backups> ,
 	alerts: Arc<Alerts> ,
+	moving: Arc<Moving> ,
 }
 
 type Do = fn( &Manage , &Call , &Input ) -> Result<Json>;
 
 /// Every verb with whether it changes something.
-const VERBS: [ ( &str , bool , Do ); 42 ] = [
+const VERBS: [ ( &str , bool , Do ); 55 ] = [
 	( "activity.list" , false , Manage::activity ) ,
 	( "alerts.show" , false , |manage , _ , _| Ok( manage.alerts.show() ) ) ,
 	( "alerts.test" , true , |manage , _ , _| Ok( manage.alerts.test() ) ) ,
@@ -61,7 +64,20 @@ const VERBS: [ ( &str , bool , Do ); 42 ] = [
 	( "collections.remove" , true , Manage::remove_collection ) ,
 	( "collections.save" , true , Manage::save_collection ) ,
 	( "collections.set_mode" , true , Manage::set_mode ) ,
+	( "data.key" , false , Manage::data_key ) ,
+	( "exports.all" , false , Manage::all_exports ) ,
+	( "exports.make" , true , Manage::make_export ) ,
+	( "exports.remove" , true , Manage::remove_export ) ,
 	( "host.usage" , false , Manage::usage ) ,
+	( "imports.all" , false , Manage::all_imports ) ,
+	( "imports.begin" , true , Manage::begin_import ) ,
+	( "imports.done" , true , Manage::waiting_done ) ,
+	( "imports.open" , true , Manage::open_import ) ,
+	( "imports.remove" , true , Manage::remove_import ) ,
+	( "imports.show" , false , Manage::show_import ) ,
+	( "imports.take" , true , Manage::take_import ) ,
+	( "imports.take_over" , true , Manage::take_over ) ,
+	( "imports.waiting" , false , Manage::waiting_docs ) ,
 	( "keys.confirm" , true , Manage::confirm_keys ) ,
 	( "logs.dismiss" , true , Manage::dismiss ) ,
 	( "logs.read" , false , Manage::read_logs ) ,
@@ -88,8 +104,40 @@ const VERBS: [ ( &str , bool , Do ); 42 ] = [
 	( "trash.shorten" , true , Manage::shorten ) ,
 ];
 
+/// Those that have bytes beside them. They change nothing that has to be told.
+type DoBeside = fn( &Manage , &mut Call , &Input ) -> Result<Json>;
+const VERBS_BESIDE: [ ( &str , bool , DoBeside ); 3 ] = [
+	( "exports.code" , false , Manage::read_code ) ,
+	( "imports.read" , false , Manage::read_import ) ,
+	( "imports.send" , true , Manage::send_import ) ,
+];
+
+/// What a host can do before it has an owner, so that an export can bring one.
+const BEFORE_SETUP: [ &str; 7 ] = [
+	"imports.all" ,
+	"imports.begin" ,
+	"imports.open" ,
+	"imports.remove" ,
+	"imports.send" ,
+	"imports.show" ,
+	"imports.take_over" ,
+];
+
 /// What changes nothing that anyone would look for later.
-const NOT_TOLD: [ &str; 4 ] = [ "alerts.test" , "attention.put_off" , "logs.dismiss" , "repos.look" ];
+const NOT_TOLD: [ &str; 11 ] = [
+	"alerts.test" ,
+	"attention.put_off" ,
+	"exports.remove" ,
+	"imports.begin" ,
+	"imports.done" ,
+	"imports.open" ,
+	"imports.remove" ,
+	// It has no session after that. The sign-in that follows is told.
+	"imports.take_over" ,
+	"logs.dismiss" ,
+	"repos.look" ,
+	"imports.send" ,
+];
 
 /// Whether a verb did what it was asked to. Some say in their answer what is wrong.
 fn works( answer: &Json ) -> bool {
@@ -115,7 +163,7 @@ fn name_in( answer: &Json ) -> Option<String> {
 /// The name of every verb, for tests.
 #[ cfg( test ) ]
 pub( crate ) fn verb_names() -> impl Iterator<Item = &'static str> {
-	VERBS.iter().map( |( name , .. )| *name )
+	VERBS.iter().map( |( name , .. )| *name ).chain( VERBS_BESIDE.iter().map( |( name , .. )| *name ) )
 }
 
 /// The same for what goes in the activity log.
@@ -133,19 +181,30 @@ impl Manage {
 		keeping: Arc<Keeping> ,
 		backups: Arc<Backups> ,
 		alerts: Arc<Alerts> ,
+		moving: Arc<Moving> ,
 	) -> Arc<Self> {
-		Arc::new( Self { engine , jobs , keeping , backups , alerts } )
+		Arc::new( Self { engine , jobs , keeping , backups , alerts , moving } )
 	}
 
 	/// Adds the verbs of this module.
 	pub fn register( self: &Arc<Self> , registry: &mut Registry ) {
+		let verb = |name , changes| Verb {
+			name ,
+			callers: &[ Kind::Session ] ,
+			changes ,
+			before_setup: BEFORE_SETUP.contains( &name ) ,
+		};
+		for ( name , changes , run ) in VERBS_BESIDE {
+			let manage = Arc::clone( self );
+			registry.add( verb( name , changes ) , move |call , input| {
+				manage.check_owner( call )?;
+				run( &manage , call , input )
+			} );
+		}
 		for ( name , changes , run ) in VERBS {
 			let manage = Arc::clone( self );
-			let verb = Verb { name , callers: &[ Kind::Session ] , changes , before_setup: false };
-			registry.add( verb , move |call , input| {
-				if !manage.people().is_owner( call.signed_in()?.person )? {
-					return Err( Failure::not_allowed( "Only the owner can do this." ).into() );
-				}
+			registry.add( verb( name , changes ) , move |call , input| {
+				manage.check_owner( call )?;
 				let watched = manage.watch( name , input )?;
 				let is_told = changes && !NOT_TOLD.contains( &name );
 				let about =
@@ -161,6 +220,13 @@ impl Manage {
 				Ok( answer )
 			} );
 		}
+	}
+
+	fn check_owner( &self , call: &Call ) -> Result<()> {
+		if self.people().is_owner( call.signed_in()?.person )? {
+			return Ok( () );
+		}
+		Err( Failure::not_allowed( "Only the owner can do this." ).into() )
 	}
 
 	fn people( &self ) -> &Arc<People> {

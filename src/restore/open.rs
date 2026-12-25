@@ -3,7 +3,9 @@
 use std::io::{ self , Read };
 
 use crate::backup::keys::Saved;
-use crate::encryption::{ FileOpener , PART_GROWS , PART_SIZE , START_SIZE , SealedKind , SentSum };
+use crate::encryption::{
+	FileOpener , PART_GROWS , PART_SIZE , PHRASE_START_SIZE , START_SIZE , SealedKind , SentSum ,
+};
 
 /// What is in a sealed file, as it goes by. It ends with an error if anything of it was changed,
 /// moved or left out.
@@ -68,8 +70,24 @@ impl<R: Read> Opened<R> {
 				"the saved keys do not open it" ,
 			) );
 		};
+		Ok( ( Self::begin( from , opener )? , at ) )
+	}
+
+	/// The same for a file with a passphrase.
+	///
+	/// # Errors
+	///
+	/// If the passphrase does not open it, and those of `from`.
+	pub fn with_passphrase( from: R , kind: SealedKind , phrase: &str ) -> io::Result<Self> {
+		let mut from = Counted::new( from );
+		let start = read_up_to( &mut from , PHRASE_START_SIZE )?;
+		let opener = FileOpener::with_passphrase( phrase , kind , &start ).map_err( |_| damaged() )?;
+		Self::begin( from , opener )
+	}
+
+	fn begin( mut from: Counted<R> , opener: FileOpener ) -> io::Result<Self> {
 		let ahead = read_up_to( &mut from , PART_SIZE + PART_GROWS )?;
-		Ok( ( Self { from , opener , ahead , part: Vec::new() , at: 0 , is_done: false } , at ) )
+		Ok( Self { from , opener , ahead , part: Vec::new() , at: 0 , is_done: false } )
 	}
 
 	/// The size and the MD5 of the sealed file, once all of it was read.
