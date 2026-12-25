@@ -188,7 +188,8 @@ pub( crate ) fn check_lists( tx: &Tx ) -> Result<Vec<SignPublicKey>> {
 		let checked = List::read( &version.text ).and_then( |list| {
 			let signature =
 				URL_SAFE_NO_PAD.decode( &version.signature ).map_err( |_| Wrong::Signature )?;
-			list.follows( before.as_ref() , &version.text , &signature )?;
+			// An owner who started over goes on with another number.
+			list.follows( before.as_ref() , list.key_number , &version.text , &signature )?;
 			list.signer()
 		} );
 		let place = before.as_ref().map_or( 0 , |_| signers.len() ) + 1;

@@ -43,11 +43,23 @@ const Pass = {
 
 	// go asks for a pass, and comes back to the view that is open now.
 	async go() {
+		await this.ask( await Transport.main() );
+	},
+
+	async ask( main ) {
 		this.isTried = true;
-		const main = await Transport.main();
 		const view = location.pathname.startsWith( "/_host/" ) ? "/" : location.pathname;
 		const { box , sign , state } = await Device.preparePass( view );
 		location.replace( `${main}/_host/pass#${new URLSearchParams( { app: location.origin , box , sign , state } )}` );
+	},
+
+	// again gets a pass once more if another host than the known one answers here. Nothing is
+	// forgotten for that, because anyone in between can answer as another host.
+	async again() {
+		const saved = await Device.read().catch( () => null );
+		if ( !saved?.main || this.isTried ) return false;
+		await this.ask( saved.main );
+		return true;
 	},
 
 	// take uses a pass that came back.
@@ -64,8 +76,8 @@ const Pass = {
 	async use( { saved , device , at , pass , host , app_keys } , app ) {
 		// Another tab got in while this one was away.
 		if ( ( await Device.read() )?.at > at ) return;
-		const main = await Transport.main();
 		Transport.expect( host );
+		const main = await Transport.main();
 		let used;
 		try {
 			used = await Transport.send( "passes.use" , { pass , device } );

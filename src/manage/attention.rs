@@ -2,31 +2,91 @@
 //! it.
 
 use anyhow::Result;
-use jiff::Timestamp;
+use jiff::{ SignedDuration , Timestamp };
 
-use super::Manage;
+use super::{ Manage , count };
+use crate::alerts::{ Alerts , Entry };
 use crate::backup::{ Needs , TestNeeds };
 use crate::config::write;
 use crate::disk::Stage;
 use crate::json::Json;
+use crate::lambdas::failing;
 use crate::pieces::PieceKind;
 use crate::releases::record::{ self , State };
 use crate::update;
-use crate::wire::{ Call , Input };
+use crate::wire::{ Call , Failure , Input };
 
-fn entry( kind: &str , name: &str , reason: Option<String> ) -> Json {
-	Json::object( [ ( "kind" , kind.into() ) , ( "name" , name.into() ) , ( "reason" , reason.into() ) ] )
+const DAY: SignedDuration = SignedDuration::from_hours( 24 );
+
+/// How many lines of the activity log one answer has if the caller does not say, and at most.
+const USUAL: u64 = 50;
+const MOST: u64 = 500;
+
+fn entry( kind: &'static str , name: &str , reason: Option<String> ) -> Entry {
+	Entry { kind , name: name.to_owned() , reason , level: 0 }
 }
 
 impl Manage {
 	pub( super ) fn attention( &self , _: &Call , _: &Input ) -> Result<Json> {
+		let all = self.entries()?;
+		let ( left , later ) = self
+			.people()
+			.database()
+			.view( |tx| Alerts::without_later( tx , all , Timestamp::now() ) )?;
+		let shown = left.into_iter().map( |one| {
+			Json::object( [
+				( "kind" , one.kind.into() ) ,
+				( "name" , one.name.into() ) ,
+				( "reason" , one.reason.into() ) ,
+			] )
+		} );
+		Ok( Json::object( [ ( "items" , Json::List( shown.collect() ) ) , ( "later" , count( later ) ) ] ) )
+	}
+
+	/// Leaves something out for a day or a week, unless it gets worse.
+	pub( super ) fn put_off( &self , _: &Call , input: &Input ) -> Result<Json> {
+		let time = match input.text( "for" )? {
+			"day" => DAY ,
+			"week" => DAY * 7 ,
+			_ => return Err( Failure::bad_input( "for" , "for must be day or week." ).into() ) ,
+		};
+		let ( kind , name ) = ( input.text( "kind" )? , input.text( "name" )? );
+		let found = self.entries()?.into_iter().find( |one| one.kind == kind && one.name == name );
+		// It is over already.
+		if let Some( one ) = found {
+			self.alerts.put_off( &one , time , Timestamp::now() )?;
+		}
+		Ok( Json::Null )
+	}
+
+	pub( super ) fn activity( &self , _: &Call , input: &Input ) -> Result<Json> {
+		let limit = input.optional_number( "limit" )?.unwrap_or( USUAL );
+		if !( 1..=MOST ).contains( &limit ) {
+			let message = format!( "limit can be 1 to {MOST}." );
+			return Err( Failure::bad_input( "limit" , &message ).into() );
+		}
+		let before = input.optional_text( "cursor" )?.filter( |text| !text.is_empty() );
+		self.people().activity( before , usize::try_from( limit )? )
+	}
+
+	/// Everything that needs the owner now.
+	///
+	/// # Errors
+	///
+	/// Those of the disk.
+	pub fn entries( &self ) -> Result<Vec<Entry>> {
 		let ( host , mut items ) = ( self.engine.host() , Vec::new() );
 		if write::is_replaced( &host.config_file ) {
 			items.push( entry( "config" , "config.yaml" , None ) );
 		}
 		let stage = self.engine.settings().space.stage()?;
 		if stage < Stage::Good {
-			items.push( entry( "disk" , "" , None ) );
+			let level = match stage {
+				Stage::Good | Stage::Low => 0 ,
+				Stage::OnlyDocs => 1 ,
+				Stage::Full => 2 ,
+			};
+			items.push( Entry { level , ..entry( "disk" , "" , None ) } );
 		}
 		match self.backups.needs()? {
 			Needs::Nothing => {}
@@ -83,6 +143,15 @@ impl Manage {
 				items.push( entry( "slow" , name , None ) );
 			}
 		}
-		Ok( Json::object( [ ( "items" , Json::List( items ) ) ] ) )
+		for ( lambda , version ) in self.people().database().view( failing )? {
+			// Another version may be good.
+			let is_live =
+				self.apps().pieces().by_id( lambda ).is_some_and( |one| one.version == version );
+			if let Some( ( name , _ ) ) = names.get( &lambda ).filter( |_| is_live ) {
+				items.push( entry( "lambda" , name , None ) );
+			}
+		}
+		items.extend( self.alerts.needs() );
+		Ok( items )
 	}
 }

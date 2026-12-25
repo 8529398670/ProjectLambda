@@ -22,6 +22,7 @@ use crate::docs::{ self , Docs , Lost };
 use crate::encryption::{ HostKeys , SealedKind , Uuid , open_record };
 use crate::jobs;
 use crate::owner;
+use crate::people::start_over::sort_after_restore;
 use crate::people::{ self , People };
 use crate::runner::ProcessRunner;
 use crate::store::{
@@ -132,7 +133,7 @@ pub fn apply( folder: &Path , keys: &HostKeys , access: &Access , at: Timestamp 
 		for bucket in [ SESSIONS , LINKS , APP_KEYS , IMAGES ] {
 			tx.delete_all( bucket , &[] )?;
 		}
-		Ok( () )
+		sort_after_restore( tx )
 	} )?;
 	let settings = people::Settings {
 		address: String::new() ,
@@ -159,6 +160,7 @@ pub fn apply( folder: &Path , keys: &HostKeys , access: &Access , at: Timestamp 
 			.collect();
 		count += docs.lose( &instance , &own )?;
 	}
+	docs.sort_for_owner()?;
 	Ok( count )
 }
 

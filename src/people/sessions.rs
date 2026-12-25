@@ -7,7 +7,8 @@ use serde::{ Deserialize , Serialize };
 
 use super::device::Device;
 use super::links::{ end_links_of , end_links_to , has_links_to };
-use super::{ People , ROLE_OWNER , read_person };
+use super::{ People , ROLE_OWNER , read_person , start_over };
+use crate::activity::{ self , By };
 use crate::backup::{ FromBackup , keys , restored };
 use crate::encryption::{ SecretHash , Uuid , csrf_token };
 use crate::json::Json;
@@ -42,6 +43,15 @@ impl Session {
 	/// if another app has it now.
 	pub fn is_at( &self , site: &Site ) -> bool {
 		self.site.as_ref() == site.of_app()
+	}
+
+	/// What its device calls itself, or else its browser.
+	fn name( &self ) -> &str {
+		self.device.as_ref().map_or( &self.browser , |device| device.name() )
+	}
+
+	fn by( &self ) -> By {
+		By::Person { id: self.person , device: self.name().to_owned() }
 	}
 }
 
@@ -113,7 +123,59 @@ impl People {
 			parent ,
 		};
 		tx.put( SESSIONS , credential.id.as_bytes() , &session )?;
+		let about = session.site.as_ref().map_or( "" , |site| &site.address );
+		activity::note( tx , now , session.by() , "signed_in" , about )?;
 		Ok( ( credential.id , credential.reveal() ) )
+	}
+
+	/// Writes in the activity log what a call did.
+	///
+	/// # Errors
+	///
+	/// Those of the disk, and if nobody is signed in.
+	pub fn note( &self , call: &Call , what: &str , about: &str ) -> Result<()> {
+		let signed_in = call.signed_in()?;
+		self.database.update( |tx| {
+			let session: Option<Session> = tx.get( SESSIONS , signed_in.session.as_bytes() )?;
+			// It can have ended itself.
+			let by = session.map_or_else(
+				|| By::Person { id: signed_in.person , device: call.about.browser.clone() } ,
+				|session| session.by() ,
+			);
+			activity::note( tx , ( self.now )() , by , what , about )
+		} )
+	}
+
+	/// The same for what a command or the host itself did.
+	///
+	/// # Errors
+	///
+	/// Those of the disk.
+	pub fn note_as( &self , by: By , what: &str , about: &str ) -> Result<()> {
+		self.database.update( |tx| activity::note( tx , ( self.now )() , by , what , about ) )
+	}
+
+	/// What a device of the one who calls is called.
+	pub( super ) fn name_of_device( &self , id: Uuid ) -> Result<String> {
+		let found: Option<Session> = self.database.view( |tx| tx.get( SESSIONS , id.as_bytes() ) )?;
+		Ok( found.map_or_else( String::new , |session| session.name().to_owned() ) )
+	}
+
+	/// The lines of the activity log before a mark.
+	///
+	/// # Errors
+	///
+	/// Those of the disk, and `bad_input` for another mark.
+	pub fn activity( &self , before: Option<&str> , most: usize ) -> Result<Json> {
+		let wrong = || Failure::bad_input( "cursor" , "That cursor is not good." );
+		let before =
+			before.map( |mark| activity::read_mark( mark ).ok_or_else( wrong ) ).transpose()?;
+		self.database.view( |tx| {
+			let name_of = |id| read_person( tx , id ).ok().map( |person| person.name );
+			let ( lines , next ) = activity::read( tx , before.as_ref() , most , name_of )?;
+			let next = next.map( activity::write_mark ).unwrap_or_default();
+			Ok( Json::object( [ ( "items" , Json::List( lines ) ) , ( "next" , next.into() ) ] ) )
+		} )
 	}
 
 	/// Finds a session whose last use was noted too long ago.
@@ -211,6 +273,21 @@ impl People {
 		self.end_page_keys()
 	}
 
+	/// Signs out every browser there is.
+	///
+	/// # Errors
+	///
+	/// Those of the disk.
+	pub fn end_all_sessions( &self ) -> Result<()> {
+		self.database.update( |tx| {
+			for place in tx.places( SESSIONS , &[] , None , usize::MAX )? {
+				end_session( tx , Uuid::from_slice( &place )? , Way::PutOut )?;
+			}
+			Ok( () )
+		} )?;
+		self.end_page_keys()
+	}
+
 	/// Ends the page keys of sessions that are gone, and with them what was asked before and
 	/// still waits for its turn to write.
 	pub( super ) fn end_page_keys( &self ) -> Result<()> {
@@ -254,8 +331,9 @@ impl People {
 
 	pub( super ) fn me( &self , call: &mut Call ) -> Result<Json> {
 		let signed_in = call.signed_in()?;
-		let ( person , needs_keys , from_backup ) = self.database.view( |tx| {
-			Ok( ( read_person( tx , signed_in.person )? , keys::is_asked( tx )? , restored( tx )? ) )
+		let ( person , needs_keys , starts_over , from_backup ) = self.database.view( |tx| {
+			let person = read_person( tx , signed_in.person )?;
+			Ok( ( person , keys::is_asked( tx )? , start_over::show( tx )? , restored( tx )? ) )
 		} )?;
 		self.renew( call )?;
 		Ok( Json::object( [
@@ -263,6 +341,7 @@ impl People {
 			( "role" , ROLE_OWNER.into() ) ,
 			( "setup_done" , person.setup_done.into() ) ,
 			( "needs_keys" , needs_keys.into() ) ,
+			( "starts_over" , starts_over ) ,
 			( "restored" , from_backup.map( FromBackup::to_json ).into() ) ,
 			( "csrf" , csrf_token( &self.keys.csrf , signed_in.session ).into() ) ,
 			( "look" , self.own_look( signed_in.person )? ) ,

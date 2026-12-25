@@ -65,9 +65,10 @@ const Recovery = {
 	},
 
 	// show puts a key on the screen. `replaces` says whether there is one already, which
-	// works until this one is saved.
-	show( secret , saved , replaces = false ) {
+	// works until this one is saved, and `startsOver` that nobody has the old one any more.
+	show( secret , saved , replaces = false , startsOver = false ) {
 		this.saved = saved;
+		document.getElementById( "recovery-starts-over" ).hidden = !startsOver;
 		for ( const id of [ "recovery-replaces" , "recovery-keep" ] ) document.getElementById( id ).hidden = !replaces;
 		this.shown = this.write( secret );
 		document.getElementById( "recovery-key" ).replaceChildren( ...this.groups( this.shown ).map( ( group ) => {

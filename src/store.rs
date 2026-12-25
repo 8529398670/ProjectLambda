@@ -131,8 +131,19 @@ pub const BACKUP_FILES: Bucket = Bucket( "backup_files" );
 /// The last update of the host that went back.
 pub const UPDATES: Bucket = Bucket( "updates" );
 
+/// What needs the owner, since when, and what was told of it.
+pub const ALERTS: Bucket = Bucket( "alerts" );
+/// The messages that a sender did not take yet.
+pub const MESSAGES: Bucket = Bucket( "messages" );
+/// Who did what, by the time.
+pub const ACTIVITY: Bucket = Bucket( "activity" );
+/// The lambdas that failed several times in a row.
+pub const FAILING: Bucket = Bucket( "failing" );
+/// What `host start-over` took away and can put back.
+pub const SET_ASIDE: Bucket = Bucket( "set_aside" );
+
 /// Every bucket of host.db.
-pub const HOST_BUCKETS: [ Bucket; 26 ] = [
+pub const HOST_BUCKETS: [ Bucket; 31 ] = [
 	PEOPLE ,
 	ACCOUNTS ,
 	INSTANCES ,
@@ -159,6 +170,11 @@ pub const HOST_BUCKETS: [ Bucket; 26 ] = [
 	BACKUPS ,
 	BACKUP_FILES ,
 	UPDATES ,
+	ALERTS ,
+	MESSAGES ,
+	ACTIVITY ,
+	FAILING ,
+	SET_ASIDE ,
 ];
 /// Every bucket of an instance's database. The values in `BODIES` are no records.
 pub const INSTANCE_BUCKETS: [ Bucket; 25 ] = [
@@ -189,11 +205,16 @@ pub const INSTANCE_BUCKETS: [ Bucket; 25 ] = [
 	GONE_EARLY ,
 ];
 
+const LOG_BUCKETS: [ Bucket; 2 ] = [ LINES , LOG_SIZES ];
+
 /// The buckets whose values are sealed with the key of their own doc.
 const BODIES: [ Bucket; 2 ] = [ DOC_BODY , COPY_BODY ];
 
 /// The host's own database in the data folder.
 pub const HOST_FILE: &str = "host.db";
+
+/// It is in the data folder while databases of an old and a new `secret.key` are there.
+pub const MARKER: &str = "new-key";
 
 /// How much of a database is kept in memory, at most.
 const CACHE: usize = 16 * 1024 * 1024;
@@ -246,6 +267,10 @@ impl Database {
 	/// If another host has it open, or `secret.key` is not the one it was made
 	/// with.
 	pub fn open_host( data_dir: &Path , keys: &HostKeys ) -> Result<Self> {
+		ensure!(
+			!data_dir.join( MARKER ).exists() ,
+			"changing secret.key was ended in the middle. Run docker/host.sh new-secret-key again"
+		);
 		Self::open( &data_dir.join( HOST_FILE ) , &keys.records , &HOST_BUCKETS )
 	}
 
@@ -266,7 +291,7 @@ impl Database {
 	///
 	/// As `open_host`.
 	pub fn open_logs( data_dir: &Path , keys: &HostKeys ) -> Result<Self> {
-		Self::open( &data_dir.join( "logs.db" ) , &keys.logs , &[ LINES , LOG_SIZES ] )
+		Self::open( &data_dir.join( "logs.db" ) , &keys.logs , &LOG_BUCKETS )
 	}
 
 	fn open( path: &Path , key: &RecordKey , buckets: &[ Bucket ] ) -> Result<Self> {
@@ -510,6 +535,62 @@ impl Database {
 	}
 }
 
+/// Another `secret.key` needs every record sealed again.
+impl Database {
+	/// Makes an empty one beside that of the host, for these keys. There is nothing left of an
+	/// earlier one.
+	pub( crate ) fn beside_host( data_dir: &Path , keys: &HostKeys ) -> Result<Self> {
+		Self::beside( &data_dir.join( HOST_FILE ) , &keys.records , &HOST_BUCKETS )
+	}
+
+	pub( crate ) fn beside_logs( data_dir: &Path , keys: &HostKeys ) -> Result<Self> {
+		Self::beside( &data_dir.join( "logs.db" ) , &keys.logs , &LOG_BUCKETS )
+	}
+
+	pub( crate ) fn beside_instance( data_dir: &Path , id: Uuid , keys: &InstanceKeys ) -> Result<Self> {
+		let path = instance_dir( data_dir , id ).join( "instance.db" );
+		Self::beside( &path , &keys.records , &INSTANCE_BUCKETS )
+	}
+
+	fn beside( path: &Path , key: &RecordKey , buckets: &[ Bucket ] ) -> Result<Self> {
+		let path = smaller( path );
+		match fs::remove_file( &path ) {
+			Err( error ) if error.kind() != io::ErrorKind::NotFound => return Err( error.into() ) ,
+			_ => {}
+		}
+		Self::open( &path , key , buckets )
+	}
+
+	/// Writes everything into another one under its key, without what is in the buckets `without`,
+	/// and then does `last` there. All of it happens, or nothing.
+	pub( crate ) fn write_anew(
+		&self ,
+		to: &Self ,
+		without: &[ Bucket ] ,
+		last: impl FnOnce( &WriteTx ) -> Result<()> ,
+	) -> Result<()> {
+		let file = self.file();
+		let from = file.begin_read()?;
+		to.update( |tx| {
+			for bucket in self.buckets.iter().filter( |bucket| !without.contains( bucket ) ) {
+				let mut table = tx.transaction()?.open_table( bucket.table() )?;
+				for entry in from.open_table( bucket.table() )?.iter()? {
+					let ( place , value ) = entry?;
+					let ( place , value ) = ( place.value() , value.value() );
+					if BODIES.contains( bucket ) {
+						table.insert( place , value )?;
+						continue;
+					}
+					let raw = open_record( &self.key , bucket.0 , place , value )
+						.with_context( || format!( "a record in {}" , bucket.0 ) )?;
+					table.insert( place , &seal_record( &to.key , bucket.0 , place , &raw )[ .. ] )?;
+				}
+			}
+			last( tx )
+		} )
+	}
+}
+
 /// A database only grows by itself. What is deleted leaves room in it for later.
 impl Database {
 	/// Copies everything into a smaller file if more than half of this one is empty, and says
@@ -584,8 +665,8 @@ impl Database {
 	}
 }
 
-/// Where the smaller copy of a database is while it is made.
-fn smaller( path: &Path ) -> PathBuf {
+/// Where another copy of a database is while it is made.
+pub( crate ) fn smaller( path: &Path ) -> PathBuf {
 	path.with_extension( "db.new" )
 }
 

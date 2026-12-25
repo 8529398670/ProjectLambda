@@ -12,9 +12,12 @@ mod passes;
 mod secrets;
 mod sessions;
 mod setup;
+pub( crate ) mod start_over;
 #[ cfg( test ) ]
 mod tests;
 mod verbs;
+#[ cfg( test ) ]
+pub( crate ) use verbs::NOTED;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -29,6 +32,7 @@ use serde::{ Deserialize , Serialize };
 pub use accounts::Member;
 pub( crate ) use holders::signers;
 pub use instances::Instance;
+pub( crate ) use instances::instance_ids;
 pub use links::Link;
 use passes::Passes;
 pub use secrets::Secrets;

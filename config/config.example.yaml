@@ -100,6 +100,11 @@ updating:                   # how docker/run.sh puts a new version of the host i
   jobs: 30s                 # how long other jobs have to save their place; they go on after it
   check: 60s                # how long the new version has to show that it works; if it does not, the old one comes back
   free: 5GB                 # how much of the disk has to stay free
+alerts:                     # what tells the owner that something needs them
+  to:                       # one or both of these; the Host screen sends a test
+    # pushover: {token: "", user: ""}
+    # ipb: {address: https://push.example.com, token: "", user: ""}
+  watched_by: ""            # another machine that looks if the host is up, by its SSH name: scripts/watch.sh
 disk: 20GB                  # the most that the data folder may take
 images: 8GB                 # how much of it images and the caches of builds may take; the ones in use always stay
 docker:                     # read only by the scripts in docker/

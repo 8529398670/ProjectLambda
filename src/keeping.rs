@@ -326,6 +326,7 @@ impl Keeping {
 			all.iter().filter( |one| one.until <= now ).try_for_each( |one| self.purge_one( one ) )
 		} );
 		say( "what was removed" , removed );
+		say( "an old owner list" , host.people.forget_other_list( now ) );
 	}
 
 	fn thin( &self , now: Timestamp ) {

@@ -175,10 +175,15 @@ def add_app( folder ):
 	must( folder , "docker/host.sh" , "add-app" , "-" , text=( repo / "app.yaml" ).read_text() )
 
 
-def try_updates( first ):
-	"""Versions that are broken, a deploy that is killed, a good one, and the way back."""
+def set_up( first ):
+	"""Gives the browser of the owner, and the recovery key."""
 	browser = sign_in( first )
 	browser.send( "setup.finish" , input={ "name": "Sam" , "instance": "Home" } )
+	return browser , browser.send( "test.recovery" )
+
+
+def try_updates( first , browser ):
+	"""Versions that are broken, a deploy that is killed, a good one, and the way back."""
 	add_app( first )
 	saver , good = Saver( browser ) , []
 	for what , ( file , line , more ) in BROKEN.items():
@@ -223,6 +228,32 @@ def try_updates( first ):
 	saver.goes_on = False
 	saver.thread.join( 30 )
 	print( f"       {saver.made} docs were saved meanwhile" )
+	return all( good )
+
+
+def try_new_key( first , old , recovery ):
+	"""Another secret.key, and everything is still there."""
+	before = ( first / "config/secret.key" ).read_bytes()
+	saver = Saver( old )
+	time.sleep( 1 )
+	saver.goes_on = False
+	saver.thread.join( 30 )
+	worked , said = run( first , "docker/host.sh" , "new-secret-key" )
+	good = [ check( "the host gets another key" , worked or said[ -3000: ] , True ) ]
+	good.append( check( "it is another one" , ( first / "config/secret.key" ).read_bytes() != before , True ) )
+	good.append( check( "and the old one is kept" , len( list( ( first / "config" ).glob( "secret.key.until-*" ) ) ) , 1 ) )
+	try:
+		old.send( "attention.list" )
+		is_out = False
+	except SystemExit:
+		is_out = True
+	good.append( check( "everyone is signed out" , is_out , True ) )
+	saver.browser = sign_in( first )
+	saver.browser.send( "test.recover" , input=recovery )
+	good.append( check( "nothing is lost" , saver.all_there() , True ) )
+	good.append( check( "all limits are still there" , run( first , "docker/check.sh" )[ 0 ] , True ) )
+	worked , said = run( first , "docker/run.sh" )
+	good.append( check( "a new version still works" , worked or said[ -3000: ] , True ) )
 	return all( good )
 
 
@@ -272,7 +303,9 @@ def main():
 		must( first , "docker/run.sh" )
 		with ThreadPoolExecutor( 1 ) as pool:
 			program = pool.submit( try_program )
-			good = try_updates( first )
+			browser , recovery = set_up( first )
+			good = try_updates( first , browser )
+			good = try_new_key( first , browser , recovery ) and good
 			good = try_restore( first ) and good
 			good = program.result() and good
 	finally:

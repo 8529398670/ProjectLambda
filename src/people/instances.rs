@@ -12,7 +12,7 @@ use crate::disk::write_new;
 use crate::encryption::{ InstanceKeys , Uuid };
 use crate::json::Json;
 use crate::locks::Locks;
-use crate::store::{ ACCOUNTS , Database , INSTANCES , PEOPLE , instance_dir , private_folder };
+use crate::store::{ ACCOUNTS , Database , INSTANCES , PEOPLE , Tx , instance_dir , private_folder };
 use crate::yaml::{ self , Value };
 use crate::{ log , names };
 
@@ -49,6 +49,12 @@ pub( super ) struct Record {
 	pub short_name: String ,
 	#[ serde( default ) ]
 	pub is_test: bool ,
+}
+
+/// Every instance that the host knows.
+pub( crate ) fn instance_ids( tx: &Tx ) -> Result<Vec<Uuid>> {
+	let places = tx.places( INSTANCES , &[] , None , usize::MAX )?;
+	places.iter().map( |place| Ok( Uuid::from_slice( place )? ) ).collect()
 }
 
 impl People {

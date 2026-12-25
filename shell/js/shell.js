@@ -92,7 +92,13 @@ const Shell = {
 		if ( isLate() ) return;
 		Page.close();
 		Screen.clear();
-		try { await this.route( location.pathname , isLate ); } catch ( error ) { if ( !isLate() ) Screen.failed( error ); }
+		try {
+			await this.route( location.pathname , isLate );
+		} catch ( error ) {
+			// The host has another key. At an app's address, a new pass says which one is right.
+			if ( isLate() || error.code === "other_host" && await Pass.again() ) return;
+			Screen.failed( error );
+		}
 	},
 
 	async route( path , isLate ) {
@@ -196,6 +202,10 @@ const Shell = {
 		Shortcuts.take( me.look );
 		if ( !me.setup_done ) {
 			if ( path === "/_host/setup" ) Setup.show(); else location.replace( "/_host/setup" );
+			return false;
+		}
+		if ( me.starts_over ) {
+			Setup.startOver( me.starts_over );
 			return false;
 		}
 		if ( me.needs_keys ) {

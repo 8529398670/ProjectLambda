@@ -55,6 +55,7 @@
 	<script src="/_host/shell/js/jobs.js" defer></script>
 	<script src="/_host/shell/js/usage.js" defer></script>
 	<script src="/_host/shell/js/backups.js" defer></script>
+	<script src="/_host/shell/js/activity.js" defer></script>
 	<script src="/_host/shell/js/look.js" defer></script>
 	<script src="/_host/shell/js/trash.js" defer></script>
 	<script src="/_host/shell/js/shortcuts.js" defer></script>
@@ -161,6 +162,7 @@
 			<div class="card-body">
 				<div class="shell-mark"><i class="bi bi-life-preserver" aria-hidden="true"></i></div>
 				<h1 class="h4" data-i18n="recovery.heading"></h1>
+				<p id="recovery-starts-over" data-i18n="recovery.starts_over" hidden></p>
 				<p data-i18n="recovery.body"></p>
 				<div id="recovery-paper" class="shell-paper">
 					<p data-i18n="recovery.paper"></p>
@@ -317,6 +319,7 @@
 				<a href="/_host/jobs" data-i18n="jobs.heading"></a>
 				<a href="/_host/usage" data-i18n="usage.heading"></a>
 				<a href="/_host/backups" data-i18n="backups.heading"></a>
+				<a href="/_host/activity" data-i18n="activity.heading"></a>
 			</nav>
 			<h1 id="manage-heading" class="h4" tabindex="-1"></h1>
 			<div id="manage-body" class="shell-manage"></div>

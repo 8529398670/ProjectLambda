@@ -88,10 +88,27 @@ impl People {
 		];
 		for ( verb , run ) in verbs {
 			let people = Arc::clone( self );
-			registry.add( verb , move |call , input| run( &people , call , input ) );
+			if !NOTED.contains( &verb.name ) {
+				registry.add( verb , move |call , input| run( &people , call , input ) );
+				continue;
+			}
+			registry.add( verb , move |call , input| {
+				let about = if verb.name == "devices.end" && input.value( "id" ).is_some() {
+					people.name_of_device( read_id( input )? )?
+				} else {
+					String::new()
+				};
+				let answer = run( &people , call , input )?;
+				people.note( call , verb.name , &about )?;
+				Ok( answer )
+			} );
 		}
 	}
 }
+
+/// What goes in the activity log. Every new session is in it by itself.
+pub( crate ) const NOTED: [ &str; 5 ] =
+	[ "devices.end" , "owner.save" , "session.new_link" , "session.sign_out" , "setup.finish" ];
 
 /// Reads one device, or `others: true`.
 fn read_ends( input: &Input ) -> Result<Ends , Failure> {

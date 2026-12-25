@@ -2,6 +2,7 @@
 
 mod answer;
 mod check;
+mod failing;
 mod keyed;
 #[ cfg( test ) ]
 mod tests;
@@ -19,6 +20,7 @@ use zeroize::Zeroizing;
 
 pub( crate ) use self::check::ONLY_STARTED;
 pub use self::check::Tester;
+pub use self::failing::failing;
 pub use self::keyed::Keyed;
 pub use self::undo::{ Outside , TakeBack };
 use crate::actions::About;
@@ -73,6 +75,7 @@ pub struct Lambdas {
 	sandboxes: Arc<Sandboxes> ,
 	logs: Arc<Logs> ,
 	pauses: Pauses ,
+	failing: failing::Failing ,
 }
 
 impl Lambdas {
@@ -84,7 +87,15 @@ impl Lambdas {
 		sandboxes: Arc<Sandboxes> ,
 		logs: Arc<Logs> ,
 	) -> Self {
-		Self { settings , people , apps , sandboxes , logs , pauses: Pauses::default() }
+		Self {
+			settings ,
+			people ,
+			apps ,
+			sandboxes ,
+			logs ,
+			pauses: Pauses::default() ,
+			failing: Default::default() ,
+		}
 	}
 
 	/// Adds the verbs of this module.
@@ -280,8 +291,24 @@ impl Lambdas {
 		}
 	}
 
-	/// Runs the lambda once.
+	/// Runs the lambda once, and notes how that ended.
 	fn run( &self , asked: &Asked<'_> ) -> Result<Json , Ended> {
+		let done = self.run_once( asked );
+		let failure = match &done {
+			Ok( _ ) => None ,
+			Err( Ended::Failed( failure ) ) => Some( failure ) ,
+			Err( Ended::Before( _ ) ) => return done ,
+		};
+		// A new version that is only tried is told by its release.
+		if asked.reach.trial.is_none()
+			&& let Err( error ) = self.failing.note( &self.people , asked.lambda , failure )
+		{
+			log!( "[error] noting how {} ended: {error:#}" , asked.lambda.name );
+		}
+		done
+	}
+
+	fn run_once( &self , asked: &Asked<'_> ) -> Result<Json , Ended> {
 		let Asked { call , reach , lambda , instance , ends , job , .. } = *asked;
 		let within = match job {
 			Some( job ) => Some( InJob { live: Arc::clone( job.live ) , is_own: true } ) ,

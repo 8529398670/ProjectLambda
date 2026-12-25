@@ -231,6 +231,12 @@ restored:
   no: "No"
   refused: The host was put back from a backup, and you did not want to go on with that. Load the page again to be asked again.
 
+moved:
+  heading: The host has a new key
+  text: "This is right if you ran host new-secret-key, which printed the same fingerprint: {fingerprint}. If nobody did that, choose No."
+  yes: It is right
+  no: "No"
+
 not_set_up:
   heading: Not set up yet
   body: This host is not set up yet. Come back a little later.
@@ -277,6 +283,7 @@ recovery:
   save: Save as a file
   warning: If you lose every device, every passkey and this key, nobody can open your docs again, and you start empty.
   saved: I have saved it
+  starts_over: The host starts over with a new recovery key, because the old ways in are lost. Your apps and settings are still here. Docs that only the old keys open are in the trash.
   replaces: The old recovery key works until you press the button below. After that only this one does.
   keep: Keep the old one
 
@@ -391,12 +398,18 @@ attention:
   heading: What needs you
   count: "Needs you: {count}"
   nothing: Nothing needs you now.
+  open: Open
+  later: Later
+  for_day: In a day
+  for_week: In a week
+  put_off: "Put off for later: {count}"
   app: "The app {name} is left out"
   backup_late: There is no new backup
   backup_place: The host does not know where backups go
   config: The config.yaml of the host was replaced on its machine, so nothing in it can be changed here. Run docker/run.sh there.
   disk: The disk of the host is getting full.
   keys: The keys that open backups are not saved
+  lambda: "{name} failed 3 times in a row"
   release: "{name} did not go live"
   repo: "The repo {name} cannot be used"
   restore_test_failed: The newest backup is not good
@@ -405,7 +418,71 @@ attention:
   restore_test_machine: No other machine tests the backups
   restore_test_slow: Testing a backup takes too long
   secret: "{name} needs a secret that is not there"
+  sender_failed: Messages about what needs you do not arrive
+  senders: Nobody is told when something needs you
   slow: "{name} is slow, and something would help"
+  watcher: No other machine looks if the host is up
+
+# What a phone shows. Nothing of a doc or a log is in it.
+alerts:
+  title: Your host
+  backup_late: There is no new backup.
+  disk: The disk of the host is getting full.
+  lambda: "{name} failed 3 times in a row."
+  new_secret_key: The host has a new secret.key. If that was not you, look at its machine.
+  owner_link: A sign-in link for the owner was made on the machine of the host. If that was not you, look at its machine.
+  release: "{name} did not go live."
+  restore_test_failed: The newest backup is not good.
+  restore_test_late: No backup was tested for a while.
+  start_over: The host lets the owner start over with a new recovery key. If that was not you, look at its machine.
+  test: This is a test. Messages from your host arrive.
+  update_failed: A new version of the host did not work, so the one before is back.
+
+activity:
+  heading: Activity
+  body: Who did what here, for a year.
+  none: Nothing yet.
+  by_host: The host itself
+  by_machine: A command on its machine
+  did_add_app: Added an app
+  did_add_repo: Added a repo
+  did_apps_go_back: Went back to the version before of an app
+  did_apps_remove: Removed an app
+  did_apps_save: Saved an app
+  did_backups_start: Started a backup
+  did_build: Built a lambda
+  did_collections_remove: Removed a collection
+  did_collections_save: Saved a collection
+  did_collections_set_mode: Changed who can read a collection
+  did_devices_end: Signed out a device
+  did_follow: Lets it take new versions
+  did_go_back: Went back to a version
+  did_keys_confirm: Confirmed the keys of backups
+  did_new_secret_key: Gave the host a new secret.key
+  did_owner_link: Made a sign-in link for the owner
+  did_owner_link_sign_out: Signed out every device, and made a sign-in link for the owner
+  did_owner_save: Changed who can open the docs
+  did_releases_build: Built a lambda
+  did_releases_follow: Lets it take new versions
+  did_releases_go_back: Went back to a version
+  did_repos_add: Added a repo
+  did_repos_change: Changed a repo
+  did_repos_remove: Removed a repo
+  did_repos_show: Looked at the secret of a repo
+  did_restored: Put the host back from a backup
+  did_save_keys: Made new keys for backups
+  did_session_new_link: Made a sign-in link
+  did_session_sign_out: Signed out
+  did_settings_undo: Took back a change of the settings
+  did_setup_finish: Set up the host
+  did_signed_in: Signed in
+  did_start_over: Set the list of devices aside, to start over
+  did_start_over_back: Put the older list of devices back
+  did_trash_purge: Deleted something for good
+  did_trash_restore: Brought something back from the trash
+  did_trash_shorten: Emptied the trash or deleted old copies
+  did_updated: A new version of the host took over
+  did_went_back: A new version of the host did not work
 
 apps:
   heading: Apps
@@ -598,6 +675,12 @@ usage:
   settings: Settings of the host
   settings_help: They are in config.yaml on its machine. A change to the repos works at once. Any other change there needs a restart with docker/run.sh.
   commit: "Version {commit}"
+  alerts: Messages
+  no_senders: Nobody is told when something needs you. Fill in alerts.to in config.yaml, and run docker/run.sh.
+  test_alert: Send a test
+  tested_alert: The test was sent.
+  watched_by: "{name} looks every 5 minutes if the host is up."
+  not_watched: No other machine looks if the host is up. Set alerts.watched_by in config.yaml, and run scripts/watch.sh install there.
 
 # While a new version of the host takes over: the page of a browser that comes then, and the line
 # in one that is open.
@@ -611,6 +694,7 @@ errors:
   changed: Your devices were changed somewhere else at the same moment. Try again.
   offline: The host cannot be reached. Check your connection and try again.
   other_host: This is not the host that this browser knows, so nothing private was sent to it. Ask the owner for a new sign-in link.
+  host_moved: The host has another key than this passkey or recovery key knows. If you gave it a new secret.key, sign in with a link from host owner-link first, and then use this.
   owner_wrong: The host's list of your devices is not right, so this device does not trust it. Someone may have changed the host.
   passkey_not_used: The passkey was not used. Try again when you are ready.
   passkey_cannot: This passkey cannot open docs. Use another one, the recovery key or a link.

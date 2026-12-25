@@ -18,6 +18,7 @@ use std::sync::Arc;
 
 use anyhow::Result;
 
+use crate::alerts::Alerts;
 use crate::apps::Apps;
 use crate::backup::Backups;
 use crate::encryption::Uuid;
@@ -35,18 +36,23 @@ pub struct Manage {
 	jobs: Arc<Jobs> ,
 	keeping: Arc<Keeping> ,
 	backups: Arc<Backups> ,
+	alerts: Arc<Alerts> ,
 }
 
 type Do = fn( &Manage , &Call , &Input ) -> Result<Json>;
 
 /// Every verb with whether it changes something.
-const VERBS: [ ( &str , bool , Do ); 38 ] = [
+const VERBS: [ ( &str , bool , Do ); 42 ] = [
+	( "activity.list" , false , Manage::activity ) ,
+	( "alerts.show" , false , |manage , _ , _| Ok( manage.alerts.show() ) ) ,
+	( "alerts.test" , true , |manage , _ , _| Ok( manage.alerts.test() ) ) ,
 	( "apps.all" , false , Manage::all_apps ) ,
 	( "apps.go_back" , true , Manage::go_back_app ) ,
 	( "apps.look" , false , Manage::look_at_app ) ,
 	( "apps.remove" , true , Manage::remove_app ) ,
 	( "apps.save" , true , Manage::save_app ) ,
 	( "attention.list" , false , Manage::attention ) ,
+	( "attention.put_off" , true , Manage::put_off ) ,
 	( "backups.list" , false , Manage::all_backups ) ,
 	( "backups.start" , true , Manage::start_backup ) ,
 	( "collections.all" , false , Manage::all_collections ) ,
@@ -82,10 +88,41 @@ const VERBS: [ ( &str , bool , Do ); 38 ] = [
 	( "trash.shorten" , true , Manage::shorten ) ,
 ];
 
+/// What changes nothing that anyone would look for later.
+const NOT_TOLD: [ &str; 4 ] = [ "alerts.test" , "attention.put_off" , "logs.dismiss" , "repos.look" ];
+
+/// Whether a verb did what it was asked to. Some say in their answer what is wrong.
+fn works( answer: &Json ) -> bool {
+	let Json::Object( answer ) = answer else { return true };
+	let nothing = |name| match answer.get( name ) {
+		None | Some( Json::Null ) => true ,
+		Some( Json::List( problems ) ) => problems.is_empty() ,
+		_ => false ,
+	};
+	nothing( "problem" ) && nothing( "problems" )
+}
+
+/// The name of something new, which only the answer has.
+fn name_in( answer: &Json ) -> Option<String> {
+	let Json::Object( answer ) = answer else { return None };
+	match ( answer.get( "name" ) , answer.get( "app" ) ) {
+		( Some( Json::Text( name ) ) , _ ) => Some( name.clone() ) ,
+		( _ , Some( app ) ) => name_in( app ) ,
+		_ => None ,
+	}
+}
+
 /// The name of every verb, for tests.
 #[ cfg( test ) ]
 pub( crate ) fn verb_names() -> impl Iterator<Item = &'static str> {
 	VERBS.iter().map( |( name , .. )| *name )
+}
+
+/// The same for what goes in the activity log.
+#[ cfg( test ) ]
+pub( crate ) fn told_verbs() -> impl Iterator<Item = &'static str> {
+	let told = VERBS.iter().filter( |( name , changes , _ )| *changes && !NOT_TOLD.contains( name ) );
+	told.map( |( name , .. )| *name )
 }
 
 impl Manage {
@@ -95,8 +132,9 @@ impl Manage {
 		jobs: Arc<Jobs> ,
 		keeping: Arc<Keeping> ,
 		backups: Arc<Backups> ,
+		alerts: Arc<Alerts> ,
 	) -> Arc<Self> {
-		Arc::new( Self { engine , jobs , keeping , backups } )
+		Arc::new( Self { engine , jobs , keeping , backups , alerts } )
 	}
 
 	/// Adds the verbs of this module.
@@ -109,7 +147,14 @@ impl Manage {
 					return Err( Failure::not_allowed( "Only the owner can do this." ).into() );
 				}
 				let watched = manage.watch( name , input )?;
+				let is_told = changes && !NOT_TOLD.contains( &name );
+				let about =
+					if is_told { manage.name_of( watched.as_ref() , input )? } else { None };
 				let answer = run( &manage , call , input )?;
+				if is_told && works( &answer ) {
+					let about = about.or_else( || name_in( &answer ) ).unwrap_or_default();
+					manage.people().note( call , name , &about )?;
+				}
 				if let Some( watched ) = watched {
 					manage.note( call , watched , input , &answer )?;
 				}

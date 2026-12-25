@@ -2,6 +2,8 @@
 //! pages and lambdas. `main.rs` puts these together.
 
 pub mod actions;
+pub mod activity;
+pub mod alerts;
 pub mod apps;
 pub mod attached;
 pub mod backup;
@@ -32,6 +34,7 @@ pub mod pieces;
 pub mod query;
 pub mod releases;
 pub mod repos;
+pub mod reseal;
 pub mod restore;
 pub mod retries;
 pub mod room;

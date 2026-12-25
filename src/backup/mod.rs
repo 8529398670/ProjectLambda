@@ -35,6 +35,7 @@ use self::keys::{ Known , Public };
 use self::moment::Moment;
 use self::outgoing::{ Outgoing , Read };
 use self::report::Report;
+use crate::activity::{ self , By };
 use crate::attached;
 use crate::config::{ Backups as Settings , RestoreTest };
 use crate::encryption::{ FileSealer , SealedKind , Sum , Uuid , sealed_size , short_hash };
@@ -43,7 +44,7 @@ use crate::log;
 use crate::people::{ Instance , People };
 use crate::store::{
 	ACCOUNT_KEYS , ACCOUNT_PUBLIC , ACCOUNTS , BACKUP_FILES , BACKUPS , Bucket , Database , GONE_EARLY ,
-	HOLDERS , HOST_FILE , OWNER_LISTS , Tx , WriteTx , private_folder ,
+	HOLDERS , HOST_FILE , OWNER_LISTS , SET_ASIDE , Tx , WriteTx , private_folder ,
 };
 
 /// How long the host remembers what it found to send.
@@ -70,8 +71,8 @@ const TESTED: &[ u8 ] = &[ 4 ];
 const TEST_SLACK: Duration = Duration::from_secs( 3 * 24 * 60 * 60 );
 
 /// The records that say which devices may open what.
-pub( crate ) const ACCESS: [ Bucket; 5 ] =
-	[ OWNER_LISTS , HOLDERS , ACCOUNT_KEYS , ACCOUNT_PUBLIC , ACCOUNTS ];
+pub( crate ) const ACCESS: [ Bucket; 6 ] =
+	[ OWNER_LISTS , HOLDERS , ACCOUNT_KEYS , ACCOUNT_PUBLIC , ACCOUNTS , SET_ASIDE ];
 
 /// What a file at the place of the backups is.
 #[ derive( Clone , Debug , PartialEq , Eq , Hash , Serialize , Deserialize ) ]
@@ -207,6 +208,7 @@ pub( crate ) fn take_over(
 		} );
 		let rest = Rest { access: last.max().unwrap_or( last_access( tx )? ) , owner: String::new() };
 		tx.put( BACKUPS , REST , &rest )?;
+		activity::note( tx , now , By::Machine , "restored" , "" )?;
 		let restored = FromBackup { id: Uuid::random() , at: now , moment: list.at };
 		tx.put( BACKUPS , RESTORED , &restored )?;
 		for ( name , sent ) in

@@ -42,8 +42,8 @@ USER 10001:10001
 ENTRYPOINT ["/host-tests", "--test-threads=1"]
 
 FROM alpine:3.24
-# Git gets the repos, and has to know which sites are real.
-RUN apk add --no-cache git ca-certificates
+# Git gets the repos, curl sends the alerts, and both have to know which sites are real.
+RUN apk add --no-cache git curl ca-certificates
 # The user has a high, fixed number, because docker/run.sh gives it the data
 # folder of the machine, and a low number could be somebody's there.
 RUN addgroup -S -g 10001 host \

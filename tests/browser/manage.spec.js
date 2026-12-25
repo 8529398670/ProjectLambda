@@ -171,7 +171,7 @@ test( "what needs the owner is a number that leads to it" , async ( { owner } ) 
 	await expect( owner.locator( "#bar-count" ) ).toHaveText( "1" );
 	await fromMenu( owner , "#bar-attention" );
 	await expect( body( owner ) ).toContainText( "It ended with exit code 7." );
-	await row( owner , "test/lambdas/echo" ).click();
+	await body( owner ).getByRole( "button" , { name: "Open" } ).click();
 	await expect( owner ).toHaveURL( "/_host/repos" );
 } );
 

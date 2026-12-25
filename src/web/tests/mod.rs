@@ -13,6 +13,7 @@ mod manage;
 mod page_files;
 mod pages;
 mod releases;
+mod reseal;
 mod restoring;
 mod sealed;
 mod shell;
@@ -39,7 +40,9 @@ use tokio::sync::{ Semaphore , SemaphorePermit , oneshot };
 use tokio::task::JoinHandle;
 
 use self::client::{ Answer , send_from , send_to };
-use super::{ Files , ForLambdas , Server , serve_lambdas };
+use super::{ Files , ForLambdas , Server , own_texts , serve_lambdas };
+use crate::alerts::Alerts;
+use crate::alerts::tests::Phone;
 use crate::apps::Apps;
 use crate::attached::{ self , Attached };
 use crate::backup::Backups;
@@ -445,7 +448,10 @@ impl Host {
 		.unwrap();
 		{
 			let ( engine , jobs ) = ( Arc::clone( &engine ) , Arc::clone( &jobs ) );
-			Manage::new( engine , jobs , Arc::clone( &keeping ) , Arc::clone( &backups ) )
+			let post = Box::new( Phone::default() );
+			let texts = own_texts().unwrap();
+			let alerts = Alerts::new( settings.alerts.clone() , Arc::clone( &people ) , texts , post );
+			Manage::new( engine , jobs , Arc::clone( &keeping ) , Arc::clone( &backups ) , alerts )
 				.register( &mut registry );
 		}
 		registry.add_describe( limits );

@@ -47,6 +47,25 @@ const Setup = {
 		Passkey.show( document.getElementById( "passkey-setup" ) , () => location.replace( "/" ) );
 	},
 
+	// startOver is for an owner who lost every way in. The accounts get keys that go on from
+	// `key_number`, and what only the old ones open is in the trash.
+	startOver( { key_number , accounts } ) {
+		document.getElementById( "bar" ).hidden = true;
+		this.recovery ??= Crypt.random( 32 );
+		Recovery.show( this.recovery , async () => {
+			this.owner ??= await Owner.prepare( this.recovery , key_number , accounts );
+			try {
+				await Transport.send( "owner.save" , this.owner );
+			} catch ( error ) {
+				// It was saved before, and only the answer was lost. Then there is a list to follow.
+				if ( error.code !== "changed" ) throw error;
+			}
+			if ( !Passkey.isPossible() ) return location.replace( "/" );
+			Screen.show( "passkey" );
+			Passkey.show( document.getElementById( "passkey-setup" ) , () => location.replace( "/" ) );
+		} , false , true );
+	},
+
 	// showKeys waits for the code of the keys that open backups. The host never sees them, so
 	// the owner makes them on its machine.
 	showKeys() {

@@ -124,6 +124,27 @@ impl Manage {
 		Ok( Some( Watched { subject: Some( subject ) , before } ) )
 	}
 
+	/// What the thing is called that a verb is about to change.
+	pub( super ) fn name_of(
+		&self ,
+		watched: Option<&Watched> ,
+		input: &Input ,
+	) -> Result<Option<String>> {
+		if let Some( before ) = watched.and_then( |watched| watched.before.as_ref() ) {
+			return Ok( Some( before.name.clone() ) );
+		}
+		if let Some( Json::Text( name ) ) = input.value( "name" ) {
+			return Ok( Some( name.clone() ) );
+		}
+		let Ok( Some( id ) ) = optional_id( input , "id" ) else { return Ok( None ) };
+		let removed = self.keeping.all()?.into_iter().find( |one| one.id == id );
+		if let Some( removed ) = removed {
+			return Ok( Some( removed.name ) );
+		}
+		let mut all = self.people().instances().into_iter();
+		Ok( all.find_map( |instance| Some( instance.collections.by_id( id )?.name.clone() ) ) )
+	}
+
 	fn subject( &self , verb: &str , input: &Input ) -> Result<Option<Subject>> {
 		if verb.starts_with( "repos." ) {
 			return Ok( Some( Subject::Repo( input.text( "name" )?.to_owned() ) ) );

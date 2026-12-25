@@ -5,7 +5,7 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use super::device::Device;
 use super::links::{ OpensDocs , bad_link , end_links_with_docs };
 use super::sessions::{ Entry , Session , Way , end_session , still_signed_in };
-use super::{ Account , People , SignedText , find_owner , read_person };
+use super::{ Account , People , SignedText , find_owner , read_person , start_over };
 use crate::docs::check::Signers;
 use crate::encryption::{ SignPublicKey , Statement , Uuid };
 use crate::json::Json;
@@ -86,10 +86,21 @@ impl People {
 			if !read_person( tx , signed_in.person )?.owner {
 				return Err( not_the_owner().into() );
 			}
-			if !owner::has_list( tx )? {
+			let first = start_over::first_key( tx )?;
+			if !owner::has_list( tx )? && first.is_none() {
 				return Err( Failure::not_allowed( "This host has no owner key." ).into() );
 			}
-			save_owner( tx , signed_in.person , Some( signed_in.session ) , change )
+			save_owner( tx , signed_in.person , Some( signed_in.session ) , change , first )?;
+			if first.is_some() {
+				// Without keys, an account could not open anything.
+				let accounts = start_over::accounts_of( tx , signed_in.person )?;
+				if accounts.iter().any( |( _ , account )| account.public.is_none() ) {
+					let problem = "The first list needs keys for every account.";
+					return Err( Failure::bad_input( "accounts" , problem ).into() );
+				}
+				start_over::has_begun( tx )?;
+			}
+			Ok( () )
 		} )
 	}
 }
@@ -126,12 +137,14 @@ fn not_the_owner() -> Failure {
 }
 
 /// Saves a change of the list, together with whatever else the transaction does.
-/// `own` is the session that asks, which may take itself off the list.
+/// `own` is the session that asks, which may take itself off the list. `first` is the number of
+/// the first key, if that is not 1.
 pub( super ) fn save_owner(
 	tx: &WriteTx ,
 	owner: Uuid ,
 	own: Option<Uuid> ,
 	change: Change ,
+	first: Option<u64> ,
 ) -> Result<()> {
 	let is_device = |id: Uuid , seal: &str , sign: &str| {
 		let session: Option<Session> = tx.get( SESSIONS , id.as_bytes() )?;
@@ -153,7 +166,7 @@ pub( super ) fn save_owner(
 		tx.put( ACCOUNT_PUBLIC , &owner::place_of( id , number ) , &account.public )?;
 		Ok( true )
 	};
-	if change.save( tx , own , is_device , put_public )? {
+	if change.save( tx , own , first.unwrap_or( 1 ) , is_device , put_public )? {
 		end_links_with_docs( tx )?;
 	}
 	Ok( () )

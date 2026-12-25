@@ -104,17 +104,19 @@ impl List {
 		read_sign_key( &self.sign ).ok_or( Wrong::List( "The owner's key is not good." ) )
 	}
 
-	/// Checks that this version comes right after the one before. A new owner key
+	/// Checks that this version comes right after the one before, or has the key with the number
+	/// `first` if there is none. A new owner key
 	/// counts only if the old one signed the list it is on.
 	pub fn follows(
 		&self ,
 		before: Option<&Version> ,
+		first: u64 ,
 		text: &str ,
 		signature: &[ u8 ] ,
 	) -> Result<() , Wrong> {
 		let statement = Statement::owner_list( text );
 		let Some( before ) = before else {
-			if ( self.number , self.key_number , &self.previous ) != ( 1 , 1 , &None ) {
+			if ( self.number , self.key_number , &self.previous ) != ( 1 , first , &None ) {
 				return Err( Wrong::List( "The first list is not number 1." ) );
 			}
 			return Ok( self.signer()?.check( &statement , signature )? );

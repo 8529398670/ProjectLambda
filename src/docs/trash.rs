@@ -1,5 +1,7 @@
 //! Deleted docs, until they are deleted for good, and docs that delete themselves.
 
+use std::collections::BTreeSet;
+
 use anyhow::{ Context as _ , Result };
 use jiff::Timestamp;
 use serde::{ Deserialize , Serialize };
@@ -20,6 +22,7 @@ use crate::encryption::Uuid;
 use crate::json::Json;
 use crate::keeping::trusted_now;
 use crate::people::Instance;
+use crate::people::start_over::Sorting;
 use crate::room::Asker;
 use crate::store::{
 	COLLECTIONS , COPIES , DOC_BODY , DOC_CHANGES , DOC_IDS , DOC_INDEX , DOC_META , GONE_EARLY ,
@@ -127,7 +130,106 @@ impl Docs {
 	}
 }
 
+impl Docs {
+	/// Starts over without the owner list, or puts the other one back, and sorts the docs. It
+	/// gives what is wrong if it cannot be done.
+	///
+	/// # Errors
+	///
+	/// Those of the disk.
+	pub fn start_over( &self , is_back: bool ) -> Result<Result<() , &'static str>> {
+		// One that was ended in the middle comes first, because the docs go by one time each.
+		self.sort_for_owner()?;
+		if let Err( problem ) = self.people.start_over( is_back )? {
+			return Ok( Err( problem ) );
+		}
+		self.sort_for_owner().map( Ok )
+	}
+
+	/// Has the trash take what the owner cannot open any more, after the owner started over, and
+	/// brings back what can be opened again. It can end at any time and be done again.
+	///
+	/// # Errors
+	///
+	/// Those of the disk.
+	pub fn sort_for_owner( &self ) -> Result<()> {
+		let Some( Sorting { at , back } ) = self.people.sorting()? else { return Ok( () ) };
+		let known: BTreeSet<_> = self.people.opened_keys()?.into_iter().collect();
+		let owned = self.people.owned_accounts()?;
+		for instance in self.people.instances() {
+			for collection in instance.collections.all() {
+				self.sort_collection( &instance , &collection , at , |meta| {
+					let sealed = meta.sealed.as_ref()?;
+					if !owned.contains( &meta.owner ) {
+						return None;
+					}
+					let opens = known.contains( &( meta.owner , sealed.key_number ) );
+					match meta.gone {
+						None if !opens => Some( Move::Away ) ,
+						Some( Gone { at , by: None , for_good: false } )
+							if opens && Some( at ) == back =>
+						{
+							Some( Move::Back )
+						}
+						_ => None ,
+					}
+				} )?;
+			}
+		}
+		self.people.sorted()
+	}
+
+	fn sort_collection(
+		&self ,
+		instance: &Instance ,
+		collection: &Collection ,
+		at: Timestamp ,
+		moves: impl Fn( &Meta ) -> Option<Move> ,
+	) -> Result<()> {
+		let mut after = None::<Vec<u8>>;
+		loop {
+			let found = instance.database.view( |tx| {
+				tx.list::<Meta>( DOC_META , collection.id.as_bytes() , after.as_deref() , AT_ONCE )
+			} )?;
+			let Some( ( last , _ ) ) = found.last() else { return Ok( () ) };
+			after = Some( last.clone() );
+			if found.iter().all( |( _ , meta )| moves( meta ).is_none() ) {
+				continue;
+			}
+			let turn = instance.database.turn( Asker::HOST , LONGEST_WAIT );
+			let _turn = turn.ok_or_else( Failure::no_room )?;
+			self.commit( instance , Who::host( at ) , |writer| {
+				for ( place , _ ) in &found {
+					let doc = Uuid::from_slice( &place[ 16.. ] )?;
+					// Someone can have changed it meanwhile.
+					let Some( meta ) = writer.tx.get::<Meta>( DOC_META , place )? else { continue };
+					match moves( &meta ) {
+						Some( Move::Away ) => drop( writer.end( collection , doc , meta )? ) ,
+						Some( Move::Back ) => writer.bring_back( collection.id , doc , &meta )? ,
+						None => {}
+					}
+				}
+				Ok( () )
+			} )?;
+		}
+	}
+}
+
+/// Where a doc goes when the owner list is another one.
+enum Move {
+	Away ,
+	Back ,
+}
+
 impl Writer<'_> {
+	/// Takes an end-to-end doc out of the trash as it was, although nobody signs that.
+	fn bring_back( &mut self , collection: Uuid , doc: Uuid , old: &Meta ) -> Result<()> {
+		let mut meta = Meta { gone: None , ..old.clone() };
+		self.number( collection , doc , &mut meta )?;
+		self.tx.put( DOC_META , &doc_place( collection , doc ) , &meta )?;
+		list_due( self.tx , collection , doc , Some( old ) , Some( &meta ) )
+	}
+
 	fn lose( &mut self , lost: &Lost ) -> Result<bool> {
 		match lost.kind {
 			early::Kind::Collection => Ok( false ) ,

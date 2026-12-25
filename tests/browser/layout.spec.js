@@ -171,7 +171,7 @@ for ( const [ name , { touch , ...viewport } ] of Object.entries( SIZES ) ) {
 				};
 			} , LONG );
 			await owner.evaluate( () => Manage.goTo( "/_host/attention" ) );
-			await body.locator( "button.shell-row" ).nth( 9 ).waitFor();
+			await body.locator( ".shell-row" ).nth( 9 ).waitFor();
 			await check( "attention" );
 			await owner.evaluate( ( name ) => { Ask.show( name , `${name} `.repeat( 30 ) , name.slice( 0 , 30 ) , name.slice( 0 , 30 ) , { value: name } ); } , LONG );
 			await check( "ask-text" );

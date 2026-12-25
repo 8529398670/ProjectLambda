@@ -22,6 +22,8 @@ const files = await Promise.all( names.map( ( name ) => read( `js/${name}.js` ) 
 // Each client gets a connection of its own from this.
 const load = new Function( "Text" , "navigator" , "fetch" , `${files.join( "\n" )}\n// Docs asks the page that is open, and there are no screens here.
 const Shell = { main: "" };
+// Whoever is asked here says yes.
+const Ask = { show: async () => true };
 const Frame = { ASKED: "asked" };
 Updating.heard = () => {};
 const Past = { inputOf: ( page , verb , input ) => input };
@@ -137,6 +139,17 @@ export class Client {
 		// A browser loads the shell again here.
 		Connection.end( Connection.current );
 		Transport.csrf = ( await Transport.send( "session.me" ) ).csrf;
+	}
+
+	// recover opens docs with a recovery key, after a link has signed this one in.
+	async recover( secret ) {
+		const { Transport , Device , Owner } = this;
+		const [ holder , device ] = [ await Owner.holder( "recovery" , "" , secret ) , await Device.make() ];
+		const fields = [ await Transport.handshake() , Crypt.fromBase64( device.box ) , Crypt.fromBase64( device.sign ) ];
+		const signature = Crypt.base64( await Crypt.sign( holder.key , "holder.sign-in" , fields ) );
+		await Transport.send( "holders.sign_in" , { holder: holder.id , signature , device } );
+		await Device.keep( Transport.hostKey() );
+		await Owner.enterWithHolder( holder , true );
 	}
 
 	send( verb , input ) {

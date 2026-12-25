@@ -131,7 +131,8 @@ impl Change {
 	}
 
 	/// Saves it, if everything about it holds, and says whether it has a new owner
-	/// secret. `own` is the device that asks, `is_device` says whether a session is
+	/// secret. `own` is the device that asks, `first` is the number
+	/// that the key of a first list has, `is_device` says whether a session is
 	/// there and has these two public keys, and `put_public` saves the text and
 	/// signature of an account's public keys, and says whether there is such an account.
 	///
@@ -143,12 +144,13 @@ impl Change {
 		self ,
 		tx: &WriteTx ,
 		own: Option<Uuid> ,
+		first: u64 ,
 		is_device: impl Fn( Uuid , &str , &str ) -> Result<bool> ,
 		put_public: impl Fn( Uuid , &str , &str ) -> Result<bool> ,
 	) -> Result<bool> {
 		let before = newest( tx )?;
 		self.list
-			.follows( before.as_ref() , &self.version.text , &self.signature )
+			.follows( before.as_ref() , first , &self.version.text , &self.signature )
 			.map_err( Failure::from )?;
 		let old =
 			before.map( |before| List::read( &before.text ) ).transpose().map_err( Failure::from )?;
@@ -210,7 +212,8 @@ impl Change {
 			}
 		}
 
-		self.save_accounts( tx , new_secret , put_public )?;
+		let first = if old.is_none() { first } else { 1 };
+		self.save_accounts( tx , new_secret , first , put_public )?;
 		tx.put( OWNER_LISTS , &self.list.number.to_be_bytes() , &self.version )?;
 		Ok( new_secret )
 	}
@@ -219,6 +222,7 @@ impl Change {
 		&self ,
 		tx: &WriteTx ,
 		new_secret: bool ,
+		first: u64 ,
 		put_public: impl Fn( Uuid , &str , &str ) -> Result<bool> ,
 	) -> Result<()> {
 		let wrong = |problem| Err( Failure::bad_input( "accounts" , problem ).into() );
@@ -232,7 +236,7 @@ impl Change {
 		}
 		let mut signed = BTreeSet::new();
 		for one in &self.accounts {
-			let last = newest.get( &one.account ).copied().unwrap_or( 0 );
+			let last = newest.get( &one.account ).copied().unwrap_or( first - 1 );
 			if one.number == 0 || one.number > last + 1 {
 				return wrong( "The number of an account's key is not right." );
 			}

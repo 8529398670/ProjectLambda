@@ -204,6 +204,16 @@ pub fn forget( tx: &WriteTx , id: Uuid ) -> Result<()> {
 	tx.delete( BACKUP_KEYS , &old_place( id ) )
 }
 
+/// Stops using the keys that the host has. Older backups are still sealed to them, and there is
+/// no new one until the owner has saved others.
+pub fn end( tx: &WriteTx ) -> Result<()> {
+	if let Some( old ) = current( tx )? {
+		tx.put( BACKUP_KEYS , &old_place( old.id ) , &old )?;
+	}
+	tx.delete( BACKUP_KEYS , NOW )?;
+	tx.delete( BACKUP_KEYS , NEXT )
+}
+
 /// Has the setup of a new host wait for the code.
 pub fn ask( tx: &WriteTx ) -> Result<()> {
 	tx.put( BACKUP_KEYS , ASKED , &true )

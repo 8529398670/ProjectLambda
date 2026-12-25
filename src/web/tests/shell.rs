@@ -84,6 +84,9 @@ fn the_shell_fits_together() {
 		"actions.undo" ,
 		"app_keys.read" ,
 		"app_keys.save" ,
+		"activity.list" ,
+		"alerts.show" ,
+		"alerts.test" ,
 		"apps.all" ,
 		"apps.go_back" ,
 		"apps.list" ,
@@ -91,6 +94,7 @@ fn the_shell_fits_together() {
 		"apps.remove" ,
 		"apps.save" ,
 		"attention.list" ,
+		"attention.put_off" ,
 		"backups.list" ,
 		"backups.start" ,
 		"collections.all" ,
@@ -231,10 +235,43 @@ fn the_shell_fits_together() {
 			|| subkeys.contains( &name.as_str() );
 		assert!( known || verbs.contains( &name.as_str() ) , "no text {name}" );
 	}
+	// Each kind of message has its text, and each line of the activity log too.
+	let mut said: BTreeSet<_> = crate::alerts::TOLD.map( |kind| format!( "alerts.{kind}" ) ).into();
+	let alone = [ "new_secret_key" , "owner_link" , "start_over" , "test" ];
+	said.extend( alone.map( |kind| format!( "alerts.{kind}" ) ) );
+	let verbs_told = crate::manage::told_verbs().chain( crate::people::NOTED );
+	let commands = [
+		"add_app" ,
+		"add_repo" ,
+		"build" ,
+		"follow" ,
+		"go_back" ,
+		"new_secret_key" ,
+		"owner_link" ,
+		"owner_link_sign_out" ,
+		"restored" ,
+		"save_keys" ,
+		"signed_in" ,
+		"start_over" ,
+		"start_over_back" ,
+		"updated" ,
+		"went_back" ,
+	];
+	let done = verbs_told.chain( commands ).map( |name| name.replace( '.' , "_" ) );
+	let done: BTreeSet<_> = done.map( |name| format!( "activity.did_{name}" ) ).collect();
+	for name in texts.keys().filter( |name| name.starts_with( "activity.did_" ) ) {
+		assert!( done.contains( name ) , "nothing does {name}" );
+	}
+	said.extend( done );
+	for name in &said {
+		assert!( texts.contains_key( name ) , "no text {name}" );
+	}
 	for name in texts.keys() {
 		// The page of a host that is closed is made without the shell.
 		let is_used = used.contains( name )
 			|| include_str!( "../files.rs" ).contains( &format!( "\"{name}\"" ) )
+			|| name == "alerts.title"
+			|| said.contains( name )
 			|| begun.iter().any( |start| name.starts_with( start ) );
 		assert!( is_used || name.starts_with( "errors." ) , "nothing uses {name}" );
 	}

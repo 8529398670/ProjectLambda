@@ -356,14 +356,26 @@ fn what_needs_the_owner() {
 	all.turn();
 	let owner = Owner::new( &all.host );
 	let items = owner.get( "attention.list" , &json!( {} ) )[ "items" ].take();
-	// Nobody has saved the keys of this one.
-	assert_eq!( items.as_array().unwrap().len() , 2 , "{items}" );
+	// Nobody has saved the keys of this one, is told anything, or watches it.
+	let kinds: Vec<_> =
+		items.as_array().unwrap().iter().map( |item| item[ "kind" ].as_str().unwrap() ).collect();
+	assert_eq!( kinds , [ "keys" , "release" , "senders" , "watcher" ] );
 	assert_eq!( items[ 0 ][ "kind" ] , "keys" );
 	assert_eq!(
 		( &items[ 1 ][ "kind" ] , &items[ 1 ][ "name" ] ) ,
 		( &json!( "release" ) , &json!( "apps/lambdas/bad" ) )
 	);
 	assert!( items[ 1 ][ "reason" ].as_str().unwrap().contains( "exit code 7" ) , "{items}" );
+
+	let later = |kind: &str , time: &str| {
+		owner.code( "attention.put_off" , &json!( { "kind": kind , "name": "" , "for": time } ) )
+	};
+	assert_eq!( later( "keys" , "week" ) , "" );
+	assert_eq!( later( "keys" , "year" ) , "bad_input" );
+	// It is over already.
+	assert_eq!( later( "disk" , "day" ) , "" );
+	let left = owner.get( "attention.list" , &json!( {} ) );
+	assert_eq!( ( left[ "items" ].as_array().unwrap().len() , &left[ "later" ] ) , ( 3 , &json!( 1 ) ) );
 }
 
 #[ test ]

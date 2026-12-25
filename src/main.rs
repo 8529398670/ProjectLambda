@@ -15,6 +15,8 @@ use anyhow::{ Context as _ , Result , bail , ensure };
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use link::Pass;
+use projectlambda::activity::By;
+use projectlambda::alerts::{ Alerts , Curl };
 use projectlambda::apps::Apps;
 use projectlambda::attached::{ self , Attached };
 use projectlambda::backup::keys::Saved;
@@ -42,10 +44,10 @@ use projectlambda::sandboxes::Sandboxes;
 use projectlambda::store::Database;
 use projectlambda::update::{ Door , Update };
 use projectlambda::web::{
-	Files , ForLambdas , OWN_FILES , Server , THREADS , check_health , serve_lambdas ,
+	Files , ForLambdas , OWN_FILES , Server , THREADS , check_health , own_texts , serve_lambdas ,
 };
 use projectlambda::wire::{ Callers as _ , Dispatcher , Limits , Registry };
-use projectlambda::{ COMMIT , check , config , control , log };
+use projectlambda::{ COMMIT , check , config , control , log , reseal };
 use tokio::net::TcpListener;
 use tokio::signal::unix::{ Signal , SignalKind , signal };
 use tokio::sync::oneshot;
@@ -90,7 +92,11 @@ fn run( arguments: &[ &str ] ) -> Result<()> {
 			update( &Step::WentBack( why ) , out )
 		}
 		[ "health" ] => check_health( config::load()?.0.port ) ,
-		[ "owner-link" ] => owner_link() ,
+		[ "owner-link" ] => owner_link( false ) ,
+		[ "owner-link" , "--sign-out" ] => owner_link( true ) ,
+		[ "start-over" ] => start_over( false , out ) ,
+		[ "start-over" , "--back" ] => start_over( true , out ) ,
+		[ "new-secret-key" ] => new_secret_key( out ) ,
 		[ "add-app" , file ] => add_app( file , out ) ,
 		[ "build" , lambda ] => build( lambda , false , out ) ,
 		[ "build" , lambda , "--fresh" ] => build( lambda , true , out ) ,
@@ -136,7 +142,14 @@ fn usage( out: &mut dyn Write ) -> Result<()> {
 		"Usage:
   host serve                   run the host
   host health                  check that the host on this machine is up
-  host owner-link              print a sign-in link for the owner; the host has to be running
+  host owner-link [--sign-out] print a sign-in link for the owner; --sign-out also signs out every
+                               browser; the host has to be running
+  host start-over [--back]     for an owner who has lost every device, passkey and the recovery key:
+                               the next owner-link leads to new ones; docs that only the old ones
+                               open go to the trash; --back undoes it within 30 days, if the
+                               recovery key turned up; the host has to be running
+  host new-secret-key          give the host another secret.key, if someone may have seen it; the
+                               host must not be running, so use docker/host.sh new-secret-key
   host add-app <file>          add an app, or replace the one with the same slug; - reads it from
                                stdin; the host has to be running
   host build <lambda> [--fresh]
@@ -383,9 +396,9 @@ fn test_backup( folder: &str , took: u64 , out: &mut dyn Write ) -> Result<()> {
 	Ok( () )
 }
 
-fn owner_link() -> Result<()> {
+fn owner_link( signs_out: bool ) -> Result<()> {
 	let ( settings , _ ) = config::load()?;
-	let link = control::owner_link( &settings.control_dir )?;
+	let link = control::owner_link( &settings.control_dir , signs_out )?;
 	println!( "{}" , link.address );
 	let ends = link.ends.to_zoned_datetime( TimeZone::system() );
 	eprintln!(
@@ -393,6 +406,29 @@ fn owner_link() -> Result<()> {
            used have ended." ,
 		ends.strftime( "%H:%M on %-d %B" )
 	);
+	Ok( () )
+}
+
+fn start_over( is_back: bool , out: &mut dyn Write ) -> Result<()> {
+	control::start_over( &config::load()?.0.control_dir , is_back )?;
+	let next = if is_back {
+		"The older owner list is back, with its docs. Sign in with the older recovery key"
+	} else {
+		"Everyone is signed out. Get a link with host owner-link, which leads to a new recovery key.\n\
+		If the old one turns up within 30 days: host start-over --back"
+	};
+	Ok( writeln!( out , "{next}" )? )
+}
+
+fn new_secret_key( out: &mut dyn Write ) -> Result<()> {
+	let fingerprint = reseal::run( &config::load()?.0 )?;
+	writeln!(
+		out ,
+		"The host has a new secret.key, and with it another fingerprint: {fingerprint}\n\
+		The old key is beside it, because older backups need it.\n\
+		Everyone has to sign in again, first with a link from host owner-link.\n\
+		There are no new backups until the keys are saved again: host save-keys"
+	)?;
 	Ok( () )
 }
 
@@ -642,6 +678,7 @@ fn serve( alone: Option<u16> , closed: Option<String> ) -> Result<()> {
 		time: docs::LONGEST ,
 	};
 	let docs = Docs::new( docs_settings , Arc::clone( &people ) );
+	let sorter = Arc::clone( &docs );
 	docs.take_calls_back_with( Arc::<Lambdas>::clone( &lambdas ) );
 	Arc::clone( &docs ).register( &mut registry );
 	let attached_settings = attached::Settings {
@@ -674,8 +711,16 @@ fn serve( alone: Option<u16> , closed: Option<String> ) -> Result<()> {
 		settings.backups.clone() ,
 		settings.restore_test.clone() ,
 	)?;
-	Manage::new( Arc::clone( &engine ) , Arc::clone( &jobs ) , keeping , Arc::clone( &backups ) )
-		.register( &mut registry );
+	let sender = Box::new( Curl );
+	let alerts = Alerts::new( settings.alerts.clone() , Arc::clone( &people ) , own_texts()? , sender );
+	let manage = Manage::new(
+		Arc::clone( &engine ) ,
+		Arc::clone( &jobs ) ,
+		keeping ,
+		Arc::clone( &backups ) ,
+		Arc::clone( &alerts ) ,
+	);
+	manage.register( &mut registry );
 	registry.add_describe( limits );
 	let retry_settings = retries::Settings { keep: settings.retry_keys , space };
 	let retries = Arc::new( Retries::new( retry_settings , Arc::clone( &people ) ) );
@@ -699,24 +744,62 @@ fn serve( alone: Option<u16> , closed: Option<String> ) -> Result<()> {
 		let ( link_maker , adder ) = ( Arc::clone( &people ) , Arc::clone( &apps ) );
 		let for_commands = Arc::clone( &engine );
 		let for_reports = Arc::clone( &backups );
+		let starter = Arc::clone( &sorter );
 		let updated = Arc::clone( &update );
+		let teller = Arc::clone( &alerts );
+		let note = move |what: &str , about: &str| link_maker.note_as( By::Machine , what , about );
+		let link_maker = Arc::clone( &people );
 		let answer = move |command| match command {
-			Command::OwnerLink => Ok( link_maker.owner_link()?.into() ) ,
+			Command::OwnerLink { signs_out } => {
+				if signs_out {
+					link_maker.end_all_sessions()?;
+				}
+				let link = link_maker.owner_link()?;
+				note( if signs_out { "owner_link_sign_out" } else { "owner_link" } , "" )?;
+				teller.tell( "owner_link" )?;
+				Ok( link.into() )
+			}
+			Command::StartOver { is_back } => {
+				let problem = starter.start_over( is_back )?.err().map( str::to_owned );
+				if problem.is_none() {
+					teller.tell( "start_over" )?;
+				}
+				Ok( Json::object( [ ( "problem" , problem.into() ) ] ) )
+			}
 			Command::AddApp( file ) => Ok( match adder.add( &file )? {
-				Ok( added ) => added.into() ,
+				Ok( added ) => {
+					note( "add_app" , &added.slug )?;
+					added.into()
+				}
 				Err( problems ) => {
 					let lines: Vec<_> = problems.iter().map( ToString::to_string ).collect();
 					Json::object( [ ( "problems" , lines.into() ) ] )
 				}
 			} ) ,
-			Command::Order( order ) => for_commands.order( order ) ,
+			Command::Order( order ) => {
+				let ( what , about ) = match &order {
+					releases::Order::Build { name , .. } => ( "build" , name.clone() ) ,
+					releases::Order::GoBack { name , .. } => ( "go_back" , name.clone() ) ,
+					releases::Order::Follow { name } => ( "follow" , name.clone() ) ,
+				};
+				let answer = for_commands.order( order )?;
+				note( what , &about )?;
+				Ok( answer )
+			}
 			Command::Look => Ok( Json::object( [ ( "look" , for_commands.ask().into() ) ] ) ) ,
 			Command::Releases( look ) => for_commands.status( look ) ,
 			Command::AddRepo { name , address , token } => {
 				let problem = for_commands.add_repo( &name , &address , token )?.err();
+				if problem.is_none() {
+					note( "add_repo" , &name )?;
+				}
 				Ok( Json::object( [ ( "problem" , problem.into() ) ] ) )
 			}
-			Command::NewKeys( public ) => backups.new_keys( public ).map( |()| good() ) ,
+			Command::NewKeys( public ) => {
+				backups.new_keys( public )?;
+				note( "save_keys" , "" )?;
+				Ok( good() )
+			}
 			Command::Backups => backups.show() ,
 			Command::BackupNext => {
 				let next = backups
@@ -772,8 +855,16 @@ fn serve( alone: Option<u16> , closed: Option<String> ) -> Result<()> {
 			async { drop( no_lambda_left.await ) } ,
 		) );
 		// From here on a new version can go live, because lambdas can use the host.
+		let mut looking = None;
 		if alone.is_none() {
 			update.start()?;
+			sorter.sort_for_owner()?;
+			// Two hosts at once would both tell the same.
+			let door = Arc::clone( &door );
+			let look = move || {
+				if door.is_closed() { Ok( None ) } else { manage.entries().map( Some ) }
+			};
+			looking = Some( alerts.start( look )? );
 		}
 		let ( at_once , first ) = ( Arc::clone( &sandboxes ) , Arc::clone( &jobs ) );
 		let server = Server::new( settings , dispatcher , connection_key , files , apps );
@@ -785,6 +876,7 @@ fn serve( alone: Option<u16> , closed: Option<String> ) -> Result<()> {
 		// Lambdas can use the host until the last call has ended. Jobs have longer for that than
 		// the calls that someone waits for.
 		tokio::task::spawn_blocking( move || jobs.wait() ).await?;
+		drop( looking );
 		engine.stop();
 		sandboxes.stop();
 		update.end();

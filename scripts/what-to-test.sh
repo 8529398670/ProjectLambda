@@ -32,7 +32,7 @@ else
 	! touches '^src/apps|^src/pieces' || specs+=( owner )
 	while read -r spec; do
 		[ -z "$spec" ] || specs+=( "$spec" )
-	done <<<"$( sed -nE 's|^tests/browser/([a-z]+)\.spec\.js$|\1|p' <<<"$changed" )"
+	done <<<"$( sed -nE 's|^tests/browser/([a-z_]+)\.spec\.js$|\1|p' <<<"$changed" )"
 	if [ "${#specs[@]}" -gt 0 ]; then
 		names="$( printf '%s.spec.js\n' "${specs[@]}" | sort -u | tr '\n' ' ' )"
 		echo "browser --project=chromium ${names% }"

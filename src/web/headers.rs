@@ -27,7 +27,7 @@ const FONTS_PREFIX: &str = "/_host/lib/vendor/fonts/";
 const FILES_PREFIX: &str = "/_host/files/";
 
 /// The shell's own addresses under /_host/.
-const SHELL_PAGES: [ &str; 14 ] = [
+const SHELL_PAGES: [ &str; 15 ] = [
 	"/_host/sign-in" ,
 	"/_host/pass" ,
 	"/_host/setup" ,
@@ -41,6 +41,7 @@ const SHELL_PAGES: [ &str; 14 ] = [
 	"/_host/jobs" ,
 	"/_host/usage" ,
 	"/_host/backups" ,
+	"/_host/activity" ,
 	"/_host/look" ,
 ];
 /// Those of them that an app's own address has too.

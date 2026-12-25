@@ -17,6 +17,8 @@ use rustix::process::{ Signal , getpid , kill_process };
 use serde::{ Deserialize , Serialize };
 
 pub use self::door::{ Door , Inside };
+use crate::COMMIT;
+use crate::activity::{ self , By };
 use crate::config::Updating as Settings;
 use crate::control::Step;
 use crate::disk::{ write_new , write_over };
@@ -157,7 +159,10 @@ impl Update {
 		ensure!( !self.jobs.is_stopping() , "this host is stopping" );
 		// One that was only told to stop soon has shown nothing.
 		if self.door.is_closed() {
-			self.engine.host().people.database().update( |tx| tx.delete( UPDATES , FAILED ) )?;
+			self.engine.host().people.database().update( |tx| {
+				tx.delete( UPDATES , FAILED )?;
+				activity::note( tx , Timestamp::now() , By::Host , "updated" , COMMIT )
+			} )?;
 		}
 		self.begin()?;
 		if let Some( name ) = &self.name {
@@ -208,7 +213,10 @@ impl Update {
 		let reason = reason.chars().skip( from ).collect();
 		log!( "[error] an update went back to this version" );
 		let record = WentBack { at: Timestamp::now() , reason };
-		self.engine.host().people.database().update( |tx| tx.put( UPDATES , FAILED , &record ) )
+		self.engine.host().people.database().update( |tx| {
+			activity::note( tx , record.at , By::Host , "went_back" , COMMIT )?;
+			tx.put( UPDATES , FAILED , &record )
+		} )
 	}
 
 	/// Sees whether this version works with the data and on this machine, before anyone gets in.

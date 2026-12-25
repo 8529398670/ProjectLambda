@@ -13,7 +13,7 @@ const Usage = {
 	},
 
 	async show() {
-		const [ { commit , disk , memory , running , jobs_running , jobs_waiting } , { is_replaced } ] = await Promise.all( [ Transport.send( "host.usage" ) , Transport.send( "repos.all" ) ] );
+		const [ { commit , disk , memory , running , jobs_running , jobs_waiting } , { is_replaced } , alerts ] = await Promise.all( [ Transport.send( "host.usage" ) , Transport.send( "repos.all" ) , Transport.send( "alerts.show" ) ] );
 		const parts = disk.parts.filter( ( { bytes } ) => bytes > 0 ).sort( ( one , other ) => other.bytes - one.bytes );
 		const largest = parts[ 0 ]?.bytes ?? 1;
 		const collections = disk.collections.filter( ( { bytes , file_bytes } ) => bytes + file_bytes > 0 );
@@ -38,8 +38,24 @@ const Usage = {
 				Build.rows( running.map( ( { name , since } ) => Build.row( { icon: "lightning" , name: name ?? "" , details: [ Text.get( "usage.since" , { time: Build.time( since ) } ) ] } ) ) , Text.get( "usage.nothing_runs" ) ),
 				Build.line( Text.get( "usage.jobs" , { running: jobs_running , waiting: jobs_waiting } ) , "small text-body-secondary mt-2" ),
 			),
+			this.alerts( alerts ),
 			Build.card( Text.get( "usage.settings" ) , Build.line( Text.get( "usage.settings_help" ) , "" ) , commit && Build.line( Text.get( "usage.commit" , { commit } ) , "small text-body-secondary mt-2" ) ),
 		];
+	},
+
+	// alerts says who is told when something needs the owner, and who looks if the host is up.
+	alerts( { senders , watched_by } ) {
+		const names = { pushover: "Pushover" , ipb: "iPB" };
+		const place = Build.make( "div" , "" );
+		const list = ( senders ) => place.replaceChildren( Build.rows( senders.map( ( { kind , problem } ) => Build.row( { icon: "bell" , name: names[ kind ] ?? kind , problem: Build.sentence( problem ) } ) ) , Text.get( "usage.no_senders" ) ) );
+		list( senders );
+		const test = Build.button( Text.get( "usage.test_alert" ) , async () => {
+			const tried = ( await Transport.send( "alerts.test" ) ).senders;
+			list( tried );
+			if ( tried.every( ( { problem } ) => !problem ) ) Manage.tell( Text.get( "usage.tested_alert" ) );
+		} );
+		return Build.card( Text.get( "usage.alerts" ) , place , senders.length > 0 && Build.buttons( test ),
+			Build.line( watched_by ? Text.get( "usage.watched_by" , { name: watched_by } ) : Text.get( "usage.not_watched" ) , "mt-3" ) );
 	},
 
 	// shorten deletes what is old before its time.

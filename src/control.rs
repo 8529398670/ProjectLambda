@@ -34,6 +34,9 @@ const SOCKET: &str = "host.sock";
 /// What macOS takes for the path of a socket. Linux takes 107.
 const LONGEST_PATH: usize = 103;
 const OWNER_LINK: &str = "owner-link";
+const OWNER_LINK_SIGN_OUT: &str = "owner-link-sign-out";
+const START_OVER: &str = "start-over";
+const START_OVER_BACK: &str = "start-over-back";
 const ADD_APP: &str = "add-app";
 const BUILD: &str = "build";
 const BUILD_FRESH: &str = "build-fresh";
@@ -70,8 +73,14 @@ const LONGEST_ANSWER: u64 = 10_000_000;
 /// What a command wants from the host.
 #[ derive( Clone , Debug , PartialEq , Eq ) ]
 pub enum Command {
-	/// A sign-in link for the owner.
-	OwnerLink ,
+	/// A sign-in link for the owner. It can also end every session.
+	OwnerLink {
+		signs_out: bool ,
+	} ,
+	/// Set the owner list aside, or put the other one back.
+	StartOver {
+		is_back: bool ,
+	} ,
 	/// Add the app with this `config.yaml`.
 	AddApp( String ) ,
 	/// Something for the releases.
@@ -221,7 +230,10 @@ fn answer(
 	}
 	let ( name , rest ) = line.trim_end().split_once( ' ' ).unwrap_or( ( line.trim_end() , "" ) );
 	let command = match ( name , Json::parse( rest.as_bytes() ) ) {
-		( OWNER_LINK , _ ) if rest.is_empty() => Command::OwnerLink ,
+		( OWNER_LINK , _ ) if rest.is_empty() => Command::OwnerLink { signs_out: false } ,
+		( OWNER_LINK_SIGN_OUT , _ ) if rest.is_empty() => Command::OwnerLink { signs_out: true } ,
+		( START_OVER , _ ) if rest.is_empty() => Command::StartOver { is_back: false } ,
+		( START_OVER_BACK , _ ) if rest.is_empty() => Command::StartOver { is_back: true } ,
 		( ADD_APP , Ok( Json::Text( file ) ) ) => Command::AddApp( file ) ,
 		( BUILD | BUILD_FRESH , Ok( Json::Text( lambda ) ) ) => {
 			Command::Order( Order::Build { name: lambda , is_fresh: name == BUILD_FRESH } )
@@ -278,6 +290,7 @@ fn answer(
 		command ,
 		Command::Order( _ )
 			| Command::AddRepo { .. }
+			| Command::StartOver { .. }
 			| Command::BackupNext
 			| Command::BackupRead { .. }
 			| Command::BackupDone { .. }
@@ -335,16 +348,27 @@ fn private_folder( folder: &Path ) -> Result<()> {
 	Ok( () )
 }
 
-/// Asks the running host for a link for its owner.
+/// Asks the running host for a link for its owner, and has it end every session first if
+/// `signs_out` says so.
 ///
 /// # Errors
 ///
 /// If the host is not running or could not make one.
-pub fn owner_link( folder: &Path ) -> Result<Link> {
-	let Json::Object( made ) = ask( folder , OWNER_LINK , PATIENCE )? else {
+pub fn owner_link( folder: &Path , signs_out: bool ) -> Result<Link> {
+	let line = if signs_out { OWNER_LINK_SIGN_OUT } else { OWNER_LINK };
+	let Json::Object( made ) = ask( folder , line , PATIENCE )? else {
 		bail!( "the host could not make a link. Its log says why" );
 	};
 	Ok( Link { address: text( &made , "link" )? , ends: text( &made , "expires_at" )?.parse()? } )
+}
+
+/// Has the running host set the owner list aside, or put the other one back.
+///
+/// # Errors
+///
+/// If the host is not running, or there is no such list.
+pub fn start_over( folder: &Path , is_back: bool ) -> Result<()> {
+	ask_for( folder , if is_back { START_OVER_BACK } else { START_OVER } ).map( drop )
 }
 
 /// Has the running host add an app from the text of its `config.yaml`.
@@ -772,7 +796,7 @@ mod tests {
 		let short = short_folder();
 		let folder = short.path().join( "control" );
 		let not_running = |folder: &Path| {
-			let error = owner_link( folder ).unwrap_err().to_string();
+			let error = owner_link( folder , false ).unwrap_err().to_string();
 			assert!( error.contains( "not running" ) , "{error}" );
 		};
 		not_running( &folder );
@@ -786,7 +810,11 @@ mod tests {
 		let ( made , fails ) = ( want.clone() , Arc::clone( &broken ) );
 		let control = listen( &folder , move |command| match command {
 			_ if fails.load( Ordering::Acquire ) => Err( anyhow!( "private" ) ) ,
-			Command::OwnerLink => Ok( made.clone().into() ) ,
+			Command::OwnerLink { .. } => Ok( made.clone().into() ) ,
+			Command::StartOver { is_back } => {
+				let problem = is_back.then( || "there is none".to_owned() );
+				Ok( Json::object( [ ( "problem" , problem.into() ) ] ) )
+			}
 			Command::AddApp( file ) if file == "wrong" => {
 				Ok( Json::object( [ ( "problems" , vec![ "line 1: a" , "line 2: b" ].into() ) ] ) )
 			}
@@ -858,12 +886,14 @@ mod tests {
 		} )
 		.unwrap();
 		assert_eq!( ( mode( &folder ) , mode( &folder.join( SOCKET ) ) ) , ( 0o700 , 0o600 ) );
-		assert_eq!( owner_link( &folder ).unwrap() , want );
+		assert_eq!( owner_link( &folder , false ).unwrap() , want );
 		// A file with several lines is still one line on the socket.
 		let file = "name: Todo\npages:\n  /: \"a\"\n";
 		let added = add_app( &folder , file ).unwrap();
 		assert_eq!( ( added.name.as_str() , added.replaced ) , ( file , true ) );
 		assert_eq!( added.collections , [ "home/cards" ] );
+		start_over( &folder , false ).unwrap();
+		assert_eq!( start_over( &folder , true ).unwrap_err().to_string() , "there is none" );
 		let wrong = add_app( &folder , "wrong" ).unwrap_err().to_string();
 		assert!( wrong.ends_with( ":\n  line 1: a\n  line 2: b" ) , "{wrong}" );
 		assert!( add_app( &folder , &"a".repeat( 1_000_000 ) ).is_err() );
@@ -909,7 +939,7 @@ mod tests {
 		thread::scope( |scope| {
 			let building = scope.spawn( || build( &folder , "a/lambdas/b" , true ).unwrap() );
 			thread::sleep( Duration::from_millis( 100 ) );
-			assert_eq!( owner_link( &folder ).unwrap() , want );
+			assert_eq!( owner_link( &folder , false ).unwrap() , want );
 			go.send( () ).unwrap();
 			let report = building.join().unwrap();
 			assert_eq!( report.problem.as_deref() , Some( "a/lambdas/b true" ) );
@@ -923,7 +953,7 @@ mod tests {
 		other.read_to_string( &mut text ).unwrap();
 		assert_eq!( text , "" );
 		broken.store( true , Ordering::Release );
-		assert!( !owner_link( &folder ).unwrap_err().to_string().contains( "private" ) );
+		assert!( !owner_link( &folder , false ).unwrap_err().to_string().contains( "private" ) );
 		assert!( !add_app( &folder , file ).unwrap_err().to_string().contains( "private" ) );
 		drop( control );
 		assert!( !folder.join( SOCKET ).exists() );
@@ -935,7 +965,7 @@ mod tests {
 		let folder = short_folder();
 		fs::set_permissions( folder.path() , Permissions::from_mode( 0o700 ) ).unwrap();
 		fs::write( folder.path().join( SOCKET ) , "" ).unwrap();
-		assert!( owner_link( folder.path() ).is_err() );
+		assert!( owner_link( folder.path() , false ).is_err() );
 		drop( listen( folder.path() , |_| Err( anyhow!( "no" ) ) ).unwrap() );
 	}
 

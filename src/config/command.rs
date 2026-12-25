@@ -14,6 +14,7 @@ pub const USAGE: &str =
 	"  host config init [address]   make config.yaml and secret.key where they are missing
   host config check            check config.yaml
   host config shell            print the settings for the scripts in docker/ and scripts/
+  host config watch            print what scripts/watch.sh needs, with the token of Pushover
 ";
 
 /// Is `host config ...`. `example` is the text of config.example.yaml.
@@ -27,6 +28,7 @@ pub fn run( arguments: &[ &str ] , example: &str , out: &mut dyn Write ) -> Resu
 		[ "init" , address ] => init( Path::new( LAYOUT.config_file ) , Some( address ) , example , out ) ,
 		[ "check" ] => check( out ) ,
 		[ "shell" ] => shell( out ) ,
+		[ "watch" ] => watch( out ) ,
 		_ => bail!( "usage:\n{USAGE}" ) ,
 	}
 }
@@ -107,6 +109,24 @@ fn shell( out: &mut dyn Write ) -> Result<()> {
 		( "tests_machine" , settings.test_machine ) ,
 	] {
 		writeln!( out , "{name}={}" , quote( &value ) )?;
+	}
+	Ok( () )
+}
+
+/// The same for the machine that watches the host. Only this has something secret in it.
+fn watch( out: &mut dyn Write ) -> Result<()> {
+	let ( settings , _ ) = load()?;
+	let Some( sender ) = settings.alerts.to.iter().find( |sender| sender.kind == "pushover" ) else {
+		bail!( "alerts.to has no pushover, and a machine that watches the host needs it" );
+	};
+	for ( name , value ) in [
+		( "address" , settings.address.as_str() ) ,
+		( "watched_by" , settings.alerts.watched_by.as_str() ) ,
+		( "sender" , sender.address.as_str() ) ,
+		( "token" , sender.token.reveal() ) ,
+		( "user" , sender.user.reveal() ) ,
+	] {
+		writeln!( out , "{name}={}" , quote( value ) )?;
 	}
 	Ok( () )
 }

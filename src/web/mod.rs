@@ -35,7 +35,7 @@ use tokio::sync::{ OwnedSemaphorePermit , Semaphore };
 use tokio::task::spawn_blocking;
 use tokio::time::{ sleep , timeout };
 
-pub use files::{ Files , OWN_FILES };
+pub use files::{ Files , OWN_FILES , own_texts };
 pub use health::check_health;
 pub use lambdas::{ ForLambdas , serve_lambdas };
 

@@ -79,6 +79,7 @@ pub struct Settings {
 	pub backups: Backups ,
 	pub restore_test: RestoreTest ,
 	pub updating: Updating ,
+	pub alerts: Alerts ,
 	pub docker: Docker ,
 	/// The SSH name of a machine with KVM, for the tests that need one.
 	pub test_machine: String ,
@@ -94,6 +95,24 @@ pub struct RestoreTest {
 	pub keep: u64 ,
 	/// How long it can take before the owner is told.
 	pub longest: Duration ,
+}
+
+/// Who hears of what needs the owner, and who looks whether the host is up at all.
+#[ derive( Clone , Debug , Default , PartialEq , Eq ) ]
+pub struct Alerts {
+	pub to: Vec<Sender> ,
+	/// The SSH name of the machine with `scripts/watch.sh`.
+	pub watched_by: String ,
+}
+
+/// A service that brings messages to the owner's phone. All of them take what Pushover takes.
+#[ derive( Clone , Debug , PartialEq , Eq ) ]
+pub struct Sender {
+	pub kind: String ,
+	/// Where a message is sent to.
+	pub address: String ,
+	pub token: Hidden ,
+	pub user: Hidden ,
 }
 
 /// How another version of the host takes over.
@@ -474,6 +493,7 @@ fn parse( raw: &str , file: &Path ) -> Parsed {
 	let backups = read_backups( &top.child( "backups" ) );
 	let restore_test = read_restore_test( &top.child( "restore_test" ) );
 	let updating = read_updating( &top.child( "updating" ) );
+	let alerts = read_alerts( &top.child( "alerts" ) );
 
 	let disk = top.size( "disk" , 20 * GB , 10 * MB , 100_000 * GB );
 	let images = top.size( "images" , 8 * GB , 10 * MB , 100_000 * GB );
@@ -521,6 +541,7 @@ fn parse( raw: &str , file: &Path ) -> Parsed {
 		backups ,
 		restore_test ,
 		updating ,
+		alerts ,
 		docker ,
 		test_machine ,
 	};
@@ -553,6 +574,51 @@ fn read_updating( section: &Section ) -> Updating {
 	};
 	section.finish();
 	updating
+}
+
+const PUSHOVER: &str = "https://api.pushover.net/1/messages.json";
+
+fn read_alerts( section: &Section ) -> Alerts {
+	let watched_by = section.text( "watched_by" , "" );
+	if !is_ssh_name( &watched_by ) {
+		section.wrong( "watched_by" , &format!( "must be a name for ssh, not {watched_by:?}" ) );
+	}
+	let mut to = Vec::new();
+	let senders = section.child( "to" );
+	for ( kind , _ ) in senders.keys() {
+		let one = senders.child( kind );
+		let given = one.text( "address" , "" );
+		let address = match kind {
+			"pushover" if given.is_empty() => Some( PUSHOVER.to_owned() ) ,
+			"ipb" => clean_address( &given ).map( |address| format!( "{address}/api/v1/messages" ) ) ,
+			"pushover" => {
+				one.wrong( "address" , "cannot be changed" );
+				None
+			}
+			_ => {
+				senders.wrong( kind , "is not a sender. There are pushover and ipb" );
+				continue;
+			}
+		};
+		if address.is_none() && kind == "ipb" {
+			one.wrong( "address" , "must be the address of iPB, such as https://push.example.com" );
+		}
+		let secret = |name: &str| {
+			let value = one.text( name , "" );
+			let good = |byte: u8| byte.is_ascii_alphanumeric() || b"-_.".contains( &byte );
+			// What is wrong with it must not say what it is.
+			if value.is_empty() || !value.bytes().all( good ) {
+				one.wrong( name , &format!( "must be the {name} that {kind} gave you" ) );
+			}
+			Hidden::new( value )
+		};
+		let ( token , user ) = ( secret( "token" ) , secret( "user" ) );
+		one.finish();
+		to.extend( address.map( |address| Sender { kind: kind.to_owned() , address , token , user } ) );
+	}
+	senders.finish();
+	section.finish();
+	Alerts { to , watched_by }
 }
 
 /// Whether ssh can get it. It would take one that starts with - for an option.

@@ -442,3 +442,79 @@ fn only_the_owner_has_an_owner_key() {
 	assert_eq!( code( browser.send( &host , "owner.save" , &input ) ) , "not_allowed" );
 	assert_eq!( owner.save( &host , &input ) , "" );
 }
+
+#[ test ]
+fn starting_over_and_back() {
+	let folder = TempDir::new().unwrap();
+	let host = Host::open( &folder );
+	assert!( host.people.start_over( false ).unwrap().is_err() );
+	let owner = Owner::set_up( &host );
+	assert!( host.people.start_over( true ).unwrap().is_err() );
+	let kept = |host: &Host| {
+		[ OWNER_LISTS , HOLDERS , ACCOUNT_KEYS ]
+			.map( |bucket| host.people.database.view( |tx| tx.all::<Value>( bucket ) ).unwrap() )
+	};
+	let before = kept( &host );
+	host.people.start_over( false ).unwrap().unwrap();
+	let sorting = host.people.sorting().unwrap().unwrap();
+	assert_eq!( ( sorting.back , host.people.opened_keys().unwrap().len() ) , ( None , 0 ) );
+
+	// Nobody is signed in, and nothing of the old list gets in.
+	let gone = owner.browser.clone().send( &host , "session.me" , &json!( {} ) );
+	assert_eq!( code( gone ) , "not_signed_in" );
+	let shaken = || Browser { handshake: Some( [ 5; 32 ] ) , ..Browser::default() };
+	let old = sign_in( &mut shaken() , &host , &owner.recovery , &Keys::new( "device" ) );
+	assert_eq!( old , "not_found" );
+
+	// The next link leads to a new list. Its keys go on far behind the old ones.
+	let ( mut browser , device ) = new_browser( &host , &host.link() );
+	let me = browser.send( &host , "session.me" , &json!( {} ) ).unwrap();
+	assert_eq!( me[ "starts_over" ][ "accounts" ] , json!( [ owner.account ] ) );
+	let first = me[ "starts_over" ][ "key_number" ].as_u64().unwrap();
+	assert_eq!( first , 1001 );
+	let ( key , recovery ) = ( SignKey::random() , Keys::new( "recovery" ) );
+	let list = |number: u64| {
+		json!( {
+			"number": 1 ,
+			"previous": null ,
+			"key_number": number ,
+			"sign": text_of( key.public().as_bytes() ) ,
+			"holders": [ device.line() , recovery.line() ] ,
+		} )
+	};
+	let holders = json!( [ device.record() , recovery.record() ] );
+	let good = json!( [ account( &key , &owner.account , first ) ] );
+	for ( number , accounts ) in [
+		( 1 , json!( [ account( &key , &owner.account , 1 ) ] ) ) ,
+		( first , json!( [] ) ) ,
+		( first , json!( [ account( &key , &owner.account , first + 1 ) ] ) ) ,
+	] {
+		let input = signed( &key , &list( number ) , &holders , &accounts );
+		assert_eq!( code( browser.send( &host , "owner.save" , &input ) ) , "bad_input" , "{number}" );
+	}
+	let input = signed( &key , &list( first ) , &holders , &good );
+	browser.send( &host , "owner.save" , &input ).unwrap();
+	let me = browser.send( &host , "session.me" , &json!( {} ) ).unwrap();
+	assert_eq!( me[ "starts_over" ] , Value::Null );
+	host.people.database.view( crate::owner::check_lists ).unwrap();
+	assert_eq!( host.people.opened_keys().unwrap()[ 0 ].1 , first );
+
+	// The old one comes back as it was, and the new one is kept in its place.
+	let new = kept( &host );
+	host.pass( DAY );
+	host.people.start_over( true ).unwrap().unwrap();
+	assert_eq!( kept( &host ) , before );
+	assert!( host.people.sorting().unwrap().unwrap().back.is_some() );
+	assert_eq!( sign_in( &mut shaken() , &host , &owner.recovery , &Keys::new( "device" ) ) , "" );
+	host.people.start_over( true ).unwrap().unwrap();
+	assert_eq!( kept( &host ) , new );
+
+	// Another time leaves more room, and after a month there is no way back.
+	host.people.start_over( false ).unwrap().unwrap();
+	let ( mut browser , _ ) = new_browser( &host , &host.link() );
+	let me = browser.send( &host , "session.me" , &json!( {} ) ).unwrap();
+	assert_eq!( me[ "starts_over" ][ "key_number" ] , 2001 );
+	host.pass( 31 * DAY );
+	host.people.forget_other_list( ( host.people.now )() ).unwrap();
+	assert!( host.people.start_over( true ).unwrap().is_err() );
+}

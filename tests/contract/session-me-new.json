@@ -14,6 +14,7 @@
       "role": "owner",
       "setup_done": false,
       "needs_keys": false,
+      "starts_over": null,
       "restored": null,
       "csrf": "*",
       "look": null

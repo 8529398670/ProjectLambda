@@ -330,8 +330,8 @@ test( "the host cannot leave out the newest account key" , async ( { page , fres
 } );
 
 // hasForgotten checks that a browser noticed a lie and kept nothing of that host.
-async function hasForgotten( device , host , how ) {
-	await expect( device.locator( "#problem" ) , how ).toContainText( "is not right" );
+async function hasForgotten( device , host , how , problem = "is not right" ) {
+	await expect( device.locator( "#problem" ) , how ).toContainText( problem );
 	await expect( device.locator( "#screen-signed-out" ) ).toBeVisible();
 	expect( await device.evaluate( () => Device.read().then( ( saved ) => [ saved === undefined , Owner.isOpen ] ) ) , how ).toEqual( [ true , false ] );
 	await device.goto( `${host.address}/_host/account` );
@@ -377,7 +377,7 @@ test( "a recovery key notices another host that has a copy of everything" , asyn
 			};
 		} ) );
 		await typeKey( device , fresh.address , key );
-		await hasForgotten( device , fresh , "another host" );
+		await hasForgotten( device , fresh , "another host" , "The host has another key" );
 	} );
 } );
 

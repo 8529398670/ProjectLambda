@@ -205,6 +205,17 @@ fn join_styles( source: &[ ( &str , &[ u8 ] ) ] , styles: &str ) -> Result<Strin
 	Ok( whole )
 }
 
+/// The host's own texts, for what it says outside a browser.
+///
+/// # Errors
+///
+/// If they cannot be read.
+pub fn own_texts() -> Result<Object> {
+	let found = OWN_FILES.iter().find( |( name , _ )| *name == "config/language.yaml" );
+	let ( _ , body ) = found.context( "the texts of the host" )?;
+	Ok( language::read( str::from_utf8( body )? )? )
+}
+
 /// It has to do without any other file, because nobody gets one then.
 fn write_closed( texts: &Object ) -> Bytes {
 	let text = |name| match texts.get( name ) {

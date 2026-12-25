@@ -51,7 +51,7 @@ impl People {
 			};
 			tx.put( ACCOUNTS , account_id.as_bytes() , &account )?;
 			keys::ask( tx )?;
-			change.map_or( Ok( () ) , |change| save_owner( tx , owner , None , change ) )
+			change.map_or( Ok( () ) , |change| save_owner( tx , owner , None , change , None ) )
 		} );
 		if let Err( error ) = saved {
 			let id = instance.id;

@@ -195,13 +195,13 @@ const Owner = {
 		return this.version.list.holders.some( ( holder ) => holder.id === id );
 	},
 
-	// add puts one more holder on the list.
-	add( holder ) {
+	// add puts one more holder on the list. Those of `moved` get to know the host anew.
+	add( holder , moved = [] ) {
 		return this.save( async () => {
 			if ( this.has( holder.id ) ) return null;
 			const { secret } = this;
 			const next = await this.write( this.after( [ ...this.version.list.holders , this.line( holder ) ] ) , secret );
-			return { next , secret , holders: [ this.record( holder , next.version , secret ) ] , accounts: [] };
+			return { next , secret , holders: [ holder , ...moved ].map( ( one ) => this.record( one , next.version , secret ) ) , accounts: [] };
 		} );
 	},
 
@@ -308,17 +308,17 @@ const Owner = {
 
 	// Setup.
 
-	// prepare makes the owner key, its first list and the first account's keys, and
-	// gives what setup sends. The list is remembered first, so that this browser knows
-	// it even if the answer is lost.
-	async prepare( recovery ) {
+	// prepare makes the owner key, its first list and the keys of the accounts, and gives
+	// what is sent. An owner who starts over has accounts, and their keys go on from a number.
+	// The list is remembered first, so that this browser knows it even if the answer is lost.
+	async prepare( recovery , key_number = 1 , accounts = [ Transport.newId() ] ) {
 		const { device } = await Transport.send( "owner.read" );
 		const secret = Crypt.random( 32 );
 		const { publicKey } = await this.signer( secret );
 		const holders = [ await this.thisDevice( device ) , await this.holder( "recovery" , Text.get( "recovery.name" ) , recovery ) ];
-		const list = { number: 1 , previous: null , key_number: 1 , sign: Crypt.base64( publicKey ) , holders: holders.map( ( holder ) => this.line( holder ) ) };
+		const list = { number: 1 , previous: null , key_number , sign: Crypt.base64( publicKey ) , holders: holders.map( ( holder ) => this.line( holder ) ) };
 		const { text , signature , version } = await this.write( list , secret );
-		const change = { list: text , signature , holders: holders.map( ( holder ) => this.record( holder , version , secret ) ) , accounts: [ await this.account( Transport.newId() , 1 , secret ) ] };
+		const change = { list: text , signature , holders: holders.map( ( holder ) => this.record( holder , version , secret ) ) , accounts: await Promise.all( accounts.map( ( id ) => this.account( id , key_number , secret ) ) ) };
 		await Device.remember( version );
 		this.accept( version , secret );
 		return change;
@@ -370,10 +370,20 @@ const Owner = {
 			if ( found?.id !== holder.id ) throw this.wrong();
 			const anchor = Crypt.open( holder.anchor , "owner.anchor" , [ holder.id ] , Crypt.fromBase64( found.anchor ) );
 			const known = JSON.parse( new TextDecoder().decode( anchor ) );
-			if ( known.host !== Crypt.fingerprint( Transport.hostKey() ) ) throw this.wrong();
+			const isMoved = known.host !== Crypt.fingerprint( Transport.hostKey() );
+			if ( isMoved ) await this.allowMoved( isProved );
 			const version = await this.follow( versions.slice( known.number - 1 ) , known );
-			return { version , secret: await this.unwrap( version , holder.pair , found ) };
+			return { version , secret: await this.unwrap( version , holder.pair , found ) , moved: isMoved ? [ holder ] : [] };
 		} , isProved );
+	},
+
+	// allowMoved is for a host with another key than this passkey or recovery key knows. That
+	// is right after `host new-secret-key`, and then a link of the host said which key is the
+	// new one. Without such a link nobody can tell.
+	async allowMoved( isProved ) {
+		if ( !isProved ) throw new HostError( 0 , { code: "host_moved" , message: Text.get( "errors.host_moved" ) , source: "browser" } );
+		const text = Text.get( "moved.text" , { fingerprint: Crypt.fingerprint( Transport.hostKey() ) } );
+		if ( !await Ask.show( Text.get( "moved.heading" ) , text , Text.get( "moved.yes" ) , Text.get( "moved.no" ) ) ) throw this.wrong();
 	},
 
 	// enter puts this browser on the list, right after it signed in. If anything the host
@@ -383,9 +393,9 @@ const Owner = {
 		try {
 			await Transport.restart();
 			const found = await this.read( 1 );
-			const { version , secret } = await this.believe( () => open( found ) );
+			const { version , secret , moved = [] } = await this.believe( () => open( found ) );
 			this.accept( version , secret );
-			await this.add( await this.thisDevice( found.device ) );
+			await this.add( await this.thisDevice( found.device ) , moved );
 		} catch ( error ) {
 			if ( error.code === "owner_wrong" || !isProved ) await this.leave();
 			throw error;

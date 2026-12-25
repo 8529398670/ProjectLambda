@@ -134,7 +134,7 @@ fn from_the_first_link_to_a_restart() {
 	let mut owner = host.set_up();
 	let me = owner.send( &host , "session.me" , &none ).unwrap();
 	let look = json!( { "theme": "" , "themes": [] , "of_host": {} } );
-	let want = json!( { "name": "Sam" , "role": "owner" , "setup_done": true , "needs_keys": true , "restored": null , "look": look , "csrf": owner.csrf } );
+	let want = json!( { "name": "Sam" , "role": "owner" , "setup_done": true , "needs_keys": true , "starts_over": null , "restored": null , "look": look , "csrf": owner.csrf } );
 	assert_eq!( me , want );
 	assert_eq!( [ PEOPLE , ACCOUNTS , INSTANCES ].map( |bucket| host.count( bucket ) ) , [ 1 , 1 , 1 ] );
 

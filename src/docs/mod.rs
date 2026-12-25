@@ -45,13 +45,18 @@ use crate::attached;
 use crate::backup::early;
 use crate::collections::{ Collection , Encryption };
 use crate::disk::Space;
-use crate::encryption::{ DocKey , Uuid , hash_doc_id , open_body , unwrap_doc_key };
+use crate::encryption::{
+	DocKey , InstanceKeys , Uuid , hash_doc_id , open_body , unwrap_doc_key , wrap_doc_key ,
+};
 use crate::indexes::Memory;
 use crate::json::{ Json , NO_ROOM , Object };
 use crate::lambdas::TakeBack;
 use crate::people::{ Instance , People };
 use crate::room::{ Held , Turns };
-use crate::store::{ DOC_BODY , DOC_CHANGES , DOC_IDS , DOC_INDEX , DOC_META , TO_DELETE , Tx };
+use crate::store::{
+	Bucket , COPIES , DOC_BODY , DOC_CHANGES , DOC_IDS , DOC_INDEX , DOC_META , Database , RETRY_KEYS ,
+	RETRY_TIMES , TO_DELETE , Tx ,
+};
 use crate::wire::{ Access , Call , Failure , Input , Kind , Limits , Reach , Registry , Verb };
 
 /// How deep objects and lists can be inside each other in a doc, with `data`
@@ -359,6 +364,71 @@ fn find( tx: &Tx , instance: &Instance , collection: Uuid , id: &str ) -> Result
 fn doc_key( instance: &Instance , doc: Uuid , meta: &Meta ) -> Result<DocKey> {
 	let wrapped = URL_SAFE_NO_PAD.decode( &meta.key ).context( "the key of a doc" )?;
 	unwrap_doc_key( &instance.keys.doc_keys , doc , &wrapped ).context( "the key of a doc" )
+}
+
+/// Writes an instance's database into another one, for other keys of the host. The keys of docs that
+/// the host reads are wrapped anew, and the hidden IDs follow from the new key.
+pub( crate ) fn reseal(
+	from: &Database ,
+	to: &Database ,
+	old: &InstanceKeys ,
+	new: &InstanceKeys ,
+) -> Result<()> {
+	let rewrap = |doc: Uuid , meta: &mut Meta| -> Result<()> {
+		if meta.sealed.is_none() && !meta.key.is_empty() {
+			let key = unwrap_doc_key( &old.doc_keys , doc , &URL_SAFE_NO_PAD.decode( &meta.key )? )
+				.context( "the key of a doc" )?;
+			meta.key = URL_SAFE_NO_PAD.encode( wrap_doc_key( &new.doc_keys , doc , &key ) );
+		}
+		Ok( () )
+	};
+	let doc_in = |place: &[ u8 ]| {
+		Uuid::from_slice( place.get( 16..32 ).context( "the place of a doc" )? )
+			.context( "the place of a doc" )
+	};
+	// Requests are known by a hash with the old key.
+	let without = [ DOC_META , COPIES , DOC_IDS , RETRY_KEYS , RETRY_TIMES ];
+	from.write_anew( to , &without , |out| {
+		each::<Meta>( from , DOC_META , |tx , place , mut meta| {
+			let doc = doc_in( place )?;
+			let ( collection , id ) = ( &place[ ..16 ] , meta.id.clone() );
+			let hidden = |keys: &InstanceKeys| {
+				[ collection , &hash_doc_id( &keys.doc_ids , &id )[ .. ] ].concat()
+			};
+			// Another doc can have the ID by now.
+			if tx.get::<Uuid>( DOC_IDS , &hidden( old ) )? == Some( doc ) {
+				out.put( DOC_IDS , &hidden( new ) , &doc )?;
+			}
+			rewrap( doc , &mut meta )?;
+			out.put( DOC_META , place , &meta )
+		} )?;
+		each::<copies::Kept>( from , COPIES , |_ , place , mut kept| {
+			rewrap( doc_in( place )? , &mut kept.meta )?;
+			out.put( COPIES , place , &kept )
+		} )
+	} )
+}
+
+/// Goes through a bucket, some records at a time.
+fn each<T: serde::de::DeserializeOwned>(
+	database: &Database ,
+	bucket: Bucket ,
+	mut work: impl FnMut( &Tx , &[ u8 ] , T ) -> Result<()> ,
+) -> Result<()> {
+	database.view( |tx| {
+		let mut after = None::<Vec<u8>>;
+		loop {
+			let found = tx.list::<T>( bucket , &[] , after.as_deref() , AT_ONCE )?;
+			let is_end = found.len() < AT_ONCE;
+			after = found.last().map( |( place , _ )| place.clone() );
+			for ( place , record ) in found {
+				work( tx , &place , record )?;
+			}
+			if is_end {
+				return Ok( () );
+			}
+		}
+	} )
 }
 
 /// What is in a host-readable doc.

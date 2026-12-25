@@ -9,6 +9,7 @@ const Manage = {
 		"/_host/jobs": () => JobList,
 		"/_host/usage": () => Usage,
 		"/_host/backups": () => BackupList,
+		"/_host/activity": () => ActivityList,
 		"/_host/look": () => Look,
 		"/_host/trash": () => Trash,
 	},
@@ -146,6 +147,7 @@ const Attention = {
 		config: [ "attention.config" , "/_host/usage" ],
 		disk: [ "attention.disk" , "/_host/usage" ],
 		keys: [ "attention.keys" , "/_host/backups" ],
+		lambda: [ "attention.lambda" , "/_host/logs" ],
 		release: [ "attention.release" , "/_host/repos" ],
 		repo: [ "attention.repo" , "/_host/repos" ],
 		restore_test_failed: [ "attention.restore_test_failed" , "/_host/backups" ],
@@ -153,21 +155,38 @@ const Attention = {
 		restore_test_machine: [ "attention.restore_test_machine" , "/_host/backups" ],
 		restore_test_slow: [ "attention.restore_test_slow" , "/_host/backups" ],
 		secret: [ "attention.secret" , "/_host/repos" ],
+		sender_failed: [ "attention.sender_failed" , "/_host/usage" ],
+		senders: [ "attention.senders" , "/_host/usage" ],
 		slow: [ "attention.slow" , "/_host/logs" ],
 		update_failed: [ "attention.update_failed" , "/_host/logs" ],
+		watcher: [ "attention.watcher" , "/_host/usage" ],
 	},
 
 	async show() {
-		const { items } = await Transport.send( "attention.list" );
+		const { items , later } = await Transport.send( "attention.list" );
 		this.count( items.length );
 		const rows = items.filter( ( { kind } ) => Object.hasOwn( this.KINDS , kind ) ).map( ( { kind , name , reason } ) => {
 			const [ text , path ] = this.KINDS[ kind ];
-			return Build.row( { icon: "exclamation-circle" , name: Text.get( text , { name } ) , details: [ Build.sentence( reason ) ] , open: () => {
+			const open = Build.button( Text.get( "attention.open" ) , () => {
 				if ( kind === "slow" ) LogList.isTimes = true;
 				return Manage.goTo( path );
-			} } );
+			} );
+			return Build.row( { icon: "exclamation-circle" , name: Text.get( text , { name } ) , details: [ Build.sentence( reason ) ] , buttons: [ open , this.later( kind , name ) ] } );
 		} );
-		return [ Build.card( "" , Build.rows( rows , Text.get( "attention.nothing" ) ) ) ];
+		return [ Build.card( "" , Build.rows( rows , Text.get( "attention.nothing" ) ) , later > 0 && Build.line( Text.get( "attention.put_off" , { count: later } ) , "small text-body-secondary mt-3" ) ) ];
+	},
+
+	// later puts one off. It is back sooner if it gets worse.
+	later( kind , name ) {
+		const until = ( text , time ) => Build.button( Text.get( text ) , async () => {
+			await Transport.send( "attention.put_off" , { kind , name , for: time } );
+			await Shell.open();
+		} );
+		const press = Build.make( "button" , "btn btn-outline-secondary" , Text.get( "attention.later" ) );
+		press.type = "button";
+		const times = Build.make( "div" , "" , until( "attention.for_day" , "day" ) , until( "attention.for_week" , "week" ) );
+		times.hidden = true;
+		return Build.make( "host-menu" , "" , press , times );
 	},
 
 	count( count ) {
