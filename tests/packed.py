@@ -126,18 +126,20 @@ KNOWN = { "test": ( "/tests/browser/app.yaml" , of_test ) , "packed": ( "/tests/
 REAL = { "todo": ( "/more/setup/todo.yaml" , of_todo ) , "slides": ( "/more/setup/slides.yaml" , of_slides ) }
 
 
-def pack( folder , slug ):
+def pack( folder , slug , *options ):
 	"""Packs an app as docker/pack.sh does, from the containers of this test."""
-	scripts = folder / "docker"
+	scripts = folder / "checkout" / "docker"
 	if not scripts.exists():
-		shutil.copytree( TESTS.parent / "docker" , scripts )
+		# With --portal it compiles the host from there.
+		leave = shutil.ignore_patterns( "target" , ".git" , "node_modules" , "data" , "secret.key" , "config.yaml.bak" )
+		shutil.copytree( TESTS.parent , scripts.parent , ignore=leave )
 		names = scripts / "lib.sh"
 		text = names.read_text().replace( "\ncontainer=projectlambda\n" , f"\ncontainer={NAME}\n" )
 		text = text.replace( "\nrunner=projectlambda-runner\n" , f"\nrunner={RUNNER}\n" )
 		names.write_text( text )
 	started = time.monotonic()
 	with open( folder / f"{slug}.tar" , "wb" ) as file:
-		done = subprocess.run( [ scripts / "pack.sh" , slug ] , check=False , stdout=file , stderr=subprocess.PIPE )
+		done = subprocess.run( [ scripts / "pack.sh" , slug , *options ] , check=False , stdout=file , stderr=subprocess.PIPE )
 	if done.returncode != 0:
 		raise SystemExit( done.stderr.decode()[ -3000: ] )
 	size = ( folder / f"{slug}.tar" ).stat().st_size / 1e6
@@ -301,6 +303,53 @@ def try_one( folder , slug , kind , wanted ):
 		subprocess.run( [ "docker" , "image" , "rm" , one.image ] , check=False , capture_output=True )
 
 
+def ask_portal( path , key="" , post=False ):
+	"""Asks the packed host what a portal asks, from inside, and gives the status and the answer."""
+	words = [ "curl" , "--silent" , "--write-out" , "\n%{http_code}" , "--header" , f"Authorization: Bearer {key}" ]
+	words += [ "--request" , "POST" ] if post else []
+	body , status = docker( "exec" , ONE , *words , f"http://localhost:7363{path}" ).rsplit( "\n" , 1 )
+	return int( status ) , json.loads( body ) if body.startswith( "{" ) else body
+
+
+def words_of_portal():
+	"""What is in the program of a packed host about the portal."""
+	program = subprocess.run( [ "docker" , "exec" , "--user" , "0:0" , ONE , "cat" , "/app/host" ] , check=True , capture_output=True ).stdout
+	words = ( b"ProjectPortal" , b"owner-login-link" , b"portal-connect" , b"service_accounts" , b"portal.js" )
+	return [ word.decode() for word in words if word in program ]
+
+
+def with_portal( folder , slug ):
+	"""The same app once without the portal and once with it."""
+	print( f"{slug}, packed, without --portal and with it" )
+	docker( "load" , "--input" , str( folder / f"{slug}.tar" ) )
+	one = Packed( folder , slug , "processes" )
+	good = False
+	try:
+		good = check( "no address of it" , [ ask_portal( path )[ 0 ] for path in ( "/api/me" , "/login/" , "/" ) ] , [ 404 , 404 , 200 ] )
+		good = check( "no word of it" , words_of_portal() , [] ) and good
+	finally:
+		one.drop()
+		subprocess.run( [ "docker" , "image" , "rm" , one.image ] , check=False , capture_output=True )
+	docker( "load" , "--input" , str( folder / "portal" / f"{slug}.tar" ) )
+	one = Packed( folder , slug , "processes" )
+	try:
+		one.browser.send( "setup.finish" , input={ "name": "Sam" , "instance": "Home" } )
+		good = check( "its words" , len( words_of_portal() ) , 5 ) and good
+		key = docker( "exec" , ONE , "host" , "portal-connect" , "--days" , "30" , "--sign-me-in" ).split()[ 0 ]
+		status , me = ask_portal( "/api/me" , key )
+		good = check( "who it is" , ( status , me[ "contract" ] , me[ "kind" ] ) , ( 200 , 4 , "service" ) ) and good
+		status , made = ask_portal( "/api/portal/owner-login-link" , key , post=True )
+		good = check( "a link" , ( status , made[ "login_path" ][ :8 ] ) , ( 200 , "/login/#" ) ) and good
+		status , new = ask_portal( "/api/keys/self/rotate" , key , post=True )
+		again = [ ask_portal( "/api/me" , one )[ 0 ] for one in ( key , new[ "credential" ] ) ]
+		return check( "another secret" , ( status , again ) , ( 200 , [ 401 , 200 ] ) ) and good
+	finally:
+		if not good:
+			print( log() )
+		one.drop()
+		subprocess.run( [ "docker" , "image" , "rm" , one.image ] , check=False , capture_output=True )
+
+
 def on_host( folder , apps ):
 	"""The answers of the host itself, which also packs all of them."""
 	repos = "repos: {test: {folder: /tests/browser/repo}, packed: {folder: /tests/apps/packed}"
@@ -320,6 +369,11 @@ def on_host( folder , apps ):
 		answers[ slug ] = json.loads( json.dumps( ask( App( browser , slug ) ) ) )
 		print( f"       {slug} on the host: {json.dumps( answers[ slug ] )[ :300 ]}" )
 		pack( folder , slug )
+	( folder / "portal" ).mkdir()
+	( folder / "test.tar" ).rename( folder / "plain.tar" )
+	pack( folder , "test" , "--portal" )
+	( folder / "test.tar" ).rename( folder / "portal" / "test.tar" )
+	( folder / "plain.tar" ).rename( folder / "test.tar" )
 	return answers
 
 
@@ -343,6 +397,7 @@ def main():
 			for slug , wanted in answers.items():
 				for kind in ( "machines" , "processes" ):
 					good = try_one( folder , slug , kind , wanted ) and good
+			good = with_portal( folder , "test" ) and good
 	finally:
 		subprocess.run( [ "docker" , "network" , "rm" , NETWORK ] , check=False , capture_output=True )
 	raise SystemExit( 0 if good else 1 )

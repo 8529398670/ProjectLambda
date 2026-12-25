@@ -15,6 +15,9 @@ const Usage = {
 	// What is less safe without virtual machines.
 	WEAKER: [ "kernel" , "hosts" , "scratch" , "memory" ],
 
+	// What a packed app adds to the end of the screen. Each gives a card.
+	more: [],
+
 	async show() {
 		const [ { commit , disk , memory , running , jobs_running , jobs_waiting , has_machines } , { is_replaced } , alerts ] = await Promise.all( [ Transport.send( "host.usage" ) , Transport.send( "repos.all" ) , Transport.send( "alerts.show" ) ] );
 		const parts = disk.parts.filter( ( { bytes } ) => bytes > 0 ).sort( ( one , other ) => other.bytes - one.bytes );
@@ -45,6 +48,7 @@ const Usage = {
 			),
 			this.alerts( alerts ),
 			Build.card( Text.get( "usage.settings" ) , Build.line( Text.get( Shell.onlyApp ? "usage.only_app_help" : "usage.settings_help" ) , "" ) , commit && Build.line( Text.get( "usage.commit" , { commit } ) , "small text-body-secondary mt-2" ) ),
+			...await Promise.all( this.more.map( ( card ) => card() ) ),
 		];
 	},
 

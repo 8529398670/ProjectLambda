@@ -240,7 +240,7 @@ fn copy( body: &[ u8 ] ) -> Bytes {
 
 /// Turns the `%20` and the like of an address back into what they stand for. There is
 /// nothing if one is broken or the result is not UTF-8.
-fn decode( path: &str ) -> Option<String> {
+pub( crate ) fn decode( path: &str ) -> Option<String> {
 	let mut parts = path.split( '%' );
 	let mut raw = parts.next()?.as_bytes().to_vec();
 	for part in parts {

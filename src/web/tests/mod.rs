@@ -14,6 +14,8 @@ mod manage;
 mod packing;
 mod page_files;
 mod pages;
+#[ cfg( feature = "portal" ) ]
+mod portal;
 mod releases;
 mod reseal;
 mod restoring;
@@ -215,6 +217,8 @@ struct Host {
 	door: Arc<Door> ,
 	backups: Arc<Backups> ,
 	moving: Arc<Moving> ,
+	#[ cfg( feature = "portal" ) ]
+	portal: Arc<crate::portal::Portal> ,
 	folder: Arc<TempDir> ,
 	settings: Settings ,
 	key: Key ,
@@ -474,6 +478,10 @@ impl Host {
 			)
 			.register( &mut registry );
 		}
+		#[ cfg( feature = "portal" ) ]
+		let portal = crate::portal::Portal::new( Arc::clone( &people ) );
+		#[ cfg( feature = "portal" ) ]
+		portal.register( &mut registry );
 		registry.add_describe( limits );
 		let callers = TestCallers { people: Arc::clone( &people ) , pretends , instance };
 		let retry_settings =
@@ -502,6 +510,8 @@ impl Host {
 			files ,
 			Arc::clone( &apps ) ,
 		);
+		#[ cfg( feature = "portal" ) ]
+		let server = server.with_portal( Arc::clone( &portal ) );
 		let server = Arc::new(
 			server
 				.with_engine( Arc::clone( &engine ) )
@@ -534,6 +544,8 @@ impl Host {
 			door ,
 			backups ,
 			moving ,
+			#[ cfg( feature = "portal" ) ]
+			portal ,
 			folder ,
 			settings: own_settings ,
 			key: own_key ,

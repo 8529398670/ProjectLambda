@@ -21,7 +21,9 @@ use crate::disk::{ write_new , write_over };
 use crate::docs;
 use crate::encryption::{ HostKeys , Key };
 use crate::people;
-use crate::store::{ APP_KEYS , Database , HOST_FILE , LINKS , MARKER , SESSIONS , instance_dir , smaller };
+use crate::store::{
+	APP_KEYS , Bucket , Database , HOST_FILE , LINKS , MARKER , SESSIONS , instance_dir , smaller ,
+};
 
 /// Where the new key waits, beside the old one.
 fn waiting( secret_file: &Path ) -> PathBuf {
@@ -119,7 +121,13 @@ fn write_all(
 ) -> Result<()> {
 	let data_dir = &settings.data_dir;
 	let ( from , to ) = ( Database::open_host( data_dir , old )? , Database::beside_host( data_dir , new )? );
-	let stays = |bucket , _: &[ u8 ]| ![ SESSIONS , LINKS , APP_KEYS ].contains( &bucket );
+	let stays = |bucket: Bucket , _: &[ u8 ]| {
+		#[ cfg( feature = "portal" ) ]
+		if bucket == crate::store::PORTAL {
+			return false;
+		}
+		![ SESSIONS , LINKS , APP_KEYS ].contains( &bucket )
+	};
 	from.view( |own| {
 		own.write_anew( &to , stays , |tx| {
 			// The saved keys have the old secret, so the owner has to save them again.

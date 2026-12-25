@@ -66,6 +66,8 @@ const PACK: &str = "pack";
 const IMPORT: &str = "import";
 const TAKE_IMPORT: &str = "take-import";
 const DROP_IMPORT: &str = "drop-import";
+#[ cfg( feature = "portal" ) ]
+const PORTAL_CONNECT: &str = "portal-connect";
 const PATIENCE: Duration = Duration::from_secs( 10 );
 /// A build can wait for memory for an hour, before each time that it runs.
 const BUILD_PATIENCE: Duration = Duration::from_secs( 3 * 60 * 60 );
@@ -144,6 +146,12 @@ pub enum Command {
 		for_app: Option<ForApp> ,
 	} ,
 	DropImport( Uuid ) ,
+	/// Make a key for the portal.
+	#[ cfg( feature = "portal" ) ]
+	PortalConnect {
+		days: u64 ,
+		lets_in: bool ,
+	} ,
 }
 
 /// What docker/run.sh has the two hosts do when one takes the place of the other.
@@ -357,6 +365,14 @@ fn answer(
 			Ok( id ) => Command::DropImport( id ) ,
 			Err( _ ) => return Ok( () ) ,
 		} ,
+		#[ cfg( feature = "portal" ) ]
+		( PORTAL_CONNECT , Ok( Json::Object( what ) ) ) => match what.get( "days" ) {
+			Some( Json::Number( days ) ) => Command::PortalConnect {
+				days: days.parse().unwrap_or( 0 ) ,
+				lets_in: what.get( "lets_in" ) == Some( &Json::Bool( true ) ) ,
+			} ,
+			_ => return Ok( () ) ,
+		} ,
 		( WENT_BACK , Ok( Json::Text( why ) ) ) => Command::Update( Step::WentBack( why ) ) ,
 		_ => return Ok( () ) ,
 	};
@@ -438,6 +454,17 @@ pub fn owner_link( folder: &Path , signs_out: bool ) -> Result<Link> {
 		bail!( "the host could not make a link. Its log says why" );
 	};
 	Ok( Link { address: text( &made , "link" )? , ends: text( &made , "expires_at" )?.parse()? } )
+}
+
+/// Asks the running host for a new key for the portal.
+///
+/// # Errors
+///
+/// If the host is not running or not set up, or a key cannot work for so many days.
+#[ cfg( feature = "portal" ) ]
+pub fn portal_connect( folder: &Path , days: u64 , lets_in: bool ) -> Result<String> {
+	let what = Json::object( [ ( "days" , days.into() ) , ( "lets_in" , lets_in.into() ) ] );
+	text( &ask_for( folder , &format!( "{PORTAL_CONNECT} {what}" ) )? , "key" )
 }
 
 /// Has the running host set the owner list aside, or put the other one back.
@@ -978,6 +1005,10 @@ mod tests {
 		let control = listen( &folder , move |command| match command {
 			_ if fails.load( Ordering::Acquire ) => Err( anyhow!( "private" ) ) ,
 			Command::OwnerLink { .. } => Ok( made.clone().into() ) ,
+			#[ cfg( feature = "portal" ) ]
+			Command::PortalConnect { days , lets_in } => {
+				Ok( Json::object( [ ( "key" , format!( "{days} {lets_in}" ).into() ) ] ) )
+			}
 			Command::StartOver { is_back } => {
 				let problem = is_back.then( || "there is none".to_owned() );
 				Ok( Json::object( [ ( "problem" , problem.into() ) ] ) )
@@ -1086,6 +1117,8 @@ mod tests {
 		assert_eq!( added.collections , [ "home/cards" ] );
 		start_over( &folder , false ).unwrap();
 		assert_eq!( start_over( &folder , true ).unwrap_err().to_string() , "there is none" );
+		#[ cfg( feature = "portal" ) ]
+		assert_eq!( portal_connect( &folder , 90 , true ).unwrap() , "90 true" );
 		let wrong = add_app( &folder , "wrong" ).unwrap_err().to_string();
 		assert!( wrong.ends_with( ":\n  line 1: a\n  line 2: b" ) , "{wrong}" );
 		assert!( add_app( &folder , &"a".repeat( 1_000_000 ) ).is_err() );

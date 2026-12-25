@@ -246,16 +246,20 @@ fn the_shell_fits_together() {
 		"owner.sign" ,
 		"recovery.check" ,
 	];
+	let portal: &[ &str ] = if cfg!( feature = "portal" ) { &[ "portal.show" ] } else { &[] };
 	for name in &used {
 		let known = texts.contains_key( name )
 			|| labels.contains( name )
 			|| subkeys.contains( &name.as_str() );
+		let known = known || portal.contains( &name.as_str() );
 		assert!( known || verbs.contains( &name.as_str() ) , "no text {name}" );
 	}
 	// Each kind of message has its text, and each line of the activity log too.
 	let mut said: BTreeSet<_> = crate::alerts::TOLD.map( |kind| format!( "alerts.{kind}" ) ).into();
 	let alone = [ "new_secret_key" , "owner_link" , "start_over" , "test" ];
 	said.extend( alone.map( |kind| format!( "alerts.{kind}" ) ) );
+	#[ cfg( feature = "portal" ) ]
+	said.insert( "alerts.portal_connect".to_owned() );
 	let verbs_told = crate::manage::told_verbs().chain( crate::people::NOTED );
 	let commands = [
 		"add_app" ,
@@ -278,6 +282,9 @@ fn the_shell_fits_together() {
 		"went_back" ,
 	];
 	let done = verbs_told.chain( commands ).map( |name| name.replace( '.' , "_" ) );
+	// The command and the button have the same name in it.
+	#[ cfg( feature = "portal" ) ]
+	let done = done.chain( crate::portal::NOTED.map( |name| name.replace( '.' , "_" ) ) );
 	let done: BTreeSet<_> = done.map( |name| format!( "activity.did_{name}" ) ).collect();
 	for name in texts.keys().filter( |name| name.starts_with( "activity.did_" ) ) {
 		assert!( done.contains( name ) , "nothing does {name}" );

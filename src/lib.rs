@@ -33,6 +33,8 @@ pub mod owner;
 pub mod packed;
 pub mod people;
 pub mod pieces;
+#[ cfg( feature = "portal" ) ]
+pub mod portal;
 pub mod query;
 pub mod releases;
 pub mod repos;

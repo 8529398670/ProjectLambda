@@ -50,5 +50,5 @@ parts=()
 ! touches '^docker/builder/|^src/releases/|^src/runner/firecracker|^tests/(images\.py$|apps/(bad-)?images/)' \
 	|| parts+=( images )
 ! touches '^docker/|^tests/deploy\.py$|^src/(restore|backup|update)' || parts+=( deploy )
-! touches '^src/packed/|^crates/|^docker/(pack|runner)|^src/runner/|^tests/(packed\.py$|apps/packed/)' || parts+=( packed )
+! touches '^src/(packed|portal)/|^src/web/portal\.rs$|^build\.rs$|^crates/|^docker/(pack|runner)|^src/runner/|^tests/(packed\.py$|apps/packed/)' || parts+=( packed )
 [ "${#parts[@]}" -eq 0 ] || echo "sandbox ${parts[*]}"

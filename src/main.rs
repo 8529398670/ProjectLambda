@@ -100,6 +100,8 @@ fn run( arguments: &[ &str ] ) -> Result<()> {
 		[ "owner-link" , "--sign-out" ] => owner_link( true ) ,
 		[ "start-over" ] => start_over( false , out ) ,
 		[ "start-over" , "--back" ] => start_over( true , out ) ,
+		#[ cfg( feature = "portal" ) ]
+		[ "portal-connect" , rest @ .. ] => portal_connect( rest , out ) ,
 		[ "new-secret-key" ] => new_secret_key( out ) ,
 		[ "add-app" , file ] => add_app( file , out ) ,
 		[ "build" , lambda ] => build( lambda , false , out ) ,
@@ -218,6 +220,15 @@ fn usage( out: &mut dyn Write ) -> Result<()> {
 {}  host version                 print the commit it was built from
 " ,
 		config::USAGE
+	)?;
+	#[ cfg( feature = "portal" ) ]
+	write!(
+		out ,
+		"  host portal-connect [--days <days>] [--sign-me-in]
+                               print a new key for ProjectPortal, which takes the place of the one
+                               before; it works for 365 days if --days does not say less;
+                               --sign-me-in lets the portal sign the owner in, without the docs
+"
 	)?;
 	Ok( () )
 }
@@ -516,6 +527,32 @@ fn start_over( is_back: bool , out: &mut dyn Write ) -> Result<()> {
 		If the old one turns up within 30 days: host start-over --back"
 	};
 	Ok( writeln!( out , "{next}" )? )
+}
+
+#[ cfg( feature = "portal" ) ]
+fn portal_connect( arguments: &[ &str ] , out: &mut dyn Write ) -> Result<()> {
+	let ( mut days , mut lets_in ) = ( 365 , false );
+	let mut rest = arguments.iter();
+	while let Some( argument ) = rest.next() {
+		match *argument {
+			"--days" => {
+				let given = rest.next().context( "say how many days, such as --days 90" )?;
+				days = given.parse().context( "the days" )?;
+			}
+			"--sign-me-in" => lets_in = true ,
+			_ => bail!( "portal-connect takes --days <days> and --sign-me-in" ) ,
+		}
+	}
+	let ( settings , _ ) = config::load()?;
+	let key = control::portal_connect( &settings.control_dir , days , lets_in )?;
+	writeln!( out , "{key}" )?;
+	out.flush()?;
+	eprintln!(
+		"\nIt is shown only now. Add this app in ProjectPortal with the address {} and this key. The \
+		one before does not work any more." ,
+		settings.address
+	);
+	Ok( () )
 }
 
 fn new_secret_key( out: &mut dyn Write ) -> Result<()> {
@@ -852,6 +889,10 @@ fn serve( alone: Option<u16> , closed: Option<String> ) -> Result<()> {
 	);
 	manage.register( &mut registry );
 	registry.add_describe( limits );
+	#[ cfg( feature = "portal" ) ]
+	let portal = projectlambda::portal::Portal::new( Arc::clone( &people ) );
+	#[ cfg( feature = "portal" ) ]
+	portal.register( &mut registry );
 	let retry_settings = retries::Settings { keep: settings.retry_keys , space };
 	let retries = Arc::new( Retries::new( retry_settings , Arc::clone( &people ) ) );
 	let dispatcher = Dispatcher::new( registry , people.clone() ).with_retries( retries );
@@ -882,6 +923,8 @@ fn serve( alone: Option<u16> , closed: Option<String> ) -> Result<()> {
 		let link_maker = Arc::clone( &people );
 		let is_packed = people.pack().is_some();
 		let packer = Arc::clone( &engine );
+		#[ cfg( feature = "portal" ) ]
+		let connected = Arc::clone( &portal );
 		let answer = move |command| match command {
 			Command::AddApp( _ ) if is_packed => {
 				let problems = vec![ ONLY_APP.to_owned() ];
@@ -898,6 +941,17 @@ fn serve( alone: Option<u16> , closed: Option<String> ) -> Result<()> {
 				note( if signs_out { "owner_link_sign_out" } else { "owner_link" } , "" )?;
 				teller.tell( "owner_link" )?;
 				Ok( link.into() )
+			}
+			#[ cfg( feature = "portal" ) ]
+			Command::PortalConnect { days , lets_in } => {
+				Ok( match connected.connect( days , lets_in , None )? {
+					Ok( key ) => {
+						note( "portal_connect" , "" )?;
+						teller.tell( "portal_connect" )?;
+						Json::object( [ ( "key" , key.into() ) ] )
+					}
+					Err( problem ) => Json::object( [ ( "problem" , problem.into() ) ] ) ,
+				} )
 			}
 			Command::StartOver { is_back } => {
 				let problem = starter.start_over( is_back )?.err().map( str::to_owned );
@@ -1052,7 +1106,10 @@ fn serve( alone: Option<u16> , closed: Option<String> ) -> Result<()> {
 			looking = Some( alerts.start( look )? );
 		}
 		let ( at_once , first ) = ( Arc::clone( &sandboxes ) , Arc::clone( &jobs ) );
-		let server = Server::new( settings , dispatcher , connection_key , files , apps );
+		let server = Server::new( settings , dispatcher , connection_key , files , apps )
+			.with_only_app( people.pack().map( |pack| pack.slug() ) );
+		#[ cfg( feature = "portal" ) ]
+		let server = server.with_portal( portal );
 		Arc::new(
 			server
 				.with_engine( Arc::clone( &engine ) )

@@ -283,6 +283,8 @@ impl People {
 			for place in tx.places( SESSIONS , &[] , None , usize::MAX )? {
 				end_session( tx , Uuid::from_slice( &place )? , Way::PutOut )?;
 			}
+			#[ cfg( feature = "portal" ) ]
+			crate::portal::end( tx , None )?;
 			Ok( () )
 		} )?;
 		self.end_page_keys()
@@ -290,7 +292,7 @@ impl People {
 
 	/// Ends the page keys of sessions that are gone, and with them what was asked before and
 	/// still waits for its turn to write.
-	pub( super ) fn end_page_keys( &self ) -> Result<()> {
+	pub( crate ) fn end_page_keys( &self ) -> Result<()> {
 		let sessions = self.database.view( |tx| tx.all::<Session>( SESSIONS ) )?;
 		let left: BTreeSet<_> = sessions.into_iter().map( |( place , _ )| place ).collect();
 		self.page_keys.keep( |session| left.contains( session.as_bytes() ) );

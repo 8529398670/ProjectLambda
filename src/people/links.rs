@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use anyhow::Result;
 use jiff::Timestamp;
 use serde::{ Deserialize , Serialize };
@@ -35,6 +37,14 @@ pub( super ) struct OpensDocs {
 	/// The link's ID. What is sealed is for it, so the browser chooses it.
 	pub id: Uuid ,
 	pub sealed: String ,
+}
+
+/// Who a new link is for, and what it does beside signing in.
+pub( super ) struct For {
+	pub person: Option<Uuid> ,
+	pub made_by: Option<Uuid> ,
+	pub docs: Option<OpensDocs> ,
+	pub site: Option<Site> ,
 }
 
 /// A new link, as it is shown to the person.
@@ -89,50 +99,54 @@ impl People {
 		docs: Option<OpensDocs> ,
 		site: Option<Site> ,
 	) -> Result<Link> {
-		self.make_link( from.map( |from| from.person ) , from.map( |from| from.session ) , docs , site )
+		let ( person , made_by ) = ( from.map( |from| from.person ) , from.map( |from| from.session ) );
+		self.make_link( For { person , made_by , docs , site } )
 	}
 
 	/// A link that no session made, for someone who is only in a test.
 	#[ cfg( test ) ]
 	pub( super ) fn link_for( &self , person: Uuid ) -> Link {
-		self.make_link( Some( person ) , None , None , None ).unwrap()
+		self.make_link( For { person: Some( person ) , made_by: None , docs: None , site: None } )
+			.unwrap()
 	}
 
-	fn make_link(
+	fn make_link( &self , who: For ) -> Result<Link> {
+		let lasts = self.settings.link_lasts;
+		self.database.update( |tx| self.write_link( tx , who , lasts ) ).map( |( _ , link )| link )
+	}
+
+	/// Gives its ID too.
+	pub( super ) fn write_link(
 		&self ,
-		person: Option<Uuid> ,
-		made_by: Option<Uuid> ,
-		docs: Option<OpensDocs> ,
-		site: Option<Site> ,
-	) -> Result<Link> {
+		tx: &WriteTx ,
+		who: For ,
+		lasts: Duration ,
+	) -> Result<( Uuid , Link )> {
+		let For { person , made_by , docs , site } = who;
 		let credential = match &docs {
 			Some( docs ) => Credential::with_id( HOST_SCOPE , docs.id ) ,
 			None => Credential::new( HOST_SCOPE ) ,
 		};
 		let sealed = docs.map( |docs| docs.sealed );
 		let now = ( self.now )();
-		let ends = Timestamp::from_second( ( now + self.settings.link_lasts ).as_second() )?;
+		let ends = Timestamp::from_second( ( now + lasts ).as_second() )?;
 		let start = site.as_ref().map_or( &self.settings.address , |site| &site.address ).clone();
 		let record =
 			Record { person , made_by , hash: credential.hash() , ends , used: false , site , sealed };
-		self.database.update( |tx| {
-			if let Some( session ) = made_by {
-				still_signed_in( tx , session )?;
+		if let Some( session ) = made_by {
+			still_signed_in( tx , session )?;
+		}
+		// Links that are over are of no use to anyone, so they go now.
+		for ( place , found ) in tx.all::<Record>( LINKS )? {
+			let replaced = person.is_none() && found.person.is_none() && !found.used;
+			if found.ends <= now || replaced {
+				tx.delete( LINKS , &place )?;
 			}
-			// Links that are over are of no use to anyone, so they go now.
-			for ( place , found ) in tx.all::<Record>( LINKS )? {
-				let replaced = person.is_none() && found.person.is_none() && !found.used;
-				if found.ends <= now || replaced {
-					tx.delete( LINKS , &place )?;
-				}
-			}
-			if tx.get::<Record>( LINKS , credential.id.as_bytes() )?.is_some() {
-				return Err(
-					Failure::bad_input( "id" , "There is already a link with this ID." ).into()
-				);
-			}
-			tx.put( LINKS , credential.id.as_bytes() , &record )
-		} )?;
+		}
+		if tx.get::<Record>( LINKS , credential.id.as_bytes() )?.is_some() {
+			return Err( Failure::bad_input( "id" , "There is already a link with this ID." ).into() );
+		}
+		tx.put( LINKS , credential.id.as_bytes() , &record )?;
 		// Whoever opens it can check with the fingerprint that they talk to this host and
 		// not to someone in between. Browsers send nothing that is after the #.
 		let address = format!(
@@ -140,7 +154,7 @@ impl People {
 			credential.reveal() ,
 			self.keys.connections.public().fingerprint()
 		);
-		Ok( Link { address , ends } )
+		Ok( ( credential.id , Link { address , ends } ) )
 	}
 
 	/// Gives the record of a link that works now, and `bad_link` otherwise.
@@ -221,6 +235,8 @@ impl People {
 			}
 			let entry = Entry { device: device.cloned() , ..Entry::new( id , call ) };
 			let made = self.new_session( tx , entry )?;
+			#[ cfg( feature = "portal" ) ]
+			crate::portal::signed_in( tx , credential.id , made.0 )?;
 			Ok( ( if person.setup_done { "/" } else { "/_host/setup" } , sealed , made ) )
 		} )?;
 		call.set_cookie = Some( cookie );

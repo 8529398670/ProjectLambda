@@ -10,6 +10,8 @@ mod instances;
 mod links;
 mod looks;
 mod passes;
+#[ cfg( feature = "portal" ) ]
+pub( crate ) mod portal;
 mod secrets;
 mod sessions;
 mod setup;

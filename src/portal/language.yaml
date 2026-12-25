@@ -1,0 +1,24 @@
+# What config/language.yaml gets besides, in an app that is packed with the portal.
+activity:
+  did_portal_connect: Made a key for ProjectPortal
+  did_portal_disconnect: Disconnected ProjectPortal
+  did_portal_let_in: Changed if ProjectPortal can sign you in
+
+alerts:
+  portal_connect: A key for ProjectPortal was made on the machine of the host. If that was not you, look at its machine.
+
+portal:
+  heading: ProjectPortal
+  help: A key lets ProjectPortal see that this app is up and who is in it. It opens no docs.
+  until: "Connected. The key works until {time}."
+  ended: "The key ended on {time}."
+  let_in: ProjectPortal can sign me in
+  let_in_help: Whoever is in ProjectPortal can then change the settings here as you. The docs stay closed until you open them with a passkey or the recovery key.
+  days: How long the key works
+  days_choice: "{days} days"
+  connect: Make a key
+  replace: Make another key
+  disconnect: Disconnect
+  made: Add this app in ProjectPortal with this address and this key. The key is shown only now.
+  address: Address
+  key: Key

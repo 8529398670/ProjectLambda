@@ -133,10 +133,13 @@ crates=( --package link --package runner )
 scripts/format.py --check
 cargo clippy --locked --all-targets -- -D warnings
 cargo clippy --locked --all-targets --features container -- -D warnings
+cargo clippy --locked --all-targets --features portal -- -D warnings
 cargo clippy --locked "${crates[@]}" --all-targets -- -D warnings
 use_memory
 cargo test --locked
 cargo test --locked "${crates[@]}"
+# What an app that is packed with the portal has besides.
+cargo test --locked --lib --features portal -- portal the_shell_fits_together
 # The other test that is left out above needs tests/sandbox.sh.
 cargo test --locked --lib -- --ignored a_page_that_sends_too_much
 python3 tests/swap.py

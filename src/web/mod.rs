@@ -12,6 +12,8 @@ mod hooks;
 mod lambdas;
 mod limits;
 mod listener;
+#[ cfg( feature = "portal" ) ]
+mod portal;
 mod sealed;
 mod tested;
 #[ cfg( test ) ]
@@ -36,9 +38,13 @@ use tokio::sync::{ OwnedSemaphorePermit , Semaphore };
 use tokio::task::spawn_blocking;
 use tokio::time::{ sleep , timeout };
 
+#[ cfg( feature = "portal" ) ]
+pub( crate ) use files::decode;
 pub use files::{ Files , OWN_FILES , own_texts };
 pub use health::check_health;
 pub use lambdas::{ ForLambdas , serve_lambdas };
+#[ cfg( feature = "portal" ) ]
+pub use portal::SIGN_IN as PORTAL_SIGN_IN;
 
 use crate::apps::Apps;
 use crate::backup::Backups;
@@ -103,6 +109,10 @@ pub struct Server {
 	backups: Option<Arc<Backups>> ,
 	/// Has the exports that can be downloaded.
 	moving: Option<Arc<Moving>> ,
+	/// The slug of the only app there is, if this host came with one.
+	only_app: Option<String> ,
+	#[ cfg( feature = "portal" ) ]
+	portal: Option<Arc<crate::portal::Portal>> ,
 	/// Nobody gets in while it is closed.
 	door: Arc<Door> ,
 	limits: Limits ,
@@ -143,6 +153,9 @@ impl Server {
 			engine: None ,
 			backups: None ,
 			moving: None ,
+			only_app: None ,
+			#[ cfg( feature = "portal" ) ]
+			portal: None ,
 			door: Arc::default() ,
 			limits: Limits::default() ,
 			turns ,
@@ -168,6 +181,21 @@ impl Server {
 	#[ must_use ]
 	pub fn with_moving( mut self , moving: Arc<Moving> ) -> Self {
 		self.moving = Some( moving );
+		self
+	}
+
+	/// Has only the addresses of this app and those of the host be there.
+	#[ must_use ]
+	pub fn with_only_app( mut self , slug: Option<&str> ) -> Self {
+		self.only_app = slug.map( str::to_owned );
+		self
+	}
+
+	/// Has the portal be answered.
+	#[ cfg( feature = "portal" ) ]
+	#[ must_use ]
+	pub fn with_portal( mut self , portal: Arc<crate::portal::Portal> ) -> Self {
+		self.portal = Some( portal );
 		self
 	}
 
@@ -226,6 +254,11 @@ impl Server {
 			// Only a sealed answer is believed there, so it gives one of its own.
 			_ if sealed::is_sealed( &path ) => {
 				self.clone().sealed( visitor , wait , site.clone() , request ).await
+			}
+			#[ cfg( feature = "portal" ) ]
+			_ if portal::is_for_it( &path ) && site.app.is_none() && self.portal.is_some() => {
+				let portal = self.portal.as_ref().expect( "it was just there" );
+				portal::answer( portal , wait , request ).await
 			}
 			Some( failure ) if is_api || path == sealed::CONNECT_PATH => api::failed( failure ) ,
 			Some( failure ) => too_many( &failure ) ,
@@ -301,6 +334,9 @@ impl Server {
 				}
 				None => plain( StatusCode::NOT_FOUND ) ,
 			} ,
+			PathKind::ShellPage if site.app.is_none() && !self.can_be_there( path ) => {
+				plain( StatusCode::NOT_FOUND )
+			}
 			// The same at every address, so an address says nothing about whether
 			// there is an app.
 			PathKind::ShellPage => self.files.shell_page( request.headers() ) ,
@@ -323,6 +359,13 @@ impl Server {
 			}
 			PathKind::Other => plain( StatusCode::NOT_FOUND ) ,
 		}
+	}
+
+	/// Whether the shell has something for an address. Where there is only one app, everyone who
+	/// can see the host knows which.
+	fn can_be_there( &self , path: &str ) -> bool {
+		let first = path.trim_start_matches( '/' ).split( '/' ).next().unwrap_or_default();
+		self.only_app.as_ref().is_none_or( |slug| [ "" , "_host" , slug ].contains( &first ) )
 	}
 
 	/// Asks the database whose files a secret opens, away from the threads that

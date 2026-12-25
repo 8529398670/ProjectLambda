@@ -55,6 +55,10 @@ test( "a packed app is all that its host has" , async ( { host , browser } ) => 
 		await expect( page.locator( "#manage-body" ) ).not.toContainText( "ackup" );
 		await page.close();
 
+		// There is nothing at the address of an app that is not there, nor anything of a portal.
+		for ( const [ path , status ] of [ [ "/" , 200 ] , [ "/test/a" , 200 ] , [ "/_host/usage" , 200 ] , [ "/other" , 404 ] , [ "/api/me" , 404 ] , [ "/login/" , 404 ] ] ) {
+			expect( ( await fetch( own.address + path ) ).status , path ).toBe( status );
+		}
 		for ( const verb of [ "apps.save" , "repos.add" , "releases.build" ] ) {
 			await expect( own.client.send( verb , { text: "name: Other\n" } ) , verb ).rejects.toThrow( /only the app that it came with/ );
 		}

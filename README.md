@@ -26,6 +26,8 @@ docker exec todo host owner-link
 
 The first screen can take in an export with its docs. A newer file with the same volume brings a newer version of the app. The volume has everything, also the key that opens it, so whoever has a copy of it can read what the host can read. On a machine without `/dev/kvm`, leave out `--device` and write `runner: processes` in `config.yaml`. Then each lambda has a user and a folder of its own in place of a virtual machine, which keeps it less apart from the rest. The Host screen says how.
 
+With `docker/pack.sh <app> --portal`, ProjectPortal can show the app, check it and sign the owner in. The Host screen of the packed app has a button that makes a key for that, and so does `docker exec todo host portal-connect [--days 90] [--sign-me-in]`. The key opens no docs, and making another one ends the one before. Without `--portal`, nothing of this is in the file.
+
 When something needs the owner, the host sends a message through Pushover or iPB, as `alerts` in `config/config.yaml` says. A host that is down cannot do that, so `scripts/watch.sh install <ssh name>` has another machine look every 5 minutes. Three commands help when a key is lost or somebody else has seen one: `docker/host.sh owner-link --sign-out` signs out every device, `docker/host.sh new-secret-key` gives the host another `config/secret.key`, and `docker/host.sh start-over` lets an owner without any passkey, device or recovery key make a new one.
 
 `skill/host-app/` is a skill for Claude that builds such apps, and `scripts/skill.sh` links it into the skills folder of this machine. The example in it is a small repo with a page and the same lambda in Rust, Go, Python and JavaScript.

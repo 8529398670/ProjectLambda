@@ -97,6 +97,8 @@ impl People {
 			for bucket in [ SESSIONS , LINKS , APP_KEYS ] {
 				tx.delete_all( bucket , &[] )?;
 			}
+			#[ cfg( feature = "portal" ) ]
+			crate::portal::end( tx , None )?;
 			let what = if is_back { "start_over_back" } else { "start_over" };
 			activity::note( tx , now , By::Machine , what , "" )?;
 			Ok( Ok( () ) )

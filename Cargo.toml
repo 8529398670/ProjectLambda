@@ -23,6 +23,8 @@ path = "src/main.rs"
 [features]
 # The fixed paths of the container image. Only docker/Dockerfile sets it.
 container = []
+# What lets ProjectPortal manage a packed app. Only docker/pack.sh --portal sets it.
+portal = []
 
 [dependencies]
 anyhow = "1"
