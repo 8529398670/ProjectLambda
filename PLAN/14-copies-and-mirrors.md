@@ -9,7 +9,7 @@ A person’s data can be copied or moved to another account, or kept in step wit
 | One-way mirror | The copy follows the original, and the person who receives it can only read it |
 | Two-way mirror | A change on either side shows up on both |
 
-Two people who only need to work on the same doc share it instead (see [Access and sharing](11-access-and-sharing.md)). A mirror is for when each needs a copy of their own, or when they are in different instances.
+Two people who only need to work on the same doc share it instead (see [Access and sharing](11-access-and-sharing.md)). A mirror is for when each needs a copy of their own, or when they are in different instances that are not [linked](07-people-and-permissions.md#linked-instances).
 
 ## Who can use it
 
@@ -21,7 +21,9 @@ Two people who only need to work on the same doc share it instead (see [Access a
 | Send a copy inside one instance | Any user. The other person accepts it |
 | Duplicate a person inside one instance | An admin, and the person agrees if their data is included. The owner needs no agreement |
 | Copy one person’s data into another account | An admin inside one instance, or the owner anywhere. The person whose data it is agrees, unless the owner does it |
-| Move a person to another instance | The owner |
+| Move a person or a group to another instance | The owner |
+| [Merge](#merging) two groups of one instance | Someone who manages both, or the owner |
+| Merge anything else | The owner |
 
 - **Why the person has to agree**: no role gives the right to read someone else’s docs, and an admin could otherwise copy them into an account of their own. The owner can already read host-readable docs. Agreeing never opens an end-to-end doc to an admin.
 - **What a person can send**: docs and files they own, and the docs of a group they manage, such as a board with all its cards. A mirror of a group includes docs added later. A doc that was only shared with them cannot be sent on this way.
@@ -58,11 +60,67 @@ A duplicate is a new account for a different person, with its own sign-in link a
 
 The person keeps their one account and sign-in. What moves is their place in an instance and what they own there. If they are already in the new instance, the two are joined.
 
-- **Docs that only they can see** go along with the same UUID and the same keys (see [Key hierarchy](10-encryption.md#key-hierarchy-and-instances)). A chosen ID that is taken in the new instance is replaced by the UUID.
+- **Docs that only they can see** go along with the same UUID and the same doc keys, which a browser wraps for their new place (see [End-to-end docs](#end-to-end-docs-in-a-move-or-a-merge)). A chosen ID that is taken in the new instance is replaced by the UUID.
 - **Docs that others use too**: the owner picks, for each group or doc, whether it moves, or stays with someone else while the person takes a copy. The default is to stay, so a team never loses its board by surprise.
 - **Everything else** follows [Removing a user](07-people-and-permissions.md#removing-a-user): keys and links stop, connected accounts are disconnected, and groups they leave get a new key. Schedules and triggers move along paused if their lambdas are in an app the new instance has.
 - **Role**: the owner picks it for the new instance.
 - **Safe to interrupt**: the host writes down each step, and removes nothing from the old instance until everything has arrived. After a restart it finishes the move or puts everything back.
+
+## Moving a group
+
+The owner can move a group to another instance, with its docs and its settings.
+
+- **For each member** the owner picks: move there, be there as well, or leave the group. Being there as well is the default, so nobody loses the rest of what they have.
+- **Docs of the group** go along as in [Moving a person](#moving-a-person). Collections that are missing are made with one click first.
+- **Shares with people outside the group** end, unless they are in the new instance too. The preview names them.
+- **Apps that were limited to the group** are limited to it in the new instance as well, if they are there.
+
+## Merging
+
+A merge moves everything from one thing into another of the same kind. The one that is left empty goes away, and its name and addresses lead to the one that stays.
+
+| Merge | What happens |
+| --- | --- |
+| Two of the [owner’s own accounts](07-people-and-permissions.md#the-owners-own-accounts) | Docs, files, groups, shares and settings go to the one that stays. If they are in different instances, everything moves there first |
+| Two people’s sign-ins, for someone who is there twice | One sign-in stays, with its devices, passkeys and recovery key, and gets the places of the other in every instance. Where both have a place, the two accounts become one. The sessions and devices of the other end |
+| Two instances | People, groups, docs, files and apps go over. Collections with the same name become one, with the settings of the one that stays, and each doc keeps its [mode](10-encryption.md#data-keys-and-e2ee). Someone who was in both has one account afterwards |
+| Two groups | Members and docs come together. Groups of two instances are [moved](#moving-a-group) first |
+
+- **A preview first**, as for every move: what goes over, what is left out and why, and who gets to see what they could not see before.
+- **What clashes is settled there**, with something already picked for each:
+
+| Clash | Picked unless changed |
+| --- | --- |
+| Two roles in one instance, or two rights in one group | The lower one |
+| Two limits or end dates | Those of the one that stays |
+| The same chosen doc ID twice | The one that stays keeps it, and the other doc gets its UUID as its ID |
+| Two secrets with the same name | The one that stays |
+| An app that is limited on one side only | It stays limited, to the same people as before |
+| Two [overall picks](10-encryption.md#the-overall-pick) | The more private one, for each detail |
+
+- **Safe to interrupt**, as in [Moving a person](#moving-a-person). Until a doc has arrived, it opens in its old place, so people can go on working.
+- **What stops**: API and connector keys, view links and send links of the side that goes away. Schedules and triggers arrive paused.
+- **History** still says who did what, under the name that the person has now.
+- **The owner’s own accounts** cannot be merged into someone else’s, and nobody else’s into them. The [test instance](07-people-and-permissions.md#the-test-instance) and service accounts cannot be merged.
+
+### End-to-end docs in a move or a merge
+
+A doc’s contents stay as they are. Its key is wrapped for one account or list and one collection, so a browser that can open both sides wraps it again. It does so in batches, and goes on where it was after a break.
+
+- **Which browser**: that of the owner for the owner’s own accounts, and for everyone with [owner recovery](10-encryption.md#owner-recovery). For someone without it, that person says yes in a browser of theirs, and for two sign-ins in a browser of each.
+- **For the docs of a group**, that of someone who manages it, or the owner’s as above.
+- **Where one thing went** is a signed text, `merged.into`, with the kind, the old UUID, the new one and the number of the text before. The owner key signs it. For two accounts whose person has no owner recovery, both of them sign it too, and for two groups someone who manages both. Devices follow only such a text, so the host cannot make up a merge to give someone more rights.
+- **Old public keys stay**, so every device can still check who made an old change.
+
+### Taking a merge apart
+
+For as long as [`keeping.removed`](24-config-reference.md#host) says, 30 days by default, the owner can take a merge apart. Whoever merged two groups can do that for those.
+
+- What came from the other side goes back to it, with the members, roles and settings it had, also if it was changed since. What was made after the merge stays where it is.
+- It is a move like the first one, with a preview, and it lists the docs that others were given access to since.
+- A sign-in that comes back needs a new link, or a restore link for its end-to-end docs, because its devices are gone.
+- Keys and links that stopped do not come back.
+- After that time the merge is final, and what was kept for this is deleted.
 
 ## How a mirror stays in step
 

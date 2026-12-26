@@ -308,6 +308,7 @@ These are about particular people, or happen once, so the host keeps them as rec
 | --- | --- |
 | Who can open each app in an instance | People |
 | A person’s role and end date, and invites | People |
+| Which instances are [linked](07-people-and-permissions.md#linked-instances), and what each link allows | Host; only the owner |
 | Announcements and planned maintenance | Host, or Instance for an announcement in one |
 | One person’s own limits | People |
 | One person’s own [overall pick](10-encryption.md#the-overall-pick) and its details | Security; only the owner |

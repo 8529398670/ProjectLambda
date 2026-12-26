@@ -8,12 +8,34 @@ The host is for many people, and managing them is built into its main interface,
 - **Group**: some of the people inside one instance, who share docs or an app.
 - **An app is set up once, for the whole host.** Its pages and lambdas are never copied, and nothing runs until someone uses it. The app’s `config.yaml` lists the instances that have it.
 - **Short name**: each instance has one, made from its name, so `Lab` becomes `lab`. Apps list an instance by it, and links use it (see [Page addresses](03-routes-and-addresses.md#page-addresses)). After a rename the old one keeps working and stays reserved.
-- **Data stays apart.** In each instance the app has its own docs, files, secrets and schedules. A collection named `cards` in the lab and one named `cards` in the family are two collections. Nothing from one shows up in the other, and no doc can be shared across. People the owner has allowed can send each other copies, or keep them in step with a [mirror](14-copies-and-mirrors.md#who-can-use-it). To work with someone from another instance, add them to this one, where their same sign-in works, or send them a view link.
+- **Data stays apart.** In each instance the app has its own docs, files, secrets and schedules. A collection named `cards` in the lab and one named `cards` in the family are two collections. Nothing from one shows up in the other, and no doc can be shared across, unless the owner [links the two](#linked-instances). People the owner has allowed can send each other copies, or keep them in step with a [mirror](14-copies-and-mirrors.md#who-can-use-it). To work with someone from another instance, add them to this one, where their same sign-in works, or send them a view link.
 - **Giving an app to an instance**: the host lists the collections that the app’s pages and lambdas name and the instance does not have yet. The owner or an instance admin makes them with one click. It also says when a lambda has to be picked as the one that [writes a collection](09-data.md#collections-that-only-lambdas-write).
 - **People in more than one**: a person has one account and signs in once. Only the owner can have [several](#the-owners-own-accounts). The page shows which instance is open, and they can switch. A link says which instance it belongs to, so it always opens in the right one.
 - **Name and picture**: each person has one name and one picture for every app, set in My account. The picture is cropped to a square in the browser. Without one, apps show the person’s initials on a color. Looking up a person returns both, but only to people in the same instance, and a view link never shows them.
 
-The owner can move a person from one instance to another (see [Moving a person](14-copies-and-mirrors.md#moving-a-person)).
+The owner can move a person or a whole group from one instance to another, and make one of two accounts, sign-ins, groups or instances (see [Moving a person](14-copies-and-mirrors.md#moving-a-person) and [Merging](14-copies-and-mirrors.md#merging)).
+
+### Linked instances
+
+The owner can link two instances, so that their people work together as if they were in one. On each side, a link covers everyone or only chosen groups. It has a tick for each thing it allows:
+
+| Tick | What it allows |
+| --- | --- |
+| See each other | People and groups of the other side can be found and picked |
+| Share | Docs, files and groups can be shared across. Needs the one above |
+| Open each other’s apps | People can open the apps of the other side, as a viewer or a user, whichever the owner picks for the link |
+| Count as everyone | “Everyone in the instance” means the other side too. Needs Share |
+
+- **Before it is saved**, the owner sees how many people it covers. Count as everyone is off until it is ticked, and the screen says how many docs it would open.
+- **A guest place**: a person that the link covers gets an account in the other instance, which belongs to the link. It is an ordinary account in everything else, so roles, limits, [signed lists](steps/5.md#lists-groups-and-sharing) and [removal](#removing-a-user) work as always. Its keys are made the next time that person’s browser is open. A doc shared with them before that waits, as for [someone with no keys yet](11-access-and-sharing.md#signed-device-and-access-lists).
+- **Every doc still lives in one instance**, under its keys, its limits and its [overall pick](10-encryption.md#the-overall-pick).
+- **One view of both**: where a person can open the app on both sides, the shell asks each side for its docs and joins the answers, as search on Home does. Each doc says which instance it is in. A change goes to the instance of the doc, and a new doc to the one that is open. Without the tick for apps, docs that were shared across open in the app of the person’s own instance, if it has a collection with the same name.
+- **Lambdas** run in one instance, which is the one of the docs they are called with. A call that names docs of both gets 400 `two_instances`.
+- **Never through a link**: the rights of an admin, secrets, settings, and a third instance. If the lab is linked with the family and the family with a club, the lab and the club still do not know of each other.
+- **Someone who is in both already** keeps the account they have, and gets no guest place.
+- **Taking a tick away, or ending the link**, counts at once. Guest places pause as on an [end date](08-everyday-management.md#end-dates), and the lists they were in get new keys. Nothing is deleted. Docs that guests own there are listed for the admins under [Needs attention](08-everyday-management.md#needs-attention), and linking again starts everything where it was.
+- **Someone who leaves** the instance or the group that the link covers loses the guest place too.
+- **Groups inside one instance** need no link: a doc or an app can be shared with several groups.
 
 ### The owner’s own accounts
 
@@ -49,7 +71,7 @@ A person has one role in each instance. Each role can do everything the one abov
 | User | Make, change and share docs. Make groups, and their own API keys, schedules and triggers |
 | Admin | Invite people to the instance and remove them from it. Choose who can open each app in the instance. [Help someone who is stuck](08-everyday-management.md#helping-someone-who-is-stuck) |
 | Instance admin | Make and manage collections, enter secrets, set the limits and settings of the instance, and see its errors |
-| Owner | Everything, in every instance, with one sign-in for [all of their own accounts](#the-owners-own-accounts). Only the owner adds repos, makes and removes instances, removes someone from the whole host, moves people between instances, [switches on mirrors](14-copies-and-mirrors.md#who-can-use-it) for a person, sets up apps, gives them their slugs and instances, and changes the host’s `config.yaml` |
+| Owner | Everything, in every instance, with one sign-in for [all of their own accounts](#the-owners-own-accounts). Only the owner adds repos, makes and removes instances, removes someone from the whole host, moves people between instances, [links](#linked-instances) and [merges](14-copies-and-mirrors.md#merging) instances, [switches on mirrors](14-copies-and-mirrors.md#who-can-use-it) for a person, sets up apps, gives them their slugs and instances, and changes the host’s `config.yaml` |
 
 **Who can manage whom**: these hold on every screen and in the API.
 

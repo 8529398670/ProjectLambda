@@ -23,6 +23,16 @@ An admin makes an invite on the People screen, for their own instance.
 
 A person’s place in an instance can have an end date, for a guest or someone helping for a month. The person and the admins are told 7 days before. On the day, the person’s access to that instance pauses: they cannot open it, and their schedules, triggers, always-on lambdas, API keys, view links and send links there stop. Nothing is deleted or handed over. An admin then picks a later date, which starts all of it again, or [removes the person](07-people-and-permissions.md#removing-a-user).
 
+## The owner’s view of everyone
+
+For the owner, the People screen is one table of all people in all instances, with their instances, roles, groups and last use. It can be searched, and filtered by instance, group, role, app and last use. An admin has the same table for their own instance.
+
+- **Many at once** works on it across instances, with one preview (see [Many at once](#many-at-once)).
+- **Add to another instance**: the owner puts someone who already has a sign-in into one more instance, with a role and groups, and no invite. Their keys there are made the next time their browser is open.
+- **Move to another group** is one change, so nobody is in both groups, or in neither, on the way. It takes the right to manage both.
+- **Rename**: the owner can rename anyone, and an admin those whose role is below theirs. The person is told, and can change it again.
+- **From here** the owner also [moves](14-copies-and-mirrors.md#moving-a-person) and [merges](14-copies-and-mirrors.md#merging) people and groups, and [links instances](07-people-and-permissions.md#linked-instances).
+
 ## A person’s page
 
 The People screen opens a page for each person, with everything about them in that instance:
@@ -132,7 +142,7 @@ An **announcement** is a line of plain text, up to 500 characters, at the top of
 
 ## Many at once
 
-On the People screen, an admin can tick several people, or everyone that a search or filter finds, and do one thing to all of them: change the role, the end date or the limits, add them to a group or take them out, open or close an app to them, or remove them.
+On the People screen, an admin can tick several people, or everyone that a search or filter finds, and do one thing to all of them: change the role, the end date or the limits, add them to a group, take them out or move them to another one, open or close an app to them, or remove them.
 
 - **The same rules apply** as for one person (see [Roles](07-people-and-permissions.md#roles)): limits need an instance admin, and groups are only those the admin may add people to.
 - **A preview first**: it lists who will change, and who will not and why, such as an admin that another admin cannot change.
