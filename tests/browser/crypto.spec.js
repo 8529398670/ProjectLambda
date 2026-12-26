@@ -70,7 +70,7 @@ test( "the shell gives every known answer" , async ( { page } ) => {
 	await opened( page );
 	expect( await page.evaluate( () => Crypt.trouble ) ).toBe( "" );
 	await expect( page.locator( "#crypt-problem" ) ).toBeHidden();
-	expect( known.subkeys.length + known.sealed.length + known.boxes.length + known.signatures.length + known.handshakes.length ).toBe( 46 );
+	expect( known.subkeys.length + known.sealed.length + known.boxes.length + known.signatures.length + known.handshakes.length ).toBe( 56 );
 	expect( await page.evaluate( tryAll , known ) ).toEqual( [] );
 	const labels = await page.evaluate( () => [ Object.keys( Crypt.sealed ) , Object.keys( Crypt.signed ) ] );
 	expect( new Set( labels[ 0 ] ) ).toEqual( new Set( [ ...known.sealed , ...known.boxes ].map( ( line ) => line.label ) ) );

@@ -5,6 +5,7 @@ use jiff::Timestamp;
 use serde::{ Deserialize , Serialize };
 
 use super::device::Device;
+use super::restoring::end_all_of;
 use super::sessions::{ Entry , Way , end_session , still_signed_in };
 use super::{ People , Person , find_owner , read_person };
 use crate::encryption::{ SecretHash , Uuid };
@@ -26,9 +27,12 @@ pub( super ) struct Record {
 	used: bool ,
 	/// The app's own address where it signs in. Without one it is the host's.
 	site: Option<Site> ,
-	/// The owner secret, or the keys of the one app, sealed with a key that only the link
+	/// The person's secret, or the keys of the one app, sealed with a key that only the link
 	/// has. It is gone once the link is used.
 	sealed: Option<String> ,
+	/// The owner's signature, if it brings back somebody who has lost every way in.
+	#[ serde( default ) ]
+	restores: Option<String> ,
 }
 
 /// What a browser that can open docs gives along, so that the link does too.
@@ -45,6 +49,8 @@ pub( super ) struct For {
 	pub made_by: Option<Uuid> ,
 	pub docs: Option<OpensDocs> ,
 	pub site: Option<Site> ,
+	/// As in [`Record`].
+	pub restores: Option<String> ,
 }
 
 /// A new link, as it is shown to the person.
@@ -100,14 +106,15 @@ impl People {
 		site: Option<Site> ,
 	) -> Result<Link> {
 		let ( person , made_by ) = ( from.map( |from| from.person ) , from.map( |from| from.session ) );
-		self.make_link( For { person , made_by , docs , site } )
+		self.make_link( For { person , made_by , docs , site , restores: None } )
 	}
 
 	/// A link that no session made, for someone who is only in a test.
 	#[ cfg( test ) ]
 	pub( super ) fn link_for( &self , person: Uuid ) -> Link {
-		self.make_link( For { person: Some( person ) , made_by: None , docs: None , site: None } )
-			.unwrap()
+		let who =
+			For { person: Some( person ) , made_by: None , docs: None , site: None , restores: None };
+		self.make_link( who ).unwrap()
 	}
 
 	fn make_link( &self , who: For ) -> Result<Link> {
@@ -122,7 +129,7 @@ impl People {
 		who: For ,
 		lasts: Duration ,
 	) -> Result<( Uuid , Link )> {
-		let For { person , made_by , docs , site } = who;
+		let For { person , made_by , docs , site , restores } = who;
 		let credential = match &docs {
 			Some( docs ) => Credential::with_id( HOST_SCOPE , docs.id ) ,
 			None => Credential::new( HOST_SCOPE ) ,
@@ -131,8 +138,8 @@ impl People {
 		let now = ( self.now )();
 		let ends = Timestamp::from_second( ( now + lasts ).as_second() )?;
 		let start = site.as_ref().map_or( &self.settings.address , |site| &site.address ).clone();
-		let record =
-			Record { person , made_by , hash: credential.hash() , ends , used: false , site , sealed };
+		let hash = credential.hash();
+		let record = Record { person , made_by , hash , ends , used: false , site , sealed , restores };
 		if let Some( session ) = made_by {
 			still_signed_in( tx , session )?;
 		}
@@ -195,6 +202,9 @@ impl People {
 			if found.sealed.is_some() {
 				fields.push( ( "opens_docs" , true.into() ) );
 			}
+			if found.restores.is_some() {
+				fields.push( ( "restores" , true.into() ) );
+			}
 			if let Some( site ) = goes_to {
 				fields.push( ( "address" , site.address.as_str().into() ) );
 			}
@@ -214,7 +224,7 @@ impl People {
 		call: &mut Call ,
 	) -> Result<Json> {
 		let credential = Credential::parse_host( text ).ok_or_else( bad_link )?;
-		let ( next , sealed , ( session , cookie ) ) = self.database.update( |tx| {
+		let ( next , sealed , restores , ( session , cookie ) ) = self.database.update( |tx| {
 			let mut found = self.find_link( tx , &credential )?;
 			if found.site.as_ref() != call.site.of_app() {
 				return Err( bad_link().into() );
@@ -233,11 +243,22 @@ impl People {
 			if let Ok( old ) = call.signed_in() {
 				end_session( tx , old.session , Way::Leaves )?;
 			}
+			let restores = found.restores.map( |signature| {
+				let ends = u64::try_from( found.ends.as_second() ).unwrap_or_default();
+				Json::object( [
+					( "person" , id.into() ) ,
+					( "signature" , signature.into() ) ,
+					( "ends" , ends.into() ) ,
+				] )
+			} );
+			if restores.is_some() {
+				end_all_of( tx , id )?;
+			}
 			let entry = Entry { device: device.cloned() , ..Entry::new( id , call ) };
 			let made = self.new_session( tx , entry )?;
 			#[ cfg( feature = "portal" ) ]
 			crate::portal::signed_in( tx , credential.id , made.0 )?;
-			Ok( ( if person.setup_done { "/" } else { "/_host/setup" } , sealed , made ) )
+			Ok( ( if person.setup_done { "/" } else { "/_host/setup" } , sealed , restores , made ) )
 		} )?;
 		call.set_cookie = Some( cookie );
 		let mut fields = vec![ ( "next" , next.into() ) ];
@@ -250,6 +271,10 @@ impl People {
 		if let Some( sealed ) = sealed {
 			fields.push( ( name , sealed.into() ) );
 		}
+		if let Some( restores ) = restores {
+			self.end_page_keys()?;
+			fields.push( ( "restores" , restores ) );
+		}
 		Ok( Json::object( fields ) )
 	}
 }
@@ -260,10 +285,10 @@ pub( super ) fn end_links_of( tx: &WriteTx , session: Uuid ) -> Result<()> {
 	end_links( tx , |link| link.made_by == Some( session ) )
 }
 
-/// Ends the links that open docs, because what is sealed in them is not the newest any
-/// more.
-pub( super ) fn end_links_with_docs( tx: &WriteTx ) -> Result<()> {
-	end_links( tx , |link| link.sealed.is_some() )
+/// Ends the links of a person that open docs, because what is sealed in them is not the newest
+/// any more.
+pub( super ) fn end_links_with_docs( tx: &WriteTx , person: Uuid ) -> Result<()> {
+	end_links( tx , |link| link.sealed.is_some() && link.person == Some( person ) )
 }
 
 /// Ends the links for some addresses.

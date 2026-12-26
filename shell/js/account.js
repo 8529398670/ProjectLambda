@@ -8,6 +8,7 @@ const Account = {
 		document.getElementById( "device-button" ).addEventListener( "click" , ( event ) => Screen.busy( event.target , () => this.makeLink( event.target ) ) );
 		document.getElementById( "device-copy" ).addEventListener( "click" , ( event ) => Screen.copy( event.target , link.value , link ) );
 		Devices.start();
+		document.getElementById( "account-recovery-button" ).addEventListener( "click" , () => Devices.replaceRecovery() );
 		// What is shown is for the choice before.
 		document.getElementById( "device-opens" ).addEventListener( "change" , () => { document.getElementById( "device-result" ).hidden = true; } );
 		link.addEventListener( "focus" , () => link.select() );
@@ -66,6 +67,7 @@ const Account = {
 	showOwner() {
 		document.getElementById( "account-closed" ).hidden = Owner.isOpen;
 		if ( !Owner.isOpen ) SignIn.showWays( "ways-account" );
+		document.getElementById( "account-recovery" ).hidden = !Owner.isOpen || Owner.hasRecovery();
 		const passkey = document.getElementById( "account-passkey" );
 		if ( passkey.hidden && Owner.isOpen && Passkey.isPossible() ) {
 			Passkey.show( document.getElementById( "passkey-account" ) , () => Devices.show() );

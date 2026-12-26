@@ -3,11 +3,20 @@
 import { spawn } from "node:child_process";
 import { copyFile , cp , mkdir , readdir , readFile , rm , writeFile } from "node:fs/promises";
 import path from "node:path";
+import { Client } from "./client.js";
 import { expect , frameOf , holdersOf , isOpen , signIn , test as base } from "./fixtures.js";
 import { MAIN , TEST , TestHost } from "./host.js";
 import { root , run , sender } from "./sender.js";
 
 const program = path.join( root , "target/debug/host" );
+
+const lone = base.extend( {
+	alone: async ( {} , use ) => {
+		const host = await TestHost.start();
+		await use( host );
+		await host.stop();
+	},
+} );
 
 const test = base.extend( {
 	named: async ( {} , use ) => {
@@ -131,6 +140,56 @@ test( "a browser that knew more asks once, and then works" , async ( { page , br
 	await other.goto( `${TEST}/` );
 	expect( await read( await frameOf( other ) , "milk" ) ).toBe( "Soy milk" );
 	await fresh.close();
+} );
+
+lone( "somebody else gets back in with the keys they have now, and not with those from before" , async ( { alone } ) => {
+	lone.slow();
+	const { client } = alone;
+	const start = () => Client.open( alone.address , `http://127.0.0.1:${alone.port}` );
+	const join = async ( name ) => {
+		const { items: [ { id } ] } = await client.send( "accounts.list" );
+		const parts = new URLSearchParams( ( await client.Letting.invite( id ) ).link.split( "#" )[ 1 ] );
+		const one = await start();
+		await one.Joining.ask( Object.fromEntries( parts ) );
+		await one.Joining.join( name );
+		return one;
+	};
+	const newKey = async ( one , fill ) => {
+		const key = new Uint8Array( 32 ).fill( fill );
+		await one.Owner.replaceRecovery( key.slice() );
+		return key;
+	};
+	const send = await sender( alone );
+	await mkdir( path.join( alone.folder , "drive" ) );
+	const alex = await join( "Alex" );
+	const old = await newKey( alex , 1 );
+	const doc = async ( one , verb , input ) => one.doc( await one.page( "/test" ) , verb , { collection: "cards" , ...input } );
+	await doc( alex , "docs.create" , { id: "of-alex" , data: { title: "Before" } } );
+	await send();
+
+	// All of this is later than the backup of the docs. New keys go to the backup at once.
+	const kept = await newKey( alex , 2 );
+	await alex.Owner.renew( undefined , [] , true );
+	const bo = await join( "Bo" );
+	const ofBo = await newKey( bo , 3 );
+	expect( await client.Letting.vouch() ).toEqual( [] );
+	await send();
+	// It also looks at every list and every signature.
+	await restore( alone );
+
+	const back = async ( key ) => {
+		const one = await start();
+		await one.recover( key );
+		one.Connection.end( one.Connection.current );
+		one.Transport.csrf = ( await one.send( "session.me" ) ).csrf;
+		return one;
+	};
+	const again = await back( kept );
+	expect( ( await doc( again , "docs.get" , { id: "of-alex" } ) ).data.title ).toBe( "Before" );
+	await doc( again , "docs.set" , { id: "of-alex" , fields: { title: "After" } } );
+	await expect( back( old ) ).rejects.toMatchObject( { code: "not_found" } );
+	// Who came later than the backup has to be invited again.
+	await expect( back( ofBo ) ).rejects.toMatchObject( { code: "not_found" } );
 } );
 
 base( "another machine tests the backup and tells the host" , async ( { owner , host } ) => {

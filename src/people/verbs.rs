@@ -9,7 +9,7 @@ use super::links::OpensDocs;
 use super::sessions::Ends;
 use crate::json::Json;
 use crate::names;
-use crate::owner::{ Change , read_id };
+use crate::owner::{ Change , Whose , read_id };
 use crate::wire::{ Call , Failure , Input , Kind , Registry , Verb };
 
 impl People {
@@ -24,7 +24,7 @@ impl People {
 			changes ,
 			before_setup ,
 		};
-		let verbs: [ ( Verb , Do ); 20 ] = [
+		let verbs: [ ( Verb , Do ); 28 ] = [
 			( session( "accounts.last" , true , false ) , |people , call , input| {
 				people.note_account( call , input )?;
 				Ok( Json::Null )
@@ -52,6 +52,16 @@ impl People {
 			( anyone( "holders.sign_in" , true ) , |people , call , input| {
 				people.sign_in_with_holder( input , call )
 			} ) ,
+			( anyone( "invites.join" , true ) , |people , call , input| people.join( call , input ) ) ,
+			( anyone( "invites.look" , false ) , |people , call , input| {
+				people.look_at_invite( call , input )
+			} ) ,
+			( session( "invites.make" , true , false ) , |people , call , input| {
+				people.make_invite( call , input )
+			} ) ,
+			( session( "invites.waiting" , false , false ) , |people , call , _| {
+				people.waiting( call.signed_in()? )
+			} ) ,
 			( anyone( "links.look" , false ) , |people , call , input| {
 				people.look( input.text( "link" )? , call )
 			} ) ,
@@ -61,15 +71,16 @@ impl People {
 			( session( "look.save" , true , false ) , |people , call , input| {
 				people.save_look( call , input )
 			} ) ,
+			( session( "owner.publish" , true , false ) , |people , call , input| {
+				people.check_owner( call )?;
+				people.publish_owner( call.signed_in()? , input )?;
+				Ok( Json::Null )
+			} ) ,
 			( session( "owner.read" , false , true ) , |people , call , input| {
 				people.read_owner( call , input.optional_number( "from" )? )
 			} ) ,
 			( session( "owner.save" , true , false ) , |people , call , input| {
-				// Before anything that was sent is looked at.
-				if !people.is_owner( call.signed_in()?.person )? {
-					return Err( not_the_owner().into() );
-				}
-				people.change_owner( call.signed_in()? , Change::read( input )? )?;
+				people.change_list( call.signed_in()? , input )?;
 				Ok( Json::Null )
 			} ) ,
 			( anyone( "passes.use" , true ) , |people , call , input| people.use_pass( input , call ) ) ,
@@ -82,6 +93,18 @@ impl People {
 				} ,
 				|people , call , _| people.me_in_instance( call ) ,
 			) ,
+			( session( "person.vouch" , true , false ) , |people , call , input| {
+				people.vouch( call.signed_in()? , input )?;
+				Ok( Json::Null )
+			} ) ,
+			( session( "restores.make" , true , false ) , |people , call , input| {
+				people.check_owner( call )?;
+				people.make_restore( call.signed_in()? , input )
+			} ) ,
+			( session( "restores.read" , false , false ) , |people , call , input| {
+				people.check_owner( call )?;
+				people.read_restore( input )
+			} ) ,
 			( session( "session.me" , false , true ) , |people , call , _| people.me( call ) ) ,
 			( session( "session.new_link" , true , false ) , |people , call , input| {
 				let docs = OpensDocs::read( input )?;
@@ -95,8 +118,9 @@ impl People {
 				let name = read_name( input , "name" )?;
 				let instance = read_name( input , "instance" )?;
 				let owner = input.value( "owner" ).map( |_| input.object( "owner" ) ).transpose()?;
-				let owner =
-					owner.map( |owner| Change::read( &owner.clone().into() ) ).transpose()?;
+				let owner = owner
+					.map( |owner| Change::read( &owner.clone().into() , Whose::Owner ) )
+					.transpose()?;
 				people.finish_setup( call.signed_in()?.person , &name , &instance , owner )?;
 				Ok( Json::Null )
 			} ) ,
@@ -110,6 +134,9 @@ impl People {
 			registry.add( verb , move |call , input| {
 				let about = if verb.name == "devices.end" && input.value( "id" ).is_some() {
 					people.name_of_device( read_id( input )? )?
+				} else if [ "person.vouch" , "restores.make" ].contains( &verb.name ) {
+					people
+						.name_of_person( input.optional_text( "person" )?.unwrap_or_default() )?
 				} else if verb.name == "accounts.make" {
 					// Without one the verb itself says what is wrong.
 					input.optional_text( "name" )?.unwrap_or_default().to_owned()
@@ -124,11 +151,25 @@ impl People {
 	}
 }
 
+impl People {
+	/// Before anything that was sent is looked at.
+	fn check_owner( &self , call: &Call ) -> Result<()> {
+		if self.is_owner( call.signed_in()?.person )? {
+			Ok( () )
+		} else {
+			Err( not_the_owner().into() )
+		}
+	}
+}
+
 /// What goes in the activity log. Every new session is in it by itself.
-pub( crate ) const NOTED: [ &str; 6 ] = [
+pub( crate ) const NOTED: [ &str; 9 ] = [
 	"accounts.make" ,
 	"devices.end" ,
+	"invites.make" ,
 	"owner.save" ,
+	"person.vouch" ,
+	"restores.make" ,
 	"session.new_link" ,
 	"session.sign_out" ,
 	"setup.finish" ,

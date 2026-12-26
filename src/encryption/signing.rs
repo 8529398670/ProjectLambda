@@ -101,6 +101,33 @@ impl Statement {
 		Self::of( "owner.list" , &[ text.as_bytes() ] )
 	}
 
+	/// The same for somebody who is not the owner.
+	#[ must_use ]
+	pub fn person_list( text: &str ) -> Self {
+		Self::of( "person.list" , &[ text.as_bytes() ] )
+	}
+
+	/// The key that others seal their secrets to for the owner, as the exact text.
+	#[ must_use ]
+	pub fn owner_recovery( text: &str ) -> Self {
+		Self::of( "owner.recovery" , &[ text.as_bytes() ] )
+	}
+
+	/// That the owner made a link which brings a person's secret back, with the hash of what
+	/// is sealed in it, and until when it works, in seconds.
+	#[ must_use ]
+	pub fn person_restore( person: Uuid , link: Uuid , sealed: &[ u8 ] , ends: u64 ) -> Self {
+		let parts: [ &[ u8 ]; 4 ] =
+			[ person.as_bytes() , link.as_bytes() , &hash( sealed ) , &ends.to_be_bytes() ];
+		Self::of( "person.restore" , &parts )
+	}
+
+	/// That an account knows whose list started with the text that has this hash.
+	#[ must_use ]
+	pub fn person_voucher( person: Uuid , first: &[ u8; 32 ] ) -> Self {
+		Self::of( "person.voucher" , &[ person.as_bytes() , first ] )
+	}
+
 	/// The public keys of an account, as the exact text.
 	#[ must_use ]
 	pub fn account_public( text: &str ) -> Self {

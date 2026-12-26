@@ -262,12 +262,21 @@ sign_in:
   body: Press the button to sign in on this device.
   body_setup: Press the button to sign in and set up your host.
   body_recovery: Press the button to sign in on this device with the recovery key.
+  body_restores: The owner of this host brings you back in with this link. Press the button to open your docs on this device. All your other devices, passkeys and your recovery key end.
   closed: This link signs you in, but it does not open your docs. A passkey, the recovery key or a link from a device that opens them does.
   switch: You are signed in as {name} here. Signing in ends that on this device.
   button: Sign in
   bad_link: This link does not work any more. A link works once and only for a short time, so ask for a new one.
   recovery_mistake: There is a mistake in this recovery key. It has 14 groups of 4 letters and numbers. Compare each one with the paper.
   unknown_holder: This host does not know that passkey or recovery key.
+
+join:
+  heading: "Join {instance}"
+  body: This link gives you an account of your own here.
+  body_by: "{name} invites you. This link gives you an account of your own here."
+  switch: You are signed in as {name} here. Joining makes another person and ends that on this device.
+  button: Join
+  bad_link: This invite does not work any more. It works once and for 7 days, so ask for a new one.
 
 setup:
   heading: Set up your host
@@ -285,16 +294,20 @@ setup:
 recovery:
   heading: Save your recovery key
   body: It opens everything if you lose your devices. Print it or save it where only you can get to it, and not only on this device.
-  paper: This recovery key signs in to the host at the address below and opens everything in it. Scan the code, or type the key. Keep it where only the owner can get to it.
+  paper: This recovery key signs in to the host at the address below and opens everything in it. Scan the code, or type the key. Keep it where nobody else can get to it.
   name: Recovery key
   qr: QR code of the recovery key
   print: Print
   save: Save as a file
   warning: If you lose every device, every passkey and this key, nobody can open your docs again, and you start empty.
+  warning_person: If you lose every device, every passkey and this key, only the owner of this host can bring you back to your docs.
   saved: I have saved it
   starts_over: The host starts over with a new recovery key, because the old ways in are lost. Your apps and settings are still here. Docs that only the old keys open are in the trash.
   replaces: The old recovery key works until you press the button below. After that only this one does.
   keep: Keep the old one
+  none_heading: You have no recovery key
+  none_body: With one on paper, you get back in and open your docs even if you lose all your devices.
+  none_button: Make a recovery key
 
 passkey:
   heading: Add a passkey
@@ -359,6 +372,7 @@ home:
   not_found: Nothing was found.
   closed: This device cannot open your docs yet.
   closed_link: Open them
+  wrong_keys: "The keys of {names} are not the ones that they made with your invite. Someone may have changed this host, so do not share anything with them, and ask them."
 
 ask:
   mode_heading: Can the host read this?
@@ -512,6 +526,8 @@ activity:
   did_go_back: Went back to a version
   did_import: Began an import
   did_imports_take: Took in an import
+  did_invite: Made an invite
+  did_invites_make: Made an invite
   did_instances_make: Made an instance
   did_instances_remove: Removed an instance
   did_instances_rename: Renamed an instance
@@ -521,6 +537,8 @@ activity:
   did_owner_link: Made a sign-in link for the owner
   did_owner_link_sign_out: Signed out every device, and made a sign-in link for the owner
   did_owner_save: Changed who can open the docs
+  did_person_vouch: Confirmed the keys of somebody new
+  did_restores_make: Made a link that brings somebody back
   did_releases_build: Built a lambda
   did_releases_follow: Lets it take new versions
   did_releases_go_back: Went back to a version
@@ -826,6 +844,7 @@ errors:
   other_host: This is not the host that this browser knows, so nothing private was sent to it. Ask the owner for a new sign-in link.
   host_moved: The host has another key than this passkey or recovery key knows. If you gave it a new secret.key, sign in with a link from host owner-link first, and then use this.
   owner_wrong: The host's list of your devices is not right, so this device does not trust it. Someone may have changed the host.
+  no_restore: This person's browser has not sealed anything for you yet, so you cannot bring their docs back.
   passkey_not_used: The passkey was not used. Try again when you are ready.
   passkey_cannot: This passkey cannot open docs. Use another one, the recovery key or a link.
   unreachable: The host did not answer properly. Try again in a moment.

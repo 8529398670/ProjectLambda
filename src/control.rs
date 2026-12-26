@@ -38,6 +38,7 @@ const SOCKET: &str = "host.sock";
 const LONGEST_PATH: usize = 103;
 const OWNER_LINK: &str = "owner-link";
 const OWNER_LINK_SIGN_OUT: &str = "owner-link-sign-out";
+const INVITE: &str = "invite";
 const START_OVER: &str = "start-over";
 const START_OVER_BACK: &str = "start-over-back";
 const ADD_APP: &str = "add-app";
@@ -86,6 +87,11 @@ pub enum Command {
 	/// A sign-in link for the owner. It can also end every session.
 	OwnerLink {
 		signs_out: bool ,
+	} ,
+	/// A link that gives somebody new an account in an instance.
+	Invite {
+		instance: String ,
+		role: Option<String> ,
 	} ,
 	/// Set the owner list aside, or put the other one back.
 	StartOver {
@@ -275,6 +281,10 @@ fn answer(
 	let command = match ( name , Json::parse( rest.as_bytes() ) ) {
 		( OWNER_LINK , _ ) if rest.is_empty() => Command::OwnerLink { signs_out: false } ,
 		( OWNER_LINK_SIGN_OUT , _ ) if rest.is_empty() => Command::OwnerLink { signs_out: true } ,
+		( INVITE , Ok( Json::Object( mut what ) ) ) => match taken( &mut what , "instance" ) {
+			Some( instance ) => Command::Invite { instance , role: taken( &mut what , "role" ) } ,
+			None => return Ok( () ) ,
+		} ,
 		( START_OVER , _ ) if rest.is_empty() => Command::StartOver { is_back: false } ,
 		( START_OVER_BACK , _ ) if rest.is_empty() => Command::StartOver { is_back: true } ,
 		( ADD_APP , Ok( Json::Text( file ) ) ) => Command::AddApp( file ) ,
@@ -453,6 +463,18 @@ pub fn owner_link( folder: &Path , signs_out: bool ) -> Result<Link> {
 	let Json::Object( made ) = ask( folder , line , PATIENCE )? else {
 		bail!( "the host could not make a link. Its log says why" );
 	};
+	Ok( Link { address: text( &made , "link" )? , ends: text( &made , "expires_at" )?.parse()? } )
+}
+
+/// Asks the running host for a link that gives somebody new an account in an instance.
+///
+/// # Errors
+///
+/// If the host is not running, or with why there can be none.
+pub fn invite( folder: &Path , instance: &str , role: Option<&str> ) -> Result<Link> {
+	let what =
+		Json::object( [ ( "instance" , instance.into() ) , ( "role" , role.map( str::to_owned ).into() ) ] );
+	let made = ask_for( folder , &format!( "{INVITE} {what}" ) )?;
 	Ok( Link { address: text( &made , "link" )? , ends: text( &made , "expires_at" )?.parse()? } )
 }
 
@@ -1003,6 +1025,13 @@ mod tests {
 		let control = listen( &folder , move |command| match command {
 			_ if fails.load( Ordering::Acquire ) => Err( anyhow!( "private" ) ) ,
 			Command::OwnerLink { .. } => Ok( made.clone().into() ) ,
+			Command::Invite { instance , role } => {
+				if instance == "none" {
+					return Ok( Json::object( [ ( "problem" , "there is none".into() ) ] ) );
+				}
+				let address = format!( "{instance} {role:?}" );
+				Ok( Link { address , ends: made.ends }.into() )
+			}
 			#[ cfg( feature = "portal" ) ]
 			Command::PortalConnect { days , lets_in } => {
 				Ok( Json::object( [ ( "key" , format!( "{days} {lets_in}" ).into() ) ] ) )
@@ -1108,6 +1137,10 @@ mod tests {
 		.unwrap();
 		assert_eq!( ( mode( &folder ) , mode( &folder.join( SOCKET ) ) ) , ( 0o700 , 0o600 ) );
 		assert_eq!( owner_link( &folder , false ).unwrap() , want );
+		assert_eq!( invite( &folder , "Lab" , None ).unwrap().address , "Lab None" );
+		let asked = invite( &folder , "The Lab" , Some( "viewer" ) ).unwrap();
+		assert_eq!( asked.address , "The Lab Some(\"viewer\")" );
+		assert!( invite( &folder , "none" , None ).unwrap_err().to_string().contains( "none" ) );
 		// A file with several lines is still one line on the socket.
 		let file = "name: Todo\npages:\n  /: \"a\"\n";
 		let added = add_app( &folder , file ).unwrap();

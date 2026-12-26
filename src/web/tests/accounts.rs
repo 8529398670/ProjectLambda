@@ -316,7 +316,22 @@ fn every_verb_with_the_ids_of_someone_else() {
 	}
 
 	for ( verb , input , code ) in [
-		( "owner.read" , json!( { "from": 1 } ) , "not_allowed" ) ,
+		// Everybody gets their own list, and what is private below is not in it.
+		( "owner.read" , json!( { "from": 1 } ) , "" ) ,
+		( "owner.publish" , json!( { "text": "{}" , "signature": "AAAA" } ) , "not_allowed" ) ,
+		( "restores.read" , json!( { "person": doc } ) , "not_allowed" ) ,
+		( "restores.make" , json!( { "person": doc } ) , "not_allowed" ) ,
+		( "invites.waiting" , json!( {} ) , "" ) ,
+		(
+			"person.vouch" ,
+			json!( { "person": doc , "account": account , "number": 1 , "signature": "AAAA" } ) ,
+			"not_found" ,
+		) ,
+		(
+			"invites.make" ,
+			json!( { "id": doc , "account": account , "number": 1 , "key": "AAAA" } ) ,
+			"not_found" ,
+		) ,
 		( "devices.end" , json!( { "id": session } ) , "not_found" ) ,
 		( "session.new_app_link" , json!( { "address": HOME } ) , "not_found" ) ,
 		( "session.new_pass" , json!( { "address": HOME , "sign": sign } ) , "not_found" ) ,

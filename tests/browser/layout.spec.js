@@ -210,6 +210,41 @@ for ( const [ name , { touch , ...viewport } ] of Object.entries( SIZES ) ) {
 			await check( "ask-text" );
 		} );
 
+		test( "the screens of joining fit" , async ( { owner , browser , host } , info ) => {
+			await owner.goto( "/" );
+			await owner.waitForFunction( () => Owner.isOpen );
+			const context = await browser.newContext( { viewport , hasTouch: touch } );
+			const page = await context.newPage();
+			const check = checkOf( page , info , touch );
+			await page.goto( await host.command( "invite" , "home" ) );
+			await page.locator( "#join-name" ).waitFor();
+			await page.evaluate( ( name ) => {
+				document.getElementById( "join-heading" ).textContent = Text.get( "join.heading" , { instance: name } );
+				document.getElementById( "join-body" ).textContent = Text.get( "join.body_by" , { name } );
+				const other = document.getElementById( "join-switch" );
+				other.textContent = Text.get( "join.switch" , { name } );
+				other.hidden = false;
+			} , LONG );
+			await check( "join" );
+			await page.locator( "#join-name" ).fill( "Alex" );
+			await page.locator( "#join-form button" ).click();
+			await page.locator( "#recovery-later" ).waitFor();
+			await check( "join-recovery" );
+			await page.locator( "#recovery-later" ).click();
+			await page.locator( "#passkey-later" ).click();
+			await page.locator( ".shell-app" ).first().waitFor();
+			await page.evaluate( ( name ) => {
+				const line = document.getElementById( "home-wrong" );
+				line.textContent = Text.get( "home.wrong_keys" , { names: name } );
+				line.hidden = false;
+			} , LONG );
+			await check( "home-wrong" );
+			await page.goto( `${host.address}/_host/account` );
+			await page.locator( "#account-recovery" ).waitFor();
+			await check( "account-no-recovery" );
+			await context.close();
+		} );
+
 		test( "the screens of the owner key fit" , async ( { page , browser , fresh } , info ) => {
 			const check = checkOf( page , info , touch );
 			await startSetup( page , fresh );

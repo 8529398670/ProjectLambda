@@ -14,7 +14,9 @@
       "holder": null,
       "holders": [],
       "versions": [],
-      "accounts": []
+      "accounts": [],
+      "owner_texts": [],
+      "wraps": []
     }
   }
 }

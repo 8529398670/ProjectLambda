@@ -30,6 +30,7 @@
 	<script src="/_host/shell/js/ask.js" defer></script>
 	<script src="/_host/shell/js/qr.js" defer></script>
 	<script src="/_host/shell/js/owner.js" defer></script>
+	<script src="/_host/shell/js/owner_key.js" defer></script>
 	<script src="/_host/shell/js/keys.js" defer></script>
 	<script src="/_host/shell/js/app_keys.js" defer></script>
 	<script src="/_host/shell/js/pass.js" defer></script>
@@ -42,6 +43,7 @@
 	<script src="/_host/shell/js/passkey.js" defer></script>
 	<script src="/_host/shell/js/sign_in.js" defer></script>
 	<script src="/_host/shell/js/setup.js" defer></script>
+	<script src="/_host/shell/js/joining.js" defer></script>
 	<script src="/_host/shell/js/devices.js" defer></script>
 	<script src="/_host/shell/js/account.js" defer></script>
 	<script src="/_host/shell/js/build.js" defer></script>
@@ -144,6 +146,23 @@
 			</div>
 		</section>
 
+		<section id="screen-join" class="card" hidden>
+			<div class="card-body">
+				<div class="shell-mark"><i class="bi bi-person-plus" aria-hidden="true"></i></div>
+				<h1 id="join-heading" class="h4"></h1>
+				<p id="join-body"></p>
+				<p id="join-switch" class="alert alert-warning" hidden></p>
+				<form id="join-form" autocomplete="off">
+					<host-field>
+						<label data-i18n="setup.name_label"></label>
+						<input id="join-name" type="text" maxlength="80" autocomplete="name" required>
+						<div data-help data-i18n="setup.name_help"></div>
+					</host-field>
+					<button type="submit" class="btn btn-primary w-100" data-i18n="join.button"></button>
+				</form>
+			</div>
+		</section>
+
 		<section id="screen-setup" class="card" hidden>
 			<div class="card-body">
 				<div class="shell-mark"><i class="bi bi-stars" aria-hidden="true"></i></div>
@@ -191,10 +210,11 @@
 					<button id="recovery-copy" type="button" class="btn btn-outline-secondary" data-i18n="account.copy"></button>
 					<button id="recovery-save" type="button" class="btn btn-outline-secondary" data-i18n="recovery.save"></button>
 				</div>
-				<p class="alert alert-warning" data-i18n="recovery.warning"></p>
+				<p id="recovery-warning" class="alert alert-warning"></p>
 				<p id="recovery-replaces" data-i18n="recovery.replaces" hidden></p>
 				<button id="recovery-saved" type="button" class="btn btn-primary w-100" data-i18n="recovery.saved"></button>
 				<button id="recovery-keep" type="button" class="btn btn-link w-100 mt-2" data-i18n="recovery.keep" hidden></button>
+				<button id="recovery-later" type="button" class="btn btn-link w-100 mt-2" data-i18n="passkey.later" hidden></button>
 			</div>
 		</section>
 
@@ -224,6 +244,7 @@
 				<p data-i18n="home.closed"></p>
 				<a href="/_host/account" class="btn btn-primary" data-i18n="home.closed_link"></a>
 			</div>
+			<p id="home-wrong" class="alert alert-danger" hidden></p>
 			<div id="home-tools" class="shell-tools" hidden>
 				<form id="home-search" role="search">
 					<input id="home-words" class="form-control" type="search" autocomplete="off">
@@ -286,6 +307,13 @@
 						<select id="device-opens"></select>
 					</host-field>
 					<button id="device-button" type="button" class="btn btn-primary" data-i18n="account.device_button"></button>
+				</div>
+			</div>
+			<div id="account-recovery" class="card" hidden>
+				<div class="card-body">
+					<h2 class="h5" data-i18n="recovery.none_heading"></h2>
+					<p data-i18n="recovery.none_body"></p>
+					<button id="account-recovery-button" type="button" class="btn btn-primary" data-i18n="recovery.none_button"></button>
 				</div>
 			</div>
 			<div id="account-passkey" class="card" hidden>

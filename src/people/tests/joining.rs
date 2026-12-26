@@ -1,0 +1,401 @@
+//! Invites, the lists of everybody who is not the owner, and links that bring somebody back.
+
+use super::holders::{ Keys , Owner , SEALED , account , text_of };
+use super::*;
+use crate::encryption::{ SignKey , Statement , hash_text };
+use crate::store::{
+	ACCOUNT_PUBLIC , INVITES , PERSON_HOLDERS , PERSON_LISTS , PERSON_RECOVERY , SESSIONS , VOUCHERS ,
+};
+
+const NOTHING: Option<&str> = None;
+
+/// The owner's text about a key.
+fn owner_text( number: u64 , previous: Option<&str> , key: &SignKey , signer: &SignKey ) -> Value {
+	let text = json!( {
+		"number": number ,
+		"previous": previous ,
+		"sign": text_of( key.public().as_bytes() ) ,
+		"box": Keys::new( "device" ).device()[ "box" ] ,
+	} );
+	let text = text.to_string();
+	let signature = text_of( &signer.sign( &Statement::owner_recovery( &text ) ) );
+	json!( { "text": text , "signature": signature } )
+}
+
+fn hash_of( text: &Value ) -> String {
+	hash_text( text[ "text" ].as_str().unwrap() )
+}
+
+/// Signs a list that is not the owner's.
+fn signed( key: &SignKey , list: &Value , holders: &Value , accounts: &Value ) -> Value {
+	let text = list.to_string();
+	let signature = text_of( &key.sign( &Statement::person_list( &text ) ) );
+	json!( { "list": text , "signature": signature , "holders": holders , "accounts": accounts } )
+}
+
+/// Somebody who is not the owner, in one browser.
+struct Somebody {
+	browser: Browser ,
+	key: SignKey ,
+	person: String ,
+	account: String ,
+	device: Keys ,
+	list: Value ,
+}
+
+impl Somebody {
+	/// What a browser sends to join, before it is sent.
+	fn prepare( invite: &str , owner: &str ) -> ( Self , Value ) {
+		let ( key , device ) = ( SignKey::random() , Keys::new( "device" ) );
+		let ( person , account_id ) = ( Uuid::random().to_string() , Uuid::random().to_string() );
+		let list = json!( {
+			"person": person ,
+			"owner": { "number": 1 , "hash": owner } ,
+			"number": 1 ,
+			"previous": null ,
+			"key_number": 1 ,
+			"sign": text_of( key.public().as_bytes() ) ,
+			"holders": [ device.line() ] ,
+		} );
+		let accounts = json!( [ account( &key , &account_id , 1 ) ] );
+		let mut input = signed( &key , &list , &json!( [ device.record() ] ) , &accounts );
+		input[ "invite" ] = invite.into();
+		input[ "name" ] = "Alex".into();
+		input[ "person" ] = person.as_str().into();
+		input[ "session" ] = device.id.as_str().into();
+		input[ "device" ] = device.device();
+		input[ "wrap" ] = json!( { "number": 1 , "owner": 1 , "key": SEALED } );
+		input[ "proof" ] = SEALED.into();
+		let browser = Browser::default();
+		( Self { browser , key , person , account: account_id , device , list } , input )
+	}
+
+	fn join( host: &Host , invite: &str , owner: &str ) -> Self {
+		let ( mut one , input ) = Self::prepare( invite , owner );
+		one.browser.send( host , "invites.join" , &input ).unwrap();
+		one.browser.start( host );
+		one
+	}
+
+	fn next( &self , holders: &[ &Keys ] ) -> Value {
+		let mut list = self.list.clone();
+		list[ "number" ] = ( list[ "number" ].as_u64().unwrap() + 1 ).into();
+		list[ "previous" ] = hash_text( &self.list.to_string() ).into();
+		list[ "holders" ] = holders.iter().map( |keys| keys.line() ).collect();
+		list
+	}
+
+	fn save( &mut self , host: &Host , input: &Value ) -> String {
+		code( self.browser.send( host , "owner.save" , input ) )
+	}
+}
+
+/// A host whose owner has said which key is theirs.
+fn with_owner( host: &Host ) -> ( Owner , String ) {
+	let mut owner = Owner::set_up( host );
+	let text = owner_text( 1 , None , &owner.key , &owner.key );
+	owner.browser.send( host , "owner.publish" , &text ).unwrap();
+	( owner , hash_of( &text ) )
+}
+
+fn invite_in( address: &str ) -> &str {
+	address.split_once( "/_host/join#invite=" ).unwrap().1.split_once( "&host=" ).unwrap().0
+}
+
+/// Makes an invite as a screen does.
+fn invite( host: &Host , from: &mut Browser , account: &str , role: &str ) -> Result<String , Failure> {
+	let input = json!( {
+		"id": Uuid::random().to_string() ,
+		"account": account ,
+		"role": role ,
+		"number": 1 ,
+		"key": SEALED ,
+	} );
+	let made = from.send( host , "invites.make" , &input )?;
+	Ok( invite_in( made[ "link" ].as_str().unwrap() ).to_owned() )
+}
+
+fn account_of( host: &Host , device: &Keys ) -> String {
+	let person = host.people.person_of( device.id.parse().unwrap() ).unwrap().unwrap();
+	host.people.accounts_of( person ).unwrap()[ 0 ].id.to_string()
+}
+
+#[ test ]
+fn an_invite_makes_one_person_with_keys() {
+	let folder = TempDir::new().unwrap();
+	let host = Host::open( &folder );
+	let mut owner = Owner::set_up( &host );
+	let refused = |instance: &str , role| {
+		host.people.invite( instance , role ).unwrap_err().downcast::<Failure>().unwrap().code
+	};
+	// New people need to know the owner's key first.
+	assert_eq!( refused( "home" , NOTHING ) , "not_allowed" );
+	let text = owner_text( 1 , None , &owner.key , &owner.key );
+	owner.browser.send( &host , "owner.publish" , &text ).unwrap();
+	owner.browser.send( &host , "owner.publish" , &text ).unwrap();
+	assert_eq!( refused( "elsewhere" , NOTHING ) , "not_found" );
+	for role in [ "owner" , "root" , "" ] {
+		assert_eq!( refused( "home" , Some( role ) ) , "bad_input" , "{role}" );
+	}
+	let hash = hash_of( &text );
+	let link = host.people.invite( "Home" , Some( "viewer" ) ).unwrap().address;
+	assert!( link.ends_with( &format!( "&owner={hash}" ) ) , "{link}" );
+	let link = invite_in( &link );
+
+	let looks = |link: &str| once( &host , "invites.look" , &json!( { "invite": link } ) );
+	let shown = looks( link ).unwrap();
+	assert_eq!( ( &shown[ "instance" ] , &shown[ "by" ] ) , ( &json!( "Home" ) , &Value::Null ) );
+	assert_eq!( shown[ "owner_texts" ][ 0 ][ "text" ] , text[ "text" ] );
+
+	// Nothing of a request that is not right is left behind.
+	let before = [ PEOPLE , ACCOUNTS , SESSIONS , PERSON_LISTS , VOUCHERS ].map( |one| host.count( one ) );
+	let ( _ , good ) = Somebody::prepare( link , &hash );
+	let ( _ , other ) = Somebody::prepare( link , &hash );
+	let mut bad = Vec::new();
+	let mut change = |want , name: &str , value: Value| {
+		let mut input = good.clone();
+		input[ name ] = value;
+		bad.push( ( want , name.to_owned() , input ) );
+	};
+	change( "not_found" , "invite" , "wrong".into() );
+	change( "bad_input" , "name" , " ".into() );
+	change( "bad_input" , "person" , other[ "person" ].clone() );
+	change( "bad_input" , "session" , other[ "session" ].clone() );
+	change( "bad_input" , "accounts" , json!( [] ) );
+	change( "bad_signature" , "signature" , other[ "signature" ].clone() );
+	change( "changed" , "wrap" , json!( { "number": 1 , "owner": 2 , "key": SEALED } ) );
+	change( "bad_input" , "wrap" , json!( { "number": 1 , "owner": 1 , "key": "?" } ) );
+	bad.push( ( "changed" , "owner".to_owned() , Somebody::prepare( link , &hash_text( "" ) ).1 ) );
+	for ( want , name , input ) in bad {
+		assert_eq!( code( once( &host , "invites.join" , &input ) ) , want , "{name}" );
+	}
+	let after = [ PEOPLE , ACCOUNTS , SESSIONS , PERSON_LISTS , VOUCHERS ].map( |one| host.count( one ) );
+	assert_eq!( before , after );
+
+	let mut alex = Somebody::join( &host , link , &hash );
+	let me = alex.browser.send( &host , "session.me" , &json!( {} ) ).unwrap();
+	assert_eq!( ( &me[ "name" ] , &me[ "needs_keys" ] ) , ( &json!( "Alex" ) , &json!( false ) ) );
+	let own = host.people.accounts_of( alex.person.parse().unwrap() ).unwrap();
+	assert_eq!( ( own[ 0 ].id.to_string() , own[ 0 ].role.as_str() ) , ( alex.account , "viewer" ) );
+	for used in [ looks( link ) , once( &host , "invites.join" , &other ) ] {
+		assert_eq!( code( used ) , "not_found" );
+	}
+	host.people.database.view( crate::owner::check_lists ).unwrap();
+
+	// One that nobody uses ends, and so do all of them after a restore.
+	let late = host.people.invite( "home" , NOTHING ).unwrap().address;
+	assert!( looks( invite_in( &late ) ).is_ok() );
+	host.pass( 7 * DAY );
+	assert_eq!( code( looks( invite_in( &late ) ) ) , "not_found" );
+	let restored = host.people.invite( "home" , NOTHING ).unwrap().address;
+	host.people.database.update( super::super::end_invites ).unwrap();
+	assert_eq!( code( looks( invite_in( &restored ) ) ) , "not_found" );
+	host.pass( 380 * DAY );
+	host.people.invite( "home" , NOTHING ).unwrap();
+	assert_eq!( host.count( INVITES ) , 1 );
+}
+
+#[ test ]
+fn everybody_has_a_list_of_their_own() {
+	let folder = TempDir::new().unwrap();
+	let host = Host::open( &folder );
+	let ( mut owner , hash ) = with_owner( &host );
+	let join = || {
+		let link = host.people.invite( "home" , NOTHING ).unwrap().address;
+		Somebody::join( &host , invite_in( &link ) , &hash )
+	};
+	let ( mut alex , mut kim ) = ( join() , join() );
+	let read = |one: &mut Browser| one.send( &host , "owner.read" , &json!( { "from": 1 } ) ).unwrap();
+	let found = read( &mut alex.browser );
+	assert_eq!( found[ "person" ] , alex.person.as_str() );
+	assert_eq!( found[ "wrap" ][ "owner" ] , 1 );
+	assert!( found.get( "wraps" ).is_none() );
+	assert_eq!( found[ "versions" ].as_array().unwrap().len() , 1 );
+	assert_eq!( read( &mut owner.browser )[ "wraps" ].as_array().unwrap().len() , 2 );
+
+	// Nobody writes the list of somebody else, or takes theirs for it.
+	let recovery = Keys::new( "recovery" );
+	let list = alex.next( &[ &alex.device , &recovery ] );
+	let good = signed( &alex.key , &list , &json!( [ recovery.record() ] ) , &json!( [] ) );
+	assert_eq!( kim.save( &host , &good ) , "bad_input" );
+	assert_eq!( owner.save( &host , &good ) , "bad_input" );
+	let as_owner =
+		super::holders::signed( &alex.key , &list , &json!( [ recovery.record() ] ) , &json!( [] ) );
+	assert_eq!( alex.save( &host , &as_owner ) , "bad_signature" );
+	let of_kim = json!( [ account( &alex.key , &kim.account , 1 ) ] );
+	let other = signed( &alex.key , &list , &json!( [ recovery.record() ] ) , &of_kim );
+	assert_ne!( alex.save( &host , &other ) , "" );
+	assert_eq!( alex.save( &host , &good ) , "" );
+	alex.list = list;
+
+	// Only one recovery key, and what is taken off needs a new secret.
+	let second = Keys::new( "recovery" );
+	let list = alex.next( &[ &alex.device , &recovery , &second ] );
+	let input = signed( &alex.key , &list , &json!( [ second.record() ] ) , &json!( [] ) );
+	assert_eq!( alex.save( &host , &input ) , "bad_input" );
+	let mut list = alex.next( &[ &alex.device ] );
+	let input = signed( &alex.key , &list , &json!( [] ) , &json!( [] ) );
+	assert_eq!( alex.save( &host , &input ) , "bad_input" );
+	let key = SignKey::random();
+	list[ "sign" ] = text_of( key.public().as_bytes() ).into();
+	list[ "key_number" ] = 2.into();
+	let old = json!( { "id": alex.account , "number": 1 , "key": SEALED } );
+	let accounts = json!( [ old , account( &key , &alex.account , 2 ) ] );
+	let mut input = signed( &alex.key , &list , &json!( [ alex.device.record() ] ) , &accounts );
+	input[ "wrap" ] = json!( { "number": 1 , "owner": 1 , "key": SEALED } );
+	assert_eq!( alex.save( &host , &input ) , "changed" );
+	input[ "wrap" ][ "number" ] = 2.into();
+	assert_eq!( alex.save( &host , &input ) , "" );
+	( alex.key , alex.list ) = ( key , list );
+	assert_eq!( host.count( PERSON_HOLDERS ) , 2 );
+
+	// A new key of the owner comes with the text about it, and with what is sealed for it.
+	let next = SignKey::random();
+	let all = json!( [ owner.device.record() , owner.recovery.record() ] );
+	let ( _ , mut input ) = owner.renewed( &next , &[ &owner.device , &owner.recovery ] , &all );
+	input[ "wraps" ] = json!( [
+		{ "person": alex.person , "number": 2 , "owner": 2 , "key": SEALED } ,
+		// They have made a new one meanwhile.
+		{ "person": kim.person , "number": 7 , "owner": 2 , "key": SEALED } ,
+	] );
+	let mut unsigned = input.clone();
+	unsigned[ "owner_text" ] = owner_text( 2 , Some( &hash ) , &next , &next );
+	assert_eq!( owner.save( &host , &unsigned ) , "bad_signature" );
+	input[ "owner_text" ] = owner_text( 2 , Some( &hash ) , &next , &owner.key );
+	assert_eq!( owner.save( &host , &input ) , "" );
+	assert_eq!( read( &mut alex.browser )[ "wrap" ][ "owner" ] , 2 );
+	assert_eq!( read( &mut kim.browser )[ "wrap" ][ "owner" ] , 1 );
+	assert_eq!( read( &mut kim.browser )[ "owner_texts" ].as_array().unwrap().len() , 2 );
+	host.people.database.view( crate::owner::check_lists ).unwrap();
+
+	// The owner starts over, and everybody else stays as they are.
+	host.people.start_over( false ).unwrap().unwrap();
+	let gone = owner.browser.clone().send( &host , "session.me" , &json!( {} ) );
+	assert_eq!( code( gone ) , "not_signed_in" );
+	assert_eq!( read( &mut alex.browser )[ "versions" ].as_array().unwrap().len() , 3 );
+	let refused = host.people.invite( "home" , NOTHING ).unwrap_err();
+	assert_eq!( refused.downcast::<Failure>().unwrap().code , "not_allowed" );
+}
+
+#[ test ]
+fn whoever_invited_vouches() {
+	let folder = TempDir::new().unwrap();
+	let host = Host::open( &folder );
+	let ( mut owner , hash ) = with_owner( &host );
+	let home = account_of( &host , &owner.device );
+	let link = invite( &host , &mut owner.browser , &home , "admin" ).unwrap();
+	let looks = once( &host , "invites.look" , &json!( { "invite": link } ) ).unwrap();
+	assert_eq!( looks[ "by" ] , "Sam" );
+	let mut alex = Somebody::join( &host , &link , &hash );
+
+	// An admin invites nobody with a higher role, and only into an instance of theirs.
+	let own = alex.account.clone();
+	for ( account , role , want ) in [
+		( own.as_str() , "instance-admin" , "not_allowed" ) ,
+		( own.as_str() , "owner" , "bad_input" ) ,
+		( home.as_str() , "user" , "not_found" ) ,
+	] {
+		let made = invite( &host , &mut alex.browser , account , role );
+		assert_eq!( made.unwrap_err().code , want , "{role}" );
+	}
+	let link = invite( &host , &mut alex.browser , &own , "user" ).unwrap();
+	let mut kim = Somebody::join( &host , &link , &hash );
+	let made = invite( &host , &mut kim.browser , &kim.account.clone() , "viewer" );
+	assert_eq!( made.unwrap_err().code , "not_allowed" );
+
+	let waiting = |one: &mut Browser| {
+		one.send( &host , "invites.waiting" , &json!( {} ) ).unwrap()[ "items" ].clone()
+	};
+	assert_eq!( waiting( &mut kim.browser ) , json!( [] ) );
+	let of_alex = waiting( &mut alex.browser );
+	let first = hash_text( &kim.list.to_string() );
+	assert_eq!( ( &of_alex[ 0 ][ "person" ] , &of_alex[ 0 ][ "first" ] ) , ( &json!( kim.person ) , &json!( first ) ) );
+	assert_eq!( waiting( &mut owner.browser )[ 0 ][ "person" ] , alex.person.as_str() );
+
+	let raw: [ u8; 32 ] = {
+		use base64::Engine as _;
+		base64::engine::general_purpose::URL_SAFE_NO_PAD
+			.decode( &first )
+			.unwrap()
+			.try_into()
+			.unwrap()
+	};
+	// The keys of accounts in these tests are not known, so one is put there that is.
+	let key = SignKey::random();
+	let public = json!( {
+		"account": own ,
+		"number": 2 ,
+		"box": Keys::new( "device" ).device()[ "box" ] ,
+		"sign": text_of( key.public().as_bytes() ) ,
+	} );
+	let public = json!( { "text": public.to_string() , "signature": "" } );
+	let place = crate::owner::place_of( own.parse().unwrap() , 2 );
+	host.people.database.update( |tx| tx.put( ACCOUNT_PUBLIC , &place , &public ) ).unwrap();
+	let voucher = |person: &str , signer: &SignKey| {
+		let statement = Statement::person_voucher( person.parse().unwrap() , &raw );
+		json!( { "person": person , "account": own , "number": 2 , "signature": text_of( &signer.sign( &statement ) ) } )
+	};
+	let vouch =
+		|browser: &mut Browser , input: &Value| code( browser.send( &host , "person.vouch" , input ) );
+	assert_eq!( vouch( &mut kim.browser , &voucher( &kim.person , &key ) ) , "not_found" );
+	assert_eq!( vouch( &mut alex.browser , &voucher( &alex.person , &key ) ) , "not_found" );
+	let wrong = voucher( &kim.person , &SignKey::random() );
+	assert_eq!( vouch( &mut alex.browser , &wrong ) , "bad_signature" );
+	assert_eq!( vouch( &mut alex.browser , &voucher( &kim.person , &key ) ) , "" );
+	assert_eq!( waiting( &mut alex.browser ) , json!( [] ) );
+}
+
+#[ test ]
+fn a_link_of_the_owner_brings_somebody_back() {
+	let folder = TempDir::new().unwrap();
+	let host = Host::open( &folder );
+	let ( mut owner , hash ) = with_owner( &host );
+	let link = host.people.invite( "home" , NOTHING ).unwrap().address;
+	let mut alex = Somebody::join( &host , invite_in( &link ) , &hash );
+	let person: Uuid = alex.person.parse().unwrap();
+	let read = |browser: &mut Browser , person: &str| {
+		browser.send( &host , "restores.read" , &json!( { "person": person } ) )
+	};
+	let found = read( &mut owner.browser , &alex.person ).unwrap();
+	assert_eq!( ( &found[ "wrap" ][ "key" ] , &found[ "name" ] ) , ( &json!( SEALED ) , &json!( "Alex" ) ) );
+	assert_eq!( code( read( &mut alex.browser , &alex.person ) ) , "not_allowed" );
+	let me = host.people.person_of( owner.device.id.parse().unwrap() ).unwrap().unwrap();
+	for unknown in [ me , Uuid::random() ] {
+		assert_eq!( code( read( &mut owner.browser , &unknown.to_string() ) ) , "not_found" );
+	}
+
+	let now = u64::try_from( ( host.people.now )().as_second() ).unwrap();
+	let made = |id: Uuid , ends: u64 , signer: &SignKey| {
+		let signature = signer.sign( &Statement::person_restore( person , id , b"sealed" , ends ) );
+		json!( { "person": alex.person , "id": id.to_string() , "key": SEALED , "ends": ends , "signature": text_of( &signature ) } )
+	};
+	let id = Uuid::random();
+	let good = made( id , now + 3600 , &owner.key );
+	let mut later = good.clone();
+	later[ "ends" ] = ( now + 7200 ).into();
+	for ( want , input ) in [
+		( "bad_signature" , made( id , now + 3600 , &alex.key ) ) ,
+		( "bad_signature" , later ) ,
+		( "bad_input" , made( id , now , &owner.key ) ) ,
+		( "bad_input" , made( id , now + 2 * 24 * 3600 , &owner.key ) ) ,
+	] {
+		assert_eq!( code( owner.browser.send( &host , "restores.make" , &input ) ) , want );
+	}
+	assert_eq!( code( alex.browser.send( &host , "restores.make" , &good ) ) , "not_allowed" );
+	let answer = owner.browser.send( &host , "restores.make" , &good ).unwrap();
+	let link = secret_of( answer[ "link" ].as_str().unwrap() ).to_owned();
+	let looks = once( &host , "links.look" , &json!( { "link": link } ) ).unwrap();
+	assert_eq!( looks[ "restores" ] , true );
+
+	// Whoever has the old device is out as soon as it is used, and it works once.
+	let ( mut back , device ) = ( Browser::default() , Keys::new( "device" ) );
+	let input = json!( { "link": link , "device": device.device() } );
+	let used = back.send( &host , "links.use" , &input ).unwrap();
+	assert_eq!( used[ "restores" ][ "person" ] , alex.person.as_str() );
+	assert_eq!( used[ "restores" ][ "ends" ] , now + 3600 );
+	assert_eq!( used[ "restores" ][ "signature" ] , good[ "signature" ] );
+	assert_eq!( code( alex.browser.send( &host , "session.me" , &json!( {} ) ) ) , "not_signed_in" );
+	assert_eq!( code( once( &host , "links.use" , &input ) ) , "not_found" );
+	back.start( &host );
+	assert_eq!( host.count( PERSON_RECOVERY ) , 1 );
+}

@@ -3,11 +3,11 @@ use std::collections::BTreeSet;
 use jiff::Timestamp;
 use serde::{ Deserialize , Serialize };
 
-use super::read_sign_key;
+use super::{ Whose , read_sign_key };
 use crate::encryption::{ BadSignature , SignPublicKey , Statement , Uuid , hash_text };
 use crate::names;
 
-/// What can open the owner secret.
+/// What can open the secret of the owner, or of another person.
 #[ derive( Clone , Copy , Debug , PartialEq , Eq , Serialize , Deserialize ) ]
 #[ serde( rename_all = "lowercase" ) ]
 pub( super ) enum HolderKind {
@@ -34,17 +34,32 @@ pub( super ) struct Holder {
 	pub _added: Timestamp ,
 }
 
-/// One version of who holds the owner key. The owner's browser writes it, and what is
-/// kept, sent and signed is always its exact text.
+/// What a person's devices know the owner's key by: the hash of the text in `OWNER_RECOVERY`
+/// with that number.
+#[ derive( Clone , Debug , PartialEq , Eq , Deserialize ) ]
+#[ serde( deny_unknown_fields ) ]
+pub( super ) struct Known {
+	pub number: u64 ,
+	pub hash: String ,
+}
+
+/// One version of who holds a secret: the owner key, or the one of another person. A browser
+/// of theirs writes it, and what is kept, sent and signed is always its exact text.
 #[ derive( Clone , Debug , Deserialize ) ]
 #[ serde( deny_unknown_fields ) ]
 pub( super ) struct List {
+	/// Whose it is. The owner's does not say it.
+	#[ serde( default ) ]
+	pub person: Option<Uuid> ,
+	/// It is there exactly if `person` is.
+	#[ serde( default ) ]
+	pub owner: Option<Known> ,
 	pub number: u64 ,
 	/// The hash of the text of the version before. The first one has none.
 	pub previous: Option<String> ,
-	/// It goes up by one whenever there is a new owner secret.
+	/// It goes up by one whenever there is a new secret.
 	pub key_number: u64 ,
-	/// The owner's public key, in base64url.
+	/// Their public key, in base64url.
 	pub sign: String ,
 	pub holders: Vec<Holder> ,
 }
@@ -75,9 +90,12 @@ impl From<BadSignature> for Wrong {
 
 impl List {
 	/// Reads a list and checks everything that it says about itself.
-	pub fn read( text: &str ) -> Result<Self , Wrong> {
+	pub fn read( text: &str , whose: Whose ) -> Result<Self , Wrong> {
 		let list: Self = serde_json::from_str( text )
 			.map_err( |_| Wrong::List( "This is no list of devices." ) )?;
+		if list.person != whose.person() || list.owner.is_some() != list.person.is_some() {
+			return Err( Wrong::List( "This is the list of somebody else." ) );
+		}
 		list.signer()?;
 		let ids: BTreeSet<_> = list.holders.iter().map( |holder| holder.id ).collect();
 		let boxes: BTreeSet<_> = list.holders.iter().map( |holder| &holder.seal ).collect();
@@ -86,7 +104,10 @@ impl List {
 		if [ ids.len() , boxes.len() , signs.len() ] != [ list.holders.len(); 3 ] {
 			return Err( Wrong::List( "Something is on the list twice." ) );
 		}
-		if list.holders.iter().filter( |holder| holder.kind == HolderKind::Recovery ).count() != 1 {
+		// The owner can help everybody else.
+		let recovery =
+			list.holders.iter().filter( |holder| holder.kind == HolderKind::Recovery ).count();
+		if recovery > 1 || recovery == 0 && whose == Whose::Owner {
 			return Err( Wrong::List( "There has to be one recovery key." ) );
 		}
 		if list
@@ -99,14 +120,13 @@ impl List {
 		Ok( list )
 	}
 
-	/// The owner's key.
+	/// The key of whoever it belongs to.
 	pub fn signer( &self ) -> Result<SignPublicKey , Wrong> {
-		read_sign_key( &self.sign ).ok_or( Wrong::List( "The owner's key is not good." ) )
+		read_sign_key( &self.sign ).ok_or( Wrong::List( "The key of the list is not good." ) )
 	}
 
 	/// Checks that this version comes right after the one before, or has the key with the number
-	/// `first` if there is none. A new owner key
-	/// counts only if the old one signed the list it is on.
+	/// `first` if there is none. A new key counts only if the old one signed the list it is on.
 	pub fn follows(
 		&self ,
 		before: Option<&Version> ,
@@ -114,14 +134,18 @@ impl List {
 		text: &str ,
 		signature: &[ u8 ] ,
 	) -> Result<() , Wrong> {
-		let statement = Statement::owner_list( text );
+		let whose = self.person.map_or( Whose::Owner , Whose::Person );
+		let statement = match whose {
+			Whose::Owner => Statement::owner_list( text ) ,
+			Whose::Person( _ ) => Statement::person_list( text ) ,
+		};
 		let Some( before ) = before else {
 			if ( self.number , self.key_number , &self.previous ) != ( 1 , first , &None ) {
 				return Err( Wrong::List( "The first list is not number 1." ) );
 			}
 			return Ok( self.signer()?.check( &statement , signature )? );
 		};
-		let old = Self::read( &before.text )?;
+		let old = Self::read( &before.text , whose )?;
 		if self.number <= old.number {
 			return Err( Wrong::TooLate );
 		}
@@ -132,7 +156,7 @@ impl List {
 		}
 		old.signer()?.check( &statement , signature )?;
 		if self.key_number != old.key_number + u64::from( self.sign != old.sign ) {
-			return Err( Wrong::List( "The number of the owner key is not right." ) );
+			return Err( Wrong::List( "The number of the key is not right." ) );
 		}
 		Ok( () )
 	}

@@ -9,7 +9,7 @@ import { mkdir , mkdtemp , readFile , readdir , rename , rm , writeFile } from "
 import { isDeepStrictEqual } from "node:util";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { look , newestSteps , stateOf } from "./kept/look.js";
+import { look , lookAsOther , newestSteps , stateOf } from "./kept/look.js";
 
 const root = path.join( import.meta.dirname , ".." );
 const folder = path.join( import.meta.dirname , "kept" );
@@ -49,7 +49,7 @@ async function before() {
 
 // open starts the program of a tree on a data folder, signs in with the recovery key, does the
 // work and stops it.
-async function open( tree , data , recovery , work ) {
+async function open( tree , data , { recovery , other } , work ) {
 	const { TestHost , Tunnel , freePort } = await import( path.join( tree , "tests/browser/host.js" ) );
 	const { Client } = await import( path.join( tree , "tests/browser/client.js" ) );
 	const host = new TestHost();
@@ -63,6 +63,12 @@ async function open( tree , data , recovery , work ) {
 		const client = await Client.open( host.address , `http://127.0.0.1:${host.port}` );
 		await client.signIn( await host.command( "owner-link" ) );
 		await client.recover( new Uint8Array( Buffer.from( recovery , "base64" ) ) );
+		// Up to version 104 nobody else had keys.
+		if ( other && client.Letting ) {
+			const found = await lookAsOther( await Client.open( host.address , `http://127.0.0.1:${host.port}` ) , other );
+			const problem = differs( other.seen , found );
+			check( `${other.seen.name} still opens everything` , !problem , problem );
+		}
 		return await work( client , await client.page( "/test" ) );
 	} finally {
 		await host.halt();
@@ -106,9 +112,9 @@ async function test( name , old ) {
 	const data = await mkdtemp( path.join( tmpdir() , "kept-" ) );
 	try {
 		execFileSync( "tar" , [ "-xzf" , path.join( folder , `${name}.tar.gz` ) , "-C" , data ] );
-		const { recovery , accounts = [] , seen , steps } = JSON.parse( await readFile( path.join( data , "kept.json" ) , "utf8" ) );
+		const { recovery , accounts = [] , other , seen , steps } = JSON.parse( await readFile( path.join( data , "kept.json" ) , "utf8" ) );
 		if ( Date.now() - Date.parse( seen.steps[ 0 ].at ) > JOBS ) delete seen.jobs , delete seen.results;
-		const after = await open( root , data , recovery , async ( client , page ) => {
+		const after = await open( root , data , { recovery , other } , async ( client , page ) => {
 			compare( `${name} with this program` , seen , await look( client , page , accounts ) );
 			const newest = await stateOf( client , page );
 			for ( let at = newestSteps - 1; at >= 0; at-- ) {
@@ -123,7 +129,7 @@ async function test( name , old ) {
 			return look( client , page , accounts );
 		} );
 		// Two shells do not fit into one process.
-		await writeFile( path.join( data , "after.json" ) , JSON.stringify( { name , recovery , accounts , after } ) );
+		await writeFile( path.join( data , "after.json" ) , JSON.stringify( { name , recovery , accounts , other , after } ) );
 		const [ code ] = await once( spawn( process.execPath , [ import.meta.filename , old , data ] , { stdio: "inherit" } ) , "exit" );
 		isGood &&= code === 0;
 	} finally {
@@ -133,8 +139,8 @@ async function test( name , old ) {
 
 // goBack opens with the program before what this one wrote, and goes on with it.
 async function goBack( tree , data ) {
-	const { name , recovery , accounts , after } = JSON.parse( await readFile( path.join( data , "after.json" ) , "utf8" ) );
-	await open( tree , data , recovery , async ( client , page ) => {
+	const { name , recovery , accounts , other , after } = JSON.parse( await readFile( path.join( data , "after.json" ) , "utf8" ) );
+	await open( tree , data , { recovery , other } , async ( client , page ) => {
 		// Up to version 103 there was one account only. With several, it opens any of them.
 		const hasOthers = client.addAccount !== undefined;
 		if ( !hasOthers && accounts.length > 0 ) return check( `${name} with the program before: it opens` , page.me.id !== undefined );

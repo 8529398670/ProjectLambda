@@ -1,5 +1,6 @@
-// The owner key: one secret that opens the owner's own accounts, and the signed list
-// of who holds it. The host keeps both and is not believed about either. Every list
+// The secret of whoever is signed in, which opens their own accounts, and the signed list
+// of who holds it. For the owner of the host it is the owner key. Everybody else has the same,
+// and their list says whose it is. The host keeps both and is not believed about either. Every list
 // has to follow from one that this browser, a link, a passkey or the recovery key knew
 // before.
 const Owner = {
@@ -46,6 +47,7 @@ const Owner = {
 		if ( this.isOpen && ( found.is_due || found.holders.some( ( { gone } ) => gone ) ) ) {
 			await this.renew().catch( ( error ) => console.error( error ) );
 		}
+		if ( this.isOpen ) await OwnerKey.keepUp( this.found ?? await this.catchUp() ).catch( ( error ) => console.error( error ) );
 	},
 
 	read( from ) {
@@ -83,9 +85,9 @@ const Owner = {
 			if ( !before ) {
 				if ( list.number !== known.number || hash !== known.hash ) throw this.wrong();
 			} else {
-				const follows = list.number === before.number + 1 && list.previous === before.hash;
+				const follows = list.number === before.number + 1 && list.previous === before.hash && list.person === before.list.person;
 				const signer = Crypt.fromBase64( before.list.sign );
-				if ( !follows || !await Crypt.check( signer , "owner.list" , [ text ] , Crypt.fromBase64( signature ) ) ) throw this.wrong();
+				if ( !follows || !await Crypt.check( signer , this.label( list , "list" ) , [ text ] , Crypt.fromBase64( signature ) ) ) throw this.wrong();
 			}
 			before = { number: list.number , hash , list };
 		}
@@ -93,10 +95,21 @@ const Owner = {
 		return before;
 	},
 
+	// label gives the name of something that the owner and everybody else have, and fields what
+	// it is tied to.
+	label( { person } , what ) {
+		return `${person ? "person" : "owner"}.${what}`;
+	},
+
+	fields( { person } , ...fields ) {
+		return person ? [ person , ...fields ] : fields;
+	},
+
 	// unwrap opens the secret that is sealed to a holder. Anyone can seal to it, so the
 	// secret has to be the one of the list.
 	async unwrap( version , pair , { id , key } ) {
-		const secret = Crypt.openBox( pair , "owner.key" , [ version.list.key_number , id ] , Crypt.fromBase64( key ) );
+		const { list } = version;
+		const secret = Crypt.openBox( pair , this.label( list , "key" ) , this.fields( list , list.key_number , id ) , Crypt.fromBase64( key ) );
 		await this.checkSecret( version , secret );
 		return secret;
 	},
@@ -120,8 +133,8 @@ const Owner = {
 		return { id , kind , name , pair , box: pair.publicKey , sign: publicKey , key , anchor: Crypt.subkey( secret , "holder.anchor" ) };
 	},
 
-	async thisDevice( id ) {
-		const saved = await Device.read();
+	async thisDevice( id , name = "current" ) {
+		const saved = await Device.read( name );
 		const { publicKey } = await Crypt.deviceBox( saved );
 		return { id , kind: "device" , name: Device.name() , box: publicKey , sign: saved.sign };
 	},
@@ -143,7 +156,7 @@ const Owner = {
 	// remembers nothing by itself, what it knows the host and the list by.
 	record( { id , box , sign , anchor } , { number , hash , list } , secret ) {
 		const record = { id , box: Crypt.base64( box ) , sign: Crypt.base64( sign ) };
-		record.key = Crypt.base64( Crypt.sealBox( box , "owner.key" , [ list.key_number , id ] , secret ) );
+		record.key = Crypt.base64( Crypt.sealBox( box , this.label( list , "key" ) , this.fields( list , list.key_number , id ) , secret ) );
 		if ( anchor ) {
 			const known = JSON.stringify( { host: Crypt.fingerprint( Transport.hostKey() ) , number , hash } );
 			record.anchor = Crypt.base64( Crypt.seal( anchor , "owner.anchor" , [ id ] , Crypt.utf8( known ) ) );
@@ -155,7 +168,7 @@ const Owner = {
 	async write( list , secret ) {
 		const text = JSON.stringify( list );
 		const { key } = await this.signer( secret );
-		const signature = Crypt.base64( await Crypt.sign( key , "owner.list" , [ text ] ) );
+		const signature = Crypt.base64( await Crypt.sign( key , this.label( list , "list" ) , [ text ] ) );
 		return { text , signature , version: { number: list.number , hash: Crypt.hashText( text ) , list } };
 	},
 
@@ -171,9 +184,9 @@ const Owner = {
 		for ( let left = this.TRIES; left > 0; left-- ) {
 			const change = await make();
 			if ( !change ) return Device.remember( this.version );
-			const { next , secret , holders , accounts } = change;
+			const { next , secret , ...rest } = change;
 			try {
-				await Transport.send( "owner.save" , { list: next.text , signature: next.signature , holders , accounts } );
+				await Transport.send( "owner.save" , { list: next.text , signature: next.signature , ...rest } );
 			} catch ( error ) {
 				if ( error.code !== "changed" ) throw error;
 				await this.catchUp();
@@ -240,6 +253,7 @@ const Owner = {
 		const list = this.after( [ ...staying , ...added.map( ( holder ) => this.line( holder ) ) ] );
 		list.key_number++;
 		list.sign = Crypt.base64( ( await this.signer( secret ) ).publicKey );
+		const owner = list.person ? await this.newestOwner( found , list ) : null;
 		// The old key says which one comes after it.
 		const next = await this.write( list , old );
 		const everyone = [ ...staying.map( ( line ) => this.keysOf( line , found.holders ) ) , ...added ];
@@ -254,7 +268,34 @@ const Owner = {
 			newest.set( id , Math.max( number , newest.get( id ) ?? 0 ) );
 		}
 		for ( const [ id , number ] of newest ) accounts.push( await this.account( id , number + 1 , secret ) );
-		return { next , secret , holders , accounts };
+		if ( !list.person ) return { next , secret , holders , accounts , ...await OwnerKey.anew( found , this.version , old , secret ) };
+		return { next , secret , holders , accounts , ...owner && { wrap: OwnerKey.wrap( owner , list.person , list.key_number , secret ) } };
+	},
+
+	// newestOwner gives the owner's key as it is now and writes in a list that this person knows
+	// it. It gives nothing if the key does not follow from the known one, because then nothing
+	// is sealed to it.
+	async newestOwner( found , list ) {
+		try {
+			const owner = await OwnerKey.follow( found.owner_texts , list.owner.hash );
+			list.owner = { number: owner.number , hash: owner.hash };
+			return owner;
+		} catch ( error ) {
+			console.error( error );
+			return null;
+		}
+	},
+
+	// followOwner seals the secret of this person for the newest owner key.
+	followOwner() {
+		return this.save( async () => {
+			const found = await this.catchUp();
+			const { secret } = this;
+			const list = this.after( this.version.list.holders );
+			const owner = await this.newestOwner( found , list );
+			if ( !owner || found.wrap?.owner === owner.number && found.wrap.number === list.key_number && this.version.list.owner.hash === owner.hash ) return null;
+			return { next: await this.write( list , secret ) , secret , holders: [] , accounts: [] , wrap: OwnerKey.wrap( owner , list.person , list.key_number , secret ) };
+		} );
 	},
 
 	// keysOf gives the whole keys of a holder. The host says what they are, and the list
@@ -266,9 +307,15 @@ const Owner = {
 		return { id: line.id , box , sign: Crypt.fromBase64( line.sign ) };
 	},
 
-	// replaceRecovery makes another secret the recovery key. The one before ends.
+	hasRecovery() {
+		return this.version.list.holders.some( ( { kind } ) => kind === "recovery" );
+	},
+
+	// replaceRecovery makes another secret the recovery key. The one before ends, if there is
+	// one.
 	async replaceRecovery( secret ) {
 		const next = await this.holder( "recovery" , Text.get( "recovery.name" ) , secret );
+		if ( !this.hasRecovery() ) return this.add( next );
 		return this.renew( ( { id , kind } ) => kind === "recovery" && id !== next.id , [ next ] );
 	},
 
@@ -313,15 +360,21 @@ const Owner = {
 	// The list is remembered first, so that this browser knows it even if the answer is lost.
 	async prepare( recovery , key_number = 1 , accounts = [ Transport.newId() ] ) {
 		const { device } = await Transport.send( "owner.read" );
-		const secret = Crypt.random( 32 );
-		const { publicKey } = await this.signer( secret );
 		const holders = [ await this.thisDevice( device ) , await this.holder( "recovery" , Text.get( "recovery.name" ) , recovery ) ];
-		const list = { number: 1 , previous: null , key_number , sign: Crypt.base64( publicKey ) , holders: holders.map( ( holder ) => this.line( holder ) ) };
-		const { text , signature , version } = await this.write( list , secret );
-		const change = { list: text , signature , holders: holders.map( ( holder ) => this.record( holder , version , secret ) ) , accounts: await Promise.all( accounts.map( ( id ) => this.account( id , key_number , secret ) ) ) };
+		const { change , version , secret } = await this.first( holders , accounts , { key_number } );
 		await Device.remember( version );
 		this.accept( version , secret );
 		return change;
+	},
+
+	// first makes a secret with its first list. Whoever is not the owner says so in `whose`.
+	async first( holders , accounts , { key_number = 1 , ...whose } ) {
+		const secret = Crypt.random( 32 );
+		const { publicKey } = await this.signer( secret );
+		const list = { ...whose , number: 1 , previous: null , key_number , sign: Crypt.base64( publicKey ) , holders: holders.map( ( holder ) => this.line( holder ) ) };
+		const { text , signature , version } = await this.write( list , secret );
+		const change = { list: text , signature , holders: holders.map( ( holder ) => this.record( holder , version , secret ) ) , accounts: await Promise.all( accounts.map( ( id ) => this.account( id , key_number , secret ) ) ) };
+		return { change , version , secret };
 	},
 
 	// account makes the secret of an account with one number, sealed for the owner, and
@@ -347,22 +400,45 @@ const Owner = {
 	// forLink gives a new link's own key, and what the host keeps for it: the secret and
 	// the newest list, sealed so that only the link opens them.
 	forLink() {
-		const [ id , key ] = [ Transport.newId() , Crypt.random( 32 ) ];
-		const value = Crypt.join( this.secret , Crypt.number( this.version.number ) , Crypt.fromBase64( this.version.hash ) );
-		const sealed = Crypt.seal( key , "owner.link" , [ id ] , value );
-		Crypt.wipe( value );
+		const { id , key , sealed } = this.sealForLink( this.version , this.secret );
 		return { key: Crypt.base64( key ) , input: { id , owner_key: Crypt.base64( sealed ) } };
 	},
 
-	enterWithLink( id , key , sealed ) {
-		return this.enter( async ( { versions } ) => {
-			const value = Crypt.open( Crypt.fromBase64( key ) , "owner.link" , [ id ] , Crypt.fromBase64( sealed ) );
+	sealForLink( { number , hash , list } , secret ) {
+		const [ id , key ] = [ Transport.newId() , Crypt.random( 32 ) ];
+		const value = Crypt.join( secret , Crypt.number( number ) , Crypt.fromBase64( hash ) );
+		const sealed = Crypt.seal( key , this.label( list , "link" ) , this.fields( list , id ) , value );
+		Crypt.wipe( value );
+		return { id , key , sealed };
+	},
+
+	// `isAllowed` looks at what the host says before anything of it is taken.
+	enterWithLink( id , key , sealed , isAllowed = async () => {} ) {
+		return this.enter( async ( found ) => {
+			await isAllowed( found );
+			const { versions } = found;
+			const list = JSON.parse( versions[ 0 ].text );
+			const value = Crypt.open( Crypt.fromBase64( key ) , this.label( list , "link" ) , this.fields( list , id ) , Crypt.fromBase64( sealed ) );
 			const number = Number( new DataView( value.buffer , value.byteOffset ).getBigUint64( 32 ) );
 			const version = await this.follow( versions.slice( number - 1 ) , { number , hash: Crypt.base64( value.slice( 40 ) ) } );
 			const secret = value.slice( 0 , 32 );
 			await this.checkSecret( version , secret );
 			return { version , secret };
 		} );
+	},
+
+	// enterWithRestore is for a link by the owner, who is known by a hash in the link. Whoever has
+	// one of the old devices, or a passkey or recovery key, is out after that.
+	async enterWithRestore( id , { key , owner } , { owner_key , restores } ) {
+		await this.enterWithLink( id , key , owner_key , async ( { owner_texts , versions } ) => {
+			// The link says that it is one, so the host cannot keep that back and leave the others in.
+			if ( !restores ) throw this.wrong();
+			const { person , signature , ends } = restores;
+			const { sign } = await OwnerKey.follow( owner_texts , owner );
+			const fields = [ person , id , Crypt.hash( null , Crypt.fromBase64( owner_key ) ) , ends ];
+			if ( JSON.parse( versions[ 0 ].text ).person !== person || !await Crypt.check( Crypt.fromBase64( sign ) , "person.restore" , fields , Crypt.fromBase64( signature ) ) ) throw this.wrong();
+		} );
+		await this.renew( () => true , [] , true );
 	},
 
 	enterWithHolder( holder , isProved ) {

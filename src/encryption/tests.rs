@@ -312,7 +312,7 @@ fn known_subkeys() {
 		let made = subkey( &key( line , "parent" ) , text( line , "label" ) , of );
 		assert!( made == key( line , "key" ) , "{line}" );
 	}
-	assert_eq!( lines( &known , "subkeys" ).len() , 14 );
+	assert_eq!( lines( &known , "subkeys" ).len() , 16 );
 
 	// The two that the host makes itself.
 	let host = HostKeys::new( key( &known , "secret_key" ) );
@@ -372,7 +372,7 @@ fn known_sealed_values() {
 			_ => {}
 		}
 	}
-	assert_eq!( labels.len() , 17 );
+	assert_eq!( labels.len() , 19 );
 }
 
 #[ test ]
@@ -395,7 +395,7 @@ fn known_boxes() {
 		);
 		assert_eq!( open_box( &pair , label , &fields , &sealed ).unwrap() , value , "{label}" );
 	}
-	assert_eq!( lines( &known , "boxes" ).len() , 4 );
+	assert_eq!( lines( &known , "boxes" ).len() , 6 );
 }
 
 #[ test ]
@@ -438,6 +438,18 @@ fn known_signatures() {
 		let hash = || <[ u8; 32 ]>::try_from( bytes( 0 ) ).unwrap();
 		let statement = match label {
 			"owner.list" => Statement::owner_list( fields[ 0 ].as_str().unwrap() ) ,
+			"person.list" => Statement::person_list( fields[ 0 ].as_str().unwrap() ) ,
+			"owner.recovery" => Statement::owner_recovery( fields[ 0 ].as_str().unwrap() ) ,
+			"person.voucher" => {
+				Statement::person_voucher( uuid( &fields[ 0 ] ) , &bytes( 1 ).try_into().unwrap() )
+			}
+			// It is about the sealed value of a link, which is one of the known ones.
+			"person.restore" => {
+				let is_link = |line: &&serde_json::Value| line[ "label" ] == "person.link";
+				let link = raw( lines( &known , "sealed" ).iter().find( is_link ).unwrap() , "sealed" );
+				let ends = fields[ 3 ].as_u64().unwrap();
+				Statement::person_restore( uuid( &fields[ 0 ] ) , uuid( &fields[ 1 ] ) , &link , ends )
+			}
 			"account.public" => Statement::account_public( fields[ 0 ].as_str().unwrap() ) ,
 			"lambda.permit" => Statement::lambda_permit( fields[ 0 ].as_str().unwrap() ) ,
 			"backup.tested" => Statement::backup_tested( fields[ 0 ].as_str().unwrap() ) ,
@@ -495,7 +507,7 @@ fn known_signatures() {
 		assert_eq!( signer.public().check( &statement , &signature ) , Ok( () ) );
 		labels.insert( label );
 	}
-	assert_eq!( labels.len() , 9 );
+	assert_eq!( labels.len() , 13 );
 }
 
 #[ test ]

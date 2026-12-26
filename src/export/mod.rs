@@ -29,7 +29,8 @@ use crate::store::{
 	ACCOUNT_KEYS , ACCOUNT_PUBLIC , ACTION_NOTES , ACTION_NUMBERS , ACTION_PARTS , ACTION_STACKS ,
 	ACTIONS , ACTIONS_BY , ACTIONS_OF_DOC , Bucket , COLLECTIONS , COPIES , COPY_BODY , DOC_BODY ,
 	DOC_CHANGES , DOC_IDS , DOC_INDEX , DOC_META , FILES , FILES_OF_DOC , HOLDERS , HOST_FILE ,
-	OWNER_LISTS , PERMITS , TO_DELETE , private_folder ,
+	OWNER_LISTS , OWNER_RECOVERY , PERMITS , PERSON_HOLDERS , PERSON_KEYS , PERSON_LISTS ,
+	PERSON_RECOVERY , TO_DELETE , VOUCHERS , private_folder ,
 };
 
 /// What it says about itself, as the first thing in it.
@@ -41,7 +42,18 @@ const INSTANCE: &str = "instance.db";
 
 /// Which records of `host.db` come along: whatever says who the owner is, and the keys of the
 /// accounts, which only the owner's devices, passkeys and recovery key open.
-const HOST_RECORDS: [ Bucket; 4 ] = [ OWNER_LISTS , HOLDERS , ACCOUNT_KEYS , ACCOUNT_PUBLIC ];
+const HOST_RECORDS: [ Bucket; 10 ] = [
+	OWNER_LISTS ,
+	HOLDERS ,
+	ACCOUNT_KEYS ,
+	ACCOUNT_PUBLIC ,
+	OWNER_RECOVERY ,
+	PERSON_LISTS ,
+	PERSON_HOLDERS ,
+	PERSON_KEYS ,
+	PERSON_RECOVERY ,
+	VOUCHERS ,
+];
 /// The same for the instance.
 const INSTANCE_RECORDS: [ Bucket; 19 ] = [
 	COLLECTIONS ,

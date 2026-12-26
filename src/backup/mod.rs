@@ -45,7 +45,8 @@ use crate::log;
 use crate::people::{ Instance , People };
 use crate::store::{
 	ACCOUNT_KEYS , ACCOUNT_PUBLIC , ACCOUNTS , BACKUP_FILES , BACKUPS , Bucket , Database , GONE_EARLY ,
-	HOLDERS , HOST_FILE , OWNER_LISTS , SET_ASIDE , Tx , WriteTx , private_folder ,
+	HOLDERS , HOST_FILE , OWNER_LISTS , OWNER_RECOVERY , PERSON_HOLDERS , PERSON_KEYS , PERSON_LISTS ,
+	PERSON_RECOVERY , SET_ASIDE , Tx , VOUCHERS , WriteTx , private_folder ,
 };
 
 /// How long the host remembers what it found to send.
@@ -77,8 +78,20 @@ pub( crate ) const LOCAL: &str = "backups";
 pub( crate ) const REPLACED: &str = "replaced";
 
 /// The records that say which devices may open what.
-pub( crate ) const ACCESS: [ Bucket; 6 ] =
-	[ OWNER_LISTS , HOLDERS , ACCOUNT_KEYS , ACCOUNT_PUBLIC , ACCOUNTS , SET_ASIDE ];
+pub( crate ) const ACCESS: [ Bucket; 12 ] = [
+	OWNER_LISTS ,
+	HOLDERS ,
+	ACCOUNT_KEYS ,
+	ACCOUNT_PUBLIC ,
+	ACCOUNTS ,
+	SET_ASIDE ,
+	OWNER_RECOVERY ,
+	PERSON_LISTS ,
+	PERSON_HOLDERS ,
+	PERSON_KEYS ,
+	PERSON_RECOVERY ,
+	VOUCHERS ,
+];
 
 /// What a file at the place of the backups is.
 #[ derive( Clone , Debug , PartialEq , Eq , Hash , Serialize , Deserialize ) ]

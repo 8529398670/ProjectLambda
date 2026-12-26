@@ -76,7 +76,7 @@ const Setup = {
 			if ( !Passkey.isPossible() ) return location.replace( "/" );
 			Screen.show( "passkey" );
 			Passkey.show( document.getElementById( "passkey-setup" ) , () => location.replace( "/" ) );
-		} , false , true );
+		} , { startsOver: true } );
 	},
 
 	// showKeys waits for the code of the keys that open backups. The host never sees them, so

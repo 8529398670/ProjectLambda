@@ -25,6 +25,7 @@ const Shell = {
 		Passkey.start();
 		Pass.start();
 		Setup.start();
+		Joining.start();
 		Account.start();
 		Home.start();
 		Frame.start();
@@ -109,7 +110,7 @@ const Shell = {
 	},
 
 	async route( path , isLate ) {
-		if ( path === "/_host/sign-in" ) {
+		if ( path === "/_host/sign-in" || path === "/_host/join" ) {
 			const found = SignIn.fromAddress();
 			if ( found ) return SignIn.open( found );
 		}
@@ -124,7 +125,7 @@ const Shell = {
 		const apps = path === "/" ? Transport.send( "apps.list" ) : null;
 		apps?.catch( () => {} );
 		if ( !await this.findOut( path , isLate ) ) return;
-		if ( path === "/_host/setup" || path === "/_host/sign-in" ) return location.replace( "/" );
+		if ( [ "/_host/setup" , "/_host/sign-in" , "/_host/join" ].includes( path ) ) return location.replace( "/" );
 		if ( path === "/_host/account" ) return this.showAccount( isLate );
 		if ( Manage.has( path ) ) return Manage.open( path , isLate );
 		if ( path === "/" && this.onlyApp ) {
@@ -136,7 +137,9 @@ const Shell = {
 		if ( isLate() ) return;
 		Home.show( found , this.isOwner );
 		await Owner.open();
-		if ( !isLate() ) document.getElementById( "home-closed" ).hidden = Owner.isOpen;
+		if ( isLate() ) return;
+		document.getElementById( "home-closed" ).hidden = Owner.isOpen;
+		if ( Owner.isOpen ) Letting.show().catch( ( error ) => console.error( error ) );
 	},
 
 	// findMain finds out whose address this is. A browser that is signed in knows it.

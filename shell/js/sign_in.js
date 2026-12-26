@@ -46,20 +46,24 @@ const SignIn = {
 
 	// write makes a link of the secret that the host gave. Where it leads and which host it
 	// is for are not taken from there, because the link's own key goes along.
-	write( origin , given , key ) {
+	// `owner` is what the owner is known by, for whoever has not been here before.
+	write( origin , given , key , { owner , name = "link" } = {} ) {
 		const found = this.read( given );
-		if ( !found?.secret ) throw new HostError( 0 , { code: "unreachable" , message: Text.get( "errors.unreachable" ) , source: "browser" } );
-		const parts = new URLSearchParams( { link: found.secret , host: Crypt.fingerprint( Transport.hostKey() ) } );
+		const secret = found?.secret ?? found?.invite;
+		if ( !secret ) throw new HostError( 0 , { code: "unreachable" , message: Text.get( "errors.unreachable" ) , source: "browser" } );
+		const parts = new URLSearchParams( { [ name ]: secret , host: Crypt.fingerprint( Transport.hostKey() ) } );
+		if ( owner ) parts.set( "owner" , owner );
 		if ( key ) parts.set( "key" , key );
-		return `${origin}/_host/sign-in#${parts}`;
+		return `${origin}/_host/${name === "invite" ? "join" : "sign-in"}#${parts}`;
 	},
 
 	// read finds what is in a whole link, in the part after #, or in a recovery key that
 	// was typed, or gives null. Other names after # are ignored.
 	read( text ) {
 		const parts = new URLSearchParams( text.trim().replace( /^[^#]*#/ , "" ) );
-		const [ secret , host , key ] = [ "link" , "host" , "key" ].map( ( name ) => parts.get( name ) );
-		if ( secret && host ) return { secret , host , key , origin: URL.canParse( text.trim() ) ? new URL( text.trim() ).origin : "" };
+		const [ secret , invite , host , owner , key ] = [ "link" , "invite" , "host" , "owner" , "key" ].map( ( name ) => parts.get( name ) );
+		if ( invite && host && owner ) return { invite , host , owner , key };
+		if ( secret && host ) return { secret , host , key , owner , origin: URL.canParse( text.trim() ) ? new URL( text.trim() ).origin : "" };
 		const recovery = parts.get( "recovery" ) ?? text;
 		return Recovery.isLike( recovery ) ? { recovery } : null;
 	},
@@ -82,6 +86,7 @@ const SignIn = {
 	},
 
 	async look( link ) {
+		if ( link.invite ) return Shell.main ? this.bad( "join.bad_link" ) : Joining.look( link );
 		Transport.expect( link.host );
 		let found;
 		try {
@@ -104,7 +109,7 @@ const SignIn = {
 		const opens = setup || ( found.opens_docs && link.key );
 		this.describe(
 			heading,
-			Text.get( setup ? "sign_in.body_setup" : "sign_in.body" ),
+			Text.get( setup ? "sign_in.body_setup" : found.restores ? "sign_in.body_restores" : "sign_in.body" ),
 			found.signed_in_as ? Text.get( "sign_in.switch" , { name: found.signed_in_as } ) : "",
 			opens ? "" : Text.get( "sign_in.closed" ),
 		);
@@ -112,7 +117,7 @@ const SignIn = {
 
 	async use() {
 		if ( this.with.recovery !== undefined ) return this.useRecovery( this.with.recovery );
-		const { secret , key } = this.with;
+		const { secret , key , owner } = this.with;
 		const device = await Device.make();
 		let used;
 		try {
@@ -124,6 +129,11 @@ const SignIn = {
 		if ( used.app ) return this.useAppLink( used , secret.split( "." )[ 1 ] , key );
 		await Device.keep( Transport.hostKey() );
 		if ( !key || !used.owner_key ) return this.go( used.next );
+		if ( used.restores || owner ) {
+			await Owner.enterWithRestore( secret.split( "." )[ 1 ] , { key , owner } , used );
+			this.with = null;
+			return Joining.showRecovery();
+		}
 		await this.enter( used.next , () => Owner.enterWithLink( secret.split( "." )[ 1 ] , key , used.owner_key ) );
 	},
 

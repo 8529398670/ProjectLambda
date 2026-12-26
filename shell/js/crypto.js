@@ -19,6 +19,10 @@ const Crypt = {
 		"owner.key": [ "number" , "uuid" ],
 		"owner.link": [ "uuid" ],
 		"owner.anchor": [ "uuid" ],
+		"person.key": [ "uuid" , "number" , "uuid" ],
+		"person.recovery": [ "uuid" , "number" , "number" ],
+		"person.link": [ "uuid" , "uuid" ],
+		"invite.key": [ "uuid" ],
 		"app.pass": [ "uuid" , "text" ],
 		"app.link": [ "uuid" , "uuid" ],
 		"app.keys": [ "uuid" , "uuid" ],
@@ -31,6 +35,10 @@ const Crypt = {
 	},
 	signed: {
 		"owner.list": [ "text" ],
+		"owner.recovery": [ "text" ],
+		"person.list": [ "text" ],
+		"person.restore": [ "uuid" , "uuid" , "hash" , "number" ],
+		"person.voucher": [ "uuid" , "hash" ],
 		"account.public": [ "text" ],
 		"lambda.permit": [ "text" ],
 		// The shell never makes this one. Nothing else may have the same name.
@@ -40,6 +48,11 @@ const Crypt = {
 		"collection.mode": [ "uuid" , "uuid" , "number" , "byte" ],
 		"connection.open": [ "hash" ],
 		"holder.sign-in": [ "hash" , "boxKey" , "signKey" ],
+	},
+
+	// What only someone with the same key can make.
+	proved: {
+		"invite.proof": [ "uuid" , "uuid" , "hash" ],
 	},
 
 	// Every sealed or signed value starts with one byte that names its algorithm.
@@ -218,6 +231,14 @@ const Crypt = {
 	subkey( parent , label , of = null ) {
 		this.needsToWork();
 		return this.derive( parent , label , of );
+	},
+
+	// proof gives 32 bytes that show that someone has the key, and what they say with it.
+	proof( key , label , values ) {
+		this.needsToWork();
+		const types = this.proved[ label ];
+		if ( values.length !== types.length ) throw new TypeError( `${label} needs ${types.length} fields` );
+		return this.hash( this.bytes( key , 32 ) , this.utf8( label ) , new Uint8Array( 1 ) , ...types.map( ( type , at ) => this.write( type , values[ at ] ) ) );
 	},
 
 	fingerprintOf( publicKey ) {

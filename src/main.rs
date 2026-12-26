@@ -48,7 +48,7 @@ use projectlambda::update::{ Door , Update };
 use projectlambda::web::{
 	Files , ForLambdas , OWN_FILES , Server , THREADS , check_health , own_texts , serve_lambdas ,
 };
-use projectlambda::wire::{ Callers as _ , Dispatcher , Limits , Registry };
+use projectlambda::wire::{ Callers as _ , Dispatcher , Failure , Limits , Registry };
 use projectlambda::{ COMMIT , check , config , control , log , reseal };
 use tokio::net::TcpListener;
 use tokio::signal::unix::{ Signal , SignalKind , signal };
@@ -98,6 +98,8 @@ fn run( arguments: &[ &str ] ) -> Result<()> {
 		[ "health" ] => check_health( config::load()?.0.port ) ,
 		[ "owner-link" ] => owner_link( false ) ,
 		[ "owner-link" , "--sign-out" ] => owner_link( true ) ,
+		[ "invite" , instance ] => invite( instance , None ) ,
+		[ "invite" , instance , "--role" , role ] => invite( instance , Some( role ) ) ,
 		[ "start-over" ] => start_over( false , out ) ,
 		[ "start-over" , "--back" ] => start_over( true , out ) ,
 		#[ cfg( feature = "portal" ) ]
@@ -157,6 +159,10 @@ fn usage( out: &mut dyn Write ) -> Result<()> {
   host health                  check that the host on this machine is up
   host owner-link [--sign-out] print a sign-in link for the owner; --sign-out also signs out every
                                browser; the host has to be running
+  host invite <instance> [--role user]
+                               print a link that gives somebody new an account in an instance; it
+                               works once, for 7 days; a role is viewer, user, admin or
+                               instance-admin; the host has to be running
   host start-over [--back]     for an owner who has lost every device, passkey and the recovery key:
                                the next owner-link leads to new ones; docs that only the old ones
                                open go to the trash; --back undoes it within 30 days, if the
@@ -538,12 +544,23 @@ fn owner_link( signs_out: bool ) -> Result<()> {
 	Ok( () )
 }
 
+fn invite( instance: &str , role: Option<&str> ) -> Result<()> {
+	let link = control::invite( &config::load()?.0.control_dir , instance , role )?;
+	println!( "{}" , link.address );
+	let ends = link.ends.to_zoned_datetime( TimeZone::system() );
+	eprintln!(
+		"\nWhoever opens it gets an account of their own. It works once, until {}." ,
+		ends.strftime( "%H:%M on %-d %B" )
+	);
+	Ok( () )
+}
+
 fn start_over( is_back: bool , out: &mut dyn Write ) -> Result<()> {
 	control::start_over( &config::load()?.0.control_dir , is_back )?;
 	let next = if is_back {
 		"The older owner list is back, with its docs. Sign in with the older recovery key"
 	} else {
-		"Everyone is signed out. Get a link with host owner-link, which leads to a new recovery key.\n\
+		"The owner is signed out everywhere. Get a link with host owner-link, which leads to a new recovery key.\n\
 		If the old one turns up within 30 days: host start-over --back"
 	};
 	Ok( writeln!( out , "{next}" )? )
@@ -962,6 +979,18 @@ fn serve( alone: Option<u16> , closed: Option<String> ) -> Result<()> {
 				note( if signs_out { "owner_link_sign_out" } else { "owner_link" } , "" )?;
 				teller.tell( "owner_link" )?;
 				Ok( link.into() )
+			}
+			Command::Invite { instance , role } => {
+				match link_maker.invite( &instance , role.as_deref() ) {
+					Ok( link ) => {
+						note( "invite" , &instance )?;
+						Ok( link.into() )
+					}
+					Err( error ) => {
+						let problem = error.downcast::<Failure>()?.message;
+						Ok( Json::object( [ ( "problem" , Json::from( problem.to_string() ) ) ] ) )
+					}
+				}
 			}
 			#[ cfg( feature = "portal" ) ]
 			Command::PortalConnect { days , lets_in } => {

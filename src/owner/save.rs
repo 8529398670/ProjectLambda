@@ -6,9 +6,9 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde::Deserialize;
 
 use super::list::{ HolderKind , List , Version , Wrong };
-use super::{ HolderRecord , newest , place_of , read_box_key , read_place , read_sign_key };
+use super::{ HolderRecord , Whose , newest , place_of , read_box_key , read_place , read_sign_key };
 use crate::encryption::{ BoxPublicKey , SignPublicKey , Statement , Uuid };
-use crate::store::{ ACCOUNT_KEYS , HOLDERS , OWNER_LISTS , WriteTx };
+use crate::store::WriteTx;
 use crate::wire::{ Failure , Input };
 
 /// More than any sealed secret or anchor has, in letters.
@@ -22,10 +22,11 @@ pub( crate ) const LONGEST_APP_KEYS: usize = 100_000;
 /// or nothing.
 #[ derive( Debug ) ]
 pub struct Change {
+	whose: Whose ,
 	version: Version ,
 	signature: Vec<u8> ,
 	list: List ,
-	/// Those that are new, or all of them if the owner secret is.
+	/// Those that are new, or all of them if the secret is.
 	holders: BTreeMap<Uuid , HolderRecord> ,
 	accounts: Vec<AccountKey> ,
 }
@@ -36,12 +37,12 @@ pub struct Change {
 struct AccountKey {
 	account: Uuid ,
 	number: u64 ,
-	/// Sealed with a key that follows from the owner secret.
+	/// Sealed with a key that follows from the secret of the owner or person.
 	key: String ,
 	public: Option<Version> ,
 }
 
-/// What the owner signs about an account.
+/// What is signed about an account by whoever has it.
 #[ derive( Deserialize ) ]
 #[ serde( deny_unknown_fields ) ]
 struct AccountPublic {
@@ -61,7 +62,7 @@ pub struct AccountKeys {
 }
 
 impl AccountKeys {
-	/// Reads the text that the owner signed. Its signature was checked before it was
+	/// Reads the text that was signed. Its signature was checked before it was
 	/// saved.
 	///
 	/// # Errors
@@ -96,13 +97,13 @@ impl Change {
 	/// # Errors
 	///
 	/// `bad_input` if it is not one.
-	pub fn read( input: &Input ) -> Result<Self , Failure> {
+	pub fn read( input: &Input , whose: Whose ) -> Result<Self , Failure> {
 		let version = Version {
 			text: input.text( "list" )?.to_owned() ,
 			signature: input.text( "signature" )?.to_owned() ,
 		};
 		let signature = read_signature( &version.signature )?;
-		let list = List::read( &version.text )?;
+		let list = List::read( &version.text , whose )?;
 		let mut holders = BTreeMap::new();
 		for value in input.objects( "holders" )? {
 			let ( id , record ) = read_holder( &value , &list )?;
@@ -115,7 +116,17 @@ impl Change {
 			.iter()
 			.map( |value| read_account( value , &list ) )
 			.collect::<Result<_ , _>>()?;
-		Ok( Self { version , signature , list , holders , accounts } )
+		Ok( Self { whose , version , signature , list , holders , accounts } )
+	}
+
+	/// Whose list it is.
+	pub fn whose( &self ) -> Whose {
+		self.whose
+	}
+
+	/// The number and the hash of the owner's text that somebody else's list names.
+	pub fn known_owner( &self ) -> Option<( u64 , &str )> {
+		self.list.owner.as_ref().map( |known| ( known.number , known.hash.as_str() ) )
 	}
 
 	/// The one account of a first list.
@@ -130,7 +141,7 @@ impl Change {
 		}
 	}
 
-	/// Saves it, if everything about it holds, and says whether it has a new owner
+	/// Saves it, if everything about it holds, and says whether it has a new
 	/// secret. `own` is the device that asks, `first` is the number
 	/// that the key of a first list has, `is_device` says whether a session is
 	/// there and has these two public keys, and `put_public` saves the text and
@@ -148,12 +159,15 @@ impl Change {
 		is_device: impl Fn( Uuid , &str , &str ) -> Result<bool> ,
 		put_public: impl Fn( Uuid , &str , &str ) -> Result<bool> ,
 	) -> Result<bool> {
-		let before = newest( tx )?;
+		let whose = self.whose;
+		let before = newest( tx , whose )?;
 		self.list
 			.follows( before.as_ref() , first , &self.version.text , &self.signature )
 			.map_err( Failure::from )?;
-		let old =
-			before.map( |before| List::read( &before.text ) ).transpose().map_err( Failure::from )?;
+		let old = before
+			.map( |before| List::read( &before.text , whose ) )
+			.transpose()
+			.map_err( Failure::from )?;
 		let new_secret = old.as_ref().is_none_or( |old| old.sign != self.list.sign );
 
 		// Whoever is taken off the list has seen the secret, so it has to change. Only a
@@ -162,13 +176,13 @@ impl Change {
 		if !new_secret
 			&& old.as_ref().is_some_and( |old| old.holders.iter().any( |one| is_taken_off( one.id ) ) )
 		{
-			let problem = "Taking something off the list needs a new owner key.";
+			let problem = "Taking something off the list needs a new key.";
 			return Err( Failure::bad_input( "holders" , problem ).into() );
 		}
 
 		// Everyone who stays can open the secret, and whoever is gone leaves nothing.
 		for holder in &self.list.holders {
-			let kept: Option<HolderRecord> = tx.get( HOLDERS , holder.id.as_bytes() )?;
+			let kept = whose.holder( tx , holder.id )?;
 			let sent = self.holders.get( &holder.id ).cloned();
 			let is_new = sent.is_some();
 			let record = match ( sent , kept ) {
@@ -203,18 +217,18 @@ impl Change {
 				return Err( Failure::bad_input( "holders" , "A device is not signed in." ).into() );
 			}
 			if is_new {
-				tx.put( HOLDERS , holder.id.as_bytes() , &record )?;
+				tx.put( whose.holders() , &whose.place( holder.id.as_bytes() ) , &record )?;
 			}
 		}
-		for ( place , _ ) in tx.all::<HolderRecord>( HOLDERS )? {
+		for ( place , _ ) in whose.all::<HolderRecord>( tx , whose.holders() )? {
 			if self.list.holder( Uuid::from_slice( &place )? ).is_none() {
-				tx.delete( HOLDERS , &place )?;
+				tx.delete( whose.holders() , &whose.place( &place ) )?;
 			}
 		}
 
 		let first = if old.is_none() { first } else { 1 };
 		self.save_accounts( tx , new_secret , first , put_public )?;
-		tx.put( OWNER_LISTS , &self.list.number.to_be_bytes() , &self.version )?;
+		tx.put( whose.lists() , &whose.place( &self.list.number.to_be_bytes() ) , &self.version )?;
 		Ok( new_secret )
 	}
 
@@ -228,7 +242,7 @@ impl Change {
 		let wrong = |problem| Err( Failure::bad_input( "accounts" , problem ).into() );
 		let mut newest = BTreeMap::new();
 		let mut kept = BTreeSet::new();
-		for ( place , _ ) in tx.all::<String>( ACCOUNT_KEYS )? {
+		for ( place , _ ) in self.whose.all::<String>( tx , self.whose.keys() )? {
 			// They are in the order of their numbers.
 			let ( account , number ) = read_place( &place )?;
 			newest.insert( account , number );
@@ -247,7 +261,8 @@ impl Change {
 			if !is_old {
 				newest.insert( one.account , one.number );
 			}
-			tx.put( ACCOUNT_KEYS , &place_of( one.account , one.number ) , &one.key )?;
+			let place = self.whose.place( &place_of( one.account , one.number ) );
+			tx.put( self.whose.keys() , &place , &one.key )?;
 		}
 		// What only the old secret opens would be lost.
 		if new_secret && !kept.is_empty() {
@@ -275,23 +290,27 @@ impl Change {
 ///
 /// # Errors
 ///
-/// `changed` if there is a newer owner key, `bad_signature` or `bad_input` if it is not right,
+/// `changed` if there is a newer key, `bad_signature` or `bad_input` if it is not right,
 /// and those of the disk.
-pub( crate ) fn add_account( tx: &WriteTx , input: &Input ) -> Result<Option<( u64 , String , String )>> {
-	let Some( newest ) = newest( tx )? else { return Ok( None ) };
-	let list = List::read( &newest.text ).map_err( Failure::from )?;
-	// Every account has a new key along with each new owner key.
+pub( crate ) fn add_account(
+	tx: &WriteTx ,
+	whose: Whose ,
+	input: &Input ,
+) -> Result<Option<( u64 , String , String )>> {
+	let Some( newest ) = newest( tx , whose )? else { return Ok( None ) };
+	let list = List::read( &newest.text , whose ).map_err( Failure::from )?;
+	// Every account has a new key along with each new one of theirs.
 	if input.optional_number( "number" )?.is_some_and( |number| number != list.key_number ) {
 		return Err( Failure::list_changed().into() );
 	}
 	let AccountKey { account , number , key , public } = read_account( input , &list )?;
 	let missing = || Failure::bad_input( "public" , "public is missing." );
 	let public = public.ok_or_else( missing )?;
-	tx.put( ACCOUNT_KEYS , &place_of( account , number ) , &key )?;
+	tx.put( whose.keys() , &whose.place( &place_of( account , number ) ) , &key )?;
 	Ok( Some( ( number , public.text , public.signature ) ) )
 }
 
-fn read_signature( text: &str ) -> Result<Vec<u8> , Failure> {
+pub( super ) fn read_signature( text: &str ) -> Result<Vec<u8> , Failure> {
 	URL_SAFE_NO_PAD.decode( text ).map_err( |_| Failure::bad_signature() )
 }
 

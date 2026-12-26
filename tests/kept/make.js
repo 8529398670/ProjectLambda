@@ -7,7 +7,7 @@
 import { execFileSync } from "node:child_process";
 import { access , appendFile , readdir , writeFile } from "node:fs/promises";
 import path from "node:path";
-import { look , newestSteps , stateOf } from "./look.js";
+import { look , lookAsOther , newestSteps , stateOf } from "./look.js";
 
 const [ tree , name ] = process.argv.slice( 2 );
 if ( !tree || !name ) throw new Error( "give the folder of a version, and a name" );
@@ -99,6 +99,28 @@ async function addAccounts() {
 	return accounts;
 }
 
+// addOther lets somebody join with an invite of the owner, who then vouches for them.
+async function addOther() {
+	const { items: [ { id } ] } = await client.send( "accounts.list" );
+	const parts = new URLSearchParams( ( await client.Letting.invite( id ) ).link.split( "#" )[ 1 ] );
+	const other = await Client.open( host.address , `http://127.0.0.1:${host.port}` );
+	await other.Joining.ask( Object.fromEntries( parts ) );
+	await other.Joining.join( "Alex" );
+	const { items: [ { id: account } ] } = await other.send( "accounts.list" );
+	const page = await other.page( "/test" , account );
+	await other.doc( page , "docs.create" , { collection: "cards" , id: "first" , data: { title: "Of Alex" } } );
+	const recovery = globalThis.crypto.getRandomValues( new Uint8Array( 32 ) );
+	await other.Owner.replaceRecovery( recovery );
+	// New keys, so that the doc above has an older one.
+	await other.Owner.renew( undefined , [] , true );
+	await other.doc( await other.page( "/test" , account ) , "docs.create" , { collection: "cards" , id: "second" , data: { title: "With new keys" } } );
+	await other.doc( await other.page( "/test" , account ) , "files.put" , { collection: "cards" , doc: "second" , file: blob( "a file of Alex" ) } );
+	other.Connection.end( other.Connection.current );
+	const wrong = await client.Letting.vouch();
+	if ( wrong.length > 0 ) throw new Error( "the keys of Alex are not theirs" );
+	return { recovery: Buffer.from( recovery ).toString( "base64" ) , account };
+}
+
 try {
 	await keep();
 	const second = await enter();
@@ -119,9 +141,11 @@ try {
 		await change( page , "docs.set" , { id: `${mode}-two` , fields: { title: `${mode} newest` , n: 7 } } , `The ${mode} one` );
 		await change( page , "docs.delete" , { id: `${mode}-two` } );
 	}
+	const other = await addOther();
+	other.seen = await lookAsOther( await Client.open( host.address , `http://127.0.0.1:${host.port}` ) , other );
 	const seen = await look( client , page , accounts );
 	if ( seen.steps.length < newestSteps || seen.devices.length !== 2 ) throw new Error( "something is missing" );
-	const kept = { recovery: Buffer.from( client.recovery ).toString( "base64" ) , accounts , seen , steps };
+	const kept = { recovery: Buffer.from( client.recovery ).toString( "base64" ) , accounts , other , seen , steps };
 	await host.halt();
 	await writeFile( path.join( host.folder , "kept.json" ) , JSON.stringify( kept , null , "\t" ) );
 	// Nothing in it says whose computer it was.

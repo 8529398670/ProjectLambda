@@ -138,7 +138,7 @@ const Devices = {
 	},
 
 	// replaceRecovery shows a new recovery key. The old one ends once the new one is
-	// saved.
+	// saved. Whoever is not the owner may have none yet.
 	replaceRecovery() {
 		const secret = Crypt.random( 32 );
 		Recovery.show( secret , async () => {
@@ -146,6 +146,6 @@ const Devices = {
 			Crypt.wipe( secret );
 			Recovery.shown = "";
 			await Shell.open();
-		} , true );
+		} , { replaces: Owner.hasRecovery() } );
 	},
 };

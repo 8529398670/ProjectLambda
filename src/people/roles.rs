@@ -70,7 +70,6 @@ impl Role {
 	}
 
 	/// Whether it may give someone a role. Nobody can be made owner.
-	#[ cfg_attr( not( test ) , expect( dead_code , reason = "nobody can be invited yet" ) ) ]
 	pub fn may_give( self , role: Self ) -> bool {
 		self >= Self::Admin && role <= self && role != Self::Owner
 	}

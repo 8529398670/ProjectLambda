@@ -3,7 +3,7 @@ use std::sync::atomic::Ordering;
 
 use anyhow::{ Context as _ , Result };
 
-use super::holders::save_owner;
+use super::holders::save_list;
 use super::instances::Record;
 use super::{ Account , Along , People , Person , ROLE_OWNER , read_person };
 use crate::backup::keys;
@@ -52,7 +52,7 @@ impl People {
 			};
 			tx.put( ACCOUNTS , account_id.as_bytes() , &account )?;
 			keys::ask( tx )?;
-			change.map_or( Ok( () ) , |change| save_owner( tx , owner , None , change , None ) )
+			change.map_or( Ok( () ) , |change| save_list( tx , owner , None , change , None ) )
 		} );
 		if let Err( error ) = saved {
 			let id = instance.id;
@@ -97,6 +97,11 @@ impl People {
 				tx.put( INSTANCES , instance.id.as_bytes() , &record )?;
 				for ( id , account ) in &along.accounts {
 					tx.put( ACCOUNTS , id.as_bytes() , account )?;
+				}
+				for ( id , name ) in &along.others {
+					let person =
+						Person { name: name.clone() , setup_done: true , ..Person::default() };
+					tx.put( PEOPLE , id.as_bytes() , &person )?;
 				}
 				keys::ask( tx )
 			} ,

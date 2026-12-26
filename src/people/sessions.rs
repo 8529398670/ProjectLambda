@@ -30,7 +30,7 @@ pub( super ) struct Session {
 	browser: String ,
 	pub device: Option<Device> ,
 	/// The passkey or recovery key that made it. With that one's sealed secret, the
-	/// browser puts itself on the owner's list.
+	/// browser puts itself on the person's list.
 	pub holder: Option<Uuid> ,
 	/// The app's own address that it is for. There is none at the host's own.
 	pub site: Option<Site> ,
@@ -135,8 +135,18 @@ const RENEW_AFTER: SignedDuration = SignedDuration::from_hours( 24 );
 impl People {
 	/// Gives the session and its cookie.
 	pub( super ) fn new_session( &self , tx: &WriteTx , entry: Entry<'_> ) -> Result<( Uuid , String )> {
+		self.new_session_as( tx , Uuid::random() , entry )
+	}
+
+	/// The same with an ID that the browser has chosen, and that no session has.
+	pub( super ) fn new_session_as(
+		&self ,
+		tx: &WriteTx ,
+		id: Uuid ,
+		entry: Entry<'_> ,
+	) -> Result<( Uuid , String )> {
 		let Entry { person , browser , site , device , holder , parent , last } = entry;
-		let credential = Credential::new( HOST_SCOPE );
+		let credential = Credential::with_id( HOST_SCOPE , id );
 		let now = ( self.now )();
 		let session = Session {
 			person ,
@@ -241,6 +251,14 @@ impl People {
 		self.database.update( |tx| activity::note( tx , ( self.now )() , by , what , about ) )
 	}
 
+	/// What a person is called, or nothing if there is no such person.
+	pub( super ) fn name_of_person( &self , id: &str ) -> Result<String> {
+		let Ok( id ) = id.parse::<Uuid>() else { return Ok( String::new() ) };
+		let found: Option<super::Person> =
+			self.database.view( |tx| tx.get( PEOPLE , id.as_bytes() ) )?;
+		Ok( found.map( |person| person.name ).unwrap_or_default() )
+	}
+
 	/// What a device of the one who calls is called.
 	pub( super ) fn name_of_device( &self , id: Uuid ) -> Result<String> {
 		let found: Option<Session> = self.database.view( |tx| tx.get( SESSIONS , id.as_bytes() ) )?;
@@ -310,8 +328,9 @@ impl People {
 	pub( super ) fn devices( &self , signed_in: SignedIn ) -> Result<Json> {
 		let ( mut devices , inside ) = self.database.view( |tx| {
 			let mut found = Vec::new();
+			let whose = read_person( tx , signed_in.person )?.whose( signed_in.person );
 			for ( id , session ) in devices_of( tx , signed_in.person )? {
-				found.push( ( id , session , owner::is_holder( tx , id )? ) );
+				found.push( ( id , session , owner::is_holder( tx , whose , id )? ) );
 			}
 			Ok( ( found , sites_by_parent( tx )? ) )
 		} )?;
@@ -422,9 +441,12 @@ impl People {
 		let ( person , needs_keys , starts_over , from_backup ) = self.database.view( |tx| {
 			let person = read_person( tx , signed_in.person )?;
 			// Nothing makes backups of a packed app that these keys would open.
-			let needs_keys =
-				self.settings.has_backups && self.pack().is_none() && keys::is_asked( tx )?;
-			Ok( ( person , needs_keys , start_over::show( tx )? , restored( tx )? ) )
+			let needs_keys = person.owner
+				&& self.settings.has_backups
+				&& self.pack().is_none()
+				&& keys::is_asked( tx )?;
+			let starts_over = if person.owner { start_over::show( tx )? } else { Json::Null };
+			Ok( ( person , needs_keys , starts_over , restored( tx )? ) )
 		} )?;
 		self.renew( call )?;
 		Ok( Json::object( [
@@ -442,7 +464,7 @@ impl People {
 }
 
 /// The sessions that a person signed in to, without those made from one of them.
-fn devices_of( tx: &Tx , person: Uuid ) -> Result<Vec<( Uuid , Session )>> {
+pub( super ) fn devices_of( tx: &Tx , person: Uuid ) -> Result<Vec<( Uuid , Session )>> {
 	let mut found = Vec::new();
 	for ( place , session ) in tx.all::<Session>( SESSIONS )? {
 		if session.person == person && session.parent.is_none() {
@@ -485,7 +507,7 @@ pub( super ) fn end_session( tx: &WriteTx , id: Uuid , way: Way ) -> Result<()> 
 			&& let Some( session ) = session
 		{
 			let mut person = read_person( tx , session.person )?;
-			person.put_out = owner::key_number( tx )?;
+			person.put_out = owner::key_number( tx , person.whose( session.person ) )?;
 			tx.put( PEOPLE , session.person.as_bytes() , &person )?;
 		}
 		tx.delete( SESSIONS , id.as_bytes() )?;

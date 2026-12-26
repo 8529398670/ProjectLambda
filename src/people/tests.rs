@@ -1,5 +1,6 @@
 mod devices;
 mod holders;
+mod joining;
 
 use std::fs;
 use std::path::Path;

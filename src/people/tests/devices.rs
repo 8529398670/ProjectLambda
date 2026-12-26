@@ -5,7 +5,6 @@ use super::*;
 use crate::encryption::SignKey;
 use crate::json::Json;
 use crate::keys::Ending;
-use crate::owner::Change;
 use crate::people::sessions::{ Entry , Last , Session , Way , end_session };
 use crate::store::{ HOLDERS , OWNER_LISTS };
 use crate::wire::{ Input , Reach };
@@ -149,8 +148,8 @@ fn an_ended_session_leaves_nothing_behind() {
 	let next = owner.next( &[ &owner.recovery ] );
 	let input = signed( &owner.key , &next , &json!( [] ) , &json!( [] ) );
 	let Json::Object( input ) = Json::parse( input.to_string().as_bytes() ).unwrap() else { panic!() };
-	let change = Change::read( &Input::from( input ) ).unwrap();
-	assert_eq!( refused( host.people.change_owner( from , change ).unwrap_err() ) , "not_signed_in" );
+	let changed = host.people.change_list( from , &Input::from( input ) );
+	assert_eq!( refused( changed.unwrap_err() ) , "not_signed_in" );
 }
 
 #[ test ]

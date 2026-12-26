@@ -12,8 +12,8 @@ use crate::attached;
 use crate::backup::{ self , What };
 use crate::docs::check::{ Signers , check_all };
 use crate::encryption::{ HostKeys , Key , Sum , Uuid };
-use crate::owner;
-use crate::people::{ People , Settings };
+use crate::owner::{ self , ListKeys };
+use crate::people::{ self , People , Settings };
 use crate::store::Database;
 
 /// What there is, and what is wrong with it.
@@ -42,10 +42,17 @@ pub fn try_data( data_dir: &Path , secret: Key ) -> Result<Checked> {
 	let host = Database::open_host( data_dir , &keys )?;
 	found.count( "host.db" , &host )?;
 	let ( owners , signers , sums ) = host.view( |tx| {
-		let owners = owner::check_lists( tx );
-		let known = owners.as_deref().unwrap_or_default();
-		let signers = crate::people::signers( tx , known , |problem| found.wrong.push( problem ) )?;
-		Ok( ( owners.err() , signers , backup::sums( tx )? ) )
+		let ( lists , problem ) = match owner::check_lists( tx ) {
+			Ok( lists ) => ( lists , None ) ,
+			Err( error ) => ( ListKeys::new() , Some( error ) ) ,
+		};
+		let signers = people::signers(
+			tx ,
+			&lists ,
+			|account| people::person_of( tx , account ) ,
+			|problem| found.wrong.push( problem ) ,
+		)?;
+		Ok( ( problem , signers , backup::sums( tx )? ) )
 	} )?;
 	found.wrong.extend( owners.map( |error| format!( "{error:#}" ) ) );
 	for ( what , hash ) in sums.iter().filter( |( what , _ )| matches!( what , What::Version( _ ) ) ) {

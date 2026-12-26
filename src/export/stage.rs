@@ -82,9 +82,14 @@ impl Stage {
 			ensure!( wrong.is_none() , "a record of {name} does not open" );
 		}
 		let signers = self.host.view( |tx| {
-			let owners = owner::check_lists( tx )?;
+			let lists = owner::check_lists( tx )?;
 			let mut wrong = None;
-			let signers = people::signers( tx , &owners , |problem| wrong = Some( problem ) )?;
+			let signers = people::signers(
+				tx ,
+				&lists ,
+				|account| Ok( self.about.owner.person_of( account ) ) ,
+				|problem| wrong = Some( problem ) ,
+			)?;
 			ensure!( wrong.is_none() , "{}" , wrong.unwrap_or_default() );
 			Ok( signers )
 		} )?;

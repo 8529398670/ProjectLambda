@@ -35,6 +35,15 @@ async function lookAt( client , account ) {
 	return { me , instance , docs: await stateOf( client , page ) , trash: ( await doc( "docs.trash" , {} ) ).items.map( ( { id } ) => id ) , files };
 }
 
+// lookAsOther opens docs as somebody who is not the owner, with their recovery key.
+export async function lookAsOther( client , { recovery , account } ) {
+	await client.recover( new Uint8Array( Buffer.from( recovery , "base64" ) ) );
+	client.Connection.end( client.Connection.current );
+	client.Transport.csrf = ( await client.send( "session.me" ) ).csrf;
+	const { name , role } = await client.send( "session.me" );
+	return JSON.parse( JSON.stringify( { name , role , ...await lookAt( client , account ) } ) );
+}
+
 // look gives all of it. The program of a version that had one account only has no others.
 export async function look( client , page , accounts = [] ) {
 	const doc = ( verb ) => ( input ) => client.doc( page , verb , { collection: "cards" , ...input } );

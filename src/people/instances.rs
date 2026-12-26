@@ -8,17 +8,15 @@ use anyhow::{ Context as _ , Result , bail };
 use jiff::Timestamp;
 use serde::{ Deserialize , Serialize };
 
-use super::{ Account , People , Secrets , looks };
+use super::{ Account , People , Secrets , looks , read_person };
 use crate::collections::Collections;
 use crate::config::edit::{ self , New };
 use crate::disk::{ write_new , write_over };
 use crate::encryption::{ HostKeys , InstanceKeys , Uuid };
 use crate::json::Json;
 use crate::locks::Locks;
-use crate::store::{
-	ACCOUNT_KEYS , ACCOUNT_PUBLIC , ACCOUNTS , Database , INSTANCES , PEOPLE , Tx , instance_dir ,
-	private_folder ,
-};
+use crate::owner;
+use crate::store::{ ACCOUNTS , Database , INSTANCES , PEOPLE , Tx , instance_dir , private_folder };
 use crate::wire::Failure;
 use crate::yaml::{ self , Value };
 use crate::{ log , names };
@@ -320,6 +318,16 @@ impl People {
 		Ok( own.map( |( _ , account )| account.person ).collect::<BTreeSet<_>>().len() )
 	}
 
+	/// Finds an instance by its short name, or by its name if only one is called that.
+	pub( super ) fn find_instance( &self , name: &str ) -> Option<Arc<Instance>> {
+		let all = self.instances();
+		if let Some( found ) = all.iter().find( |one| one.short_name() == name ) {
+			return Some( Arc::clone( found ) );
+		}
+		let mut named = all.into_iter().filter( |one| one.name().eq_ignore_ascii_case( name ) );
+		named.next().filter( |_| named.next().is_none() )
+	}
+
 	/// Gives an instance another name, and the short name that goes with it. The one before
 	/// keeps leading to it.
 	///
@@ -403,9 +411,8 @@ impl People {
 				}
 				looks::hand_on( tx , account.person , Uuid::from_slice( &place )? )?;
 				tx.delete( ACCOUNTS , &place )?;
-				for bucket in [ ACCOUNT_KEYS , ACCOUNT_PUBLIC ] {
-					tx.delete_all( bucket , &place )?;
-				}
+				let whose = read_person( tx , account.person )?.whose( account.person );
+				owner::forget_account( tx , whose , Uuid::from_slice( &place )? )?;
 			}
 			tx.delete( INSTANCES , id.as_bytes() )
 		} )?;

@@ -12,7 +12,7 @@ use super::{ Account , People , ROLE_OWNER , SignedText , read_person };
 use crate::encryption::{ Uuid , page_file_secret , read_page_file_secret };
 use crate::json::Json;
 use crate::keys::CallKey;
-use crate::owner::{ self , AccountKeys , read_id };
+use crate::owner::{ self , AccountKeys , Whose , read_id };
 use crate::store::{ ACCOUNT_PUBLIC , ACCOUNTS , PEOPLE , SESSIONS };
 use crate::wire::{ Call , Failure , Input , Reach , Site };
 
@@ -128,7 +128,7 @@ impl People {
 					Failure::bad_input( "id" , "There is an account with this ID." ).into()
 				);
 			}
-			let public = owner::add_account( tx , input )?;
+			let public = owner::add_account( tx , Whose::Owner , input )?;
 			let role = role.as_str().to_owned();
 			let public = public
 				.map( |( number , text , signature )| ( number , SignedText { text , signature } ) );

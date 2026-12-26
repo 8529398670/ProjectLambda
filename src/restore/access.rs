@@ -23,11 +23,11 @@ use crate::encryption::{ HostKeys , SealedKind , Uuid , open_record };
 use crate::jobs;
 use crate::owner;
 use crate::people::start_over::sort_after_restore;
-use crate::people::{ self , People };
+use crate::people::{ self , People , end_invites };
 use crate::runner::ProcessRunner;
 use crate::store::{
 	ACCOUNT_KEYS , ACCOUNT_PUBLIC , ACCOUNTS , APP_KEYS , Bucket , Database , HOST_FILE , IMAGES , LINKS ,
-	SESSIONS ,
+	PEOPLE , PERSON_HOLDERS , PERSON_KEYS , PERSON_LISTS , PERSON_RECOVERY , SESSIONS , VOUCHERS ,
 };
 use crate::wire::Limits;
 
@@ -179,6 +179,7 @@ pub fn apply( folder: &Path , keys: &HostKeys , access: &Access , at: Timestamp 
 			}
 		}
 		tx.delete_all( LINKS , &[] )?;
+		end_invites( tx )?;
 		if !access.is_here {
 			tx.delete_all( IMAGES , &[] )?;
 		}
@@ -218,11 +219,19 @@ pub fn apply( folder: &Path , keys: &HostKeys , access: &Access , at: Timestamp 
 fn take_records( host: &Database , records: &Records ) -> Result<()> {
 	host.update( |tx| {
 		let own: HashSet<_> = tx.places( ACCOUNTS , &[] , None , usize::MAX )?.into_iter().collect();
+		let people: HashSet<_> = tx.places( PEOPLE , &[] , None , usize::MAX )?.into_iter().collect();
 		// An account that came later has no instance here, and neither docs nor a person.
 		let is_known = |bucket: Bucket , place: &[ u8 ]| match bucket {
 			ACCOUNTS => own.contains( place ) ,
 			ACCOUNT_KEYS | ACCOUNT_PUBLIC => owner::read_place( place )
 				.is_ok_and( |( account , _ )| own.contains( account.as_bytes() ) ) ,
+			PERSON_KEYS => place.split_at_checked( 16 ).is_some_and( |( person , place )| {
+				people.contains( person )
+					&& place.get( ..16 ).is_some_and( |account| own.contains( account ) )
+			} ) ,
+			PERSON_LISTS | PERSON_HOLDERS | PERSON_RECOVERY | VOUCHERS => {
+				place.get( ..16 ).is_some_and( |person| people.contains( person ) )
+			}
 			_ => true ,
 		};
 		for bucket in ACCESS {

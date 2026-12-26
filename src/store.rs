@@ -47,8 +47,20 @@ pub const OWNER_LISTS: Bucket = Bucket( "owner_lists" );
 pub const HOLDERS: Bucket = Bucket( "holders" );
 /// By the account and the number of its key.
 pub const ACCOUNT_KEYS: Bucket = Bucket( "account_keys" );
-/// The public halves of these keys, with the owner's signature, by the same.
+/// The public halves of these keys and of those in `PERSON_KEYS`, with the signature of whoever
+/// has the account, by the same.
 pub const ACCOUNT_PUBLIC: Bucket = Bucket( "account_public" );
+/// What the three before are for the owner, for everybody else. Each place starts with the person.
+pub const PERSON_LISTS: Bucket = Bucket( "person_lists" );
+pub const PERSON_HOLDERS: Bucket = Bucket( "person_holders" );
+pub const PERSON_KEYS: Bucket = Bucket( "person_keys" );
+/// The secret of each person, sealed for the owner.
+pub const PERSON_RECOVERY: Bucket = Bucket( "person_recovery" );
+/// The public key that these are sealed to, by the number of the owner key.
+pub const OWNER_RECOVERY: Bucket = Bucket( "owner_recovery" );
+/// How each person came, and who says that their keys are theirs.
+pub const VOUCHERS: Bucket = Bucket( "vouchers" );
+pub const INVITES: Bucket = Bucket( "invites" );
 /// What browsers at an app's own address open docs with, sealed, by their session.
 pub const APP_KEYS: Bucket = Bucket( "app_keys" );
 /// The theme and the shortcuts of each account.
@@ -153,7 +165,7 @@ pub const IMPORTS: Bucket = Bucket( "imports" );
 pub const PORTAL: Bucket = Bucket( "portal" );
 
 /// Every bucket of host.db.
-pub const HOST_BUCKETS: [ Bucket; 33 + cfg!( feature = "portal" ) as usize ] = [
+pub const HOST_BUCKETS: [ Bucket; 40 + cfg!( feature = "portal" ) as usize ] = [
 	PEOPLE ,
 	ACCOUNTS ,
 	INSTANCES ,
@@ -169,6 +181,13 @@ pub const HOST_BUCKETS: [ Bucket; 33 + cfg!( feature = "portal" ) as usize ] = [
 	HOLDERS ,
 	ACCOUNT_KEYS ,
 	ACCOUNT_PUBLIC ,
+	PERSON_LISTS ,
+	PERSON_HOLDERS ,
+	PERSON_KEYS ,
+	PERSON_RECOVERY ,
+	OWNER_RECOVERY ,
+	VOUCHERS ,
+	INVITES ,
 	APP_KEYS ,
 	LOOKS ,
 	LAMBDA_TIMES ,

@@ -17,10 +17,10 @@ const Crypt = vm.runInThisContext( "Crypt" );
 await Crypt.start();
 if ( Crypt.trouble ) throw new Error( `the shell's checks failed: ${Crypt.trouble}` );
 
-const names = [ "device" , "updating" , "connection" , "transport" , "fields" , "query" , "owner" , "keys" , "app_keys" , "store" , "back" , "copy" , "docs" , "files" , "stream" , "undo" ];
+const names = [ "device" , "updating" , "connection" , "transport" , "fields" , "query" , "owner" , "owner_key" , "keys" , "app_keys" , "store" , "back" , "copy" , "docs" , "files" , "stream" , "undo" , "recovery" , "sign_in" , "joining" ];
 const files = await Promise.all( names.map( ( name ) => read( `js/${name}.js` ) ) );
 // Each client gets a connection of its own from this.
-const load = new Function( "Text" , "navigator" , "fetch" , `${files.join( "\n" )}\n// Docs asks the page that is open, and there are no screens here.
+const load = new Function( "Text" , "navigator" , "fetch" , "location" , `${files.join( "\n" )}\n// Docs asks the page that is open, and there are no screens here.
 const Shell = { main: "" };
 // Whoever is asked here says yes.
 const Ask = { show: async () => true };
@@ -28,7 +28,7 @@ const Frame = { ASKED: "asked" };
 Updating.heard = () => {};
 const Past = { inputOf: ( page , verb , input ) => input };
 const Page = { send: ( page , request , beside ) => Transport.ask( { ...request , key: page.key } , beside ) , renew: async () => null , current: null , isOpen: () => true , addressOf: () => "/" };
-return { Device , Connection , Transport , Owner , Keys , AppKeys , Docs , Files , Page , Store , Jobs , Undo };` );
+return { Device , Connection , Transport , Owner , Keys , AppKeys , Docs , Files , Page , Store , Jobs , Undo , OwnerKey , SignIn , Joining , Letting };` );
 
 // fetchOnce is fetch with a line of its own for each request. Node's own keeps lines open,
 // and they are no good after the host was started again.
@@ -57,7 +57,7 @@ export class Client {
 			client.cookie = answer.headers.get( "Set-Cookie" )?.split( ";" )[ 0 ] ?? client.cookie;
 			return answer;
 		};
-		Object.assign( client , load( { get: ( name ) => name } , { userAgent: "Node" , maxTouchPoints: 0 } , go ) );
+		Object.assign( client , load( { get: ( name ) => name } , { userAgent: "Node" , maxTouchPoints: 0 } , go , { origin: address } ) );
 		client.Store.tell = () => {};
 		// There is no IndexedDB here.
 		const saved = new Map();

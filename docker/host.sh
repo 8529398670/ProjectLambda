@@ -4,6 +4,8 @@
 #   docker/host.sh owner-link [--sign-out]
 #                                print a sign-in link for the owner; --sign-out also signs out
 #                                every device
+#   docker/host.sh invite INSTANCE [--role user]
+#                                print a link that gives somebody new an account in an instance
 #   docker/host.sh start-over [--back]
 #                                for an owner who lost every device, passkey and recovery key: the
 #                                next link makes a new recovery key; --back undoes that

@@ -30,7 +30,17 @@ enum Who {
 
 /// Every verb there is. The groups are as they are in the code.
 const RIGHTS: &[ ( Who , &[ &str ] ) ] = &[
-	( Who::Anyone , &[ "holders.sign_in" , "links.look" , "links.use" , "passes.use" ] ) ,
+	(
+		Who::Anyone ,
+		&[
+			"holders.sign_in" ,
+			"invites.join" ,
+			"invites.look" ,
+			"links.look" ,
+			"links.use" ,
+			"passes.use" ,
+		] ,
+	) ,
 	(
 		Who::Person ,
 		&[
@@ -41,11 +51,16 @@ const RIGHTS: &[ ( Who , &[ &str ] ) ] = &[
 			"apps.list" ,
 			"devices.end" ,
 			"devices.list" ,
+			"invites.make" ,
+			"invites.waiting" ,
 			"jobs.cancel" ,
 			"jobs.list" ,
 			"jobs.log" ,
 			"jobs.result" ,
 			"look.save" ,
+			"owner.read" ,
+			"owner.save" ,
+			"person.vouch" ,
 			"session.me" ,
 			"session.new_app_link" ,
 			"session.new_link" ,
@@ -56,7 +71,7 @@ const RIGHTS: &[ ( Who , &[ &str ] ) ] = &[
 			"shortcuts.save" ,
 		] ,
 	) ,
-	( Who::Owner , &[ "accounts.make" , "owner.read" , "owner.save" ] ) ,
+	( Who::Owner , &[ "accounts.make" , "owner.publish" , "restores.make" , "restores.read" ] ) ,
 	(
 		Who::Viewer ,
 		&[

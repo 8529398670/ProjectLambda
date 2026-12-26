@@ -10,6 +10,8 @@ Pages and lambdas come from Git repos, or from folders during development. `dock
 
 Backups are optional. They go to any place that [rclone](https://rclone.org) on the machine knows, such as Google Drive. `docker/host.sh save-keys` prints the keys that open them, which only the owner keeps, and `backups.to` in `config/config.yaml` says where they go. `docker/run.sh` sets up a timer that sends them. `docker/restore.sh <place> < saved-keys` puts the whole host back in an empty checkout. `scripts/restore-test.sh install <ssh name>` has another machine do that each week and look at all of it, and the host says so when that fails or stops.
 
+`docker/host.sh invite <instance>` prints a link that gives somebody new an account in an instance, with keys of their own that the host never sees. The owner can bring back somebody who has lost every device. So the owner’s own browser could also open their docs, and the host itself cannot.
+
 An app moves with its data as an export: the Apps screen or `docker/host.sh export <app> > file` makes one, and the Apps screen of another host, its setup, or `docker/host.sh import - < file` takes it in. `docker/restore.sh <place> --only <what> --to <file>` makes one from a backup.
 
 An app can also leave the host, in a container of its own that needs nothing else. `docker/pack.sh <app> > file` makes it, with the code and the settings but without docs and secrets. On any machine with Docker:

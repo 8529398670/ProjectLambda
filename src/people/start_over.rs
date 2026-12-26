@@ -10,20 +10,22 @@ use jiff::{ SignedDuration , Timestamp };
 use serde::{ Deserialize , Serialize };
 use serde_json::Value;
 
+use super::restoring::end_all_of;
 use super::{ Account , People , SignedText , find_owner };
 use crate::activity::{ self , By };
 use crate::encryption::Uuid;
 use crate::json::Json;
-use crate::owner;
+use crate::owner::{ self , Whose };
 use crate::store::{
-	ACCOUNT_KEYS , ACCOUNT_PUBLIC , ACCOUNTS , APP_KEYS , Bucket , HOLDERS , LINKS , OWNER_LISTS ,
-	SESSIONS , SET_ASIDE , Tx , WriteTx ,
+	ACCOUNT_KEYS , ACCOUNT_PUBLIC , ACCOUNTS , Bucket , HOLDERS , LINKS , OWNER_LISTS , OWNER_RECOVERY ,
+	SET_ASIDE , Tx , WriteTx ,
 };
 
 const KEPT_FOR: SignedDuration = SignedDuration::from_hours( 30 * 24 );
 
 /// What makes up an owner list and all that hangs on it.
-const LIST: [ Bucket; 4 ] = [ OWNER_LISTS , HOLDERS , ACCOUNT_KEYS , ACCOUNT_PUBLIC ];
+/// The last one also has the keys of others, which stay.
+const LIST: [ Bucket; 5 ] = [ OWNER_LISTS , HOLDERS , ACCOUNT_KEYS , ACCOUNT_PUBLIC , OWNER_RECOVERY ];
 
 /// Where `SET_ASIDE` has the other list, the number of the first key of a new one, and what is
 /// still to be done with the docs.
@@ -57,7 +59,7 @@ pub( crate ) struct Sorting {
 }
 
 impl People {
-	/// Sets the owner list aside, or puts the other one back. Everyone is signed out. It gives
+	/// Sets the owner list aside, or puts the other one back. The owner is signed out everywhere. It gives
 	/// what is wrong if it cannot be done. The docs are sorted afterwards.
 	///
 	/// # Errors
@@ -67,7 +69,7 @@ impl People {
 		let now = Timestamp::from_second( ( self.now )().as_second() )?;
 		let done = self.database.update( |tx| {
 			let other = other( tx )?.filter( |other| other.at + KEPT_FOR > now );
-			let has_list = owner::has_list( tx )?;
+			let has_list = owner::has_list( tx , Whose::Owner )?;
 			let sorting = if is_back {
 				let Some( other ) = other else {
 					return Ok( Err( "there is no older owner list to go back to" ) );
@@ -94,9 +96,10 @@ impl People {
 				Sorting { at: now , back: None }
 			};
 			tx.put( SET_ASIDE , DOCS , &sorting )?;
-			for bucket in [ SESSIONS , LINKS , APP_KEYS ] {
-				tx.delete_all( bucket , &[] )?;
+			if let Some( ( owner , _ ) ) = find_owner( tx )? {
+				end_all_of( tx , owner )?;
 			}
+			tx.delete_all( LINKS , &[] )?;
 			#[ cfg( feature = "portal" ) ]
 			crate::portal::end( tx , None )?;
 			let what = if is_back { "start_over_back" } else { "start_over" };
@@ -186,18 +189,25 @@ pub( super ) fn accounts_of( tx: &Tx , person: Uuid ) -> Result<Vec<( Uuid , Acc
 
 /// Takes the list in use away, with everything that hangs on it.
 fn take( tx: &WriteTx , at: Timestamp ) -> Result<Other> {
-	let last_key = owner::key_number( tx )?;
+	let last_key = owner::key_number( tx , Whose::Owner )?;
 	let mut records = Vec::new();
+	let accounts = match find_owner( tx )? {
+		Some( ( owner , _ ) ) => accounts_of( tx , owner )? ,
+		None => Vec::new() ,
+	};
+	let is_own = |place: &[ u8 ]| accounts.iter().any( |( id , _ )| place.starts_with( id.as_bytes() ) );
 	for bucket in LIST {
-		records.push( tx.all::<Value>( bucket )? );
-		tx.delete_all( bucket , &[] )?;
+		let mut all = tx.all::<Value>( bucket )?;
+		all.retain( |( place , _ )| bucket != ACCOUNT_PUBLIC || is_own( place ) );
+		for ( place , _ ) in &all {
+			tx.delete( bucket , place )?;
+		}
+		records.push( all );
 	}
 	let mut public = Vec::new();
-	if let Some( ( owner , _ ) ) = find_owner( tx )? {
-		for ( id , mut account ) in accounts_of( tx , owner )? {
-			public.push( ( id , account.public.take() ) );
-			tx.put( ACCOUNTS , id.as_bytes() , &account )?;
-		}
+	for ( id , mut account ) in accounts {
+		public.push( ( id , account.public.take() ) );
+		tx.put( ACCOUNTS , id.as_bytes() , &account )?;
 	}
 	Ok( Other { at , last_key , records , public } )
 }

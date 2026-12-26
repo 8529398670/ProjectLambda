@@ -7,11 +7,13 @@ mod app_keys;
 mod device;
 mod holders;
 mod instances;
+mod joining;
 mod links;
 mod looks;
 mod passes;
 #[ cfg( feature = "portal" ) ]
 pub( crate ) mod portal;
+mod restoring;
 pub( crate ) mod roles;
 mod secrets;
 mod sessions;
@@ -36,9 +38,10 @@ use serde::{ Deserialize , Serialize };
 pub use accounts::Member;
 pub use along::Along;
 pub( crate ) use along::{ accounts_in , along };
-pub( crate ) use holders::signers;
+pub( crate ) use holders::{ person_of , signers };
 pub use instances::Instance;
 pub( crate ) use instances::instance_ids;
+pub( crate ) use joining::end_invites;
 pub use links::Link;
 use passes::Passes;
 pub use secrets::Secrets;
@@ -46,6 +49,7 @@ pub use secrets::Secrets;
 use crate::encryption::{ BoxPublicKey , HostKeys , SignPublicKey , Uuid , good_csrf_token };
 use crate::keys::{ CallKeys , Credential , PageKeys };
 use crate::log;
+use crate::owner::Whose;
 use crate::packed::Pack;
 use crate::store::{ Database , PEOPLE , SESSIONS , Tx };
 use crate::wire::{ Caller , Callers , Came , Failure , Reach , SignedIn , Site };
@@ -57,10 +61,17 @@ struct Person {
 	owner: bool ,
 	setup_done: bool ,
 	time_zone: String ,
-	/// The number that the owner key had when a browser at an app's own address was last
+	/// The number that their key had when a browser at an app's own address was last
 	/// put out. That browser had keys of the accounts, so they are new only once the
 	/// number is higher.
 	put_out: u64 ,
+}
+
+impl Person {
+	/// How their list and their keys are found.
+	fn whose( &self , id: Uuid ) -> Whose {
+		if self.owner { Whose::Owner } else { Whose::Person( id ) }
+	}
 }
 
 /// A person in one instance.
@@ -70,7 +81,7 @@ struct Account {
 	instance: Uuid ,
 	name: String ,
 	role: String ,
-	/// The public halves of its newest key, with the owner's signature.
+	/// The public halves of its newest key, with the signature of the person.
 	public: Option<SignedText> ,
 	/// When it was made. The one from setup does not have it, and comes before all others.
 	#[ serde( default ) ]

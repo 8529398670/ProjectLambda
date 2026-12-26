@@ -15,10 +15,10 @@ pub( super ) struct Keys {
 	pub( super ) id: String ,
 	kind: &'static str ,
 	seal: BoxKey ,
-	sign: SignKey ,
+	pub( super ) sign: SignKey ,
 }
 
-fn text_of( raw: &[ u8 ] ) -> String {
+pub( super ) fn text_of( raw: &[ u8 ] ) -> String {
 	URL_SAFE_NO_PAD.encode( raw )
 }
 
@@ -28,7 +28,7 @@ impl Keys {
 		Self { id , kind , seal: BoxKey::random() , sign: SignKey::random() }
 	}
 
-	fn device( &self ) -> Value {
+	pub( super ) fn device( &self ) -> Value {
 		json!( {
 			"box": text_of( self.seal.public().as_bytes() ) ,
 			"sign": text_of( self.sign.public().as_bytes() ) ,
@@ -37,7 +37,7 @@ impl Keys {
 	}
 
 	/// Its line on the list.
-	fn line( &self ) -> Value {
+	pub( super ) fn line( &self ) -> Value {
 		json!( {
 			"id": self.id ,
 			"kind": self.kind ,
@@ -82,7 +82,7 @@ pub( super ) fn signed( key: &SignKey , list: &Value , holders: &Value , account
 	json!( { "list": text , "signature": signature , "holders": holders , "accounts": accounts } )
 }
 
-fn account( key: &SignKey , id: &str , number: u64 ) -> Value {
+pub( super ) fn account( key: &SignKey , id: &str , number: u64 ) -> Value {
 	let keys = Keys::new( "device" ).device();
 	let public = json!( {
 		"account": id , "number": number , "box": keys[ "box" ] , "sign": keys[ "sign" ] ,
@@ -246,6 +246,8 @@ fn setup_saves_the_first_list() {
 		"holders": found[ "holders" ] ,
 		"versions": [ { "text": good[ "list" ] , "signature": good[ "signature" ] } ] ,
 		"accounts": [ { "id": owner.account , "number": 1 , "key": SEALED } ] ,
+		"owner_texts": [] ,
+		"wraps": [] ,
 	} );
 	assert_eq!( found , want );
 	let mut public: Vec<_> = [ &owner.device , &owner.recovery ].map( Keys::public ).into();
@@ -438,8 +440,7 @@ fn only_the_owner_has_an_owner_key() {
 	// The device takes itself off, which needs no new secret.
 	let next = owner.next( &[ &owner.recovery ] );
 	let input = signed( &owner.key , &next , &json!( [] ) , &json!( [] ) );
-	assert_eq!( code( browser.send( &host , "owner.read" , &json!( {} ) ) ) , "not_allowed" );
-	assert_eq!( code( browser.send( &host , "owner.save" , &input ) ) , "not_allowed" );
+	assert_eq!( code( browser.send( &host , "owner.save" , &input ) ) , "bad_input" );
 	assert_eq!( owner.save( &host , &input ) , "" );
 }
 

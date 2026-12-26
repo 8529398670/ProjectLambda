@@ -1,0 +1,170 @@
+// Joining with an invite. The browser makes the person, their account and all of their keys, and
+// the host takes all of it at once. The recovery key and a passkey come next, and can wait.
+const Joining = {
+	link: null,
+	// What the owner says about their key, as the link and the host together say it.
+	owner: null,
+	recovery: null,
+
+	start() {
+		document.getElementById( "join-form" ).addEventListener( "submit" , ( event ) => {
+			event.preventDefault();
+			Screen.busy( event.target.querySelector( "button" ) , () => this.press() );
+		} );
+		document.getElementById( "recovery-later" ).addEventListener( "click" , () => this.showPasskey() );
+	},
+
+	// ask finds out where an invite leads, and uses nothing up.
+	async ask( link ) {
+		Transport.expect( link.host );
+		const found = await Transport.send( "invites.look" , { invite: link.invite } );
+		this.owner = await Owner.believe( () => OwnerKey.follow( found.owner_texts , link.owner ) );
+		this.link = link;
+		return found;
+	},
+
+	// ifWorks does something with an invite, or says that it does not work any more.
+	async ifWorks( work ) {
+		try {
+			return await work();
+		} catch ( error ) {
+			if ( error.code !== "not_found" ) throw error;
+			await SignIn.bad( "join.bad_link" );
+			return null;
+		}
+	},
+
+	async look( link ) {
+		const found = await this.ifWorks( () => this.ask( link ) );
+		if ( !found ) return;
+		document.getElementById( "join-heading" ).textContent = Text.get( "join.heading" , { instance: found.instance } );
+		document.getElementById( "join-body" ).textContent = found.by ? Text.get( "join.body_by" , { name: found.by } ) : Text.get( "join.body" );
+		const other = document.getElementById( "join-switch" );
+		other.hidden = !found.signed_in_as;
+		other.textContent = found.signed_in_as ? Text.get( "join.switch" , { name: found.signed_in_as } ) : "";
+		Screen.show( "join" );
+		document.getElementById( "join-name" ).focus();
+	},
+
+	async press() {
+		try {
+			const isIn = await this.ifWorks( () => this.join( document.getElementById( "join-name" ).value ) );
+			if ( isIn ) this.showRecovery();
+		} catch ( error ) {
+			// The owner has another key since this was opened.
+			if ( error.code === "changed" ) await this.ask( this.link );
+			throw error;
+		}
+	},
+
+	async join( name ) {
+		const { invite , key } = this.link;
+		const [ person , session , account ] = [ Transport.newId() , Transport.newId() , Transport.newId() ];
+		const device = await Device.make();
+		const owner = { number: this.owner.number , hash: this.owner.hash };
+		const { change , version , secret } = await Owner.first( [ await Owner.thisDevice( session , "next" ) ] , [ account ] , { person , owner } );
+		const wrap = OwnerKey.wrap( this.owner , person , 1 , secret );
+		const proof = key && Crypt.base64( this.proof( Crypt.fromBase64( key ) , invite.split( "." )[ 1 ] , person , version.hash ) );
+		await Transport.send( "invites.join" , { invite , name , person , session , device , ...change , wrap , ...proof && { proof } } );
+		this.link = null;
+		await Device.keep( Transport.hostKey() );
+		await Device.remember( version );
+		Owner.accept( version , secret );
+		await Transport.restart();
+		return person;
+	},
+
+	proof( key , invite , person , first ) {
+		return Crypt.proof( key , "invite.proof" , [ invite , person , Crypt.fromBase64( first ) ] );
+	},
+
+	// showRecovery is also for somebody whom a link of the owner brought back.
+	showRecovery() {
+		this.recovery ??= Crypt.random( 32 );
+		Recovery.show( this.recovery , async () => {
+			await Owner.replaceRecovery( this.recovery );
+			this.showPasskey();
+		} , { canWait: true } );
+	},
+
+	showPasskey() {
+		if ( !Passkey.isPossible() ) return location.replace( "/" );
+		Screen.show( "passkey" );
+		Passkey.show( document.getElementById( "passkey-setup" ) , () => location.replace( "/" ) );
+	},
+};
+
+// Who gets in: invites, vouching for whoever came with one, and links that bring somebody back.
+const Letting = {
+	// invite makes a link for the instance of one of one's own accounts. Its key stays with
+	// whoever makes it, for vouching later.
+	async invite( account , role = "user" ) {
+		const hash = await this.ownerHash();
+		const { newest , all } = await Keys.of( account );
+		const [ id , key ] = [ Transport.newId() , Crypt.random( 32 ) ];
+		const sealed = Crypt.seal( Crypt.subkey( all.get( newest ).own , "account.invites" ) , "invite.key" , [ id ] , key );
+		const made = await Transport.send( "invites.make" , { id , account , role , number: newest , key: Crypt.base64( sealed ) } );
+		return { ...made , link: SignIn.write( location.origin , made.link , Crypt.base64( key ) , { owner: hash , name: "invite" } ) };
+	},
+
+	// ownerHash is what a new browser knows the owner by. The host is not asked for it.
+	async ownerHash() {
+		await Owner.open();
+		await OwnerKey.keepUp( await Owner.catchUp() );
+		const { list } = Owner.version;
+		const hash = list.person ? list.owner.hash : OwnerKey.own( ( await Owner.catchUp() ).owner_texts , Owner.version )?.hash;
+		if ( !hash ) throw Owner.wrong();
+		return hash;
+	},
+
+	// vouch looks at everybody who came with an invite of this person. The host never had the key
+	// in the link, so it cannot have made the proof for a list of its own. It gives the names of
+	// those whose keys are not theirs.
+	async vouch() {
+		const { items } = await Transport.send( "invites.waiting" );
+		const wrong = [];
+		for ( const { person , name , first , proof , invite , account , number , key } of items ) {
+			const { newest , all } = await Keys.of( account );
+			let isRight = false;
+			try {
+				const inside = Crypt.open( Crypt.subkey( all.get( number ).own , "account.invites" ) , "invite.key" , [ invite ] , Crypt.fromBase64( key ) );
+				isRight = Crypt.base64( Joining.proof( inside , invite , person , first ) ) === proof;
+			} catch ( error ) {
+				console.error( error );
+			}
+			if ( !isRight ) {
+				wrong.push( name );
+				continue;
+			}
+			const signature = Crypt.base64( await Crypt.sign( all.get( newest ).signer , "person.voucher" , [ person , Crypt.fromBase64( first ) ] ) );
+			await Transport.send( "person.vouch" , { person , account , number: newest , signature } );
+		}
+		return wrong;
+	},
+
+	async show() {
+		const [ names , line ] = [ await this.vouch() , document.getElementById( "home-wrong" ) ];
+		line.hidden = names.length === 0;
+		line.textContent = line.hidden ? "" : Text.get( "home.wrong_keys" , { names: names.join( ", " ) } );
+	},
+
+	// restore makes a link for somebody who has lost every way in. Only the owner can do it.
+	async restore( person ) {
+		const owner = await this.ownerHash();
+		const { versions , wrap } = await Transport.send( "restores.read" , { person } );
+		if ( !wrap ) throw new HostError( 0 , { code: "no_restore" , message: Text.get( "errors.no_restore" ) , source: "browser" } );
+		return Owner.believe( async () => {
+			const version = await Owner.follow( versions , { number: 1 , hash: Crypt.hashText( versions[ 0 ].text ) } );
+			if ( version.list.person !== person ) throw Owner.wrong();
+			const secret = OwnerKey.unwrap( Owner.secret , person , wrap );
+			await Owner.checkSecret( version , secret );
+			const { id , key , sealed } = Owner.sealForLink( version , secret );
+			Crypt.wipe( secret );
+			const ends = Math.floor( Date.now() / 1000 ) + 24 * 60 * 60;
+			const { key: signer } = await Owner.signer( Owner.secret );
+			const signature = Crypt.base64( await Crypt.sign( signer , "person.restore" , [ person , id , Crypt.hash( null , sealed ) , ends ] ) );
+			const made = await Transport.send( "restores.make" , { person , id , key: Crypt.base64( sealed ) , ends , signature } );
+			return { ...made , link: SignIn.write( location.origin , made.link , Crypt.base64( key ) , { owner } ) };
+		} );
+	},
+};

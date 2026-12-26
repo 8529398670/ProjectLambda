@@ -31,7 +31,13 @@ impl People {
 		if !person.setup_done {
 			return Ok( None );
 		}
-		let who = links::For { person: Some( owner ) , made_by: None , docs: None , site: None };
+		let who = links::For {
+			person: Some( owner ) ,
+			made_by: None ,
+			docs: None ,
+			site: None ,
+			restores: None ,
+		};
 		self.write_link( tx , who , self.settings.link_lasts.min( most ) ).map( Some )
 	}
 }

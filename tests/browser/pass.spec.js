@@ -387,3 +387,30 @@ test( "an app at its own address has the account that it was opened with" , asyn
 	const frame = await frameOf( home );
 	expect( [ await read( frame , "of-Play" ) , await read( frame , "of-Sam" ) ] ).toEqual( [ "Milk" , "not_found" ] );
 } );
+
+test( "somebody else gets into an app at its own address with their own keys" , async ( { home , named , browser } ) => {
+	await home.waitForFunction( () => Owner.isOpen );
+	const invited = await named.command( "invite" , "home" );
+	const context = await browser.newContext( { proxy: { server: named.tunnel.address } , ignoreHTTPSErrors: true } );
+	const page = await context.newPage();
+	await page.goto( invited );
+	await page.locator( "#join-name" ).fill( "Alex" );
+	await page.locator( "#join-form button" ).click();
+	await page.locator( "#recovery-later" ).click();
+	await page.locator( "#passkey-later" ).click();
+	await page.locator( ".shell-app" ).first().waitFor();
+	await page.goto( `${TEST}/` );
+	expect( await save( await frameOf( page ) , "of-alex" ) ).toBe( "saved" );
+	expect( await page.evaluate( () => Owner.isOpen ) ).toBe( false );
+	await home.goto( `${TEST}/` );
+	expect( await read( await frameOf( home ) , "of-alex" ) ).toBe( "not_found" );
+
+	// New keys of theirs come along with another pass.
+	await page.goto( `${MAIN}/_host/account` );
+	await page.waitForFunction( () => Owner.isOpen );
+	await page.evaluate( () => Owner.renew( undefined , [] , true ) );
+	await page.goto( `${TEST}/` );
+	// The page is loaded again on the way, which ends what was asked there.
+	await expect.poll( async () => read( await frameOf( page ) , "of-alex" ).catch( () => "on the way" ) ).toBe( "Milk" );
+	await context.close();
+} );
