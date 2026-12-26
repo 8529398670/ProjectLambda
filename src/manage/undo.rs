@@ -144,8 +144,10 @@ impl Manage {
 		if let Some( removed ) = removed {
 			return Ok( Some( removed.name ) );
 		}
-		let mut all = self.people().instances().into_iter();
-		Ok( all.find_map( |instance| Some( instance.collections.by_id( id )?.name.clone() ) ) )
+		let all = self.people().instances();
+		let instance = all.iter().find( |one| one.id == id ).map( |one| one.name() );
+		let mut collections = all.iter().filter_map( |one| one.collections.by_id( id ) );
+		Ok( instance.or_else( || Some( collections.next()?.name.clone() ) ) )
 	}
 
 	fn subject( &self , verb: &str , input: &Input ) -> Result<Option<Subject>> {
@@ -163,10 +165,12 @@ impl Manage {
 			return Ok( Some( Subject::Collection { instance: self.instance( input )?.id , id } ) );
 		}
 		let found = self.keeping.all()?.into_iter().find( |one| one.id == id );
-		Ok( found.map( |found| match found.instance {
-			Some( instance ) => Subject::Collection { instance: instance.id , id } ,
-			None if found.kind == "app" => Subject::App( id ) ,
-			None => Subject::Repo( found.name ) ,
+		Ok( found.and_then( |found| match ( found.kind , found.instance ) {
+			// The trash alone takes that back.
+			( "instance" , _ ) => None ,
+			( _ , Some( instance ) ) => Some( Subject::Collection { instance: instance.id , id } ) ,
+			( "app" , None ) => Some( Subject::App( id ) ) ,
+			( _ , None ) => Some( Subject::Repo( found.name ) ) ,
 		} ) )
 	}
 

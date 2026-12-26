@@ -37,7 +37,7 @@ impl Manage {
 		let mut sum = 0;
 		for instance in self.people().instances() {
 			let folder = data.join( "instances" ).join( instance.id.to_string() );
-			let name = ( !instance.is_test ).then( || instance.name.clone() );
+			let name = ( !instance.is_test ).then( || instance.name() );
 			let kind = if instance.is_test { "tests" } else { "instance" };
 			sum += add( kind , name , size_of( &folder )? );
 		}
@@ -64,7 +64,7 @@ impl Manage {
 				let ( copies , trash ) = Docs::size_of_old( &instance , one.id )?;
 				collections.push( Json::object( [
 					( "name" , one.name.as_str().into() ) ,
-					( "instance" , instance.name.as_str().into() ) ,
+					( "instance" , instance.name().into() ) ,
 					( "bytes" , bytes.into() ) ,
 					( "file_bytes" , files.bytes.into() ) ,
 					( "copy_bytes" , copies.into() ) ,

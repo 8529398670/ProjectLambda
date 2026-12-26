@@ -10,6 +10,8 @@ class Copy {
 	constructor( id , instance , account ) {
 		// `docs` has { item , at , data , isKept } by UUID. An item is what the host gave.
 		Object.assign( this , { id , instance , account , docs: new Map() , ids: new Map() , keys: null } );
+		// Where the browser keeps it. Another account in the same instance has the same collection.
+		this.place = `${id} ${account}`;
 		// Up to which change this tab has everything, and the number of the newest signed
 		// mode that was seen.
 		Object.assign( this , { position: 0 , modeNumber: 0 , isBack: false } );
@@ -27,7 +29,7 @@ class Copy {
 
 	// load takes what the browser kept. That was checked before it was kept.
 	load() {
-		this.loading ??= Store.read( this.id ).then( ( kept ) => {
+		this.loading ??= Store.read( this.place ).then( ( kept ) => {
 			if ( !kept ) return;
 			this.position = kept.head.position;
 			this.modeNumber = Math.max( this.modeNumber , kept.head.mode_number );
@@ -420,7 +422,7 @@ class Copy {
 			const docs = [ ...this.docs.values() ];
 			const { isBack } = this;
 			this.isBack = false;
-			if ( await Store.write( this.id , head , docs , isBack ) ) for ( const doc of docs ) doc.isKept = true;
+			if ( await Store.write( this.place , head , docs , isBack ) ) for ( const doc of docs ) doc.isKept = true;
 			else this.isBack ||= isBack;
 		} );
 	}

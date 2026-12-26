@@ -77,9 +77,19 @@ export class Client {
 		return this.send( "setup.finish" , { name , instance , owner } );
 	}
 
-	// page gives a page of an app with its key.
-	page( path ) {
-		return this.send( "session.open_page" , { path } );
+	// page gives a page of an app with its key, for the account that it names if there are several.
+	page( path , account ) {
+		return this.send( "session.open_page" , { path , ...account && { account } } );
+	}
+
+	// addAccount makes another account of the owner's in an instance, and gives its ID.
+	async addAccount( instance , name , role = "owner" ) {
+		await this.Owner.catchUp();
+		const { version , secret } = this.Owner;
+		const id = this.Transport.newId();
+		await this.send( "accounts.make" , { name , instance , role , ...await this.Owner.account( id , version.list.key_number , secret ) } );
+		await this.Owner.catchUp();
+		return id;
 	}
 
 	// allow says for each collection that a page writes in that the host can read it.

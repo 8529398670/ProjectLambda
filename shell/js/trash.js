@@ -7,6 +7,7 @@ const Trash = {
 
 	KINDS: {
 		app: [ "trash.kind_app" , "grid" ],
+		instance: [ "trash.kind_instance" , "buildings" ],
 		collection: [ "trash.kind_collection" , "collection" ],
 		repo: [ "trash.kind_repo" , "git" ],
 	},
@@ -16,19 +17,24 @@ const Trash = {
 
 	// Where the page is that was open last.
 	path: "",
+	account: undefined,
 
 	async show() {
 		// At its own address there is only the one app.
-		if ( Shell.main ) return [ await this.ofApp( this.path || "/" ) ];
-		const [ { items } , removed ] = await Promise.all( [ Transport.send( "apps.list" ) , this.removed() ] );
-		const here = items.filter( ( { address } ) => !address );
+		if ( Shell.main ) return [ await this.ofApp( this.path || "/" , this.account ) ];
+		const [ { items , accounts } , removed ] = await Promise.all( [ Transport.send( "apps.list" ) , this.removed() ] );
+		// Each account has a trash of its own in an app.
+		const here = items.filter( ( { address } ) => !address ).flatMap( ( app ) => app.opens_as.map( ( id ) => {
+			const account = accounts.find( ( one ) => one.id === id );
+			return { slug: app.slug , id , name: accounts.length > 1 ? `${app.name} · ${Switch.nameOf( account )}` : app.name };
+		} ) );
 		const box = Build.make( "div" , "" );
-		const draw = async ( path ) => { box.replaceChildren( await this.ofApp( path ) ); };
+		const draw = async ( { slug , id } ) => { box.replaceChildren( await this.ofApp( slug === slugOf( this.path ) && id === this.account ? this.path : "/" + slug , id ) ); };
 		const slugOf = ( path ) => path.split( "/" )[ 1 ] ?? "";
-		const open = here.find( ( { slug } ) => slug === slugOf( this.path ) ) ?? here[ 0 ];
-		const choice = Build.select( here.map( ( { slug , name } ) => [ slug , name ] ) , open?.slug ?? "" );
-		choice.addEventListener( "change" , () => Screen.busy( choice , () => draw( "/" + choice.value ) ) );
-		if ( open ) await draw( slugOf( this.path ) === open.slug ? this.path : "/" + open.slug );
+		const open = Math.max( 0 , here.findIndex( ( { slug , id } ) => slug === slugOf( this.path ) && id === this.account ) );
+		const choice = Build.select( here.map( ( { name } , at ) => [ String( at ) , name ] ) , here.length > 0 ? String( open ) : "" );
+		choice.addEventListener( "change" , () => Screen.busy( choice , () => draw( here[ choice.value ] ) ) );
+		if ( here.length > 0 ) await draw( here[ open ] );
 		return [
 			here.length > 1 && Build.card( "" , Build.field( Text.get( "trash.app" ) , choice ) ),
 			box,
@@ -77,8 +83,8 @@ const Trash = {
 	},
 
 	// ofApp is the trash of one page, with the docs that its key reaches.
-	async ofApp( path ) {
-		const page = await Page.openApart( path );
+	async ofApp( path , account ) {
+		const page = await Page.openApart( path , account );
 		const lists = page.collections.map( ( collection ) => ( { collection , docs: [] , files: [] , next: "" } ) );
 		const card = Build.card( page.app.name );
 		const inside = card.firstElementChild;

@@ -10,7 +10,10 @@ export const test = base.extend( {
 	// The apps of another repo, as TestHost.start takes them.
 	more: [ null , { scope: "worker" , option: true } ],
 
-	host: [ async ( { isReadable , more } , use ) => {
+	// Whether a file changes the host too much for others to use the same one.
+	isAlone: [ false , { scope: "worker" , option: true } ],
+
+	host: [ async ( { isReadable , more , isAlone: _ } , use ) => {
 		const host = await TestHost.start( { isReadable , more } );
 		await use( host );
 		await host.stop();

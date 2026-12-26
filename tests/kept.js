@@ -106,10 +106,10 @@ async function test( name , old ) {
 	const data = await mkdtemp( path.join( tmpdir() , "kept-" ) );
 	try {
 		execFileSync( "tar" , [ "-xzf" , path.join( folder , `${name}.tar.gz` ) , "-C" , data ] );
-		const { recovery , seen , steps } = JSON.parse( await readFile( path.join( data , "kept.json" ) , "utf8" ) );
+		const { recovery , accounts = [] , seen , steps } = JSON.parse( await readFile( path.join( data , "kept.json" ) , "utf8" ) );
 		if ( Date.now() - Date.parse( seen.steps[ 0 ].at ) > JOBS ) delete seen.jobs , delete seen.results;
 		const after = await open( root , data , recovery , async ( client , page ) => {
-			compare( `${name} with this program` , seen , await look( client , page ) );
+			compare( `${name} with this program` , seen , await look( client , page , accounts ) );
 			const newest = await stateOf( client , page );
 			for ( let at = newestSteps - 1; at >= 0; at-- ) {
 				await client.step( page , "undo" );
@@ -120,10 +120,10 @@ async function test( name , old ) {
 			const problem = differs( newest , await stateOf( client , page ) );
 			check( `${name}: done again` , !problem , problem );
 			await change( client , page );
-			return look( client , page );
+			return look( client , page , accounts );
 		} );
 		// Two shells do not fit into one process.
-		await writeFile( path.join( data , "after.json" ) , JSON.stringify( { name , recovery , after } ) );
+		await writeFile( path.join( data , "after.json" ) , JSON.stringify( { name , recovery , accounts , after } ) );
 		const [ code ] = await once( spawn( process.execPath , [ import.meta.filename , old , data ] , { stdio: "inherit" } ) , "exit" );
 		isGood &&= code === 0;
 	} finally {
@@ -133,9 +133,13 @@ async function test( name , old ) {
 
 // goBack opens with the program before what this one wrote, and goes on with it.
 async function goBack( tree , data ) {
-	const { name , recovery , after } = JSON.parse( await readFile( path.join( data , "after.json" ) , "utf8" ) );
+	const { name , recovery , accounts , after } = JSON.parse( await readFile( path.join( data , "after.json" ) , "utf8" ) );
 	await open( tree , data , recovery , async ( client , page ) => {
-		compare( `${name} with the program before` , after , await look( client , page ) );
+		// Up to version 103 there was one account only. With several, it opens any of them.
+		const hasOthers = client.addAccount !== undefined;
+		if ( !hasOthers && accounts.length > 0 ) return check( `${name} with the program before: it opens` , page.me.id !== undefined );
+		if ( !hasOthers ) delete after.others;
+		compare( `${name} with the program before` , after , await look( client , page , hasOthers ? accounts : [] ) );
 		if ( client.step ) {
 			const newest = await stateOf( client , page );
 			for ( const direction of [ "undo" , "redo" ] ) for ( let left = 5; left > 0; left-- ) await client.step( page , direction );

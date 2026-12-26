@@ -573,7 +573,7 @@ impl Moving {
 		if let ForApp::Add( Some( slug ) ) = &import.for_app {
 			text = edit::change( &text , &[ "slug" ] , Some( &New::Text( slug.clone() ) ) )?;
 		}
-		let names = New::List( vec![ New::Text( to.short_name.clone() ) ] );
+		let names = New::List( vec![ New::Text( to.short_name() ) ] );
 		text = edit::change( &text , &[ "instances" ] , Some( &names ) )?;
 		let here = apps.shown()?.into_iter().find( |one| one.slug == app.slug );
 		let saved = match ( &import.for_app , here ) {
@@ -713,7 +713,7 @@ impl Moving {
 		let mut first = None;
 		for app in apps.shown()? {
 			// One with a problem has nothing to say here.
-			let Ok( Some( found ) ) = apps.contents( &app.slug ) else { continue };
+			let Ok( Some( found ) ) = apps.contents( &app.slug , None ) else { continue };
 			if slug == Some( &found.slug ) {
 				return Ok( Some( found.id ) );
 			}

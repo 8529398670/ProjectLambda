@@ -1,18 +1,25 @@
-use std::collections::{ BTreeMap , HashMap };
+use std::collections::{ BTreeMap , BTreeSet , HashMap };
 use std::fs;
+use std::mem;
 use std::path::{ Path , PathBuf };
-use std::sync::Arc;
+use std::sync::{ Arc , PoisonError , RwLock , RwLockReadGuard };
 
 use anyhow::{ Context as _ , Result , bail };
+use jiff::Timestamp;
 use serde::{ Deserialize , Serialize };
 
-use super::{ People , Secrets };
+use super::{ Account , People , Secrets , looks };
 use crate::collections::Collections;
-use crate::disk::write_new;
+use crate::config::edit::{ self , New };
+use crate::disk::{ write_new , write_over };
 use crate::encryption::{ HostKeys , InstanceKeys , Uuid };
 use crate::json::Json;
 use crate::locks::Locks;
-use crate::store::{ ACCOUNTS , Database , INSTANCES , PEOPLE , Tx , instance_dir , private_folder };
+use crate::store::{
+	ACCOUNT_KEYS , ACCOUNT_PUBLIC , ACCOUNTS , Database , INSTANCES , PEOPLE , Tx , instance_dir ,
+	private_folder ,
+};
+use crate::wire::Failure;
 use crate::yaml::{ self , Value };
 use crate::{ log , names };
 
@@ -20,8 +27,7 @@ use crate::{ log , names };
 #[ derive( Debug ) ]
 pub struct Instance {
 	pub id: Uuid ,
-	pub name: String ,
-	pub short_name: String ,
+	names: RwLock<Names> ,
 	pub database: Database ,
 	pub keys: InstanceKeys ,
 	pub collections: Collections ,
@@ -31,7 +37,55 @@ pub struct Instance {
 	pub is_test: bool ,
 }
 
+/// What the owner can change of an instance while it is open.
+#[ derive( Clone , Debug , Default ) ]
+struct Names {
+	name: String ,
+	short_name: String ,
+	former: Vec<String> ,
+	removed: Option<Timestamp> ,
+}
+
+impl Names {
+	fn new( name: String , short_name: String ) -> Self {
+		Self { name , short_name , ..Self::default() }
+	}
+}
+
 impl Instance {
+	fn names( &self ) -> RwLockReadGuard<'_ , Names> {
+		// Each change is one step, so a panic leaves nothing half done.
+		self.names.read().unwrap_or_else( PoisonError::into_inner )
+	}
+
+	fn rename( &self , change: impl FnOnce( &mut Names ) ) {
+		change( &mut self.names.write().unwrap_or_else( PoisonError::into_inner ) );
+	}
+
+	#[ must_use ]
+	pub fn name( &self ) -> String {
+		self.names().name.clone()
+	}
+
+	/// What it is called in an address and in the file of an app.
+	#[ must_use ]
+	pub fn short_name( &self ) -> String {
+		self.names().short_name.clone()
+	}
+
+	/// Whether an address means it, also with a short name from before a rename.
+	#[ must_use ]
+	pub fn answers_to( &self , short_name: &str ) -> bool {
+		let names = self.names();
+		names.short_name == short_name || names.former.iter().any( |one| one == short_name )
+	}
+
+	/// When it was removed. Until it comes back, or goes for good, nobody gets to it.
+	#[ must_use ]
+	pub fn removed( &self ) -> Option<Timestamp> {
+		self.names().removed
+	}
+
 	/// One that is in a folder of its own and that no host has, such as that of an export.
 	pub( crate ) fn at( folder: &Path , ( id , name ): ( Uuid , &str ) , keys: &HostKeys ) -> Result<Self> {
 		let keys = keys.instance( id );
@@ -40,8 +94,7 @@ impl Instance {
 			Collections::open( instance_dir( folder , id ).join( "collections" ) , &database )?;
 		Ok( Self {
 			id ,
-			name: name.to_owned() ,
-			short_name: names::short( name ).unwrap_or_else( || "instance".to_owned() ) ,
+			names: RwLock::new( Names::new( name.to_owned() , short_of( name ) ) ) ,
 			database ,
 			keys ,
 			collections ,
@@ -55,19 +108,31 @@ impl Instance {
 	pub( crate ) fn to_json( &self ) -> Json {
 		Json::object( [
 			( "id" , self.id.into() ) ,
-			( "name" , self.name.as_str().into() ) ,
-			( "short_name" , self.short_name.as_str().into() ) ,
+			( "name" , self.name().into() ) ,
+			( "short_name" , self.short_name().into() ) ,
 		] )
 	}
 }
 
 /// What `host.db` has of an instance. The rest is in the instance's own
 /// `config.yaml`.
-#[ derive( Clone , Debug , PartialEq , Eq , Serialize , Deserialize ) ]
+#[ derive( Clone , Debug , Default , PartialEq , Eq , Serialize , Deserialize ) ]
 pub( super ) struct Record {
 	pub short_name: String ,
 	#[ serde( default ) ]
 	pub is_test: bool ,
+	/// The short names that it had before. They still lead to it, and nothing else gets them.
+	#[ serde( default ) ]
+	pub former: Vec<String> ,
+	/// When it was removed, if it can still come back.
+	#[ serde( default ) ]
+	pub removed: Option<Timestamp> ,
+}
+
+impl Record {
+	pub fn new( short_name: String ) -> Self {
+		Self { short_name , ..Self::default() }
+	}
 }
 
 /// Every instance that the host knows.
@@ -77,23 +142,28 @@ pub( crate ) fn instance_ids( tx: &Tx ) -> Result<Vec<Uuid>> {
 }
 
 impl People {
-	/// Finds an instance.
+	/// Finds an instance. One that was removed is not there.
 	///
 	/// # Panics
 	///
 	/// If another thread panicked while it changed the list.
 	#[ must_use ]
 	pub fn instance( &self , id: Uuid ) -> Option<Arc<Instance>> {
-		self.instances.read().expect( "nothing panics with this lock" ).get( &id ).cloned()
+		self.instances
+			.read()
+			.expect( "nothing panics with this lock" )
+			.get( &id )
+			.cloned()
+			.filter( |one| one.removed().is_none() )
 	}
 
-	/// Every instance, with the one for tests.
+	/// Every instance, with the one for tests and those that were removed and can come back.
 	pub( crate ) fn instances( &self ) -> Vec<Arc<Instance>> {
 		let instances = self.instances.read().expect( "nothing panics with this lock" );
 		instances.values().cloned().collect()
 	}
 
-	/// Every instance but the one for tests, by its short name.
+	/// Every instance that people can be in, by its short name.
 	///
 	/// # Panics
 	///
@@ -101,8 +171,20 @@ impl People {
 	#[ must_use ]
 	pub fn instance_names( &self ) -> BTreeMap<String , Uuid> {
 		let instances = self.instances.read().expect( "nothing panics with this lock" );
-		let real = instances.values().filter( |one| !one.is_test );
-		real.map( |one| ( one.short_name.clone() , one.id ) ).collect()
+		let real = instances.values().filter( |one| !one.is_test && one.removed().is_none() );
+		real.map( |one| ( one.short_name() , one.id ) ).collect()
+	}
+
+	/// What the file of an app can call an instance: also the short names from before, and those
+	/// of the instances that can come back.
+	pub( crate ) fn known_names( &self ) -> BTreeMap<String , Uuid> {
+		let mut known = BTreeMap::new();
+		for one in self.instances().iter().filter( |one| !one.is_test ) {
+			let names = one.names();
+			known.extend( names.former.iter().map( |name| ( name.clone() , one.id ) ) );
+			known.insert( names.short_name.clone() , one.id );
+		}
+		known
 	}
 
 	pub( super ) fn add_instance( &self , instance: Instance ) {
@@ -122,15 +204,21 @@ impl People {
 				self.add_instance( instance );
 				continue;
 			}
-			let short_name = instance.short_name.clone();
-			if let Some( other ) = taken.insert( short_name.clone() , id ) {
-				bail!( "the instances {other} and {id} both have the short name {short_name}" );
+			let short_name = instance.short_name();
+			let mut new = Record { short_name , ..record.clone() };
+			if record.short_name != new.short_name {
+				new.former.push( record.short_name.clone() );
+				new.former.retain( |name| *name != new.short_name );
 			}
-			if record.short_name != short_name {
-				self.database.update( |tx| {
-					tx.put( INSTANCES , &place , &Record { short_name , is_test: false } )
-				} )?;
+			for name in new.former.iter().chain( [ &new.short_name ] ) {
+				if let Some( other ) = taken.insert( name.clone() , id ) {
+					bail!( "the instances {other} and {id} both have the short name {name}" );
+				}
 			}
+			if new != record {
+				self.database.update( |tx| tx.put( INSTANCES , &place , &new ) )?;
+			}
+			instance.rename( |names| ( names.former , names.removed ) = ( new.former , new.removed ) );
 			self.add_instance( instance );
 		}
 		Ok( () )
@@ -161,8 +249,7 @@ impl People {
 		let locks = Locks::default();
 		Ok( Instance {
 			id ,
-			name ,
-			short_name ,
+			names: RwLock::new( Names::new( name , short_name ) ) ,
 			database ,
 			keys ,
 			collections ,
@@ -178,16 +265,153 @@ impl People {
 		self.make_instance_as( Uuid::random() , name )
 	}
 
+	/// A short name for a name, that no instance but `own` has or had.
+	fn free_short_name( &self , name: &str , own: Option<Uuid> ) -> String {
+		let known = self.known_names();
+		let is_free = |short: &String| known.get( short ).is_none_or( |id| Some( *id ) == own );
+		let short = short_of( name );
+		let mut more = ( 2.. ).map( |number| format!( "{short}-{number}" ) );
+		if is_free( &short ) { short } else { more.find( is_free ).unwrap_or_default() }
+	}
+
 	/// The same with the UUID that it had on another host.
 	pub( super ) fn make_instance_as( &self , id: Uuid , name: &str ) -> Result<Instance> {
 		let make = || {
 			private_folder( &instance_dir( &self.settings.data_dir , id ) )?;
 			// A text in JSON is one in YAML too.
-			let text = format!( "name: {}\n" , Json::from( name ) );
+			let mut text = format!( "name: {}\n" , Json::from( name ) );
+			let short_name = self.free_short_name( name , None );
+			if short_name != short_of( name ) {
+				text += &format!( "short_name: {short_name}\n" );
+			}
 			write_new( &self.instance_file( id ) , text.as_bytes() )?;
 			self.open_instance( id )
 		};
 		make().inspect_err( |_| self.remove_instance( id ) )
+	}
+
+	/// Makes another instance. Nobody is in it yet.
+	///
+	/// # Errors
+	///
+	/// Those of the disk.
+	pub fn new_instance( &self , name: &str ) -> Result<Arc<Instance>> {
+		let _one_at_a_time = self.setup.lock().unwrap_or_else( PoisonError::into_inner );
+		let made = self.make_instance( name )?;
+		let id = made.id;
+		let record = Record::new( made.short_name() );
+		if let Err( error ) = self.database.update( |tx| tx.put( INSTANCES , id.as_bytes() , &record ) ) {
+			drop( made );
+			self.remove_instance( id );
+			return Err( error );
+		}
+		self.add_instance( made );
+		self.instance( id ).context( "it was just made" )
+	}
+
+	/// How many people have an account in an instance.
+	///
+	/// # Errors
+	///
+	/// Those of the disk.
+	pub fn people_in( &self , instance: Uuid ) -> Result<usize> {
+		let all = self.database.view( |tx| tx.all::<Account>( ACCOUNTS ) )?.into_iter();
+		let own = all.filter( |( _ , account )| account.instance == instance );
+		Ok( own.map( |( _ , account )| account.person ).collect::<BTreeSet<_>>().len() )
+	}
+
+	/// Gives an instance another name, and the short name that goes with it. The one before
+	/// keeps leading to it.
+	///
+	/// # Errors
+	///
+	/// Those of the disk.
+	pub fn rename_instance( &self , instance: &Instance , name: &str ) -> Result<()> {
+		let _one_at_a_time = self.setup.lock().unwrap_or_else( PoisonError::into_inner );
+		let short_name = self.free_short_name( name , Some( instance.id ) );
+		let path = self.instance_file( instance.id );
+		let text = fs::read_to_string( &path )?;
+		let text = edit::change( &text , &[ "name" ] , Some( &New::Text( name.to_owned() ) ) )?;
+		let given = ( short_name != short_of( name ) ).then( || New::Text( short_name.clone() ) );
+		let text = edit::change( &text , &[ "short_name" ] , given.as_ref() )?;
+		// A start after this one alone finds the short name in the file, and keeps the old one.
+		write_over( &path , text.as_bytes() )?;
+		let new = self.database.update( |tx| {
+			let place = instance.id.as_bytes();
+			let mut record: Record = tx.get( INSTANCES , place )?.context( "an instance is gone" )?;
+			record.former.push( mem::replace( &mut record.short_name , short_name ) );
+			record.former.retain( |one| *one != record.short_name );
+			tx.put( INSTANCES , place , &record )?;
+			Ok( record )
+		} )?;
+		instance.rename( |names| {
+			name.clone_into( &mut names.name );
+			( names.short_name , names.former ) = ( new.short_name , new.former );
+		} );
+		Ok( () )
+	}
+
+	/// Puts an instance out of reach, with everyone and everything in it.
+	///
+	/// # Errors
+	///
+	/// Those of the disk, and `not_possible` for the last one.
+	pub fn put_away( &self , instance: &Instance , now: Timestamp ) -> Result<()> {
+		let _one_at_a_time = self.setup.lock().unwrap_or_else( PoisonError::into_inner );
+		if self.instance_names().into_values().all( |id| id == instance.id ) {
+			return Err( Failure::not_possible( "The host needs at least one instance." ).into() );
+		}
+		self.mark_removed( instance , Some( now ) )?;
+		self.page_keys.keep( |_ , reach| reach.instance != instance.id );
+		Ok( () )
+	}
+
+	/// Brings one back that was put away.
+	///
+	/// # Errors
+	///
+	/// Those of the disk.
+	pub fn bring_back( &self , instance: &Instance ) -> Result<()> {
+		self.mark_removed( instance , None )
+	}
+
+	fn mark_removed( &self , instance: &Instance , removed: Option<Timestamp> ) -> Result<()> {
+		self.database.update( |tx| {
+			let place = instance.id.as_bytes();
+			let record: Record = tx.get( INSTANCES , place )?.context( "an instance is gone" )?;
+			tx.put( INSTANCES , place , &Record { removed , ..record } )
+		} )?;
+		instance.rename( |names| names.removed = removed );
+		Ok( () )
+	}
+
+	/// Deletes an instance for good that was put away, with its accounts and their keys.
+	///
+	/// # Errors
+	///
+	/// Those of the disk.
+	///
+	/// # Panics
+	///
+	/// As `instance`.
+	pub fn purge_instance( &self , instance: &Instance ) -> Result<()> {
+		let id = instance.id;
+		self.database.update( |tx| {
+			for ( place , account ) in tx.all::<Account>( ACCOUNTS )? {
+				if account.instance != id {
+					continue;
+				}
+				looks::hand_on( tx , account.person , Uuid::from_slice( &place )? )?;
+				tx.delete( ACCOUNTS , &place )?;
+				for bucket in [ ACCOUNT_KEYS , ACCOUNT_PUBLIC ] {
+					tx.delete_all( bucket , &place )?;
+				}
+			}
+			tx.delete( INSTANCES , id.as_bytes() )
+		} )?;
+		self.instances.write().expect( "nothing panics with this lock" ).remove( &id );
+		self.remove_instance( id );
+		Ok( () )
 	}
 
 	/// Gives the instance in which new versions are checked, and the account of its only user, who
@@ -206,7 +430,7 @@ impl People {
 			instances.values().find( |one| one.is_test ).cloned()
 		};
 		if let Some( instance ) = there {
-			let accounts = self.database.view( |tx| tx.all::<super::Account>( ACCOUNTS ) )?;
+			let accounts = self.database.view( |tx| tx.all::<Account>( ACCOUNTS ) )?;
 			let ( place , _ ) = accounts
 				.iter()
 				.find( |( _ , account )| account.instance == instance.id )
@@ -217,11 +441,11 @@ impl People {
 		made.is_test = true;
 		let ( id , person , account ) = ( made.id , Uuid::random() , Uuid::random() );
 		let name = "Test".to_owned();
-		let record = Record { short_name: made.short_name.clone() , is_test: true };
+		let record = Record { is_test: true , ..Record::new( made.short_name() ) };
 		let user =
 			super::Person { name: name.clone() , setup_done: true , ..super::Person::default() };
 		let role = "user".to_owned();
-		let own = super::Account { person , instance: id , name , role , public: None };
+		let own = Account { person , instance: id , name , role , public: None , made: None };
 		self.database.update( |tx| {
 			tx.put( INSTANCES , id.as_bytes() , &record )?;
 			tx.put( PEOPLE , person.as_bytes() , &user )?;
@@ -236,7 +460,7 @@ impl People {
 	pub( crate ) fn add_test_instance( &self ) -> Arc<Instance> {
 		let made = self.make_instance( "Test" ).unwrap();
 		let id = made.id;
-		let record = Record { short_name: made.short_name.clone() , is_test: false };
+		let record = Record::new( made.short_name() );
 		self.database.update( |tx| tx.put( INSTANCES , id.as_bytes() , &record ) ).unwrap();
 		self.add_instance( made );
 		self.instance( id ).unwrap()
@@ -261,12 +485,13 @@ impl People {
 			"sign": text( sign.as_bytes() ) ,
 		} );
 		let public = super::SignedText { text: public.to_string() , signature: String::new() };
-		let account = super::Account {
+		let account = Account {
 			person: id ,
 			instance ,
 			name: "Test".to_owned() ,
 			role: super::ROLE_OWNER.to_owned() ,
 			public: Some( public ) ,
+			made: None ,
 		};
 		self.save_test_account( id , &account );
 	}
@@ -274,19 +499,20 @@ impl People {
 	/// Makes an account that is not the owner's, and has no keys.
 	#[ cfg( test ) ]
 	pub( crate ) fn add_test_member( &self , id: Uuid , instance: Uuid ) {
-		let account = super::Account {
+		let account = Account {
 			person: id ,
 			instance ,
 			name: "Other".to_owned() ,
 			role: "user".to_owned() ,
 			public: None ,
+			made: None ,
 		};
 		self.save_test_account( id , &account );
 	}
 
 	/// Saves an account and its person, who have the same ID.
 	#[ cfg( test ) ]
-	fn save_test_account( &self , id: Uuid , account: &super::Account ) {
+	fn save_test_account( &self , id: Uuid , account: &Account ) {
 		let person = super::Person { name: account.name.clone() , ..super::Person::default() };
 		let save = |tx: &crate::store::WriteTx| {
 			tx.put( crate::store::PEOPLE , id.as_bytes() , &person )?;
@@ -305,12 +531,13 @@ impl People {
 			setup_done: true ,
 			..super::Person::default()
 		};
-		let account = super::Account {
+		let account = Account {
 			person: id ,
 			instance ,
 			name: name.to_owned() ,
 			role: "user".to_owned() ,
 			public: None ,
+			made: None ,
 		};
 		let save = |tx: &crate::store::WriteTx| {
 			tx.put( crate::store::PEOPLE , id.as_bytes() , &person )?;
@@ -320,12 +547,17 @@ impl People {
 		self.link_for( id )
 	}
 
-	/// Removes the files of an instance that could not be finished.
+	/// Removes the files of an instance that could not be finished, or that goes for good.
 	pub( super ) fn remove_instance( &self , id: Uuid ) {
 		if let Err( error ) = fs::remove_dir_all( instance_dir( &self.settings.data_dir , id ) ) {
-			log!( "[error] the unfinished instance {id} is still there: {error}" );
+			log!( "[error] the folder of the instance {id} is still there: {error}" );
 		}
 	}
+}
+
+/// The short name that goes with a name.
+fn short_of( name: &str ) -> String {
+	names::short( name ).unwrap_or_else( || "instance".to_owned() )
 }
 
 /// Reads the name and the short name from an instance's `config.yaml`.
@@ -343,7 +575,7 @@ fn read_names( text: &str ) -> Result<( String , String )> {
 	};
 	let name = find( "name" ).and_then( names::clean ).context( "name must be a name" )?;
 	let short_name = match find( "short_name" ) {
-		None => names::short( &name ).unwrap_or_else( || "instance".to_owned() ) ,
+		None => short_of( &name ) ,
 		Some( given ) => names::short( given )
 			.filter( |short| short == given )
 			.context( "short_name can have only lowercase letters, digits and dashes" )? ,

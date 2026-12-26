@@ -4,20 +4,24 @@ use anyhow::{ Context as _ , Result };
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 
-use super::sessions::Session;
-use super::{ Account , People , ROLE_OWNER , read_person };
+use super::holders::not_the_owner;
+use super::roles::Role;
+use super::sessions::{ Session , still_signed_in };
+use super::verbs::read_name;
+use super::{ Account , People , ROLE_OWNER , SignedText , read_person };
 use crate::encryption::{ Uuid , page_file_secret , read_page_file_secret };
 use crate::json::Json;
 use crate::keys::CallKey;
-use crate::owner::AccountKeys;
-use crate::store::{ ACCOUNTS , PEOPLE , SESSIONS };
-use crate::wire::{ Call , Failure , Reach , Site };
+use crate::owner::{ self , AccountKeys , read_id };
+use crate::store::{ ACCOUNT_PUBLIC , ACCOUNTS , PEOPLE , SESSIONS };
+use crate::wire::{ Call , Failure , Input , Reach , Site };
 
 /// A person as an instance sees them.
 #[ derive( Clone , Debug , PartialEq , Eq ) ]
 pub struct Member {
 	/// The account, and not the person.
 	pub id: Uuid ,
+	pub instance: Uuid ,
 	pub name: String ,
 	pub role: String ,
 	/// By its IANA name, or empty if no browser has said it yet.
@@ -42,23 +46,111 @@ impl Member {
 }
 
 impl People {
-	/// Finds the account of a person in an instance.
+	/// Every account of a person, except in instances that were removed. They are by the name of
+	/// the instance, and the oldest one comes first there.
 	///
 	/// # Errors
 	///
 	/// Those of the disk.
-	pub fn member( &self , person: Uuid , instance: Uuid ) -> Result<Option<Member>> {
-		self.database.view( |tx| {
+	pub fn accounts_of( &self , person: Uuid ) -> Result<Vec<Member>> {
+		let mut found = self.database.view( |tx| {
+			let mut found = Vec::new();
 			for ( place , account ) in tx.all::<Account>( ACCOUNTS )? {
-				if account.person == person && account.instance == instance {
-					let time_zone = read_person( tx , person )?.time_zone;
-					let Account { name , role , .. } = account;
-					let id = Uuid::from_slice( &place )?;
-					return Ok( Some( Member { id , name , role , time_zone } ) );
+				if account.person != person {
+					continue;
 				}
+				let Some( instance ) = self.instance( account.instance ) else { continue };
+				let time_zone = read_person( tx , person )?.time_zone;
+				let Account { name , role , made , .. } = account;
+				let id = Uuid::from_slice( &place )?;
+				let member = Member { id , instance: instance.id , name , role , time_zone };
+				found.push( ( ( instance.name().to_lowercase() , made , id.0 ) , member ) );
 			}
-			Ok( None )
-		} )
+			Ok( found )
+		} )?;
+		found.sort_by( |( one , _ ) , ( other , _ )| one.cmp( other ) );
+		Ok( found.into_iter().map( |( _ , member )| member ).collect() )
+	}
+
+	/// Finds the account of a person in an instance: the one that is asked for, or else the first.
+	/// Only the owner can have several there.
+	///
+	/// # Errors
+	///
+	/// Those of the disk.
+	pub fn member(
+		&self ,
+		person: Uuid ,
+		instance: Uuid ,
+		account: Option<Uuid> ,
+	) -> Result<Option<Member>> {
+		let all = self.accounts_of( person )?.into_iter();
+		Ok( all
+			.filter( |member| member.instance == instance )
+			.find( |member| account.is_none_or( |account| account == member.id ) ) )
+	}
+
+	/// What the shell shows of one's own accounts.
+	pub( crate ) fn show_account( &self , member: &Member ) -> Json {
+		Json::object( [
+			( "id" , member.id.into() ) ,
+			( "name" , member.name.as_str().into() ) ,
+			( "role" , member.role.as_str().into() ) ,
+			( "instance" , self.instance( member.instance ).map( |one| one.to_json() ).into() ) ,
+		] )
+	}
+
+	/// Makes another account of the owner, with the keys that their browser made for it.
+	pub( super ) fn make_account( &self , call: &Call , input: &Input ) -> Result<Json> {
+		let person = call.signed_in()?.person;
+		if !self.is_owner( person )? {
+			return Err( not_the_owner().into() );
+		}
+		let name = read_name( input , "name" )?;
+		let id = read_id( input )?;
+		let wrong = || Failure::not_found( "There is no such instance." );
+		let instance: Uuid = input.text( "instance" )?.parse().map_err( |_| wrong() )?;
+		let instance = self.instance( instance ).filter( |one| !one.is_test ).ok_or_else( wrong )?;
+		let role = match input.optional_text( "role" )? {
+			None => Role::Owner ,
+			Some( word ) => {
+				let role = Role::read( word );
+				if role.as_str() != word {
+					return Err( Failure::bad_input( "role" , "There is no such role." ).into() );
+				}
+				role
+			}
+		};
+		self.database.update( |tx| {
+			still_signed_in( tx , call.signed_in()?.session )?;
+			if tx.get::<Account>( ACCOUNTS , id.as_bytes() )?.is_some() {
+				return Err(
+					Failure::bad_input( "id" , "There is an account with this ID." ).into()
+				);
+			}
+			let public = owner::add_account( tx , input )?;
+			let role = role.as_str().to_owned();
+			let public = public
+				.map( |( number , text , signature )| ( number , SignedText { text , signature } ) );
+			if let Some( ( number , public ) ) = &public {
+				tx.put( ACCOUNT_PUBLIC , &owner::place_of( id , *number ) , public )?;
+			}
+			let public = public.map( |( _ , public )| public );
+			let made = Some( ( self.now )() );
+			let account = Account { person , instance: instance.id , name , role , public , made };
+			tx.put( ACCOUNTS , id.as_bytes() , &account )
+		} )?;
+		Ok( Json::object( [ ( "id" , id.into() ) ] ) )
+	}
+
+	/// Lists one's own accounts, and which was used last in this browser.
+	pub( super ) fn list_accounts( &self , call: &Call ) -> Result<Json> {
+		let from = call.signed_in()?;
+		let all = self.accounts_of( from.person )?;
+		let last = self.last_accounts( from.session , None )?;
+		let last = last.into_iter().find( |id| all.iter().any( |one| one.id == *id ) );
+		let items = all.iter().map( |one| self.show_account( one ) ).collect();
+		Ok( Json::object( [ ( "items" , Json::List( items ) ) , ( "last" , last.into() ) ] ) )
 	}
 
 	/// Whether a person is the owner of the host.
@@ -81,7 +173,8 @@ impl People {
 				.get( ACCOUNTS , reach.account.as_bytes() )?
 				.context( "a key is for an account that does not exist" )?;
 			let time_zone = read_person( tx , account.person )?.time_zone;
-			Ok( Member { id: reach.account , name: account.name , role: account.role , time_zone } )
+			let Account { name , role , instance , .. } = account;
+			Ok( Member { id: reach.account , instance , name , role , time_zone } )
 		} )
 	}
 

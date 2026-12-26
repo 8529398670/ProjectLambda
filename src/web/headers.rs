@@ -27,7 +27,7 @@ const FONTS_PREFIX: &str = "/_host/lib/vendor/fonts/";
 const FILES_PREFIX: &str = "/_host/files/";
 
 /// The shell's own addresses under /_host/.
-const SHELL_PAGES: [ &str; 15 ] = [
+const SHELL_PAGES: [ &str; 16 ] = [
 	"/_host/sign-in" ,
 	"/_host/pass" ,
 	"/_host/setup" ,
@@ -36,6 +36,7 @@ const SHELL_PAGES: [ &str; 15 ] = [
 	"/_host/trash" ,
 	"/_host/apps" ,
 	"/_host/collections" ,
+	"/_host/instances" ,
 	"/_host/repos" ,
 	"/_host/logs" ,
 	"/_host/jobs" ,

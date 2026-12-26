@@ -12,7 +12,7 @@ use super::{ Account , People };
 use crate::encryption::Uuid;
 use crate::json::Json;
 use crate::names;
-use crate::store::{ ACCOUNTS , LOOKS , Tx };
+use crate::store::{ ACCOUNTS , LOOKS , Tx , WriteTx };
 use crate::wire::{ Call , Failure , Input };
 
 /// How many themes of their own someone can have.
@@ -113,13 +113,17 @@ impl People {
 	///
 	/// Those of the disk.
 	pub fn look_of( &self , account: Uuid , app: Option<Uuid> ) -> Result<Json> {
-		let look: Option<Look> = self.database.view( |tx| tx.get( LOOKS , account.as_bytes() ) )?;
-		Ok( look.unwrap_or_default().to_json( app ) )
+		self.database.view( |tx| {
+			let found: Option<Account> = tx.get( ACCOUNTS , account.as_bytes() )?;
+			let place = found.map( |found| place_of( tx , found.person ) ).transpose()?.flatten();
+			let look: Option<Look> = tx.get( LOOKS , place.unwrap_or( account ).as_bytes() )?;
+			Ok( look.unwrap_or_default().to_json( app ) )
+		} )
 	}
 
 	/// The same for whoever is signed in. There is none before setup.
 	pub( super ) fn own_look( &self , person: Uuid ) -> Result<Json> {
-		match self.database.view( |tx| first_account( tx , person ) )? {
+		match self.database.view( |tx| place_of( tx , person ) )? {
 			Some( account ) => self.look_of( account , None ) ,
 			None => Ok( Json::Null ) ,
 		}
@@ -183,7 +187,7 @@ impl People {
 	) -> Result<Json> {
 		let person = call.signed_in()?.person;
 		self.database.update( |tx| {
-			let account = first_account( tx , person )?.ok_or_else( Failure::not_set_up )?;
+			let account = place_of( tx , person )?.ok_or_else( Failure::not_set_up )?;
 			let mut look: Look = tx.get( LOOKS , account.as_bytes() )?.unwrap_or_default();
 			change( &mut look )?;
 			tx.put( LOOKS , account.as_bytes() , &look )?;
@@ -192,13 +196,29 @@ impl People {
 	}
 }
 
-fn first_account( tx: &Tx , person: Uuid ) -> Result<Option<Uuid>> {
+/// The account that has the look of a person. It is the same in all of theirs.
+fn place_of( tx: &Tx , person: Uuid ) -> Result<Option<Uuid>> {
+	let mut first = None;
 	for ( place , account ) in tx.all::<Account>( ACCOUNTS )? {
 		if account.person == person {
-			return Ok( Some( Uuid::from_slice( &place )? ) );
+			let id = Uuid::from_slice( &place )?;
+			if tx.get::<Look>( LOOKS , &place )?.is_some() {
+				return Ok( Some( id ) );
+			}
+			first.get_or_insert( id );
 		}
 	}
-	Ok( None )
+	Ok( first )
+}
+
+/// Leaves the look of a person with another of their accounts, because this one goes.
+pub( super ) fn hand_on( tx: &WriteTx , person: Uuid , account: Uuid ) -> Result<()> {
+	let Some( look ) = tx.get::<Look>( LOOKS , account.as_bytes() )? else { return Ok( () ) };
+	tx.delete( LOOKS , account.as_bytes() )?;
+	let all = tx.all::<Account>( ACCOUNTS )?;
+	let other =
+		all.iter().find( |( place , one )| one.person == person && *place != account.as_bytes() );
+	other.map_or( Ok( () ) , |( place , _ )| tx.put( LOOKS , place , &look ) )
 }
 
 fn read_id<'a>( input: &'a Input , name: &str ) -> Result<&'a str , Failure> {

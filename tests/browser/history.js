@@ -24,7 +24,7 @@ async function look( page , name ) {
 
 // visit goes to an action without the panel and without loading the page again.
 const visit = ( page , action ) => page.evaluate( ( action ) => {
-	Past.current = { base: Page.current.base , instance: Page.current.instance.id , action , at: new Date().toISOString() , what: "" , states: new Map() };
+	Past.current = { base: Page.current.base , account: Page.current.me.id , action , at: new Date().toISOString() , what: "" , states: new Map() };
 	Past.join( Page.current );
 } , action );
 

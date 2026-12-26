@@ -134,6 +134,7 @@ trash:
   purged: It is deleted for good.
   host: Of the host
   kind_app: "App · removed {time}, stays until {until}"
+  kind_instance: "Instance with {docs} docs · removed {time}, stays until {until}"
   kind_repo: "Repo · removed {time}, stays until {until}"
   kind_collection: "Collection in {instance} with {docs} docs · removed {time}, stays until {until}"
   closed: This browser cannot open the docs, so it cannot show them here.
@@ -310,8 +311,52 @@ passkey:
   again_button: Try another passkey
   later: Not now
 
+switch:
+  heading: Account
+  all: All accounts
+  open: open now
+  open_as: "{app} as {account}"
+  switched: "This is open as {account}, because the other account does not have it."
+
+roles:
+  owner: Owner
+  instance_admin: Instance admin
+  admin: Admin
+  user: User
+  viewer: Viewer
+
+instances:
+  heading: Instances
+  one: Instance
+  body: An instance has its own people, docs, files and secrets. Nothing in one can be seen in another.
+  holds: "People: {people} · Docs: {docs} · Apps: {apps}"
+  add: Add an instance
+  made: The instance is there.
+  name: Name
+  name_help: "In addresses it is ~{short_name}. If the name changes, older links still work."
+  from: Settings to start with
+  from_nothing: None
+  from_help: Take out what the new one should not have. People, docs, files and secrets never come along.
+  with_account: Make an account for me there
+  accounts: Your accounts here
+  accounts_help: Each one has its own docs and files. You switch between them in the menu of an app.
+  no_account: You have no account here.
+  account_name: Name
+  account_made: The account is there.
+  add_account: Add an account
+  role: Role
+  role_help: What the apps let this account do. You stay the owner of the host with each one.
+  remove_heading: Remove
+  remove_help: "Its {people} people and {docs} docs are out of reach at once. It can come back from the trash for a while."
+  only_one: The host needs at least one instance.
+  removed: The instance is in the trash.
+
 home:
   empty: No apps yet.
+  search: Search all docs
+  searching: Searching…
+  found: "Found: {count}"
+  not_found: Nothing was found.
   closed: This device cannot open your docs yet.
   closed_link: Open them
 
@@ -449,6 +494,7 @@ activity:
   none: Nothing yet.
   by_host: The host itself
   by_machine: A command on its machine
+  did_accounts_make: Added an account
   did_add_app: Added an app
   did_add_repo: Added a repo
   did_apps_go_back: Went back to the version before of an app
@@ -466,6 +512,9 @@ activity:
   did_go_back: Went back to a version
   did_import: Began an import
   did_imports_take: Took in an import
+  did_instances_make: Made an instance
+  did_instances_remove: Removed an instance
+  did_instances_rename: Renamed an instance
   did_keys_confirm: Confirmed the keys of backups
   did_new_secret_key: Gave the host a new secret.key
   did_pack: Packed an app

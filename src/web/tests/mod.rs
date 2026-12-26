@@ -7,6 +7,7 @@ mod client;
 mod contract;
 mod exporting;
 mod files;
+mod instances;
 mod jobs;
 mod lambdas;
 mod line;

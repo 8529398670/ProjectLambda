@@ -28,24 +28,31 @@ fn whole( message: String ) -> Vec<Problem> {
 impl Manage {
 	/// Every collection of every instance.
 	pub( super ) fn all_collections( &self , call: &Call , _: &Input ) -> Result<Json> {
-		let person = call.signed_in()?.person;
+		let accounts = self.people().accounts_of( call.signed_in()?.person )?;
 		let mut items = Vec::new();
 		for id in self.people().instance_names().into_values() {
 			let Some( instance ) = self.people().instance( id ) else { continue };
-			let account = self.people().member( person , id )?.map( |member| member.id );
+			let own: Vec<_> = accounts.iter().filter( |member| member.instance == id ).collect();
 			for collection in instance.collections.all() {
 				let state =
 					instance.database.view( |tx| Collection::state( tx , collection.id ) )?;
-				let mode = account.and_then( |own| Some( state.modes.get( &own )?.to_json( own ) ) );
+				let own = own.iter().map( |member| {
+					let mode = state.modes.get( &member.id ).map( |mode| mode.to_json( member.id ) );
+					Json::object( [
+						( "id" , member.id.into() ) ,
+						( "name" , member.name.as_str().into() ) ,
+						( "mode" , mode.into() ) ,
+					] )
+				} );
 				items.push( Json::object( [
 					( "id" , collection.id.into() ) ,
 					( "name" , collection.name.as_str().into() ) ,
 					( "instance" , instance.to_json() ) ,
-					( "account" , account.into() ) ,
+					// The owner's own there, each with what it signed about this collection.
+					( "accounts" , Json::List( own.collect() ) ) ,
 					( "text" , instance.collections.text( collection.id )?.into() ) ,
 					( "new_docs" , collection.encryption.as_str().into() ) ,
 					( "has_sealed" , state.has_sealed.into() ) ,
-					( "mode" , mode.into() ) ,
 					( "used_by" , self.users_of( &instance , &collection.name ).into() ) ,
 				] ) );
 			}
@@ -165,7 +172,8 @@ impl Manage {
 	/// Saves what the owner signed about who can read their docs there.
 	pub( super ) fn set_mode( &self , call: &Call , input: &Input ) -> Result<Json> {
 		let ( instance , collection ) = self.collection( input )?;
-		let member = self.people().member( call.signed_in()?.person , instance.id )?;
+		let ( person , account ) = ( call.signed_in()?.person , optional_id( input , "account" )? );
+		let member = self.people().member( person , instance.id , account )?;
 		let account =
 			member.ok_or_else( || Failure::not_allowed( "You have no account there." ) )?.id;
 		self.engine.host().docs.save_mode( &instance , collection.id , account , None , input )

@@ -9,6 +9,9 @@ const Shell = {
 	// there.
 	main: "",
 
+	// Whether the owner is here, and not somebody else.
+	isOwner: false,
+
 	// The path of the app that this host came with, if it has only that one. It is what "/" shows.
 	onlyApp: null,
 
@@ -23,6 +26,7 @@ const Shell = {
 		Pass.start();
 		Setup.start();
 		Account.start();
+		Home.start();
 		Frame.start();
 		Ask.start();
 		document.getElementById( "again" ).addEventListener( "click" , ( event ) => Screen.busy( event.target , () => this.open() ) );
@@ -128,9 +132,9 @@ const Shell = {
 			return this.openPage( this.onlyApp , isLate );
 		}
 		if ( !apps ) return Screen.show( "nothing" );
-		const { items } = await apps;
+		const found = await apps;
 		if ( isLate() ) return;
-		Home.show( items );
+		Home.show( found , this.isOwner );
 		await Owner.open();
 		if ( !isLate() ) document.getElementById( "home-closed" ).hidden = Owner.isOpen;
 	},
@@ -139,6 +143,7 @@ const Shell = {
 	async findMain() {
 		const saved = await Device.read().catch( () => null );
 		this.setMain( saved ? saved.main ?? "" : await Transport.main() );
+		Switch.begin();
 	},
 
 	setMain( main ) {
@@ -150,7 +155,7 @@ const Shell = {
 	setOnlyApp( slug ) {
 		if ( !slug ) return;
 		this.onlyApp = `/${slug}`;
-		for ( const path of [ "repos" , "backups" ] ) document.querySelector( `#manage-nav a[href$="/_host/${path}"]` ).hidden = true;
+		for ( const path of [ "instances" , "repos" , "backups" ] ) document.querySelector( `#manage-nav a[href$="/_host/${path}"]` ).hidden = true;
 		document.querySelector( '#manage-nav a[href$="/_host/apps"]' ).textContent = Text.get( AppList.HEADING );
 	},
 
@@ -173,6 +178,8 @@ const Shell = {
 	},
 
 	async openPage( path , isLate ) {
+		const { wanted } = Page;
+		Page.wanted = null;
 		const envelope = await Page.ask( path );
 		if ( isLate() ) return;
 		if ( !envelope.error ) {
@@ -182,7 +189,7 @@ const Shell = {
 			this.showBar( opened.me.name , opened.app.name );
 			Screen.show( "page" );
 			document.title = opened.app.name;
-			Page.show( opened );
+			Page.show( opened , wanted );
 			// The page does not wait for it, and works without.
 			if ( !this.main ) Owner.open().catch( ( error ) => console.error( error ) );
 			return;
@@ -213,6 +220,7 @@ const Shell = {
 		}
 		if ( isLate() ) return false;
 		Transport.csrf = me.csrf;
+		this.isOwner = me.role === "owner";
 		this.setOnlyApp( me.only_app );
 		Themes.take( me.look );
 		Shortcuts.take( me.look );
@@ -243,7 +251,10 @@ const Shell = {
 
 	showBar( person , app ) {
 		// Whoever went out of the app is not in its past any more.
-		if ( !app ) Past.forget();
+		if ( !app ) {
+			Past.forget();
+			Switch.leave();
+		}
 		document.getElementById( "bar-name" ).textContent = person;
 		Bar.show( app );
 		// Nothing waits for the number. In the settings it is a new one each time.

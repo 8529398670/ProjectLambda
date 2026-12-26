@@ -44,8 +44,10 @@
 	<script src="/_host/shell/js/setup.js" defer></script>
 	<script src="/_host/shell/js/devices.js" defer></script>
 	<script src="/_host/shell/js/account.js" defer></script>
-	<script src="/_host/shell/js/home.js" defer></script>
 	<script src="/_host/shell/js/build.js" defer></script>
+	<script src="/_host/shell/js/switch.js" defer></script>
+	<script src="/_host/shell/js/find.js" defer></script>
+	<script src="/_host/shell/js/home.js" defer></script>
 	<script src="/_host/shell/js/editor.js" defer></script>
 	<script src="/_host/shell/js/manage.js" defer></script>
 	<script src="/_host/shell/js/zip.js" defer></script>
@@ -61,6 +63,7 @@
 	<script src="/_host/shell/js/backups.js" defer></script>
 	<script src="/_host/shell/js/activity.js" defer></script>
 	<script src="/_host/shell/js/look.js" defer></script>
+	<script src="/_host/shell/js/instances.js" defer></script>
 	<script src="/_host/shell/js/trash.js" defer></script>
 	<script src="/_host/shell/js/shortcuts.js" defer></script>
 	<script src="/_host/shell/js/undo.js" defer></script>
@@ -83,6 +86,7 @@
 		<host-menu>
 			<button id="bar-menu" type="button"><i class="bi bi-list" aria-hidden="true"></i><span id="bar-count" class="shell-bar-count" hidden></span><span class="visually-hidden" data-i18n="nav.menu"></span></button>
 			<div hidden>
+				<div id="bar-accounts" class="shell-accounts" role="group" hidden></div>
 				<a id="bar-attention" href="/_host/attention" hidden><i class="bi bi-bell-fill" aria-hidden="true"></i><span id="bar-attention-text"></span></a>
 				<a id="bar-manage" href="/_host/apps" hidden><i class="bi bi-sliders" aria-hidden="true"></i><span data-i18n="manage.settings"></span></a>
 				<button id="bar-history" type="button"><i class="bi bi-clock-history" aria-hidden="true"></i><span data-i18n="history.heading"></span></button>
@@ -220,6 +224,13 @@
 				<p data-i18n="home.closed"></p>
 				<a href="/_host/account" class="btn btn-primary" data-i18n="home.closed_link"></a>
 			</div>
+			<div id="home-tools" class="shell-tools" hidden>
+				<form id="home-search" role="search">
+					<input id="home-words" class="form-control" type="search" autocomplete="off">
+				</form>
+				<select id="home-account" class="form-select" hidden></select>
+			</div>
+			<div id="home-found" class="shell-manage" hidden></div>
 			<div id="home-apps" class="shell-apps"></div>
 			<div id="home-empty" class="card" hidden>
 				<div class="card-body"><p class="mb-0 text-body-secondary" data-i18n="home.empty"></p></div>
@@ -325,6 +336,7 @@
 			<nav id="manage-nav" class="shell-nav" hidden>
 				<a href="/_host/apps" data-i18n="apps.heading"></a>
 				<a href="/_host/collections" data-i18n="collections.heading"></a>
+				<a href="/_host/instances" data-i18n="instances.heading"></a>
 				<a href="/_host/repos" data-i18n="repos.heading"></a>
 				<a href="/_host/logs" data-i18n="logs.heading"></a>
 				<a href="/_host/jobs" data-i18n="jobs.heading"></a>

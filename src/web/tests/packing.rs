@@ -76,7 +76,7 @@ fn pack() -> ( Vec<u8> , crate::encryption::Uuid ) {
 	assert_eq!( tar.len() as u64 , size );
 	let missing = Made::gather( &of.people , &of.apps , &*of.runner , "none" );
 	assert!( missing.is_err_and( |error| error.to_string() == "there is no app none" ) );
-	( tar , of.apps.contents( "test" ).unwrap().unwrap().id )
+	( tar , of.apps.contents( "test" , None ).unwrap().unwrap().id )
 }
 
 #[ test ]
@@ -93,7 +93,7 @@ fn a_pack_has_the_code_and_no_docs() {
 	assert!( apps.shown().unwrap().is_empty() );
 	let instance = people.add_test_instance();
 	pack.add_app( &people , &apps ).unwrap();
-	let app = apps.contents( "test" ).unwrap().unwrap();
+	let app = apps.contents( "test" , None ).unwrap().unwrap();
 	assert_eq!( ( app.id , pack.slug() ) , ( id , "test" ) );
 	assert!( app.collections.iter().all( |name| instance.collections.find( name ).is_some() ) );
 	let about: Value =

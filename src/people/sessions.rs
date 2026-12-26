@@ -7,7 +7,7 @@ use serde::{ Deserialize , Serialize };
 
 use super::device::Device;
 use super::links::{ end_links_of , end_links_to , has_links_to };
-use super::{ People , ROLE_OWNER , read_person , start_over };
+use super::{ People , ROLE_OWNER , ROLE_USER , read_person , start_over };
 use crate::activity::{ self , By };
 use crate::backup::{ FromBackup , keys , restored };
 use crate::encryption::{ SecretHash , Uuid , csrf_token };
@@ -15,7 +15,7 @@ use crate::json::Json;
 use crate::keys::{ Credential , HOST_SCOPE };
 use crate::owner;
 use crate::store::{ APP_KEYS , PEOPLE , SESSIONS , Tx , WriteTx };
-use crate::wire::{ Call , Failure , SignedIn , Site };
+use crate::wire::{ Call , Failure , Input , SignedIn , Site };
 
 /// One browser that is signed in. It has no end of its own.
 #[ derive( Clone , Debug , Serialize , Deserialize ) ]
@@ -36,6 +36,26 @@ pub( super ) struct Session {
 	pub site: Option<Site> ,
 	/// The session that it was made from, and ends with.
 	parent: Option<Uuid> ,
+	#[ serde( default ) ]
+	pub last: Last ,
+}
+
+/// The accounts that a browser used last, for whoever has several.
+#[ derive( Clone , Debug , Default , PartialEq , Eq , Serialize , Deserialize ) ]
+#[ serde( default ) ]
+pub( super ) struct Last {
+	account: Option<Uuid> ,
+	/// By the UUID of the app that it was in.
+	apps: BTreeMap<String , Uuid> ,
+}
+
+impl Last {
+	fn add( &mut self , app: Option<Uuid> , account: Uuid ) {
+		self.account = Some( account );
+		if let Some( app ) = app {
+			self.apps.insert( app.to_string() , account );
+		}
+	}
 }
 
 impl Session {
@@ -48,6 +68,12 @@ impl Session {
 	/// What its device calls itself, or else its browser.
 	fn name( &self ) -> &str {
 		self.device.as_ref().map_or( &self.browser , |device| device.name() )
+	}
+
+	/// Whether it was made from another one for the address of an app.
+	fn is_inside( &self , session: Uuid , app: Option<Uuid> ) -> bool {
+		let own = self.site.as_ref().and_then( |site| site.app );
+		self.parent == Some( session ) && own.is_some() && own == app
 	}
 
 	fn by( &self ) -> By {
@@ -66,13 +92,15 @@ pub( super ) struct Entry<'a> {
 	pub holder: Option<Uuid> ,
 	/// As in [`Session`].
 	pub parent: Option<Uuid> ,
+	pub last: Last ,
 }
 
 impl<'a> Entry<'a> {
 	/// Signs a person in at the address that the call was sent to.
 	pub fn new( person: Uuid , call: &'a Call ) -> Self {
 		let site = call.site.of_app().cloned();
-		Self { person , browser: &call.browser , site , device: None , holder: None , parent: None }
+		let ( browser , last ) = ( call.browser.as_str() , Last::default() );
+		Self { person , browser , site , device: None , holder: None , parent: None , last }
 	}
 }
 
@@ -107,7 +135,7 @@ const RENEW_AFTER: SignedDuration = SignedDuration::from_hours( 24 );
 impl People {
 	/// Gives the session and its cookie.
 	pub( super ) fn new_session( &self , tx: &WriteTx , entry: Entry<'_> ) -> Result<( Uuid , String )> {
-		let Entry { person , browser , site , device , holder , parent } = entry;
+		let Entry { person , browser , site , device , holder , parent , last } = entry;
 		let credential = Credential::new( HOST_SCOPE );
 		let now = ( self.now )();
 		let session = Session {
@@ -121,11 +149,69 @@ impl People {
 			holder ,
 			site ,
 			parent ,
+			last ,
 		};
 		tx.put( SESSIONS , credential.id.as_bytes() , &session )?;
 		let about = session.site.as_ref().map_or( "" , |site| &site.address );
 		activity::note( tx , now , session.by() , "signed_in" , about )?;
 		Ok( ( credential.id , credential.reveal() ) )
+	}
+
+	/// The accounts that a session used last: first the one in an app, then the one in any.
+	///
+	/// # Errors
+	///
+	/// Those of the disk.
+	pub fn last_accounts( &self , session: Uuid , app: Option<Uuid> ) -> Result<Vec<Uuid>> {
+		let session: Option<Session> =
+			self.database.view( |tx| tx.get( SESSIONS , session.as_bytes() ) )?;
+		let last = session.map( |session| session.last ).unwrap_or_default();
+		let in_app = app.and_then( |app| last.apps.get( &app.to_string() ).copied() );
+		Ok( in_app.into_iter().chain( last.account ).collect() )
+	}
+
+	/// Notes which account a session uses now. A session that went on from it to the app's own
+	/// address uses the same one there.
+	///
+	/// # Errors
+	///
+	/// Those of the disk.
+	pub fn use_account( &self , session: Uuid , app: Option<Uuid> , account: Uuid ) -> Result<()> {
+		if self.last_accounts( session , app )?.first() == Some( &account )
+			&& !self.has_other_inside( session , app , account )?
+		{
+			return Ok( () );
+		}
+		self.database.update( |tx| {
+			for ( place , mut one ) in tx.all::<Session>( SESSIONS )? {
+				let is_own = place == session.as_bytes();
+				if is_own || one.is_inside( session , app ) {
+					one.last.add( app , account );
+					tx.put( SESSIONS , &place , &one )?;
+				}
+			}
+			Ok( () )
+		} )
+	}
+
+	/// Whether a session at the app's own address used another account last.
+	fn has_other_inside( &self , session: Uuid , app: Option<Uuid> , account: Uuid ) -> Result<bool> {
+		let all = self.database.view( |tx| tx.all::<Session>( SESSIONS ) )?;
+		let mut inside = all.iter().filter( |( _ , one )| one.is_inside( session , app ) );
+		Ok( inside.any( |( _ , one )| one.last.account != Some( account ) ) )
+	}
+
+	/// Notes the account that the shell says is used now, which has to be one's own.
+	pub( super ) fn note_account( &self , call: &Call , input: &Input ) -> Result<()> {
+		let from = call.signed_in()?;
+		let wrong = || Failure::not_found( "You have no such account." );
+		let account: Uuid = input.text( "account" )?.parse().map_err( |_| wrong() )?;
+		let app = input.optional_text( "app" )?.map( str::parse::<Uuid> ).transpose();
+		let app = app.map_err( |_| Failure::bad_input( "app" , "app must be the ID of an app." ) )?;
+		if !self.accounts_of( from.person )?.iter().any( |one| one.id == account ) {
+			return Err( wrong().into() );
+		}
+		self.use_account( from.session , app , account )
 	}
 
 	/// Writes in the activity log what a call did.
@@ -295,7 +381,7 @@ impl People {
 	pub( crate ) fn end_page_keys( &self ) -> Result<()> {
 		let sessions = self.database.view( |tx| tx.all::<Session>( SESSIONS ) )?;
 		let left: BTreeSet<_> = sessions.into_iter().map( |( place , _ )| place ).collect();
-		self.page_keys.keep( |session| left.contains( session.as_bytes() ) );
+		self.page_keys.keep( |session , _| left.contains( session.as_bytes() ) );
 		Ok( () )
 	}
 
@@ -343,7 +429,7 @@ impl People {
 		self.renew( call )?;
 		Ok( Json::object( [
 			( "name" , person.name.into() ) ,
-			( "role" , ROLE_OWNER.into() ) ,
+			( "role" , if person.owner { ROLE_OWNER } else { ROLE_USER }.into() ) ,
 			( "setup_done" , person.setup_done.into() ) ,
 			( "needs_keys" , needs_keys.into() ) ,
 			( "starts_over" , starts_over ) ,

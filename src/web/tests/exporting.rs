@@ -59,7 +59,7 @@ pub( super ) fn with_app() -> Host {
 		} )
 		.unwrap();
 	// The calls of the tests are in no app.
-	let app = host.apps.contents( "test" ).unwrap().unwrap().id;
+	let app = host.apps.contents( "test" , None ).unwrap().unwrap().id;
 	instance
 		.database
 		.update( |tx| {
@@ -417,7 +417,7 @@ fn a_new_host_gets_all_of_it() {
 	assert_eq!( cards( &shown( &host , id ) )[ "is_new" ] , true );
 	let taken = take( &host , id , ForApp::Add( None ) );
 	assert_eq!( ( &taken[ "problem" ] , &taken[ "added" ] ) , ( &Value::Null , &json!( 3 ) ) );
-	let ids = |host: &Host| host.apps.contents( "test" ).unwrap().map( |app| app.id );
+	let ids = |host: &Host| host.apps.contents( "test" , None ).unwrap().map( |app| app.id );
 	assert_eq!( ids( &host ) , ids( &old ) );
 	assert_eq!( docs_there( &host , "cards" ) , 2 );
 	let here = host.people.instance( old.instance ).unwrap();
@@ -447,7 +447,7 @@ fn commands_bring_all_of_it() {
 	assert!( said[ "said" ].as_str().unwrap().contains( "It becomes" ) , "{said}" );
 	let said = host.moving.take_for_command( id , None ).unwrap();
 	assert!( said.starts_with( "Took 3 docs" ) && said.contains( "yours" ) , "{said}" );
-	assert!( host.apps.contents( "test" ).unwrap().is_some() );
+	assert!( host.apps.contents( "test" , None ).unwrap().is_some() );
 	let id = host.moving.add_all( &mut &file[ .. ] ).unwrap();
 	let said = read( &host.moving.open_for_command( id , PHRASE ).unwrap() );
 	assert!( said[ "said" ].as_str().unwrap().contains( "here, and the same" ) , "{said}" );
@@ -499,14 +499,14 @@ fn an_app_comes_beside_or_instead() {
 	assert!( taken[ "problem" ].as_str().is_some() , "{taken}" );
 	let taken = take( &old , id , ForApp::Add( Some( "second".to_owned() ) ) );
 	assert_eq!( taken[ "problem" ] , Value::Null );
-	assert!( old.apps.contents( "second" ).unwrap().is_some() );
+	assert!( old.apps.contents( "second" , None ).unwrap().is_some() );
 	old.moving.undo_import( id ).unwrap();
-	assert!( old.apps.contents( "second" ).unwrap().is_none() );
-	assert!( old.apps.contents( "test" ).unwrap().is_some() );
+	assert!( old.apps.contents( "second" , None ).unwrap().is_none() );
+	assert!( old.apps.contents( "test" , None ).unwrap().is_some() );
 
 	// In the place of one that has changed.
-	let text = |host: &Host| host.apps.contents( "test" ).unwrap().unwrap().text;
-	let ( before , app ) = ( text( &old ) , old.apps.contents( "test" ).unwrap().unwrap().id );
+	let text = |host: &Host| host.apps.contents( "test" , None ).unwrap().unwrap().text;
+	let ( before , app ) = ( text( &old ) , old.apps.contents( "test" , None ).unwrap().unwrap().id );
 	let changed = before.replacen( "name: " , "name: New " , 1 );
 	assert_ne!( changed , before );
 	old.apps.save( &changed , Goal::Change { id: app , was: &before } ).unwrap().unwrap();

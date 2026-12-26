@@ -6,7 +6,7 @@ use crate::encryption::SignKey;
 use crate::json::Json;
 use crate::keys::Ending;
 use crate::owner::Change;
-use crate::people::sessions::{ Entry , Session , Way , end_session };
+use crate::people::sessions::{ Entry , Last , Session , Way , end_session };
 use crate::store::{ HOLDERS , OWNER_LISTS };
 use crate::wire::{ Input , Reach };
 
@@ -247,7 +247,15 @@ fn new_keys_are_due_when_an_app_browser_is_put_out() {
 	let ( person , _ ) = host.people.database.view( find_owner ).unwrap().unwrap();
 	let site = Site { address: "https://todo.example.com".to_owned() , app: Some( Uuid::random() ) };
 	let enter_at = |site: Option<Site>| {
-		let entry = Entry { person , browser: "" , site , device: None , holder: None , parent: None };
+		let entry = Entry {
+			person ,
+			browser: "" ,
+			site ,
+			device: None ,
+			holder: None ,
+			parent: None ,
+			last: Last::default() ,
+		};
 		host.people.database.update( |tx| host.people.new_session( tx , entry ) ).unwrap().0
 	};
 	let enter = || enter_at( Some( site.clone() ) );

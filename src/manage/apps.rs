@@ -22,8 +22,14 @@ fn answer( saved: Result<Added , Vec<Problem>> ) -> Json {
 impl Manage {
 	/// Every app, and what a form offers to choose from.
 	pub( super ) fn all_apps( &self , _: &Call , _: &Input ) -> Result<Json> {
+		let instances: Vec<_> = self.people().instance_names().into_values().collect();
+		let has = |instance: &crate::encryption::Uuid , app| {
+			self.apps().in_instance( *instance ).iter().any( |( id , .. )| *id == app )
+		};
 		let apps = self.apps().shown()?.into_iter().map( |app| {
+			let own = instances.iter().filter( |id| has( id , app.id ) );
 			Json::object( [
+				( "instances" , Json::List( own.map( |id| Json::from( *id ) ).collect() ) ) ,
 				( "id" , app.id.into() ) ,
 				( "name" , app.name.into() ) ,
 				( "slug" , app.slug.into() ) ,

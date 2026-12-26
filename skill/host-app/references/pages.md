@@ -45,7 +45,7 @@ host.on( "view" , show );
 await show();
 ```
 
-After `host.ready` there are `host.view` (such as `/note/k7`), `host.me` (`id`, `name`, `role`, `time_zone`), `host.app`, `host.instance` and `host.theme`.
+After `host.ready` there are `host.view` (such as `/note/k7`), `host.me` (`id`, `name`, `role`, `time_zone`), `host.app`, `host.instance` and `host.theme`. `host.found` is null, or the `collection` and `id` of the doc that someone chose in the search on Home. Show that doc if the page can.
 
 ## Docs
 

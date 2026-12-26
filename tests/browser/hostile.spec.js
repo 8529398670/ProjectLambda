@@ -26,7 +26,7 @@ test( "it cannot call the host itself" , async ( { owner , host } ) => {
 
 test( "the shell gives it no key and none of its own verbs" , async ( { owner } ) => {
 	const frame = await open( owner );
-	expect( await frame.evaluate( () => Object.keys( greeting ).sort() ) ).toEqual( [ "app" , "host" , "instance" , "me" , "place" , "shortcuts" , "text" , "theme" , "view" , "words" ] );
+	expect( await frame.evaluate( () => Object.keys( greeting ).sort() ) ).toEqual( [ "app" , "found" , "host" , "instance" , "me" , "place" , "shortcuts" , "text" , "theme" , "view" , "words" ] );
 	const calls = await callsOf( owner );
 	const codes = await frame.evaluate( async () => {
 		const verbs = [ "session.new_link" , "session.me" , "session.sign_out" , "session.open_page" , "setup.finish" , "apps.list" , "links.look" , "links.use" , "" , null , {} , "constructor" ];

@@ -270,6 +270,27 @@ impl Change {
 	}
 }
 
+/// Saves the first key of an account that is made later, and gives the number of the key with the
+/// text and the signature of its public halves. A host whose owner has no key needs none.
+///
+/// # Errors
+///
+/// `changed` if there is a newer owner key, `bad_signature` or `bad_input` if it is not right,
+/// and those of the disk.
+pub( crate ) fn add_account( tx: &WriteTx , input: &Input ) -> Result<Option<( u64 , String , String )>> {
+	let Some( newest ) = newest( tx )? else { return Ok( None ) };
+	let list = List::read( &newest.text ).map_err( Failure::from )?;
+	// Every account has a new key along with each new owner key.
+	if input.optional_number( "number" )?.is_some_and( |number| number != list.key_number ) {
+		return Err( Failure::list_changed().into() );
+	}
+	let AccountKey { account , number , key , public } = read_account( input , &list )?;
+	let missing = || Failure::bad_input( "public" , "public is missing." );
+	let public = public.ok_or_else( missing )?;
+	tx.put( ACCOUNT_KEYS , &place_of( account , number ) , &key )?;
+	Ok( Some( ( number , public.text , public.signature ) ) )
+}
+
 fn read_signature( text: &str ) -> Result<Vec<u8> , Failure> {
 	URL_SAFE_NO_PAD.decode( text ).map_err( |_| Failure::bad_signature() )
 }

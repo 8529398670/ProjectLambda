@@ -1,15 +1,96 @@
 // The home screen: every app that the person can open.
 const Home = {
-	show( apps ) {
-		document.getElementById( "home-apps" ).replaceChildren( ...apps.map( ( app ) => this.tile( app ) ) );
-		document.getElementById( "home-empty" ).hidden = apps.length > 0;
+	// What the host said last, and the one account that is shown, if not all are.
+	apps: [],
+	accounts: [],
+	only: "",
+	// Counts the searches, so that a slow one does not cover a later one.
+	turn: 0,
+
+	start() {
+		const words = document.getElementById( "home-words" );
+		words.placeholder = Text.get( "home.search" );
+		words.setAttribute( "aria-label" , Text.get( "home.search" ) );
+		words.addEventListener( "input" , () => { if ( !words.value.trim() ) this.search( "" ); } );
+		document.getElementById( "home-search" ).addEventListener( "submit" , ( event ) => {
+			event.preventDefault();
+			Screen.clear();
+			this.search( words.value.trim() ).catch( ( error ) => Screen.explain( error ) );
+		} );
+		const choice = document.getElementById( "home-account" );
+		choice.setAttribute( "aria-label" , Text.get( "switch.heading" ) );
+		choice.addEventListener( "change" , () => {
+			this.only = choice.value;
+			this.draw();
+			Screen.clear();
+			this.search( words.value.trim() ).catch( ( error ) => Screen.explain( error ) );
+		} );
+	},
+
+	show( { items , accounts } , isOwner ) {
+		Object.assign( this , { apps: items , accounts } );
+		Find.forget();
+		this.turn++;
+		if ( !accounts.some( ( { id } ) => id === this.only ) ) this.only = "";
+		const choice = document.getElementById( "home-account" );
+		choice.replaceChildren( new Option( Text.get( "switch.all" ) , "" ) , ...accounts.map( ( account ) => new Option( Switch.nameOf( account ) , account.id ) ) );
+		choice.value = this.only;
+		choice.hidden = accounts.length < 2;
+		document.getElementById( "home-words" ).value = "";
+		document.getElementById( "home-search" ).hidden = !isOwner;
+		document.getElementById( "home-tools" ).hidden = items.length === 0 || !isOwner && choice.hidden;
+		document.getElementById( "home-found" ).hidden = true;
+		this.draw();
 		Screen.show( "home" );
 	},
 
+	draw() {
+		const apps = this.apps.filter( ( { opens_as } ) => !this.only || opens_as.includes( this.only ) );
+		document.getElementById( "home-apps" ).replaceChildren( ...apps.map( ( app ) => this.tile( app ) ) );
+		document.getElementById( "home-empty" ).hidden = apps.length > 0;
+	},
+
+	async search( words ) {
+		const turn = ++this.turn;
+		const box = document.getElementById( "home-found" );
+		const list = document.getElementById( "home-apps" );
+		const show = ( isFound ) => { box.hidden = !isFound; list.hidden = isFound; };
+		if ( !words ) return show( false );
+		box.replaceChildren( Build.card( "" , Build.line( Text.get( "home.searching" ) ) ) );
+		show( true );
+		const isLate = () => turn !== this.turn;
+		const accounts = this.accounts.filter( ( { id } ) => !this.only || id === this.only );
+		try {
+			const found = await Find.search( words , accounts , this.apps , isLate );
+			if ( isLate() ) return;
+			box.replaceChildren( Build.card( "" , Build.rows( found.map( ( one ) => Find.row( one , accounts.length < 2 ) ) , Text.get( "home.not_found" ) ) ) );
+			Screen.announce( Text.get( "home.found" , { count: found.length } ) );
+		} catch ( error ) {
+			if ( isLate() ) return;
+			show( false );
+			throw error;
+		}
+	},
+
+	// tile is one app. If several accounts can open it, there is a small choice below.
 	tile( app ) {
+		const accounts = this.accounts.filter( ( { id } ) => app.opens_as.includes( id ) && ( !this.only || id === this.only ) );
+		const link = this.link( app );
+		if ( this.only ) link.addEventListener( "click" , () => { Switch.id = this.only; } );
+		if ( accounts.length < 2 ) return link;
+		const choice = Build.make( "div" , "shell-app-accounts" , ...accounts.map( ( account ) => {
+			const button = Build.button( Switch.nameOf( account ) , () => Switch.open( account.id , `/${app.slug}` ) , "btn-outline-secondary btn-sm" );
+			button.setAttribute( "aria-label" , Text.get( "switch.open_as" , { app: app.name , account: Switch.nameOf( account ) } ) );
+			return button;
+		} ) );
+		return Build.make( "div" , "shell-app-box" , link , choice );
+	},
+
+	link( app ) {
 		const link = document.createElement( "a" );
 		link.className = "shell-app";
-		link.href = app.address ?? "/" + app.slug;
+		// With several accounts, the host leads to its own address, and tells it which one is open.
+		link.href = app.address && app.opens_as.length < 2 ? app.address : "/" + app.slug;
 
 		const mark = document.createElement( "span" );
 		mark.className = "shell-mark";

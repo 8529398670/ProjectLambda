@@ -103,42 +103,35 @@ impl Apps {
 		}
 	}
 
-	/// Decides whether a person may open an app in one instance, and gives their
-	/// account there. Everything asks here, and nowhere else.
-	pub( super ) fn may_open(
-		&self ,
-		person: Uuid ,
-		app: &App ,
-		instance: Uuid ,
-	) -> Result<Option<Member>> {
-		if !app.instances.contains( &instance ) {
-			return Ok( None );
-		}
-		self.people.member( person , instance )
+	/// The accounts with which a person may open an app, in the order of its instances.
+	/// Everything asks here, and nowhere else.
+	pub( super ) fn accounts_for( &self , person: Uuid , app: &App ) -> Result<Vec<Member>> {
+		let mut found = self.people.accounts_of( person )?;
+		found.retain( |member| app.instances.contains( &member.instance ) );
+		found.sort_by_key( |member| app.instances.iter().position( |id| *id == member.instance ) );
+		Ok( found )
 	}
 
-	/// Whether there is an instance in which a person may open an app.
+	/// Whether a person may open an app with any of their accounts.
 	pub( super ) fn may_open_any( &self , person: Uuid , app: &App ) -> Result<bool> {
-		for instance in &app.instances {
-			if self.may_open( person , app , *instance )?.is_some() {
-				return Ok( true );
-			}
-		}
-		Ok( false )
+		Ok( !self.accounts_for( person , app )?.is_empty() )
 	}
 
 	fn home( &self , call: &Call ) -> Result<Json> {
 		let person = call.signed_in()?.person;
 		let mut shown = Vec::new();
-		for app in self.list() {
-			if app.listed && self.may_open_any( person , &app )? {
-				shown.push( app );
+		for app in self.list().into_iter().filter( |app| app.listed ) {
+			let accounts = self.accounts_for( person , &app )?;
+			if !accounts.is_empty() {
+				shown.push( ( app , accounts ) );
 			}
 		}
-		shown.sort_by_key( |app| app.name.to_lowercase() );
+		shown.sort_by_key( |( app , _ )| app.name.to_lowercase() );
 		let mut items = Vec::new();
-		for app in shown {
+		for ( app , accounts ) in shown {
+			let ids: Vec<_> = accounts.iter().map( |member| Json::from( member.id ) ).collect();
 			let mut item = vec![
+				( "opens_as" , Json::List( ids ) ) ,
 				( "name" , app.name.as_str().into() ) ,
 				( "slug" , app.slug.as_str().into() ) ,
 				( "icon" , app.icon.clone().into() ) ,
@@ -148,7 +141,9 @@ impl Apps {
 			item.extend( self.way_in( person , &app )? );
 			items.push( Json::object( item ) );
 		}
-		Ok( Json::object( [ ( "items" , Json::List( items ) ) ] ) )
+		let own = self.people.accounts_of( person )?;
+		let own = own.iter().map( |member| self.people.show_account( member ) ).collect();
+		Ok( Json::object( [ ( "items" , Json::List( items ) ) , ( "accounts" , Json::List( own ) ) ] ) )
 	}
 
 	/// Finds the page of an address and gives a key for it.
@@ -164,13 +159,16 @@ impl Apps {
 			( self.find( slug ) , address )
 		};
 		let app = app.ok_or_else( nowhere )?;
-		let instance = self.instance_of( &app , address.instance )?;
-		let member = self.may_open( signed_in.person , &app , instance.id )?.ok_or_else( nowhere )?;
+		let all = self.accounts_for( signed_in.person , &app )?;
+		let member = self.choose( call , input , &app , address.instance , &all )?;
+		let instance = self.people.instance( member.instance ).ok_or_else( nowhere )?;
 		let ( path , page , view ) = paths::find( &app.pages , address.rest ).ok_or_else( nowhere )?;
 		let page = self.pieces().by_id( *page ).ok_or_else( nowhere )?;
 		if call.site.app.is_none()
 			&& let Some( own ) = &app.address
 		{
+			// The browser goes there with the account that it has here.
+			self.people.use_account( signed_in.session , Some( app.id ) , member.id )?;
 			// The path means the same there, without the slug.
 			let rest = input.text( "path" )?.strip_prefix( &format!( "/{}" , app.slug ) );
 			let rest = rest.filter( |rest| !rest.is_empty() ).unwrap_or( "/" );
@@ -204,15 +202,18 @@ impl Apps {
 		self.people.renew( call )?;
 		let mut base =
 			if app.address.is_some() { String::new() } else { format!( "/{}" , app.slug ) };
-		if app.instances.first() != Some( &instance.id ) {
-			base += &format!( "/~{}" , instance.short_name );
+		// With more than one, the address says which, so that a link always opens the right one.
+		if self.instances_of( &app ).count() > 1 {
+			base += &format!( "/~{}" , instance.short_name() );
 		}
+		let own = all.iter().map( |member| self.people.show_account( member ) ).collect();
 		let from_backup = self.people.database().view( restored )?;
 		let secret = self.people.page_file_secret( signed_in.session , page.id , page.version );
 		Ok( Json::object( [
 			(
 				"app" ,
 				Json::object( [
+					( "id" , app.id.into() ) ,
 					( "name" , app.name.as_str().into() ) ,
 					( "slug" , app.slug.as_str().into() ) ,
 					( "icon" , app.icon.clone().into() ) ,
@@ -231,6 +232,8 @@ impl Apps {
 			( "key_ends" , ends.into() ) ,
 			( "text" , Json::Object( page.texts.clone() ) ) ,
 			( "me" , Json::object( member.fields() ) ) ,
+			// Those with which this person can open the app.
+			( "accounts" , Json::List( own ) ) ,
 			( "look" , self.people.look_of( account , Some( app.id ) )? ) ,
 			( "collections" , collections_of( &page.collections , &instance , account )? ) ,
 			( "repo" , page.repo.as_str().into() ) ,
@@ -241,17 +244,19 @@ impl Apps {
 	}
 
 	/// Gives a key to these collections for a screen of the shell. No page is open there.
+	/// Without an account it is the first that the owner has in the instance.
 	pub( crate ) fn open_data(
 		&self ,
 		call: &Call ,
 		app: Uuid ,
-		instance: Uuid ,
+		( instance , account ): ( Uuid , Option<Uuid> ) ,
 		names: &BTreeSet<String> ,
 		access: Access ,
 	) -> Result<Json> {
 		let signed_in = call.signed_in()?;
 		let instance = self.people.instance( instance ).context( "an instance is gone" )?;
-		let member = self.people.member( signed_in.person , instance.id )?.ok_or_else( nowhere )?;
+		let member = self.people.member( signed_in.person , instance.id , account )?;
+		let member = member.ok_or_else( nowhere )?;
 		let collections: BTreeMap<_ , _> =
 			names.iter().map( |name| ( name.clone() , access ) ).collect();
 		let account = member.id;
@@ -279,14 +284,33 @@ impl Apps {
 		] ) )
 	}
 
-	/// The instance that an address names, or the first one of the app.
-	fn instance_of( &self , app: &App , name: Option<&str> ) -> Result<Arc<Instance>> {
-		let Some( name ) = name else {
-			let first = app.instances.first().context( "an app has no instance" )?;
-			return self.people.instance( *first ).context( "an instance is gone" );
+	/// The account that opens a page. If the address names an instance, it is one of those there.
+	/// Of these it is the one that the shell asks for, or else the one that was used last, or
+	/// else the first.
+	fn choose(
+		&self ,
+		call: &Call ,
+		input: &Input ,
+		app: &App ,
+		instance: Option<&str> ,
+		all: &[ Member ] ,
+	) -> Result<Member> {
+		let named = match instance {
+			None => None ,
+			Some( name ) => {
+				let found = self.instances_of( app ).find( |one| one.answers_to( name ) );
+				Some( found.ok_or_else( nowhere )?.id )
+			}
 		};
-		let mut all = app.instances.iter().filter_map( |id| self.people.instance( *id ) );
-		Ok( all.find( |instance| instance.short_name == name ).ok_or_else( nowhere )? )
+		let fits: Vec<_> =
+			all.iter().filter( |one| named.is_none_or( |named| named == one.instance ) ).collect();
+		let wrong = |_| Failure::bad_input( "account" , "account must be the ID of an account." );
+		let asked = input.optional_text( "account" )?.map( str::parse ).transpose().map_err( wrong )?;
+		let last = self.people.last_accounts( call.signed_in()?.session , Some( app.id ) )?;
+		let mut wanted = asked.into_iter().chain( last );
+		let found = wanted.find_map( |id: Uuid| fits.iter().find( |one| one.id == id ) );
+		let found = found.or( fits.first() ).ok_or_else( nowhere )?;
+		Ok( Member::clone( found ) )
 	}
 
 	/// Gives the page whose files the secret in an address opens, and the version. The session has to

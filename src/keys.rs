@@ -251,14 +251,14 @@ impl PageKeys {
 		( credential.reveal() , ends )
 	}
 
-	/// Ends the keys of all sessions but some, also for what was asked with them and still
+	/// Ends all keys but some, by their session and what they reach, also for what was asked with them and still
 	/// waits. What is being saved is saved first.
-	pub fn keep( &self , is_there: impl Fn( Uuid ) -> bool ) {
+	pub fn keep( &self , is_there: impl Fn( Uuid , &Reach ) -> bool ) {
 		let mut gone = Vec::new();
 		{
 			let mut keys = self.0.lock().unwrap_or_else( PoisonError::into_inner );
 			keys.retain( |_ , key| {
-				let stays = is_there( key.session );
+				let stays = is_there( key.session , &key.reach );
 				if !stays {
 					gone.push( key.reach.ending.clone() );
 				}
@@ -309,7 +309,7 @@ mod tests {
 		let later = now + PAGE_KEY_LASTS * 5;
 		keys.add( session , reach_to( instance , account ) , later );
 		assert_eq!( keys.0.lock().unwrap().len() , 2 );
-		keys.keep( |_| false );
+		keys.keep( |_ , _| false );
 		assert!( stream.is_over() );
 		// What nobody uses any more is forgotten.
 		keys.add( session , reach_to( instance , account ) , now );
@@ -386,7 +386,7 @@ mod tests {
 		let later = ends + PAGE_KEY_LASTS;
 		let found = keys.find( &last , later ).unwrap().reach;
 		let ( stays , _ ) = keys.add( Uuid::random() , reach( two ) , later + PAGE_KEY_LASTS );
-		keys.keep( |one| one != session );
+		keys.keep( |one , _| one != session );
 		assert!( found.ending.hold().is_none() );
 		let stays = keys.find( &stays , later + PAGE_KEY_LASTS ).unwrap();
 		assert!( stays.reach.ending.hold().is_some() );

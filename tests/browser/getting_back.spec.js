@@ -69,7 +69,7 @@ alone( "an owner without any way in starts over, and can go back" , async ( { pa
 		await device.reload();
 		expect( await read( await frameOf( device ) , "eggs" ) ).toBe( "Eggs" );
 		await device.goto( `${address}/_host/trash` );
-		await body( device ).locator( "select" ).selectOption( "test" );
+		await body( device ).locator( "select" ).selectOption( { label: "Test" } );
 		await expect( device.locator( "#problem" ) ).toBeHidden();
 	} );
 	await another( browser , async ( device ) => {

@@ -183,7 +183,7 @@ const Past = {
 			if ( error?.code === "not_kept" ) throw new HostError( status , error );
 		} ) );
 		if ( page !== Page.current ) return;
-		this.current = { base: page.base , instance: page.instance.id , action: item.action , at: item.at , what: item.what , list , states: new Map() };
+		this.current = { base: page.base , account: page.me.id , action: item.action , at: item.at , what: item.what , list , states: new Map() };
 		document.getElementById( "history" ).close();
 		this.join( page );
 		await this.redraw( page );
@@ -191,7 +191,7 @@ const Past = {
 
 	// join is for a page that opens. It shows how it was too, if it is one of the same app.
 	join( page ) {
-		const isSame = this.current?.base === page.base && this.current.instance === page.instance.id;
+		const isSame = this.current?.base === page.base && this.current.account === page.me.id;
 		if ( !isSame ) this.current = null;
 		page.past = this.current;
 		this.showLine();

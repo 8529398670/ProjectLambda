@@ -17,12 +17,13 @@ use anyhow::{ Context as _ , Result };
 use jiff::Timestamp;
 use serde::{ Deserialize , Serialize };
 
+use crate::config::edit::{ self , New };
 use crate::disk::{ write_new , write_over };
 use crate::encryption::Uuid;
 use crate::json::Json;
 use crate::keeping::{ Removed , What };
 use crate::log;
-use crate::people::People;
+use crate::people::{ Instance , People };
 use crate::pieces::{ Piece , PieceKind , Pieces , Trial };
 use crate::store::{ APPS , REMOVED , private_folder };
 use crate::wire::{ Failure , Site };
@@ -43,7 +44,7 @@ struct App {
 	description: Option<String> ,
 	/// Whether the home screen shows it.
 	listed: bool ,
-	/// Who has it. A plain address means the first.
+	/// Who has it. One that was removed can come back, so it stays in here.
 	instances: Vec<Uuid> ,
 	/// By their paths in the app.
 	pages: BTreeMap<String , Uuid> ,
@@ -111,7 +112,7 @@ pub struct Contents {
 	pub name: String ,
 	/// Its `config.yaml`.
 	pub text: String ,
-	/// The first one that has it.
+	/// The one whose data it is about.
 	pub instance: Uuid ,
 	/// Its pages and lambdas, with every lambda that these list.
 	pub pieces: BTreeSet<Uuid> ,
@@ -174,7 +175,7 @@ impl Apps {
 	/// If another thread panicked while it changed the list.
 	pub fn read_missing( &self ) -> Result<()> {
 		let mut left_out = self.adding.lock().unwrap_or_else( PoisonError::into_inner );
-		let instances = self.people.instance_names();
+		let instances = self.people.known_names();
 		let database = self.people.database();
 		let known: BTreeSet<_> = self.list().iter().map( |app| app.id ).collect();
 		for ( place , record ) in database.view( |tx| tx.all::<Record>( APPS ) )? {
@@ -261,19 +262,21 @@ impl Apps {
 		self.all.read().expect( "nothing panics with this lock" ).get( slug ).cloned()
 	}
 
-	/// Finds everything that belongs to an app.
+	/// Finds everything that belongs to an app, in one of its instances or else in the first.
 	///
 	/// # Errors
 	///
 	/// If a lambda of it is not live, and those of the disk.
-	pub fn contents( &self , slug: &str ) -> Result<Option<Contents>> {
+	pub fn contents( &self , slug: &str , instance: Option<Uuid> ) -> Result<Option<Contents>> {
 		let Some( app ) = self.find( slug ) else { return Ok( None ) };
+		let mut all = self.instances_of( &app );
+		let instance = all.find( |one| instance.is_none_or( |instance| instance == one.id ) );
 		let mut contents = Contents {
 			id: app.id ,
 			slug: app.slug.clone() ,
 			name: app.name.clone() ,
 			text: fs::read_to_string( file_of( &self.folder , app.id ) )? ,
-			instance: *app.instances.first().context( "nobody has this app" )? ,
+			instance: instance.context( "the app is in no such instance" )?.id ,
 			pieces: BTreeSet::new() ,
 			collections: BTreeSet::new() ,
 			secrets: BTreeSet::new() ,
@@ -292,6 +295,49 @@ impl Apps {
 			}
 		}
 		Ok( Some( contents ) )
+	}
+
+	/// The instances that have an app now, in the order of its file.
+	fn instances_of( &self , app: &App ) -> impl Iterator<Item = Arc<Instance>> {
+		app.instances.iter().filter_map( |id| self.people.instance( *id ) )
+	}
+
+	/// The apps that an instance has, and whether each is in another one too.
+	#[ must_use ]
+	pub fn in_instance( &self , instance: Uuid ) -> Vec<( Uuid , String , bool )> {
+		let all = self.list().into_iter().filter( |app| app.instances.contains( &instance ) );
+		let is_elsewhere = |app: &App| self.instances_of( app ).any( |other| other.id != instance );
+		all.map( |app| ( app.id , app.name.clone() , is_elsewhere( &app ) ) ).collect()
+	}
+
+	/// Adds an instance at the end of an app's list, or takes it out if it is not the only one.
+	/// The inner error says what is wrong.
+	///
+	/// # Errors
+	///
+	/// Those of the disk, and `not_found`.
+	pub fn change_instances(
+		&self ,
+		id: Uuid ,
+		instance: &Instance ,
+		is_in: bool ,
+	) -> Result<Result<() , String>> {
+		let app = self.by_id( id ).ok_or_else( no_app )?;
+		let mut all = app.instances.clone();
+		all.retain( |one| *one != instance.id );
+		if is_in {
+			all.push( instance.id );
+		}
+		if all == app.instances || all.is_empty() {
+			return Ok( Ok( () ) );
+		}
+		let every = self.people.instances();
+		let names = all.iter().filter_map( |id| every.iter().find( |one| one.id == *id ) );
+		let names = New::List( names.map( |one| New::Text( one.short_name() ) ).collect() );
+		let text = fs::read_to_string( file_of( &self.folder , id ) )?;
+		let new = edit::change( &text , &[ "instances" ] , Some( &names ) )?;
+		let saved = self.save( &new , Goal::Change { id , was: &text } )?;
+		Ok( saved.map( |_| () ).map_err( |problems| lines( &problems ) ) )
 	}
 
 	/// All apps, by slug.
@@ -338,7 +384,7 @@ impl Apps {
 		let known = file::Known {
 			pieces: &self.pieces ,
 			is_new: own.is_none() ,
-			instances: &self.people.instance_names() ,
+			instances: &self.people.known_names() ,
 			main: self.people.address() ,
 			addresses: addresses_of( &others ) ,
 		};
@@ -511,10 +557,21 @@ impl Apps {
 		let instances = self.people.instance_names();
 		let mut text = text.to_owned();
 		if !file::names_instances( &text ) {
-			// Setup makes one, and nothing makes a second one yet.
-			let Some( first ) = instances.keys().next() else {
-				let message = "the host has no instance yet. Finish setup first".to_owned();
-				return Ok( Err( vec![ Problem { line: 0 , message } ] ) );
+			let mut names = instances.keys();
+			let first = match ( names.next() , names.next() ) {
+				( Some( first ) , None ) => first ,
+				( None , _ ) => {
+					let message =
+						"the host has no instance yet. Finish setup first".to_owned();
+					return Ok( Err( vec![ Problem { line: 0 , message } ] ) );
+				}
+				// Nobody but the owner knows who should have it.
+				( Some( _ ) , Some( _ ) ) => {
+					let names: Vec<_> = instances.keys().cloned().collect();
+					let message =
+						format!( "instances must name at least one of {}" , names.join( ", " ) );
+					return Ok( Err( vec![ Problem { line: 0 , message } ] ) );
+				}
 			};
 			if !text.is_empty() && !text.ends_with( '\n' ) {
 				text.push( '\n' );
@@ -579,7 +636,8 @@ impl Apps {
 		}
 		let mut made = Vec::new();
 		for id in &app.instances {
-			let instance = self.people.instance( *id ).context( "an instance is gone" )?;
+			// One that was removed gets them when it comes back.
+			let Some( instance ) = self.people.instance( *id ) else { continue };
 			for name in &names {
 				if instance.collections.find( name ).is_none() {
 					// In quotes, because a name such as null is something else.
@@ -587,7 +645,7 @@ impl Apps {
 					// It is what it would be without it. Written out, it is easy to change.
 					let text = format!( "name: {name}\nnew_docs: {{encryption: end-to-end}}\n" );
 					let new = instance.collections.add( &text , &instance.database )?;
-					made.push( format!( "{}/{}" , instance.short_name , new.name ) );
+					made.push( format!( "{}/{}" , instance.short_name() , new.name ) );
 				}
 			}
 		}

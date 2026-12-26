@@ -18,6 +18,7 @@ use crate::config::edit::New;
 use crate::encryption::Uuid;
 use crate::log;
 use crate::people::Instance;
+use crate::pieces::Trial;
 use crate::releases::Engine;
 use crate::store::{ CLOCK , REMOVED , Tx , WriteTx };
 use crate::wire::Failure;
@@ -34,7 +35,8 @@ const NIGHT: i8 = 3;
 /// A database that is smaller is never copied, in bytes.
 const SMALL: u64 = 10_000_000;
 
-/// An app or a repo that was removed.
+/// An app or a repo that was removed. An instance has it in its own record, and a collection in
+/// that of its instance.
 #[ derive( Clone , Debug , Serialize , Deserialize ) ]
 pub struct Removed {
 	pub name: String ,
@@ -69,7 +71,7 @@ impl Removed {
 pub struct Shown {
 	pub kind: &'static str ,
 	pub id: Uuid ,
-	/// Where it was, if it is a collection.
+	/// Where it was, if it is a collection. If it is an instance, it is this one.
 	pub instance: Option<Arc<Instance>> ,
 	pub name: String ,
 	pub at: Timestamp ,
@@ -161,6 +163,18 @@ impl Keeping {
 			all.push( Shown { kind , id , instance: None , name , at , until } );
 		}
 		for instance in people.instances() {
+			// What is in one that was removed comes back with it, or goes with it.
+			if let Some( at ) = instance.removed() {
+				all.push( Shown {
+					kind: "instance" ,
+					id: instance.id ,
+					name: instance.name() ,
+					instance: Some( instance ) ,
+					at ,
+					until: at + self.removed ,
+				} );
+				continue;
+			}
 			for one in Collections::removed( &instance.database )? {
 				all.push( Shown {
 					kind: "collection" ,
@@ -174,6 +188,13 @@ impl Keeping {
 		}
 		all.sort_by_key( |one| std::cmp::Reverse( one.at ) );
 		Ok( all )
+	}
+
+	/// Every instance but those that were removed. What is in these stays as it is, so that they
+	/// come back whole.
+	fn instances( &self ) -> impl Iterator<Item = Arc<Instance>> {
+		let all = self.engine.host().people.instances().into_iter();
+		all.filter( |instance| instance.removed().is_none() )
 	}
 
 	fn find( &self , id: Uuid ) -> Result<Shown> {
@@ -211,6 +232,11 @@ impl Keeping {
 	pub fn restore( &self , id: Uuid ) -> Result<Result<() , String>> {
 		let found = self.find( id )?;
 		if let Some( instance ) = found.instance {
+			if found.kind == "instance" {
+				self.engine.host().people.bring_back( &instance )?;
+				// Something its apps need can be newer than what it has.
+				return self.engine.host().apps.prepare( &Trial::default() ).map( Ok );
+			}
 			let back = instance.collections.bring_back( id , &instance.database )?;
 			return Ok( back.map( |_| () ) );
 		}
@@ -250,6 +276,19 @@ impl Keeping {
 	fn purge_one( &self , one: &Shown ) -> Result<()> {
 		let host = self.engine.host();
 		match &one.instance {
+			Some( instance ) if one.kind == "instance" => {
+				for ( id , name , is_elsewhere ) in host.apps.in_instance( instance.id ) {
+					if !is_elsewhere {
+						// Nobody could open it any more. It can come back for another one.
+						host.apps.remove( id , Timestamp::now() )?;
+						continue;
+					}
+					if let Err( problem ) = host.apps.change_instances( id , instance , false )? {
+						log!( "[apps] {name} still names an instance that is gone: {problem}" );
+					}
+				}
+				host.people.purge_instance( instance )
+			}
 			Some( instance ) => host.docs.purge_collection( instance , one.id , one.until ) ,
 			None if one.kind == "app" => host.apps.purge( one.id ) ,
 			None => self.forget( one.id ) ,
@@ -263,7 +302,7 @@ impl Keeping {
 	/// Those of the disk.
 	pub fn shorten( &self , copies: bool , trash: bool , end: Timestamp ) -> Result<()> {
 		let host = self.engine.host();
-		for instance in host.people.instances() {
+		for instance in self.instances() {
 			for collection in instance.collections.all() {
 				host.docs.shorten( &instance , &collection , ( copies , trash ) , end )?;
 				if trash {
@@ -311,7 +350,7 @@ impl Keeping {
 	/// Deletes what is past its time. What goes wrong with one instance leaves the others.
 	pub( crate ) fn sweep( &self , now: Timestamp ) {
 		let host = self.engine.host();
-		for instance in host.people.instances() {
+		for instance in self.instances() {
 			say( "what is past its time" , host.docs.sweep( &instance , now ) );
 			let all = instance.collections.all();
 			let ends = all.iter().map( |one| ( one.id , now - one.keep.undo ) ).collect();
@@ -330,7 +369,7 @@ impl Keeping {
 	}
 
 	fn thin( &self , now: Timestamp ) {
-		for instance in self.engine.host().people.instances() {
+		for instance in self.instances() {
 			say( "old copies" , self.engine.host().docs.thin( &instance , now ) );
 		}
 	}

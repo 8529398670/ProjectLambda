@@ -25,9 +25,8 @@ impl Apps {
 	pub( super ) fn way_in( &self , person: Uuid , app: &App ) -> Result<Vec<( &'static str , Json )>> {
 		let Some( address ) = &app.address else { return Ok( Vec::new() ) };
 		let mut accounts = Vec::new();
-		for id in &app.instances {
-			let Some( member ) = self.may_open( person , app , *id )? else { continue };
-			let Some( instance ) = self.people.instance( *id ) else { continue };
+		for member in self.accounts_for( person , app )? {
+			let Some( instance ) = self.people.instance( member.instance ) else { continue };
 			let mut collections: Vec<Uuid> = app
 				.pages
 				.values()

@@ -24,7 +24,17 @@ impl People {
 			changes ,
 			before_setup ,
 		};
-		let verbs: [ ( Verb , Do ); 17 ] = [
+		let verbs: [ ( Verb , Do ); 20 ] = [
+			( session( "accounts.last" , true , false ) , |people , call , input| {
+				people.note_account( call , input )?;
+				Ok( Json::Null )
+			} ) ,
+			( session( "accounts.list" , false , false ) , |people , call , _| {
+				people.list_accounts( call )
+			} ) ,
+			( session( "accounts.make" , true , false ) , |people , call , input| {
+				people.make_account( call , input )
+			} ) ,
 			( session( "app_keys.read" , false , false ) , |people , call , _| {
 				people.read_app_keys( call )
 			} ) ,
@@ -100,6 +110,9 @@ impl People {
 			registry.add( verb , move |call , input| {
 				let about = if verb.name == "devices.end" && input.value( "id" ).is_some() {
 					people.name_of_device( read_id( input )? )?
+				} else if verb.name == "accounts.make" {
+					// Without one the verb itself says what is wrong.
+					input.optional_text( "name" )?.unwrap_or_default().to_owned()
 				} else {
 					String::new()
 				};
@@ -112,8 +125,14 @@ impl People {
 }
 
 /// What goes in the activity log. Every new session is in it by itself.
-pub( crate ) const NOTED: [ &str; 5 ] =
-	[ "devices.end" , "owner.save" , "session.new_link" , "session.sign_out" , "setup.finish" ];
+pub( crate ) const NOTED: [ &str; 6 ] = [
+	"accounts.make" ,
+	"devices.end" ,
+	"owner.save" ,
+	"session.new_link" ,
+	"session.sign_out" ,
+	"setup.finish" ,
+];
 
 /// Reads one device, or `others: true`.
 fn read_ends( input: &Input ) -> Result<Ends , Failure> {
@@ -127,7 +146,7 @@ fn read_ends( input: &Input ) -> Result<Ends , Failure> {
 	Ok( Ends::Others )
 }
 
-fn read_name( input: &Input , field: &str ) -> Result<String , Failure> {
+pub( super ) fn read_name( input: &Input , field: &str ) -> Result<String , Failure> {
 	names::clean( input.text( field )? )
 		.ok_or_else( || Failure::bad_input( field , "Write a name of at most 80 characters." ) )
 }

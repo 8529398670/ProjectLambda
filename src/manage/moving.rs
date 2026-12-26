@@ -33,6 +33,7 @@ fn read_wanted( input: &Input ) -> Result<Wanted , Failure> {
 			.into_iter()
 			.collect() ,
 		docs ,
+		instance: optional_id( input , "instance" )? ,
 	} )
 }
 
@@ -153,7 +154,7 @@ impl Manage {
 	/// Gives the code of an app for its readable export: the names of its files, or one of them
 	/// beside the answer.
 	pub( super ) fn read_code( &self , call: &mut Call , input: &Input ) -> Result<Json> {
-		let found = self.apps().contents( input.text( "app" )? )?;
+		let found = self.apps().contents( input.text( "app" )? , None )?;
 		let found = found.ok_or_else( || Failure::not_found( "There is no such app." ) )?;
 		let pieces = self.apps().pieces().all();
 		let pieces = pieces.iter().filter( |piece| found.pieces.contains( &piece.id ) );
@@ -185,18 +186,18 @@ impl Manage {
 			return self.apps().open_data(
 				call ,
 				app.unwrap_or( id ) ,
-				instance ,
+				( instance , None ) ,
 				&names ,
 				Access::Write ,
 			);
 		}
 		let slug = input.text( "app" )?;
-		let found = self.apps().contents( slug )?;
+		let found = self.apps().contents( slug , optional_id( input , "instance" )? )?;
 		let found = found.ok_or_else( || Failure::not_found( "There is no such app." ) )?;
 		let shown = self.apps().open_data(
 			call ,
 			found.id ,
-			found.instance ,
+			( found.instance , optional_id( input , "account" )? ) ,
 			&found.collections ,
 			if input.flag( "write" )? { Access::Write } else { Access::Read } ,
 		)?;

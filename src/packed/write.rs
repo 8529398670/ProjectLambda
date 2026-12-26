@@ -33,7 +33,8 @@ impl Made {
 	///
 	/// With what is missing, and those of the disk and of the runner.
 	pub fn gather( people: &People , apps: &Apps , runner: &dyn Runner , slug: &str ) -> Result<Self> {
-		let app = apps.contents( slug )?.with_context( || format!( "there is no app {slug}" ) )?;
+		let app =
+			apps.contents( slug , None )?.with_context( || format!( "there is no app {slug}" ) )?;
 		let instance = people.instance( app.instance ).context( "nobody has this app" )?;
 		let ( mut texts , mut images ) = ( Vec::new() , BTreeMap::new() );
 		let ( mut pieces , mut secrets ) = ( Vec::new() , BTreeMap::<_ , BTreeSet<_>>::new() );

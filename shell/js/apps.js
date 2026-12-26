@@ -10,13 +10,13 @@ const AppList = {
 
 	async show() {
 		const { items , ...offers } = await Transport.send( "apps.all" );
-		if ( Shell.onlyApp ) return [ await Exports.card( items ) ];
+		if ( Shell.onlyApp ) return [ await Exports.card( items , offers.instances ) ];
 		this.offers = offers;
 		const rows = items.map( ( app ) => Build.row( {
 			icon: "grid" , name: app.name , details: [ "/" + app.slug ] , problem: Build.sentence( app.problem ) , open: () => Manage.enter( () => this.one( app ) ),
 		} ) );
 		const add = Build.button( Text.get( "apps.add" ) , () => Manage.enter( () => this.one( null ) ) , "btn-primary" );
-		return [ Build.card( "" , Build.rows( rows , Text.get( "home.empty" ) ) , Build.buttons( add ) ) , await Exports.card( items ) ];
+		return [ Build.card( "" , Build.rows( rows , Text.get( "home.empty" ) ) , Build.buttons( add ) ) , await Exports.card( items , offers.instances ) ];
 	},
 
 	async one( app ) {

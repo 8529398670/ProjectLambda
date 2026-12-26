@@ -28,7 +28,7 @@ test( "a past that is not right is refused" , async ( { owner } ) => {
 			if ( request.verb === "docs.since" ) for ( const one of answer.result.docs ) if ( one.notes?.length === 2 ) change( one.notes );
 			return answer;
 		};
-		Past.current = { base: Page.current.base , instance: Page.current.instance.id , action , at: new Date().toISOString() , what: "" , states: new Map() };
+		Past.current = { base: Page.current.base , account: Page.current.me.id , action , at: new Date().toISOString() , what: "" , states: new Map() };
 		Past.join( Page.current );
 		const { result , error } = await Docs.answer( Page.current , { verb: "docs.get" , input: { collection: "cards" , id } } );
 		Page.send = honest;

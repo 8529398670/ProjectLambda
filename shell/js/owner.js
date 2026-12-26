@@ -419,6 +419,7 @@ const Owner = {
 		this.accept( null , null );
 		await Device.forget();
 		await Docs.forget();
+		Switch.forget();
 	},
 
 	async leave() {
@@ -426,6 +427,7 @@ const Owner = {
 		await Transport.send( "session.sign_out" ).catch( ( error ) => console.error( error ) );
 		await Device.forget();
 		await Docs.forget();
+		Switch.forget();
 		Transport.forget();
 	},
 };

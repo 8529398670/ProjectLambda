@@ -160,12 +160,14 @@ fn adding_and_replacing_an_app() {
 	host.add( "name: Another\nlisted: false\npages: {/: test/pages/start}" ).unwrap();
 	host.add( "name: a third\nicon: check\npages: {/: test/pages/start}" ).unwrap();
 
-	let items = json!( { "items": [
-		{ "name": "a third" , "slug": "a-third" , "icon": "check" , "color": null , "description": null } ,
-		{ "name": "My list" , "slug": "todo" , "icon": null , "color": "#3478f6" , "description": "For us" } ,
-	] } );
 	let none = json!( {} );
-	assert_eq!( host.shell( "apps.list" , &none ).unwrap() , items );
+	let shown = host.shell( "apps.list" , &none ).unwrap();
+	let own = json!( [ shown[ "accounts" ][ 0 ][ "id" ] ] );
+	let items = json!( [
+		{ "name": "a third" , "slug": "a-third" , "icon": "check" , "color": null , "description": null , "opens_as": own } ,
+		{ "name": "My list" , "slug": "todo" , "icon": null , "color": "#3478f6" , "description": "For us" , "opens_as": own } ,
+	] );
+	assert_eq!( shown[ "items" ] , items );
 	assert_eq!( host.open_path( "/todo/a/b" ).unwrap()[ "view" ] , "/b" );
 	assert_eq!( code( host.open_path( "/todo" ) ) , "not_found" );
 	// Not listed, but whoever knows the address can open it.
@@ -173,7 +175,7 @@ fn adding_and_replacing_an_app() {
 
 	drop( host );
 	let host = Host::open( &folder );
-	assert_eq!( host.shell( "apps.list" , &none ).unwrap() , items );
+	assert_eq!( host.shell( "apps.list" , &none ).unwrap()[ "items" ] , items );
 
 	// One that no longer opens is left out, and adding it again mends it.
 	drop( host );
@@ -242,7 +244,7 @@ fn every_mistake_in_an_app_names_its_line() {
 		assert!( problems.contains( says ) , "{text}: {problems}" );
 	}
 	assert!( !folder.path().join( "apps" ).exists() );
-	assert_eq!( host.shell( "apps.list" , &json!( {} ) ).unwrap() , json!( { "items": [] } ) );
+	assert_eq!( host.shell( "apps.list" , &json!( {} ) ).unwrap()[ "items" ] , json!( [] ) );
 }
 
 #[ test ]
@@ -272,7 +274,9 @@ fn opening_a_page() {
 	let input = json!( { "path": "/todo/card/k7/" , "time_zone": "america/los_angeles" } );
 	let opened = host.shell( "session.open_page" , &input ).unwrap();
 	let home = host.people.instance_names()[ "home" ];
-	assert_eq!( opened[ "app" ] , json!( { "name": "Todo" , "slug": "todo" , "icon": null } ) );
+	let id = host.apps.list()[ 0 ].id.to_string();
+	let app = json!( { "id": id , "name": "Todo" , "slug": "todo" , "icon": null } );
+	assert_eq!( opened[ "app" ] , app );
 	let instance = json!( { "id": home.to_string() , "name": "Home" , "short_name": "home" } );
 	assert_eq!( opened[ "instance" ] , instance );
 	let parts = [ "base" , "page" , "view" ].map( |name| opened[ name ].as_str().unwrap() );
@@ -316,19 +320,19 @@ fn an_app_in_an_instance_without_an_account() {
 	let folder = TempDir::new().unwrap();
 	let host = Host::open( &folder );
 	let other = host.people.add_test_instance();
-	assert_eq!( other.short_name , "test" );
+	assert_eq!( other.short_name() , "test" );
 	host.add( &format!( "{APP}instances: [test]\n" ) ).unwrap();
 	let refused = host.send( None , "session.open_page" , &json!( { "path": "/todo" } ) ).1;
 	assert_eq!( code( refused ) , "not_found" );
-	assert_eq!( host.shell( "apps.list" , &json!( {} ) ).unwrap() , json!( { "items": [] } ) );
+	assert_eq!( host.shell( "apps.list" , &json!( {} ) ).unwrap()[ "items" ] , json!( [] ) );
 
-	// Now it is second, so its own address leads nowhere and the plain one works.
+	// Its own address leads nowhere, and the plain one goes where there is an account.
 	host.add( &format!( "{APP}instances: [home, test]\n" ) ).unwrap();
 	assert_eq!( code( host.open_path( "/todo" ) ) , "" );
 	assert_eq!( code( host.open_path( "/todo/~test" ) ) , "not_found" );
-	// And the other way round, the one that is named keeps its name.
+	// And the other way round.
 	host.add( &format!( "{APP}instances: [test, home]\n" ) ).unwrap();
-	assert_eq!( code( host.open_path( "/todo" ) ) , "not_found" );
+	assert_eq!( host.open_path( "/todo" ).unwrap()[ "base" ] , "/todo/~home" );
 	assert_eq!( host.open_path( "/todo/~home/reports/a" ).unwrap()[ "base" ] , "/todo/~home" );
 }
 

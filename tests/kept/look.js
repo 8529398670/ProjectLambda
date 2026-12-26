@@ -23,7 +23,20 @@ export async function stateOf( client , page ) {
 	return Object.fromEntries( items.map( ( { id , data } ) => [ id , data ] ).sort( ( [ one ] , [ other ] ) => byName( one , other ) ) );
 }
 
-export async function look( client , page ) {
+// lookAt gives the docs of another account, with their files.
+async function lookAt( client , account ) {
+	const page = await client.page( "/test" , account );
+	const doc = ( verb , input ) => client.doc( page , verb , { collection: "cards" , ...input } );
+	const files = {};
+	for ( const id of Object.keys( await stateOf( client , page ) ) ) {
+		files[ id ] = await Promise.all( ( await doc( "files.list" , { doc: id } ) ).items.map( async ( { id } ) => ( await doc( "files.get" , { file: id } ) ).blob.text() ) );
+	}
+	const { me , instance } = page;
+	return { me , instance , docs: await stateOf( client , page ) , trash: ( await doc( "docs.trash" , {} ) ).items.map( ( { id } ) => id ) , files };
+}
+
+// look gives all of it. The program of a version that had one account only has no others.
+export async function look( client , page , accounts = [] ) {
 	const doc = ( verb ) => ( input ) => client.doc( page , verb , { collection: "cards" , ...input } );
 	const docs = ( await all( doc( "docs.list" ) , {} ) ).sort( ( one , other ) => byName( one.id , other.id ) );
 	const trash = ( await all( doc( "docs.trash" ) , {} ) ).sort( ( one , other ) => byName( one.id , other.id ) );
@@ -42,6 +55,9 @@ export async function look( client , page ) {
 	for ( const { id } of jobs ) results[ id ] = await client.answer( page , { verb: "lambdas.result" , input: { id } } ).then( ( { result , error } ) => result ?? error?.code );
 	const devices = ( await client.send( "devices.list" , {} ) ).devices.map( ( { id , name , opens_docs } ) => ( { id , name , opens_docs } ) ).sort( ( one , other ) => byName( one.id , other.id ) );
 	const { look: own , name , role } = await client.send( "session.me" );
-	const { me , instance , app } = page;
-	return JSON.parse( JSON.stringify( { person: { own , name , role } , page: { me , instance , app } , docs , trash , copies , files , steps , jobs , results , devices } ) );
+	// Programs up to version 103 do not give the ID of the app.
+	const { me , instance , app: { id: _ , ...app } } = page;
+	const others = [];
+	for ( const account of accounts ) others.push( await lookAt( client , account ) );
+	return JSON.parse( JSON.stringify( { person: { own , name , role } , page: { me , instance , app } , docs , trash , copies , files , steps , jobs , results , devices , others } ) );
 }

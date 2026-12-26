@@ -145,8 +145,8 @@ fn from_the_first_link_to_a_restart() {
 	assert_eq!( owner.send( &host , "session.me" , &none ).unwrap()[ "name" ] , "Sam" );
 	let instances: Vec<_> = host.people.instances.read().unwrap().values().cloned().collect();
 	assert_eq!( instances.len() , 1 );
-	let names = ( instances[ 0 ].name.as_str() , instances[ 0 ].short_name.as_str() );
-	assert_eq!( names , ( "Café Lab" , "cafe-lab" ) );
+	let names = ( instances[ 0 ].name() , instances[ 0 ].short_name() );
+	assert_eq!( names , ( "Café Lab".to_owned() , "cafe-lab".to_owned() ) );
 	assert!( host.people.instance( instances[ 0 ].id ).is_some() );
 	assert!( host.people.instance( Uuid::random() ).is_none() );
 	assert_eq!( once( &host , "links.use" , &host.link() ).unwrap() , json!( { "next": "/" } ) );
@@ -369,7 +369,7 @@ fn setup_names() {
 	drop( host );
 	let host = Host::open( &folder );
 	let names: Vec<_> =
-		host.people.instances.read().unwrap().values().map( |one| one.name.clone() ).collect();
+		host.people.instances.read().unwrap().values().map( |one| one.name() ).collect();
 	assert_eq!( names , [ odd[ "instance" ].as_str().unwrap() ] );
 }
 
@@ -413,7 +413,7 @@ fn a_broken_instance_stops_the_start() {
 	}
 	fs::write( &path , "name: Lab\n" ).unwrap();
 	let host = Host::open( &folder );
-	assert_eq!( host.people.instance( id ).unwrap().short_name , "lab" );
+	assert_eq!( host.people.instance( id ).unwrap().short_name() , "lab" );
 	let record: Option<instances::Record> =
 		host.people.database.view( |tx| tx.get( INSTANCES , id.as_bytes() ) ).unwrap();
 	assert_eq!( record.unwrap().short_name , "lab" );
@@ -442,7 +442,7 @@ fn a_look_is_there_on_every_device() {
 	assert_eq!( look[ "of_host" ] , json!( { "list": "Mod+k" } ) );
 	let instance = host.people.instances().into_iter().next().unwrap();
 	let owner = host.people.database.view( |tx| Ok( find_owner( tx )?.unwrap().0 ) ).unwrap();
-	let account = host.people.member( owner , instance.id ).unwrap().unwrap().id;
+	let account = host.people.member( owner , instance.id , None ).unwrap().unwrap().id;
 	let look = host.people.look_of( account , Some( app ) ).unwrap().to_string();
 	assert!( look.contains( r#""of_app":{"find":""}"# ) , "{look}" );
 

@@ -503,6 +503,20 @@ impl Jobs {
 		Ok( self.describe( id , &record.ok_or_else( Failure::no_job )? ) )
 	}
 
+	/// Cancels every job of an instance that has not ended.
+	///
+	/// # Errors
+	///
+	/// Those of the disk.
+	pub fn cancel_all_in( &self , instance: &Instance ) -> Result<()> {
+		let ids: Vec<_> = {
+			let queue = self.lock();
+			let all = queue.waiting.iter().chain( &queue.running );
+			all.filter( |job| job.instance.id == instance.id ).map( |job| job.live.id ).collect()
+		};
+		ids.into_iter().try_for_each( |id| self.cancel_job( instance , id ).map( drop ) )
+	}
+
 	fn list( self: &Arc<Self> , call: &mut Call , input: &Input ) -> Result<Json> {
 		let reach = call.reach()?;
 		let instance = self.people.instance( reach.instance ).ok_or_else( Failure::key_expired )?;

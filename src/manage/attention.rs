@@ -133,7 +133,7 @@ impl Manage {
 			for id in places.get( &piece.id ).into_iter().flatten() {
 				let Some( instance ) = self.people().instance( *id ) else { continue };
 				for secret in piece.secrets.iter().filter( |name| !instance.secrets.has( name ) ) {
-					let place = format!( "{secret} ({})" , instance.name );
+					let place = format!( "{secret} ({})" , instance.name() );
 					items.push( entry( "secret" , &piece.name , Some( place ) ) );
 				}
 			}

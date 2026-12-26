@@ -5,18 +5,38 @@ const JobList = {
 	// How often jobs that are not done are looked at again, in milliseconds.
 	LOOK_EVERY: 3000,
 
+	// One's own accounts, and the one that is shown, if not all are.
+	accounts: [],
+	only: "",
+
 	async show() {
+		this.accounts = ( await Transport.send( "accounts.list" ) ).items;
+		if ( !this.accounts.some( ( { id } ) => id === this.only ) ) this.only = "";
 		const list = Build.make( "div" , "shell-rows" );
 		const older = Build.button( Text.get( "logs.older" ) , async () => {
-			const { items , next } = await Transport.send( "jobs.list" , { cursor: older.dataset.next } );
+			const { items , next } = await Transport.send( "jobs.list" , { ...this.wanted() , cursor: older.dataset.next } );
 			list.append( ...items.map( ( job ) => this.row( job ) ) );
 			this.offer( older , next );
 		} );
-		const { items , next } = await Transport.send( "jobs.list" );
+		const { items , next } = await Transport.send( "jobs.list" , this.wanted() );
 		this.fill( list , items );
 		this.offer( older , next );
 		this.watch( list , items );
-		return [ Build.card( "" , list , Build.buttons( older ) ) ];
+		const choice = Build.select( [ [ "" , Text.get( "switch.all" ) ] , ...this.accounts.map( ( account ) => [ account.id , Switch.nameOf( account ) ] ) ] , this.only );
+		choice.addEventListener( "change" , () => {
+			this.only = choice.value;
+			Shell.open();
+		} );
+		return [ this.accounts.length > 1 && Build.card( "" , Build.field( Text.get( "switch.heading" ) , choice ) ) , Build.card( "" , list , Build.buttons( older ) ) ];
+	},
+
+	wanted() {
+		return this.only ? { account: this.only } : {};
+	},
+
+	placeOf( { account , instance } ) {
+		const own = this.accounts.find( ( { id } ) => id === account );
+		return this.accounts.length > 1 && own ? Switch.nameOf( own ) : instance.name;
 	},
 
 	offer( older , next ) {
@@ -39,7 +59,7 @@ const JobList = {
 		while ( shown.some( this.isGoing ) ) {
 			await new Promise( ( resolve ) => { setTimeout( resolve , this.LOOK_EVERY ); } );
 			if ( turn !== Shell.turn ) return;
-			const { items } = await Transport.send( "jobs.list" ).catch( () => ( { items: shown } ) );
+			const { items } = await Transport.send( "jobs.list" , this.wanted() ).catch( () => ( { items: shown } ) );
 			for ( const job of items ) {
 				const before = shown.find( ( { id } ) => id === job.id );
 				const row = [ ...list.children ].find( ( { dataset } ) => dataset.id === job.id );
@@ -61,7 +81,7 @@ const JobList = {
 		const row = Build.row( {
 			icon: "gear",
 			name: job.lambda,
-			details: [ `${this.state( job )} · ${Build.time( job.created_at )}` , progress , `${job.page} · ${job.instance.name}` ],
+			details: [ `${this.state( job )} · ${Build.time( job.created_at )}` , progress , `${job.page} · ${this.placeOf( job )}` ],
 			buttons: [
 				Build.button( Text.get( "jobs.log_button" ) , () => this.log( job ) , small ),
 				!isGoing && Build.button( Text.get( "jobs.result_button" ) , () => this.result( job ) , small ),

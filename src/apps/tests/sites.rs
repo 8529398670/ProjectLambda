@@ -188,6 +188,7 @@ fn what_a_session_of_one_app_may_do() {
 	here.enter_with_pass();
 
 	let mine = [
+		"accounts.last" ,
 		"app_keys.read" ,
 		"app_keys.save" ,
 		"links.look" ,

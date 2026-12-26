@@ -4,6 +4,7 @@ const Manage = {
 		"/_host/attention": () => Attention,
 		"/_host/apps": () => AppList,
 		"/_host/collections": () => CollectionList,
+		"/_host/instances": () => InstanceList,
 		"/_host/repos": () => RepoList,
 		"/_host/logs": () => LogList,
 		"/_host/jobs": () => JobList,

@@ -367,3 +367,23 @@ test( "signing out at the host's own address ends it at every app" , async ( { h
 	await home.locator( "#screen-signed-out" ).waitFor();
 	await isAt( home , `${MAIN}/_host/pass` );
 } );
+
+test( "an app at its own address has the account that it was opened with" , async ( { home } ) => {
+	await home.evaluate( async () => {
+		const { items } = await Transport.send( "instances.all" );
+		await InstanceList.makeAccount( items[ 0 ].id , "Play" );
+	} );
+	const nameIn = () => home.evaluate( () => Page.current?.me.name );
+	for ( const name of [ "Play" , "Sam" , "Play" ] ) {
+		await home.goto( MAIN );
+		await home.locator( "#home-apps" ).getByRole( "button" , { name: `Test as ${name}` } ).click();
+		const frame = await frameOf( home );
+		await isAt( home , new RegExp( `^${TEST}/` ) );
+		await expect.poll( nameIn ).toBe( name );
+		if ( await read( frame , `of-${name}` ) !== "Milk" ) expect( await save( frame , `of-${name}` ) ).toBe( "saved" );
+	}
+	await home.reload();
+	await expect.poll( nameIn ).toBe( "Play" );
+	const frame = await frameOf( home );
+	expect( [ await read( frame , "of-Play" ) , await read( frame , "of-Sam" ) ] ).toEqual( [ "Milk" , "not_found" ] );
+} );

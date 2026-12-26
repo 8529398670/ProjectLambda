@@ -67,7 +67,7 @@ const CollectionList = {
 
 	async one( one ) {
 		const place = { instance: one.instance.id , id: one.id };
-		const [ count , editor , mode ] = await Promise.all( [ Transport.send( "collections.count" , place ) , this.editor( one.text , () => place ).open() , this.mode( one ) ] );
+		const [ count , editor , ...modes ] = await Promise.all( [ Transport.send( "collections.count" , place ) , this.editor( one.text , () => place ).open() , ...one.accounts.map( ( account ) => this.mode( one , account ) ) ] );
 		const holds = Text.get( "collections.holds" , { docs: count.docs , bytes: Build.bytes( count.bytes ) , files: count.files , file_bytes: Build.bytes( count.file_bytes ) } );
 		const remove = Devices.button( "devices.remove" , async () => {
 			await Transport.send( "collections.remove" , place );
@@ -76,7 +76,7 @@ const CollectionList = {
 		return [
 			`${one.name} · ${one.instance.name}`,
 			Build.card( "" , Build.line( holds , "" ) , Build.line( Text.get( "collections.holds_old" , { copies: Build.bytes( count.copy_bytes ) , trash: Build.bytes( count.trash_bytes ) } ) , "" ) , Build.line( this.usedBy( one ) ) ),
-			mode,
+			...modes,
 			editor,
 			Build.card( Text.get( "collections.remove_heading" ) , Build.line( Text.get( "collections.remove_help" ) , "" ) , Build.buttons( remove ) ),
 		];
@@ -84,22 +84,24 @@ const CollectionList = {
 
 	// mode shows whether the owner signed that the host can read what is saved here. The
 	// settings alone do not let it, because the host could change those.
-	async mode( one ) {
-		if ( !one.account ) return null;
-		const heading = Text.get( "ask.mode_heading" );
-		const page = { instance: one.instance , me: { id: one.account } };
+	async mode( one , { id: account , name , mode } ) {
+		const heading = [ Text.get( "ask.mode_heading" ) , one.accounts.length > 1 && name ].filter( Boolean ).join( " · " );
+		const page = { instance: one.instance , me: { id: account } };
 		let found;
 		try {
-			found = await Docs.modeOf( page , one );
+			found = await Docs.modeOf( page , { id: one.id , mode } );
 		} catch ( error ) {
 			if ( error.code !== "docs_closed" ) throw error;
 			return Build.card( heading , Build.line( Text.get( "home.closed" ) , "" ) );
 		}
 		const { isReadable } = found;
 		const change = Build.button( isReadable ? Text.get( "collections.end_mode" ) : Text.get( "ask.allow" ) , async () => {
-			const lookAgain = async () => ( await Transport.send( "collections.all" ) ).items.find( ( { id } ) => id === one.id ) ?? one;
-			const send = ( mode ) => Transport.send( "collections.set_mode" , { instance: one.instance.id , id: one.id , ...mode } );
-			await Docs.signMode( page , one , !isReadable , send , lookAgain );
+			const lookAgain = async () => {
+				const now = ( await Transport.send( "collections.all" ) ).items.find( ( { id } ) => id === one.id );
+				return { ...now ?? one , mode: ( now ?? one ).accounts.find( ( { id } ) => id === account )?.mode };
+			};
+			const send = ( mode ) => Transport.send( "collections.set_mode" , { instance: one.instance.id , id: one.id , account , ...mode } );
+			await Docs.signMode( page , { ...one , mode } , !isReadable , send , lookAgain );
 			Manage.leave( Text.get( "editor.saved" ) );
 		} );
 		return Build.card( heading , Build.line( isReadable ? Text.get( "collections.is_allowed" ) : Text.get( "collections.not_allowed" ) , "" ) , Build.buttons( change ) );

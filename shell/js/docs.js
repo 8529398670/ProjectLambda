@@ -215,8 +215,9 @@ const Docs = {
 	},
 
 	copy( page , { id , delete_after } ) {
-		if ( !this.copies.has( id ) ) this.copies.set( id , new Copy( id , page.instance.id , page.me.id ) );
-		const copy = this.copies.get( id );
+		const place = `${id} ${page.me.id}`;
+		if ( !this.copies.has( place ) ) this.copies.set( place , new Copy( id , page.instance.id , page.me.id ) );
+		const copy = this.copies.get( place );
 		if ( delete_after !== undefined ) copy.deleteAfter = delete_after;
 		return copy;
 	},

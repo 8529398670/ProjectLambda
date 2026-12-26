@@ -76,6 +76,9 @@ fn the_shell_fits_together() {
 		assert!( texts.contains_key( &format!( "pieces.{word}" ) ) , "there is no text pieces.{word}" );
 	}
 	let verbs = [
+		"accounts.last" ,
+		"accounts.list" ,
+		"accounts.make" ,
 		"actions.go_back" ,
 		"actions.list" ,
 		"actions.look_back" ,
@@ -162,6 +165,10 @@ fn the_shell_fits_together() {
 		"imports.take" ,
 		"imports.take_over" ,
 		"imports.waiting" ,
+		"instances.all" ,
+		"instances.make" ,
+		"instances.remove" ,
+		"instances.rename" ,
 		"jobs.cancel" ,
 		"jobs.list" ,
 		"jobs.log" ,

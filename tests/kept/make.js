@@ -83,9 +83,26 @@ async function change( page , verb , input , label ) {
 	if ( error ) throw new Error( error.message );
 }
 
+// addAccounts makes another account at home, and one in an instance that has all of the first one's
+// settings. Each has docs of its own.
+async function addAccounts() {
+	const { items: [ home ] } = await client.send( "instances.all" , {} );
+	const wanted = { apps: home.apps.map( ( { id } ) => id ) , collections: home.collections };
+	const { instance: lab } = await client.send( "instances.make" , { name: "Lab" , from: home.id , ...wanted } );
+	const accounts = [ await client.addAccount( home.id , "Play" ) , await client.addAccount( lab.id , "In the lab" , "admin" ) ];
+	for ( const [ at , account ] of accounts.entries() ) {
+		const page = await client.page( "/test" , account );
+		for ( const id of [ "stays" , "goes" ] ) await client.doc( page , "docs.create" , { collection: "cards" , id: `${id}-${at}` , data: { title: `${id} ${at}` } } );
+		await client.doc( page , "docs.delete" , { collection: "cards" , id: `goes-${at}` } );
+		await client.doc( page , "files.put" , { collection: "cards" , doc: `stays-${at}` , file: blob( `contents ${at}` ) } );
+	}
+	return accounts;
+}
+
 try {
 	await keep();
 	const second = await enter();
+	const accounts = await addAccounts();
 	await client.send( "shortcuts.save" , { id: "search" , keys: "Mod+Shift+KeyY" } );
 	await use( await client.page( "/test" ) , second , "sealed" );
 	// Everyone gets new keys, so some docs have an older one, and others are moved to the newest.
@@ -102,9 +119,9 @@ try {
 		await change( page , "docs.set" , { id: `${mode}-two` , fields: { title: `${mode} newest` , n: 7 } } , `The ${mode} one` );
 		await change( page , "docs.delete" , { id: `${mode}-two` } );
 	}
-	const seen = await look( client , page );
+	const seen = await look( client , page , accounts );
 	if ( seen.steps.length < newestSteps || seen.devices.length !== 2 ) throw new Error( "something is missing" );
-	const kept = { recovery: Buffer.from( client.recovery ).toString( "base64" ) , seen , steps };
+	const kept = { recovery: Buffer.from( client.recovery ).toString( "base64" ) , accounts , seen , steps };
 	await host.halt();
 	await writeFile( path.join( host.folder , "kept.json" ) , JSON.stringify( kept , null , "\t" ) );
 	// Nothing in it says whose computer it was.

@@ -50,12 +50,10 @@ impl Jobs {
 	/// The accounts of whoever is signed in.
 	fn accounts( &self , call: &Call ) -> Result<Vec<( Arc<Instance> , Uuid )>> {
 		let person = call.signed_in()?.person;
-		let mut accounts = Vec::new();
-		for id in self.people.instance_names().into_values() {
-			let Some( member ) = self.people.member( person , id )? else { continue };
-			accounts.extend( self.people.instance( id ).map( |instance| ( instance , member.id ) ) );
-		}
-		Ok( accounts )
+		let all = self.people.accounts_of( person )?.into_iter();
+		Ok( all
+			.filter_map( |member| Some( ( self.people.instance( member.instance )? , member.id ) ) )
+			.collect() )
 	}
 
 	fn find_own(
@@ -90,7 +88,10 @@ impl Jobs {
 			}
 		};
 		let mut found = Vec::new();
-		for ( instance , account ) in self.accounts( call )? {
+		let only = input.optional_text( "account" )?;
+		let is_meant = |id: Uuid| only.is_none_or( |only| only == id.to_string() );
+		for ( instance , account ) in self.accounts( call )?.into_iter().filter( |one| is_meant( one.1 ) )
+		{
 			let after = after.as_ref().map( |( id , record )| {
 				Place::new( *id , &Record { account , ..record.clone() } ).bytes()
 			} );

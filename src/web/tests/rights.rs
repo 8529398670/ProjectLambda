@@ -34,6 +34,8 @@ const RIGHTS: &[ ( Who , &[ &str ] ) ] = &[
 	(
 		Who::Person ,
 		&[
+			"accounts.last" ,
+			"accounts.list" ,
 			"app_keys.read" ,
 			"app_keys.save" ,
 			"apps.list" ,
@@ -54,7 +56,7 @@ const RIGHTS: &[ ( Who , &[ &str ] ) ] = &[
 			"shortcuts.save" ,
 		] ,
 	) ,
-	( Who::Owner , &[ "owner.read" , "owner.save" ] ) ,
+	( Who::Owner , &[ "accounts.make" , "owner.read" , "owner.save" ] ) ,
 	(
 		Who::Viewer ,
 		&[
@@ -158,7 +160,7 @@ impl Someone {
 	fn new( host: &Host , instance: Uuid , name: &str , role: Role , browser: Browser ) -> Self {
 		let site = Site::main( HOME.to_owned() );
 		let signed_in = host.people.by_cookie( &browser.cookie , &site ).unwrap().unwrap();
-		let account = host.people.member( signed_in.person , instance ).unwrap().unwrap().id;
+		let account = host.people.member( signed_in.person , instance , None ).unwrap().unwrap().id;
 		if role != Role::Owner {
 			host.people.set_test_role( account , role );
 		}
@@ -342,7 +344,7 @@ fn a_viewer_reads_and_nobody_reaches_another_instance() {
 	// read what is theirs.
 	let site = Site::main( HOME.to_owned() );
 	let signed_in = host.people.by_cookie( &kim.browser.cookie , &site ).unwrap().unwrap();
-	let account = host.people.member( signed_in.person , home ).unwrap().unwrap().id;
+	let account = host.people.member( signed_in.person , home , None ).unwrap().unwrap().id;
 	host.people.set_test_role( account , Role::Viewer );
 	assert_eq!(
 		code( &kim.page( &host , "docs.delete" , &input_of( "docs.delete" , "one" ) ) ) ,

@@ -40,7 +40,7 @@ impl People {
 			name.clone_into( &mut person.name );
 			person.setup_done = true;
 			tx.put( PEOPLE , owner.as_bytes() , &person )?;
-			let record = Record { short_name: instance.short_name.clone() , is_test: false };
+			let record = Record::new( instance.short_name() );
 			tx.put( INSTANCES , instance.id.as_bytes() , &record )?;
 			let account = Account {
 				person: owner ,
@@ -48,6 +48,7 @@ impl People {
 				name: name.to_owned() ,
 				role: ROLE_OWNER.to_owned() ,
 				public: None ,
+				made: None ,
 			};
 			tx.put( ACCOUNTS , account_id.as_bytes() , &account )?;
 			keys::ask( tx )?;
@@ -92,7 +93,7 @@ impl People {
 					..Person::default()
 				};
 				tx.put( PEOPLE , owner.as_bytes() , &person )?;
-				let record = Record { short_name: instance.short_name.clone() , is_test: false };
+				let record = Record::new( instance.short_name() );
 				tx.put( INSTANCES , instance.id.as_bytes() , &record )?;
 				for ( id , account ) in &along.accounts {
 					tx.put( ACCOUNTS , id.as_bytes() , account )?;

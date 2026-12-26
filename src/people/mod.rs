@@ -72,6 +72,9 @@ struct Account {
 	role: String ,
 	/// The public halves of its newest key, with the owner's signature.
 	public: Option<SignedText> ,
+	/// When it was made. The one from setup does not have it, and comes before all others.
+	#[ serde( default ) ]
+	made: Option<Timestamp> ,
 }
 
 /// A text and its signature, exactly as the owner's browser wrote them.
@@ -83,6 +86,7 @@ struct SignedText {
 
 /// The role of the owner's own accounts.
 const ROLE_OWNER: &str = "owner";
+const ROLE_USER: &str = "user";
 
 /// What this module needs to know from the settings.
 #[ derive( Clone , Debug ) ]
@@ -173,10 +177,17 @@ impl Callers for People {
 	fn by_key( &self , key: &str , came: Came ) -> Result<Caller , Failure> {
 		// It ends with its call, also when the person has signed out.
 		let from = if let Came::FromLambda( from ) = came { from } else { None };
+		let is_there = |reach: &Reach| self.instance( reach.instance ).is_some();
 		if let Some( reach ) = self.call_keys.find( key , from ) {
-			return Ok( Caller::Lambda( reach ) );
+			// Its instance can have been removed since the call began.
+			return is_there( &reach )
+				.then( || Caller::Lambda( reach ) )
+				.ok_or_else( Failure::key_expired );
 		}
 		let found = self.page_keys.find( key , ( self.now )() ).ok_or_else( Failure::key_expired )?;
+		if !is_there( &found.reach ) {
+			return Err( Failure::key_expired() );
+		}
 		// In any other browser it is a copy.
 		if let Came::Sealed( session ) = came
 			&& session != Some( found.session )

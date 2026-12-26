@@ -19,7 +19,7 @@ use crate::store::{ ACCOUNT_KEYS , HOLDERS , OWNER_LISTS , Tx };
 use crate::wire::Failure;
 use list::{ HolderKind , List , Version , Wrong };
 pub use save::{ AccountKeys , Change };
-pub( crate ) use save::{ LONGEST_APP_KEYS , LONGEST_KEY , read_id , read_sealed };
+pub( crate ) use save::{ LONGEST_APP_KEYS , LONGEST_KEY , add_account , read_id , read_sealed };
 
 /// What the host has of one holder: enough to seal to it and to know it again.
 #[ derive( Clone , Debug , Serialize , Deserialize ) ]

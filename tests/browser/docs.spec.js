@@ -59,7 +59,7 @@ test( "the browser keeps a copy that nobody else can read" , async ( { owner } )
 	await list( frame );
 	const keptAt = () => owner.evaluate( async () => {
 		const { id } = Page.current.collections.find( ( { name } ) => name === "cards" );
-		return ( await Store.read( id ) )?.head.position ?? 0;
+		return ( await Store.read( `${id} ${Page.current.me.id}` ) )?.head.position ?? 0;
 	} );
 	await expect.poll( keptAt ).toBeGreaterThan( 0 );
 	const isClear = await owner.evaluate( async () => {
@@ -346,7 +346,7 @@ test( "each change gives a doc a new key" , async ( { owner } ) => {
 	await frame.evaluate( ( id ) => host.docs.set( "cards" , id , { n: 2 } ) , id );
 	const after = await sealedAs( owner , "cards" , id );
 	const open = ( key , item ) => owner.evaluate( ( [ key , item ] ) => {
-		const copy = Docs.copies.get( Page.current.collections.find( ( { name } ) => name === "cards" ).id );
+		const copy = Docs.copy( Page.current , Page.current.collections.find( ( { name } ) => name === "cards" ) );
 		try {
 			const body = Crypt.open( copy.keyOf( key ) , "doc.body" , [ item.uuid , item.revision ] , Crypt.fromBase64( item.sealed.body ) );
 			return JSON.parse( new TextDecoder().decode( body ) );

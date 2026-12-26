@@ -6,6 +6,7 @@ mod attention;
 mod backups;
 mod collections;
 mod draft;
+mod instances;
 mod logs;
 mod moving;
 mod releases;
@@ -45,7 +46,7 @@ pub struct Manage {
 type Do = fn( &Manage , &Call , &Input ) -> Result<Json>;
 
 /// Every verb with whether it changes something.
-const VERBS: [ ( &str , bool , Do ); 55 ] = [
+const VERBS: [ ( &str , bool , Do ); 59 ] = [
 	( "activity.list" , false , Manage::activity ) ,
 	( "alerts.show" , false , |manage , _ , _| Ok( manage.alerts.show() ) ) ,
 	( "alerts.test" , true , |manage , _ , _| Ok( manage.alerts.test() ) ) ,
@@ -78,6 +79,10 @@ const VERBS: [ ( &str , bool , Do ); 55 ] = [
 	( "imports.take" , true , Manage::take_import ) ,
 	( "imports.take_over" , true , Manage::take_over ) ,
 	( "imports.waiting" , false , Manage::waiting_docs ) ,
+	( "instances.all" , false , Manage::all_instances ) ,
+	( "instances.make" , true , Manage::make_instance ) ,
+	( "instances.remove" , true , Manage::remove_instance ) ,
+	( "instances.rename" , true , Manage::rename_instance ) ,
 	( "keys.confirm" , true , Manage::confirm_keys ) ,
 	( "logs.dismiss" , true , Manage::dismiss ) ,
 	( "logs.read" , false , Manage::read_logs ) ,
@@ -124,10 +129,13 @@ const BEFORE_SETUP: [ &str; 7 ] = [
 ];
 
 /// What a host cannot do that has only the app that it came with.
-const NOT_IN_PACK: [ &str; 11 ] = [
+const NOT_IN_PACK: [ &str; 14 ] = [
 	"apps.go_back" ,
 	"apps.remove" ,
 	"apps.save" ,
+	"instances.make" ,
+	"instances.remove" ,
+	"instances.rename" ,
 	"releases.build" ,
 	"releases.follow" ,
 	"releases.go_back" ,

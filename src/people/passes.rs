@@ -90,14 +90,16 @@ impl People {
 		let ( session , cookie ) = self.database.update( |tx| {
 			// Whoever was signed out in between does not come back with it.
 			let from: Option<Session> = tx.get( SESSIONS , pass.from.session.as_bytes() )?;
-			if from.is_none_or( |from| from.person != pass.from.person ) {
-				return Err( bad_link().into() );
-			}
+			let from =
+				from.filter( |from| from.person == pass.from.person ).ok_or_else( bad_link )?;
 			if let Ok( old ) = call.signed_in() {
 				end_session( tx , old.session , Way::Leaves )?;
 			}
 			let ( device , parent ) = ( Some( device.clone() ) , Some( pass.from.session ) );
-			self.new_session( tx , Entry { device , parent , ..Entry::new( pass.from.person , call ) } )
+			self.new_session(
+				tx ,
+				Entry { device , parent , last: from.last , ..Entry::new( pass.from.person , call ) } ,
+			)
 		} )?;
 		call.set_cookie = Some( cookie );
 		Ok( Json::object( [

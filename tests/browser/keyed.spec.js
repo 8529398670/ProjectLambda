@@ -185,7 +185,7 @@ test( "a permit ends with the next change of a device" , async ( { owner } ) => 
 
 	// The host has the lambda's key, and signs one more change with it.
 	const isTaken = await owner.evaluate( async ( { items , permits } ) => {
-		const copy = Docs.copies.get( Page.current.collections.find( ( { name } ) => name === "cards" ).id );
+		const copy = Docs.copy( Page.current , Page.current.collections.find( ( { name } ) => name === "cards" ) );
 		const { publicKey , key } = await Crypt.signer( Crypt.random( 32 ) );
 		const { readPermit } = copy;
 		copy.readPermit = async function ( ...given ) { return { ...await readPermit.apply( this , given ) , sign: publicKey }; };

@@ -3,6 +3,7 @@
 use anyhow::Result;
 use jiff::Timestamp;
 
+use super::instances::docs_in;
 use super::{ Manage , id_in };
 use crate::docs::Docs;
 use crate::json::Json;
@@ -12,11 +13,12 @@ use crate::wire::{ Call , Failure , Input };
 const LONGEST: u64 = 100 * 365 * 24 * 60 * 60;
 
 impl Manage {
-	/// Removed collections, apps and repos.
+	/// Removed instances, collections, apps and repos.
 	pub( super ) fn all_removed( &self , _: &Call , _: &Input ) -> Result<Json> {
 		let mut items = Vec::new();
 		for one in self.keeping.all()? {
 			let docs = match &one.instance {
+				Some( instance ) if one.kind == "instance" => Some( docs_in( instance )? ) ,
 				Some( instance ) => Some( Docs::size_of( instance , one.id )?.0 ) ,
 				None => None ,
 			};
@@ -24,7 +26,7 @@ impl Manage {
 				( "kind" , one.kind.into() ) ,
 				( "id" , one.id.into() ) ,
 				( "name" , one.name.into() ) ,
-				( "instance" , one.instance.map( |instance| instance.name.clone() ).into() ) ,
+				( "instance" , one.instance.map( |instance| instance.name() ).into() ) ,
 				( "docs" , docs.into() ) ,
 				( "at" , one.at.into() ) ,
 				( "until" , one.until.into() ) ,

@@ -24,15 +24,18 @@ const Page = {
 
 	current: null,
 
+	// The doc that the next page is opened for, if a search on the home screen led there.
+	wanted: null,
+
 	// Changes of the address go one after the other, because going back takes a
 	// moment.
 	going: Promise.resolve(),
 	isGoingBack: false,
 
 	// ask finds the page of an address and gets a key for it.
-	async ask( path ) {
+	async ask( path , account = Switch.id ) {
 		const time_zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
-		const envelope = await Transport.ask( { verb: "session.open_page" , input: { path , time_zone } } );
+		const envelope = await Transport.ask( { verb: "session.open_page" , input: { path , time_zone , account } } );
 		return envelope.result?.restored && !await Device.allow( envelope.result.restored ) ? this.refused() : envelope;
 	},
 
@@ -42,8 +45,8 @@ const Page = {
 	},
 
 	// openApart gives a page for a screen of the shell that needs its docs. No frame shows it.
-	async openApart( path ) {
-		const envelope = await this.ask( path );
+	async openApart( path , account ) {
+		const envelope = await this.ask( path , account );
 		if ( envelope.error ) throw new HostError( envelope.status , envelope.error );
 		const opened = envelope.result;
 		if ( opened.address ) return opened;
@@ -69,14 +72,15 @@ const Page = {
 		return page.isApart || page === this.current;
 	},
 
-	show( opened ) {
+	show( opened , found = null ) {
 		const start = opened.base + ( opened.page === "/" ? "" : opened.page );
 		const page = { ...opened , start , waiting: 0 , renewing: null };
 		this.takeKey( page , opened );
 		Undo.begin( page );
+		Switch.take( page );
 		this.current = page;
 		Past.join( page );
-		Trash.path = start || "/";
+		Object.assign( Trash , { path: start || "/" , account: page.me.id } );
 		Themes.take( opened.look );
 		Shortcuts.open( opened );
 		// The host reads some addresses that it would write in another way.
@@ -89,7 +93,9 @@ const Page = {
 				Undo.forget( page );
 				const { place } = page;
 				page.place = null;
-				return { place , view: page.view , text: page.text , words: Text.part( "pieces" ) , me: page.me , app: page.app , instance: page.instance , theme: Themes.forPage() , shortcuts: Shortcuts.forPage().host };
+				const doc = found;
+				found = null;
+				return { place , found: doc , view: page.view , text: page.text , words: Text.part( "pieces" ) , me: page.me , app: page.app , instance: page.instance , theme: Themes.forPage() , shortcuts: Shortcuts.forPage().host };
 			},
 			answer: ( message , tell , signal ) => this.answer( page , message , tell , signal ),
 			press: ( id ) => Shortcuts.run( id ),
@@ -206,7 +212,10 @@ const Page = {
 			}
 			return null;
 		}
-		const envelope = await this.ask( page.start || "/" );
+		const envelope = await this.ask( page.start || "/" , page.me.id );
+		// The account cannot open it any more, and another one is not what the page is for.
+		const isOther = !envelope.error && envelope.result.me?.id !== page.me.id;
+		if ( page.isApart && isOther ) return Transport.failed( 401 , "key_expired" , "This page is not open any more." );
 		if ( page.isApart ) {
 			if ( !envelope.error ) this.takeKey( page , envelope.result );
 			return envelope.error ? envelope : null;
@@ -216,7 +225,7 @@ const Page = {
 			if ( Shell.isRefusal( envelope.error.code ) ) Shell.open();
 			return envelope;
 		}
-		if ( envelope.result.piece !== page.piece ) {
+		if ( isOther || envelope.result.piece !== page.piece ) {
 			// The app has another page at this address now.
 			Shell.open();
 			return Transport.failed( 401 , "key_expired" , "This page is not open any more." );

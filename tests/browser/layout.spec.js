@@ -120,6 +120,20 @@ for ( const [ name , { touch , ...viewport } ] of Object.entries( SIZES ) ) {
 			await body.locator( "button.shell-row" ).first().click();
 			await owner.locator( ".shell-form" ).waitFor();
 			await check( "collection" );
+			await open( "/_host/instances" );
+			await check( "instances" );
+			await owner.evaluate( ( name ) => {
+				const one = { id: "x" , name , short_name: name.toLowerCase() , people: 3 , docs: 40 , apps: [ { id: "a" , name } ] , collections: [ name ] };
+				const own = [ { id: "y" , name , role: "instance-admin" , instance: one } ];
+				return Manage.enter( () => InstanceList.one( one , own , true ) );
+			} , LONG );
+			await check( "instance" );
+			await owner.evaluate( ( name ) => {
+				const one = { id: "x" , name , apps: [ { id: "a" , name } ] , collections: [ name ] };
+				return Manage.enter( () => InstanceList.add( [ one ] , [] ) );
+			} , LONG );
+			await body.getByLabel( "Settings to start with" ).selectOption( "x" );
+			await check( "instance-add" );
 			await open( "/_host/repos" );
 			await body.locator( "details" ).first().evaluate( ( all ) => { for ( const one of [ all , ...all.querySelectorAll( "details" ) ] ) one.open = true; } );
 			await check( "repos" );
@@ -169,7 +183,7 @@ for ( const [ name , { touch , ...viewport } ] of Object.entries( SIZES ) ) {
 				Trash.path = "/test";
 			} , LONG );
 			await open( "/_host/trash" , "#manage-body select" );
-			await body.locator( "select" ).selectOption( "test" );
+			await body.locator( "select" ).selectOption( { label: "Test" } );
 			await body.locator( ".shell-row" , { hasText: LONG } ).first().waitFor();
 			await check( "trash" );
 			await open( "/_host/look" , "#manage-body .shell-theme[aria-pressed=true]" );

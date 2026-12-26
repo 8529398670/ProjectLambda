@@ -35,6 +35,8 @@ pub struct Wanted {
 	pub collections: BTreeSet<String> ,
 	/// The IDs of single docs, by the name of their collection.
 	pub docs: BTreeMap<String , BTreeSet<String>> ,
+	/// Whose data it is. Without one it is the first that has the app, or the first there is.
+	pub instance: Option<Uuid> ,
 }
 
 /// One that is ready to be written.
@@ -70,7 +72,7 @@ impl Export {
 	) -> Result<Self> {
 		let app = match &wanted.app {
 			Some( slug ) => {
-				let found = apps.contents( slug )?;
+				let found = apps.contents( slug , wanted.instance )?;
 				Some( found.with_context( || format!( "there is no app {slug}" ) )? )
 			}
 			None => None ,
@@ -78,7 +80,7 @@ impl Export {
 		let names = people.instance_names();
 		let instance = match &app {
 			Some( app ) => Some( app.instance ) ,
-			None => names.values().next().copied() ,
+			None => wanted.instance.or_else( || names.values().next().copied() ) ,
 		};
 		let instance = instance.and_then( |id| people.instance( id ) );
 		let instance = instance.context( "the host has no instance yet" )?;
@@ -162,7 +164,7 @@ impl Source<'_> {
 			at ,
 			commit: crate::COMMIT.to_owned() ,
 			secret: secret.to_hex().to_string() ,
-			instance: Of { id: self.instance.id , name: self.instance.name.clone() } ,
+			instance: Of { id: self.instance.id , name: self.instance.name() } ,
 			owner ,
 			app: self.app.as_ref().map( |app| OfApp {
 				id: app.id ,
