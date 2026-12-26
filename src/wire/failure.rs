@@ -163,6 +163,18 @@ impl Failure {
 		Self::new( 403 , "read_only" , "You can only read here." )
 	}
 
+	/// For someone who may manage people, but not these or not this way.
+	#[ must_use ]
+	pub fn role_too_low() -> Self {
+		Self::new( 403 , "role_too_low" , "Your role is not high enough for this." )
+	}
+
+	/// For someone whose end date in an instance has come.
+	#[ must_use ]
+	pub fn place_ended() -> Self {
+		Self::new( 401 , "place_ended" , "Your time in this instance is over. Ask an admin." )
+	}
+
 	/// For a collection or lambda that the page or lambda does not list.
 	#[ must_use ]
 	pub fn not_listed( name: &str ) -> Self {

@@ -26,8 +26,9 @@ use crate::people::start_over::sort_after_restore;
 use crate::people::{ self , People , end_invites };
 use crate::runner::ProcessRunner;
 use crate::store::{
-	ACCOUNT_KEYS , ACCOUNT_PUBLIC , ACCOUNTS , APP_KEYS , Bucket , Database , HOST_FILE , IMAGES , LINKS ,
-	PEOPLE , PERSON_HOLDERS , PERSON_KEYS , PERSON_LISTS , PERSON_RECOVERY , SESSIONS , VOUCHERS ,
+	ACCOUNT_KEYS , ACCOUNT_PUBLIC , ACCOUNTS , APP_KEYS , Bucket , Database , GONE_ACCOUNTS , HOST_FILE ,
+	IMAGES , LINKS , PEOPLE , PERSON_HOLDERS , PERSON_KEYS , PERSON_LISTS , PERSON_RECOVERY , SESSIONS ,
+	VOUCHERS ,
 };
 use crate::wire::Limits;
 
@@ -189,6 +190,8 @@ pub fn apply( folder: &Path , keys: &HostKeys , access: &Access , at: Timestamp 
 		address: String::new() ,
 		data_dir: folder.to_owned() ,
 		link_lasts: Duration::ZERO ,
+		invite_lasts: std::time::Duration::from_secs( 7 * 24 * 60 * 60 ) ,
+		limits: Default::default() ,
 		has_backups: false ,
 		pack: None ,
 	};
@@ -218,11 +221,13 @@ pub fn apply( folder: &Path , keys: &HostKeys , access: &Access , at: Timestamp 
 
 fn take_records( host: &Database , records: &Records ) -> Result<()> {
 	host.update( |tx| {
-		let own: HashSet<_> = tx.places( ACCOUNTS , &[] , None , usize::MAX )?.into_iter().collect();
+		let mut own: HashSet<_> =
+			tx.places( ACCOUNTS , &[] , None , usize::MAX )?.into_iter().collect();
+		own.extend( tx.places( GONE_ACCOUNTS , &[] , None , usize::MAX )? );
 		let people: HashSet<_> = tx.places( PEOPLE , &[] , None , usize::MAX )?.into_iter().collect();
 		// An account that came later has no instance here, and neither docs nor a person.
 		let is_known = |bucket: Bucket , place: &[ u8 ]| match bucket {
-			ACCOUNTS => own.contains( place ) ,
+			ACCOUNTS | GONE_ACCOUNTS => own.contains( place ) ,
 			ACCOUNT_KEYS | ACCOUNT_PUBLIC => owner::read_place( place )
 				.is_ok_and( |( account , _ )| own.contains( account.as_bytes() ) ) ,
 			PERSON_KEYS => place.split_at_checked( 16 ).is_some_and( |( person , place )| {
@@ -235,8 +240,10 @@ fn take_records( host: &Database , records: &Records ) -> Result<()> {
 			_ => true ,
 		};
 		for bucket in ACCESS {
+			// A file from before there was this bucket says nothing about it.
+			let Some( all ) = records.get( bucket.name() ) else { continue };
 			tx.delete_all( bucket , &[] )?;
-			for ( place , value ) in &records[ bucket.name() ] {
+			for ( place , value ) in all {
 				if is_known( bucket , place ) {
 					tx.put( bucket , place , value )?;
 				}

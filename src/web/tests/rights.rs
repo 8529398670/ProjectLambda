@@ -20,6 +20,10 @@ enum Who {
 	Anyone ,
 	/// Whoever is signed in, with an account or without.
 	Person ,
+	/// Who manages the people of the instance that it is about.
+	Admin ,
+	/// The same, and its settings too.
+	InstanceAdmin ,
 	/// The owner of the host.
 	Owner ,
 	/// A page or lambda of anyone in the instance.
@@ -49,8 +53,10 @@ const RIGHTS: &[ ( Who , &[ &str ] ) ] = &[
 			"app_keys.read" ,
 			"app_keys.save" ,
 			"apps.list" ,
+			"attention.mine" ,
 			"devices.end" ,
 			"devices.list" ,
+			"invites.accept" ,
 			"invites.make" ,
 			"invites.waiting" ,
 			"jobs.cancel" ,
@@ -58,8 +64,10 @@ const RIGHTS: &[ ( Who , &[ &str ] ) ] = &[
 			"jobs.log" ,
 			"jobs.result" ,
 			"look.save" ,
+			"members.places" ,
 			"owner.read" ,
 			"owner.save" ,
+			"person.read_help" ,
 			"person.vouch" ,
 			"session.me" ,
 			"session.new_app_link" ,
@@ -71,6 +79,27 @@ const RIGHTS: &[ ( Who , &[ &str ] ) ] = &[
 			"shortcuts.save" ,
 		] ,
 	) ,
+	(
+		Who::Admin ,
+		&[
+			"app_rights.list" ,
+			"app_rights.save" ,
+			"instances.limits" ,
+			"invites.cancel" ,
+			"invites.extend" ,
+			"invites.list" ,
+			"members.end_device" ,
+			"members.hand_over" ,
+			"members.left" ,
+			"members.list" ,
+			"members.look" ,
+			"members.make_link" ,
+			"members.remove" ,
+			"members.set_end" ,
+			"members.set_role" ,
+		] ,
+	) ,
+	( Who::InstanceAdmin , &[ "instances.set_limits" , "members.set_limits" ] ) ,
 	( Who::Owner , &[ "accounts.make" , "owner.publish" , "restores.make" , "restores.read" ] ) ,
 	(
 		Who::Viewer ,
@@ -215,6 +244,15 @@ impl Someone {
 	}
 }
 
+/// The role that a verb about people needs in their instance.
+fn least_of( who: Who ) -> Option<Role> {
+	match who {
+		Who::Admin => Some( Role::Admin ) ,
+		Who::InstanceAdmin => Some( Role::InstanceAdmin ) ,
+		_ => None ,
+	}
+}
+
 fn code( answer: &Value ) -> &str {
 	answer[ "error" ][ "code" ].as_str().unwrap_or_default()
 }
@@ -228,6 +266,43 @@ fn input_of( verb: &str , doc: &str ) -> Value {
 		"session.open_page" => input[ "path" ] = "/test".into() ,
 		"setup.finish" => input = json!( { "name": "Sam" , "instance": "Home" } ) ,
 		_ => {}
+	}
+	input
+}
+
+/// Invites need that the owner has a key, whatever it is.
+fn give_owner_key( host: &Host ) {
+	let version = json!( { "text": "{}" , "signature": "AAAA" } );
+	let save = |tx: &crate::store::WriteTx| {
+		( 0..3_u64 ).try_for_each( |number| {
+			tx.put( crate::store::OWNER_RECOVERY , &number.to_be_bytes() , &version )
+		} )
+	};
+	host.people.database().update( save ).unwrap();
+}
+
+/// What a verb about people needs: a new person in the instance, and an invite into it.
+fn input_about_people( host: &Host , instance: Uuid , owner: &Someone , verb: &str ) -> Value {
+	// Nobody else has this name.
+	let name = format!( "Target {}" , Uuid::random() );
+	host.people.add_test_person( instance , &name );
+	let mut all = host.people.accounts_of_instance( instance ).unwrap().into_iter();
+	let account = all.find( |( _ , own )| *own == name ).unwrap().0;
+	let app = host.apps.in_instance( instance )[ 0 ].0;
+	let mut input = json!( {
+		"instance": instance.to_string() , "account": account.to_string() , "app": app.to_string() ,
+		"role": "viewer" , "limits": {} , "days": 3 , "ends": "2999-01-01" , "trash": true ,
+		"id": Uuid::random().to_string() ,
+	} );
+	if verb.starts_with( "invites." ) {
+		let short_name = host.people.instance( instance ).unwrap().short_name();
+		let link = host.people.invite( &short_name , Some( "user" ) ).unwrap().address;
+		let secret = link.split_once( "#invite=" ).unwrap().1.split_once( "&host=" ).unwrap().0;
+		input[ "id" ] = crate::keys::Credential::parse_host( secret ).unwrap().id.to_string().into();
+	}
+	if verb == "members.hand_over" {
+		let removed = owner.shell( host , "members.remove" , &input );
+		assert_eq!( code( &removed ) , "" , "{removed}" );
 	}
 	input
 }
@@ -266,6 +341,8 @@ fn every_verb_answers_as_the_table_says() {
 		everyone.push( person( far , &format!( "{role} elsewhere" ) , *role ) );
 	}
 	everyone.push( owner );
+	let owner = everyone.last().unwrap();
+	give_owner_key( &host );
 
 	let stranger = Browser::default();
 	for verb in &known {
@@ -282,6 +359,22 @@ fn every_verb_answers_as_the_table_says() {
 		}
 		for someone in &everyone {
 			let what = format!( "{name} as {}" , someone.name );
+			if let Some( least ) = least_of( who ) {
+				let input = input_about_people( &host , home , owner , name );
+				let answer = someone.shell( &host , name , &input );
+				let is_far = someone.name.ends_with( "elsewhere" );
+				let want = match someone.role >= least {
+					_ if is_far => "not_found" ,
+					// This person has no device yet.
+					true if name == "members.end_device" => "not_found" ,
+					true => "" ,
+					false => "role_too_low" ,
+				};
+				assert_eq!( code( &answer ) , want , "{what}: {answer}" );
+				let by_page = someone.page( &host , name , &input );
+				assert_eq!( code( &by_page ) , "not_allowed" , "{what} by a page: {by_page}" );
+				continue;
+			}
 			// It ends the session, so whoever does it cannot do anything else.
 			if name != "session.sign_out" && ( is_for( Kind::Session ) || is_for( Kind::Anyone ) ) {
 				let answer = someone.shell( &host , name , &input );

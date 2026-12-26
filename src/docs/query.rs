@@ -22,7 +22,7 @@ impl Docs {
 	/// Finds docs of one collection by what is in them.
 	pub( super ) fn query( &self , call: &Call , input: &Input ) -> Result<Json> {
 		let reach = call.reach()?;
-		let asker = reach.ending.asker();
+		let asker = reach.asker();
 		let _turn = self.turns.take( asker , LONGEST_WAIT ).map_err( |_| Failure::no_room() )?;
 		let instance = self.instance( reach )?;
 		let collection = collection( reach , &instance , input , Access::Read )?;

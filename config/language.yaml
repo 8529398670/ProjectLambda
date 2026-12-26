@@ -275,6 +275,9 @@ join:
   body: This link gives you an account of your own here.
   body_by: "{name} invites you. This link gives you an account of your own here."
   switch: You are signed in as {name} here. Joining makes another person and ends that on this device.
+  with: "Join as {name}"
+  or: "Or join as somebody else:"
+  there: "{name} is in {instance} already."
   button: Join
   bad_link: This invite does not work any more. It works once and for 7 days, so ask for a new one.
 
@@ -337,6 +340,127 @@ roles:
   admin: Admin
   user: User
   viewer: Viewer
+
+people:
+  heading: People
+  body: Invite people, see who is there, and choose what they can open and use.
+  link: Show the people
+  find: Find somebody
+  used: "Last active {time}"
+  of_owner: An account of the owner of this host
+  ends: "Until {day}"
+  ended: "Their time was over on {day}, so they cannot open anything here."
+  apps: Who can open the apps
+  app_all: Everybody
+  app_but: "Everybody but {count}"
+  app_chosen: "Only admins and {count} others"
+  who_opens: Who can open it
+  admins_can: Admins always can. Whoever loses the tick is out of the app at once.
+  nobody_else: There are only admins here.
+  later: Who comes later
+  later_can: Can open it
+  later_cannot: Cannot open it until there is a tick
+  left_heading: What removed people left
+  left_docs: "{count} docs. In: {apps}"
+  left_sealed: "{count} of them only their own devices could read. Nobody can take these over yet, so they stay here or go to the trash."
+  pass_to: Who gets them
+  pass: Pass them on
+  to_trash: To the trash
+  passed: Done.
+  some_left: "Done, but {count} docs are still here."
+  key_heading: The fingerprint of your key
+  key_help: If you ever start over with a new key, people are asked if it is really yours. They can compare it with this.
+
+person:
+  invited_by: "Invited by {name}"
+  joined: "Joined {time}"
+  end_heading: End date
+  end: Until
+  end_help: From this day on they cannot open anything here. Nothing is deleted, and a later date brings all of it back. Without a date they stay.
+  opened: "Last opened {time}"
+  never_opened: Never opened
+  cannot_open: They cannot open it.
+  storage: Storage
+  used: "{used} used"
+  used_of: "{used} of {most} used"
+  docs: Docs
+  files: Files
+  trash: Trash
+  copies: Old copies
+  jobs: Results of jobs
+  devices: Their devices
+  no_devices: They are not signed in anywhere.
+  sign_out: Sign out
+  signed_out: The device is signed out.
+  help: Help to get back in
+  help_link: A sign-in link gets them in on a new device. It opens no docs, and they are told that you made it.
+  help_restore: If they have lost every device, passkey and their recovery key, you can bring their docs back too. All of their old devices and keys end then.
+  make_link: Make a sign-in link
+  restore: Bring their docs back
+  link_help: "Send this only to them. It works once, until {time}. It is not shown again."
+  restore_help: "Send this only to them, because it opens their docs. It works once, until {time}. It is not shown again."
+  remove_help: "They are out of {instance} at once. You then choose who gets their docs. If they know a group link that still works, cancel that too."
+  remove_here: Remove from this instance
+  remove_everywhere: Remove from the whole host
+  removed: They are removed.
+  removed_left: "They are removed. {count} docs wait for you to say who gets them."
+
+limits:
+  heading: Limits
+  of_instance: Limits for everybody here
+  help: An empty field takes the usual number, which is shown in gray.
+  storage: Storage in GB
+  requests: Requests a minute
+  running: Lambdas at the same time
+  queue: Calls and jobs waiting
+  memory: Memory of lambdas in GB
+  cpu: Processors
+
+invites:
+  heading: Invites
+  make: Invite somebody
+  none: No invites now.
+  old: "Used and ended: {count}"
+  no_account: You need an account here to invite somebody. Make one on the Instances screen.
+  kind: Who is it for
+  one: One person
+  group: A group, with one link for all
+  name: Their name
+  name_help: For you, to tell invites apart. They can change it when they join.
+  how_many: How many people can join
+  lasts: How long it works
+  from_now: From now on
+  day: 1 day
+  days: "{count} days"
+  by: "by {name}"
+  places: "{count} of {places} joined"
+  joined: "Joined: {names}"
+  ends: "Works until {time}"
+  is_full: Used
+  is_cancelled: Cancelled
+  is_stopped: It stopped, because whoever made it could not make it any more.
+  is_over: Its time was over.
+  link: Link
+  qr: QR code of the link
+  share: Share
+  link_one: "Send this link to them. It works once, until {time}. It is not shown again."
+  link_group: "Send this link to the group. It works until {time}, or until all places are taken. It is not shown again."
+  set_end: Set this end
+  again: Make a new link
+  again_help: The link was shown once. A new one takes its place, and the old one stops.
+  cancel: Cancel it
+  cancelled: The invite is cancelled.
+
+# Lines below the bar.
+notices:
+  helped: "{names} made a link that signs in as you, {time}. If you did not ask for it, look at your devices in My account."
+  read: I have read it
+  ends: "Your time in {instance} ends on {day}. An admin can change that."
+  over: "Your time in {instance} is over. Ask an admin if you still need it. Nothing of yours is deleted."
+  key: The owner of this host has a new key.
+  look: Look at it
+  key_heading: Is this really the owner?
+  key_text: "The owner may have started over with a new key. It can also be somebody who changed the host. Ask the owner, not over this host, if the fingerprint of the key is {fingerprint}. If it is not, choose Not now."
 
 instances:
   heading: Instances
@@ -471,6 +595,11 @@ attention:
   for_week: In a week
   put_off: "Put off for later: {count}"
   app: "The app {name} is left out"
+  invite_over: "An invite ran out before everybody joined ({name})"
+  left_behind: "{name} was removed, and {about} docs need somebody"
+  place_ended: "The time of {name} was over on {about}"
+  place_ends: "The time of {name} ends on {about}"
+  storage_nearly_full: "The storage of {name} is {about} percent full"
   backup_late: There is no new backup
   config: The config.yaml of the host was replaced on its machine, so nothing in it can be changed here. Run docker/run.sh there.
   disk: The disk of the host is getting full.
@@ -510,6 +639,7 @@ activity:
   by_machine: A command on its machine
   did_accounts_make: Added an account
   did_add_app: Added an app
+  did_app_rights_save: Changed who can open an app
   did_add_repo: Added a repo
   did_apps_go_back: Went back to the version before of an app
   did_apps_remove: Removed an app
@@ -531,7 +661,18 @@ activity:
   did_instances_make: Made an instance
   did_instances_remove: Removed an instance
   did_instances_rename: Renamed an instance
+  did_instances_set_limits: Changed the limits of an instance
+  did_invites_accept: Joined another instance
+  did_invites_cancel: Cancelled an invite
+  did_invites_extend: Changed the end of an invite
   did_keys_confirm: Confirmed the keys of backups
+  did_members_end_device: Signed out a device of somebody
+  did_members_hand_over: Passed on what somebody left
+  did_members_make_link: Made a sign-in link for somebody
+  did_members_remove: Removed somebody
+  did_members_set_end: Changed the end date of somebody
+  did_members_set_limits: Changed the limits of somebody
+  did_members_set_role: Changed the role of somebody
   did_new_secret_key: Gave the host a new secret.key
   did_pack: Packed an app
   did_owner_link: Made a sign-in link for the owner
@@ -838,6 +979,9 @@ updating:
   line: The host is being updated. It goes on by itself in a moment.
 
 errors:
+  key_changed: The owner of this host has a new key. Look at the line below the bar first.
+  place_ended: Your time here is over. Ask an admin of this instance if you still need it.
+  role_too_low: Your role is not enough for that.
   settings_changed: These settings were changed somewhere else. Open them again to see how they are now. What you typed is still in the form.
   changed: Your devices were changed somewhere else at the same moment. Try again.
   offline: The host cannot be reached. Check your connection and try again.

@@ -44,6 +44,16 @@ export async function lookAsOther( client , { recovery , account } ) {
 	return JSON.parse( JSON.stringify( { name , role , ...await lookAt( client , account ) } ) );
 }
 
+// lookAtPeople gives what an admin sees of an instance, without when somebody was there last.
+export async function lookAtPeople( client , instance ) {
+	const ask = ( verb ) => client.send( verb , { instance } );
+	const members = ( await ask( "members.list" ) ).items.map( ( { id , name , role , ends , is_over } ) => ( { id , name , role , ends , is_over } ) );
+	const limits = {};
+	for ( const { id } of members ) limits[ id ] = ( await client.send( "members.look" , { account: id } ) ).use.limits;
+	const invites = ( await ask( "invites.list" ) ).items.map( ( { id , state , role , places , count , joined } ) => ( { id , state , role , places , count , joined } ) );
+	return JSON.parse( JSON.stringify( { members , limits , invites , left: ( await ask( "members.left" ) ).items , apps: ( await ask( "app_rights.list" ) ).items , all: ( await ask( "instances.limits" ) ).limits } ) );
+}
+
 // look gives all of it. The program of a version that had one account only has no others.
 export async function look( client , page , accounts = [] ) {
 	const doc = ( verb ) => ( input ) => client.doc( page , verb , { collection: "cards" , ...input } );

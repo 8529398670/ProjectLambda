@@ -5,12 +5,13 @@ use std::collections::BTreeMap;
 use anyhow::Result;
 use serde::{ Deserialize , Serialize };
 
-use super::{ Account , find_owner , read_person };
+use super::leaving::Gone;
+use super::{ Account , Person , find_owner , read_person };
 use crate::encryption::Uuid;
 use crate::owner::Whose;
 use crate::store::{
-	ACCOUNT_KEYS , ACCOUNT_PUBLIC , ACCOUNTS , Bucket , PERSON_HOLDERS , PERSON_KEYS , PERSON_LISTS ,
-	PERSON_RECOVERY , Tx , VOUCHERS ,
+	ACCOUNT_KEYS , ACCOUNT_PUBLIC , ACCOUNTS , Bucket , GONE_ACCOUNTS , PEOPLE , PERSON_HOLDERS ,
+	PERSON_KEYS , PERSON_LISTS , PERSON_RECOVERY , Tx , VOUCHERS ,
 };
 
 /// The owner, and the accounts of one instance.
@@ -19,7 +20,10 @@ pub struct Along {
 	/// There is none before setup.
 	person: Option<( Uuid , String )> ,
 	pub( super ) accounts: Vec<( Uuid , Account )> ,
-	/// Everybody else who has one of these, with their names.
+	/// The accounts that were removed there. Docs can still be of them.
+	#[ serde( default ) ]
+	pub( super ) gone: Vec<( Uuid , Gone )> ,
+	/// Everybody else who has one of all these, with their names.
 	#[ serde( default ) ]
 	pub( super ) others: Vec<( Uuid , String )> ,
 }
@@ -37,10 +41,21 @@ pub( crate ) fn along( tx: &Tx , instance: Uuid ) -> Result<Along> {
 			accounts.push( ( Uuid::from_slice( &place )? , account ) );
 		}
 	}
-	Ok( Along { person , accounts , others: others.into_values().collect() } )
+	let mut gone = tx.all::<Gone>( GONE_ACCOUNTS )?;
+	gone.retain( |( _ , gone )| gone.account.instance == instance );
+	for ( _ , gone ) in &gone {
+		let person = gone.account.person;
+		let found: Option<Person> = tx.get( PEOPLE , person.as_bytes() )?;
+		if let Some( found ) = found.filter( |found| !found.owner ) {
+			others.insert( person.0 , ( person , found.name ) );
+		}
+	}
+	let gone = gone.into_iter().map( |( place , gone )| Ok( ( Uuid::from_slice( &place )? , gone ) ) );
+	let others = others.into_values().collect();
+	Ok( Along { person , accounts , gone: gone.collect::<Result<_>>()? , others } )
 }
 
-/// The UUIDs of the accounts of an instance.
+/// The UUIDs of the accounts of an instance, also of those that were removed.
 pub( crate ) fn accounts_in( tx: &Tx , instance: Uuid ) -> Result<Vec<Uuid>> {
 	Ok( along( tx , instance )?.accounts().collect() )
 }
@@ -50,7 +65,7 @@ impl Along {
 	/// owner start with these.
 	pub( crate ) fn has( &self , bucket: Bucket , place: &[ u8 ] ) -> bool {
 		let of_account =
-			|place: &[ u8 ]| self.accounts.iter().any( |( id , _ )| place.starts_with( id.as_bytes() ) );
+			|place: &[ u8 ]| self.accounts().any( |id| place.starts_with( id.as_bytes() ) );
 		let of_other = || self.others.iter().any( |( id , _ )| place.starts_with( id.as_bytes() ) );
 		match bucket {
 			ACCOUNT_KEYS | ACCOUNT_PUBLIC => of_account( place ) ,
@@ -62,14 +77,18 @@ impl Along {
 
 	/// Whose account it is, for `signers`.
 	pub( crate ) fn person_of( &self , account: Uuid ) -> Whose {
-		let found = self.accounts.iter().find( |( id , _ )| *id == account );
-		let person = found.map( |( _ , account )| account.person );
+		let person = self.all().find( |( id , _ )| *id == account ).map( |( _ , found )| found.person );
 		let is_other = |person: &Uuid| self.others.iter().any( |( id , _ )| id == person );
 		person.filter( is_other ).map_or( Whose::Owner , Whose::Person )
 	}
 
 	pub( crate ) fn accounts( &self ) -> impl Iterator<Item = Uuid> {
-		self.accounts.iter().map( |( id , _ )| *id )
+		self.all().map( |( id , _ )| id )
+	}
+
+	fn all( &self ) -> impl Iterator<Item = ( Uuid , &Account )> {
+		let gone = self.gone.iter().map( |( id , gone )| ( *id , &gone.account ) );
+		self.accounts.iter().map( |( id , account )| ( *id , account ) ).chain( gone )
 	}
 
 	/// The owner, with their name.
@@ -78,6 +97,6 @@ impl Along {
 	}
 
 	pub( crate ) fn has_account( &self , id: Uuid ) -> bool {
-		self.accounts.iter().any( |( own , _ )| *own == id )
+		self.accounts().any( |own| own == id )
 	}
 }

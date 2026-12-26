@@ -342,7 +342,8 @@ fn a_key_from_another_sandbox() {
 	let people = &page.host.people;
 	let member = |( name , id ): ( &String , &Uuid )| ( name.clone() , *id );
 	let ( _ , instance ) = people.instance_names().iter().map( member ).next().unwrap();
-	let reach = Reach::nothing( instance , Uuid::random() );
+	let account = people.accounts_of_instance( instance ).unwrap()[ 0 ].0;
+	let reach = Reach::nothing( instance , account );
 	let ( own , other ) = ( Uuid::random() , Uuid::random() );
 	let key = people.new_call_key( own , reach );
 	let socket = folder.path().join( link::HOST_SOCKET );

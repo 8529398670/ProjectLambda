@@ -98,6 +98,24 @@ body {
 	background: var(--host-background);
 }
 
+/* Lines about the person, below the bar. */
+.shell-notice {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: 0.5rem 1rem;
+	padding: 0.5rem max(0.75rem, env(safe-area-inset-right)) 0.5rem max(0.75rem, env(safe-area-inset-left));
+	background: var(--host-surface);
+	border-bottom: 1px solid var(--host-border);
+	overflow-wrap: anywhere;
+}
+
+.shell-notice p {
+	flex: 1 1 12rem;
+	min-width: 0;
+}
+
 /* What is shown is not how it is now. */
 .shell-past:not([hidden]) {
 	display: flex;
@@ -512,6 +530,12 @@ button.shell-row:hover strong {
 .shell-manage legend {
 	float: none;
 	font-size: inherit;
+}
+
+.shell-part-of + .shell-part-of {
+	margin-top: 1rem;
+	padding-top: 1rem;
+	border-top: 1px solid var(--host-border);
 }
 
 .shell-check {

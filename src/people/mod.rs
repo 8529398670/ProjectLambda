@@ -4,12 +4,17 @@
 mod accounts;
 mod along;
 mod app_keys;
+mod app_rights;
 mod device;
 mod holders;
 mod instances;
+mod invites;
 mod joining;
+mod leaving;
+mod limits;
 mod links;
 mod looks;
+mod members;
 mod passes;
 #[ cfg( feature = "portal" ) ]
 pub( crate ) mod portal;
@@ -22,6 +27,7 @@ pub( crate ) mod start_over;
 #[ cfg( test ) ]
 mod tests;
 mod verbs;
+pub( crate ) use roles::Role as Rank;
 #[ cfg( test ) ]
 pub( crate ) use verbs::NOTED;
 
@@ -29,10 +35,11 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{ AtomicBool , Ordering };
 use std::sync::{ Arc , Mutex , OnceLock , RwLock };
-use std::time::Duration;
+use std::time::{ Duration , Instant };
 
 use anyhow::{ Context as _ , Result };
 use jiff::Timestamp;
+use jiff::civil::Date;
 use serde::{ Deserialize , Serialize };
 
 pub use accounts::Member;
@@ -41,18 +48,23 @@ pub( crate ) use along::{ accounts_in , along };
 pub( crate ) use holders::{ person_of , signers };
 pub use instances::Instance;
 pub( crate ) use instances::instance_ids;
-pub( crate ) use joining::end_invites;
+pub( crate ) use invites::end_invites;
 pub use links::Link;
 use passes::Passes;
 pub use secrets::Secrets;
 
+use crate::config::PeopleLimits;
 use crate::encryption::{ BoxPublicKey , HostKeys , SignPublicKey , Uuid , good_csrf_token };
 use crate::keys::{ CallKeys , Credential , PageKeys };
 use crate::log;
 use crate::owner::Whose;
 use crate::packed::Pack;
 use crate::store::{ Database , PEOPLE , SESSIONS , Tx };
+use crate::web::Limits;
 use crate::wire::{ Caller , Callers , Came , Failure , Reach , SignedIn , Site };
+
+/// How many requests a minute the shell can send for one person, besides those of the pages.
+const SHELL_REQUESTS: u32 = 600;
 
 /// One human being. There is one record for each, above all instances.
 #[ derive( Clone , Debug , Default , Serialize , Deserialize ) ]
@@ -65,6 +77,9 @@ struct Person {
 	/// put out. That browser had keys of the accounts, so they are new only once the
 	/// number is higher.
 	put_out: u64 ,
+	/// Who made sign-in links for them, until they have read it.
+	#[ serde( default ) ]
+	helped: Vec<members::Help> ,
 }
 
 impl Person {
@@ -86,6 +101,39 @@ struct Account {
 	/// When it was made. The one from setup does not have it, and comes before all others.
 	#[ serde( default ) ]
 	made: Option<Timestamp> ,
+	/// The day on which it pauses, where the person is.
+	#[ serde( default ) ]
+	ends: Option<Date> ,
+	/// The time zone that they had when it was set, by its IANA name.
+	#[ serde( default ) ]
+	ends_in: Option<String> ,
+	/// Whether that day has come. Another time zone does not take it back.
+	#[ serde( default ) ]
+	paused: bool ,
+	/// The account that made the invite it came with.
+	#[ serde( default ) ]
+	invited_by: Option<Uuid> ,
+	/// Their own limits, where they differ from those of the instance.
+	#[ serde( default ) ]
+	limits: limits::OwnLimits ,
+}
+
+impl Account {
+	fn new( person: Uuid , instance: Uuid , name: String , role: String ) -> Self {
+		Self {
+			person ,
+			instance ,
+			name ,
+			role ,
+			public: None ,
+			made: None ,
+			ends: None ,
+			ends_in: None ,
+			paused: false ,
+			invited_by: None ,
+			limits: limits::OwnLimits::default() ,
+		}
+	}
 }
 
 /// A text and its signature, exactly as the owner's browser wrote them.
@@ -105,6 +153,10 @@ pub struct Settings {
 	pub address: String ,
 	pub data_dir: PathBuf ,
 	pub link_lasts: Duration ,
+	/// How long an invite works if nobody says anything else.
+	pub invite_lasts: Duration ,
+	/// What everybody has whose instance says nothing else.
+	pub limits: PeopleLimits ,
 	/// Without backups, nobody has to save keys that would open them.
 	pub has_backups: bool ,
 	/// The only app there is, if this host came with one.
@@ -124,10 +176,15 @@ pub struct People {
 	setup: Mutex<()> ,
 	/// What comes after it.
 	after_setup: OnceLock<AfterSetup> ,
+	/// What ends with somebody's place besides their pages.
+	when_ended: OnceLock<leaving::WhenEnded> ,
 	instances: RwLock<HashMap<Uuid , Arc<Instance>>> ,
 	page_keys: PageKeys ,
 	call_keys: Arc<CallKeys> ,
 	passes: Passes ,
+	sizes: limits::Sizes ,
+	/// Counts the requests of each account.
+	requests: Limits ,
 }
 
 impl People {
@@ -147,10 +204,13 @@ impl People {
 			set_up: AtomicBool::new( set_up ) ,
 			setup: Mutex::default() ,
 			after_setup: OnceLock::new() ,
+			when_ended: OnceLock::new() ,
 			instances: RwLock::default() ,
 			page_keys: PageKeys::default() ,
 			call_keys: Arc::default() ,
 			passes: Passes::default() ,
+			sizes: limits::Sizes::default() ,
+			requests: Limits::default() ,
 		};
 		people.open_instances()?;
 		Ok( people )
@@ -191,9 +251,11 @@ impl Callers for People {
 		let is_there = |reach: &Reach| self.instance( reach.instance ).is_some();
 		if let Some( reach ) = self.call_keys.find( key , from ) {
 			// Its instance can have been removed since the call began.
-			return is_there( &reach )
-				.then( || Caller::Lambda( reach ) )
-				.ok_or_else( Failure::key_expired );
+			if !is_there( &reach ) {
+				return Err( Failure::key_expired() );
+			}
+			self.check_place( reach.account )?;
+			return Ok( Caller::Lambda( reach ) );
 		}
 		let found = self.page_keys.find( key , ( self.now )() ).ok_or_else( Failure::key_expired )?;
 		if !is_there( &found.reach ) {
@@ -207,7 +269,10 @@ impl Callers for People {
 		}
 		// However a session ends, its keys end with it.
 		match self.person_of( found.session ) {
-			Ok( Some( _ ) ) => Ok( Caller::Page( found.reach ) ) ,
+			Ok( Some( _ ) ) => {
+				self.check_place( found.reach.account )?;
+				Ok( Caller::Page( found.reach ) )
+			}
 			Ok( None ) => Err( Failure::key_expired() ) ,
 			Err( error ) => {
 				log!( "[error] the session of a page key: {error:#}" );
@@ -233,6 +298,17 @@ impl Callers for People {
 
 	fn check_role( &self , reach: &Reach , verb: &str , changes: bool ) -> Result<()> {
 		self.check_role( reach , verb , changes )
+	}
+
+	fn take_request( &self , reach: &Reach ) -> Result<Option<Duration>> {
+		let Some( limits ) = self.limits_of( reach.account )? else { return Ok( None ) };
+		let most = u32::try_from( limits.requests ).unwrap_or( u32::MAX );
+		Ok( self.requests.take( "account" , &reach.account.to_string() , most , Instant::now() ) )
+	}
+
+	fn take_shell_request( &self , signed_in: &SignedIn ) -> Option<Duration> {
+		let person = signed_in.person.to_string();
+		self.requests.take( "shell" , &person , SHELL_REQUESTS , Instant::now() )
 	}
 
 	fn good_csrf( &self , signed_in: &SignedIn , token: &str ) -> bool {

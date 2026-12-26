@@ -38,6 +38,12 @@ pub( super ) struct Session {
 	parent: Option<Uuid> ,
 	#[ serde( default ) ]
 	pub last: Last ,
+	/// Whether it came with a link that somebody else made, or from a session that did.
+	#[ serde( default ) ]
+	by_help: bool ,
+	/// Until when such a session has read who made links for the person.
+	#[ serde( default ) ]
+	help_read: Option<Timestamp> ,
 }
 
 /// The accounts that a browser used last, for whoever has several.
@@ -65,8 +71,13 @@ impl Session {
 		self.site.as_ref() == site.of_app()
 	}
 
+	/// When it was used last, give or take a quarter of an hour.
+	pub fn used( &self ) -> Timestamp {
+		self.used
+	}
+
 	/// What its device calls itself, or else its browser.
-	fn name( &self ) -> &str {
+	pub fn name( &self ) -> &str {
 		self.device.as_ref().map_or( &self.browser , |device| device.name() )
 	}
 
@@ -93,6 +104,8 @@ pub( super ) struct Entry<'a> {
 	/// As in [`Session`].
 	pub parent: Option<Uuid> ,
 	pub last: Last ,
+	/// As in [`Session`].
+	pub by_help: bool ,
 }
 
 impl<'a> Entry<'a> {
@@ -100,7 +113,8 @@ impl<'a> Entry<'a> {
 	pub fn new( person: Uuid , call: &'a Call ) -> Self {
 		let site = call.site.of_app().cloned();
 		let ( browser , last ) = ( call.browser.as_str() , Last::default() );
-		Self { person , browser , site , device: None , holder: None , parent: None , last }
+		let ( device , holder , parent , by_help ) = ( None , None , None , false );
+		Self { person , browser , site , device , holder , parent , last , by_help }
 	}
 }
 
@@ -132,6 +146,26 @@ const NOTE_AFTER: SignedDuration = SignedDuration::from_mins( 5 );
 /// after 400 days.
 const RENEW_AFTER: SignedDuration = SignedDuration::from_hours( 24 );
 
+/// Whether a session came with a link that somebody else made.
+pub( super ) fn is_by_help( tx: &Tx , id: Uuid ) -> Result<bool> {
+	let session: Option<Session> = tx.get( SESSIONS , id.as_bytes() )?;
+	Ok( session.is_some_and( |session| session.by_help ) )
+}
+
+/// Until when a session has read on its own who made links for the person.
+pub( super ) fn help_read_in( tx: &Tx , id: Uuid ) -> Result<Option<Timestamp>> {
+	let session: Option<Session> = tx.get( SESSIONS , id.as_bytes() )?;
+	Ok( session.and_then( |session| session.help_read ) )
+}
+
+/// Notes that in a session that came with such a link, and says whether it is one.
+pub( super ) fn read_help_in( tx: &WriteTx , id: Uuid , now: Timestamp ) -> Result<bool> {
+	let session: Option<Session> = tx.get( SESSIONS , id.as_bytes() )?;
+	let Some( session ) = session.filter( |session| session.by_help ) else { return Ok( false ) };
+	tx.put( SESSIONS , id.as_bytes() , &Session { help_read: Some( now ) , ..session } )?;
+	Ok( true )
+}
+
 impl People {
 	/// Gives the session and its cookie.
 	pub( super ) fn new_session( &self , tx: &WriteTx , entry: Entry<'_> ) -> Result<( Uuid , String )> {
@@ -145,7 +179,8 @@ impl People {
 		id: Uuid ,
 		entry: Entry<'_> ,
 	) -> Result<( Uuid , String )> {
-		let Entry { person , browser , site , device , holder , parent , last } = entry;
+		let Entry { person , browser , site , device , holder , parent , last , by_help } = entry;
+		let by_help = by_help || parent.map_or( Ok( false ) , |parent| is_by_help( tx , parent ) )?;
 		let credential = Credential::with_id( HOST_SCOPE , id );
 		let now = ( self.now )();
 		let session = Session {
@@ -160,6 +195,8 @@ impl People {
 			site ,
 			parent ,
 			last ,
+			by_help ,
+			help_read: None ,
 		};
 		tx.put( SESSIONS , credential.id.as_bytes() , &session )?;
 		let about = session.site.as_ref().map_or( "" , |site| &site.address );

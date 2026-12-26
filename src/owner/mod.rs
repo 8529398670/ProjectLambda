@@ -325,6 +325,24 @@ pub( crate ) fn forget_account( tx: &WriteTx , whose: Whose , account: Uuid ) ->
 	tx.delete_all( ACCOUNT_PUBLIC , account.as_bytes() )
 }
 
+/// Deletes the sealed keys of a removed account, and all that opened them if the person has no
+/// place any more. That waits for the last keys, because docs in another instance can still need
+/// them.
+pub( crate ) fn forget_secrets(
+	tx: &WriteTx ,
+	person: Uuid ,
+	account: Uuid ,
+	is_out: bool ,
+) -> Result<()> {
+	let whose = Whose::Person( person );
+	tx.delete_all( whose.keys() , &whose.place( account.as_bytes() ) )?;
+	if is_out && whose.all::<String>( tx , whose.keys() )?.is_empty() {
+		tx.delete_all( whose.holders() , &whose.place( &[] ) )?;
+		tx.delete( crate::store::PERSON_RECOVERY , person.as_bytes() )?;
+	}
+	Ok( () )
+}
+
 pub( crate ) fn read_sign_key( text: &str ) -> Option<SignPublicKey> {
 	SignPublicKey::read( &URL_SAFE_NO_PAD.decode( text ).ok()? ).ok()
 }

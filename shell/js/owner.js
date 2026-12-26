@@ -298,6 +298,19 @@ const Owner = {
 		} );
 	},
 
+	// trustOwner takes another owner key for right, because the person said so. It has to be the one
+	// that they were shown.
+	trustOwner( { hash } ) {
+		return this.save( async () => {
+			const { owner_texts } = await this.catchUp();
+			const owner = OwnerKey.newestOf( owner_texts );
+			if ( owner?.hash !== hash ) throw this.wrong();
+			const { secret } = this;
+			const list = { ...this.after( this.version.list.holders ) , owner: { number: owner.number , hash } };
+			return { next: await this.write( list , secret ) , secret , holders: [] , accounts: [] , wrap: OwnerKey.wrap( owner , list.person , list.key_number , secret ) };
+		} );
+	},
+
 	// keysOf gives the whole keys of a holder. The host says what they are, and the list
 	// says whether that is true. What a passkey or the recovery key knows the host by
 	// stays as it is, because only they can write it.

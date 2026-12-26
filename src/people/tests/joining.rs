@@ -5,6 +5,7 @@ use super::*;
 use crate::encryption::{ SignKey , Statement , hash_text };
 use crate::store::{
 	ACCOUNT_PUBLIC , INVITES , PERSON_HOLDERS , PERSON_LISTS , PERSON_RECOVERY , SESSIONS , VOUCHERS ,
+	WriteTx ,
 };
 
 const NOTHING: Option<&str> = None;
@@ -291,7 +292,7 @@ fn whoever_invited_vouches() {
 	// An admin invites nobody with a higher role, and only into an instance of theirs.
 	let own = alex.account.clone();
 	for ( account , role , want ) in [
-		( own.as_str() , "instance-admin" , "not_allowed" ) ,
+		( own.as_str() , "instance-admin" , "role_too_low" ) ,
 		( own.as_str() , "owner" , "bad_input" ) ,
 		( home.as_str() , "user" , "not_found" ) ,
 	] {
@@ -301,7 +302,7 @@ fn whoever_invited_vouches() {
 	let link = invite( &host , &mut alex.browser , &own , "user" ).unwrap();
 	let mut kim = Somebody::join( &host , &link , &hash );
 	let made = invite( &host , &mut kim.browser , &kim.account.clone() , "viewer" );
-	assert_eq!( made.unwrap_err().code , "not_allowed" );
+	assert_eq!( made.unwrap_err().code , "role_too_low" );
 
 	let waiting = |one: &mut Browser| {
 		one.send( &host , "invites.waiting" , &json!( {} ) ).unwrap()[ "items" ].clone()
@@ -398,4 +399,184 @@ fn a_link_of_the_owner_brings_somebody_back() {
 	assert_eq!( code( once( &host , "links.use" , &input ) ) , "not_found" );
 	back.start( &host );
 	assert_eq!( host.count( PERSON_RECOVERY ) , 1 );
+}
+
+/// Makes an invite and gives what it was asked for with its ID and what the link has.
+fn invite_with( host: &Host , from: &mut Browser , more: &Value ) -> Result<( String , String ) , Failure> {
+	let id = Uuid::random().to_string();
+	let mut input = json!( { "id": id , "number": 1 , "key": SEALED } );
+	input.as_object_mut().unwrap().extend( more.as_object().unwrap().clone() );
+	let made = from.send( host , "invites.make" , &input )?;
+	Ok( ( id , invite_in( made[ "link" ].as_str().unwrap() ).to_owned() ) )
+}
+
+#[ test ]
+fn four_people_and_three_places() {
+	let folder = TempDir::new().unwrap();
+	let host = Host::open( &folder );
+	let ( mut owner , hash ) = with_owner( &host );
+	let home = account_of( &host , &owner.device );
+	for ( more , want ) in [
+		( json!( { "places": 0 } ) , "bad_input" ) ,
+		( json!( { "places": 1001 } ) , "bad_input" ) ,
+		( json!( { "places": 3 , "role": "admin" } ) , "bad_input" ) ,
+		( json!( { "days": 366 } ) , "bad_input" ) ,
+	] {
+		let mut more = more;
+		more[ "account" ] = home.as_str().into();
+		assert_eq!( invite_with( &host , &mut owner.browser , &more ).unwrap_err().code , want );
+	}
+	let more = json!( { "account": home , "places": 3 , "role": "viewer" } );
+	let ( id , link ) = invite_with( &host , &mut owner.browser , &more ).unwrap();
+	let barrier = Barrier::new( 4 );
+	let codes: Vec<_> = thread::scope( |scope| {
+		let all: Vec<_> = ( 0..4 )
+			.map( |_| {
+				scope.spawn( || {
+					let ( _ , input ) = Somebody::prepare( &link , &hash );
+					barrier.wait();
+					code( once( &host , "invites.join" , &input ) )
+				} )
+			} )
+			.collect();
+		all.into_iter().map( |one| one.join().unwrap() ).collect()
+	} );
+	assert_eq!( codes.iter().filter( |code| code.is_empty() ).count() , 3 , "{codes:?}" );
+	assert_eq!( codes.iter().filter( |code| *code == "not_found" ).count() , 1 , "{codes:?}" );
+	let instance = host.people.instances()[ 0 ].id;
+	let listed =
+		owner.browser.send( &host , "invites.list" , &json!( { "instance": instance.to_string() } ) );
+	let listed = listed.unwrap()[ "items" ][ 0 ].take();
+	assert_eq!( ( &listed[ "id" ] , &listed[ "state" ] ) , ( &json!( id ) , &json!( "full" ) ) );
+	assert_eq!( ( &listed[ "count" ] , &listed[ "places" ] ) , ( &json!( 3 ) , &json!( 3 ) ) );
+	assert_eq!( listed[ "joined" ] , json!( [ "Alex" , "Alex" , "Alex" ] ) );
+}
+
+#[ test ]
+fn an_invite_ends_in_several_ways() {
+	let folder = TempDir::new().unwrap();
+	let host = Host::open( &folder );
+	let ( mut owner , hash ) = with_owner( &host );
+	let home = account_of( &host , &owner.device );
+	let look = |link: &str| code( once( &host , "invites.look" , &json!( { "invite": link } ) ) );
+	let own = json!( { "account": home , "role": "admin" , "name": "Kim" } );
+
+	// It is cancelled, or another one takes its place.
+	let ( first , old ) = invite_with( &host , &mut owner.browser , &own ).unwrap();
+	let again = json!( { "account": home , "role": "admin" , "instead": first } );
+	let ( second , link ) = invite_with( &host , &mut owner.browser , &again ).unwrap();
+	assert_eq!( ( look( &old ) , look( &link ) ) , ( "not_found".to_owned() , String::new() ) );
+	let id = |id: &str| json!( { "id": id } );
+	owner.browser.send( &host , "invites.cancel" , &id( &second ) ).unwrap();
+	assert_eq!( look( &link ) , "not_found" );
+	let days = json!( { "id": second , "days": 3 } );
+	assert_eq!( code( owner.browser.send( &host , "invites.extend" , &days ) ) , "not_possible" );
+
+	// Its time is over, and it can still be made longer.
+	let ( third , link ) = invite_with( &host , &mut owner.browser , &own ).unwrap();
+	host.pass( Duration::from_secs( 8 * 24 * 60 * 60 ) );
+	assert_eq!( look( &link ) , "not_found" );
+	owner.browser.send( &host , "invites.extend" , &json!( { "id": third , "days": 3 } ) ).unwrap();
+	assert_eq!( look( &link ) , "" );
+
+	// Whoever made it loses the role that it takes, and gets it back.
+	let mut alex = Somebody::join( &host , &link , &hash );
+	let more = json!( { "account": alex.account , "role": "user" } );
+	let ( fourth , link ) = invite_with( &host , &mut alex.browser , &more ).unwrap();
+	let role = |role: &str| json!( { "account": alex.account , "role": role } );
+	owner.browser.send( &host , "members.set_role" , &role( "user" ) ).unwrap();
+	assert_eq!( look( &link ) , "not_found" );
+	assert_eq!( code( alex.browser.send( &host , "invites.cancel" , &id( &fourth ) ) ) , "role_too_low" );
+	owner.browser.send( &host , "members.set_role" , &role( "admin" ) ).unwrap();
+	assert_eq!( look( &link ) , "" );
+	// An admin is not changed by an admin, and nobody changes themselves.
+	assert_eq!( code( alex.browser.send( &host , "members.set_role" , &role( "user" ) ) ) , "role_too_low" );
+}
+
+/// Somebody who is signed in already gets one more account, and no other sign-in.
+#[ test ]
+fn an_invite_for_somebody_who_is_there() {
+	let folder = TempDir::new().unwrap();
+	let host = Host::open( &folder );
+	let ( mut owner , hash ) = with_owner( &host );
+	let home = account_of( &host , &owner.device );
+	let link = invite( &host , &mut owner.browser , &home , "user" ).unwrap();
+	let mut alex = Somebody::join( &host , &link , &hash );
+	let accept = |alex: &mut Somebody , link: &str| {
+		let mut input = account( &alex.key , &Uuid::random().to_string() , 1 );
+		input[ "invite" ] = link.into();
+		alex.browser.send( &host , "invites.accept" , &input )
+	};
+	let link = invite( &host , &mut owner.browser , &home , "user" ).unwrap();
+	assert_eq!( code( accept( &mut alex , &link ) ) , "not_possible" );
+	assert_eq!( host.count( PEOPLE ) , 2 );
+	let looks = alex.browser.send( &host , "invites.look" , &json!( { "invite": link } ) ).unwrap();
+	assert_eq!( ( &looks[ "is_there" ] , &looks[ "signed_in_as" ] ) , ( &json!( true ) , &json!( "Alex" ) ) );
+
+	let far = host.people.add_test_instance().id;
+	let link =
+		host.people.invite( &host.people.instance( far ).unwrap().short_name() , Some( "viewer" ) );
+	let link = link.unwrap().address;
+	accept( &mut alex , invite_in( &link ) ).unwrap();
+	let person = host.people.person_of( alex.device.id.parse().unwrap() ).unwrap().unwrap();
+	assert_eq!( host.people.accounts_of( person ).unwrap().len() , 2 );
+	assert_eq!( ( host.count( PEOPLE ) , host.count( SESSIONS ) ) , ( 2 , 2 ) );
+	assert_eq!( code( accept( &mut alex , invite_in( &link ) ) ) , "not_found" );
+}
+
+/// Docs can wait for the keys of somebody who was removed, in one instance or in all of them.
+#[ test ]
+fn the_keys_of_somebody_who_was_removed() {
+	let folder = TempDir::new().unwrap();
+	let host = Host::open( &folder );
+	let ( mut owner , hash ) = with_owner( &host );
+	let home = account_of( &host , &owner.device );
+	let link = invite( &host , &mut owner.browser , &home , "user" ).unwrap();
+	let mut alex = Somebody::join( &host , &link , &hash );
+	let far = host.people.add_test_instance().id;
+	let short = host.people.instance( far ).unwrap().short_name();
+	let link = host.people.invite( &short , NOTHING ).unwrap().address;
+	let second = Uuid::random().to_string();
+	let mut input = account( &alex.key , &second , 1 );
+	input[ "invite" ] = invite_in( &link ).into();
+	alex.browser.send( &host , "invites.accept" , &input ).unwrap();
+	let remove = |id: &str| {
+		let id: Uuid = id.parse().unwrap();
+		let take = |tx: &WriteTx| {
+			let found: Account = tx.get( ACCOUNTS , id.as_bytes() )?.unwrap();
+			host.people.take_away( tx , id , found )
+		};
+		host.people.database.update( take ).unwrap();
+	};
+	let first = alex.account.clone();
+	remove( &first );
+
+	// Nobody becomes that account again.
+	let link = invite( &host , &mut owner.browser , &home , "user" ).unwrap();
+	let ( mut other , mut input ) = Somebody::prepare( &link , &hash );
+	input[ "accounts" ] = json!( [ account( &other.key , &first , 1 ) ] );
+	assert_eq!( code( other.browser.send( &host , "invites.join" , &input ) ) , "bad_input" );
+	let mut input = account( &alex.key , &first , 1 );
+	input[ "invite" ] = link.as_str().into();
+	assert_eq!( code( alex.browser.send( &host , "invites.accept" , &input ) ) , "bad_input" );
+
+	// A new secret takes the keys along that are only kept for docs.
+	let key = SignKey::random();
+	let mut list = alex.next( &[ &alex.device ] );
+	list[ "sign" ] = text_of( key.public().as_bytes() ).into();
+	list[ "key_number" ] = 2.into();
+	let of =
+		|id: &str| [ json!( { "id": id , "number": 1 , "key": SEALED } ) , account( &key , id , 2 ) ];
+	let accounts = Value::from( [ of( &first ) , of( &second ) ].concat() );
+	let mut input = signed( &alex.key , &list , &json!( [ alex.device.record() ] ) , &accounts );
+	input[ "wrap" ] = json!( { "number": 2 , "owner": 1 , "key": SEALED } );
+	assert_eq!( alex.save( &host , &input ) , "" );
+
+	// What opens them goes with the last ones.
+	remove( &second );
+	let left = || ( host.count( PERSON_HOLDERS ) , host.count( PERSON_RECOVERY ) );
+	host.people.forget_gone( second.parse().unwrap() ).unwrap();
+	assert_eq!( left() , ( 1 , 1 ) );
+	host.people.forget_gone( first.parse().unwrap() ).unwrap();
+	assert_eq!( left() , ( 0 , 0 ) );
 }

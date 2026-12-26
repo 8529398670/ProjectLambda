@@ -53,6 +53,8 @@ pub struct Settings {
 	pub repos: Vec<Repo> ,
 	pub sign_in_tries: u32 ,
 	pub link_lasts: Duration ,
+	/// How long an invite works if nobody says anything else.
+	pub invite_lasts: Duration ,
 	pub doc_size: u64 ,
 	pub call_size: u64 ,
 	pub batch_size: u64 ,
@@ -233,8 +235,16 @@ pub struct PeopleLimits {
 	pub running: usize ,
 	/// How many more can wait.
 	pub queue: usize ,
-	/// For their files, in bytes.
+	/// For all that they keep, in bytes.
 	pub storage: u64 ,
+	/// How many requests their pages can send in a minute.
+	pub requests: u64 ,
+}
+
+impl Default for PeopleLimits {
+	fn default() -> Self {
+		Self { memory: 2 * GB , cpu: 2 , running: 10 , queue: 1000 , storage: 2 * GB , requests: 600 }
+	}
 }
 
 /// Where pages and lambdas come from.
@@ -470,6 +480,7 @@ fn parse( raw: &str , file: &Path ) -> Parsed {
 		// Each that waits has a thread.
 		queue: number( "queue" , 1000 , 1000 ) ,
 		storage: people.size( "storage" , 2 * GB , MB , 100_000 * GB ) ,
+		requests: people.number( "requests" , 600 , 30 , 1_000_000 ) ,
 	};
 	people.finish();
 
@@ -478,6 +489,9 @@ fn parse( raw: &str , file: &Path ) -> Parsed {
 		u32::try_from( signing_in.number( "tries" , 60 , 1 , 10_000 ) ).unwrap_or( u32::MAX );
 	let link_lasts = signing_in.duration( "link_lasts" , 30 * MINUTE , MINUTE , 30 * DAY );
 	signing_in.finish();
+	let invites = top.child( "invites" );
+	let invite_lasts = invites.duration( "last" , 7 * DAY , DAY , 365 * DAY );
+	invites.finish();
 
 	let sizes = top.child( "sizes" );
 	let doc_size = sizes.size( "doc" , MB , KB , 10 * MB );
@@ -549,6 +563,7 @@ fn parse( raw: &str , file: &Path ) -> Parsed {
 		repos ,
 		sign_in_tries ,
 		link_lasts ,
+		invite_lasts ,
 		doc_size ,
 		call_size ,
 		batch_size ,

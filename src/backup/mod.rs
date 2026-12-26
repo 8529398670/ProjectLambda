@@ -44,9 +44,9 @@ use crate::json::Json;
 use crate::log;
 use crate::people::{ Instance , People };
 use crate::store::{
-	ACCOUNT_KEYS , ACCOUNT_PUBLIC , ACCOUNTS , BACKUP_FILES , BACKUPS , Bucket , Database , GONE_EARLY ,
-	HOLDERS , HOST_FILE , OWNER_LISTS , OWNER_RECOVERY , PERSON_HOLDERS , PERSON_KEYS , PERSON_LISTS ,
-	PERSON_RECOVERY , SET_ASIDE , Tx , VOUCHERS , WriteTx , private_folder ,
+	ACCOUNT_KEYS , ACCOUNT_PUBLIC , ACCOUNTS , APP_RIGHTS , BACKUP_FILES , BACKUPS , Bucket , Database ,
+	GONE_ACCOUNTS , GONE_EARLY , HOLDERS , HOST_FILE , OWNER_LISTS , OWNER_RECOVERY , PERSON_HOLDERS ,
+	PERSON_KEYS , PERSON_LISTS , PERSON_RECOVERY , SET_ASIDE , Tx , VOUCHERS , WriteTx , private_folder ,
 };
 
 /// How long the host remembers what it found to send.
@@ -78,7 +78,9 @@ pub( crate ) const LOCAL: &str = "backups";
 pub( crate ) const REPLACED: &str = "replaced";
 
 /// The records that say which devices may open what.
-pub( crate ) const ACCESS: [ Bucket; 12 ] = [
+pub( crate ) const ACCESS: [ Bucket; 14 ] = [
+	GONE_ACCOUNTS ,
+	APP_RIGHTS ,
 	OWNER_LISTS ,
 	HOLDERS ,
 	ACCOUNT_KEYS ,

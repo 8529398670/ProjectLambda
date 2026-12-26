@@ -129,6 +129,8 @@ test( "the command of the host invites too, and whoever is signed in is told" , 
 test( "a host that puts in keys of its own is noticed" , async ( { owner , browser , host } ) => {
 	// The owner's key in an invite has to be the one that the link names.
 	const link = await invite( owner , host );
+	// Whoever joined in another test and still waits is not looked at here.
+	await owner.evaluate( () => Letting.vouch() );
 	await another( browser , async ( page ) => {
 		await page.addInitScript( () => {
 			addEventListener( "DOMContentLoaded" , () => {
@@ -288,5 +290,18 @@ test( "a person follows the owner's new key, and not one that somebody made up" 
 		await page.reload();
 		await isOpen( page );
 		await expect.poll( () => page.evaluate( async () => ( await Transport.send( "owner.read" ) ).wrap?.owner ) ).toBe( newest );
+
+		// The host puts a key of its own beside the owner's, and fields that are not in the text.
+		const tricked = await page.evaluate( async () => {
+			const real = OwnerKey.read( ( await Transport.send( "owner.read" ) ).owner_texts.at( -1 ) );
+			const { hash } = Owner.version.list.owner;
+			const text = JSON.stringify( { number: 99 , previous: null , sign: real.sign , box: Crypt.base64( OwnerKey.pair( new Uint8Array( 32 ) ).publicKey ) } );
+			const evil = { text , signature: real.signature , hash , sign: real.sign , box: real.box };
+			const follows = await OwnerKey.follow( [ evil ] , hash ).then( () => true , () => false );
+			return { follows , evil: OwnerKey.fingerprint( OwnerKey.newestOf( [ evil ] ) ) , real: OwnerKey.fingerprint( real ) };
+		} );
+		expect( tricked.follows ).toBe( false );
+		expect( tricked.evil ).not.toBe( tricked.real );
+		expect( await owner.evaluate( () => OwnerKey.ownFingerprint() ) ).toBe( tricked.real );
 	} );
 } );

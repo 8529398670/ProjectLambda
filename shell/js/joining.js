@@ -11,6 +11,8 @@ const Joining = {
 			event.preventDefault();
 			Screen.busy( event.target.querySelector( "button" ) , () => this.press() );
 		} );
+		const own = document.getElementById( "join-with" );
+		own.addEventListener( "click" , () => Screen.busy( own , () => this.ifWorks( () => this.accept() ) ) );
 		document.getElementById( "recovery-later" ).addEventListener( "click" , () => this.showPasskey() );
 	},
 
@@ -42,8 +44,15 @@ const Joining = {
 		const other = document.getElementById( "join-switch" );
 		other.hidden = !found.signed_in_as;
 		other.textContent = found.signed_in_as ? Text.get( "join.switch" , { name: found.signed_in_as } ) : "";
+		const isThere = found.signed_in_as && found.is_there;
+		document.getElementById( "join-there" ).textContent = isThere ? Text.get( "join.there" , { name: found.signed_in_as , instance: found.instance } ) : "";
+		document.getElementById( "join-there" ).hidden = !isThere;
+		document.getElementById( "join-own" ).hidden = !found.signed_in_as || isThere;
+		document.getElementById( "join-with" ).textContent = Text.get( "join.with" , { name: found.signed_in_as ?? "" } );
+		const name = document.getElementById( "join-name" );
+		name.value = found.name ?? "";
 		Screen.show( "join" );
-		document.getElementById( "join-name" ).focus();
+		( document.getElementById( "join-own" ).hidden ? name : document.getElementById( "join-with" ) ).focus();
 	},
 
 	async press() {
@@ -74,6 +83,15 @@ const Joining = {
 		return person;
 	},
 
+	// accept gives the person who is signed in here an account in the instance. Their keys and
+	// devices stay as they are.
+	async accept() {
+		const { invite } = this.link;
+		await InstanceList.withKeys( ( keys ) => Transport.send( "invites.accept" , { invite , ...keys } ) );
+		this.link = null;
+		location.replace( "/" );
+	},
+
 	proof( key , invite , person , first ) {
 		return Crypt.proof( key , "invite.proof" , [ invite , person , Crypt.fromBase64( first ) ] );
 	},
@@ -97,13 +115,14 @@ const Joining = {
 // Who gets in: invites, vouching for whoever came with one, and links that bring somebody back.
 const Letting = {
 	// invite makes a link for the instance of one of one's own accounts. Its key stays with
-	// whoever makes it, for vouching later.
-	async invite( account , role = "user" ) {
+	// whoever makes it, for vouching later. `more` is what else the host is told, such as for how
+	// many it is.
+	async invite( account , role = "user" , more = {} ) {
 		const hash = await this.ownerHash();
 		const { newest , all } = await Keys.of( account );
 		const [ id , key ] = [ Transport.newId() , Crypt.random( 32 ) ];
 		const sealed = Crypt.seal( Crypt.subkey( all.get( newest ).own , "account.invites" ) , "invite.key" , [ id ] , key );
-		const made = await Transport.send( "invites.make" , { id , account , role , number: newest , key: Crypt.base64( sealed ) } );
+		const made = await Transport.send( "invites.make" , { ...more , id , account , role , number: newest , key: Crypt.base64( sealed ) } );
 		return { ...made , link: SignIn.write( location.origin , made.link , Crypt.base64( key ) , { owner: hash , name: "invite" } ) };
 	},
 
@@ -112,7 +131,7 @@ const Letting = {
 		await Owner.open();
 		await OwnerKey.keepUp( await Owner.catchUp() );
 		const { list } = Owner.version;
-		const hash = list.person ? list.owner.hash : OwnerKey.own( ( await Owner.catchUp() ).owner_texts , Owner.version )?.hash;
+		const hash = list.person ? list.owner.hash : OwnerKey.own( ( await Owner.catchUp() ).owner_texts , Owner.version , Owner.secret )?.hash;
 		if ( !hash ) throw Owner.wrong();
 		return hash;
 	},

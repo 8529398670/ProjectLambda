@@ -8,15 +8,21 @@ use anyhow::{ Context as _ , Result , bail };
 use jiff::Timestamp;
 use serde::{ Deserialize , Serialize };
 
+use super::app_rights::purge_rights;
+use super::leaving::purge_gone;
+use super::limits::OwnLimits;
 use super::{ Account , People , Secrets , looks , read_person };
 use crate::collections::Collections;
 use crate::config::edit::{ self , New };
+use crate::config::reader::Reader;
 use crate::disk::{ write_new , write_over };
 use crate::encryption::{ HostKeys , InstanceKeys , Uuid };
 use crate::json::Json;
 use crate::locks::Locks;
 use crate::owner;
-use crate::store::{ ACCOUNTS , Database , INSTANCES , PEOPLE , Tx , instance_dir , private_folder };
+use crate::store::{
+	ACCOUNTS , Database , INSTANCES , LAST_OPENED , PEOPLE , Tx , instance_dir , private_folder ,
+};
 use crate::wire::Failure;
 use crate::yaml::{ self , Value };
 use crate::{ log , names };
@@ -31,6 +37,7 @@ pub struct Instance {
 	pub collections: Collections ,
 	pub locks: Locks ,
 	pub secrets: Secrets ,
+	limits: RwLock<OwnLimits> ,
 	/// Whether it is the one in which new versions are checked. People do not see it.
 	pub is_test: bool ,
 }
@@ -78,6 +85,15 @@ impl Instance {
 		names.short_name == short_name || names.former.iter().any( |one| one == short_name )
 	}
 
+	/// What everybody in it has, where it differs from the host.
+	pub( super ) fn limits( &self ) -> OwnLimits {
+		self.limits.read().unwrap_or_else( PoisonError::into_inner ).clone()
+	}
+
+	pub( super ) fn set_limits( &self , limits: OwnLimits ) {
+		*self.limits.write().unwrap_or_else( PoisonError::into_inner ) = limits;
+	}
+
 	/// When it was removed. Until it comes back, or goes for good, nobody gets to it.
 	#[ must_use ]
 	pub fn removed( &self ) -> Option<Timestamp> {
@@ -98,6 +114,7 @@ impl Instance {
 			collections ,
 			locks: Locks::default() ,
 			secrets: Secrets::default() ,
+			limits: RwLock::default() ,
 			is_test: false ,
 		} )
 	}
@@ -131,6 +148,19 @@ impl Record {
 	pub fn new( short_name: String ) -> Self {
 		Self { short_name , ..Self::default() }
 	}
+}
+
+/// Reads the limits from the text of a `config.yaml`.
+fn read_limits( text: &str ) -> Result<OwnLimits> {
+	let node = yaml::parse( text )?;
+	let reader = Reader::default();
+	let limits = OwnLimits::read( &reader.open( "" , Some( &node ) ).child( "limits" ) );
+	let ( _ , problems ) = reader.finish();
+	if problems.is_empty() {
+		return Ok( limits );
+	}
+	let lines: Vec<_> = problems.iter().map( ToString::to_string ).collect();
+	bail!( "{}" , lines.join( "; " ) )
 }
 
 /// Every instance that the host knows.
@@ -228,9 +258,11 @@ impl People {
 
 	fn open_instance( &self , id: Uuid ) -> Result<Instance> {
 		let path = self.instance_file( id );
-		let ( ( name , short_name ) , mut secrets ) = fs::read_to_string( &path )
+		let ( ( name , short_name ) , mut secrets , limits ) = fs::read_to_string( &path )
 			.map_err( anyhow::Error::from )
-			.and_then( |text| Ok( ( read_names( &text )? , Secrets::read( &text )? ) ) )
+			.and_then( |text| {
+				Ok( ( read_names( &text )? , Secrets::read( &text )? , read_limits( &text )? ) )
+			} )
 			.with_context( || path.display().to_string() )?;
 		// With one app and one instance, the owner has one file.
 		if let Some( pack ) = &self.settings.pack {
@@ -253,6 +285,7 @@ impl People {
 			collections ,
 			locks ,
 			secrets ,
+			limits: RwLock::new( limits ) ,
 			is_test: false ,
 		} )
 	}
@@ -413,7 +446,10 @@ impl People {
 				tx.delete( ACCOUNTS , &place )?;
 				let whose = read_person( tx , account.person )?.whose( account.person );
 				owner::forget_account( tx , whose , Uuid::from_slice( &place )? )?;
+				tx.delete_all( LAST_OPENED , &place )?;
 			}
+			purge_gone( tx , id )?;
+			purge_rights( tx , id )?;
 			tx.delete( INSTANCES , id.as_bytes() )
 		} )?;
 		self.instances.write().expect( "nothing panics with this lock" ).remove( &id );
@@ -452,7 +488,7 @@ impl People {
 		let user =
 			super::Person { name: name.clone() , setup_done: true , ..super::Person::default() };
 		let role = "user".to_owned();
-		let own = Account { person , instance: id , name , role , public: None , made: None };
+		let own = Account::new( person , id , name , role );
 		self.database.update( |tx| {
 			tx.put( INSTANCES , id.as_bytes() , &record )?;
 			tx.put( PEOPLE , person.as_bytes() , &user )?;
@@ -493,12 +529,8 @@ impl People {
 		} );
 		let public = super::SignedText { text: public.to_string() , signature: String::new() };
 		let account = Account {
-			person: id ,
-			instance ,
-			name: "Test".to_owned() ,
-			role: super::ROLE_OWNER.to_owned() ,
 			public: Some( public ) ,
-			made: None ,
+			..Account::new( id , instance , "Test".to_owned() , super::ROLE_OWNER.to_owned() )
 		};
 		self.save_test_account( id , &account );
 	}
@@ -506,14 +538,7 @@ impl People {
 	/// Makes an account that is not the owner's, and has no keys.
 	#[ cfg( test ) ]
 	pub( crate ) fn add_test_member( &self , id: Uuid , instance: Uuid ) {
-		let account = Account {
-			person: id ,
-			instance ,
-			name: "Other".to_owned() ,
-			role: "user".to_owned() ,
-			public: None ,
-			made: None ,
-		};
+		let account = Account::new( id , instance , "Other".to_owned() , "user".to_owned() );
 		self.save_test_account( id , &account );
 	}
 
@@ -538,14 +563,7 @@ impl People {
 			setup_done: true ,
 			..super::Person::default()
 		};
-		let account = Account {
-			person: id ,
-			instance ,
-			name: name.to_owned() ,
-			role: "user".to_owned() ,
-			public: None ,
-			made: None ,
-		};
+		let account = Account::new( id , instance , name.to_owned() , "user".to_owned() );
 		let save = |tx: &crate::store::WriteTx| {
 			tx.put( crate::store::PEOPLE , id.as_bytes() , &person )?;
 			tx.put( crate::store::ACCOUNTS , Uuid::random().as_bytes() , &account )

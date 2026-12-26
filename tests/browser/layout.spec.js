@@ -200,14 +200,74 @@ for ( const [ name , { touch , ...viewport } ] of Object.entries( SIZES ) ) {
 				const { send } = Transport;
 				Transport.send = async function ( verb , input ) {
 					const items = [ "app" , "backup_late" , "restore_test_late" , "config" , "disk" , "keys" , "release" , "repo" , "secret" , "slow" ].map( ( kind ) => ( { kind , name , reason: `it is ${name} ${name}` } ) );
+					const of = [ "place_ends" , "place_ended" , "left_behind" , "invite_over" , "storage_nearly_full" ].map( ( kind ) => ( { kind , name , reason: kind.startsWith( "place" ) ? "2030-12-31" : "95" , account: "x" , instance: { id: "x" , name } } ) );
+					if ( verb === "attention.mine" ) return { items: of , manages: true , is_owner: true , helped: [] , ending: [] };
 					return verb === "attention.list" ? { items } : send.call( this , verb , input );
 				};
 			} , LONG );
 			await owner.evaluate( () => Manage.goTo( "/_host/attention" ) );
-			await body.locator( ".shell-row" ).nth( 9 ).waitFor();
+			await body.locator( ".shell-row" ).nth( 14 ).waitFor();
 			await check( "attention" );
 			await owner.evaluate( ( name ) => { Ask.show( name , `${name} `.repeat( 30 ) , name.slice( 0 , 30 ) , name.slice( 0 , 30 ) , { value: name } ); } , LONG );
 			await check( "ask-text" );
+		} );
+
+		test( "the screens for people fit" , async ( { owner } , info ) => {
+			const check = checkOf( owner , info , touch );
+			const body = owner.locator( "#manage-body" );
+			await owner.goto( "/" );
+			await owner.waitForFunction( () => Owner.isOpen );
+			// Everything that can be there at once, with as much to say as there can be.
+			await owner.evaluate( ( name ) => {
+				const at = new Date().toISOString();
+				const place = { id: "x" , name , short_name: name.toLowerCase() , role: "owner" };
+				const one = ( id , role , more ) => ( { id , person: id , name: `${name} ${id}` , role , ends: "2030-12-31" , ends_soon: false , is_over: false , used_at: at , is_self: false , may_change: true , ...more } );
+				const members = [ one( "a" , "owner" , { is_self: true } ) , one( "b" , "instance-admin" ) , one( "c" , "user" , { is_over: true } ) , ..."defghi".split( "" ).map( ( id ) => one( id , "user" ) ) ];
+				const invite = { id: "i" , state: "open" , may_change: true , role: "instance-admin" , name , by: name , made_at: at , ends_at: at , places: null , count: 0 , joined: [] };
+				const limits = { storage: null , requests: null , running: 5 , queue: null , memory: null , cpu: null };
+				const usual = { storage: 10_000_000_000 , requests: 6000 , running: 10 , queue: 1000 , memory: 2_000_000_000 , cpu: 4 };
+				const own = { id: "a" , name , role: "owner" , is_over: false , instance: { id: "x" , name } };
+				const answers = {
+					"members.places": { items: [ place , { ...place , id: "y" } ] },
+					"members.list": { items: members , role: "owner" },
+					"members.left": { items: [ { account: "z" , name , at , docs: 1000 , sealed: 1000 , apps: [ { name , docs: 1000 } , { name , docs: 1000 } ] } ] },
+					"members.look": { ...members[ 1 ] , joined_at: at , invited_by: name , devices: [ { id: "1" , name , used_at: at } , { id: "2" , name: "Safari on iPhone" , used_at: at } ] , places: [ { account: "b" , instance: name , role: "user" } , { account: "q" , instance: name , role: "instance-admin" } ] , may_help: true , own_role: "owner" , apps: [ { id: "a" , name , opened_at: at , may_open: true } , { id: "b" , name , opened_at: null , may_open: false } ] , use: { limits , usual , used: 9e9 , docs: 4e9 , files: 2e9 , trash: 1e9 , copies: 1e9 , jobs: 1e9 } , instance: { id: "x" , name } },
+					"invites.list": { items: [ invite , { ...invite , id: "j" , places: 1000 , count: 999 , joined: [ name , name , name ] } , { ...invite , id: "k" , state: "stopped" } , { ...invite , id: "l" , state: "over" } ] },
+					"app_rights.list": { items: [ { id: "a" , name , is_limited: true , people: [ "d" ] , off: [] } , { id: "b" , name , is_limited: false , people: [] , off: [ "c" ] } ] },
+					"instances.limits": { limits , usual },
+					"accounts.list": { items: [ own ] },
+				};
+				Attention.asked = Infinity;
+				const { send } = Transport;
+				Transport.send = async function ( verb , input ) { return answers[ verb ] ?? send.call( this , verb , input ); };
+				Letting.invite = async () => ( { link: `https://${name}.example.com/_host/join#invite=${"x".repeat( 400 )}` , expires_at: at } );
+				Notices.show( { helped: [ { by: name , at } , { by: `${name} b` , at } ] , ending: [ { instance: name , ends: "2030-12-31" , is_over: false } , { instance: name , ends: "2020-12-31" , is_over: true } ] } );
+				Notices.put( "key" , Text.get( "notices.key" ) , "notices.look" , () => {} );
+			} , LONG );
+			const open = () => owner.evaluate( () => Manage.goTo( "/_host/people" ) );
+			await open();
+			await body.getByLabel( "Find somebody" ).waitFor();
+			await body.locator( "details" ).first().evaluate( ( one ) => { one.open = true; } );
+			await check( "people" );
+			await body.locator( "button.shell-row" , { hasText: " b" } ).first().click();
+			await body.getByLabel( "Until" ).waitFor();
+			await body.getByRole( "button" , { name: "Remove from the whole host" } ).click();
+			await check( "person" );
+			await open();
+			await body.getByRole( "button" , { name: "Invite somebody" } ).click();
+			await body.getByLabel( "Who is it for" ).selectOption( "group" );
+			await check( "invite-add" );
+			await body.getByRole( "button" , { name: "Make a link" } ).click();
+			await body.locator( "canvas" ).waitFor();
+			await check( "invite-link" );
+			await open();
+			await body.locator( "button.shell-row" , { hasText: "999 of 1000" } ).click();
+			await body.getByLabel( "From now on" ).waitFor();
+			await check( "invite" );
+			await open();
+			await body.locator( "button.shell-row" , { hasText: "Only admins" } ).click();
+			await body.getByLabel( "Who comes later" ).waitFor();
+			await check( "app-people" );
 		} );
 
 		test( "the screens of joining fit" , async ( { owner , browser , host } , info ) => {
@@ -224,6 +284,9 @@ for ( const [ name , { touch , ...viewport } ] of Object.entries( SIZES ) ) {
 				const other = document.getElementById( "join-switch" );
 				other.textContent = Text.get( "join.switch" , { name } );
 				other.hidden = false;
+				document.getElementById( "join-with" ).textContent = Text.get( "join.with" , { name } );
+				document.getElementById( "join-there" ).textContent = Text.get( "join.there" , { name , instance: name } );
+				for ( const id of [ "join-own" , "join-there" ] ) document.getElementById( id ).hidden = false;
 			} , LONG );
 			await check( "join" );
 			await page.locator( "#join-name" ).fill( "Alex" );

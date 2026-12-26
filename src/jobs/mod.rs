@@ -28,10 +28,9 @@ use self::record::{
 	save , write_outcome ,
 };
 pub( crate ) use self::record::{ end_all , size_of };
-use crate::actions::{ self , size_of as size_of_actions };
-use crate::attached::size_of_files;
+use crate::actions;
 use crate::disk::{ Space , Stage };
-use crate::docs::{ check_id , size_of_copies };
+use crate::docs::check_id;
 use crate::encryption::{ Uuid , seal_job_result };
 use crate::json::{ Json , Object , to_float };
 use crate::lambdas::{ Found , JobRun , Keyed , Lambdas };
@@ -103,11 +102,6 @@ pub struct Settings {
 	pub note_size: u64 ,
 	/// The longest that any job can run.
 	pub longest: Duration ,
-	/// How much one person can store, in bytes.
-	pub storage: u64 ,
-	/// How many calls of one person can run, and how many more can wait.
-	pub running: usize ,
-	pub queue: usize ,
 	pub space: Space ,
 	/// Says when there can be no private jobs.
 	pub door: Arc<Door> ,
@@ -152,6 +146,8 @@ struct Job {
 	input: Option<( Json , Held )> ,
 	account: Uuid ,
 	is_owner: bool ,
+	/// How many calls of its person can run at once.
+	most_running: usize ,
 	/// What its sandbox needs, in bytes.
 	memory: u64 ,
 }
@@ -191,6 +187,10 @@ impl Jobs {
 			jobs.recover( &instance )?;
 		}
 		let weak = Arc::downgrade( &jobs );
+		let ending = weak.clone();
+		jobs.people.when_ended( move |is_meant| {
+			ending.upgrade().map_or( Ok( () ) , |jobs| jobs.cancel_those( is_meant ) )
+		} );
 		thread::Builder::new()
 			.name( "old jobs".to_owned() )
 			.spawn( move || sweep_often( &weak , &gone ) )?;
@@ -329,8 +329,9 @@ impl Jobs {
 		}
 		let about = read_about( reach , input )?;
 		let instance = self.people.instance( reach.instance ).ok_or_else( Failure::key_expired )?;
-		let is_owner = self.people.member_of( reach )?.is_owner();
-		self.check_queue( reach.account , is_owner )?;
+		let limits = self.people.limits_of( reach.account )?;
+		let ( is_owner , limits ) = ( limits.is_none() , limits.unwrap_or_default() );
+		self.check_queue( reach.account , is_owner , limits.queue )?;
 
 		let action = run.map_or( call.action_id , |run| run.action_id );
 		// The permit is only good now, and every run of the job has what it gave.
@@ -392,15 +393,7 @@ impl Jobs {
 		instance.database.update( |tx| {
 			// Whoever was signed out in between starts nothing.
 			going = Some( reach.ending.hold().ok_or_else( Failure::key_expired )? );
-			if !is_owner {
-				let old =
-					size_of_copies( tx , reach.account )? + size_of_actions( tx , reach.account )?;
-				let used =
-					size_of( tx , reach.account )? + size_of_files( tx , reach.account )? + old;
-				if used + record.size > self.settings.storage {
-					return Err( Failure::storage_full( self.settings.storage ).into() );
-				}
-			}
+			self.people.take_storage( tx , reach.account , record.size )?;
 			save( tx , id , &record )?;
 			if !is_keyed {
 				Data::Input.save( tx , id , &text )?;
@@ -420,6 +413,7 @@ impl Jobs {
 			keyed: keyed.map( Arc::new ) ,
 			input: held ,
 			is_owner ,
+			most_running: limits.running ,
 			memory: self.lambdas.memory_of( &found.lambda ) ,
 		};
 		if !self.add( Arc::new( job ) ) {
@@ -432,11 +426,11 @@ impl Jobs {
 	}
 
 	/// Whether an account can have one more that waits.
-	fn check_queue( &self , account: Uuid , is_owner: bool ) -> Result<() , Failure> {
+	fn check_queue( &self , account: Uuid , is_owner: bool , most: usize ) -> Result<() , Failure> {
 		let queue = self.lock();
 		let own = queue.waiting.iter().filter( |job| job.account == account ).count();
 		let has_room = queue.waiting.len() < MOST_WAITING
-			&& ( is_owner || own < self.settings.queue )
+			&& ( is_owner || own < most )
 			&& queue.ends.is_none();
 		if has_room { Ok( () ) } else { Err( Failure::too_busy( AFTER_BUSY ) ) }
 	}
@@ -509,12 +503,26 @@ impl Jobs {
 	///
 	/// Those of the disk.
 	pub fn cancel_all_in( &self , instance: &Instance ) -> Result<()> {
-		let ids: Vec<_> = {
+		self.cancel_those( |one , _ , _| one == instance.id )
+	}
+
+	/// Cancels the jobs of some instances, accounts and apps that have not ended.
+	///
+	/// # Errors
+	///
+	/// Those of the disk.
+	pub( crate ) fn cancel_those( &self , is_meant: impl Fn( Uuid , Uuid , Uuid ) -> bool ) -> Result<()> {
+		let all: Vec<_> = {
 			let queue = self.lock();
-			let all = queue.waiting.iter().chain( &queue.running );
-			all.filter( |job| job.instance.id == instance.id ).map( |job| job.live.id ).collect()
+			queue.waiting.iter().chain( &queue.running ).cloned().collect()
 		};
-		ids.into_iter().try_for_each( |id| self.cancel_job( instance , id ).map( drop ) )
+		for job in all {
+			let app = job.lock().app;
+			if is_meant( job.instance.id , job.account , app ) {
+				self.cancel_job( &job.instance , job.live.id )?;
+			}
+		}
+		Ok( () )
 	}
 
 	fn list( self: &Arc<Self> , call: &mut Call , input: &Input ) -> Result<Json> {
@@ -768,10 +776,9 @@ impl Jobs {
 		if !queue.is_open || queue.ends.is_some() || queue.running.len() >= MOST_RUNNING {
 			return None;
 		}
-		let most_of_one = self.settings.running.saturating_sub( 1 ).max( 1 );
 		let is_free = |job: &Arc<Job>| {
 			let own = queue.running.iter().filter( |other| other.account == job.account ).count();
-			job.is_owner || own < most_of_one
+			job.is_owner || own < job.most_running.saturating_sub( 1 ).max( 1 )
 		};
 		let at = queue.waiting.iter().position( is_free )?;
 		// A large one is not passed by, or it could wait forever.
@@ -964,11 +971,13 @@ impl Jobs {
 			let note = note.and_then( |note| Json::parse( note.as_bytes() ).ok() );
 			let reach = record.reach( instance.id , None );
 			let found = self.lambdas.find_live( &record.lambda );
+			let limits = self.people.limits_of( reach.account )?;
 			let job = Job {
 				live: Live::new( id , record.depth , record.tries , note.unwrap_or( Json::Null ) ) ,
 				instance: Arc::clone( instance ) ,
 				account: record.account ,
-				is_owner: self.people.member_of( &reach ).is_ok_and( |member| member.is_owner() ) ,
+				is_owner: limits.is_none() ,
+				most_running: limits.unwrap_or_default().running ,
 				memory: found.map_or( 0 , |found| self.lambdas.memory_of( &found.lambda ) ) ,
 				record: Mutex::new( record ) ,
 				keyed: None ,

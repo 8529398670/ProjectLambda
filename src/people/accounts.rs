@@ -5,6 +5,7 @@ use jiff::Timestamp;
 use jiff::tz::TimeZone;
 
 use super::holders::not_the_owner;
+use super::leaving::any_account;
 use super::roles::Role;
 use super::sessions::{ Session , still_signed_in };
 use super::verbs::read_name;
@@ -26,6 +27,8 @@ pub struct Member {
 	pub role: String ,
 	/// By its IANA name, or empty if no browser has said it yet.
 	pub time_zone: String ,
+	/// Whether their end date there has come.
+	pub is_over: bool ,
 }
 
 impl Member {
@@ -61,9 +64,11 @@ impl People {
 				}
 				let Some( instance ) = self.instance( account.instance ) else { continue };
 				let time_zone = read_person( tx , person )?.time_zone;
+				let is_over = account.is_over( &time_zone , ( self.now )() );
 				let Account { name , role , made , .. } = account;
 				let id = Uuid::from_slice( &place )?;
-				let member = Member { id , instance: instance.id , name , role , time_zone };
+				let member =
+					Member { id , instance: instance.id , name , role , time_zone , is_over };
 				found.push( ( ( instance.name().to_lowercase() , made , id.0 ) , member ) );
 			}
 			Ok( found )
@@ -96,6 +101,7 @@ impl People {
 			( "id" , member.id.into() ) ,
 			( "name" , member.name.as_str().into() ) ,
 			( "role" , member.role.as_str().into() ) ,
+			( "is_over" , member.is_over.into() ) ,
 			( "instance" , self.instance( member.instance ).map( |one| one.to_json() ).into() ) ,
 		] )
 	}
@@ -123,7 +129,7 @@ impl People {
 		};
 		self.database.update( |tx| {
 			still_signed_in( tx , call.signed_in()?.session )?;
-			if tx.get::<Account>( ACCOUNTS , id.as_bytes() )?.is_some() {
+			if any_account( tx , id )?.is_some() {
 				return Err(
 					Failure::bad_input( "id" , "There is an account with this ID." ).into()
 				);
@@ -137,7 +143,8 @@ impl People {
 			}
 			let public = public.map( |( _ , public )| public );
 			let made = Some( ( self.now )() );
-			let account = Account { person , instance: instance.id , name , role , public , made };
+			let own = Account::new( person , instance.id , name , role );
+			let account = Account { public , made , ..own };
 			tx.put( ACCOUNTS , id.as_bytes() , &account )
 		} )?;
 		Ok( Json::object( [ ( "id" , id.into() ) ] ) )
@@ -168,13 +175,19 @@ impl People {
 	///
 	/// Those of the disk, or that there is no such account.
 	pub fn member_of( &self , reach: &Reach ) -> Result<Member> {
+		self.member_in( reach.account )
+	}
+
+	/// The same by the account.
+	pub( crate ) fn member_in( &self , id: Uuid ) -> Result<Member> {
 		self.database.view( |tx| {
 			let account: Account = tx
-				.get( ACCOUNTS , reach.account.as_bytes() )?
+				.get( ACCOUNTS , id.as_bytes() )?
 				.context( "a key is for an account that does not exist" )?;
 			let time_zone = read_person( tx , account.person )?.time_zone;
+			let is_over = account.is_over( &time_zone , ( self.now )() );
 			let Account { name , role , instance , .. } = account;
-			Ok( Member { id: reach.account , instance , name , role , time_zone } )
+			Ok( Member { id , instance , name , role , time_zone , is_over } )
 		} )
 	}
 

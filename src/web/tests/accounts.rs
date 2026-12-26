@@ -15,20 +15,20 @@ use super::{ HOME , Host };
 use crate::disk::Space;
 use crate::encryption::{ FileKey , Uuid , seal_file_info };
 use crate::json::Object;
-use crate::keys::Ending;
 use crate::retries::{ self , Repeat , Retries };
+use crate::room::Asker;
 use crate::runner::ProcessRunner;
 use crate::store::{ FILES , WriteTx };
 use crate::wire::{ Failure , Input , Reach };
 
 /// One of them, with the first page of the app open.
-struct Someone {
-	browser: Browser ,
-	key: String ,
+pub( super ) struct Someone {
+	pub browser: Browser ,
+	pub key: String ,
 }
 
 /// A host with its owner and somebody else.
-fn with_two() -> ( Host , Someone , Someone ) {
+pub( super ) fn with_two() -> ( Host , Someone , Someone ) {
 	let host = with_app();
 	let owner = Someone::new( &host , &link( &host ) );
 	let instance = *host.people.instance_names().values().next().unwrap();
@@ -38,7 +38,7 @@ fn with_two() -> ( Host , Someone , Someone ) {
 }
 
 impl Someone {
-	fn new( host: &Host , link: &str ) -> Self {
+	pub fn new( host: &Host , link: &str ) -> Self {
 		let browser = Browser::signed_in_with( host , link );
 		let opened = browser.send( host , HOME , "session.open_page" , &json!( { "path": "/test" } ) );
 		let key = opened.envelope()[ "result" ][ "key" ].as_str().unwrap().to_owned();
@@ -46,12 +46,12 @@ impl Someone {
 	}
 
 	/// Calls a verb as the shell.
-	fn shell( &self , host: &Host , verb: &str , input: &Value ) -> Value {
+	pub fn shell( &self , host: &Host , verb: &str , input: &Value ) -> Value {
 		self.browser.send( host , HOME , verb , input ).envelope()
 	}
 
 	/// Calls a verb as the page.
-	fn page( &self , host: &Host , verb: &str , input: &Value ) -> Value {
+	pub fn page( &self , host: &Host , verb: &str , input: &Value ) -> Value {
 		let body = json!( {
 			"verb": verb , "input": input , "key": self.key , "action_id": Uuid::random().to_string() ,
 		} );
@@ -79,15 +79,13 @@ impl Someone {
 	}
 }
 
-/// A page that sends far more than the host can do is only in the way of its own browser.
+/// A page that sends far more than the host can do is only in the way of its own person.
 #[ test ]
 fn a_page_that_asks_for_too_much() {
-	let host = with_app();
-	let [ greedy , other ] = [ (); 2 ].map( |()| Someone::new( &host , &link( &host ) ) );
+	let ( host , greedy , other ) = with_two();
 	let id = *host.people.instance_names().values().next().unwrap();
 	let instance = host.people.instance( id ).unwrap();
-	let someone = Ending::default();
-	let turn = instance.database.turn( someone.asker() , Duration::from_secs( 5 ) ).unwrap();
+	let turn = instance.database.turn( Asker::HOST , Duration::from_secs( 5 ) ).unwrap();
 	let save = |who: &Someone , id: &str| {
 		let input = json!( { "collection": "cards" , "id": id , "create": true , "fields": { "n": 1 } } );
 		who.page( &host , "docs.set" , &input )
@@ -114,12 +112,10 @@ fn a_page_that_asks_for_too_much() {
 #[ test ]
 #[ ignore = "it takes memory that the tests beside it need, so it runs by itself" ]
 fn a_page_that_sends_too_much() {
-	let host = with_app();
-	let [ greedy , other ] = [ (); 2 ].map( |()| Someone::new( &host , &link( &host ) ) );
+	let ( host , greedy , other ) = with_two();
 	let id = *host.people.instance_names().values().next().unwrap();
 	let instance = host.people.instance( id ).unwrap();
-	let someone = Ending::default();
-	let turn = instance.database.turn( someone.asker() , Duration::from_secs( 5 ) ).unwrap();
+	let turn = instance.database.turn( Asker::HOST , Duration::from_secs( 5 ) ).unwrap();
 	let save = |who: &Someone , name: &str| {
 		let change = |at| {
 			let input = json!( {
@@ -147,7 +143,7 @@ fn a_page_that_sends_too_much() {
 }
 
 /// The UUID of a new file, and what begins it in the doc of the owner.
-fn new_file() -> ( String , Value ) {
+pub( super ) fn new_file() -> ( String , Value ) {
 	let key = FileKey::random();
 	let id = key.id();
 	let info = json!( { "name": "Owner words" , "type": "text/plain" , "size": 5 } ).to_string();

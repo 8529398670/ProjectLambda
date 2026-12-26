@@ -34,10 +34,11 @@ pub const BYTES_PATH: &str = "/_host/sealed-bytes";
 /// part of it is an event of its own, in Base64.
 pub const STREAM_PATH: &str = "/_host/sealed-stream";
 
-/// How many streams one session can have open.
+/// How many streams one browser can have open, and all browsers of one person.
 pub const MOST_STREAMS: usize = 6;
+pub const MOST_STREAMS_OF_PERSON: usize = 24;
 
-/// How long to wait before another one is tried, if a session has that many.
+/// How long to wait before another one is tried, if they have that many.
 const NO_STREAM: Duration = Duration::from_secs( 5 );
 
 /// How often something goes over a stream in which nothing happens. Whatever is in between would
@@ -110,7 +111,6 @@ impl Server {
 	pub( super ) async fn sealed(
 		self: Arc<Self> ,
 		visitor: String ,
-		wait: Option<Duration> ,
 		site: Site ,
 		request: Request<Incoming> ,
 	) -> Response {
@@ -132,7 +132,7 @@ impl Server {
 				Some( _ ) if has_bytes => ( size + piece , Share::Files ) ,
 				_ => ( size , share ) ,
 			};
-			let known = found.map( |session| self.one_of( session ) );
+			let known = found.map( |signed_in| self.one_of( signed_in ) );
 			let held = Held::within( share , known.as_ref().map( |known| known.part.clone() ) );
 			let _ = one.set( known );
 			( size + SEALED_ROOM , Some( held ) )
@@ -140,10 +140,13 @@ impl Server {
 		let ( parts , body , held ) = match api::take( request , BYTES , copies , limit ).await {
 			Ok( taken ) => taken ,
 			// The shell makes a new connection and sends the same again, however big it is.
-			Err( _ ) if !is_known.load( Ordering::Relaxed ) => return ended() ,
-			Err( response ) => return *response ,
+			Err( response ) => {
+				let _ = self.count_visit( &visitor );
+				return if is_known.load( Ordering::Relaxed ) { *response } else { ended() };
+			}
 		};
 		if !is_known.load( Ordering::Relaxed ) {
+			let _ = self.count_visit( &visitor );
 			return ended();
 		}
 		let ( body , beside ) = if has_bytes {
@@ -155,7 +158,8 @@ impl Server {
 		let one = one.into_inner().flatten();
 		// A new connection has no session yet, and nothing can follow its first message.
 		let known = one.as_ref().filter( |_| is_stream );
-		let stream = known.map( |one| Arc::clone( &one.streams ).try_acquire_owned() );
+		let stream = known.map( |one| one.stream() );
+		let wait = if one.is_none() { self.count_visit( &visitor ) } else { None };
 		let wait = wait.or_else( || matches!( stream , Some( Err( _ ) ) ).then_some( NO_STREAM ) );
 		let stream = stream.and_then( Result::ok );
 		let turn = match one.clone() {
@@ -193,7 +197,8 @@ impl Server {
 				} else if has_bytes {
 					let length = u32::try_from( body.len() ).unwrap_or( u32::MAX ).to_be_bytes();
 					let body = Bytes::from_owner( HeldBytes { bytes: body , held } );
-					let piece = piece.map( Bytes::from_owner ).unwrap_or_default();
+					let piece =
+						piece.map( |piece| Bytes::from_owner( *piece ) ).unwrap_or_default();
 					bytes_of( Body::of( [ Bytes::copy_from_slice( &length ) , body , piece ] ) )
 				} else {
 					bytes_held( body , held )

@@ -7,7 +7,7 @@
 import { execFileSync } from "node:child_process";
 import { access , appendFile , readdir , writeFile } from "node:fs/promises";
 import path from "node:path";
-import { look , lookAsOther , newestSteps , stateOf } from "./look.js";
+import { look , lookAsOther , lookAtPeople , newestSteps , stateOf } from "./look.js";
 
 const [ tree , name ] = process.argv.slice( 2 );
 if ( !tree || !name ) throw new Error( "give the folder of a version, and a name" );
@@ -99,13 +99,34 @@ async function addAccounts() {
 	return accounts;
 }
 
+async function join( link , name ) {
+	const other = await Client.open( host.address , `http://127.0.0.1:${host.port}` );
+	await other.Joining.ask( Object.fromEntries( new URLSearchParams( link.split( "#" )[ 1 ] ) ) );
+	await other.Joining.join( name );
+	return other;
+}
+
+// manage does what admins do with people. Somebody comes with a group link and is removed, and one
+// of their docs waits for somebody.
+async function manage( account ) {
+	const { items: [ { id , instance } ] } = await client.send( "accounts.list" );
+	const gone = await join( ( await client.Letting.invite( id , "user" , { places: 3 , days: 365 } ) ).link , "Kim" );
+	const { items: [ { id: left } ] } = await gone.send( "accounts.list" );
+	await gone.doc( await gone.page( "/test" , left ) , "docs.create" , { collection: "cards" , id: "of-kim" , data: { title: "Left behind" } } );
+	gone.Connection.end( gone.Connection.current );
+	await client.send( "members.remove" , { account: left } );
+	await client.send( "members.set_end" , { account , ends: "2090-01-31" } );
+	await client.send( "members.set_limits" , { account , limits: { requests: 500 } } );
+	await client.send( "instances.set_limits" , { instance: instance.id , limits: { running: 9 } } );
+	const { items: apps } = await client.send( "app_rights.list" , { instance: instance.id } );
+	await client.send( "app_rights.save" , { instance: instance.id , app: apps[ 0 ].id , is_limited: true , people: [ account ] , off: [] } );
+	return { instance: instance.id , seen: await lookAtPeople( client , instance.id ) };
+}
+
 // addOther lets somebody join with an invite of the owner, who then vouches for them.
 async function addOther() {
 	const { items: [ { id } ] } = await client.send( "accounts.list" );
-	const parts = new URLSearchParams( ( await client.Letting.invite( id ) ).link.split( "#" )[ 1 ] );
-	const other = await Client.open( host.address , `http://127.0.0.1:${host.port}` );
-	await other.Joining.ask( Object.fromEntries( parts ) );
-	await other.Joining.join( "Alex" );
+	const other = await join( ( await client.Letting.invite( id ) ).link , "Alex" );
 	const { items: [ { id: account } ] } = await other.send( "accounts.list" );
 	const page = await other.page( "/test" , account );
 	await other.doc( page , "docs.create" , { collection: "cards" , id: "first" , data: { title: "Of Alex" } } );
@@ -143,9 +164,10 @@ try {
 	}
 	const other = await addOther();
 	other.seen = await lookAsOther( await Client.open( host.address , `http://127.0.0.1:${host.port}` ) , other );
+	const people = await manage( other.account );
 	const seen = await look( client , page , accounts );
 	if ( seen.steps.length < newestSteps || seen.devices.length !== 2 ) throw new Error( "something is missing" );
-	const kept = { recovery: Buffer.from( client.recovery ).toString( "base64" ) , accounts , other , seen , steps };
+	const kept = { recovery: Buffer.from( client.recovery ).toString( "base64" ) , accounts , other , people , seen , steps };
 	await host.halt();
 	await writeFile( path.join( host.folder , "kept.json" ) , JSON.stringify( kept , null , "\t" ) );
 	// Nothing in it says whose computer it was.

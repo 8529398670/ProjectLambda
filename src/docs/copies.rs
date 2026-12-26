@@ -17,7 +17,7 @@ use crate::collections::{ Collection , Keep };
 use crate::encryption::Uuid;
 use crate::json::Json;
 use crate::people::Instance;
-use crate::store::{ COPIES , COPY_BODY , Tx , WriteTx };
+use crate::store::{ COPIES , COPY_BODY , DOC_BODY , Tx , WriteTx };
 use crate::wire::{ Access , Call , Failure , Input };
 
 /// How many states one answer has.
@@ -84,6 +84,23 @@ pub( super ) fn remove_all( tx: &WriteTx , prefix: &[ u8 ] ) -> Result<()> {
 pub( crate ) fn size_of_copies( tx: &Tx , account: Uuid ) -> Result<u64> {
 	let all = tx.all::<Kept>( COPIES )?.into_iter();
 	Ok( all.filter( |( _ , kept )| kept.meta.owner == account ).map( |( _ , kept )| kept.size ).sum() )
+}
+
+/// What the docs of an account take, in bytes: those that are there, and those in the trash.
+///
+/// # Errors
+///
+/// Those of the disk.
+pub( crate ) fn size_of_docs( tx: &Tx , account: Uuid ) -> Result<( u64 , u64 )> {
+	let ( mut there , mut gone ) = ( 0 , 0 );
+	super::each::<Meta>( tx , super::DOC_META , |place , meta| {
+		if meta.owner == account {
+			let size = tx.size_of( DOC_BODY , place )?;
+			*( if meta.gone.is_none() { &mut there } else { &mut gone } ) += size;
+		}
+		Ok( () )
+	} )?;
+	Ok( ( there , gone ) )
 }
 
 /// Which of the old copies of one doc go, by their places in the list. They come in the order

@@ -517,7 +517,6 @@ fn what_nobody_needs_is_deleted() {
 		data_dir: host.folder.path().to_owned() ,
 		space: Space::new( host.folder.path() , GB , Arc::new( ProcessRunner::default() ) ) ,
 		piece: 1000 ,
-		storage: STORAGE ,
 		uploads: Duration::from_secs( 60 ) ,
 	};
 	Attached::new( settings , Arc::clone( &host.people ) ).unwrap().sweep( &host.instance ).unwrap();

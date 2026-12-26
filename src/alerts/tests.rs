@@ -51,6 +51,8 @@ impl Host {
 			address: "https://lambda.example.com".to_owned() ,
 			data_dir: folder.path().to_owned() ,
 			link_lasts: Duration::from_secs( 60 ) ,
+			invite_lasts: std::time::Duration::from_secs( 7 * 24 * 60 * 60 ) ,
+			limits: Default::default() ,
 			has_backups: false ,
 			pack: None ,
 		};

@@ -9,7 +9,7 @@ import { mkdir , mkdtemp , readFile , readdir , rename , rm , writeFile } from "
 import { isDeepStrictEqual } from "node:util";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { look , lookAsOther , newestSteps , stateOf } from "./kept/look.js";
+import { look , lookAsOther , lookAtPeople , newestSteps , stateOf } from "./kept/look.js";
 
 const root = path.join( import.meta.dirname , ".." );
 const folder = path.join( import.meta.dirname , "kept" );
@@ -112,10 +112,14 @@ async function test( name , old ) {
 	const data = await mkdtemp( path.join( tmpdir() , "kept-" ) );
 	try {
 		execFileSync( "tar" , [ "-xzf" , path.join( folder , `${name}.tar.gz` ) , "-C" , data ] );
-		const { recovery , accounts = [] , other , seen , steps } = JSON.parse( await readFile( path.join( data , "kept.json" ) , "utf8" ) );
+		const { recovery , accounts = [] , other , people , seen , steps } = JSON.parse( await readFile( path.join( data , "kept.json" ) , "utf8" ) );
 		if ( Date.now() - Date.parse( seen.steps[ 0 ].at ) > JOBS ) delete seen.jobs , delete seen.results;
 		const after = await open( root , data , { recovery , other } , async ( client , page ) => {
 			compare( `${name} with this program` , seen , await look( client , page , accounts ) );
+			if ( people ) {
+				const problem = differs( people.seen , await lookAtPeople( client , people.instance ) );
+				check( `${name}: people, invites and rights` , !problem , problem );
+			}
 			const newest = await stateOf( client , page );
 			for ( let at = newestSteps - 1; at >= 0; at-- ) {
 				await client.step( page , "undo" );

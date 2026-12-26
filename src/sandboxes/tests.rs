@@ -105,6 +105,8 @@ fn setup( settings: Settings , limits: PeopleLimits ) -> Setup {
 		address: "https://lambda.example.com".to_owned() ,
 		data_dir: folder.path().to_owned() ,
 		link_lasts: LONG ,
+		invite_lasts: std::time::Duration::from_secs( 7 * 24 * 60 * 60 ) ,
+		limits: limits.clone() ,
 		has_backups: false ,
 		pack: None ,
 	};
@@ -187,7 +189,7 @@ fn room_for( count: u64 ) -> Settings {
 }
 
 fn limits( running: usize , queue: usize ) -> PeopleLimits {
-	PeopleLimits { memory: 100_000 * MB , cpu: 100 , running , queue , storage: 0 }
+	PeopleLimits { memory: 100_000 * MB , cpu: 100 , running , queue , storage: 0 , requests: 600 }
 }
 
 #[ test ]

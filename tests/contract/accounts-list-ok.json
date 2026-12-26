@@ -16,6 +16,7 @@
           "id": "*",
           "name": "Sam",
           "role": "owner",
+          "is_over": false,
           "instance": {
             "id": "*",
             "name": "Home",

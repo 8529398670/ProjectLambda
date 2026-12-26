@@ -11,6 +11,7 @@ mod health;
 mod hooks;
 mod lambdas;
 mod limits;
+pub( crate ) use limits::Limits;
 mod listener;
 #[ cfg( feature = "portal" ) ]
 mod portal;
@@ -34,7 +35,7 @@ use hyper::{ HeaderMap , Method , Request , StatusCode };
 use hyper_util::rt::{ TokioIo , TokioTimer };
 use hyper_util::server::graceful::GracefulShutdown;
 use tokio::net::TcpListener;
-use tokio::sync::{ OwnedSemaphorePermit , Semaphore };
+use tokio::sync::{ OwnedSemaphorePermit , Semaphore , TryAcquireError };
 use tokio::task::spawn_blocking;
 use tokio::time::{ sleep , timeout };
 
@@ -57,11 +58,11 @@ use crate::outside::Hosts;
 use crate::releases::Engine;
 use crate::room::Part;
 use crate::update::Door;
-use crate::wire::{ Dispatcher , Failure , Site };
+use crate::wire::{ Dispatcher , Failure , SignedIn , Site };
 use body::Body;
 use files::Page;
 use headers::{ PathKind , kind_of , set_headers };
-use limits::{ Limits , visitor_of };
+use limits::visitor_of;
 use listener::Listener;
 
 type Response = hyper::Response<Body>;
@@ -89,11 +90,13 @@ pub const THREADS: usize = 64;
 /// thread, so that signing in always has some.
 const FOR_KNOWN: usize = 44;
 const FOR_LAMBDAS: usize = 12;
-/// How many one browser gets of those, so that it cannot keep the others from theirs.
+/// How many one browser gets of those, and how many all browsers of one person, so that nobody can
+/// keep the others from theirs.
 const FOR_ONE: usize = 16;
+const FOR_PERSON: usize = 32;
 const _: () = assert!( FOR_KNOWN + FOR_LAMBDAS + 8 <= THREADS );
 
-/// How many requests a minute one visitor address gets.
+/// How many requests a minute one visitor address gets for whoever is not signed in.
 const GENERAL_LIMIT: u32 = 600;
 
 /// Answers every request to the host.
@@ -118,17 +121,48 @@ pub struct Server {
 	limits: Limits ,
 	/// For the threads that answer people who are signed in.
 	turns: Arc<Semaphore> ,
-	/// Of each session that has requests open.
+	/// Of each person and each session that has requests open.
 	ones: Mutex<HashMap<Uuid , One>> ,
 }
 
-/// What one session can use, so that it is not in the way of the others.
+/// What one browser can use, or one person, so that they are not in the way of the others.
 #[ derive( Clone ) ]
 struct One {
-	turns: Arc<Semaphore> ,
+	/// First its own, then those of the person.
+	turns: Vec<Arc<Semaphore>> ,
 	part: Part ,
-	/// The streams that it can have open.
-	streams: Arc<Semaphore> ,
+	/// The streams that it can have open, in the same order.
+	streams: Vec<Arc<Semaphore>> ,
+}
+
+impl One {
+	fn of_person() -> Self {
+		Self {
+			turns: vec![ Arc::new( Semaphore::new( FOR_PERSON ) ) ] ,
+			part: Part::default() ,
+			streams: vec![ Arc::new( Semaphore::new( sealed::MOST_STREAMS_OF_PERSON ) ) ] ,
+		}
+	}
+
+	/// One browser of a person.
+	fn below( &self ) -> Self {
+		let mut turns = vec![ Arc::new( Semaphore::new( FOR_ONE ) ) ];
+		turns.extend( self.turns.iter().cloned() );
+		let mut streams = vec![ Arc::new( Semaphore::new( sealed::MOST_STREAMS ) ) ];
+		streams.extend( self.streams.iter().cloned() );
+		Self { turns , part: self.part.below() , streams }
+	}
+
+	fn is_used( &self ) -> bool {
+		self.part.is_used()
+			|| Arc::strong_count( &self.turns[ 0 ] ) > 1
+			|| Arc::strong_count( &self.streams[ 0 ] ) > 1
+	}
+
+	/// A place for one more stream, if there is one.
+	fn stream( &self ) -> Result<Vec<OwnedSemaphorePermit> , TryAcquireError> {
+		self.streams.iter().map( |all| Arc::clone( all ).try_acquire_owned() ).collect()
+	}
 }
 
 impl Server {
@@ -206,28 +240,22 @@ impl Server {
 		self
 	}
 
-	/// What the requests of this session use together.
-	fn one_of( &self , session: Uuid ) -> One {
+	/// What the requests of this browser use together.
+	fn one_of( &self , signed_in: SignedIn ) -> One {
 		let mut all = self.ones.lock().unwrap_or_else( PoisonError::into_inner );
-		all.retain( |_ , one| {
-			one.part.is_used()
-				|| Arc::strong_count( &one.turns ) > 1
-				|| Arc::strong_count( &one.streams ) > 1
-		} );
-		let new = || One {
-			turns: Arc::new( Semaphore::new( FOR_ONE ) ) ,
-			part: Part::default() ,
-			streams: Arc::new( Semaphore::new( sealed::MOST_STREAMS ) ) ,
-		};
-		all.entry( session ).or_insert_with( new ).clone()
+		all.retain( |_ , one| one.is_used() );
+		let person = all.entry( signed_in.person ).or_insert_with( One::of_person ).clone();
+		all.entry( signed_in.session ).or_insert_with( || person.below() ).clone()
 	}
 
 	/// Waits for a thread for a request. It is free again when these go.
-	async fn turn_of( &self , one: One ) -> [ OwnedSemaphorePermit; 2 ] {
+	async fn turn_of( &self , one: One ) -> Vec<OwnedSemaphorePermit> {
+		let mut held = Vec::new();
 		// Its own first, or those that wait for it would hold what others need.
-		let own = one.turns.acquire_owned().await.expect( "it is never closed" );
-		let all = Arc::clone( &self.turns ).acquire_owned().await.expect( "it is never closed" );
-		[ own , all ]
+		for turns in one.turns.into_iter().chain( [ Arc::clone( &self.turns ) ] ) {
+			held.push( turns.acquire_owned().await.expect( "it is never closed" ) );
+		}
+		held
 	}
 
 	/// Answers until `stop` ends, and then waits for open requests to finish.
@@ -238,7 +266,8 @@ impl Server {
 	async fn answer( self: Arc<Self> , peer: SocketAddr , request: Request<Incoming> ) -> Response {
 		let path = request.uri().path().to_owned();
 		let visitor = visitor_of( self.address_of( peer , request.headers() ) );
-		let wait = self.limits.take( "general" , &visitor , GENERAL_LIMIT , Instant::now() );
+		// Who sends a sealed message is only known once it is read.
+		let wait = if sealed::is_sealed( &path ) { None } else { self.count_visit( &visitor ) };
 		let site = self.site_of( request.headers() );
 		let is_known = site.is_some();
 		let site = site.unwrap_or_else( || Site::main( self.settings.address.clone() ) );
@@ -253,7 +282,7 @@ impl Server {
 			}
 			// Only a sealed answer is believed there, so it gives one of its own.
 			_ if sealed::is_sealed( &path ) => {
-				self.clone().sealed( visitor , wait , site.clone() , request ).await
+				self.clone().sealed( visitor , site.clone() , request ).await
 			}
 			#[ cfg( feature = "portal" ) ]
 			_ if portal::is_for_it( &path ) && site.app.is_none() && self.portal.is_some() => {
@@ -280,6 +309,12 @@ impl Server {
 		let hosts = response.extensions_mut().remove::<Hosts>().unwrap_or_default();
 		set_headers( response.headers_mut() , &path , &site , self.settings.https , &hosts );
 		response
+	}
+
+	/// Counts a request for the address it came from. Those of somebody who is signed in count for
+	/// them instead, or one person could use up what everybody in the same house has.
+	fn count_visit( &self , visitor: &str ) -> Option<Duration> {
+		self.limits.take( "general" , visitor , GENERAL_LIMIT , Instant::now() )
 	}
 
 	/// What everyone gets while another version takes over. A browser that opens a page comes

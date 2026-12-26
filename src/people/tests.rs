@@ -28,6 +28,8 @@ fn open_people( folder: &Path ) -> Result<People> {
 		address: HOME.to_owned() ,
 		data_dir: folder.to_owned() ,
 		link_lasts: HALF_AN_HOUR ,
+		invite_lasts: std::time::Duration::from_secs( 7 * 24 * 60 * 60 ) ,
+		limits: Default::default() ,
 		has_backups: true ,
 		pack: None ,
 	};
@@ -75,6 +77,17 @@ impl Host {
 		owner.send( self , "setup.finish" , &json!( { "name": " Sam " , "instance": "Café Lab" } ) )
 			.unwrap();
 		owner
+	}
+
+	/// Somebody who is there without an invite.
+	fn put_person( &self , id: Uuid , person: &Person ) {
+		let instance = self.people.instances()[ 0 ].id;
+		let account = Account::new( id , instance , person.name.clone() , "user".to_owned() );
+		let save = |tx: &crate::store::WriteTx| {
+			tx.put( PEOPLE , id.as_bytes() , person )?;
+			tx.put( ACCOUNTS , Uuid::random().as_bytes() , &account )
+		};
+		self.people.database.update( save ).unwrap();
 	}
 
 	fn count( &self , bucket: Bucket ) -> usize {
@@ -299,7 +312,7 @@ fn switching_people_is_said() {
 	let mut owner = host.set_up();
 	let other = Uuid::random();
 	let alex = Person { name: "Alex".to_owned() , setup_done: true , ..Person::default() };
-	host.people.database.update( |tx| tx.put( PEOPLE , other.as_bytes() , &alex ) ).unwrap();
+	host.put_person( other , &alex );
 	let made = host.people.link_for( other );
 	let link = json!( { "link": secret_of( &made.address ) } );
 	let found = owner.send( &host , "links.look" , &link ).unwrap();

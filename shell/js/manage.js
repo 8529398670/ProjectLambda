@@ -5,6 +5,7 @@ const Manage = {
 		"/_host/apps": () => AppList,
 		"/_host/collections": () => CollectionList,
 		"/_host/instances": () => InstanceList,
+		"/_host/people": () => PeopleList,
 		"/_host/repos": () => RepoList,
 		"/_host/logs": () => LogList,
 		"/_host/jobs": () => JobList,
@@ -132,13 +133,25 @@ const Manage = {
 	},
 };
 
-// The list of what needs the owner, and the number on the bar.
+// The list of what needs the owner or an admin, and the number on the bar.
 const Attention = {
 	HEADING: "attention.heading",
 
 	// How long the number on the bar is good for while pages are opened, in milliseconds.
 	GOOD_FOR: 60_000,
 	asked: -Infinity,
+
+	// Whether the owner is here, who has more to look after than people.
+	isOwner: false,
+
+	// What an admin of an instance is told of, each about a person or an invite there.
+	OF_PEOPLE: {
+		invite_over: "attention.invite_over",
+		left_behind: "attention.left_behind",
+		place_ended: "attention.place_ended",
+		place_ends: "attention.place_ends",
+		storage_nearly_full: "attention.storage_nearly_full",
+	},
 
 	// What each kind says, and the screen for it.
 	KINDS: {
@@ -161,8 +174,9 @@ const Attention = {
 	},
 
 	async show() {
-		const { items , later } = await Transport.send( "attention.list" );
-		this.count( items.length );
+		const { host , people } = await this.ask();
+		if ( !host && !people.manages ) throw new HostError( 403 , { code: "not_allowed" , message: Text.get( "nothing.body" ) , source: "browser" } );
+		const { items , later } = host ?? { items: [] , later: 0 };
 		const rows = items.filter( ( { kind } ) => Object.hasOwn( this.KINDS , kind ) ).map( ( { kind , name , reason } ) => {
 			const [ text , path ] = this.KINDS[ kind ];
 			const open = Build.button( Text.get( "attention.open" ) , () => {
@@ -171,7 +185,27 @@ const Attention = {
 			} );
 			return Build.row( { icon: "exclamation-circle" , name: Text.get( text , { name } ) , details: [ Build.sentence( reason ) ] , buttons: [ open , this.later( kind , name ) ] } );
 		} );
+		rows.push( ...people.items.map( ( one ) => this.ofPeople( one ) ) );
 		return [ Build.card( "" , Build.rows( rows , Text.get( "attention.nothing" ) ) , later > 0 && Build.line( Text.get( "attention.put_off" , { count: later } ) , "small text-body-secondary mt-3" ) ) ];
+	},
+
+	// ofPeople is a line that leads to the person, or to the People screen if they are gone.
+	ofPeople( { kind , name , reason , account , instance } ) {
+		const about = kind.startsWith( "place_" ) && reason ? PeopleList.day( reason ) : reason ?? "";
+		const isThere = ![ "left_behind" , "invite_over" ].includes( kind );
+		const open = Build.button( Text.get( "attention.open" ) , () => PeopleList.open( instance.id , isThere && account ) );
+		return Build.row( { icon: "person-exclamation" , name: Text.get( this.OF_PEOPLE[ kind ] , { name , about } ) , details: [ instance.name ] , buttons: [ open ] } );
+	},
+
+	// ask gets what needs the person: `host` only for the owner, and `people` for everybody, because
+	// it also says what concerns only them.
+	async ask() {
+		const people = await Transport.send( "attention.mine" );
+		const host = people.is_owner ? await Transport.send( "attention.list" ) : null;
+		this.isOwner = people.is_owner;
+		Notices.show( people );
+		if ( host || people.manages ) this.count( people.items.length + ( host?.items.length ?? 0 ) ); else this.hide();
+		return { host , people };
 	},
 
 	// later puts one off. It is back sooner if it gets worse.
@@ -194,18 +228,21 @@ const Attention = {
 		const text = Text.get( "attention.count" , { count } );
 		document.getElementById( "bar-attention-text" ).textContent = text;
 		document.getElementById( "bar-menu" ).setAttribute( "aria-label" , count === 0 ? Text.get( "nav.menu" ) : `${Text.get( "nav.menu" )}, ${text}` );
-		for ( const id of [ "bar-manage" , "manage-nav" ] ) document.getElementById( id ).hidden = false;
+		// An admin who is not the owner has only the People screen.
+		document.getElementById( "manage-nav" ).hidden = !this.isOwner;
+		const settings = document.getElementById( "bar-manage" );
+		settings.hidden = false;
+		settings.pathname = this.isOwner ? "/_host/apps" : "/_host/people";
 	},
 
-	// look asks for the number. Only the owner gets one, and nobody else sees the settings.
+	hide() {
+		for ( const id of [ "bar-attention" , "bar-count" , "bar-manage" , "manage-nav" ] ) document.getElementById( id ).hidden = true;
+	},
+
+	// look asks for the number. Whoever has nothing to manage gets none, and sees no settings.
 	async look( isNow ) {
 		if ( Shell.main || !isNow && performance.now() - this.asked < this.GOOD_FOR ) return;
 		this.asked = performance.now();
-		try {
-			this.count( ( await Transport.send( "attention.list" ) ).items.length );
-		} catch ( error ) {
-			if ( error.code !== "not_allowed" ) return;
-			for ( const id of [ "bar-attention" , "bar-count" , "bar-manage" , "manage-nav" ] ) document.getElementById( id ).hidden = true;
-		}
+		await this.ask().catch( ( error ) => console.error( error ) );
 	},
 };

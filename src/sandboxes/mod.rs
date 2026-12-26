@@ -186,6 +186,8 @@ struct Waiting {
 	cpu: u64 ,
 	since: Instant ,
 	give: SyncSender<Given> ,
+	/// Those of its person.
+	limits: PeopleLimits ,
 }
 
 /// The place of a call in the line, its lambda, and the pause of the call above it.
@@ -434,6 +436,11 @@ impl Sandboxes {
 
 	/// Puts a call in the line.
 	fn wait( &self , ask: &Ask , give: SyncSender<Given> ) -> Result<Entry , NoSandbox> {
+		let limits = self.people.limits_of( ask.who.account ).unwrap_or_else( |error| {
+			log!( "[error] the limits of an account: {error:#}" );
+			None
+		} );
+		let limits = limits.unwrap_or_else( || self.limits.clone() );
 		let mut state = self.lock();
 		if state.is_stopped {
 			return Err( NoSandbox::Stopped );
@@ -444,7 +451,7 @@ impl Sandboxes {
 		}
 		self.check_chain( ask , what.memory )?;
 		let account = ask.who.account;
-		let is_full = !ask.is_owner && state.line.waiting_of( account ) >= self.limits.queue
+		let is_full = !ask.is_owner && state.line.waiting_of( account ) >= limits.queue
 			|| state.waiting.len() >= self.most_waiting();
 		if is_full && !Self::is_only_one( &state , ask ) {
 			return Err( NoSandbox::Busy );
@@ -455,6 +462,7 @@ impl Sandboxes {
 			ask: ask.clone() ,
 			memory: what.memory ,
 			cpu: what.cpu.into() ,
+			limits ,
 			since: Instant::now() ,
 			give ,
 		};
@@ -539,7 +547,7 @@ impl Sandboxes {
 			let Some( waiting ) = state.waiting.get( &place.own ) else { continue };
 			let load = Load { running: 1 , memory: waiting.memory , cpu: waiting.cpu };
 			let ask = waiting.ask.clone();
-			if !ask.is_owner && !self.has_room( state , ask.who.account , load ) {
+			if !ask.is_owner && !has_room( state , ask.who.account , &waiting.limits , load ) {
 				continue;
 			}
 			let given = if let Some( alive ) = state.take_used( &ask , gone ) {
@@ -562,14 +570,6 @@ impl Sandboxes {
 	/// What all sandboxes together may use without the reserve.
 	pub( crate ) fn usual_memory( &self ) -> u64 {
 		self.settings.memory.saturating_sub( self.settings.nested_memory )
-	}
-
-	/// Whether an account can have this much more. One call can always run, whatever it needs.
-	fn has_room( &self , state: &State , account: Uuid , more: Load ) -> bool {
-		let Some( load ) = state.loads.get( &account ) else { return true };
-		load.running < self.limits.running
-			&& load.memory + more.memory <= self.limits.memory
-			&& load.cpu + more.cpu <= self.limits.cpu
 	}
 
 	/// Finds memory for one more. If there is not enough, some have to end: first used ones,
@@ -851,4 +851,12 @@ impl Taken {
 		end( gone );
 		outcome
 	}
+}
+
+/// Whether an account can have this much more. One call can always run, whatever it needs.
+fn has_room( state: &State , account: Uuid , limits: &PeopleLimits , more: Load ) -> bool {
+	let Some( load ) = state.loads.get( &account ) else { return true };
+	load.running < limits.running
+		&& load.memory + more.memory <= limits.memory
+		&& load.cpu + more.cpu <= limits.cpu
 }

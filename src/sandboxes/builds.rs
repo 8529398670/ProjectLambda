@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::thread::sleep;
 use std::time::{ Duration , Instant };
 
-use super::{ Given , Load , Room , Sandboxes };
+use super::{ Given , Load , Room , Sandboxes , has_room };
 
 /// How often a build that has no room yet looks again.
 const LOOKS: Duration = Duration::from_millis( 500 );
@@ -54,7 +54,7 @@ impl BuildRoom {
 			let load = Load { running: 1 , memory: waiting.memory , cpu: waiting.cpu };
 			let ask = &waiting.ask;
 			waiting.since.elapsed() > HELD_UP
-				&& ( ask.is_owner || self.home.has_room( &state , ask.who.account , load ) )
+				&& ( ask.is_owner || has_room( &state , ask.who.account , &waiting.limits , load ) )
 		} )
 	}
 }

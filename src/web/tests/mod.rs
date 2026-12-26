@@ -12,6 +12,7 @@ mod jobs;
 mod lambdas;
 mod line;
 mod manage;
+mod members;
 mod packing;
 mod page_files;
 mod pages;
@@ -170,6 +171,14 @@ impl Callers for TestCallers {
 		}
 	}
 
+	fn take_request( &self , reach: &Reach ) -> anyhow::Result<Option<Duration>> {
+		if self.pretends { Ok( None ) } else { self.people.take_request( reach ) }
+	}
+
+	fn take_shell_request( &self , signed_in: &SignedIn ) -> Option<Duration> {
+		if self.pretends { None } else { self.people.take_shell_request( signed_in ) }
+	}
+
 	fn good_csrf( &self , signed_in: &SignedIn , token: &str ) -> bool {
 		self.people.good_csrf( signed_in , token )
 	}
@@ -324,6 +333,8 @@ impl Host {
 			address: settings.address.clone() ,
 			data_dir: settings.data_dir.clone() ,
 			link_lasts: settings.link_lasts ,
+			invite_lasts: settings.invite_lasts ,
+			limits: settings.people.clone() ,
 			has_backups: !settings.backups.to.is_empty() ,
 			pack: None ,
 		};
@@ -379,7 +390,6 @@ impl Host {
 			data_dir: settings.data_dir.clone() ,
 			space: space.clone() ,
 			piece: settings.piece_size ,
-			storage: settings.people.storage ,
 			uploads: settings.uploads ,
 		};
 		let attached = Attached::new( attached_settings , Arc::clone( &people ) ).unwrap();
@@ -424,9 +434,6 @@ impl Host {
 			door: Arc::clone( &door ) ,
 			note_size: settings.note_size ,
 			longest: settings.longest_job ,
-			storage: settings.people.storage ,
-			running: settings.people.running ,
-			queue: settings.people.queue ,
 			space: space.clone() ,
 		};
 		let jobs = Jobs::open(

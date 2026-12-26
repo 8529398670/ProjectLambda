@@ -5,8 +5,9 @@ use jiff::Timestamp;
 use serde::{ Deserialize , Serialize };
 
 use super::device::Device;
+use super::leaving::has_place;
 use super::restoring::end_all_of;
-use super::sessions::{ Entry , Way , end_session , still_signed_in };
+use super::sessions::{ Entry , Way , end_session , is_by_help , still_signed_in };
 use super::{ People , Person , find_owner , read_person };
 use crate::encryption::{ SecretHash , Uuid };
 use crate::json::Json;
@@ -33,6 +34,9 @@ pub( super ) struct Record {
 	/// The owner's signature, if it brings back somebody who has lost every way in.
 	#[ serde( default ) ]
 	restores: Option<String> ,
+	/// The person who made it to help this one, if it is not their own.
+	#[ serde( default ) ]
+	helper: Option<Uuid> ,
 }
 
 /// What a browser that can open docs gives along, so that the link does too.
@@ -51,6 +55,8 @@ pub( super ) struct For {
 	pub site: Option<Site> ,
 	/// As in [`Record`].
 	pub restores: Option<String> ,
+	/// As in [`Record`].
+	pub helper: Option<Uuid> ,
 }
 
 /// A new link, as it is shown to the person.
@@ -106,14 +112,20 @@ impl People {
 		site: Option<Site> ,
 	) -> Result<Link> {
 		let ( person , made_by ) = ( from.map( |from| from.person ) , from.map( |from| from.session ) );
-		self.make_link( For { person , made_by , docs , site , restores: None } )
+		self.make_link( For { person , made_by , docs , site , restores: None , helper: None } )
 	}
 
 	/// A link that no session made, for someone who is only in a test.
 	#[ cfg( test ) ]
 	pub( super ) fn link_for( &self , person: Uuid ) -> Link {
-		let who =
-			For { person: Some( person ) , made_by: None , docs: None , site: None , restores: None };
+		let who = For {
+			person: Some( person ) ,
+			made_by: None ,
+			docs: None ,
+			site: None ,
+			restores: None ,
+			helper: None ,
+		};
 		self.make_link( who ).unwrap()
 	}
 
@@ -129,7 +141,7 @@ impl People {
 		who: For ,
 		lasts: Duration ,
 	) -> Result<( Uuid , Link )> {
-		let For { person , made_by , docs , site , restores } = who;
+		let For { person , made_by , docs , site , restores , helper } = who;
 		let credential = match &docs {
 			Some( docs ) => Credential::with_id( HOST_SCOPE , docs.id ) ,
 			None => Credential::new( HOST_SCOPE ) ,
@@ -139,7 +151,8 @@ impl People {
 		let ends = Timestamp::from_second( ( now + lasts ).as_second() )?;
 		let start = site.as_ref().map_or( &self.settings.address , |site| &site.address ).clone();
 		let hash = credential.hash();
-		let record = Record { person , made_by , hash , ends , used: false , site , sealed , restores };
+		let used = false;
+		let record = Record { person , made_by , hash , ends , used , site , sealed , restores , helper };
 		if let Some( session ) = made_by {
 			still_signed_in( tx , session )?;
 		}
@@ -170,7 +183,16 @@ impl People {
 		let works = |found: &Record| {
 			credential.matches( &found.hash ) && !found.used && ( self.now )() < found.ends
 		};
-		Ok( found.filter( works ).ok_or_else( bad_link )? )
+		let found = found.filter( works ).ok_or_else( bad_link )?;
+		if let Some( id ) = found.person {
+			// Whoever made it can have lost the right to since then.
+			let is_helped =
+				found.helper.map( |helper| self.may_help( tx , helper , id ) ).transpose()?;
+			if is_helped == Some( false ) || !has_place( tx , id , &read_person( tx , id )? )? {
+				return Err( bad_link().into() );
+			}
+		}
+		Ok( found )
 	}
 
 	/// Says what a link would do, and uses nothing up.
@@ -254,7 +276,9 @@ impl People {
 			if restores.is_some() {
 				end_all_of( tx , id )?;
 			}
-			let entry = Entry { device: device.cloned() , ..Entry::new( id , call ) };
+			let by_help = found.helper.is_some()
+				|| found.made_by.map_or( Ok( false ) , |session| is_by_help( tx , session ) )?;
+			let entry = Entry { device: device.cloned() , by_help , ..Entry::new( id , call ) };
 			let made = self.new_session( tx , entry )?;
 			#[ cfg( feature = "portal" ) ]
 			crate::portal::signed_in( tx , credential.id , made.0 )?;
@@ -289,6 +313,11 @@ pub( super ) fn end_links_of( tx: &WriteTx , session: Uuid ) -> Result<()> {
 /// any more.
 pub( super ) fn end_links_with_docs( tx: &WriteTx , person: Uuid ) -> Result<()> {
 	end_links( tx , |link| link.sealed.is_some() && link.person == Some( person ) )
+}
+
+/// Ends every link that signs a person in.
+pub( super ) fn end_links_for( tx: &WriteTx , person: Uuid ) -> Result<()> {
+	end_links( tx , |link| link.person == Some( person ) )
 }
 
 /// Ends the links for some addresses.

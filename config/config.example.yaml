@@ -60,10 +60,13 @@ people:                     # what the running lambdas of one person get togethe
   cpu: 2
   running: 10               # the most calls that run at once
   queue: 1000               # the most calls that wait
-  storage: 2GB              # the most that the files of one person can have
+  storage: 2GB              # the most that one person can keep: docs, files, old copies and jobs
+  requests: 600             # the most requests that the pages of one person can send in a minute
 signing_in:
   tries: 60                 # how often one visitor address can try a sign-in link in a minute
   link_lasts: 30m           # how long a sign-in link works
+invites:
+  last: 7d                  # how long an invite works, if its maker picks nothing else
 sizes:
   doc: 1MB                  # the largest doc
   call: 6MB                 # the largest request, and the largest answer of a lambda

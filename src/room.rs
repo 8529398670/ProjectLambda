@@ -2,9 +2,10 @@
 //! than it has, so a request that would need more is refused instead.
 
 use std::any::Any;
+use std::collections::HashMap;
 use std::fmt;
 use std::sync::atomic::{ AtomicUsize , Ordering };
-use std::sync::{ Arc , Condvar , Mutex , MutexGuard , PoisonError };
+use std::sync::{ Arc , Condvar , LazyLock , Mutex , MutexGuard , PoisonError };
 use std::time::Duration;
 
 /// Who the memory is for. Each has a share of its own, so that strangers cannot take what
@@ -38,13 +39,37 @@ impl Share {
 }
 
 /// How much of [`Share::Known`] the requests of one browser, or of all lambdas, take together, so
-/// that something is left for the others. One request of the largest size fits.
+/// that something is left for the others. One request of the largest size fits. All browsers of a
+/// person together have twice that.
 #[ derive( Clone , Debug , Default ) ]
-pub struct Part( Arc<AtomicUsize> );
+pub struct Part( Arc<AtomicUsize> , Option<Arc<AtomicUsize>> );
 
 impl Part {
 	/// In bytes.
 	pub const MOST: usize = 62 * 1000 * 1000;
+
+	/// The part of one browser, inside this one of a person.
+	#[ must_use ]
+	pub fn below( &self ) -> Self {
+		Self( Arc::default() , Some( Arc::clone( &self.0 ) ) )
+	}
+
+	fn take( &self , bytes: usize ) -> bool {
+		if !take_from( &self.0 , Self::MOST , bytes ) {
+			return false;
+		}
+		let fits = self.1.as_ref().is_none_or( |above| take_from( above , 2 * Self::MOST , bytes ) );
+		if !fits {
+			self.0.fetch_sub( bytes , Ordering::Relaxed );
+		}
+		fits
+	}
+
+	fn give_back( &self , bytes: usize ) {
+		for used in [ Some( &self.0 ) , self.1.as_ref() ].into_iter().flatten() {
+			used.fetch_sub( bytes , Ordering::Relaxed );
+		}
+	}
 
 	/// Whether something uses it besides this one.
 	#[ must_use ]
@@ -58,7 +83,16 @@ impl Part {
 pub struct Held {
 	share: Share ,
 	part: Option<Part> ,
+	/// Whose answer it is, once that counts.
+	whose: Option<Asker> ,
 	bytes: usize ,
+}
+
+/// What the answers of each person take that are not sent yet, in bytes.
+static UNREAD: LazyLock<Mutex<HashMap<Asker , usize>>> = LazyLock::new( Mutex::default );
+
+fn unread() -> MutexGuard<'static , HashMap<Asker , usize>> {
+	UNREAD.lock().unwrap_or_else( PoisonError::into_inner )
 }
 
 impl Held {
@@ -70,22 +104,38 @@ impl Held {
 	/// The part is counted too, if there is one.
 	#[ must_use ]
 	pub fn within( share: Share , part: Option<Part> ) -> Self {
-		Self { share , part , bytes: 0 }
+		Self { share , part , whose: None , bytes: 0 }
+	}
+
+	/// Counts it for a person until it goes. There is no room if they have more than a quarter of
+	/// the share already and only a quarter is left for the others.
+	#[ must_use ]
+	pub( crate ) fn count_for( &mut self , asker: Asker ) -> bool {
+		let ( most , used ) = ( self.share.most() , self.share.used().load( Ordering::Relaxed ) );
+		let mut all = unread();
+		let own = all.get( &asker ).copied().unwrap_or_default() + self.bytes;
+		if own > most / 4 && used > most / 4 * 3 {
+			return false;
+		}
+		if self.whose.is_none() && self.bytes > 0 {
+			all.insert( asker , own );
+			self.whose = Some( asker );
+		}
+		true
 	}
 
 	/// Takes some more, or says that there is not enough left.
 	#[ must_use ]
 	pub fn grow( &mut self , bytes: usize ) -> bool {
-		if let Some( Part( used ) ) = &self.part
-			&& !take_from( used , Part::MOST , bytes )
-		{
+		if self.part.as_ref().is_some_and( |part| !part.take( bytes ) ) {
 			return false;
 		}
 		let fits = take_from( self.share.used() , self.share.most() , bytes );
 		if fits {
 			self.bytes += bytes;
-		} else if let Some( Part( used ) ) = &self.part {
-			used.fetch_sub( bytes , Ordering::Relaxed );
+			self.count_more( bytes );
+		} else if let Some( part ) = &self.part {
+			part.give_back( bytes );
 		}
 		fits
 	}
@@ -95,8 +145,17 @@ impl Held {
 		let bytes = bytes.min( self.bytes );
 		self.bytes -= bytes;
 		self.share.used().fetch_sub( bytes , Ordering::Relaxed );
-		if let Some( Part( used ) ) = &self.part {
-			used.fetch_sub( bytes , Ordering::Relaxed );
+		if let Some( asker ) = self.whose {
+			let mut all = unread();
+			let left = all.get( &asker ).copied().unwrap_or_default().saturating_sub( bytes );
+			if left == 0 {
+				all.remove( &asker );
+			} else {
+				all.insert( asker , left );
+			}
+		}
+		if let Some( part ) = &self.part {
+			part.give_back( bytes );
 		}
 	}
 
@@ -104,7 +163,16 @@ impl Held {
 	pub fn join( &mut self , mut other: Self ) {
 		assert_eq!( self.share , other.share , "each share is counted on its own" );
 		assert!( self.part.is_none() && other.part.is_none() , "so is each part" );
-		self.bytes += std::mem::take( &mut other.bytes );
+		assert!( other.whose.is_none() , "an answer is whole before it counts for somebody" );
+		let more = std::mem::take( &mut other.bytes );
+		self.bytes += more;
+		self.count_more( more );
+	}
+
+	fn count_more( &self , bytes: usize ) {
+		if let Some( asker ) = self.whose {
+			*unread().entry( asker ).or_default() += bytes;
+		}
 	}
 }
 
@@ -141,8 +209,8 @@ impl fmt::Debug for Seat {
 	}
 }
 
-/// The page that something is for.
-#[ derive( Clone , Copy , Debug , PartialEq , Eq ) ]
+/// The account that something is for.
+#[ derive( Clone , Copy , Debug , PartialEq , Eq , Hash ) ]
 pub struct Asker( pub( crate ) usize );
 
 impl Asker {
@@ -151,7 +219,7 @@ impl Asker {
 }
 
 /// Lets only a few do something at once, because it takes memory that cannot be counted well
-/// before. The others wait, and the pages take turns: one that asks for a lot is only in its own
+/// before. The others wait, and the people take turns: one that asks for a lot is only in their own
 /// way.
 #[ derive( Debug ) ]
 pub struct Turns {
@@ -346,7 +414,6 @@ impl AsRef<[ u8 ]> for HeldBytes {
 mod tests {
 	use super::*;
 	use crate::json::VALUES_TAKE;
-	use crate::keys::Ending;
 
 	#[ test ]
 	fn no_more_than_there_is() {
@@ -383,8 +450,7 @@ mod tests {
 	fn only_a_few_at_once() {
 		let turns = Turns::new( 1 );
 		let ( short , long ) = ( Duration::from_millis( 50 ) , Duration::from_secs( 20 ) );
-		let ( one , other ) = ( Ending::default() , Ending::default() );
-		let ( one , other ) = ( one.asker() , other.asker() );
+		let ( one , other ) = ( Asker( 1 ) , Asker( 2 ) );
 		let first = turns.take( one , short ).unwrap();
 		assert_eq!( turns.take( one , short ).unwrap_err() , NoTurn::TooLate );
 		let was_there = AtomicUsize::new( 0 );
@@ -405,17 +471,14 @@ mod tests {
 	}
 
 	#[ test ]
-	fn pages_take_turns() {
+	fn people_take_turns() {
 		let turns = Turns::new( 1 ).with_most( 4 );
-		let ( greedy , other ) = ( Ending::default() , Ending::default() );
-		// A lambda that the page called counts as the page.
-		let ( below , greedy , other ) = ( greedy.below().asker() , greedy.asker() , other.asker() );
-		assert_eq!( below , greedy );
+		let ( greedy , other ) = ( Asker( 1 ) , Asker( 2 ) );
 		let long = Duration::from_secs( 20 );
 		let first = turns.take( greedy , long ).unwrap();
 		let order = Mutex::new( Vec::new() );
 		std::thread::scope( |scope| {
-			for ( at , asker ) in [ greedy , below , greedy , other ].into_iter().enumerate() {
+			for ( at , asker ) in [ greedy , greedy , greedy , other ].into_iter().enumerate() {
 				let ( turns , order ) = ( &turns , &order );
 				scope.spawn( move || {
 					let _turn = turns.take( asker , long ).unwrap();
@@ -428,7 +491,7 @@ mod tests {
 			assert_eq!( turns.take( greedy , long ).unwrap_err() , NoTurn::TooMany );
 			drop( first );
 		} );
-		// The other page came last and had to wait for one at most.
+		// The other person came last and had to wait for one at most.
 		let order = order.into_inner().unwrap();
 		assert!( order[ ..2 ].contains( &3 ) , "{order:?}" );
 		turns.close();
@@ -459,6 +522,32 @@ mod tests {
 			}
 		}
 		assert_eq!( order , [ a , b , c , a , b , c , a , b , c ] );
+	}
+
+	/// Whoever reads slowly cannot take the last quarter from the others.
+	#[ test ]
+	fn answers_leave_some_for_the_others() {
+		// This share is not used by the tests beside it.
+		let ( share , quarter ) = ( Share::Files , Share::Files.most() / 4 );
+		let ( slow , other ) = ( Asker( 11 ) , Asker( 12 ) );
+		let answer = |bytes: usize| {
+			let mut held = Held::of( share );
+			assert!( held.grow( bytes ) );
+			held
+		};
+		let mut first = answer( quarter * 2 );
+		assert!( first.count_for( slow ) , "nobody else has anything" );
+		let mut second = answer( quarter + quarter / 4 );
+		assert!( !second.count_for( slow ) );
+		assert!( !second.count_for( other ) , "it is more than a quarter too" );
+		drop( second );
+		let mut small = answer( quarter + quarter / 8 - quarter / 4 );
+		assert!( small.count_for( other ) );
+		drop( first );
+		assert!( !unread().contains_key( &slow ) );
+		assert!( small.grow( 10 ) );
+		drop( small );
+		assert!( !unread().contains_key( &other ) );
 	}
 
 	#[ test ]

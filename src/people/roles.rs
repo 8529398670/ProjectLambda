@@ -64,7 +64,6 @@ impl Role {
 	}
 
 	/// Whether it may invite, change, help and remove people with another role.
-	#[ cfg_attr( not( test ) , expect( dead_code , reason = "nobody can be managed yet" ) ) ]
 	pub fn may_manage( self , other: Self ) -> bool {
 		self == Self::Owner || ( self >= Self::Admin && other < self )
 	}

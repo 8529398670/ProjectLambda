@@ -9,7 +9,7 @@ use std::time::{ Duration , Instant };
 
 use jiff::Timestamp;
 
-use super::{ Ask , Given , Load , NoSandbox , Room , Sandboxes , State , What };
+use super::{ Ask , Given , Load , NoSandbox , Room , Sandboxes , State , What , has_room };
 use crate::encryption::Uuid;
 use crate::room::Place;
 
@@ -113,7 +113,8 @@ impl Sandboxes {
 			let load = Load { running: 1 , memory: waiting.memory , cpu: waiting.cpu };
 			// Everything in the reserve then waits for this one, directly or not.
 			let is_free = state.reserve.iter().all( |( own , _ )| above.path.contains( own ) );
-			let may = waiting.ask.is_owner || self.has_room( state , place.asker , load );
+			let may =
+				waiting.ask.is_owner || has_room( state , place.asker , &waiting.limits , load );
 			let order = ( above.since , place.own );
 			if is_free && may && first.as_ref().is_none_or( |( other , .. )| order < *other ) {
 				first = Some( ( order , place , waiting.memory ) );

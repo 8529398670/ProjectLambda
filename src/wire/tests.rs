@@ -46,6 +46,14 @@ impl Callers for Fake {
 		Ok( () )
 	}
 
+	fn take_request( &self , _: &Reach ) -> anyhow::Result<Option<std::time::Duration>> {
+		Ok( None )
+	}
+
+	fn take_shell_request( &self , _: &crate::wire::SignedIn ) -> Option<std::time::Duration> {
+		None
+	}
+
 	fn good_csrf( &self , _: &SignedIn , token: &str ) -> bool {
 		token == "good"
 	}

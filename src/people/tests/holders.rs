@@ -432,7 +432,7 @@ fn only_the_owner_has_an_owner_key() {
 	let mut owner = Owner::set_up( &host );
 	let other = Uuid::random();
 	let alex = Person { name: "Alex".to_owned() , setup_done: true , ..Person::default() };
-	host.people.database.update( |tx| tx.put( PEOPLE , other.as_bytes() , &alex ) ).unwrap();
+	host.put_person( other , &alex );
 	let made = host.people.link_for( other );
 	let mut browser = Browser::default();
 	browser.send( &host , "links.use" , &json!( { "link": secret_of( &made.address ) } ) ).unwrap();

@@ -64,6 +64,7 @@ impl People {
 				docs ,
 				site: None ,
 				restores ,
+				helper: None ,
 			};
 			self.write_link( tx , who , lasts )
 		} )?;

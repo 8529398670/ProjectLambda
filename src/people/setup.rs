@@ -9,7 +9,7 @@ use super::{ Account , Along , People , Person , ROLE_OWNER , read_person };
 use crate::backup::keys;
 use crate::encryption::Uuid;
 use crate::owner::Change;
-use crate::store::{ ACCOUNTS , INSTANCES , LINKS , PEOPLE , SESSIONS , Tx };
+use crate::store::{ ACCOUNTS , GONE_ACCOUNTS , INSTANCES , LINKS , PEOPLE , SESSIONS , Tx };
 use crate::wire::{ Callers as _ , Failure };
 
 impl People {
@@ -42,14 +42,8 @@ impl People {
 			tx.put( PEOPLE , owner.as_bytes() , &person )?;
 			let record = Record::new( instance.short_name() );
 			tx.put( INSTANCES , instance.id.as_bytes() , &record )?;
-			let account = Account {
-				person: owner ,
-				instance: instance.id ,
-				name: name.to_owned() ,
-				role: ROLE_OWNER.to_owned() ,
-				public: None ,
-				made: None ,
-			};
+			let account =
+				Account::new( owner , instance.id , name.to_owned() , ROLE_OWNER.to_owned() );
 			tx.put( ACCOUNTS , account_id.as_bytes() , &account )?;
 			keys::ask( tx )?;
 			change.map_or( Ok( () ) , |change| save_list( tx , owner , None , change , None ) )
@@ -97,6 +91,9 @@ impl People {
 				tx.put( INSTANCES , instance.id.as_bytes() , &record )?;
 				for ( id , account ) in &along.accounts {
 					tx.put( ACCOUNTS , id.as_bytes() , account )?;
+				}
+				for ( id , gone ) in &along.gone {
+					tx.put( GONE_ACCOUNTS , id.as_bytes() , gone )?;
 				}
 				for ( id , name ) in &along.others {
 					let person =

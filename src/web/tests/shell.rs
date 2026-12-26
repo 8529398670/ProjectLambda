@@ -5,7 +5,9 @@ use std::collections::BTreeSet;
 use regex::Regex;
 
 use crate::language;
+use crate::web::headers::{ PathKind , kind_of };
 use crate::web::{ Files , OWN_FILES };
+use crate::wire::Site;
 
 fn read( name: &str ) -> &'static str {
 	let ( _ , body ) = OWN_FILES.iter().find( |( found , _ )| *found == name ).expect( name );
@@ -64,6 +66,11 @@ fn the_shell_fits_together() {
 		assert_eq!( sends , want , "{name} and the connection" );
 		assert!( !script.contains( "/_host/api" ) , "{name} sends without sealing" );
 	}
+	// The host gives the shell's page at the address of each screen.
+	let site = Site::main( String::new() );
+	for path in all( r#""(/_host/[a-z]+)": \(\) =>"# , read( "shell/js/manage.js" ) ) {
+		assert!( matches!( kind_of( &path , &site ) , PathKind::ShellPage ) , "no page at {path}" );
+	}
 	// The pieces are in pages too, so they name their words without the part in front.
 	let pieces = read( "lib/pieces.js" );
 	used.extend(
@@ -90,6 +97,8 @@ fn the_shell_fits_together() {
 		"alerts.test" ,
 		"app_keys.read" ,
 		"app_keys.save" ,
+		"app_rights.list" ,
+		"app_rights.save" ,
 		"apps.all" ,
 		"apps.go_back" ,
 		"apps.list" ,
@@ -97,6 +106,7 @@ fn the_shell_fits_together() {
 		"apps.remove" ,
 		"apps.save" ,
 		"attention.list" ,
+		"attention.mine" ,
 		"attention.put_off" ,
 		"backups.list" ,
 		"backups.start" ,
@@ -166,10 +176,16 @@ fn the_shell_fits_together() {
 		"imports.take_over" ,
 		"imports.waiting" ,
 		"instances.all" ,
+		"instances.limits" ,
 		"instances.make" ,
 		"instances.remove" ,
 		"instances.rename" ,
+		"instances.set_limits" ,
+		"invites.accept" ,
+		"invites.cancel" ,
+		"invites.extend" ,
 		"invites.join" ,
+		"invites.list" ,
 		"invites.look" ,
 		"invites.make" ,
 		"invites.waiting" ,
@@ -194,6 +210,17 @@ fn the_shell_fits_together() {
 		"logs.times" ,
 		"logs.write" ,
 		"look.save" ,
+		"members.end_device" ,
+		"members.hand_over" ,
+		"members.left" ,
+		"members.list" ,
+		"members.look" ,
+		"members.make_link" ,
+		"members.places" ,
+		"members.remove" ,
+		"members.set_end" ,
+		"members.set_limits" ,
+		"members.set_role" ,
 		"owner.publish" ,
 		"owner.read" ,
 		"owner.save" ,
@@ -214,6 +241,7 @@ fn the_shell_fits_together() {
 		"page.undo" ,
 		"passes.use" ,
 		"people.me" ,
+		"person.read_help" ,
 		"person.vouch" ,
 		"releases.build" ,
 		"releases.follow" ,

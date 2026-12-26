@@ -83,13 +83,22 @@ impl Setup {
 			address: "https://lambda.example.com".to_owned() ,
 			data_dir: data_dir.clone() ,
 			link_lasts: Duration::from_secs( 60 ) ,
+			invite_lasts: std::time::Duration::from_secs( 7 * 24 * 60 * 60 ) ,
+			limits: Default::default() ,
 			has_backups: false ,
 			pack: None ,
 		};
 		let people = Arc::new( People::open( people_settings , database , keys ).unwrap() );
 		let pretend = Arc::new( Pretend::default() );
 		let runner: Arc<dyn Runner> = pretend.clone();
-		let limits = PeopleLimits { memory: 4 * GB , cpu: 4 , running: 4 , queue: 4 , storage: GB };
+		let limits = PeopleLimits {
+			memory: 4 * GB ,
+			cpu: 4 ,
+			running: 4 ,
+			queue: 4 ,
+			storage: GB ,
+			requests: 600 ,
+		};
 		let settings =
 			crate::config::Sandboxes { memory: 4 * GB , nested_memory: 0 , ..sandboxes() };
 		let shared = Arc::clone( &runner );

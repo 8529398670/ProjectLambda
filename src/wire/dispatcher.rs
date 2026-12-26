@@ -153,7 +153,15 @@ impl Dispatcher {
 		// A verb that failed gives no cookie.
 		let set_cookie = call.set_cookie.filter( |_| outcome.is_ok() );
 		let beside = call.gives_beside.filter( |_| outcome.is_ok() );
-		let held = call.held.into_inner().unwrap_or_else( PoisonError::into_inner );
+		let mut held = call.held.into_inner().unwrap_or_else( PoisonError::into_inner );
+		let mut outcome = outcome;
+		// What a change answers is small, and it has happened already.
+		if let Caller::Page( reach ) = &call.caller
+			&& !found.verb.changes
+			&& !held.count_for( reach.asker() )
+		{
+			outcome = Err( Failure::no_room() );
+		}
 		let is_job = call.is_job;
 		Envelope { request_id: id , outcome , set_cookie , held: Some( held ) , beside , is_job }
 	}
@@ -234,6 +242,13 @@ impl Dispatcher {
 			if !matches!( kind , Kind::Page | Kind::Lambda ) || !verb.is_for( kind ) {
 				return Err( Failure::not_allowed( "This key cannot use that verb." ) );
 			}
+			// What lambdas ask for is limited by how many of them run.
+			if let Caller::Page( reach ) = &caller {
+				let wait = self.callers.take_request( reach );
+				if let Some( wait ) = wait.map_err( |error| as_failure( id , error ) )? {
+					return Err( Failure::too_many_requests( wait ) );
+				}
+			}
 			if let Caller::Page( reach ) | Caller::Lambda( reach ) = &caller {
 				let checked = self.callers.check_role( reach , verb.name , verb.changes );
 				checked.map_err( |error| as_failure( id , error ) )?;
@@ -272,6 +287,9 @@ impl Dispatcher {
 		let Some( signed_in ) = found else {
 			return Err( if set_up { Failure::not_signed_in() } else { Failure::not_set_up() } );
 		};
+		if let Some( wait ) = self.callers.take_shell_request( &signed_in ) {
+			return Err( Failure::too_many_requests( wait ) );
+		}
 		if verb.changes && !self.callers.good_csrf( &signed_in , &request.csrf ) {
 			return Err( Failure::bad_csrf() );
 		}

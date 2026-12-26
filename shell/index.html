@@ -65,6 +65,10 @@
 	<script src="/_host/shell/js/backups.js" defer></script>
 	<script src="/_host/shell/js/activity.js" defer></script>
 	<script src="/_host/shell/js/look.js" defer></script>
+	<script src="/_host/shell/js/people.js" defer></script>
+	<script src="/_host/shell/js/invites.js" defer></script>
+	<script src="/_host/shell/js/person.js" defer></script>
+	<script src="/_host/shell/js/notices.js" defer></script>
 	<script src="/_host/shell/js/instances.js" defer></script>
 	<script src="/_host/shell/js/trash.js" defer></script>
 	<script src="/_host/shell/js/shortcuts.js" defer></script>
@@ -99,6 +103,8 @@
 			</div>
 		</host-menu>
 	</header>
+	<!-- What concerns the person who is signed in. js/notices.js fills it. -->
+	<div id="notices" class="shell-notices" role="status" hidden></div>
 
 	<main id="main" class="shell-main" tabindex="-1">
 		<div id="crypt-problem" class="alert alert-warning" role="alert" hidden></div>
@@ -151,6 +157,11 @@
 				<div class="shell-mark"><i class="bi bi-person-plus" aria-hidden="true"></i></div>
 				<h1 id="join-heading" class="h4"></h1>
 				<p id="join-body"></p>
+				<p id="join-there" class="alert alert-info" hidden></p>
+				<div id="join-own" hidden>
+					<button id="join-with" type="button" class="btn btn-primary w-100 mb-3"></button>
+					<p data-i18n="join.or"></p>
+				</div>
 				<p id="join-switch" class="alert alert-warning" hidden></p>
 				<form id="join-form" autocomplete="off">
 					<host-field>
@@ -365,6 +376,7 @@
 				<a href="/_host/apps" data-i18n="apps.heading"></a>
 				<a href="/_host/collections" data-i18n="collections.heading"></a>
 				<a href="/_host/instances" data-i18n="instances.heading"></a>
+				<a href="/_host/people" data-i18n="people.heading"></a>
 				<a href="/_host/repos" data-i18n="repos.heading"></a>
 				<a href="/_host/logs" data-i18n="logs.heading"></a>
 				<a href="/_host/jobs" data-i18n="jobs.heading"></a>

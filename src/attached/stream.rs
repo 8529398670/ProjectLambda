@@ -119,9 +119,8 @@ impl FileWriter {
 		drop( self.reach.ending.hold().ok_or_else( Failure::key_expired )? );
 		let size = self.record.size + self.buffer.len() as u64;
 		if let Some( room ) = self.room.filter( |room| size > *room ) {
-			return Err( Failure::storage_full( self.attached.settings.storage )
-				.with( "left" , room )
-				.into() );
+			let failure = self.attached.no_room( self.reach.account )?;
+			return Err( failure.with( "left" , room ).into() );
 		}
 		self.attached.check_room( self.buffer.len() as u64 )?;
 		let number = self.record.size / self.record.piece;

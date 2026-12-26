@@ -111,7 +111,7 @@ fn only_ones_own_devices() {
 	let mut owner = Owner::set_up( &host );
 	let other = Uuid::random();
 	let alex = Person { name: "Alex".to_owned() , setup_done: true , ..Person::default() };
-	host.people.database.update( |tx| tx.put( PEOPLE , other.as_bytes() , &alex ) ).unwrap();
+	host.put_person( other , &alex );
 	let made = host.people.link_for( other );
 	let mut browser = Browser::default();
 	browser.send( &host , "links.use" , &json!( { "link": secret_of( &made.address ) } ) ).unwrap();
@@ -254,6 +254,7 @@ fn new_keys_are_due_when_an_app_browser_is_put_out() {
 			holder: None ,
 			parent: None ,
 			last: Last::default() ,
+			by_help: false ,
 		};
 		host.people.database.update( |tx| host.people.new_session( tx , entry ) ).unwrap().0
 	};

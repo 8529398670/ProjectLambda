@@ -25,7 +25,9 @@ use crate::jobs::Follower;
 use crate::json::Json;
 use crate::log;
 use crate::room::{ Held , HeldBytes , Part , Seat , Share };
-use crate::wire::{ Beside , Came , Dispatcher , Envelope , Failure , Input , Sent , Site , not_read };
+use crate::wire::{
+	Beside , Came , Dispatcher , Envelope , Failure , Input , Sent , SignedIn , Site , not_read ,
+};
 use memory::{ Memory , State };
 
 /// The first byte of what opens a connection, which names this way of doing it.
@@ -81,7 +83,7 @@ pub enum Answer {
 		/// The memory that the body takes.
 		held: Option<Held> ,
 		/// A piece of a file, sealed for the shell already.
-		piece: Option<HeldBytes> ,
+		piece: Option<Box<HeldBytes>> ,
 		/// What comes after it.
 		events: Option<Events> ,
 	} ,
@@ -149,7 +151,7 @@ impl Connections {
 	}
 
 	/// How big the request in a message can be, and from which share its memory comes. That is
-	/// decided before the message is read, and `start` is how it begins. The session is there if
+	/// decided before the message is read, and `start` is how it begins. Who it is is there if
 	/// the share is that of someone known. There is no answer for a connection that ended.
 	#[ must_use ]
 	pub fn size_for(
@@ -157,21 +159,23 @@ impl Connections {
 		start: &[ u8 ] ,
 		cookie: &str ,
 		site: &Site ,
-	) -> Option<( u64 , Share , Option<Uuid> )> {
+	) -> Option<( u64 , Share , Option<SignedIn> )> {
 		let id = Uuid::from_slice( start.get( ..16 )? ).ok()?;
 		let session = match self.memory.find( id , Instant::now() )?.1 {
 			// Whoever kept a connection of a device that was removed gets no more than strangers.
-			State::Open( session ) => session.filter( |_| self.session_by( cookie , site ) == session ) ,
+			State::Open( session ) => {
+				self.signed_in_by( cookie , site ).filter( |found| Some( found.session ) == session )
+			}
 			// It can bring a request along, of whoever has this cookie.
-			State::New => self.session_by( cookie , site ) ,
+			State::New => self.signed_in_by( cookie , site ) ,
 			State::Opening | State::Closed => return None ,
 		};
 		let is_known = session.is_some();
 		Some( ( self.size_of( is_known ) , share_of( is_known ) , session ) )
 	}
 
-	fn session_by( &self , cookie: &str , site: &Site ) -> Option<Uuid> {
-		self.dispatcher.callers().by_cookie( cookie , site ).ok()?.map( |found| found.session )
+	fn signed_in_by( &self , cookie: &str , site: &Site ) -> Option<SignedIn> {
+		self.dispatcher.callers().by_cookie( cookie , site ).ok()?
 	}
 
 	fn size_of( &self , is_known: bool ) -> u64 {
@@ -233,7 +237,7 @@ impl Connections {
 		let body = seal_message( &keys.to_shell , Way::ToShell , id , number , body.as_bytes() );
 		let ( mut piece , mut events ) = ( None , None );
 		match envelope.beside {
-			Some( Beside::Piece( given ) ) => piece = Some( given ) ,
+			Some( Beside::Piece( given ) ) => piece = Some( Box::new( given ) ) ,
 			Some( Beside::Follow( follower ) ) => {
 				events =
 					Some( Events { follower , keys , connection: id , message: number , last: 0 } );
@@ -275,7 +279,7 @@ impl Connections {
 		let started = Instant::now();
 		let ( mut code , mut set_cookie , mut held ) = ( "-".to_owned() , None , None );
 		let mut beside = None;
-		let share = share_of( self.session_by( &outside.cookie , &outside.site ).is_some() );
+		let share = share_of( self.signed_in_by( &outside.cookie , &outside.site ).is_some() );
 		let mut request_id = Uuid::random();
 		let outcome = read_opening( request , Held::within( share , outside.part.clone() ) ).and_then(
 			|opening| {

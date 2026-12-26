@@ -43,6 +43,8 @@ impl Host {
 			address: HOME.to_owned() ,
 			data_dir: data_dir.clone() ,
 			link_lasts: Duration::from_secs( 60 ) ,
+			invite_lasts: std::time::Duration::from_secs( 7 * 24 * 60 * 60 ) ,
+			limits: Default::default() ,
 			has_backups: false ,
 			pack: None ,
 		};
@@ -257,6 +259,8 @@ fn an_app_needs_an_instance() {
 		address: HOME.to_owned() ,
 		data_dir: folder.path().to_owned() ,
 		link_lasts: Duration::from_secs( 60 ) ,
+		invite_lasts: std::time::Duration::from_secs( 7 * 24 * 60 * 60 ) ,
+		limits: Default::default() ,
 		has_backups: false ,
 		pack: None ,
 	};

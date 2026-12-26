@@ -2,8 +2,6 @@
 const InstanceList = {
 	HEADING: "instances.heading",
 
-	ROLES: [ "owner" , "instance-admin" , "admin" , "user" , "viewer" ],
-
 	async show() {
 		const [ { items } , { items: accounts } ] = await Promise.all( [ Transport.send( "instances.all" ) , Transport.send( "accounts.list" ) ] );
 		const rows = items.map( ( one ) => {
@@ -34,7 +32,7 @@ const InstanceList = {
 	},
 
 	roles( value ) {
-		return Build.select( this.ROLES.map( ( role ) => [ role , Text.get( `roles.${role.replace( "-" , "_" )}` ) ] ) , value );
+		return Build.select( PeopleList.ROLES.map( ( role ) => [ role , PeopleList.roleName( role ) ] ) , value );
 	},
 
 	async one( one , own , canRemove ) {
@@ -49,7 +47,7 @@ const InstanceList = {
 			await this.makeAccount( one.id , called.value , role.value );
 			Manage.leave( Text.get( "instances.account_made" ) );
 		},
-			Build.rows( own.map( ( account ) => Build.row( { icon: "person" , name: account.name , details: [ Text.get( `roles.${account.role.replace( "-" , "_" )}` ) ] } ) ) , Text.get( "instances.no_account" ) ),
+			Build.rows( own.map( ( account ) => Build.row( { icon: "person" , name: account.name , details: [ PeopleList.roleName( account.role ) ] } ) ) , Text.get( "instances.no_account" ) ),
 			Build.line( Text.get( "instances.accounts_help" ) , "my-3" ),
 			Build.field( Text.get( "instances.account_name" ) , called ),
 			Build.field( Text.get( "instances.role" ) , role , Text.get( "instances.role_help" ) ),
@@ -60,7 +58,8 @@ const InstanceList = {
 			Manage.leave( Text.get( "instances.removed" ) );
 		} );
 		const said = Text.get( canRemove ? "instances.remove_help" : "instances.only_one" , { people: one.people , docs: one.docs } );
-		return [ one.name , rename , accounts , Build.card( Text.get( "instances.remove_heading" ) , Build.line( said , "" ) , remove && Build.buttons( remove ) ) ];
+		const people = Build.card( Text.get( "people.heading" ) , Build.line( Text.get( "people.body" ) , "" ) , Build.buttons( Build.button( Text.get( "people.link" ) , () => PeopleList.open( one.id ) ) ) );
+		return [ one.name , rename , people , accounts , Build.card( Text.get( "instances.remove_heading" ) , Build.line( said , "" ) , remove && Build.buttons( remove ) ) ];
 	},
 
 	add( instances , accounts ) {
@@ -102,15 +101,19 @@ const InstanceList = {
 		if ( !Owner.isOpen ) throw Keys.closed();
 	},
 
-	// makeAccount makes the keys of a new account here, because the host never sees them.
-	async makeAccount( instance , name , role ) {
+	makeAccount( instance , name , role ) {
+		return this.withKeys( ( keys ) => Transport.send( "accounts.make" , { name , instance , role , ...keys } ) );
+	},
+
+	// withKeys makes the keys of a new account here, because the host never sees them.
+	async withKeys( send ) {
 		await this.checkKeys();
 		const id = Transport.newId();
 		for ( let left = Owner.TRIES; left > 0; left-- ) {
 			await Owner.catchUp();
 			const keys = await Owner.account( id , Owner.version.list.key_number , Owner.secret );
 			try {
-				await Transport.send( "accounts.make" , { name , instance , role , ...keys } );
+				await send( keys );
 			} catch ( error ) {
 				// Another device made a newer owner key in the meantime.
 				if ( error.code !== "changed" ) throw error;

@@ -24,7 +24,7 @@ impl People {
 			changes ,
 			before_setup ,
 		};
-		let verbs: [ ( Verb , Do ); 28 ] = [
+		let verbs: [ ( Verb , Do ); 42 ] = [
 			( session( "accounts.last" , true , false ) , |people , call , input| {
 				people.note_account( call , input )?;
 				Ok( Json::Null )
@@ -52,7 +52,26 @@ impl People {
 			( anyone( "holders.sign_in" , true ) , |people , call , input| {
 				people.sign_in_with_holder( input , call )
 			} ) ,
+			( session( "instances.limits" , false , false ) , |people , call , input| {
+				people.show_limits( call , input )
+			} ) ,
+			( session( "instances.set_limits" , true , false ) , |people , call , input| {
+				people.save_limits( call , input )
+			} ) ,
+			( session( "invites.accept" , true , false ) , |people , call , input| {
+				people.accept( call , input )
+			} ) ,
+			( session( "invites.cancel" , true , false ) , |people , call , input| {
+				people.cancel_invite( call , input )?;
+				Ok( Json::Null )
+			} ) ,
+			( session( "invites.extend" , true , false ) , |people , call , input| {
+				people.extend_invite( call , input )
+			} ) ,
 			( anyone( "invites.join" , true ) , |people , call , input| people.join( call , input ) ) ,
+			( session( "invites.list" , false , false ) , |people , call , input| {
+				people.list_invites( call , input )
+			} ) ,
 			( anyone( "invites.look" , false ) , |people , call , input| {
 				people.look_at_invite( call , input )
 			} ) ,
@@ -70,6 +89,26 @@ impl People {
 			} ) ,
 			( session( "look.save" , true , false ) , |people , call , input| {
 				people.save_look( call , input )
+			} ) ,
+			( session( "members.end_device" , true , false ) , |people , call , input| {
+				people.end_device_of( call , input )?;
+				Ok( Json::Null )
+			} ) ,
+			( session( "members.list" , false , false ) , |people , call , input| {
+				people.list_members( call , input )
+			} ) ,
+			( session( "members.make_link" , true , false ) , |people , call , input| {
+				people.help_link( call , input )
+			} ) ,
+			( session( "members.places" , false , false ) , |people , call , _| people.managed( call ) ) ,
+			( session( "members.set_end" , true , false ) , |people , call , input| {
+				people.set_end( call , input )
+			} ) ,
+			( session( "members.set_limits" , true , false ) , |people , call , input| {
+				people.set_limits( call , input )
+			} ) ,
+			( session( "members.set_role" , true , false ) , |people , call , input| {
+				people.set_role( call , input )
 			} ) ,
 			( session( "owner.publish" , true , false ) , |people , call , input| {
 				people.check_owner( call )?;
@@ -93,6 +132,10 @@ impl People {
 				} ,
 				|people , call , _| people.me_in_instance( call ) ,
 			) ,
+			( session( "person.read_help" , true , false ) , |people , call , _| {
+				people.read_help( call )?;
+				Ok( Json::Null )
+			} ) ,
 			( session( "person.vouch" , true , false ) , |people , call , input| {
 				people.vouch( call.signed_in()? , input )?;
 				Ok( Json::Null )
@@ -137,6 +180,8 @@ impl People {
 				} else if [ "person.vouch" , "restores.make" ].contains( &verb.name ) {
 					people
 						.name_of_person( input.optional_text( "person" )?.unwrap_or_default() )?
+				} else if verb.name.starts_with( "members." ) {
+					people.name_of_account( input )?
 				} else if verb.name == "accounts.make" {
 					// Without one the verb itself says what is wrong.
 					input.optional_text( "name" )?.unwrap_or_default().to_owned()
@@ -163,10 +208,19 @@ impl People {
 }
 
 /// What goes in the activity log. Every new session is in it by itself.
-pub( crate ) const NOTED: [ &str; 9 ] = [
+pub( crate ) const NOTED: [ &str; 18 ] = [
 	"accounts.make" ,
 	"devices.end" ,
+	"instances.set_limits" ,
+	"invites.accept" ,
+	"invites.cancel" ,
+	"invites.extend" ,
 	"invites.make" ,
+	"members.end_device" ,
+	"members.make_link" ,
+	"members.set_end" ,
+	"members.set_limits" ,
+	"members.set_role" ,
 	"owner.save" ,
 	"person.vouch" ,
 	"restores.make" ,

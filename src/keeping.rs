@@ -342,6 +342,7 @@ impl Keeping {
 		self.sweep( clock.trusted );
 		if is_night {
 			self.thin( clock.trusted );
+			self.engine.host().people.count_anew();
 			self.shrink( SMALL );
 		}
 		Ok( () )
@@ -405,8 +406,15 @@ fn tidy_often( keeping: &Weak<Keeping> , gone: &Receiver<()> ) {
 		if let Some( keeping ) = keeping.upgrade() {
 			say( "tidying up" , keeping.tidy() );
 		}
-		if !matches!( gone.recv_timeout( HOUR ) , Err( RecvTimeoutError::Timeout ) ) {
-			return;
+		// End dates come at midnight, wherever a person is, and nobody waits an hour for that.
+		for _ in 0..60 {
+			if let Some( keeping ) = keeping.upgrade() {
+				let people = &keeping.engine.host().people;
+				say( "whose end date has come" , people.pause_those_over() );
+			}
+			if !matches!( gone.recv_timeout( HOUR / 60 ) , Err( RecvTimeoutError::Timeout ) ) {
+				return;
+			}
 		}
 	}
 }

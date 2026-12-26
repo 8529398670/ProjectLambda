@@ -3,6 +3,7 @@
 pub( crate ) mod check;
 mod copies;
 mod fields;
+mod handing;
 mod history;
 mod holder;
 mod past;
@@ -20,9 +21,10 @@ mod trash;
 mod undo;
 mod write;
 
-pub( crate ) use copies::size_of_copies;
+pub( crate ) use copies::{ size_of_copies , size_of_docs };
 #[ cfg( test ) ]
 pub( crate ) use fields::try_change;
+pub( crate ) use handing::{ Goes , Left , LeftIn };
 pub( crate ) use holder::{ FilesKeys , Holder };
 pub( crate ) use past::moment_of;
 pub( crate ) use permits::release;

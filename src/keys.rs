@@ -10,7 +10,6 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use jiff::{ SignedDuration , Timestamp };
 
 use crate::encryption::{ KEY_SIZE , SecretHash , Uuid , random };
-use crate::room::Asker;
 use crate::wire::Reach;
 
 /// The scope of a link or a session. A key has the UUID of its instance there.
@@ -145,11 +144,6 @@ impl Ending {
 		Arc::ptr_eq( &self.own , &other.own )
 	}
 
-	/// The page that it belongs to. That is only right as long as one of its endings is kept.
-	pub( crate ) fn asker( &self ) -> Asker {
-		Asker( Arc::as_ptr( self.above.last().unwrap_or( &self.own ) ).addr() )
-	}
-
 	/// Whether anything besides the one who asks still goes by it.
 	fn is_used( &self ) -> bool {
 		Arc::strong_count( &self.own ) > 1
@@ -198,6 +192,16 @@ impl CallKeys {
 			&& credential.scope == key.reach.instance.to_string()
 			&& from.is_none_or( |from| from == key.sandbox );
 		good.then( || Arc::clone( &key.reach ) )
+	}
+
+	/// Ends the calls that are meant. What they are saving is saved first.
+	pub fn end( &self , is_meant: impl Fn( &Reach ) -> bool ) {
+		let ending: Vec<_> = {
+			let keys = self.lock();
+			let meant = keys.values().filter( |key| is_meant( &key.reach ) );
+			meant.map( |key| key.reach.ending.clone() ).collect()
+		};
+		ending.iter().for_each( Ending::end );
 	}
 
 	fn lock( &self ) -> MutexGuard<'_ , HashMap<Uuid , KeyOfCall>> {

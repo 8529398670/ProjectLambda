@@ -1,0 +1,218 @@
+//! What admins do that needs more than the list of people: a person's page with their apps, what a
+//! removed person leaves behind, who can open an app, and what needs an admin. Each verb asks who
+//! manages the instance, and not whether it is the owner.
+
+use std::collections::{ BTreeMap , BTreeSet };
+
+use anyhow::Result;
+use jiff::Timestamp;
+
+use super::{ Manage , id_in , optional_id };
+use crate::docs::{ Docs , Goes , LeftIn };
+use crate::encryption::Uuid;
+use crate::json::Json;
+use crate::people::{ Instance , Rank };
+use crate::wire::{ Call , Failure , Input };
+
+/// From how full it is somebody's storage is worth a line, in percent.
+const NEARLY_FULL: u64 = 90;
+
+impl Manage {
+	/// The page of one person.
+	pub( super ) fn look_at_member( &self , call: &Call , input: &Input ) -> Result<Json> {
+		let ( id , account , mut shown ) = self.people().look_at_member( call , input )?;
+		let instance = self.people().instance( id );
+		let instance =
+			instance.ok_or_else( || Failure::not_found( "There is no such instance." ) )?;
+		let opened: BTreeMap<_ , _> = self.people().opened_by( account )?.into_iter().collect();
+		let member = self.people().member_in( account )?;
+		let mut apps = Vec::new();
+		for ( app , name , _ ) in self.apps().in_instance( id ) {
+			apps.push( Json::object( [
+				( "id" , app.into() ) ,
+				( "name" , name.into() ) ,
+				( "opened_at" , opened.get( &app ).copied().into() ) ,
+				( "may_open" , self.people().may_open( &member , app )?.into() ) ,
+			] ) );
+		}
+		shown.insert( "apps".to_owned() , Json::List( apps ) );
+		shown.insert( "use".to_owned() , self.people().show_use( &instance , account )? );
+		shown.insert( "instance".to_owned() , instance.to_json() );
+		Ok( Json::Object( shown ) )
+	}
+
+	/// Removes somebody, and says what they leave behind.
+	pub( super ) fn remove_member( &self , call: &Call , input: &Input ) -> Result<Json> {
+		let gone = self.people().remove_member( call , input )?;
+		let mut sum = 0;
+		for ( instance , account ) in gone {
+			let Some( instance ) = self.people().instance( instance ) else { continue };
+			let left = self.engine.host().docs.count_left( &instance , account )?;
+			sum += docs_of( &left );
+			self.forget_if_done( &left , account )?;
+		}
+		Ok( Json::object( [ ( "left" , sum.into() ) ] ) )
+	}
+
+	/// Once nothing is left that they would open, the keys of a removed account go.
+	fn forget_if_done( &self , left: &LeftIn , account: Uuid ) -> Result<()> {
+		// What is in the trash can still be passed on, but only what the host can read.
+		let is_done = left.iter().all( |( _ , one )| one.sealed == 0 );
+		if is_done { self.people().forget_gone( account ) } else { Ok( () ) }
+	}
+
+	/// What the removed people of an instance left, with numbers for each app.
+	pub( super ) fn left_behind( &self , call: &Call , input: &Input ) -> Result<Json> {
+		let instance = self.managed_instance( call , input , Rank::Admin )?;
+		let mut items = Vec::new();
+		for ( account , name , at ) in self.people().gone_from( instance.id )? {
+			let left = self.engine.host().docs.count_left( &instance , account )?;
+			if docs_of( &left ) == 0 {
+				continue;
+			}
+			let sum = |of: fn( &crate::docs::Left ) -> u64| {
+				left.iter().map( |( _ , one )| of( one ) ).sum::<u64>()
+			};
+			items.push( Json::object( [
+				( "account" , account.into() ) ,
+				( "name" , name.into() ) ,
+				( "at" , at.into() ) ,
+				( "docs" , sum( |one| one.docs ).into() ) ,
+				( "sealed" , sum( |one| one.sealed ).into() ) ,
+				( "apps" , self.by_app( &instance , &left ) ) ,
+			] ) );
+		}
+		Ok( Json::object( [ ( "items" , Json::List( items ) ) ] ) )
+	}
+
+	/// How many docs each app would miss. One collection can be in several apps.
+	fn by_app( &self , instance: &Instance , left: &LeftIn ) -> Json {
+		let mut shown = Vec::new();
+		for ( app , name , _ ) in self.apps().in_instance( instance.id ) {
+			let names = self.apps().collections_of( app );
+			let ids: BTreeSet<_> = names
+				.iter()
+				.filter_map( |name| Some( instance.collections.find( name )?.id ) )
+				.collect();
+			let own = left.iter().filter( |( id , _ )| ids.contains( id ) );
+			let docs: u64 = own.map( |( _ , one )| one.docs + one.sealed ).sum();
+			if docs > 0 {
+				shown.push( Json::object( [ ( "name" , name.into() ) , ( "docs" , docs.into() ) ] ) );
+			}
+		}
+		Json::List( shown )
+	}
+
+	/// Passes on what a removed person left, or puts it in the trash.
+	pub( super ) fn hand_over( &self , call: &Call , input: &Input ) -> Result<Json> {
+		let instance = self.managed_instance( call , input , Rank::Admin )?;
+		let account = id_in( input , "account" )?;
+		self.people().check_gone( call , instance.id , account )?;
+		let goes = match optional_id( input , "to" )? {
+			Some( to ) => {
+				self.people().check_heir( instance.id , to )?;
+				Goes::To( to )
+			}
+			None if input.flag( "trash" )? => Goes::Away ,
+			None => {
+				let problem = "Say who gets it, or that it goes to the trash.";
+				return Err( Failure::bad_input( "to" , problem ).into() );
+			}
+		};
+		let left = self.engine.host().docs.hand_over( &instance , account , goes )?;
+		self.people().count_anew();
+		self.forget_if_done( &left , account )?;
+		Ok( Json::object( [ ( "left" , docs_of( &left ).into() ) ] ) )
+	}
+
+	/// Who can open each app of an instance.
+	pub( super ) fn app_rights( &self , call: &Call , input: &Input ) -> Result<Json> {
+		let instance = self.managed_instance( call , input , Rank::Admin )?;
+		let mut items = Vec::new();
+		for ( app , name , _ ) in self.apps().in_instance( instance.id ) {
+			let shown = self.people().show_rights( call , app , instance.id )?;
+			let Json::Object( mut shown ) = shown else { continue };
+			shown.insert( "id".to_owned() , app.into() );
+			shown.insert( "name".to_owned() , name.into() );
+			items.push( Json::Object( shown ) );
+		}
+		Ok( Json::object( [ ( "items" , Json::List( items ) ) ] ) )
+	}
+
+	pub( super ) fn save_app_rights( &self , call: &Call , input: &Input ) -> Result<Json> {
+		let instance = self.managed_instance( call , input , Rank::Admin )?;
+		let app = id_in( input , "app" )?;
+		if !self.apps().in_instance( instance.id ).iter().any( |( id , .. )| *id == app ) {
+			return Err( Failure::not_found( "There is no such app here." ).into() );
+		}
+		self.people().save_rights( call , app , instance.id , input )?;
+		Ok( Json::Null )
+	}
+
+	/// What needs the caller in the instances where they manage people, and what concerns only them.
+	pub( super ) fn own_attention( &self , call: &Call , _: &Input ) -> Result<Json> {
+		let ( helped , ending ) = self.people().own_notices( call )?;
+		let managed = self.people().managed_by( call )?;
+		let mut items = Vec::new();
+		for ( id , rank ) in managed.iter().copied() {
+			let Some( instance ) = self.people().instance( id ) else { continue };
+			let mut add = |kind: &str , name: String , about: Json , account: Option<Uuid>| {
+				items.push( Json::object( [
+					( "kind" , kind.into() ) ,
+					( "name" , name.into() ) ,
+					( "reason" , about ) ,
+					( "account" , account.into() ) ,
+					( "instance" , instance.to_json() ) ,
+				] ) );
+			};
+			for ( account , name , day , is_over ) in self.people().ending_in( id )? {
+				let kind = if is_over { "place_ended" } else { "place_ends" };
+				add( kind , name , day.into() , Some( account ) );
+			}
+			for ( account , name , _ ) in self.people().gone_from( id )? {
+				let left = match Docs::left_by( &instance , account )? {
+					Some( left ) => left ,
+					// The host stopped before it could count.
+					None => self.engine.host().docs.count_left( &instance , account )? ,
+				};
+				if docs_of( &left ) > 0 {
+					add( "left_behind" , name , docs_of( &left ).into() , Some( account ) );
+				}
+			}
+			for name in self.people().invites_over( id , Timestamp::now() )? {
+				add( "invite_over" , name , Json::Null , None );
+			}
+			if rank >= Rank::InstanceAdmin {
+				for ( account , name ) in self.people().accounts_of_instance( id )? {
+					let full = self.people().fullness( &instance , account )?;
+					if full >= NEARLY_FULL {
+						add( "storage_nearly_full" , name , full.into() , Some( account ) );
+					}
+				}
+			}
+		}
+		Ok( Json::object( [
+			( "items" , Json::List( items ) ) ,
+			( "manages" , ( !managed.is_empty() ).into() ) ,
+			( "is_owner" , self.people().is_owner( call.signed_in()?.person )?.into() ) ,
+			( "helped" , helped ) ,
+			( "ending" , ending ) ,
+		] ) )
+	}
+
+	fn managed_instance(
+		&self ,
+		call: &Call ,
+		input: &Input ,
+		least: Rank ,
+	) -> Result<std::sync::Arc<Instance>> {
+		let id = id_in( input , "instance" )?;
+		self.people().check_rank( call , id , least )?;
+		Ok( self.instance( input )? )
+	}
+}
+
+/// How many docs still need somebody.
+fn docs_of( left: &LeftIn ) -> u64 {
+	left.iter().map( |( _ , one )| one.docs + one.sealed ).sum()
+}

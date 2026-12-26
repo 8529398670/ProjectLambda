@@ -116,6 +116,17 @@ pub fn of_doc(
 	found.into_iter().map( |( place , () )| Ok( Uuid::from_slice( &place[ prefix.len().. ] )? ) ).collect()
 }
 
+/// Has the files of a doc that take the storage of one account take that of another.
+pub( crate ) fn pass_on( tx: &WriteTx , doc: ( Uuid , Uuid ) , from: Uuid , to: Uuid ) -> Result<()> {
+	for id in of_doc( tx , doc , None , usize::MAX )? {
+		if let Some( mut record ) = find( tx , id )?.filter( |one| one.account == from ) {
+			record.account = to;
+			save( tx , id , &record )?;
+		}
+	}
+	Ok( () )
+}
+
 /// A file with its small copies, also those that are not finished. These are not in the list of
 /// the original yet.
 fn with_copies( tx: &Tx , id: Uuid , record: &Record ) -> Result<Vec<( Uuid , Record )>> {

@@ -745,6 +745,8 @@ fn serve( alone: Option<u16> , closed: Option<String> ) -> Result<()> {
 		address: settings.address.clone() ,
 		data_dir: settings.data_dir.clone() ,
 		link_lasts: settings.link_lasts ,
+		invite_lasts: settings.invite_lasts ,
+		limits: settings.people.clone() ,
 		has_backups: !settings.backups.to.is_empty() ,
 		pack: pack.clone() ,
 	};
@@ -853,9 +855,6 @@ fn serve( alone: Option<u16> , closed: Option<String> ) -> Result<()> {
 		door: Arc::clone( &door ) ,
 		note_size: settings.note_size ,
 		longest: settings.longest_job ,
-		storage: settings.people.storage ,
-		running: settings.people.running ,
-		queue: settings.people.queue ,
 		space: space.clone() ,
 	};
 	let jobs =
@@ -883,7 +882,6 @@ fn serve( alone: Option<u16> , closed: Option<String> ) -> Result<()> {
 		data_dir: settings.data_dir.clone() ,
 		space: space.clone() ,
 		piece: settings.piece_size ,
-		storage: settings.people.storage ,
 		uploads: settings.uploads ,
 	};
 	let attached = Attached::new( attached_settings , Arc::clone( &people ) )?;

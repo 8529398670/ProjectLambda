@@ -3,6 +3,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 
 use super::device::Device;
+use super::leaving::{ Gone , any_account , has_place };
 use super::links::{ OpensDocs , bad_link , end_links_with_docs };
 use super::sessions::{ Entry , Session , Way , end_session , still_signed_in };
 use super::{ Account , People , Person , SignedText , find_owner , read_person , start_over };
@@ -12,7 +13,7 @@ use crate::json::Json;
 use crate::owner::{
 	self , AccountKeys , Change , LONGEST_KEY , ListKeys , SignIn , Whose , read_id , read_sealed ,
 };
-use crate::store::{ ACCOUNT_PUBLIC , ACCOUNTS , PEOPLE , SESSIONS , Tx , WriteTx };
+use crate::store::{ ACCOUNT_PUBLIC , ACCOUNTS , GONE_ACCOUNTS , PEOPLE , SESSIONS , Tx , WriteTx };
 use crate::wire::{ Call , Failure , Input , SignedIn };
 
 impl OpensDocs {
@@ -52,6 +53,10 @@ impl People {
 				}
 				Whose::Person( id ) => id ,
 			};
+			// Whoever was removed from everywhere has no way in.
+			if !has_place( tx , id , &read_person( tx , id )? )? {
+				return Err( bad_link().into() );
+			}
 			if let Ok( old ) = call.signed_in() {
 				end_session( tx , old.session , Way::Leaves )?;
 			}
@@ -175,7 +180,7 @@ pub( crate ) fn signers(
 
 /// Who has an account, for `signers`. One that is not there any more was the owner's.
 pub( crate ) fn person_of( tx: &Tx , account: Uuid ) -> Result<Whose> {
-	let found: Option<Account> = tx.get( ACCOUNTS , account.as_bytes() )?;
+	let found = any_account( tx , account )?;
 	let Some( Account { person , .. } ) = found else { return Ok( Whose::Owner ) };
 	let found: Option<Person> = tx.get( PEOPLE , person.as_bytes() )?;
 	Ok( found.map_or( Whose::Person( person ) , |found| found.whose( person ) ) )
@@ -202,17 +207,25 @@ pub( super ) fn save_list(
 				&& session.device.is_some_and( |device| device.has( seal , sign ) )
 		} ) )
 	};
+	let is_own = |account: &Account| account.person == person;
 	let put_public = |id: Uuid , text: &str , signature: &str| {
-		let account: Option<Account> = tx.get( ACCOUNTS , id.as_bytes() )?;
-		let Some( mut account ) = account.filter( |account| account.person == person ) else {
-			return Ok( false );
-		};
-		account.public =
-			Some( SignedText { text: text.to_owned() , signature: signature.to_owned() } );
-		tx.put( ACCOUNTS , id.as_bytes() , &account )?;
+		let public = Some( SignedText { text: text.to_owned() , signature: signature.to_owned() } );
+		if let Some( mut account ) = tx.get::<Account>( ACCOUNTS , id.as_bytes() )?.filter( is_own ) {
+			account.public.clone_from( &public );
+			tx.put( ACCOUNTS , id.as_bytes() , &account )?;
+		} else {
+			// One that was removed still has keys while docs wait for them, and a new secret has to
+			// open those too.
+			let gone: Option<Gone> = tx.get( GONE_ACCOUNTS , id.as_bytes() )?;
+			let Some( mut gone ) = gone.filter( |gone| is_own( &gone.account ) ) else {
+				return Ok( false );
+			};
+			gone.account.public.clone_from( &public );
+			tx.put( GONE_ACCOUNTS , id.as_bytes() , &gone )?;
+		}
 		// Docs that were signed with older keys can still be checked with these.
 		let number = AccountKeys::read( text )?.number;
-		tx.put( ACCOUNT_PUBLIC , &owner::place_of( id , number ) , &account.public )?;
+		tx.put( ACCOUNT_PUBLIC , &owner::place_of( id , number ) , &public )?;
 		Ok( true )
 	};
 	if change.save( tx , own , first.unwrap_or( 1 ) , is_device , put_public )? {

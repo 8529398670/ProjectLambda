@@ -23,6 +23,7 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use jiff::Timestamp;
 
 use self::info::{ COPIES , Info };
+pub( crate ) use self::record::pass_on;
 use self::record::{ Gone , Record , add , mark , of_doc , save };
 pub( crate ) use self::record::{
 	all_of , copy_some , find , folder_of , piece_of , remove , remove_of_collection , remove_of_doc ,
@@ -32,14 +33,13 @@ use self::stream::read_sealed;
 pub use self::stream::{ FileReader , FileWriter };
 use self::undo::note_change;
 pub( crate ) use self::undo::{ is_other , take_back };
-use crate::actions::{ FileChange , Origin , size_of as size_of_actions };
+use crate::actions::{ FileChange , Origin };
 use crate::disk::{ Space , Stage };
-use crate::docs::{ FilesKeys , Holder , moment_of , read_bytes , size_of_copies };
+use crate::docs::{ FilesKeys , Holder , moment_of , read_bytes };
 use crate::encryption::{
 	BODY_GROWS , FileKey , Uuid , WRAPPED_KEY_SIZE , hash_piece , open_file_info , seal_file_info ,
 	unwrap_file_key , wrap_file_key ,
 };
-use crate::jobs::size_of as size_of_jobs;
 use crate::json::Json;
 use crate::log;
 use crate::people::{ Instance , People };
@@ -70,8 +70,6 @@ pub struct Settings {
 	pub space: Space ,
 	/// How much of a file is in one piece, in bytes.
 	pub piece: u64 ,
-	/// How much the files of one person can have together, in bytes. The owner has no such limit.
-	pub storage: u64 ,
 	/// How long an upload is kept to which nothing more comes.
 	pub uploads: Duration ,
 }
@@ -159,9 +157,8 @@ impl Attached {
 		answer: impl FnOnce( &T ) -> Json ,
 	) -> Result<( T , Json )> {
 		let database = &from.instance.database;
-		let _turn = database
-			.turn( from.reach.ending.asker() , LONGEST_WAIT )
-			.ok_or_else( Failure::no_room )?;
+		let _turn =
+			database.turn( from.reach.asker() , LONGEST_WAIT ).ok_or_else( Failure::no_room )?;
 		let mut going = None;
 		let saved = database.update( |tx| {
 			going = Some( from.reach.ending.hold().ok_or_else( Failure::key_expired )? );
@@ -185,14 +182,14 @@ impl Attached {
 	/// How much an account can still store, without counting one file. The owner can store all
 	/// that fits.
 	fn room_of( &self , tx: &Tx , reach: &Reach , but: Uuid ) -> Result<Option<u64>> {
-		if self.people.member_of( reach )?.is_owner() {
-			return Ok( None );
-		}
-		let files = size_without( tx , reach.account , Some( but ) )?;
-		let account = reach.account;
-		let old = size_of_copies( tx , account )? + size_of_actions( tx , account )?;
-		let used = files + size_of_jobs( tx , account )? + old;
-		Ok( Some( self.settings.storage.saturating_sub( used ) ) )
+		let own = find( tx , but )?.filter( |one| one.account == reach.account );
+		self.people.storage_left( tx , reach.account , own.map_or( 0 , |one| one.size ) )
+	}
+
+	/// The answer if there is not enough.
+	fn no_room( &self , account: Uuid ) -> Result<Failure> {
+		let limits = self.people.limits_of( account )?;
+		Ok( Failure::storage_full( limits.map_or( 0 , |limits| limits.storage ) ) )
 	}
 
 	/// Begins a file. A page sends its pieces after that, and can go on with one that it began
@@ -237,7 +234,7 @@ impl Attached {
 				wrap_file_key( &files.own , holder.doc , id , &key )
 			};
 			if self.room_of( tx , from.reach , id )?.is_some_and( |room| size > room ) {
-				return Err( Failure::storage_full( self.settings.storage ).into() );
+				return Err( self.no_room( from.reach.account )?.into() );
 			}
 			self.check_room( size )?;
 			let mut record = self.new_record( &holder , from.reach.account , &key , &info );
@@ -477,14 +474,13 @@ impl Attached {
 		let sealed = seal_file_info( &new.key , new.id , new.info.write().as_bytes() );
 		let ( id , size ) = ( new.id , new.record.size );
 		let database = &from.instance.database;
-		let _turn = database
-			.turn( from.reach.ending.asker() , LONGEST_WAIT )
-			.ok_or_else( Failure::no_room )?;
+		let _turn =
+			database.turn( from.reach.asker() , LONGEST_WAIT ).ok_or_else( Failure::no_room )?;
 		let ( gone , answer ) = database.update( |tx| {
 			let _going = from.reach.ending.hold().ok_or_else( Failure::key_expired )?;
 			let ( holder , mut record ) = Self::find( tx , &from , id , Access::Write , false )?;
 			if self.room_of( tx , from.reach , id )?.is_some_and( |room| size > room ) {
-				return Err( Failure::storage_full( self.settings.storage ).into() );
+				return Err( self.no_room( from.reach.account )?.into() );
 			}
 			record.size = size;
 			record.info = URL_SAFE_NO_PAD.encode( &sealed );
@@ -765,13 +761,7 @@ impl Attached {
 ///
 /// Those of the disk.
 pub( crate ) fn size_of_files( tx: &Tx , account: Uuid ) -> Result<u64> {
-	size_without( tx , account , None )
-}
-
-fn size_without( tx: &Tx , account: Uuid , but: Option<Uuid> ) -> Result<u64> {
-	let all = tx.all::<Record>( FILES )?.into_iter();
-	let is_other = |id: &[ u8 ]| but.is_none_or( |but| id != but.as_bytes() );
-	let own = all.filter( |( id , one )| one.account == account && is_other( id ) );
+	let own = tx.all::<Record>( FILES )?.into_iter().filter( |( _ , one )| one.account == account );
 	Ok( own.map( |( _ , one )| one.size ).sum() )
 }
 

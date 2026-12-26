@@ -14,14 +14,17 @@ const OwnerKey = {
 		return { text , signature: Crypt.base64( await Crypt.sign( signer , "owner.recovery" , [ text ] ) ) };
 	},
 
-	read( { text } ) {
-		return { ...JSON.parse( text ) , hash: Crypt.hashText( text ) };
+	// read takes nothing from the host but the text and its signature. Whatever else it sends
+	// beside them does not count.
+	read( { text , signature } ) {
+		const { number , previous , sign , box } = JSON.parse( text );
+		return { number , previous , sign , box , text , signature , hash: Crypt.hashText( text ) };
 	},
 
 	// follow gives the newest text, from one whose hash is known. An owner who had to start over
 	// has a key that nobody can follow to.
 	async follow( texts , hash ) {
-		const all = texts.map( ( one ) => ( { ...this.read( one ) , ...one } ) );
+		const all = texts.map( ( one ) => this.read( one ) );
 		const from = all.findIndex( ( one ) => one.hash === hash );
 		if ( from === -1 ) throw Owner.wrong();
 		for ( let at = from + 1; at < all.length; at++ ) {
@@ -32,9 +35,27 @@ const OwnerKey = {
 		return all.at( -1 );
 	},
 
+	// newestOf gives the newest text as the host has it, without a check.
+	newestOf( texts ) {
+		const last = texts.at( -1 );
+		return last ? this.read( last ) : null;
+	},
+
+	// fingerprint is what two people can compare over the phone. It is of both keys, because what
+	// people seal goes to the second one.
+	fingerprint( { sign , box } ) {
+		return Crypt.fingerprint( Crypt.utf8( `${sign}.${box}` ) );
+	},
+
+	// ownFingerprint is made from the keys in this browser, and not from what the host says.
+	ownFingerprint() {
+		return this.fingerprint( { sign: Owner.version.list.sign , box: Crypt.base64( this.pair( Owner.secret ).publicKey ) } );
+	},
+
 	// own gives the text about the owner key that this browser has, or nothing.
-	own( texts , { list } ) {
-		return texts.map( ( one ) => this.read( one ) ).find( ( { number , sign } ) => number === list.key_number && sign === list.sign );
+	own( texts , { list } , secret ) {
+		const own = Crypt.base64( this.pair( secret ).publicKey );
+		return texts.map( ( one ) => this.read( one ) ).find( ( { number , sign , box } ) => number === list.key_number && sign === list.sign && box === own );
 	},
 
 	// wrap seals somebody's secret for the owner.
@@ -50,7 +71,7 @@ const OwnerKey = {
 	// anew gives what goes along with a new owner key: the text about it, and everybody's secret
 	// sealed for it. So the owner can help everybody all the time.
 	async anew( { owner_texts , wraps } , version , old , secret ) {
-		const [ number , before ] = [ version.list.key_number + 1 , this.own( owner_texts , version ) ];
+		const [ number , before ] = [ version.list.key_number + 1 , this.own( owner_texts , version , old ) ];
 		const owner_text = await this.make( secret , number , before && { hash: before.hash , secret: old } );
 		const owner = this.read( owner_text );
 		const sealed = [];
@@ -72,10 +93,20 @@ const OwnerKey = {
 	async keepUp( found ) {
 		const { person , owner , key_number } = Owner.version.list;
 		if ( !person ) {
-			if ( !this.own( found.owner_texts , Owner.version ) ) await Transport.send( "owner.publish" , await this.make( Owner.secret , key_number ) );
+			if ( !this.own( found.owner_texts , Owner.version , Owner.secret ) ) await Transport.send( "owner.publish" , await this.make( Owner.secret , key_number ) );
 			return;
 		}
-		const newest = await this.follow( found.owner_texts , owner.hash );
+		let newest;
+		try {
+			newest = await this.follow( found.owner_texts , owner.hash );
+		} catch ( error ) {
+			// The owner started over, or somebody made one up. Until the person says which, nothing is
+			// sealed for it.
+			const strange = this.newestOf( found.owner_texts );
+			if ( !strange ) throw error;
+			Notices.askKey( strange );
+			throw new HostError( 403 , { code: "key_changed" , message: Text.get( "errors.key_changed" ) , source: "browser" } );
+		}
 		if ( newest.hash !== owner.hash || found.wrap?.owner !== newest.number || found.wrap.number !== key_number ) await Owner.followOwner();
 	},
 };

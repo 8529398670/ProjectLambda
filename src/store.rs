@@ -61,6 +61,12 @@ pub const OWNER_RECOVERY: Bucket = Bucket( "owner_recovery" );
 /// How each person came, and who says that their keys are theirs.
 pub const VOUCHERS: Bucket = Bucket( "vouchers" );
 pub const INVITES: Bucket = Bucket( "invites" );
+/// The accounts that were removed, until nothing of theirs is left.
+pub const GONE_ACCOUNTS: Bucket = Bucket( "gone_accounts" );
+/// Who can open an app in an instance, by the app and the instance. Without one everybody can.
+pub const APP_RIGHTS: Bucket = Bucket( "app_rights" );
+/// When each account opened an app last, by the account and the app.
+pub const LAST_OPENED: Bucket = Bucket( "last_opened" );
 /// What browsers at an app's own address open docs with, sealed, by their session.
 pub const APP_KEYS: Bucket = Bucket( "app_keys" );
 /// The theme and the shortcuts of each account.
@@ -119,6 +125,8 @@ pub const JOB_DATA: Bucket = Bucket( "job_data" );
 pub const GONE_EARLY: Bucket = Bucket( "gone_early" );
 /// What became of the docs of imports. By the import, the collection there and the doc.
 pub const IMPORTED: Bucket = Bucket( "imported" );
+/// What removed accounts owned, by the account.
+pub const HANDING_OVER: Bucket = Bucket( "handing_over" );
 
 // The buckets of the logs.
 pub const LINES: Bucket = Bucket( "lines" );
@@ -165,7 +173,7 @@ pub const IMPORTS: Bucket = Bucket( "imports" );
 pub const PORTAL: Bucket = Bucket( "portal" );
 
 /// Every bucket of host.db.
-pub const HOST_BUCKETS: [ Bucket; 40 + cfg!( feature = "portal" ) as usize ] = [
+pub const HOST_BUCKETS: [ Bucket; 43 + cfg!( feature = "portal" ) as usize ] = [
 	PEOPLE ,
 	ACCOUNTS ,
 	INSTANCES ,
@@ -188,6 +196,9 @@ pub const HOST_BUCKETS: [ Bucket; 40 + cfg!( feature = "portal" ) as usize ] = [
 	OWNER_RECOVERY ,
 	VOUCHERS ,
 	INVITES ,
+	GONE_ACCOUNTS ,
+	APP_RIGHTS ,
+	LAST_OPENED ,
 	APP_KEYS ,
 	LOOKS ,
 	LAMBDA_TIMES ,
@@ -210,7 +221,7 @@ pub const HOST_BUCKETS: [ Bucket; 40 + cfg!( feature = "portal" ) as usize ] = [
 	PORTAL ,
 ];
 /// Every bucket of an instance's database. The values in `BODIES` are no records.
-pub const INSTANCE_BUCKETS: [ Bucket; 26 ] = [
+pub const INSTANCE_BUCKETS: [ Bucket; 27 ] = [
 	COLLECTIONS ,
 	DOC_META ,
 	DOC_BODY ,
@@ -237,6 +248,7 @@ pub const INSTANCE_BUCKETS: [ Bucket; 26 ] = [
 	JOB_DATA ,
 	GONE_EARLY ,
 	IMPORTED ,
+	HANDING_OVER ,
 ];
 
 const LOG_BUCKETS: [ Bucket; 2 ] = [ LINES , LOG_SIZES ];

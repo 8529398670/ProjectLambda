@@ -1,5 +1,6 @@
 use std::collections::{ BTreeMap , BTreeSet };
 use std::sync::{ Arc , Mutex , PoisonError };
+use std::time::Duration;
 
 use anyhow::Result;
 use jiff::Timestamp;
@@ -13,6 +14,7 @@ use crate::keys::Ending;
 use crate::lambdas::{ Keyed , Outside };
 use crate::pieces::Trial;
 use crate::retries::Retry;
+use crate::room::Asker;
 use crate::room::{ Held , Part , Seat , Share };
 use crate::sandboxes::Step;
 
@@ -95,6 +97,12 @@ pub struct Run {
 }
 
 impl Reach {
+	/// Who takes turns with others: the account, whatever it has open.
+	pub( crate ) fn asker( &self ) -> Asker {
+		let [ first , .. ] = self.account.as_bytes().as_chunks::<8>().0 else { return Asker::HOST };
+		Asker( usize::from_ne_bytes( *first ) )
+	}
+
 	/// Makes one that reaches nothing.
 	#[ cfg( test ) ]
 	pub( crate ) fn nothing( instance: Uuid , account: Uuid ) -> Self {
@@ -177,6 +185,16 @@ pub trait Callers: Send + Sync {
 	///
 	/// `read_only` if it has not, and those of the disk.
 	fn check_role( &self , reach: &Reach , verb: &str , changes: bool ) -> Result<()>;
+
+	/// Counts a request of a page, and says how long to wait if its account has sent too many.
+	///
+	/// # Errors
+	///
+	/// Those of the disk.
+	fn take_request( &self , reach: &Reach ) -> Result<Option<Duration>>;
+
+	/// The same for a request of the shell, which counts for the person.
+	fn take_shell_request( &self , signed_in: &SignedIn ) -> Option<Duration>;
 
 	/// Whether the token belongs to the session.
 	fn good_csrf( &self , signed_in: &SignedIn , token: &str ) -> bool;

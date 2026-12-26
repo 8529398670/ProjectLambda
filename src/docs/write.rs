@@ -247,10 +247,8 @@ impl Docs {
 		locks: &[ u64 ] ,
 		work: impl FnOnce( &mut Writer ) -> Result<Json> ,
 	) -> Result<Json> {
-		let _turn = instance
-			.database
-			.turn( reach.ending.asker() , LONGEST_WAIT )
-			.ok_or_else( Failure::no_room )?;
+		let _turn =
+			instance.database.turn( reach.asker() , LONGEST_WAIT ).ok_or_else( Failure::no_room )?;
 		// A call that has ended changes nothing more, even if it asked before. Nor does a page
 		// whose device was removed.
 		let mut going = None;
@@ -655,6 +653,7 @@ impl Writer<'_> {
 			None => self.docs.settings.space.left_in( Stage::OnlyDocs )? ,
 		};
 		self.room = Some( room.checked_sub( size + AROUND ).ok_or_else( Failure::out_of_space )? );
+		self.docs.people.add_storage( self.account , size + AROUND );
 		Ok( () )
 	}
 
@@ -764,6 +763,10 @@ impl Writer<'_> {
 		// The owner can have changed its settings or removed it while this call waited.
 		if !self.instance.collections.is_current( collection ) {
 			return Err( Failure::too_busy( AFTER_SETTINGS ).into() );
+		}
+		if old.is_none() {
+			// Changes are always saved, also when a person has no room left.
+			self.docs.people.take_storage( self.tx , self.account , body.len() as u64 )?;
 		}
 		if let Some( old ) = old {
 			self.keep_old( collection , doc , old , meta )?;

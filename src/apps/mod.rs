@@ -418,9 +418,22 @@ impl Apps {
 		Ok( shown )
 	}
 
-	/// The name of an app by its UUID.
 	fn by_id( &self , id: Uuid ) -> Option<Arc<App>> {
 		self.list().into_iter().find( |app| app.id == id )
+	}
+
+	/// What an app is called.
+	pub( crate ) fn name_of( &self , id: Uuid ) -> Option<String> {
+		self.by_id( id ).map( |app| app.name.clone() )
+	}
+
+	/// The names of the collections that an app's pages and lambdas use.
+	pub( crate ) fn collections_of( &self , id: Uuid ) -> BTreeSet<String> {
+		let Some( app ) = self.by_id( id ) else { return BTreeSet::new() };
+		let all = app.pages.values().chain( &app.lambdas );
+		let all = all.filter_map( |id| self.pieces.by_id( *id ) );
+		all.flat_map( |one| one.collections.keys().map( ToString::to_string ).collect::<Vec<_>>() )
+			.collect()
 	}
 
 	/// The names of the apps that have one of these pages, or a lambda of theirs, by its UUID.

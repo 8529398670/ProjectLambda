@@ -9,6 +9,7 @@ mod draft;
 mod instances;
 mod logs;
 mod moving;
+mod people;
 mod releases;
 mod repos;
 mod trash;
@@ -109,6 +110,17 @@ const VERBS: [ ( &str , bool , Do ); 59 ] = [
 	( "trash.shorten" , true , Manage::shorten ) ,
 ];
 
+/// Those for everybody who manages people. Each asks for itself where the caller does.
+const FOR_MANAGERS: [ ( &str , bool , Do ); 7 ] = [
+	( "app_rights.list" , false , Manage::app_rights ) ,
+	( "app_rights.save" , true , Manage::save_app_rights ) ,
+	( "attention.mine" , false , Manage::own_attention ) ,
+	( "members.hand_over" , true , Manage::hand_over ) ,
+	( "members.left" , false , Manage::left_behind ) ,
+	( "members.look" , false , Manage::look_at_member ) ,
+	( "members.remove" , true , Manage::remove_member ) ,
+];
+
 /// Those that have bytes beside them. They change nothing that has to be told.
 type DoBeside = fn( &Manage , &mut Call , &Input ) -> Result<Json>;
 const VERBS_BESIDE: [ ( &str , bool , DoBeside ); 3 ] = [
@@ -192,7 +204,10 @@ pub( crate ) fn verb_names() -> impl Iterator<Item = &'static str> {
 /// The same for what goes in the activity log.
 #[ cfg( test ) ]
 pub( crate ) fn told_verbs() -> impl Iterator<Item = &'static str> {
-	let told = VERBS.iter().filter( |( name , changes , _ )| *changes && !NOT_TOLD.contains( name ) );
+	let told = VERBS
+		.iter()
+		.chain( &FOR_MANAGERS )
+		.filter( |( name , changes , _ )| *changes && !NOT_TOLD.contains( name ) );
 	told.map( |( name , .. )| *name )
 }
 
@@ -222,6 +237,18 @@ impl Manage {
 			registry.add( verb( name , changes ) , move |call , input| {
 				manage.check_owner( call )?;
 				run( &manage , call , input )
+			} );
+		}
+		for ( name , changes , run ) in FOR_MANAGERS {
+			let manage = Arc::clone( self );
+			registry.add( verb( name , changes ) , move |call , input| {
+				let about =
+					if changes { manage.about_whom( name , input )? } else { String::new() };
+				let answer = run( &manage , call , input )?;
+				if changes {
+					manage.people().note( call , name , &about )?;
+				}
+				Ok( answer )
 			} );
 		}
 		for ( name , changes , run ) in VERBS {
@@ -254,6 +281,15 @@ impl Manage {
 			return Ok( () );
 		}
 		Err( Failure::not_allowed( "Only the owner can do this." ).into() )
+	}
+
+	/// The person or the app that something is done with, before it is done.
+	fn about_whom( &self , name: &str , input: &Input ) -> Result<String> {
+		if name.starts_with( "members." ) {
+			return self.people().name_of_account( input );
+		}
+		let app = optional_id( input , "app" )?.and_then( |id| self.apps().name_of( id ) );
+		Ok( app.unwrap_or_default() )
 	}
 
 	fn people( &self ) -> &Arc<People> {

@@ -241,6 +241,14 @@ impl Lambdas {
 		let JobRun { live , reach , found , instance , input , .. } = *job;
 		let prepare = || self.people.member_of( reach );
 		let member = prepare().map_err( |error| as_failure( live.id , error ) )?;
+		// Their time, or the app for them, can be over since it was asked for.
+		if member.is_over {
+			return Err( Failure::place_ended() );
+		}
+		let may_open = self.people.may_open( &member , reach.app );
+		if !may_open.map_err( |error| as_failure( live.id , error ) )? {
+			return Err( Failure::not_allowed( "This app is closed for this person." ) );
+		}
 		let call = Call::by_host( Arc::clone( reach ) );
 		let asked = Asked {
 			call: &call ,

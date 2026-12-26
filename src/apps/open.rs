@@ -107,9 +107,22 @@ impl Apps {
 	/// Everything asks here, and nowhere else.
 	pub( super ) fn accounts_for( &self , person: Uuid , app: &App ) -> Result<Vec<Member>> {
 		let mut found = self.people.accounts_of( person )?;
-		found.retain( |member| app.instances.contains( &member.instance ) );
+		found.retain( |member| !member.is_over && app.instances.contains( &member.instance ) );
+		let mut may = Vec::new();
+		for member in found {
+			if self.people.may_open( &member , app.id )? {
+				may.push( member );
+			}
+		}
+		let mut found = may;
 		found.sort_by_key( |member| app.instances.iter().position( |id| *id == member.instance ) );
 		Ok( found )
+	}
+
+	/// Whether a person could open an app if their end date had not come.
+	fn is_over_in( &self , person: Uuid , app: &App ) -> Result<bool> {
+		let own = self.people.accounts_of( person )?;
+		Ok( own.iter().any( |one| one.is_over && app.instances.contains( &one.instance ) ) )
 	}
 
 	/// Whether a person may open an app with any of their accounts.
@@ -160,6 +173,9 @@ impl Apps {
 		};
 		let app = app.ok_or_else( nowhere )?;
 		let all = self.accounts_for( signed_in.person , &app )?;
+		if all.is_empty() && self.is_over_in( signed_in.person , &app )? {
+			return Err( Failure::place_ended().into() );
+		}
 		let member = self.choose( call , input , &app , address.instance , &all )?;
 		let instance = self.people.instance( member.instance ).ok_or_else( nowhere )?;
 		let ( path , page , view ) = paths::find( &app.pages , address.rest ).ok_or_else( nowhere )?;
@@ -198,6 +214,12 @@ impl Apps {
 		};
 		let account = member.id;
 		let ( key , ends ) = self.people.new_page_key( signed_in.session , reach );
+		// The app can have been closed for them before the key was there to end.
+		if !self.people.may_open( &self.people.member_in( account )? , app.id )? {
+			self.people.end_lost( instance.id )?;
+			return Err( nowhere().into() );
+		}
+		self.people.note_opened( account , app.id )?;
 		// Last, because an answer that fails takes no cookie along.
 		self.people.renew( call )?;
 		let mut base =
