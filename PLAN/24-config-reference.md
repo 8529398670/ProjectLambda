@@ -288,7 +288,7 @@ services:
 | Keeping | Unfinished uploads, idempotency results, the activity log, app usage counts, closed problem reports, and removed collections and instances | 24 hours, 24 hours, 1 year, 1 year, 30 days, 30 days |
 | Notifications | Whether devices can be notified, the other senders, such as iPB and Pushover, with their app tokens, how long the list is kept, how long a failed one is tried again, and the most one app can send a person | Devices on, no others; 30 days; 1 day; 60 an hour |
 | Channels | How many messages a second one person can send on one | 20 |
-| Coming back online | How long live updates are kept for a device that was away, and how much of a job’s output | 24 hours, 1 MB |
+| Coming back online | How much of a job’s output is kept for a device that was away | 1 MB |
 | Alerts | Where the owner’s go, how many failures in a row set one off, and how full a storage limit gets first | The owner’s notifications; 3; 90% |
 | Invites | How long one lasts if its maker does not say | 7 days |
 | Asking for access | How many times a day one person can ask | 10 |

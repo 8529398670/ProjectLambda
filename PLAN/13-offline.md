@@ -19,7 +19,7 @@ An app keeps working when the connection drops, and catches up by itself when it
 The library does these in order, with no action from the person:
 
 1. **Check the session.** If it has ended, the waiting changes stay sealed on the device until the same person signs in again. A revoked device is different (see [Privacy and limits](#privacy-and-limits)).
-2. **Catch up.** Live updates carry on from the last event the device saw. If that is older than the host keeps (24 hours by default), the library sends the revision numbers it has and loads only the docs that changed or went away.
+2. **Catch up.** The shell asks for everything that changed after the last change it saw, however long ago that was, and hears which docs went away.
 3. **Send the waiting changes**, oldest first. If one is refused, later changes to the same docs wait with it, and the others still go.
 4. **Go live.** The bar says that everything is saved, or what needs a decision.
 

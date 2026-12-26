@@ -110,6 +110,8 @@ The detailed plan is in [steps/4.md](steps/4.md).
 
 ### 5. Other people, and many accounts
 
+The detailed plan is in [steps/5.md](steps/5.md).
+
 - **Host**: [the owner’s own accounts](07-people-and-permissions.md#the-owners-own-accounts), several instances, roles, invites, groups and [access modes](11-access-and-sharing.md#access-modes), [2FA and passwords](06-sign-in.md#sign-in-and-session-keys), [live updates](05-contract.md#live-updates-and-channels), [offline](13-offline.md#working-offline), and the [overall pick](10-encryption.md#the-overall-pick) with its Security screen, [owner recovery](10-encryption.md#owner-recovery) and [host escrow](10-encryption.md#host-escrow).
 - **TodoBoard**: a shared board that two people change at once, a view link, and changes made with no connection.
 - **VideoToSlides**: slides shared with a group.
@@ -235,3 +237,13 @@ Measured on the first machine on Dec 24, 2026:
 | Reviewing step 4 | A dishonest host can leave out a change of an action together with its count, so that an undo takes back only a part | A known limit. Each doc by itself still cannot be forged, and nothing is lost |
 | Reviewing step 4 | An app made with only the skill had undo at once, but its author had to guess what a moved item looks like, when a page hears of its view, and how to test an undo | The skill says all of it, and that a row with a name and buttons has to wrap |
 | Reviewing step 4 | In Safari’s engine, one export of slides did not start on the first try, once in about 70 runs. The page offered to try again, and nothing was lost. The reason was not kept, and it did not happen again | Open. The page now logs the code of such an error |
+| Planning step 5 | From now on the live host has real boards, and a record of a newer version could be read wrongly by the one before | Only new fields and new texts, what reads a format is pushed before what writes it, and every test opens folders of earlier versions ([Real data](steps/5.md#real-data)) |
+| Planning step 5 | An update made a copy of the data first only if keys for backups were saved | It always makes one, sealed with a key that the machine has ([Real data](steps/5.md#real-data)) |
+| Planning step 5 | The plan had each device sign docs, but since step 2 the account signs, and a removed device gives it new keys | The same for everyone ([Signed device and access lists](11-access-and-sharing.md#signed-device-and-access-lists)) |
+| Planning step 5 | Two people who share for the first time had to trust the host for each other’s keys, or compare a code | An invite carries a key that the host never sees, and whoever invited vouches for the new person by it ([Whose key it is](steps/5.md#whose-key-it-is)) |
+| Planning step 5 | Sharing one doc and sharing through a group would have been two mechanisms | One signed list for both ([Lists](steps/5.md#lists-groups-and-sharing)) |
+| Planning step 5 | The host could seal a group key of its own making to a member | The signed list has a check of the right one ([The signed text](steps/5.md#the-signed-text)) |
+| Planning step 5 | From the numbers of changes, another account could tell how much is written in a collection | Positions are sealed by the host ([Which docs a browser gets](steps/5.md#which-docs-a-browser-gets)) |
+| Planning step 5 | Keeping live events for 24 hours is not needed, because every doc has the number of its last change | The setting is gone, and a device can come back after any time ([Coming back](13-offline.md#coming-back)) |
+| Planning step 5 | A page saved for offline cannot run under the shell’s own policy, and a locked frame cannot use the service worker | It opens in a small page that only the service worker serves. Tried in the engines of Chrome and Safari ([Opening with no connection](steps/5.md#opening-with-no-connection)) |
+| Planning step 5 | With an account’s whole key, host escrow would let the host sign as a person, and open docs with an exempt person in them | It gets only keys that open collections ([Host access `all`](steps/5.md#host-access-all)) |

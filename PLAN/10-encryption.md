@@ -12,7 +12,7 @@ Each doc and file has its own random key, and the host never stores a key that o
 | Files | XChaCha20-Poly1305 per piece, each piece bound to file ID and piece index | Large files; pieces decrypt alone, so range reads work |
 | Device keys | X25519 + ML-KEM-768 key pair per device, made in the browser, private key never leaves it. On a linked computer, the helper makes it | Unwraps the user’s key |
 | Key wrapping | Hybrid sealed box: X25519 + ML-KEM-768 (X-Wing), then XChaCha20-Poly1305 | User and group keys wrapped for a member’s public key |
-| Signatures | Ed25519 per device, and per lambda in each instance | For end-to-end docs, proves who wrote a change, who may write, and which devices belong to a person; the host cannot forge a person’s |
+| Signatures | Ed25519 per account, per device for its sessions, and per lambda in each instance | For end-to-end docs, proves who wrote a change, who may write, and which devices belong to a person; the host cannot forge a person’s |
 | Key derivation | BLAKE2b (keyed) | Subkeys from one root key, one per purpose |
 | At rest on the host | XChaCha20-Poly1305 with subkeys from `secret.key` (webserver spec) | Host records, sessions, routing metadata; key rotation re-seals |
 
@@ -229,7 +229,7 @@ Host escrow goes one step further: the host itself can open the docs, with nobod
 | Someone lost every device | The owner sends a restore link | Any new sign-in link is enough |
 | Someone steals the disk with `secret.key` | The docs stay shut | They can open the docs |
 
-- **On**: every doc, file and group key is also wrapped with the instance’s host key, unless an exempt person is a member. That is anyone for whom `host_access` is not `all`. Those docs act as host-readable.
+- **On**: the keys that open an account’s collections, and those of each group and shared doc, are also sealed for the host, unless an exempt person is a member. The host can then read, but never sign as a person (see [Host access `all`](steps/5.md#host-access-all)). That is anyone for whom `host_access` is not `all`. Those docs act as host-readable.
 - **Exempt people**: any end-to-end doc or group they are in gets no host wrap. When they join one that has it, the wrap is deleted and new keys are made. Whoever adds them is warned first that the host can no longer open it.
 - **Turning it on later**: new keys get a host wrap at once. Older ones get it the next time a member’s device opens them, because only a device can unwrap them.
 - **Turning it off**: the host wraps are deleted, and each doc gets a new key the next time it is written, so a copy of an old wrap stops working.

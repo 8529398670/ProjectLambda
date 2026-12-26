@@ -84,7 +84,7 @@ Some parts of an app cannot be one of its pages, because they live inside anothe
 - **How many**: one person can send 20 messages a second on a channel. Past that the answer is 429, and the library sends only the newest one of each kind.
 - **Presence** (who is here now) follows the same rule.
 - On an end-to-end doc, the shell seals channel messages with the doc’s key, so the host cannot read them.
-- After a lost connection, a page picks up from the last change it saw. Each event has an ID, and the client library sends the last one back in the standard `Last-Event-ID` header. If too much time has passed, it compares revisions and loads only what changed (see [Coming back](13-offline.md#coming-back)).
+- After a lost connection, a page picks up from the last change it saw. Every doc has the number of its last change, so the shell loads only what changed after the last one it saw, however long it was away (see [Coming back](13-offline.md#coming-back)).
 
 ## Calling contract
 
