@@ -66,6 +66,7 @@ pub fn try_data( data_dir: &Path , secret: Key ) -> Result<Checked> {
 		address: String::new() ,
 		data_dir: data_dir.to_owned() ,
 		link_lasts: std::time::Duration::ZERO ,
+		signing_in: Default::default() ,
 		invite_lasts: std::time::Duration::from_secs( 7 * 24 * 60 * 60 ) ,
 		limits: Default::default() ,
 		has_backups: false ,

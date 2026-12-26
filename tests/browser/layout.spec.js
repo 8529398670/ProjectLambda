@@ -231,8 +231,8 @@ for ( const [ name , { touch , ...viewport } ] of Object.entries( SIZES ) ) {
 					"members.places": { items: [ place , { ...place , id: "y" } ] },
 					"members.list": { items: members , role: "owner" },
 					"members.left": { items: [ { account: "z" , name , at , docs: 1000 , sealed: 1000 , apps: [ { name , docs: 1000 } , { name , docs: 1000 } ] } ] },
-					"members.look": { ...members[ 1 ] , joined_at: at , invited_by: name , devices: [ { id: "1" , name , used_at: at } , { id: "2" , name: "Safari on iPhone" , used_at: at } ] , places: [ { account: "b" , instance: name , role: "user" } , { account: "q" , instance: name , role: "instance-admin" } ] , may_help: true , own_role: "owner" , apps: [ { id: "a" , name , opened_at: at , may_open: true } , { id: "b" , name , opened_at: null , may_open: false } ] , use: { limits , usual , used: 9e9 , docs: 4e9 , files: 2e9 , trash: 1e9 , copies: 1e9 , jobs: 1e9 } , instance: { id: "x" , name } },
-					"invites.list": { items: [ invite , { ...invite , id: "j" , places: 1000 , count: 999 , joined: [ name , name , name ] } , { ...invite , id: "k" , state: "stopped" } , { ...invite , id: "l" , state: "over" } ] },
+					"members.look": { ...members[ 1 ] , joined_at: at , invited_by: name , devices: [ { id: "1" , name , used_at: at } , { id: "2" , name: "Safari on iPhone" , used_at: at } ] , places: [ { account: "b" , instance: name , role: "user" } , { account: "q" , instance: name , role: "instance-admin" } ] , may_help: true , second: { codes: true , passkeys: 20 , is_locked: true } , own_role: "owner" , apps: [ { id: "a" , name , opened_at: at , may_open: true } , { id: "b" , name , opened_at: null , may_open: false } ] , use: { limits , usual , used: 9e9 , docs: 4e9 , files: 2e9 , trash: 1e9 , copies: 1e9 , jobs: 1e9 } , instance: { id: "x" , name } },
+					"invites.list": { items: [ invite , { ...invite , id: "j" , places: 1000 , count: 999 , joined: [ name , name , name ] } , { ...invite , id: "k" , state: "stopped" } , { ...invite , id: "l" , state: "over" } , { ...invite , id: "m" , state: "full" , places: 7 , count: 7 } ] },
 					"app_rights.list": { items: [ { id: "a" , name , is_limited: true , people: [ "d" ] , off: [] } , { id: "b" , name , is_limited: false , people: [] , off: [ "c" ] } ] },
 					"instances.limits": { limits , usual },
 					"accounts.list": { items: [ own ] },
@@ -241,7 +241,7 @@ for ( const [ name , { touch , ...viewport } ] of Object.entries( SIZES ) ) {
 				const { send } = Transport;
 				Transport.send = async function ( verb , input ) { return answers[ verb ] ?? send.call( this , verb , input ); };
 				Letting.invite = async () => ( { link: `https://${name}.example.com/_host/join#invite=${"x".repeat( 400 )}` , expires_at: at } );
-				Notices.show( { helped: [ { by: name , at } , { by: `${name} b` , at } ] , ending: [ { instance: name , ends: "2030-12-31" , is_over: false } , { instance: name , ends: "2020-12-31" , is_over: true } ] } );
+				Notices.show( { helped: [ { by: name , at , what: "link" } , { by: `${name} b` , at , what: "link" } , { by: name , at , what: "reset" } , { by: name , at , what: "unlock" } , { by: name , at , what: "added" } ] , ending: [ { instance: name , ends: "2030-12-31" , is_over: false } , { instance: name , ends: "2020-12-31" , is_over: true } ] } );
 				Notices.put( "key" , Text.get( "notices.key" ) , "notices.look" , () => {} );
 			} , LONG );
 			const open = () => owner.evaluate( () => Manage.goTo( "/_host/people" ) );
@@ -268,6 +268,11 @@ for ( const [ name , { touch , ...viewport } ] of Object.entries( SIZES ) ) {
 			await body.locator( "button.shell-row" , { hasText: "Only admins" } ).click();
 			await body.getByLabel( "Who comes later" ).waitFor();
 			await check( "app-people" );
+			await open();
+			await body.locator( "details" ).first().evaluate( ( one ) => { one.open = true; } );
+			await body.locator( "button.shell-row" , { hasText: "7 of 7" } ).click();
+			await expect( body ).toContainText( "All places are taken" );
+			await check( "invite-full" );
 		} );
 
 		test( "the screens of joining fit" , async ( { owner , browser , host } , info ) => {
@@ -286,7 +291,8 @@ for ( const [ name , { touch , ...viewport } ] of Object.entries( SIZES ) ) {
 				other.hidden = false;
 				document.getElementById( "join-with" ).textContent = Text.get( "join.with" , { name } );
 				document.getElementById( "join-there" ).textContent = Text.get( "join.there" , { name , instance: name } );
-				for ( const id of [ "join-own" , "join-there" ] ) document.getElementById( id ).hidden = false;
+				for ( const id of [ "join-own" , "join-there" , "join-pin-field" , "join-return" ] ) document.getElementById( id ).hidden = false;
+				document.getElementById( "join-return" ).open = true;
 			} , LONG );
 			await check( "join" );
 			await page.locator( "#join-name" ).fill( "Alex" );
@@ -308,13 +314,51 @@ for ( const [ name , { touch , ...viewport } ] of Object.entries( SIZES ) ) {
 			await context.close();
 		} );
 
+		test( "the screens of a second step fit" , async ( { owner , browser , host } , info ) => {
+			const check = checkOf( owner , info , touch );
+			await owner.goto( "/_host/account" );
+			await owner.locator( "#account-devices" ).waitFor();
+			const at = new Date( 2026 , 11 , 30 , 23 , 55 ).toISOString();
+			const look = { codes: null , passkeys: [] , waits: null , passwords: true , password: null , pin: null , can_have_pin: true };
+			const show = ( more ) => owner.evaluate( ( look ) => Second.showAccount( look ) , { ...look , ...more } );
+			await show( {} );
+			await check( "second-off" );
+			await show( { codes: { since: at , left: 10 } , waits: 900 , password: { name: LONG , at } , pin: { at } } );
+			await check( "second-on" );
+			await show( {} );
+			await owner.locator( "#account-second" ).getByRole( "button" , { name: "Set up codes" } ).click();
+			await owner.locator( "#second-secret" ).waitFor();
+			await check( "second-secret" );
+			await owner.evaluate( () => Second.showEmergency( document.getElementById( "account-second" ).querySelector( ".card-body > div" ) , Array( 10 ).fill( "mmmm-wwww-mmmm-wwww" ) , () => {} ) );
+			await check( "second-emergency" );
+			await owner.evaluate( () => Second.require() );
+			await owner.locator( "#second-passkey button" ).waitFor();
+			await check( "second-required" );
+
+			const context = await browser.newContext( { viewport , hasTouch: touch } );
+			const page = await context.newPage();
+			const checkOut = checkOf( page , info , touch );
+			await page.goto( host.address );
+			await page.locator( "#screen-signed-out" ).waitFor();
+			await page.evaluate( () => {
+				document.getElementById( "password-form" ).hidden = false;
+				document.getElementById( "signed-out-body" ).textContent = Text.get( "signed_out.body_password" );
+			} );
+			await checkOut( "signed-out-password" );
+			for ( const codes of [ true , false ] ) {
+				await page.evaluate( ( codes ) => { Second.ask( "links.use" , {} , { codes , passkey: true } ); } , codes );
+				await checkOut( codes ? "code" : "code-passkey" );
+			}
+			await context.close();
+		} );
+
 		test( "the screens of the owner key fit" , async ( { page , browser , fresh } , info ) => {
 			const check = checkOf( page , info , touch );
 			await startSetup( page , fresh );
 			await check( "recovery" );
 			await page.locator( "#recovery-saved" ).click();
 			await page.locator( "#passkey-button" ).waitFor();
-			for ( const step of [ "make" , "first" , "second" , "cannot" ] ) {
+			for ( const step of [ "make" , "first" , "second" , "simple" ] ) {
 				await page.evaluate( ( step ) => Passkey.go( step ) , step );
 				await check( `passkey-${step}` );
 			}

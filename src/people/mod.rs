@@ -16,10 +16,13 @@ mod links;
 mod looks;
 mod members;
 mod passes;
+mod passkeys;
+mod passwords;
 #[ cfg( feature = "portal" ) ]
 pub( crate ) mod portal;
 mod restoring;
 pub( crate ) mod roles;
+mod second;
 mod secrets;
 mod sessions;
 mod setup;
@@ -53,7 +56,7 @@ pub use links::Link;
 use passes::Passes;
 pub use secrets::Secrets;
 
-use crate::config::PeopleLimits;
+use crate::config::{ PeopleLimits , SigningIn };
 use crate::encryption::{ BoxPublicKey , HostKeys , SignPublicKey , Uuid , good_csrf_token };
 use crate::keys::{ CallKeys , Credential , PageKeys };
 use crate::log;
@@ -77,7 +80,7 @@ struct Person {
 	/// put out. That browser had keys of the accounts, so they are new only once the
 	/// number is higher.
 	put_out: u64 ,
-	/// Who made sign-in links for them, until they have read it.
+	/// Who did what to help them sign in, until they have read it.
 	#[ serde( default ) ]
 	helped: Vec<members::Help> ,
 }
@@ -153,6 +156,8 @@ pub struct Settings {
 	pub address: String ,
 	pub data_dir: PathBuf ,
 	pub link_lasts: Duration ,
+	/// Whether there are passwords, and who needs a second way.
+	pub signing_in: SigningIn ,
 	/// How long an invite works if nobody says anything else.
 	pub invite_lasts: Duration ,
 	/// What everybody has whose instance says nothing else.
@@ -182,6 +187,7 @@ pub struct People {
 	page_keys: PageKeys ,
 	call_keys: Arc<CallKeys> ,
 	passes: Passes ,
+	tries: passwords::Tries ,
 	sizes: limits::Sizes ,
 	/// Counts the requests of each account.
 	requests: Limits ,
@@ -209,6 +215,7 @@ impl People {
 			page_keys: PageKeys::default() ,
 			call_keys: Arc::default() ,
 			passes: Passes::default() ,
+			tries: passwords::Tries::default() ,
 			sizes: limits::Sizes::default() ,
 			requests: Limits::default() ,
 		};
@@ -294,6 +301,10 @@ impl Callers for People {
 		let found: Option<sessions::Session> =
 			self.database.view( |tx| tx.get( SESSIONS , session.as_bytes() ) )?;
 		found.and_then( |session| session.device ).map( |device| device.signer() ).transpose()
+	}
+
+	fn check_second( &self , signed_in: &SignedIn , verb: &str ) -> Result<()> {
+		self.check_second( signed_in , verb )
 	}
 
 	fn check_role( &self , reach: &Reach , verb: &str , changes: bool ) -> Result<()> {

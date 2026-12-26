@@ -10,6 +10,7 @@ use jiff::{ SignedDuration , Timestamp };
 use serde::{ Deserialize , Serialize };
 use serde_json::Value;
 
+use super::passwords::forget_ways;
 use super::restoring::end_all_of;
 use super::{ Account , People , SignedText , find_owner };
 use crate::activity::{ self , By };
@@ -98,6 +99,7 @@ impl People {
 			tx.put( SET_ASIDE , DOCS , &sorting )?;
 			if let Some( ( owner , _ ) ) = find_owner( tx )? {
 				end_all_of( tx , owner )?;
+				forget_ways( tx , owner )?;
 			}
 			tx.delete_all( LINKS , &[] )?;
 			#[ cfg( feature = "portal" ) ]

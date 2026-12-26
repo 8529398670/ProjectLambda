@@ -15,7 +15,7 @@ async function sure( page , name ) {
 test( "an app is changed in a form and as text" , async ( { owner } ) => {
 	await fromMenu( owner , "#bar-manage" );
 	await row( owner , "/notes" ).click();
-	const name = owner.getByLabel( "Name" , { exact: true } );
+	const name = body( owner ).getByLabel( "Name" , { exact: true } );
 	const before = await name.inputValue();
 	await name.fill( "Notes: all of them" );
 	await owner.getByLabel( "Show it on Home" ).uncheck();
@@ -40,7 +40,7 @@ test( "an app is changed in a form and as text" , async ( { owner } ) => {
 test( "an app is added and removed" , async ( { owner } ) => {
 	await owner.goto( "/_host/apps" );
 	await button( owner , "Add an app" ).click();
-	await owner.getByLabel( "Name" , { exact: true } ).fill( "Second" );
+	await body( owner ).getByLabel( "Name" , { exact: true } ).fill( "Second" );
 	await button( owner , "Save" ).click();
 	await expect( body( owner ).locator( ".alert-danger" ) ).toContainText( "pages" );
 	await body( owner ).getByLabel( "Page" , { exact: true } ).selectOption( "test/pages/start" );
@@ -75,7 +75,7 @@ test( "a collection is made, allowed and removed" , async ( { owner } ) => {
 	await isOpen( owner );
 	await owner.goto( "/_host/collections" );
 	await button( owner , "Add a collection" ).click();
-	await owner.getByLabel( "Name" , { exact: true } ).fill( "spare" );
+	await body( owner ).getByLabel( "Name" , { exact: true } ).fill( "spare" );
 	await owner.getByLabel( "New docs" ).selectOption( "host-readable" );
 	await owner.getByLabel( "Fields to find and sort by" ).fill( "title\nsize" );
 	await button( owner , "Save" ).click();
@@ -433,7 +433,7 @@ test( "a change on these screens can be undone" , async ( { owner } ) => {
 	};
 	await fromMenu( owner , "#bar-manage" );
 	await row( owner , "/notes" ).click();
-	await owner.getByLabel( "Name" , { exact: true } ).fill( "Renamed" );
+	await body( owner ).getByLabel( "Name" , { exact: true } ).fill( "Renamed" );
 	await button( owner , "Save" ).click();
 	await expect( row( owner , "Renamed" ) ).toBeVisible();
 	await row( owner , "Renamed" ).click();
@@ -451,8 +451,8 @@ test( "a change on these screens can be undone" , async ( { owner } ) => {
 
 	// What is not saved is not lost for it.
 	await row( owner , "/notes" ).click();
-	await owner.getByLabel( "Name" , { exact: true } ).fill( "Half" );
+	await body( owner ).getByLabel( "Name" , { exact: true } ).fill( "Half" );
 	await owner.locator( "#bar-redo" ).click();
 	await owner.locator( "#ask-no" ).click();
-	await expect( owner.getByLabel( "Name" , { exact: true } ) ).toHaveValue( "Half" );
+	await expect( body( owner ).getByLabel( "Name" , { exact: true } ) ).toHaveValue( "Half" );
 } );

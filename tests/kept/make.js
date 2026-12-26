@@ -5,9 +5,10 @@
 // Everything in it is made up here, its keys too. A folder that is there is never made again,
 // because it has to be as that version wrote it.
 import { execFileSync } from "node:child_process";
-import { access , appendFile , readdir , writeFile } from "node:fs/promises";
+import { access , appendFile , readFile , readdir , writeFile } from "node:fs/promises";
 import path from "node:path";
 import { look , lookAsOther , lookAtPeople , newestSteps , stateOf } from "./look.js";
+import { makeSafer , PIN } from "./safer.js";
 
 const [ tree , name ] = process.argv.slice( 2 );
 if ( !tree || !name ) throw new Error( "give the folder of a version, and a name" );
@@ -16,7 +17,7 @@ if ( await access( archive ).then( () => true , () => false ) ) throw new Error(
 const { TestHost } = await import( path.resolve( tree , "tests/browser/host.js" ) );
 const { Client } = await import( path.resolve( tree , "tests/browser/client.js" ) );
 
-const host = await TestHost.start( { hasBackups: false } );
+const host = await TestHost.start( { hasBackups: false , signingIn: "{passwords: true}" } );
 const { client } = host;
 const steps = [];
 
@@ -99,10 +100,10 @@ async function addAccounts() {
 	return accounts;
 }
 
-async function join( link , name ) {
+async function join( link , name , pin ) {
 	const other = await Client.open( host.address , `http://127.0.0.1:${host.port}` );
 	await other.Joining.ask( Object.fromEntries( new URLSearchParams( link.split( "#" )[ 1 ] ) ) );
-	await other.Joining.join( name );
+	await other.Joining.join( name , pin );
 	return other;
 }
 
@@ -121,6 +122,16 @@ async function manage( account ) {
 	const { items: apps } = await client.send( "app_rights.list" , { instance: instance.id } );
 	await client.send( "app_rights.save" , { instance: instance.id , app: apps[ 0 ].id , is_limited: true , people: [ account ] , off: [] } );
 	return { instance: instance.id , seen: await lookAtPeople( client , instance.id ) };
+}
+
+// addSafer lets somebody join with a group link, who then has every way to sign in without one.
+async function addSafer() {
+	const { items: [ { id } ] } = await client.send( "accounts.list" );
+	const { link } = await client.Letting.invite( id , "user" , { places: 2 , days: 365 } );
+	const one = await join( link , "Lee" , PIN );
+	const safer = await makeSafer( one , host.address , "Lee" , Object.fromEntries( new URLSearchParams( link.split( "#" )[ 1 ] ) ) );
+	one.Connection.end( one.Connection.current );
+	return safer;
 }
 
 // addOther lets somebody join with an invite of the owner, who then vouches for them.
@@ -164,15 +175,20 @@ try {
 	}
 	const other = await addOther();
 	other.seen = await lookAsOther( await Client.open( host.address , `http://127.0.0.1:${host.port}` ) , other );
+	const safer = await addSafer();
 	const people = await manage( other.account );
 	const seen = await look( client , page , accounts );
 	if ( seen.steps.length < newestSteps || seen.devices.length !== 2 ) throw new Error( "something is missing" );
-	const kept = { recovery: Buffer.from( client.recovery ).toString( "base64" ) , accounts , other , people , seen , steps };
+	const kept = { recovery: Buffer.from( client.recovery ).toString( "base64" ) , accounts , other , safer , people , seen , steps };
 	await host.halt();
 	await writeFile( path.join( host.folder , "kept.json" ) , JSON.stringify( kept , null , "\t" ) );
 	// Nothing in it says whose computer it was.
+	const settings = path.join( host.folder , "config/config.yaml" );
+	const written = await readFile( settings , "utf8" );
+	await writeFile( settings , written.replaceAll( path.resolve( tree ) , "/source" ) );
 	const nobody = [ "--uid" , "0" , "--gid" , "0" , "--uname" , "root" , "--gname" , "root" ];
 	execFileSync( "tar" , [ ...nobody , "-czf" , archive , "-C" , host.folder , "config" , "data" , "kept.json" ] , { env: { ...process.env , COPYFILE_DISABLE: "1" } } );
+	await writeFile( settings , written );
 	await host.launch();
 	console.log( `ok     ${archive}` );
 } finally {

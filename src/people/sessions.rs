@@ -475,21 +475,24 @@ impl People {
 
 	pub( super ) fn me( &self , call: &mut Call ) -> Result<Json> {
 		let signed_in = call.signed_in()?;
-		let ( person , needs_keys , starts_over , from_backup ) = self.database.view( |tx| {
-			let person = read_person( tx , signed_in.person )?;
-			// Nothing makes backups of a packed app that these keys would open.
-			let needs_keys = person.owner
-				&& self.settings.has_backups
-				&& self.pack().is_none()
-				&& keys::is_asked( tx )?;
-			let starts_over = if person.owner { start_over::show( tx )? } else { Json::Null };
-			Ok( ( person , needs_keys , starts_over , restored( tx )? ) )
-		} )?;
+		let ( person , needs_keys , starts_over , from_backup , needs_second ) =
+			self.database.view( |tx| {
+				let person = read_person( tx , signed_in.person )?;
+				// Nothing makes backups of a packed app that these keys would open.
+				let needs_keys = person.owner
+					&& self.settings.has_backups
+					&& self.pack().is_none()
+					&& keys::is_asked( tx )?;
+				let starts_over = if person.owner { start_over::show( tx )? } else { Json::Null };
+				let needs_second = self.lacks_second( tx , signed_in.person )?;
+				Ok( ( person , needs_keys , starts_over , restored( tx )? , needs_second ) )
+			} )?;
 		self.renew( call )?;
 		Ok( Json::object( [
 			( "name" , person.name.into() ) ,
 			( "role" , if person.owner { ROLE_OWNER } else { ROLE_USER }.into() ) ,
 			( "setup_done" , person.setup_done.into() ) ,
+			( "needs_second" , needs_second.into() ) ,
 			( "needs_keys" , needs_keys.into() ) ,
 			( "starts_over" , starts_over ) ,
 			( "restored" , from_backup.map( FromBackup::to_json ).into() ) ,

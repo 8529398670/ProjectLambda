@@ -53,6 +53,7 @@ pub struct Settings {
 	pub repos: Vec<Repo> ,
 	pub sign_in_tries: u32 ,
 	pub link_lasts: Duration ,
+	pub signing_in: SigningIn ,
 	/// How long an invite works if nobody says anything else.
 	pub invite_lasts: Duration ,
 	pub doc_size: u64 ,
@@ -212,6 +213,33 @@ pub struct LogLimits {
 	/// Of one page or lambda, in one instance and on one day.
 	pub a_day: u64 ,
 	pub all: u64 ,
+}
+
+/// Who has to show more than a link or a password to sign in.
+#[ derive( Clone , Copy , Debug , Default , PartialEq , Eq ) ]
+pub enum NeedsSecond {
+	#[ default ]
+	Nobody ,
+	/// The owner, and whoever manages people anywhere.
+	Admins ,
+	Everyone ,
+}
+
+/// How people can sign in besides links and passkeys, and what has to come with it.
+#[ derive( Clone , Debug , PartialEq , Eq ) ]
+pub struct SigningIn {
+	pub passwords: bool ,
+	pub second: NeedsSecond ,
+	/// After this many wrong codes, none count for the time after it.
+	pub wrong_codes: u64 ,
+	pub codes_wait: Duration ,
+}
+
+impl Default for SigningIn {
+	fn default() -> Self {
+		let ( passwords , second ) = ( false , NeedsSecond::Nobody );
+		Self { passwords , second , wrong_codes: 5 , codes_wait: 15 * MINUTE }
+	}
 }
 
 /// What runs lambdas.
@@ -488,6 +516,23 @@ fn parse( raw: &str , file: &Path ) -> Parsed {
 	let sign_in_tries =
 		u32::try_from( signing_in.number( "tries" , 60 , 1 , 10_000 ) ).unwrap_or( u32::MAX );
 	let link_lasts = signing_in.duration( "link_lasts" , 30 * MINUTE , MINUTE , 30 * DAY );
+	let usual = SigningIn::default();
+	let second = match signing_in.text( "second" , "nobody" ).as_str() {
+		"nobody" => NeedsSecond::Nobody ,
+		"admins" => NeedsSecond::Admins ,
+		"everyone" => NeedsSecond::Everyone ,
+		other => {
+			signing_in
+				.wrong( "second" , &format!( "must be nobody, admins or everyone, not {other:?}" ) );
+			NeedsSecond::Nobody
+		}
+	};
+	let ways = SigningIn {
+		passwords: signing_in.flag( "passwords" , usual.passwords ) ,
+		second ,
+		wrong_codes: signing_in.number( "wrong_codes" , usual.wrong_codes , 1 , 100 ) ,
+		codes_wait: signing_in.duration( "codes_wait" , usual.codes_wait , MINUTE , DAY ) ,
+	};
 	signing_in.finish();
 	let invites = top.child( "invites" );
 	let invite_lasts = invites.duration( "last" , 7 * DAY , DAY , 365 * DAY );
@@ -563,6 +608,7 @@ fn parse( raw: &str , file: &Path ) -> Parsed {
 		repos ,
 		sign_in_tries ,
 		link_lasts ,
+		signing_in: ways ,
 		invite_lasts ,
 		doc_size ,
 		call_size ,

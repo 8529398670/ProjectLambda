@@ -3,10 +3,12 @@
 //! how that is done.
 
 mod boxes;
+mod codes;
 mod files;
 mod handshake;
 mod hashes;
 mod hooks;
+mod passkeys;
 mod sealing;
 mod signing;
 mod subkeys;
@@ -19,6 +21,7 @@ pub use boxes::{
 	BOX_PUBLIC_SIZE , BoxKey , BoxPublicKey , CARRIER_SIZE , NotPublicKey , seal_doc_key_for_account ,
 	seal_job_result ,
 };
+pub use codes::{ CodeSecret , PasswordHash , new_emergency_code };
 pub use files::{
 	FileOpener , FileSealer , PART_GROWS , PART_SIZE , PHRASE_START_SIZE , START_SIZE , SealedKind ,
 	SentSum , Sum , sealed_size ,
@@ -30,6 +33,9 @@ pub use hashes::{
 	short_hash ,
 };
 pub use hooks::HookCheck;
+#[ cfg( test ) ]
+pub( crate ) use passkeys::tests::TestPasskey;
+pub use passkeys::{ BadPasskey , PasskeyKey , Said };
 pub use sealing::{
 	BODY_GROWS , CannotOpen , WRAPPED_KEY_SIZE , Way , count_files_keys , open_body , open_file_info ,
 	open_message , open_note , open_piece , open_record , seal_body , seal_event , seal_file_info ,

@@ -27,8 +27,8 @@ use crate::people::{ self , People , end_invites };
 use crate::runner::ProcessRunner;
 use crate::store::{
 	ACCOUNT_KEYS , ACCOUNT_PUBLIC , ACCOUNTS , APP_KEYS , Bucket , Database , GONE_ACCOUNTS , HOST_FILE ,
-	IMAGES , LINKS , PEOPLE , PERSON_HOLDERS , PERSON_KEYS , PERSON_LISTS , PERSON_RECOVERY , SESSIONS ,
-	VOUCHERS ,
+	IMAGES , LINKS , PASSKEYS , PASSWORDS , PEOPLE , PERSON_HOLDERS , PERSON_KEYS , PERSON_LISTS ,
+	PERSON_RECOVERY , SECONDS , SESSIONS , VOUCHERS ,
 };
 use crate::wire::Limits;
 
@@ -190,6 +190,7 @@ pub fn apply( folder: &Path , keys: &HostKeys , access: &Access , at: Timestamp 
 		address: String::new() ,
 		data_dir: folder.to_owned() ,
 		link_lasts: Duration::ZERO ,
+		signing_in: Default::default() ,
 		invite_lasts: std::time::Duration::from_secs( 7 * 24 * 60 * 60 ) ,
 		limits: Default::default() ,
 		has_backups: false ,
@@ -234,9 +235,8 @@ fn take_records( host: &Database , records: &Records ) -> Result<()> {
 				people.contains( person )
 					&& place.get( ..16 ).is_some_and( |account| own.contains( account ) )
 			} ) ,
-			PERSON_LISTS | PERSON_HOLDERS | PERSON_RECOVERY | VOUCHERS => {
-				place.get( ..16 ).is_some_and( |person| people.contains( person ) )
-			}
+			PERSON_LISTS | PERSON_HOLDERS | PERSON_RECOVERY | VOUCHERS | SECONDS | PASSWORDS
+			| PASSKEYS => place.get( ..16 ).is_some_and( |person| people.contains( person ) ) ,
 			_ => true ,
 		};
 		for bucket in ACCESS {

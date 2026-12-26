@@ -41,6 +41,7 @@
 	<script src="/_host/shell/js/stream.js" defer></script>
 	<script src="/_host/shell/js/recovery.js" defer></script>
 	<script src="/_host/shell/js/passkey.js" defer></script>
+	<script src="/_host/shell/js/second.js" defer></script>
 	<script src="/_host/shell/js/sign_in.js" defer></script>
 	<script src="/_host/shell/js/setup.js" defer></script>
 	<script src="/_host/shell/js/joining.js" defer></script>
@@ -123,7 +124,7 @@
 			<div class="card-body">
 				<div class="shell-mark"><i class="bi bi-key" aria-hidden="true"></i></div>
 				<h1 class="h4" data-i18n="signed_out.heading"></h1>
-				<p data-i18n="signed_out.body"></p>
+				<p id="signed-out-body"></p>
 				<div id="ways-signed-out">
 					<!-- The ways to get in. My account shows them too, if this browser cannot
 						open docs. -->
@@ -138,6 +139,17 @@
 						<button id="sign-in-passkey" type="button" class="btn btn-outline-secondary w-100 mt-3" data-i18n="signed_out.passkey"></button>
 					</div>
 				</div>
+				<form id="password-form" class="mt-4" hidden>
+					<host-field>
+						<label data-i18n="password.name"></label>
+						<input id="password-name" type="text" maxlength="80" autocomplete="username" autocapitalize="none" spellcheck="false" required>
+					</host-field>
+					<host-field>
+						<label data-i18n="password.password"></label>
+						<input id="password-value" type="password" maxlength="200" autocomplete="current-password" required>
+					</host-field>
+					<button type="submit" class="btn btn-outline-secondary w-100" data-i18n="password.button"></button>
+				</form>
 			</div>
 		</section>
 
@@ -149,6 +161,42 @@
 				<p id="sign-in-switch" class="alert alert-warning" hidden></p>
 				<p id="sign-in-closed" class="alert alert-warning" hidden></p>
 				<button id="sign-in-button" type="button" class="btn btn-primary w-100" data-i18n="sign_in.button"></button>
+			</div>
+		</section>
+
+		<!-- Between a link, a password or a PIN and being signed in. -->
+		<section id="screen-code" class="card" hidden>
+			<div class="card-body">
+				<div class="shell-mark"><i class="bi bi-shield-lock" aria-hidden="true"></i></div>
+				<h1 class="h4" data-i18n="second.ask_heading"></h1>
+				<p id="code-body"></p>
+				<form id="code-form">
+					<host-field>
+						<label data-i18n="second.code"></label>
+						<input id="code-value" type="text" maxlength="40" autocomplete="one-time-code" autocapitalize="none" spellcheck="false" required>
+					</host-field>
+					<button type="submit" class="btn btn-primary w-100" data-i18n="sign_in.button"></button>
+				</form>
+				<button id="code-passkey" type="button" class="btn btn-outline-secondary w-100 mt-3" data-i18n="signed_out.passkey"></button>
+				<button id="code-back" type="button" class="btn btn-link w-100 mt-2" data-i18n="second.other_way"></button>
+			</div>
+		</section>
+
+		<!-- For somebody who has to have codes or a passkey before anything else. -->
+		<section id="screen-second" hidden>
+			<div class="card">
+				<div class="card-body">
+					<div class="shell-mark"><i class="bi bi-shield-lock" aria-hidden="true"></i></div>
+					<h1 class="h4" data-i18n="second.required_heading"></h1>
+					<p class="mb-0" data-i18n="second.required"></p>
+				</div>
+			</div>
+			<div id="second-codes" class="shell-manage"></div>
+			<div class="card">
+				<div class="card-body">
+					<h2 class="h5" data-i18n="passkey.heading"></h2>
+					<div id="second-passkey"></div>
+				</div>
 			</div>
 		</section>
 
@@ -169,8 +217,27 @@
 						<input id="join-name" type="text" maxlength="80" autocomplete="name" required>
 						<div data-help data-i18n="setup.name_help"></div>
 					</host-field>
+					<host-field id="join-pin-field" hidden>
+						<label data-i18n="join.pin"></label>
+						<input id="join-pin" type="password" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="off">
+						<div data-help data-i18n="join.pin_help"></div>
+					</host-field>
 					<button type="submit" class="btn btn-primary w-100" data-i18n="join.button"></button>
 				</form>
+				<details id="join-return" class="shell-more mt-3" hidden>
+					<summary data-i18n="join.back"></summary>
+					<form id="return-form" autocomplete="off">
+						<host-field>
+							<label data-i18n="setup.name_label"></label>
+							<input id="return-name" type="text" maxlength="80" autocomplete="off" required>
+						</host-field>
+						<host-field>
+							<label data-i18n="pin.pin"></label>
+							<input id="return-pin" type="password" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="off" required>
+						</host-field>
+						<button type="submit" class="btn btn-outline-secondary w-100" data-i18n="sign_in.button"></button>
+					</form>
+				</details>
 			</div>
 		</section>
 
@@ -347,6 +414,8 @@
 					<button id="devices-others" type="button" class="btn btn-outline-secondary mt-2" data-i18n="devices.others" hidden></button>
 				</div>
 			</div>
+			<!-- Codes, a password and a PIN. js/second.js fills it. -->
+			<div id="account-second" class="shell-manage"></div>
 			<div class="card">
 				<div class="card-body">
 					<h2 class="h5" data-i18n="look.heading"></h2>

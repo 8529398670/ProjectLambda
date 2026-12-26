@@ -27,7 +27,8 @@ const Invites = {
 			icon: invite.places ? "people" : "envelope",
 			name: this.nameOf( invite ),
 			details: [ ...this.details( invite ) , invite.state !== "open" && Text.get( `invites.is_${invite.state}` ) ],
-			...invite.may_change && [ "open" , "over" ].includes( invite.state ) && { open: () => Manage.enter( () => this.one( invite , place , own ) ) },
+			// A full link of a group still lets those with a PIN back in.
+			...invite.may_change && ( [ "open" , "over" ].includes( invite.state ) || invite.state === "full" && invite.places ) && { open: () => Manage.enter( () => this.one( invite , place , own ) ) },
 		} );
 	},
 
@@ -73,11 +74,11 @@ const Invites = {
 			await Transport.send( "invites.cancel" , { id: invite.id } );
 			Manage.leave( Text.get( "invites.cancelled" ) );
 		} );
-		holder.append( InstanceList.form( "" , Text.get( "invites.set_end" ) , async () => {
+		if ( invite.state !== "full" ) holder.append( InstanceList.form( "" , Text.get( "invites.set_end" ) , async () => {
 			await Transport.send( "invites.extend" , { id: invite.id , days: Number( days.value ) } );
 			Manage.leave( Text.get( "editor.saved" ) );
 		} , ...this.details( invite ).filter( Boolean ).map( ( text ) => Build.line( text , "" ) ) , Build.make( "div" , "mt-3" , Build.field( Text.get( "invites.from_now" ) , days ) ) ) );
-		return [ this.nameOf( invite ) , holder , Build.card( Text.get( "invites.link" ) , Build.line( Text.get( "invites.again_help" ) , "" ) , Build.buttons( again , cancel ) ) ];
+		return [ this.nameOf( invite ) , holder , Build.card( Text.get( "invites.link" ) , Build.line( Text.get( invite.state === "full" ? "invites.full_help" : "invites.again_help" ) , "" ) , Build.buttons( invite.state !== "full" && again , cancel ) ) ];
 	},
 
 	// result shows a link once, with every way to pass it on.

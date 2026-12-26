@@ -179,6 +179,10 @@ impl Callers for TestCallers {
 		if self.pretends { None } else { self.people.take_shell_request( signed_in ) }
 	}
 
+	fn check_second( &self , _: &SignedIn , _: &str ) -> anyhow::Result<()> {
+		Ok( () )
+	}
+
 	fn good_csrf( &self , signed_in: &SignedIn , token: &str ) -> bool {
 		self.people.good_csrf( signed_in , token )
 	}
@@ -333,6 +337,7 @@ impl Host {
 			address: settings.address.clone() ,
 			data_dir: settings.data_dir.clone() ,
 			link_lasts: settings.link_lasts ,
+			signing_in: settings.signing_in.clone() ,
 			invite_lasts: settings.invite_lasts ,
 			limits: settings.people.clone() ,
 			has_backups: !settings.backups.to.is_empty() ,

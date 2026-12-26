@@ -56,7 +56,7 @@ The same page has a button for each of these:
 | New sign-in link | Makes a link that works once, within a day |
 | Restore their docs | The owner only. Makes a sign-in link that also opens the person’s end-to-end docs on a new device (see [Owner recovery](10-encryption.md#owner-recovery)) |
 | Reset 2FA | Turns it off, so the person can set it up again |
-| Unlock | Ends the wait after too many wrong codes |
+| Unlock | Ends the wait after too many wrong codes, passwords or PINs |
 | Sign out a device | Ends its sessions, and it deletes what it saved at its next contact |
 
 - **Who can**: an admin for viewers and users, an instance admin for admins too, and the owner for everyone. A sign-in covers every instance, so only the owner can do this for someone who is in more than one. Nobody can do it for themselves here.

@@ -6,6 +6,7 @@ use serde::{ Deserialize , Serialize };
 
 use super::device::Device;
 use super::leaving::has_place;
+use super::passwords::forget_ways;
 use super::restoring::end_all_of;
 use super::sessions::{ Entry , Way , end_session , is_by_help , still_signed_in };
 use super::{ People , Person , find_owner , read_person };
@@ -13,7 +14,7 @@ use crate::encryption::{ SecretHash , Uuid };
 use crate::json::Json;
 use crate::keys::{ Credential , HOST_SCOPE };
 use crate::store::{ LINKS , PEOPLE , Tx , WriteTx };
-use crate::wire::{ Call , Failure , SignedIn , Site };
+use crate::wire::{ Call , Failure , Input , SignedIn , Site };
 
 /// A sign-in link. It works once.
 #[ derive( Clone , Debug , Serialize , Deserialize ) ]
@@ -239,13 +240,26 @@ impl People {
 	///
 	/// All of it is one transaction, and only one of those runs at a time. So of two
 	/// presses one wins, and there is never a second owner.
-	pub( super ) fn use_link(
-		&self ,
-		text: &str ,
-		device: Option<&Device> ,
-		call: &mut Call ,
-	) -> Result<Json> {
+	pub( super ) fn use_link( &self , text: &str , input: &Input , call: &mut Call ) -> Result<Json> {
+		let device = Device::read( input )?;
 		let credential = Credential::parse_host( text ).ok_or_else( bad_link )?;
+		// Whoever has a device of their own to make a link on has shown more than a link already.
+		let asked = self.database.view( |tx| {
+			let found = self.find_link( tx , &credential )?;
+			if found.site.as_ref() != call.site.of_app() {
+				return Err( bad_link().into() );
+			}
+			let is_own =
+				found.made_by.is_some() && found.helper.is_none() && found.restores.is_none();
+			Ok( target( tx , &found )?
+				.filter( |_| !is_own )
+				.map( |( id , _ )| ( id , found.restores.is_some() ) ) )
+		} )?;
+		match asked {
+			Some( ( person , true ) ) => self.ask_codes( person , input )? ,
+			Some( ( person , false ) ) => self.ask_second( person , input )? ,
+			None => {}
+		}
 		let ( next , sealed , restores , ( session , cookie ) ) = self.database.update( |tx| {
 			let mut found = self.find_link( tx , &credential )?;
 			if found.site.as_ref() != call.site.of_app() {
@@ -275,10 +289,11 @@ impl People {
 			} );
 			if restores.is_some() {
 				end_all_of( tx , id )?;
+				forget_ways( tx , id )?;
 			}
 			let by_help = found.helper.is_some()
 				|| found.made_by.map_or( Ok( false ) , |session| is_by_help( tx , session ) )?;
-			let entry = Entry { device: device.cloned() , by_help , ..Entry::new( id , call ) };
+			let entry = Entry { device: device.clone() , by_help , ..Entry::new( id , call ) };
 			let made = self.new_session( tx , entry )?;
 			#[ cfg( feature = "portal" ) ]
 			crate::portal::signed_in( tx , credential.id , made.0 )?;

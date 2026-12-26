@@ -12,7 +12,8 @@ const Devices = {
 	},
 
 	async show() {
-		const { devices: said } = await Transport.send( "devices.list" );
+		const [ { devices: said } , second ] = await Promise.all( [ Transport.send( "devices.list" ) , Transport.send( "second.look" ) ] );
+		Second.showAccount( second );
 		if ( Owner.isOpen ) await Owner.catchUp().catch( ( error ) => console.error( error ) );
 		const isOwn = await Owner.own();
 		// What the owner's devices signed counts more than what the host says. It could give the
@@ -24,7 +25,7 @@ const Devices = {
 		// Also a device that the host does not name, because it can open docs all the same.
 		const keys = Owner.isOpen ? Owner.version.list.holders.filter( ( { id , kind } ) => kind !== "device" || !devices.some( ( device ) => device.id === id ) ) : [];
 		this.shown = devices;
-		document.getElementById( "devices-list" ).replaceChildren( ...devices.map( ( device ) => this.device( device ) ) , ...keys.map( ( key ) => this.key( key ) ) );
+		document.getElementById( "devices-list" ).replaceChildren( ...devices.map( ( device ) => this.device( device ) ) , ...keys.map( ( key ) => this.key( key ) ) , ...second.passkeys.map( ( key ) => this.simple( key ) ) );
 		document.getElementById( "devices-others" ).hidden = devices.length + keys.filter( ( { kind } ) => kind === "device" ).length < 2;
 		document.getElementById( "account-devices" ).hidden = false;
 	},
@@ -52,12 +53,28 @@ const Devices = {
 		if ( kind !== "recovery" ) {
 			return this.row( kind === "passkey" ? "bi-fingerprint" : "bi-laptop" , name , details , this.button( "devices.remove" , async () => {
 				await Owner.renew( ( holder ) => holder.id === id );
-				await this.show();
+				await this.showAgain();
 			} ) );
 		}
 		const button = this.newButton( "devices.replace" );
 		button.addEventListener( "click" , () => this.replaceRecovery() );
 		return this.row( "bi-life-preserver" , name , details , button );
+	},
+
+	// showAgain comes after a passkey is gone. If it was the last one that counted and one is
+	// needed, nothing else opens before there is another way.
+	async showAgain() {
+		const { is_missing } = await Transport.send( "second.look" );
+		return is_missing ? Shell.open() : this.show();
+	},
+
+	// simple is a passkey that signs in and opens no docs.
+	simple( { id , name , added_at , used_at } ) {
+		const details = [ Text.get( "devices.added" , { time: this.time( added_at ) } ) , used_at && Text.get( "devices.used" , { time: this.time( used_at ) } ) , Text.get( "devices.closed" ) ];
+		return this.row( "bi-fingerprint" , name , details.filter( Boolean ) , this.button( "devices.remove" , async () => {
+			await Transport.send( "passkeys.remove" , { id } );
+			await this.showAgain();
+		} ) );
 	},
 
 	row( icon , name , details , button ) {

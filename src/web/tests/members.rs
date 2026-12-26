@@ -71,6 +71,12 @@ fn somebody_is_removed_in_the_middle_of_everything() {
 
 	let input = json!( { "account": id.to_string() , "instance": home( &host ).to_string() } );
 	assert_eq!( code( &lee.shell( &host , "members.remove" , &input ) ) , "role_too_low" );
+	good( &kim.shell( &host , "second.begin" , &json!( {} ) ) );
+	let codes = || {
+		let all = host.people.database().view( |tx| tx.all::<Value>( crate::store::SECONDS ) );
+		all.unwrap().len()
+	};
+	assert_eq!( codes() , 1 );
 	let ( saved , left ) = thread::scope( |scope| {
 		let saving = scope.spawn( || {
 			let mut saved = 0;
@@ -87,6 +93,7 @@ fn somebody_is_removed_in_the_middle_of_everything() {
 		let removed = owner.shell( &host , "members.remove" , &input );
 		( saving.join().unwrap() , good( &removed )[ "left" ].as_u64().unwrap() )
 	} );
+	assert_eq!( codes() , 0 );
 	// Every save that was answered is there, and none came after.
 	assert!( saved > 0 );
 	assert_eq!( left , saved + 1 );

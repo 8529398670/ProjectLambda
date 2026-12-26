@@ -3,7 +3,6 @@ use std::sync::Arc;
 use anyhow::Result;
 
 use super::People;
-use super::device::Device;
 use super::holders::not_the_owner;
 use super::links::OpensDocs;
 use super::sessions::Ends;
@@ -24,7 +23,7 @@ impl People {
 			changes ,
 			before_setup ,
 		};
-		let verbs: [ ( Verb , Do ); 42 ] = [
+		let verbs: [ ( Verb , Do ); 59 ] = [
 			( session( "accounts.last" , true , false ) , |people , call , input| {
 				people.note_account( call , input )?;
 				Ok( Json::Null )
@@ -78,6 +77,9 @@ impl People {
 			( session( "invites.make" , true , false ) , |people , call , input| {
 				people.make_invite( call , input )
 			} ) ,
+			( anyone( "invites.return" , true ) , |people , call , input| {
+				people.return_with_pin( input , call )
+			} ) ,
 			( session( "invites.waiting" , false , false ) , |people , call , _| {
 				people.waiting( call.signed_in()? )
 			} ) ,
@@ -85,7 +87,7 @@ impl People {
 				people.look( input.text( "link" )? , call )
 			} ) ,
 			( anyone( "links.use" , true ) , |people , call , input| {
-				people.use_link( input.text( "link" )? , Device::read( input )?.as_ref() , call )
+				people.use_link( input.text( "link" )? , input , call )
 			} ) ,
 			( session( "look.save" , true , false ) , |people , call , input| {
 				people.save_look( call , input )
@@ -101,6 +103,10 @@ impl People {
 				people.help_link( call , input )
 			} ) ,
 			( session( "members.places" , false , false ) , |people , call , _| people.managed( call ) ) ,
+			( session( "members.reset_second" , true , false ) , |people , call , input| {
+				people.reset_second( call , input )?;
+				Ok( Json::Null )
+			} ) ,
 			( session( "members.set_end" , true , false ) , |people , call , input| {
 				people.set_end( call , input )
 			} ) ,
@@ -109,6 +115,10 @@ impl People {
 			} ) ,
 			( session( "members.set_role" , true , false ) , |people , call , input| {
 				people.set_role( call , input )
+			} ) ,
+			( session( "members.unlock" , true , false ) , |people , call , input| {
+				people.unlock( call , input )?;
+				Ok( Json::Null )
 			} ) ,
 			( session( "owner.publish" , true , false ) , |people , call , input| {
 				people.check_owner( call )?;
@@ -132,12 +142,41 @@ impl People {
 				} ,
 				|people , call , _| people.me_in_instance( call ) ,
 			) ,
+			( session( "passkeys.add" , true , false ) , |people , call , input| {
+				people.add_passkey( call , input )
+			} ) ,
+			( session( "passkeys.remove" , true , false ) , |people , call , input| {
+				people.remove_passkey( call , input )?;
+				Ok( Json::Null )
+			} ) ,
+			( anyone( "passkeys.sign_in" , true ) , |people , call , input| {
+				people.sign_in_with_passkey( input , call )
+			} ) ,
+			( session( "passwords.remove" , true , false ) , |people , call , _| {
+				people.remove_password( call )?;
+				Ok( Json::Null )
+			} ) ,
+			( session( "passwords.set" , true , false ) , |people , call , input| {
+				people.set_password( call , input )?;
+				Ok( Json::Null )
+			} ) ,
+			( anyone( "passwords.sign_in" , true ) , |people , call , input| {
+				people.sign_in_with_password( input , call )
+			} ) ,
 			( session( "person.read_help" , true , false ) , |people , call , _| {
 				people.read_help( call )?;
 				Ok( Json::Null )
 			} ) ,
 			( session( "person.vouch" , true , false ) , |people , call , input| {
 				people.vouch( call.signed_in()? , input )?;
+				Ok( Json::Null )
+			} ) ,
+			( session( "pins.remove" , true , false ) , |people , call , _| {
+				people.remove_pin( call )?;
+				Ok( Json::Null )
+			} ) ,
+			( session( "pins.set" , true , false ) , |people , call , input| {
+				people.set_pin( call , input )?;
 				Ok( Json::Null )
 			} ) ,
 			( session( "restores.make" , true , false ) , |people , call , input| {
@@ -148,12 +187,28 @@ impl People {
 				people.check_owner( call )?;
 				people.read_restore( input )
 			} ) ,
+			( session( "second.begin" , true , false ) , |people , call , input| {
+				people.begin_codes( call , input )
+			} ) ,
+			( session( "second.end" , true , false ) , |people , call , input| {
+				people.end_codes( call , input )
+			} ) ,
+			( session( "second.finish" , true , false ) , |people , call , input| {
+				people.finish_codes( call , input )
+			} ) ,
+			( session( "second.look" , false , false ) , |people , call , _| {
+				people.look_at_second( call )
+			} ) ,
+			( session( "second.new_codes" , true , false ) , |people , call , input| {
+				people.new_codes( call , input )
+			} ) ,
 			( session( "session.me" , false , true ) , |people , call , _| people.me( call ) ) ,
 			( session( "session.new_link" , true , false ) , |people , call , input| {
 				let docs = OpensDocs::read( input )?;
 				Ok( people.new_link( Some( call.signed_in()? ) , docs , None )?.into() )
 			} ) ,
 			( session( "session.sign_out" , true , true ) , |people , call , _| people.sign_out( call ) ) ,
+			( anyone( "session.ways" , false ) , |people , _ , _| Ok( people.ways() ) ) ,
 			( session( "shortcuts.save" , true , false ) , |people , call , input| {
 				people.save_shortcut( call , input )
 			} ) ,
@@ -208,7 +263,7 @@ impl People {
 }
 
 /// What goes in the activity log. Every new session is in it by itself.
-pub( crate ) const NOTED: [ &str; 18 ] = [
+pub( crate ) const NOTED: [ &str; 29 ] = [
 	"accounts.make" ,
 	"devices.end" ,
 	"instances.set_limits" ,
@@ -218,12 +273,23 @@ pub( crate ) const NOTED: [ &str; 18 ] = [
 	"invites.make" ,
 	"members.end_device" ,
 	"members.make_link" ,
+	"members.reset_second" ,
 	"members.set_end" ,
 	"members.set_limits" ,
 	"members.set_role" ,
+	"members.unlock" ,
 	"owner.save" ,
+	"passkeys.add" ,
+	"passkeys.remove" ,
+	"passwords.remove" ,
+	"passwords.set" ,
 	"person.vouch" ,
+	"pins.remove" ,
+	"pins.set" ,
 	"restores.make" ,
+	"second.end" ,
+	"second.finish" ,
+	"second.new_codes" ,
 	"session.new_link" ,
 	"session.sign_out" ,
 	"setup.finish" ,

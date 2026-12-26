@@ -73,6 +73,11 @@ pub( super ) struct SealedKey {
 }
 
 impl Invite {
+	/// Whether several people can come with it.
+	pub fn is_group( &self ) -> bool {
+		self.places.is_some()
+	}
+
 	/// Notes who came with it.
 	pub fn take_place( &mut self , account: Uuid ) {
 		self.joined.push( account );
@@ -260,10 +265,33 @@ impl People {
 		Ok( ( credential.id , found ) )
 	}
 
+	/// Gives a group link that somebody can come back with, also when no place is left on it.
+	pub( super ) fn find_group_link( &self , tx: &Tx , text: &str ) -> Result<( Uuid , Invite )> {
+		let credential = Credential::parse_host( text ).ok_or_else( bad_link )?;
+		let found: Option<Invite> = tx.get( INVITES , credential.id.as_bytes() )?;
+		let found = found.filter( |found| credential.matches( &found.hash ) ).ok_or_else( bad_link )?;
+		if !self.lets_back( tx , &found )? {
+			return Err( bad_link().into() );
+		}
+		Ok( ( credential.id , found ) )
+	}
+
+	/// Whether those who came with an invite can come back with it.
+	pub( super ) fn lets_back( &self , tx: &Tx , invite: &Invite ) -> Result<bool> {
+		let is_there = invite.is_group()
+			&& !invite.cancelled
+			&& ( self.now )() < invite.ends
+			&& self.instance( invite.instance ).is_some();
+		Ok( is_there && self.has_maker( tx , invite )? )
+	}
+
 	/// Says where an invite leads, and uses nothing up.
 	pub( super ) fn look_at_invite( &self , call: &Call , input: &Input ) -> Result<Json> {
 		self.database.view( |tx| {
-			let ( _ , found ) = self.find_invite( tx , input.text( "invite" )? )?;
+			let text = input.text( "invite" )?;
+			// Whoever has a PIN can still use one that is full.
+			let ( _ , found ) =
+				self.find_invite( tx , text ).or_else( |_| self.find_group_link( tx , text ) )?;
 			let maker = match found.by {
 				Some( account ) => tx.get::<Account>( ACCOUNTS , account.as_bytes() )? ,
 				None => None ,
@@ -281,9 +309,11 @@ impl People {
 				( "instance" , self.instance( found.instance ).map( |one| one.name() ).into() ) ,
 				( "by" , maker.map( |account| account.name ).into() ) ,
 				( "role" , found.role.into() ) ,
+				( "is_group" , found.places.is_some().into() ) ,
 				( "name" , found.name.into() ) ,
 				( "signed_in_as" , current.into() ) ,
 				( "is_there" , is_there.into() ) ,
+				( "is_full" , found.used.into() ) ,
 				( "owner_texts" , owner::owner_texts( tx )? ) ,
 			] ) )
 		} )
@@ -371,7 +401,8 @@ impl People {
 
 	fn cancel_in( &self , tx: &WriteTx , person: Uuid , id: Uuid ) -> Result<()> {
 		let mut invite = self.invite_to_change( tx , person , id )?;
-		if !invite.used {
+		// Those with a PIN could still come back with a full group link.
+		if !invite.used || invite.is_group() {
 			( invite.used , invite.cancelled ) = ( true , true );
 			tx.put( INVITES , id.as_bytes() , &invite )?;
 		}
@@ -411,11 +442,13 @@ impl People {
 	}
 }
 
-/// After a restore nobody knows which invites were used since. Who came with one stays.
+/// After a restore nobody knows which invites were used since, or cancelled, so that a group link
+/// does not take PINs any more either. Who came with one stays.
 pub( crate ) fn end_invites( tx: &WriteTx ) -> Result<()> {
 	for ( place , mut invite ) in tx.all::<Invite>( INVITES )? {
-		if !invite.used {
+		if !invite.used || invite.is_group() && !invite.cancelled {
 			invite.used = true;
+			invite.cancelled |= invite.is_group();
 			tx.put( INVITES , &place , &invite )?;
 		}
 	}

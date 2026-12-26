@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Run a command of the host in its running container.
 #
-#   docker/host.sh owner-link [--sign-out]
+#   docker/host.sh owner-link [--sign-out] [--reset-2fa]
 #                                print a sign-in link for the owner; --sign-out also signs out
-#                                every device
+#                                every device, and --reset-2fa takes away the owner's codes
 #   docker/host.sh invite INSTANCE [--role user]
 #                                print a link that gives somebody new an account in an instance
 #   docker/host.sh start-over [--back]

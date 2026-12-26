@@ -35,18 +35,18 @@ fn signed( key: &SignKey , list: &Value , holders: &Value , accounts: &Value ) -
 }
 
 /// Somebody who is not the owner, in one browser.
-struct Somebody {
-	browser: Browser ,
+pub( super ) struct Somebody {
+	pub( super ) browser: Browser ,
 	key: SignKey ,
-	person: String ,
-	account: String ,
+	pub( super ) person: String ,
+	pub( super ) account: String ,
 	device: Keys ,
 	list: Value ,
 }
 
 impl Somebody {
 	/// What a browser sends to join, before it is sent.
-	fn prepare( invite: &str , owner: &str ) -> ( Self , Value ) {
+	pub( super ) fn prepare( invite: &str , owner: &str ) -> ( Self , Value ) {
 		let ( key , device ) = ( SignKey::random() , Keys::new( "device" ) );
 		let ( person , account_id ) = ( Uuid::random().to_string() , Uuid::random().to_string() );
 		let list = json!( {
@@ -92,14 +92,19 @@ impl Somebody {
 }
 
 /// A host whose owner has said which key is theirs.
-fn with_owner( host: &Host ) -> ( Owner , String ) {
+pub( super ) fn with_owner( host: &Host ) -> ( Owner , String ) {
 	let mut owner = Owner::set_up( host );
-	let text = owner_text( 1 , None , &owner.key , &owner.key );
-	owner.browser.send( host , "owner.publish" , &text ).unwrap();
-	( owner , hash_of( &text ) )
+	let hash = publish( host , &mut owner );
+	( owner , hash )
 }
 
-fn invite_in( address: &str ) -> &str {
+pub( super ) fn publish( host: &Host , owner: &mut Owner ) -> String {
+	let text = owner_text( 1 , None , &owner.key , &owner.key );
+	owner.browser.send( host , "owner.publish" , &text ).unwrap();
+	hash_of( &text )
+}
+
+pub( super ) fn invite_in( address: &str ) -> &str {
 	address.split_once( "/_host/join#invite=" ).unwrap().1.split_once( "&host=" ).unwrap().0
 }
 

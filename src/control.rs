@@ -37,7 +37,10 @@ const SOCKET: &str = "host.sock";
 /// What macOS takes for the path of a socket. Linux takes 107.
 const LONGEST_PATH: usize = 103;
 const OWNER_LINK: &str = "owner-link";
-const OWNER_LINK_SIGN_OUT: &str = "owner-link-sign-out";
+const SIGN_OUT: &str = "sign-out";
+const RESET_2FA: &str = "reset-2fa";
+/// What can be with it.
+const OWNER_LINK_CAN: [ &str; 2 ] = [ SIGN_OUT , RESET_2FA ];
 const INVITE: &str = "invite";
 const START_OVER: &str = "start-over";
 const START_OVER_BACK: &str = "start-over-back";
@@ -87,6 +90,8 @@ pub enum Command {
 	/// A sign-in link for the owner. It can also end every session.
 	OwnerLink {
 		signs_out: bool ,
+		/// Whether the owner's codes are forgotten.
+		resets: bool ,
 	} ,
 	/// A link that gives somebody new an account in an instance.
 	Invite {
@@ -279,8 +284,10 @@ fn answer(
 	}
 	let ( name , rest ) = line.trim_end().split_once( ' ' ).unwrap_or( ( line.trim_end() , "" ) );
 	let command = match ( name , Json::parse( rest.as_bytes() ) ) {
-		( OWNER_LINK , _ ) if rest.is_empty() => Command::OwnerLink { signs_out: false } ,
-		( OWNER_LINK_SIGN_OUT , _ ) if rest.is_empty() => Command::OwnerLink { signs_out: true } ,
+		( OWNER_LINK , _ ) if rest.split_whitespace().all( |word| OWNER_LINK_CAN.contains( &word ) ) => {
+			let has = |word| rest.split_whitespace().any( |one| one == word );
+			Command::OwnerLink { signs_out: has( SIGN_OUT ) , resets: has( RESET_2FA ) }
+		}
 		( INVITE , Ok( Json::Object( mut what ) ) ) => match taken( &mut what , "instance" ) {
 			Some( instance ) => Command::Invite { instance , role: taken( &mut what , "role" ) } ,
 			None => return Ok( () ) ,
@@ -453,14 +460,19 @@ fn private_folder( folder: &Path ) -> Result<()> {
 }
 
 /// Asks the running host for a link for its owner, and has it end every session first if
-/// `signs_out` says so.
+/// `signs_out` says so, and forget the owner's codes if `resets` does.
 ///
 /// # Errors
 ///
 /// If the host is not running or could not make one.
-pub fn owner_link( folder: &Path , signs_out: bool ) -> Result<Link> {
-	let line = if signs_out { OWNER_LINK_SIGN_OUT } else { OWNER_LINK };
-	let Json::Object( made ) = ask( folder , line , PATIENCE )? else {
+pub fn owner_link( folder: &Path , signs_out: bool , resets: bool ) -> Result<Link> {
+	let mut line = OWNER_LINK.to_owned();
+	for ( word , is_there ) in [ ( SIGN_OUT , signs_out ) , ( RESET_2FA , resets ) ] {
+		if is_there {
+			line = format!( "{line} {word}" );
+		}
+	}
+	let Json::Object( made ) = ask( folder , &line , PATIENCE )? else {
 		bail!( "the host could not make a link. Its log says why" );
 	};
 	Ok( Link { address: text( &made , "link" )? , ends: text( &made , "expires_at" )?.parse()? } )
@@ -1010,7 +1022,7 @@ mod tests {
 		let short = short_folder();
 		let folder = short.path().join( "control" );
 		let not_running = |folder: &Path| {
-			let error = owner_link( folder , false ).unwrap_err().to_string();
+			let error = owner_link( folder , false , false ).unwrap_err().to_string();
 			assert!( error.contains( "not running" ) , "{error}" );
 		};
 		not_running( &folder );
@@ -1136,7 +1148,7 @@ mod tests {
 		} )
 		.unwrap();
 		assert_eq!( ( mode( &folder ) , mode( &folder.join( SOCKET ) ) ) , ( 0o700 , 0o600 ) );
-		assert_eq!( owner_link( &folder , false ).unwrap() , want );
+		assert_eq!( owner_link( &folder , false , false ).unwrap() , want );
 		assert_eq!( invite( &folder , "Lab" , None ).unwrap().address , "Lab None" );
 		let asked = invite( &folder , "The Lab" , Some( "viewer" ) ).unwrap();
 		assert_eq!( asked.address , "The Lab Some(\"viewer\")" );
@@ -1217,7 +1229,7 @@ mod tests {
 		thread::scope( |scope| {
 			let building = scope.spawn( || build( &folder , "a/lambdas/b" , true ).unwrap() );
 			thread::sleep( Duration::from_millis( 100 ) );
-			assert_eq!( owner_link( &folder , false ).unwrap() , want );
+			assert_eq!( owner_link( &folder , false , false ).unwrap() , want );
 			go.send( () ).unwrap();
 			let report = building.join().unwrap();
 			assert_eq!( report.problem.as_deref() , Some( "a/lambdas/b true" ) );
@@ -1231,7 +1243,7 @@ mod tests {
 		other.read_to_string( &mut text ).unwrap();
 		assert_eq!( text , "" );
 		broken.store( true , Ordering::Release );
-		assert!( !owner_link( &folder , false ).unwrap_err().to_string().contains( "private" ) );
+		assert!( !owner_link( &folder , false , false ).unwrap_err().to_string().contains( "private" ) );
 		assert!( !add_app( &folder , file ).unwrap_err().to_string().contains( "private" ) );
 		drop( control );
 		assert!( !folder.join( SOCKET ).exists() );
@@ -1243,7 +1255,7 @@ mod tests {
 		let folder = short_folder();
 		fs::set_permissions( folder.path() , Permissions::from_mode( 0o700 ) ).unwrap();
 		fs::write( folder.path().join( SOCKET ) , "" ).unwrap();
-		assert!( owner_link( folder.path() , false ).is_err() );
+		assert!( owner_link( folder.path() , false , false ).is_err() );
 		drop( listen( folder.path() , |_| Err( anyhow!( "no" ) ) ).unwrap() );
 	}
 

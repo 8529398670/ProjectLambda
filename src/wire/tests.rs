@@ -54,6 +54,10 @@ impl Callers for Fake {
 		None
 	}
 
+	fn check_second( &self , _: &SignedIn , _: &str ) -> anyhow::Result<()> {
+		Ok( () )
+	}
+
 	fn good_csrf( &self , _: &SignedIn , token: &str ) -> bool {
 		token == "good"
 	}

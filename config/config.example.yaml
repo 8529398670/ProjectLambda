@@ -65,6 +65,10 @@ people:                     # what the running lambdas of one person get togethe
 signing_in:
   tries: 60                 # how often one visitor address can try a sign-in link in a minute
   link_lasts: 30m           # how long a sign-in link works
+  passwords: false          # whether people can sign in with a name and a password too
+  second: nobody            # who has to have a code or a passkey as well: nobody, admins or everyone
+  wrong_codes: 5            # after this many wrong codes, passwords or PINs, a person's own have to wait
+  codes_wait: 15m           # for how long
 invites:
   last: 7d                  # how long an invite works, if its maker picks nothing else
 sizes:

@@ -11,6 +11,7 @@ use serde::{ Deserialize , Serialize };
 
 use super::links::end_links_for;
 use super::members::Help;
+use super::passwords::forget_all_ways;
 use super::restoring::end_all_of;
 use super::roles::Role;
 use super::sessions::{ help_read_in , still_signed_in };
@@ -228,6 +229,7 @@ impl People {
 			if is_last {
 				end_all_of( tx , person )?;
 				end_links_for( tx , person )?;
+				forget_all_ways( tx , person )?;
 			}
 			Ok( ( gone , is_last ) )
 		} )?;

@@ -21,6 +21,10 @@ const SignIn = {
 		document.getElementById( "sign-in-button" ).addEventListener( "click" , ( event ) => Screen.busy( event.target , () => this.use() ) );
 		const passkey = document.getElementById( "sign-in-passkey" );
 		passkey.addEventListener( "click" , () => Screen.busy( passkey , () => this.usePasskey() ) );
+		document.getElementById( "password-form" ).addEventListener( "submit" , ( event ) => {
+			event.preventDefault();
+			Screen.busy( event.target.querySelector( "button" ) , () => this.usePassword() );
+		} );
 	},
 
 	// showWays puts the ways to get in somewhere: on the screen of someone signed out,
@@ -31,8 +35,12 @@ const SignIn = {
 		document.getElementById( place ).append( document.getElementById( "ways" ) );
 	},
 
-	showSignedOut() {
+	async showSignedOut() {
 		this.showWays( "ways-signed-out" );
+		// An older host, or one that is away, has no answer. Links still work then.
+		const { passwords } = await Transport.send( "session.ways" ).catch( () => ( { passwords: false } ) );
+		document.getElementById( "password-form" ).hidden = !passwords;
+		document.getElementById( "signed-out-body" ).textContent = Text.get( passwords ? "signed_out.body_password" : "signed_out.body" );
 		Screen.show( "signed-out" );
 	},
 
@@ -121,11 +129,12 @@ const SignIn = {
 		const device = await Device.make();
 		let used;
 		try {
-			used = await Transport.send( "links.use" , { link: secret , device } );
+			used = await Second.send( "links.use" , { link: secret , device } );
 		} catch ( error ) {
 			if ( error.code !== "not_found" ) throw error;
 			return this.bad( "sign_in.bad_link" );
 		}
+		if ( !used ) return;
 		if ( used.app ) return this.useAppLink( used , secret.split( "." )[ 1 ] , key );
 		await Device.keep( Transport.hostKey() );
 		if ( !key || !used.owner_key ) return this.go( used.next );
@@ -153,27 +162,69 @@ const SignIn = {
 	},
 
 	async usePasskey() {
-		const secret = await Passkey.ask();
-		if ( !secret ) throw new HostError( 0 , { code: "passkey_cannot" , message: Text.get( "errors.passkey_cannot" ) , source: "browser" } );
-		await this.useHolder( await Owner.holder( "passkey" , "" , secret ) );
+		const found = await Passkey.ask();
+		// One that opens docs is on the person's list. Any other can still be one that signs in.
+		const holder = found.secret && await Owner.holder( "passkey" , "" , found.secret );
+		if ( holder && await this.useHolder( holder ) ) return;
+		await this.useSimple( found );
+	},
+
+	// useSimple signs in with a passkey that the host checks by itself. It opens no docs.
+	async useSimple( { said , handshake } ) {
+		const device = await Device.make();
+		let used;
+		try {
+			used = await Transport.send( "passkeys.sign_in" , { ...said , device } );
+		} catch ( error ) {
+			if ( error.code !== "not_found" ) throw error;
+			if ( await Transport.handshake() !== handshake ) throw Passkey.late();
+			await this.showIfNeeded();
+			return Screen.problem( Text.get( "sign_in.unknown_holder" ) );
+		}
+		await this.keepTaken();
+		await this.go( used.next );
+	},
+
+	async usePassword() {
+		const [ name , password ] = [ "password-name" , "password-value" ].map( ( id ) => document.getElementById( id ) );
+		const device = await Device.make();
+		const used = await Second.send( "passwords.sign_in" , { name: name.value , password: password.value , device } );
+		password.value = "";
+		if ( !used ) return;
+		await this.keepTaken();
+		await this.go( used.next );
+	},
+
+	// keepTaken is for what signs in without proving the host.
+	async keepTaken() {
+		const isProved = await this.isProved();
+		await Device.keep( Transport.hostKey() , true , !isProved );
+	},
+
+	// isProved says whether a link or a list has said which host this is.
+	async isProved() {
+		return Transport.isProved() && !( await Device.read() )?.taken;
 	},
 
 	async useRecovery( typed ) {
 		const secret = Recovery.read( typed );
 		if ( !secret ) {
-			this.showIfNeeded();
+			await this.showIfNeeded();
 			return Screen.problem( Text.get( "sign_in.recovery_mistake" ) );
 		}
-		await this.useHolder( await Owner.holder( "recovery" , "" , secret ) );
+		if ( await this.useHolder( await Owner.holder( "recovery" , "" , secret ) ) ) return;
+		await this.showIfNeeded();
+		Screen.problem( Text.get( "sign_in.unknown_holder" ) );
 	},
 
 	// showIfNeeded goes back to the screen where another way can be tried.
-	showIfNeeded() {
-		if ( !document.getElementById( "screen-sign-in" ).hidden ) this.showSignedOut();
+	async showIfNeeded() {
+		if ( !document.getElementById( "screen-sign-in" ).hidden ) await this.showSignedOut();
 	},
 
 	// useHolder signs in with a signature over the connection. If the connection was
-	// replaced in between, the signature is for the old one and is made again.
+	// replaced in between, the signature is for the old one and is made again. It gives false if the
+	// host does not know the holder.
 	async useHolder( holder ) {
 		const device = await Device.make();
 		let used;
@@ -186,13 +237,13 @@ const SignIn = {
 			} catch ( error ) {
 				if ( error.code !== "not_found" ) throw error;
 				if ( await Transport.handshake() !== handshake ) continue;
-				this.showIfNeeded();
-				return Screen.problem( Text.get( "sign_in.unknown_holder" ) );
+				return false;
 			}
 		}
-		const isProved = Transport.isProved();
+		const isProved = await this.isProved();
 		await Device.keep( Transport.hostKey() , isProved );
 		await this.enter( used.next , () => Owner.enterWithHolder( holder , isProved ) );
+		return true;
 	},
 
 	// enter opens the owner's docs in this browser, which is signed in by now. If only
@@ -202,7 +253,7 @@ const SignIn = {
 			await work();
 		} catch ( error ) {
 			if ( !await Device.read() ) {
-				this.showSignedOut();
+				await this.showSignedOut();
 				throw error;
 			}
 			console.error( error );
@@ -219,14 +270,14 @@ const SignIn = {
 		}
 		// Whoever pasted a link at an address gets that address.
 		const asked = location.pathname;
-		if ( next === "/" && asked !== "/_host/sign-in" ) next = asked;
+		if ( next === "/" && ![ "/_host/sign-in" , "/_host/join" ].includes( asked ) ) next = asked;
 		location.replace( next );
 	},
 
 	async bad( text ) {
 		// Nothing was asked of the host at this address before, if a link opened it.
 		Shell.setMain( await Transport.main() );
-		if ( Shell.main ) Pass.show( "signed_out" ); else this.showSignedOut();
+		if ( Shell.main ) Pass.show( "signed_out" ); else await this.showSignedOut();
 		Screen.problem( Text.get( text ) );
 	},
 };

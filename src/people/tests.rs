@@ -1,6 +1,7 @@
 mod devices;
 mod holders;
 mod joining;
+mod second;
 
 use std::fs;
 use std::path::Path;
@@ -24,10 +25,15 @@ fn keys() -> HostKeys {
 }
 
 fn open_people( folder: &Path ) -> Result<People> {
+	open_with( folder , SigningIn::default() )
+}
+
+fn open_with( folder: &Path , signing_in: SigningIn ) -> Result<People> {
 	let settings = Settings {
 		address: HOME.to_owned() ,
 		data_dir: folder.to_owned() ,
 		link_lasts: HALF_AN_HOUR ,
+		signing_in ,
 		invite_lasts: std::time::Duration::from_secs( 7 * 24 * 60 * 60 ) ,
 		limits: Default::default() ,
 		has_backups: true ,
@@ -45,8 +51,12 @@ struct Host {
 
 impl Host {
 	fn open( folder: &TempDir ) -> Self {
+		Self::open_with( folder , SigningIn::default() )
+	}
+
+	fn open_with( folder: &TempDir , signing_in: SigningIn ) -> Self {
 		let clock = Arc::new( Mutex::new( "2026-12-22T12:00:00Z".parse().unwrap() ) );
-		let mut people = open_people( folder.path() ).unwrap();
+		let mut people = open_with( folder.path() , signing_in ).unwrap();
 		let shown = Arc::clone( &clock );
 		people.now = Box::new( move || *shown.lock().unwrap() );
 		let people = Arc::new( people );
@@ -150,7 +160,7 @@ fn from_the_first_link_to_a_restart() {
 	let mut owner = host.set_up();
 	let me = owner.send( &host , "session.me" , &none ).unwrap();
 	let look = json!( { "theme": "" , "themes": [] , "of_host": {} } );
-	let want = json!( { "name": "Sam" , "role": "owner" , "setup_done": true , "needs_keys": true , "only_app": null , "starts_over": null , "restored": null , "look": look , "csrf": owner.csrf } );
+	let want = json!( { "name": "Sam" , "role": "owner" , "setup_done": true , "needs_keys": true , "needs_second": false , "only_app": null , "starts_over": null , "restored": null , "look": look , "csrf": owner.csrf } );
 	assert_eq!( me , want );
 	assert_eq!( [ PEOPLE , ACCOUNTS , INSTANCES ].map( |bucket| host.count( bucket ) ) , [ 1 , 1 , 1 ] );
 

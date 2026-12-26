@@ -58,6 +58,13 @@ impl People {
 			None => None ,
 			Some( _ ) => Some( read_sealed( input , "proof" , LONGEST_KEY )? ) ,
 		};
+		let ( id , invite ) =
+			self.database.view( |tx| self.find_invite( tx , input.text( "invite" )? ) )?;
+		if input.value( "pin" ).is_some() && !invite.is_group() {
+			let problem = "A PIN is only for a group link.";
+			return Err( Failure::bad_input( "pin" , problem ).into() );
+		}
+		let pin = self.new_pin( input , id )?;
 		let cookie = self.database.update( |tx| {
 			let ( id , mut invite ) = self.find_invite( tx , input.text( "invite" )? )?;
 			let is_taken = tx.get::<Person>( PEOPLE , person.as_bytes() )?.is_some()
@@ -93,6 +100,9 @@ impl People {
 			)?;
 			invite.take_place( account );
 			tx.put( INVITES , id.as_bytes() , &invite )?;
+			if let Some( pin ) = &pin {
+				self.save_pin( tx , person , pin.clone() )?;
+			}
 			Ok( cookie )
 		} )?;
 		call.set_cookie = Some( cookie );
@@ -203,6 +213,12 @@ impl People {
 			tx.put( VOUCHERS , person.as_bytes() , &voucher )
 		} )
 	}
+}
+
+/// The invite that somebody came with.
+pub( super ) fn invite_of( tx: &Tx , person: Uuid ) -> Result<Option<Uuid>> {
+	let voucher: Option<Voucher> = tx.get( VOUCHERS , person.as_bytes() )?;
+	Ok( voucher.and_then( |voucher| voucher.invite ) )
 }
 
 /// What is signed about a person with this first list.

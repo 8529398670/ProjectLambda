@@ -69,6 +69,12 @@ pub const APP_RIGHTS: Bucket = Bucket( "app_rights" );
 pub const LAST_OPENED: Bucket = Bucket( "last_opened" );
 /// What browsers at an app's own address open docs with, sealed, by their session.
 pub const APP_KEYS: Bucket = Bucket( "app_keys" );
+/// The codes of each person: what their app makes them from, and the hashes of the emergency codes.
+pub const SECONDS: Bucket = Bucket( "seconds" );
+/// The password of each person and the PIN for their group link, as hashes.
+pub const PASSWORDS: Bucket = Bucket( "passwords" );
+/// The passkeys that sign in and open no docs, by the person and the hash of the passkey's ID.
+pub const PASSKEYS: Bucket = Bucket( "passkeys" );
 /// The theme and the shortcuts of each account.
 pub const LOOKS: Bucket = Bucket( "looks" );
 
@@ -173,7 +179,7 @@ pub const IMPORTS: Bucket = Bucket( "imports" );
 pub const PORTAL: Bucket = Bucket( "portal" );
 
 /// Every bucket of host.db.
-pub const HOST_BUCKETS: [ Bucket; 43 + cfg!( feature = "portal" ) as usize ] = [
+pub const HOST_BUCKETS: [ Bucket; 46 + cfg!( feature = "portal" ) as usize ] = [
 	PEOPLE ,
 	ACCOUNTS ,
 	INSTANCES ,
@@ -200,6 +206,9 @@ pub const HOST_BUCKETS: [ Bucket; 43 + cfg!( feature = "portal" ) as usize ] = [
 	APP_RIGHTS ,
 	LAST_OPENED ,
 	APP_KEYS ,
+	SECONDS ,
+	PASSWORDS ,
+	PASSKEYS ,
 	LOOKS ,
 	LAMBDA_TIMES ,
 	IMAGES ,

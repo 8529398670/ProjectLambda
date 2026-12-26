@@ -78,10 +78,12 @@ A lambda can give codes of its own besides these. `offline` means that there was
 
 | Code | Status | Message |
 | --- | --- | --- |
+| `bad_code` | 400 | That code does not work. |
 | `bad_csrf` | 403 | The page is out of date. Load it again. |
 | `bad_file` | 400 |  |
 | `bad_input` | 400 |  |
 | `bad_lambda_answer` | 500 | The lambda gave an answer that the host cannot read. |
+| `bad_password` | 400 | That name does not go with that password or PIN. |
 | `bad_request` | 400 |  |
 | `bad_signature` | 403 | The signature does not hold. |
 | `cancelled` | 500 | The job was cancelled. |
@@ -105,6 +107,7 @@ A lambda can give codes of its own besides these. `offline` means that there was
 | `no_key` | 403 | This lambda was not given that doc. |
 | `no_room_for_nested` | 503 | The lambdas that call one another need too much memory together. |
 | `no_sandbox` | 503 | Lambdas cannot run at the moment. |
+| `no_second` | 403 | First set up codes or a passkey. |
 | `no_secret` | 404 | The instance has no secret …. |
 | `not_allowed` | 403 |  |
 | `not_found` | 404 |  |
@@ -126,6 +129,7 @@ A lambda can give codes of its own besides these. `offline` means that there was
 | `result_gone` | 410 | The result of this job is not kept any more. |
 | `role_too_low` | 403 | Your role is not high enough for this. |
 | `sandbox_ended` | 500 | The sandbox of the lambda ended before it was done. |
+| `second_needed` | 401 | This needs a code or a passkey too. |
 | `secret_not_allowed` | 403 | This lambda may not open the secret …. |
 | `shortcut_taken` | 409 |  |
 | `still_running` | 409 | The first request with this key still runs. |

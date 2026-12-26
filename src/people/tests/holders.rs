@@ -14,7 +14,7 @@ pub( super ) const SEALED: &str = "c2VhbGVk";
 pub( super ) struct Keys {
 	pub( super ) id: String ,
 	kind: &'static str ,
-	seal: BoxKey ,
+	pub( super ) seal: BoxKey ,
 	pub( super ) sign: SignKey ,
 }
 
@@ -69,7 +69,7 @@ impl Keys {
 pub( super ) struct Owner {
 	pub( super ) browser: Browser ,
 	pub( super ) key: SignKey ,
-	account: String ,
+	pub( super ) account: String ,
 	pub( super ) device: Keys ,
 	pub( super ) recovery: Keys ,
 	/// The newest list.

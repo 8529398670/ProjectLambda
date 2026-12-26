@@ -1,6 +1,6 @@
 // The owner key: every way in, and a host that lies about it.
 import { readFile } from "node:fs/promises";
-import { addPasskey , another , confirmKeys , expect , fakePasskey , holdersOf , isOpen , linkOf , setUp , startSetup , test , typeKey } from "./fixtures.js";
+import { addPasskey , another , confirmKeys , expect , fakePasskey , holdersOf , isOpen , linkOf , newPasskeyKey , setUp , startSetup , test , typeKey } from "./fixtures.js";
 
 test( "every way in opens the owner key in a new browser" , async ( { page , browser , fresh } ) => {
 	const key = await setUp( page , fresh );
@@ -83,24 +83,40 @@ test( "a passkey opens docs" , async ( { page , context , browserName , fresh } 
 	expect( await isOpen( page ) ).toBe( secret );
 } );
 
-test( "a passkey that is not steady, or has no secrets, is not saved" , async ( { page , browser , fresh } ) => {
+test( "a passkey that is not steady, or has no secrets, signs in and opens no docs" , async ( { page , browser , fresh } ) => {
 	await fakePasskey( page , "changing" );
 	await setUp( page , fresh );
 	await addPasskey( page , fresh );
-	await expect( page.locator( "#passkey-text" ) ).toContainText( "cannot open docs" );
+	await expect( page.locator( "#passkey-text" ) ).toContainText( "cannot open your docs" );
 	await page.reload();
 	await isOpen( page );
 	expect( await holdersOf( page ) ).toEqual( [ "device" , "recovery" ] );
+	const row = page.locator( "#devices-list li" ).filter( { hasText: "Passkey" } );
+	await expect( row ).toContainText( "Does not open docs" );
 
 	await another( browser , async ( device ) => {
 		await fakePasskey( device , "none" );
 		await device.goto( fresh.address );
 		await device.locator( "#sign-in-passkey" ).click();
-		await expect( device.locator( "#problem" ) ).toContainText( "cannot open docs" );
+		await expect( device.locator( "#home-closed" ) ).toBeVisible();
+		// It stays signed in, and the key on paper opens the docs.
+		await device.reload();
+		await expect( device.locator( "#home-closed" ) ).toBeVisible();
 	} );
 	// One that this host never heard of.
+	for ( const kind of [ "steady" , "none" ] ) {
+		await another( browser , async ( device ) => {
+			await fakePasskey( device , kind , await newPasskeyKey() );
+			await device.goto( fresh.address );
+			await device.locator( "#sign-in-passkey" ).click();
+			await expect( device.locator( "#problem" ) ).toContainText( "does not know" );
+		} );
+	}
+	await row.locator( "button" ).click();
+	await row.locator( "button" ).click();
+	await expect( row ).toHaveCount( 0 );
 	await another( browser , async ( device ) => {
-		await fakePasskey( device );
+		await fakePasskey( device , "none" );
 		await device.goto( fresh.address );
 		await device.locator( "#sign-in-passkey" ).click();
 		await expect( device.locator( "#problem" ) ).toContainText( "does not know" );

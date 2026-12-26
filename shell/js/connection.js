@@ -36,7 +36,7 @@ const Connection = {
 	QUIET: 45_000,
 	// What may be sent before anybody proved which host this is. Neither says anything
 	// that is worth something elsewhere.
-	UNPROVED: [ "session.me" , "holders.sign_in" ],
+	UNPROVED: [ "session.me" , "session.ways" , "holders.sign_in" , "passkeys.sign_in" , "passwords.sign_in" ],
 
 	// expect says which host a link is for.
 	expect( fingerprint ) {
@@ -67,7 +67,7 @@ const Connection = {
 				if ( attempt && this.wasTaken( attempt ) ) return this.unreachable();
 
 				// Nobody has proved yet that it is the right host, so it is told nothing
-				// but that somebody is there, or has a passkey or recovery key.
+				// but that somebody is there, or what signs them in where it knows no list of theirs.
 				if ( !connection.trusted && !this.UNPROVED.includes( verb ) ) {
 					// A page that was open is closed by the same code as from the host.
 					const code = key ? "key_expired" : "not_signed_in";

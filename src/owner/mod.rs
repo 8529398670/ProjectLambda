@@ -134,6 +134,17 @@ pub fn lets_in( tx: &Tx , sign_in: &SignIn<'_> ) -> Result<Option<Whose>> {
 	Ok( key.check( &statement , sign_in.signature ).is_ok().then_some( whose ) )
 }
 
+/// The passkeys on somebody's list.
+///
+/// # Errors
+///
+/// Those of the disk.
+pub( crate ) fn passkeys_of( tx: &Tx , whose: Whose ) -> Result<Vec<Uuid>> {
+	let all = whose.all::<HolderRecord>( tx , whose.holders() )?.into_iter();
+	let passkeys = all.filter( |( _ , found )| found.kind == HolderKind::Passkey );
+	passkeys.map( |( place , _ )| Ok( Uuid::from_slice( &place )? ) ).collect()
+}
+
 /// What a device needs to open the secret, or what the passkey or recovery key
 /// needs that signed it in: the sealed secret, the list from one version on, and the
 /// sealed keys of the accounts. For a new secret it also needs the public keys of every

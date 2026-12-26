@@ -96,8 +96,7 @@ fn run( arguments: &[ &str ] ) -> Result<()> {
 			update( &Step::WentBack( why ) , out )
 		}
 		[ "health" ] => check_health( config::load()?.0.port ) ,
-		[ "owner-link" ] => owner_link( false ) ,
-		[ "owner-link" , "--sign-out" ] => owner_link( true ) ,
+		[ "owner-link" , with @ .. ] => owner_link( with ) ,
 		[ "invite" , instance ] => invite( instance , None ) ,
 		[ "invite" , instance , "--role" , role ] => invite( instance , Some( role ) ) ,
 		[ "start-over" ] => start_over( false , out ) ,
@@ -157,8 +156,10 @@ fn usage( out: &mut dyn Write ) -> Result<()> {
 		"Usage:
   host serve                   run the host
   host health                  check that the host on this machine is up
-  host owner-link [--sign-out] print a sign-in link for the owner; --sign-out also signs out every
-                               browser; the host has to be running
+  host owner-link [--sign-out] [--reset-2fa]
+                               print a sign-in link for the owner; --sign-out also signs out every
+                               browser, and --reset-2fa takes away the owner's codes, for a phone
+                               that is lost; the host has to be running
   host invite <instance> [--role user]
                                print a link that gives somebody new an account in an instance; it
                                works once, for 7 days; a role is viewer, user, admin or
@@ -531,9 +532,17 @@ fn test_backup( folder: &str , took: u64 , out: &mut dyn Write ) -> Result<()> {
 	Ok( () )
 }
 
-fn owner_link( signs_out: bool ) -> Result<()> {
+fn owner_link( with: &[ &str ] ) -> Result<()> {
+	let ( mut signs_out , mut resets ) = ( false , false );
+	for argument in with {
+		match *argument {
+			"--sign-out" => signs_out = true ,
+			"--reset-2fa" => resets = true ,
+			_ => bail!( "owner-link takes --sign-out and --reset-2fa" ) ,
+		}
+	}
 	let ( settings , _ ) = config::load()?;
-	let link = control::owner_link( &settings.control_dir , signs_out )?;
+	let link = control::owner_link( &settings.control_dir , signs_out , resets )?;
 	println!( "{}" , link.address );
 	let ends = link.ends.to_zoned_datetime( TimeZone::system() );
 	eprintln!(
@@ -745,6 +754,7 @@ fn serve( alone: Option<u16> , closed: Option<String> ) -> Result<()> {
 		address: settings.address.clone() ,
 		data_dir: settings.data_dir.clone() ,
 		link_lasts: settings.link_lasts ,
+		signing_in: settings.signing_in.clone() ,
 		invite_lasts: settings.invite_lasts ,
 		limits: settings.people.clone() ,
 		has_backups: !settings.backups.to.is_empty() ,
@@ -969,9 +979,13 @@ fn serve( alone: Option<u16> , closed: Option<String> ) -> Result<()> {
 			Command::AddRepo { .. } | Command::Pack { .. } if is_packed => {
 				Ok( Json::object( [ ( "problem" , ONLY_APP.into() ) ] ) )
 			}
-			Command::OwnerLink { signs_out } => {
+			Command::OwnerLink { signs_out , resets } => {
 				if signs_out {
 					link_maker.end_all_sessions()?;
+				}
+				if resets {
+					link_maker.reset_owner_second()?;
+					note( "owner_link_reset_2fa" , "" )?;
 				}
 				let link = link_maker.owner_link()?;
 				note( if signs_out { "owner_link_sign_out" } else { "owner_link" } , "" )?;

@@ -249,7 +249,8 @@ not_set_up:
 
 signed_out:
   heading: Sign in
-  body: You sign in with a link, not a password. Open the link you were given, or paste it here. The owner can also use a passkey or type the recovery key.
+  body: You sign in with a link, not a password. Open the link you were given, or paste it here. You can also use a passkey or type the recovery key.
+  body_password: Open the link you were given, or paste it here. You can also use a passkey, the recovery key, or your name and password.
   link_label: Sign-in link or recovery key
   button: Continue
   passkey: Use a passkey
@@ -270,6 +271,51 @@ sign_in:
   recovery_mistake: There is a mistake in this recovery key. It has 14 groups of 4 letters and numbers. Compare each one with the paper.
   unknown_holder: This host does not know that passkey or recovery key.
 
+second:
+  ask_heading: One more step
+  ask: Type the code that your app for codes shows now, or one of your emergency codes.
+  ask_passkey: This host asks for more than a link here. Sign in with your passkey.
+  other_way: Sign in another way
+  code: Code
+  heading: Codes for signing in
+  body: "An app on your phone shows a new code every 30 seconds. With codes on, a link or a password alone does not sign anybody in as you. A passkey needs no code."
+  begin: Set up codes
+  qr: QR code for an app for codes
+  scan: Scan this with an app for codes, such as the one of your password manager.
+  type: "Or type this key into the app:"
+  first_code: The code that the app shows
+  finish: Switch codes on
+  emergency: "These emergency codes sign you in without the app. Each works once. Keep them where only you can get to them. They are not shown again."
+  since: "On since {time}."
+  left: "Emergency codes left: {count}."
+  none_left: No emergency codes are left. Make new ones.
+  new_codes: New emergency codes
+  end: Switch codes off
+  waits: "There were too many wrong tries. Codes, passwords and PINs work again in {count} min."
+  required_heading: Make signing in safer
+  required: This host asks for more than a link. Set up codes or add a passkey, and then everything opens.
+
+password:
+  heading: Password
+  body: With a name and a password you can sign in without a link. It does not open your docs. For that you need a passkey, the recovery key or a link of a device that opens them.
+  is_on: "You can sign in with a password since {time}."
+  not_here: The owner has switched passwords off, so it does not work now.
+  name: Name
+  password: Password
+  new: New password
+  help: At least 12 characters. A few words are good.
+  remove: Remove the password
+  button: Sign in with a password
+
+pin:
+  heading: PIN for your group link
+  body: With a PIN, the link that you joined with lets you back in. It does not open your docs.
+  is_on: "Your name and this PIN let you back in through the link that you joined with, since {time}."
+  pin: PIN
+  new: New PIN
+  help: 6 digits.
+  remove: Remove the PIN
+
 join:
   heading: "Join {instance}"
   body: This link gives you an account of your own here.
@@ -279,6 +325,10 @@ join:
   or: "Or join as somebody else:"
   there: "{name} is in {instance} already."
   button: Join
+  pin: A PIN, if you want one
+  pin_help: 6 digits. With your name and the PIN, this same link lets you back in later.
+  back: I have been here before
+  full: All places of this link are taken. If you joined with it and set a PIN, you can come back with that.
   bad_link: This invite does not work any more. It works once and for 7 days, so ask for a new one.
 
 setup:
@@ -315,7 +365,7 @@ recovery:
 passkey:
   heading: Add a passkey
   name: Passkey
-  body: With a passkey, you sign in on any of your devices with your face, your finger or their lock, and your docs open there too.
+  body: With a passkey, you sign in on any of your devices with your face, your finger or their lock. With most of them your docs open there too.
   button: Add a passkey
   first: The passkey is made. Now it has to show that it can open your docs, two times. This is the first.
   first_button: Check it
@@ -323,7 +373,7 @@ passkey:
   second_button: Check it again
   done: The passkey is saved. It signs you in and opens your docs.
   more_button: Add another passkey
-  cannot: This passkey cannot open docs, so it was not saved here. You can delete it from your password manager. A passkey from another password manager may work, and so do the recovery key and a link from this device.
+  simple: The passkey is saved. It signs you in, but it cannot open your docs. A passkey from another password manager may do that, and so do the recovery key and a link from a device that opens them.
   again_button: Try another passkey
   later: Not now
 
@@ -392,6 +442,16 @@ person:
   no_devices: They are not signed in anywhere.
   sign_out: Sign out
   signed_out: The device is signed out.
+  second: Signing in more safely
+  codes_on: They have codes of an app.
+  codes_off: They have no codes of an app.
+  passkeys: "Passkeys: {count}"
+  locked: Their codes, password or PIN wait after too many wrong tries.
+  reset_second: Reset codes and passkeys
+  was_reset: They can set it up again.
+  unlock: End the wait
+  was_unlocked: They can try again now.
+  second_help: A reset switches their codes off, for a phone that is lost. A passkey counts as a second step again once it is used. They are told that it was you.
   help: Help to get back in
   help_link: A sign-in link gets them in on a new device. It opens no docs, and they are told that you made it.
   help_restore: If they have lost every device, passkey and their recovery key, you can bring their docs back too. All of their old devices and keys end then.
@@ -447,6 +507,7 @@ invites:
   link_group: "Send this link to the group. It works until {time}, or until all places are taken. It is not shown again."
   set_end: Set this end
   again: Make a new link
+  full_help: All places are taken. Whoever joined and has a PIN can still come back with this link, until you cancel it.
   again_help: The link was shown once. A new one takes its place, and the old one stops.
   cancel: Cancel it
   cancelled: The invite is cancelled.
@@ -454,6 +515,9 @@ invites:
 # Lines below the bar.
 notices:
   helped: "{names} made a link that signs in as you, {time}. If you did not ask for it, look at your devices in My account."
+  reset: "{names} switched your codes for signing in off, {time}. You can set them up again in My account."
+  unlock: "{names} ended the wait after too many wrong tries, {time}. If those were not yours, look at your devices in My account."
+  added: "A new way to sign in as you was made in a browser that came with somebody else's link, {time}. If that was not you, remove it in My account."
   read: I have read it
   ends: "Your time in {instance} ends on {day}. An admin can change that."
   over: "Your time in {instance} is over. Ask an admin if you still need it. Nothing of yours is deleted."
@@ -670,14 +734,23 @@ activity:
   did_members_hand_over: Passed on what somebody left
   did_members_make_link: Made a sign-in link for somebody
   did_members_remove: Removed somebody
+  did_members_reset_second: Switched off the codes of somebody
   did_members_set_end: Changed the end date of somebody
   did_members_set_limits: Changed the limits of somebody
   did_members_set_role: Changed the role of somebody
+  did_members_unlock: Ended somebody's wait after wrong codes
   did_new_secret_key: Gave the host a new secret.key
   did_pack: Packed an app
   did_owner_link: Made a sign-in link for the owner
+  did_owner_link_reset_2fa: Switched off the owner's codes, and made a sign-in link for the owner
   did_owner_link_sign_out: Signed out every device, and made a sign-in link for the owner
   did_owner_save: Changed who can open the docs
+  did_passkeys_add: Added a passkey
+  did_passkeys_remove: Removed a passkey
+  did_passwords_remove: Removed their password
+  did_passwords_set: Set a password
+  did_pins_remove: Removed their PIN
+  did_pins_set: Set a PIN
   did_person_vouch: Confirmed the keys of somebody new
   did_restores_make: Made a link that brings somebody back
   did_releases_build: Built a lambda
@@ -689,6 +762,9 @@ activity:
   did_repos_show: Looked at the secret of a repo
   did_restored: Put the host back from a backup
   did_save_keys: Made new keys for backups
+  did_second_end: Switched their codes off
+  did_second_finish: Switched their codes on
+  did_second_new_codes: Made new emergency codes
   did_session_new_link: Made a sign-in link
   did_session_sign_out: Signed out
   did_settings_undo: Took back a change of the settings
@@ -990,6 +1066,6 @@ errors:
   owner_wrong: The host's list of your devices is not right, so this device does not trust it. Someone may have changed the host.
   no_restore: This person's browser has not sealed anything for you yet, so you cannot bring their docs back.
   passkey_not_used: The passkey was not used. Try again when you are ready.
-  passkey_cannot: This passkey cannot open docs. Use another one, the recovery key or a link.
+  passkey_late: The connection to the host was new in between, so this passkey did not count. Do it again.
   unreachable: The host did not answer properly. Try again in a moment.
   too_many_requests: Too many tries. Wait a moment and try again.

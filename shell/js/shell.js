@@ -21,6 +21,7 @@ const Shell = {
 		if ( Crypt.trouble ) return this.showTrouble();
 		await Device.forgetUnproved().catch( ( error ) => console.error( error ) );
 		SignIn.start();
+		Second.start();
 		Recovery.start();
 		Passkey.start();
 		Pass.start();
@@ -204,7 +205,7 @@ const Shell = {
 	// isRefusal says whether an error of session.open_page means that this person
 	// cannot open the page, and not that something broke.
 	isRefusal( code ) {
-		return [ "not_found" , "not_signed_in" , "not_set_up" ].includes( code );
+		return [ "not_found" , "not_signed_in" , "not_set_up" , "no_second" ].includes( code );
 	},
 
 	// findOut asks who is signed in. If nobody is, or the host is not set up, it
@@ -235,12 +236,17 @@ const Shell = {
 			Setup.startOver( me.starts_over );
 			return false;
 		}
+		if ( me.restored && !await Device.allow( me.restored ) ) throw new HostError( 409 , Page.refused().error );
+		if ( isLate() ) return false;
+		if ( me.needs_second ) {
+			// It is set up at the host's own address, and not at the one of an app.
+			if ( this.main ) location.replace( `${this.main}/` ); else await Second.require();
+			return false;
+		}
 		if ( me.needs_keys ) {
 			Setup.showKeys();
 			return false;
 		}
-		if ( me.restored && !await Device.allow( me.restored ) ) throw new HostError( 409 , Page.refused().error );
-		if ( isLate() ) return false;
 		this.showBar( me.name , "" );
 		return true;
 	},
@@ -249,7 +255,7 @@ const Shell = {
 		this.setMain( await Transport.main() );
 		if ( this.main ) return Pass.begin();
 		Themes.forget();
-		SignIn.showSignedOut();
+		await SignIn.showSignedOut();
 	},
 
 	showBar( person , app ) {

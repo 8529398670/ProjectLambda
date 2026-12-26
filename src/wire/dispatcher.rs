@@ -293,6 +293,8 @@ impl Dispatcher {
 		if verb.changes && !self.callers.good_csrf( &signed_in , &request.csrf ) {
 			return Err( Failure::bad_csrf() );
 		}
+		let checked = self.callers.check_second( &signed_in , verb.name );
+		checked.map_err( |error| as_failure( id , error ) )?;
 		Ok( Caller::Session( signed_in ) )
 	}
 }

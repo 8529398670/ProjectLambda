@@ -1,29 +1,8 @@
 // Somebody who is not the owner: joining, their own devices and keys, a host that lies about
 // them, and getting back in with a link of the owner.
-import { addPasskey , another , expect , fakePasskey , frameOf , holdersOf , isOpen , linkOf , signIn , test , typeKey } from "./fixtures.js";
+import { addPasskey , another , expect , fakePasskey , frameOf , holdersOf , invite , isOpen , join , linkOf , signIn , test , typeKey } from "./fixtures.js";
 
 test.use( { isAlone: true } );
-
-// invite makes one as the owner's browser does, and gives its link.
-async function invite( owner , host , role = "user" ) {
-	await owner.goto( `${host.address}/_host/account` );
-	await isOpen( owner );
-	return owner.evaluate( async ( role ) => {
-		const { items } = await Transport.send( "accounts.list" );
-		return ( await Letting.invite( items[ 0 ].id , role ) ).link;
-	} , role );
-}
-
-// join goes through the screens, and puts off what can wait.
-async function join( page , link , name ) {
-	await page.goto( link );
-	await page.locator( "#join-name" ).fill( name );
-	await page.locator( "#join-form button" ).click();
-	await page.locator( "#recovery-later" ).click();
-	await page.locator( "#passkey-later" ).click();
-	await page.locator( ".shell-app" ).first().waitFor();
-	return isOpen( page );
-}
 
 const save = ( frame , id , title ) => frame.evaluate( ( [ id , title ] ) => host.docs.create( "cards" , { title } , { id } ).then( ( doc ) => doc.id , ( { code } ) => code ) , [ id , title ] );
 const read = ( frame , id ) => frame.evaluate( ( id ) => host.docs.get( "cards" , id ).then( ( doc ) => doc?.data.title ?? null , ( { code } ) => code ) , id );

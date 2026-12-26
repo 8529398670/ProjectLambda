@@ -11,6 +11,10 @@ const Joining = {
 			event.preventDefault();
 			Screen.busy( event.target.querySelector( "button" ) , () => this.press() );
 		} );
+		document.getElementById( "return-form" ).addEventListener( "submit" , ( event ) => {
+			event.preventDefault();
+			Screen.busy( event.target.querySelector( "button" ) , () => this.ifWorks( () => this.comeBack() ) );
+		} );
 		const own = document.getElementById( "join-with" );
 		own.addEventListener( "click" , () => Screen.busy( own , () => this.ifWorks( () => this.accept() ) ) );
 		document.getElementById( "recovery-later" ).addEventListener( "click" , () => this.showPasskey() );
@@ -39,25 +43,31 @@ const Joining = {
 	async look( link ) {
 		const found = await this.ifWorks( () => this.ask( link ) );
 		if ( !found ) return;
+		// Whoever came with a group link and has a PIN can come back with it, also when it is full.
+		document.getElementById( "join-pin-field" ).hidden = document.getElementById( "join-return" ).hidden = !found.is_group;
+		document.getElementById( "join-return" ).open = found.is_full;
+		document.getElementById( "join-form" ).hidden = found.is_full;
 		document.getElementById( "join-heading" ).textContent = Text.get( "join.heading" , { instance: found.instance } );
 		document.getElementById( "join-body" ).textContent = found.by ? Text.get( "join.body_by" , { name: found.by } ) : Text.get( "join.body" );
+		if ( found.is_full ) document.getElementById( "join-body" ).textContent = Text.get( "join.full" );
 		const other = document.getElementById( "join-switch" );
 		other.hidden = !found.signed_in_as;
 		other.textContent = found.signed_in_as ? Text.get( "join.switch" , { name: found.signed_in_as } ) : "";
 		const isThere = found.signed_in_as && found.is_there;
 		document.getElementById( "join-there" ).textContent = isThere ? Text.get( "join.there" , { name: found.signed_in_as , instance: found.instance } ) : "";
 		document.getElementById( "join-there" ).hidden = !isThere;
-		document.getElementById( "join-own" ).hidden = !found.signed_in_as || isThere;
+		document.getElementById( "join-own" ).hidden = !found.signed_in_as || isThere || found.is_full;
 		document.getElementById( "join-with" ).textContent = Text.get( "join.with" , { name: found.signed_in_as ?? "" } );
 		const name = document.getElementById( "join-name" );
 		name.value = found.name ?? "";
 		Screen.show( "join" );
-		( document.getElementById( "join-own" ).hidden ? name : document.getElementById( "join-with" ) ).focus();
+		const first = found.is_full ? "return-name" : document.getElementById( "join-own" ).hidden ? "join-name" : "join-with";
+		document.getElementById( first ).focus();
 	},
 
 	async press() {
 		try {
-			const isIn = await this.ifWorks( () => this.join( document.getElementById( "join-name" ).value ) );
+			const isIn = await this.ifWorks( () => this.join( document.getElementById( "join-name" ).value , document.getElementById( "join-pin" ).value ) );
 			if ( isIn ) this.showRecovery();
 		} catch ( error ) {
 			// The owner has another key since this was opened.
@@ -66,7 +76,7 @@ const Joining = {
 		}
 	},
 
-	async join( name ) {
+	async join( name , pin = "" ) {
 		const { invite , key } = this.link;
 		const [ person , session , account ] = [ Transport.newId() , Transport.newId() , Transport.newId() ];
 		const device = await Device.make();
@@ -74,13 +84,25 @@ const Joining = {
 		const { change , version , secret } = await Owner.first( [ await Owner.thisDevice( session , "next" ) ] , [ account ] , { person , owner } );
 		const wrap = OwnerKey.wrap( this.owner , person , 1 , secret );
 		const proof = key && Crypt.base64( this.proof( Crypt.fromBase64( key ) , invite.split( "." )[ 1 ] , person , version.hash ) );
-		await Transport.send( "invites.join" , { invite , name , person , session , device , ...change , wrap , ...proof && { proof } } );
+		await Transport.send( "invites.join" , { invite , name , person , session , device , ...change , wrap , ...proof && { proof } , ...pin && { pin } } );
 		this.link = null;
 		await Device.keep( Transport.hostKey() );
 		await Device.remember( version );
 		Owner.accept( version , secret );
 		await Transport.restart();
 		return person;
+	},
+
+	// comeBack signs in somebody who came with this link before and set a PIN.
+	async comeBack() {
+		const [ name , pin ] = [ "return-name" , "return-pin" ].map( ( id ) => document.getElementById( id ) );
+		const input = { invite: this.link.invite , name: name.value , pin: pin.value , device: await Device.make() };
+		pin.value = "";
+		const used = await Second.send( "invites.return" , input );
+		if ( !used ) return;
+		this.link = null;
+		await Device.keep( Transport.hostKey() );
+		await SignIn.go( used.next );
 	},
 
 	// accept gives the person who is signed in here an account in the instance. Their keys and

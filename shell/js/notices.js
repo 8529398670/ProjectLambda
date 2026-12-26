@@ -26,9 +26,13 @@ const Notices = {
 	},
 
 	show( { helped , ending } ) {
-		const last = helped.at( -1 );
-		const names = [ ...new Set( helped.map( ( { by } ) => by ) ) ].join( ", " );
-		this.put( "helped" , last && Text.get( "notices.helped" , { names , time: Build.time( last.at ) } ) , "notices.read" , async () => {
+		const texts = { link: "notices.helped" , reset: "notices.reset" , unlock: "notices.unlock" , added: "notices.added" };
+		const lines = Object.entries( texts ).map( ( [ kind , text ] ) => {
+			const those = helped.filter( ( { what } ) => what === kind );
+			const names = [ ...new Set( those.map( ( { by } ) => by ) ) ].join( ", " );
+			return those.length > 0 && Text.get( text , { names , time: Build.time( those.at( -1 ).at ) } );
+		} );
+		this.put( "helped" , lines.filter( Boolean ).join( " " ) , "notices.read" , async () => {
 			await Transport.send( "person.read_help" );
 			this.put( "helped" , "" );
 		} );

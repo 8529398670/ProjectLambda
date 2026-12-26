@@ -17,6 +17,7 @@ const Person = {
 				Manage.leave( Text.get( "editor.saved" ) );
 			} ),
 			this.devices( one ),
+			one.may_help && Second.ofMember( one ),
 			one.may_help && this.help( one , isOwner ),
 			one.may_change && this.remove( one ),
 		];

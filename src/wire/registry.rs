@@ -196,6 +196,13 @@ pub trait Callers: Send + Sync {
 	/// The same for a request of the shell, which counts for the person.
 	fn take_shell_request( &self , signed_in: &SignedIn ) -> Option<Duration>;
 
+	/// Refuses a verb of the shell to someone who first has to set up a second way to sign in.
+	///
+	/// # Errors
+	///
+	/// `no_second`, and those of the disk.
+	fn check_second( &self , signed_in: &SignedIn , verb: &str ) -> Result<()>;
+
 	/// Whether the token belongs to the session.
 	fn good_csrf( &self , signed_in: &SignedIn , token: &str ) -> bool;
 

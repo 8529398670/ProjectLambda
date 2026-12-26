@@ -11,13 +11,15 @@ const Device = {
 	},
 
 	// keep makes the prepared keys the ones of this browser. A host is unproved until its
-	// list of the owner's devices was checked, unless a link said which one it is.
-	async keep( host , isProved = true ) {
+	// list of the owner's devices was checked, unless a link said which one it is. One that
+	// `isTaken` was never proved, because a password or a simple passkey cannot do that. It is taken
+	// for the right one until a link or a list says more.
+	async keep( host , isProved = true , isTaken = false ) {
 		const [ saved , old ] = [ await this.read( "next" ) , await this.read() ];
 		// It was signed in to the same host before.
 		const knew = Boolean( old?.host ) && Crypt.base64( old.host ) === Crypt.base64( host );
 		await this.change( ( store ) => {
-			store.put( { ...saved , host , ...knew && { knew , restored: old.restored } , ...!isProved && { unproved: true } } , "current" );
+			store.put( { ...saved , host , ...knew && { knew , restored: old.restored } , ...!isProved && { unproved: true } , ...isTaken && { taken: true } } , "current" );
 			store.delete( "next" );
 		} );
 	},
@@ -86,6 +88,7 @@ const Device = {
 				const saved = reading.result;
 				if ( !saved || saved.list?.number > number ) return;
 				delete saved.unproved;
+				delete saved.taken;
 				store.put( { ...saved , list: { number , hash } } , "current" );
 			};
 		} );

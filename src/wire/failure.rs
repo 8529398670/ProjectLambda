@@ -128,6 +128,45 @@ impl Failure {
 		Self::new( 401 , "not_signed_in" , "You are not signed in." )
 	}
 
+	/// For a sign-in that is right as far as it goes, and needs a code or a passkey too. It says
+	/// which of the two the person has. Nothing is used up.
+	#[ must_use ]
+	pub fn second_needed( has_codes: bool , has_passkey: bool ) -> Self {
+		Self::new( 401 , "second_needed" , "This needs a code or a passkey too." )
+			.with( "codes" , has_codes )
+			.with( "passkey" , has_passkey )
+	}
+
+	/// For someone who is signed in and has to have a second way to show who they are.
+	#[ must_use ]
+	pub fn no_second() -> Self {
+		Self::new( 403 , "no_second" , "First set up codes or a passkey." )
+	}
+
+	/// For a code that is wrong, too old or was used.
+	#[ must_use ]
+	pub fn bad_code() -> Self {
+		Self::new( 400 , "bad_code" , "That code does not work." )
+	}
+
+	/// After too many wrong codes, passwords or PINs. None is looked at until then.
+	#[ must_use ]
+	pub fn codes_locked( wait: Duration ) -> Self {
+		let message =
+			"There were too many wrong tries. Wait a while, or ask an admin to end the wait.";
+		Self {
+			code: "codes_locked".into() ,
+			message: message.to_owned() ,
+			..Self::too_many_requests( wait )
+		}
+	}
+
+	/// The one answer for a name that nobody has, and for a wrong password or PIN.
+	#[ must_use ]
+	pub fn bad_password() -> Self {
+		Self::new( 400 , "bad_password" , "That name does not go with that password or PIN." )
+	}
+
 	/// The one answer for a key that is unknown, ended or expired.
 	#[ must_use ]
 	pub fn key_expired() -> Self {

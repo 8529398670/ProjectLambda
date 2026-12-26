@@ -5,6 +5,7 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use super::device::Device;
 use super::leaving::{ Gone , any_account , has_place };
 use super::links::{ OpensDocs , bad_link , end_links_with_docs };
+use super::second::count_passkey;
 use super::sessions::{ Entry , Session , Way , end_session , still_signed_in };
 use super::{ Account , People , Person , SignedText , find_owner , read_person , start_over };
 use crate::docs::check::Signers;
@@ -57,6 +58,8 @@ impl People {
 			if !has_place( tx , id , &read_person( tx , id )? )? {
 				return Err( bad_link().into() );
 			}
+			// The recovery key is on no such list, and nothing changes then.
+			count_passkey( tx , id , holder )?;
 			if let Ok( old ) = call.signed_in() {
 				end_session( tx , old.session , Way::Leaves )?;
 			}

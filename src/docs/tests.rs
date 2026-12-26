@@ -86,6 +86,10 @@ impl Callers for Keys {
 		None
 	}
 
+	fn check_second( &self , _: &SignedIn , _: &str ) -> anyhow::Result<()> {
+		Ok( () )
+	}
+
 	fn good_csrf( &self , _: &SignedIn , _: &str ) -> bool {
 		false
 	}
@@ -222,6 +226,7 @@ fn open_people( folder: &TempDir ) -> People {
 		address: HOME.to_owned() ,
 		data_dir: folder.path().to_owned() ,
 		link_lasts: Duration::from_secs( 60 ) ,
+		signing_in: Default::default() ,
 		invite_lasts: std::time::Duration::from_secs( 7 * 24 * 60 * 60 ) ,
 		limits: PeopleLimits { storage: STORAGE , ..Default::default() } ,
 		has_backups: false ,

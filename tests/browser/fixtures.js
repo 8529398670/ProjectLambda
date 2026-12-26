@@ -13,8 +13,11 @@ export const test = base.extend( {
 	// Whether a file changes the host too much for others to use the same one.
 	isAlone: [ false , { scope: "worker" , option: true } ],
 
-	host: [ async ( { isReadable , more , isAlone: _ } , use ) => {
-		const host = await TestHost.start( { isReadable , more } );
+	// What the settings of the host say about signing in.
+	signingIn: [ "" , { scope: "worker" , option: true } ],
+
+	host: [ async ( { isReadable , more , signingIn , isAlone: _ } , use ) => {
+		const host = await TestHost.start( { isReadable , more , signingIn } );
 		await use( host );
 		await host.stop();
 	} , { scope: "worker" , timeout: 60_000 } ],
@@ -115,23 +118,53 @@ export async function linkOf( page , host ) {
 
 export const holdersOf = ( page ) => page.evaluate( () => Owner.version.list.holders.map( ( { kind } ) => kind ).sort() );
 
+// newPasskeyKey makes the key of a passkey, for fakePasskey.
+export async function newPasskeyKey() {
+	const { privateKey } = await crypto.subtle.generateKey( { name: "ECDSA" , namedCurve: "P-256" } , true , [ "sign" ] );
+	return crypto.subtle.exportKey( "jwk" , privateKey );
+}
+
+const usualKey = await newPasskeyKey();
+
 // fakePasskey answers for a passkey with one byte repeated. It says something else each
-// time if it is not steady, and nothing if it has no secrets.
-export async function fakePasskey( page , kind = "steady" ) {
-	await page.addInitScript( ( kind ) => {
-		const say = ( results ) => ( { rawId: new Uint8Array( [ 1 , 2 , 3 ] ).buffer , getClientExtensionResults: () => results } );
+// time if it is not steady, and nothing if it has no secrets. What it signs is right each time.
+export async function fakePasskey( page , kind = "steady" , key = usualKey ) {
+	await page.addInitScript( ( { kind , key } ) => {
+		const { subtle } = crypto;
+		const utf8 = ( text ) => new TextEncoder().encode( text );
+		const join = ( ...parts ) => new Uint8Array( parts.flatMap( ( part ) => [ ...part ] ) );
+		const read = ( text ) => Uint8Array.from( atob( text.replaceAll( "-" , "+" ).replaceAll( "_" , "/" ) ) , ( letter ) => letter.charCodeAt( 0 ) );
+		const write = ( bytes ) => btoa( String.fromCharCode( ...new Uint8Array( bytes ) ) ).replaceAll( "+" , "-" ).replaceAll( "/" , "_" ).replaceAll( "=" , "" );
+		const hash = async ( bytes ) => new Uint8Array( await subtle.digest( "SHA-256" , bytes ) );
+		// The signature goes as two numbers of any length, each with its size.
+		const number = ( bytes ) => {
+			const from = bytes.findIndex( ( byte ) => byte !== 0 );
+			const own = bytes[ from ] > 127 ? join( [ 0 ] , bytes.slice( from ) ) : bytes.slice( from );
+			return join( [ 2 , own.length ] , own );
+		};
+		const say = async ( type , challenge , flags , more , results ) => {
+			const id = ( await hash( read( key.x ) ) ).slice( 0 , 16 );
+			const client = utf8( JSON.stringify( { type , challenge: write( challenge ) , origin: location.origin } ) );
+			const data = join( await hash( utf8( location.hostname ) ) , [ flags , 0 , 0 , 0 , 0 ] , more( id ) );
+			const signer = await subtle.importKey( "jwk" , key , { name: "ECDSA" , namedCurve: "P-256" } , false , [ "sign" ] );
+			const signed = new Uint8Array( await subtle.sign( { name: "ECDSA" , hash: "SHA-256" } , signer , join( data , await hash( client ) ) ) );
+			const both = join( number( signed.slice( 0 , 32 ) ) , number( signed.slice( 32 ) ) );
+			const response = { clientDataJSON: client.buffer , authenticatorData: data.buffer , getAuthenticatorData: () => data.buffer , signature: join( [ 0x30 , both.length ] , both ).buffer };
+			return { rawId: id.buffer , response , getClientExtensionResults: () => results };
+		};
 		let asked = 0;
 		window.PublicKeyCredential ??= function PublicKeyCredential() {};
 		// WebKit makes the object anew now and then, so what is put on it would get lost.
 		const credentials = {};
 		Object.defineProperty( Navigator.prototype , "credentials" , { get: () => credentials } );
-		credentials.create = async () => say( { prf: { enabled: kind !== "none" } } );
-		credentials.get = async () => {
+		const publicKey = ( id ) => join( new Uint8Array( 16 ) , [ 0 , id.length ] , id , [ 0xa5 , 1 , 2 , 3 , 0x26 , 0x20 , 1 , 0x21 , 0x58 , 32 ] , read( key.x ) , [ 0x22 , 0x58 , 32 ] , read( key.y ) );
+		credentials.create = ( { publicKey: { challenge } } ) => say( "webauthn.create" , challenge , 0x45 , publicKey , { prf: { enabled: kind !== "none" } } );
+		credentials.get = ( { publicKey: { challenge } } ) => {
 			asked++;
-			if ( kind === "none" ) return say( {} );
-			return say( { prf: { results: { first: new Uint8Array( 32 ).fill( kind === "steady" ? 9 : asked ).buffer } } } );
+			const results = kind === "none" ? {} : { prf: { results: { first: new Uint8Array( 32 ).fill( kind === "steady" ? 9 : asked ).buffer } } };
+			return say( "webauthn.get" , challenge , 0x05 , () => [] , results );
 		};
-	} , kind );
+	} , { kind , key } );
 }
 
 // addPasskey goes through all the steps in My account.
@@ -208,6 +241,28 @@ export async function breakCalls( page , pattern ) {
 
 export function mendCalls( page ) {
 	return page.evaluate( () => { window.broken = ""; } );
+}
+
+// invite makes one as the owner's browser does, and gives its link.
+export async function invite( owner , host , role = "user" , more = {} ) {
+	await owner.goto( `${host.address}/_host/account` );
+	await isOpen( owner );
+	return owner.evaluate( async ( { role , more } ) => {
+		const { items } = await Transport.send( "accounts.list" );
+		return ( await Letting.invite( items[ 0 ].id , role , more ) ).link;
+	} , { role , more } );
+}
+
+// join goes through the screens, and puts off what can wait.
+export async function join( page , link , name , pin = "" ) {
+	await page.goto( link );
+	await page.locator( "#join-name" ).fill( name );
+	if ( pin ) await page.locator( "#join-pin" ).fill( pin );
+	await page.locator( "#join-form button" ).click();
+	await page.locator( "#recovery-later" ).click();
+	await page.locator( "#passkey-later" ).click();
+	await page.locator( ".shell-app" ).first().waitFor();
+	return isOpen( page );
 }
 
 // countPresses makes the window count presses as a browser does: one in the shell, such as a

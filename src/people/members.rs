@@ -13,13 +13,13 @@ use super::joining::read_uuid;
 use super::leaving::{ any_account , rank_of };
 use super::links::For;
 use super::roles::Role;
-use super::sessions::{ Way , devices_of , end_session , read_help_in , still_signed_in };
+use super::sessions::{ Way , devices_of , end_session , is_by_help , read_help_in , still_signed_in };
 use super::{ Account , People , read_person };
 use crate::encryption::Uuid;
 use crate::json::Json;
 use crate::owner::read_id;
 use crate::store::{ ACCOUNTS , LAST_OPENED , PEOPLE , Tx , WriteTx };
-use crate::wire::{ Call , Failure , Input };
+use crate::wire::{ Call , Failure , Input , SignedIn };
 
 /// How long a sign-in link works that an admin makes for somebody.
 const LINK_LASTS: Duration = Duration::from_secs( 24 * 60 * 60 );
@@ -30,11 +30,15 @@ const MOST_HELP: usize = 20;
 /// How old the note of the last opening of an app gets before it is written again.
 const NOTE_AFTER: jiff::SignedDuration = jiff::SignedDuration::from_mins( 15 );
 
-/// That somebody made a sign-in link for a person. They see it until they have read it.
+/// That somebody helped a person to sign in. They see it until they have read it.
 #[ derive( Clone , Debug , Serialize , Deserialize ) ]
 pub( super ) struct Help {
 	by: String ,
 	at: Timestamp ,
+	/// What it was, if not a link: `reset` for their codes, `unlock` for the wait after wrong ones,
+	/// or `added` if a browser that came with such a link got another way in.
+	#[ serde( default ) ]
+	what: Option<String> ,
 }
 
 impl Help {
@@ -43,7 +47,11 @@ impl Help {
 	}
 
 	pub fn to_json( &self ) -> Json {
-		Json::object( [ ( "by" , self.by.as_str().into() ) , ( "at" , self.at.into() ) ] )
+		Json::object( [
+			( "by" , self.by.as_str().into() ) ,
+			( "at" , self.at.into() ) ,
+			( "what" , self.what.as_deref().unwrap_or( "link" ).into() ) ,
+		] )
 	}
 }
 
@@ -242,7 +250,10 @@ impl People {
 				}
 			}
 			let may_help = self.may_help( tx , from , account.person )?;
+			let second =
+				if may_help { self.show_second_of( tx , account.person )? } else { Json::Null };
 			let more = [
+				( "second" , second ) ,
 				( "joined_at" , account.made.into() ) ,
 				( "invited_by" , maker.into() ) ,
 				( "devices" , Json::List( devices.collect() ) ) ,
@@ -275,7 +286,7 @@ impl People {
 		Ok( is_anywhere )
 	}
 
-	fn member_to_help( &self , tx: &Tx , from: Uuid , input: &Input ) -> Result<Uuid> {
+	pub( super ) fn member_to_help( &self , tx: &Tx , from: Uuid , input: &Input ) -> Result<Uuid> {
 		let person = self.member_to_change( tx , from , input )?.account.person;
 		if !self.may_help( tx , from , person )? {
 			let problem =
@@ -290,11 +301,7 @@ impl People {
 		let from = call.signed_in()?;
 		let link = self.database.update( |tx| {
 			let id = self.member_to_help( tx , from.person , input )?;
-			let ( by , mut person ) = ( read_person( tx , from.person )?.name , read_person( tx , id )? );
-			person.helped.push( Help { by , at: ( self.now )() } );
-			let old = person.helped.len().saturating_sub( MOST_HELP );
-			person.helped.drain( ..old );
-			tx.put( PEOPLE , id.as_bytes() , &person )?;
+			self.tell_help( tx , id , from.person , "link" )?;
 			let who = For {
 				person: Some( id ) ,
 				made_by: Some( from.session ) ,
@@ -306,6 +313,28 @@ impl People {
 			self.write_link( tx , who , LINK_LASTS )
 		} )?;
 		Ok( link.1.into() )
+	}
+
+	/// Notes for a person that somebody helped them, and with what.
+	pub( super ) fn tell_help( &self , tx: &WriteTx , id: Uuid , by: Uuid , what: &str ) -> Result<()> {
+		let ( by , mut person ) = ( read_person( tx , by )?.name , read_person( tx , id )? );
+		let what = Some( what.to_owned() ).filter( |what| what != "link" );
+		// One line is enough for new ways in. Many would push out who made the link.
+		person.helped.retain( |help| what.as_deref() != Some( "added" ) || help.what != what );
+		person.helped.push( Help { by , at: ( self.now )() , what } );
+		let old = person.helped.len().saturating_sub( MOST_HELP );
+		person.helped.drain( ..old );
+		tx.put( PEOPLE , id.as_bytes() , &person )
+	}
+
+	/// Tells a person that a browser got another way in, if it came with the link of somebody else,
+	/// and says whether it did. It could be that one, who would so keep a way in.
+	pub( super ) fn tell_of_new_way( &self , tx: &WriteTx , from: SignedIn ) -> Result<bool> {
+		let is_by_help = is_by_help( tx , from.session )?;
+		if is_by_help {
+			self.tell_help( tx , from.person , from.person , "added" )?;
+		}
+		Ok( is_by_help )
 	}
 
 	/// The caller has read who made links for them. In a browser that came with such a link it is

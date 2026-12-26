@@ -105,6 +105,7 @@ fn setup( settings: Settings , limits: PeopleLimits ) -> Setup {
 		address: "https://lambda.example.com".to_owned() ,
 		data_dir: folder.path().to_owned() ,
 		link_lasts: LONG ,
+		signing_in: Default::default() ,
 		invite_lasts: std::time::Duration::from_secs( 7 * 24 * 60 * 60 ) ,
 		limits: limits.clone() ,
 		has_backups: false ,
