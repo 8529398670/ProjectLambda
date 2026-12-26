@@ -19,6 +19,7 @@ mod portal;
 mod releases;
 mod reseal;
 mod restoring;
+mod rights;
 mod sealed;
 mod shell;
 mod sign_in;
@@ -157,6 +158,15 @@ impl Callers for TestCallers {
 
 	fn by_cookie( &self , cookie: &str , site: &Site ) -> anyhow::Result<Option<SignedIn>> {
 		self.people.by_cookie( cookie , site )
+	}
+
+	fn check_role( &self , reach: &Reach , verb: &str , changes: bool ) -> anyhow::Result<()> {
+		// The accounts of its own keys are not saved.
+		if self.pretends {
+			Ok( () )
+		} else {
+			Callers::check_role( &*self.people , reach , verb , changes )
+		}
 	}
 
 	fn good_csrf( &self , signed_in: &SignedIn , token: &str ) -> bool {

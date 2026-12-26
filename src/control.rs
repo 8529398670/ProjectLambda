@@ -844,15 +844,13 @@ pub fn backup_failed( folder: &Path , said: &str ) -> Result<()> {
 	ask_for( folder , &format!( "{BACKUP_FAILED} {}" , Json::from( said ) ) ).map( drop )
 }
 
-/// Has the running host write a backup to its own disk, and gives its size. There is none without
-/// keys.
+/// Has the running host write a copy to its own disk, and gives its size.
 ///
 /// # Errors
 ///
 /// If the host is not running, or it did not work.
-pub fn backup_local( folder: &Path ) -> Result<Option<u64>> {
-	let answer = ask_for( folder , BACKUP_LOCAL )?;
-	Ok( number( &answer , "size" ).ok().filter( |size| *size > 0 ) )
+pub fn backup_local( folder: &Path ) -> Result<u64> {
+	number( &ask_for( folder , BACKUP_LOCAL )? , "size" )
 }
 
 /// Has the running host do its part of an update, and gives what it says about it.
@@ -1161,7 +1159,7 @@ mod tests {
 		assert_eq!( said , format!( "files/a {}" , list.len() ) );
 		backup_listed( &folder , &list ).unwrap();
 		backup_failed( &folder , &list ).unwrap();
-		assert_eq!( backup_local( &folder ).unwrap() , None );
+		assert_eq!( backup_local( &folder ).unwrap() , 0 );
 		let refused = update( &folder , &Step::TryLive ).unwrap_err();
 		assert_eq!( refused.to_string() , "it is broken" );
 		let back = Step::WentBack( "two\nlines".to_owned() );

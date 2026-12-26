@@ -1,0 +1,117 @@
+// Makes a data folder for tests/kept.js, with the program and the shell of one version:
+//
+//   node tests/kept/make.js <folder with the source of that version, built> <name>
+//
+// Everything in it is made up here, its keys too. A folder that is there is never made again,
+// because it has to be as that version wrote it.
+import { execFileSync } from "node:child_process";
+import { access , appendFile , readdir , writeFile } from "node:fs/promises";
+import path from "node:path";
+import { look , newestSteps , stateOf } from "./look.js";
+
+const [ tree , name ] = process.argv.slice( 2 );
+if ( !tree || !name ) throw new Error( "give the folder of a version, and a name" );
+const archive = path.join( import.meta.dirname , `${name}.tar.gz` );
+if ( await access( archive ).then( () => true , () => false ) ) throw new Error( `${archive} is there already` );
+const { TestHost } = await import( path.resolve( tree , "tests/browser/host.js" ) );
+const { Client } = await import( path.resolve( tree , "tests/browser/client.js" ) );
+
+const host = await TestHost.start( { hasBackups: false } );
+const { client } = host;
+const steps = [];
+
+// enter signs in a second device that opens docs, as sign_in.js does with a link.
+async function enter() {
+	const second = await Client.open( host.address , `http://127.0.0.1:${host.port}` );
+	const parts = new URLSearchParams( ( await client.link() ).split( "#" )[ 1 ] );
+	const [ link , key ] = [ parts.get( "link" ) , parts.get( "key" ) ];
+	second.Transport.expect( parts.get( "host" ) );
+	const used = await second.Transport.send( "links.use" , { link , device: await second.Device.make() } );
+	await second.Device.keep( second.Transport.hostKey() );
+	await second.Owner.enterWithLink( link.split( "." )[ 1 ] , key , used.owner_key );
+	return second;
+}
+
+// keep makes the host keep everything for ten years, because this is opened for a long time.
+async function keep() {
+	await host.halt();
+	const files = ( await readdir( host.folder , { recursive: true } ) ).filter( ( file ) => /collections\/[^/]+\/config\.yaml$/.test( file ) );
+	for ( const file of files ) await appendFile( path.join( host.folder , file ) , "\nkeep_copies: {all: 3650d, daily: 3650d}\nkeep_undo: 3650d\nkeep_trash: 3650d\n" );
+	await host.relaunch();
+}
+
+const blob = ( text , times = 1 ) => new File( [ text.repeat( times ) ] , "First name.txt" , { type: "text/plain" } );
+
+// use makes docs of one mode with all that a doc can have.
+async function use( page , second , mode ) {
+	const doc = ( verb , input , from = client ) => from.doc( page , verb , { collection: "cards" , ...input } );
+	for ( const each of [ "one" , "two" , "gone" , "back" ] ) await doc( "docs.create" , { id: `${mode}-${each}` , data: { title: `${mode} ${each}` , n: 1 , list: [ 1 , "two" , null ] , deep: { on: true , size: 1.5 } } } );
+	await doc( "docs.create" , { id: `${mode}-timed` , data: { title: `${mode} timed` } , delete_at: new Date( Date.now() + 9 * 365 * 24 * 60 * 60 * 1000 ).toISOString() } );
+	const id = `${mode}-one`;
+	await doc( "docs.set" , { id , fields: { title: `${mode} changed` , "/deep/on": false } } );
+	await doc( "docs.add_to_number" , { id , field: "n" , by: 41 } );
+	await doc( "docs.add_to_list" , { id , field: "list" , items: [ { more: "ä" } ] } );
+	// Deleting keeps the state from before, and so does going back.
+	for ( const verb of [ "docs.delete" , "docs.restore" ] ) await doc( verb , { id: `${mode}-back` } );
+	await doc( "docs.set" , { id: `${mode}-back` , fields: { title: `${mode} later` } } );
+	await doc( "docs.go_back" , { id: `${mode}-back` , revision: 1 } );
+	await doc( "docs.delete" , { id: `${mode}-gone` } );
+
+	const file = await doc( "files.put" , { doc: id , file: blob( `${mode} contents ` , 20_000 ) , copies: { small: blob( `${mode} small` ) } } );
+	await doc( "files.rename" , { file: file.id , name: `${mode} second name.txt` } );
+	const thrown = await doc( "files.put" , { doc: id , file: blob( `${mode} thrown away` ) } );
+	await doc( "files.delete" , { file: thrown.id } );
+
+	const cards = [ { collection: "cards" , change: true , create: true } ];
+	const request = ( verb , input ) => ( { verb , input: { collection: "cards" , ...input } } );
+	const called = await client.answer( page , { verb: "lambdas.call" , input: { lambda: "lambdas/docs" , input: { requests: [ request( "docs.set" , { id: `${mode}-two` , fields: { by: "a lambda" } } ) , request( "docs.create" , { id: `${mode}-made` , data: { title: `${mode} made` } } ) ] } , docs: cards } } );
+	if ( called.error || called.result.answers.some( ( { error } ) => error ) ) throw new Error( JSON.stringify( called ) );
+	const started = await client.answer( page , { verb: "lambdas.start" , input: { lambda: "lambdas/worker" , input: { steps: [ { say: `${mode} said` } , { verb: "run.save" , input: { note: `${mode} note` } } , { verb: "docs.get" , input: { collection: "cards" , id } } ] } , docs: cards } } );
+	if ( started.error ) throw new Error( started.error.message );
+	await client.follow( page , started.job );
+
+	// The other device changes it too.
+	const other = await second.page( "/test" );
+	await second.doc( other , "docs.set" , { collection: "cards" , id , fields: { from: "the second device" } } );
+	await doc( "docs.get" , { id } );
+}
+
+// change does something as one step that can be undone, and keeps how it was before that.
+async function change( page , verb , input , label ) {
+	steps.push( await stateOf( client , page ) );
+	const { error } = await client.answer( page , { verb , input: { collection: "cards" , ...input } , label } );
+	if ( error ) throw new Error( error.message );
+}
+
+try {
+	await keep();
+	const second = await enter();
+	await client.send( "shortcuts.save" , { id: "search" , keys: "Mod+Shift+KeyY" } );
+	await use( await client.page( "/test" ) , second , "sealed" );
+	// Everyone gets new keys, so some docs have an older one, and others are moved to the newest.
+	const recovery = globalThis.crypto.getRandomValues( new Uint8Array( 32 ) );
+	await client.Owner.replaceRecovery( recovery );
+	client.recovery = recovery;
+	await client.doc( await client.page( "/test" ) , "docs.set" , { collection: "cards" , id: "sealed-one" , fields: { key: "a new one" } } );
+	await host.change( "encryption: end-to-end" , "encryption: host-readable" );
+	second.Connection.end( second.Connection.current );
+	await client.allow( "/test" );
+	const page = await client.page( "/test" );
+	await use( page , second , "readable" );
+	for ( const mode of [ "sealed" , "readable" ] ) {
+		await change( page , "docs.set" , { id: `${mode}-two` , fields: { title: `${mode} newest` , n: 7 } } , `The ${mode} one` );
+		await change( page , "docs.delete" , { id: `${mode}-two` } );
+	}
+	const seen = await look( client , page );
+	if ( seen.steps.length < newestSteps || seen.devices.length !== 2 ) throw new Error( "something is missing" );
+	const kept = { recovery: Buffer.from( client.recovery ).toString( "base64" ) , seen , steps };
+	await host.halt();
+	await writeFile( path.join( host.folder , "kept.json" ) , JSON.stringify( kept , null , "\t" ) );
+	// Nothing in it says whose computer it was.
+	const nobody = [ "--uid" , "0" , "--gid" , "0" , "--uname" , "root" , "--gname" , "root" ];
+	execFileSync( "tar" , [ ...nobody , "-czf" , archive , "-C" , host.folder , "config" , "data" , "kept.json" ] , { env: { ...process.env , COPYFILE_DISABLE: "1" } } );
+	await host.launch();
+	console.log( `ok     ${archive}` );
+} finally {
+	await host.stop();
+}

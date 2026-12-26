@@ -1,0 +1,157 @@
+// Opens each data folder in tests/kept/, which an earlier version wrote, with the program of now:
+// every doc, copy, file, job and step has to be there and the same. Then it undoes, does again and
+// saves, and opens the folder once more with the program of the push before, because the host goes
+// back to that one if an update does not work.
+import { execFileSync , spawn } from "node:child_process";
+import { once } from "node:events";
+import { existsSync } from "node:fs";
+import { mkdir , mkdtemp , readFile , readdir , rename , rm , writeFile } from "node:fs/promises";
+import { isDeepStrictEqual } from "node:util";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { look , newestSteps , stateOf } from "./kept/look.js";
+
+const root = path.join( import.meta.dirname , ".." );
+const folder = path.join( import.meta.dirname , "kept" );
+const git = ( ...words ) => execFileSync( "git" , words , { cwd: root , encoding: "utf8" , maxBuffer: 2 ** 30 } ).trim();
+// What a program is made of.
+const CODE = [ "src" , "crates" , "shell" , "lib" , "config" , "Cargo.toml" , "Cargo.lock" , "build.rs" ];
+// For how long the host knows the jobs, a little less than it says.
+const JOBS = 29 * 24 * 60 * 60 * 1000;
+
+let isGood = true;
+const check = ( what , isRight , more = "" ) => {
+	console.log( `${isRight ? "ok    " : "WRONG "} ${what}${isRight ? "" : ` ${more}`}` );
+	isGood &&= isRight;
+};
+
+// before gives a folder with the source and the program of the push before the code that is here.
+async function before() {
+	const isChanged = git( "status" , "--porcelain" , "--" , ...CODE ) !== "";
+	const last = git( "log" , "-1" , "--format=%H" , "--" , ...CODE );
+	const commit = isChanged ? last : git( "rev-parse" , `${last}^` );
+	const place = path.join( root , "target/before" );
+	const tree = path.join( place , commit );
+	if ( !existsSync( tree ) ) {
+		// Older ones are not needed any more, but what was compiled for them is.
+		for ( const name of await readdir( place ).catch( () => [] ) ) if ( name !== "build" ) await rm( path.join( place , name ) , { recursive: true } );
+		const making = path.join( place , "source" );
+		await mkdir( making , { recursive: true } );
+		execFileSync( "tar" , [ "-x" , "-C" , making ] , { input: execFileSync( "git" , [ "archive" , commit ] , { cwd: root , maxBuffer: 2 ** 30 } ) } );
+		const quick = { CARGO_TARGET_DIR: path.join( place , "build" ) , CARGO_PROFILE_DEV_DEBUG: "0" };
+		execFileSync( "cargo" , [ "build" , "--quiet" , "--locked" , "--bin" , "host" ] , { cwd: making , env: { ...process.env , ...quick } , stdio: "inherit" } );
+		await mkdir( path.join( making , "target/debug" ) , { recursive: true } );
+		execFileSync( "cp" , [ path.join( place , "build/debug/host" ) , path.join( making , "target/debug/host" ) ] );
+		await rename( making , tree );
+	}
+	return tree;
+}
+
+// open starts the program of a tree on a data folder, signs in with the recovery key, does the
+// work and stops it.
+async function open( tree , data , recovery , work ) {
+	const { TestHost , Tunnel , freePort } = await import( path.join( tree , "tests/browser/host.js" ) );
+	const { Client } = await import( path.join( tree , "tests/browser/client.js" ) );
+	const host = new TestHost();
+	host.folder = data;
+	host.port = await freePort();
+	host.tunnel = await Tunnel.open( host.port );
+	host.address = host.tunnel.address;
+	await writeFile( path.join( data , "config/config.yaml" ) , `address: ${host.address}\nlisten: {port: ${host.port}}\nsandboxes: {runner: process}\nrepos:\n  test: {folder: ${JSON.stringify( path.join( tree , "tests/browser/repo" ) )}}\n` );
+	await host.launch();
+	try {
+		const client = await Client.open( host.address , `http://127.0.0.1:${host.port}` );
+		await client.signIn( await host.command( "owner-link" ) );
+		await client.recover( new Uint8Array( Buffer.from( recovery , "base64" ) ) );
+		return await work( client , await client.page( "/test" ) );
+	} finally {
+		await host.halt();
+		host.tunnel.close();
+	}
+}
+
+// differs says where two values are not the same.
+function differs( one , other , place = "" ) {
+	if ( isDeepStrictEqual( one , other ) ) return "";
+	if ( !one || !other || typeof one !== "object" || typeof other !== "object" ) return `${place}: ${JSON.stringify( one )?.slice( 0 , 200 )} is now ${JSON.stringify( other )?.slice( 0 , 200 )}`;
+	for ( const name of new Set( [ ...Object.keys( one ) , ...Object.keys( other ) ] ) ) {
+		const found = differs( one[ name ] , other[ name ] , `${place}/${name}` );
+		if ( found ) return found;
+	}
+	return `${place}: in another order`;
+}
+
+function compare( what , was , now ) {
+	for ( const [ part , value ] of Object.entries( was ) ) {
+		// Each time that it is opened, one more browser signs in.
+		const found = part === "devices" ? now.devices.filter( ( { id } ) => value.some( ( known ) => known.id === id ) ) : now[ part ];
+		const problem = differs( value , found , part );
+		check( `${what}: ${part}` , !problem , problem );
+	}
+}
+
+// change saves something in both modes, also in docs that are there.
+async function change( client , page ) {
+	const doc = ( verb , input ) => client.doc( page , verb , { collection: "cards" , ...input } );
+	for ( const mode of [ "sealed" , "readable" ] ) {
+		await doc( "docs.set" , { id: `${mode}-one` , fields: { after: [ 1 ] } } );
+		await doc( "docs.delete" , { id: `${mode}-back` } );
+		await doc( "docs.restore" , { id: `${mode}-gone` } );
+		await doc( "files.put" , { doc: `${mode}-made` , file: new File( [ `${mode} added` ] , "Added.txt" , { type: "text/plain" } ) } );
+	}
+	await doc( "docs.create" , { id: "new" , data: { title: "New" } } );
+}
+
+async function test( name , old ) {
+	const data = await mkdtemp( path.join( tmpdir() , "kept-" ) );
+	try {
+		execFileSync( "tar" , [ "-xzf" , path.join( folder , `${name}.tar.gz` ) , "-C" , data ] );
+		const { recovery , seen , steps } = JSON.parse( await readFile( path.join( data , "kept.json" ) , "utf8" ) );
+		if ( Date.now() - Date.parse( seen.steps[ 0 ].at ) > JOBS ) delete seen.jobs , delete seen.results;
+		const after = await open( root , data , recovery , async ( client , page ) => {
+			compare( `${name} with this program` , seen , await look( client , page ) );
+			const newest = await stateOf( client , page );
+			for ( let at = newestSteps - 1; at >= 0; at-- ) {
+				await client.step( page , "undo" );
+				const problem = differs( steps[ at ] , await stateOf( client , page ) );
+				check( `${name}: undone ${newestSteps - at}` , !problem , problem );
+			}
+			for ( let at = 0; at < newestSteps; at++ ) await client.step( page , "redo" );
+			const problem = differs( newest , await stateOf( client , page ) );
+			check( `${name}: done again` , !problem , problem );
+			await change( client , page );
+			return look( client , page );
+		} );
+		// Two shells do not fit into one process.
+		await writeFile( path.join( data , "after.json" ) , JSON.stringify( { name , recovery , after } ) );
+		const [ code ] = await once( spawn( process.execPath , [ import.meta.filename , old , data ] , { stdio: "inherit" } ) , "exit" );
+		isGood &&= code === 0;
+	} finally {
+		await rm( data , { recursive: true } );
+	}
+}
+
+// goBack opens with the program before what this one wrote, and goes on with it.
+async function goBack( tree , data ) {
+	const { name , recovery , after } = JSON.parse( await readFile( path.join( data , "after.json" ) , "utf8" ) );
+	await open( tree , data , recovery , async ( client , page ) => {
+		compare( `${name} with the program before` , after , await look( client , page ) );
+		if ( client.step ) {
+			const newest = await stateOf( client , page );
+			for ( const direction of [ "undo" , "redo" ] ) for ( let left = 5; left > 0; left-- ) await client.step( page , direction );
+			const problem = differs( newest , await stateOf( client , page ) );
+			check( `${name}: undone and done again by the program before` , !problem , problem );
+		}
+		await client.doc( page , "docs.set" , { collection: "cards" , id: "sealed-one" , fields: { last: true } } );
+	} );
+}
+
+if ( process.argv.length > 2 ) {
+	await goBack( ...process.argv.slice( 2 ) );
+	process.exit( isGood ? 0 : 1 );
+}
+const old = await before();
+const names = ( await readdir( folder ) ).filter( ( name ) => name.endsWith( ".tar.gz" ) ).map( ( name ) => name.slice( 0 , -".tar.gz".length ) ).sort();
+if ( names.length === 0 ) throw new Error( "there is no kept data" );
+await Promise.all( names.map( ( name ) => test( name , old ) ) );
+process.exit( isGood ? 0 : 1 );

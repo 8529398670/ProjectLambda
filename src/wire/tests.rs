@@ -42,6 +42,10 @@ impl Callers for Fake {
 		Ok( None )
 	}
 
+	fn check_role( &self , _: &crate::wire::Reach , _: &str , _: bool ) -> anyhow::Result<()> {
+		Ok( () )
+	}
+
 	fn good_csrf( &self , _: &SignedIn , token: &str ) -> bool {
 		token == "good"
 	}

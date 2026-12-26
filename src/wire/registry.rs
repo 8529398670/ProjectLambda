@@ -171,6 +171,13 @@ pub trait Callers: Send + Sync {
 	/// Those of the disk.
 	fn device_of( &self , session: Uuid ) -> Result<Option<SignPublicKey>>;
 
+	/// Whether the account that a key acts for has a role that may use a verb.
+	///
+	/// # Errors
+	///
+	/// `read_only` if it has not, and those of the disk.
+	fn check_role( &self , reach: &Reach , verb: &str , changes: bool ) -> Result<()>;
+
 	/// Whether the token belongs to the session.
 	fn good_csrf( &self , signed_in: &SignedIn , token: &str ) -> bool;
 

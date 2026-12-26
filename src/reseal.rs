@@ -15,7 +15,7 @@ use jiff::Timestamp;
 
 use crate::activity::{ self , By };
 use crate::alerts;
-use crate::backup::keys;
+use crate::backup::{ LOCAL , keys };
 use crate::config::Settings;
 use crate::disk::{ sync_folder , write_new , write_over };
 use crate::docs;
@@ -89,6 +89,11 @@ pub( crate ) fn run_with(
 		fs::rename( &next , secret_file )?;
 		sync_folder( secret_file )?;
 		step( "new key" )?;
+	}
+	// Only the old key opens the copy from before the last update, and someone may have it.
+	match fs::remove_dir_all( data_dir.join( LOCAL ) ) {
+		Err( error ) if error.kind() != io::ErrorKind::NotFound => return Err( error.into() ) ,
+		_ => {}
 	}
 	fs::remove_file( data_dir.join( MARKER ) )?;
 	sync_folder( &data_dir.join( MARKER ) )?;

@@ -17,7 +17,7 @@ const Crypt = vm.runInThisContext( "Crypt" );
 await Crypt.start();
 if ( Crypt.trouble ) throw new Error( `the shell's checks failed: ${Crypt.trouble}` );
 
-const names = [ "device" , "updating" , "connection" , "transport" , "fields" , "query" , "owner" , "keys" , "app_keys" , "store" , "back" , "copy" , "docs" , "files" , "stream" ];
+const names = [ "device" , "updating" , "connection" , "transport" , "fields" , "query" , "owner" , "keys" , "app_keys" , "store" , "back" , "copy" , "docs" , "files" , "stream" , "undo" ];
 const files = await Promise.all( names.map( ( name ) => read( `js/${name}.js` ) ) );
 // Each client gets a connection of its own from this.
 const load = new Function( "Text" , "navigator" , "fetch" , `${files.join( "\n" )}\n// Docs asks the page that is open, and there are no screens here.
@@ -27,8 +27,8 @@ const Ask = { show: async () => true };
 const Frame = { ASKED: "asked" };
 Updating.heard = () => {};
 const Past = { inputOf: ( page , verb , input ) => input };
-const Page = { send: ( page , request , beside ) => Transport.ask( { ...request , key: page.key } , beside ) , renew: async () => null , current: null , isOpen: () => true };
-return { Device , Connection , Transport , Owner , Keys , AppKeys , Docs , Files , Page , Store , Jobs };` );
+const Page = { send: ( page , request , beside ) => Transport.ask( { ...request , key: page.key } , beside ) , renew: async () => null , current: null , isOpen: () => true , addressOf: () => "/" };
+return { Device , Connection , Transport , Owner , Keys , AppKeys , Docs , Files , Page , Store , Jobs , Undo };` );
 
 // fetchOnce is fetch with a line of its own for each request. Node's own keeps lines open,
 // and they are no good after the host was started again.
@@ -157,6 +157,12 @@ export class Client {
 		await Transport.send( "holders.sign_in" , { holder: holder.id , signature , device } );
 		await Device.keep( Transport.hostKey() );
 		await Owner.enterWithHolder( holder , true );
+	}
+
+	// step undoes the newest thing that was done on a page, or does it again.
+	async step( page , direction ) {
+		this.Page.current = page;
+		return this.Undo.take( page , await this.Undo.next( page , direction ) , direction , false );
 	}
 
 	send( verb , input ) {

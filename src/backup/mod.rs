@@ -38,6 +38,7 @@ use self::report::Report;
 use crate::activity::{ self , By };
 use crate::attached;
 use crate::config::{ Backups as Settings , RestoreTest };
+use crate::disk::sync_folder;
 use crate::encryption::{ FileSealer , SealedKind , Sum , Uuid , sealed_size , short_hash };
 use crate::json::Json;
 use crate::log;
@@ -69,6 +70,11 @@ const TESTED: &[ u8 ] = &[ 4 ];
 
 /// How much later than usual a report of the restore test can come. That machine can be asleep.
 const TEST_SLACK: Duration = Duration::from_secs( 3 * 24 * 60 * 60 );
+
+/// The folder in the data folder with the copy from before the last update, and what is in it of the
+/// data that this copy took the place of.
+pub( crate ) const LOCAL: &str = "backups";
+pub( crate ) const REPLACED: &str = "replaced";
 
 /// The records that say which devices may open what.
 pub( crate ) const ACCESS: [ Bucket; 6 ] =
@@ -190,6 +196,27 @@ pub( crate ) fn sums( tx: &Tx ) -> Result<HashMap<What , String>> {
 	Ok( all.filter( |sent| !sent.hash.is_empty() ).map( |sent| ( sent.what , sent.hash ) ).collect() )
 }
 
+/// Has a host know that it was put back from the copy on its own disk. `access` is the number of the
+/// last file about access that it had sent before.
+pub( crate ) fn came_back(
+	folder: &Path ,
+	keys: &crate::encryption::HostKeys ,
+	moment: Timestamp ,
+	access: u64 ,
+) -> Result<()> {
+	Database::open_host( folder , keys )?.update( |tx| {
+		let access = access.max( last_access( tx )? );
+		tx.put( BACKUPS , REST , &Rest { access , owner: String::new() } )?;
+		note_restored( tx , moment )
+	} )
+}
+
+fn note_restored( tx: &WriteTx , moment: Timestamp ) -> Result<()> {
+	let at = Timestamp::now();
+	activity::note( tx , at , By::Machine , "restored" , "" )?;
+	tx.put( BACKUPS , RESTORED , &FromBackup { id: Uuid::random() , at , moment } )
+}
+
 /// Has a host that was put back know what is at the place of the backups: the backup that it came
 /// from, and what it did not know of yet at that moment.
 pub( crate ) fn take_over(
@@ -200,7 +227,6 @@ pub( crate ) fn take_over(
 	( size , md5 ): ( u64 , String ) ,
 	access: Vec<( String , Sent )> ,
 ) -> Result<()> {
-	let now = Timestamp::now();
 	Database::open_host( folder , keys )?.update( |tx| {
 		let last = access.iter().map( |( _ , sent )| match sent.what {
 			What::Access( number ) => number ,
@@ -208,9 +234,7 @@ pub( crate ) fn take_over(
 		} );
 		let rest = Rest { access: last.max().unwrap_or( last_access( tx )? ) , owner: String::new() };
 		tx.put( BACKUPS , REST , &rest )?;
-		activity::note( tx , now , By::Machine , "restored" , "" )?;
-		let restored = FromBackup { id: Uuid::random() , at: now , moment: list.at };
-		tx.put( BACKUPS , RESTORED , &restored )?;
+		note_restored( tx , list.at )?;
 		for ( name , sent ) in
 			list.files.iter().chain( access.iter().map( |( name , sent )| ( name , sent ) ) )
 		{
@@ -648,15 +672,14 @@ impl Backups {
 		self.offer( self.send( name , what , content , keys , at , None )? )
 	}
 
-	/// Writes a file as for the night to this disk, for the moment before an update. The attached
-	/// files are not in it, and it goes once a later one was sent. Gives its size, or nothing if
-	/// there are no keys that it could be sealed to.
+	/// Writes a file as for the night to this disk, for the moment before an update. It is sealed
+	/// with what `secret.key` gives, so nobody has to save keys for it. The attached files are not in
+	/// it, and it goes once a later one was sent. Gives its size.
 	///
 	/// # Errors
 	///
 	/// Those of the disk, and if the databases are too busy all the time.
-	pub fn local( &self , patience: Duration ) -> Result<Option<u64>> {
-		let Some( keys ) = self.database().view( keys::current )? else { return Ok( None ) };
+	pub fn local( &self , patience: Duration ) -> Result<u64> {
 		let ends = Instant::now() + patience;
 		let moment = loop {
 			let taken = Moment::take(
@@ -676,15 +699,14 @@ impl Backups {
 		};
 		// So that nothing is removed meanwhile.
 		let _turn = lock( &self.turn );
-		let files = self.sent_of( &moment , keys.id );
-		let ( list , name ) = ( moment.list( files ) , moment.name() );
+		let ( list , name ) = ( moment.list( BTreeMap::new() ) , moment.name() );
 		let folder = self.local_folder().join( "nightly" );
 		private_folder( &folder )?;
 		let draft = folder.join( ".draft" );
 		let mut options = OpenOptions::new();
 		let mut file =
 			options.write( true ).create( true ).truncate( true ).mode( 0o600 ).open( &draft )?;
-		let to = keys.public.seal_to()?;
+		let to = self.people.local_copies();
 		let sealer = FileSealer::new( &to , Uuid::random() , SealedKind::Nightly );
 		let mut out = Outgoing::sealed( &mut file , sealer )?;
 		let mut slowly = io::BufWriter::with_capacity( AT_ONCE , &mut out );
@@ -699,8 +721,14 @@ impl Backups {
 				fs::remove_file( old )?;
 			}
 		}
-		fs::rename( &draft , folder.join( name.trim_start_matches( "nightly/" ) ) )?;
-		Ok( Some( size ) )
+		let made = folder.join( name.trim_start_matches( "nightly/" ) );
+		fs::rename( &draft , &made )?;
+		sync_folder( &made )?;
+		// What the last restore put out of the way is older than this.
+		match fs::remove_dir_all( self.local_folder().join( REPLACED ) ) {
+			Err( error ) if error.kind() != io::ErrorKind::NotFound => Err( error.into() ) ,
+			_ => Ok( size ) ,
+		}
 	}
 
 	/// What a moment needs and is at the place of the backups.
@@ -713,7 +741,7 @@ impl Backups {
 
 	/// It is laid out like the place of the backups.
 	fn local_folder( &self ) -> PathBuf {
-		self.data_dir.join( "backups" )
+		self.data_dir.join( LOCAL )
 	}
 
 	/// Removes what `local` wrote, once there is a later one at the place of the backups.

@@ -132,7 +132,7 @@ pub( crate ) fn signers(
 	Ok( signers )
 }
 
-fn not_the_owner() -> Failure {
+pub( super ) fn not_the_owner() -> Failure {
 	Failure::not_allowed( "Only the owner can do that." )
 }
 

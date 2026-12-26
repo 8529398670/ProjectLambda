@@ -93,9 +93,9 @@ pub( crate ) struct Lost {
 	pub kind: early::Kind ,
 	pub collection: Uuid ,
 	pub id: Uuid ,
-	/// When the host said so, and the number of the file in which it did.
+	/// When the host said so, and the number of the file in which it did, if it was in one.
 	pub at: Timestamp ,
-	pub number: u64 ,
+	pub number: Option<u64> ,
 }
 
 impl Docs {
@@ -120,7 +120,7 @@ impl Docs {
 					count += usize::from( writer.lose( one )? );
 					// A backup from even earlier has it too.
 					let Lost { kind , collection , at , number , .. } = *one;
-					let early = early::Early { kind , collection , at , sent: Some( number ) };
+					let early = early::Early { kind , collection , at , sent: number };
 					writer.tx.put( GONE_EARLY , one.id.as_bytes() , &early )?;
 				}
 				Ok( count )

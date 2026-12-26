@@ -157,6 +157,12 @@ impl Failure {
 		Self::new( 403 , "not_allowed" , message )
 	}
 
+	/// For someone who can only look.
+	#[ must_use ]
+	pub fn read_only() -> Self {
+		Self::new( 403 , "read_only" , "You can only read here." )
+	}
+
 	/// For a collection or lambda that the page or lambda does not list.
 	#[ must_use ]
 	pub fn not_listed( name: &str ) -> Self {

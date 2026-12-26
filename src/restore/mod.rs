@@ -4,6 +4,7 @@
 
 mod access;
 mod check;
+mod local;
 pub( crate ) mod open;
 mod part;
 mod test_run;
@@ -19,6 +20,7 @@ use jiff::Timestamp;
 use zeroize::Zeroizing;
 
 pub use self::check::{ Checked , try_data };
+pub use self::local::{ Local , local };
 use self::open::{ Counted , Opened };
 pub use self::part::{ Part , take_part };
 pub use self::test_run::test;
@@ -29,13 +31,10 @@ use crate::backup::{ self , Sent , What };
 use crate::config;
 use crate::disk::write_new;
 use crate::encryption::{ HostKeys , SealedKind , Sum , Uuid };
-use crate::store::{ Database , HOST_FILE , PEOPLE , instance_dir , private_folder };
+use crate::store::{ Database , HOST_FILE , MAKING , MOVING , PEOPLE , instance_dir , private_folder };
 
 /// The folders of the data folder that a backup has something for.
 const FOLDERS: [ &str; 4 ] = [ "apps" , "instances" , "repos" , "versions" ];
-/// Where all of it is made, in the data folder, and what says that it is being moved.
-const MAKING: &str = "restoring";
-const MOVING: &str = "moving";
 /// How much is saved in one step, in bytes.
 const AT_ONCE: usize = 32 * 1024 * 1024;
 /// More than any name of a bucket or place has.
@@ -188,17 +187,19 @@ pub fn restore( order: &Order<'_> , out: &mut dyn Write ) -> Result<Restored> {
 	let read = || -> Result<_> {
 		let ( night , own ) = open_night( order.from , &name , order.keys )?;
 		let mut tar = tar::Archive::new( night );
-		let mut maker =
-			Maker { order , own: &order.keys[ own ] , folder: PathBuf::new() , list: None };
+		let own_keys = HostKeys::new( order.keys[ own ].secret.clone() );
+		let taken = Taken { folder: PathBuf::new() , keys: own_keys , list: None };
+		let mut maker = Maker { order , own: &order.keys[ own ] , taken };
 		for entry in tar.entries()? {
 			maker.take( entry? )?;
 		}
 		// What comes after the last entry is a part of the file too.
 		let mut night = tar.into_inner();
 		io::copy( &mut night , &mut io::sink() )?;
-		let list = maker.list.context( "it has no list" )?;
-		ensure!( !maker.folder.as_os_str().is_empty() , "it has no settings" );
-		Ok( ( maker.folder , list , own , night.sent() ) )
+		let Taken { folder , list , .. } = maker.taken;
+		let list = list.context( "it has no list" )?;
+		ensure!( !folder.as_os_str().is_empty() , "it has no settings" );
+		Ok( ( folder , list , own , night.sent() ) )
 	};
 	let ( folder , list , key , sent ) = read().with_context( || name.clone() )?;
 	let own = &order.keys[ key ];
@@ -245,12 +246,18 @@ pub fn restore( order: &Order<'_> , out: &mut dyn Write ) -> Result<Restored> {
 struct Maker<'a> {
 	order: &'a Order<'a> ,
 	own: &'a Saved ,
+	taken: Taken ,
+}
+
+/// What came so far.
+struct Taken {
 	/// Where all of it is made. It is known once the settings are.
 	folder: PathBuf ,
+	keys: HostKeys ,
 	list: Option<List> ,
 }
 
-impl Maker<'_> {
+impl Taken {
 	fn take<R: Read>( &mut self , mut entry: tar::Entry<'_ , R> ) -> Result<()> {
 		let name = entry.path()?.to_str().context( "a name is not right" )?.to_owned();
 		ensure!(
@@ -269,13 +276,46 @@ impl Maker<'_> {
 		}
 		let mut text = Vec::new();
 		entry.read_to_end( &mut text )?;
-		if name == "config/config.yaml" {
-			self.begin( &text )?;
-		}
 		ensure!( !self.folder.as_os_str().is_empty() , "the settings are not first" );
 		let path = self.folder.join( &name );
 		private_folder( path.parent().context( "it has no folder" )? )?;
 		write_new( &path , &text ).with_context( || name )
+	}
+
+	fn records( &self , name: &str , entry: impl Read ) -> Result<()> {
+		let database = if name == HOST_FILE {
+			Database::open_host( &self.folder , &self.keys )?
+		} else {
+			let id = name
+				.strip_prefix( "instances/" )
+				.and_then( |rest| rest.strip_suffix( "/instance.db" ) );
+			let id: Uuid = id
+				.and_then( |id| id.parse().ok() )
+				.with_context( || format!( "{name} is unknown" ) )?;
+			Database::open_instance( &self.folder , id , &self.keys.instance( id ) )?
+		};
+		let found = import( &database , entry ).with_context( || name.to_owned() )?;
+		let wanted = self.list.as_ref().and_then( |list| list.records.get( name ) );
+		let wanted = wanted.with_context( || format!( "the list does not have {name}" ) )?;
+		for ( bucket , count ) in wanted {
+			let own = found.get( bucket ).copied().unwrap_or( 0 );
+			ensure!( own == *count , "{name} has {own} records in {bucket} instead of {count}" );
+		}
+		Ok( () )
+	}
+}
+
+impl Maker<'_> {
+	fn take<R: Read>( &mut self , mut entry: tar::Entry<'_ , R> ) -> Result<()> {
+		if entry.path()?.to_str() != Some( "config/config.yaml" ) {
+			return self.taken.take( entry );
+		}
+		let mut text = Vec::new();
+		entry.read_to_end( &mut text )?;
+		self.begin( &text )?;
+		let path = self.taken.folder.join( "config/config.yaml" );
+		private_folder( path.parent().context( "it has no folder" )? )?;
+		write_new( &path , &text ).context( "config/config.yaml" )
 	}
 
 	/// Makes room for it, once the settings say where, and checks that nothing is there.
@@ -300,30 +340,7 @@ impl Maker<'_> {
 			fs::remove_dir_all( &folder )?;
 		}
 		private_folder( &folder )?;
-		self.folder = folder;
-		Ok( () )
-	}
-
-	fn records( &self , name: &str , entry: impl Read ) -> Result<()> {
-		let keys = HostKeys::new( self.own.secret.clone() );
-		let database = if name == HOST_FILE {
-			Database::open_host( &self.folder , &keys )?
-		} else {
-			let id = name
-				.strip_prefix( "instances/" )
-				.and_then( |rest| rest.strip_suffix( "/instance.db" ) );
-			let id: Uuid = id
-				.and_then( |id| id.parse().ok() )
-				.with_context( || format!( "{name} is unknown" ) )?;
-			Database::open_instance( &self.folder , id , &keys.instance( id ) )?
-		};
-		let found = import( &database , entry ).with_context( || name.to_owned() )?;
-		let wanted = self.list.as_ref().and_then( |list| list.records.get( name ) );
-		let wanted = wanted.with_context( || format!( "the list does not have {name}" ) )?;
-		for ( bucket , count ) in wanted {
-			let own = found.get( bucket ).copied().unwrap_or( 0 );
-			ensure!( own == *count , "{name} has {own} records in {bucket} instead of {count}" );
-		}
+		self.taken.folder = folder;
 		Ok( () )
 	}
 }

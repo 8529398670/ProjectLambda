@@ -8,12 +8,13 @@
 #
 #   scripts/test.sh             everything but the four below
 #   scripts/test.sh large       a file of 3 GB, which takes that much of the disk for a while
-#   scripts/test.sh browser     the shell and its frame in three browsers
+#   scripts/test.sh browser     the shell and its frame, in Chromium
 #   scripts/test.sh skill       the example of the skill, as a repo of its own
 #   scripts/test.sh sandbox     lambdas in virtual machines and in the real containers,
 #                               on a machine that has KVM
 #
-# What follows "browser" goes to Playwright, such as --project=webkit. After "sandbox"
+# What follows "browser" goes to Playwright, such as --project=webkit. Only "full" does all
+# three browsers, because the others can disturb whoever uses this machine. After "sandbox"
 # can be the parts to do: machines, builds, host, containers, images, packed or deploy.
 set -euo pipefail
 cd "$( dirname "${BASH_SOURCE[0]}" )/.."
@@ -22,7 +23,7 @@ cd "$( dirname "${BASH_SOURCE[0]}" )/.."
 # the other, because some tests look at how long something takes.
 groups=
 case "${1:-}" in
-	full) groups=$'main\nlarge\nbrowser\nskill\nsandbox' ;;
+	full) groups=$'main\nlarge\nbrowser --project=chromium --project=firefox --project=webkit\nskill\nsandbox' ;;
 	minimal) groups=$'main\nbrowser --project=chromium shell.spec.js docs.spec.js keyed.spec.js' ;;
 	changed) groups="$( scripts/what-to-test.sh changes )" ;;
 esac
@@ -82,6 +83,10 @@ if [ "${1:-}" = browser ]; then
 	cd tests/browser
 	# Only if something changed, because another run may be using what is there.
 	[ node_modules/.package-lock.json -nt package-lock.json ] || npm ci --no-audit --no-fund
+	case " $*" in
+		*" --project"*) ;;
+		*) set -- --project=chromium "$@" ;;
+	esac
 	npx playwright install chromium firefox webkit
 	use_memory
 	npx playwright test "$@"
@@ -151,3 +156,4 @@ node tests/full_disk.js
 node tests/breaking.js
 node tests/closed.js
 node tests/closed.js readable
+node tests/kept.js

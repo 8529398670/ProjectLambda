@@ -231,6 +231,11 @@ pub const HOST_FILE: &str = "host.db";
 /// It is in the data folder while databases of an old and a new `secret.key` are there.
 pub const MARKER: &str = "new-key";
 
+/// Where data is made that is put back, in the data folder, and what says there that it is being
+/// moved to its place.
+pub const MAKING: &str = "restoring";
+pub const MOVING: &str = "moving";
+
 /// How long to wait for those who still read a file that failed.
 const LET_GO: Duration = Duration::from_millis( 200 );
 
@@ -289,6 +294,11 @@ impl Database {
 		ensure!(
 			!data_dir.join( MARKER ).exists() ,
 			"changing secret.key was ended in the middle. Run docker/host.sh new-secret-key again"
+		);
+		let making = data_dir.join( MAKING );
+		ensure!(
+			!( making.join( MOVING ).exists() && making.join( HOST_FILE ).exists() ) ,
+			"putting the data back was ended in the middle. Run docker/restore.sh again"
 		);
 		Self::open( &data_dir.join( HOST_FILE ) , &keys.records , &HOST_BUCKETS )
 	}
@@ -706,6 +716,13 @@ fn make_file( path: &Path ) -> Result<redb::Database> {
 		}
 		other => Ok( other? ) ,
 	}
+}
+
+/// Whether a host has the data in a folder open now.
+#[ must_use ]
+pub fn is_in_use( data_dir: &Path ) -> bool {
+	let path = data_dir.join( HOST_FILE );
+	path.exists() && matches!( open_file( &path ) , Err( DatabaseError::DatabaseAlreadyOpen ) )
 }
 
 fn open_file( path: &Path ) -> Result<redb::Database , DatabaseError> {

@@ -4,7 +4,7 @@ use std::io::{ self , Read };
 
 use crate::backup::keys::Saved;
 use crate::encryption::{
-	FileOpener , PART_GROWS , PART_SIZE , PHRASE_START_SIZE , START_SIZE , SealedKind , SentSum ,
+	BoxKey , FileOpener , PART_GROWS , PART_SIZE , PHRASE_START_SIZE , START_SIZE , SealedKind , SentSum ,
 };
 
 /// What is in a sealed file, as it goes by. It ends with an error if anything of it was changed,
@@ -71,6 +71,20 @@ impl<R: Read> Opened<R> {
 			) );
 		};
 		Ok( ( Self::begin( from , opener )? , at ) )
+	}
+
+	/// The same with the one key that can open it.
+	///
+	/// # Errors
+	///
+	/// If it does not, and those of `from`.
+	pub fn with_key( from: R , kind: SealedKind , key: &BoxKey ) -> io::Result<Self> {
+		let mut from = Counted::new( from );
+		let start = read_up_to( &mut from , START_SIZE )?;
+		let opener = FileOpener::new( key , kind , &start ).map_err( |_| {
+			io::Error::new( io::ErrorKind::InvalidData , "this secret.key does not open it" )
+		} )?;
+		Self::begin( from , opener )
 	}
 
 	/// The same for a file with a passphrase.

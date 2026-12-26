@@ -121,6 +121,7 @@ A lambda can give codes of its own besides these. `offline` means that there was
 | `other_request` | 422 | The idempotency key was used for another request. |
 | `out_of_memory` | 500 | The lambda needed more memory than it can have. |
 | `out_of_space` | 507 | The host has no room left to save this. |
+| `read_only` | 403 | You can only read here. |
 | `result_gone` | 410 | The result of this job is not kept any more. |
 | `sandbox_ended` | 500 | The sandbox of the lambda ended before it was done. |
 | `secret_not_allowed` | 403 | This lambda may not open the secret …. |

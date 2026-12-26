@@ -231,6 +231,37 @@ def try_updates( first , browser ):
 	return all( good )
 
 
+def try_local( first , browser , recovery ):
+	"""The records go back to what they were before the last update, without any saved keys. It gives
+	a browser that knows nothing of before."""
+	add = lambda name: browser.send( "docs.create" , path="/test" , input={ "collection": "cards" , "id": name , "data": { "n": 1 } } )
+	add( "before" )
+	worked , said = run( first , "docker/run.sh" )
+	good = [ check( "one more update" , worked or said[ -3000: ] , True ) ]
+	add( "after" )
+	for verb in ( "docs.delete" , "docs.purge" ):
+		browser.send( verb , path="/test" , input={ "collection": "cards" , "id": "before" } )
+	worked , said = run( first , "docker/restore.sh" , "local" )
+	good.append( check( "the records go back" , worked or said[ -3000: ] , True ) )
+	# A browser that knew more asks the person first, which tests/browser/restoring.spec.js has.
+	good.append( check( "the browser is still signed in" , browser.send( "session.me" )[ "restored" ] is not None , True ) )
+	other = sign_in( first )
+	other.send( "test.recover" , input=recovery )
+	there = set()
+	for name in ( "before" , "after" ):
+		try:
+			other.send( "docs.get" , path="/test" , input={ "collection": "cards" , "id": name } )
+			there.add( name )
+		except SystemExit as problem:
+			if "not_found" not in str( problem ):
+				raise
+	# What was deleted for good since then stays away.
+	good.append( check( "what was made after it is gone, and what was purged does not come back" , there , set() ) )
+	saved = other.send( "docs.get" , path="/test" , input={ "collection": "cards" , "id": "saved-0" } )
+	good.append( check( "the rest is there" , saved[ "data" ] , { "n": 0 } ) )
+	return all( good ) , other
+
+
 def try_new_key( first , old , recovery ):
 	"""Another secret.key, and everything is still there."""
 	before = ( first / "config/secret.key" ).read_bytes()
@@ -337,6 +368,8 @@ def main():
 			program = pool.submit( try_program )
 			browser , recovery = set_up( first )
 			good = try_updates( first , browser )
+			is_back , browser = try_local( first , browser , recovery )
+			good = is_back and good
 			good = try_new_key( first , browser , recovery ) and good
 			good = try_restore( first ) and good
 			good = program.result() and good

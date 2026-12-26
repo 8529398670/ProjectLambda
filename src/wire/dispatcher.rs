@@ -63,6 +63,12 @@ impl Dispatcher {
 		self.registry.0.keys().map( |name| ( *name ).to_owned() ).collect()
 	}
 
+	/// The same with what is known of each.
+	#[ cfg( test ) ]
+	pub fn verbs( &self ) -> Vec<Verb> {
+		self.registry.0.values().map( |found| found.verb ).collect()
+	}
+
 	/// Handles one request. It can wait for the disk or for a lambda.
 	#[ must_use ]
 	pub fn answer( &self , sent: Sent ) -> Envelope {
@@ -226,6 +232,10 @@ impl Dispatcher {
 			}
 			if !matches!( kind , Kind::Page | Kind::Lambda ) || !verb.is_for( kind ) {
 				return Err( Failure::not_allowed( "This key cannot use that verb." ) );
+			}
+			if let Caller::Page( reach ) | Caller::Lambda( reach ) = &caller {
+				let checked = self.callers.check_role( reach , verb.name , verb.changes );
+				checked.map_err( |error| as_failure( id , error ) )?;
 			}
 			return Ok( caller );
 		}

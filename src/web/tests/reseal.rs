@@ -39,7 +39,7 @@ fn stopped() -> ( Settings , Key , crate::encryption::Uuid , std::sync::Arc<temp
 }
 
 /// Waits until nothing of it has the databases open.
-fn end( host: Host ) {
+pub( super ) fn end( host: Host ) {
 	let people = std::sync::Arc::downgrade( &host.people );
 	drop( host );
 	while people.strong_count() > 0 {
@@ -48,7 +48,7 @@ fn end( host: Host ) {
 }
 
 /// Another test that starts a program just then has all open files for a moment, with their locks.
-fn once_free<T>( mut work: impl FnMut() -> anyhow::Result<T> ) -> anyhow::Result<T> {
+pub( super ) fn once_free<T>( mut work: impl FnMut() -> anyhow::Result<T> ) -> anyhow::Result<T> {
 	for _ in 0..500 {
 		match work() {
 			Err( error ) if format!( "{error:#}" ).contains( "already using it" ) => {

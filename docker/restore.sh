@@ -11,6 +11,13 @@
 # passphrase, or takes the first line of --passphrase-file <file>. It runs on any machine with
 # Docker, also beside a running host.
 #
+#   docker/restore.sh local
+#
+# The third form is for an update that has damaged something. It puts the records back that this
+# host copied right before its last update, and needs no keys. What was there is kept in
+# backups/replaced of the data folder until the next update. If the new version is what does the
+# damage, docker/run.sh previous comes first.
+#
 # The place is where the backups are, such as gdrive:HostBackups for rclone, or a folder with a
 # copy of all of it. The keys are what docker/host.sh save-keys has printed, whole. If backups
 # from before the last keys are needed too, the older ones can come in the same file. They stay
@@ -22,7 +29,32 @@ set -euo pipefail
 cd "$( dirname "${BASH_SOURCE[0]}" )/.."
 source docker/lib.sh
 
+# The host is stopped only for as long as it takes.
+restore_local() {
+	is_there "$container" || fail "there is no host here"
+	if command -v flock >/dev/null; then
+		exec 9<docker/run.sh
+		flock --timeout 900 9 || fail "docker/run.sh is running"
+	fi
+	local version folder
+	version="$( inspect '{{.Image}}' )"
+	folder="$( inspect '{{range .Mounts}}{{if eq .Destination "/app/data"}}{{.Source}}{{end}}{{end}}' )"
+	[ -n "$folder" ] || fail "the container has no data folder"
+	docker stop "$container" >/dev/null
+	local code=0
+	docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges:true \
+		--volume "$config_file:/app/config/config.yaml:ro" --volume "$secret_file:/app/config/secret.key:ro" \
+		--volume "$folder:/app/data" --tmpfs /tmp "$version" restore local || code=$?
+	docker start "$container" >/dev/null
+	wait_until_healthy "$container"
+	[ "$code" = 0 ] || fail "nothing was put back, and the host is up again"
+}
+
 [ $# -gt 0 ] || fail "say where the backups are, such as gdrive:HostBackups"
+if [ "$*" = local ]; then
+	restore_local
+	exit 0
+fi
 from="$1"
 shift
 options=( "$@" )

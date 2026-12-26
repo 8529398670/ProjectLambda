@@ -119,6 +119,7 @@ fn run( arguments: &[ &str ] ) -> Result<()> {
 		[ "pack" , app ] => control::pack( &config::load()?.0.control_dir , app , out ) ,
 		[ "import" , rest @ .. ] => import( rest , out ) ,
 		[ "backup" , rest @ .. ] => backup( rest , out ) ,
+		[ "restore" , "local" ] => restore_local( out ) ,
 		[ "restore" , "names" , folder , rest @ .. ] => restore_names( folder , rest , out ) ,
 		[ "restore" , "settings" , folder , rest @ .. ] => restore_settings( folder , rest , out ) ,
 		[ "restore" , folder , rest @ .. ] if rest.contains( &"--only" ) => {
@@ -204,6 +205,8 @@ fn usage( out: &mut dyn Write ) -> Result<()> {
                                make an export of a part of a backup, for the host to import; <what>
                                is app:<slug>, collection:<name> or doc:<collection>/<id>, and can be
                                given more than once; a line with a passphrase comes before the keys
+  host restore local           put the records back that this host copied before its last update; the
+                               host must not be running, so use docker/restore.sh local
   host restore names <folder> [--from <day>]
                                print which files a backup needs; the keys come from stdin too
   host restore settings <folder> [--from <day>]
@@ -360,11 +363,8 @@ fn backup( arguments: &[ &str ] , out: &mut dyn Write ) -> Result<()> {
 		[ "listed" ] => control::backup_listed( &folder , &said()? ) ,
 		[ "failed" ] => control::backup_failed( &folder , &said()? ) ,
 		[ "local" ] => {
-			let size = control::backup_local( &folder )?.map( |size| size.div_ceil( 1_000_000 ) );
-			Ok( match size {
-				Some( size ) => writeln!( out , "A backup of {size} MB is on this disk" ) ,
-				None => writeln!( out , "There is no backup, because the keys are not saved" ) ,
-			}? )
+			let size = control::backup_local( &folder )?.div_ceil( 1_000_000 );
+			Ok( writeln!( out , "A copy of {size} MB is on this disk" )? )
 		}
 		_ => bail!( "there is no such command. See host help" ) ,
 	}
@@ -437,6 +437,26 @@ fn restore( folder: &str , rest: &[ &str ] , out: &mut dyn Write ) -> Result<()>
 		done.files , done.gone
 	)?;
 	writeln!( out , "Everyone has to sign in again. The owner can use the recovery key" )?;
+	Ok( () )
+}
+
+fn restore_local( out: &mut dyn Write ) -> Result<()> {
+	let ( settings , _ ) = config::load()?;
+	let ( secret , made ) = config::load_secret( &settings )?;
+	ensure!( !made , "there was no secret.key" );
+	let done = restore::local( &settings.data_dir , secret )?;
+	let Some( at ) = done.at else {
+		return Ok( writeln!( out , "What was ended in the middle is done now" )? );
+	};
+	let moment = at.to_zoned_datetime( TimeZone::system() ).strftime( "%Y-%m-%d %H:%M" );
+	writeln!( out , "Everything is as it was at {moment}. What was there is in backups/replaced" )?;
+	if !done.stays_signed_in {
+		writeln!(
+			out ,
+			"What was there did not say who may get in, so everyone has to sign in again. The owner \
+			can use the recovery key"
+		)?;
+	}
 	Ok( () )
 }
 
@@ -1024,7 +1044,7 @@ fn serve( alone: Option<u16> , closed: Option<String> ) -> Result<()> {
 			}
 			Command::BackupLocal => {
 				let size = backups.local( BACKUP_PATIENCE )?;
-				Ok( Json::object( [ ( "size" , size.unwrap_or( 0 ).into() ) ] ) )
+				Ok( Json::object( [ ( "size" , size.into() ) ] ) )
 			}
 			Command::Export { wanted , phrase , to } => {
 				let mut out = to.writer();

@@ -6,7 +6,7 @@ A self-hosted serverless host. It holds the parts every app shares (sign-in, ses
 
 Pages and lambdas come from Git repos, or from folders during development. `docker/host.sh add-repo <name> <address>` adds one, and from then on each new commit on its main branch goes live by itself once its lambdas pass their checks. `docker/host.sh releases` shows how far everything is, and `docker/host.sh add-app - < app.yaml` adds an app that uses them. The owner can do the same in the browser, in the settings of the host.
 
-`docker/run.sh` is also how a new version of the host comes. It tries the version before anyone gets in, and puts the old one back if it does not work. `docker/run.sh previous` goes back by hand.
+`docker/run.sh` is also how a new version of the host comes. It tries the version before anyone gets in, and puts the old one back if it does not work. `docker/run.sh previous` goes back by hand. Before each new version the host copies its records, sealed and beside the data, and `docker/restore.sh local` puts them back if a version has damaged something.
 
 Backups are optional. They go to any place that [rclone](https://rclone.org) on the machine knows, such as Google Drive. `docker/host.sh save-keys` prints the keys that open them, which only the owner keeps, and `backups.to` in `config/config.yaml` says where they go. `docker/run.sh` sets up a timer that sends them. `docker/restore.sh <place> < saved-keys` puts the whole host back in an empty checkout. `scripts/restore-test.sh install <ssh name>` has another machine do that each week and look at all of it, and the host says so when that fails or stops.
 

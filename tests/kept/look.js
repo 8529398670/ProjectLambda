@@ -1,0 +1,47 @@
+// Everything that a page of a kept data folder shows of it, in a form that two programs can be
+// compared by.
+
+// How many of the newest steps are undone and done again.
+export const newestSteps = 4;
+
+const byName = ( one , other ) => one < other ? -1 : Number( one > other );
+
+// all gives every item of a verb that gives them in parts.
+async function all( ask , input , mark = "cursor" ) {
+	const items = [];
+	for ( let cursor; ; ) {
+		const part = await ask( { ...input , ...cursor && { [ mark ]: cursor } } );
+		items.push( ...part.items );
+		if ( !part.next ) return items;
+		cursor = part.next;
+	}
+}
+
+// stateOf gives the data of each doc by its ID.
+export async function stateOf( client , page ) {
+	const items = await all( ( input ) => client.doc( page , "docs.list" , input ) , { collection: "cards" } );
+	return Object.fromEntries( items.map( ( { id , data } ) => [ id , data ] ).sort( ( [ one ] , [ other ] ) => byName( one , other ) ) );
+}
+
+export async function look( client , page ) {
+	const doc = ( verb ) => ( input ) => client.doc( page , verb , { collection: "cards" , ...input } );
+	const docs = ( await all( doc( "docs.list" ) , {} ) ).sort( ( one , other ) => byName( one.id , other.id ) );
+	const trash = ( await all( doc( "docs.trash" ) , {} ) ).sort( ( one , other ) => byName( one.id , other.id ) );
+	const [ copies , files ] = [ {} , {} ];
+	for ( const { id } of docs ) {
+		copies[ id ] = await all( doc( "docs.copies" ) , { id } );
+		files[ id ] = await Promise.all( ( await all( doc( "files.list" ) , { doc: id } ) ).map( async ( file ) => {
+			const read = async ( size ) => ( await client.doc( page , "files.get" , { file: file.id , ...size && { size } } ) ).blob.text();
+			const text = await read();
+			return { ...file , length: text.length , start: text.slice( 0 , 40 ) , small: file.copies.length > 0 ? await read( "small" ) : null };
+		} ) );
+	}
+	const steps = ( await all( ( input ) => client.raw( page , "actions.list" , input ) , {} , "before" ) ).map( ( { action , at , docs } ) => ( { action , at , docs: docs?.length } ) );
+	const jobs = ( await client.send( "jobs.list" , {} ) ).items.map( ( { id , lambda , state } ) => ( { id , lambda , state } ) );
+	const results = {};
+	for ( const { id } of jobs ) results[ id ] = await client.answer( page , { verb: "lambdas.result" , input: { id } } ).then( ( { result , error } ) => result ?? error?.code );
+	const devices = ( await client.send( "devices.list" , {} ) ).devices.map( ( { id , name , opens_docs } ) => ( { id , name , opens_docs } ) ).sort( ( one , other ) => byName( one.id , other.id ) );
+	const { look: own , name , role } = await client.send( "session.me" );
+	const { me , instance , app } = page;
+	return JSON.parse( JSON.stringify( { person: { own , name , role } , page: { me , instance , app } , docs , trash , copies , files , steps , jobs , results , devices } ) );
+}

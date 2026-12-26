@@ -184,11 +184,14 @@ try_examples() {
 
 # Has the old host save everything and let everyone finish. An older one, or one that is broken,
 # only gets the time that Docker gives it.
+#
+#   let_it_end [without a copy]
 let_it_end() {
 	stage=swapping
 	is_there "$container" || return 0
 	if is_healthy "$container" && knows "$container" stop-soon; then
-		docker exec "$container" /app/host backup local || fail "there is no backup, so nothing was changed"
+		[ $# -gt 0 ] || docker exec "$container" /app/host backup local \
+			|| fail "there is no copy of the data, so nothing was changed"
 		docker exec "$container" /app/host stop-soon
 		docker exec "$container" /app/host close >/dev/null
 	fi
@@ -232,7 +235,8 @@ go_to_previous() {
 	settings="$( docker exec "$container" /app/host config shell )" || fail "the host does not run"
 	eval "$settings"
 	updating_check="${updating_check:-60}"
-	let_it_end
+	# The copy from before the last update stays, because that update can be what has to be undone.
+	let_it_end without
 	docker stop "$runner" >/dev/null
 	docker rename "$runner" "$runner-old"
 	docker rename "$runner-previous" "$runner"

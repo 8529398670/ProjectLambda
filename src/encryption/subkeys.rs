@@ -181,6 +181,12 @@ impl HostKeys {
 		}
 	}
 
+	/// What the copies are sealed to that stay on this machine.
+	#[ must_use ]
+	pub fn local_copies( &self ) -> BoxKey {
+		BoxKey::from_seed( &subkey( &self.secret , "host.local" , None ) )
+	}
+
 	#[ must_use ]
 	pub fn instance( &self , id: Uuid ) -> InstanceKeys {
 		let root = instance_root( &self.secret , id );

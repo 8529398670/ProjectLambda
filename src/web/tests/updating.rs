@@ -8,13 +8,15 @@ use std::time::{ Duration , Instant };
 use serde_json::json;
 use tempfile::TempDir;
 
-use super::backups::{ Place , ask , later , started };
+use super::backups::{ Place , ask , attach , later , started };
 use super::client::{ call , get };
+use super::reseal::{ end , once_free };
 use super::{ Host , Setup };
 use crate::backup::Next;
 use crate::control::Step;
-use crate::encryption::Uuid;
-use crate::store::DOC_META;
+use crate::encryption::{ HostKeys , Uuid };
+use crate::restore::{ local , try_data };
+use crate::store::{ DOC_META , Database , HOST_FILE , MAKING , MOVING , PEOPLE , SESSIONS };
 use crate::update::went_back;
 
 const SLOW: &str = r#"{"verb":"test.slow","input":{}}"#;
@@ -91,16 +93,17 @@ fn a_version_shows_that_it_works() {
 
 #[ test ]
 fn a_backup_on_this_disk() {
+	// Nobody has to save keys for it.
 	let nobody = Host::start( Setup::Pretended );
-	assert_eq!( nobody.backups.local( Duration::ZERO ).unwrap() , None );
+	assert!( nobody.backups.local( Duration::ZERO ).unwrap() > 1000 );
 
-	let ( host , saved ) = started();
+	let ( host , _ ) = started();
 	let folder = host.settings.data_dir.join( "backups/nightly" );
 	let there = || {
 		let all = fs::read_dir( &folder ).into_iter().flatten();
 		all.map( |one| one.unwrap().file_name().into_string().unwrap() ).collect::<Vec<_>>()
 	};
-	assert!( host.backups.local( Duration::ZERO ).unwrap().unwrap() > 1000 );
+	assert!( host.backups.local( Duration::ZERO ).unwrap() > 1000 );
 	let first = there();
 	later( &host , 1 );
 	ask( &host , "docs.create" , &json!( { "collection": "cards" , "id": "b" , "data": {} } ) );
@@ -110,7 +113,7 @@ fn a_backup_on_this_disk() {
 	let sealed = fs::read( folder.join( &there()[ 0 ] ) ).unwrap();
 	let mut place = Place::default();
 	place.files.insert( "nightly/a".to_owned() , sealed );
-	let opened = place.open( "nightly/a" , &saved.opener() );
+	let opened = place.open( "nightly/a" , &HostKeys::new( host.key.clone() ).local_copies() );
 	assert_eq!( opened.of( host.instance ).iter().filter( |( name , _ )| name == "doc_meta" ).count() , 2 );
 
 	// It stays until a later one is at the other place.
@@ -126,4 +129,87 @@ fn a_backup_on_this_disk() {
 	let ( instance , _ ): ( _ , Uuid ) = host.people.test_user().unwrap();
 	instance.database.remember().unwrap();
 	assert!( host.backups.local( Duration::from_millis( 10 ) ).is_err() );
+}
+
+#[ test ]
+fn an_update_that_damages_something_is_undone() {
+	let ( mut host , _ ) = started();
+	attach( &host , "a" , &b"readable".repeat( 1000 ) );
+	let words = |words: &str| json!( { "collection": "cards" , "id": "a" , "fields": { "words": words } } );
+	ask( &host , "docs.set" , &words( "before" ) );
+	let sessions =
+		|database: &Database| database.view( |tx| tx.places( SESSIONS , &[] , None , 99 ) ).unwrap();
+	let ( stays , ends ) = ( [ 7; 16 ] , [ 8; 16 ] );
+	let session = json!( {} );
+	host.people
+		.database()
+		.update( |tx| {
+			tx.put( SESSIONS , &stays , &session )?;
+			tx.put( SESSIONS , &ends , &session )
+		} )
+		.unwrap();
+	host.backups.local( Duration::ZERO ).unwrap();
+
+	// What happens afterwards is taken back, but nobody who was signed out comes in again.
+	ask( &host , "docs.set" , &words( "after" ) );
+	let gone = attach( &host , "b" , b"later" );
+	host.people.database().update( |tx| tx.delete( SESSIONS , &ends ) ).unwrap();
+	let ( settings , key , instance ) = ( host.settings.clone() , host.key.clone() , host.instance );
+	let _folder = host.folder.clone();
+	assert!(
+		local( &settings.data_dir , key.clone() ).unwrap_err().to_string().contains( "is running" )
+	);
+	host.stop();
+	end( host );
+	let keys = HostKeys::new( key.clone() );
+	let own = || {
+		once_free( || {
+			Database::open_instance( &settings.data_dir , instance , &keys.instance( instance ) )
+		} )
+		.unwrap()
+	};
+	own().update( |tx| {
+		for place in tx.places( DOC_META , &[] , None , 99 )? {
+			tx.put_raw( DOC_META , &place , b"damaged" )?;
+		}
+		Ok( () )
+	} )
+	.unwrap();
+	assert!( !once_free( || try_data( &settings.data_dir , key.clone() ) ).unwrap().wrong.is_empty() );
+
+	let done = once_free( || local( &settings.data_dir , key.clone() ) ).unwrap();
+	assert!( done.at.is_some() && done.stays_signed_in );
+	let found = once_free( || try_data( &settings.data_dir , key.clone() ) ).unwrap();
+	assert_eq!( ( found.wrong , found.docs ) , ( Vec::<String>::new() , 1 ) );
+	assert!( !settings.data_dir.join( MAKING ).exists() );
+	let folder = settings.data_dir.join( "backups/replaced" );
+	assert!( folder.join( HOST_FILE ).exists() );
+	let files = own().view( crate::attached::all_of ).unwrap();
+	assert!( files.len() == 1 && files.iter().all( |( id , .. )| id.to_string() != gone ) );
+	{
+		let open = || Database::open_host( &settings.data_dir , &keys );
+		let database = once_free( open ).unwrap();
+		assert!( sessions( &database ).contains( &stays.to_vec() ) );
+		assert!( !sessions( &database ).contains( &ends.to_vec() ) );
+	}
+
+	// It ended while things were moved, so no host starts before it goes on.
+	let making = settings.data_dir.join( MAKING );
+	fs::create_dir( &making ).unwrap();
+	fs::rename( settings.data_dir.join( HOST_FILE ) , making.join( HOST_FILE ) ).unwrap();
+	fs::write( making.join( MOVING ) , b"" ).unwrap();
+	let open = || Database::open_host( &settings.data_dir , &keys );
+	assert!( format!( "{:#}" , open().unwrap_err() ).contains( "docker/restore.sh" ) );
+	assert_eq!( once_free( || local( &settings.data_dir , key.clone() ) ).unwrap().at , None );
+	let people = once_free( open ).unwrap().view( |tx| tx.places( PEOPLE , &[] , None , 99 ) ).unwrap();
+	assert!( !people.is_empty() );
+
+	// What is there says nothing any more, so everyone signs in again.
+	fs::write( settings.data_dir.join( HOST_FILE ) , b"damaged" ).unwrap();
+	assert!( !once_free( || local( &settings.data_dir , key.clone() ) ).unwrap().stays_signed_in );
+	assert!( sessions( &once_free( open ).unwrap() ).is_empty() );
+	assert_eq!(
+		once_free( || try_data( &settings.data_dir , key.clone() ) ).unwrap().wrong ,
+		Vec::<String>::new()
+	);
 }

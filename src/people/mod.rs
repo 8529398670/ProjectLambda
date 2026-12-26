@@ -12,6 +12,7 @@ mod looks;
 mod passes;
 #[ cfg( feature = "portal" ) ]
 pub( crate ) mod portal;
+pub( crate ) mod roles;
 mod secrets;
 mod sessions;
 mod setup;
@@ -42,12 +43,12 @@ pub use links::Link;
 use passes::Passes;
 pub use secrets::Secrets;
 
-use crate::encryption::{ HostKeys , SignPublicKey , Uuid , good_csrf_token };
+use crate::encryption::{ BoxPublicKey , HostKeys , SignPublicKey , Uuid , good_csrf_token };
 use crate::keys::{ CallKeys , Credential , PageKeys };
 use crate::log;
 use crate::packed::Pack;
 use crate::store::{ Database , PEOPLE , SESSIONS , Tx };
-use crate::wire::{ Caller , Callers , Came , Failure , SignedIn , Site };
+use crate::wire::{ Caller , Callers , Came , Failure , Reach , SignedIn , Site };
 
 /// One human being. There is one record for each, above all instances.
 #[ derive( Clone , Debug , Default , Serialize , Deserialize ) ]
@@ -80,7 +81,7 @@ struct SignedText {
 	signature: String ,
 }
 
-/// The only role there is so far.
+/// The role of the owner's own accounts.
 const ROLE_OWNER: &str = "owner";
 
 /// What this module needs to know from the settings.
@@ -157,6 +158,11 @@ impl People {
 		let _ = self.after_setup.set( Box::new( work ) );
 	}
 
+	/// What the copies are sealed to that stay on this machine.
+	pub( crate ) fn local_copies( &self ) -> BoxPublicKey {
+		self.keys.local_copies().public()
+	}
+
 	/// The host's own database.
 	pub( crate ) fn database( &self ) -> &Database {
 		&self.database
@@ -201,6 +207,10 @@ impl Callers for People {
 		let found: Option<sessions::Session> =
 			self.database.view( |tx| tx.get( SESSIONS , session.as_bytes() ) )?;
 		found.and_then( |session| session.device ).map( |device| device.signer() ).transpose()
+	}
+
+	fn check_role( &self , reach: &Reach , verb: &str , changes: bool ) -> Result<()> {
+		self.check_role( reach , verb , changes )
 	}
 
 	fn good_csrf( &self , signed_in: &SignedIn , token: &str ) -> bool {

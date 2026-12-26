@@ -14,7 +14,7 @@ use serde_json::Value;
 
 use super::open::Opened;
 use super::{ names_in , read_record };
-use crate::backup::early::Kind;
+use crate::backup::early::{ self , Kind };
 use crate::backup::keys::Saved;
 use crate::backup::{ ACCESS , Sent , What , last_access };
 use crate::disk::Space;
@@ -51,22 +51,62 @@ pub struct Gone {
 type Records = BTreeMap<&'static str , Vec<( Vec<u8> , Value )>>;
 
 /// Everything from later than the backup.
+#[ derive( Default ) ]
 pub struct Access {
 	/// The records of the last file, open, by their bucket.
 	records: Option<Records> ,
 	/// With the number and the time of the file that says it.
-	pub gone: Vec<( Gone , u64 , Timestamp )> ,
+	pub gone: Vec<( Gone , Option<u64> , Timestamp )> ,
 	/// The files themselves, by their names.
 	pub files: Vec<( String , Sent )> ,
 	/// What is not there or does not open.
 	pub missing: Vec<String> ,
+	/// The number of the last file about access, if the host itself still knew it.
+	pub last: u64 ,
+	/// The sessions that go on. After a backup there are none, because nobody knows which of them
+	/// ended since.
+	signed_in: HashSet<Vec<u8>> ,
+	/// Whether it is still the same machine, with all that was built there.
+	is_here: bool ,
+}
+
+impl Access {
+	/// Reads the same from the data that is replaced on this machine.
+	///
+	/// # Errors
+	///
+	/// If something of it does not open.
+	pub fn from_here( data_dir: &Path , keys: &HostKeys ) -> Result<Self> {
+		let host = Database::open_host( data_dir , keys )?;
+		let mut found = Self { is_here: true , ..Self::default() };
+		let instances = host.view( |tx| {
+			owner::check_lists( tx )?;
+			let mut records = Records::new();
+			for bucket in ACCESS {
+				records.insert( bucket.name() , tx.all( bucket )? );
+			}
+			found.records = Some( records );
+			found.last = last_access( tx )?;
+			found.signed_in = tx.places( SESSIONS , &[] , None , usize::MAX )?.into_iter().collect();
+			people::instance_ids( tx )
+		} )?;
+		for instance in instances {
+			let database =
+				Database::open_instance( data_dir , instance , &keys.instance( instance ) )?;
+			for ( id , early ) in database.view( early::all )? {
+				let gone =
+					Gone { instance , collection: early.collection , kind: early.kind , id };
+				found.gone.push( ( gone , early.sent , early.at ) );
+			}
+		}
+		Ok( found )
+	}
 }
 
 /// Reads the files that came after the backup.
 pub fn read( from: &Path , keys: &[ Saved ] , folder: &Path , own: &HostKeys ) -> Result<Access> {
 	let last = Database::open_host( folder , own )?.view( last_access )?;
-	let mut found =
-		Access { records: None , gone: Vec::new() , files: Vec::new() , missing: Vec::new() };
+	let mut found = Access::default();
 	let mut next = last + 1;
 	for name in names_in( &from.join( "access" ) )? {
 		let Some( number ) = name.parse().ok().filter( |number| *number > last ) else { continue };
@@ -78,7 +118,8 @@ pub fn read( from: &Path , keys: &[ Saved ] , folder: &Path , own: &HostKeys ) -
 		match open( &from.join( &name ) , keys , number ) {
 			Ok( ( about , records , ( size , md5 ) ) ) => {
 				found.records = Some( records );
-				found.gone.extend( about.gone.into_iter().map( |one| ( one , number , about.at ) ) );
+				found.gone
+					.extend( about.gone.into_iter().map( |one| ( one , Some( number ) , about.at ) ) );
 				let what = What::Access( number );
 				// Which key it is sealed to matters only to whoever sends it again.
 				let ( hash , key ) = ( String::new() , None );
@@ -130,8 +171,16 @@ pub fn apply( folder: &Path , keys: &HostKeys , access: &Access , at: Timestamp 
 		take_records( &host , records )?;
 	}
 	host.update( |tx| {
-		for bucket in [ SESSIONS , LINKS , APP_KEYS , IMAGES ] {
-			tx.delete_all( bucket , &[] )?;
+		for bucket in [ SESSIONS , APP_KEYS ] {
+			for place in tx.places( bucket , &[] , None , usize::MAX )? {
+				if !access.signed_in.contains( &place ) {
+					tx.delete( bucket , &place )?;
+				}
+			}
+		}
+		tx.delete_all( LINKS , &[] )?;
+		if !access.is_here {
+			tx.delete_all( IMAGES , &[] )?;
 		}
 		sort_after_restore( tx )
 	} )?;

@@ -4,6 +4,7 @@ use anyhow::Result;
 
 use super::People;
 use super::device::Device;
+use super::holders::not_the_owner;
 use super::links::OpensDocs;
 use super::sessions::Ends;
 use crate::json::Json;
@@ -54,6 +55,10 @@ impl People {
 				people.read_owner( call , input.optional_number( "from" )? )
 			} ) ,
 			( session( "owner.save" , true , false ) , |people , call , input| {
+				// Before anything that was sent is looked at.
+				if !people.is_owner( call.signed_in()?.person )? {
+					return Err( not_the_owner().into() );
+				}
 				people.change_owner( call.signed_in()? , Change::read( input )? )?;
 				Ok( Json::Null )
 			} ) ,
