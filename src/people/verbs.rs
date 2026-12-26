@@ -23,7 +23,7 @@ impl People {
 			changes ,
 			before_setup ,
 		};
-		let verbs: [ ( Verb , Do ); 59 ] = [
+		let verbs: [ ( Verb , Do ); 62 ] = [
 			( session( "accounts.last" , true , false ) , |people , call , input| {
 				people.note_account( call , input )?;
 				Ok( Json::Null )
@@ -165,6 +165,23 @@ impl People {
 			} ) ,
 			( session( "person.read_help" , true , false ) , |people , call , _| {
 				people.read_help( call )?;
+				Ok( Json::Null )
+			} ) ,
+			(
+				Verb {
+					name: "people.keys" ,
+					callers: &[ Kind::Page ] ,
+					changes: false ,
+					before_setup: false ,
+				} ,
+				|people , call , input| people.show_keys( call , input ) ,
+			) ,
+			( session( "people.trust" , true , false ) , |people , call , input| {
+				people.trust( call , input )?;
+				Ok( Json::Null )
+			} ) ,
+			( session( "person.publish" , true , false ) , |people , call , input| {
+				people.publish_person( call , input )?;
 				Ok( Json::Null )
 			} ) ,
 			( session( "person.vouch" , true , false ) , |people , call , input| {

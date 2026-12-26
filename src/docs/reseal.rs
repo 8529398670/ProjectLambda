@@ -8,15 +8,15 @@ use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 
 use super::copies::Kept;
-use super::sealed::change_place;
+use super::sealed::feed_place;
 use super::trash::list_due;
 use super::{ Meta , each , permits };
 use crate::actions;
 use crate::attached;
 use crate::encryption::{ InstanceKeys , Uuid , hash_doc_id , unwrap_doc_key , wrap_doc_key };
 use crate::store::{
-	Bucket , COLLECTIONS , COPIES , COPY_BODY , DOC_BODY , DOC_CHANGES , DOC_IDS , DOC_INDEX , DOC_META ,
-	Database , PERMITS , RETRY_KEYS , RETRY_TIMES , Tx , WriteTx ,
+	Bucket , COLLECTIONS , COPIES , COPY_BODY , DOC_BODY , DOC_IDS , DOC_INDEX , DOC_META , Database ,
+	PERMITS , RETRY_KEYS , RETRY_TIMES , Tx , WriteTx ,
 };
 
 /// The keys of the two databases.
@@ -133,7 +133,8 @@ pub( crate ) fn copy_some(
 				}
 				keys.copy_id( from , out , place , doc , &meta.id )?;
 				keys.rewrap( doc , &mut meta )?;
-				out.put( DOC_CHANGES , &change_place( collection , meta.change ) , &doc )?;
+				let ( bucket , change ) = feed_place( collection , &meta );
+				out.put( bucket , &change , &doc )?;
 				list_due( out , collection , doc , None , Some( &meta ) )?;
 				out.put( DOC_META , place , &meta )
 			} )?;

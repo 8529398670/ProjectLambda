@@ -11,6 +11,7 @@ use super::{ Manage , id_in , optional_id };
 use crate::docs::{ Docs , Goes , LeftIn };
 use crate::encryption::Uuid;
 use crate::json::Json;
+use crate::lists;
 use crate::people::{ Instance , Rank };
 use crate::wire::{ Call , Failure , Input };
 
@@ -47,6 +48,8 @@ impl Manage {
 		let mut sum = 0;
 		for ( instance , account ) in gone {
 			let Some( instance ) = self.people().instance( instance ) else { continue };
+			let now = Timestamp::now();
+			instance.database.update( |tx| lists::forget_account( tx , account , now ) )?;
 			let left = self.engine.host().docs.count_left( &instance , account )?;
 			sum += docs_of( &left );
 			self.forget_if_done( &left , account )?;

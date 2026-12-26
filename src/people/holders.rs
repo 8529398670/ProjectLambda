@@ -95,6 +95,7 @@ impl People {
 				fields.insert( "person".to_owned() , signed_in.person.into() );
 				let wrap = owner::wrap_of( tx , signed_in.person )?;
 				fields.insert( "wrap".to_owned() , wrap.map( |wrap| wrap.to_json() ).into() );
+				fields.insert( "public_texts".to_owned() , owner::texts_of( tx , whose )? );
 			}
 			Ok( Json::Object( fields ) )
 		} )
@@ -117,6 +118,7 @@ impl People {
 			is_there.then( || Ok( Input::from( input.object( name )?.clone() ) ) ).transpose()
 		};
 		let ( owner_text , wrap ) = ( part( "owner_text" )? , part( "wrap" )? );
+		let public_text = part( "public_text" )?;
 		self.database.update( |tx| {
 			still_signed_in( tx , signed_in.session )?;
 			let own = Some( signed_in.session );
@@ -125,6 +127,13 @@ impl People {
 					return Err( Failure::not_allowed( "You have no keys yet." ).into() );
 				}
 				save_list( tx , signed_in.person , own , change , None )?;
+				if let Some( text ) = &public_text {
+					owner::save_text( tx , signed_in.person , text )?;
+				}
+				if !owner::is_followed( tx , signed_in.person )? {
+					let problem = "A new key comes with what others follow it by.";
+					return Err( Failure::bad_input( "public_text" , problem ).into() );
+				}
 				return owner::save_wrap( tx , signed_in.person , wrap.as_ref() );
 			}
 			let first = start_over::first_key( tx )?;

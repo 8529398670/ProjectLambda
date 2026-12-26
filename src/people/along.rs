@@ -10,8 +10,8 @@ use super::{ Account , Person , find_owner , read_person };
 use crate::encryption::Uuid;
 use crate::owner::Whose;
 use crate::store::{
-	ACCOUNT_KEYS , ACCOUNT_PUBLIC , ACCOUNTS , Bucket , GONE_ACCOUNTS , PEOPLE , PERSON_HOLDERS ,
-	PERSON_KEYS , PERSON_LISTS , PERSON_RECOVERY , Tx , VOUCHERS ,
+	ACCOUNT_KEYS , ACCOUNT_PUBLIC , ACCOUNTS , Bucket , GONE_ACCOUNTS , KNOWN_PEOPLE , PEOPLE ,
+	PERSON_HOLDERS , PERSON_KEYS , PERSON_LISTS , PERSON_PUBLIC , PERSON_RECOVERY , Tx , VOUCHERS ,
 };
 
 /// The owner, and the accounts of one instance.
@@ -70,7 +70,8 @@ impl Along {
 		match bucket {
 			ACCOUNT_KEYS | ACCOUNT_PUBLIC => of_account( place ) ,
 			PERSON_KEYS => of_other() && place.get( 16.. ).is_some_and( of_account ) ,
-			PERSON_LISTS | PERSON_HOLDERS | PERSON_RECOVERY | VOUCHERS => of_other() ,
+			PERSON_LISTS | PERSON_HOLDERS | PERSON_RECOVERY | PERSON_PUBLIC | KNOWN_PEOPLE
+			| VOUCHERS => of_other() ,
 			_ => true ,
 		}
 	}

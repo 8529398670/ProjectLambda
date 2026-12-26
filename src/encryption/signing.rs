@@ -80,6 +80,15 @@ pub struct DocChange<'a> {
 	pub id: &'a str ,
 }
 
+/// The list that a shared doc is saved under: which version of it gave the right, and which of its
+/// secrets the doc's key is sealed with.
+#[ derive( Clone , Copy , Debug , PartialEq , Eq ) ]
+pub struct UnderList {
+	pub list: Uuid ,
+	pub number: u64 ,
+	pub secret: u64 ,
+}
+
 /// The note about one change of a doc, which says how it is taken back.
 #[ derive( Clone , Copy , Debug ) ]
 pub struct DocNote<'a> {
@@ -92,6 +101,48 @@ pub struct DocNote<'a> {
 	pub key_number: u64 ,
 	/// As it was sealed.
 	pub note: &'a [ u8 ] ,
+}
+
+impl DocChange<'_> {
+	/// Which doc it is, and who changed it.
+	fn place( &self ) -> Vec<u8> {
+		let ids = [ self.instance , self.collection , self.doc , self.account ];
+		ids.iter().flat_map( |id| id.as_bytes().iter().copied() ).collect()
+	}
+
+	/// What it is now.
+	fn rest( &self ) -> Vec<u8> {
+		[
+			&self.revision.to_be_bytes() ,
+			[ u8::from( self.deleted ) ].as_slice() ,
+			self.action.as_bytes() ,
+			&self.key_number.to_be_bytes() ,
+			&size( self.key ) ,
+			self.key ,
+			&size( self.body ) ,
+			self.body ,
+			&size( self.files_keys ) ,
+			self.files_keys ,
+			self.id.as_bytes() ,
+		]
+		.concat()
+	}
+}
+
+impl DocNote<'_> {
+	fn fields( &self ) -> Vec<u8> {
+		[
+			self.instance.as_bytes() ,
+			self.collection.as_bytes() ,
+			self.doc.as_bytes() ,
+			self.account.as_bytes() ,
+			self.revision.to_be_bytes().as_slice() ,
+			self.action.as_bytes() ,
+			&self.key_number.to_be_bytes() ,
+			&hash( self.note ) ,
+		]
+		.concat()
+	}
 }
 
 impl Statement {
@@ -128,6 +179,18 @@ impl Statement {
 		Self::of( "person.voucher" , &[ person.as_bytes() , first ] )
 	}
 
+	/// What somebody says about their key to others, as the exact text.
+	#[ must_use ]
+	pub fn person_public( text: &str ) -> Self {
+		Self::of( "person.public" , &[ text.as_bytes() ] )
+	}
+
+	/// That an account knows somebody whose first such text has this hash.
+	#[ must_use ]
+	pub fn person_known( person: Uuid , first: &[ u8; 32 ] ) -> Self {
+		Self::of( "person.known" , &[ person.as_bytes() , first ] )
+	}
+
 	/// The public keys of an account, as the exact text.
 	#[ must_use ]
 	pub fn account_public( text: &str ) -> Self {
@@ -148,43 +211,38 @@ impl Statement {
 
 	#[ must_use ]
 	pub fn doc_change( change: &DocChange<'_> ) -> Self {
-		Self::of(
-			"doc.change" ,
-			&[
-				change.instance.as_bytes() ,
-				change.collection.as_bytes() ,
-				change.doc.as_bytes() ,
-				change.account.as_bytes() ,
-				&change.revision.to_be_bytes() ,
-				&[ u8::from( change.deleted ) ] ,
-				change.action.as_bytes() ,
-				&change.key_number.to_be_bytes() ,
-				&size( change.key ) ,
-				change.key ,
-				&size( change.body ) ,
-				change.body ,
-				&size( change.files_keys ) ,
-				change.files_keys ,
-				change.id.as_bytes() ,
-			] ,
-		)
+		Self::of( "doc.change" , &[ &change.place() , &change.rest() ] )
+	}
+
+	/// The new state of a doc that is under a list.
+	#[ must_use ]
+	pub fn doc_shared( change: &DocChange<'_> , under: UnderList ) -> Self {
+		let parts: [ &[ u8 ]; 5 ] = [
+			&change.place() ,
+			under.list.as_bytes() ,
+			&under.number.to_be_bytes() ,
+			&under.secret.to_be_bytes() ,
+			&change.rest() ,
+		];
+		Self::of( "doc.shared" , &parts )
 	}
 
 	#[ must_use ]
 	pub fn doc_undo( note: &DocNote<'_> ) -> Self {
-		Self::of(
-			"doc.undo" ,
-			&[
-				note.instance.as_bytes() ,
-				note.collection.as_bytes() ,
-				note.doc.as_bytes() ,
-				note.account.as_bytes() ,
-				&note.revision.to_be_bytes() ,
-				note.action.as_bytes() ,
-				&note.key_number.to_be_bytes() ,
-				&hash( note.note ) ,
-			] ,
-		)
+		Self::of( "doc.undo" , &[ &note.fields() ] )
+	}
+
+	/// The same for a doc that is under a list, in the version with this number.
+	#[ must_use ]
+	pub fn doc_shared_undo( note: &DocNote<'_> , list: Uuid , number: u64 ) -> Self {
+		let parts: [ &[ u8 ]; 3 ] = [ &note.fields() , list.as_bytes() , &number.to_be_bytes() ];
+		Self::of( "doc.shared-undo" , &parts )
+	}
+
+	/// One version of who is on a list, as the exact text.
+	#[ must_use ]
+	pub fn list_text( text: &str ) -> Self {
+		Self::of( "list.text" , &[ text.as_bytes() ] )
 	}
 
 	#[ must_use ]

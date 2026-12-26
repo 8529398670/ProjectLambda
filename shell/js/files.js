@@ -359,7 +359,9 @@ const Files = {
 	},
 
 	isOld( { item , copy } ) {
-		return Boolean( item ) && item.sealed.key_number < copy.keys.newest;
+		if ( !item ) return false;
+		// What a list has a new secret for, or the account.
+		return item.list ? item.list.secret < copy.lists.newest( item.list.id ).secret.number : item.sealed.key_number < copy.keys.newest;
 	},
 
 	// wrap seals the key of a new file for those who can open the doc.

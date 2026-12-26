@@ -7,6 +7,7 @@
 //! checks all of it again. So a host that lies about who is on it is noticed.
 
 mod list;
+mod public;
 mod recovery;
 mod save;
 
@@ -26,6 +27,7 @@ use crate::store::{
 };
 use crate::wire::Failure;
 use list::{ HolderKind , List , Version , Wrong };
+pub( crate ) use public::{ first_text_hash , is_followed , save_text , texts_of };
 pub( crate ) use recovery::{
 	check_owner , is_by_owner , owner_hash , owner_texts , read_wraps , save_owner_text , save_wrap ,
 	save_wraps , wrap_of ,
@@ -318,6 +320,12 @@ fn newest( tx: &Tx , whose: Whose ) -> Result<Option<Version>> {
 pub( crate ) fn first_hash( tx: &Tx , whose: Whose ) -> Result<Option<String>> {
 	let found = tx.list::<Version>( whose.lists() , &whose.place( &[] ) , None , 1 )?;
 	Ok( found.first().map( |( _ , version )| hash_text( &version.text ) ) )
+}
+
+/// The text of somebody's first list. Whoever invited them checks it against their proof.
+pub( crate ) fn first_text( tx: &Tx , whose: Whose ) -> Result<Option<String>> {
+	let found = tx.list::<Version>( whose.lists() , &whose.place( &[] ) , None , 1 )?;
+	Ok( found.into_iter().next().map( |( _ , version )| version.text ) )
 }
 
 /// Where the key of an account with this number is.

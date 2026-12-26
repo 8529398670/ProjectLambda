@@ -103,7 +103,7 @@ try {
 		look( `${disk.count} files of its own disk` , disk.bytes , "redb" );
 		// With its own key it can open more than that, and this is all that it knows of them. The IDs
 		// of docs are no secret there.
-		const asked = [ [ "docs.changes" , { collection: "cards" , after: 0 } ] , [ "docs.trash" , { collection: "cards" } ] , [ "docs.copies" , { collection: "cards" , id: "marker-doc-id" } ] , [ "files.list" , { collection: "cards" , doc: "marker-doc-id" } ] , [ "actions.list" , {} ] , [ "actions.undo" , { action: ( await host.client.raw( page , "actions.next" , { direction: "undo" } ) ).action } ] ];
+		const asked = [ [ "docs.changes" , { collection: "cards" , after: "" } ] , [ "docs.trash" , { collection: "cards" } ] , [ "docs.copies" , { collection: "cards" , id: "marker-doc-id" } ] , [ "files.list" , { collection: "cards" , doc: "marker-doc-id" } ] , [ "actions.list" , {} ] , [ "actions.undo" , { action: ( await host.client.raw( page , "actions.next" , { direction: "undo" } ) ).action } ] ];
 		const answers = [];
 		for ( const [ verb , input ] of asked ) answers.push( await host.client.raw( page , verb , input ) );
 		look( "what the host itself knows" , Buffer.from( JSON.stringify( answers ) ) , "marker-doc-id" );

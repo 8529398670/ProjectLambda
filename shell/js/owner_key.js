@@ -96,6 +96,7 @@ const OwnerKey = {
 			if ( !this.own( found.owner_texts , Owner.version , Owner.secret ) ) await Transport.send( "owner.publish" , await this.make( Owner.secret , key_number ) );
 			return;
 		}
+		await PersonKey.keepUp( found , Owner.version.list , Owner.secret );
 		let newest;
 		try {
 			newest = await this.follow( found.owner_texts , owner.hash );

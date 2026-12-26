@@ -78,11 +78,13 @@ A lambda can give codes of its own besides these. `offline` means that there was
 
 | Code | Status | Message |
 | --- | --- | --- |
+| `add_only` | 403 | You can only add something here. |
 | `bad_code` | 400 | That code does not work. |
 | `bad_csrf` | 403 | The page is out of date. Load it again. |
 | `bad_file` | 400 |  |
 | `bad_input` | 400 |  |
 | `bad_lambda_answer` | 500 | The lambda gave an answer that the host cannot read. |
+| `bad_list` | 400 |  |
 | `bad_password` | 400 | That name does not go with that password or PIN. |
 | `bad_request` | 400 |  |
 | `bad_signature` | 403 | The signature does not hold. |
@@ -98,6 +100,7 @@ A lambda can give codes of its own besides these. `offline` means that there was
 | `key_expired` | 401 | The key has ended. |
 | `keys_lost` | 500 | Private jobs cannot go on after the host was restarted. Start it again. |
 | `lambda_failed` | 500 | Something went wrong in the lambda. |
+| `last_manager` | 409 | Somebody has to be left who manages this. Give that right to someone first. |
 | `lock_lost` | 409 | Another call can have taken the lock since. |
 | `lock_taken` | 409 | Another call has the lock. |
 | `mode_not_allowed` | 403 | The owner did not allow the host to read this collection. |

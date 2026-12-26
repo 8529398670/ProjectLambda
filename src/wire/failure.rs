@@ -2,6 +2,7 @@ use std::borrow::Cow;
 use std::fmt;
 use std::time::Duration;
 
+use crate::encryption::Uuid;
 use crate::json::{ Json , Object };
 
 /// An error as the caller sees it. Its message is one plain sentence for a person,
@@ -332,6 +333,38 @@ impl Failure {
 	#[ must_use ]
 	pub fn list_changed() -> Self {
 		Self::new( 412 , "changed" , "Another device changed the list of devices first." )
+	}
+
+	/// For a list of people that somebody else changed first.
+	#[ must_use ]
+	pub fn sharing_changed() -> Self {
+		Self::new( 412 , "changed" , "Somebody else changed who is on this list first." )
+	}
+
+	/// For a secret that was sealed to an old key of a member.
+	#[ must_use ]
+	pub fn other_member_key( member: Uuid ) -> Self {
+		Self::new( 412 , "changed" , "Somebody on the list has another key now." )
+			.with( "member" , member )
+	}
+
+	#[ must_use ]
+	pub fn bad_list( message: &str ) -> Self {
+		Self::new( 400 , "bad_list" , message )
+	}
+
+	/// For a list that nobody could change any more.
+	#[ must_use ]
+	pub fn last_manager() -> Self {
+		let message =
+			"Somebody has to be left who manages this. Give that right to someone first.";
+		Self::new( 409 , "last_manager" , message )
+	}
+
+	/// For someone who can only put something at the end.
+	#[ must_use ]
+	pub fn add_only() -> Self {
+		Self::new( 403 , "add_only" , "You can only add something here." )
 	}
 
 	/// Gives the limit and the size that was sent.

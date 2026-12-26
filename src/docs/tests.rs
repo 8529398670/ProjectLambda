@@ -21,6 +21,7 @@ use crate::wire::{ Caller , Callers , Came , Dispatcher , Sent , SignedIn , Site
 
 mod files;
 mod keyed;
+mod lists;
 mod old;
 mod past;
 mod queries;
@@ -35,6 +36,9 @@ const STORAGE: u64 = 5000;
 
 const ONE: Uuid = Uuid( [ 1; 16 ] );
 const OTHER: Uuid = Uuid( [ 2; 16 ] );
+/// Those that only the tests of lists add.
+const THREE: Uuid = Uuid( [ 3; 16 ] );
+const FOUR: Uuid = Uuid( [ 4; 16 ] );
 
 /// What the lambdas of a test can open.
 type Given = Arc<Mutex<Option<Arc<Keyed>>>>;
@@ -56,7 +60,12 @@ impl Callers for Keys {
 			( "not-made" , Access::Write ) ,
 		];
 		let collections = collections.map( |( name , access )| ( name.to_owned() , access ) ).into();
-		let account = if account == "one" { ONE } else { OTHER };
+		let account = match account {
+			"one" => ONE ,
+			"three" => THREE ,
+			"four" => FOUR ,
+			_ => OTHER ,
+		};
 		let reach = Arc::new( Reach {
 			collections ,
 			keyed: self.given.lock().unwrap().clone().filter( |_| kind == "lambda" ) ,

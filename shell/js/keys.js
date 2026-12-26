@@ -21,6 +21,12 @@ const Keys = {
 		return found;
 	},
 
+	// version gives the list of devices that this browser knows whoever has an account by.
+	async version( account ) {
+		await this.of( account );
+		return Shell.main ? AppKeys.version() : Owner.version;
+	},
+
 	closed() {
 		return new HostError( 403 , { code: "docs_closed" , message: "This device cannot open docs yet." , source: "host" } );
 	},
@@ -61,5 +67,7 @@ const Keys = {
 	forget() {
 		Object.assign( this , { from: null , made: null } );
 		AppKeys.forget();
+		Trust.forget();
+		Shared.forget();
 	},
 };

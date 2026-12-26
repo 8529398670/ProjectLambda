@@ -11,12 +11,12 @@ use super::copies::{ Kept , body_of , copy_place };
 use super::fields::{ CHANGES , Changed , What };
 use super::history::read_back_to;
 use super::reader::Reader;
-use super::sealed::{ Put , change_place };
+use super::sealed::{ Put , feed_place };
 use super::trash::{ Gone , list_due , read_delete_at };
 use super::undo::{ self , Undoes };
 use super::{
-	Docs , LONGEST_WAIT , Meta , check_id , collection , doc_key , doc_place , find , id_place , may ,
-	no_doc , read_data ,
+	Docs , LONGEST_WAIT , Meta , check_id , check_right , collection , doc_key , doc_place , find ,
+	id_place , is_there , knows , no_doc , read_data ,
 };
 use crate::actions::{ self , Change as Step , How , Note , Origin , Part , Recorder , Subject , name_of };
 use crate::attached;
@@ -27,9 +27,11 @@ use crate::indexes::Entry as Indexed;
 use crate::json::{ Json , MOST_VALUES , Object , write_object };
 use crate::keeping::trusted_now;
 use crate::lambdas::Keyed;
+use crate::lists::text::Can;
+use crate::lists::{ self , Sight };
 use crate::people::Instance;
 use crate::room::{ Held , Share };
-use crate::store::{ COPIES , DOC_CHANGES , DOC_IDS , DOC_INDEX , DOC_META , WriteTx };
+use crate::store::{ COPIES , DOC_IDS , DOC_INDEX , DOC_META , WriteTx };
 use crate::wire::{ Access , Call , Failure , Input , Kind , Reach };
 
 /// About what a doc takes besides its body, in bytes.
@@ -88,7 +90,7 @@ impl Who<'_> {
 /// One entry of a batch.
 enum Entry {
 	Plain( Change ) ,
-	Sealed( Put ) ,
+	Sealed( Box<Put> ) ,
 }
 
 /// What all changes of one call have in common.
@@ -97,6 +99,8 @@ pub( super ) struct Writer<'a> {
 	pub tx: &'a WriteTx ,
 	pub instance: &'a Instance ,
 	pub account: Uuid ,
+	/// What the account may do.
+	pub sight: Sight<'a> ,
 	pub action: Uuid ,
 	/// What a lambda has to open end-to-end docs with.
 	pub keyed: Option<&'a Keyed> ,
@@ -162,7 +166,7 @@ impl Docs {
 				if verb == "docs.put" {
 					let limits = &self.settings.limits;
 					Put::read( call , &instance , limits , keys.as_ref() , &input )
-						.map( Entry::Sealed )
+						.map( |put| Entry::Sealed( Box::new( put ) ) )
 				} else if verb == "docs.undo" {
 					Err( Failure::bad_input( "undoes" , "undoes must say what is taken back." ) )
 				} else {
@@ -192,7 +196,7 @@ impl Docs {
 				}
 				let done = match change {
 					Entry::Plain( change ) => writer.run( change ) ,
-					Entry::Sealed( put ) => writer.put_sealed( put ) ,
+					Entry::Sealed( put ) => writer.put_sealed( *put ) ,
 				};
 				results.push( done.map_err( |error| at( error , index ) )? );
 			}
@@ -294,6 +298,7 @@ impl Docs {
 				tx ,
 				instance ,
 				account: who.account ,
+				sight: Sight::new( tx , who.account ) ,
 				action: who.action ,
 				keyed: who.keyed ,
 				now ,
@@ -418,9 +423,11 @@ impl Writer<'_> {
 			return self.make( &collection , id , what , delete_at ).map( Json::Object );
 		}
 
-		let may = |meta: &Meta| may( self.account , &collection , meta , Access::Write );
-		if found.as_ref().is_some_and( |( _ , meta )| !may( meta ) ) {
-			return Err( no_doc().into() );
+		if let Some( ( _ , meta ) ) = &found {
+			if !is_there( &collection , meta ) || !knows( &self.sight , meta )? {
+				return Err( no_doc().into() );
+			}
+			check_right( &self.sight , meta , what.needs() )?;
 		}
 		if self.keyed.is_none() && found.as_ref().is_some_and( |( _ , meta )| meta.sealed.is_some() ) {
 			return Err( Failure::end_to_end().into() );
@@ -509,6 +516,7 @@ impl Writer<'_> {
 			change: 0 ,
 			files_keys: None ,
 			has_new_files: false ,
+			list: None ,
 		}
 	}
 
@@ -578,8 +586,9 @@ impl Writer<'_> {
 
 	fn go_back( &mut self , collection: &Collection , id: &str , revision: u64 ) -> Result<Object> {
 		let found = self.look_up( collection , id )?;
-		let found = found.filter( |( _ , meta )| may( self.account , collection , meta , Access::Write ) );
+		let found = found.filter( |( _ , meta )| is_there( collection , meta ) );
 		let ( doc , meta ) = found.ok_or_else( no_doc )?;
+		check_right( &self.sight , &meta , Can::Change )?;
 		let place = copy_place( collection.id , doc , revision );
 		let kept: Option<Kept> = self.tx.get( COPIES , &place )?;
 		let kept = kept.ok_or_else( || Failure::not_found( "There is no such old copy." ) )?;
@@ -744,10 +753,33 @@ impl Writer<'_> {
 	/// Gives the last change of a doc a number, so that every device hears of it.
 	pub fn number( &self , collection: Uuid , doc: Uuid , meta: &mut Meta ) -> Result<()> {
 		if meta.change > 0 {
-			self.tx.delete( DOC_CHANGES , &change_place( collection , meta.change ) )?;
+			let ( bucket , place ) = feed_place( collection , meta );
+			self.tx.delete( bucket , &place )?;
 		}
 		meta.change = Collection::next_change( self.tx , collection , meta.sealed.is_some() )?;
-		self.tx.put( DOC_CHANGES , &change_place( collection , meta.change ) , &doc )
+		let ( bucket , place ) = feed_place( collection , meta );
+		self.tx.put( bucket , &place , &doc )
+	}
+
+	/// Moves a doc from the list it was under, and tells whoever cannot read it any more.
+	fn leave_list( &self , collection: Uuid , doc: Uuid , old: &Meta , new: &mut Meta ) -> Result<()> {
+		let ( was , now ) = ( old.list.map( |one| one.list ) , new.list.map( |one| one.list ) );
+		if was == now {
+			return Ok( () );
+		}
+		let ( bucket , place ) = feed_place( collection , old );
+		self.tx.delete( bucket , &place )?;
+		new.change = 0;
+		let could = match was {
+			Some( list ) => lists::accounts_in( self.tx , list )? ,
+			None => BTreeSet::from( [ old.owner ] ) ,
+		};
+		for account in could {
+			if !knows( &Sight::new( self.tx , account ) , new )? {
+				lists::lose_doc( self.tx , account , collection , doc , self.now )?;
+			}
+		}
+		Ok( () )
 	}
 
 	/// Writes a doc, and keeps the state from before.
@@ -769,6 +801,7 @@ impl Writer<'_> {
 			self.docs.people.take_storage( self.tx , self.account , body.len() as u64 )?;
 		}
 		if let Some( old ) = old {
+			self.leave_list( collection.id , doc , old , meta )?;
 			self.keep_old( collection , doc , old , meta )?;
 			if meta.is_gone_for_good() {
 				self.remove_files( collection.id , doc , old )?;

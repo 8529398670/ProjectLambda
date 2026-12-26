@@ -44,7 +44,7 @@ pub use sealing::{
 };
 pub use signing::{
 	BadSignature , DocChange , DocNote , SIGNATURE_SIZE , SignKey , SignPublicKey , SignedMode ,
-	Statement ,
+	Statement , UnderList ,
 };
 pub use subkeys::{
 	CsrfKey , DocIdKey , DocKey , FileKey , FilesKey , HostKeys , InstanceKeys , Key , MessageKey ,

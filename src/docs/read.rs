@@ -6,9 +6,11 @@ use super::fields::read_chosen;
 use super::past::Past;
 use super::permits::Permits;
 use super::reader::Reader;
-use super::{ Docs , Meta , check_id , collection , doc_place , find , may , no_doc };
+use super::sealed::show_under;
+use super::{ Docs , Meta , check_id , collection , doc_place , find , may_read , no_doc };
 use crate::encryption::{ NotUuid , Uuid };
 use crate::json::{ Json , Object };
+use crate::lists::Sight;
 use crate::store::{ DOC_META , Tx };
 use crate::wire::{ Access , Call , Failure , Input , Kind };
 
@@ -27,14 +29,17 @@ impl Docs {
 		let collection = collection( reach , &instance , input , Access::Read )?;
 		let chosen = read_chosen( input )?;
 		let chosen = chosen.as_deref();
-		let read = |tx: &Tx , id: &str| match find( tx , &instance , collection.id , id )? {
-			Some( ( doc , meta ) ) if may( reach.account , &collection , &meta , Access::Read ) => {
-				let shown =
-					Reader::new( tx , &instance , &collection , call ).show( doc , &meta , chosen )?;
-				let shown = shown.ok_or_else( || Failure::no_key( id ) )?;
-				anyhow::Ok( Some( ( shown , meta ) ) )
+		let read = |tx: &Tx , sight: &Sight , id: &str| {
+			let Some( ( doc , meta ) ) = find( tx , &instance , collection.id , id )? else {
+				return Ok( None );
+			};
+			if !may_read( sight , &collection , &meta )? {
+				return Ok( None );
 			}
-			_ => Ok( None ) ,
+			let shown =
+				Reader::new( tx , &instance , &collection , call ).show( doc , &meta , chosen )?;
+			let shown = shown.ok_or_else( || Failure::no_key( id ) )?;
+			anyhow::Ok( Some( ( shown , meta ) ) )
 		};
 
 		let ids = match ( input.optional_text( "id" )? , input.optional_list( "ids" )? ) {
@@ -43,7 +48,8 @@ impl Docs {
 				let doc = instance.database.view( |tx| {
 					let Some( past ) = Past::read( tx , &instance , &collection , call , input )?
 					else {
-						return Ok( read( tx , id )?.map( |( doc , _ )| doc ) );
+						let sight = Sight::new( tx , reach.account );
+						return Ok( read( tx , &sight , id )?.map( |( doc , _ )| doc ) );
 					};
 					match past.find( &[ id ] )?.get( id ) {
 						Some( ( doc , meta ) ) => past.show( *doc , meta , chosen ) ,
@@ -60,7 +66,7 @@ impl Docs {
 		instance.database.view( |tx| {
 			let ( mut items , mut missing ) = ( Vec::new() , Vec::new() );
 			let ( mut size , mut permits ) = ( 0 , Permits::default() );
-			let clock = self.clock();
+			let ( clock , sight ) = ( self.clock() , Sight::new( tx , reach.account ) );
 			let past = Past::read( tx , &instance , &collection , call , input )?;
 			let found = past.as_ref().map( |past| past.find( &ids ) ).transpose()?;
 			let read = |id: &str| match ( &past , &found ) {
@@ -69,7 +75,7 @@ impl Docs {
 					let shown = past.show( *doc , meta , chosen )?;
 					Ok( shown.map( |shown| ( shown , meta.clone() ) ) )
 				}
-				_ => read( tx , id ) ,
+				_ => read( tx , &sight , id ) ,
 			};
 			for ( index , id ) in ids.into_iter().enumerate() {
 				if index > 0 && clock.is_over() {
@@ -115,6 +121,7 @@ impl Docs {
 		instance.database.view( |tx| {
 			let reader = Reader::new( tx , &instance , &collection , call );
 			let past = Past::read( tx , &instance , &collection , call , input )?;
+			let sight = Sight::new( tx , reach.account );
 			let mut items = Vec::new();
 			let mut size = 0;
 			let mut last = None;
@@ -125,7 +132,7 @@ impl Docs {
 				let found = tx.list::<Meta>( DOC_META , prefix , after.as_deref() , STEP )?;
 				let end = found.len() < STEP;
 				for ( at , meta ) in found {
-					if past.is_some() || may( reach.account , &collection , &meta , Access::Read ) {
+					if past.is_some() || may_read( &sight , &collection , &meta )? {
 						if items.len() == limit || last.is_some() && clock.is_over() {
 							return Ok( page( items , last , closed ) );
 						}
@@ -221,5 +228,8 @@ pub( super ) fn describe( meta: &Meta , doc: Uuid ) -> Object {
 		( "changed_at" , meta.changed_at.into() ) ,
 	]
 	.map( |( name , value ): ( &str , Json )| ( name.to_owned() , value ) );
-	parts.into_iter().chain( delete_at ).collect()
+	let list = meta
+		.list
+		.map( |under| [ ( "by".to_owned() , meta.by.into() ) , ( "list".to_owned() , show_under( under ) ) ] );
+	parts.into_iter().chain( delete_at ).chain( list.into_iter().flatten() ).collect()
 }

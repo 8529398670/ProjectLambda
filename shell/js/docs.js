@@ -168,7 +168,7 @@ const Docs = {
 			if ( ids && ids.size <= this.FEW ) await this.fetch( page , collection , [ ...ids ] );
 			else await this.sync( page , collection );
 			const all = ids ? [ ...ids ].map( ( one ) => copy.find( one ) ).filter( Boolean ) : [ ...copy.docs.values() ];
-			const docs = all.filter( ( doc ) => doc.item.sealed && copy.isThere( doc ) && takes( copy.dataOf( doc ) ) );
+			const docs = all.filter( ( doc ) => doc.item.sealed && copy.isThere( doc ) && !copy.isBroken( doc ) && takes( copy.dataOf( doc ) ) );
 			keys[ id ] ??= Object.create( null );
 			for ( const { item } of docs ) {
 				if ( Object.hasOwn( keys[ id ] , item.uuid ) ) continue;
@@ -219,6 +219,7 @@ const Docs = {
 		if ( !this.copies.has( place ) ) this.copies.set( place , new Copy( id , page.instance.id , page.me.id ) );
 		const copy = this.copies.get( place );
 		if ( delete_after !== undefined ) copy.deleteAfter = delete_after;
+		copy.ask = ( verb , input ) => this.ask( page , verb , input );
 		return copy;
 	},
 
@@ -402,17 +403,17 @@ const Docs = {
 		return this.showAs( doc.item , copy.dataOf( doc ) , chosen );
 	},
 
-	showAs( { id , uuid , revision , mode , owner , created_at , changed_at , delete_at } , opened , chosen ) {
+	showAs( { id , uuid , revision , mode , owner , by , list , created_at , changed_at , delete_at } , opened , chosen ) {
 		// The page gets plain JavaScript numbers, as from any answer of the host.
 		const data = JSON.parse( JSON.stringify( Fields.pick( opened , chosen ) ) );
-		return { id , uuid , revision , mode , owner , created_at , changed_at , ...delete_at && { delete_at } , data };
+		return { id , uuid , revision , mode , owner , ...list && { by , list } , created_at , changed_at , ...delete_at && { delete_at } , data };
 	},
 
 	async allOf( page , collection , past ) {
 		if ( past ) return [ ...past.docs.values() ];
 		await this.sync( page , collection );
 		const copy = this.copy( page , collection );
-		return [ ...copy.docs.values() ].filter( ( doc ) => copy.isThere( doc ) );
+		return [ ...copy.docs.values() ].filter( ( doc ) => copy.isThere( doc ) && !copy.isBroken( doc ) );
 	},
 
 	async list( page , collection , input , past = null ) {
@@ -542,8 +543,9 @@ const Docs = {
 	},
 
 	// entryOf is how a sealed doc goes to the host.
-	entryOf( collection , { id , uuid , revision , deleted , sealed } , more ) {
+	entryOf( collection , { id , uuid , revision , deleted , sealed , list } , more ) {
 		const { action , ...rest } = sealed;
+		if ( list ) Object.assign( rest , { list: list.id , list_number: list.number , secret_number: list.secret } );
 		return { verb: "docs.put" , input: { collection: collection.name , id , uuid , revision , deleted , ...rest , ...more } };
 	},
 
@@ -631,6 +633,8 @@ const Docs = {
 			} catch ( error ) {
 				if ( !( error instanceof HostError ) || isLast ) throw error;
 				const failed = made[ error.details.index ];
+				// Somebody can have changed who has the doc.
+				if ( failed?.item?.list ) await this.copy( page , failed.collection ).lists.load( this.copy( page , failed.collection ).ask , [ { id: failed.item.list.id } ] , true );
 				if ( error.code === "changed" && error.details.key_number ) {
 					stale = [];
 					await Promise.all( changes.map( ( { collection } ) => this.copy( page , collection ).open( true ) ) );

@@ -13,8 +13,8 @@ use jiff::Timestamp;
 use serde::Deserialize;
 
 use crate::encryption::{
-	BoxPublicKey , DocChange , DocKey , DocNote , SignKey , Statement , Uuid , made_doc_id ,
-	seal_doc_key_for_account , short_hash ,
+	BoxPublicKey , DocKey , SignKey , Statement , Uuid , made_doc_id , seal_doc_key_for_account ,
+	short_hash ,
 };
 use crate::json::{ Json , Object };
 use crate::owner::AccountKeys;
@@ -253,15 +253,10 @@ impl Keyed {
 		Some( ( doc , key , sealed ) )
 	}
 
-	/// Signs a change for the lambda, in Base64url.
+	/// Signs a change or its note for the lambda, in Base64url.
 	#[ must_use ]
-	pub fn sign( &self , change: &DocChange<'_> ) -> String {
-		URL_SAFE_NO_PAD.encode( self.signer.sign( &Statement::doc_change( change ) ) )
-	}
-
-	/// The same for the note about it.
-	pub fn sign_note( &self , note: &DocNote<'_> ) -> String {
-		URL_SAFE_NO_PAD.encode( self.signer.sign( &Statement::doc_undo( note ) ) )
+	pub fn sign( &self , statement: &Statement ) -> String {
+		URL_SAFE_NO_PAD.encode( self.signer.sign( statement ) )
 	}
 
 	fn lock( &self ) -> MutexGuard<'_ , HashMap<( Uuid , Uuid ) , DocKey>> {

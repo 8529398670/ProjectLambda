@@ -8,14 +8,19 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 
 use super::past::{ check_known , was_there };
 use super::query::each_doc;
-use super::sealed::change_place;
-use super::{ Meta , check_id , collection , doc_key , doc_place , find , is_own , may , no_doc };
+use super::sealed::feed_place;
+use super::{
+	Meta , check_id , check_right , collection , doc_key , doc_place , find , is_there , knows , may_read ,
+	no_doc ,
+};
 use crate::actions::Moment;
 use crate::collections::Collection;
 use crate::encryption::{ DocKey , FilesKey , Uuid , open_body , unwrap_files_keys };
+use crate::lists::Sight;
+use crate::lists::text::Can;
 use crate::owner::AccountKeys;
 use crate::people::Instance;
-use crate::store::{ DOC_CHANGES , DOC_META , Tx , WriteTx };
+use crate::store::{ DOC_META , Tx , WriteTx };
 use crate::wire::{ Access , Call , Failure , Input , Reach };
 
 /// A doc that a caller can see, with what it takes to open its files.
@@ -66,8 +71,10 @@ impl Holder {
 		let collection = collection( reach , instance , input , want )?;
 		let id = check_id( "doc" , input.text( "doc" )? )?;
 		let found = find( tx , instance , collection.id , id )?;
-		let found = found.filter( |( _ , meta )| may( reach.account , &collection , meta , want ) );
+		let found = found.filter( |( _ , meta )| is_there( &collection , meta ) );
 		let ( doc , meta ) = found.ok_or_else( no_doc )?;
+		let can = if want == Access::Write { Can::Change } else { Can::Read };
+		check_right( &Sight::new( tx , reach.account ) , &meta , can )?;
 		let holder = Self { collection , doc , meta };
 		holder.check( reach , want )?;
 		Ok( holder )
@@ -87,13 +94,17 @@ impl Holder {
 		};
 		let Some( access ) = reach.collections.get( &collection.name ) else { return Ok( None ) };
 		let meta: Option<Meta> = tx.get( DOC_META , &doc_place( collection.id , doc ) )?;
-		let Some( meta ) = meta.filter( |meta| may( reach.account , &collection , meta , Access::Read ) )
-		else {
+		let sight = Sight::new( tx , reach.account );
+		let Some( meta ) = meta else { return Ok( None ) };
+		if !may_read( &sight , &collection , &meta )? {
 			return Ok( None );
-		};
+		}
 		if *access < want {
 			let message = format!( "This page or lambda can only read {}." , collection.name );
 			return Err( Failure::not_allowed( &message ).into() );
+		}
+		if want == Access::Write {
+			check_right( &sight , &meta , Can::Change )?;
 		}
 		let holder = Self { collection , doc , meta };
 		holder.check( reach , want )?;
@@ -111,10 +122,10 @@ impl Holder {
 		let collection = collection( call.reach()? , instance , input , Access::Read )?;
 		check_known( tx , &collection , moment )?;
 		let id = check_id( "doc" , input.text( "doc" )? )?;
-		let account = call.reach()?.account;
+		let sight = Sight::new( tx , call.reach()?.account );
 		let was = |doc: Uuid , meta: &Meta| {
 			Ok::<_ , anyhow::Error>(
-				is_own( account , meta ) && was_there( tx , &collection , doc , meta , moment )? ,
+				knows( &sight , meta )? && was_there( tx , &collection , doc , meta , moment )? ,
 			)
 		};
 		let mut found = None;
@@ -151,9 +162,10 @@ impl Holder {
 		}
 		check_known( tx , &collection , moment )?;
 		let meta: Option<Meta> = tx.get( DOC_META , &doc_place( collection.id , doc ) )?;
-		let Some( meta ) = meta.filter( |meta| is_own( reach.account , meta ) ) else {
+		let Some( meta ) = meta else { return Ok( None ) };
+		if !knows( &Sight::new( tx , reach.account ) , &meta )? {
 			return Ok( None );
-		};
+		}
 		let is_there = was_there( tx , &collection , doc , &meta , moment )?;
 		Ok( is_there.then_some( Self { collection , doc , meta } ) )
 	}
@@ -221,9 +233,11 @@ impl Holder {
 			if self.is_sealed() {
 				// So that every device hears of it, although the doc itself is as it was.
 				let collection = self.collection.id;
-				tx.delete( DOC_CHANGES , &change_place( collection , self.meta.change ) )?;
+				let ( bucket , place ) = feed_place( collection , &self.meta );
+				tx.delete( bucket , &place )?;
 				self.meta.change = Collection::next_change( tx , collection , true )?;
-				tx.put( DOC_CHANGES , &change_place( collection , self.meta.change ) , &self.doc )?;
+				let ( bucket , place ) = feed_place( collection , &self.meta );
+				tx.put( bucket , &place , &self.doc )?;
 			}
 			tx.put( DOC_META , &doc_place( self.collection.id , self.doc ) , &self.meta )?;
 		}

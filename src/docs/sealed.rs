@@ -15,7 +15,8 @@ use super::read::{ STEP , describe , size_of };
 use super::trash::{ describe_gone , read_delete_at };
 use super::write::{ KeptNote , Noted , Writer , answer };
 use super::{
-	Docs , Meta , check_id , collection , doc_place , id_place , is_own , may , no_doc , read_data ,
+	Clock , Docs , Meta , check_id , check_right , collection , doc_place , id_place , is_there , knows ,
+	no_doc , read_data ,
 };
 use crate::actions::{ self , How , Note , Numbered , SealedNote };
 use crate::collections::{ Collection , Encryption , SavedMode };
@@ -25,10 +26,12 @@ use crate::encryption::{
 };
 use crate::json::{ Json , Object , write_object };
 use crate::keys::Ending;
+use crate::lists::text::Can;
+use crate::lists::{ self , Position , Sight , Under };
 use crate::owner::AccountKeys;
 use crate::people::Instance;
 use crate::room::Held;
-use crate::store::{ DOC_CHANGES , DOC_IDS , DOC_META };
+use crate::store::{ Bucket , DOC_CHANGES , DOC_IDS , DOC_META , LIST_CHANGES , LOST , Tx };
 use crate::wire::{ Access , Call , Failure , Input , Kind , Limits };
 
 /// What the host has of an end-to-end doc besides its sealed body. Any device checks the
@@ -65,6 +68,8 @@ pub( super ) struct Put {
 	files_keys: Option<String> ,
 	older: u64 ,
 	sealed: Sealed ,
+	/// What the signature says of the list that the doc is under now.
+	list: Option<Under> ,
 	body: Vec<u8> ,
 	/// How it is taken back, and whether nothing became different. Docs that nobody keeps have
 	/// none.
@@ -77,11 +82,40 @@ pub( super ) struct Put {
 /// is there now.
 const NOTE_TAKES: u64 = 3;
 
+/// What is signed for a new state of a doc.
+pub( super ) fn state_of( change: &DocChange , list: Option<Under> ) -> Statement {
+	match list {
+		Some( under ) => Statement::doc_shared( change , under.into() ) ,
+		None => Statement::doc_change( change ) ,
+	}
+}
+
+/// What is signed for the note about a change.
+pub( super ) fn note_of( note: &DocNote , list: Option<Under> ) -> Statement {
+	match list {
+		Some( under ) => Statement::doc_shared_undo( note , under.list , under.number ) ,
+		None => Statement::doc_undo( note ) ,
+	}
+}
+
+/// Reads which list a doc is saved under, if it is under one.
+fn read_under( input: &Input ) -> Result<Option<Under> , Failure> {
+	if input.value( "list" ).is_none() {
+		return Ok( None );
+	}
+	let wrong = |_| Failure::bad_input( "list" , "list must be a UUID in lowercase." );
+	Ok( Some( Under {
+		list: input.text( "list" )?.parse().map_err( wrong )? ,
+		number: read_number( input , "list_number" )? ,
+		secret: read_number( input , "secret_number" )? ,
+	} ) )
+}
+
 /// Reads the note of a change, and checks who signed it.
 fn read_note(
 	input: &Input ,
 	keys: &AccountKeys ,
-	change: &DocChange ,
+	( change , list ): ( &DocChange , Option<Under> ) ,
 	most: u64 ,
 ) -> Result<KeptNote , Failure> {
 	let ( note , signature ) = ( read_bytes( input , "note" )? , read_bytes( input , "note_signature" )? );
@@ -91,7 +125,7 @@ fn read_note(
 	if note.len() as u64 > most {
 		return Err( Failure::too_big( most , note.len() as u64 ) );
 	}
-	let statement = Statement::doc_undo( &DocNote {
+	let about = DocNote {
 		instance: change.instance ,
 		collection: change.collection ,
 		doc: change.doc ,
@@ -100,14 +134,15 @@ fn read_note(
 		action: change.action ,
 		key_number: change.key_number ,
 		note: &note ,
-	} );
-	keys.sign.check( &statement , &signature ).map_err( |_| Failure::bad_signature() )?;
+	};
+	keys.sign.check( &note_of( &about , list ) , &signature ).map_err( |_| Failure::bad_signature() )?;
 	let kept = SealedNote {
 		key: URL_SAFE_NO_PAD.encode( change.key ) ,
 		key_number: change.key_number ,
 		note: URL_SAFE_NO_PAD.encode( note ) ,
 		signature: URL_SAFE_NO_PAD.encode( signature ) ,
 		permit: None ,
+		list: list.map( |under| ( under , change.account ) ) ,
 	};
 	Ok( ( actions::Kept::Sealed( kept ) , input.flag( "same" )? ) )
 }
@@ -173,14 +208,15 @@ impl Put {
 			files_keys: files_keys.as_deref().unwrap_or_default() ,
 			id ,
 		};
+		let list = read_under( input )?;
 		keys.sign
-			.check( &Statement::doc_change( &change ) , &signature )
+			.check( &state_of( &change , list ) , &signature )
 			.map_err( |_| Failure::bad_signature() )?;
 		let most = NOTE_TAKES * limits.doc;
 		let note = if collection.keep.is_throwaway {
 			None
 		} else {
-			Some( read_note( input , keys , &change , most )? )
+			Some( read_note( input , keys , ( &change , list ) , most )? )
 		};
 		Ok( Self {
 			collection ,
@@ -198,6 +234,7 @@ impl Put {
 				signature: URL_SAFE_NO_PAD.encode( signature ) ,
 				permit: None ,
 			} ,
+			list ,
 			body ,
 			note ,
 			parts: input.optional_number( "parts" )? ,
@@ -215,11 +252,12 @@ impl Writer<'_> {
 			if revision == 1 {
 				return Err( Failure::id_taken().into() );
 			}
-			let is_there = may( self.account , &collection , &meta , Access::Write );
-			let is_in_trash = meta.gone.is_some() && is_own( self.account , &meta );
-			if if restore { !is_in_trash } else { !is_there } {
+			let fits = if restore { meta.gone.is_some() } else { is_there( &collection , &meta ) };
+			if !fits || !knows( &self.sight , &meta )? {
 				return Err( no_doc().into() );
 			}
+			// Someone who can only add saves all of it too, and each device looks at what is new.
+			check_right( &self.sight , &meta , if deleted { Can::Change } else { Can::Add } )?;
 			if meta.sealed.is_none() || saved != doc {
 				let message = "This is not the end-to-end doc with that ID.";
 				return Err( Failure::bad_input( "uuid" , message ).into() );
@@ -250,6 +288,7 @@ impl Writer<'_> {
 			self.tx.put( DOC_IDS , &id_place( self.instance , collection.id , &id ) , &doc )?;
 			None
 		};
+		self.check_list( old.as_ref() , put.list , true )?;
 		// Deleting always works, also when the disk is full.
 		if !deleted {
 			self.take_room( ( put.body.len() - BODY_GROWS ) as u64 )?;
@@ -260,7 +299,7 @@ impl Writer<'_> {
 		};
 		( meta.files_keys , meta.has_new_files ) = ( put.files_keys , false );
 		meta.delete_at = put.delete_at.unwrap_or( meta.delete_at );
-		( meta.key , meta.sealed ) = ( put.key , Some( put.sealed ) );
+		( meta.key , meta.sealed , meta.list ) = ( put.key , Some( put.sealed ) , put.list );
 		if let Some( ( actions::Kept::Sealed( note ) , _ ) ) = put.note.as_ref().filter( |_| !deleted ) {
 			self.take_room( note.note.len() as u64 )?;
 		}
@@ -276,6 +315,41 @@ impl Writer<'_> {
 }
 
 impl Writer<'_> {
+	/// Checks that a doc can be under this list after a change. Only who manages it puts it under
+	/// another one, and only where they may add something.
+	pub( super ) fn check_list(
+		&self ,
+		old: Option<&Meta> ,
+		new: Option<Under> ,
+		is_sealed: bool ,
+	) -> Result<()> {
+		let was = old.and_then( |old| old.list );
+		let is_same = was.map( |was| was.list ) == new.map( |new| new.list );
+		if let Some( old ) = old
+			&& !is_same && !super::rights( &self.sight , old )?.is_some_and( |own| own.manages )
+		{
+			return Err( Failure::not_allowed( "You cannot change who sees this doc." ).into() );
+		}
+		let Some( new ) = new else {
+			if was.is_some() {
+				let message = "A doc that was shared stays under a list.";
+				return Err( Failure::bad_input( "list" , message ).into() );
+			}
+			return Ok( () );
+		};
+		let list = self.sight.list( new.list )?.ok_or_else( Failure::sharing_changed )?;
+		if new.number != list.number || is_sealed && new.secret != list.secret.number {
+			return Err( Failure::sharing_changed().into() );
+		}
+		if old.is_none() || !is_same {
+			let own = self.sight.in_list( new.list )?.ok_or_else( Failure::sharing_changed )?;
+			if own.can < Can::Add {
+				return Err( Failure::read_only().into() );
+			}
+		}
+		Ok( () )
+	}
+
 	/// Makes an end-to-end doc for the lambda of a keyed call.
 	pub( super ) fn make_keyed(
 		&mut self ,
@@ -340,11 +414,15 @@ impl Writer<'_> {
 		noted: Option<Noted> ,
 	) -> Result<Object> {
 		let keyed = self.keyed.ok_or_else( Failure::end_to_end )?;
-		// It leaves the key of a doc as it is.
-		let key_number =
-			meta.sealed.as_ref().map_or( keyed.key_number , |sealed| sealed.key_number );
+		// It leaves the key of a doc as it is, also when its list has a newer secret.
+		if let Some( under ) = &mut meta.list {
+			let list = self.sight.list( under.list )?.context( "a doc is under no list" )?;
+			under.number = list.number;
+		}
+		let own = meta.sealed.as_ref().filter( |_| meta.list.is_none() );
+		let key_number = own.map_or( keyed.key_number , |sealed| sealed.key_number );
 		let body = seal_body( key , doc , meta.revision , write_object( data ).as_bytes() );
-		let signature = keyed.sign( &DocChange {
+		let change = DocChange {
 			instance: self.instance.id ,
 			collection: collection.id ,
 			doc ,
@@ -358,7 +436,8 @@ impl Writer<'_> {
 			files_keys: &URL_SAFE_NO_PAD
 				.decode( meta.files_keys.as_deref().unwrap_or_default() )? ,
 			id: &meta.id ,
-		} );
+		};
+		let signature = keyed.sign( &state_of( &change , meta.list ) );
 		// First, so that the permit stays if the state before has it too.
 		hold( self.tx , keyed )?;
 		meta.sealed = Some( Sealed { key_number , signature , permit: Some( keyed.id ) } );
@@ -367,7 +446,7 @@ impl Writer<'_> {
 			let label = self.recorder.as_ref().and_then( |recorder| recorder.label() );
 			let note = Note { label: label.map( str::to_owned ) , name , changes }.write();
 			let note = seal_note( key , doc , meta.revision , meta.action , note.as_bytes() );
-			let signature = keyed.sign_note( &DocNote {
+			let about = DocNote {
 				instance: self.instance.id ,
 				collection: collection.id ,
 				doc ,
@@ -376,13 +455,15 @@ impl Writer<'_> {
 				action: meta.action ,
 				key_number ,
 				note: &note ,
-			} );
+			};
+			let signature = keyed.sign( &note_of( &about , meta.list ) );
 			let kept = SealedNote {
 				key: meta.key.clone() ,
 				key_number ,
 				note: URL_SAFE_NO_PAD.encode( note ) ,
 				signature ,
 				permit: Some( keyed.id ) ,
+				list: meta.list.map( |under| ( under , self.account ) ) ,
 			};
 			( actions::Kept::Sealed( kept ) , is_same )
 		} );
@@ -395,69 +476,225 @@ impl Writer<'_> {
 }
 
 impl Docs {
-	/// Gives the docs of a collection that changed after a number, in the order of their
-	/// last changes, and deleted ones too. The shell keeps a copy with it.
+	/// Gives the docs of a collection that changed since a browser asked last, in the order of
+	/// their last changes, deleted ones too, and what the account cannot read any more. The shell
+	/// keeps a copy with it. Everything under a list that the account came to since comes last.
 	pub( super ) fn changes( &self , call: &Call , input: &Input ) -> Result<Json> {
 		let reach = call.reach()?;
 		let instance = self.instance( reach )?;
 		let collection = collection( reach , &instance , input , Access::Read )?;
-		let prefix = collection.id.as_bytes();
-		let mut last = input.optional_number( "after" )?.unwrap_or( 0 );
+		let ( id , key ) = ( collection.id , &instance.keys.records );
+		let given = input.optional_text( "after" )?.unwrap_or_default();
+		let known = Position::read( key , id , reach.account , Some( given ) )?;
 		instance.database.view( |tx| {
-			let newest = Collection::state( tx , collection.id )?.newest_change;
-			let answer = |items: Vec<Json> , permits: &Permits , last: u64 , more: bool| {
-				let parts = [
-					( "items" , Json::List( items ) ) ,
-					( "last" , last.into() ) ,
-					( "newest" , newest.into() ) ,
-					( "more" , more.into() ) ,
-				];
-				Ok( Json::object( parts.into_iter().chain( permits.field( tx )? ) ) )
-			};
-			let ( mut items , mut size , mut permits ) = ( Vec::new() , 0 , Permits::default() );
-			let clock = self.clock();
-			loop {
-				let after = change_place( collection.id , last );
-				let found = tx.list::<Uuid>( DOC_CHANGES , prefix , Some( &after ) , STEP )?;
-				let end = found.len() < STEP;
-				for ( at , doc ) in found {
-					let number = u64::from_be_bytes( at[ prefix.len().. ].try_into()? );
-					let place = doc_place( collection.id , doc );
-					let meta: Meta = tx.get( DOC_META , &place )?.expect( "it changed" );
-					if is_own( reach.account , &meta ) {
-						if !items.is_empty() && clock.is_over() {
-							return answer( items , &permits , last , true );
-						}
-						let mut shown = describe( &meta , doc );
-						shown.insert( "change".to_owned() , number.into() );
-						shown.extend( describe_gone( &meta ) );
-						if let Some( sealed ) = &meta.sealed {
-							let body = tx.body( &place )?.expect( "every doc has a body" );
-							shown.insert( "sealed".to_owned() , sealed.show( &meta , &body ) );
-						} else if meta.gone.is_none() {
-							let ( data , _held ) =
-								read_data( tx , &instance , collection.id , doc , &meta )?;
-							// As text, so that no JSON reader on the way loses digits.
-							shown.insert( "data".to_owned() , write_object( &data ).into() );
-						}
-						let shown = Json::Object( shown );
-						let own = size_of( &shown );
-						size += own;
-						// There is at least one, or the caller would not get on.
-						if size > self.settings.limits.call && !items.is_empty() {
-							return answer( items , &permits , last , true );
-						}
-						size += permits.add( tx , &meta )?;
-						call.hold( &shown , own )?;
-						items.push( shown );
-					}
-					last = number;
-				}
-				if end {
-					return answer( items , &permits , last , false );
+			let newest = Collection::state( tx , id )?.newest_change;
+			// The host was put back to an earlier time, so the browser cannot go on from there.
+			let is_ahead = known.change > newest;
+			let mut at = if is_ahead { Position::default() } else { known };
+			let mut lists = Vec::new();
+			for ( joined , list ) in lists::of_account( tx , reach.account )? {
+				let prefix = [ list.as_bytes() , id.as_bytes() ].concat();
+				if !tx.places( LIST_CHANGES , &prefix , None , 1 )?.is_empty() {
+					lists.push( ( joined , list , prefix ) );
 				}
 			}
+			let mut part = Part {
+				docs: self ,
+				call ,
+				tx ,
+				instance: &instance ,
+				collection: &collection ,
+				sight: Sight::new( tx , reach.account ) ,
+				clock: self.clock() ,
+				items: Vec::new() ,
+				lost: Vec::new() ,
+				size: 0 ,
+				permits: Permits::default() ,
+			};
+			let own = [ reach.account.as_bytes() , id.as_bytes() ].concat();
+			let mut feeds = vec![ ( DOC_CHANGES , id.as_bytes().to_vec() ) , ( LOST , own ) ];
+			let is_known = |joined: &u64| *joined <= at.joined;
+			feeds.extend(
+				lists.iter()
+					.filter( |( joined , .. )| is_known( joined ) )
+					.map( |( .. , prefix )| ( LIST_CHANGES , prefix.clone() ) ) ,
+			);
+			let mut is_all = part.take( &feeds , &mut at.change , newest )?;
+			for ( joined , _ , prefix ) in &lists {
+				if !is_all {
+					break;
+				}
+				if *joined <= at.joined {
+					continue;
+				}
+				let feed = [ ( LIST_CHANGES , prefix.clone() ) ];
+				is_all = part.take( &feed , &mut at.within , newest )?;
+				if is_all {
+					( at.joined , at.within ) = ( *joined , 0 );
+				}
+			}
+			let heads = lists.iter().map( |( _ , list , _ )| {
+				let found = lists::find( tx , *list )?.context( "a list is not there" )?.1;
+				Ok( Json::object( [ ( "id" , ( *list ).into() ) , ( "number" , found.number.into() ) ] ) )
+			} );
+			let heads = heads.collect::<Result<Vec<_>>>()?;
+			// The same text says that nothing is new.
+			let next = if at == known && !given.is_empty() {
+				given.to_owned()
+			} else {
+				at.show( key , id , reach.account )
+			};
+			let parts = [
+				( "items" , Json::List( part.items ) ) ,
+				( "lost" , Json::List( part.lost ) ) ,
+				( "lists" , Json::List( heads ) ) ,
+				( "next" , next.into() ) ,
+				( "more" , ( !is_all ).into() ) ,
+			];
+			let anew = is_ahead.then( || ( "anew" , true.into() ) );
+			Ok( Json::object( parts.into_iter().chain( anew ).chain( part.permits.field( tx )? ) ) )
 		} )
+	}
+}
+
+/// How many lists are read at once.
+const MOST_LISTS: usize = 500;
+
+impl Docs {
+	/// Gives lists with all that a browser needs to check them and to open what is under them. One
+	/// that the account does not get to is left out, as is one that is not there.
+	pub( super ) fn read_lists( &self , call: &Call , input: &Input ) -> Result<Json> {
+		let reach = call.reach()?;
+		let instance = self.instance( reach )?;
+		let wanted = input.objects( "lists" )?;
+		let wrong = || Failure::bad_input( "lists" , "Give up to 500 lists, each with an id." );
+		if wanted.len() > MOST_LISTS {
+			return Err( wrong().into() );
+		}
+		instance.database.view( |tx| {
+			let mut items = Vec::new();
+			for one in &wanted {
+				let id: Uuid = one.text( "id" )?.parse().map_err( |_| wrong() )?;
+				let after = one.optional_number( "after" )?.unwrap_or( 0 );
+				items.extend( lists::read( tx , reach.account , id , after )? );
+			}
+			Ok( Json::object( [ ( "items" , Json::List( items ) ) ] ) )
+		} )
+	}
+}
+
+impl Docs {
+	/// Saves a new version of a list, that a browser of the account signed.
+	pub( super ) fn save_list( &self , call: &Call , input: &Input ) -> Result<Json> {
+		let reach = call.reach()?;
+		let instance = self.instance( reach )?;
+		let change = lists::Change::read( input )?;
+		let signer = self.people.account_keys( reach.account )?;
+		let known = self.people.keys_in( instance.id , &change.accounts() )?;
+		instance.database.update( |tx| {
+			change.save(
+				tx ,
+				reach.account ,
+				signer.as_ref() ,
+				&known ,
+				crate::keeping::trusted_now() ,
+			)
+		} )
+	}
+}
+
+/// What one answer about changes has so far.
+struct Part<'a> {
+	docs: &'a Docs ,
+	call: &'a Call ,
+	tx: &'a Tx ,
+	instance: &'a Instance ,
+	collection: &'a Collection ,
+	sight: Sight<'a> ,
+	clock: Clock ,
+	items: Vec<Json> ,
+	lost: Vec<Json> ,
+	size: u64 ,
+	permits: Permits ,
+}
+
+impl Part<'_> {
+	/// Goes through some feeds together, in the order of the changes, from the one after `last` to
+	/// `newest`. It says whether all of it had room, and `last` is how far it came.
+	fn take( &mut self , feeds: &[ ( Bucket , Vec<u8> ) ] , last: &mut u64 , newest: u64 ) -> Result<bool> {
+		loop {
+			let ( mut found , mut until ) = ( Vec::new() , newest );
+			for ( bucket , prefix ) in feeds {
+				let after = [ &prefix[ .. ] , &last.to_be_bytes() ].concat();
+				let some = self.tx.places( *bucket , prefix , Some( &after ) , STEP )?;
+				let is_end = some.len() < STEP;
+				for place in some {
+					let number = u64::from_be_bytes( place[ prefix.len().. ].try_into()? );
+					found.push( ( number , *bucket , place ) );
+				}
+				if !is_end {
+					// What the others have after that comes with the next step.
+					until = until.min( found[ found.len() - 1 ].0 );
+				}
+			}
+			found.sort_unstable_by_key( |( number , .. )| *number );
+			for ( number , bucket , place ) in found {
+				if number > until {
+					break;
+				}
+				if !self.add( number , bucket , &place )? {
+					return Ok( false );
+				}
+				*last = number;
+			}
+			*last = until.max( *last );
+			if until == newest {
+				return Ok( true );
+			}
+		}
+	}
+
+	/// Adds what one change was about. It says whether there was room for that.
+	fn add( &mut self , number: u64 , bucket: Bucket , place: &[ u8 ] ) -> Result<bool> {
+		if bucket == LOST {
+			let lost: lists::Lost = self.tx.get( LOST , place )?.context( "it was just there" )?;
+			let doc = lost.doc.map( |doc| ( "uuid" , doc.into() ) );
+			let list = lost.list.map( |list| ( "list" , list.into() ) );
+			self.lost.push( Json::object( doc.into_iter().chain( list ) ) );
+			return Ok( true );
+		}
+		let ( tx , collection ) = ( self.tx , self.collection.id );
+		let doc: Uuid = tx.get( bucket , place )?.context( "it was just there" )?;
+		let place = doc_place( collection , doc );
+		let meta: Meta = tx.get( DOC_META , &place )?.context( "a change has no doc" )?;
+		if !knows( &self.sight , &meta )? {
+			return Ok( true );
+		}
+		if !self.items.is_empty() && self.clock.is_over() {
+			return Ok( false );
+		}
+		let mut shown = describe( &meta , doc );
+		shown.insert( "change".to_owned() , number.into() );
+		shown.extend( describe_gone( &meta ) );
+		if let Some( sealed ) = &meta.sealed {
+			let body = tx.body( &place )?.context( "every doc has a body" )?;
+			shown.insert( "sealed".to_owned() , sealed.show( &meta , &body ) );
+		} else if meta.gone.is_none() {
+			let ( data , _held ) = read_data( tx , self.instance , collection , doc , &meta )?;
+			// As text, so that no JSON reader on the way loses digits.
+			shown.insert( "data".to_owned() , write_object( &data ).into() );
+		}
+		let shown = Json::Object( shown );
+		let own = size_of( &shown );
+		self.size += own;
+		// There is at least one, or the caller would not get on.
+		if self.size > self.docs.settings.limits.call && !self.items.is_empty() {
+			return Ok( false );
+		}
+		self.size += self.permits.add( tx , &meta )?;
+		self.call.hold( &shown , own )?;
+		self.items.push( shown );
+		Ok( true )
 	}
 }
 
@@ -541,6 +778,14 @@ impl Sealed {
 }
 
 /// How a shell gets the note of a part.
+pub( super ) fn show_under( under: Under ) -> Json {
+	Json::object( [
+		( "id" , under.list.into() ) ,
+		( "number" , under.number.into() ) ,
+		( "secret" , under.secret.into() ) ,
+	] )
+}
+
 pub( super ) fn show_note( Numbered { part , .. }: &Numbered , note: &SealedNote ) -> Json {
 	let ( before , after ) = part.delete_at;
 	let delete_at = Json::object( [ ( "before" , before.into() ) , ( "after" , after.into() ) ] );
@@ -556,7 +801,8 @@ pub( super ) fn show_note( Numbered { part , .. }: &Numbered , note: &SealedNote
 		( "ended_at" , part.before.and_then( |before| before.ended_at ).into() ) ,
 	];
 	let permit = note.permit.map( |permit| ( "permit" , permit.into() ) );
-	Json::object( parts.into_iter().chain( permit ) )
+	let list = note.list.map( |( under , by )| [ ( "list" , show_under( under ) ) , ( "by" , by.into() ) ] );
+	Json::object( parts.into_iter().chain( permit ).chain( list.into_iter().flatten() ) )
 }
 
 impl Meta {
@@ -577,7 +823,11 @@ pub( crate ) fn read_bytes( input: &Input , name: &str ) -> Result<Vec<u8> , Fai
 	URL_SAFE_NO_PAD.decode( input.text( name )? ).map_err( wrong )
 }
 
-/// Where the doc is that made a change, in `doc_changes`.
-pub( super ) fn change_place( collection: Uuid , number: u64 ) -> Vec<u8> {
-	[ collection.as_bytes() , &number.to_be_bytes()[ .. ] ].concat()
+/// Where a doc says which change of its collection was its last one.
+pub( super ) fn feed_place( collection: Uuid , meta: &Meta ) -> ( Bucket , Vec<u8> ) {
+	let place = [ collection.as_bytes() , &meta.change.to_be_bytes()[ .. ] ].concat();
+	match meta.list {
+		Some( under ) => ( LIST_CHANGES , [ under.list.as_bytes() , &place[ .. ] ].concat() ) ,
+		None => ( DOC_CHANGES , place ) ,
+	}
 }

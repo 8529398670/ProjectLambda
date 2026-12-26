@@ -29,6 +29,7 @@ mod setup;
 pub( crate ) mod start_over;
 #[ cfg( test ) ]
 mod tests;
+mod trust;
 mod verbs;
 pub( crate ) use roles::Role as Rank;
 #[ cfg( test ) ]

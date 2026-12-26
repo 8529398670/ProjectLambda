@@ -251,7 +251,7 @@ fn changes_of_a_lambda() {
 	assert_eq!( docs.permits() , [ 8 ] );
 
 	// All that a device needs to check it comes along.
-	let changes = docs.shell.changes( 0 );
+	let changes = docs.shell.changes( "" );
 	let permit = docs.permit( ACTION ).to_string();
 	let shown = changes[ "permits" ].as_object().unwrap();
 	assert_eq!( shown.len() , 1 );
@@ -261,7 +261,7 @@ fn changes_of_a_lambda() {
 	let mut checked = 0;
 	// Not all of them fit in one answer.
 	assert_eq!( changes[ "more" ] , true );
-	let rest = docs.shell.changes( changes[ "last" ].as_u64().unwrap() );
+	let rest = docs.shell.changes( changes[ "next" ].as_str().unwrap() );
 	assert_eq!( rest[ "permits" ] , changes[ "permits" ] );
 	let items = [ &changes , &rest ].map( |part| part[ "items" ].as_array().unwrap() );
 	for item in items.into_iter().flatten() {
@@ -298,14 +298,14 @@ fn changes_of_a_lambda() {
 
 	// A permit goes with the last doc that needs it.
 	let kept = || {
-		let mut changes = docs.shell.changes( 0 );
+		let mut changes = docs.shell.changes( "" );
 		loop {
 			let items = changes[ "items" ].as_array().unwrap();
 			if let Some( found ) = items.iter().find( |item| item[ "id" ] == "new" ) {
 				return found[ "sealed" ][ "body" ].as_str().unwrap().len();
 			}
 			assert_eq!( changes[ "more" ] , true );
-			changes = docs.shell.changes( changes[ "last" ].as_u64().unwrap() );
+			changes = docs.shell.changes( changes[ "next" ].as_str().unwrap() );
 		}
 	};
 	let before = kept();

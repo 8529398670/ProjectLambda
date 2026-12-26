@@ -12,10 +12,11 @@ use super::permits::{ Permits , permit_of , release };
 use super::read::size_of;
 use super::reader::Reader;
 use super::write::Writer;
-use super::{ AT_ONCE , Docs , Meta , check_id , collection , doc_place , find , is_own , no_doc };
+use super::{ AT_ONCE , Docs , Meta , check_id , collection , doc_place , find , knows , no_doc };
 use crate::collections::{ Collection , Keep };
 use crate::encryption::Uuid;
 use crate::json::Json;
+use crate::lists::Sight;
 use crate::people::Instance;
 use crate::store::{ COPIES , COPY_BODY , DOC_BODY , Tx , WriteTx };
 use crate::wire::{ Access , Call , Failure , Input };
@@ -162,12 +163,12 @@ impl Docs {
 		}
 		instance.database.view( |tx| {
 			let found = find( tx , &instance , collection.id , id )?;
-			let found = found.filter( |( _ , meta )| {
-				is_own( reach.account , meta )
-					&& !meta.is_gone_for_good()
-					&& !meta.is_over( &collection.keep )
-			} );
-			let ( doc , _ ) = found.ok_or_else( no_doc )?;
+			let ( doc , meta ) = found.ok_or_else( no_doc )?;
+			let sight = Sight::new( tx , reach.account );
+			let is_kept = !meta.is_gone_for_good() && !meta.is_over( &collection.keep );
+			if !is_kept || !knows( &sight , &meta )? {
+				return Err( no_doc().into() );
+			}
 			let reader = Reader::new( tx , &instance , &collection , call );
 			let before = before.map( |revision| copy_place( collection.id , doc , revision ) );
 			let most = if only.is_some() { 1 } else { STEP };
@@ -179,6 +180,11 @@ impl Docs {
 			for ( _ , Kept { meta , kept_at , .. } ) in kept {
 				if only.is_some_and( |only| only != meta.revision ) {
 					break;
+				}
+				// From before they came to it, such as while only its owner had it.
+				if !knows( &sight , &meta )? {
+					last = Some( meta.revision );
+					continue;
 				}
 				let body = body_of( tx , collection.id , doc , meta.revision )?;
 				let Some( Json::Object( mut shown ) ) =

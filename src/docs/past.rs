@@ -13,11 +13,12 @@ use super::read::{ describe , size_of };
 use super::reader::Reader;
 use super::sealed::show_note;
 use super::trash::last_state;
-use super::{ Docs , Meta , collection , doc_place , find , is_own };
+use super::{ Docs , Meta , collection , doc_place , find , knows };
 use crate::actions::{ self , Change , Kept , Moment , Note , Numbered , take_back };
 use crate::collections::Collection;
 use crate::encryption::{ NotUuid , Uuid };
 use crate::json::{ Json , Object , write_object };
+use crate::lists::Sight;
 use crate::people::Instance;
 use crate::room::Held;
 use crate::store::Tx;
@@ -70,7 +71,7 @@ pub( super ) struct Past<'a> {
 	reader: Reader<'a> ,
 	instance: &'a Instance ,
 	collection: &'a Collection ,
-	account: Uuid ,
+	sight: Sight<'a> ,
 	moment: Moment ,
 }
 
@@ -98,12 +99,13 @@ impl<'a> Past<'a> {
 	) -> Result<Self> {
 		check_known( tx , collection , &moment )?;
 		let reader = Reader::new( tx , instance , collection , call );
-		Ok( Self { reader , instance , collection , account: call.reach()?.account , moment } )
+		let sight = Sight::new( tx , call.reach()?.account );
+		Ok( Self { reader , instance , collection , sight , moment } )
 	}
 
 	/// What a doc was, if it was there and is one of this account.
 	pub fn state( &self , doc: Uuid , meta: &Meta ) -> Result<Option<State>> {
-		if !is_own( self.account , meta ) || meta.is_gone_for_good() {
+		if meta.is_gone_for_good() || !knows( &self.sight , meta )? {
 			return Ok( None );
 		}
 		let ( tx , id ) = ( self.reader.tx , self.collection.id );
@@ -239,8 +241,8 @@ impl Docs {
 			each_doc( tx , collection.id , |doc , meta| {
 				if more
 					|| after.is_some_and( |after| doc <= after )
-					|| !is_own( reach.account , &meta )
 					|| meta.is_gone_for_good()
+					|| !knows( &past.sight , &meta )?
 				{
 					return Ok( () );
 				}

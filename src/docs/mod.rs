@@ -56,10 +56,13 @@ use crate::encryption::{ DocKey , Uuid , hash_doc_id , open_body , unwrap_doc_ke
 use crate::indexes::Memory;
 use crate::json::{ Json , NO_ROOM , Object };
 use crate::lambdas::TakeBack;
+use crate::lists::text::{ Can , Rights };
+use crate::lists::{ Sight , Under };
 use crate::people::{ Instance , People };
 use crate::room::{ Held , Turns };
 use crate::store::{
-	Bucket , COPIES , DOC_BODY , DOC_CHANGES , DOC_IDS , DOC_INDEX , DOC_META , TO_DELETE , Tx ,
+	Bucket , COPIES , DOC_BODY , DOC_CHANGES , DOC_IDS , DOC_INDEX , DOC_META , LIST_CHANGES , LOST ,
+	TO_DELETE , Tx ,
 };
 use crate::wire::{ Access , Call , Failure , Input , Kind , Limits , Reach , Registry , Verb };
 
@@ -131,6 +134,16 @@ struct Meta {
 	files_keys: Option<String> ,
 	/// Whether files were attached with the key that it has.
 	has_new_files: bool ,
+	/// The list that says who else can use it. Without one only its owner can.
+	#[ serde( default , skip_serializing_if = "Option::is_none" ) ]
+	list: Option<Under> ,
+}
+
+impl Meta {
+	/// Whose key signed it, or the permit of the lambda that did.
+	fn signer( &self ) -> Uuid {
+		if self.list.is_some() { self.by } else { self.owner }
+	}
 }
 
 impl Clock {
@@ -139,18 +152,34 @@ impl Clock {
 	}
 }
 
-/// Decides whether an account may read or change a doc. Every verb asks here, and
-/// nowhere else.
-fn may( account: Uuid , collection: &Collection , doc: &Meta , want: Access ) -> bool {
-	let is_there = doc.gone.is_none() && !doc.is_over( &collection.keep );
-	match want {
-		Access::Read | Access::Write => is_there && is_own( account , doc ) ,
-	}
+/// What somebody may do with a doc. Every verb asks here, and nowhere else. There is nothing if
+/// they may not know of it. One that is deleted counts too.
+fn rights( sight: &Sight , doc: &Meta ) -> Result<Option<Rights>> {
+	sight.of( doc.owner , doc.list.map( |under| under.list ) , doc.sealed.is_some() )
 }
 
-/// Whether an account may know of a doc even when it is deleted.
-fn is_own( account: Uuid , doc: &Meta ) -> bool {
-	doc.owner == account
+/// Whether somebody may know of a doc even when it is deleted.
+fn knows( sight: &Sight , doc: &Meta ) -> Result<bool> {
+	Ok( rights( sight , doc )?.is_some() )
+}
+
+fn is_there( collection: &Collection , doc: &Meta ) -> bool {
+	doc.gone.is_none() && !doc.is_over( &collection.keep )
+}
+
+/// Whether somebody may read a doc that is there.
+fn may_read( sight: &Sight , collection: &Collection , doc: &Meta ) -> Result<bool> {
+	Ok( is_there( collection , doc ) && knows( sight , doc )? )
+}
+
+/// Fails if somebody may not do this with a doc. Whoever can read it is told so.
+fn check_right( sight: &Sight , doc: &Meta , want: Can ) -> Result<()> {
+	let own = rights( sight , doc )?.ok_or_else( no_doc )?.can;
+	match own {
+		_ if own >= want => Ok( () ) ,
+		Can::Add => Err( Failure::add_only().into() ) ,
+		_ => Err( Failure::read_only().into() ) ,
+	}
 }
 
 /// Counts the time from when it is made.
@@ -254,6 +283,14 @@ impl Docs {
 			for bucket in [ DOC_META , DOC_BODY , DOC_IDS , DOC_INDEX , DOC_CHANGES , TO_DELETE ] {
 				tx.delete_all( bucket , prefix )?;
 			}
+			// Here the collection is not first in the place.
+			for bucket in [ LIST_CHANGES , LOST ] {
+				for place in tx.places( bucket , &[] , None , usize::MAX )? {
+					if place[ 16..32 ] == *prefix {
+						tx.delete( bucket , &place )?;
+					}
+				}
+			}
 			actions::forget( tx , collection , None )?;
 			attached::remove_of_collection( tx , collection )
 		} )?;
@@ -289,6 +326,8 @@ impl Docs {
 			( "actions.undo" , true , Self::undo ) ,
 			( "actions.redo" , true , Self::redo ) ,
 			( "collections.sign_mode" , true , Self::sign_mode ) ,
+			( "lists.read" , false , Self::read_lists ) ,
+			( "lists.save" , true , Self::save_list ) ,
 		] {
 			let docs = Arc::clone( &docs );
 			let verb = Verb { name , callers: &[ Kind::Page ] , changes , before_setup: false };

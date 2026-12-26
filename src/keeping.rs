@@ -16,6 +16,7 @@ use crate::actions;
 use crate::collections::Collections;
 use crate::config::edit::New;
 use crate::encryption::Uuid;
+use crate::lists;
 use crate::log;
 use crate::people::Instance;
 use crate::pieces::Trial;
@@ -357,6 +358,7 @@ impl Keeping {
 			let ends = all.iter().map( |one| ( one.id , now - one.keep.undo ) ).collect();
 			let swept = instance.database.update( |tx| actions::sweep( tx , &ends ) );
 			say( "what cannot be undone any more" , swept );
+			say( "lists" , self.sweep_lists( &instance , now ) );
 			for collection in all {
 				let end = now - collection.keep.in_trash();
 				say( "deleted files" , host.attached.empty_trash( &instance , &collection , end ) );
@@ -367,6 +369,27 @@ impl Keeping {
 		} );
 		say( "what was removed" , removed );
 		say( "an old owner list" , host.people.forget_other_list( now ) );
+	}
+
+	/// Takes the lists away from accounts that were removed, if the host stopped before it could.
+	fn sweep_lists( &self , instance: &Instance , now: Timestamp ) -> Result<()> {
+		let gone = self.engine.host().people.gone_from( instance.id )?;
+		instance.database.update( |tx| {
+			for ( account , .. ) in gone {
+				lists::forget_account( tx , account , now )?;
+			}
+			lists::thin_lost( tx , now )
+		} )
+	}
+
+	/// Ends the rights on lists whose time is over by now.
+	fn end_rights( &self , now: Timestamp ) -> Result<()> {
+		for instance in self.instances() {
+			if instance.database.view( |tx| lists::has_over( tx , now ) )? {
+				instance.database.update( |tx| lists::end_over( tx , now ) )?;
+			}
+		}
+		Ok( () )
 	}
 
 	fn thin( &self , now: Timestamp ) {
@@ -411,6 +434,7 @@ fn tidy_often( keeping: &Weak<Keeping> , gone: &Receiver<()> ) {
 			if let Some( keeping ) = keeping.upgrade() {
 				let people = &keeping.engine.host().people;
 				say( "whose end date has come" , people.pause_those_over() );
+				say( "rights that are over" , keeping.end_rights( trusted_now() ) );
 			}
 			if !matches!( gone.recv_timeout( HOUR / 60 ) , Err( RecvTimeoutError::Timeout ) ) {
 				return;

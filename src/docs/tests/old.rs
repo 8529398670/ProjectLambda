@@ -114,14 +114,14 @@ fn a_sealed_doc_goes_and_comes_back() {
 	done( A , 5 , true , false );
 	shell.host.send( "docs.purge" , &at( "a" ) ).unwrap();
 	// That it was deleted stays, with its signature.
-	let changes = shell.changes( 0 );
+	let changes = shell.changes( "" );
 	let item = &changes[ "items" ][ 0 ];
 	assert_eq!( ( &item[ "revision" ] , &item[ "deleted" ] ) , ( &json!( 5 ) , &json!( true ) ) );
 	assert!( item[ "sealed" ][ "signature" ].is_string() );
 	assert_eq!( put( A , 6 , false , true ).0 , "not_found" );
 	assert_eq!( put( A , 1 , false , false ).0 , "bad_input" );
 	done( B , 1 , false , false );
-	assert_eq!( shell.changes( 0 )[ "items" ].as_array().unwrap().len() , 2 );
+	assert_eq!( shell.changes( "" )[ "items" ].as_array().unwrap().len() , 2 );
 }
 
 #[ test ]

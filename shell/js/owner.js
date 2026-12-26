@@ -269,7 +269,8 @@ const Owner = {
 		}
 		for ( const [ id , number ] of newest ) accounts.push( await this.account( id , number + 1 , secret ) );
 		if ( !list.person ) return { next , secret , holders , accounts , ...await OwnerKey.anew( found , this.version , old , secret ) };
-		return { next , secret , holders , accounts , ...owner && { wrap: OwnerKey.wrap( owner , list.person , list.key_number , secret ) } };
+		const public_text = await PersonKey.after( this.version.list , found.public_texts , old , secret );
+		return { next , secret , holders , accounts , public_text , ...owner && { wrap: OwnerKey.wrap( owner , list.person , list.key_number , secret ) } };
 	},
 
 	// newestOwner gives the owner's key as it is now and writes in a list that this person knows

@@ -1,5 +1,8 @@
 //! Invites, the lists of everybody who is not the owner, and links that bring somebody back.
 
+use base64::Engine as _;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+
 use super::holders::{ Keys , Owner , SEALED , account , text_of };
 use super::*;
 use crate::encryption::{ SignKey , Statement , hash_text };
@@ -318,14 +321,7 @@ fn whoever_invited_vouches() {
 	assert_eq!( ( &of_alex[ 0 ][ "person" ] , &of_alex[ 0 ][ "first" ] ) , ( &json!( kim.person ) , &json!( first ) ) );
 	assert_eq!( waiting( &mut owner.browser )[ 0 ][ "person" ] , alex.person.as_str() );
 
-	let raw: [ u8; 32 ] = {
-		use base64::Engine as _;
-		base64::engine::general_purpose::URL_SAFE_NO_PAD
-			.decode( &first )
-			.unwrap()
-			.try_into()
-			.unwrap()
-	};
+	let raw: [ u8; 32 ] = { URL_SAFE_NO_PAD.decode( &first ).unwrap().try_into().unwrap() };
 	// The keys of accounts in these tests are not known, so one is put there that is.
 	let key = SignKey::random();
 	let public = json!( {
@@ -584,4 +580,85 @@ fn the_keys_of_somebody_who_was_removed() {
 	assert_eq!( left() , ( 1 , 1 ) );
 	host.people.forget_gone( first.parse().unwrap() ).unwrap();
 	assert_eq!( left() , ( 0 , 0 ) );
+}
+
+/// What a person says about their key.
+fn person_text(
+	person: &str ,
+	number: u64 ,
+	before: Option<&Value> ,
+	key: &SignKey ,
+	signer: &SignKey ,
+) -> Value {
+	let text = json!( {
+		"person": person ,
+		"number": number ,
+		"previous": before.map( hash_of ) ,
+		"sign": text_of( key.public().as_bytes() ) ,
+	} );
+	let text = text.to_string();
+	let signature = text_of( &signer.sign( &Statement::person_public( &text ) ) );
+	json!( { "text": text , "signature": signature } )
+}
+
+/// Everybody can follow from the first key of a person to the newest, and nobody can leave one out.
+#[ test ]
+fn what_a_person_says_about_their_key() {
+	let folder = TempDir::new().unwrap();
+	let host = Host::open( &folder );
+	let ( mut owner , hash ) = with_owner( &host );
+	let from = account_of( &host , &owner.device );
+	let link = invite( &host , &mut owner.browser , &from , "user" ).unwrap();
+	let ( mut one , mut input ) = Somebody::prepare( &link , &hash );
+	let other = SignKey::random();
+	// Somebody else's key, or for somebody else.
+	for wrong in [
+		person_text( &one.person , 1 , None , &other , &other ) ,
+		person_text( &from , 1 , None , &one.key , &one.key ) ,
+		person_text( &one.person , 1 , None , &one.key , &other ) ,
+	] {
+		input[ "public_text" ] = wrong;
+		assert_ne!( code( one.browser.send( &host , "invites.join" , &input ) ) , "" );
+	}
+	let first = person_text( &one.person , 1 , None , &one.key , &one.key );
+	input[ "public_text" ] = first.clone();
+	one.browser.send( &host , "invites.join" , &input ).unwrap();
+	one.browser.start( &host );
+	let read = one.browser.send( &host , "owner.read" , &json!( {} ) ).unwrap();
+	assert_eq!( read[ "public_texts" ] , json!( [ first ] ) );
+	assert_eq!( code( one.browser.send( &host , "person.publish" , &first ) ) , "" );
+	assert_eq!( code( owner.browser.send( &host , "person.publish" , &first ) ) , "not_allowed" );
+
+	// The owner knows them by it, with a signature that holds.
+	let raw: [ u8; 32 ] = URL_SAFE_NO_PAD.decode( hash_of( &first ) ).unwrap().try_into().unwrap();
+	let person: Uuid = one.person.parse().unwrap();
+	let mut trust = json!( {
+		"person": one.person , "account": from , "number": 1 , "hash": hash_of( &first ) ,
+		"signature": text_of( &other.sign( &Statement::person_known( person , &raw ) ) ) ,
+	} );
+	assert_eq!( code( owner.browser.send( &host , "people.trust" , &trust ) ) , "bad_signature" );
+	assert_eq!( code( one.browser.send( &host , "people.trust" , &trust ) ) , "not_found" );
+	trust[ "hash" ] = hash.as_str().into();
+	assert_eq!( code( owner.browser.send( &host , "people.trust" , &trust ) ) , "changed" );
+
+	// A new key comes with its text, signed by the one before.
+	let new = SignKey::random();
+	let mut list = one.next( &[ &one.device ] );
+	list[ "key_number" ] = 2.into();
+	list[ "sign" ] = text_of( new.public().as_bytes() ).into();
+	let accounts = json!( [
+		{ "id": one.account , "number": 1 , "key": SEALED } ,
+		account( &new , &one.account , 2 ) ,
+	] );
+	let mut change = signed( &one.key , &list , &json!( [ one.device.record() ] ) , &accounts );
+	change[ "wrap" ] = json!( { "number": 2 , "owner": 1 , "key": SEALED } );
+	assert_eq!( one.save( &host , &change ) , "bad_input" );
+	change[ "public_text" ] = person_text( &one.person , 2 , None , &new , &new );
+	assert_eq!( one.save( &host , &change ) , "bad_input" );
+	change[ "public_text" ] = person_text( &one.person , 2 , Some( &first ) , &new , &new );
+	assert_eq!( one.save( &host , &change ) , "bad_signature" );
+	change[ "public_text" ] = person_text( &one.person , 2 , Some( &first ) , &new , &one.key );
+	assert_eq!( one.save( &host , &change ) , "" );
+	let read = one.browser.send( &host , "owner.read" , &json!( {} ) ).unwrap();
+	assert_eq!( read[ "public_texts" ] , json!( [ first , change[ "public_text" ] ] ) );
 }

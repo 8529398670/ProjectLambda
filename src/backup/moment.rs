@@ -19,8 +19,8 @@ use crate::encryption::Uuid;
 use crate::people::Instance;
 use crate::store::{
 	Bucket , COPIES , COPY_BODY , DOC_BODY , DOC_CHANGES , DOC_IDS , DOC_INDEX , DOC_META , Database ,
-	FILES , FILES_OF_DOC , HOST_FILE , RETRY_KEYS , RETRY_TIMES , Snapshot , TO_DELETE , Tx , VERSIONS ,
-	at_one_moment ,
+	FILES , FILES_OF_DOC , HOST_FILE , LIST_CHANGES , LOST , RETRY_KEYS , RETRY_TIMES , Snapshot ,
+	TO_DELETE , Tx , VERSIONS , at_one_moment ,
 };
 
 /// How long the databases may be too busy before it is tried again later.
@@ -85,6 +85,7 @@ impl LeftOut {
 			FILES_OF_DOC => is_in( &self.files , place.get( 32.. ) ) ,
 			DOC_META | DOC_BODY | DOC_IDS | DOC_INDEX | DOC_CHANGES | COPIES | COPY_BODY
 			| TO_DELETE => is_in( &self.throwaway , place.get( ..16 ) ) ,
+			LIST_CHANGES | LOST => is_in( &self.throwaway , place.get( 16..32 ) ) ,
 			_ => false ,
 		}
 	}

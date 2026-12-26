@@ -9,6 +9,7 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 
 use super::copies::Kept;
 use super::permits::signer_of;
+use super::sealed::{ note_of , state_of };
 use super::{ AT_ONCE , Meta , doc_key , doc_place , parse_body };
 use crate::actions::{ self , Action , Part };
 use crate::encryption::{ DocChange , DocNote , SignPublicKey , Statement , Uuid , open_body };
@@ -117,11 +118,11 @@ impl Checker<'_> {
 			URL_SAFE_NO_PAD.decode( &meta.key )? ,
 			URL_SAFE_NO_PAD.decode( meta.files_keys.as_deref().unwrap_or_default() )? ,
 		);
-		let statement = Statement::doc_change( &DocChange {
+		let change = DocChange {
 			instance: self.instance.id ,
 			collection ,
 			doc ,
-			account: meta.owner ,
+			account: meta.signer() ,
 			revision: meta.revision ,
 			deleted: meta.says_deleted() ,
 			action: meta.action ,
@@ -130,9 +131,10 @@ impl Checker<'_> {
 			body ,
 			files_keys: &files_keys ,
 			id: &meta.id ,
-		} );
+		};
+		let statement = state_of( &change , meta.list );
 		self.signature(
-			meta.owner ,
+			meta.signer() ,
 			sealed.key_number ,
 			sealed.permit ,
 			&statement ,
@@ -149,7 +151,7 @@ impl Checker<'_> {
 		let own: Action =
 			self.tx.get( ACTIONS , action.as_bytes() )?.context( "its action is gone" )?;
 		let raw = URL_SAFE_NO_PAD.decode( &note.note )?;
-		let statement = Statement::doc_undo( &DocNote {
+		let about = DocNote {
 			instance: self.instance.id ,
 			collection: part.collection ,
 			doc: part.subject.id() ,
@@ -158,7 +160,8 @@ impl Checker<'_> {
 			action: part.action ,
 			key_number: note.key_number ,
 			note: &raw ,
-		} );
+		};
+		let statement = note_of( &about , note.list.map( |( under , _ )| under ) );
 		self.signature( own.account , note.key_number , note.permit , &statement , &note.signature )
 	}
 

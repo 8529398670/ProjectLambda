@@ -14,6 +14,7 @@ use super::holders::save_list;
 use super::invites::Invite;
 use super::leaving::any_account;
 use super::sessions::{ Entry , Session , Way , end_session , still_signed_in };
+use super::trust::is_missing;
 use super::verbs::read_name;
 use super::{ Account , People , Person , SignedText , read_person };
 use crate::encryption::{ Statement , Uuid };
@@ -54,6 +55,8 @@ impl People {
 		let change = Change::read( input , Whose::Person( person ) )?;
 		let account = change.first_account()?;
 		let wrap = Input::from( input.object( "wrap" )?.clone() );
+		let public_text = input.value( "public_text" ).map( |_| input.object( "public_text" ) );
+		let public_text = public_text.transpose()?.map( |text| Input::from( text.clone() ) );
 		let proof = match input.value( "proof" ) {
 			None => None ,
 			Some( _ ) => Some( read_sealed( input , "proof" , LONGEST_KEY )? ) ,
@@ -92,6 +95,9 @@ impl People {
 			let ( _ , cookie ) = self.new_session_as( tx , session , entry )?;
 			save_list( tx , person , Some( session ) , change , None )?;
 			owner::save_wrap( tx , person , Some( &wrap ) )?;
+			if let Some( text ) = &public_text {
+				owner::save_text( tx , person , text )?;
+			}
 			let proof = proof.filter( |_| invite.key.is_some() );
 			tx.put(
 				VOUCHERS ,
@@ -148,14 +154,13 @@ impl People {
 		} )
 	}
 
-	/// Lists who came with an invite of the caller, and is not vouched for yet.
+	/// Lists who came with an invite of the caller, and is not vouched for yet, or not by what
+	/// they say about their key.
 	pub( super ) fn waiting( &self , signed_in: SignedIn ) -> Result<Json> {
 		self.database.view( |tx| {
 			let mut found = Vec::new();
 			for ( place , voucher ) in tx.all::<Voucher>( VOUCHERS )? {
-				let ( Some( id ) , Some( proof ) , None ) =
-					( voucher.invite , voucher.proof , voucher.signed )
-				else {
+				let ( Some( id ) , Some( proof ) ) = ( voucher.invite , voucher.proof ) else {
 					continue;
 				};
 				let invite: Option<Invite> = tx.get( INVITES , id.as_bytes() )?;
@@ -166,11 +171,18 @@ impl People {
 					continue;
 				}
 				let person = Uuid::from_slice( &place )?;
+				if voucher.signed.is_some() && !is_missing( tx , person , by )? {
+					continue;
+				}
+				let whose = Whose::Person( person );
+				let first_text = owner::first_text( tx , whose )?;
 				let first = owner::first_hash( tx , Whose::Person( person ) )?;
 				found.push( Json::object( [
 					( "person" , person.into() ) ,
 					( "name" , read_person( tx , person )?.name.into() ) ,
 					( "first" , first.into() ) ,
+					( "first_list" , first_text.into() ) ,
+					( "public_texts" , owner::texts_of( tx , whose )? ) ,
 					( "proof" , proof.into() ) ,
 					( "invite" , id.into() ) ,
 					( "account" , by.into() ) ,

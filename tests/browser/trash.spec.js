@@ -59,7 +59,7 @@ test( "a host cannot let a doc end that has no time" , async ( { owner } ) => {
 	await use( frame , "docs" , "create" , "cards" , { title: "Here" } , { id } );
 	await use( frame , "docs" , "list" , "cards" );
 	// It says so in both ways: with the doc, and with nothing left of it.
-	const changes = await ask( owner , "docs.changes" , { after: 0 } );
+	const changes = await ask( owner , "docs.changes" , { after: "" } );
 	const item = changes.items.find( ( item ) => item.id === id );
 	const [ first , { sealed , ...bare } ] = [ { ...item , expired: true } , { ...item , expired: true } ];
 	for ( const one of [ first , bare ] ) {

@@ -11,9 +11,11 @@ use super::fields::read_chosen;
 use super::permits::{ Permits , permit_of , release };
 use super::read::{ read_limit , say_closed , size_of };
 use super::reader::Reader;
-use super::sealed::change_place;
+use super::sealed::feed_place;
 use super::write::{ Who , Writer };
-use super::{ Docs , LONGEST_WAIT , Meta , check_id , collection , doc_place , id_place , is_own };
+use super::{
+	Docs , LONGEST_WAIT , Meta , check_id , check_right , collection , doc_place , id_place , knows ,
+};
 use crate::actions;
 use crate::attached;
 use crate::backup::early;
@@ -21,12 +23,14 @@ use crate::collections::{ Collection , Keep };
 use crate::encryption::Uuid;
 use crate::json::Json;
 use crate::keeping::trusted_now;
+use crate::lists::Sight;
+use crate::lists::text::Can;
 use crate::people::Instance;
 use crate::people::start_over::Sorting;
 use crate::room::Asker;
 use crate::store::{
-	COLLECTIONS , COPIES , DOC_BODY , DOC_CHANGES , DOC_IDS , DOC_INDEX , DOC_META , GONE_EARLY ,
-	TO_DELETE , Tx , WriteTx ,
+	COLLECTIONS , COPIES , DOC_BODY , DOC_IDS , DOC_INDEX , DOC_META , GONE_EARLY , TO_DELETE , Tx ,
+	WriteTx ,
 };
 use crate::wire::{ Access , Call , Failure , Input };
 
@@ -160,7 +164,8 @@ impl Docs {
 			for collection in instance.collections.all() {
 				self.sort_collection( &instance , &collection , at , |meta| {
 					let sealed = meta.sealed.as_ref()?;
-					if !owned.contains( &meta.owner ) {
+					// What is under a list opens for the others who are on it.
+					if meta.list.is_some() || !owned.contains( &meta.owner ) {
 						return None;
 					}
 					let opens = known.contains( &( meta.owner , sealed.key_number ) );
@@ -343,7 +348,8 @@ impl Writer<'_> {
 			release( self.tx , permit )?;
 		}
 		list_due( self.tx , collection , doc , Some( meta ) , None )?;
-		self.tx.delete( DOC_CHANGES , &change_place( collection , meta.change ) )?;
+		let ( bucket , change ) = feed_place( collection , meta );
+		self.tx.delete( bucket , &change )?;
 		let id = id_place( self.instance , collection , &meta.id );
 		if self.tx.get::<Uuid>( DOC_IDS , &id )? == Some( doc ) {
 			self.tx.delete( DOC_IDS , &id )?;
@@ -391,8 +397,14 @@ impl Writer<'_> {
 	/// Finds a doc in the trash.
 	pub fn in_trash( &mut self , collection: &Collection , id: &str ) -> Result<( Uuid , Meta )> {
 		let found = self.look_up( collection , id )?;
-		let found = found.filter( |( _ , meta )| is_own( self.account , meta ) );
-		match found {
+		if let Some( ( _ , meta ) ) = &found
+			&& meta.gone.is_some()
+			&& knows( &self.sight , meta )?
+		{
+			check_right( &self.sight , meta , Can::Change )?;
+		}
+		let known = found.as_ref().map( |( _ , meta )| knows( &self.sight , meta ) ).transpose()?;
+		match found.filter( |_| known == Some( true ) ) {
 			Some( ( _ , meta ) ) if meta.is_gone_for_good() => Err( Failure::gone_for_good().into() ) ,
 			Some( found ) if found.1.gone.is_some() => Ok( found ) ,
 			_ => Err( Failure::not_found( "There is no such doc in the trash." ).into() ) ,
@@ -427,6 +439,7 @@ impl Docs {
 			let reader = Reader::new( tx , &instance , &collection , call );
 			let ( mut items , mut size , mut permits ) = ( Vec::new() , 0 , Permits::default() );
 			let ( mut closed , clock ) = ( 0 , self.clock() );
+			let sight = Sight::new( tx , reach.account );
 			loop {
 				let found = tx.places_back( TO_DELETE , &prefix , before.as_deref() , AT_ONCE )?;
 				let is_end = found.len() < AT_ONCE;
@@ -435,9 +448,7 @@ impl Docs {
 					let meta: Meta = tx
 						.get( DOC_META , &doc_place( collection.id , doc ) )?
 						.context( "the trash has a doc that is not there" )?;
-					if !is_own( reach.account , &meta )
-						|| only.is_some_and( |only| only != meta.id )
-					{
+					if only.is_some_and( |only| only != meta.id ) || !knows( &sight , &meta )? {
 						before = Some( place );
 						continue;
 					}
@@ -503,7 +514,9 @@ impl Docs {
 				let meta: Option<Meta> =
 					writer.tx.get( DOC_META , &doc_place( collection.id , doc ) )?;
 				let meta = meta.context( "the trash has a doc that is not there" )?;
-				if is_own( reach.account , &meta ) {
+				if super::rights( &writer.sight , &meta )?
+					.is_some_and( |own| own.can == Can::Change )
+				{
 					if purged > 0 && clock.is_over() {
 						return Ok( Json::object( [
 							( "purged" , purged.into() ) ,

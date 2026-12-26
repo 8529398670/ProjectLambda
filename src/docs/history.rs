@@ -15,6 +15,7 @@ use crate::actions::{ self , Action , Kept , Moment , Note , Numbered , Origin ,
 use crate::attached;
 use crate::encryption::Uuid;
 use crate::json::Json;
+use crate::lists::Sight;
 use crate::people::Instance;
 use crate::store::{ DOC_META , Tx };
 use crate::wire::{ Access , Call , Failure , Input , Reach };
@@ -184,8 +185,8 @@ impl Docs {
 				let id = super::check_id( "id" , input.text( "id" )? )?;
 				let doc = find( tx , &instance , collection.id , id )?;
 				let mut all = Vec::new();
-				if let Some( ( doc , _ ) ) =
-					doc.filter( |( _ , meta )| super::is_own( reach.account , meta ) )
+				if let Some( ( doc , meta ) ) = doc
+					&& super::knows( &Sight::new( tx , reach.account ) , &meta )?
 				{
 					for id in actions::of_doc( tx , collection.id , doc )? {
 						all.extend( actions::find( tx , id )?.map( |action| ( id , action ) ) );

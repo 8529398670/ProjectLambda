@@ -1,0 +1,181 @@
+//! What is saved of each list.
+
+use std::collections::BTreeSet;
+
+use anyhow::{ Context as _ , Result };
+use jiff::Timestamp;
+use serde::{ Deserialize , Serialize };
+
+use super::text::{ Kind , List , Who };
+use crate::encryption::Uuid;
+use crate::json::Json;
+use crate::store::{ LIST_HEADS , LIST_KEYS , LIST_OLDER , LISTS , LISTS_OF , Tx };
+
+/// What the host knows of a list besides its texts.
+#[ derive( Clone , Debug , Serialize , Deserialize ) ]
+pub( crate ) struct Head {
+	/// That of the newest version.
+	pub number: u64 ,
+	/// Only a group has one. It is a record like the names of people.
+	#[ serde( default ) ]
+	pub name: Option<String> ,
+	/// Since when somebody is off the list who had its secret.
+	#[ serde( default ) ]
+	pub due: Option<Timestamp> ,
+	/// When the next right on it ends.
+	#[ serde( default ) ]
+	pub next_end: Option<Timestamp> ,
+}
+
+/// One version, as it was signed.
+#[ derive( Clone , Debug , Serialize , Deserialize ) ]
+pub( super ) struct Version {
+	pub text: String ,
+	/// In Base64url.
+	pub signature: String ,
+	/// The account that signed it, and with which of its keys.
+	pub by: Uuid ,
+	pub key_number: u64 ,
+}
+
+/// The secret of a list, sealed for one member.
+#[ derive( Clone , Debug , Serialize , Deserialize ) ]
+pub( super ) struct SealedSecret {
+	/// Which secret of the list it is.
+	pub secret: u64 ,
+	/// Which key of the account it is sealed to, or which secret of the group.
+	pub number: u64 ,
+	/// In Base64url.
+	pub key: String ,
+}
+
+/// That an account gets to a list, by itself or through a group.
+#[ derive( Clone , Copy , Debug , PartialEq , Eq , Serialize , Deserialize ) ]
+pub( super ) struct Reaches {
+	/// Counts up with everybody who comes to a list, so a browser finds those that are new.
+	pub at: u64 ,
+	/// Whether the secret is sealed for it already.
+	pub opens: bool ,
+}
+
+impl Who {
+	pub( super ) fn id( self ) -> Uuid {
+		match self {
+			Self::Account( id ) | Self::Group( id ) => id ,
+		}
+	}
+}
+
+pub( super ) fn pair( one: Uuid , other: Uuid ) -> Vec<u8> {
+	[ one.as_bytes() , other.as_bytes() ].concat()
+}
+
+pub( super ) fn version_place( list: Uuid , number: u64 ) -> Vec<u8> {
+	[ list.as_bytes() , &number.to_be_bytes()[ .. ] ].concat()
+}
+
+/// The newest version of a list, with what else is known of it.
+pub( crate ) fn find( tx: &Tx , id: Uuid ) -> Result<Option<( Head , List )>> {
+	Ok( newest( tx , id )?.map( |( head , list , _ )| ( head , list ) ) )
+}
+
+pub( super ) fn newest( tx: &Tx , id: Uuid ) -> Result<Option<( Head , List , Version )>> {
+	let Some( head ) = tx.get::<Head>( LIST_HEADS , id.as_bytes() )? else { return Ok( None ) };
+	let version = tx.get::<Version>( LISTS , &version_place( id , head.number ) )?;
+	let version = version.context( "a list has no text" )?;
+	let list = List::read( &version.text )
+		.map_err( |wrong| anyhow::anyhow!( "a list that was saved: {wrong:?}" ) )?;
+	Ok( Some( ( head , list , version ) ) )
+}
+
+/// Whether the secret of a list is sealed for an account, or for a group whose secret is.
+pub( super ) fn opens( tx: &Tx , list: &List , account: Uuid ) -> Result<bool> {
+	let has = |list: Uuid , member: Uuid| {
+		Ok::<_ , anyhow::Error>( tx.get::<SealedSecret>( LIST_KEYS , &pair( list , member ) )?.is_some() )
+	};
+	if has( list.id , account )? {
+		return Ok( true );
+	}
+	for member in &list.members {
+		if let Some( Who::Group( group ) ) = member.who()
+			&& has( list.id , group )?
+			&& has( group , account )?
+		{
+			return Ok( true );
+		}
+	}
+	Ok( false )
+}
+
+/// All that a browser of an account needs of a list to check it and to open its docs. The versions
+/// are those after `after`. There is nothing if the account does not get to the list, or to one
+/// that this group is on.
+pub( crate ) fn read( tx: &Tx , account: Uuid , id: Uuid , after: u64 ) -> Result<Option<Json>> {
+	let Some( ( head , list ) ) = find( tx , id )? else { return Ok( None ) };
+	let gets_to = |list: Uuid| {
+		Ok::<_ , anyhow::Error>( tx.get::<Reaches>( LISTS_OF , &pair( account , list ) )?.is_some() )
+	};
+	let mut is_seen = gets_to( id )?;
+	if !is_seen && list.kind == Kind::Group {
+		for place in tx.places( LISTS_OF , id.as_bytes() , None , usize::MAX )? {
+			is_seen |= gets_to( Uuid::from_slice( &place[ 16.. ] )? )?;
+		}
+	}
+	if !is_seen {
+		return Ok( None );
+	}
+	let place = version_place( id , after );
+	let versions = tx.list::<Version>( LISTS , id.as_bytes() , Some( &place ) , usize::MAX )?;
+	let versions = versions.into_iter().map( |( _ , one )| {
+		Json::object( [
+			( "text" , one.text.into() ) ,
+			( "signature" , one.signature.into() ) ,
+			( "by" , one.by.into() ) ,
+			( "key_number" , one.key_number.into() ) ,
+		] )
+	} );
+	let versions = Json::List( versions.collect() );
+	let mut keys = Vec::new();
+	for member in list.members.iter().filter_map( super::text::Member::who ) {
+		if member != Who::Account( account ) && !matches!( member , Who::Group( _ ) ) {
+			continue;
+		}
+		if let Some( sealed ) = tx.get::<SealedSecret>( LIST_KEYS , &pair( id , member.id() ) )? {
+			keys.push( Json::object( [
+				( "member" , member.id().into() ) ,
+				( "secret" , sealed.secret.into() ) ,
+				( "number" , sealed.number.into() ) ,
+				( "key" , sealed.key.into() ) ,
+			] ) );
+		}
+	}
+	let older = tx.list::<String>( LIST_OLDER , id.as_bytes() , None , usize::MAX )?;
+	let older = older.into_iter().map( |( place , key )| {
+		let number = u64::from_be_bytes( place[ 16.. ].try_into()? );
+		Ok( Json::object( [ ( "secret" , number.into() ) , ( "key" , key.into() ) ] ) )
+	} );
+	Ok( Some( Json::object( [
+		( "id" , id.into() ) ,
+		( "name" , head.name.into() ) ,
+		( "due" , head.due.into() ) ,
+		( "versions" , versions ) ,
+		( "keys" , Json::List( keys ) ) ,
+		( "older" , Json::List( older.collect::<Result<_>>()? ) ) ,
+	] ) ) )
+}
+
+/// The accounts that get to a list now, by themselves or through a group.
+pub( crate ) fn accounts_in( tx: &Tx , id: Uuid ) -> Result<BTreeSet<Uuid>> {
+	let Some( ( _ , list ) ) = find( tx , id )? else { return Ok( BTreeSet::new() ) };
+	let mut all: BTreeSet<_> = list.accounts().collect();
+	for group in list.groups() {
+		all.extend( find( tx , group )?.iter().flat_map( |( _ , group )| group.accounts() ) );
+	}
+	let mut found = BTreeSet::new();
+	for account in all {
+		if tx.get::<Reaches>( LISTS_OF , &pair( account , id ) )?.is_some() {
+			found.insert( account );
+		}
+	}
+	Ok( found )
+}

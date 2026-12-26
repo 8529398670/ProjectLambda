@@ -312,7 +312,7 @@ fn known_subkeys() {
 		let made = subkey( &key( line , "parent" ) , text( line , "label" ) , of );
 		assert!( made == key( line , "key" ) , "{line}" );
 	}
-	assert_eq!( lines( &known , "subkeys" ).len() , 16 );
+	assert_eq!( lines( &known , "subkeys" ).len() , 20 );
 
 	// The two that the host makes itself.
 	let host = HostKeys::new( key( &known , "secret_key" ) );
@@ -372,7 +372,7 @@ fn known_sealed_values() {
 			_ => {}
 		}
 	}
-	assert_eq!( labels.len() , 19 );
+	assert_eq!( labels.len() , 21 );
 }
 
 #[ test ]
@@ -395,7 +395,7 @@ fn known_boxes() {
 		);
 		assert_eq!( open_box( &pair , label , &fields , &sealed ).unwrap() , value , "{label}" );
 	}
-	assert_eq!( lines( &known , "boxes" ).len() , 6 );
+	assert_eq!( lines( &known , "boxes" ).len() , 7 );
 }
 
 #[ test ]
@@ -443,6 +443,10 @@ fn known_signatures() {
 			"person.voucher" => {
 				Statement::person_voucher( uuid( &fields[ 0 ] ) , &bytes( 1 ).try_into().unwrap() )
 			}
+			"person.public" => Statement::person_public( fields[ 0 ].as_str().unwrap() ) ,
+			"person.known" => {
+				Statement::person_known( uuid( &fields[ 0 ] ) , &bytes( 1 ).try_into().unwrap() )
+			}
 			// It is about the sealed value of a link, which is one of the known ones.
 			"person.restore" => {
 				let is_link = |line: &&serde_json::Value| line[ "label" ] == "person.link";
@@ -477,6 +481,42 @@ fn known_signatures() {
 				key_number: fields[ 6 ].as_u64().unwrap() ,
 				note: b"note" ,
 			} ) ,
+			"doc.shared" => Statement::doc_shared(
+				&DocChange {
+					instance: uuid( &fields[ 0 ] ) ,
+					collection: uuid( &fields[ 1 ] ) ,
+					doc: uuid( &fields[ 2 ] ) ,
+					account: uuid( &fields[ 3 ] ) ,
+					revision: fields[ 7 ].as_u64().unwrap() ,
+					deleted: fields[ 8 ].as_bool().unwrap() ,
+					action: uuid( &fields[ 9 ] ) ,
+					key_number: fields[ 10 ].as_u64().unwrap() ,
+					key: &bytes( 11 ) ,
+					body: &bytes( 12 ) ,
+					files_keys: &bytes( 13 ) ,
+					id: fields[ 14 ].as_str().unwrap() ,
+				} ,
+				UnderList {
+					list: uuid( &fields[ 4 ] ) ,
+					number: fields[ 5 ].as_u64().unwrap() ,
+					secret: fields[ 6 ].as_u64().unwrap() ,
+				} ,
+			) ,
+			"doc.shared-undo" => Statement::doc_shared_undo(
+				&DocNote {
+					instance: uuid( &fields[ 0 ] ) ,
+					collection: uuid( &fields[ 1 ] ) ,
+					doc: uuid( &fields[ 2 ] ) ,
+					account: uuid( &fields[ 3 ] ) ,
+					revision: fields[ 4 ].as_u64().unwrap() ,
+					action: uuid( &fields[ 5 ] ) ,
+					key_number: fields[ 6 ].as_u64().unwrap() ,
+					note: b"note" ,
+				} ,
+				uuid( &fields[ 8 ] ) ,
+				fields[ 9 ].as_u64().unwrap() ,
+			) ,
+			"list.text" => Statement::list_text( fields[ 0 ].as_str().unwrap() ) ,
 			"collection.mode" => {
 				let number = fields[ 2 ].as_u64().unwrap();
 				Statement::collection_mode(
@@ -507,7 +547,7 @@ fn known_signatures() {
 		assert_eq!( signer.public().check( &statement , &signature ) , Ok( () ) );
 		labels.insert( label );
 	}
-	assert_eq!( labels.len() , 13 );
+	assert_eq!( labels.len() , 18 );
 }
 
 #[ test ]

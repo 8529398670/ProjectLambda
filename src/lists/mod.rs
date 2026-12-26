@@ -1,0 +1,33 @@
+//! Lists say who may do what with the docs that are under them. A group is a list with a name, and
+//! a doc that is shared by itself has a list of its own. The host keeps their texts, which people
+//! sign, and their secrets, which it cannot open.
+
+mod feed;
+mod save;
+mod sight;
+mod store;
+pub mod text;
+
+pub( crate ) use feed::{ Lost , Position , lose_doc , of_account , thin_lost };
+pub( crate ) use save::{ Change , end_over , forget_account , has_over };
+pub( crate ) use sight::Sight;
+pub( crate ) use store::{ accounts_in , find , read };
+
+use serde::{ Deserialize , Serialize };
+
+use crate::encryption::{ UnderList , Uuid };
+
+/// Which list a doc is under: the version that gave the right for its last change, and which of the
+/// list's secrets its key is sealed with.
+#[ derive( Clone , Copy , Debug , PartialEq , Eq , Serialize , Deserialize ) ]
+pub struct Under {
+	pub list: Uuid ,
+	pub number: u64 ,
+	pub secret: u64 ,
+}
+
+impl From<Under> for UnderList {
+	fn from( Under { list , number , secret }: Under ) -> Self {
+		Self { list , number , secret }
+	}
+}

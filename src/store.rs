@@ -58,6 +58,10 @@ pub const PERSON_KEYS: Bucket = Bucket( "person_keys" );
 pub const PERSON_RECOVERY: Bucket = Bucket( "person_recovery" );
 /// The public key that these are sealed to, by the number of the owner key.
 pub const OWNER_RECOVERY: Bucket = Bucket( "owner_recovery" );
+/// What each person says about their key to others, by the person and the number of the key.
+pub const PERSON_PUBLIC: Bucket = Bucket( "person_public" );
+/// Who knows somebody by the first of these, by the person and the account that says so.
+pub const KNOWN_PEOPLE: Bucket = Bucket( "known_people" );
 /// How each person came, and who says that their keys are theirs.
 pub const VOUCHERS: Bucket = Bucket( "vouchers" );
 pub const INVITES: Bucket = Bucket( "invites" );
@@ -134,6 +138,23 @@ pub const IMPORTED: Bucket = Bucket( "imported" );
 /// What removed accounts owned, by the account.
 pub const HANDING_OVER: Bucket = Bucket( "handing_over" );
 
+/// Every version of each list, by the list and its number.
+pub const LISTS: Bucket = Bucket( "lists" );
+/// What the host knows of each list besides that.
+pub const LIST_HEADS: Bucket = Bucket( "list_heads" );
+/// The newest secret of a list, sealed for each member, by the list and the member.
+pub const LIST_KEYS: Bucket = Bucket( "list_keys" );
+/// The secrets before, each sealed with the next one, by the list and the number.
+pub const LIST_OLDER: Bucket = Bucket( "list_older" );
+/// Finds the lists that an account gets to, or that a group is on.
+pub const LISTS_OF: Bucket = Bucket( "lists_of" );
+/// What `DOC_CHANGES` is for docs under a list, by the list, the collection and the number.
+pub const LIST_CHANGES: Bucket = Bucket( "list_changes" );
+/// How often somebody came to a list.
+pub const LIST_NUMBERS: Bucket = Bucket( "list_numbers" );
+/// What accounts can no longer read, by the account, the collection and the number of the change.
+pub const LOST: Bucket = Bucket( "lost" );
+
 // The buckets of the logs.
 pub const LINES: Bucket = Bucket( "lines" );
 /// How much each page and lambda wrote on each day.
@@ -179,7 +200,7 @@ pub const IMPORTS: Bucket = Bucket( "imports" );
 pub const PORTAL: Bucket = Bucket( "portal" );
 
 /// Every bucket of host.db.
-pub const HOST_BUCKETS: [ Bucket; 46 + cfg!( feature = "portal" ) as usize ] = [
+pub const HOST_BUCKETS: [ Bucket; 48 + cfg!( feature = "portal" ) as usize ] = [
 	PEOPLE ,
 	ACCOUNTS ,
 	INSTANCES ,
@@ -200,6 +221,8 @@ pub const HOST_BUCKETS: [ Bucket; 46 + cfg!( feature = "portal" ) as usize ] = [
 	PERSON_KEYS ,
 	PERSON_RECOVERY ,
 	OWNER_RECOVERY ,
+	PERSON_PUBLIC ,
+	KNOWN_PEOPLE ,
 	VOUCHERS ,
 	INVITES ,
 	GONE_ACCOUNTS ,
@@ -230,7 +253,7 @@ pub const HOST_BUCKETS: [ Bucket; 46 + cfg!( feature = "portal" ) as usize ] = [
 	PORTAL ,
 ];
 /// Every bucket of an instance's database. The values in `BODIES` are no records.
-pub const INSTANCE_BUCKETS: [ Bucket; 27 ] = [
+pub const INSTANCE_BUCKETS: [ Bucket; 35 ] = [
 	COLLECTIONS ,
 	DOC_META ,
 	DOC_BODY ,
@@ -258,6 +281,14 @@ pub const INSTANCE_BUCKETS: [ Bucket; 27 ] = [
 	GONE_EARLY ,
 	IMPORTED ,
 	HANDING_OVER ,
+	LISTS ,
+	LIST_HEADS ,
+	LIST_KEYS ,
+	LIST_OLDER ,
+	LISTS_OF ,
+	LIST_CHANGES ,
+	LIST_NUMBERS ,
+	LOST ,
 ];
 
 const LOG_BUCKETS: [ Bucket; 2 ] = [ LINES , LOG_SIZES ];

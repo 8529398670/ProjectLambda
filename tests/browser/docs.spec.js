@@ -59,9 +59,9 @@ test( "the browser keeps a copy that nobody else can read" , async ( { owner } )
 	await list( frame );
 	const keptAt = () => owner.evaluate( async () => {
 		const { id } = Page.current.collections.find( ( { name } ) => name === "cards" );
-		return ( await Store.read( `${id} ${Page.current.me.id}` ) )?.head.position ?? 0;
+		return ( await Store.read( `${id} ${Page.current.me.id}` ) )?.head.position ?? "";
 	} );
-	await expect.poll( keptAt ).toBeGreaterThan( 0 );
+	await expect.poll( keptAt ).not.toBe( "" );
 	const isClear = await owner.evaluate( async () => {
 		let values;
 		await Store.change( ( records ) => { values = records.getAll(); } );
@@ -73,7 +73,7 @@ test( "the browser keeps a copy that nobody else can read" , async ( { owner } )
 	const calls = await callsOf( owner );
 	frame = await openTest( owner );
 	expect( await list( frame ) ).toBeGreaterThan( 0 );
-	expect( calls.find( ( { verb } ) => verb === "docs.changes" ).input.after ).toBeGreaterThan( 0 );
+	expect( calls.find( ( { verb } ) => verb === "docs.changes" ).input.after ).not.toBe( "" );
 	expect( await get( frame , id ) ).toEqual( { title: "Copied milk" } );
 
 	// It goes with the session.
@@ -211,7 +211,7 @@ test( "an old doc, an old key and a late answer" , async ( { page , fresh } ) =>
 			return copy;
 		};
 		const make = ( copy , before , data ) => copy.seal( before , "card" , data , false , { action_id: newId() } , null ).then( ( { item } ) => item );
-		const answer = ( items , last , permits = {} ) => ( { items , last , newest: last , more: false , permits } );
+		const answer = ( items , last , permits = {} ) => ( { items , lost: [] , lists: [] , next: String( last ) , more: false , permits } );
 		const take = ( copy , given , asked ) => copy.take( given , asked ?? ++Copy.clock , false ).then( () => copy.dataOf( copy.find( "card" ) ).t , ( { code } ) => code );
 		// permit gives a lambda's change of a doc, and the permit for it.
 		const permit = async ( copy , before , number , from , wrap , ofLambda ) => {
@@ -333,9 +333,9 @@ test( "an old doc, an old key and a late answer" , async ( { page , fresh } ) =>
 	expect( found.race ).toEqual( [ "bad_doc" , "mine" ] );
 	expect( [ found.list , found.others ] ).toEqual( [ true , true ] );
 	expect( found.gap ).toEqual( [ "lambda" , "bad_doc" ] );
-	expect( found.kept ).toEqual( [ 2 , [ "card" , "more" ] ] );
+	expect( found.kept ).toEqual( [ "2" , [ "card" , "more" ] ] );
 	expect( found.late ).toBe( "mine" );
-	expect( found.again ).toEqual( [ 1 , true , "bad_doc" , "second" ] );
+	expect( found.again ).toEqual( [ "1" , true , "bad_doc" , "second" ] );
 } );
 
 test( "each change gives a doc a new key" , async ( { owner } ) => {

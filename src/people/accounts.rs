@@ -1,5 +1,7 @@
 //! Who a person is in an instance, and what they can be given there.
 
+use std::collections::HashMap;
+
 use anyhow::{ Context as _ , Result };
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
@@ -202,6 +204,29 @@ impl People {
 			self.database.view( |tx| tx.get( ACCOUNTS , account.as_bytes() ) )?;
 		let public = found.and_then( |account| account.public );
 		public.map( |public| AccountKeys::read( &public.text ) ).transpose()
+	}
+
+	/// Gives the numbers of the newest keys of those accounts that are in an instance.
+	///
+	/// # Errors
+	///
+	/// Those of the disk.
+	pub( crate ) fn keys_in(
+		&self ,
+		instance: Uuid ,
+		accounts: &[ Uuid ] ,
+	) -> Result<HashMap<Uuid , Option<u64>>> {
+		self.database.view( |tx| {
+			let mut found = HashMap::new();
+			for id in accounts {
+				let account: Option<Account> = tx.get( ACCOUNTS , id.as_bytes() )?;
+				if let Some( account ) = account.filter( |one| one.instance == instance ) {
+					let keys = account.public.map( |public| AccountKeys::read( &public.text ) );
+					found.insert( *id , keys.transpose()?.map( |keys| keys.number ) );
+				}
+			}
+			Ok( found )
+		} )
 	}
 
 	/// Answers `people.me` for the account that a key acts for.

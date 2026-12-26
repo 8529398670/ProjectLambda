@@ -27,8 +27,8 @@ use crate::people::{ self , People , end_invites };
 use crate::runner::ProcessRunner;
 use crate::store::{
 	ACCOUNT_KEYS , ACCOUNT_PUBLIC , ACCOUNTS , APP_KEYS , Bucket , Database , GONE_ACCOUNTS , HOST_FILE ,
-	IMAGES , LINKS , PASSKEYS , PASSWORDS , PEOPLE , PERSON_HOLDERS , PERSON_KEYS , PERSON_LISTS ,
-	PERSON_RECOVERY , SECONDS , SESSIONS , VOUCHERS ,
+	IMAGES , KNOWN_PEOPLE , LINKS , PASSKEYS , PASSWORDS , PEOPLE , PERSON_HOLDERS , PERSON_KEYS ,
+	PERSON_LISTS , PERSON_PUBLIC , PERSON_RECOVERY , SECONDS , SESSIONS , VOUCHERS ,
 };
 use crate::wire::Limits;
 
@@ -235,8 +235,10 @@ fn take_records( host: &Database , records: &Records ) -> Result<()> {
 				people.contains( person )
 					&& place.get( ..16 ).is_some_and( |account| own.contains( account ) )
 			} ) ,
-			PERSON_LISTS | PERSON_HOLDERS | PERSON_RECOVERY | VOUCHERS | SECONDS | PASSWORDS
-			| PASSKEYS => place.get( ..16 ).is_some_and( |person| people.contains( person ) ) ,
+			PERSON_LISTS | PERSON_HOLDERS | PERSON_RECOVERY | PERSON_PUBLIC | KNOWN_PEOPLE
+			| VOUCHERS | SECONDS | PASSWORDS | PASSKEYS => {
+				place.get( ..16 ).is_some_and( |person| people.contains( person ) )
+			}
 			_ => true ,
 		};
 		for bucket in ACCESS {

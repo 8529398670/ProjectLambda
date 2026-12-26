@@ -11,6 +11,7 @@ use serde::{ Deserialize , Serialize };
 use super::Direction;
 use crate::docs::release;
 use crate::encryption::Uuid;
+use crate::lists::Under;
 use crate::store::{
 	ACTION_NOTES , ACTION_NUMBERS , ACTION_PARTS , ACTION_STACKS , ACTIONS , ACTIONS_BY ,
 	ACTIONS_OF_DOC , Bucket , Tx , WriteTx ,
@@ -188,7 +189,7 @@ pub enum Kept {
 	Call( LambdaCall ) ,
 }
 
-/// The note about an end-to-end doc. Only its account can open it.
+/// The note about an end-to-end doc. Only those who can open the doc can open it.
 #[ derive( Clone , Debug , Serialize , Deserialize ) ]
 pub struct SealedNote {
 	/// The doc's key after the change, wrapped as in the doc. All of these are in Base64url.
@@ -198,6 +199,9 @@ pub struct SealedNote {
 	pub signature: String ,
 	/// The permit of the call that made the change, if that was a lambda.
 	pub permit: Option<Uuid> ,
+	/// The list that the doc was under then, and the account that made the change.
+	#[ serde( default , skip_serializing_if = "Option::is_none" ) ]
+	pub list: Option<( Under , Uuid )> ,
 }
 
 #[ derive( Clone , Debug , PartialEq , Eq , Serialize , Deserialize ) ]

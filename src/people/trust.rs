@@ -1,0 +1,162 @@
+//! What lets a browser find out whose key it is: the public keys of an account, how they follow
+//! from the first ones, and who vouches for those. The host only passes it on.
+
+use std::collections::HashSet;
+
+use anyhow::Result;
+use base64::Engine as _;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use serde::{ Deserialize , Serialize };
+
+use super::joining::read_uuid;
+use super::leaving::{ Gone , any_account };
+use super::sessions::still_signed_in;
+use super::{ Account , People , SignedText , read_person };
+use crate::encryption::{ Statement , Uuid };
+use crate::json::Json;
+use crate::owner::{ self , AccountKeys };
+use crate::store::{ ACCOUNT_PUBLIC , ACCOUNTS , GONE_ACCOUNTS , KNOWN_PEOPLE , Tx };
+use crate::wire::{ Call , Failure , Input };
+
+/// How many accounts are looked up at once.
+const MOST: usize = 1000;
+
+/// That an account knows somebody by the first text about their key.
+#[ derive( Clone , Debug , Serialize , Deserialize ) ]
+pub( super ) struct Known {
+	/// The number of the key that signed it.
+	number: u64 ,
+	hash: String ,
+	signature: String ,
+}
+
+/// Whoever has an account in an instance, or had one.
+fn people_in( tx: &Tx , instance: Uuid ) -> Result<HashSet<Uuid>> {
+	let there = tx.all::<Account>( ACCOUNTS )?.into_iter().map( |( _ , account )| account );
+	let gone = tx.all::<Gone>( GONE_ACCOUNTS )?.into_iter().map( |( _ , gone )| gone.account );
+	let all = there.chain( gone ).filter( |account| account.instance == instance );
+	Ok( all.map( |account| account.person ).collect() )
+}
+
+impl People {
+	/// Gives all that says whose accounts these are. One that the caller has nothing to do with is
+	/// left out, as is one that is not there.
+	pub( super ) fn show_keys( &self , call: &Call , input: &Input ) -> Result<Json> {
+		let wrong = || Failure::bad_input( "accounts" , "Give up to 1,000 UUIDs of accounts." );
+		let accounts = input.optional_texts( "accounts" )?.ok_or_else( wrong )?;
+		if accounts.len() > MOST {
+			return Err( wrong().into() );
+		}
+		let accounts = accounts.iter().map( |id| id.parse().map_err( |_| wrong() ) );
+		let accounts = accounts.collect::<Result<Vec<Uuid> , _>>()?;
+		let instance = call.reach()?.instance;
+		self.database.view( |tx| {
+			let near = people_in( tx , instance )?;
+			let is_near = |person: Uuid| {
+				Ok::<_ , anyhow::Error>( near.contains( &person ) || read_person( tx , person )?.owner )
+			};
+			let mut items = Vec::new();
+			for id in accounts {
+				let Some( account ) = any_account( tx , id )? else { continue };
+				if !is_near( account.person )? {
+					continue;
+				}
+				let person = read_person( tx , account.person )?;
+				let keys =
+					tx.list::<SignedText>( ACCOUNT_PUBLIC , id.as_bytes() , None , usize::MAX )?;
+				let keys = keys.into_iter().map( |( _ , one )| {
+					Json::object( [
+						( "text" , one.text.into() ) ,
+						( "signature" , one.signature.into() ) ,
+					] )
+				} );
+				let mut known = Vec::new();
+				for ( place , one ) in tx.list::<Known>(
+					KNOWN_PEOPLE ,
+					account.person.as_bytes() ,
+					None ,
+					usize::MAX ,
+				)? {
+					let by = Uuid::from_slice( &place[ 16.. ] )?;
+					let Some( from ) = any_account( tx , by )? else { continue };
+					if is_near( from.person )? {
+						known.push( Json::object( [
+							( "account" , by.into() ) ,
+							( "number" , one.number.into() ) ,
+							( "hash" , one.hash.into() ) ,
+							( "signature" , one.signature.into() ) ,
+						] ) );
+					}
+				}
+				items.push( Json::object( [
+					( "account" , id.into() ) ,
+					( "person" , account.person.into() ) ,
+					( "is_owner" , person.owner.into() ) ,
+					( "keys" , Json::List( keys.collect() ) ) ,
+					( "texts" , owner::texts_of( tx , person.whose( account.person ) )? ) ,
+					( "known" , Json::List( known ) ) ,
+				] ) );
+			}
+			Ok( Json::object( [ ( "items" , Json::List( items ) ) ] ) )
+		} )
+	}
+
+	/// Saves that one of the caller's accounts knows somebody by the first text about their key.
+	pub( super ) fn trust( &self , call: &Call , input: &Input ) -> Result<()> {
+		let signed_in = call.signed_in()?;
+		let ( person , account ) = ( read_uuid( input , "person" )? , read_uuid( input , "account" )? );
+		let missing = || Failure::bad_input( "number" , "number is missing." );
+		let number = input.optional_number( "number" )?.ok_or_else( missing )?;
+		let signature = input.text( "signature" )?.to_owned();
+		let unknown = || Failure::not_found( "There is nobody like that." );
+		self.database.update( |tx| {
+			still_signed_in( tx , signed_in.session )?;
+			let own: Option<Account> = tx.get( ACCOUNTS , account.as_bytes() )?;
+			let own = own.filter( |own| own.person == signed_in.person ).ok_or_else( unknown )?;
+			if !people_in( tx , own.instance )?.contains( &person ) {
+				return Err( unknown().into() );
+			}
+			let hash = owner::first_text_hash( tx , person )?.ok_or_else( unknown )?;
+			if input.text( "hash" )? != hash {
+				return Err( Failure::list_changed().into() );
+			}
+			let raw = <[ u8; 32 ]>::try_from( URL_SAFE_NO_PAD.decode( &hash )? )
+				.map_err( |_| anyhow::anyhow!( "a hash has another size" ) )?;
+			let public: Option<SignedText> =
+				tx.get( ACCOUNT_PUBLIC , &owner::place_of( account , number ) )?;
+			AccountKeys::read( &public.ok_or_else( unknown )?.text )?
+				.sign
+				.check(
+					&Statement::person_known( person , &raw ) ,
+					&URL_SAFE_NO_PAD
+						.decode( &signature )
+						.map_err( |_| Failure::bad_signature() )? ,
+				)
+				.map_err( |_| Failure::bad_signature() )?;
+			let place = place( person , account );
+			tx.put( KNOWN_PEOPLE , &place , &Known { number , hash , signature } )
+		} )
+	}
+
+	/// Saves the text about the caller's newest key, for everybody else to follow.
+	pub( super ) fn publish_person( &self , call: &Call , input: &Input ) -> Result<()> {
+		let signed_in = call.signed_in()?;
+		self.database.update( |tx| {
+			still_signed_in( tx , signed_in.session )?;
+			if read_person( tx , signed_in.person )?.owner {
+				return Err( Failure::not_allowed( "The owner has other texts." ).into() );
+			}
+			owner::save_text( tx , signed_in.person , input )
+		} )
+	}
+}
+
+fn place( person: Uuid , account: Uuid ) -> Vec<u8> {
+	[ person.as_bytes() , account.as_bytes() ].concat()
+}
+
+/// Whether an account does not vouch yet for somebody who has said what their key is.
+pub( super ) fn is_missing( tx: &Tx , person: Uuid , account: Uuid ) -> Result<bool> {
+	Ok( owner::first_text_hash( tx , person )?.is_some()
+		&& tx.get::<Known>( KNOWN_PEOPLE , &place( person , account ) )?.is_none() )
+}

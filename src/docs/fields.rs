@@ -7,6 +7,7 @@ use super::DEEPEST;
 use super::paths::{ Path , check_apart };
 use crate::actions::How;
 use crate::json::{ Json , Object , add , is_held };
+use crate::lists::text::Can;
 use crate::wire::{ Failure , Input };
 
 /// The verbs that change one doc.
@@ -44,6 +45,15 @@ pub( super ) struct Changed {
 }
 
 impl What {
+	/// What somebody has to be allowed for it.
+	pub fn needs( &self ) -> Can {
+		if matches!( self , Self::Create( _ ) | Self::AddToList { .. } ) {
+			Can::Add
+		} else {
+			Can::Change
+		}
+	}
+
 	/// Reads what one of `CHANGES` is to do.
 	pub fn read( verb: &str , input: &Input ) -> Result<Self , Failure> {
 		Ok( match verb {

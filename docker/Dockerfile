@@ -4,6 +4,9 @@ FROM rust:1.99-alpine3.24 AS code
 WORKDIR /build
 COPY . .
 ARG COMMIT=unknown
+# How many processors a build uses. The machine also runs other programs, so a build goes slowly
+# and after them.
+ARG JOBS=2
 
 FROM code AS build
 # Without it, the program runs in any folder: scripts/restore-test.sh.
@@ -15,7 +18,7 @@ ARG FEATURES=container
 RUN --mount=type=cache,id=projectlambda-cargo,target=/usr/local/cargo/registry,sharing=locked \
     --mount=type=cache,id=projectlambda-target,target=/build/target,sharing=locked \
     cargo clean --release --locked --package projectlambda --package link \
- && HOST_COMMIT="$COMMIT" cargo build --release --locked --features "$FEATURES" \
+ && HOST_COMMIT="$COMMIT" nice -n 19 cargo build --jobs "$JOBS" --release --locked --features "$FEATURES" \
  && cp target/release/host /host
 
 FROM scratch AS program
@@ -29,7 +32,7 @@ COPY --from=test-files . tests/
 RUN --mount=type=cache,id=projectlambda-tests-cargo,target=/usr/local/cargo/registry,sharing=locked \
     --mount=type=cache,id=projectlambda-tests-target,target=/build/target,sharing=locked \
     cargo clean --locked --package projectlambda --package link \
- && HOST_COMMIT="$COMMIT" cargo test --locked --lib --no-run \
+ && HOST_COMMIT="$COMMIT" nice -n 19 cargo test --jobs "$JOBS" --locked --lib --no-run \
  && cp "$( find target/debug/deps -name 'projectlambda-*' -type f -perm -u+x )" /host-tests
 
 FROM alpine:3.24 AS tests

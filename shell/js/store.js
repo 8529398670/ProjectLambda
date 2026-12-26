@@ -26,17 +26,17 @@ const Store = {
 	// already is only written if it is gone, because another tab signed in again. Another tab
 	// can also have saved a newer one, which stays. Nothing goes away again, because what is
 	// kept is also how this browser knows an old doc that the host gives as a new one.
-	// `isBack` says that the host's changes count from the start again.
-	async write( collection , head , docs , isBack ) {
+	async write( collection , head , docs ) {
 		try {
 			return await navigator.locks.request( this.NAME , async () => {
 				// It may have been signed out since.
 				const lock = ( await Device.read() )?.lock;
 				if ( !lock ) return false;
 				const old = await this.one( lock , [ collection , "" ] );
-				const names = [ "position" , "mode_number" , "mode_sure" ];
+				const names = [ "mode_number" , "mode_sure" ];
 				const next = Object.fromEntries( names.map( ( name ) => [ name , Math.max( head[ name ] , old?.[ name ] ?? 0 ) ] ) );
-				if ( isBack ) next.position = head.position;
+				// If another tab got further, its docs are here too, and a few come twice.
+				next.position = head.position;
 				let places;
 				await this.change( ( records ) => { places = records.getAllKeys( this.all( collection ) ); } );
 				const there = new Set( old ? places.result.map( ( [ , doc ] ) => doc ) : [] );
@@ -55,6 +55,32 @@ const Store = {
 		} catch ( error ) {
 			this.tell( error );
 			return false;
+		}
+	},
+
+	// kept gives one thing that this browser remembers besides docs, such as a person whom it has
+	// seen, or null.
+	async kept( kind , id ) {
+		try {
+			const lock = ( await Device.read() )?.lock;
+			return lock ? await this.one( lock , [ kind , id ] ) : null;
+		} catch ( error ) {
+			this.tell( error );
+			return null;
+		}
+	},
+
+	// keep remembers something like that. Nobody waits for it.
+	async keep( kind , id , value ) {
+		try {
+			await navigator.locks.request( this.NAME , async () => {
+				const lock = ( await Device.read() )?.lock;
+				if ( !lock ) return;
+				const sealed = await this.seal( lock , [ kind , id ] , value );
+				await this.change( ( records ) => records.put( sealed , [ kind , id ] ) );
+			} );
+		} catch ( error ) {
+			this.tell( error );
 		}
 	},
 

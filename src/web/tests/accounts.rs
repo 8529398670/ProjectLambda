@@ -64,7 +64,7 @@ impl Someone {
 		let own = |verb| self.shell( host , verb , &json!( {} ) )[ "result" ].take();
 		let mut seen = vec![
 			all( "docs.list" , json!( { "collection": "cards" } ) ) ,
-			all( "docs.changes" , json!( { "collection": "cards" , "after": 0 } ) ) ,
+			all( "docs.changes" , json!( { "collection": "cards" } ) )[ "items" ].take() ,
 			all( "docs.query" , json!( { "collection": "cards" , "count": true } ) ) ,
 			all( "people.me" , json!( {} ) ) ,
 			own( "apps.list" ) ,
@@ -286,7 +286,13 @@ fn every_verb_with_the_ids_of_someone_else() {
 		( "docs.purge" , after( "all" , json!( true ) ) ) ,
 		( "files.trash" , cards.clone() ) ,
 		( "files.purge" , after( "all" , json!( true ) ) ) ,
-		( "docs.changes" , after( "after" , json!( 0 ) ) ) ,
+		( "lists.read" , json!( { "lists": [ { "id": doc } ] } ) ) ,
+		(
+			"lists.save" ,
+			json!( { "text": "{}" , "signature": "AAAA" , "key_number": 1 , "keys": [] } ) ,
+		) ,
+		( "people.keys" , json!( { "accounts": [ doc ] } ) ) ,
+		( "docs.changes" , after( "after" , json!( "" ) ) ) ,
 		( "docs.batch" , json!( { "changes": [ { "verb": "docs.put" , "input": whole } ] } ) ) ,
 		(
 			"collections.sign_mode" ,
@@ -318,6 +324,11 @@ fn every_verb_with_the_ids_of_someone_else() {
 		( "restores.read" , json!( { "person": doc } ) , "not_allowed" ) ,
 		( "restores.make" , json!( { "person": doc } ) , "not_allowed" ) ,
 		( "invites.waiting" , json!( {} ) , "" ) ,
+		(
+			"people.trust" ,
+			json!( { "person": doc , "account": account , "number": 1 , "hash": "AAAA" , "signature": "AAAA" } ) ,
+			"not_found" ,
+		) ,
 		(
 			"person.vouch" ,
 			json!( { "person": doc , "account": account , "number": 1 , "signature": "AAAA" } ) ,

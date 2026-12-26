@@ -554,7 +554,8 @@ fn files_of_sealed_docs() {
 		assert_eq!( code( host.send( "files.start" , &start ) ) , "changed" );
 	}
 	start[ "revision" ] = 2.into();
-	let last = docs.shell.changes( 0 )[ "last" ].as_u64().unwrap();
+	let last = docs.shell.changes( "" );
+	let last = last[ "next" ].as_str().unwrap();
 	host.send( "files.start" , &start ).unwrap();
 	// The other devices hear of it.
 	let changes = docs.shell.changes( last );
@@ -588,7 +589,7 @@ fn files_of_sealed_docs() {
 	host.send_as( "lambda one" , "docs.set" , &set ).unwrap();
 	let input = json!( { "collection": "cards" , "doc": "a" , "name": "made" } );
 	let made = host.write( "lambda one" , &input , &contents( 1500 ) ).unwrap();
-	let changes = docs.shell.changes( 0 );
+	let changes = docs.shell.changes( "" );
 	let items = changes[ "items" ].as_array().unwrap();
 	let sealed = &items.iter().find( |item| item[ "id" ] == "a" ).unwrap()[ "sealed" ];
 	let found = unwrap_files_keys( doc_key , A , &raw( &sealed[ "files_keys" ] ) ).unwrap();

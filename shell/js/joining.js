@@ -83,8 +83,9 @@ const Joining = {
 		const owner = { number: this.owner.number , hash: this.owner.hash };
 		const { change , version , secret } = await Owner.first( [ await Owner.thisDevice( session , "next" ) ] , [ account ] , { person , owner } );
 		const wrap = OwnerKey.wrap( this.owner , person , 1 , secret );
+		const public_text = await PersonKey.make( person , 1 , secret );
 		const proof = key && Crypt.base64( this.proof( Crypt.fromBase64( key ) , invite.split( "." )[ 1 ] , person , version.hash ) );
-		await Transport.send( "invites.join" , { invite , name , person , session , device , ...change , wrap , ...proof && { proof } , ...pin && { pin } } );
+		await Transport.send( "invites.join" , { invite , name , person , session , device , ...change , wrap , public_text , ...proof && { proof } , ...pin && { pin } } );
 		this.link = null;
 		await Device.keep( Transport.hostKey() );
 		await Device.remember( version );
@@ -164,7 +165,7 @@ const Letting = {
 	async vouch() {
 		const { items } = await Transport.send( "invites.waiting" );
 		const wrong = [];
-		for ( const { person , name , first , proof , invite , account , number , key } of items ) {
+		for ( const { person , name , first , first_list , public_texts , proof , invite , account , number , key } of items ) {
 			const { newest , all } = await Keys.of( account );
 			let isRight = false;
 			try {
@@ -179,8 +180,27 @@ const Letting = {
 			}
 			const signature = Crypt.base64( await Crypt.sign( all.get( newest ).signer , "person.voucher" , [ person , Crypt.fromBase64( first ) ] ) );
 			await Transport.send( "person.vouch" , { person , account , number: newest , signature } );
+			const hash = this.firstText( person , first , first_list , public_texts );
+			if ( hash ) await this.trust( person , account , hash );
 		}
 		return wrong;
+	},
+
+	// firstText gives the hash of the first text about somebody's key, if it says the same as their
+	// first list, which the proof is about.
+	firstText( person , first , list , [ text ] ) {
+		if ( !text || Crypt.hashText( list ) !== first ) return null;
+		const [ known , said ] = [ JSON.parse( list ) , JSON.parse( text.text ) ];
+		const isRight = [ known , said ].every( ( one ) => one.person === person ) && said.number === known.key_number && said.sign === known.sign && said.previous === null;
+		return isRight ? Crypt.hashText( text.text ) : null;
+	},
+
+	// trust signs with an account that this is the person's key, for everybody who trusts the
+	// account.
+	async trust( person , account , hash ) {
+		const { newest , all } = await Keys.of( account );
+		const signature = Crypt.base64( await Crypt.sign( all.get( newest ).signer , "person.known" , [ person , Crypt.fromBase64( hash ) ] ) );
+		await Transport.send( "people.trust" , { person , account , number: newest , hash , signature } );
 	},
 
 	async show() {

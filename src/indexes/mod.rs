@@ -213,7 +213,7 @@ impl<T> Memory<T> {
 		collection: Uuid ,
 		database: &Database ,
 		load: impl FnOnce( &Tx , u64 ) -> Result<Load<T>> ,
-		look: impl FnOnce( &Entries<T> ) -> Result<L> ,
+		look: impl FnOnce( &Tx , &Entries<T> ) -> Result<L> ,
 		finish: impl FnOnce( &Tx , Option<L> ) -> Result<R> ,
 	) -> Result<Option<R>> {
 		let now = || self.uses.fetch_add( 1 , Ordering::Relaxed );
@@ -223,7 +223,11 @@ impl<T> Memory<T> {
 				let work = |tx: &Tx| {
 					let loaded = &all[ &collection ];
 					loaded.used.store( now() , Ordering::Relaxed );
-					let found = loaded.entries.as_ref().map( look ).transpose()?;
+					let found = loaded
+						.entries
+						.as_ref()
+						.map( |entries| look( tx , entries ) )
+						.transpose()?;
 					drop( all );
 					finish( tx , found )
 				};
@@ -247,7 +251,7 @@ impl<T> Memory<T> {
 			}
 			let all = RwLockWriteGuard::downgrade( all );
 			let entries = all.get( &collection ).and_then( |loaded| loaded.entries.as_ref() );
-			let found = entries.map( look ).transpose()?;
+			let found = entries.map( |entries| look( tx , entries ) ).transpose()?;
 			drop( all );
 			finish( tx , found ).map( Some )
 		} )
@@ -339,7 +343,7 @@ mod tests {
 				let fits = entry.size() <= most;
 				Ok( if fits { Load::Entries( [ ( doc , entry ) ].into() ) } else { Load::TooLarge } )
 			};
-			let look = |all: &Entries<()>| Ok( all.len() );
+			let look = |_: &Tx , all: &Entries<()>| Ok( all.len() );
 			let finish = |_: &Tx , count: Option<usize>| {
 				// Something can be saved by now.
 				drop( memory.hold() );
@@ -381,7 +385,7 @@ mod tests {
 		memory.hold().forget( Uuid( [ 1; 16 ] ) );
 		assert_eq!( read( 1 , 10 ) , ( 1 , true ) );
 		let none = memory
-			.read( doc , &database , |_ , _| Ok( Load::Missing ) , |_| Ok( () ) , |_ , _| Ok( () ) )
+			.read( doc , &database , |_ , _| Ok( Load::Missing ) , |_ , _| Ok( () ) , |_ , _| Ok( () ) )
 			.unwrap();
 		assert_eq!( none , None );
 	}

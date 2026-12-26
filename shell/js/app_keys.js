@@ -50,6 +50,10 @@ const AppKeys = {
 		return found.accounts.get( account );
 	},
 
+	async version() {
+		return ( await this.loading ).version;
+	},
+
 	// load gives nothing if this browser never got any.
 	async load() {
 		const saved = await Device.read();
@@ -63,7 +67,7 @@ const AppKeys = {
 			await Device.remember( version );
 			const accounts = await this.unpack( keys );
 			const numbers = [ keys.key_number , ...[ ...accounts.values() ].map( ( { newest } ) => newest ) ];
-			return { isNewest: numbers.every( ( number ) => number === version.list.key_number ) , accounts };
+			return { isNewest: numbers.every( ( number ) => number === version.list.key_number ) , accounts , version };
 		} );
 	},
 

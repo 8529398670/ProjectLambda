@@ -173,7 +173,8 @@ impl Shell {
 		self.send_as( "page one" , &self.change( "cards" , id , doc , revision , deleted ) )
 	}
 
-	pub fn changes( &self , after: u64 ) -> Value {
+	/// What changed after a position. An empty one is the start.
+	pub fn changes( &self , after: &str ) -> Value {
 		self.host
 			.send( "docs.changes" , &json!( { "collection": "cards" , "after": after } ) )
 			.unwrap()
@@ -356,28 +357,45 @@ fn what_changed_since() {
 		let items = answer[ "items" ].as_array().unwrap().iter();
 		items.map( |one| format!( "{}{}" , one[ "id" ].as_str().unwrap() , one[ "revision" ] ) ).collect()
 	};
-	let none = json!( { "items": [] , "last": 0 , "newest": 0 , "more": false } );
-	assert_eq!( shell.changes( 0 ) , none );
+	let next = |answer: &Value| answer[ "next" ].as_str().unwrap().to_owned();
+	let mut none = shell.changes( "" );
+	let start = next( &none );
+	none.as_object_mut().unwrap().remove( "next" );
+	assert_eq!( none , json!( { "items": [] , "lost": [] , "lists": [] , "more": false } ) );
+	// The same text comes back as long as nothing is new.
+	assert_eq!( next( &shell.changes( &start ) ) , start );
 	shell.put( "a" , A , 1 , false ).unwrap();
 	shell.put( "b" , B , 1 , false ).unwrap();
-	let both = shell.changes( 0 );
-	assert_eq!( ( ids( &both ) , &both[ "last" ] ) , ( vec![ "a1".to_owned() , "b1".to_owned() ] , &json!( 2 ) ) );
+	let both = shell.changes( "" );
+	assert_eq!( ids( &both ) , [ "a1" , "b1" ] );
+	assert_eq!( ids( &shell.changes( &start ) ) , [ "a1" , "b1" ] );
+	let second = next( &both );
+	// It says nothing about how much there is.
+	assert!( second != start && second.len() == start.len() );
 	shell.put( "a" , A , 2 , false ).unwrap();
 	// Each doc is there once, at its last change.
-	assert_eq!( ids( &shell.changes( 0 ) ) , [ "b1" , "a2" ] );
-	assert_eq!( ids( &shell.changes( 2 ) ) , [ "a2" ] );
-	assert_eq!( shell.changes( 2 )[ "items" ][ 0 ][ "change" ] , 3 );
+	assert_eq!( ids( &shell.changes( "" ) ) , [ "b1" , "a2" ] );
+	let third = shell.changes( &second );
+	assert_eq!( ids( &third ) , [ "a2" ] );
+	assert_eq!( third[ "items" ][ 0 ][ "change" ] , 3 );
 	shell.put( "b" , B , 2 , true ).unwrap();
-	let after = shell.changes( 3 );
+	let after = shell.changes( &next( &third ) );
 	assert_eq!(
 		( ids( &after ) , &after[ "items" ][ 0 ][ "deleted" ] ) ,
 		( vec![ "b2".to_owned() ] , &json!( true ) )
 	);
-	assert_eq!( ids( &shell.changes( 4 ) ) , [ ""; 0 ] );
+	let fourth = next( &after );
+	assert_eq!( ids( &shell.changes( &fourth ) ) , [ ""; 0 ] );
 	// Someone else gets nothing, and gets on.
 	let other =
 		shell.host.send_as( "page other" , "docs.changes" , &json!( { "collection": "cards" } ) );
-	assert_eq!( other.unwrap() , json!( { "items": [] , "last": 4 , "newest": 4 , "more": false } ) );
+	let other = other.unwrap();
+	assert_eq!( ( ids( &other ) , &other[ "more" ] ) , ( Vec::new() , &json!( false ) ) );
+	// Nobody goes on from the position of another account, or from one that they made up.
+	for after in [ next( &other ) , "AAAA".to_owned() , "0".to_owned() ] {
+		let input = json!( { "collection": "cards" , "after": after } );
+		assert_eq!( code( shell.host.send( "docs.changes" , &input ) ) , "bad_input" );
+	}
 
 	// Each is about 1,700 bytes, and an answer has 5,000 at most.
 	for number in 0..5 {
@@ -385,21 +403,21 @@ fn what_changed_since() {
 		let change = shell.signed( &shell.key , 2 , ONE , "cards" , &id , doc , 1 , false , 1000 );
 		shell.send_as( "page one" , &change ).unwrap();
 	}
-	let ( mut after , mut seen , mut parts ) = ( 4 , Vec::new() , 0 );
+	let ( mut after , mut seen , mut parts ) = ( fourth , Vec::new() , 0 );
 	loop {
-		let part = shell.changes( after );
+		let part = shell.changes( &after );
 		seen.extend( ids( &part ) );
-		after = part[ "last" ].as_u64().unwrap();
+		after = next( &part );
 		parts += 1;
 		if part[ "more" ] == json!( false ) {
 			break;
 		}
 	}
-	assert_eq!( ( seen.len() , after ) , ( 5 , 9 ) );
+	assert_eq!( seen , [ "k01" , "k11" , "k21" , "k31" , "k41" ] );
 	assert!( parts > 1 );
 
 	let shell = Shell { host: shell.host.reopen() , ..shell };
-	assert_eq!( shell.changes( 9 )[ "newest" ] , 9 );
+	assert_eq!( next( &shell.changes( &after ) ) , after );
 }
 
 #[ test ]

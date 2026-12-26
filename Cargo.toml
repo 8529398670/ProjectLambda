@@ -67,9 +67,13 @@ workspace = true
 # The tests seal, hash and read a lot, which is slow without these.
 [profile.dev]
 opt-level = 1
+# Enough for a panic to say where it was. All of it takes much longer to build.
+debug = "line-tables-only"
 
 [profile.dev.package."*"]
 opt-level = 2
+# As it is without the line above, so that they are not all built again.
+debug = true
 
 [profile.release]
 strip = true
