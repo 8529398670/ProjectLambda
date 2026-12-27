@@ -13,6 +13,7 @@ use super::sealed::{ note_of , state_of };
 use super::{ AT_ONCE , Meta , doc_key , doc_place , parse_body };
 use crate::actions::{ self , Action , Part };
 use crate::encryption::{ DocChange , DocNote , SignPublicKey , Statement , Uuid , open_body };
+use crate::lists;
 use crate::people::Instance;
 use crate::store::{ ACTION_PARTS , ACTIONS , Bucket , COPIES , DOC_META , Tx };
 
@@ -109,6 +110,9 @@ impl Checker<'_> {
 
 	/// One state of a doc, now or earlier.
 	fn state( &self , collection: Uuid , doc: Uuid , meta: &Meta , body: &[ u8 ] ) -> Result<Signed> {
+		if let Some( under ) = meta.list {
+			ensure!( lists::has_version( self.tx , under )? , "its list is not there" );
+		}
 		let Some( sealed ) = &meta.sealed else {
 			let key = doc_key( self.instance , doc , meta )?;
 			let body = open_body( &key , doc , meta.revision , body ).context( "its body" )?;

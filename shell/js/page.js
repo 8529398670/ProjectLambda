@@ -149,7 +149,7 @@ const Page = {
 			try { return isDone( await Docs.answer( page , { verb , input , idempotency_key , ...act } ) ); } finally { page.waiting--; }
 		}
 		if ( Object.hasOwn( Sharing.OTHERS , verb ) ) {
-			try { return await Sharing.answer( page , { verb , input } ); } finally { page.waiting--; }
+			try { return await Sharing.answer( page , { verb , input } , act ); } finally { page.waiting--; }
 		}
 		if ( isOf( "page" ) ) {
 			try { return await Dialogs.answer( page , { verb , input } , signal ); } finally { page.waiting--; }

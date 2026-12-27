@@ -106,6 +106,13 @@ impl People {
 			.find( |member| account.is_none_or( |account| account == member.id ) ) )
 	}
 
+	/// The first account that the owner has in an instance, if there are both.
+	pub( crate ) fn first_of_owner( &self , instance: Uuid ) -> Result<Option<Uuid>> {
+		let owner = self.database.view( super::find_owner )?;
+		let member = owner.map( |( owner , _ )| self.member( owner , instance , None ) );
+		Ok( member.transpose()?.flatten().map( |member| member.id ) )
+	}
+
 	/// What the shell shows of one's own accounts.
 	pub( crate ) fn show_account( &self , member: &Member ) -> Json {
 		Json::object( [

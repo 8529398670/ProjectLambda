@@ -2,7 +2,8 @@
 //! in another state is for the owner's browser, which saves it as any change, so that whoever
 //! follows the doc can check who made it.
 
-use std::collections::BTreeSet;
+use std::cell::RefCell;
+use std::collections::{ BTreeSet , HashMap };
 
 use anyhow::{ Context as _ , Result };
 use jiff::Timestamp;
@@ -19,6 +20,7 @@ use crate::attached;
 use crate::collections::Collection;
 use crate::encryption::Uuid;
 use crate::json::Json;
+use crate::lists;
 use crate::people::Instance;
 use crate::store::{ COPIES , DOC_IDS , DOC_META , IMPORTED , Tx , WriteTx };
 use crate::wire::Failure;
@@ -65,10 +67,23 @@ pub struct Taking<'a> {
 	pub accounts: BTreeSet<Uuid> ,
 	/// Their keys that are the same.
 	pub keys: BTreeSet<( Uuid , u64 )> ,
+	/// The account of the owner for which the browser opens and saves what waits for it.
+	pub own: Option<Uuid> ,
+	/// What was found of the lists of the export.
+	pub lists: RefCell<HashMap<Uuid , OfList>> ,
+}
+
+/// What can be done with the docs under a list of an export.
+#[ derive( Clone , Copy , Debug ) ]
+pub struct OfList {
+	/// Whether they can be under it here too.
+	fits: bool ,
+	/// Whether the browser opens them if they are end-to-end.
+	opens: bool ,
 }
 
 /// How many docs there are of each kind.
-#[ derive( Clone , Copy , Debug , Default , PartialEq , Eq ) ]
+#[ derive( Clone , Debug , Default , PartialEq , Eq ) ]
 pub struct Counts {
 	pub new: u64 ,
 	pub same: u64 ,
@@ -76,11 +91,29 @@ pub struct Counts {
 	pub waiting: u64 ,
 	pub clashes: u64 ,
 	pub closed: u64 ,
+	/// The lists of those that a browser still has to save.
+	pub lists: BTreeSet<Uuid> ,
 }
 
 impl Taking<'_> {
 	fn place( &self , doc: Uuid ) -> Vec<u8> {
 		[ self.import.as_bytes() , self.collection.as_bytes() , doc.as_bytes() ].concat()
+	}
+
+	fn list( &self , to: &Tx , id: Uuid ) -> Result<OfList> {
+		if let Some( found ) = self.lists.borrow().get( &id ) {
+			return Ok( *found );
+		}
+		let found = self.from.database.view( |there| {
+			let common = lists::Common { accounts: &self.accounts , keys: &self.keys };
+			let opens = |own| lists::opens_for( there , id , own , &self.keys );
+			Ok( OfList {
+				fits: self.is_same && lists::fits( to , there , id , common )? ,
+				opens: self.own.map( opens ).transpose()?.unwrap_or( false ) ,
+			} )
+		} )?;
+		self.lists.borrow_mut().insert( id , found );
+		Ok( found )
 	}
 
 	/// Says what to do with a doc. There is nothing for one that is gone for good.
@@ -113,20 +146,28 @@ impl Taking<'_> {
 		if is_clash && meta.gone.is_some() {
 			return Ok( Some( Fit::Same ) );
 		}
-		let opens = meta
+		let list = meta.list.map( |under| self.list( to , under.list ) ).transpose()?;
+		// Whoever made its last change signed it with a key that is here too.
+		let holds = meta
 			.sealed
 			.as_ref()
-			.is_none_or( |sealed| self.keys.contains( &( meta.owner , sealed.key_number ) ) );
-		if !opens {
-			return Ok( Some( Fit::Closed ) );
-		}
+			.is_none_or( |sealed| self.keys.contains( &( meta.signer() , sealed.key_number ) ) );
 		// One that is gone for good here is known by its UUID on every device.
 		let is_known = match &place {
 			Some( place ) => to.get::<Meta>( DOC_META , place )?.is_some() ,
 			None => false ,
 		};
-		if !is_clash && !is_known && self.is_same && self.accounts.contains( &meta.owner ) {
+		let fits = self.is_same && holds && list.is_none_or( |list| list.fits );
+		if !is_clash && !is_known && fits && self.accounts.contains( &meta.owner ) {
 			return Ok( Some( Fit::New ) );
+		}
+		let opens = match list {
+			_ if meta.sealed.is_none() => true ,
+			Some( list ) => list.opens ,
+			None => self.own.is_none_or( |own| own == meta.owner ) ,
+		};
+		if !opens || !holds {
+			return Ok( Some( Fit::Closed ) );
 		}
 		Ok( Some( if meta.gone.is_some() { Fit::Same } else { Fit::Waits { is_clash } } ) )
 	}
@@ -143,12 +184,15 @@ impl Taking<'_> {
 	pub fn count( &self ) -> Result<Counts> {
 		let mut counts = Counts::default();
 		self.each( |doc , meta , to| {
-			let count = match self.fit( to , doc , meta )? {
+			let fit = self.fit( to , doc , meta )?;
+			let is_left = matches!( fit , Some( Fit::Waits { .. } ) ) && !self.is_done( to , doc )?;
+			counts.lists.extend( meta.list.filter( |_| is_left ).map( |under| under.list ) );
+			let count = match fit {
 				None => return Ok( true ) ,
 				Some( Fit::New | Fit::Back ) => &mut counts.new ,
 				Some( Fit::Same ) => &mut counts.same ,
 				Some( Fit::Closed ) => &mut counts.closed ,
-				Some( Fit::Waits { .. } ) if self.is_done( to , doc )? => &mut counts.same ,
+				Some( Fit::Waits { .. } ) if !is_left => &mut counts.same ,
 				Some( Fit::Waits { is_clash: true } ) => &mut counts.clashes ,
 				Some( Fit::Waits { is_clash: false } ) => &mut counts.waiting ,
 			};
@@ -197,6 +241,7 @@ impl Taking<'_> {
 	/// Those of the disk.
 	pub fn waiting( &self , after: Option<Uuid> , count: usize , most: u64 ) -> Result<Json> {
 		let ( mut items , mut size , mut permits ) = ( Vec::new() , 0 , Permits::default() );
+		let mut under = BTreeSet::new();
 		self.each_after( after , |doc , meta , to| {
 			let Some( Fit::Waits { is_clash } ) = self.fit( to , doc , meta )? else {
 				return Ok( true );
@@ -221,11 +266,16 @@ impl Taking<'_> {
 				( "files" , Json::List( files ) ) ,
 				( "is_clash" , is_clash.into() ) ,
 			] ) );
+			under.extend( meta.list.map( |under| under.list ) );
 			self.from.database.view( |tx| permits.add( tx , meta ) )?;
 			Ok( items.len() < count )
 		} )?;
 		let field = self.from.database.view( |tx| permits.field( tx ) )?;
-		Ok( Json::object( [ ( "items" , Json::List( items ) ) ].into_iter().chain( field ) ) )
+		let own = self.own.filter( |_| !under.is_empty() );
+		let shown = own.map( |own| self.from.database.view( |tx| lists::outline( tx , &under , own ) ) );
+		let shown = shown.transpose()?.map( |shown| ( "lists" , shown ) );
+		let fields = [ ( "items" , Json::List( items ) ) ].into_iter().chain( field ).chain( shown );
+		Ok( Json::object( fields ) )
 	}
 
 	/// Remembers that the browser is done with a doc.
@@ -387,6 +437,9 @@ impl Writer<'_> {
 			.is_some_and( |( other , _ )| other == doc );
 		if has_id {
 			self.tx.put( DOC_IDS , &id_place( self.instance , collection , &meta.id ) , &doc )?;
+		}
+		if let Some( under ) = meta.list {
+			lists::take_in( from , self.tx , under.list , self.now )?;
 		}
 		meta.change = 0;
 		self.number( collection , doc , &mut meta )?;

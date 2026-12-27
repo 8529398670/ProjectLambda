@@ -48,7 +48,7 @@ use serde::{ Deserialize , Serialize };
 
 pub use accounts::Member;
 pub use along::Along;
-pub( crate ) use along::{ accounts_in , along };
+pub( crate ) use along::{ accounts_in , along , current_accounts_in };
 pub( crate ) use holders::{ person_of , signers };
 pub use instances::Instance;
 pub( crate ) use instances::instance_ids;

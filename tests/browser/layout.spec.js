@@ -43,7 +43,7 @@ for ( const [ name , { touch , ...viewport } ] of Object.entries( SIZES ) ) {
 			await owner.evaluate( ( name ) => {
 				const doc = { collection: "cards" , id: "long" , name };
 				const item = { action: "long" , at: new Date().toISOString() , browser: name , is_here: false , label: name , docs: [ doc ] , doc_count: 1 , file_count: 0 , undoes: null , back_to: null , is_undone: true , can_visit: true , what: name };
-				Past.list = { page: Page.current , filter: { doc } , items: [ item , { ...item , docs: [ doc , doc ] , doc_count: 2 } ] , next: 5 };
+				Past.list = { page: Page.current , filter: { doc } , items: [ item , { ...item , docs: [ doc , doc ] , doc_count: 2 } ] , people: new Map( [ [ "long" , name ] ] ) , next: 5 };
 				Past.draw();
 				document.getElementById( "history" ).show();
 			} , LONG );
@@ -167,7 +167,7 @@ for ( const [ name , { touch , ...viewport } ] of Object.entries( SIZES ) ) {
 			for ( const state of [ "arriving" , "opening" , "ready" , "taking" , "taken" , "undone" ] ) {
 				await owner.evaluate( ( [ state , name ] ) => {
 					const collection = { name , is_new: true , new: 10 , same: 10 , waiting: 10 , clashes: 10 , closed: 10 };
-					const one = { id: "x" , name , size: 10 , arrived: state === "opening" ? 10 : 5 , state , problem: `it is ${name} ${name}` , from: name , made_at: new Date().toISOString() , added: 10 , secrets: [ name , name ] , app: { name , slug: name.toLowerCase().replaceAll( /\W+/g , "-" ) , is_here: true , missing: [ name , name ] , problem: `it is ${name}` } , collections: [ collection , { ...collection , is_blocked: true } ] };
+					const one = { id: "x" , name , size: 10 , arrived: state === "opening" ? 10 : 5 , state , problem: `it is ${name} ${name}` , from: name , made_at: new Date().toISOString() , added: 10 , people: [] , secrets: [ name , name ] , app: { name , slug: name.toLowerCase().replaceAll( /\W+/g , "-" ) , is_here: true , missing: [ name , name ] , problem: `it is ${name}` } , collections: [ collection , { ...collection , is_blocked: true } ] };
 					const { send } = Transport;
 					Transport.send = async ( verb , input ) => verb === "imports.show" ? one : send.call( Transport , verb , input );
 					const box = Build.make( "div" , "shell-manage" );

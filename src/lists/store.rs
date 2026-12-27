@@ -73,7 +73,7 @@ pub( super ) struct Reaches {
 }
 
 impl Who {
-	pub( super ) fn id( self ) -> Uuid {
+	pub( crate ) fn id( self ) -> Uuid {
 		match self {
 			Self::Account( id ) | Self::Group( id ) => id ,
 		}
@@ -123,6 +123,9 @@ pub( super ) fn opens( tx: &Tx , list: &List , account: Uuid ) -> Result<bool> {
 
 /// The group of everybody in the instance, once a browser has made it.
 pub( super ) const EVERYONE: &[ u8 ] = b"everyone";
+
+/// Where `LIST_NUMBERS` has how often somebody came to a list.
+pub( super ) const JOINED: &[ u8 ] = b"joined";
 
 pub( super ) fn everyone( tx: &Tx ) -> Result<Option<Uuid>> {
 	tx.get( LIST_NUMBERS , EVERYONE )

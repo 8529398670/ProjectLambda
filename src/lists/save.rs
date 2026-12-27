@@ -9,7 +9,8 @@ use jiff::Timestamp;
 
 use super::feed::{ Lost , lose };
 use super::store::{
-	EVERYONE , Head , Reaches , SealedSecret , Version , find , newest , opens , pair , version_place ,
+	EVERYONE , Head , JOINED , Reaches , SealedSecret , Version , find , newest , opens , pair ,
+	version_place ,
 };
 use super::text::{ Kind , List , Who , Wrong };
 use crate::encryption::{ Statement , Uuid };
@@ -20,9 +21,6 @@ use crate::store::{
 	Tx , WriteTx ,
 };
 use crate::wire::{ Failure , Input };
-
-/// Where `LIST_NUMBERS` has how often somebody came to a list.
-const JOINED: &[ u8 ] = b"joined";
 
 /// A new version, as a browser sends it.
 #[ derive( Debug ) ]
@@ -71,6 +69,11 @@ impl Change {
 	/// The UUID of the group that it is about, if it is one, and who is in it then.
 	pub fn group( &self ) -> Option<( Uuid , BTreeSet<Uuid> )> {
 		( self.list.kind == Kind::Group ).then( || ( self.list.id , self.list.accounts().collect() ) )
+	}
+
+	/// The UUID of the list.
+	pub fn id( &self ) -> Uuid {
+		self.list.id
 	}
 
 	/// What it takes on the disk.

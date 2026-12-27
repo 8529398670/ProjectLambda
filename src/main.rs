@@ -504,8 +504,14 @@ fn try_data( out: &mut dyn Write ) -> Result<()> {
 	let found = restore::try_data( &settings.data_dir , secret )?;
 	writeln!(
 		out ,
-		"{} records, {} docs, {} copies, {} notes, {} files and {} versions" ,
-		found.records , found.docs , found.copies , found.notes , found.files , found.versions
+		"{} records, {} docs, {} copies, {} notes, {} files, {} versions and {} lists" ,
+		found.records ,
+		found.docs ,
+		found.copies ,
+		found.notes ,
+		found.files ,
+		found.versions ,
+		found.lists
 	)?;
 	if found.unknown > 0 {
 		writeln!(

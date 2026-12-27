@@ -47,6 +47,12 @@ history:
   was_deleted: deleted
   was_restored: brought back
   from: "{time} · {browser}"
+  who: Done by
+  everybody: Everybody
+  only_me: Only me
+  shared: "Shared with {names}"
+  shared_doc: "{name} shared with {names}"
+  joined: "{names} added to {group}"
   look: Show how it was
   only: Only this
   more: Show more
@@ -63,7 +69,11 @@ history:
   question_clash: "{names} was changed elsewhere since then, and that part stays as it is."
   question_outside: What was done outside of the host since then stays.
   question_undo: You can undo this.
+  question_others: Others changed something here since then too. Should that go back as well?
+  everyones: Everyone's changes
+  only_mine: Only mine
   nothing: Nothing of yours changed since then.
+  nothing_at_all: Nothing changed since then.
   done: "Back at {time}."
   kind_app: App
   kind_collection: Collection
@@ -939,6 +949,13 @@ moving:
   rest: This browser has to save the rest. Keep this page open until it is done.
   go_on: Save the rest
   done: Everything is in.
+  my_docs: Export my docs
+  my_docs_help: "This makes a zip file with your docs of {app} and their files. Anyone who has the file can read them."
+  my_app_help: "This makes a zip file with {app}: its settings, its code, and all docs that you can open. Anyone who has the file can read them."
+  people: These docs were shared. Say who has them here.
+  who_is: "{name} is"
+  nobody: Nobody here
+  myself: Me
   no_app: Add the app first. Its settings are in config.yaml in the zip file.
   into: Into the app
   into_help: Its docs are saved as if you had typed them there. The code and the settings in the file are not used.

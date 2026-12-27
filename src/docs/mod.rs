@@ -14,6 +14,7 @@ mod read;
 mod reader;
 mod reseal;
 mod sealed;
+mod shares;
 mod sharing;
 mod take_in;
 #[ cfg( test ) ]

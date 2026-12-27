@@ -787,7 +787,10 @@ pub( super ) fn show_note( Numbered { part , .. }: &Numbered , note: &SealedNote
 		( "ended_at" , part.before.and_then( |before| before.ended_at ).into() ) ,
 	];
 	let permit = note.permit.map( |permit| ( "permit" , permit.into() ) );
-	let list = note.list.map( |( under , by )| [ ( "list" , show_under( under ) ) , ( "by" , by.into() ) ] );
+	let list = note.list.map( |( under , by )| {
+		let before = part.before.and_then( |before| before.by );
+		[ ( "list" , show_under( under ) ) , ( "by" , by.into() ) , ( "changed_by" , before.into() ) ]
+	} );
 	Json::object( parts.into_iter().chain( permit ).chain( list.into_iter().flatten() ) )
 }
 

@@ -36,6 +36,7 @@ const Shell = {
 		Bar.start();
 		Undo.start();
 		Past.start();
+		Exports.start();
 		SharingPanel.start();
 		Shortcuts.start();
 		// A second link opened in the same tab changes only the part after #, and

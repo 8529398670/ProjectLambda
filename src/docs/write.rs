@@ -737,10 +737,13 @@ impl Writer<'_> {
 				changed_at: old.changed_at ,
 				is_deleted: old.gone.is_some_and( |gone| gone.by.is_some() ) ,
 				ended_at: old.gone.filter( |gone| gone.by.is_none() ).map( |gone| gone.at ) ,
+				by: Some( old.by ) ,
+				list: old.list.map( |under| under.list ) ,
 			} ) ,
 			is_same: is_same && old.is_some_and( |old| old.delete_at == meta.delete_at ) ,
 			is_back: false ,
 			size: 0 ,
+			list: meta.list.map( |under| under.list ) ,
 		};
 		// Deleting always works, also when the disk is full.
 		if meta.gone.is_none()

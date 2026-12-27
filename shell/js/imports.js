@@ -81,7 +81,7 @@ const Imports = {
 		const one = await Transport.send( "imports.show" , { id } );
 		const again = () => this.draw( box , id , work );
 		if ( one.state === "opening" || one.state === "taking" ) Exports.later( box , again );
-		const shown = {
+		const shown = await {
 			arriving: () => one.arrived < one.size ? [ this.picker( box , ( file ) => this.goOn( box , one , file , work ) ) ] : [ this.phrase( one , again ) ],
 			opening: () => [ Build.card( "" , Build.line( Text.get( "moving.opening" ) , "" ) ) ],
 			ready: () => work ? work( one ) : this.preview( one , again ),
@@ -175,27 +175,29 @@ const Imports = {
 	},
 
 	// rest is what this browser still has to do after the host.
-	rest( one , again ) {
+	async rest( one , again ) {
 		const waiting = one.collections.filter( ( { waiting , clashes } ) => waiting + clashes > 0 );
 		const said = Build.line( waiting.length > 0 ? Text.get( "moving.rest" ) : Text.get( "moving.done" ) , "mt-3" );
 		said.setAttribute( "role" , "status" );
 		const parts = [ this.about( one ) , this.collections( one.collections ) , said ];
 		if ( waiting.length === 0 ) return [ Build.card( Text.get( "moving.taken" , { count: one.added } ) , ...parts ) ];
 		const choices = this.choices( waiting.filter( ( { clashes } ) => clashes > 0 ) );
+		const page = one.people.length > 0 ? await Page.openData( { import: one.id } ) : null;
+		const people = await Placing.choices( page , one.people );
 		const all = waiting.reduce( ( sum , { waiting , clashes } ) => sum + waiting + clashes , 0 );
 		const go = Build.button( Text.get( "moving.go_on" ) , async () => {
 			let done = 0;
-			await this.finish( one , waiting , choices.of , () => { said.textContent = Text.get( "moving.progress" , { done: ++done , all } ); } );
+			await this.finish( one , waiting , choices.of , people.of , () => { said.textContent = Text.get( "moving.progress" , { done: ++done , all } ); } );
 			await again();
 		} , "btn-primary" );
 		// Whoever just pressed Import has nothing more to say, unless something is different here.
-		const goesOn = this.taking === one.id && choices.fields.length === 0;
+		const goesOn = this.taking === one.id && choices.fields.length + people.fields.length === 0;
 		this.taking = "";
 		if ( goesOn ) setTimeout( () => { if ( go.isConnected ) go.click(); } );
-		return [ Build.card( Text.get( "moving.taken" , { count: one.added } ) , ...parts , ...choices.fields , Build.buttons( go ) ) ];
+		return [ Build.card( Text.get( "moving.taken" , { count: one.added } ) , ...parts , ...choices.fields , ...people.fields , Build.buttons( go ) ) ];
 	},
 
-	async finish( one , waiting , choiceOf , tell ) {
+	async finish( one , waiting , choiceOf , personOf , tell ) {
 		await Owner.open();
 		const page = await Page.openData( { import: one.id } );
 		// All of it is one step.
@@ -207,16 +209,29 @@ const Imports = {
 			from.loading = Promise.resolve();
 			await from.open();
 			for ( let after; ; ) {
-				const { items , permits = {} } = await Transport.send( "imports.waiting" , { id: one.id , collection , after } );
+				const { items , permits = {} , lists = [] } = await Transport.send( "imports.waiting" , { id: one.id , collection , after } );
 				if ( items.length === 0 ) break;
+				from.lists = await this.listsOf( page , lists );
 				await Files.each( items , async ( item ) => {
-					await Arriving.save( page , here.name , await this.read( page , one.id , from , item , permits ) , choiceOf( name ) , one.id , act );
+					const doc = await this.read( page , one.id , from , item , permits );
+					const list = item.doc.list && await Placing.listFor( page , one.id , lists , personOf , item.doc.list.id );
+					await Arriving.save( page , here.name , { ...doc , list } , choiceOf( name ) , one.id , act );
 					tell();
 				} );
 				await Transport.send( "imports.done" , { id: one.id , collection , docs: items.map( ( { doc } ) => doc.uuid ) } );
 				after = items.at( -1 ).doc.uuid;
 			}
 		}
+	},
+
+	// listsOf gives the lists of a file as they were there, apart from those that are here.
+	async listsOf( page , outlines ) {
+		const there = new SharedLists( page.me.id , true );
+		there.keys = await Keys.of( page.me.id );
+		const given = new Map( outlines.filter( ( { sealed } ) => sealed ).map( ( { id , sealed } ) => [ id , sealed ] ) );
+		const ask = ( verb , input ) => verb === "lists.read" ? { items: input.lists.filter( ( { id } ) => given.has( id ) ).map( ( { id , after } ) => ( { ...given.get( id ) , versions: given.get( id ).versions.slice( after ) } ) ) } : Docs.ask( page , verb , input );
+		await there.load( ask , [ ...given.keys() ].map( ( id ) => ( { id , number: 0 } ) ) );
+		return there;
 	},
 
 	// read checks and opens a doc of an import, and finds its files.
@@ -255,6 +270,8 @@ const Readable = {
 		await Owner.open();
 		const page = await Page.openData( { app: slug , write: true } );
 		const [ found , wanted ] = [ [] , [] ];
+		const { lists = [] , people: named = [] } = about;
+		const shared = new Set();
 		for ( const [ name , paths ] of docs ) {
 			const collection = page.collections.find( ( one ) => one.name === name );
 			const one = { name , new: 0 , same: 0 , waiting: 0 , clashes: 0 , closed: collection ? 0 : paths.length };
@@ -269,9 +286,13 @@ const Readable = {
 				one[ isSame ? "same" : other ? "clashes" : "new" ]++;
 				// One that is the same can still lack some of its files.
 				if ( !isSame || doc.files.length > 0 ) wanted.push( { name , path , is_same: isSame , is_clash: other !== undefined && !isSame } );
+				if ( !isSame && doc.list ) shared.add( doc.list );
 			}
 		}
 		const choices = Imports.choices( found.filter( ( { clashes } ) => clashes > 0 ) );
+		const on = lists.filter( ( { id } ) => shared.has( id ) ).flatMap( ( { members } ) => members );
+		const also = lists.filter( ( { id , is_everyone } ) => !is_everyone && ( shared.has( id ) || on.some( ( { group } ) => group === id ) ) ).flatMap( ( { members } ) => members );
+		const people = await Placing.choices( page , named.filter( ( { account } ) => also.some( ( one ) => one.account === account ) ) );
 		const said = Build.line( "" , "mt-3" );
 		said.setAttribute( "role" , "status" );
 		const take = Build.button( Text.get( "moving.take" ) , async () => {
@@ -279,12 +300,13 @@ const Readable = {
 			let done = 0;
 			await Files.each( wanted , async ( { name , path , ...is } ) => {
 				const doc = await json( path );
-				await Arriving.save( page , name , { ...doc , files: doc.files.map( ( file ) => this.file( file , files ) ) , ...is } , choices.of( name ) , about.id , act );
+				const list = doc.list && await Placing.listFor( page , about.id , lists , people.of , doc.list );
+				await Arriving.save( page , name , { ...doc , list , files: doc.files.map( ( file ) => this.file( file , files ) ) , ...is } , choices.of( name ) , about.id , act );
 				said.textContent = Text.get( "moving.progress" , { done: ++done , all: wanted.length } );
 			} );
 			Manage.leave( Text.get( "moving.done" ) );
 		} , "btn-primary" );
-		return [ Imports.collections( found ) , said , ...choices.fields , Build.buttons( take ) ];
+		return [ Imports.collections( found ) , said , ...choices.fields , ...people.fields , Build.buttons( take ) ];
 	},
 
 	file( { id , key , name , type , path } , files ) {

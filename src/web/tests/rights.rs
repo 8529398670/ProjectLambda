@@ -118,7 +118,7 @@ const RIGHTS: &[ ( Who , &[ &str ] ) ] = &[
 			"members.unlock" ,
 		] ,
 	) ,
-	( Who::InstanceAdmin , &[ "instances.set_limits" , "members.set_limits" ] ) ,
+	( Who::InstanceAdmin , &[ "exports.code" , "instances.set_limits" , "members.set_limits" ] ) ,
 	( Who::Owner , &[ "accounts.make" , "owner.publish" , "restores.make" , "restores.read" ] ) ,
 	(
 		Who::Viewer ,
@@ -325,6 +325,9 @@ fn input_about_people( host: &Host , instance: Uuid , owner: &Someone , verb: &s
 		"role": "viewer" , "limits": {} , "days": 3 , "ends": "2999-01-01" , "trash": true ,
 		"id": Uuid::random().to_string() ,
 	} );
+	if verb == "exports.code" {
+		input[ "app" ] = "test".into();
+	}
 	if verb.starts_with( "invites." ) {
 		let short_name = host.people.instance( instance ).unwrap().short_name();
 		let link = host.people.invite( &short_name , Some( "user" ) ).unwrap().address;

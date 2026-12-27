@@ -282,6 +282,14 @@ impl Failure {
 		Self::new( 409 , "nothing_to_undo" , "There is nothing to take back or to do again." )
 	}
 
+	/// Whoever can only change a doc leaves it to the trash.
+	#[ must_use ]
+	pub fn not_for_good() -> Self {
+		let message =
+			"Only the owner of the doc or somebody who manages it can delete it for good.";
+		Self::not_allowed( message )
+	}
+
 	/// For an action that did more than change docs and files.
 	#[ must_use ]
 	pub fn cannot_undo() -> Self {

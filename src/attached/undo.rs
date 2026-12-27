@@ -58,6 +58,7 @@ fn part_of( id: Uuid , record: &Record , at: Timestamp ) -> Part {
 		is_same: false ,
 		is_back: false ,
 		size: 0 ,
+		list: None ,
 	}
 }
 
@@ -76,6 +77,11 @@ fn without( record: &Record , changes: &[ FileChange ] ) -> ( bool , String , bo
 		}
 	}
 	( is_there , info , is_clash )
+}
+
+/// The doc that a file is attached to.
+pub( crate ) fn doc_of( tx: &Tx , id: Uuid ) -> Result<Option<Uuid>> {
+	Ok( find( tx , id )?.map( |record| record.doc ) )
 }
 
 /// Whether taking back changes of a file makes any difference.

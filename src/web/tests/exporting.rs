@@ -13,7 +13,7 @@ use serde_json::{ Value , json };
 use tar::{ EntryType , Header };
 use tempfile::TempDir;
 
-use super::backups::{ ask , attach , started };
+use super::backups::{ ask , attach , on_list , put_list , put_under , started };
 use super::client::send;
 use super::{ Host , Setup };
 use crate::actions::give_away;
@@ -161,6 +161,8 @@ impl New {
 			is_same: true ,
 			accounts: stage.about.owner.accounts().collect() ,
 			keys: BTreeSet::new() ,
+			own: None ,
+			lists: Default::default() ,
 		}
 	}
 
@@ -431,6 +433,32 @@ fn a_new_host_gets_all_of_it() {
 	assert_eq!( host.moving.undo_import( id ).unwrap() , 0 );
 	assert!( host.moving.undo_import( id ).is_err() );
 	assert_eq!( ( ids( &host ) , shown( &host , id )[ "state" ].clone() ) , ( None , json!( "undone" ) ) );
+}
+
+/// A new host with the same people has the same lists. Any other one asks who everybody is.
+#[ test ]
+fn shared_docs_bring_their_lists() {
+	let old = with_app();
+	let [ one , two ] = [ 1 , 2 ].map( |at| Uuid( [ at; 16 ] ) );
+	old.people.add_test_member( two , old.instance );
+	put_list( &old , ( 1 , None ) , &[ one , two ] , true );
+	put_under( &old );
+	let file = sealed( &old , &an_app() );
+	let ( host , id ) = taken_over( &file );
+	assert_eq!( shown( &host , id )[ "people" ] , json!( [] ) );
+	let taken = take( &host , id , ForApp::Add( None ) );
+	assert_eq!( ( &taken[ "problem" ] , &taken[ "added" ] ) , ( &Value::Null , &json!( 3 ) ) );
+	let here = host.people.instance( old.instance ).unwrap();
+	assert_eq!( on_list( &here.database ) , [ one , two ] );
+
+	let ( other , _ ) = started();
+	let id = bring( &other , &file );
+	let seen = shown( &other , id );
+	let mut on: Vec<_> =
+		seen[ "people" ].as_array().unwrap().iter().map( |one| &one[ "account" ] ).collect();
+	on.sort_by_key( |one| one.to_string() );
+	assert_eq!( on , [ &json!( one.to_string() ) , &json!( two.to_string() ) ] );
+	assert_eq!( ( &cards( &seen )[ "new" ] , &cards( &seen )[ "clashes" ] ) , ( &json!( 0 ) , &json!( 1 ) ) );
 }
 
 #[ test ]

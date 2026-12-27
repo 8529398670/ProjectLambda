@@ -205,7 +205,9 @@ fn what_was_done_is_listed() {
 	let others = host.send_as( "page other" , "actions.list" , &json!( {} ) ).unwrap();
 	assert_eq!( others[ "items" ] , json!( [] ) );
 	let input = json!( { "action": items[ 3 ][ "action" ] } );
-	assert_eq!( code( host.send_as( "page other" , "actions.go_back" , &input ) ) , "not_kept" );
+	// They have nothing that could go back to there.
+	let done = host.send_as( "page other" , "actions.go_back" , &input ).unwrap();
+	assert_eq!( done[ "changed" ] , json!( [] ) );
 	assert_eq!( code( host.send_as( "lambda one" , "actions.go_back" , &input ) ) , "not_allowed" );
 }
 

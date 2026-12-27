@@ -342,6 +342,8 @@ impl Moving {
 			is_same: is_same_instance && ( own.is_some() || is_free ) ,
 			accounts ,
 			keys ,
+			own: self.engine.host().people.first_of_owner( to.id )? ,
+			lists: Default::default() ,
 		} )
 	}
 
@@ -430,7 +432,7 @@ impl Moving {
 		}
 		let secrets = about.secrets.iter().filter( |name| !to.secrets.has( name ) ).cloned();
 		shown.push( ( "secrets" , secrets.collect::<Vec<_>>().into() ) );
-		let mut collections = Vec::new();
+		let ( mut collections , mut lists ) = ( Vec::new() , BTreeSet::new() );
 		for one in &about.collections {
 			let taking = self.taking( id , &stage , &to , one )?;
 			let counts = if one.has_docs { taking.count()? } else { Counts::default() };
@@ -447,8 +449,24 @@ impl Moving {
 				( "clashes" , counts.clashes.into() ) ,
 				( "closed" , counts.closed.into() ) ,
 			] ) );
+			lists.extend( counts.lists );
 		}
 		shown.push( ( "collections" , Json::List( collections ) ) );
+		let on = stage.instance.database.view( |tx| crate::lists::everybody_on( tx , &lists ) )?;
+		let here: BTreeSet<_> = people
+			.database()
+			.view( |tx| crate::people::accounts_in( tx , to.id ) )?
+			.into_iter()
+			.collect();
+		let named = about.owner.names().into_iter().filter( |( account , _ )| on.contains( account ) );
+		let named = named.map( |( account , name )| {
+			Json::object( [
+				( "account" , account.into() ) ,
+				( "name" , name.into() ) ,
+				( "is_here" , here.contains( &account ).into() ) ,
+			] )
+		} );
+		shown.push( ( "people" , Json::List( named.collect() ) ) );
 		Ok( Json::object( shown ) )
 	}
 

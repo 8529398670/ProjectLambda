@@ -213,7 +213,7 @@ impl Manage {
 		] ) )
 	}
 
-	fn managed_instance(
+	pub( super ) fn managed_instance(
 		&self ,
 		call: &Call ,
 		input: &Input ,

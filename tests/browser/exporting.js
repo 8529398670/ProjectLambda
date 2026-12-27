@@ -37,9 +37,14 @@ export async function exportSealed( owner , to ) {
 	await body( owner ).getByLabel( "Passphrase again" ).fill( "something else" );
 	await button( owner , "Make it" ).first().click();
 	await expect( row( owner , "Export: test" ) ).toHaveCount( 0 );
+	const ids = () => owner.evaluate( () => Transport.send( "exports.all" ).then( ( { items } ) => items.filter( ( { path } ) => path ).map( ( { id } ) => id ) ) );
+	const before = await ids();
 	await body( owner ).getByLabel( "Passphrase again" ).fill( PHRASE );
 	await button( owner , "Make it" ).first().click();
-	const link = row( owner , "Export: test" ).getByRole( "link" , { name: "Download" } );
+	// Another test can have made one before.
+	const made = async () => ( await ids() ).find( ( id ) => !before.includes( id ) );
+	await expect.poll( made , { timeout: 30_000 } ).toBeTruthy();
+	const link = body( owner ).locator( `a[href*="${await made()}"]` );
 	await link.waitFor( { timeout: 30_000 } );
 	const waiting = owner.waitForEvent( "download" );
 	await link.click();

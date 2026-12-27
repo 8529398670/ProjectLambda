@@ -9,6 +9,7 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use super::past::{ check_known , was_there };
 use super::query::each_doc;
 use super::sealed::feed_place;
+use super::sharing::may_share;
 use super::{
 	Meta , check_id , check_right , collection , doc_key , doc_place , find , is_there , knows , may_read ,
 	no_doc ,
@@ -125,7 +126,7 @@ impl Holder {
 		let sight = Sight::new( tx , call.reach()?.account );
 		let was = |doc: Uuid , meta: &Meta| {
 			Ok::<_ , anyhow::Error>(
-				knows( &sight , meta )? && was_there( tx , &collection , doc , meta , moment )? ,
+				knows( &sight , meta )? && was_there( &sight , &collection , doc , meta , moment )? ,
 			)
 		};
 		let mut found = None;
@@ -163,10 +164,11 @@ impl Holder {
 		check_known( tx , &collection , moment )?;
 		let meta: Option<Meta> = tx.get( DOC_META , &doc_place( collection.id , doc ) )?;
 		let Some( meta ) = meta else { return Ok( None ) };
-		if !knows( &Sight::new( tx , reach.account ) , &meta )? {
+		let sight = Sight::new( tx , reach.account );
+		if !knows( &sight , &meta )? {
 			return Ok( None );
 		}
-		let is_there = was_there( tx , &collection , doc , &meta , moment )?;
+		let is_there = was_there( &sight , &collection , doc , &meta , moment )?;
 		Ok( is_there.then_some( Self { collection , doc , meta } ) )
 	}
 
@@ -183,6 +185,15 @@ impl Holder {
 			return Err( Failure::not_allowed( message ).into() );
 		}
 		Ok( () )
+	}
+
+	/// Whether an account can delete files of it for good.
+	pub fn may_erase( &self , tx: &Tx , account: Uuid ) -> Result<bool> {
+		may_share( &Sight::new( tx , account ) , &self.meta )
+	}
+
+	pub fn check_erase( &self , tx: &Tx , account: Uuid ) -> Result<()> {
+		if self.may_erase( tx , account )? { Ok( () ) } else { Err( Failure::not_for_good().into() ) }
 	}
 
 	pub fn id( &self ) -> &str {

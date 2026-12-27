@@ -13,7 +13,7 @@ use super::read::{ describe , size_of };
 use super::reader::Reader;
 use super::sealed::show_note;
 use super::trash::last_state;
-use super::{ Docs , Meta , collection , doc_place , find , knows };
+use super::{ Docs , Meta , collection , doc_place , find , knows , rights };
 use crate::actions::{ self , Change , Kept , Moment , Note , Numbered , take_back };
 use crate::collections::Collection;
 use crate::encryption::{ NotUuid , Uuid };
@@ -36,8 +36,9 @@ pub( super ) fn find_moment( tx: &Tx , reach: &Reach , input: &Input , name: &st
 	let wrong = |_: NotUuid| Failure::bad_input( name , "That is not the ID of an action." );
 	let id: Uuid = input.text( name )?.parse().map_err( wrong )?;
 	let action = actions::find( tx , id )?;
-	let is_own = action.is_some_and( |one| one.account == reach.account && one.app == reach.app );
-	let moment = if is_own { Moment::after( tx , id )? } else { None };
+	// Any of the app will do, whoever did it. What somebody may see of that moment is up to each doc.
+	let is_here = action.is_some_and( |one| one.app == reach.app );
+	let moment = if is_here { Moment::after( tx , id )? } else { None };
 	Ok( moment.ok_or_else( Failure::not_kept )? )
 }
 
@@ -64,6 +65,33 @@ pub( super ) fn changes_since(
 	}
 	changes.reverse();
 	Ok( changes )
+}
+
+/// Whether the state of a doc is known that it had before all that changed since, and the account
+/// could see that one. While only its owner had it, nobody else could.
+fn is_seen(
+	sight: &Sight ,
+	meta: &Meta ,
+	since: &[ ( Uuid , Numbered ) ] ,
+	moment: &Moment ,
+) -> Result<bool> {
+	let Some( ( _ , oldest ) ) = since.last() else {
+		return Ok( meta.changed_at <= moment.at );
+	};
+	let Some( before ) = oldest.part.before else { return Ok( true ) };
+	Ok( before.changed_at <= moment.at
+		&& match before.list {
+			None => before.by == Some( sight.account ) || meta.owner == sight.account ,
+			Some( list ) => sight.of( meta.owner , Some( list ) , meta.sealed.is_some() )?.is_some() ,
+		} )
+}
+
+/// Whether an account can open a sealed note. Without a list it is for whoever made the change.
+pub( super ) fn opens( sight: &Sight , by: Uuid , note: &actions::SealedNote ) -> Result<bool> {
+	Ok( match &note.list {
+		None => by == sight.account ,
+		Some( ( under , _ ) ) => sight.of( by , Some( under.list ) , true )?.is_some() ,
+	} )
 }
 
 /// Reads the docs of one collection as they were.
@@ -118,7 +146,9 @@ impl<'a> Past<'a> {
 		}
 		let since = self.moment.since( tx , id , doc )?;
 		// It was made later.
-		if since.last().is_some_and( |( _ , one )| one.part.revision == 1 ) {
+		if since.last().is_some_and( |( _ , one )| one.part.revision == 1 )
+			|| !is_seen( &self.sight , meta , &since , &self.moment )?
+		{
 			return Ok( None );
 		}
 		let ( was , body ) = last_state( tx , id , doc , meta )?;
@@ -149,6 +179,7 @@ impl<'a> Past<'a> {
 			let before = oldest.part.before.context( "a change has nothing before it" )?;
 			was.revision = oldest.part.revision - 1;
 			( was.changed_at , was.delete_at ) = ( before.changed_at , oldest.part.delete_at.0 );
+			was.by = before.by.unwrap_or( was.by );
 		}
 		let is_over = was.ends_at( &self.collection.keep ).is_some_and( |end| end <= self.moment.at );
 		Ok( ( !is_over ).then_some( ( was , data , held ) ) )
@@ -165,9 +196,12 @@ impl<'a> Past<'a> {
 
 	pub fn show( &self , doc: Uuid , meta: &Meta , chosen: Option<&[ Path ]> ) -> Result<Option<Json>> {
 		let state = self.state( doc , meta )?;
+		// Under a list, what they can do with it now.
+		let own = if meta.list.is_some() { rights( &self.sight , meta )? } else { None };
 		Ok( state.map( |( meta , data , _held )| {
 			let data = chosen.map_or_else( || data.clone() , |chosen| pick( &data , chosen ) );
 			let mut shown = describe( &meta , doc );
+			shown.extend( own.map( |own| ( "can".to_owned() , own.can.as_str().into() ) ) );
 			shown.insert( "data".to_owned() , Json::Object( data ) );
 			Json::Object( shown )
 		} ) )
@@ -201,7 +235,7 @@ impl<'a> Past<'a> {
 
 /// Whether an account had a doc at a moment, also if only the shell can say what was in it.
 pub( super ) fn was_there(
-	tx: &Tx ,
+	sight: &Sight ,
 	collection: &Collection ,
 	doc: Uuid ,
 	meta: &Meta ,
@@ -213,7 +247,10 @@ pub( super ) fn was_there(
 	if collection.keep.is_throwaway {
 		return Ok( meta.gone.is_none() && !meta.is_over( &collection.keep ) );
 	}
-	let since = moment.since( tx , collection.id , doc )?;
+	let since = moment.since( sight.tx , collection.id , doc )?;
+	if !is_seen( sight , meta , &since , moment )? {
+		return Ok( false );
+	}
 	let Some( ( _ , oldest ) ) = since.last() else {
 		return Ok( meta.gone.is_none_or( |gone| gone.by.is_none() && gone.at > moment.at ) );
 	};
@@ -263,19 +300,23 @@ impl Docs {
 					} );
 					one.insert( "state".to_owned() , state.into() );
 				} else {
-					let mut notes = Vec::new();
+					let ( mut notes , mut is_cut ) =
+						( Vec::new() , !is_seen( &past.sight , &meta , &since , &moment )? );
 					for ( action , part ) in &since {
 						let Kept::Sealed( note ) = actions::note( tx , *action , part.number )?
 						else {
 							continue;
 						};
+						let by =
+							actions::find( tx , *action )?.context( "a note has no action" )?;
+						if !opens( &past.sight , by.account , &note )? {
+							is_cut = true;
+							continue;
+						}
 						if let Some( permit ) = note.permit {
 							held += permits.add_id( tx , permit )?;
 						}
-						let by = actions::find( tx , *action )?;
-						let is_own = by.is_some_and( |by| {
-							by.account == reach.account && by.app == reach.app
-						} );
+						let is_own = by.account == reach.account && by.app == reach.app;
 						let mut shown = show_note( part , &note );
 						if let Json::Object( shown ) = &mut shown {
 							shown.insert( "is_own".to_owned() , is_own.into() );
@@ -283,6 +324,7 @@ impl Docs {
 						notes.push( shown );
 					}
 					one.insert( "notes".to_owned() , Json::List( notes ) );
+					one.insert( "is_cut".to_owned() , is_cut.into() );
 					one.insert( "ended_at".to_owned() , ended_at.into() );
 					if meta.gone.is_some() && !since.is_empty() {
 						let ( was , body ) = last_state( tx , collection.id , doc , &meta )?;

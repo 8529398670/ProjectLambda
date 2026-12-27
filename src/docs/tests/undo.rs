@@ -11,13 +11,23 @@ use crate::wire::{ Failure , Sent };
 
 /// Sends a request that says what it is a part of.
 pub fn send_in( host: &Host , verb: &str , input: &Value , more: &Value ) -> Result<Value , Failure> {
+	send_in_as( "page one" , host , verb , input , more )
+}
+
+pub fn send_in_as(
+	key: &str ,
+	host: &Host ,
+	verb: &str ,
+	input: &Value ,
+	more: &Value ,
+) -> Result<Value , Failure> {
 	let mut body = json!( { "verb": verb , "input": input } );
 	for ( name , value ) in more.as_object().unwrap() {
 		body[ name ] = value.clone();
 	}
 	let sent = Sent {
 		body: body.to_string().into_bytes() ,
-		bearer: Some( "page one".to_owned() ) ,
+		bearer: Some( key.to_owned() ) ,
 		..Sent::default()
 	};
 	let result = host.dispatcher.answer( sent ).outcome?;

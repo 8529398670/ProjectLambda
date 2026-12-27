@@ -32,7 +32,7 @@ pub( crate ) use self::record::{
 use self::stream::read_sealed;
 pub use self::stream::{ FileReader , FileWriter };
 use self::undo::note_change;
-pub( crate ) use self::undo::{ is_other , take_back };
+pub( crate ) use self::undo::{ doc_of , is_other , take_back };
 use crate::actions::{ FileChange , Origin };
 use crate::disk::{ Space , Stage };
 use crate::docs::{ FilesKeys , Holder , moment_of , read_bytes };
@@ -519,6 +519,9 @@ impl Attached {
 		let for_good = input.flag( "for_good" )?;
 		let work = |tx: &WriteTx| {
 			let ( holder , record ) = Self::find( tx , &from , id , Access::Write , is_done )?;
+			if is_done && for_good && record.copy_of.is_none() {
+				holder.check_erase( tx , from.reach.account )?;
+			}
 			// A small copy can be made again.
 			if !is_done
 				|| for_good || record.copy_of.is_some()

@@ -130,7 +130,8 @@ const Trash = {
 			draw();
 		} );
 		const mine = lists.filter( ( { collection , docs , files } ) => collection.access === "write" && docs.length + files.length > 0 );
-		const all = mine.length > 0 && Devices.button( "trash.all" , async () => {
+		const canPurge = mine.some( ( { docs , files } ) => [ ...docs , ...files ].some( ( { deleted } ) => deleted.can_purge !== false ) );
+		const all = canPurge && Devices.button( "trash.all" , async () => {
 			for ( const { collection: { name } , docs , files } of mine ) {
 				while ( docs.length > 0 && ( await this.ask( page , Docs , "docs.purge" , { collection: name , all: true } ) ).more );
 				if ( files.length > 0 ) await this.ask( page , Files , "files.purge" , { collection: name , all: true } );
@@ -143,19 +144,20 @@ const Trash = {
 	doc( page , collection , { id , data , deleted } ) {
 		const name = Fields.nameOf( data , collection.name_field ) || Text.get( "trash.no_name" );
 		const text = Text.get( deleted.by ? "trash.doc" : "trash.ended" , { collection: collection.name , ...this.times( deleted ) } );
-		return this.own( page , Docs , "docs" , collection , { collection: collection.name , id } , { icon: "file-text" , name , text } );
+		return this.own( page , Docs , "docs" , collection , { collection: collection.name , id } , { icon: "file-text" , name , text , canPurge: deleted.can_purge !== false } );
 	},
 
 	file( page , collection , { id , name , deleted } ) {
 		const text = Text.get( "trash.file" , { collection: collection.name , ...this.times( deleted ) } );
-		return this.own( page , Files , "files" , collection , { file: id } , { icon: "paperclip" , name , text } );
+		return this.own( page , Files , "files" , collection , { file: id } , { icon: "paperclip" , name , text , canPurge: deleted.can_purge !== false } );
 	},
 
-	own( page , module , kind , { access } , input , { icon , name , text } ) {
+	// own has no button for deleting for good if somebody else decides about that.
+	own( page , module , kind , { access } , input , { icon , name , text , canPurge } ) {
 		const work = ( verb , said ) => access === "write" && ( async () => {
 			await this.ask( page , module , `${kind}.${verb}` , input );
 			await this.done( said );
 		} );
-		return Build.row( { icon , name , details: [ text ] , buttons: this.buttons( name , work( "restore" , "trash.restored" ) , work( "purge" , "trash.purged" ) ) } );
+		return Build.row( { icon , name , details: [ text ] , buttons: this.buttons( name , work( "restore" , "trash.restored" ) , canPurge && work( "purge" , "trash.purged" ) ) } );
 	},
 };

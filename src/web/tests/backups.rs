@@ -20,7 +20,12 @@ use crate::backup::{ Backups , Needs , Next , What };
 use crate::encryption::{
 	BoxKey , FileOpener , PART_GROWS , PART_SIZE , START_SIZE , SealedKind , SentSum , Sum , Uuid ,
 };
-use crate::store::{ DOC_BODY , FILES , GONE_EARLY , RETRY_KEYS };
+use crate::store::{
+	DOC_BODY , DOC_META , FILES , GONE_EARLY , LIST_HEADS , LIST_KEYS , LISTS , LISTS_OF , RETRY_KEYS ,
+};
+
+/// A list that tests put docs under.
+pub( super ) const L: Uuid = Uuid( [ 77; 16 ] );
 
 const LAMBDA: ( &str , &str ) = ( "Authorization" , "Bearer lambda-key" );
 
@@ -708,4 +713,74 @@ fn repos_are_kept_with_their_history() {
 		let opened = place.open( &night , &saved.opener() );
 		assert!( opened.list.files.values().any( |sent| matches!( sent.what , What::Version( _ ) ) ) );
 	}
+}
+
+/// Saves a version of the list `L` as a browser would sign it, with nobody's key. The first member
+/// manages it, and all of them have its secret. It gives its text.
+pub( super ) fn put_list(
+	host: &Host ,
+	( number , before ): ( u64 , Option<&str> ) ,
+	members: &[ Uuid ] ,
+	is_hosts: bool ,
+) -> String {
+	let instance = host.people.instance( host.instance ).unwrap();
+	let on = members.iter().enumerate().map( |( at , account )| {
+		if at == 0 {
+			json!( { "account": account.to_string() , "can": "change" , "manages": true } )
+		} else {
+			json!( { "account": account.to_string() , "can": "read" } )
+		}
+	} );
+	let text = json!( {
+		"id": L.to_string() , "kind": "list" , "number": number ,
+		"previous": before.map( crate::encryption::hash_text ) ,
+		"secret": {
+			"number": 1 , "check": URL_SAFE_NO_PAD.encode( [ 1; 32 ] ) , "box": URL_SAFE_NO_PAD.encode( [ 1; 1216 ] ) ,
+		} ,
+		"members": on.collect::<Vec<_>>() ,
+	} )
+	.to_string();
+	let signature = if is_hosts { "" } else { "AAAA" };
+	let version = json!( { "text": text , "signature": signature , "by": members[ 0 ].to_string() , "key_number": 1 } );
+	instance
+		.database
+		.update( |tx| {
+			tx.put( LISTS , &[ &L.0[ .. ] , &number.to_be_bytes() ].concat() , &version )?;
+			tx.put( LIST_HEADS , &L.0 , &json!( { "number": number , "is_hosts": is_hosts } ) )?;
+			tx.delete_all( LIST_KEYS , &L.0 )?;
+			tx.delete_all( LISTS_OF , &[] )?;
+			for account in members {
+				let key = json!( { "secret": 1 , "number": 1 , "key": "AAAA" } );
+				tx.put( LIST_KEYS , &[ L.0 , account.0 ].concat() , &key )?;
+				let reaches = json!( { "at": 1 , "opens": true } );
+				tx.put( LISTS_OF , &[ account.0 , L.0 ].concat() , &reaches )?;
+			}
+			Ok( () )
+		} )
+		.unwrap();
+	text
+}
+
+/// Puts the doc `a` under that list.
+pub( super ) fn put_under( host: &Host ) {
+	let instance = host.people.instance( host.instance ).unwrap();
+	instance
+		.database
+		.update( |tx| {
+			for ( place , mut meta ) in tx.all::<Value>( DOC_META )? {
+				if meta[ "id" ] == "a" {
+					meta[ "list" ] =
+						json!( { "list": L.to_string() , "number": 1 , "secret": 1 } );
+					tx.put( DOC_META , &place , &meta )?;
+				}
+			}
+			Ok( () )
+		} )
+		.unwrap();
+}
+
+/// Who gets to a list.
+pub( super ) fn on_list( database: &crate::store::Database ) -> Vec<Uuid> {
+	let places = database.view( |tx| tx.places( LISTS_OF , &[] , None , 100 ) ).unwrap();
+	places.iter().map( |place| Uuid::from_slice( &place[ ..16 ] ).unwrap() ).collect()
 }

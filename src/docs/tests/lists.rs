@@ -121,7 +121,18 @@ impl Crew {
 		draft: &Draft ,
 		for_whom: &[ ( Uuid , u64 ) ] ,
 	) -> Result<Value , Failure> {
+		self.save_with( by , draft , for_whom , &json!( {} ) )
+	}
+
+	pub( super ) fn save_with(
+		&self ,
+		by: Uuid ,
+		draft: &Draft ,
+		for_whom: &[ ( Uuid , u64 ) ] ,
+		more: &Value ,
+	) -> Result<Value , Failure> {
 		let mut input = self.sent( by , draft , for_whom );
+		input.as_object_mut().unwrap().extend( more.as_object().unwrap().clone() );
 		if draft.number > 1 && draft.secret > 1 && !for_whom.is_empty() {
 			input[ "older" ] = "AAAA".into();
 		}

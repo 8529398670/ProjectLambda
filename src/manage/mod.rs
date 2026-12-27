@@ -123,11 +123,11 @@ const FOR_MANAGERS: [ ( &str , bool , Do ); 7 ] = [
 
 /// Those that have bytes beside them. They change nothing that has to be told.
 type DoBeside = fn( &Manage , &mut Call , &Input ) -> Result<Json>;
-const VERBS_BESIDE: [ ( &str , bool , DoBeside ); 3 ] = [
-	( "exports.code" , false , Manage::read_code ) ,
-	( "imports.read" , false , Manage::read_import ) ,
-	( "imports.send" , true , Manage::send_import ) ,
-];
+const VERBS_BESIDE: [ ( &str , bool , DoBeside ); 2 ] =
+	[ ( "imports.read" , false , Manage::read_import ) , ( "imports.send" , true , Manage::send_import ) ];
+
+/// The setup of an app is for everybody who runs an instance that has it.
+const SETUP: &str = "exports.code";
 
 /// What a host can do before it has an owner, so that an export can bring one.
 const BEFORE_SETUP: [ &str; 7 ] = [
@@ -239,6 +239,8 @@ impl Manage {
 				run( &manage , call , input )
 			} );
 		}
+		let manage = Arc::clone( self );
+		registry.add( verb( SETUP , false ) , move |call , input| manage.read_code( call , input ) );
 		for ( name , changes , run ) in FOR_MANAGERS {
 			let manage = Arc::clone( self );
 			registry.add( verb( name , changes ) , move |call , input| {

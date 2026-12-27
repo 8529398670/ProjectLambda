@@ -6,10 +6,11 @@ class SharedLists {
 	// How often a change starts over because somebody was faster.
 	static TRIES = 10;
 
-	constructor( account ) {
+	// With `isApart` they come out of a file, and nothing is remembered of them.
+	constructor( account , isApart = false ) {
 		// `lists` has { versions , secrets , said } by UUID. A version is { list , text , hash , by }
 		// at the place of its number, and `secrets` has those that are open, by number.
-		Object.assign( this , { account , lists: new Map() , loading: Promise.resolve() } );
+		Object.assign( this , { account , isApart , lists: new Map() , loading: Promise.resolve() } );
 	}
 
 	bad( id ) {
@@ -66,11 +67,11 @@ class SharedLists {
 			const all = [ ...known.versions ];
 			for ( const one of versions ) all.push( await this.check( ask , id , one , all.at( -1 ) ) );
 			if ( all.length === 0 ) throw this.bad( id );
-			const seen = known.versions.length > 0 ? null : await Store.kept( "lists" , id );
+			const seen = this.isApart || known.versions.length > 0 ? null : await Store.kept( "lists" , id );
 			// An older version than this browser has seen, or another one.
 			if ( seen && all[ seen.number - 1 ]?.hash !== seen.hash ) throw this.bad( id );
 			const { hash , list: { number } } = all.at( -1 );
-			if ( versions.length > 0 && seen?.number !== number ) Store.keep( "lists" , id , { number , hash } );
+			if ( !this.isApart && versions.length > 0 && seen?.number !== number ) Store.keep( "lists" , id , { number , hash } );
 			const secrets = all.at( -1 ).list.secret.number === known.versions.at( -1 )?.list.secret.number ? known.secrets : new Map();
 			this.lists.set( id , { versions: all , secrets , said: { name , due , keys , older } } );
 		} ) );
@@ -97,13 +98,14 @@ class SharedLists {
 	// save makes the next version of a list, or a new one with that ID. `change` gives the members
 	// from those that it has. There is a new secret if somebody is gone, or if one is due. `also`
 	// are those who are on it and did not get the secret yet. `isOpen` is for docs that the host can
-	// read, where nobody has to be checked.
-	async save( ask , { id , kind , name } , change , { also = [] , isOpen = false } = {} ) {
+	// read, where nobody has to be checked. `share` says what this gives to somebody, so that it can
+	// be taken back, and `act` what it is a part of.
+	async save( ask , { id , kind , name } , change , { also = [] , isOpen = false , share , act } = {} ) {
 		for ( let left = SharedLists.TRIES; ; left-- ) {
 			const before = this.lists.get( id )?.versions.at( -1 );
 			const input = await this.write( ask , { id , kind , ...!before && { name } } , before , change( before?.list.members ?? [] ) , also , isOpen );
 			try {
-				await ask( "lists.save" , input );
+				await ask( "lists.save" , { ...input , ...share && { share } } , act );
 				await this.load( ask , [ { id } ] , true );
 				return this.newest( id );
 			} catch ( error ) {

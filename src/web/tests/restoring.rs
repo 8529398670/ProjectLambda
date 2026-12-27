@@ -8,7 +8,9 @@ use std::time::Duration;
 use serde_json::{ Value , json };
 use tempfile::TempDir;
 
-use super::backups::{ Place , ask , attach , later , save_keys , started };
+use super::backups::{
+	L , Place , ask , attach , later , on_list , put_list , put_under , save_keys , started ,
+};
 use super::releases::{ Releasing , Repo };
 use super::{ Host , Setup , send_to };
 use crate::backup::TestNeeds;
@@ -21,7 +23,7 @@ use crate::restore::{
 };
 use crate::store::{
 	ACCOUNT_KEYS , BACKUPS , COPIES , DOC_BODY , DOC_META , Database , FILES , GONE_EARLY ,
-	INSTANCE_BUCKETS , JOBS , OWNER_LISTS , SESSIONS , instance_dir ,
+	INSTANCE_BUCKETS , JOBS , LIST_HEADS , LIST_KEYS , LISTS , OWNER_LISTS , SESSIONS , instance_dir ,
 };
 
 const NAME: [ ( &str , &str ); 1 ] = [ ( "Host" , "lambda.example.com" ) ];
@@ -279,6 +281,57 @@ fn what_was_deleted_since_then_stays_gone() {
 	fs::rename( &own , own.with_file_name( format!( "{next:012}" ) ) ).unwrap();
 	let problem = other.try_restore( &[ saved ] , false ).unwrap_err();
 	assert!( problem.contains( "it is missing" ) , "{problem}" );
+}
+
+/// Whoever was taken off a list since the backup is not on it again, and one who came to the host
+/// only since then is not here at all.
+#[ test ]
+fn nobody_gets_back_on_a_list() {
+	let ( host , saved ) = started();
+	let [ one , two , three ] = [ 1 , 2 , 3 ].map( |at| Uuid( [ at; 16 ] ) );
+	host.people.add_test_member( two , host.instance );
+	let first = put_list( &host , ( 1 , None ) , &[ one , two ] , false );
+	put_under( &host );
+	let mut place = Place::default();
+	place.run( &host.backups ).unwrap();
+	let ground = Ground::new( &place );
+	ground.restore( &saved );
+	assert_eq!( on_list( &ground.instance( &saved , host.instance ) ) , [ one , two ] );
+	let found = ground.check( &saved );
+	assert_eq!( ( found.wrong.len() , found.lists ) , ( 0 , 1 ) );
+
+	host.people.add_test_member( three , host.instance );
+	put_list( &host , ( 2 , Some( &first ) ) , &[ one , three ] , false );
+	place.run( &host.backups ).unwrap();
+	let ground = Ground::new( &place );
+	ground.restore( &saved );
+	let database = ground.instance( &saved , host.instance );
+	assert_eq!( on_list( &database ) , [ one ] );
+	database
+		.view( |tx| {
+			let keys = tx.places( LIST_KEYS , &[] , None , 10 )?;
+			assert_eq!( keys , [ [ L.0 , one.0 ].concat() ] );
+			let head: Value = tx.get( LIST_HEADS , &L.0 )?.unwrap();
+			// Its next secret is for those who are here.
+			assert_eq!( ( &head[ "number" ] , head[ "due" ].is_null() ) , ( &json!( 2 ) , false ) );
+			Ok( () )
+		} )
+		.unwrap();
+	drop( database );
+	assert_eq!( ground.check( &saved ).wrong , [ ""; 0 ] );
+
+	// A version that does not follow from the one before is found.
+	ground
+		.instance( &saved , host.instance )
+		.update( |tx| {
+			let place = [ &L.0[ .. ] , &2_u64.to_be_bytes() ].concat();
+			let mut version: Value = tx.get( LISTS , &place )?.unwrap();
+			version[ "by" ] = two.to_string().into();
+			tx.put( LISTS , &place , &version )
+		} )
+		.unwrap();
+	let wrong = ground.check( &saved ).wrong;
+	assert!( wrong.len() == 1 && wrong[ 0 ].contains( "version 2" ) , "{wrong:?}" );
 }
 
 #[ test ]

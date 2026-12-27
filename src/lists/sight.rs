@@ -15,7 +15,7 @@ use crate::store::Tx;
 
 /// Looks up each list once, however many docs are under it.
 pub( crate ) struct Sight<'a> {
-	pub( super ) tx: &'a Tx ,
+	pub( crate ) tx: &'a Tx ,
 	pub account: Uuid ,
 	now: Timestamp ,
 	lists: RefCell<HashMap<Uuid , Option<Rc<List>>>> ,

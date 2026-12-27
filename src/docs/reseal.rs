@@ -14,6 +14,7 @@ use super::{ Meta , each , permits };
 use crate::actions;
 use crate::attached;
 use crate::encryption::{ InstanceKeys , Uuid , hash_doc_id , unwrap_doc_key , wrap_doc_key };
+use crate::lists;
 use crate::store::{
 	Bucket , COLLECTIONS , COPIES , COPY_BODY , DOC_BODY , DOC_IDS , DOC_INDEX , DOC_META , Database ,
 	PERMITS , RETRY_KEYS , RETRY_TIMES , Tx , WriteTx ,
@@ -121,7 +122,7 @@ pub( crate ) fn copy_some(
 	new: &InstanceKeys ,
 	chosen: &Chosen ,
 ) -> Result<Vec<( Uuid , u64 )>> {
-	let ( keys , mut files ) = ( Keys { old , new } , Vec::new() );
+	let ( keys , mut files , mut lists ) = ( Keys { old , new } , Vec::new() , BTreeSet::new() );
 	from.write_anew(
 		to ,
 		|bucket , place| chosen.takes( bucket , place ) ,
@@ -133,6 +134,7 @@ pub( crate ) fn copy_some(
 				}
 				keys.copy_id( from , out , place , doc , &meta.id )?;
 				keys.rewrap( doc , &mut meta )?;
+				lists.extend( meta.list.map( |under| under.list ) );
 				let ( bucket , change ) = feed_place( collection , &meta );
 				out.put( bucket , &change , &doc )?;
 				list_due( out , collection , doc , None , Some( &meta ) )?;
@@ -143,9 +145,11 @@ pub( crate ) fn copy_some(
 				if !chosen.has( collection , doc ) {
 					return Ok( () );
 				}
+				lists.extend( kept.meta.list.map( |under| under.list ) );
 				keys.rewrap( doc , &mut kept.meta )?;
 				out.put( COPIES , place , &kept )
 			} )?;
+			lists::copy_some( from , out , &lists )?;
 			files =
 				attached::copy_some( from , out , |collection , doc| chosen.has( collection , doc ) )?;
 			if let Some( app ) = chosen.app {

@@ -16,11 +16,12 @@ use super::open::Opened;
 use super::{ names_in , read_record };
 use crate::backup::early::{ self , Kind };
 use crate::backup::keys::Saved;
-use crate::backup::{ ACCESS , Sent , What , last_access };
+use crate::backup::{ ACCESS , LISTS_IN , Sent , What , last_access };
 use crate::disk::Space;
 use crate::docs::{ self , Docs , Lost };
-use crate::encryption::{ HostKeys , SealedKind , Uuid , open_record };
+use crate::encryption::{ HostKeys , RecordKey , SealedKind , Uuid , open_record };
 use crate::jobs;
+use crate::lists;
 use crate::owner;
 use crate::people::start_over::sort_after_restore;
 use crate::people::{ self , People , end_invites };
@@ -56,6 +57,8 @@ type Records = BTreeMap<&'static str , Vec<( Vec<u8> , Value )>>;
 pub struct Access {
 	/// The records of the last file, open, by their bucket.
 	records: Option<Records> ,
+	/// Those about the lists of each instance.
+	lists: BTreeMap<Uuid , Records> ,
 	/// With the number and the time of the file that says it.
 	pub gone: Vec<( Gone , Option<u64> , Timestamp )> ,
 	/// The files themselves, by their names.
@@ -94,6 +97,11 @@ impl Access {
 		for instance in instances {
 			let database =
 				Database::open_instance( data_dir , instance , &keys.instance( instance ) )?;
+			let lists = database.view( |tx| {
+				let all = lists::BUCKETS.iter();
+				all.map( |bucket| Ok( ( bucket.name() , tx.all( *bucket )? ) ) ).collect()
+			} )?;
+			found.lists.insert( instance , lists );
 			for ( id , early ) in database.view( early::all )? {
 				let gone =
 					Gone { instance , collection: early.collection , kind: early.kind , id };
@@ -117,8 +125,8 @@ pub fn read( from: &Path , keys: &[ Saved ] , folder: &Path , own: &HostKeys ) -
 		next = number + 1;
 		let name = format!( "access/{name}" );
 		match open( &from.join( &name ) , keys , number ) {
-			Ok( ( about , records , ( size , md5 ) ) ) => {
-				found.records = Some( records );
+			Ok( ( about , records , lists , ( size , md5 ) ) ) => {
+				( found.records , found.lists ) = ( Some( records ) , lists );
 				found.gone
 					.extend( about.gone.into_iter().map( |one| ( one , Some( number ) , about.at ) ) );
 				let what = What::Access( number );
@@ -133,25 +141,23 @@ pub fn read( from: &Path , keys: &[ Saved ] , folder: &Path , own: &HostKeys ) -
 	Ok( found )
 }
 
-type Read1 = ( About , Records , ( u64 , String ) );
+type Read1 = ( About , Records , BTreeMap<Uuid , Records> , ( u64 , String ) );
 
 fn open( path: &Path , keys: &[ Saved ] , number: u64 ) -> Result<Read1> {
 	let ( opened , own ) = Opened::new( BufReader::new( File::open( path )? ) , SealedKind::Access , keys )?;
 	// They are sealed with the secret that the host had then.
-	let secret = HostKeys::new( keys[ own ].secret.clone() ).records;
+	let secrets = HostKeys::new( keys[ own ].secret.clone() );
 	let mut tar = tar::Archive::new( opened );
-	let ( mut about , mut records ) = ( None::<About> , BTreeMap::new() );
-	for bucket in ACCESS {
-		records.insert( bucket.name() , Vec::new() );
-	}
+	let ( mut about , mut records , mut lists ) = ( None::<About> , none_of( &ACCESS ) , BTreeMap::new() );
 	for entry in tar.entries()? {
 		let mut entry = entry?;
-		if entry.path()?.to_str() == Some( HOST_FILE ) {
-			while let Some( ( bucket , place , value ) ) = read_record( &mut entry )? {
-				let own = records.get_mut( &*bucket ).context( "it has something else" )?;
-				let raw = open_record( &secret , &bucket , &place , &value )?;
-				own.push( ( place , serde_json::from_slice( &raw )? ) );
-			}
+		let name = entry.path()?.to_str().unwrap_or_default().to_owned();
+		if name == HOST_FILE {
+			open_all( &mut entry , &secrets.records , &mut records )?;
+		} else if let Some( id ) = name.strip_prefix( LISTS_IN ) {
+			let ( id , mut own ) = ( id.parse()? , none_of( &lists::BUCKETS ) );
+			open_all( &mut entry , &secrets.instance( id ).records , &mut own )?;
+			lists.insert( id , own );
 		} else {
 			let mut text = Vec::new();
 			entry.read_to_end( &mut text )?;
@@ -162,7 +168,21 @@ fn open( path: &Path , keys: &[ Saved ] , number: u64 ) -> Result<Read1> {
 	std::io::copy( &mut opened , &mut std::io::sink() )?;
 	let about = about.context( "it does not say what it is" )?;
 	ensure!( about.number == number , "it is number {}" , about.number );
-	Ok( ( about , records , opened.sent() ) )
+	// The file says nothing of an instance without any lists.
+	Ok( ( about , records , lists , opened.sent() ) )
+}
+
+fn none_of( buckets: &[ Bucket ] ) -> Records {
+	buckets.iter().map( |bucket| ( bucket.name() , Vec::new() ) ).collect()
+}
+
+fn open_all( from: &mut impl Read , key: &RecordKey , into: &mut Records ) -> Result<()> {
+	while let Some( ( bucket , place , value ) ) = read_record( from )? {
+		let own = into.get_mut( &*bucket ).context( "it has something else" )?;
+		let raw = open_record( key , &bucket , &place , &value )?;
+		own.push( ( place , serde_json::from_slice( &raw )? ) );
+	}
+	Ok( () )
 }
 
 /// Brings what was put back up to date, ends everything that ran, and says how much was deleted.
@@ -207,6 +227,15 @@ pub fn apply( folder: &Path , keys: &HostKeys , access: &Access , at: Timestamp 
 	let mut count = 0;
 	for instance in people.instances() {
 		jobs::end_all( &instance.database , at )?;
+		if let Some( records ) = access.lists.get( &instance.id ) {
+			let here: HashSet<_> = people
+				.database()
+				.view( |tx| people::current_accounts_in( tx , instance.id ) )?
+				.into_iter()
+				.collect();
+			let is_here = |account| here.contains( &account );
+			instance.database.update( |tx| lists::replace( tx , records , is_here , at ) )?;
+		}
 		let own = access.gone.iter().filter( |( gone , .. )| gone.instance == instance.id );
 		let own: Vec<_> = own
 			.map( |( gone , number , at )| {

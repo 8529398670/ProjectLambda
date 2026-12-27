@@ -72,14 +72,19 @@ impl Attached {
 						let files = Self::keys_to_show( tx , &from , &holder )?;
 						let shown =
 							self.show( tx , &from , &holder , files.as_ref() , ( id , &record ) )?;
-						Ok( ( shown , record.gone.context( "it is in the trash" )? ) )
+						let gone = record.gone.context( "it is in the trash" )?;
+						Ok( ( shown , gone , holder.may_erase( tx , from.reach.account )? ) )
 					};
-					if let Some( ( Json::Object( mut shown ) , gone ) ) = if_open( look() )? {
+					if let Some( ( Json::Object( mut shown ) , gone , may_erase ) ) = if_open( look() )?
+					{
 						let until = gone.at + collection.keep.in_trash();
-						shown.insert(
-							"deleted".to_owned() ,
-							show_gone( gone.at , Some( gone.by ) , until ) ,
-						);
+						let mut deleted = show_gone( gone.at , Some( gone.by ) , until );
+						if let Json::Object( deleted ) = &mut deleted
+							&& !may_erase
+						{
+							deleted.insert( "can_purge".to_owned() , false.into() );
+						}
+						shown.insert( "deleted".to_owned() , deleted );
 						let shown = Json::Object( shown );
 						call.hold( &shown , shown.texts() as u64 )?;
 						items.push( shown );
@@ -121,13 +126,17 @@ impl Attached {
 			if !is_all {
 				let id = read_id( input , "file" )?;
 				let ( holder , record ) = find_gone( tx , &from , id , Access::Write )?;
+				holder.check_erase( tx , from.reach.account )?;
 				note_early( tx , &holder.collection , id , &record )?;
 				return Ok( ( remove( tx , id , &record )? , 1_u64 ) );
 			}
 			let collection = collection( from.reach , &from.instance , input , Access::Write )?;
 			let ( mut gone , mut count ) = ( Vec::new() , 0 );
 			for id in Due::File.until( tx , collection.id , Timestamp::MAX , usize::MAX )? {
-				if let Some( ( _ , record ) ) = if_open( find_gone( tx , &from , id , Access::Write ) )? {
+				if let Some( ( holder , record ) ) =
+					if_open( find_gone( tx , &from , id , Access::Write ) )?
+					&& holder.may_erase( tx , from.reach.account )?
+				{
 					note_early( tx , &collection , id , &record )?;
 					gone.extend( remove( tx , id , &record )? );
 					count += 1;

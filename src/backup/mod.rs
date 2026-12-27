@@ -41,6 +41,7 @@ use crate::config::{ Backups as Settings , RestoreTest };
 use crate::disk::sync_folder;
 use crate::encryption::{ FileSealer , SealedKind , Sum , Uuid , sealed_size , short_hash };
 use crate::json::Json;
+use crate::lists;
 use crate::log;
 use crate::people::{ Instance , People };
 use crate::store::{
@@ -100,6 +101,9 @@ pub( crate ) const ACCESS: [ Bucket; 19 ] = [
 	PASSWORDS ,
 	PASSKEYS ,
 ];
+
+/// What the names of the parts of such a file begin with that have the lists of an instance.
+pub( crate ) const LISTS_IN: &str = "lists/";
 
 /// What a file at the place of the backups is.
 #[ derive( Clone , Debug , PartialEq , Eq , Hash , Serialize , Deserialize ) ]
@@ -801,9 +805,21 @@ impl Backups {
 		let rest = rest.unwrap_or_default();
 		let mut sum = Sum::default();
 		sum.add( &records );
-		let owner = sum.end().1;
-		let ( mut gone , mut ids ) = ( Vec::new() , Vec::new() );
+		let ( mut gone , mut ids , mut lists ) = ( Vec::new() , Vec::new() , Vec::new() );
 		for instance in self.instances() {
+			let mut own = Vec::new();
+			instance.database.view( |tx| {
+				for bucket in lists::BUCKETS {
+					for ( place , value ) in tx.sealed( bucket , &[] , None , usize::MAX )? {
+						moment::write_record( &mut own , bucket , &place , &value );
+					}
+				}
+				Ok( () )
+			} )?;
+			if !own.is_empty() {
+				sum.add( &own );
+				lists.push( ( format!( "{LISTS_IN}{}" , instance.id ) , own ) );
+			}
 			for ( id , early ) in instance.database.view( early::all )? {
 				if early.sent.is_none() {
 					gone.push( serde_json::json!( {
@@ -813,6 +829,7 @@ impl Backups {
 				}
 			}
 		}
+		let owner = sum.end().1;
 		if owner == rest.owner && gone.is_empty() {
 			return Ok( None );
 		}
@@ -820,7 +837,9 @@ impl Backups {
 		let about =
 			serde_json::json!( { "number": number , "at": now , "gone": gone } ).to_string();
 		let mut file = Vec::new();
-		for ( name , content ) in [ ( "access.json" , about.as_bytes() ) , ( HOST_FILE , &records ) ] {
+		let lists = lists.iter().map( |( name , content )| ( name.as_str() , &content[ .. ] ) );
+		let first = [ ( "access.json" , about.as_bytes() ) , ( HOST_FILE , &records[ .. ] ) ];
+		for ( name , content ) in first.into_iter().chain( lists ) {
 			let size = content.len() as u64;
 			moment::entry( &mut file , name , size , |out| Ok( out.write_all( content )? ) )?;
 		}

@@ -74,7 +74,7 @@ const Undo = {
 			}
 			try {
 				const done = await this.take( page , next , direction , skip );
-				this.count( page , next , direction );
+				this.count( page , next , direction , done.isFinal );
 				this.show( page , next , done );
 				this.tellDone( next , done , direction );
 				return true;
@@ -166,11 +166,12 @@ const Undo = {
 	// is worked out.
 	async takeSealed( page , answer , direction , skip , act , done ) {
 		const { action , standing } = answer;
-		const [ docs , permits ] = [ [ ...answer.docs ] , { ...answer.permits } ];
+		const [ docs , shares , permits ] = [ [ ...answer.docs ] , [ ...answer.shares ?? [] ] , { ...answer.permits } ];
 		for ( let { before } = answer; before; ) {
 			const part = await this.ask( page , `actions.${direction}` , { action , before } );
 			if ( part.standing !== standing || !part.docs ) throw this.changed();
 			docs.push( ...part.docs );
+			shares.push( ...part.shares ?? [] );
 			Object.assign( permits , part.permits );
 			if ( part.before && part.before >= before ) throw this.changed();
 			( { before } = part );
@@ -190,11 +191,15 @@ const Undo = {
 		if ( answer.has_calls ) await this.ask( page , `actions.${direction}` , { action , calls: true } , act );
 		// The host looks for clashes of its own, so those docs go first.
 		const own = docs.filter( ( { notes } ) => !notes ).map( ( { collection , uuid } ) => ( { entry: { verb: "docs.undo" , input: { collection , uuid } } } ) );
+		// Who has something changes last, as nobody has to lose what is gone after this.
+		const given = shares.map( ( { uuid , share } ) => ( { seal: async () => done.changed.push( ...[ await Sharing.takeBack( page , share , act ) ].filter( Boolean ) ) , entry: { verb: "docs.undo" , input: { uuid , leave: true } } } ) );
 		const left = [ ...own , ...made ];
+		if ( left.length === 0 ) left.push( ...given.splice( 0 ) );
 		while ( left.length > 0 ) {
 			const batch = await this.batchOf( left , act );
+			if ( left.length === 0 ) left.push( ...given.splice( 0 ) );
 			const undoes = { action , standing , direction };
-			const { results , changed , more } = await this.ask( page , "docs.batch" , { changes: batch.map( ( { entry } ) => entry ) , undoes , skip_clashes: skip } , act );
+			const { results , changed , more , is_final } = await this.ask( page , "docs.batch" , { changes: batch.map( ( { entry } ) => entry ) , undoes , skip_clashes: skip } , act );
 			done.changed.push( ...changed );
 			for ( const [ at , { item , copy , collection } ] of batch.entries() ) {
 				if ( !item ) continue;
@@ -203,7 +208,10 @@ const Undo = {
 			}
 			// More of it came in since the notes were given.
 			if ( more && left.length === 0 ) throw this.changed();
+			done.isFinal = is_final === true;
 		}
+		// With the doc gone, that says more.
+		if ( shares.length > 0 && !done.changed.some( ( { deleted } ) => deleted ) ) done.label ??= await Past.sharesOf( page , shares.map( ( { share } ) => share ) );
 		return done;
 	},
 
@@ -276,18 +284,20 @@ const Undo = {
 		else Frame.again( ( place ) => { page.place = place; } );
 	},
 
-	tellDone( next , { label , names = [] , count = 0 , changed } , direction ) {
+	tellDone( next , { label , names = [] , count = 0 , changed , isFinal = false } , direction ) {
 		const [ name ] = names;
 		const more = Math.max( count , new Set( changed.map( ( { uuid } ) => uuid ) ).size ) - 1;
 		const what = label ?? ( name && more > 0 ? Text.get( "undo.and_more" , { name , count: more } ) : name );
 		const kind = `${direction === "undo" ? "undone" : "redone"}${what ? "_what" : ""}`;
 		const text = Text.get( `undo.${kind}` , { what } );
 		const from = next.is_here ? "" : ` ${Text.get( "undo.elsewhere" , { browser: next.browser } )}`;
-		this.sayDone( text + from , direction );
+		this.sayDone( text + from , direction , isFinal );
 	},
 
-	sayDone( text , direction ) {
+	// sayDone offers the way back, unless there is none: nothing is shared again by a redo.
+	sayDone( text , direction , isFinal = false ) {
 		const other = this.other( direction );
+		if ( isFinal ) return this.say( text );
 		this.say( text , { button: Text.get( `undo.${other}` ) , run: () => this.press( other ) } );
 	},
 
@@ -349,14 +359,14 @@ const Undo = {
 		return true;
 	},
 
-	count( page , { action } , direction ) {
-		this.move( page , ( one ) => one.action === action , { action } , direction );
+	count( page , { action } , direction , isFinal ) {
+		this.move( page , ( one ) => one.action === action , isFinal ? null : { action } , direction );
 	},
 
 	move( page , isIt , entry , direction ) {
 		const [ from , to ] = this.lists( page , direction );
 		const at = from.findLastIndex( isIt );
 		if ( at !== -1 ) from.splice( at , 1 );
-		to.push( entry );
+		if ( entry ) to.push( entry );
 	},
 };

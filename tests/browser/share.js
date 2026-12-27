@@ -20,7 +20,10 @@ export const share = ( frame , id , members ) => run( frame , ( id , members ) =
 // answering says yes or no to the next question of the shell.
 export async function answering( page , button , work ) {
 	const done = work();
-	await page.locator( `#ask-${button}` ).click();
+	// Without a question it would wait for ever. The answer can be here a moment before the click is.
+	const early = done.then( ( result ) => new Promise( ( _ , reject ) => { setTimeout( () => reject( new Error( `nothing was asked, and it gave ${JSON.stringify( result )}` ) ) , 5000 ); } ) );
+	early.catch( () => {} );
+	await Promise.race( [ page.locator( `#ask-${button}` ).click() , early ] );
 	return done;
 }
 
@@ -33,6 +36,9 @@ export const settle = ( owner , name , more ) => owner.evaluate( async ( [ name 
 
 const usual = ( isReadable ) => `new_docs: {encryption: ${isReadable ? "host-readable" : "end-to-end"}}`;
 
+// allow says that the host can read what somebody saves.
+export const allow = ( page ) => answering( page , "yes" , () => page.evaluate( () => Docs.allow( Page.current , Docs.collection( Page.current , { collection: "cards" } ) ) ) );
+
 // together runs with the owner and somebody else, both in the app.
 export async function together( { owner , browser , host , isReadable = false } , name , work ) {
 	// Another test can have left other settings.
@@ -44,7 +50,7 @@ export async function together( { owner , browser , host , isReadable = false } 
 		await owner.evaluate( () => Letting.vouch() );
 		const [ mine , theirs ] = [ await openApp( owner , host ) , await openApp( page , host ) ];
 		// Everybody says for themself whether the host can read what they save.
-		if ( isReadable ) await answering( page , "yes" , () => page.evaluate( () => Docs.allow( Page.current , Docs.collection( Page.current , { collection: "cards" } ) ) ) );
+		if ( isReadable ) await allow( page );
 		await work( { page , mine , theirs , sam: await me( owner ) , other: await me( page ) } );
 	} );
 }
@@ -215,6 +221,94 @@ export function shareTests( isReadable ) {
 			expect( await due() ).toBe( 1 );
 			await keepUp( owner );
 			expect( await due() ).toBe( 0 );
+		} );
+	} );
+
+	test( "sharing is taken back, and shared docs have one history" , async ( { owner , browser , host } ) => {
+		await together( { owner , browser , host , isReadable } , "Ira" , async ( { page , mine , theirs , other } ) => {
+			const said = ( page ) => page.locator( "#manage-said .host-message" );
+			const press = ( page , direction = "undo" ) => page.evaluate( ( direction ) => Undo.press( direction ) , direction );
+			const access = () => run( mine , () => host.docs.access( "cards" , "both" ).then( ( { members } ) => members.map( ( { name , can } ) => `${name} ${can}` ).sort() ) );
+			// A page that wants to know what changed is not loaded again.
+			for ( const one of [ owner , page ] ) await one.evaluate( () => { Page.current.hears = true; } );
+			await make( mine , "both" );
+			await set( mine , "both" , "Before" );
+			await answering( owner , "yes" , () => share( mine , "both" , [ { account: other , can: "read" } ] ) );
+			await share( mine , "both" , [ { account: other , can: "change" } ] );
+			expect( await set( theirs , "both" , "Theirs" ) ).toBe( "" );
+
+			// One step back is what they could do before, and the next one takes them off.
+			await press( owner );
+			await expect( said( owner ) ).toHaveText( /^Undone: Theirs shared with Ira/ );
+			await expect( said( owner ).locator( "button" ) ).toHaveCount( 0 );
+			expect( await access() ).toEqual( [ "Ira read" , "Sam change" ] );
+			expect( await set( theirs , "both" , "No" ) ).toBe( "read_only" );
+			// What they did here cannot be taken back by them any more.
+			await press( page );
+			expect( await read( mine , "both" ) ).toBe( "Theirs" );
+			await press( owner , "redo" );
+			await expect( said( owner ) ).toHaveText( /nothing to redo/ );
+			await press( owner );
+			expect( await access() ).toEqual( [ "Sam change" ] );
+			expect( await read( theirs , "both" ) ).toBe( "not_found" );
+
+			// A group too.
+			const group = await run( mine , ( account ) => host.groups.create( "Pair" , [ { account , can: "change" } ] ) , other );
+			await press( owner );
+			await expect( said( owner ) ).toHaveText( /^Undone: Ira added to Pair/ );
+			expect( await run( mine , ( id ) => host.groups.members( id ).then( ( all ) => all.length ) , group.id ) ).toBe( 1 );
+
+			await share( mine , "both" , [ { account: other , can: "change" } ] );
+			await set( mine , "both" , "Shared" );
+			expect( await set( theirs , "both" , "Second" ) ).toBe( "" );
+			expect( await make( theirs , "alone" ) ).toBe( "" );
+			const panel = owner.locator( "#history dialog" );
+			await fromMenu( owner , "#bar-history" );
+			const rows = panel.locator( ".shell-row" );
+			await expect( rows.nth( 0 ) ).toContainText( "Second" );
+			await expect( rows.nth( 0 ) ).toContainText( "Ira" );
+			await expect( rows.nth( 2 ) ).toContainText( "Second shared with Ira" );
+			await panel.locator( "select" ).selectOption( { label: "Ira" } );
+			await expect( rows ).toHaveCount( 2 );
+			await panel.locator( "select" ).selectOption( { label: "Everybody" } );
+			await expect( rows.nth( 5 ) ).toBeVisible();
+			await expect( panel ).not.toContainText( "alone" );
+			await owner.keyboard.press( "Escape" );
+
+			// They see nothing of what it was before that.
+			const list = await page.evaluate( async () => {
+				const list = { page: Page.current , filter: {} , items: [] , next: null , people: new Map() };
+				await Past.more( list );
+				return list.items.map( ( { what , person = "me" } ) => `${person} ${what}` );
+			} );
+			expect( list.filter( ( one ) => one.startsWith( "Sam" ) ) ).toEqual( [ "Sam Shared" , ...Array( 3 ).fill( "Sam Second shared with Ira" ) ] );
+			expect( list.join() ).not.toContain( "Before" );
+
+			// Back to where it was shared, with what everybody did since then.
+			const back = async ( button ) => {
+				await fromMenu( owner , "#bar-history" );
+				await rows.nth( 2 ).getByRole( "button" , { name: /^Show how it was/ } ).click();
+				await expect( owner.locator( "#past" ) ).toBeVisible();
+				const done = owner.evaluate( () => Past.goBack() );
+				await expect( owner.locator( "#ask-text" ) ).toContainText( "Others changed something" );
+				await owner.locator( `#ask-${button}` ).click();
+				await expect( owner.locator( "#ask-text" ) ).not.toContainText( "Others changed something" );
+				await owner.locator( "#ask-yes" ).click();
+				await done;
+				await expect( owner.locator( "#past" ) ).toBeHidden();
+			};
+			await back( "yes" );
+			expect( await read( theirs , "both" ) ).toBe( "Theirs" );
+			expect( await read( theirs , "alone" ) ).toBe( "alone" );
+			await press( owner );
+			expect( await read( theirs , "both" ) ).toBe( "Second" );
+
+			// Only who decides about a doc can delete it for good.
+			await run( theirs , () => host.docs.delete( "cards" , "both" ).then( () => "" ) );
+			expect( await run( theirs , () => host.docs.purge( "cards" , "both" ) ) ).toBe( "not_allowed" );
+			const count = ( page ) => page.evaluate( () => Trash.ofApp( "/test" ).then( ( card ) => [ ...card.querySelectorAll( ".shell-row" ) ].map( ( row ) => row.querySelectorAll( "button" ).length ) ) );
+			expect( await count( page ) ).toEqual( [ 1 ] );
+			expect( await count( owner ) ).toEqual( [ 2 ] );
 		} );
 	} );
 }

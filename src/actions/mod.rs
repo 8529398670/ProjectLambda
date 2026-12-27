@@ -16,9 +16,10 @@ pub use note::{ Change , How , Note , name_of };
 #[ cfg( test ) ]
 pub use store::give_away;
 pub use store::{
-	About , Action , BUCKETS , Before , FileChange , Kept , LambdaCall , Maker , Moment , Numbered , Origin ,
-	Part , Recorder , SealedNote , Subject , before , find , forget , is_any , keep_only , mark_back , next ,
-	note , of_doc , parts , permits_of , save , save_stack , size_of , skip , stack , sweep ,
+	About , Action , BUCKETS , Before , Everyones , FileChange , Given , Had , Kept , LambdaCall , Maker ,
+	Moment , Numbered , Origin , Part , Recorder , SealedNote , Share , Shared , Subject , before , find ,
+	forget , is_any , keep_only , mark_back , next , note , of_doc , parts , permits_of , save , save_stack ,
+	size_of , skip , stack , sweep ,
 };
 
 /// The verbs whose changes can be taken back, as a page calls them. What they do in a collection

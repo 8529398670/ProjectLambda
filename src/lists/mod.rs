@@ -2,6 +2,8 @@
 //! a doc that is shared by itself has a list of its own. The host keeps their texts, which people
 //! sign, and their secrets, which it cannot open.
 
+mod along;
+mod check;
 mod feed;
 mod groups;
 mod save;
@@ -9,6 +11,10 @@ mod sight;
 mod store;
 pub mod text;
 
+pub( crate ) use along::{
+	BUCKETS , Common , copy_some , everybody_on , fits , opens_for , outline , replace , take_in ,
+};
+pub( crate ) use check::{ check_all , has_version };
 pub( crate ) use feed::{ Lost , Position , lose_doc , of_account , thin_lost };
 pub( crate ) use groups::{
 	Everyone , NamedBy , delete_group , due , everyone_of , group_for , groups_of , heir_of , is_in_any ,

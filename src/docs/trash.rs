@@ -12,6 +12,7 @@ use super::permits::{ Permits , permit_of , release };
 use super::read::{ read_limit , say_closed , size_of };
 use super::reader::Reader;
 use super::sealed::feed_place;
+use super::sharing::may_share;
 use super::write::{ Who , Writer };
 use super::{
 	Docs , LONGEST_WAIT , Meta , check_id , check_right , collection , doc_place , id_place , knows ,
@@ -477,7 +478,13 @@ impl Docs {
 					};
 					let gone = meta.gone.context( "it is in the trash" )?;
 					let until = gone.at + collection.keep.in_trash();
-					shown.insert( "deleted".to_owned() , show_gone( gone.at , gone.by , until ) );
+					let mut deleted = show_gone( gone.at , gone.by , until );
+					if let Json::Object( deleted ) = &mut deleted
+						&& !may_share( &sight , &meta )?
+					{
+						deleted.insert( "can_purge".to_owned() , false.into() );
+					}
+					shown.insert( "deleted".to_owned() , deleted );
 					let shown = Json::Object( shown );
 					size += own + permits.add( tx , &was )?;
 					call.hold( &shown , own )?;
@@ -499,6 +506,9 @@ impl Docs {
 			let id = check_id( "id" , input.text( "id" )? )?.to_owned();
 			return self.save( call , reach , &instance , &[] , |writer| {
 				let ( doc , meta ) = writer.in_trash( &collection , &id )?;
+				if !writer.may_share( &meta )? {
+					return Err( Failure::not_for_good().into() );
+				}
 				writer.purge( &collection , doc , &meta )?;
 				Ok( Json::object( [ ( "purged" , 1_u64.into() ) ] ) )
 			} );
@@ -514,9 +524,7 @@ impl Docs {
 				let meta: Option<Meta> =
 					writer.tx.get( DOC_META , &doc_place( collection.id , doc ) )?;
 				let meta = meta.context( "the trash has a doc that is not there" )?;
-				if super::rights( &writer.sight , &meta )?
-					.is_some_and( |own| own.can == Can::Change )
-				{
+				if writer.may_share( &meta )? {
 					if purged > 0 && clock.is_over() {
 						return Ok( Json::object( [
 							( "purged" , purged.into() ) ,

@@ -12,9 +12,9 @@ use super::reader::Reader;
 use super::write::Writer;
 use super::{
 	Docs , Meta , check_id , check_right , collection , doc_place , is_there , knows , no_doc , parse_body ,
-	read_bytes ,
+	read_bytes , shares ,
 };
-use crate::actions::How;
+use crate::actions::{ How , Origin };
 use crate::collections::{ Collection , Encryption , SeenBy };
 use crate::disk::Stage;
 use crate::encryption::{ DocKey , Uuid , open_body , wrap_doc_key };
@@ -40,6 +40,8 @@ pub( super ) struct Placing {
 	/// The UUID or the name of a group.
 	group: Option<String> ,
 	others_can: Option<Can> ,
+	/// Whether it is its maker's alone, whatever the collection says.
+	only_me: bool ,
 }
 
 impl Placing {
@@ -51,7 +53,11 @@ impl Placing {
 			Can::read( word ).ok_or_else( || Failure::bad_input( "others_can" , problem ) )
 		} );
 		let group = input.optional_text( "group" )?.map( str::to_owned );
-		Ok( Self { list , group , others_can: others_can.transpose()? } )
+		let ( others_can , only_me ) = ( others_can.transpose()? , input.flag( "only_me" )? );
+		if only_me && ( list.is_some() || group.is_some() || others_can.is_some() ) {
+			return Err( Failure::bad_input( "only_me" , "only_me does not go with a group." ) );
+		}
+		Ok( Self { list , group , others_can , only_me } )
 	}
 
 	/// Fails if a lambda asks for this with an end-to-end doc. It does not get the secret of any
@@ -76,6 +82,12 @@ pub( crate ) fn may_add( sight: &Sight , role: Role , names: Option<&[ String ]>
 	Ok( role > Role::Viewer && ( is_high || lists::is_in_any( sight , names )? ) )
 }
 
+/// Whether an account decides who else can use a doc.
+pub( super ) fn may_share( sight: &Sight , doc: &Meta ) -> Result<bool> {
+	let own = super::rights( sight , doc )?;
+	Ok( own.is_some_and( |own| own.manages || own.can == Can::Change && doc.owner == sight.account ) )
+}
+
 impl Writer<'_> {
 	/// Fails if the account cannot add docs to a collection.
 	pub fn check_add( &self , collection: &Collection ) -> Result<()> {
@@ -90,10 +102,7 @@ impl Writer<'_> {
 
 	/// Whether the account decides who else can use a doc.
 	pub fn may_share( &self , doc: &Meta ) -> Result<bool> {
-		let own = super::rights( &self.sight , doc )?;
-		Ok( own.is_some_and( |own| {
-			own.manages || own.can == Can::Change && doc.owner == self.account
-		} ) )
+		may_share( &self.sight , doc )
 	}
 
 	/// The list that a new doc goes under, if the host can read it.
@@ -102,6 +111,9 @@ impl Writer<'_> {
 			let under = self.newest_of( list )?;
 			self.check_list( None , Some( under ) , false )?;
 			return Ok( Some( under ) );
+		}
+		if asked.only_me {
+			return Ok( None );
 		}
 		let usual = &collection.sharing;
 		let seen_by = if asked.group.is_some() { SeenBy::Group } else { usual.seen_by };
@@ -237,6 +249,8 @@ impl Docs {
 			let body = open_body( &key , doc , old.revision , &body ).map_err( |_| wrong() )?;
 			let ( data , _held ) = parse_body( &body )?;
 			writer.take_room( body.len() as u64 )?;
+			// The host cannot open what the notes say until now.
+			crate::actions::forget( writer.tx , collection.id , Some( doc ) )?;
 			let mut meta = writer.next_meta( &collection , &old , false );
 			( meta.mode , meta.sealed ) = ( Encryption::HostReadable , None );
 			let wrapped = wrap_doc_key( &instance.keys.doc_keys , doc , &key );
@@ -326,15 +340,21 @@ impl Docs {
 			everyone: lists::everyone_of( instance.id ) ,
 		};
 		let known = self.known_in( instance.id )?;
-		let group = change.group();
-		let size = change.size();
+		let ( group , size , list ) = ( change.group() , change.size() , change.id() );
+		let share = shares::read_what( reach , &instance , input , list )?;
 		let done = instance.database.update( |tx| {
 			if change.needs_room( tx )? {
 				let room = self.settings.space.left_in( Stage::OnlyDocs )?;
 				room.checked_sub( size ).ok_or_else( Failure::out_of_space )?;
 				self.people.take_storage( tx , reach.account , size )?;
 			}
-			change.save( tx , &from , &known , trusted_now() )
+			let before = share.map( |what| shares::members_before( tx , what ) ).transpose()?;
+			let done = change.save( tx , &from , &known , trusted_now() )?;
+			if let ( Some( what ) , Some( before ) ) = ( share , before ) {
+				let origin = Origin::of( call , reach );
+				shares::record( tx , origin , what , &before , list , call.action_id )?;
+			}
+			Ok( done )
 		} )?;
 		if let Some( ( id , members ) ) = group {
 			self.people.came_to( id , &members )?;

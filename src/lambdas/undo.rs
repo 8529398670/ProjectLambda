@@ -107,7 +107,8 @@ impl Lambdas {
 			let mut recorder = Recorder::new( origin , now );
 			if fits {
 				let part = Part::of_call( Uuid::random() , asked.action_id , now );
-				recorder.add( tx , part , &Kept::Call( LambdaCall { undo , input , result } ) )?;
+				let done = LambdaCall { undo , input , result , share: None };
+				recorder.add( tx , part , &Kept::Call( done ) )?;
 			} else {
 				recorder.mark_outside( tx )?;
 			}

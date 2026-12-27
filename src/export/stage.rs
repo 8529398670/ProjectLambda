@@ -16,7 +16,7 @@ use crate::attached;
 use crate::collections;
 use crate::docs::check::check_all;
 use crate::encryption::{ HostKeys , Key , SealedKind , Uuid };
-use crate::owner;
+use crate::owner::{ self , Whose };
 use crate::people::{ self , Instance };
 use crate::pieces::{ Code , version_of };
 use crate::restore::import;
@@ -103,6 +103,10 @@ impl Stage {
 		self.instance.database.view( |tx| {
 			let found = check_all( tx , &self.instance , &signers )?;
 			if let Some( wrong ) = found.wrong.first() {
+				bail!( "{wrong}" );
+			}
+			let of_owner = |account| Ok( self.about.owner.person_of( account ) == Whose::Owner );
+			if let Some( wrong ) = crate::lists::check_all( tx , &signers , of_owner )?.wrong.first() {
 				bail!( "{wrong}" );
 			}
 			crate::docs::check_places( tx , |collection , account| {

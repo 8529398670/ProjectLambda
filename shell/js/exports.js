@@ -7,6 +7,11 @@ const Exports = {
 	// What a readable one says first about itself.
 	KIND: "projectlambda-readable",
 
+	start() {
+		const button = document.getElementById( "bar-export" );
+		button.addEventListener( "click" , () => { if ( Page.current ) Screen.busy( button , () => this.ofPage( Page.current ) ); } );
+	},
+
 	// card is what the Apps screen shows of exports and imports.
 	async card( apps , instances ) {
 		const list = Build.make( "div" , "" );
@@ -102,7 +107,7 @@ const Exports = {
 		said.setAttribute( "role" , "status" );
 		const make = Build.button( Text.get( "moving.make" ) , async () => {
 			const { name , slug } = apps.find( ( { slug } ) => slug === app.value );
-			const file = new File( [ await this.pack( slug , where() , ( done , all ) => { said.textContent = Text.get( "moving.progress" , { done , all } ); } ) ] , `${slug}-${new Date().toISOString().slice( 0 , 10 )}.zip` , { type: "application/zip" } );
+			const file = new File( [ await this.packApp( slug , where() , ( done , all ) => { said.textContent = Text.get( "moving.progress" , { done , all } ); } ) ] , `${slug}-${new Date().toISOString().slice( 0 , 10 )}.zip` , { type: "application/zip" } );
 			said.textContent = Text.get( "moving.ready" , { name , bytes: Build.bytes( file.size ) } );
 			buttons.replaceChildren( make , Build.button( Text.get( "moving.save" ) , () => Dialogs.give( file ) , "btn-primary" ) );
 		} );
@@ -114,13 +119,34 @@ const Exports = {
 		return new Blob( [ JSON.stringify( value , null , 2 ) + "\n" ] );
 	},
 
-	// pack opens everything of an app and gives the zip file.
-	async pack( slug , where , tell ) {
+	// packApp opens everything of an app for the owner and gives the zip file.
+	async packApp( slug , where , tell ) {
 		await Owner.open();
 		const page = await Page.openData( { app: slug , ...where } );
+		return this.pack( page , tell , { settings: page.settings , code: ( await this.setup( page ) ).code } );
+	},
+
+	// ofPage makes one of the app that is open: with the docs of whoever asks, and for who runs the
+	// instance with every doc that they can open, the settings and the code.
+	async ofPage( page ) {
+		const { name , slug } = page.app;
+		// The setup is only given at the address of the host.
+		const isRunning = Shell.main === "" && PeopleList.isAtLeast( page.me.role , "instance-admin" );
+		const said = Text.get( isRunning ? "moving.my_app_help" : "moving.my_docs_help" , { app: name } );
+		if ( !await Ask.show( Text.get( "moving.my_docs" ) , said , Text.get( "moving.make" ) , Text.get( "ask.no" ) ) ) return;
+		const own = await Page.openApart( page.start , page.me.id );
+		if ( own.address ) throw new HostError( 400 , { code: "not_possible" , message: "The app has an address of its own." , source: "browser" } );
+		const zip = await this.pack( own , () => {} , isRunning ? await this.setup( own ) : { isOwn: true } );
+		const file = new File( [ zip ] , `${slug}-${new Date().toISOString().slice( 0 , 10 )}.zip` , { type: "application/zip" } );
+		if ( await Ask.show( Text.get( "moving.my_docs" ) , Text.get( "moving.ready" , { name , bytes: Build.bytes( file.size ) } ) , Text.get( "moving.save" ) , Text.get( "ask.no" ) ) ) await Dialogs.give( file );
+	},
+
+	// pack gives the zip file of what a page has. With `isOwn` it has only the docs that are its
+	// account's.
+	async pack( page , tell , { settings , code = [] , isOwn = false } ) {
 		const files = [];
 		const all = [];
-		for ( const collection of page.collections ) for ( const doc of await Docs.allOf( page , collection , null ) ) all.push( [ collection , doc ] );
+		for ( const collection of page.collections ) for ( const doc of await Docs.allOf( page , collection , null ) ) if ( !isOwn || doc.item.owner === page.me.id ) all.push( [ collection , doc ] );
 		let done = 0;
 		tell( done , all.length );
 		await Files.each( all , async ( [ collection , doc ] ) => {
@@ -135,12 +161,13 @@ const Exports = {
 			app: page.app,
 			instance: page.instance.name,
 			collections: page.collections.map( ( { name , new_docs } ) => ( { name , new_docs } ) ),
-			left_out: [ "secrets" , "old copies" , "the trash" , "what can be undone" , "small copies of files" ],
+			...await Placing.outline( page , [ ...new Set( all.map( ( [ , { item } ] ) => item.list?.id ).filter( Boolean ) ) ] ),
+			left_out: [ ...settings === undefined ? [ "settings" , "code" ] : [] , "secrets" , "old copies" , "the trash" , "what can be undone" , "small copies of files" ],
 		};
 		return Zip.make( [
 			{ path: `about.json` , blob: this.json( about ) },
-			{ path: `config.yaml` , blob: new Blob( [ page.settings ] ) },
-			...await this.code( slug ),
+			...settings === undefined ? [] : [ { path: `config.yaml` , blob: new Blob( [ settings ] ) } ],
+			...code,
 			...files,
 		] );
 	},
@@ -159,17 +186,18 @@ const Exports = {
 			// With its key it has the same ID again wherever it goes.
 			files.push( { id: item.id , key: Crypt.base64( key ) , name: info.name , type: info.type , path } );
 		}
-		packed.push( { path: `docs/${collection.name}/${id}.json` , blob: this.json( { id , created_at , changed_at , delete_at , data: copy.dataOf( doc ) , files } ) } );
+		packed.push( { path: `docs/${collection.name}/${id}.json` , blob: this.json( { id , created_at , changed_at , delete_at , list: doc.item.list?.id , data: copy.dataOf( doc ) , files } ) } );
 		return packed;
 	},
 
-	async code( app ) {
-		const { items } = await Transport.send( "exports.code" , { app } );
+	// setup gives the settings and the files of the code of an app.
+	async setup( { app: { slug: app } , instance: { id: instance } } ) {
+		const { items , settings } = await Transport.send( "exports.code" , { app , instance } );
 		const files = [];
 		for ( const { piece , path } of items ) {
-			const { beside } = await Transport.exchange( "exports.code" , { app , piece , path } , new Uint8Array() );
+			const { beside } = await Transport.exchange( "exports.code" , { app , instance , piece , path } , new Uint8Array() );
 			files.push( { path: `code/${piece}/${path}` , blob: new Blob( [ beside ] ) } );
 		}
-		return files;
+		return { settings , code: files };
 	},
 };

@@ -1,21 +1,26 @@
-//! What somebody did in an app, and how all of it goes back to a point. That is one more
-//! action, so it can be taken back like any other.
+//! What was done in an app, and how all of it goes back to a point. That is one more action, so it
+//! can be taken back like any other. Everybody sees what others did with the docs that they can
+//! read now.
 
+use std::collections::hash_map::Entry;
 use std::collections::{ BTreeSet , HashMap };
 
 use anyhow::Result;
 use jiff::Timestamp;
 
-use super::past::{ check_known , find_moment };
+use super::past::{ check_known , find_moment , opens };
 use super::permits::Permits;
 use super::sealed::show_note;
 use super::undo::{ Done , Group , collection_of , show_clash , show_direction };
-use super::{ Docs , Meta , doc_place , find };
-use crate::actions::{ self , Action , Kept , Moment , Note , Numbered , Origin , Subject , take_back };
+use super::{ Docs , Meta , doc_place , find , rights , shares };
+use crate::actions::{
+	self , Action , Everyones , Kept , LambdaCall , Moment , Note , Numbered , Origin , Subject , take_back ,
+};
 use crate::attached;
 use crate::encryption::Uuid;
 use crate::json::Json;
 use crate::lists::Sight;
+use crate::lists::text::Can;
 use crate::people::Instance;
 use crate::store::{ DOC_META , Tx };
 use crate::wire::{ Access , Call , Failure , Input , Reach };
@@ -77,38 +82,48 @@ impl Step {
 	}
 }
 
-/// Everything that an account did in an app after a moment, by what it changed. What was
-/// changed last comes first, so an ID is free again before the doc comes back that had it.
+/// Everything that an account did in an app after a moment, or that everybody did, by what it
+/// changed. What was changed last comes first, so an ID is free again before the doc comes back
+/// that had it. A doc that the account cannot change now is left out.
 fn later(
 	tx: &Tx ,
 	reach: &Reach ,
 	moment: &Moment ,
+	is_everyones: bool ,
 	step: Option<Step> ,
 ) -> Result<( Vec<Later> , bool )> {
 	let mut found = Vec::new();
-	let ( mut before , mut is_outside ) = ( None , false );
-	loop {
-		let some = actions::before( tx , reach.account , reach.app , before , 100 )?;
-		let Some( ( _ , oldest ) ) = some.last() else { break };
-		before = Some( oldest.number );
-		for ( id , action ) in some {
-			if action.last < moment.at {
-				continue;
-			}
-			let parts = actions::parts( tx , id , Some( moment.number ) , usize::MAX )?;
-			is_outside |= action.is_outside && !parts.is_empty();
-			let parts =
-				parts.into_iter().filter( |one| step.is_none_or( |step| one.number <= step.last ) );
-			found.extend( parts.map( |one| ( id , one , action.about.view.clone() ) ) );
+	let mut is_outside = false;
+	let only = ( !is_everyones ).then_some( reach.account );
+	let mut all = Everyones::new( tx , reach.app , only , None )?;
+	while let Some( ( id , action ) ) = all.next( tx )? {
+		if action.last < moment.at {
+			continue;
 		}
+		let is_own = action.account == reach.account;
+		let parts = actions::parts( tx , id , Some( moment.number ) , usize::MAX )?;
+		is_outside |= is_own && action.is_outside && !parts.is_empty();
+		// An address of somebody else can say more than which page it is.
+		let view = action.about.view.as_str();
+		let view = if is_own { view } else { view.split( [ '?' , '#' ] ).next().unwrap_or( "" ) };
+		let parts =
+			parts.into_iter().filter( |one| step.is_none_or( |step| one.number <= step.last ) );
+		found.extend( parts.map( |one| ( id , one , view.to_owned() , action.account ) ) );
 	}
-	found.sort_unstable_by_key( |( _ , one , _ )| std::cmp::Reverse( one.number ) );
+	let mut seen = Seen::new( tx , reach.account );
+	found.sort_unstable_by_key( |( _ , one , .. )| std::cmp::Reverse( one.number ) );
 	let mut all: Vec<Later> = Vec::new();
 	let mut places = HashMap::new();
-	for ( action , one , view ) in found {
+	for ( action , one , view , by ) in found {
 		let ( collection , subject ) = ( one.part.collection , one.part.subject );
 		if matches!( subject , Subject::Call( _ ) ) {
-			is_outside = true;
+			// Who has a doc stays as it is.
+			let kept = actions::note( tx , action , one.number )?;
+			is_outside |= by == reach.account
+				&& !matches!( kept , Kept::Call( LambdaCall { share: Some( _ ) , .. } ) );
+			continue;
+		}
+		if seen.can( collection , subject )? != Some( Can::Change ) || !seen.has( by , &one )? {
 			continue;
 		}
 		let at = *places.entry( subject ).or_insert_with( || {
@@ -121,6 +136,55 @@ fn later(
 		all.retain( |one| one.number() < step.before );
 	}
 	Ok( ( all , is_outside ) )
+}
+
+/// What an account may do now with the docs that actions are about.
+struct Seen<'a> {
+	sight: Sight<'a> ,
+	docs: HashMap<( Uuid , Uuid ) , Option<( Can , Meta )>> ,
+}
+
+impl<'a> Seen<'a> {
+	fn new( tx: &'a Tx , account: Uuid ) -> Self {
+		Self { sight: Sight::new( tx , account ) , docs: HashMap::new() }
+	}
+
+	/// A doc that it can still know of, or the one that a file is attached to.
+	fn doc( &mut self , collection: Uuid , subject: Subject ) -> Result<Option<&( Can , Meta )>> {
+		let doc = match subject {
+			Subject::Doc( doc ) => Some( doc ) ,
+			Subject::File( file ) => attached::doc_of( self.sight.tx , file )? ,
+			Subject::Call( _ ) => None ,
+		};
+		let Some( doc ) = doc else { return Ok( None ) };
+		if let Entry::Vacant( place ) = self.docs.entry( ( collection , doc ) ) {
+			let meta: Option<Meta> = self.sight.tx.get( DOC_META , &doc_place( collection , doc ) )?;
+			let found = match meta.filter( |meta| !meta.is_gone_for_good() ) {
+				Some( meta ) => rights( &self.sight , &meta )?.map( |own| ( own.can , meta ) ) ,
+				None => None ,
+			};
+			place.insert( found );
+		}
+		Ok( self.docs.get( &( collection , doc ) ).and_then( Option::as_ref ) )
+	}
+
+	fn can( &mut self , collection: Uuid , subject: Subject ) -> Result<Option<Can>> {
+		Ok( self.doc( collection , subject )?.map( |( can , _ )| *can ) )
+	}
+
+	/// Whether it may hear of one part of an action. What somebody else did with a doc before it was
+	/// shared stays with them.
+	fn has( &mut self , by: Uuid , one: &Numbered ) -> Result<bool> {
+		let Numbered { part , .. } = one;
+		if self.doc( part.collection , part.subject )?.is_none() {
+			return Ok( false );
+		}
+		if by == self.sight.account || matches!( part.subject , Subject::File( _ ) ) {
+			return Ok( true );
+		}
+		let Some( list ) = part.list else { return Ok( false ) };
+		Ok( self.sight.of( by , Some( list ) , false )?.is_some() )
+	}
 }
 
 /// Whether the page can take back what is in a collection. What the page cannot reach is for
@@ -153,8 +217,8 @@ fn read_time( input: &Input , name: &str ) -> Result<Option<Timestamp> , Failure
 }
 
 impl Docs {
-	/// Gives what somebody did in an app, the last action first: all of it, or what changed one
-	/// doc.
+	/// Gives what was done in an app, the last action first: all that the account can see, or what
+	/// one person did, or what changed one doc.
 	pub( super ) fn list_actions( &self , call: &Call , input: &Input ) -> Result<Json> {
 		let reach = call.reach()?;
 		let instance = self.instance( reach )?;
@@ -164,9 +228,12 @@ impl Docs {
 			return Err( Failure::bad_input( "limit" , &message ).into() );
 		}
 		let ( from , to ) = ( read_time( input , "from" )? , read_time( input , "to" )? );
-		let mut before = input.optional_number( "before" )?;
+		let before = input.optional_number( "before" )?;
+		let wrong = |_| Failure::bad_input( "account" , "account must be a UUID in lowercase." );
+		let account: Option<Uuid> =
+			input.optional_text( "account" )?.map( str::parse ).transpose().map_err( wrong )?;
 		let is_wanted = |action: &Action| {
-			action.account == reach.account
+			account.is_none_or( |account| action.account == account )
 				&& action.app == reach.app
 				&& ( action.steps > 0 || action.is_outside )
 				&& from.is_none_or( |from| action.last >= from )
@@ -175,8 +242,11 @@ impl Docs {
 		let clock = self.clock();
 		instance.database.view( |tx| {
 			let ( mut items , mut permits ) = ( Vec::new() , Permits::default() );
+			let mut seen = Seen::new( tx , reach.account );
 			let mut show = |id: Uuid , action: &Action| {
-				items.push( show_action( tx , call , &instance , ( id , action ) , &mut permits )? );
+				let shown =
+					show_action( tx , call , &instance , ( id , action ) , &mut seen , &mut permits )?;
+				items.extend( shown );
 				Ok::<_ , anyhow::Error>( items.len() as u64 == limit )
 			};
 			let mut next = None;
@@ -203,18 +273,10 @@ impl Docs {
 					}
 				}
 			} else {
-				'all: loop {
-					let some = actions::before( tx , reach.account , reach.app , before , 100 )?;
-					let Some( ( _ , oldest ) ) = some.last() else { break };
-					before = Some( oldest.number );
-					for ( id , action ) in &some {
-						if is_wanted( action ) && show( *id , action )? {
-							next = Some( action.number );
-							break 'all;
-						}
-					}
-					if clock.is_over() {
-						next = before;
+				let mut all = Everyones::new( tx , reach.app , account , before )?;
+				while let Some( ( id , action ) ) = all.next( tx )? {
+					if is_wanted( &action ) && show( id , &action )? || clock.is_over() {
+						next = Some( action.number );
 						break;
 					}
 				}
@@ -231,7 +293,16 @@ impl Docs {
 		let done_before = read_done( input )?;
 		instance.database.view( |tx| {
 			let moment = find_moment( tx , reach , input , "action" )?;
-			let ( all , is_outside ) = later( tx , reach , &moment , None )?;
+			let is_everyones = input.flag( "everyone" )?;
+			let ( all , is_outside ) = later( tx , reach , &moment , is_everyones , None )?;
+			let count_of = |all: &[ Later ]| -> usize {
+				let is_left =
+					|one: &&Later| is_reached( reach , &instance , &done_before , one ).is_some();
+				all.iter().filter( is_left ).map( |one| one.parts.len() ).sum()
+			};
+			// Whether somebody else changed something since that this account can take back too.
+			let has_others = !is_everyones
+				&& count_of( &later( tx , reach , &moment , true , None )?.0 ) > count_of( &all );
 			let ( mut count , mut clashes , clock ) = ( 0_u64 , Vec::new() , self.clock() );
 			let ( mut sealed , mut elsewhere ) = ( BTreeSet::new() , BTreeSet::new() );
 			let mut is_all = true;
@@ -285,14 +356,15 @@ impl Docs {
 				( "is_all" , is_all.into() ) ,
 				( "clashes" , Json::List( clashes ) ) ,
 				( "is_outside" , is_outside.into() ) ,
+				( "has_others" , has_others.into() ) ,
 				( "sealed" , list( sealed ) ) ,
 				( "elsewhere" , list( elsewhere ) ) ,
 			] ) )
 		} )
 	}
 
-	/// Takes back everything that somebody did in an app after an action, as far as the host can
-	/// open it. What someone else changed since stays as it is.
+	/// Takes back everything that somebody did in an app after an action, or that everybody did, as
+	/// far as the host can open it. What someone else changed since stays as it is.
 	pub( super ) fn go_back_to( &self , call: &Call , input: &Input ) -> Result<Json> {
 		let reach = call.reach()?;
 		let instance = self.instance( reach )?;
@@ -300,7 +372,8 @@ impl Docs {
 		let moment = instance.database.view( |tx| find_moment( tx , reach , input , "action" ) )?;
 		let origin = Origin { back_to: Some( moment.at ) , ..Origin::of( call , reach ) };
 		self.save_as( origin , call , reach , &instance , &[] , |writer| {
-			let ( all , _ ) = later( writer.tx , reach , &moment , step )?;
+			let is_everyones = input.flag( "everyone" )?;
+			let ( all , _ ) = later( writer.tx , reach , &moment , is_everyones , step )?;
 			let last =
 				step.map_or_else( || all.first().map_or( 0 , Later::number ) , |step| step.last );
 			let ( mut done , mut next ) = ( Done::default() , None );
@@ -330,19 +403,38 @@ impl Docs {
 	}
 }
 
-/// What a list says about an action. The names in sealed docs are in their notes.
+/// What a list says about an action, or nothing if the account may know of none of it. The names in
+/// sealed docs are in their notes.
 fn show_action(
 	tx: &Tx ,
 	call: &Call ,
 	instance: &Instance ,
 	( id , action ): ( Uuid , &Action ) ,
+	seen: &mut Seen ,
 	permits: &mut Permits ,
-) -> Result<Json> {
+) -> Result<Option<Json>> {
 	let reach = call.reach()?;
 	let all = instance.collections.all();
 	let mut shown = Vec::new();
 	let ( mut docs , mut files ) = ( BTreeSet::new() , BTreeSet::new() );
+	let is_own = action.account == reach.account;
+	let ( mut shares , mut is_all ) = ( Vec::new() , action.parts <= COUNTED as u64 );
 	for one in actions::parts( tx , id , None , COUNTED )? {
+		if let Subject::Call( _ ) = one.part.subject {
+			match actions::note( tx , id , one.number )? {
+				Kept::Call( LambdaCall { share: Some( share ) , .. } )
+					if shares::may_know( &seen.sight , tx , &share )? =>
+				{
+					shares.push( shares::show( tx , &share , shares::names_in( reach , &all ) )? );
+				}
+				_ => is_all = is_all && is_own ,
+			}
+			continue;
+		}
+		if !seen.has( action.account , &one )? {
+			is_all = false;
+			continue;
+		}
 		let doc = match one.part.subject {
 			Subject::Doc( doc ) => doc ,
 			Subject::File( file ) => {
@@ -368,6 +460,9 @@ fn show_action(
 				vec![ ( "kind" , note.kind().into() ) , ( "name" , note.name.into() ) ]
 			}
 			Kept::Sealed( note ) => {
+				if !opens( &seen.sight , action.account , &note )? {
+					continue;
+				}
 				if let Some( permit ) = note.permit {
 					permits.add_id( tx , permit )?;
 				}
@@ -382,17 +477,26 @@ fn show_action(
 		];
 		shown.push( Json::object( about.into_iter().chain( said ) ) );
 	}
+	let is_any = !docs.is_empty() || !files.is_empty() || !shares.is_empty();
+	if !is_any && !( is_own && ( is_all || action.is_outside ) ) {
+		return Ok( None );
+	}
+	// Where somebody else was, and with what, is for nobody but them.
+	let own = |text: &str| if is_own { text.to_owned() } else { String::new() };
 	let undoes = action.undoes.map( |( of , direction )| {
 		Json::object( [ ( "action" , of.into() ) , ( "direction" , show_direction( direction ) ) ] )
 	} );
-	Ok( Json::object( [
+	Ok( Some( Json::object( [
 		( "action" , id.into() ) ,
+		( "account" , action.account.into() ) ,
+		( "is_own" , is_own.into() ) ,
 		( "at" , action.last.into() ) ,
-		( "view" , action.about.view.as_str().into() ) ,
-		( "label" , action.about.label.clone().into() ) ,
-		( "is_here" , ( action.about.browser == call.about.browser ).into() ) ,
-		( "browser" , action.about.browser.as_str().into() ) ,
+		( "view" , own( &action.about.view ).into() ) ,
+		( "label" , action.about.label.clone().filter( |_| is_all ).into() ) ,
+		( "is_here" , ( is_own && action.about.browser == call.about.browser ).into() ) ,
+		( "browser" , own( &action.about.browser ).into() ) ,
 		( "docs" , Json::List( shown ) ) ,
+		( "shares" , Json::List( shares ) ) ,
 		( "doc_count" , ( docs.len() as u64 ).into() ) ,
 		( "file_count" , ( files.len() as u64 ).into() ) ,
 		( "undoes" , undoes.into() ) ,
@@ -400,7 +504,7 @@ fn show_action(
 		( "is_undone" , action.is_undone.into() ) ,
 		( "is_outside" , action.is_outside.into() ) ,
 		( "can_visit" , ( action.parts > 0 ).into() ) ,
-	] ) )
+	] ) ) )
 }
 
 /// The moment that the changes of a batch go back to, if a shell says so.

@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use jiff::Timestamp;
-use serde::{ Deserialize , Deserializer };
+use serde::{ Deserialize , Deserializer , Serialize };
 
 use crate::encryption::{ BOX_PUBLIC_SIZE , KEY_SIZE , Uuid , hash_text };
 
@@ -17,7 +17,7 @@ pub const MOST_MEMBERS: usize = 1000;
 const MOST: u64 = ( 1 << 53 ) - 1;
 
 /// What a member may do with the docs. Each can do everything that the ones before it can.
-#[ derive( Clone , Copy , Debug , PartialEq , Eq , PartialOrd , Ord , Deserialize ) ]
+#[ derive( Clone , Copy , Debug , PartialEq , Eq , PartialOrd , Ord , Serialize , Deserialize ) ]
 #[ serde( rename_all = "lowercase" ) ]
 pub enum Can {
 	Read ,
@@ -138,6 +138,12 @@ fn is_bytes( text: &str , size: usize ) -> bool {
 }
 
 impl Member {
+	/// What everything under a group comes to, as if a list had the group on it.
+	#[ must_use ]
+	pub const fn group( id: Uuid , can: Can ) -> Self {
+		Self { account: None , group: Some( id ) , can , manages: false , until: None }
+	}
+
 	/// Who it is. `List::read` saw that it is one of the two.
 	#[ must_use ]
 	pub fn who( &self ) -> Option<Who> {

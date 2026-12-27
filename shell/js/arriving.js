@@ -18,12 +18,14 @@ const Arriving = {
 
 	// save saves one doc. `choice` says what happens if there is another one: "here" leaves
 	// that, "file" puts this one in its place, and "both" gives this one another ID. `from` is
-	// the ID of the import. With `is_same`, only files can be missing.
-	async save( page , name , { id , data , files , delete_at , is_clash , is_same = false } , choice , from , act ) {
+	// the ID of the import. With `is_same`, only files can be missing. `list` is the one here that a
+	// new doc goes under.
+	async save( page , name , { id , list , data , files , delete_at , is_clash , is_same = false } , choice , from , act ) {
 		if ( is_clash && choice === "here" ) return;
 		if ( is_clash && choice === "both" ) id = this.copyOf( id , from );
 		const collection = page.collections.find( ( one ) => one.name === name );
 		if ( !is_same ) await this.put( page , name , id , data , act );
+		if ( list && !is_same && ( !is_clash || choice === "both" ) ) await Placing.share( page , collection , id , list , act );
 		if ( !is_same && delete_at && Date.parse( delete_at ) > Date.now() ) await this.use( page , "docs.set" , { collection: name , id , fields: {} , delete_at } , act );
 		const place = await Files.place( page , { collection: name , doc: id } , true );
 		const there = ( await Files.listOf( page , { collection , id } , false ) ).items.map( ( file ) => file.id );
@@ -39,7 +41,8 @@ const Arriving = {
 	},
 
 	async put( page , name , id , data , act ) {
-		const input = { collection: name , id , data , create: true };
+		// Only what the file says shares it, and not what new docs do here.
+		const input = { collection: name , id , data , create: true , only_me: true };
 		try {
 			await this.use( page , "docs.replace" , input , act );
 		} catch ( error ) {

@@ -5,9 +5,11 @@ use std::collections::{ BTreeMap , BTreeSet };
 use anyhow::Result;
 
 use super::{ Manage , id_in , optional_id };
+use crate::config::edit::{ self , New };
 use crate::encryption::Uuid;
 use crate::export::{ ForApp , Wanted };
 use crate::json::Json;
+use crate::people::Rank;
 use crate::room::{ Held , HeldBytes , Share };
 use crate::wire::{ Access , Beside , Call , Failure , Input };
 
@@ -154,8 +156,13 @@ impl Manage {
 	/// Gives the code of an app for its readable export: the names of its files, or one of them
 	/// beside the answer.
 	pub( super ) fn read_code( &self , call: &mut Call , input: &Input ) -> Result<Json> {
-		let found = self.apps().contents( input.text( "app" )? , None )?;
-		let found = found.ok_or_else( || Failure::not_found( "There is no such app." ) )?;
+		let instance = self.managed_instance( call , input , Rank::InstanceAdmin )?;
+		let no_app = || Failure::not_found( "There is no such app." );
+		let app = input.text( "app" )?;
+		let found = self.apps().contents( app , None )?.ok_or_else( no_app )?;
+		if !self.apps().in_instance( instance.id ).iter().any( |( id , .. )| *id == found.id ) {
+			return Err( no_app().into() );
+		}
 		let pieces = self.apps().pieces().all();
 		let pieces = pieces.iter().filter( |piece| found.pieces.contains( &piece.id ) );
 		let ( wanted , path ) = ( input.optional_text( "piece" )? , input.optional_text( "path" )? );
@@ -175,7 +182,10 @@ impl Manage {
 			let file = code.files.remove( path ).ok_or_else( Failure::no_file )?;
 			return give( call , file.body.to_vec() , Json::object( [] ) );
 		}
-		Ok( Json::object( [ ( "items" , Json::List( items ) ) ] ) )
+		// It says nothing of the other instances that have the app.
+		let own = New::List( vec![ New::Text( instance.short_name() ) ] );
+		let settings = edit::change( &found.text , &[ "instances" ] , Some( &own ) )?;
+		Ok( Json::object( [ ( "items" , Json::List( items ) ) , ( "settings" , settings.into() ) ] ) )
 	}
 
 	/// Gives a key to the data of an app for its readable export, or to that of an import for what

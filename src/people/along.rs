@@ -60,6 +60,11 @@ pub( crate ) fn accounts_in( tx: &Tx , instance: Uuid ) -> Result<Vec<Uuid>> {
 	Ok( along( tx , instance )?.accounts().collect() )
 }
 
+/// Only those that are there now.
+pub( crate ) fn current_accounts_in( tx: &Tx , instance: Uuid ) -> Result<Vec<Uuid>> {
+	Ok( along( tx , instance )?.accounts.iter().map( |( id , _ )| *id ).collect() )
+}
+
 impl Along {
 	/// Whether a record about the people belongs to it. Those of accounts and of everybody but the
 	/// owner start with these.
@@ -81,6 +86,16 @@ impl Along {
 		let person = self.all().find( |( id , _ )| *id == account ).map( |( _ , found )| found.person );
 		let is_other = |person: &Uuid| self.others.iter().any( |( id , _ )| id == person );
 		person.filter( is_other ).map_or( Whose::Owner , Whose::Person )
+	}
+
+	/// Every account, with the name of whoever has it.
+	pub( crate ) fn names( &self ) -> Vec<( Uuid , &str )> {
+		let owner = self.person.as_ref().map( |( _ , name )| name.as_str() );
+		let name = |person: Uuid| {
+			let other = self.others.iter().find( |( id , _ )| *id == person );
+			other.map( |( _ , name )| name.as_str() ).or( owner ).unwrap_or_default()
+		};
+		self.all().map( |( id , account )| ( id , name( account.person ) ) ).collect()
 	}
 
 	pub( crate ) fn accounts( &self ) -> impl Iterator<Item = Uuid> {

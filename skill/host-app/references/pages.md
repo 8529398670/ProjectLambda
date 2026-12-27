@@ -133,6 +133,7 @@ The bar has Undo and Redo, and the keys work everywhere. The host keeps what eve
 - **A field that is saved by itself** does so a moment after the typing, on `input`, as the notes of the example do. `change` comes only when the field is left, and not before a reload.
 - **Without loading again**: `host.onChange( ( docs ) => { … } )` is told which docs an undo changed, as `{ collection , id , deleted }` and for a file also `file`. Read those again and draw them. Use it for a page that takes long to load, or in which someone types for a long time.
 - **Buttons of your own**: `host.undo()` and `host.redo()`. They give whether anything was undone.
+- **With several people**, everybody takes back their own actions, and never somebody else’s. Where another person changed the same field since, the bar says so and leaves that field alone. Undoing a share takes it back. Taking somebody off cannot be undone. Somebody who can only `add` cannot take back what they added.
 - **Something that is only on the screen**, such as a selection, can be a step too: `host.steps.add( { label , undo , redo } )` with two functions.
 - **What cannot be undone**: `purge`, and what a lambda did outside the host if it has no [undo lambda](lambdas.md#undo). `await host.canUndo( "docs.purge" )` says so for a verb. Only there a question before it makes sense.
 
@@ -141,6 +142,7 @@ The bar has Undo and Redo, and the keys work everywhere. The host keeps what eve
 The menu of the bar has History, and `h` or `await host.showHistory()` opens it. The person can look at the app as it was after any action, and go back to that point. A page needs no code for this either:
 
 - **The page is loaded again and reads what was there then**, with the same `get`, `list`, `query` and files. The shell shows a line above it with the time and the way out.
+- **It has everybody’s actions** on docs that the person can open now, with a filter by person. Going back takes back only their own, unless they tick everyone’s.
 - **Whatever it changes or calls then fails with `in_the_past`**. A page that saves something by itself when it opens has to take that as fine, and show what it has read.
 
 ## Lambdas and jobs

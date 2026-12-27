@@ -30,9 +30,9 @@ const Sharing = {
 	},
 
 	// answer gives the envelope for the other verbs of a page.
-	async answer( page , { verb , input } ) {
+	async answer( page , { verb , input } , act ) {
 		try {
-			return { status: 200 , request_id: Transport.newId() , result: await this[ this.OTHERS[ verb ] ]( page , Fields.isObject( input ) ? input : {} ) };
+			return { status: 200 , request_id: Transport.newId() , result: await this[ this.OTHERS[ verb ] ]( page , Fields.isObject( input ) ? input : {} , false , act ) };
 		} catch ( error ) {
 			return Docs.failed( page , error , true );
 		}
@@ -264,7 +264,18 @@ const Sharing = {
 		return this.change( page , context , collection , id , changes , act );
 	},
 
-	async change( page , context , collection , id , changes , act , isAsked = false ) {
+	// stepOf is for one request of several that are one action.
+	stepOf( act = {} ) {
+		return { ...act , action_id: Transport.newId() , ...act.action_id && { part_of: act.part_of ?? act.action_id } };
+	},
+
+	// note remembers that something was shared, which can be taken back.
+	note( page , { part_of , action_id } = {} ) {
+		if ( page.done && action_id ) Undo.note( page , part_of ?? action_id );
+	},
+
+	// change does it. `isGiving` is for a doc that gets another owner, which nobody takes back.
+	async change( page , context , collection , id , changes , act , isAsked = false , isGiving = false ) {
 		const { me , lists } = context;
 		const item = await this.itemOf( page , collection , id );
 		const before = await this.membersOf( context , item );
@@ -275,15 +286,17 @@ const Sharing = {
 		const after = this.apply( this.apply( before , [ this.manager( me ) ] ) , changes );
 		if ( !isAsked ) await this.allow( page , context , before , after );
 		if ( item.sealed ) await this.check( page , context , added );
-		const list = await this.saveOwn( page , context , collection , item , ( now ) => this.apply( now , changes ) , after );
+		const share = !isGiving && { share: { collection: collection.name , doc: item.uuid } , act: this.stepOf( act ) };
+		const list = await this.saveOwn( page , context , collection , item , ( now ) => this.apply( now , changes ) , after , share || {} );
 		if ( item.list?.id !== list ) await this.move( page , collection , item , list , act );
+		if ( share ) this.note( page , act );
 		return { members: await this.show( context , lists.newest( list ).members , Boolean( item.sealed ) ) };
 	},
 
 	// saveOwn saves the list that is for one doc alone, and gives its UUID. That follows from the
 	// doc, so that a second try finds what the first one made. The doc can have been under another
-	// one before, which somebody else managed.
-	async saveOwn( page , context , collection , item , change , all , isOpen = !item.sealed ) {
+	// one before, which somebody else managed. `more` goes to the save of the list.
+	async saveOwn( page , context , collection , item , change , all , { isOpen = !item.sealed , ...more } = {} ) {
 		const { lists , ask , me } = context;
 		for ( let at = 0; at < this.TRIES; at++ ) {
 			const id = Crypt.listFor( "list.doc" , [ collection.id , item.uuid ] , String( at ) );
@@ -293,7 +306,7 @@ const Sharing = {
 			// Whoever made its secret knows it, also when they are not on it any more.
 			if ( known && ( !ListText.isManagedBy( known , me ) || !isCurrent && lists.secretBy( id ) !== me ) ) continue;
 			try {
-				await this.save( page , context , { id , kind: "list" } , ( now ) => isCurrent ? change( now ) : all , { isOpen } );
+				await this.save( page , context , { id , kind: "list" } , ( now ) => isCurrent ? change( now ) : all , { isOpen , ...more } );
 				return id;
 			} catch ( error ) {
 				if ( error.code !== "changed" || lists.newest( id ) ) throw error;
@@ -301,13 +314,53 @@ const Sharing = {
 		}
 		// Somebody else has all of them. A second try then leaves a list that nothing is under.
 		const id = Transport.newId();
-		await this.save( page , context , { id , kind: "list" } , () => all , { isOpen } );
+		await this.save( page , context , { id , kind: "list" } , () => all , { isOpen , ...more } );
 		return id;
+	},
+
+	// takeBack takes back what an action gave of a doc or a group. Whoever had less before that has
+	// it again, and whoever got less since then keeps that.
+	async takeBack( page , { collection: name , id , uuid , group , gave } , act ) {
+		const context = await this.open( page );
+		const back = ( keeps ) => ( now ) => now.flatMap( ( member ) => {
+			const one = gave.find( ( one ) => ListText.whoOf( one ) === ListText.whoOf( member ) );
+			if ( !one || member.account && member.account === keeps ) return [ member ];
+			return one.before ? [ this.least( member , one.before ) ] : [];
+		} );
+		const isSame = ( now , change ) => {
+			const after = change( now );
+			return after.length === now.length && after.every( ( member , at ) => ListText.isSameMember( member , now[ at ] ) );
+		};
+		if ( group ) {
+			const { members } = await this.group( context , group );
+			const change = back( context.me );
+			if ( !isSame( members , change ) ) await this.save( page , context , { id: group } , change );
+			return null;
+		}
+		const collection = Docs.collection( page , { collection: name } , true );
+		let item = null;
+		try { item = await this.itemOf( page , collection , id ); } catch ( error ) {
+			if ( error.code !== "not_found" ) throw error;
+		}
+		// With the doc itself gone, nobody has anything of it.
+		if ( item?.uuid !== uuid || !item.list ) return null;
+		const change = back( item.owner );
+		const members = await this.membersOf( context , item );
+		if ( isSame( members , change ) ) return null;
+		const list = await this.saveOwn( page , context , collection , item , change , this.apply( change( members ) , [ this.manager( context.me ) ] ) );
+		if ( list !== item.list.id ) await this.move( page , collection , item , list , act );
+		return { collection: collection.name , id: item.id , uuid , deleted: false };
+	},
+
+	least( { can , manages = false , until , ...who } , before ) {
+		const ends = [ until , before.until ].filter( Boolean ).sort( ( one , other ) => Date.parse( one ) - Date.parse( other ) );
+		const right = ListText.RIGHTS[ Math.min( ListText.RIGHTS.indexOf( can ) , ListText.RIGHTS.indexOf( before.can ) ) ];
+		return { ...who , can: right , ...manages && before.manages && { manages: true } , ...ends.length > 0 && { until: ends[ 0 ] } };
 	},
 
 	// move puts a doc under a list, or under a group.
 	async move( page , collection , item , list , act = {} ) {
-		const step = { ...act , action_id: Transport.newId() , ...act.action_id && { part_of: act.part_of ?? act.action_id } };
+		const step = this.stepOf( act );
 		if ( !item.sealed ) return Docs.ask( page , "docs.move" , { collection: collection.name , id: item.id , list } , step );
 		const change = { verb: "docs.move" , input: {} , collection , isNew: false , id: item.id , base: null , create: false , to: list };
 		const [ done ] = await Docs.inTurn( [ change ] , () => Docs.write( page , [ change ] , step ) );
@@ -338,7 +391,7 @@ const Sharing = {
 			const names = await this.names( context , [ account ] );
 			await this.ask( page , "sharing.ask_give_heading" , Text.get( keep ? "sharing.ask_give" : "sharing.ask_give_all" , { app: page.app.name , name: this.nameOf( names , account ) } ) , "sharing.give" );
 		}
-		await this.change( page , context , collection , id , [ this.manager( account ) ] , act , true );
+		await this.change( page , context , collection , id , [ this.manager( account ) ] , act , true , true );
 		await context.ask( "docs.give" , { collection: collection.name , id , account } , act );
 		if ( !keep && account !== context.me ) await this.leave( page , collection , id );
 		return {};
@@ -355,7 +408,9 @@ const Sharing = {
 	},
 
 	// placeFor gives the list that a new doc goes under, which only this account opens without one.
-	async placeFor( page , collection , { group = null , others_can = null } ) {
+	async placeFor( page , collection , { group = null , others_can = null , only_me = null } ) {
+		if ( ![ true , false , null ].includes( only_me ) || only_me && ( group ?? others_can ) !== null ) throw Fields.wrong( "only_me" , "only_me must be true or false, and not go with a group." );
+		if ( only_me ) return undefined;
 		if ( group !== null && typeof group !== "string" ) throw Fields.wrong( "group" , "group must be a text." );
 		if ( others_can !== null && !ListText.RIGHTS.includes( others_can ) ) throw Fields.wrong( "others_can" , "others_can must be read, add or change." );
 		const kind = group === null ? collection.seen_by ?? "maker" : "group";
@@ -416,7 +471,7 @@ const Sharing = {
 		return id;
 	},
 
-	async makeGroup( page , input , isAsked = false ) {
+	async makeGroup( page , input , isAsked = false , act = { action_id: Transport.newId() } ) {
 		const context = await this.open( page );
 		const name = Docs.text( input , "name" ).trim();
 		if ( name === "" || [ ...name ].length > 100 ) throw Fields.wrong( "name" , "A group has a name of 1 to 100 letters." );
@@ -425,7 +480,8 @@ const Sharing = {
 		if ( !isAsked ) await this.allow( page , context , own , members );
 		await this.check( page , context , members );
 		const id = Transport.newId();
-		await this.save( page , context , { id , kind: "group" , name } , () => members );
+		await this.save( page , context , { id , kind: "group" , name } , () => members , { share: {} , act: this.stepOf( act ) } );
+		if ( members.length > 1 ) this.note( page , act );
 		// An app may go on with a group that it made.
 		if ( !isAsked ) for ( const place of [ id , `${id} changes` ] ) this.giveTo( page , context.me , place );
 		return { id , name };
@@ -451,7 +507,7 @@ const Sharing = {
 		return { items: await this.show( context , members , true ) };
 	},
 
-	async changeGroup( page , input , isAsked = false ) {
+	async changeGroup( page , input , isAsked = false , act = { action_id: Transport.newId() } ) {
 		const context = await this.open( page );
 		const [ id , changes ] = [ this.idOf( input ) , this.readForGroup( input ) ];
 		if ( changes.some( ( { account , manages } ) => account === context.me && !manages ) ) throw this.refuse( "bad_input" , "Use groups.leave to leave a group." , 400 );
@@ -461,7 +517,8 @@ const Sharing = {
 		if ( !isAsked ) await this.mayChange( page , context , id );
 		if ( !isAsked ) await this.allow( page , context , members , after );
 		await this.check( page , context , changes.filter( ( { can } ) => can !== null ) );
-		await this.save( page , context , { id } , ( now ) => this.apply( now , changes ) );
+		await this.save( page , context , { id } , ( now ) => this.apply( now , changes ) , { share: {} , act: this.stepOf( act ) } );
+		this.note( page , act );
 		return this.groupMembers( page , { id } );
 	},
 

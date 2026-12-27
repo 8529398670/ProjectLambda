@@ -12,6 +12,7 @@ use super::Direction;
 use crate::docs::release;
 use crate::encryption::Uuid;
 use crate::lists::Under;
+use crate::lists::text::Can;
 use crate::store::{
 	ACTION_NOTES , ACTION_NUMBERS , ACTION_PARTS , ACTION_STACKS , ACTIONS , ACTIONS_BY ,
 	ACTIONS_OF_DOC , Bucket , Tx , WriteTx ,
@@ -137,6 +138,9 @@ pub struct Part {
 	/// Whether it was taken back already, by an action that is not finished.
 	pub is_back: bool ,
 	pub size: u64 ,
+	/// The list that a doc was under after it.
+	#[ serde( default , skip_serializing_if = "Option::is_none" ) ]
+	pub list: Option<Uuid> ,
 }
 
 /// What history needs of a state that is gone.
@@ -147,6 +151,12 @@ pub struct Before {
 	pub is_deleted: bool ,
 	/// When its time was over, if it was. Nobody did that, so there is no part about it.
 	pub ended_at: Option<Timestamp> ,
+	/// The account that had changed it last.
+	#[ serde( default , skip_serializing_if = "Option::is_none" ) ]
+	pub by: Option<Uuid> ,
+	/// The list that it was under.
+	#[ serde( default , skip_serializing_if = "Option::is_none" ) ]
+	pub list: Option<Uuid> ,
 }
 
 impl Part {
@@ -163,6 +173,7 @@ impl Part {
 			is_same: false ,
 			is_back: false ,
 			size: 0 ,
+			list: None ,
 		}
 	}
 }
@@ -170,13 +181,44 @@ impl Part {
 /// The collection of what is in none.
 const NOWHERE: Uuid = Uuid( [ 0; 16 ] );
 
-/// What another lambda gets to take back a call, as JSON.
-#[ derive( Clone , Debug , Serialize , Deserialize ) ]
+/// What another lambda gets to take back a call, as JSON. A share is one without a lambda, as a
+/// browser takes that back.
+#[ derive( Clone , Debug , Default , Serialize , Deserialize ) ]
 pub struct LambdaCall {
 	/// The full name of that lambda.
 	pub undo: String ,
 	pub input: String ,
 	pub result: String ,
+	#[ serde( default , skip_serializing_if = "Option::is_none" ) ]
+	pub share: Option<Share> ,
+}
+
+/// That somebody got more than they had before, of a doc or in a group.
+#[ derive( Clone , Debug , PartialEq , Eq , Serialize , Deserialize ) ]
+pub struct Share {
+	pub what: Shared ,
+	pub gave: Vec<Given> ,
+}
+
+#[ derive( Clone , Copy , Debug , PartialEq , Eq , Serialize , Deserialize ) ]
+pub enum Shared {
+	Doc { collection: Uuid , doc: Uuid } ,
+	Group( Uuid ) ,
+}
+
+/// One person or group with what they could do before, as a list says it.
+#[ derive( Clone , Debug , PartialEq , Eq , Serialize , Deserialize ) ]
+pub struct Given {
+	pub id: Uuid ,
+	pub is_group: bool ,
+	pub before: Option<Had> ,
+}
+
+#[ derive( Clone , Copy , Debug , PartialEq , Eq , Serialize , Deserialize ) ]
+pub struct Had {
+	pub can: Can ,
+	pub manages: bool ,
+	pub until: Option<Timestamp> ,
 }
 
 /// The note of a part.
@@ -307,6 +349,59 @@ pub fn before(
 	found.into_iter().map( read ).collect()
 }
 
+/// An account, what was read of its actions, the newest last, and where to go on.
+type OfAccount = ( Uuid , Vec<( Uuid , Action )> , Option<u64> );
+
+/// The actions of everybody in an app, or those of some account, the newest first.
+pub struct Everyones {
+	app: Uuid ,
+	accounts: Vec<OfAccount> ,
+}
+
+impl Everyones {
+	/// Those before a number.
+	pub fn new( tx: &Tx , app: Uuid , only: Option<Uuid> , number: Option<u64> ) -> Result<Self> {
+		let mut all = only.into_iter().collect::<Vec<_>>();
+		let mut after = None::<Vec<u8>>;
+		while only.is_none() {
+			let found = tx.places( ACTIONS_BY , &[] , after.as_deref() , 1 )?;
+			let Some( place ) = found.first() else { break };
+			all.push( Uuid::from_slice( &place[ ..16 ] )? );
+			// The last place that one of the account can have.
+			after = Some( [ &place[ ..16 ] , &[ 0xff; 24 ] ].concat() );
+		}
+		let accounts = all.into_iter().map( |account| ( account , Vec::new() , number ) ).collect();
+		let mut own = Self { app , accounts };
+		for at in 0..own.accounts.len() {
+			own.read( tx , at )?;
+		}
+		own.accounts.retain( |( _ , found , _ )| !found.is_empty() );
+		Ok( own )
+	}
+
+	fn read( &mut self , tx: &Tx , at: usize ) -> Result<()> {
+		let ( account , found , number ) = &mut self.accounts[ at ];
+		*found = before( tx , *account , self.app , *number , 100 )?;
+		*number = found.last().map( |( _ , oldest )| oldest.number );
+		found.reverse();
+		Ok( () )
+	}
+
+	pub fn next( &mut self , tx: &Tx ) -> Result<Option<( Uuid , Action )>> {
+		let newest = |found: &[ ( Uuid , Action ) ]| found.last().map( |( _ , action )| action.number );
+		let at = ( 0..self.accounts.len() ).max_by_key( |at| newest( &self.accounts[ *at ].1 ) );
+		let Some( at ) = at else { return Ok( None ) };
+		let one = self.accounts[ at ].1.pop();
+		if self.accounts[ at ].1.is_empty() {
+			self.read( tx , at )?;
+			if self.accounts[ at ].1.is_empty() {
+				self.accounts.swap_remove( at );
+			}
+		}
+		Ok( one )
+	}
+}
+
 /// The action that is undone or redone next.
 pub fn next(
 	tx: &Tx ,
@@ -317,7 +412,7 @@ pub fn next(
 	if direction == Direction::Redo {
 		for id in stack( tx , account , app )?.into_iter().rev() {
 			// Its time can be over.
-			if let Some( action ) = find( tx , id )? {
+			if let Some( action ) = find( tx , id )?.filter( |action| !action.is_passed ) {
 				return Ok( Some( ( id , action ) ) );
 			}
 		}
@@ -481,7 +576,9 @@ impl Recorder {
 			}
 			let fits = |action: &Action| {
 				let is_open = origin.undoes.is_some()
-					|| !action.is_undone && action.taking.is_none() && action.standing == id;
+					|| !action.is_undone
+						&& !action.is_passed && action.taking.is_none()
+						&& action.standing == id;
 				let is_old = origin.maker == Maker::Page
 					&& origin.undoes.is_none()
 					&& action.last + LONGEST_GROUP < self.now;
@@ -555,6 +652,12 @@ impl Recorder {
 		let own = subject_place( part.collection , part.subject.id() , number );
 		tx.put( ACTIONS_OF_DOC , &own , id )?;
 		tx.put( ACTION_PARTS , &place , &part )
+	}
+
+	/// Whether the changes became a step that can be taken back itself.
+	#[ must_use ]
+	pub fn has_steps( &self ) -> bool {
+		self.action.as_ref().is_some_and( |( _ , action )| action.steps > 0 )
 	}
 
 	/// Notes that something of it cannot be taken back.
