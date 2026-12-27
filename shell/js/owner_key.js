@@ -68,9 +68,10 @@ const OwnerKey = {
 		return Crypt.openBox( this.pair( secret ) , "person.recovery" , [ person , number , owner ] , Crypt.fromBase64( key ) );
 	},
 
-	// anew gives what goes along with a new owner key: the text about it, and everybody's secret
-	// sealed for it. So the owner can help everybody all the time.
-	async anew( { owner_texts , wraps } , version , old , secret ) {
+	// anew gives what goes along with a new owner key: the text about it, everybody's secret
+	// sealed for it, and what the owner picked signed with it. So the owner can help everybody all
+	// the time.
+	async anew( { owner_texts , wraps , pick } , version , old , secret ) {
 		const [ number , before ] = [ version.list.key_number + 1 , this.own( owner_texts , version , old ) ];
 		const owner_text = await this.make( secret , number , before && { hash: before.hash , secret: old } );
 		const owner = this.read( owner_text );
@@ -85,7 +86,7 @@ const OwnerKey = {
 				console.error( error );
 			}
 		}
-		return { owner_text , wraps: sealed };
+		return { owner_text , wraps: sealed , ...await Picks.again( pick , version.list , secret ) };
 	},
 
 	// keepUp does what is due when a browser that can open docs is opened. The owner says which
@@ -108,6 +109,18 @@ const OwnerKey = {
 			Notices.askKey( strange );
 			throw new HostError( 403 , { code: "key_changed" , message: Text.get( "errors.key_changed" ) , source: "browser" } );
 		}
-		if ( newest.hash !== owner.hash || found.wrap?.owner !== newest.number || found.wrap.number !== key_number ) await Owner.followOwner();
+		if ( newest.hash !== owner.hash || !this.has( found.wrap , newest , key_number ) && await this.wants( found , newest ) ) await Owner.followOwner();
+	},
+
+	// has says whether the owner has somebody's newest secret, sealed for the newest key.
+	has( wrap , owner , number ) {
+		return wrap?.owner === owner.number && wrap.number === number;
+	},
+
+	// wants says whether the owner wants to be able to bring this person back. One secret opens
+	// everything that they have, so one instance that says no is enough.
+	async wants( { pick , person , instances } , owner ) {
+		const newest = await Picks.newest( pick , owner );
+		return instances.every( ( id ) => Pick.counts( newest , id , person ).owner_recovery === "on" );
 	},
 };

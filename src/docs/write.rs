@@ -1,4 +1,5 @@
 use std::collections::BTreeSet;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -8,6 +9,7 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use jiff::Timestamp;
 
 use super::copies::{ Kept , body_of , copy_place };
+use super::escrow::Escrow;
 use super::fields::{ CHANGES , Changed , What };
 use super::history::read_back_to;
 use super::once::Once;
@@ -69,6 +71,8 @@ pub( super ) struct Who<'a> {
 	pub( super ) account: Uuid ,
 	pub( super ) action: Uuid ,
 	pub( super ) keyed: Option<&'a Keyed> ,
+	/// The lambda that makes them, if one does.
+	pub( super ) lambda: Option<Uuid> ,
 	/// Without one it is the moment when the turn comes.
 	pub( super ) now: Option<Timestamp> ,
 	/// What the changes are a part of. What the host does by itself cannot be taken back.
@@ -88,7 +92,14 @@ impl Who<'_> {
 	/// The host itself, when something's time is over.
 	pub fn host( now: Timestamp ) -> Self {
 		let account = Uuid( [ 0; 16 ] );
-		Self { account , action: Uuid::random() , keyed: None , now: Some( now ) , origin: None }
+		Self {
+			account ,
+			action: Uuid::random() ,
+			keyed: None ,
+			lambda: None ,
+			now: Some( now ) ,
+			origin: None ,
+		}
 	}
 }
 
@@ -109,6 +120,8 @@ pub( super ) struct Writer<'a> {
 	pub action: Uuid ,
 	/// What a lambda has to open end-to-end docs with.
 	pub keyed: Option<&'a Keyed> ,
+	/// What the host can open by itself.
+	pub escrow: Option<Rc<Escrow<'a>>> ,
 	pub now: Timestamp ,
 	/// How many bytes can still be written, once that was needed.
 	room: Option<u64> ,
@@ -293,6 +306,7 @@ impl Docs {
 			account: reach.account ,
 			action: call.action_id ,
 			keyed: reach.keyed.as_deref() ,
+			lambda: ( reach.run.is_some() && reach.visit.is_none() ).then_some( reach.piece ) ,
 			now: None ,
 			origin: Some( origin ) ,
 		};
@@ -332,6 +346,7 @@ impl Docs {
 				sight: Sight::new( tx , who.account ) ,
 				action: who.action ,
 				keyed: who.keyed ,
+				escrow: who.lambda.and_then( |lambda| Escrow::for_lambda( tx , instance , lambda ) ) ,
 				now ,
 				room: None ,
 				indexed: Vec::new() ,
@@ -462,7 +477,10 @@ impl Writer<'_> {
 			}
 			check_right( &self.sight , meta , what.needs() )?;
 		}
-		if self.keyed.is_none() && found.as_ref().is_some_and( |( _ , meta )| meta.sealed.is_some() ) {
+		if self.keyed.is_none()
+			&& let Some( ( doc , meta ) ) = found.as_ref().filter( |( _ , meta )| meta.sealed.is_some() )
+			&& self.host_key( collection.id , *doc , meta )?.is_none()
+		{
 			return Err( Failure::end_to_end().into() );
 		}
 		let revision = found.as_ref().map( |( _ , meta )| meta.revision );
@@ -501,7 +519,7 @@ impl Writer<'_> {
 		placing: &Placing ,
 	) -> Result<Object> {
 		self.check_add( collection )?;
-		if collection.encryption == Encryption::EndToEnd {
+		if self.is_closed( collection ) {
 			placing.check_nothing()?;
 			return self.make_keyed( collection , id , what , delete_at );
 		}
@@ -668,6 +686,7 @@ impl Writer<'_> {
 			instance: self.instance ,
 			collection: collection.id ,
 			keyed: self.keyed ,
+			escrow: self.escrow.clone() ,
 			gives_sealed: false ,
 			hides: false ,
 			sight: None ,

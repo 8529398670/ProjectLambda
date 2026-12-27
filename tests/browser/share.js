@@ -99,6 +99,27 @@ export function shareTests( isReadable ) {
 		} );
 	} );
 
+	test( "docs that are there go into a group" , async ( { owner , browser , host } ) => {
+		await together( { owner , browser , host , isReadable } , "Toni" , async ( { mine , theirs , other } ) => {
+			const ids = [ "put-a" , "put-b" , "put-c" ];
+			for ( const id of ids ) await make( mine , id );
+			await answering( owner , "yes" , () => share( mine , "put-c" , [ { account: other , can: "read" } ] ) );
+			const group = await run( mine , () => host.groups.create( "Board" ) );
+			const put = ( frame , some ) => run( frame , ( ids , group ) => host.docs.putInGroup( "cards" , ids , group ) , some , group.id );
+			expect( await put( mine , [ "put-a" , "nothing" ] ) ).toBe( "not_found" );
+			expect( await put( mine , ids ) ).toBeNull();
+			// Again it does nothing, and whoever had one in another way has it no more.
+			expect( await put( mine , ids ) ).toBeNull();
+			expect( await read( theirs , "put-c" ) ).toBe( "not_found" );
+			expect( await put( theirs , [ "put-a" ] ) ).toBe( "bad_list" );
+			await run( mine , ( id , account ) => host.groups.change( id , { account , can: "change" } ).then( () => "" ) , group.id , other );
+			expect( ( await listed( theirs ) ).filter( ( id ) => id.startsWith( "put-" ) ) ).toEqual( ids );
+			expect( await set( theirs , "put-a" , "Theirs" ) ).toBe( "" );
+			expect( await read( mine , "put-a" ) ).toBe( "Theirs" );
+			expect( await run( mine , () => host.docs.access( "cards" , "put-a" ).then( ( { members } ) => members.map( ( { name } ) => name ) ) ) ).toEqual( [ "Board" ] );
+		} );
+	} );
+
 	test( "whoever is taken off has nothing of what comes after" , async ( { owner , browser , host } ) => {
 		await together( { owner , browser , host , isReadable } , "Robin" , async ( { page , mine , theirs , other } ) => {
 			await make( mine , "off" );

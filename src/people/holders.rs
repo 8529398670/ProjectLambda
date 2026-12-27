@@ -14,6 +14,7 @@ use crate::json::Json;
 use crate::owner::{
 	self , AccountKeys , Change , LONGEST_KEY , ListKeys , SignIn , Whose , read_id , read_sealed ,
 };
+use crate::pick;
 use crate::store::{ ACCOUNT_PUBLIC , ACCOUNTS , GONE_ACCOUNTS , PEOPLE , SESSIONS , Tx , WriteTx };
 use crate::wire::{ Call , Failure , Input , SignedIn };
 
@@ -73,6 +74,7 @@ impl People {
 	/// Gives what this browser needs to open the secret of the person who is signed in.
 	pub( super ) fn read_owner( &self , call: &Call , from: Option<u64> ) -> Result<Json> {
 		let signed_in = call.signed_in()?;
+		let pick = self.show_pick()?;
 		self.database.view( |tx| {
 			let person = read_person( tx , signed_in.person )?;
 			let whose = person.whose( signed_in.person );
@@ -89,10 +91,14 @@ impl People {
 				owner::read( tx , whose , signed_in.session , holder , from , is_due , is_signed_in )?;
 			let Json::Object( mut fields ) = answer else { return Ok( answer ) };
 			fields.insert( "owner_texts".to_owned() , owner::owner_texts( tx )? );
+			fields.insert( "pick".to_owned() , pick.clone() );
 			if person.owner {
 				fields.insert( "wraps".to_owned() , owner::read_wraps( tx )? );
 			} else {
 				fields.insert( "person".to_owned() , signed_in.person.into() );
+				let accounts = start_over::accounts_of( tx , signed_in.person )?;
+				let instances = accounts.into_iter().map( |( _ , own )| own.instance.into() );
+				fields.insert( "instances".to_owned() , Json::List( instances.collect() ) );
 				let wrap = owner::wrap_of( tx , signed_in.person )?;
 				fields.insert( "wrap".to_owned() , wrap.map( |wrap| wrap.to_json() ).into() );
 				fields.insert( "public_texts".to_owned() , owner::texts_of( tx , whose )? );
@@ -119,6 +125,8 @@ impl People {
 		};
 		let ( owner_text , wrap ) = ( part( "owner_text" )? , part( "wrap" )? );
 		let public_text = part( "public_text" )?;
+		let pick = part( "pick" )?;
+		let may_recover = self.database.view( |tx| self.may_recover( tx , signed_in.person ) )?;
 		self.database.update( |tx| {
 			still_signed_in( tx , signed_in.session )?;
 			let own = Some( signed_in.session );
@@ -134,7 +142,9 @@ impl People {
 					let problem = "A new key comes with what others follow it by.";
 					return Err( Failure::bad_input( "public_text" , problem ).into() );
 				}
-				return owner::save_wrap( tx , signed_in.person , wrap.as_ref() );
+				// The owner does not want to be able to open their docs.
+				let wrap = wrap.as_ref().filter( |_| may_recover );
+				return owner::save_wrap( tx , signed_in.person , wrap );
 			}
 			let first = start_over::first_key( tx )?;
 			if !owner::has_list( tx , Whose::Owner )? && first.is_none() {
@@ -143,6 +153,14 @@ impl People {
 			save_list( tx , signed_in.person , own , change , first )?;
 			if let Some( text ) = &owner_text {
 				owner::save_owner_text( tx , text )?;
+			}
+			// An older pick would come back with an older key, so each new key signs it again.
+			if let Some( pick ) = &pick {
+				pick::save( tx , pick )?;
+			}
+			if !pick::is_current( tx )? {
+				let problem = "A new key signs what the owner picked again.";
+				return Err( Failure::bad_input( "pick" , problem ).into() );
 			}
 			if input.value( "wraps" ).is_some() {
 				owner::save_wraps( tx , input )?;

@@ -60,6 +60,8 @@ pub const PERSON_KEYS: Bucket = Bucket( "person_keys" );
 pub const PERSON_RECOVERY: Bucket = Bucket( "person_recovery" );
 /// The public key that these are sealed to, by the number of the owner key.
 pub const OWNER_RECOVERY: Bucket = Bucket( "owner_recovery" );
+/// The versions of the overall pick, by their numbers.
+pub const PICKS: Bucket = Bucket( "picks" );
 /// What each person says about their key to others, by the person and the number of the key.
 pub const PERSON_PUBLIC: Bucket = Bucket( "person_public" );
 /// Who knows somebody by the first of these, by the person and the account that says so.
@@ -151,6 +153,9 @@ pub const LIST_HEADS: Bucket = Bucket( "list_heads" );
 pub const LIST_KEYS: Bucket = Bucket( "list_keys" );
 /// The secrets before, each sealed with the next one, by the list and the number.
 pub const LIST_OLDER: Bucket = Bucket( "list_older" );
+/// The keys of collections that browsers sealed for the host, by the account or list and the number
+/// of its key.
+pub const ESCROW: Bucket = Bucket( "escrow" );
 /// Finds the lists that an account gets to, or that a group is on.
 pub const LISTS_OF: Bucket = Bucket( "lists_of" );
 /// What `DOC_CHANGES` is for docs under a list, by the list, the collection and the number.
@@ -215,7 +220,7 @@ pub const IMPORTS: Bucket = Bucket( "imports" );
 pub const PORTAL: Bucket = Bucket( "portal" );
 
 /// Every bucket of host.db.
-pub const HOST_BUCKETS: [ Bucket; 49 + cfg!( feature = "portal" ) as usize ] = [
+pub const HOST_BUCKETS: [ Bucket; 50 + cfg!( feature = "portal" ) as usize ] = [
 	PEOPLE ,
 	ACCOUNTS ,
 	INSTANCES ,
@@ -237,6 +242,7 @@ pub const HOST_BUCKETS: [ Bucket; 49 + cfg!( feature = "portal" ) as usize ] = [
 	PERSON_KEYS ,
 	PERSON_RECOVERY ,
 	OWNER_RECOVERY ,
+	PICKS ,
 	PERSON_PUBLIC ,
 	KNOWN_PEOPLE ,
 	VOUCHERS ,
@@ -269,7 +275,7 @@ pub const HOST_BUCKETS: [ Bucket; 49 + cfg!( feature = "portal" ) as usize ] = [
 	PORTAL ,
 ];
 /// Every bucket of an instance's database. The values in `BODIES` are no records.
-pub const INSTANCE_BUCKETS: [ Bucket; 41 ] = [
+pub const INSTANCE_BUCKETS: [ Bucket; 42 ] = [
 	COLLECTIONS ,
 	DOC_META ,
 	DOC_BODY ,
@@ -303,6 +309,7 @@ pub const INSTANCE_BUCKETS: [ Bucket; 41 ] = [
 	LIST_HEADS ,
 	LIST_KEYS ,
 	LIST_OLDER ,
+	ESCROW ,
 	LISTS_OF ,
 	LIST_CHANGES ,
 	LIST_NUMBERS ,

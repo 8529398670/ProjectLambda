@@ -312,7 +312,7 @@ fn known_subkeys() {
 		let made = subkey( &key( line , "parent" ) , text( line , "label" ) , of );
 		assert!( made == key( line , "key" ) , "{line}" );
 	}
-	assert_eq!( lines( &known , "subkeys" ).len() , 21 );
+	assert_eq!( lines( &known , "subkeys" ).len() , 22 );
 
 	// The two that the host makes itself.
 	let host = HostKeys::new( key( &known , "secret_key" ) );
@@ -400,7 +400,7 @@ fn known_boxes() {
 		);
 		assert_eq!( open_box( &pair , label , &fields , &sealed ).unwrap() , value , "{label}" );
 	}
-	assert_eq!( lines( &known , "boxes" ).len() , 9 );
+	assert_eq!( lines( &known , "boxes" ).len() , 10 );
 }
 
 #[ test ]
@@ -522,6 +522,7 @@ fn known_signatures() {
 				fields[ 9 ].as_u64().unwrap() ,
 			) ,
 			"list.text" => Statement::list_text( fields[ 0 ].as_str().unwrap() ) ,
+			"encryption.pick" => Statement::pick( fields[ 0 ].as_str().unwrap() ) ,
 			"link.text" => Statement::link_text( fields[ 0 ].as_str().unwrap() ) ,
 			"collection.mode" => {
 				let number = fields[ 2 ].as_u64().unwrap();
@@ -553,7 +554,7 @@ fn known_signatures() {
 		assert_eq!( signer.public().check( &statement , &signature ) , Ok( () ) );
 		labels.insert( label );
 	}
-	assert_eq!( labels.len() , 19 );
+	assert_eq!( labels.len() , 20 );
 }
 
 #[ test ]

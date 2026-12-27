@@ -235,6 +235,13 @@ impl Failure {
 		Self::new( 409 , "end_to_end" , "The host cannot open these docs." )
 	}
 
+	/// For something that the owner's pick for the host, the instance or the person leaves no room
+	/// for.
+	#[ must_use ]
+	pub fn pick_not_allowed( message: &str ) -> Self {
+		Self::new( 403 , "pick_not_allowed" , message )
+	}
+
 	/// For a lambda that was not given the key of a doc.
 	#[ must_use ]
 	pub fn no_key( id: &str ) -> Self {

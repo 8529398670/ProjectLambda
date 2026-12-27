@@ -117,6 +117,19 @@ export function liveTests( isReadable ) {
 		} );
 	} );
 
+	test( "whoever comes last sees who was there before" , async ( { owner , browser , host } ) => {
+		await together( { owner , browser , host , isReadable } , "Lou" , async ( { mine , theirs , other } ) => {
+			await make( mine , "late" );
+			await answering( owner , "yes" , () => share( mine , "late" , [ { account: other , can: "change" } ] ) );
+			const look = ( frame ) => frame.evaluate( () => { host.here( { collection: "cards" , id: "late" } , ( people ) => { window.late = people.map( ( { name } ) => name ).sort(); } ); } );
+			for ( const [ frame , names ] of [ [ mine , [ "Sam" ] ] , [ theirs , [ "Lou" , "Sam" ] ] ] ) {
+				await look( frame );
+				await expect.poll( () => frame.evaluate( () => window.late ) ).toEqual( names );
+			}
+			await expect.poll( () => mine.evaluate( () => window.late ) ).toEqual( [ "Lou" , "Sam" ] );
+		} );
+	} );
+
 	test( "messages, and who is here" , async ( { owner , browser , host } ) => {
 		await together( { owner , browser , host , isReadable } , "Bea" , async ( { page , mine , theirs , sam , other } ) => {
 			const where = { collection: "cards" , id: "table" };

@@ -14,6 +14,7 @@ use super::{ AT_ONCE , Meta , doc_key , doc_place , parse_body };
 use crate::actions::{ self , Action , Part };
 use crate::encryption::{ DocChange , DocNote , SignPublicKey , Statement , Uuid , open_body };
 use crate::lists;
+use crate::owner::read_sign_key;
 use crate::people::Instance;
 use crate::store::{ ACTION_PARTS , ACTIONS , Bucket , COPIES , DOC_META , Tx };
 
@@ -140,7 +141,7 @@ impl Checker<'_> {
 		self.signature(
 			meta.signer() ,
 			sealed.key_number ,
-			sealed.permit ,
+			( sealed.permit , sealed.lambda.as_deref() ) ,
 			&statement ,
 			&sealed.signature ,
 		)
@@ -166,18 +167,29 @@ impl Checker<'_> {
 			note: &raw ,
 		};
 		let statement = note_of( &about , note.list.map( |( under , _ )| under ) );
-		self.signature( own.account , note.key_number , note.permit , &statement , &note.signature )
+		self.signature(
+			own.account ,
+			note.key_number ,
+			( note.permit , note.lambda.as_deref() ) ,
+			&statement ,
+			&note.signature ,
+		)
 	}
 
 	fn signature(
 		&self ,
 		account: Uuid ,
 		number: u64 ,
-		permit: Option<Uuid> ,
+		( permit , lambda ): ( Option<Uuid> , Option<&str> ) ,
 		statement: &Statement ,
 		signature: &str ,
 	) -> Result<Signed> {
 		let signature = URL_SAFE_NO_PAD.decode( signature )?;
+		if let Some( lambda ) = lambda {
+			let signer = read_sign_key( lambda ).context( "the key of a lambda" )?;
+			signer.check( statement , &signature )?;
+			return Ok( Signed::Right );
+		}
 		let Some( permit ) = permit else {
 			let Some( signer ) = self.signers.get( &( account , number ) ) else {
 				return Ok( Signed::Unknown );

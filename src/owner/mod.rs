@@ -21,6 +21,7 @@ use serde::{ Deserialize , Serialize };
 
 use crate::encryption::{ BoxPublicKey , SignPublicKey , Statement , Uuid , hash_text };
 use crate::json::Json;
+use crate::pick;
 use crate::store::{
 	ACCOUNT_KEYS , ACCOUNT_PUBLIC , Bucket , HOLDERS , OWNER_LISTS , PERSON_HOLDERS , PERSON_KEYS ,
 	PERSON_LISTS , Tx , WriteTx ,
@@ -279,6 +280,7 @@ pub( crate ) fn check_lists( tx: &Tx ) -> Result<ListKeys> {
 	}
 	let owners = check_list( tx , Whose::Owner )?;
 	check_owner( tx , &owners )?;
+	pick::check_all( tx , &owners )?;
 	let mut found = HashMap::from( [ ( Whose::Owner , owners ) ] );
 	for person in everybody {
 		let whose = Whose::Person( Uuid::from_slice( &person )? );

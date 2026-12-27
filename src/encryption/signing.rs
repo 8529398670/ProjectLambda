@@ -245,6 +245,12 @@ impl Statement {
 		Self::of( "list.text" , &[ text.as_bytes() ] )
 	}
 
+	/// One version of the overall pick, as the exact text.
+	#[ must_use ]
+	pub fn pick( text: &str ) -> Self {
+		Self::of( "encryption.pick" , &[ text.as_bytes() ] )
+	}
+
 	/// What a link for people with no account gives, as the exact text.
 	#[ must_use ]
 	pub fn link_text( text: &str ) -> Self {

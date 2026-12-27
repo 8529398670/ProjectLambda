@@ -20,14 +20,15 @@ use crate::json::Json;
 use crate::owner::{ self , Whose };
 use crate::store::{
 	ACCOUNT_KEYS , ACCOUNT_PUBLIC , ACCOUNTS , Bucket , HOLDERS , LINKS , OWNER_LISTS , OWNER_RECOVERY ,
-	SET_ASIDE , Tx , WriteTx ,
+	PICKS , SET_ASIDE , Tx , WriteTx ,
 };
 
 const KEPT_FOR: SignedDuration = SignedDuration::from_hours( 30 * 24 );
 
 /// What makes up an owner list and all that hangs on it.
 /// The last one also has the keys of others, which stay.
-const LIST: [ Bucket; 5 ] = [ OWNER_LISTS , HOLDERS , ACCOUNT_KEYS , ACCOUNT_PUBLIC , OWNER_RECOVERY ];
+const LIST: [ Bucket; 6 ] =
+	[ OWNER_LISTS , HOLDERS , ACCOUNT_KEYS , ACCOUNT_PUBLIC , OWNER_RECOVERY , PICKS ];
 
 /// Where `SET_ASIDE` has the other list, the number of the first key of a new one, and what is
 /// still to be done with the docs.

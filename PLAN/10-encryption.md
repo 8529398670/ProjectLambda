@@ -83,7 +83,7 @@ One setting, `encryption.level`, decides how private or how convenient everythin
 
 **On the Security screen**, the owner sees the three picks, and under them the four details. A short summary says what the choices mean if the machine is stolen, for schedules while nobody is there, and for what Cloudflare could read. Each detail says either that it follows the overall pick or that it was changed here, with a button to follow it again and one for all of them. Below that are the instances and people that differ, with a button to add one.
 
-- **When one detail settles another**, the screen says so and offers no choice. With `host_access: all`, any new sign-in link gets a person back in, whatever `owner_recovery` says. When neither the owner nor the host can open the docs, there is nothing for `show_recovery` to tell.
+- **When one detail settles another**, the screen says so and offers no choice. With `host_access: all`, owner recovery is on, whatever `owner_recovery` says, because nothing is left to keep from the owner. When neither the owner nor the host can open the docs, there is nothing for `show_recovery` to tell.
 - **Beside the Save button**, the screen lists what would change: the collections, schedules, webhooks, lambdas and keys that would stop working or start reaching more, and the people it affects. Saving is one press, with no second question.
 - **Only the owner** sees and changes these settings. An instance admin’s screens leave them out.
 - **The host cannot change them by itself.** The owner’s device signs all five, and other devices act on nothing without that signature. After a change by hand in `config.yaml`, the owner’s browser asks once to confirm it, and the old value counts until then.
@@ -226,7 +226,7 @@ Host escrow goes one step further: the host itself can open the docs, with nobod
 | --- | --- | --- |
 | Who can open the docs besides the person | The owner’s devices | The owner’s devices, and the host |
 | Schedules, triggers, webhooks and always-on lambdas | As in [Which mode to pick](#which-mode-to-pick) | Everything works, in every collection |
-| Someone lost every device | The owner sends a restore link | Any new sign-in link is enough |
+| Someone lost every device | The owner sends a restore link | The same |
 | Someone steals the disk with `secret.key` | The docs stay shut | They can open the docs |
 
 - **On**: the keys that open an account’s collections, and those of each group and shared doc, are also sealed for the host, unless an exempt person is a member. The host can then read, but never sign as a person (see [Host access `all`](steps/5.md#host-access-all)). That is anyone for whom `host_access` is not `all`. Those docs act as host-readable.
@@ -234,7 +234,7 @@ Host escrow goes one step further: the host itself can open the docs, with nobod
 - **Turning it on later**: new keys get a host wrap at once. Older ones get it the next time a member’s device opens them, because only a device can unwrap them.
 - **Turning it off**: the host wraps are deleted, and each doc gets a new key the next time it is written, so a copy of an old wrap stops working.
 - **The host cannot switch it on by itself.** It takes the owner’s signature, like the rest of the [overall pick](#the-overall-pick).
-- **Getting someone back in**: the owner checks who they are and sends a new sign-in link. The host wraps the keys they had access to for their new device. Docs that an exempt person is in still need a restore link.
+- **Getting someone back in**: with a restore link, as in [Owner recovery](#owner-recovery), which is always on here. A plain sign-in link opens no end-to-end doc.
 
 ### Telling people
 

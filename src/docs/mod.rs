@@ -2,6 +2,7 @@
 
 pub( crate ) mod check;
 mod copies;
+mod escrow;
 mod fields;
 mod handing;
 mod history;
@@ -26,6 +27,7 @@ mod undo;
 mod write;
 
 pub( crate ) use copies::{ size_of_copies , size_of_docs };
+pub( crate ) use escrow::{ accounts_to_close , close as close_escrow , has_to_close };
 #[ cfg( test ) ]
 pub( crate ) use fields::try_change;
 pub( crate ) use handing::{ Goes , Left , LeftIn };
@@ -373,6 +375,8 @@ impl Docs {
 			( "lists.due" , false , Self::lists_due ) ,
 			( "lists.read" , false , Self::read_lists ) ,
 			( "lists.save" , true , Self::save_list ) ,
+			( "escrow.wanted" , false , Self::show_wanted ) ,
+			( "escrow.save" , true , Self::save_escrow ) ,
 		] {
 			let docs = Arc::clone( &docs );
 			const PAGES: &[ Kind ] = &[ Kind::Page , Kind::Visitor ];

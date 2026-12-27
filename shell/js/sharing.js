@@ -9,7 +9,9 @@ const Sharing = {
 	EVERY: 10 * 60 * 1000,
 	AFTER: 3000,
 
-	DOCS: { "docs.access": "access" , "docs.share": "share" , "docs.leave": "leave" , "docs.give": "give" },
+	DOCS: { "docs.access": "access" , "docs.share": "share" , "docs.leave": "leave" , "docs.give": "give" , "docs.put_in_group": "putInGroup" },
+	// How many docs go under a group in one request.
+	AT_ONCE: 50,
 	OTHERS: { "groups.create": "makeGroup" , "groups.list": "groups" , "groups.members": "groupMembers" , "groups.change": "changeGroup" , "groups.leave": "leaveGroup" , "groups.rename": "renameGroup" , "groups.delete": "deleteGroup" , "people.find": "find" , "page.share": "openPanel" , "page.groups": "openGroups" },
 
 	timer: 0,
@@ -25,6 +27,7 @@ const Sharing = {
 	// ofDoc runs a verb about who has a doc.
 	async ofDoc( page , verb , input , act ) {
 		const collection = Docs.collection( page , input , verb !== "docs.access" );
+		if ( verb === "docs.put_in_group" ) return this.putInGroup( page , collection , input , act );
 		const id = Docs.checkId( Docs.text( input , "id" ) , "id" );
 		return this[ this.DOCS[ verb ] ]( page , collection , id , input , act );
 	},
@@ -366,9 +369,56 @@ const Sharing = {
 	async move( page , collection , item , list , act = {} ) {
 		const step = this.stepOf( act );
 		if ( !item.sealed ) return Docs.ask( page , "docs.move" , { collection: collection.name , id: item.id , list } , step );
-		const change = { verb: "docs.move" , input: {} , collection , isNew: false , id: item.id , base: null , create: false , to: list };
+		const change = this.moving( collection , item , list );
 		const [ done ] = await Docs.inTurn( [ change ] , () => Docs.write( page , [ change ] , step ) );
 		return done;
+	},
+
+	// putInGroup puts docs under a group, as if they had been made there. Whoever had one in another
+	// way has it no more. Those that are there already stay as they are, so it can be asked again.
+	async putInGroup( page , collection , input , act ) {
+		const context = await this.open( page );
+		const group = Docs.text( input , "group" );
+		if ( !ListText.isId( group ) ) throw Fields.wrong( "group" , "group must be a UUID." );
+		const ids = [ ...new Set( Fields.list( input , "ids" ).map( ( id ) => Docs.checkId( id , "ids" ) ) ) ];
+		if ( ids.length > Docs.MOST ) throw Fields.wrong( "ids" , `ids can have ${Docs.MOST} at most.` );
+		await this.loadGroups( context , [ { group } ] , true );
+		if ( context.lists.newest( group ).kind !== "group" ) throw this.refuse( "bad_list" , "You are in no such group." , 400 );
+		if ( ( context.lists.rights( group )?.can ?? "read" ) === "read" ) throw this.refuse( "read_only" , "You can only read in this group." );
+		await this.allow( page , context , [] , [ { group } ] );
+		const items = ( await this.itemsOf( page , collection , ids ) ).filter( ( { list } ) => list?.id !== group );
+		await context.lists.load( context.ask , items.filter( ( { list } ) => list ).map( ( { list } ) => ( { id: list.id , number: list.number } ) ) );
+		if ( items.some( ( item ) => !this.rightsOf( context , item ).manages ) ) throw this.refuse( "not_allowed" , "Only somebody who manages a doc can put it in a group." );
+		const sealed = items.filter( ( item ) => item.sealed );
+		if ( sealed.length > 0 ) await this.check( page , context , [ { group } ] );
+		for ( let at = 0; at < sealed.length; at += this.AT_ONCE ) {
+			const changes = sealed.slice( at , at + this.AT_ONCE ).map( ( item ) => this.moving( collection , item , group ) );
+			await Docs.inTurn( changes , () => Docs.write( page , changes , this.stepOf( act ) ) );
+		}
+		for ( const item of items.filter( ( item ) => !item.sealed ) ) await this.move( page , collection , item , group , act );
+		return { moved: items.length };
+	},
+
+	// itemsOf gives docs as the host has them now, and throws if one is not there.
+	async itemsOf( page , collection , ids ) {
+		if ( ids.length === 0 ) return [];
+		if ( await Docs.isPlain( page , collection ) ) {
+			const { items , missing } = await Docs.ask( page , "docs.get" , { collection: collection.name , ids } );
+			if ( missing.length > 0 ) throw Docs.noDoc();
+			if ( !items.some( ( item ) => item.sealed ) ) return items;
+			Docs.copy( page , collection ).hasSealed = true;
+		}
+		await Docs.fetch( page , collection , ids );
+		const copy = Docs.copy( page , collection );
+		return ids.map( ( id ) => {
+			const doc = copy.find( id );
+			if ( !doc ) throw Docs.noDoc();
+			return doc.item;
+		} );
+	},
+
+	moving( collection , item , list ) {
+		return { verb: "docs.move" , input: {} , collection , isNew: false , id: item.id , base: null , create: false , to: list };
 	},
 
 	async leave( page , collection , id ) {
@@ -588,7 +638,11 @@ const Sharing = {
 				// One that does not work keeps nothing else from it.
 				try { await work(); } catch ( error ) { console.error( error ); }
 			}
-			if ( switches ) await Switching.run( page );
+			if ( page !== Page.current ) return;
+			await Picks.give( page , context ).catch( ( error ) => console.error( error ) );
+			if ( !switches ) return;
+			await Switching.run( page );
+			await Picks.tidy( page );
 		} );
 	},
 

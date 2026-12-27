@@ -22,6 +22,7 @@ use crate::encryption::{ HostKeys , InstanceKeys , Uuid };
 use crate::json::Json;
 use crate::locks::Locks;
 use crate::owner;
+use crate::pick::Follows;
 use crate::store::{
 	ACCOUNTS , Database , INSTANCES , LAST_OPENED , PEOPLE , Tx , instance_dir , private_folder ,
 };
@@ -40,6 +41,8 @@ pub struct Instance {
 	pub locks: Locks ,
 	pub secrets: Secrets ,
 	limits: RwLock<OwnLimits> ,
+	/// What the owner's pick means for those who are in it.
+	follows: RwLock<Arc<Follows>> ,
 	offline: WhileAway ,
 	/// Whether it is the one in which new versions are checked. People do not see it.
 	pub is_test: bool ,
@@ -97,6 +100,14 @@ impl Instance {
 		*self.limits.write().unwrap_or_else( PoisonError::into_inner ) = limits;
 	}
 
+	pub( crate ) fn follows( &self ) -> Arc<Follows> {
+		Arc::clone( &self.follows.read().unwrap_or_else( PoisonError::into_inner ) )
+	}
+
+	pub( crate ) fn set_follows( &self , follows: Follows ) {
+		*self.follows.write().unwrap_or_else( PoisonError::into_inner ) = Arc::new( follows );
+	}
+
 	/// What its devices may do while the host is away.
 	pub( crate ) fn offline( &self ) -> WhileAway {
 		self.offline
@@ -123,6 +134,7 @@ impl Instance {
 			locks: Locks::default() ,
 			secrets: Secrets::default() ,
 			limits: RwLock::default() ,
+			follows: RwLock::default() ,
 			offline: WhileAway::default() ,
 			is_test: false ,
 		} )
@@ -335,6 +347,7 @@ impl People {
 			locks ,
 			secrets ,
 			limits: RwLock::new( limits ) ,
+			follows: RwLock::default() ,
 			offline ,
 			is_test: false ,
 		} )

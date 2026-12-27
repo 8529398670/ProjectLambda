@@ -143,6 +143,8 @@ const RIGHTS: &[ ( Who , &[ &str ] ) ] = &[
 			"live.leave" ,
 			"live.open" ,
 			"channels.send" ,
+			"escrow.save" ,
+			"escrow.wanted" ,
 			"lists.due" ,
 			"people.find" ,
 			"files.arrived" ,

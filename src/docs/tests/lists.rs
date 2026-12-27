@@ -184,8 +184,19 @@ impl Crew {
 		revision: u64 ,
 		list: Option<( Uuid , u64 , u64 )> ,
 	) -> Change {
-		let ( action , key ) = ( Uuid::random() , vec![ 1; WRAPPED_KEY_SIZE ] );
-		let body = vec![ revision as u8; 20 + BODY_GROWS ];
+		let sealed = ( vec![ 1; WRAPPED_KEY_SIZE ] , vec![ revision as u8; 20 + BODY_GROWS ] );
+		self.change_with( by , ( id , doc , revision ) , list , sealed )
+	}
+
+	/// The same with a key and a body that somebody can open.
+	pub( super ) fn change_with(
+		&self ,
+		by: Uuid ,
+		( id , doc , revision ): ( &str , Uuid , u64 ) ,
+		list: Option<( Uuid , u64 , u64 )> ,
+		( key , body ): ( Vec<u8> , Vec<u8> ) ,
+	) -> Change {
+		let action = Uuid::random();
 		let change = DocChange {
 			instance: self.host().instance.id ,
 			collection: self.shell.cards ,

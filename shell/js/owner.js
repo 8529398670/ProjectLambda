@@ -298,7 +298,7 @@ const Owner = {
 		for ( const [ id , number ] of newest ) accounts.push( await this.account( id , number + 1 , secret ) );
 		if ( !list.person ) return { next , secret , holders , accounts , ...await OwnerKey.anew( found , this.version , old , secret ) };
 		const public_text = await PersonKey.after( this.version.list , found.public_texts , old , secret );
-		return { next , secret , holders , accounts , public_text , ...owner && { wrap: OwnerKey.wrap( owner , list.person , list.key_number , secret ) } };
+		return { next , secret , holders , accounts , public_text , ...owner && await OwnerKey.wants( found , owner ) && { wrap: OwnerKey.wrap( owner , list.person , list.key_number , secret ) } };
 	},
 
 	// newestOwner gives the owner's key as it is now and writes in a list that this person knows
@@ -315,15 +315,17 @@ const Owner = {
 		}
 	},
 
-	// followOwner seals the secret of this person for the newest owner key.
+	// followOwner seals the secret of this person for the newest owner key, if the owner wants that.
 	followOwner() {
 		return this.save( async () => {
 			const found = await this.catchUp();
 			const { secret } = this;
 			const list = this.after( this.version.list.holders );
 			const owner = await this.newestOwner( found , list );
-			if ( !owner || found.wrap?.owner === owner.number && found.wrap.number === list.key_number && this.version.list.owner.hash === owner.hash ) return null;
-			return { next: await this.write( list , secret ) , secret , holders: [] , accounts: [] , wrap: OwnerKey.wrap( owner , list.person , list.key_number , secret ) };
+			if ( !owner ) return null;
+			const wants = await OwnerKey.wants( found , owner );
+			if ( this.version.list.owner.hash === owner.hash && ( !wants || OwnerKey.has( found.wrap , owner , list.key_number ) ) ) return null;
+			return { next: await this.write( list , secret ) , secret , holders: [] , accounts: [] , ...wants && { wrap: OwnerKey.wrap( owner , list.person , list.key_number , secret ) } };
 		} );
 	},
 
@@ -331,12 +333,12 @@ const Owner = {
 	// that they were shown.
 	trustOwner( { hash } ) {
 		return this.save( async () => {
-			const { owner_texts } = await this.catchUp();
-			const owner = OwnerKey.newestOf( owner_texts );
+			const found = await this.catchUp();
+			const owner = OwnerKey.newestOf( found.owner_texts );
 			if ( owner?.hash !== hash ) throw this.wrong();
 			const { secret } = this;
 			const list = { ...this.after( this.version.list.holders ) , owner: { number: owner.number , hash } };
-			return { next: await this.write( list , secret ) , secret , holders: [] , accounts: [] , wrap: OwnerKey.wrap( owner , list.person , list.key_number , secret ) };
+			return { next: await this.write( list , secret ) , secret , holders: [] , accounts: [] , ...await OwnerKey.wants( found , owner ) && { wrap: OwnerKey.wrap( owner , list.person , list.key_number , secret ) } };
 		} );
 	},
 

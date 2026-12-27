@@ -8,6 +8,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 
 use super::copies::Kept;
+use super::escrow;
 use super::sealed::feed_place;
 use super::trash::list_due;
 use super::{ Meta , each , permits };
@@ -18,7 +19,7 @@ use crate::links;
 use crate::lists;
 use crate::store::{
 	Bucket , COLLECTIONS , COPIES , COPY_BODY , DOC_BODY , DOC_IDS , DOC_INDEX , DOC_META , Database ,
-	PERMITS , RETRY_KEYS , RETRY_TIMES , Tx , WriteTx ,
+	ESCROW , PERMITS , RETRY_KEYS , RETRY_TIMES , Tx , WriteTx ,
 };
 
 /// The keys of the two databases.
@@ -62,12 +63,13 @@ fn read_place( place: &[ u8 ] ) -> Result<( Uuid , Uuid )> {
 pub( crate ) fn reseal(
 	from: &Tx ,
 	to: &Database ,
+	instance: Uuid ,
 	old: &InstanceKeys ,
 	new: &InstanceKeys ,
 ) -> Result<()> {
 	let keys = Keys { old , new };
 	// Requests are known by a hash with the old key.
-	let without = [ DOC_META , COPIES , DOC_IDS , RETRY_KEYS , RETRY_TIMES ];
+	let without = [ DOC_META , COPIES , DOC_IDS , RETRY_KEYS , RETRY_TIMES , ESCROW ];
 	from.write_anew(
 		to ,
 		|bucket , _| !without.contains( &bucket ) ,
@@ -81,7 +83,8 @@ pub( crate ) fn reseal(
 			each::<Kept>( from , COPIES , |place , mut kept| {
 				keys.rewrap( read_place( place )?.1 , &mut kept.meta )?;
 				out.put( COPIES , place , &kept )
-			} )
+			} )?;
+			escrow::reseal( from , out , instance , old , new )
 		} ,
 	)
 }

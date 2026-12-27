@@ -241,6 +241,9 @@ pub struct SealedNote {
 	pub signature: String ,
 	/// The permit of the call that made the change, if that was a lambda.
 	pub permit: Option<Uuid> ,
+	/// The public key of the lambda that made it without one, because the host can open the doc.
+	#[ serde( default , skip_serializing_if = "Option::is_none" ) ]
+	pub lambda: Option<String> ,
 	/// The list that the doc was under then, and the account that made the change.
 	#[ serde( default , skip_serializing_if = "Option::is_none" ) ]
 	pub list: Option<( Under , Uuid )> ,

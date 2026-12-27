@@ -27,6 +27,7 @@ A page uses the functions of `host`, or `host.send( verb , input )` for a verb t
 | `docs.leave` | Yes | |
 | `docs.list` | Yes | Yes |
 | `docs.purge` | Yes | Yes |
+| `docs.put_in_group` | Yes | |
 | `docs.query` | Yes | Yes |
 | `docs.remove` | Yes | Yes |
 | `docs.remove_from_list` | Yes | Yes |
@@ -157,6 +158,7 @@ A lambda can give codes of its own besides these. `offline` means that there was
 | `other_request` | 422 | The idempotency key was used for another request. |
 | `out_of_memory` | 500 | The lambda needed more memory than it can have. |
 | `out_of_space` | 507 | The host has no room left to save this. |
+| `pick_not_allowed` | 403 |  |
 | `place_ended` | 401 | Your time in this instance is over. Ask an admin. |
 | `read_only` | 403 | You can only read here. |
 | `result_gone` | 410 | The result of this job is not kept any more. |

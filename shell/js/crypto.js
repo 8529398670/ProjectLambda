@@ -39,6 +39,7 @@ const Crypt = {
 		"wire.to-shell": [ "uuid" , "number" ],
 		"wire.event": [ "uuid" , "number" , "number" ],
 		"job.result": [ "uuid" , "uuid" , "number" ],
+		"escrow.keys": [ "uuid" , "uuid" , "number" ],
 	},
 	signed: {
 		"owner.list": [ "text" ],
@@ -57,6 +58,7 @@ const Crypt = {
 		"doc.shared": [ "uuid" , "uuid" , "uuid" , "uuid" , "uuid" , "number" , "number" , "number" , "flag" , "uuid" , "number" , "sized" , "sized" , "sized" , "text" ],
 		"doc.shared-undo": [ "uuid" , "uuid" , "uuid" , "uuid" , "number" , "uuid" , "number" , "hash" , "uuid" , "number" ],
 		"list.text": [ "text" ],
+		"encryption.pick": [ "text" ],
 		"link.text": [ "text" ],
 		"collection.mode": [ "uuid" , "uuid" , "number" , "byte" ],
 		"connection.open": [ "hash" ],

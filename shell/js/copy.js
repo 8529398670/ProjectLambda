@@ -284,7 +284,7 @@ class Copy {
 		const { uuid , id , revision , deleted , sealed } = item;
 		const known = this.docs.get( uuid )?.item;
 		const same = known?.sealed && sealed && known.id === id && known.revision === revision && !known.deleted === !deleted;
-		return Boolean( same ) && known.list?.id === item.list?.id && [ "action" , "key" , "key_number" , "body" , "files_keys" , "signature" , "permit" ].every( ( name ) => known.sealed[ name ] === sealed[ name ] );
+		return Boolean( same ) && known.list?.id === item.list?.id && [ "action" , "key" , "key_number" , "body" , "files_keys" , "signature" , "permit" , "lambda" ].every( ( name ) => known.sealed[ name ] === sealed[ name ] );
 	}
 
 	// fields are what a doc's signature is about.
@@ -326,6 +326,9 @@ class Copy {
 	// account's, or that of a lambda which was allowed to make it.
 	async signerOf( item , permitOf , isOld ) {
 		const { id , uuid , sealed } = item;
+		// The owner has to have picked that the host can open the doc. Then a lambda needs nothing
+		// from a device.
+		if ( sealed.lambda ) return await Picks.takes( this , item , isOld ) ? Crypt.fromBase64( sealed.lambda ) : null;
 		if ( !sealed.permit ) return this.signKeyOf( this.signedBy( item ) , sealed.key_number );
 		const permit = await permitOf( sealed.permit );
 		// A lambda gets keys as new as the permit at most. With an older permit, it is from a
@@ -369,7 +372,7 @@ class Copy {
 		const version = this.lists.lists.get( list.id )?.versions[ list.number - 1 ]?.list;
 		const right = version && this.lists.had( list.id , list.number , this.signedBy( item ) );
 		if ( !right || right.can === "read" ) return false;
-		return sealed.permit ? list.secret <= version.secret.number : list.secret === version.secret.number;
+		return sealed.permit || sealed.lambda ? list.secret <= version.secret.number : list.secret === version.secret.number;
 	}
 
 	// openOld checks an earlier state of a doc and opens it. It has to be older than what this
@@ -437,10 +440,10 @@ class Copy {
 	// openNotes checks and opens what the host kept about changes of a doc, the last one first.
 	async openNotes( { id , uuid , revision } , notes , permitOf ) {
 		await this.openLists( notes.map( ( { list } ) => ( { list , sealed: true } ) ) );
-		return Promise.all( notes.map( async ( { action , key , key_number , permit , note , signature , list , by , ...rest } , at ) => {
+		return Promise.all( notes.map( async ( { action , key , key_number , permit , lambda , note , signature , list , by , ...rest } , at ) => {
 			try {
 				if ( !( rest.revision <= revision ) || at > 0 && !( rest.revision < notes[ at - 1 ].revision ) ) throw new CannotOpen();
-				const sealed = { action , key , key_number , permit };
+				const sealed = { action , key , key_number , permit , lambda };
 				const item = { id , uuid , sealed , list , by , owner: this.account };
 				const signer = this.isUnder( item ) && await this.signerOf( item , permitOf , true );
 				const bytes = Crypt.fromBase64( note );

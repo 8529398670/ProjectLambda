@@ -34,6 +34,12 @@ impl PartialEq for Step {
 impl Eq for Step {}
 
 impl Step {
+	/// That of a call that nothing waits for.
+	#[ cfg( test ) ]
+	pub( crate ) fn alone() -> Self {
+		Self::new( 0 , 0 , None )
+	}
+
 	/// Makes the one of a call that has begun.
 	pub( super ) fn new( place: u64 , memory: u64 , above: Option<&Self> ) -> Self {
 		match above {

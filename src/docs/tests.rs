@@ -8,6 +8,7 @@ use serde_json::{ Value , json };
 use tempfile::TempDir;
 
 use super::*;
+use crate::actions::About;
 use crate::attached::{ self , Attached };
 use crate::config::PeopleLimits;
 use crate::disk::used;
@@ -18,9 +19,11 @@ use crate::links::text::Kind as LinkKind;
 use crate::links::{ Links , Visit };
 use crate::people;
 use crate::runner::ProcessRunner;
+use crate::sandboxes::Step;
 use crate::store::{ Database , instance_dir };
-use crate::wire::{ Caller , Callers , Came , Dispatcher , Sent , SignedIn , Site };
+use crate::wire::{ Caller , Callers , Came , Dispatcher , Run , Sent , SignedIn , Site };
 
+mod escrow;
 mod files;
 mod keyed;
 mod links;
@@ -49,11 +52,24 @@ const FOUR: Uuid = Uuid( [ 4; 16 ] );
 /// What the lambdas of a test can open.
 type Given = Arc<Mutex<Option<Arc<Keyed>>>>;
 
-/// A key is `page` or `lambda`, and the account it is for.
+/// A key is `page` or `lambda`, or `run` for a lambda in a call, and the account it is for.
 struct Keys {
 	instance: Uuid ,
 	given: Given ,
 	ending: Ending ,
+}
+
+fn a_run() -> Run {
+	Run {
+		request_id: Uuid::random() ,
+		action_id: Uuid::random() ,
+		about: About::default() ,
+		ends: Timestamp::MAX ,
+		step: Arc::new( Step::alone() ) ,
+		page: Uuid( [ 50; 16 ] ) ,
+		job: None ,
+		outside: Default::default() ,
+	}
 }
 
 impl Callers for Keys {
@@ -93,6 +109,7 @@ impl Callers for Keys {
 			collections ,
 			keyed: self.given.lock().unwrap().clone().filter( |_| kind == "lambda" ) ,
 			ending: self.ending.clone() ,
+			run: ( kind == "run" ).then( a_run ) ,
 			..Reach::nothing( self.instance , account )
 		} );
 		Ok( if kind == "page" { Caller::Page( reach ) } else { Caller::Lambda( reach ) } )

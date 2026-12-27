@@ -118,6 +118,7 @@ const SavedPages = {
 			console.warn( error );
 			return null;
 		}
+		await Picks.take( page.me.id , page.pick );
 		const html = files.html.replace( /"saved:lib\/([\w./-]+)"/g , ( _ , name ) => `"${library[ name ] ?? ""}"` );
 		return { ...page , view: Page.viewAt( page , path ) , keptHere: { html , map: files.map , at: page.at } };
 	},

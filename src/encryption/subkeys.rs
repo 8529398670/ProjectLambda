@@ -116,6 +116,24 @@ impl FilesKey {
 	}
 }
 
+/// Wraps the keys of the docs of one collection, as browsers do it for an account or a list.
+#[ derive( Clone , Debug , PartialEq , Eq ) ]
+pub struct CollectionKey( pub( super ) Key );
+
+impl CollectionKey {
+	/// Takes one that a device gave. The bytes are wiped.
+	#[ must_use ]
+	pub fn read( raw: Vec<u8> ) -> Option<Self> {
+		DocKey::read( raw ).map( |key| Self( key.0 ) )
+	}
+
+	/// The key itself, in Base64url, for a device of whoever it is from.
+	#[ must_use ]
+	pub fn reveal( &self ) -> String {
+		URL_SAFE_NO_PAD.encode( self.0.0 )
+	}
+}
+
 /// Seals one file.
 #[ derive( Clone , Debug , PartialEq , Eq ) ]
 pub struct FileKey( pub( super ) Key );
@@ -212,6 +230,13 @@ impl InstanceKeys {
 	#[ must_use ]
 	pub fn lambda( &self , id: Uuid ) -> SignKey {
 		SignKey::from_seed( &subkey( &self.root , "lambda.sign" , Some( id ) ) )
+	}
+
+	/// What browsers seal the keys of collections to, where the owner picked that the host can
+	/// open everything.
+	#[ must_use ]
+	pub fn escrow( &self ) -> BoxKey {
+		BoxKey::from_seed( &subkey( &self.root , "escrow.box" , None ) )
 	}
 }
 

@@ -248,6 +248,7 @@ fn setup_saves_the_first_list() {
 		"accounts": [ { "id": owner.account , "number": 1 , "key": SEALED } ] ,
 		"owner_texts": [] ,
 		"wraps": [] ,
+		"pick": null ,
 	} );
 	assert_eq!( found , want );
 	let mut public: Vec<_> = [ &owner.device , &owner.recovery ].map( Keys::public ).into();

@@ -35,6 +35,7 @@ pub mod outside;
 pub mod owner;
 pub mod packed;
 pub mod people;
+pub mod pick;
 pub mod pieces;
 #[ cfg( feature = "portal" ) ]
 pub mod portal;

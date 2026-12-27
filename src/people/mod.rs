@@ -18,6 +18,7 @@ mod members;
 mod passes;
 mod passkeys;
 mod passwords;
+mod picking;
 #[ cfg( feature = "portal" ) ]
 pub( crate ) mod portal;
 mod restoring;
@@ -64,6 +65,7 @@ use crate::links::Counts;
 use crate::log;
 use crate::owner::Whose;
 use crate::packed::Pack;
+use crate::pick::Pick;
 use crate::store::{ Database , PEOPLE , REMOVED_DEVICES , SESSIONS , Tx };
 use crate::web::Limits;
 use crate::wire::{ Caller , Callers , Came , Failure , Reach , SignedIn , Site };
@@ -188,6 +190,8 @@ pub struct People {
 	/// What ends with somebody's place besides their pages.
 	when_ended: OnceLock<leaving::WhenEnded> ,
 	instances: RwLock<HashMap<Uuid , Arc<Instance>>> ,
+	/// What the owner picked, if anything.
+	pick: RwLock<Option<Arc<Pick>>> ,
 	page_keys: PageKeys ,
 	call_keys: Arc<CallKeys> ,
 	passes: Passes ,
@@ -218,6 +222,7 @@ impl People {
 			after_setup: OnceLock::new() ,
 			when_ended: OnceLock::new() ,
 			instances: RwLock::default() ,
+			pick: RwLock::default() ,
 			page_keys: PageKeys::default() ,
 			call_keys: Arc::default() ,
 			passes: Passes::default() ,
@@ -227,6 +232,7 @@ impl People {
 			link_calls: Counts::default() ,
 		};
 		people.open_instances()?;
+		people.follow_pick()?;
 		Ok( people )
 	}
 

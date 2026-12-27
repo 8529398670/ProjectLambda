@@ -4,7 +4,7 @@ const Page = {
 	verbs: new Set( [
 		"docs.get" , "docs.create" , "docs.set" , "docs.replace" , "docs.remove" , "docs.delete" , "docs.list" , "docs.query" , "docs.batch",
 		"docs.add_to_number" , "docs.add_to_list" , "docs.remove_from_list",
-		"docs.access" , "docs.share" , "docs.leave" , "docs.give",
+		"docs.access" , "docs.share" , "docs.leave" , "docs.give" , "docs.put_in_group",
 		"links.make" , "links.list" , "links.stop" , "boxes.make" , "boxes.list" , "boxes.close" , "entries.add" , "entries.list" , "entries.delete",
 		"docs.trash" , "docs.restore" , "docs.purge" , "docs.copies" , "docs.go_back",
 		"files.put" , "files.get" , "files.list" , "files.rename" , "files.delete" , "files.trash" , "files.restore" , "files.purge",
@@ -41,7 +41,9 @@ const Page = {
 	async ask( path , account = Switch.id ) {
 		const time_zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
 		const envelope = await Transport.ask( { verb: "session.open_page" , input: { path , time_zone , account } } );
-		return envelope.result?.restored && !await Device.allow( envelope.result.restored ) ? this.refused() : envelope;
+		if ( envelope.result?.restored && !await Device.allow( envelope.result.restored ) ) return this.refused();
+		if ( envelope.result?.me ) await Picks.take( envelope.result.me.id , envelope.result.pick );
+		return envelope;
 	},
 
 	// refused is for when somebody does not go on with a host that was put back.
@@ -64,7 +66,11 @@ const Page = {
 	// openData gives a page for docs that no page of an app is asked for: those of an app for its
 	// readable export, or those that an import is about.
 	async openData( input ) {
-		const askKey = () => Transport.send( "data.key" , input );
+		const askKey = async () => {
+			const found = await Transport.send( "data.key" , input );
+			await Picks.take( found.me.id , found.pick );
+			return found;
+		};
 		const opened = await askKey();
 		const page = { ...opened , start: "" , renewing: null , isApart: true , askKey };
 		this.takeKey( page , opened );
@@ -81,7 +87,7 @@ const Page = {
 		const start = opened.base + ( opened.page === "/" ? "" : opened.page );
 		const page = { ...opened , start , waiting: 0 , renewing: null };
 		// One from this browser has no key, and gets it once the host is back.
-		if ( opened.keptHere ) Object.assign( page , { key: null , renewAt: Infinity } ); else this.takeKey( page , opened );
+		if ( opened.keptHere ) Object.assign( page , { key: null , renewAt: Infinity , collections: Picks.hold( page , opened.collections ) } ); else this.takeKey( page , opened );
 		Undo.begin( page );
 		this.current = page;
 		Live.begin( page );
@@ -285,7 +291,7 @@ const Page = {
 
 	takeKey( page , { key , key_ends , collections , lambdas } ) {
 		page.key = key;
-		Object.assign( page , { collections , lambdas } );
+		Object.assign( page , { collections: Picks.hold( page , collections ) , lambdas } );
 		page.renewAt = Date.parse( key_ends ) - this.renewBefore;
 		// On a device whose clock is wrong this would be all the time. The host says
 		// when a key has ended, and that is enough.

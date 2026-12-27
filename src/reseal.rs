@@ -157,7 +157,7 @@ fn write_all(
 		let ( old , new ) = ( old.instance( *id ) , new.instance( *id ) );
 		let from = Database::open_instance( data_dir , *id , &old )?;
 		let to = Database::beside_instance( data_dir , *id , &new )?;
-		from.view( |tx| docs::reseal( tx , &to , &old , &new ) )?;
+		from.view( |tx| docs::reseal( tx , &to , *id , &old , &new ) )?;
 		check( &to )?;
 		step( "instance.db" )?;
 	}

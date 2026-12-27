@@ -6,6 +6,7 @@ use anyhow::{ Context as _ , Result };
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 
+use super::escrow::Escrow;
 use super::past::{ check_known , was_there };
 use super::query::each_doc;
 use super::sealed::feed_place;
@@ -77,7 +78,7 @@ impl Holder {
 		let can = if want == Access::Write { Can::Change } else { Can::Read };
 		check_right( &Sight::new( tx , reach.account ) , &meta , can )?;
 		let holder = Self { collection , doc , meta };
-		holder.check( reach , want )?;
+		holder.check( tx , instance , reach , want )?;
 		Ok( holder )
 	}
 
@@ -108,7 +109,7 @@ impl Holder {
 			check_right( &sight , &meta , Can::Change )?;
 		}
 		let holder = Self { collection , doc , meta };
-		holder.check( reach , want )?;
+		holder.check( tx , instance , reach , want )?;
 		Ok( Some( holder ) )
 	}
 
@@ -173,13 +174,17 @@ impl Holder {
 	}
 
 	/// Checks what a lambda may do with a doc that the host cannot open.
-	fn check( &self , reach: &Reach , want: Access ) -> Result<()> {
+	fn check( &self , tx: &Tx , instance: &Instance , reach: &Reach , want: Access ) -> Result<()> {
 		if !self.is_sealed() || reach.run.is_none() && reach.keyed.is_none() {
 			return Ok( () );
 		}
-		let no_key = || Failure::no_key( self.id() );
-		let keyed = reach.keyed.as_ref().ok_or_else( no_key )?;
-		keyed.key( self.collection.id , self.doc ).ok_or_else( no_key )?;
+		let given = reach.keyed.as_ref();
+		let given = given.filter( |keyed| keyed.key( self.collection.id , self.doc ).is_some() );
+		let Some( keyed ) = given else {
+			// The rights of the account are what counts then, and those are checked already.
+			let found = self.host_key( tx , instance , reach )?;
+			return Ok( found.map( |_| () ).ok_or_else( || Failure::no_key( self.id() ) )? );
+		};
 		if want == Access::Write && !keyed.may_change( self.collection.id , self.doc , self.id() ) {
 			let message = "This lambda was not allowed to change that doc.";
 			return Err( Failure::not_allowed( message ).into() );
@@ -216,7 +221,7 @@ impl Holder {
 
 	/// The keys for the files, opened.
 	pub fn files_keys( &self , tx: &Tx , instance: &Instance , reach: &Reach ) -> Result<FilesKeys> {
-		let key = self.key( instance , reach )?;
+		let key = self.key( tx , instance , reach )?;
 		// A device can have given the doc a new key since the lambda got the one it has.
 		let is_old = |_| Failure::no_key( self.id() );
 		let older = if let Some( wrapped ) = &self.meta.files_keys {
@@ -271,12 +276,22 @@ impl Holder {
 		self.meta.older_files_keys()
 	}
 
-	fn key( &self , instance: &Instance , reach: &Reach ) -> Result<DocKey> {
+	/// The key of an end-to-end doc that the host can open by itself for a lambda.
+	fn host_key( &self , tx: &Tx , instance: &Instance , reach: &Reach ) -> Result<Option<DocKey>> {
+		let escrow = Escrow::of( tx , instance , reach );
+		escrow.map_or( Ok( None ) , |escrow| escrow.key( self.collection.id , self.doc , &self.meta ) )
+	}
+
+	fn key( &self , tx: &Tx , instance: &Instance , reach: &Reach ) -> Result<DocKey> {
 		if !self.is_sealed() {
 			return doc_key( instance , self.doc , &self.meta );
 		}
 		let found =
 			reach.keyed.as_ref().and_then( |keyed| keyed.key( self.collection.id , self.doc ) );
+		let found = match found {
+			None => self.host_key( tx , instance , reach )? ,
+			found => found ,
+		};
 		Ok( found.ok_or_else( || Failure::no_key( self.id() ) )? )
 	}
 }

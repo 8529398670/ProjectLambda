@@ -273,7 +273,7 @@ impl Docs {
 		let key = DocKey::read( read_bytes( input , "key" )? ).ok_or_else( wrong )?;
 		self.save( call , reach , &instance , &[] , |writer| {
 			let ( doc , old ) = Self::find_to_share( writer , &collection , id )?;
-			if old.sealed.is_none() || collection.encryption != Encryption::HostReadable {
+			if old.sealed.is_none() || writer.is_closed( &collection ) {
 				let problem = "This doc does not have to be opened.";
 				return Err( Failure::bad_input( "id" , problem ).into() );
 			}
@@ -396,6 +396,9 @@ impl Docs {
 			self.people.came_to( id , &members )?;
 			// An app can be for a group only.
 			self.people.end_lost( instance.id )?;
+		}
+		if instance.follows().opens_any() {
+			self.people.close_escrow( &instance )?;
 		}
 		Ok( done )
 	}

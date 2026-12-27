@@ -8,8 +8,8 @@ use zeroize::Zeroizing;
 
 use super::hashes::fingerprint;
 use super::sealing::{
-	CannotOpen , HYBRID , LABEL_ACCOUNT_DOC_KEY , LABEL_JOB_RESULT , NONCE_SIZE , TAG_SIZE ,
-	account_doc_key_fields , decrypt , encrypt ,
+	CannotOpen , HYBRID , LABEL_ACCOUNT_DOC_KEY , LABEL_ESCROW , LABEL_JOB_RESULT , NONCE_SIZE ,
+	TAG_SIZE , account_doc_key_fields , decrypt , encrypt ,
 };
 use super::subkeys::{ DocKey , Key , keyed_hash };
 use super::{ Uuid , random };
@@ -169,6 +169,36 @@ pub fn seal_job_result(
 ) -> Vec<u8> {
 	let fields = account_doc_key_fields( job , account , key_number );
 	seal_box( to , &Zeroizing::new( random() ) , random() , LABEL_JOB_RESULT , &fields , result )
+}
+
+/// Seals the keys of collections for the host again, once `secret.key` is another one.
+#[ must_use ]
+pub fn seal_escrow(
+	to: &BoxPublicKey ,
+	instance: Uuid ,
+	whose: Uuid ,
+	key_number: u64 ,
+	keys: &[ u8 ] ,
+) -> Vec<u8> {
+	let fields = account_doc_key_fields( instance , whose , key_number );
+	seal_box( to , &Zeroizing::new( random() ) , random() , LABEL_ESCROW , &fields , keys )
+}
+
+/// Opens the keys of collections that a browser sealed for the host. `whose` is the account or
+/// the list that they are of.
+///
+/// # Errors
+///
+/// If they were not sealed for this key and this.
+pub fn open_escrow(
+	key: &BoxKey ,
+	instance: Uuid ,
+	whose: Uuid ,
+	key_number: u64 ,
+	sealed: &[ u8 ] ,
+) -> Result<Zeroizing<Vec<u8>> , CannotOpen> {
+	let fields = account_doc_key_fields( instance , whose , key_number );
+	open_box( key , LABEL_ESCROW , &fields , sealed ).map( Zeroizing::new )
 }
 
 /// The hybrid sealed box: the algorithm, the carrier, the nonce, and what is sealed

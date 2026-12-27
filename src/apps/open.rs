@@ -10,7 +10,7 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 
 use super::{ App , Apps , paths };
 use crate::backup::{ FromBackup , restored };
-use crate::collections::Collection;
+use crate::collections::{ Collection , Encryption };
 use crate::docs::may_add;
 use crate::docs::paths::Path;
 use crate::encryption::Uuid;
@@ -44,6 +44,8 @@ pub( super ) fn collections_of(
 		for ( name , access ) in collections {
 			let Some( found ) = instance.collections.find( name ) else { continue };
 			let state = Collection::state( tx , found.id )?;
+			let is_closed = instance.follows().closes( account );
+			let new_docs = if is_closed { Encryption::EndToEnd } else { found.encryption };
 			let mode = state.modes.get( &account ).map( |mode| mode.to_json( account ) );
 			let paths = |fields: &[ Path ]| -> Json {
 				fields.iter().map( ToString::to_string ).collect::<Vec<_>>().into()
@@ -59,7 +61,7 @@ pub( super ) fn collections_of(
 				( "name" , name.as_str().into() ) ,
 				( "id" , found.id.into() ) ,
 				( "access" , word( *access ) ) ,
-				( "new_docs" , found.encryption.as_str().into() ) ,
+				( "new_docs" , new_docs.as_str().into() ) ,
 				( "has_sealed" , state.has_sealed.into() ) ,
 				( "mode" , mode.into() ) ,
 				( "filter" , paths( &found.indexes.filter ) ) ,
@@ -288,6 +290,7 @@ impl Apps {
 			( "offline" , instance.offline().to_json() ) ,
 			( "repo" , page.repo.as_str().into() ) ,
 			( "lambdas" , self.lambdas_of( &page , &instance ) ) ,
+			( "pick" , self.people.show_pick()? ) ,
 			// So that the shell knows why docs can be older than those that it had.
 			( "restored" , from_backup.map( FromBackup::to_json ).into() ) ,
 		] ) )
@@ -338,6 +341,7 @@ impl Apps {
 			) ,
 			( "lambdas" , Json::List( Vec::new() ) ) ,
 			( "repo" , "".into() ) ,
+			( "pick" , self.people.show_pick()? ) ,
 		] ) )
 	}
 

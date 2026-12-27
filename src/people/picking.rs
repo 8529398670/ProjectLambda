@@ -1,0 +1,157 @@
+//! What follows from the owner's pick for everybody here, as far as the host has to do with it. The
+//! devices read the pick themselves and hold the host to it.
+
+use std::collections::{ BTreeSet , HashMap };
+use std::sync::{ Arc , PoisonError };
+
+use anyhow::Result;
+
+use super::{ Account , Instance , People , Person , read_person };
+use crate::docs;
+use crate::encryption::Uuid;
+use crate::json::Json;
+use crate::owner::{ self , Whose };
+use crate::pick::{ self , Follows , Pick , Recovery };
+use crate::store::{ ACCOUNTS , PEOPLE , PERSON_RECOVERY , Tx , WriteTx };
+
+/// How the pick names somebody: the owner by each account, and anybody else as a person.
+fn named( account: Uuid , own: &Account , person: &Person ) -> Uuid {
+	if person.owner { account } else { own.person }
+}
+
+/// Everybody in every instance, with how the pick names them.
+fn everybody( tx: &Tx ) -> Result<Vec<( Uuid , Account , Uuid )>> {
+	let mut people = HashMap::new();
+	for ( place , person ) in tx.all::<Person>( PEOPLE )? {
+		people.insert( Uuid::from_slice( &place )? , person );
+	}
+	let mut found = Vec::new();
+	for ( place , account ) in tx.all::<Account>( ACCOUNTS )? {
+		let id = Uuid::from_slice( &place )?;
+		if let Some( person ) = people.get( &account.person ) {
+			let name = named( id , &account , person );
+			found.push( ( id , account , name ) );
+		}
+	}
+	Ok( found )
+}
+
+impl People {
+	/// What the owner picked, if anything.
+	pub( crate ) fn pick( &self ) -> Option<Arc<Pick>> {
+		self.pick.read().unwrap_or_else( PoisonError::into_inner ).clone()
+	}
+
+	/// Whether the owner can bring somebody back into their docs. One secret opens everything that
+	/// a person has, so one instance that says no is enough.
+	pub( super ) fn may_recover( &self , tx: &Tx , person: Uuid ) -> Result<bool> {
+		let Some( pick ) = self.pick() else { return Ok( true ) };
+		let accounts = tx.all::<Account>( ACCOUNTS )?;
+		let mut own = accounts.iter().filter( |( _ , account )| account.person == person );
+		Ok( own.all( |( _ , account )| {
+			pick.counts( account.instance , Some( person ) ).owner_recovery == Recovery::On
+		} ) )
+	}
+
+	/// Reads the pick again, and has everything follow it that is there: at the start, after a new
+	/// pick, and after somebody came or went. What the host may no longer open, it forgets.
+	///
+	/// # Errors
+	///
+	/// Those of the disk.
+	pub( crate ) fn follow_pick( &self ) -> Result<()> {
+		let newest = self.database.view( pick::newest )?.map( |( pick , _ )| Arc::new( pick ) );
+		let had_one = self.pick().is_some();
+		self.pick.write().unwrap_or_else( PoisonError::into_inner ).clone_from( &newest );
+		// Without one, nothing was ever different.
+		if newest.is_none() && !had_one {
+			return Ok( () );
+		}
+		let everybody = self.database.view( everybody )?;
+		for instance in self.instances() {
+			let follows = newest.as_ref().filter( |_| !instance.is_test ).map( |pick| {
+				let own =
+					everybody.iter().filter( |( _ , account , _ )| account.instance == instance.id );
+				let own = own.map( |( id , _ , name )| {
+					( *id , pick.counts( instance.id , Some( *name ) ).host_access )
+				} );
+				Follows::new( own.collect() , pick.counts( instance.id , None ).host_access )
+			} );
+			instance.set_follows( follows.unwrap_or_default() );
+			self.close_escrow( &instance )?;
+		}
+		self.forget_wraps( &everybody )
+	}
+
+	/// Has the host forget the keys that it may no longer have. Whoever they were of gets new ones.
+	pub( crate ) fn close_escrow( &self , instance: &Instance ) -> Result<()> {
+		let follows = instance.follows();
+		let accounts = instance.database.view( |tx| docs::accounts_to_close( tx , &follows ) )?;
+		// First, so that it is done again if the host stops before the keys are gone.
+		self.database.update( |tx| {
+			for account in accounts {
+				if let Some( own ) = tx.get::<Account>( ACCOUNTS , account.as_bytes() )? {
+					wants_new_key( tx , own.person )?;
+				}
+			}
+			Ok( () )
+		} )?;
+		if instance.database.view( |tx| docs::has_to_close( tx , &follows ) )? {
+			let now = ( self.now )();
+			instance.database.update( |tx| docs::close_escrow( tx , &follows , now ) )?;
+		}
+		Ok( () )
+	}
+
+	/// Deletes what opens the docs of people for the owner, where the owner no longer wants that.
+	fn forget_wraps( &self , everybody: &[ ( Uuid , Account , Uuid ) ] ) -> Result<()> {
+		let people: BTreeSet<_> =
+			everybody.iter().map( |( _ , account , _ )| account.person ).collect();
+		let ends = self.database.view( |tx| {
+			let mut ends = Vec::new();
+			for person in people {
+				if owner::wrap_of( tx , person )?.is_some() && !self.may_recover( tx , person )? {
+					ends.push( person );
+				}
+			}
+			Ok( ends )
+		} )?;
+		if ends.is_empty() {
+			return Ok( () );
+		}
+		self.database.update( |tx| {
+			for person in &ends {
+				tx.delete( PERSON_RECOVERY , person.as_bytes() )?;
+				wants_new_key( tx , *person )?;
+			}
+			Ok( () )
+		} )
+	}
+
+	/// The newest number that a key of an account has.
+	pub( crate ) fn number_of_key( &self , account: Uuid ) -> Result<Option<u64>> {
+		Ok( self.account_keys( account )?.map( |keys| keys.number ) )
+	}
+
+	/// Every version of the pick as the devices get it, with what they know the owner's key by.
+	pub( crate ) fn show_pick( &self ) -> Result<Json> {
+		if self.pick().is_none() {
+			return Ok( Json::Null );
+		}
+		self.database.view( |tx| {
+			let versions = pick::all( tx )?.iter().map( pick::Signed::to_json ).collect();
+			Ok( Json::object( [
+				( "versions" , Json::List( versions ) ) ,
+				( "owner_texts" , owner::owner_texts( tx )? ) ,
+			] ) )
+		} )
+	}
+}
+
+/// Has the next browser of somebody make a new secret, and with it new keys of their accounts.
+fn wants_new_key( tx: &WriteTx , id: Uuid ) -> Result<()> {
+	let person = read_person( tx , id )?;
+	let whose: Whose = person.whose( id );
+	let put_out = owner::key_number( tx , whose )?;
+	tx.put( PEOPLE , id.as_bytes() , &Person { put_out , ..person } )
+}

@@ -48,7 +48,7 @@ use crate::store::{
 	ACCOUNT_KEYS , ACCOUNT_PUBLIC , ACCOUNTS , APP_RIGHTS , BACKUP_FILES , BACKUPS , Bucket , Database ,
 	GONE_ACCOUNTS , GONE_EARLY , HOLDERS , HOST_FILE , KNOWN_PEOPLE , OWNER_LISTS , OWNER_RECOVERY ,
 	PASSKEYS , PASSWORDS , PERSON_HOLDERS , PERSON_KEYS , PERSON_LISTS , PERSON_PUBLIC ,
-	PERSON_RECOVERY , SECONDS , SET_ASIDE , Tx , VOUCHERS , WriteTx , private_folder ,
+	PERSON_RECOVERY , PICKS , SECONDS , SET_ASIDE , Tx , VOUCHERS , WriteTx , private_folder ,
 };
 
 /// How long the host remembers what it found to send.
@@ -80,7 +80,7 @@ pub( crate ) const LOCAL: &str = "backups";
 pub( crate ) const REPLACED: &str = "replaced";
 
 /// The records that say which devices may open what.
-pub( crate ) const ACCESS: [ Bucket; 19 ] = [
+pub( crate ) const ACCESS: [ Bucket; 20 ] = [
 	GONE_ACCOUNTS ,
 	APP_RIGHTS ,
 	OWNER_LISTS ,
@@ -90,6 +90,7 @@ pub( crate ) const ACCESS: [ Bucket; 19 ] = [
 	ACCOUNTS ,
 	SET_ASIDE ,
 	OWNER_RECOVERY ,
+	PICKS ,
 	PERSON_LISTS ,
 	PERSON_HOLDERS ,
 	PERSON_KEYS ,

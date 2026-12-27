@@ -5,6 +5,7 @@
     rows[ 0 ]         the same for indexes, types and attributes
     { "a": 1 }        and for braces
     f()  []  {}       an empty pair stays closed
+    });               and so do brackets that close together at the start of a line
     f( a , key=1 )    in Python, a keyword argument keeps a tight =
 
 Rust goes through rustfmt first, which decides the lines and the indent and has
@@ -156,11 +157,16 @@ def format_javascript( text ):
 
 def space_signs( text , split ):
 	out , last_kind , last = [] , "line" , ""
+	only_closed = True  # whether the line has had nothing but closing brackets
 	for kind , token , space in split( text ):
+		closes = kind == "sign" and token in CLOSING
 		if last_kind != "line" and kind not in ( "line" , "comment" ):
 			wanted = gap( last if last_kind == "sign" else "" , token if kind == "sign" else "" )
 			space = space if wanted is None else wanted
+			if only_closed and closes:
+				space = ""
 		out += [ space , token ]
+		only_closed = kind == "line" or only_closed and closes
 		last_kind , last = kind , token
 	spaced = "".join( out )
 	if [ t[ :2 ] for t in split( spaced ) ] != [ t[ :2 ] for t in split( text ) ]:
@@ -197,6 +203,9 @@ def format_python( text ):
 			continue
 		signs = [ token.string if token.type == tokenize.OP else "" for token in ( before , after ) ]
 		wanted = gap( *signs )
+		so_far = lines[ before.end[ 0 ] - 1 ][ :before.end[ 1 ] ]
+		if signs[ 1 ] in CLOSING and not so_far.strip( " \t)]}" ):
+			wanted = ""
 		if wanted is not None:
 			edits.append( ( before.end[ 0 ] - 1 , before.end[ 1 ] , after.start[ 1 ] , wanted ) )
 	for row , start , end , wanted in reversed( edits ):

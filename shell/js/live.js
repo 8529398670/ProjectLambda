@@ -28,6 +28,8 @@ const Live = {
 	running: Promise.resolve(),
 	// The docs and groups that the page listens to, by the ID that the host uses for each.
 	places: new Map(),
+	// Who is at a place that the host answered about before this knew the place, by its ID.
+	early: new Map(),
 	// What stands for this tab in the messages that it sends.
 	from: "",
 
@@ -70,6 +72,7 @@ const Live = {
 		this.close();
 		this.page = null;
 		this.places.clear();
+		this.early.clear();
 		this.last = null;
 		this.hideLine();
 	},
@@ -255,6 +258,9 @@ const Live = {
 		place.count++;
 		if ( here ) place.here++;
 		this.places.set( id , place );
+		const accounts = this.early.get( id );
+		this.early.delete( id );
+		if ( here && accounts ) await this.whoIsHere( page , { place: id , accounts } );
 		return { place: id , people: place.who ?? null };
 	},
 
@@ -269,6 +275,7 @@ const Live = {
 
 	async leave( id ) {
 		this.places.delete( id );
+		this.early.delete( id );
 		if ( this.id && this.page ) await Docs.ask( this.page , "live.leave" , { stream: this.id , place: id } ).catch( ( error ) => console.debug( error ) );
 	},
 
@@ -284,7 +291,7 @@ const Live = {
 
 	async whoIsHere( page , { place: id , accounts } ) {
 		const place = this.places.get( id );
-		if ( !place ) return;
+		if ( !place ) return this.early.set( id , accounts );
 		const found = await Sharing.names( { ask: ( verb , input ) => Docs.ask( page , verb , input ) } , accounts );
 		place.who = accounts.map( ( account ) => ( { account , name: account === page.me.id ? page.me.name : Sharing.nameOf( found , account ) } ) );
 		this.tellWho( page , place );

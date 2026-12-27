@@ -4,7 +4,9 @@ use chacha20poly1305::aead::{ Aead , Payload };
 use chacha20poly1305::{ KeyInit , XChaCha20Poly1305 , XNonce };
 use zeroize::Zeroizing;
 
-use super::subkeys::{ DocKey , FileKey , FilesKey , Key , MessageKey , RecordKey , WrapKey };
+use super::subkeys::{
+	CollectionKey , DocKey , FileKey , FilesKey , Key , MessageKey , RecordKey , WrapKey ,
+};
 use super::{ KEY_SIZE , Uuid , random };
 
 // Every sealed value starts with one byte that names its algorithm. This list is
@@ -30,6 +32,8 @@ pub( super ) const LABEL_DOC_KEY: &str = "doc.key";
 pub( super ) const LABEL_ACCOUNT_DOC_KEY: &str = "doc.key.account";
 pub( super ) const LABEL_JOB_RESULT: &str = "job.result";
 pub( super ) const LABEL_EVENT: &str = "wire.event";
+const LABEL_LIST_DOC_KEY: &str = "doc.key.list";
+pub( super ) const LABEL_ESCROW: &str = "escrow.keys";
 const LABEL_DOC_UNDO: &str = "doc.undo";
 const LABEL_DOC_FILES: &str = "doc.files";
 const LABEL_FILE_KEY: &str = "file.key";
@@ -121,6 +125,62 @@ pub fn wrap_doc_key( key: &WrapKey , doc: Uuid , doc_key: &DocKey ) -> Vec<u8> {
 /// If it was not wrapped with this key for this doc.
 pub fn unwrap_doc_key( key: &WrapKey , doc: Uuid , wrapped: &[ u8 ] ) -> Result<DocKey , CannotOpen> {
 	unwrap( &key.0 , LABEL_DOC_KEY , doc.as_bytes() , wrapped ).map( DocKey )
+}
+
+/// What the key of a doc is wrapped for, besides the host.
+#[ derive( Clone , Copy , Debug , PartialEq , Eq , PartialOrd , Ord , Hash ) ]
+pub enum WrappedFor {
+	/// An account, with the number of its key.
+	Account( u64 ) ,
+	/// A list, with the number of its secret.
+	List( Uuid , u64 ) ,
+}
+
+impl WrappedFor {
+	fn label( self ) -> &'static str {
+		match self {
+			Self::Account( _ ) => LABEL_ACCOUNT_DOC_KEY ,
+			Self::List( .. ) => LABEL_LIST_DOC_KEY ,
+		}
+	}
+
+	fn fields( self , collection: Uuid , doc: Uuid ) -> Vec<u8> {
+		match self {
+			Self::Account( number ) => account_doc_key_fields( collection , doc , number ) ,
+			Self::List( list , number ) => [
+				collection.as_bytes() ,
+				doc.as_bytes() ,
+				list.as_bytes() ,
+				&number.to_be_bytes()[ .. ] ,
+			]
+			.concat() ,
+		}
+	}
+}
+
+/// Wraps the key of a doc as a browser does it.
+#[ must_use ]
+pub fn wrap_for_collection(
+	key: &CollectionKey ,
+	collection: Uuid ,
+	doc: Uuid ,
+	whose: WrappedFor ,
+	doc_key: &DocKey ,
+) -> Vec<u8> {
+	seal( &key.0 , random() , whose.label() , &whose.fields( collection , doc ) , &doc_key.0.0 )
+}
+
+/// # Errors
+///
+/// If it was not wrapped with this key for this doc.
+pub fn unwrap_for_collection(
+	key: &CollectionKey ,
+	collection: Uuid ,
+	doc: Uuid ,
+	whose: WrappedFor ,
+	wrapped: &[ u8 ] ,
+) -> Result<DocKey , CannotOpen> {
+	unwrap( &key.0 , whose.label() , &whose.fields( collection , doc ) , wrapped ).map( DocKey )
 }
 
 /// Seals the keys that older files of a doc were attached with, the oldest first, with the doc's

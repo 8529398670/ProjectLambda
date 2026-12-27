@@ -242,6 +242,13 @@ impl People {
 		];
 		for ( verb , run ) in verbs {
 			let people = Arc::clone( self );
+			let run = move |people: &People , call: &mut Call , input: &Input| {
+				let done = run( people , call , input )?;
+				if FOLLOWED.contains( &verb.name ) {
+					people.follow_pick()?;
+				}
+				Ok( done )
+			};
 			if !NOTED.contains( &verb.name ) {
 				registry.add( verb , move |call , input| run( &people , call , input ) );
 				continue;
@@ -278,6 +285,10 @@ impl People {
 		}
 	}
 }
+
+/// After these there can be an account that the owner's pick says something about, or a new pick.
+const FOLLOWED: [ &str; 5 ] =
+	[ "accounts.make" , "invites.accept" , "invites.join" , "owner.save" , "setup.finish" ];
 
 /// What goes in the activity log. Every new session is in it by itself.
 pub( crate ) const NOTED: [ &str; 29 ] = [

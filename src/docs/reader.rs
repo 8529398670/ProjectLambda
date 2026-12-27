@@ -1,8 +1,11 @@
 //! Opens docs for one call. The host has the keys of host-readable docs, and a keyed call
 //! brings those of some others.
 
+use std::rc::Rc;
+
 use anyhow::{ Context as _ , Result };
 
+use super::escrow::Escrow;
 use super::fields::pick;
 use super::paths::Path;
 use super::read::describe;
@@ -30,6 +33,7 @@ pub( super ) fn show_all(
 		instance ,
 		collection ,
 		keyed: None ,
+		escrow: None ,
 		gives_sealed: true ,
 		sight: None ,
 		hides: false ,
@@ -43,6 +47,8 @@ pub( super ) struct Reader<'a> {
 	pub instance: &'a Instance ,
 	pub collection: Uuid ,
 	pub keyed: Option<&'a Keyed> ,
+	/// What the host can open by itself.
+	pub escrow: Option<Rc<Escrow<'a>>> ,
 	/// Whether the caller opens sealed docs itself, as the shell does for a page.
 	pub gives_sealed: bool ,
 	/// Whose rights are shown with a doc that others have too.
@@ -62,7 +68,17 @@ impl<'a> Reader<'a> {
 		let gives_sealed = call.caller.is_page();
 		let sight = call.reach().ok().map( |reach| Sight::new( tx , reach.account ) );
 		let hides = call.reach().is_ok_and( |reach| reach.visit.is_some() );
-		Self { tx , instance , collection: collection.id , keyed , gives_sealed , sight , hides }
+		let escrow = call.reach().ok().and_then( |reach| Escrow::of( tx , instance , reach ) );
+		Self {
+			tx ,
+			instance ,
+			collection: collection.id ,
+			keyed ,
+			escrow ,
+			gives_sealed ,
+			sight ,
+			hides ,
+		}
 	}
 
 	/// What is in a doc. There is nothing if this call cannot open it.
@@ -73,10 +89,13 @@ impl<'a> Reader<'a> {
 	/// The same for any state of a doc.
 	pub fn data_of( &self , doc: Uuid , meta: &Meta , body: &[ u8 ] ) -> Result<Option<( Object , Held )>> {
 		let key = if meta.sealed.is_some() {
-			match self.keyed.and_then( |keyed| keyed.key( self.collection , doc ) ) {
-				Some( key ) => key ,
-				None => return Ok( None ) ,
-			}
+			let given = self.keyed.and_then( |keyed| keyed.key( self.collection , doc ) );
+			let found = match ( given , &self.escrow ) {
+				( None , Some( escrow ) ) => escrow.key( self.collection , doc , meta )? ,
+				( given , _ ) => given ,
+			};
+			let Some( key ) = found else { return Ok( None ) };
+			key
 		} else {
 			doc_key( self.instance , doc , meta )?
 		};

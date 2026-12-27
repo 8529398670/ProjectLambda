@@ -1,0 +1,420 @@
+//! Docs that the host opens by itself, although they are end-to-end. The owner picked that for
+//! everybody who has them, and their browsers sealed the keys of the collections for the host.
+//! It can read with these, and never sign as a person: what a lambda changes, the lambda signs.
+
+use std::cell::RefCell;
+use std::collections::{ BTreeMap , BTreeSet , HashMap };
+use std::rc::Rc;
+use std::sync::Arc;
+
+use anyhow::{ Context as _ , Result };
+use base64::Engine as _;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use jiff::Timestamp;
+use serde::{ Deserialize , Serialize };
+use zeroize::{ Zeroize as _ , Zeroizing };
+
+use super::query::each_doc;
+use super::{ Docs , Meta };
+use crate::encryption::{
+	CollectionKey , DocKey , InstanceKeys , SignKey , Statement , Uuid , WRAPPED_KEY_SIZE , WrappedFor ,
+	open_escrow , seal_escrow , unwrap_for_collection , wrap_for_collection ,
+};
+use crate::json::Json;
+use crate::lists;
+use crate::people::Instance;
+use crate::pick::Follows;
+use crate::store::{ ESCROW , Tx , WriteTx };
+use crate::wire::{ Call , Failure , Input , Reach };
+
+/// How many keys of single docs one answer asks for.
+const MOST: usize = 1000;
+
+/// What a browser seals for one key of an account, or one secret of a list. All of the keys are in
+/// base64url.
+#[ derive( Clone , Default , Serialize , Deserialize ) ]
+#[ serde( deny_unknown_fields ) ]
+struct Given {
+	/// By the collection, what wraps the keys of its docs.
+	collections: BTreeMap<Uuid , String> ,
+	/// By the doc, the keys of those that a lambda made. They are sealed in another way.
+	docs: BTreeMap<Uuid , String> ,
+}
+
+/// The same as it is kept: sealed for the instance.
+#[ derive( Clone , Debug , Serialize , Deserialize ) ]
+struct Kept {
+	sealed: String ,
+}
+
+impl Drop for Given {
+	fn drop( &mut self ) {
+		self.collections.values_mut().chain( self.docs.values_mut() ).for_each( |key| key.zeroize() );
+	}
+}
+
+fn place_of( whose: Uuid , number: u64 ) -> Vec<u8> {
+	[ whose.as_bytes() , &number.to_be_bytes()[ .. ] ].concat()
+}
+
+fn read_place( place: &[ u8 ] ) -> Result<( Uuid , u64 )> {
+	let ( whose , number ) = place.split_at_checked( 16 ).context( "the place of sealed keys" )?;
+	Ok( ( Uuid::from_slice( whose )? , u64::from_be_bytes( number.try_into()? ) ) )
+}
+
+impl Given {
+	fn open( keys: &InstanceKeys , instance: Uuid , place: &[ u8 ] , sealed: &str ) -> Result<Self> {
+		let ( whose , number ) = read_place( place )?;
+		let raw = URL_SAFE_NO_PAD.decode( sealed )?;
+		let raw = open_escrow( &keys.escrow() , instance , whose , number , &raw )
+			.context( "the keys that are sealed for the host" )?;
+		serde_json::from_slice( &raw ).context( "the keys for the host" )
+	}
+
+	fn seal( &self , keys: &InstanceKeys , instance: Uuid , place: &[ u8 ] ) -> Result<Kept> {
+		let ( whose , number ) = read_place( place )?;
+		let raw = Zeroizing::new( serde_json::to_vec( self )? );
+		let sealed = seal_escrow( &keys.escrow().public() , instance , whose , number , &raw );
+		Ok( Kept { sealed: URL_SAFE_NO_PAD.encode( sealed ) } )
+	}
+
+	fn collection( &self , id: Uuid ) -> Option<CollectionKey> {
+		CollectionKey::read( URL_SAFE_NO_PAD.decode( self.collections.get( &id )?.as_str() ).ok()? )
+	}
+}
+
+/// Whose keys open a doc: the list that it is under, or else the account that has it.
+fn source_of( meta: &Meta ) -> Option<( Uuid , WrappedFor )> {
+	let sealed = meta.sealed.as_ref()?;
+	Some( match meta.list {
+		Some( under ) => ( under.list , WrappedFor::List( under.list , under.secret ) ) ,
+		None => ( meta.owner , WrappedFor::Account( sealed.key_number ) ) ,
+	} )
+}
+
+const fn number_of( whose: WrappedFor ) -> u64 {
+	match whose {
+		WrappedFor::Account( number ) | WrappedFor::List( _ , number ) => number ,
+	}
+}
+
+/// Whether the owner picked that the host can open what this account or everybody on this list
+/// has.
+fn is_open( tx: &Tx , follows: &Follows , whose: Uuid ) -> Result<bool> {
+	Ok( follows.opens( whose ) || follows.opens_all( &lists::accounts_in( tx , whose )? ) )
+}
+
+/// The keys that were opened already, by whose they are and their number.
+type Opened = HashMap<( Uuid , u64 ) , Option<Rc<Given>>>;
+
+/// What one call of a lambda can open with these keys.
+pub( super ) struct Escrow<'a> {
+	tx: &'a Tx ,
+	instance: &'a Instance ,
+	follows: Arc<Follows> ,
+	lambda: Uuid ,
+	opened: RefCell<Opened> ,
+}
+
+impl<'a> Escrow<'a> {
+	/// There is none if this is no lambda, or one for somebody without an account, or if the owner
+	/// did not pick it for anybody here.
+	pub fn of( tx: &'a Tx , instance: &'a Instance , reach: &Reach ) -> Option<Rc<Self>> {
+		let is_there = reach.run.is_some() && reach.visit.is_none();
+		is_there.then( || Self::for_lambda( tx , instance , reach.piece ) ).flatten()
+	}
+
+	pub fn for_lambda( tx: &'a Tx , instance: &'a Instance , lambda: Uuid ) -> Option<Rc<Self>> {
+		let follows = instance.follows();
+		let opened = RefCell::default();
+		follows.opens_any().then( || Rc::new( Self { tx , instance , follows , lambda , opened } ) )
+	}
+
+	/// The keys of an account or a list, if they are here and may still be used.
+	fn given( &self , whose: Uuid , number: u64 ) -> Result<Option<Rc<Given>>> {
+		if let Some( found ) = self.opened.borrow().get( &( whose , number ) ) {
+			return Ok( found.clone() );
+		}
+		let place = place_of( whose , number );
+		let found = match self.tx.get::<Kept>( ESCROW , &place )? {
+			Some( kept ) if is_open( self.tx , &self.follows , whose )? => {
+				let given =
+					Given::open( &self.instance.keys , self.instance.id , &place , &kept.sealed )?;
+				Some( Rc::new( given ) )
+			}
+			_ => None ,
+		};
+		self.opened.borrow_mut().insert( ( whose , number ) , found.clone() );
+		Ok( found )
+	}
+
+	/// The key of an end-to-end doc, if the host can open it.
+	pub fn key( &self , collection: Uuid , doc: Uuid , meta: &Meta ) -> Result<Option<DocKey>> {
+		let Some( ( whose , wrapped_for ) ) = source_of( meta ) else { return Ok( None ) };
+		let Some( given ) = self.given( whose , number_of( wrapped_for ) )? else { return Ok( None ) };
+		open_key( &given , collection , doc , meta , wrapped_for )
+	}
+
+	/// What a new doc of an account gets: its key, that key wrapped as a browser does it, and the
+	/// number of the account's key.
+	pub fn make(
+		&self ,
+		account: Uuid ,
+		collection: Uuid ,
+		doc: Uuid ,
+	) -> Result<Option<( DocKey , Vec<u8> , u64 )>> {
+		let Some( number ) = self.number_of( account )? else { return Ok( None ) };
+		let given = self.given( account , number )?;
+		let Some( wraps ) = given.and_then( |given| given.collection( collection ) ) else {
+			return Ok( None );
+		};
+		let key = DocKey::random();
+		let whose = WrappedFor::Account( number );
+		let wrapped = wrap_for_collection( &wraps , collection , doc , whose , &key );
+		Ok( Some( ( key , wrapped , number ) ) )
+	}
+
+	/// The number of the newest key of an account that the host has something of.
+	pub fn number_of( &self , account: Uuid ) -> Result<Option<u64>> {
+		let place = self.tx.places( ESCROW , account.as_bytes() , None , usize::MAX )?.pop();
+		place.map( |place| Ok( read_place( &place )?.1 ) ).transpose()
+	}
+
+	/// What signs the changes of the lambda.
+	pub fn signer( &self ) -> SignKey {
+		self.instance.keys.lambda( self.lambda )
+	}
+}
+
+/// Signs a change or its note, in base64url.
+pub( super ) fn sign( signer: &SignKey , statement: &Statement ) -> String {
+	URL_SAFE_NO_PAD.encode( signer.sign( statement ) )
+}
+
+fn open_key(
+	given: &Given ,
+	collection: Uuid ,
+	doc: Uuid ,
+	meta: &Meta ,
+	whose: WrappedFor ,
+) -> Result<Option<DocKey>> {
+	if let Some( key ) = given.docs.get( &doc ) {
+		let wrapped = URL_SAFE_NO_PAD.decode( &meta.key )?;
+		if wrapped.len() != WRAPPED_KEY_SIZE {
+			return Ok( URL_SAFE_NO_PAD.decode( key.as_str() ).ok().and_then( DocKey::read ) );
+		}
+	}
+	let Some( key ) = given.collection( collection ) else { return Ok( None ) };
+	let wrapped = URL_SAFE_NO_PAD.decode( &meta.key )?;
+	Ok( unwrap_for_collection( &key , collection , doc , whose , &wrapped ).ok() )
+}
+
+/// What the host still needs of one account or list.
+#[ derive( Default ) ]
+struct Wanted {
+	collections: BTreeSet<Uuid> ,
+	docs: Vec<Json> ,
+}
+
+impl Docs {
+	pub( super ) fn show_wanted( &self , call: &Call , _: &Input ) -> Result<Json> {
+		let reach = call.reach()?;
+		let newest = self.people.number_of_key( reach.account )?;
+		Self::wanted( &*self.instance( reach )? , reach.account , newest )
+	}
+
+	pub( super ) fn save_escrow( &self , call: &Call , input: &Input ) -> Result<Json> {
+		let reach = call.reach()?;
+		Self::take_escrow( &*self.instance( reach )? , reach.account , input )?;
+		Ok( Json::Null )
+	}
+
+	/// What a browser of an account still has to seal for the host. Nothing, unless the owner
+	/// picked that the host can open the account's docs.
+	fn wanted( instance: &Instance , account: Uuid , newest: Option<u64> ) -> Result<Json> {
+		let follows = instance.follows();
+		let nothing = Json::object( [ ( "keys" , Json::List( Vec::new() ) ) ] );
+		if !follows.opens( account ) {
+			return Ok( nothing );
+		}
+		let mut wanted = BTreeMap::<( Uuid , u64 ) , Wanted>::new();
+		instance.database.view( |tx| {
+			let mut own = HashMap::from( [ ( account , true ) ] );
+			for ( _ , list ) in lists::of_account( tx , account )? {
+				own.insert( list , is_open( tx , &follows , list )? );
+			}
+			let mut count = 0;
+			let given = RefCell::<HashMap<_ , Option<Given>>>::default();
+			for collection in instance.collections.all() {
+				if let Some( number ) = newest {
+					wanted
+						.entry( ( account , number ) )
+						.or_default()
+						.collections
+						.insert( collection.id );
+				}
+				each_doc( tx , collection.id , |doc , meta| {
+					let Some( ( whose , wrapped_for ) ) = source_of( &meta ) else { return Ok( () ) };
+					if meta.is_gone_for_good() || own.get( &whose ) != Some( &true ) {
+						return Ok( () );
+					}
+					let number = number_of( wrapped_for );
+					let place = place_of( whose , number );
+					let mut given = given.borrow_mut();
+					if !given.contains_key( &place ) {
+						let kept: Option<Kept> = tx.get( ESCROW , &place )?;
+						let opened = kept
+							.map( |kept| {
+								Given::open(
+									&instance.keys ,
+									instance.id ,
+									&place ,
+									&kept.sealed ,
+								)
+							} )
+							.transpose()?;
+						given.insert( place.clone() , opened );
+					}
+					let known = given.get( &place ).and_then( Option::as_ref );
+					let has = match known {
+						Some( known ) => {
+							open_key( known , collection.id , doc , &meta , wrapped_for )?
+								.is_some()
+						}
+						None => false ,
+					};
+					if has {
+						return Ok( () );
+					}
+					let one = wanted.entry( ( whose , number ) ).or_default();
+					one.collections.insert( collection.id );
+					let is_wrapped =
+						URL_SAFE_NO_PAD.decode( &meta.key )?.len() == WRAPPED_KEY_SIZE;
+					if !is_wrapped && count < MOST {
+						count += 1;
+						one.docs.push( Json::object( [
+							( "collection" , collection.id.into() ) ,
+							( "uuid" , doc.into() ) ,
+							( "key" , meta.key.as_str().into() ) ,
+						] ) );
+					}
+					Ok( () )
+				} )?;
+			}
+			for ( ( whose , number ) , one ) in &mut wanted {
+				let place = place_of( *whose , *number );
+				if let Some( kept ) = tx.get::<Kept>( ESCROW , &place )? {
+					let known =
+						Given::open( &instance.keys , instance.id , &place , &kept.sealed )?;
+					one.collections.retain( |id| !known.collections.contains_key( id ) );
+				}
+			}
+			Ok( () )
+		} )?;
+		wanted.retain( |_ , one| !one.collections.is_empty() || !one.docs.is_empty() );
+		if wanted.is_empty() {
+			return Ok( nothing );
+		}
+		let keys = wanted.into_iter().map( |( ( whose , number ) , one )| {
+			let kind = if whose == account { "account" } else { "list" };
+			let collections = one.collections.into_iter().map( Json::from ).collect();
+			Json::object( [
+				( kind , whose.into() ) ,
+				( "number" , number.into() ) ,
+				( "collections" , Json::List( collections ) ) ,
+				( "docs" , Json::List( one.docs ) ) ,
+			] )
+		} );
+		let seal = URL_SAFE_NO_PAD.encode( instance.keys.escrow().public().as_bytes() );
+		Ok( Json::object( [
+			( "instance" , instance.id.into() ) ,
+			( "box" , seal.into() ) ,
+			( "keys" , Json::List( keys.collect() ) ) ,
+		] ) )
+	}
+
+	/// Saves what a browser of an account sealed for the host, beside what is there already.
+	fn take_escrow( instance: &Instance , account: Uuid , input: &Input ) -> Result<()> {
+		let follows = instance.follows();
+		instance.database.update( |tx| {
+			for one in input.objects( "keys" )? {
+				let wrong = || Failure::bad_input( "keys" , "These are not keys for the host." );
+				let whose: Uuid = one.text( "id" )?.parse().map_err( |_| wrong() )?;
+				let number = one.optional_number( "number" )?.filter( |number| *number > 0 );
+				let number = number.ok_or_else( wrong )?;
+				let is_own = whose == account
+					|| lists::of_account( tx , account )?.iter().any( |( _ , list )| *list == whose );
+				if !is_own || !is_open( tx , &follows , whose )? {
+					return Err(
+						Failure::pick_not_allowed( "The host cannot open these docs." ).into()
+					);
+				}
+				let place = place_of( whose , number );
+				let new = Given::open( &instance.keys , instance.id , &place , one.text( "sealed" )? );
+				let mut new = new.map_err( |_| wrong() )?;
+				if let Some( kept ) = tx.get::<Kept>( ESCROW , &place )? {
+					let mut old =
+						Given::open( &instance.keys , instance.id , &place , &kept.sealed )?;
+					// What came first stays, so that nobody on a list can spoil it for the others.
+					new.collections.extend( std::mem::take( &mut old.collections ) );
+					new.docs.extend( std::mem::take( &mut old.docs ) );
+				}
+				tx.put( ESCROW , &place , &new.seal( &instance.keys , instance.id , &place )? )?;
+			}
+			Ok( () )
+		} )
+	}
+}
+
+/// The accounts whose keys the host has and may not keep, now that the owner picked something else.
+pub( crate ) fn accounts_to_close( tx: &Tx , follows: &Follows ) -> Result<BTreeSet<Uuid>> {
+	let mut found = BTreeSet::new();
+	for place in tx.places( ESCROW , &[] , None , usize::MAX )? {
+		let ( whose , _ ) = read_place( &place )?;
+		if lists::find( tx , whose )?.is_none() && !follows.opens( whose ) {
+			found.insert( whose );
+		}
+	}
+	Ok( found )
+}
+
+/// Whether there is anything that `close` would delete.
+pub( crate ) fn has_to_close( tx: &Tx , follows: &Follows ) -> Result<bool> {
+	for place in tx.places( ESCROW , &[] , None , usize::MAX )? {
+		if !is_open( tx , follows , read_place( &place )?.0 )? {
+			return Ok( true );
+		}
+	}
+	Ok( false )
+}
+
+/// Deletes the keys that the host may not have any more. The lists among them need a new secret,
+/// so that a copy of these keys opens nothing that comes later.
+pub( crate ) fn close( tx: &WriteTx , follows: &Follows , now: Timestamp ) -> Result<()> {
+	for place in tx.places( ESCROW , &[] , None , usize::MAX )? {
+		let ( whose , _ ) = read_place( &place )?;
+		if is_open( tx , follows , whose )? {
+			continue;
+		}
+		tx.delete( ESCROW , &place )?;
+		if lists::find( tx , whose )?.is_some() {
+			lists::mark_due( tx , whose , now )?;
+		}
+	}
+	Ok( () )
+}
+
+/// Seals all of them for another `secret.key`.
+pub( super ) fn reseal(
+	from: &Tx ,
+	out: &WriteTx ,
+	instance: Uuid ,
+	old: &InstanceKeys ,
+	new: &InstanceKeys ,
+) -> Result<()> {
+	for ( place , kept ) in from.all::<Kept>( ESCROW )? {
+		let given = Given::open( old , instance , &place , &kept.sealed )?;
+		out.put( ESCROW , &place , &given.seal( new , instance , &place )? )?;
+	}
+	Ok( () )
+}

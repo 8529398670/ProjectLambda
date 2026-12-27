@@ -298,6 +298,8 @@ fn every_verb_with_the_ids_of_someone_else() {
 		( "people.keys" , json!( { "accounts": [ doc ] } ) ) ,
 		( "people.find" , json!( { "ids": [ doc ] } ) ) ,
 		( "lists.due" , json!( {} ) ) ,
+		( "escrow.wanted" , json!( {} ) ) ,
+		( "escrow.save" , json!( { "keys": [ { "id": doc , "number": 1 , "sealed": "AAAA" } ] } ) ) ,
 		( "links.list" , json!( {} ) ) ,
 		( "links.list" , json!( { "list": doc } ) ) ,
 		( "links.stop" , json!( { "id": doc } ) ) ,
