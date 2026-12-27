@@ -38,6 +38,8 @@ const Shell = {
 		Past.start();
 		Live.start();
 		Waiting.start();
+		SavedPages.start();
+		Removed.start();
 		Exports.start();
 		SharingPanel.start();
 		Shortcuts.start();
@@ -133,7 +135,8 @@ const Shell = {
 		if ( this.main || path !== "/" && !path.startsWith( "/_host/" ) ) return this.openPage( path , isLate );
 
 		// Both at once, because home needs both.
-		const apps = path === "/" ? Transport.send( "apps.list" ) : null;
+		let given = null;
+		const apps = path === "/" ? Kept.ask( "apps" , async () => given = await Transport.send( "apps.list" ) ) : null;
 		apps?.catch( () => {} );
 		if ( !await this.findOut( path , isLate ) ) return;
 		if ( [ "/_host/setup" , "/_host/sign-in" , "/_host/join" ].includes( path ) ) return location.replace( "/" );
@@ -147,6 +150,8 @@ const Shell = {
 		const found = await apps;
 		if ( isLate() ) return;
 		Home.show( found , this.isOwner );
+		// One that was kept can be from before an account was made.
+		if ( found === given ) SavedPages.only( found.accounts.map( ( { id } ) => id ) );
 		await Owner.open();
 		if ( isLate() ) return;
 		document.getElementById( "home-closed" ).hidden = Owner.isOpen;
@@ -194,22 +199,31 @@ const Shell = {
 	async openPage( path , isLate ) {
 		const { wanted } = Page;
 		Page.wanted = null;
-		const envelope = await Page.ask( path );
-		if ( isLate() ) return;
-		if ( !envelope.error ) {
-			const opened = envelope.result;
-			// The app has its own address, and opens only there.
-			if ( opened.address ) return location.replace( opened.address );
-			this.showBar( opened.me.name , opened.app.name );
-			Screen.show( "page" );
-			document.title = opened.app.name;
-			Page.show( opened , wanted );
-			// The page does not wait for it, and works without.
-			if ( !this.main ) Owner.open().catch( ( error ) => console.error( error ) );
+		let opened;
+		try {
+			opened = await Kept.orElse( async () => {
+				const { status , error , result } = await Page.ask( path );
+				if ( error ) throw new HostError( status , error );
+				return result;
+			} , () => SavedPages.find( path ) );
+		} catch ( error ) {
+			if ( isLate() ) return;
+			if ( error instanceof HostError && Away.isAway && Away.isLost( error ) && !Away.isUpdating && await Store.lock() ) throw new HostError( 0 , { code: "not_kept" , message: Text.get( "errors.not_kept" ) , source: "browser" } );
+			if ( !( error instanceof HostError ) || !this.isRefusal( error.code ) ) throw error;
+			if ( error.code === "not_found" ) SavedPages.refused( path );
+			if ( await this.findOut( path , isLate ) ) Screen.show( "nothing" );
 			return;
 		}
-		if ( !this.isRefusal( envelope.error.code ) ) throw new HostError( envelope.status , envelope.error );
-		if ( await this.findOut( path , isLate ) ) Screen.show( "nothing" );
+		if ( isLate() ) return;
+		// The app has its own address, and opens only there.
+		if ( opened.address ) return location.replace( opened.address );
+		this.showBar( opened.me.name , opened.app.name );
+		Screen.show( "page" );
+		document.title = opened.app.name;
+		Page.show( opened , wanted );
+		if ( !opened.keptHere ) SavedPages.keep( opened );
+		// The page does not wait for it, and works without.
+		if ( !this.main ) Owner.open().catch( ( error ) => console.error( error ) );
 	},
 
 	// isRefusal says whether an error of session.open_page means that this person
@@ -223,7 +237,7 @@ const Shell = {
 	async findOut( path , isLate ) {
 		let me;
 		try {
-			me = await Transport.send( "session.me" );
+			me = await Kept.ask( "me" , () => Transport.send( "session.me" ) );
 		} catch ( error ) {
 			if ( isLate() ) return false;
 			const screen = { not_set_up: "not-set-up" , not_signed_in: "signed-out" }[ error.code ];
@@ -262,6 +276,10 @@ const Shell = {
 	},
 
 	async showSignedOut() {
+		// It shows a screen of its own.
+		if ( Removed.isBegun ) return;
+		// The browser was closed, and somebody else can be here now.
+		if ( Device.isShared ) await Owner.wipe( true );
 		this.setMain( await Transport.main() );
 		if ( this.main ) return Pass.begin();
 		Themes.forget();

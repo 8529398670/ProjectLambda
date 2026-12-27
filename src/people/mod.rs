@@ -64,7 +64,7 @@ use crate::links::Counts;
 use crate::log;
 use crate::owner::Whose;
 use crate::packed::Pack;
-use crate::store::{ Database , PEOPLE , SESSIONS , Tx };
+use crate::store::{ Database , PEOPLE , REMOVED_DEVICES , SESSIONS , Tx };
 use crate::web::Limits;
 use crate::wire::{ Caller , Callers , Came , Failure , Reach , SignedIn , Site };
 
@@ -320,6 +320,15 @@ impl Callers for People {
 		let found: Option<sessions::Session> =
 			self.database.view( |tx| tx.get( SESSIONS , session.as_bytes() ) )?;
 		found.and_then( |session| session.device ).map( |device| device.signer() ).transpose()
+	}
+
+	fn removed_device( &self , cookie: &str , site: &Site ) -> Result<Option<SignPublicKey>> {
+		let Some( credential ) = Credential::parse_host( cookie ) else { return Ok( None ) };
+		let found: Option<sessions::Removed> =
+			self.database.view( |tx| tx.get( REMOVED_DEVICES , credential.id.as_bytes() ) )?;
+		let found = found
+			.filter( |one| credential.matches( &one.hash ) && one.site.as_ref() == site.of_app() );
+		found.map( |one| one.device.signer() ).transpose()
 	}
 
 	fn check_second( &self , signed_in: &SignedIn , verb: &str ) -> Result<()> {

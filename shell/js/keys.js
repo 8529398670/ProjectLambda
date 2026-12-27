@@ -11,7 +11,7 @@ const Keys = {
 		if ( Shell.main ) return AppKeys.of( account , fresh );
 		await Owner.open();
 		if ( !Owner.isOpen ) throw this.closed();
-		if ( fresh || !Owner.found ) await Owner.catchUp();
+		if ( fresh || !Owner.found ) await Owner.catchUp( !fresh );
 		if ( this.from !== Owner.found ) {
 			this.from = Owner.found;
 			this.made = Owner.believe( () => this.make( Owner.secret , Owner.found.accounts , Owner.version.list.key_number ) );

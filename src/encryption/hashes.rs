@@ -1,9 +1,10 @@
 use base64::Engine as _;
-use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use base64::engine::general_purpose::{ STANDARD , URL_SAFE_NO_PAD };
 use blake2::Blake2b;
 use blake2::digest::Digest;
 use blake2::digest::consts::U32;
 use serde::{ Deserialize , Deserializer , Serialize , Serializer , de };
+use sha2::Sha256;
 use subtle::ConstantTimeEq as _;
 
 use super::subkeys::{ CsrfKey , DocIdKey , PageFileKey , RequestKey , keyed_hash };
@@ -164,6 +165,12 @@ pub fn hash_request( key: &RequestKey , what: &str , parts: &[ &[ u8 ] ] ) -> [ 
 #[ must_use ]
 pub fn file_tag( file: &[ u8 ] ) -> String {
 	URL_SAFE_NO_PAD.encode( &hash( file )[ ..16 ] )
+}
+
+/// What the policy of a page names a script by that is in its HTML.
+#[ must_use ]
+pub fn script_hash( script: &str ) -> String {
+	format!( "sha256-{}" , STANDARD.encode( Sha256::digest( script.as_bytes() ) ) )
 }
 
 /// A short name for a public key, which a link or a paper can carry.

@@ -167,6 +167,11 @@ fn a_page_that_is_open_keeps_its_files() {
 	all.turn();
 	let ( after , same ) = open();
 	assert_eq!( ( read( &before ).as_str() , read( &after ).as_str() ) , ( "one" , "two" ) );
+	// So does the form that browsers keep.
+	let kept = |files: &str| get( &all.host , &format!( "{files}?saved" ) , &[] ).text().to_owned();
+	assert!( kept( &before ).contains( "one" ) && kept( &after ).contains( "two" ) );
+	assert_eq!( get( &all.host , &format!( "{after}?saved=1" ) , &[] ).status , 404 );
+	assert_eq!( get( &all.host , "/_host/files/none/?saved" , &[] ).status , 404 );
 	assert_eq!( piece , same );
 }
 

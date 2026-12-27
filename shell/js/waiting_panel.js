@@ -30,7 +30,7 @@ const WaitingPanel = {
 		const left = Away.isAway ? Away.since + ( Away.isUpdating ? Updating.QUIET : this.QUIET ) - Date.now() : 0;
 		if ( left > 0 ) this.timer = setTimeout( () => this.show() , left );
 		const isAway = Away.isAway && left <= 0 && Boolean( page ) && !page.link;
-		const text = asks > 0 ? Text.get( "waiting.asks" , { count: asks } ) : !isAway ? "" : all.length > 0 ? Text.get( "waiting.count" , { count: all.length } ) : Text.get( "waiting.away" );
+		const text = asks > 0 ? Text.get( "waiting.asks" , { count: asks } ) : !isAway ? "" : all.length > 0 ? Text.get( "waiting.count" , { count: all.length } ) : page.keptHere ? Text.get( "waiting.away_since" , { time: Build.time( new Date( page.keptHere.at ).toISOString() ) } ) : Text.get( "waiting.away" );
 		if ( text !== "" && line.textContent !== text ) Screen.announce( text );
 		line.textContent = text;
 		line.hidden = text === "";
@@ -49,7 +49,9 @@ const WaitingPanel = {
 		const what = JSON.stringify( [ Away.isAway , all.map( ( { once , state , questions } ) => [ once , state , questions.map( ( { theirs } ) => theirs ?? null ) ] ) ] );
 		if ( list.dataset.shown === what && list.childElementCount > 0 ) return;
 		list.dataset.shown = what;
-		list.replaceChildren( Build.line( Text.get( Away.isAway ? "waiting.help_away" : "waiting.help" ) , "mb-3" ) , Build.rows( all.map( ( entry ) => this.one( entry ) ) , Text.get( "waiting.empty" ) ) );
+		// Safari deletes what a site keeps after a week without use, but not for the home screen.
+		const home = all.length > 0 && navigator.standalone === false ? [ Build.line( Text.get( "waiting.home_screen" ) , "mb-3" ) ] : [];
+		list.replaceChildren( Build.line( Text.get( Away.isAway ? "waiting.help_away" : "waiting.help" ) , "mb-3" ) , ...home , Build.rows( all.map( ( entry ) => this.one( entry ) ) , Text.get( "waiting.empty" ) ) );
 	},
 
 	button( text , work , look ) {

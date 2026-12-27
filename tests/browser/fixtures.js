@@ -215,6 +215,7 @@ function watch( pattern ) {
 			const inside = request.verb === "connection.open" ? request.input.request : JSON.stringify( request );
 			if ( inside ) window.reportCall?.( inside );
 			if ( inside && window.broken && new RegExp( window.broken ).test( JSON.parse( inside ).verb ) ) {
+				if ( window.isRefused ) return Promise.resolve( Transport.failed( 507 , "no_room" , "There is no room left." , { source: "host" } ) );
 				throw new NotConnected( Transport.failed( 0 , "offline" , Text.get( "errors.offline" ) , { source: "browser" } ) );
 			}
 			return exchange.call( this , attempt , bytes , beside );
@@ -242,8 +243,17 @@ export async function breakCalls( page , pattern ) {
 	await page.evaluate( watch , pattern );
 }
 
+// refuseCalls has the host say no to them, until mendCalls. A change that is only lost on the way
+// waits in the browser.
+export async function refuseCalls( page , pattern ) {
+	const refuse = () => { window.isRefused = true; };
+	await page.addInitScript( refuse );
+	await page.evaluate( refuse );
+	await breakCalls( page , pattern );
+}
+
 export function mendCalls( page ) {
-	return page.evaluate( () => { window.broken = ""; } );
+	return page.evaluate( () => { window.broken = ""; window.isRefused = false; } );
 }
 
 // invite makes one as the owner's browser does, and gives its link.
@@ -291,4 +301,24 @@ export async function pressAgain( page ) {
 	await setPressed( page , false );
 	await page.waitForFunction( () => !Press.isActive );
 	await setPressed( page , true );
+}
+
+// keptFrameOf waits for a page that this browser opened by itself. It is one frame further inside.
+export async function keptFrameOf( page ) {
+	const find = () => page.frames().find( ( frame ) => frame.url() === "about:srcdoc" && frame.parentFrame()?.parentFrame() === page.mainFrame() );
+	const isReady = async () => await find()?.evaluate( () => Boolean( document.documentElement.dataset.started || typeof host === "object" && host.me ) ).catch( () => false ) ?? false;
+	await expect.poll( isReady , { timeout: 30_000 } ).toBe( true );
+	return find();
+}
+
+// isKept waits until this browser can open an address by itself.
+export async function isKept( page , path ) {
+	await expect.poll( () => page.evaluate( ( path ) => SavedPages.find( path ).then( ( found ) => found !== null , () => false ) , path ) , { timeout: 20_000 } ).toBe( true );
+}
+
+// openAway opens an address as somebody does who has no connection.
+export async function openAway( page , address ) {
+	await page.context().setOffline( true );
+	await page.goto( address );
+	return keptFrameOf( page );
 }

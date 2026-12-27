@@ -86,7 +86,7 @@ const Pass = {
 			return;
 		}
 		if ( used.app !== app ) throw Owner.wrong();
-		await Device.keepAt( saved , { host: Transport.hostKey() , main , app , by: "pass" } );
+		await Device.keepAt( saved , { host: Transport.hostKey() , main , app , by: "pass" , ...used.shared && { shared: true } } );
 		try {
 			await Transport.restart();
 		} catch ( error ) {

@@ -15,6 +15,7 @@ pub( crate ) use limits::Limits;
 mod listener;
 #[ cfg( feature = "portal" ) ]
 mod portal;
+mod saved;
 mod sealed;
 mod tested;
 #[ cfg( test ) ]
@@ -388,16 +389,18 @@ impl Server {
 			// The same at every address, so an address says nothing about whether
 			// there is an app.
 			PathKind::ShellPage => self.files.shell_page( request.headers() ) ,
-			PathKind::ShellFile | PathKind::Library => self
+			PathKind::ShellFile | PathKind::Library | PathKind::Worker => self
 				.files
-				.own( path , request.headers() )
+				.own( path , request.uri().query() , request.headers() )
 				.unwrap_or_else( || plain( StatusCode::NOT_FOUND ) ) ,
 			PathKind::PageFile( start ) => {
 				let name = &path[ start.len().. ];
 				let secret = start.trim_end_matches( '/' ).rsplit( '/' ).next().unwrap_or_default();
-				match self.clone().page_of( secret.to_owned() , site.clone() ).await {
+				// The page itself, as a browser keeps it. No file has an empty name.
+				let is_saved = name.is_empty() && request.uri().query() == Some( "saved" );
+				match self.clone().page_of( secret.to_owned() , site.clone() , is_saved ).await {
 					Ok( page ) => page
-						.and_then( |page| page.answer( name , request.headers() ) )
+						.and_then( |page| page.answer( name , is_saved , request.headers() ) )
 						.unwrap_or_else( || plain( StatusCode::NOT_FOUND ) ) ,
 					Err( error ) => {
 						log!( "[error] a page file: {error:#}" );
@@ -422,12 +425,17 @@ impl Server {
 		self: Arc<Self> ,
 		secret: String ,
 		site: Site ,
+		is_saved: bool ,
 	) -> anyhow::Result<Option<Arc<Page>>> {
 		let find = move || {
 			let Some( ( page , version ) ) = self.apps.page_of_secret( &secret , &site )? else {
 				return Ok( None );
 			};
-			self.files.page( version , || self.apps.load( page , version ) ).map( Some )
+			let page = self.files.page( version , || self.apps.load( page , version ) )?;
+			if is_saved {
+				page.save()?;
+			}
+			Ok( Some( page ) )
 		};
 		spawn_blocking( find ).await?
 	}

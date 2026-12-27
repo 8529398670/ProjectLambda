@@ -1,4 +1,4 @@
-import { breakCalls , expect , frameOf , mendCalls , openNotes , test } from "./notes.js";
+import { comeBack , expect , frameOf , isKept , isSent , mendCalls , openAway , openNotes , refuseCalls , test } from "./notes.js";
 
 const row = ( frame , name ) => frame.getByRole( "button" , { name , exact: true } );
 
@@ -37,7 +37,7 @@ test( "the words are counted" , async ( { owner } ) => {
 test( "what was not saved is saved later" , async ( { owner } ) => {
 	const frame = await openNotes( owner , [ { title: "Bread" , text: "" } ] );
 	await row( frame , "Bread" ).click();
-	await breakCalls( owner , "^docs\\.(batch|put)$" );
+	await refuseCalls( owner , "^docs\\.(batch|put)$" );
 	await frame.locator( "#note-text" ).fill( "Rye" );
 	await expect( frame.locator( "#message" ) ).toBeVisible( { timeout: 45_000 } );
 	await mendCalls( owner );
@@ -49,4 +49,21 @@ test( "what was not saved is saved later" , async ( { owner } ) => {
 test( "a note that is gone" , async ( { owner } ) => {
 	await owner.goto( "/notes/note/none" );
 	await expect( ( await frameOf( owner ) ).locator( "#note-missing" ) ).toBeVisible();
+} );
+
+test( "a note is written without the host and sent later" , async ( { owner , host } ) => {
+	const frame = await openNotes( owner , [ { title: "Oat milk" , text: "Two cartons" } ] );
+	await expect( row( frame , "Oat milk" ) ).toBeVisible();
+	await isKept( owner , "/notes" );
+	const kept = await openAway( owner , `${host.address}/notes` );
+	await row( kept , "Oat milk" ).click();
+	await kept.locator( "#note-text" ).fill( "Three cartons" );
+	await kept.locator( "#note-back" ).click();
+	await expect( owner.locator( "#waiting-line" ) ).toContainText( "Changes that wait: 1" );
+	await comeBack( owner );
+	await isSent( owner );
+	await owner.goto( "/notes" );
+	const again = await frameOf( owner );
+	await row( again , "Oat milk" ).click();
+	await expect( again.locator( "#note-text" ) ).toHaveValue( "Three cartons" );
 } );

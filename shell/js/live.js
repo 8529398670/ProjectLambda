@@ -95,6 +95,17 @@ const Live = {
 		const stop = this.stop = new AbortController();
 		const { signal } = stop;
 		for ( let tried = 0; !signal.aborted; tried++ ) {
+			// A page that opened without the host has none yet.
+			if ( !page.key ) {
+				await Away.until( signal );
+				const problem = signal.aborted ? null : await Page.renew( page , null );
+				if ( signal.aborted ) return;
+				if ( problem && !Jobs.isPassing( problem ) ) break;
+				if ( problem ) {
+					await Jobs.rest( Jobs.FIRST_WAIT * 2 ** Math.min( tried , 4 ) , signal );
+					continue;
+				}
+			}
 			const key = page.key;
 			const hear = ( event ) => {
 				tried = 0;

@@ -3,6 +3,7 @@ use std::fs;
 use std::mem;
 use std::path::{ Path , PathBuf };
 use std::sync::{ Arc , PoisonError , RwLock , RwLockReadGuard };
+use std::time::Duration;
 
 use anyhow::{ Context as _ , Result , bail };
 use jiff::Timestamp;
@@ -15,7 +16,7 @@ use super::{ Account , People , Secrets , looks , read_person };
 use crate::collections::{ Collections , Offline };
 use crate::config::edit::{ self , New };
 use crate::config::reader::{ Reader , Section };
-use crate::config::units::{ GB , MB };
+use crate::config::units::{ DAY , GB , HOUR , MB };
 use crate::disk::{ write_new , write_over };
 use crate::encryption::{ HostKeys , InstanceKeys , Uuid };
 use crate::json::Json;
@@ -164,11 +165,13 @@ pub( crate ) struct WhileAway {
 	pub mode: Offline ,
 	/// How much one device keeps, in bytes.
 	pub max_size: u64 ,
+	/// For how long that opens after the host answered last.
+	pub keep_for: Duration ,
 }
 
 impl Default for WhileAway {
 	fn default() -> Self {
-		Self { mode: Offline::default() , max_size: 500 * MB }
+		Self { mode: Offline::default() , max_size: 500 * MB , keep_for: 7 * DAY }
 	}
 }
 
@@ -178,13 +181,19 @@ impl WhileAway {
 		let found = Self {
 			mode: Offline::read( section , "mode" , usual.mode ) ,
 			max_size: section.size( "max_size" , usual.max_size , MB , 10 * GB ) ,
+			keep_for: section.duration( "keep_for" , usual.keep_for , HOUR , 400 * DAY ) ,
 		};
 		section.finish();
 		found
 	}
 
 	pub fn to_json( self ) -> Json {
-		Json::object( [ ( "mode" , self.mode.as_str().into() ) , ( "max_size" , self.max_size.into() ) ] )
+		Json::object( [
+			( "mode" , self.mode.as_str().into() ) ,
+			( "max_size" , self.max_size.into() ) ,
+			// In seconds.
+			( "keep_for" , self.keep_for.as_secs().into() ) ,
+		] )
 	}
 }
 

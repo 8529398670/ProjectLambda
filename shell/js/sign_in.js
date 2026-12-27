@@ -5,6 +5,14 @@ const SignIn = {
 	with: null,
 
 	start() {
+		// A link that is pasted goes on to another screen, where it says the same.
+		const boxes = document.querySelectorAll( ".shell-shared input" );
+		for ( const box of boxes ) {
+			box.addEventListener( "change" , () => {
+				Device.wantsShared = box.checked;
+				for ( const one of boxes ) one.checked = box.checked;
+			} );
+		}
 		document.getElementById( "paste-form" ).addEventListener( "submit" , ( event ) => {
 			event.preventDefault();
 			const field = document.getElementById( "paste-link" );

@@ -264,6 +264,8 @@ impl Apps {
 			( "page" , path.into() ) ,
 			// It stays the same after a release, unlike the address of the files.
 			( "piece" , page.id.into() ) ,
+			// So that a browser knows whether it keeps these files already.
+			( "version" , page.version.into() ) ,
 			// So that the shell knows which addresses belong to another page.
 			( "pages" , app.pages.keys().cloned().collect::<Vec<_>>().into() ) ,
 			( "view" , view.into() ) ,

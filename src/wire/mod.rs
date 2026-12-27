@@ -16,7 +16,7 @@ mod tests;
 
 pub use dispatcher::Dispatcher;
 pub( crate ) use dispatcher::as_failure;
-pub use envelope::{ Beside , Envelope , Follows };
+pub use envelope::{ Beside , Cookie , Envelope , Follows };
 pub use failure::Failure;
 pub use registry::{
 	Access , Call , Caller , Callers , Input , Kind , Limits , Reach , Registry , Run , SignedIn , Verb ,

@@ -345,3 +345,30 @@ fn nothing_private_gets_out() {
 	let shown = lines.iter().any( |line| line.contains( "unsaid" ) || line.contains( "page-key" ) );
 	assert!( !shown );
 }
+
+#[ test ]
+fn files_of_one_version() {
+	let host = Host::start( Setup::New );
+	let worker = get( &host , "/_host/worker.js" , &[] );
+	let version = worker.header( "lambda-version" ).to_owned();
+	assert!( worker.text().contains( &format!( "const VERSION = \"{version}\";" ) ) );
+	assert!( worker.text().contains( "\"/_host/sign-in\"" ) );
+	assert_eq!( worker.header( "Service-Worker-Allowed" ) , "/" );
+	let policy = worker.header( "Content-Security-Policy" );
+	assert_eq!( policy , "default-src 'none'; connect-src 'self'" );
+
+	let path = "/_host/shell/js/a.js";
+	let right = get( &host , &format!( "{path}?v={version}" ) , &[] );
+	assert_eq!( right.body , get( &host , path , &[] ).body );
+	// A page of another version starts over.
+	let wrong = get( &host , &format!( "{path}?v=other" ) , &[] );
+	assert_eq!( wrong.text().trim() , "location.reload();" );
+	assert_eq!( get( &host , "/_host/lib/host.css?v=other" , &[] ).status , 409 );
+
+	let kept = get( &host , "/_host/shell/kept.json" , &[] );
+	let kept: serde_json::Value = serde_json::from_str( kept.text() ).unwrap();
+	assert_eq!( kept[ "version" ] , *version );
+	assert_eq!( kept[ "files" ][ path ][ 0 ] , right.header( "Content-Type" ) );
+	// Nobody gets the empty page around a kept one from the host.
+	assert_eq!( get( &host , "/_host/saved/" , &[] ).status , 404 );
+}

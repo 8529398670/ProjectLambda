@@ -6,13 +6,19 @@ The browser tests start a host of their own, with an owner who is signed in and 
 
 ## In the browser
 
-Both files are in `ProjectLambda/tests/browser/`, and `tests/notes.js` in the example passes on what is needed.
+These files are in `ProjectLambda/tests/browser/`, and `tests/notes.js` in the example passes on what is needed.
 
 | From `fixtures.js` | What it does |
 | --- | --- |
 | `test` with `{ owner }` | A page whose browser is signed in |
 | `appFrameOf( page )` | Waits for the app and gives its frame. Buttons of the app are in the frame, and those of dialogs, such as Delete, are in `page` |
 | `breakCalls( page , pattern )`, `mendCalls( page )` | Makes the verbs fail that fit the pattern, as if the network was gone. All changes of docs are sent as `^docs\.batch$`, an upload as `^files\.(send\|finish)$`, and lambdas as `^lambdas\.` |
+| `refuseCalls( page , pattern )` | The host says no to them, until `mendCalls`. Use it to see what the app does if something is not saved, because a change of a doc that is only lost on the way waits |
+| `isKept( page , "/notes" )`, `openAway( page , address )` | The first waits until the browser can open the page by itself. The second cuts the connection, opens a whole address and gives the frame of the app |
+
+| From `waiting.js` | What it does |
+| --- | --- |
+| `goAway( page )`, `comeBack( page )`, `isSent( page )` | Cuts the connection of a page that is open, brings it back, and waits until every change was sent |
 
 | From `fits.js` | What it does |
 | --- | --- |

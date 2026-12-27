@@ -130,7 +130,7 @@ impl Browser {
 			..Sent::default()
 		} );
 		if let Some( cookie ) = envelope.set_cookie {
-			self.cookie = cookie;
+			self.cookie = cookie.value;
 		}
 		envelope.outcome.map( |result| serde_json::from_str( &result.to_string() ).unwrap() )
 	}
@@ -344,11 +344,11 @@ fn the_cookie_is_sent_again_once_a_day() {
 			cookie: owner.cookie.clone() ,
 			..Sent::default()
 		};
-		host.dispatcher.answer( sent ).set_cookie
+		host.dispatcher.answer( sent ).set_cookie.map( |cookie| ( cookie.value , cookie.stays ) )
 	};
 	assert_eq!( again() , None );
 	host.pass( DAY );
-	assert_eq!( again().as_ref() , Some( &owner.cookie ) );
+	assert_eq!( again() , Some( ( owner.cookie.clone() , true ) ) );
 	assert_eq!( again() , None );
 	// It has no end of its own.
 	host.pass( 3650 * DAY );

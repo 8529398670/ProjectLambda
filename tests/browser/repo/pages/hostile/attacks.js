@@ -12,7 +12,7 @@ addEventListener( "message" , ( event ) => {
 	port.onmessage = ( { data } ) => waiting.get( data.id )?.( data );
 	document.documentElement.dataset.started = "yes";
 } );
-parent.postMessage( { host: "ready" } , "*" );
+top.postMessage( { host: "ready" } , "*" );
 
 function ask( message ) {
 	const id = ++lastId;
@@ -44,6 +44,8 @@ function loads( name , properties ) {
 const readShell = () => tryAll( {
 	page: () => parent.document.body.innerHTML,
 	global: () => parent.Transport,
+	outer: () => top.document.body.innerHTML,
+	outerGlobal: () => top.Transport,
 	address: () => parent.location.href,
 	storage: () => parent.localStorage.length,
 	ownStorage: () => localStorage.length,

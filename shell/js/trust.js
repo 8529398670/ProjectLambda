@@ -48,7 +48,8 @@ const Trust = {
 		let next = ids;
 		for ( let left = this.STEPS; next.length > 0 && left > 0; left-- ) {
 			for ( let at = 0; at < next.length; at += this.MOST ) {
-				const { items } = await ask( "people.keys" , { accounts: next.slice( at , at + this.MOST ) } );
+				const accounts = next.slice( at , at + this.MOST );
+				const items = await Kept.people( me , accounts , async () => ( await ask( "people.keys" , { accounts } ) ).items );
 				for ( const item of items ) said.set( item.account , item );
 			}
 			const by = next.flatMap( ( id ) => said.get( id )?.known ?? [] ).map( ( { account } ) => account );

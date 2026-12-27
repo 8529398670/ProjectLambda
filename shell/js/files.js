@@ -103,6 +103,13 @@ const Files = {
 		const id = Docs.checkId( Docs.text( input , "doc" ) , "doc" );
 		const place = { collection , id , copy: Docs.copy( page , collection ) , item: null };
 		if ( page.past && await Docs.isPlain( page , collection ) ) return place;
+		if ( !writes && Away.isAway && Waiting.keeps( page , collection ) ) {
+			if ( await Docs.isPlain( page , collection ) ) return place;
+			await place.copy.open();
+			place.item = place.copy.find( id )?.item ?? null;
+			if ( !place.item ) throw Away.error();
+			return place;
+		}
 		if ( await Docs.isPlain( page , collection ) ) {
 			const { sealed } = await Docs.ask( page , "docs.get" , { collection: collection.name , id } );
 			if ( !sealed ) {
@@ -176,7 +183,7 @@ const Files = {
 	// find gives an open file by its UUID.
 	async find( page , input , writes ) {
 		const file = Docs.text( input , "file" );
-		const item = await this.ask( page , "files.details" , { file } );
+		const item = await this.details( page , file );
 		// The host may write an ID in another way than the page did.
 		if ( item.id !== file.toLowerCase() ) throw this.bad( file );
 		const collection = Docs.collection( page , item , writes );
@@ -188,8 +195,47 @@ const Files = {
 		} else if ( writes ) {
 			await Docs.allow( page , collection );
 		}
+		if ( Waiting.keeps( page , collection ) && !Away.isAway ) Store.keep( "files" , this.nameOf( page , file ) , { item , instance: page.instance.id , at: Date.now() } );
 		const [ opened ] = await this.openAll( page , place , [ item ] );
 		return { ...opened , place };
+	},
+
+	nameOf( page , file ) {
+		return `${page.me.id} ${file.toLowerCase()}`;
+	},
+
+	// patient does some work again once the host is there, if that is only being updated.
+	async patient( work ) {
+		try { return await work(); } catch ( error ) {
+			if ( !( error instanceof HostError ) || !Away.isLost( error ) || !Away.isUpdating ) throw error;
+			await Away.until( undefined , this.TRY_FOR );
+			if ( Away.isAway ) throw error;
+			return work();
+		}
+	},
+
+	// details gives what the host said of a file last, if it is away.
+	async details( page , file ) {
+		const ask = () => this.ask( page , "files.details" , { file } );
+		if ( page.past || page.link || page.isApart ) return ask();
+		return this.patient( () => Kept.orElse( ask , async () => ( await Store.kept( "files" , this.nameOf( page , file ) ) )?.item ?? null ) );
+	},
+
+	// pieceOf gives a sealed piece from this browser, or from the host and keeps it. A piece never
+	// changes, but it can be broken here.
+	async pieceOf( page , id , number , isAgain ) {
+		const kept = isAgain ? null : await Store.piece( id , number );
+		if ( kept ) return kept;
+		const { beside } = await this.patient( () => Away.race( () => this.send( page , "files.read" , { file: id , piece: number } , new Uint8Array() ) ) );
+		await Store.keepPiece( id , number , beside );
+		return beside;
+	},
+
+	// readerOf gives what gets the pieces of a file, if this browser may keep them. Large ones would
+	// push out everything else.
+	readerOf( page , { collection } , { item: { size } } ) {
+		if ( page.past || !Waiting.keeps( page , collection ) || size > ( page.offline?.max_size ?? 0 ) / 4 ) return undefined;
+		return ( id , number , isAgain ) => this.pieceOf( page , id , number , isAgain );
 	},
 
 	// show is what a page gets to know of a file.
@@ -399,7 +445,7 @@ const Files = {
 		const found = size !== null && Object.hasOwn( file.item.copies , size ) ? ( await this.openAll( page , file.place , [ file.item.copies[ size ] ] ) )[ 0 ] : file;
 		const isCopy = found !== file;
 		if ( isCopy && ( found.info.copy_of !== file.item.id || found.info.copy !== size ) ) throw this.bad( file.item.id );
-		return { ...this.show( file.place , file ) , blob: await this.whole( page , found ) , copy: isCopy ? size : null };
+		return { ...this.show( file.place , file ) , blob: await this.whole( page , found , this.readerOf( page , file.place , found ) ) , copy: isCopy ? size : null };
 	},
 
 	// whole puts the pieces of an open file together. `read` gets a sealed one from somewhere else
@@ -421,7 +467,7 @@ const Files = {
 	async piece( page , id , key , number , read = async () => ( await this.send( page , "files.read" , { file: id , piece: number } , new Uint8Array() ) ).beside ) {
 		for ( let isLast = false; ; isLast = true ) {
 			// The bytes come beside the envelope, not in it.
-			const beside = await read( id , number );
+			const beside = await read( id , number , isLast );
 			try { return Crypt.open( key , "file.piece" , [ id , number ] , beside ); } catch ( error ) {
 				if ( isLast ) { console.error( error ); throw this.bad( id ); }
 			}
@@ -442,7 +488,9 @@ const Files = {
 
 	async list( page , input ) {
 		const place = await this.place( page , input , false );
-		const { items } = await this.listOf( page , place , false );
+		const ask = () => this.listOf( page , place , false );
+		const isKept = !page.past && Waiting.keeps( page , place.collection );
+		const { items } = await ( isKept ? this.patient( () => Kept.ask( `files ${page.me.id} ${place.collection.id} ${place.id}` , ask ) ) : ask() );
 		items.sort( ( one , other ) => Fields.compareTexts( one.created_at , other.created_at ) || Fields.compareTexts( one.id , other.id ) );
 		const opened = await this.openAll( page , place , items );
 		return { items: opened.map( ( one ) => this.show( place , one ) ) };

@@ -80,9 +80,9 @@ fn check_person( tx: &Tx , id: Uuid ) -> Result<()> {
 }
 
 /// Signs a person out everywhere, because whoever has one of the old devices is not to be trusted.
-pub( super ) fn end_all_of( tx: &WriteTx , person: Uuid ) -> Result<()> {
+pub( super ) fn end_all_of( tx: &WriteTx , person: Uuid , way: Way ) -> Result<()> {
 	for ( id , _ ) in devices_of( tx , person )? {
-		end_session( tx , id , Way::PutOut )?;
+		end_session( tx , id , way )?;
 	}
 	Ok( () )
 }

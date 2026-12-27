@@ -117,7 +117,9 @@ test( "the shell has its colors before anyone is known" , async ( { owner } ) =>
 	await choose( owner , "Cerise" );
 	let release;
 	const released = new Promise( ( resolve ) => { release = resolve; } );
-	await owner.route( "**/language.json" , async ( route ) => { await released; await route.continue(); } );
+	// The browser has the texts of the shell itself, unless it keeps nothing.
+	await owner.evaluate( () => SavedPages.forget() );
+	await owner.route( "**/language.json*" , async ( route ) => { await released; await route.continue(); } );
 	await owner.goto( "/" , { waitUntil: "commit" } );
 	await expect.poll( () => colorOf( owner , "--host-accent" ) ).toBe( "#f06595" );
 	expect( await owner.locator( "#bar" ).isVisible() ).toBe( false );

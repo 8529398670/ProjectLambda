@@ -223,7 +223,7 @@ impl Server {
 				} else {
 					bytes_held( body , held )
 				};
-				self.give_cookie( &mut response , set_cookie.as_deref() );
+				self.give_cookie( &mut response , set_cookie.as_ref() );
 				response
 			}
 			Ok( Answer::Ended ) => ended() ,

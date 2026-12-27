@@ -149,7 +149,7 @@ host.here( { collection: "boards" , id: boardId } , ( people ) => drawFaces( peo
 
 ## Without a connection
 
-An open page goes on when the host cannot be reached, with no code for it. `get`, `list`, `query` and `watch` give what this browser knows, and changes wait there and are sent once the host is back. A line of the shell says how many wait.
+A page goes on when the host cannot be reached, with no code for it. One that this browser opened before also opens then, at any of its views. `get`, `list`, `query` and `watch` give what this browser knows, and changes wait there and are sent once the host is back. A line of the shell says how many wait.
 
 ```js
 const stop = host.onOnline( ( { isOnline , waiting } ) => { button.disabled = !isOnline; } );
@@ -161,6 +161,8 @@ await host.start( "lambdas/sort-list" , { by: "title" } , { later: true } );    
 - **What a change answers** has `waiting: true` if it waits. Treat it as saved. `host.waiting()` lists what waits, and `host.isOnline` says how it is now.
 - **If somebody else changed the same field meanwhile**, the person is asked which one stays. `clash` in the file of the collection takes `last` or `first` in place of `ask`. Numbers and lists count both, so use `addToNumber` and `addToList` for a count or a list, not `set` with a value that the page worked out.
 - **What needs the host** fails at once with `offline`: `host.call`, sharing, groups, links, the trash and old copies. An upload waits as long as the page is open.
+- **Files** that `host.files.get` gave before are there again, and others give `offline`.
+- **A page that opens then has all of its files in one text.** Its styles, scripts, imports, and the pictures and fonts that its HTML and CSS name work as always. A script that loads a file of the page by its address, such as with `fetch( "data.json" )` or `picture.src = "a.png"`, gets nothing. Put such data into a module that is imported, and pictures into the HTML or CSS.
 - **`offline: read`** in the file of a collection lets its docs only be read then, and `offline: "off"` keeps nothing on devices.
 
 ## Files

@@ -4,11 +4,12 @@ use regex::Regex;
 use serde_json::{ Value , json };
 
 use super::client::Answer;
-use super::line::{ Line , new_device };
+use super::line::{ Line , new_device , opening };
 use super::{ HOME , Host , Setup };
 use crate::encryption::SignKey;
 use crate::log::tests::LINES;
 use crate::web::api::write_cookie;
+use crate::wire::Cookie;
 
 #[ derive( Clone , Default ) ]
 pub struct Browser {
@@ -130,7 +131,11 @@ fn cookies_come_and_go() {
 	);
 
 	let development = "lambda=a.b.c; Path=/; HttpOnly; SameSite=Lax; Max-Age=34560000";
-	assert_eq!( write_cookie( false , "a.b.c" ) , development );
+	let cookie = |stays| Cookie { value: "a.b.c".to_owned() , stays };
+	assert_eq!( write_cookie( false , &cookie( true ) ) , development );
+	// On a shared computer it goes with the browser.
+	let shared = "lambda=a.b.c; Path=/; HttpOnly; SameSite=Lax";
+	assert_eq!( write_cookie( false , &cookie( false ) ) , shared );
 }
 
 #[ test ]
@@ -191,4 +196,51 @@ fn no_link_cookie_or_name_in_the_log() {
 		assert!( !lines.iter().any( |line| line.contains( private ) ) , "the log has {private}" );
 	}
 	assert!( lines.iter().any( |line| line.contains( " session.new_link 200 " ) ) );
+}
+
+/// What the host says to a browser that opens a connection with a signature of `device`.
+fn opened( host: &Host , cookie: &str , device: &SignKey ) -> Value {
+	let line = Line::connect( host );
+	let input = json!( { "signature": line.sign( device ) } );
+	line.ask( host , &[ ( "Cookie" , cookie ) ] , &opening( &input ) ).envelope()
+}
+
+#[ test ]
+fn only_a_removed_browser_hears_of_it() {
+	let host = set_up();
+	let ( owner , phone , left ) =
+		( Browser::signed_in( &host ) , Browser::signed_in( &host ) , Browser::signed_in( &host ) );
+	let is_told = |cookie: &Browser , device: &Browser| {
+		let envelope = opened( &host , &cookie.cookie_header() , device.device() );
+		envelope[ "result" ][ "removed" ] == json!( true )
+	};
+	assert!( !is_told( &phone , &phone ) );
+	// Whoever signs out by themself was not removed.
+	left.send( &host , HOME , "session.sign_out" , &json!( {} ) );
+	assert!( !is_told( &left , &left ) );
+	let ended = owner.send( &host , HOME , "devices.end" , &json!( { "others": true } ) );
+	assert_eq!( ended.code() , "" );
+	for _ in 0..2 {
+		assert!( is_told( &phone , &phone ) );
+	}
+	// The cookie alone is not enough, and neither is the key.
+	assert!( !is_told( &phone , &owner ) );
+	assert!( !is_told( &Browser::default() , &phone ) );
+	assert!( !is_told( &owner , &owner ) );
+}
+
+#[ test ]
+fn a_shared_computer_keeps_no_cookie() {
+	let host = set_up();
+	let sign_in = |shared: &Value| {
+		let ( device , mut told ) = new_device();
+		told[ "shared" ] = shared.clone();
+		let input = json!( { "link": link( &host ) , "device": told } );
+		( Browser::default().send( &host , HOME , "links.use" , &input ) , device )
+	};
+	let ( answer , _ ) = sign_in( &json!( true ) );
+	assert!( answer.header( "Set-Cookie" ).ends_with( "; SameSite=Lax" ) );
+	let ( answer , _ ) = sign_in( &json!( false ) );
+	assert!( given_cookie( &answer ).is_some() );
+	assert_eq!( sign_in( &json!( "yes" ) ).0.code() , "bad_input" );
 }

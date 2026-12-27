@@ -1,6 +1,6 @@
 // Apps with an address of their own: how a browser gets in there from the host's own
 // address, what it can do there, and how it ends.
-import { another , expect , frameOf , fromMenu , signIn , test as base } from "./fixtures.js";
+import { another , expect , frameOf , fromMenu , isKept , openAway , signIn , test as base } from "./fixtures.js";
 import { MAIN , TEST , NOTES , TestHost } from "./host.js";
 
 const test = base.extend( {
@@ -10,6 +10,8 @@ const test = base.extend( {
 		await host.stop();
 	},
 	ignoreHTTPSErrors: true,
+	// Without that, Chromium takes no service worker from an address with a certificate of a test.
+	launchOptions: [ async ( { browserName } , use ) => use( browserName === "chromium" ? { args: [ "--ignore-certificate-errors" ] } : {} ) , { scope: "worker" } ],
 	proxy: async ( { named } , use ) => use( { server: named.tunnel.address } ),
 	baseURL: MAIN,
 	// home is a page that is signed in at the host's own address.
@@ -281,6 +283,24 @@ test( "a link for one app can be pasted at the host's own address" , async ( { h
 	} );
 } );
 
+test( "an app opens at its own address without the host, and says what was written once it is out" , async ( { home , browser , browserName , named } ) => {
+	test.skip( browserName !== "chromium" , "the other engines take no service worker with such a certificate" );
+	await another( browser , async ( device , context ) => {
+		await signIn( device , await linkOf( named ) );
+		await device.goto( `${TEST}/` );
+		const frame = await frameOf( device );
+		expect( await save( frame , "far" ) ).toBe( "saved" );
+		await isKept( device , "/" );
+		const kept = await openAway( device , `${TEST}/` );
+		expect( await read( kept , "far" ) ).toBe( "Milk" );
+		await kept.evaluate( () => host.docs.set( "cards" , "far" , { title: "Oat milk" } ) );
+		await removeDevice( home , "Also in Test" );
+		await context.setOffline( false );
+		await device.locator( "#screen-removed" ).waitFor( { timeout: 30_000 } );
+		await expect( device.locator( "#removed-text" ) ).toHaveValue( /Oat milk/ );
+	} );
+} );
+
 test( "removing a device ends it at every app" , async ( { home , browser , named } ) => {
 	await another( browser , async ( device ) => {
 		await signIn( device , await linkOf( named ) );
@@ -288,9 +308,13 @@ test( "removing a device ends it at every app" , async ( { home , browser , name
 		const frame = await frameOf( device );
 		expect( await save( frame , "mine" ) ).toBe( "saved" );
 		await removeDevice( home , "Also in Test" );
-		await read( frame , "other" ).catch( () => {} );
-		await device.goto( `${TEST}/` );
-		await device.locator( "#screen-signed-out" ).waitFor();
+		await frame.evaluate( () => { host.docs.get( "cards" , "other" ).catch( () => {} ); } );
+		await device.locator( "#screen-removed" ).waitFor();
+		await expect( device ).toHaveURL( `${TEST}/` );
+		// It is out at the host's own address too, where a new pass would come from.
+		await device.locator( "#removed-again" ).click();
+		await expect( device ).toHaveURL( `${MAIN}/_host/pass` );
+		await device.locator( "#screen-removed" ).waitFor();
 		await expect( device ).toHaveURL( `${MAIN}/_host/pass` );
 	} );
 } );

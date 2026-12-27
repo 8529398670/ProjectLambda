@@ -2,6 +2,10 @@
 // here knows what a message means.
 const Frame = {
 	element: null,
+	// The locked one, which is inside of another if this browser kept the page.
+	locked: null,
+	// Where the page comes from: an address, or what this browser kept.
+	source: "",
 	port: null,
 	hadFocus: false,
 	// What the page is told at its start, and who answers its requests.
@@ -35,26 +39,49 @@ const Frame = {
 
 	// open is the only place that makes a frame. These three permissions are all
 	// a page ever gets, and the host sends the same three as a header.
-	open( address , title , { greet , answer , press } ) {
+	open( source , title , { greet , answer , press } ) {
 		this.close();
 		Object.assign( this , { greet , answer , press } );
-		this.add( address , title );
+		this.add( source , title );
 		document.body.classList.add( "has-page" );
 	},
 
-	add( address , title ) {
-		const frame = document.createElement( "iframe" );
-		frame.setAttribute( "sandbox" , "allow-scripts allow-forms allow-modals" );
-		frame.setAttribute( "allow" , "" );
-		frame.setAttribute( "referrerpolicy" , "no-referrer" );
-		frame.title = title;
-		frame.src = address;
+	add( source , title ) {
+		this.source = source;
+		const frame = this.make( document , title , typeof source !== "string" );
+		if ( typeof source === "string" ) {
+			this.locked = frame;
+			frame.src = source;
+		} else {
+			// The empty page around it comes from the service worker, and has the policy that the
+			// locked one takes over.
+			this.locked = null;
+			frame.src = `${SavedPages.WRAPPER}?${new URLSearchParams( { map: source.map } )}`;
+			frame.addEventListener( "load" , () => {
+				if ( this.element !== frame ) return;
+				const inside = frame.contentDocument;
+				this.locked = this.make( inside , title );
+				Object.assign( this.locked.style , { position: "fixed" , inset: "0" , width: "100%" , height: "100%" , border: "0" } );
+				this.locked.srcdoc = source.html;
+				inside.body.append( this.locked );
+			} , { once: true } );
+		}
 		// Until the page has its colors, only the background of the theme is there. The page can
 		// have the focus already.
 		frame.className = "is-covered";
 		frame.addEventListener( "load" , () => { this.covered = setTimeout( () => this.uncover() , this.COVERED ); } , { once: true } );
 		this.element = frame;
 		document.getElementById( "frame-place" ).append( frame );
+	},
+
+	// make gives a frame. The one around a page that this browser kept has nothing in it but that.
+	make( document , title , isAround = false ) {
+		const frame = document.createElement( "iframe" );
+		if ( !isAround ) frame.setAttribute( "sandbox" , "allow-scripts allow-forms allow-modals" );
+		frame.setAttribute( "allow" , "" );
+		frame.setAttribute( "referrerpolicy" , "no-referrer" );
+		frame.title = title;
+		return frame;
 	},
 
 	// again loads the page anew. What there was stays to be seen until the new one is drawn, and
@@ -78,7 +105,7 @@ const Frame = {
 		old.classList.add( "is-old" );
 		this.old = old;
 		this.hadFocus = document.activeElement === old;
-		this.add( old.src , old.title );
+		this.add( this.source , old.title );
 	},
 
 	uncover() {
@@ -95,7 +122,7 @@ const Frame = {
 		this.element?.remove();
 		this.old?.remove();
 		this.leaves?.( null );
-		Object.assign( this , { element: null , old: null , port: null , greet: null , answer: null , press: null } );
+		Object.assign( this , { element: null , locked: null , old: null , port: null , greet: null , answer: null , press: null } );
 		document.body.classList.remove( "has-page" );
 	},
 
@@ -108,7 +135,7 @@ const Frame = {
 	// hear takes only the page's word that it is ready. A page that loads again
 	// says so again, and gets a new channel in place of the old one.
 	hear( event ) {
-		if ( !this.element || event.source !== this.element.contentWindow || event.origin !== "null" ) return;
+		if ( !this.locked || event.source !== this.locked.contentWindow || event.origin !== "null" ) return;
 		if ( event.data?.host !== "ready" ) return;
 		this.stopAll();
 		this.port?.close();
@@ -134,15 +161,20 @@ const Frame = {
 		// the frame gets this. It has nothing secret in it.
 		event.source.postMessage( { ...this.greet() , host: "start" } , "*" , [ theirs ] );
 		// Keys go to the page from the start, unless someone is using the bar.
-		if ( document.activeElement === document.body || this.hadFocus ) this.element.focus();
+		if ( document.activeElement === document.body || this.hadFocus ) this.take();
 		this.hadFocus = false;
+	},
+
+	take() {
+		this.element?.focus();
+		if ( this.locked !== this.element ) this.locked?.focus();
 	},
 
 	// focus gives the keys to the page, and then does `work`. Firefox does not do that while it
 	// still handles a key.
 	focus( work ) {
 		setTimeout( () => {
-			this.element?.focus();
+			this.take();
 			work?.();
 		} );
 	},

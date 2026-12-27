@@ -100,7 +100,7 @@ impl Host {
 		} );
 		let outcome = envelope.outcome.map_err( |failure| failure.code.into_owned() );
 		let outcome = outcome.map( |result| serde_json::from_str( &result.to_string() ).unwrap() );
-		( envelope.set_cookie.unwrap_or_default() , outcome )
+		( envelope.set_cookie.unwrap_or_default().value , outcome )
 	}
 
 	fn sign_in( &mut self ) {

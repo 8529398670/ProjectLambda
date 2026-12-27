@@ -48,13 +48,13 @@ test( "an invite leads to a group, and an app can be for a group only" , async (
 test( "what an app may not do without asking" , async ( { owner , browser , host } ) => {
 	await together( { owner , browser , host } , "Alex" , async ( { mine , other } ) => {
 		// A group that the person made outside of the app.
-		const club = await owner.evaluate( () => Sharing.makeGroup( Page.current , { name: "Club" , members: [] } , true ) );
+		const club = await owner.evaluate( () => Sharing.makeGroup( Page.current , { name: "Asked club" , members: [] } , true ) );
 		const change = ( more ) => run( mine , ( id , member ) => host.groups.change( id , member ).then( () => "" ) , club.id , { account: other , can: "read" , ...more } );
 		expect( await answering( owner , "no" , () => change( {} ) ) ).toBe( "not_allowed" );
 		for ( const work of [ ( id ) => host.groups.rename( id , "Mine" ) , ( id ) => host.groups.delete( id ) , ( id ) => host.groups.leave( id ) ] ) {
 			expect( await answering( owner , "no" , () => run( mine , work , club.id ) ) ).toBe( "not_allowed" );
 		}
-		expect( await answering( owner , "no" , () => make( mine , "in-club" , { group: "Club" } ) ) ).toBe( "not_allowed" );
+		expect( await answering( owner , "no" , () => make( mine , "in-club" , { group: "Asked club" } ) ) ).toBe( "not_allowed" );
 
 		// A page does not go by lists.
 		expect( await make( mine , "by-list" , { list: club.id } ) ).toBe( "bad_input" );

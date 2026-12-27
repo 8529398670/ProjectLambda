@@ -14,7 +14,7 @@ use super::members::Help;
 use super::passwords::forget_all_ways;
 use super::restoring::end_all_of;
 use super::roles::Role;
-use super::sessions::{ help_read_in , still_signed_in };
+use super::sessions::{ Way , help_read_in , still_signed_in };
 use super::{ Account , People , Person , looks , read_person };
 use crate::encryption::Uuid;
 use crate::json::Json;
@@ -227,7 +227,7 @@ impl People {
 				}
 			}
 			if is_last {
-				end_all_of( tx , person )?;
+				end_all_of( tx , person , Way::Removed )?;
 				end_links_for( tx , person )?;
 				forget_all_ways( tx , person )?;
 			}

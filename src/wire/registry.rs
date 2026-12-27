@@ -6,7 +6,7 @@ use anyhow::Result;
 use jiff::Timestamp;
 
 use super::request::take_action;
-use super::{ Beside , Came , Failure , Site };
+use super::{ Beside , Came , Cookie , Failure , Site };
 use crate::actions::{ About , TAKEN_BACK };
 use crate::encryption::{ SignPublicKey , Uuid };
 use crate::jobs::InJob;
@@ -194,6 +194,15 @@ pub trait Callers: Send + Sync {
 	/// Those of the disk.
 	fn device_of( &self , session: Uuid ) -> Result<Option<SignPublicKey>>;
 
+	/// Finds the key that a browser signed with whose cookie this was, if somebody removed it.
+	///
+	/// # Errors
+	///
+	/// Those of the disk.
+	fn removed_device( &self , _cookie: &str , _site: &Site ) -> Result<Option<SignPublicKey>> {
+		Ok( None )
+	}
+
 	/// Whether the account that a key acts for has a role that may use a verb.
 	///
 	/// # Errors
@@ -251,7 +260,7 @@ pub struct Call {
 	pub deadline: Option<Timestamp> ,
 	/// For the verb to fill in: the browser's new sign-in cookie, or an empty text
 	/// to remove the one it has.
-	pub set_cookie: Option<String> ,
+	pub set_cookie: Option<Cookie> ,
 	/// What the memory for the request counts toward, besides its share.
 	pub part: Option<Part> ,
 	/// For a verb that takes long to leave.

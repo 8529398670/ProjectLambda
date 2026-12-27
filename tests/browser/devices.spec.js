@@ -156,7 +156,7 @@ test( "the page of a removed device closes at its next call" , async ( { page , 
 		// Itself and the recovery key.
 		await expect( page.locator( "#devices-list li" ) ).toHaveCount( 2 );
 		await frame.evaluate( () => { host.docs.list( "cards" ).catch( () => {} ); } );
-		await expect( device.locator( "#screen-signed-out" ) ).toBeVisible();
+		await expect( device.locator( "#screen-removed" ) ).toBeVisible();
 		await expect( device.locator( "iframe" ) ).toHaveCount( 0 );
 	} finally {
 		await context.close();
@@ -180,7 +180,7 @@ test( "a device that opens no docs can end another, and the next start makes new
 			await expect( closed.locator( "#devices-list li" ) ).toHaveCount( 2 );
 		} );
 		await lost.reload();
-		await expect( lost.locator( "#screen-signed-out" ) ).toBeVisible();
+		await expect( lost.locator( "#screen-removed" ) ).toBeVisible();
 	} );
 	// Two tabs start at the same moment, and one of them makes the keys.
 	expect( await isOpen( page ) ).toBe( secret );

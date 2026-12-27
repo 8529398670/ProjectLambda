@@ -197,6 +197,8 @@ pub const UPDATES: Bucket = Bucket( "updates" );
 
 /// What needs the owner, since when, and what was told of it.
 pub const ALERTS: Bucket = Bucket( "alerts" );
+/// The browsers that somebody removed, by the session that they had.
+pub const REMOVED_DEVICES: Bucket = Bucket( "removed_devices" );
 /// The messages that a sender did not take yet.
 pub const MESSAGES: Bucket = Bucket( "messages" );
 /// Who did what, by the time.
@@ -213,11 +215,12 @@ pub const IMPORTS: Bucket = Bucket( "imports" );
 pub const PORTAL: Bucket = Bucket( "portal" );
 
 /// Every bucket of host.db.
-pub const HOST_BUCKETS: [ Bucket; 48 + cfg!( feature = "portal" ) as usize ] = [
+pub const HOST_BUCKETS: [ Bucket; 49 + cfg!( feature = "portal" ) as usize ] = [
 	PEOPLE ,
 	ACCOUNTS ,
 	INSTANCES ,
 	SESSIONS ,
+	REMOVED_DEVICES ,
 	LINKS ,
 	APPS ,
 	PIECES ,

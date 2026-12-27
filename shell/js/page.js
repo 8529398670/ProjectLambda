@@ -80,7 +80,8 @@ const Page = {
 	show( opened , found = null ) {
 		const start = opened.base + ( opened.page === "/" ? "" : opened.page );
 		const page = { ...opened , start , waiting: 0 , renewing: null };
-		this.takeKey( page , opened );
+		// One from this browser has no key, and gets it once the host is back.
+		if ( opened.keptHere ) Object.assign( page , { key: null , renewAt: Infinity } ); else this.takeKey( page , opened );
 		Undo.begin( page );
 		this.current = page;
 		Live.begin( page );
@@ -97,7 +98,7 @@ const Page = {
 		// The host reads some addresses that it would write in another way.
 		const path = this.pathOf( page , page.view );
 		if ( path !== Visits.path() ) history.replaceState( history.state , "" , Visits.whole( path ) );
-		Frame.open( `${location.origin}${page.files}index.html` , page.app.name , {
+		Frame.open( page.keptHere ?? this.addressOfFiles( page ) , page.app.name , {
 			greet: () => {
 				Shortcuts.again();
 				Bar.hide( false );
@@ -112,6 +113,10 @@ const Page = {
 			answer: ( message , tell , signal ) => this.answer( page , message , tell , signal ),
 			press: ( id ) => Shortcuts.run( id ),
 		} );
+	},
+
+	addressOfFiles( { files } ) {
+		return `${location.origin}${files}index.html`;
 	},
 
 	// leaving is for when the person goes elsewhere. The page asks nothing more, and what it
@@ -215,6 +220,10 @@ const Page = {
 	async send( page , request , beside ) {
 		// What a page calls something can say what is in a doc.
 		if ( request.label !== undefined && !await this.isAllPlain( page ) ) request = { ...request , label: undefined };
+		if ( !page.key ) {
+			const problem = await this.renew( page , null );
+			if ( problem ) return problem;
+		}
 		// The key still works for a while, so nothing has to wait for the next one.
 		if ( Date.now() >= page.renewAt ) this.renew( page , page.key );
 		const key = page.key;
@@ -261,6 +270,12 @@ const Page = {
 			return Transport.failed( 401 , "key_expired" , "This page is not open any more." );
 		}
 		this.takeKey( page , envelope.result );
+		SavedPages.keep( envelope.result );
+		if ( page.keptHere ) {
+			// When it is loaded again, the host gives it.
+			Frame.source = this.addressOfFiles( envelope.result );
+			page.keptHere = null;
+		}
 		// Another device may have changed the colors or the keys.
 		Themes.take( envelope.result.look );
 		Shortcuts.take( envelope.result.look );

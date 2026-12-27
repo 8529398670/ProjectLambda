@@ -46,7 +46,9 @@ class SharedLists {
 		const groups = new Set();
 		for ( let at = 0; at < ids.length; at += SharedLists.MOST ) {
 			const some = ids.slice( at , at + SharedLists.MOST );
-			const { items } = await ask( "lists.read" , { lists: some.map( ( id ) => ( { id , after: this.number( id ) } ) ) } );
+			const lists = some.map( ( id ) => ( { id , after: this.number( id ) } ) );
+			const get = async () => ( await ask( "lists.read" , { lists } ) ).items;
+			const items = await ( this.isApart || Visits.here ? get() : Kept.lists( this.account , lists , get ) );
 			const given = new Map( items.map( ( item ) => [ item.id , item ] ) );
 			await this.know( ask , [ ...given.values() ] );
 			for ( const id of some ) {

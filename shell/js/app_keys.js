@@ -57,13 +57,13 @@ const AppKeys = {
 	// load gives nothing if this browser never got any.
 	async load() {
 		const saved = await Device.read();
-		const { app , session , app_keys } = await Transport.send( "app_keys.read" );
+		const { app , session , app_keys } = await Kept.ask( "app_keys" , () => Transport.send( "app_keys.read" ) );
 		if ( !app_keys || !saved?.list ) return null;
 		return Owner.believe( async () => {
 			if ( app !== saved.app ) throw Owner.wrong();
 			const lock = await Crypt.appKeysLock( saved );
 			const keys = JSON.parse( new TextDecoder().decode( Crypt.open( lock , "app.keys" , [ session , app ] , Crypt.fromBase64( app_keys ) ) ) );
-			const version = await Owner.follow( ( await Owner.read( saved.list.number ) ).versions , saved.list );
+			const version = await Owner.follow( ( await Owner.read( saved.list.number , true ) ).versions , saved.list );
 			await Device.remember( version );
 			const accounts = await this.unpack( keys );
 			const numbers = [ keys.key_number , ...[ ...accounts.values() ].map( ( { newest } ) => newest ) ];
@@ -91,6 +91,8 @@ const AppKeys = {
 	// itself, unless it came in with a link. With a change that is not saved, or if it has just
 	// been there, it stays and says so.
 	async missing( hadSome = true ) {
+		// The host has to give them, and nobody can ask it now.
+		if ( Away.isAway || Kept.isClosed ) throw Away.error();
 		const saved = await Device.read();
 		const isLink = saved?.by === "link";
 		if ( hadSome && !isLink && !Pass.isTried && Docs.writing === 0 ) {

@@ -92,7 +92,7 @@ fn fake( set_up: bool ) -> Dispatcher {
 		Err( Failure::timed_out().into() )
 	} );
 	registry.add( verb( "test.fail" , &[ Page ] , false , false ) , |call , _| {
-		call.set_cookie = Some( "private".to_owned() );
+		call.set_cookie = Some( Cookie { value: "private".to_owned() , stays: true } );
 		bail!( "private details" )
 	} );
 	registry.add_describe( Limits { doc: 1 , call: 2 , batch: 3 , piece: 4 } );

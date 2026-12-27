@@ -19,7 +19,7 @@ use crate::connection::{ PLACE_SIZE , STRANGER_SIZE };
 use crate::encryption::Uuid;
 use crate::log;
 use crate::room::{ Held , HeldBytes , Seat , Share };
-use crate::wire::{ Came , Dispatcher , Envelope , Failure , Sent , Site };
+use crate::wire::{ Came , Cookie , Dispatcher , Envelope , Failure , Sent , Site };
 
 pub const PATH: &str = "/_host/api";
 /// The same key as in the body of a request.
@@ -72,7 +72,7 @@ impl Server {
 		let envelope = dispatch( &self.dispatcher , sent , () ).await;
 		let set_cookie = envelope.set_cookie.clone();
 		let mut response = send( envelope );
-		self.give_cookie( &mut response , set_cookie.as_deref() );
+		self.give_cookie( &mut response , set_cookie.as_ref() );
 		response
 	}
 
@@ -88,9 +88,9 @@ impl Server {
 		} )
 	}
 
-	pub( super ) fn give_cookie( &self , response: &mut Response , value: Option<&str> ) {
-		if let Some( value ) = value {
-			let value = HeaderValue::from_str( &write_cookie( self.settings.https , value ) );
+	pub( super ) fn give_cookie( &self , response: &mut Response , cookie: Option<&Cookie> ) {
+		if let Some( cookie ) = cookie {
+			let value = HeaderValue::from_str( &write_cookie( self.settings.https , cookie ) );
 			response.headers_mut().insert( SET_COOKIE , value.expect( "a cookie is plain text" ) );
 		}
 	}
@@ -256,12 +256,16 @@ fn cookie_name( https: bool ) -> &'static str {
 }
 
 /// Writes the header that gives a browser its sign-in cookie, or removes it if there
-/// is no value.
-pub( super ) fn write_cookie( https: bool , value: &str ) -> String {
+/// is no value. One that does not stay goes when the browser is closed.
+pub( super ) fn write_cookie( https: bool , Cookie { value , stays }: &Cookie ) -> String {
 	let name = cookie_name( https );
 	let secure = if https { " Secure;" } else { "" };
-	let lasts = if value.is_empty() { 0 } else { COOKIE_LASTS };
-	format!( "{name}={value}; Path=/;{secure} HttpOnly; SameSite=Lax; Max-Age={lasts}" )
+	let lasts = match ( value.is_empty() , stays ) {
+		( true , _ ) => "; Max-Age=0".to_owned() ,
+		( false , true ) => format!( "; Max-Age={COOKIE_LASTS}" ) ,
+		( false , false ) => String::new() ,
+	};
+	format!( "{name}={value}; Path=/;{secure} HttpOnly; SameSite=Lax{lasts}" )
 }
 
 /// Makes a body that holds its memory until it is sent.

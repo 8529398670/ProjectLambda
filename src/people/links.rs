@@ -288,7 +288,7 @@ impl People {
 				] )
 			} );
 			if restores.is_some() {
-				end_all_of( tx , id )?;
+				end_all_of( tx , id , Way::Removed )?;
 				forget_ways( tx , id )?;
 			}
 			let by_help = found.helper.is_some()

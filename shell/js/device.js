@@ -2,12 +2,19 @@
 // signs in and saved where only this address can use them. No script can read a
 // private one, not even this one.
 const Device = {
+	// Whether other people use this browser, as it said when it was read last. Then nothing is kept.
+	isShared: false,
+
+	// What the person ticked when they signed in. A browser that signs in again is what it was before.
+	wantsShared: null,
+
 	// make prepares keys for a new session, and gives what the host is told. It saves
 	// them first, so a browser that cannot do that does not use up a link.
 	async make() {
 		const { box , sign , saved } = await Crypt.newDevice();
-		await this.change( ( store ) => store.put( saved , "next" ) );
-		return { box: Crypt.base64( box ) , sign: Crypt.base64( sign ) , name: this.name() };
+		const shared = this.wantsShared ?? this.isShared;
+		await this.change( ( store ) => store.put( { ...saved , ...shared && { shared } } , "next" ) );
+		return { box: Crypt.base64( box ) , sign: Crypt.base64( sign ) , name: this.name() , ...shared && { shared } };
 	},
 
 	// keep makes the prepared keys the ones of this browser. A host is unproved until its
@@ -126,6 +133,7 @@ const Device = {
 	async read( name = "current" ) {
 		let found;
 		await this.change( ( store ) => { found = store.get( name ); } );
+		if ( name === "current" ) this.isShared = found.result?.shared === true;
 		return found.result;
 	},
 

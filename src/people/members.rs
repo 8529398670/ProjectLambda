@@ -361,7 +361,7 @@ impl People {
 			if !devices_of( tx , person )?.iter().any( |( one , _ )| *one == id ) {
 				return Err( Failure::not_found( "This device is not signed in any more." ).into() );
 			}
-			end_session( tx , id , Way::PutOut )
+			end_session( tx , id , Way::Removed )
 		} )?;
 		self.end_page_keys()
 	}

@@ -19,6 +19,8 @@ use anyhow::{ Result , bail };
 
 pub( crate ) use self::code::look;
 use self::code::shared_name;
+pub( crate ) use self::html::{ Tag , tags };
+pub( crate ) use self::script::Script;
 use crate::encryption::Uuid;
 use crate::pieces::read::MOST_PAGES;
 use crate::pieces::{

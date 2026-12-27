@@ -25,7 +25,8 @@ use crate::json::Json;
 use crate::log;
 use crate::room::{ Held , HeldBytes , Part , Seat , Share };
 use crate::wire::{
-	Beside , Came , Dispatcher , Envelope , Failure , Follows , Input , Sent , SignedIn , Site , not_read ,
+	Beside , Came , Cookie , Dispatcher , Envelope , Failure , Follows , Input , Sent , SignedIn , Site ,
+	not_read ,
 };
 use memory::{ Memory , State };
 
@@ -80,7 +81,7 @@ pub enum Answer {
 	Sealed {
 		body: Vec<u8> ,
 		/// As in an [`Envelope`]. Only the browser can keep it, so it stays outside.
-		set_cookie: Option<String> ,
+		set_cookie: Option<Cookie> ,
 		/// The memory that the body takes.
 		held: Option<Held> ,
 		/// A piece of a file, sealed for the shell already.
@@ -287,6 +288,8 @@ impl Connections {
 			|opening| {
 				request_id = opening.request_id.unwrap_or( request_id );
 				let session = self.session_of( opening.signature.as_deref() , keys , &outside )?;
+				let is_removed = session.is_none()
+					&& self.is_removed( opening.signature.as_deref() , keys , &outside );
 				let others = opening.old.iter().filter( |old| old.connection != id );
 				let taken = others.map( |old| {
 					let taken = self.memory.close( old.connection , &old.numbers );
@@ -322,6 +325,8 @@ impl Connections {
 					( "answer" , first.unwrap_or( Json::Null ) ) ,
 				];
 				answer.extend( main.map( |main| ( "main" , main.into() ) ) );
+				// So that it wipes what it has.
+				answer.extend( is_removed.then( || ( "removed" , true.into() ) ) );
 				Ok( Json::object( answer ) )
 			} ,
 		);
@@ -361,6 +366,25 @@ impl Connections {
 			.check( &Statement::connection_open( &keys.hash ) , &signature )
 			.map_err( |_| Failure::bad_signature() )?;
 		Ok( Some( session ) )
+	}
+
+	/// Whether this is a browser that somebody removed. Only that one itself can find out.
+	fn is_removed(
+		&self ,
+		signature: Option<&str> ,
+		keys: &ConnectionKeys ,
+		outside: &Outside ,
+	) -> bool {
+		let Some( signature ) = signature.and_then( |text| URL_SAFE_NO_PAD.decode( text ).ok() ) else {
+			return false;
+		};
+		let found = self.dispatcher.callers().removed_device( &outside.cookie , &outside.site );
+		let device = found.unwrap_or_else( |error| {
+			log!( "[error] the removed device of a new connection: {error:#}" );
+			None
+		} );
+		let statement = Statement::connection_open( &keys.hash );
+		device.is_some_and( |device| device.check( &statement , &signature ).is_ok() )
 	}
 }
 

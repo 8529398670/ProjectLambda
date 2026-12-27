@@ -55,6 +55,15 @@ impl Follows {
 	}
 }
 
+/// What the browser is to keep as its cookie.
+#[ derive( Clone , Debug , Default , PartialEq , Eq ) ]
+pub struct Cookie {
+	/// Without one, the browser drops the cookie that it has.
+	pub value: String ,
+	/// Whether it stays when the browser is closed.
+	pub stays: bool ,
+}
+
 /// Every answer: a status, the request's ID, and either a result or an error.
 #[ derive( Debug ) ]
 pub struct Envelope {
@@ -62,7 +71,7 @@ pub struct Envelope {
 	pub outcome: Result<Json , Failure> ,
 	/// The browser's new sign-in cookie, or an empty text to remove the one it
 	/// has. It is not part of what is written.
-	pub set_cookie: Option<String> ,
+	pub set_cookie: Option<Cookie> ,
 	/// The memory that the result takes, until it is sent.
 	pub held: Option<Held> ,
 	pub beside: Option<Beside> ,

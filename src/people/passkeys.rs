@@ -17,7 +17,7 @@ use crate::encryption::{ PasskeyKey , Said , Uuid , hash_piece };
 use crate::json::Json;
 use crate::owner::{ self , read_id };
 use crate::store::{ PASSKEYS , Tx , WriteTx };
-use crate::wire::{ Call , Failure , Input };
+use crate::wire::{ Call , Cookie , Failure , Input };
 
 /// How many of these one person can have.
 const MOST: usize = 20;
@@ -181,7 +181,7 @@ impl People {
 		device: Device ,
 		by_help: bool ,
 		call: &Call ,
-	) -> Result<String> {
+	) -> Result<Cookie> {
 		if let Ok( old ) = call.signed_in() {
 			end_session( tx , old.session , Way::Leaves )?;
 		}

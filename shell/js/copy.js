@@ -27,6 +27,8 @@ class Copy {
 		this.isOff = false;
 		// After how many seconds without a change its docs delete themselves, if they do.
 		this.deleteAfter = null;
+		// Which writing of its docs in the browser this one goes on with.
+		this.epoch = undefined;
 		this.loading = null;
 		this.running = Promise.resolve();
 		this.waiting = null;
@@ -40,6 +42,7 @@ class Copy {
 			// It was a number once. Then everything comes again, once.
 			if ( typeof kept.head.position === "string" ) this.position = kept.head.position;
 			if ( kept.head.has_sealed ) this.hasSealed = true;
+			this.epoch = kept.head.epoch;
 			this.modeNumber = Math.max( this.modeNumber , kept.head.mode_number );
 			this.modeSure = Math.max( this.modeSure , kept.head.mode_sure ?? 0 );
 			for ( const item of kept.docs ) {
@@ -576,7 +579,7 @@ class Copy {
 		this.isWaiting = true;
 		this.saving = this.saving.then( async () => {
 			this.isWaiting = false;
-			const head = { position: this.position , mode_number: this.modeNumber , mode_sure: this.modeSure };
+			const head = { position: this.position , mode_number: this.modeNumber , mode_sure: this.modeSure , epoch: this.epoch };
 			const docs = [ ...this.docs.values() ];
 			if ( this.isOff ) {
 				// Which revisions there were still says when the host gives an older one.
@@ -584,7 +587,10 @@ class Copy {
 				await Store.write( this.place , { ...head , position: "" , has_sealed: this.hasSealed } , left );
 				return;
 			}
-			if ( await Store.write( this.place , head , docs ) ) for ( const doc of docs ) doc.isKept = true;
+			const written = await Store.write( this.place , head , docs );
+			if ( !written ) return;
+			this.epoch = written.epoch;
+			for ( const doc of docs ) doc.isKept = true;
 		} );
 	}
 }

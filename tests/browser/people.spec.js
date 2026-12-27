@@ -218,7 +218,7 @@ test( "somebody is helped to sign in, and then removed" , async ( { owner , brow
 		await sure( body( owner ) , "Remove from this instance" );
 		await expect( said( owner ) ).toContainText( "1 docs wait" );
 		await page.goto( host.address );
-		await expect( page.locator( "#screen-signed-out" ) ).toBeVisible();
+		await expect( page.locator( "#screen-removed" ) ).toBeVisible();
 		await owner.goto( `${host.address}/_host/attention` );
 		await body( owner ).locator( ".shell-row" , { hasText: "Mo was removed" } ).getByRole( "button" , { name: "Open" } ).click();
 		const left = card( owner , "What removed people left" );

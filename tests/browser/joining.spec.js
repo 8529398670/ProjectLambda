@@ -57,7 +57,7 @@ test( "an invite gives a person of their own with keys, and the owner's browser 
 			await page.evaluate( () => Devices.end( { others: true } ) );
 			expect( await isOpen( page ) ).not.toBe( secret );
 			await device.goto( host.address );
-			await expect( device.locator( "#screen-signed-out" ) ).toBeVisible();
+			await expect( device.locator( "#screen-removed" ) ).toBeVisible();
 		} );
 		expect( await read( await openApp( page , host ) , "of-alex" ) ).toBe( "Alex" );
 	} );
@@ -203,7 +203,7 @@ test( "a link of the owner opens everything again, and all old devices are out" 
 		for ( const id of [ "one" , "two" ] ) expect( await read( again , `jo-${id}` ) ).toBe( id );
 		expect( await save( again , "jo-three" , "three" ) ).toBe( "jo-three" );
 		await old.goto( host.address );
-		await expect( old.locator( "#screen-signed-out" ) ).toBeVisible();
+		await expect( old.locator( "#screen-removed" ) ).toBeVisible();
 		await another( browser , async ( late ) => {
 			await late.goto( made );
 			await expect( late.locator( "#screen-signed-out" ) ).toBeVisible();

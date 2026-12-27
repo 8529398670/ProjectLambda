@@ -114,6 +114,7 @@ fn files() -> Files {
 	let page = format!( "<!doctype html>{}" , "shell ".repeat( 200 ) );
 	Files::read( &[
 		( "shell/index.html" , page.as_bytes() ) ,
+		( "shell/worker.js" , b"const VERSION = \"\";\nconst PAGES = [];\n" ) ,
 		( "shell/js/a.js" , "let a = 1;".repeat( 200 ).as_bytes() ) ,
 		( "lib/host.css" , b"@import url(\"vendor/b.css\");\na{}\n" ) ,
 		( "lib/vendor/b.css" , b"b{src:url(\"fonts/b.woff2?1f\")}" ) ,
@@ -195,6 +196,10 @@ impl Callers for TestCallers {
 
 	fn device_of( &self , session: Uuid ) -> anyhow::Result<Option<SignPublicKey>> {
 		self.people.device_of( session )
+	}
+
+	fn removed_device( &self , cookie: &str , site: &Site ) -> anyhow::Result<Option<SignPublicKey>> {
+		self.people.removed_device( cookie , site )
 	}
 
 	fn is_set_up( &self ) -> bool {

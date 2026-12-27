@@ -40,6 +40,9 @@ const Connection = {
 	// that is worth something elsewhere.
 	UNPROVED: [ "session.me" , "session.ways" , "holders.sign_in" , "passkeys.sign_in" , "passwords.sign_in" ],
 
+	// Whether that was done already.
+	hasLooked: false,
+
 	// expect says which host a link is for.
 	expect( fingerprint ) {
 		this.wanted = fingerprint;
@@ -81,7 +84,10 @@ const Connection = {
 				this.settle( attempt );
 				attempt = this.attempt( connection );
 				const answer = await this.exchange( attempt , bytes , beside );
-				if ( answer ) return answer;
+				if ( answer ) {
+					this.lookWhy( connection , answer );
+					return answer;
+				}
 				this.end( connection );
 			}
 			return this.unreachable();
@@ -91,6 +97,15 @@ const Connection = {
 		} finally {
 			this.settle( attempt );
 		}
+	},
+
+	// lookWhy finds out why nobody is signed in any more. Only a new connection says whether
+	// somebody removed this browser.
+	lookWhy( connection , { error } ) {
+		if ( this.hasLooked || !connection.isSigned || error?.code !== "not_signed_in" || error.source !== "host" ) return;
+		this.hasLooked = true;
+		this.end( connection );
+		this.ready( null ).catch( ( error ) => console.warn( error ) );
 	},
 
 	unreachable( status = 0 , more = {} ) {
@@ -314,8 +329,12 @@ const Connection = {
 				continue;
 			}
 			this.hear( ended , envelope.result );
+			// Nobody waits for that. Whatever is asked for finds nobody signed in.
+			// Only the host that this browser knows can say it, because everything here goes then.
+			if ( envelope.result.removed && signature && connection.trusted ) Removed.begin();
 			if ( rides ) rider.answer = this.parse( Crypt.utf8( envelope.result.answer ) ) ?? this.unreachable();
 			connection.callSize = envelope.result.call_size;
+			connection.isSigned = Boolean( signature );
 			connection.main = envelope.result.main ?? "";
 			this.current = connection;
 			return connection;
@@ -363,6 +382,7 @@ const Connection = {
 			next: 1,
 			pending: new Set(),
 			callSize: 0,
+			isSigned: false,
 			// The host's own address, if this is the one of an app.
 			main: "",
 			// Which of its messages the host had taken, once a later connection knows.

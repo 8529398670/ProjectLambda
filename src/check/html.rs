@@ -20,6 +20,8 @@ pub struct Attribute {
 	pub name: String ,
 	pub value: String ,
 	pub at: usize ,
+	/// Right after its value.
+	pub end: usize ,
 }
 
 impl Tag {
@@ -107,7 +109,7 @@ fn attributes( text: &str , mut at: usize , found: &mut Vec<Attribute> ) -> usiz
 			};
 			value = raw.replace( "&amp;" , "&" );
 		}
-		found.push( Attribute { name , value , at: start } );
+		found.push( Attribute { name , value , at: start , end: at } );
 	}
 }
 

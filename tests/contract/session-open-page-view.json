@@ -32,6 +32,7 @@
       "view": "/card/k7",
       "files": "*",
       "piece": "*",
+      "version": "*",
       "key": "*",
       "key_ends": "*",
       "look": "*",
@@ -42,7 +43,7 @@
         "title": "Start"
       },
       "collections": "*",
-      "offline": { "mode": "edit", "max_size": 500000000 },
+      "offline": { "mode": "edit", "max_size": 500000000, "keep_for": 604800 },
       "repo": "test",
       "lambdas": "*",
       "me": {

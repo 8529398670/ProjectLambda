@@ -62,7 +62,7 @@ pub( crate ) fn end_all_of( tx: &WriteTx , links: &[ Uuid ] , sessions: &[ Uuid 
 		tx.delete( LINKS , link.as_bytes() )?;
 	}
 	for session in sessions {
-		end_session( tx , *session , Way::PutOut )?;
+		end_session( tx , *session , Way::Removed )?;
 	}
 	Ok( () )
 }

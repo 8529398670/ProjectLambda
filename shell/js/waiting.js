@@ -98,18 +98,18 @@ const Waiting = {
 
 	// takes says whether the changes of a collection can wait here.
 	takes( page , collection ) {
-		return !page.link && !page.isApart && collection.offline === "edit" && collection.access === "write";
+		return !page.link && !page.isApart && !Device.isShared && collection.offline === "edit" && collection.access === "write";
 	},
 
 	// keeps says whether the docs of a collection can be looked at without the host.
 	keeps( page , collection ) {
-		return !page.link && !page.isApart && [ "edit" , "read" ].includes( collection.offline );
+		return !page.link && !page.isApart && !Device.isShared && [ "edit" , "read" ].includes( collection.offline );
 	},
 
 	// refuse gives an envelope for what needs the host, while it is away. While it is updated, the
 	// library tries again by itself.
 	refuse( verb ) {
-		const isHere = verb.startsWith( "docs." ) || verb.startsWith( "page." ) || [ "files.put" , "lambdas.follow" , "lambdas.start" ].includes( verb );
+		const isHere = verb.startsWith( "docs." ) || verb.startsWith( "page." ) || [ "files.put" , "files.get" , "files.list" , "lambdas.follow" , "lambdas.start" ].includes( verb );
 		if ( !Away.isAway || Away.isUpdating || isHere ) return null;
 		const { status , code , message , source } = this.offline();
 		return Transport.failed( status , code , message , { source } );
@@ -409,6 +409,7 @@ const Waiting = {
 
 	async startLater( page , { input , ...act } ) {
 		const { later , docs , ...rest } = input;
+		if ( Device.isShared ) throw Docs.failure( 409 , "cannot_wait" , "A shared computer keeps no calls for later." );
 		const lambda = page.lambdas.find( ( { name } ) => name === rest.lambda || name === `${page.repo}/${rest.lambda}` );
 		if ( !lambda ) throw Docs.failure( 403 , "not_listed" , `This page or lambda does not list ${rest.lambda}.` );
 		const parts = Fields.list( { docs: docs ?? [] } , "docs" ).map( ( part ) => Docs.readPart( page , lambda , part ) );
@@ -1139,18 +1140,20 @@ const Waiting = {
 		await this.change( ( store ) => store.delete( once ) ).catch( ( error ) => console.warn( error ) );
 	},
 
-	// load reads what is written down, also by other tabs. What somebody else left stays closed.
-	async load() {
+	// load reads what is written down, also by other tabs. What somebody else left stays closed,
+	// and it gives how many those are. With `takesSending` it takes what a tab is sending too.
+	async load( takesSending = false ) {
 		let found;
 		const before = new Set( this.entries.keys() );
 		try { await this.change( ( store ) => { found = store.getAll(); } ); } catch ( error ) {
 			// What is in this tab is still sent.
 			console.warn( error );
-			return;
+			return 0;
 		}
 		const alive = new Set( ( await navigator.locks.query() ).held.map( ( { name } ) => name ) );
 		const entries = new Map();
 		const there = new Set();
+		let closed = 0;
 		for ( const row of found.result ) {
 			there.add( row.once );
 			let entry;
@@ -1159,12 +1162,13 @@ const Waiting = {
 				entry = Fields.read( new TextDecoder().decode( await Crypt.openHere( lock , row.once , row.sealed ) ) );
 			} catch ( error ) {
 				console.debug( error );
+				closed++;
 				continue;
 			}
 			Object.assign( entry , { size: row.sealed.length , isKept: true } );
 			// The tab that was sending it is gone, and nobody knows how far it came.
 			if ( entry.state === "sending" ) {
-				if ( entry.tab === this.tab || alive.has( `${this.NAME} ${entry.tab}` ) ) continue;
+				if ( !takesSending && ( entry.tab === this.tab || alive.has( `${this.NAME} ${entry.tab}` ) ) ) continue;
 				Object.assign( entry , { state: "waiting" , wasSent: true , sentAt: Date.parse( entry.at ) } );
 			}
 			this.last = Math.max( this.last , entry.order );
@@ -1180,6 +1184,7 @@ const Waiting = {
 		}
 		for ( const [ once , entry ] of entries ) if ( !this.entries.has( once ) && !before.has( once ) ) now.set( once , entry );
 		this.entries = now;
+		return closed;
 	},
 
 	// isAtRisk says whether something is in this tab only, and goes when it closes.

@@ -699,6 +699,16 @@ pass:
   account: My account
   only_links: Only a sign-in link for this app works here. Everything else works at the main address.
 
+shared_computer:
+  label: Other people use this computer
+  help: Nothing is kept here then, and you are signed out when the browser is closed.
+
+removed:
+  heading: This browser was signed out
+  body: Somebody removed this browser or your account. Everything that was kept here is deleted.
+  wrote: What you wrote here that was not saved yet
+  closed: "Changes that waited here, could not be opened and are gone: {count}"
+
 nothing:
   heading: Nothing here
   body: There is nothing at this address, or you cannot open it.
@@ -1185,10 +1195,12 @@ usage:
 waiting:
   heading: Waiting for the host
   away: The host cannot be reached. What you change is kept here until it is back.
+  away_since: "The host cannot be reached. This is from {time}. What you change is kept here until it is back."
   count: "The host cannot be reached. Changes that wait: {count}"
   asks: "Changes that need an answer: {count}"
   help: These changes are not saved yet, or need an answer.
   help_away: These changes are kept in this browser. They are sent by themselves once the host can be reached.
+  home_screen: Safari can delete what is kept here after a week without use. Add this page to the Home Screen, and it stays.
   empty: Everything is saved.
   drop: Leave it out
   drop_heading: Leave this change out?
@@ -1233,6 +1245,7 @@ errors:
   settings_changed: These settings were changed somewhere else. Open them again to see how they are now. What you typed is still in the form.
   changed: Your devices were changed somewhere else at the same moment. Try again.
   offline: The host cannot be reached. Check your connection and try again.
+  not_kept: The host cannot be reached, and this page is not kept in this browser. It opens once there is a connection.
   other_host: This is not the host that this browser knows, so nothing private was sent to it. Ask the owner for a new sign-in link.
   host_moved: The host has another key than this passkey or recovery key knows. If you gave it a new secret.key, sign in with a link from host owner-link first, and then use this.
   owner_wrong: The host's list of your devices is not right, so this device does not trust it. Someone may have changed the host.

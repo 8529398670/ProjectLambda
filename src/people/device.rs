@@ -18,6 +18,9 @@ pub( super ) struct Device {
 	sign: String ,
 	/// Such as "Safari on iPhone".
 	name: String ,
+	/// Whether other people use the same browser.
+	#[ serde( default ) ]
+	shared: bool ,
 }
 
 impl Device {
@@ -36,7 +39,8 @@ impl Device {
 		let name = names::clean( device.text( "name" )? ).ok_or_else( || {
 			Failure::bad_input( "device" , "The name of this browser is not good." )
 		} )?;
-		Ok( Some( Self { seal: seal.to_owned() , sign: sign.to_owned() , name } ) )
+		let shared = device.flag( "shared" )?;
+		Ok( Some( Self { seal: seal.to_owned() , sign: sign.to_owned() , name , shared } ) )
 	}
 
 	/// Whether these are its public keys.
@@ -47,6 +51,16 @@ impl Device {
 	/// Whether this is its public key for signatures, in base64url.
 	pub fn signs_with( &self , sign: &str ) -> bool {
 		self.sign == sign
+	}
+
+	pub fn is_shared( &self ) -> bool {
+		self.shared
+	}
+
+	/// The same one, which is also shared if `is_shared` says so.
+	#[ must_use ]
+	pub fn shared_too( self , is_shared: bool ) -> Self {
+		Self { shared: self.shared || is_shared , ..self }
 	}
 
 	pub fn name( &self ) -> &str {

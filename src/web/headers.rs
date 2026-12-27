@@ -12,6 +12,8 @@ pub enum PathKind<'a> {
 	ShellPage ,
 	ShellFile ,
 	Library ,
+	/// The script that opens the shell without the host.
+	Worker ,
 	/// With the start of its address, up to and including the / after its secret.
 	PageFile( &'a str ) ,
 	/// The API, the sealed connection, the health check, and everything unknown under /_host/.
@@ -25,9 +27,10 @@ pub const LIBRARY_PREFIX: &str = "/_host/lib/";
 /// never changes.
 const FONTS_PREFIX: &str = "/_host/lib/vendor/fonts/";
 const FILES_PREFIX: &str = "/_host/files/";
+pub const WORKER_PATH: &str = "/_host/worker.js";
 
 /// The shell's own addresses under /_host/.
-const SHELL_PAGES: [ &str; 18 ] = [
+pub const SHELL_PAGES: [ &str; 18 ] = [
 	"/_host/sign-in" ,
 	"/_host/join" ,
 	"/_host/pass" ,
@@ -60,6 +63,8 @@ pub fn kind_of<'a>( path: &'a str , site: &Site ) -> PathKind<'a> {
 		PathKind::ShellFile
 	} else if path.starts_with( LIBRARY_PREFIX ) {
 		PathKind::Library
+	} else if path == WORKER_PATH {
+		PathKind::Worker
 	} else {
 		page_files( path ).map_or( PathKind::Other , PathKind::PageFile )
 	}
@@ -104,6 +109,11 @@ pub fn set_headers( headers: &mut HeaderMap , path: &str , site: &Site , https: 
 		PathKind::PageFile( files ) => {
 			set( "content-security-policy" , &page_policy( address , files , hosts ) );
 		}
+		PathKind::Worker => {
+			// It asks the host for the files that it keeps, and nobody else for anything.
+			set( "content-security-policy" , "default-src 'none'; connect-src 'self'" );
+			set( "service-worker-allowed" , "/" );
+		}
 		// None of these is a page. If one is opened as if it were, it can do nothing.
 		_ => set( "content-security-policy" , "default-src 'none'; frame-ancestors 'none'" ) ,
 	}
@@ -133,7 +143,7 @@ pub fn set_headers( headers: &mut HeaderMap , path: &str , site: &Site , https: 
 	}
 }
 
-fn shell_policy( address: &str ) -> String {
+pub( super ) fn shell_policy( address: &str ) -> String {
 	[
 		"default-src 'none'" ,
 		// libsodium is WebAssembly. This allows that and no eval.

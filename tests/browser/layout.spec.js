@@ -63,7 +63,11 @@ for ( const [ name , { touch , ...viewport } ] of Object.entries( SIZES ) ) {
 			await owner.goto( "/nothing-here" );
 			await owner.locator( "#screen-nothing" ).waitFor();
 			// The host of the tests is set up already, so these two are only shown.
-			for ( const screen of [ "setup" , "not-set-up" , "sign-in" ] ) {
+			await owner.evaluate( ( text ) => {
+				document.getElementById( "removed-wrote" ).hidden = false;
+				document.getElementById( "removed-text" ).value = text;
+			} , LONG );
+			for ( const screen of [ "setup" , "not-set-up" , "sign-in" , "removed" ] ) {
 				await owner.evaluate( ( screen ) => {
 					for ( const section of document.querySelectorAll( "#main > section" ) ) section.hidden = section.id !== `screen-${screen}`;
 				} , screen );

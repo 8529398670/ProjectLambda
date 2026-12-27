@@ -14,8 +14,8 @@ use crate::encryption::{ SecretHash , Uuid , csrf_token };
 use crate::json::Json;
 use crate::keys::{ Credential , HOST_SCOPE };
 use crate::owner;
-use crate::store::{ APP_KEYS , PEOPLE , SESSIONS , Tx , WriteTx };
-use crate::wire::{ Call , Failure , Input , SignedIn , Site };
+use crate::store::{ APP_KEYS , PEOPLE , REMOVED_DEVICES , SESSIONS , Tx , WriteTx };
+use crate::wire::{ Call , Cookie , Failure , Input , SignedIn , Site };
 
 /// One browser that is signed in. It has no end of its own.
 #[ derive( Clone , Debug , Serialize , Deserialize ) ]
@@ -81,6 +81,11 @@ impl Session {
 		self.device.as_ref().map_or( &self.browser , |device| device.name() )
 	}
 
+	/// Whether other people use the same browser, so that nothing may stay in it.
+	pub fn is_shared( &self ) -> bool {
+		self.device.as_ref().is_some_and( Device::is_shared )
+	}
+
 	/// Whether it was made from another one for the address of an app.
 	fn is_inside( &self , session: Uuid , app: Option<Uuid> ) -> bool {
 		let own = self.site.as_ref().and_then( |site| site.app );
@@ -125,7 +130,23 @@ pub( super ) enum Way {
 	Leaves ,
 	/// Somebody else does it, so the browser may keep what it has seen.
 	PutOut ,
+	/// The same, and nobody trusts that browser any more. It hears of that when it comes again,
+	/// and wipes what it has.
+	Removed ,
 }
+
+/// A browser that somebody removed, so that it can be told.
+#[ derive( Debug , Serialize , Deserialize ) ]
+pub( super ) struct Removed {
+	pub hash: SecretHash ,
+	/// As in [`Session`].
+	pub site: Option<Site> ,
+	pub device: Device ,
+	at: Timestamp ,
+}
+
+/// How long that is kept. No browser has its cookie for longer.
+const REMOVED_LASTS: SignedDuration = SignedDuration::from_hours( 400 * 24 );
 
 /// Which devices of a person end.
 #[ derive( Clone , Copy , Debug ) ]
@@ -168,7 +189,7 @@ pub( super ) fn read_help_in( tx: &WriteTx , id: Uuid , now: Timestamp ) -> Resu
 
 impl People {
 	/// Gives the session and its cookie.
-	pub( super ) fn new_session( &self , tx: &WriteTx , entry: Entry<'_> ) -> Result<( Uuid , String )> {
+	pub( super ) fn new_session( &self , tx: &WriteTx , entry: Entry<'_> ) -> Result<( Uuid , Cookie )> {
 		self.new_session_as( tx , Uuid::random() , entry )
 	}
 
@@ -178,9 +199,14 @@ impl People {
 		tx: &WriteTx ,
 		id: Uuid ,
 		entry: Entry<'_> ,
-	) -> Result<( Uuid , String )> {
+	) -> Result<( Uuid , Cookie )> {
 		let Entry { person , browser , site , device , holder , parent , last , by_help } = entry;
 		let by_help = by_help || parent.map_or( Ok( false ) , |parent| is_by_help( tx , parent ) )?;
+		// What goes on from a shared computer is on the same one.
+		let from =
+			parent.map( |parent| tx.get::<Session>( SESSIONS , parent.as_bytes() ) ).transpose()?;
+		let is_shared = from.flatten().is_some_and( |from| from.is_shared() );
+		let device = device.map( |device| device.shared_too( is_shared ) );
 		let credential = Credential::with_id( HOST_SCOPE , id );
 		let now = ( self.now )();
 		let session = Session {
@@ -201,7 +227,8 @@ impl People {
 		tx.put( SESSIONS , credential.id.as_bytes() , &session )?;
 		let about = session.site.as_ref().map_or( "" , |site| &site.address );
 		activity::note( tx , now , session.by() , "signed_in" , about )?;
-		Ok( ( credential.id , credential.reveal() ) )
+		let cookie = Cookie { value: credential.reveal() , stays: !session.is_shared() };
+		Ok( ( credential.id , cookie ) )
 	}
 
 	/// The accounts that a session used last: first the one in an app, then the one in any.
@@ -337,17 +364,17 @@ impl People {
 		}
 		let sends = self.database.update( |tx| {
 			// Read again, because it may have ended in between.
-			let Some( mut session ) = self.old_session( tx , id )? else { return Ok( false ) };
+			let Some( mut session ) = self.old_session( tx , id )? else { return Ok( None ) };
 			session.used = ( self.now )();
 			let sends = session.used.duration_since( session.sent ) >= RENEW_AFTER;
 			if sends {
 				session.sent = session.used;
 			}
 			tx.put( SESSIONS , id.as_bytes() , &session )?;
-			Ok( sends )
+			Ok( sends.then( || Cookie { value: call.cookie.clone() , stays: !session.is_shared() } ) )
 		} )?;
-		if sends {
-			call.set_cookie = Some( call.cookie.clone() );
+		if sends.is_some() {
+			call.set_cookie = sends;
 		}
 		Ok( () )
 	}
@@ -356,7 +383,7 @@ impl People {
 		let id = call.signed_in()?.session;
 		self.database.update( |tx| end_session( tx , id , Way::Leaves ) )?;
 		self.end_page_keys()?;
-		call.set_cookie = Some( String::new() );
+		call.set_cookie = Some( Cookie::default() );
 		Ok( Json::Null )
 	}
 
@@ -403,7 +430,7 @@ impl People {
 					Ends::Others => id != signed_in.session ,
 				};
 				if is_meant {
-					end_session( tx , id , Way::PutOut )?;
+					end_session( tx , id , Way::Removed )?;
 					found = true;
 				}
 			}
@@ -538,6 +565,19 @@ pub( super ) fn still_signed_in( tx: &Tx , session: Uuid ) -> Result<()> {
 	Ok( found.map( |_| () ).ok_or_else( Failure::not_signed_in )? )
 }
 
+/// Notes that somebody removed a browser. One without keys has nothing that it could wipe.
+fn note_removed( tx: &WriteTx , id: Uuid , session: &Session ) -> Result<()> {
+	let Some( device ) = session.device.clone() else { return Ok( () ) };
+	let at = Timestamp::now();
+	for ( place , old ) in tx.all::<Removed>( REMOVED_DEVICES )? {
+		if at.duration_since( old.at ) > REMOVED_LASTS {
+			tx.delete( REMOVED_DEVICES , &place )?;
+		}
+	}
+	let ( hash , site ) = ( session.hash.clone() , session.site.clone() );
+	tx.put( REMOVED_DEVICES , id.as_bytes() , &Removed { hash , site , device , at } )
+}
+
 /// Ends a session, with everything that came from it: the sessions made from it, the app
 /// keys it had, and the links it made that nobody has used.
 pub( super ) fn end_session( tx: &WriteTx , id: Uuid , way: Way ) -> Result<()> {
@@ -545,9 +585,12 @@ pub( super ) fn end_session( tx: &WriteTx , id: Uuid , way: Way ) -> Result<()> 
 	let mut ending = vec![ id ];
 	while let Some( id ) = ending.pop() {
 		let session: Option<Session> = tx.get( SESSIONS , id.as_bytes() )?;
-		if way == Way::PutOut
+		if way != Way::Leaves
 			&& let Some( session ) = session
 		{
+			if way == Way::Removed {
+				note_removed( tx , id , &session )?;
+			}
 			let mut person = read_person( tx , session.person )?;
 			person.put_out = owner::key_number( tx , person.whose( session.person ) )?;
 			tx.put( PEOPLE , session.person.as_bytes() , &person )?;

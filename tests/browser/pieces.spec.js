@@ -410,7 +410,7 @@ test.describe( "with the keyboard alone" , () => {
 		await page.keyboard.press( "Enter" );
 		await expect( rows ).toHaveCount( before - 1 );
 		await other.reload();
-		await expect( other.locator( "#screen-signed-out" ) ).toBeVisible();
+		await expect( other.locator( "#screen-removed" ) ).toBeVisible();
 		await context.close();
 		await second.close();
 	} );

@@ -12,6 +12,8 @@ const Owner = {
 	// null if they may have changed since.
 	found: null,
 	opening: null,
+	// Whether it was opened without the host, so that the rest has to be done when it is back.
+	isOld: false,
 
 	// How often a change starts over because another device was faster.
 	TRIES: 10,
@@ -29,11 +31,18 @@ const Owner = {
 		return this.opening;
 	},
 
+	// again does what waited for the host.
+	async again() {
+		this.isOld = false;
+		this.opening = null;
+		await this.open();
+	},
+
 	async openHere() {
 		const saved = await Device.read();
 		// It has never been on a list, so there is nothing to open.
 		if ( !saved?.list ) return;
-		const found = await this.read( saved.list.number );
+		const found = await this.read( saved.list.number , true );
 		await this.believe( async () => {
 			const version = await this.follow( found.versions , saved.list );
 			await Device.remember( version );
@@ -42,6 +51,10 @@ const Owner = {
 			this.accept( version , await this.unwrap( version , pair , found.holder ) );
 			this.found = found;
 		} );
+		if ( Away.isAway || Kept.isClosed ) {
+			this.isOld = true;
+			return;
+		}
 		// Someone ended a device or a browser at an app's address, maybe with one that cannot make new keys. If that does
 		// not work now, the next start tries again.
 		if ( this.isOpen && ( found.is_due || found.holders.some( ( { gone } ) => gone ) ) ) {
@@ -50,8 +63,20 @@ const Owner = {
 		if ( this.isOpen ) await OwnerKey.keepUp( this.found ?? await this.catchUp() ).catch( ( error ) => console.error( error ) );
 	},
 
-	read( from ) {
-		return Transport.send( "owner.read" , { from } );
+	// read asks for the lists from one that is known. With `canBeOld` the last answer is enough if
+	// the host is away and that list is in it.
+	async read( from , canBeOld = false ) {
+		const ask = () => Transport.send( "owner.read" , { from } );
+		if ( !from ) return ask();
+		if ( canBeOld ) {
+			return Kept.ask( "owner" , ask , ( kept ) => {
+				const at = kept.versions.findIndex( ( { text } ) => JSON.parse( text ).number === from );
+				return at === -1 ? null : { ...kept , versions: kept.versions.slice( at ) };
+			} );
+		}
+		const found = await ask();
+		Store.keep( "answers" , "owner" , found );
+		return found;
 	},
 
 	wrong() {
@@ -193,7 +218,10 @@ const Owner = {
 				continue;
 			}
 			this.accept( next.version , secret );
-			return Device.remember( next.version );
+			await Device.remember( next.version );
+			// What is kept has to go on from this list.
+			this.read( next.version.number ).catch( ( error ) => console.warn( error ) );
+			return;
 		}
 		throw this.changed();
 	},
@@ -335,11 +363,11 @@ const Owner = {
 
 	// catchUp reads what other devices did to the list. There may be a new secret, which
 	// this browser can open if it is still on the list.
-	async catchUp() {
+	async catchUp( canBeOld = false ) {
 		for ( ; ; ) {
 			const known = this.version;
 			if ( !known ) throw this.changed();
-			const found = await this.read( known.number );
+			const found = await this.read( known.number , canBeOld );
 			const next = await this.believe( () => this.next( found , known ) );
 			// Something else here got further in the meantime, so the answer is an old one.
 			if ( this.version !== known ) continue;
@@ -506,11 +534,19 @@ const Owner = {
 		} catch ( error ) {
 			if ( error.code !== "not_signed_in" ) throw error;
 		}
+		await this.wipe();
+	},
+
+	// wipe leaves nothing in this browser, and nothing that opens without the host. With
+	// `keepsWaiting`, what other people wrote here stays until they are back.
+	async wipe( keepsWaiting = false ) {
 		this.accept( null , null );
+		this.opening = null;
 		await Device.forget();
 		await Docs.forget();
-		await Waiting.forget();
+		if ( !keepsWaiting ) await Waiting.forget();
 		Switch.forget();
+		await SavedPages.forget();
 	},
 
 	async leave() {

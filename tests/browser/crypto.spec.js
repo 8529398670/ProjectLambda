@@ -174,7 +174,7 @@ const BROKEN = {
 
 for ( const [ name , change ] of Object.entries( BROKEN ) ) {
 	test( `everything stays closed with a library that ${name}` , async ( { page } ) => {
-		await page.route( "**/vendor/sodium.js" , async ( route ) => {
+		await page.route( "**/vendor/sodium.js*" , async ( route ) => {
 			if ( change === null ) return route.abort();
 			const answer = await route.fetch();
 			const body = `${await answer.text()}\n;sodium.ready = sodium.ready.then( () => { ${change} } );`;

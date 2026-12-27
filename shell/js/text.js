@@ -2,8 +2,13 @@
 const Text = {
 	all: {},
 
+	// addressOf gives where a JSON file is that belongs to this version of the shell.
+	addressOf( name ) {
+		return document.querySelector( "link[ rel = preload ]" ).href.replace( "/language." , `/${name}.` );
+	},
+
 	async load() {
-		const answer = await fetch( "/_host/shell/language.json" );
+		const answer = await fetch( this.addressOf( "language" ) );
 		if ( !answer.ok ) throw new Error( "no texts" );
 		this.all = await answer.json();
 		for ( const element of document.querySelectorAll( "[data-i18n]" ) ) {

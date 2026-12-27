@@ -67,6 +67,8 @@ test( "a host that does not tell the truth about files is noticed" , async ( { o
 		[ "other" , other ] , [ "info" , other ] , [ "key" , other ] , [ "whole" , other ],
 	] ) {
 		frame = await openTest( owner );
+		// A right piece that the browser kept would leave nothing to lie about.
+		await owner.evaluate( async () => { for ( const pieces of await Store.kinds( "pieces " ) ) await Store.clear( pieces ); } );
 		await lie( owner , kind , more );
 		expect( await code( get( frame , file.id ) ) , kind ).toBe( "bad_file" );
 	}
