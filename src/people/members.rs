@@ -51,7 +51,7 @@ impl Help {
 			( "by" , self.by.as_str().into() ) ,
 			( "at" , self.at.into() ) ,
 			( "what" , self.what.as_deref().unwrap_or( "link" ).into() ) ,
-		] )
+		])
 	}
 }
 
@@ -102,7 +102,7 @@ impl People {
 				self.member_to_change( tx , from.person , input )?;
 			change( tx , own , &mut account )?;
 			tx.put( ACCOUNTS , id.as_bytes() , &account )
-		} )
+		})
 	}
 
 	/// Gives somebody another role.
@@ -116,7 +116,7 @@ impl People {
 			role.as_str().clone_into( &mut account.role );
 			instance = Some( account.instance );
 			Ok( () )
-		} )?;
+		})?;
 		// Whoever is no admin any more can open fewer apps.
 		instance.map_or( Ok( () ) , |instance| self.end_lost( instance ) )?;
 		Ok( Json::Null )
@@ -148,7 +148,7 @@ impl People {
 				found.extend( role.map( |role| ( id , role ) ) );
 			}
 			Ok( found )
-		} )
+		})
 	}
 
 	/// Checks that the caller is at least this in an instance.
@@ -180,7 +180,7 @@ impl People {
 				items.push( Json::Object( self.show_member( tx , id , &account , from , own )? ) );
 			}
 			Ok( Json::object( [ ( "items" , Json::List( items ) ) , ( "role" , own.as_str().into() ) ] ) )
-		} )
+		})
 	}
 
 	fn show_member(
@@ -228,8 +228,8 @@ impl People {
 					( "id" , ( *id ).into() ) ,
 					( "name" , session.name().into() ) ,
 					( "used_at" , session.used().into() ) ,
-				] )
-			} );
+				])
+			});
 			let maker = match account.invited_by {
 				Some( by ) => any_account( tx , by )?.map( |by| by.name ) ,
 				None => None ,
@@ -245,7 +245,7 @@ impl People {
 							( "account" , Uuid::from_slice( &place )?.into() ) ,
 							( "instance" , instance.name().into() ) ,
 							( "role" , other.role.into() ) ,
-						] ) );
+						]));
 					}
 				}
 			}
@@ -263,7 +263,7 @@ impl People {
 			];
 			shown.extend( more.into_iter().map( |( name , value )| ( name.to_owned() , value ) ) );
 			Ok( ( account.instance , id , shown ) )
-		} )
+		})
 	}
 
 	/// Whether somebody may help another one to sign in. That gets into every instance where the
@@ -311,7 +311,7 @@ impl People {
 				helper: Some( from.person ) ,
 			};
 			self.write_link( tx , who , LINK_LASTS )
-		} )?;
+		})?;
 		Ok( link.1.into() )
 	}
 
@@ -349,7 +349,7 @@ impl People {
 			let mut person = read_person( tx , from.person )?;
 			person.helped.clear();
 			tx.put( PEOPLE , from.person.as_bytes() , &person )
-		} )
+		})
 	}
 
 	/// Signs out a device of somebody.
@@ -362,7 +362,7 @@ impl People {
 				return Err( Failure::not_found( "This device is not signed in any more." ).into() );
 			}
 			end_session( tx , id , Way::Removed )
-		} )?;
+		})?;
 		self.end_page_keys()
 	}
 
@@ -393,7 +393,7 @@ impl People {
 	pub( crate ) fn opened_by( &self , account: Uuid ) -> Result<Vec<( Uuid , Timestamp )>> {
 		let found = self.database.view( |tx| {
 			tx.list::<Timestamp>( LAST_OPENED , account.as_bytes() , None , usize::MAX )
-		} )?;
+		})?;
 		let read = |( place , at ): ( Vec<u8> , Timestamp )| {
 			let app = place.get( 16.. ).context( "the place of an app" )?;
 			Ok( ( Uuid::from_slice( app )? , at ) )

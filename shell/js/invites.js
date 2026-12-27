@@ -29,7 +29,7 @@ const Invites = {
 			details: [ ...this.details( invite ) , invite.state !== "open" && Text.get( `invites.is_${invite.state}` ) ],
 			// A full link of a group still lets those with a PIN back in.
 			...invite.may_change && ( [ "open" , "over" ].includes( invite.state ) || invite.state === "full" && invite.places ) && { open: () => Manage.enter( () => this.one( invite , place , own ) ) },
-		} );
+		});
 	},
 
 	days( value = "7" ) {
@@ -72,11 +72,11 @@ const Invites = {
 			const there = groups.filter( ( id ) => place.groups.some( ( one ) => one.id === id ) );
 			const more = { days: Number( days.value ) , instead: invite.id , groups: there , ...places ? { places: places - count } : name && { name } };
 			holder.replaceChildren( this.result( await Letting.invite( own.id , role , more ) , places ? "invites.link_group" : "invites.link_one" ) );
-		} );
+		});
 		const cancel = Devices.button( "invites.cancel" , async () => {
 			await Transport.send( "invites.cancel" , { id: invite.id } );
 			Manage.leave( Text.get( "invites.cancelled" ) );
-		} );
+		});
 		if ( invite.state !== "full" ) holder.append( InstanceList.form( "" , Text.get( "invites.set_end" ) , async () => {
 			await Transport.send( "invites.extend" , { id: invite.id , days: Number( days.value ) } );
 			Manage.leave( Text.get( "editor.saved" ) );
@@ -93,7 +93,7 @@ const Invites = {
 		const share = Boolean( navigator.share ) && Build.button( Text.get( "invites.share" ) , () => navigator.share( { url: link } ).catch( ( error ) => {
 			// Whoever closes the list of apps changed their mind.
 			if ( error.name !== "AbortError" ) throw error;
-		} ) );
+		}));
 		const canvas = Build.make( "canvas" , "shell-qr" );
 		canvas.setAttribute( "role" , "img" );
 		canvas.setAttribute( "aria-label" , Text.get( "invites.qr" ) );

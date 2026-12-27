@@ -93,7 +93,7 @@ const Imports = {
 		const remove = !work && ![ "opening" , "taking" ].includes( one.state ) && Build.buttons( Devices.button( "moving.forget" , async () => {
 			await Transport.send( "imports.remove" , { id } );
 			Manage.leave( "" );
-		} ) );
+		}));
 		box.replaceChildren( ...[ problem , ...shown , remove ].filter( Boolean ) );
 	},
 
@@ -113,8 +113,8 @@ const Imports = {
 			Screen.busy( button , async () => {
 				await Transport.send( "imports.open" , { id , passphrase: phrase.value } );
 				await again();
-			} );
-		} );
+			});
+		});
 		return Build.card( "" , form );
 	},
 
@@ -130,7 +130,7 @@ const Imports = {
 				...[ "new" , "same" , "waiting" , "clashes" ].map( ( name ) => one[ name ] > 0 && Text.get( `moving.count_${name}` , { count: one[ name ] } ) ),
 			],
 			problem: one.is_blocked ? Text.get( "moving.is_blocked" ) : one.closed > 0 && Text.get( "moving.count_closed" , { count: one.closed } ),
-		} ) ) , Text.get( "moving.no_docs" ) );
+		})) , Text.get( "moving.no_docs" ) );
 	},
 
 	// preview shows what would come in. Nothing is saved before the button.
@@ -170,7 +170,7 @@ const Imports = {
 			const select = Build.select( this.CHOICES.map( ( choice ) => [ choice , Text.get( `moving.keep_${choice}` ) ] ) , "here" );
 			chosen.set( name , select );
 			return Build.field( Text.get( "moving.clashes_in" , { name , count: clashes } ) , select );
-		} );
+		});
 		return { fields , of: ( name ) => chosen.get( name )?.value ?? "here" };
 	},
 
@@ -217,7 +217,7 @@ const Imports = {
 					const list = item.doc.list && await Placing.listFor( page , one.id , lists , personOf , item.doc.list.id );
 					await Arriving.save( page , here.name , { ...doc , list } , choiceOf( name ) , one.id , act );
 					tell();
-				} );
+				});
 				await Transport.send( "imports.done" , { id: one.id , collection , docs: items.map( ( { doc } ) => doc.uuid ) } );
 				after = items.at( -1 ).doc.uuid;
 			}
@@ -303,7 +303,7 @@ const Readable = {
 				const list = doc.list && await Placing.listFor( page , about.id , lists , people.of , doc.list );
 				await Arriving.save( page , name , { ...doc , list , files: doc.files.map( ( file ) => this.file( file , files ) ) , ...is } , choices.of( name ) , about.id , act );
 				said.textContent = Text.get( "moving.progress" , { done: ++done , all: wanted.length } );
-			} );
+			});
 			Manage.leave( Text.get( "moving.done" ) );
 		} , "btn-primary" );
 		return [ Imports.collections( found ) , said , ...choices.fields , ...people.fields , Build.buttons( take ) ];

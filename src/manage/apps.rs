@@ -36,8 +36,8 @@ impl Manage {
 				( "text" , app.text.into() ) ,
 				( "problem" , app.problem.into() ) ,
 				( "has_before" , app.has_before.into() ) ,
-			] )
-		} );
+			])
+		});
 		let pieces = self.apps().pieces().all();
 		let names = |kind| {
 			let own = pieces.iter().filter( |piece| piece.kind == kind );
@@ -55,7 +55,7 @@ impl Manage {
 			( "pages" , names( PieceKind::Page ) ) ,
 			( "lambdas" , names( PieceKind::Lambda ) ) ,
 			( "instances" , Json::List( instances.collect() ) ) ,
-		] ) )
+		]))
 	}
 
 	/// Says what a text and the changes of a form are together, and saves nothing.

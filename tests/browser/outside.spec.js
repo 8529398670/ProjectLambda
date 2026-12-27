@@ -16,7 +16,7 @@ const tryAll = ( frame , site ) => frame.evaluate( async ( site ) => {
 		element.onload = () => resolve( "loaded" );
 		element.onerror = () => resolve( "failed" );
 		document.head.append( element );
-	} );
+	});
 	const got = {
 		picture: await loads( "img" , { src: site + "/picture" } ),
 		style: await loads( "link" , { rel: "stylesheet" , href: site + "/style" } ),
@@ -35,7 +35,7 @@ test( "a page loads everything but scripts from the sites it lists" , async ( { 
 		asked.push( route.request().url() );
 		const [ contentType , body ] = KINDS[ new URL( route.request().url() ).pathname.slice( 1 ) ];
 		return route.fulfill( { contentType , body , headers: { "Access-Control-Allow-Origin": "*" } } );
-	} );
+	});
 	await owner.goto( "/test" );
 	const frame = await frameOf( owner );
 	expect( await tryAll( frame , LISTED ) ).toEqual( { picture: "loaded" , style: "loaded" , script: "failed" , data: "hello" , ran: false , blocked: [ "script-src" ] } );
@@ -47,4 +47,4 @@ test( "a page loads everything but scripts from the sites it lists" , async ( { 
 	await owner.goto( "/hostile" );
 	expect( ( await tryAll( await frameOf( owner ) , LISTED ) ).blocked ).toEqual( [ "connect-src" , "img-src" , "script-src" , "style-src" ] );
 	expect( asked ).toHaveLength( 3 );
-} );
+});

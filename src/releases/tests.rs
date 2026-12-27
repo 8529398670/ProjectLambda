@@ -156,14 +156,14 @@ fn what_comes_out_of_a_build() {
 		log( b"one\x1b[31m\ntwo\r\n" );
 		assert!( goes_on() );
 		Built::Done( BTreeMap::new() )
-	} );
+	});
 	// Nothing in it can control a terminal.
 	assert_eq!( setup.build() , ( None , "one[31m\ntwo\n".to_owned() ) );
 	setup.next( |_ , log , _| {
 		( 0..3000 ).for_each( |_| log( &[ b'a'; 1000 ] ) );
 		log( b"the end" );
 		Built::Failed( "it broke".to_owned() )
-	} );
+	});
 	let ( problem , log ) = setup.build();
 	assert_eq!( problem.as_deref() , Some( "it broke" ) );
 	assert!( log.starts_with( "(the start is left out)\na" ) && log.ends_with( "athe end" ) );
@@ -179,11 +179,11 @@ fn a_bad_cache_is_left_out_once() {
 	setup.next( |_ , log , _| {
 		log( b"with the old one" );
 		Built::BadCache
-	} );
+	});
 	setup.next( |_ , log , _| {
 		log( b"with none" );
 		Built::Done( BTreeMap::new() )
-	} );
+	});
 	assert_eq!( setup.build() , ( None , "with none".to_owned() ) );
 	assert_eq!( setup.seen() , [ false , true ] );
 	setup.next( |_ , _ , _| Built::BadCache );
@@ -199,7 +199,7 @@ fn a_build_that_takes_too_long() {
 			thread::sleep( Duration::from_millis( 5 ) );
 		}
 		Built::Stopped
-	} );
+	});
 	let problem = setup.build().0.unwrap();
 	assert!( problem.contains( "longer than" ) && problem.contains( "builds.time" ) , "{problem}" );
 }
@@ -222,14 +222,14 @@ fn only_one_at_a_time() {
 		started.send( () ).unwrap();
 		ends.recv().unwrap();
 		Built::Done( BTreeMap::new() )
-	} );
+	});
 	thread::scope( |scope| {
 		let first = scope.spawn( || setup.build().0 );
 		wait.recv().unwrap();
 		assert!( setup.build().0.unwrap().contains( "another build" ) );
 		go.send( () ).unwrap();
 		assert_eq!( first.join().unwrap() , None );
-	} );
+	});
 }
 
 #[ test ]

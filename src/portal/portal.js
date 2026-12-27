@@ -5,7 +5,7 @@ const Portal = {
 		const { ends , lets_in } = await Transport.send( "portal.show" );
 		const letsIn = Build.check( Text.get( "portal.let_in" ) , lets_in , async ( isOn ) => {
 			if ( ends ) await Transport.send( "portal.let_in" , { on: isOn } ).catch( ( error ) => { Screen.explain( error ); input.checked = !isOn; } );
-		} );
+		});
 		const input = letsIn.querySelector( "input" );
 		const days = Build.select( [ 30 , 90 , 365 ].map( ( days ) => [ String( days ) , Text.get( "portal.days_choice" , { days } ) ] ) , "365" );
 		const connect = async () => {
@@ -24,7 +24,7 @@ const Portal = {
 				ends && Devices.button( "portal.disconnect" , async () => {
 					await Transport.send( "portal.disconnect" );
 					await Shell.open();
-				} ) ),
+				})),
 			...once,
 		);
 		return card;

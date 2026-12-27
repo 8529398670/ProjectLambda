@@ -19,14 +19,14 @@ test( "every way in opens the owner key in a new browser" , async ( { page , bro
 		// And again after a start.
 		await device.reload();
 		expect( await isOpen( device ) ).toBe( secret );
-	} );
+	});
 
 	const typed = key.toLowerCase().replace( /(.{4})/g , "$1 - " ).replaceAll( "0" , "o" ).replaceAll( "1" , "l" );
 	await another( browser , async ( device ) => {
 		await typeKey( device , fresh.address , typed );
 		await device.locator( "#home-empty" ).waitFor();
 		expect( await isOpen( device ) ).toBe( secret );
-	} );
+	});
 
 	await another( browser , async ( device ) => {
 		await device.goto( `${fresh.address}/_host/sign-in#recovery=${key}` );
@@ -35,12 +35,12 @@ test( "every way in opens the owner key in a new browser" , async ( { page , bro
 		await device.locator( "#home-empty" ).waitFor();
 		expect( await isOpen( device ) ).toBe( secret );
 		expect( await holdersOf( device ) ).toEqual( [ "device" , "device" , "device" , "device" , "recovery" ] );
-	} );
+	});
 	// The first browser follows what the others did.
 	await page.reload();
 	expect( await isOpen( page ) ).toBe( secret );
 	expect( ( await holdersOf( page ) ).length ).toBe( 5 );
-} );
+});
 
 test( "a link from the host's own command opens no docs, and the device can still get them" , async ( { page , browser , fresh } ) => {
 	const key = await setUp( page , fresh );
@@ -59,8 +59,8 @@ test( "a link from the host's own command opens no docs, and the device can stil
 		await expect( device.locator( "#account-passkey" ) ).toBeVisible();
 		await expect( device.locator( "#account-closed" ) ).toBeHidden();
 		expect( await isOpen( device ) ).toBe( secret );
-	} );
-} );
+	});
+});
 
 test( "a passkey opens docs" , async ( { page , context , browserName , fresh } ) => {
 	if ( browserName === "chromium" ) {
@@ -81,7 +81,7 @@ test( "a passkey opens docs" , async ( { page , context , browserName , fresh } 
 	await page.locator( "#sign-in-passkey" ).click();
 	await page.waitForFunction( () => typeof Owner === "object" && Owner.isOpen );
 	expect( await isOpen( page ) ).toBe( secret );
-} );
+});
 
 test( "a passkey that is not steady, or has no secrets, signs in and opens no docs" , async ( { page , browser , fresh } ) => {
 	await fakePasskey( page , "changing" );
@@ -102,7 +102,7 @@ test( "a passkey that is not steady, or has no secrets, signs in and opens no do
 		// It stays signed in, and the key on paper opens the docs.
 		await device.reload();
 		await expect( device.locator( "#home-closed" ) ).toBeVisible();
-	} );
+	});
 	// One that this host never heard of.
 	for ( const kind of [ "steady" , "none" ] ) {
 		await another( browser , async ( device ) => {
@@ -110,7 +110,7 @@ test( "a passkey that is not steady, or has no secrets, signs in and opens no do
 			await device.goto( fresh.address );
 			await device.locator( "#sign-in-passkey" ).click();
 			await expect( device.locator( "#problem" ) ).toContainText( "does not know" );
-		} );
+		});
 	}
 	await row.locator( "button" ).click();
 	await row.locator( "button" ).click();
@@ -120,8 +120,8 @@ test( "a passkey that is not steady, or has no secrets, signs in and opens no do
 		await device.goto( fresh.address );
 		await device.locator( "#sign-in-passkey" ).click();
 		await expect( device.locator( "#problem" ) ).toContainText( "does not know" );
-	} );
-} );
+	});
+});
 
 test( "setup can offer a passkey" , async ( { page , fresh } ) => {
 	await fakePasskey( page );
@@ -135,7 +135,7 @@ test( "setup can offer a passkey" , async ( { page , fresh } ) => {
 	await page.locator( "#home-empty" ).waitFor();
 	await isOpen( page );
 	expect( await holdersOf( page ) ).toEqual( [ "device" , "passkey" , "recovery" ] );
-} );
+});
 
 test( "a mistake in any group of a recovery key is noticed" , async ( { page , fresh } ) => {
 	await page.goto( fresh.address );
@@ -159,9 +159,9 @@ test( "a mistake in any group of a recovery key is noticed" , async ( { page , f
 			}
 		}
 		return missed;
-	} );
+	});
 	expect( found ).toEqual( [] );
-} );
+});
 
 test( "a mistyped or unknown recovery key says so, and stays to be corrected" , async ( { page , browser , fresh } ) => {
 	const key = await setUp( page , fresh );
@@ -179,8 +179,8 @@ test( "a mistyped or unknown recovery key says so, and stays to be corrected" , 
 		const other = await device.evaluate( () => Recovery.write( Crypt.random( 32 ) ) );
 		await typeKey( device , fresh.address , other );
 		await expect( device.locator( "#problem" ) ).toContainText( "does not know" );
-	} );
-} );
+	});
+});
 
 test( "devices that change the list at the same moment all end up on it" , async ( { page , browser , fresh } ) => {
 	const key = await setUp( page , fresh );
@@ -202,7 +202,7 @@ test( "devices that change the list at the same moment all end up on it" , async
 				}
 				return send.call( this , verb , input );
 			};
-		} );
+		});
 		await device.locator( "#paste-form button" ).click();
 		await device.waitForFunction( () => window.isWaiting );
 	}
@@ -215,7 +215,7 @@ test( "devices that change the list at the same moment all end up on it" , async
 	await isOpen( page );
 	expect( await holdersOf( page ) ).toEqual( [ "device" , "device" , "device" , "device" , "recovery" ] );
 	await Promise.all( contexts.map( ( context ) => context.close() ) );
-} );
+});
 
 // lie makes the host say something else about the owner key, in this browser.
 async function lie( page , how ) {
@@ -259,7 +259,7 @@ async function lie( page , how ) {
 				if ( verb === "owner.read" ) await lies[ how ]( result );
 				return result;
 			};
-		} );
+		});
 	} , how );
 }
 
@@ -268,7 +268,7 @@ test( "a browser that knows the list notices a host that lies" , async ( { page 
 	await another( browser , async ( device ) => {
 		await typeKey( device , fresh.address , key );
 		await device.locator( "#home-empty" ).waitFor();
-	} );
+	});
 	await page.reload();
 	await isOpen( page );
 	for ( const how of [ "its own owner key" , "its own owner key and list" , "an older list" , "no list" , "a holder that nobody signed" , "one more list that nobody signed" ] ) {
@@ -282,7 +282,7 @@ test( "a browser that knows the list notices a host that lies" , async ( { page 
 	// It believed none of that.
 	await page.reload();
 	await isOpen( page );
-} );
+});
 
 test( "a browser asks for the newest list several times at once" , async ( { page , browser , fresh } ) => {
 	const key = await setUp( page , fresh );
@@ -294,8 +294,8 @@ test( "a browser asks for the newest list several times at once" , async ( { pag
 		const all = await page.evaluate( () => Promise.all( Array.from( { length: 5 } , () => Owner.catchUp().then( () => "fine" , ( { code } ) => code ) ) ) );
 		expect( all ).toEqual( Array( 5 ).fill( "fine" ) );
 		expect( await holdersOf( page ) ).toEqual( [ "device" , "device" , "recovery" ] );
-	} );
-} );
+	});
+});
 
 test( "a link leads where this browser is, whatever the host says" , async ( { page , browser , fresh } ) => {
 	await setUp( page , fresh );
@@ -306,7 +306,7 @@ test( "a link leads where this browser is, whatever the host says" , async ( { p
 			if ( verb === "session.new_link" ) result.link = result.link.replace( /^.*#/ , "https://evil.test/_host/sign-in#" ).replace( /host=[^&]*/ , "host=AAAA" );
 			return result;
 		};
-	} ) );
+	}));
 	const link = await linkOf( page , fresh );
 	expect( link.startsWith( `${fresh.address}/_host/sign-in#link=` ) ).toBe( true );
 	await another( browser , async ( device ) => {
@@ -317,13 +317,13 @@ test( "a link leads where this browser is, whatever the host says" , async ( { p
 				const result = await send.call( this , verb , input );
 				return verb === "links.look" ? { ...result , address: "https://evil.test" } : result;
 			};
-		} ) );
+		}));
 		await device.route( "https://evil.test/**" , ( route ) => route.fulfill( { body: "evil" } ) );
 		await device.goto( link );
 		await device.waitForURL( /evil\.test/ );
 		expect( device.url() ).not.toContain( "key=" );
-	} );
-} );
+	});
+});
 
 test( "the host cannot leave out the newest account key" , async ( { page , fresh } ) => {
 	await setUp( page , fresh );
@@ -341,9 +341,9 @@ test( "the host cannot leave out the newest account key" , async ( { page , fres
 			return { ...found , accounts: found.accounts.filter( ( { number } ) => number === 1 ) };
 		};
 		return [ before , await of() ];
-	} );
+	});
 	expect( codes ).toEqual( [ 2 , "owner_wrong" ] );
-} );
+});
 
 // hasForgotten checks that a browser noticed a lie and kept nothing of that host.
 async function hasForgotten( device , host , how , problem = "is not right" ) {
@@ -362,9 +362,9 @@ for ( const lies of [ [ "its own owner key and list" , "no list" , "a holder tha
 				await lie( device , how );
 				await typeKey( device , fresh.address , key );
 				await hasForgotten( device , fresh , how );
-			} );
+			});
 		}
-	} );
+	});
 }
 
 test( "a link notices a host that lies" , async ( { page , browser , fresh } ) => {
@@ -376,9 +376,9 @@ test( "a link notices a host that lies" , async ( { page , browser , fresh } ) =
 			await device.goto( link );
 			await device.locator( "#sign-in-button" ).click();
 			await hasForgotten( device , fresh , how );
-		} );
+		});
 	}
-} );
+});
 
 test( "a recovery key notices another host that has a copy of everything" , async ( { page , browser , fresh } ) => {
 	const key = await setUp( page , fresh );
@@ -391,11 +391,11 @@ test( "a recovery key notices another host that has a copy of everything" , asyn
 				const known = JSON.parse( new TextDecoder().decode( bytes ) );
 				return Crypt.utf8( JSON.stringify( { ...known , host: Crypt.fingerprint( new Uint8Array( 1216 ) ) } ) );
 			};
-		} ) );
+		}));
 		await typeKey( device , fresh.address , key );
 		await hasForgotten( device , fresh , "another host" , "The host has another key" );
-	} );
-} );
+	});
+});
 
 test( "setup can break off at any point" , async ( { page , browser , fresh } ) => {
 	// With the names on the screen, and with the recovery key on it.
@@ -443,8 +443,8 @@ test( "setup can break off at any point" , async ( { page , browser , fresh } ) 
 		await typeKey( device , fresh.address , key );
 		await device.locator( "#home-empty" ).waitFor();
 		expect( await isOpen( device ) ).toBe( secret );
-	} );
-} );
+	});
+});
 
 test( "a browser that closes between signing in and the list says how to go on" , async ( { page , browser , fresh } ) => {
 	const key = await setUp( page , fresh );
@@ -455,7 +455,7 @@ test( "a browser that closes between signing in and the list says how to go on" 
 			const read = Owner.read;
 			Owner.read = () => { sessionStorage.closed = "yes"; location.replace( "/" ); return new Promise( () => {} ); };
 			Owner.unused = read;
-		} ) );
+		}));
 		await device.goto( link );
 		await device.locator( "#sign-in-button" ).click();
 		await expect( device.locator( "#home-closed" ) ).toBeVisible();
@@ -463,8 +463,8 @@ test( "a browser that closes between signing in and the list says how to go on" 
 		await device.locator( "#paste-link" ).fill( key );
 		await device.locator( "#paste-form button" ).click();
 		await expect( device.locator( "#account-passkey" ) ).toBeVisible();
-	} );
-} );
+	});
+});
 
 test( "a new browser does not keep a host that it could not check" , async ( { page , browser , fresh } ) => {
 	const key = await setUp( page , fresh );
@@ -476,14 +476,14 @@ test( "a new browser does not keep a host that it could not check" , async ( { p
 					location.replace( "/" );
 					return new Promise( () => {} );
 				};
-			} ) , closes );
+			}) , closes );
 			await typeKey( device , fresh.address , key );
 			if ( !closes ) await expect( device.locator( "#problem" ) ).toBeVisible();
 			await expect.poll( () => device.evaluate( () => Device.read().then( ( saved ) => saved === undefined ) ).catch( () => false ) ).toBe( true );
 			await expect( device.locator( "#screen-signed-out" ) ).toBeVisible();
-		} );
+		});
 	}
-} );
+});
 
 test( "the recovery key is printed, copied and saved as a file" , async ( { page , browserName , fresh } ) => {
 	await startSetup( page , fresh );
@@ -518,10 +518,10 @@ test( "the recovery key is printed, copied and saved as a file" , async ( { page
 			code: document.getElementById( "recovery-qr" ).checkVisibility(),
 			year: String( new Date().getFullYear() ),
 		};
-	} );
+	});
 	expect( [ seen.outside , seen.code ] ).toEqual( [ [] , true ] );
 	for ( const part of [ fresh.address , groups.join( " " ) , seen.year ] ) expect( seen.text ).toContain( part );
-} );
+});
 
 test( "nobody on the way sees a key" , async ( { page , browser , fresh } ) => {
 	const seen = [];
@@ -537,8 +537,8 @@ test( "nobody on the way sees a key" , async ( { page , browser , fresh } ) => {
 		await device.goto( link );
 		await device.locator( "#sign-in-button" ).click();
 		await isOpen( device );
-	} );
+	});
 	fresh.tunnel.meddle = null;
 	const all = Buffer.concat( seen );
 	for ( const text of [ key , new URLSearchParams( link.split( "#" )[ 1 ] ).get( "key" ) , ...parts ] ) expect( all.includes( text ) , text ).toBe( false );
-} );
+});

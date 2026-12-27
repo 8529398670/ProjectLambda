@@ -17,10 +17,10 @@ const Ask = {
 			this.close();
 			history.pushState( null , "" , "/" );
 			Shell.open();
-		} );
+		});
 		document.getElementById( "ask-input" ).addEventListener( "keydown" , ( event ) => {
 			if ( event.key === "Enter" && !event.isComposing ) document.getElementById( "ask-yes" ).click();
-		} );
+		});
 	},
 
 	// show asks one question at a time and gives true for yes. The keys go to no button at
@@ -49,9 +49,9 @@ const Ask = {
 				Object.assign( this , { open: null , by: null } );
 				const isYes = said === "yes";
 				resolve( !hasField ? isYes : isYes ? input.value : null );
-			} );
+			});
 			if ( hasField ) input.focus();
-		} ) );
+		}));
 		this.turn = answer;
 		return answer;
 	},

@@ -52,7 +52,7 @@ impl Placing {
 		let others_can = input.optional_text( "others_can" )?.map( |word| {
 			let problem = "others_can must be read, add or change.";
 			Can::read( word ).ok_or_else( || Failure::bad_input( "others_can" , problem ) )
-		} );
+		});
 		let group = input.optional_text( "group" )?.map( str::to_owned );
 		let ( others_can , only_me ) = ( others_can.transpose()? , input.flag( "only_me" )? );
 		if only_me && ( list.is_some() || group.is_some() || others_can.is_some() ) {
@@ -79,7 +79,7 @@ pub( crate ) fn may_add( sight: &Sight , role: Role , names: Option<&[ String ]>
 	let is_high = names.iter().any( |name| {
 		let least = Role::read( name );
 		least.as_str() == name && role >= least
-	} );
+	});
 	Ok( role > Role::Viewer && ( is_high || lists::is_in_any( sight , names )? ) )
 }
 
@@ -164,7 +164,7 @@ impl Writer<'_> {
 					Failure::needs_group(
 						"An admin has to open the app once before others can use it." ,
 					)
-				} )?
+				})?
 			}
 			SeenBy::Group => {
 				let by = if asked.group.is_some() {
@@ -177,7 +177,7 @@ impl Writer<'_> {
 					.ok_or_else( || Failure::needs_group( "Say which group the doc is for." ) )?;
 				lists::group_for( &self.sight , name , by )?.ok_or_else( || {
 					Failure::needs_group( "You are in no group with that name." )
-				} )?
+				})?
 			}
 		};
 		// Whoever can only read there adds nothing either.
@@ -210,7 +210,7 @@ impl Docs {
 			let under = writer.newest_of( list )?;
 			writer.check_list( Some( &old ) , Some( under ) , false )?;
 			writer.put_under( &collection , doc , &old , Some( under ) ).map( Json::Object )
-		} )
+		})
 	}
 
 	/// Finds a doc that is there for the shell of somebody who decides who can use it.
@@ -257,8 +257,8 @@ impl Docs {
 				( "key" , key.show().into() ) ,
 				( "files_keys" , meta.files_keys.into() ) ,
 				( "new_files" , meta.has_new_files.into() ) ,
-			] ) )
-		} )
+			]))
+		})
 	}
 
 	/// Lets the host read a doc that it could not, with the key that the doc has. The browser has
@@ -295,7 +295,7 @@ impl Docs {
 			writer
 				.put( &collection , ( doc , &key ) , Some( &old ) , meta , &data , noted )
 				.map( Json::Object )
-		} )
+		})
 	}
 
 	/// Gives a doc another owner, who has to be able to open it already.
@@ -322,7 +322,7 @@ impl Docs {
 				writer.pass_on( collection.id , doc , meta , to )?;
 			}
 			Ok( Json::Null )
-		} )?;
+		})?;
 		// The memory has the owner of each doc too.
 		self.indexes.hold().forget( collection.stamp );
 		Ok( done )
@@ -352,7 +352,7 @@ impl Docs {
 				}
 			}
 			Ok( Json::object( [ ( "items" , Json::List( items ) ) ] ) )
-		} )
+		})
 	}
 
 	/// The accounts of an instance, with the numbers of their newest keys.
@@ -391,7 +391,7 @@ impl Docs {
 				shares::record( tx , origin , what , &before , list , call.action_id )?;
 			}
 			Ok( done )
-		} )?;
+		})?;
 		if let Some( ( id , members ) ) = group {
 			self.people.came_to( id , &members )?;
 			// An app can be for a group only.
@@ -418,7 +418,7 @@ impl Docs {
 					.iter()
 					.map( |one| ( one.id , one.role > Role::Viewer , one.role >= Role::Admin ) )
 					.collect() ,
-			} );
+			});
 		let known: HashMap<_ , _> = others.iter().map( |one| ( one.id , one.key_number ) ).collect();
 		let coming = self.people.coming_to( instance.id )?;
 		instance.database.view( |tx| {
@@ -431,13 +431,13 @@ impl Docs {
 				let shown = there.map( |one| {
 					let can = if one.role > Role::Viewer { "change" } else { "read" };
 					Json::object( [ ( "account" , one.id.into() ) , ( "can" , can.into() ) ] )
-				} );
+				});
 				let shown: Vec<_> = shown.collect();
 				if !shown.is_empty() {
 					joins.push( Json::object( [
 						( "id" , ( *group ).into() ) ,
 						( "accounts" , Json::List( shown ) ) ,
-					] ) );
+					]));
 				}
 			}
 			if let Json::Object( found ) = &mut found {
@@ -446,7 +446,7 @@ impl Docs {
 				found.insert( "joins".to_owned() , Json::List( joins ) );
 			}
 			Ok( found )
-		} )
+		})
 	}
 
 	/// The groups that the account is in. Admins can ask for all of them.
@@ -460,7 +460,7 @@ impl Docs {
 		instance.database.view( |tx| {
 			let items = lists::groups_of( &Sight::new( tx , reach.account ) , all )?;
 			Ok( Json::object( [ ( "items" , Json::List( items ) ) ] ) )
-		} )
+		})
 	}
 
 	fn is_admin( &self , reach: &Reach ) -> Result<bool> {
@@ -484,8 +484,8 @@ impl Docs {
 			lists::delete_group( tx , who , id , trusted_now() , |collection , doc| {
 				let meta = tx.get::<Meta>( DOC_META , &doc_place( collection , doc ) )?;
 				Ok( meta.is_some_and( |meta| !meta.is_gone_for_good() ) )
-			} )
-		} )?;
+			})
+		})?;
 		self.people.end_lost( instance.id )?;
 		Ok( Json::Null )
 	}
@@ -513,7 +513,7 @@ impl Docs {
 					( "name" , one.name.as_str().into() ) ,
 					( "is_viewer" , ( one.role == Role::Viewer ).into() ) ,
 					( "is_gone" , one.is_gone.into() ) ,
-				] );
+				]);
 				found.push( ( one.name.to_lowercase() , shown ) );
 			}
 		}
@@ -534,7 +534,7 @@ impl Docs {
 					( "id" , id.into() ) ,
 					( "name" , name.as_str().into() ) ,
 					( "is_everyone" , is_everyone ) ,
-				] );
+				]);
 				found.push( ( name.to_lowercase() , shown ) );
 			}
 		}

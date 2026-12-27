@@ -44,7 +44,7 @@ test( "an invite gives a person of their own with keys, and the owner's browser 
 			await device.locator( ".shell-app" ).first().waitFor();
 			expect( await isOpen( device ) ).toBe( secret );
 			expect( await read( await openApp( device , host ) , "of-alex" ) ).toBe( "Alex" );
-		} );
+		});
 		const more = await linkOf( page , host );
 		expect( more ).toContain( "&key=" );
 		await another( browser , async ( device ) => {
@@ -58,20 +58,20 @@ test( "an invite gives a person of their own with keys, and the owner's browser 
 			expect( await isOpen( page ) ).not.toBe( secret );
 			await device.goto( host.address );
 			await expect( device.locator( "#screen-removed" ) ).toBeVisible();
-		} );
+		});
 		expect( await read( await openApp( page , host ) , "of-alex" ) ).toBe( "Alex" );
-	} );
+	});
 	// The link worked once.
 	await another( browser , async ( page ) => {
 		await page.goto( link );
 		await expect( page.locator( "#screen-signed-out" ) ).toBeVisible();
 		await expect( page.locator( "body" ) ).toContainText( "This invite does not work any more" );
-	} );
+	});
 	expect( await waiting( owner ) ).toEqual( [ "Alex" ] );
 	await owner.goto( host.address );
 	await expect.poll( () => waiting( owner ) ).toEqual( [] );
 	await expect( owner.locator( "#home-wrong" ) ).toBeHidden();
-} );
+});
 
 test( "the recovery key and a passkey can wait, and My account reminds of them" , async ( { owner , browser , host } ) => {
 	const link = await invite( owner , host );
@@ -88,8 +88,8 @@ test( "the recovery key and a passkey can wait, and My account reminds of them" 
 		await page.locator( "#account-devices" ).waitFor();
 		await expect( page.locator( "#account-recovery" ) ).toBeHidden();
 		expect( await isOpen( page ) ).toBe( secret );
-	} );
-} );
+	});
+});
 
 test( "the command of the host invites too, and whoever is signed in is told" , async ( { browser , host , owner } ) => {
 	await owner.goto( host.address );
@@ -101,9 +101,9 @@ test( "the command of the host invites too, and whoever is signed in is told" , 
 	await another( browser , async ( page ) => {
 		await join( page , link , "Lee" );
 		expect( await save( await openApp( page , host ) , "of-lee" , "Lee" ) ).toBe( "read_only" );
-	} );
+	});
 	await expect( host.command( "invite" , "nowhere" ) ).rejects.toThrow( "There is no such instance" );
-} );
+});
 
 test( "a host that puts in keys of its own is noticed" , async ( { owner , browser , host } ) => {
 	// The owner's key in an invite has to be the one that the link names.
@@ -119,12 +119,12 @@ test( "a host that puts in keys of its own is noticed" , async ( { owner , brows
 					if ( verb === "invites.look" ) result.owner_texts = [ await OwnerKey.make( new Uint8Array( 32 ) , 1 ) ];
 					return result;
 				};
-			} );
-		} );
+			});
+		});
 		await page.goto( link );
 		await expect( page.locator( "body" ) ).toContainText( "is not right" );
 		await expect( page.locator( "#screen-join" ) ).toBeHidden();
-	} );
+	});
 	await another( browser , ( page ) => join( page , link , "Robin" ) );
 
 	// What the browser of whoever invited is told has to fit to the proof.
@@ -147,7 +147,7 @@ test( "a host that puts in keys of its own is noticed" , async ( { owner , brows
 	await isOpen( owner );
 	for ( const change of [ "first" , "proof" , "person" ] ) expect( await vouching( change ) , change ).toEqual( [ [ "Robin" ] , 0 ] );
 	expect( await vouching( "" ) ).toEqual( [ [] , 1 ] );
-} );
+});
 
 test( "a person's browser notices an older list, and that of somebody else" , async ( { owner , browser , host } ) => {
 	const links = [ await invite( owner , host ) , await invite( owner , host ) ];
@@ -171,8 +171,8 @@ test( "a person's browser notices an older list, and that of somebody else" , as
 		expect( await trying( null ) ).toBe( "owner_wrong" );
 		expect( await trying( theirs.versions ) ).toBe( "owner_wrong" );
 		expect( await trying( [] ) ).toBe( "owner_wrong" );
-	} ) );
-} );
+	}));
+});
 
 test( "a link of the owner opens everything again, and all old devices are out" , async ( { owner , browser , host } ) => {
 	const link = await invite( owner , host );
@@ -207,9 +207,9 @@ test( "a link of the owner opens everything again, and all old devices are out" 
 		await another( browser , async ( late ) => {
 			await late.goto( made );
 			await expect( late.locator( "#screen-signed-out" ) ).toBeVisible();
-		} );
-	} ) );
-} );
+		});
+	}));
+});
 
 test( "a link that brings somebody back needs the owner's own signature" , async ( { owner , browser , host } ) => {
 	const link = await invite( owner , host );
@@ -236,10 +236,10 @@ test( "a link that brings somebody back needs the owner's own signature" , async
 				await device.locator( "#sign-in-button" ).click();
 				await expect( device.locator( "body" ) , lie ).toContainText( "is not right" );
 				expect( await device.evaluate( () => Owner.isOpen ) , lie ).toBe( false );
-			} );
+			});
 		}
-	} );
-} );
+	});
+});
 
 test( "a person follows the owner's new key, and not one that somebody made up" , async ( { owner , browser , host } ) => {
 	const link = await invite( owner , host );
@@ -263,7 +263,7 @@ test( "a person follows the owner's new key, and not one that somebody made up" 
 				return result;
 			};
 			try { await Owner.renew( undefined , [] , true ); return sent; } finally { Transport.send = send; }
-		} );
+		});
 		expect( sealed ).toEqual( [ undefined ] );
 		// The next start puts it right.
 		await page.reload();
@@ -278,9 +278,9 @@ test( "a person follows the owner's new key, and not one that somebody made up" 
 			const evil = { text , signature: real.signature , hash , sign: real.sign , box: real.box };
 			const follows = await OwnerKey.follow( [ evil ] , hash ).then( () => true , () => false );
 			return { follows , evil: OwnerKey.fingerprint( OwnerKey.newestOf( [ evil ] ) ) , real: OwnerKey.fingerprint( real ) };
-		} );
+		});
 		expect( tricked.follows ).toBe( false );
 		expect( tricked.evil ).not.toBe( tricked.real );
 		expect( await owner.evaluate( () => OwnerKey.ownFingerprint() ) ).toBe( tricked.real );
-	} );
-} );
+	});
+});

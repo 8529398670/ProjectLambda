@@ -42,8 +42,8 @@ export function testTrash() {
 			for ( const each of [ frame , other ] ) expect( ( await use( each , "docs" , "get" , "cards" , id ) ).data ).toEqual( { title: "New" } );
 			expect( ( await use( other , "docs" , "list" , "cards" ) ).filter( ( doc ) => doc.id === id ) ).toHaveLength( 1 );
 			expect( await use( other , "files" , "get" , file.id ) ).toBe( "no_file" );
-		} );
-	} );
+		});
+	});
 
 	test( "earlier states of a doc" , async ( { owner } ) => {
 		const { frame , id } = await withDoc( owner );
@@ -61,7 +61,7 @@ export function testTrash() {
 		expect( await use( frame , "docs" , "goBack" , "cards" , id , 0 ) ).toBe( "bad_input" );
 		expect( await use( frame , "docs" , "goBack" , "cards" , newId() , 1 ) ).toBe( "not_found" );
 		expect( await use( frame , "docs" , "copies" , "cards" , newId() ) ).toBe( "not_found" );
-	} );
+	});
 
 	test( "a file in the trash" , async ( { owner } ) => {
 		const { frame , id } = await withDoc( owner );
@@ -77,7 +77,7 @@ export function testTrash() {
 		await use( frame , "files" , "purge" , second.id );
 		expect( await use( frame , "files" , "restore" , second.id ) ).toBe( "no_file" );
 		expect( ( await use( frame , "files" , "list" , "cards" , id ) ).map( ( file ) => file.id ) ).toEqual( [ first.id ] );
-	} );
+	});
 
 	test( "a doc deletes itself" , async ( { owner } ) => {
 		const frame = await openTest( owner );
@@ -96,7 +96,7 @@ export function testTrash() {
 		expect( found ).toMatchObject( { data: { title: "Short" } , deleted: { by: null } } );
 		expect( await use( frame , "docs" , "restore" , "cards" , id ) ).toMatchObject( { id } );
 		expect( ( await use( frame , "docs" , "get" , "cards" , id ) ).delete_at ).toBe( undefined );
-	} );
+	});
 
 	test( "the trash on its screen" , async ( { owner } ) => {
 		const frame = await openTest( owner );
@@ -117,5 +117,5 @@ export function testTrash() {
 		await expect( rowOf( owner , title ) ).toHaveCount( 0 );
 		const after = await openTest( owner );
 		expect( ( await use( after , "docs" , "list" , "cards" ) ).filter( ( doc ) => doc.data.title?.startsWith( title ) ) ).toHaveLength( 1 );
-	} );
+	});
 }

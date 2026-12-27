@@ -61,7 +61,7 @@ pub fn run( folder: &Path , options: &[ &str ] ) -> Result<ExitCode> {
 					}
 				}
 				let _ = input.end();
-			} );
+			});
 			loop {
 				match machine.hear()? {
 					Said::Ready => {}
@@ -71,7 +71,7 @@ pub fn run( folder: &Path , options: &[ &str ] ) -> Result<ExitCode> {
 					Said::Gone => bail!( "the machine was ended" ) ,
 				}
 			}
-		} );
+		});
 	client.stop( &id )?;
 	client.delete_disk( &id )?;
 	let ended = ended?;

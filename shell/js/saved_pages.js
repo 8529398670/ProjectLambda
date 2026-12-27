@@ -27,10 +27,10 @@ const SavedPages = {
 		this.library ??= fetch( Text.addressOf( "library" ) ).then( ( answer ) => {
 			if ( !answer.ok ) throw new Error( `the library: ${answer.status}` );
 			return answer.json();
-		} ).catch( ( error ) => {
+		}).catch( ( error ) => {
 			this.library = null;
 			throw error;
-		} );
+		});
 		return this.library;
 	},
 
@@ -133,7 +133,7 @@ const SavedPages = {
 		this.inTurn( async () => {
 			for ( const { name } of await this.at( path ) ) await Store.drop( "pages" , name );
 			await this.tidy();
-		} ).catch( ( error ) => console.warn( error ) );
+		}).catch( ( error ) => console.warn( error ) );
 	},
 
 	// only leaves nothing of accounts that the person does not have any more.
@@ -148,7 +148,7 @@ const SavedPages = {
 			}
 			await this.tidy();
 			await this.tidyFiles();
-		} ).catch( ( error ) => console.warn( error ) );
+		}).catch( ( error ) => console.warn( error ) );
 	},
 
 	// How long it is kept.

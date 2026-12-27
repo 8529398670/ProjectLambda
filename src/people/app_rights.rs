@@ -126,7 +126,7 @@ impl People {
 		let rights = self.database.view( |tx| rights_of( tx , app , member.instance ) )?;
 		rights.lets( member.id , Role::read( &member.role ) , |groups| {
 			self.is_in( member.instance , member.id , groups )
-		} )
+		})
 	}
 
 	/// Shows who can open an app in an instance.
@@ -141,8 +141,8 @@ impl People {
 				( "people" , Json::List( list( &rights.people ) ) ) ,
 				( "groups" , Json::List( list( &rights.groups ) ) ) ,
 				( "off" , Json::List( list( &rights.off ) ) ) ,
-			] ) )
-		} )
+			]))
+		})
 	}
 
 	/// Saves that. Whoever cannot open it any more is out at once.
@@ -170,7 +170,7 @@ impl People {
 			} else {
 				tx.put( APP_RIGHTS , &place , &rights )
 			}
-		} )?;
+		})?;
 		self.end_lost( instance )
 	}
 
@@ -183,7 +183,7 @@ impl People {
 				tx.put( APP_RIGHTS , &place_of( app , to ) , &rights )?;
 			}
 			Ok( () )
-		} )
+		})
 	}
 
 	/// Ends what is open in the apps of an instance for those who may not open them any more.
@@ -199,7 +199,7 @@ impl People {
 				&& role.zip( rights ).is_some_and( |( ( _ , one ) , ( _ , rights ) )| {
 					let is_in = |groups: &_| self.is_in( instance , account , groups );
 					!rights.lets( account , Role::read( &one.role ) , is_in ).unwrap_or( false )
-				} )
-		} )
+				})
+		})
 	}
 }

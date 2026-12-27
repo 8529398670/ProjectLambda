@@ -790,7 +790,7 @@ fn serve( alone: Option<u16> , closed: Option<String> ) -> Result<()> {
 			kept ,
 			images ,
 			settings.images ,
-		) )
+		))
 	} else {
 		Arc::new( ProcessRunner::default() )
 	};
@@ -822,7 +822,7 @@ fn serve( alone: Option<u16> , closed: Option<String> ) -> Result<()> {
 		people.after_setup( move || match ( of.upgrade() , to.upgrade() ) {
 			( Some( people ) , Some( apps ) ) => pack.add_app( &people , &apps ) ,
 			_ => Ok( () ) ,
-		} );
+		});
 	}
 
 	let runtime = tokio::runtime::Builder::new_multi_thread()
@@ -843,7 +843,7 @@ fn serve( alone: Option<u16> , closed: Option<String> ) -> Result<()> {
 			} else {
 				ForLambdas::at_port().await
 			}
-		} )
+		})
 		.with_context( || {
 			if has_sandboxes {
 				format!(
@@ -853,7 +853,7 @@ fn serve( alone: Option<u16> , closed: Option<String> ) -> Result<()> {
 			} else {
 				"the port for lambdas".to_owned()
 			}
-		} )?;
+		})?;
 	let lambdas = Arc::new( Lambdas::new(
 		lambdas::Settings {
 			address: for_lambdas.address( are_processes )? ,
@@ -863,7 +863,7 @@ fn serve( alone: Option<u16> , closed: Option<String> ) -> Result<()> {
 		Arc::clone( &apps ) ,
 		Arc::clone( &sandboxes ) ,
 		Arc::clone( &logs ) ,
-	) );
+	));
 
 	let mut registry = Registry::default();
 	people.register( &mut registry );
@@ -1025,7 +1025,7 @@ fn serve( alone: Option<u16> , closed: Option<String> ) -> Result<()> {
 						Json::object( [ ( "key" , key.into() ) ] )
 					}
 					Err( problem ) => Json::object( [ ( "problem" , problem.into() ) ] ) ,
-				} )
+				})
 			}
 			Command::StartOver { is_back } => {
 				let problem = starter.start_over( is_back )?.err().map( str::to_owned );
@@ -1043,7 +1043,7 @@ fn serve( alone: Option<u16> , closed: Option<String> ) -> Result<()> {
 					let lines: Vec<_> = problems.iter().map( ToString::to_string ).collect();
 					Json::object( [ ( "problems" , lines.into() ) ] )
 				}
-			} ) ,
+			}) ,
 			Command::Order( order ) => {
 				let ( what , about ) = match &order {
 					releases::Order::Build { name , .. } => ( "build" , name.clone() ) ,
@@ -1111,7 +1111,7 @@ fn serve( alone: Option<u16> , closed: Option<String> ) -> Result<()> {
 						good()
 					}
 					Err( error ) => problem_of( &error ) ,
-				} )
+				})
 			}
 			Command::Pack { app , to } => {
 				let host = packer.host();
@@ -1139,7 +1139,7 @@ fn serve( alone: Option<u16> , closed: Option<String> ) -> Result<()> {
 						Json::object( [ ( "said" , said.into() ) ] )
 					}
 					Err( error ) => problem_of( &error ) ,
-				} )
+				})
 			}
 			Command::DropImport( id ) => {
 				Ok( mover.remove_import( id ).map_or_else( |error| problem_of( &error ) , |()| good() ) )
@@ -1147,7 +1147,7 @@ fn serve( alone: Option<u16> , closed: Option<String> ) -> Result<()> {
 			Command::Update( step ) => Ok( match updated.run( step ) {
 				Ok( said ) => Json::object( [ ( "said" , said.into() ) ] ) ,
 				Err( error ) => Json::object( [ ( "problem" , format!( "{error:#}" ).into() ) ] ) ,
-			} ) ,
+			}) ,
 		};
 		let _control = match alone {
 			Some( _ ) => None ,
@@ -1166,7 +1166,7 @@ fn serve( alone: Option<u16> , closed: Option<String> ) -> Result<()> {
 			Arc::clone( &dispatcher ) ,
 			settings.call_size ,
 			async { drop( no_lambda_left.await ) } ,
-		) );
+		));
 		// From here on a new version can go live, because lambdas can use the host.
 		let mut looking = None;
 		if alone.is_none() {
@@ -1203,7 +1203,7 @@ fn serve( alone: Option<u16> , closed: Option<String> ) -> Result<()> {
 		drop( finished );
 		serving_lambdas.await?;
 		anyhow::Ok( () )
-	} )?;
+	})?;
 	runtime.shutdown_timeout( LAST_WAIT );
 	logs.flush();
 	log!( "[stop] stopped" );
@@ -1230,5 +1230,5 @@ async fn stopped(
 		either( &mut interrupt , &mut terminate ).await;
 		at_once();
 		exit( 1 );
-	} );
+	});
 }

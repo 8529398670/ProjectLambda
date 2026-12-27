@@ -265,7 +265,7 @@ impl People {
 				}
 			}
 			Ok( () )
-		} )
+		})
 	}
 
 	/// Whether a session at the app's own address used another account last.
@@ -303,7 +303,7 @@ impl People {
 				|session| session.by() ,
 			);
 			activity::note( tx , ( self.now )() , by , what , about )
-		} )
+		})
 	}
 
 	/// The same for what a command or the host itself did.
@@ -343,7 +343,7 @@ impl People {
 			let ( lines , next ) = activity::read( tx , before.as_ref() , most , name_of )?;
 			let next = next.map( activity::write_mark ).unwrap_or_default();
 			Ok( Json::object( [ ( "items" , Json::List( lines ) ) , ( "next" , next.into() ) ] ) )
-		} )
+		})
 	}
 
 	/// Finds a session whose last use was noted too long ago.
@@ -372,7 +372,7 @@ impl People {
 			}
 			tx.put( SESSIONS , id.as_bytes() , &session )?;
 			Ok( sends.then( || Cookie { value: call.cookie.clone() , stays: !session.is_shared() } ) )
-		} )?;
+		})?;
 		if sends.is_some() {
 			call.set_cookie = sends;
 		}
@@ -397,7 +397,7 @@ impl People {
 				found.push( ( id , session , owner::is_holder( tx , whose , id )? ) );
 			}
 			Ok( ( found , sites_by_parent( tx )? ) )
-		} )?;
+		})?;
 		devices.sort_by_key( |( id , session , _ )| ( *id != signed_in.session , Reverse( session.used ) ) );
 		let shown = devices.into_iter().map( |( id , session , opens_docs )| {
 			let mut device = vec![
@@ -412,7 +412,7 @@ impl People {
 			device.extend( session.site.map( |site| ( "site" , site.address.into() ) ) );
 			device.extend( inside.get( &id ).map( |sites| ( "sites" , sites.clone().into() ) ) );
 			Json::object( device )
-		} );
+		});
 		Ok( Json::object( [ ( "devices" , Json::List( shown.collect() ) ) ] ) )
 	}
 
@@ -438,7 +438,7 @@ impl People {
 				return Err( Failure::not_found( "This device is not signed in any more." ).into() );
 			}
 			Ok( () )
-		} )?;
+		})?;
 		self.end_page_keys()
 	}
 
@@ -455,7 +455,7 @@ impl People {
 			#[ cfg( feature = "portal" ) ]
 			crate::portal::end( tx , None )?;
 			Ok( () )
-		} )?;
+		})?;
 		self.end_page_keys()
 	}
 
@@ -489,7 +489,7 @@ impl People {
 				}
 			}
 			Ok( ( found , has_links_to( tx , was_before )? ) )
-		} )?;
+		})?;
 		if ending == ( Vec::new() , false ) {
 			return Ok( () );
 		}
@@ -498,7 +498,7 @@ impl People {
 				end_session( tx , id , Way::PutOut )?;
 			}
 			end_links_to( tx , was_before )
-		} )?;
+		})?;
 		self.end_page_keys()
 	}
 
@@ -515,7 +515,7 @@ impl People {
 				let starts_over = if person.owner { start_over::show( tx )? } else { Json::Null };
 				let needs_second = self.lacks_second( tx , signed_in.person )?;
 				Ok( ( person , needs_keys , starts_over , restored( tx )? , needs_second ) )
-			} )?;
+			})?;
 		self.renew( call )?;
 		Ok( Json::object( [
 			( "name" , person.name.into() ) ,
@@ -528,7 +528,7 @@ impl People {
 			( "csrf" , csrf_token( &self.keys.csrf , signed_in.session ).into() ) ,
 			( "only_app" , self.pack().map( |pack| pack.slug().to_owned() ).into() ) ,
 			( "look" , self.own_look( signed_in.person )? ) ,
-		] ) )
+		]))
 	}
 }
 

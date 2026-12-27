@@ -21,7 +21,7 @@ pub( crate ) fn sandboxes() -> Sandboxes {
 #[ test ]
 fn the_example_holds_the_defaults() {
 	let filled = EXAMPLE.replacen( "address: \"\"" , GOOD.trim() , 1 );
-	let ( example , nothing ) = ( read( &filled ) , read( GOOD ) );
+	let ( mut example , nothing ) = ( read( &filled ) , read( GOOD ) );
 	for parsed in [ &example , &nothing ] {
 		assert!(
 			parsed.warnings.is_empty() && parsed.problems.is_empty() ,
@@ -29,6 +29,8 @@ fn the_example_holds_the_defaults() {
 			parsed.problems
 		);
 	}
+	// Without a level there, the owner is not asked about one. Balanced is what counts anyway.
+	assert_eq!( example.settings.level.take() , Some( crate::pick::Level::Balanced ) );
 	assert_eq!( example.settings , nothing.settings );
 	let settings = nothing.settings;
 	assert_eq!( ( settings.doc_size , settings.link_lasts ) , ( 1_000_000 , 30 * MINUTE ) );

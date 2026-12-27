@@ -105,7 +105,7 @@ impl Attached {
 			writing: Mutex::default() ,
 			written: Condvar::new() ,
 			_going: going ,
-		} );
+		});
 		let weak = Arc::downgrade( &attached );
 		thread::Builder::new()
 			.name( "files".to_owned() )
@@ -169,7 +169,7 @@ impl Attached {
 				retry.save_with( tx , &answer )?;
 			}
 			Ok( ( done , answer ) )
-		} );
+		});
 		drop( going );
 		saved
 	}
@@ -387,7 +387,7 @@ impl Attached {
 	fn send( self: &Arc<Self> , call: &mut Call , input: &Input ) -> Result<Json> {
 		let bytes = call.came_beside.take().ok_or_else( || {
 			Failure::bad_request( "A piece of a file has to come with this request." )
-		} )?;
+		})?;
 		let from = self.from( call )?;
 		let id = read_id( input , "file" )?;
 		let number = input.optional_number( "piece" )?.ok_or_else( || missing( "piece" ) )?;
@@ -437,7 +437,7 @@ impl Attached {
 		from.instance.database.view( |tx| {
 			let ( _ , record ) = Self::find( tx , &from , id , Access::Read , false )?;
 			Ok( progress( id , &record ) )
-		} )
+		})
 	}
 
 	/// Makes a file count, once every piece is there.
@@ -490,7 +490,7 @@ impl Attached {
 			let files = holder.files_keys( tx , &from.instance , from.reach )?;
 			let answer = self.show( tx , &from , &holder , Some( &files ) , ( id , &record ) )?;
 			Ok( ( gone , answer ) )
-		} )?;
+		})?;
 		unlink( &self.settings.data_dir , new.instance.id , &gone );
 		Ok( answer )
 	}
@@ -500,7 +500,7 @@ impl Attached {
 		let dropped = instance.database.update( |tx| match find( tx , id )? {
 			Some( record ) if !record.is_done => remove( tx , id , &record ) ,
 			_ => Ok( Vec::new() ) ,
-		} );
+		});
 		match dropped {
 			Ok( gone ) => unlink( &self.settings.data_dir , instance.id , &gone ) ,
 			Err( error ) => log!( "[error] a file that did not come whole: {error:#}" ) ,
@@ -582,7 +582,7 @@ impl Attached {
 			let files = holder.files_keys( tx , &from.instance , from.reach )?;
 			let answer = self.show( tx , &from , &holder , Some( &files ) , ( id , &record ) )?;
 			Ok( ( key_of( &files , id , &record )? , answer ) )
-		} )?;
+		})?;
 		let file = self.open( &from.instance , id )?;
 		let reader = FileReader { file , key , id , record , ending: from.reach.ending.clone() };
 		call.gives_beside = Some( Beside::Reader( Box::new( reader ) ) );
@@ -595,7 +595,7 @@ impl Attached {
 			let ( holder , record ) = Self::find_at( tx , call , &from , id , input )?;
 			let files = Self::keys_to_show( tx , &from , &holder )?;
 			self.show( tx , &from , &holder , files.as_ref() , ( id , &record ) )
-		} )
+		})
 	}
 
 	/// Gives the files of a doc, but not the small copies by themselves. A page can also ask for
@@ -639,7 +639,7 @@ impl Attached {
 					return Ok( Json::object( [ items ].into_iter().chain( after ) ) );
 				}
 			}
-		} )
+		})
 	}
 
 	/// The keys for the files of a doc, if the caller gets anything that only they open.
@@ -676,7 +676,7 @@ impl Attached {
 					None => ( "key" , record.key.as_str().into() ) ,
 					Some( files ) => ( "file_key" , key_of( files , id , record )?.reveal().into() ) ,
 				} ,
-			] );
+			]);
 			Ok( parts )
 		};
 		let mut copies = BTreeMap::new();
@@ -690,7 +690,7 @@ impl Attached {
 			( "doc" , holder.id().into() ) ,
 			( "created_at" , record.created_at.into() ) ,
 			( "copies" , Json::Object( copies ) ) ,
-		] );
+		]);
 		Ok( Json::object( parts ) )
 	}
 
@@ -755,7 +755,7 @@ impl Attached {
 				}
 			}
 			Ok( () )
-		} )
+		})
 	}
 }
 
@@ -828,7 +828,7 @@ fn check_original( tx: &Tx , record: &Record ) -> Result<()> {
 		( found.collection , found.doc ) == ( record.collection , record.doc )
 			&& found.copy_of.is_none()
 			&& found.gone.is_none()
-	} );
+	});
 	found.map( |_| () ).ok_or_else( || Failure::no_file().into() )
 }
 
@@ -840,7 +840,7 @@ fn progress( id: Uuid , record: &Record ) -> Json {
 		( "piece" , record.piece.into() ) ,
 		( "pieces" , record.pieces().into() ) ,
 		( "arrived" , Json::List( arrived ) ) ,
-	] )
+	])
 }
 
 fn key_of( files: &FilesKeys , id: Uuid , record: &Record ) -> Result<FileKey> {

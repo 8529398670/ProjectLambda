@@ -95,7 +95,7 @@ fn groups( tx: &Tx , standing: Uuid ) -> Result<Vec<Group>> {
 		let at = *places.entry( subject ).or_insert_with( || {
 			groups.push( Group { collection , subject , changes: Vec::new() } );
 			groups.len() - 1
-		} );
+		});
 		groups[ at ].changes.push( ( one , kept ) );
 	}
 	Ok( groups )
@@ -157,7 +157,7 @@ impl Undoes {
 			standing: read_uuid( &value , "standing" )? ,
 			direction: read_direction( &value )? ,
 			skip: input.flag( "skip_clashes" )? ,
-		} ) )
+		}))
 	}
 }
 
@@ -243,7 +243,7 @@ impl Docs {
 		instance.database.view( |tx| {
 			let target = Target::find( tx , reach , direction , None )?;
 			Ok( Json::Object( describe_action( tx , call , &target )? ) )
-		} )
+		})
 	}
 
 	pub( super ) fn undo( &self , call: &Call , input: &Input ) -> Result<Json> {
@@ -264,7 +264,7 @@ impl Docs {
 			let all = groups( tx , target.action.standing )?;
 			let may = shares::can_take( &Sight::new( tx , reach.account ) , tx , &all )?;
 			Ok( ( target , all , may ) )
-		} )?;
+		})?;
 		// The shell takes back a share too.
 		let is_sealed = all.iter().any( |group| group.is_sealed() || group.share().is_some() );
 		if target.action.is_outside || !may {
@@ -272,7 +272,7 @@ impl Docs {
 			instance.database.update( |tx| {
 				let action = Action { is_passed: true , ..target.action };
 				actions::save( tx , target.id , &action )
-			} )?;
+			})?;
 			return Err( Failure::cannot_undo().into() );
 		}
 		let mut skip = input.flag( "skip_clashes" )?;
@@ -328,9 +328,9 @@ impl Docs {
 				( "more".to_owned() , more.into() ) ,
 				( "changed".to_owned() , Json::List( done.changed ) ) ,
 				( "clashes".to_owned() , Json::List( done.clashes ) ) ,
-			] );
+			]);
 			Ok( Json::Object( shown ) )
-		} )
+		})
 	}
 
 	fn give(
@@ -370,7 +370,7 @@ impl Docs {
 			} else {
 				Err( Failure::clashes( done.clashes ).into() )
 			}
-		} )
+		})
 	}
 
 	/// Has the lambdas take back what others did elsewhere, the last one first. Each that
@@ -398,7 +398,7 @@ impl Docs {
 				let action =
 					actions::find( tx , target.id )?.ok_or_else( Failure::nothing_to_undo )?;
 				actions::save( tx , target.id , &Action { taking: Some( by ) , ..action } )
-			} )?;
+			})?;
 		}
 		Ok( () )
 	}
@@ -441,7 +441,7 @@ impl Docs {
 				( "collection".to_owned() , collection.name.as_str().into() ) ,
 				( "uuid".to_owned() , uuid.into() ) ,
 				( "parts".to_owned() , ( group.changes.len() as u64 ).into() ) ,
-			] );
+			]);
 			if group.is_sealed() {
 				let place = doc_place( collection.id , uuid );
 				let meta: Meta = tx.get( DOC_META , &place )?.context( "a note has no doc" )?;
@@ -483,7 +483,7 @@ impl Docs {
 			( "shares".to_owned() , Json::List( given ) ) ,
 			( "has_calls".to_owned() , has_calls.into() ) ,
 			( "before".to_owned() , next.filter( |_| !is_all ).into() ) ,
-		] );
+		]);
 		shown.extend( permits.field( tx )?.map( |( name , value )| ( name.to_owned() , value ) ) );
 		Ok( Json::Object( shown ) )
 	}
@@ -547,8 +547,8 @@ impl Docs {
 				( "results" , Json::List( results ) ) ,
 				( "changed" , Json::List( done.changed ) ) ,
 				( "clashes" , Json::List( done.clashes ) ) ,
-			] ) )
-		} )
+			]))
+		})
 	}
 }
 
@@ -765,7 +765,7 @@ impl Writer<'_> {
 				&meta.id ,
 				String::new() ,
 				Clash { path: None , value: None } ,
-			) );
+			));
 		}
 		let mut shown = answer( &meta , doc );
 		shown.insert( "collection".to_owned() , collection.name.as_str().into() );

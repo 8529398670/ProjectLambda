@@ -17,7 +17,7 @@ test( "a note that is not right is refused" , async ( { owner } ) => {
 		await host.docs.set( "cards" , id , { title: "One" } );
 		await host.docs.set( "cards" , other , { title: "Two" } );
 		await host.docs.set( "cards" , id , { title: "Three" } );
-	} ) , [ id , other ] );
+	}) , [ id , other ] );
 	const lies = {
 		"changed": ( [ one ] ) => { one.notes[ 0 ].note = one.notes[ 0 ].note.replace( /.{4}$/ , ( end ) => ( end === "AAAA" ? "BBBB" : "AAAA" ) ); },
 		"of another doc": ( [ one , two ] ) => { one.notes[ 0 ] = two.notes[ 0 ]; },
@@ -44,4 +44,4 @@ test( "a note that is not right is refused" , async ( { owner } ) => {
 	expect( await owner.evaluate( () => Undo.press( "undo" ) ) ).toBe( true );
 	expect( ( await ask( owner , "docs.get" , { collection: "cards" , id } ) ).data ).toEqual( { title: "Milk" } );
 	expect( ( await ask( owner , "docs.get" , { collection: "cards" , id: other } ) ).data ).toEqual( { title: "Other" } );
-} );
+});

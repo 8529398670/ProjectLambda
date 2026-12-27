@@ -92,7 +92,7 @@ impl People {
 		self.database.view( |tx| {
 			let found: Option<Account> = tx.get( ACCOUNTS , account.as_bytes() )?;
 			rank_of( tx , &found.ok_or_else( Failure::key_expired )? )
-		} )
+		})
 	}
 
 	/// Whether an account can change anything.

@@ -21,7 +21,7 @@ pub( crate ) fn used( folder: &Path ) -> io::Result<u64> {
 		let entry = entry?;
 		let found = entry.metadata().and_then( |about| {
 			if about.is_dir() { used( &entry.path() ) } else { Ok( about.blocks() * 512 ) }
-		} );
+		});
 		sum += match found {
 			// It was removed in the meantime.
 			Err( error ) if error.kind() == ErrorKind::NotFound => 0 ,

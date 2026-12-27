@@ -262,7 +262,7 @@ impl Sandboxes {
 				}
 			}
 			Ok( () )
-		} );
+		});
 		if let Err( error ) = saved {
 			log!( "[error] the times of lambdas were not saved: {error:#}" );
 		}

@@ -75,14 +75,14 @@ test( "the shell gives every known answer" , async ( { page } ) => {
 	const labels = await page.evaluate( () => [ Object.keys( Crypt.sealed ) , Object.keys( Crypt.signed ) ] );
 	expect( new Set( labels[ 0 ] ) ).toEqual( new Set( [ ...known.sealed , ...known.boxes ].map( ( line ) => line.label ) ) );
 	expect( new Set( labels[ 1 ] ) ).toEqual( new Set( known.signatures.map( ( line ) => line.label ) ) );
-} );
+});
 
 test( "it also does without WebAssembly" , async ( { page } ) => {
 	await page.addInitScript( () => { delete globalThis.WebAssembly; } );
 	await opened( page );
 	expect( await page.evaluate( () => [ typeof WebAssembly , Crypt.trouble ] ) ).toEqual( [ "undefined" , "" ] );
 	expect( await page.evaluate( tryAll , known ) ).toEqual( [] );
-} );
+});
 
 test( "the answers it tries at each start are the known ones" , async ( { page } ) => {
 	await opened( page );
@@ -92,7 +92,7 @@ test( "the answers it tries at each start are the known ones" , async ( { page }
 	expect( known.sealed ).toContainEqual( expect.objectContaining( sealed ) );
 	expect( known.boxes ).toContainEqual( expect.objectContaining( { ...rest , hash } ) );
 	expect( known.signatures ).toContainEqual( expect.objectContaining( signature ) );
-} );
+});
 
 test( "nothing changed opens or holds" , async ( { page } ) => {
 	await opened( page );
@@ -136,9 +136,9 @@ test( "nothing changed opens or holds" , async ( { page } ) => {
 		if ( await holds( "owner.list" , "{}" , signature , ( await Crypt.signer( Crypt.random( 32 ) ) ).publicKey ) ) wrong.push( "another signer" );
 		if ( signer.key.extractable ) wrong.push( "a script can read the key" );
 		return wrong;
-	} );
+	});
 	expect( wrong ).toEqual( [] );
-} );
+});
 
 test( "fields of the wrong kind are never sealed" , async ( { page } ) => {
 	await opened( page );
@@ -158,9 +158,9 @@ test( "fields of the wrong kind are never sealed" , async ( { page } ) => {
 			[ "toString" , [] ],
 			[ "record" , [ "a\ud800" , value ] ],
 		].filter( ( [ label , fields ] ) => { try { Crypt.seal( key , label , fields , value ); return true; } catch ( error ) { return !( error instanceof TypeError ); } } );
-	} );
+	});
 	expect( passed ).toEqual( [] );
-} );
+});
 
 // Each is the library or the browser with one thing wrong.
 const BROKEN = {
@@ -179,7 +179,7 @@ for ( const [ name , change ] of Object.entries( BROKEN ) ) {
 			const answer = await route.fetch();
 			const body = `${await answer.text()}\n;sodium.ready = sodium.ready.then( () => { ${change} } );`;
 			await route.fulfill( { response: answer , body } );
-		} );
+		});
 		await opened( page );
 		await expect( page.locator( "#crypt-problem" ) ).toContainText( "failed a check" );
 		const passed = await page.evaluate( async () => {
@@ -203,9 +203,9 @@ for ( const [ name , change ] of Object.entries( BROKEN ) ) {
 				try { await work(); passed.push( name ); } catch ( error ) { if ( !error.message.startsWith( "nothing can be sealed" ) ) passed.push( `${name}: ${error}` ); }
 			}
 			return passed;
-		} );
+		});
 		expect( passed ).toEqual( [] );
-	} );
+	});
 }
 
 test( "a browser that is too old is told so" , async ( { page } , info ) => {
@@ -214,4 +214,4 @@ test( "a browser that is too old is told so" , async ( { page } , info ) => {
 	await expect( page.locator( "#crypt-problem" ) ).toContainText( "too old" );
 	expect( await page.evaluate( () => Crypt.trouble ) ).toBe( "old_browser" );
 	await page.screenshot( { path: info.outputPath( "too-old.png" ) } );
-} );
+});

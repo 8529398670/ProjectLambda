@@ -158,9 +158,9 @@ fn each_takes_back_only_their_own() {
 		let left = wanted.clone().map( |( id , mut data )| {
 			data.retain( |name , _| {
 				!without.iter().any( |who| name.starts_with( &format!( "p{who}-" ) ) )
-			} );
+			});
 			json!( [ id , data ] )
-		} );
+		});
 		assert_eq!( data_of( &now ) , left );
 	};
 	let press = |who: usize , verb: &str| {
@@ -314,9 +314,9 @@ fn a_share_is_a_step() {
 	assert_eq!(
 		shown[ "gave" ] ,
 		json!( [
-		{ "account": OTHER.to_string() , "before": { "can": "read" , "manages": false , "until": null } } ,
-		{ "account": THREE.to_string() , "before": null } ,
-	] )
+			{ "account": OTHER.to_string() , "before": { "can": "read" , "manages": false , "until": null } } ,
+			{ "account": THREE.to_string() , "before": null } ,
+		])
 	);
 
 	let given = crew.ask( ONE , "actions.undo" , &json!( {} ) ).unwrap();

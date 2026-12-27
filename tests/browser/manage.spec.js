@@ -35,7 +35,7 @@ test( "an app is changed in a form and as text" , async ( { owner } ) => {
 	await button( owner , "Go back to the version before" ).click();
 	await expect( row( owner , "/notes" ) ).toContainText( before );
 	await expect( row( owner , "Notes: all of them" ) ).toHaveCount( 0 );
-} );
+});
 
 test( "an app is added and removed" , async ( { owner } ) => {
 	await owner.goto( "/_host/apps" );
@@ -69,7 +69,7 @@ test( "an app is added and removed" , async ( { owner } ) => {
 	await body( owner ).locator( "div.shell-row" , { hasText: "Second" } ).getByRole( "button" , { name: "Delete for good" } ).click();
 	await body( owner ).locator( "div.shell-row" , { hasText: "Second" } ).getByRole( "button" , { name: "Press again" } ).click();
 	await expect( body( owner ).locator( "div.shell-row" , { hasText: "Second" } ) ).toHaveCount( 0 );
-} );
+});
 
 test( "a collection is made, allowed and removed" , async ( { owner } ) => {
 	await isOpen( owner );
@@ -95,7 +95,7 @@ test( "a collection is made, allowed and removed" , async ( { owner } ) => {
 	await row( owner , "cards" ).click();
 	await sure( owner , "Remove" );
 	await expect( owner.locator( "#problem" ) ).toContainText( "still use it" );
-} );
+});
 
 test( "repos, versions, and a token that stays hidden" , async ( { owner } ) => {
 	await owner.goto( "/_host/repos" );
@@ -114,7 +114,7 @@ test( "repos, versions, and a token that stays hidden" , async ( { owner } ) => 
 	await expect( owner.locator( "#problem" ) ).toContainText( "no such repo" );
 	// What nobody changed is not sent.
 	expect( calls.filter( ( { verb } ) => verb.startsWith( "repos." ) ).map( ( { verb , input } ) => [ verb , input ] ) ).toEqual( [ [ "repos.change" , { name: "none" } ] ] );
-} );
+});
 
 test( "logs, times and what the host uses" , async ( { owner } ) => {
 	await owner.goto( "/test" );
@@ -137,7 +137,7 @@ test( "logs, times and what the host uses" , async ( { owner } ) => {
 	for ( const text of [ "left of the" , "Logs" , "Checks of new versions" , "docker/run.sh" ] ) await expect( body( owner ) ).toContainText( text );
 	await owner.locator( "#manage-nav a" , { hasText: "Jobs" } ).click();
 	await expect( owner.locator( "#manage-heading" ) ).toHaveText( "Jobs" );
-} );
+});
 
 test( "a private job shows its result" , async ( { owner } ) => {
 	await owner.goto( "/test" );
@@ -147,7 +147,7 @@ test( "a private job shows its result" , async ( { owner } ) => {
 		const requests = [ { verb: "docs.get" , input: { collection: "cards" , id } } ];
 		const job = await host.start( "lambdas/docs" , { requests } , { docs: [ { collection: "cards" , ids: [ id ] } ] } );
 		await host.result( job );
-	} );
+	});
 	await owner.goto( "/_host/account" );
 	await owner.locator( "a" , { hasText: "Show my jobs" } ).click();
 	const job = body( owner ).locator( ".shell-row" ).first();
@@ -157,7 +157,7 @@ test( "a private job shows its result" , async ( { owner } ) => {
 	await owner.goBack();
 	await job.getByRole( "button" , { name: "Log" } ).click();
 	await expect( body( owner ).locator( "pre" ) ).toBeVisible();
-} );
+});
 
 test( "what needs the owner is a number that leads to it" , async ( { owner } ) => {
 	await expect( owner.locator( "#bar-manage" ) ).not.toHaveAttribute( "hidden" );
@@ -167,13 +167,13 @@ test( "what needs the owner is a number that leads to it" , async ( { owner } ) 
 			return verb === "attention.list" ? { items: [ { kind: "release" , name: "test/lambdas/echo" , reason: "it ended with exit code 7" } ] } : send.call( this , verb , input );
 		};
 		return Attention.look( true );
-	} );
+	});
 	await expect( owner.locator( "#bar-count" ) ).toHaveText( "1" );
 	await fromMenu( owner , "#bar-attention" );
 	await expect( body( owner ) ).toContainText( "It ended with exit code 7." );
 	await body( owner ).getByRole( "button" , { name: "Open" } ).click();
 	await expect( owner ).toHaveURL( "/_host/repos" );
-} );
+});
 
 test( "dialogs have the name of the app" , async ( { owner } ) => {
 	await owner.goto( "/test" );
@@ -210,7 +210,7 @@ test( "dialogs have the name of the app" , async ( { owner } ) => {
 	await owner.evaluate( () => { history.pushState( null , "" , "/" ); return Shell.open(); } );
 	await owner.locator( ".shell-app" ).first().waitFor();
 	await expect( owner.locator( "#ask" ) ).toBeHidden();
-} );
+});
 
 test( "a page saves files" , async ( { owner } ) => {
 	await owner.goto( "/test" );
@@ -230,7 +230,7 @@ test( "a page saves files" , async ( { owner } ) => {
 		button.textContent = "Save it";
 		button.addEventListener( "click" , async () => { button.dataset.saved = await host.saveFile( file.id ); } );
 		document.body.prepend( button );
-	} );
+	});
 	// The press on Save was one in the shell, so the one in the page has to come after its while.
 	await owner.waitForFunction( () => !navigator.userActivation.isActive && !Press.isActive );
 	const [ second ] = await Promise.all( [ owner.waitForEvent( "download" ) , frame.locator( "#save-it" ).click() ] );
@@ -238,14 +238,14 @@ test( "a page saves files" , async ( { owner } ) => {
 	await expect( frame.locator( "#save-it" ) ).toHaveAttribute( "data-saved" , "true" );
 	const wrong = await frame.evaluate( () => host.saveFile( new Blob( [ "" ] ) , "../a" ).catch( ( error ) => error.code ) );
 	expect( wrong ).toBe( "bad_input" );
-} );
+});
 
 // isAsked says whether the browser would ask before the tab is closed.
 const isAsked = ( page ) => page.evaluate( () => {
 	const event = new Event( "beforeunload" , { cancelable: true } );
 	dispatchEvent( event );
 	return event.defaultPrevented;
-} );
+});
 
 test( "a change that did not reach the text is sent again, or nothing is saved" , async ( { owner } ) => {
 	await fromMenu( owner , "#bar-manage" );
@@ -269,7 +269,7 @@ test( "a change that did not reach the text is sent again, or nothing is saved" 
 	await owner.getByLabel( "Description" ).fill( before );
 	await button( owner , "Save" ).click();
 	await expect( owner.locator( "#manage-said" ) ).toHaveText( "Saved." );
-} );
+});
 
 test( "the changes of two fields that were lost go in the order they were made" , async ( { owner } ) => {
 	await fromMenu( owner , "#bar-manage" );
@@ -292,7 +292,7 @@ test( "the changes of two fields that were lost go in the order they were made" 
 	await field.press( "Tab" );
 	await button( owner , "Save" ).click();
 	await expect( owner.locator( "#manage-said" ) ).toHaveText( "Saved." );
-} );
+});
 
 test( "what is typed while the host reads the text is kept" , async ( { owner , host } ) => {
 	await fromMenu( owner , "#bar-manage" );
@@ -315,7 +315,7 @@ test( "what is typed while the host reads the text is kept" , async ( { owner , 
 	await text.blur();
 	await owner.evaluate( async () => { await Manage.draft.turn; } );
 	await expect( text ).toHaveValue( /# one\n# two\n?$/ );
-} );
+});
 
 test( "a form with changes that are not saved asks before it is left" , async ( { owner } ) => {
 	await fromMenu( owner , "#bar-manage" );
@@ -370,7 +370,7 @@ test( "a form with changes that are not saved asks before it is left" , async ( 
 	await expect( heading ).toHaveText( "Leave without saving?" );
 	await leave.click();
 	await expect( row( owner , "/notes" ) ).toBeVisible();
-} );
+});
 
 test( "a second tab that saves old settings is told what happened" , async ( { owner , context } ) => {
 	await owner.goto( "/_host/apps" );
@@ -392,7 +392,7 @@ test( "a second tab that saves old settings is told what happened" , async ( { o
 	await owner.getByLabel( "Description" ).fill( before );
 	await button( owner , "Save" ).click();
 	await expect( owner.locator( "#manage-said" ) ).toHaveText( "Saved." );
-} );
+});
 
 test( "a long entry in the logs shows about 6 lines and a button for all of it" , async ( { owner } ) => {
 	await owner.goto( "/test" );
@@ -401,7 +401,7 @@ test( "a long entry in the logs shows about 6 lines and a button for all of it" 
 		await host.log( "info" , "tall-entry\n" + "line\n".repeat( 299 ) );
 		await host.log( "info" , "wide-entry " + "W".repeat( 3000 ) );
 		await host.log( "info" , "short-entry" );
-	} );
+	});
 	await owner.goto( "/_host/logs" );
 	const entry = ( text ) => body( owner ).locator( ".shell-line" , { hasText: text } );
 	const height = ( text ) => entry( text ).locator( ".shell-said" ).evaluate( ( said ) => said.clientHeight );
@@ -424,7 +424,7 @@ test( "a long entry in the logs shows about 6 lines and a button for all of it" 
 		expect( await height( name ) ).toBeLessThanOrEqual( lineHeight * 6 + 2 );
 	}
 	expect( await owner.evaluate( () => document.documentElement.scrollWidth - innerWidth ) ).toBeLessThanOrEqual( 0 );
-} );
+});
 
 test( "a change on these screens can be undone" , async ( { owner } ) => {
 	const press = async ( direction ) => {
@@ -455,4 +455,4 @@ test( "a change on these screens can be undone" , async ( { owner } ) => {
 	await owner.locator( "#bar-redo" ).click();
 	await owner.locator( "#ask-no" ).click();
 	await expect( body( owner ).getByLabel( "Name" , { exact: true } ) ).toHaveValue( "Half" );
-} );
+});

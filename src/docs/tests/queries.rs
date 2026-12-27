@@ -72,7 +72,7 @@ fn what_a_query_answers() {
 				"sort": [ { "field": "n" } ] , "limit": 2 , "count": true ,
 				"totals": { "values": [ { "field": "n" , "give": [ "sum" ] } ] } ,
 				"fields": [ "t" , "more" ] ,
-			} );
+			});
 			let answer = host.query_as( key , collection , &query ).unwrap();
 			assert_eq!( ids( &answer ) , [ "b" , "c" ] );
 			assert_eq!( answer[ "items" ][ 0 ][ "data" ] , json!( { "t": "Milk" } ) );
@@ -146,7 +146,7 @@ fn an_index_too_large_for_memory() {
 				format!( "d{at}" ) ,
 				json!( { "n": if at % 2 == 0 { json!( at ) } else { json!( [ 0 ] ) } , "o": { "x": list } } ) ,
 			)
-		} )
+		})
 	};
 	let query = json!( { "where": { "field": "n" , "op": "at_least" , "value": 0 } , "sort": [ { "field": "n" , "descending": true } ] , "limit": 2 , "count": true } );
 	for collection in [ PLAIN , INDEXED ] {
@@ -259,7 +259,7 @@ fn an_index_is_never_behind() {
 				}
 			}
 			Ok( () )
-		} )
+		})
 		.unwrap();
 	check( &host );
 	assert_eq!( records( &host ) , before );
@@ -282,7 +282,7 @@ fn an_index_with_writers_and_readers_at_once() {
 					let changes = [ add( ( at + writer ) % 20 , 5 ) , add( ( at * 3 + writer + 1 ) % 20 , -5 ) ];
 					host.send( "docs.batch" , &json!( { "changes": changes } ) ).unwrap();
 				}
-			} );
+			});
 		}
 		for _ in 0..3 {
 			scope.spawn( || {
@@ -291,9 +291,9 @@ fn an_index_with_writers_and_readers_at_once() {
 					let answer = host.query( INDEXED , &totals ).unwrap();
 					assert_eq!( answer[ "totals" ][ 0 ][ "values" ][ 0 ][ "sum" ] , 20 );
 				}
-			} );
+			});
 		}
-	} );
+	});
 }
 
 #[ test ]

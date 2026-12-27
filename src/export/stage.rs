@@ -92,7 +92,7 @@ impl Stage {
 			)?;
 			ensure!( wrong.is_none() , "{}" , wrong.unwrap_or_default() );
 			Ok( signers )
-		} )?;
+		})?;
 		let known: HashSet<_> =
 			self.about.collections.iter().filter( |one| one.has_docs ).map( |one| one.id ).collect();
 		for one in &self.about.collections {
@@ -111,13 +111,13 @@ impl Stage {
 			}
 			crate::docs::check_places( tx , |collection , account| {
 				known.contains( &collection ) && self.about.owner.has_account( account )
-			} )?;
+			})?;
 			let ( mut own , mut said ) = ( attached::sizes_of( tx )? , self.about.files() );
 			own.sort_unstable();
 			said.sort_unstable();
 			ensure!( own == said , "its files are not those that it says" );
 			Ok( () )
-		} )
+		})
 	}
 }
 

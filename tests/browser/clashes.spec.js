@@ -36,4 +36,4 @@ function tryAll( text ) {
 test( "a change that waited meets a newer doc" , async ( { owner } ) => {
 	await owner.goto( "/" );
 	expect( await owner.evaluate( tryAll , cases ) ).toEqual( [] );
-} );
+});

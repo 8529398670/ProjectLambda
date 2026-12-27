@@ -111,8 +111,8 @@ impl Taking<'_> {
 			Ok( OfList {
 				fits: self.is_same && lists::fits( to , there , id , common )? ,
 				opens: self.own.map( opens ).transpose()?.unwrap_or( false ) ,
-			} )
-		} )?;
+			})
+		})?;
 		self.lists.borrow_mut().insert( id , found );
 		Ok( found )
 	}
@@ -199,7 +199,7 @@ impl Taking<'_> {
 			};
 			*count += 1;
 			Ok( true )
-		} )?;
+		})?;
 		Ok( counts )
 	}
 
@@ -217,7 +217,7 @@ impl Taking<'_> {
 		loop {
 			let found = self.from.database.view( |tx| {
 				tx.list::<Meta>( DOC_META , self.collection.as_bytes() , after.as_deref() , AT_ONCE )
-			} )?;
+			})?;
 			let is_end = found.len() < AT_ONCE;
 			after = found.last().map( |( place , _ )| place.clone() );
 			let goes_on = self.to.database.view( |to| {
@@ -227,7 +227,7 @@ impl Taking<'_> {
 					}
 				}
 				Ok( true )
-			} )?;
+			})?;
 			if is_end || !goes_on {
 				return Ok( () );
 			}
@@ -252,7 +252,7 @@ impl Taking<'_> {
 			}
 			let shown = self.from.database.view( |tx| {
 				super::reader::show_all( tx , self.from , self.collection , doc , meta )
-			} )?;
+			})?;
 			let keys = plain_keys( self.from , doc , meta )?;
 			let files = self
 				.from
@@ -266,11 +266,11 @@ impl Taking<'_> {
 				( "doc" , shown ) ,
 				( "files" , Json::List( files ) ) ,
 				( "is_clash" , is_clash.into() ) ,
-			] ) );
+			]));
 			under.extend( meta.list.map( |under| under.list ) );
 			self.from.database.view( |tx| permits.add( tx , meta ) )?;
 			Ok( items.len() < count )
-		} )?;
+		})?;
 		let field = self.from.database.view( |tx| permits.field( tx ) )?;
 		let own = self.own.filter( |_| !under.is_empty() );
 		let shown = own.map( |own| self.from.database.view( |tx| lists::outline( tx , &under , own ) ) );
@@ -308,7 +308,7 @@ impl Docs {
 				fits.push( doc );
 			}
 			Ok( true )
-		} )?;
+		})?;
 		let mut count = 0;
 		for some in fits.chunks( STEP ) {
 			count += self.commit( taking.to , Who::host( Timestamp::now() ) , |writer| {
@@ -320,9 +320,9 @@ impl Docs {
 						);
 					}
 					Ok( () )
-				} )?;
+				})?;
 				Ok( count )
-			} )?;
+			})?;
 		}
 		self.indexes.hold().forget( collection.stamp );
 		Ok( count )
@@ -359,7 +359,7 @@ impl Docs {
 					}
 				}
 				Ok( ( went , stayed ) )
-			} )?;
+			})?;
 			( went , stayed ) = ( went + done.0 , stayed + done.1 );
 		}
 		Ok( ( went , stayed ) )
@@ -388,7 +388,7 @@ pub( crate ) fn take_actions( from: &Instance , to: &Instance ) -> Result<()> {
 				Ok( () )
 			} ,
 		)
-	} )
+	})
 }
 
 impl Writer<'_> {

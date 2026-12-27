@@ -58,7 +58,7 @@ static WORDS: LazyLock<Vec<( Regex , &str )>> = LazyLock::new( || {
 	]
 	.map( |( pattern , says )| ( regex( &pattern ) , says ) )
 	.into()
-} );
+});
 
 static TIMER: LazyLock<Regex> =
 	LazyLock::new( || regex( r#"\bset(?:Timeout|Interval)\s*\(\s*["'`]"# ) );
@@ -68,7 +68,7 @@ static REQUEST: LazyLock<Regex> = LazyLock::new( || {
 	regex(
 		r#"\b(?:fetch|WebSocket|EventSource|sendBeacon)\s*\(\s*["'`]((?:(?:http|ws)s?:)?//[^"'`]*)"# ,
 	)
-} );
+});
 /// A text in quotes, or the name of a constant.
 const GIVEN: &str = r#"(?:["']([^"'\\\n]+)["']|([A-Za-z_$][\w$]*)\s*[,)])"#;
 static CALL: LazyLock<Regex> = LazyLock::new( || regex( &format!( r"\bhost\.call\s*\(\s*{GIVEN}" ) ) );
@@ -76,7 +76,7 @@ static DOCS: LazyLock<Regex> =
 	LazyLock::new( || regex( &format!( r"\bhost\.docs\.([a-zA-Z]+)\s*\(\s*{GIVEN}" ) ) );
 static TEXT: LazyLock<Regex> = LazyLock::new( || {
 	regex( r#"(?:\bhost\.text\s*\(|\.dataset\.i18n\s*=)\s*["']([^"'\\\n]+)["']\s*[,);\n]"# )
-} );
+});
 static CONSTANT: LazyLock<Regex> =
 	LazyLock::new( || regex( r#"\bconst\s+([\w$]+)\s*=\s*["']([^"'\\\n]+)["']"# ) );
 /// A change in a batch, or another verb that is sent as it is.
@@ -84,11 +84,24 @@ static VERB: LazyLock<Regex> = LazyLock::new( || {
 	regex(
 		r#"\bverb["']?\s*:\s*["']docs\.([a-z_]+)["'][^;]{0,200}?\bcollection["']?\s*:\s*["']([\w-]+)["']"# ,
 	)
-} );
+});
+/// Where a page makes a group, and what shows that it saves docs in one.
+static MAKES_GROUP: LazyLock<Regex> = LazyLock::new( || regex( r"\bhost\.groups\.create\s*\(" ) );
+static IN_GROUP: LazyLock<Regex> =
+	LazyLock::new( || regex( r"\bputInGroup\b|\bgroup\s*[:,}]|\bgroup_id\b" ) );
+/// Where a page shares something, and what shows that it knows of people who may only look at it.
+static SHARES: LazyLock<Regex> = LazyLock::new( || {
+	regex( r"\bhost\.(?:share|docs\.share|groups\.(?:create|open)|links\.make)\s*\(" )
+});
+static KNOWS_RIGHTS: LazyLock<Regex> = LazyLock::new( || {
+	regex(
+		r"\.can\b|\{[^{}()]*\bcan\b[^{}()]*\}\s*=|\bdocs\.access\b|\bread_only\b|\bhost\.link\b|\bme\.role\b" ,
+	)
+});
 /// The input of a verb in the code of a lambda, in any language. In a text the quotes can have a \.
 static FIELD: LazyLock<Regex> = LazyLock::new( || {
 	regex( r#"["'](collection|lambda)\\?["']\s*(?::|=>|,)\s*\\?["']([\w/-]+)\\?["']"# )
-} );
+});
 static ADDRESS: LazyLock<Regex> =
 	LazyLock::new( || regex( r#"(?i)(?:url\(\s*["']?|@import\s+["'])((?:https?:)?//[^"')\s]*)"# ) );
 static STYLE_COMMENT: LazyLock<Regex> = LazyLock::new( || regex( r"(?s)/\*.*?\*/" ) );
@@ -102,6 +115,7 @@ pub fn look( kind: PieceKind , code: &Code , read: &Read ) -> Vec<Note> {
 		.filter( |( path , file )| path.ends_with( "js" ) && file.body.len() <= LARGEST )
 		.filter_map( |( _ , file )| str::from_utf8( &file.body ).ok() )
 		.collect();
+	let shared = Shared::read( &scripts );
 	for ( path , file ) in &code.files {
 		let is_left_out =
 			path.split( '/' ).any( |part| LEFT_OUT.contains( &part ) || part.starts_with( '.' ) );
@@ -109,7 +123,7 @@ pub fn look( kind: PieceKind , code: &Code , read: &Read ) -> Vec<Note> {
 			continue;
 		}
 		let Ok( text ) = str::from_utf8( &file.body ) else { continue };
-		let mut look = Look { path , text , read , found: Vec::new() };
+		let mut look = Look { path , text , read , shared , found: Vec::new() };
 		let end = path.rsplit_once( '.' ).map_or( "" , |( _ , end )| end );
 		match ( kind , end ) {
 			( PieceKind::Page , "html" | "htm" ) => look.html( &scripts ) ,
@@ -129,16 +143,44 @@ fn path_of( note: &Note ) -> &str {
 	if let Place::File( path ) = &note.place { path } else { "" }
 }
 
+/// What all scripts of a page together do about other people.
+#[ derive( Clone , Copy ) ]
+struct Shared {
+	saves_in_group: bool ,
+	knows_rights: bool ,
+}
+
+impl Shared {
+	fn read( scripts: &[ &str ] ) -> Self {
+		let texts: Vec<_> = scripts.iter().map( |script| Script::read( script ).text ).collect();
+		let any = |pattern: &Regex| texts.iter().any( |text| pattern.is_match( text ) );
+		Self { saves_in_group: any( &IN_GROUP ) , knows_rights: any( &KNOWS_RIGHTS ) }
+	}
+}
+
 struct Look<'a> {
 	path: &'a str ,
 	text: &'a str ,
 	read: &'a Read ,
+	shared: Shared ,
 	found: Vec<Note> ,
 }
 
 impl Look<'_> {
 	fn declared( &self ) -> &Declared {
 		&self.read.declared
+	}
+
+	/// Says it where a page shares docs that it can change, if it never looks whether the person can.
+	fn shares( &mut self , at: usize ) {
+		let changes = self.declared().collections.values().any( |access| *access == Access::Write );
+		if changes && !self.shared.knows_rights {
+			self.say(
+				at ,
+				"it shares docs and never looks whether the person can change them. Look at can of the \
+				 doc or of host.docs.access, take away what does not work, and say that it is read only" ,
+			);
+		}
 	}
 
 	/// Notes something at a place in the file, counted in bytes.
@@ -168,6 +210,9 @@ impl Look<'_> {
 					tag.at ,
 					"the browser ignores a style that is in the HTML. Put it in a .css file" ,
 				);
+			}
+			if tag.name == "host-share" {
+				self.shares( tag.at );
 			}
 			if tag.name == "base" {
 				self.say(
@@ -265,7 +310,7 @@ impl Look<'_> {
 				.bytes()
 				.map( |byte| if byte == b'\n' { '\n' } else { ' ' } )
 				.collect::<String>()
-		} );
+		});
 		for part in ADDRESS.captures_iter( &text ) {
 			self.names_site( part.get_match().start() , &part[ 1 ] );
 		}
@@ -299,6 +344,17 @@ impl Look<'_> {
 		}
 		for ( at , part ) in starts( &REQUEST ) {
 			self.names_site( at , &part[ 1 ] );
+		}
+		if let Some( ( at , _ ) ) = starts( &SHARES ).next() {
+			self.shares( at );
+		}
+		if let Some( ( at , _ ) ) = starts( &MAKES_GROUP ).next().filter( |_| !self.shared.saves_in_group )
+		{
+			self.say(
+				at ,
+				"it makes a group and saves no doc in it, so the others get nothing. Give group to \
+				 host.docs.create, or use host.docs.putInGroup" ,
+			);
 		}
 		let mut constants: HashMap<&str , Option<&str>> = HashMap::new();
 		for part in CONSTANT.captures_iter( &text ) {
@@ -361,7 +417,7 @@ impl Look<'_> {
 			Some( full ) => self.declared().lambdas.iter().any( |one| {
 				let own = full.strip_prefix( OWN ).filter( |_| full != name );
 				own.map_or( *one == full , |short| one.ends_with( short ) )
-			} ) ,
+			}) ,
 		};
 		if !is_listed {
 			self.say(
@@ -426,7 +482,7 @@ fn problem_with( address: &str , hosts: &Hosts ) -> Option<String> {
 	if matches!( scheme , "http:" | "ws:" ) {
 		return Some( format!(
 			"a page reaches other sites only over https and wss, so not {address}"
-		) );
+		));
 	}
 	let ( name , port ) = site
 		.rsplit_once( ':' )
@@ -436,7 +492,7 @@ fn problem_with( address: &str , hosts: &Hosts ) -> Option<String> {
 		format!(
 			"the browser does not let it reach {site}. Add {site} to allowed_hosts in config.yaml"
 		)
-	} )
+	})
 }
 
 /// The files of the shared folders are listed by the names of those, such as `shared/cards`.

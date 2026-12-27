@@ -92,7 +92,7 @@ test( "somebody is invited, made an admin, and sees only what is theirs" , async
 			await body( page ).getByLabel( "Who is it for" ).selectOption( { label: "A group, with one link for all" } );
 			await expect( body( page ).getByLabel( "Role" ).locator( "option" ) ).toHaveText( [ "User" , "Viewer" ] );
 			await body( page ).getByLabel( "How many people can join" ).fill( "2" );
-		} );
+		});
 		await another( browser , ( other ) => join( other , theirs , "Kim" ) );
 		await people( page , host );
 		await expect( row( page , "A group" ) ).toContainText( "1 of 2 joined" );
@@ -105,7 +105,7 @@ test( "somebody is invited, made an admin, and sees only what is theirs" , async
 		await another( browser , async ( other ) => {
 			await other.goto( theirs );
 			await expect( other.locator( "body" ) ).toContainText( "This invite does not work any more" );
-		} );
+		});
 		await people( page , host );
 		await expect( row( page , "A group" ) ).toContainText( "0 of 1 joined" );
 		await row( page , "A group" ).click();
@@ -118,9 +118,9 @@ test( "somebody is invited, made an admin, and sees only what is theirs" , async
 		await another( browser , async ( other ) => {
 			await other.goto( next );
 			await expect( other.locator( "body" ) ).toContainText( "This invite does not work any more" );
-		} );
-	} );
-} );
+		});
+	});
+});
 
 test( "an end date, a closed app and limits" , async ( { owner , browser , host } ) => {
 	const link = await invite( owner , host );
@@ -185,8 +185,8 @@ test( "an end date, a closed app and limits" , async ( { owner , browser , host 
 		await open( owner , host , "Lee" );
 		await expect( card( owner , "Storage" ) ).toContainText( "of 250 MB used" );
 		await expect( field( "Limits" , "Requests a minute" ) ).toHaveValue( "90" );
-	} );
-} );
+	});
+});
 
 test( "somebody is helped to sign in, and then removed" , async ( { owner , browser , host } ) => {
 	const link = await invite( owner , host );
@@ -227,8 +227,8 @@ test( "somebody is helped to sign in, and then removed" , async ( { owner , brow
 		await sure( left , "To the trash" );
 		await expect( said( owner ) ).toHaveText( "Done." );
 		await expect( left ).toHaveCount( 0 );
-	} ) );
-} );
+	}));
+});
 
 test( "somebody who is here already joins another instance with the same sign-in" , async ( { owner , browser , host } ) => {
 	const link = await invite( owner , host );
@@ -257,16 +257,16 @@ test( "somebody who is here already joins another instance with the same sign-in
 		await another( browser , async ( other ) => {
 			await other.goto( lab );
 			await expect( other.locator( "body" ) ).toContainText( "This invite does not work any more" );
-		} );
+		});
 		await owner.goto( lab );
 		await expect( owner.locator( "body" ) ).toContainText( "This invite does not work any more" );
 		const again = await owner.evaluate( async () => {
 			await Owner.open();
 			const { items } = await Transport.send( "accounts.list" );
 			return ( await Letting.invite( items.find( ( { instance } ) => instance.name === "Lab" ).id ) ).link;
-		} );
+		});
 		await page.goto( again );
 		await expect( page.locator( "#join-there" ) ).toHaveText( "Jo is in Lab already." );
 		await expect( page.locator( "#join-own" ) ).toBeHidden();
-	} );
-} );
+	});
+});

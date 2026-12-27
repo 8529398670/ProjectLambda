@@ -318,7 +318,7 @@ pub fn shown_of(
 			( "piece" , record.piece.into() ) ,
 			( "copy_of" , original.into() ) ,
 			( "copy" , copy.into() ) ,
-		] ) );
+		]));
 	}
 	Ok( shown )
 }
@@ -340,7 +340,7 @@ pub fn sizes_of( tx: &Tx ) -> Result<Vec<( Uuid , u64 )>> {
 	all.map( |( place , record )| {
 		anyhow::ensure!( record.is_done && record.piece > 0 , "a file is not finished" );
 		Ok( ( Uuid::from_slice( &place )? , record.size_on_disk() ) )
-	} )
+	})
 	.collect()
 }
 

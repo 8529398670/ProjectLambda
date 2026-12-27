@@ -81,5 +81,5 @@ pub fn pass_on(
 				return;
 			}
 		}
-	} )
+	})
 }

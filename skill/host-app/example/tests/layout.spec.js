@@ -1,6 +1,12 @@
 // The layout of every screen at the sizes of phones, a tablet and a computer. Each test also
 // leaves a picture of every screen in test-results/.
-import { checkOf , expect , LONG , openNotes , SIZES , test } from "./notes.js";
+import { checkOf , expect , LONG , openNotes , party , SIZES , test } from "./notes.js";
+
+// The faces of who has a note or is there are small and have to fit too.
+const SHARED = { also: ".host-face" };
+
+// A note that is shared stays shared, so these have a host of their own.
+test.use( { isAlone: "notes layout" } );
 
 for ( const [ name , { touch , ...viewport } ] of Object.entries( SIZES ) ) {
 	test.describe( `on ${name}` , () => {
@@ -20,6 +26,23 @@ for ( const [ name , { touch , ...viewport } ] of Object.entries( SIZES ) ) {
 			await check( "note" );
 			await frame.locator( "#note-delete" ).click();
 			await check( "delete" );
-		} );
-	} );
+		});
+
+		test( "a note that is shared, with somebody there, and a note that is only read, fit" , async ( { owner , browser , host } , info ) => {
+			const options = { viewport , hasTouch: touch , isMobile: touch && browser.browserType().name() !== "firefox" };
+			const note = { title: `A ${LONG}` , text: LONG };
+			await party( { owner , browser , host } , { note } , async ( { mine } ) => {
+				await expect( mine.locator( "#note-here .host-face" ) ).toHaveCount( 1 );
+				await checkOf( owner , info , touch , SHARED )( "shared-note" );
+			} , options );
+			await party( { owner , browser , host } , { can: "read" , note } , async ( { theirs , page } ) => {
+				const check = checkOf( page , info , touch , SHARED );
+				await expect( theirs.locator( "#note-read-only" ) ).toBeVisible();
+				await check( "reader-note" );
+				await theirs.locator( "#note-back" ).click();
+				await expect( theirs.locator( ".row-mark:visible" ) ).toHaveCount( 1 );
+				await check( "reader-list" );
+			} , options );
+		});
+	});
 }

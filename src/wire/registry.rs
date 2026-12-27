@@ -325,7 +325,7 @@ impl Call {
 			deadline: whole.deadline ,
 			part: whole.part.clone() ,
 			..Self::by_host( Arc::clone( reach ) )
-		} )
+		})
 	}
 
 	/// Takes the memory for one more doc of the result, whose text has this size. It needs it
@@ -657,12 +657,12 @@ impl Registry {
 						( "call" , limits.call.into() ) ,
 						( "batch" , limits.batch.into() ) ,
 						( "piece" , limits.piece.into() ) ,
-					] ) ,
+					]) ,
 				) ,
 				( "undoes" , TAKEN_BACK.to_vec().into() ) ,
 				( "features" , FEATURES.to_vec().into() ) ,
-			] ) )
-		} );
+			]))
+		});
 	}
 
 	pub( super ) fn find( &self , name: &str ) -> Option<&Registered> {

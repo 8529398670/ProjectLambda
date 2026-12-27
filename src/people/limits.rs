@@ -150,7 +150,7 @@ impl Stored {
 				+ links::size_of( tx , account )? ,
 			files: size_of_files( tx , account )? ,
 			jobs: size_of_jobs( tx , account )? ,
-		} )
+		})
 	}
 
 	fn sum( self ) -> u64 {
@@ -257,7 +257,7 @@ impl People {
 			if let Some( size ) = sizes.get_mut( &account ) {
 				size.used = size.used.saturating_add( more );
 			}
-		} );
+		});
 	}
 
 	/// How much an account can still store, or nothing for the owner, whose only limit is the disk.
@@ -302,7 +302,7 @@ impl People {
 			}
 			account.limits = limits;
 			tx.put( ACCOUNTS , id.as_bytes() , &account )
-		} )?;
+		})?;
 		Ok( Json::Null )
 	}
 
@@ -344,7 +344,7 @@ impl People {
 		for Kind { name , is_size , .. } in KINDS {
 			let new = limits.0.get( name ).map( |value| {
 				New::Plain( if is_size { units::size_text( *value ) } else { value.to_string() } )
-			} );
+			});
 			text = edit::change( &text , &[ "limits" , name ] , new.as_ref() )?;
 		}
 		write_over( &path , text.as_bytes() )?;
@@ -367,7 +367,7 @@ impl People {
 			( "copies" , stored.copies.into() ) ,
 			( "files" , stored.files.into() ) ,
 			( "jobs" , stored.jobs.into() ) ,
-		] ) )
+		]))
 	}
 
 	/// How full the storage of an account is, in percent.

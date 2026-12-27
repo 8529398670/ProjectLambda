@@ -252,7 +252,7 @@ impl Live {
 		if let Some( group ) = input.optional_text( "group" )? {
 			let group = group.parse().map_err( |_| {
 				Failure::bad_input( "group" , "group must be a UUID in lowercase." )
-			} )?;
+			})?;
 			let place = Place::Group( group );
 			if reach.visit.is_some() || open_place( reach , instance , &place )?.is_none() {
 				return Err( Failure::not_found( "There is no such group." ).into() );

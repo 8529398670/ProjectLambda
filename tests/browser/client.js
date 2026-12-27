@@ -50,7 +50,7 @@ const SavedPages = { keep: () => {} , forget: async () => {} };
 const Removed = { begin: () => {} };
 const Past = { inputOf: ( page , verb , input ) => input };
 const Page = { send: ( page , request , beside ) => Transport.ask( { ...request , key: page.key } , beside ) , renew: async () => null , current: null , isOpen: () => true , addressOf: () => "/" , isView: () => true , pathOf: ( page , view ) => view };
-return { Shared , Sharing , Links , Trust , ListText , Device , Connection , Transport , Owner , Keys , AppKeys , Docs , Files , Page , Store , Jobs , Undo , OwnerKey , SignIn , Joining , Letting };` );
+return { Picks , Shared , Sharing , Links , Trust , ListText , Device , Connection , Transport , Owner , Keys , AppKeys , Docs , Files , Page , Store , Jobs , Undo , OwnerKey , SignIn , Joining , Letting };` );
 
 // fetchOnce is fetch with a line of its own for each request. Node's own keeps lines open,
 // and they are no good after the host was started again.
@@ -62,10 +62,10 @@ function fetchOnce( address , { method = "GET" , headers , body , signal } ) {
 			} catch ( error ) {
 				reject( error );
 			}
-		} );
+		});
 		sent.on( "error" , reject );
 		sent.end( body );
-	} );
+	});
 }
 
 export class Client {
@@ -88,7 +88,7 @@ export class Client {
 			get: ( name ) => ( { result: saved.get( name ) } ),
 			delete: ( name ) => saved.delete( name ),
 			clear: () => saved.clear(),
-		} );
+		});
 		return client;
 	}
 
@@ -100,8 +100,27 @@ export class Client {
 	}
 
 	// page gives a page of an app with its key, for the account that it names if there are several.
-	page( path , account ) {
-		return this.send( "session.open_page" , { path , ...account && { account } } );
+	async page( path , account ) {
+		const page = await this.send( "session.open_page" , { path , ...account && { account } } );
+		await this.Picks.take( page.me.id , page.pick );
+		return page;
+	}
+
+	// pick signs and saves what the owner picks: `host` for everything, and `instances` and `people`
+	// for some only.
+	async pick( picked ) {
+		const { Owner , Picks } = this;
+		await Owner.catchUp();
+		const { key_number: number , sign } = Owner.version.list;
+		const { pick } = await this.send( "security.read" );
+		const last = pick && ( await Picks.follow( pick.versions , { number , sign } ) ).at( -1 );
+		await this.send( "security.save" , await Picks.write( { instances: [] , people: [] , ...picked } , last , number , Owner.secret ) );
+	}
+
+	// give seals for the host what it may open of this person's docs, as a browser does with an app
+	// that is open.
+	async give( page ) {
+		return this.Picks.give( page , await this.Sharing.open( page ) );
 	}
 
 	// addAccount makes another account of the owner's in an instance, and gives its ID.

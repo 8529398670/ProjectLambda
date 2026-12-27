@@ -16,7 +16,7 @@ const Account = {
 			if ( !await Waiting.canLeave() ) return;
 			await Owner.signOut();
 			location.replace( "/" );
-		} ) );
+		}));
 	},
 
 	async makeLink( button ) {
@@ -61,6 +61,14 @@ const Account = {
 	// nameAt gives the name of the app at an address.
 	nameAt( address ) {
 		return this.apps.find( ( app ) => app.address === address )?.name ?? address;
+	},
+
+	// showOpens says who can open the docs of this person. The owner has nobody to be told about.
+	async showOpens() {
+		const { list } = Owner.version;
+		const name = list.person ? await Picks.told( list , Owner.found ?? await Owner.catchUp() ) : null;
+		if ( name ) document.getElementById( "account-opens-text" ).textContent = Text.get( name );
+		document.getElementById( "account-opens" ).hidden = !name;
 	},
 
 	// showOwner says whether this browser can open the owner's docs, and offers what is

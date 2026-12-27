@@ -146,13 +146,13 @@ fn a_newer_pack_takes_the_place_of_the_one_before() {
 	// A page that the newer one does not have is not there any more.
 	place.change( "app.yaml" , |text| {
 		*text = text.replace( "  /reports: test/pages/reports\n" , "" );
-	} );
+	});
 	place.change( "pack.json" , |text| {
 		let mut about: Value = serde_json::from_str( text ).unwrap();
 		let pieces = about[ "pieces" ].as_array_mut().unwrap();
 		pieces.retain( |one| one[ "path" ] != "pages/reports" );
 		*text = about.to_string();
-	} );
+	});
 	let ( last , left ) = start( &place );
 	assert_eq!( ( last.unwrap().problem , left ) , ( None , count - 1 ) );
 }
@@ -180,7 +180,7 @@ fn a_wrong_pack_stops_the_start() {
 		let mut about: Value = serde_json::from_str( text ).unwrap();
 		about[ "app" ][ "id" ] = json!( "00000000-0000-4000-8000-000000000000" );
 		*text = about.to_string();
-	} );
+	});
 	assert!( problem( &place ).starts_with( "the data folder belongs to another app" ) );
 	assert!( !is_pack( Path::new( "/" ) ) );
 }

@@ -155,7 +155,7 @@ def try_keys( browser ):
 	return all( [
 		check( "a lambda opens docs" , titles , [ "bread" , "milk" ] ) ,
 		check( "and changes one" , changed[ "result" ][ "revision" ] , 2 ) ,
-	] )
+	])
 
 
 def try_scratch( browser , folder ):
@@ -228,7 +228,7 @@ def try_repos():
 	return all( [
 		check( "a repo without pages" , "no pages and no lambdas" in empty or empty , True ) ,
 		check( "a repo that is not there" , "it is private or is not there" in none or none , True ) ,
-	] )
+	])
 
 
 def try_lambdas( browser ):

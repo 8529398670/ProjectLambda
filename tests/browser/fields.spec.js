@@ -38,7 +38,7 @@ test( "the shell changes a doc as the host does" , async ( { page } ) => {
 	const { wrong , count } = await page.evaluate( tryAll , cases );
 	expect( wrong ).toEqual( [] );
 	expect( count ).toBeGreaterThan( 80 );
-} );
+});
 
 test( "what is too deep or too much, and half a character" , async ( { page } ) => {
 	await page.goto( "/" );
@@ -63,7 +63,7 @@ test( "what is too deep or too much, and half a character" , async ( { page } ) 
 			removed: more.removed,
 			isQuick: performance.now() - start < 2000,
 		};
-	} );
+	});
 	expect( got ).toEqual( {
 		create: [ "fine" , "data" , "data" ],
 		add: [ "fine" , "items" , "items" ],
@@ -72,5 +72,5 @@ test( "what is too deep or too much, and half a character" , async ( { page } ) 
 		half: [ "SyntaxError" , "SyntaxError" , "fine" ],
 		removed: 1,
 		isQuick: true,
-	} );
-} );
+	});
+});

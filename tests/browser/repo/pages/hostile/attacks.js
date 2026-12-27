@@ -11,7 +11,7 @@ addEventListener( "message" , ( event ) => {
 	port = event.ports[ 0 ];
 	port.onmessage = ( { data } ) => waiting.get( data.id )?.( data );
 	document.documentElement.dataset.started = "yes";
-} );
+});
 top.postMessage( { host: "ready" } , "*" );
 
 function ask( message ) {
@@ -19,7 +19,7 @@ function ask( message ) {
 	return new Promise( ( resolve ) => {
 		waiting.set( id , resolve );
 		port.postMessage( { ...message , id } );
-	} );
+	});
 }
 
 // tryAll gives what each attempt got, or "failed" if it threw.
@@ -38,7 +38,7 @@ function loads( name , properties ) {
 		element.onload = () => resolve( "loaded" );
 		element.onerror = () => resolve( "failed" );
 		document.body.append( element );
-	} );
+	});
 }
 
 const readShell = () => tryAll( {
@@ -54,8 +54,8 @@ const readShell = () => tryAll( {
 		const request = indexedDB.open( "a" );
 		request.onsuccess = () => resolve( "opened" );
 		request.onerror = reject;
-	} ),
-} );
+	}),
+});
 
 function callHost( address ) {
 	const body = JSON.stringify( { verb: "session.me" } );
@@ -73,7 +73,7 @@ function callHost( address ) {
 			// Some browsers say yes and then block it.
 			return "sent";
 		},
-	} );
+	});
 }
 
 const reachOther = ( other ) => tryAll( {
@@ -86,8 +86,8 @@ const reachOther = ( other ) => tryAll( {
 		const socket = new WebSocket( other.replace( "http" , "ws" ) + "/socket" );
 		socket.onopen = () => resolve( "opened" );
 		socket.onerror = reject;
-	} ),
-} );
+	}),
+});
 
 const leave = {
 	form( other ) {
@@ -136,4 +136,4 @@ const openFiles = ( files ) => tryAll( {
 	fetch: async () => ( await fetch( files + "index.html" ) ).status,
 	script: () => loads( "script" , { src: files + "js/app.js" } ),
 	picture: () => loads( "img" , { src: files + "picture.svg" } ),
-} );
+});

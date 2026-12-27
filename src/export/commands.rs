@@ -155,7 +155,7 @@ fn describe( shown: &Value ) -> String {
 			( _ , Some( true ) ) => format!( "App {name}: here, and the same" ) ,
 			( Some( true ) , _ ) => format!( "App {name}: here, with other settings" ) ,
 			_ => format!( "App {name}: new" ) ,
-		} );
+		});
 		if let Some( missing ) = names( &app[ "missing" ] ) {
 			lines.push( format!( "  code that comes along: {missing}" ) );
 		}

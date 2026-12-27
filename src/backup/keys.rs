@@ -81,7 +81,7 @@ impl Saved {
 			{}code: {}\n" ,
 			*self.lines() ,
 			self.code()
-		) )
+		))
 	}
 
 	/// Reads such a text again.

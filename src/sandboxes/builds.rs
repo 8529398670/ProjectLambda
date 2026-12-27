@@ -55,6 +55,6 @@ impl BuildRoom {
 			let ask = &waiting.ask;
 			waiting.since.elapsed() > HELD_UP
 				&& ( ask.is_owner || has_room( &state , ask.who.account , &waiting.limits , load ) )
-		} )
+		})
 	}
 }

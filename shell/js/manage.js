@@ -7,6 +7,7 @@ const Manage = {
 		"/_host/instances": () => InstanceList,
 		"/_host/people": () => PeopleList,
 		"/_host/repos": () => RepoList,
+		"/_host/security": () => Security,
 		"/_host/logs": () => LogList,
 		"/_host/jobs": () => JobList,
 		"/_host/usage": () => Usage,
@@ -161,6 +162,7 @@ const Attention = {
 		disk: [ "attention.disk" , "/_host/usage" ],
 		keys: [ "attention.keys" , "/_host/backups" ],
 		lambda: [ "attention.lambda" , "/_host/logs" ],
+		pick: [ "attention.pick" , "/_host/security" ],
 		release: [ "attention.release" , "/_host/repos" ],
 		repo: [ "attention.repo" , "/_host/repos" ],
 		restore_test_failed: [ "attention.restore_test_failed" , "/_host/backups" ],
@@ -182,9 +184,9 @@ const Attention = {
 			const open = Build.button( Text.get( "attention.open" ) , () => {
 				if ( kind === "slow" ) LogList.isTimes = true;
 				return Manage.goTo( path );
-			} );
+			});
 			return Build.row( { icon: "exclamation-circle" , name: Text.get( text , { name } ) , details: [ Build.sentence( reason ) ] , buttons: [ open , this.later( kind , name ) ] } );
-		} );
+		});
 		rows.push( ...people.items.map( ( one ) => this.ofPeople( one ) ) );
 		return [ Build.card( "" , Build.rows( rows , Text.get( "attention.nothing" ) ) , later > 0 && Build.line( Text.get( "attention.put_off" , { count: later } ) , "small text-body-secondary mt-3" ) ) ];
 	},
@@ -213,7 +215,7 @@ const Attention = {
 		const until = ( text , time ) => Build.button( Text.get( text ) , async () => {
 			await Transport.send( "attention.put_off" , { kind , name , for: time } );
 			await Shell.open();
-		} );
+		});
 		const press = Build.make( "button" , "btn btn-outline-secondary" , Text.get( "attention.later" ) );
 		press.type = "button";
 		const times = Build.make( "div" , "" , until( "attention.for_day" , "day" ) , until( "attention.for_week" , "week" ) );

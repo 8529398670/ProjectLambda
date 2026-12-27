@@ -96,7 +96,7 @@ impl Page {
 		let repo = repo();
 		let host = Host::start_from( Setup::WithLambdas , repo.path() , |settings| {
 			settings.locks_last = Duration::from_secs( 2 );
-		} );
+		});
 		let host = finish( host );
 		let id = *host.people.instance_names().values().next().unwrap();
 		let instance = host.people.instance( id ).unwrap();
@@ -242,14 +242,14 @@ fn a_slow_lambda_cannot_save_after_its_lock_went() {
 		let slow = scope.spawn( || {
 			let sleep = json!( { "sleep": 5 } );
 			codes( page.through( &[ "one" ] , &[ take( 0 ) , save( "slow" ) , sleep , save( "late" ) , renew ] ) )
-		} );
+		});
 		while !code( &page.send( &get ) ).is_empty() {
 			thread::sleep( Duration::from_millis( 20 ) );
 		}
 		let fast = page.through( &[ "one" ] , &[ take( 0 ) , take( 10 ) , save( "fast" ) ] );
 		assert_eq!( codes( fast ) , [ "lock_taken" , "" , "" ] );
 		assert_eq!( slow.join().unwrap() , [ "" , "" , "lock_lost" , "lock_lost" ] );
-	} );
+	});
 	let doc = page.send( &get );
 	assert_eq!( doc[ "result" ][ "data" ] , json!( { "by": "fast" } ) );
 
@@ -269,7 +269,7 @@ fn no_secret_gets_into_a_log() {
 	let write = json!( {
 		"verb": "logs.write" ,
 		"input": { "message": "It is hunter-\"22" , "fields": { "key": "hunter-\"22" } } ,
-	} );
+	});
 	let input = json!( { "requests": [ read[ 0 ] , write ] , "say": true } );
 	let call = json!( { "verb": "lambdas.call" , "input": { "lambda": "lambdas/leaky" , "input": input } } );
 	let answer = page.send( &call );
@@ -315,9 +315,9 @@ fn a_repeat_is_done_once() {
 			scope.spawn( || {
 				let code = code( &page.send( &add( 1 , "many" ) ) );
 				assert!( [ "" , "still_running" ].contains( &&*code ) , "{code}" );
-			} );
+			});
 		}
-	} );
+	});
 	assert_eq!( value( &page ) , 3 );
 
 	// A call of a lambda too, and its key is another one than the same key of the page.
@@ -330,7 +330,7 @@ fn a_repeat_is_done_once() {
 		assert_eq!( code( &page.send( &lambda ) ) , "still_running" );
 		let given = running.join().unwrap();
 		assert_eq!( page.send( &lambda )[ "result" ] , given[ "result" ] );
-	} );
+	});
 	assert_eq!( value( &page ) , 4 );
 
 	// All of that is still so after a restart.

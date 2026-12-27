@@ -200,7 +200,7 @@ impl FromBackup {
 			( "id" , self.id.into() ) ,
 			( "at" , self.at.into() ) ,
 			( "moment" , self.moment.into() ) ,
-		] )
+		])
 	}
 }
 
@@ -234,7 +234,7 @@ pub( crate ) fn came_back(
 		let access = access.max( last_access( tx )? );
 		tx.put( BACKUPS , REST , &Rest { access , owner: String::new() } )?;
 		note_restored( tx , moment )
-	} )
+	})
 }
 
 fn note_restored( tx: &WriteTx , moment: Timestamp ) -> Result<()> {
@@ -257,7 +257,7 @@ pub( crate ) fn take_over(
 		let last = access.iter().map( |( _ , sent )| match sent.what {
 			What::Access( number ) => number ,
 			_ => 0 ,
-		} );
+		});
 		let rest = Rest { access: last.max().unwrap_or( last_access( tx )? ) , owner: String::new() };
 		tx.put( BACKUPS , REST , &rest )?;
 		note_restored( tx , list.at )?;
@@ -281,7 +281,7 @@ pub( crate ) fn take_over(
 		tx.put( BACKUPS , &backup_place( BACKUP , list.backup ) , &backup )?;
 		let names: Vec<_> = list.files.keys().collect();
 		tx.put( BACKUPS , &backup_place( LISTED , list.backup ) , &names )
-	} )
+	})
 }
 
 /// What docker/backup.sh has to do.
@@ -452,7 +452,7 @@ impl Backups {
 			}
 			( state.backups , state.listed ) = ( read_backups( tx )? , read_listed( tx )? );
 			Ok( () )
-		} )?;
+		})?;
 		let made = Self {
 			people ,
 			data_dir ,
@@ -600,7 +600,7 @@ impl Backups {
 				format!( "versions/{}" , short_hash( &format!( "{id} {}" , keys.id ) ) )
 			}
 			_ => format!( "repos/{}" , Uuid::random() ) ,
-		} );
+		});
 		let path = match what {
 			What::Repo { name: repo , .. } => {
 				let path = self.folder().join( name.trim_start_matches( "repos/" ) );
@@ -802,7 +802,7 @@ impl Backups {
 				}
 			}
 			tx.get::<Rest>( BACKUPS , REST )
-		} )?;
+		})?;
 		let rest = rest.unwrap_or_default();
 		let mut sum = Sum::default();
 		sum.add( &records );
@@ -816,7 +816,7 @@ impl Backups {
 					}
 				}
 				Ok( () )
-			} )?;
+			})?;
 			if !own.is_empty() {
 				sum.add( &own );
 				lists.push( ( format!( "{LISTS_IN}{}" , instance.id ) , own ) );
@@ -825,7 +825,7 @@ impl Backups {
 				if early.sent.is_none() {
 					gone.push( serde_json::json!( {
 						"instance": instance.id , "collection": early.collection , "kind": early.kind , "id": id ,
-					} ) );
+					}));
 					ids.push( ( instance.id , id ) );
 				}
 			}
@@ -904,7 +904,7 @@ impl Backups {
 			content: content.clone() ,
 			size: *size ,
 			keys ,
-		} )
+		})
 	}
 
 	/// Hears what is there now under a name that was sent or deleted: what `rclone lsjson --stat`
@@ -985,14 +985,14 @@ impl Backups {
 							}
 						}
 						Ok( () )
-					} )?;
+					})?;
 				}
 			}
 			let rest = Rest { access: *number , owner };
 			self.database().update( |tx| {
 				tx.put( BACKUPS , REST , &rest )?;
 				put_file( tx , name , &sent )
-			} )?;
+			})?;
 		} else {
 			self.database().update( |tx| put_file( tx , name , &sent ) )?;
 			if let ( What::Repo { .. } , Content::Disk( path ) ) = ( &sent.what , content ) {
@@ -1055,7 +1055,7 @@ impl Backups {
 				}
 			}
 			Ok( ( backups , read_listed( tx )? ) )
-		} )?;
+		})?;
 		state.files.insert( name.to_owned() , sent.clone() );
 		( state.backups , state.listed ) = ( backups , listed );
 		( state.moment , state.is_wanted ) = ( None , false );
@@ -1096,12 +1096,12 @@ impl Backups {
 				.filter_map( |( _ , sent )| match sent.what {
 					What::Access( number ) if !sent.is_there => Some( number ) ,
 					_ => None ,
-				} )
+				})
 				.collect();
 			self.say_again( &lost_access )?;
 			self.database().update( |tx| {
 				changed.iter().try_for_each( |( name , sent )| put_file( tx , name , sent ) )
-			} )?;
+			})?;
 			state.files.extend( changed );
 		}
 		( state.checked , state.looked , state.problem ) = ( Some( self.now() ) , None , None );
@@ -1122,12 +1122,12 @@ impl Backups {
 					}
 				}
 				Ok( () )
-			} )?;
+			})?;
 		}
 		self.database().update( |tx| {
 			let rest = tx.get::<Rest>( BACKUPS , REST )?.unwrap_or_default();
 			tx.put( BACKUPS , REST , &Rest { owner: String::new() , ..rest } )
-		} )
+		})
 	}
 
 	/// Hears why the script did not get further.
@@ -1155,7 +1155,7 @@ impl Backups {
 				lock( &self.state ).is_wanted = true;
 				Ok( () )
 			}
-		} )
+		})
 	}
 
 	/// Takes the public halves of new keys, which count once their code is typed in.
@@ -1215,7 +1215,7 @@ impl Backups {
 			let last: Option<Report> = tx.get( BACKUPS , TESTED )?;
 			let report = Report::read( text , &checkers , last.map( |last| last.at ) , self.now() )?;
 			tx.put( BACKUPS , TESTED , &report )
-		} )
+		})
 	}
 
 	/// What the owner has to do about the restore test. Without backups there is nothing to test.
@@ -1239,7 +1239,7 @@ impl Backups {
 			Some( Report { problem: Some( problem ) , .. } ) => TestNeeds::Failed( problem ) ,
 			Some( last ) if last.seconds > self.test.longest.as_secs() => TestNeeds::Slow ,
 			_ => TestNeeds::Nothing ,
-		} )
+		})
 	}
 
 	/// Everything for the screen.
@@ -1259,8 +1259,8 @@ impl Backups {
 				( "at" , report.at.into() ) ,
 				( "minutes" , report.seconds.div_ceil( 60 ).into() ) ,
 				( "problem" , report.problem.into() ) ,
-			] )
-		} );
+			])
+		});
 		let state = lock( &self.state );
 		let times: Vec<_> = state.backups.iter().map( |( id , backup )| ( *id , backup.at ) ).collect();
 		let older = known.iter().filter_map( |known| {
@@ -1271,14 +1271,14 @@ impl Backups {
 			}
 			let until = keep::last_day_of( &own , &times , self.settings.keep , &self.zone );
 			Some( Json::object( [ ( "since" , known.at.into() ) , ( "until" , until.into() ) ] ) )
-		} );
+		});
 		let shown = |( _ , backup ): &( Uuid , Backup )| {
 			Json::object( [
 				( "at" , backup.at.into() ) ,
 				( "files" , backup.files.into() ) ,
 				( "bytes" , backup.size.into() ) ,
 				( "is_there" , state.is_there( backup ).into() ) ,
-			] )
+			])
 		};
 		let bytes: u64 =
 			state.files.values().filter( |sent| sent.is_there ).map( |sent| sent.size ).sum();
@@ -1296,7 +1296,7 @@ impl Backups {
 			( "bytes" , bytes.into() ) ,
 			( "problem" , state.problem.as_ref().map( |( _ , problem )| problem.clone() ).into() ) ,
 			( "items" , Json::List( state.backups.iter().rev().map( shown ).collect() ) ) ,
-		] ) )
+		]))
 	}
 }
 
@@ -1331,7 +1331,7 @@ impl State {
 		sent.key.is_some()
 			&& self.files.iter().any( |( other , one )| {
 				other != name && one.what == sent.what && one.is_there && one.at > sent.at
-			} )
+			})
 	}
 
 	fn is_there( &self , backup: &Backup ) -> bool {

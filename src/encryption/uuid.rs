@@ -79,7 +79,7 @@ impl FromStr for Uuid {
 				b'0'..=b'9' => Ok( letter - b'0' ) ,
 				b'a'..=b'f' => Ok( letter - b'a' + 10 ) ,
 				_ => Err( NotUuid ) ,
-			} );
+			});
 		let mut bytes = [ 0; 16 ];
 		for byte in &mut bytes {
 			let high = digits.next().ok_or( NotUuid )??;

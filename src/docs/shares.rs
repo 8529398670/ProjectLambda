@@ -52,7 +52,7 @@ pub( super ) fn members_before( tx: &Tx , what: Shared ) -> Result<Vec<Member>> 
 		}
 		Some( ( _ , list ) ) => list.members ,
 		None => Vec::new() ,
-	} )
+	})
 }
 
 fn had( member: &Member ) -> Had {
@@ -116,11 +116,11 @@ pub( super ) fn show(
 				( "can" , had.can.as_str().into() ) ,
 				( "manages" , had.manages.into() ) ,
 				( "until" , had.until.into() ) ,
-			] )
-		} );
+			])
+		});
 		let kind = if one.is_group { "group" } else { "account" };
 		Json::object( [ ( kind , one.id.into() ) , ( "before" , before.into() ) ] )
-	} );
+	});
 	let gave = ( "gave" , Json::List( gave.collect() ) );
 	Ok( match share.what {
 		Shared::Group( group ) => Json::object( [ ( "group" , group.into() ) , gave ] ) ,
@@ -131,9 +131,9 @@ pub( super ) fn show(
 				( "id" , meta.map( |meta| meta.id ).into() ) ,
 				( "uuid" , doc.into() ) ,
 				gave ,
-			] )
+			])
 		}
-	} )
+	})
 }
 
 /// Whether an account may know of a share now.
@@ -144,9 +144,9 @@ pub( super ) fn may_know( sight: &Sight , tx: &Tx , share: &Share ) -> Result<bo
 			let meta: Option<Meta> = tx.get( DOC_META , &doc_place( collection , doc ) )?;
 			meta.is_some_and( |meta| {
 				!meta.is_gone_for_good() && rights( sight , &meta ).is_ok_and( |own| own.is_some() )
-			} )
+			})
 		}
-	} )
+	})
 }
 
 /// What is left to do with what an action changed.
@@ -185,7 +185,7 @@ fn left( sight: &Sight , tx: &Tx , group: &Group ) -> Result<Left> {
 				may( super::sharing::may_share( sight , &meta )? )
 			}
 		} ,
-	} )
+	})
 }
 
 /// Whether an account can still take back all of an action, and anything of it is left.

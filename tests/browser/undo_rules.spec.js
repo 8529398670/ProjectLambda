@@ -90,4 +90,4 @@ test( "the shell takes changes back as the host does" , async ( { page } ) => {
 	const { wrong , count } = await page.evaluate( tryAll , cases );
 	expect( wrong ).toEqual( [] );
 	expect( count ).toBeGreaterThan( 40 );
-} );
+});

@@ -131,7 +131,7 @@ impl Live {
 			( "id" , self.id.into() ) ,
 			( "try" , u64::from( inner.tries ).into() ) ,
 			( "note" , inner.note.clone() ) ,
-		] )
+		])
 	}
 
 	/// Until when it can run, once it does.
@@ -341,7 +341,7 @@ impl Follower {
 			( "kind" , "state".into() ) ,
 			( "state" , state.name().into() ) ,
 			( "try" , u64::from( tries ).into() ) ,
-		] );
+		]);
 		let ( first , changed ) = ( vec![ state.to_string() ] , watch::channel( () ).1 );
 		Self { live: None , first , last: 0 , changed , ending , stopping }
 	}

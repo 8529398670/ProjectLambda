@@ -17,7 +17,7 @@ const JobList = {
 			const { items , next } = await Transport.send( "jobs.list" , { ...this.wanted() , cursor: older.dataset.next } );
 			list.append( ...items.map( ( job ) => this.row( job ) ) );
 			this.offer( older , next );
-		} );
+		});
 		const { items , next } = await Transport.send( "jobs.list" , this.wanted() );
 		this.fill( list , items );
 		this.offer( older , next );
@@ -26,7 +26,7 @@ const JobList = {
 		choice.addEventListener( "change" , () => {
 			this.only = choice.value;
 			Shell.open();
-		} );
+		});
 		return [ this.accounts.length > 1 && Build.card( "" , Build.field( Text.get( "switch.heading" ) , choice ) ) , Build.card( "" , list , Build.buttons( older ) ) ];
 	},
 
@@ -87,7 +87,7 @@ const JobList = {
 				!isGoing && Build.button( Text.get( "jobs.result_button" ) , () => this.result( job ) , small ),
 				isGoing && Build.button( Text.get( "jobs.cancel_button" ) , () => Transport.send( "jobs.cancel" , { id: job.id } ) , small ),
 			],
-		} );
+		});
 		row.dataset.id = job.id;
 		return row;
 	},
@@ -97,7 +97,7 @@ const JobList = {
 			const { lines } = await Transport.send( "jobs.log" , { id } );
 			const text = lines.map( ( { time , level , text } ) => `${new Date( time ).toLocaleTimeString()} ${level} ${text}` ).join( "\n" );
 			return [ lambda , Build.card( Text.get( "jobs.log_button" ) , Build.code( text || Text.get( "logs.none" ) ) ) ];
-		} );
+		});
 	},
 
 	// result shows what came out. A private one is opened here, and the host cannot read it.
@@ -107,6 +107,6 @@ const JobList = {
 			const outcome = found.sealed === undefined ? { result: found.value } : await Jobs.outcomeOf( account , id , found );
 			const text = outcome.error ? outcome.error.message : JSON.stringify( outcome.result , null , 2 );
 			return [ lambda , Build.card( Text.get( "jobs.result_button" ) , Build.code( text ?? "" ) ) ];
-		} );
+		});
 	},
 };

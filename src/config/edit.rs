@@ -47,7 +47,7 @@ pub fn change( text: &str , path: &[ &str ] , new: Option<&New> ) -> Result<Stri
 	if !same( &want.value , &got.value ) {
 		return Err( problem(
 			"the change would not give what was asked for, so nothing was changed" ,
-		) );
+		));
 	}
 	Ok( result )
 }
@@ -68,7 +68,7 @@ fn expect( node: &mut Node , path: &[ &str ] , new: Option<&New> ) -> Result<() 
 	let Value::Map( entries ) = &mut node.value else {
 		return Err( problem( format!(
 			"{key} cannot be set, because what is above it is not a map"
-		) ) );
+		)));
 	};
 	let at = entries.iter().position( |entry| entry.key == *key );
 	match ( at , new ) {
@@ -113,7 +113,7 @@ fn same( one: &Value , other: &Value ) -> bool {
 			one.len() == other.len()
 				&& one.iter().zip( other ).all( |( one , other )| {
 					one.key == other.key && same( &one.node.value , &other.node.value )
-				} )
+				})
 		}
 		( Value::Map( entries ) , Value::Empty ) | ( Value::Empty , Value::Map( entries ) ) => {
 			entries.is_empty()
@@ -284,7 +284,7 @@ impl Planner<'_> {
 				return Err( problem( format!(
 					"{} cannot be removed from the middle of a line" ,
 					found.key
-				) ) );
+				)));
 			}
 			let to = text[ end.. ].find( '\n' ).map_or( text.len() , |at| end + at + 1 );
 			return Ok( Edit::new( from , to , "" ) );
@@ -506,7 +506,7 @@ mod tests {
 		let repo = New::Map( vec![
 			( "address".into() , text( "https://x/y.git" ) ) ,
 			( "token".into() , text( "a b" ) ) ,
-		] );
+		]);
 		set(
 			"repos:  # c\n  apps:\n    address: x\n    token: y\n  other: 1\nz: 1\n" ,
 			&[ "repos" , "apps" ] ,
@@ -801,7 +801,7 @@ mod tests {
 				above.clone() ,
 				matches!( value , Value::Map( _ ) ) ,
 				matches!( value , Value::Empty ) ,
-			) );
+			));
 			paths( &entry.node , above , found );
 			above.pop();
 		}

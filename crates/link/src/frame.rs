@@ -33,7 +33,7 @@ impl Kind {
 			18 => Self::Stderr ,
 			19 => Self::Ended ,
 			_ => return None ,
-		} )
+		})
 	}
 }
 

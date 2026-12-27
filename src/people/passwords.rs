@@ -93,7 +93,7 @@ impl Tries {
 			Duration::try_from( found.ends.duration_since( now ) )
 				.ok()
 				.filter( |left| !left.is_zero() )
-		} )
+		})
 	}
 
 	/// Counts a try before it is looked at, so that many at once are no way around it.
@@ -108,7 +108,7 @@ impl Tries {
 			}
 			found.count += 1;
 			found.ends = now + lasts;
-		} );
+		});
 	}
 
 	fn end( &self , name: Uuid ) {
@@ -229,14 +229,14 @@ impl People {
 		let known = read_known( tx , person )?;
 		let password = known.password.map( |password| {
 			Json::object( [ ( "name" , password.name.into() ) , ( "at" , password.at.into() ) ] )
-		} );
+		});
 		let can_have = self.link_of( tx , person )?.is_some();
 		Ok( vec![
 			( "passwords" , self.settings.signing_in.passwords.into() ) ,
 			( "password" , password.into() ) ,
 			( "pin" , known.pin.map( |pin| Json::object( [ ( "at" , pin.at.into() ) ] ) ).into() ) ,
 			( "can_have_pin" , can_have.into() ) ,
-		] )
+		])
 	}
 
 	/// The group link that somebody came with, if a PIN is any good there.
@@ -277,7 +277,7 @@ impl People {
 			let password = Password { name , hash , at , by_help };
 			let known = read_known( tx , from.person )?;
 			write_known( tx , from.person , &Known { password: Some( password ) , ..known } )
-		} )
+		})
 	}
 
 	pub( super ) fn remove_password( &self , call: &Call ) -> Result<()> {
@@ -286,7 +286,7 @@ impl People {
 			still_signed_in( tx , from.session )?;
 			let known = read_known( tx , from.person )?;
 			write_known( tx , from.person , &Known { password: None , ..known } )
-		} )
+		})
 	}
 
 	fn check_passwords( &self ) -> Result<() , Failure> {
@@ -316,7 +316,7 @@ impl People {
 			}
 			self.tries.count( name , now , settings.codes_wait );
 			Ok( PasswordHash::matches( found.as_ref().map( |( _ , hash )| hash ) , given ) )
-		} )??;
+		})??;
 		let found = found.filter( |_| is_right ).ok_or_else( Failure::bad_password )?;
 		self.tries.end( name );
 		Ok( found )
@@ -343,7 +343,7 @@ impl People {
 				}
 			}
 			Ok( None )
-		} )?;
+		})?;
 		let found = self.try_one( tried( None , name ) , found , password )?;
 		let still = |_: &Tx , known: Known| {
 			Ok( known.password.map( |password| ( password.hash , password.by_help ) ) )
@@ -370,7 +370,7 @@ impl People {
 				return Err( Failure::bad_password().into() );
 			}
 			self.enter( tx , person , device.clone() , by_help , call )
-		} )?;
+		})?;
 		call.set_cookie = Some( cookie );
 		Ok( Json::object( [ ( "next" , "/".into() ) ] ) )
 	}
@@ -398,7 +398,7 @@ impl People {
 				}
 			}
 			Ok( ( invite , found ) )
-		} )?;
+		})?;
 		let found = self.try_one( tried( Some( invite ) , name ) , found , pin )?;
 		let still = |tx: &Tx , known: Known| {
 			self.find_group_link( tx , input.text( "invite" )? )?;
@@ -444,7 +444,7 @@ impl People {
 			still_signed_in( tx , from.session )?;
 			let by_help = self.tell_of_new_way( tx , from )?;
 			self.save_pin( tx , from.person , Pin { by_help , ..pin.clone() } )
-		} )
+		})
 	}
 
 	pub( super ) fn remove_pin( &self , call: &Call ) -> Result<()> {
@@ -453,7 +453,7 @@ impl People {
 			still_signed_in( tx , from.session )?;
 			let known = read_known( tx , from.person )?;
 			write_known( tx , from.person , &Known { pin: None , ..known } )
-		} )
+		})
 	}
 }
 

@@ -35,7 +35,7 @@ const BackupList = {
 			is_code_wanted && this.code( async () => {
 				Manage.said = Text.get( "backups.confirmed" );
 				await Shell.open();
-			} ),
+			}),
 		];
 	},
 
@@ -52,8 +52,8 @@ const BackupList = {
 			Screen.busy( button , async () => {
 				await Transport.send( "keys.confirm" , { code: input.value } );
 				await confirmed();
-			} );
-		} );
+			});
+		});
 		return form;
 	},
 
@@ -61,7 +61,7 @@ const BackupList = {
 		if ( !to ) return [ Build.line( Text.get( "backups.no_place" ) , "" ) ];
 		const rows = items.map( ( { at , files , bytes , is_there } ) => Build.row( {
 			icon: "archive" , name: Build.time( at ) , details: [ Text.get( "backups.one" , { files , bytes: Build.bytes( bytes ) } ) ] , problem: !is_there && Text.get( "backups.lost" ),
-		} ) );
+		}));
 		return [
 			Build.line( Text.get( "backups.place" , { to , bytes: Build.bytes( bytes ) } ) , "mb-3" ),
 			Build.rows( rows , Text.get( "backups.none" ) ),

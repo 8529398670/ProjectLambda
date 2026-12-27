@@ -184,7 +184,7 @@ impl Jobs {
 			ended: Condvar::new() ,
 			stopping: watch::Sender::new( false ) ,
 			_going: going ,
-		} );
+		});
 		for instance in jobs.people.instances() {
 			jobs.recover( &instance )?;
 		}
@@ -192,7 +192,7 @@ impl Jobs {
 		let ending = weak.clone();
 		jobs.people.when_ended( move |is_meant| {
 			ending.upgrade().map_or( Ok( () ) , |jobs| jobs.cancel_those( is_meant ) )
-		} );
+		});
 		thread::Builder::new()
 			.name( "old jobs".to_owned() )
 			.spawn( move || sweep_often( &weak , &gone ) )?;
@@ -414,7 +414,7 @@ impl Jobs {
 				retry.save_job( tx , id )?;
 			}
 			Ok( () )
-		} )?;
+		})?;
 		drop( going );
 		log!( "[job] {id} {} is asked for by {}" , record.lambda , record.from.name );
 		let job = Job {
@@ -586,7 +586,7 @@ impl Jobs {
 					return Ok( found );
 				}
 			}
-		} )?;
+		})?;
 		let has_more = found.len() > limit;
 		found.truncate( limit );
 		let next = found.last().filter( |_| has_more ).map( |( id , _ )| id.to_string() );
@@ -645,8 +645,8 @@ impl Jobs {
 			Json::object( [
 				( "collection" , collection.as_str().into() ) ,
 				( "id" , id.as_str().into() ) ,
-			] )
-		} );
+			])
+		});
 		let progress = self.live( id ).and_then( |live| live.progress() );
 		Json::object( [
 			( "id" , id.into() ) ,
@@ -661,7 +661,7 @@ impl Jobs {
 			( "code" , record.code.as_deref().into() ) ,
 			( "progress" , progress.into() ) ,
 			( "is_private" , record.is_keyed.into() ) ,
-		] )
+		])
 	}
 
 	// What a lambda says about the job that it is. In a call that is no job, all of it does
@@ -732,7 +732,7 @@ impl Jobs {
 		let reason = why.map( |why| match why {
 			Why::Cancel => "cancel" ,
 			Why::HostStops => "host_stops" ,
-		} );
+		});
 		Ok( Json::object( [ ( "cancelled" , why.is_some().into() ) , ( "reason" , reason.into() ) ] ) )
 	}
 
@@ -857,7 +857,7 @@ impl Jobs {
 			about: &record.within ,
 			keyed: job.keyed.as_ref() ,
 			begin: &begin ,
-		} )
+		})
 	}
 
 	/// Saves how a job ended.
@@ -899,7 +899,7 @@ impl Jobs {
 				Data::Output.save( tx , id , output )?;
 			}
 			save( tx , id , &record )
-		} );
+		});
 		if let Err( error ) = saved {
 			// After a restart of the host it runs again.
 			log!( "[error] {id} the end of a job is not saved: {error:#}" );
@@ -953,7 +953,7 @@ impl Jobs {
 				}
 			}
 			Ok( () )
-		} )?;
+		})?;
 		// Those that ran before come first, and all of them by when they were made.
 		left.sort_by_key( |( _ , record , _ )| record.created_at );
 		for ( id , mut record , note ) in left {
@@ -976,7 +976,7 @@ impl Jobs {
 				instance.database.update( |tx| {
 					drop_data( tx , id )?;
 					save( tx , id , &record )
-				} )?;
+				})?;
 				continue;
 			}
 			instance.database.update( |tx| save( tx , id , &record ) )?;
@@ -1027,7 +1027,7 @@ impl Jobs {
 						}
 					}
 					Ok( () )
-				} )?;
+				})?;
 			}
 			if is_end {
 				return Ok( () );

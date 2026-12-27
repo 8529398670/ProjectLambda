@@ -89,7 +89,7 @@ impl People {
 				found.push( ( ( instance.name().to_lowercase() , made , id.0 ) , member ) );
 			}
 			Ok( found )
-		} )?;
+		})?;
 		found.sort_by( |( one , _ ) , ( other , _ )| one.cmp( other ) );
 		Ok( found.into_iter().map( |( _ , member )| member ).collect() )
 	}
@@ -127,7 +127,7 @@ impl People {
 			( "role" , member.role.as_str().into() ) ,
 			( "is_over" , member.is_over.into() ) ,
 			( "instance" , self.instance( member.instance ).map( |one| one.to_json() ).into() ) ,
-		] )
+		])
 	}
 
 	/// Makes another account of the owner, with the keys that their browser made for it.
@@ -170,7 +170,7 @@ impl People {
 			let own = Account::new( person , instance.id , name , role );
 			let account = Account { public , made , ..own };
 			tx.put( ACCOUNTS , id.as_bytes() , &account )
-		} )?;
+		})?;
 		Ok( Json::object( [ ( "id" , id.into() ) ] ) )
 	}
 
@@ -220,7 +220,7 @@ impl People {
 			let is_over = account.is_over( &time_zone , ( self.now )() );
 			let Account { name , role , instance , .. } = account;
 			Ok( Member { id , instance , name , role , time_zone , is_over } )
-		} )
+		})
 	}
 
 	/// Gives the public halves of an account's newest key. There are none if its owner
@@ -252,7 +252,7 @@ impl People {
 					role ,
 					key_number: keys.transpose()?.map( |keys| keys.number ) ,
 					is_gone ,
-				} )
+				})
 			};
 			let mut found = Vec::new();
 			for ( place , account ) in tx.all::<Account>( ACCOUNTS )? {
@@ -268,7 +268,7 @@ impl People {
 				}
 			}
 			Ok( found )
-		} )
+		})
 	}
 
 	/// Answers `people.me` for the account that a key acts for.
@@ -293,7 +293,7 @@ impl People {
 				let mut found = read_person( tx , person )?;
 				name.clone_into( &mut found.time_zone );
 				tx.put( PEOPLE , person.as_bytes() , &found )
-			} )?;
+			})?;
 		}
 		Ok( Some( name.to_owned() ) )
 	}

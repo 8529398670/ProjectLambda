@@ -78,7 +78,7 @@ fn group( host: &Host , owner: &mut Owner , places: u64 ) -> ( String , String )
 	let input = json!( {
 		"id": Uuid::random().to_string() , "account": owner.account , "role": "user" , "number": 1 ,
 		"key": super::holders::SEALED , "places": places ,
-	} );
+	});
 	let made = owner.browser.send( host , "invites.make" , &input ).unwrap();
 	(
 		invite_in( made[ "link" ].as_str().unwrap() ).to_owned() ,
@@ -102,7 +102,7 @@ fn answer( passkey: &TestPasskey , parts: &[ Vec<u8>; 3 ] ) -> Value {
 	json!( {
 		"passkey": text_of( &passkey.id ) , "client": text_of( client ) , "data": text_of( data ) ,
 		"signature": text_of( signature ) , "device": device() ,
-	} )
+	})
 }
 
 fn add_passkey( host: &Host , browser: &mut Browser ) -> TestPasskey {
@@ -219,11 +219,11 @@ fn a_simple_passkey_is_checked_in_every_part() {
 		( "another address" , {
 			let client = far.client( "webauthn.get" , &[ 5; 32 ] );
 			passkey.sign( client , passkey.data( 0x05 , &[] ) )
-		} ) ,
+		}) ,
 		( "another address in the data" , passkey.sign( get( &[ 5; 32 ] ) , far.data( 0x05 , &[] ) ) ) ,
 		( "made and not used" , {
 			passkey.sign( passkey.client( "webauthn.create" , &[ 5; 32 ] ) , passkey.data( 0x05 , &[] ) )
-		} ) ,
+		}) ,
 		( "the person was not asked" , passkey.sign( get( &[ 5; 32 ] ) , passkey.data( 0x01 , &[] ) ) ) ,
 		( "nobody was there" , passkey.sign( get( &[ 5; 32 ] ) , passkey.data( 0x04 , &[] ) ) ) ,
 		( "a changed client" , changed( 0 ) ) ,
@@ -305,7 +305,7 @@ fn a_wrong_name_and_a_wrong_password_look_the_same() {
 				let started = Instant::now();
 				assert_eq!( code( sign_in( name , "another four words" ) ) , "bad_password" );
 				started.elapsed()
-			} )
+			})
 			.collect();
 		all.sort();
 		all[ 7 ]
@@ -479,7 +479,7 @@ fn no_way_in_goes_around_the_second_step() {
 	let statement = Statement::holder_sign_in( &[ 7; 32 ] , &new.seal.public() , &new.sign.public() );
 	let input = json!( {
 		"holder": owner.recovery.id , "signature": text_of( &owner.recovery.sign.sign( &statement ) ) , "device": told ,
-	} );
+	});
 	assert_eq!( code( on_line( 7 ).send( &host , "holders.sign_in" , &input ) ) , "" );
 }
 
@@ -621,9 +621,9 @@ fn a_password_that_ended_meanwhile() {
 			}
 			owner.send( &host , "passwords.remove" , &json!( {} ) ).unwrap();
 			trying
-		} );
+		});
 		trying.unwrap().join().unwrap()
-	} );
+	});
 	assert_eq!( said , "bad_password" );
 }
 
@@ -642,7 +642,7 @@ fn a_link_that_brings_back_asks_for_codes_only() {
 		let input = json!( {
 			"person": person , "id": id.to_string() , "key": super::holders::SEALED , "ends": ends ,
 			"signature": text_of( &owner.key.sign( &statement ) ) ,
-		} );
+		});
 		let made = owner.browser.send( &host , "restores.make" , &input ).unwrap();
 		json!( { "link": secret_of( made[ "link" ].as_str().unwrap() ) , "device": device() } )
 	};

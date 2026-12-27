@@ -54,7 +54,7 @@ impl Someone {
 	pub fn page( &self , host: &Host , verb: &str , input: &Value ) -> Value {
 		let body = json!( {
 			"verb": verb , "input": input , "key": self.key , "action_id": Uuid::random().to_string() ,
-		} );
+		});
 		self.browser.ask( host , &[ ( "Origin" , HOME ) ] , &body.to_string() ).envelope()
 	}
 
@@ -105,7 +105,7 @@ fn a_page_that_asks_for_too_much() {
 		for one in many {
 			assert_eq!( one.join().unwrap()[ "error" ] , Value::Null );
 		}
-	} );
+	});
 }
 
 /// A page that sends as much as it can leaves enough memory for the largest request of another.
@@ -121,7 +121,7 @@ fn a_page_that_sends_too_much() {
 			let input = json!( {
 				"collection": "cards" , "id": format!( "{name}{at}" ) , "create": true ,
 				"fields": { "t": "a".repeat( 900_000 ) } ,
-			} );
+			});
 			json!( { "verb": "docs.set" , "input": input } )
 		};
 		let changes: Vec<_> = ( 0..6 ).map( change ).collect();
@@ -139,7 +139,7 @@ fn a_page_that_sends_too_much() {
 		let codes: Vec<_> = many.into_iter().map( |one| one.join().unwrap() ).collect();
 		assert!( codes.contains( &Value::Null ) , "{codes:?}" );
 		assert!( codes.contains( &json!( "too_many_requests" ) ) , "{codes:?}" );
-	} );
+	});
 }
 
 /// The UUID of a new file, and what begins it in the doc of the owner.
@@ -151,7 +151,7 @@ pub( super ) fn new_file() -> ( String , Value ) {
 	let start = json!( {
 		"collection": "cards" , "doc": "mine" , "id": id.to_string() , "size": 5 , "info": info ,
 		"file_key": key.reveal() ,
-	} );
+	});
 	( id.to_string() , start )
 }
 
@@ -257,7 +257,7 @@ fn every_verb_with_the_ids_of_someone_else() {
 		"lambdas.cancel" ,
 		"lambdas.log" ,
 		"lambdas.follow" ,
-	] );
+	]);
 	// An ID is there once in a collection, whoever has it.
 	let same = json!( { "collection": "cards" , "id": "mine" , "data": {} } );
 	answers.push( other.page( &host , "docs.create" , &same ) );
@@ -267,11 +267,11 @@ fn every_verb_with_the_ids_of_someone_else() {
 	let whole = json!( {
 		"id": "mine" , "uuid": doc , "collection": "cards" , "revision": 2 , "deleted": true , "key": "AAAA" ,
 		"key_number": 1 , "body": "AAAA" , "signature": "AAAA" ,
-	} );
+	});
 	let calls = json!( { "lambda": "lambdas/docs" , "input": { "requests": [
 		{ "verb": "docs.list" , "input": cards } ,
 		{ "verb": "docs.query" , "input": { "collection": "cards" , "search": { "text": "owner" , "fields": [ "title" ] } } } ,
-	] } } );
+	]}});
 	for ( verb , input ) in [
 		( "docs.list" , cards.clone() ) ,
 		( "docs.list" , after( "cursor" , json!( "00000000-0000-0000-0000-000000000000" ) ) ) ,
@@ -330,8 +330,8 @@ fn every_verb_with_the_ids_of_someone_else() {
 		(
 			"collections.sign_mode" ,
 			json!( {
-			"collection": "cards" , "mode": "end-to-end" , "number": 1 , "key_number": 1 , "signature": "AAAA" ,
-		} ) ,
+				"collection": "cards" , "mode": "end-to-end" , "number": 1 , "key_number": 1 , "signature": "AAAA" ,
+			}) ,
 		) ,
 		( "lambdas.call" , calls.clone() ) ,
 		( "lambdas.start" , calls ) ,
@@ -431,7 +431,7 @@ fn each_account_has_its_own_locks() {
 		assert_eq!( run( &owner , json!( [ &take ] ) )[ 0 ][ "status" ] , 200 );
 		assert_eq!( run( &other , json!( [ &take ] ) )[ 0 ][ "error" ][ "code" ] , "lock_taken" );
 		assert_eq!( held.join().unwrap()[ 0 ][ "status" ] , 200 );
-	} );
+	});
 }
 
 /// Only the ID of a doc can be there, because the host keeps it readable.

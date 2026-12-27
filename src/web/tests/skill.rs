@@ -46,7 +46,7 @@ fn verbs() -> [ BTreeSet<String>; 2 ] {
 	let lambda = host.send_as_lambda( "POST" , "/_host/api" , &bearer , request.as_bytes() ).envelope();
 	// The shell answers some itself, and does others in more than one step.
 	let page = include_str!( "../../../shell/js/page.js" );
-	let list = page.split_once( "new Set( [" ).unwrap().1.split_once( "] )" ).unwrap().0;
+	let list = page.split_once( "new Set( [" ).unwrap().1.split_once( ']' ).unwrap().0;
 	let mut for_pages = all( r#""([a-z_]+\.[a-z_]+)""# , list );
 	for_pages.insert( "page.go".to_owned() );
 	[ for_pages , names( &lambda ) ]

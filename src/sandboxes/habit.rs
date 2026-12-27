@@ -146,7 +146,7 @@ impl Habit {
 			};
 			let before = calls[ ..place ].iter().filter( runs ).count();
 			( f64::from( u32::try_from( before + 1 ).unwrap_or( u32::MAX ) ) , weight( call.at ) )
-		} );
+		});
 		let overlap = cover( overlaps.collect() );
 		let count = ( 1..settings.ready_most )
 			.find( |count| f64::from( u32::try_from( *count ).unwrap_or( u32::MAX ) ) >= overlap )
@@ -225,7 +225,7 @@ mod tests {
 		let days = |calls: fn( u64 ) -> Vec<( u64 , u64 )>| {
 			( 0..7 ).flat_map( move |day| {
 				calls( 0 ).into_iter().map( move |( at , took )| ( day * 24 * HOUR + at , took ) )
-			} )
+			})
 		};
 		let week = 7 * 24 * HOUR;
 		let work =
@@ -241,7 +241,7 @@ mod tests {
 		let four = habit( days( |_| {
 			let round = |round: u64| ( 0..4 ).map( move |_| ( 9 * HOUR + round * 30 * MINUTE , 900 ) );
 			( 0..16 ).flat_map( round ).collect()
-		} ) );
+		}));
 		assert_eq!( wanted( &four , week ) , ( 4 , 30 * MINUTE ) );
 
 		// More than the most.

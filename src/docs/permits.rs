@@ -42,7 +42,7 @@ pub( super ) fn hold( tx: &WriteTx , keyed: &Keyed ) -> Result<()> {
 		signature: keyed.signature.clone() ,
 		key_number: keyed.key_number ,
 		docs: 0 ,
-	} );
+	});
 	permit.docs += 1;
 	tx.put( PERMITS , place , &permit )
 }
@@ -85,7 +85,7 @@ pub( super ) fn recount( tx: &WriteTx ) -> Result<()> {
 	each::<actions::Kept>( tx , ACTION_NOTES , |_ , note| match note {
 		actions::Kept::Sealed( note ) => count( note.permit ) ,
 		_ => Ok( () ) ,
-	} )?;
+	})?;
 	for ( place , mut permit ) in tx.all::<Permit>( PERMITS )? {
 		match counts.remove( &Uuid::from_slice( &place )? ) {
 			Some( docs ) => {
@@ -151,5 +151,5 @@ fn show( tx: &Tx , id: Uuid ) -> Result<Json> {
 		( "text" , permit.text.into() ) ,
 		( "signature" , permit.signature.into() ) ,
 		( "key_number" , permit.key_number.into() ) ,
-	] ) )
+	]))
 }

@@ -44,5 +44,5 @@ test( "nothing is sealed for an owner who started over before the person says ye
 		await isOpen( page );
 		await page.locator( "#account-devices" ).waitFor();
 		await expect( line ).toBeHidden();
-	} ) );
-} );
+	}));
+});

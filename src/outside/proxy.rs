@@ -116,7 +116,7 @@ impl Client {
 		let service = service_fn( move |request| {
 			let client = self.clone();
 			async move { Ok::<_ , Infallible>( client.answer( request ).await ) }
-		} );
+		});
 		let connection = http.serve_connection( TokioIo::new( stream ) , service ).with_upgrades();
 		// One that breaks is the other side's business.
 		Box::pin( async move { drop( connection.await ) } )
@@ -136,7 +136,7 @@ impl Client {
 				response.extensions_mut().insert( reason );
 			}
 			response
-		} )
+		})
 	}
 
 	async fn pass_on( &self , mut request: Request<Incoming> ) -> Result<Response<Body> , Refusal> {
@@ -156,7 +156,7 @@ impl Client {
 			if let Ok( inside ) = inside.await {
 				client.dig( TokioIo::new( inside ) , stream ).await;
 			}
-		} );
+		});
 		Ok( Response::new( Either::Left( Full::default() ) ) )
 	}
 
@@ -201,13 +201,13 @@ impl Client {
 		let name = &tunnel.name;
 		Err( Refusal::told( format!(
 			"site_not_allowed: {found} was asked for in a tunnel to {name}"
-		) ) )
+		)))
 	}
 
 	fn check( &self , target: &Target ) -> Result<Arc<Whose> , Refusal> {
 		let whose = self.outside.exits.find( self.from ).ok_or_else( || {
 			Refusal::new( StatusCode::FORBIDDEN , "this sandbox has ended".to_owned() )
-		} )?;
+		})?;
 		if whose.hosts.have( &target.name , target.port ) {
 			return Ok( whose );
 		}
@@ -215,7 +215,7 @@ impl Client {
 			"site_not_allowed: {} is not in {}" ,
 			target.to_string().trim_end_matches( ":443" ) ,
 			whose.list
-		) ) )
+		)))
 	}
 
 	/// Sends one request on, over a connection of its own.
@@ -268,7 +268,7 @@ impl Client {
 					splice( TokioIo::new( inside ) , TokioIo::new( there ) ).await;
 				}
 				drop( place );
-			} );
+			});
 		}
 		clean( response.headers_mut() );
 		if is_open {
@@ -333,7 +333,7 @@ impl Target {
 			return Err( Refusal::told(
 				"site_not_allowed: only the name of a site is allowed, and no address"
 					.to_owned() ,
-			) );
+			));
 		}
 		let port = port.ok_or_else( || Refusal::bad( "a port is missing, or it is none" ) )?;
 		Ok( Self { name , port } )

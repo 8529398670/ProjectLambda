@@ -35,7 +35,7 @@ impl Crew {
 		let mut text = json!( {
 			"id": VIEW.to_string() , "kind": "view" , "app": Reach::nothing( VIEW , VIEW ).app.to_string() ,
 			"list": L.to_string() , "collections": [ self.cards().to_string() ] , "key": public() ,
-		} );
+		});
 		text.as_object_mut().unwrap().extend( more.as_object().unwrap().clone() );
 		text
 	}
@@ -46,7 +46,7 @@ impl Crew {
 		let mut input = json!( {
 			"signature": text_of( &self.keys[ &by ].sign( &Statement::link_text( &text ) ) ) ,
 			"text": text , "key_number": 2 , "secret": text_of( &[ 9; KEY_SIZE ] ) ,
-		} );
+		});
 		if let Some( to ) = to {
 			input[ "from" ] = 1.into();
 			input[ "to" ] = to.into();
@@ -71,7 +71,7 @@ impl Crew {
 		let mut input = json!( {
 			"collection": "cards" , "doc": "a" , "revision": 2 , "id": DROP.to_string() , "public": public() ,
 			"key": text_of( &vec![ 1; key ] ) , "lock": null ,
-		} );
+		});
 		input.as_object_mut().unwrap().extend( more.as_object().unwrap().clone() );
 		self.host().send_as( who , "boxes.make" , &input )
 	}
@@ -209,7 +209,7 @@ fn a_view_link_and_everyone() {
 			let sight = crate::lists::Sight::new( tx , account );
 			Ok( [ false , true ].map( |is_sealed| {
 				sight.of( ONE , Some( list ) , is_sealed ).unwrap().map( |found| found.can )
-			} ) )
+			}))
 		};
 		crew.host().instance.database.view( sight ).unwrap()
 	};
@@ -308,7 +308,7 @@ fn a_drop_box() {
 	crew.make_box( "page one" , WRAPPED_KEY_SIZE , &json!( { "most": 3 } ) ).unwrap();
 	let send = json!( {
 		"id": SEND.to_string() , "kind": "send" , "app": Reach::nothing( VIEW , VIEW ).app.to_string() , "box": DROP.to_string() ,
-	} );
+	});
 	assert_eq!( code( crew.link( OTHER , &send , None ) ) , "not_found" );
 	crew.link( ONE , &send , None ).unwrap();
 	assert!( crew.works( SEND ) );
@@ -340,7 +340,7 @@ fn a_drop_box() {
 	let taken = std::thread::scope( |scope| {
 		let all: Vec<_> = ( 0..20 ).map( |_| scope.spawn( || crew.drop_in( BOX_GROWS + 20 ) ) ).collect();
 		all.into_iter().map( |one| one.join().unwrap() ).filter( Result::is_ok ).count()
-	} );
+	});
 	assert_eq!( taken , 2 );
 	assert_eq!( code( crew.drop_in( BOX_GROWS + 20 ) ) , "not_allowed" );
 

@@ -199,9 +199,9 @@ const Shortcuts = {
 				}
 				field.removeEventListener( "blur" , leave );
 				this.save( shortcut , keys ).then( resolve , reject );
-			} );
+			});
 			field.focus();
-		} );
+		});
 	},
 
 	// save keeps other keys, none with an empty text, or without `keys` the usual ones again.
@@ -230,7 +230,7 @@ const Bar = {
 		// Whoever went into it with the keys and leaves it again needs it no more.
 		this.element.addEventListener( "focusout" , ( { relatedTarget } ) => {
 			if ( this.isAway && !this.element.contains( relatedTarget ) && !this.element.querySelector( "host-menu" ).isOpen ) this.element.hidden = true;
-		} );
+		});
 	},
 
 	get element() {

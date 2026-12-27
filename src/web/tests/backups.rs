@@ -312,7 +312,7 @@ fn a_backup_has_everything_and_shows_nothing() {
 	let own = opened.of( host.instance );
 	let counted = instance.database.view( |tx| {
 		Ok( [ DOC_BODY , FILES ].map( |bucket| tx.places( bucket , &[] , None , 100 ).unwrap() ) )
-	} );
+	});
 	for ( bucket , places ) in [ DOC_BODY , FILES ].into_iter().zip( counted.unwrap() ) {
 		for place in places.into_iter().filter( |place| *place != in_scratch ) {
 			assert!( own.contains( &( bucket.name().to_owned() , place ) ) );
@@ -476,7 +476,7 @@ fn pairs_are_whole_at_every_moment() {
 					.update( |tx| {
 						tx.put( DOC_BODY , &place_of( 1 , next ) , &body )?;
 						tx.put( DOC_BODY , &place_of( 2 , next ) , &body )
-					} )
+					})
 					.unwrap();
 				other.database
 					.update( |tx| tx.put( DOC_BODY , &place_of( 3 , next ) , &body ) )
@@ -484,7 +484,7 @@ fn pairs_are_whole_at_every_moment() {
 				longest.fetch_max( started.elapsed().as_micros() as u64 , Ordering::AcqRel );
 				std::thread::sleep( Duration::from_millis( 1 ) );
 			}
-		} );
+		});
 		while number.load( Ordering::Acquire ) < 200 {
 			std::thread::sleep( Duration::from_millis( 10 ) );
 		}
@@ -500,7 +500,7 @@ fn pairs_are_whole_at_every_moment() {
 		}
 		is_over.store( true , Ordering::Release );
 		assert!( with < without + 100_000 , "{with} instead of {without} microseconds" );
-	} );
+	});
 	let mut most = 0;
 	for night in place.nights() {
 		let opened = place.open( &night , &saved.opener() );
@@ -626,7 +626,7 @@ fn said_gone( place: &Place , saved: &Saved ) -> Vec<String> {
 		let gone = about[ "gone" ].as_array().unwrap();
 		found.extend( gone.iter().map( |one| {
 			format!( "{} {}" , one[ "kind" ].as_str().unwrap() , one[ "id" ].as_str().unwrap() )
-		} ) );
+		}));
 	}
 	found.sort();
 	found
@@ -730,7 +730,7 @@ pub( super ) fn put_list(
 		} else {
 			json!( { "account": account.to_string() , "can": "read" } )
 		}
-	} );
+	});
 	let text = json!( {
 		"id": L.to_string() , "kind": "list" , "number": number ,
 		"previous": before.map( crate::encryption::hash_text ) ,
@@ -738,7 +738,7 @@ pub( super ) fn put_list(
 			"number": 1 , "check": URL_SAFE_NO_PAD.encode( [ 1; 32 ] ) , "box": URL_SAFE_NO_PAD.encode( [ 1; 1216 ] ) ,
 		} ,
 		"members": on.collect::<Vec<_>>() ,
-	} )
+	})
 	.to_string();
 	let signature = if is_hosts { "" } else { "AAAA" };
 	let version = json!( { "text": text , "signature": signature , "by": members[ 0 ].to_string() , "key_number": 1 } );
@@ -756,7 +756,7 @@ pub( super ) fn put_list(
 				tx.put( LISTS_OF , &[ account.0 , L.0 ].concat() , &reaches )?;
 			}
 			Ok( () )
-		} )
+		})
 		.unwrap();
 	text
 }
@@ -775,7 +775,7 @@ pub( super ) fn put_under( host: &Host ) {
 				}
 			}
 			Ok( () )
-		} )
+		})
 		.unwrap();
 }
 

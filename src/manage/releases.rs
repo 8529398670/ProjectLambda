@@ -31,20 +31,20 @@ impl Manage {
 						( "state" , part.state.as_str().into() ) ,
 						( "reason" , part.reason.clone().into() ) ,
 						( "set" , part.set.into() ) ,
-					] )
-				} );
+					])
+				});
 				Json::object( [
 					( "commit" , release.commit.as_str().into() ) ,
 					( "began" , release.began.into() ) ,
 					( "ended" , release.ended.into() ) ,
 					( "parts" , Json::List( parts.collect() ) ) ,
-				] )
-			} );
+				])
+			});
 			repos.push( Json::object( [
 				( "name" , name.into() ) ,
 				( "problem" , problem.into() ) ,
 				( "releases" , Json::List( releases.collect() ) ) ,
-			] ) );
+			]));
 		}
 		let mut pieces = Vec::new();
 		for ( id , record ) in self.apps().pieces().records( database )? {
@@ -64,8 +64,8 @@ impl Manage {
 						"failed" ,
 						version.failed.as_ref().map( |failed| failed.reason.clone() ).into() ,
 					) ,
-				] )
-			} );
+				])
+			});
 			pieces.push( Json::object( [
 				( "id" , id.into() ) ,
 				( "name" , record.folder().into() ) ,
@@ -76,7 +76,7 @@ impl Manage {
 				( "stays" , record.stays.into() ) ,
 				( "has_image" , has_dockerfile.into() ) ,
 				( "versions" , Json::List( all.collect() ) ) ,
-			] ) );
+			]));
 		}
 		Ok( Json::object( [ ( "repos" , Json::List( repos ) ) , ( "pieces" , Json::List( pieces ) ) ] ) )
 	}
@@ -122,6 +122,6 @@ impl Manage {
 			( "commit" , field( "commit" ) ) ,
 			// What went live together with the version it had.
 			( "others" , field( "others" ) ) ,
-		] ) )
+		]))
 	}
 }

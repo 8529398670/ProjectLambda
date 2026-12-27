@@ -68,7 +68,7 @@ const Query = {
 		const values = query.sort.map( ( { path , ifMissing } ) => {
 			const found = Fields.get( doc.data , path ) ?? ifMissing;
 			return found && this.ranked( found.value );
-		} );
+		});
 		return { values , uuid: doc.uuid , doc };
 	},
 
@@ -142,7 +142,7 @@ const Query = {
 			const descending = one.descending ?? false;
 			if ( typeof descending !== "boolean" ) throw wrong( "descending must be true or false." );
 			return { path: this.path( one , "sort" , fields ) , descending , ifMissing: this.ifMissing( one ) };
-		} );
+		});
 		// A field that is there again says nothing new, and would make the cursor longer.
 		const names = sorts.map( ( { path } ) => JSON.stringify( path ) );
 		return sorts.filter( ( _ , index ) => names.indexOf( names[ index ] ) === index );
@@ -316,14 +316,14 @@ const Query = {
 				if ( by !== null && ![ "day" , "week" , "month" , "year" ].includes( by ) ) throw wrong( "by must be day, week, month or year." );
 				const zone = by && this.readZone( one );
 				return { path: this.path( one , "totals" , fields ) , by , zone };
-			} ),
+			}),
 			values: values.map( ( one ) => {
 				const path = this.path( one , "totals" , fields );
 				const give = this.need( one , "give" , "totals" );
 				const all = [ "sum" , "average" , "smallest" , "largest" ];
 				if ( !Array.isArray( give ) || !give.every( ( name ) => all.includes( name ) ) ) throw wrong( "give can have sum, average, smallest and largest." );
 				return { path , name: one.field , give };
-			} ),
+			}),
 		};
 	},
 
@@ -359,7 +359,7 @@ const Query = {
 			group: key,
 			count,
 			values: totals.values.map( ( { name , give } , at ) => this.showNumbers( name , give , numbers[ at ] , count ) ),
-		} ) );
+		}));
 	},
 
 	tooMany() {

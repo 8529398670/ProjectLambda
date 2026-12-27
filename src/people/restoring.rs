@@ -35,7 +35,7 @@ impl People {
 			fields.insert( "wrap".to_owned() , wrap.map( |wrap| wrap.to_json() ).into() );
 			fields.insert( "name".to_owned() , read_person( tx , person )?.name.into() );
 			Ok( Json::Object( fields ) )
-		} )
+		})
 	}
 
 	/// Makes the link.
@@ -67,7 +67,7 @@ impl People {
 				helper: None ,
 			};
 			self.write_link( tx , who , lasts )
-		} )?;
+		})?;
 		Ok( link.1.into() )
 	}
 }

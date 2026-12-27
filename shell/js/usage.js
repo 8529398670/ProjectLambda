@@ -34,7 +34,7 @@ const Usage = {
 				...parts.map( ( part ) => this.part( Text.get( this.KINDS[ part.kind ] , { name: part.name ?? "" } ) , part.bytes , largest ) ),
 				collections.length > 0 && Build.more( Text.get( "usage.collections" ) , ...collections.map( ( one ) => Build.line( Text.get( "usage.collection" , {
 					name: one.name , instance: one.instance , bytes: Build.bytes( one.bytes ) , file_bytes: Build.bytes( one.file_bytes ),
-				} ) ) ) ),
+				})))),
 			),
 			Build.card( Text.get( "usage.old" ),
 				Build.line( Text.get( "usage.trash" , { bytes: Build.bytes( sum( "trash_bytes" ) ) } ) , "" ),
@@ -62,7 +62,7 @@ const Usage = {
 			const tried = ( await Transport.send( "alerts.test" ) ).senders;
 			list( tried );
 			if ( tried.every( ( { problem } ) => !problem ) ) Manage.tell( Text.get( "usage.tested_alert" ) );
-		} );
+		});
 		return Build.card( Text.get( "usage.alerts" ) , place , senders.length > 0 && Build.buttons( test ),
 			!Shell.onlyApp && Build.line( watched_by ? Text.get( "usage.watched_by" , { name: watched_by } ) : Text.get( "usage.not_watched" ) , "mt-3" ) );
 	},
@@ -75,7 +75,7 @@ const Usage = {
 			await Transport.send( "trash.shorten" , { ...what , older_than: Number( age.value ) } );
 			Manage.said = Text.get( "usage.shortened" );
 			await Shell.open();
-		} );
+		});
 		return [ Build.field( Text.get( "usage.age" ) , age , Text.get( "usage.age_help" ) ) , Build.buttons( button( "usage.empty_trash" , { trash: true } ) , button( "usage.delete_copies" , { copies: true } ) ) ];
 	},
 

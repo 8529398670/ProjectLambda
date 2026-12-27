@@ -96,9 +96,9 @@ mod tests {
 			scope.spawn( move || {
 				thread::sleep( Duration::from_millis( 30 ) );
 				drop( inside );
-			} );
+			});
 			assert!( door.wait_until_empty( Duration::from_secs( 10 ) ) );
-		} );
+		});
 		door.open();
 		assert!( door.enter().is_some() );
 	}

@@ -52,7 +52,7 @@ export async function together( { owner , browser , host , isReadable = false } 
 		// Everybody says for themself whether the host can read what they save.
 		if ( isReadable ) await allow( page );
 		await work( { page , mine , theirs , sam: await me( owner ) , other: await me( page ) } );
-	} );
+	});
 }
 
 export function shareTests( isReadable ) {
@@ -96,8 +96,8 @@ export function shareTests( isReadable ) {
 			// It is still so in a tab that knows nothing.
 			expect( await read( await openApp( page , host ) , "plan" ) ).toBe( "Mine now" );
 			expect( await read( await openApp( owner , host ) , "plan" ) ).toBe( "not_found" );
-		} );
-	} );
+		});
+	});
 
 	test( "docs that are there go into a group" , async ( { owner , browser , host } ) => {
 		await together( { owner , browser , host , isReadable } , "Toni" , async ( { mine , theirs , other } ) => {
@@ -117,8 +117,8 @@ export function shareTests( isReadable ) {
 			expect( await set( theirs , "put-a" , "Theirs" ) ).toBe( "" );
 			expect( await read( mine , "put-a" ) ).toBe( "Theirs" );
 			expect( await run( mine , () => host.docs.access( "cards" , "put-a" ).then( ( { members } ) => members.map( ( { name } ) => name ) ) ) ).toEqual( [ "Board" ] );
-		} );
-	} );
+		});
+	});
 
 	test( "whoever is taken off has nothing of what comes after" , async ( { owner , browser , host } ) => {
 		await together( { owner , browser , host , isReadable } , "Robin" , async ( { page , mine , theirs , other } ) => {
@@ -131,8 +131,8 @@ export function shareTests( isReadable ) {
 			const again = await openApp( page , host );
 			expect( await listed( again ) ).toEqual( [] );
 			expect( await read( again , "off" ) ).toBe( "not_found" );
-		} );
-	} );
+		});
+	});
 
 	test( "a group has whatever is put into it" , async ( { owner , browser , host } ) => {
 		await together( { owner , browser , host , isReadable } , "Kim" , async ( { page , mine , theirs , sam , other } ) => {
@@ -168,8 +168,8 @@ export function shareTests( isReadable ) {
 			expect( await listed( theirs ) ).toEqual( [ "shopping" ] );
 			expect( await set( theirs , "shopping" , "No" ) ).toBe( "read_only" );
 			expect( await run( mine , ( id , account ) => host.groups.members( id ).then( ( all ) => all.map( ( one ) => one.account === account ) ) , group.id , sam ) ).toEqual( [ true ] );
-		} );
-	} );
+		});
+	});
 
 	test( "the screens for a doc and for groups" , async ( { owner , browser , host } ) => {
 		await together( { owner , browser , host , isReadable } , "Noor" , async ( { mine , theirs } ) => {
@@ -208,15 +208,15 @@ export function shareTests( isReadable ) {
 				const element = Object.assign( document.createElement( tag ) , values );
 				element.addEventListener( "load" , resolve );
 				document.head.append( element );
-			} ) ) ) );
+			}))));
 			await mine.evaluate( () => document.body.append( Object.assign( document.createElement( "host-share" ) , { id: "share" } ) ) );
 			await mine.evaluate( () => { document.getElementById( "share" ).setAttribute( "collection" , "cards" ); document.getElementById( "share" ).setAttribute( "doc" , "screen" ); } );
 			await mine.locator( "#share button" ).click();
 			await expect( owner.locator( "#sharing-heading" ) ).toHaveText( "Who has this" );
 			await panel.locator( "[data-close]" ).click();
 			await expect( panel.locator( ".shell-row" ).first() ).toBeHidden();
-		} );
-	} );
+		});
+	});
 
 	test( "everyone, and what the browser of a manager does by itself" , async ( { owner , browser , host } ) => {
 		await together( { owner , browser , host , isReadable } , "Lin" , async ( { page , mine , theirs , other } ) => {
@@ -242,8 +242,8 @@ export function shareTests( isReadable ) {
 			expect( await due() ).toBe( 1 );
 			await keepUp( owner );
 			expect( await due() ).toBe( 0 );
-		} );
-	} );
+		});
+	});
 
 	test( "sharing is taken back, and shared docs have one history" , async ( { owner , browser , host } ) => {
 		await together( { owner , browser , host , isReadable } , "Ira" , async ( { page , mine , theirs , other } ) => {
@@ -301,7 +301,7 @@ export function shareTests( isReadable ) {
 				const list = { page: Page.current , filter: {} , items: [] , next: null , people: new Map() };
 				await Past.more( list );
 				return list.items.map( ( { what , person = "me" } ) => `${person} ${what}` );
-			} );
+			});
 			expect( list.filter( ( one ) => one.startsWith( "Sam" ) ) ).toEqual( [ "Sam Shared" , ...Array( 3 ).fill( "Sam Second shared with Ira" ) ] );
 			expect( list.join() ).not.toContain( "Before" );
 
@@ -330,6 +330,6 @@ export function shareTests( isReadable ) {
 			const count = ( page ) => page.evaluate( () => Trash.ofApp( "/test" ).then( ( card ) => [ ...card.querySelectorAll( ".shell-row" ) ].map( ( row ) => row.querySelectorAll( "button" ).length ) ) );
 			expect( await count( page ) ).toEqual( [ 1 ] );
 			expect( await count( owner ) ).toEqual( [ 2 ] );
-		} );
-	} );
+		});
+	});
 }

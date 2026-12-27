@@ -75,7 +75,7 @@ impl Times {
 			let page =
 				if let Advice::Combine( page ) = advice { name_of( *page ) } else { Json::Null };
 			Json::object( [ ( "name" , advice.name().into() ) , ( "page" , page ) ] )
-		} );
+		});
 		Json::object( [
 			( "id" , self.lambda.into() ) ,
 			( "name" , name_of( self.lambda ) ) ,
@@ -90,7 +90,7 @@ impl Times {
 			( "memory" , self.memory.0.into() ) ,
 			( "memory_limit" , self.memory.1.into() ) ,
 			( "advice" , Json::List( advice.collect() ) ) ,
-		] )
+		])
 	}
 }
 
@@ -176,7 +176,7 @@ impl Sandboxes {
 		known.map( |known| {
 			let calls: Vec<_> = known.habit.calls().copied().collect();
 			times_of( &known.what , &calls , known.habit.dismissed() , now , self.settings.slow )
-		} )
+		})
 		.filter( |times| times.calls > 0 )
 		.collect()
 	}

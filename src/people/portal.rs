@@ -17,7 +17,7 @@ impl People {
 			Ok( find_owner( tx )?
 				.filter( |( _ , owner )| owner.setup_done )
 				.map( |( _ , owner )| owner.name ) )
-		} )
+		})
 	}
 
 	/// Makes a link for the owner that opens no docs and works for `most` or less. There is none

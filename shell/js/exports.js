@@ -46,7 +46,7 @@ const Exports = {
 		const remove = Devices.button( "devices.remove" , async () => {
 			await Transport.send( "exports.remove" , { id } );
 			await this.fill( list );
-		} );
+		});
 		const said = path ? Text.get( "moving.made" , { bytes: Build.bytes( size ) , until: Build.time( until ) } ) : !problem && Text.get( "moving.making" );
 		return Build.row( { icon: "box-arrow-up" , name: Text.get( "moving.export_of" , { name } ) , details: [ Build.time( at ) , said ] , problem: problem && Build.sentence( problem ) , buttons: [ link , ( path || problem ) && remove ] } );
 	},
@@ -97,8 +97,8 @@ const Exports = {
 			Screen.busy( button , async () => {
 				await Transport.send( "exports.make" , { app: app.value , ...where() , passphrase: phrase.value } );
 				Manage.leave( Text.get( "moving.making" ) );
-			} );
-		} );
+			});
+		});
 		return Build.card( Text.get( "moving.sealed" ) , Build.line( Text.get( "moving.sealed_help" ) , "mb-3" ) , form );
 	},
 
@@ -110,7 +110,7 @@ const Exports = {
 			const file = new File( [ await this.packApp( slug , where() , ( done , all ) => { said.textContent = Text.get( "moving.progress" , { done , all } ); } ) ] , `${slug}-${new Date().toISOString().slice( 0 , 10 )}.zip` , { type: "application/zip" } );
 			said.textContent = Text.get( "moving.ready" , { name , bytes: Build.bytes( file.size ) } );
 			buttons.replaceChildren( make , Build.button( Text.get( "moving.save" ) , () => Dialogs.give( file ) , "btn-primary" ) );
-		} );
+		});
 		buttons.append( make );
 		return Build.card( Text.get( "moving.readable" ) , Build.line( Text.get( "moving.readable_help" ) , "mb-3" ) , choice , said , buttons );
 	},
@@ -152,7 +152,7 @@ const Exports = {
 		await Files.each( all , async ( [ collection , doc ] ) => {
 			files.push( ...await this.packDoc( page , collection , doc ) );
 			tell( ++done , all.length );
-		} );
+		});
 		files.sort( ( one , other ) => Fields.compareTexts( one.path , other.path ) );
 		const about = {
 			kind: this.KIND,
@@ -169,7 +169,7 @@ const Exports = {
 			...settings === undefined ? [] : [ { path: `config.yaml` , blob: new Blob( [ settings ] ) } ],
 			...code,
 			...files,
-		] );
+		]);
 	},
 
 	async packDoc( page , collection , doc ) {

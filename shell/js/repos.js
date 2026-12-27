@@ -98,7 +98,7 @@ const RepoList = {
 			Build.field( Text.get( "repos.address" ) , address ),
 			Build.field( Text.get( "repos.token" ) , token , Text.get( "repos.token_help" ) ),
 			Build.buttons( save ),
-		) ];
+		)];
 	},
 
 	settings( repo ) {
@@ -141,7 +141,7 @@ const RepoList = {
 			known = value ?? "";
 			Object.assign( input , { value: known , type: "text" } );
 			show.hidden = true;
-		} );
+		});
 		const remove = Devices.button( "devices.remove" , () => this.send( "repos.change" , { name: repo.name , [ name ]: "" } , Text.get( "editor.saved" ) ) );
 		return {
 			input,
@@ -162,7 +162,7 @@ const RepoList = {
 			];
 			const problem = version.failed && Build.sentence( version.failed );
 			return Build.make( "div" , "" , Build.row( { name: this.short( version.commit ) , details , problem , buttons } ) );
-		} );
+		});
 		const orders = [
 			piece.stays && Build.button( Text.get( "repos.follow" ) , () => this.order( "releases.follow" , { id: piece.id } ) , "btn-primary" ),
 			piece.previous && !piece.stays && Build.button( Text.get( "repos.previous" ) , () => this.order( "releases.go_back" , { id: piece.id } ) ),
@@ -184,6 +184,6 @@ const RepoList = {
 			const { lines , is_cut } = await Transport.send( "releases.log" , { id: piece.id , version: version.id } );
 			const text = lines.map( ( line ) => line.text ).join( "\n" ) || Text.get( "logs.none" );
 			return [ `${piece.name} · ${this.short( version.commit )}` , Build.card( "" , is_cut && Build.line( Text.get( "repos.log_cut" ) ) , Build.code( text ) ) ];
-		} );
+		});
 	},
 };

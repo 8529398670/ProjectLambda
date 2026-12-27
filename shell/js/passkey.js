@@ -91,7 +91,7 @@ const Passkey = {
 			authenticatorSelection: { residentKey: "required" , requireResidentKey: true , userVerification: "required" },
 			attestation: "none",
 			extensions: { prf: {} },
-		} } ) );
+		}}));
 		const { clientDataJSON , attestationObject } = made.response;
 		const data = made.response.getAuthenticatorData?.() ?? this.dataIn( new Uint8Array( attestationObject ) );
 		const said = { client: this.text( clientDataJSON ) , data: this.text( data ) };
@@ -121,7 +121,7 @@ const Passkey = {
 			allowCredentials: id ? [ { type: "public-key" , id } ] : [],
 			userVerification: "required",
 			extensions: { prf: { eval: { first: Crypt.utf8( this.TEXT ) } } },
-		} } ) );
+		}}));
 		const secret = found.getClientExtensionResults().prf?.results?.first;
 		const { clientDataJSON , authenticatorData , signature } = found.response;
 		const said = { passkey: this.text( found.rawId ) , client: this.text( clientDataJSON ) , data: this.text( authenticatorData ) , signature: this.text( signature ) };

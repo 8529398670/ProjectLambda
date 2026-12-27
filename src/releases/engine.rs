@@ -228,7 +228,7 @@ impl Engine {
 				let wait = engine.turn( &ZonedDateTime::now() ).unwrap_or_else( |error| {
 					log!( "[error] a release: {error:#}" );
 					AFTER_ERROR
-				} );
+				});
 				engine.sleep( wait );
 			}
 		};
@@ -509,7 +509,7 @@ impl Engine {
 				( "commit" , newest.map( |release| release.commit ).into() ) ,
 				( "problem" , problem.into() ) ,
 				( "parts" , Json::List( lines.into_values().collect() ) ) ,
-			] ) );
+			]));
 		}
 		Ok( Json::object( [ ( "done" , is_done.into() ) , ( "repos" , Json::List( repos ) ) ] ) )
 	}
@@ -529,7 +529,7 @@ impl Engine {
 		if !is_plain( name ) {
 			return Ok( Err(
 				"a repo's name has only lowercase letters, digits, - and _".to_owned()
-			) );
+			));
 		}
 		if lock( &self.inbox ).problems.contains_key( name ) {
 			return Ok( Err( format!( "there is a repo {name} already. Change it in config.yaml" ) ) );

@@ -61,8 +61,8 @@ impl HyperBody for Body {
 				Some( piece.map( |piece| {
 					*left = left.saturating_sub( piece.len() as u64 );
 					Frame::data( piece )
-				} ) )
-			} ) ,
+				}))
+			}) ,
 		}
 	}
 

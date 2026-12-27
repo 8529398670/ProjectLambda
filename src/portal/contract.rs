@@ -77,7 +77,7 @@ impl Portal {
 				( "expires_at" , Json::Null ) ,
 				( "created_at" , made.into() ) ,
 				( "login_link" , Json::Null ) ,
-			] )
+			])
 		};
 		let all = [
 			( &*name , row( OWNER , &name , "person" , None ) ) ,
@@ -101,8 +101,8 @@ impl Portal {
 				( "users" , Json::List( shown ) ) ,
 				( "next" , next.into() ) ,
 				( "total" , ( total as u64 ).into() ) ,
-			] ) ,
-		) )
+			]) ,
+		))
 	}
 
 	/// Gives the key another secret. All else about it stays, also when it ends.
@@ -114,7 +114,7 @@ impl Portal {
 			record.hash = credential.hash();
 			tx.put( PORTAL , KEY , &record )?;
 			Ok( ( 200 , Json::object( [ ( "credential" , credential.reveal().into() ) ] ) ) )
-		} )
+		})
 	}
 
 	fn owner_link( &self , key: &str ) -> Result<Answer> {
@@ -134,7 +134,7 @@ impl Portal {
 			record.links.push( id );
 			tx.put( PORTAL , KEY , &record )?;
 			Ok( Ok( link ) )
-		} )?;
+		})?;
 		let link = match made {
 			Ok( link ) => link ,
 			Err( refused ) => return Ok( refused ) ,
@@ -151,8 +151,8 @@ impl Portal {
 				( "expires_in_seconds" , left.as_secs().unsigned_abs().into() ) ,
 				( "max_uses" , 1_u64.into() ) ,
 				( "unlimited" , false.into() ) ,
-			] ) ,
-		) )
+			]) ,
+		))
 	}
 }
 
@@ -181,9 +181,9 @@ fn me( record: &Record ) -> Json {
 				( "may_mint_keys" , true.into() ) ,
 				( "may_sign_in" , false.into() ) ,
 				( "expires_at" , record.ends.into() ) ,
-			] ) ,
+			]) ,
 		) ,
-	] )
+	])
 }
 
 /// One value of a query, with `%20` and `+` turned back.

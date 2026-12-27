@@ -122,7 +122,7 @@ fn nothing_is_left_behind() {
 	let is_gone = ( 0..100 ).any( |_| {
 		thread::sleep( Duration::from_millis( 20 ) );
 		test_kill_process( child_of( &slow ) ).is_err()
-	} );
+	});
 	assert!( is_gone );
 	assert!( started.elapsed() < Duration::from_secs( 20 ) );
 }
@@ -184,7 +184,7 @@ fn stop_ends_all() {
 			assert_eq!( outcome.end , End::Exited( None ) );
 			assert!( outcome.took < long );
 		}
-	} );
+	});
 	let package = package( "sleeper" );
 	let ( id , version ) = ( Uuid::random() , Uuid::random() );
 	let what = Start {

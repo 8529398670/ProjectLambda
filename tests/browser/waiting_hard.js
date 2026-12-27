@@ -47,7 +47,7 @@ export function hardTests( isReadable ) {
 				expect( await states( owner ) ).toEqual( [] );
 			}
 		}
-	} );
+	});
 
 	test( "tabs that close leave nothing behind" , async ( { owner , host } ) => {
 		await settle( owner , "cards" , usual( isReadable ) );
@@ -77,7 +77,7 @@ export function hardTests( isReadable ) {
 		await third.context().setOffline( false );
 		const last = await openApp( third , host );
 		await expect.poll( () => number( last , "tabs" ) , { timeout: 15_000 } ).toBe( 3 );
-	} );
+	});
 
 	test( "what does not fit is not saved, and says so" , async ( { owner , host } ) => {
 		await settle( owner , "cards" , usual( isReadable ) );
@@ -91,7 +91,7 @@ export function hardTests( isReadable ) {
 		await comeBack( owner );
 		await isSent( owner );
 		expect( await read( frame , "full" ) ).toBe( "First" );
-	} );
+	});
 
 	test( "typing whose answer got lost asks nothing" , async ( { owner , host } ) => {
 		await settle( owner , "cards" , usual( isReadable ) );
@@ -116,7 +116,7 @@ export function hardTests( isReadable ) {
 		expect( lost ).toBeGreaterThan( 0 );
 		expect( await states( owner ) ).toEqual( [] );
 		expect( await read( frame , "typed" ) ).toBe( "ABC" );
-	} );
+	});
 
 	test( "one that is left out takes nothing with it" , async ( { owner , host } ) => {
 		await settle( owner , "cards" , usual( isReadable ) );
@@ -146,7 +146,7 @@ export function hardTests( isReadable ) {
 				if ( batches.some( ( { changes } ) => changes.length > 0 ) ) window.isLate = await Waiting.undo( batches.map( ( { entry } ) => entry ) );
 				return ask.call( Waiting , page , batches );
 			};
-		} );
+		});
 		await comeBack( owner );
 		await expect.poll( () => owner.evaluate( () => window.isOut ) , { timeout: 15_000 } ).toBe( true );
 		await isSent( owner );
@@ -157,7 +157,7 @@ export function hardTests( isReadable ) {
 		await isSent( owner );
 		expect( await owner.evaluate( () => window.isLate ) ).toBe( false );
 		expect( await number( frame , "steps" ) ).toBe( 1 );
-	} );
+	});
 
 	test( "trying again never counts twice" , async ( { owner , host } ) => {
 		await settle( owner , "cards" , usual( isReadable ) );
@@ -176,7 +176,7 @@ export function hardTests( isReadable ) {
 				setTimeout( () => { Waiting.ask = ask; } , 1500 );
 				throw new HostError( 500 , { code: "host_failed" , message: "No." , source: "host" } );
 			};
-		} );
+		});
 		await comeBack( owner );
 		await isSent( owner );
 		await owner.waitForTimeout( 2000 );
@@ -184,7 +184,7 @@ export function hardTests( isReadable ) {
 		await isSent( owner );
 		expect( await states( owner ) ).toEqual( [] );
 		for ( const id of [ "again-a" , "again-b" ] ) expect( await number( frame , id ) ).toBe( 1 );
-	} );
+	});
 
 	test( "tabs are quiet while the host is away" , async ( { owner , host } ) => {
 		await settle( owner , "cards" , usual( isReadable ) );
@@ -198,14 +198,14 @@ export function hardTests( isReadable ) {
 			const { load } = Waiting;
 			window.loads = 0;
 			Waiting.load = () => { window.loads++; return load.call( Waiting ); };
-		} );
+		});
 		await add( frame , "quiet" );
 		await owner.waitForTimeout( 1500 );
 		for ( const page of [ owner , second ] ) expect( await page.evaluate( () => window.loads ) ).toBeLessThan( 4 );
 		await second.close();
 		await comeBack( owner );
 		await isSent( owner );
-	} );
+	});
 
 	test( "a file does not wait behind something that was refused" , async ( { owner , host } ) => {
 		await settle( owner , "cards" , usual( isReadable ) );
@@ -224,7 +224,7 @@ export function hardTests( isReadable ) {
 		await owner.evaluate( () => Waiting.again( Waiting.sorted( Waiting.entries.values() )[ 0 ].once ) );
 		await isSent( owner );
 		expect( await number( frame , "held" ) ).toBe( 2 );
-	} );
+	});
 
 	test( "a doc that is gone for good comes back with the change" , async ( { owner , browser , host } ) => {
 		await together( { owner , browser , host , isReadable } , "Eli" , async ( { mine , theirs , other } ) => {
@@ -243,8 +243,8 @@ export function hardTests( isReadable ) {
 			await owner.locator( "#waiting-list" ).getByRole( "button" , { name: "Bring it back" } ).first().click();
 			await expect.poll( () => states( owner ) , { timeout: 15_000 } ).toEqual( [] );
 			expect( [ await read( mine , "purged" ) , await number( mine , "purged" ) ] ).toEqual( [ "Mine" , 1 ] );
-		} );
-	} );
+		});
+	});
 
 	test( "many large ones arrive, also with a wrong clock" , async ( { owner , host } ) => {
 		test.slow();
@@ -261,19 +261,19 @@ export function hardTests( isReadable ) {
 				constructor( ...given ) { super( ...given.length === 0 ? [ Right.now() - late ] : given ); }
 				static now() { return Right.now() - late; }
 			};
-		} );
+		});
 		await goAway( owner );
 		await add( frame , "clock" );
 		expect( await run( frame , async () => {
 			for ( let at = 0; at < 50; at++ ) await host.docs.create( "cards" , { title: `Large ${at}` , text: "x".repeat( 400_000 ) } , { id: `large-${at}` } );
 			return "";
-		} ) ).toBe( "" );
+		})).toBe( "" );
 		await comeBack( owner );
 		await isSent( owner );
 		expect( await states( owner ) ).toEqual( [] );
 		expect( await number( frame , "clock" ) ).toBe( 1 );
 		for ( const at of [ 0 , 25 , 49 ] ) expect( await read( frame , `large-${at}` ) ).toBe( `Large ${at}` );
-	} );
+	});
 
 	test( "a group that nobody could be asked about" , async ( { owner , host } ) => {
 		// asking loses the connection while the person is asked.
@@ -286,7 +286,7 @@ export function hardTests( isReadable ) {
 				Away.check = async () => { Away.check = check; return true; };
 				throw Waiting.offline();
 			};
-		} );
+		});
 		await settle( owner , "cards" , usual( isReadable , "offline: read" ) );
 		let frame = await openApp( owner , host );
 		await asking();
@@ -303,7 +303,7 @@ export function hardTests( isReadable ) {
 		expect( await owner.evaluate( () => window.asked ) ).toBeGreaterThan( 1 );
 		expect( await states( owner ) ).toEqual( [] );
 		expect( await read( frame , "placed" ) ).toBe( "placed" );
-	} );
+	});
 
 	test( "somebody who saves in between is asked about" , async ( { owner , browser , host } ) => {
 		await together( { owner , browser , host , isReadable } , "Ida" , async ( { mine , theirs , other } ) => {
@@ -324,13 +324,13 @@ export function hardTests( isReadable ) {
 					if ( batches.some( ( { changes } ) => changes.length > 0 ) ) await window.saveTheirs();
 					return ask.call( Waiting , page , batches );
 				};
-			} );
+			});
 			await comeBack( owner );
 			await expect.poll( () => states( owner ) , { timeout: 15_000 } ).toEqual( [ "asks" ] );
 			expect( saved ).toBe( "" );
 			expect( [ await read( theirs , "between" ) , await number( theirs , "between" ) ] ).toEqual( [ "Theirs" , 1 ] );
-		} );
-	} );
+		});
+	});
 
 	test( "a busy host after a lost answer counts once" , async ( { owner , host } ) => {
 		await settle( owner , "cards" , usual( isReadable ) );
@@ -352,13 +352,13 @@ export function hardTests( isReadable ) {
 				Docs.change = change;
 				Waiting.ask = ask;
 			} , 2000 );
-		} );
+		});
 		expect( await add( frame , "busy" ) ).toBe( 1 );
 		await owner.waitForTimeout( 2000 );
 		await isSent( owner );
 		expect( await states( owner ) ).toEqual( [] );
 		expect( await number( frame , "busy" ) ).toBe( 1 );
-	} );
+	});
 
 	test( "many busy answers are one rest" , async ( { owner , host } ) => {
 		await settle( owner , "cards" , usual( isReadable ) );
@@ -376,13 +376,13 @@ export function hardTests( isReadable ) {
 				const error = { code: "too_many_requests" , message: "Later." , source: "host" };
 				return new Map( batches.map( ( { entry } ) => [ entry , { status: 429 , error } ] ) );
 			};
-		} );
+		});
 		await comeBack( owner );
 		await isSent( owner );
 		expect( await states( owner ) ).toEqual( [] );
 		expect( await owner.evaluate( () => window.rests ) ).toBeLessThan( 4 );
 		expect( await read( frame , "rest-19" ) ).toBe( "rest-19" );
-	} );
+	});
 
 	test( "undo without the host goes back step by step, and never over somebody else" , async ( { owner , browser , host } ) => {
 		await together( { owner , browser , host , isReadable } , "Una" , async ( { mine , theirs , other } ) => {
@@ -425,8 +425,8 @@ export function hardTests( isReadable ) {
 			expect( await press( "undo" ) ).toBe( false );
 			expect( await read( mine , "list" ) ).toBe( "Theirs" );
 			await comeBack( owner );
-		} );
-	} );
+		});
+	});
 
 	test( "what others added stays in view" , async ( { owner , browser , host } ) => {
 		await together( { owner , browser , host , isReadable } , "Vic" , async ( { mine , theirs , other } ) => {
@@ -443,8 +443,8 @@ export function hardTests( isReadable ) {
 			await goAway( owner );
 			expect( await dataOf() ).toEqual( { title: "Mine" , lines: [] , note: "Theirs" } );
 			await comeBack( owner );
-		} );
-	} );
+		});
+	});
 
 	test( "files and calls wait too" , async ( { owner , host } ) => {
 		await settle( owner , "cards" , usual( isReadable ) );
@@ -455,7 +455,7 @@ export function hardTests( isReadable ) {
 		await frame.evaluate( () => {
 			window.puts = [];
 			for ( const id of [ "with-file" , "new-here" ] ) host.files.put( "cards" , id , new File( [ `for ${id}` ] , "a.txt" , { type: "text/plain" } ) ).then( () => window.puts.push( id ) , ( error ) => window.puts.push( error.code ?? String( error ) ) );
-		} );
+		});
 		const start = ( more ) => run( frame , ( more ) => host.start( "lambdas/echo" , { note: "later" } , more ) , more );
 		expect( await start( { later: true } ) ).toBe( null );
 		expect( await start( {} ) ).toMatch( /^(offline|unreachable)$/ );
@@ -469,7 +469,7 @@ export function hardTests( isReadable ) {
 		await expect.poll( () => frame.evaluate( () => [ ...window.puts ].sort() ) , { timeout: 20_000 } ).toEqual( [ "new-here" , "with-file" ] );
 		await expect.poll( () => owner.evaluate( async () => ( await Transport.send( "jobs.list" ) ).items.filter( ( { lambda } ) => lambda.endsWith( "lambdas/echo" ) ).length ) ).toBe( 1 );
 		if ( isReadable ) await expect.poll( () => owner.evaluate( async () => ( await Transport.send( "jobs.list" ) ).items.filter( ( { lambda } ) => lambda.endsWith( "lambdas/docs" ) ).map( ( { state } ) => state ) ) , { timeout: 15_000 } ).toEqual( [ "finished" ] );
-	} );
+	});
 
 	test( "one that waited too long is shown first" , async ( { owner , host } ) => {
 		await settle( owner , "cards" , usual( isReadable ) );
@@ -482,14 +482,14 @@ export function hardTests( isReadable ) {
 			const [ entry ] = Waiting.entries.values();
 			Object.assign( entry , { wasSent: true , sentAt: Date.now() - 100 * 24 * 60 * 60 * 1000 } );
 			await Waiting.write( entry );
-		} );
+		});
 		await comeBack( owner );
 		await expect.poll( () => states( owner ) , { timeout: 15_000 } ).toEqual( [ "old" ] );
 		await owner.locator( "#waiting-line" ).click();
 		await owner.locator( "#waiting-list" ).getByRole( "button" , { name: "Save it again" } ).click();
 		await expect.poll( () => states( owner ) , { timeout: 15_000 } ).toEqual( [] );
 		expect( await number( frame , "ancient" ) ).toBe( 1 );
-	} );
+	});
 
 	test( "saving is as fast as without it" , async ( { owner , host } ) => {
 		await settle( owner , "cards" , usual( isReadable ) );
@@ -503,14 +503,14 @@ export function hardTests( isReadable ) {
 				times.push( performance.now() - start );
 			}
 			return times.sort( ( one , other ) => one - other )[ 30 ];
-		} );
+		});
 		await time();
 		const kept = await time();
 		await owner.evaluate( () => { Waiting.takes = () => false; } );
 		const plain = await time();
 		console.log( `a save takes ${kept.toFixed( 1 )} ms, and ${plain.toFixed( 1 )} ms without writing it down` );
 		expect( kept ).toBeLessThan( plain + 10 );
-	} );
+	});
 
 	test( "a collection can forbid it" , async ( { owner , host } ) => {
 		await settle( owner , "cards" , usual( isReadable , "offline: read" ) );
@@ -530,7 +530,7 @@ export function hardTests( isReadable ) {
 		await comeBack( owner );
 		expect( await read( frame , "only" ) ).toBe( "only" );
 		await settle( owner , "cards" , usual( isReadable ) );
-	} );
+	});
 
 	test( "a right that ended, and a session that ended" , async ( { owner , browser , host } ) => {
 		test.slow();
@@ -554,7 +554,7 @@ export function hardTests( isReadable ) {
 			await page.locator( "#waiting-list" ).getByRole( "button" , { name: "Try again" } ).click();
 			await expect.poll( () => states( page ) , { timeout: 20_000 } ).toEqual( [] );
 			expect( await read( mine , "ended" ) ).toBe( "What Ida wrote" );
-		} );
+		});
 
 		const frame = await openApp( owner , host );
 		await read( frame , "ended" );
@@ -567,7 +567,7 @@ export function hardTests( isReadable ) {
 		await isOpen( owner );
 		const again = await openApp( owner , host );
 		await expect.poll( () => number( again , "ended" ) , { timeout: 15_000 } ).toBe( 1 );
-	} );
+	});
 
 	test( "three people change the same at random" , async ( { owner , browser , host } ) => {
 		test.setTimeout( 600_000 );
@@ -624,7 +624,7 @@ export function hardTests( isReadable ) {
 							}
 							return { sum , lines , codes };
 						} , steps );
-					} ) );
+					}));
 					for ( const one of done ) {
 						expect( one.codes ).toEqual( [] );
 						sum += one.sum;
@@ -670,7 +670,7 @@ export function hardTests( isReadable ) {
 				expect( asked.length ).toBeGreaterThan( 20 );
 
 				expect( asked.filter( ( { missing , isRight } ) => missing.length > 0 || !isRight ) ).toEqual( [] );
-			} );
-		} );
-	} );
+			});
+		});
+	});
 }

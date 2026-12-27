@@ -9,7 +9,7 @@ const open = async ( owner ) => {
 test( "it cannot read the shell, its storage or its cookies" , async ( { owner } ) => {
 	const got = await ( await open( owner ) ).evaluate( () => readShell() );
 	expect( new Set( Object.values( got ) ) , JSON.stringify( got ) ).toEqual( new Set( [ "failed" ] ) );
-} );
+});
 
 test( "it cannot call the host itself" , async ( { owner , host } ) => {
 	const frame = await open( owner );
@@ -22,7 +22,7 @@ test( "it cannot call the host itself" , async ( { owner , host } ) => {
 	await owner.goto( "/_host/account" );
 	await expect( owner.getByRole( "button" , { name: "Sign out" } ) ).toBeVisible();
 	expect( calls.filter( ( call ) => ![ "session.me" , "devices.list" , "owner.read" , "apps.list" , "attention.list" , "attention.mine" , "second.look" ].includes( call?.verb ) ) ).toEqual( [] );
-} );
+});
 
 test( "the shell gives it no key and none of its own verbs" , async ( { owner } ) => {
 	const frame = await open( owner );
@@ -32,7 +32,7 @@ test( "the shell gives it no key and none of its own verbs" , async ( { owner } 
 		const verbs = [ "session.new_link" , "session.me" , "session.sign_out" , "session.open_page" , "setup.finish" , "apps.list" , "links.look" , "links.use" , "" , null , {} , "constructor" ];
 		const all = await Promise.all( verbs.map( ( verb ) => ask( { verb } ) ) );
 		return all.map( ( answer ) => answer.error?.code );
-	} );
+	});
 	expect( new Set( codes ) ).toEqual( new Set( [ "not_allowed" ] ) );
 	expect( calls ).toEqual( [] );
 
@@ -41,21 +41,21 @@ test( "the shell gives it no key and none of its own verbs" , async ( { owner } 
 		ask( { verb: "people.me" , key: "a.b.c" , csrf: "abc" , request_id: "abc" , deadline: "2000-01-01T00:00:00Z" } ),
 		ask( { verb: "docs.list" , input: { collection: "cards" } } ),
 		ask( { verb: "docs.list" , input: "cards" } ),
-	] ) );
+	]));
 	expect( answers.map( ( answer ) => answer.error?.code ?? answer.status ) ).toEqual( [ 200 , "not_listed" , "bad_request" ] );
 	for ( const call of calls ) expect( Object.keys( call ).sort() ).toEqual( [ "input" , "key" , "request_id" , "verb" ] );
 	expect( calls[ 0 ].key ).not.toBe( "a.b.c" );
 	// Messages that are not requests do no harm.
 	await frame.evaluate( () => { for ( const odd of [ null , 1 , "a" , {} , { id: "a" } , [] ] ) port.postMessage( odd ); } );
 	expect( await frame.evaluate( () => ask( { verb: "people.me" } ).then( ( answer ) => answer.status ) ) ).toBe( 200 );
-} );
+});
 
 test( "it cannot send anything to another site" , async ( { owner , other } ) => {
 	const frame = await open( owner );
 	const got = await frame.evaluate( ( address ) => reachOther( address ) , other.address );
 	expect( new Set( Object.values( got ) ) , JSON.stringify( got ) ).toEqual( new Set( [ "failed" ] ) );
 	expect( other.hits ).toEqual( [] );
-} );
+});
 
 for ( const way of [ "form" , "link" , "tabLink" , "topLink" , "address" , "innerFrame" , "tab" , "top" ] ) {
 	test( `it cannot leave its frame by ${way}` , async ( { owner , other , context } ) => {
@@ -67,14 +67,14 @@ for ( const way of [ "form" , "link" , "tabLink" , "topLink" , "address" , "inne
 		expect( context.pages() ).toHaveLength( 1 );
 		await expect( owner ).toHaveURL( "/hostile" );
 		await expect( owner.locator( "#bar" ) ).toBeVisible();
-	} );
+	});
 }
 
 test( "it cannot run a script that is not a file of its own" , async ( { owner } ) => {
 	const frame = await open( owner );
 	expect( await frame.evaluate( () => [ window.inlineRan ] ) ).toEqual( [ undefined ] );
 	expect( await frame.evaluate( () => runInline() ) ).toBe( false );
-} );
+});
 
 test( "it cannot load the files of another page" , async ( { owner , host } ) => {
 	await owner.goto( "/test" );
@@ -83,7 +83,7 @@ test( "it cannot load the files of another page" , async ( { owner , host } ) =>
 	expect( files ).toContain( `${host.address}/_host/files/` );
 	const got = await ( await open( owner ) ).evaluate( ( files ) => openFiles( files ) , files );
 	expect( new Set( Object.values( got ) ) , JSON.stringify( got ) ).toEqual( new Set( [ "failed" ] ) );
-} );
+});
 
 test( "its names and messages are text in the shell" , async ( { owner } ) => {
 	const name = "<img src=x id=broken>";
@@ -96,7 +96,7 @@ test( "its names and messages are text in the shell" , async ( { owner } ) => {
 	await frame.evaluate( () => ask( { verb: "page.go" , input: { view: "/<img src=x id=broken>" } } ) );
 	await expect( owner.locator( "#broken" ) ).toHaveCount( 0 );
 	await expect( owner ).toHaveURL( "/hostile" );
-} );
+});
 
 test( "a page that loads again gets a new channel, and the old one ends" , async ( { owner } ) => {
 	const frame = await open( owner );
@@ -109,11 +109,11 @@ test( "a page that loads again gets a new channel, and the old one ends" , async
 			before.onmessage = () => resolve( "answered" );
 			before.postMessage( { id: 1 , verb: "people.me" } );
 			setTimeout( () => resolve( "closed" ) , 500 );
-		} );
+		});
 		return [ await late , ( await ask( { verb: "people.me" } ) ).status ];
-	} );
+	});
 	expect( old ).toEqual( [ "closed" , 200 ] );
-} );
+});
 
 test( "its file is locked at an address of its own too" , async ( { owner } ) => {
 	await open( owner );
@@ -122,9 +122,9 @@ test( "its file is locked at an address of its own too" , async ( { owner } ) =>
 	const got = await owner.evaluate( () => tryAll( {
 		storage: () => localStorage.length,
 		cookies: () => document.cookie,
-	} ) );
+	}));
 	expect( [ await owner.evaluate( () => self.origin ) , got ] ).toEqual( [ "null" , { storage: "failed" , cookies: "failed" } ] );
-} );
+});
 
 test( "another site cannot put the host in a frame" , async ( { owner , host , other } ) => {
 	const asked = [];
@@ -139,7 +139,7 @@ test( "another site cannot put the host in a frame" , async ( { owner , host , o
 	}
 	await owner.goto( "/" );
 	expect( loadsShell() ).toBe( true );
-} );
+});
 
 const ask = ( owner , id ) => owner.locator( `#ask-${id}` );
 
@@ -154,7 +154,7 @@ test( "a press in a dialog of the shell is not a press in the page" , async ( { 
 		const found = [];
 		for ( let at = 0 ; at < 3 ; at++ ) found.push( await host.saveFile( new File( [ "x" ] , `file${at}.txt` ) ) );
 		return found;
-	} );
+	});
 	await expect( ask( owner , "text" ) ).toContainText( "file0.txt" );
 	await ask( owner , "no" ).click();
 	// The press on Cancel does not allow the next one.
@@ -165,7 +165,7 @@ test( "a press in a dialog of the shell is not a press in the page" , async ( { 
 	await ask( owner , "no" ).click();
 	expect( await answers ).toEqual( [ false , true , false ] );
 	expect( files ).toEqual( [ "file1.txt" ] );
-} );
+});
 
 test( "one press in the page is for one file" , async ( { owner } ) => {
 	await owner.goto( "/test" );
@@ -177,12 +177,12 @@ test( "one press in the page is for one file" , async ( { owner } ) => {
 		document.body.addEventListener( "click" , () => {
 			for ( let at = 0 ; at < 5 ; at++ ) host.saveFile( new File( [ "x" ] , `many${at}.txt` ) ).catch( () => {} );
 		} , { once: true } );
-	} );
+	});
 	await setPressed( owner , true );
 	await frame.locator( "body" ).click( { position: { x: 5 , y: 5 } } );
 	await expect( ask( owner , "text" ) ).toContainText( ".txt" );
 	await expect.poll( () => files.length ).toBe( 1 );
-} );
+});
 
 test( "every press in the page allows one file" , async ( { owner } ) => {
 	await owner.goto( "/test" );
@@ -195,7 +195,7 @@ test( "every press in the page allows one file" , async ( { owner } ) => {
 		expect( file.suggestedFilename() ).toBe( `press${at}.txt` );
 	}
 	await expect( ask( owner , "text" ) ).toBeHidden();
-} );
+});
 
 test( "a page that asks for ever can be left" , async ( { owner } ) => {
 	await owner.goto( "/test" );
@@ -217,7 +217,7 @@ test( "a page that asks for ever can be left" , async ( { owner } ) => {
 	// The page is gone, so it cannot ask again.
 	expect( await owner.evaluate( () => Page.current ) ).toBeNull();
 	await expect( owner.locator( "iframe" ) ).toHaveCount( 0 );
-} );
+});
 
 test( "a press in the page starts the count of dialogs again" , async ( { owner } ) => {
 	await owner.goto( "/test" );
@@ -241,7 +241,7 @@ test( "a press in the page starts the count of dialogs again" , async ( { owner 
 	await expect( ask( owner , "leave" ) ).toBeHidden();
 	await ask( owner , "yes" ).click();
 	await done;
-} );
+});
 
 test( "a dialog of a page goes with its view and with the page" , async ( { owner } ) => {
 	await owner.goto( "/test" );
@@ -279,4 +279,4 @@ test( "a dialog of a page goes with its view and with the page" , async ( { owne
 	await expect( dialog ).toBeVisible();
 	await owner.evaluate( () => { history.pushState( null , "" , "/" ); return Shell.open(); } );
 	await expect( dialog ).toBeHidden();
-} );
+});

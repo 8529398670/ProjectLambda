@@ -31,11 +31,11 @@ const Notices = {
 			const those = helped.filter( ( { what } ) => what === kind );
 			const names = [ ...new Set( those.map( ( { by } ) => by ) ) ].join( ", " );
 			return those.length > 0 && Text.get( text , { names , time: Build.time( those.at( -1 ).at ) } );
-		} );
+		});
 		this.put( "helped" , lines.filter( Boolean ).join( " " ) , "notices.read" , async () => {
 			await Transport.send( "person.read_help" );
 			this.put( "helped" , "" );
-		} );
+		});
 		const said = ending.map( ( { instance , ends , is_over } ) => Text.get( is_over ? "notices.over" : "notices.ends" , { instance , day: ends && PeopleList.day( ends ) } ) );
 		this.put( "ending" , said.join( " " ) , "history.close" , () => this.close( "ending" ) );
 	},
@@ -48,6 +48,6 @@ const Notices = {
 			if ( !await Ask.show( Text.get( "notices.key_heading" ) , text , Text.get( "moved.yes" ) , Text.get( "ask.not_now" ) ) ) return;
 			await Owner.trustOwner( owner );
 			this.put( "key" , "" );
-		} );
+		});
 	},
 };

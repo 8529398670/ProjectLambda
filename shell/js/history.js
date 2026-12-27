@@ -116,12 +116,12 @@ const Past = {
 					const { kind } = said.changes.at( -1 ) ?? {};
 					doc.kind = this.KINDS.has( kind ) ? kind : "changed";
 					item.label ??= said.label ?? null;
-				} ) );
+				}));
 			} catch ( error ) {
 				if ( !( error instanceof HostError ) ) throw error;
 				console.warn( "Some names in the history cannot be opened:" , error );
 			}
-		} ) );
+		}));
 	},
 
 	// openPeople finds out who did something, and who got something.
@@ -194,7 +194,7 @@ const Past = {
 		const more = next !== null && Build.buttons( this.button( Text.get( "history.more" ) , async () => {
 			await this.more( list );
 			this.draw();
-		} ) );
+		}));
 		// Whoever did nothing here yet is not in it.
 		const { people } = list;
 		const who = Build.select( [ [ "" , Text.get( "history.everybody" ) ] , [ page.me.id , Text.get( "history.only_me" ) ] , ...people ] , filter.account ?? "" );
@@ -227,7 +227,7 @@ const Past = {
 		await Promise.all( page.collections.map( async ( { name } ) => {
 			const { error , status } = await Page.send( page , { verb: "docs.list" , input: { collection: name , limit: 1 , at: item.action } } );
 			if ( error?.code === "not_kept" ) throw new HostError( status , error );
-		} ) );
+		}));
 		if ( page !== Page.current ) return;
 		this.current = { base: page.base , account: page.me.id , action: item.action , at: item.at , what: item.what , list , states: new Map() };
 		document.getElementById( "history" ).close();
@@ -334,7 +334,7 @@ const Past = {
 			if ( !shown || !collection.is_throwaway && this.isOver( copy , shown.item , at ) ) return;
 			state.docs.set( item.uuid , shown );
 			state.ids.set( item.id , item.uuid );
-		} ) );
+		}));
 		return state;
 	},
 

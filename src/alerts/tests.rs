@@ -215,7 +215,7 @@ fn the_activity_log_keeps_a_year() {
 				activity::note( tx , now - day * days , activity::By::Machine , "build" , about )?;
 			}
 			Ok( () )
-		} )
+		})
 		.unwrap();
 	let all = format!( "{:?}" , texts( 10 ) );
 	assert!( !all.contains( "\"old\"" ) , "{all}" );

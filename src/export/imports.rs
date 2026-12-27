@@ -262,7 +262,7 @@ impl Moving {
 				// The sealed one is not needed any more.
 				drop( fs::remove_file( moving.upload( id ) ) );
 			}
-		} )
+		})
 	}
 
 	fn open_now( &self , id: Uuid , phrase: &str ) -> Result<Stage> {
@@ -332,7 +332,7 @@ impl Moving {
 				stage.about.owner.accounts().filter( |id| accounts.contains( id ) ).collect();
 			let keys = stage.host.view( |there| same_keys( tx , there , &accounts ) )?;
 			Ok( ( accounts , keys ) )
-		} )?;
+		})?;
 		Ok( Taking {
 			import: id ,
 			from: &stage.instance ,
@@ -344,7 +344,7 @@ impl Moving {
 			keys ,
 			own: self.engine.host().people.first_of_owner( to.id )? ,
 			lists: Default::default() ,
-		} )
+		})
 	}
 
 	/// The imports there are, the newest first.
@@ -382,7 +382,7 @@ impl Moving {
 			( "state" , state.into() ) ,
 			( "problem" , one.problem.clone().into() ) ,
 			( "added" , one.added.docs.into() ) ,
-		] )
+		])
 	}
 
 	/// How far one is, and what taking it would do.
@@ -427,8 +427,8 @@ impl Moving {
 						missing.iter().map( |one| one.name() ).collect::<Vec<_>>().into() ,
 					) ,
 					( "problem" , problem.into() ) ,
-				] ) ,
-			) );
+				]) ,
+			));
 		}
 		let secrets = about.secrets.iter().filter( |name| !to.secrets.has( name ) ).cloned();
 		shown.push( ( "secrets" , secrets.collect::<Vec<_>>().into() ) );
@@ -448,7 +448,7 @@ impl Moving {
 				( "waiting" , counts.waiting.into() ) ,
 				( "clashes" , counts.clashes.into() ) ,
 				( "closed" , counts.closed.into() ) ,
-			] ) );
+			]));
 			lists.extend( counts.lists );
 		}
 		shown.push( ( "collections" , Json::List( collections ) ) );
@@ -464,8 +464,8 @@ impl Moving {
 				( "account" , account.into() ) ,
 				( "name" , name.into() ) ,
 				( "is_here" , here.contains( &account ).into() ) ,
-			] )
-		} );
+			])
+		});
 		shown.push( ( "people" , Json::List( named.collect() ) ) );
 		Ok( Json::object( shown ) )
 	}
@@ -534,7 +534,7 @@ impl Moving {
 				let name = &one.name;
 				return Ok( Err( format!(
 					"The collection {name} is in the trash here. Bring it back first."
-				) ) );
+				)));
 			}
 		}
 		for one in &stage.about.collections {
@@ -564,7 +564,7 @@ impl Moving {
 					}
 					linked => Ok( linked? ) ,
 				}
-			} )?;
+			})?;
 			self.save_import( id , import )?;
 		}
 		self.take_app( id , import , &stage , &to )
@@ -635,7 +635,7 @@ impl Moving {
 			let app = one.about.and_then( |about| about.app );
 			let name = app.map_or( one.name , |app| app.name );
 			( name , matches!( one.state , State::Taking | State::Taken ) )
-		} ) )
+		}))
 	}
 
 	/// Takes back what an import has added, as far as nobody has changed it since. It gives how

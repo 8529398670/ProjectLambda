@@ -114,7 +114,7 @@ fn what_belongs_together_goes_back_together() {
 	let host = Host::new();
 	let group = json!( {
 		"part_of": Uuid::random().to_string() , "label": "Clear the board" , "view": "/board/1" ,
-	} );
+	});
 	for id in [ "a" , "b" , "c" ] {
 		let input = json!( { "collection": "cards" , "id": id , "data": { "title": id } } );
 		send_in( &host , "docs.create" , &input , &group ).unwrap();
@@ -168,7 +168,7 @@ fn a_clash_changes_nothing_until_the_rest_is_wanted() {
 				actions::next( tx , super::ONE , Uuid( [ 0; 16 ] ) , actions::Direction::Undo )?
 					.unwrap();
 			actions::save( tx , id , &actions::Action { is_passed: true , ..found } )
-		} )
+		})
 		.unwrap();
 	let failure = host.send( "actions.undo" , &json!( {} ) ).unwrap_err();
 	assert_eq!( ( failure.status , &*failure.code ) , ( 412 , "changed" ) );
@@ -196,7 +196,7 @@ fn a_large_one_goes_on_where_it_stopped() {
 		let ids = ( part * most..count.min( ( part + 1 ) * most ) ).map( |id| {
 			let input = json!( { "collection": "cards" , "id": format!( "c{id}" ) , "data": { "n": id } } );
 			json!( { "verb": "docs.create" , "input": input } )
-		} );
+		});
 		let input = json!( { "changes": ids.collect::<Vec<_>>() } );
 		send_in( &host , "docs.batch" , &input , &group ).unwrap();
 	}
@@ -265,7 +265,7 @@ fn the_note_of_a_sealed_doc_is_checked() {
 		let entry = json!( { "verb": "docs.put" , "input": change.input } );
 		let undoes = json!( {
 			"action": given[ "action" ] , "standing": given[ "standing" ] , "direction": "undo" ,
-		} );
+		});
 		let more = json!( { "action_id": change.action.to_string() } );
 		let input = json!( { "changes": [ entry ] , "undoes": undoes } );
 		send_in( &shell.host , "docs.batch" , &input , &more )

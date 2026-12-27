@@ -68,7 +68,7 @@ export async function look( client , page , accounts = [] ) {
 			const read = async ( size ) => ( await client.doc( page , "files.get" , { file: file.id , ...size && { size } } ) ).blob.text();
 			const text = await read();
 			return { ...file , length: text.length , start: text.slice( 0 , 40 ) , small: file.copies.length > 0 ? await read( "small" ) : null };
-		} ) );
+		}));
 	}
 	const steps = ( await all( ( input ) => client.raw( page , "actions.list" , input ) , {} , "before" ) ).map( ( { action , at , docs } ) => ( { action , at , docs: docs?.length } ) );
 	const jobs = ( await client.send( "jobs.list" , {} ) ).items.map( ( { id , lambda , state } ) => ( { id , lambda , state } ) );
@@ -89,11 +89,13 @@ export async function look( client , page , accounts = [] ) {
 			boxes[ box ] = { is_open , count , entries: ( await client.Links.entries( page , { ...on , box } ) ).items.map( ( { data } ) => data ) };
 		}
 	}
+	// Up to version 115 the owner could pick nothing.
+	const picked = client.Picks && ( await client.send( "security.read" ) ).pick?.versions.map( ( { text } ) => text );
 	const devices = ( await client.send( "devices.list" , {} ) ).devices.map( ( { id , name , opens_docs } ) => ( { id , name , opens_docs } ) ).sort( ( one , other ) => byName( one.id , other.id ) );
 	const { look: own , name , role } = await client.send( "session.me" );
 	// Programs up to version 103 do not give the ID of the app.
 	const { me , instance , app: { id: _ , ...app } } = page;
 	const others = [];
 	for ( const account of accounts ) others.push( await lookAt( client , account ) );
-	return JSON.parse( JSON.stringify( { person: { own , name , role } , page: { me , instance , app } , docs , trash , copies , files , steps , jobs , results , devices , others , ...Object.keys( members ).length > 0 && { members } , ...links.length > 0 && { links , boxes } } ) );
+	return JSON.parse( JSON.stringify( { person: { own , name , role } , page: { me , instance , app } , docs , trash , copies , files , steps , jobs , results , devices , others , ...Object.keys( members ).length > 0 && { members } , ...links.length > 0 && { links , boxes } , ...picked && { picked } } ) );
 }

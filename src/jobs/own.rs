@@ -22,16 +22,16 @@ impl Jobs {
 			( "jobs.cancel" , true , |jobs , call , input| {
 				let ( instance , id , _ ) = jobs.find_own( call , input , "id" )?;
 				jobs.cancel_job( &instance , id )
-			} ) ,
+			}) ,
 			( "jobs.list" , false , Self::list_own ) ,
 			( "jobs.log" , false , |jobs , call , input| {
 				let ( instance , id , record ) = jobs.find_own( call , input , "id" )?;
 				jobs.log_of( &instance , id , &record )
-			} ) ,
+			}) ,
 			( "jobs.result" , false , |jobs , call , input| {
 				let ( instance , id , record ) = jobs.find_own( call , input , "id" )?;
 				jobs.result_of( call , &instance , id , &record )
-			} ) ,
+			}) ,
 		];
 		for ( name , changes , run ) in verbs {
 			let jobs = Arc::clone( self );
@@ -94,10 +94,10 @@ impl Jobs {
 		{
 			let after = after.as_ref().map( |( id , record )| {
 				Place::new( *id , &Record { account , ..record.clone() } ).bytes()
-			} );
+			});
 			let part = instance.database.view( |tx| {
 				tx.list::<Record>( JOBS , account.as_bytes() , after.as_deref() , limit + 1 )
-			} )?;
+			})?;
 			for ( place , record ) in part {
 				found.push( ( Place::job_in( &place )? , record , Arc::clone( &instance ) ) );
 			}
@@ -112,10 +112,10 @@ impl Jobs {
 			shown.insert( "instance".to_owned() , instance.to_json() );
 			shown.insert( "account".to_owned() , record.account.into() );
 			Json::Object( shown )
-		} );
+		});
 		Ok( Json::object( [
 			( "items" , Json::List( items.collect() ) ) ,
 			( "next" , next.unwrap_or_default().into() ) ,
-		] ) )
+		]))
 	}
 }

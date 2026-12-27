@@ -51,7 +51,7 @@ test( "docs and their files go both ways" , async ( { owner , browser , host } )
 			Switching.one = function( ...values ) { return ++count > 1 ? Promise.reject( new Error( "stopped" ) ) : one.apply( this , values ); };
 			await Switching.run( Page.current );
 			Switching.one = one;
-		} ) );
+		}));
 		expect( Object.values( await modes( now ) ).sort() ).toEqual( [ "end-to-end" , "host-readable" ] );
 		now = await openApp( owner , host );
 		await switches( owner );
@@ -65,8 +65,8 @@ test( "docs and their files go both ways" , async ( { owner , browser , host } )
 		await switches( owner );
 		expect( await mode() ).toBe( "end-to-end" );
 		expect( await modes( await openApp( owner , host ) ) ).toEqual( { own: "end-to-end" , both: "end-to-end" } );
-	} );
-} );
+	});
+});
 
 test( "what everyone has goes under a signed list" , async ( { owner , browser , host } ) => {
 	await together( { owner , browser , host } , "Robin" , async ( { page } ) => {
@@ -85,8 +85,8 @@ test( "what everyone has goes under a signed list" , async ( { owner , browser ,
 		expect( await modes( then ) ).toEqual( { one: "end-to-end" , two: "end-to-end" } );
 		expect( await run( then , () => host.docs.set( "cards" , "one" , { title: "Yes" } ).then( () => "" ) ) ).toBe( "" );
 		expect( await read( now , "one" ) ).toBe( "Yes" );
-	} );
-} );
+	});
+});
 
 test( "digits stay, and nobody comes along unseen" , async ( { owner , browser , host } ) => {
 	await together( { owner , browser , host } , "Kim" , async ( { other } ) => {
@@ -124,5 +124,5 @@ test( "digits stay, and nobody comes along unseen" , async ( { owner , browser ,
 		} , other );
 		expect( text ).toContain( "12345678901234567890" );
 		expect( await modes( now ) ).toEqual( { one: "end-to-end" } );
-	} );
-} );
+	});
+});

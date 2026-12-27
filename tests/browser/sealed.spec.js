@@ -5,7 +5,7 @@ const forged = ( envelope ) => ( {
 	status: 200,
 	headers: { "content-type": "application/json" },
 	body: Buffer.from( JSON.stringify( { request_id: "0b8e7c9e-5a43-4a39-9f0c-0a4b6f1f2c11" , ...envelope } ) ),
-} );
+});
 const forgedEnd = () => forged( { status: 401 , error: { code: "connection_ended" , message: "Ended." , source: "host" } } );
 
 const turned = ( bytes , at ) => {
@@ -59,7 +59,7 @@ test( "nobody on the way can read a thing" , async ( { page , host } ) => {
 	for ( const text of [ secret , key , csrf , "Private milk" , "links.use" , "docs.create" , "connection.open" , "session" , "request_id" , "result" , '"Sam"' ] ) {
 		if ( text ) expect( all.includes( text ) , text ).toBe( false );
 	}
-} );
+});
 
 test( "a changed request does nothing, and goes again" , async ( { owner , host } ) => {
 	const frame = await openTest( owner );
@@ -68,7 +68,7 @@ test( "a changed request does nothing, and goes again" , async ( { owner , host 
 		once( host , ( { body } , forward ) => forward( turned( body , at ) ) );
 		expect( [ await create( frame , title ) , await count( frame , title ) ] , title ).toEqual( [ "fine" , 1 ] );
 	}
-} );
+});
 
 test( "a changed, forged or swapped answer is not believed" , async ( { owner , host } ) => {
 	const frame = await openTest( owner );
@@ -110,7 +110,7 @@ test( "a changed, forged or swapped answer is not believed" , async ( { owner , 
 		const got = await new Promise( ( resolve ) => {
 			both.push( { resolve , got: forward() } );
 			if ( both.length === 2 ) both.forEach( ( one , at ) => one.resolve( both[ 1 - at ].got ) );
-		} );
+		});
 		return got;
 	};
 	const swapped = [ create( frame , "Swapped a" ) , create( frame , "Swapped b" ) ];
@@ -118,7 +118,7 @@ test( "a changed, forged or swapped answer is not believed" , async ( { owner , 
 	await saved( owner );
 	expect( [ await count( frame , "Swapped a" ) , await count( frame , "Swapped b" ) ] ).toEqual( [ 1 , 1 ] );
 	expect( await create( frame , "After that" ) ).toBe( "fine" );
-} );
+});
 
 test( "a repeated or late request is done once" , async ( { owner , host } ) => {
 	const frame = await openTest( owner );
@@ -127,7 +127,7 @@ test( "a repeated or late request is done once" , async ( { owner , host } ) => 
 		const again = await forward();
 		expect( JSON.parse( again.body ).error.code ).toBe( "connection_ended" );
 		return first;
-	} );
+	});
 	expect( await create( frame , "Repeated" ) ).toBe( "fine" );
 
 	// Held back, while the shell is told that the connection ended.
@@ -136,7 +136,7 @@ test( "a repeated or late request is done once" , async ( { owner , host } ) => 
 	expect( await create( frame , "Late" ) ).toBe( "fine" );
 	expect( JSON.parse( ( await late() ).body ).error.code ).toBe( "connection_ended" );
 	expect( [ await count( frame , "Repeated" ) , await count( frame , "Late" ) ] ).toEqual( [ 1 , 1 ] );
-} );
+});
 
 test( "a change that was done is not done again after a forged end" , async ( { owner , host } ) => {
 	const frame = await openTest( owner );
@@ -149,7 +149,7 @@ test( "a change that was done is not done again after a forged end" , async ( { 
 		await host.halt();
 		await host.launch();
 		return forgedEnd();
-	} );
+	});
 	expect( await create( frame , "Before a restart" ) ).toBe( "fine" );
 	await saved( owner );
 	expect( await count( frame , "Before a restart" ) ).toBe( 1 );
@@ -167,7 +167,7 @@ test( "a change that was done is not done again after a forged end" , async ( { 
 	await saved( owner );
 	expect( await count( frame , "Never" ) ).toBe( 1 );
 	expect( await create( frame , "Then" ) ).toBe( "fine" );
-} );
+});
 
 test( "many changes and a restart in the middle" , async ( { owner , host } ) => {
 	const frame = await openTest( owner );
@@ -181,7 +181,7 @@ test( "many changes and a restart in the middle" , async ( { owner , host } ) =>
 			await new Promise( ( resolve ) => setTimeout( resolve , 20 ) );
 		}
 		return codes;
-	} );
+	});
 	await owner.waitForTimeout( 200 );
 	await host.halt();
 	await host.launch();
@@ -191,7 +191,7 @@ test( "many changes and a restart in the middle" , async ( { owner , host } ) =>
 	const titles = await frame.evaluate( () => host.docs.list( "cards" ).then( ( docs ) => docs.map( ( doc ) => doc.data.title ).filter( ( title ) => title?.startsWith( "Many " ) ) ) );
 	expect( new Set( titles ).size ).toBe( titles.length );
 	expect( titles.length ).toBeGreaterThanOrEqual( codes.filter( ( code ) => code === "fine" ).length );
-} );
+});
 
 test( "another host is not trusted" , async ( { owner , host , browser } ) => {
 	const other = await owner.evaluate( () => Array.from( Crypt.boxPair( Crypt.random( 32 ) ).publicKey ) );
@@ -219,7 +219,7 @@ test( "another host is not trusted" , async ( { owner , host , browser } ) => {
 	paths.length = 0;
 	await openTest( owner );
 	expect( paths ).not.toContain( "/_host/key" );
-} );
+});
 
 test( "a copied cookie opens nothing" , async ( { owner , browser , host } ) => {
 	const context = await browser.newContext( { baseURL: host.address } );
@@ -234,10 +234,10 @@ test( "a copied cookie opens nothing" , async ( { owner , browser , host } ) => 
 		// Also if it says nothing about what it knows.
 		Connection.current.trusted = true;
 		return Promise.all( verbs.map( ( verb ) => Transport.ask( { verb } ).then( ( answer ) => answer.error?.code ) ) );
-	} );
+	});
 	expect( new Set( codes ) ).toEqual( new Set( [ "not_signed_in" ] ) );
 	await context.close();
-} );
+});
 
 test( "the keys of this browser cannot be read" , async ( { owner } ) => {
 	const found = await owner.evaluate( async () => {
@@ -245,14 +245,14 @@ test( "the keys of this browser cannot be read" , async ( { owner } ) => {
 		const tries = [ crypto.subtle.exportKey( "pkcs8" , signer ) , crypto.subtle.exportKey( "raw" , lock ) ];
 		const results = await Promise.allSettled( tries );
 		return [ signer.extractable , lock.extractable , sealed.length , host.length , results.map( ( { status } ) => status ) , Object.keys( localStorage ).filter( ( name ) => name !== "theme" ) ];
-	} );
+	});
 	// The colors of the last theme are the only thing that is kept in the open.
 	expect( found ).toEqual( [ false , false , 48 , 1216 , [ "rejected" , "rejected" ] , [] ] );
 	await owner.goto( "/_host/account" );
 	await owner.getByRole( "button" , { name: "Sign out" } ).click();
 	await expect( owner.getByRole( "heading" , { name: "Sign in" , exact: true } ) ).toBeVisible();
 	expect( await owner.evaluate( () => Device.read().then( ( saved ) => saved === undefined ) ) ).toBe( true );
-} );
+});
 
 test( "names of browsers" , async ( { page } ) => {
 	await page.goto( "/" );
@@ -270,4 +270,4 @@ test( "names of browsers" , async ( { page } ) => {
 	];
 	const names = await page.evaluate( ( agents ) => agents.map( ( [ agent , touches ] ) => Device.name( agent , touches ) ) , agents );
 	expect( names ).toEqual( [ "Safari on iPhone" , "Safari on Mac" , "Safari on iPad" , "Chrome on Windows" , "Edge on Windows" , "Firefox on Linux" , "Unknown browser" ] );
-} );
+});

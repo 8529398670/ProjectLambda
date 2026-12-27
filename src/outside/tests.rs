@@ -60,9 +60,9 @@ fn origin() -> u16 {
 			for stream in listener.incoming().flatten() {
 				thread::spawn( move || drop( answer( stream ) ) );
 			}
-		} );
+		});
 		port
-	} )
+	})
 }
 
 fn answer( stream: std::net::TcpStream ) -> io::Result<()> {
@@ -517,7 +517,7 @@ async fn programs_find_the_way() {
 		while let Ok( ( stream , _ ) ) = listener.accept().await {
 			tokio::spawn( Arc::clone( &outside ).serve( stream , id ) );
 		}
-	} );
+	});
 	let names = [ "HTTP_PROXY" , "HTTPS_PROXY" , "http_proxy" , "https_proxy" ];
 	let variables: HashMap<_ , _> = names.into_iter().map( |name| ( name , proxy.clone() ) ).collect();
 	let run = async |words: &[ &str ]| {

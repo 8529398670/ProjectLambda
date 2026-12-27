@@ -27,7 +27,7 @@ mod undo;
 mod write;
 
 pub( crate ) use copies::{ size_of_copies , size_of_docs };
-pub( crate ) use escrow::{ accounts_to_close , close as close_escrow , has_to_close };
+pub( crate ) use escrow::{ Moves , accounts_to_close , close as close_escrow , has_to_close , preview };
 #[ cfg( test ) ]
 pub( crate ) use fields::try_change;
 pub( crate ) use handing::{ Goes , Left , LeftIn };
@@ -260,7 +260,7 @@ impl Docs {
 				}
 				after = part.last().map( |( place , _ )| place.clone() );
 			}
-		} )
+		})
 	}
 
 	/// How much the old copies of a collection take, and those of its deleted docs, in bytes.
@@ -323,7 +323,7 @@ impl Docs {
 			actions::forget( tx , collection , None )?;
 			links::remove_boxes( tx , |one , _| one == collection )?;
 			attached::remove_of_collection( tx , collection )
-		} )?;
+		})?;
 		attached::unlink( &self.settings.data_dir , instance.id , &gone );
 		Ok( () )
 	}

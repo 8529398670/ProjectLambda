@@ -93,7 +93,7 @@ const Frame = {
 			this.leaves = resolve;
 			setTimeout( resolve , this.LEAVES , null );
 			this.tell( { event: "leave" } );
-		} );
+		});
 		this.leaves = null;
 		if ( this.element !== old ) return;
 		take( place );
@@ -176,7 +176,7 @@ const Frame = {
 		setTimeout( () => {
 			this.take();
 			work?.();
-		} );
+		});
 	},
 
 	tell( message ) {

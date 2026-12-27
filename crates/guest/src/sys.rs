@@ -31,7 +31,7 @@ pub fn connect( port: u32 ) -> io::Result<UnixStream> {
 	check( unsafe {
 		let size = size_of::<libc::sockaddr_vm>() as libc::socklen_t;
 		libc::connect( socket.as_raw_fd() , ( &raw const address ).cast() , size )
-	} )?;
+	})?;
 	Ok( socket.into() )
 }
 
@@ -48,7 +48,7 @@ pub fn bring_up_loopback() -> io::Result<()> {
 	// SAFETY: this request reads one whole ifreq, whose name ends with a 0.
 	check( unsafe {
 		libc::ioctl( socket.as_raw_fd() , libc::SIOCSIFFLAGS as _ , from_mut( &mut request ) )
-	} )?;
+	})?;
 	Ok( () )
 }
 

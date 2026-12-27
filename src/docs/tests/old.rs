@@ -284,14 +284,14 @@ fn a_sweep_that_is_stopped() {
 					let count =
 						|bucket| anyhow::Ok( tx.places( bucket , &[] , None , usize::MAX )?.len() );
 					anyhow::Ok( ( count( TO_DELETE )? , count( COPIES )? ) )
-				} )
+				})
 				.unwrap();
 			assert_eq!( left , copies );
 			seen.insert( left );
 		}
 		sweeping.join().unwrap().unwrap();
 		seen
-	} );
+	});
 	assert!( stopped.iter().all( |left| [ 0 , 30 , 130 , 230 ].contains( left ) ) , "{stopped:?}" );
 	assert_eq!( ( host.count( TO_DELETE ) , host.count( COPIES ) ) , ( 0 , 0 ) );
 	assert_eq!( host.count( DOC_BODY ) , 230 );

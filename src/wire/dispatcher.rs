@@ -89,7 +89,7 @@ impl Dispatcher {
 					.unwrap_or_else( |_| {
 						log!( "[error] {id} panic" );
 						Envelope::failed( id , Failure::host_failed() )
-					} )
+					})
 			}
 		};
 		let code = envelope.outcome.as_ref().err().map_or( "-" , Failure::logged_code );
@@ -321,5 +321,5 @@ pub( crate ) fn as_failure( id: Uuid , error: anyhow::Error ) -> Failure {
 	error.downcast().unwrap_or_else( |error| {
 		log!( "[error] {id} {error:#}" );
 		Failure::host_failed()
-	} )
+	})
 }

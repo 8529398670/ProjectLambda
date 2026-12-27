@@ -35,7 +35,7 @@ async fn serve( all: Arc<Processes> , listener: TcpListener , port: u16 , door: 
 		tokio::spawn( async move {
 			// Whoever is no lambda just sees that it is closed.
 			let _ = pass_on( &all , connection , ( from , port ) , door , &host ).await;
-		} );
+		});
 	}
 }
 
@@ -93,14 +93,14 @@ fn find( text: &str , from: u16 , to: u16 ) -> Option<u32> {
 	let is = |address: &str , port: u16| {
 		address.split_once( ':' ).is_some_and( |( address , at )| {
 			address.ends_with( HERE ) && u16::from_str_radix( at , 16 ) == Ok( port )
-		} )
+		})
 	};
 	text.lines().skip( 1 ).find_map( |line| {
 		let words: Vec<_> = line.split_whitespace().take( 8 ).collect();
 		let [ _ , own , other , state , _ , _ , _ , user ] = words[ .. ] else { return None };
 		let is_open = state == ESTABLISHED || CLOSING.contains( &state );
 		( is_open && is( own , from ) && is( other , to ) ).then( || user.parse().ok() )?
-	} )
+	})
 }
 
 #[ cfg( test ) ]

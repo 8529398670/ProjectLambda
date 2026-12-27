@@ -30,7 +30,7 @@ The host is built together with two small apps, so every part is tried in a real
 
 These are the owner’s preferences, for all code in this repo.
 
-- **Spaces inside brackets and around commas**, as in the owner’s Go and Python templates: `f( a , b )`, `rows[ 0 ]`, `{ "a": 1 }`. An empty pair stays closed: `f()`, `[]`, `{}`.
+- **Spaces inside brackets and around commas**, as in the owner’s Go and Python templates: `f( a , b )`, `rows[ 0 ]`, `{ "a": 1 }`. An empty pair stays closed: `f()`, `[]`, `{}`. So do brackets that close together at the start of a line: `});`.
 - **At the end of a line**, the comma has a space before it in Rust and Python, and none in JavaScript.
 - **In Python**, a keyword argument or default keeps a tight `=`: `f( a , key=1 )`.
 - **An indent is a tab, shown 5 wide**, in Rust, Python, JavaScript, CSS, HTML and shell scripts. YAML allows no tabs and keeps 2 spaces.

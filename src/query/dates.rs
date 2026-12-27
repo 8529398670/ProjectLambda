@@ -22,7 +22,7 @@ static SHAPE: LazyLock<Regex> = LazyLock::new( || {
 	let offset = r"(?:Z|([+-])([01][0-9]|2[0-3]):([0-5][0-9]))";
 	let pattern = format!( r"^([0-9]{{4}}-[0-9]{{2}}-[0-9]{{2}})(?:{time}{offset})?$" );
 	Regex::new( &pattern ).expect( "the pattern is good" )
-} );
+});
 
 impl Span {
 	pub fn read( name: &str ) -> Option<Self> {
@@ -32,7 +32,7 @@ impl Span {
 			"month" => Self::Month ,
 			"year" => Self::Year ,
 			_ => return None ,
-		} )
+		})
 	}
 
 	/// Names the span that a date is in. There is none if the text is not a date in the
@@ -69,6 +69,6 @@ impl Span {
 			}
 			Self::Month => format!( "{:04}-{:02}" , day.year() , day.month() ) ,
 			Self::Year => format!( "{:04}" , day.year() ) ,
-		} )
+		})
 	}
 }

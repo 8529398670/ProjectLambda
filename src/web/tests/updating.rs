@@ -43,13 +43,13 @@ fn nobody_gets_in_while_it_is_closed() {
 			let headers =
 				[ ( "Authorization" , "Bearer page-key" ) , ( "Content-Type" , "application/json" ) ];
 			super::client::send( &host , "POST" , "/_host/api" , &headers , SLOW.as_bytes() )
-		} );
+		});
 		thread::sleep( Duration::from_millis( 100 ) );
 		let started = Instant::now();
 		host.update.run( Step::Close ).unwrap();
 		assert!( started.elapsed() < Duration::from_secs( 5 ) );
 		assert_ne!( slow.join().unwrap().status , 503 );
-	} );
+	});
 
 	let page = get( &host , "/anything" , &[] );
 	assert_eq!( ( page.status , page.header( "refresh" ) ) , ( 503 , "3" ) );
@@ -146,7 +146,7 @@ fn an_update_that_damages_something_is_undone() {
 		.update( |tx| {
 			tx.put( SESSIONS , &stays , &session )?;
 			tx.put( SESSIONS , &ends , &session )
-		} )
+		})
 		.unwrap();
 	host.backups.local( Duration::ZERO ).unwrap();
 
@@ -165,7 +165,7 @@ fn an_update_that_damages_something_is_undone() {
 	let own = || {
 		once_free( || {
 			Database::open_instance( &settings.data_dir , instance , &keys.instance( instance ) )
-		} )
+		})
 		.unwrap()
 	};
 	own().update( |tx| {
@@ -173,7 +173,7 @@ fn an_update_that_damages_something_is_undone() {
 			tx.put_raw( DOC_META , &place , b"damaged" )?;
 		}
 		Ok( () )
-	} )
+	})
 	.unwrap();
 	assert!( !once_free( || try_data( &settings.data_dir , key.clone() ) ).unwrap().wrong.is_empty() );
 

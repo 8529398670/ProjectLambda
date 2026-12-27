@@ -41,7 +41,7 @@ impl Engine {
 		let result = report.image.ok_or_else( || {
 			let problem = report.problem.as_deref().unwrap_or( "no reason was given" );
 			format!( "its image is not built: {problem}{}" , last_error( &report ) )
-		} );
+		});
 		if work.wanted.is_some_and( |( id , _ )| id == lambda.id ) {
 			work.report = Some( report );
 		}
@@ -176,7 +176,7 @@ impl Engine {
 			let is_it =
 				part.id == Some( id ) && matches!( part.state , State::Failed | State::Waiting );
 			part.reason.clone().filter( |_| is_it )
-		} );
+		});
 		let nothing = || Report {
 			problem: Some( "it has no Dockerfile, so there is nothing to build".to_owned() ) ,
 			..Report::default()
@@ -269,7 +269,7 @@ impl Engine {
 		for release in releases.iter().rev() {
 			let own = release.parts.iter().find( |part| {
 				part.id == Some( id ) && part.version == live && part.state == State::Live
-			} );
+			});
 			if let Some( set ) = own.and_then( |own| own.set ) {
 				let same = release
 					.parts

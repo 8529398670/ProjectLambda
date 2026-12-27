@@ -94,7 +94,7 @@ pub fn read(
 			( "device" , device.into() ) ,
 			( "what" , line.what.into() ) ,
 			( "about" , line.about.into() ) ,
-		] ) );
+		]));
 	}
 	Ok( ( lines , next ) )
 }

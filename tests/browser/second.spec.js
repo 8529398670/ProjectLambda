@@ -85,7 +85,7 @@ test( "codes and a password of somebody" , async ( { owner , browser , host } ) 
 			await device.reload();
 			await expect( device.locator( "#home-closed" ) ).toBeVisible();
 			await expect( device.locator( "#bar-name" ) ).toHaveText( "Kim" );
-		} );
+		});
 
 		// A link of an admin asks for one too, and so an emergency code is good.
 		const given = await owner.evaluate( async () => {
@@ -93,7 +93,7 @@ test( "codes and a password of somebody" , async ( { owner , browser , host } ) 
 			const { items } = await Transport.send( "members.list" , { instance: instance.id } );
 			const made = await Transport.send( "members.make_link" , { account: items.find( ( { name } ) => name === "Kim" ).id } );
 			return SignIn.write( location.origin , made.link );
-		} );
+		});
 		await another( browser , async ( device ) => {
 			await device.goto( given );
 			await device.locator( "#sign-in-button" ).click();
@@ -101,7 +101,7 @@ test( "codes and a password of somebody" , async ( { owner , browser , host } ) 
 			await device.locator( "#code-value" ).fill( emergency[ 0 ] );
 			await device.locator( "#code-form button" ).click();
 			await expect( device.locator( "#home-closed" ) ).toBeVisible();
-		} );
+		});
 		await page.reload();
 		await expect( codes ).toContainText( "Emergency codes left: 9." );
 		await expect( page.locator( "#notices" ) ).toContainText( "Sam made a link" );
@@ -123,12 +123,12 @@ test( "codes and a password of somebody" , async ( { owner , browser , host } ) 
 			await expect( device.locator( "#home-closed" ) ).toBeVisible();
 			await device.reload();
 			await expect( device.locator( "#bar-name" ) ).toHaveText( "Kim" );
-		} );
+		});
 		await codes.locator( "input" ).fill( emergency[ 1 ] );
 		await codes.getByRole( "button" , { name: "Switch codes off" } ).click();
 		await expect( codes.getByRole( "button" , { name: "Set up codes" } ) ).toBeVisible();
-	} );
-} );
+	});
+});
 
 test( "a PIN brings somebody back through the group link" , async ( { owner , browser , host } ) => {
 	const link = await invite( owner , host , "user" , { places: 1 } );
@@ -163,8 +163,8 @@ test( "a PIN brings somebody back through the group link" , async ( { owner , br
 		await expect( page.locator( "#notices" ) ).toContainText( "Sam ended the wait" );
 		await openAccount( page , host );
 		await expect( cardOf( page , "PIN for your group link" ) ).toContainText( "Your name and this PIN" );
-	} );
-} );
+	});
+});
 
 test( "a host that asks everybody for a second step" , async ( { browser } ) => {
 	const host = await TestHost.start();
@@ -184,7 +184,7 @@ test( "a host that asks everybody for a second step" , async ( { browser } ) => 
 			await switchOn( page , page.locator( "#second-codes .card" ) );
 			await expect( page.locator( "#screen-second" ) ).toBeHidden();
 			await openAccount( page , host );
-		} );
+		});
 		// Somebody new, with a passkey that can only sign in.
 		await another( browser , async ( page ) => {
 			await fakePasskey( page , "none" );
@@ -203,17 +203,17 @@ test( "a host that asks everybody for a second step" , async ( { browser } ) => 
 			const row = page.locator( "#devices-list li" ).filter( { has: page.locator( ".bi-fingerprint" ) } );
 			for ( const name of [ "Remove" , "Press again" ] ) await row.getByRole( "button" , { name } ).click();
 			await expect( page.locator( "#screen-second" ) ).toBeVisible();
-		} );
+		});
 		await host.command( "owner-link" , "--reset-2fa" );
 		await another( browser , async ( page ) => {
 			await page.goto( await host.command( "owner-link" ) );
 			await page.locator( "#sign-in-button" ).click();
 			await expect( page.locator( "#screen-second" ) ).toBeVisible();
-		} );
+		});
 	} finally {
 		await host.stop();
 	}
-} );
+});
 
 test( "setup on such a host asks for the second step before the keys of the backups" , async ( { browser } ) => {
 	const host = await TestHost.start( { isSetUp: false , signingIn: "{second: everyone}" } );
@@ -227,12 +227,12 @@ test( "setup on such a host asks for the second step before the keys of the back
 			await switchOn( page , page.locator( "#second-codes .card" ) );
 			await confirmKeys( page , host );
 			await page.locator( "#home-empty" ).waitFor();
-		} );
+		});
 	} finally {
 		await host.stop();
 	}
-} );
+});
 
 test( "the owner without anything of it signs in as before" , async ( { page , host } ) => {
 	await signIn( page , await host.link() );
-} );
+});

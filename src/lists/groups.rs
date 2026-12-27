@@ -42,7 +42,7 @@ fn show( sight: &Sight , id: Uuid , head: &Head , list: &List ) -> Result<Json> 
 		( "due" , head.due.into() ) ,
 		( "is_admins" , head.is_admins.into() ) ,
 		( "is_own_name" , ( head.named_by == Some( sight.account ) ).into() ) ,
-	] ) )
+	]))
 }
 
 /// Who has to have named a group for its name to be enough. Anybody else could give a group a name
@@ -224,21 +224,21 @@ fn place_for(
 				( "account" , maker.into() ) ,
 				( "can" , "change".into() ) ,
 				( "manages" , true.into() ) ,
-			] ) ,
+			]) ,
 			Json::object( [ ( "group" , group.into() ) , ( "can" , can.as_str().into() ) ] ) ,
 		];
 		let secret = Json::object( [
 			( "number" , 1_u64.into() ) ,
 			( "check" , raw( KEY_SIZE ).into() ) ,
 			( "box" , raw( BOX_PUBLIC_SIZE ).into() ) ,
-		] );
+		]);
 		let text = Json::object( [
 			( "id" , id.into() ) ,
 			( "kind" , "list".into() ) ,
 			( "number" , 1_u64.into() ) ,
 			( "secret" , secret ) ,
 			( "members" , Json::List( members.into() ) ) ,
-		] )
+		])
 		.to_string();
 		let list = List::read( &text )
 			.map_err( |wrong| anyhow::anyhow!( "a list of the host: {wrong:?}" ) )?;
@@ -324,7 +324,7 @@ pub( crate ) fn due(
 				( "due" , head.due.into() ) ,
 				( "gone" , shown( gone ) ) ,
 				( "waiting" , shown( waiting ) ) ,
-			] ) );
+			]));
 		}
 	}
 	let mut lost = Vec::new();
@@ -333,7 +333,7 @@ pub( crate ) fn due(
 			let id = Uuid::from_slice( &place )?;
 			if find( tx , id )?.is_some_and( |( head , list )| {
 				head.gone.is_none() && !head.is_hosts && is_lost( &list , known )
-			} ) {
+			}) {
 				lost.push( id );
 			}
 		}
@@ -347,16 +347,16 @@ pub( crate ) fn due(
 					let can = list.what_can( Who::Account( *id ) , Timestamp::now() );
 					can == Some( if *can_change { Can::Change } else { Can::Read } )
 						&& list.is_managed_by( *id ) == *manages
-				} )
-		} );
+				})
+		});
 		if !is_right {
 			let accounts = accounts.iter().map( |( id , can_change , manages )| {
 				Json::object( [
 					( "account" , ( *id ).into() ) ,
 					( "can" , ( if *can_change { "change" } else { "read" } ).into() ) ,
 					( "manages" , ( *manages ).into() ) ,
-				] )
-			} );
+				])
+			});
 			let shown = [ ( "id" , ( *id ).into() ) , ( "accounts" , Json::List( accounts.collect() ) ) ];
 			parts.push( ( "everyone" , Json::object( shown ) ) );
 		}

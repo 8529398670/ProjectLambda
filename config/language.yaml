@@ -86,6 +86,8 @@ history:
   passed: "{count} of the changes could not go back."
 
 sharing:
+  shut_heading: The host can open this until now
+  shut: Somebody whom you add has their docs closed to the host. If you go on, the host cannot open these docs any more, and lambdas get them only from a page that names them.
   heading: Who has this
   groups: Groups
   all_groups: All groups
@@ -715,6 +717,13 @@ nothing:
   button: Go to Home
 
 account:
+  opens_heading: Who can open your docs
+  opens_none: Only you and the people you share them with. The host cannot.
+  opens_none_owner: You, the people you share them with, and the owner of this host, whose key can bring you back if you lose every way in. The host cannot.
+  opens_chosen: You and the people you share them with. The host can open those of an app only where you allowed it.
+  opens_chosen_owner: You, the people you share them with, and the owner of this host, whose key can bring you back if you lose every way in. The host can open those of an app only where you allowed it.
+  opens_all: You, the people you share them with, and the host, which can open them by itself.
+  opens_all_owner: You, the people you share them with, the host, which can open them by itself, and the owner, whose key can bring you back if you lose every way in.
   closed_heading: Open your docs on this device
   closed_body: You are signed in, but this device does not have the key to your docs. Use a passkey or the recovery key, or make a link on a device that opens them and paste it here.
   device_heading: Sign in on another device
@@ -772,6 +781,70 @@ editor:
   saved: Saved.
   line: "Line {line}: {message}"
 
+security:
+  heading: Security
+  body: How private or how convenient everything is. Your key signs it in this browser, so nobody can change it on the host.
+  for_all: For everything
+  level: Level
+  private: Private
+  private_help: Only the people a doc is shared with can open it. The host never can, and you cannot bring back somebody who loses every way in.
+  balanced: Balanced
+  balanced_help: The host opens only what an app needs it to, where somebody allowed that. You can bring back somebody who loses every way in.
+  convenient: Convenient
+  convenient_help: The host can open every doc by itself, so lambdas work with nobody there. Whoever has the disk of the host and its key can read everything.
+  follows: As above
+  follows_help: What counts for the instance, or for everything, counts here too.
+  details: Details
+  as_level: "As the level says: {value}"
+  as_above: As above
+  host_access: What the host can open
+  host_access_help: Lambdas run on the host, so they can open what it can.
+  host_access_none: Nothing
+  host_access_chosen: Only what was allowed
+  host_access_all: Everything
+  owner_recovery: Help for somebody who loses every way in
+  owner_recovery_help: With it, your key can open their docs too.
+  owner_recovery_on: You can bring them back
+  owner_recovery_off: Nobody can bring them back
+  show_recovery: What My account says
+  show_recovery_help: Whether people read there who else can open their docs.
+  show_recovery_shown: Who else can open their docs
+  show_recovery_hidden: Nothing about it
+  settled: The host can open these docs by itself, so whoever runs it can read them, although nobody can bring somebody back.
+  own: For some only
+  own_help: An instance or a person can have something else. What is picked for a person comes first.
+  add_label: Pick something else for
+  add: Choose
+  of_instances: "{name} (instance)"
+  of_people: "{name} ({instances})"
+  remove: Remove
+  gone: Somebody who is not here any more
+  changes: What would change
+  same: Nothing is different from what counts now.
+  looking: Looking at it...
+  nothing: Nothing that is there would change.
+  becomes_host_access_none: "The host can open nothing of {names}."
+  becomes_host_access_chosen: "The host can open only what was allowed by {names}."
+  becomes_host_access_all: "The host can open everything of {names}, once their browsers gave it the keys."
+  becomes_owner_recovery_on: "You can bring back {names}."
+  becomes_owner_recovery_off: "Nobody can bring back {names} if they lose every way in."
+  becomes_show_recovery_shown: "My account says who else can open the docs of {names}."
+  becomes_show_recovery_hidden: "My account says nothing about who else can open the docs of {names}."
+  closes: "{name}: {count} docs that the host can read become end-to-end, once their people agree."
+  opens: "{name}: {count} end-to-end docs can be opened by the host."
+  shuts: "{name}: {count} docs cannot be opened by the host any more."
+  lambdas: "These lambdas get such docs only from a page that names them: {names}"
+  saved: Saved. Browsers follow it the next time that they open something.
+  saved_only: Saved. The config.yaml of the host could not be changed, so it still shows the level from before.
+  older_heading: The host has an older pick
+  older: The host gave an older pick than this browser has seen, so nothing can be changed here. After you put back a backup that is to be expected. If you did not, look at the machine of the host.
+  put_back: Put back what I picked
+  not_signed: The host gave a pick that your key did not sign, so nothing is shown. Look at the machine of the host.
+  asked_heading: The config.yaml says something else
+  asked: "It says {level}. Nothing follows that until you say so here."
+  asked_yes: Use that
+  asked_no: Keep mine
+
 attention:
   heading: What needs you
   count: "Needs you: {count}"
@@ -793,6 +866,7 @@ attention:
   keys: The keys that open backups are not saved
   lambda: "{name} failed 3 times in a row"
   release: "{name} did not go live"
+  pick: The config.yaml of the host asks for another level of security
   repo: "The repo {name} cannot be used"
   restore_test_failed: The newest backup is not good
   update_failed: A new version of the host did not work, so the one before is back
@@ -890,6 +964,7 @@ activity:
   did_second_new_codes: Made new emergency codes
   did_session_new_link: Made a sign-in link
   did_session_sign_out: Signed out
+  did_security_save: Picked how private everything is
   did_settings_undo: Took back a change of the settings
   did_setup_finish: Set up the host
   did_signed_in: Signed in

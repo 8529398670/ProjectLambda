@@ -21,7 +21,7 @@ const Devices = {
 		const devices = said.map( ( device ) => {
 			const holder = this.holder( device.id );
 			return holder ? { ...device , name: holder.name , signed_in_at: holder.added , opens_docs: true , site: undefined , is_this: isOwn( holder ) } : device;
-		} );
+		});
 		// Also a device that the host does not name, because it can open docs all the same.
 		const keys = Owner.isOpen ? Owner.version.list.holders.filter( ( { id , kind } ) => kind !== "device" || !devices.some( ( device ) => device.id === id ) ) : [];
 		this.shown = devices;
@@ -54,7 +54,7 @@ const Devices = {
 			return this.row( kind === "passkey" ? "bi-fingerprint" : "bi-laptop" , name , details , this.button( "devices.remove" , async () => {
 				await Owner.renew( ( holder ) => holder.id === id );
 				await this.showAgain();
-			} ) );
+			}));
 		}
 		const button = this.newButton( "devices.replace" );
 		button.addEventListener( "click" , () => this.replaceRecovery() );
@@ -74,7 +74,7 @@ const Devices = {
 		return this.row( "bi-fingerprint" , name , details.filter( Boolean ) , this.button( "devices.remove" , async () => {
 			await Transport.send( "passkeys.remove" , { id } );
 			await this.showAgain();
-		} ) );
+		}));
 	},
 
 	row( icon , name , details , button ) {
@@ -131,7 +131,7 @@ const Devices = {
 			button.textContent = Text.get( "devices.sure" );
 			button.classList.replace( "btn-outline-secondary" , "btn-outline-danger" );
 			timer = setTimeout( reset , this.SURE );
-		} );
+		});
 	},
 
 	// end works at once. The new keys come right after it if this browser can make them,
@@ -156,13 +156,15 @@ const Devices = {
 
 	// replaceRecovery shows a new recovery key. The old one ends once the new one is
 	// saved. Whoever is not the owner may have none yet.
-	replaceRecovery() {
+	async replaceRecovery() {
 		const secret = Crypt.random( 32 );
+		// Without an answer, the screen promises no help.
+		const isHelped = Boolean( Owner.version.list.person ) && await OwnerKey.helps().catch( () => false );
 		Recovery.show( secret , async () => {
 			await Owner.replaceRecovery( secret );
 			Crypt.wipe( secret );
 			Recovery.shown = "";
 			await Shell.open();
-		} , { replaces: Owner.hasRecovery() } );
+		} , { replaces: Owner.hasRecovery() , isHelped } );
 	},
 };

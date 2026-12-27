@@ -40,8 +40,8 @@ impl Manage {
 						( "id" , id.into() ) ,
 						( "name" , name.into() ) ,
 						( "is_elsewhere" , is_elsewhere.into() ) ,
-					] )
-				} );
+					])
+				});
 			let mut collections: Vec<_> =
 				instance.collections.all().iter().map( |one| one.name.clone() ).collect();
 			collections.sort();

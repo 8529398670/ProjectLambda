@@ -68,8 +68,8 @@ impl People {
 					Json::object( [
 						( "text" , one.text.into() ) ,
 						( "signature" , one.signature.into() ) ,
-					] )
-				} );
+					])
+				});
 				let mut known = Vec::new();
 				for ( place , one ) in tx.list::<Known>(
 					KNOWN_PEOPLE ,
@@ -85,7 +85,7 @@ impl People {
 							( "number" , one.number.into() ) ,
 							( "hash" , one.hash.into() ) ,
 							( "signature" , one.signature.into() ) ,
-						] ) );
+						]));
 					}
 				}
 				items.push( Json::object( [
@@ -95,10 +95,10 @@ impl People {
 					( "keys" , Json::List( keys.collect() ) ) ,
 					( "texts" , owner::texts_of( tx , person.whose( account.person ) )? ) ,
 					( "known" , Json::List( known ) ) ,
-				] ) );
+				]));
 			}
 			Ok( Json::object( [ ( "items" , Json::List( items ) ) ] ) )
-		} )
+		})
 	}
 
 	/// Saves that one of the caller's accounts knows somebody by the first text about their key.
@@ -135,7 +135,7 @@ impl People {
 				.map_err( |_| Failure::bad_signature() )?;
 			let place = place( person , account );
 			tx.put( KNOWN_PEOPLE , &place , &Known { number , hash , signature } )
-		} )
+		})
 	}
 
 	/// Saves the text about the caller's newest key, for everybody else to follow.
@@ -147,7 +147,7 @@ impl People {
 				return Err( Failure::not_allowed( "The owner has other texts." ).into() );
 			}
 			owner::save_text( tx , signed_in.person , input )
-		} )
+		})
 	}
 }
 

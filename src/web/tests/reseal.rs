@@ -110,7 +110,7 @@ fn a_new_key_opens_everything() {
 		.view( |tx| {
 			let now: Option<Value> = tx.get( BACKUP_KEYS , b"now" )?;
 			Ok( ( tx.all::<Value>( SESSIONS )?.len() , now , tx.all::<Value>( ACTIVITY )? ) )
-		} )
+		})
 		.unwrap();
 	// The saved keys have the old secret.
 	assert_eq!( ( sessions , now ) , ( 0 , None ) );
@@ -132,8 +132,8 @@ fn it_can_end_at_every_step() {
 				}
 				left -= 1;
 				Ok( () )
-			} )
-		} );
+			})
+		});
 		if ended.is_ok() {
 			break;
 		}
@@ -171,8 +171,8 @@ fn the_swap_can_end_at_every_step() {
 				}
 				left -= usize::from( is_marked );
 				Ok( () )
-			} )
-		} );
+			})
+		});
 		once_free( || run( &settings ) ).unwrap();
 		is_good( &settings , instance );
 		assert_ne!( key_in( &settings ).to_hex().as_str() , old.to_hex().as_str() );

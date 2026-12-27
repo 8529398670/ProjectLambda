@@ -90,7 +90,7 @@ fn the_form_and_the_text_of_an_app() {
 		{ "path": [ "name" ] , "value": "Other: name" } ,
 		{ "path": [ "listed" ] , "value": false } ,
 		{ "path": [ "pages" , "/more" ] , "value": "test/pages/start" } ,
-	] );
+	]);
 	let looked =
 		owner.get( "apps.look" , &json!( { "id": id , "text": before , "changes": changes } ) );
 	assert_eq!( looked[ "problems" ] , json!( [] ) );
@@ -130,7 +130,7 @@ fn the_form_and_the_text_of_an_app() {
 		{ "path": [ "slug" ] , "value": "new-place" } ,
 		{ "path": [ "instances" ] , "value": [ "home" ] } ,
 		{ "path": [ "pages" , "/" ] , "value": "test/pages/start" } ,
-	] } );
+	]});
 	let taken = owner.get( "apps.save" , &new );
 	assert!( first_problem( &taken ).contains( "another app has the slug" ) , "{taken}" );
 	assert_eq!( owner.get( "apps.all" , &json!( {} ) )[ "items" ].as_array().unwrap().len() , 1 );
@@ -239,7 +239,7 @@ fn collections_change_and_go() {
 	input[ "base" ] = cards[ "text" ].clone();
 	input[ "changes" ] = json!( [
 		{ "path": [ "delete_after" ] , "value": "1d" } , { "path": [ "throwaway" ] , "value": true } ,
-	] );
+	]);
 	assert_eq!( owner.code( "collections.save" , &input ) , "not_sure" );
 	input[ "is_sure" ] = true.into();
 	assert_eq!( owner.get( "collections.save" , &input )[ "problems" ] , json!( [] ) );

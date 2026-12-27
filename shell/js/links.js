@@ -251,7 +251,7 @@ const Links = {
 					await Files.lookAgain( page , place );
 				}
 			}
-		} );
+		});
 	},
 
 	sealSecret( { item , copy } , id , secret ) {
@@ -339,7 +339,7 @@ const Links = {
 				console.debug( error );
 				return { id , at , by , data: null , is_broken: true };
 			}
-		} );
+		});
 		Crypt.wipe( pair.privateKey );
 		return { items: shown , next: next ?? "" };
 	},

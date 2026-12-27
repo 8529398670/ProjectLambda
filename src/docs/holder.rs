@@ -142,7 +142,7 @@ impl Holder {
 					found = Some( ( doc , meta ) );
 				}
 				Ok( () )
-			} )?;
+			})?;
 		}
 		let ( doc , meta ) = found.ok_or_else( no_doc )?;
 		Ok( Self { collection , doc , meta } )

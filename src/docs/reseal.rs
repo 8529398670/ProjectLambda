@@ -79,11 +79,11 @@ pub( crate ) fn reseal(
 				keys.copy_id( from , out , place , doc , &meta.id )?;
 				keys.rewrap( doc , &mut meta )?;
 				out.put( DOC_META , place , &meta )
-			} )?;
+			})?;
 			each::<Kept>( from , COPIES , |place , mut kept| {
 				keys.rewrap( read_place( place )?.1 , &mut kept.meta )?;
 				out.put( COPIES , place , &kept )
-			} )?;
+			})?;
 			escrow::reseal( from , out , instance , old , new )
 		} ,
 	)
@@ -143,7 +143,7 @@ pub( crate ) fn copy_some(
 				out.put( bucket , &change , &doc )?;
 				list_due( out , collection , doc , None , Some( &meta ) )?;
 				out.put( DOC_META , place , &meta )
-			} )?;
+			})?;
 			each::<Kept>( from , COPIES , |place , mut kept| {
 				let ( collection , doc ) = read_place( place )?;
 				if !chosen.has( collection , doc ) {
@@ -152,7 +152,7 @@ pub( crate ) fn copy_some(
 				lists.extend( kept.meta.list.map( |under| under.list ) );
 				keys.rewrap( doc , &mut kept.meta )?;
 				out.put( COPIES , place , &kept )
-			} )?;
+			})?;
 			lists::copy_some( from , out , &lists )?;
 			files =
 				attached::copy_some( from , out , |collection , doc| chosen.has( collection , doc ) )?;
@@ -160,7 +160,7 @@ pub( crate ) fn copy_some(
 			if let Some( app ) = chosen.app {
 				actions::keep_only( out , app , |collection| {
 					chosen.docs.contains_key( &collection )
-				} )?;
+				})?;
 			}
 			permits::recount( out )
 		} ,

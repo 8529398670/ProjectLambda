@@ -67,7 +67,7 @@ impl Hosts {
 				name == allowed.name
 			};
 			good_name && allowed.port.map_or( USUAL_PORTS.contains( &port ) , |own| own == port )
-		} )
+		})
 	}
 
 	/// Writes them as the sources of a page's policy, each with a space in front. Pages come over

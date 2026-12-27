@@ -106,7 +106,7 @@ fn try_all( settings: &str ) -> Map<String , Value> {
 			let how =
 				how.map_or_else( |error| format!( "refused: {error}" ) , |()| "worked".to_owned() );
 			( what.to_owned() , json!( how ) )
-		} )
+		})
 		.collect()
 }
 

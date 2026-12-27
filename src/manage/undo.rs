@@ -171,7 +171,7 @@ impl Manage {
 			( _ , Some( instance ) ) => Some( Subject::Collection { instance: instance.id , id } ) ,
 			( "app" , None ) => Some( Subject::App( id ) ) ,
 			( _ , None ) => Some( Subject::Repo( found.name ) ) ,
-		} ) )
+		}))
 	}
 
 	fn state( &self , subject: &Subject ) -> Result<Option<State>> {
@@ -201,7 +201,7 @@ impl Manage {
 					.transpose()?;
 				text.map( |text| State { name: name.clone() , text } )
 			}
-		} )
+		})
 	}
 
 	/// Keeps what a verb changed.
@@ -238,7 +238,7 @@ impl Manage {
 			let all = tx.all::<Change>( SETTING_CHANGES )?;
 			let last = all.last().map_or( 0 , |( place , _ )| {
 				u64::from_be_bytes( place.as_slice().try_into().unwrap_or_default() )
-			} );
+			});
 			let too_many = ( all.len() + 1 ).saturating_sub( MOST );
 			for ( at , ( place , one ) ) in all.iter().enumerate() {
 				// What was undone cannot be done again on top of something new.
@@ -248,7 +248,7 @@ impl Manage {
 				}
 			}
 			tx.put( SETTING_CHANGES , &( last + 1 ).to_be_bytes() , &change )
-		} )
+		})
 	}
 
 	/// What a verb made that had nothing to change.
@@ -322,7 +322,7 @@ impl Manage {
 				( "browser" , one.browser.as_str().into() ) ,
 				( "is_here" , ( one.browser == call.about.browser ).into() ) ,
 				( "is_undone" , one.is_undone.into() ) ,
-			] ) );
+			]));
 		}
 		Ok( Json::object( [ ( "items" , Json::List( items ) ) ] ) )
 	}
@@ -353,7 +353,7 @@ impl Manage {
 			( "name" , name.into() ) ,
 			( "browser" , change.browser.as_str().into() ) ,
 			( "is_here" , ( change.browser == call.about.browser ).into() ) ,
-		] ) )
+		]))
 	}
 
 	/// Whether something that has to come back is still in the trash.
@@ -375,7 +375,7 @@ impl Manage {
 			Subject::App( id ) | Subject::Collection { id , .. } => one.id == *id ,
 			Subject::Repo( name ) => one.kind == "repo" && one.name == *name ,
 			Subject::Import( _ ) => false ,
-		} );
+		});
 		Ok( found.map( |one| one.id ) )
 	}
 

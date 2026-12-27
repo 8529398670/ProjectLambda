@@ -141,8 +141,8 @@ fn write_all(
 			let now = Timestamp::now();
 			activity::note( tx , now , By::Machine , "new_secret_key" , "" )?;
 			alerts::leave( tx , &settings.alerts , "new_secret_key" , "" , now )
-		} )
-	} )?;
+		})
+	})?;
 	check( &to )?;
 	step( "host.db" )?;
 

@@ -74,7 +74,7 @@ pub( crate ) fn read(
 				let text = str::from_utf8( raw ).map_err( |_| "language.yaml is not UTF-8" )?;
 				texts = language::read( text ).map_err( |one| {
 					Note::new( Place::File( "language.yaml".to_owned() ) , one.line , one.message )
-				} )?;
+				})?;
 			}
 		}
 	}
@@ -86,7 +86,7 @@ pub( crate ) fn read(
 			Place::Folder ,
 			0 ,
 			"it has no config.yaml, so it reaches nothing of its own. Add one, even if it is empty" ,
-		) );
+		));
 		""
 	};
 	let ( declared , more ) = file::parse( text , defaults , kind , repo )?;

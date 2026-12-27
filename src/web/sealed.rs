@@ -181,7 +181,7 @@ impl Server {
 		let stream = is_stream.then( || match &one {
 			Some( one ) => one.stream() ,
 			None => self.stream_of_visitor( &visitor ) ,
-		} );
+		});
 		let wait = if one.is_none() { self.count_visit( &visitor ) } else { None };
 		let wait = wait.or_else( || matches!( stream , Some( Err( _ ) ) ).then_some( NO_STREAM ) );
 		let stream = stream.and_then( Result::ok );
@@ -205,7 +205,7 @@ impl Server {
 			let answer = server.connections.answer( &body , outside );
 			seat.leave();
 			answer
-		} )
+		})
 		.await
 		{
 			Ok( Answer::Sealed { body , set_cookie , held , piece , events } ) => {

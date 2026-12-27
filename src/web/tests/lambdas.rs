@@ -162,7 +162,7 @@ fn what_a_lambda_reaches() {
 		list( "boards" ) , { "verb": "docs.create" , "input": { "collection": "boards" , "data": {} } } ,
 		{ "verb": "lambdas.call" , "input": { "lambda": "lambdas/echo" } } ,
 		{ "verb": "people.me" } ,
-	] );
+	]);
 	let ( answers , context ) = page.through_lambda( &requests );
 	let codes: Vec<_> =
 		answers.iter().map( |answer| answer[ "error" ][ "code" ].as_str().unwrap_or( "" ) ).collect();
@@ -251,7 +251,7 @@ fn a_call_that_waits_for_a_page_that_ended() {
 		thread::sleep( Duration::from_millis( 300 ) );
 		page.browser.send( &page.host , HOME , "session.sign_out" , &json!( {} ) );
 		assert_eq!( error( &waiting.join().unwrap() ) , ( 401 , "key_expired".into() , "host".into() ) );
-	} );
+	});
 }
 
 #[ test ]
@@ -274,7 +274,7 @@ fn many_at_once() {
 		for answer in first.map( |one| one.join().unwrap() ) {
 			assert_eq!( error( &answer ) , ( 500 , "timed_out".into() , "lambda".into() ) );
 		}
-	} );
+	});
 	assert!( started.elapsed() < Duration::from_secs( 5 ) );
 
 	// With a turn, a deadline before the lambda's own limit counts too.
@@ -307,7 +307,7 @@ fn a_warm_lambda() {
 		thread::sleep( Duration::from_millis( 300 ) );
 		assert_ne!( told( &call( json!( {} ) ) ).0 , own );
 		assert_eq!( slow.join().unwrap() , ( own.clone() , 3 ) );
-	} );
+	});
 
 	// One that ends, or says more than its answer, gets no more calls.
 	for bad in [ json!( { "exit": 0 } ) , json!( { "exit": 3 } ) ] {
@@ -338,7 +338,7 @@ fn a_key_from_another_sandbox() {
 		page.host.dispatcher.clone() ,
 		6_000_000 ,
 		std::future::pending() ,
-	) );
+	));
 	let people = &page.host.people;
 	let member = |( name , id ): ( &String , &Uuid )| ( name.clone() , *id );
 	let ( _ , instance ) = people.instance_names().iter().map( member ).next().unwrap();
@@ -399,7 +399,7 @@ fn a_runner_that_is_killed() {
 		thread::sleep( Duration::from_secs( 2 ) );
 		std::fs::write( &now , "" ).unwrap();
 		assert_eq!( error( &running.join().unwrap() ) , ( 500 , "sandbox_ended".into() , "host".into() ) );
-	} );
+	});
 	let killed = Instant::now();
 	loop {
 		let answer = page.call( "lambdas/counter" , &json!( {} ) );

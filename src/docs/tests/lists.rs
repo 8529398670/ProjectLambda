@@ -59,7 +59,7 @@ impl Draft {
 			"id": self.id.to_string() , "kind": self.kind , "number": self.number , "previous": self.previous ,
 			"secret": { "number": self.secret , "check": text_of( &check ) , "box": text_of( &seal ) } ,
 			"members": self.members ,
-		} )
+		})
 		.to_string()
 	}
 }
@@ -107,7 +107,7 @@ impl Crew {
 		let mut input = json!( {
 			"signature": text_of( &self.keys[ &by ].sign( &Statement::list_text( &text ) ) ) ,
 			"text": text , "key_number": 2 , "keys": for_whom.iter().map( key ).collect::<Vec<_>>() ,
-		} );
+		});
 		if draft.kind == "group" {
 			let is_everyone = draft.id == crate::lists::everyone_of( self.host().instance.id );
 			input[ "name" ] = if is_everyone { "Everyone" } else { "Friends" }.into();
@@ -237,7 +237,7 @@ impl Crew {
 			"key": text_of( &key ) , "key_number": 2 , "body": text_of( &body ) ,
 			"signature": text_of( &self.keys[ &by ].sign( &statement ) ) ,
 			"note": text_of( &note ) , "note_signature": text_of( &self.keys[ &by ].sign( &noted ) ) ,
-		} );
+		});
 		if let Some( ( list , number , secret ) ) = list {
 			( input[ "list" ] , input[ "list_number" ] , input[ "secret_number" ] ) =
 				( list.to_string().into() , number.into() , secret.into() );

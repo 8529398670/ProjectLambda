@@ -131,6 +131,6 @@ pub fn new_device() -> ( Arc<SignKey> , Value ) {
 		"box": text( seal.public().as_bytes() ) ,
 		"sign": text( sign.public().as_bytes() ) ,
 		"name": "Safari on iPhone" ,
-	} );
+	});
 	( Arc::new( sign ) , told )
 }

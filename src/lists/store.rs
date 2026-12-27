@@ -162,8 +162,8 @@ pub( crate ) fn read(
 			( "signature" , one.signature.into() ) ,
 			( "by" , one.by.into() ) ,
 			( "key_number" , one.key_number.into() ) ,
-		] )
-	} );
+		])
+	});
 	let versions = Json::List( versions.collect() );
 	let mut keys = Vec::new();
 	for member in list.members.iter().filter_map( super::text::Member::who ) {
@@ -176,14 +176,14 @@ pub( crate ) fn read(
 				( "secret" , sealed.secret.into() ) ,
 				( "number" , sealed.number.into() ) ,
 				( "key" , sealed.key.into() ) ,
-			] ) );
+			]));
 		}
 	}
 	let older = tx.list::<String>( LIST_OLDER , id.as_bytes() , None , usize::MAX )?;
 	let older = older.into_iter().map( |( place , key )| {
 		let number = u64::from_be_bytes( place[ 16.. ].try_into()? );
 		Ok( Json::object( [ ( "secret" , number.into() ) , ( "key" , key.into() ) ] ) )
-	} );
+	});
 	Ok( Some( Json::object( [
 		( "id" , id.into() ) ,
 		( "name" , head.name.into() ) ,
@@ -191,7 +191,7 @@ pub( crate ) fn read(
 		( "versions" , versions ) ,
 		( "keys" , Json::List( keys ) ) ,
 		( "older" , Json::List( older.collect::<Result<_>>()? ) ) ,
-	] ) ) )
+	])))
 }
 
 /// The accounts that get to a list now, by themselves or through a group.

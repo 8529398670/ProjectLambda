@@ -483,11 +483,11 @@ async fn serve<From: Listener , Answer>(
 			let service = service_fn( move |request| {
 				let answered = answer( peer , request );
 				async move { Ok::<_ , Infallible>( answered.await ) }
-			} );
+			});
 			let connection = http.serve_connection( TokioIo::new( stream ) , service );
 			// A connection that breaks is the other side's business.
 			drop( watcher.watch( connection ).await );
-		} );
+		});
 	}
 	drop( listener );
 	if timeout( DRAIN_WAIT , connections.shutdown() ).await.is_err() {

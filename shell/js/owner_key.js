@@ -117,6 +117,12 @@ const OwnerKey = {
 		return wrap?.owner === owner.number && wrap.number === number;
 	},
 
+	// helps says whether the owner can bring this person back.
+	async helps() {
+		const found = await Owner.catchUp();
+		return this.wants( found , await this.follow( found.owner_texts , Owner.version.list.owner.hash ) );
+	},
+
 	// wants says whether the owner wants to be able to bring this person back. One secret opens
 	// everything that they have, so one instance that says no is enough.
 	async wants( { pick , person , instances } , owner ) {

@@ -24,7 +24,7 @@ test( "names and inputs that are no good" , async ( { owner } ) => {
 	} , [ id , file.id ] );
 	expect( codes ).toEqual( [ "bad_input" , "not_allowed" , "not_found" , "bad_input" , "bad_input" , "bad_input" , "bad_input" , "not_listed" , "not_allowed" , "not_allowed" , "not_allowed" ] );
 	expect( await list( frame , id ) ).toHaveLength( 1 );
-} );
+});
 
 // lie changes what the host says about files from now on.
 const lie = ( page , kind , more = {} ) => page.evaluate( ( [ kind , more ] ) => {
@@ -65,7 +65,7 @@ test( "a host that does not tell the truth about files is noticed" , async ( { o
 	for ( const [ kind , more ] of [
 		[ "byte" , {} ] , [ "missing" , {} ] , [ "swapped" , {} ] , [ "repeated" , {} ] , [ "size" , {} ] , [ "piece" , {} ],
 		[ "other" , other ] , [ "info" , other ] , [ "key" , other ] , [ "whole" , other ],
-	] ) {
+	]) {
 		frame = await openTest( owner );
 		// A right piece that the browser kept would leave nothing to lie about.
 		await owner.evaluate( async () => { for ( const pieces of await Store.kinds( "pieces " ) ) await Store.clear( pieces ); } );
@@ -85,12 +85,12 @@ test( "a host that does not tell the truth about files is noticed" , async ( { o
 		const id = Crypt.fileId( key );
 		const info = Files.sealInfo( key , id , { name: "Lie" , type: "text/plain" , size: 0 } );
 		return { id , size: 0 , info , file_key: Crypt.base64( key ) , copies: {} };
-	} );
+	});
 	frame = await openTest( owner );
 	await lie( owner , "whole" , forged );
 	expect( await code( list( frame , id ) ) ).toBe( "bad_file" );
 	expect( await code( get( frame , file.id ) ) ).toBe( "bad_file" );
-} );
+});
 
 // keysOf gives the keys that this tab has for a doc and its files, as text.
 const keysOf = ( page , id ) => page.evaluate( ( id ) => {
@@ -104,7 +104,7 @@ const opens = async ( page , file , { uuid , files } ) => {
 	const { key } = await known( page , file );
 	return page.evaluate( ( [ file , key , uuid , files ] ) => files.some( ( one ) => {
 		try { return Boolean( Crypt.open( Crypt.fromBase64( one ) , "file.key" , [ uuid , file ] , Crypt.fromBase64( key ) ) ); } catch { return false; }
-	} ) , [ file , key , uuid , files ] );
+	}) , [ file , key , uuid , files ] );
 };
 
 test( "what someone could open before opens no file that comes later" , async ( { owner } ) => {
@@ -134,7 +134,7 @@ test( "what someone could open before opens no file that comes later" , async ( 
 	for ( const [ at , text ] of [ "One" , "Two" , "Three" ].entries() ) expect( ( await get( last , files[ at ].id ) ).text ).toBe( text );
 	expect( await list( last , id ) ).toHaveLength( 3 );
 	expect( ( await last.evaluate( ( id ) => host.docs.get( "cards" , id ) , id ) ).data ).toEqual( { title: "Milk" , n: 4 } );
-} );
+});
 
 test( "a tab that missed a change opens what came after it" , async ( { owner } ) => {
 	const { frame , id } = await withDoc( owner );
@@ -150,7 +150,7 @@ test( "a tab that missed a change opens what came after it" , async ( { owner } 
 	expect( ( await get( frame , mine.id ) ).text ).toBe( "Mine" );
 	expect( ( await get( frame , file.id ) ).text ).toBe( "Later" );
 	await other.close();
-} );
+});
 
 test( "the host cannot take the keys of older files away, or give others" , async ( { owner } ) => {
 	const { frame , id } = await withDoc( owner );
@@ -171,7 +171,7 @@ test( "the host cannot take the keys of older files away, or give others" , asyn
 		} , [ kind , id ] );
 		expect( got , kind ).toBe( "bad_doc" );
 	}
-} );
+});
 
 test( "a part of a file that the browser never gives is asked for again" , async ( { owner } ) => {
 	const { frame , id } = await withDoc( owner );
@@ -188,7 +188,7 @@ test( "a part of a file that the browser never gives is asked for again" , async
 	expect( await code( put( frame , id , "Never" ) ) ).toBe( "bad_file" );
 	await stuck( 0 );
 	expect( await list( frame , id ) ).toHaveLength( 1 );
-} );
+});
 
 test( "what carries the traffic cannot change a piece" , async ( { owner , host } ) => {
 	const { frame , id } = await withDoc( owner );
@@ -214,7 +214,7 @@ test( "what carries the traffic cannot change a piece" , async ( { owner , host 
 	expect( left ).toBe( 0 );
 	host.tunnel.meddle = null;
 	expect( ( await get( frame , file.id ) ).text ).toBe( "Whole" );
-} );
+});
 
 test( "an upload goes on when the host was started again" , async ( { browser } ) => {
 	const host = await TestHost.start();
@@ -230,8 +230,8 @@ test( "an upload goes on when the host was started again" , async ( { browser } 
 			await host.launch();
 			await mendCalls( page );
 			expect( await get( frame , ( await sending ).id ) ).toMatchObject( { length: 10_000_000 } );
-		} );
+		});
 	} finally {
 		await host.stop();
 	}
-} );
+});

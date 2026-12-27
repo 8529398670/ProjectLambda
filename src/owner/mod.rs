@@ -173,7 +173,7 @@ pub fn read(
 				( "id" , id.into() ) ,
 				( "key" , found.key.into() ) ,
 				( "anchor" , found.anchor.into() ) ,
-			] );
+			]);
 			break;
 		}
 	}
@@ -186,7 +186,7 @@ pub fn read(
 			( "box" , found.seal.into() ) ,
 			( "sign" , found.sign.into() ) ,
 			( "gone" , gone.into() ) ,
-		] ) );
+		]));
 	}
 	let mut accounts = Vec::new();
 	for ( place , key ) in whose.all::<String>( tx , whose.keys() )? {
@@ -195,7 +195,7 @@ pub fn read(
 			( "id" , account.into() ) ,
 			( "number" , number.into() ) ,
 			( "key" , key.into() ) ,
-		] ) );
+		]));
 	}
 	let mut answer = vec![
 		( "device" , device.into() ) ,
@@ -230,7 +230,7 @@ fn versions_from( tx: &Tx , whose: Whose , from: Option<u64> ) -> Result<Json> {
 			versions.push( Json::object( [
 				( "text" , version.text.into() ) ,
 				( "signature" , version.signature.into() ) ,
-			] ) );
+			]));
 		}
 	}
 	Ok( Json::List( versions ) )
@@ -298,14 +298,14 @@ fn check_list( tx: &Tx , whose: Whose ) -> Result<Vec<SignPublicKey>> {
 			// An owner who started over goes on with another number.
 			list.follows( before.as_ref() , list.key_number , &version.text , &signature )?;
 			list.signer()
-		} );
+		});
 		let place = before.as_ref().map_or( 0 , |_| signers.len() ) + 1;
 		let signer = checked.map_err( |_| match whose {
 			Whose::Owner => anyhow::anyhow!( "version {place} of the owner's list is not right" ) ,
 			Whose::Person( id ) => {
 				anyhow::anyhow!( "version {place} of the list of the person {id} is not right" )
 			}
-		} )?;
+		})?;
 		signers.push( signer );
 		before = Some( version );
 	}

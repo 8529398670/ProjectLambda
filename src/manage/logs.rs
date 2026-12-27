@@ -26,14 +26,14 @@ impl Manage {
 				( "id" , id.into() ) ,
 				( "name" , name.into() ) ,
 				( "kind" , kind.as_str().into() ) ,
-			] )
-		} );
+			])
+		});
 		// Checks and builds are in the one for tests.
 		let instances = self.people().instances().into_iter().map( |instance| instance.to_json() );
 		Ok( Json::object( [
 			( "pieces" , Json::List( pieces.collect() ) ) ,
 			( "instances" , Json::List( instances.collect() ) ) ,
-		] ) )
+		]))
 	}
 
 	pub( super ) fn read_logs( &self , call: &Call , input: &Input ) -> Result<Json> {
@@ -68,7 +68,7 @@ impl Manage {
 				( "name".to_owned() , name.into() ) ,
 				( "kind".to_owned() , kind.map( |kind| kind.as_str() ).into() ) ,
 				( "instance".to_owned() , instance.map( |one| one.to_json() ).into() ) ,
-			] );
+			]);
 			let shown = Json::Object( shown );
 			call.hold( &shown , shown.texts() as u64 )?;
 			items.push( shown );

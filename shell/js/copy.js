@@ -49,7 +49,7 @@ class Copy {
 				// Another request may have been faster.
 				if ( !( this.docs.get( item.uuid )?.item.revision >= item.revision ) ) this.put( item ).isKept = true;
 			}
-		} );
+		});
 		return this.loading;
 	}
 
@@ -175,7 +175,7 @@ class Copy {
 			if ( this.isSame( item ) || this.isLate( item , asked ) ) return;
 			const isRight = item.sealed ? await this.isSigned( item , permitOf ) : takesPlain && "data" in item || item.deleted === true && ( takesPlain || wasPlain( item ) ) || takesPlain && item.expired === true;
 			if ( !isRight && !this.isLate( item , asked ) ) throw this.bad( item.id );
-		} ) );
+		}));
 		const allowed = new Map();
 		for ( const { uuid , sealed } of items ) if ( sealed?.permit ) allowed.set( uuid , ( await permitOf( sealed.permit ) )?.change.get( uuid )?.[ 0 ] ?? 0 );
 		for ( const { change , can , ...item } of items ) {
@@ -455,7 +455,7 @@ class Copy {
 				console.error( error );
 				throw this.bad( id );
 			}
-		} ) );
+		}));
 	}
 
 	// noteFields are what the signature of a note is about.
@@ -536,7 +536,7 @@ class Copy {
 				this.waiting = null;
 				this.running = this.catchUp( ask , takesPlain );
 				return this.running;
-			} );
+			});
 		}
 		return this.waiting;
 	}
@@ -594,6 +594,6 @@ class Copy {
 			if ( !written ) return;
 			this.epoch = written.epoch;
 			for ( const doc of docs ) doc.isKept = true;
-		} );
+		});
 	}
 }

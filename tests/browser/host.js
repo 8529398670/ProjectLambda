@@ -70,8 +70,8 @@ export class Tunnel {
 			// Without the host there is no answer at all.
 			tunnel.pass( request , answer ).catch( () => {
 				if ( tunnel.answersAlone && !answer.headersSent ) answer.writeHead( 502 ).end( "Bad gateway" ); else request.socket.destroy();
-			} );
-		} );
+			});
+		});
 		tunnel.address = `http://localhost:${await listen( tunnel.server )}`;
 		return tunnel;
 	}
@@ -83,7 +83,7 @@ export class Tunnel {
 		await run( "openssl" , [ "req" , "-x509" , "-newkey" , "rsa:2048" , "-nodes" , "-days" , "2" , "-subj" , "/CN=site.test" , "-keyout" , key , "-out" , cert ] );
 		this.names = createSecure( { key: await readFile( key ) , cert: await readFile( cert ) } , ( request , answer ) => {
 			this.pass( request , answer ).catch( () => request.socket.destroy() );
-		} );
+		});
 		this.sockets = new Set();
 		this.server.on( "connect" , ( request , socket , head ) => {
 			this.sockets.add( socket );
@@ -91,7 +91,7 @@ export class Tunnel {
 			socket.write( "HTTP/1.1 200 OK\r\n\r\n" );
 			if ( head.length > 0 ) socket.unshift( head );
 			this.names.emit( "connection" , socket );
-		} );
+		});
 	}
 
 	async pass( request , answer ) {
@@ -150,7 +150,7 @@ export class Tunnel {
 			const options = { host: "127.0.0.1" , port: this.port , method , path: url , headers: { ...headers , "cf-connecting-ip": visitor } };
 			const onward = sendOn( options , resolve ).on( "error" , reject );
 			if ( Buffer.isBuffer( body ) ) onward.end( body ); else body.pipe( onward );
-		} );
+		});
 	}
 
 	close() {
@@ -191,6 +191,8 @@ export class TestHost {
 		await client.signIn( await host.command( "owner-link" ) );
 		await client.setUp( "Sam" , "Home" );
 		await client.send( "keys.confirm" , { code: await host.saveKeys() } );
+		// All tests of an app can run with another level than the one that counts by itself.
+		if ( process.env.TEST_LEVEL ) await client.pick( { host: { level: process.env.TEST_LEVEL } } );
 		// Pages and lambdas are live once they are checked.
 		await host.command( "releases" , "--wait" );
 		host.client = client;
@@ -303,7 +305,7 @@ export class OtherSite {
 			answer.setHeader( "Content-Type" , "text/html" );
 			answer.setHeader( "Access-Control-Allow-Origin" , "*" );
 			answer.end( to ? `<!doctype html><h1>Other</h1><iframe src="${to}"></iframe>` : "<!doctype html><h1>Other</h1>" );
-		} );
+		});
 		site.address = `http://127.0.0.1:${await listen( site.server )}`;
 		return site;
 	}

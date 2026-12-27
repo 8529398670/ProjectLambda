@@ -36,7 +36,7 @@ fn read_wanted( input: &Input ) -> Result<Wanted , Failure> {
 			.collect() ,
 		docs ,
 		instance: optional_id( input , "instance" )? ,
-	} )
+	})
 }
 
 fn name_of( wanted: &Wanted ) -> String {
@@ -175,7 +175,7 @@ impl Manage {
 						( "piece" , piece.name.as_str().into() ) ,
 						( "path" , path.as_str().into() ) ,
 						( "size" , ( file.body.len() as u64 ).into() ) ,
-					] ) );
+					]));
 				}
 				continue;
 			};

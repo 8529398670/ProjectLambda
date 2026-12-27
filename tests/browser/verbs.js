@@ -25,11 +25,11 @@ export async function useAllVerbs( frame , mode ) {
 		const wrongBatch = await host.docs.batch( [
 			{ verb: "docs.set" , input: { collection: "cards" , id , fields: { title: "Lost" } } },
 			{ verb: "docs.set" , input: { collection: "cards" , id: id + "-none" , fields: {} } },
-		] ).catch( ( error ) => error );
+		]).catch( ( error ) => error );
 		const twice = await host.docs.batch( [
 			{ verb: "docs.add_to_number" , input: { collection: "cards" , id , field: "n" , by: 2 } },
 			{ verb: "docs.add_to_number" , input: { collection: "cards" , id , field: "n" , by: 3 } },
-		] );
+		]);
 		const found = await host.docs.query( "cards" , { where: { field: "n" , op: "is" , value: 5 } , sort: [ { field: "n" } ] , totals: { values: [ { field: "n" , give: [ "sum" ] } ] } } );
 		const paged = await host.send( "docs.list" , { collection: "cards" , limit: 1 } );
 		const next = await host.send( "docs.list" , { collection: "cards" , limit: 1 , cursor: paged.next } );
@@ -58,7 +58,7 @@ export async function useAllVerbs( frame , mode ) {
 			codes: [ gone , again , wrongType , none , wrongBatch , notListed , readOnly , notJson , notSent ].map( ( error ) => error.code ),
 			describes: described.verbs.includes( "docs.set" ),
 		};
-	} );
+	});
 	expect( docs ).toEqual( {
 		mode,
 		data: { title: "Milk" , done: true },
@@ -74,5 +74,5 @@ export async function useAllVerbs( frame , mode ) {
 		listed: true,
 		codes: [ "not_found" , "id_taken" , "bad_input" , "not_found" , "not_found" , "not_listed" , "not_allowed" , "bad_request" , "bad_request" ],
 		describes: true,
-	} );
+	});
 }

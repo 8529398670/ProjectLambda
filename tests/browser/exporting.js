@@ -122,7 +122,7 @@ export function testExports( { isReadable } ) {
 		await button( owner , "Import" ).click();
 		await expect( body( owner ) ).toContainText( "Everything is in." );
 		expect( ( await read( await openTest( owner ) , "other" ) ).title ).toBe( "The other one" );
-	} );
+	});
 
 	test( "a readable export is a zip file that comes back" , async ( { owner } , info ) => {
 		const { file: first } = await fill( owner );
@@ -170,6 +170,6 @@ export function testExports( { isReadable } ) {
 		await button( owner , "Import" ).click();
 		await body( owner ).locator( "input[type=file]" ).setInputFiles( place );
 		await expect( owner.locator( "#problem" ) ).toContainText( "This zip file cannot be read" );
-	} );
+	});
 
 }

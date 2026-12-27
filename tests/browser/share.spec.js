@@ -42,8 +42,8 @@ test( "an invite leads to a group, and an app can be for a group only" , async (
 		expect( await due() ).toBe( 0 );
 		await limit( { app } );
 		expect( await listed( await openApp( page , host ) ) ).toEqual( [] );
-	} );
-} );
+	});
+});
 
 test( "what an app may not do without asking" , async ( { owner , browser , host } ) => {
 	await together( { owner , browser , host } , "Alex" , async ( { mine , other } ) => {
@@ -65,8 +65,8 @@ test( "what an app may not do without asking" , async ( { owner , browser , host
 		const managing = [ { account: other , can: "change" , manages: true } ];
 		expect( await answering( owner , "no" , () => share( mine , "managed" , managing ) ) ).toBe( "not_allowed" );
 		expect( await answering( owner , "yes" , () => share( mine , "managed" , managing ) ) ).toEqual( [ "Alex change" , "Sam change" ] );
-	} );
-} );
+	});
+});
 
 test( "whoever a host says came with an invite is asked about" , async ( { owner , browser , host } ) => {
 	await together( { owner , browser , host } , "Alex" , async ( { mine , other } ) => {
@@ -79,8 +79,8 @@ test( "whoever a host says came with an invite is asked about" , async ( { owner
 		// A no stays one.
 		await welcome();
 		expect( await members() ).toBe( 1 );
-	} );
-} );
+	});
+});
 
 test( "lists and groups that the host made do not count" , async ( { owner , browser , host } ) => {
 	await together( { owner , browser , host } , "Alex" , async ( { mine , theirs , sam , other } ) => {
@@ -117,8 +117,8 @@ test( "lists and groups that the host made do not count" , async ( { owner , bro
 		const list = await owner.evaluate( () => Docs.ask( Page.current , "docs.get" , { collection: "cards" , id: "taken-list" } ).then( ( item ) => item.list.id ) );
 		expect( list ).not.toBe( taken );
 		expect( await read( theirs , "taken-list" ) ).toBe( "taken-list" );
-	} );
-} );
+	});
+});
 
 test( "a right that ended opens nothing that comes later" , async ( { owner , browser , host } ) => {
 	await together( { owner , browser , host } , "Alex" , async ( { mine , sam , other } ) => {
@@ -139,8 +139,8 @@ test( "a right that ended opens nothing that comes later" , async ( { owner , br
 			return sent;
 		} , [ sam , other ] );
 		expect( sent ).toEqual( [ [ "me" ] , [ "other" ] ] );
-	} );
-} );
+	});
+});
 
 test( "no secret goes to somebody whom nobody has checked" , async ( { owner , browser , host } ) => {
 	await together( { owner , browser , host } , "Alex" , async ( { mine , other } ) => {
@@ -175,5 +175,5 @@ test( "no secret goes to somebody whom nobody has checked" , async ( { owner , b
 		expect( state ).toBe( "new" );
 		await owner.evaluate( () => Sharing.declined.clear() );
 		expect( await answering( owner , "yes" , renew ) ).toBe( "" );
-	} );
-} );
+	});
+});

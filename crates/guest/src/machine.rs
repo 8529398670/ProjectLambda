@@ -215,7 +215,7 @@ impl Group {
 			events: File::open( format!( "{folder}/memory.events" ) )? ,
 			pressure ,
 			was_stuck: AtomicBool::new( false ) ,
-		} )
+		})
 	}
 
 	pub fn enter( &self ) -> io::Result<()> {

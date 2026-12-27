@@ -53,7 +53,7 @@ const Shell = {
 				event.preventDefault();
 				event.returnValue = "";
 			}
-		} );
+		});
 		document.addEventListener( "click" , ( event ) => this.follow( event ) );
 		await this.open();
 	},
@@ -187,6 +187,7 @@ const Shell = {
 			// Devices can be ended even if this one cannot open docs.
 			try {
 				await Owner.open();
+				if ( Owner.isOpen && !isLate() ) await Account.showOpens().catch( ( error ) => console.error( error ) );
 				if ( !isLate() ) Account.showOwner();
 			} finally {
 				if ( !isLate() ) await Devices.show();
@@ -305,4 +306,4 @@ Shell.start().catch( ( error ) => {
 	const box = document.getElementById( "problem" );
 	box.textContent = "The host cannot be reached. Load the page again.";
 	box.hidden = false;
-} );
+});

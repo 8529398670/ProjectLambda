@@ -46,6 +46,15 @@ main p {
 	color: inherit;
 	text-align: start;
 	overflow-wrap: anywhere;
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 0.5rem;
+	width: 100%;
+}
+
+.row-title {
+	min-width: 0;
 }
 
 .row-button + .row-button {
@@ -61,8 +70,26 @@ main p {
 	outline-offset: -2px;
 }
 
+#note-bar {
+	align-self: stretch;
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 0.5rem;
+}
+
 #note-back {
 	margin-inline-start: -0.75rem;
+}
+
+#note-share {
+	margin-inline-start: auto;
+}
+
+#note-read-only {
+	align-self: stretch;
+	margin: 0;
+	color: var(--host-text);
 }
 
 #note-fields {

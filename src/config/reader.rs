@@ -37,7 +37,7 @@ impl Reader {
 				self.add( Problem {
 					line ,
 					message: format!( "{name} must have keys and values under it" ) ,
-				} );
+				});
 				&[]
 			}
 		};
@@ -111,7 +111,7 @@ impl<'a> Section<'a> {
 			self.reader.warnings.borrow_mut().push( Problem {
 				line: entry.line ,
 				message: format!( "{name} is not a setting of this host, so it is ignored" ) ,
-			} );
+			});
 		}
 	}
 
@@ -203,7 +203,7 @@ impl<'a> Section<'a> {
 		let texts = list.iter().map( |item| match &item.value {
 			Value::Text( text ) => Some( ( text.clone() , item.line ) ) ,
 			_ => None ,
-		} );
+		});
 		let texts: Option<_> = texts.collect();
 		if texts.is_none() {
 			self.wrong( key , "must be a list of single values" );

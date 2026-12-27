@@ -135,7 +135,7 @@ impl Lambdas {
 		let written = input.text( "lambda" )?;
 		let name = full_name( written , PieceKind::Lambda , Some( &reach.repo ) ).ok_or_else( || {
 			Failure::bad_input( "lambda" , "lambda must be a name such as lambdas/add-card." )
-		} )?;
+		})?;
 		if !reach.lambdas.contains( &name ) {
 			return Err( Failure::not_listed( written ).into() );
 		}
@@ -351,7 +351,7 @@ impl Lambdas {
 			NoSandbox::TooDeep => Failure::too_deep( self.sandboxes.depth() ).into() ,
 			NoSandbox::ChainTooLarge => Failure::no_room_for_nested().into() ,
 			NoSandbox::Stopped => Failure::host_failed().into() ,
-		} )?;
+		})?;
 		// The device can have been removed in between.
 		drop( reach.ending.hold().ok_or_else( Failure::key_expired )? );
 
@@ -395,7 +395,7 @@ impl Lambdas {
 				stderr.add( bytes );
 			}
 			lines.add( bytes );
-		} );
+		});
 		drop( ( key , telling ) );
 		instance.locks.release_all( &ending );
 		drop( lines );
@@ -419,7 +419,7 @@ impl Lambdas {
 			}
 			let failure = if asked.is_keyed { wrong.failure.hide_code() } else { wrong.failure };
 			( failure , wrong.held )
-		} );
+		});
 		let ( result , held ) = match read {
 			Ok( ( result , held ) ) => ( Ok( result ) , Some( held ) ) ,
 			Err( ( failure , held ) ) => ( Err( failure ) , held ) ,
@@ -442,7 +442,7 @@ impl Lambdas {
 				log!( "[outside] {id} {}" , instance.secrets.hide( text ) );
 				logs.host_says( &instance , &lambda , id , text );
 			}
-		} )
+		})
 	}
 
 	/// Finds out which end-to-end docs the lambda can open. A page sends their keys, and a

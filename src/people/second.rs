@@ -178,7 +178,7 @@ impl People {
 			account.person == person
 				&& Role::read( &account.role ) >= Role::Admin
 				&& !account.is_over( &found.time_zone , now )
-		} ) )
+		}))
 	}
 
 	/// Whether they have to and have none.
@@ -236,7 +236,7 @@ impl People {
 			let taken = second.take( code , ( self.now )() , limits );
 			second.write( tx , person )?;
 			Ok( taken )
-		} )?;
+		})?;
 		Ok( taken? )
 	}
 
@@ -250,8 +250,8 @@ impl People {
 				Json::object( [
 					( "since" , second.since.into() ) ,
 					( "left" , ( second.emergency.len() as u64 ).into() ) ,
-				] )
-			} );
+				])
+			});
 			let wait = second.waits( ( self.now )() ).or( locked );
 			let mut shown = vec![
 				( "codes" , codes.into() ) ,
@@ -265,7 +265,7 @@ impl People {
 			];
 			shown.extend( self.show_passwords( tx , from )? );
 			Ok( Json::object( shown ) )
-		} )
+		})
 	}
 
 	/// Whoever has codes needs one to change that. A browser that somebody left open is not enough.
@@ -292,7 +292,7 @@ impl People {
 			}
 			second.write( tx , from.person )?;
 			Ok( answer )
-		} )
+		})
 	}
 
 	/// Makes a secret for an app. It counts once a code of the app has shown that it arrived.
@@ -304,7 +304,7 @@ impl People {
 			let shown = secret.to_base32();
 			second.pending = Some( secret );
 			Ok( Json::object( [ ( "secret" , shown.into() ) ] ) )
-		} )
+		})
 	}
 
 	/// Switches codes on, with the first code of the app. It gives the emergency codes.
@@ -318,7 +318,7 @@ impl People {
 			( second.secret , second.last , second.since ) = ( Some( secret ) , Some( step ) , Some( now ) );
 			second.unlock();
 			Ok( Json::object( [ ( "codes" , second.renew() ) ] ) )
-		} )
+		})
 	}
 
 	/// Makes new emergency codes. The ones from before end.
@@ -330,7 +330,7 @@ impl People {
 				return Err( Failure::not_possible( "Your codes are not on." ) );
 			}
 			Ok( Json::object( [ ( "codes" , second.renew() ) ] ) )
-		} )
+		})
 	}
 
 	/// Switches codes off.
@@ -343,7 +343,7 @@ impl People {
 				..Second::default()
 			};
 			Ok( Json::Null )
-		} )
+		})
 	}
 
 	/// What an admin sees of it, who can also help with it.
@@ -355,7 +355,7 @@ impl People {
 			( "codes" , second.has_codes().into() ) ,
 			( "passkeys" , ( passkeys_of( tx , person )?.len() as u64 ).into() ) ,
 			( "is_locked" , is_locked.into() ) ,
-		] ) )
+		]))
 	}
 
 	/// Takes somebody's codes away, so that they can set them up again. They are told who did it.
@@ -366,7 +366,7 @@ impl People {
 			let person = self.member_to_help( tx , from.person , input )?;
 			reset( tx , person )?;
 			self.tell_help( tx , person , from.person , "reset" )
-		} )
+		})
 	}
 
 	/// Ends the wait after too many wrong codes, passwords or PINs of somebody.
@@ -380,7 +380,7 @@ impl People {
 			second.write( tx , person )?;
 			self.tell_help( tx , person , from.person , "unlock" )?;
 			Ok( person )
-		} )?;
+		})?;
 		self.end_tries( person )
 	}
 
@@ -394,7 +394,7 @@ impl People {
 			let Some( ( owner , _ ) ) = super::find_owner( tx )? else { return Ok( None ) };
 			reset( tx , owner )?;
 			Ok( Some( owner ) )
-		} )?;
+		})?;
 		owner.map_or( Ok( () ) , |owner| self.end_tries( owner ) )
 	}
 }

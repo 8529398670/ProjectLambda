@@ -62,9 +62,9 @@ const Store = {
 					// It is from an earlier session, and nobody can open it.
 					if ( !old ) records.delete( this.all( collection ) );
 					for ( const [ place , value ] of sealed ) records.put( value , place );
-				} );
+				});
 				return { epoch: next.epoch };
-			} );
+			});
 		} catch ( error ) {
 			this.tell( error );
 			return false;
@@ -96,7 +96,7 @@ const Store = {
 				if ( !lock ) return;
 				const sealed = await Promise.all( values.map( async ( [ id , value ] ) => [ [ kind , id ] , await this.seal( lock , [ kind , id ] , value ) ] ) );
 				await this.change( ( records ) => { for ( const [ place , value ] of sealed ) records.put( value , place ); } );
-			} );
+			});
 		} catch ( error ) {
 			this.tell( error );
 		}
@@ -150,7 +150,7 @@ const Store = {
 				sizes.set( at.key[ 0 ] , ( sizes.get( at.key[ 0 ] ) ?? 0 ) + at.value.length );
 				at.continue();
 			};
-		} );
+		});
 		return sizes;
 	},
 
@@ -231,14 +231,14 @@ const Store = {
 			opening.onupgradeneeded = () => opening.result.createObjectStore( "records" );
 			opening.onsuccess = () => resolve( opening.result );
 			opening.onerror = () => reject( opening.error );
-		} );
+		});
 		try {
 			await new Promise( ( resolve , reject ) => {
 				const change = database.transaction( "records" , "readwrite" );
 				change.oncomplete = resolve;
 				change.onabort = () => reject( change.error );
 				work( change.objectStore( "records" ) );
-			} );
+			});
 		} finally {
 			database.close();
 		}

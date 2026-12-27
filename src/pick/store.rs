@@ -28,7 +28,7 @@ impl Signed {
 		Json::object( [
 			( "text" , self.text.as_str().into() ) ,
 			( "signature" , self.signature.as_str().into() ) ,
-		] )
+		])
 	}
 }
 
@@ -104,7 +104,7 @@ pub( crate ) fn check_all( tx: &Tx , owners: &[ SignPublicKey ] ) -> Result<()> 
 			let signature = URL_SAFE_NO_PAD.decode( &signed.signature ).unwrap_or_default();
 			pick.follows( old ).is_ok()
 				&& owners.iter().any( |key| key.check( &statement , &signature ).is_ok() )
-		} );
+		});
 		ensure!( is_right.is_some() , "version {place} of the overall pick is not right" );
 		before = is_right.map( |pick| ( pick , signed.text ) );
 	}

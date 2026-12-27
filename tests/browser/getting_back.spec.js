@@ -17,14 +17,14 @@ const named = base.extend( {
 	ignoreHTTPSErrors: true,
 	proxy: async ( { named } , use ) => use( { server: named.tunnel.address } ),
 	baseURL: MAIN,
-} );
+});
 const alone = base.extend( {
 	alone: async ( {} , use ) => {
 		const host = await TestHost.start();
 		await use( host );
 		await host.stop();
 	},
-} );
+});
 
 const save = ( frame , id , title ) => frame.evaluate( ( [ id , title ] ) => host.docs.create( "cards" , { title } , { id } ).then( () => "saved" , ( { code } ) => code ) , [ id , title ] );
 const read = ( frame , id ) => frame.evaluate( ( id ) => host.docs.get( "cards" , id ).then( ( doc ) => doc?.data.title ?? null , ( { code } ) => code ) , id );
@@ -71,12 +71,12 @@ alone( "an owner without any way in starts over, and can go back" , async ( { pa
 		await device.goto( `${address}/_host/trash` );
 		await body( device ).locator( "select" ).selectOption( { label: "Test" } );
 		await expect( device.locator( "#problem" ) ).toBeHidden();
-	} );
+	});
 	await another( browser , async ( device ) => {
 		await device.goto( `${address}/` );
 		await typeRecovery( device , recovery );
 		await expect( device.locator( "#problem" ) ).toContainText( "does not know" );
-	} );
+	});
 
 	// The old key turned up.
 	expect( await alone.command( "start-over" , "--back" ) ).toContain( "older recovery key" );
@@ -92,7 +92,7 @@ alone( "an owner without any way in starts over, and can go back" , async ( { pa
 	await page.goto( `${address}/test` );
 	frame = await frameOf( page );
 	expect( [ await read( frame , "milk" ) , await read( frame , "eggs" ) ] ).toEqual( [ "not_found" , "Eggs" ] );
-} );
+});
 
 named( "after another secret.key a link says which host is right" , async ( { page , browser , named } ) => {
 	await signIn( page , await named.link() );
@@ -119,7 +119,7 @@ named( "after another secret.key a link says which host is right" , async ( { pa
 		await device.goto( `${MAIN}/` );
 		await typeRecovery( device , recovery );
 		await expect( device.locator( "#problem" ) ).toContainText( "sign in with a link" );
-	} );
+	});
 
 	const link = await named.command( "owner-link" );
 	expect( link ).toContain( fingerprint );
@@ -141,8 +141,8 @@ named( "after another secret.key a link says which host is right" , async ( { pa
 		await typeRecovery( device , recovery );
 		await device.locator( ".shell-app" ).first().waitFor();
 		await isOpen( device );
-	} );
-} );
+	});
+});
 
 alone( "the owner sees what happened, and puts off what can wait" , async ( { page , alone } ) => {
 	await signIn( page , await alone.link() );
@@ -171,7 +171,7 @@ alone( "the owner sees what happened, and puts off what can wait" , async ( { pa
 	expect( await alone.command( "owner-link" , "--sign-out" ) ).toContain( "#link=" );
 	await page.goto( `${alone.address}/` );
 	await page.locator( "#screen-signed-out" ).waitFor();
-} );
+});
 
 // answering is a small site that says what a test wants.
 async function answering( say ) {
@@ -180,7 +180,7 @@ async function answering( say ) {
 		for await ( const part of request ) got += part;
 		const [ status , text ] = say( request.url , got );
 		answer.writeHead( status ).end( text );
-	} );
+	});
 	await new Promise( ( resolve ) => server.listen( 0 , "127.0.0.1" , resolve ) );
 	return { address: `http://127.0.0.1:${server.address().port}` , close: () => { server.closeAllConnections(); server.close(); } };
 }
@@ -191,7 +191,7 @@ alone( "messages arrive, and another machine tells when the host is down" , asyn
 	const phone = await answering( ( _ , text ) => {
 		if ( takes ) got.push( Object.fromEntries( new URLSearchParams( text ) ) );
 		return [ takes ? 200 : 500 , "" ];
-	} );
+	});
 	const file = path.join( alone.folder , "config/config.yaml" );
 	const settings = await readFile( file , "utf8" );
 	await alone.halt();
@@ -238,4 +238,4 @@ alone( "messages arrive, and another machine tells when the host is down" , asyn
 	expect( await heard( [ 200 , "ok" ] ) ).toEqual( [] );
 	expect( await heard( [ 200 , "ok" ] ) ).toEqual( down );
 	phone.close();
-} );
+});

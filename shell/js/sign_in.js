@@ -11,7 +11,7 @@ const SignIn = {
 			box.addEventListener( "change" , () => {
 				Device.wantsShared = box.checked;
 				for ( const one of boxes ) one.checked = box.checked;
-			} );
+			});
 		}
 		document.getElementById( "paste-form" ).addEventListener( "submit" , ( event ) => {
 			event.preventDefault();
@@ -24,15 +24,15 @@ const SignIn = {
 				if ( found.recovery !== undefined ) return this.useRecovery( found.recovery );
 				await this.look( found );
 				field.value = "";
-			} );
-		} );
+			});
+		});
 		document.getElementById( "sign-in-button" ).addEventListener( "click" , ( event ) => Screen.busy( event.target , () => this.use() ) );
 		const passkey = document.getElementById( "sign-in-passkey" );
 		passkey.addEventListener( "click" , () => Screen.busy( passkey , () => this.usePasskey() ) );
 		document.getElementById( "password-form" ).addEventListener( "submit" , ( event ) => {
 			event.preventDefault();
 			Screen.busy( event.target.querySelector( "button" ) , () => this.usePassword() );
-		} );
+		});
 	},
 
 	// showWays puts the ways to get in somewhere: on the screen of someone signed out,
@@ -164,9 +164,9 @@ const SignIn = {
 			const keys = await Owner.believe( () => {
 				const opened = Crypt.open( Crypt.fromBase64( key ) , "app.link" , [ id , used.app ] , Crypt.fromBase64( used.app_keys ) );
 				return JSON.parse( new TextDecoder().decode( opened ) );
-			} );
+			});
 			await AppKeys.save( used , keys );
-		} );
+		});
 	},
 
 	async usePasskey() {

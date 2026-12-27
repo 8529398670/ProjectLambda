@@ -133,7 +133,7 @@ impl Apps {
 				link.push( ( "keys" , keys_for( tx , id )? ) );
 			}
 			anyhow::Ok( () )
-		} )?;
+		})?;
 		Ok( Json::object( [
 			(
 				"app" ,
@@ -142,7 +142,7 @@ impl Apps {
 					( "name" , app.name.as_str().into() ) ,
 					( "slug" , app.slug.as_str().into() ) ,
 					( "icon" , app.icon.clone().into() ) ,
-				] ) ,
+				]) ,
 			) ,
 			( "instance" , Json::object( [ ( "id" , instance.id.into() ) , ( "name" , "".into() ) ] ) ) ,
 			( "base" , base.into() ) ,
@@ -161,7 +161,7 @@ impl Apps {
 			( "repo" , "".into() ) ,
 			( "lambdas" , Json::List( Vec::new() ) ) ,
 			( "link" , Json::object( link ) ) ,
-		] ) )
+		]))
 	}
 
 	/// The same as for a session, for the files of a page that a link opened.

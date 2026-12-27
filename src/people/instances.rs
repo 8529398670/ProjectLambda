@@ -137,7 +137,7 @@ impl Instance {
 			follows: RwLock::default() ,
 			offline: WhileAway::default() ,
 			is_test: false ,
-		} )
+		})
 	}
 
 	/// How every caller sees it.
@@ -146,7 +146,7 @@ impl Instance {
 			( "id" , self.id.into() ) ,
 			( "name" , self.name().into() ) ,
 			( "short_name" , self.short_name().into() ) ,
-		] )
+		])
 	}
 }
 
@@ -205,7 +205,7 @@ impl WhileAway {
 			( "max_size" , self.max_size.into() ) ,
 			// In seconds.
 			( "keep_for" , self.keep_for.as_secs().into() ) ,
-		] )
+		])
 	}
 }
 
@@ -323,7 +323,7 @@ impl People {
 			.map_err( anyhow::Error::from )
 			.and_then( |text| {
 				Ok( ( read_names( &text )? , Secrets::read( &text )? , read_settings( &text )? ) )
-			} )
+			})
 			.with_context( || path.display().to_string() )?;
 		// With one app and one instance, the owner has one file.
 		if let Some( pack ) = &self.settings.pack {
@@ -350,7 +350,7 @@ impl People {
 			follows: RwLock::default() ,
 			offline ,
 			is_test: false ,
-		} )
+		})
 	}
 
 	/// Makes the folder and the database of a new instance. Nobody is in it, and
@@ -447,11 +447,11 @@ impl People {
 			record.former.retain( |one| *one != record.short_name );
 			tx.put( INSTANCES , place , &record )?;
 			Ok( record )
-		} )?;
+		})?;
 		instance.rename( |names| {
 			name.clone_into( &mut names.name );
 			( names.short_name , names.former ) = ( new.short_name , new.former );
-		} );
+		});
 		Ok( () )
 	}
 
@@ -484,7 +484,7 @@ impl People {
 			let place = instance.id.as_bytes();
 			let record: Record = tx.get( INSTANCES , place )?.context( "an instance is gone" )?;
 			tx.put( INSTANCES , place , &Record { removed , ..record } )
-		} )?;
+		})?;
 		instance.rename( |names| names.removed = removed );
 		Ok( () )
 	}
@@ -514,7 +514,7 @@ impl People {
 			purge_gone( tx , id )?;
 			purge_rights( tx , id )?;
 			tx.delete( INSTANCES , id.as_bytes() )
-		} )?;
+		})?;
 		self.instances.write().expect( "nothing panics with this lock" ).remove( &id );
 		self.remove_instance( id );
 		Ok( () )
@@ -556,7 +556,7 @@ impl People {
 			tx.put( INSTANCES , id.as_bytes() , &record )?;
 			tx.put( PEOPLE , person.as_bytes() , &user )?;
 			tx.put( ACCOUNTS , account.as_bytes() , &own )
-		} )?;
+		})?;
 		self.add_instance( made );
 		Ok( ( self.instance( id ).context( "it was just made" )? , account ) )
 	}
@@ -589,7 +589,7 @@ impl People {
 			"number": number ,
 			"box": text( seal.as_bytes() ) ,
 			"sign": text( sign.as_bytes() ) ,
-		} );
+		});
 		let public = super::SignedText { text: public.to_string() , signature: String::new() };
 		let account = Account {
 			public: Some( public ) ,
@@ -673,7 +673,7 @@ fn read_names( text: &str ) -> Result<( String , String )> {
 		entries.iter().find( |entry| entry.key == key ).and_then( |entry| match &entry.node.value {
 			Value::Text( text ) => Some( text.as_str() ) ,
 			_ => None ,
-		} )
+		})
 	};
 	let name = find( "name" ).and_then( names::clean ).context( "name must be a name" )?;
 	let short_name = match find( "short_name" ) {

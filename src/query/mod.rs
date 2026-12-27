@@ -215,7 +215,7 @@ impl Query {
 			( Some( one ) , Some( other ) ) if sort.descending => other.compare( one ) ,
 			( Some( one ) , Some( other ) ) => one.compare( other ) ,
 			( one , other ) => one.is_none().cmp( &other.is_none() ) ,
-		} );
+		});
 		orders.find( |order| order.is_ne() ).unwrap_or_else( || one.doc.cmp( &other.doc ) )
 	}
 }
@@ -321,7 +321,7 @@ fn read_sort( input: &Input ) -> Result<Vec<Sort> , Failure> {
 			field: path( one , FROM )?.0 ,
 			descending ,
 			if_missing: one.get( "if_missing" ).map( Ranked::new ).map( Arc::new ) ,
-		} )
+		})
 	};
 	let mut sorts: Vec<Sort> = list.iter().map( read ).collect::<Result<_ , _>>()?;
 	// A field that is there again says nothing new, and would make the cursor longer.

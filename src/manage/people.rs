@@ -34,7 +34,7 @@ impl Manage {
 				( "name" , name.into() ) ,
 				( "opened_at" , opened.get( &app ).copied().into() ) ,
 				( "may_open" , self.people().may_open( &member , app )?.into() ) ,
-			] ) );
+			]));
 		}
 		shown.insert( "apps".to_owned() , Json::List( apps ) );
 		shown.insert( "use".to_owned() , self.people().show_use( &instance , account )? );
@@ -84,7 +84,7 @@ impl Manage {
 				( "docs" , sum( |one| one.docs ).into() ) ,
 				( "sealed" , sum( |one| one.sealed ).into() ) ,
 				( "apps" , self.by_app( &instance , &left ) ) ,
-			] ) );
+			]));
 		}
 		Ok( Json::object( [ ( "items" , Json::List( items ) ) ] ) )
 	}
@@ -149,7 +149,7 @@ impl Manage {
 			( "items" , Json::List( items ) ) ,
 			// Also those that an invite can lead to.
 			( "groups" , Json::List( groups.collect() ) ) ,
-		] ) )
+		]))
 	}
 
 	pub( super ) fn save_app_rights( &self , call: &Call , input: &Input ) -> Result<Json> {
@@ -176,7 +176,7 @@ impl Manage {
 					( "reason" , about ) ,
 					( "account" , account.into() ) ,
 					( "instance" , instance.to_json() ) ,
-				] ) );
+				]));
 			};
 			for ( account , name , day , is_over ) in self.people().ending_in( id )? {
 				let kind = if is_over { "place_ended" } else { "place_ends" };
@@ -210,7 +210,7 @@ impl Manage {
 			( "is_owner" , self.people().is_owner( call.signed_in()?.person )?.into() ) ,
 			( "helped" , helped ) ,
 			( "ending" , ending ) ,
-		] ) )
+		]))
 	}
 
 	pub( super ) fn managed_instance(

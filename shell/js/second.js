@@ -8,7 +8,7 @@ const Second = {
 		document.getElementById( "code-form" ).addEventListener( "submit" , ( event ) => {
 			event.preventDefault();
 			Screen.busy( event.target.querySelector( "button" ) , () => this.press() );
-		} );
+		});
 		const passkey = document.getElementById( "code-passkey" );
 		passkey.addEventListener( "click" , () => Screen.busy( passkey , () => SignIn.usePasskey() ) );
 		document.getElementById( "code-back" ).addEventListener( "click" , () => this.leave() );
@@ -131,7 +131,7 @@ const Second = {
 			this.form( row , "second.finish" , async () => {
 				const { codes } = await Transport.send( "second.finish" , { code: field.value } );
 				this.showEmergency( inside , codes , again );
-			} ),
+			}),
 		);
 	},
 
@@ -148,7 +148,7 @@ const Second = {
 		form.addEventListener( "submit" , ( event ) => {
 			event.preventDefault();
 			Screen.busy( button , work );
-		} );
+		});
 		return form;
 	},
 
@@ -169,7 +169,7 @@ const Second = {
 		const form = this.form( row , "second.new_codes" , async () => {
 			const { codes } = await Transport.send( "second.new_codes" , { code: field.value } );
 			this.showEmergency( inside , codes , again );
-		} );
+		});
 		form.querySelector( "button" ).className = "btn btn-outline-secondary";
 		form.append( " " , Build.button( Text.get( "second.end" ) , async () => {
 			if ( !field.reportValidity() ) return;
@@ -188,11 +188,11 @@ const Second = {
 			passwords && this.form( Build.make( "div" , "" , Build.field( Text.get( "password.name" ) , name ) , Build.field( Text.get( "password.new" ) , secret , Text.get( "password.help" ) ) ) , "editor.save" , async () => {
 				await Transport.send( "passwords.set" , { name: name.value , password: secret.value } );
 				await again();
-			} ),
+			}),
 			password && Build.buttons( Devices.button( "password.remove" , async () => {
 				await Transport.send( "passwords.remove" );
 				await again();
-			} ) ),
+			})),
 		);
 	},
 
@@ -207,11 +207,11 @@ const Second = {
 			can_have_pin && this.form( Build.field( Text.get( "pin.new" ) , field , Text.get( "pin.help" ) ) , "editor.save" , async () => {
 				await Transport.send( "pins.set" , { pin: field.value } );
 				await again();
-			} ),
+			}),
 			pin && Build.buttons( Devices.button( "pin.remove" , async () => {
 				await Transport.send( "pins.remove" );
 				await again();
-			} ) ),
+			})),
 		);
 	},
 
@@ -224,7 +224,7 @@ const Second = {
 				await Transport.send( verb , { account: id } );
 				draw( ( await Transport.send( "members.look" , { account: id } ) ).second );
 				Manage.tell( Text.get( said ) );
-			} );
+			});
 			place.replaceChildren(
 				...lines.filter( Boolean ).map( ( line ) => Build.line( line , "" ) ),
 				Build.buttons( ( codes || passkeys > 0 ) && button( "person.reset_second" , "members.reset_second" , "person.was_reset" ) , is_locked && button( "person.unlock" , "members.unlock" , "person.was_unlocked" ) ),

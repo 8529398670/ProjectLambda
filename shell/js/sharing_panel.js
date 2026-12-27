@@ -91,7 +91,7 @@ const SharingPanel = {
 			off.setAttribute( "aria-label" , Text.get( "sharing.remove_one" , { name } ) );
 			row.append( Build.make( "div" , "shell-row-buttons" , select , off ) );
 			return row;
-		} );
+		});
 		return Build.rows( rows , "" );
 	},
 
@@ -148,7 +148,7 @@ const SharingPanel = {
 		const give = this.button( Text.get( "sharing.give" ) , async () => {
 			await Sharing.give( page , collection , id , { account: to.value , keep } , { action_id: Transport.newId() } , true );
 			return keep ? "" : "close";
-		} );
+		});
 		return Build.more( Text.get( "sharing.give_heading" ) , Build.field( Text.get( "sharing.give_to" ) , to ) , Build.check( Text.get( "sharing.keep" ) , true , ( isOn ) => { keep = isOn; } ) , Build.buttons( give ) );
 	},
 
@@ -161,7 +161,7 @@ const SharingPanel = {
 			stop.setAttribute( "aria-label" , Text.get( "links.stop_one" , { name } ) );
 			row.append( Build.make( "div" , "shell-row-buttons" , stop ) );
 			return row;
-		} );
+		});
 		const parts = [ Build.make( "h3" , "h6 mt-4" , Text.get( "links.heading" ) ) , Build.line( Text.get( "links.help" ) ) , rows.length > 0 && Build.rows( rows , "" ) ];
 		if ( address ) {
 			const shown = Build.input( address );
@@ -230,7 +230,7 @@ const SharingPanel = {
 				this.button( Text.get( "sharing.delete" ) , async () => {
 					if ( await Ask.show( group.name , Text.get( "sharing.delete_question" ) , Text.get( "sharing.delete" ) , Text.get( "ask.no" ) ) ) await Sharing.deleteGroup( page , { id } , true );
 				} , back , "btn-outline-danger" ),
-			) ),
+			)),
 			Build.buttons(
 				this.button( Text.get( "sharing.all_groups" ) , () => {} , back ),
 				!group.is_everyone && this.button( Text.get( "sharing.leave_group" ) , () => Sharing.leaveGroup( page , { id } , true ) , back ),

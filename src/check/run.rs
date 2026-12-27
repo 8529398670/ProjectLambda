@@ -119,7 +119,7 @@ fn with_called( good: &[ Good ] , first: &BTreeSet<String> ) -> BTreeSet<String>
 				other.kind == PieceKind::Lambda
 					&& ( name.strip_prefix( BEFORE ) == Some( &other.path )
 						|| other.declared.alias.as_ref() == Some( name ) )
-			} );
+			});
 			if let Some( called ) = called
 				&& all.insert( called.path.clone() )
 			{
@@ -161,7 +161,7 @@ fn prepare( checked: &Checked , path: &str , place: &Path ) -> Result<Prepared> 
 		// The second host puts the shared folders there itself.
 		let shared = one.declared.shared.iter().find_map( |( last , name )| {
 			Some( ( name.strip_prefix( BEFORE )? , file.strip_prefix( &format!( "shared/{last}/" ) )? ) )
-		} );
+		});
 		if let Some( ( name , rest ) ) = shared {
 			let only = Code {
 				files: BTreeMap::from( [ ( rest.to_owned() , body.clone() ) ] ) ,

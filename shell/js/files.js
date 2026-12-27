@@ -315,7 +315,7 @@ const Files = {
 				await this.ask( page , "files.send" , { file: id , piece: number , hash: Crypt.hashBytes( sealed ) } , sealed );
 				sent += sizeOf( number );
 				tell( { sent , size: blob.size } );
-			} );
+			});
 			stopIfAsked();
 			await this.ask( page , "files.finish" , { file: id } , undefined , act );
 			return id;
@@ -353,7 +353,7 @@ const Files = {
 				blob.arrayBuffer().then( resolve , reject ).finally( () => clearTimeout( timer ) );
 			};
 			go( 0 );
-		} );
+		});
 	},
 
 	// goOn finds the file among those of the doc that were begun and never finished.
@@ -399,7 +399,7 @@ const Files = {
 					await this.lookAgain( page , place );
 				}
 			}
-		} );
+		});
 	},
 
 	// renew gives the doc a new key if the account got one since the last change. A device that
@@ -458,7 +458,7 @@ const Files = {
 			if ( bytes.length !== Math.min( piece , size - number * piece ) ) throw this.bad( id );
 			// The browser can put a Blob on the disk.
 			parts[ number ] = new Blob( [ bytes ] );
-		} );
+		});
 		return new Blob( parts , { type: info.type } );
 	},
 

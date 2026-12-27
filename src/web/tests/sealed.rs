@@ -200,13 +200,13 @@ fn what_was_taken_before_a_connection_broke() {
 	let ask = json!( { "old": [
 		{ "connection": old , "numbers": [ 1 , 2 , 3 ] } ,
 		{ "connection": unknown , "numbers": [ 1 ] } ,
-	] } );
+	]});
 	for _ in 0..2 {
 		let answer = Line::connect( &host ).ask( &host , FROM_HOME , &opening( &ask ) ).envelope();
 		let want = json!( [
 			{ "connection": old , "taken": [ 1 , 2 ] } ,
 			{ "connection": unknown , "taken": null } ,
-		] );
+		]);
 		assert_eq!( answer[ "result" ][ "old" ] , want );
 		assert!( answer[ "result" ][ "remembers_ms" ].is_u64() );
 		// Whoever held it back cannot bring it in now.
@@ -282,7 +282,7 @@ fn at_the_same_time() {
 				for _ in 0..20 {
 					assert_eq!( line.ask( &host , FROM_HOME , &describe() ).code() , "" );
 				}
-			} );
+			});
 		}
-	} );
+	});
 }

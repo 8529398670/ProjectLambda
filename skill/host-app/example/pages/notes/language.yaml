@@ -4,6 +4,8 @@ list:
   empty: There are no notes yet.
   untitled: Untitled
   count: Count the words
+  offline: Counting the words needs a connection.
+  shared: Shared with you
   counted: "Notes: {notes}, words: {words}"
 note:
   back: All notes
@@ -14,8 +16,8 @@ note:
   delete_yes: Delete
   delete_no: Keep
   missing: This note is not here any more.
+  read_only: You can read this note but not change it.
 message:
-  not_read: The notes cannot be read right now.
   not_saved: That was not saved. Check the connection and change it again.
   not_counted: The words could not be counted. Try again.
   try_again: Try again

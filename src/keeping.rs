@@ -174,7 +174,7 @@ impl Keeping {
 					instance: Some( instance ) ,
 					at ,
 					until: at + self.removed ,
-				} );
+				});
 				continue;
 			}
 			for one in Collections::removed( &instance.database )? {
@@ -185,7 +185,7 @@ impl Keeping {
 					name: one.name ,
 					at: one.at ,
 					until: one.at + self.removed ,
-				} );
+				});
 			}
 		}
 		all.sort_by_key( |one| std::cmp::Reverse( one.at ) );
@@ -254,7 +254,7 @@ impl Keeping {
 				}
 				let new = settings.into_iter().map( |( key , value , is_text )| {
 					( key , if is_text { New::Text( value ) } else { New::Plain( value ) } )
-				} );
+				});
 				let new = New::Map( new.collect() );
 				let done =
 					self.engine.change_repos( &[ ( &[ "repos" , &removed.name ] , Some( &new ) ) ] )?;
@@ -367,7 +367,7 @@ impl Keeping {
 		}
 		let removed = self.all().and_then( |all| {
 			all.iter().filter( |one| one.until <= now ).try_for_each( |one| self.purge_one( one ) )
-		} );
+		});
 		say( "what was removed" , removed );
 		say( "an old owner list" , host.people.forget_other_list( now ) );
 	}
@@ -382,7 +382,7 @@ impl Keeping {
 			}
 			links::end_over( tx , now )?;
 			lists::thin_lost( tx , now )
-		} )
+		})
 	}
 
 	/// Ends the rights on lists whose time is over by now.

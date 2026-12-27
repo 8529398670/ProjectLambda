@@ -149,7 +149,44 @@ pub enum Wrong {
 	Order ,
 }
 
+impl Recovery {
+	#[ must_use ]
+	pub const fn as_str( self ) -> &'static str {
+		match self {
+			Self::Off => "off" ,
+			Self::On => "on" ,
+		}
+	}
+}
+
+impl Told {
+	#[ must_use ]
+	pub const fn as_str( self ) -> &'static str {
+		match self {
+			Self::Shown => "shown" ,
+			Self::Hidden => "hidden" ,
+		}
+	}
+}
+
 impl Level {
+	#[ must_use ]
+	pub const fn as_str( self ) -> &'static str {
+		match self {
+			Self::Private => "private" ,
+			Self::Balanced => "balanced" ,
+			Self::Convenient => "convenient" ,
+		}
+	}
+
+	/// The one with this name.
+	#[ must_use ]
+	pub fn read( name: &str ) -> Option<Self> {
+		[ Self::Private , Self::Balanced , Self::Convenient ]
+			.into_iter()
+			.find( |level| level.as_str() == name )
+	}
+
 	const fn counts( self ) -> Counts {
 		let ( access , owner_recovery ) = match self {
 			Self::Private => ( Reaches::None , Recovery::Off ) ,
@@ -273,19 +310,19 @@ impl Pick {
 			first( &places , |one| one.host_access.or( usual( one ).map( |all| all.host_access ) ) );
 		let owner_recovery = first( &places , |one| {
 			one.owner_recovery.or( usual( one ).map( |all| all.owner_recovery ) )
-		} );
+		});
 		Counts {
 			host_access ,
 			key_access: first( &places , |one| {
 				one.key_access.or( usual( one ).map( |all| all.key_access ) )
-			} ) ,
+			}) ,
 			owner_recovery: match host_access {
 				Reaches::All => Recovery::On ,
 				_ => owner_recovery ,
 			} ,
 			show_recovery: first( &places , |one| {
 				one.show_recovery.or( usual( one ).map( |all| all.show_recovery ) )
-			} ) ,
+			}) ,
 		}
 	}
 }
@@ -310,7 +347,7 @@ mod tests {
 			"host": { "level": "balanced" } ,
 			"instances": [] ,
 			"people": [] ,
-		} );
+		});
 		for ( name , value ) in case.as_object().unwrap() {
 			pick[ name ] = value.clone();
 		}

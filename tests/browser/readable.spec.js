@@ -27,7 +27,7 @@ test( "a page calls a lambda" , async ( { owner } ) => {
 			failed: [ failed.status , failed.code , failed.source , failed.message , failed.details.tries ],
 			notListed: notListed.code,
 		};
-	} );
+	});
 	expect( got ).toEqual( {
 		inputs: [ { list: "todo" } , {} ],
 		caller: "Sam",
@@ -35,10 +35,10 @@ test( "a page calls a lambda" , async ( { owner } ) => {
 		card: { title: "Milk" },
 		failed: [ 409 , "key_expired" , "lambda" , "Later." , 3 ],
 		notListed: "not_listed",
-	} );
+	});
 	// The code is one of the host's too, but the lambda did run, and only once.
 	expect( calls.filter( ( call ) => call.input.lambda === "lambdas/play" ) ).toHaveLength( 1 );
-} );
+});
 
 test( "every doc verb" , async ( { owner } ) => {
 	await owner.goto( "/test" );
@@ -47,12 +47,12 @@ test( "every doc verb" , async ( { owner } ) => {
 	// The host does all of it.
 	expect( calls.filter( ( { verb } ) => verb === "docs.changes" ) ).toEqual( [] );
 	await expect( owner.locator( "#ask" ) ).toBeHidden();
-} );
+});
 
 test( "the report of a mistake has its message, and no address of a file" , async ( { owner , browserName } ) => {
 	const [ thrown , rejected ] = await report( owner );
 	expect( [ thrown.message , rejected.message ] ).toEqual( [ browserName === "webkit" ? "An error in a script. This browser does not say which." : "Milk in js/broken.js" , "Eggs" ] );
-} );
+});
 
 test( "a change whose answer is lost goes again, and is made once" , async ( { owner , host } ) => {
 	await owner.goto( "/test" );
@@ -60,4 +60,4 @@ test( "a change whose answer is lost goes again, and is made once" , async ( { o
 	loseAnswers( host , 2 );
 	expect( await add( frame ) ).toBe( "fine" );
 	expect( await count( frame ) ).toBe( 1 );
-} );
+});

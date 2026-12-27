@@ -250,7 +250,7 @@ pub fn listen(
 				thread::sleep( Duration::from_millis( 100 ) );
 			}
 		}
-	} )?;
+	})?;
 	Ok( Control { path , stop , thread: Some( thread ) } )
 }
 
@@ -538,7 +538,7 @@ pub fn add_app( folder: &Path , file: &str ) -> Result<Added> {
 		} ,
 		replaced: answer.get( "replaced" ) == Some( &Json::Bool( true ) ) ,
 		collections: texts( &answer , "collections" )? ,
-	} )
+	})
 }
 
 /// Has the running host build the image of a lambda, and waits for the end of that.
@@ -560,7 +560,7 @@ pub fn build( folder: &Path , lambda: &str , is_fresh: bool ) -> Result<Report> 
 		log: text( &answer , "log" )? ,
 		refused: texts( &answer , "refused" )? ,
 		took: Duration::from_millis( number( &answer , "took" )? ) ,
-	} )
+	})
 }
 
 /// How far the releases of all repos are.
@@ -623,14 +623,14 @@ pub fn releases( folder: &Path , look: u64 ) -> Result<Status> {
 		let parts = objects( repo , "parts" )?.into_iter().map( |part| {
 			let reason = maybe( part , "reason" );
 			Ok( PartStatus { name: text( part , "name" )? , state: text( part , "state" )? , reason } )
-		} );
+		});
 		Ok( RepoStatus {
 			name: text( repo , "name" )? ,
 			commit: maybe( repo , "commit" ) ,
 			problem: maybe( repo , "problem" ) ,
 			parts: parts.collect::<Result<_>>()? ,
-		} )
-	} );
+		})
+	});
 	let is_done = answer.get( "done" ) == Some( &Json::Bool( true ) );
 	Ok( Status { is_done , repos: repos.collect::<Result<_>>()? } )
 }
@@ -645,7 +645,7 @@ pub fn add_repo( folder: &Path , name: &str , address: &str , token: Option<&Hid
 		( "name" , name.into() ) ,
 		( "address" , address.into() ) ,
 		( "token" , token.map( |token| token.reveal().to_owned() ).into() ) ,
-	] );
+	]);
 	// Getting it can take a while.
 	ask_for( folder , &format!( "{ADD_REPO} {what}" ) ).map( drop )
 }
@@ -682,7 +682,7 @@ pub fn new_keys( folder: &Path , public: &Public ) -> Result<()> {
 		( "backup" , backup.into() ) ,
 		( "report" , report.into() ) ,
 		( "code" , code.into() ) ,
-	] );
+	]);
 	ask_for( folder , &format!( "{NEW_KEYS} {what}" ) ).map( drop )
 }
 
@@ -725,7 +725,7 @@ pub fn say_next( next: Next , to: &str ) -> Json {
 		( "name" , name.into() ) ,
 		( "size" , size.into() ) ,
 		( "to" , to.into() ) ,
-	] )
+	])
 }
 
 /// Reads a file for the backups from the running host.
@@ -749,7 +749,7 @@ pub fn export( folder: &Path , wanted: &[ &str ] , phrase: &str , out: &mut dyn 
 	let what = Json::object( [
 		( "what" , wanted.iter().map( |one| ( *one ).to_owned() ).collect::<Vec<_>>().into() ) ,
 		( "passphrase" , phrase.into() ) ,
-	] );
+	]);
 	read_all( folder , &format!( "{EXPORT} {what}" ) , out )
 }
 
@@ -809,7 +809,7 @@ pub fn take_import(
 		( "id" , id.into() ) ,
 		( "app" , app.map( str::to_owned ).into() ) ,
 		( "slug" , slug.map( str::to_owned ).into() ) ,
-	] );
+	]);
 	text( &ask_for( folder , &format!( "{TAKE_IMPORT} {what}" ) )? , "said" )
 }
 
@@ -960,7 +960,7 @@ fn objects<'a>( answer: &'a Object , name: &str ) -> Result<Vec<&'a Object>> {
 	let objects = list.iter().map( |one| match one {
 		Json::Object( object ) => Ok( object ) ,
 		_ => Err( other_version( name ) ) ,
-	} );
+	});
 	objects.collect()
 }
 
@@ -976,7 +976,7 @@ fn texts( answer: &Object , name: &str ) -> Result<Vec<String>> {
 	let texts = list.iter().map( |one| match one {
 		Json::Text( text ) => Ok( text.clone() ) ,
 		_ => Err( other_version( name ) ) ,
-	} );
+	});
 	texts.collect()
 }
 
@@ -1007,7 +1007,7 @@ mod tests {
 				( "commit" , Json::Null ) ,
 				( "problem" , problem.into() ) ,
 				( "parts" , Json::List( vec![ Json::object( part ) ] ) ) ,
-			] )
+			])
 		};
 		let repos = vec![
 			repo( Some( "gone".to_owned() ) , "live" ) ,
@@ -1124,7 +1124,7 @@ mod tests {
 			Command::AddRepo { name , address , token } => Ok( Json::object( [ (
 				"problem" ,
 				format!( "{name} {address} {}" , token.unwrap().reveal() ).into() ,
-			) ] ) ) ,
+			)])) ,
 			Command::Order( Order::Follow { name } ) => {
 				assert_eq!( name , "a/pages/b" );
 				Ok( Json::object( [] ) )
@@ -1145,7 +1145,7 @@ mod tests {
 				}
 				.into() )
 			}
-		} )
+		})
 		.unwrap();
 		assert_eq!( ( mode( &folder ) , mode( &folder.join( SOCKET ) ) ) , ( 0o700 , 0o600 ) );
 		assert_eq!( owner_link( &folder , false , false ).unwrap() , want );
@@ -1235,7 +1235,7 @@ mod tests {
 			assert_eq!( report.problem.as_deref() , Some( "a/lambdas/b true" ) );
 			assert_eq!( ( report.log.len() , report.refused.len() ) , ( 500_000 , 1 ) );
 			assert_eq!( report.took , Duration::from_millis( 5 ) );
-		} );
+		});
 		// Something else on the socket gets nothing, and does not stop it.
 		let mut other = UnixStream::connect( folder.join( SOCKET ) ).unwrap();
 		other.write_all( b"other\n" ).unwrap();

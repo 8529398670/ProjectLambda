@@ -49,7 +49,7 @@ impl Draft {
 			( "fields" , fields ) ,
 			( "warnings" , show( &warnings ) ) ,
 			( "problems" , show( &problems ) ) ,
-		] )
+		])
 	}
 }
 
@@ -59,8 +59,8 @@ pub( super ) fn show( problems: &[ Problem ] ) -> Json {
 		Json::object( [
 			( "line" , ( problem.line as u64 ).into() ) ,
 			( "message" , problem.message.as_str().into() ) ,
-		] )
-	} );
+		])
+	});
 	Json::List( lines.collect() )
 }
 

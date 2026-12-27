@@ -28,7 +28,7 @@ const Switching = {
 			for ( let doc; ( doc = work.shift() ) && page === Page.current; ) {
 				try { await this.one( page , collection , doc.item.id , closes , people ); } catch ( error ) { failed.push( error ); }
 			}
-		} ) );
+		}));
 		for ( const error of failed ) console.error( error );
 		if ( closes && page === Page.current && await this.isDone( page , collection ) ) await this.end( page , collection );
 	},
@@ -77,7 +77,7 @@ const Switching = {
 		const makers = members.filter( ( { group } ) => group ).map( ( { group } ) => {
 			if ( lists.isHosts( group ) ) throw lists.bad( group );
 			return lists.secretBy( group );
-		} );
+		});
 		if ( !lists.isHosts( item.list.id ) ) makers.push( lists.secretBy( item.list.id ) );
 		return { members , accounts: [ ...Sharing.accountsOf( lists , members ) , ...makers ] };
 	},
@@ -140,7 +140,7 @@ const Switching = {
 		const [ item , held ] = await Promise.all( [ Docs.ask( page , "docs.get" , { collection: name , id } ) , Docs.ask( page , "docs.key" , { collection: name , id } ) ] ).catch( ( error ) => {
 			if ( error.code === "end_to_end" ) return [ null ];
 			throw error;
-		} );
+		});
 		if ( !item || item.sealed ) return;
 		if ( item.revision !== held.revision ) throw Docs.failure( 409 , "changed" , "The doc changed meanwhile." );
 		const list = item.list && await this.listFor( page , collection , item , people );
@@ -188,6 +188,6 @@ const Switching = {
 		await Docs.signMode( page , collection , false , ( mode ) => Docs.ask( page , "collections.sign_mode" , { collection: collection.name , ...mode } ) , async () => {
 			await Docs.lookAgain( page );
 			return page.collections.find( ( { id } ) => id === collection.id );
-		} );
+		});
 	},
 };

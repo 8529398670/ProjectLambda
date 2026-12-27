@@ -38,7 +38,7 @@ impl Device {
 		SignPublicKey::read( &raw( sign )? ).map_err( |_| wrong() )?;
 		let name = names::clean( device.text( "name" )? ).ok_or_else( || {
 			Failure::bad_input( "device" , "The name of this browser is not good." )
-		} )?;
+		})?;
 		let shared = device.flag( "shared" )?;
 		Ok( Some( Self { seal: seal.to_owned() , sign: sign.to_owned() , name , shared } ) )
 	}

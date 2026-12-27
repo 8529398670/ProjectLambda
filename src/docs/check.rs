@@ -56,17 +56,17 @@ pub( crate ) fn check_all( tx: &Tx , instance: &Instance , signers: &Signers ) -
 			None if meta.is_gone_for_good() => Ok( Signed::Right ) ,
 			body => own.state( collection , doc , meta , &body.context( "it has no body" )? ) ,
 		}
-	} )?;
+	})?;
 	checker.each::<Kept>( COPIES , |own , place , kept| {
 		own.found.copies += 1;
 		let ( collection , doc ) = read_place( place )?;
 		let body = tx.old_body( place )?.context( "it has no body" )?;
 		own.state( collection , doc , &kept.meta , &body )
-	} )?;
+	})?;
 	checker.each::<Part>( ACTION_PARTS , |own , place , part| {
 		own.found.notes += 1;
 		own.note( place , part )
-	} )?;
+	})?;
 	Ok( checker.found )
 }
 

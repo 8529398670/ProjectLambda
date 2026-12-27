@@ -95,7 +95,7 @@ impl Update {
 			file ,
 			name ,
 			running: Mutex::default() ,
-		} )
+		})
 	}
 
 	/// Lets everyone in, unless the script has to do it because this start was not checked yet.
@@ -138,7 +138,7 @@ impl Update {
 				self.went_back( &why )?;
 				"Noted".to_owned()
 			}
-		} )
+		})
 	}
 
 	fn begin( &self ) -> Result<()> {
@@ -162,7 +162,7 @@ impl Update {
 			self.engine.host().people.database().update( |tx| {
 				tx.delete( UPDATES , FAILED )?;
 				activity::note( tx , Timestamp::now() , By::Host , "updated" , COMMIT )
-			} )?;
+			})?;
 		}
 		self.begin()?;
 		if let Some( name ) = &self.name {
@@ -198,7 +198,7 @@ impl Update {
 			log!( "[stop] nobody has stopped this host, so it starts again" );
 			// As Docker does it. Then everything ends as it should.
 			let _ = kill_process( getpid() , Signal::TERM );
-		} );
+		});
 	}
 
 	/// Remembers that an update went back.
@@ -216,7 +216,7 @@ impl Update {
 		self.engine.host().people.database().update( |tx| {
 			activity::note( tx , record.at , By::Host , "went_back" , COMMIT )?;
 			tx.put( UPDATES , FAILED , &record )
-		} )
+		})
 	}
 
 	/// Sees whether this version works with the data and on this machine, before anyone gets in.
@@ -244,8 +244,8 @@ impl Update {
 				host.lambdas.check( &lambda , &trial , tester ).map( drop )
 			} else {
 				host.lambdas.check_start( &lambda , tester )
-			} )
-		} )?;
+			})
+		})?;
 		match tried {
 			Ok( () ) => Ok( format!( "a doc, a file and {}" , lambda.name ) ) ,
 			Err( problem ) => bail!( "{}: {problem}" , lambda.name ) ,
@@ -282,21 +282,21 @@ impl Update {
 		let reach = Arc::new( Reach {
 			collections: BTreeMap::from( [ ( COLLECTION.to_owned() , Access::Write ) ] ) ,
 			..Reach::of_host( instance.id , tester.account )
-		} );
+		});
 		let id = Uuid::random().to_string();
 		let run = |verb: &str , data: Option<Json>| {
 			let input = Json::object( [
 				( "collection" , COLLECTION.into() ) ,
 				( "id" , id.as_str().into() ) ,
 				( "data" , data.unwrap_or( Json::Null ) ) ,
-			] );
+			]);
 			let Json::Object( input ) = input else { bail!( "it is an object" ) };
 			self.dispatcher.run_by_host( &reach , verb , input ).with_context( || verb.to_owned() )
 		};
 		let read = self.undone( || {
 			run( "docs.create" , Some( Json::object( [ ( "text" , "saved".into() ) ] ) ) )?;
 			run( "docs.get" , None )
-		} )?;
+		})?;
 		ensure!( read.to_string().contains( r#""text":"saved""# ) , "it is not as it was saved" );
 		Ok( () )
 	}

@@ -57,7 +57,7 @@ impl Crew {
 			let sealed =
 				seal_escrow( &to , self.host().instance.id , whose , number , inside.as_bytes() );
 			json!( { "id": id , "number": number , "sealed": text_of( &sealed ) } )
-		} );
+		});
 		let keys: Vec<_> = keys.collect();
 		self.host().send_as( by , "escrow.save" , &json!( { "keys": keys } ) )
 	}
@@ -221,4 +221,35 @@ fn new_docs_are_closed_for_whoever_is_private() {
 	// Whoever came since is as everybody else in the instance.
 	crew.pick( &[ ( OTHER , Reaches::Chosen ) ] , Reaches::None );
 	assert_eq!( [ make( "page one" , "d" ) , make( "page other" , "e" ) ] , [ "end_to_end" , "" ] );
+}
+
+#[ test ]
+fn a_preview_counts_what_changes() {
+	let crew = Crew::new();
+	let two = Draft::first( L , "list" , json!( [ manager( ONE ) , member( OTHER , "change" ) ] ) );
+	crew.save( ONE , &two , &[ ( ONE , 2 ) , ( OTHER , 2 ) ] ).unwrap();
+	crew.seal( ONE , "a" , A , 1 , None );
+	crew.seal( ONE , "ours" , B , 1 , Some( &two ) );
+	for ( by , id ) in [ ( "page one" , "b" ) , ( "page other" , "c" ) ] {
+		let input = json!( { "collection": "boards" , "id": id , "data": {} } );
+		crew.host().send_as( by , "docs.create" , &input ).unwrap();
+	}
+	let follows = |one: Reaches , other: Reaches| {
+		Follows::new( HashMap::from( [ ( ONE , one ) , ( OTHER , other ) ] ) , Reaches::Chosen )
+	};
+	let instance = &crew.host().instance;
+	let count = |old: &Follows , new: &Follows| {
+		let found = crate::docs::preview( instance , old , new ).unwrap();
+		let sum = |part: fn( &crate::docs::Moves ) -> u64| found.values().map( part ).sum::<u64>();
+		[ sum( |one| one.closes ) , sum( |one| one.opens ) , sum( |one| one.shuts ) ]
+	};
+	let ( usual , all ) =
+		( follows( Reaches::Chosen , Reaches::Chosen ) , follows( Reaches::All , Reaches::All ) );
+	assert_eq!( count( &usual , &usual ) , [ 0 , 0 , 0 ] );
+	assert_eq!( count( &usual , &all ) , [ 0 , 2 , 0 ] );
+	assert_eq!( count( &all , &usual ) , [ 0 , 0 , 2 ] );
+	// Only what nobody else has.
+	assert_eq!( count( &usual , &follows( Reaches::All , Reaches::Chosen ) ) , [ 0 , 1 , 0 ] );
+	assert_eq!( count( &all , &follows( Reaches::All , Reaches::None ) ) , [ 1 , 0 , 1 ] );
+	assert_eq!( count( &usual , &follows( Reaches::None , Reaches::None ) ) , [ 2 , 0 , 0 ] );
 }

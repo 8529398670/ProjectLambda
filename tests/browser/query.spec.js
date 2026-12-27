@@ -26,12 +26,12 @@ test( "the shell finds the same docs as the host" , async ( { page } ) => {
 			}
 			const wanted = error ? `400 bad_input ${error}` : JSON.stringify( [ want , more , { count } ] );
 			return got === wanted ? [] : [ `${about}: want ${wanted}, got ${got}` ];
-		} );
+		});
 		return { wrong , count: cases.length };
 	} , queries );
 	expect( wrong ).toEqual( [] );
 	expect( count ).toBeGreaterThan( 120 );
-} );
+});
 
 test( "the shell folds and adds up as the host does" , async ( { page } ) => {
 	await openShell( page );
@@ -58,7 +58,7 @@ test( "the shell folds and adds up as the host does" , async ( { page } ) => {
 		return wrong;
 	} , [ folding , totals ] );
 	expect( wrong ).toEqual( [] );
-} );
+});
 
 // steady gives the same numbers from 0 to 1 at every run.
 function steady( seed ) {
@@ -106,8 +106,8 @@ function invent( random ) {
 		...maybe( 0.4 , "totals" , () => ( {
 			group_by: some( 2 , () => random() < 0.5 ? { field: field() } : { field: "d" , by: one( [ "day" , "week" , "month" , "year" ] ) , time_zone: one( [ "UTC" , "Europe/Berlin" , "America/New_York" , "Asia/Kathmandu" ] ) } ),
 			values: some( 2 , () => ( { field: field() , give: [ "sum" , "average" , "smallest" , "largest" ] } ) ),
-		} ) ),
-	} );
+		})),
+	});
 	return { docs: Array.from( { length: 60 } , data ) , queries: Array.from( { length: 2000 } , query ) };
 }
 
@@ -126,7 +126,7 @@ async function compareAll( page , frame , queries ) {
 		await Promise.all( Array.from( { length: 8 } , next ) );
 		return answers.map( ( { items , next , count , totals , second } ) => ( {
 			items: items.map( ( { uuid } ) => uuid ) , next , count , totals , second: second?.items.map( ( { uuid } ) => uuid ),
-		} ) );
+		}));
 	} , queries );
 	const docs = await frame.evaluate( () => host.docs.list( "cards" ) );
 	return page.evaluate( ( { fromHost , docs , queries } ) => {
@@ -141,7 +141,7 @@ async function compareAll( page , frame , queries ) {
 			const got = ask();
 			if ( fromHost[ at ].second ) got.second = ask( got.next ).items;
 			return exact( got ) === exact( fromHost[ at ] ) ? [] : [ `${exact( query )}\n  host ${exact( fromHost[ at ] )}\n  shell ${exact( got )}` ];
-		} );
+		});
 	} , { fromHost , docs , queries } );
 }
 
@@ -166,4 +166,4 @@ test( "2,000 random queries, half of them with an index" , async ( { page } ) =>
 	} finally {
 		await host.stop();
 	}
-} );
+});

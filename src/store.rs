@@ -475,7 +475,7 @@ impl Database {
 				"this secret.key does not open it. Put back the secret.key it was made with"
 			);
 			Ok( () )
-		} )
+		})
 	}
 
 	/// The bucket with a name, if this database has it.
@@ -515,7 +515,7 @@ impl Database {
 	pub fn view<T>( &self , work: impl FnOnce( &Tx ) -> Result<T> ) -> Result<T> {
 		self.mending( |file| {
 			work( &Tx { inner: Inner::Read( file.begin_read()? ) , key: self.key.clone() } )
-		} )
+		})
 	}
 
 	/// Waits until nobody else saves docs, which can take a while. There is no turn if it takes
@@ -546,7 +546,7 @@ impl Database {
 				}
 			}
 			Ok( result )
-		} )
+		})
 	}
 
 	/// Hears of each time that something was saved which can change what a page shows.
@@ -856,7 +856,7 @@ fn is_of_disk( error: &anyhow::Error ) -> bool {
 		} else {
 			false
 		}
-	} )
+	})
 }
 
 enum Inner {
@@ -900,7 +900,7 @@ impl Tx {
 			.map( |( place , sealed )| {
 				let value = self.read( bucket , &place , &sealed )?;
 				Ok( ( place , value ) )
-			} )
+			})
 			.collect()
 	}
 
@@ -1048,7 +1048,7 @@ impl Tx {
 				}
 			}
 			last( tx )
-		} )
+		})
 	}
 
 	/// The same with each value as it is sealed.
@@ -1296,7 +1296,7 @@ mod tests {
 			.update( |tx| {
 				let long = record( &"x".repeat( 10_000 ) );
 				( 0..1000 ).try_for_each( |number| tx.put( PEOPLE , &place( number ) , &long ) )
-			} )
+			})
 			.unwrap();
 		let full = size();
 		assert_eq!( database.shrink( 0 ).unwrap() , 0 );
@@ -1313,7 +1313,7 @@ mod tests {
 						.update( |tx| tx.put( LINKS , &place( number ) , &record( "new" ) ) )
 						.unwrap();
 				}
-			} );
+			});
 			scope.spawn( move || {
 				while !writing.is_finished() {
 					shared
@@ -1321,12 +1321,12 @@ mod tests {
 							let before = tx.all::<Record>( PEOPLE )?.len();
 							assert_eq!( ( before , tx.all::<Record>( PEOPLE )?.len() ) , ( 10 , 10 ) );
 							Ok( () )
-						} )
+						})
 						.unwrap();
 				}
-			} );
+			});
 			assert!( database.shrink( 0 ).unwrap() > full / 2 );
-		} );
+		});
 		assert!( size() < full / 2 && !smaller( &database.path ).exists() );
 		drop( database );
 		// What is left of a copy that was never finished goes.
@@ -1346,7 +1346,7 @@ mod tests {
 			tx.put( LINKS , b"b" , &record( "link" ) )?;
 			assert!( tx.get::<Record>( PEOPLE , b"a" )?.is_some() );
 			Err( anyhow!( "stop" ) )
-		} );
+		});
 		assert_eq!( result.unwrap_err().to_string() , "stop" );
 		assert!( get( &database , PEOPLE , b"a" ).unwrap().is_none() );
 		assert!( get( &database , LINKS , b"b" ).unwrap().is_none() );
@@ -1361,7 +1361,7 @@ mod tests {
 					tx.put( PEOPLE , name.as_bytes() , &record( name ) )?;
 				}
 				Ok( () )
-			} )
+			})
 			.unwrap();
 		for ( prefix , after , most , want ) in [
 			( "" , None , 9 , vec![ "a1" , "a2" , "a3" , "b1" ] ) ,
@@ -1424,7 +1424,7 @@ mod tests {
 				let sealed = tx.raw( PEOPLE , b"a" )?.unwrap();
 				tx.put_raw( PEOPLE , b"b" , &sealed )?;
 				tx.put_raw( ACCOUNTS , b"a" , &sealed )
-			} )
+			})
 			.unwrap();
 		for ( bucket , place ) in [ ( PEOPLE , b"b" ) , ( ACCOUNTS , b"a" ) ] {
 			let error = get( &database , bucket , place ).unwrap_err();
@@ -1454,7 +1454,7 @@ mod tests {
 				let wrapped = wrap_doc_key( &instance_keys.doc_keys , doc , &key );
 				tx.put( DOC_META , &place , &( MARKER , wrapped ) )?;
 				tx.put( DOC_IDS , &index , &doc )
-			} )
+			})
 			.unwrap();
 		database
 			.view( |tx| {
@@ -1463,7 +1463,7 @@ mod tests {
 				assert_eq!( opened , body.as_bytes() );
 				assert!( tx.body( b"none" )?.is_none() );
 				Ok( () )
-			} )
+			})
 			.unwrap();
 		drop( ( host , database ) );
 

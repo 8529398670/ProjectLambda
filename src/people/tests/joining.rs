@@ -20,7 +20,7 @@ fn owner_text( number: u64 , previous: Option<&str> , key: &SignKey , signer: &S
 		"previous": previous ,
 		"sign": text_of( key.public().as_bytes() ) ,
 		"box": Keys::new( "device" ).device()[ "box" ] ,
-	} );
+	});
 	let text = text.to_string();
 	let signature = text_of( &signer.sign( &Statement::owner_recovery( &text ) ) );
 	json!( { "text": text , "signature": signature } )
@@ -60,7 +60,7 @@ impl Somebody {
 			"key_number": 1 ,
 			"sign": text_of( key.public().as_bytes() ) ,
 			"holders": [ device.line() ] ,
-		} );
+		});
 		let accounts = json!( [ account( &key , &account_id , 1 ) ] );
 		let mut input = signed( &key , &list , &json!( [ device.record() ] ) , &accounts );
 		input[ "invite" ] = invite.into();
@@ -119,7 +119,7 @@ fn invite( host: &Host , from: &mut Browser , account: &str , role: &str ) -> Re
 		"role": role ,
 		"number": 1 ,
 		"key": SEALED ,
-	} );
+	});
 	let made = from.send( host , "invites.make" , &input )?;
 	Ok( invite_in( made[ "link" ].as_str().unwrap() ).to_owned() )
 }
@@ -266,7 +266,7 @@ fn everybody_has_a_list_of_their_own() {
 		{ "person": alex.person , "number": 2 , "owner": 2 , "key": SEALED } ,
 		// They have made a new one meanwhile.
 		{ "person": kim.person , "number": 7 , "owner": 2 , "key": SEALED } ,
-	] );
+	]);
 	let mut unsigned = input.clone();
 	unsigned[ "owner_text" ] = owner_text( 2 , Some( &hash ) , &next , &next );
 	assert_eq!( owner.save( &host , &unsigned ) , "bad_signature" );
@@ -329,7 +329,7 @@ fn whoever_invited_vouches() {
 		"number": 2 ,
 		"box": Keys::new( "device" ).device()[ "box" ] ,
 		"sign": text_of( key.public().as_bytes() ) ,
-	} );
+	});
 	let public = json!( { "text": public.to_string() , "signature": "" } );
 	let place = crate::owner::place_of( own.parse().unwrap() , 2 );
 	host.people.database.update( |tx| tx.put( ACCOUNT_PUBLIC , &place , &public ) ).unwrap();
@@ -437,11 +437,11 @@ fn four_people_and_three_places() {
 					let ( _ , input ) = Somebody::prepare( &link , &hash );
 					barrier.wait();
 					code( once( &host , "invites.join" , &input ) )
-				} )
-			} )
+				})
+			})
 			.collect();
 		all.into_iter().map( |one| one.join().unwrap() ).collect()
-	} );
+	});
 	assert_eq!( codes.iter().filter( |code| code.is_empty() ).count() , 3 , "{codes:?}" );
 	assert_eq!( codes.iter().filter( |code| *code == "not_found" ).count() , 1 , "{codes:?}" );
 	let instance = host.people.instances()[ 0 ].id;
@@ -595,7 +595,7 @@ fn person_text(
 		"number": number ,
 		"previous": before.map( hash_of ) ,
 		"sign": text_of( key.public().as_bytes() ) ,
-	} );
+	});
 	let text = text.to_string();
 	let signature = text_of( &signer.sign( &Statement::person_public( &text ) ) );
 	json!( { "text": text , "signature": signature } )
@@ -635,7 +635,7 @@ fn what_a_person_says_about_their_key() {
 	let mut trust = json!( {
 		"person": one.person , "account": from , "number": 1 , "hash": hash_of( &first ) ,
 		"signature": text_of( &other.sign( &Statement::person_known( person , &raw ) ) ) ,
-	} );
+	});
 	assert_eq!( code( owner.browser.send( &host , "people.trust" , &trust ) ) , "bad_signature" );
 	assert_eq!( code( one.browser.send( &host , "people.trust" , &trust ) ) , "not_found" );
 	trust[ "hash" ] = hash.as_str().into();
@@ -649,7 +649,7 @@ fn what_a_person_says_about_their_key() {
 	let accounts = json!( [
 		{ "id": one.account , "number": 1 , "key": SEALED } ,
 		account( &new , &one.account , 2 ) ,
-	] );
+	]);
 	let mut change = signed( &one.key , &list , &json!( [ one.device.record() ] ) , &accounts );
 	change[ "wrap" ] = json!( { "number": 2 , "owner": 1 , "key": SEALED } );
 	assert_eq!( one.save( &host , &change ) , "bad_input" );

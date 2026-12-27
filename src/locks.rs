@@ -197,7 +197,7 @@ fn save_numbers( database: &Database ) -> Result<u64> {
 		let start = tx.get::<u64>( LOCK_NUMBERS , NEXT )?.unwrap_or( 1 );
 		tx.put( LOCK_NUMBERS , NEXT , &( start + AT_ONCE ) )?;
 		Ok( start )
-	} )
+	})
 }
 
 /// The `locks.*` verbs.
@@ -225,7 +225,7 @@ impl LockVerbs {
 				let reach = call.reach()?;
 				let instance = all.people.instance( reach.instance );
 				work( &all , call , reach , &*instance.ok_or_else( Failure::key_expired )? , input )
-			} );
+			});
 		}
 	}
 
@@ -246,7 +246,7 @@ impl LockVerbs {
 		let ends = [ call.deadline , reach.run.as_ref().map( |run| run.ends ) ];
 		let left = ends.into_iter().flatten().min().map_or( Duration::MAX , |ends| {
 			Duration::try_from( ends.duration_since( Timestamp::now() ) ).unwrap_or_default()
-		} );
+		});
 		// It can take long, and is in nobody's way.
 		call.seat.leave();
 		let place = ( found.id , reach.account , name.to_owned() );

@@ -245,7 +245,7 @@ impl Pieces {
 			Some( reason ) => format!( "{name} is not live: {reason}" ) ,
 			None if id.is_some() => format!( "{name} is not live yet" ) ,
 			None => format!( "there is no {name}" ) ,
-		} )
+		})
 	}
 
 	/// The same, but a version in the trial goes before the live one.
@@ -307,7 +307,7 @@ impl Pieces {
 		}
 		database.update( |tx| {
 			new.iter().try_for_each( |name| tx.put( ALIASES , name.as_bytes() , &id ) )
-		} )?;
+		})?;
 		self.write().aliases.extend( new.into_iter().map( |name| ( name.clone() , id ) ) );
 		Ok( () )
 	}
@@ -394,7 +394,7 @@ impl Pieces {
 		let ( record , found ) = database.view( |tx| {
 			let record: Record = tx.get( PIECES , id.as_bytes() )?.context( "it is not there" )?;
 			Ok( ( record , records::version( tx , id , version )?.context( "this version is gone" )? ) )
-		} )?;
+		})?;
 		let package = self.package( version );
 		let packed = fs::read( &package ).context( "the files of this version are gone" )?;
 		let code = Code::unpack( &packed )?;
@@ -461,7 +461,7 @@ impl Pieces {
 			has_dockerfile: read.has_dockerfile ,
 			texts: read.texts ,
 			files: read.files ,
-		} )
+		})
 	}
 
 	/// Keeps a version of a page or a lambda, which is not live by that. It gets its UUID and its
@@ -534,14 +534,14 @@ impl Pieces {
 				found
 			};
 			Ok( ( id , record , found , is_named ) )
-		} )?;
+		})?;
 		if is_named {
 			self.name( database , wanted , id )?;
 		} else {
 			warnings.push( format!(
 				"another one has the name {wanted}. This one works only by its UUID, {id}. Give it \
 				 another alias in its config.yaml"
-			) );
+			));
 		}
 		Ok( ( self.make( id , &record , package.version , &found , &package.code )? , warnings ) )
 	}
@@ -579,7 +579,7 @@ impl Pieces {
 				records::put_version( tx , piece.id , piece.version , &version )?;
 			}
 			Ok( () )
-		} )?;
+		})?;
 		let mut state = self.write();
 		for piece in new {
 			state.live.insert( piece.id , Arc::clone( piece ) );
@@ -599,7 +599,7 @@ impl Pieces {
 			version.image = Some( image );
 			version.built = Some( Timestamp::now() );
 			records::put_version( tx , piece.id , piece.version , &version )
-		} )
+		})
 	}
 
 	/// Remembers why a version could not go live, or forgets that for all of them.
@@ -626,7 +626,7 @@ impl Pieces {
 				}
 			}
 			Ok( () )
-		} )
+		})
 	}
 
 	/// Forgets versions that nobody can want any more.
@@ -649,7 +649,7 @@ impl Pieces {
 				}
 			}
 			Ok( () )
-		} )?;
+		})?;
 		self.sweep( database )
 	}
 
@@ -664,7 +664,7 @@ impl Pieces {
 				tx.get( PIECES , id.as_bytes() )?.context( "a piece is gone" )?;
 			record.stays = stays;
 			tx.put( PIECES , id.as_bytes() , &record )
-		} )
+		})
 	}
 
 	/// Takes some out of use, because their folders are gone. They keep their UUIDs and aliases.
@@ -684,7 +684,7 @@ impl Pieces {
 				tx.put( PIECES , id.as_bytes() , &record )?;
 			}
 			Ok( () )
-		} )?;
+		})?;
 		let mut state = self.write();
 		for id in gone {
 			state.live.remove( id );
@@ -706,7 +706,7 @@ impl Pieces {
 			let name = record.folder();
 			tx.put( ALIASES , name.as_bytes() , &id )?;
 			Ok( ( name , record.live ) )
-		} )?;
+		})?;
 		self.name( database , name , id )?;
 		if let Some( live ) = live {
 			self.put( Arc::new( self.load( database , id , live )? ) );

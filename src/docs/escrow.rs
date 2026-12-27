@@ -89,7 +89,7 @@ fn source_of( meta: &Meta ) -> Option<( Uuid , WrappedFor )> {
 	Some( match meta.list {
 		Some( under ) => ( under.list , WrappedFor::List( under.list , under.secret ) ) ,
 		None => ( meta.owner , WrappedFor::Account( sealed.key_number ) ) ,
-	} )
+	})
 }
 
 const fn number_of( whose: WrappedFor ) -> u64 {
@@ -271,7 +271,7 @@ impl Docs {
 									&place ,
 									&kept.sealed ,
 								)
-							} )
+							})
 							.transpose()?;
 						given.insert( place.clone() , opened );
 					}
@@ -296,10 +296,10 @@ impl Docs {
 							( "collection" , collection.id.into() ) ,
 							( "uuid" , doc.into() ) ,
 							( "key" , meta.key.as_str().into() ) ,
-						] ) );
+						]));
 					}
 					Ok( () )
-				} )?;
+				})?;
 			}
 			for ( ( whose , number ) , one ) in &mut wanted {
 				let place = place_of( *whose , *number );
@@ -310,7 +310,7 @@ impl Docs {
 				}
 			}
 			Ok( () )
-		} )?;
+		})?;
 		wanted.retain( |_ , one| !one.collections.is_empty() || !one.docs.is_empty() );
 		if wanted.is_empty() {
 			return Ok( nothing );
@@ -323,14 +323,14 @@ impl Docs {
 				( "number" , number.into() ) ,
 				( "collections" , Json::List( collections ) ) ,
 				( "docs" , Json::List( one.docs ) ) ,
-			] )
-		} );
+			])
+		});
 		let seal = URL_SAFE_NO_PAD.encode( instance.keys.escrow().public().as_bytes() );
 		Ok( Json::object( [
 			( "instance" , instance.id.into() ) ,
 			( "box" , seal.into() ) ,
 			( "keys" , Json::List( keys.collect() ) ) ,
-		] ) )
+		]))
 	}
 
 	/// Saves what a browser of an account sealed for the host, beside what is there already.
@@ -362,7 +362,7 @@ impl Docs {
 				tx.put( ESCROW , &place , &new.seal( &instance.keys , instance.id , &place )? )?;
 			}
 			Ok( () )
-		} )
+		})
 	}
 }
 
@@ -417,4 +417,59 @@ pub( super ) fn reseal(
 		out.put( ESCROW , &place , &given.seal( new , instance , &place )? )?;
 	}
 	Ok( () )
+}
+
+/// How many docs of a collection are different with another pick.
+#[ derive( Clone , Copy , Debug , Default , PartialEq , Eq ) ]
+pub( crate ) struct Moves {
+	/// Those that the host can read, and that browsers would close.
+	pub closes: u64 ,
+	/// Those that the host cannot open, and could.
+	pub opens: u64 ,
+	/// Those that it can open, and could not any more.
+	pub shuts: u64 ,
+}
+
+impl Moves {
+	pub fn is_nothing( &self ) -> bool {
+		*self == Self::default()
+	}
+}
+
+/// What would become different with another pick, by the collection.
+pub( crate ) fn preview(
+	instance: &Instance ,
+	old: &Follows ,
+	new: &Follows ,
+) -> Result<BTreeMap<Uuid , Moves>> {
+	instance.database.view( |tx| {
+		let mut found = BTreeMap::new();
+		let mut known = HashMap::new();
+		for collection in instance.collections.all() {
+			let mut moves = Moves::default();
+			each_doc( tx , collection.id , |_ , meta| {
+				if meta.is_gone_for_good() {
+					return Ok( () );
+				}
+				let Some( ( whose , _ ) ) = source_of( &meta ) else {
+					moves.closes +=
+						u64::from( new.closes( meta.owner ) && !old.closes( meta.owner ) );
+					return Ok( () );
+				};
+				let ( was , is ) = match known.get( &whose ) {
+					Some( both ) => *both ,
+					None => {
+						let both = ( is_open( tx , old , whose )? , is_open( tx , new , whose )? );
+						known.insert( whose , both );
+						both
+					}
+				};
+				moves.opens += u64::from( is && !was );
+				moves.shuts += u64::from( was && !is );
+				Ok( () )
+			})?;
+			found.insert( collection.id , moves );
+		}
+		Ok( found )
+	})
 }

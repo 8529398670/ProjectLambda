@@ -67,7 +67,7 @@ impl Ways for Real {
 				Ok( found.map( |found| found.ip() ).collect() )
 			};
 			spawn_blocking( look ).await?
-		} )
+		})
 	}
 
 	fn connect( &self , to: SocketAddr ) -> Soon<TcpStream> {
@@ -123,7 +123,7 @@ impl Outside {
 			return Err( Refusal::told( format!(
 				"site_not_allowed: {name} has a private address, and sandboxes.private_addresses \
 				 of the host does not list it"
-			) ) );
+			)));
 		}
 		for address in good.into_iter().take( MOST_ADDRESSES ) {
 			let connecting = self.ways.connect( ( address , *port ).into() );

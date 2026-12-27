@@ -56,6 +56,6 @@ const Find = {
 				Page.wanted = { collection: collection.name , id: doc.id };
 				return Switch.open( account.id , `/${app.slug}` );
 			},
-		} );
+		});
 	},
 };

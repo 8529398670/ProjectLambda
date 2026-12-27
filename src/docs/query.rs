@@ -52,12 +52,12 @@ impl Docs {
 						run.take( doc , &data )?;
 					}
 					Ok( () )
-				} )?;
+				})?;
 				let show = |doc , meta: &Meta| past.show( doc , meta , chosen.as_deref() );
 				let reader = Reader::new( tx , &instance , &collection , call );
 				let page = self.page( call , &reader , &query , run.finish() , show )?;
 				Ok( Json::object( page ) )
-			} );
+			});
 		}
 		let used = query.fields();
 		let unknown = used.iter().find( |field| !collection.indexes.has( field ) );
@@ -81,7 +81,7 @@ impl Docs {
 					None => closed += 1 ,
 				}
 				Ok( () )
-			} )?;
+			})?;
 			shows( &reader , run.finish() , closed )
 		};
 
@@ -92,13 +92,13 @@ impl Docs {
 					each_doc( tx , collection.id , |_ , meta| {
 						count += usize::from( may_read( &sight , &collection , &meta )? );
 						Ok( () )
-					} )?;
+					})?;
 					if count > MOST_OPENED {
 						return Err( Failure::needs_index( &field.to_string() ).into() );
 					}
 				}
 				scan( tx )
-			} );
+			});
 		}
 		loop {
 			let load = |tx: &Tx , most: u64| load( tx , &collection , most );
@@ -125,7 +125,7 @@ impl Docs {
 							None => closed += 1 ,
 						}
 						Ok( () )
-					} )?;
+					})?;
 				}
 				shows( &reader , run.finish() , closed )
 			};
@@ -230,12 +230,12 @@ fn load( tx: &Tx , collection: &Collection , most: u64 ) -> Result<Load<Meta>> {
 			_ => is_missing = true ,
 		}
 		Ok( () )
-	} )?;
+	})?;
 	Ok( match ( is_missing , size > most ) {
 		( true , _ ) => Load::Missing ,
 		( _ , true ) => Load::TooLarge ,
 		_ => Load::Entries( entries ) ,
-	} )
+	})
 }
 
 /// Makes the index records that the settings ask for. Every later write keeps them so.
@@ -265,7 +265,7 @@ fn make_again(
 				}
 			}
 			Ok( found.last().filter( |_| found.len() == STEP ).map( |( at , _ )| at.clone() ) )
-		} )?;
+		})?;
 		drop( turn );
 		if last.is_none() {
 			return Ok( () );

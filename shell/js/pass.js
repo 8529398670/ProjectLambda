@@ -69,7 +69,7 @@ const Pass = {
 			const found = await Device.passOf( sealed , app , this.LASTS );
 			history.replaceState( null , "" , found?.view ?? "/" );
 			if ( found ) await this.use( found , app );
-		} );
+		});
 		await Shell.open();
 	},
 

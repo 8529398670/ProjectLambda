@@ -51,7 +51,7 @@ pub( super ) fn parse( text: &str , known: &Known<'_> ) -> Result<( App , Vec<Pr
 	let name = names::clean( &top.text( "name" , "" ) ).unwrap_or_else( || {
 		top.wrong( "name" , "must be a name of at most 80 characters" );
 		String::new()
-	} );
+	});
 	let slug = read_slug( &top , &name );
 	let app = App {
 		// A new one. Whoever knows that the app is there already puts in the one it has.
@@ -91,7 +91,7 @@ fn read_slug( top: &Section , name: &str ) -> String {
 			top.wrong( "slug" , "is missing, and none can be made from this name" );
 		}
 		String::new()
-	} )
+	})
 }
 
 /// Reads the app's own address, if it has one. It follows the rules of the host's own.
@@ -193,7 +193,7 @@ fn read_lambdas( top: &Section , known: &Known<'_> ) -> Vec<Uuid> {
 fn find( known: &Known<'_> , written: &str , kind: PieceKind ) -> Result<Uuid , String> {
 	let name = full_name( written , kind , None ).ok_or_else( || {
 		format!( "{written:?} is not a name such as tools/{}/todo" , kind.parent() )
-	} )?;
+	})?;
 	match known.pieces.find( &name , kind ) {
 		Ok( piece ) => Ok( piece.id ) ,
 		// It comes back when its folder does, or when a new version is good.

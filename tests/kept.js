@@ -138,7 +138,7 @@ async function test( name , old ) {
 			check( `${name}: done again` , !problem , problem );
 			await change( client , page );
 			return look( client , page , accounts );
-		} );
+		});
 		// Two shells do not fit into one process.
 		await writeFile( path.join( data , "after.json" ) , JSON.stringify( { name , recovery , accounts , other , safer , after } ) );
 		const [ code ] = await once( spawn( process.execPath , [ import.meta.filename , old , data ] , { stdio: "inherit" } ) , "exit" );
@@ -156,6 +156,8 @@ async function goBack( tree , data ) {
 		const hasOthers = client.addAccount !== undefined;
 		if ( !hasOthers && accounts.length > 0 ) return check( `${name} with the program before: it opens` , page.me.id !== undefined );
 		if ( !hasOthers ) delete after.others;
+		// The test browser of version 115 does not look at what the owner picked.
+		if ( !client.Picks && after.picked ) return check( `${name} with the program before: it opens` , page.me.id !== undefined );
 		// Version 109 opens docs that are shared, and does not say who has them.
 		if ( !client.Sharing ) {
 			delete after.members;
@@ -171,7 +173,7 @@ async function goBack( tree , data ) {
 			check( `${name}: undone and done again by the program before` , !problem , problem );
 		}
 		await client.doc( page , "docs.set" , { collection: "cards" , id: "sealed-one" , fields: { last: true } } );
-	} );
+	});
 }
 
 if ( process.argv.length > 2 ) {

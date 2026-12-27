@@ -15,7 +15,7 @@ const PHRASE = "a long marker phrase";
 const say = ( host , words , input = "" ) => new Promise( ( resolve , reject ) => {
 	const ran = execFile( program , words , { cwd: host.folder , encoding: "buffer" , maxBuffer: 2 ** 29 } , ( error , out , err ) => error ? reject( new Error( `${words.join( " " )}: ${err}` ) ) : resolve( out ) );
 	ran.stdin.end( input );
-} );
+});
 
 // deliver does what docker/backup.sh does, with a folder as the place.
 async function deliver( host ) {

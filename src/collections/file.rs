@@ -89,7 +89,7 @@ pub( super ) fn parse( text: &str ) -> Result<( Settings , Vec<Problem> ) , Vec<
 		Ok( (
 			Settings { name , indexes: fields , encryption , sharing , keep , offline , clash } ,
 			warnings ,
-		) )
+		))
 	} else {
 		Err( problems )
 	}
@@ -114,7 +114,7 @@ fn read_sharing( top: &Section , new_docs: &Section ) -> Sharing {
 			new_docs.wrong( "others_can" , "must be read, add or change" );
 		}
 		can
-	} );
+	});
 	let group = new_docs.has( "group" ).then( || new_docs.text( "group" , "" ) );
 	if group.is_some() && seen_by != SeenBy::Group {
 		new_docs.wrong( "group" , "needs seen_by: group" );
@@ -144,7 +144,7 @@ fn read_keep( top: &Section ) -> Keep {
 		is_throwaway: top.flag( "throwaway" , false ) ,
 		name_field: top.has( "name_field" ).then( || top.text( "name_field" , "" ) ).and_then( |text| {
 			Path::parse( &text ).map_err( |problem| top.wrong( "name_field" , &problem ) ).ok()
-		} ) ,
+		}) ,
 	};
 	copies.finish();
 	if keep.is_throwaway && keep.delete_after.is_none() {

@@ -65,20 +65,21 @@ const Recovery = {
 	},
 
 	// show puts a key on the screen. `replaces` says whether there is one already, which
-	// works until this one is saved, `startsOver` that nobody has the old one any more, and
-	// `canWait` that it can be made another time.
-	show( secret , saved , { replaces = false , startsOver = false , canWait = false } = {} ) {
+	// works until this one is saved, `startsOver` that nobody has the old one any more,
+	// `canWait` that it can be made another time, and `isHelped` that the owner can bring this
+	// person back without it.
+	show( secret , saved , { replaces = false , startsOver = false , canWait = false , isHelped = false } = {} ) {
 		this.saved = saved;
 		document.getElementById( "recovery-starts-over" ).hidden = !startsOver;
 		document.getElementById( "recovery-later" ).hidden = !canWait;
-		document.getElementById( "recovery-warning" ).textContent = Text.get( Owner.version?.list.person ? "recovery.warning_person" : "recovery.warning" );
+		document.getElementById( "recovery-warning" ).textContent = Text.get( isHelped ? "recovery.warning_person" : "recovery.warning" );
 		for ( const id of [ "recovery-replaces" , "recovery-keep" ] ) document.getElementById( id ).hidden = !replaces;
 		this.shown = this.write( secret );
 		document.getElementById( "recovery-key" ).replaceChildren( ...this.groups( this.shown ).map( ( group ) => {
 			const part = document.createElement( "span" );
 			part.textContent = group;
 			return part;
-		} ) );
+		}));
 		document.getElementById( "recovery-address" ).textContent = location.origin;
 		document.getElementById( "recovery-date" ).textContent = this.date();
 		const canvas = document.getElementById( "recovery-qr" );

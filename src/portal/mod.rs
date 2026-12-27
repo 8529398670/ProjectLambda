@@ -69,13 +69,13 @@ impl Portal {
 				let wrong = |problem: &str| Failure::bad_input( "days" , problem );
 				let key = portal.connect( days , lets_in , Some( from ) )?.map_err( wrong )?;
 				Ok( Json::object( [ ( "key" , key.into() ) ] ) )
-			} ) ,
+			}) ,
 			( "portal.disconnect" , true , |portal , _ , from| {
 				portal.disconnect( from ).map( |()| Json::Null )
-			} ) ,
+			}) ,
 			( "portal.let_in" , true , |portal , input , _| {
 				portal.let_in( is_on( input , "on" )? ).map( |()| Json::Null )
-			} ) ,
+			}) ,
 			( "portal.show" , false , |portal , _ , _| portal.show() ) ,
 		];
 		for ( name , changes , run ) in verbs {
@@ -91,7 +91,7 @@ impl Portal {
 					portal.people.note( call , name , "" )?;
 				}
 				Ok( answer )
-			} );
+			});
 		}
 	}
 
@@ -127,7 +127,7 @@ impl Portal {
 		self.people.database().update( |tx| {
 			end( tx , from )?;
 			tx.put( PORTAL , KEY , &record )
-		} )?;
+		})?;
 		self.people.end_page_keys()?;
 		Ok( Ok( credential.reveal() ) )
 	}
@@ -147,7 +147,7 @@ impl Portal {
 				record.links.clear();
 			}
 			tx.put( PORTAL , KEY , &record )
-		} )
+		})
 	}
 
 	fn show( &self ) -> Result<Json> {
@@ -156,7 +156,7 @@ impl Portal {
 			( "made" , record.as_ref().map( |record| record.made ).into() ) ,
 			( "ends" , record.as_ref().map( |record| record.ends ).into() ) ,
 			( "lets_in" , record.is_some_and( |record| record.lets_in ).into() ) ,
-		] ) )
+		]))
 	}
 
 	/// Finds what a key belongs to, if it still works.
@@ -167,7 +167,7 @@ impl Portal {
 				&& credential.id == record.id
 				&& credential.matches( &record.hash )
 				&& Timestamp::now() < record.ends
-		} ) )
+		}))
 	}
 }
 

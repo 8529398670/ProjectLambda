@@ -61,7 +61,7 @@ const Switch = {
 		Transport.send( "accounts.last" , { account , app } ).catch( ( error ) => {
 			this.told = "";
 			console.error( error );
-		} );
+		});
 	},
 
 	draw( open ) {

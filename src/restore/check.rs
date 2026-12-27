@@ -55,7 +55,7 @@ pub fn try_data( data_dir: &Path , secret: Key ) -> Result<Checked> {
 			|problem| found.wrong.push( problem ) ,
 		)?;
 		Ok( ( problem , signers , backup::sums( tx )? ) )
-	} )?;
+	})?;
 	found.wrong.extend( owners.map( |error| format!( "{error:#}" ) ) );
 	for ( what , hash ) in sums.iter().filter( |( what , _ )| matches!( what , What::Version( _ ) ) ) {
 		let path = what.path( data_dir ).context( "a version is a file" )?;
@@ -99,7 +99,7 @@ impl Checked {
 		self.records += database.check_all( |bucket , place| {
 			let place: String = place.iter().map( |byte| format!( "{byte:02x}" ) ).collect();
 			wrong.push( format!( "{name}: {} {place} does not open" , bucket.name() ) );
-		} )?;
+		})?;
 		self.wrong.extend( wrong );
 		Ok( () )
 	}

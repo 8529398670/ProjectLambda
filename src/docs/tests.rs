@@ -97,7 +97,7 @@ impl Callers for Keys {
 				collections ,
 				visit: Some( Arc::new( visit ) ) ,
 				..Reach::nothing( self.instance , id )
-			} ) ) );
+			})));
 		}
 		let account = match account {
 			"one" => ONE ,
@@ -111,7 +111,7 @@ impl Callers for Keys {
 			ending: self.ending.clone() ,
 			run: ( kind == "run" ).then( a_run ) ,
 			..Reach::nothing( self.instance , account )
-		} );
+		});
 		Ok( if kind == "page" { Caller::Page( reach ) } else { Caller::Lambda( reach ) } )
 	}
 
@@ -365,7 +365,7 @@ fn changes_as_the_shell_makes_them() {
 					( "collection" , "cards".into() ) ,
 					( "id" , id.as_str().into() ) ,
 					( "fields" , take( "fields" ).unwrap() ) ,
-				] );
+				]);
 				let answer = host.raw( "page one" , &verb , &input.to_string() );
 				if let Some( field ) = take( "error" ) {
 					assert_eq!( answer.unwrap_err().details[ "field" ] , field , "{about}" );
@@ -419,7 +419,7 @@ fn the_life_of_a_doc() {
 	let want = json!( {
 		"id": "a" , "uuid": uuid , "revision": 1 , "mode": "host-readable" ,
 		"owner": ONE.to_string() , "created_at": time , "changed_at": time , "data": { "n": null } ,
-	} );
+	});
 	assert_eq!( first , want );
 
 	for ( verb , more , data ) in [
@@ -484,7 +484,7 @@ fn the_life_of_a_doc() {
 			let ( data , _held ) = read_data( tx , &host.instance , place , doc , &meta )?;
 			assert_eq!( Json::Object( data ).to_string() , "{}" );
 			Ok( () )
-		} )
+		})
 		.unwrap();
 }
 
@@ -626,15 +626,15 @@ fn writers_at_once_lose_nothing() {
 					let set = json!( {
 						"collection": "cards" , "id": "a" ,
 						"fields": { "sum": sum } , "base_revision": doc[ "revision" ] ,
-					} );
+					});
 					match host.send( "docs.set" , &set ) {
 						Ok( _ ) => break ,
 						Err( failure ) => assert_eq!( failure.code , "changed" ) ,
 					}
 				}
-			} );
+			});
 		}
-	} );
+	});
 	let doc = host.send( "docs.get" , &json!( { "collection": "cards" , "id": "a" } ) ).unwrap();
 	assert_eq!( ( &doc[ "data" ][ "sum" ] , &doc[ "revision" ] ) , ( &json!( WRITERS ) , &json!( WRITERS + 1 ) ) );
 }
@@ -671,9 +671,9 @@ fn adding_at_once_loses_nothing() {
 				];
 				let done = host.send( "docs.batch" , &json!( { "changes": changes } ) ).unwrap();
 				assert_eq!( done[ "results" ][ 2 ][ "removed" ] , 1 );
-			} );
+			});
 		}
-	} );
+	});
 	let mut data = host.data( "a" );
 	assert_eq!( data[ "sum" ] , json!( 1225.5 ) );
 	assert_eq!( ( &data[ "left" ] , &data[ "once" ] ) , ( &json!( [] ) , &json!( [ "x" ] ) ) );
@@ -842,7 +842,7 @@ fn chosen_fields_of_many_docs() {
 		.map( |doc| {
 			assert_eq!( doc[ "data" ].as_object().unwrap().len() , 1 );
 			doc[ "data" ][ "n" ].as_u64().unwrap()
-		} )
+		})
 		.collect();
 	numbers.sort_unstable();
 	assert!( numbers.into_iter().eq( 0..8 ) );
@@ -932,7 +932,7 @@ fn a_list_goes_on_past_many_docs_of_others() {
 				tx.put( DOC_META , &doc_place( place , Uuid::random() ) , &meta )?;
 			}
 			Ok( () )
-		} )
+		})
 		.unwrap();
 	host.card( "b" , &json!( {} ) );
 	let page = host.send( "docs.list" , &json!( { "collection": "cards" } ) ).unwrap();

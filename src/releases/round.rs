@@ -121,7 +121,7 @@ impl Engine {
 			.keys()
 			.filter( |( path , kind )| {
 				!known.iter().any( |( _ , one )| one.path == *path && one.kind == *kind )
-			} )
+			})
 			.collect();
 		let ( mut gone , mut is_changed ) = ( Vec::new() , false );
 		for ( id , record ) in known {
@@ -242,7 +242,7 @@ impl Engine {
 					{
 						let note = work.releases[ repo ].part( &name ).and_then( |part| {
 							part.reason.clone().filter( |_| part.state == State::Live )
-						} );
+						});
 						self.settle( work , &target , package.version , ( State::Live , note ) )?;
 					}
 					continue;
@@ -277,7 +277,7 @@ impl Engine {
 					let most = MOST_PAGES / 1_000_000;
 					target.problem = Some( format!(
 						"the pages of its repo are larger than {most} MB together"
-					) );
+					));
 				}
 				Ok( piece ) => {
 					target.lists.clone_from( &piece.lambdas );
@@ -439,7 +439,7 @@ impl Engine {
 				let is_new =
 					known.iter().any( |( one , its )| one == name || ( id.is_some() && *its == id ) );
 				if is_new { None } else { self.pieces().find( name , PieceKind::Lambda ).err() }
-			} );
+			});
 			let Some( missing ) = missing else { continue };
 			if piece.kind == PieceKind::Page {
 				target.problem =
@@ -503,7 +503,7 @@ impl Engine {
 		let reason = target.problem.clone().or_else( || {
 			let is_over = matches!( state , State::Live | State::Waiting );
 			target.note.clone().filter( |_| is_over )
-		} );
+		});
 		let part = Part {
 			name: target.name.clone() ,
 			id: target.id ,

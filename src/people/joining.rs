@@ -110,7 +110,7 @@ impl People {
 				self.save_pin( tx , person , pin.clone() )?;
 			}
 			Ok( cookie )
-		} )?;
+		})?;
 		call.set_cookie = Some( cookie );
 		Ok( Json::Null )
 	}
@@ -127,7 +127,7 @@ impl People {
 			let is_there = person.owner
 				|| all.iter().any( |( _ , one )| {
 					one.person == from.person && one.instance == invite.instance
-				} );
+				});
 			if is_there {
 				let problem = "You already have an account there.";
 				return Err( Failure::not_possible( problem ).into() );
@@ -151,7 +151,7 @@ impl People {
 			invite.take_place( account );
 			tx.put( INVITES , id.as_bytes() , &invite )?;
 			Ok( Json::object( [ ( "id" , account.into() ) ] ) )
-		} )
+		})
 	}
 
 	/// Lists who came with an invite of the caller, and is not vouched for yet, or not by what
@@ -188,10 +188,10 @@ impl People {
 					( "account" , by.into() ) ,
 					( "number" , key.number.into() ) ,
 					( "key" , key.key.into() ) ,
-				] ) );
+				]));
 			}
 			Ok( Json::object( [ ( "items" , Json::List( found ) ) ] ) )
-		} )
+		})
 	}
 
 	/// Saves that whoever made the invite vouches for the person who came with it.
@@ -223,7 +223,7 @@ impl People {
 			key.check( &statement , &raw ).map_err( |_| Failure::bad_signature() )?;
 			voucher.signed = Some( Signed { account , number , signature: signature.clone() } );
 			tx.put( VOUCHERS , person.as_bytes() , &voucher )
-		} )
+		})
 	}
 }
 

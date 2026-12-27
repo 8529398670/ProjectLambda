@@ -17,7 +17,7 @@ for await ( const line of createInterface( { input: process.stdin } ) ) {
 	const { number , request } = JSON.parse( line );
 	answer( request ).then( ( envelope ) => {
 		process.stdout.write( `${JSON.stringify( { number , envelope } )}\n` );
-	} );
+	});
 }
 
 async function answer( { path , ...request } ) {

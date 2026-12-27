@@ -83,7 +83,7 @@ fn is_seen(
 		&& match before.list {
 			None => before.by == Some( sight.account ) || meta.owner == sight.account ,
 			Some( list ) => sight.of( meta.owner , Some( list ) , meta.sealed.is_some() )?.is_some() ,
-		} )
+		})
 }
 
 /// Whether an account can open a sealed note. Without a list it is for whoever made the change.
@@ -91,7 +91,7 @@ pub( super ) fn opens( sight: &Sight , by: Uuid , note: &actions::SealedNote ) -
 	Ok( match &note.list {
 		None => by == sight.account ,
 		Some( ( under , _ ) ) => sight.of( by , Some( under.list ) , true )?.is_some() ,
-	} )
+	})
 }
 
 /// Reads the docs of one collection as they were.
@@ -204,7 +204,7 @@ impl<'a> Past<'a> {
 			shown.extend( own.map( |own| ( "can".to_owned() , own.can.as_str().into() ) ) );
 			shown.insert( "data".to_owned() , Json::Object( data ) );
 			Json::Object( shown )
-		} ) )
+		}))
 	}
 
 	/// The docs that had these IDs. Another one can have the ID now.
@@ -227,7 +227,7 @@ impl<'a> Past<'a> {
 					found.insert( meta.id.clone() , ( doc , meta ) );
 				}
 				Ok( () )
-			} )?;
+			})?;
 		}
 		Ok( found )
 	}
@@ -297,7 +297,7 @@ impl Docs {
 						// As text, so that no JSON reader on the way loses digits.
 						shown.insert( "data".to_owned() , write_object( &data ).into() );
 						Json::Object( shown )
-					} );
+					});
 					one.insert( "state".to_owned() , state.into() );
 				} else {
 					let ( mut notes , mut is_cut ) =
@@ -349,11 +349,11 @@ impl Docs {
 				docs.push( one );
 				last = Some( doc );
 				Ok( () )
-			} )?;
+			})?;
 			let next = last.filter( |_| more ).map( |doc| doc.to_string() ).unwrap_or_default();
 			let parts =
 				[ ( "docs" , Json::List( docs ) ) , ( "time" , moment.at.into() ) , ( "next" , next.into() ) ];
 			Ok( Json::object( parts.into_iter().chain( permits.field( tx )? ) ) )
-		} )
+		})
 	}
 }

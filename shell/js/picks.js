@@ -31,13 +31,18 @@ const Picks = {
 		this.isOld = !found || Boolean( isBehind );
 		if ( this.isOld ) found = this.seen ? this.unpack( this.seen.texts ) : [];
 		else if ( this.seen?.texts.at( -1 ) !== found.at( -1 ).text ) {
-			const { pick: { number , key_number } , hash } = found.at( -1 );
-			this.seen = { number , key_number , hash , texts: found.map( ( { text } ) => text ) };
-			// The next tab has to know it, whatever happens to this one.
-			await Store.keep( "pick" , "newest" , this.seen );
+			await this.remember( found );
 		}
 		if ( found.at( -1 )?.hash !== this.all.at( -1 )?.hash ) this.lets.clear();
 		this.all = found;
+	},
+
+	// remember keeps the versions as the newest that this browser has seen. The next tab has to know
+	// them, whatever happens to this one.
+	async remember( found ) {
+		const { pick: { number , key_number } , hash } = found.at( -1 );
+		this.seen = { number , key_number , hash , texts: found.map( ( { text } ) => text ) };
+		await Store.keep( "pick" , "newest" , this.seen );
 	},
 
 	// A new owner key signs the pick again, so its number comes first.
@@ -105,7 +110,7 @@ const Picks = {
 			const { person , isOwner , state } = known.get( id );
 			if ( [ "none" , "changed" ].includes( state ) ) return null;
 			return isOwner ? id : person;
-		} );
+		});
 	},
 
 	// letsHost says whether a lambda could change a doc by itself: whether the host can open the docs
@@ -143,11 +148,12 @@ const Picks = {
 	// give seals for the host what opens the docs of this person, and of the lists where the owner
 	// picked it for everybody. This browser looks at the signed pick for that, and not at what the
 	// host asks for.
+	// It says whether the host has everything now.
 	async give( page , context ) {
-		if ( this.own( page ).host_access !== "all" ) return;
+		if ( this.own( page ).host_access !== "all" ) return false;
 		const { all } = await Keys.of( page.me.id );
 		// At an app's own address there is only what this app needs.
-		if ( [ ...all.values() ].some( ( { own } ) => !own ) ) return;
+		if ( [ ...all.values() ].some( ( { own } ) => !own ) ) return false;
 		const { box , keys } = await context.ask( "escrow.wanted" , {} );
 		const given = [];
 		for ( const wanted of keys ) {
@@ -155,6 +161,7 @@ const Picks = {
 		}
 		const right = given.filter( Boolean );
 		if ( right.length > 0 ) await context.ask( "escrow.save" , { keys: right } );
+		return right.length === keys.length;
 	},
 
 	async sealed( page , context , all , box , { account , list , number , collections , docs } ) {
@@ -172,12 +179,60 @@ const Picks = {
 	},
 
 	async isAllOn( page , context , id ) {
-		const { lists , ask , me } = context;
+		const { lists , ask } = context;
 		await lists.load( ask , [ { id } ] , true );
-		const members = lists.newest( id )?.members ?? [];
+		return this.isAllFor( page , context , lists.newest( id )?.members ?? [] );
+	},
+
+	async isAllFor( page , context , members ) {
+		const { lists , ask , me } = context;
 		await Sharing.loadGroups( context , members , true );
 		const names = await this.namesOf( { account: me , ask } , Sharing.accountsOf( lists , members ) );
 		return names.length > 0 && names.every( ( name ) => name && this.counts( page.instance.id , name ).host_access === "all" );
+	},
+
+	// shuts says whether the host can open the docs of a list until now, and not with these members.
+	// Such a list gets a new secret, because the host has the one before.
+	async shuts( page , context , id , change ) {
+		const members = context.lists.newest( id )?.members;
+		if ( !members || context.lists.isHosts( id ) ) return false;
+		return this.closes( page , context , members , change( members ) );
+	},
+
+	// closes says the same of docs that these members have now, and those after.
+	async closes( page , context , members , after ) {
+		if ( this.own( page ).host_access !== "all" ) return false;
+		return await this.isAllFor( page , context , members ) && !await this.isAllFor( page , context , after );
+	},
+
+	// opens says whether a lambda gets to docs by itself. It needs nothing from this browser then,
+	// so the call can go on after a restart of the host.
+	async opens( page , parts ) {
+		if ( page.link || page.past || this.own( page ).host_access !== "all" ) return false;
+		if ( !await this.give( page , await Sharing.open( page ) ) ) return false;
+		for ( const { collection , ids } of parts ) {
+			await Docs.sync( page , collection );
+			const copy = Docs.copy( page , collection );
+			const docs = ids ? [ ...ids ].map( ( id ) => copy.find( id ) ).filter( Boolean ) : [ ...copy.docs.values() ];
+			for ( const doc of docs ) if ( doc.item.sealed && copy.isThere( doc ) && !copy.isBroken( doc ) && await this.letsHost( copy , doc.item ) !== "now" ) return false;
+		}
+		return true;
+	},
+
+	// told gives how to say who can open the docs of this person, or null if the owner picked that
+	// nobody is told. It comes from what is so: whether the owner has something that opens them, and
+	// what the signed pick lets the host open.
+	async told( { person , owner } , { owner_texts , pick , wrap , instances } ) {
+		const newest = await this.newest( pick , await OwnerKey.follow( owner_texts , owner.hash ) );
+		const counts = instances.map( ( id ) => Pick.counts( newest , id , person ) );
+		if ( counts.some( ( { show_recovery: said } ) => said === "hidden" ) ) return null;
+		const reaches = counts.map( ( { host_access: access } ) => access );
+		const host = [ "all" , "chosen" ].find( ( one ) => reaches.includes( one ) ) ?? "none";
+		return `account.opens_${host}${wrap ? "_owner" : ""}`;
+	},
+
+	hides( page ) {
+		return !Visits.here && !page.link && this.own( page ).show_recovery === "hidden";
 	},
 
 	// tidy signs again what a lambda changed by itself, once the host may not open it any more. A
@@ -198,10 +253,13 @@ const Picks = {
 		}
 	},
 
+	textOf( { host , instances , people } , before , key_number ) {
+		return JSON.stringify( { number: ( before?.pick.number ?? 0 ) + 1 , previous: before?.hash ?? null , key_number , host , instances , people } );
+	},
+
 	// write makes the text of the version after the newest one, and its signature.
-	async write( { host , instances , people } , before , key_number , secret ) {
-		const pick = { number: ( before?.pick.number ?? 0 ) + 1 , previous: before?.hash ?? null , key_number , host , instances , people };
-		const text = JSON.stringify( pick );
+	async write( picked , before , key_number , secret ) {
+		const text = this.textOf( picked , before , key_number );
 		const { key } = await Owner.signer( secret );
 		return { text , signature: Crypt.base64( await Crypt.sign( key , "encryption.pick" , [ text ] ) ) };
 	},

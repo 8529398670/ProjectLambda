@@ -23,7 +23,7 @@ async function makeThree( page , host ) {
 		const { items } = await Transport.send( "collections.all" );
 		const { id , instance , text } = items.find( ( { name } ) => name === "cards" );
 		await Transport.send( "collections.save" , { id , instance: instance.id , base: text , text: `${text}\nname_field: title\n` } );
-	} );
+	});
 	await page.goto( `${host.address}/_host/instances` );
 	await page.getByRole( "button" , { name: "Home" } ).click();
 	const form = page.locator( "form" ).filter( { hasText: "Add an account" } );
@@ -76,7 +76,7 @@ test( "each tab keeps its account, and nothing of one is in another" , async ( {
 	await isIn( page , "Play" );
 	expect( await idsIn( page ) ).toEqual( [ "of-play" ] );
 	await other.close();
-} );
+});
 
 test( "a file of one account is not there for another" , async ( { owner: page } ) => {
 	await account( page , "Play · Home" ).click();
@@ -94,7 +94,7 @@ test( "a file of one account is not there for another" , async ( { owner: page }
 		expect( await page.evaluate( () => `Sam · ${Page.current.instance.name}` ) ).toBe( name );
 		expect( await details() ).toBe( "no_file" );
 	}
-} );
+});
 
 test( "a link opens in the right account, and says so" , async ( { owner: page , host } ) => {
 	await account( page , "Play · Home" ).click();
@@ -102,7 +102,7 @@ test( "a link opens in the right account, and says so" , async ( { owner: page ,
 	await page.goto( `${host.address}/test/~lab` );
 	await expect( page.locator( "#manage-said" ) ).toContainText( "This is open as Sam · Lab" );
 	expect( await page.evaluate( () => Page.current.instance.name ) ).toBe( "Lab" );
-} );
+});
 
 test( "the search looks in all accounts" , async ( { owner: page } ) => {
 	await page.locator( "#home-words" ).fill( "garden" );
@@ -116,15 +116,15 @@ test( "the search looks in all accounts" , async ( { owner: page } ) => {
 	await isIn( page , "Play" );
 	const frame = await ( await page.waitForSelector( "iframe" ) ).contentFrame();
 	expect( await frame.evaluate( async () => { await host.ready; return host.found; } ) ).toEqual( { collection: "cards" , id: "of-play" } );
-} );
+});
 
 test( "a new browser opens the docs of an account that was made before" , async ( { host , browser } ) => {
 	await another( browser , async ( page ) => {
 		await signIn( page , await host.link() );
 		await account( page , "Sam · Lab" ).click();
 		await isIn( page , "Sam" );
-	} );
-} );
+	});
+});
 
 test( "a removed instance comes back" , async ( { owner: page , host } ) => {
 	await page.goto( `${host.address}/_host/instances` );
@@ -142,4 +142,4 @@ test( "a removed instance comes back" , async ( { owner: page , host } ) => {
 	await page.goto( `${host.address}/test/~lab` );
 	await expect.poll( () => page.evaluate( () => Page.current?.instance.name ) ).toBe( "Lab" );
 	expect( ( await ask( page , "docs.get" , { collection: "cards" , id: "of-lab" } ) ).data.title ).toBe( "Garden of the lab" );
-} );
+});

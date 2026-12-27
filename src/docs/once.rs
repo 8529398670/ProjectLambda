@@ -142,7 +142,7 @@ impl Docs {
 					let status = u64::from( failure.status );
 					Json::object( [ ( "error" , failure.to_json() ) , ( "status" , status.into() ) ] )
 				}
-			} );
+			});
 		}
 		Ok( Json::object( [ ( "items" , Json::List( items ) ) ] ) )
 	}

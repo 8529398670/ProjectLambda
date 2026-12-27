@@ -97,10 +97,10 @@ impl Attached {
 					return Ok( Json::object( [
 						( "items" , Json::List( items ) ) ,
 						( "next" , next.into() ) ,
-					] ) );
+					]));
 				}
 			}
-		} )
+		})
 	}
 
 	/// Brings a file back, with its small copies.
@@ -174,7 +174,7 @@ impl Attached {
 					gone.extend( remove( tx , *id , &record )? );
 				}
 				Ok( ( gone , files.len() ) )
-			} )?;
+			})?;
 			unlink( &self.settings.data_dir , instance.id , &gone );
 			if count < AT_ONCE {
 				return Ok( () );

@@ -119,7 +119,7 @@ impl Json {
 			Self::Object( object ) => {
 				let fields = object.iter().map( |( name , value )| {
 					format!( "{}:{}" , Self::Text( name.clone() ) , value.plain() )
-				} );
+				});
 				format!( "{{{}}}" , fields.collect::<Vec<_>>().join( "," ) )
 			}
 			other => other.to_string() ,
@@ -349,7 +349,7 @@ impl Reader<'_> {
 				char::from_u32( joined ).ok_or( HALF )?
 			}
 			_ => return Err( NOT_JSON ) ,
-		} )
+		})
 	}
 
 	/// Reads the four hex digits of a `\u` escape.

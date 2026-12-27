@@ -10,7 +10,7 @@ export async function report( owner ) {
 		const broken = await import( "./js/broken.js" );
 		broken.fail( "Milk" );
 		broken.reject( "Eggs" );
-	} );
+	});
 	const reports = () => calls.filter( ( { verb } ) => verb === "logs.write" ).map( ( { input } ) => input );
 	await expect.poll( () => reports().length ).toBe( 2 );
 	return reports().sort( ( a , b ) => ( a.fields.kind < b.fields.kind ? 1 : -1 ) );

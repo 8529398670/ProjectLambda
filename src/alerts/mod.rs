@@ -174,7 +174,7 @@ impl Alerts {
 					log!( "[error] sending what needs the owner: {error:#}" );
 				}
 			}
-		} )?;
+		})?;
 		Ok( going )
 	}
 
@@ -214,7 +214,7 @@ impl Alerts {
 				}
 			}
 			Ok( () )
-		} )
+		})
 	}
 
 	/// Tells something that happened and does not last.
@@ -286,7 +286,7 @@ impl Alerts {
 				Sent::NotNow( problem ) | Sent::Refused( problem ) => Some( problem ) ,
 			};
 			Json::object( [ ( "kind" , sender.kind.as_str().into() ) , ( "problem" , problem.into() ) ] )
-		} );
+		});
 		Json::object( [ ( "senders" , Json::List( all.collect() ) ) ] )
 	}
 
@@ -297,11 +297,11 @@ impl Alerts {
 		let senders = self.settings.to.iter().map( |sender| {
 			let problem = problems.get( &sender.kind ).cloned();
 			Json::object( [ ( "kind" , sender.kind.as_str().into() ) , ( "problem" , problem.into() ) ] )
-		} );
+		});
 		Json::object( [
 			( "senders" , Json::List( senders.collect() ) ) ,
 			( "watched_by" , self.settings.watched_by.as_str().into() ) ,
-		] )
+		])
 	}
 
 	/// What needs the owner about the alerts themselves.
@@ -331,7 +331,7 @@ impl Alerts {
 			let later = Some( Later { until: now + time , level: one.level } );
 			let since = known.map_or( now , |known| known.since );
 			tx.put( ALERTS , &place , &Known { since , told: one.level , later } )
-		} )
+		})
 	}
 
 	/// Leaves out what the owner put off, and gives how many that are.

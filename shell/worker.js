@@ -47,7 +47,7 @@ async function save() {
 	await Promise.all( Object.entries( files ).map( async ( [ path , [ type , body ] ] ) => {
 		const bytes = Uint8Array.from( atob( body ) , ( letter ) => letter.charCodeAt( 0 ) );
 		await cache.put( path , new Response( bytes , { headers: { "content-type": type , "x-content-type-options": "nosniff" } } ) );
-	} ) );
+	}));
 	await cache.put( PAGE , page );
 	await skipWaiting();
 }
@@ -92,7 +92,7 @@ function around( { searchParams } ) {
 		"content-security-policy": policyOf( map ),
 		"referrer-policy": "no-referrer",
 		"x-content-type-options": "nosniff",
-	} } );
+	}});
 }
 
 addEventListener( "install" , ( event ) => event.waitUntil( save() ) );
@@ -108,4 +108,4 @@ addEventListener( "fetch" , ( event ) => {
 	}
 	if ( path === SAVED && request.destination === "iframe" ) event.respondWith( around( address ) );
 	else if ( request.destination === "document" && isPage( path ) ) event.respondWith( open( request ) );
-} );
+});

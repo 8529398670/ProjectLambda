@@ -232,7 +232,7 @@ impl People {
 				fields.push( ( "address" , site.address.as_str().into() ) );
 			}
 			Ok( Json::object( fields ) )
-		} )
+		})
 	}
 
 	/// Signs in with a link. If there is no owner yet, a link from
@@ -254,7 +254,7 @@ impl People {
 			Ok( target( tx , &found )?
 				.filter( |_| !is_own )
 				.map( |( id , _ )| ( id , found.restores.is_some() ) ) )
-		} )?;
+		})?;
 		match asked {
 			Some( ( person , true ) ) => self.ask_codes( person , input )? ,
 			Some( ( person , false ) ) => self.ask_second( person , input )? ,
@@ -285,8 +285,8 @@ impl People {
 					( "person" , id.into() ) ,
 					( "signature" , signature.into() ) ,
 					( "ends" , ends.into() ) ,
-				] )
-			} );
+				])
+			});
 			if restores.is_some() {
 				end_all_of( tx , id , Way::Removed )?;
 				forget_ways( tx , id )?;
@@ -298,7 +298,7 @@ impl People {
 			#[ cfg( feature = "portal" ) ]
 			crate::portal::signed_in( tx , credential.id , made.0 )?;
 			Ok( ( if person.setup_done { "/" } else { "/_host/setup" } , sealed , restores , made ) )
-		} )?;
+		})?;
 		call.set_cookie = Some( cookie );
 		let mut fields = vec![ ( "next" , next.into() ) ];
 		let name = if let Some( app ) = call.site.app {

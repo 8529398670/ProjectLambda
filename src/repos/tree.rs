@@ -77,7 +77,7 @@ impl Tree {
 			// It may end before it has read everything, which its own answer shows.
 			scope.spawn( move || stdin.map( |mut stdin| stdin.write_all( input ) ) );
 			child.wait_with_output()
-		} )? )
+		})? )
 	}
 
 	/// The parts of an answer that has a 0 after each. What is no UTF-8 is left out.

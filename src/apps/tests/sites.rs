@@ -29,7 +29,7 @@ impl<'a> Visitor<'a> {
 			"box": encoded( BoxKey::random().public().as_bytes() ) ,
 			"sign": encoded( SignKey::random().public().as_bytes() ) ,
 			"name": "Test" ,
-		} );
+		});
 		Self { host , site , cookie: String::new() , csrf: String::new() , device }
 	}
 

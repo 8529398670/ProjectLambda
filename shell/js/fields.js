@@ -23,7 +23,7 @@ const Fields = {
 		return JSON.parse( text , ( name , value , { source } ) => {
 			if ( !name.isWellFormed() || typeof value === "string" && !value.isWellFormed() ) throw new SyntaxError( "It has half of a character in it." );
 			return typeof value === "number" && String( value ) !== source ? JSON.rawJSON( source ) : value;
-		} );
+		});
 	},
 
 	// nameOf gives what a doc is called in a list: the field that its collection says, or one
@@ -197,7 +197,7 @@ const Fields = {
 				if ( found === null || isLast && found ) throw this.wrong( "fields" , `The path ${this.show( path )} overlaps with another one.` );
 				if ( !found ) names.set( name , isLast ? null : new Map() );
 				names = names.get( name );
-			} );
+			});
 		}
 	},
 

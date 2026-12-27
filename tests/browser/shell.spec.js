@@ -20,13 +20,13 @@ test( "home shows the apps, and one opens and closes without loading the shell a
 	await owner.goBack();
 	await frameOf( owner );
 	expect( await owner.evaluate( () => window.sameShell ) ).toBe( true );
-} );
+});
 
 test( "keys go to the page that was opened" , async ( { owner } ) => {
 	await owner.goto( "/" );
 	await owner.getByRole( "link" , { name: "Test" , exact: true } ).click();
 	await expect.poll( () => owner.evaluate( () => document.activeElement.tagName ) ).toBe( "IFRAME" );
-} );
+});
 
 test( "a page loads all it needs and saves a doc" , async ( { owner } ) => {
 	const problems = [];
@@ -48,13 +48,13 @@ test( "a page loads all it needs and saves a doc" , async ( { owner } ) => {
 			instance: host.instance.short_name,
 			app: host.app.slug,
 		};
-	} );
+	});
 	expect( seen ).toEqual( { ownStyle: "24px" , hostStyle: "#1f5fd6" , icons: true , picture: 30 , me: "Sam" , role: "owner" , instance: "home" , app: "test" } );
 
 	await useAllVerbs( frame , "end-to-end" );
 	// The browser writes down each answer with an error status, and nothing else.
 	expect( problems.filter( ( text ) => !/status of 4\d\d/.test( text ) ) ).toEqual( [] );
-} );
+});
 
 test( "texts fill elements that come later" , async ( { owner } ) => {
 	await owner.goto( "/test" );
@@ -66,11 +66,11 @@ test( "texts fill elements that come later" , async ( { owner } ) => {
 		inner.dataset.i18n = "board.add";
 		box.append( inner );
 		document.body.append( box );
-	} );
+	});
 	await expect( frame.locator( "#later" ) ).toHaveText( "Add a card" );
 	await frame.evaluate( () => { document.getElementById( "later" ).dataset.i18n = "title"; } );
 	await expect( frame.locator( "#later" ) ).toHaveText( "Start" );
-} );
+});
 
 test( "views: back, forward, reload and a copied address" , async ( { owner , context } ) => {
 	await owner.goto( "/test" );
@@ -99,7 +99,7 @@ test( "views: back, forward, reload and a copied address" , async ( { owner , co
 	await copy.goto( owner.url() );
 	await frameOf( copy );
 	await expect( viewIn( copy ) ).toHaveText( "/card/k8" );
-} );
+});
 
 test( "a view cannot leave its page" , async ( { owner } ) => {
 	await owner.goto( "/test/card/k7" );
@@ -111,18 +111,18 @@ test( "a view cannot leave its page" , async ( { owner } ) => {
 		];
 		const codes = await Promise.all( views.map( ( view ) => host.go( view ).then( () => view , ( error ) => error.code ) ) );
 		return codes.filter( ( code ) => code !== "bad_input" );
-	} );
+	});
 	expect( refused ).toEqual( [] );
 	await expect( owner ).toHaveURL( "/test/card/k7" );
 	expect( await frame.evaluate( () => host.go( "/reportsk7" ).then( () => host.view ) ) ).toBe( "/reportsk7" );
-} );
+});
 
 test( "an address is written in one way" , async ( { owner } ) => {
 	await owner.goto( "/test/~home/card/k7/" );
 	await frameOf( owner );
 	await expect( owner ).toHaveURL( "/test/card/k7" );
 	await expect( viewIn( owner ) ).toHaveText( "/card/k7" );
-} );
+});
 
 test( "every address that leads nowhere looks the same" , async ( { owner , browser , host } ) => {
 	for ( const path of [ "/none" , "/Test" , "/test/%61" , "/test/~none" , "/_host/none-such" ] ) {
@@ -139,7 +139,7 @@ test( "every address that leads nowhere looks the same" , async ( { owner , brow
 		await expect( stranger.locator( "#bar" ) ).toBeHidden();
 	}
 	await stranger.context().close();
-} );
+});
 
 test( "a key is replaced before it ends" , async ( { owner } ) => {
 	await owner.clock.install();
@@ -155,9 +155,9 @@ test( "a key is replaced before it ends" , async ( { owner } ) => {
 	await expect.poll( async () => {
 		await list();
 		return new Set( calls.filter( ( call ) => call.verb === "docs.changes" ).map( ( call ) => call.key ) ).size;
-	} ).toBe( 2 );
+	}).toBe( 2 );
 	expect( opened() ).toBe( 2 );
-} );
+});
 
 test( "a restart of the host goes unnoticed" , async ( { owner , host } ) => {
 	await owner.goto( "/test" );
@@ -172,7 +172,7 @@ test( "a restart of the host goes unnoticed" , async ( { owner , host } ) => {
 	// They wait for a moment if the page did not hear yet that the host is back.
 	await expect.poll( () => frame.evaluate( () => host.docs.list( "cards" ).then( ( docs ) => docs.filter( ( { data } ) => data.n ).length ) ) ).toBe( 5 );
 	await expect.poll( () => calls.filter( ( call ) => call.verb === "session.open_page" ).length ).toBe( 1 );
-} );
+});
 
 test( "a session that ends closes the page" , async ( { owner , context } ) => {
 	await owner.goto( "/test" );
@@ -185,7 +185,7 @@ test( "a session that ends closes the page" , async ( { owner , context } ) => {
 	await expect( owner.getByRole( "heading" , { name: "Sign in" , exact: true } ) ).toBeVisible();
 	await expect( owner.locator( "iframe" ) ).toHaveCount( 0 );
 	await expect( owner ).toHaveURL( "/test" );
-} );
+});
 
 test( "the link for another device signs in another browser" , async ( { owner , browser , host } ) => {
 	await owner.goto( "/_host/account" );
@@ -197,7 +197,7 @@ test( "the link for another device signs in another browser" , async ( { owner ,
 	await device.locator( "#sign-in-button" ).click();
 	await expect( device.locator( ".shell-app" ).first() ).toBeVisible();
 	await context.close();
-} );
+});
 
 test( "at most 100 requests of a page wait at once, and the others go later" , async ( { owner } ) => {
 	await owner.goto( "/test" );
@@ -209,7 +209,7 @@ test( "at most 100 requests of a page wait at once, and the others go later" , a
 	const codes = frame.evaluate( () => {
 		const all = Array.from( { length: 105 } , () => host.send( "people.me" ).then( () => "fine" , ( error ) => error.code ) );
 		return Promise.all( all );
-	} );
+	});
 	await expect.poll( () => held ).toBe( 100 );
 	// Time for the others to try once more.
 	await owner.waitForTimeout( 1500 );
@@ -217,7 +217,7 @@ test( "at most 100 requests of a page wait at once, and the others go later" , a
 	release();
 	expect( new Set( await codes ) ).toEqual( new Set( [ "fine" ] ) );
 	expect( held ).toBe( 105 );
-} );
+});
 
 test( "on a phone the page has the whole window below the bar" , async ( { owner } ) => {
 	await owner.setViewportSize( { width: 375 , height: 667 } );
@@ -226,7 +226,7 @@ test( "on a phone the page has the whole window below the bar" , async ( { owner
 	const [ bar , frame ] = [ await owner.locator( "#bar" ).boundingBox() , await owner.locator( "iframe" ).boundingBox() ];
 	expect( frame ).toEqual( { x: 0 , y: bar.height , width: 375 , height: 667 - bar.height } );
 	expect( await owner.evaluate( () => document.documentElement.scrollHeight ) ).toBe( 667 );
-} );
+});
 
 test( "a page that is writing keeps the tab from closing, and Home waits for its writes" , async ( { owner , host } ) => {
 	// isAsked says whether the browser would ask before the tab is closed.
@@ -234,7 +234,7 @@ test( "a page that is writing keeps the tab from closing, and Home waits for its
 		const event = new Event( "beforeunload" , { cancelable: true } );
 		dispatchEvent( event );
 		return event.defaultPrevented;
-	} );
+	});
 	await owner.goto( "/test" );
 	let frame = await frameOf( owner );
 	expect( await isAsked() ).toBe( false );
@@ -251,4 +251,4 @@ test( "a page that is writing keeps the tab from closing, and Home waits for its
 	frame = await frameOf( owner );
 	const found = await frame.evaluate( async ( title ) => ( await host.docs.list( "cards" ) ).filter( ( card ) => card.data?.title?.startsWith( title ) ).length , title );
 	expect( found ).toBe( 4 );
-} );
+});

@@ -21,7 +21,7 @@ const Zip = {
 			let value = byte;
 			for ( let bit = 0; bit < 8; bit++ ) value = value & 1 ? 0xedb88320 ^ value >>> 1 : value >>> 1;
 			return value;
-		} );
+		});
 		for ( const byte of bytes ) sum = this.table[ ( sum ^ byte ) & 0xff ] ^ sum >>> 8;
 		return sum;
 	},

@@ -24,7 +24,7 @@ test( "the script sends what the host wants" , async ( { owner , host } ) => {
 		[ `[ "$1" != rcat ] || { cat >/dev/null; echo "ERROR : no space left" >&2; exit 1; }` , "no space left" ],
 		[ `[ "$1" != rcat ] || { head -c 100 | "${( await run( "which" , [ "rclone" ] ) ).stdout.trim()}" rcat "\${@: -1}"; exit 0; }` , "is not there as it should be" ],
 		[ `[ "$1" != lsjson ] || { echo "ERROR : sign in again" >&2; exit 1; }` , "sign in again" ],
-	] ) {
+	]) {
 		await expect( send( breaks ) ).rejects.toThrow();
 		await owner.reload();
 		await expect( owner.locator( "#manage-body .alert-warning" ) ).toContainText( reason );
@@ -65,7 +65,7 @@ test( "the script sends what the host wants" , async ( { owner , host } ) => {
 		const bytes = await readFile( path.join( entry.parentPath , entry.name ) );
 		for ( const secret of secrets ) expect( bytes.includes( secret ) || bytes.includes( Buffer.from( secret , "hex" ) ) , entry.name ).toBe( false );
 	}
-} );
+});
 
 test( "setup ends once the keys are saved" , async ( { page , fresh } ) => {
 	await startSetup( page , fresh );
@@ -95,7 +95,7 @@ test( "setup ends once the keys are saved" , async ( { page , fresh } ) => {
 	await page.locator( "#manage-body form button" ).click();
 	await expect( page.locator( "#manage-said" ) ).toContainText( "count now" );
 	await expect( page.locator( "#manage-body form" ) ).toHaveCount( 0 );
-} );
+});
 
 test( "without a place for backups nothing asks for them" , async ( { page } ) => {
 	const host = await TestHost.start( { isSetUp: false , hasBackups: false } );
@@ -113,4 +113,4 @@ test( "without a place for backups nothing asks for them" , async ( { page } ) =
 	} finally {
 		await host.stop();
 	}
-} );
+});

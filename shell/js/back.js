@@ -74,7 +74,7 @@ const Back = {
 			const stays = next < now.length && Fields.plain( now[ next ] ) === Fields.plain( value );
 			if ( stays ) next++;
 			return !stays;
-		} );
+		});
 		return items.length > 0 ? [ { kind: "removed" , path: Fields.show( path ) , items , length: now.length , made: 0 , is_new: false } ] : [];
 	},
 

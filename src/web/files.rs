@@ -47,7 +47,7 @@ const VERSION: HeaderName = HeaderName::from_static( "lambda-version" );
 /// The address of a file in the shell's page.
 static OWN_ADDRESS: LazyLock<Regex> = LazyLock::new( || {
 	Regex::new( r#"(src|href)="(/_host/(?:shell|lib)/[^"?]+)""# ).expect( "the pattern is right" )
-} );
+});
 
 /// How long the files of an old version of a page stay in memory after they were asked for.
 const OLD_LASTS: Duration = Duration::from_secs( 60 * 60 );
@@ -283,7 +283,7 @@ fn library_of( others: &HashMap<String , File> ) -> Json {
 			saved::data( file.kind , &file.body )
 		};
 		Some( ( name.to_owned() , address.into() ) )
-	} );
+	});
 	Json::Object( all.collect() )
 }
 
@@ -292,7 +292,7 @@ fn kept_of( others: &HashMap<String , File> , version: &str ) -> Json {
 	let files = others.iter().map( |( address , file )| {
 		let body = Json::Text( STANDARD.encode( &file.body ) );
 		( address.clone() , Json::List( vec![ file.kind.into() , body ] ) )
-	} );
+	});
 	Json::object( [ ( "version" , version.into() ) , ( "files" , Json::Object( files.collect() ) ) ] )
 }
 
@@ -409,7 +409,7 @@ impl File {
 			tag: HeaderValue::from_str( &format!( "W/\"{}\"" , file_tag( &body ) ) )? ,
 			body ,
 			packed: smaller.then( || packed.into() ) ,
-		} )
+		})
 	}
 
 	fn send( &self , asked: &HeaderMap ) -> Response {
@@ -475,5 +475,5 @@ fn takes_gzip( asked: &HeaderMap ) -> bool {
 		let ( name , weight ) = part.split_once( ';' ).unwrap_or( ( part , "q=1" ) );
 		let weight = weight.trim().strip_prefix( "q=" ).and_then( |weight| weight.parse().ok() );
 		name.trim().eq_ignore_ascii_case( "gzip" ) && weight.is_none_or( |weight: f32| weight > 0.0 )
-	} )
+	})
 }

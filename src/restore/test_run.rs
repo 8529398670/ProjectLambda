@@ -84,7 +84,7 @@ pub fn test(
 		let restored = restore( &order , out )?;
 		( backup , key ) = ( Some( restored.backup ) , restored.key );
 		look( &folder , &restored , keys , out )
-	} )();
+	})();
 	drop( opened );
 	ensure!( !folder.exists() , "{} is still there, and open" , folder.display() );
 	let problem = done.err().map( |error| format!( "{error:#}" ) );

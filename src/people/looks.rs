@@ -73,7 +73,7 @@ impl Theme {
 			second: needed( "second" )? ,
 			background: color( "background" )? ,
 			surface: color( "surface" )? ,
-		} )
+		})
 	}
 
 	fn to_json( &self ) -> Json {
@@ -85,7 +85,7 @@ impl Theme {
 			( "second" , self.second.as_str().into() ) ,
 			( "background" , self.background.clone().into() ) ,
 			( "surface" , self.surface.clone().into() ) ,
-		] )
+		])
 	}
 }
 
@@ -118,7 +118,7 @@ impl People {
 			let place = found.map( |found| place_of( tx , found.person ) ).transpose()?.flatten();
 			let look: Option<Look> = tx.get( LOOKS , place.unwrap_or( account ).as_bytes() )?;
 			Ok( look.unwrap_or_default().to_json( app ) )
-		} )
+		})
 	}
 
 	/// The same for whoever is signed in. There is none before setup.
@@ -148,7 +148,7 @@ impl People {
 		self.change_look( call , None , |look| {
 			( look.theme , look.themes ) = ( theme , themes );
 			Ok( () )
-		} )
+		})
 	}
 
 	/// Saves the keys of one shortcut. Without any it has its usual ones again.
@@ -176,7 +176,7 @@ impl People {
 				return Err( Failure::bad_input( "id" , &message ) );
 			}
 			Ok( () )
-		} )
+		})
 	}
 
 	fn change_look(
@@ -192,7 +192,7 @@ impl People {
 			change( &mut look )?;
 			tx.put( LOOKS , account.as_bytes() , &look )?;
 			Ok( look.to_json( app ) )
-		} )
+		})
 	}
 }
 
@@ -231,5 +231,5 @@ fn read_id<'a>( input: &'a Input , name: &str ) -> Result<&'a str , Failure> {
 fn is_color( text: &str ) -> bool {
 	text.strip_prefix( '#' ).is_some_and( |hex| {
 		hex.len() == 6 && hex.bytes().all( |digit| matches!( digit , b'0'..=b'9' | b'a'..=b'f' ) )
-	} )
+	})
 }

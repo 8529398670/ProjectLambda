@@ -93,14 +93,14 @@ impl Access {
 			found.last = last_access( tx )?;
 			found.signed_in = tx.places( SESSIONS , &[] , None , usize::MAX )?.into_iter().collect();
 			people::instance_ids( tx )
-		} )?;
+		})?;
 		for instance in instances {
 			let database =
 				Database::open_instance( data_dir , instance , &keys.instance( instance ) )?;
 			let lists = database.view( |tx| {
 				let all = lists::BUCKETS.iter();
 				all.map( |bucket| Ok( ( bucket.name() , tx.all( *bucket )? ) ) ).collect()
-			} )?;
+			})?;
 			found.lists.insert( instance , lists );
 			for ( id , early ) in database.view( early::all )? {
 				let gone =
@@ -205,7 +205,7 @@ pub fn apply( folder: &Path , keys: &HostKeys , access: &Access , at: Timestamp 
 			tx.delete_all( IMAGES , &[] )?;
 		}
 		sort_after_restore( tx )
-	} )?;
+	})?;
 	let settings = people::Settings {
 		address: String::new() ,
 		data_dir: folder.to_owned() ,
@@ -242,7 +242,7 @@ pub fn apply( folder: &Path , keys: &HostKeys , access: &Access , at: Timestamp 
 			.map( |( gone , number , at )| {
 				let Gone { kind , collection , id , .. } = *gone;
 				Lost { kind , collection , id , at: *at , number: *number }
-			} )
+			})
 			.collect();
 		count += docs.lose( &instance , &own )?;
 	}
@@ -264,7 +264,7 @@ fn take_records( host: &Database , records: &Records ) -> Result<()> {
 			PERSON_KEYS => place.split_at_checked( 16 ).is_some_and( |( person , place )| {
 				people.contains( person )
 					&& place.get( ..16 ).is_some_and( |account| own.contains( account ) )
-			} ) ,
+			}) ,
 			PERSON_LISTS | PERSON_HOLDERS | PERSON_RECOVERY | PERSON_PUBLIC | KNOWN_PEOPLE
 			| VOUCHERS | SECONDS | PASSWORDS | PASSKEYS => {
 				place.get( ..16 ).is_some_and( |person| people.contains( person ) )
@@ -282,5 +282,5 @@ fn take_records( host: &Database , records: &Records ) -> Result<()> {
 			}
 		}
 		Ok( () )
-	} )
+	})
 }

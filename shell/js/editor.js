@@ -65,7 +65,7 @@ class Editor {
 				if ( sent > 0 && text === before ) this.show();
 				return;
 			}
-		} );
+		});
 		this.turn = turn.catch( () => {} );
 		return turn;
 	}
@@ -142,7 +142,7 @@ class Editor {
 		area.addEventListener( "change" , () => {
 			const list = area.value.split( "\n" ).map( ( line ) => line.trim() ).filter( Boolean );
 			this.set( path , list.length > 0 ? list : null );
-		} );
+		});
 		return Build.field( label , area , help );
 	}
 
@@ -154,7 +154,7 @@ class Editor {
 			const now = this.listAt( path ).filter( ( one ) => one !== value );
 			if ( isOn ) now.push( value );
 			this.set( path , now.length > 0 ? now : null );
-		} ) );
+		}));
 		return Build.make( "fieldset" , "mb-3" , Build.make( "legend" , "form-label" , label ) , ...checks );
 	}
 }

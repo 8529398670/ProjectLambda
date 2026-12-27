@@ -178,7 +178,7 @@ const Docs = {
 		const closed = [];
 		// The host opens the others by itself.
 		for ( const part of parts ) if ( !await this.isPlain( page , part.collection ) ) closed.push( part );
-		if ( closed.length === 0 ) return { envelope: await Page.send( page , { verb , input: rest , idempotency_key , ...act } ) };
+		if ( closed.length === 0 || await Picks.opens( page , closed ) ) return { envelope: await Page.send( page , { verb , input: rest , idempotency_key , ...act } ) };
 		for ( let isLast = false; ; isLast = true ) {
 			const given = await this.permit( page , lambda , closed , action_id );
 			const envelope = await Page.send( page , { verb , input: { ...rest , docs: given } , idempotency_key , ...act } );
@@ -343,7 +343,7 @@ const Docs = {
 		await this.signMode( page , collection , true , ( mode ) => this.ask( page , "collections.sign_mode" , { collection: name , ...mode } ) , async () => {
 			await this.lookAgain( page );
 			return page.collections.find( ( { id } ) => id === collection.id );
-		} );
+		});
 		return true;
 	},
 
@@ -423,13 +423,13 @@ const Docs = {
 			if ( !past ) await this.fetch( page , collection , [ id ] );
 			const doc = copy.find( id );
 			if ( !doc ) throw this.noDoc();
-			return this.show( copy , doc , chosen );
+			return this.show( page , copy , doc , chosen );
 		}
 		const wanted = new Set( Fields.list( input , "ids" ).map( ( id ) => this.checkId( id , "ids" ) ) );
 		if ( ids.length > this.MOST ) throw Fields.wrong( "ids" , `ids can have ${this.MOST} at most.` );
 		if ( !past ) await this.fetch( page , collection , [ ...wanted ] );
 		const items = [ ...wanted ].map( ( id ) => copy.find( id ) ).filter( Boolean );
-		return { items: items.map( ( doc ) => this.show( copy , doc , chosen ) ) , missing: [ ...wanted ].filter( ( id ) => !copy.find( id ) ) };
+		return { items: items.map( ( doc ) => this.show( page , copy , doc , chosen ) ) , missing: [ ...wanted ].filter( ( id ) => !copy.find( id ) ) };
 	},
 
 	noDoc() {
@@ -462,9 +462,9 @@ const Docs = {
 		await this.copy( page , collection ).sync( ( verb , input ) => this.ask( page , verb , { ...input , collection: collection.name } ) , takesPlain );
 	},
 
-	show( copy , doc , chosen ) {
+	show( page , copy , doc , chosen ) {
 		const { list } = doc.item;
-		return this.showAs( { ...doc.item , ...list && doc.item.sealed && { can: copy.lists.rights( list.id )?.can ?? "read" } } , copy.dataOf( doc ) , chosen );
+		return this.showAs( { ...doc.item , ...Picks.hides( page ) && { mode: undefined } , ...list && doc.item.sealed && { can: copy.lists.rights( list.id )?.can ?? "read" } } , copy.dataOf( doc ) , chosen );
 	},
 
 	showAs( { id , uuid , revision , mode , owner , by , list , can , created_at , changed_at , delete_at } , opened , chosen ) {
@@ -489,7 +489,7 @@ const Docs = {
 		docs.sort( ( one , other ) => Fields.compareTexts( one.item.uuid , other.item.uuid ) );
 		const shown = docs.slice( 0 , limit );
 		const copy = past ?? this.copy( page , collection );
-		return { items: shown.map( ( doc ) => this.show( copy , doc , chosen ) ) , next: docs.length > limit ? shown.at( -1 ).item.uuid : "" };
+		return { items: shown.map( ( doc ) => this.show( page , copy , doc , chosen ) ) , next: docs.length > limit ? shown.at( -1 ).item.uuid : "" };
 	},
 
 	async query( page , collection , input , past = null ) {
@@ -504,7 +504,7 @@ const Docs = {
 		}
 		const { places , more , extras } = Query.run( query , all.map( ( doc ) => ( { uuid: doc.item.uuid , data: copy.dataOf( doc ) , doc } ) ) );
 		return {
-			items: places.map( ( place ) => this.show( copy , place.doc.doc , chosen ) ),
+			items: places.map( ( place ) => this.show( page , copy , place.doc.doc , chosen ) ),
 			next: more ? Query.cursor( query , places.at( -1 ) ) : "",
 			...JSON.parse( JSON.stringify( extras ) ),
 		};
@@ -536,7 +536,7 @@ const Docs = {
 		const items = answer.items.filter( ( { uuid , revision } ) => {
 			const known = copy.docs.get( uuid )?.item;
 			return !known || known.expired || known.deleted || known.revision <= revision;
-		} );
+		});
 		return this.openOld( copy , { ...answer , items } , chosen , ( { deleted } ) => ( { deleted } ) );
 	},
 
@@ -627,7 +627,7 @@ const Docs = {
 				if ( error instanceof HostError ) error.details.index = index;
 				throw error;
 			}
-		} );
+		});
 	},
 
 	readChange( page , verb , input ) {
@@ -695,7 +695,7 @@ const Docs = {
 					const { id , uuid , revision } = item;
 					this.copy( page , collection ).learn( item , results[ at ] );
 					return { id , uuid , revision , ...more };
-				} );
+				});
 				return answers;
 			} catch ( error ) {
 				if ( !( error instanceof HostError ) || isLast ) throw error;
@@ -730,7 +730,7 @@ const Docs = {
 		await Promise.all( [ ...byCollection ].map( ( [ collection , changes ] ) => {
 			const ids = [ ...new Set( changes.map( ( { id } ) => id ) ) ];
 			return ids.length > this.FEW ? this.sync( page , collection ) : this.fetch( page , collection , ids );
-		} ) );
+		}));
 	},
 
 	// make gives the entry of docs.batch for each change. Later ones of the same doc build

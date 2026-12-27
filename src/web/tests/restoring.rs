@@ -107,7 +107,7 @@ fn all_of( database: &Database ) -> Vec<Bucketful> {
 				}
 			}
 			Ok( all )
-		} )
+		})
 		.unwrap()
 }
 
@@ -252,7 +252,7 @@ fn what_was_deleted_since_then_stays_gone() {
 			assert!( !bodies.iter().any( |place| place.ends_with( doc.as_bytes() ) ) , "{left:?}" );
 			assert_eq!( tx.all::<Value>( GONE_EARLY )?.len() , 2 );
 			Ok( () )
-		} )
+		})
 		.unwrap();
 	drop( database );
 	let left = fs::read_dir( instance_dir( &ground.data() , host.instance ).join( "files" ) );
@@ -315,7 +315,7 @@ fn nobody_gets_back_on_a_list() {
 			// Its next secret is for those who are here.
 			assert_eq!( ( &head[ "number" ] , head[ "due" ].is_null() ) , ( &json!( 2 ) , false ) );
 			Ok( () )
-		} )
+		})
 		.unwrap();
 	drop( database );
 	assert_eq!( ground.check( &saved ).wrong , [ ""; 0 ] );
@@ -328,7 +328,7 @@ fn nobody_gets_back_on_a_list() {
 			let mut version: Value = tx.get( LISTS , &place )?.unwrap();
 			version[ "by" ] = two.to_string().into();
 			tx.put( LISTS , &place , &version )
-		} )
+		})
 		.unwrap();
 	let wrong = ground.check( &saved ).wrong;
 	assert!( wrong.len() == 1 && wrong[ 0 ].contains( "version 2" ) , "{wrong:?}" );
@@ -465,7 +465,7 @@ fn only_the_restore_test_reports() {
 	let host = Host::start_with( Setup::Pretended , |settings| {
 		settings.backups.to = "drive".to_owned();
 		settings.restore_test.machine = "other".to_owned();
-	} );
+	});
 	host.people.add_test_member( Uuid( [ 1; 16 ] ) , host.instance );
 	let saved = save_keys( &host );
 	assert_eq!( host.backups.test_needs().unwrap() , TestNeeds::Nothing );

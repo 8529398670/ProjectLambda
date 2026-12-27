@@ -32,7 +32,7 @@ const PeopleList = {
 			this.isAtLeast( place.role , "instance-admin" ) && Limits.card( Text.get( "limits.of_instance" ) , limits , async ( limits ) => {
 				await Transport.send( "instances.set_limits" , { instance: place.id , limits } );
 				Manage.tell( Text.get( "editor.saved" ) );
-			} ),
+			}),
 			place.role === "owner" && Owner.isOpen && Build.card( Text.get( "people.key_heading" ) , Build.line( Text.get( "people.key_help" ) , "mb-2" ) , Build.code( OwnerKey.ownFingerprint() ) ),
 		];
 	},
@@ -65,7 +65,7 @@ const PeopleList = {
 		select.addEventListener( "change" , () => {
 			this.instance = select.value;
 			Shell.open();
-		} );
+		});
 		return select;
 	},
 
@@ -76,7 +76,7 @@ const PeopleList = {
 			details: [ this.roleName( one.role ) , one.is_owner && one.role !== "owner" && Text.get( "people.of_owner" ) , one.used_at && Text.get( "people.used" , { time: Build.time( one.used_at ) } ) , !one.is_over && this.ending( one ) ],
 			problem: one.is_over && this.ending( one ),
 			open: () => Manage.enter( () => Person.show( one.id ) ),
-		} ) );
+		}));
 		const find = Build.input( "" , "search" );
 		find.classList.add( "mb-2" );
 		find.placeholder = Text.get( "people.find" );
@@ -84,7 +84,7 @@ const PeopleList = {
 		find.addEventListener( "input" , () => {
 			const words = find.value.trim().toLowerCase();
 			for ( const [ at , row ] of rows.entries() ) row.hidden = !members[ at ].name.toLowerCase().includes( words );
-		} );
+		});
 		const invite = own && Build.button( Text.get( "invites.make" ) , () => Manage.enter( () => Invites.form( place , own ) ) , "btn-primary" );
 		return Build.card( place.name , members.length >= this.MANY && find , Build.rows( rows , "" ) , invite ? Build.buttons( invite ) : Build.line( Text.get( "invites.no_account" ) , "mt-3" ) );
 	},
@@ -107,7 +107,7 @@ const PeopleList = {
 				docs > 0 && Build.make( "div" , "mt-2" , Build.field( Text.get( "people.pass_to" ) , to ) ),
 				Build.buttons( docs > 0 && pass , Devices.button( "people.to_trash" , () => send( { trash: true } ) ) ),
 			);
-		} );
+		});
 		return Build.card( Text.get( "people.left_heading" ) , ...parts );
 	},
 
@@ -135,7 +135,7 @@ const PeopleList = {
 			ticks.length > 0 ? Build.make( "fieldset" , "mb-3" , Build.make( "legend" , "form-label" , Text.get( "people.heading" ) ) , ...ticks ) : Build.empty( Text.get( "people.nobody_else" ) ),
 			Build.field( Text.get( "people.later" ) , later ),
 			groups.field( "people.app_for" ),
-		) ];
+		)];
 	},
 
 	// groups gives ticks for the groups of an instance.
@@ -168,7 +168,7 @@ const Limits = {
 			const shown = ( value ) => value === null ? "" : String( isSize ? value / this.GB : value );
 			const input = Object.assign( Build.input( shown( limits[ kind ] ) , "number" ) , { min: 0 , step: isSize ? "any" : 1 , placeholder: shown( usual[ kind ] ) } );
 			return { kind , input , value: () => input.value === "" ? null : Math.round( Number( input.value ) * ( isSize ? this.GB : 1 ) ) };
-		} );
+		});
 		return InstanceList.form( heading , Text.get( "editor.save" ) , () => save( Object.fromEntries( fields.map( ( { kind , value } ) => [ kind , value() ] ) ) ),
 			Build.line( Text.get( "limits.help" ) , "mb-3" ),
 			Build.make( "div" , "shell-filter" , ...fields.map( ( { kind , input } ) => Build.field( Text.get( `limits.${kind}` ) , input ) ) ),

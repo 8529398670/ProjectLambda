@@ -71,7 +71,7 @@ async function call( host , page , marker , id ) {
 		[ { stdout: own , stderr } , codeOf( marker ) ],
 		[ { stdout: `${marker} 13` , stderr } , "bad_lambda_answer" ],
 		[ { stdout: own.slice( 1 ) , stderr , signal: 11 } , "lambda_failed" ],
-	] ) {
+	]) {
 		const { error } = await run( "lambdas/play" , input );
 		if ( error?.code !== want ) throw new Error( `the lambda ended with ${error?.code}` );
 	}
@@ -87,7 +87,7 @@ async function work( host , page , marker , id ) {
 		{ verb: "run.send" , input: { chunk: `${marker} 26` } },
 		{ verb: "docs.get" , input: { collection: "cards" , id } },
 		{ crash: 1 },
-	] } );
+	]});
 	const events = JSON.stringify( await host.client.follow( page , job ) );
 	for ( const number of [ 23 , 25 , 26 ] ) if ( !events.includes( `${marker} ${number}` ) ) throw new Error( `the stream has no ${number}: ${events}` );
 	const { result } = await host.client.answer( page , { verb: "lambdas.result" , input: { id: job } } );
@@ -139,8 +139,14 @@ async function leftBy( host ) {
 		return { log , files , records: stdout };
 	} finally {
 		// One that does not run cannot be stopped.
-		await host.launch();
+		await host.relaunch();
 	}
+}
+
+// lend picks what the host can open by itself, and gives it the keys for that.
+async function lend( host , level ) {
+	await host.client.pick( { host: { level } } );
+	return host.client.give( await host.client.page( "/test" ) );
 }
 
 let isGood = true;
@@ -164,6 +170,16 @@ for ( const [ marker , isReadable ] of [ [ HIDDEN , false ] , [ SHOWN , true ] ]
 		check( `${marker}: ${isReadable ? "in" : "not in"} the records` , records.includes( marker ) === isReadable );
 		check( `${marker}: a secret is in no log, file or record` , ![ log , files , records ].some( ( place ) => place.includes( SECRET ) ) );
 		check( `${marker}: but the lines around it are` , log.includes( "[secret]" ) && records.includes( "It is [secret]." ) );
+		if ( isReadable ) continue;
+		// The same docs, once the owner picked that the host can open them, and after that.
+		check( `${marker}: the host has the keys` , await lend( host , "convenient" ) );
+		const lent = await leftBy( host );
+		check( `${marker}: in what the lent keys open` , lent.records.includes( `${marker} 3` ) && lent.records.includes( `${marker} 30` ) );
+		check( `${marker}: still not in the files` , !lent.files.includes( marker ) );
+		for ( const level of [ "balanced" , "private" ] ) {
+			await lend( host , level );
+			check( `${marker}: not in the records with ${level} after it` , !( await leftBy( host ) ).records.includes( marker ) );
+		}
 	} finally {
 		await host.stop();
 	}

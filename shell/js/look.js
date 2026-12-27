@@ -31,7 +31,7 @@ const Look = {
 		button.setAttribute( "aria-pressed" , String( theme.id === Themes.current.id ) );
 		button.addEventListener( "click" , () => Screen.busy( button , async () => {
 			try { await Themes.save( theme.id ); } finally { draw( true ); }
-		} ) );
+		}));
 		return button;
 	},
 
@@ -70,7 +70,7 @@ const Look = {
 					back: Text.get( `look.color_${back}` ),
 					ratio: ratio.toFixed( 1 ),
 					least,
-				} ) );
+				}));
 				problems.replaceChildren( lines.length > 0 ? Build.make( "div" , "alert alert-warning mt-3 mb-0" , ...lines.map( ( line ) => Build.line( line , "" ) ) ) : Build.line( Text.get( "look.fine" ) , "text-body-secondary mt-3" ) );
 				save.disabled = lines.length > 0 || draft.name.trim() === "";
 			};
@@ -86,13 +86,13 @@ const Look = {
 					inputs[ color ].value = draft[ color ];
 				}
 				look();
-			} );
+			});
 			const inputs = Object.fromEntries( this.COLORS.map( ( color ) => {
 				const input = Build.input( draft[ color ] ?? Themes.MODES[ draft.mode ][ color ] , "color" );
 				input.classList.add( "form-control-color" );
 				input.addEventListener( "input" , () => { draft[ color ] = input.value; look(); } );
 				return [ color , input ];
-			} ) );
+			}));
 			look();
 			Manage.draft = { isChanged: () => JSON.stringify( draft ) !== before };
 			return [ Text.get( isNew ? "look.make" : "look.change" ) , Build.card( "",
@@ -102,8 +102,8 @@ const Look = {
 				sample,
 				problems,
 				Build.buttons( save ),
-			) ];
-		} );
+			)];
+		});
 	},
 
 	// sample has one of everything that has a color.

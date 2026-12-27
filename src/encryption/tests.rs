@@ -157,7 +157,7 @@ fn every_subkey_is_different() {
 	let mut seen = HashSet::from( [ [ 1; 32 ] , host.records.0.0 , host.page_files.0.0 , host.csrf.0.0 ] );
 	let signers = [ ( 1 , 1 ) , ( 1 , 2 ) , ( 2 , 1 ) ].map( |( instance , lambda )| {
 		host.instance( id( instance ) ).lambda( id( lambda ) ).public().fingerprint()
-	} );
+	});
 	assert_eq!( HashSet::from( signers ).len() , 3 );
 	for first in [ 1 , 2 ] {
 		let keys = host.instance( id( first ) );
@@ -475,7 +475,7 @@ fn known_signatures() {
 				body: &bytes( 9 ) ,
 				files_keys: &bytes( 10 ) ,
 				id: fields[ 11 ].as_str().unwrap() ,
-			} ) ,
+			}) ,
 			"doc.undo" => Statement::doc_undo( &DocNote {
 				instance: uuid( &fields[ 0 ] ) ,
 				collection: uuid( &fields[ 1 ] ) ,
@@ -485,7 +485,7 @@ fn known_signatures() {
 				action: uuid( &fields[ 5 ] ) ,
 				key_number: fields[ 6 ].as_u64().unwrap() ,
 				note: b"note" ,
-			} ) ,
+			}) ,
 			"doc.shared" => Statement::doc_shared(
 				&DocChange {
 					instance: uuid( &fields[ 0 ] ) ,
@@ -666,7 +666,7 @@ fn the_parts_of_a_change_cannot_move() {
 			body ,
 			files_keys ,
 			id: name ,
-		} )
+		})
 	};
 	assert_eq!( of( b"ab" , b"cd" , b"ef" , "gh" ) , of( b"ab" , b"cd" , b"ef" , "gh" ) );
 	assert_ne!( of( b"ab" , b"cd" , b"ef" , "gh" ) , of( b"a" , b"bcd" , b"ef" , "gh" ) );

@@ -41,13 +41,13 @@ impl Apps {
 			accounts.push( Json::object( [
 				( "id" , member.id.into() ) ,
 				( "collections" , Json::List( collections ) ) ,
-			] ) );
+			]));
 		}
 		Ok( vec![
 			( "id" , app.id.into() ) ,
 			( "address" , address.as_str().into() ) ,
 			( "accounts" , Json::List( accounts ) ) ,
-		] )
+		])
 	}
 
 	/// Finds the app at an address, if the person may open it. An address without an app

@@ -69,6 +69,8 @@ signing_in:
   second: nobody            # who has to have a code or a passkey as well: nobody, admins or everyone
   wrong_codes: 5            # after this many wrong codes, passwords or PINs, a person's own have to wait
   codes_wait: 15m           # for how long
+encryption:
+  level: balanced           # what the owner picked on the Security screen: private, balanced or convenient; a change here waits until the owner says yes there
 invites:
   last: 7d                  # how long an invite works, if its maker picks nothing else
 links:                      # for people with no account

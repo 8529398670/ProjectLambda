@@ -32,6 +32,7 @@ pub( crate ) mod start_over;
 mod tests;
 mod trust;
 mod verbs;
+pub( crate ) use picking::{ Changed , Preview };
 pub( crate ) use roles::Role as Rank;
 #[ cfg( test ) ]
 pub( crate ) use verbs::NOTED;

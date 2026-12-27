@@ -53,9 +53,9 @@ impl Docs {
 						( Some( _ ) , _ ) => &mut left.trash ,
 						( None , Some( _ ) ) => &mut left.sealed ,
 						( None , None ) => &mut left.docs ,
-					} ) += 1;
+					}) += 1;
 				}
-			} )?;
+			})?;
 			if left != Left::default() {
 				all.push( ( collection.id , left ) );
 			}
@@ -84,7 +84,7 @@ impl Docs {
 		loop {
 			let part = instance.database.view( |tx| {
 				tx.list::<Meta>( DOC_META , collection.id.as_bytes() , after.as_deref() , AT_ONCE )
-			} )?;
+			})?;
 			for ( place , meta ) in &part {
 				work( Uuid::from_slice( &place[ 16.. ] )? , meta );
 			}
@@ -107,7 +107,7 @@ impl Docs {
 				if meta.owner == from && meta.list.is_some() && !meta.is_gone_for_good() {
 					found.push( doc );
 				}
-			} )?;
+			})?;
 			for some in found.chunks( AT_ONCE ) {
 				let turn = instance.database.turn( Asker::HOST , LONGEST_WAIT );
 				let _turn = turn.ok_or_else( Failure::no_room )?;
@@ -133,7 +133,7 @@ impl Docs {
 						}
 					}
 					Ok( () )
-				} )?;
+				})?;
 			}
 			if !found.is_empty() {
 				self.indexes.hold().forget( collection.stamp );
@@ -158,7 +158,7 @@ impl Docs {
 				if goes_too( meta ) {
 					found.push( doc );
 				}
-			} )?;
+			})?;
 			for some in found.chunks( AT_ONCE ) {
 				let turn = instance.database.turn( Asker::HOST , LONGEST_WAIT );
 				let _turn = turn.ok_or_else( Failure::no_room )?;
@@ -174,7 +174,7 @@ impl Docs {
 						}
 					}
 					Ok( () )
-				} )?;
+				})?;
 			}
 			if !found.is_empty() {
 				// The memory has the owner of each doc too.

@@ -51,8 +51,8 @@ impl Links {
 			let ends = parse_time( text ).filter( |ends| *ends > now );
 			ends.ok_or_else( || {
 				Failure::bad_input( "ends" , "ends must be a time that is to come." )
-			} )
-		} );
+			})
+		});
 		let ends = ends.transpose()?;
 		let most = input.optional_number( "most" )?.unwrap_or( USUAL_ENTRIES );
 		if !( 1..=MOST_ENTRIES ).contains( &most ) {
@@ -98,7 +98,7 @@ impl Links {
 			self.people.take_storage( tx , reach.account , public.len() as u64 )?;
 			tx.put( BOXES , id.as_bytes() , &drop )?;
 			Ok( Json::object( [ ( "id" , id.into() ) ] ) )
-		} )
+		})
 	}
 
 	/// Gives the boxes of a doc, with what opens them.
@@ -142,7 +142,7 @@ impl Links {
 				items.push( Json::object( parts.into_iter().chain( key ) ) );
 			}
 			Ok( Json::object( [ ( "items" , Json::List( items ) ) ] ) )
-		} )
+		})
 	}
 
 	/// Closes a box. Nothing new comes in, and what is there stays.
@@ -159,7 +159,7 @@ impl Links {
 			tx.put( BOXES , id.as_bytes() , &drop )?;
 			remove_links_to( tx , &[ id ] )?;
 			Ok( Json::object( [] ) )
-		} )
+		})
 	}
 
 	/// Puts something into a box. Whoever does it learns nothing about what else is in there.
@@ -191,7 +191,7 @@ impl Links {
 			let is_here = reach.visit.is_some()
 				|| all.iter().any( |one| {
 					one.id == drop.collection && reach.collections.contains_key( &one.name )
-				} );
+				});
 			if !is_here
 				|| !drop.is_open( now )
 				|| !docs::is_shared_by( tx , &instance , place , drop.by )?
@@ -211,10 +211,10 @@ impl Links {
 			}
 			self.people.take_storage( tx , drop.by , size_of( &entry ) ).map_err( |error| {
 				if error.downcast_ref::<Failure>().is_some() { full().into() } else { error }
-			} )?;
+			})?;
 			tx.put( BOX_ENTRIES , &place , &entry )?;
 			Ok( Json::object( [ ( "id" , entry_id.into() ) ] ) )
-		} )
+		})
 	}
 
 	/// Gives what is in a box, in the order of the IDs, to everybody who can read its doc.
@@ -243,7 +243,7 @@ impl Links {
 					( "at" , entry.at.into() ) ,
 					( "by" , entry.by.into() ) ,
 					( "sealed" , entry.sealed.into() ) ,
-				] );
+				]);
 				call.hold( &shown , size_of_shown( &shown ) )?;
 				items.push( shown );
 				last = Some( entry_id );
@@ -251,7 +251,7 @@ impl Links {
 			}
 			let next = last.filter( |_| !is_end );
 			Ok( Json::object( [ ( "items" , Json::List( items ) ) , ( "next" , next.into() ) ] ) )
-		} )
+		})
 	}
 
 	/// Deletes entries for good. That takes the right to change the doc.
@@ -269,7 +269,7 @@ impl Links {
 				tx.delete( BOX_ENTRIES , &[ id.as_bytes() , one.as_bytes() ].concat() )?;
 			}
 			Ok( Json::object( [] ) )
-		} )
+		})
 	}
 
 	/// Finds a box whose doc the caller can use like this.

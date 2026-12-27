@@ -144,7 +144,7 @@ fn new_docs_go_where_the_collection_says() {
 			OTHER ,
 			&Draft { members: json!( [ manager( OTHER ) ] ) , ..all.clone() } ,
 			&[ ( OTHER , 2 ) ]
-		) ) ,
+		)) ,
 		"not_allowed"
 	);
 	crew.save_all( ONE , &all , &[] );
@@ -437,7 +437,7 @@ fn when_somebody_is_removed() {
 			THREE ,
 			&list.next( json!( [ manager( THREE ) , member( ONE , "change" ) ] ) , false ) ,
 			&[]
-		) ) ,
+		)) ,
 		"not_allowed"
 	);
 	host.people.set_test_owner( ONE );
@@ -511,7 +511,7 @@ impl Model {
 		let own = members.get( &who ).copied();
 		let through = groups.iter().filter_map( |( group , can )| {
 			Some( ( self.lists[ *group ].1.get( &who )?.0.min( *can ) , false ) )
-		} );
+		});
 		own.into_iter().chain( through ).reduce( |one , other| ( one.0.max( other.0 ) , one.1 || other.1 ) )
 	}
 
@@ -519,7 +519,7 @@ impl Model {
 		let ( _ , owner , list ) = &self.docs[ doc ];
 		let found = list.map_or( ( *owner == who ).then_some( Can::Change ) , |list| {
 			self.can( who , list ).map( |( can , _ )| can )
-		} );
+		});
 		found.map_or( "" , Can::as_str )
 	}
 }
@@ -559,7 +559,7 @@ fn everybody_can_do_what_the_rules_say() {
 						one[ "manages" ] = true.into();
 					}
 					one
-				} );
+				});
 				let in_it =
 					groups.iter().map( |( at , can )| group( model.lists[ *at ].0.id , can.as_str() ) );
 				let shown: Value = shown.chain( in_it ).collect();
@@ -613,10 +613,10 @@ fn everybody_can_do_what_the_rules_say() {
 				let ( id , owner , was ) = model.docs[ doc ].clone();
 				let own = was.map_or( ( owner == by ).then_some( ( Can::Change , true ) ) , |was| {
 					model.can( by , was )
-				} );
+				});
 				let may_share = own.is_some_and( |( can , manages )| {
 					manages || can == Can::Change && owner == by
-				} );
+				});
 				let may_add = model.can( by , list ).is_some_and( |( can , _ )| can >= Can::Add );
 				let input = json!( { "collection": "boards" , "id": id , "list": model.lists[ list ].0.id.to_string() } );
 				let moved = crew.on( by , "docs.move" , &input );

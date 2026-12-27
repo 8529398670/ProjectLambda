@@ -176,7 +176,7 @@ const Themes = {
 		const parts = [ 1 , 3 , 5 ].map( ( at ) => {
 			const [ a , b ] = [ over , under ].map( ( color ) => parseInt( color.slice( at , at + 2 ) , 16 ) );
 			return Math.round( ( a * percent + b * ( 100 - percent ) ) / 100 ).toString( 16 ).padStart( 2 , "0" );
-		} );
+		});
 		return `#${parts.join( "" )}`;
 	},
 

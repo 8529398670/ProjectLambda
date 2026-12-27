@@ -38,13 +38,13 @@ const Live = {
 			clearTimeout( this.timer );
 			if ( document.hidden ) this.timer = setTimeout( () => this.close() , this.HIDDEN );
 			else this.open();
-		} );
+		});
 		setInterval( () => this.pulse() , this.PULSE );
 		document.getElementById( "news-again" ).addEventListener( "click" , () => {
 			const page = Page.current;
 			this.hideLine();
 			if ( page ) Frame.again( ( place ) => { page.place = place; } );
-		} );
+		});
 		document.getElementById( "news-close" ).addEventListener( "click" , () => this.hideLine() );
 	},
 
@@ -64,6 +64,9 @@ const Live = {
 		this.from = Transport.newId();
 		// Up to where it knows every change of each collection, in the words of the host.
 		page.at = {};
+		// What it said last about the lists of each: one text for the rights of this person, and
+		// one for who is on them.
+		page.lists = {};
 		if ( !document.hidden ) this.open();
 	},
 
@@ -136,6 +139,7 @@ const Live = {
 		const work = {
 			open: () => this.opened( page , event ),
 			changed: () => this.changed( page , event ),
+			lists: () => this.listed( page , event ),
 			message: () => this.message( page , event ),
 			here: () => this.whoIsHere( page , event ),
 			left: () => this.left( page , event ),
@@ -156,7 +160,7 @@ const Live = {
 			await this.join( page , place ).catch( ( error ) => {
 				if ( error.code === "not_found" && id === this.id ) this.left( page , place );
 				else console.debug( error );
-			} );
+			});
 		}
 		if ( this.places.size > 0 ) Frame.tell( { event: "missed" } );
 	},
@@ -176,6 +180,21 @@ const Live = {
 		if ( real.length === 0 || page !== Page.current || page.past ) return;
 		if ( page.hears ) Frame.tell( { event: "changed" , isFromOthers: true , docs: real.map( ( { id , deleted } ) => ( { collection: name , id , deleted } ) ) } );
 		else if ( !page.watches && page.reads.has( name ) ) document.getElementById( "news" ).hidden = false;
+	},
+
+	// listed is for rights that changed while the docs stayed as they were, also during a break.
+	listed( page , { lists } ) {
+		for ( const [ name , now ] of Object.entries( lists ) ) {
+			const before = page.lists[ name ];
+			page.lists[ name ] = now;
+			if ( !before ) continue;
+			if ( before[ 1 ] !== now[ 1 ] ) this.tell( page , { event: "access" , collection: name } );
+			if ( before[ 0 ] === now[ 0 ] ) continue;
+			this.tell( page , { event: "fresh" , collection: name , all: true , ids: [] } );
+			if ( page !== Page.current || page.past ) continue;
+			if ( page.hears ) Frame.tell( { event: "changed" , isFromOthers: true , docs: [] } );
+			else if ( !page.watches && page.reads.has( name ) ) document.getElementById( "news" ).hidden = false;
+		}
 	},
 
 	// realOf leaves out what this tab did itself, and docs that say what they said before. Such a
@@ -236,7 +255,7 @@ const Live = {
 			await new Promise( ( resolve ) => {
 				this.waiting.push( resolve );
 				setTimeout( resolve , end - Date.now() );
-			} );
+			});
 		}
 		return this.id;
 	},

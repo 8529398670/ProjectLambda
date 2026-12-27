@@ -56,7 +56,7 @@ pub( super ) fn with_app() -> Host {
 			let mut person: Value = tx.get( PEOPLE , &[ 1; 16 ] )?.unwrap();
 			person[ "owner" ] = json!( true );
 			tx.put( PEOPLE , &[ 1; 16 ] , &person )
-		} )
+		})
 		.unwrap();
 	// The calls of the tests are in no app.
 	let app = host.apps.contents( "test" , None ).unwrap().unwrap().id;
@@ -67,7 +67,7 @@ pub( super ) fn with_app() -> Host {
 				give_away( tx , Uuid::from_slice( &id )? , app )?;
 			}
 			Ok( () )
-		} )
+		})
 		.unwrap();
 	host
 }
@@ -275,7 +275,7 @@ fn some_docs_go_alone() {
 	let counts = [ DOC_META , DOC_IDS , FILES , ACTIONS ].map( |bucket| match bucket {
 		DOC_IDS => stage.instance.database.view( |tx| Ok( tx.all::<Uuid>( DOC_IDS )?.len() ) ).unwrap() ,
 		_ => count( &stage , bucket ) ,
-	} );
+	});
 	assert_eq!( counts , [ 1 , 1 , 0 , 0 ] );
 	for wrong in [
 		Wanted::default() ,
@@ -495,7 +495,7 @@ fn a_taking_goes_on_after_a_stop() {
 				one[ "state" ] = json!( state );
 				one[ "for_app" ] = json!( { "Add": null } );
 				tx.put( IMPORTS , id.as_bytes() , &one )
-			} )
+			})
 			.unwrap();
 	};
 	state( "Taking" );
@@ -509,7 +509,7 @@ fn a_taking_goes_on_after_a_stop() {
 			let mut one: Value = tx.get( IMPORTS , id.as_bytes() )?.unwrap();
 			one[ "state" ] = json!( "Taking" );
 			tx.put( IMPORTS , id.as_bytes() , &one )
-		} )
+		})
 		.unwrap();
 	let host = host.restart( Path::new( REPO ) );
 	let taken = after( &host , id , "taking" );
@@ -615,22 +615,22 @@ fn a_changed_file_leaves_nothing() {
 				say( all , |about| {
 					let parts = about[ "parts" ].as_array_mut().unwrap();
 					parts.last_mut().unwrap()[ 0 ] = json!( "files/../../evil" );
-				} );
-			} ) ,
+				});
+			}) ,
 		) ,
 		(
 			"a link" ,
 			Box::new( move |all| {
 				all[ last ].2 = EntryType::Symlink;
 				all[ last ].1.clear();
-			} ) ,
+			}) ,
 		) ,
 		(
 			"a name twice" ,
 			Box::new( move |all| {
 				let twice = all[ last ].clone();
 				all.push( twice );
-			} ) ,
+			}) ,
 		) ,
 		(
 			"twice in what it says" ,
@@ -640,8 +640,8 @@ fn a_changed_file_leaves_nothing() {
 				say( all , |about| {
 					let parts = about[ "parts" ].as_array_mut().unwrap();
 					parts.push( parts.last().unwrap().clone() );
-				} );
-			} ) ,
+				});
+			}) ,
 		) ,
 		( "one too few" , Box::new( |all| drop( all.pop() ) ) ) ,
 		( "another order" , Box::new( |all| all.swap( 1 , 2 ) ) ) ,
@@ -654,33 +654,33 @@ fn a_changed_file_leaves_nothing() {
 					let parts = about[ "parts" ].as_array_mut().unwrap();
 					let size = parts.last().unwrap()[ 1 ].as_u64().unwrap();
 					parts.last_mut().unwrap()[ 1 ] = json!( size + 1 );
-				} );
-			} ) ,
+				});
+			}) ,
 		) ,
 		(
 			"another version" ,
 			Box::new( |all| {
 				let one = all.iter_mut().find( |one| one.0.starts_with( "versions/" ) ).unwrap();
 				one.1[ 600 ] ^= 1;
-			} ) ,
+			}) ,
 		) ,
 		(
 			"another secret" ,
 			Box::new( |all| {
 				say( all , |about| about[ "instance" ][ "id" ] = json!( Uuid::random().to_string() ) );
-			} ) ,
+			}) ,
 		) ,
 		(
 			"accounts that are not there" ,
 			Box::new( |all| {
 				say( all , |about| about[ "owner" ][ "accounts" ] = json!( [] ) );
-			} ) ,
+			}) ,
 		) ,
 		(
 			"another name of a collection" ,
 			Box::new( |all| {
 				say( all , |about| about[ "collections" ][ 0 ][ "name" ] = json!( "other" ) );
-			} ) ,
+			}) ,
 		) ,
 	];
 	for ( what , change ) in changes {

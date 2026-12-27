@@ -7,7 +7,7 @@ const InstanceList = {
 		const rows = items.map( ( one ) => {
 			const own = accounts.filter( ( { instance } ) => instance.id === one.id );
 			return Build.row( { icon: "buildings" , name: one.name , details: [ this.holds( one ) ] , open: () => Manage.enter( () => this.one( one , own , items.length > 1 ) ) } );
-		} );
+		});
 		const add = Build.button( Text.get( "instances.add" ) , () => Manage.enter( () => this.add( items , accounts ) ) , "btn-primary" );
 		return [ Build.card( "" , Build.line( Text.get( "instances.body" ) , "mb-3" ) , Build.rows( rows , "" ) , Build.buttons( add ) ) ];
 	},
@@ -23,7 +23,7 @@ const InstanceList = {
 		form.addEventListener( "submit" , ( event ) => {
 			event.preventDefault();
 			Screen.busy( send , work );
-		} );
+		});
 		return Build.card( heading , form );
 	},
 
@@ -56,7 +56,7 @@ const InstanceList = {
 		const remove = canRemove && Devices.button( "devices.remove" , async () => {
 			await Transport.send( "instances.remove" , { id: one.id } );
 			Manage.leave( Text.get( "instances.removed" ) );
-		} );
+		});
 		const said = Text.get( canRemove ? "instances.remove_help" : "instances.only_one" , { people: one.people , docs: one.docs } );
 		const people = Build.card( Text.get( "people.heading" ) , Build.line( Text.get( "people.body" ) , "" ) , Build.buttons( Build.button( Text.get( "people.link" ) , () => PeopleList.open( one.id ) ) ) );
 		return [ one.name , rename , people , accounts , Build.card( Text.get( "instances.remove_heading" ) , Build.line( said , "" ) , remove && Build.buttons( remove ) ) ];
@@ -77,7 +77,7 @@ const InstanceList = {
 			left = new Set();
 			const { apps , collections } = chosen();
 			parts.replaceChildren( ...[ from.value && Build.line( Text.get( "instances.from_help" ) , "mb-3" ) , listOf( "apps.heading" , apps ) , listOf( "collections.heading" , collections ) ].filter( Boolean ) );
-		} );
+		});
 		let isMine = true;
 		const form = this.form( "" , Text.get( "instances.add" ) , async () => {
 			// Without the keys for it there would be an instance that nobody is in.

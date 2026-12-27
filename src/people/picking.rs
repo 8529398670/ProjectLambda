@@ -11,8 +11,9 @@ use crate::docs;
 use crate::encryption::Uuid;
 use crate::json::Json;
 use crate::owner::{ self , Whose };
-use crate::pick::{ self , Follows , Pick , Recovery };
+use crate::pick::{ self , Counts , Follows , Level , Pick , Recovery };
 use crate::store::{ ACCOUNTS , PEOPLE , PERSON_RECOVERY , Tx , WriteTx };
+use crate::wire::Input;
 
 /// How the pick names somebody: the owner by each account, and anybody else as a person.
 fn named( account: Uuid , own: &Account , person: &Person ) -> Uuid {
@@ -36,7 +37,90 @@ fn everybody( tx: &Tx ) -> Result<Vec<( Uuid , Account , Uuid )>> {
 	Ok( found )
 }
 
+/// What an instance follows with a pick. Nobody signed one for the test instance.
+fn follows_of(
+	pick: Option<&Pick> ,
+	instance: &Instance ,
+	everybody: &[ ( Uuid , Account , Uuid ) ] ,
+) -> Follows {
+	let Some( pick ) = pick.filter( |_| !instance.is_test ) else { return Follows::default() };
+	let own = everybody.iter().filter( |( _ , account , _ )| account.instance == instance.id );
+	let own = own.map( |( id , _ , name )| ( *id , pick.counts( instance.id , Some( *name ) ).host_access ) );
+	Follows::new( own.collect() , pick.counts( instance.id , None ).host_access )
+}
+
+/// Somebody for whom another pick counts differently.
+pub( crate ) struct Changed {
+	/// How the pick names them.
+	pub id: Uuid ,
+	pub name: String ,
+	pub from: Counts ,
+	pub to: Counts ,
+}
+
+/// What another pick would change in one instance.
+pub( crate ) struct Preview {
+	pub instance: Arc<Instance> ,
+	pub old: Follows ,
+	pub new: Follows ,
+	pub people: Vec<Changed> ,
+}
+
 impl People {
+	/// Saves a pick that the owner signed, and has everything follow it. Gives its level.
+	pub( crate ) fn save_pick( &self , input: &Input ) -> Result<Level> {
+		self.database.update( |tx| pick::save( tx , input ) )?;
+		self.follow_pick()?;
+		Ok( self.pick().and_then( |pick| pick.host().level ).unwrap_or_default() )
+	}
+
+	pub( crate ) fn preview_pick( &self , new: &Pick ) -> Result<Vec<Preview>> {
+		let ( old , everybody ) = ( self.pick() , self.database.view( everybody )? );
+		let shown = self.instances().into_iter().filter( |one| !one.is_test ).map( |instance| {
+			let here =
+				everybody.iter().filter( |( _ , account , _ )| account.instance == instance.id );
+			let people = here.map( |( _ , account , name )| {
+				let count = |pick: &Pick| pick.counts( instance.id , Some( *name ) );
+				Changed {
+					id: *name ,
+					name: account.name.clone() ,
+					from: old.as_deref().map( count ).unwrap_or_default() ,
+					to: count( new ) ,
+				}
+			});
+			Preview {
+				people: people.filter( |one| one.from != one.to ).collect() ,
+				old: follows_of( old.as_deref() , &instance , &everybody ) ,
+				new: follows_of( Some( new ) , &instance , &everybody ) ,
+				instance ,
+			}
+		});
+		Ok( shown.collect() )
+	}
+
+	/// Everybody whom the owner can pick something for, by how the pick names them.
+	pub( crate ) fn people_to_pick( &self ) -> Result<Json> {
+		let mut found = HashMap::<Uuid , ( String , Vec<Json> )>::new();
+		for ( _ , account , name ) in self.database.view( everybody )? {
+			let instance = self.instance( account.instance ).filter( |one| !one.is_test );
+			if let Some( instance ) = instance {
+				let one =
+					found.entry( name ).or_insert_with( || ( account.name.clone() , Vec::new() ) );
+				one.1.push( instance.name().into() );
+			}
+		}
+		let mut found: Vec<_> = found.into_iter().collect();
+		found.sort_by( |( _ , ( one , _ ) ) , ( _ , ( other , _ ) )| one.cmp( other ) );
+		let shown = found.into_iter().map( |( id , ( name , instances ) )| {
+			Json::object( [
+				( "id" , id.into() ) ,
+				( "name" , name.into() ) ,
+				( "instances" , Json::List( instances ) ) ,
+			])
+		});
+		Ok( Json::List( shown.collect() ) )
+	}
+
 	/// What the owner picked, if anything.
 	pub( crate ) fn pick( &self ) -> Option<Arc<Pick>> {
 		self.pick.read().unwrap_or_else( PoisonError::into_inner ).clone()
@@ -50,7 +134,7 @@ impl People {
 		let mut own = accounts.iter().filter( |( _ , account )| account.person == person );
 		Ok( own.all( |( _ , account )| {
 			pick.counts( account.instance , Some( person ) ).owner_recovery == Recovery::On
-		} ) )
+		}))
 	}
 
 	/// Reads the pick again, and has everything follow it that is there: at the start, after a new
@@ -69,15 +153,7 @@ impl People {
 		}
 		let everybody = self.database.view( everybody )?;
 		for instance in self.instances() {
-			let follows = newest.as_ref().filter( |_| !instance.is_test ).map( |pick| {
-				let own =
-					everybody.iter().filter( |( _ , account , _ )| account.instance == instance.id );
-				let own = own.map( |( id , _ , name )| {
-					( *id , pick.counts( instance.id , Some( *name ) ).host_access )
-				} );
-				Follows::new( own.collect() , pick.counts( instance.id , None ).host_access )
-			} );
-			instance.set_follows( follows.unwrap_or_default() );
+			instance.set_follows( follows_of( newest.as_deref() , &instance , &everybody ) );
 			self.close_escrow( &instance )?;
 		}
 		self.forget_wraps( &everybody )
@@ -95,7 +171,7 @@ impl People {
 				}
 			}
 			Ok( () )
-		} )?;
+		})?;
 		if instance.database.view( |tx| docs::has_to_close( tx , &follows ) )? {
 			let now = ( self.now )();
 			instance.database.update( |tx| docs::close_escrow( tx , &follows , now ) )?;
@@ -115,7 +191,7 @@ impl People {
 				}
 			}
 			Ok( ends )
-		} )?;
+		})?;
 		if ends.is_empty() {
 			return Ok( () );
 		}
@@ -125,7 +201,7 @@ impl People {
 				wants_new_key( tx , *person )?;
 			}
 			Ok( () )
-		} )
+		})
 	}
 
 	/// The newest number that a key of an account has.
@@ -143,8 +219,8 @@ impl People {
 			Ok( Json::object( [
 				( "versions" , Json::List( versions ) ) ,
 				( "owner_texts" , owner::owner_texts( tx )? ) ,
-			] ) )
-		} )
+			]))
+		})
 	}
 }
 

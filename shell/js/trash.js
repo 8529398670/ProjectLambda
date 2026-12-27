@@ -27,7 +27,7 @@ const Trash = {
 		const here = items.filter( ( { address } ) => !address ).flatMap( ( app ) => app.opens_as.map( ( id ) => {
 			const account = accounts.find( ( one ) => one.id === id );
 			return { slug: app.slug , id , name: accounts.length > 1 ? `${app.name} · ${Switch.nameOf( account )}` : app.name };
-		} ) );
+		}));
 		const box = Build.make( "div" , "" );
 		const draw = async ( { slug , id } ) => { box.replaceChildren( await this.ofApp( slug === slugOf( this.path ) && id === this.account ? this.path : "/" + slug , id ) ); };
 		const slugOf = ( path ) => path.split( "/" )[ 1 ] ?? "";
@@ -113,7 +113,7 @@ const Trash = {
 		const [ docs , files ] = await Promise.all( [
 			this.ask( page , Docs , "docs.trash" , { collection: name , limit: this.STEP , cursor: list.next } ),
 			isFirst ? this.ask( page , Files , "files.trash" , { collection: name } ) : { items: list.files },
-		] );
+		]);
 		list.docs.push( ...docs.items );
 		Object.assign( list , { next: docs.next , files: files.items } );
 	},
@@ -122,13 +122,13 @@ const Trash = {
 		const rows = lists.flatMap( ( { collection , docs , files } ) => [
 			...docs.map( ( doc ) => ( { at: doc.deleted.at , row: () => this.doc( page , collection , doc ) } ) ),
 			...files.map( ( file ) => ( { at: file.deleted.at , row: () => this.file( page , collection , file ) } ) ),
-		] );
+		]);
 		rows.sort( ( one , other ) => Fields.compareTexts( other.at , one.at ) );
 		const rest = lists.filter( ( { next } ) => next );
 		const more = rest.length > 0 && Build.button( Text.get( "trash.more" ) , async () => {
 			await Promise.all( rest.map( ( list ) => this.load( page , list , false ) ) );
 			draw();
-		} );
+		});
 		const mine = lists.filter( ( { collection , docs , files } ) => collection.access === "write" && docs.length + files.length > 0 );
 		const canPurge = mine.some( ( { docs , files } ) => [ ...docs , ...files ].some( ( { deleted } ) => deleted.can_purge !== false ) );
 		const all = canPurge && Devices.button( "trash.all" , async () => {
@@ -137,7 +137,7 @@ const Trash = {
 				if ( files.length > 0 ) await this.ask( page , Files , "files.purge" , { collection: name , all: true } );
 			}
 			await this.done( "trash.purged" );
-		} );
+		});
 		return [ Build.rows( rows.map( ( { row } ) => row() ) , Text.get( "trash.empty" ) ) , ( more || all ) && Build.buttons( more , all ) ].filter( Boolean );
 	},
 
@@ -157,7 +157,7 @@ const Trash = {
 		const work = ( verb , said ) => access === "write" && ( async () => {
 			await this.ask( page , module , `${kind}.${verb}` , input );
 			await this.done( said );
-		} );
+		});
 		return Build.row( { icon , name , details: [ text ] , buttons: this.buttons( name , work( "restore" , "trash.restored" ) , canPurge && work( "purge" , "trash.purged" ) ) } );
 	},
 };

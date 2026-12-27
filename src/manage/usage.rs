@@ -31,7 +31,7 @@ impl Manage {
 				( "kind" , kind.into() ) ,
 				( "name" , name.into() ) ,
 				( "bytes" , bytes.into() ) ,
-			] ) );
+			]));
 			bytes
 		};
 		let mut sum = 0;
@@ -69,7 +69,7 @@ impl Manage {
 					( "file_bytes" , files.bytes.into() ) ,
 					( "copy_bytes" , copies.into() ) ,
 					( "trash_bytes" , ( trash + files.trash ).into() ) ,
-				] ) );
+				]));
 			}
 		}
 		let names = self.names()?;
@@ -77,8 +77,8 @@ impl Manage {
 			Json::object( [
 				( "name" , names.get( &lambda ).map( |( name , _ )| name.clone() ).into() ) ,
 				( "since" , since.into() ) ,
-			] )
-		} );
+			])
+		});
 		let ( memory , most_memory , idle ) = host.sandboxes.memory();
 		let ( jobs_running , jobs_waiting ) = self.jobs.counts();
 		Ok( Json::object( [
@@ -92,7 +92,7 @@ impl Manage {
 					( "parts" , Json::List( parts ) ) ,
 					// These are in the parts of the instances.
 					( "collections" , Json::List( collections ) ) ,
-				] ) ,
+				]) ,
 			) ,
 			(
 				"memory" ,
@@ -100,12 +100,12 @@ impl Manage {
 					( "used" , memory.into() ) ,
 					( "most" , most_memory.into() ) ,
 					( "idle" , count( idle ) ) ,
-				] ) ,
+				]) ,
 			) ,
 			( "running" , Json::List( running.collect() ) ) ,
 			( "jobs_running" , count( jobs_running ) ) ,
 			( "jobs_waiting" , count( jobs_waiting ) ) ,
 			( "has_machines" , host.sandboxes.has_machines().into() ) ,
-		] ) )
+		]))
 	}
 }

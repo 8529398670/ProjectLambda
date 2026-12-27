@@ -23,7 +23,7 @@ class Rules {
 		const own = [ members.get( who ) , ...this.groups.map( ( { members: inside } , at ) => {
 			const [ all , one ] = [ members.get( `group ${at}` ) , inside.get( who ) ];
 			return all && one && { can: Math.min( all.can , one.can ) , manages: false };
-		} ) ].filter( Boolean );
+		})].filter( Boolean );
 		return own.length === 0 ? null : { can: Math.max( ...own.map( ( { can } ) => can ) ) , manages: own.some( ( { manages } ) => manages ) };
 	}
 
@@ -53,7 +53,7 @@ test( "four people and every rule" , async ( { owner , browser , host } ) => {
 			// Each question has a test of its own.
 			Ask.show = async () => true;
 			return Page.current.me.id;
-		} ) ) );
+		})));
 		const [ rules , below ] = [ new Rules() , randomly( 20_261_226 ) ];
 		const ids = [];
 		const call = ( who , work , ...values ) => run( frames[ who ] , work , ...values );
@@ -141,7 +141,7 @@ test( "four people and every rule" , async ( { owner , browser , host } ) => {
 			const want = frames.map( ( _ , who ) => {
 				const own = rules.of( who , seen );
 				return own ? `${seen.title} ${RIGHTS[ own.can ]}` : "not_found";
-			} );
+			});
 			expect( got , `step ${step}: after ${kind}` ).toEqual( want );
 			if ( step % 50 !== 49 ) continue;
 			const lists = await Promise.all( frames.map( ( frame ) => run( frame , () => host.docs.list( "cards" ).then( ( all ) => all.map( ( { id } ) => id ).sort() ) ) ) );
@@ -150,7 +150,7 @@ test( "four people and every rule" , async ( { owner , browser , host } ) => {
 	} finally {
 		await Promise.all( contexts.map( ( context ) => context.close() ) );
 	}
-} );
+});
 
 test( "a group with many docs takes a new member at once" , async ( { owner , browser , host } ) => {
 	test.setTimeout( 180_000 );
@@ -166,7 +166,7 @@ test( "a group with many docs takes a new member at once" , async ( { owner , br
 			const { id } = await host.groups.create( "Large" );
 			for ( let at = 0; at < 500; at += 50 ) await host.docs.batch( Array.from( { length: 50 } , ( _ , more ) => ( { verb: "docs.create" , input: { collection: "cards" , id: `large-${at + more}` , data: { title: "Text" } , group: id } } ) ) );
 			return id;
-		} );
+		});
 		const start = Date.now();
 		await run( mine , ( id , account ) => host.groups.change( id , { account , can: "read" } ).then( () => "" ) , id , account );
 		const count = await run( theirs , async () => {
@@ -177,10 +177,10 @@ test( "a group with many docs takes a new member at once" , async ( { owner , br
 				cursor = items.next;
 			} while ( cursor );
 			return count;
-		} );
+		});
 		const took = Date.now() - start;
 		console.log( `500 docs for a new member: ${took} ms` );
 		expect( count ).toBe( 500 );
 		expect( took ).toBeLessThan( 2000 );
-	} );
-} );
+	});
+});

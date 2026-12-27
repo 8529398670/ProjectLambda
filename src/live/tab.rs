@@ -43,6 +43,8 @@ pub( super ) struct Tab {
 struct Inner {
 	/// Each collection that the page can read, and how far it was told of its changes.
 	watched: BTreeMap<String , ( Arc<Collection> , String )> ,
+	/// What it was told last about the lists of each.
+	lists: BTreeMap<String , [ Uuid; 2 ]> ,
 	/// What it listens to, and who it was told has that open, if it wants to know.
 	places: HashMap<Place , Option<Vec<Uuid>>> ,
 	/// Each with the place that it was sent to.
@@ -93,6 +95,7 @@ impl Tab {
 	) -> Self {
 		let inner = Inner {
 			watched ,
+			lists: BTreeMap::new() ,
 			places: HashMap::new() ,
 			messages: VecDeque::new() ,
 			size: 0 ,
@@ -292,9 +295,17 @@ fn look( live: &Live , tab: &Tab , is_behind: bool ) -> anyhow::Result<( Vec<Str
 	}
 
 	if is_behind {
+		let mut lists = BTreeMap::new();
 		let watched: Vec<_> =
 			tab.lock().watched.iter().map( |( name , at )| ( name.clone() , at.clone() ) ).collect();
 		for ( name , ( collection , at ) ) in watched {
+			// Somebody with a link hears nothing of who else is there, and what a link gives stays.
+			if reach.visit.is_none() {
+				let now = live.docs.lists_now( reach , &collection )?;
+				if tab.lock().lists.insert( name.clone() , now ) != Some( now ) {
+					lists.insert( name.clone() , Json::List( now.map( Json::from ).into() ) );
+				}
+			}
 			let news = live.docs.news( reach , &collection , &at )?;
 			more |= news.more;
 			if news.next == at {
@@ -314,6 +325,10 @@ fn look( live: &Live , tab: &Tab , is_behind: bool ) -> anyhow::Result<( Vec<Str
 				( "lost" , Json::List( news.lost ) ) ,
 				( "next" , news.next.into() ) ,
 			];
+			events.push( Json::object( event ).to_string() );
+		}
+		if !lists.is_empty() {
+			let event = [ ( "kind" , "lists".into() ) , ( "lists" , Json::Object( lists ) ) ];
 			events.push( Json::object( event ).to_string() );
 		}
 	}
@@ -361,6 +376,7 @@ mod tests {
 	fn whoever_takes_nothing_costs_little() {
 		let mut inner = Inner {
 			watched: BTreeMap::new() ,
+			lists: BTreeMap::new() ,
 			places: HashMap::new() ,
 			messages: VecDeque::new() ,
 			size: 0 ,

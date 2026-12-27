@@ -145,8 +145,8 @@ mod tests {
 				)
 				.unwrap();
 				got
-			} )
-		} );
+			})
+		});
 		assert_eq!( Curl.send( &to , &message ) , Sent::Taken );
 		assert!( matches!( Curl.send( &to , &message ) , Sent::Refused( _ ) ) );
 		assert!( matches!( Curl.send( &to , &message ) , Sent::NotNow( _ ) ) );

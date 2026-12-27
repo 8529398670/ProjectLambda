@@ -141,7 +141,7 @@ fn long_values_take_little_memory() {
 	let failed = ( 0..docs ).find_map( |number| {
 		let data = Object::from( [ ( "t".to_owned() , long( number ) ) ] );
 		run.take( uuid( number ) , &data ).err()
-	} );
+	});
 	assert_eq!( failed.unwrap().code , "too_many_requests" );
 }
 
@@ -237,7 +237,7 @@ fn page_by_page() {
 			1 => r#"{"a":[1]}"#.to_owned() ,
 			2 => r#"{"a":"\u00c9clair"}"#.to_owned() ,
 			_ => format!( r#"{{"a":{},"b":{}}}"# , at * 7919 % 50 , at % 3 ) ,
-		} )
+		})
 	};
 	for sort in [
 		"[]" ,

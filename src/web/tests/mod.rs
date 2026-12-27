@@ -119,7 +119,7 @@ fn files() -> Files {
 		( "lib/host.css" , b"@import url(\"vendor/b.css\");\na{}\n" ) ,
 		( "lib/vendor/b.css" , b"b{src:url(\"fonts/b.woff2?1f\")}" ) ,
 		( "config/language.yaml" , b"board:\n  add: Add\n" ) ,
-	] )
+	])
 	.unwrap()
 }
 
@@ -147,7 +147,7 @@ impl TestCallers {
 			collections ,
 			name: "test/pages/board".to_owned() ,
 			..Reach::nothing( instance , account )
-		} )
+		})
 	}
 }
 
@@ -419,7 +419,7 @@ impl Host {
 		registry.add( verb( "test.slow" ) , |_ , _| {
 			sleep( Duration::from_millis( 300 ) );
 			Ok( Json::from( "done" ) )
-		} );
+		});
 		let listener = runtime().block_on( TcpListener::bind( "127.0.0.1:0" ) ).unwrap();
 		let for_lambdas = runtime().block_on( async {
 			match &link {
@@ -431,7 +431,7 @@ impl Host {
 				}
 				None => ForLambdas::at_port().await.unwrap() ,
 			}
-		} );
+		});
 		let address = for_lambdas.address( false ).unwrap();
 		let lambda_settings =
 			lambda_calls::Settings { address: address.clone() , call_size: settings.call_size };

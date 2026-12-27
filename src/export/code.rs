@@ -45,7 +45,7 @@ pub( super ) fn missing<'a>(
 		.find( |piece| repos.contains_key( &piece.repo ) && !folder.join( &piece.repo ).exists() );
 	let problem = taken.map( |piece| {
 		format!( "The repo {} is here, but {} is not live in it." , piece.repo , piece.path )
-	} );
+	});
 	( missing , problem )
 }
 

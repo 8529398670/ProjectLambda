@@ -75,13 +75,13 @@ pub fn compile( folder: &Path ) -> Result<Compiled> {
 				_ => None ,
 			} ,
 			_ => None ,
-		} )
+		})
 		.collect();
 	Ok( match programs.as_slice() {
 		[ one ] => Compiled::Main( one.clone() ) ,
 		_ => Compiled::Not( format!(
 			"it makes {} programs, and only its Dockerfile says which is main" ,
 			programs.len()
-		) ) ,
-	} )
+		)) ,
+	})
 }

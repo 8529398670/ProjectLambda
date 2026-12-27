@@ -111,7 +111,7 @@ fn a_stop_in_order() {
 			if what == at {
 				engine.upgrade().unwrap().stop();
 			}
-		} ) );
+		}));
 		all.engine().ask();
 		assert!(
 			all.engine()

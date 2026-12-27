@@ -80,7 +80,7 @@ fn fake( set_up: bool ) -> Dispatcher {
 		.add( verb( "test.echo" , &[ Page ] , false , false ) , |_ , input| Ok( input.text( "text" )?.into() ) );
 	registry.add( verb( "links.look" , &[ Anyone ] , false , false ) , |call , _| {
 		Ok( call.signed_in().ok().map( |signed_in| signed_in.person ).into() )
-	} );
+	});
 	registry.add( verb( "session.me" , &[ Session ] , false , true ) , |_ , _| Ok( Json::Null ) );
 	registry.add( verb( "session.end" , &[ Session ] , true , false ) , |_ , _| Ok( Json::Null ) );
 	registry
@@ -90,11 +90,11 @@ fn fake( set_up: bool ) -> Dispatcher {
 			sleep( Duration::from_millis( 5 ) );
 		}
 		Err( Failure::timed_out().into() )
-	} );
+	});
 	registry.add( verb( "test.fail" , &[ Page ] , false , false ) , |call , _| {
 		call.set_cookie = Some( Cookie { value: "private".to_owned() , stays: true } );
 		bail!( "private details" )
-	} );
+	});
 	registry.add_describe( Limits { doc: 1 , call: 2 , batch: 3 , piece: 4 } );
 	Dispatcher::new( registry , Arc::new( Fake { set_up } ) )
 }
@@ -123,7 +123,7 @@ fn check( set_up: bool , samples: &[ Sample ] ) {
 			cookie: cookie.to_owned() ,
 			origin: Some( origin ).filter( |origin| !origin.is_empty() ).map( str::to_owned ) ,
 			..Sent::default()
-		} );
+		});
 		assert_eq!( code( &envelope ) , want , "{sample:?}" );
 		assert!( !envelope.write().contains( "private" ) );
 	}
@@ -200,7 +200,7 @@ fn tries_are_counted_only_for_anyone() {
 			cookie: "session".to_owned() ,
 			take_try: Some( Box::new( || Some( Duration::from_millis( 1500 ) ) ) ) ,
 			..Sent::default()
-		} )
+		})
 	};
 	assert_eq!( send( "links.look" ).outcome.unwrap_err().retry_after , Some( 2 ) );
 	assert_eq!( code( &send( "session.me" ) ) , "" );

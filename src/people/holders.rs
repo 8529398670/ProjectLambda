@@ -66,7 +66,7 @@ impl People {
 			}
 			let ( device , holder ) = ( Some( device.clone() ) , Some( holder ) );
 			self.new_session( tx , Entry { device , holder , ..Entry::new( id , call ) } )
-		} )?;
+		})?;
 		call.set_cookie = Some( cookie.1 );
 		Ok( Json::object( [ ( "next" , "/".into() ) ] ) )
 	}
@@ -104,7 +104,7 @@ impl People {
 				fields.insert( "public_texts".to_owned() , owner::texts_of( tx , whose )? );
 			}
 			Ok( Json::Object( fields ) )
-		} )
+		})
 	}
 
 	/// Saves what the owner says about their key, for everybody else to follow.
@@ -112,7 +112,7 @@ impl People {
 		self.database.update( |tx| {
 			still_signed_in( tx , signed_in.session )?;
 			owner::save_owner_text( tx , input )
-		} )
+		})
 	}
 
 	/// Saves a new version of one's own list. Setup and joining make the first one.
@@ -175,7 +175,7 @@ impl People {
 				start_over::has_begun( tx )?;
 			}
 			Ok( () )
-		} )
+		})
 	}
 }
 
@@ -235,7 +235,7 @@ pub( super ) fn save_list(
 		Ok( session.is_some_and( |session| {
 			session.person == person
 				&& session.device.is_some_and( |device| device.has( seal , sign ) )
-		} ) )
+		}))
 	};
 	let is_own = |account: &Account| account.person == person;
 	let put_public = |id: Uuid , text: &str , signature: &str| {

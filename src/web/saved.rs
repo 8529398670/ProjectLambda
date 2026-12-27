@@ -33,7 +33,7 @@ static ADDRESSES: LazyLock<Regex> = LazyLock::new( || {
 	regex(
 		r#"(?i)url\(\s*(?:"([^"\n]*)"|'([^'\n]*)'|([^"'()\s]+))\s*\)|@import\s+(?:"([^"\n]*)"|'([^'\n]*)')"# ,
 	)
-} );
+});
 
 fn regex( pattern: &str ) -> Regex {
 	Regex::new( pattern ).expect( "the pattern is right" )
@@ -156,7 +156,7 @@ impl<'a , Find: Fn( &str ) -> Found<'a>> Files<'a , Find> {
 				let is_early = tag.get( "rel" ).is_some_and( |rel| {
 					let rel = rel.value.to_ascii_lowercase();
 					rel.contains( "preload" ) || rel.contains( "prefetch" )
-				} );
+				});
 				// All of it is there already.
 				if is_early { Some( String::new() ) } else { self.address( "" , value , 0 ) }
 			}
@@ -168,7 +168,7 @@ impl<'a , Find: Fn( &str ) -> Found<'a>> Files<'a , Find> {
 					let address =
 						self.address( "" , address , 0 ).unwrap_or_else( || address.to_owned() );
 					format!( "{address} {size}" ).trim_end().to_owned()
-				} );
+				});
 				Some( parts.collect::<Vec<_>>().join( ", " ).replace( '"' , "&quot;" ) )
 			}
 			_ => None ,
@@ -219,7 +219,7 @@ impl<'a , Find: Fn( &str ) -> Found<'a>> Files<'a , Find> {
 					|| found[ 0 ].to_owned() ,
 					|own| format!( "{}url(\"{own}\")" , if is_import { "@import " } else { "" } ) ,
 				)
-			} )
+			})
 			.into_owned()
 	}
 
@@ -371,7 +371,7 @@ mod tests {
 			( "css/b.css" , CSS , "@import url(a.css);" ) ,
 			( "b.png" , "image/png" , "B" ) ,
 			( "pic one.png" , "image/png" , "P" ) ,
-		] );
+		]);
 		for part in [
 			"src=\"data:image/png;base64,UA==\"" ,
 			"srcset=\"data:image/png;base64,Qg== 2x, no.png 3x\"" ,
@@ -416,7 +416,7 @@ mod tests {
 				"<script src=a.js></script><p>é</p><img src=\"../../a.js\">" ,
 			) ,
 			( "a.js" , JS , "1" ) ,
-		] );
+		]);
 		let script = data( JS , b"1\n// saved:/a.js" );
 		let address = data( JS , b"1" );
 		assert_eq!(

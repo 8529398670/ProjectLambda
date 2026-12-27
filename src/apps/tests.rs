@@ -97,7 +97,7 @@ impl Host {
 			site ,
 			cookie: cookie.to_owned() ,
 			..Sent::default()
-		} );
+		});
 		let outcome = envelope.outcome.map_err( |failure| failure.code.into_owned() );
 		let outcome = outcome.map( |result| serde_json::from_str( &result.to_string() ).unwrap() );
 		( envelope.set_cookie.unwrap_or_default().value , outcome )
@@ -170,7 +170,7 @@ fn adding_and_replacing_an_app() {
 	let items = json!( [
 		{ "name": "a third" , "slug": "a-third" , "icon": "check" , "color": null , "description": null , "opens_as": own } ,
 		{ "name": "My list" , "slug": "todo" , "icon": null , "color": "#3478f6" , "description": "For us" , "opens_as": own } ,
-	] );
+	]);
 	assert_eq!( shown[ "items" ] , items );
 	assert_eq!( host.open_path( "/todo/a/b" ).unwrap()[ "view" ] , "/b" );
 	assert_eq!( code( host.open_path( "/todo" ) ) , "not_found" );

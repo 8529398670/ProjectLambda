@@ -12,9 +12,9 @@ test( "the report of a mistake has no message" , async ( { owner , browserName }
 		fields: browserName === "webkit"
 			? { kind: "unknown" , file: "" , line: 0 , column: 0 }
 			: { kind: "TypeError" , file: "js/broken.js" , line: 3 , column: expect.any( Number ) },
-	} );
+	});
 	expect( [ rejected.message , rejected.fields.kind ] ).toEqual( [ "An error in the page." , "RangeError" ] );
-} );
+});
 
 test( "a change whose answer is lost is sent again and made once" , async ( { owner , host } ) => {
 	await owner.goto( "/test" );
@@ -22,14 +22,14 @@ test( "a change whose answer is lost is sent again and made once" , async ( { ow
 	loseAnswers( host , 1 );
 	expect( await add( frame ) ).toBe( "fine" );
 	expect( await count( frame ) ).toBe( 1 );
-} );
+});
 
 test( "a page writes in its log" , async ( { owner } ) => {
 	await owner.goto( "/test" );
 	const frame = await frameOf( owner );
 	expect( await frame.evaluate( () => host.log( "warn" , "Hello" , { a: 1 } ) ) ).toEqual( { kept: true } );
 	expect( await frame.evaluate( () => host.log( "loud" , "Hello" ).catch( ( error ) => error.code ) ) ).toBe( "bad_input" );
-} );
+});
 
 test( "a press counts when the text in the button changes under it" , async ( { owner } ) => {
 	await owner.goto( "/test" );
@@ -43,7 +43,7 @@ test( "a press counts when the text in the button changes under it" , async ( { 
 		button.addEventListener( "pointerdown" , () => { setTimeout( () => { holder.textContent = "Done"; } ); } );
 		button.addEventListener( "click" , () => { button.dataset.pressed = "yes"; } );
 		document.body.append( button );
-	} );
+	});
 	const button = frame.locator( "#changing" );
 	const { x , y , height } = await button.boundingBox();
 	await owner.mouse.move( x + 20 , y + height / 2 );
@@ -51,4 +51,4 @@ test( "a press counts when the text in the button changes under it" , async ( { 
 	await owner.waitForTimeout( 100 );
 	await owner.mouse.up();
 	await expect( button ).toHaveAttribute( "data-pressed" , "yes" );
-} );
+});

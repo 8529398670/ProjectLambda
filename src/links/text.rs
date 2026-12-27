@@ -109,7 +109,7 @@ mod tests {
 		let view = json!( {
 			"id": id( 1 ) , "kind": "view" , "app": id( 2 ) , "list": id( 3 ) ,
 			"collections": [ id( 4 ) , id( 5 ) ] , "key": key , "ends": "2027-01-31T23:00:00Z" ,
-		} );
+		});
 		let send = json!( { "id": id( 1 ) , "kind": "send" , "app": id( 2 ) , "box": id( 6 ) } );
 		let with = |link: &Value , name: &str , value: Value| {
 			let mut link = link.clone();

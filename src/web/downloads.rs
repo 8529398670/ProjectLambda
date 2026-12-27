@@ -87,7 +87,7 @@ async fn read( file: Arc<File> , range: Range<u64> , sender: Sender<io::Result<B
 		let part = spawn_blocking( move || {
 			let mut part = vec![ 0; usize::try_from( size ).unwrap_or_default() ];
 			from.read_exact_at( &mut part , at ).map( |()| Bytes::from( part ) )
-		} );
+		});
 		let Ok( Ok( part ) ) = part.await else { return };
 		place.send( Ok( part ) );
 		at += size;

@@ -91,7 +91,7 @@ impl Change {
 			let is_fewer = self.list.members.len() < old.members.len();
 			let is_due = head.due.is_some() && self.list.secret != old.secret;
 			adds || !is_fewer && !is_due
-		} ) )
+		}))
 	}
 
 	pub fn read( input: &Input ) -> Result<Self , Failure> {

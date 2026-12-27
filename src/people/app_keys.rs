@@ -19,7 +19,7 @@ impl People {
 			( "app" , call.site.app.map_or( Json::Null , Json::from ) ) ,
 			( "session" , session.into() ) ,
 			( "app_keys" , sealed.into() ) ,
-		] ) )
+		]))
 	}
 
 	pub( super ) fn save_app_keys( &self , call: &Call , input: &Input ) -> Result<()> {
@@ -28,6 +28,6 @@ impl People {
 		self.database.update( |tx| {
 			still_signed_in( tx , session )?;
 			tx.put( APP_KEYS , session.as_bytes() , &sealed )
-		} )
+		})
 	}
 }

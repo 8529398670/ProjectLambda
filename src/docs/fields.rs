@@ -86,7 +86,7 @@ impl What {
 				Self::RemoveFromList { field: read_field( input )? , items: read_items( input )? }
 			}
 			other => unreachable!( "{other} does not change one doc" ) ,
-		} )
+		})
 	}
 
 	/// What the note about it has to know.
@@ -134,7 +134,7 @@ impl What {
 					Some( _ ) => {
 						return Err( wrong( "field" )( format!(
 							"The field {field} is not a number."
-						) ) );
+						)));
 					}
 				};
 				let sum = add( old , &by )

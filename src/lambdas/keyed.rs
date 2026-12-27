@@ -165,7 +165,7 @@ impl Keyed {
 			account: newest.seal.clone() ,
 			above: None ,
 			keys: Mutex::new( keys ) ,
-		} ) )
+		}))
 	}
 
 	/// Makes what a lambda gets that this one calls: the keys of the docs that it names, by
@@ -212,7 +212,7 @@ impl Keyed {
 			writes ,
 			above: Some( Arc::clone( self ) ) ,
 			keys: Mutex::new( keys ) ,
-		} )
+		})
 	}
 
 	/// The key of a doc, if this call has it.
@@ -229,7 +229,7 @@ impl Keyed {
 		rights.filter( |_| self.writes.contains( &collection ) ).is_some_and( |rights| {
 			rights.change.contains_key( &doc )
 				|| rights.create && made_doc_id( self.permit.action , collection , id ) == doc
-		} )
+		})
 	}
 
 	/// Gives a new doc its UUID, its key, and that key sealed for the account. There is none

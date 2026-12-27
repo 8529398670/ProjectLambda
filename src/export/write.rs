@@ -121,7 +121,7 @@ impl Export {
 					ensure!( copied == *size , "{name} is not as large as it was" );
 					Ok( () )
 				}
-			} )?;
+			})?;
 		}
 		moment::end( &mut out )?;
 		out.end()?;
@@ -142,7 +142,7 @@ impl Source<'_> {
 		let host = self.people.database();
 		let taken = at_one_moment( &[ host , &self.instance.database ] , LONGEST_WAIT , || {
 			Ok( Timestamp::now() )
-		} )?;
+		})?;
 		let ( snapshots , at ) = taken.context( "the host is too busy. Try again later" )?;
 		let [ host , own ] = &snapshots[ .. ] else { bail!( "two databases have two moments" ) };
 
@@ -170,7 +170,7 @@ impl Source<'_> {
 				id: app.id ,
 				slug: app.slug.clone() ,
 				name: app.name.clone() ,
-			} ) ,
+			}) ,
 			collections ,
 			pieces ,
 			secrets: self.app.iter().flat_map( |app| app.secrets.iter().cloned() ).collect() ,
@@ -269,7 +269,7 @@ impl Source<'_> {
 				version: live ,
 				commit: version.commit ,
 				defaults: version.defaults ,
-			} );
+			});
 		}
 		Ok( found )
 	}

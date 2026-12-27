@@ -191,8 +191,8 @@ pub( crate ) fn outline( there: &Tx , lists: &BTreeSet<Uuid> , account: Uuid ) -
 				( "can" , member.can.as_str().into() ) ,
 				( "manages" , member.manages.into() ) ,
 				( "until" , member.until.into() ) ,
-			] ) )
-		} );
+			]))
+		});
 		shown.push( Json::object( [
 			( "id" , id.into() ) ,
 			( "kind" , if list.kind == Kind::Group { "group" } else { "list" }.into() ) ,
@@ -200,7 +200,7 @@ pub( crate ) fn outline( there: &Tx , lists: &BTreeSet<Uuid> , account: Uuid ) -
 			( "is_everyone" , ( everyone == Some( id ) ).into() ) ,
 			( "members" , Json::List( members.collect() ) ) ,
 			( "sealed" , super::store::read( there , account , id , 0 , |_| false )?.into() ) ,
-		] ) );
+		]));
 	}
 	Ok( Json::List( shown ) )
 }

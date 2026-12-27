@@ -61,7 +61,7 @@ const Pick = {
 			if ( typeof value !== "string" ) return false;
 			if ( name === "level" ) return Object.hasOwn( this.LEVELS , value );
 			return Object.hasOwn( this.DETAILS , name ) && this.DETAILS[ name ].includes( value );
-		} );
+		});
 	},
 
 	// follows says whether a pick comes right after the one before, of which it also needs the hash.

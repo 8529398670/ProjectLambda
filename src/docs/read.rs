@@ -55,7 +55,7 @@ impl Docs {
 						Some( ( doc , meta ) ) => past.show( *doc , meta , chosen ) ,
 						None => Ok( None ) ,
 					}
-				} )?;
+				})?;
 				let doc = doc.ok_or_else( no_doc )?;
 				call.hold( &doc , size_of( &doc ) )?;
 				return Ok( doc );
@@ -98,7 +98,7 @@ impl Docs {
 			}
 			let parts = [ ( "items" , Json::List( items ) ) , ( "missing" , Json::List( missing ) ) ];
 			Ok( Json::object( parts.into_iter().chain( permits.field( tx )? ) ) )
-		} )
+		})
 	}
 
 	/// Gives one page of the docs of a collection, in the order of their UUIDs.
@@ -113,7 +113,7 @@ impl Docs {
 			Some( cursor ) => {
 				let doc = cursor.parse().map_err( |_: NotUuid| {
 					Failure::bad_input( "cursor" , "That cursor is not good." )
-				} )?;
+				})?;
 				Some( doc_place( place , doc ) )
 			}
 		};
@@ -168,7 +168,7 @@ impl Docs {
 					return Ok( page( items , None , closed ) );
 				}
 			}
-		} )
+		})
 	}
 }
 

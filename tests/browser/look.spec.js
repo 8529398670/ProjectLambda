@@ -22,7 +22,7 @@ async function openTest( page ) {
 		const field = document.createElement( "input" );
 		field.id = "field";
 		document.body.append( field );
-	} );
+	});
 	return frame;
 }
 
@@ -37,7 +37,7 @@ test( "every color of every built-in theme stands out, and each theme has a name
 	expect( found.filter( ( [ , close , hasName ] ) => close > 0 || !hasName ) ).toEqual( [] );
 	// Each of them is one that the check would find.
 	expect( await owner.evaluate( () => Themes.check( { mode: "light" , accent: "#777777" , second: "#777777" , background: "#000000" , surface: "#ffffff" } ).length ) ).toBeGreaterThan( 5 );
-} );
+});
 
 test( "the stylesheet has the colors of the usual theme" , async ( { owner } ) => {
 	const found = await owner.evaluate( () => {
@@ -45,9 +45,9 @@ test( "the stylesheet has the colors of the usual theme" , async ( { owner } ) =
 		const colors = Object.entries( Themes.colors( Themes.BUILT_IN[ 0 ] ) );
 		root.removeAttribute( "style" );
 		return colors.map( ( [ name , color ] ) => [ name , color , getComputedStyle( root ).getPropertyValue( `--host-${name.replaceAll( "_" , "-" )}` ).trim() ] );
-	} );
+	});
 	expect( found.filter( ( [ , want , is ] ) => want !== is ) ).toEqual( [] );
-} );
+});
 
 test( "a theme that is chosen in one browser is there in another, and in a page" , async ( { owner , browser , host } ) => {
 	await choose( owner , "Midnight" );
@@ -70,7 +70,7 @@ test( "a theme that is chosen in one browser is there in another, and in a page"
 	await owner.locator( ".shell-app" ).first().waitFor();
 	expect( await colorOf( owner , "--host-accent" ) ).toBe( "#1f5fd6" );
 	await context.close();
-} );
+});
 
 test( "a change reaches a page that is open, and another tab" , async ( { owner , context } ) => {
 	await owner.goto( "/test" );
@@ -82,7 +82,7 @@ test( "a change reaches a page that is open, and another tab" , async ( { owner 
 	expect( await colorOf( frame , "--host-accent" ) ).toBe( "#4fb3a9" );
 	await choose( tab , "Default" );
 	await expect.poll( () => frame.evaluate( () => [ heard , document.documentElement.dataset.bsTheme ] ) ).toEqual( [ [ "dark" , "light" ] , undefined ] );
-} );
+});
 
 for ( const [ start , wait ] of [ [ "fast" , 0 ] , [ "slow" , 1600 ] ] ) {
 	test( `a page never shows another theme's background, at a ${start} start` , async ( { owner } ) => {
@@ -92,7 +92,7 @@ for ( const [ start , wait ] of [ [ "fast" , 0 ] , [ "slow" , 1600 ] ] ) {
 		await owner.route( "**/_host/lib/host.js" , async ( route ) => {
 			await new Promise( ( resolve ) => { setTimeout( resolve , wait ); } );
 			await route.continue();
-		} );
+		});
 		await owner.locator( ".shell-app" , { hasText: "Test" } ).first().waitFor();
 		// A corner that is empty on both screens.
 		const { width , height } = owner.viewportSize();
@@ -110,7 +110,7 @@ for ( const [ start , wait ] of [ [ "fast" , 0 ] , [ "slow" , 1600 ] ] ) {
 		await expect( owner.locator( "iframe" ) ).not.toHaveClass( /is-covered/ );
 		await owner.unroute( "**/_host/lib/host.js" );
 		await choose( owner , "Default" );
-	} );
+	});
 }
 
 test( "the shell has its colors before anyone is known" , async ( { owner } ) => {
@@ -126,7 +126,7 @@ test( "the shell has its colors before anyone is known" , async ( { owner } ) =>
 	release();
 	await owner.locator( ".shell-app" ).first().waitFor();
 	await choose( owner , "Default" );
-} );
+});
 
 test( "a theme of one's own is made, changed and deleted, and never saved with colors too close" , async ( { owner } ) => {
 	await choose( owner , "Ocean" );
@@ -153,7 +153,7 @@ test( "a theme of one's own is made, changed and deleted, and never saved with c
 	await button( owner , "Delete" ).click();
 	await expect( button( owner , "Mine" ) ).toHaveCount( 0 );
 	await expect( button( owner , "Default" ) ).toHaveAttribute( "aria-pressed" , "true" );
-} );
+});
 
 test( "shortcuts work from the page, the bar and a field" , async ( { owner } ) => {
 	const frame = await openTest( owner );
@@ -197,7 +197,7 @@ test( "shortcuts work from the page, the bar and a field" , async ( { owner } ) 
 	await frame.locator( "h1" ).click();
 	await owner.keyboard.press( "n" );
 	expect( [ await ran( frame ) , await frame.evaluate( () => host.shortcuts.list() ) ] ).toEqual( [ [] , [ { id: "search" , name: "Search" , keys: [ "/" , "Mod+j" ] } ] ] );
-} );
+});
 
 test( "a page cannot take keys that belong to the host or to another of its own" , async ( { owner } ) => {
 	const frame = await openTest( owner );
@@ -212,7 +212,7 @@ test( "a page cannot take keys that belong to the host or to another of its own"
 	expect( await add( "__proto__" , "y" ) ).toBe( "fine" );
 	expect( await add( "constructor" , "z" ) ).toBe( "fine" );
 	expect( await frame.evaluate( () => host.shortcuts.list().map( ( { keys } ) => keys ) ) ).toEqual( [ [ "n" , "Shift+m" ] , [ "/" , "Mod+j" ] , [ "y" ] , [ "z" ] ] );
-} );
+});
 
 test( "the shell hears nothing of what is typed in a page" , async ( { owner } ) => {
 	const calls = await callsOf( owner );
@@ -224,7 +224,7 @@ test( "the shell hears nothing of what is typed in a page" , async ( { owner } )
 		Frame.port.onmessage = ( event ) => { if ( !event.data.drawn ) heard.push( event.data ); return onmessage( event ); };
 		addEventListener( "message" , ( event ) => heard.push( event.data ) );
 		addEventListener( "keydown" , ( event ) => heard.push( event.key ) , true );
-	} );
+	});
 	await frame.locator( "#field" ).click();
 	calls.length = 0;
 	await owner.keyboard.type( "my secret?" );
@@ -234,7 +234,7 @@ test( "the shell hears nothing of what is typed in a page" , async ( { owner } )
 	await owner.keyboard.press( "?" );
 	await expect.poll( () => owner.evaluate( () => heard ) ).toEqual( [ { shortcut: "list" } ] );
 	expect( calls ).toEqual( [] );
-} );
+});
 
 test( "each person can choose other keys, on every device" , async ( { owner } ) => {
 	let frame = await openTest( owner );
@@ -275,7 +275,7 @@ test( "each person can choose other keys, on every device" , async ( { owner } )
 		await expect( row( owner , id ).getByRole( "button" , { name: "Usual keys" } ) ).toHaveCount( 0 );
 	}
 	await expect.poll( async () => [ await keysOf( "add" ) , await keysOf( "search" ) , await keysOf( "again" ) ] ).toEqual( [ [ "n" ] , [ "/" , "Mod+j" ] , [ "a" ] ] );
-} );
+});
 
 test( "the menu of the bar works with the keys alone" , async ( { owner } ) => {
 	await owner.goto( "/" );
@@ -306,7 +306,7 @@ test( "the menu of the bar works with the keys alone" , async ( { owner } ) => {
 	await expect( owner.getByRole( "menu" ) ).toBeVisible();
 	await frame.locator( "h1" ).click();
 	await expect( owner.getByRole( "menu" ) ).toBeHidden();
-} );
+});
 
 test( "a page can take the bar away, go back and forward, and say something" , async ( { owner } ) => {
 	const frame = await openTest( owner );
@@ -325,7 +325,7 @@ test( "a page can take the bar away, go back and forward, and say something" , a
 			button.addEventListener( "click" , () => host[ way ]() );
 			document.body.append( button );
 		}
-	} );
+	});
 	await frame.locator( "#back" ).click();
 	await expect( owner ).toHaveURL( "/test" );
 	await frame.locator( "#forward" ).click();
@@ -339,7 +339,7 @@ test( "a page can take the bar away, go back and forward, and say something" , a
 	await frame.evaluate( () => host.bar.hide() );
 	await owner.evaluate( () => Shell.visit( "/" ) );
 	await expect( owner.locator( "#bar" ) ).toBeVisible();
-} );
+});
 
 test( "nobody signed in means the usual theme, also after signing out" , async ( { owner , host } ) => {
 	await choose( owner , "Slate" );
@@ -352,4 +352,4 @@ test( "nobody signed in means the usual theme, also after signing out" , async (
 	// The tests after this one have the same host.
 	await signIn( owner , await host.link() );
 	await choose( owner , "Default" );
-} );
+});

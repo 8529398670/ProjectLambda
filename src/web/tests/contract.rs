@@ -73,9 +73,9 @@ fn every_example_call() {
 			scope.spawn( move || {
 				let shared = Shared { plain , full , docs: with_docs( 1_000_000_000 ) };
 				some.iter().for_each( |path| check( &shared , path ) );
-			} );
+			});
 		}
-	} );
+	});
 }
 
 /// Hosts that are used for more than one example, because making one takes long.
@@ -203,7 +203,7 @@ fn with_docs( disk: u64 ) -> Host {
 	Host::start_with( Setup::Pretended , |settings| {
 		( settings.doc_size , settings.call_size , settings.batch_size ) = ( 200 , 10_000 , 3 );
 		settings.disk = disk;
-	} )
+	})
 }
 
 fn key_of( who: &str ) -> &'static str {
@@ -224,12 +224,12 @@ fn compare( path: &str , want: &Value , got: &Value ) -> Result<() , String> {
 			}
 			want.iter().try_for_each( |( name , value )| {
 				compare( &format!( "{path}.{name}" ) , value , got.get( name ).unwrap_or( &Value::Null ) )
-			} )
+			})
 		}
 		( Value::Array( want ) , Value::Array( got ) ) if want.len() == got.len() => {
 			want.iter().zip( got ).enumerate().try_for_each( |( index , ( want , got ) )| {
 				compare( &format!( "{path}.{index}" ) , want , got )
-			} )
+			})
 		}
 		_ if want == got => Ok( () ) ,
 		_ => Err( format!( "{path}: want {want}, got {got}" ) ) ,

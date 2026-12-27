@@ -46,7 +46,7 @@ fn nothing_is_saved_twice() {
 		let send = || host.send( "docs.batch" , &once( &id( 2 ) , now , &json!( [ count( 1 ) ] ) ) );
 		let all: Vec<_> = ( 0..8 ).map( |_| scope.spawn( send ) ).collect();
 		all.into_iter().map( |one| one.join().unwrap() ).filter( Result::is_ok ).count()
-	} );
+	});
 	assert_eq!( ( done , host.data( "a" ) ) , ( 1 , json!( { "n": 2 } ) ) );
 
 	for wrong in [
@@ -84,7 +84,7 @@ fn after_a_long_time_nobody_can_tell() {
 		.update( |tx| {
 			tx.put( ONCE , &place , &() )?;
 			tx.put( ONCE_TIMES , &[ &time[ .. ] , &place ].concat() , &() )
-		} )
+		})
 		.unwrap();
 	assert_eq!( ( size( ONCE ) , size( ONCE_TIMES ) ) , ( 1 , 1 ) );
 	host.send( "docs.batch" , &once( &id( 2 ) , None , &json!( [ count( 1 ) ] ) ) ).unwrap();
@@ -112,7 +112,7 @@ fn many_that_waited_come_together() {
 		batch( 2 , json!( [ { "verb": "docs.set" , "input": old } ] ) ) ,
 		batch( 1 , json!( [ count( 1 ) ] ) ) ,
 		batch( 4 , json!( [ { "verb": "docs.set" , "input": next } ] ) ) ,
-	] );
+	]);
 	let answer = host.send( "docs.waited" , &json!( { "batches": batches } ) ).unwrap();
 	let items = answer[ "items" ].as_array().unwrap();
 	assert_eq!( items[ 0 ][ "results" ][ 0 ][ "value" ] , 1 , "{answer}" );

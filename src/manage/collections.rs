@@ -42,8 +42,8 @@ impl Manage {
 						( "id" , member.id.into() ) ,
 						( "name" , member.name.as_str().into() ) ,
 						( "mode" , mode.into() ) ,
-					] )
-				} );
+					])
+				});
 				items.push( Json::object( [
 					( "id" , collection.id.into() ) ,
 					( "name" , collection.name.as_str().into() ) ,
@@ -54,7 +54,7 @@ impl Manage {
 					( "new_docs" , collection.encryption.as_str().into() ) ,
 					( "has_sealed" , state.has_sealed.into() ) ,
 					( "used_by" , self.users_of( &instance , &collection.name ).into() ) ,
-				] ) );
+				]));
 			}
 		}
 		let names = self.people().instance_names().into_values();
@@ -62,7 +62,7 @@ impl Manage {
 		Ok( Json::object( [
 			( "items" , Json::List( items ) ) ,
 			( "instances" , Json::List( instances.collect() ) ) ,
-		] ) )
+		]))
 	}
 
 	/// The pages and lambdas that list a collection and can be used in its instance.
@@ -97,7 +97,7 @@ impl Manage {
 			( "file_bytes" , files.bytes.into() ) ,
 			( "copy_bytes" , copies.into() ) ,
 			( "trash_bytes" , ( trash + files.trash ).into() ) ,
-		] ) )
+		]))
 	}
 
 	pub( super ) fn look_at_collection( &self , _: &Call , input: &Input ) -> Result<Json> {
@@ -154,7 +154,7 @@ impl Manage {
 				answer( new.id.into() , &[] )
 			}
 			Err( message ) => answer( Json::Null , &whole( message ) ) ,
-		} )
+		})
 	}
 
 	/// Puts one out of reach with all that is in it, unless something still uses it. It can

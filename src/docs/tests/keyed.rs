@@ -98,7 +98,7 @@ impl Docs3 {
 			"instance": self.shell.host.instance.id.to_string() , "account": ONE.to_string() ,
 			"action": action.to_string() , "ends": "2100-01-01T00:00:00Z" ,
 			"collections": { self.shell.cards.to_string(): { "change": { A.to_string(): [ 1 , B.to_string() ] } , "create": true } } ,
-		} )
+		})
 	}
 
 	/// What the shell sends with a call.
@@ -110,7 +110,7 @@ impl Docs3 {
 		json!( {
 			"permit": permit , "signature": signature , "key_number": 2 ,
 			"keys": { self.shell.cards.to_string(): keys } ,
-		} )
+		})
 	}
 
 	fn read( &self , sent: &Value ) -> Result<Option<Keyed> , Failure> {
@@ -193,7 +193,7 @@ fn only_what_was_given_opens() {
 	let query = json!( {
 		"where": { "field": "n" , "op": "at_least" , "value": 1 } , "sort": [ { "field": "n" , "descending": true } ] ,
 		"search": { "text": "word" , "fields": [ "t" ] } , "limit": 1 , "count": true ,
-	} );
+	});
 	let mut query = query;
 	let first = docs.send( "docs.query" , query.clone() ).unwrap();
 	assert_eq!(
@@ -320,7 +320,7 @@ fn changes_of_a_lambda() {
 	let batch = json!( { "changes": [
 		{ "verb": "docs.set" , "input": { "collection": "cards" , "id": "a" , "fields": { "n": 1 } } } ,
 		{ "verb": "docs.set" , "input": { "collection": "cards" , "id": "b" , "fields": { "n": 1 } } } ,
-	] } );
+	]});
 	let failure = docs.send( "docs.batch" , batch ).unwrap_err();
 	assert_eq!( ( &*failure.code , &failure.details[ "index" ] ) , ( "not_allowed" , &Json::from( 1 ) ) );
 	assert_eq!( docs.permits() , [ 9 ] );

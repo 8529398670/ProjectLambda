@@ -38,7 +38,7 @@ test( "a page follows a job from its start to its end" , async ( { owner } ) => 
 		{ kind: "chunk" , chunk: 1 },
 		{ kind: "chunk" , chunk: 2 },
 		{ kind: "state" , state: "finished" , try: 1 },
-	] );
+	]);
 	// Whoever comes later gets all of it too.
 	expect( await follow( frame , id ) ).toEqual( events );
 	expect( ( await result( frame , id ) ).job ).toEqual( { id , try: 1 , note: null } );
@@ -56,7 +56,7 @@ test( "a page follows a job from its start to its end" , async ( { owner } ) => 
 	expect( streamed ).toEqual( [ 5 , 6 , 7 ] );
 	expect( await result( frame , await start( frame , [ { fail: "no_milk" } ] ) ) ).toEqual( { code: "no_milk" , status: 418 , message: "It did not work." , source: "lambda" } );
 	expect( ( await frame.evaluate( () => host.job( "x" ).catch( ( error ) => error.code ) ) ) ).toBe( "no_job" );
-} );
+});
 
 test( "a page cancels a job, and stops to follow one" , async ( { owner } ) => {
 	const frame = await openTest( owner );
@@ -82,7 +82,7 @@ test( "a page cancels a job, and stops to follow one" , async ( { owner } ) => {
 	expect( ( await again.evaluate( ( id ) => host.job( id ) , other ) ).state ).toBe( "running" );
 	await again.evaluate( ( id ) => host.cancel( id ) , other );
 	await follow( again , other );
-} );
+});
 
 test( "nothing is lost or comes twice, whatever is done to a stream" , async ( { owner , host } ) => {
 	const frame = await openTest( owner );
@@ -124,7 +124,7 @@ test( "nothing is lost or comes twice, whatever is done to a stream" , async ( {
 	await follow( frame , ids[ 0 ] );
 	expect( seen.length ).toBeGreaterThan( 30 );
 	expect( seen.every( ( event ) => /^(data: [A-Za-z0-9+/]+=*|:)$/.test( event ) ) ).toBe( true );
-} );
+});
 
 test( "a private job" , async ( { owner , browser , host } ) => {
 	const id = newId();
@@ -151,7 +151,7 @@ test( "a private job" , async ( { owner , browser , host } ) => {
 	await another( browser , async ( page ) => {
 		await signIn( page , await host.link() );
 		expect( ( await result( await openTest( page , host.address ) , job ) ).answers[ 0 ].result.data ).toEqual( { title: "Milk" } );
-	} );
+	});
 	// The one of another job does not pass for it.
 	const swapped = await owner.evaluate( async ( [ job , failed ] ) => {
 		const send = Page.send;
@@ -166,7 +166,7 @@ test( "a private job" , async ( { owner , browser , host } ) => {
 		try { return await Jobs.result( Page.current , { verb: "lambdas.result" , input: { id: job } } ); } finally { Page.send = send; }
 	} , job );
 	expect( open.error.code ).toBe( "bad_result" );
-} );
+});
 
 test( "jobs after a stop and after a power cut" , async ( { owner , host } ) => {
 	test.setTimeout( 90_000 );
@@ -183,7 +183,7 @@ test( "jobs after a stop and after a power cut" , async ( { owner , host } ) => 
 			if ( event.kind === "chunk" && states.at( -1 ) === "running 3" ) await host.cancel( id );
 		}
 		return states;
-	} ) ) , [ open , closed ] );
+	})) , [ open , closed ] );
 	const running = async ( id , tries ) => expect.poll( async () => {
 		const { state , try: tried } = await frame.evaluate( ( id ) => host.job( id ) , id ).catch( () => ( {} ) );
 		return `${state} ${tried}`;
@@ -202,7 +202,7 @@ test( "jobs after a stop and after a power cut" , async ( { owner , host } ) => 
 	const [ first , second ] = await heard;
 	expect( [ first[ 0 ] , first.at( -1 ) ] ).toEqual( [ "waiting 0" , "cancelled 3" ] );
 	expect( second.at( -1 ) ).toMatch( /^failed/ );
-} );
+});
 
 test( "many open streams are in nobody's way" , async ( { owner , host } ) => {
 	const { client } = host;
@@ -224,4 +224,4 @@ test( "many open streams are in nobody's way" , async ( { owner , host } ) => {
 	stop.abort();
 	await Promise.all( open );
 	await client.answer( page , { verb: "lambdas.cancel" , input: { id: job } } );
-} );
+});

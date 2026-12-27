@@ -106,7 +106,7 @@ impl BoxPublicKey {
 		Ok( Self {
 			key: EncapsulationKey::try_from( raw ).map_err( |_| NotPublicKey )? ,
 			raw: raw.try_into().map_err( |_| NotPublicKey )? ,
-		} )
+		})
 	}
 
 	#[ must_use ]

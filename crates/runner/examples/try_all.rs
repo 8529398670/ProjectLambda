@@ -144,7 +144,7 @@ fn main() -> ExitCode {
 		all.spawn( || try_ends( &results , &client ) );
 		all.spawn( || try_host( &results , &client , link , &pass ) );
 		all.spawn( || try_scratch( &results , &client ) );
-	} );
+	});
 	try_greed( &results , &client );
 	try_end_of_host( &results , client , link );
 	results.end()
@@ -159,7 +159,7 @@ fn try_connections( results: &Results , link: &Path ) {
 	let first = ( 0..50 ).find_map( |_| {
 		thread::sleep( Duration::from_millis( 20 ) );
 		Client::connect( link , COMMIT , &pass ).ok()
-	} );
+	});
 	let second = Client::connect( link , COMMIT , &pass ).err().map( |error| error.to_string() );
 	results.check(
 		"a second host is refused" ,
@@ -290,7 +290,7 @@ fn try_intruder( results: &Results , client: &Client , link: &Path , pass: &Pass
 				kept.lock().unwrap().push( arrived );
 			}
 		}
-	} );
+	});
 	let tar = pack( Path::new( "/apps/tests/lambdas/echo" ) ).unwrap();
 	for id in [ "own" , "other" ] {
 		client.make_disk( id , &mut &tar[ .. ] , tar.len() as u64 ).unwrap();
@@ -365,7 +365,7 @@ fn try_walls( results: &Results , client: &Client ) {
 			json!( [
 				"fd" , "full" , "null" , "random" , "shm" , "stderr" , "stdin" , "stdout" , "tty" ,
 				"urandom" , "zero"
-			] ) ,
+			]) ,
 		) ,
 	] {
 		results.check( what , seen[ what ] == wanted , &seen[ what ] );
@@ -457,7 +457,7 @@ fn try_host( results: &Results , client: &Client , link: &Path , pass: &Pass ) {
 			let kept = Arc::clone( &kept );
 			thread::spawn( move || answer( connection , &kept ) );
 		}
-	} );
+	});
 	let context = json!( { "address": "http://127.0.0.1:7363/" , "key": "k" , "request_id": "r" , "action_id": "a" } );
 	let given = json!( { "input": {} , "context": context } );
 	let run = call( client , &machine( "asker" , "ask-host" ) , given.to_string().as_bytes() );
@@ -567,7 +567,7 @@ fn try_greed( results: &Results , client: &Client ) {
 				( 40_000_000..52_500_000 ).contains( &written ) ,
 				written ,
 			);
-		} );
+		});
 		all.spawn( || {
 			let run = full( "processes" );
 			let count: u64 = run.text().parse().unwrap_or( 0 );
@@ -582,7 +582,7 @@ fn try_greed( results: &Results , client: &Client ) {
 				run.ended.is_none() ,
 				format!( "{} ms" , run.took.as_millis() ) ,
 			);
-		} );
+		});
 		all.spawn( || {
 			let ( mut machine , mut to ) =
 				begin( client , &Start { longest: 5 , ..machine( "output" , "greedy" ) } );
@@ -601,7 +601,7 @@ fn try_greed( results: &Results , client: &Client ) {
 				format!( "{} MB" , memory / MB ) ,
 			);
 			let _ = machine.hear();
-		} );
+		});
 		let mut times = Vec::new();
 		for number in 0..15 {
 			let run = call( client , &machine( &format!( "calm-{number}" ) , "echo" ) , b"1\n" );
@@ -616,7 +616,7 @@ fn try_greed( results: &Results , client: &Client ) {
 			most < 4000 ,
 			format!( "{half} ms, at most {most} ms" ) ,
 		);
-	} );
+	});
 }
 
 /// Makes a folder for a build. Its image has only the programs of this container's busybox, so

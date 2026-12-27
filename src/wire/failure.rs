@@ -619,7 +619,7 @@ impl Failure {
 			( "code".to_owned() , self.code.as_ref().into() ) ,
 			( "message".to_owned() , self.message.as_str().into() ) ,
 			( "source".to_owned() , self.source.into() ) ,
-		] );
+		]);
 		if !self.details.is_empty() {
 			object.insert( "details".to_owned() , Json::Object( self.details.clone() ) );
 		}

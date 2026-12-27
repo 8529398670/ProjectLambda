@@ -94,7 +94,7 @@ impl Moving {
 			busy: Mutex::default() ,
 			turn: Mutex::default() ,
 			stages: Mutex::default() ,
-		} );
+		});
 		moving.forget_unfinished()?;
 		moving.sweep( Timestamp::now() )?;
 		moving.go_on()?;
@@ -107,7 +107,7 @@ impl Moving {
 					log!( "[error] old exports: {error:#}" );
 				}
 			}
-		} )?;
+		})?;
 		Ok( moving )
 	}
 
@@ -188,7 +188,7 @@ impl Moving {
 			let turn = lock( &moving.turn );
 			what( &moving );
 			drop( ( turn , ready ) );
-		} );
+		});
 		if begun.is_err() {
 			lock( &self.busy ).remove( &id );
 		}
@@ -224,7 +224,7 @@ impl Moving {
 			if let Err( error ) = moving.save( id , &made ) {
 				log!( "[error] an export: {error:#}" );
 			}
-		} )?;
+		})?;
 		Ok( id )
 	}
 
@@ -310,7 +310,7 @@ impl Moving {
 				( "size" , made.size.into() ) ,
 				( "path" , path.into() ) ,
 				( "problem" , made.problem.into() ) ,
-			] ) );
+			]));
 		}
 		Ok( Json::List( items ) )
 	}

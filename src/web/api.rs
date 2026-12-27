@@ -85,7 +85,7 @@ impl Server {
 		Box::new( move || {
 			let most = counter.settings.sign_in_tries;
 			counter.limits.take( "links" , &visitor , most , Instant::now() )
-		} )
+		})
 	}
 
 	pub( super ) fn give_cookie( &self , response: &mut Response , cookie: Option<&Cookie> ) {
@@ -175,7 +175,7 @@ pub( super ) async fn dispatch(
 		// The dispatcher catches every panic of a verb, so this is one of its own.
 		log!( "[error] a call ended without an answer: {error}" );
 		Envelope::failed( Uuid::random() , Failure::host_failed() )
-	} )
+	})
 }
 
 struct Unread {

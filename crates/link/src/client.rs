@@ -261,7 +261,7 @@ impl Machine {
 			Kind::Stderr => Said::Stderr( &self.bytes ) ,
 			Kind::Ended => Said::Ended( serde_json::from_slice( &self.bytes )? ) ,
 			_ => return Err( io::Error::other( "a frame that goes the other way" ) ) ,
-		} )
+		})
 	}
 
 	/// The connection itself, to set how long to wait for it.

@@ -86,7 +86,7 @@ for ( const [ name , { touch , ...viewport } ] of Object.entries( SIZES ) ) {
 			await visitor.locator( "#screen-signed-out" ).waitFor();
 			await checkOf( visitor , info , touch )( "signed-out" );
 			await context.close();
-		} );
+		});
 
 		test( "the settings fit" , async ( { owner } , info ) => {
 			// Every screen in all themes takes more than a minute in some browsers.
@@ -159,6 +159,13 @@ for ( const [ name , { touch , ...viewport } ] of Object.entries( SIZES ) ) {
 			await body.getByRole( "button" , { name: "Result" } ).first().click();
 			await body.locator( "pre" ).waitFor();
 			await check( "job-result" );
+			await open( "/_host/security" );
+			await body.getByRole( "radio" , { name: /^Convenient/ } ).first().check();
+			await body.getByText( "Details" , { exact: true } ).first().click();
+			await body.locator( "select" ).last().selectOption( { index: 1 } );
+			await body.getByText( /The host can open everything of|The host can open nothing of/ ).first().waitFor();
+			await check( "security" );
+			await owner.evaluate( () => { Manage.draft = null; } );
 			await open( "/_host/usage" );
 			await check( "usage" );
 			await open( "/_host/backups" );
@@ -214,7 +221,7 @@ for ( const [ name , { touch , ...viewport } ] of Object.entries( SIZES ) ) {
 			await check( "attention" );
 			await owner.evaluate( ( name ) => { Ask.show( name , `${name} `.repeat( 30 ) , name.slice( 0 , 30 ) , name.slice( 0 , 30 ) , { value: name } ); } , LONG );
 			await check( "ask-text" );
-		} );
+		});
 
 		test( "the screens for sharing fit" , async ( { owner } , info ) => {
 			const check = checkOf( owner , info , touch );
@@ -234,10 +241,10 @@ for ( const [ name , { touch , ...viewport } ] of Object.entries( SIZES ) ) {
 					groups: async () => ( { items: [ { id: "g" , name , members: 1000 , can: "change" , manages: true , is_everyone: false } ] } ),
 					groupMembers: async () => ( { items: members.slice( 0 , 2 ) } ),
 					find: async () => ( { items: [ { id: "x" , kind: "person" , name } , { id: "z" , kind: "person" , name } , { id: "y" , kind: "group" , name } ] } ),
-				} );
+				});
 				Object.assign( Links , {
 					list: async () => ( { items: [ { id: "l" , kind: "view" , name , made: at , ends: at , works: true } , { id: "m" , kind: "view" , name , made: at , ends: null , works: false } ] } ),
-				} );
+				});
 			} , LONG );
 			const panel = owner.locator( "#sharing" );
 			const pick = async () => {
@@ -261,7 +268,7 @@ for ( const [ name , { touch , ...viewport } ] of Object.entries( SIZES ) ) {
 			await check( "sharing-group" );
 			await panel.locator( "[data-close]" ).click();
 			await closed;
-		} );
+		});
 
 		test( "the list of what waits fits" , async ( { owner } , info ) => {
 			const check = checkOf( owner , info , touch );
@@ -283,7 +290,7 @@ for ( const [ name , { touch , ...viewport } ] of Object.entries( SIZES ) ) {
 						{ ...about , kind: "field" , path: `/${name}` , mine: value( `${name} `.repeat( 60 ) ) , theirs: value( name ) },
 						{ ...about , kind: "told" , path: "/title" , mine: value( [ name ] ) , theirs: null },
 						...[ "gone" , "delete" , "taken" ].map( ( kind ) => ( { ...about , kind , path: "" } ) ),
-					] } ),
+					]}),
 				];
 				// The real one would look for them on the disk.
 				Waiting.load = async () => {};
@@ -299,7 +306,7 @@ for ( const [ name , { touch , ...viewport } ] of Object.entries( SIZES ) ) {
 			await owner.locator( "#waiting-line" ).click();
 			await owner.locator( "#waiting .shell-waiting-question" ).nth( 4 ).waitFor();
 			await check( "waiting" );
-		} );
+		});
 
 		test( "the screens for people fit" , async ( { owner } , info ) => {
 			const check = checkOf( owner , info , touch );
@@ -362,7 +369,7 @@ for ( const [ name , { touch , ...viewport } ] of Object.entries( SIZES ) ) {
 			await body.locator( "button.shell-row" , { hasText: "7 of 7" } ).click();
 			await expect( body ).toContainText( "All places are taken" );
 			await check( "invite-full" );
-		} );
+		});
 
 		test( "the screens of joining fit" , async ( { owner , browser , host } , info ) => {
 			await owner.goto( "/" );
@@ -401,7 +408,7 @@ for ( const [ name , { touch , ...viewport } ] of Object.entries( SIZES ) ) {
 			await page.locator( "#account-recovery" ).waitFor();
 			await check( "account-no-recovery" );
 			await context.close();
-		} );
+		});
 
 		test( "the screens of a second step fit" , async ( { owner , browser , host } , info ) => {
 			const check = checkOf( owner , info , touch );
@@ -432,14 +439,14 @@ for ( const [ name , { touch , ...viewport } ] of Object.entries( SIZES ) ) {
 			await page.evaluate( () => {
 				document.getElementById( "password-form" ).hidden = false;
 				document.getElementById( "signed-out-body" ).textContent = Text.get( "signed_out.body_password" );
-			} );
+			});
 			await checkOut( "signed-out-password" );
 			for ( const codes of [ true , false ] ) {
 				await page.evaluate( ( codes ) => { Second.ask( "links.use" , {} , { codes , passkey: true } ); } , codes );
 				await checkOut( codes ? "code" : "code-passkey" );
 			}
 			await context.close();
-		} );
+		});
 
 		test( "the screens of the owner key fit" , async ( { page , browser , fresh } , info ) => {
 			const check = checkOf( page , info , touch );
@@ -482,8 +489,8 @@ for ( const [ name , { touch , ...viewport } ] of Object.entries( SIZES ) ) {
 			await page.locator( "#devices-list p" ).nth( 3 ).evaluate( ( line , long ) => { line.textContent = long; } , LONG );
 			await check( "account-devices" );
 			await context.close();
-		} );
-	} );
+		});
+	});
 }
 
 // What a page writes in a dialog cannot push the name of the app, the field or the buttons out of the window.
@@ -502,7 +509,7 @@ for ( const [ size , width , height ] of [ [ "phone" , 360 , 640 ] , [ "phone on
 				const element = document.getElementById( id );
 				const box = ( id === "ask" ? element.firstElementChild : element ).getBoundingClientRect();
 				return [ id , { top: box.top , bottom: box.bottom , left: box.left , right: box.right , height: box.height } ];
-			} ) ) );
+			})));
 			for ( const [ id , box ] of Object.entries( seen ) ) {
 				expect( [ name , id , box.top >= 0 , box.left >= 0 , box.bottom <= height , box.right <= width ] , JSON.stringify( box ) ).toEqual( [ name , id , true , true , true , true ] );
 			}
@@ -516,5 +523,5 @@ for ( const [ size , width , height ] of [ [ "phone" , 360 , 640 ] , [ "phone on
 			await owner.locator( "#ask-no" ).click();
 			expect( await answer ).toBe( null );
 		}
-	} );
+	});
 }

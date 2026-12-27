@@ -10,7 +10,7 @@ const CollectionList = {
 		const cards = instances.map( ( { id , name } ) => {
 			const own = items.filter( ( { instance } ) => instance.id === id );
 			return Build.card( name , Build.rows( own.map( ( one ) => this.row( one ) ) , Text.get( "collections.empty" ) ) );
-		} );
+		});
 		const add = Build.button( Text.get( "collections.add" ) , () => Manage.enter( () => this.add() ) , "btn-primary" );
 		return [ ...cards , Build.buttons( add ) ];
 	},
@@ -42,7 +42,7 @@ const CollectionList = {
 			look: ( input ) => Transport.send( "collections.look" , input ),
 			form: ( editor ) => this.form( editor ),
 			save: async ( now ) => ( await this.send( { ...where() , text: now , base: text } ) ).problems,
-		} );
+		});
 	},
 
 	form( editor ) {
@@ -75,7 +75,7 @@ const CollectionList = {
 		const remove = Devices.button( "devices.remove" , async () => {
 			await Transport.send( "collections.remove" , place );
 			Manage.leave( Text.get( "collections.removed" ) );
-		} );
+		});
 		return [
 			`${one.name} · ${one.instance.name}`,
 			Build.card( "" , Build.line( holds , "" ) , left > 0 && Build.line( Text.get( one.new_docs === "host-readable" ? "collections.left_closed" : "collections.left_open" , { count: left } ) , "" ) , Build.line( Text.get( "collections.holds_old" , { copies: Build.bytes( count.copy_bytes ) , trash: Build.bytes( count.trash_bytes ) } ) , "" ) , Build.line( this.usedBy( one ) ) ),

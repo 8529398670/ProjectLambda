@@ -20,16 +20,22 @@
 		<main id="list" hidden>
 			<h1 data-i18n="title"></h1>
 			<div id="list-notes" class="card" hidden></div>
-			<p id="list-empty" data-i18n="list.empty"></p>
+			<p id="list-empty" data-i18n="list.empty" hidden></p>
 			<div class="buttons">
 				<button id="list-add" class="btn btn-primary" type="button" data-i18n="list.add"></button>
 				<button id="list-count" class="btn btn-outline-secondary" type="button" data-i18n="list.count"></button>
 			</div>
+			<p id="list-offline" data-i18n="list.offline" hidden></p>
 			<p id="list-counted" role="status"></p>
 		</main>
 
 		<main id="note" hidden>
-			<button id="note-back" class="btn" type="button"><i class="bi bi-chevron-left" aria-hidden="true"></i><span data-i18n="note.back"></span></button>
+			<div id="note-bar">
+				<button id="note-back" class="btn" type="button"><i class="bi bi-chevron-left" aria-hidden="true"></i><span data-i18n="note.back"></span></button>
+				<host-here id="note-here" collection="notes"></host-here>
+				<host-share id="note-share" collection="notes"></host-share>
+			</div>
+			<p id="note-read-only" class="alert alert-secondary" role="status" data-i18n="note.read_only" hidden></p>
 			<div id="note-fields">
 				<host-field>
 					<label data-i18n="note.title"></label>
@@ -45,7 +51,7 @@
 		</main>
 
 		<template id="row">
-			<button class="row-button" type="button"></button>
+			<button class="row-button" type="button"><span class="row-title"></span><i class="row-mark bi bi-people" role="img" hidden></i></button>
 		</template>
 	</body>
 </html>

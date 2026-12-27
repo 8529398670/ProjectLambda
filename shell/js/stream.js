@@ -53,7 +53,7 @@ const Jobs = {
 			const finish = () => { clearTimeout( timer ); signal.removeEventListener( "abort" , finish ); resolve(); };
 			const timer = setTimeout( finish , time );
 			signal.addEventListener( "abort" , finish );
-		} );
+		});
 	},
 
 	// result gives what came out of a job.

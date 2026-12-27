@@ -144,11 +144,11 @@ impl People {
 			let zone = read_person( tx , found.person )?.time_zone;
 			let is_over = found.is_over( &zone , ( self.now )() );
 			Ok( if is_over { Err( Failure::place_ended() ) } else { Ok( () ) } )
-		} );
+		});
 		found.unwrap_or_else( |error| {
 			crate::log!( "[error] the account of a key: {error:#}" );
 			Err( Failure::host_failed() )
-		} )
+		})
 	}
 
 	/// Pauses every account whose end date has come.
@@ -180,7 +180,7 @@ impl People {
 				paused.insert( Uuid::from_slice( &place )? );
 			}
 			Ok( paused )
-		} )?;
+		})?;
 		self.end_those( &|_ , account , _| paused.contains( &account ) )
 	}
 
@@ -195,7 +195,7 @@ impl People {
 			let zone = read_person( tx , account.person )?.time_zone;
 			account.ends_in = Some( zone ).filter( |zone| ends.is_some() && !zone.is_empty() );
 			Ok( () )
-		} )?;
+		})?;
 		// A day that has come already counts at once.
 		self.pause_those_over()?;
 		Ok( Json::Null )
@@ -232,7 +232,7 @@ impl People {
 				forget_all_ways( tx , person )?;
 			}
 			Ok( ( gone , is_last ) )
-		} )?;
+		})?;
 		if is_last {
 			self.end_page_keys()?;
 		}
@@ -272,7 +272,7 @@ impl People {
 				gone.ok_or_else( || Failure::not_found( "Nobody like that was removed." ) )?;
 			let may = own.may_manage( rank_of( tx , &gone.account )? );
 			if may { Ok( () ) } else { Err( Failure::role_too_low().into() ) }
-		} )
+		})
 	}
 
 	/// Checks that an account can get docs of somebody else.
@@ -284,7 +284,7 @@ impl People {
 			};
 			let zone = read_person( tx , found.person )?.time_zone;
 			Ok( Some( found ).filter( |one| !one.is_over( &zone , ( self.now )() ) ) )
-		} )?;
+		})?;
 		let good = found.is_some_and( |one| Role::read( &one.role ) >= Role::User );
 		let problem = "Pick somebody here who can change things.";
 		if good { Ok( () ) } else { Err( Failure::bad_input( "to" , problem ).into() ) }
@@ -310,12 +310,12 @@ impl People {
 					( "instance" , instance.name().into() ) ,
 					( "ends" , account.ends.map( |day| day.to_string() ).into() ) ,
 					( "is_over" , is_over.into() ) ,
-				] ) );
+				]));
 			}
 			let helped = person.helped.iter().filter( |help| help.is_after( read ) );
 			let helped = helped.map( Help::to_json ).collect();
 			Ok( ( Json::List( helped ) , Json::List( ending ) ) )
-		} )
+		})
 	}
 
 	/// Whose end date in an instance is near or has come: the account, the name, the day, and
@@ -336,7 +336,7 @@ impl People {
 				}
 			}
 			Ok( found )
-		} )
+		})
 	}
 
 	/// Deletes what could open the end-to-end docs of a removed account, because it has none any
@@ -349,6 +349,6 @@ impl People {
 			let found: Option<Person> = tx.get( PEOPLE , person.as_bytes() )?;
 			let Some( found ) = found.filter( |found| !found.owner ) else { return Ok( () ) };
 			owner::forget_secrets( tx , person , id , !has_place( tx , person , &found )? )
-		} )
+		})
 	}
 }

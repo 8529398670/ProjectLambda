@@ -250,7 +250,7 @@ impl PageKeys {
 		keys.retain( |_ , key| {
 			let is_used = Arc::strong_count( &key.reach ) > 1 || key.reach.ending.is_used();
 			now < key.ends + PAGE_KEY_LASTS || is_used
-		} );
+		});
 		keys.insert( credential.id , key );
 		( credential.reveal() , ends )
 	}
@@ -267,7 +267,7 @@ impl PageKeys {
 					gone.push( key.reach.ending.clone() );
 				}
 				stays
-			} );
+			});
 		}
 		gone.iter().for_each( Ending::end );
 	}

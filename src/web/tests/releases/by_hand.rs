@@ -15,7 +15,7 @@ impl Releasing {
 				self.finish( "2026-01-01T12:00:00+00:00[UTC]" );
 			}
 			serde_json::from_str( &answer.join().unwrap() ).unwrap()
-		} )
+		})
 	}
 
 	fn go_back( &self , name: &str , commit: Option<&str> ) -> Value {

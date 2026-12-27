@@ -30,7 +30,7 @@ pub fn look( text: &str , tags: &[ Tag ] , scripts: &[ &str ] ) -> Vec<( usize ,
 			|| tag.get( "id" ).is_some_and( |id| {
 				!id.value.is_empty()
 					&& scripts.iter().any( |script| names_later( script , &id.value ) )
-			} )
+			})
 	};
 	for tag in tags {
 		let has = |name: &str| tag.get( name ).is_some_and( |one| !one.value.trim().is_empty() );
@@ -41,13 +41,13 @@ pub fn look( text: &str , tags: &[ Tag ] , scripts: &[ &str ] ) -> Vec<( usize ,
 				found.push( (
 					tag.at ,
 					"the page does not say its language. Write <html lang=\"en\">" ,
-				) );
+				));
 			}
 			"meta" if is_zoom_blocked( tag ) => {
 				found.push( (
 					tag.at ,
 					"this keeps people from zooming in. Leave out user-scalable and maximum-scale" ,
-				) );
+				));
 			}
 			"img" if tag.get( "alt" ).is_none()
 				&& !is_named && !is_hidden( tag )
@@ -57,21 +57,21 @@ pub fn look( text: &str , tags: &[ Tag ] , scripts: &[ &str ] ) -> Vec<( usize ,
 					tag.at ,
 					"this picture has no name for a screen reader. Add alt, which is empty if the \
 					 picture says nothing" ,
-				) );
+				));
 			}
 			"button" if !is_named && !has( "data-i18n" ) && !is_later( tag ) => {
 				let has_name = shows_text( &text[ tag.end..end_of( tag ) ] )
 					|| inside( tag ).any( |one| {
 						[ "data-i18n" , "aria-label" , "alt" ].iter().any( |name| {
 							one.get( name ).is_some_and( |one| !one.value.trim().is_empty() )
-						} )
-					} );
+						})
+					});
 				if !has_name {
 					found.push( (
 						tag.at ,
 						"this button has no name for a screen reader. Give it a text, data-i18n, or an \
 						 aria-label in the script" ,
-					) );
+					));
 				}
 			}
 			"input" | "select" | "textarea"
@@ -92,13 +92,13 @@ pub fn look( text: &str , tags: &[ Tag ] , scripts: &[ &str ] ) -> Vec<( usize ,
 							&& tag.at < end_of( one ) && inside( one ).any( |one| one.name == "label" )
 					}
 					_ => false ,
-				} );
+				});
 				if !is_labelled {
 					found.push( (
 						tag.at ,
 						"this field has no name for a screen reader. Put a <label> and the field in a \
 						 <host-field>" ,
-					) );
+					));
 				}
 			}
 			_ => {}
@@ -131,7 +131,7 @@ fn shows_text( inside: &str ) -> bool {
 			_ => return !is_tag && !sign.is_whitespace() ,
 		}
 		false
-	} )
+	})
 }
 
 fn is_zoom_blocked( tag: &Tag ) -> bool {
@@ -145,5 +145,5 @@ fn is_zoom_blocked( tag: &Tag ) -> bool {
 			( "maximum-scale" , value ) => value.parse().is_ok_and( |most: f64| most < ZOOM ) ,
 			_ => false ,
 		}
-	} )
+	})
 }

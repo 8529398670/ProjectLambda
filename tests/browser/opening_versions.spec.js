@@ -35,4 +35,4 @@ test( "a new version of a page is kept as a whole, and the open one goes on" , a
 	await expect.poll( () => countOf( owner , "page_files" ) ).toBe( 1 );
 	await expect.poll( () => owner.evaluate( () => SavedPages.find( "/changing" ).then( ( { keptHere } ) => keptHere.html.includes( btoa( "export const name = \"two\";\n" ) ) ) ) ).toBe( true );
 	await expect( ( await openAway( owner , `${host.address}/changing` ) ).locator( "h1" ) ).toHaveText( "two two" );
-} );
+});

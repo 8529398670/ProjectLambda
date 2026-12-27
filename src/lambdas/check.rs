@@ -59,7 +59,7 @@ impl Lambdas {
 					"{ONLY_STARTED}, because the test instance has no secret {name} \
 					 for it. Add it in instances/{}/config.yaml in the data folder" ,
 					instance.id
-				) ) )
+				)))
 			}
 			( Some( sample ) , None ) => {
 				let input =
@@ -100,7 +100,7 @@ impl Lambdas {
 				_ => "there was no room to check it" ,
 			}
 			.to_owned()
-		} )?;
+		})?;
 		let Some( end ) = sandbox.check( LONGEST_START ) else { return Ok( () ) };
 		Err( match end {
 			End::Answered | End::Exited( Some( 0 ) ) => return Ok( () ) ,
@@ -113,7 +113,7 @@ impl Lambdas {
 			}
 			End::Gone | End::Stopped => "it lost its sandbox".to_owned() ,
 			End::NotStarted( reason ) => format!( "it cannot be started: {reason}" ) ,
-		} )
+		})
 	}
 
 	/// Calls it, as a page would.
@@ -131,7 +131,7 @@ impl Lambdas {
 			repo: lambda.repo.clone() ,
 			trial: Some( Arc::clone( trial ) ) ,
 			..Reach::of_host( instance.id , account )
-		} );
+		});
 		let member = self.people.member_of( &reach ).map_err( |error| format!( "{error:#}" ) )?;
 		let ends = Timestamp::now() + LONGEST_WAIT + lambda.timeout;
 		let call = Call::by_host( Arc::clone( &reach ) );
@@ -162,6 +162,6 @@ impl Lambdas {
 			format!( "its check failed with {failure}" )
 		} else {
 			format!( "its check failed: {said}" )
-		} )
+		})
 	}
 }

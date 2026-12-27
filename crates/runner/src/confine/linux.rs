@@ -28,7 +28,7 @@ pub fn around( wall: &Wall , command: &mut Command ) -> Result<()> {
 			let rules = rules.take().ok_or_else( || io::Error::other( "the wall is gone" ) )?;
 			rules.restrict_self().map_err( io::Error::other )?;
 			Ok( () )
-		} );
+		});
 	}
 	Ok( () )
 }

@@ -45,7 +45,7 @@ fn state( host: &Host , at: Option<&str> ) -> Value {
 			"docs.query" ,
 			json!( { "collection": "cards" , "where": { "field": "n" , "op": "at_least" , "value": 3 } , "sort": [ { "field": "n" , "descending": true } ] , "count": true } ) ,
 		) ,
-	} )
+	})
 }
 
 /// Does something with a doc or a file, and says whether that worked.
@@ -102,7 +102,7 @@ fn contents( state: &Value ) -> Value {
 		.map( |doc| {
 			let part = [ "uuid" , "data" , "delete_at" ].map( |name| doc.get( name ).cloned() );
 			( doc[ "id" ].as_str().unwrap() , part )
-		} )
+		})
 		.collect();
 	json!( { "docs": docs , "files": state[ "files" ] } )
 }

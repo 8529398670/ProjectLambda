@@ -328,6 +328,25 @@ fn every_kind_of_mistake() {
 			"pages/board/index.html:9: warning: " ,
 			"no text none" ,
 		) ,
+		// Other people.
+		(
+			( "+pages/board/app.js" , "host.share( \"cards\" , id );" ) ,
+			"pages/board/app.js:11: warning: " ,
+			"never looks whether the person can change" ,
+		) ,
+		(
+			( "+pages/board/index.html" , "<host-share collection=cards></host-share>" ) ,
+			"pages/board/index.html:9: warning: " ,
+			"never looks whether the person can change" ,
+		) ,
+		(
+			(
+				"+pages/board/app.js" ,
+				"const { can } = await host.docs.access( \"cards\" , id );\nhost.groups.create( name );" ,
+			) ,
+			"pages/board/app.js:12: warning: " ,
+			"saves no doc in it" ,
+		) ,
 	];
 	for ( ( path , text ) , start , says ) in cases {
 		let repo = Repo::good();
@@ -346,6 +365,24 @@ fn every_kind_of_mistake() {
 		);
 		assert_eq!( is_good , !start.contains( "error" ) , "{path} {text}: {said}" );
 		assert!( !said.contains( REPO ) , "{said}" );
+	}
+}
+
+#[ test ]
+fn pages_for_several_people() {
+	for text in [
+		// Some that look at the rights, and a group that is used.
+		"if ( doc.can === \"read\" ) hide();\nhost.share( \"cards\" , id );" ,
+		"if ( host.link ) hide();\nconst { id: group } = await host.groups.create( name );\n\
+		 host.docs.create( \"cards\" , {} , { group } );" ,
+		"if ( error.code === \"read_only\" ) say();\nawait host.groups.create( name );\n\
+		 host.docs.putInGroup( \"cards\" , ids , made );" ,
+		"// host.share( \"cards\" )\nsay( \"host.groups.create( name )\" );" ,
+	] {
+		let repo = Repo::good();
+		repo.add( "pages/board/app.js" , text );
+		let ( is_good , said ) = repo.check();
+		assert!( is_good && !said.contains( ": warning: " ) , "{text}: {said}" );
 	}
 }
 

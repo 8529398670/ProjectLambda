@@ -78,8 +78,8 @@ test( "a doc is shared, changed by two, and closed again" , async ( { owner , br
 		expect( await listed( again ) ).toEqual( [] );
 		expect( await read( again , "plan" ) ).toBe( "not_found" );
 		expect( await read( await openApp( owner , host ) , "plan" ) ).toBe( "Fourth" );
-	} );
-} );
+	});
+});
 
 test( "a group opens everything under it for whoever comes later" , async ( { owner , browser , host } ) => {
 	const link = await invite( owner , host );
@@ -107,7 +107,7 @@ test( "a group opens everything under it for whoever comes later" , async ( { ow
 			const requests = [ { verb: "docs.set" , input: { collection: "cards" , id: "two" , fields: { title: "Lambda" } } } ];
 			const { answers } = await host.call( "lambdas/docs" , { requests } , { docs: [ { collection: "cards" , ids: [ "two" ] , change: true } ] } );
 			return answers[ 0 ].result?.revision ?? answers[ 0 ].error;
-		} );
+		});
 		expect( revision ).toBe( 4 );
 		expect( await read( mine , "two" ) ).toBe( "Lambda" );
 		expect( await read( theirs , "two" ) ).toBe( "Lambda" );
@@ -115,12 +115,12 @@ test( "a group opens everything under it for whoever comes later" , async ( { ow
 		const text = await mine.evaluate( async () => {
 			const [ file ] = await host.files.list( "cards" , "two" );
 			return [ file.name , await ( await host.files.get( file.id ) ).blob.text() ];
-		} );
+		});
 		expect( text ).toEqual( [ "note.txt" , "for both" ] );
 		expect( await save( mine , "two" , "Last" ) ).toBe( "" );
 		expect( await read( theirs , "two" ) ).toBe( "Last" );
-	} );
-} );
+	});
+});
 
 test( "who can only add cannot do more without being noticed" , async ( { owner , browser , host } ) => {
 	const link = await invite( owner , host );
@@ -152,8 +152,8 @@ test( "who can only add cannot do more without being noticed" , async ( { owner 
 		// The next change goes on from what counts, and everybody has that.
 		expect( await write( again , [ "one" , "two" , "three" ] ) ).toBe( "" );
 		expect( await lines( theirs ) ).toEqual( [ "one" , "two" , "three" ] );
-	} );
-} );
+	});
+});
 
 test( "a host that lies about a list is noticed" , async ( { owner , host } ) => {
 	const frame = await openApp( owner , host );
@@ -216,4 +216,4 @@ test( "a host that lies about a list is noticed" , async ( { owner , host } ) =>
 		}
 	} , other );
 	expect( moved ).toBe( "bad_doc" );
-} );
+});

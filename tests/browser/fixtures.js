@@ -46,7 +46,7 @@ export const test = base.extend( {
 		await use( page );
 		host.tunnel.meddle = null;
 	},
-} );
+});
 
 // signIn uses a link as a person does, and waits for home.
 export async function signIn( page , link ) {
@@ -89,7 +89,7 @@ export async function isOpen( page ) {
 	await page.waitForFunction( () => {
 		const isSigningIn = [ "screen-sign-in" , "screen-signed-out" ].some( ( id ) => document.getElementById( id )?.hidden === false );
 		return !isSigningIn && typeof Owner === "object" && Owner.isOpen;
-	} );
+	});
 	return page.evaluate( () => Crypt.hashText( Crypt.base64( Owner.secret ) ) );
 }
 
@@ -272,7 +272,8 @@ export async function join( page , link , name , pin = "" ) {
 	await page.locator( "#join-name" ).fill( name );
 	if ( pin ) await page.locator( "#join-pin" ).fill( pin );
 	await page.locator( "#join-form button" ).click();
-	await page.locator( "#recovery-later" ).click();
+	// It can wait only where the owner can bring the person back.
+	await page.locator( process.env.TEST_LEVEL === "private" ? "#recovery-saved" : "#recovery-later" ).click();
 	await page.locator( "#passkey-later" ).click();
 	await page.locator( ".shell-app" ).first().waitFor();
 	return isOpen( page );
@@ -286,7 +287,7 @@ export async function countPresses( page ) {
 		const state = { isActive: false };
 		Object.defineProperty( navigator , "userActivation" , { value: state , configurable: true } );
 		for ( const name of [ "pointerdown" , "keydown" ] ) addEventListener( name , ( event ) => { if ( event.isTrusted ) state.isActive = true; } , true );
-	} );
+	});
 }
 
 // setPressed says whether the window counts as pressed. The browser does that for a press in

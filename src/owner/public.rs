@@ -33,7 +33,7 @@ pub( crate ) fn texts_of( tx: &Tx , whose: Whose ) -> Result<Json> {
 	let all = tx.list::<Version>( PERSON_PUBLIC , person.as_bytes() , None , usize::MAX )?;
 	let all = all.into_iter().map( |( _ , version )| {
 		Json::object( [ ( "text" , version.text.into() ) , ( "signature" , version.signature.into() ) ] )
-	} );
+	});
 	Ok( Json::List( all.collect() ) )
 }
 

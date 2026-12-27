@@ -59,7 +59,7 @@ impl Own {
 		json!( {
 			"collection": "cards" , "doc": doc , "id": self.id.to_string() , "size": self.bytes.len() ,
 			"info": self.info( "a.txt" ) , "file_key": self.key.reveal() ,
-		} )
+		})
 	}
 }
 
@@ -328,7 +328,7 @@ fn names_and_small_copies() {
 
 	let small = json!( {
 		"collection": "cards" , "doc": "a" , "name": "s" , "copy_of": own.id.to_string() , "copy": "small" ,
-	} );
+	});
 	for size in [ 5 , 6 ] {
 		// The second one takes the place of the first.
 		host.write( "lambda one" , &small , &contents( size ) ).unwrap();
@@ -548,7 +548,7 @@ fn files_of_sealed_docs() {
 	let mut start = json!( {
 		"collection": "cards" , "doc": "a" , "id": own.id.to_string() , "size": 2500 ,
 		"info": own.info( "a.txt" ) , "key": text( &wrap_file_key( &old , A , own.id , &own.key ) ) ,
-	} );
+	});
 	for revision in [ None , Some( 1 ) , Some( 3 ) ] {
 		start[ "revision" ] = revision.into();
 		assert_eq!( code( host.send( "files.start" , &start ) ) , "changed" );

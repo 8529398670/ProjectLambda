@@ -458,7 +458,7 @@ mod tests {
 			scope.spawn( || {
 				let _turn = turns.take( one , long ).unwrap();
 				was_there.store( 1 , Ordering::Relaxed );
-			} );
+			});
 			while turns.counts().line.waiting.is_empty() {
 				std::thread::yield_now();
 			}
@@ -466,7 +466,7 @@ mod tests {
 			// Whoever asks again at once is behind the one that waited.
 			let _turn = turns.take( one , long ).unwrap();
 			assert_eq!( was_there.load( Ordering::Relaxed ) , 1 );
-		} );
+		});
 		assert!( turns.take( other , short ).is_ok() );
 	}
 
@@ -483,14 +483,14 @@ mod tests {
 				scope.spawn( move || {
 					let _turn = turns.take( asker , long ).unwrap();
 					order.lock().unwrap().push( at );
-				} );
+				});
 				while turns.counts().line.waiting.len() <= at {
 					std::thread::yield_now();
 				}
 			}
 			assert_eq!( turns.take( greedy , long ).unwrap_err() , NoTurn::TooMany );
 			drop( first );
-		} );
+		});
 		// The other person came last and had to wait for one at most.
 		let order = order.into_inner().unwrap();
 		assert!( order[ ..2 ].contains( &3 ) , "{order:?}" );

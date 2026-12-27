@@ -30,7 +30,7 @@ impl Manage {
 				( "docs" , docs.into() ) ,
 				( "at" , one.at.into() ) ,
 				( "until" , one.until.into() ) ,
-			] ) );
+			]));
 		}
 		Ok( Json::object( [ ( "items" , Json::List( items ) ) ] ) )
 	}

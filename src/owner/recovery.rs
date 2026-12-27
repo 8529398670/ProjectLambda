@@ -48,7 +48,7 @@ impl Wrap {
 			( "number" , self.number.into() ) ,
 			( "owner" , self.owner.into() ) ,
 			( "key" , self.key.as_str().into() ) ,
-		] )
+		])
 	}
 }
 
@@ -86,7 +86,7 @@ impl OwnerText {
 pub( crate ) fn owner_texts( tx: &Tx ) -> Result<Json> {
 	let all = tx.all::<Version>( OWNER_RECOVERY )?.into_iter().map( |( _ , version )| {
 		Json::object( [ ( "text" , version.text.into() ) , ( "signature" , version.signature.into() ) ] )
-	} );
+	});
 	Ok( Json::List( all.collect() ) )
 }
 
@@ -129,7 +129,7 @@ pub( crate ) fn check_owner( tx: &Tx , owners: &[ SignPublicKey ] ) -> Result<()
 	for ( _ , version ) in tx.all::<Version>( OWNER_RECOVERY )? {
 		let is_own = OwnerText::read( &version , before.as_ref() ).is_ok_and( |own| {
 			read_sign_key( &own.sign ).is_some_and( |sign| owners.contains( &sign ) )
-		} );
+		});
 		ensure!( is_own , "what the owner says about their key is not right" );
 		before = Some( version );
 	}

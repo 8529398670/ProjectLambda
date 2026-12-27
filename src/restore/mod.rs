@@ -101,7 +101,7 @@ fn choose( from: &Path , day: Option<&str> ) -> Result<String> {
 	let name = names.pop().with_context( || match day {
 		Some( day ) => format!( "there is no backup of {day}" ) ,
 		None => format!( "there is no backup in {}" , from.display() ) ,
-	} )?;
+	})?;
 	Ok( format!( "nightly/{name}" ) )
 }
 
@@ -388,7 +388,7 @@ pub( crate ) fn import( database: &Database , from: impl Read ) -> Result<BTreeM
 				*counts.entry( name ).or_insert( 0 ) += 1;
 			}
 			Ok( () )
-		} )?;
+		})?;
 	}
 	Ok( counts )
 }
@@ -412,7 +412,7 @@ fn put( order: &Order<'_> , folder: &Path , name: &str , sent: &Sent ) -> Result
 	let done = copied.and_then( |()| match &sent.what {
 		What::Repo { name , .. } => crate::repos::unbundle( folder , name , &to ) ,
 		_ => Ok( () ) ,
-	} );
+	});
 	if to.exists() && ( done.is_err() || matches!( sent.what , What::Repo { .. } ) ) {
 		fs::remove_file( &to )?;
 	}
@@ -481,7 +481,7 @@ fn forget_files( folder: &Path , keys: &HostKeys , lost: &[ &What ] ) -> Result<
 				}
 			}
 			Ok( gone )
-		} )?;
+		})?;
 		attached::unlink( folder , instance , &gone );
 	}
 	Ok( () )

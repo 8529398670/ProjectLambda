@@ -104,7 +104,7 @@ impl FromStr for Mark {
 			saved: saved.parse()? ,
 			number: number.parse()? ,
 			index: index.parse()? ,
-		} )
+		})
 	}
 }
 
@@ -201,7 +201,7 @@ impl Store {
 				size = size.saturating_sub( gone );
 			}
 			Ok( () )
-		} )?;
+		})?;
 		( self.size , self.newest ) = ( size , newest );
 		Ok( () )
 	}
@@ -222,7 +222,7 @@ impl Store {
 				// One day can have a lot, so not all of it is in memory at once.
 				let part = self.database.view( |tx| {
 					tx.list::<Vec<Line>>( LINES , &prefix , after.as_deref() , AT_ONCE )
-				} )?;
+				})?;
 				let is_end = part.len() < AT_ONCE;
 				for ( place , few ) in part {
 					found.extend( few.into_iter().filter( |line| line.request == request ) );
@@ -316,7 +316,7 @@ impl Store {
 			self.database.update( |tx| {
 				while drop_first( tx , day )? > 0 {}
 				tx.delete( LOG_SIZES , &place )
-			} )?;
+			})?;
 			self.size = self.size.saturating_sub( size );
 		}
 		Ok( () )
@@ -335,7 +335,7 @@ impl Store {
 			let id = |at: usize| Uuid::from_slice( &place[ at..at + 16 ] ).unwrap();
 			let source = Source { instance: id( 0 ) , piece: id( 16 ) };
 			few.into_iter().map( move |line| ( source , line ) )
-		} );
+		});
 		lines.collect()
 	}
 }

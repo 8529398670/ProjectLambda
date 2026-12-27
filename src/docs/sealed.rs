@@ -117,7 +117,7 @@ fn read_under( input: &Input ) -> Result<Option<Under> , Failure> {
 		list: input.text( "list" )?.parse().map_err( wrong )? ,
 		number: read_number( input , "list_number" )? ,
 		secret: read_number( input , "secret_number" )? ,
-	} ) )
+	}))
 }
 
 /// Reads the note of a change, and checks who signed it.
@@ -250,7 +250,7 @@ impl Put {
 			body ,
 			note ,
 			parts: input.optional_number( "parts" )? ,
-		} )
+		})
 	}
 }
 
@@ -345,7 +345,7 @@ impl Writer<'_> {
 			( "revision" , revision.into() ) ,
 			( "created_at" , meta.created_at.into() ) ,
 			( "changed_at" , meta.changed_at.into() ) ,
-		] ) )
+		]))
 	}
 }
 
@@ -448,7 +448,7 @@ impl Writer<'_> {
 					Failure::not_allowed( "This lambda was not allowed to add docs there." )
 				}
 				None => Failure::end_to_end() ,
-			} )?;
+			})?;
 			( doc , key , wrapped )
 		};
 		let ( data , _ ) = self.body( what , Object::new() )?;
@@ -590,7 +590,7 @@ impl Writer<'_> {
 				list: meta.list.map( |under| ( under , self.account ) ) ,
 			};
 			( actions::Kept::Sealed( kept ) , is_same )
-		} );
+		});
 		if kept.is_some() && !meta.is_gone_for_good() {
 			hand.hold( self.tx )?;
 		}
@@ -619,7 +619,7 @@ impl Docs {
 			];
 			let anew = found.is_ahead.then( || ( "anew" , true.into() ) );
 			Ok( Json::object( parts.into_iter().chain( anew ).chain( found.permits.field( tx )? ) ) )
-		} )
+		})
 	}
 
 	/// The same for a call and a collection that are known. With `is_brief` the docs are only
@@ -686,7 +686,7 @@ impl Docs {
 		let heads = lists.iter().map( |( _ , list , _ )| {
 			let found = lists::find( tx , *list )?.context( "a list is not there" )?.1;
 			Ok( Json::object( [ ( "id" , ( *list ).into() ) , ( "number" , found.number.into() ) ] ) )
-		} );
+		});
 		let heads = heads.collect::<Result<Vec<_>>>()?;
 		// The same text says that nothing is new.
 		let next = if at == known && !given.is_empty() {
@@ -882,7 +882,7 @@ impl Docs {
 				going = Some( ending.hold().ok_or_else( Failure::key_expired )? );
 			}
 			Collection::save_mode( tx , collection , account , mode )
-		} )?;
+		})?;
 		drop( going );
 		if !is_newest {
 			return Err( Failure::changed( None ).into() );
@@ -920,7 +920,7 @@ pub( super ) fn show_under( under: Under ) -> Json {
 		( "id" , under.list.into() ) ,
 		( "number" , under.number.into() ) ,
 		( "secret" , under.secret.into() ) ,
-	] )
+	])
 }
 
 pub( super ) fn show_note( Numbered { part , .. }: &Numbered , note: &SealedNote ) -> Json {
@@ -941,7 +941,7 @@ pub( super ) fn show_note( Numbered { part , .. }: &Numbered , note: &SealedNote
 	let list = note.list.map( |( under , by )| {
 		let before = part.before.and_then( |before| before.by );
 		[ ( "list" , show_under( under ) ) , ( "by" , by.into() ) , ( "changed_by" , before.into() ) ]
-	} );
+	});
 	let lambda = note.lambda.as_ref().map( |key| ( "lambda" , key.as_str().into() ) );
 	Json::object( parts.into_iter().chain( permit ).chain( lambda ).chain( list.into_iter().flatten() ) )
 }

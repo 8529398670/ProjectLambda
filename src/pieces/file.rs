@@ -187,7 +187,7 @@ pub( super ) fn parse(
 				message: format!(
 					"lambdas must hold names such as lambdas/add-card, not {written:?}"
 				) ,
-			} ) ,
+			}) ,
 		}
 	}
 
@@ -276,7 +276,7 @@ pub( super ) fn parse(
 						message: format!(
 							"secrets must hold names such as mail_password, not {name:?}"
 						) ,
-					} );
+					});
 				}
 			}
 			retries = u32::try_from( top.number( "retries" , 0 , 0 , 10 ) ).unwrap_or( 0 );
@@ -347,7 +347,7 @@ pub( super ) fn parse(
 				rebuild ,
 			} ,
 			show( warnings ) ,
-		) )
+		))
 	} else {
 		Err( Notes( show( problems ) ) )
 	}
@@ -470,7 +470,7 @@ mod tests {
 			let found = problems.0.iter().any( |one| {
 				let one = one.to_string();
 				one.starts_with( &start ) && one.contains( says )
-			} );
+			});
 			assert!( found , "{text}: {problems:?}" );
 		}
 	}

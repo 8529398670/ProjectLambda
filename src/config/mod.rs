@@ -29,6 +29,7 @@ pub use secret::load_secret;
 use crate::names::is_plain;
 use crate::outside::Hosts;
 use crate::packed::is_pack;
+use crate::pick::Level;
 use crate::yaml::{ self , Problem };
 use reader::{ Reader , Section };
 use units::{ DAY , GB , HOUR , KB , MB , MINUTE , SECOND };
@@ -54,6 +55,8 @@ pub struct Settings {
 	pub sign_in_tries: u32 ,
 	pub link_lasts: Duration ,
 	pub signing_in: SigningIn ,
+	/// What the owner picked, as the file shows it. Only what the owner signed counts.
+	pub level: Option<Level> ,
 	/// How long an invite works if nobody says anything else.
 	pub invite_lasts: Duration ,
 	pub links: LinkLimits ,
@@ -552,6 +555,17 @@ fn parse( raw: &str , file: &Path ) -> Parsed {
 		codes_wait: signing_in.duration( "codes_wait" , usual.codes_wait , MINUTE , DAY ) ,
 	};
 	signing_in.finish();
+	let encryption = top.child( "encryption" );
+	let level = encryption.has( "level" ).then( || encryption.text( "level" , "" ) );
+	let level = level.and_then( |name| {
+		let found = Level::read( &name );
+		if found.is_none() {
+			let wrong = format!( "must be private, balanced or convenient, not {name:?}" );
+			encryption.wrong( "level" , &wrong );
+		}
+		found
+	});
+	encryption.finish();
 	let invites = top.child( "invites" );
 	let invite_lasts = invites.duration( "last" , 7 * DAY , DAY , 365 * DAY );
 	invites.finish();
@@ -580,7 +594,7 @@ fn parse( raw: &str , file: &Path ) -> Parsed {
 			message: "sizes.doc must not be larger than sizes.call, or the largest docs could \
                            never be sent"
 				.to_owned() ,
-		} );
+		});
 	}
 	sizes.finish();
 
@@ -636,6 +650,7 @@ fn parse( raw: &str , file: &Path ) -> Parsed {
 		sign_in_tries ,
 		link_lasts ,
 		signing_in: ways ,
+		level ,
 		invite_lasts ,
 		links ,
 		messages ,
@@ -756,7 +771,7 @@ fn read_backups( section: &Section ) -> Backups {
 	let at = Time::strptime( "%H:%M" , &at ).unwrap_or_else( |_| {
 		section.wrong( "at" , &format!( "must be a time such as \"02:00\", not {at:?}" ) );
 		Time::midnight()
-	} );
+	});
 	let keep = section.child( "keep" );
 	let kept = KeepBackups {
 		daily: keep.number( "daily" , 7 , 1 , 1000 ) ,
@@ -781,7 +796,7 @@ fn read_address( top: &Section ) -> ( String , bool ) {
                 start with http:// and have a port" ,
 		);
 		given
-	} );
+	});
 	let https = address.starts_with( "https://" );
 	( address , https )
 }
@@ -853,7 +868,7 @@ fn read_repos( repos: &Section , root: &Path ) -> Vec<Repo> {
 		if !is_plain( name ) {
 			wrong( format!(
 				"repos.{name}: a repo's name has only lowercase letters, digits, - and _"
-			) );
+			));
 		}
 		let ( folder , address ) = ( repo.text( "folder" , "" ) , repo.text( "address" , "" ) );
 		let hidden = |key| repo.has( key ).then( || Hidden::new( repo.text( key , "" ) ) );

@@ -38,7 +38,7 @@ fn main() {
 		let ended = run( &mut link , &to_host ).unwrap_or_else( |error| Ended {
 			not_started: Some( error.to_string() ) ,
 			..Ended::default()
-		} );
+		});
 		if let Ok( ended ) = serde_json::to_vec( &ended ) {
 			let _ = send( &to_host , Kind::Ended , &ended );
 		}
@@ -93,7 +93,7 @@ fn run( link: &mut UnixStream , to_host: &ToHost ) -> io::Result<Ended> {
 		feed( from_host , stdin );
 		// The host has gone, and nobody wants an answer any more.
 		let _ = reboot( RebootCommand::Restart );
-	} );
+	});
 	let outputs = [
 		child.stdout.take().map( |from| pass_on( from , Kind::Stdout , to_host ) ) ,
 		child.stderr.take().map( |from| pass_on( from , Kind::Stderr , to_host ) ) ,

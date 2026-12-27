@@ -16,7 +16,7 @@ const lone = base.extend( {
 		await use( host );
 		await host.stop();
 	},
-} );
+});
 
 const test = base.extend( {
 	named: async ( {} , use ) => {
@@ -27,7 +27,7 @@ const test = base.extend( {
 	ignoreHTTPSErrors: true,
 	proxy: async ( { named } , use ) => use( { server: named.tunnel.address } ),
 	baseURL: MAIN,
-} );
+});
 
 // It starts many programs.
 test.slow();
@@ -45,7 +45,7 @@ function withInput( text , words , options ) {
 		child.on( "error" , reject ).on( "exit" , ( code ) => resolve( { code , said } ) );
 		child.stdin.on( "error" , () => {} );
 		child.stdin.end( text );
-	} );
+	});
 }
 
 // restore puts the host back in place of the one that runs.
@@ -140,7 +140,7 @@ test( "a browser that knew more asks once, and then works" , async ( { page , br
 	await other.goto( `${TEST}/` );
 	expect( await read( await frameOf( other ) , "milk" ) ).toBe( "Soy milk" );
 	await fresh.close();
-} );
+});
 
 lone( "somebody else gets back in with the keys they have now, and not with those from before" , async ( { alone } ) => {
 	lone.slow();
@@ -190,7 +190,7 @@ lone( "somebody else gets back in with the keys they have now, and not with thos
 	await expect( back( old ) ).rejects.toMatchObject( { code: "not_found" } );
 	// Who came later than the backup has to be invited again.
 	await expect( back( ofBo ) ).rejects.toMatchObject( { code: "not_found" } );
-} );
+});
 
 base( "another machine tests the backup and tells the host" , async ( { owner , host } ) => {
 	base.slow();
@@ -246,4 +246,4 @@ base( "another machine tests the backup and tells the host" , async ( { owner , 
 	await owner.goto( "/_host/backups" );
 	await expect( owner.locator( "#manage-body" ) ).toContainText( "Test" );
 	expect( ( await run( "grep" , [ "-rl" , "Quillwort" , folder ] ).catch( () => ( { stdout: "" } ) ) ).stdout ).toBe( "" );
-} );
+});

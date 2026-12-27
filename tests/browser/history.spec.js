@@ -38,7 +38,7 @@ test( "a past that is not right is refused" , async ( { owner } ) => {
 	for ( const [ about , lie ] of Object.entries( lies ) ) expect( await read( lie ) , about ).toBe( "bad_doc" );
 	expect( await read( () => {} ) ).toBe( "One" );
 	expect( ( await ask( owner , "docs.get" , { collection: "cards" , id } ) ).data ).toEqual( { title: "Three" } );
-} );
+});
 
 test( "the settings go back to a point" , async ( { owner } ) => {
 	const send = ( verb , input ) => owner.evaluate( ( [ verb , input ] ) => Transport.send( verb , input ) , [ verb , input ] );
@@ -58,4 +58,4 @@ test( "the settings go back to a point" , async ( { owner } ) => {
 	await expect.poll( names ).toHaveLength( 2 );
 	const { items } = await send( "settings.changes" , {} );
 	await send( "settings.undo" , { direction: "undo" , to: items[ 1 ].number - 1 } );
-} );
+});

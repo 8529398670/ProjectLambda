@@ -128,7 +128,7 @@ impl Browser {
 			handshake: self.handshake ,
 			browser: "test".to_owned() ,
 			..Sent::default()
-		} );
+		});
 		if let Some( cookie ) = envelope.set_cookie {
 			self.cookie = cookie.value;
 		}
@@ -192,7 +192,7 @@ fn at_once( host: &Host , links: &[ &Value ] ) -> usize {
 		let codes: Vec<_> = threads.into_iter().map( |thread| thread.join().unwrap() ).collect();
 		assert!( codes.iter().all( |code| matches!( code.as_str() , "" | "not_found" ) ) , "{codes:?}" );
 		codes.iter().filter( |code| code.is_empty() ).count()
-	} )
+	})
 }
 
 #[ test ]
@@ -365,7 +365,7 @@ fn setup_at_once_makes_one_instance() {
 		let finish = || code( owner.clone().send( &host , "setup.finish" , &input ) );
 		let threads: Vec<_> = ( 0..8 ).map( |_| scope.spawn( finish ) ).collect();
 		threads.into_iter().map( |thread| thread.join().unwrap() ).collect()
-	} );
+	});
 	assert_eq!( codes.iter().filter( |code| code.is_empty() ).count() , 1 );
 	assert_eq!( codes.iter().filter( |code| **code == "not_allowed" ).count() , 7 );
 	let folders = folder.path().join( "instances" ).read_dir().unwrap().count();
@@ -451,7 +451,7 @@ fn a_look_is_there_on_every_device() {
 	let mut first = host.set_up();
 	let theme = json!( {
 		"id": "mine" , "name": "Mine" , "mode": "dark" , "accent": "#8c7cff" , "second": "#ffb86b" ,
-	} );
+	});
 	first.send( &host , "look.save" , &json!( { "theme": "mine" , "themes": [ theme ] } ) ).unwrap();
 	let app = Uuid::random();
 	let shortcut = |id: &str , keys: Option<&str>| json!( { "app": app.to_string() , "id": id , "keys": keys } );

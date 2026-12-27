@@ -38,8 +38,8 @@ impl Manage {
 				( "kind" , one.kind.into() ) ,
 				( "name" , one.name.into() ) ,
 				( "reason" , one.reason.into() ) ,
-			] )
-		} );
+			])
+		});
 		Ok( Json::object( [ ( "items" , Json::List( shown.collect() ) ) , ( "later" , count( later ) ) ] ) )
 	}
 
@@ -78,6 +78,9 @@ impl Manage {
 		let ( host , mut items ) = ( self.engine.host() , Vec::new() );
 		if write::is_replaced( &host.config_file ) {
 			items.push( entry( "config" , "config.yaml" , None ) );
+		}
+		if let Some( level ) = self.asked_level() {
+			items.push( entry( "pick" , level.as_str() , None ) );
 		}
 		let stage = self.engine.settings().space.stage()?;
 		if stage < Stage::Good {

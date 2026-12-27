@@ -50,7 +50,7 @@ impl TakeBack for Lambdas {
 			( "direction" , if direction == Direction::Undo { "undo" } else { "redo" }.into() ) ,
 			( "input" , read( &done.input ) ) ,
 			( "result" , read( &done.result ) ) ,
-		] );
+		]);
 		let input = Input::from( Object::from( [ ( "input".to_owned() , input ) ] ) );
 		self.call_as( call , &input , &found , about ).map( drop )
 	}
@@ -83,7 +83,7 @@ impl Lambdas {
 			let mut recorder = Recorder::new( Origin::of( call , reach ) , Timestamp::now() );
 			recorder.mark_outside( tx )?;
 			recorder.finish( tx )
-		} )
+		})
 	}
 
 	/// Keeps what the lambda needs that takes a call back, if the call did something outside.
@@ -114,7 +114,7 @@ impl Lambdas {
 				recorder.mark_outside( tx )?;
 			}
 			recorder.finish( tx )
-		} );
+		});
 		if let Err( error ) = kept {
 			log!( "[error] {} what takes it back is not kept: {error:#}" , asked.request_id );
 		}

@@ -62,7 +62,7 @@ const { items , missing } = await host.docs.get( "cards" , [ id ] );
 await host.docs.batch( [                                           // all of them or none, also in several collections
 	{ verb: "docs.set" , input: { collection: "books" , id , fields: { page: 80 } } },
 	{ verb: "docs.create" , input: { collection: "readings" , data: { book: id , pages: 30 , read_on: "2026-12-20" } } },
-] );
+]);
 ```
 
 - **`get` with one ID** throws `not_found` if there is no such doc. With a list, `missing` names those.
@@ -85,7 +85,7 @@ const { items , next , count , totals } = await host.docs.query( "cards" , {
 	sort: [ { field: "due" } , { field: "title" , descending: true } ],
 	limit: 50 , cursor: "" , count: true,
 	totals: { group_by: [ { field: "due" , by: "month" , time_zone: host.me.time_zone } ] , values: [ { field: "hours" , give: [ "sum" , "average" ] } ] },
-} );
+});
 // totals: [ { group: [ "2026-12" ] , count: 7 , values: [ { field: "hours" , count: 6 , left_out: 1 , sum: 12.5 , average: 2.0833 } ] } ]
 ```
 
@@ -109,7 +109,7 @@ const found = await host.people.find( "an" );                                   
 - **`host.share` is usually all it takes**, or `<host-share>`, a button with the same screen behind it. `host.groups.open()` is the screen for groups.
 - **Something with many docs that people share**, such as a board, is a group: make one, save each doc with it, and a new member has them all with one change.
 - **Docs that are there already** go into a group with `host.docs.putInGroup( "cards" , ids , board.id )`, 500 at most in one call, as if they had been made in it. Only somebody who manages a doc can do that, it cannot be undone, and whoever had the doc in another way has it no more. It can be asked again if it broke off.
-- **What each may do** is `read`, `add` (only put items at the end of lists, with `addToList`) or `change`, which includes deleting. What is not allowed fails with `read_only` or `add_only`. Hide such buttons by the `can` of `docs.access`. `host.me.role` is `viewer` for somebody who never changes anything.
+- **What each may do** is `read`, `add` (only put items at the end of lists, with `addToList`) or `change`, which includes deleting. What is not allowed fails with `read_only` or `add_only`. Hide such buttons by the `can` of `docs.access`, or by the `can` of the doc itself, which `get`, `list` and `watch` give for a doc that is shared and leave out for one that is not. `host.me.role` is `viewer` for somebody who never changes anything.
 - **The host asks the person first** when the app shares with a person or group for the first time, lets somebody manage who has it, or changes a group that the app did not make, and each time that it gives a doc away. A no fails with `not_allowed`, so leave everything as it was.
 - **Keep the `id` of a group**, not its name. A name works only for a group that an admin or the person themself named, and only if no other such group has it.
 - **More of it**: `unshare`, `leave` and `give( "cards" , id , account , { keep: true } )` in `host.docs`, and `list`, `members`, `change`, `leave`, `rename` and `delete` in `host.groups`. A group or doc always keeps somebody who manages it, and `last_manager` says that this would be the last one.
@@ -143,7 +143,9 @@ line.send( "drag" , { card , x , y } );
 host.here( { collection: "boards" , id: boardId } , ( people ) => drawFaces( people ) );  // { account , name }
 ```
 
-- **`watch` in place of `get` or `query`** is all that most pages need: it gives what is there now, and again each time that anybody changed it, on any device. Draw from what it gives, and keep what somebody is typing in a field right now. It gives a function that ends it.
+- **`watch` in place of `get` or `query`** is all that most pages need: it gives what is there now, and again each time that anybody changed it, on any device. Draw from what it gives, and keep what somebody is typing in a field right now. It gives a function that ends it. Stop it when the view changes.
+- **When what a person may do changes**, `watch` gives the doc with its new `can`, and null if it is not shared with them any more. `onChange` is called with an empty list for the first.
+- **A query gives 100 docs unless `limit` says more**, up to 500, also in `watch`.
 - **A page with neither `watch` nor `onChange`** shows a line that something changed, with a button that loads it again.
 - **A channel** is for what is not saved, such as a pointer or who is typing. Of one kind only the newest message waits, so send where something is and not how far it moved. A message has 16 KB at most, can get lost, and is something to show and never a fact. Whoever can only read listens and gets `read_only` for sending.
 - **`host.here`** counts this person too, and nobody with a link. `<host-here collection="boards" doc="…">` shows the others without more.
@@ -158,6 +160,7 @@ const { offline , complete } = await host.docs.query( "cards" , {} );           
 await host.start( "lambdas/sort-list" , { by: "title" } , { later: true } );     // gives null if it waits
 ```
 
+- **`host.onOnline`** is told only when it changes, so set the buttons once from `host.isOnline` at the start too.
 - **What is there**: all end-to-end docs of a collection that was looked at, and of a host-readable one the docs that this browser has seen. `complete` is false for the second kind, so a list or a sum can lack something.
 - **What a change answers** has `waiting: true` if it waits. Treat it as saved. `host.waiting()` lists what waits, and `host.isOnline` says how it is now.
 - **If somebody else changed the same field meanwhile**, the person is asked which one stays. `clash` in the file of the collection takes `last` or `first` in place of `ask`. Numbers and lists count both, so use `addToNumber` and `addToList` for a count or a list, not `set` with a value that the page worked out.

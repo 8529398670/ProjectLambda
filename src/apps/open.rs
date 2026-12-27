@@ -75,10 +75,10 @@ pub( super ) fn collections_of(
 				( "offline" , found.offline.min( instance.offline().mode ).as_str().into() ) ,
 				( "clash" , found.clash.as_str().into() ) ,
 				( "name_field" , found.keep.name_field.as_ref().map( ToString::to_string ).into() ) ,
-			] ) );
+			]));
 		}
 		Ok( shown )
-	} )?;
+	})?;
 	Ok( Json::List( shown ) )
 }
 
@@ -100,8 +100,8 @@ impl Apps {
 				( "name" , name.as_str().into() ) ,
 				( "sign" , URL_SAFE_NO_PAD.encode( sign.as_bytes() ).into() ) ,
 				( "collections" , Json::Object( collections.collect() ) ) ,
-			] )
-		} );
+			])
+		});
 		Json::List( shown.collect() )
 	}
 
@@ -259,7 +259,7 @@ impl Apps {
 					( "name" , app.name.as_str().into() ) ,
 					( "slug" , app.slug.as_str().into() ) ,
 					( "icon" , app.icon.clone().into() ) ,
-				] ) ,
+				]) ,
 			) ,
 			( "instance" , instance.to_json() ) ,
 			( "base" , base.into() ) ,
@@ -293,7 +293,7 @@ impl Apps {
 			( "pick" , self.people.show_pick()? ) ,
 			// So that the shell knows why docs can be older than those that it had.
 			( "restored" , from_backup.map( FromBackup::to_json ).into() ) ,
-		] ) )
+		]))
 	}
 
 	/// Gives a key to these collections for a screen of the shell. No page is open there.
@@ -323,8 +323,8 @@ impl Apps {
 			Json::object( [
 				( "name" , app.name.as_str().into() ) ,
 				( "slug" , app.slug.as_str().into() ) ,
-			] )
-		} );
+			])
+		});
 		Ok( Json::object( [
 			( "app" , shown.unwrap_or_else( || Json::object( [ ( "name" , "".into() ) ] ) ) ) ,
 			( "instance" , instance.to_json() ) ,
@@ -342,7 +342,7 @@ impl Apps {
 			( "lambdas" , Json::List( Vec::new() ) ) ,
 			( "repo" , "".into() ) ,
 			( "pick" , self.people.show_pick()? ) ,
-		] ) )
+		]))
 	}
 
 	/// The account that opens a page. If the address names an instance, it is one of those there.

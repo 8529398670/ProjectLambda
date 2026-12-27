@@ -15,7 +15,7 @@ const Person = {
 			mayLimit && Limits.card( Text.get( "limits.heading" ) , one.use , async ( limits ) => {
 				await Transport.send( "members.set_limits" , { account , limits } );
 				Manage.leave( Text.get( "editor.saved" ) );
-			} ),
+			}),
 			this.devices( one ),
 			one.may_help && Second.ofMember( one ),
 			one.may_help && this.help( one , isOwner ),
@@ -59,7 +59,7 @@ const Person = {
 			name,
 			details: [ opened_at ? Text.get( "person.opened" , { time: Build.time( opened_at ) } ) : Text.get( "person.never_opened" ) ],
 			problem: !may_open && Text.get( "person.cannot_open" ),
-		} ) );
+		}));
 		return Build.card( Text.get( "apps.heading" ) , Build.rows( rows , Text.get( "home.empty" ) ) );
 	},
 
@@ -77,9 +77,9 @@ const Person = {
 				await Transport.send( "members.end_device" , { account , id } );
 				row.remove();
 				Manage.tell( Text.get( "person.signed_out" ) );
-			} ) ] } );
+			})]});
 			return row;
-		} );
+		});
 		return Build.card( Text.get( "person.devices" ) , Build.rows( rows , Text.get( "person.no_devices" ) ) );
 	},
 
@@ -90,7 +90,7 @@ const Person = {
 		const sign = Build.button( Text.get( "person.make_link" ) , async () => {
 			const made = await Transport.send( "members.make_link" , { account: id } );
 			show( { ...made , link: SignIn.write( location.origin , made.link ) } , "person.link_help" );
-		} );
+		});
 		const restore = isOwner && Build.button( Text.get( "person.restore" ) , async () => show( await Letting.restore( person ) , "person.restore_help" ) );
 		return Build.card( Text.get( "person.help" ),
 			Build.line( Text.get( "person.help_link" ) , "" ),
@@ -104,7 +104,7 @@ const Person = {
 		const button = ( text , more ) => Devices.button( text , async () => {
 			const { left } = await Transport.send( "members.remove" , { account: id , ...more } );
 			Manage.leave( Text.get( left > 0 ? "person.removed_left" : "person.removed" , { count: left } ) );
-		} );
+		});
 		return Build.card( Text.get( "instances.remove_heading" ) , Build.line( Text.get( "person.remove_help" , { instance: instance.name } ) , "" ),
 			Build.buttons( button( "person.remove_here" ) , places.length > 1 && button( "person.remove_everywhere" , { everywhere: true } ) ) );
 	},

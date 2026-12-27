@@ -125,7 +125,7 @@ impl Runner for FirecrackerRunner {
 		feed( ends , what.is_warm , move |bytes| match bytes {
 			Some( bytes ) => input.write( bytes ) ,
 			None => input.end() ,
-		} )?;
+		})?;
 		thread::Builder::new()
 			.name( "output".to_owned() )
 			.spawn( move || listen( machine , &events ) )?;
@@ -254,7 +254,7 @@ impl FirecrackerRunner {
 		let kept = lock( &self.kept ).images.clone();
 		let old = old.filter( |image| {
 			!kept.contains( image ) && last.is_none_or( |last| *image != last.image )
-		} );
+		});
 		let all = caches.into_iter().map( |id| ( id , None ) );
 		for ( id , version ) in all.chain( old.map( |version| ( image_of( version ) , Some( version ) ) ) ) {
 			if used <= most {

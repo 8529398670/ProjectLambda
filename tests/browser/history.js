@@ -86,7 +86,7 @@ export function testHistory() {
 			await press( owner );
 			expect( contents( await readAll( owner , prefix ) ) ).toEqual( contents( before ) );
 		}
-	} );
+	});
 
 	test( "a page in the past shows what was there and saves nothing" , async ( { owner } ) => {
 		let frame = await openTest( owner );
@@ -130,7 +130,7 @@ export function testHistory() {
 			[ "docs" , "purge" , "cards" , id ],
 			[ "files" , "rename" , file.id , "no.txt" ],
 			[ "files" , "delete" , file.id ],
-		] ) expect( await use( frame , kind , name , ...given ) , `${kind}.${name}` ).toBe( "in_the_past" );
+		]) expect( await use( frame , kind , name , ...given ) , `${kind}.${name}` ).toBe( "in_the_past" );
 		const code = ( work , ...given ) => frame.evaluate( `( ${work} )( ...${JSON.stringify( given )} ).then( () => "fine" , ( error ) => error.code )` );
 		expect( await code( ( id ) => host.files.put( "cards" , id , new Blob( [ "x" ] ) , { name: "x.txt" } ) , id ) ).toBe( "in_the_past" );
 		const saves = { requests: [ { verb: "docs.create" , input: { collection: "cards" , data: { title: "No" } } } ] };
@@ -162,7 +162,7 @@ export function testHistory() {
 		expect( await now( id ) ).toEqual( [] );
 		await open( owner );
 		await expect( rowOf( owner , "Went back to" ).first() ).toBeVisible();
-	} );
+	});
 
 	test( "the list of what was done" , async ( { owner } ) => {
 		const frame = await openTest( owner );
@@ -184,5 +184,5 @@ export function testHistory() {
 		await expect( names.nth( 2 ) ).toHaveText( "Cake" );
 		await panel( owner ).locator( "input[type=date]" ).fill( "2020-01-01" );
 		await expect( panel( owner ) ).toContainText( "Nothing was done here yet." );
-	} );
+	});
 }

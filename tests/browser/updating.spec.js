@@ -27,7 +27,7 @@ test( "a page that saves all the time loses nothing" , async ( { owner , host } 
 			await new Promise( ( resolve ) => { setTimeout( resolve , 20 ); } );
 		}
 		return made;
-	} );
+	});
 	const line = owner.locator( "#updating" );
 	try {
 		await owner.waitForTimeout( 500 );
@@ -62,7 +62,7 @@ test( "a page that saves all the time loses nothing" , async ( { owner , host } 
 		return docs.filter( ( { data } , n ) => data.n !== n + 1 ).length;
 	} , made );
 	expect( wrong ).toBe( 0 );
-} );
+});
 
 test( "a screen that could not open does so after the update" , async ( { owner , host } ) => {
 	await owner.goto( "/_host/account" );
@@ -77,7 +77,7 @@ test( "a screen that could not open does so after the update" , async ( { owner 
 	} finally {
 		host.tunnel.answersAlone = false;
 	}
-} );
+});
 
 test( "private jobs before an update" , async ( { owner , host } ) => {
 	test.setTimeout( 90_000 );
@@ -104,4 +104,4 @@ test( "private jobs before an update" , async ( { owner , host } ) => {
 	await host.halt();
 	await host.launch();
 	expect( await codeOf( frame , long ) ).toBe( "keys_lost" );
-} );
+});

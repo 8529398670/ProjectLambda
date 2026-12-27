@@ -48,7 +48,7 @@ impl Simple {
 			( "name" , self.name.as_str().into() ) ,
 			( "added_at" , self.added.into() ) ,
 			( "used_at" , self.used.into() ) ,
-		] )
+		])
 	}
 }
 
@@ -119,7 +119,7 @@ impl People {
 			let name = name.clone();
 			let one = Simple { id , key , name , added , used: None , counter , by_help };
 			tx.put( PASSKEYS , &place_of( from.person , &new.id ) , &one )
-		} )?;
+		})?;
 		Ok( Json::object( [ ( "id" , id.into() ) ] ) )
 	}
 
@@ -135,7 +135,7 @@ impl People {
 				}
 			}
 			Err( Failure::not_found( "There is no such passkey." ).into() )
-		} )
+		})
 	}
 
 	/// Signs in with one. The person was asked by their device, so no code is needed.
@@ -167,7 +167,7 @@ impl People {
 			tx.put( PASSKEYS , place , &one )?;
 			count_passkey( tx , person , one.id )?;
 			self.enter( tx , person , device.clone() , one.by_help , call )
-		} )?;
+		})?;
 		call.set_cookie = Some( cookie );
 		Ok( Json::object( [ ( "next" , "/".into() ) ] ) )
 	}

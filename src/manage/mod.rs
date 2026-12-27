@@ -12,6 +12,7 @@ mod moving;
 mod people;
 mod releases;
 mod repos;
+mod security;
 mod trash;
 mod undo;
 mod usage;
@@ -47,7 +48,7 @@ pub struct Manage {
 type Do = fn( &Manage , &Call , &Input ) -> Result<Json>;
 
 /// Every verb with whether it changes something.
-const VERBS: [ ( &str , bool , Do ); 59 ] = [
+const VERBS: [ ( &str , bool , Do ); 62 ] = [
 	( "activity.list" , false , Manage::activity ) ,
 	( "alerts.show" , false , |manage , _ , _| Ok( manage.alerts.show() ) ) ,
 	( "alerts.test" , true , |manage , _ , _| Ok( manage.alerts.test() ) ) ,
@@ -102,6 +103,9 @@ const VERBS: [ ( &str , bool , Do ); 59 ] = [
 	( "repos.remove" , true , Manage::remove_repo ) ,
 	// It changes nothing, but it gives a secret.
 	( "repos.show" , true , Manage::show_secret ) ,
+	( "security.preview" , false , Manage::preview_security ) ,
+	( "security.read" , false , Manage::read_security ) ,
+	( "security.save" , true , Manage::save_security ) ,
 	( "settings.changes" , false , Manage::setting_changes ) ,
 	( "settings.undo" , true , Manage::take_back ) ,
 	( "trash.list" , false , Manage::all_removed ) ,
@@ -237,7 +241,7 @@ impl Manage {
 			registry.add( verb( name , changes ) , move |call , input| {
 				manage.check_owner( call )?;
 				run( &manage , call , input )
-			} );
+			});
 		}
 		let manage = Arc::clone( self );
 		registry.add( verb( SETUP , false ) , move |call , input| manage.read_code( call , input ) );
@@ -251,7 +255,7 @@ impl Manage {
 					manage.people().note( call , name , &about )?;
 				}
 				Ok( answer )
-			} );
+			});
 		}
 		for ( name , changes , run ) in VERBS {
 			let manage = Arc::clone( self );
@@ -274,7 +278,7 @@ impl Manage {
 					manage.note( call , watched , input , &answer )?;
 				}
 				Ok( answer )
-			} );
+			});
 		}
 	}
 

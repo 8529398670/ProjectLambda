@@ -69,7 +69,7 @@ impl Listener for FromRunner {
 			static SAID: Once = Once::new();
 			SAID.call_once( || {
 				log!( "[error] a connection from sandbox {from:?} has no right pass" )
-			} );
+			});
 			return None;
 		}
 		let from = from.parse().ok()?;

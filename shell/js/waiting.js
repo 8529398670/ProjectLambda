@@ -69,7 +69,7 @@ const Waiting = {
 		Away.listeners.add( ( isAway ) => {
 			this.show();
 			if ( !isAway ) this.sendSoon( Math.random() * this.SPREAD );
-		} );
+		});
 		WaitingPanel.start();
 	},
 
@@ -160,7 +160,7 @@ const Waiting = {
 					return this.hand( page , entry );
 				}
 			}
-		} );
+		});
 	},
 
 	// hasIt says whether the host saved a change whose answer got lost, after the next try gave an
@@ -321,41 +321,53 @@ const Waiting = {
 		if ( Away.isAway && Away.isUpdating ) await Away.until( null , Math.max( 0 , Away.since + Updating.QUIET - Date.now() ) );
 		const isLate = await this.isLate( page , collection );
 		let known = null;
+		// A doc that waits is not at the host yet, so its word that there is none is not the last.
+		const isTooEarly = ( error ) => isLate && this.LOOKS.has( verb ) && error?.code === "not_found";
 		if ( !Away.isAway ) {
 			try {
 				const found = await Away.race( work );
 				const error = found?.envelope?.error;
 				if ( !error || !Away.isLost( error ) || !await Away.check() ) {
-					if ( !isLate || !found || error || !this.LOOKS.has( verb ) ) return found;
+					if ( !isLate || !found || error && !isTooEarly( error ) || !this.LOOKS.has( verb ) ) return found;
 					known = found;
 				}
 			} catch ( error ) {
-				if ( !this.isLost( error ) || !await Away.check() ) throw error;
-				// It was right to ask, and then the host went.
-				if ( Away.isUpdating && Date.now() - Away.since < Updating.QUIET ) return this.read( page , collection , verb , input , work );
+				if ( isTooEarly( error ) ) known = { error };
+				else {
+					if ( !this.isLost( error ) || !await Away.check() ) throw error;
+					// It was right to ask, and then the host went.
+					if ( Away.isUpdating && Date.now() - Away.since < Updating.QUIET ) return this.read( page , collection , verb , input , work );
+				}
 			}
 		}
 		if ( !this.LOOKS.has( verb ) ) throw this.offline();
-		try {
-			return { result: await this.lookAt( page , collection , verb , input ) };
-		} catch ( error ) {
-			// The answer of the host is without what waits, and better than none.
-			if ( known && this.isLost( error ) ) return known;
-			throw error;
-		}
+		let result;
+		let problem = null;
+		try { result = await this.lookAt( page , collection , verb , input ); } catch ( error ) { problem = error; }
+		// All of it was sent since, so the host knows more than both of the answers.
+		if ( known && !Away.isAway && !this.waitsIn( page , collection ) ) return work();
+		if ( !problem ) return { result };
+		// The answer of the host is without what waits, and better than none.
+		if ( !known || !this.isLost( problem ) ) throw problem;
+		if ( known.error ) throw known.error;
+		return known;
 	},
 
 	// isLate says whether the host does not have what this browser changed in a collection. It
 	// gives the sending a moment.
-	async isLate( page , { id } ) {
-		// What waits behind something that was refused can wait for days.
-		const waits = () => this.due().some( ( { account , changes } ) => account === page.me.id && changes.some( ( { of } ) => of === id ) );
+	async isLate( page , collection ) {
+		const waits = () => this.waitsIn( page , collection );
 		if ( !waits() || Away.isAway ) return waits();
 		if ( this.restUntil < Date.now() ) {
 			clearTimeout( this.timer );
 			await Promise.race( [ this.send().catch( () => {} ) , this.rest( this.PATIENCE ) ] );
 		}
 		return waits();
+	},
+
+	// waitsIn is without what waits behind something that was refused, which can be for days.
+	waitsIn( page , { id } ) {
+		return this.due().some( ( { account , changes } ) => account === page.me.id && changes.some( ( { of } ) => of === id ) );
 	},
 
 	async lookAt( page , collection , verb , input ) {
@@ -448,7 +460,7 @@ const Waiting = {
 				await this.load();
 				await this.sendAll();
 			}
-		} ).finally( () => {
+		}).finally( () => {
 			this.sending = null;
 			this.pages.clear();
 			// Something came after the last look.
@@ -456,7 +468,7 @@ const Waiting = {
 			// Others look again after that, and would answer for ever if nothing happened.
 			if ( this.hasNews ) this.tell(); else this.show();
 			this.hasNews = false;
-		} );
+		});
 		return this.sending;
 	},
 
@@ -469,7 +481,7 @@ const Waiting = {
 			if ( entry.state === "waiting" && docs.isDisjointFrom( held ) ) return true;
 			if ( [ "waiting" , "refused" , "old" ].includes( entry.state ) ) for ( const doc of docs ) held.add( doc );
 			return false;
-		} );
+		});
 	},
 
 	async sendAll() {
@@ -633,7 +645,7 @@ const Waiting = {
 			const collection = page.collections.find( ( { id } ) => id === of );
 			if ( !collection ) throw Docs.failure( 404 , "not_found" , "The collection is gone." );
 			for ( const [ id , state ] of await this.statesOf( page , collection , [ ...ids ] ) ) states.set( `${of}/${id}` , state );
-		} ) );
+		}));
 		return states;
 	},
 
@@ -1070,7 +1082,7 @@ const Waiting = {
 					asked.onsuccess = () => { if ( asked.result !== undefined ) store.put( row , row.once ); };
 				}
 				for ( const once of gone ) store.delete( once );
-			} );
+			});
 			for ( const entry of entries ) Object.assign( entry , { isLoose: false , isKept: true } );
 			return true;
 		} catch ( error ) {
@@ -1094,7 +1106,7 @@ const Waiting = {
 						if ( --left === 0 && isRight ) work( store );
 					};
 				}
-			} );
+			});
 		} catch ( error ) {
 			// Without a database there is only this tab.
 			console.warn( error );
@@ -1231,14 +1243,14 @@ const Waiting = {
 			opening.onupgradeneeded = () => opening.result.createObjectStore( "changes" );
 			opening.onsuccess = () => resolve( opening.result );
 			opening.onerror = () => reject( opening.error );
-		} );
+		});
 		try {
 			await new Promise( ( resolve , reject ) => {
 				const change = database.transaction( "changes" , "readwrite" , { durability: "relaxed" } );
 				change.oncomplete = resolve;
 				change.onabort = () => reject( change.error );
 				work( change.objectStore( "changes" ) );
-			} );
+			});
 		} finally {
 			database.close();
 		}

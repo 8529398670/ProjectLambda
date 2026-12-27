@@ -147,7 +147,7 @@ impl Processes {
 			all.clean_up( &id , slot , &mut child , &tree ).await;
 			lock( &all.running ).remove( &id );
 			drop( is_gone );
-		} );
+		});
 		Ok( () )
 	}
 
@@ -240,7 +240,7 @@ impl Processes {
 			pass: process.pass.clone() ,
 			connections: Arc::clone( &process.connections ) ,
 			gone: process.gone.clone() ,
-		} )
+		})
 	}
 }
 

@@ -1,6 +1,7 @@
 //! What a page that is open is told of docs that changed: which ones, and nothing of what is in
 //! them. It asks for those itself.
 
+use std::fmt::Write as _;
 use std::sync::Arc;
 
 use anyhow::Result;
@@ -8,13 +9,13 @@ use anyhow::Result;
 use super::sealed::feed_place;
 use super::{ Docs , Meta , collection , doc_place , find , may_read , no_doc , rights };
 use crate::collections::Collection;
-use crate::encryption::Uuid;
+use crate::encryption::{ Uuid , short_hash };
 use crate::json::Json;
 use crate::lists::text::Can;
 use crate::lists::{ self , Position , Sight };
 use crate::live::Place;
 use crate::people::Instance;
-use crate::store::{ DOC_META , WriteTx };
+use crate::store::{ DOC_META , LIST_CHANGES , WriteTx };
 use crate::wire::{ Access , Call , Caller , Input , Reach };
 
 /// How many docs one event names.
@@ -52,8 +53,8 @@ impl Docs {
 				next: found.next ,
 				more: !found.is_all ,
 				is_anew: found.is_ahead ,
-			} )
-		} )
+			})
+		})
 	}
 
 	/// Where somebody is who knows everything as it is now.
@@ -65,7 +66,34 @@ impl Docs {
 			let joined = lists.last().map_or( 0 , |( joined , _ )| *joined );
 			let at = Position { change , joined , within: 0 };
 			Ok( at.show( &instance.keys.records , collection.id , reach.account ) )
-		} )
+		})
+	}
+
+	/// Two short texts about the lists that docs of a collection are under, as an account sees them
+	/// now. The first is another one when what it may do there changed, and the second when
+	/// anybody on them did.
+	pub( crate ) fn lists_now( &self , reach: &Reach , collection: &Collection ) -> Result<[ Uuid; 2 ]> {
+		let instance = self.instance( reach )?;
+		instance.database.view( |tx| {
+			let sight = Sight::new( tx , reach.account );
+			let ( mut rights , mut who ) = ( String::new() , String::new() );
+			for ( _ , list ) in lists::of_account( tx , reach.account )? {
+				let prefix = [ list.as_bytes() , collection.id.as_bytes() ].concat();
+				if tx.places( LIST_CHANGES , &prefix , None , 1 )?.is_empty() {
+					continue;
+				}
+				let number = lists::find( tx , list )?.map_or( 0 , |( head , _ )| head.number );
+				write!( who , "{list} {number} " )?;
+				// Whoever shares a doc of their own can do with it what they could before.
+				let found = sight.in_list( list )?;
+				if let Some( found ) =
+					found.filter( |one| !( one.manages && one.can == Can::Change ) )
+				{
+					write!( rights , "{list} {} {} " , found.can.as_str() , found.manages )?;
+				}
+			}
+			Ok( [ short_hash( &rights ) , short_hash( &who ) ] )
+		})
 	}
 
 	/// Fails for a position that this account was not given.
@@ -95,7 +123,7 @@ impl Docs {
 				return Err( no_doc().into() );
 			}
 			Ok( ( collection.id , doc ) )
-		} )
+		})
 	}
 }
 
@@ -117,7 +145,7 @@ pub( crate ) fn open_place( reach: &Reach , instance: &Instance , place: &Place 
 			return Ok( None );
 		}
 		Ok( rights( &sight , &meta )?.map( |found| found.can ) )
-	} )
+	})
 }
 
 /// Lets every device hear that the files of a doc changed, although the doc itself is as it was.

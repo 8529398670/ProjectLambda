@@ -19,7 +19,7 @@ const test = base.extend( {
 		await signIn( page , await linkOf( named ) );
 		await use( page );
 	},
-} );
+});
 
 // Most of these start several browsers, and each has a host of its own.
 test.slow();
@@ -35,7 +35,7 @@ function visitsOf( page ) {
 	const visits = [];
 	page.on( "request" , ( request ) => {
 		if ( request.isNavigationRequest() && request.frame() === page.mainFrame() ) visits.push( request.url().split( "#" )[ 0 ] );
-	} );
+	});
 	return visits;
 }
 
@@ -94,7 +94,7 @@ test( "a first visit gets in by itself, and later ones do not leave" , async ( {
 	await home.goForward();
 	await frameOf( home );
 	await isAt( home , `${TEST}/some/view` );
-} );
+});
 
 test( "the host's own address leads to an app's, and the bar leads back" , async ( { home } ) => {
 	await home.goto( `${MAIN}/test/some/view` );
@@ -112,7 +112,7 @@ test( "the host's own address leads to an app's, and the bar leads back" , async
 	await home.goto( `${NOTES}/_host/sign-in` );
 	await frameOf( home );
 	await isAt( home , `${NOTES}/` );
-} );
+});
 
 test( "someone signed out signs in on the way" , async ( { page , named } ) => {
 	await page.goto( `${TEST}/some/view` );
@@ -124,7 +124,7 @@ test( "someone signed out signs in on the way" , async ( { page , named } ) => {
 	await isAt( page , `${TEST}/some/view` );
 	await page.goto( `${TEST}/` );
 	expect( await save( await frameOf( page ) , "after" ) ).toBe( "saved" );
-} );
+});
 
 test( "a browser that cannot open docs gets in without them" , async ( { page , named } ) => {
 	await page.goto( ( await linkOf( named ) ).split( "&key=" )[ 0 ] );
@@ -142,7 +142,7 @@ test( "a browser that cannot open docs gets in without them" , async ( { page , 
 	await page.locator( "#account-devices" ).waitFor();
 	await page.goto( `${TEST}/` );
 	expect( await save( await frameOf( page ) , "opened" ) ).toBe( "saved" );
-} );
+});
 
 // stopped goes to an app, and gives the address with the pass. An empty page is there
 // instead of the shell, so nothing uses the pass or asks for another.
@@ -167,7 +167,7 @@ test( "a pass is of no use to anyone else, and only once" , async ( { home , bro
 		await expect( thief.locator( "#pass-button" ) ).toBeVisible();
 		await isAt( thief , `${TEST}/` );
 		expect( await thief.evaluate( () => Device.read() ) ).toBeUndefined();
-	} );
+	});
 	named.tunnel.meddle = null;
 	await home.goto( `${TEST}/_host/sign-in` );
 	await frameOf( home );
@@ -176,7 +176,7 @@ test( "a pass is of no use to anyone else, and only once" , async ( { home , bro
 	await home.goto( pass );
 	await frameOf( home );
 	expect( await home.evaluate( async () => ( await Transport.send( "app_keys.read" ) ).session ) ).toBe( session );
-} );
+});
 
 test( "keys that waited too long take no pass" , async ( { home } ) => {
 	await home.goto( `${MAIN}/` );
@@ -198,7 +198,7 @@ test( "keys that waited too long take no pass" , async ( { home } ) => {
 				resolve( count );
 			};
 		};
-	} ) );
+	}));
 	expect( aged ).toBe( 1 );
 	// The page is at that address already, and would not be loaded again.
 	await home.goto( "about:blank" );
@@ -207,7 +207,7 @@ test( "keys that waited too long take no pass" , async ( { home } ) => {
 	await home.locator( "#pass-button" ).click();
 	await frameOf( home );
 	await isAt( home , `${TEST}/` );
-} );
+});
 
 test( "the host's own address goes nowhere that no app has" , async ( { home , named } ) => {
 	await home.goto( `${TEST}/` );
@@ -215,7 +215,7 @@ test( "the host's own address goes nowhere that no app has" , async ( { home , n
 	const asked = await home.evaluate( async () => {
 		const { box , sign , state } = await Device.preparePass( "/" );
 		return { box , sign , state };
-	} );
+	});
 	const visits = visitsOf( home );
 	for ( const change of [ { app: "https://evil.site-two.test" } , { app: MAIN } , { app: `${TEST}/` } , { app: "javascript:alert(1)" } , { sign: "x" } , { box: "x" } , { box: "" } ] ) {
 		await home.goto( `${MAIN}/_host/pass#${new URLSearchParams( { app: TEST , ...asked , ...change } )}` );
@@ -225,7 +225,7 @@ test( "the host's own address goes nowhere that no app has" , async ( { home , n
 	}
 	expect( visits.filter( ( url ) => !url.startsWith( MAIN ) ) ).toEqual( [] );
 	expect( named.log ).not.toContain( asked.state );
-} );
+});
 
 test( "a browser that keeps no cookies stops at the button" , async ( { home , named } ) => {
 	named.tunnel.loses = new URL( TEST ).host;
@@ -239,7 +239,7 @@ test( "a browser that keeps no cookies stops at the button" , async ( { home , n
 	await home.locator( "#pass-button" ).click();
 	await frameOf( home );
 	await isAt( home , `${TEST}/some/view` );
-} );
+});
 
 test( "a link for one app opens that app and nothing else" , async ( { home , browser } ) => {
 	await home.goto( `${TEST}/` );
@@ -258,17 +258,17 @@ test( "a link for one app opens that app and nothing else" , async ( { home , br
 				codes[ verb ] = await Transport.send( verb ).then( () => "done" , ( { code } ) => code );
 			}
 			return codes;
-		} );
+		});
 		expect( new Set( Object.values( refused ) ) ).toEqual( new Set( [ "not_allowed" ] ) );
 		await device.goto( `${MAIN}/` );
 		await device.locator( "#screen-signed-out" ).waitFor();
 		// It works once.
 		await device.goto( link );
 		await expect( device.locator( "#problem" ) ).toContainText( "does not work any more" );
-	} );
+	});
 	await home.goto( `${TEST}/` );
 	expect( await read( await frameOf( home ) , "bread" ) ).toBe( "Milk" );
-} );
+});
 
 test( "a link for one app can be pasted at the host's own address" , async ( { home , browser } ) => {
 	const link = await appLink( home , "Notes" );
@@ -280,8 +280,8 @@ test( "a link for one app can be pasted at the host's own address" , async ( { h
 		await device.locator( "#sign-in-button" ).click();
 		await frameOf( device );
 		await isAt( device , `${NOTES}/` );
-	} );
-} );
+	});
+});
 
 test( "an app opens at its own address without the host, and says what was written once it is out" , async ( { home , browser , browserName , named } ) => {
 	test.skip( browserName !== "chromium" , "the other engines take no service worker with such a certificate" );
@@ -298,8 +298,8 @@ test( "an app opens at its own address without the host, and says what was writt
 		await context.setOffline( false );
 		await device.locator( "#screen-removed" ).waitFor( { timeout: 30_000 } );
 		await expect( device.locator( "#removed-text" ) ).toHaveValue( /Oat milk/ );
-	} );
-} );
+	});
+});
 
 test( "removing a device ends it at every app" , async ( { home , browser , named } ) => {
 	await another( browser , async ( device ) => {
@@ -316,8 +316,8 @@ test( "removing a device ends it at every app" , async ( { home , browser , name
 		await expect( device ).toHaveURL( `${MAIN}/_host/pass` );
 		await device.locator( "#screen-removed" ).waitFor();
 		await expect( device ).toHaveURL( `${MAIN}/_host/pass` );
-	} );
-} );
+	});
+});
 
 test( "after new keys, a pass is renewed by itself and a link is not" , async ( { home , browser } ) => {
 	await home.goto( `${TEST}/` );
@@ -365,8 +365,8 @@ test( "after new keys, a pass is renewed by itself and a link is not" , async ( 
 		await device.locator( "#paste-form button" ).click();
 		await device.locator( "#sign-in-button" ).click();
 		expect( await read( await frameOf( device ) , "before" ) ).toBe( "Milk" );
-	} );
-} );
+	});
+});
 
 test( "the keys held at an app open no other collection" , async ( { home } ) => {
 	await home.goto( `${NOTES}/` );
@@ -375,10 +375,10 @@ test( "the keys held at an app open no other collection" , async ( { home } ) =>
 		const page = Page.current;
 		const { all } = await Keys.of( page.me.id );
 		return [ [ ...all.get( 1 ).collections.keys() ].sort() , page.collections.map( ( { id } ) => id ).sort() , [ ...all.values() ].map( ( { own } ) => own ) ];
-	} );
+	});
 	expect( held ).toEqual( listed );
 	expect( all ).toEqual( [ null ] );
-} );
+});
 
 test( "signing out at the host's own address ends it at every app" , async ( { home , context } ) => {
 	await home.goto( `${TEST}/` );
@@ -390,13 +390,13 @@ test( "signing out at the host's own address ends it at every app" , async ( { h
 	await home.goto( `${TEST}/` );
 	await home.locator( "#screen-signed-out" ).waitFor();
 	await isAt( home , `${MAIN}/_host/pass` );
-} );
+});
 
 test( "an app at its own address has the account that it was opened with" , async ( { home } ) => {
 	await home.evaluate( async () => {
 		const { items } = await Transport.send( "instances.all" );
 		await InstanceList.makeAccount( items[ 0 ].id , "Play" );
-	} );
+	});
 	const nameIn = () => home.evaluate( () => Page.current?.me.name );
 	for ( const name of [ "Play" , "Sam" , "Play" ] ) {
 		await home.goto( MAIN );
@@ -410,7 +410,7 @@ test( "an app at its own address has the account that it was opened with" , asyn
 	await expect.poll( nameIn ).toBe( "Play" );
 	const frame = await frameOf( home );
 	expect( [ await read( frame , "of-Play" ) , await read( frame , "of-Sam" ) ] ).toEqual( [ "Milk" , "not_found" ] );
-} );
+});
 
 test( "somebody else gets into an app at its own address with their own keys" , async ( { home , named , browser } ) => {
 	await home.waitForFunction( () => Owner.isOpen );
@@ -437,4 +437,4 @@ test( "somebody else gets into an app at its own address with their own keys" , 
 	// The page is loaded again on the way, which ends what was asked there.
 	await expect.poll( async () => read( await frameOf( page ) , "of-alex" ).catch( () => "on the way" ) ).toBe( "Milk" );
 	await context.close();
-} );
+});

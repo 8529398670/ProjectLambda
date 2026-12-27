@@ -65,7 +65,7 @@ impl<'a> Sight<'a> {
 				found = is_shown.then_some( Found {
 					rights: Rights { can: Can::Read , manages: false } ,
 					opens: true ,
-				} );
+				});
 				self.rights.borrow_mut().insert( id , found );
 				return Ok( found );
 			}
@@ -88,7 +88,7 @@ impl<'a> Sight<'a> {
 				if let Some( can ) = can.filter( |_| {
 					!groups.get( &everyone ).is_some_and( |one| one.has( self.account ) )
 						&& !list.has( self.account )
-				} ) {
+				}) {
 					let rights = own.unwrap_or( Rights { can , manages: false } );
 					own = Some( Rights { can: rights.can.max( can ) , ..rights } );
 				}

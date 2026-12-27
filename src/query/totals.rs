@@ -94,7 +94,7 @@ impl Totals {
 				Some( _ ) => return Err( wrong( FROM , "by must be a text." ) ) ,
 			};
 			Ok( GroupBy { field: path( one , FROM )?.0 , by } )
-		} );
+		});
 		let values = values.into_iter().map( |one| {
 			let ( field , name ) = path( one , FROM )?;
 			let Json::List( asked ) = need( one , "give" , FROM )? else {
@@ -105,15 +105,15 @@ impl Totals {
 				let found = GIVES.iter().find( |( name , _ )| *one == Json::from( *name ) );
 				let ( _ , found ) = found.ok_or_else( || {
 					wrong( FROM , "give can have sum, average, smallest and largest." )
-				} )?;
+				})?;
 				give.push( *found );
 			}
 			Ok( Value { field , name: name.to_owned() , give } )
-		} );
+		});
 		Ok( Self {
 			group_by: group_by.collect::<Result<_ , _>>()? ,
 			values: values.collect::<Result<_ , _>>()? ,
-		} )
+		})
 	}
 
 	pub fn start( &self ) -> Tally {
@@ -137,7 +137,7 @@ impl Totals {
 			let value = row.value( &by.field );
 			value.map_or( 0 , |value| {
 				value.takes() * 2 + value.texts() * 4 + Ranked::new_takes( value )
-			} )
+			})
 		};
 		let most = self.group_by.iter().map( most ).sum();
 		if !tally.held.grow( most ) {
@@ -176,7 +176,7 @@ impl Totals {
 			let pairs = one.key.iter().zip( &other.key );
 			let order = pairs.map( |( one , other )| one.compare( other ) );
 			order.fold( Ordering::Equal , Ordering::then ).then_with( || place.cmp( other_place ) )
-		} );
+		});
 		let groups = groups.into_iter().map( |( _ , group )| {
 			let key = group.key.into_iter().map( |one| one.value ).collect();
 			let values = self
@@ -189,8 +189,8 @@ impl Totals {
 				( "group" , Json::List( key ) ) ,
 				( "count" , group.count.into() ) ,
 				( "values" , Json::List( values ) ) ,
-			] )
-		} );
+			])
+		});
 		Json::List( groups.collect() )
 	}
 }
@@ -255,7 +255,7 @@ impl Value {
 			( "field".to_owned() , self.name.as_str().into() ) ,
 			( "count".to_owned() , numbers.count.into() ) ,
 			( "left_out".to_owned() , ( all - numbers.count ).into() ) ,
-		] );
+		]);
 		for ( name , give ) in GIVES {
 			if self.give.contains( &give ) {
 				let value = match give {

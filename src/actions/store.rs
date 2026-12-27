@@ -796,7 +796,7 @@ pub fn permits_of( tx: &Tx ) -> Result<Vec<Uuid>> {
 		.filter_map( |( _ , note )| match note {
 			Kept::Sealed( note ) => note.permit ,
 			_ => None ,
-		} )
+		})
 		.collect() )
 }
 

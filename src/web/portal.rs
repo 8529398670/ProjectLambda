@@ -53,7 +53,7 @@ pub( super ) async fn answer(
 	let ( key , portal ) = ( bearer( request.headers() ) , Arc::clone( portal ) );
 	let answered = spawn_blocking( move || {
 		portal.answer( Asked { is_post , path: &path , query: &query , key: key.as_deref() } )
-	} )
+	})
 	.await;
 	match answered.map_err( anyhow::Error::from ).flatten() {
 		Ok( ( status , body ) ) => send( status , &body.to_string() ) ,

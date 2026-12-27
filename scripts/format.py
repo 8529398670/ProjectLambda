@@ -203,8 +203,7 @@ def format_python( text ):
 			continue
 		signs = [ token.string if token.type == tokenize.OP else "" for token in ( before , after ) ]
 		wanted = gap( *signs )
-		so_far = lines[ before.end[ 0 ] - 1 ][ :before.end[ 1 ] ]
-		if signs[ 1 ] in CLOSING and not so_far.strip( " \t)]}" ):
+		if signs[ 1 ] in CLOSING and not lines[ before.end[ 0 ] - 1 ][ :before.end[ 1 ] ].strip( " \t)]}" ):
 			wanted = ""
 		if wanted is not None:
 			edits.append( ( before.end[ 0 ] - 1 , before.end[ 1 ] , after.start[ 1 ] , wanted ) )

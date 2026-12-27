@@ -74,7 +74,34 @@ export function waitingTests( isReadable ) {
 		expect( await read( again , "new" ) ).toBe( "Newer" );
 		expect( await read( again , id ) ).toBe( "No ID" );
 		expect( await dataOf( again , "gone" ) ).toBe( "not_found" );
-	} );
+	});
+
+	test( "a doc that still waits is there when the host is back" , async ( { owner , host } ) => {
+		const frame = await start( owner , host , isReadable );
+		await make( frame , "before" );
+		await goAway( owner );
+		await make( frame , "late" );
+		// The host is there again, and sending takes long.
+		await owner.evaluate( () => {
+			window.usual = { send: Waiting.send , lookAt: Waiting.lookAt };
+			Waiting.send = () => new Promise( () => {} );
+		});
+		await comeBack( owner );
+		expect( await read( frame , "late" ) ).toBe( "late" );
+		expect( await read( frame , "before" ) ).toBe( "before" );
+		expect( await dataOf( frame , "never" ) ).toBe( "not_found" );
+		// It is sent after the host said that there is none, and before this browser looks.
+		await owner.evaluate( () => {
+			Waiting.lookAt = async function( ...all ) {
+				Object.assign( Waiting , window.usual );
+				await Waiting.send();
+				return Waiting.lookAt( ...all );
+			};
+		});
+		expect( await read( frame , "late" ) ).toBe( "late" );
+		await isSent( owner );
+		expect( await read( frame , "late" ) ).toBe( "late" );
+	});
 
 	test( "two people change the same while one is away" , async ( { owner , browser , host } ) => {
 		test.slow();
@@ -128,8 +155,8 @@ export function waitingTests( isReadable ) {
 			await gone.first().getByRole( "button" , { name: "Leave it out" } ).click();
 			await expect( gone ).toHaveCount( 0 );
 			expect( [ await read( theirs , "removed" ) , await read( theirs , "dropped" ) ] ).toEqual( [ "Later" , "not_found" ] );
-		} );
-	} );
+		});
+	});
 
 	for ( const [ clash , shown , asks ] of [ [ "last" , "Mine" , 0 ] , [ "first" , "Theirs" , 1 ] ] ) {
 		test( `the ${clash} one wins if the collection says so` , async ( { owner , browser , host } ) => {
@@ -152,8 +179,8 @@ export function waitingTests( isReadable ) {
 				await expect( panel( owner ) ).toContainText( "yours was not used" );
 				await panel( owner ).getByRole( "button" , { name: "That is fine" } ).click();
 				await expect( line( owner ) ).toBeHidden();
-			} );
-		} );
+			});
+		});
 	}
 
 	test( "undo without a connection" , async ( { owner , host } ) => {
@@ -181,5 +208,5 @@ export function waitingTests( isReadable ) {
 		await comeBack( owner );
 		await isSent( owner );
 		expect( await read( await openApp( owner , host ) , "card" ) ).toBe( "card" );
-	} );
+	});
 }

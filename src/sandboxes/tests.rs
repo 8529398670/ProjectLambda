@@ -253,14 +253,14 @@ fn many_calls_take_turns() {
 				scope.spawn( move || {
 					setup.call( &setup.ask( 3 , account ) , "10" ).unwrap();
 					done.lock().unwrap().push( account );
-				} );
+				});
 			}
 			soon( "they wait" , || {
 				let all = setup.all.lock();
 				all.line.waiting_of( Uuid( [ account; 16 ] ) ) > 60 || done.lock().unwrap().len() > 60
-			} );
+			});
 		}
-	} );
+	});
 	let done = done.into_inner().unwrap();
 	assert_eq!( done.len() , 200 );
 	let start = done.iter().position( |account| *account == 2 ).unwrap();
@@ -295,9 +295,9 @@ fn what_one_person_can_have() {
 					take( Ask {
 						ends: Instant::now() + Duration::from_millis( 500 ) ,
 						..setup.ask( 1 , 1 )
-					} )
-				} )
-			} );
+					})
+				})
+			});
 			soon( "two wait" , || setup.all.lock().waiting.len() == 2 );
 			let started = Instant::now();
 			assert_eq!( take( setup.ask( 1 , 1 ) ) , Err( NoSandbox::Busy ) );
@@ -309,13 +309,13 @@ fn what_one_person_can_have() {
 						ends: Instant::now() + Duration::from_millis( 500 ) ,
 						is_owner: false ,
 						..setup.ask( 1 , 1 )
-					} )
-				} )
-			} );
+					})
+				})
+			});
 			for one in others.into_iter().chain( waiting ) {
 				assert_eq!( one.join().unwrap() , Err( NoSandbox::Busy ) );
 			}
-		} );
+		});
 	}
 	// More than they can have, but nothing else of theirs runs.
 	assert_eq!( take( setup.ask( 2 , 1 ) ) , Ok( () ) );
@@ -353,12 +353,12 @@ fn a_big_one_gets_its_turn() {
 				while !*done.lock().unwrap() && started.elapsed() < LONG {
 					setup.call( &setup.ask( 3 , 1 ) , "5" ).unwrap();
 				}
-			} );
+			});
 		}
 		sleep( Duration::from_millis( 50 ) );
 		setup.call( &setup.ask( 2 , 2 ) , "" ).unwrap();
 		*done.lock().unwrap() = true;
-	} );
+	});
 	assert!( started.elapsed() < Duration::from_secs( 5 ) , "{:?}" , started.elapsed() );
 }
 
@@ -412,7 +412,7 @@ fn a_stop() {
 		setup.all.stop();
 		assert_eq!( waiting.join().unwrap() , Err( NoSandbox::Stopped ) );
 		assert!( running.join().unwrap().is_ok() );
-	} );
+	});
 	assert_eq!( setup.call( &setup.ask( 1 , 1 ) , "" ) , Err( NoSandbox::Stopped ) );
 	assert!( setup.all.lock().used.is_empty() );
 }
@@ -460,9 +460,9 @@ fn nested_calls_on_a_full_machine_all_finish() {
 			let lambda = if number % 2 == 0 { 1 } else { 3 };
 			scope.spawn( move || {
 				assert_eq!( chain( setup , &setup.ask( lambda , number % 7 ) , 2 ) , Ok( () ) );
-			} );
+			});
 		}
-	} );
+	});
 	assert!( setup.pretend.0.lock().unwrap().most <= 5 );
 	let state = setup.all.lock();
 	assert!( state.loads.is_empty() && state.running.is_empty() && state.waiting.is_empty() );
@@ -506,5 +506,5 @@ fn a_build_gives_way_to_calls() {
 		soon( "it is needed" , || room.is_needed() );
 		drop( room );
 		call.join().unwrap().unwrap();
-	} );
+	});
 }

@@ -34,7 +34,7 @@ const Away = {
 			this.checking = null;
 			if ( !isThere ) this.leave();
 			return !isThere;
-		} );
+		});
 		return this.checking;
 	},
 
@@ -69,7 +69,7 @@ const Away = {
 			this.listeners.add( done );
 			if ( most !== Infinity ) setTimeout( () => { this.listeners.delete( done ); resolve(); } , most );
 			signal?.addEventListener( "abort" , done );
-		} );
+		});
 	},
 
 	// race waits for some work no longer than until the host is away. The work itself goes on.

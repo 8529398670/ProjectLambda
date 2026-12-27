@@ -72,7 +72,7 @@ impl Step {
 		let Some( text ) = input.optional_text( "cursor" )? else { return Ok( None ) };
 		let numbers = text.split_once( '.' ).and_then( |( last , before )| {
 			Some( Self { last: last.parse().ok()? , before: before.parse().ok()? } )
-		} );
+		});
 		let wrong = || Failure::bad_input( "cursor" , "That cursor is not good." );
 		numbers.map( Some ).ok_or_else( wrong )
 	}
@@ -129,7 +129,7 @@ fn later(
 		let at = *places.entry( subject ).or_insert_with( || {
 			all.push( Later { collection , subject , parts: Vec::new() , view } );
 			all.len() - 1
-		} );
+		});
 		all[ at ].parts.push( ( action , one ) );
 	}
 	if let Some( step ) = step {
@@ -264,7 +264,7 @@ impl Docs {
 				}
 				all.retain( |( _ , one )| {
 					is_wanted( one ) && before.is_none_or( |before| one.number < before )
-				} );
+				});
 				all.sort_unstable_by_key( |( _ , one )| std::cmp::Reverse( one.number ) );
 				for ( id , action ) in all {
 					if show( id , &action )? {
@@ -283,7 +283,7 @@ impl Docs {
 			}
 			let parts = [ ( "items" , Json::List( items ) ) , ( "next" , next.into() ) ];
 			Ok( Json::object( parts.into_iter().chain( permits.field( tx )? ) ) )
-		} )
+		})
 	}
 
 	/// Says what going back to a point would do, without doing it.
@@ -359,8 +359,8 @@ impl Docs {
 				( "has_others" , has_others.into() ) ,
 				( "sealed" , list( sealed ) ) ,
 				( "elsewhere" , list( elsewhere ) ) ,
-			] ) )
-		} )
+			]))
+		})
 	}
 
 	/// Takes back everything that somebody did in an app after an action, or that everybody did, as
@@ -398,8 +398,8 @@ impl Docs {
 				( "changed" , Json::List( done.changed ) ) ,
 				( "clashes" , Json::List( done.clashes ) ) ,
 				( "next" , next.map( Step::show ).into() ) ,
-			] ) )
-		} )
+			]))
+		})
 	}
 }
 
@@ -485,7 +485,7 @@ fn show_action(
 	let own = |text: &str| if is_own { text.to_owned() } else { String::new() };
 	let undoes = action.undoes.map( |( of , direction )| {
 		Json::object( [ ( "action" , of.into() ) , ( "direction" , show_direction( direction ) ) ] )
-	} );
+	});
 	Ok( Some( Json::object( [
 		( "action" , id.into() ) ,
 		( "account" , action.account.into() ) ,
@@ -504,7 +504,7 @@ fn show_action(
 		( "is_undone" , action.is_undone.into() ) ,
 		( "is_outside" , action.is_outside.into() ) ,
 		( "can_visit" , ( action.parts > 0 ).into() ) ,
-	] ) ) )
+	])))
 }
 
 /// The moment that the changes of a batch go back to, if a shell says so.

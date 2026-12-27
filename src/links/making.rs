@@ -139,7 +139,7 @@ impl Links {
 				}
 			}
 			tx.put( OPEN_LINKS , text.id.as_bytes() , &saved )
-		} )?;
+		})?;
 		Ok( Json::object( [ ( "id" , text.id.into() ) ] ) )
 	}
 
@@ -199,7 +199,7 @@ impl Links {
 			}
 			stop( tx , id , &text , trusted_now() )?;
 			Ok( Json::object( [ ( "list" , text.list.into() ) ] ) )
-		} )
+		})
 	}
 
 	/// Saves the newer secrets of a list for one of its links.
@@ -215,7 +215,7 @@ impl Links {
 			self.check_space( new.range.key.len() )?;
 			new.save( tx , id , newest )?;
 			Ok( Json::object( [] ) )
-		} )
+		})
 	}
 }
 
@@ -239,7 +239,7 @@ fn show( id: Uuid , saved: &Saved , text: &Text , works: bool ) -> Json {
 		( "key_number" , saved.key_number.into() ) ,
 		( "made" , saved.made.into() ) ,
 		( "works" , works.into() ) ,
-	] )
+	])
 }
 
 /// The links of a list that do not have its newest secret yet, for the browser of an account that
@@ -264,6 +264,6 @@ pub( crate ) fn waiting( tx: &Tx , account: Uuid , now: Timestamp ) -> Result<Ve
 pub( crate ) fn keys_for( tx: &Tx , link: Uuid ) -> Result<Json> {
 	let shown = ranges_of( tx , link )?.into_iter().map( |( from , range )| {
 		Json::object( [ ( "from" , from.into() ) , ( "to" , range.to.into() ) , ( "key" , range.key.into() ) ] )
-	} );
+	});
 	Ok( Json::List( shown.collect() ) )
 }

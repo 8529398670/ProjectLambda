@@ -96,7 +96,7 @@ impl Runner for ProcessRunner {
 					group: None ,
 					running: Arc::default() ,
 					last: None ,
-				} ) );
+				}));
 			}
 		};
 		// Nobody has taken anything yet, so there is room for it.
@@ -112,7 +112,7 @@ impl Runner for ProcessRunner {
 				stdin = None;
 				Ok( () )
 			}
-		} );
+		});
 		let all = Arc::clone( &self.0 );
 		let watch = move || watch( child , group , &all , &events , ( scratch , code ) );
 		let last = thread::Builder::new().name( "lambda".to_owned() ).spawn( watch );
@@ -138,7 +138,7 @@ impl Runner for ProcessRunner {
 		Ok( match unpack( what.package , &folder.0 )? {
 			None => Built::Done( BTreeMap::new() ) ,
 			Some( problem ) => Built::Failed( problem ) ,
-		} )
+		})
 	}
 
 	/// Only a program comes out of it.
@@ -234,7 +234,7 @@ fn add_packages( cache: &Path , folder: &Path ) -> Result<Option<String>> {
 				let _ = fs::remove_dir_all( &new );
 				return Ok( Some( format!(
 					"its packages cannot be installed on this machine: {line}"
-				) ) );
+				)));
 			}
 		}
 		// Another host can have been faster.

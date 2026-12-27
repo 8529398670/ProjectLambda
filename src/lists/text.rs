@@ -199,7 +199,7 @@ impl List {
 			{
 				return Err( Wrong::Text(
 					"Only a person who can change everything manages a list." ,
-				) );
+				));
 			}
 		}
 		if !list.members.iter().any( |member| member.manages ) {
@@ -342,7 +342,7 @@ impl List {
 			found = Some( Rights {
 				can: before.can.max( can ) ,
 				manages: before.manages || member.manages ,
-			} );
+			});
 		}
 		found
 	}
@@ -370,7 +370,7 @@ mod tests {
 		let mut list = serde_json::json!( {
 			"id": "80818283-8485-8687-8889-8a8b8c8d8e8f" , "kind": "list" , "number": 1 ,
 			"secret": { "number": 1 } , "members": [] ,
-		} );
+		});
 		for ( name , value ) in row.as_object().unwrap() {
 			list[ name ] = value.clone();
 		}
@@ -427,7 +427,7 @@ mod tests {
 				let got = got.map( |got| {
 					let manages = if got.manages { " manages" } else { "" };
 					Value::from( format!( "{}{manages}" , got.can.as_str() ) )
-				} );
+				});
 				assert_eq!( got.unwrap_or_default() , *want , "{} {account}" , case[ "about" ] );
 			}
 		}

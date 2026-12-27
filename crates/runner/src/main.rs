@@ -41,5 +41,5 @@ fn main() -> ExitCode {
 	result.unwrap_or_else( |error| {
 		eprintln!( "error: {error:#}" );
 		ExitCode::FAILURE
-	} )
+	})
 }

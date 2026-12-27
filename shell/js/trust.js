@@ -180,7 +180,7 @@ const Trust = {
 			if ( !signers.has( number ) ) return;
 			const isRight = account === id && await Crypt.check( Crypt.fromBase64( signers.get( number ) ) , "account.public" , [ text ] , Crypt.fromBase64( signature ) );
 			if ( isRight ) found.set( number , { box , sign } );
-		} ) );
+		}));
 		return found;
 	},
 

@@ -180,7 +180,7 @@ fn a_key_needs_an_owner_and_ends() {
 			let mut record: Value = tx.get( PORTAL , b"key" )?.unwrap();
 			record[ "ends" ] = json!( "2026-01-01T00:00:00Z" );
 			tx.put( PORTAL , b"key" , &record )
-		} )
+		})
 		.unwrap();
 	assert_eq!( refusal( &ask( &host , "GET" , "/api/me" , &key ) ).0 , 401 );
 }

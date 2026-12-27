@@ -100,13 +100,13 @@ impl People {
 				tx ,
 				Entry { device , parent , last: from.last , ..Entry::new( pass.from.person , call ) } ,
 			)
-		} )?;
+		})?;
 		let stays = cookie.stays;
 		call.set_cookie = Some( cookie );
 		Ok( Json::object( [
 			( "app" , call.site.app.map_or( Json::Null , Json::from ) ) ,
 			( "session" , session.into() ) ,
 			( "shared" , ( !stays ).into() ) ,
-		] ) )
+		]))
 	}
 }

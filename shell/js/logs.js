@@ -55,7 +55,7 @@ const LogList = {
 			event.preventDefault();
 			this.wanted = { piece: piece.value , instance: instance.value , level: level.value , since: since.value , text: text.value.trim() , request: request.value.trim() };
 			Shell.open();
-		} );
+		});
 		return form;
 	},
 
@@ -92,7 +92,7 @@ const LogList = {
 		button.hidden = true;
 		new ResizeObserver( () => {
 			if ( said.classList.contains( "is-clipped" ) ) button.hidden = said.scrollHeight <= said.clientHeight + 1;
-		} ).observe( said );
+		}).observe( said );
 		return [ said , button ];
 	},
 
@@ -115,13 +115,13 @@ const LogList = {
 			const advice = one.advice.map( ( { name , page } ) => Build.make( "div" , "alert alert-warning mt-3 mb-0",
 				Build.line( Text.get( this.ADVICE[ name ] , { page: page ?? "" } ) , "" ),
 				Build.buttons( Build.button( Text.get( "logs.dismiss_button" ) , async () => { await Transport.send( "logs.dismiss" , { id: one.id , advice: name } ); await Shell.open(); } ) ),
-			) );
+			));
 			return Build.card( one.name ?? "",
 				Build.line( Text.get( "logs.usual" , as( "usual" , "slow" ) ) , "" ),
 				Build.line( Text.get( "logs.parts" , as( "wait" , "start" , "own" , "nested" ) ) ),
 				Build.line( Text.get( "logs.memory" , { used: Build.bytes( one.memory ) , most: Build.bytes( one.memory_limit ) , calls: one.calls } ) ),
 				...advice,
 			);
-		} );
+		});
 	},
 };

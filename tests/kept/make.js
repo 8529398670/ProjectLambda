@@ -193,6 +193,14 @@ try {
 	const page = await client.page( "/test" );
 	await use( page , second , "readable" );
 	groups.push( await lend( other.account , "readable" ) );
+	// The host opens the owner's docs by itself, and nobody else's, and a lambda changes one so.
+	const { people: named } = await client.send( "security.read" );
+	const own = named.filter( ( { name } ) => [ "Sam" , "Play" , "In the lab" ].includes( name ) );
+	await client.pick( { host: { level: "balanced" } , people: own.map( ( { id } ) => ( { id , level: "convenient" } ) ) } );
+	if ( !await client.give( await client.page( "/test" ) ) ) throw new Error( "the host did not get the keys" );
+	const request = ( verb , input ) => ( { verb , input: { collection: "cards" , ...input } } );
+	const alone = await client.answer( page , { verb: "lambdas.call" , input: { lambda: "lambdas/docs" , input: { requests: [ request( "docs.set" , { id: "sealed-one" , fields: { alone: true } } ) , request( "docs.create" , { id: "sealed-alone" , data: { title: "made alone" } } ) ] } } } );
+	if ( !alone.result || alone.result.answers.some( ( { error } ) => error ) ) throw new Error( `a lambda did not work alone: ${JSON.stringify( alone )}` );
 	for ( const mode of [ "sealed" , "readable" ] ) {
 		await change( page , "docs.set" , { id: `${mode}-two` , fields: { title: `${mode} newest` , n: 7 } } , `The ${mode} one` );
 		await change( page , "docs.delete" , { id: `${mode}-two` } );

@@ -162,7 +162,7 @@ impl How {
 					length ,
 					made: 0 ,
 					is_new: false ,
-				} ]
+				}]
 			}
 		}
 	}
@@ -273,7 +273,7 @@ impl Change {
 				let fields = fields.iter().map( |Field { path , before , after , made }| {
 					let parts = [ ( "path" , path.to_string().into() ) , ( "made" , number( *made ) ) ];
 					Json::object( parts.into_iter().chain( sides( before , after ) ) )
-				} );
+				});
 				Json::object( [ kind( "fields" ) , ( "fields" , Json::List( fields.collect() ) ) ] )
 			}
 			Self::Number { path , by , before , after , made } => {
@@ -288,7 +288,7 @@ impl Change {
 			Self::Items { is_added , path , items , length , made , is_new } => {
 				let items = items.iter().map( |( at , value )| {
 					Json::object( [ ( "at" , number( *at ) ) , ( "value" , value.clone() ) ] )
-				} );
+				});
 				Json::object( [
 					kind( if *is_added { "added" } else { "removed" } ) ,
 					( "path" , path.to_string().into() ) ,
@@ -296,7 +296,7 @@ impl Change {
 					( "length" , number( *length ) ) ,
 					( "made" , number( *made ) ) ,
 					( "is_new" , ( *is_new ).into() ) ,
-				] )
+				])
 			}
 		}
 	}
@@ -318,8 +318,8 @@ impl Change {
 						before: field.remove( "before" ) ,
 						after: field.remove( "after" ) ,
 						made ,
-					} )
-				} );
+					})
+				});
 				Self::Fields( fields.collect::<Result<_>>()? )
 			}
 			"number" => {
@@ -339,7 +339,7 @@ impl Change {
 					let mut item = object( item )?;
 					let at = take_number( &mut item , "at" )?;
 					Ok( ( at , item.remove( "value" ).context( "an item has no value" )? ) )
-				} );
+				});
 				Self::Items {
 					is_added: kind == "added" ,
 					items: items.collect::<Result<_>>()? ,
@@ -350,7 +350,7 @@ impl Change {
 				}
 			}
 			_ => bail!( "there is no such change" ) ,
-		} )
+		})
 	}
 }
 

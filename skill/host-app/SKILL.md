@@ -44,6 +44,9 @@ The host's repo is two folders above this one. Find it with `cd -P "$( dirname <
 | Do something that takes more than a few seconds | A job: `host.start`, then `host.follow`. The page can be closed meanwhile |
 | Show an answer bit by bit | `host.stream` |
 | Take back what someone did | Nothing. Every change of a doc or a file can be undone by itself. See [Undo](references/pages.md#undo) for changes that belong together |
+| Be used by several people | A group for each thing that is shared as a whole, such as a board, and for a single doc `host.share` or `<host-share>`. Hide what the `can` of the doc does not allow, and say that it can only be read |
+| Show at once what others change | `host.docs.watch` in place of `get` and `list`. Keep what somebody is typing right now |
+| Work without a connection | Nothing. Only what needs the host, such as a lambda, is switched off with `host.onOnline` |
 | Remember something only for now, such as an open tab | The view, which is in the address, or a variable |
 
 **Which language**: Rust, unless something speaks against it. Python is right for a library or a program that Rust has no match for, such as numpy or ffmpeg.
@@ -52,7 +55,7 @@ The host's repo is two folders above this one. Find it with `cd -P "$( dirname <
 
 **Who can read the docs**: nothing has to be decided. Collections are end-to-end encrypted, and the same code works if the owner makes one host-readable. So always pass `docs` to `host.call` and `host.start`. A collection has to be host-readable only if something must read it while nobody has the page open. Then say so to the user, because it is their choice.
 
-**Not there yet**: schedules, webhooks, live updates from other devices, notifications, public sites, WebAssembly, and `localStorage` or anything else that stays on the device. The host refuses the keys for them. Tell the user when an app would need one, and build what works without it.
+**Not there yet**: schedules, webhooks, notifications, public sites, WebAssembly, and `localStorage`. The host refuses the keys for them. Tell the user when an app would need one, and build what works without it.
 
 ## Rules that `host check` cannot find
 

@@ -65,7 +65,7 @@ fn somebody_is_removed_in_the_middle_of_everything() {
 	let sleeps = json!( { "lambda": "lambdas/docs" , "input": { "requests": [
 		{ "sleep": 20 } ,
 		{ "verb": "docs.create" , "input": { "collection": "cards" , "id": "late" , "data": {} } } ,
-	] } } );
+	]}});
 	let job = kim.page( &host , "lambdas.start" , &sleeps );
 	assert!( job[ "job" ].is_string() , "{job}" );
 
@@ -89,11 +89,11 @@ fn somebody_is_removed_in_the_middle_of_everything() {
 				}
 				saved += 1;
 			}
-		} );
+		});
 		thread::sleep( Duration::from_millis( 300 ) );
 		let removed = owner.shell( &host , "members.remove" , &input );
 		( saving.join().unwrap() , good( &removed )[ "left" ].as_u64().unwrap() )
-	} );
+	});
 	assert_eq!( codes() , 0 );
 	// Every save that was answered is there, and none came after.
 	assert!( saved > 0 );
@@ -438,7 +438,7 @@ fn one_person_does_not_slow_the_others_down() {
 						thread::sleep( Duration::from_millis( 20 ) );
 					}
 				}
-			} );
+			});
 		}
 		thread::sleep( Duration::from_millis( 500 ) );
 		let mut took = Vec::new();
@@ -453,7 +453,7 @@ fn one_person_does_not_slow_the_others_down() {
 			thread::sleep( Duration::from_millis( 20 ) );
 		}
 		took
-	} );
+	});
 	took.sort();
 	let ( middle , most ) = ( took[ took.len() / 2 ] , took[ took.len() * 95 / 100 ] );
 	println!( "{} times, {middle:?} in the middle, 95 of 100 under {most:?}" , took.len() );

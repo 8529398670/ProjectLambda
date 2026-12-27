@@ -20,7 +20,7 @@ export class Host {
 			method: "POST",
 			headers: { "Content-Type": "application/json" },
 			body: JSON.stringify( { verb , input , key , request_id , action_id } ),
-		} );
+		});
 		const envelope = await answer.json();
 		if ( envelope.error ) throw new Failure( { ...envelope.error , status: envelope.status } );
 		return envelope.result;

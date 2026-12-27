@@ -33,7 +33,7 @@ impl Keys {
 			"box": text_of( self.seal.public().as_bytes() ) ,
 			"sign": text_of( self.sign.public().as_bytes() ) ,
 			"name": "Test" ,
-		} )
+		})
 	}
 
 	/// Its line on the list.
@@ -45,7 +45,7 @@ impl Keys {
 			"box": self.seal.public().fingerprint() ,
 			"sign": text_of( self.sign.public().as_bytes() ) ,
 			"added": "2026-12-23T17:00:00Z" ,
-		} )
+		})
 	}
 
 	/// What the host tells another holder about it.
@@ -86,7 +86,7 @@ pub( super ) fn account( key: &SignKey , id: &str , number: u64 ) -> Value {
 	let keys = Keys::new( "device" ).device();
 	let public = json!( {
 		"account": id , "number": number , "box": keys[ "box" ] , "sign": keys[ "sign" ] ,
-	} );
+	});
 	let public = public.to_string();
 	let signature = text_of( &key.sign( &Statement::account_public( &public ) ) );
 	json!( { "id": id , "number": number , "key": SEALED , "public": public , "signature": signature } )
@@ -122,7 +122,7 @@ impl Owner {
 			"key_number": 1 ,
 			"sign": text_of( key.public().as_bytes() ) ,
 			"holders": [ device.line() , recovery.line() ] ,
-		} );
+		});
 		let holders = json!( [ device.record() , recovery.record() ] );
 		let input = signed( &key , &list , &holders , &json!( [ account( &key , &account_id , 1 ) ] ) );
 		( Self { browser , key , account: account_id , device , recovery , list } , input )
@@ -249,7 +249,7 @@ fn setup_saves_the_first_list() {
 		"owner_texts": [] ,
 		"wraps": [] ,
 		"pick": null ,
-	} );
+	});
 	assert_eq!( found , want );
 	let mut public: Vec<_> = [ &owner.device , &owner.recovery ].map( Keys::public ).into();
 	public.sort_by_key( |keys| keys[ "id" ].to_string() );
@@ -482,7 +482,7 @@ fn starting_over_and_back() {
 			"key_number": number ,
 			"sign": text_of( key.public().as_bytes() ) ,
 			"holders": [ device.line() , recovery.line() ] ,
-		} )
+		})
 	};
 	let holders = json!( [ device.record() , recovery.record() ] );
 	let good = json!( [ account( &key , &owner.account , first ) ] );

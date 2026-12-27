@@ -165,7 +165,7 @@ impl Machines {
 			// The number only has to be above 2. No machine can see another one's.
 			"vsock": { "guest_cid": 3 , "uds_path": socket } ,
 			"entropy": {} ,
-		} );
+		});
 		let file = folder.0.join( "vm.json" );
 		fs::write( &file , settings.to_string() )?;
 
@@ -231,7 +231,7 @@ impl Machines {
 			drop( ( scratch , folder ) );
 			all.running().remove( &id );
 			drop( is_gone );
-		} );
+		});
 		Ok( () )
 	}
 
@@ -405,7 +405,7 @@ async fn pass_on( listener: UnixListener , process: u32 , line: Arrived , host: 
 			{
 				let _ = copy_bidirectional( &mut machine , &mut host ).await;
 			}
-		} );
+		});
 	}
 }
 

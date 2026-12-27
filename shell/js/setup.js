@@ -11,7 +11,7 @@ const Setup = {
 		document.getElementById( "setup-form" ).addEventListener( "submit" , ( event ) => {
 			event.preventDefault();
 			Screen.busy( event.target.querySelector( "button" ) , () => this.showRecovery() );
-		} );
+		});
 		document.getElementById( "setup-import" ).addEventListener( "click" , () => this.showImport() );
 		document.getElementById( "passkey-later" ).addEventListener( "click" , () => location.replace( "/" ) );
 	},

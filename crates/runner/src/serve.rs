@@ -120,7 +120,7 @@ pub fn serve( places: &Places , kind: Kind ) -> Result<()> {
 		drop( listener );
 		runner.sandboxes.stop_all().await;
 		Ok( () )
-	} )
+	})
 }
 
 impl Sandboxes {
@@ -186,7 +186,7 @@ impl Sandboxes {
 			Ask::Start( what ) => reply( match self {
 				Self::Machines( all ) => all.start( &what , pass ).await ,
 				Self::Processes( all ) => all.start( &what , pass ).await ,
-			} ) ,
+			}) ,
 			Ask::Stop { id } => {
 				self.stop( &id ).await;
 				Reply::Done
@@ -200,7 +200,7 @@ impl Sandboxes {
 			Ask::DeleteDisk { id } => reply( match self {
 				Self::Machines( all ) => all.disks.delete( &id ) ,
 				Self::Processes( all ) => all.roots.delete( &id ) ,
-			} ) ,
+			}) ,
 			Ask::ListDisks => {
 				let disks = match self {
 					Self::Machines( all ) => all.disks.list() ,
@@ -211,7 +211,7 @@ impl Sandboxes {
 			Ask::Usage => Reply::Usage( match self {
 				Self::Machines( all ) => all.usage() ,
 				Self::Processes( all ) => all.usage() ,
-			} ) ,
+			}) ,
 		}
 	}
 }
@@ -354,7 +354,7 @@ impl Runner {
 				work.spawn( async move {
 					let reply = all.answer( ask , &pass ).await;
 					let _ = answers.send( Answer { number , reply } );
-				} );
+				});
 			}
 			eprintln!( "[stop] the host has gone" );
 			Ok( () )

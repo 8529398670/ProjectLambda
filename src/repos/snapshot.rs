@@ -121,7 +121,7 @@ impl Snapshot {
 				What::Other
 			};
 			entries.insert( path , Entry { what , size: about.len() , object: String::new() } );
-		} )
+		})
 		.with_context( || folder.display().to_string() )?;
 		let from = From::Folder( folder.to_owned() );
 		Ok( Self { commit: String::new() , from , entries } )
@@ -259,7 +259,7 @@ impl Snapshot {
 				}
 				What::Other => code.warnings.push( format!(
 					"{name} is left out, because it is no file, folder or link"
-				) ) ,
+				)) ,
 			}
 		}
 		let targets = links.iter().map( |name| format!( "{before}{name}" ) ).collect();
@@ -273,7 +273,7 @@ impl Snapshot {
 				}
 				_ => code.warnings.push( format!(
 					"{name} is left out, because it is a link to no file that counts"
-				) ) ,
+				)) ,
 			}
 		}
 		if size > most {
@@ -322,7 +322,7 @@ impl Snapshot {
 						fs::read( &at )?
 					};
 					Ok( ( path.clone() , body.into() ) )
-				} );
+				});
 				read.collect()
 			}
 			From::Git( git ) => {
@@ -413,8 +413,8 @@ pub( super ) fn stamp_of( folder: &Path ) -> io::Result<Uuid> {
 			about.ino() ,
 			about.mtime() ,
 			about.mtime_nsec()
-		) );
-	} )?;
+		));
+	})?;
 	lines.sort_unstable();
 	Ok( code_hash( lines.join( "\n" ).as_bytes() ) )
 }

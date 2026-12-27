@@ -12,7 +12,7 @@ class Seen {
 	load() {
 		this.loading ??= Store.read( this.place ).then( ( kept ) => {
 			for ( const item of kept?.docs ?? [] ) if ( !this.docs.has( item.uuid ) ) this.put( item , true );
-		} );
+		});
 		return this.loading;
 	}
 
@@ -84,7 +84,7 @@ class Seen {
 			const docs = [ ...this.docs.values() ];
 			if ( docs.every( ( { isKept } ) => isKept ) ) return;
 			if ( await Store.write( this.place , { position: "" , mode_number: 0 , mode_sure: 0 } , docs ) ) for ( const doc of docs ) doc.isKept = true;
-		} );
+		});
 	}
 }
 

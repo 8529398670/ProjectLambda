@@ -14,7 +14,7 @@ const countOf = ( page , kind ) => page.evaluate( ( kind ) => Store.names( kind 
 const leftOf = ( page ) => page.evaluate( async () => {
 	const waiting = await new Promise( ( resolve ) => { Waiting.change( ( store ) => { const asked = store.count(); asked.onsuccess = () => resolve( asked.result ); } ); } );
 	return { caches: await caches.keys() , workers: ( await navigator.serviceWorker.getRegistrations() ).length , kinds: await Store.kinds() , waiting , device: Boolean( await Device.read() ) };
-} );
+});
 const nothing = { caches: [] , workers: 0 , kinds: [] , waiting: 0 , device: false };
 
 for ( const isReadable of [ false , true ] ) {
@@ -47,7 +47,7 @@ for ( const isReadable of [ false , true ] ) {
 		expect( await run( again , () => host.docs.trash( "cards" ).then( () => "" ) ) ).toBe( "" );
 		const fresh = await openApp( owner , host );
 		for ( const [ id , title ] of [ [ "open" , "Changed" ] , [ "new" , `new-${mode}` ] , [ "later" , `later-${mode}` ] ] ) expect( await read( fresh , `${id}-${mode}` ) ).toBe( title );
-	} );
+	});
 }
 
 test( "docs that made room for others are all kept again once a tab goes on with them" , async ( { owner , host } ) => {
@@ -59,7 +59,7 @@ test( "docs that made room for others are all kept again once a tab goes on with
 		const [ place ] = [ ...Docs.copies.keys() ].filter( ( place ) => place.startsWith( Page.current.collections.find( ( { name } ) => name === "cards" ).id ) );
 		const { head , docs } = await Store.read( place );
 		return { isWhole: head.position !== "" , sealed: head.has_sealed === true , ids: docs.filter( ( { sealed } ) => sealed ).map( ( { id } ) => id ).filter( ( id ) => id.startsWith( "room-" ) ).sort() };
-	} );
+	});
 	await expect.poll( keptOf ).toMatchObject( { isWhole: true , ids: [ "room-1" , "room-2" ] } );
 	await owner.evaluate( () => Promise.all( [ ...Docs.copies.keys() ].map( ( place ) => Store.lose( place ) ) ) );
 	expect( await keptOf() ).toEqual( { isWhole: false , sealed: true , ids: [] } );
@@ -67,7 +67,7 @@ test( "docs that made room for others are all kept again once a tab goes on with
 	await expect.poll( keptOf ).toEqual( { isWhole: true , sealed: true , ids: [ "room-1" , "room-2" , "room-3" ] } );
 	const again = await openApp( owner , host );
 	for ( const id of [ "room-1" , "room-3" ] ) expect( await read( again , id ) ).toBe( id );
-} );
+});
 
 test( "home and My account say what is here without the host" , async ( { owner , host } ) => {
 	await openApp( owner , host );
@@ -93,7 +93,7 @@ test( "home and My account say what is here without the host" , async ( { owner 
 	}
 	await owner.goto( `${host.address}/test` );
 	await frameOf( owner );
-} );
+});
 
 test( "a page that the browser kept is locked as any other" , async ( { owner , host , other } ) => {
 	await owner.goto( `${host.address}/hostile` );
@@ -113,7 +113,7 @@ test( "a page that the browser kept is locked as any other" , async ( { owner , 
 	expect( await kept.evaluate( () => ask( { verb: "session.me" } ).then( ( { error } ) => error.code ) ) ).toBe( "not_allowed" );
 	// Nobody opens the wrapper as a page, and nothing else is behind it.
 	expect( ( await owner.request.get( `${host.address}/_host/saved/` ) ).status() ).toBe( 404 );
-} );
+});
 
 test( "signing out leaves nothing" , async ( { owner , host } ) => {
 	await openApp( owner , host );
@@ -124,7 +124,7 @@ test( "signing out leaves nothing" , async ( { owner , host } ) => {
 	expect( await leftOf( owner ) ).toEqual( nothing );
 	await owner.context().setOffline( true );
 	await expect( owner.goto( `${host.address}/test` ) ).rejects.toThrow();
-} );
+});
 
 test( "a browser that was removed deletes everything and gives back what was written" , async ( { owner , browser , host } ) => {
 	await settle( owner , "cards" , "new_docs: {encryption: end-to-end}" );
@@ -147,9 +147,9 @@ test( "a browser that was removed deletes everything and gives back what was wri
 		expect( await leftOf( device ) ).toEqual( nothing );
 		await device.locator( "#removed-again" ).click();
 		await device.locator( "#screen-signed-out" ).waitFor();
-	} );
+	});
 	await host.client.Owner.catchUp();
-} );
+});
 
 test( "nothing is kept on a computer that others use" , async ( { owner , browser , host } ) => {
 	const link = await linkOf( owner , host );
@@ -169,8 +169,8 @@ test( "nothing is kept on a computer that others use" , async ( { owner , browse
 		await device.goto( `${host.address}/test` );
 		await device.locator( "#screen-signed-out" ).waitFor();
 		expect( await leftOf( device ) ).toEqual( nothing );
-	} );
-} );
+	});
+});
 
 test( "what is kept goes after its time, and changes that wait do not" , async ( { owner , host } ) => {
 	await settle( owner , "cards" , "new_docs: {encryption: end-to-end}" );
@@ -189,7 +189,7 @@ test( "what is kept goes after its time, and changes that wait do not" , async (
 	await comeBack( owner );
 	await isSent( owner );
 	expect( await read( await openApp( owner , host ) , "late" ) ).toBe( "Written" );
-} );
+});
 
 test( "files that were opened are there without the host" , async ( { owner , host } ) => {
 	await settle( owner , "cards" , "new_docs: {encryption: end-to-end}" );
@@ -206,7 +206,7 @@ test( "files that were opened are there without the host" , async ( { owner , ho
 	expect( await run( kept , () => host.files.list( "cards" , "filed" ).then( ( all ) => all.length ) ) ).toBe( 2 );
 	await comeBack( owner );
 	expect( ( await get( kept , unseen.id ) ).text ).toBe( "unseen" );
-} );
+});
 
 test( "the oldest goes first when there is too much" , async ( { owner , host } ) => {
 	await settle( owner , "cards" , "new_docs: {encryption: end-to-end}" );
@@ -221,7 +221,7 @@ test( "the oldest goes first when there is too much" , async ( { owner , host } 
 	expect( await owner.evaluate( () => Store.kinds( "pieces " ) ) ).toEqual( [] );
 	// What is open stays.
 	expect( await read( await openAway( owner , `${host.address}/test` ) , "many" ) ).toBe( "many" );
-} );
+});
 
 test( "a file of the shell is never of another version than the page" , async ( { owner , host } ) => {
 	const ask = ( address ) => owner.request.get( `${host.address}${address}` );
@@ -231,7 +231,7 @@ test( "a file of the shell is never of another version than the page" , async ( 
 	await owner.goto( host.address );
 	const addresses = await owner.evaluate( () => [ ...document.querySelectorAll( "script[src],link[href^='/_host']" ) ].map( ( one ) => one.getAttribute( "src" ) ?? one.getAttribute( "href" ) ) );
 	expect( new Set( addresses.map( ( address ) => address.split( "?v=" )[ 1 ] ) ).size ).toBe( 1 );
-} );
+});
 
 for ( const way of [ "form" , "link" , "tabLink" , "topLink" , "address" , "innerFrame" , "tab" , "top" ] ) {
 	test( `a page that the browser kept cannot leave its frame by ${way}` , async ( { owner , host , other , context } ) => {
@@ -245,5 +245,5 @@ for ( const way of [ "form" , "link" , "tabLink" , "topLink" , "address" , "inne
 		expect( other.hits ).toEqual( [] );
 		expect( context.pages() ).toHaveLength( 1 );
 		await expect( owner ).toHaveURL( `${host.address}/hostile` );
-	} );
+	});
 }

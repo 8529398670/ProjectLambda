@@ -46,7 +46,7 @@ pub fn hide_panics() {
 	panic::set_hook( Box::new( |panic| {
 		let place = panic.location().map_or_else( String::new , ToString::to_string );
 		line( &format!( "[error] panic at {place}" ) );
-	} ) );
+	}));
 }
 
 #[ cfg( test ) ]

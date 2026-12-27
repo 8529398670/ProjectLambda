@@ -254,7 +254,7 @@ impl<T> Memory<T> {
 			let found = entries.map( |entries| look( tx , entries ) ).transpose()?;
 			drop( all );
 			finish( tx , found ).map( Some )
-		} )
+		})
 	}
 
 	/// To be called at the end of a transaction that writes, before it is over.

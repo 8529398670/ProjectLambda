@@ -49,7 +49,7 @@ for step in got[ "input" ][ "steps" ]:
 				"length": length ,
 				"sha256": digest.hexdigest() ,
 				"text": start.decode( "utf-8" , "replace" ) ,
-			} )
+			})
 	except urllib.error.HTTPError as error:
 		answers.append( json.load( error ) )
 json.dump( { "result": { "answers": answers } } , sys.stdout )

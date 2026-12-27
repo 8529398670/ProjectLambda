@@ -51,7 +51,7 @@ test( "a host cannot pass off a state as another" , async ( { owner } ) => {
 	expect( await wrong( "docs.trash" , older , oldest , "restore" , id ) ).toBe( "bad_doc" );
 	expect( await use( frame , "docs" , "restore" , "cards" , id ) ).toMatchObject( { revision: 6 } );
 	expect( ( await use( frame , "docs" , "get" , "cards" , id ) ).data ).toEqual( { title: `Second of ${id}` } );
-} );
+});
 
 test( "a host cannot let a doc end that has no time" , async ( { owner } ) => {
 	const id = newId();
@@ -73,4 +73,4 @@ test( "a host cannot let a doc end that has no time" , async ( { owner } ) => {
 		// The rest of the collection still works.
 		expect( await use( frame , "docs" , "create" , "cards" , {} ) ).toMatchObject( { revision: 1 } );
 	}
-} );
+});

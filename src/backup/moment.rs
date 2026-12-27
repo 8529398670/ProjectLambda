@@ -210,7 +210,7 @@ impl Moment {
 			std::iter::once( host ).chain( instances.iter().map( |one| &one.database ) ).collect();
 		let taken = at_one_moment( &databases , LONGEST_WAIT , || {
 			Ok( ( now() , read_texts( data_dir , config_file )? ) )
-		} )?;
+		})?;
 		let Some( ( snapshots , ( at , texts ) ) ) = taken else { return Ok( None ) };
 		let mut snapshots = snapshots.into_iter();
 		let own = snapshots.next().context( "the host has a database" )?;
@@ -264,7 +264,7 @@ impl Moment {
 		for part in &self.parts {
 			entry( out , &part.name , part.size , |out| {
 				part.each( |record| Ok( out.write_all( record )? ) )
-			} )?;
+			})?;
 		}
 		end( out )
 	}
@@ -299,7 +299,7 @@ impl Part {
 					count += 1;
 				}
 				Ok( () )
-			} )?;
+			})?;
 			records.insert( bucket.name().to_owned() , count );
 		}
 		( part.size , part.records ) = ( size , records );
@@ -317,7 +317,7 @@ impl Part {
 				record.clear();
 				write_record( &mut record , *bucket , place , value );
 				work( &record )
-			} )?;
+			})?;
 		}
 		Ok( () )
 	}

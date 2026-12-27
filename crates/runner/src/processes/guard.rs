@@ -87,7 +87,7 @@ pub fn guard( words: &[ &str ] ) -> Result<()> {
 	let ended = run( &mut link , &to_host , user , ( memory , scratch ) ).unwrap_or_else( |error| Ended {
 		not_started: Some( format!( "{error:#}" ) ) ,
 		..Ended::default()
-	} );
+	});
 	let _ = send( &to_host , Kind::Ended , &serde_json::to_vec( &ended )? );
 	// The runner closes it as soon as the host has read that. With a lambda that ran, the thread
 	// that reads the input ends this program first.
@@ -130,7 +130,7 @@ fn run(
 		// The host has gone, and nobody wants an answer any more.
 		let _ = end_all_others();
 		process::exit( 0 );
-	} );
+	});
 	let outputs = [
 		child.stdout.take().map( |from| pass_on( from , Kind::Stdout , to_host ) ) ,
 		child.stderr.take().map( |from| pass_on( from , Kind::Stderr , to_host ) ) ,
@@ -151,7 +151,7 @@ fn run(
 		// Each process has a limit of its own here, and what it does then is its own thing.
 		out_of_memory: false ,
 		memory: system::most_memory() ,
-	} )
+	})
 }
 
 /// Ends the lambda when it has written more than it can have.
@@ -237,7 +237,7 @@ pub fn sweep( words: &[ &str ] ) -> Result<()> {
 		// has that folder from its system.
 		let is_own = fs::symlink_metadata( folder ).is_ok_and( |about| {
 			about.is_dir() && about.uid() == rustix::process::geteuid().as_raw()
-		} );
+		});
 		if is_own {
 			empty( folder ).with_context( || folder.display().to_string() )?;
 		}

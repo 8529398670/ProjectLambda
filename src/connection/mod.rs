@@ -274,7 +274,7 @@ impl Connections {
 			part: outside.part ,
 			seat: outside.seat ,
 			can_follow: outside.can_follow ,
-		} )
+		})
 	}
 
 	/// Answers the first message of a connection.
@@ -296,8 +296,8 @@ impl Connections {
 					Json::object( [
 						( "connection" , old.connection.into() ) ,
 						( "taken" , taken.into() ) ,
-					] )
-				} );
+					])
+				});
 				let taken = Json::List( taken.collect() );
 				let remembers = self.memory.remembers( Instant::now() ).as_millis();
 				self.memory.open( id , session );
@@ -316,7 +316,7 @@ impl Connections {
 					( set_cookie , held , beside ) =
 						( envelope.set_cookie , envelope.held , envelope.beside );
 					written
-				} );
+				});
 				let mut answer = vec![
 					( "signed_in" , session.is_some().into() ) ,
 					( "call_size" , most.into() ) ,
@@ -360,7 +360,7 @@ impl Connections {
 		let found = find().map_err( |error| {
 			log!( "[error] the session of a new connection: {error:#}" );
 			Failure::host_failed()
-		} )?;
+		})?;
 		let Some( ( session , device ) ) = found else { return Ok( None ) };
 		device
 			.check( &Statement::connection_open( &keys.hash ) , &signature )
@@ -382,7 +382,7 @@ impl Connections {
 		let device = found.unwrap_or_else( |error| {
 			log!( "[error] the removed device of a new connection: {error:#}" );
 			None
-		} );
+		});
 		let statement = Statement::connection_open( &keys.hash );
 		device.is_some_and( |device| device.check( &statement , &signature ).is_ok() )
 	}
@@ -426,7 +426,7 @@ fn read_opening( request: &[ u8 ] , held: Held ) -> Result<Opening , Failure> {
 		let numbers = value.list( "numbers" )?.iter().map( |number| match number {
 			Json::Number( digits ) => digits.parse().ok() ,
 			_ => None ,
-		} );
+		});
 		let numbers = numbers
 			.collect::<Option<_>>()
 			.ok_or_else( || Failure::bad_input( "old" , "numbers must be whole numbers." ) )?;
@@ -437,7 +437,7 @@ fn read_opening( request: &[ u8 ] , held: Held ) -> Result<Opening , Failure> {
 		signature: input.optional_text( "signature" )?.map( str::to_owned ) ,
 		old ,
 		request: input.optional_text( "request" )?.map( str::to_owned ) ,
-	} )
+	})
 }
 
 fn read_id( text: &str ) -> Result<Uuid , Failure> {

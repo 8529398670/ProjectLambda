@@ -39,7 +39,7 @@ test( "a lambda opens and changes what the page names" , async ( { owner , brows
 		[ "docs.add_to_number" , { id: first , field: "n" , by: 1 } ],
 		[ "docs.delete" , { id: second } ],
 		[ "docs.create" , { data: {} } ],
-	] );
+	]);
 	expect( answers[ 0 ].data ).toEqual( { n: 0 , of: first , title: "Milk 0" } );
 	expect( answers[ 1 ] ).toBe( "no_key" );
 	expect( [ answers[ 2 ].revision , answers[ 3 ].value , answers[ 4 ].revision , answers[ 5 ] ] ).toEqual( [ 2 , 11 , 2 , "not_allowed" ] );
@@ -52,7 +52,7 @@ test( "a lambda opens and changes what the page names" , async ( { owner , brows
 	answers = await run( frame , [ { collection: "cards" , where: mine } ] , [
 		[ "docs.query" , { where: { field: "of" , op: "is" , value: first } } ],
 		[ "docs.set" , { id: first , fields: {} } ],
-	] );
+	]);
 	expect( answers[ 0 ].items.map( ( { id } ) => id ) ).toEqual( [ first ] );
 	expect( answers[ 0 ].closed ).toBeGreaterThan( 0 );
 	expect( answers[ 1 ] ).toBe( "not_allowed" );
@@ -62,7 +62,7 @@ test( "a lambda opens and changes what the page names" , async ( { owner , brows
 	answers = await run( frame , [ { collection: "cards" , ids: [] , create: true } ] , [
 		[ "docs.create" , { id: fresh , data: { title: "Made" , n: 1 } } ],
 		[ "docs.set" , { id: fresh , fields: { n: 2 } } ],
-	] );
+	]);
 	expect( answers[ 1 ].revision ).toBe( 2 );
 	expect( await get( frame , fresh ) ).toEqual( { title: "Made" , n: 2 } );
 	await another( browser , async ( page ) => {
@@ -72,7 +72,7 @@ test( "a lambda opens and changes what the page names" , async ( { owner , brows
 		expect( await get( other , fresh ) ).toEqual( { title: "Made" , n: 2 } );
 		expect( await get( other , first ) ).toEqual( { n: 11 , of: first , title: "Milk 0" } );
 		await other.evaluate( ( id ) => host.docs.set( "cards" , id , { n: 3 } ) , fresh );
-	} );
+	});
 	expect( await get( frame , fresh ) ).toEqual( { title: "Made" , n: 3 } );
 	// The host forgot the key, and the next change of a device gives the doc another one.
 	const keyOf = () => owner.evaluate( ( id ) => {
@@ -82,7 +82,7 @@ test( "a lambda opens and changes what the page names" , async ( { owner , brows
 	const before = await keyOf();
 	await frame.evaluate( ( id ) => host.docs.set( "cards" , id , { n: 12 } ) , first );
 	expect( await keyOf() ).not.toBe( before );
-} );
+});
 
 test( "a number with many digits gets through a lambda" , async ( { owner } ) => {
 	const id = newId();
@@ -99,7 +99,7 @@ test( "a number with many digits gets through a lambda" , async ( { owner } ) =>
 	} , id );
 	expect( text ).toContain( "12345678901234567890.123" );
 	expect( await get( frame , id ) ).toMatchObject( { a: 2 } );
-} );
+});
 
 test( "what a page can name" , async ( { owner } ) => {
 	const frame = await openTest( owner );
@@ -114,12 +114,12 @@ test( "what a page can name" , async ( { owner } ) => {
 		[ [ { ...cards , where: { field: "n" , op: "near" } } ] , "bad_input" ],
 		[ [ { collection: "notes" } ] , "not_listed" ],
 		[ [ { collection: "reports" , change: true } ] , "not_allowed" ],
-	] ) expect( await run( frame , docs , [] ) , JSON.stringify( docs ) ).toBe( want );
+	]) expect( await run( frame , docs , [] ) , JSON.stringify( docs ) ).toBe( want );
 	const echo = await frame.evaluate( () => host.call( "lambdas/echo" , {} , { docs: [ { collection: "cards" } ] } ).catch( ( error ) => error.code ) );
 	expect( echo ).toBe( "not_listed" );
 	expect( calls.filter( ( { verb } ) => verb === "lambdas.call" ) ).toEqual( [] );
 	expect( await run( frame , [ { collection: "reports" } ] , [] ) ).toEqual( [] );
-} );
+});
 
 // lie changes what the host says about a doc from now on.
 const lie = ( page , id , kind , more = {} ) => page.evaluate( ( [ id , kind , more ] ) => {
@@ -167,7 +167,7 @@ test( "a change of a lambda that nobody allowed is noticed" , async ( { owner } 
 	}
 	frame = await openTest( owner );
 	expect( await get( frame , id ) ).toEqual( { n: 2 } );
-} );
+});
 
 test( "a permit ends with the next change of a device" , async ( { owner } ) => {
 	const id = newId();
@@ -203,7 +203,7 @@ test( "a permit ends with the next change of a device" , async ( { owner } ) => 
 		return [ after , await take( await made( know.item.revision + 1 ) ) ];
 	} , old );
 	expect( isTaken ).toEqual( [ "bad_doc" , "taken" ] );
-} );
+});
 
 test( "a permit is good for one call" , async ( { owner } ) => {
 	const id = newId();
@@ -227,7 +227,7 @@ test( "a permit is good for one call" , async ( { owner } ) => {
 		];
 	} , id );
 	expect( codes ).toEqual( [ 1 , "not_allowed" , "not_allowed" ] );
-} );
+});
 
 test( "a call whose answer is lost goes again, and its lambda runs once" , async ( { owner , host } ) => {
 	const id = newId();
@@ -242,4 +242,4 @@ test( "a call whose answer is lost goes again, and its lambda runs once" , async
 		expect( answer.value , `message ${after}` ).toBe( after + 1 );
 	}
 	expect( await get( frame , id ) ).toEqual( { n: 4 } );
-} );
+});

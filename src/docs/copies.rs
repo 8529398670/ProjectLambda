@@ -101,7 +101,7 @@ pub( crate ) fn size_of_docs( tx: &Tx , account: Uuid ) -> Result<( u64 , u64 )>
 			*( if meta.gone.is_none() { &mut there } else { &mut gone } ) += size;
 		}
 		Ok( () )
-	} )?;
+	})?;
 	Ok( ( there , gone ) )
 }
 
@@ -214,7 +214,7 @@ impl Docs {
 			let parts = [ ( "items" , Json::List( items ) ) , ( "next" , last.filter( |_| more ).into() ) ];
 			let closed = super::read::say_closed( closed );
 			Ok( Json::object( parts.into_iter().chain( closed ).chain( permits.field( tx )? ) ) )
-		} )
+		})
 	}
 
 	/// Removes old copies that are not to be kept any longer: after a while only the last one of
@@ -227,7 +227,7 @@ impl Docs {
 		for collection in instance.collections.all() {
 			self.remove_copies( instance , &collection , |times , is_gone| {
 				old_ones( times , is_gone , &collection.keep , now )
-			} )?;
+			})?;
 		}
 		Ok( () )
 	}
@@ -246,7 +246,7 @@ impl Docs {
 			let next = instance.database.view( |tx| {
 				let found = tx.places( COPIES , prefix , after.as_deref() , 1 )?;
 				Ok( found.into_iter().next() )
-			} )?;
+			})?;
 			let Some( next ) = next else { return Ok( () ) };
 			let doc = Uuid::from_slice( &next[ 16..32 ] )?;
 			let place = doc_place( collection.id , doc );
@@ -261,7 +261,7 @@ impl Docs {
 			if !instance.database.view( look )?.is_empty() {
 				instance.database.update( |tx| {
 					look( tx )?.iter().try_for_each( |( place , kept )| remove( tx , place , kept ) )
-				} )?;
+				})?;
 			}
 			after = Some( [ &place[ .. ] , &[ u8::MAX; 9 ] ].concat() );
 		}

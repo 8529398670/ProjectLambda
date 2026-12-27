@@ -127,7 +127,7 @@ impl Builder {
 				size_text( left / MB * MB ) ,
 				size_text( self.settings.space.most() ) ,
 				size_text( *disk )
-			) ) );
+			)));
 		}
 		let ends = Instant::now() + LONGEST_WAIT;
 		let mut had_bad_cache = false;
@@ -144,14 +144,14 @@ impl Builder {
 				list: "builds.hosts".to_owned() ,
 				hosts: hosts.clone() ,
 				meter: Some( Meter::new( *download ) ) ,
-			} );
+			});
 			let _exit = self.sandboxes.exits().add( id , Arc::clone( &whose ) );
 			let told = Arc::clone( refused );
 			let _telling = self.sandboxes.exits().tell(
 				id ,
 				Arc::new( move |text| {
 					told.lock().unwrap_or_else( PoisonError::into_inner ).push( text.to_owned() );
-				} ) ,
+				}) ,
 			);
 			let ( began , mut why ) = ( Instant::now() , None );
 			let what = Build {
@@ -176,7 +176,7 @@ impl Builder {
 					None
 				};
 				why.is_none()
-			} )?;
+			})?;
 			let problem = match ( built , why ) {
 				( Built::Done( _ ) , _ ) => return Ok( None ) ,
 				( Built::BadCache , _ ) if !had_bad_cache => {
@@ -250,6 +250,6 @@ impl From<Report> for Json {
 			( "log" , report.log.into() ) ,
 			( "refused" , report.refused.into() ) ,
 			( "took" , took.into() ) ,
-		] )
+		])
 	}
 }

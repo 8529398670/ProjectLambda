@@ -12,7 +12,7 @@ const ALONE: &str = r"\p{Han}\p{Hiragana}\p{Katakana}\p{Thai}\p{Lao}\p{Khmer}\p{
 static WORD: LazyLock<Regex> = LazyLock::new( || {
 	let pattern = format!( r"[{ALONE}&&[\p{{L}}\p{{N}}]]|[\p{{L}}\p{{N}}--[{ALONE}]]+" );
 	Regex::new( &pattern ).expect( "the pattern is good" )
-} );
+});
 
 /// Writes a text so that case, accents and other forms of the same letter make no
 /// difference.

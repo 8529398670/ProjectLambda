@@ -163,7 +163,7 @@ fn a_repo_that_always_has_something_new() {
 		if what == "start" {
 			other.commit();
 		}
-	} ) );
+	}));
 	let now: ZonedDateTime = "2026-01-01T12:00:00+00:00[UTC]".parse().unwrap();
 	for _ in 0..3 {
 		host.engine().turn( &now ).unwrap();
@@ -183,7 +183,7 @@ fn a_server_that_says_nothing() {
 		for stream in listener.incoming() {
 			kept.push( stream );
 		}
-	} );
+	});
 	host.engine().set_repos_for_test( vec![ from( "a-slow" , address ) , from( "apps" , repo.address() ) ] );
 	repo.lambda( "good" , "two" );
 	let commit = repo.commit();

@@ -103,7 +103,7 @@ pub fn change_all( file: &Path , data_dir: &Path , changes: &[ ( &[ &str ] , Opt
 	// If this user may not write it, that has to be known before anything is saved.
 	OpenOptions::new().write( true ).open( file ).with_context( || {
 		format!( "the host may not change {shown}. Run docker/run.sh and try again" )
-	} )?;
+	})?;
 	write_over( &pending( data_dir ) , changed.as_bytes() )?;
 	overwrite( file , changed.as_bytes() )?;
 	fs::remove_file( pending( data_dir ) )?;

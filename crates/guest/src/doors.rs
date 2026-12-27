@@ -25,9 +25,9 @@ pub fn open( ports: &[ u16 ] ) -> io::Result<()> {
 				thread::spawn( move || {
 					let _ = pass_on( &inside , port );
 					let _ = give.lock().map( |give| give.recv() );
-				} );
+				});
 			}
-		} );
+		});
 	}
 	Ok( () )
 }
@@ -44,9 +44,9 @@ fn pass_on( inside: &TcpStream , port: u16 ) -> io::Result<()> {
 		both.spawn( || {
 			let _ = copy( &mut &*inside , &mut &outside );
 			close();
-		} );
+		});
 		let _ = copy( &mut &outside , &mut &*inside );
 		close();
-	} );
+	});
 	Ok( () )
 }

@@ -30,7 +30,7 @@ function tryAll( text ) {
 test( "what is picked, and what counts for whom" , async ( { owner } ) => {
 	await owner.goto( "/" );
 	expect( await owner.evaluate( tryAll , cases ) ).toEqual( [] );
-} );
+});
 
 // tricked gives what a browser believes after each answer of a host that does not tell the truth.
 async function tricked() {
@@ -84,5 +84,5 @@ test( "a browser goes on with the newest pick that the owner signed" , async ( {
 		hiddenAll: "3 chosen",
 		hiddenLater: "3 chosen",
 		back: "3 all",
-	} );
-} );
+	});
+});

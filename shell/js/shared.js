@@ -76,7 +76,7 @@ class SharedLists {
 			if ( !this.isApart && versions.length > 0 && seen?.number !== number ) Store.keep( "lists" , id , { number , hash } );
 			const secrets = all.at( -1 ).list.secret.number === known.versions.at( -1 )?.list.secret.number ? known.secrets : new Map();
 			this.lists.set( id , { versions: all , secrets , said: { name , due , keys , older } } );
-		} ) );
+		}));
 	}
 
 	async check( ask , id , { text , signature , by , key_number } , before ) {
@@ -98,14 +98,15 @@ class SharedLists {
 	}
 
 	// save makes the next version of a list, or a new one with that ID. `change` gives the members
-	// from those that it has. There is a new secret if somebody is gone, or if one is due. `also`
+	// from those that it has. There is a new secret if somebody is gone, if one is due,
+	// or with `isShut`, which is for docs that the host could open until now. `also`
 	// are those who are on it and did not get the secret yet. `isOpen` is for docs that the host can
 	// read, where nobody has to be checked. `share` says what this gives to somebody, so that it can
 	// be taken back, and `act` what it is a part of.
-	async save( ask , { id , kind , name } , change , { also = [] , isOpen = false , share , act } = {} ) {
+	async save( ask , { id , kind , name } , change , { also = [] , isOpen = false , isShut = false , share , act } = {} ) {
 		for ( let left = SharedLists.TRIES; ; left-- ) {
 			const before = this.lists.get( id )?.versions.at( -1 );
-			const input = await this.write( ask , { id , kind , ...!before && { name } } , before , change( before?.list.members ?? [] ) , also , isOpen );
+			const input = await this.write( ask , { id , kind , ...!before && { name } } , before , change( before?.list.members ?? [] ) , also , { isOpen , isShut } );
 			try {
 				await ask( "lists.save" , { ...input , ...share && { share } } , act );
 				await this.load( ask , [ { id } ] , true );
@@ -124,12 +125,12 @@ class SharedLists {
 		}
 	}
 
-	async write( ask , { id , kind , name } , before , members , also , isOpen ) {
+	async write( ask , { id , kind , name } , before , members , also , { isOpen , isShut } ) {
 		const { newest: key_number , all } = this.keys;
 		const old = before?.list;
 		const list = { id , kind: old?.kind ?? kind , number: ( old?.number ?? 0 ) + 1 , previous: before?.hash ?? null , secret: old?.secret , members };
 		const manages = !old || ListText.isManagedBy( old , this.account );
-		const isNew = !old || manages && Boolean( this.lists.get( id ).said.due || ListText.needsNewSecret( list , old ) );
+		const isNew = !old || manages && Boolean( isShut || this.lists.get( id ).said.due || ListText.needsNewSecret( list , old ) );
 		let secret;
 		if ( isNew ) {
 			secret = Crypt.random( 32 );

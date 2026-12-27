@@ -16,7 +16,7 @@ const Page = {
 		"page.share" , "page.groups",
 		"channels.open" , "channels.close" , "channels.send" , "page.waiting",
 		"page.undo" , "page.redo" , "page.history" , "page.step" , "page.listen",
-	] ),
+	]),
 
 	// How many requests of one page can wait at once.
 	mostWaiting: 100,
@@ -118,7 +118,7 @@ const Page = {
 			},
 			answer: ( message , tell , signal ) => this.answer( page , message , tell , signal ),
 			press: ( id ) => Shortcuts.run( id ),
-		} );
+		});
 	},
 
 	addressOfFiles( { files } ) {
@@ -357,7 +357,7 @@ const Page = {
 			const timer = setTimeout( finish , 1000 );
 			addEventListener( "popstate" , finish );
 			history.back();
-		} );
+		});
 	},
 
 	// isView takes only what every browser leaves as it is in an address, so that

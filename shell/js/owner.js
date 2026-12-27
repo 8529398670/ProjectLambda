@@ -27,7 +27,7 @@ const Owner = {
 		this.opening ??= this.openHere().catch( ( error ) => {
 			this.opening = null;
 			throw error;
-		} );
+		});
 		return this.opening;
 	},
 
@@ -50,7 +50,7 @@ const Owner = {
 			const pair = await Crypt.deviceBox( saved );
 			this.accept( version , await this.unwrap( version , pair , found.holder ) );
 			this.found = found;
-		} );
+		});
 		if ( Away.isAway || Kept.isClosed ) {
 			this.isOld = true;
 			return;
@@ -72,7 +72,7 @@ const Owner = {
 			return Kept.ask( "owner" , ask , ( kept ) => {
 				const at = kept.versions.findIndex( ( { text } ) => JSON.parse( text ).number === from );
 				return at === -1 ? null : { ...kept , versions: kept.versions.slice( at ) };
-			} );
+			});
 		}
 		const found = await ask();
 		Store.keep( "answers" , "owner" , found );
@@ -243,7 +243,7 @@ const Owner = {
 			const { secret } = this;
 			const next = await this.write( this.after( [ ...this.version.list.holders , this.line( holder ) ] ) , secret );
 			return { next , secret , holders: [ holder , ...moved ].map( ( one ) => this.record( one , next.version , secret ) ) , accounts: [] };
-		} );
+		});
 	},
 
 	// takeOff takes this browser off the list. It wipes what it knows, so the others keep
@@ -254,7 +254,7 @@ const Owner = {
 			const { secret } = this;
 			const next = await this.write( this.after( this.version.list.holders.filter( ( holder ) => holder.id !== id ) ) , secret );
 			return { next , secret , holders: [] , accounts: [] };
-		} );
+		});
 	},
 
 	// renew takes others off the list: every device without a session, and whoever
@@ -273,7 +273,7 @@ const Owner = {
 			const isOld = isDue && this.version.list.key_number === before;
 			if ( staying.length === this.version.list.holders.length && !found.is_due && !isOld ) return null;
 			return this.believe( () => this.renewFor( staying , added , found ) );
-		} );
+		});
 	},
 
 	async renewFor( staying , added , found ) {
@@ -326,7 +326,7 @@ const Owner = {
 			const wants = await OwnerKey.wants( found , owner );
 			if ( this.version.list.owner.hash === owner.hash && ( !wants || OwnerKey.has( found.wrap , owner , list.key_number ) ) ) return null;
 			return { next: await this.write( list , secret ) , secret , holders: [] , accounts: [] , ...wants && { wrap: OwnerKey.wrap( owner , list.person , list.key_number , secret ) } };
-		} );
+		});
 	},
 
 	// trustOwner takes another owner key for right, because the person said so. It has to be the one
@@ -339,7 +339,7 @@ const Owner = {
 			const { secret } = this;
 			const list = { ...this.after( this.version.list.holders ) , owner: { number: owner.number , hash } };
 			return { next: await this.write( list , secret ) , secret , holders: [] , accounts: [] , ...await OwnerKey.wants( found , owner ) && { wrap: OwnerKey.wrap( owner , list.person , list.key_number , secret ) } };
-		} );
+		});
 	},
 
 	// keysOf gives the whole keys of a holder. The host says what they are, and the list
@@ -468,7 +468,7 @@ const Owner = {
 			const secret = value.slice( 0 , 32 );
 			await this.checkSecret( version , secret );
 			return { version , secret };
-		} );
+		});
 	},
 
 	// enterWithRestore is for a link by the owner, who is known by a hash in the link. Whoever has
@@ -481,7 +481,7 @@ const Owner = {
 			const { sign } = await OwnerKey.follow( owner_texts , owner );
 			const fields = [ person , id , Crypt.hash( null , Crypt.fromBase64( owner_key ) ) , ends ];
 			if ( JSON.parse( versions[ 0 ].text ).person !== person || !await Crypt.check( Crypt.fromBase64( sign ) , "person.restore" , fields , Crypt.fromBase64( signature ) ) ) throw this.wrong();
-		} );
+		});
 		await this.renew( () => true , [] , true );
 	},
 

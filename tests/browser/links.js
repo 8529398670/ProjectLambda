@@ -9,7 +9,7 @@ const makeLink = ( frame , what ) => run( frame , ( what ) => host.links.make( w
 const visit = ( browser , address , work ) => another( browser , async ( page ) => {
 	await page.goto( address );
 	await work( page , await frameOf( page ) );
-} );
+});
 
 async function start( owner , host , isReadable ) {
 	await settle( owner , "cards" , usual( isReadable ) );
@@ -63,8 +63,8 @@ export function linkTests( isReadable ) {
 			// Nothing is kept in this browser.
 			expect( await page.evaluate( async () => [ await Device.read() ?? null , localStorage.length ] ) ).toEqual( [ null , 0 ] );
 			for ( const id of [ "bar-home" , "bar-undo" , "bar-menu" ] ) await expect( page.locator( `#${id}` ) ).toBeHidden();
-		} );
-	} );
+		});
+	});
 
 	test( "a link for one doc, and stopping it" , async ( { owner , browser , host } ) => {
 		const mine = await start( owner , host , isReadable );
@@ -84,7 +84,7 @@ export function linkTests( isReadable ) {
 					await other.goto( `${place}#${hash}` );
 					await isEnded( other );
 				}
-			} );
+			});
 			await run( mine , ( id ) => host.links.stop( id ) , id );
 			expect( await list() ).toEqual( [] );
 			await run( mine , () => host.docs.set( "cards" , "one" , { title: "After" } ).then( () => "" ) );
@@ -92,8 +92,8 @@ export function linkTests( isReadable ) {
 			await isEnded( page );
 			await page.reload();
 			await isEnded( page );
-		} );
-	} );
+		});
+	});
 
 	test( "whoever is signed in uses a link without their own rights" , async ( { owner , host } ) => {
 		const mine = await start( owner , host , isReadable );
@@ -110,7 +110,7 @@ export function linkTests( isReadable ) {
 		await page.goto( `${host.address}/test` );
 		expect( await listed( await frameOf( page ) ) ).toContain( "private" );
 		await page.close();
-	} );
+	});
 
 	test( "a link goes on after somebody is taken off" , async ( { owner , browser , host } ) => {
 		await together( { owner , browser , host , isReadable } , "Uma" , async ( { page: theirPage , mine , theirs , other } ) => {
@@ -128,10 +128,10 @@ export function linkTests( isReadable ) {
 				await run( mine , ( account ) => host.docs.unshare( "cards" , "kept" , { account } ).then( () => "" ) , other );
 				await run( mine , () => host.docs.set( "cards" , "kept" , { title: "Without them" } ).then( () => "" ) );
 				await expect.poll( () => read( frame , "kept" ) , { timeout: 15_000 } ).toBe( "Without them" );
-			} );
+			});
 			await theirPage.close();
-		} );
-	} );
+		});
+	});
 
 	test( "a drop box takes what somebody sends, and shows them nothing" , async ( { owner , browser , host } ) => {
 		const mine = await start( owner , host , isReadable );
@@ -161,8 +161,8 @@ export function linkTests( isReadable ) {
 			await run( frame , () => host.entries.add( 5 ) ).catch( () => {} );
 			await isEnded( page );
 			expect( await run( mine , () => host.boxes.list( "cards" , "party" ).then( ( [ { is_open , count } ] ) => [ is_open , count ] ) ) ).toEqual( [ false , 2 ] );
-		} );
-	} );
+		});
+	});
 
 	test( "the panel of a doc makes and stops links" , async ( { owner , browser , host } ) => {
 		const mine = await start( owner , host , isReadable );
@@ -178,8 +178,8 @@ export function linkTests( isReadable ) {
 			await expect( panel.getByRole( "button" , { name: "Stop the link that Sam made" } ) ).toHaveCount( 0 );
 			await page.reload();
 			await isEnded( page );
-		} );
+		});
 		await owner.keyboard.press( "Escape" );
-	} );
+	});
 }
 

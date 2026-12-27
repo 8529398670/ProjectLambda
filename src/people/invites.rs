@@ -153,7 +153,7 @@ impl People {
 			places: None ,
 			groups: BTreeSet::new() ,
 			instead: None ,
-		} )
+		})
 	}
 
 	/// Makes one in a browser, for the instance of one of the caller's accounts.
@@ -188,7 +188,7 @@ impl People {
 			places ,
 			groups: self.read_groups( input , own.instance )? ,
 			instead: instead.transpose()? ,
-		} )?;
+		})?;
 		Ok( link.into() )
 	}
 
@@ -245,7 +245,7 @@ impl People {
 				self.keys.connections.public().fingerprint()
 			);
 			Ok( Link { address , ends } )
-		} )
+		})
 	}
 
 	/// Whether an account can give somebody a role now.
@@ -316,7 +316,7 @@ impl People {
 				is_there = person.owner
 					|| tx.all::<Account>( ACCOUNTS )?.iter().any( |( _ , one )| {
 						one.person == from.person && one.instance == found.instance
-					} );
+					});
 				current = Some( person.name );
 			}
 			Ok( Json::object( [
@@ -329,8 +329,8 @@ impl People {
 				( "is_there" , is_there.into() ) ,
 				( "is_full" , found.used.into() ) ,
 				( "owner_texts" , owner::owner_texts( tx )? ) ,
-			] ) )
-		} )
+			]))
+		})
 	}
 
 	/// Lists the invites of an instance, the newest first.
@@ -381,10 +381,10 @@ impl People {
 					) ,
 					( "count" , ( invite.joined.len() as u64 ).into() ) ,
 					( "joined" , Json::List( joined ) ) ,
-				] ) );
+				]));
 			}
 			Ok( Json::object( [ ( "items" , Json::List( items ) ) ] ) )
-		} )
+		})
 	}
 
 	/// The invites of an instance that ran out before everyone joined, by who they were for or who
@@ -405,7 +405,7 @@ impl People {
 				found.push( invite.name.or( maker ).unwrap_or_default() );
 			}
 			Ok( found )
-		} )
+		})
 	}
 
 	/// Who came to an instance with an invite and is not in a group of it yet: the group, and them.
@@ -420,7 +420,7 @@ impl People {
 				}
 			}
 			Ok( found )
-		} )
+		})
 	}
 
 	/// Notes who is in a group now, so that nobody is put there again who is taken off later.
@@ -439,7 +439,7 @@ impl People {
 				}
 			}
 			Ok( () )
-		} )
+		})
 	}
 
 	/// Stops an invite.
@@ -448,7 +448,7 @@ impl People {
 		self.database.update( |tx| {
 			still_signed_in( tx , from.session )?;
 			self.cancel_in( tx , from.person , id )
-		} )
+		})
 	}
 
 	fn cancel_in( &self , tx: &WriteTx , person: Uuid , id: Uuid ) -> Result<()> {
@@ -476,7 +476,7 @@ impl People {
 			}
 			invite.ends = ends;
 			tx.put( INVITES , id.as_bytes() , &invite )
-		} )?;
+		})?;
 		Ok( Json::object( [ ( "ends_at" , ends.into() ) ] ) )
 	}
 

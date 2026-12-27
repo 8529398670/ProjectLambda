@@ -84,7 +84,7 @@ fn prepare() -> Result<()> {
 	fs::create_dir_all( data )?;
 	chown( data , Some( 0 ) , Some( 0 ) ).with_context( || {
 		format!( "{DATA} cannot be handed over. On a Mac, use a volume of Docker for it" )
-	} )?;
+	})?;
 	// Others can go through, but not see what is in it.
 	fs::set_permissions( data , Permissions::from_mode( 0o711 ) )?;
 	own_folder( &data.join( "roots" ) , 0 , 0o755 )?;
@@ -94,7 +94,7 @@ fn prepare() -> Result<()> {
 	let config = Path::new( CONFIG );
 	let about = fs::metadata( config ).with_context( || {
 		format!( "{CONFIG} is missing. Make one from: docker run --rm <image> example-config" )
-	} )?;
+	})?;
 	ensure!(
 		about.is_file() ,
 		"{CONFIG} is a folder. The file has to be there before Docker starts"

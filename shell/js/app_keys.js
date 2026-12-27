@@ -20,7 +20,7 @@ const AppKeys = {
 				box: subkey( key , "account.box" ),
 				sign: subkey( key , "account.sign" ),
 				collections: Object.fromEntries( collections.map( ( one ) => [ one , subkey( key , "account.collection" , one ) ] ) ),
-			} ) ) } );
+			}))});
 		}
 		return keys;
 	},
@@ -43,7 +43,7 @@ const AppKeys = {
 		this.loading ??= this.load().catch( ( error ) => {
 			this.loading = null;
 			throw error;
-		} );
+		});
 		const found = await this.loading;
 		if ( !found ) throw await this.missing( false );
 		if ( !found.isNewest || !found.accounts.has( account ) ) throw await this.missing();
@@ -68,7 +68,7 @@ const AppKeys = {
 			const accounts = await this.unpack( keys );
 			const numbers = [ keys.key_number , ...[ ...accounts.values() ].map( ( { newest } ) => newest ) ];
 			return { isNewest: numbers.every( ( number ) => number === version.list.key_number ) , accounts , version };
-		} );
+		});
 	},
 
 	// unpack gives each account in the form that Keys.make has.

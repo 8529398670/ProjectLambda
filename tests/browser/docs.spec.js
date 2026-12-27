@@ -28,7 +28,7 @@ test( "two browsers lose nothing of each other" , async ( { owner , browser , ho
 					host.docs.set( "cards" , id , { [ name ]: n } ),
 					host.docs.addToNumber( "cards" , id , "n" , 1 ),
 					host.docs.addToList( "cards" , id , "tags" , [ `${name}${n}` ] ),
-				] );
+				]);
 			}
 		} , [ id , name ] );
 		await Promise.all( [ change( frame , "a" ) , change( other , "b" ) ] );
@@ -36,8 +36,8 @@ test( "two browsers lose nothing of each other" , async ( { owner , browser , ho
 			const data = await get( one , id );
 			expect( [ data.a , data.b , data.n , new Set( data.tags ).size ] ).toEqual( [ 8 , 8 , 16 , 16 ] );
 		}
-	} );
-} );
+	});
+});
 
 test( "the host gets nothing that it can read" , async ( { owner } ) => {
 	const calls = await callsOf( owner );
@@ -50,7 +50,7 @@ test( "the host gets nothing that it can read" , async ( { owner } ) => {
 	await frame.evaluate( ( id ) => host.docs.set( "cards" , `${id}-none` , { note: "Marked loss" } ).catch( () => {} ) , id );
 	expect( calls.filter( ( { verb } ) => verb === "docs.batch" ) ).toHaveLength( 2 );
 	expect( JSON.stringify( calls ) ).not.toContain( "Marked" );
-} );
+});
 
 test( "the browser keeps a copy that nobody else can read" , async ( { owner } ) => {
 	const id = newId();
@@ -60,14 +60,14 @@ test( "the browser keeps a copy that nobody else can read" , async ( { owner } )
 	const keptAt = () => owner.evaluate( async () => {
 		const { id } = Page.current.collections.find( ( { name } ) => name === "cards" );
 		return ( await Store.read( `${id} ${Page.current.me.id}` ) )?.head.position ?? "";
-	} );
+	});
 	await expect.poll( keptAt ).not.toBe( "" );
 	const isClear = await owner.evaluate( async () => {
 		let values;
 		await Store.change( ( records ) => { values = records.getAll(); } );
 		const texts = values.result.map( ( value ) => new TextDecoder( "latin1" ).decode( value ) );
 		return texts.length > 1 && texts.some( ( text ) => /Copied|uuid|position/.test( text ) );
-	} );
+	});
 	expect( isClear ).toBe( false );
 
 	const calls = await callsOf( owner );
@@ -84,9 +84,9 @@ test( "the browser keeps a copy that nobody else can read" , async ( { owner } )
 		let count;
 		await Store.change( ( records ) => { count = records.count(); } );
 		return count.result;
-	} );
+	});
 	expect( left ).toBe( 0 );
-} );
+});
 
 test( "without room in the browser it all still works" , async ( { owner } ) => {
 	await owner.addInitScript( () => {
@@ -96,13 +96,13 @@ test( "without room in the browser it all still works" , async ( { owner } ) => 
 			if ( name === "lambda-docs" ) throw new DOMException( "No room" , "QuotaExceededError" );
 			return open.call( this , name , ...more );
 		};
-	} );
+	});
 	const id = newId();
 	const frame = await openTest( owner );
 	await create( frame , id , { n: 1 } );
 	expect( await frame.evaluate( ( id ) => host.docs.addToNumber( "cards" , id , "n" , 1 ).then( ( { value } ) => value ) , id ) ).toBe( 2 );
 	expect( await list( frame ) ).toBeGreaterThan( 0 );
-} );
+});
 
 test( "a number with more digits than JavaScript has stays as it is" , async ( { owner } ) => {
 	const id = newId();
@@ -117,7 +117,7 @@ test( "a number with more digits than JavaScript has stays as it is" , async ( {
 	} , id );
 	expect( JSON.parse( text ).a ).toBe( 2 );
 	expect( text ).toContain( "12345678901234567890.123" );
-} );
+});
 
 // lie changes what the host says from now on, once it is out of the sealed connection.
 const lie = ( page , kind , more = {} ) => page.evaluate( ( [ kind , more ] ) => {
@@ -196,7 +196,7 @@ test( "a host that does not tell the truth is noticed" , async ( { owner } ) => 
 	frame = await openTest( owner );
 	await lie( owner , "whole" , { id , other: before } );
 	expect( await get( frame , id ) ).toBe( "bad_doc" );
-} );
+});
 
 // Each part works on a copy of its own, with a host that is only what the test says.
 test( "an old doc, an old key and a late answer" , async ( { page , fresh } ) => {
@@ -326,7 +326,7 @@ test( "an old doc, an old key and a late answer" , async ( { page , fresh } ) =>
 		copy = await start( copy.id );
 		found.kept = [ copy.position , [ ...copy.docs.values() ].map( ( { item } ) => item.id ).sort() ];
 		return found;
-	} );
+	});
 	expect( found.removed ).toEqual( [ "bad_doc" , "lambda" ] );
 	expect( found.forged ).toBe( "bad_doc" );
 	expect( found.asked ).toBe( 1 );
@@ -336,7 +336,7 @@ test( "an old doc, an old key and a late answer" , async ( { page , fresh } ) =>
 	expect( found.kept ).toEqual( [ "2" , [ "card" , "more" ] ] );
 	expect( found.late ).toBe( "mine" );
 	expect( found.again ).toEqual( [ "1" , true , "bad_doc" , "second" ] );
-} );
+});
 
 test( "each change gives a doc a new key" , async ( { owner } ) => {
 	const id = newId();
@@ -355,7 +355,7 @@ test( "each change gives a doc a new key" , async ( { owner } ) => {
 	expect( await open( before , before ) ).toEqual( { n: 1 } );
 	expect( await open( after , after ) ).toEqual( { n: 2 } );
 	expect( await open( before , after ) ).toBe( "closed" );
-} );
+});
 
 test( "the host does not decide how a doc is shown" , async ( { owner } ) => {
 	const id = newId();
@@ -370,7 +370,7 @@ test( "the host does not decide how a doc is shown" , async ( { owner } ) => {
 		};
 		Docs.copies.clear();
 		return Store.forget();
-	} );
+	});
 	expect( await frame.evaluate( ( id ) => host.docs.get( "cards" , id ).then( ( { mode } ) => mode ) , id ) ).toBe( "end-to-end" );
 	// Names that the host chose are only names.
 	const isClean = await owner.evaluate( async () => {
@@ -381,9 +381,9 @@ test( "the host does not decide how a doc is shown" , async ( { owner } ) => {
 		Object.assign( Docs , { copy: () => real , sync: async () => {} } );
 		try { await Docs.permit( Page.current , lambda , [ { collection , change: true , create: true , ids: null , takes: () => true } ] , Transport.newId() ); } finally { Object.assign( Docs , { copy , sync } ); }
 		return !( "create" in {} ) && !( "change" in {} );
-	} );
+	});
 	expect( isClean ).toBe( true );
-} );
+});
 
 test( "a browser without a copy checks each doc too" , async ( { owner , browser , host } ) => {
 	const id = newId();
@@ -396,8 +396,8 @@ test( "a browser without a copy checks each doc too" , async ( { owner , browser
 			await lie( page , kind , { id } );
 			expect( await list( frame ) , kind ).toBe( "bad_doc" );
 		}
-	} );
-} );
+	});
+});
 
 test( "a host cannot call a collection readable by itself" , async ( { owner } ) => {
 	const frame = await openTest( owner );
@@ -423,7 +423,7 @@ test( "a host cannot call a collection readable by itself" , async ( { owner } )
 		expect( await answer ).toBe( "mode_not_allowed" );
 	}
 	expect( JSON.stringify( calls ) ).not.toContain( "Secret milk" );
-} );
+});
 
 test( "the owner allows the host to read a collection" , async ( { page , browser } ) => {
 	const host = await TestHost.start();
@@ -461,7 +461,7 @@ test( "the owner allows the host to read a collection" , async ( { page , browse
 			frame = await openTest( other , host.address );
 			expect( await add( "c" ) ).toBe( "fine" );
 			await expect( other.locator( "#ask" ) ).toBeHidden();
-		} );
+		});
 
 		// After new keys, a browser that knew the mode signs it again by itself. One that did
 		// not asks, because a removed device can have made it.
@@ -477,14 +477,14 @@ test( "the owner allows the host to read a collection" , async ( { page , browse
 			await other.locator( "#ask-no" ).click();
 			expect( await answer ).toBe( "mode_not_allowed" );
 			expect( await list( frame ) ).toBe( 4 );
-		} );
+		});
 		frame = await openTest( page , host.address );
 		expect( await add( "e" ) ).toBe( "fine" );
 		await expect( page.locator( "#ask" ) ).toBeHidden();
 		expect( await page.evaluate( () => {
 			const { mode } = Page.current.collections.find( ( { name } ) => name === "cards" );
 			return [ mode.number , mode.key_number ];
-		} ) ).toEqual( [ 2 , 2 ] );
+		})).toEqual( [ 2 , 2 ] );
 
 		// A device without the keys gets no docs, and says how to get them.
 		await another( browser , async ( closed ) => {
@@ -496,8 +496,8 @@ test( "the owner allows the host to read a collection" , async ( { page , browse
 			await expect( closed.locator( "#ask" ) ).toBeVisible();
 			await closed.locator( "#ask-yes" ).click();
 			await expect( closed ).toHaveURL( `${host.address}/_host/account` );
-		} );
+		});
 	} finally {
 		await host.stop();
 	}
-} );
+});

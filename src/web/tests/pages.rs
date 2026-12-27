@@ -91,7 +91,7 @@ fn no_https_promise_in_development() {
 	let host = Host::start_with( Setup::Pretended , |settings| {
 		settings.address = "http://localhost:7363".to_owned();
 		settings.https = false;
-	} );
+	});
 	let answer = get( &host , "/" , &[ ( "Host" , "localhost:7363" ) , ( "X-Forwarded-Proto" , "https" ) ] );
 	assert_eq!( answer.status , 200 );
 	assert_eq!( answer.header( "Strict-Transport-Security" ) , "" );
@@ -179,16 +179,16 @@ fn a_visitor_is_believed_only_from_the_tunnel() {
 			let body = with_key( r#"{"verb":"host.describe"}"# , "page-key" );
 			assert_eq!( line.ask( &host , &headers , &body ).code() , "too_many_requests" );
 			assert_eq!( line.ask( &host , &headers[ 1.. ] , &body ).code() , "" );
-		} );
+		});
 		scope.spawn( || {
 			let host = Host::start_with( Setup::Pretended , |settings| {
 				settings.trusted_proxies = vec![ "172.31.27.1".parse().unwrap() ];
-			} );
+			});
 			for number in 0..GENERAL_LIMIT {
 				assert_eq!( one( &host , &format!( "203.0.113.{}" , number % 200 ) ) , 404 );
 			}
 			assert_eq!( one( &host , "203.0.113.9" ) , 429 );
-		} );
+		});
 		// What is not an address, and other headers, count for the tunnel itself.
 		scope.spawn( || {
 			let host = Host::start( Setup::Pretended );
@@ -198,8 +198,8 @@ fn a_visitor_is_believed_only_from_the_tunnel() {
 				get( &host , "/_host/nothing" , &[ ( "X-Forwarded-For" , &other ) ] );
 			}
 			assert_eq!( one( &host , "" ) , 429 );
-		} );
-	} );
+		});
+	});
 }
 
 #[ test ]

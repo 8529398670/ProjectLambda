@@ -63,12 +63,12 @@ impl<R: Read> Opened<R> {
 		let mut tried = keys.iter().enumerate();
 		let found = tried.find_map( |( at , one )| {
 			Some( ( FileOpener::new( &one.opener() , kind , &start ).ok()? , at ) )
-		} );
+		});
 		let Some( ( opener , at ) ) = found else {
 			return Err( io::Error::new(
 				io::ErrorKind::InvalidData ,
 				"the saved keys do not open it" ,
-			) );
+			));
 		};
 		Ok( ( Self::begin( from , opener )? , at ) )
 	}
@@ -83,7 +83,7 @@ impl<R: Read> Opened<R> {
 		let start = read_up_to( &mut from , START_SIZE )?;
 		let opener = FileOpener::new( key , kind , &start ).map_err( |_| {
 			io::Error::new( io::ErrorKind::InvalidData , "this secret.key does not open it" )
-		} )?;
+		})?;
 		Self::begin( from , opener )
 	}
 

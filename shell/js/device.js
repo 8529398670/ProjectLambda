@@ -28,7 +28,7 @@ const Device = {
 		await this.change( ( store ) => {
 			store.put( { ...saved , host , ...knew && { knew , restored: old.restored } , ...!isProved && { unproved: true } , ...isTaken && { taken: true } } , "current" );
 			store.delete( "next" );
-		} );
+		});
 	},
 
 	// keepAt makes keys the ones of this browser at an app's own address. `site` says which
@@ -45,7 +45,7 @@ const Device = {
 				const isSame = old?.list && old.app === site.app && Crypt.base64( old.host ) === Crypt.base64( site.host );
 				store.put( { ...saved , ...site , ...isSame && { list: old.list } , at: Date.now() } , "current" );
 			};
-		} );
+		});
 	},
 
 	// preparePass makes the keys for a session at an app's address, and a pair that the
@@ -98,7 +98,7 @@ const Device = {
 				delete saved.taken;
 				store.put( { ...saved , list: { number , hash } } , "current" );
 			};
-		} );
+		});
 	},
 
 	// allow asks once after the host was put back from a backup, if this browser knew it before.
@@ -112,7 +112,7 @@ const Device = {
 			if ( saved.knew && !await Ask.show( Text.get( "restored.heading" ) , text , Text.get( "restored.yes" ) , Text.get( "restored.no" ) ) ) return false;
 			await this.accept( id );
 			return true;
-		} );
+		});
 	},
 
 	// accept keeps that this person knows of a restore.
@@ -120,7 +120,7 @@ const Device = {
 		await this.change( ( store ) => {
 			const reading = store.get( "current" );
 			reading.onsuccess = () => { if ( reading.result ) store.put( { ...reading.result , restored } , "current" ); };
-		} );
+		});
 	},
 
 	// forgetUnproved is for a browser that closed before it had checked the host.
@@ -153,14 +153,14 @@ const Device = {
 			opening.onupgradeneeded = () => opening.result.createObjectStore( "device" );
 			opening.onsuccess = () => resolve( opening.result );
 			opening.onerror = () => reject( opening.error );
-		} );
+		});
 		try {
 			await new Promise( ( resolve , reject ) => {
 				const change = database.transaction( "device" , "readwrite" );
 				change.oncomplete = resolve;
 				change.onabort = () => reject( change.error );
 				work( change.objectStore( "device" ) );
-			} );
+			});
 		} finally {
 			database.close();
 		}
@@ -177,7 +177,7 @@ const Device = {
 			[ /Firefox|FxiOS/ , "Firefox" ],
 			[ /Chrome|CriOS/ , "Chrome" ],
 			[ /Safari/ , "Safari" ],
-		] );
+		]);
 		let system = find( [
 			[ /iPhone/ , "iPhone" ],
 			[ /iPad/ , "iPad" ],
@@ -186,7 +186,7 @@ const Device = {
 			[ /Windows/ , "Windows" ],
 			[ /CrOS/ , "ChromeOS" ],
 			[ /Linux/ , "Linux" ],
-		] );
+		]);
 		// An iPad says it is a Mac, but no Mac has a touch screen.
 		if ( system === "Mac" && touches > 1 ) system = "iPad";
 		if ( !browser || !system ) return browser ?? system ?? Text.get( "device.unknown" );

@@ -74,7 +74,7 @@ Some parts of an app cannot be one of its pages, because they live inside anothe
 
 ## Live updates and channels
 
-- **Watching**: a page can watch one doc, a query or a whole collection, and gets each change as it happens, so a screen with many docs needs only one watch. It only hears about docs the person can read. The host says which docs changed and nothing of what is in them, and the page’s own read brings the rest, so the same checks hold as for every read.
+- **Watching**: a page can watch one doc, a query or a whole collection, and gets each change as it happens, so a screen with many docs needs only one watch. It only hears about docs the person can read. The host says which docs changed and nothing of what is in them, and the page’s own read brings the rest, so the same checks hold as for every read. When only what a person may do with a doc changes, their page draws again in the same way.
 - **Channels** carry short messages that are not saved, such as who is typing. Each channel belongs to a doc or a group. Whoever can read that doc, or is in that group, can listen. Whoever can write to it can publish. No channel is open to everyone.
 - **On a doc that only lambdas write**, nobody else could publish by that rule. So the lambda says who may, with `can_send`, when it makes or shares the doc: `nobody` (the default), `readers`, or the people and groups it names, who must be able to read the doc. Players of a game can then show each other a card being dragged, or how far they are in a race, several times a second and with no lambda call.
 	- **A message changes nothing.** What counts, such as a move or a result, still goes through the lambda, which checks it. A page treats a message as something to show and never as a fact.

@@ -16,7 +16,7 @@ const Kept = {
 		} , async () => {
 			const kept = await Store.kept( "answers" , name );
 			return kept === null ? null : fit( kept );
-		} );
+		});
 	},
 
 	// orElse does `work` with the host, or else gives what `other` has here.
@@ -65,7 +65,7 @@ const Kept = {
 			const afters = new Map( wanted.map( ( { id , after } ) => [ id , after ] ) );
 			if ( found?.some( ( { id , versions } ) => versions.length < afters.get( id ) ) ) return null;
 			return found?.map( ( item ) => ( { ...item , versions: item.versions.slice( afters.get( item.id ) ) } ) ) ?? null;
-		} );
+		});
 	},
 
 	async each( kind , me , ids ) {

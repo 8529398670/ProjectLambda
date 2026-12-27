@@ -97,7 +97,7 @@ pub( super ) fn line( name: &str , state: State , reason: Option<&str> ) -> Json
 		( "name" , name.into() ) ,
 		( "state" , state.as_str().into() ) ,
 		( "reason" , reason.map( str::to_owned ).into() ) ,
-	] )
+	])
 }
 
 fn before( repo: &str ) -> Vec<u8> {

@@ -118,7 +118,7 @@ impl Roots {
 			unpack_tar( &tar , &part )?;
 			fs::rename( &part , &to )?;
 			size_of( &to )
-		} );
+		});
 		let size = size.await??;
 		lock( &self.sizes ).insert( id.to_owned() , size );
 		Ok( () )
@@ -167,7 +167,7 @@ impl Roots {
 			let code = self.folder.join( id );
 			ensure!( code.exists() , "there is no code {id}" );
 			Ok( code )
-		} );
+		});
 		let ( code , making ) = ( code.transpose()? , Arc::clone( &self.making ) );
 		let ( system , devices ) = ( self.folder.join( name ) , self.folder.join( "devices" ) );
 		let ( tree , has_scratch ) = ( self.folder.join( "run" ).join( &what.id ) , what.scratch > 0 );
@@ -185,7 +185,7 @@ impl Roots {
 			}
 			made.context( "the files of a sandbox" )?;
 			Ok( tree )
-		} )
+		})
 		.await?
 	}
 
@@ -205,7 +205,7 @@ impl Roots {
 				}
 			}
 			remove_made( &tree )
-		} )
+		})
 		.await?
 	}
 }
@@ -266,7 +266,7 @@ fn grow(
 		!OWN.contains( &name )
 			&& name != "etc/hosts"
 			&& ( code.is_none() || !inside.starts_with( "lambda" ) )
-	} )?;
+	})?;
 	if let Some( code ) = code {
 		let to = tree.join( "lambda" );
 		make_folder( &to , 0o755 )?;

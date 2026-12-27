@@ -159,8 +159,8 @@ impl Git {
 				Some( why ) => Err( why ) ,
 				None if says_too_much.load( Ordering::Relaxed ) => Err( Ended::SaysTooMuch ) ,
 				None => Ok( Output { status , stdout , stderr } ) ,
-			} )
-		} )
+			})
+		})
 	}
 
 	fn watch( &self , child: &mut Child , says_too_much: &AtomicBool ) -> Result<Option<Ended>> {

@@ -16,7 +16,7 @@ async function openPieces( owner , html ) {
 			const element = Object.assign( document.createElement( tag ) , values );
 			element.addEventListener( "load" , resolve );
 			document.head.append( element );
-		} );
+		});
 		await Promise.all( [ put( "link" , { rel: "stylesheet" , href: "/_host/lib/pieces.css" } ) , put( "script" , { src: "/_host/lib/pieces.js" } ) ] );
 		const main = document.createElement( "main" );
 		main.innerHTML = html;
@@ -69,8 +69,8 @@ for ( const [ name , { touch , ...viewport } ] of Object.entries( SIZES ) ) {
 			await owner.keyboard.press( "Escape" );
 			await frame.evaluate( () => { document.querySelector( "#panel" ).show(); } );
 			await check( "panel" );
-		} );
-	} );
+		});
+	});
 }
 
 const texts = ( frame , id ) => frame.evaluate( ( id ) => document.getElementById( id ).items.map( ( item ) => item.firstChild.textContent ) , id );
@@ -100,7 +100,7 @@ test( "a dialog keeps the focus, closes with Escape and gives the focus back" , 
 		expect( await answer ).toBe( "none" );
 	}
 	await expect( frame.locator( "#from" ) ).toBeFocused();
-} );
+});
 
 test( "a panel can have an address, and back closes it" , async ( { owner } ) => {
 	const frame = await openPieces( owner , ALL );
@@ -124,7 +124,7 @@ test( "a panel can have an address, and back closes it" , async ( { owner } ) =>
 	await owner.evaluate( () => history.back() );
 	await expect( panel ).toBeHidden();
 	await expect.poll( () => frame.evaluate( () => host.view ) ).not.toBe( "/card/3" );
-} );
+});
 
 test( "tabs work with the arrow keys, and only the open one is in the Tab order" , async ( { owner } ) => {
 	const frame = await openPieces( owner , ALL );
@@ -140,7 +140,7 @@ test( "tabs work with the arrow keys, and only the open one is in the Tab order"
 	await owner.keyboard.press( "End" );
 	await expect( tab( "Two" ) ).toHaveAttribute( "aria-selected" , "true" );
 	expect( await frame.evaluate( () => heard ) ).toEqual( [ 1 , 0 , 1 ] );
-} );
+});
 
 test( "items of a list move with the menu alone, and each move is said" , async ( { owner } ) => {
 	const frame = await openPieces( owner , LISTS );
@@ -187,7 +187,7 @@ test( "items of a list move with the menu alone, and each move is said" , async 
 	// One that is added later has the menu too.
 	await frame.evaluate( () => { document.getElementById( "two" ).append( Object.assign( document.createElement( "div" ) , { textContent: "Late" } ) ); } );
 	await expect( frame.getByRole( "button" , { name: "Move Late" } ) ).toBeVisible();
-} );
+});
 
 test( "items of a list can be dragged with the mouse" , async ( { owner } ) => {
 	const frame = await openPieces( owner , LISTS );
@@ -213,7 +213,7 @@ test( "items of a list can be dragged with the mouse" , async ( { owner } ) => {
 	await owner.mouse.up();
 	expect( await texts( frame , "two" ) ).toEqual( [ "Milk" , "Tea" ] );
 	expect( await frame.locator( ".host-list-picture, .host-list-mark, [data-piece-moving]" ).count() ).toBe( 0 );
-} );
+});
 
 test.describe( "with a finger" , () => {
 	test.use( { hasTouch: true , viewport: { width: 390 , height: 664 } } );
@@ -239,8 +239,8 @@ test.describe( "with a finger" , () => {
 		expect( await texts( frame , "one" ) ).toEqual( [ "Milk" , "Eggs" , "Bread" ] );
 		await drag( 600 );
 		expect( await texts( frame , "one" ) ).toEqual( [ "Eggs" , "Bread" , "Milk" ] );
-	} );
-} );
+	});
+});
 
 test( "a field has its label, its help and its error" , async ( { owner } ) => {
 	const frame = await openPieces( owner , ALL );
@@ -252,7 +252,7 @@ test( "a field has its label, its help and its error" , async ( { owner } ) => {
 	await frame.evaluate( () => { document.querySelector( "host-field" ).error = ""; } );
 	await expect( name ).not.toHaveAttribute( "aria-invalid" );
 	await expect( frame.getByLabel( "Day" ) ).toHaveAccessibleDescription( "This is not a day." );
-} );
+});
 
 test( "a date has a value as in RFC 3339" , async ( { owner } ) => {
 	const frame = await openPieces( owner , `<host-date id="day" aria-label="Day"></host-date><host-date id="both" kind="datetime" value="2026-12-24T08:30:00Z"></host-date><host-date id="time" kind="time" value="09:30"></host-date>` );
@@ -262,7 +262,7 @@ test( "a date has a value as in RFC 3339" , async ( { owner } ) => {
 	expect( await value( "day" ) ).toBe( "2027-01-02" );
 	await frame.locator( "#both input" ).fill( "2027-01-02T12:00" );
 	expect( Date.parse( await value( "both" ) ) ).toBe( await frame.evaluate( () => new Date( 2027 , 0 , 2 , 12 ).getTime() ) );
-} );
+});
 
 test( "a file is attached, stopped, and tried again" , async ( { owner } ) => {
 	const frame = await openPieces( owner , `<host-file collection="cards"></host-file>` );
@@ -273,7 +273,7 @@ test( "a file is attached, stopped, and tried again" , async ( { owner } ) => {
 		place.setAttribute( "doc" , id );
 		window.made = [];
 		place.addEventListener( "done" , ( { detail } ) => made.push( detail.name ) );
-	} );
+	});
 	const choose = ( name , size ) => frame.locator( "host-file input" ).setInputFiles( { name , mimeType: "text/plain" , buffer: Buffer.alloc( size , "a" ) } );
 	await choose( "small.txt" , 10 );
 	await expect.poll( () => frame.evaluate( () => made ) ).toEqual( [ "small.txt" ] );
@@ -287,7 +287,7 @@ test( "a file is attached, stopped, and tried again" , async ( { owner } ) => {
 			if ( verb === "files.send" ) await wait;
 			return ask.call( this , page , verb , ...rest );
 		};
-	} );
+	});
 	await choose( "large.txt" , 9_000_000 );
 	await frame.getByRole( "button" , { name: "Cancel large.txt" } ).click();
 	await owner.evaluate( () => pass() );
@@ -297,12 +297,12 @@ test( "a file is attached, stopped, and tried again" , async ( { owner } ) => {
 		const place = document.querySelector( "host-file" );
 		let tried = 0;
 		place.send = async ( { name } ) => { if ( tried++ === 0 ) throw new Error( "The disk is full." ); return { name }; };
-	} );
+	});
 	await choose( "again.txt" , 10 );
 	await expect( frame.getByText( "The disk is full." ) ).toBeVisible();
 	await frame.getByRole( "button" , { name: "Try again" } ).click();
 	await expect.poll( () => frame.evaluate( () => made ) ).toEqual( [ "small.txt" , "again.txt" ] );
-} );
+});
 
 test( "a message goes away by itself, but not from under the pointer" , async ( { owner } ) => {
 	const frame = await openPieces( owner , ALL );
@@ -312,7 +312,7 @@ test( "a message goes away by itself, but not from under the pointer" , async ( 
 		window.undone = 0;
 		window.say = () => document.querySelector( "host-message" ).show( "Deleted." , { button: "Undo" , run: () => { undone++; } } );
 		say();
-	} );
+	});
 	const box = frame.locator( ".host-message" );
 	await expect( box ).toBeVisible();
 	await expect( owner.locator( "#announced" ) ).toHaveText( "Deleted." );
@@ -330,7 +330,7 @@ test( "a message goes away by itself, but not from under the pointer" , async ( 
 	await frame.evaluate( () => { document.querySelector( "#dialog" ).show(); say(); } );
 	await frame.getByRole( "button" , { name: "Undo" } ).click();
 	expect( await frame.evaluate( () => undone ) ).toBe( 2 );
-} );
+});
 
 test( "a state stands in for what is not there" , async ( { owner } ) => {
 	const frame = await openPieces( owner , `<host-state><p>Content</p><p data-state="empty">No cards yet.</p></host-state>` );
@@ -345,11 +345,11 @@ test( "a state stands in for what is not there" , async ( { owner } ) => {
 		const place = document.querySelector( "host-state" );
 		place.addEventListener( "retry" , () => { place.state = ""; } );
 		place.fail( new Error( "No connection." ) );
-	} );
+	});
 	expect( await seen() ).toEqual( [ "No connection." , "Try again" ] );
 	await frame.getByRole( "button" , { name: "Try again" } ).click();
 	expect( await seen() ).toEqual( [ "Content" ] );
-} );
+});
 
 // The main tasks, with the keyboard alone.
 
@@ -413,7 +413,7 @@ test.describe( "with the keyboard alone" , () => {
 		await expect( other.locator( "#screen-removed" ) ).toBeVisible();
 		await context.close();
 		await second.close();
-	} );
+	});
 
 	test( "adding an app" , async ( { owner } ) => {
 		const body = owner.locator( "#manage-body" );
@@ -431,7 +431,7 @@ test.describe( "with the keyboard alone" , () => {
 		await owner.keyboard.type( "name: By keys\nslug: by-keys\npages: {/: test/pages/start}\ninstances: [home]\n" );
 		await pressOn( owner , body.getByRole( "button" , { name: "Save" , exact: true } ) );
 		await expect( body.locator( "button.shell-row" , { hasText: "By keys" } ) ).toBeVisible();
-	} );
+	});
 
 	test( "going back to an older release" , async ( { browser } ) => {
 		const folder = await mkdtemp( path.join( tmpdir() , "repo-" ) );
@@ -459,5 +459,5 @@ test.describe( "with the keyboard alone" , () => {
 			await host.stop();
 			await rm( folder , { recursive: true } );
 		}
-	} );
-} );
+	});
+});

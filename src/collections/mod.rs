@@ -253,7 +253,7 @@ impl SavedMode {
 			( "key_number" , self.key_number.into() ) ,
 			( "signature" , self.signature.as_str().into() ) ,
 			( "proof" , self.proof.as_str().into() ) ,
-		] )
+		])
 	}
 }
 
@@ -347,7 +347,7 @@ impl Collections {
 			if record.name != name {
 				database.update( |tx| {
 					tx.put( COLLECTIONS , &place , &Record { name: name.clone() , ..record } )
-				} )?;
+				})?;
 			}
 			match all.entry( name ) {
 				Entry::Occupied( other ) => bail!(
@@ -440,7 +440,7 @@ impl Collections {
 			let made = Arc::new( Collection::new( id , settings ) );
 			all.insert( name.clone() , Arc::clone( &made ) );
 			Ok( made )
-		} );
+		});
 		if made.is_err() {
 			let mut all = self.all.write().expect( "nothing panics with this lock" );
 			all.retain( |_ , one| one.id != id );
@@ -515,7 +515,7 @@ impl Collections {
 			let new = Arc::new( Collection::new( old.id , settings ) );
 			all.insert( name , Arc::clone( &new ) );
 			Ok( Ok( new ) )
-		} )
+		})
 	}
 
 	/// Puts one out of reach, with all that is in it. It can come back.
@@ -534,7 +534,7 @@ impl Collections {
 			// Whoever waits to write there finds that it is gone.
 			self.all.write().expect( "nothing panics with this lock" ).remove( &old.name );
 			Ok( () )
-		} );
+		});
 		if done.is_err() {
 			let text = self.text( old.id )?;
 			let mut all = self.all.write().expect( "nothing panics with this lock" );
@@ -581,7 +581,7 @@ impl Collections {
 			let back = Arc::new( Collection::new( id , settings ) );
 			all.insert( name , Arc::clone( &back ) );
 			Ok( Ok( back ) )
-		} )
+		})
 	}
 
 	/// Deletes a removed one for good, with everything that `work` deletes in the same
@@ -600,7 +600,7 @@ impl Collections {
 			let done = work( tx )?;
 			tx.delete( COLLECTIONS , id.as_bytes() )?;
 			Ok( done )
-		} )?;
+		})?;
 		if let Err( error ) = fs::remove_dir_all( self.folder.join( id.to_string() ) ) {
 			log!( "[error] the folder of a collection that is gone is still there: {error}" );
 		}
@@ -687,7 +687,7 @@ mod tests {
 					);
 				}
 				Ok( () )
-			} )
+			})
 			.unwrap();
 		assert_eq!( state( &boards ) , State::default() );
 		let kept = state( &cards );
@@ -742,7 +742,7 @@ mod tests {
 			let add = || collections.add( &text( "cards" ) , &database ).is_ok();
 			let threads: Vec<_> = ( 0..8 ).map( |_| scope.spawn( add ) ).collect();
 			threads.into_iter().map( |one| one.join().unwrap() ).filter( |ok| *ok ).count()
-		} );
+		});
 		assert_eq!( made , 1 );
 	}
 }

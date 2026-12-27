@@ -77,13 +77,13 @@ impl Manage {
 				( "check_every" , repo.check_every.as_secs().into() ) ,
 				( "hook" , hook.into() ) ,
 				( "problem" , problems.get( &repo.name ).cloned().flatten().into() ) ,
-			] )
-		} );
+			])
+		});
 		let is_replaced = write::is_replaced( &self.engine.host().config_file );
 		Ok( Json::object( [
 			( "items" , Json::List( repos.collect() ) ) ,
 			( "is_replaced" , is_replaced.into() ) ,
-		] ) )
+		]))
 	}
 
 	pub( super ) fn add_repo( &self , _: &Call , input: &Input ) -> Result<Json> {

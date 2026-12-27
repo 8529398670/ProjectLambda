@@ -31,14 +31,14 @@ async function enter( device , page , host ) {
 const numbersOf = ( page ) => page.evaluate( async () => {
 	const { accounts } = await Owner.read();
 	return [ Owner.version.list.key_number , accounts.map( ( { number } ) => number ) ];
-} );
+});
 
 // opensAccounts says whether every account's key opens with the secret of this browser.
 const opensAccounts = ( page ) => page.evaluate( async () => {
 	const { accounts } = await Owner.read();
 	const key = Crypt.subkey( Owner.secret , "owner.accounts" );
 	return accounts.every( ( { id , number , key: sealed } ) => Crypt.open( key , "account.key" , [ id , number ] , Crypt.fromBase64( sealed ) ).length === 32 );
-} );
+});
 
 test( "a removed device is out, and nothing it has opens the new secret" , async ( { page , browser , fresh } ) => {
 	const key = await setUp( page , fresh );
@@ -61,7 +61,7 @@ test( "a removed device is out, and nothing it has opens the new secret" , async
 			const isOwn = await Owner.own();
 			const own = list.holders.filter( isOwn );
 			return [ own.length , isOwn( { ...own[ 0 ] , box: "A".repeat( 22 ) } ) , isOwn( { ...own[ 0 ] , sign: "A".repeat( 43 ) } ) ];
-		} ) ).toEqual( [ 1 , false , false ] );
+		})).toEqual( [ 1 , false , false ] );
 		const renewed = await isOpen( page );
 		expect( renewed ).not.toBe( secret );
 		expect( await holdersOf( page ) ).toEqual( [ "device" , "recovery" ] );
@@ -85,7 +85,7 @@ test( "a removed device is out, and nothing it has opens the new secret" , async
 		expect( await device.evaluate( () => Transport.send( "owner.read" ).catch( ( { code } ) => code ) ) ).toBe( "not_signed_in" );
 		await device.reload();
 		await expect( device.locator( "#screen-signed-out" ) ).toBeVisible();
-	} );
+	});
 	// Whoever stays gets in as before.
 	const renewed = await isOpen( page );
 	await page.reload();
@@ -94,8 +94,8 @@ test( "a removed device is out, and nothing it has opens the new secret" , async
 		await typeKey( device , fresh.address , key );
 		await device.locator( "#home-empty" ).waitFor();
 		expect( await isOpen( device ) ).toBe( renewed );
-	} );
-} );
+	});
+});
 
 test( "a device goes off the list even if the host says nothing of it" , async ( { page , browser , fresh } ) => {
 	await setUp( page , fresh );
@@ -112,7 +112,7 @@ test( "a device goes off the list even if the host says nothing of it" , async (
 				if ( verb === "devices.list" && window.hides ) result.devices = result.devices.filter( ( { is_this } ) => is_this );
 				return result;
 			};
-		} ) );
+		}));
 		await openAccount( page , fresh );
 		await isOpen( page );
 		expect( await holdersOf( page ) ).toEqual( [ "device" , "device" , "recovery" ] );
@@ -128,7 +128,7 @@ test( "a device goes off the list even if the host says nothing of it" , async (
 			Transport.send = send;
 			const own = Crypt.base64( ( await Device.read() ).sign );
 			return Devices.shown.map( ( { id , name , is_this } ) => [ name === "Wrong" , is_this === ( Owner.version.list.holders.find( ( holder ) => holder.id === id ).sign === own ) ] );
-		} );
+		});
 		expect( shown ).toEqual( [ [ false , true ] , [ false , true ] ] );
 		// It is in the list, and its row still works.
 		await page.evaluate( () => { window.hides = true; return Devices.show(); } );
@@ -138,8 +138,8 @@ test( "a device goes off the list even if the host says nothing of it" , async (
 		await expect( page.locator( "#devices-list li" ) ).toHaveCount( 2 );
 		expect( await holdersOf( page ) ).toEqual( [ "device" , "recovery" ] );
 		expect( ( await numbersOf( page ) )[ 0 ] ).toBe( 2 );
-	} );
-} );
+	});
+});
 
 test( "the page of a removed device closes at its next call" , async ( { page , browser } ) => {
 	// Its own host, because the owner's keys change too.
@@ -162,7 +162,7 @@ test( "the page of a removed device closes at its next call" , async ( { page , 
 		await context.close();
 		await host.stop();
 	}
-} );
+});
 
 test( "a device that opens no docs can end another, and the next start makes new keys" , async ( { page , browser , fresh } ) => {
 	await setUp( page , fresh );
@@ -178,10 +178,10 @@ test( "a device that opens no docs can end another, and the next start makes new
 			// The one used last comes first.
 			await press( rowOf( closed , "Last used" ).first().getByRole( "button" ) );
 			await expect( closed.locator( "#devices-list li" ) ).toHaveCount( 2 );
-		} );
+		});
 		await lost.reload();
 		await expect( lost.locator( "#screen-removed" ) ).toBeVisible();
-	} );
+	});
 	// Two tabs start at the same moment, and one of them makes the keys.
 	expect( await isOpen( page ) ).toBe( secret );
 	const tab = await page.context().newPage();
@@ -190,10 +190,10 @@ test( "a device that opens no docs can end another, and the next start makes new
 		const both = [ await isOpen( page ) , await isOpen( tab ) ];
 		expect( both[ 0 ] ).toBe( both[ 1 ] );
 		expect( both[ 0 ] ).not.toBe( secret );
-	} ).toPass();
+	}).toPass();
 	expect( await numbersOf( page ) ).toEqual( [ 2 , [ 1 , 2 ] ] );
 	expect( await holdersOf( page ) ).toEqual( [ "device" , "recovery" ] );
-} );
+});
 
 test( "a start at an app makes the new keys too" , async ( { page , browser } ) => {
 	const host = await TestHost.start();
@@ -207,14 +207,14 @@ test( "a start at an app makes the new keys too" , async ( { page , browser } ) 
 			await isOpen( device );
 			// It ends, and nobody makes new keys for now.
 			await device.evaluate( () => Transport.send( "session.sign_out" ) );
-		} );
+		});
 		await page.goto( `${host.address}/test` );
 		await frameOf( page );
 		await expect.poll( () => page.evaluate( () => Owner.version?.list.key_number ) ).toBe( 2 );
 	} finally {
 		await host.stop();
 	}
-} );
+});
 
 test( "a device follows a new secret that another one made" , async ( { page , browser , fresh } ) => {
 	await fakePasskey( page );
@@ -232,7 +232,7 @@ test( "a device follows a new secret that another one made" , async ( { page , b
 		const link = await page.evaluate( async () => {
 			await Account.makeLink( document.getElementById( "device-button" ) );
 			return document.getElementById( "device-link" ).value;
-		} );
+		});
 		expect( await isOpen( page ) ).toBe( renewed );
 		// It counts after a new start too, whatever the host says then.
 		expect( await page.evaluate( async () => ( await Device.read() ).list.number === Owner.version.number ) ).toBe( true );
@@ -241,8 +241,8 @@ test( "a device follows a new secret that another one made" , async ( { page , b
 			await third.locator( "#sign-in-button" ).click();
 			await third.locator( "#home-empty" ).waitFor();
 			expect( await isOpen( third ) ).toBe( renewed );
-		} );
-	} );
+		});
+	});
 	await another( browser , async ( device ) => {
 		await fakePasskey( device );
 		await device.goto( fresh.address );
@@ -250,8 +250,8 @@ test( "a device follows a new secret that another one made" , async ( { page , b
 		await expect( device.locator( "#problem" ) ).toContainText( "does not know" );
 		await typeKey( device , fresh.address , key );
 		await device.locator( "#home-empty" ).waitFor();
-	} );
-} );
+	});
+});
 
 test( "a new recovery key ends the old one, and a passkey stays" , async ( { page , browser , fresh } ) => {
 	await fakePasskey( page );
@@ -281,14 +281,14 @@ test( "a new recovery key ends the old one, and a passkey stays" , async ( { pag
 		await typeKey( device , fresh.address , key );
 		await device.locator( "#home-empty" ).waitFor();
 		expect( await isOpen( device ) ).toBe( renewed );
-	} );
+	});
 	await another( browser , async ( device ) => {
 		await fakePasskey( device );
 		await device.goto( fresh.address );
 		await device.locator( "#sign-in-passkey" ).click();
 		expect( await isOpen( device ) ).toBe( renewed );
-	} );
-} );
+	});
+});
 
 test( "new keys that break off leave the old state or the new one" , async ( { page , browser , fresh } ) => {
 	const old = await setUp( page , fresh );
@@ -309,7 +309,7 @@ test( "new keys that break off leave the old state or the new one" , async ( { p
 		await typeKey( device , fresh.address , old );
 		await device.locator( "#home-empty" ).waitFor();
 		expect( await isOpen( device ) ).toBe( secret );
-	} );
+	});
 
 	// It arrives, and only the answer is lost.
 	await page.evaluate( () => {
@@ -320,7 +320,7 @@ test( "new keys that break off leave the old state or the new one" , async ( { p
 			Transport.send = send;
 			throw new HostError( 0 , { code: "offline" , message: "Lost." , source: "browser" } );
 		};
-	} );
+	});
 	await save.click();
 	await expect( page.locator( "#problem" ) ).toBeVisible();
 	await expect( save ).toBeEnabled();
@@ -337,8 +337,8 @@ test( "new keys that break off leave the old state or the new one" , async ( { p
 		await typeKey( device , fresh.address , key );
 		await device.locator( "#home-empty" ).waitFor();
 		expect( await isOpen( device ) ).toBe( renewed );
-	} );
-} );
+	});
+});
 
 test( "signing out leaves nothing in the browser and needs no new keys" , async ( { page , browser , fresh } ) => {
 	await setUp( page , fresh );
@@ -347,7 +347,7 @@ test( "signing out leaves nothing in the browser and needs no new keys" , async 
 		let count;
 		await Device.change( ( store ) => { count = store.count(); } );
 		return [ count.result , localStorage.length , sessionStorage.length ];
-	} );
+	});
 	for ( const isLost of [ false , true ] ) {
 		await another( browser , async ( device ) => {
 			await enter( device , page , fresh );
@@ -357,7 +357,7 @@ test( "signing out leaves nothing in the browser and needs no new keys" , async 
 			await device.locator( "#sign-out-button" ).click();
 			await expect( device.locator( "#screen-signed-out" ) ).toBeVisible();
 			expect( await left( device ) ).toEqual( [ 0 , 0 , 0 ] );
-		} );
+		});
 		await page.reload();
 		await isOpen( page );
 		// New keys are made right after the start.
@@ -365,4 +365,4 @@ test( "signing out leaves nothing in the browser and needs no new keys" , async 
 		expect( await isOpen( page ) === secret ).toBe( !isLost );
 		expect( await holdersOf( page ) ).toEqual( [ "device" , "recovery" ] );
 	}
-} );
+});

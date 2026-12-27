@@ -125,13 +125,13 @@ impl Shell {
 			body: &body ,
 			files_keys ,
 			id ,
-		} ) );
+		}));
 		let text = |raw: &[ u8 ]| URL_SAFE_NO_PAD.encode( raw );
 		let mut input = json!( {
 			"collection": collection , "id": id , "uuid": doc.to_string() , "revision": revision ,
 			"deleted": deleted , "key": text( &key ) , "key_number": key_number , "body": text( &body ) ,
 			"signature": text( &signature ) ,
-		} );
+		});
 		let note = vec![ 7; 1 + BODY_GROWS ];
 		let signature = signer.sign( &Statement::doc_undo( &DocNote {
 			instance: self.host.instance.id ,
@@ -142,7 +142,7 @@ impl Shell {
 			action ,
 			key_number ,
 			note: &note ,
-		} ) );
+		}));
 		( input[ "note" ] , input[ "note_signature" ] ) = ( text( &note ).into() , text( &signature ).into() );
 		if !files_keys.is_empty() {
 			input[ "files_keys" ] = text( files_keys ).into();
@@ -159,7 +159,7 @@ impl Shell {
 	fn batch( &self , caller: &str , action: Uuid , changes: &Value ) -> Result<Value , Failure> {
 		let body = json!( {
 			"verb": "docs.batch" , "action_id": action.to_string() , "input": { "changes": changes } ,
-		} );
+		});
 		let sent = Sent {
 			body: body.to_string().into_bytes() ,
 			bearer: Some( caller.to_owned() ) ,
@@ -199,7 +199,7 @@ fn the_life_of_a_sealed_doc() {
 			"action": first.action.to_string() , "key": first.input[ "key" ] , "key_number": 2 ,
 			"body": first.input[ "body" ] , "signature": first.input[ "signature" ] ,
 		} ,
-	} );
+	});
 	assert_eq!( got , want );
 	let listed = shell.host.send( "docs.list" , &json!( { "collection": "cards" } ) ).unwrap();
 	assert_eq!( listed , json!( { "items": [ want ] , "next": "" } ) );
@@ -443,7 +443,7 @@ fn a_signed_mode() {
 			"collection": "boards" , "mode": said , "number": number , "key_number": 2 ,
 			"signature": URL_SAFE_NO_PAD.encode( key.sign( &statement ) ) ,
 			"proof": URL_SAFE_NO_PAD.encode( [ 7; 32 ] ) ,
-		} );
+		});
 		code( shell.host.send( "collections.sign_mode" , &input ) )
 	};
 	let readable = SignedMode::HostReadable;
@@ -456,7 +456,7 @@ fn a_signed_mode() {
 		"collection": "boards" , "mode": "host-readable" , "number": 2 , "key_number": 2 ,
 		"signature": URL_SAFE_NO_PAD.encode( shell.key.sign( &statement ) ) ,
 		"proof": URL_SAFE_NO_PAD.encode( [ 7; 33 ] ) ,
-	} );
+	});
 	assert_eq!( code( shell.host.send( "collections.sign_mode" , &input ) ) , "bad_input" );
 	assert_eq!( sign( &shell.key , 1 , readable , "host-readable" ) , "changed" );
 	assert_eq!( sign( &shell.key , 2 , SignedMode::EndToEnd , "end-to-end" ) , "" );

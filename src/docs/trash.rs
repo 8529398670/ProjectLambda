@@ -112,7 +112,7 @@ impl Docs {
 			if one.kind == early::Kind::Collection {
 				let is_there = instance.database.view( |tx| {
 					Ok( !tx.places( COLLECTIONS , one.id.as_bytes() , None , 1 )?.is_empty() )
-				} )?;
+				})?;
 				if is_there {
 					self.purge_collection( instance , one.id , one.at )?;
 					count += 1;
@@ -130,7 +130,7 @@ impl Docs {
 					writer.tx.put( GONE_EARLY , one.id.as_bytes() , &early )?;
 				}
 				Ok( count )
-			} )?;
+			})?;
 		}
 		Ok( count )
 	}
@@ -180,7 +180,7 @@ impl Docs {
 						}
 						_ => None ,
 					}
-				} )?;
+				})?;
 			}
 		}
 		self.people.sorted()
@@ -197,7 +197,7 @@ impl Docs {
 		loop {
 			let found = instance.database.view( |tx| {
 				tx.list::<Meta>( DOC_META , collection.id.as_bytes() , after.as_deref() , AT_ONCE )
-			} )?;
+			})?;
 			let Some( ( last , _ ) ) = found.last() else { return Ok( () ) };
 			after = Some( last.clone() );
 			if found.iter().all( |( _ , meta )| moves( meta ).is_none() ) {
@@ -217,7 +217,7 @@ impl Docs {
 					}
 				}
 				Ok( () )
-			} )?;
+			})?;
 		}
 	}
 }
@@ -496,7 +496,7 @@ impl Docs {
 					return trash_page( items , None , &prefix , closed , &permits , tx );
 				}
 			}
-		} )
+		})
 	}
 
 	/// Deletes docs of the trash for good, one or all of a collection.
@@ -513,7 +513,7 @@ impl Docs {
 				}
 				writer.purge( &collection , doc , &meta )?;
 				Ok( Json::object( [ ( "purged" , 1_u64.into() ) ] ) )
-			} );
+			});
 		}
 		if input.value( "id" ).is_some() {
 			return Err( Failure::bad_input( "id" , "Send either id or all." ).into() );
@@ -531,14 +531,14 @@ impl Docs {
 						return Ok( Json::object( [
 							( "purged" , purged.into() ) ,
 							( "more" , true.into() ) ,
-						] ) );
+						]));
 					}
 					writer.purge( &collection , doc , &meta )?;
 					purged += 1;
 				}
 			}
 			Ok( Json::object( [ ( "purged" , purged.into() ) ] ) )
-		} )
+		})
 	}
 
 	/// Deletes the docs whose time is over, and for good those that were in the trash for long
@@ -571,7 +571,7 @@ impl Docs {
 			loop {
 				let found = instance.database.view( |tx| {
 					tx.list::<Meta>( DOC_META , id.as_bytes() , after.as_deref() , AT_ONCE )
-				} )?;
+				})?;
 				let Some( ( last , _ ) ) = found.last() else { break };
 				after = Some( last.clone() );
 				let over = found.iter().filter( |( _ , meta )| is_over( meta ) );
@@ -611,7 +611,7 @@ impl Docs {
 					}
 				}
 				Ok( () )
-			} )?;
+			})?;
 		}
 		Ok( () )
 	}
@@ -636,7 +636,7 @@ impl Docs {
 					writer.purge( collection , *doc , &meta )?;
 				}
 				Ok( docs.len() )
-			} )?;
+			})?;
 			if count < AT_ONCE {
 				return Ok( () );
 			}
@@ -663,7 +663,7 @@ impl Docs {
 			self.remove_copies( instance , collection , |times , is_gone| {
 				let last = times.len() - usize::from( is_gone );
 				( 0..last ).filter( |index| times[ *index ] <= end ).collect()
-			} )?;
+			})?;
 		}
 		Ok( () )
 	}

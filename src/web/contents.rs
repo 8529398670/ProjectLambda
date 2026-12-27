@@ -74,7 +74,7 @@ pub fn asked(
 			let message = "The header Host-File must have a JSON object in Base64url.";
 			Err( Failure::bad_request( message ) )
 		}
-	} )
+	})
 }
 
 /// Sends what the reader in an answer opens.
@@ -215,14 +215,14 @@ pub async fn take( mut envelope: Envelope , mut body: Incoming ) -> Response {
 	let work = tokio::spawn( async move {
 		let written = write( writer , &mut body ).await;
 		( written , body )
-	} );
+	});
 	let ( outcome , mut body ) = match work.await {
 		Ok( ( Ok( done ) , body ) ) => ( Ok( done ) , body ) ,
 		Ok( ( Err( error ) , body ) ) => {
 			let failure = error.downcast().unwrap_or_else( |error| {
 				log!( "[error] {request_id} {error:#}" );
 				Failure::host_failed()
-			} );
+			});
 			( Err( failure ) , body )
 		}
 		Err( error ) => {
@@ -250,7 +250,7 @@ async fn write( mut writer: Box<FileWriter> , body: &mut Incoming ) -> Result<Js
 		return spawn_blocking( move || {
 			drop( writer );
 			Err( Failure::no_room().into() )
-		} )
+		})
 		.await?;
 	};
 	let mut waiting = Vec::new();

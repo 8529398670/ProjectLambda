@@ -61,7 +61,7 @@ impl Page {
 		let repo = repo();
 		let host = finish( Host::start_from( Setup::WithLambdas , repo.path() , |settings| {
 			settings.note_size = 1000;
-		} ) );
+		}));
 		let id = *host.people.instance_names().values().next().unwrap();
 		let instance = host.people.instance( id ).unwrap();
 		let text = "name: a\nnew_docs: {encryption: host-readable}\n";
@@ -163,12 +163,12 @@ fn from_start_to_end() {
 		{ "verb": "run.save" , "input": { "note": { "at": 3 } } } ,
 		{ "verb": "logs.write" , "input": { "level": "info" , "message": "written" } } ,
 		{ "verb": "run.cancelled" } ,
-	] );
+	]);
 	let input = json!( {
 		"lambda": "lambdas/work" ,
 		"input": { "steps": steps } ,
 		"about": [ { "collection": "a" , "id": "one" } , { "collection": "a" , "id": "one" } ] ,
-	} );
+	});
 	let id = page.send( "lambdas.start" , &input )[ "job" ].as_str().unwrap().to_owned();
 	let done = page.wait( &id , &[ "finished" , "failed" ] );
 	assert_eq!(
@@ -329,7 +329,7 @@ fn a_job_goes_on_after_a_stop() {
 	let page = Page::open();
 	let steps = json!( [
 		{ "verb": "run.save" , "input": { "note": "far" } } , progress( 0.1 ) , { "until_cancelled": true } ,
-	] );
+	]);
 	let input = json!( { "lambda": "lambdas/work" , "input": { "steps": steps } } );
 	let request = json!( { "verb": "lambdas.start" , "input": input , "idempotency_key": "one" } );
 	let id = page.send_with( &page.key , &request )[ "job" ].as_str().unwrap().to_owned();
@@ -339,7 +339,7 @@ fn a_job_goes_on_after_a_stop() {
 	// It was told of the stop, so it did not end for good.
 	let page = page.restart( |job| {
 		assert_eq!( ( &job[ "state" ] , &job[ "crashes" ] ) , ( &json!( "waiting" ) , &json!( 0 ) ) );
-	} );
+	});
 	page.wait_for_progress( &id );
 	assert_eq!( page.status( &id )[ "try" ] , 2 );
 	let again = page.send_with( &page.key , &request );
@@ -364,7 +364,7 @@ fn a_job_goes_on_after_a_stop() {
 			job[ "state" ] = "running".into();
 			job[ "crashes" ] = 1.into();
 		}
-	} );
+	});
 	page.wait_for_progress( &one );
 	assert_eq!( page.status( &one )[ "state" ] , "running" );
 	let page = page.restart( |job| {
@@ -372,7 +372,7 @@ fn a_job_goes_on_after_a_stop() {
 			assert_eq!( job[ "crashes" ] , 2 );
 			job[ "state" ] = "running".into();
 		}
-	} );
+	});
 	for id in [ one , two ] {
 		assert_eq!( page.wait( &id , &[ "failed" ] )[ "code" ] , "host_restarted" );
 		assert_eq!( code( &page.of_job( "lambdas.result" , &id ) ) , "host_restarted" );
@@ -419,7 +419,7 @@ fn wrong_input_and_limits() {
 		{ "verb": "run.send" , "input": {} } ,
 		{ "verb": "run.send" , "input": { "chunk": "x".repeat( 64 * 1024 ) } } ,
 		{ "verb": "lambdas.follow" , "input": { "id": "x" } } ,
-	] );
+	]);
 	let id = page.start( "lambdas/work" , &steps );
 	page.wait( &id , &[ "finished" ] );
 	let result = page.of_job( "lambdas.result" , &id );

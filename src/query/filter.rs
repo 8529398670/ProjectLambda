@@ -182,7 +182,7 @@ impl Search {
 		if fields.is_empty() {
 			return Err( wrong(
 				"The collection has no indexes.text, so say which fields to search." ,
-			) );
+			));
 		}
 		// One that is there twice would only cost more.
 		let mut seen = BTreeSet::new();

@@ -310,5 +310,5 @@ pub( crate ) fn end_all( database: &Database , at: Timestamp ) -> Result<()> {
 			}
 		}
 		Ok( () )
-	} )
+	})
 }

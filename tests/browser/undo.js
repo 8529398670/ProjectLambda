@@ -74,8 +74,8 @@ export function testUndo( { isReadable } ) {
 			for ( const state of states.slice( 1 ) ) await go( "redo" , state );
 			expect( await page.evaluate( () => Undo.press( "redo" ) ) ).toBe( false );
 			await expect( said( page ) ).toContainText( "There is nothing to redo" );
-		} );
-	} );
+		});
+	});
 
 	test( "a clash in one of three docs" , async ( { owner } ) => {
 		const frame = await openTest( owner );
@@ -103,7 +103,7 @@ export function testUndo( { isReadable } ) {
 		// The next change has nothing to do with that, and what the page says of it is seen.
 		await use( await frameOf( owner ) , "docs" , "create" , "cards" , { title: "New" } , { id: newId() } );
 		await expect( said( owner ) ).toBeHidden( { timeout: 1000 } );
-	} );
+	});
 
 	test( "files are taken back too" , async ( { owner } ) => {
 		const frame = await openTest( owner );
@@ -123,7 +123,7 @@ export function testUndo( { isReadable } ) {
 			expect( await names() ).toEqual( one );
 		}
 		expect( ( await getFile( await frameOf( owner ) , file.id ) ).text ).toBe( "Kept" );
-	} );
+	});
 
 	test( "the page is loaded again where it was, unless it listens" , async ( { owner } ) => {
 		let frame = await openTest( owner );
@@ -135,7 +135,7 @@ export function testUndo( { isReadable } ) {
 		await frame.evaluate( () => {
 			window.isOld = true;
 			window.heard = null;
-		} );
+		});
 		await press( owner );
 		await expect( said( owner ) ).toContainText( "Undone: Bread" );
 		await expect( owner ).toHaveURL( "/test/lists/7" );
@@ -147,12 +147,12 @@ export function testUndo( { isReadable } ) {
 		await frame.evaluate( () => {
 			window.isOld = true;
 			host.onChange( ( docs ) => { window.heard = docs; } );
-		} );
+		});
 		await said( owner ).getByRole( "button" , { name: "Redo" } ).click();
 		await expect.poll( () => frame.evaluate( () => window.heard ) ).toEqual( [ { collection: "cards" , id , deleted: false } ] );
 		expect( await frame.evaluate( () => window.isOld ) ).toBe( true );
 		expect( ( await use( frame , "docs" , "get" , "cards" , id ) ).data ).toEqual( { title: "Bread" } );
-	} );
+	});
 
 	test( "where the page is scrolled to and the focus stay" , async ( { owner } ) => {
 		let frame = await openTest( owner );
@@ -184,10 +184,10 @@ export function testUndo( { isReadable } ) {
 		await frame.evaluate( () => {
 			dispatchEvent( new WheelEvent( "wheel" ) );
 			scrollTo( { top: 100 , behavior: "instant" } );
-		} );
+		});
 		await owner.waitForTimeout( 200 );
 		expect( await frame.evaluate( () => scrollY ) ).toBe( 100 );
-	} );
+	});
 
 	test( "quick changes of one field are one step, and steps on the screen have their place" , async ( { owner } ) => {
 		const frame = await openTest( owner );
@@ -215,7 +215,7 @@ export function testUndo( { isReadable } ) {
 			expect( await now() ).toEqual( one );
 		}
 		expect( await frame.evaluate( async () => [ await host.canUndo( "docs.delete" ) , await host.canUndo( "docs.purge" ) ] ) ).toEqual( [ true , false ] );
-	} );
+	});
 
 	test( "the keys, in a field and outside of one" , async ( { owner } ) => {
 		const frame = await openTest( owner );
@@ -224,7 +224,7 @@ export function testUndo( { isReadable } ) {
 		await frame.evaluate( () => {
 			host.onChange( () => {} );
 			document.body.insertAdjacentHTML( "beforeend" , "<input id=field><button id=other>x</button>" );
-		} );
+		});
 		await frame.locator( "#field" ).focus();
 		await owner.keyboard.type( "abc" );
 		await owner.keyboard.press( "ControlOrMeta+z" );
@@ -235,7 +235,7 @@ export function testUndo( { isReadable } ) {
 		await expect.poll( () => ask( owner , "docs.get" , { collection: "cards" , id } ) ).toBe( "not_found" );
 		await owner.keyboard.press( "ControlOrMeta+Shift+z" );
 		await expect.poll( () => ask( owner , "docs.get" , { collection: "cards" , id } ) ).toMatchObject( { data: { title: "Milk" } } );
-	} );
+	});
 
 	test( "what the host hears of it" , async ( { owner } ) => {
 		const frame = await openTest( owner );
@@ -248,5 +248,5 @@ export function testUndo( { isReadable } ) {
 		await press( owner , "redo" );
 		expect( calls.some( ( { verb } ) => verb.startsWith( "actions." ) ) ).toBe( true );
 		expect( JSON.stringify( calls ).includes( "Marked" ) ).toBe( isReadable );
-	} );
+	});
 }

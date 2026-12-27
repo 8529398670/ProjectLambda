@@ -325,7 +325,7 @@ fn give_owner_key( host: &Host ) {
 	let save = |tx: &crate::store::WriteTx| {
 		( 0..3_u64 ).try_for_each( |number| {
 			tx.put( crate::store::OWNER_RECOVERY , &number.to_be_bytes() , &version )
-		} )
+		})
 	};
 	host.people.database().update( save ).unwrap();
 }
@@ -342,7 +342,7 @@ fn input_about_people( host: &Host , instance: Uuid , owner: &Someone , verb: &s
 		"instance": instance.to_string() , "account": account.to_string() , "app": app.to_string() ,
 		"role": "viewer" , "limits": {} , "days": 3 , "ends": "2999-01-01" , "trash": true ,
 		"id": Uuid::random().to_string() ,
-	} );
+	});
 	if verb == "exports.code" {
 		input[ "app" ] = "test".into();
 	}

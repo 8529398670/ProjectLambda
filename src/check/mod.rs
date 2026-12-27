@@ -204,7 +204,7 @@ impl Checked {
 		let found = gather_known( repos , REPO , &path , kind , &mut unknown ).and_then( |package| {
 			let read = read_code( kind , REPO , &package.code , &package.defaults )?;
 			Ok( ( package.code , read ) )
-		} );
+		});
 		let ( code , read ) = match found {
 			Ok( found ) => found ,
 			Err( Notes( notes ) ) => {
@@ -297,7 +297,7 @@ impl Checked {
 						is_error ,
 						one.path.clone() ,
 						listing( &one.code , name , message ) ,
-					) );
+					));
 				} else {
 					let why = if name.parse::<Uuid>().is_ok() {
 						"only the host knows"

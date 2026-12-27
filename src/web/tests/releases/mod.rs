@@ -186,7 +186,7 @@ impl Releasing {
 			source: Source::Git { address: address.to_owned() , token: None } ,
 			check_every: HOUR ,
 			webhook_secret: Some( Hidden::new( "It's a Secret to Everybody".to_owned() ) ) ,
-		} ];
+		}];
 		let runner = Hooked { inner: ProcessRunner::default() , seen: Arc::clone( &seen ) };
 		let none = Path::new( "" );
 		let host =
@@ -218,7 +218,7 @@ impl Releasing {
 		parts.map( |one| {
 			let name = text( &one[ "name" ] ).replacen( "apps/" , "" , 1 );
 			( name , ( text( &one[ "state" ] ) , text( &one[ "reason" ] ) ) )
-		} )
+		})
 		.collect()
 	}
 

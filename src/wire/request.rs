@@ -174,7 +174,7 @@ fn read_fields( sent: &Sent , mut fields: Object , held: Held ) -> Result<Reques
 		about ,
 		deadline ,
 		_held: held ,
-	} )
+	})
 }
 
 /// Takes what a request says of the action that it belongs to.
@@ -229,9 +229,9 @@ fn read_time( text: &str ) -> Result<Timestamp , Failure> {
 				13 | 16 => byte == b':' ,
 				19 => byte == b'.' ,
 				_ => byte.is_ascii_digit() ,
-			} )
-	} );
+			})
+	});
 	text.parse().ok().filter( |_| shaped ).ok_or_else( || {
 		Failure::bad_request( "deadline must be a time in UTC such as 2026-12-22T17:00:30Z." )
-	} )
+	})
 }

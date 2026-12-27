@@ -61,7 +61,7 @@ export function testFiles( { isReadable } ) {
 		for ( const { id } of [ file , empty ] ) await frame.evaluate( ( id ) => host.files.delete( id ) , id );
 		expect( await list( frame , id ) ).toEqual( [] );
 		expect( await code( get( frame , file.id ) ) ).toBe( "no_file" );
-	} );
+	});
 
 	test( "several pieces, and a break in between" , async ( { owner } ) => {
 		const { frame , id } = await withDoc( owner );
@@ -75,7 +75,7 @@ export function testFiles( { isReadable } ) {
 				if ( request.verb === "files.send" && request.input.piece > 1 && !window.isMended ) return Transport.failed( 0 , "unreachable" , "Lost." , { source: "host" } );
 				return send.call( this , page , request , beside );
 			};
-		} );
+		});
 		expect( await code( put( frame , id , "0123456789" , text ) ) ).toBe( "unreachable" );
 		expect( await list( frame , id ) ).toEqual( [] );
 		await owner.evaluate( () => { window.isMended = true; } );
@@ -86,7 +86,7 @@ export function testFiles( { isReadable } ) {
 		expect( calls.some( ( { verb } ) => verb === "files.start" ) ).toBe( false );
 		expect( file.told[ 0 ] ).toEqual( { sent: 16_000_000 , size: 25_000_000 } );
 		expect( await get( frame , file.id ) ).toMatchObject( { length: 25_000_000 , end: "56789" } );
-	} );
+	});
 
 	test( "a doc that changes a lot still opens its files" , async ( { owner , browser , host } ) => {
 		const { frame , id } = await withDoc( owner );
@@ -99,10 +99,10 @@ export function testFiles( { isReadable } ) {
 			const more = await put( other , id , "More" );
 			await other.evaluate( ( id ) => host.docs.set( "cards" , id , { n: -1 } ) , id );
 			expect( ( await get( frame , more.id ) ).text ).toBe( "More" );
-		} );
+		});
 		await frame.evaluate( ( id ) => host.docs.delete( "cards" , id ) , id );
 		expect( await code( get( frame , file.id ) ) ).toBe( "no_file" );
-	} );
+	});
 
 	test( "two browsers add the first file at once" , async ( { owner , browser , host } ) => {
 		const { frame , id } = await withDoc( owner );
@@ -116,8 +116,8 @@ export function testFiles( { isReadable } ) {
 				for ( const [ at , text ] of [ "One" , "Two" , "Three" ].entries() ) expect( ( await get( one , files[ at ].id ) ).text ).toBe( text );
 				expect( await one.evaluate( async ( id ) => ( await host.docs.get( "cards" , id ) ).data.n , id ) ).toBe( 10 );
 			}
-		} );
-	} );
+		});
+	});
 
 	test( "small copies of a picture" , async ( { owner } ) => {
 		const { frame , id } = await withDoc( owner );
@@ -142,8 +142,8 @@ export function testFiles( { isReadable } ) {
 			copies: [ "medium" , "small" ],
 			sizes: { small: [ "small" , 512 , 256 , true ] , medium: [ "medium" , 2048 , 1024 , true ] , whole: [ null , 3000 , 1500 , true ] },
 			listed: 1,
-		} );
-	} );
+		});
+	});
 
 	test( "a lambda reads and writes files" , async ( { owner } ) => {
 		const { frame , id } = await withDoc( owner );
@@ -166,5 +166,5 @@ export function testFiles( { isReadable } ) {
 		expect( ( await run( [ { put: about , text: "a" } ] , false ) )[ 0 ].error.code ).toBe( "not_allowed" );
 		const other = await withDoc( owner );
 		expect( ( await other.frame.evaluate( async ( [ file , id ] ) => ( await host.call( "lambdas/files" , { steps: [ { get: file } ] } , { docs: [ { collection: "cards" , ids: [ id ] } ] } ) ).answers , [ file.id , other.id ] ) )[ 0 ].error.code ).toBe( "no_key" );
-	} );
+	});
 }

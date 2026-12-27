@@ -49,7 +49,7 @@ test( "a new host takes over the owner, and a file goes on after a break" , asyn
 		await context.close();
 		await fresh.stop();
 	}
-} );
+});
 
 test( "an upload that was stopped goes on with the same file" , async ( { owner , host } , info ) => {
 	const file = info.outputPath( "large.export" );
@@ -75,4 +75,4 @@ test( "an upload that was stopped goes on with the same file" , async ( { owner 
 	await button( owner , "Remove this file" ).click();
 	await button( owner , "Press again" ).click();
 	await expect( row( owner , "Import: large.export" ) ).toHaveCount( 0 );
-} );
+});

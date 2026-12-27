@@ -42,7 +42,7 @@ export function testMoving( isReadable ) {
 			await make( mine , "own" );
 			await exportReadable( owner , readable );
 			if ( isReadable ) await exportSealed( owner , sealed );
-		} );
+		});
 		const { stdout } = await unzip( "unzip" , [ "-p" , readable , "about.json" ] );
 		expect( JSON.parse( stdout ).people.map( ( { name } ) => name ).sort() ).toEqual( [ "Alex" , "Sam" ] );
 
@@ -77,11 +77,11 @@ export function testMoving( isReadable ) {
 						expect( await access( mine , "shopping" ) ).toEqual( [ "Family change" ] );
 						expect( await run( theirs , () => host.docs.set( "cards" , "plan" , { title: "No" } ).then( () => "" ) ) ).toBe( "read_only" );
 						expect( await run( theirs , () => host.docs.set( "cards" , "shopping" , { title: "Milk" } ).then( () => "" ) ) ).toBe( "" );
-					} );
-				} );
+					});
+				});
 			} finally { await there.stop(); }
 		}
-	} );
+	});
 
 	test( "a copy from an export has the same people" , async ( { owner , browser , host } , info ) => {
 		const place = info.outputPath( "test.export" );
@@ -102,8 +102,8 @@ export function testMoving( isReadable ) {
 			const theirs = await openApp( page , host );
 			const copy = ( await listed( theirs ) ).find( ( id ) => id.startsWith( "trip-" ) );
 			expect( [ await read( theirs , copy ) , await read( theirs , "trip" ) ] ).toEqual( [ "trip" , "Later" ] );
-		} );
-	} );
+		});
+	});
 
 	test( "everybody can export the docs that are theirs" , async ( { owner , browser , host } , info ) => {
 		const place = info.outputPath( "mine.zip" );
@@ -127,6 +127,6 @@ export function testMoving( isReadable ) {
 			const all = ( await unzip( "unzip" , [ "-Z1" , place ] ) ).stdout;
 			for ( const path of [ "config.yaml" , "code/test/pages/start/index.html" , "docs/cards/theirs.json" ] ) expect( all ).toContain( path );
 			expect( all ).not.toContain( "robins" );
-		} );
-	} );
+		});
+	});
 }

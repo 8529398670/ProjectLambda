@@ -17,7 +17,7 @@ fn answer( end: End , stdout: &str ) -> Result<String , ( u16 , String , bool )>
 		let is_lost = wrong.failure.code == "sandbox_ended";
 		assert_eq!( wrong.failure.source , if is_lost { "host" } else { "lambda" } );
 		( wrong.failure.status , wrong.failure.code.into_owned() , wrong.reason.is_some() )
-	} )
+	})
 }
 
 fn exited( code: i32 , stdout: &str ) -> Result<String , ( u16 , String , bool )> {

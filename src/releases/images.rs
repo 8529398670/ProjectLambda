@@ -44,7 +44,7 @@ impl Images {
 		if !used.is_empty() {
 			people.database().update( |tx| {
 				used.iter().try_for_each( |( id , image )| tx.put( IMAGES , id.as_bytes() , image ) )
-			} )?;
+			})?;
 		}
 		Ok( Self { people , all: Mutex::new( all ) } )
 	}

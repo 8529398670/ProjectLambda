@@ -16,7 +16,7 @@ const Home = {
 			event.preventDefault();
 			Screen.clear();
 			this.search( words.value.trim() ).catch( ( error ) => Screen.explain( error ) );
-		} );
+		});
 		const choice = document.getElementById( "home-account" );
 		choice.setAttribute( "aria-label" , Text.get( "switch.heading" ) );
 		choice.addEventListener( "change" , () => {
@@ -24,7 +24,7 @@ const Home = {
 			this.draw();
 			Screen.clear();
 			this.search( words.value.trim() ).catch( ( error ) => Screen.explain( error ) );
-		} );
+		});
 	},
 
 	show( { items , accounts } , isOwner ) {
@@ -82,7 +82,7 @@ const Home = {
 			const button = Build.button( Switch.nameOf( account ) , () => Switch.open( account.id , `/${app.slug}` ) , "btn-outline-secondary btn-sm" );
 			button.setAttribute( "aria-label" , Text.get( "switch.open_as" , { app: app.name , account: Switch.nameOf( account ) } ) );
 			return button;
-		} ) );
+		}));
 		return Build.make( "div" , "shell-app-box" , link , choice );
 	},
 

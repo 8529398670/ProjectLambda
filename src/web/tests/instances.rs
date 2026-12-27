@@ -56,7 +56,7 @@ fn with_three( host: &Host ) -> ( Shell<'_> , [ String; 3 ] , String ) {
 	let app = home[ "apps" ][ 0 ][ "id" ].clone();
 	let input = json!( {
 		"name": "Lab" , "from": home[ "id" ] , "apps": [ app ] , "collections": [ "cards" , "reports" ] ,
-	} );
+	});
 	let made = shell.get( "instances.make" , &input );
 	assert_eq!( made[ "left_out" ] , json!( [] ) );
 	let lab = made[ "instance" ][ "id" ].clone();

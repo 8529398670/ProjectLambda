@@ -65,7 +65,7 @@ const WaitingPanel = {
 				button.disabled = false;
 				this.show();
 			}
-		} );
+		});
 		return button;
 	},
 
@@ -81,7 +81,7 @@ const WaitingPanel = {
 		const { once , at , state , questions , why , said } = entry;
 		const drop = this.button( Text.get( "waiting.drop" ) , async () => {
 			if ( await Ask.show( Text.get( "waiting.drop_heading" ) , Text.get( "waiting.drop_text" , { name: this.nameOf( entry ) } ) , Text.get( "waiting.drop" ) , Text.get( "ask.not_now" ) ) ) await Waiting.drop( once );
-		} );
+		});
 		const reason = state === "refused" ? Text.get( "waiting.refused" , { reason: Text.get( `errors.${why}` ) || said } ) : state === "old" && Text.get( "waiting.old" );
 		const again = this.button( Text.get( state === "old" ? "waiting.save_again" : "waiting.again" ) , () => Waiting.again( once ) );
 		const isSent = state === "waiting" && entry.wasSent;

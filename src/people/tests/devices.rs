@@ -42,7 +42,7 @@ fn the_list_of_devices() {
 			"used_at": at ,
 			"opens_docs": opens_docs ,
 			"is_this": is_this ,
-		} )
+		})
 	};
 	let ( first , second ) = ( "2026-12-22T12:00:00Z" , "2026-12-22T12:30:00Z" );
 	let want = [ one( &owner.device.id , first , true , true ) , one( &device.id , second , false , false ) ];
@@ -170,7 +170,7 @@ fn a_session_ends_with_its_parent() {
 				tx.put( SESSIONS , id.as_bytes() , &made )?;
 			}
 			Ok( () )
-		} )
+		})
 		.unwrap();
 	assert_eq!( host.count( SESSIONS ) , 4 );
 	assert_eq!( list( &mut owner.browser , &host ).len() , 2 );
@@ -179,7 +179,7 @@ fn a_session_ends_with_its_parent() {
 	let broken = database.update( |tx| {
 		end_session( tx , parent , Way::PutOut )?;
 		Err::<() , _>( anyhow::anyhow!( "broken" ) )
-	} );
+	});
 	assert!( broken.is_err() );
 	assert_eq!( host.count( SESSIONS ) , 4 );
 	owner.browser.send( &host , "session.sign_out" , &json!( {} ) ).unwrap();

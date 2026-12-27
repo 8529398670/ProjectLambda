@@ -10,11 +10,11 @@ const Joining = {
 		document.getElementById( "join-form" ).addEventListener( "submit" , ( event ) => {
 			event.preventDefault();
 			Screen.busy( event.target.querySelector( "button" ) , () => this.press() );
-		} );
+		});
 		document.getElementById( "return-form" ).addEventListener( "submit" , ( event ) => {
 			event.preventDefault();
 			Screen.busy( event.target.querySelector( "button" ) , () => this.ifWorks( () => this.comeBack() ) );
-		} );
+		});
 		const own = document.getElementById( "join-with" );
 		own.addEventListener( "click" , () => Screen.busy( own , () => this.ifWorks( () => this.accept() ) ) );
 		document.getElementById( "recovery-later" ).addEventListener( "click" , () => this.showPasskey() );
@@ -119,13 +119,15 @@ const Joining = {
 		return Crypt.proof( key , "invite.proof" , [ invite , person , Crypt.fromBase64( first ) ] );
 	},
 
-	// showRecovery is also for somebody whom a link of the owner brought back.
-	showRecovery() {
+	// showRecovery is also for somebody whom a link of the owner brought back. It can wait only if
+	// the owner can help somebody who has no such key.
+	async showRecovery() {
 		this.recovery ??= Crypt.random( 32 );
+		const isHelped = await OwnerKey.helps();
 		Recovery.show( this.recovery , async () => {
 			await Owner.replaceRecovery( this.recovery );
 			this.showPasskey();
-		} , { canWait: true } );
+		} , { canWait: isHelped , isHelped } );
 	},
 
 	showPasskey() {
@@ -231,6 +233,6 @@ const Letting = {
 			const signature = Crypt.base64( await Crypt.sign( signer , "person.restore" , [ person , id , Crypt.hash( null , sealed ) , ends ] ) );
 			const made = await Transport.send( "restores.make" , { person , id , key: Crypt.base64( sealed ) , ends , signature } );
 			return { ...made , link: SignIn.write( location.origin , made.link , Crypt.base64( key ) , { owner } ) };
-		} );
+		});
 	},
 };

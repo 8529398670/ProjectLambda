@@ -13,7 +13,7 @@ const Placing = {
 			const select = Build.select( options , options.some( ( [ id ] ) => id === account ) ? account : "" );
 			chosen.set( account , select );
 			return Build.field( Text.get( "moving.who_is" , { name: name || Text.get( "sharing.somebody" ) } ) , select );
-		} );
+		});
 		return { fields: [ Build.line( Text.get( "moving.people" ) , "mt-3" ) , ...fields ] , of: ( account ) => chosen.get( account )?.value ?? "" };
 	},
 
@@ -30,7 +30,7 @@ const Placing = {
 			lists: all.map( ( id ) => {
 				const { kind , members } = context.lists.newest( id );
 				return { id , kind , name: names.get( id )?.name ?? null , is_everyone: names.get( id )?.is_everyone === true , members };
-			} ),
+			}),
 			people: accounts.map( ( account ) => ( { account , name: names.get( account )?.name ?? "" } ) ),
 		};
 	},

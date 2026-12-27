@@ -63,7 +63,7 @@ const Sharing = {
 			if ( seen.has( who ) ) throw wrong( "Somebody is there twice." );
 			seen.add( who );
 			return { ...account ? { account } : { group } , can , ...manages && { manages } , ...ends && { until: ends } };
-		} );
+		});
 	},
 
 	// apply gives the members after a change.
@@ -131,14 +131,22 @@ const Sharing = {
 		for ( const [ , one ] of isNew ) Trust.accept( one );
 	},
 
+	// askShut asks before the host cannot open docs any more that it can open until now.
+	async askShut( page ) {
+		const isYes = await Ask.show( Text.get( "sharing.shut_heading" ) , Text.get( "sharing.shut" ) , Text.get( "sharing.go_on" ) , Text.get( "ask.no" ) , { by: page } );
+		if ( !isYes ) throw this.saidNo();
+	},
+
 	// save saves a list, and asks when its secret would go to somebody whom nobody has checked.
 	// With `isQuiet`, which is for what the person did not start, a no holds until the page is
 	// loaded again.
 	async save( page , context , what , change , { isQuiet = false , ...more } = {} ) {
+		const isShut = await Picks.shuts( page , context , what.id , change );
+		if ( isShut && !isQuiet ) await this.askShut( page );
 		for ( ; ; ) {
 			const before = context.lists.newest( what.id )?.secret.number;
 			try {
-				const saved = await context.lists.save( context.ask , what , change , more );
+				const saved = await context.lists.save( context.ask , what , change , { ...more , isShut } );
 				// Whoever left has no list any more.
 				if ( before && saved?.secret.number > before ) await Links.follow( context , what.id );
 				return saved;
@@ -164,7 +172,7 @@ const Sharing = {
 		const added = after.filter( ( member ) => {
 			const old = had.get( ListText.whoOf( member ) );
 			return member.account !== me && ( !old || member.manages && !old.manages );
-		} );
+		});
 		const place = ( { account , group , manages } ) => `${account ?? group}${manages ? " manages" : ""}`;
 		const asked = await this.notGiven( page , me , added , place );
 		if ( asked.length === 0 ) return;
@@ -221,7 +229,7 @@ const Sharing = {
 				name: this.nameOf( names , id ) , can , manages , until: until ?? null,
 				is_waiting: state === "none" , is_unchecked: state === "new" || state === "changed" , is_gone: names.get( id )?.is_gone === true,
 			};
-		} );
+		});
 	},
 
 	// Docs.
@@ -293,6 +301,7 @@ const Sharing = {
 		const after = this.apply( this.apply( before , [ this.manager( me ) ] ) , changes );
 		if ( !isAsked ) await this.allow( page , context , before , after );
 		if ( item.sealed ) await this.check( page , context , added );
+		if ( item.sealed && !item.list && await Picks.closes( page , context , before , after ) ) await this.askShut( page );
 		const share = !isGiving && { share: { collection: collection.name , doc: item.uuid } , act: this.stepOf( act ) };
 		const list = await this.saveOwn( page , context , collection , item , ( now ) => this.apply( now , changes ) , after , share || {} );
 		if ( item.list?.id !== list ) await this.move( page , collection , item , list , act );
@@ -333,7 +342,7 @@ const Sharing = {
 			const one = gave.find( ( one ) => ListText.whoOf( one ) === ListText.whoOf( member ) );
 			if ( !one || member.account && member.account === keeps ) return [ member ];
 			return one.before ? [ this.least( member , one.before ) ] : [];
-		} );
+		});
 		const isSame = ( now , change ) => {
 			const after = change( now );
 			return after.length === now.length && after.every( ( member , at ) => ListText.isSameMember( member , now[ at ] ) );
@@ -414,7 +423,7 @@ const Sharing = {
 			const doc = copy.find( id );
 			if ( !doc ) throw Docs.noDoc();
 			return doc.item;
-		} );
+		});
 	},
 
 	moving( collection , item , list ) {
@@ -643,7 +652,7 @@ const Sharing = {
 			if ( !switches ) return;
 			await Switching.run( page );
 			await Picks.tidy( page );
-		} );
+		});
 	},
 
 	// sure gives those of whom this browser knows that they are who the host says.

@@ -90,7 +90,7 @@ impl People {
 				if !has_list {
 					return Ok( Err(
 						"there is no owner list. host owner-link leads to a new one" ,
-					) );
+					));
 				}
 				let current = take( tx , now )?;
 				let last = other.map_or( 0 , |other| other.last_key ).max( current.last_key );
@@ -110,7 +110,7 @@ impl People {
 			let what = if is_back { "start_over_back" } else { "start_over" };
 			activity::note( tx , now , By::Machine , what , "" )?;
 			Ok( Ok( () ) )
-		} )?;
+		})?;
 		self.end_page_keys()?;
 		Ok( done )
 	}
@@ -130,7 +130,7 @@ impl People {
 		self.database.view( |tx| {
 			let places = tx.places( ACCOUNT_KEYS , &[] , None , usize::MAX )?;
 			places.iter().map( |place| owner::read_place( place ) ).collect()
-		} )
+		})
 	}
 
 	/// The owner's own accounts.
@@ -138,7 +138,7 @@ impl People {
 		self.database.view( |tx| {
 			let Some( ( owner , _ ) ) = find_owner( tx )? else { return Ok( Vec::new() ) };
 			Ok( accounts_of( tx , owner )?.into_iter().map( |( id , _ )| id ).collect() )
-		} )
+		})
 	}
 
 	/// Leaves nothing of a list that was set aside for long enough.

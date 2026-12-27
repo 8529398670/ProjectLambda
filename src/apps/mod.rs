@@ -145,7 +145,7 @@ impl From<Added> for Json {
 			( "address" , added.address.into() ) ,
 			( "replaced" , added.replaced.into() ) ,
 			( "collections" , added.collections.into() ) ,
-		] )
+		])
 	}
 }
 
@@ -505,7 +505,7 @@ impl Apps {
 			tx.delete( APPS , id.as_bytes() )?;
 			let what = What::App { slug: slug.clone() };
 			Removed { name: name.unwrap_or( slug ) , at: now , what }.put( tx , id )
-		} )?;
+		})?;
 		left_out.remove( &id );
 		self.all.write().expect( "nothing panics with this lock" ).retain( |_ , app| app.id != id );
 		self.people.move_app( id , None )
@@ -530,7 +530,7 @@ impl Apps {
 		database.update( |tx| {
 			tx.put( APPS , id.as_bytes() , &Record { slug: slug.to_owned() } )?;
 			tx.delete( REMOVED , id.as_bytes() )
-		} )?;
+		})?;
 		drop( one_at_a_time );
 		self.read_missing().map( Ok )
 	}
@@ -679,7 +679,7 @@ impl Apps {
 			Goal::New | Goal::As( _ ) if is_free( None ) => Ok( None ) ,
 			Goal::Change { id , .. } if is_free( Some( id ) ) => Ok( Some( id ) ) ,
 			_ => Err( format!( "another app has the slug {}" , app.slug ) ) ,
-		} )
+		})
 	}
 
 	/// Writes the file and the record of an app. It says whether there was one before.

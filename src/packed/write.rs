@@ -111,7 +111,7 @@ impl Made {
 					"{name} came only in part"
 				);
 				Ok( () )
-			} )?;
+			})?;
 		}
 		moment::end( out )
 	}
@@ -137,7 +137,7 @@ fn describe(
 		defaults: version.context( "a version is gone" )?.defaults ,
 		names: pieces.names_of( piece.id ) ,
 		image ,
-	} )
+	})
 }
 
 /// The settings of an app without who has it and its own address. Those are of one host.

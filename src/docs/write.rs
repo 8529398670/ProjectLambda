@@ -158,7 +158,7 @@ impl Docs {
 				once.note( writer.tx , reach.account )?;
 			}
 			writer.run( change )
-		} )
+		})
 	}
 
 	/// Runs many changes, or none if one of them fails.
@@ -187,7 +187,7 @@ impl Docs {
 							.map( |put| undo::Entry::Sealed( Box::new( put ) ) )
 					}
 					_ => Err( Failure::bad_input( "changes" , "That verb takes nothing back." ) ) ,
-				} );
+				});
 				entries.push( read.map_err( |failure| failure.with( "index" , index as u64 ) )? );
 			}
 			return self.undo_batch( call , reach , &instance , &undoes , entries );
@@ -207,7 +207,7 @@ impl Docs {
 				} else {
 					read_change( reach , &instance , verb , &input ).map( Entry::Plain )
 				}
-			} );
+			});
 			changes.push( read.map_err( |failure| failure.with( "index" , index as u64 ) )? );
 		}
 		if changes.is_empty() {
@@ -220,7 +220,7 @@ impl Docs {
 		let locks = changes.iter().filter_map( |change| match change {
 			Entry::Plain( change ) => change.lock ,
 			Entry::Sealed( _ ) => None ,
-		} );
+		});
 		let locks: Vec<_> = input.optional_number( "lock" )?.into_iter().chain( locks ).collect();
 		let mut origin = Origin::of( call , reach );
 		if call.caller.kind() == Kind::Page {
@@ -245,7 +245,7 @@ impl Docs {
 				results.push( done.map_err( |error| at( error , index ) )? );
 			}
 			Ok( Json::object( [ ( "results" , Json::List( results ) ) ] ) )
-		} )
+		})
 	}
 
 	/// Makes the earlier state of a doc the newest one.
@@ -259,7 +259,7 @@ impl Docs {
 		let revision = revision.filter( |revision| *revision > 0 ).ok_or_else( wrong )?;
 		self.save( call , reach , &instance , &[] , |writer| {
 			writer.go_back( &collection , id , revision ).map( Json::Object )
-		} )
+		})
 	}
 
 	/// Brings a doc back from the trash.
@@ -271,7 +271,7 @@ impl Docs {
 		self.end_due( &instance , &collection , trusted_now() )?;
 		self.save( call , reach , &instance , &[] , |writer| {
 			writer.restore( &collection , id ).map( Json::Object )
-		} )
+		})
 	}
 
 	pub( super ) fn save(
@@ -318,7 +318,7 @@ impl Docs {
 				retry.save_with( writer.tx , &done )?;
 			}
 			Ok( done )
-		} );
+		});
 		drop( ( going , still ) );
 		saved
 	}
@@ -366,7 +366,7 @@ impl Docs {
 				held = Some( self.indexes.hold() );
 			}
 			Ok( done )
-		} );
+		});
 		if saved.is_ok() {
 			attached::unlink( &self.settings.data_dir , instance.id , &gone );
 		}
@@ -399,7 +399,7 @@ pub( super ) fn answer( meta: &Meta , doc: Uuid ) -> Object {
 		( "id".to_owned() , meta.id.as_str().into() ) ,
 		( "uuid".to_owned() , doc.into() ) ,
 		( "revision".to_owned() , meta.revision.into() ) ,
-	] )
+	])
 }
 
 /// Says which change of a batch an error is about.
@@ -583,7 +583,7 @@ impl Writer<'_> {
 			at: self.now ,
 			by: Some( self.account ) ,
 			for_good: collection.keep.is_throwaway ,
-		} );
+		});
 		Meta {
 			revision: old.revision + 1 ,
 			changed_at: self.now ,
@@ -761,7 +761,7 @@ impl Writer<'_> {
 		let kept = noted.map( |Noted { name , changes }| {
 			let is_same = changes.is_empty();
 			( actions::Kept::Open( Note { label: None , name , changes }.write() ) , is_same )
-		} );
+		});
 		self.save_doc( collection , doc , old , &mut meta , &body , kept )?;
 		Ok( answer( &meta , doc ) )
 	}
@@ -788,7 +788,7 @@ impl Writer<'_> {
 				ended_at: old.gone.filter( |gone| gone.by.is_none() ).map( |gone| gone.at ) ,
 				by: Some( old.by ) ,
 				list: old.list.map( |under| under.list ) ,
-			} ) ,
+			}) ,
 			is_same: is_same && old.is_some_and( |old| old.delete_at == meta.delete_at ) ,
 			is_back: false ,
 			size: 0 ,

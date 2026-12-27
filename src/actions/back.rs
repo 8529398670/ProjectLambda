@@ -201,7 +201,7 @@ impl Back {
 			length ,
 			made: 0 ,
 			is_new: false ,
-		} );
+		});
 	}
 
 	/// Puts back items that were taken out: where they were, or at the end if the list is another
