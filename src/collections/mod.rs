@@ -14,6 +14,7 @@ use anyhow::{ Context as _ , Result , anyhow , bail };
 use jiff::Timestamp;
 use serde::{ Deserialize , Serialize };
 
+use crate::config::reader::Section;
 use crate::config::units::DAY;
 use crate::disk::{ write_new , write_over };
 use crate::docs::paths::Path;
@@ -39,6 +40,8 @@ pub struct Collection {
 	pub encryption: Encryption ,
 	/// Who sees its new docs.
 	pub sharing: Sharing ,
+	pub offline: Offline ,
+	pub clash: Clash ,
 	pub keep: Keep ,
 	/// Another one each time that its settings change, so that nothing in memory is mixed up.
 	pub stamp: Uuid ,
@@ -72,6 +75,63 @@ impl SeenBy {
 			Self::Maker => "maker" ,
 			Self::Group => "group" ,
 			Self::Everyone => "everyone" ,
+		}
+	}
+}
+
+/// What can be done with docs while the host is away. The strictest of several counts, which is
+/// the least one.
+#[ derive( Clone , Copy , Debug , Default , PartialEq , Eq , PartialOrd , Ord ) ]
+pub enum Offline {
+	/// Nothing, and no doc stays on a device.
+	Off ,
+	Read ,
+	#[ default ]
+	Edit ,
+}
+
+impl Offline {
+	#[ must_use ]
+	pub fn as_str( self ) -> &'static str {
+		match self {
+			Self::Off => "off" ,
+			Self::Read => "read" ,
+			Self::Edit => "edit" ,
+		}
+	}
+
+	pub( crate ) fn read( section: &Section<'_> , key: &str , usual: Self ) -> Self {
+		match section.text( key , usual.as_str() ).as_str() {
+			"off" => Self::Off ,
+			"read" => Self::Read ,
+			"edit" => Self::Edit ,
+			other => {
+				section.wrong( key , &format!( "must be edit, read or off, not {other:?}" ) );
+				usual
+			}
+		}
+	}
+}
+
+/// What becomes of a change that waited, if somebody else changed the same field meanwhile.
+#[ derive( Clone , Copy , Debug , Default , PartialEq , Eq ) ]
+pub enum Clash {
+	/// The person chooses.
+	#[ default ]
+	Ask ,
+	/// The one that waited is written.
+	Last ,
+	/// The other one stays.
+	First ,
+}
+
+impl Clash {
+	#[ must_use ]
+	pub fn as_str( self ) -> &'static str {
+		match self {
+			Self::Ask => "ask" ,
+			Self::Last => "last" ,
+			Self::First => "first" ,
 		}
 	}
 }
@@ -199,8 +259,18 @@ impl SavedMode {
 
 impl Collection {
 	fn new( id: Uuid , settings: Settings ) -> Self {
-		let Settings { name , indexes , encryption , sharing , keep } = settings;
-		Self { id , name , indexes , encryption , sharing , keep , stamp: Uuid::random() }
+		let Settings { name , indexes , encryption , sharing , keep , offline , clash } = settings;
+		Self {
+			id ,
+			name ,
+			indexes ,
+			encryption ,
+			sharing ,
+			offline ,
+			clash ,
+			keep ,
+			stamp: Uuid::random() ,
+		}
 	}
 
 	/// # Errors

@@ -40,10 +40,11 @@ pub( super ) fn copy_place( collection: Uuid , doc: Uuid , revision: u64 ) -> Ve
 
 /// Whether a state becomes an old copy when `new` takes its place. The saves of one person
 /// become one, so that a text that is being written does not leave hundreds.
-fn is_kept( keep: &Keep , old: &Meta , new: &Meta , now: Timestamp ) -> bool {
+fn is_kept( keep: &Keep , old: &Meta , new: &Meta , now: Timestamp , keeps_all: bool ) -> bool {
+	let is_other = new.gone.is_some() || new.by != old.by;
 	!keep.is_throwaway
 		&& old.gone.is_none()
-		&& ( new.gone.is_some() || new.by != old.by || now >= old.joined_at + keep.join_saves )
+		&& ( keeps_all || is_other || now >= old.joined_at + keep.join_saves )
 }
 
 /// The newest one of a doc.
@@ -131,7 +132,7 @@ impl Writer<'_> {
 		old: &Meta ,
 		new: &mut Meta ,
 	) -> Result<()> {
-		if !is_kept( &collection.keep , old , new , self.now ) {
+		if !is_kept( &collection.keep , old , new , self.now , self.keeps_all ) {
 			return permit_of( old ).map_or( Ok( () ) , |permit| release( self.tx , permit ) );
 		}
 		let body = self.tx.body( &doc_place( collection.id , doc ) )?.context( "a doc has no body" )?;

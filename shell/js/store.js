@@ -37,6 +37,7 @@ const Store = {
 				const next = Object.fromEntries( names.map( ( name ) => [ name , Math.max( head[ name ] , old?.[ name ] ?? 0 ) ] ) );
 				// If another tab got further, its docs are here too, and a few come twice.
 				next.position = head.position;
+				if ( head.has_sealed ) next.has_sealed = true;
 				let places;
 				await this.change( ( records ) => { places = records.getAllKeys( this.all( collection ) ); } );
 				const there = new Set( old ? places.result.map( ( [ , doc ] ) => doc ) : [] );

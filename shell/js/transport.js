@@ -46,7 +46,9 @@ const Transport = {
 		} catch {
 			return this.failed( 400 , "bad_request" , "This cannot be written as JSON." );
 		}
-		return Connection.send( request , body , beside );
+		const envelope = await Connection.send( request , body , beside );
+		Away.heard( envelope );
+		return envelope;
 	},
 
 	// follow sends a request whose answer goes on, as the connection's stream does.

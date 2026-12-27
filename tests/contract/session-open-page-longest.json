@@ -37,6 +37,7 @@
       "look": "*",
       "text": {},
       "collections": "*",
+      "offline": { "mode": "edit", "max_size": 500000000 },
       "repo": "test",
       "lambdas": "*",
       "me": {

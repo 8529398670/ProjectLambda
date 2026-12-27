@@ -12,9 +12,10 @@ use super::app_rights::purge_rights;
 use super::leaving::purge_gone;
 use super::limits::OwnLimits;
 use super::{ Account , People , Secrets , looks , read_person };
-use crate::collections::Collections;
+use crate::collections::{ Collections , Offline };
 use crate::config::edit::{ self , New };
-use crate::config::reader::Reader;
+use crate::config::reader::{ Reader , Section };
+use crate::config::units::{ GB , MB };
 use crate::disk::{ write_new , write_over };
 use crate::encryption::{ HostKeys , InstanceKeys , Uuid };
 use crate::json::Json;
@@ -38,6 +39,7 @@ pub struct Instance {
 	pub locks: Locks ,
 	pub secrets: Secrets ,
 	limits: RwLock<OwnLimits> ,
+	offline: WhileAway ,
 	/// Whether it is the one in which new versions are checked. People do not see it.
 	pub is_test: bool ,
 }
@@ -94,6 +96,11 @@ impl Instance {
 		*self.limits.write().unwrap_or_else( PoisonError::into_inner ) = limits;
 	}
 
+	/// What its devices may do while the host is away.
+	pub( crate ) fn offline( &self ) -> WhileAway {
+		self.offline
+	}
+
 	/// When it was removed. Until it comes back, or goes for good, nobody gets to it.
 	#[ must_use ]
 	pub fn removed( &self ) -> Option<Timestamp> {
@@ -115,6 +122,7 @@ impl Instance {
 			locks: Locks::default() ,
 			secrets: Secrets::default() ,
 			limits: RwLock::default() ,
+			offline: WhileAway::default() ,
 			is_test: false ,
 		} )
 	}
@@ -150,14 +158,46 @@ impl Record {
 	}
 }
 
-/// Reads the limits from the text of a `config.yaml`.
-fn read_limits( text: &str ) -> Result<OwnLimits> {
+/// What the devices of an instance may do while the host is away.
+#[ derive( Clone , Copy , Debug , PartialEq , Eq ) ]
+pub( crate ) struct WhileAway {
+	pub mode: Offline ,
+	/// How much one device keeps, in bytes.
+	pub max_size: u64 ,
+}
+
+impl Default for WhileAway {
+	fn default() -> Self {
+		Self { mode: Offline::default() , max_size: 500 * MB }
+	}
+}
+
+impl WhileAway {
+	fn read( section: &Section<'_> ) -> Self {
+		let usual = Self::default();
+		let found = Self {
+			mode: Offline::read( section , "mode" , usual.mode ) ,
+			max_size: section.size( "max_size" , usual.max_size , MB , 10 * GB ) ,
+		};
+		section.finish();
+		found
+	}
+
+	pub fn to_json( self ) -> Json {
+		Json::object( [ ( "mode" , self.mode.as_str().into() ) , ( "max_size" , self.max_size.into() ) ] )
+	}
+}
+
+/// Reads the limits and what goes on while the host is away from the text of a `config.yaml`.
+fn read_settings( text: &str ) -> Result<( OwnLimits , WhileAway )> {
 	let node = yaml::parse( text )?;
 	let reader = Reader::default();
-	let limits = OwnLimits::read( &reader.open( "" , Some( &node ) ).child( "limits" ) );
+	let top = reader.open( "" , Some( &node ) );
+	let limits = OwnLimits::read( &top.child( "limits" ) );
+	let offline = WhileAway::read( &top.child( "offline" ) );
 	let ( _ , problems ) = reader.finish();
 	if problems.is_empty() {
-		return Ok( limits );
+		return Ok( ( limits , offline ) );
 	}
 	let lines: Vec<_> = problems.iter().map( ToString::to_string ).collect();
 	bail!( "{}" , lines.join( "; " ) )
@@ -258,10 +298,10 @@ impl People {
 
 	fn open_instance( &self , id: Uuid ) -> Result<Instance> {
 		let path = self.instance_file( id );
-		let ( ( name , short_name ) , mut secrets , limits ) = fs::read_to_string( &path )
+		let ( ( name , short_name ) , mut secrets , ( limits , offline ) ) = fs::read_to_string( &path )
 			.map_err( anyhow::Error::from )
 			.and_then( |text| {
-				Ok( ( read_names( &text )? , Secrets::read( &text )? , read_limits( &text )? ) )
+				Ok( ( read_names( &text )? , Secrets::read( &text )? , read_settings( &text )? ) )
 			} )
 			.with_context( || path.display().to_string() )?;
 		// With one app and one instance, the owner has one file.
@@ -286,6 +326,7 @@ impl People {
 			locks ,
 			secrets ,
 			limits: RwLock::new( limits ) ,
+			offline ,
 			is_test: false ,
 		} )
 	}

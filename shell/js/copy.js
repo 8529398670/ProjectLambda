@@ -23,6 +23,8 @@ class Copy {
 		this.modeSure = 0;
 		// Whether a doc was seen that the host cannot open.
 		this.hasSealed = false;
+		// Whether nothing of its docs may stay in the browser.
+		this.isOff = false;
 		// After how many seconds without a change its docs delete themselves, if they do.
 		this.deleteAfter = null;
 		this.loading = null;
@@ -37,6 +39,7 @@ class Copy {
 			if ( !kept ) return;
 			// It was a number once. Then everything comes again, once.
 			if ( typeof kept.head.position === "string" ) this.position = kept.head.position;
+			if ( kept.head.has_sealed ) this.hasSealed = true;
 			this.modeNumber = Math.max( this.modeNumber , kept.head.mode_number );
 			this.modeSure = Math.max( this.modeSure , kept.head.mode_sure ?? 0 );
 			for ( const item of kept.docs ) {
@@ -575,6 +578,12 @@ class Copy {
 			this.isWaiting = false;
 			const head = { position: this.position , mode_number: this.modeNumber , mode_sure: this.modeSure };
 			const docs = [ ...this.docs.values() ];
+			if ( this.isOff ) {
+				// Which revisions there were still says when the host gives an older one.
+				const left = docs.filter( ( { item } ) => item.sealed || item.lost ).map( ( { item: { id , uuid , revision , list } } ) => ( { item: { id , uuid , revision , list , lost: true } , isKept: false } ) );
+				await Store.write( this.place , { ...head , position: "" , has_sealed: this.hasSealed } , left );
+				return;
+			}
 			if ( await Store.write( this.place , head , docs ) ) for ( const doc of docs ) doc.isKept = true;
 		} );
 	}

@@ -194,6 +194,7 @@ const RIGHTS: &[ ( Who , &[ &str ] ) ] = &[
 			"docs.replace" ,
 			"docs.restore" ,
 			"docs.set" ,
+			"docs.waited" ,
 			"files.cancel" ,
 			"files.delete" ,
 			"files.finish" ,

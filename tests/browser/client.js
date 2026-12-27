@@ -27,6 +27,16 @@ const Ask = { show: async () => true };
 const Frame = { ASKED: "asked" };
 Updating.heard = () => {};
 const Live = { did: () => {} };
+const Away = { heard: () => {} , isAway: false };
+// Nothing waits here: what does not work fails.
+const Waiting = {
+	LOOKS: new Set() ,
+	isLost: () => false ,
+	read: ( page , collection , verb , input , work ) => work() ,
+	save: ( page , { changes } , send ) => Docs.inTurn( changes , () => send( null ) ) ,
+	untilSaved: async () => {} ,
+	forget: async () => {} ,
+};
 const Past = { inputOf: ( page , verb , input ) => input };
 const Page = { send: ( page , request , beside ) => Transport.ask( { ...request , key: page.key } , beside ) , renew: async () => null , current: null , isOpen: () => true , addressOf: () => "/" , isView: () => true , pathOf: ( page , view ) => view };
 return { Shared , Sharing , Links , Trust , ListText , Device , Connection , Transport , Owner , Keys , AppKeys , Docs , Files , Page , Store , Jobs , Undo , OwnerKey , SignIn , Joining , Letting };` );

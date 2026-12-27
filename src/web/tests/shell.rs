@@ -146,6 +146,7 @@ fn the_shell_fits_together() {
 		"docs.since" ,
 		"docs.trash" ,
 		"docs.undo" ,
+		"docs.waited" ,
 		"exports.all" ,
 		"exports.code" ,
 		"exports.make" ,
@@ -326,6 +327,7 @@ fn the_shell_fits_together() {
 		"account.lists" ,
 		"account.sign" ,
 		"collection.proof" ,
+		"collection.waiting" ,
 		"doc.channel" ,
 		"doc.made" ,
 		"file.again" ,
@@ -359,6 +361,7 @@ fn the_shell_fits_together() {
 		"groups.members" ,
 		"page.groups" ,
 		"page.share" ,
+		"page.waiting" ,
 	];
 	let portal: &[ &str ] = if cfg!( feature = "portal" ) { &[ "portal.show" ] } else { &[] };
 	for name in &used {

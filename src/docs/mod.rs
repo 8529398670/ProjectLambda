@@ -7,6 +7,7 @@ mod handing;
 mod history;
 mod holder;
 mod news;
+mod once;
 mod past;
 pub mod paths;
 mod permits;
@@ -354,6 +355,7 @@ impl Docs {
 			( "docs.copies" , false , Self::copies ) ,
 			( "docs.since" , false , Self::since ) ,
 			( "docs.go_back" , true , Self::go_back ) ,
+			( "docs.waited" , true , Self::waited ) ,
 			( "actions.list" , false , Self::list_actions ) ,
 			( "actions.look_back" , false , Self::look_back ) ,
 			( "actions.go_back" , true , Self::go_back_to ) ,

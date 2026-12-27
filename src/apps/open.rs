@@ -70,6 +70,8 @@ pub( super ) fn collections_of(
 				( "others_can" , found.sharing.others_can.map( Can::as_str ).into() ) ,
 				( "group" , group.into() ) ,
 				( "can_add" , can_add.into() ) ,
+				( "offline" , found.offline.min( instance.offline().mode ).as_str().into() ) ,
+				( "clash" , found.clash.as_str().into() ) ,
 				( "name_field" , found.keep.name_field.as_ref().map( ToString::to_string ).into() ) ,
 			] ) );
 		}
@@ -281,6 +283,7 @@ impl Apps {
 					( account , self.people.role_of( account )? ) ,
 				)? ,
 			) ,
+			( "offline" , instance.offline().to_json() ) ,
 			( "repo" , page.repo.as_str().into() ) ,
 			( "lambdas" , self.lambdas_of( &page , &instance ) ) ,
 			// So that the shell knows why docs can be older than those that it had.

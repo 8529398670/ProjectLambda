@@ -13,6 +13,7 @@ const Account = {
 		document.getElementById( "device-opens" ).addEventListener( "change" , () => { document.getElementById( "device-result" ).hidden = true; } );
 		link.addEventListener( "focus" , () => link.select() );
 		document.getElementById( "sign-out-button" ).addEventListener( "click" , ( event ) => Screen.busy( event.target , async () => {
+			if ( !await Waiting.canLeave() ) return;
 			await Owner.signOut();
 			location.replace( "/" );
 		} ) );

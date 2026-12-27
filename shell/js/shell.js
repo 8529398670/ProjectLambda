@@ -37,6 +37,7 @@ const Shell = {
 		Undo.start();
 		Past.start();
 		Live.start();
+		Waiting.start();
 		Exports.start();
 		SharingPanel.start();
 		Shortcuts.start();
@@ -46,7 +47,7 @@ const Shell = {
 		addEventListener( "popstate" , () => this.arrive() );
 		// The browser asks in its own words, and only if something would be lost.
 		addEventListener( "beforeunload" , ( event ) => {
-			if ( Manage.isChanged() || Docs.writing > 0 ) {
+			if ( Manage.isChanged() || Docs.writing > 0 || Waiting.isAtRisk() ) {
 				event.preventDefault();
 				event.returnValue = "";
 			}

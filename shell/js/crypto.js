@@ -429,6 +429,12 @@ const Crypt = {
 		try { return this.subkey( secret , "device.app-keys" ); } finally { this.wipe( secret ); }
 	},
 
+	// lockOf gives a key for sealHere that follows from another one.
+	async lockOf( bytes ) {
+		this.needsToWork();
+		return crypto.subtle.importKey( "raw" , bytes , "AES-GCM" , false , [ "encrypt" , "decrypt" ] );
+	},
+
 	// sealHere seals something that only this browser keeps, tied to its place.
 	async sealHere( lock , place , value ) {
 		this.needsToWork();

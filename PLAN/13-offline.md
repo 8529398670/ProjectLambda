@@ -6,7 +6,7 @@ An app keeps working when the connection drops, and catches up by itself when it
 
 - **What is saved on the device**: the shell, the files of pages used recently, and the docs those pages read. They are sealed with a key that the browser keeps and does not let scripts copy out. Files attached to docs are saved once they have been opened, if there is room.
 - **Opening an app**: one that was used recently opens with no connection and shows the last data it had, with the time it is from.
-- **Changing things**: doc changes and uploads go into a waiting list on the device, and the screen shows them at once. The bar says, for example, “Offline, 3 changes waiting”. The person can open the list and drop any of them.
+- **Changing things**: doc changes and uploads go into a waiting list on the device, and the screen shows them at once. A line at the bottom says, for example, “The host cannot be reached. Changes that wait: 3”. The person can open the list and drop any of them.
 - **Undo** takes a waiting change off the list. Undoing something the host already has waits like any other change. The [History panel](12-undo-and-history.md#history-panel) shows only what is on the device.
 - **Queries** run over the saved docs, and the answer says that it may not be complete.
 - **Lambdas cannot run**, on the host or on a [linked computer](20-on-your-computer.md), because each run is started by the host. A call fails at once with the code `offline`. A page can mark a call to run later, and it is then sent as a job once the connection is back. A [keyed call](10-encryption.md#doc-keys-in-lambda-calls) is never saved, so it cannot wait.
@@ -23,7 +23,7 @@ The library does these in order, with no action from the person:
 3. **Send the waiting changes**, oldest first. If one is refused, later changes to the same docs wait with it, and the others still go.
 4. **Go live.** The bar says that everything is saved, or what needs a decision.
 
-- **Nothing is applied twice.** Each waiting change has its action’s ID and its own number within that action, which the host remembers for as long as it keeps the [action](12-undo-and-history.md#how-long-it-lasts). A retry after a lost answer gets the first answer again. A change that waited longer than that is shown to the person before it is sent.
+- **Nothing is applied twice.** Each change has an ID of its own, which the host remembers for 90 days once it has saved it. After a lost answer the shell asks, and hears that it is saved. If one was sent, its answer got lost, and the browser comes back only after those 90 days, nobody can tell any more, so the person sees it before it is sent again.
 - **One tab sends.** With several tabs open, one does the sending and the others follow it.
 - **Not all at once**: after an outage, each device waits a short random time before it returns. Catching up and sending go in batches, so they fit in the person’s request limit.
 - **Running jobs**: a job does not stop when its caller goes offline. The page gets the output it missed, up to the last 1 MB, and the result when the job is done. For a keyed job, that output is sealed to the caller and kept only in memory.
@@ -32,7 +32,7 @@ The library does these in order, with no action from the person:
 
 ## Clashes
 
-A waiting change carries the revision it was based on. The host compares only the fields that the change names (see [On every call](05-contract.md#on-every-call)). For end-to-end docs, the shell does it.
+A waiting change carries the doc as it was before. The shell compares the fields that the change names with the doc as it is now, for docs of both modes, and then saves on the condition that nobody was faster.
 
 | What happened meanwhile | Result |
 | --- | --- |

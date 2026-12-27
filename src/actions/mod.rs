@@ -36,6 +36,7 @@ pub const TAKEN_BACK: &[ &str ] = &[
 	"docs.replace" ,
 	"docs.restore" ,
 	"docs.set" ,
+	"docs.waited" ,
 	"files.delete" ,
 	"files.put" ,
 	"files.rename" ,

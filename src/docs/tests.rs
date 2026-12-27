@@ -26,6 +26,7 @@ mod keyed;
 mod links;
 mod lists;
 mod old;
+mod once;
 mod past;
 mod queries;
 mod sealed;

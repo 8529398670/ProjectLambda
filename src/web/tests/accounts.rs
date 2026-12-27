@@ -322,6 +322,10 @@ fn every_verb_with_the_ids_of_someone_else() {
 		( "docs.changes" , after( "after" , json!( "" ) ) ) ,
 		( "docs.batch" , json!( { "changes": [ { "verb": "docs.put" , "input": whole } ] } ) ) ,
 		(
+			"docs.waited" ,
+			json!( { "batches": [ { "changes": [ { "verb": "docs.put" , "input": whole } ] } ] } ) ,
+		) ,
+		(
 			"collections.sign_mode" ,
 			json!( {
 			"collection": "cards" , "mode": "end-to-end" , "number": 1 , "key_number": 1 , "signature": "AAAA" ,

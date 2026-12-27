@@ -56,6 +56,8 @@ const CollectionList = {
 			editor.line( Text.get( "collections.keep_trash" ) , [ "keep_trash" ] , Text.get( "collections.keep_trash_help" ) ),
 			editor.line( Text.get( "collections.delete_after" ) , [ "delete_after" ] , Text.get( "collections.delete_after_help" ) ),
 			editor.toggle( Text.get( "collections.throwaway" ) , [ "throwaway" ] , false ),
+			editor.choice( Text.get( "collections.offline" ) , [ "offline" ] , [ "edit" , "read" , "off" ].map( ( one ) => [ one , Text.get( `collections.offline_${one}` ) ] ) , String( editor.value( [ "throwaway" ] ) ) === "true" ? "off" : "edit" , Text.get( "collections.offline_help" ) ),
+			editor.choice( Text.get( "collections.clash" ) , [ "clash" ] , [ "ask" , "last" , "first" ].map( ( one ) => [ one , Text.get( `collections.clash_${one}` ) ] ) , "ask" , Text.get( "collections.clash_help" ) ),
 		];
 	},
 

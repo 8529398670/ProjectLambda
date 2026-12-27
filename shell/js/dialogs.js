@@ -67,6 +67,7 @@ const Dialogs = {
 				"page.redo": "redo",
 				"page.history": "history",
 				"page.step": "addStep",
+				"page.waiting": "waiting",
 				"page.listen": "listen",
 			}[ verb ];
 			return { status: 200 , request_id: Transport.newId() , result: await this[ work ]( page , Fields.isObject( input ) ? input : {} , signal ) };
@@ -86,6 +87,7 @@ const Dialogs = {
 		return {};
 	},
 
+	waiting: ( page ) => ( { items: Waiting.list( page ) } ),
 	back: ( page ) => Dialogs.step( page , -1 ),
 	forward: ( page ) => Dialogs.step( page , 1 ),
 

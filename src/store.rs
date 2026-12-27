@@ -110,6 +110,9 @@ pub const PERMITS: Bucket = Bucket( "permits" );
 pub const RETRY_KEYS: Bucket = Bucket( "retry_keys" );
 /// The same, by when they were saved.
 pub const RETRY_TIMES: Bucket = Bucket( "retry_times" );
+/// Which changes that waited in a browser are saved: by the account and their IDs, and by the time.
+pub const ONCE: Bucket = Bucket( "once" );
+pub const ONCE_TIMES: Bucket = Bucket( "once_times" );
 /// Which numbers no lock has had yet.
 pub const LOCK_NUMBERS: Bucket = Bucket( "lock_numbers" );
 /// What each person did, by the UUID of the action.
@@ -263,7 +266,7 @@ pub const HOST_BUCKETS: [ Bucket; 48 + cfg!( feature = "portal" ) as usize ] = [
 	PORTAL ,
 ];
 /// Every bucket of an instance's database. The values in `BODIES` are no records.
-pub const INSTANCE_BUCKETS: [ Bucket; 39 ] = [
+pub const INSTANCE_BUCKETS: [ Bucket; 41 ] = [
 	COLLECTIONS ,
 	DOC_META ,
 	DOC_BODY ,
@@ -285,6 +288,8 @@ pub const INSTANCE_BUCKETS: [ Bucket; 39 ] = [
 	ACTION_NUMBERS ,
 	RETRY_KEYS ,
 	RETRY_TIMES ,
+	ONCE ,
+	ONCE_TIMES ,
 	LOCK_NUMBERS ,
 	JOBS ,
 	JOB_DATA ,

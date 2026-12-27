@@ -154,6 +154,48 @@ body {
 	pointer-events: none;
 }
 
+/* A button, because it leads to what waits. */
+.shell-waiting:not([hidden]) {
+	min-height: 44px;
+	pointer-events: auto;
+}
+
+.shell-updating:not([hidden]) + .shell-waiting:not([hidden]) {
+	bottom: calc(max(1rem, env(safe-area-inset-bottom)) + 4.5rem);
+}
+
+.shell-waiting-question + .shell-waiting-question {
+	margin-top: 1rem;
+}
+
+.shell-waiting-sides {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(min(14rem, 100%), 1fr));
+	gap: 0.75rem;
+}
+
+.shell-waiting-side {
+	display: flex;
+	flex-direction: column;
+	gap: 0.5rem;
+	padding: 0.75rem;
+	border: 1px solid var(--host-border);
+	border-radius: 0.5rem;
+}
+
+.shell-waiting-value {
+	flex: 1;
+	max-height: 12rem;
+	margin: 0;
+	overflow: auto;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+
+.shell-waiting-side .btn {
+	min-height: 44px;
+}
+
 .shell-past p {
 	flex: 1 1 12rem;
 	min-width: 0;

@@ -150,15 +150,7 @@ pub fn not_read( problem: &str ) -> Failure {
 }
 
 fn read_fields( sent: &Sent , mut fields: Object , held: Held ) -> Result<Request , Failure> {
-	let action_id = take_id( &mut fields , "action_id" )?.unwrap_or_else( Uuid::random );
-	let about = About {
-		part_of: take_id( &mut fields , "part_of" )? ,
-		view: take_text( &mut fields , "view" )?.unwrap_or_default() ,
-		label: take_text( &mut fields , "label" )? ,
-		undoes: None ,
-		browser: sent.browser.clone() ,
-	};
-	let about = about.cut();
+	let ( action_id , about ) = take_action( &mut fields , &sent.browser )?;
 	let verb = take_text( &mut fields , "verb" )?
 		.filter( |verb| is_verb_name( verb ) )
 		.ok_or_else( || Failure::bad_request( "verb must be a name such as docs.get." ) )?;
@@ -183,6 +175,19 @@ fn read_fields( sent: &Sent , mut fields: Object , held: Held ) -> Result<Reques
 		deadline ,
 		_held: held ,
 	} )
+}
+
+/// Takes what a request says of the action that it belongs to.
+pub( super ) fn take_action( fields: &mut Object , browser: &str ) -> Result<( Uuid , About ) , Failure> {
+	let action_id = take_id( fields , "action_id" )?.unwrap_or_else( Uuid::random );
+	let about = About {
+		part_of: take_id( fields , "part_of" )? ,
+		view: take_text( fields , "view" )?.unwrap_or_default() ,
+		label: take_text( fields , "label" )? ,
+		undoes: None ,
+		browser: browser.to_owned() ,
+	};
+	Ok( ( action_id , about.cut() ) )
 }
 
 /// Takes a key from the body or from its header. Both can be there if they are the same.

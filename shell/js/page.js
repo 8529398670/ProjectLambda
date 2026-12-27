@@ -14,7 +14,7 @@ const Page = {
 		"page.announce" , "page.bar" , "page.back" , "page.forward" , "page.shortcuts",
 		"groups.create" , "groups.list" , "groups.members" , "groups.change" , "groups.leave" , "groups.rename" , "groups.delete" , "people.find",
 		"page.share" , "page.groups",
-		"channels.open" , "channels.close" , "channels.send",
+		"channels.open" , "channels.close" , "channels.send" , "page.waiting",
 		"page.undo" , "page.redo" , "page.history" , "page.step" , "page.listen",
 	] ),
 
@@ -84,6 +84,7 @@ const Page = {
 		Undo.begin( page );
 		this.current = page;
 		Live.begin( page );
+		Waiting.begin();
 		// Whoever has only a link has no account, and so nothing that belongs to one.
 		if ( !page.link ) {
 			Switch.take( page );
@@ -106,7 +107,7 @@ const Page = {
 				page.place = null;
 				const doc = found;
 				found = null;
-				return { place , found: doc , view: page.view , text: page.text , words: Text.part( "pieces" ) , me: page.me , app: page.app , instance: page.instance , link: Visits.show( page ) , theme: Themes.forPage() , shortcuts: Shortcuts.forPage().host };
+				return { place , found: doc , isOnline: !Away.isAway , view: page.view , text: page.text , words: Text.part( "pieces" ) , me: page.me , app: page.app , instance: page.instance , link: Visits.show( page ) , theme: Themes.forPage() , shortcuts: Shortcuts.forPage().host };
 			},
 			answer: ( message , tell , signal ) => this.answer( page , message , tell , signal ),
 			press: ( id ) => Shortcuts.run( id ),
@@ -128,6 +129,7 @@ const Page = {
 		Past.showLine();
 		Shortcuts.close();
 		SharingPanel.close();
+		Waiting.show();
 		Bar.isAway = false;
 		Frame.close();
 		Ask.close();
@@ -140,7 +142,7 @@ const Page = {
 		let { input = {} } = message;
 		if ( verb === "page.go" ) return this.go( page , input );
 		if ( !this.verbs.has( verb ) ) return Transport.failed( 403 , "not_allowed" , "A page cannot use this verb." );
-		const refused = Visits.refuse( page , verb ) ?? Past.refuse( page , verb );
+		const refused = Visits.refuse( page , verb ) ?? Past.refuse( page , verb ) ?? Waiting.refuse( verb );
 		if ( refused ) return refused;
 		if ( page.waiting >= this.mostWaiting ) {
 			return Transport.failed( 429 , "too_many_requests" , "Too many requests of this page are waiting." , { retry_after: 1 } );
@@ -154,6 +156,9 @@ const Page = {
 			return envelope;
 		};
 		if ( isOf( "docs" ) && typeof input?.collection === "string" ) page.reads?.add( input.collection );
+		if ( verb === "lambdas.start" && input?.later === true ) {
+			try { return await Waiting.answer( page , { input , ...act } ); } finally { page.waiting--; }
+		}
 		if ( isOf( "docs" ) || Docs.CALLS.has( verb ) && ( input?.docs ?? null ) !== null ) {
 			try { return isDone( await Docs.answer( page , { verb , input , idempotency_key , ...act } ) ); } finally { page.waiting--; }
 		}

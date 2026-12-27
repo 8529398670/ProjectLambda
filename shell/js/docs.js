@@ -28,6 +28,8 @@ const Docs = {
 
 	// What this tab knows of each collection, by UUID.
 	copies: new Map(),
+	// The same of those that the host can read.
+	seens: new Map(),
 	// The last change of each doc that this tab is making. The next one waits for it.
 	busy: new Map(),
 
@@ -72,7 +74,8 @@ const Docs = {
 		return read;
 	},
 
-	async run( page , { verb , input , idempotency_key , ...act } ) {
+	// With `canWait` false, a change that needs something after it does not wait for the host.
+	async run( page , { verb , input , idempotency_key , ...act } , canWait = true ) {
 		act.action_id ??= Transport.newId();
 		if ( Object.hasOwn( Sharing.DOCS , verb ) ) return { result: await Sharing.ofDoc( page , verb , input , act ) };
 		if ( verb === "docs.create" && ( input.share ?? null ) !== null ) return this.createShared( page , { verb , input , idempotency_key , ...act } );
@@ -80,15 +83,10 @@ const Docs = {
 			const collection = this.collection( page , input );
 			if ( page.past ) return Past.read( page , collection , verb , input );
 			if ( await this.isPlain( page , collection ) ) {
-				const envelope = await Page.send( page , { verb , input } );
-				const items = envelope.result?.items ?? [ envelope.result ];
-				if ( !items.some( ( item ) => item?.sealed ) ) {
-					for ( const item of items ) if ( item?.mode ) item.mode = "host-readable";
-					return { envelope };
-				}
-				this.copy( page , collection ).hasSealed = true;
+				const found = await Waiting.read( page , collection , verb , input , () => this.lookPlain( page , collection , verb , input ) );
+				if ( found ) return found;
 			}
-			return { result: await this[ verb === "docs.copies" ? "copiesOf" : verb.slice( "docs.".length ) ]( page , collection , input ) };
+			return Waiting.read( page , collection , verb , input , async () => ( { result: await this[ verb === "docs.copies" ? "copiesOf" : verb.slice( "docs.".length ) ]( page , collection , input ) } ) );
 		}
 		// It needs nothing that is in them.
 		if ( verb === "docs.purge" ) return { envelope: await Page.send( page , { verb , input , idempotency_key , ...act } ) };
@@ -96,21 +94,52 @@ const Docs = {
 
 		const isBatch = verb === "docs.batch";
 		const changes = isBatch ? this.readBatch( page , input ) : [ this.readChange( page , verb , input ) ];
-		await Sharing.mayPlace( page , changes );
-		const plain = await Promise.all( changes.map( ( { collection } ) => this.isPlain( page , collection ) ) );
-		if ( plain.every( Boolean ) ) {
-			for ( const { collection } of changes ) await this.allow( page , collection );
-			const envelope = await Page.send( page , { verb , input , idempotency_key , ...act } );
-			if ( envelope.error?.code !== "end_to_end" ) return { envelope };
-			for ( const { collection } of changes ) this.copy( page , collection ).hasSealed = true;
+		let mustWait = false;
+		try { await Sharing.mayPlace( page , changes ); } catch ( error ) {
+			// The person is asked again before a change is sent that waited, and only then.
+			mustWait = canWait && changes.every( ( { collection } ) => Waiting.takes( page , collection ) ) && Waiting.isLost( error ) && await Away.check();
+			if ( !mustWait ) throw error;
 		}
 		try {
-			const results = await this.inTurn( changes , () => this.write( page , changes , act ) );
+			const results = await Waiting.save( page , { changes , act , idempotency_key , canWait , mustWait , keepsAll: isBatch && input.keeps_all === true } , ( once ) => this.change( page , { verb , input , isBatch , idempotency_key } , changes , act , once ) );
 			return { result: isBatch ? { results } : results[ 0 ] };
 		} catch ( error ) {
+			if ( error.envelope ) return { envelope: error.envelope };
 			if ( !isBatch && error instanceof HostError ) delete error.details.index;
 			throw error;
 		}
+	},
+
+	// lookPlain asks the host for docs that it can read. It gives null if one is there that it
+	// cannot.
+	async lookPlain( page , collection , verb , input ) {
+		const envelope = await Page.send( page , { verb , input } );
+		const items = envelope.result?.items ?? [ envelope.result ];
+		if ( items.some( ( item ) => item?.sealed ) ) {
+			this.copy( page , collection ).hasSealed = true;
+			return null;
+		}
+		for ( const item of items ) if ( item?.mode ) item.mode = "host-readable";
+		if ( Waiting.LOOKS.has( verb ) && Waiting.keeps( page , collection ) ) {
+			const seen = this.seen( page , collection );
+			// One with only some of its fields is not the doc.
+			if ( ( input.fields ?? null ) === null ) seen.keep( items.filter( Boolean ) ).catch( ( error ) => console.warn( error ) );
+			if ( envelope.error?.code === "not_found" && typeof input.id === "string" ) seen.drop( input.id );
+		}
+		return { envelope };
+	},
+
+	// change makes changes with the host, and gives a result for each.
+	async change( page , { verb , input , isBatch , idempotency_key } , changes , act , once ) {
+		const plain = await Promise.all( changes.map( ( { collection } ) => this.isPlain( page , collection ) ) );
+		if ( plain.every( Boolean ) ) {
+			for ( const { collection } of changes ) await this.allow( page , collection );
+			const envelope = await Page.send( page , { verb , input: { ...input , ...once && { once } } , idempotency_key , ...act } );
+			if ( !envelope.error ) return isBatch ? envelope.result.results : [ envelope.result ];
+			if ( envelope.error.code !== "end_to_end" ) throw Object.assign( new HostError( envelope.status , envelope.error ) , { envelope } );
+			for ( const { collection } of changes ) this.copy( page , collection ).hasSealed = true;
+		}
+		return this.write( page , changes , act , { ...once && { once } , ...isBatch && input.keeps_all === true && { keeps_all: true } } );
 	},
 
 	// createShared makes a doc and then shares it. Whoever it is for is asked about first.
@@ -123,7 +152,7 @@ const Docs = {
 		await Sharing.loadGroups( context , changes );
 		await Sharing.allow( page , context , [] , changes );
 		if ( !await this.isPlain( page , collection ) ) await Sharing.check( page , context , changes );
-		const made = await this.run( page , { ...request , input: rest } );
+		const made = await this.run( page , { ...request , input: rest } , false );
 		const result = made.result ?? made.envelope.result;
 		if ( result ) await Sharing.change( page , context , collection , result.id , changes , act , true );
 		return made;
@@ -145,7 +174,7 @@ const Docs = {
 		if ( !lambda ) throw this.failure( 403 , "not_listed" , `This page or lambda does not list ${name}.` , { name } );
 		const parts = Fields.list( input , "docs" ).map( ( part ) => this.readPart( page , lambda , part ) );
 		// A job can be found again by the docs that it is for.
-		rest.about ??= parts.flatMap( ( { collection , ids } ) => [ ...ids ?? [] ].map( ( id ) => ( { collection: collection.name , id } ) ) ).slice( 0 , this.MOST_ABOUT );
+		rest.about ??= this.aboutOf( parts );
 		const closed = [];
 		// The host opens the others by itself.
 		for ( const part of parts ) if ( !await this.isPlain( page , part.collection ) ) closed.push( part );
@@ -162,6 +191,10 @@ const Docs = {
 	},
 
 	// readPart reads one entry of a call's docs.
+	aboutOf( parts ) {
+		return parts.flatMap( ( { collection , ids } ) => [ ...ids ?? [] ].map( ( id ) => ( { collection: collection.name , id } ) ) ).slice( 0 , this.MOST_ABOUT );
+	},
+
 	readPart( page , lambda , part ) {
 		const wrong = ( message ) => Fields.wrong( "docs" , message );
 		if ( !Fields.isObject( part ) ) throw wrong( "docs must be a list of objects." );
@@ -233,12 +266,19 @@ const Docs = {
 		return found;
 	},
 
-	copy( page , { id , delete_after } ) {
+	seen( page , { id } ) {
+		const place = `${id} ${page.me.id}`;
+		if ( !this.seens.has( place ) ) this.seens.set( place , new Seen( place ) );
+		return this.seens.get( place );
+	},
+
+	copy( page , { id , delete_after , offline } ) {
 		const place = `${id} ${page.me.id}`;
 		if ( page.link && !this.copies.has( place ) ) this.copies.set( place , new Visited( id , page ) );
 		if ( !this.copies.has( place ) ) this.copies.set( place , new Copy( id , page.instance.id , page.me.id ) );
 		const copy = this.copies.get( place );
 		if ( delete_after !== undefined ) copy.deleteAfter = delete_after;
+		if ( offline !== undefined ) copy.isOff = offline === "off";
 		copy.ask = ( verb , input ) => this.ask( page , verb , input );
 		copy.allow = async () => page.link || this.allow( page , page.collections.find( ( one ) => one.id === id ) );
 		return copy;
@@ -358,7 +398,7 @@ const Docs = {
 	// ask uses a verb with the key of the page.
 	async ask( page , verb , input , act ) {
 		const idempotency_key = Transport.newId();
-		const envelope = await Updating.insist( page , () => Page.send( page , { verb , input , idempotency_key , ...act } ) );
+		const envelope = await Updating.insist( page , () => Page.send( page , { verb , input , idempotency_key , ...act } ) , Boolean( input.once ?? input.batches ) );
 		if ( envelope.error ) throw new HostError( envelope.status , envelope.error );
 		return envelope.result;
 	},
@@ -630,7 +670,7 @@ const Docs = {
 
 	// write makes changes on what this tab knows. If that turns out to be old, it gets the
 	// newest and makes them again.
-	async write( page , changes , act ) {
+	async write( page , changes , act , more = {} ) {
 		const isKnown = ( { collection , id } ) => this.copy( page , collection ).find( id ) !== null;
 		await Promise.all( changes.map( ( { collection } ) => this.copy( page , collection ).open() ) );
 		let stale = changes.filter( ( change ) => !change.isNew && !isKnown( change ) );
@@ -649,7 +689,7 @@ const Docs = {
 			}
 			for ( const { isPlain , collection } of made ) if ( isPlain ) await this.allow( page , collection );
 			try {
-				const { results } = await this.ask( page , "docs.batch" , { changes: made.map( ( { entry } ) => entry ) } , act );
+				const { results } = await this.ask( page , "docs.batch" , { changes: made.map( ( { entry } ) => entry ) , ...more } , act );
 				const answers = made.map( ( { item , collection , more } , at ) => {
 					if ( !item ) return results[ at ];
 					const { id , uuid , revision } = item;
@@ -746,6 +786,7 @@ const Docs = {
 	// forget leaves nothing of the docs in this browser.
 	async forget() {
 		this.copies.clear();
+		this.seens.clear();
 		Keys.forget();
 		await Store.forget();
 	},

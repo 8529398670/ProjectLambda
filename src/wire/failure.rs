@@ -462,6 +462,17 @@ impl Failure {
 
 	/// For a repeat that came too early.
 	#[ must_use ]
+	pub fn already_saved() -> Self {
+		Self::new( 409 , "already_saved" , "This change was saved before." )
+	}
+
+	/// For a change that waited for so long that its ID could be forgotten.
+	#[ must_use ]
+	pub fn cannot_tell() -> Self {
+		Self::new( 409 , "cannot_tell" , "This change can have been saved before." )
+	}
+
+	#[ must_use ]
 	pub fn still_running() -> Self {
 		let mut failure =
 			Self::new( 409 , "still_running" , "The first request with this key still runs." );

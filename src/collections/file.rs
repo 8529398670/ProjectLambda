@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use super::{ Encryption , Keep , SeenBy , Sharing };
+use super::{ Clash , Encryption , Keep , Offline , SeenBy , Sharing };
 use crate::config::reader::{ Reader , Section };
 use crate::config::units::{ DAY , SECOND };
 use crate::docs::paths::Path;
@@ -11,7 +11,7 @@ use crate::lists::text::Can;
 use crate::names;
 use crate::yaml::{ self , Problem };
 
-const NOT_YET: [ &str; 4 ] = [ "written_by" , "storage" , "offline" , "clash" ];
+const NOT_YET: [ &str; 2 ] = [ "written_by" , "storage" ];
 
 /// How many fields can be indexed.
 const MOST_INDEXES: usize = 20;
@@ -24,6 +24,8 @@ pub( super ) struct Settings {
 	pub encryption: Encryption ,
 	pub sharing: Sharing ,
 	pub keep: Keep ,
+	pub offline: Offline ,
+	pub clash: Clash ,
 }
 
 /// The longest that something can be kept.
@@ -69,10 +71,25 @@ pub( super ) fn parse( text: &str ) -> Result<( Settings , Vec<Problem> ) , Vec<
 	}
 	indexes.finish();
 	let keep = read_keep( &top );
+	// Docs that nobody needs for long are not worth a place on every device.
+	let usual = if keep.is_throwaway { Offline::Off } else { Offline::Edit };
+	let offline = Offline::read( &top , "offline" , usual );
+	let clash = match top.text( "clash" , "ask" ).as_str() {
+		"ask" => Clash::Ask ,
+		"last" => Clash::Last ,
+		"first" => Clash::First ,
+		other => {
+			top.wrong( "clash" , &format!( "must be ask, last or first, not {other:?}" ) );
+			Clash::Ask
+		}
+	};
 	top.finish();
 	let ( warnings , problems ) = reader.finish();
 	if problems.is_empty() {
-		Ok( ( Settings { name , indexes: fields , encryption , sharing , keep } , warnings ) )
+		Ok( (
+			Settings { name , indexes: fields , encryption , sharing , keep , offline , clash } ,
+			warnings ,
+		) )
 	} else {
 		Err( problems )
 	}
@@ -201,6 +218,20 @@ mod tests {
 	}
 
 	#[ test ]
+	fn what_waits_for_the_host() {
+		let read = |text: &str| {
+			let settings = parse( &format!( "name: a\n{text}" ) ).unwrap().0;
+			( settings.offline , settings.clash )
+		};
+		assert_eq!( read( "" ) , ( Offline::Edit , Clash::Ask ) );
+		assert_eq!( read( "offline: read\nclash: last" ) , ( Offline::Read , Clash::Last ) );
+		assert_eq!( read( "offline: off\nclash: first" ) , ( Offline::Off , Clash::First ) );
+		assert_eq!( read( "delete_after: 10m\nthrowaway: true" ).0 , Offline::Off );
+		let own = "delete_after: 10m\nthrowaway: true\noffline: edit";
+		assert_eq!( read( own ).0 , Offline::Edit );
+	}
+
+	#[ test ]
 	fn every_mistake_names_its_line() {
 		const GOOD: &str = "new_docs: {encryption: host-readable}\n";
 		for ( text , line , says ) in [
@@ -231,6 +262,8 @@ mod tests {
 				"must be maker, group or everyone" ,
 			) ,
 			( "name: a\nname: b".to_owned() , 2 , "twice" ) ,
+			( "name: a\noffline: maybe".to_owned() , 2 , "must be edit, read or off" ) ,
+			( "name: a\nclash: mine".to_owned() , 2 , "must be ask, last or first" ) ,
 			( "- a".to_owned() , 1 , "keys and values" ) ,
 			( "name: a\nthrowaway: true".to_owned() , 2 , "needs a delete_after" ) ,
 			( "name: a\ndelete_after: 5".to_owned() , 2 , "must be a time" ) ,

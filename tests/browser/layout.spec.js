@@ -259,6 +259,44 @@ for ( const [ name , { touch , ...viewport } ] of Object.entries( SIZES ) ) {
 			await closed;
 		} );
 
+		test( "the list of what waits fits" , async ( { owner } , info ) => {
+			const check = checkOf( owner , info , touch );
+			await owner.goto( "/test" );
+			await frameOf( owner );
+			await owner.evaluate( ( name ) => {
+				const { app , me } = Page.current;
+				const at = new Date().toISOString();
+				const change = { verb: "docs.set" , input: { collection: "cards" , id: "x" , fields: { title: name } } , collection: "cards" , of: "c" , id: "x" , name };
+				const one = ( once , more ) => ( { once , at , order: 1 , account: me.id , app , kind: "docs" , path: "/" , act: {} , changes: [ change ] , questions: [] , ...more } );
+				const about = { collection: "cards" , of: "c" , id: "x" , name };
+				const value = ( text ) => ( { value: text } );
+				const all = [
+					one( "a" , { state: "waiting" , changes: [ change , { ...change , name: "Other" } ] } ),
+					one( "b" , { state: "refused" , why: "read_only" , said: name } ),
+					one( "c" , { state: "old" } ),
+					one( "d" , { state: "waiting" , kind: "start" , name: `lambdas/${name}` , changes: [] } ),
+					one( "e" , { state: "asks" , questions: [
+						{ ...about , kind: "field" , path: `/${name}` , mine: value( `${name} `.repeat( 60 ) ) , theirs: value( name ) },
+						{ ...about , kind: "told" , path: "/title" , mine: value( [ name ] ) , theirs: null },
+						...[ "gone" , "delete" , "taken" ].map( ( kind ) => ( { ...about , kind , path: "" } ) ),
+					] } ),
+				];
+				// The real one would look for them on the disk.
+				Waiting.load = async () => {};
+				Waiting.renew = async () => {};
+				Waiting.due = () => [];
+				Waiting.entries = new Map( all.map( ( entry ) => [ entry.once , entry ] ) );
+				document.getElementById( "updating" ).hidden = false;
+				WaitingPanel.show();
+			} , LONG );
+			await owner.locator( "#waiting-line" ).waitFor();
+			await check( "waiting-line" );
+			await owner.evaluate( () => { document.getElementById( "updating" ).hidden = true; } );
+			await owner.locator( "#waiting-line" ).click();
+			await owner.locator( "#waiting .shell-waiting-question" ).nth( 4 ).waitFor();
+			await check( "waiting" );
+		} );
+
 		test( "the screens for people fit" , async ( { owner } , info ) => {
 			const check = checkOf( owner , info , touch );
 			const body = owner.locator( "#manage-body" );

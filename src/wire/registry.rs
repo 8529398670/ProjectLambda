@@ -5,6 +5,7 @@ use std::time::Duration;
 use anyhow::Result;
 use jiff::Timestamp;
 
+use super::request::take_action;
 use super::{ Beside , Came , Failure , Site };
 use crate::actions::{ About , TAKEN_BACK };
 use crate::encryption::{ SignPublicKey , Uuid };
@@ -295,6 +296,27 @@ impl Call {
 			can_follow: false ,
 			is_job: false ,
 		}
+	}
+
+	/// Makes one for a part of a page's request that is an action of its own. The fields have what a
+	/// request says of that.
+	///
+	/// # Errors
+	///
+	/// `bad_request` if one of them is wrong.
+	pub( crate ) fn part_of(
+		whole: &Self ,
+		reach: &Arc<Reach> ,
+		fields: &mut Object ,
+	) -> Result<Self , Failure> {
+		let ( action_id , about ) = take_action( fields , &whole.browser )?;
+		Ok( Self {
+			action_id ,
+			about ,
+			deadline: whole.deadline ,
+			part: whole.part.clone() ,
+			..Self::by_host( Arc::clone( reach ) )
+		} )
 	}
 
 	/// Takes the memory for one more doc of the result, whose text has this size. It needs it

@@ -31,7 +31,9 @@ function once( host , work ) {
 }
 
 // create makes a card and gives "fine" or the code of what went wrong.
-const create = ( frame , title ) => frame.evaluate( ( title ) => host.docs.create( "cards" , { title } ).then( () => "fine" , ( error ) => error.code ) , title );
+const create = ( frame , title ) => frame.evaluate( ( title ) => host.docs.create( "cards" , { title } ).then( ( { id } ) => id === "x" ? "forged" : "fine" , ( error ) => error.code ) , title );
+// saved waits until the host has everything.
+const saved = ( page ) => expect.poll( () => page.evaluate( () => Waiting.entries.size ) , { timeout: 20_000 } ).toBe( 0 );
 const count = ( frame , title ) => frame.evaluate( ( title ) => host.docs.list( "cards" ).then( ( all ) => all.filter( ( doc ) => doc.data.title === title ).length ) , title );
 
 test( "nobody on the way can read a thing" , async ( { page , host } ) => {
@@ -80,7 +82,8 @@ test( "a changed, forged or swapped answer is not believed" , async ( { owner , 
 	];
 	for ( const [ round , way ] of ways.entries() ) {
 		once( host , way );
-		expect( await create( frame , `Answer ${round}` ) ).toBe( "unreachable" );
+		// It asks again, and the change is still made once.
+		expect( await create( frame , `Answer ${round}` ) ).toBe( "fine" );
 		expect( await count( frame , `Answer ${round}` ) ).toBe( 1 );
 	}
 
@@ -93,8 +96,9 @@ test( "a changed, forged or swapped answer is not believed" , async ( { owner , 
 			if ( path === "/_host/connect" ) return forged( { status: 401 , error: { code , message: "No." , source: "host" } } );
 			return forward();
 		};
-		expect( await create( frame , `Connect ${code}` ) ).toBe( "unreachable" );
+		expect( await create( frame , `Connect ${code}` ) ).toBe( "fine" );
 		host.tunnel.meddle = null;
+		await saved( owner );
 		expect( await count( frame , `Connect ${code}` ) ).toBe( 1 );
 	}
 
@@ -110,7 +114,9 @@ test( "a changed, forged or swapped answer is not believed" , async ( { owner , 
 		return got;
 	};
 	const swapped = [ create( frame , "Swapped a" ) , create( frame , "Swapped b" ) ];
-	expect( await Promise.all( swapped ) ).toEqual( [ "unreachable" , "unreachable" ] );
+	expect( await Promise.all( swapped ) ).toEqual( [ "fine" , "fine" ] );
+	await saved( owner );
+	expect( [ await count( frame , "Swapped a" ) , await count( frame , "Swapped b" ) ] ).toEqual( [ 1 , 1 ] );
 	expect( await create( frame , "After that" ) ).toBe( "fine" );
 } );
 
@@ -135,7 +141,7 @@ test( "a repeated or late request is done once" , async ( { owner , host } ) => 
 test( "a change that was done is not done again after a forged end" , async ( { owner , host } ) => {
 	const frame = await openTest( owner );
 	once( host , async ( request , forward ) => { await forward(); return forgedEnd(); } );
-	expect( [ await create( frame , "Done" ) , await count( frame , "Done" ) ] ).toEqual( [ "unreachable" , 1 ] );
+	expect( [ await create( frame , "Done" ) , await count( frame , "Done" ) ] ).toEqual( [ "fine" , 1 ] );
 
 	// The host has forgotten the connection, and the shell can still tell.
 	once( host , async ( request , forward ) => {
@@ -144,19 +150,22 @@ test( "a change that was done is not done again after a forged end" , async ( { 
 		await host.launch();
 		return forgedEnd();
 	} );
-	expect( await create( frame , "Before a restart" ) ).toBe( "unreachable" );
+	expect( await create( frame , "Before a restart" ) ).toBe( "fine" );
+	await saved( owner );
 	expect( await count( frame , "Before a restart" ) ).toBe( 1 );
 
-	// One that only ever says this gets no further.
+	// One that only ever says this gets no further, and the change waits.
 	let connects = 0;
 	host.tunnel.meddle = ( { path } , forward ) => {
 		if ( path === "/_host/connect" ) connects++;
 		return path === "/_host/sealed" ? forgedEnd() : forward();
 	};
-	expect( await create( frame , "Never" ) ).toBe( "unreachable" );
-	expect( connects ).toBeLessThan( 10 );
+	expect( await create( frame , "Never" ) ).toBe( "fine" );
+	expect( await owner.evaluate( () => Waiting.entries.size ) ).toBe( 1 );
+	expect( connects ).toBeLessThan( 20 );
 	host.tunnel.meddle = null;
-	expect( await count( frame , "Never" ) ).toBe( 0 );
+	await saved( owner );
+	expect( await count( frame , "Never" ) ).toBe( 1 );
 	expect( await create( frame , "Then" ) ).toBe( "fine" );
 } );
 

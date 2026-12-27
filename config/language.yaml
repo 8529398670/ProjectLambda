@@ -1025,6 +1025,16 @@ collections:
   delete_after: Docs delete themselves after
   delete_after_help: "Such as 14d without a change. Without it they stay."
   throwaway: Keep no old copies and no trash
+  offline: Without a connection
+  offline_edit: Docs can be read and changed
+  offline_read: Docs can only be read
+  offline_off: Nothing is kept on devices
+  offline_help: Changes are sent once the host can be reached again.
+  clash: If two people change the same field
+  clash_ask: Ask whoever was without a connection
+  clash_last: Take the change that arrives last
+  clash_first: Keep the one that is there
+  clash_help: The value that is not used stays in the history.
   forget_heading: Delete the old copies too?
   forget_text: From now on nothing old is kept here. The old copies and the trash that are there now are deleted for good.
   forget_yes: Delete them
@@ -1172,12 +1182,51 @@ usage:
 
 # While a new version of the host takes over: the page of a browser that comes then, and the line
 # in one that is open.
+waiting:
+  heading: Waiting for the host
+  away: The host cannot be reached. What you change is kept here until it is back.
+  count: "The host cannot be reached. Changes that wait: {count}"
+  asks: "Changes that need an answer: {count}"
+  help: These changes are not saved yet, or need an answer.
+  help_away: These changes are kept in this browser. They are sent by themselves once the host can be reached.
+  empty: Everything is saved.
+  drop: Leave it out
+  drop_heading: Leave this change out?
+  drop_text: "What you changed in “{name}” is not saved then, and cannot come back."
+  refused: "It was not saved. {reason}"
+  old: This waited for so long that nobody can tell whether it was saved. Look at the doc before you save it again.
+  save_again: Save it again
+  again: Try again
+  copy: Copy what I wrote
+  both_changed: "You and somebody else changed “{field}” of {name}"
+  not_used: "Somebody else changed “{field}” of {name} first, so yours was not used"
+  mine: Yours
+  theirs: Theirs, which is there now
+  use_mine: Use mine
+  use_theirs: Keep theirs
+  fine: That is fine
+  nothing: Nothing
+  gone: "“{name}” was deleted while your change waited"
+  bring_back: Bring it back with my change
+  delete: "You deleted “{name}”, and somebody else changed it meanwhile"
+  delete_yes: Delete it
+  keep: Keep it
+  taken: "There is something else now with the ID of “{name}”"
+  make_other: Save mine beside it
+  no_room: This browser has no more room for changes that wait. Nothing more can be saved until the host can be reached.
+  being_sent: This is on its way to the host already. You can undo it once it is saved.
+  needs_host: That can be undone once the host can be reached.
+  leave_heading: Sign out and lose changes?
+  leave: "Changes that the host does not have yet: {count}. They are deleted here if you sign out."
+  leave_yes: Sign out
+
 updating:
   heading: The host is being updated
   body: This page opens by itself in a moment.
   line: The host is being updated. It goes on by itself in a moment.
 
 errors:
+  cannot_send: Something went wrong in this browser.
   key_changed: The owner of this host has a new key. Look at the line below the bar first.
   place_ended: Your time here is over. Ask an admin of this instance if you still need it.
   role_too_low: Your role is not enough for that.

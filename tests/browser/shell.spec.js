@@ -169,7 +169,9 @@ test( "a restart of the host goes unnoticed" , async ( { owner , host } ) => {
 	const calls = await callsOf( owner );
 	const saved = await frame.evaluate( () => Promise.all( [ 1 , 2 , 3 , 4 , 5 ].map( ( n ) => host.docs.create( "cards" , { n } ) ) ).then( ( all ) => all.length ) );
 	expect( saved ).toBe( 5 );
-	expect( calls.filter( ( call ) => call.verb === "session.open_page" ) ).toHaveLength( 1 );
+	// They wait for a moment if the page did not hear yet that the host is back.
+	await expect.poll( () => frame.evaluate( () => host.docs.list( "cards" ).then( ( docs ) => docs.filter( ( { data } ) => data.n ).length ) ) ).toBe( 5 );
+	await expect.poll( () => calls.filter( ( call ) => call.verb === "session.open_page" ).length ).toBe( 1 );
 } );
 
 test( "a session that ends closes the page" , async ( { owner , context } ) => {

@@ -10,6 +10,7 @@ use jiff::Timestamp;
 use super::copies::{ Kept , body_of , copy_place };
 use super::fields::{ CHANGES , Changed , What };
 use super::history::read_back_to;
+use super::once::Once;
 use super::reader::Reader;
 use super::sealed::{ Put , feed_place };
 use super::sharing::Placing;
@@ -122,6 +123,8 @@ pub( super ) struct Writer<'a> {
 	pub recorder: Option<Recorder> ,
 	/// Whether the state before a change is kept.
 	pub keeps_old: bool ,
+	/// Whether each such state is kept by itself, also if one person saves twice within minutes.
+	pub keeps_all: bool ,
 }
 
 impl Docs {
@@ -132,7 +135,17 @@ impl Docs {
 		let _copies = room_for_copies( call , input )?;
 		let change = read_change( reach , &instance , verb , input )?;
 		let locks: Vec<_> = change.lock.into_iter().collect();
-		self.save( call , reach , &instance , &locks , |writer| writer.run( change ) )
+		let once = Once::read( input )?;
+		if once.is_some() && call.caller.kind() != Kind::Page {
+			return Err( Failure::not_allowed( "Only a page can do that." ).into() );
+		}
+		self.save( call , reach , &instance , &locks , |writer| {
+			if let Some( once ) = once {
+				once.check( writer.tx , reach.account )?;
+				once.note( writer.tx , reach.account )?;
+			}
+			writer.run( change )
+		} )
 	}
 
 	/// Runs many changes, or none if one of them fails.
@@ -146,10 +159,11 @@ impl Docs {
 			return Err( Failure::too_big( most , count ).into() );
 		}
 		let keys = self.people.account_keys( reach.account )?;
-		if let Some( undoes ) = Undoes::read( input )? {
-			if call.caller.kind() != Kind::Page {
-				return Err( Failure::not_allowed( "Only a page can do that." ).into() );
-			}
+		let ( undoes , once ) = ( Undoes::read( input )? , Once::read( input )? );
+		if ( undoes.is_some() || once.is_some() ) && call.caller.kind() != Kind::Page {
+			return Err( Failure::not_allowed( "Only a page can do that." ).into() );
+		}
+		if let Some( undoes ) = undoes {
 			let mut entries = Vec::new();
 			for ( index , one ) in sent.iter().enumerate() {
 				let read = read_entry( one ).and_then( |( verb , input )| match verb {
@@ -165,6 +179,8 @@ impl Docs {
 			}
 			return self.undo_batch( call , reach , &instance , &undoes , entries );
 		}
+		// Of two values that met in one field, the history has both.
+		let keeps_all = input.flag( "keeps_all" )?;
 		// Reading them all first keeps other writers waiting less.
 		let mut changes = Vec::new();
 		for ( index , one ) in sent.iter().enumerate() {
@@ -182,6 +198,10 @@ impl Docs {
 			changes.push( read.map_err( |failure| failure.with( "index" , index as u64 ) )? );
 		}
 		if changes.is_empty() {
+			// This only asks whether it was saved before.
+			if let Some( once ) = once {
+				instance.database.view( |tx| once.check( tx , reach.account ) )?;
+			}
 			return Ok( Json::object( [ ( "results" , Json::List( Vec::new() ) ) ] ) );
 		}
 		let locks = changes.iter().filter_map( |change| match change {
@@ -194,6 +214,11 @@ impl Docs {
 			origin.back_to = instance.database.view( |tx| read_back_to( tx , reach , input ) )?;
 		}
 		self.save_as( origin , call , reach , &instance , &locks , |writer| {
+			if let Some( once ) = once {
+				once.check( writer.tx , reach.account )?;
+				once.note( writer.tx , reach.account )?;
+			}
+			writer.keeps_all = keeps_all;
 			let mut results = Vec::new();
 			let clock = self.clock();
 			for ( index , change ) in changes.into_iter().enumerate() {
@@ -315,6 +340,7 @@ impl Docs {
 				gone: Vec::new() ,
 				recorder: who.origin.map( |origin| Recorder::new( origin , now ) ) ,
 				keeps_old: true ,
+				keeps_all: false ,
 			};
 			let done = work( &mut writer )?;
 			if let Some( recorder ) = writer.recorder.take() {

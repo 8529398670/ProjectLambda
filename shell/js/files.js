@@ -57,13 +57,18 @@ const Files = {
 		const request = { verb , input: Past.inputOf( page , verb , input ) , ...act , idempotency_key: Transport.newId() };
 		// Only these are not the same when they are done twice.
 		if ( ![ "files.delete" , "files.restore" , "files.purge" ].includes( verb ) ) delete request.idempotency_key;
-		const end = Date.now() + this.TRY_FOR;
+		const uploads = [ "files.start" , "files.send" , "files.finish" ].includes( verb );
+		let end = Date.now() + this.TRY_FOR;
 		for ( let tried = 0; ; tried++ ) {
 			const envelope = await Page.send( page , request , beside );
 			if ( !envelope.error ) return envelope;
 			const wait = Math.max( ( envelope.error.retry_after ?? 0 ) * 1000 , Math.min( this.WAIT * 2 ** tried , this.LONGEST_WAIT ) * ( 0.75 + Math.random() / 2 ) );
 			if ( !this.isPassing( envelope , tried ) || Date.now() + wait > end || !Page.isOpen( page ) ) throw new HostError( envelope.status , envelope.error );
 			await new Promise( ( resolve ) => { setTimeout( resolve , wait ); } );
+			if ( uploads && Away.isAway ) {
+				await Away.until();
+				end = Date.now() + this.TRY_FOR;
+			}
 		}
 	},
 
@@ -215,6 +220,8 @@ const Files = {
 		const info = { name: this.name( input.name ?? ( isFile ? file.name : "file" ) ) , type: this.type( file ) , size: file.size };
 		// With this it can be known again after a break. Two others can be just as large.
 		if ( isFile ) info.changed = file.lastModified;
+		// The doc can still wait for the host itself.
+		await Waiting.untilSaved( page , Docs.collection( page , input , true ).id , Docs.checkId( Docs.text( input , "doc" ) , "doc" ) , signal );
 		const place = await this.place( page , input , true );
 		const id = await this.upload( page , place , file , info , null , act , tell , signal );
 		for ( const [ copy , blob ] of Object.entries( copies ) ) {

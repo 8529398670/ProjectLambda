@@ -89,6 +89,7 @@ A page uses the functions of `host`, or `host.send( verb , input )` for a verb t
 | `page.shortcuts` | Yes | |
 | `page.step` | Yes | |
 | `page.undo` | Yes | |
+| `page.waiting` | Yes | |
 | `people.find` | Yes | Yes |
 | `people.me` | Yes | Yes |
 | `run.cancelled` | | Yes |
@@ -105,6 +106,7 @@ A lambda can give codes of its own besides these. `offline` means that there was
 | Code | Status | Message |
 | --- | --- | --- |
 | `add_only` | 403 | You can only add something here. |
+| `already_saved` | 409 | This change was saved before. |
 | `bad_code` | 400 | That code does not work. |
 | `bad_csrf` | 403 | The page is out of date. Load it again. |
 | `bad_file` | 400 |  |
@@ -115,6 +117,7 @@ A lambda can give codes of its own besides these. `offline` means that there was
 | `bad_request` | 400 |  |
 | `bad_signature` | 403 | The signature does not hold. |
 | `cancelled` | 500 | The job was cancelled. |
+| `cannot_tell` | 409 | This change can have been saved before. |
 | `cannot_undo` | 409 | This cannot be taken back. |
 | `changed` | 412 | Something of this was changed since. |
 | `connection_ended` | 401 | The sealed connection has ended. |

@@ -147,6 +147,22 @@ host.here( { collection: "boards" , id: boardId } , ( people ) => drawFaces( peo
 - **A channel** is for what is not saved, such as a pointer or who is typing. Of one kind only the newest message waits, so send where something is and not how far it moved. A message has 16 KB at most, can get lost, and is something to show and never a fact. Whoever can only read listens and gets `read_only` for sending.
 - **`host.here`** counts this person too, and nobody with a link. `<host-here collection="boards" doc="…">` shows the others without more.
 
+## Without a connection
+
+An open page goes on when the host cannot be reached, with no code for it. `get`, `list`, `query` and `watch` give what this browser knows, and changes wait there and are sent once the host is back. A line of the shell says how many wait.
+
+```js
+const stop = host.onOnline( ( { isOnline , waiting } ) => { button.disabled = !isOnline; } );
+const { offline , complete } = await host.docs.query( "cards" , {} );            // both are missing with a connection
+await host.start( "lambdas/sort-list" , { by: "title" } , { later: true } );     // gives null if it waits
+```
+
+- **What is there**: all end-to-end docs of a collection that was looked at, and of a host-readable one the docs that this browser has seen. `complete` is false for the second kind, so a list or a sum can lack something.
+- **What a change answers** has `waiting: true` if it waits. Treat it as saved. `host.waiting()` lists what waits, and `host.isOnline` says how it is now.
+- **If somebody else changed the same field meanwhile**, the person is asked which one stays. `clash` in the file of the collection takes `last` or `first` in place of `ask`. Numbers and lists count both, so use `addToNumber` and `addToList` for a count or a list, not `set` with a value that the page worked out.
+- **What needs the host** fails at once with `offline`: `host.call`, sharing, groups, links, the trash and old copies. An upload waits as long as the page is open.
+- **`offline: read`** in the file of a collection lets its docs only be read then, and `offline: "off"` keeps nothing on devices.
+
 ## Files
 
 ```js
@@ -198,7 +214,7 @@ const { items: [ last ] } = await host.jobs( { doc: { collection: "videos" , id 
 
 ## Errors
 
-Every function throws a `host.Error` with `code`, `status`, `source` (`host`, `lambda` or `browser`), `message` and `details`. Decide by `code`, never by `message`. The library has already tried again after what passes, so show it, keep what the person wrote, and offer a button. `unreachable` for a change can mean that it was made and only the answer got lost.
+Every function throws a `host.Error` with `code`, `status`, `source` (`host`, `lambda` or `browser`), `message` and `details`. Decide by `code`, never by `message`. The library has already tried again after what passes, so show it, keep what the person wrote, and offer a button. A change of a doc whose answer got lost is asked for again and made once. For `host.call`, `unreachable` can mean that the lambda ran and only its answer got lost.
 
 ## Texts
 

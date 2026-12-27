@@ -57,6 +57,8 @@ const Undo = {
 				this.say( Text.get( "history.in_the_past" ) );
 				return false;
 			}
+			const here = await this.goHere( page , direction );
+			if ( here !== null ) return here;
 			const next = await this.next( page , direction );
 			if ( page !== Page.current ) return false;
 			const step = this.stepBefore( page , next , direction );
@@ -90,6 +92,73 @@ const Undo = {
 				}
 			}
 		}
+	},
+
+	// goHere takes back what waits in this browser, or what was saved while the host is away now. It
+	// gives null if that is up to the host.
+	async goHere( page , direction ) {
+		const [ from , to ] = this.lists( page , direction );
+		const last = from.at( -1 );
+		const say = ( label , name ) => {
+			const what = label ?? name;
+			this.sayDone( Text.get( `undo.${direction === "undo" ? "undone" : "redone"}${what ? "_what" : ""}` , { what } ) , direction );
+			return true;
+		};
+		if ( direction === "undo" ) {
+			const waits = await this.waitsFor( page );
+			if ( waits && !( last?.step !== undefined && last.at > Date.parse( waits.at ) ) ) {
+				if ( waits.view ) Page.moveOn( page , this.pathOf( page , waits ) );
+				if ( !await Waiting.undo( waits.entries ) ) throw this.needsHost();
+				// The host can have a part of it already, which is next then.
+				const isPart = page.saved?.has( waits.action );
+				this.move( page , ( { action } ) => action === waits.action && !isPart , waits , direction );
+				return say( waits.label , waits.name );
+			}
+		} else if ( last?.entries ) {
+			await Waiting.redo( page , last.entries );
+			from.pop();
+			if ( !to.some( ( { action } ) => action === last.action ) ) to.push( { action: last.action } );
+			return say( last.label , last.name );
+		}
+		if ( !Away.isAway ) return null;
+		if ( last?.step !== undefined ) return this.doStep( page , last , direction );
+		if ( direction === "redo" && last?.back ) {
+			const back = Waiting.waitingOf( last.back );
+			if ( !back || !await Waiting.undo( back ) ) throw this.needsHost();
+			from.pop();
+			to.push( { action: last.action } );
+			return say( last.label , last.name );
+		}
+		const saved = direction === "undo" && last && page.saved?.get( last.action );
+		const changes = saved && await Waiting.backOf( page , saved );
+		if ( !changes ) throw this.needsHost();
+		// It is a change like any other, and waits.
+		const act = Page.actOf( page , { label: saved[ 0 ].act.label } );
+		const envelope = await Docs.answer( page , { verb: "docs.batch" , input: { changes } , ...act } );
+		if ( envelope.error ) throw new HostError( envelope.status , envelope.error );
+		await Waiting.markBack( act.action_id );
+		const about = { label: saved[ 0 ].act.label , name: saved.at( -1 ).changes.at( -1 ).name };
+		from.pop();
+		to.push( { action: last.action , back: act.action_id , ...about } );
+		for ( const entry of saved ) Waiting.tellPage( page , Waiting.touchedBy( entry ) );
+		return say( about.label , about.name );
+	},
+
+	// waitsFor gives what waits and is next, or null. What is on its way to the host is saved first,
+	// so that nothing before it is taken back in its place.
+	async waitsFor( page ) {
+		let waits = Waiting.lastOf( page );
+		// The host does not know yet what was taken back without it.
+		if ( ( waits?.isSent || Waiting.hasBack( page ) ) && !Away.isAway ) {
+			await Promise.race( [ Waiting.send().catch( () => {} ) , Waiting.rest( Waiting.PATIENCE ) ] );
+			waits = Waiting.lastOf( page );
+		}
+		if ( waits?.isSent || !waits && !Away.isAway && Waiting.hasBack( page ) ) throw this.needsHost();
+		return waits;
+	},
+
+	needsHost() {
+		return new HostError( 0 , { code: "needs_host" , message: Text.get( "waiting.needs_host" ) , source: "browser" } );
 	},
 
 	// takeSetting is for the screens of the host, where only the owner changes something.

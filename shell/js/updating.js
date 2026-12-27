@@ -9,6 +9,10 @@ const Updating = {
 	LASTS: 180_000,
 	LONGEST_WAIT: 3000,
 	isAway: false,
+	// Whether anything answered when it was asked last, and be it that there is nobody.
+	hasAnswer: false,
+	// How long that can take, in milliseconds.
+	ANSWERS: 5000,
 
 	// heard takes the status of an answer. Before a new version answers, what is in between does,
 	// and says that there is nobody.
@@ -20,7 +24,8 @@ const Updating = {
 
 	// insist sends a request of a page again as long as the host is away. It has to be one that the
 	// host does only once.
-	async insist( page , send ) {
+	// With `canWait` it is one that waits in this browser instead, if the host is away.
+	async insist( page , send , canWait = false ) {
 		const end = Date.now() + this.LASTS;
 		let wasAway = false;
 		for ( let tried = 0; ; tried++ ) {
@@ -30,6 +35,7 @@ const Updating = {
 			const isLost = error.source === "browser" && error.code === "unreachable";
 			wasAway ||= isLost && ( status === 502 || status === 503 ) || error.source === "host" && error.code === "updating";
 			const wait = Math.min( 500 * 2 ** tried , this.LONGEST_WAIT ) * ( 0.75 + Math.random() / 2 );
+			if ( canWait && Away.isAway ) return envelope;
 			if ( !wasAway || !isLost && error.code !== "updating" || Date.now() + wait > end || !Page.isOpen( page ) ) return envelope;
 			await new Promise( ( resolve ) => { setTimeout( resolve , wait ); } );
 		}
@@ -50,7 +56,14 @@ const Updating = {
 
 	// isBack asks for something that a host gives only once it lets everyone in.
 	async isBack() {
-		try { return ( await fetch( "/_host/key" , { cache: "no-store" } ) ).ok; } catch { return false; }
+		this.hasAnswer = false;
+		try {
+			const { ok } = await fetch( "/_host/key" , { cache: "no-store" , signal: AbortSignal.timeout( this.ANSWERS ) } );
+			this.hasAnswer = true;
+			return ok;
+		} catch {
+			return false;
+		}
 	},
 
 	show( isShown ) {

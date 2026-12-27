@@ -509,6 +509,7 @@ const Owner = {
 		this.accept( null , null );
 		await Device.forget();
 		await Docs.forget();
+		await Waiting.forget();
 		Switch.forget();
 	},
 
