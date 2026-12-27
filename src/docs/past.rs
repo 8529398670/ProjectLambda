@@ -200,7 +200,7 @@ impl<'a> Past<'a> {
 		let own = if meta.list.is_some() { rights( &self.sight , meta )? } else { None };
 		Ok( state.map( |( meta , data , _held )| {
 			let data = chosen.map_or_else( || data.clone() , |chosen| pick( &data , chosen ) );
-			let mut shown = describe( &meta , doc );
+			let mut shown = describe( &meta , doc , false );
 			shown.extend( own.map( |own| ( "can".to_owned() , own.can.as_str().into() ) ) );
 			shown.insert( "data".to_owned() , Json::Object( data ) );
 			Json::Object( shown )
@@ -293,7 +293,7 @@ impl Docs {
 				if meta.sealed.is_none() {
 					let state = past.state( doc , &meta )?;
 					let state = state.map( |( meta , data , _held )| {
-						let mut shown = describe( &meta , doc );
+						let mut shown = describe( &meta , doc , false );
 						// As text, so that no JSON reader on the way loses digits.
 						shown.insert( "data".to_owned() , write_object( &data ).into() );
 						Json::Object( shown )
@@ -328,9 +328,11 @@ impl Docs {
 					one.insert( "ended_at".to_owned() , ended_at.into() );
 					if meta.gone.is_some() && !since.is_empty() {
 						let ( was , body ) = last_state( tx , collection.id , doc , &meta )?;
-						let mut shown = describe( &was , doc );
-						let sealed =
-							was.sealed.as_ref().map( |sealed| sealed.show( &was , &body ) );
+						let mut shown = describe( &was , doc , false );
+						let sealed = was
+							.sealed
+							.as_ref()
+							.map( |sealed| sealed.show( &was , &body , false ) );
 						shown.extend( sealed.map( |sealed| ( "sealed".to_owned() , sealed ) ) );
 						one.insert( "was".to_owned() , Json::Object( shown ) );
 						held += permits.add( tx , &was )?;

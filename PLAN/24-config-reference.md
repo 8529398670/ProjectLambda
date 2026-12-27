@@ -274,7 +274,7 @@ services:
 | People | The default limits for each user: memory, CPU, running lambdas, storage, requests a minute, and calls and jobs waiting | 2 GB, 2 threads, 10, 2 GB, 600, 1,000 |
 | Signing in | Whether passwords can be used, who must have 2FA (`nobody`, `admins` or `everyone`), how many tries a minute one address gets, how many wrong codes lock an account’s codes and for how long, and how long a [home screen link](06-sign-in.md#on-the-home-screen) and a [link for another device](06-sign-in.md#sign-in-links) work | No; `nobody`; 60; 5, for 15 minutes; 30 minutes each |
 | API keys | How long a new one lasts if its maker does not say, and how long a connector or client key can go unused before it stops | 90 days, 90 days |
-| View links | How many requests a minute one visitor address gets, how many lambda calls one link can start in a day, and how much its saved results take | 120; 1,000; 50 MB |
+| View links | How many requests a minute one visitor address gets, and how many lambda calls one link can start in a day | 120; 1,000 |
 | Jobs | The most a lambda can ask for in `max_run` | 24 hours |
 | Always-on lambdas | How many can be switched on, the memory they share out of what all sandboxes get, and how long one may be quiet | 5, 1.5 GB, 60 seconds |
 | Logs | The most one page or lambda can write in a day in one instance, and the most all logs take together | 10 MB, 1 GB |
@@ -287,7 +287,7 @@ services:
 | Updating the host | How long private jobs and running calls may take to end, how long jobs have to save their place, how long the check may take, and how much of the disk has to be free | 10 minutes, 100 seconds, 30 seconds, 60 seconds, 5 GB |
 | Keeping | Unfinished uploads, idempotency results, the activity log, app usage counts, closed problem reports, and removed collections and instances | 24 hours, 24 hours, 1 year, 1 year, 30 days, 30 days |
 | Notifications | Whether devices can be notified, the other senders, such as iPB and Pushover, with their app tokens, how long the list is kept, how long a failed one is tried again, and the most one app can send a person | Devices on, no others; 30 days; 1 day; 60 an hour |
-| Channels | How many messages a second one person can send on one | 20 |
+| Channels | How many messages a second one page can send | 20 |
 | Coming back online | How much of a job’s output is kept for a device that was away | 1 MB |
 | Alerts | Where the owner’s go, how many failures in a row set one off, and how full a storage limit gets first | The owner’s notifications; 3; 90% |
 | Invites | How long one lasts if its maker does not say | 7 days |

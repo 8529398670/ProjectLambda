@@ -20,7 +20,7 @@ pub( crate ) use groups::{
 	Everyone , NamedBy , delete_group , due , everyone_of , group_for , groups_of , heir_of , is_in_any ,
 	is_lost , made_groups , missing_in , place , rename_group , size_of ,
 };
-pub( crate ) use save::{ Change , Signer , end_over , forget_account , has_over };
+pub( crate ) use save::{ Change , Signer , end_over , forget_account , has_over , mark_due };
 pub( crate ) use sight::Sight;
 pub( crate ) use store::{ accounts_in , find , read };
 

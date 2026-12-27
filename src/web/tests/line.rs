@@ -8,6 +8,7 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde_json::{ Value , json };
 
 use super::client::{ Answer , get , send };
+use super::sealed::is_ended;
 use super::{ HOME , Host };
 use crate::encryption::{
 	BOX_PUBLIC_SIZE , BoxKey , BoxPublicKey , ConnectionKeys , SignKey , Statement , Uuid , Way ,
@@ -93,7 +94,8 @@ impl Line {
 		let ( number , message ) = self.seal( body );
 		let answer = send_sealed( host , headers , &message );
 		// Without room for the message, nothing in it was opened.
-		if answer.status == 429 { answer } else { self.read( number , answer ) }
+		// The session can also have ended a moment ago.
+		if answer.status == 429 || is_ended( &answer ) { answer } else { self.read( number , answer ) }
 	}
 }
 

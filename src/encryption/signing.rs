@@ -245,6 +245,12 @@ impl Statement {
 		Self::of( "list.text" , &[ text.as_bytes() ] )
 	}
 
+	/// What a link for people with no account gives, as the exact text.
+	#[ must_use ]
+	pub fn link_text( text: &str ) -> Self {
+		Self::of( "link.text" , &[ text.as_bytes() ] )
+	}
+
 	#[ must_use ]
 	pub fn collection_mode(
 		instance: Uuid ,

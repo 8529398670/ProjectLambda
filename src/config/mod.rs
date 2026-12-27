@@ -56,6 +56,9 @@ pub struct Settings {
 	pub signing_in: SigningIn ,
 	/// How long an invite works if nobody says anything else.
 	pub invite_lasts: Duration ,
+	pub links: LinkLimits ,
+	/// How many messages a page can send to others in a second.
+	pub messages: u64 ,
 	pub doc_size: u64 ,
 	pub call_size: u64 ,
 	pub batch_size: u64 ,
@@ -91,6 +94,21 @@ pub struct Settings {
 	pub test_machine: String ,
 	/// The folder of the only app, if this host came with one.
 	pub pack: Option<PathBuf> ,
+}
+
+/// How much can be done through one link for people with no account.
+#[ derive( Clone , Copy , Debug , PartialEq , Eq ) ]
+pub struct LinkLimits {
+	/// How many requests a minute can come from each address.
+	pub requests: u64 ,
+	/// How many calls of lambdas a day.
+	pub calls: u64 ,
+}
+
+impl Default for LinkLimits {
+	fn default() -> Self {
+		Self { requests: 120 , calls: 1000 }
+	}
 }
 
 /// The machine that puts back the newest backup from time to time, and looks if all of it is there.
@@ -537,6 +555,15 @@ fn parse( raw: &str , file: &Path ) -> Parsed {
 	let invites = top.child( "invites" );
 	let invite_lasts = invites.duration( "last" , 7 * DAY , DAY , 365 * DAY );
 	invites.finish();
+	let open_links = top.child( "links" );
+	let links = LinkLimits {
+		requests: open_links.number( "requests" , 120 , 10 , 1_000_000 ) ,
+		calls: open_links.number( "calls" , 1000 , 1 , 1_000_000 ) ,
+	};
+	open_links.finish();
+	let channels = top.child( "channels" );
+	let messages = channels.number( "messages" , 20 , 1 , 1000 );
+	channels.finish();
 
 	let sizes = top.child( "sizes" );
 	let doc_size = sizes.size( "doc" , MB , KB , 10 * MB );
@@ -610,6 +637,8 @@ fn parse( raw: &str , file: &Path ) -> Parsed {
 		link_lasts ,
 		signing_in: ways ,
 		invite_lasts ,
+		links ,
+		messages ,
 		doc_size ,
 		call_size ,
 		batch_size ,

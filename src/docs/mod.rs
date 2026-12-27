@@ -6,6 +6,7 @@ mod fields;
 mod handing;
 mod history;
 mod holder;
+mod news;
 mod past;
 pub mod paths;
 mod permits;
@@ -28,11 +29,13 @@ pub( crate ) use copies::{ size_of_copies , size_of_docs };
 pub( crate ) use fields::try_change;
 pub( crate ) use handing::{ Goes , Left , LeftIn };
 pub( crate ) use holder::{ FilesKeys , Holder };
+pub( crate ) use news::{ note_files , open_place };
 pub( crate ) use past::moment_of;
 pub( crate ) use permits::release;
+pub( crate ) use read::read_limit;
 pub( crate ) use reseal::{ Chosen , copy_some , reseal };
 pub( crate ) use sealed::read_bytes;
-pub( crate ) use sharing::may_add;
+pub( crate ) use sharing::{ is_read_by , is_shared_by , may_add };
 pub use take_in::{ Counts , Fit , Taking };
 pub( crate ) use take_in::{ forget_import , take_actions };
 pub( crate ) use trash::{ Due , Lost , read_cursor , show_gone , write_cursor };
@@ -59,6 +62,7 @@ use crate::encryption::{ DocKey , Uuid , hash_doc_id , open_body , unwrap_doc_ke
 use crate::indexes::Memory;
 use crate::json::{ Json , NO_ROOM , Object };
 use crate::lambdas::TakeBack;
+use crate::links;
 use crate::lists::text::{ Can , Rights };
 use crate::lists::{ Sight , Under };
 use crate::people::{ Instance , People };
@@ -151,6 +155,12 @@ struct Meta {
 	/// The list that says who else can use it. Without one only its owner can.
 	#[ serde( default , skip_serializing_if = "Option::is_none" ) ]
 	list: Option<Under> ,
+	/// The action that its newest number in the collection is of, if that is not `action`.
+	#[ serde( default , skip_serializing_if = "Option::is_none" ) ]
+	numbered_by: Option<Uuid> ,
+	/// Whether it has that number because of its files.
+	#[ serde( default , skip_serializing_if = "std::ops::Not::not" ) ]
+	is_of_files: bool ,
 }
 
 impl Meta {
@@ -308,6 +318,7 @@ impl Docs {
 				}
 			}
 			actions::forget( tx , collection , None )?;
+			links::remove_boxes( tx , |one , _| one == collection )?;
 			attached::remove_of_collection( tx , collection )
 		} )?;
 		attached::unlink( &self.settings.data_dir , instance.id , &gone );
@@ -317,10 +328,17 @@ impl Docs {
 	/// Adds the verbs of this module.
 	pub fn register( self: Arc<Self> , registry: &mut Registry ) {
 		const CALLERS: &[ Kind ] = &[ Kind::Page , Kind::Lambda ];
+		// Links can be used to look at docs, and for nothing else here.
+		const LOOKERS: &[ Kind ] = &[ Kind::Page , Kind::Lambda , Kind::Visitor ];
 		let docs = self;
 		let mut add = |name , changes , run: fn( &Self , &Call , &Input ) -> Result<Json>| {
 			let docs = Arc::clone( &docs );
-			let verb = Verb { name , callers: CALLERS , changes , before_setup: false };
+			let callers = if [ "docs.get" , "docs.list" , "docs.query" ].contains( &name ) {
+				LOOKERS
+			} else {
+				CALLERS
+			};
+			let verb = Verb { name , callers , changes , before_setup: false };
 			registry.add( verb , move |call , input| run( &docs , call , input ) );
 		};
 		add( "docs.get" , false , Self::get );
@@ -355,7 +373,9 @@ impl Docs {
 			( "lists.save" , true , Self::save_list ) ,
 		] {
 			let docs = Arc::clone( &docs );
-			let verb = Verb { name , callers: &[ Kind::Page ] , changes , before_setup: false };
+			const PAGES: &[ Kind ] = &[ Kind::Page , Kind::Visitor ];
+			let callers = if name == "docs.changes" { PAGES } else { &PAGES[ ..1 ] };
+			let verb = Verb { name , callers , changes , before_setup: false };
 			registry.add( verb , move |call , input| run( &docs , call , input ) );
 		}
 		for name in CHANGES {

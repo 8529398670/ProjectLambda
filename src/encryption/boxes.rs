@@ -19,6 +19,8 @@ pub const BOX_PUBLIC_SIZE: usize = 1216;
 /// The size of what carries a shared secret to the holder of a private key.
 pub const CARRIER_SIZE: usize = 1120;
 pub( super ) const CARRIER_RANDOMNESS: usize = 64;
+/// How much longer something is once it is sealed to a public key.
+pub const BOX_GROWS: usize = 1 + CARRIER_SIZE + NONCE_SIZE + TAG_SIZE;
 
 /// The private half of an X-Wing pair, which is X25519 and ML-KEM-768 together.
 /// It refuses the X25519 points that give everyone the same secret, as libsodium

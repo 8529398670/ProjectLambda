@@ -71,6 +71,9 @@ signing_in:
   codes_wait: 15m           # for how long
 invites:
   last: 7d                  # how long an invite works, if its maker picks nothing else
+links:                      # for people with no account
+  requests: 120             # how many requests a minute one visitor address gets on a link
+  calls: 1000               # how many lambda calls one link can start in a day
 sizes:
   doc: 1MB                  # the largest doc
   call: 6MB                 # the largest request, and the largest answer of a lambda
@@ -82,6 +85,8 @@ jobs:
 logs:                       # what lambdas and pages write; past either limit the oldest lines go
   a_day: 10MB               # the most of one page or lambda, in one instance, on one day
   all: 1GB                  # the most of all together
+channels:                   # what open pages send to each other, such as where somebody points
+  messages: 20              # how many one page can send in a second
 locks:
   last: 30s                 # how long a lock of a lambda lasts, unless it is renewed
 slow_lambdas:               # when the Logs screen says what would make a lambda faster

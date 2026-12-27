@@ -88,6 +88,7 @@ fn write( part: &Part<'_> , folder: &Path , file: &mut fs::File , out: &mut dyn 
 		link_lasts: std::time::Duration::ZERO ,
 		signing_in: Default::default() ,
 		invite_lasts: std::time::Duration::from_secs( 7 * 24 * 60 * 60 ) ,
+		links: Default::default() ,
 		limits: Default::default() ,
 		has_backups: false ,
 		pack: None ,

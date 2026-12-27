@@ -73,6 +73,8 @@ pub struct Sent {
 	pub idempotency_key: Option<String> ,
 	/// What the browser calls itself, or nothing.
 	pub browser: String ,
+	/// Where it came from, as far as requests are counted by that.
+	pub visitor: String ,
 	/// Uses up one of the visitor's tries at a sign-in link. It gives how long to
 	/// wait if there is none left. It is missing where nothing is counted.
 	pub take_try: Option<Box<dyn Fn() -> Option<Duration> + Send>> ,
@@ -98,6 +100,7 @@ impl Default for Sent {
 			origin: None ,
 			idempotency_key: None ,
 			browser: String::new() ,
+			visitor: String::new() ,
 			take_try: None ,
 			part: None ,
 			seat: Seat::default() ,

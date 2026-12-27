@@ -74,14 +74,14 @@ Some parts of an app cannot be one of its pages, because they live inside anothe
 
 ## Live updates and channels
 
-- **Watching**: a page can watch one doc, a query or a whole collection, and gets each change as it happens, so a screen with many docs needs only one watch. It only hears about docs the person can read. For end-to-end docs the host sends the sealed change, and the shell opens it and applies the query.
+- **Watching**: a page can watch one doc, a query or a whole collection, and gets each change as it happens, so a screen with many docs needs only one watch. It only hears about docs the person can read. The host says which docs changed and nothing of what is in them, and the page’s own read brings the rest, so the same checks hold as for every read.
 - **Channels** carry short messages that are not saved, such as who is typing. Each channel belongs to a doc or a group. Whoever can read that doc, or is in that group, can listen. Whoever can write to it can publish. No channel is open to everyone.
 - **On a doc that only lambdas write**, nobody else could publish by that rule. So the lambda says who may, with `can_send`, when it makes or shares the doc: `nobody` (the default), `readers`, or the people and groups it names, who must be able to read the doc. Players of a game can then show each other a card being dragged, or how far they are in a race, several times a second and with no lambda call.
 	- **A message changes nothing.** What counts, such as a move or a result, still goes through the lambda, which checks it. A page treats a message as something to show and never as a fact.
 	- **It goes to everyone who can read the doc**, so nothing hidden belongs in it. The lambda can give one player a doc of their own for that.
 	- A viewer or a view link can listen and never send.
 - **Who sent it** is added to each message by the host, so nobody can speak for someone else.
-- **How many**: one person can send 20 messages a second on a channel. Past that the answer is 429, and the library sends only the newest one of each kind.
+- **How many**: one page can send 20 messages a second. Past that the answer is 429, and the library sends only the newest one of each kind.
 - **Presence** (who is here now) follows the same rule.
 - On an end-to-end doc, the shell seals channel messages with the doc’s key, so the host cannot read them.
 - After a lost connection, a page picks up from the last change it saw. Every doc has the number of its last change, so the shell loads only what changed after the last one it saw, however long it was away (see [Coming back](13-offline.md#coming-back)).

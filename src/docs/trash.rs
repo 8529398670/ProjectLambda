@@ -24,6 +24,7 @@ use crate::collections::{ Collection , Keep };
 use crate::encryption::Uuid;
 use crate::json::Json;
 use crate::keeping::trusted_now;
+use crate::links;
 use crate::lists::Sight;
 use crate::lists::text::Can;
 use crate::people::Instance;
@@ -389,6 +390,7 @@ impl Writer<'_> {
 
 	/// The files of a doc that is deleted for good go with it.
 	pub fn remove_files( &mut self , collection: Uuid , doc: Uuid , meta: &Meta ) -> Result<()> {
+		links::remove_boxes( self.tx , |from , one| ( from , one ) == ( collection , doc ) )?;
 		if meta.files_keys.is_some() || meta.has_new_files {
 			self.gone.extend( attached::remove_of_doc( self.tx , collection , doc )? );
 		}

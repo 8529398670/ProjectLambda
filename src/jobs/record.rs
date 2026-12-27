@@ -119,6 +119,7 @@ impl Record {
 			keyed: keyed.cloned() ,
 			// It goes on after the page is closed.
 			ending: Ending::default() ,
+			visit: None ,
 		}
 	}
 

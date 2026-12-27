@@ -437,7 +437,9 @@ impl People {
 	pub( crate ) fn end_page_keys( &self ) -> Result<()> {
 		let sessions = self.database.view( |tx| tx.all::<Session>( SESSIONS ) )?;
 		let left: BTreeSet<_> = sessions.into_iter().map( |( place , _ )| place ).collect();
-		self.page_keys.keep( |session , _| left.contains( session.as_bytes() ) );
+		// Those of a link belong to nobody who could sign out.
+		self.page_keys
+			.keep( |session , reach| reach.visit.is_some() || left.contains( session.as_bytes() ) );
 		Ok( () )
 	}
 

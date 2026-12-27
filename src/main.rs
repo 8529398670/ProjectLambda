@@ -31,6 +31,8 @@ use projectlambda::jobs::{ self , Jobs };
 use projectlambda::json::Json;
 use projectlambda::keeping::Keeping;
 use projectlambda::lambdas::{ self , Lambdas };
+use projectlambda::links::Links;
+use projectlambda::live::Live;
 use projectlambda::locks::{ LockVerbs , MOST_WAITING };
 use projectlambda::logs::Logs;
 use projectlambda::manage::Manage;
@@ -762,6 +764,7 @@ fn serve( alone: Option<u16> , closed: Option<String> ) -> Result<()> {
 		link_lasts: settings.link_lasts ,
 		signing_in: settings.signing_in.clone() ,
 		invite_lasts: settings.invite_lasts ,
+		links: settings.links ,
 		limits: settings.people.clone() ,
 		has_backups: !settings.backups.to.is_empty() ,
 		pack: pack.clone() ,
@@ -902,6 +905,9 @@ fn serve( alone: Option<u16> , closed: Option<String> ) -> Result<()> {
 	};
 	let attached = Attached::new( attached_settings , Arc::clone( &people ) )?;
 	Arc::clone( &attached ).register( &mut registry );
+	Links::new( Arc::clone( &people ) , space.clone() ).register( &mut registry );
+	Live::new( Arc::clone( &docs ) , Arc::clone( &people ) , settings.messages , jobs.stopping() )
+		.register( &mut registry );
 	let host = Host {
 		people: Arc::clone( &people ) ,
 		apps: Arc::clone( &apps ) ,

@@ -186,6 +186,15 @@ impl Lambdas {
 		let longest = Timestamp::now() + LONGEST_CALL;
 		let above = reach.run.as_ref();
 		let ends = [ call.deadline , above.map( |above| above.ends ) ];
+		if let Some( visit ) = &reach.visit {
+			if input.value( "docs" ).is_some() {
+				let message = "What a link shows cannot be opened for a lambda.";
+				return Err( Failure::not_allowed( message ).into() );
+			}
+			if let Some( wait ) = self.people.take_call_of( visit.link ) {
+				return Err( Failure::too_many_requests( wait ).into() );
+			}
+		}
 		let member = self.people.member_of( reach )?;
 		let instance = self.people.instance( reach.instance ).ok_or_else( Failure::key_expired )?;
 		// Everything up to the answer can take long, and is in nobody's way.
@@ -623,6 +632,7 @@ fn reach_of( asked: &Asked<'_> , keyed: Option<Arc<Keyed>> , run: Run ) -> Reach
 		is_keyed: asked.is_keyed ,
 		keyed ,
 		ending: caller.ending.below() ,
+		visit: caller.visit.clone() ,
 	}
 }
 

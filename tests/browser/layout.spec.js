@@ -231,6 +231,9 @@ for ( const [ name , { touch , ...viewport } ] of Object.entries( SIZES ) ) {
 					groupMembers: async () => ( { items: members.slice( 0 , 2 ) } ),
 					find: async () => ( { items: [ { id: "x" , kind: "person" , name } , { id: "z" , kind: "person" , name } , { id: "y" , kind: "group" , name } ] } ),
 				} );
+				Object.assign( Links , {
+					list: async () => ( { items: [ { id: "l" , kind: "view" , name , made: at , ends: at , works: true } , { id: "m" , kind: "view" , name , made: at , ends: null , works: false } ] } ),
+				} );
 			} , LONG );
 			const panel = owner.locator( "#sharing" );
 			const pick = async () => {
@@ -240,14 +243,16 @@ for ( const [ name , { touch , ...viewport } ] of Object.entries( SIZES ) ) {
 				await panel.locator( ".host-people-one" ).first().waitFor();
 			};
 			const closed = frame.evaluate( () => host.share( "cards" , "any" ).then( () => "" ) );
-			await panel.locator( "details" ).evaluate( ( one ) => { one.open = true; } );
+			await panel.locator( "details" ).first().waitFor();
+			await panel.locator( "details" ).evaluateAll( ( all ) => { for ( const one of all ) one.open = true; } );
 			await pick();
 			await check( "sharing" );
 			await panel.getByRole( "button" , { name: "All groups" } ).or( panel.getByRole( "button" , { name: "Groups" , exact: true } ) ).click();
 			await panel.locator( "button.shell-row" ).waitFor();
 			await check( "sharing-groups" );
 			await panel.locator( "button.shell-row" ).click();
-			await panel.locator( "details" ).evaluate( ( one ) => { one.open = true; } );
+			await panel.locator( "details" ).first().waitFor();
+			await panel.locator( "details" ).evaluateAll( ( all ) => { for ( const one of all ) one.open = true; } );
 			await pick();
 			await check( "sharing-group" );
 			await panel.locator( "[data-close]" ).click();

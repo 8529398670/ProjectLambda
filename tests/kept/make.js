@@ -165,6 +165,12 @@ async function lend( account , mode ) {
 	await doc( "docs.create" , { id: `${mode}-added` , data: { title: `${mode} to add to` , list: [] } , group: group.id , others_can: "add" } );
 	await doc( "docs.create" , { id: `${mode}-lent` , data: { title: `${mode} lent` } } );
 	await client.Sharing.share( page , client.Docs.collection( page , { collection: "cards" } , true ) , `${mode}-lent` , { with: [ { account , can: "read" } ] } , {} );
+	// Links for people with no account, for the group and for a drop box.
+	await client.Links.make( page , { group: group.id , collections: [ "cards" ] , view: "/" } , { action_id: globalThis.crypto.randomUUID() } , "" , true );
+	const on = { collection: "cards" , doc: `${mode}-lent` };
+	const { id: box } = await client.Links.makeBox( page , { ...on , most: 9 } , { action_id: globalThis.crypto.randomUUID() } );
+	await client.Links.make( page , { ...on , box , view: "/" } , { action_id: globalThis.crypto.randomUUID() } , "" , true );
+	await client.Links.add( page , { ...on , box , data: `${mode} entry` } , {} , globalThis.crypto.randomUUID() );
 	return group.id;
 }
 

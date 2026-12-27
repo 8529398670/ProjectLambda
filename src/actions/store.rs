@@ -541,6 +541,11 @@ pub struct Recorder {
 }
 
 impl Recorder {
+	/// The action that the changes join.
+	pub fn group( &self ) -> Uuid {
+		self.origin.group
+	}
+
 	#[ must_use ]
 	pub fn new( origin: Origin , now: Timestamp ) -> Self {
 		Self { origin , now , action: None , had: 0 }

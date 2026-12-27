@@ -104,6 +104,8 @@ export class Tunnel {
 			answer.writeHead( got.statusCode , got.headers );
 			// An answer that breaks off at the host does so here too.
 			got.once( "close" , () => { if ( !got.complete ) answer.destroy(); } );
+			// And a browser that left takes its stream at the host with it.
+			answer.once( "close" , () => got.destroy() );
 			return got.pipe( answer );
 		}
 		const body = await bytesOf( request );

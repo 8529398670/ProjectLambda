@@ -366,6 +366,7 @@ pub( crate ) fn read_sign_key( text: &str ) -> Option<SignPublicKey> {
 	SignPublicKey::read( &URL_SAFE_NO_PAD.decode( text ).ok()? ).ok()
 }
 
-fn read_box_key( text: &str ) -> Option<BoxPublicKey> {
+/// Reads a public key to seal to, in Base64url.
+pub( crate ) fn read_box_key( text: &str ) -> Option<BoxPublicKey> {
 	BoxPublicKey::read( &URL_SAFE_NO_PAD.decode( text ).ok()? ).ok()
 }

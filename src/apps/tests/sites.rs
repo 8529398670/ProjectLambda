@@ -192,6 +192,7 @@ fn what_a_session_of_one_app_may_do() {
 		"app_keys.read" ,
 		"app_keys.save" ,
 		"links.look" ,
+		"links.open" ,
 		"links.use" ,
 		"owner.read" ,
 		"passes.use" ,

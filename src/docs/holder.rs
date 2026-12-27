@@ -17,8 +17,8 @@ use super::{
 use crate::actions::Moment;
 use crate::collections::Collection;
 use crate::encryption::{ DocKey , FilesKey , Uuid , open_body , unwrap_files_keys };
-use crate::lists::Sight;
 use crate::lists::text::Can;
+use crate::lists::{ self , Sight };
 use crate::owner::AccountKeys;
 use crate::people::Instance;
 use crate::store::{ DOC_META , Tx , WriteTx };
@@ -196,6 +196,15 @@ impl Holder {
 		if self.may_erase( tx , account )? { Ok( () ) } else { Err( Failure::not_for_good().into() ) }
 	}
 
+	/// Fails if an account does not decide who else can use the doc.
+	pub fn check_share( &self , tx: &Tx , account: Uuid ) -> Result<()> {
+		if may_share( &Sight::new( tx , account ) , &self.meta )? {
+			Ok( () )
+		} else {
+			Err( Failure::not_allowed( "Only who manages the doc can do that." ).into() )
+		}
+	}
+
 	pub fn id( &self ) -> &str {
 		&self.meta.id
 	}
@@ -226,14 +235,21 @@ impl Holder {
 
 	/// Checks that a device wrapped the key of a new file with what the doc has now, and that
 	/// this is no older than the account's own key.
-	pub fn is_newest( &self , input: &Input , keys: Option<&AccountKeys> ) -> Result<() , Failure> {
+	pub fn is_newest( &self , tx: &Tx , input: &Input , keys: Option<&AccountKeys> ) -> Result<()> {
 		if input.optional_number( "revision" )? != Some( self.meta.revision ) {
-			return Err( Failure::changed( Some( self.meta.revision ) ) );
+			return Err( Failure::changed( Some( self.meta.revision ) ).into() );
+		}
+		// Under a list it is the secret of the list that counts. The last change can be somebody
+		// else's, whose keys have other numbers.
+		if let Some( under ) = self.meta.list {
+			let found = lists::find( tx , under.list )?;
+			let is_newest = found.is_some_and( |( _ , list )| list.secret.number == under.secret );
+			return is_newest.then_some( () ).ok_or_else( || Failure::sharing_changed().into() );
 		}
 		let newest = keys.ok_or_else( Failure::bad_signature )?.number;
 		let is_newest =
 			self.meta.sealed.as_ref().is_none_or( |sealed| sealed.key_number == newest );
-		is_newest.then_some( () ).ok_or_else( || Failure::other_account_key( newest ) )
+		is_newest.then_some( () ).ok_or_else( || Failure::other_account_key( newest ).into() )
 	}
 
 	/// Notes that a file is attached with the key that the doc has now, and gives how many there

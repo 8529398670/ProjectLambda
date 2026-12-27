@@ -25,6 +25,8 @@ const Connection = {
 	// The fingerprint in the link that was opened, which counts more than what this
 	// browser remembers.
 	wanted: "",
+	// Whether it says which device this is. For somebody with a link it does not.
+	signs: true,
 
 	TRIES: 3,
 	// A bigger request does not go beside the opening, because it may have to be sent
@@ -282,7 +284,7 @@ const Connection = {
 
 	async open( rider ) {
 		let known = true;
-		let signs = true;
+		let { signs } = this;
 		for ( let left = this.TRIES; left > 0; left-- ) {
 			const { connection , signature } = await this.connect( known , signs );
 			// It goes along only once. After that nobody knows what became of it.

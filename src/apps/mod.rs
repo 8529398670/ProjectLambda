@@ -6,6 +6,7 @@ mod paths;
 mod sites;
 #[ cfg( test ) ]
 mod tests;
+mod visits;
 
 use std::collections::{ BTreeMap , BTreeSet };
 use std::fs;

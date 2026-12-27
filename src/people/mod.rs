@@ -57,9 +57,10 @@ pub use links::Link;
 use passes::Passes;
 pub use secrets::Secrets;
 
-use crate::config::{ PeopleLimits , SigningIn };
+use crate::config::{ LinkLimits , PeopleLimits , SigningIn };
 use crate::encryption::{ BoxPublicKey , HostKeys , SignPublicKey , Uuid , good_csrf_token };
 use crate::keys::{ CallKeys , Credential , PageKeys };
+use crate::links::Counts;
 use crate::log;
 use crate::owner::Whose;
 use crate::packed::Pack;
@@ -161,6 +162,8 @@ pub struct Settings {
 	pub signing_in: SigningIn ,
 	/// How long an invite works if nobody says anything else.
 	pub invite_lasts: Duration ,
+	/// How much can be done through one link.
+	pub links: LinkLimits ,
 	/// What everybody has whose instance says nothing else.
 	pub limits: PeopleLimits ,
 	/// Without backups, nobody has to save keys that would open them.
@@ -192,6 +195,8 @@ pub struct People {
 	sizes: limits::Sizes ,
 	/// Counts the requests of each account.
 	requests: Limits ,
+	/// Counts the calls of lambdas through each link.
+	link_calls: Counts ,
 }
 
 impl People {
@@ -219,6 +224,7 @@ impl People {
 			tries: passwords::Tries::default() ,
 			sizes: limits::Sizes::default() ,
 			requests: Limits::default() ,
+			link_calls: Counts::default() ,
 		};
 		people.open_instances()?;
 		Ok( people )
@@ -262,12 +268,24 @@ impl Callers for People {
 			if !is_there( &reach ) {
 				return Err( Failure::key_expired() );
 			}
-			self.check_place( reach.account )?;
+			if let Some( visit ) = &reach.visit {
+				self.check_visit( &reach , visit.link )?;
+			} else {
+				self.check_place( reach.account )?;
+			}
 			return Ok( Caller::Lambda( reach ) );
 		}
 		let found = self.page_keys.find( key , ( self.now )() ).ok_or_else( Failure::key_expired )?;
 		if !is_there( &found.reach ) {
 			return Err( Failure::key_expired() );
+		}
+		if let Some( visit ) = &found.reach.visit {
+			// Whoever is signed in leaves that behind when they open a link.
+			if matches!( came , Came::Sealed( Some( _ ) ) ) {
+				return Err( Failure::key_expired() );
+			}
+			self.check_visit( &found.reach , visit.link )?;
+			return Ok( Caller::Visitor( found.reach ) );
 		}
 		// In any other browser it is a copy.
 		if let Came::Sealed( session ) = came
@@ -316,6 +334,10 @@ impl Callers for People {
 		let Some( limits ) = self.limits_of( reach.account )? else { return Ok( None ) };
 		let most = u32::try_from( limits.requests ).unwrap_or( u32::MAX );
 		Ok( self.requests.take( "account" , &reach.account.to_string() , most , Instant::now() ) )
+	}
+
+	fn take_visit( &self , link: Uuid , visitor: &str ) -> Option<Duration> {
+		self.take_visit( link , visitor )
 	}
 
 	fn take_shell_request( &self , signed_in: &SignedIn ) -> Option<Duration> {

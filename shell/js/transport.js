@@ -38,6 +38,7 @@ const Transport = {
 	// ask sends a request and always gives an envelope. When the host did not
 	// answer, it is one made here. `beside` has bytes for the host to go along with it.
 	async ask( request , beside ) {
+		Live.did( request );
 		request = { ...request , request_id: this.newId() };
 		let body;
 		try {
@@ -56,6 +57,15 @@ const Transport = {
 	// expect says which host a link is for, by the fingerprint in it.
 	expect( fingerprint ) {
 		Connection.expect( fingerprint );
+	},
+
+	// signNothing lets no connection say which device this is.
+	signNothing() {
+		Connection.signs = false;
+	},
+
+	isOpen() {
+		return Connection.current !== null;
 	},
 
 	// hostKey is the key of the host that has just answered.

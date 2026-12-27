@@ -18,8 +18,8 @@ mod uuid;
 mod tests;
 
 pub use boxes::{
-	BOX_PUBLIC_SIZE , BoxKey , BoxPublicKey , CARRIER_SIZE , NotPublicKey , seal_doc_key_for_account ,
-	seal_job_result ,
+	BOX_GROWS , BOX_PUBLIC_SIZE , BoxKey , BoxPublicKey , CARRIER_SIZE , NotPublicKey ,
+	seal_doc_key_for_account , seal_job_result ,
 };
 pub use codes::{ CodeSecret , PasswordHash , new_emergency_code };
 pub use files::{
@@ -37,10 +37,10 @@ pub use hooks::HookCheck;
 pub( crate ) use passkeys::tests::TestPasskey;
 pub use passkeys::{ BadPasskey , PasskeyKey , Said };
 pub use sealing::{
-	BODY_GROWS , CannotOpen , WRAPPED_KEY_SIZE , Way , count_files_keys , open_body , open_file_info ,
-	open_message , open_note , open_piece , open_record , seal_body , seal_event , seal_file_info ,
-	seal_message , seal_note , seal_piece , seal_record , unwrap_doc_key , unwrap_file_key ,
-	unwrap_files_keys , wrap_doc_key , wrap_file_key , wrap_files_keys ,
+	BODY_GROWS , CannotOpen , WRAPPED_KEY_SIZE , Way , count_files_keys , open_body , open_box_secret ,
+	open_file_info , open_message , open_note , open_piece , open_record , seal_body , seal_event ,
+	seal_file_info , seal_message , seal_note , seal_piece , seal_record , unwrap_doc_key ,
+	unwrap_file_key , unwrap_files_keys , wrap_doc_key , wrap_file_key , wrap_files_keys ,
 };
 pub use signing::{
 	BadSignature , DocChange , DocNote , SIGNATURE_SIZE , SignKey , SignPublicKey , SignedMode ,

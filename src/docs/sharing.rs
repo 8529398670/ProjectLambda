@@ -20,10 +20,11 @@ use crate::disk::Stage;
 use crate::encryption::{ DocKey , Uuid , open_body , wrap_doc_key };
 use crate::json::{ Json , Object , write_object };
 use crate::keeping::trusted_now;
+use crate::links;
 use crate::lists::text::Can;
 use crate::lists::{ self , Sight , Under };
-use crate::people::Rank as Role;
-use crate::store::DOC_META;
+use crate::people::{ Instance , Rank as Role };
+use crate::store::{ DOC_META , Tx };
 use crate::wire::{ Access , Call , Failure , Input , Reach };
 
 /// How many lists are read at once.
@@ -86,6 +87,41 @@ pub( crate ) fn may_add( sight: &Sight , role: Role , names: Option<&[ String ]>
 pub( super ) fn may_share( sight: &Sight , doc: &Meta ) -> Result<bool> {
 	let own = super::rights( sight , doc )?;
 	Ok( own.is_some_and( |own| own.manages || own.can == Can::Change && doc.owner == sight.account ) )
+}
+
+/// Finds a doc that is there, by its UUID.
+fn find_there(
+	tx: &Tx ,
+	instance: &Instance ,
+	( collection , doc ): ( Uuid , Uuid ) ,
+) -> Result<Option<Meta>> {
+	let all = instance.collections.all();
+	let Some( collection ) = all.iter().find( |one| one.id == collection ) else { return Ok( None ) };
+	let meta: Option<Meta> = tx.get( DOC_META , &doc_place( collection.id , doc ) )?;
+	Ok( meta.filter( |meta| super::is_there( collection , meta ) ) )
+}
+
+/// Whether a doc is there and an account decides who else can use it. What it gave away with a
+/// link ends with that.
+pub( crate ) fn is_shared_by(
+	tx: &Tx ,
+	instance: &Instance ,
+	place: ( Uuid , Uuid ) ,
+	account: Uuid ,
+) -> Result<bool> {
+	let Some( meta ) = find_there( tx , instance , place )? else { return Ok( false ) };
+	may_share( &Sight::new( tx , account ) , &meta )
+}
+
+/// Whether a doc is there and an account can read it.
+pub( crate ) fn is_read_by(
+	tx: &Tx ,
+	instance: &Instance ,
+	place: ( Uuid , Uuid ) ,
+	account: Uuid ,
+) -> Result<bool> {
+	let Some( meta ) = find_there( tx , instance , place )? else { return Ok( false ) };
+	super::knows( &Sight::new( tx , account ) , &meta )
 }
 
 impl Writer<'_> {
@@ -402,6 +438,8 @@ impl Docs {
 				}
 			}
 			if let Json::Object( found ) = &mut found {
+				let links = links::waiting( tx , reach.account , trusted_now() )?;
+				found.insert( "links".to_owned() , Json::List( links ) );
 				found.insert( "joins".to_owned() , Json::List( joins ) );
 			}
 			Ok( found )

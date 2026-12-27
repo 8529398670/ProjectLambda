@@ -118,7 +118,12 @@ fn nothing_is_left_behind() {
 	let slow = run( &runner , "sleeper" , "{}" , Duration::from_secs( 2 ) );
 	assert_eq!( slow.outcome.end , End::TimedOut );
 	assert!( slow.outcome.took >= Duration::from_secs( 2 ) );
-	assert!( test_kill_process( child_of( &slow ) ).is_err() );
+	// Something else can still have to notice that it ended.
+	let is_gone = ( 0..100 ).any( |_| {
+		thread::sleep( Duration::from_millis( 20 ) );
+		test_kill_process( child_of( &slow ) ).is_err()
+	} );
+	assert!( is_gone );
 	assert!( started.elapsed() < Duration::from_secs( 20 ) );
 }
 

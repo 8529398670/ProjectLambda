@@ -35,6 +35,7 @@ fn open_with( folder: &Path , signing_in: SigningIn ) -> Result<People> {
 		link_lasts: HALF_AN_HOUR ,
 		signing_in ,
 		invite_lasts: std::time::Duration::from_secs( 7 * 24 * 60 * 60 ) ,
+		links: Default::default() ,
 		limits: Default::default() ,
 		has_backups: true ,
 		pack: None ,

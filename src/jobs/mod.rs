@@ -40,7 +40,9 @@ use crate::people::{ Instance , People };
 use crate::room::{ Held , Share };
 use crate::store::JOBS;
 use crate::update::Door;
-use crate::wire::{ Access , Beside , Call , Failure , Input , Kind , Reach , Registry , Verb , as_failure };
+use crate::wire::{
+	Access , Beside , Call , Failure , Follows , Input , Kind , Reach , Registry , Verb , as_failure ,
+};
 
 /// How long a job has to end after someone cancelled it.
 const CANCEL_WAIT: Duration = Duration::from_secs( 5 );
@@ -201,10 +203,11 @@ impl Jobs {
 	pub fn register( self: &Arc<Self> , registry: &mut Registry ) {
 		const BOTH: &[ Kind ] = &[ Kind::Page , Kind::Lambda ];
 		const PAGE: &[ Kind ] = &[ Kind::Page ];
+		const ALL: &[ Kind ] = &[ Kind::Page , Kind::Lambda , Kind::Visitor ];
 		const LAMBDA: &[ Kind ] = &[ Kind::Lambda ];
 		type Run = fn( &Arc<Jobs> , &mut Call , &Input ) -> Result<Json>;
 		let verbs: [ ( _ , _ , _ , Run ); 12 ] = [
-			( "lambdas.call" , BOTH , true , Self::call ) ,
+			( "lambdas.call" , ALL , true , Self::call ) ,
 			( "lambdas.start" , BOTH , true , Self::start ) ,
 			( "lambdas.status" , BOTH , false , Self::status ) ,
 			( "lambdas.result" , BOTH , false , Self::result ) ,
@@ -249,6 +252,12 @@ impl Jobs {
 		}
 		drop( queue );
 		self.stopping.send_replace( true );
+	}
+
+	/// Hears when `stop` is there.
+	#[ must_use ]
+	pub fn stopping( &self ) -> watch::Receiver<bool> {
+		self.stopping.subscribe()
 	}
 
 	/// Whether `stop` was there.
@@ -319,6 +328,9 @@ impl Jobs {
 		let reach = call.reach()?;
 		if reach.trial.is_some() {
 			return Err( Failure::not_supported( "A check cannot start jobs." ).into() );
+		}
+		if reach.visit.is_some() {
+			return Err( Failure::not_allowed( "A link cannot start jobs." ).into() );
 		}
 		let run = reach.run.as_ref();
 		let above = run.and_then( |run| run.job.as_ref() );
@@ -615,7 +627,7 @@ impl Jobs {
 			None => Follower::of_ended( record.state , record.tries , ending , stopping ) ,
 		};
 		let answer = self.describe( id , &record );
-		call.gives_beside = Some( Beside::Follow( Box::new( follower ) ) );
+		call.gives_beside = Some( Beside::Follow( Box::new( Follows::Job( follower ) ) ) );
 		Ok( answer )
 	}
 

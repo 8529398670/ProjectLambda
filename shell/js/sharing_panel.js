@@ -106,7 +106,7 @@ const SharingPanel = {
 		const select = this.rights( "change" , !withGroups );
 		const until = Build.input( "" , "date" );
 		const add = this.button( Text.get( "sharing.share" ) , () => {
-			const ends = until.value && { until: new Date( `${until.value}T23:59:59` ).toISOString().replace( /\.\d+Z$/ , "Z" ) };
+			const ends = until.value && { until: this.endOf( until ) };
 			const right = select.value === "manages" ? { can: "change" , manages: true } : { can: select.value , ...ends };
 			if ( people.value.length === 0 ) throw Docs.failure( 400 , "bad_input" , Text.get( "sharing.nobody" ) );
 			return save( people.value.map( ( { id , kind } ) => kind === "group" ? { group: id , can: right.can , ...ends } : { account: id , ...right } ) );
@@ -117,17 +117,21 @@ const SharingPanel = {
 	// Views.
 
 	ofDoc( page , collection , id ) {
+		// What was made here, for as long as the panel is open.
+		const made = { address: "" };
 		const draw = async () => {
 			const { owner , manages , members } = await Sharing.access( page , collection , id );
 			const isOwner = owner.account === page.me.id;
 			const isOnIt = members.some( ( { account } ) => account === page.me.id );
 			const save = manages && collection.access === "write" && ( async ( changes ) => Sharing.change( page , await Sharing.open( page ) , collection , id , changes , { action_id: Transport.newId() } , true ) );
 			const there = new Set( members.map( ( { account , group } ) => account ?? group ) );
+			const { items: links } = await Links.list( page , { collection: collection.name , id } );
 			const others = members.filter( ( { account , is_waiting } ) => account && account !== page.me.id && !is_waiting );
 			return [
 				Text.get( "sharing.heading" ),
 				this.members( members , owner.account , save ),
 				save && this.adding( save , { withGroups: true , there } ),
+				( links.length > 0 || save ) && this.links( page , links , save && ( async ( ends ) => { made.address = ( await Links.make( page , { collection: collection.name , id , ends } , { action_id: Transport.newId() } , "" , true ) ).address; } ) , made ),
 				save && isOwner && others.length > 0 && this.giving( page , collection , id , others ),
 				Build.buttons(
 					!isOwner && isOnIt && collection.access === "write" && this.button( Text.get( "sharing.leave" ) , async () => { await Sharing.leave( page , collection , id ); return "close"; } ),
@@ -146,6 +150,39 @@ const SharingPanel = {
 			return keep ? "" : "close";
 		} );
 		return Build.more( Text.get( "sharing.give_heading" ) , Build.field( Text.get( "sharing.give_to" ) , to ) , Build.check( Text.get( "sharing.keep" ) , true , ( isOn ) => { keep = isOn; } ) , Build.buttons( give ) );
+	},
+
+	// links shows who made one, so that everybody knows who else can look at this. `make` is there
+	// for whoever can make one.
+	links( page , links , make , { address = "" } = {} ) {
+		const rows = links.map( ( { id , kind , name , made , ends , works } ) => {
+			const row = Build.row( { icon: "link-45deg" , name: Text.get( `links.${kind}` ) , details: [ Text.get( "links.by" , { name } ) , Build.time( made ) , ends && Text.get( "sharing.until" , { time: Build.time( ends ) } ) ] , problem: !works && Text.get( "links.ended_mark" ) } );
+			const stop = this.button( Text.get( "links.stop" ) , () => Links.stop( page , { id } ) );
+			stop.setAttribute( "aria-label" , Text.get( "links.stop_one" , { name } ) );
+			row.append( Build.make( "div" , "shell-row-buttons" , stop ) );
+			return row;
+		} );
+		const parts = [ Build.make( "h3" , "h6 mt-4" , Text.get( "links.heading" ) ) , Build.line( Text.get( "links.help" ) ) , rows.length > 0 && Build.rows( rows , "" ) ];
+		if ( address ) {
+			const shown = Build.input( address );
+			shown.readOnly = true;
+			shown.id = "links-address";
+			const copy = Build.make( "button" , "btn btn-primary" , Text.get( "account.copy" ) );
+			copy.type = "button";
+			copy.addEventListener( "click" , () => Screen.copy( copy , address , shown ) );
+			parts.push( Build.field( Text.get( "links.address" ) , shown , Text.get( "links.once" ) ) , Build.buttons( copy ) );
+		}
+		if ( make ) {
+			const until = Build.input( "" , "date" );
+			const button = this.button( Text.get( "links.make_view" ) , () => make( this.endOf( until ) ) );
+			parts.push( Build.more( Text.get( "links.make_heading" ) , Build.line( Text.get( "links.make_help" ) ) , Build.field( Text.get( "links.ends" ) , until , Text.get( "sharing.ends_help" ) ) , Build.buttons( button ) ) );
+		}
+		return Build.make( "div" , "" , ...parts.filter( Boolean ) );
+	},
+
+	// endOf gives the end of the day in a field, or nothing.
+	endOf( until ) {
+		return until.value ? new Date( `${until.value}T23:59:59` ).toISOString().replace( /\.\d+Z$/ , "Z" ) : undefined;
 	},
 
 	groups( page ) {
@@ -175,6 +212,7 @@ const SharingPanel = {
 		const group = items.find( ( one ) => one.id === id );
 		if ( !group ) throw Docs.failure( 404 , "not_found" , "There is no such group." );
 		const { items: members } = await Sharing.groupMembers( page , { id } );
+		const { items: links } = await Links.list( page , { group: id } );
 		const back = () => this.drawGroups( page );
 		const isMine = group.manages && !group.is_everyone;
 		const save = isMine && ( ( changes ) => Sharing.changeGroup( page , { id , members: changes } , true ) );
@@ -186,6 +224,7 @@ const SharingPanel = {
 			this.members( members , null , save ),
 			group.is_everyone && Build.line( Text.get( "sharing.everyone_help" ) , "mt-3" ),
 			save && this.adding( save , { withGroups: false , there } ),
+			links.length > 0 && this.links( page , links ),
 			isMine && Build.more( Text.get( "sharing.settings" ) , Build.field( Text.get( "sharing.name" ) , name ) , Build.buttons(
 				this.button( Text.get( "editor.save" ) , () => Sharing.renameGroup( page , { id , name: name.value } , true ) ),
 				this.button( Text.get( "sharing.delete" ) , async () => {

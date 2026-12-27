@@ -7,6 +7,7 @@ use jiff::Timestamp;
 use super::From;
 use super::record::{ Gone , Record , find , mark , save };
 use crate::actions::{ self , FileChange , Kept , Moment , Origin , Part , Recorder , Subject };
+use crate::docs::note_files;
 use crate::encryption::Uuid;
 use crate::people::Instance;
 use crate::store::{ Tx , WriteTx };
@@ -37,6 +38,8 @@ pub( super ) fn record_change(
 	if record.copy_of.is_some() {
 		return Ok( () );
 	}
+	// Other browsers hear of it, also where nothing can be undone.
+	note_files( tx , record.collection , record.doc , origin.group )?;
 	if collection.is_none_or( |one| one.keep.is_throwaway ) {
 		return actions::skip( tx , record.collection );
 	}

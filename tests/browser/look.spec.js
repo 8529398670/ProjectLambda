@@ -218,7 +218,8 @@ test( "the shell hears nothing of what is typed in a page" , async ( { owner } )
 	await owner.evaluate( () => {
 		window.heard = [];
 		const { onmessage } = Frame.port;
-		Frame.port.onmessage = ( event ) => { heard.push( event.data ); return onmessage( event ); };
+		// That a page has drawn something can come at any time.
+		Frame.port.onmessage = ( event ) => { if ( !event.data.drawn ) heard.push( event.data ); return onmessage( event ); };
 		addEventListener( "message" , ( event ) => heard.push( event.data ) );
 		addEventListener( "keydown" , ( event ) => heard.push( event.key ) , true );
 	} );

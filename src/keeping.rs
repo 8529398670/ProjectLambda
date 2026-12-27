@@ -16,6 +16,7 @@ use crate::actions;
 use crate::collections::Collections;
 use crate::config::edit::New;
 use crate::encryption::Uuid;
+use crate::links;
 use crate::lists;
 use crate::log;
 use crate::people::Instance;
@@ -377,7 +378,9 @@ impl Keeping {
 		instance.database.update( |tx| {
 			for ( account , .. ) in gone {
 				lists::forget_account( tx , account , now )?;
+				links::forget_account( tx , account , now )?;
 			}
+			links::end_over( tx , now )?;
 			lists::thin_lost( tx , now )
 		} )
 	}
@@ -385,6 +388,9 @@ impl Keeping {
 	/// Ends the rights on lists whose time is over by now.
 	fn end_rights( &self , now: Timestamp ) -> Result<()> {
 		for instance in self.instances() {
+			if instance.database.view( |tx| links::has_over( tx , now ) )? {
+				instance.database.update( |tx| links::end_over( tx , now ) )?;
+			}
 			if instance.database.view( |tx| lists::has_over( tx , now ) )? {
 				instance.database.update( |tx| lists::end_over( tx , now ) )?;
 				// An app can be for a group only.

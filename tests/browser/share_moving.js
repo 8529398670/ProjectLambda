@@ -27,7 +27,8 @@ async function exportReadable( owner , place ) {
 }
 
 export function testMoving( isReadable ) {
-	test.use( { isReadable } );
+	// An export has every doc there is, so other tests may leave none here.
+	test.use( { isReadable , isAlone: "moving" } );
 	test.slow();
 
 	test( "whoever brings shared docs to another host says who has them there" , async ( { owner , browser , host } , info ) => {

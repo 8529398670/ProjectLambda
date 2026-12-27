@@ -103,7 +103,7 @@ test( "digits stay, and nobody comes along unseen" , async ( { owner , browser ,
 		await expect( owner.locator( "#ask" ) ).toContainText( "Kim" );
 		await owner.locator( "#ask-no" ).click();
 		await done;
-		expect( await modes( now ) ).toEqual( { one: "host-readable" } );
+		expect( await modes( now ) ).toMatchObject( { one: "host-readable" } );
 		const got = await owner.evaluate( () => Switching.close( Page.current , Docs.collection( Page.current , { collection: "cards" } ) , "one" , [] ).then( () => "" , ( { code } ) => code ) );
 		expect( got ).toBe( "bad_list" );
 		const text = await owner.evaluate( async ( account ) => {

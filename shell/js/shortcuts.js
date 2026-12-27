@@ -45,6 +45,11 @@ const Shortcuts = {
 		this.page = null;
 	},
 
+	// ofHost gives those that do something here. Whoever has only a link has nothing to undo.
+	ofHost() {
+		return this.OF_HOST.filter( ( { id } ) => !Visits.here || [ "list" , "bar" ].includes( id ) );
+	},
+
 	// all gives every shortcut with the keys that it has now. What a person chose comes first,
 	// for the page before the host. After that come the usual keys, and one that finds its own
 	// taken has none and names the other in `taken`.
@@ -52,7 +57,7 @@ const Shortcuts = {
 		const chosen = ( from , id ) => Object.hasOwn( from , id ) ? from[ id ] : undefined;
 		const kinds = [
 			...[ ...this.page?.added.values() ?? [] ].map( ( { id , usual } ) => ( { id , usual , of: "page" , name: this.page.text[ `shortcuts.${id}` ] || id , own: chosen( this.page.chosen , id ) } ) ),
-			...this.OF_HOST.map( ( { id , usual } ) => ( { id , usual , of: "host" , name: Text.get( `shortcuts.${id}` ) , own: chosen( this.chosen , id ) } ) ),
+			...this.ofHost().map( ( { id , usual } ) => ( { id , usual , of: "host" , name: Text.get( `shortcuts.${id}` ) , own: chosen( this.chosen , id ) } ) ),
 		];
 		const used = new Map();
 		const give = ( shortcut , wanted ) => {
@@ -120,7 +125,7 @@ const Shortcuts = {
 	run( id ) {
 		if ( document.querySelector( "dialog[open]" ) ) return;
 		// A menu that is open, or a page that is not there any more, changes nothing here.
-		this.OF_HOST.find( ( shortcut ) => shortcut.id === id )?.run();
+		this.ofHost().find( ( shortcut ) => shortcut.id === id )?.run();
 	},
 
 	// The list.
@@ -246,7 +251,7 @@ const Bar = {
 	move() {
 		if ( !this.element.contains( document.activeElement ) ) {
 			this.element.hidden = false;
-			return document.getElementById( "bar-home" ).focus();
+			return document.getElementById( Visits.here ? "bar-back" : "bar-home" ).focus();
 		}
 		if ( Frame.element ) Frame.focus(); else document.getElementById( "main" ).focus();
 	},

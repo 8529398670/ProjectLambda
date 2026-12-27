@@ -114,6 +114,39 @@ const found = await host.people.find( "an" );                                   
 - **More of it**: `unshare`, `leave` and `give( "cards" , id , account , { keep: true } )` in `host.docs`, and `list`, `members`, `change`, `leave`, `rename` and `delete` in `host.groups`. A group or doc always keeps somebody who manages it, and `last_manager` says that this would be the last one.
 - **A doc that is gone** can be one that is not shared any more. Take `not_found` as that and go back to the list.
 
+### People with no account
+
+```js
+const { id , address } = await host.links.make( { collection: "cards" , id: docId , view: "/board" , ends: "2027-01-31T00:00:00Z" } );
+const all = await host.links.make( { group: board.id , collections: [ "cards" ] } );   // also what comes later
+const box = await host.boxes.make( "parties" , partyId , { most: 200 } );
+const send = await host.links.make( { collection: "parties" , id: partyId , box , view: "/rsvp" } );
+await host.entries.add( { name , comes: true } );                                 // in the page that such a link opened
+const answers = await host.entries.list( "parties" , partyId , box );             // { id , at , by , data }
+```
+
+- **A view link** opens the page for reading, and **a send link** only lets somebody put entries into a drop box. The person is asked before each one is made, and the address is given only once. `host.links.list( { collection , id } )` and `host.links.stop( id )` do the rest, and `host.share` has the same on the screen.
+- **In such a page** `host.link` is `{ kind: "view" or "send" , ends , … }`, and null in every other. `host.me.role` is `visitor`, and nobody has a name. Hide whatever changes something: it fails with `read_only`. The rest that is not for visitors fails with `not_allowed`.
+- **Lambdas** work there only with `lambdas: true`, and one link can start 1,000 calls a day.
+- **An entry** has 64 KB at most and no files. It is sealed for who can read the doc, so only they see it, in the page and not in a lambda. Treat it as text of a stranger: check it, and never show it as HTML.
+- A link for a group leaves out docs made with `others_can` below what the group itself allows.
+
+## Live
+
+```js
+const stop = host.docs.watch( "cards" , id , ( doc ) => draw( doc ) );                  // null once it is gone
+host.docs.watch( "cards" , { where: { list: "todo" } } , ( { items } ) => drawAll( items ) );
+const line = host.channel( { collection: "boards" , id: boardId } );                     // or { group }
+line.on( "drag" , ( { card , x , y } , { by , from } ) => moveGhost( from , card , x , y ) );
+line.send( "drag" , { card , x , y } );
+host.here( { collection: "boards" , id: boardId } , ( people ) => drawFaces( people ) );  // { account , name }
+```
+
+- **`watch` in place of `get` or `query`** is all that most pages need: it gives what is there now, and again each time that anybody changed it, on any device. Draw from what it gives, and keep what somebody is typing in a field right now. It gives a function that ends it.
+- **A page with neither `watch` nor `onChange`** shows a line that something changed, with a button that loads it again.
+- **A channel** is for what is not saved, such as a pointer or who is typing. Of one kind only the newest message waits, so send where something is and not how far it moved. A message has 16 KB at most, can get lost, and is something to show and never a fact. Whoever can only read listens and gets `read_only` for sending.
+- **`host.here`** counts this person too, and nobody with a link. `<host-here collection="boards" doc="…">` shows the others without more.
+
 ## Files
 
 ```js
@@ -131,7 +164,7 @@ The bar has Undo and Redo, and the keys work everywhere. The host keeps what eve
 
 - **Several changes that are one step for the person** go into one `batch`. If they cannot, use `await host.group( "Move all cards" , async () => { … } )`. The text is what the message says after an undo. Changes of the same field within 2 seconds are one step already.
 - **A field that is saved by itself** does so a moment after the typing, on `input`, as the notes of the example do. `change` comes only when the field is left, and not before a reload.
-- **Without loading again**: `host.onChange( ( docs ) => { … } )` is told which docs an undo changed, as `{ collection , id , deleted }` and for a file also `file`. Read those again and draw them. Use it for a page that takes long to load, or in which someone types for a long time.
+- **Without loading again**: `host.onChange( ( docs ) => { … } )` is told which docs an undo or somebody else changed, as `{ collection , id , deleted }` and for a file also `file`. Read those again and draw them. Use it for a page that takes long to load, or in which someone types for a long time.
 - **Buttons of your own**: `host.undo()` and `host.redo()`. They give whether anything was undone.
 - **With several people**, everybody takes back their own actions, and never somebody else’s. Where another person changed the same field since, the bar says so and leaves that field alone. Undoing a share takes it back. Taking somebody off cannot be undone. Somebody who can only `add` cannot take back what they added.
 - **Something that is only on the screen**, such as a selection, can be a step too: `host.steps.add( { label , undo , redo } )` with two functions.
@@ -198,6 +231,7 @@ Elements from `pieces.js` that work with the keyboard, by touch and with a scree
 | `<host-date kind="datetime">` | `kind` is `date`, `time` or `datetime` | `value` as in RFC 3339, or null, and the usual `change` |
 | `<host-file collection="videos" doc="…" multiple accept="image/*">` | Nothing in it | `done` with what the host knows of the file. `place.send = async ( file , { onProgress , signal } ) => …` does something else with it |
 | `<host-people label="Who">` | Nothing in it. `only="people"` leaves out groups | `value` is a list of `{ kind , id , name }`, and `change` says that it is another one. With `picker.find = async ( text ) => …` it looks elsewhere |
+| `<host-here collection="cards" doc="…">` | Nothing in it, or `group` in place of the two | The first letters of who else has it open now |
 | `<host-share collection="cards" doc="…">` | Nothing in it | A button with the first letters of who has the doc. It opens the host's screen of that by itself |
 | `<host-message>` | Empty, once in the page | `message.show( text , { button , run } )`. It goes away after 8 seconds |
 | `<host-state>` | What is there as usual, and an element with `data-state="empty"` for when there is nothing | `state` is `"loading"`, `"empty"`, `"error"` or `""`. `fail( error )` shows an error, and Try again sends `retry` |

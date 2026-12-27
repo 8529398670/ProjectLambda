@@ -210,10 +210,11 @@ test( "many open streams are in nobody's way" , async ( { owner , host } ) => {
 	const input = { lambda: "lambdas/worker" , input: { steps: [ { until_cancelled: true } ] } };
 	const { job } = await client.answer( page , { verb: "lambdas.start" , input } );
 	const stop = new AbortController();
-	const answers = [];
+	// Those that heard something. How much that is depends on how soon the job begins.
+	const answered = new Set();
 	// More than one browser can have, so that some are told to wait.
-	const open = Array.from( { length: 30 } , () => client.Connection.stream( { verb: "lambdas.follow" , input: { id: job } , key: page.key } , ( event ) => answers.push( event ) , stop.signal ) );
-	await expect.poll( () => answers.length ).toBe( 12 );
+	const open = Array.from( { length: 30 } , ( _ , at ) => client.Connection.stream( { verb: "lambdas.follow" , input: { id: job } , key: page.key } , () => answered.add( at ) , stop.signal ) );
+	await expect.poll( () => answered.size ).toBe( 12 );
 	const refused = await Promise.race( open );
 	expect( refused.error ).toMatchObject( { code: "too_many_requests" , source: "host" } );
 	const started = Date.now();

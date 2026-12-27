@@ -1,6 +1,7 @@
 //! The host's databases. Every value in them is sealed for its own place, so a
 //! copied file shows only bucket names and UUIDs.
 
+use std::cell::Cell;
 use std::fs::{ self , DirBuilder , OpenOptions };
 use std::io;
 use std::ops::{ Bound , Deref };
@@ -13,10 +14,11 @@ use std::time::{ Duration , Instant };
 use anyhow::{ Context as _ , Result , anyhow , ensure };
 use redb::{
 	CommitError , DatabaseError , ReadTransaction , ReadableDatabase as _ , ReadableTable ,
-	StorageError , TableDefinition , TableError , TransactionError , WriteTransaction ,
+	StorageError , Table , TableDefinition , TableError , TransactionError , WriteTransaction ,
 };
 use serde::Serialize;
 use serde::de::{ DeserializeOwned , IgnoredAny };
+use tokio::sync::watch;
 
 use crate::disk::sync_folder;
 use crate::encryption::{ HostKeys , InstanceKeys , RecordKey , Uuid , open_record , seal_record };
@@ -155,6 +157,14 @@ pub const LIST_NUMBERS: Bucket = Bucket( "list_numbers" );
 /// What accounts can no longer read, by the account, the collection and the number of the change.
 pub const LOST: Bucket = Bucket( "lost" );
 
+/// View links and send links. Those that sign somebody in are in `LINKS`.
+pub const OPEN_LINKS: Bucket = Bucket( "open_links" );
+/// The secrets of its list, sealed for a view link, by the link and the number of the first.
+pub const OPEN_LINK_KEYS: Bucket = Bucket( "open_link_keys" );
+/// Drop boxes, and what is in them, by the box and the entry.
+pub const BOXES: Bucket = Bucket( "boxes" );
+pub const BOX_ENTRIES: Bucket = Bucket( "box_entries" );
+
 // The buckets of the logs.
 pub const LINES: Bucket = Bucket( "lines" );
 /// How much each page and lambda wrote on each day.
@@ -253,7 +263,7 @@ pub const HOST_BUCKETS: [ Bucket; 48 + cfg!( feature = "portal" ) as usize ] = [
 	PORTAL ,
 ];
 /// Every bucket of an instance's database. The values in `BODIES` are no records.
-pub const INSTANCE_BUCKETS: [ Bucket; 35 ] = [
+pub const INSTANCE_BUCKETS: [ Bucket; 39 ] = [
 	COLLECTIONS ,
 	DOC_META ,
 	DOC_BODY ,
@@ -289,6 +299,10 @@ pub const INSTANCE_BUCKETS: [ Bucket; 35 ] = [
 	LIST_CHANGES ,
 	LIST_NUMBERS ,
 	LOST ,
+	OPEN_LINKS ,
+	OPEN_LINK_KEYS ,
+	BOXES ,
+	BOX_ENTRIES ,
 ];
 
 const LOG_BUCKETS: [ Bucket; 2 ] = [ LINES , LOG_SIZES ];
@@ -337,6 +351,8 @@ pub struct Database {
 	writing: Mutex<()> ,
 	key: RecordKey ,
 	turns: Turns ,
+	/// Tells that something was saved that an open page may want to know of.
+	feed: watch::Sender<()> ,
 }
 
 /// The folder of one instance.
@@ -417,6 +433,7 @@ impl Database {
 				writing: Mutex::default() ,
 				key: key.clone() ,
 				turns: Turns::new( 1 ) ,
+				feed: watch::Sender::new( () ) ,
 			};
 			database.check_key( buckets )?;
 			Ok( database )
@@ -502,17 +519,25 @@ impl Database {
 	pub fn update<T>( &self , work: impl FnOnce( &WriteTx ) -> Result<T> ) -> Result<T> {
 		let _writing = self.writing();
 		self.mending( |file| {
-			let tx = WriteTx( Tx {
-				inner: Inner::Write( file.begin_write()?.into() ) ,
-				key: self.key.clone() ,
-			} );
+			let tx =
+				Tx { inner: Inner::Write( file.begin_write()?.into() ) , key: self.key.clone() };
+			let tx = WriteTx( tx , Cell::new( false ) );
 			let result = work( &tx )?;
 			// Without the commit, dropping it undoes everything.
-			if let Inner::Write( tx ) = tx.0.inner {
-				tx.commit()?;
+			if let Inner::Write( inner ) = tx.0.inner {
+				inner.commit()?;
+				if tx.1.get() {
+					self.feed.send_replace( () );
+				}
 			}
 			Ok( result )
 		} )
+	}
+
+	/// Hears of each time that something was saved which can change what a page shows.
+	#[ must_use ]
+	pub fn feed( &self ) -> watch::Receiver<()> {
+		self.feed.subscribe()
 	}
 
 	/// Uses the open file, and lets go of it if the disk failed. The next one to use the
@@ -1103,8 +1128,12 @@ fn add_up( table: &impl ReadableTable<&'static [ u8 ] , &'static [ u8 ]> , prefi
 	Ok( sum )
 }
 
-/// A transaction that can also write. Everything done in it happens, or nothing.
-pub struct WriteTx( Tx );
+/// The buckets that say which docs there are for whom.
+const FEEDS: [ Bucket; 6 ] = [ DOC_CHANGES , LIST_CHANGES , LISTS , LISTS_OF , LOST , OPEN_LINKS ];
+
+/// A transaction that can also write. Everything done in it happens, or nothing. The flag says
+/// whether open pages have to look.
+pub struct WriteTx( Tx , Cell<bool> );
 
 impl Deref for WriteTx {
 	type Target = Tx;
@@ -1149,7 +1178,7 @@ impl WriteTx {
 	///
 	/// Those of the disk.
 	pub fn delete( &self , bucket: Bucket , place: &[ u8 ] ) -> Result<()> {
-		self.transaction()?.open_table( bucket.table() )?.remove( place )?;
+		self.table( bucket )?.remove( place )?;
 		Ok( () )
 	}
 
@@ -1159,7 +1188,7 @@ impl WriteTx {
 	///
 	/// Those of the disk.
 	pub fn delete_all( &self , bucket: Bucket , prefix: &[ u8 ] ) -> Result<()> {
-		let mut table = self.transaction()?.open_table( bucket.table() )?;
+		let mut table = self.table( bucket )?;
 		let mut places = Vec::new();
 		for entry in table.range( prefix.. )? {
 			let ( place , _ ) = entry?;
@@ -1180,8 +1209,16 @@ impl WriteTx {
 	///
 	/// Those of the disk.
 	pub( crate ) fn put_raw( &self , bucket: Bucket , place: &[ u8 ] , sealed: &[ u8 ] ) -> Result<()> {
-		self.transaction()?.open_table( bucket.table() )?.insert( place , sealed )?;
+		self.table( bucket )?.insert( place , sealed )?;
 		Ok( () )
+	}
+
+	/// Opens a bucket to write to it.
+	fn table( &self , bucket: Bucket ) -> Result<Table<'_ , &'static [ u8 ] , &'static [ u8 ]>> {
+		if FEEDS.contains( &bucket ) {
+			self.1.set( true );
+		}
+		Ok( self.transaction()?.open_table( bucket.table() )? )
 	}
 
 	fn transaction( &self ) -> Result<&WriteTransaction> {

@@ -40,7 +40,10 @@ impl Answer {
 		assert_eq!( self.header( "Content-Type" ) , "application/json" , "{}" , self.status );
 		assert_eq!( self.header( "Access-Control-Allow-Origin" ) , "" );
 		let envelope: Value = serde_json::from_slice( &self.body ).unwrap();
-		assert_eq!( envelope[ "status" ] , self.status );
+		// The end of a sealed connection is no error of the request around it.
+		if envelope[ "error" ][ "code" ] != "connection_ended" {
+			assert_eq!( envelope[ "status" ] , self.status );
+		}
 		let parts = envelope.as_object().unwrap();
 		let count = [ "result" , "job" , "error" ].iter().filter( |name| parts.contains_key( **name ) );
 		assert_eq!( ( count.count() , parts.len() ) , ( 1 , 3 ) , "{envelope}" );

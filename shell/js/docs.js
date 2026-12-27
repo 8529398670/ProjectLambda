@@ -235,11 +235,12 @@ const Docs = {
 
 	copy( page , { id , delete_after } ) {
 		const place = `${id} ${page.me.id}`;
+		if ( page.link && !this.copies.has( place ) ) this.copies.set( place , new Visited( id , page ) );
 		if ( !this.copies.has( place ) ) this.copies.set( place , new Copy( id , page.instance.id , page.me.id ) );
 		const copy = this.copies.get( place );
 		if ( delete_after !== undefined ) copy.deleteAfter = delete_after;
 		copy.ask = ( verb , input ) => this.ask( page , verb , input );
-		copy.allow = () => this.allow( page , page.collections.find( ( one ) => one.id === id ) );
+		copy.allow = async () => page.link || this.allow( page , page.collections.find( ( one ) => one.id === id ) );
 		return copy;
 	},
 
@@ -339,6 +340,8 @@ const Docs = {
 	},
 
 	async takesPlain( page , collection ) {
+		// What somebody with a link reads was decided by others.
+		if ( page.link ) return collection.new_docs === "host-readable";
 		return collection.new_docs === "host-readable" || this.isAllowed( page , collection );
 	},
 
@@ -427,7 +430,7 @@ const Docs = {
 	showAs( { id , uuid , revision , mode , owner , by , list , can , created_at , changed_at , delete_at } , opened , chosen ) {
 		// The page gets plain JavaScript numbers, as from any answer of the host.
 		const data = JSON.parse( JSON.stringify( Fields.pick( opened , chosen ) ) );
-		return { id , uuid , revision , mode , owner , ...list && { by , list } , ...can && { can } , created_at , changed_at , ...delete_at && { delete_at } , data };
+		return { id , uuid , revision , mode , ...owner && { owner } , ...list && { ...by && { by } , list } , ...can && { can } , created_at , changed_at , ...delete_at && { delete_at } , data };
 	},
 
 	async allOf( page , collection , past ) {

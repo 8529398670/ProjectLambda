@@ -19,8 +19,8 @@ use crate::encryption::Uuid;
 use crate::people::Instance;
 use crate::store::{
 	Bucket , COPIES , COPY_BODY , DOC_BODY , DOC_CHANGES , DOC_IDS , DOC_INDEX , DOC_META , Database ,
-	FILES , FILES_OF_DOC , HOST_FILE , LIST_CHANGES , LOST , RETRY_KEYS , RETRY_TIMES , Snapshot ,
-	TO_DELETE , Tx , VERSIONS , at_one_moment ,
+	FILES , FILES_OF_DOC , HOST_FILE , LIST_CHANGES , LOST , OPEN_LINK_KEYS , OPEN_LINKS , RETRY_KEYS ,
+	RETRY_TIMES , Snapshot , TO_DELETE , Tx , VERSIONS , at_one_moment ,
 };
 
 /// How long the databases may be too busy before it is tried again later.
@@ -80,7 +80,8 @@ impl LeftOut {
 			id.and_then( |id| Uuid::from_slice( id ).ok() ).is_some_and( |id| all.contains( &id ) )
 		};
 		match bucket {
-			RETRY_KEYS | RETRY_TIMES => true ,
+			// A link that was stopped since must not come back.
+			RETRY_KEYS | RETRY_TIMES | OPEN_LINKS | OPEN_LINK_KEYS => true ,
 			FILES => is_in( &self.files , place.get( ..16 ) ) ,
 			FILES_OF_DOC => is_in( &self.files , place.get( 32.. ) ) ,
 			DOC_META | DOC_BODY | DOC_IDS | DOC_INDEX | DOC_CHANGES | COPIES | COPY_BODY

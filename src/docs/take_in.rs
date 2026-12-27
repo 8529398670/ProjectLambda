@@ -20,6 +20,7 @@ use crate::attached;
 use crate::collections::Collection;
 use crate::encryption::Uuid;
 use crate::json::Json;
+use crate::links;
 use crate::lists;
 use crate::people::Instance;
 use crate::store::{ COPIES , DOC_IDS , DOC_META , IMPORTED , Tx , WriteTx };
@@ -461,6 +462,7 @@ impl Writer<'_> {
 				permits::take( from , self.tx , permit )?;
 			}
 		}
+		links::take_in( from , self.tx , ( taking.collection , doc ) , collection )?;
 		for id in attached::take_in( from , self.tx , ( taking.collection , doc ) , collection )? {
 			link( id )?;
 		}

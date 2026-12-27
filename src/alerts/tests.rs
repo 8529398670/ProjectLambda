@@ -53,6 +53,7 @@ impl Host {
 			link_lasts: Duration::from_secs( 60 ) ,
 			signing_in: Default::default() ,
 			invite_lasts: std::time::Duration::from_secs( 7 * 24 * 60 * 60 ) ,
+			links: Default::default() ,
 			limits: Default::default() ,
 			has_backups: false ,
 			pack: None ,

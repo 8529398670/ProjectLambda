@@ -133,8 +133,12 @@ const Sharing = {
 	// loaded again.
 	async save( page , context , what , change , { isQuiet = false , ...more } = {} ) {
 		for ( ; ; ) {
+			const before = context.lists.newest( what.id )?.secret.number;
 			try {
-				return await context.lists.save( context.ask , what , change , more );
+				const saved = await context.lists.save( context.ask , what , change , more );
+				// Whoever left has no list any more.
+				if ( before && saved?.secret.number > before ) await Links.follow( context , what.id );
+				return saved;
 			} catch ( error ) {
 				if ( error.code !== "unchecked" ) throw error;
 				const { accounts } = error.details;
@@ -577,8 +581,8 @@ const Sharing = {
 		return navigator.locks.request( `lambda-lists ${page.me.id}` , { ifAvailable: true } , async ( lock ) => {
 			if ( !lock ) return;
 			const context = await this.open( page );
-			const { items , lost , joins , everyone } = await context.ask( "lists.due" , {} );
-			const works = [ ...lost.map( ( id ) => () => this.handOn( page , context , id ) ) , ...items.map( ( item ) => () => this.renew( page , context , item ) ) , everyone && ( () => this.gather( page , context , everyone ) ) , joins.length > 0 && ( () => this.welcome( page , context , joins ) ) ];
+			const { items , lost , joins , everyone , links } = await context.ask( "lists.due" , {} );
+			const works = [ links.length > 0 && ( () => Links.keepUp( context , links ) ) , ...lost.map( ( id ) => () => this.handOn( page , context , id ) ) , ...items.map( ( item ) => () => this.renew( page , context , item ) ) , everyone && ( () => this.gather( page , context , everyone ) ) , joins.length > 0 && ( () => this.welcome( page , context , joins ) ) ];
 			for ( const work of works.filter( Boolean ) ) {
 				if ( page !== Page.current ) return;
 				// One that does not work keeps nothing else from it.

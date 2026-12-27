@@ -67,6 +67,11 @@ body {
 	white-space: nowrap;
 }
 
+/* Whoever has only a link has no account, and nothing here leads to one. */
+.is-visit #bar > :is(#bar-home, #bar-undo, #bar-redo, host-menu) {
+	display: none;
+}
+
 .shell-bar-words {
 	display: grid;
 	min-width: 0;

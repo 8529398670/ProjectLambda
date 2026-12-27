@@ -312,7 +312,7 @@ fn known_subkeys() {
 		let made = subkey( &key( line , "parent" ) , text( line , "label" ) , of );
 		assert!( made == key( line , "key" ) , "{line}" );
 	}
-	assert_eq!( lines( &known , "subkeys" ).len() , 20 );
+	assert_eq!( lines( &known , "subkeys" ).len() , 21 );
 
 	// The two that the host makes itself.
 	let host = HostKeys::new( key( &known , "secret_key" ) );
@@ -365,6 +365,11 @@ fn known_sealed_values() {
 				assert!( open( number() + 1 ).is_err() );
 				assert!( open_note( &key , doc , number() , doc , &sealed ).is_err() );
 			}
+			"box.key" => {
+				let ( key , doc , drop ) = ( FilesKey( key ) , field( 0 ) , field( 1 ) );
+				assert_eq!( open_box_secret( &key , doc , drop , &sealed ).unwrap()[ .. ] , *value );
+				assert!( open_box_secret( &key , doc , doc , &sealed ).is_err() );
+			}
 			"wire.event" => {
 				let last = line[ "fields" ][ 2 ].as_u64().unwrap();
 				assert_eq!( event_fields( field( 0 ) , number() , last ) , fields );
@@ -372,7 +377,7 @@ fn known_sealed_values() {
 			_ => {}
 		}
 	}
-	assert_eq!( labels.len() , 21 );
+	assert_eq!( labels.len() , 23 );
 }
 
 #[ test ]
@@ -395,7 +400,7 @@ fn known_boxes() {
 		);
 		assert_eq!( open_box( &pair , label , &fields , &sealed ).unwrap() , value , "{label}" );
 	}
-	assert_eq!( lines( &known , "boxes" ).len() , 7 );
+	assert_eq!( lines( &known , "boxes" ).len() , 9 );
 }
 
 #[ test ]
@@ -517,6 +522,7 @@ fn known_signatures() {
 				fields[ 9 ].as_u64().unwrap() ,
 			) ,
 			"list.text" => Statement::list_text( fields[ 0 ].as_str().unwrap() ) ,
+			"link.text" => Statement::link_text( fields[ 0 ].as_str().unwrap() ) ,
 			"collection.mode" => {
 				let number = fields[ 2 ].as_u64().unwrap();
 				Statement::collection_mode(
@@ -547,7 +553,7 @@ fn known_signatures() {
 		assert_eq!( signer.public().check( &statement , &signature ) , Ok( () ) );
 		labels.insert( label );
 	}
-	assert_eq!( labels.len() , 18 );
+	assert_eq!( labels.len() , 19 );
 }
 
 #[ test ]

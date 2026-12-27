@@ -34,7 +34,7 @@ fn word( access: Access ) -> Json {
 
 /// What the shell has to know of the collections that a page lists, to open and seal their
 /// docs. One that is not there is left out.
-fn collections_of(
+pub( super ) fn collections_of(
 	collections: &BTreeMap<String , Access> ,
 	instance: &Instance ,
 	( account , role ): ( Uuid , Role ) ,
@@ -110,6 +110,7 @@ impl Apps {
 			( "session.new_pass" , true , Self::new_pass ) ,
 			( "session.open_page" , false , Self::open_page ) ,
 		];
+		self.register_visits( registry );
 		for ( name , changes , run ) in verbs {
 			let apps = Arc::clone( self );
 			let verb = Verb { name , callers: &[ Kind::Session ] , changes , before_setup: false };
@@ -225,6 +226,7 @@ impl Apps {
 			is_keyed: false ,
 			keyed: None ,
 			ending: Ending::default() ,
+			visit: None ,
 		};
 		let account = member.id;
 		let ( key , ends ) = self.people.new_page_key( signed_in.session , reach );
@@ -374,7 +376,10 @@ impl Apps {
 		let Some( [ session , page , version ] ) = self.people.read_page_file_secret( secret ) else {
 			return Ok( None );
 		};
-		let Some( person ) = self.people.person_at( session , site )? else { return Ok( None ) };
+		let Some( person ) = self.people.person_at( session , site )? else {
+			let may = self.may_show_files( session , page , site )?;
+			return Ok( may.then_some( ( page , version ) ) );
+		};
 		for app in self.list() {
 			let is_here = app.site().as_ref() == site.of_app();
 			let has_it = is_here && app.pages.values().any( |one| *one == page );

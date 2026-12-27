@@ -1,6 +1,6 @@
 //! What one account may do with docs, at one moment.
 
-use std::cell::RefCell;
+use std::cell::{ OnceCell , RefCell };
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -11,6 +11,7 @@ use super::store::{ everyone , find , opens };
 use super::text::{ Can , Kind , List , Rights , Who };
 use crate::encryption::Uuid;
 use crate::keeping::trusted_now;
+use crate::links;
 use crate::store::Tx;
 
 /// Looks up each list once, however many docs are under it.
@@ -20,6 +21,7 @@ pub( crate ) struct Sight<'a> {
 	now: Timestamp ,
 	lists: RefCell<HashMap<Uuid , Option<Rc<List>>>> ,
 	rights: RefCell<HashMap<Uuid , Option<Found>>> ,
+	link: OnceCell<Option<links::Shown>> ,
 }
 
 /// The rights in one list.
@@ -36,7 +38,7 @@ const OWN: Rights = Rights { can: Can::Change , manages: true };
 impl<'a> Sight<'a> {
 	pub fn new( tx: &'a Tx , account: Uuid ) -> Self {
 		let ( lists , rights ) = ( RefCell::default() , RefCell::default() );
-		Self { tx , account , now: trusted_now() , lists , rights }
+		Self { tx , account , now: trusted_now() , lists , rights , link: OnceCell::new() }
 	}
 
 	/// The newest version of a list.
@@ -55,6 +57,18 @@ impl<'a> Sight<'a> {
 		}
 		let mut found = None;
 		if let Some( list ) = self.list( id )? {
+			// A link is on no list, also not on that of everybody. It shows one, for as long as its
+			// maker manages that.
+			if let Some( shown ) = self.link()? {
+				let is_shown =
+					shown.is_some_and( |( list_id , by )| list_id == id && list.is_managed_by( by ) );
+				found = is_shown.then_some( Found {
+					rights: Rights { can: Can::Read , manages: false } ,
+					opens: true ,
+				} );
+				self.rights.borrow_mut().insert( id , found );
+				return Ok( found );
+			}
 			let mut groups = HashMap::new();
 			for group in list.groups() {
 				if let Some( group ) = self.list( group )?.filter( |one| one.kind == Kind::Group ) {
@@ -85,6 +99,15 @@ impl<'a> Sight<'a> {
 		}
 		self.rights.borrow_mut().insert( id , found );
 		Ok( found )
+	}
+
+	/// What this shows, if the account is no person but a link.
+	fn link( &self ) -> Result<Option<links::Shown>> {
+		if let Some( known ) = self.link.get() {
+			return Ok( *known );
+		}
+		let found = links::view_of( self.tx , self.account , self.now )?;
+		Ok( *self.link.get_or_init( || found ) )
 	}
 
 	/// What the account may do with the docs of a list.

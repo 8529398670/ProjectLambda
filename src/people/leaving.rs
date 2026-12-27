@@ -134,7 +134,7 @@ impl People {
 	}
 
 	/// Checks that an account that a key acts for is still there and not paused.
-	pub( super ) fn check_place( &self , account: Uuid ) -> Result<() , Failure> {
+	pub( crate ) fn check_place( &self , account: Uuid ) -> Result<() , Failure> {
 		let found = self.database.view( |tx| {
 			let found: Option<Account> = tx.get( ACCOUNTS , account.as_bytes() )?;
 			let Some( found ) = found else { return Ok( Err( Failure::key_expired() ) ) };

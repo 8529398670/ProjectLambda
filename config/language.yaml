@@ -141,6 +141,31 @@ sharing:
   unchecked: "Nobody has checked yet that {names} joined with their own keys. Share anyway?"
   go_on: Share anyway
 
+links:
+  heading: Links
+  help: Whoever has one of these can see this, or send something to it, without an account.
+  view: View link
+  send: Send link
+  by: Made by {name}
+  ended_mark: Does not work any more
+  stop: Stop
+  stop_one: Stop the link that {name} made
+  make_heading: Make a view link
+  make_help: Whoever has it sees this and what changes in it, and can change nothing.
+  ends: Works until
+  make_view: Make the link
+  address: The link
+  once: Copy it now. Nobody can show it again.
+  ended_heading: This link does not work
+  ended: It may have ended, or a part of the address is missing.
+  ask_heading: Make a link?
+  ask_doc: "{app} wants to make a link that shows “{name}”. Whoever has it can look at it without an account."
+  ask_group: "{app} wants to make a link that shows what the group {name} has here, and what comes later. Whoever has it can look at it without an account."
+  ask_send: "{app} wants to make a link with which people can send something to “{name}” without an account. They see nothing of it."
+  ask_lambdas: They can also run what the app does on the host.
+  ask_ends: "It works until {time}."
+  yes: Make the link
+
 switching:
   heading: Switch what is there too?
   close: "New things in {name} can be read only by your devices now. {count} from before can still be read by the host too. If you switch them, their old copies and history are deleted for good."
@@ -197,6 +222,11 @@ pieces:
   people_off: Take off {name}
   share: Share
   shared_with: "Shared with {names}"
+  here: "Here now: {names}"
+
+live:
+  changed: Something here was changed.
+  again: Show it
 
 trash:
   heading: Trash

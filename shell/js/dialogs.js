@@ -116,9 +116,12 @@ const Dialogs = {
 		return {};
 	},
 
-	// listen is for a page that shows by itself what an undo changed.
-	listen( page , { on } ) {
-		page.hears = on === true;
+	// listen is for a page that shows changes by itself: all of them with `on`, or with `watches`
+	// those that it watches.
+	listen( page , { on , watches } ) {
+		if ( typeof on === "boolean" ) page.hears = on;
+		if ( typeof watches === "boolean" ) page.watches = watches;
+		if ( page.hears || page.watches ) Live.hideLine();
 		return {};
 	},
 

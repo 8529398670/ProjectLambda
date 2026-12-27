@@ -157,7 +157,7 @@ fn a_copied_cookie_opens_nothing() {
 	let kept = Line::open( &host , &cookie , Some( owner.device() ) );
 	let send_big = || {
 		let ( _ , message ) = kept.seal( "{}" );
-		let message = [ &message[ ..24 ] , &[ 0; 200_000 ] ].concat();
+		let message = [ &message[ ..24 ] , &[ 0; 400_000 ] ].concat();
 		let answer = send_sealed( &host , &with_cookie , &message );
 		if is_ended( &answer ) { "ended".to_owned() } else { answer.code() }
 	};
@@ -237,7 +237,7 @@ fn sealed_answers_to_what_is_refused() {
 	let host = Host::start( Setup::Pretended );
 	let big = describe().replacen(
 		"}" ,
-		&format!( ",\"input\":{{\"a\":\"{}\"}}}}" , "a".repeat( 40_000 ) ) ,
+		&format!( ",\"input\":{{\"a\":\"{}\"}}}}" , "a".repeat( 100_000 ) ) ,
 		1 ,
 	);
 	let answer = ask_as_page( &host , &big[ .. ] );

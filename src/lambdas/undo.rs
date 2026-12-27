@@ -88,7 +88,8 @@ impl Lambdas {
 
 	/// Keeps what the lambda needs that takes a call back, if the call did something outside.
 	pub( super ) fn keep_for_undo( &self , asked: &Asked<'_> , result: Option<&Json> ) {
-		if !asked.outside.0.load( Ordering::Relaxed ) {
+		// Nobody can undo what came through a link.
+		if !asked.outside.0.load( Ordering::Relaxed ) || asked.reach.visit.is_some() {
 			return;
 		}
 		let Some( undo ) = asked.lambda.undo.clone() else { return };

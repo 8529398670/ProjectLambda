@@ -28,6 +28,7 @@ use crate::indexes::Entry as Indexed;
 use crate::json::{ Json , MOST_VALUES , Object , write_object };
 use crate::keeping::trusted_now;
 use crate::lambdas::Keyed;
+use crate::links;
 use crate::lists::text::Can;
 use crate::lists::{ self , Sight };
 use crate::people::Instance;
@@ -527,6 +528,8 @@ impl Writer<'_> {
 			files_keys: None ,
 			has_new_files: false ,
 			list: None ,
+			numbered_by: None ,
+			is_of_files: false ,
 		}
 	}
 
@@ -640,6 +643,7 @@ impl Writer<'_> {
 			collection: collection.id ,
 			keyed: self.keyed ,
 			gives_sealed: false ,
+			hides: false ,
 			sight: None ,
 		};
 		Ok( reader.data_of( doc , meta , body )?.ok_or_else( || Failure::no_key( &meta.id ) )? )
@@ -771,6 +775,10 @@ impl Writer<'_> {
 			self.tx.delete( bucket , &place )?;
 		}
 		meta.change = Collection::next_change( self.tx , collection , meta.sealed.is_some() )?;
+		// What a lambda changes belongs to the action of whoever called it.
+		let action = self.recorder.as_ref().map( Recorder::group );
+		meta.numbered_by = action.filter( |action| *action != meta.action );
+		meta.is_of_files = false;
 		let ( bucket , place ) = feed_place( collection , meta );
 		self.tx.put( bucket , &place , &doc )
 	}
@@ -790,10 +798,14 @@ impl Writer<'_> {
 		let ( bucket , place ) = feed_place( collection , old );
 		self.tx.delete( bucket , &place )?;
 		new.change = 0;
-		let could = match was {
+		let mut could = match was {
 			Some( list ) => lists::accounts_in( self.tx , list )? ,
 			None => BTreeSet::from( [ old.owner ] ) ,
 		};
+		// Whoever has a link looks at it too.
+		if let Some( list ) = was {
+			could.extend( links::views_of( self.tx , list )? );
+		}
 		for account in could {
 			if !knows( &Sight::new( self.tx , account ) , new )? {
 				lists::lose_doc( self.tx , account , collection , doc , self.now )?;

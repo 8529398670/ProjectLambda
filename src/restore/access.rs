@@ -212,6 +212,7 @@ pub fn apply( folder: &Path , keys: &HostKeys , access: &Access , at: Timestamp 
 		link_lasts: Duration::ZERO ,
 		signing_in: Default::default() ,
 		invite_lasts: std::time::Duration::from_secs( 7 * 24 * 60 * 60 ) ,
+		links: Default::default() ,
 		limits: Default::default() ,
 		has_backups: false ,
 		pack: None ,

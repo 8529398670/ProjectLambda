@@ -122,15 +122,15 @@ pub enum Wrong {
 }
 
 /// A time is always written the same way, to the second.
-fn read_time<'de , D: Deserializer<'de>>( from: D ) -> Result<Option<Timestamp> , D::Error> {
+pub( crate ) fn read_time<'de , D: Deserializer<'de>>( from: D ) -> Result<Option<Timestamp> , D::Error> {
 	use serde::de::Error as _;
-	let text = String::deserialize( from )?;
-	let time: Timestamp = text.parse().map_err( D::Error::custom )?;
-	if time.to_string() == text && text.len() == "2027-01-31T23:00:00Z".len() {
-		Ok( Some( time ) )
-	} else {
-		Err( D::Error::custom( "a time is written in another way" ) )
-	}
+	let time = parse_time( &String::deserialize( from )? );
+	time.map( Some ).ok_or_else( || D::Error::custom( "a time is written in another way" ) )
+}
+
+pub( crate ) fn parse_time( text: &str ) -> Option<Timestamp> {
+	let time: Timestamp = text.parse().ok()?;
+	( time.to_string() == text && text.len() == "2027-01-31T23:00:00Z".len() ).then_some( time )
 }
 
 fn is_bytes( text: &str , size: usize ) -> bool {

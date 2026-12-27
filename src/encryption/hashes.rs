@@ -20,6 +20,12 @@ impl SecretHash {
 		Self( hash( secret ) )
 	}
 
+	/// One that a browser made of its own secret, by the same rule.
+	#[ must_use ]
+	pub const fn saved( hash: [ u8; KEY_SIZE ] ) -> Self {
+		Self( hash )
+	}
+
 	/// Compares in constant time, so an answer's timing says nothing about how
 	/// much of a secret was right.
 	#[ must_use ]

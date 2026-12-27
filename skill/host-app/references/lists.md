@@ -8,6 +8,12 @@ A page uses the functions of `host`, or `host.send( verb , input )` for a verb t
 
 | Verb | Page | Lambda |
 | --- | --- | --- |
+| `boxes.close` | Yes | |
+| `boxes.list` | Yes | |
+| `boxes.make` | Yes | |
+| `channels.close` | Yes | |
+| `channels.open` | Yes | |
+| `channels.send` | Yes | |
 | `docs.access` | Yes | |
 | `docs.add_to_list` | Yes | Yes |
 | `docs.add_to_number` | Yes | Yes |
@@ -29,6 +35,9 @@ A page uses the functions of `host`, or `host.send( verb , input )` for a verb t
 | `docs.set` | Yes | Yes |
 | `docs.share` | Yes | |
 | `docs.trash` | Yes | Yes |
+| `entries.add` | Yes | |
+| `entries.delete` | Yes | |
+| `entries.list` | Yes | |
 | `files.delete` | Yes | Yes |
 | `files.details` | | Yes |
 | `files.get` | Yes | |
@@ -56,6 +65,9 @@ A page uses the functions of `host`, or `host.send( verb , input )` for a verb t
 | `lambdas.result` | Yes | Yes |
 | `lambdas.start` | Yes | Yes |
 | `lambdas.status` | Yes | Yes |
+| `links.list` | Yes | |
+| `links.make` | Yes | |
+| `links.stop` | Yes | |
 | `locks.release` | | Yes |
 | `locks.renew` | | Yes |
 | `locks.take` | | Yes |

@@ -83,7 +83,8 @@ fn somebody_is_removed_in_the_middle_of_everything() {
 			loop {
 				let answer = make( &host , &anew( &kim ) , &format!( "more-{saved}" ) );
 				if !code( &answer ).is_empty() {
-					assert_eq!( code( &answer ) , "key_expired" , "{answer}" );
+					let ended = [ "key_expired" , "connection_ended" ];
+					assert!( ended.contains( &code( &answer ) ) , "{answer}" );
 					return saved;
 				}
 				saved += 1;

@@ -173,7 +173,7 @@ impl Docs {
 }
 
 /// Reads how many docs one page has at most.
-pub( super ) fn read_limit( input: &Input ) -> Result<usize , Failure> {
+pub( crate ) fn read_limit( input: &Input ) -> Result<usize , Failure> {
 	match input.optional_number( "limit" )?.map( usize::try_from ) {
 		None => Ok( USUAL ) ,
 		Some( Ok( limit @ 1..=MOST ) ) => Ok( limit ) ,
@@ -215,21 +215,21 @@ pub( super ) fn size_of( doc: &Json ) -> u64 {
 	doc.to_string().len() as u64
 }
 
-/// Gives all that is known of a doc but what is in it.
-pub( super ) fn describe( meta: &Meta , doc: Uuid ) -> Object {
+/// Gives all that is known of a doc but what is in it. `hides` leaves out whose it is.
+pub( super ) fn describe( meta: &Meta , doc: Uuid , hides: bool ) -> Object {
 	let delete_at = meta.delete_at.map( |at| ( "delete_at".to_owned() , at.into() ) );
 	let parts = [
 		( "id" , meta.id.as_str().into() ) ,
 		( "uuid" , doc.into() ) ,
 		( "revision" , meta.revision.into() ) ,
 		( "mode" , meta.mode.as_str().into() ) ,
-		( "owner" , meta.owner.into() ) ,
 		( "created_at" , meta.created_at.into() ) ,
 		( "changed_at" , meta.changed_at.into() ) ,
 	]
 	.map( |( name , value ): ( &str , Json )| ( name.to_owned() , value ) );
-	let list = meta
-		.list
-		.map( |under| [ ( "by".to_owned() , meta.by.into() ) , ( "list".to_owned() , show_under( under ) ) ] );
-	parts.into_iter().chain( delete_at ).chain( list.into_iter().flatten() ).collect()
+	let list = meta.list.map( |under| ( "list".to_owned() , show_under( under ) ) );
+	let owner = Some( ( "owner".to_owned() , meta.owner.into() ) );
+	let by = list.is_some().then( || ( "by".to_owned() , meta.by.into() ) );
+	let whose = owner.into_iter().chain( by ).filter( |_| !hides );
+	parts.into_iter().chain( delete_at ).chain( list ).chain( whose ).collect()
 }

@@ -63,6 +63,7 @@ impl Server {
 			origin: text_of( &parts.headers , &ORIGIN ) ,
 			idempotency_key: text_of( &parts.headers , &IDEMPOTENCY_KEY ) ,
 			browser: text_of( &parts.headers , &USER_AGENT ).unwrap_or_default() ,
+			visitor: visitor.clone() ,
 			take_try: Some( self.count_tries( visitor ) ) ,
 			part: None ,
 			seat: Seat::default() ,

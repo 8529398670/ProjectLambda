@@ -161,6 +161,8 @@ async function goBack( tree , data ) {
 			delete after.members;
 			for ( const doc of after.docs ) delete doc.can;
 		}
+		// Version 111 knows neither links nor drop boxes.
+		if ( !client.Links ) for ( const part of [ "links" , "boxes" ] ) delete after[ part ];
 		compare( `${name} with the program before` , after , await look( client , page , hasOthers ? accounts : [] ) );
 		if ( client.step ) {
 			const newest = await stateOf( client , page );

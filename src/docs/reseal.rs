@@ -14,6 +14,7 @@ use super::{ Meta , each , permits };
 use crate::actions;
 use crate::attached;
 use crate::encryption::{ InstanceKeys , Uuid , hash_doc_id , unwrap_doc_key , wrap_doc_key };
+use crate::links;
 use crate::lists;
 use crate::store::{
 	Bucket , COLLECTIONS , COPIES , COPY_BODY , DOC_BODY , DOC_IDS , DOC_INDEX , DOC_META , Database ,
@@ -152,6 +153,7 @@ pub( crate ) fn copy_some(
 			lists::copy_some( from , out , &lists )?;
 			files =
 				attached::copy_some( from , out , |collection , doc| chosen.has( collection , doc ) )?;
+			links::copy_some( from , out , |collection , doc| chosen.has( collection , doc ) )?;
 			if let Some( app ) = chosen.app {
 				actions::keep_only( out , app , |collection| {
 					chosen.docs.contains_key( &collection )

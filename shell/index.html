@@ -39,11 +39,13 @@
 	<script src="/_host/shell/js/shared.js" defer></script>
 	<script src="/_host/shell/js/store.js" defer></script>
 	<script src="/_host/shell/js/copy.js" defer></script>
+	<script src="/_host/shell/js/visits.js" defer></script>
 	<script src="/_host/shell/js/docs.js" defer></script>
 	<script src="/_host/shell/js/sharing.js" defer></script>
 	<script src="/_host/shell/js/sharing_panel.js" defer></script>
 	<script src="/_host/shell/js/switching.js" defer></script>
 	<script src="/_host/shell/js/files.js" defer></script>
+	<script src="/_host/shell/js/links.js" defer></script>
 	<script src="/_host/shell/js/stream.js" defer></script>
 	<script src="/_host/shell/js/recovery.js" defer></script>
 	<script src="/_host/shell/js/passkey.js" defer></script>
@@ -83,6 +85,7 @@
 	<script src="/_host/shell/js/undo.js" defer></script>
 	<script src="/_host/shell/js/history.js" defer></script>
 	<script src="/_host/shell/js/dialogs.js" defer></script>
+	<script src="/_host/shell/js/live.js" defer></script>
 	<script src="/_host/shell/js/frame.js" defer></script>
 	<script src="/_host/shell/js/page.js" defer></script>
 	<script src="/_host/shell/js/shell.js" defer></script>
@@ -366,6 +369,15 @@
 			</div>
 		</section>
 
+		<!-- For whoever opened a link that does not work. -->
+		<section id="screen-link" class="card" hidden>
+			<div class="card-body">
+				<div class="shell-mark"><i class="bi bi-link-45deg" aria-hidden="true"></i></div>
+				<h1 class="h4" data-i18n="links.ended_heading"></h1>
+				<p class="mb-0" data-i18n="links.ended"></p>
+			</div>
+		</section>
+
 		<section id="screen-account" hidden>
 			<div id="account-closed" class="card" hidden>
 				<div class="card-body">
@@ -476,6 +488,14 @@
 			<button id="past-newer" type="button" class="btn btn-outline-secondary"><i class="bi bi-chevron-right" aria-hidden="true"></i><span class="visually-hidden" data-i18n="history.newer"></span></button>
 			<button id="past-back" type="button" class="btn btn-outline-secondary" data-i18n="history.back"></button>
 			<button id="past-leave" type="button" class="btn btn-primary" data-i18n="history.leave"></button>
+		</div>
+	</section>
+	<!-- Over a page that does not show by itself what others change. js/live.js shows it. -->
+	<section id="news" class="shell-past" aria-labelledby="news-text" hidden>
+		<p id="news-text" class="mb-0" role="status" data-i18n="live.changed"></p>
+		<div class="shell-past-buttons">
+			<button id="news-close" type="button" class="btn btn-outline-secondary" data-i18n="ask.not_now"></button>
+			<button id="news-again" type="button" class="btn btn-primary" data-i18n="live.again"></button>
 		</div>
 	</section>
 	<div id="frame-place" class="shell-frame"></div>

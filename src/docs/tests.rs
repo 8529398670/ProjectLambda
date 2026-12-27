@@ -14,6 +14,8 @@ use crate::disk::used;
 use crate::encryption::{ HostKeys , Key , SignKey , SignPublicKey };
 use crate::keys::Ending;
 use crate::lambdas::Keyed;
+use crate::links::text::Kind as LinkKind;
+use crate::links::{ Links , Visit };
 use crate::people;
 use crate::runner::ProcessRunner;
 use crate::store::{ Database , instance_dir };
@@ -21,6 +23,7 @@ use crate::wire::{ Caller , Callers , Came , Dispatcher , Sent , SignedIn , Site
 
 mod files;
 mod keyed;
+mod links;
 mod lists;
 mod old;
 mod past;
@@ -62,6 +65,23 @@ impl Callers for Keys {
 			( "not-made" , Access::Write ) ,
 		];
 		let collections = collections.map( |( name , access )| ( name.to_owned() , access ) ).into();
+		// What a link gives, by its ID or that of its box.
+		if kind == "view" || kind == "send" {
+			let id: Uuid = account.parse().unwrap();
+			let is_view = kind == "view";
+			let visit = Visit {
+				link: id ,
+				kind: if is_view { LinkKind::View } else { LinkKind::Send } ,
+				lambdas: false ,
+				drop: ( !is_view ).then_some( id ) ,
+				handshake: None ,
+			};
+			return Ok( Caller::Visitor( Arc::new( Reach {
+				collections ,
+				visit: Some( Arc::new( visit ) ) ,
+				..Reach::nothing( self.instance , id )
+			} ) ) );
+		}
 		let account = match account {
 			"one" => ONE ,
 			"three" => THREE ,
@@ -85,12 +105,19 @@ impl Callers for Keys {
 		Ok( None )
 	}
 
-	fn check_role( &self , _: &crate::wire::Reach , _: &str , _: bool ) -> anyhow::Result<()> {
+	fn check_role( &self , reach: &Reach , verb: &str , changes: bool ) -> anyhow::Result<()> {
+		if let Some( visit ) = &reach.visit {
+			visit.check( verb , changes , false )?;
+		}
 		Ok( () )
 	}
 
 	fn take_request( &self , _: &Reach ) -> anyhow::Result<Option<std::time::Duration>> {
 		Ok( None )
+	}
+
+	fn take_visit( &self , _: Uuid , _: &str ) -> Option<std::time::Duration> {
+		None
 	}
 
 	fn take_shell_request( &self , _: &crate::wire::SignedIn ) -> Option<std::time::Duration> {
@@ -223,6 +250,7 @@ fn dispatcher_with(
 		uploads: Duration::from_secs( 60 ) ,
 	};
 	Attached::new( attached , Arc::clone( people ) ).unwrap().register( &mut registry );
+	Links::new( Arc::clone( people ) , space.clone() ).register( &mut registry );
 	let settings = Settings { data_dir: folder.path().to_owned() , space , limits , time };
 	Docs::new( settings , Arc::clone( people ) ).register( &mut registry );
 	Dispatcher::new(
@@ -239,6 +267,7 @@ fn open_people( folder: &TempDir ) -> People {
 		link_lasts: Duration::from_secs( 60 ) ,
 		signing_in: Default::default() ,
 		invite_lasts: std::time::Duration::from_secs( 7 * 24 * 60 * 60 ) ,
+		links: Default::default() ,
 		limits: PeopleLimits { storage: STORAGE , ..Default::default() } ,
 		has_backups: false ,
 		pack: None ,

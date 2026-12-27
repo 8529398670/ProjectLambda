@@ -62,6 +62,8 @@ use crate::jobs::{ Jobs , Settings as JobsSettings };
 use crate::json::Json;
 use crate::keeping::Keeping;
 use crate::lambdas::{ self as lambda_calls , Lambdas };
+use crate::links::Links;
+use crate::live::Live;
 use crate::locks::LockVerbs;
 use crate::logs::Logs;
 use crate::manage::Manage;
@@ -173,6 +175,10 @@ impl Callers for TestCallers {
 
 	fn take_request( &self , reach: &Reach ) -> anyhow::Result<Option<Duration>> {
 		if self.pretends { Ok( None ) } else { self.people.take_request( reach ) }
+	}
+
+	fn take_visit( &self , link: Uuid , visitor: &str ) -> Option<Duration> {
+		self.people.take_visit( link , visitor )
 	}
 
 	fn take_shell_request( &self , signed_in: &SignedIn ) -> Option<Duration> {
@@ -339,6 +345,7 @@ impl Host {
 			link_lasts: settings.link_lasts ,
 			signing_in: settings.signing_in.clone() ,
 			invite_lasts: settings.invite_lasts ,
+			links: settings.links ,
 			limits: settings.people.clone() ,
 			has_backups: !settings.backups.to.is_empty() ,
 			pack: None ,
@@ -399,6 +406,7 @@ impl Host {
 		};
 		let attached = Attached::new( attached_settings , Arc::clone( &people ) ).unwrap();
 		Arc::clone( &attached ).register( &mut registry );
+		Links::new( Arc::clone( &people ) , space.clone() ).register( &mut registry );
 		let verb =
 			|name| Verb { name , callers: &[ Kind::Page ] , changes: false , before_setup: false };
 		registry.add( verb( "test.panic" ) , |_ , _| panic!( "private details" ) );
@@ -449,6 +457,9 @@ impl Host {
 		)
 		.unwrap();
 		jobs.register( &mut registry );
+		let ends = jobs.stopping();
+		Live::new( Arc::clone( &docs ) , Arc::clone( &people ) , settings.messages , ends )
+			.register( &mut registry );
 		logs.register( Arc::clone( &people ) , &mut registry );
 		LockVerbs { people: Arc::clone( &people ) , last: settings.locks_last }
 			.register( &mut registry );

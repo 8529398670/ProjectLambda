@@ -283,9 +283,10 @@ pub( super ) fn lists_with( tx: &Tx , group: Uuid ) -> Result<Vec<Uuid>> {
 	places.iter().map( |place| Ok( Uuid::from_slice( &place[ 16.. ] )? ) ).collect()
 }
 
-fn mark_due( tx: &WriteTx , id: Uuid , now: Timestamp ) -> Result<()> {
+/// Says that a list needs a new secret.
+pub( crate ) fn mark_due( tx: &WriteTx , id: Uuid , now: Timestamp ) -> Result<()> {
 	let head: Option<Head> = tx.get( LIST_HEADS , id.as_bytes() )?;
-	let head = head.context( "a group is on a list that is not there" )?;
+	let head = head.context( "a list is not there" )?;
 	let due = head.due.or( Some( now ) );
 	tx.put( LIST_HEADS , id.as_bytes() , &Head { due , ..head } )
 }

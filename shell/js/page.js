@@ -5,6 +5,7 @@ const Page = {
 		"docs.get" , "docs.create" , "docs.set" , "docs.replace" , "docs.remove" , "docs.delete" , "docs.list" , "docs.query" , "docs.batch",
 		"docs.add_to_number" , "docs.add_to_list" , "docs.remove_from_list",
 		"docs.access" , "docs.share" , "docs.leave" , "docs.give",
+		"links.make" , "links.list" , "links.stop" , "boxes.make" , "boxes.list" , "boxes.close" , "entries.add" , "entries.list" , "entries.delete",
 		"docs.trash" , "docs.restore" , "docs.purge" , "docs.copies" , "docs.go_back",
 		"files.put" , "files.get" , "files.list" , "files.rename" , "files.delete" , "files.trash" , "files.restore" , "files.purge",
 		"lambdas.call" , "lambdas.start" , "lambdas.status" , "lambdas.result" , "lambdas.cancel" , "lambdas.jobs" , "lambdas.log" , "lambdas.follow",
@@ -13,6 +14,7 @@ const Page = {
 		"page.announce" , "page.bar" , "page.back" , "page.forward" , "page.shortcuts",
 		"groups.create" , "groups.list" , "groups.members" , "groups.change" , "groups.leave" , "groups.rename" , "groups.delete" , "people.find",
 		"page.share" , "page.groups",
+		"channels.open" , "channels.close" , "channels.send",
 		"page.undo" , "page.redo" , "page.history" , "page.step" , "page.listen",
 	] ),
 
@@ -80,26 +82,31 @@ const Page = {
 		const page = { ...opened , start , waiting: 0 , renewing: null };
 		this.takeKey( page , opened );
 		Undo.begin( page );
-		Switch.take( page );
 		this.current = page;
-		Past.join( page );
-		Sharing.begin( page );
-		Object.assign( Trash , { path: start || "/" , account: page.me.id } );
-		Themes.take( opened.look );
+		Live.begin( page );
+		// Whoever has only a link has no account, and so nothing that belongs to one.
+		if ( !page.link ) {
+			Switch.take( page );
+			Past.join( page );
+			Sharing.begin( page );
+			Object.assign( Trash , { path: start || "/" , account: page.me.id } );
+			Themes.take( opened.look );
+		}
 		Shortcuts.open( opened );
 		// The host reads some addresses that it would write in another way.
 		const path = this.pathOf( page , page.view );
-		if ( path !== location.pathname ) history.replaceState( history.state , "" , path );
+		if ( path !== Visits.path() ) history.replaceState( history.state , "" , Visits.whole( path ) );
 		Frame.open( `${location.origin}${page.files}index.html` , page.app.name , {
 			greet: () => {
 				Shortcuts.again();
 				Bar.hide( false );
 				Undo.forget( page );
+				Live.forget( page );
 				const { place } = page;
 				page.place = null;
 				const doc = found;
 				found = null;
-				return { place , found: doc , view: page.view , text: page.text , words: Text.part( "pieces" ) , me: page.me , app: page.app , instance: page.instance , theme: Themes.forPage() , shortcuts: Shortcuts.forPage().host };
+				return { place , found: doc , view: page.view , text: page.text , words: Text.part( "pieces" ) , me: page.me , app: page.app , instance: page.instance , link: Visits.show( page ) , theme: Themes.forPage() , shortcuts: Shortcuts.forPage().host };
 			},
 			answer: ( message , tell , signal ) => this.answer( page , message , tell , signal ),
 			press: ( id ) => Shortcuts.run( id ),
@@ -117,6 +124,7 @@ const Page = {
 
 	close() {
 		this.current = null;
+		Live.end();
 		Past.showLine();
 		Shortcuts.close();
 		SharingPanel.close();
@@ -132,7 +140,7 @@ const Page = {
 		let { input = {} } = message;
 		if ( verb === "page.go" ) return this.go( page , input );
 		if ( !this.verbs.has( verb ) ) return Transport.failed( 403 , "not_allowed" , "A page cannot use this verb." );
-		const refused = Past.refuse( page , verb );
+		const refused = Visits.refuse( page , verb ) ?? Past.refuse( page , verb );
 		if ( refused ) return refused;
 		if ( page.waiting >= this.mostWaiting ) {
 			return Transport.failed( 429 , "too_many_requests" , "Too many requests of this page are waiting." , { retry_after: 1 } );
@@ -145,11 +153,18 @@ const Page = {
 			if ( !envelope.error && Undo.isStep( verb , input ) ) Undo.note( page , act.part_of ?? act.action_id );
 			return envelope;
 		};
+		if ( isOf( "docs" ) && typeof input?.collection === "string" ) page.reads?.add( input.collection );
 		if ( isOf( "docs" ) || Docs.CALLS.has( verb ) && ( input?.docs ?? null ) !== null ) {
 			try { return isDone( await Docs.answer( page , { verb , input , idempotency_key , ...act } ) ); } finally { page.waiting--; }
 		}
 		if ( Object.hasOwn( Sharing.OTHERS , verb ) ) {
 			try { return await Sharing.answer( page , { verb , input } , act ); } finally { page.waiting--; }
+		}
+		if ( Object.hasOwn( Links.VERBS , verb ) ) {
+			try { return await Links.answer( page , { verb , input , idempotency_key } , act ); } finally { page.waiting--; }
+		}
+		if ( Object.hasOwn( Live.VERBS , verb ) ) {
+			try { return await Live.answer( page , { verb , input } ); } finally { page.waiting--; }
 		}
 		if ( isOf( "page" ) ) {
 			try { return await Dialogs.answer( page , { verb , input } , signal ); } finally { page.waiting--; }
@@ -272,14 +287,15 @@ const Page = {
 		const view = this.viewAt( page , path );
 		if ( view === null ) return refuse( "This address belongs to another page." );
 		// Each step knows the address it came from.
-		if ( input.back === true && path !== location.pathname && history.state?.before === path ) {
+		const from = Visits.path();
+		if ( input.back === true && path !== from && history.state?.before === path ) {
 			await this.goBack();
 			if ( page !== this.current ) return refuse( "This page is not open any more." );
 		}
-		if ( path !== location.pathname ) {
+		if ( path !== Visits.path() ) {
 			try {
-				if ( input.replace === true || input.back === true ) history.replaceState( history.state , "" , path );
-				else history.pushState( { before: location.pathname } , "" , path );
+				if ( input.replace === true || input.back === true ) history.replaceState( history.state , "" , Visits.whole( path ) );
+				else history.pushState( { before: from } , "" , Visits.whole( path ) );
 			} catch {
 				// Browsers allow only so many in a short time.
 				return Transport.failed( 429 , "too_many_requests" , "The view changed too often." , { retry_after: 10 } );
@@ -325,6 +341,7 @@ const Page = {
 			&& view.length <= 2000
 			&& /^\/[A-Za-z0-9\-._~!$&'()*+,;=:@/]*$/.test( view )
 			&& !view.includes( "//" )
+			&& !Visits.is( view )
 			&& !view.split( "/" ).some( ( part ) => part === "." || part === ".." );
 	},
 

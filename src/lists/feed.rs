@@ -10,6 +10,8 @@ use serde::{ Deserialize , Serialize };
 use super::store::{ Reaches , pair };
 use crate::collections::Collection;
 use crate::encryption::{ RecordKey , Uuid , open_record , seal_record };
+use crate::keeping::trusted_now;
+use crate::links;
 use crate::store::{ LISTS_OF , LOST , Tx , WriteTx };
 use crate::wire::Failure;
 
@@ -66,6 +68,12 @@ pub( crate ) fn of_account( tx: &Tx , account: Uuid ) -> Result<Vec<( u64 , Uuid
 		.map( |( place , one )| Ok( ( one.at , Uuid::from_slice( &place[ 16.. ] )? ) ) )
 		.collect::<Result<Vec<_>>>()?;
 	found.sort_unstable();
+	if found.is_empty()
+		&& let Some( ( list , _ ) ) = links::view_of( tx , account , trusted_now() )?.flatten()
+	{
+		// A link has had its list from the start.
+		found.push( ( 1 , list ) );
+	}
 	Ok( found )
 }
 

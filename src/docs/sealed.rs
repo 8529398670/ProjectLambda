@@ -10,6 +10,7 @@ use jiff::Timestamp;
 use serde::{ Deserialize , Serialize };
 
 use super::fields::What;
+use super::news::MOST;
 use super::permits::{ Permits , hold };
 use super::read::{ STEP , describe , size_of };
 use super::trash::{ describe_gone , read_delete_at };
@@ -515,78 +516,109 @@ impl Docs {
 		let reach = call.reach()?;
 		let instance = self.instance( reach )?;
 		let collection = collection( reach , &instance , input , Access::Read )?;
-		let ( id , key ) = ( collection.id , &instance.keys.records );
 		let given = input.optional_text( "after" )?.unwrap_or_default();
-		let known = Position::read( key , id , reach.account , Some( given ) )?;
 		instance.database.view( |tx| {
-			let newest = Collection::state( tx , id )?.newest_change;
-			// The host was put back to an earlier time, so the browser cannot go on from there.
-			let is_ahead = known.change > newest;
-			let mut at = if is_ahead { Position::default() } else { known };
-			let mut lists = Vec::new();
-			for ( joined , list ) in lists::of_account( tx , reach.account )? {
-				let prefix = [ list.as_bytes() , id.as_bytes() ].concat();
-				if !tx.places( LIST_CHANGES , &prefix , None , 1 )?.is_empty() {
-					lists.push( ( joined , list , prefix ) );
-				}
-			}
-			let mut part = Part {
-				docs: self ,
-				call ,
-				tx ,
-				instance: &instance ,
-				collection: &collection ,
-				sight: Sight::new( tx , reach.account ) ,
-				clock: self.clock() ,
-				items: Vec::new() ,
-				lost: Vec::new() ,
-				size: 0 ,
-				permits: Permits::default() ,
-			};
-			let own = [ reach.account.as_bytes() , id.as_bytes() ].concat();
-			let mut feeds = vec![ ( DOC_CHANGES , id.as_bytes().to_vec() ) , ( LOST , own ) ];
-			let is_known = |joined: &u64| *joined <= at.joined;
-			feeds.extend(
-				lists.iter()
-					.filter( |( joined , .. )| is_known( joined ) )
-					.map( |( .. , prefix )| ( LIST_CHANGES , prefix.clone() ) ) ,
-			);
-			let mut is_all = part.take( &feeds , &mut at.change , newest )?;
-			for ( joined , _ , prefix ) in &lists {
-				if !is_all {
-					break;
-				}
-				if *joined <= at.joined {
-					continue;
-				}
-				let feed = [ ( LIST_CHANGES , prefix.clone() ) ];
-				is_all = part.take( &feed , &mut at.within , newest )?;
-				if is_all {
-					( at.joined , at.within ) = ( *joined , 0 );
-				}
-			}
-			let heads = lists.iter().map( |( _ , list , _ )| {
-				let found = lists::find( tx , *list )?.context( "a list is not there" )?.1;
-				Ok( Json::object( [ ( "id" , ( *list ).into() ) , ( "number" , found.number.into() ) ] ) )
-			} );
-			let heads = heads.collect::<Result<Vec<_>>>()?;
-			// The same text says that nothing is new.
-			let next = if at == known && !given.is_empty() {
-				given.to_owned()
-			} else {
-				at.show( key , id , reach.account )
-			};
+			let found = self.changes_after( call , &instance , tx , &collection , given , false )?;
 			let parts = [
-				( "items" , Json::List( part.items ) ) ,
-				( "lost" , Json::List( part.lost ) ) ,
-				( "lists" , Json::List( heads ) ) ,
-				( "next" , next.into() ) ,
-				( "more" , ( !is_all ).into() ) ,
+				( "items" , Json::List( found.items ) ) ,
+				( "lost" , Json::List( found.lost ) ) ,
+				( "lists" , Json::List( found.lists ) ) ,
+				( "next" , found.next.into() ) ,
+				( "more" , ( !found.is_all ).into() ) ,
 			];
-			let anew = is_ahead.then( || ( "anew" , true.into() ) );
-			Ok( Json::object( parts.into_iter().chain( anew ).chain( part.permits.field( tx )? ) ) )
+			let anew = found.is_ahead.then( || ( "anew" , true.into() ) );
+			Ok( Json::object( parts.into_iter().chain( anew ).chain( found.permits.field( tx )? ) ) )
 		} )
 	}
+
+	/// The same for a call and a collection that are known. With `is_brief` the docs are only
+	/// named.
+	pub( super ) fn changes_after(
+		&self ,
+		call: &Call ,
+		instance: &Instance ,
+		tx: &Tx ,
+		collection: &Collection ,
+		given: &str ,
+		is_brief: bool ,
+	) -> Result<Found> {
+		let reach = call.reach()?;
+		let ( id , key ) = ( collection.id , &instance.keys.records );
+		let known = Position::read( key , id , reach.account , Some( given ) )?;
+		let newest = Collection::state( tx , id )?.newest_change;
+		// The host was put back to an earlier time, so the browser cannot go on from there.
+		let is_ahead = known.change > newest;
+		let mut at = if is_ahead { Position::default() } else { known };
+		let mut lists = Vec::new();
+		for ( joined , list ) in lists::of_account( tx , reach.account )? {
+			let prefix = [ list.as_bytes() , id.as_bytes() ].concat();
+			if !tx.places( LIST_CHANGES , &prefix , None , 1 )?.is_empty() {
+				lists.push( ( joined , list , prefix ) );
+			}
+		}
+		let mut part = Part {
+			docs: self ,
+			call ,
+			tx ,
+			instance ,
+			collection ,
+			is_brief ,
+			sight: Sight::new( tx , reach.account ) ,
+			clock: self.clock() ,
+			items: Vec::new() ,
+			lost: Vec::new() ,
+			size: 0 ,
+			permits: Permits::default() ,
+		};
+		let own = [ reach.account.as_bytes() , id.as_bytes() ].concat();
+		let mut feeds = vec![ ( DOC_CHANGES , id.as_bytes().to_vec() ) , ( LOST , own ) ];
+		let is_known = |joined: &u64| *joined <= at.joined;
+		feeds.extend(
+			lists.iter()
+				.filter( |( joined , .. )| is_known( joined ) )
+				.map( |( .. , prefix )| ( LIST_CHANGES , prefix.clone() ) ) ,
+		);
+		let mut is_all = part.take( &feeds , &mut at.change , newest )?;
+		for ( joined , _ , prefix ) in &lists {
+			if !is_all {
+				break;
+			}
+			if *joined <= at.joined {
+				continue;
+			}
+			let feed = [ ( LIST_CHANGES , prefix.clone() ) ];
+			is_all = part.take( &feed , &mut at.within , newest )?;
+			if is_all {
+				( at.joined , at.within ) = ( *joined , 0 );
+			}
+		}
+		let heads = lists.iter().map( |( _ , list , _ )| {
+			let found = lists::find( tx , *list )?.context( "a list is not there" )?.1;
+			Ok( Json::object( [ ( "id" , ( *list ).into() ) , ( "number" , found.number.into() ) ] ) )
+		} );
+		let heads = heads.collect::<Result<Vec<_>>>()?;
+		// The same text says that nothing is new.
+		let next = if at == known && !given.is_empty() {
+			given.to_owned()
+		} else {
+			at.show( key , id , reach.account )
+		};
+		let Part { items , lost , permits , .. } = part;
+		Ok( Found { items , lost , permits , lists: heads , next , is_all , is_ahead } )
+	}
+}
+
+/// What changed after a position.
+pub( super ) struct Found {
+	pub items: Vec<Json> ,
+	pub lost: Vec<Json> ,
+	pub lists: Vec<Json> ,
+	pub permits: Permits ,
+	pub next: String ,
+	/// Whether that is all of it.
+	pub is_all: bool ,
+	/// Whether the position is one of a time that was taken back.
+	pub is_ahead: bool ,
 }
 
 /// What one answer about changes has so far.
@@ -596,6 +628,7 @@ struct Part<'a> {
 	tx: &'a Tx ,
 	instance: &'a Instance ,
 	collection: &'a Collection ,
+	is_brief: bool ,
 	sight: Sight<'a> ,
 	clock: Clock ,
 	items: Vec<Json> ,
@@ -659,12 +692,32 @@ impl Part<'_> {
 		if !self.items.is_empty() && self.clock.is_over() {
 			return Ok( false );
 		}
-		let mut shown = describe( &meta , doc );
+		let hides = self.call.reach()?.visit.is_some();
+		if self.is_brief {
+			if self.items.len() >= MOST {
+				return Ok( false );
+			}
+			let whose = [
+				( "by" , meta.by.into() ) ,
+				( "action" , meta.numbered_by.unwrap_or( meta.action ).into() ) ,
+			];
+			let parts = [
+				( "id" , meta.id.as_str().into() ) ,
+				( "uuid" , doc.into() ) ,
+				( "revision" , meta.revision.into() ) ,
+				( "deleted" , meta.gone.is_some().into() ) ,
+				( "files" , meta.is_of_files.into() ) ,
+			];
+			let whose = whose.into_iter().filter( |_| !hides );
+			self.items.push( Json::object( parts.into_iter().chain( whose ) ) );
+			return Ok( true );
+		}
+		let mut shown = describe( &meta , doc , hides );
 		shown.insert( "change".to_owned() , number.into() );
 		shown.extend( describe_gone( &meta ) );
 		if let Some( sealed ) = &meta.sealed {
 			let body = tx.body( &place )?.context( "every doc has a body" )?;
-			shown.insert( "sealed".to_owned() , sealed.show( &meta , &body ) );
+			shown.insert( "sealed".to_owned() , sealed.show( &meta , &body , hides ) );
 		} else if meta.gone.is_none() {
 			let ( data , _held ) = read_data( tx , self.instance , collection , doc , &meta )?;
 			// As text, so that no JSON reader on the way loses digits.
@@ -677,7 +730,9 @@ impl Part<'_> {
 		if self.size > self.docs.settings.limits.call && !self.items.is_empty() {
 			return Ok( false );
 		}
-		self.size += self.permits.add( tx , &meta )?;
+		if !hides {
+			self.size += self.permits.add( tx , &meta )?;
+		}
 		self.call.hold( &shown , own )?;
 		self.items.push( shown );
 		Ok( true )
@@ -747,19 +802,23 @@ impl Docs {
 
 impl Sealed {
 	/// All that a device needs to check and open the doc.
-	pub fn show( &self , meta: &Meta , body: &[ u8 ] ) -> Json {
+	/// `hides` leaves out what says who signed it.
+	pub fn show( &self , meta: &Meta , body: &[ u8 ] , hides: bool ) -> Json {
 		let parts = [
 			( "action" , meta.action.into() ) ,
 			( "key" , meta.key.as_str().into() ) ,
-			( "key_number" , self.key_number.into() ) ,
 			( "body" , URL_SAFE_NO_PAD.encode( body ).into() ) ,
+		];
+		let signed = [
+			( "key_number" , self.key_number.into() ) ,
 			( "signature" , self.signature.as_str().into() ) ,
 		];
+		let permit = self.permit.map( |id| ( "permit" , id.into() ) );
+		let signed = signed.into_iter().chain( permit ).filter( |_| !hides );
 		let files_keys =
 			meta.files_keys.as_ref().map( |keys| ( "files_keys" , keys.as_str().into() ) );
 		let new_files = meta.has_new_files.then( || ( "new_files" , true.into() ) );
-		let permit = self.permit.map( |id| ( "permit" , id.into() ) );
-		Json::object( parts.into_iter().chain( permit ).chain( files_keys ).chain( new_files ) )
+		Json::object( parts.into_iter().chain( signed ).chain( files_keys ).chain( new_files ) )
 	}
 }
 

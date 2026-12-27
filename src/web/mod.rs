@@ -94,7 +94,9 @@ const FOR_LAMBDAS: usize = 12;
 /// keep the others from theirs.
 const FOR_ONE: usize = 16;
 const FOR_PERSON: usize = 32;
-const _: () = assert!( FOR_KNOWN + FOR_LAMBDAS + 8 <= THREADS );
+/// How many can answer sealed requests of whoever is not signed in, such as people with a link.
+const FOR_VISITORS: usize = 6;
+const _: () = assert!( FOR_KNOWN + FOR_LAMBDAS + FOR_VISITORS + 2 <= THREADS );
 
 /// How many requests a minute one visitor address gets for whoever is not signed in.
 const GENERAL_LIMIT: u32 = 600;
@@ -121,8 +123,12 @@ pub struct Server {
 	limits: Limits ,
 	/// For the threads that answer people who are signed in.
 	turns: Arc<Semaphore> ,
+	visitor_turns: Arc<Semaphore> ,
 	/// Of each person and each session that has requests open.
 	ones: Mutex<HashMap<Uuid , One>> ,
+	/// The streams of each address from which people come with links, and of all of those.
+	visitors: Mutex<HashMap<String , Arc<Semaphore>>> ,
+	visitor_streams: Arc<Semaphore> ,
 }
 
 /// What one browser can use, or one person, so that they are not in the way of the others.
@@ -193,7 +199,10 @@ impl Server {
 			door: Arc::default() ,
 			limits: Limits::default() ,
 			turns ,
+			visitor_turns: Arc::new( Semaphore::new( FOR_VISITORS ) ) ,
 			ones: Mutex::default() ,
+			visitors: Mutex::default() ,
+			visitor_streams: Arc::new( Semaphore::new( sealed::MOST_STREAMS_OF_VISITORS ) ) ,
 		}
 	}
 
@@ -249,10 +258,14 @@ impl Server {
 	}
 
 	/// Waits for a thread for a request. It is free again when these go.
-	async fn turn_of( &self , one: One ) -> Vec<OwnedSemaphorePermit> {
+	async fn turn_of( &self , one: Option<One> ) -> Vec<OwnedSemaphorePermit> {
 		let mut held = Vec::new();
 		// Its own first, or those that wait for it would hold what others need.
-		for turns in one.turns.into_iter().chain( [ Arc::clone( &self.turns ) ] ) {
+		let ( own , all ) = match one {
+			Some( one ) => ( one.turns , &self.turns ) ,
+			None => ( Vec::new() , &self.visitor_turns ) ,
+		};
+		for turns in own.into_iter().chain( [ Arc::clone( all ) ] ) {
 			held.push( turns.acquire_owned().await.expect( "it is never closed" ) );
 		}
 		held

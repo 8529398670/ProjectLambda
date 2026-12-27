@@ -43,6 +43,12 @@ pub struct Member {
 }
 
 impl Member {
+	/// Somebody who came with a link. Nothing is known of them.
+	pub( crate ) fn visitor( instance: Uuid , link: Uuid ) -> Self {
+		let ( name , time_zone ) = ( String::new() , String::new() );
+		Self { id: link , instance , name , role: "visitor".to_owned() , time_zone , is_over: false }
+	}
+
 	/// Whether it is the owner of the host. No limits are for them.
 	pub( crate ) fn is_owner( &self ) -> bool {
 		self.role == ROLE_OWNER
@@ -193,7 +199,15 @@ impl People {
 	///
 	/// Those of the disk, or that there is no such account.
 	pub fn member_of( &self , reach: &Reach ) -> Result<Member> {
+		if reach.visit.is_some() {
+			return Ok( Member::visitor( reach.instance , reach.account ) );
+		}
 		self.member_in( reach.account )
+	}
+
+	/// Whether something is the ID of an account, also of one that was removed.
+	pub( crate ) fn is_account( &self , id: Uuid ) -> Result<bool> {
+		self.database.view( |tx| Ok( any_account( tx , id )?.is_some() ) )
 	}
 
 	/// The same by the account.

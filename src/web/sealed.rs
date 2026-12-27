@@ -2,7 +2,7 @@
 //! `connection`.
 
 use std::sync::atomic::{ AtomicBool , Ordering };
-use std::sync::{ Arc , OnceLock };
+use std::sync::{ Arc , OnceLock , PoisonError };
 use std::time::{ Duration , Instant };
 
 use base64::Engine as _;
@@ -12,6 +12,7 @@ use hyper::Request;
 use hyper::body::Incoming;
 use hyper::header::{ CONTENT_TYPE , HeaderValue , ORIGIN , USER_AGENT };
 use tokio::sync::mpsc::{ Receiver , Sender , channel };
+use tokio::sync::{ OwnedSemaphorePermit , Semaphore , TryAcquireError };
 use tokio::task::spawn_blocking;
 use tokio::time::timeout;
 
@@ -35,8 +36,12 @@ pub const BYTES_PATH: &str = "/_host/sealed-bytes";
 pub const STREAM_PATH: &str = "/_host/sealed-stream";
 
 /// How many streams one browser can have open, and all browsers of one person.
-pub const MOST_STREAMS: usize = 6;
-pub const MOST_STREAMS_OF_PERSON: usize = 24;
+pub const MOST_STREAMS: usize = 12;
+pub const MOST_STREAMS_OF_PERSON: usize = 48;
+
+/// The same for one address from which people come with links, and for all of those.
+pub const MOST_STREAMS_OF_VISITOR: usize = 12;
+pub const MOST_STREAMS_OF_VISITORS: usize = 200;
 
 /// How long to wait before another one is tried, if they have that many.
 const NO_STREAM: Duration = Duration::from_secs( 5 );
@@ -71,6 +76,22 @@ pub fn is_sealed( path: &str ) -> bool {
 }
 
 impl Server {
+	/// A place for a stream of somebody who is not signed in. Only a link has any for them.
+	fn stream_of_visitor(
+		&self ,
+		visitor: &str ,
+	) -> Result<Vec<OwnedSemaphorePermit> , TryAcquireError> {
+		let mut all = self.visitors.lock().unwrap_or_else( PoisonError::into_inner );
+		all.retain( |_ , one| Arc::strong_count( one ) > 1 );
+		let new = || Arc::new( Semaphore::new( MOST_STREAMS_OF_VISITOR ) );
+		let own = Arc::clone( all.entry( visitor.to_owned() ).or_insert_with( new ) );
+		drop( all );
+		[ own , Arc::clone( &self.visitor_streams ) ]
+			.into_iter()
+			.map( Semaphore::try_acquire_owned )
+			.collect()
+	}
+
 	pub( super ) fn host_key( &self ) -> Response {
 		bytes( self.connections.public().as_bytes().to_vec() )
 	}
@@ -157,22 +178,21 @@ impl Server {
 		};
 		let one = one.into_inner().flatten();
 		// A new connection has no session yet, and nothing can follow its first message.
-		let known = one.as_ref().filter( |_| is_stream );
-		let stream = known.map( |one| one.stream() );
+		let stream = is_stream.then( || match &one {
+			Some( one ) => one.stream() ,
+			None => self.stream_of_visitor( &visitor ) ,
+		} );
 		let wait = if one.is_none() { self.count_visit( &visitor ) } else { None };
 		let wait = wait.or_else( || matches!( stream , Some( Err( _ ) ) ).then_some( NO_STREAM ) );
 		let stream = stream.and_then( Result::ok );
-		let turn = match one.clone() {
-			Some( one ) => Some( self.turn_of( one ).await ) ,
-			None => None ,
-		};
-		let seat = Seat::of( turn );
+		let seat = Seat::of( Some( self.turn_of( one.clone() ).await ) );
 		let outside = Outside {
 			site ,
 			beside ,
 			origin: api::text_of( &parts.headers , &ORIGIN ) ,
 			cookie: self.read_cookie( &parts.headers ) ,
 			browser: api::text_of( &parts.headers , &USER_AGENT ).unwrap_or_default() ,
+			visitor: visitor.clone() ,
 			wait ,
 			take_try: Some( self.count_tries( visitor ) ) ,
 			part: one.map( |one| one.part ) ,
@@ -243,7 +263,7 @@ async fn send_events(
 	let Some( mut events ) = events else { return };
 	let mut sent = Instant::now();
 	while !events.follower.is_cut() && !sender.is_closed() {
-		let ( found , is_end ) = events.follower.take();
+		let ( found , is_end ) = events.follower.take().await;
 		let end = is_end.then( || END.to_owned() );
 		let new: String =
 			found.into_iter().chain( end ).map( |event| event_of( &events.seal( &event ) ) ).collect();
@@ -258,7 +278,11 @@ async fn send_events(
 			}
 			sent = Instant::now();
 		}
-		events.follower.wait().await;
+		// A stream that nobody takes any more makes room for the next one at once.
+		tokio::select! {
+			() = events.follower.wait() => {}
+			() = sender.closed() => return ,
+		}
 	}
 }
 

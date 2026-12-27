@@ -338,6 +338,7 @@ host-people {
 	color: var(--host-muted);
 }
 
+host-here:not([hidden]),
 host-share:not([hidden]) {
 	display: inline-block;
 }

@@ -298,6 +298,24 @@ fn every_verb_with_the_ids_of_someone_else() {
 		( "people.keys" , json!( { "accounts": [ doc ] } ) ) ,
 		( "people.find" , json!( { "ids": [ doc ] } ) ) ,
 		( "lists.due" , json!( {} ) ) ,
+		( "links.list" , json!( {} ) ) ,
+		( "links.list" , json!( { "list": doc } ) ) ,
+		( "links.stop" , json!( { "id": doc } ) ) ,
+		( "links.keys" , json!( { "id": doc , "from": 1 , "to": 1 , "key": "AAAA" } ) ) ,
+		(
+			"links.make" ,
+			json!( { "text": "{}" , "signature": "AAAA" , "key_number": 1 , "secret": "AAAA" } ) ,
+		) ,
+		( "boxes.make" , after( "id" , json!( "mine" ) ) ) ,
+		( "boxes.list" , after( "id" , json!( "mine" ) ) ) ,
+		( "boxes.close" , json!( { "box": doc } ) ) ,
+		( "entries.add" , json!( { "box": doc , "id": doc , "sealed": "AAAA" } ) ) ,
+		( "entries.list" , json!( { "box": doc } ) ) ,
+		( "entries.delete" , json!( { "box": doc , "ids": [ doc ] } ) ) ,
+		( "live.open" , json!( {} ) ) ,
+		( "live.join" , after( "stream" , json!( doc ) ) ) ,
+		( "live.leave" , json!( { "stream": doc , "place": doc } ) ) ,
+		( "channels.send" , after( "stream" , json!( doc ) ) ) ,
 		( "groups.list" , json!( {} ) ) ,
 		( "groups.rename" , json!( { "id": doc , "name": "Mine" } ) ) ,
 		( "groups.delete" , json!( { "id": doc } ) ) ,
@@ -473,4 +491,27 @@ fn a_page_cannot_finish_the_file_of_a_lambda() {
 	host.people.instance( instance ).unwrap().database.update( as_of_a_lambda ).unwrap();
 	let answer = owner.page( &host , "files.finish" , &json!( { "file": file } ) );
 	assert_eq!( answer[ "error" ][ "message" ] , "A lambda still sends this file." );
+}
+
+#[ test ]
+fn guessing_a_link_for_visitors() {
+	let ( host , owner , other ) = with_two();
+	let guess = |who: &Someone , id: &str , secret: &str| {
+		let input = json!( { "path": "/test" , "id": id , "secret": secret } );
+		who.shell( &host , "links.open" , &input )[ "error" ][ "code" ].take()
+	};
+	let id = Uuid::random().to_string();
+	let secret = URL_SAFE_NO_PAD.encode( [ 1; 32 ] );
+	// One that never was, half a secret and no ID at all are the same thing.
+	for ( id , secret ) in [ ( &*id , &*secret ) , ( &*id , "AAAA" ) , ( "none" , &*secret ) ] {
+		assert_eq!( guess( &other , id , secret ) , "not_found" );
+	}
+	// It does not matter which link it is, or who is signed in.
+	for _ in 3..120 {
+		assert_eq!( guess( &other , &Uuid::random().to_string() , &secret ) , "not_found" );
+	}
+	assert_eq!( guess( &other , &id , &secret ) , "too_many_requests" );
+	assert_eq!( guess( &owner , &id , &secret ) , "too_many_requests" );
+	// What they do in their own name goes on.
+	assert!( other.shell( &host , "session.me" , &json!( {} ) )[ "error" ].is_null() );
 }

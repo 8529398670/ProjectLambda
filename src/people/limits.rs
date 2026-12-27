@@ -25,6 +25,7 @@ use crate::docs::{ size_of_copies , size_of_docs };
 use crate::encryption::Uuid;
 use crate::jobs::size_of as size_of_jobs;
 use crate::json::Json;
+use crate::links;
 use crate::lists;
 use crate::store::{ ACCOUNTS , Tx };
 use crate::wire::{ Call , Failure , Input };
@@ -145,7 +146,8 @@ impl Stored {
 			// What can be undone is an earlier state too.
 			copies: size_of_copies( tx , account )?
 				+ size_of_actions( tx , account )?
-				+ lists::size_of( tx , account )? ,
+				+ lists::size_of( tx , account )?
+				+ links::size_of( tx , account )? ,
 			files: size_of_files( tx , account )? ,
 			jobs: size_of_jobs( tx , account )? ,
 		} )
@@ -263,6 +265,17 @@ impl People {
 		let Some( limits ) = self.limits_of( account )? else { return Ok( None ) };
 		let used = self.count( tx , account )?;
 		Ok( Some( limits.storage.saturating_sub( used.saturating_sub( but ) ) ) )
+	}
+
+	/// Counts a request that came through a link, and says how long to wait after too many.
+	pub( crate ) fn take_visit( &self , link: Uuid , visitor: &str ) -> Option<Duration> {
+		let most = u32::try_from( self.settings.links.requests ).unwrap_or( u32::MAX );
+		self.requests.take( "link" , &format!( "{link} {visitor}" ) , most , Instant::now() )
+	}
+
+	/// The same for a call of a lambda.
+	pub( crate ) fn take_call_of( &self , link: Uuid ) -> Option<Duration> {
+		self.link_calls.take( link , self.settings.links.calls , Instant::now() )
 	}
 
 	/// Has everything counted anew, which is done each night.

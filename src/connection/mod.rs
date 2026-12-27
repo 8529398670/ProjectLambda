@@ -21,12 +21,11 @@ use crate::encryption::{
 	BOX_PUBLIC_SIZE , BoxKey , BoxPublicKey , CARRIER_SIZE , ConnectionKeys , Statement , Uuid , Way ,
 	open_message , seal_event , seal_message ,
 };
-use crate::jobs::Follower;
 use crate::json::Json;
 use crate::log;
 use crate::room::{ Held , HeldBytes , Part , Seat , Share };
 use crate::wire::{
-	Beside , Came , Dispatcher , Envelope , Failure , Input , Sent , SignedIn , Site , not_read ,
+	Beside , Came , Dispatcher , Envelope , Failure , Follows , Input , Sent , SignedIn , Site , not_read ,
 };
 use memory::{ Memory , State };
 
@@ -39,7 +38,7 @@ pub const PLACE_SIZE: usize = 16 + 8;
 
 /// The biggest request of someone who is not signed in, in bytes. Anyone can send those, and
 /// signing in takes much less.
-pub const STRANGER_SIZE: u64 = 32 * 1024;
+pub const STRANGER_SIZE: u64 = 96 * 1024;
 
 const OPEN: &str = "connection.open";
 
@@ -64,6 +63,8 @@ pub struct Outside {
 	pub origin: Option<String> ,
 	pub cookie: String ,
 	pub browser: String ,
+	/// As in [`Sent`].
+	pub visitor: String ,
 	/// How long the visitor has to wait, if they sent too much.
 	pub wait: Option<Duration> ,
 	pub take_try: Option<Box<dyn Fn() -> Option<Duration> + Send>> ,
@@ -94,7 +95,7 @@ pub enum Answer {
 /// What comes after an answer, each sealed for its place.
 #[ derive( Debug ) ]
 pub struct Events {
-	pub follower: Box<Follower> ,
+	pub follower: Box<Follows> ,
 	keys: Arc<ConnectionKeys> ,
 	connection: Uuid ,
 	message: u64 ,
@@ -267,6 +268,7 @@ impl Connections {
 			origin: outside.origin ,
 			idempotency_key: None ,
 			browser: outside.browser ,
+			visitor: outside.visitor ,
 			take_try: outside.take_try ,
 			part: outside.part ,
 			seat: outside.seat ,

@@ -15,14 +15,14 @@ pub( super ) const L: Uuid = Uuid( [ 40; 16 ] );
 pub( super ) const M: Uuid = Uuid( [ 41; 16 ] );
 pub( super ) const G: Uuid = Uuid( [ 42; 16 ] );
 
-fn text_of( raw: &[ u8 ] ) -> String {
+pub( super ) fn text_of( raw: &[ u8 ] ) -> String {
 	URL_SAFE_NO_PAD.encode( raw )
 }
 
 /// Three people with keys, and `FOUR` who has none yet.
 pub( super ) struct Crew {
-	shell: Shell ,
-	keys: HashMap<Uuid , SignKey> ,
+	pub( super ) shell: Shell ,
+	pub( super ) keys: HashMap<Uuid , SignKey> ,
 }
 
 /// One version of a list, before it is signed.
@@ -236,7 +236,7 @@ impl Crew {
 
 	/// Everything that is new for an account after a position: the docs, what it lost, and the next
 	/// position.
-	fn news( &self , account: Uuid , after: &str ) -> ( Vec<String> , Vec<Value> , String ) {
+	pub( super ) fn news( &self , account: Uuid , after: &str ) -> ( Vec<String> , Vec<Value> , String ) {
 		let ( mut after , mut items , mut lost ) = ( after.to_owned() , Vec::new() , Vec::new() );
 		loop {
 			let input = json!( { "collection": "cards" , "after": after } );

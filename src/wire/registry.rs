@@ -12,6 +12,7 @@ use crate::jobs::InJob;
 use crate::json::{ Json , Object };
 use crate::keys::Ending;
 use crate::lambdas::{ Keyed , Outside };
+use crate::links::Visit;
 use crate::pieces::Trial;
 use crate::retries::Retry;
 use crate::room::Asker;
@@ -29,6 +30,8 @@ pub enum Kind {
 	Page ,
 	/// A running lambda, with its call key.
 	Lambda ,
+	/// An app's page that somebody opened with a link and no account. Few verbs are for it.
+	Visitor ,
 }
 
 /// Who a sign-in cookie belongs to.
@@ -75,6 +78,8 @@ pub struct Reach {
 	pub keyed: Option<Arc<Keyed>> ,
 	/// Ends with the call of a lambda, and with the session of a page.
 	pub ending: Ending ,
+	/// The link that it came through, if there is no account. The link counts as one then.
+	pub visit: Option<Arc<Visit>> ,
 }
 
 /// A running call of a lambda. What the lambda asks for belongs to the same action.
@@ -127,6 +132,7 @@ impl Reach {
 			is_keyed: false ,
 			keyed: None ,
 			ending: Ending::default() ,
+			visit: None ,
 		}
 	}
 }
@@ -139,6 +145,7 @@ pub enum Caller {
 	Session( SignedIn ) ,
 	Page( Arc<Reach> ) ,
 	Lambda( Arc<Reach> ) ,
+	Visitor( Arc<Reach> ) ,
 }
 
 impl Caller {
@@ -149,7 +156,14 @@ impl Caller {
 			Self::Session( _ ) => Kind::Session ,
 			Self::Page( _ ) => Kind::Page ,
 			Self::Lambda( _ ) => Kind::Lambda ,
+			Self::Visitor( _ ) => Kind::Visitor ,
 		}
+	}
+
+	/// Whether it is a page, with a shell around it that opens what is sealed.
+	#[ must_use ]
+	pub fn is_page( &self ) -> bool {
+		matches!( self , Self::Page( _ ) | Self::Visitor( _ ) )
 	}
 }
 
@@ -193,6 +207,10 @@ pub trait Callers: Send + Sync {
 	/// Those of the disk.
 	fn take_request( &self , reach: &Reach ) -> Result<Option<Duration>>;
 
+	/// The same for a request that came through a link. It counts for the visitor's address and
+	/// this link.
+	fn take_visit( &self , link: Uuid , visitor: &str ) -> Option<Duration>;
+
 	/// The same for a request of the shell, which counts for the person.
 	fn take_shell_request( &self , signed_in: &SignedIn ) -> Option<Duration>;
 
@@ -226,6 +244,8 @@ pub struct Call {
 	pub handshake: Option<[ u8; 32 ]> ,
 	/// What the browser calls itself. It can be any text.
 	pub browser: String ,
+	/// Where it came from, as far as requests are counted by that.
+	pub visitor: String ,
 	/// When whatever takes long has to stop.
 	pub deadline: Option<Timestamp> ,
 	/// For the verb to fill in: the browser's new sign-in cookie, or an empty text
@@ -263,6 +283,7 @@ impl Call {
 			cookie: String::new() ,
 			handshake: None ,
 			browser: String::new() ,
+			visitor: String::new() ,
 			deadline: None ,
 			set_cookie: None ,
 			part: None ,
@@ -318,9 +339,29 @@ impl Call {
 	///
 	/// `not_allowed` if it has none.
 	pub fn reach( &self ) -> Result<&Reach , Failure> {
-		match &self.caller {
-			Caller::Page( reach ) | Caller::Lambda( reach ) => Ok( reach ) ,
+		self.caller.reach()
+	}
+}
+
+impl Caller {
+	/// What its key reaches.
+	///
+	/// # Errors
+	///
+	/// `not_allowed` if it has none.
+	pub fn reach( &self ) -> Result<&Reach , Failure> {
+		match self {
+			Self::Page( reach ) | Self::Lambda( reach ) | Self::Visitor( reach ) => Ok( reach ) ,
 			_ => Err( Failure::not_allowed( "Only a page or a lambda can do that." ) ) ,
+		}
+	}
+
+	/// The same, to be kept for longer than the call.
+	#[ must_use ]
+	pub fn reach_arc( &self ) -> Option<&Arc<Reach>> {
+		match self {
+			Self::Page( reach ) | Self::Lambda( reach ) | Self::Visitor( reach ) => Some( reach ) ,
+			_ => None ,
 		}
 	}
 }
@@ -532,6 +573,8 @@ const FEATURES: &[ &str ] = &[
 	"history" ,
 	"jobs" ,
 	"keyed-calls" ,
+	"links" ,
+	"live" ,
 	"locks" ,
 	"nested-calls" ,
 	"pieces" ,
@@ -565,7 +608,7 @@ impl Registry {
 	/// Adds `host.describe`, which tells a caller what this host can do for it. It
 	/// has to be the last one, because it lists the others.
 	pub fn add_describe( &mut self , limits: Limits ) {
-		const CALLERS: &[ Kind ] = &[ Kind::Page , Kind::Lambda ];
+		const CALLERS: &[ Kind ] = &[ Kind::Page , Kind::Lambda , Kind::Visitor ];
 		let name = "host.describe";
 		let mut verbs: Vec<Verb> = self.0.values().map( |registered| registered.verb ).collect();
 		let verb = Verb { name , callers: CALLERS , changes: false , before_setup: false };

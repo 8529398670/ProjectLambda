@@ -3,6 +3,7 @@ use crate::attached::{ FileReader , FileWriter };
 use crate::encryption::Uuid;
 use crate::jobs::Follower;
 use crate::json::Json;
+use crate::live::Listener;
 use crate::room::{ Held , HeldBytes };
 
 /// What goes with an answer and is not JSON.
@@ -14,8 +15,44 @@ pub enum Beside {
 	Reader( Box<FileReader> ) ,
 	/// What takes the contents of a new file from a lambda. The answer is not the last one yet.
 	Writer( Box<FileWriter> ) ,
-	/// What happens in a job, for a shell.
-	Follow( Box<Follower> ) ,
+	/// What goes on after the answer, for a shell.
+	Follow( Box<Follows> ) ,
+}
+
+/// Gives events for as long as somebody listens.
+#[ derive( Debug ) ]
+pub enum Follows {
+	/// What happens in a job.
+	Job( Follower ) ,
+	/// What a page is told.
+	Tab( Listener ) ,
+}
+
+impl Follows {
+	/// Gives the events that are new, and whether these are the last.
+	pub async fn take( &mut self ) -> ( Vec<String> , bool ) {
+		match self {
+			Self::Job( job ) => job.take() ,
+			Self::Tab( tab ) => ( tab.take().await , false ) ,
+		}
+	}
+
+	/// Whether nobody may listen any more, or the host stops.
+	#[ must_use ]
+	pub fn is_cut( &self ) -> bool {
+		match self {
+			Self::Job( job ) => job.is_cut() ,
+			Self::Tab( tab ) => tab.is_cut() ,
+		}
+	}
+
+	/// Waits for something new, but not long.
+	pub async fn wait( &mut self ) {
+		match self {
+			Self::Job( job ) => job.wait().await ,
+			Self::Tab( tab ) => tab.wait().await ,
+		}
+	}
 }
 
 /// Every answer: a status, the request's ID, and either a result or an error.

@@ -107,6 +107,7 @@ fn setup( settings: Settings , limits: PeopleLimits ) -> Setup {
 		link_lasts: LONG ,
 		signing_in: Default::default() ,
 		invite_lasts: std::time::Duration::from_secs( 7 * 24 * 60 * 60 ) ,
+		links: Default::default() ,
 		limits: limits.clone() ,
 		has_backups: false ,
 		pack: None ,

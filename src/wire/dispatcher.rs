@@ -15,11 +15,12 @@ use crate::room::{ Held , Share };
 
 /// All that is for a shell at an app's own address, besides what it does with a page
 /// key. The app's pages need no more, and whoever is signed in there got in with less.
-const AT_AN_APP: [ &str; 10 ] = [
+const AT_AN_APP: [ &str; 11 ] = [
 	"accounts.last" ,
 	"app_keys.read" ,
 	"app_keys.save" ,
 	"links.look" ,
+	"links.open" ,
 	"links.use" ,
 	"owner.read" ,
 	"passes.use" ,
@@ -138,6 +139,7 @@ impl Dispatcher {
 			cookie: sent.cookie ,
 			handshake: sent.handshake ,
 			browser: sent.browser ,
+			visitor: sent.visitor ,
 			deadline: request.deadline ,
 			part: sent.part ,
 			seat: sent.seat ,
@@ -156,7 +158,7 @@ impl Dispatcher {
 		let mut held = call.held.into_inner().unwrap_or_else( PoisonError::into_inner );
 		let mut outcome = outcome;
 		// What a change answers is small, and it has happened already.
-		if let Caller::Page( reach ) = &call.caller
+		if let Caller::Page( reach ) | Caller::Visitor( reach ) = &call.caller
 			&& !found.verb.changes
 			&& !held.count_for( reach.asker() )
 		{
@@ -175,7 +177,10 @@ impl Dispatcher {
 	) -> Result<Json , Failure> {
 		let id = call.request_id;
 		// A repeat of one that only reads changes nothing.
-		if let Some( key ) = request.idempotency_key.as_ref().filter( |_| found.verb.changes ) {
+		let key = request.idempotency_key.as_ref().filter( |_| found.verb.changes );
+		// Nothing is kept of what came through a link.
+		let key = key.filter( |_| call.caller.kind() != Kind::Visitor );
+		if let Some( key ) = key {
 			let ( Some( retries ) , Ok( reach ) ) = ( &self.retries , call.reach() ) else {
 				let message = "Only pages and lambdas can send an idempotency key.";
 				return Err( Failure::not_supported( message ) );
@@ -239,7 +244,7 @@ impl Dispatcher {
 			if from_lambda && kind != Kind::Lambda {
 				return Err( Failure::not_allowed( "Only a lambda can use this address." ) );
 			}
-			if !matches!( kind , Kind::Page | Kind::Lambda ) || !verb.is_for( kind ) {
+			if !matches!( kind , Kind::Page | Kind::Lambda | Kind::Visitor ) || !verb.is_for( kind ) {
 				return Err( Failure::not_allowed( "This key cannot use that verb." ) );
 			}
 			// What lambdas ask for is limited by how many of them run.
@@ -249,7 +254,17 @@ impl Dispatcher {
 					return Err( Failure::too_many_requests( wait ) );
 				}
 			}
-			if let Caller::Page( reach ) | Caller::Lambda( reach ) = &caller {
+			if let Caller::Visitor( reach ) = &caller {
+				let visit = reach.visit.as_ref().ok_or_else( Failure::key_expired )?;
+				// In any other connection it is a copy.
+				if visit.handshake != sent.handshake {
+					return Err( Failure::key_expired() );
+				}
+				if let Some( wait ) = self.callers.take_visit( visit.link , &sent.visitor ) {
+					return Err( Failure::too_many_requests( wait ) );
+				}
+			}
+			if let Ok( reach ) = caller.reach() {
 				let checked = self.callers.check_role( reach , verb.name , verb.changes );
 				checked.map_err( |error| as_failure( id , error ) )?;
 			}
@@ -272,6 +287,8 @@ impl Dispatcher {
 			return Err( Failure::wrong_origin() );
 		}
 		if for_anyone
+			// Nobody can sign in with those, so they do not use up any try at that.
+			&& verb.name != "links.open"
 			&& let Some( take_try ) = &sent.take_try
 			&& let Some( wait ) = take_try()
 		{

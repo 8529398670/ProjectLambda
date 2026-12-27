@@ -93,6 +93,11 @@ impl People {
 		} )
 	}
 
+	/// Whether an account can change anything.
+	pub( crate ) fn may_change( &self , account: Uuid ) -> anyhow::Result<bool> {
+		Ok( self.role_of( account )? > Role::Viewer )
+	}
+
 	/// Whether the account that a key acts for may use a verb. It is looked up each time, so a
 	/// role that somebody lost ends at once.
 	pub( super ) fn check_role(
@@ -101,6 +106,9 @@ impl People {
 		verb: &str ,
 		changes: bool ,
 	) -> anyhow::Result<()> {
+		if let Some( visit ) = &reach.visit {
+			return Ok( visit.check( verb , changes , reach.run.is_some() )? );
+		}
 		if !changes {
 			return Ok( () );
 		}

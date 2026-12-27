@@ -2,6 +2,7 @@ use std::fmt;
 
 use chacha20poly1305::aead::{ Aead , Payload };
 use chacha20poly1305::{ KeyInit , XChaCha20Poly1305 , XNonce };
+use zeroize::Zeroizing;
 
 use super::subkeys::{ DocKey , FileKey , FilesKey , Key , MessageKey , RecordKey , WrapKey };
 use super::{ KEY_SIZE , Uuid , random };
@@ -32,6 +33,7 @@ pub( super ) const LABEL_EVENT: &str = "wire.event";
 const LABEL_DOC_UNDO: &str = "doc.undo";
 const LABEL_DOC_FILES: &str = "doc.files";
 const LABEL_FILE_KEY: &str = "file.key";
+const LABEL_BOX_KEY: &str = "box.key";
 const LABEL_FILE_INFO: &str = "file.info";
 const LABEL_FILE_PIECE: &str = "file.piece";
 
@@ -165,6 +167,20 @@ pub fn unwrap_file_key(
 	wrapped: &[ u8 ] ,
 ) -> Result<FileKey , CannotOpen> {
 	unwrap( &key.0 , LABEL_FILE_KEY , &file_key_fields( doc , file ) , wrapped ).map( FileKey )
+}
+
+/// Opens the secret that the key of a drop box follows from.
+///
+/// # Errors
+///
+/// If it was not sealed with this key for this box of this doc.
+pub fn open_box_secret(
+	key: &FilesKey ,
+	doc: Uuid ,
+	drop: Uuid ,
+	sealed: &[ u8 ] ,
+) -> Result<Zeroizing<Vec<u8>> , CannotOpen> {
+	open( &key.0 , LABEL_BOX_KEY , &file_key_fields( doc , drop ) , sealed ).map( Zeroizing::new )
 }
 
 /// Seals what is known of a file besides its contents.

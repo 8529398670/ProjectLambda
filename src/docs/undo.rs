@@ -448,8 +448,9 @@ impl Docs {
 					// What would come back. The shell knows the rest by itself.
 					let ( was , body ) =
 						super::trash::last_state( tx , collection.id , uuid , &meta )?;
-					let mut shown = describe( &was , uuid );
-					let sealed = was.sealed.as_ref().map( |sealed| sealed.show( &was , &body ) );
+					let mut shown = describe( &was , uuid , false );
+					let sealed =
+						was.sealed.as_ref().map( |sealed| sealed.show( &was , &body , false ) );
 					shown.extend( sealed.map( |sealed| ( "sealed".to_owned() , sealed ) ) );
 					one.insert( "was".to_owned() , Json::Object( shown ) );
 					size += permits.add( tx , &was )?;

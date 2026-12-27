@@ -50,6 +50,10 @@ impl Callers for Fake {
 		Ok( None )
 	}
 
+	fn take_visit( &self , _: Uuid , _: &str ) -> Option<std::time::Duration> {
+		None
+	}
+
 	fn take_shell_request( &self , _: &crate::wire::SignedIn ) -> Option<std::time::Duration> {
 		None
 	}

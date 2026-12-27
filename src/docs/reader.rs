@@ -15,7 +15,7 @@ use crate::lists::Sight;
 use crate::people::Instance;
 use crate::room::Held;
 use crate::store::Tx;
-use crate::wire::{ Call , Kind };
+use crate::wire::Call;
 
 /// Shows a doc of an export as the owner's browser gets any doc.
 pub( super ) fn show_all(
@@ -25,7 +25,15 @@ pub( super ) fn show_all(
 	doc: Uuid ,
 	meta: &Meta ,
 ) -> Result<Json> {
-	let reader = Reader { tx , instance , collection , keyed: None , gives_sealed: true , sight: None };
+	let reader = Reader {
+		tx ,
+		instance ,
+		collection ,
+		keyed: None ,
+		gives_sealed: true ,
+		sight: None ,
+		hides: false ,
+	};
 	reader.show( doc , meta , None )?.context( "a doc of the export does not open" )
 }
 
@@ -39,6 +47,8 @@ pub( super ) struct Reader<'a> {
 	pub gives_sealed: bool ,
 	/// Whose rights are shown with a doc that others have too.
 	pub sight: Option<Sight<'a>> ,
+	/// Whether the caller has no account, and learns of nobody who has one.
+	pub hides: bool ,
 }
 
 impl<'a> Reader<'a> {
@@ -49,9 +59,10 @@ impl<'a> Reader<'a> {
 		call: &'a Call ,
 	) -> Self {
 		let keyed = call.reach().ok().and_then( |reach| reach.keyed.as_deref() );
-		let gives_sealed = call.caller.kind() == Kind::Page;
+		let gives_sealed = call.caller.is_page();
 		let sight = call.reach().ok().map( |reach| Sight::new( tx , reach.account ) );
-		Self { tx , instance , collection: collection.id , keyed , gives_sealed , sight }
+		let hides = call.reach().is_ok_and( |reach| reach.visit.is_some() );
+		Self { tx , instance , collection: collection.id , keyed , gives_sealed , sight , hides }
 	}
 
 	/// What is in a doc. There is nothing if this call cannot open it.
@@ -91,14 +102,14 @@ impl<'a> Reader<'a> {
 		body: &[ u8 ] ,
 		chosen: Option<&[ Path ]> ,
 	) -> Result<Option<Json>> {
-		let mut shown = describe( meta , doc );
+		let mut shown = describe( meta , doc , self.hides );
 		if let Some( sight ) = self.sight.as_ref().filter( |_| meta.list.is_some() )
 			&& let Some( own ) = rights( sight , meta )?
 		{
 			shown.insert( "can".to_owned() , own.can.as_str().into() );
 		}
 		if let Some( sealed ) = meta.sealed.as_ref().filter( |_| self.gives_sealed ) {
-			shown.insert( "sealed".to_owned() , sealed.show( meta , body ) );
+			shown.insert( "sealed".to_owned() , sealed.show( meta , body , self.hides ) );
 			return Ok( Some( Json::Object( shown ) ) );
 		}
 		let Some( ( mut data , _held ) ) = self.data_of( doc , meta , body )? else { return Ok( None ) };

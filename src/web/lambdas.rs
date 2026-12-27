@@ -101,6 +101,7 @@ pub async fn serve_lambdas(
 				site: Site::main( String::new() ) ,
 				cookie: String::new() ,
 				browser: String::new() ,
+				visitor: String::new() ,
 				take_try: None ,
 				part: Some( part.clone() ) ,
 				can_follow: false ,

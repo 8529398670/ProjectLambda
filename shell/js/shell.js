@@ -36,6 +36,7 @@ const Shell = {
 		Bar.start();
 		Undo.start();
 		Past.start();
+		Live.start();
 		Exports.start();
 		SharingPanel.start();
 		Shortcuts.start();
@@ -83,11 +84,13 @@ const Shell = {
 	// arrive is for Back and Forward. A form with changes that are not saved asks first, and
 	// goes back to where it was if the answer is no.
 	async arrive() {
-		if ( location.hash ) return;
+		// Another part after the # is another link, and without one it is none.
+		if ( Visits.here && location.hash !== Visits.hash() ) return location.reload();
+		if ( location.hash && !Visits.here ) return;
 		if ( Manage.isReturning ) return Manage.returnToForm();
 		if ( Manage.isAsking ) return;
 		if ( !Manage.isChanged() ) {
-			if ( !Page.moveTo( location.pathname ) ) this.open();
+			if ( !Page.moveTo( Visits.path() ) ) this.open();
 			return;
 		}
 		if ( await Manage.canLeave() ) return this.open();
@@ -107,12 +110,16 @@ const Shell = {
 			await this.route( location.pathname , isLate );
 		} catch ( error ) {
 			// The host has another key. At an app's address, a new pass says which one is right.
-			if ( isLate() || error.code === "other_host" && await Pass.again() ) return;
+			if ( isLate() || error.code === "other_host" && !Visits.here && await Pass.again() ) return;
 			Screen.failed( error );
 		}
 	},
 
 	async route( path , isLate ) {
+		const link = Visits.read( location );
+		if ( link ) return Visits.open( link , isLate );
+		// This tab was for a link until now.
+		if ( Visits.here ) return location.reload();
 		if ( path === "/_host/sign-in" || path === "/_host/join" ) {
 			const found = SignIn.fromAddress();
 			if ( found ) return SignIn.open( found );

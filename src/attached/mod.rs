@@ -118,6 +118,7 @@ impl Attached {
 		const BOTH: &[ Kind ] = &[ Kind::Page , Kind::Lambda ];
 		// Lambdas send the whole contents at once.
 		const PAGE: &[ Kind ] = &[ Kind::Page ];
+		const ALL: &[ Kind ] = &[ Kind::Page , Kind::Lambda , Kind::Visitor ];
 		type Run = fn( &Arc<Attached> , &mut Call , &Input ) -> Result<Json>;
 		let verbs: [ ( _ , _ , _ , Run ); 13 ] = [
 			( "files.start" , BOTH , true , Self::start ) ,
@@ -125,9 +126,9 @@ impl Attached {
 			( "files.arrived" , PAGE , false , Self::arrived ) ,
 			( "files.finish" , PAGE , true , Self::finish ) ,
 			( "files.cancel" , PAGE , true , Self::cancel ) ,
-			( "files.read" , BOTH , false , Self::read ) ,
-			( "files.details" , BOTH , false , Self::details ) ,
-			( "files.list" , BOTH , false , Self::list ) ,
+			( "files.read" , ALL , false , Self::read ) ,
+			( "files.details" , ALL , false , Self::details ) ,
+			( "files.list" , ALL , false , Self::list ) ,
 			( "files.rename" , BOTH , true , Self::rename ) ,
 			( "files.delete" , BOTH , true , Self::delete ) ,
 			( "files.trash" , BOTH , false , Self::trash ) ,
@@ -215,7 +216,7 @@ impl Attached {
 				return if is_same { Ok( record ) } else { Err( Failure::id_taken().into() ) };
 			}
 			let key = if holder.is_sealed() {
-				holder.is_newest( input , account_keys.as_ref() )?;
+				holder.is_newest( tx , input , account_keys.as_ref() )?;
 				let key = read_bytes( input , "key" )?;
 				if key.len() != WRAPPED_KEY_SIZE {
 					return Err(

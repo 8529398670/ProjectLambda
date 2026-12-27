@@ -16,7 +16,7 @@ use crate::wire::Reach;
 pub const HOST_SCOPE: &str = "host";
 
 /// How long a page key works. The shell gets a new one before that.
-const PAGE_KEY_LASTS: SignedDuration = SignedDuration::from_mins( 10 );
+pub( crate ) const PAGE_KEY_LASTS: SignedDuration = SignedDuration::from_mins( 10 );
 
 /// Written as `<scope>.<id>.<secret>`. The ID finds the record, and the record has
 /// only a hash of the secret.

@@ -251,12 +251,12 @@ fn strangers_get_little_room() {
 	// More than that is not even kept until it can be opened, whoever says that it is theirs.
 	let line = Line::open( &host , "" , None );
 	let ( _ , message ) = line.seal( "{}" );
-	let message = [ &message[ ..24 ] , &[ 0; 200_000 ] ].concat();
+	let message = [ &message[ ..24 ] , &[ 0; 400_000 ] ].concat();
 	assert_eq!( send_sealed( &host , &[] , &message ).code() , "too_big" );
 	// For a connection that the host forgot, the shell has to know that it can send it again.
 	for headers in [ vec![] , vec![ ( "Cookie" , "__Host-lambda=host.x.y" ) ] ] {
 		for start in [ [ 0; 24 ] , [ 7; 24 ] ] {
-			let message = [ &start[ .. ] , &[ 0; 200_000 ] ].concat();
+			let message = [ &start[ .. ] , &[ 0; 400_000 ] ].concat();
 			assert!( is_ended( &send_sealed( &host , &headers , &message ) ) );
 		}
 	}
