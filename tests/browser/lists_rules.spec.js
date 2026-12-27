@@ -23,10 +23,10 @@ function tryAll( text ) {
 		try { work(); return "good"; } catch ( error ) { return error.code ?? String( error ); }
 	};
 	for ( const { about , list , want } of read ) check( about , codeOf( () => ListText.read( write( list , "before" ) ) ) , want );
-	for ( const { about , signer , list , before , want , due } of follows ) {
+	for ( const { about , signer , owner , list , before , want , due } of follows ) {
 		const old = before && { text: write( before ) , list: ListText.read( write( before ) ) };
 		const next = ListText.read( write( list , old?.text ) );
-		check( about , codeOf( () => ListText.follows( next , old , signer ) ) , want );
+		check( about , codeOf( () => ListText.follows( next , old , signer , owner ) ) , want );
 		if ( due !== undefined ) check( `${about}, due` , ListText.needsNewSecret( next , old.list ) , due );
 	}
 	for ( const { about , now , list , groups = [] , want } of rights ) {

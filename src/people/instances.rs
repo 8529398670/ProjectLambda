@@ -542,6 +542,20 @@ impl People {
 		self.save_test_account( id , &account );
 	}
 
+	/// Takes an account away, as if its person was removed.
+	#[ cfg( test ) ]
+	pub( crate ) fn remove_test_account( &self , id: Uuid ) {
+		self.database.update( |tx| tx.delete( crate::store::ACCOUNTS , id.as_bytes() ) ).unwrap();
+	}
+
+	/// Makes the person of an account the owner of the host.
+	#[ cfg( test ) ]
+	pub( crate ) fn set_test_owner( &self , id: Uuid ) {
+		let person =
+			super::Person { name: "Owner".to_owned() , owner: true , ..super::Person::default() };
+		self.database.update( |tx| tx.put( crate::store::PEOPLE , id.as_bytes() , &person ) ).unwrap();
+	}
+
 	/// Saves an account and its person, who have the same ID.
 	#[ cfg( test ) ]
 	fn save_test_account( &self , id: Uuid , account: &Account ) {

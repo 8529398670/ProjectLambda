@@ -50,6 +50,7 @@ impl Manage {
 			let Some( instance ) = self.people().instance( instance ) else { continue };
 			let now = Timestamp::now();
 			instance.database.update( |tx| lists::forget_account( tx , account , now ) )?;
+			self.engine.host().docs.pass_on_shared( &instance , account )?;
 			let left = self.engine.host().docs.count_left( &instance , account )?;
 			sum += docs_of( &left );
 			self.forget_if_done( &left , account )?;
@@ -139,7 +140,16 @@ impl Manage {
 			shown.insert( "name".to_owned() , name.into() );
 			items.push( Json::Object( shown ) );
 		}
-		Ok( Json::object( [ ( "items" , Json::List( items ) ) ] ) )
+		let groups = self
+			.people()
+			.groups_in( instance.id )?
+			.into_iter()
+			.map( |( id , name )| Json::object( [ ( "id" , id.into() ) , ( "name" , name.into() ) ] ) );
+		Ok( Json::object( [
+			( "items" , Json::List( items ) ) ,
+			// Also those that an invite can lead to.
+			( "groups" , Json::List( groups.collect() ) ) ,
+		] ) )
 	}
 
 	pub( super ) fn save_app_rights( &self , call: &Call , input: &Input ) -> Result<Json> {

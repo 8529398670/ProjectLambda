@@ -85,13 +85,14 @@ impl Manage {
 	/// How many docs and files are in one, and what they take.
 	pub( super ) fn count_collection( &self , _: &Call , input: &Input ) -> Result<Json> {
 		let ( instance , collection ) = self.collection( input )?;
-		let ( docs , bytes ) = Docs::size_of( &instance , collection.id )?;
+		let size = Docs::size_of( &instance , collection.id )?;
 		let sizes = instance.database.view( attached::sizes )?;
 		let files = sizes.get( &collection.id ).copied().unwrap_or_default();
 		let ( copies , trash ) = Docs::size_of_old( &instance , collection.id )?;
 		Ok( Json::object( [
-			( "docs" , docs.into() ) ,
-			( "bytes" , bytes.into() ) ,
+			( "docs" , size.docs.into() ) ,
+			( "sealed" , size.sealed.into() ) ,
+			( "bytes" , size.bytes.into() ) ,
 			( "files" , files.count.into() ) ,
 			( "file_bytes" , files.bytes.into() ) ,
 			( "copy_bytes" , copies.into() ) ,
@@ -139,7 +140,7 @@ impl Manage {
 		}
 		// Nothing old is kept there from now on.
 		let ends_old = is_throwaway && !old.keep.is_throwaway;
-		if ends_old && !input.flag( "is_sure" )? && Docs::size_of( &instance , old.id )?.0 > 0 {
+		if ends_old && !input.flag( "is_sure" )? && Docs::size_of( &instance , old.id )?.docs > 0 {
 			let message = "Its old copies and its trash are deleted for good with this.";
 			return Err( Failure::not_sure( message ).into() );
 		}

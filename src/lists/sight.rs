@@ -7,15 +7,15 @@ use std::rc::Rc;
 use anyhow::Result;
 use jiff::Timestamp;
 
-use super::store::{ find , opens };
-use super::text::{ Can , Kind , List , Rights };
+use super::store::{ everyone , find , opens };
+use super::text::{ Can , Kind , List , Rights , Who };
 use crate::encryption::Uuid;
 use crate::keeping::trusted_now;
 use crate::store::Tx;
 
 /// Looks up each list once, however many docs are under it.
 pub( crate ) struct Sight<'a> {
-	tx: &'a Tx ,
+	pub( super ) tx: &'a Tx ,
 	pub account: Uuid ,
 	now: Timestamp ,
 	lists: RefCell<HashMap<Uuid , Option<Rc<List>>>> ,
@@ -62,7 +62,24 @@ impl<'a> Sight<'a> {
 				}
 			}
 			let group = |id| groups.get( &id ).map( |group| &**group );
-			if let Some( rights ) = list.rights( self.account , self.now , group ) {
+			let mut own = list.rights( self.account , self.now , group );
+			// A new account is in the group of everybody at once. Only the secret has to wait until
+			// a browser gives it.
+			if let Some( everyone ) = everyone( self.tx )? {
+				let can = if id == everyone {
+					Some( Can::Change )
+				} else {
+					list.what_can( Who::Group( everyone ) , self.now )
+				};
+				if let Some( can ) = can.filter( |_| {
+					!groups.get( &everyone ).is_some_and( |one| one.has( self.account ) )
+						&& !list.has( self.account )
+				} ) {
+					let rights = own.unwrap_or( Rights { can , manages: false } );
+					own = Some( Rights { can: rights.can.max( can ) , ..rights } );
+				}
+			}
+			if let Some( rights ) = own {
 				found = Some( Found { rights , opens: opens( self.tx , &list , self.account )? } );
 			}
 		}

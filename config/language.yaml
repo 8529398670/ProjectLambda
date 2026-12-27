@@ -75,6 +75,70 @@ history:
   settings_question: "Everything that you changed in the settings after {time} is undone."
   passed: "{count} of the changes could not go back."
 
+sharing:
+  heading: Who has this
+  groups: Groups
+  all_groups: All groups
+  everyone: Everyone
+  everyone_help: Everybody in this instance is in it. The browsers of admins keep it up to date.
+  somebody: Somebody
+  you: "{name} (you)"
+  owner: Owner
+  can: What {name} can do
+  can_read: Can read
+  can_add: Can add
+  can_change: Can change
+  can_manages: Can change and share
+  count: "People: {count}"
+  until: "Until {time}"
+  waiting: Can open it after signing in once
+  not_checked: Nobody has checked yet who this is.
+  remove: Remove
+  remove_one: Remove {name}
+  add: Add people or groups
+  right: They can
+  ends: Until
+  ends_help: Leave it empty for no end.
+  share: Share
+  nobody: Pick somebody first.
+  leave: Leave this
+  give_heading: Give it to somebody else
+  give_to: New owner
+  keep: I still have it after that
+  give: Give
+  no_groups: You are in no group yet.
+  new_group: New group
+  name: Name
+  name_help: Admins see the names of all groups.
+  make: Make a group
+  settings: Name and deleting
+  delete: Delete the group
+  delete_question: Its people cannot use it any more. A group that still has something shared with it cannot be deleted.
+  leave_group: Leave this group
+  ask_heading: Share this?
+  ask: "{app} wants to share with {names}."
+  ask_manages: "Then {names} can also share it with others."
+  ask_give_heading: Give this away?
+  ask_give: "{app} wants to make {name} the owner. You still have it after that."
+  ask_give_all: "{app} wants to make {name} the owner. You do not have it any more after that."
+  ask_group_heading: Change this group?
+  ask_group: "{app} wants to look after the group {group}. It can then add and remove people, rename the group, leave it and delete it."
+  ask_group_yes: Allow
+  join_heading: Let them in?
+  join: "An invite says that {names} should be in the group {group}. They can then open what is shared with it."
+  join_yes: Let them in
+  unchecked_heading: Is it them?
+  unchecked: "Nobody has checked yet that {names} joined with their own keys. Share anyway?"
+  go_on: Share anyway
+
+switching:
+  heading: Switch what is there too?
+  close: "New things in {name} can be read only by your devices now. {count} from before can still be read by the host too. If you switch them, their old copies and history are deleted for good."
+  open: "The host can read new things in {name} now. {count} from before can be read only by your devices. If you switch them, the host can read them too."
+  people: "Some of them are shared, and these people keep them: {names}."
+  unchecked: "Nobody has checked yet that {names} joined with their own keys."
+  yes: Switch them
+
 shortcuts:
   heading: Shortcuts
   close: Close
@@ -117,6 +181,12 @@ pieces:
   choose_files: Choose files
   drop: or drop it here
   file_done: "{name} is there"
+  people: Add people or groups
+  people_found: Found
+  people_none: Nobody with this name.
+  people_off: Take off {name}
+  share: Share
+  shared_with: "Shared with {names}"
 
 trash:
   heading: Trash
@@ -403,6 +473,8 @@ people:
   apps: Who can open the apps
   app_all: Everybody
   app_but: "Everybody but {count}"
+  app_groups: "Only admins, chosen people ({count}) and groups ({groups})"
+  app_for: "If only the ones chosen can, also everybody in"
   app_chosen: "Only admins and {count} others"
   who_opens: Who can open it
   admins_can: Admins always can. Whoever loses the tick is out of the app at once.
@@ -496,6 +568,7 @@ invites:
   places: "{count} of {places} joined"
   joined: "Joined: {names}"
   ends: "Works until {time}"
+  groups: They get into these groups
   is_full: Used
   is_cancelled: Cancelled
   is_stopped: It stopped, because whoever made it could not make it any more.
@@ -891,6 +964,9 @@ collections:
   is_allowed: You allowed the host to read what is saved here.
   not_allowed: You did not allow the host to read what is saved here. If the settings below say that it can, the next save asks you.
   end_mode: Take that back
+  left_open: "The host can still read {count} docs from before. Each person is asked once in the app whether to switch theirs."
+  left_closed: "{count} docs from before can still be read only by devices. Each person is asked once in the app whether to switch theirs."
+  ask_again: Ask me again
   remove_heading: Remove the collection
   remove_help: It works only once no page or lambda uses it. Its docs and files go with it, and all of it can come back from the trash for a while.
   removed: The collection is in the trash.

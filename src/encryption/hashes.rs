@@ -125,6 +125,15 @@ pub fn made_doc_id( action: Uuid , collection: Uuid , id: &str ) -> Uuid {
 	first_half( &hash( &whole.concat() ) )
 }
 
+/// The UUID of a list that follows from what it is for. So there is one of a kind, and whoever
+/// needs it knows where it is.
+#[ must_use ]
+pub fn list_id_for( what: &str , parts: &[ &[ u8 ] ] ) -> Uuid {
+	let mut all = vec![ what.as_bytes() , &[ 0 ] ];
+	all.extend( parts );
+	first_half( &hash( &all.concat() ) )
+}
+
 fn first_half( hash: &[ u8; 32 ] ) -> Uuid {
 	Uuid( std::array::from_fn( |at| hash[ at ] ) )
 }

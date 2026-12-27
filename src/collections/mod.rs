@@ -20,6 +20,7 @@ use crate::docs::paths::Path;
 use crate::encryption::Uuid;
 use crate::indexes::Fields;
 use crate::json::Json;
+use crate::lists::text::Can;
 use crate::log;
 use crate::store::{ COLLECTIONS , Database , Tx , WriteTx , private_folder };
 use crate::yaml::Problem;
@@ -36,9 +37,43 @@ pub struct Collection {
 	pub indexes: Fields ,
 	/// What its new docs are.
 	pub encryption: Encryption ,
+	/// Who sees its new docs.
+	pub sharing: Sharing ,
 	pub keep: Keep ,
 	/// Another one each time that its settings change, so that nothing in memory is mixed up.
 	pub stamp: Uuid ,
+}
+
+/// Who sees a new doc if its maker does not say so, and who can make one.
+#[ derive( Clone , Debug , Default , PartialEq , Eq ) ]
+pub struct Sharing {
+	pub seen_by: SeenBy ,
+	/// What people other than the maker can do with it. Without this it is what the group lets
+	/// each of them do, and for everyone it is reading.
+	pub others_can: Option<Can> ,
+	/// The name of the group that it goes to if it names none.
+	pub group: Option<String> ,
+	/// Roles and names of groups. Without this it is everybody but viewers.
+	pub can_add: Option<Vec<String>> ,
+}
+
+#[ derive( Clone , Copy , Debug , Default , PartialEq , Eq ) ]
+pub enum SeenBy {
+	#[ default ]
+	Maker ,
+	Group ,
+	Everyone ,
+}
+
+impl SeenBy {
+	#[ must_use ]
+	pub fn as_str( self ) -> &'static str {
+		match self {
+			Self::Maker => "maker" ,
+			Self::Group => "group" ,
+			Self::Everyone => "everyone" ,
+		}
+	}
 }
 
 /// How long what is not there any more can come back.
@@ -164,8 +199,8 @@ impl SavedMode {
 
 impl Collection {
 	fn new( id: Uuid , settings: Settings ) -> Self {
-		let Settings { name , indexes , encryption , keep } = settings;
-		Self { id , name , indexes , encryption , keep , stamp: Uuid::random() }
+		let Settings { name , indexes , encryption , sharing , keep } = settings;
+		Self { id , name , indexes , encryption , sharing , keep , stamp: Uuid::random() }
 	}
 
 	/// # Errors

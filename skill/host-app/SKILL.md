@@ -52,7 +52,7 @@ The host's repo is two folders above this one. Find it with `cd -P "$( dirname <
 
 **Who can read the docs**: nothing has to be decided. Collections are end-to-end encrypted, and the same code works if the owner makes one host-readable. So always pass `docs` to `host.call` and `host.start`. A collection has to be host-readable only if something must read it while nobody has the page open. Then say so to the user, because it is their choice.
 
-**Not there yet**: schedules, webhooks, sharing with other people, live updates from other devices, notifications, public sites, WebAssembly, and `localStorage` or anything else that stays on the device. The host refuses the keys for them. Tell the user when an app would need one, and build what works without it.
+**Not there yet**: schedules, webhooks, live updates from other devices, notifications, public sites, WebAssembly, and `localStorage` or anything else that stays on the device. The host refuses the keys for them. Tell the user when an app would need one, and build what works without it.
 
 ## Rules that `host check` cannot find
 

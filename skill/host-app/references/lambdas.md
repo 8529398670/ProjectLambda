@@ -43,7 +43,7 @@ Everything is one POST to `address` with `key`, `request_id` and `action_id` fro
 | `docs.list` | `collection`, `limit` (up to 500), `cursor`, `fields` | `items`, and `next` for `cursor`, empty at the end. `closed` says how many docs this call cannot open |
 | `docs.query` | As in a page | As in a page |
 | `docs.get` | `collection`, and `id` or `ids` | The doc, or `items` and `missing` |
-| `docs.create` | `collection`, `data`, `id` if wanted | `id`, `uuid`, `revision` |
+| `docs.create` | `collection`, `data`, `id` if wanted, and in a host-readable collection `group` and `others_can` | `id`, `uuid`, `revision` |
 | `docs.set`, `docs.replace` | `collection`, `id`, `fields` or `data`, and `base_revision` and `create` if wanted | `id`, `revision`, `created` |
 | `docs.remove`, `docs.delete` | `collection`, `id`, and `fields` for `remove` | `id`, `revision` |
 | `docs.trash` | `collection`, and `id`, `limit`, `cursor` if wanted | `items` as they were, with `deleted`, and `next` |

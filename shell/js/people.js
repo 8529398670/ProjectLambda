@@ -25,10 +25,10 @@ const PeopleList = {
 		const own = accounts.items.find( ( { instance , is_over } ) => instance.id === place.id && !is_over );
 		return [
 			places.length > 1 && this.choice( places , place ),
-			this.members( members.items , place , own ),
-			Invites.card( invites.items , place , own ),
+			this.members( members.items , { ...place , groups: apps.groups } , own ),
+			Invites.card( invites.items , { ...place , groups: apps.groups } , own ),
 			left.items.length > 0 && this.left( left.items , members.items , place ),
-			this.apps( apps.items , members.items , place ),
+			this.apps( apps.items , members.items , { ...place , groups: apps.groups } ),
 			this.isAtLeast( place.role , "instance-admin" ) && Limits.card( Text.get( "limits.of_instance" ) , limits , async ( limits ) => {
 				await Transport.send( "instances.set_limits" , { instance: place.id , limits } );
 				Manage.tell( Text.get( "editor.saved" ) );
@@ -112,7 +112,7 @@ const PeopleList = {
 	},
 
 	apps( apps , members , place ) {
-		const said = ( { is_limited , people , off } ) => is_limited ? Text.get( "people.app_chosen" , { count: people.length } ) : off.length > 0 ? Text.get( "people.app_but" , { count: off.length } ) : Text.get( "people.app_all" );
+		const said = ( { is_limited , people , groups , off } ) => is_limited ? Text.get( groups.length > 0 ? "people.app_groups" : "people.app_chosen" , { count: people.length , groups: groups.length } ) : off.length > 0 ? Text.get( "people.app_but" , { count: off.length } ) : Text.get( "people.app_all" );
 		const rows = apps.map( ( app ) => Build.row( { icon: "app" , name: app.name , details: [ said( app ) ] , open: () => Manage.enter( () => this.app( app , members , place ) ) } ) );
 		return Build.card( Text.get( "people.apps" ) , Build.rows( rows , Text.get( "home.empty" ) ) );
 	},
@@ -124,16 +124,28 @@ const PeopleList = {
 		const can = new Set( others.map( ( { id } ) => id ).filter( ( id ) => !app.off.includes( id ) && ( !app.is_limited || app.people.includes( id ) ) ) );
 		const later = Build.select( [ [ "all" , Text.get( "people.later_can" ) ] , [ "chosen" , Text.get( "people.later_cannot" ) ] ] , app.is_limited ? "chosen" : "all" );
 		const ticks = others.map( ( { id , name } ) => Build.check( name , can.has( id ) , ( isOn ) => { if ( isOn ) can.add( id ); else can.delete( id ); } ) );
+		const groups = this.groups( place.groups , app.groups );
 		return [ app.name , InstanceList.form( Text.get( "people.who_opens" ) , Text.get( "editor.save" ) , async () => {
 			const is_limited = later.value === "chosen";
 			const rest = others.map( ( { id } ) => id ).filter( ( id ) => !can.has( id ) );
-			await Transport.send( "app_rights.save" , { instance: place.id , app: app.id , is_limited , people: is_limited ? [ ...can ] : [] , off: is_limited ? [] : rest } );
+			await Transport.send( "app_rights.save" , { instance: place.id , app: app.id , is_limited , people: is_limited ? [ ...can ] : [] , groups: is_limited ? groups.chosen() : [] , off: is_limited ? [] : rest } );
 			Manage.leave( Text.get( "editor.saved" ) );
 		},
 			Build.line( Text.get( "people.admins_can" ) , "mb-3" ),
 			ticks.length > 0 ? Build.make( "fieldset" , "mb-3" , Build.make( "legend" , "form-label" , Text.get( "people.heading" ) ) , ...ticks ) : Build.empty( Text.get( "people.nobody_else" ) ),
 			Build.field( Text.get( "people.later" ) , later ),
+			groups.field( "people.app_for" ),
 		) ];
+	},
+
+	// groups gives ticks for the groups of an instance.
+	groups( all , chosen = [] ) {
+		const on = new Set( chosen );
+		const ticks = all.map( ( { id , name } ) => Build.check( name , on.has( id ) , ( isOn ) => { if ( isOn ) on.add( id ); else on.delete( id ); } ) );
+		return {
+			chosen: () => all.map( ( { id } ) => id ).filter( ( id ) => on.has( id ) ),
+			field: ( text ) => ticks.length > 0 && Build.make( "fieldset" , "mb-3" , Build.make( "legend" , "form-label" , Text.get( text ) ) , ...ticks ),
+		};
 	},
 
 	// open goes to the screen, and into the page of one person if there is one.

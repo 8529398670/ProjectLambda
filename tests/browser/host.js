@@ -163,7 +163,7 @@ export class TestHost {
 	// the host can read every collection, and the owner has signed that. `more` has apps of
 	// another repo: its name and folder, the files of its apps, and the addresses of their pages.
 	// `signingIn` is what the settings say about that.
-	static async start( { isSetUp = true , isReadable = false , hasNames = false , hasBackups = true , more = null , signingIn = "" } = {} ) {
+	static async start( { isSetUp = true , isReadable = false , hasNames = false , hasBackups = true , more = null , signingIn = "" , requests = 0 } = {} ) {
 		const host = new TestHost();
 		host.folder = await mkdtemp( path.join( tmpdir() , "host-" ) );
 		host.port = await freePort();
@@ -176,6 +176,7 @@ export class TestHost {
 			`listen: {port: ${host.port}}`,
 			"sandboxes: {runner: process}",
 			...( signingIn ? [ `signing_in: ${signingIn}` ] : [] ),
+			...( requests ? [ `people: {requests: ${requests}}` ] : [] ),
 			...( hasBackups ? [ `backups: {to: ${JSON.stringify( path.join( host.folder , "drive" ) )}}` ] : [] ),
 			"repos:",
 			...Object.entries( { test: path.join( here , "repo" ) , ...( more && { [ more.name ]: more.folder } ) } )

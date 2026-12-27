@@ -14,6 +14,7 @@ mod read;
 mod reader;
 mod reseal;
 mod sealed;
+mod sharing;
 mod take_in;
 #[ cfg( test ) ]
 mod tests;
@@ -30,6 +31,7 @@ pub( crate ) use past::moment_of;
 pub( crate ) use permits::release;
 pub( crate ) use reseal::{ Chosen , copy_some , reseal };
 pub( crate ) use sealed::read_bytes;
+pub( crate ) use sharing::may_add;
 pub use take_in::{ Counts , Fit , Taking };
 pub( crate ) use take_in::{ forget_import , take_actions };
 pub( crate ) use trash::{ Due , Lost , read_cursor , show_gone , write_cursor };
@@ -100,6 +102,17 @@ pub struct Docs {
 	turns: Turns ,
 	/// What takes back what lambdas did elsewhere.
 	taker: OnceLock<Arc<dyn TakeBack>> ,
+}
+
+/// What the docs of a collection come to.
+#[ derive( Clone , Copy , Debug , Default ) ]
+pub( crate ) struct Size {
+	/// How many there are that are not deleted.
+	pub docs: u64 ,
+	/// How many of those the host cannot read.
+	pub sealed: u64 ,
+	/// What all of them take on the disk, in bytes.
+	pub bytes: u64 ,
 }
 
 /// What the host knows of a doc without opening its body.
@@ -209,25 +222,27 @@ impl Docs {
 		}
 	}
 
-	/// How many docs of a collection are not deleted, and what all of them take on the disk, in
-	/// bytes.
+	/// How many docs of a collection there are, and what they take.
 	///
 	/// # Errors
 	///
 	/// Those of the disk.
-	pub( crate ) fn size_of( instance: &Instance , collection: Uuid ) -> Result<( u64 , u64 )> {
+	pub( crate ) fn size_of( instance: &Instance , collection: Uuid ) -> Result<Size> {
 		instance.database.view( |tx| {
 			let prefix = collection.as_bytes();
 			let mut bytes = 0;
 			for bucket in [ DOC_META , DOC_BODY , DOC_INDEX ] {
 				bytes += tx.size_of( bucket , prefix )?;
 			}
-			let ( mut count , mut after ) = ( 0 , None::<Vec<u8>> );
+			let ( mut size , mut after ) = ( Size { bytes , ..Size::default() } , None::<Vec<u8>> );
 			loop {
 				let part = tx.list::<Meta>( DOC_META , prefix , after.as_deref() , AT_ONCE )?;
-				count += part.iter().filter( |( _ , meta )| meta.gone.is_none() ).count() as u64;
+				for ( _ , meta ) in part.iter().filter( |( _ , meta )| meta.gone.is_none() ) {
+					size.docs += 1;
+					size.sealed += u64::from( meta.sealed.is_some() );
+				}
 				if part.len() < AT_ONCE {
-					return Ok( ( count , bytes ) );
+					return Ok( size );
 				}
 				after = part.last().map( |( place , _ )| place.clone() );
 			}
@@ -314,6 +329,7 @@ impl Docs {
 		add( "docs.trash" , false , Self::trash );
 		add( "docs.restore" , true , Self::restore );
 		add( "docs.purge" , true , Self::purge );
+		add( "people.find" , false , Self::find_people );
 		for ( name , changes , run ) in [
 			( "docs.changes" , false , Self::changes as fn( &Self , &Call , &Input ) -> Result<Json> ) ,
 			( "docs.copies" , false , Self::copies ) ,
@@ -326,6 +342,14 @@ impl Docs {
 			( "actions.undo" , true , Self::undo ) ,
 			( "actions.redo" , true , Self::redo ) ,
 			( "collections.sign_mode" , true , Self::sign_mode ) ,
+			( "docs.key" , false , Self::key_of ) ,
+			( "docs.open_up" , true , Self::open_up ) ,
+			( "docs.give" , true , Self::give_away ) ,
+			( "docs.move" , true , Self::move_to_list ) ,
+			( "groups.delete" , true , Self::delete_group ) ,
+			( "groups.list" , false , Self::list_groups ) ,
+			( "groups.rename" , true , Self::rename_group ) ,
+			( "lists.due" , false , Self::lists_due ) ,
 			( "lists.read" , false , Self::read_lists ) ,
 			( "lists.save" , true , Self::save_list ) ,
 		] {

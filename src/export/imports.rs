@@ -648,7 +648,7 @@ impl Moving {
 		let ( _ , stayed ) = host.docs.take_out( &to , id )?;
 		for one in std::mem::take( &mut import.added.collections ) {
 			let Some( found ) = to.collections.by_id( one ) else { continue };
-			if Docs::size_of( &to , found.id )?.0 == 0 {
+			if Docs::size_of( &to , found.id )?.docs == 0 {
 				to.collections.remove( &found , &to.database , now )?;
 			}
 		}

@@ -40,6 +40,9 @@
 	<script src="/_host/shell/js/store.js" defer></script>
 	<script src="/_host/shell/js/copy.js" defer></script>
 	<script src="/_host/shell/js/docs.js" defer></script>
+	<script src="/_host/shell/js/sharing.js" defer></script>
+	<script src="/_host/shell/js/sharing_panel.js" defer></script>
+	<script src="/_host/shell/js/switching.js" defer></script>
 	<script src="/_host/shell/js/files.js" defer></script>
 	<script src="/_host/shell/js/stream.js" defer></script>
 	<script src="/_host/shell/js/recovery.js" defer></script>
@@ -100,6 +103,7 @@
 				<a id="bar-attention" href="/_host/attention" hidden><i class="bi bi-bell-fill" aria-hidden="true"></i><span id="bar-attention-text"></span></a>
 				<a id="bar-manage" href="/_host/apps" hidden><i class="bi bi-sliders" aria-hidden="true"></i><span data-i18n="manage.settings"></span></a>
 				<button id="bar-history" type="button"><i class="bi bi-clock-history" aria-hidden="true"></i><span data-i18n="history.heading"></span></button>
+				<button id="bar-groups" type="button"><i class="bi bi-people" aria-hidden="true"></i><span data-i18n="sharing.groups"></span></button>
 				<button id="bar-shortcuts" type="button"><i class="bi bi-keyboard" aria-hidden="true"></i><span data-i18n="shortcuts.heading"></span></button>
 				<a id="bar-trash" href="/_host/trash"><i class="bi bi-trash3" aria-hidden="true"></i><span data-i18n="trash.heading"></span></a>
 				<a id="bar-look" href="/_host/look"><i class="bi bi-palette" aria-hidden="true"></i><span data-i18n="look.heading"></span></a>
@@ -491,6 +495,15 @@
 		</div>
 		<div id="history-list"></div>
 		<p id="history-problem" class="text-danger mt-3 mb-0" role="alert"></p>
+	</host-dialog>
+	<!-- Who has a doc, and the groups. js/sharing_panel.js draws it. -->
+	<host-dialog id="sharing">
+		<div class="shell-between">
+			<h2 id="sharing-heading" class="h5"></h2>
+			<button type="button" class="btn btn-outline-secondary btn-sm" data-close data-i18n="pieces.close"></button>
+		</div>
+		<div id="sharing-list"></div>
+		<p id="sharing-problem" class="text-danger mt-3 mb-0" role="alert"></p>
 	</host-dialog>
 	<host-dialog id="shortcuts">
 		<div class="shell-between">

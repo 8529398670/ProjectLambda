@@ -11,11 +11,14 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use super::{ App , Apps , paths };
 use crate::backup::{ FromBackup , restored };
 use crate::collections::Collection;
+use crate::docs::may_add;
 use crate::docs::paths::Path;
 use crate::encryption::Uuid;
 use crate::json::Json;
 use crate::keys::Ending;
-use crate::people::{ Instance , Member };
+use crate::lists::text::Can;
+use crate::lists::{ self , Sight };
+use crate::people::{ Instance , Member , Rank as Role };
 use crate::pieces::{ Piece , PieceKind };
 use crate::wire::{ Access , Call , Failure , Input , Kind , Reach , Registry , Site , Verb };
 
@@ -34,7 +37,7 @@ fn word( access: Access ) -> Json {
 fn collections_of(
 	collections: &BTreeMap<String , Access> ,
 	instance: &Instance ,
-	account: Uuid ,
+	( account , role ): ( Uuid , Role ) ,
 ) -> Result<Json> {
 	let shown = instance.database.view( |tx| {
 		let mut shown = Vec::new();
@@ -45,6 +48,13 @@ fn collections_of(
 			let paths = |fields: &[ Path ]| -> Json {
 				fields.iter().map( ToString::to_string ).collect::<Vec<_>>().into()
 			};
+			let sight = Sight::new( tx , account );
+			let group = found.sharing.group.as_ref();
+			let group = group
+				.map( |name| lists::group_for( &sight , name , lists::NamedBy::Admin ) )
+				.transpose()?
+				.flatten();
+			let can_add = may_add( &sight , role , found.sharing.can_add.as_deref() )?;
 			shown.push( Json::object( [
 				( "name" , name.as_str().into() ) ,
 				( "id" , found.id.into() ) ,
@@ -56,6 +66,10 @@ fn collections_of(
 				( "text" , paths( &found.indexes.text ) ) ,
 				( "delete_after" , found.keep.delete_after.map( |time| time.as_secs() ).into() ) ,
 				( "is_throwaway" , found.keep.is_throwaway.into() ) ,
+				( "seen_by" , found.sharing.seen_by.as_str().into() ) ,
+				( "others_can" , found.sharing.others_can.map( Can::as_str ).into() ) ,
+				( "group" , group.into() ) ,
+				( "can_add" , can_add.into() ) ,
 				( "name_field" , found.keep.name_field.as_ref().map( ToString::to_string ).into() ) ,
 			] ) );
 		}
@@ -257,7 +271,14 @@ impl Apps {
 			// Those with which this person can open the app.
 			( "accounts" , Json::List( own ) ) ,
 			( "look" , self.people.look_of( account , Some( app.id ) )? ) ,
-			( "collections" , collections_of( &page.collections , &instance , account )? ) ,
+			(
+				"collections" ,
+				collections_of(
+					&page.collections ,
+					&instance ,
+					( account , self.people.role_of( account )? ) ,
+				)? ,
+			) ,
 			( "repo" , page.repo.as_str().into() ) ,
 			( "lambdas" , self.lambdas_of( &page , &instance ) ) ,
 			// So that the shell knows why docs can be older than those that it had.
@@ -300,7 +321,14 @@ impl Apps {
 			( "key" , key.into() ) ,
 			( "key_ends" , ends.into() ) ,
 			( "me" , Json::object( member.fields() ) ) ,
-			( "collections" , collections_of( &collections , &instance , account )? ) ,
+			(
+				"collections" ,
+				collections_of(
+					&collections ,
+					&instance ,
+					( account , self.people.role_of( account )? ) ,
+				)? ,
+			) ,
 			( "lambdas" , Json::List( Vec::new() ) ) ,
 			( "repo" , "".into() ) ,
 		] ) )

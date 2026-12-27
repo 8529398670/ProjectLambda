@@ -1,16 +1,20 @@
 //! What a removed account owned: how much that is, and passing it on or deleting it. The host can
 //! pass on only what it can read. End-to-end docs go to the trash, or wait.
 
+use std::collections::hash_map::Entry;
+use std::collections::{ BTreeSet , HashMap };
+
 use anyhow::Result;
 use jiff::Timestamp;
 use serde::{ Deserialize , Serialize };
 
 use super::copies::Kept;
 use super::write::{ Who , Writer };
-use super::{ AT_ONCE , Docs , LONGEST_WAIT , Meta , doc_place };
+use super::{ AT_ONCE , Docs , LONGEST_WAIT , Meta , doc_place , knows };
 use crate::attached;
 use crate::collections::Collection;
 use crate::encryption::Uuid;
+use crate::lists::{ self , Sight };
 use crate::people::Instance;
 use crate::room::Asker;
 use crate::store::{ COPIES , DOC_META , HANDING_OVER };
@@ -91,6 +95,53 @@ impl Docs {
 		}
 	}
 
+	/// Passes on what a removed account shared with others who can still use it: to somebody who
+	/// manages the list, or else to whoever can change most there. It can end at any time and be
+	/// done again.
+	pub( crate ) fn pass_on_shared( &self , instance: &Instance , from: Uuid ) -> Result<()> {
+		let here: BTreeSet<_> =
+			self.people.others_in( instance.id , false )?.into_iter().map( |one| one.id ).collect();
+		for collection in instance.collections.all() {
+			let mut found = Vec::new();
+			self.each_of( instance , &collection , |doc , meta| {
+				if meta.owner == from && meta.list.is_some() && !meta.is_gone_for_good() {
+					found.push( doc );
+				}
+			} )?;
+			for some in found.chunks( AT_ONCE ) {
+				let turn = instance.database.turn( Asker::HOST , LONGEST_WAIT );
+				let _turn = turn.ok_or_else( Failure::no_room )?;
+				let mut heirs = HashMap::new();
+				self.commit( instance , Who::host( Timestamp::now() ) , |writer| {
+					for doc in some {
+						let meta: Option<Meta> =
+							writer.tx.get( DOC_META , &doc_place( collection.id , *doc ) )?;
+						let meta = meta.filter( |meta| meta.owner == from );
+						let Some( ( meta , under ) ) =
+							meta.and_then( |one| Some( ( one.clone() , one.list? ) ) )
+						else {
+							continue;
+						};
+						let heir = match heirs.entry( under.list ) {
+							Entry::Occupied( known ) => *known.get() ,
+							Entry::Vacant( place ) => {
+								*place.insert( lists::heir_of( writer.tx , under.list , &here )? )
+							}
+						};
+						if let Some( to ) = heir {
+							writer.pass_on( collection.id , *doc , meta , to )?;
+						}
+					}
+					Ok( () )
+				} )?;
+			}
+			if !found.is_empty() {
+				self.indexes.hold().forget( collection.stamp );
+			}
+		}
+		Ok( () )
+	}
+
 	/// Passes on or deletes what a removed account owned. It can end at any time and be done again.
 	pub( crate ) fn hand_over( &self , instance: &Instance , from: Uuid , goes: Goes ) -> Result<LeftIn> {
 		let goes_too = |meta: &Meta| {
@@ -137,9 +188,21 @@ impl Docs {
 impl Writer<'_> {
 	/// Gives a doc another owner, with its earlier states and its files. Who made which change
 	/// stays as it was.
-	fn pass_on( &mut self , collection: Uuid , doc: Uuid , mut meta: Meta , to: Uuid ) -> Result<()> {
+	pub( super ) fn pass_on(
+		&mut self ,
+		collection: Uuid ,
+		doc: Uuid ,
+		mut meta: Meta ,
+		to: Uuid ,
+	) -> Result<()> {
 		let ( from , place ) = ( meta.owner , doc_place( collection , doc ) );
+		let old = meta.clone();
 		meta.owner = to;
+		if meta.sealed.is_none() && !knows( &Sight::new( self.tx , to ) , &meta )? {
+			// Nobody is left on its list.
+			meta.list = None;
+			self.leave_list( collection , doc , &old , &mut meta )?;
+		}
 		self.number( collection , doc , &mut meta )?;
 		self.tx.put( DOC_META , &place , &meta )?;
 		for ( place , mut kept ) in self.tx.list::<Kept>( COPIES , &place , None , usize::MAX )? {

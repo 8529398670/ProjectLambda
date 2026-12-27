@@ -52,12 +52,13 @@ const Invites = {
 		};
 		kind.addEventListener( "change" , draw );
 		draw();
+		const groups = PeopleList.groups( place.groups );
 		const holder = Build.make( "div" );
 		holder.append( InstanceList.form( "" , Text.get( "account.device_button" ) , async () => {
 			const isGroup = kind.value === "group";
-			const more = { days: Number( days.value ) , ...isGroup ? { places: Number( places.value ) } : name.value.trim() && { name: name.value } };
+			const more = { days: Number( days.value ) , groups: groups.chosen() , ...isGroup ? { places: Number( places.value ) } : name.value.trim() && { name: name.value } };
 			holder.replaceChildren( this.result( await Letting.invite( own.id , role.value , more ) , isGroup ? "invites.link_group" : "invites.link_one" ) );
-		} , Build.field( Text.get( "invites.kind" ) , kind ) , forOne , forMany , roles , Build.field( Text.get( "invites.lasts" ) , days ) ) );
+		} , Build.field( Text.get( "invites.kind" ) , kind ) , forOne , forMany , roles , groups.field( "invites.groups" ) , Build.field( Text.get( "invites.lasts" ) , days ) ) );
 		return [ Text.get( "invites.make" ) , holder ];
 	},
 
@@ -66,8 +67,10 @@ const Invites = {
 		const days = this.days();
 		const holder = Build.make( "div" );
 		const again = own && Build.button( Text.get( "invites.again" ) , async () => {
-			const { role , places , count , name } = invite;
-			const more = { days: Number( days.value ) , instead: invite.id , ...places ? { places: places - count } : name && { name } };
+			const { role , places , count , name , groups } = invite;
+			// One that was deleted since then is left out.
+			const there = groups.filter( ( id ) => place.groups.some( ( one ) => one.id === id ) );
+			const more = { days: Number( days.value ) , instead: invite.id , groups: there , ...places ? { places: places - count } : name && { name } };
 			holder.replaceChildren( this.result( await Letting.invite( own.id , role , more ) , places ? "invites.link_group" : "invites.link_one" ) );
 		} );
 		const cancel = Devices.button( "invites.cancel" , async () => {

@@ -109,7 +109,7 @@ async function join( link , name , pin ) {
 
 // manage does what admins do with people. Somebody comes with a group link and is removed, and one
 // of their docs waits for somebody.
-async function manage( account ) {
+async function manage( account , groups ) {
 	const { items: [ { id , instance } ] } = await client.send( "accounts.list" );
 	const gone = await join( ( await client.Letting.invite( id , "user" , { places: 3 , days: 365 } ) ).link , "Kim" );
 	const { items: [ { id: left } ] } = await gone.send( "accounts.list" );
@@ -120,7 +120,7 @@ async function manage( account ) {
 	await client.send( "members.set_limits" , { account , limits: { requests: 500 } } );
 	await client.send( "instances.set_limits" , { instance: instance.id , limits: { running: 9 } } );
 	const { items: apps } = await client.send( "app_rights.list" , { instance: instance.id } );
-	await client.send( "app_rights.save" , { instance: instance.id , app: apps[ 0 ].id , is_limited: true , people: [ account ] , off: [] } );
+	await client.send( "app_rights.save" , { instance: instance.id , app: apps[ 0 ].id , is_limited: true , people: [] , groups , off: [] } );
 	return { instance: instance.id , seen: await lookAtPeople( client , instance.id ) };
 }
 
@@ -153,6 +153,21 @@ async function addOther() {
 	return { recovery: Buffer.from( recovery ).toString( "base64" ) , account };
 }
 
+// lend gives somebody else docs of one mode: some through a group, and one by itself.
+async function lend( account , mode ) {
+	const page = await client.page( "/test" );
+	const doc = ( verb , input ) => client.doc( page , verb , { collection: "cards" , ...input } );
+	const group = await client.Sharing.makeGroup( page , { name: `Those of ${mode}` , members: [ { account , can: "change" } ] } );
+	const id = `${mode}-shared`;
+	await doc( "docs.create" , { id , data: { title: `${mode} in a group` , list: [] } , group: group.id } );
+	await doc( "docs.set" , { id , fields: { title: `${mode} in a group still` } } );
+	await doc( "files.put" , { doc: id , file: blob( `${mode} shared file` ) } );
+	await doc( "docs.create" , { id: `${mode}-added` , data: { title: `${mode} to add to` , list: [] } , group: group.id , others_can: "add" } );
+	await doc( "docs.create" , { id: `${mode}-lent` , data: { title: `${mode} lent` } } );
+	await client.Sharing.share( page , client.Docs.collection( page , { collection: "cards" } , true ) , `${mode}-lent` , { with: [ { account , can: "read" } ] } , {} );
+	return group.id;
+}
+
 try {
 	await keep();
 	const second = await enter();
@@ -164,19 +179,21 @@ try {
 	await client.Owner.replaceRecovery( recovery );
 	client.recovery = recovery;
 	await client.doc( await client.page( "/test" ) , "docs.set" , { collection: "cards" , id: "sealed-one" , fields: { key: "a new one" } } );
+	const other = await addOther();
+	const groups = [ await lend( other.account , "sealed" ) ];
 	await host.change( "encryption: end-to-end" , "encryption: host-readable" );
 	second.Connection.end( second.Connection.current );
 	await client.allow( "/test" );
 	const page = await client.page( "/test" );
 	await use( page , second , "readable" );
+	groups.push( await lend( other.account , "readable" ) );
 	for ( const mode of [ "sealed" , "readable" ] ) {
 		await change( page , "docs.set" , { id: `${mode}-two` , fields: { title: `${mode} newest` , n: 7 } } , `The ${mode} one` );
 		await change( page , "docs.delete" , { id: `${mode}-two` } );
 	}
-	const other = await addOther();
 	other.seen = await lookAsOther( await Client.open( host.address , `http://127.0.0.1:${host.port}` ) , other );
 	const safer = await addSafer();
-	const people = await manage( other.account );
+	const people = await manage( other.account , groups );
 	const seen = await look( client , page , accounts );
 	if ( seen.steps.length < newestSteps || seen.devices.length !== 2 ) throw new Error( "something is missing" );
 	const kept = { recovery: Buffer.from( client.recovery ).toString( "base64" ) , accounts , other , safer , people , seen , steps };

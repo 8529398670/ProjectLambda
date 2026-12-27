@@ -212,6 +212,48 @@ for ( const [ name , { touch , ...viewport } ] of Object.entries( SIZES ) ) {
 			await check( "ask-text" );
 		} );
 
+		test( "the screens for sharing fit" , async ( { owner } , info ) => {
+			const check = checkOf( owner , info , touch );
+			await owner.goto( "/test" );
+			const frame = await frameOf( owner );
+			await owner.evaluate( ( name ) => {
+				const at = "2030-12-31T10:00:00Z";
+				const me = Page.current.me.id;
+				const members = [
+					{ account: me , name , can: "change" , manages: true , until: null },
+					{ account: "b" , name , can: "add" , manages: false , until: at , is_waiting: true , is_unchecked: true },
+					{ account: "c" , name , can: "change" , manages: true , until: null },
+					{ group: "g" , name , can: "read" , manages: false , until: at , count: 1000 },
+				];
+				Object.assign( Sharing , {
+					access: async () => ( { owner: { account: me , name } , can: "change" , manages: true , members } ),
+					groups: async () => ( { items: [ { id: "g" , name , members: 1000 , can: "change" , manages: true , is_everyone: false } ] } ),
+					groupMembers: async () => ( { items: members.slice( 0 , 2 ) } ),
+					find: async () => ( { items: [ { id: "x" , kind: "person" , name } , { id: "z" , kind: "person" , name } , { id: "y" , kind: "group" , name } ] } ),
+				} );
+			} , LONG );
+			const panel = owner.locator( "#sharing" );
+			const pick = async () => {
+				await panel.locator( "host-people input" ).fill( "d" );
+				await panel.locator( ".host-people-one" ).first().click();
+				await panel.locator( "host-people input" ).fill( "d" );
+				await panel.locator( ".host-people-one" ).first().waitFor();
+			};
+			const closed = frame.evaluate( () => host.share( "cards" , "any" ).then( () => "" ) );
+			await panel.locator( "details" ).evaluate( ( one ) => { one.open = true; } );
+			await pick();
+			await check( "sharing" );
+			await panel.getByRole( "button" , { name: "All groups" } ).or( panel.getByRole( "button" , { name: "Groups" , exact: true } ) ).click();
+			await panel.locator( "button.shell-row" ).waitFor();
+			await check( "sharing-groups" );
+			await panel.locator( "button.shell-row" ).click();
+			await panel.locator( "details" ).evaluate( ( one ) => { one.open = true; } );
+			await pick();
+			await check( "sharing-group" );
+			await panel.locator( "[data-close]" ).click();
+			await closed;
+		} );
+
 		test( "the screens for people fit" , async ( { owner } , info ) => {
 			const check = checkOf( owner , info , touch );
 			const body = owner.locator( "#manage-body" );
@@ -233,7 +275,7 @@ for ( const [ name , { touch , ...viewport } ] of Object.entries( SIZES ) ) {
 					"members.left": { items: [ { account: "z" , name , at , docs: 1000 , sealed: 1000 , apps: [ { name , docs: 1000 } , { name , docs: 1000 } ] } ] },
 					"members.look": { ...members[ 1 ] , joined_at: at , invited_by: name , devices: [ { id: "1" , name , used_at: at } , { id: "2" , name: "Safari on iPhone" , used_at: at } ] , places: [ { account: "b" , instance: name , role: "user" } , { account: "q" , instance: name , role: "instance-admin" } ] , may_help: true , second: { codes: true , passkeys: 20 , is_locked: true } , own_role: "owner" , apps: [ { id: "a" , name , opened_at: at , may_open: true } , { id: "b" , name , opened_at: null , may_open: false } ] , use: { limits , usual , used: 9e9 , docs: 4e9 , files: 2e9 , trash: 1e9 , copies: 1e9 , jobs: 1e9 } , instance: { id: "x" , name } },
 					"invites.list": { items: [ invite , { ...invite , id: "j" , places: 1000 , count: 999 , joined: [ name , name , name ] } , { ...invite , id: "k" , state: "stopped" } , { ...invite , id: "l" , state: "over" } , { ...invite , id: "m" , state: "full" , places: 7 , count: 7 } ] },
-					"app_rights.list": { items: [ { id: "a" , name , is_limited: true , people: [ "d" ] , off: [] } , { id: "b" , name , is_limited: false , people: [] , off: [ "c" ] } ] },
+					"app_rights.list": { items: [ { id: "a" , name , is_limited: true , people: [ "d" ] , groups: [ "g" ] , off: [] } , { id: "b" , name , is_limited: false , people: [] , groups: [] , off: [ "c" ] } ] , groups: [ { id: "g" , name } ] },
 					"instances.limits": { limits , usual },
 					"accounts.list": { items: [ own ] },
 				};

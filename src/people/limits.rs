@@ -25,6 +25,7 @@ use crate::docs::{ size_of_copies , size_of_docs };
 use crate::encryption::Uuid;
 use crate::jobs::size_of as size_of_jobs;
 use crate::json::Json;
+use crate::lists;
 use crate::store::{ ACCOUNTS , Tx };
 use crate::wire::{ Call , Failure , Input };
 
@@ -142,7 +143,9 @@ impl Stored {
 			docs ,
 			trash ,
 			// What can be undone is an earlier state too.
-			copies: size_of_copies( tx , account )? + size_of_actions( tx , account )? ,
+			copies: size_of_copies( tx , account )?
+				+ size_of_actions( tx , account )?
+				+ lists::size_of( tx , account )? ,
 			files: size_of_files( tx , account )? ,
 			jobs: size_of_jobs( tx , account )? ,
 		} )
@@ -221,6 +224,16 @@ impl People {
 		}
 		self.add_storage( account , more );
 		Ok( () )
+	}
+
+	#[ cfg( test ) ]
+	pub( crate ) fn limit_test_storage( &self , account: Uuid , most: u64 ) {
+		let save = |tx: &crate::store::WriteTx| {
+			let mut found: Account = tx.get( ACCOUNTS , account.as_bytes() )?.unwrap();
+			found.limits.0.insert( "storage".to_owned() , most );
+			tx.put( ACCOUNTS , account.as_bytes() , &found )
+		};
+		self.database.update( save ).unwrap();
 	}
 
 	/// Counts what an account has, unless that was just done and takes long.

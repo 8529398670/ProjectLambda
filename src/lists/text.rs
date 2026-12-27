@@ -36,6 +36,11 @@ impl Can {
 			Self::Change => "change" ,
 		}
 	}
+
+	#[ must_use ]
+	pub fn read( word: &str ) -> Option<Self> {
+		[ Self::Read , Self::Add , Self::Change ].into_iter().find( |can| can.as_str() == word )
+	}
 }
 
 #[ derive( Clone , Copy , Debug , PartialEq , Eq , Deserialize ) ]
@@ -227,18 +232,50 @@ impl List {
 		self.members.iter().find( |member| member.who() == Some( who ) )
 	}
 
+	/// What a member may do, unless that is over.
+	#[ must_use ]
+	pub fn what_can( &self , who: Who , now: Timestamp ) -> Option<Can> {
+		self.member( who ).filter( |member| !member.is_over( now ) ).map( |member| member.can )
+	}
+
 	#[ must_use ]
 	pub fn is_managed_by( &self , account: Uuid ) -> bool {
 		self.member( Who::Account( account ) ).is_some_and( |member| member.manages )
 	}
 
+	/// Whether an account takes itself off with this version, and changes nothing else.
+	#[ must_use ]
+	pub fn is_leaving( &self , before: &Self , account: Uuid ) -> bool {
+		let own = Some( Who::Account( account ) );
+		let rest = before.members.iter().filter( |member| member.who() != own );
+		self.secret == before.secret
+			&& before.members.len() == self.members.len() + 1
+			&& self.members.iter().eq( rest )
+	}
+
+	/// Whether nothing is new but that one of its people manages it.
+	fn is_handed_on( &self , before: &Self ) -> bool {
+		let mut pairs = self.members.iter().zip( &before.members ).filter( |( new , old )| new != old );
+		let ( first , more ) = ( pairs.next() , pairs.next() );
+		self.secret == before.secret
+			&& self.members.len() == before.members.len()
+			&& more.is_none()
+			&& first.is_some_and( |( new , old )| new.who() == old.who() && new.manages )
+	}
+
 	/// Checks that this version can come right after the one before, if `signer` signed it. The
-	/// signature itself is checked elsewhere.
+	/// signature itself is checked elsewhere. An account of the owner can give a list to one of its
+	/// people, for when nobody is left who manages it. Only the host knows whether that is so.
 	///
 	/// # Errors
 	///
 	/// If it cannot.
-	pub fn follows( &self , before: Option<( &Self , &str )> , signer: Uuid ) -> Result<() , Wrong> {
+	pub fn follows(
+		&self ,
+		before: Option<( &Self , &str )> ,
+		signer: Uuid ,
+		is_owner: bool ,
+	) -> Result<() , Wrong> {
 		let Some( ( before , text ) ) = before else {
 			return match self.number {
 				1 if self.is_managed_by( signer ) => Ok( () ) ,
@@ -261,15 +298,10 @@ impl List {
 		if new != old && !is_new {
 			return Err( Wrong::Text( "The secret does not follow the one before." ) );
 		}
-		if before.is_managed_by( signer ) {
-			return Ok( () );
-		}
-		// Anyone can take themselves off, and change nothing else with it.
-		let own = Some( Who::Account( signer ) );
-		let rest = before.members.iter().filter( |member| member.who() != own );
-		let is_leaving =
-			before.members.len() == self.members.len() + 1 && self.members.iter().eq( rest );
-		if is_leaving && new == old { Ok( () ) } else { Err( Wrong::NotAllowed ) }
+		let may = before.is_managed_by( signer )
+			|| self.is_leaving( before , signer )
+			|| is_owner && self.is_handed_on( before );
+		if may { Ok( () ) } else { Err( Wrong::NotAllowed ) }
 	}
 
 	/// Whether someone who had the secret of the version before is not on this one, and could still
@@ -367,7 +399,9 @@ mod tests {
 			let old = before.as_deref().map( |text| ( List::read( text ).unwrap() , text ) );
 			let list = List::read( &text ).unwrap();
 			let old = old.as_ref().map( |( list , text )| ( list , *text ) );
-			let got = list.follows( old , id( &case[ "signer" ] ) ).map_or_else( show , |()| "good" );
+			let is_owner = case.get( "owner" ).is_some();
+			let got = list.follows( old , id( &case[ "signer" ] ) , is_owner );
+			let got = got.map_or_else( show , |()| "good" );
 			assert_eq!( got , case[ "want" ] , "{}" , case[ "about" ] );
 			if let ( Some( ( old , _ ) ) , Some( due ) ) = ( old , case.get( "due" ) ) {
 				assert_eq!( list.needs_new_secret( old ) , *due , "{}" , case[ "about" ] );

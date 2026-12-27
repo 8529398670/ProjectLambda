@@ -59,7 +59,7 @@ impl Manage {
 			let Some( instance ) = self.people().instance( id ) else { continue };
 			let files = instance.database.view( attached::sizes )?;
 			for one in instance.collections.all() {
-				let ( _ , bytes ) = Docs::size_of( &instance , one.id )?;
+				let bytes = Docs::size_of( &instance , one.id )?.bytes;
 				let files = files.get( &one.id ).copied().unwrap_or_default();
 				let ( copies , trash ) = Docs::size_of_old( &instance , one.id )?;
 				collections.push( Json::object( [

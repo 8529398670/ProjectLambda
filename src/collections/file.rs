@@ -2,16 +2,16 @@
 
 use std::time::Duration;
 
-use super::{ Encryption , Keep };
+use super::{ Encryption , Keep , SeenBy , Sharing };
 use crate::config::reader::{ Reader , Section };
 use crate::config::units::{ DAY , SECOND };
 use crate::docs::paths::Path;
 use crate::indexes::Fields;
+use crate::lists::text::Can;
 use crate::names;
 use crate::yaml::{ self , Problem };
 
-const NOT_YET: [ &str; 5 ] = [ "written_by" , "can_add" , "storage" , "offline" , "clash" ];
-const NOT_YET_NEW_DOCS: [ &str; 3 ] = [ "seen_by" , "others_can" , "group" ];
+const NOT_YET: [ &str; 4 ] = [ "written_by" , "storage" , "offline" , "clash" ];
 
 /// How many fields can be indexed.
 const MOST_INDEXES: usize = 20;
@@ -22,6 +22,7 @@ pub( super ) struct Settings {
 	pub name: String ,
 	pub indexes: Fields ,
 	pub encryption: Encryption ,
+	pub sharing: Sharing ,
 	pub keep: Keep ,
 }
 
@@ -41,10 +42,8 @@ pub( super ) fn parse( text: &str ) -> Result<( Settings , Vec<Problem> ) , Vec<
 	let reader = Reader::default();
 	let top = reader.open( "" , Some( &node ) );
 	let new_docs = top.child( "new_docs" );
-	for ( section , later ) in [ ( &top , &NOT_YET[ .. ] ) , ( &new_docs , &NOT_YET_NEW_DOCS ) ] {
-		for ( key , _ ) in section.keys().filter( |( key , _ )| later.contains( key ) ) {
-			section.wrong( key , "is not supported yet" );
-		}
+	for ( key , _ ) in top.keys().filter( |( key , _ )| NOT_YET.contains( key ) ) {
+		top.wrong( key , "is not supported yet" );
 	}
 
 	let name = top.text( "name" , "" );
@@ -60,6 +59,7 @@ pub( super ) fn parse( text: &str ) -> Result<( Settings , Vec<Problem> ) , Vec<
 			Encryption::EndToEnd
 		}
 	};
+	let sharing = read_sharing( &top , &new_docs );
 	new_docs.finish();
 	let indexes = top.child( "indexes" );
 	let fields =
@@ -72,10 +72,39 @@ pub( super ) fn parse( text: &str ) -> Result<( Settings , Vec<Problem> ) , Vec<
 	top.finish();
 	let ( warnings , problems ) = reader.finish();
 	if problems.is_empty() {
-		Ok( ( Settings { name , indexes: fields , encryption , keep } , warnings ) )
+		Ok( ( Settings { name , indexes: fields , encryption , sharing , keep } , warnings ) )
 	} else {
 		Err( problems )
 	}
+}
+
+/// Reads who sees new docs, and who can add some.
+fn read_sharing( top: &Section , new_docs: &Section ) -> Sharing {
+	let seen_by = match new_docs.text( "seen_by" , "maker" ).as_str() {
+		"maker" => SeenBy::Maker ,
+		"group" => SeenBy::Group ,
+		"everyone" => SeenBy::Everyone ,
+		other => {
+			let help = format!( "must be maker, group or everyone, not {other:?}" );
+			new_docs.wrong( "seen_by" , &help );
+			SeenBy::Maker
+		}
+	};
+	let others_can = new_docs.has( "others_can" ).then( || new_docs.text( "others_can" , "" ) );
+	let others_can = others_can.and_then( |word| {
+		let can = Can::read( &word );
+		if can.is_none() {
+			new_docs.wrong( "others_can" , "must be read, add or change" );
+		}
+		can
+	} );
+	let group = new_docs.has( "group" ).then( || new_docs.text( "group" , "" ) );
+	if group.is_some() && seen_by != SeenBy::Group {
+		new_docs.wrong( "group" , "needs seen_by: group" );
+	}
+	let can_add = top.list( "can_add" );
+	let can_add = can_add.map( |all| all.into_iter().map( |( name , _ )| name ).collect() );
+	Sharing { seen_by , others_can , group , can_add }
 }
 
 /// Reads how long what is not there any more can come back.
@@ -196,10 +225,10 @@ mod tests {
 				"20 fields at most" ,
 			) ,
 			(
-				"name: cards\nnew_docs:\n  encryption: host-readable\n  seen_by: group"
+				"name: cards\nnew_docs:\n  encryption: host-readable\n  seen_by: nobody"
 					.to_owned() ,
 				4 ,
-				"new_docs.seen_by is not supported yet" ,
+				"must be maker, group or everyone" ,
 			) ,
 			( "name: a\nname: b".to_owned() , 2 , "twice" ) ,
 			( "- a".to_owned() , 1 , "keys and values" ) ,

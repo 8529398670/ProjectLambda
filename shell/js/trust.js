@@ -71,7 +71,7 @@ const Trust = {
 	async own( me , { person } ) {
 		const { all , newest } = await Keys.of( me );
 		const keys = [ ...all ].map( ( [ number , key ] ) => [ number , { box: Crypt.base64( Keys.boxOf( key ).publicKey ) , sign: Crypt.base64( key.sign ) } ] );
-		return { ...this.nobody() , person , keys: new Map( keys ) , newest , state: "own" };
+		return { ...this.nobody() , person , keys: new Map( keys ) , newest , state: "own" , isOwner: person === null };
 	},
 
 	// check finds out whose an account is, and which of its keys that person signed.
@@ -126,8 +126,15 @@ const Trust = {
 			one.state = "changed";
 			return;
 		}
-		if ( isSame && one.state === "new" ) one.state = "seen";
-		this.remember( person , { first , last } );
+		// Somebody whom nobody has checked is still that the next time.
+		if ( isSame && one.state === "new" && !before.isUnchecked ) one.state = "seen";
+		this.remember( person , { first , last , ...one.state === "new" && { isUnchecked: true } } );
+	},
+
+	// accept takes somebody for who the host says, because the person said yes to it.
+	accept( one ) {
+		one.state = "seen";
+		this.remember( one.person , { first: one.first , last: one.last } );
 	},
 
 	remember( person , seen ) {
@@ -183,6 +190,11 @@ const Trust = {
 		if ( found.state === "changed" ) throw this.changed( account );
 		const key = found.keys.get( number );
 		return key ? Crypt.fromBase64( key.sign ) : null;
+	},
+
+	// isOwner says whether an account belongs to the owner of the host. It has been looked up.
+	isOwner( me , account ) {
+		return this.accounts.get( `${me} ${account}` )?.isOwner === true;
 	},
 
 	changed( account ) {

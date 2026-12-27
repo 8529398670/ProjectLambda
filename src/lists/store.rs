@@ -9,7 +9,7 @@ use serde::{ Deserialize , Serialize };
 use super::text::{ Kind , List , Who };
 use crate::encryption::Uuid;
 use crate::json::Json;
-use crate::store::{ LIST_HEADS , LIST_KEYS , LIST_OLDER , LISTS , LISTS_OF , Tx };
+use crate::store::{ LIST_HEADS , LIST_KEYS , LIST_NUMBERS , LIST_OLDER , LISTS , LISTS_OF , Tx };
 
 /// What the host knows of a list besides its texts.
 #[ derive( Clone , Debug , Serialize , Deserialize ) ]
@@ -19,12 +19,26 @@ pub( crate ) struct Head {
 	/// Only a group has one. It is a record like the names of people.
 	#[ serde( default ) ]
 	pub name: Option<String> ,
+	/// Whether an admin gave it that name. Settings that name a group mean only such a one, as
+	/// anybody can make a group and call it what they like.
+	#[ serde( default , skip_serializing_if = "std::ops::Not::not" ) ]
+	pub is_admins: bool ,
+	/// Who gave it that name. For them it means this group too.
+	#[ serde( default , skip_serializing_if = "Option::is_none" ) ]
+	pub named_by: Option<Uuid> ,
 	/// Since when somebody is off the list who had its secret.
 	#[ serde( default ) ]
 	pub due: Option<Timestamp> ,
 	/// When the next right on it ends.
 	#[ serde( default ) ]
 	pub next_end: Option<Timestamp> ,
+	/// Whether the host made it, for docs that it can read. Nobody signed that, and nothing that is
+	/// end-to-end goes under it.
+	#[ serde( default , skip_serializing_if = "std::ops::Not::not" ) ]
+	pub is_hosts: bool ,
+	/// When the group was deleted. It stays, so that no browser takes another one for it.
+	#[ serde( default , skip_serializing_if = "Option::is_none" ) ]
+	pub gone: Option<Timestamp> ,
 }
 
 /// One version, as it was signed.
@@ -107,15 +121,28 @@ pub( super ) fn opens( tx: &Tx , list: &List , account: Uuid ) -> Result<bool> {
 	Ok( false )
 }
 
+/// The group of everybody in the instance, once a browser has made it.
+pub( super ) const EVERYONE: &[ u8 ] = b"everyone";
+
+pub( super ) fn everyone( tx: &Tx ) -> Result<Option<Uuid>> {
+	tx.get( LIST_NUMBERS , EVERYONE )
+}
+
 /// All that a browser of an account needs of a list to check it and to open its docs. The versions
 /// are those after `after`. There is nothing if the account does not get to the list, or to one
-/// that this group is on.
-pub( crate ) fn read( tx: &Tx , account: Uuid , id: Uuid , after: u64 ) -> Result<Option<Json>> {
+/// that this group is on. The owner gets to one that nobody manages any more, but not to its docs.
+pub( crate ) fn read(
+	tx: &Tx ,
+	account: Uuid ,
+	id: Uuid ,
+	after: u64 ,
+	is_lost: impl Fn( &List ) -> bool ,
+) -> Result<Option<Json>> {
 	let Some( ( head , list ) ) = find( tx , id )? else { return Ok( None ) };
 	let gets_to = |list: Uuid| {
 		Ok::<_ , anyhow::Error>( tx.get::<Reaches>( LISTS_OF , &pair( account , list ) )?.is_some() )
 	};
-	let mut is_seen = gets_to( id )?;
+	let mut is_seen = gets_to( id )? || everyone( tx )? == Some( id ) || is_lost( &list );
 	if !is_seen && list.kind == Kind::Group {
 		for place in tx.places( LISTS_OF , id.as_bytes() , None , usize::MAX )? {
 			is_seen |= gets_to( Uuid::from_slice( &place[ 16.. ] )? )?;

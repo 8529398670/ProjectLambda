@@ -2,6 +2,7 @@
 //! is a group link with several places. Who can make one, see it and end it is decided here, and
 //! what happens when it is used is in `joining`.
 
+use std::collections::{ BTreeMap , BTreeSet };
 use std::time::Duration;
 
 use anyhow::Result;
@@ -63,6 +64,13 @@ pub( super ) struct Invite {
 	joined: Vec<Uuid> ,
 	#[ serde( default ) ]
 	cancelled: bool ,
+	/// The groups that whoever comes with it gets into.
+	#[ serde( default ) ]
+	pub groups: BTreeSet<Uuid> ,
+	/// Who came and is not in a group yet, with that group. Only the browser of somebody who
+	/// manages it can put them there.
+	#[ serde( default ) ]
+	coming: Vec<( Uuid , Uuid )> ,
 }
 
 /// Something that only an account opens, with the number of its key.
@@ -81,6 +89,7 @@ impl Invite {
 	/// Notes who came with it.
 	pub fn take_place( &mut self , account: Uuid ) {
 		self.joined.push( account );
+		self.coming.extend( self.groups.iter().map( |group| ( account , *group ) ) );
 		self.used = self.places.is_none_or( |places| self.joined.len() as u64 >= places );
 	}
 }
@@ -95,6 +104,7 @@ struct For {
 	lasts: Duration ,
 	name: Option<String> ,
 	places: Option<u64> ,
+	groups: BTreeSet<Uuid> ,
 	/// The invite that this one takes the place of.
 	instead: Option<Uuid> ,
 }
@@ -141,6 +151,7 @@ impl People {
 			lasts: self.settings.invite_lasts ,
 			name: None ,
 			places: None ,
+			groups: BTreeSet::new() ,
 			instead: None ,
 		} )
 	}
@@ -175,6 +186,7 @@ impl People {
 			lasts: read_days( input )?.unwrap_or( self.settings.invite_lasts ) ,
 			name ,
 			places ,
+			groups: self.read_groups( input , own.instance )? ,
 			instead: instead.transpose()? ,
 		} )?;
 		Ok( link.into() )
@@ -197,6 +209,8 @@ impl People {
 			places: what.places ,
 			joined: Vec::new() ,
 			cancelled: false ,
+			groups: what.groups.clone() ,
+			coming: Vec::new() ,
 		};
 		self.database.update( |tx| {
 			if let Some( ( from , account ) ) = what.by {
@@ -361,6 +375,10 @@ impl People {
 					( "made_at" , invite.made.into() ) ,
 					( "ends_at" , invite.ends.into() ) ,
 					( "places" , invite.places.into() ) ,
+					(
+						"groups" ,
+						Json::List( invite.groups.iter().map( |id| ( *id ).into() ).collect() ) ,
+					) ,
 					( "count" , ( invite.joined.len() as u64 ).into() ) ,
 					( "joined" , Json::List( joined ) ) ,
 				] ) );
@@ -387,6 +405,40 @@ impl People {
 				found.push( invite.name.or( maker ).unwrap_or_default() );
 			}
 			Ok( found )
+		} )
+	}
+
+	/// Who came to an instance with an invite and is not in a group of it yet: the group, and them.
+	pub( crate ) fn coming_to( &self , instance: Uuid ) -> Result<BTreeMap<Uuid , BTreeSet<Uuid>>> {
+		self.database.view( |tx| {
+			let mut found = BTreeMap::<_ , BTreeSet<_>>::new();
+			for ( _ , invite ) in tx.all::<Invite>( INVITES )? {
+				for ( account , group ) in
+					invite.coming.iter().filter( |_| invite.instance == instance )
+				{
+					found.entry( *group ).or_default().insert( *account );
+				}
+			}
+			Ok( found )
+		} )
+	}
+
+	/// Notes who is in a group now, so that nobody is put there again who is taken off later.
+	pub( crate ) fn came_to( &self , group: Uuid , members: &BTreeSet<Uuid> ) -> Result<()> {
+		let is_there = |( account , to ): &( Uuid , Uuid )| *to == group && members.contains( account );
+		let all = self.database.view( |tx| tx.all::<Invite>( INVITES ) )?;
+		if !all.iter().any( |( _ , invite )| invite.coming.iter().any( is_there ) ) {
+			return Ok( () );
+		}
+		self.database.update( |tx| {
+			for ( place , mut invite ) in tx.all::<Invite>( INVITES )? {
+				let before = invite.coming.len();
+				invite.coming.retain( |one| !is_there( one ) );
+				if invite.coming.len() < before {
+					tx.put( INVITES , &place , &invite )?;
+				}
+			}
+			Ok( () )
 		} )
 	}
 

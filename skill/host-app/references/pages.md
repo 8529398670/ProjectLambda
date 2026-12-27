@@ -93,6 +93,27 @@ The groups come sorted, the smallest first, and `left_out` counts the docs witho
 
 The conditions are `is`, `is_not`, `over`, `under`, `at_least`, `at_most`, `contains`, `starts_with`, `in` and `is_missing`, with `and` and `or` around them. Everything can be left out. Search does not care about case or accents. For end-to-end docs the browser does all of it itself, so it works the same and needs no index.
 
+## Other people
+
+A new doc is its maker's alone, unless the collection says something else. `new_docs` in the file of the collection takes `seen_by: group` or `everyone` with `others_can: read`, `add` or `change`, and `can_add` says who can add docs there.
+
+```js
+await host.share( "cards" , id );                                                // the host's screen: who has it, add, take off, give away
+const board = await host.groups.create( "Kitchen" , [ { account , can: "change" } ] );
+await host.docs.create( "cards" , { title: "Milk" } , { group: board.id } );      // others_can: "read" lets the group do less
+const { owner , can , manages , members } = await host.docs.access( "cards" , id );
+await host.docs.share( "cards" , id , [ { account , can: "read" , until: "2027-01-31T00:00:00Z" } , { group: board.id , can: "add" } ] );
+const found = await host.people.find( "an" );                                    // { kind: "person" or "group" , id , name }
+```
+
+- **`host.share` is usually all it takes**, or `<host-share>`, a button with the same screen behind it. `host.groups.open()` is the screen for groups.
+- **Something with many docs that people share**, such as a board, is a group: make one, save each doc with it, and a new member has them all with one change.
+- **What each may do** is `read`, `add` (only put items at the end of lists, with `addToList`) or `change`, which includes deleting. What is not allowed fails with `read_only` or `add_only`. Hide such buttons by the `can` of `docs.access`. `host.me.role` is `viewer` for somebody who never changes anything.
+- **The host asks the person first** when the app shares with a person or group for the first time, lets somebody manage who has it, or changes a group that the app did not make, and each time that it gives a doc away. A no fails with `not_allowed`, so leave everything as it was.
+- **Keep the `id` of a group**, not its name. A name works only for a group that an admin or the person themself named, and only if no other such group has it.
+- **More of it**: `unshare`, `leave` and `give( "cards" , id , account , { keep: true } )` in `host.docs`, and `list`, `members`, `change`, `leave`, `rename` and `delete` in `host.groups`. A group or doc always keeps somebody who manages it, and `last_manager` says that this would be the last one.
+- **A doc that is gone** can be one that is not shared any more. Take `not_found` as that and go back to the list.
+
 ## Files
 
 ```js
@@ -174,6 +195,8 @@ Elements from `pieces.js` that work with the keyboard, by touch and with a scree
 | `<host-field>` | A `<label>`, one input, select, textarea or `<host-date>`, and a `<div data-help>` if wanted. No `for` and no IDs | `field.error = "…"`, and `""` when it is right |
 | `<host-date kind="datetime">` | `kind` is `date`, `time` or `datetime` | `value` as in RFC 3339, or null, and the usual `change` |
 | `<host-file collection="videos" doc="…" multiple accept="image/*">` | Nothing in it | `done` with what the host knows of the file. `place.send = async ( file , { onProgress , signal } ) => …` does something else with it |
+| `<host-people label="Who">` | Nothing in it. `only="people"` leaves out groups | `value` is a list of `{ kind , id , name }`, and `change` says that it is another one. With `picker.find = async ( text ) => …` it looks elsewhere |
+| `<host-share collection="cards" doc="…">` | Nothing in it | A button with the first letters of who has the doc. It opens the host's screen of that by itself |
 | `<host-message>` | Empty, once in the page | `message.show( text , { button , run } )`. It goes away after 8 seconds |
 | `<host-state>` | What is there as usual, and an element with `data-state="empty"` for when there is nothing | `state` is `"loading"`, `"empty"`, `"error"` or `""`. `fail( error )` shows an error, and Try again sends `retry` |
 

@@ -9,7 +9,7 @@ use jiff::Timestamp;
 
 use super::feed::{ Lost , lose };
 use super::store::{
-	Head , Reaches , SealedSecret , Version , find , newest , opens , pair , version_place ,
+	EVERYONE , Head , Reaches , SealedSecret , Version , find , newest , opens , pair , version_place ,
 };
 use super::text::{ Kind , List , Who , Wrong };
 use crate::encryption::{ Statement , Uuid };
@@ -21,7 +21,7 @@ use crate::store::{
 };
 use crate::wire::{ Failure , Input };
 
-/// The only record of `LIST_NUMBERS`: how often somebody came to a list.
+/// Where `LIST_NUMBERS` has how often somebody came to a list.
 const JOINED: &[ u8 ] = b"joined";
 
 /// A new version, as a browser sends it.
@@ -38,6 +38,20 @@ pub( crate ) struct Change {
 	name: Option<String> ,
 }
 
+/// Who asks for a new version.
+pub( crate ) struct Signer {
+	pub account: Uuid ,
+	/// The newest ones.
+	pub keys: Option<AccountKeys> ,
+	pub is_owner: bool ,
+	/// Whether they manage people here, and with it the group of everybody.
+	pub is_admin: bool ,
+	/// Whether they can only take themselves off.
+	pub is_viewer: bool ,
+	/// The UUID that the group of everybody has.
+	pub everyone: Uuid ,
+}
+
 impl From<Wrong> for Failure {
 	fn from( wrong: Wrong ) -> Self {
 		match wrong {
@@ -51,9 +65,32 @@ impl From<Wrong> for Failure {
 
 /// What is known of the account of a member: none if it is not in this instance, and the number of
 /// its newest key if it has one.
-type Known = HashMap<Uuid , Option<u64>>;
+pub( super ) type Known = HashMap<Uuid , Option<u64>>;
 
 impl Change {
+	/// The UUID of the group that it is about, if it is one, and who is in it then.
+	pub fn group( &self ) -> Option<( Uuid , BTreeSet<Uuid> )> {
+		( self.list.kind == Kind::Group ).then( || ( self.list.id , self.list.accounts().collect() ) )
+	}
+
+	/// What it takes on the disk.
+	pub fn size( &self ) -> u64 {
+		let keys: usize = self.keys.values().map( |one| one.key.len() ).sum();
+		( self.text.len() + keys + self.older.as_ref().map_or( 0 , String::len ) ) as u64
+	}
+
+	/// Whether there has to be room for it. Taking somebody off always works, and so does the new
+	/// secret after that. Neither can go on without an end, as both add nobody.
+	pub fn needs_room( &self , tx: &Tx ) -> Result<bool> {
+		let old = find( tx , self.list.id )?;
+		Ok( old.is_none_or( |( head , old )| {
+			let adds = self.list.members.iter().any( |member| !old.members.contains( member ) );
+			let is_fewer = self.list.members.len() < old.members.len();
+			let is_due = head.due.is_some() && self.list.secret != old.secret;
+			adds || !is_fewer && !is_due
+		} ) )
+	}
+
 	pub fn read( input: &Input ) -> Result<Self , Failure> {
 		let text = input.text( "text" )?.to_owned();
 		let list = List::read( &text )?;
@@ -89,23 +126,11 @@ impl Change {
 		Ok( Self { list , text , signature , key_number , keys , older , name } )
 	}
 
-	/// The accounts on it, for whoever has to look them up.
-	pub fn accounts( &self ) -> Vec<Uuid> {
-		self.list.accounts().collect()
-	}
-
-	/// Saves it, if everything about it holds. `signer` is the account that asks, with its newest
-	/// keys.
-	pub fn save(
-		self ,
-		tx: &WriteTx ,
-		signer: Uuid ,
-		signer_keys: Option<&AccountKeys> ,
-		known: &Known ,
-		now: Timestamp ,
-	) -> Result<Json> {
-		let Self { list , text , signature , key_number , keys , older , name } = self;
-		let signer_keys = signer_keys.ok_or_else( Failure::bad_signature )?;
+	/// Saves it, if everything about it holds. `known` has the accounts on it.
+	pub fn save( self , tx: &WriteTx , from: &Signer , known: &Known , now: Timestamp ) -> Result<Json> {
+		let Self { list , text , signature , key_number , mut keys , older , name } = self;
+		let signer = from.account;
+		let signer_keys = from.keys.as_ref().ok_or_else( Failure::bad_signature )?;
 		if signer_keys.number != key_number {
 			return Err( Failure::other_account_key( signer_keys.number ).into() );
 		}
@@ -115,16 +140,32 @@ impl Change {
 			.map_err( |_| Failure::bad_signature() )?;
 		let before = newest( tx , list.id )?;
 		let old = before.as_ref().map( |( _ , old , version )| ( old , version.text.as_str() ) );
-		list.follows( old , signer ).map_err( Failure::from )?;
+		list.follows( old , signer , from.is_owner ).map_err( Failure::from )?;
 		let old = old.map( |( old , _ )| old );
+		let is_leaving = old.is_some_and( |old| list.is_leaving( old , signer ) );
+		let is_everyone = list.id == from.everyone;
+		if from.is_viewer && !is_leaving {
+			return Err( Failure::read_only().into() );
+		}
+		if is_everyone && ( list.kind != Kind::Group || !from.is_admin ) {
+			return Err( Failure::not_allowed( "Only an admin changes that group." ).into() );
+		}
+		if before.as_ref().is_some_and( |( head , .. )| head.is_hosts || head.gone.is_some() ) {
+			return Err( Failure::bad_list( "Nobody can change this list." ).into() );
+		}
+		// The owner gives a list to somebody only when all who managed it are gone.
+		if let Some( old ) = old.filter( |old| !old.is_managed_by( signer ) && !is_leaving )
+			&& old.accounts().any( |id| old.is_managed_by( id ) && known.contains_key( &id ) )
+		{
+			return Err( Failure::from( Wrong::NotAllowed ).into() );
+		}
 		let is_new_secret = old.is_none_or( |old| old.secret != list.secret );
 
 		let was_on = |who: Who| {
 			old.is_some_and( |old| old.members.iter().any( |one| one.who() == Some( who ) ) )
 		};
-		for who in list.members.iter().filter_map( super::text::Member::who ) {
-			let has_key = keys.get( &who.id() );
-			let needs_key = is_new_secret || !was_on( who );
+		for member in &list.members {
+			let Some( who ) = member.who() else { continue };
 			let newest_key = match who {
 				Who::Account( id ) => {
 					let found = known.get( &id ).copied();
@@ -139,15 +180,23 @@ impl Change {
 				Who::Group( id ) => {
 					let group = find( tx , id )?.filter( |( _ , group )| group.kind == Kind::Group );
 					let missing = || Failure::bad_list( "A group on the list is not there." );
-					let ( _ , group ) = group.ok_or_else( missing )?;
+					let ( head , group ) = group.ok_or_else( missing )?;
 					// Nobody learns of a group that they are not in.
-					if !was_on( who ) && !group.has( signer ) {
+					let is_near =
+						head.gone.is_none() && ( group.has( signer ) || id == from.everyone );
+					if !was_on( who ) && !is_near {
 						return Err( missing().into() );
 					}
 					Some( group.secret.number )
 				}
 			};
-			match has_key {
+			// Whoever's time is over gets nothing of what comes after.
+			if member.is_over( now ) {
+				keys.remove( &who.id() );
+				continue;
+			}
+			let needs_key = is_new_secret || !was_on( who );
+			match keys.get( &who.id() ) {
 				Some( key ) if Some( key.number ) != newest_key => {
 					return Err( Failure::other_member_key( who.id() ).into() );
 				}
@@ -181,13 +230,22 @@ impl Change {
 		tx.put( LISTS , &version_place( list.id , list.number ) , &version )?;
 		let was_due = before.as_ref().and_then( |( head , .. )| head.due ).filter( |_| !is_new_secret );
 		let is_due = old.is_some_and( |old| list.needs_new_secret( old ) );
+		let was_admins = before.as_ref().is_some_and( |( head , .. )| head.is_admins );
+		let was_named_by = before.as_ref().and_then( |( head , .. )| head.named_by );
 		let head = Head {
 			number: list.number ,
+			is_admins: if name.is_some() { from.is_admin } else { was_admins } ,
+			named_by: if name.is_some() { Some( signer ) } else { was_named_by } ,
 			name: name.or_else( || before.as_ref().and_then( |( head , .. )| head.name.clone() ) ) ,
 			due: was_due.or_else( || is_due.then_some( now ) ) ,
 			next_end: list.next_end( now ) ,
+			is_hosts: false ,
+			gone: None ,
 		};
 		tx.put( LIST_HEADS , list.id.as_bytes() , &head )?;
+		if is_everyone {
+			tx.put( LIST_NUMBERS , EVERYONE , &list.id )?;
+		}
 
 		let gone = old.into_iter().flat_map( |old| old.members.iter() );
 		let gone = gone.filter_map( super::text::Member::who ).filter( |who| !list.is_on( *who ) );
@@ -198,7 +256,7 @@ impl Change {
 			}
 		}
 		for group in list.groups() {
-			tx.put( LISTS_OF , &pair( group , list.id ) , &Reaches { at: 0 , opens: true } )?;
+			put_group( tx , group , list.id )?;
 		}
 		follow( tx , &list , old , now )?;
 		if list.kind == Kind::Group && is_new_secret && old.is_some() {
@@ -211,8 +269,13 @@ impl Change {
 	}
 }
 
+/// Notes that a group is on a list.
+pub( super ) fn put_group( tx: &WriteTx , group: Uuid , list: Uuid ) -> Result<()> {
+	tx.put( LISTS_OF , &pair( group , list ) , &Reaches { at: 0 , opens: true } )
+}
+
 /// The lists that a group is on.
-fn lists_with( tx: &Tx , group: Uuid ) -> Result<Vec<Uuid>> {
+pub( super ) fn lists_with( tx: &Tx , group: Uuid ) -> Result<Vec<Uuid>> {
 	let places = tx.places( LISTS_OF , group.as_bytes() , None , usize::MAX )?;
 	places.iter().map( |place| Ok( Uuid::from_slice( &place[ 16.. ] )? ) ).collect()
 }
@@ -225,7 +288,7 @@ fn mark_due( tx: &WriteTx , id: Uuid , now: Timestamp ) -> Result<()> {
 }
 
 /// Puts down who gets to a list and to those that it is on, after somebody came or went.
-fn follow( tx: &WriteTx , list: &List , old: Option<&List> , now: Timestamp ) -> Result<()> {
+pub( super ) fn follow( tx: &WriteTx , list: &List , old: Option<&List> , now: Timestamp ) -> Result<()> {
 	let accounts_of = |list: &List| -> Result<BTreeSet<Uuid>> {
 		let mut found: BTreeSet<_> = list.accounts().collect();
 		for group in list.groups() {

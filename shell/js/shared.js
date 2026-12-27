@@ -79,9 +79,13 @@ class SharedLists {
 	async check( ask , id , { text , signature , by , key_number } , before ) {
 		try {
 			const list = ListText.read( text );
-			ListText.follows( list , before , by );
+			// Nobody signs one that the host makes for docs that it can read. Nothing that is sealed
+			// counts under it.
+			if ( signature === "" && !before && list.id === id && list.number === 1 ) return { list , text , hash: Crypt.hashText( text ) , by , isHosts: true };
+			if ( before?.isHosts ) throw new CannotOpen();
 			const signer = await Trust.signerOf( this.account , ask , by , key_number );
 			if ( list.id !== id || !signer || !await Crypt.check( signer , "list.text" , [ text ] , Crypt.fromBase64( signature ) ) ) throw new CannotOpen();
+			ListText.follows( list , before , by , Trust.isOwner( this.account , by ) );
 			return { list , text , hash: Crypt.hashText( text ) , by };
 		} catch ( error ) {
 			if ( error instanceof HostError ) throw error;
@@ -91,11 +95,13 @@ class SharedLists {
 	}
 
 	// save makes the next version of a list, or a new one with that ID. `change` gives the members
-	// from those that it has. There is a new secret if somebody is gone, or if one is due.
-	async save( ask , { id , kind , name } , change ) {
+	// from those that it has. There is a new secret if somebody is gone, or if one is due. `also`
+	// are those who are on it and did not get the secret yet. `isOpen` is for docs that the host can
+	// read, where nobody has to be checked.
+	async save( ask , { id , kind , name } , change , { also = [] , isOpen = false } = {} ) {
 		for ( let left = SharedLists.TRIES; ; left-- ) {
 			const before = this.lists.get( id )?.versions.at( -1 );
-			const input = await this.write( ask , { id , kind , name } , before , change( before?.list.members ?? [] ) );
+			const input = await this.write( ask , { id , kind , ...!before && { name } } , before , change( before?.list.members ?? [] ) , also , isOpen );
 			try {
 				await ask( "lists.save" , input );
 				await this.load( ask , [ { id } ] , true );
@@ -105,13 +111,16 @@ class SharedLists {
 				// Another device has newer keys, or somebody changed the list first.
 				this.keys = await Keys.of( this.account , true );
 				if ( error.details.member ) Trust.accounts.delete( `${this.account} ${error.details.member}` );
-				const groups = this.newest( id )?.members ?? [];
-				await this.load( ask , [ { id } , ...groups.filter( ( { group } ) => group ).map( ( { group } ) => ( { id: group } ) ) ] , true );
+				// A group that is only now put on the list can have a newer secret too.
+				const groups = [ ...this.newest( id )?.members ?? [] , ...change( before?.list.members ?? [] ) ].filter( ( { group } ) => group ).map( ( { group } ) => group );
+				await this.load( ask , [ ...new Set( [ id , ...groups ] ) ].map( ( id ) => ( { id } ) ) , true );
+				// There is one that this account does not get to.
+				if ( !before && !error.details.member && !error.details.key_number && !this.lists.has( id ) ) throw error;
 			}
 		}
 	}
 
-	async write( ask , { id , kind , name } , before , members ) {
+	async write( ask , { id , kind , name } , before , members , also , isOpen ) {
 		const { newest: key_number , all } = this.keys;
 		const old = before?.list;
 		const list = { id , kind: old?.kind ?? kind , number: ( old?.number ?? 0 ) + 1 , previous: before?.hash ?? null , secret: old?.secret , members };
@@ -124,22 +133,40 @@ class SharedLists {
 			list.secret = { number: ( old?.secret.number ?? 0 ) + 1 , check: Crypt.base64( Crypt.subkey( secret , "list.check" ) ) , box: Crypt.base64( publicKey ) };
 		} else if ( manages ) secret = this.secret( id , old.secret.number );
 		const text = JSON.stringify( list );
-		ListText.follows( ListText.read( text ) , before , this.account );
-		const added = members.filter( ( member ) => isNew || !ListText.member( old , ListText.whoOf( member ) ) );
-		const input = { text , key_number , keys: await this.sealFor( ask , list , secret , added ) , ...name && { name } };
+		try {
+			const { person } = await Trust.root( this.account );
+			ListText.follows( ListText.read( text ) , before , this.account , person === null );
+		} catch ( error ) {
+			if ( !( error instanceof WrongList ) ) throw error;
+			const said = { no_manager: "Somebody has to manage it." , not_allowed: "Only somebody who manages it can change it." }[ error.code ] ?? error.message;
+			throw new HostError( error.code === "not_allowed" ? 403 : 400 , { code: error.code === "not_allowed" ? "not_allowed" : "bad_list" , message: said , source: "host" } );
+		}
+		const now = Date.now();
+		// Whoever's time is over gets nothing of what comes after, until they have more time.
+		const isIn = ( member ) => {
+			const known = ListText.member( old , ListText.whoOf( member ) );
+			return Boolean( known ) && !ListText.isOver( known , now );
+		};
+		const added = members.filter( ( member ) => !ListText.isOver( member , now ) && ( isNew || also.includes( member.account ?? member.group ) || !isIn( member ) ) );
+		const input = { text , key_number , keys: await this.sealFor( ask , list , secret , added , isOpen ) , ...name && { name } };
 		if ( isNew && old ) input.older = Crypt.base64( Crypt.seal( secret , "list.older" , [ id , old.secret.number ] , this.secret( id , old.secret.number ) ) );
 		input.signature = Crypt.base64( await Crypt.sign( all.get( key_number ).signer , "list.text" , [ text ] ) );
 		return input;
 	}
 
-	// sealFor seals a secret for members. Whoever has no keys yet waits for it.
-	async sealFor( ask , { id , secret: { number: secret } } , value , members ) {
-		const known = await Trust.of( this.account , ask , members.filter( ( { account } ) => account ).map( ( { account } ) => account ) );
+	// sealFor seals a secret for members. Whoever has no keys yet waits for it. It does not seal for
+	// somebody whom nobody has checked, nor for a group with a secret by somebody like that.
+	async sealFor( ask , { id , secret: { number: secret } } , value , members , isOpen ) {
+		for ( const { group } of members ) if ( group && !this.newest( group ) ) throw this.bad( group );
+		const known = await Trust.of( this.account , ask , members.map( ( { account , group } ) => account ?? this.secretBy( group ) ) );
+		const unchecked = [ ...known ].filter( ( [ , { state } ] ) => state === "new" ).map( ( [ id ] ) => id );
+		if ( unchecked.length > 0 && !isOpen ) throw new HostError( 403 , { code: "unchecked" , message: "Nobody has checked yet who somebody on the list is." , source: "browser" , details: { accounts: unchecked } } );
 		const keys = [];
 		for ( const { account , group } of members ) {
 			const found = account ? known.get( account ) : this.newest( group );
 			if ( found?.state === "changed" ) throw Trust.changed( account );
-			if ( !found ) throw this.bad( group );
+			// Nobody signed one that the host made, so its key can be the host's.
+			if ( !found || group && this.isHosts( group ) ) throw this.bad( group );
 			const { number , box } = account ? { number: found.newest , box: found.keys.get( found.newest )?.box } : found.secret;
 			if ( !box ) continue;
 			const member = account ?? group;
@@ -152,7 +179,7 @@ class SharedLists {
 	// open it.
 	secret( id , number ) {
 		const { versions , secrets , said } = this.lists.get( id ) ?? {};
-		if ( !versions ) throw new CannotOpen();
+		if ( !versions || versions[ 0 ].isHosts ) throw new CannotOpen();
 		const newest = versions.at( -1 ).list.secret.number;
 		if ( !( number >= 1 && number <= newest ) ) throw new CannotOpen();
 		if ( !secrets.has( newest ) ) secrets.set( newest , this.prove( id , newest , this.openNewest( id , said.keys , newest ) ) );
@@ -203,12 +230,25 @@ class SharedLists {
 		return list && ListText.rights( list , account , now , ( group ) => this.newest( group ) );
 	}
 
+	// isHosts says whether the host made a list, for docs that it can read.
+	isHosts( id ) {
+		return this.lists.get( id )?.versions[ 0 ].isHosts === true;
+	}
+
+	// secretBy gives who made the secret that a list has now. They know it for as long as it is the
+	// same, also when they are not on the list any more.
+	secretBy( id ) {
+		const { versions } = this.lists.get( id );
+		const { number } = versions.at( -1 ).list.secret;
+		return versions.find( ( { list } ) => list.secret.number === number ).by;
+	}
+
 	// had gives the most that an account could do in one version of a list. An end date says
 	// nothing here, because nobody signs when something was written. Which version a group had then
 	// is not signed either, so every one of them counts.
 	had( id , number , account ) {
-		const list = this.lists.get( id )?.versions[ number - 1 ]?.list;
-		if ( !list ) return null;
+		const { list , isHosts } = this.lists.get( id )?.versions[ number - 1 ] ?? {};
+		if ( !list || isHosts ) return null;
 		let most = null;
 		const groups = list.members.filter( ( { group } ) => group ).map( ( { group } ) => this.lists.get( group )?.versions ?? [] );
 		const longest = Math.max( 1 , ...groups.map( ( { length } ) => length ) );

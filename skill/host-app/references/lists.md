@@ -8,6 +8,7 @@ A page uses the functions of `host`, or `host.send( verb , input )` for a verb t
 
 | Verb | Page | Lambda |
 | --- | --- | --- |
+| `docs.access` | Yes | |
 | `docs.add_to_list` | Yes | Yes |
 | `docs.add_to_number` | Yes | Yes |
 | `docs.batch` | Yes | Yes |
@@ -15,7 +16,9 @@ A page uses the functions of `host`, or `host.send( verb , input )` for a verb t
 | `docs.create` | Yes | Yes |
 | `docs.delete` | Yes | Yes |
 | `docs.get` | Yes | Yes |
+| `docs.give` | Yes | |
 | `docs.go_back` | Yes | |
+| `docs.leave` | Yes | |
 | `docs.list` | Yes | Yes |
 | `docs.purge` | Yes | Yes |
 | `docs.query` | Yes | Yes |
@@ -24,6 +27,7 @@ A page uses the functions of `host`, or `host.send( verb , input )` for a verb t
 | `docs.replace` | Yes | Yes |
 | `docs.restore` | Yes | Yes |
 | `docs.set` | Yes | Yes |
+| `docs.share` | Yes | |
 | `docs.trash` | Yes | Yes |
 | `files.delete` | Yes | Yes |
 | `files.details` | | Yes |
@@ -36,6 +40,13 @@ A page uses the functions of `host`, or `host.send( verb , input )` for a verb t
 | `files.restore` | Yes | Yes |
 | `files.start` | | Yes |
 | `files.trash` | Yes | Yes |
+| `groups.change` | Yes | |
+| `groups.create` | Yes | |
+| `groups.delete` | Yes | |
+| `groups.leave` | Yes | |
+| `groups.list` | Yes | |
+| `groups.members` | Yes | |
+| `groups.rename` | Yes | |
 | `host.describe` | Yes | Yes |
 | `lambdas.call` | Yes | Yes |
 | `lambdas.cancel` | Yes | Yes |
@@ -56,14 +67,17 @@ A page uses the functions of `host`, or `host.send( verb , input )` for a verb t
 | `page.bar` | Yes | |
 | `page.forward` | Yes | |
 | `page.go` | Yes | |
+| `page.groups` | Yes | |
 | `page.history` | Yes | |
 | `page.listen` | Yes | |
 | `page.redo` | Yes | |
 | `page.save_file` | Yes | |
 | `page.say` | Yes | |
+| `page.share` | Yes | |
 | `page.shortcuts` | Yes | |
 | `page.step` | Yes | |
 | `page.undo` | Yes | |
+| `people.find` | Yes | Yes |
 | `people.me` | Yes | Yes |
 | `run.cancelled` | | Yes |
 | `run.outside` | | Yes |
@@ -104,6 +118,7 @@ A lambda can give codes of its own besides these. `offline` means that there was
 | `lock_lost` | 409 | Another call can have taken the lock since. |
 | `lock_taken` | 409 | Another call has the lock. |
 | `mode_not_allowed` | 403 | The owner did not allow the host to read this collection. |
+| `needs_group` | 400 |  |
 | `needs_index` | 400 | The collection is too large to look through without an index of …. |
 | `no_file` | 404 | There is no such file. |
 | `no_job` | 404 | There is no such job. |

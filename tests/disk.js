@@ -33,6 +33,13 @@ async function use( host , marker ) {
 	const { error } = await host.client.answer( page , { verb: "docs.set" , input: { collection: "cards" , id , fields: { old: `${marker} 27` } } , label: `${marker} 28` } );
 	if ( error ) throw new Error( `the change was not saved: ${error.message}` );
 	await doc( "docs.remove" , { id , fields: [ "old" ] } );
+	// One that a group has, and one that is shared on its own.
+	const { Sharing } = host.client;
+	const group = await Sharing.makeGroup( page , { name: `Group of ${id}` , members: [] } );
+	await doc( "docs.create" , { id: `${id}-shared` , data: { title: `${marker} 29` } , group: group.id , others_can: "add" } );
+	await doc( "docs.set" , { id: `${id}-shared` , fields: { note: `${marker} 30` } } );
+	const cards = host.client.Docs.collection( page , { collection: "cards" } , true );
+	await Sharing.share( page , cards , id , { with: [ { group: group.id , can: "change" } ] } , {} );
 	await doc( "docs.create" , { id: `${id}-gone` , data: { title: `${marker} 4` } } );
 	await doc( "docs.delete" , { id: `${id}-gone` } );
 	const { items } = await doc( "docs.query" , { where: { field: "note" , op: "is" , value: `${marker} 3` } , search: { text: marker , fields: [ "title" ] } } );

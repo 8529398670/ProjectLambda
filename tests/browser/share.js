@@ -1,0 +1,220 @@
+// The tests of sharing, for docs of both modes.
+import { another , expect , frameOf , fromMenu , invite , isOpen , join , test } from "./fixtures.js";
+
+const me = ( page ) => page.evaluate( () => Page.current.me.id );
+
+export async function openApp( page , host ) {
+	await page.goto( `${host.address}/test` );
+	return frameOf( page );
+}
+
+// run calls the library in a page and gives what came out of it, or the code of the error.
+export const run = ( frame , work , ...values ) => frame.evaluate( ( [ work , values ] ) => new Function( "values" , `return ( ${work} )( ...values )` )( values ).then( ( result ) => result ?? null , ( error ) => error.code ?? String( error ) ) , [ work.toString() , values ] );
+
+export const make = ( frame , id , options = {} ) => run( frame , ( id , options ) => host.docs.create( "cards" , { title: id , lines: [] } , { id , ...options } ).then( () => "" ) , id , options );
+const set = ( frame , id , title ) => run( frame , ( id , title ) => host.docs.set( "cards" , id , { title } ).then( () => "" ) , id , title );
+export const read = ( frame , id ) => run( frame , ( id ) => host.docs.get( "cards" , id ).then( ( { data } ) => data.title ) , id );
+export const listed = ( frame ) => run( frame , () => host.docs.list( "cards" ).then( ( docs ) => docs.map( ( { id } ) => id ).sort() ) );
+export const share = ( frame , id , members ) => run( frame , ( id , members ) => host.docs.share( "cards" , id , members ).then( ( { members } ) => members.map( ( { name , can } ) => `${name} ${can}` ).sort() ) , id , members );
+
+// answering says yes or no to the next question of the shell.
+export async function answering( page , button , work ) {
+	const done = work();
+	await page.locator( `#ask-${button}` ).click();
+	return done;
+}
+
+// settle gives a collection other settings.
+export const settle = ( owner , name , more ) => owner.evaluate( async ( [ name , more ] ) => {
+	const { items } = await Transport.send( "collections.all" );
+	const { id , instance , text } = items.find( ( one ) => one.name === name );
+	await Transport.send( "collections.save" , { id , instance: instance.id , base: text , text: `name: ${name}\n${more}\n` } );
+} , [ name , more ] );
+
+const usual = ( isReadable ) => `new_docs: {encryption: ${isReadable ? "host-readable" : "end-to-end"}}`;
+
+// together runs with the owner and somebody else, both in the app.
+export async function together( { owner , browser , host , isReadable = false } , name , work ) {
+	// Another test can have left other settings.
+	await settle( owner , "cards" , usual( isReadable ) );
+	const link = await invite( owner , host );
+	await another( browser , async ( page ) => {
+		await join( page , link , name );
+		await isOpen( page );
+		await owner.evaluate( () => Letting.vouch() );
+		const [ mine , theirs ] = [ await openApp( owner , host ) , await openApp( page , host ) ];
+		// Everybody says for themself whether the host can read what they save.
+		if ( isReadable ) await answering( page , "yes" , () => page.evaluate( () => Docs.allow( Page.current , Docs.collection( Page.current , { collection: "cards" } ) ) ) );
+		await work( { page , mine , theirs , sam: await me( owner ) , other: await me( page ) } );
+	} );
+}
+
+export function shareTests( isReadable ) {
+	test( "an app shares a doc, and the person is asked once" , async ( { owner , browser , host } ) => {
+		await together( { owner , browser , host , isReadable } , "Alex" , async ( { page , mine , theirs , sam , other } ) => {
+			expect( await make( mine , "plan" ) ).toBe( "" );
+			expect( await make( mine , "own" ) ).toBe( "" );
+			expect( await listed( theirs ) ).toEqual( [] );
+			const reading = [ { account: other , can: "read" } ];
+			expect( await answering( owner , "no" , () => share( mine , "plan" , reading ) ) ).toBe( "not_allowed" );
+			expect( await listed( theirs ) ).toEqual( [] );
+			expect( await answering( owner , "yes" , () => share( mine , "plan" , reading ) ) ).toEqual( [ "Alex read" , "Sam change" ] );
+			expect( await listed( theirs ) ).toEqual( [ "plan" ] );
+			expect( await set( theirs , "plan" , "No" ) ).toBe( "read_only" );
+			expect( await run( theirs , () => host.docs.get( "cards" , "plan" ).then( ( { can , owner } ) => [ can , owner ] ) ) ).toEqual( [ "read" , sam ] );
+			expect( await share( theirs , "plan" , [ { account: other , can: "change" } ] ) ).toBe( "not_allowed" );
+
+			expect( await share( mine , "plan" , [ { account: other , can: "add" } ] ) ).toEqual( [ "Alex add" , "Sam change" ] );
+			expect( await set( theirs , "plan" , "No" ) ).toBe( "add_only" );
+			expect( await run( theirs , () => host.docs.addToList( "cards" , "plan" , "lines" , [ "one" ] ).then( () => "" ) ) ).toBe( "" );
+			await share( mine , "plan" , [ { account: other , can: "change" } ] );
+			expect( await set( theirs , "plan" , "Theirs" ) ).toBe( "" );
+			expect( await read( mine , "plan" ) ).toBe( "Theirs" );
+
+			// Another one needs no question any more, and a new doc can be shared at once.
+			expect( await make( mine , "new" , { share: [ { account: other , can: "change" } ] } ) ).toBe( "" );
+			expect( await listed( theirs ) ).toEqual( [ "new" , "plan" ] );
+			await theirs.evaluate( () => host.files.put( "cards" , "new" , new File( [ "both" ] , "a.txt" , { type: "text/plain" } ) ) );
+			expect( await mine.evaluate( async () => ( await host.files.get( ( await host.files.list( "cards" , "new" ) )[ 0 ].id ) ).blob.text() ) ).toBe( "both" );
+
+			expect( await run( theirs , () => host.docs.leave( "cards" , "new" ) ) ).toBeNull();
+			expect( await listed( theirs ) ).toEqual( [ "plan" ] );
+			expect( await run( mine , () => host.docs.leave( "cards" , "plan" ) ) ).toBe( "bad_list" );
+			// Giving something away is asked each time.
+			const give = () => run( mine , ( account ) => host.docs.give( "cards" , "plan" , account ) , other );
+			expect( await answering( owner , "no" , give ) ).toBe( "not_allowed" );
+			expect( await answering( owner , "yes" , give ) ).toBeNull();
+			expect( await listed( mine ) ).toEqual( [ "new" , "own" ] );
+			expect( await run( theirs , () => host.docs.access( "cards" , "plan" ).then( ( { owner , manages , members } ) => [ owner.name , manages , members.length ] ) ) ).toEqual( [ "Alex" , true , 1 ] );
+			expect( await set( theirs , "plan" , "Mine now" ) ).toBe( "" );
+			// It is still so in a tab that knows nothing.
+			expect( await read( await openApp( page , host ) , "plan" ) ).toBe( "Mine now" );
+			expect( await read( await openApp( owner , host ) , "plan" ) ).toBe( "not_found" );
+		} );
+	} );
+
+	test( "whoever is taken off has nothing of what comes after" , async ( { owner , browser , host } ) => {
+		await together( { owner , browser , host , isReadable } , "Robin" , async ( { page , mine , theirs , other } ) => {
+			await make( mine , "off" );
+			await answering( owner , "yes" , () => share( mine , "off" , [ { account: other , can: "change" } ] ) );
+			expect( await read( theirs , "off" ) ).toBe( "off" );
+			expect( await run( mine , ( account ) => host.docs.unshare( "cards" , "off" , { account } ).then( ( { members } ) => members.length ) , other ) ).toBe( 1 );
+			await set( mine , "off" , "secret" );
+			expect( await read( theirs , "off" ) ).toBe( "not_found" );
+			const again = await openApp( page , host );
+			expect( await listed( again ) ).toEqual( [] );
+			expect( await read( again , "off" ) ).toBe( "not_found" );
+		} );
+	} );
+
+	test( "a group has whatever is put into it" , async ( { owner , browser , host } ) => {
+		await together( { owner , browser , host , isReadable } , "Kim" , async ( { page , mine , theirs , sam , other } ) => {
+			const group = await run( mine , () => host.groups.create( "Family" ) );
+			expect( group.name ).toBe( "Family" );
+			expect( await make( mine , "shopping" , { group: "Family" } ) ).toBe( "" );
+			expect( await make( mine , "log" , { group: group.id , others_can: "add" } ) ).toBe( "" );
+			expect( await make( mine , "rules" , { group: "Family" , others_can: "read" } ) ).toBe( "" );
+			expect( await make( mine , "none" , { group: "Nobody" } ) ).toBe( "needs_group" );
+			expect( await listed( theirs ) ).toEqual( [] );
+			const added = await answering( owner , "yes" , () => run( mine , ( id , account ) => host.groups.change( id , { account , can: "change" } ).then( ( all ) => all.map( ( { name } ) => name ).sort() ) , group.id , other ) );
+			expect( added ).toEqual( [ "Kim" , "Sam" ] );
+			expect( await listed( theirs ) ).toEqual( [ "log" , "rules" , "shopping" ] );
+			expect( await set( theirs , "shopping" , "Milk" ) ).toBe( "" );
+			expect( await set( theirs , "log" , "No" ) ).toBe( "add_only" );
+			expect( await set( theirs , "rules" , "No" ) ).toBe( "read_only" );
+			// Whoever did not make the group with the app is asked before anything goes there.
+			expect( await answering( page , "no" , () => make( theirs , "from-kim" , { group: "Family" } ) ) ).toBe( "not_allowed" );
+			expect( await answering( page , "yes" , () => make( theirs , "from-kim" , { group: "Family" } ) ) ).toBe( "" );
+			expect( await read( mine , "from-kim" ) ).toBe( "from-kim" );
+			// Somebody more, beside the group.
+			expect( await share( mine , "shopping" , [ { account: other , can: "read" } ] ) ).toEqual( [ "Family change" , "Kim read" , "Sam change" ] );
+			expect( await set( theirs , "shopping" , "Bread" ) ).toBe( "" );
+
+			expect( await run( theirs , () => host.groups.list().then( ( all ) => all.filter( ( one ) => !one.is_everyone ).map( ( { name , can , manages } ) => [ name , can , manages ] ) ) ) ).toEqual( [ [ "Family" , "change" , false ] ] );
+			expect( await answering( page , "yes" , () => run( theirs , ( id ) => host.groups.rename( id , "Mine" ) , group.id ) ) ).toBe( "not_allowed" );
+			expect( await run( mine , ( id ) => host.groups.rename( id , "House" ) , group.id ) ).toBeNull();
+			expect( await run( theirs , () => host.people.find( "hous" ).then( ( all ) => all.map( ( { kind , name } ) => [ kind , name ] ) ) ) ).toEqual( [ [ "group" , "House" ] ] );
+			expect( await run( mine , ( id ) => host.groups.delete( id ) , group.id ) ).toBe( "bad_list" );
+			expect( await run( mine , ( id ) => host.groups.leave( id ) , group.id ) ).toBe( "bad_list" );
+			expect( await run( theirs , ( id ) => host.groups.leave( id ) , group.id ) ).toBeNull();
+			// The doc that is also shared with them by name stays.
+			expect( await listed( theirs ) ).toEqual( [ "shopping" ] );
+			expect( await set( theirs , "shopping" , "No" ) ).toBe( "read_only" );
+			expect( await run( mine , ( id , account ) => host.groups.members( id ).then( ( all ) => all.map( ( one ) => one.account === account ) ) , group.id , sam ) ).toEqual( [ true ] );
+		} );
+	} );
+
+	test( "the screens for a doc and for groups" , async ( { owner , browser , host } ) => {
+		await together( { owner , browser , host , isReadable } , "Noor" , async ( { mine , theirs } ) => {
+			await make( mine , "screen" );
+			const closed = run( mine , () => host.share( "cards" , "screen" ) );
+			const panel = owner.locator( "#sharing" );
+			await expect( panel.locator( ".shell-row" ) ).toHaveCount( 1 );
+			await panel.locator( "host-people input" ).fill( "noo" );
+			await panel.locator( ".host-people-one" , { hasText: "Noor" } ).click();
+			await panel.locator( ".shell-part-of select" ).first().selectOption( "read" );
+			await panel.locator( ".btn-primary" ).click();
+			await expect( panel.locator( ".shell-row" ) ).toHaveCount( 2 );
+			expect( await set( theirs , "screen" , "No" ) ).toBe( "read_only" );
+			await panel.locator( ".shell-row select" ).selectOption( "change" );
+			await expect.poll( () => set( theirs , "screen" , "Yes" ) ).toBe( "" );
+			await panel.locator( ".shell-row button" ).click();
+			await expect( panel.locator( ".shell-row" ) ).toHaveCount( 1 );
+			expect( await read( theirs , "screen" ) ).toBe( "not_found" );
+			await owner.keyboard.press( "Escape" );
+			expect( await closed ).toBeNull();
+
+			await fromMenu( owner , "#bar-groups" );
+			await expect( owner.locator( "#sharing-heading" ) ).toHaveText( "Groups" );
+			await panel.locator( ".shell-part-of input" ).fill( "Team" );
+			await panel.locator( ".btn-primary" ).click();
+			await expect( owner.locator( "#sharing-heading" ) ).toHaveText( "Team" );
+			await panel.locator( "host-people input" ).fill( "noor" );
+			await panel.locator( ".host-people-one" , { hasText: "Noor" } ).click();
+			await panel.locator( ".btn-primary" ).click();
+			await expect( panel.locator( ".shell-row" ) ).toHaveCount( 2 );
+			expect( await run( theirs , () => host.groups.list().then( ( all ) => all.map( ( { name } ) => name ) ) ) ).toContain( "Team" );
+			await owner.keyboard.press( "Escape" );
+
+			// The button of an app shows who has it.
+			await mine.evaluate( () => Promise.all( [ [ "link" , { rel: "stylesheet" , href: "/_host/lib/pieces.css" } ] , [ "script" , { src: "/_host/lib/pieces.js" } ] ].map( ( [ tag , values ] ) => new Promise( ( resolve ) => {
+				const element = Object.assign( document.createElement( tag ) , values );
+				element.addEventListener( "load" , resolve );
+				document.head.append( element );
+			} ) ) ) );
+			await mine.evaluate( () => document.body.append( Object.assign( document.createElement( "host-share" ) , { id: "share" } ) ) );
+			await mine.evaluate( () => { document.getElementById( "share" ).setAttribute( "collection" , "cards" ); document.getElementById( "share" ).setAttribute( "doc" , "screen" ); } );
+			await mine.locator( "#share button" ).click();
+			await expect( owner.locator( "#sharing-heading" ) ).toHaveText( "Who has this" );
+			await panel.locator( "[data-close]" ).click();
+			await expect( panel.locator( ".shell-row" ).first() ).toBeHidden();
+		} );
+	} );
+
+	test( "everyone, and what the browser of a manager does by itself" , async ( { owner , browser , host } ) => {
+		await together( { owner , browser , host , isReadable } , "Lin" , async ( { page , mine , theirs , other } ) => {
+			const keepUp = ( page ) => page.evaluate( () => Sharing.keepUp( Page.current ) );
+			await settle( owner , "cards" , `new_docs: {encryption: ${isReadable ? "host-readable" : "end-to-end"}, seen_by: everyone}` );
+			let [ now , then ] = [ await openApp( owner , host ) , await openApp( page , host ) ];
+			await keepUp( owner );
+			expect( await make( now , "wiki" ) ).toBe( "" );
+			expect( await make( now , "board" , { others_can: "change" } ) ).toBe( "" );
+			expect( await listed( then ) ).toEqual( [ "board" , "wiki" ] );
+			expect( await set( then , "wiki" , "No" ) ).toBe( "read_only" );
+			expect( await set( then , "board" , "Yes" ) ).toBe( "" );
+			expect( await make( then , "theirs" ) ).toBe( "" );
+			expect( await read( now , "theirs" ) ).toBe( "theirs" );
+			const everyone = await run( now , () => host.groups.list().then( ( all ) => all.filter( ( one ) => one.is_everyone ).map( ( { name , members } ) => [ name , members ] ) ) );
+			expect( everyone ).toEqual( [ [ "Everyone" , expect.any( Number ) ] ] );
+			expect( ( await owner.evaluate( () => Docs.ask( Page.current , "lists.due" , {} ) ) ).everyone ).toBeUndefined();
+
+			// Somebody leaves a group, and the next browser that manages it gives it a new secret.
+			const { id } = await answering( owner , "yes" , () => run( now , ( account ) => host.groups.create( "Few" , [ { account , can: "read" } ] ) , other ) );
+			await answering( page , "yes" , () => run( then , ( id ) => host.groups.leave( id ) , id ) );
+			const due = () => owner.evaluate( () => Docs.ask( Page.current , "lists.due" , {} ).then( ( { items } ) => items.length ) );
+			expect( await due() ).toBe( 1 );
+			await keepUp( owner );
+			expect( await due() ).toBe( 0 );
+		} );
+	} );
+}

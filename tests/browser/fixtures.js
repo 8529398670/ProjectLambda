@@ -16,8 +16,11 @@ export const test = base.extend( {
 	// What the settings of the host say about signing in.
 	signingIn: [ "" , { scope: "worker" , option: true } ],
 
-	host: [ async ( { isReadable , more , signingIn , isAlone: _ } , use ) => {
-		const host = await TestHost.start( { isReadable , more , signingIn } );
+	// How many requests a person can make in a minute, if it is not the usual number.
+	requests: [ 0 , { scope: "worker" , option: true } ],
+
+	host: [ async ( { isReadable , more , signingIn , requests , isAlone: _ } , use ) => {
+		const host = await TestHost.start( { isReadable , more , signingIn , requests } );
 		await use( host );
 		await host.stop();
 	} , { scope: "worker" , timeout: 60_000 } ],

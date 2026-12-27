@@ -12,6 +12,7 @@ use super::fields::{ CHANGES , Changed , What };
 use super::history::read_back_to;
 use super::reader::Reader;
 use super::sealed::{ Put , feed_place };
+use super::sharing::Placing;
 use super::trash::{ Gone , list_due , read_delete_at };
 use super::undo::{ self , Undoes };
 use super::{
@@ -57,6 +58,8 @@ struct Change {
 	delete_at: Option<Option<Timestamp>> ,
 	/// The number of a lock that nobody else may have taken since.
 	lock: Option<u64> ,
+	/// Who sees it, if it is a new one.
+	placing: Placing ,
 }
 
 /// Whose changes a writer makes.
@@ -95,7 +98,7 @@ enum Entry {
 
 /// What all changes of one call have in common.
 pub( super ) struct Writer<'a> {
-	docs: &'a Docs ,
+	pub docs: &'a Docs ,
 	pub tx: &'a WriteTx ,
 	pub instance: &'a Instance ,
 	pub account: Uuid ,
@@ -116,6 +119,8 @@ pub( super ) struct Writer<'a> {
 	/// The files that go from the disk once all of it is saved.
 	pub gone: Vec<Uuid> ,
 	pub recorder: Option<Recorder> ,
+	/// Whether the state before a change is kept.
+	pub keeps_old: bool ,
 }
 
 impl Docs {
@@ -308,6 +313,7 @@ impl Docs {
 				unread: BTreeSet::new() ,
 				gone: Vec::new() ,
 				recorder: who.origin.map( |origin| Recorder::new( origin , now ) ) ,
+				keeps_old: true ,
 			};
 			let done = work( &mut writer )?;
 			if let Some( recorder ) = writer.recorder.take() {
@@ -402,14 +408,14 @@ fn read_change(
 		What::Create( _ ) | What::Set( _ ) => read_delete_at( input )? ,
 		_ => None ,
 	};
-	let lock = input.optional_number( "lock" )?;
-	Ok( Change { collection , id , base , create , what , delete_at , lock } )
+	let ( lock , placing ) = ( input.optional_number( "lock" )? , Placing::read( input )? );
+	Ok( Change { collection , id , base , create , what , delete_at , lock , placing } )
 }
 
 impl Writer<'_> {
 	/// Makes one change, and gives what its verb answers.
 	fn run( &mut self , change: Change ) -> Result<Json> {
-		let Change { collection , id , base , create , what , delete_at , .. } = change;
+		let Change { collection , id , base , create , what , delete_at , placing , .. } = change;
 		let found = match &id {
 			Some( id ) => self.look_up( &collection , id )? ,
 			None => None ,
@@ -420,7 +426,7 @@ impl Writer<'_> {
 			if found.is_some() {
 				return Err( Failure::id_taken().into() );
 			}
-			return self.make( &collection , id , what , delete_at ).map( Json::Object );
+			return self.make( &collection , id , what , delete_at , &placing ).map( Json::Object );
 		}
 
 		if let Some( ( _ , meta ) ) = &found {
@@ -440,7 +446,7 @@ impl Writer<'_> {
 		let created = found.is_none();
 		let mut done = match found {
 			Some( ( doc , meta ) ) => self.change( &collection , doc , &meta , what , delete_at )? ,
-			None if create => self.make( &collection , id , what , delete_at )? ,
+			None if create => self.make( &collection , id , what , delete_at , &placing )? ,
 			None => return Err( no_doc().into() ) ,
 		};
 		if shows_created {
@@ -465,8 +471,11 @@ impl Writer<'_> {
 		id: Option<String> ,
 		what: What ,
 		delete_at: Option<Option<Timestamp>> ,
+		placing: &Placing ,
 	) -> Result<Object> {
+		self.check_add( collection )?;
 		if collection.encryption == Encryption::EndToEnd {
+			placing.check_nothing()?;
 			return self.make_keyed( collection , id , what , delete_at );
 		}
 		let doc = Uuid::random();
@@ -476,6 +485,7 @@ impl Writer<'_> {
 		let mut meta = self.new_meta( id , Encryption::HostReadable );
 		meta.key = URL_SAFE_NO_PAD.encode( wrap_doc_key( &self.instance.keys.doc_keys , doc , &key ) );
 		meta.delete_at = delete_at.flatten();
+		meta.list = self.place( collection , placing )?;
 		self.tx.put( DOC_IDS , &id_place( self.instance , collection.id , &meta.id ) , &doc )?;
 		let noted = self.noted( collection , How::Made , &Object::new() , &data );
 		self.put( collection , ( doc , &key ) , None , meta , &data , noted )
@@ -630,6 +640,7 @@ impl Writer<'_> {
 			collection: collection.id ,
 			keyed: self.keyed ,
 			gives_sealed: false ,
+			sight: None ,
 		};
 		Ok( reader.data_of( doc , meta , body )?.ok_or_else( || Failure::no_key( &meta.id ) )? )
 	}
@@ -762,7 +773,13 @@ impl Writer<'_> {
 	}
 
 	/// Moves a doc from the list it was under, and tells whoever cannot read it any more.
-	fn leave_list( &self , collection: Uuid , doc: Uuid , old: &Meta , new: &mut Meta ) -> Result<()> {
+	pub fn leave_list(
+		&self ,
+		collection: Uuid ,
+		doc: Uuid ,
+		old: &Meta ,
+		new: &mut Meta ,
+	) -> Result<()> {
 		let ( was , now ) = ( old.list.map( |one| one.list ) , new.list.map( |one| one.list ) );
 		if was == now {
 			return Ok( () );
@@ -802,7 +819,9 @@ impl Writer<'_> {
 		}
 		if let Some( old ) = old {
 			self.leave_list( collection.id , doc , old , meta )?;
-			self.keep_old( collection , doc , old , meta )?;
+			if self.keeps_old {
+				self.keep_old( collection , doc , old , meta )?;
+			}
 			if meta.is_gone_for_good() {
 				self.remove_files( collection.id , doc , old )?;
 				meta.has_new_files = false;

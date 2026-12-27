@@ -156,6 +156,11 @@ async function goBack( tree , data ) {
 		const hasOthers = client.addAccount !== undefined;
 		if ( !hasOthers && accounts.length > 0 ) return check( `${name} with the program before: it opens` , page.me.id !== undefined );
 		if ( !hasOthers ) delete after.others;
+		// Version 109 opens docs that are shared, and does not say who has them.
+		if ( !client.Sharing ) {
+			delete after.members;
+			for ( const doc of after.docs ) delete doc.can;
+		}
 		compare( `${name} with the program before` , after , await look( client , page , hasOthers ? accounts : [] ) );
 		if ( client.step ) {
 			const newest = await stateOf( client , page );

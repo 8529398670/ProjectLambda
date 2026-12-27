@@ -89,8 +89,9 @@ const ListText = {
 	},
 
 	// follows throws if a version cannot come right after the one before when `signer` signed it.
-	// Whoever calls it checks the signature itself.
-	follows( list , before , signer ) {
+	// Whoever calls it checks the signature itself. An account of the owner can give a list to one
+	// of its people, for when nobody is left who manages it.
+	follows( list , before , signer , isOwner = false ) {
 		const bad = ( message ) => { throw new WrongList( "bad" , message ); };
 		const isManager = this.isManagedBy( before?.list ?? list , signer );
 		if ( !before ) {
@@ -104,11 +105,21 @@ const ListText = {
 		const isSame = this.isSame( list.secret , old.secret );
 		const isNew = list.secret.number === old.secret.number + 1 && list.secret.check !== old.secret.check && list.secret.box !== old.secret.box;
 		if ( !isSame && !isNew ) bad( "the secret does not follow the one before" );
-		if ( isManager ) return;
-		// Anyone can take themselves off, and change nothing else with it.
-		const rest = old.members.filter( ( member ) => this.whoOf( member ) !== `account ${signer}` );
-		const isLeaving = rest.length === old.members.length - 1 && rest.length === list.members.length && rest.every( ( member , at ) => this.isSameMember( member , list.members[ at ] ) );
-		if ( !isLeaving || !isSame ) throw new WrongList( "not_allowed" );
+		if ( isManager || isSame && ( this.isLeaving( list , old , signer ) || isOwner && this.isHandedOn( list , old ) ) ) return;
+		throw new WrongList( "not_allowed" );
+	},
+
+	// isLeaving says whether an account takes itself off, and changes nothing else.
+	isLeaving( list , old , account ) {
+		const rest = old.members.filter( ( member ) => this.whoOf( member ) !== `account ${account}` );
+		return rest.length === old.members.length - 1 && rest.length === list.members.length && rest.every( ( member , at ) => this.isSameMember( member , list.members[ at ] ) );
+	},
+
+	// isHandedOn says whether nothing is new but that one of its people manages it.
+	isHandedOn( list , old ) {
+		if ( list.members.length !== old.members.length ) return false;
+		const other = list.members.map( ( member , at ) => [ member , old.members[ at ] ] ).filter( ( [ one , before ] ) => !this.isSameMember( one , before ) );
+		return other.length === 1 && this.whoOf( other[ 0 ][ 0 ] ) === this.whoOf( other[ 0 ][ 1 ] ) && other[ 0 ][ 0 ].manages === true;
 	},
 
 	isSame( one , other ) {

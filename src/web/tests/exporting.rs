@@ -334,7 +334,7 @@ fn docs_there( host: &Host , collection: &str ) -> u64 {
 	let instance = host.people.instance_names().into_values().next().unwrap();
 	let instance = host.people.instance( instance ).unwrap();
 	let id = instance.collections.find( collection ).unwrap().id;
-	Docs::size_of( &instance , id ).unwrap().0
+	Docs::size_of( &instance , id ).unwrap().docs
 }
 
 #[ test ]

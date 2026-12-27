@@ -361,6 +361,12 @@ impl Failure {
 		Self::new( 409 , "last_manager" , message )
 	}
 
+	/// For a new doc that has to go to a group, and nobody said to which.
+	#[ must_use ]
+	pub fn needs_group( message: &str ) -> Self {
+		Self::new( 400 , "needs_group" , message )
+	}
+
 	/// For someone who can only put something at the end.
 	#[ must_use ]
 	pub fn add_only() -> Self {

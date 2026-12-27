@@ -1,13 +1,11 @@
 //! Who a person is in an instance, and what they can be given there.
 
-use std::collections::HashMap;
-
 use anyhow::{ Context as _ , Result };
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 
 use super::holders::not_the_owner;
-use super::leaving::any_account;
+use super::leaving::{ Gone , any_account , rank_of };
 use super::roles::Role;
 use super::sessions::{ Session , still_signed_in };
 use super::verbs::read_name;
@@ -16,8 +14,19 @@ use crate::encryption::{ Uuid , page_file_secret , read_page_file_secret };
 use crate::json::Json;
 use crate::keys::CallKey;
 use crate::owner::{ self , AccountKeys , Whose , read_id };
-use crate::store::{ ACCOUNT_PUBLIC , ACCOUNTS , PEOPLE , SESSIONS };
+use crate::store::{ ACCOUNT_PUBLIC , ACCOUNTS , GONE_ACCOUNTS , PEOPLE , SESSIONS };
 use crate::wire::{ Call , Failure , Input , Reach , Site };
+
+/// Somebody else in an instance.
+pub( crate ) struct Other {
+	pub id: Uuid ,
+	pub name: String ,
+	/// Every account of the owner has the owner's.
+	pub role: Role ,
+	/// That of the newest key, if there is one.
+	pub key_number: Option<u64> ,
+	pub is_gone: bool ,
+}
 
 /// A person as an instance sees them.
 #[ derive( Clone , Debug , PartialEq , Eq ) ]
@@ -206,23 +215,35 @@ impl People {
 		public.map( |public| AccountKeys::read( &public.text ) ).transpose()
 	}
 
-	/// Gives the numbers of the newest keys of those accounts that are in an instance.
+	/// Everybody who has an account in an instance, and with `gone` also those who were removed.
 	///
 	/// # Errors
 	///
 	/// Those of the disk.
-	pub( crate ) fn keys_in(
-		&self ,
-		instance: Uuid ,
-		accounts: &[ Uuid ] ,
-	) -> Result<HashMap<Uuid , Option<u64>>> {
+	pub( crate ) fn others_in( &self , instance: Uuid , gone: bool ) -> Result<Vec<Other>> {
 		self.database.view( |tx| {
-			let mut found = HashMap::new();
-			for id in accounts {
-				let account: Option<Account> = tx.get( ACCOUNTS , id.as_bytes() )?;
-				if let Some( account ) = account.filter( |one| one.instance == instance ) {
-					let keys = account.public.map( |public| AccountKeys::read( &public.text ) );
-					found.insert( *id , keys.transpose()?.map( |keys| keys.number ) );
+			let read = |place: &[ u8 ] , account: Account , is_gone| {
+				let role = rank_of( tx , &account )?;
+				let keys = account.public.map( |public| AccountKeys::read( &public.text ) );
+				anyhow::Ok( Other {
+					id: Uuid::from_slice( place )? ,
+					name: account.name ,
+					role ,
+					key_number: keys.transpose()?.map( |keys| keys.number ) ,
+					is_gone ,
+				} )
+			};
+			let mut found = Vec::new();
+			for ( place , account ) in tx.all::<Account>( ACCOUNTS )? {
+				if account.instance == instance {
+					found.push( read( &place , account , false )? );
+				}
+			}
+			if gone {
+				for ( place , one ) in tx.all::<Gone>( GONE_ACCOUNTS )? {
+					if one.account.instance == instance {
+						found.push( read( &place , one.account , true )? );
+					}
 				}
 			}
 			Ok( found )

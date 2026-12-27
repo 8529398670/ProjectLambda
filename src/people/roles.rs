@@ -2,7 +2,9 @@
 
 use std::fmt;
 
+use super::leaving::rank_of;
 use super::{ Account , People };
+use crate::encryption::Uuid;
 use crate::store::ACCOUNTS;
 use crate::wire::{ Failure , Reach };
 
@@ -18,10 +20,12 @@ pub( crate ) enum Role {
 
 /// What a viewer can use of the verbs that change something. A lambda can work without changing
 /// a doc, and what it asks for is asked here again.
-const VIEWERS_CAN: [ &str; 11 ] = [
+const VIEWERS_CAN: [ &str; 12 ] = [
 	"lambdas.call" ,
 	"lambdas.cancel" ,
 	"lambdas.start" ,
+	// They can take themselves off a list.
+	"lists.save" ,
 	"locks.release" ,
 	"locks.renew" ,
 	"locks.take" ,
@@ -81,6 +85,14 @@ impl fmt::Display for Role {
 }
 
 impl People {
+	/// What an account counts as. Every account of the owner is the owner's.
+	pub( crate ) fn role_of( &self , account: Uuid ) -> anyhow::Result<Role> {
+		self.database.view( |tx| {
+			let found: Option<Account> = tx.get( ACCOUNTS , account.as_bytes() )?;
+			rank_of( tx , &found.ok_or_else( Failure::key_expired )? )
+		} )
+	}
+
 	/// Whether the account that a key acts for may use a verb. It is looked up each time, so a
 	/// role that somebody lost ends at once.
 	pub( super ) fn check_role(

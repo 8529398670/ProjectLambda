@@ -8,7 +8,7 @@ const DAY: Duration = Duration::from_secs( 24 * 60 * 60 );
 
 impl Host {
 	/// The module that tidies up, over the same data.
-	fn docs( &self ) -> Arc<Docs> {
+	pub( super ) fn docs( &self ) -> Arc<Docs> {
 		let space = Space::new( self.folder.path() , GB , Arc::new( ProcessRunner::default() ) );
 		let data_dir = self.folder.path().to_owned();
 		let settings = Settings { data_dir , space , limits: LIMITS , time: LONGEST };

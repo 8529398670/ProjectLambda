@@ -1,7 +1,8 @@
 // Docs under a list, with several people in browsers of their own, and hosts that lie about it.
 import { another , expect , frameOf , invite , isOpen , join , test } from "./fixtures.js";
 
-test.use( { isAlone: true } );
+// Each file has a host of its own, because these leave people, docs and settings behind.
+test.use( { isAlone: "lists" } );
 
 const save = ( frame , id , title ) => frame.evaluate( ( [ id , title ] ) => host.docs.set( "cards" , id , { title } , { create: true } ).then( () => "" , ( { code } ) => code ) , [ id , title ] );
 const read = ( frame , id ) => frame.evaluate( ( id ) => host.docs.get( "cards" , id ).then( ( doc ) => doc?.data.title ?? null , ( { code } ) => code ) , id );
@@ -193,4 +194,26 @@ test( "a host that lies about a list is noticed" , async ( { owner , host } ) =>
 		} , [ id , about ] );
 		expect( got , about ).not.toBe( "opened" );
 	}
+
+	// The list of a doc is in what was signed, so the host cannot put it under another one.
+	const other = "77777777-7777-4777-8777-777777777777";
+	await change( owner , other , "list" , [ manager ] );
+	const moved = await owner.evaluate( async ( other ) => {
+		const collection = Docs.collection( Page.current , { collection: "cards" } );
+		const { ask } = Docs;
+		Docs.ask = async function( ...values ) {
+			const answer = await ask.apply( this , values );
+			for ( const item of answer.items ?? [] ) if ( item.list ) Object.assign( item , { revision: item.revision + 1 , list: { ...item.list , id: other , number: 1 , secret: 1 } } );
+			return answer;
+		};
+		try {
+			await Docs.fetch( Page.current , collection , [ "doc" ] );
+			return "taken";
+		} catch ( error ) {
+			return error.code;
+		} finally {
+			Docs.ask = ask;
+		}
+	} , other );
+	expect( moved ).toBe( "bad_doc" );
 } );

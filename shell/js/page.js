@@ -4,12 +4,15 @@ const Page = {
 	verbs: new Set( [
 		"docs.get" , "docs.create" , "docs.set" , "docs.replace" , "docs.remove" , "docs.delete" , "docs.list" , "docs.query" , "docs.batch",
 		"docs.add_to_number" , "docs.add_to_list" , "docs.remove_from_list",
+		"docs.access" , "docs.share" , "docs.leave" , "docs.give",
 		"docs.trash" , "docs.restore" , "docs.purge" , "docs.copies" , "docs.go_back",
 		"files.put" , "files.get" , "files.list" , "files.rename" , "files.delete" , "files.trash" , "files.restore" , "files.purge",
 		"lambdas.call" , "lambdas.start" , "lambdas.status" , "lambdas.result" , "lambdas.cancel" , "lambdas.jobs" , "lambdas.log" , "lambdas.follow",
 		"logs.write" , "people.me" , "host.describe",
 		"page.say" , "page.ask" , "page.ask_text" , "page.save_file",
 		"page.announce" , "page.bar" , "page.back" , "page.forward" , "page.shortcuts",
+		"groups.create" , "groups.list" , "groups.members" , "groups.change" , "groups.leave" , "groups.rename" , "groups.delete" , "people.find",
+		"page.share" , "page.groups",
 		"page.undo" , "page.redo" , "page.history" , "page.step" , "page.listen",
 	] ),
 
@@ -80,6 +83,7 @@ const Page = {
 		Switch.take( page );
 		this.current = page;
 		Past.join( page );
+		Sharing.begin( page );
 		Object.assign( Trash , { path: start || "/" , account: page.me.id } );
 		Themes.take( opened.look );
 		Shortcuts.open( opened );
@@ -107,6 +111,7 @@ const Page = {
 	leaving() {
 		if ( !this.current ) return;
 		this.current.isLeaving = true;
+		SharingPanel.close();
 		Ask.drop( this.current );
 	},
 
@@ -114,6 +119,7 @@ const Page = {
 		this.current = null;
 		Past.showLine();
 		Shortcuts.close();
+		SharingPanel.close();
 		Bar.isAway = false;
 		Frame.close();
 		Ask.close();
@@ -135,11 +141,15 @@ const Page = {
 		const act = this.actOf( page , message );
 		const isOf = ( kind ) => verb.startsWith( `${kind}.` );
 		const isDone = ( envelope ) => {
+			if ( Object.hasOwn( Sharing.DOCS , verb ) ) return envelope;
 			if ( !envelope.error && Undo.isStep( verb , input ) ) Undo.note( page , act.part_of ?? act.action_id );
 			return envelope;
 		};
 		if ( isOf( "docs" ) || Docs.CALLS.has( verb ) && ( input?.docs ?? null ) !== null ) {
 			try { return isDone( await Docs.answer( page , { verb , input , idempotency_key , ...act } ) ); } finally { page.waiting--; }
+		}
+		if ( Object.hasOwn( Sharing.OTHERS , verb ) ) {
+			try { return await Sharing.answer( page , { verb , input } ); } finally { page.waiting--; }
 		}
 		if ( isOf( "page" ) ) {
 			try { return await Dialogs.answer( page , { verb , input } , signal ); } finally { page.waiting--; }

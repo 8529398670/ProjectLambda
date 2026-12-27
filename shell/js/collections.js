@@ -68,6 +68,7 @@ const CollectionList = {
 	async one( one ) {
 		const place = { instance: one.instance.id , id: one.id };
 		const [ count , editor , ...modes ] = await Promise.all( [ Transport.send( "collections.count" , place ) , this.editor( one.text , () => place ).open() , ...one.accounts.map( ( account ) => this.mode( one , account ) ) ] );
+		const left = one.new_docs === "host-readable" ? count.sealed : count.docs - count.sealed;
 		const holds = Text.get( "collections.holds" , { docs: count.docs , bytes: Build.bytes( count.bytes ) , files: count.files , file_bytes: Build.bytes( count.file_bytes ) } );
 		const remove = Devices.button( "devices.remove" , async () => {
 			await Transport.send( "collections.remove" , place );
@@ -75,7 +76,7 @@ const CollectionList = {
 		} );
 		return [
 			`${one.name} · ${one.instance.name}`,
-			Build.card( "" , Build.line( holds , "" ) , Build.line( Text.get( "collections.holds_old" , { copies: Build.bytes( count.copy_bytes ) , trash: Build.bytes( count.trash_bytes ) } ) , "" ) , Build.line( this.usedBy( one ) ) ),
+			Build.card( "" , Build.line( holds , "" ) , left > 0 && Build.line( Text.get( one.new_docs === "host-readable" ? "collections.left_closed" : "collections.left_open" , { count: left } ) , "" ) , Build.line( Text.get( "collections.holds_old" , { copies: Build.bytes( count.copy_bytes ) , trash: Build.bytes( count.trash_bytes ) } ) , "" ) , Build.line( this.usedBy( one ) ) ),
 			...modes,
 			editor,
 			Build.card( Text.get( "collections.remove_heading" ) , Build.line( Text.get( "collections.remove_help" ) , "" ) , Build.buttons( remove ) ),
@@ -95,15 +96,18 @@ const CollectionList = {
 			return Build.card( heading , Build.line( Text.get( "home.closed" ) , "" ) );
 		}
 		const { isReadable } = found;
-		const change = Build.button( isReadable ? Text.get( "collections.end_mode" ) : Text.get( "ask.allow" ) , async () => {
+		const sign = async ( allows ) => {
 			const lookAgain = async () => {
 				const now = ( await Transport.send( "collections.all" ) ).items.find( ( { id } ) => id === one.id );
 				return { ...now ?? one , mode: ( now ?? one ).accounts.find( ( { id } ) => id === account )?.mode };
 			};
 			const send = ( mode ) => Transport.send( "collections.set_mode" , { instance: one.instance.id , id: one.id , account , ...mode } );
-			await Docs.signMode( page , { ...one , mode } , !isReadable , send , lookAgain );
+			await Docs.signMode( page , { ...one , mode } , allows , send , lookAgain );
 			Manage.leave( Text.get( "editor.saved" ) );
-		} );
-		return Build.card( heading , Build.line( isReadable ? Text.get( "collections.is_allowed" ) : Text.get( "collections.not_allowed" ) , "" ) , Build.buttons( change ) );
+		};
+		const change = Build.button( isReadable ? Text.get( "collections.end_mode" ) : Text.get( "ask.allow" ) , () => sign( !isReadable ) );
+		// The question about docs from before is asked once for each signature.
+		const again = isReadable && Build.button( Text.get( "collections.ask_again" ) , () => sign( true ) );
+		return Build.card( heading , Build.line( isReadable ? Text.get( "collections.is_allowed" ) : Text.get( "collections.not_allowed" ) , "" ) , Build.buttons( change , again ) );
 	},
 };

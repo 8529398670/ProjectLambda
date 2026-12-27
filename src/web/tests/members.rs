@@ -219,6 +219,31 @@ fn who_can_open_an_app() {
 }
 
 #[ test ]
+fn an_instance_that_is_copied_keeps_an_app_limited() {
+	let ( host , owner , _ ) = with_two();
+	let from = home( &host ).to_string();
+	let rights = |instance: &str| {
+		good( &owner.shell( &host , "app_rights.list" , &json!( { "instance": instance } ) ) ).clone()
+	};
+	let app = rights( &from )[ "items" ][ 0 ][ "id" ].clone();
+	let copy = |name: &str| {
+		let input =
+			json!( { "name": name , "from": from , "apps": [ app ] , "collections": [] } );
+		let made = good( &owner.shell( &host , "instances.make" , &input ) ).clone();
+		let id = made[ "instance" ][ "id" ].as_str().unwrap().to_owned();
+		rights( &id )[ "items" ][ 0 ][ "is_limited" ].clone()
+	};
+	assert_eq!( copy( "Open" ) , false );
+	let limit = json!( { "instance": from , "app": app , "is_limited": true } );
+	good( &owner.shell( &host , "app_rights.save" , &limit ) );
+	assert_eq!( copy( "Limited" ) , true );
+	// A group that is not there is refused, for an app and for an invite.
+	let group = json!( [ Uuid::random().to_string() ] );
+	let limit = json!( { "instance": from , "app": app , "is_limited": true , "groups": group } );
+	assert_eq!( code( &owner.shell( &host , "app_rights.save" , &limit ) ) , "bad_input" );
+}
+
+#[ test ]
 fn limits_of_one_person_and_of_an_instance() {
 	let ( host , owner , kim ) = with_two();
 	let ( lee , mo ) = ( add( &host , "Lee" , Role::InstanceAdmin ) , add( &host , "Mo" , Role::Admin ) );

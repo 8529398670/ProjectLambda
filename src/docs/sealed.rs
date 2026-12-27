@@ -61,6 +61,8 @@ pub( super ) struct Put {
 	deleted: bool ,
 	/// Whether the doc is in the trash and comes back.
 	restore: bool ,
+	/// Whether the host can read the doc until now.
+	closes: bool ,
 	delete_at: Option<Option<Timestamp>> ,
 	key: String ,
 	/// The keys of its older files, if it has some, and how many. The device wraps them with each
@@ -225,6 +227,7 @@ impl Put {
 			revision ,
 			deleted ,
 			restore ,
+			closes: input.flag( "closes" )? ,
 			delete_at: read_delete_at( input )? ,
 			key: URL_SAFE_NO_PAD.encode( key ) ,
 			files_keys: files_keys.map( |keys| URL_SAFE_NO_PAD.encode( keys ) ) ,
@@ -258,7 +261,21 @@ impl Writer<'_> {
 			}
 			// Someone who can only add saves all of it too, and each device looks at what is new.
 			check_right( &self.sight , &meta , if deleted { Can::Change } else { Can::Add } )?;
-			if meta.sealed.is_none() || saved != doc {
+			let is_right = if put.closes {
+				// It takes away what was there before, so it is for whoever manages the doc.
+				if meta.sealed.is_none() && !self.may_share( &meta )? {
+					return Err( Failure::not_allowed(
+						"Only somebody who manages the doc can close it." ,
+					)
+					.into() );
+				}
+				meta.sealed.is_none()
+					&& collection.encryption == Encryption::EndToEnd
+					&& !deleted
+			} else {
+				meta.sealed.is_some()
+			};
+			if !is_right || saved != doc {
 				let message = "This is not the end-to-end doc with that ID.";
 				return Err( Failure::bad_input( "uuid" , message ).into() );
 			}
@@ -277,6 +294,7 @@ impl Writer<'_> {
 			if revision != 1 {
 				return Err( Failure::changed( None ).into() );
 			}
+			self.check_add( &collection )?;
 			if deleted {
 				let message = "A doc that is not there cannot be deleted.";
 				return Err( Failure::bad_input( "deleted" , message ).into() );
@@ -298,12 +316,22 @@ impl Writer<'_> {
 			None => self.new_meta( id , Encryption::EndToEnd ) ,
 		};
 		( meta.files_keys , meta.has_new_files ) = ( put.files_keys , false );
+		meta.mode = Encryption::EndToEnd;
 		meta.delete_at = put.delete_at.unwrap_or( meta.delete_at );
 		( meta.key , meta.sealed , meta.list ) = ( put.key , Some( put.sealed ) , put.list );
 		if let Some( ( actions::Kept::Sealed( note ) , _ ) ) = put.note.as_ref().filter( |_| !deleted ) {
 			self.take_room( note.note.len() as u64 )?;
 		}
-		self.save_doc( &collection , doc , old.as_ref() , &mut meta , &put.body , put.note )?;
+		if put.closes {
+			// Nothing stays that the host could still open.
+			self.leave_index( &collection , doc )?;
+			super::copies::remove_all( self.tx , &doc_place( collection.id , doc ) )?;
+			actions::forget( self.tx , collection.id , Some( doc ) )?;
+			self.keeps_old = false;
+		}
+		let saved = self.save_doc( &collection , doc , old.as_ref() , &mut meta , &put.body , put.note );
+		self.keeps_old = true;
+		saved?;
 		Ok( Json::object( [
 			( "id" , meta.id.into() ) ,
 			( "uuid" , doc.into() ) ,
@@ -326,7 +354,7 @@ impl Writer<'_> {
 		let was = old.and_then( |old| old.list );
 		let is_same = was.map( |was| was.list ) == new.map( |new| new.list );
 		if let Some( old ) = old
-			&& !is_same && !super::rights( &self.sight , old )?.is_some_and( |own| own.manages )
+			&& !is_same && !self.may_share( old )?
 		{
 			return Err( Failure::not_allowed( "You cannot change who sees this doc." ).into() );
 		}
@@ -337,7 +365,11 @@ impl Writer<'_> {
 			}
 			return Ok( () );
 		};
-		let list = self.sight.list( new.list )?.ok_or_else( Failure::sharing_changed )?;
+		let ( head , list ) =
+			lists::find( self.tx , new.list )?.ok_or_else( Failure::sharing_changed )?;
+		if head.gone.is_some() || is_sealed && head.is_hosts {
+			return Err( Failure::bad_list( "No doc can go under this list." ).into() );
+		}
 		if new.number != list.number || is_sealed && new.secret != list.secret.number {
 			return Err( Failure::sharing_changed().into() );
 		}
@@ -553,52 +585,6 @@ impl Docs {
 			];
 			let anew = is_ahead.then( || ( "anew" , true.into() ) );
 			Ok( Json::object( parts.into_iter().chain( anew ).chain( part.permits.field( tx )? ) ) )
-		} )
-	}
-}
-
-/// How many lists are read at once.
-const MOST_LISTS: usize = 500;
-
-impl Docs {
-	/// Gives lists with all that a browser needs to check them and to open what is under them. One
-	/// that the account does not get to is left out, as is one that is not there.
-	pub( super ) fn read_lists( &self , call: &Call , input: &Input ) -> Result<Json> {
-		let reach = call.reach()?;
-		let instance = self.instance( reach )?;
-		let wanted = input.objects( "lists" )?;
-		let wrong = || Failure::bad_input( "lists" , "Give up to 500 lists, each with an id." );
-		if wanted.len() > MOST_LISTS {
-			return Err( wrong().into() );
-		}
-		instance.database.view( |tx| {
-			let mut items = Vec::new();
-			for one in &wanted {
-				let id: Uuid = one.text( "id" )?.parse().map_err( |_| wrong() )?;
-				let after = one.optional_number( "after" )?.unwrap_or( 0 );
-				items.extend( lists::read( tx , reach.account , id , after )? );
-			}
-			Ok( Json::object( [ ( "items" , Json::List( items ) ) ] ) )
-		} )
-	}
-}
-
-impl Docs {
-	/// Saves a new version of a list, that a browser of the account signed.
-	pub( super ) fn save_list( &self , call: &Call , input: &Input ) -> Result<Json> {
-		let reach = call.reach()?;
-		let instance = self.instance( reach )?;
-		let change = lists::Change::read( input )?;
-		let signer = self.people.account_keys( reach.account )?;
-		let known = self.people.keys_in( instance.id , &change.accounts() )?;
-		instance.database.update( |tx| {
-			change.save(
-				tx ,
-				reach.account ,
-				signer.as_ref() ,
-				&known ,
-				crate::keeping::trusted_now() ,
-			)
 		} )
 	}
 }

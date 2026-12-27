@@ -468,6 +468,14 @@ const Crypt = {
 		return this.uuidText( this.hash( null , ...parts ).slice( 0 , 16 ) );
 	},
 
+	// listFor gives the UUID of a list that follows from what it is for. So there is one of a kind,
+	// and whoever needs it knows where it is.
+	listFor( what , ids , more = "" ) {
+		this.needsToWork();
+		const parts = [ this.utf8( what ) , new Uint8Array( 1 ) , ...ids.map( ( id ) => this.uuid( id ) ) , this.utf8( more ) ];
+		return this.uuidText( this.hash( null , ...parts ).slice( 0 , 16 ) );
+	},
+
 	// fileId gives the UUID of a file. It follows from the file's key, so nobody can pass off
 	// a file as another one.
 	fileId( key ) {

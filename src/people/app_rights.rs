@@ -10,25 +10,39 @@ use super::sessions::still_signed_in;
 use super::{ Account , Member , People };
 use crate::encryption::Uuid;
 use crate::json::Json;
+use crate::lists;
 use crate::store::{ ACCOUNTS , APP_RIGHTS , Tx , WriteTx };
 use crate::wire::{ Call , Failure , Input };
 
 #[ derive( Clone , Debug , Default , PartialEq , Eq , Serialize , Deserialize ) ]
 #[ serde( default ) ]
 pub( super ) struct Rights {
-	/// Whether only those in `people` can open it.
+	/// Whether only those in `people` can open it, and whoever is in one of `groups`.
 	is_limited: bool ,
 	people: BTreeSet<Uuid> ,
+	groups: BTreeSet<Uuid> ,
 	/// Who cannot, whatever the rest says.
 	off: BTreeSet<Uuid> ,
 }
 
 impl Rights {
 	/// Admins always can, or nobody could look what is wrong.
-	fn lets( &self , account: Uuid , role: Role ) -> bool {
-		role >= Role::Admin
-			|| ( !self.off.contains( &account )
-				&& ( !self.is_limited || self.people.contains( &account ) ) )
+	fn lets(
+		&self ,
+		account: Uuid ,
+		role: Role ,
+		is_in: impl FnOnce( &BTreeSet<Uuid> ) -> Result<bool> ,
+	) -> Result<bool> {
+		if role >= Role::Admin {
+			return Ok( true );
+		}
+		if self.off.contains( &account ) {
+			return Ok( false );
+		}
+		if !self.is_limited || self.people.contains( &account ) {
+			return Ok( true );
+		}
+		if self.groups.is_empty() { Ok( false ) } else { is_in( &self.groups ) }
 	}
 
 	/// Takes an account out, and says whether it was in it.
@@ -72,6 +86,37 @@ fn read_accounts( tx: &Tx , input: &Input , name: &str , instance: Uuid ) -> Res
 }
 
 impl People {
+	/// Reads UUIDs of groups, which all have to be in the instance.
+	pub( super ) fn read_groups( &self , input: &Input , instance: Uuid ) -> Result<BTreeSet<Uuid>> {
+		let Some( texts ) = input.optional_texts( "groups" )? else { return Ok( BTreeSet::new() ) };
+		let there: BTreeSet<_> =
+			self.groups_in( instance )?.into_iter().map( |( id , _ )| id ).collect();
+		let mut found = BTreeSet::new();
+		for text in texts {
+			let id = text.parse().ok().filter( |id| there.contains( id ) );
+			let gone =
+				|| Failure::bad_input( "groups" , "One of these groups is not here any more." );
+			found.insert( id.ok_or_else( gone )? );
+		}
+		Ok( found )
+	}
+
+	/// The groups of an instance that somebody made, with their names.
+	///
+	/// # Errors
+	///
+	/// Those of the disk.
+	pub( crate ) fn groups_in( &self , instance: Uuid ) -> Result<Vec<( Uuid , String )>> {
+		let found = self.instance( instance );
+		found.map_or( Ok( Vec::new() ) , |one| one.database.view( lists::made_groups ) )
+	}
+
+	fn is_in( &self , instance: Uuid , account: Uuid , groups: &BTreeSet<Uuid> ) -> Result<bool> {
+		let Some( instance ) = self.instance( instance ) else { return Ok( false ) };
+		let names: Vec<_> = groups.iter().map( Uuid::to_string ).collect();
+		instance.database.view( |tx| lists::is_in_any( &lists::Sight::new( tx , account ) , &names ) )
+	}
+
 	/// Whether an account may open an app that its instance has.
 	///
 	/// # Errors
@@ -79,7 +124,9 @@ impl People {
 	/// Those of the disk.
 	pub fn may_open( &self , member: &Member , app: Uuid ) -> Result<bool> {
 		let rights = self.database.view( |tx| rights_of( tx , app , member.instance ) )?;
-		Ok( rights.lets( member.id , Role::read( &member.role ) ) )
+		rights.lets( member.id , Role::read( &member.role ) , |groups| {
+			self.is_in( member.instance , member.id , groups )
+		} )
 	}
 
 	/// Shows who can open an app in an instance.
@@ -92,6 +139,7 @@ impl People {
 			Ok( Json::object( [
 				( "is_limited" , rights.is_limited.into() ) ,
 				( "people" , Json::List( list( &rights.people ) ) ) ,
+				( "groups" , Json::List( list( &rights.groups ) ) ) ,
 				( "off" , Json::List( list( &rights.off ) ) ) ,
 			] ) )
 		} )
@@ -106,12 +154,14 @@ impl People {
 		input: &Input ,
 	) -> Result<()> {
 		let from = call.signed_in()?;
+		let groups = self.read_groups( input , instance )?;
 		self.database.update( |tx| {
 			still_signed_in( tx , from.session )?;
 			self.managing( tx , from.person , instance )?;
 			let rights = Rights {
 				is_limited: input.flag( "is_limited" )? ,
 				people: read_accounts( tx , input , "people" , instance )? ,
+				groups: groups.clone() ,
 				off: read_accounts( tx , input , "off" , instance )? ,
 			};
 			let place = place_of( app , instance );
@@ -122,6 +172,18 @@ impl People {
 			}
 		} )?;
 		self.end_lost( instance )
+	}
+
+	/// Limits an app in a new instance if it is limited in the one that was copied. Nobody is in the
+	/// new one yet, so there it is for admins until they choose somebody.
+	pub( crate ) fn limit_like( &self , app: Uuid , from: Uuid , to: Uuid ) -> Result<()> {
+		self.database.update( |tx| {
+			if rights_of( tx , app , from )?.is_limited {
+				let rights = Rights { is_limited: true , ..Rights::default() };
+				tx.put( APP_RIGHTS , &place_of( app , to ) , &rights )?;
+			}
+			Ok( () )
+		} )
 	}
 
 	/// Ends what is open in the apps of an instance for those who may not open them any more.
@@ -135,7 +197,8 @@ impl People {
 			let rights = rights.iter().find( |( one , _ )| *one == place );
 			own == instance
 				&& role.zip( rights ).is_some_and( |( ( _ , one ) , ( _ , rights ) )| {
-					!rights.lets( account , Role::read( &one.role ) )
+					let is_in = |groups: &_| self.is_in( instance , account , groups );
+					!rights.lets( account , Role::read( &one.role ) , is_in ).unwrap_or( false )
 				} )
 		} )
 	}

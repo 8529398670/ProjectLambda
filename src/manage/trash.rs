@@ -19,7 +19,7 @@ impl Manage {
 		for one in self.keeping.all()? {
 			let docs = match &one.instance {
 				Some( instance ) if one.kind == "instance" => Some( docs_in( instance )? ) ,
-				Some( instance ) => Some( Docs::size_of( instance , one.id )?.0 ) ,
+				Some( instance ) => Some( Docs::size_of( instance , one.id )?.docs ) ,
 				None => None ,
 			};
 			items.push( Json::object( [

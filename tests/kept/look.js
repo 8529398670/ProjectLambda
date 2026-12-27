@@ -51,7 +51,9 @@ export async function lookAtPeople( client , instance ) {
 	const limits = {};
 	for ( const { id } of members ) limits[ id ] = ( await client.send( "members.look" , { account: id } ) ).use.limits;
 	const invites = ( await ask( "invites.list" ) ).items.map( ( { id , state , role , places , count , joined } ) => ( { id , state , role , places , count , joined } ) );
-	return JSON.parse( JSON.stringify( { members , limits , invites , left: ( await ask( "members.left" ) ).items , apps: ( await ask( "app_rights.list" ) ).items , all: ( await ask( "instances.limits" ) ).limits } ) );
+	// Up to version 109 an app could not be for groups.
+	const apps = ( await ask( "app_rights.list" ) ).items.map( ( { groups = [] , ...app } ) => ( { ...app , ...groups.length > 0 && { groups } } ) );
+	return JSON.parse( JSON.stringify( { members , limits , invites , left: ( await ask( "members.left" ) ).items , apps , all: ( await ask( "instances.limits" ) ).limits } ) );
 }
 
 // look gives all of it. The program of a version that had one account only has no others.
@@ -72,11 +74,17 @@ export async function look( client , page , accounts = [] ) {
 	const jobs = ( await client.send( "jobs.list" , {} ) ).items.map( ( { id , lambda , state } ) => ( { id , lambda , state } ) );
 	const results = {};
 	for ( const { id } of jobs ) results[ id ] = await client.answer( page , { verb: "lambdas.result" , input: { id } } ).then( ( { result , error } ) => result ?? error?.code );
+	// Up to version 109 nobody could share anything.
+	const members = {};
+	for ( const { id } of client.Sharing ? docs.filter( ( { id } ) => id.endsWith( "-shared" ) || id.endsWith( "-lent" ) ) : [] ) {
+		const { members: found } = await client.Sharing.access( page , client.Docs.collection( page , { collection: "cards" } ) , id );
+		members[ id ] = found.map( ( { account , group , can } ) => ( { account , group , can } ) );
+	}
 	const devices = ( await client.send( "devices.list" , {} ) ).devices.map( ( { id , name , opens_docs } ) => ( { id , name , opens_docs } ) ).sort( ( one , other ) => byName( one.id , other.id ) );
 	const { look: own , name , role } = await client.send( "session.me" );
 	// Programs up to version 103 do not give the ID of the app.
 	const { me , instance , app: { id: _ , ...app } } = page;
 	const others = [];
 	for ( const account of accounts ) others.push( await lookAt( client , account ) );
-	return JSON.parse( JSON.stringify( { person: { own , name , role } , page: { me , instance , app } , docs , trash , copies , files , steps , jobs , results , devices , others } ) );
+	return JSON.parse( JSON.stringify( { person: { own , name , role } , page: { me , instance , app } , docs , trash , copies , files , steps , jobs , results , devices , others , ...Object.keys( members ).length > 0 && { members } } ) );
 }

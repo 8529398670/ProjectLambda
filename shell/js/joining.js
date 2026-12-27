@@ -144,7 +144,9 @@ const Letting = {
 		const hash = await this.ownerHash();
 		const { newest , all } = await Keys.of( account );
 		const [ id , key ] = [ Transport.newId() , Crypt.random( 32 ) ];
-		const sealed = Crypt.seal( Crypt.subkey( all.get( newest ).own , "account.invites" ) , "invite.key" , [ id ] , key );
+		// The groups are in it too, so that the host cannot name others later.
+		const inside = Uint8Array.from( [ key , ...( more.groups ?? [] ).map( ( group ) => Crypt.uuid( group ) ) ].flatMap( ( part ) => [ ...part ] ) );
+		const sealed = Crypt.seal( Crypt.subkey( all.get( newest ).own , "account.invites" ) , "invite.key" , [ id ] , inside );
 		const made = await Transport.send( "invites.make" , { ...more , id , account , role , number: newest , key: Crypt.base64( sealed ) } );
 		return { ...made , link: SignIn.write( location.origin , made.link , Crypt.base64( key ) , { owner: hash , name: "invite" } ) };
 	},
@@ -167,10 +169,11 @@ const Letting = {
 		const wrong = [];
 		for ( const { person , name , first , first_list , public_texts , proof , invite , account , number , key } of items ) {
 			const { newest , all } = await Keys.of( account );
-			let isRight = false;
+			let [ isRight , groups ] = [ false , [] ];
 			try {
 				const inside = Crypt.open( Crypt.subkey( all.get( number ).own , "account.invites" ) , "invite.key" , [ invite ] , Crypt.fromBase64( key ) );
-				isRight = Crypt.base64( Joining.proof( inside , invite , person , first ) ) === proof;
+				isRight = Crypt.base64( Joining.proof( inside.slice( 0 , 32 ) , invite , person , first ) ) === proof;
+				groups = Array.from( { length: ( inside.length - 32 ) / 16 } , ( _ , at ) => Crypt.uuidText( inside.slice( 32 + at * 16 , 48 + at * 16 ) ) );
 			} catch ( error ) {
 				console.error( error );
 			}
@@ -179,6 +182,8 @@ const Letting = {
 				continue;
 			}
 			const signature = Crypt.base64( await Crypt.sign( all.get( newest ).signer , "person.voucher" , [ person , Crypt.fromBase64( first ) ] ) );
+			// For Sharing.welcome, in this browser. Any other one of this person asks.
+			if ( groups.length > 0 ) await Store.keep( "joins" , `${account} ${person}` , groups );
 			await Transport.send( "person.vouch" , { person , account , number: newest , signature } );
 			const hash = this.firstText( person , first , first_list , public_texts );
 			if ( hash ) await this.trust( person , account , hash );

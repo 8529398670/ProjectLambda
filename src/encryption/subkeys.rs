@@ -88,7 +88,13 @@ impl DocKey {
 		Self( Key::random() )
 	}
 
-	/// Takes one that a device opened for a lambda. The bytes are wiped.
+	/// Shows one of a doc that the host can read to a device that is about to seal the doc.
+	#[ must_use ]
+	pub fn show( &self ) -> String {
+		URL_SAFE_NO_PAD.encode( self.0.0 )
+	}
+
+	/// Takes one that a device opened. The bytes are wiped.
 	#[ must_use ]
 	pub fn read( mut raw: Vec<u8> ) -> Option<Self> {
 		let key = raw.as_slice().try_into().ok().map( |raw| Self( Key( raw ) ) );

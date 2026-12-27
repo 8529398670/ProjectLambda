@@ -11,37 +11,37 @@ use super::*;
 use crate::encryption::{ BODY_GROWS , DocChange , DocNote , Statement , WRAPPED_KEY_SIZE , hash_text };
 use crate::lists;
 
-const L: Uuid = Uuid( [ 40; 16 ] );
-const M: Uuid = Uuid( [ 41; 16 ] );
-const G: Uuid = Uuid( [ 42; 16 ] );
+pub( super ) const L: Uuid = Uuid( [ 40; 16 ] );
+pub( super ) const M: Uuid = Uuid( [ 41; 16 ] );
+pub( super ) const G: Uuid = Uuid( [ 42; 16 ] );
 
 fn text_of( raw: &[ u8 ] ) -> String {
 	URL_SAFE_NO_PAD.encode( raw )
 }
 
 /// Three people with keys, and `FOUR` who has none yet.
-struct Crew {
+pub( super ) struct Crew {
 	shell: Shell ,
 	keys: HashMap<Uuid , SignKey> ,
 }
 
 /// One version of a list, before it is signed.
 #[ derive( Clone ) ]
-struct Draft {
-	id: Uuid ,
-	kind: &'static str ,
-	number: u64 ,
-	previous: Option<String> ,
-	secret: u64 ,
-	members: Value ,
+pub( super ) struct Draft {
+	pub( super ) id: Uuid ,
+	pub( super ) kind: &'static str ,
+	pub( super ) number: u64 ,
+	pub( super ) previous: Option<String> ,
+	pub( super ) secret: u64 ,
+	pub( super ) members: Value ,
 }
 
 impl Draft {
-	fn first( id: Uuid , kind: &'static str , members: Value ) -> Self {
+	pub( super ) fn first( id: Uuid , kind: &'static str , members: Value ) -> Self {
 		Self { id , kind , number: 1 , previous: None , secret: 1 , members }
 	}
 
-	fn next( &self , members: Value , is_new_secret: bool ) -> Self {
+	pub( super ) fn next( &self , members: Value , is_new_secret: bool ) -> Self {
 		Self {
 			number: self.number + 1 ,
 			previous: Some( hash_text( &self.text() ) ) ,
@@ -64,7 +64,7 @@ impl Draft {
 	}
 }
 
-fn name_of( account: Uuid ) -> &'static str {
+pub( super ) fn name_of( account: Uuid ) -> &'static str {
 	match account {
 		ONE => "page one" ,
 		THREE => "page three" ,
@@ -73,16 +73,16 @@ fn name_of( account: Uuid ) -> &'static str {
 	}
 }
 
-fn manager( account: Uuid ) -> Value {
+pub( super ) fn manager( account: Uuid ) -> Value {
 	json!( { "account": account.to_string() , "can": "change" , "manages": true } )
 }
 
-fn member( account: Uuid , can: &str ) -> Value {
+pub( super ) fn member( account: Uuid , can: &str ) -> Value {
 	json!( { "account": account.to_string() , "can": can } )
 }
 
 impl Crew {
-	fn new() -> Self {
+	pub( super ) fn new() -> Self {
 		let mut shell = Shell::new();
 		let mut keys = HashMap::new();
 		for account in [ OTHER , THREE ] {
@@ -96,7 +96,7 @@ impl Crew {
 		Self { shell , keys }
 	}
 
-	fn host( &self ) -> &Host {
+	pub( super ) fn host( &self ) -> &Host {
 		&self.shell.host
 	}
 
@@ -109,12 +109,18 @@ impl Crew {
 			"text": text , "key_number": 2 , "keys": for_whom.iter().map( key ).collect::<Vec<_>>() ,
 		} );
 		if draft.kind == "group" {
-			input[ "name" ] = "Friends".into();
+			let is_everyone = draft.id == crate::lists::everyone_of( self.host().instance.id );
+			input[ "name" ] = if is_everyone { "Everyone" } else { "Friends" }.into();
 		}
 		input
 	}
 
-	fn save( &self , by: Uuid , draft: &Draft , for_whom: &[ ( Uuid , u64 ) ] ) -> Result<Value , Failure> {
+	pub( super ) fn save(
+		&self ,
+		by: Uuid ,
+		draft: &Draft ,
+		for_whom: &[ ( Uuid , u64 ) ] ,
+	) -> Result<Value , Failure> {
 		let mut input = self.sent( by , draft , for_whom );
 		if draft.number > 1 && draft.secret > 1 && !for_whom.is_empty() {
 			input[ "older" ] = "AAAA".into();
@@ -122,7 +128,7 @@ impl Crew {
 		self.host().send_as( name_of( by ) , "lists.save" , &input )
 	}
 
-	fn put(
+	pub( super ) fn put(
 		&self ,
 		by: Uuid ,
 		id: &str ,
@@ -133,6 +139,21 @@ impl Crew {
 		self.put_under( by , id , doc , revision , list.map( |one| ( one.id , one.number , one.secret ) ) )
 	}
 
+	/// The same for a doc that the host could read until now.
+	pub( super ) fn put_closing(
+		&self ,
+		by: Uuid ,
+		id: &str ,
+		doc: Uuid ,
+		revision: u64 ,
+		list: Option<&Draft> ,
+	) -> Result<Value , Failure> {
+		let list = list.map( |one| ( one.id , one.number , one.secret ) );
+		let mut change = self.change_under( by , id , doc , revision , list );
+		change.input[ "closes" ] = true.into();
+		self.shell.send_as( name_of( by ) , &change )
+	}
+
 	fn put_under(
 		&self ,
 		by: Uuid ,
@@ -141,6 +162,17 @@ impl Crew {
 		revision: u64 ,
 		list: Option<( Uuid , u64 , u64 )> ,
 	) -> Result<Value , Failure> {
+		self.shell.send_as( name_of( by ) , &self.change_under( by , id , doc , revision , list ) )
+	}
+
+	fn change_under(
+		&self ,
+		by: Uuid ,
+		id: &str ,
+		doc: Uuid ,
+		revision: u64 ,
+		list: Option<( Uuid , u64 , u64 )> ,
+	) -> Change {
 		let ( action , key ) = ( Uuid::random() , vec![ 1; WRAPPED_KEY_SIZE ] );
 		let body = vec![ revision as u8; 20 + BODY_GROWS ];
 		let change = DocChange {
@@ -188,7 +220,7 @@ impl Crew {
 			( input[ "list" ] , input[ "list_number" ] , input[ "secret_number" ] ) =
 				( list.to_string().into() , number.into() , secret.into() );
 		}
-		self.shell.send_as( name_of( by ) , &Change { input , action } )
+		Change { input , action }
 	}
 
 	/// Everything that is new for an account after a position: the docs, what it lost, and the next
@@ -216,7 +248,7 @@ impl Crew {
 		found.is_ok()
 	}
 
-	fn read( &self , account: Uuid , id: Uuid ) -> Value {
+	pub( super ) fn read( &self , account: Uuid , id: Uuid ) -> Value {
 		let input = json!( { "lists": [ { "id": id.to_string() } ] } );
 		let found = self.host().send_as( name_of( account ) , "lists.read" , &input ).unwrap();
 		found[ "items" ].get( 0 ).cloned().unwrap_or( Value::Null )

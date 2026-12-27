@@ -26,6 +26,7 @@ mod old;
 mod past;
 mod queries;
 mod sealed;
+mod sharing;
 mod undo;
 
 const HOME: &str = "https://lambda.example.com";

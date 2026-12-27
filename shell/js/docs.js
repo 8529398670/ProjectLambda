@@ -74,6 +74,8 @@ const Docs = {
 
 	async run( page , { verb , input , idempotency_key , ...act } ) {
 		act.action_id ??= Transport.newId();
+		if ( Object.hasOwn( Sharing.DOCS , verb ) ) return { result: await Sharing.ofDoc( page , verb , input , act ) };
+		if ( verb === "docs.create" && ( input.share ?? null ) !== null ) return this.createShared( page , { verb , input , idempotency_key , ...act } );
 		if ( this.READS.has( verb ) ) {
 			const collection = this.collection( page , input );
 			if ( page.past ) return Past.read( page , collection , verb , input );
@@ -94,6 +96,7 @@ const Docs = {
 
 		const isBatch = verb === "docs.batch";
 		const changes = isBatch ? this.readBatch( page , input ) : [ this.readChange( page , verb , input ) ];
+		await Sharing.mayPlace( page , changes );
 		const plain = await Promise.all( changes.map( ( { collection } ) => this.isPlain( page , collection ) ) );
 		if ( plain.every( Boolean ) ) {
 			for ( const { collection } of changes ) await this.allow( page , collection );
@@ -108,6 +111,22 @@ const Docs = {
 			if ( !isBatch && error instanceof HostError ) delete error.details.index;
 			throw error;
 		}
+	},
+
+	// createShared makes a doc and then shares it. Whoever it is for is asked about first.
+	async createShared( page , { input , ...request } ) {
+		const { verb , idempotency_key , ...act } = request;
+		const { share , ...rest } = input;
+		const collection = this.collection( page , input , true );
+		const context = await Sharing.open( page );
+		const changes = Sharing.read( { share } , "share" ).filter( ( { account , can } ) => account !== context.me && can !== null );
+		await Sharing.loadGroups( context , changes );
+		await Sharing.allow( page , context , [] , changes );
+		if ( !await this.isPlain( page , collection ) ) await Sharing.check( page , context , changes );
+		const made = await this.run( page , { ...request , input: rest } );
+		const result = made.result ?? made.envelope.result;
+		if ( result ) await Sharing.change( page , context , collection , result.id , changes , act , true );
+		return made;
 	},
 
 	failure( status , code , message , details ) {
@@ -220,6 +239,7 @@ const Docs = {
 		const copy = this.copies.get( place );
 		if ( delete_after !== undefined ) copy.deleteAfter = delete_after;
 		copy.ask = ( verb , input ) => this.ask( page , verb , input );
+		copy.allow = () => this.allow( page , page.collections.find( ( one ) => one.id === id ) );
 		return copy;
 	},
 
@@ -400,13 +420,14 @@ const Docs = {
 	},
 
 	show( copy , doc , chosen ) {
-		return this.showAs( doc.item , copy.dataOf( doc ) , chosen );
+		const { list } = doc.item;
+		return this.showAs( { ...doc.item , ...list && doc.item.sealed && { can: copy.lists.rights( list.id )?.can ?? "read" } } , copy.dataOf( doc ) , chosen );
 	},
 
-	showAs( { id , uuid , revision , mode , owner , by , list , created_at , changed_at , delete_at } , opened , chosen ) {
+	showAs( { id , uuid , revision , mode , owner , by , list , can , created_at , changed_at , delete_at } , opened , chosen ) {
 		// The page gets plain JavaScript numbers, as from any answer of the host.
 		const data = JSON.parse( JSON.stringify( Fields.pick( opened , chosen ) ) );
-		return { id , uuid , revision , mode , owner , ...list && { by , list } , created_at , changed_at , ...delete_at && { delete_at } , data };
+		return { id , uuid , revision , mode , owner , ...list && { by , list } , ...can && { can } , created_at , changed_at , ...delete_at && { delete_at } , data };
 	},
 
 	async allOf( page , collection , past ) {
@@ -567,6 +588,9 @@ const Docs = {
 	},
 
 	readChange( page , verb , input ) {
+		if ( ( input.share ?? null ) !== null ) throw Fields.wrong( "share" , "Only docs.create by itself takes share." );
+		// The person is asked about people and groups. A page does not go by lists.
+		if ( ( input.list ?? null ) !== null ) throw Fields.wrong( "list" , "Use share or group to say who a doc is for." );
 		const collection = this.collection( page , input , true );
 		const isNew = verb === "docs.create";
 		const id = isNew && ( input.id ?? null ) === null ? null : this.checkId( this.text( input , "id" ) , "id" );
@@ -616,7 +640,7 @@ const Docs = {
 			try {
 				made = await this.make( page , changes , act );
 			} catch ( error ) {
-				if ( isFresh || !( error instanceof HostError ) ) throw error;
+				if ( isFresh || !( error instanceof HostError ) || error.isAnswer ) throw error;
 				[ stale , isFresh ] = [ changes.filter( ( { isNew } ) => !isNew ) , true ];
 				continue;
 			}
@@ -681,7 +705,7 @@ const Docs = {
 		return made;
 	},
 
-	async makeOne( page , { verb , input , collection , isNew , id , base , create , delete_at } , act , now ) {
+	async makeOne( page , { verb , input , collection , isNew , id , base , create , delete_at , to } , act , now ) {
 		const copy = this.copy( page , collection );
 		const place = `${collection.id}/${id}`;
 		const known = id === null ? null : copy.find( id );
@@ -704,11 +728,12 @@ const Docs = {
 		}
 
 		const old = isThere ? before.read() : {};
-		const { data , more } = Fields.change( verb , input , old );
+		const { data , more } = to ? { data: old , more: {} } : Fields.change( verb , input , old );
+		const list = to ?? ( isThere ? undefined : await Sharing.placeFor( page , collection , input ) );
 		const ends = delete_at === undefined ? isThere ? before.item.delete_at : undefined : delete_at;
 		const isDeleted = verb === "docs.delete";
-		const about = this.about( collection , isThere ? Back.changesOf( verb , input , old , data ) : [ { kind: "made" } ] , isDeleted ? old : data );
-		const { item: next , note } = await copy.seal( isThere ? before.item : null , id , data , isDeleted , act , about );
+		const about = this.about( collection , to ? [] : isThere ? Back.changesOf( verb , input , old , data ) : [ { kind: "made" } ] , isDeleted ? old : data );
+		const { item: next , note } = await copy.seal( isThere ? before.item : null , id , data , isDeleted , act , about , list );
 		const item = { ...next , ...ends && { delete_at: ends } };
 		now.set( `${collection.id}/${item.id}` , { item , read: () => data } );
 		if ( verb === "docs.set" || verb === "docs.replace" ) more.created = !isThere;

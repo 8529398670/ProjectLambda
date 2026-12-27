@@ -285,6 +285,86 @@ host-file.is-over .host-file-place {
 	accent-color: var(--host-accent);
 }
 
+host-people {
+	display: block;
+}
+
+.host-people-picked:not(:empty) {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.5rem;
+	margin-bottom: 0.5rem;
+}
+
+.host-people-picked .btn {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.5rem;
+	max-width: 100%;
+	overflow-wrap: anywhere;
+}
+
+.host-people-found:not(:empty) {
+	max-height: 14rem;
+	margin-top: 0.25rem;
+	overflow-y: auto;
+	border: 1px solid var(--host-edge);
+	border-radius: var(--host-radius);
+}
+
+.host-people-one.btn {
+	display: flex;
+	align-items: center;
+	gap: 0.75rem;
+	width: 100%;
+	min-height: 44px;
+	text-align: start;
+	overflow-wrap: anywhere;
+	border-radius: 0;
+}
+
+.host-people-one.btn:is(:hover, :focus-visible) {
+	background: var(--host-bar);
+}
+
+/* The list scrolls, which would cut the ring off. */
+.host-people-one.btn:focus-visible {
+	outline-offset: -3px;
+}
+
+.host-people-none {
+	margin: 0;
+	padding: 0.5rem 0.75rem;
+	color: var(--host-muted);
+}
+
+host-share:not([hidden]) {
+	display: inline-block;
+}
+
+.host-share.btn {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.5rem;
+}
+
+.host-face {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	min-width: 1.75rem;
+	height: 1.75rem;
+	padding: 0 0.25rem;
+	font-size: 0.8rem;
+	background: var(--host-bar);
+	border: 1px solid var(--host-edge);
+	border-radius: 1rem;
+}
+
+.host-face + .host-face {
+	margin-inline-start: -0.75rem;
+}
+
 /* Nobody drops a file with a finger. */
 @media (pointer: coarse) {
 	.host-file-drop {

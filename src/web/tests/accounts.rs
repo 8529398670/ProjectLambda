@@ -206,6 +206,10 @@ fn every_verb_with_the_ids_of_someone_else() {
 			( "docs.go_back" , on( json!( { "revision": 1 } ) ) ) ,
 			( "docs.restore" , on( json!( {} ) ) ) ,
 			( "docs.purge" , on( json!( {} ) ) ) ,
+			( "docs.give" , on( json!( { "account": account } ) ) ) ,
+			( "docs.move" , on( json!( { "list": doc } ) ) ) ,
+			( "docs.key" , on( json!( {} ) ) ) ,
+			( "docs.open_up" , on( json!( { "revision": 1 , "key": "A".repeat( 43 ) } ) ) ) ,
 		];
 		for ( verb , input ) in changes.iter().chain( &read ) {
 			let answer = other.page( &host , verb , input );
@@ -292,6 +296,11 @@ fn every_verb_with_the_ids_of_someone_else() {
 			json!( { "text": "{}" , "signature": "AAAA" , "key_number": 1 , "keys": [] } ) ,
 		) ,
 		( "people.keys" , json!( { "accounts": [ doc ] } ) ) ,
+		( "people.find" , json!( { "ids": [ doc ] } ) ) ,
+		( "lists.due" , json!( {} ) ) ,
+		( "groups.list" , json!( {} ) ) ,
+		( "groups.rename" , json!( { "id": doc , "name": "Mine" } ) ) ,
+		( "groups.delete" , json!( { "id": doc } ) ) ,
 		( "docs.changes" , after( "after" , json!( "" ) ) ) ,
 		( "docs.batch" , json!( { "changes": [ { "verb": "docs.put" , "input": whole } ] } ) ) ,
 		(

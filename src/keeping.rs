@@ -387,6 +387,8 @@ impl Keeping {
 		for instance in self.instances() {
 			if instance.database.view( |tx| lists::has_over( tx , now ) )? {
 				instance.database.update( |tx| lists::end_over( tx , now ) )?;
+				// An app can be for a group only.
+				self.engine.host().people.end_lost( instance.id )?;
 			}
 		}
 		Ok( () )

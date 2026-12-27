@@ -166,6 +166,7 @@ fn collections_change_and_go() {
 		|one: &Value| json!( { "instance": one[ "instance" ][ "id" ] , "id": one[ "id" ] } );
 	let count = owner.get( "collections.count" , &place( &cards ) );
 	assert_eq!( ( &count[ "docs" ] , &count[ "files" ] ) , ( &json!( 1 ) , &json!( 0 ) ) );
+	assert_eq!( count[ "sealed" ] , 0 );
 	assert!( count[ "bytes" ].as_u64().unwrap() > 100 );
 
 	let change = |one: &Value , path: &[ &str ] , value: Value| {

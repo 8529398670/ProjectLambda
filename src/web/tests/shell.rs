@@ -129,8 +129,12 @@ fn the_shell_fits_together() {
 		"docs.create" ,
 		"docs.delete" ,
 		"docs.get" ,
+		"docs.give" ,
 		"docs.go_back" ,
+		"docs.key" ,
 		"docs.list" ,
+		"docs.move" ,
+		"docs.open_up" ,
 		"docs.purge" ,
 		"docs.put" ,
 		"docs.query" ,
@@ -161,6 +165,9 @@ fn the_shell_fits_together() {
 		"files.send" ,
 		"files.start" ,
 		"files.trash" ,
+		"groups.delete" ,
+		"groups.list" ,
+		"groups.rename" ,
 		"holders.sign_in" ,
 		"host.describe" ,
 		"host.usage" ,
@@ -204,6 +211,7 @@ fn the_shell_fits_together() {
 		"lambdas.start" ,
 		"lambdas.status" ,
 		"links.look" ,
+		"lists.due" ,
 		"lists.read" ,
 		"lists.save" ,
 		"links.use" ,
@@ -251,6 +259,7 @@ fn the_shell_fits_together() {
 		"passwords.remove" ,
 		"passwords.set" ,
 		"passwords.sign_in" ,
+		"people.find" ,
 		"people.keys" ,
 		"people.me" ,
 		"people.trust" ,
@@ -299,6 +308,7 @@ fn the_shell_fits_together() {
 		"account.box" ,
 		"account.collection" ,
 		"account.invites" ,
+		"account.lists" ,
 		"account.sign" ,
 		"collection.proof" ,
 		"doc.made" ,
@@ -314,13 +324,29 @@ fn the_shell_fits_together() {
 		"list.box" ,
 		"list.check" ,
 		"list.collection" ,
+		"list.everyone" ,
+		"list.doc" ,
+		"list.shared" ,
 		"recovery.check" ,
+	];
+	// What a page asks for and the shell does itself, out of other verbs.
+	let of_shell = [
+		"docs.access" ,
+		"docs.leave" ,
+		"docs.share" ,
+		"groups.change" ,
+		"groups.create" ,
+		"groups.leave" ,
+		"groups.members" ,
+		"page.groups" ,
+		"page.share" ,
 	];
 	let portal: &[ &str ] = if cfg!( feature = "portal" ) { &[ "portal.show" ] } else { &[] };
 	for name in &used {
 		let known = texts.contains_key( name )
 			|| labels.contains( name )
-			|| subkeys.contains( &name.as_str() );
+			|| subkeys.contains( &name.as_str() )
+			|| of_shell.contains( &name.as_str() );
 		let known = known || portal.contains( &name.as_str() );
 		assert!( known || verbs.contains( &name.as_str() ) , "no text {name}" );
 	}

@@ -23,7 +23,7 @@ fn read_name( input: &Input ) -> Result<String , Failure> {
 pub( super ) fn docs_in( instance: &Instance ) -> Result<u64> {
 	let mut sum = 0;
 	for one in instance.collections.all() {
-		sum += Docs::size_of( instance , one.id )?.0;
+		sum += Docs::size_of( instance , one.id )?.docs;
 	}
 	Ok( sum )
 }
@@ -56,12 +56,14 @@ impl Manage {
 	}
 
 	/// Makes one. From another one come the settings of the collections and the apps that are
-	/// named, and nothing that anyone saved there.
+	/// named, and nothing that anyone saved there. An app that is limited starts with admins only.
 	pub( super ) fn make_instance( &self , _: &Call , input: &Input ) -> Result<Json> {
 		let name = read_name( input )?;
 		let mut texts = Vec::new();
+		let mut source = None;
 		if optional_id( input , "from" )?.is_some() {
 			let from = self.living( input , "from" )?;
+			source = Some( from.id );
 			for name in input.optional_texts( "collections" )?.unwrap_or_default() {
 				let found = from.collections.find( &name );
 				let found =
@@ -83,6 +85,10 @@ impl Manage {
 		}
 		let mut problems = Vec::new();
 		for id in apps {
+			// Before anybody can open it there.
+			if let Some( from ) = source {
+				self.people().limit_like( id , from , made.id )?;
+			}
 			problems.extend( self.apps().change_instances( id , &made , true )?.err() );
 		}
 		// It is made all the same, and the owner can go on from there.
