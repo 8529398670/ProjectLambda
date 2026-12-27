@@ -1,6 +1,6 @@
 # Settings
 
-A wrong value stops the release of that page or lambda, and `host check` says which line it is. A key that is not here gives a warning.
+A wrong value stops the release of that page or lambda, and `host check` says which line it is. It stops at the first one, and lists the warnings only once there is none. A key that is not here gives a warning. It needs a Git repo. Where the host is built already, `<host>/target/debug/host check .` runs it alone, with no Rust.
 
 ## `pages/<name>/config.yaml`
 

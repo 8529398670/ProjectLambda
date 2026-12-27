@@ -208,6 +208,39 @@ fn the_most_private_on_a_list_decides() {
 }
 
 #[ test ]
+fn wrong_keys_do_not_stay() {
+	let crew = Crew::new();
+	let two = Draft::first( L , "list" , json!( [ manager( ONE ) , member( OTHER , "read" ) ] ) );
+	crew.save( ONE , &two , &[ ( ONE , 2 ) , ( OTHER , 2 ) ] ).unwrap();
+	crew.pick( &[ ONE , OTHER ].map( |id| ( id , Reaches::All ) ) , Reaches::All );
+	let instance = &crew.host().instance;
+	let spoil = |number: u64 , doc: Option<Uuid>| {
+		let bad = text_of( &[ 99; 32 ] );
+		let docs: BTreeMap<_ , _> = doc.iter().map( |id| ( id.to_string() , bad.clone() ) ).collect();
+		let inside =
+			json!( { "collections": { crew.shell.cards.to_string(): bad } , "docs": docs } )
+				.to_string();
+		let to = instance.keys.escrow().public();
+		let sealed = text_of( &seal_escrow( &to , instance.id , L , number , inside.as_bytes() ) );
+		let keys = json!( { "keys": [ { "id": L.to_string() , "number": number , "sealed": sealed } ] } );
+		code( crew.host().send_as( "page other" , "escrow.save" , &keys ) )
+	};
+	// Not for a secret that the list does not have.
+	assert_eq!( spoil( 2 , None ) , "bad_input" );
+	// Before there is a doc, nobody can tell.
+	assert_eq!( spoil( 1 , Some( B ) ) , "" );
+	crew.seal( ONE , "ours" , B , 1 , Some( &two ) );
+	let get = || crew.card( "run one" , "docs.get" , "ours" , &json!( {} ) );
+	assert_eq!( code( get() ) , "no_key" );
+	crew.give( "page one" ).unwrap();
+	assert_eq!( get().unwrap()[ "data" ][ "n" ] , json!( 1 ) );
+	assert_eq!( crew.wanted( "page one" ) , json!( { "keys": [] } ) );
+	// The right one stays.
+	assert_eq!( spoil( 1 , Some( B ) ) , "" );
+	assert_eq!( get().unwrap()[ "data" ][ "n" ] , json!( 1 ) );
+}
+
+#[ test ]
 fn new_docs_are_closed_for_whoever_is_private() {
 	let crew = Crew::new();
 	let make = |by: &str , id: &str| {

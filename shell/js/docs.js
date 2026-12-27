@@ -75,7 +75,9 @@ const Docs = {
 	},
 
 	// With `canWait` false, a change that needs something after it does not wait for the host.
-	async run( page , { verb , input , idempotency_key , ...act } , canWait = true ) {
+	// So does one with `waits` false, which fails then.
+	async run( page , { verb , input , idempotency_key , clash , waits = true , ...act } , canWait = true ) {
+		canWait &&= waits;
 		act.action_id ??= Transport.newId();
 		if ( Object.hasOwn( Sharing.DOCS , verb ) ) return { result: await Sharing.ofDoc( page , verb , input , act ) };
 		if ( verb === "docs.create" && ( input.share ?? null ) !== null ) return this.createShared( page , { verb , input , idempotency_key , ...act } );
@@ -92,6 +94,7 @@ const Docs = {
 		if ( verb === "docs.purge" ) return { envelope: await Page.send( page , { verb , input , idempotency_key , ...act } ) };
 		if ( this.BACK.has( verb ) ) return this.bringBack( page , { verb , input , idempotency_key } , act );
 
+		if ( !waits && await Away.look() && !Away.isUpdating ) throw Waiting.offline();
 		const isBatch = verb === "docs.batch";
 		const changes = isBatch ? this.readBatch( page , input ) : [ this.readChange( page , verb , input ) ];
 		let mustWait = false;
@@ -101,7 +104,7 @@ const Docs = {
 			if ( !mustWait ) throw error;
 		}
 		try {
-			const results = await Waiting.save( page , { changes , act , idempotency_key , canWait , mustWait , keepsAll: isBatch && input.keeps_all === true } , ( once ) => this.change( page , { verb , input , isBatch , idempotency_key } , changes , act , once ) );
+			const results = await Waiting.save( page , { changes , act , idempotency_key , clash , canWait , mustWait , keepsAll: isBatch && input.keeps_all === true } , ( once ) => this.change( page , { verb , input , isBatch , idempotency_key } , changes , act , once ) );
 			return { result: isBatch ? { results } : results[ 0 ] };
 		} catch ( error ) {
 			if ( error.envelope ) return { envelope: error.envelope };
@@ -775,6 +778,7 @@ const Docs = {
 		const list = to ?? ( isThere ? undefined : await Sharing.placeFor( page , collection , input ) );
 		const ends = delete_at === undefined ? isThere ? before.item.delete_at : undefined : delete_at;
 		const isDeleted = verb === "docs.delete";
+		if ( isThere && before.item.list && ends !== before.item.delete_at ) await copy.checkAdder( before.item.list.id , () => ( ends ? Date.parse( ends ) : null ) !== ( before.item.delete_at ? Date.parse( before.item.delete_at ) : null ) );
 		const about = this.about( collection , to ? [] : isThere ? Back.changesOf( verb , input , old , data ) : [ { kind: "made" } ] , isDeleted ? old : data );
 		const { item: next , note } = await copy.seal( isThere ? before.item : null , id , data , isDeleted , act , about , list );
 		const item = { ...next , ...ends && { delete_at: ends } };

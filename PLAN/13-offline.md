@@ -6,7 +6,7 @@ An app keeps working when the connection drops, and catches up by itself when it
 
 - **What is saved on the device**: the shell, the files of pages used recently, and the docs those pages read. They are sealed with a key that the browser keeps and does not let scripts copy out. Files attached to docs are saved once they have been opened, if there is room.
 - **Opening an app**: one that was used recently opens with no connection and shows the last data it had, with the time it is from.
-- **Changing things**: doc changes and uploads go into a waiting list on the device, and the screen shows them at once. A line at the bottom says, for example, “The host cannot be reached. Changes that wait: 3”. The person can open the list and drop any of them.
+- **Changing things**: doc changes and uploads go into a waiting list on the device, and the screen shows them at once. A line at the bottom says, for example, “The host cannot be reached. Changes that wait: 3”. The person can open the list and drop any of them. The line is a row of its own below the page, so it covers nothing.
 - **Undo** takes a waiting change off the list. Undoing something the host already has waits like any other change. The [History panel](12-undo-and-history.md#history-panel) shows only what is on the device.
 - **Queries** run over the saved docs, and the answer says that it may not be complete.
 - **Lambdas cannot run**, on the host or on a [linked computer](20-on-your-computer.md), because each run is started by the host. A call fails at once with the code `offline`. A page can mark a call to run later, and it is then sent as a job once the connection is back. A [keyed call](10-encryption.md#doc-keys-in-lambda-calls) is never saved, so it cannot wait.
@@ -38,8 +38,8 @@ A waiting change carries the doc as it was before. The shell compares the fields
 | --- | --- |
 | Someone changed other fields | Both stay |
 | Both added to a number, or changed a list | Both count |
-| Someone changed the same field | The collection’s `clash` setting decides |
-| Someone deleted the doc | The person is asked: restore it with their change, or drop the change |
+| Someone changed the same field | `clash` decides: what the page said for this change, or else the collection’s setting |
+| Someone deleted the doc, or the person has it no more | They are asked once for each doc: bring it back with their changes, or drop them. If it is still there for others, what they had becomes a new doc of their own |
 | The doc was replaced as a whole, or the host does not know the revision it was based on, after a long wait or a restored backup | Counts as a change to every field |
 | The person may no longer change the doc | Refused. They can copy out what they wrote |
 
@@ -50,6 +50,10 @@ A waiting change carries the doc as it was before. The shell compares the fields
 | `first` | The saved value stays, and the person is told that theirs was not used |
 
 This is about one doc. Between the two sides of a [mirror](14-copies-and-mirrors.md#how-a-mirror-stays-in-step), the last change always wins.
+
+A page can say for one change that the last one wins, such as for the place of a card, and that a change must not wait at all, such as a note that a job is running. The question calls a field what the app calls it in its `language.yaml`, under `fields`.
+
+With the host there, nobody is asked. An app saves a text that people type on the condition that nobody was faster, and otherwise puts both texts together with `host.mergeText`, which leaves out no new word of either.
 
 Whichever value is not used is kept in the history, so it can still be picked later. Changes that need a decision stay in the bar, and also go in the person’s [notification list](21-outside-services.md#notifications).
 

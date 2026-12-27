@@ -17,6 +17,10 @@ note:
   delete_no: Keep
   missing: This note is not here any more.
   read_only: You can read this note but not change it.
+# What the host calls the fields when two people changed the same one without a connection.
+fields:
+  title: Title
+  text: Text
 message:
   not_saved: That was not saved. Check the connection and change it again.
   not_counted: The words could not be counted. Try again.

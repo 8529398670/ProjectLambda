@@ -3,6 +3,8 @@ root = true
 [*.{rs,py,js,css,html,sh}]
 indent_style = tab
 tab_width = 5
+# Read by scripts/format.py of ProjectLambda: together is "});", spaced is "} );".
+closing_brackets = together
 
 # Lambdas in Python.
 [main]

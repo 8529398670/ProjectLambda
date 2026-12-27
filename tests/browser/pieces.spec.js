@@ -461,3 +461,42 @@ test.describe( "with the keyboard alone" , () => {
 		}
 	});
 });
+
+test( "two texts are put together and nothing of them is lost" , async ( { owner } ) => {
+	await owner.goto( "/notes" );
+	const frame = await frameOf( owner );
+	const merge = ( ...texts ) => frame.evaluate( ( texts ) => host.mergeText( ...texts ) , texts );
+	const cases = [
+		[ "a b c" , "a b c" , "a x c" , "a x c" ],
+		[ "a b c" , "a y c" , "a b c" , "a y c" ],
+		[ "one two three four" , "ONE two three four" , "one two three FOUR" , "ONE two three FOUR" ],
+		// Both went on at the same place.
+		[ "Buy" , "Buy milk" , "Buy bread" , "Buy bread milk" ],
+		[ "Buy mi" , "Buy milk" , "Buy mi and bread" , "Buy milk and bread" ],
+		[ "" , "mine" , "theirs" , "theirs mine" ],
+		[ "a\nb\n" , "a\nmine\nb\n" , "a\nb\ntheirs\n" , "a\nmine\nb\ntheirs\n" ],
+		// One wrote something else altogether, and the other one a word more.
+		[ "from another device" , "typed here" , "again from another device" , "again from another device typed here" ],
+		[ "old text" , "old text and more" , "new" , "new and more" ],
+		// What one of them deleted is gone, unless the other one changed it.
+		[ "keep drop" , "keep" , "keep drop" , "keep" ],
+	];
+	for ( const [ before , mine , theirs , both ] of cases ) expect( await merge( before , mine , theirs ) , JSON.stringify( [ before , mine , theirs ] ) ).toBe( both );
+	// At random, every new word of both is in it, also in one so long that lines are compared.
+	const lost = await frame.evaluate( () => {
+		const bad = [];
+		for ( let turn = 0; turn < 300; turn++ ) {
+			const words = Array.from( { length: turn % 50 === 0 ? 4000 : turn % 12 } , ( _ , at ) => `w${at}` );
+			const change = ( name ) => {
+				const own = [ ...words ];
+				for ( let n = 0; n < 4; n++ ) own.splice( Math.floor( Math.random() * ( own.length + 1 ) ) , Math.floor( Math.random() * 2 ) , `${name}${n}` );
+				return own;
+			};
+			const [ mine , theirs ] = [ change( "m" ) , change( "t" ) ];
+			const both = host.mergeText( words.join( " " ) , mine.join( " " ) , theirs.join( " " ) ).split( /\s+/ );
+			for ( const word of [ ...mine , ...theirs ] ) if ( !word.startsWith( "w" ) && !both.includes( word ) ) bad.push( [ words.length , word ] );
+		}
+		return bad;
+	});
+	expect( lost ).toEqual( [] );
+});

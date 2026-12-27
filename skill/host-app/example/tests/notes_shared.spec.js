@@ -19,17 +19,44 @@ test( "two people write in one note at the same time, in different fields, and b
 		}
 		await expect.poll( () => noteOf( mine , id ) ).toEqual( { title: "Plan B" , text: "Some words" } );
 
-		// What somebody has typed and not saved yet is not replaced by what the other wrote.
+		// What somebody has typed and not saved yet is put together with what the other wrote.
 		await text( theirs ).fill( "Mine" );
 		expect( await change( mine , id , { text: "Theirs" } ) ).toBe( "" );
-		await expect( text( theirs ) ).toHaveValue( "Mine" );
-		await expect.poll( () => noteOf( mine , id ).then( ( data ) => data.text ) ).toBe( "Mine" );
-		await expect( text( mine ) ).toHaveValue( "Mine" );
+		await expect( text( theirs ) ).toHaveValue( "Theirs Mine" );
+		await expect.poll( () => noteOf( mine , id ).then( ( data ) => data.text ) ).toBe( "Theirs Mine" );
+		await expect( text( mine ) ).toHaveValue( "Theirs Mine" );
+	});
+});
+
+test( "two people type in one text at the same time, and every word stays" , async ( { owner , browser , host } ) => {
+	await party( { owner , browser , host } , { note: { title: "Plan" , text: "middle" } } , async ( { mine , theirs , page , id } ) => {
+		for ( const frame of [ mine , theirs ] ) await expect( text( frame ) ).toHaveValue( "middle" );
+		await text( mine ).focus();
+		await text( mine ).evaluate( ( field ) => field.setSelectionRange( 0 , 0 ) );
+		await text( theirs ).focus();
+		await text( theirs ).evaluate( ( field ) => field.setSelectionRange( 6 , 6 ) );
+		await Promise.all( [
+			owner.keyboard.type( "one two three four five " , { delay: 80 } ),
+			page.keyboard.type( " six seven eight nine ten" , { delay: 80 } ),
+		]);
+		const all = "one two three four five middle six seven eight nine ten";
+		for ( const frame of [ mine , theirs ] ) await expect( text( frame ) ).toHaveValue( all );
+		await expect.poll( () => noteOf( mine , id ).then( ( data ) => data.text ) ).toBe( all );
+	});
+});
+
+test( "what was just typed is there after going home at once" , async ( { owner , browser , host } ) => {
+	await party( { owner , browser , host } , {} , async ( { theirs , mine , page , id } ) => {
+		await text( theirs ).fill( "Just now" );
+		await page.locator( "#bar-home" ).click();
+		await expect( page.locator( "#frame-place iframe" ) ).toHaveCount( 0 );
+		await expect.poll( () => noteOf( mine , id ).then( ( data ) => data.text ) ).toBe( "Just now" );
 	});
 });
 
 test( "a field that somebody has not changed follows the other, and keeps the cursor by its words" , async ( { owner , browser , host } ) => {
 	await party( { owner , browser , host } , { note: { title: "Plan" , text: "Some words" } } , async ( { mine , theirs , page , id } ) => {
+		await expect( text( theirs ) ).toHaveValue( "Some words" );
 		await text( theirs ).focus();
 		await text( theirs ).evaluate( ( field ) => field.setSelectionRange( 5 , 5 ) );
 		// The other puts words before the cursor.

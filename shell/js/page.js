@@ -171,7 +171,7 @@ const Page = {
 			try { return await Waiting.answer( page , { input , ...act } ); } finally { page.waiting--; }
 		}
 		if ( isOf( "docs" ) || Docs.CALLS.has( verb ) && ( input?.docs ?? null ) !== null ) {
-			try { return isDone( await Docs.answer( page , { verb , input , idempotency_key , ...act } ) ); } finally { page.waiting--; }
+			try { return isDone( await Docs.answer( page , { verb , input , idempotency_key , ...act , ...this.savingOf( message ) } ) ); } finally { page.waiting--; }
 		}
 		if ( Object.hasOwn( Sharing.OTHERS , verb ) ) {
 			try { return await Sharing.answer( page , { verb , input } , act ); } finally { page.waiting--; }
@@ -202,6 +202,11 @@ const Page = {
 	actOf( page , { action_id , part_of , label } ) {
 		const text = typeof label === "string" ? [ ...label.trim() ].slice( 0 , this.LONGEST_LABEL ).join( "" ) : "";
 		return { action_id: typeof action_id === "string" ? action_id : Transport.newId() , part_of: part_of ?? undefined , view: this.addressOf( page ) , label: text || undefined };
+	},
+
+	// savingOf gives how a page wants its change to be saved while the host is away.
+	savingOf( { waits , clash } ) {
+		return { ...waits === false && { waits } , ...[ "ask" , "last" , "first" ].includes( clash ) && { clash } };
 	},
 
 	// addressOf is where a page is in its app. A page that no frame shows is nowhere.

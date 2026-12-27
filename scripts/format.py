@@ -5,7 +5,8 @@
     rows[ 0 ]         the same for indexes, types and attributes
     { "a": 1 }        and for braces
     f()  []  {}       an empty pair stays closed
-    });               and so do brackets that close together at the start of a line
+    });               and so do brackets that close together at the start of a line,
+                      unless .editorconfig says closing_brackets = spaced: } );
     f( a , key=1 )    in Python, a keyword argument keeps a tight =
 
 Rust goes through rustfmt first, which decides the lines and the indent and has
@@ -37,6 +38,8 @@ CLOSING = set( PAIRS.values() )
 # Formatting again can move a line inside a macro, which rustfmt measures with
 # its spaces. It settles after one or two rounds.
 ROUNDS = 5
+# What .editorconfig can say of brackets that close together at the start of a line.
+CLOSING_STYLES = ( "together" , "spaced" )
 INDENT = 5
 
 RUST = re.compile(
@@ -69,6 +72,19 @@ JAVASCRIPT = re.compile(
 	re.DOTALL | re.VERBOSE ,
 )
 REGEX = re.compile( r"/(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\\[\n])+/\w*" )
+
+
+def closing_style( root ):
+	"""The closing_brackets of the .editorconfig in a folder. Editors skip a setting they do not know."""
+	path = root / ".editorconfig"
+	found = re.findall( r"^[ \t]*closing_brackets[ \t]*=[ \t]*(.*?)[ \t]*$" , path.read_text( encoding="utf-8" ) , re.MULTILINE ) if path.is_file() else []
+	style = found[ -1 ] if found else CLOSING_STYLES[ 0 ]
+	if style not in CLOSING_STYLES:
+		sys.exit( f"error: closing_brackets in {path} is \"{style}\", and has to be one of: {', '.join( CLOSING_STYLES )}" )
+	return style
+
+
+is_together = True  # set by main, from closing_style
 
 
 def gap( before , after ):
@@ -163,7 +179,7 @@ def space_signs( text , split ):
 		if last_kind != "line" and kind not in ( "line" , "comment" ):
 			wanted = gap( last if last_kind == "sign" else "" , token if kind == "sign" else "" )
 			space = space if wanted is None else wanted
-			if only_closed and closes:
+			if is_together and only_closed and closes:
 				space = ""
 		out += [ space , token ]
 		only_closed = kind == "line" or only_closed and closes
@@ -203,7 +219,7 @@ def format_python( text ):
 			continue
 		signs = [ token.string if token.type == tokenize.OP else "" for token in ( before , after ) ]
 		wanted = gap( *signs )
-		if signs[ 1 ] in CLOSING and not lines[ before.end[ 0 ] - 1 ][ :before.end[ 1 ] ].strip( " \t)]}" ):
+		if is_together and signs[ 1 ] in CLOSING and not lines[ before.end[ 0 ] - 1 ][ :before.end[ 1 ] ].strip( " \t)]}" ):
 			wanted = ""
 		if wanted is not None:
 			edits.append( ( before.end[ 0 ] - 1 , before.end[ 1 ] , after.start[ 1 ] , wanted ) )
@@ -301,12 +317,14 @@ def format_file( root , path , check ):
 
 
 def main():
+	global is_together
 	words = sys.argv[ 1: ]
 	is_check = words[ :1 ] == [ "--check" ]
 	folders = words[ is_check: ]
 	if len( folders ) > 1 or any( folder.startswith( "-" ) for folder in folders ):
 		sys.exit( __doc__ )
 	root = Path( folders[ 0 ] ).resolve() if folders else ROOT
+	is_together = closing_style( root ) == "together"
 	listed = [ "git" , "ls-files" , "-z" , "--cached" , "--others" , "--exclude-standard" ]
 	found = subprocess.run( listed , cwd=root , capture_output=True , text=True )
 	if found.returncode != 0:

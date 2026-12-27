@@ -183,6 +183,66 @@ export function waitingTests( isReadable ) {
 		});
 	}
 
+	test( "a page says how one change is saved" , async ( { owner , browser , host } ) => {
+		await together( { owner , browser , host , isReadable } , "Una" , async ( { mine , theirs , other } ) => {
+			await make( mine , "one" );
+			await answering( owner , "yes" , () => share( mine , "one" , [ { account: other , can: "change" } ] ) );
+			await read( mine , "one" );
+			await goAway( owner );
+			// One that must not wait fails, and nothing of it is left.
+			expect( await run( mine , () => host.docs.set( "cards" , "one" , { note: "Now" } , { waits: false } ).then( () => "" ) ) ).toBe( "offline" );
+			expect( await waits( mine ) ).toEqual( [] );
+			// It is not refused if the host is back and nobody noticed yet.
+			expect( await owner.evaluate( async () => {
+				const { isBack } = Updating;
+				Updating.isBack = async () => true;
+				try { return [ Away.isAway , await Away.look() , Away.isAway ]; } finally { Updating.isBack = isBack; }
+			})).toEqual( [ true , false , false ] );
+			await goAway( owner );
+			// The collection would ask, and this change does not.
+			expect( await run( mine , () => host.docs.set( "cards" , "one" , { title: "Mine" } , { clash: "last" } ).then( ( { waiting } ) => waiting ) ) ).toBe( true );
+			await set( theirs , "one" , "Theirs" );
+			await comeBack( owner );
+			await isSent( owner );
+			expect( await waits( mine ) ).toEqual( [] );
+			expect( await read( theirs , "one" ) ).toBe( "Mine" );
+			expect( await run( mine , () => host.docs.set( "cards" , "one" , { note: "Now" } , { waits: false } ).then( () => "" ) ) ).toBe( "" );
+		});
+	});
+
+	test( "a page has a moment to save what is typed" , async ( { owner , host } ) => {
+		const frame = await start( owner , host , isReadable );
+		await make( frame , "typed" );
+		await frame.evaluate( () => {
+			host.unsaved( true );
+			host.on( "leave" , async () => {
+				await new Promise( ( resolve ) => { setTimeout( resolve , 300 ); } );
+				await host.docs.set( "cards" , "typed" , { title: "Saved at the end" } );
+				host.unsaved( false );
+			});
+		});
+		// The browser is told to ask before the tab is closed.
+		const asks = () => owner.evaluate( () => !dispatchEvent( new Event( "beforeunload" , { cancelable: true } ) ) );
+		expect( await asks() ).toBe( true );
+		await owner.locator( "#bar-home" ).click();
+		await expect( owner.locator( "#frame-place iframe" ) ).toHaveCount( 0 );
+		expect( await asks() ).toBe( false );
+		const again = await openApp( owner , host );
+		expect( await read( again , "typed" ) ).toBe( "Saved at the end" );
+
+		// What cannot be saved is asked about, and the page stays with its address.
+		await again.evaluate( () => host.unsaved( true ) );
+		const address = owner.url();
+		const home = () => owner.locator( "#bar-home" ).click();
+		await home();
+		await owner.locator( "#ask-no" ).click();
+		await expect.poll( () => owner.url() ).toBe( address );
+		expect( await read( again , "typed" ) ).toBe( "Saved at the end" );
+		await home();
+		await owner.locator( "#ask-yes" ).click();
+		await expect( owner.locator( "#frame-place iframe" ) ).toHaveCount( 0 );
+	});
+
 	test( "undo without a connection" , async ( { owner , host } ) => {
 		const frame = await start( owner , host , isReadable );
 		await make( frame , "card" );

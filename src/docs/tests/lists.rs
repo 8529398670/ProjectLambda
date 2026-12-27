@@ -108,7 +108,8 @@ impl Crew {
 			"signature": text_of( &self.keys[ &by ].sign( &Statement::list_text( &text ) ) ) ,
 			"text": text , "key_number": 2 , "keys": for_whom.iter().map( key ).collect::<Vec<_>>() ,
 		});
-		if draft.kind == "group" {
+		// Whoever takes themself off sends no name.
+		if draft.kind == "group" && draft.members.to_string().contains( &by.to_string() ) {
 			let is_everyone = draft.id == crate::lists::everyone_of( self.host().instance.id );
 			input[ "name" ] = if is_everyone { "Everyone" } else { "Friends" }.into();
 		}
@@ -401,6 +402,27 @@ fn lists_that_lie() {
 	crew.save( ONE , &left , &[] ).unwrap();
 	let empty = left.next( json!( [] ) , false );
 	assert_eq!( code( crew.save( OTHER , &empty , &[] ) ) , "last_manager" );
+}
+
+#[ test ]
+fn whoever_only_adds_ends_nothing() {
+	let crew = Crew::new();
+	let list = Draft::first( L , "list" , json!( [ manager( ONE ) , member( OTHER , "add" ) ] ) );
+	crew.save( ONE , &list , &[ ( ONE , 2 ) , ( OTHER , 2 ) ] ).unwrap();
+	let put = |by: Uuid , revision: u64 , more: &Value| {
+		let under = Some( ( list.id , list.number , list.secret ) );
+		let mut change = crew.change_under( by , "wall" , A , revision , under );
+		change.input.as_object_mut().unwrap().extend( more.as_object().unwrap().clone() );
+		code( crew.shell.send_as( name_of( by ) , &change ) )
+	};
+	let ends = json!( { "delete_at": "2999-01-01T00:00:00Z" } );
+	assert_eq!( put( ONE , 1 , &json!( {} ) ) , "" );
+	assert_eq!( put( OTHER , 2 , &json!( {} ) ) , "" );
+	assert_eq!( put( OTHER , 3 , &ends ) , "add_only" );
+	assert_eq!( put( ONE , 3 , &ends ) , "" );
+	// Nor can they take away the end that somebody else set. The same one is no change.
+	assert_eq!( put( OTHER , 4 , &json!( { "delete_at": null } ) ) , "add_only" );
+	assert_eq!( put( OTHER , 4 , &ends ) , "" );
 }
 
 #[ test ]

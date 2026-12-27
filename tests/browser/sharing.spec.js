@@ -141,6 +141,8 @@ test( "who can only add cannot do more without being noticed" , async ( { owner 
 		expect( await lines( mine ) ).toEqual( [ "one" , "two" ] );
 		expect( await write( theirs , [ "two" ] ) ).toBe( "add_only" );
 		expect( await save( theirs , "log" , "Renamed" ) ).toBe( "add_only" );
+		const end = ( frame , at ) => frame.evaluate( ( at ) => host.docs.set( "cards" , "log" , {} , { delete_at: at } ).then( () => "" , ( { code } ) => code ) , at );
+		expect( await end( theirs , "2999-01-01T00:00:00Z" ) ).toBe( "add_only" );
 		// A changed shell does it anyway.
 		await page.evaluate( () => { Copy.isAdded = () => true; } );
 		expect( await write( theirs , [ "mine" ] ) ).toBe( "" );

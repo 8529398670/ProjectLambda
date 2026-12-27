@@ -1,6 +1,7 @@
 // The screens for people: inviting, roles, end dates, who can open an app, limits, helping and
 // removing, as the owner and as an admin.
 import { another , expect , frameOf , fromMenu , isOpen , signIn , test } from "./fixtures.js";
+import { answering , listed , make , read , run , share , together } from "./share.js";
 
 // Its people are not those of the other files.
 test.use( { isAlone: "people" } );
@@ -119,6 +120,50 @@ test( "somebody is invited, made an admin, and sees only what is theirs" , async
 			await other.goto( next );
 			await expect( other.locator( "body" ) ).toContainText( "This invite does not work any more" );
 		});
+	});
+});
+
+test( "whoever joins by a link for a group sees only what is theirs" , async ( { owner , browser , host } ) => {
+	await owner.goto( `${host.address}/test` );
+	expect( await make( await frameOf( owner ) , "of-sam" ) ).toBe( "" );
+	const link = await invite( owner , host , async () => {
+		await body( owner ).getByLabel( "Who is it for" ).selectOption( { label: "A group, with one link for all" } );
+		await body( owner ).getByLabel( "How many people can join" ).fill( "2" );
+	});
+	await another( browser , ( first ) => another( browser , async ( second ) => {
+		const frames = [];
+		for ( const [ page , name ] of [ [ first , "Pat" ] , [ second , "Lou" ] ] ) {
+			await join( page , link , name );
+			await isOpen( page );
+			await page.goto( `${host.address}/test` );
+			frames.push( await frameOf( page ) );
+			expect( await make( frames.at( -1 ) , `of-${name}` ) ).toBe( "" );
+		}
+		for ( const [ frame , name , other ] of [ [ frames[ 0 ] , "Pat" , "Lou" ] , [ frames[ 1 ] , "Lou" , "Pat" ] ] ) {
+			expect( await listed( frame ) ).toEqual( [ `of-${name}` ] );
+			for ( const id of [ "of-sam" , `of-${other}` ] ) expect( await read( frame , id ) ).toBe( "not_found" );
+		}
+	}));
+});
+
+test( "whoever is removed opens nothing that is written afterwards" , async ( { owner , browser , host } ) => {
+	await together( { owner , browser , host } , "Uma" , async ( { page , mine , theirs , other } ) => {
+		expect( await make( mine , "of-both" ) ).toBe( "" );
+		await answering( owner , "yes" , () => share( mine , "of-both" , [ { account: other , can: "change" } ] ) );
+		expect( await read( theirs , "of-both" ) ).toBe( "of-both" );
+		await open( owner , host , "Uma" );
+		await sure( body( owner ) , "Remove from this instance" );
+		await owner.goto( `${host.address}/test` );
+		const again = await frameOf( owner );
+		expect( await run( again , () => host.docs.set( "cards" , "of-both" , { title: "later" } ).then( () => "" ) ) ).toBe( "" );
+		expect( await read( again , "of-both" ) ).toBe( "later" );
+		// The page that is open says so at its next request and has nothing of it. The page after
+		// that knows nobody any more.
+		const got = await read( theirs , "of-both" ).catch( () => "closed" );
+		expect( got ).not.toBe( "later" );
+		await expect( page.locator( "#screen-removed" ) ).toBeVisible();
+		await page.goto( `${host.address}/test` );
+		await expect( page.locator( "#screen-signed-out" ) ).toBeVisible();
 	});
 });
 

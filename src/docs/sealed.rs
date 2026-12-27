@@ -269,7 +269,9 @@ impl Writer<'_> {
 				return Err( no_doc().into() );
 			}
 			// Someone who can only add saves all of it too, and each device looks at what is new.
-			check_right( &self.sight , &meta , if deleted { Can::Change } else { Can::Add } )?;
+			let is_ending = put.delete_at.is_some_and( |at| at != meta.delete_at );
+			let is_more = deleted || restore || is_ending;
+			check_right( &self.sight , &meta , if is_more { Can::Change } else { Can::Add } )?;
 			let is_right = if put.closes {
 				// It takes away what was there before, so it is for whoever manages the doc.
 				if meta.sealed.is_none() && !self.may_share( &meta )? {

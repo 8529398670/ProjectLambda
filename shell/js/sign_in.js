@@ -123,10 +123,11 @@ const SignIn = {
 		let heading = Text.get( setup ? "sign_in.heading_setup" : "sign_in.heading" );
 		if ( found.name ) heading = Text.get( "sign_in.heading_named" , { name: found.name } );
 		const opens = setup || ( found.opens_docs && link.key );
+		const waits = found.signed_in_as ? await Waiting.count().catch( () => 0 ) : 0;
 		this.describe(
 			heading,
 			Text.get( setup ? "sign_in.body_setup" : found.restores ? "sign_in.body_restores" : "sign_in.body" ),
-			found.signed_in_as ? Text.get( "sign_in.switch" , { name: found.signed_in_as } ) : "",
+			found.signed_in_as ? [ Text.get( "sign_in.switch" , { name: found.signed_in_as } ) , waits > 0 && Text.get( "sign_in.switch_waits" , { count: waits } ) ].filter( Boolean ).join( " " ) : "",
 			opens ? "" : Text.get( "sign_in.closed" ),
 		);
 	},

@@ -130,6 +130,9 @@ byId( "list-count" ).addEventListener( "click" , async () => {
 let open = null;
 let changes = {};
 let sending = {};
+// What the host had when that was typed, and the revision that it was in.
+let before = {};
+let revision = 0;
 let timer = null;
 let saving = Promise.resolve();
 
@@ -138,6 +141,7 @@ async function showNote( id , isNewest ) {
 	if ( !isNewest() ) return;
 	// What could not be saved belongs to the note before.
 	if ( open !== id ) changes = {};
+	tellUnsaved();
 	open = id;
 	byId( "note-fields" ).hidden = true;
 	byId( "note-missing" ).hidden = true;
@@ -160,7 +164,7 @@ function setValue( field , value ) {
 }
 
 // drawNote shows a note as it is now, or that it is not there, such as when it is not shared any
-// more. A field that somebody has changed and not saved yet keeps its text.
+// more. What somebody else wrote is put into a text that is typed here and not saved yet.
 function drawNote( id , note ) {
 	open = note ? id : null;
 	byId( "note-fields" ).hidden = !note;
@@ -172,6 +176,7 @@ function drawNote( id , note ) {
 	if ( !note ) {
 		clearTimeout( timer );
 		changes = {};
+		tellUnsaved();
 		return;
 	}
 	const may = mayChange( note );
@@ -179,10 +184,19 @@ function drawNote( id , note ) {
 	if ( !may ) {
 		clearTimeout( timer );
 		changes = {};
+		tellUnsaved();
 	}
+	revision = note.revision;
 	for ( const [ field , name ] of FIELDS ) {
 		field.readOnly = !may;
-		if ( !( name in changes ) && !( name in sending ) ) setValue( field , READ[ name ]( note ) );
+		const theirs = READ[ name ]( note );
+		if ( !( name in changes ) && !( name in sending ) ) setValue( field , theirs );
+		// What is on its way comes back too, and is no text of somebody else.
+		else if ( theirs !== before[ name ] && theirs !== sending[ name ] ) {
+			setValue( field , host.mergeText( before[ name ] , field.value , theirs ) );
+			change( name , field.value );
+		}
+		before[ name ] = theirs;
 	}
 	byId( "note-delete" ).hidden = !may;
 	byId( "note-read-only" ).hidden = may;
@@ -190,9 +204,14 @@ function drawNote( id , note ) {
 
 function change( name , value ) {
 	changes[ name ] = value;
+	tellUnsaved();
 	clearTimeout( timer );
 	timer = setTimeout( save , WAIT );
 }
+
+// tellUnsaved lets the host know whether something is only in this page, so that it asks before the
+// tab is closed.
+const tellUnsaved = () => host.unsaved( Object.keys( { ...changes , ...sending } ).length > 0 );
 
 // save writes what changed, one change after the other. What could not be saved goes along with
 // the next change.
@@ -200,18 +219,30 @@ function save() {
 	clearTimeout( timer );
 	const id = open;
 	saving = saving.then( async () => {
-		const fields = changes;
-		if ( Object.keys( fields ).length === 0 ) return;
-		changes = {};
-		sending = fields;
-		try {
-			await host.docs.set( "notes" , id , fields );
-			hideMessage();
-		} catch {
-			if ( id === open ) changes = { ...fields , ...changes };
-			tell( "message.not_saved" , save );
+		// Somebody who writes in the same note can be faster a few times.
+		for ( let left = 5; left > 0 && Object.keys( changes ).length > 0; left-- ) {
+			const fields = changes;
+			changes = {};
+			sending = fields;
+			let isBehind = false;
+			try {
+				const saved = await host.docs.set( "notes" , id , fields , host.isOnline ? { base_revision: revision } : {} );
+				if ( id === open ) {
+					Object.assign( before , fields );
+					revision = saved.revision ?? revision;
+				}
+				hideMessage();
+			} catch ( error ) {
+				if ( id === open ) changes = { ...fields , ...changes };
+				isBehind = error.code === "changed" && left > 1;
+				if ( !isBehind ) tell( "message.not_saved" , save );
+			}
+			sending = {};
+			if ( !isBehind ) break;
+			const { items: [ note ] } = await host.docs.get( "notes" , [ id ] ).catch( () => ( { items: [] } ) );
+			if ( note && id === open ) drawNote( id , note );
 		}
-		sending = {};
+		tellUnsaved();
 	});
 	return saving;
 }
@@ -240,6 +271,8 @@ byId( "note-delete" ).addEventListener( "click" , async () => {
 
 await host.ready;
 host.on( "view" , show );
+// The person goes somewhere else, and the host waits a moment for this.
+host.on( "leave" , save );
 host.onOnline( drawOnline );
 drawOnline();
 await show();

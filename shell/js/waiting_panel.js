@@ -82,11 +82,14 @@ const WaitingPanel = {
 		const drop = this.button( Text.get( "waiting.drop" ) , async () => {
 			if ( await Ask.show( Text.get( "waiting.drop_heading" ) , Text.get( "waiting.drop_text" , { name: this.nameOf( entry ) } ) , Text.get( "waiting.drop" ) , Text.get( "ask.not_now" ) ) ) await Waiting.drop( once );
 		});
-		const reason = state === "refused" ? Text.get( "waiting.refused" , { reason: Text.get( `errors.${why}` ) || said } ) : state === "old" && Text.get( "waiting.old" );
+		const reason = state === "refused" ? Text.get( "waiting.refused" , { reason: why === "changed" ? Text.get( "waiting.keeps_changing" ) : Text.get( `errors.${why}` ) || said } ) : state === "old" && Text.get( "waiting.old" );
 		const again = this.button( Text.get( state === "old" ? "waiting.save_again" : "waiting.again" ) , () => Waiting.again( once ) );
 		const isSent = state === "waiting" && entry.wasSent;
 		const copy = entry.kind === "docs" && this.button( Text.get( "waiting.copy" ) , () => Screen.copy( copy , this.textOf( entry ) , drop ) );
-		if ( state === "asks" ) return Build.make( "div" , "shell-waiting-one" , ...questions.map( ( question ) => this.question( entry , question ) ) , Build.buttons( copy ) );
+		// One doc has one answer, however many changes of it there are.
+		const seen = new Set();
+		const asked = questions.filter( ( { kind , of , id } ) => kind !== "gone" || !seen.has( `${of}/${id}` ) && seen.add( `${of}/${id}` ) );
+		if ( state === "asks" ) return Build.make( "div" , "shell-waiting-one" , ...asked.map( ( question ) => this.question( entry , question ) ) , Build.buttons( copy ) );
 		return Build.row( { icon: entry.kind === "start" ? "play" : "pencil" , name: this.nameOf( entry ) , details: [ Build.time( at ) ] , problem: reason , buttons: [ state !== "waiting" && copy , state !== "waiting" && again , !isSent && drop ] } );
 	},
 
@@ -98,6 +101,12 @@ const WaitingPanel = {
 	valueOf( found ) {
 		if ( !found || found.value === null ) return "";
 		return typeof found.value === "string" ? found.value : JSON.stringify( found.value , null , "\t" );
+	},
+
+	// fieldOf gives what the app calls a field, which is in its language.yaml as fields.<path>.
+	fieldOf( path ) {
+		const names = Fields.path( path , "path" );
+		return Page.current?.text?.[ `fields.${names.join( "." )}` ] ?? names.join( " › " );
 	},
 
 	// question shows two values side by side, or what else there is to choose.
@@ -112,7 +121,7 @@ const WaitingPanel = {
 			return Build.make( "div" , "shell-waiting-side" , Build.make( "strong" , "small" , heading ) , value , button );
 		};
 		if ( kind === "field" || kind === "told" ) {
-			const heading = Build.make( "h3" , "h6" , Text.get( kind === "told" ? "waiting.not_used" : "waiting.both_changed" , { name: about , field: Fields.path( path , "path" ).join( " › " ) } ) );
+			const heading = Build.make( "h3" , "h6" , Text.get( kind === "told" ? "waiting.not_used" : "waiting.both_changed" , { name: about , field: this.fieldOf( path ) } ) );
 			return Build.make( "div" , "shell-waiting-question" , heading , Build.make( "div" , "shell-waiting-sides" , side( Text.get( "waiting.mine" ) , mine , choose( Text.get( "waiting.use_mine" ) , true ) ) , side( Text.get( "waiting.theirs" ) , theirs , choose( Text.get( kind === "told" ? "waiting.fine" : "waiting.use_theirs" ) , false ) ) ) );
 		}
 		// It is about a whole doc.

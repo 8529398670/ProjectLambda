@@ -47,6 +47,7 @@ A locked frame cannot open a tab, save a file or, in some browsers, use the came
 | Save a file to the device | The page gives a file ID, or contents it made, and a name. The shell saves it. On an iPhone it opens the share sheet, which has Save to Files |
 | Copy, or share with another app | The shell does it. Pasting works in the page as usual |
 | Ask something: a message, yes or no, or one line of text | The shell draws the dialog in the person’s theme, and the page waits for the answer. It always shows the app’s name, so a page cannot pass its dialog off as the host’s |
+| Say that something is only in the page, such as a text that is being typed | The browser asks before the tab is closed. When the person goes elsewhere in the host, the page has two seconds to save it. If it cannot, the shell asks |
 | Print | The browser prints the page’s own frame. If the browser refuses, the shell opens the same view in a tab of its own, locked in the same way, to print from there |
 | Take a photo, record sound or video, scan a code, or get the location | The shell shows its own panel over the page and hands back the result. The page has to list it under `browser` |
 | Follow where the person is, such as on a map while driving | The shell follows the location and hands the page each new position, with its accuracy, speed and direction where the device knows them. The page picks between exact and saving battery. The bar shows that it is on, and a tap there stops it. The page has to list `follow_location` |

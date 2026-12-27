@@ -270,6 +270,36 @@ fn groups_have_names() {
 }
 
 #[ test ]
+fn whoever_leaves_changes_nothing_for_the_others() {
+	let crew = Crew::new();
+	let more = |name: Value , members: &[ Uuid ] , key: &str| {
+		let keys: Vec<_> = members
+			.iter()
+			.map( |id| json!( { "member": id.to_string() , "number": 2 , "key": key } ) )
+			.collect();
+		json!( { "name": name , "keys": keys } )
+	};
+	let key_of = |who: Uuid| crew.read( who , G )[ "keys" ].clone();
+	let all = json!( [ manager( ONE ) , member( OTHER , "read" ) , member( THREE , "read" ) ] );
+	let first = Draft::first( G , "group" , all );
+	crew.save( ONE , &first , &[ ( ONE , 2 ) , ( OTHER , 2 ) , ( THREE , 2 ) ] ).unwrap();
+	let before = key_of( ONE );
+	assert!( before.to_string().contains( "AAAA" ) , "{before}" );
+	// Somebody takes themself off, and brings a name or a key for one who stays.
+	let without = first.next( json!( [ manager( ONE ) , member( THREE , "read" ) ] ) , false );
+	for ( name , members ) in [ ( json!( "Mine now" ) , &[][ .. ] ) , ( Value::Null , &[ ONE ][ .. ] ) ] {
+		let input = more( name , members , "BBBB" );
+		assert_eq!( code( crew.save_with( OTHER , &without , &[] , &input ) ) , "not_allowed" );
+	}
+	crew.save_with( OTHER , &without , &[] , &more( Value::Null , &[] , "" ) ).unwrap();
+	// Whoever manages it cannot replace a key that somebody has either.
+	let last = without.next( json!( [ manager( ONE ) , manager( THREE ) ] ) , false );
+	crew.save_with( ONE , &last , &[] , &more( Value::Null , &[ ONE , THREE ] , "BBBB" ) ).unwrap();
+	assert_eq!( key_of( ONE ) , before );
+	assert!( !key_of( THREE ).to_string().contains( "BBBB" ) );
+}
+
+#[ test ]
 fn nobody_gets_in_the_way_of_a_list() {
 	let crew = Crew::new();
 	for who in [ OTHER , THREE ] {

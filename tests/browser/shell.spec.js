@@ -202,21 +202,23 @@ test( "the link for another device signs in another browser" , async ( { owner ,
 test( "at most 100 requests of a page wait at once, and the others go later" , async ( { owner } ) => {
 	await owner.goto( "/test" );
 	const frame = await frameOf( owner );
-	let held = 0;
+	let asked = 0;
 	let release;
 	const released = new Promise( ( resolve ) => { release = resolve; } );
-	await owner.route( "**/_host/sealed" , async ( route ) => { held++; await released; await route.continue(); } );
+	// The route does not see every request in Safari's engine once the first ones went on.
+	owner.on( "request" , ( request ) => { if ( request.url().endsWith( "/_host/sealed" ) ) asked++; } );
+	await owner.route( "**/_host/sealed" , async ( route ) => { await released; await route.continue(); } );
 	const codes = frame.evaluate( () => {
 		const all = Array.from( { length: 105 } , () => host.send( "people.me" ).then( () => "fine" , ( error ) => error.code ) );
 		return Promise.all( all );
 	});
-	await expect.poll( () => held ).toBe( 100 );
+	await expect.poll( () => asked ).toBe( 100 );
 	// Time for the others to try once more.
 	await owner.waitForTimeout( 1500 );
-	expect( held ).toBe( 100 );
+	expect( asked ).toBe( 100 );
 	release();
 	expect( new Set( await codes ) ).toEqual( new Set( [ "fine" ] ) );
-	expect( held ).toBe( 105 );
+	expect( asked ).toBe( 105 );
 });
 
 test( "on a phone the page has the whole window below the bar" , async ( { owner } ) => {

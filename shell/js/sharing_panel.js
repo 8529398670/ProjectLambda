@@ -111,7 +111,7 @@ const SharingPanel = {
 			if ( people.value.length === 0 ) throw Docs.failure( 400 , "bad_input" , Text.get( "sharing.nobody" ) );
 			return save( people.value.map( ( { id , kind } ) => kind === "group" ? { group: id , can: right.can , ...ends } : { account: id , ...right } ) );
 		} , undefined , "btn-primary" );
-		return Build.make( "div" , "shell-part-of" , people , Build.make( "div" , "shell-filter" , Build.field( Text.get( "sharing.right" ) , select ) , Build.field( Text.get( "sharing.ends" ) , until , Text.get( "sharing.ends_help" ) ) ) , Build.buttons( add ) );
+		return Build.make( "div" , "shell-part-of" , people , Build.make( "div" , "shell-filter has-help" , Build.field( Text.get( "sharing.right" ) , select ) , Build.field( Text.get( "sharing.ends" ) , until , Text.get( "sharing.ends_help" ) ) ) , Build.buttons( add ) );
 	},
 
 	// Views.

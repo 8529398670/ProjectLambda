@@ -21,7 +21,7 @@ It runs in a locked frame inside the host's shell, which draws the bar: Home, ba
 | A script inside the HTML, `onclick=`, `style=`, `<style>`, `eval`, `innerHTML` with styles | A file of its own. In a script, `element.style.width = …` is fine |
 | Scripts from another site | A copy in `vendor/` |
 | `localStorage`, IndexedDB, cookies, service workers | Docs, the view, or a variable |
-| `alert`, `confirm`, `prompt` | `host.say`, `host.ask`, `host.askText` |
+| `alert`, `confirm`, `prompt` | `host.say( text )`, `host.ask( text , { yes , no } )`, which gives true or false, and `host.askText( text , { value , yes , no } )`, which gives the text, or null for no |
 | A download link | `host.saveFile` |
 | `fetch` to the host | The functions of `host` |
 | `location`, `history.pushState` | `host.go` and `host.on( "view" , … )` |
@@ -72,7 +72,7 @@ await host.docs.batch( [                                           // all of the
 - **A doc that deletes itself**: `{ delete_at: "2026-12-31T00:00:00Z" }` in the options of `create` or `set`, and `null` takes it back. If all docs of a collection should, the owner sets `delete_after` for it.
 - **A field inside another** is written as a path: `"/address/city"`.
 - **A doc has 1 MB at most, a batch 500 changes.** What gets larger is a file.
-- **`base_revision`** in the options makes a change fail with `changed` if someone else was first. Without it the last one wins, field by field, which is usually right.
+- **`base_revision`** in the options makes a change fail with `changed` if someone else was first. Without it the last one wins, field by field, which is right for a choice or a tick, and not for a [text that people type](#text-that-people-type).
 - **A day** is saved as `2026-12-20`, and a moment as `new Date().toISOString()`. Today for the person is `new Date().toLocaleDateString( "sv-SE" , { timeZone: host.me.time_zone } )`. Show a day or a month with `Intl.DateTimeFormat` and `timeZone: "UTC"`, or it can be the one before.
 - **Order**: for lists that people sort by hand, save a number and put a moved one halfway between its neighbors.
 
@@ -95,7 +95,7 @@ The conditions are `is`, `is_not`, `over`, `under`, `at_least`, `at_most`, `cont
 
 ## Other people
 
-A new doc is its maker's alone, unless the collection says something else. `new_docs` in the file of the collection takes `seen_by: group` or `everyone` with `others_can: read`, `add` or `change`, and `can_add` says who can add docs there.
+A new doc is its maker's alone, unless the collection says something else. Its settings are not in the repo: the owner writes them on the Collections screen of the host, so an app that shares by itself with groups needs none of them. There `new_docs` takes `seen_by: group` or `everyone` with `others_can: read`, `add` or `change`, and `can_add` says who can add docs there.
 
 ```js
 await host.share( "cards" , id );                                                // the host's screen: who has it, add, take off, give away
@@ -106,11 +106,13 @@ await host.docs.share( "cards" , id , [ { account , can: "read" , until: "2027-0
 const found = await host.people.find( "an" );                                    // { kind: "person" or "group" , id , name }
 ```
 
-- **`host.share` is usually all it takes**, or `<host-share>`, a button with the same screen behind it. `host.groups.open()` is the screen for groups.
+- **`host.share` is usually all it takes**, or `<host-share>`, a button with the same screen behind it. `host.groups.open()` is the screen for groups, and `host.groups.open( id )` the one of a group.
 - **Something with many docs that people share**, such as a board, is a group: make one, save each doc with it, and a new member has them all with one change.
 - **Docs that are there already** go into a group with `host.docs.putInGroup( "cards" , ids , board.id )`, 500 at most in one call, as if they had been made in it. Only somebody who manages a doc can do that, it cannot be undone, and whoever had the doc in another way has it no more. It can be asked again if it broke off.
 - **What each may do** is `read`, `add` (only put items at the end of lists, with `addToList`) or `change`, which includes deleting. What is not allowed fails with `read_only` or `add_only`. Hide such buttons by the `can` of `docs.access`, or by the `can` of the doc itself, which `get`, `list` and `watch` give for a doc that is shared and leave out for one that is not. `host.me.role` is `viewer` for somebody who never changes anything.
 - **The host asks the person first** when the app shares with a person or group for the first time, lets somebody manage who has it, or changes a group that the app did not make, and each time that it gives a doc away. A no fails with `not_allowed`, so leave everything as it was.
+- **Everybody is asked once**, at their own first change that goes into a group, also if the app made it. The change waits until they have answered, and the question needs a connection. In a test, press `#ask-yes` in `page`, or use `answering`.
+- **Somebody who can only read a group** is refused only if a new doc names it. Without `group` they make a doc of their own that nobody else sees, so hide the form from them.
 - **Keep the `id` of a group**, not its name. A name works only for a group that an admin or the person themself named, and only if no other such group has it.
 - **More of it**: `unshare`, `leave` and `give( "cards" , id , account , { keep: true } )` in `host.docs`, and `list`, `members`, `change`, `leave`, `rename` and `delete` in `host.groups`. A group or doc always keeps somebody who manages it, and `last_manager` says that this would be the last one.
 - **A doc that is gone** can be one that is not shared any more. Take `not_found` as that and go back to the list.
@@ -136,7 +138,7 @@ const answers = await host.entries.list( "parties" , partyId , box );           
 
 ```js
 const stop = host.docs.watch( "cards" , id , ( doc ) => draw( doc ) );                  // null once it is gone
-host.docs.watch( "cards" , { where: { list: "todo" } } , ( { items } ) => drawAll( items ) );
+host.docs.watch( "cards" , { where: { field: "list" , op: "is" , value: "todo" } } , ( { items } ) => drawAll( items ) );
 const line = host.channel( { collection: "boards" , id: boardId } );                     // or { group }
 line.on( "drag" , ( { card , x , y } , { by , from } ) => moveGhost( from , card , x , y ) );
 line.send( "drag" , { card , x , y } );
@@ -163,11 +165,26 @@ await host.start( "lambdas/sort-list" , { by: "title" } , { later: true } );    
 - **`host.onOnline`** is told only when it changes, so set the buttons once from `host.isOnline` at the start too.
 - **What is there**: all end-to-end docs of a collection that was looked at, and of a host-readable one the docs that this browser has seen. `complete` is false for the second kind, so a list or a sum can lack something.
 - **What a change answers** has `waiting: true` if it waits. Treat it as saved. `host.waiting()` lists what waits, and `host.isOnline` says how it is now.
-- **If somebody else changed the same field meanwhile**, the person is asked which one stays. `clash` in the file of the collection takes `last` or `first` in place of `ask`. Numbers and lists count both, so use `addToNumber` and `addToList` for a count or a list, not `set` with a value that the page worked out.
+- **If somebody else changed the same field meanwhile**, the person is asked which one stays. `{ clash: "last" }` in the options of a change lets the last one win without a question, which is right for a place in a list, and `"first"` keeps the other one. The question names the field as `fields.<name>` in `language.yaml` does. Numbers and lists count both, so use `addToNumber` and `addToList` for a count or a list, not `set` with a value that the page worked out.
+- **A change that makes no sense later**, such as a note that a job is running, has `{ waits: false }` in its options, and then fails with `offline`.
 - **What needs the host** fails at once with `offline`: `host.call`, sharing, groups, links, the trash and old copies. An upload waits as long as the page is open.
 - **Files** that `host.files.get` gave before are there again, and others give `offline`.
 - **A page that opens then has all of its files in one text.** Its styles, scripts, imports, and the pictures and fonts that its HTML and CSS name work as always. A script that loads a file of the page by its address, such as with `fetch( "data.json" )` or `picture.src = "a.png"`, gets nothing. Put such data into a module that is imported, and pictures into the HTML or CSS.
-- **`offline: read`** in the file of a collection lets its docs only be read then, and `offline: "off"` keeps nothing on devices.
+- **`offline: read`** in the settings of a collection lets its docs only be read then, and `offline: "off"` keeps nothing on devices.
+
+## Text that people type
+
+Two people can type in one text, and somebody can leave the page in the middle of a word. The notes of the example do all of this:
+
+```js
+field.addEventListener( "input" , () => { host.unsaved( true ); saveSoon(); } );   // about half a second after the last key
+host.on( "leave" , save );                                                         // the host waits up to two seconds
+const both = host.mergeText( before , typed , theirs );                            // before is what both began with
+```
+
+- **`host.unsaved( true )`** as long as something is only in the page, and `false` once it is saved. The browser then asks before the tab is closed.
+- **Save with `base_revision`** while `host.isOnline`, and without it otherwise. On `changed`, read the doc, put the two texts together with `mergeText`, show that and save again. It leaves no new word of either side out.
+- **If the doc is gone**, keep what was typed on the screen, so that the person can copy it.
 
 ## Files
 
@@ -258,7 +275,7 @@ Elements from `pieces.js` that work with the keyboard, by touch and with a scree
 | `<host-message>` | Empty, once in the page | `message.show( text , { button , run } )`. It goes away after 8 seconds |
 | `<host-state>` | What is there as usual, and an element with `data-state="empty"` for when there is nothing | `state` is `"loading"`, `"empty"`, `"error"` or `""`. `fail( error )` shows an error, and Try again sends `retry` |
 
-A menu opens over everything, but not out of an element with `content-visibility: auto`, `transform` or `contain`. Give such an item `:has( [aria-expanded="true"] ) { content-visibility: visible; }`.
+A menu opens over everything, but not out of an element with `content-visibility: auto`, `transform` or `contain`. Give such an item `:has( [aria-expanded="true"] ) { content-visibility: visible; }`. Put `content-visibility: auto` into `@supports not (font: -apple-system-body)`, which leaves out Safari: there an item stays empty that comes into sight because another one was deleted, and the first press on it is lost.
 
 A page that draws its own dialog uses `<dialog>` with `showModal()`, and follows the rules below itself.
 
@@ -278,6 +295,7 @@ Text in a button that changes by itself, such as a progress, goes into a `span` 
 
 `--host-accent` and `--host-second` are never the color of a text or an icon, because they can be too close to what is behind them. What is drawn in a canvas takes the colors from `host.theme.colors`, and draws again in `host.onTheme( work )`.
 
+- **`overflow: hidden` cuts the focus ring** of what is at the edge. Give such a box some padding, or use `overflow: clip` with `overflow-clip-margin`.
 - **From 320 pixels wide**, with nothing that scrolls sideways. Give long words `overflow-wrap: anywhere`, and flex children `min-width: 0`. A `.btn` with a text that people write also needs `white-space: normal`.
 - **On a touch screen** what is pressed is at least 44 pixels high and wide, and text in a field at least 16 pixels, or an iPhone zooms in.
 - **Text at twice its size** still fits, and zooming is never blocked. A row with a name and a few buttons has no room for that on a small phone, so let it wrap: `flex-wrap: wrap` for the row and `flex: 1 1 8rem` for the name. `<host-list>` adds one more button to each item.

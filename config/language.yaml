@@ -378,6 +378,7 @@ sign_in:
   body_restores: The owner of this host brings you back in with this link. Press the button to open your docs on this device. All your other devices, passkeys and your recovery key end.
   closed: This link signs you in, but it does not open your docs. A passkey, the recovery key or a link from a device that opens them does.
   switch: You are signed in as {name} here. Signing in ends that on this device.
+  switch_waits: "Changes that wait in this browser for whoever made them: {count}. They stay here, and are sent when that person signs in here again and opens their docs."
   button: Sign in
   bad_link: This link does not work any more. A link works once and only for a short time, so ask for a new one.
   recovery_mistake: There is a mistake in this recovery key. It has 14 groups of 4 letters and numbers. Compare each one with the paper.
@@ -1293,8 +1294,9 @@ waiting:
   use_theirs: Keep theirs
   fine: That is fine
   nothing: Nothing
-  gone: "“{name}” was deleted while your change waited"
+  gone: "“{name}” was deleted while your change waited, or it is not shared with you any more"
   bring_back: Bring it back with my change
+  keeps_changing: Somebody else changed it at the same moment, or you are not in its group any more.
   delete: "You deleted “{name}”, and somebody else changed it meanwhile"
   delete_yes: Delete it
   keep: Keep it
@@ -1306,6 +1308,10 @@ waiting:
   leave_heading: Sign out and lose changes?
   leave: "Changes that the host does not have yet: {count}. They are deleted here if you sign out."
   leave_yes: Sign out
+  unsaved_heading: Leave and lose what you wrote?
+  unsaved: Something in this app could not be saved yet, and is gone if you leave.
+  unsaved_yes: Leave
+  unsaved_no: Stay
 
 updating:
   heading: The host is being updated

@@ -107,7 +107,8 @@ test( "a page that the browser kept is locked as any other" , async ( { owner , 
 		for ( const one of got ) delete one.beacon;
 		return got;
 	} , [ host.address , other.address ] );
-	for ( const got of all ) expect( new Set( Object.values( got ) ) , JSON.stringify( got ) ).toEqual( new Set( [ "failed" ] ) );
+	// Safari gives no cookies where the others give an error.
+	for ( const got of all ) expect( new Set( Object.values( got ).map( ( one ) => one || "failed" ) ) , JSON.stringify( got ) ).toEqual( new Set( [ "failed" ] ) );
 	expect( other.hits ).toEqual( [] );
 	expect( await kept.evaluate( () => window.inlineRan ) ).toBe( undefined );
 	expect( await kept.evaluate( () => ask( { verb: "session.me" } ).then( ( { error } ) => error.code ) ) ).toBe( "not_allowed" );

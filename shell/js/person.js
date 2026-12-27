@@ -47,10 +47,15 @@ const Person = {
 
 	end( { id , ends } ) {
 		const day = Build.input( ends ?? "" , "date" );
-		return InstanceList.form( Text.get( "person.end_heading" ) , Text.get( "editor.save" ) , async () => {
+		const card = InstanceList.form( Text.get( "person.end_heading" ) , Text.get( "editor.save" ) , async () => {
+			if ( day.validity.badInput ) return day.focus();
 			await Transport.send( "members.set_end" , { account: id , ends: day.value } );
 			Manage.leave( Text.get( "editor.saved" ) );
 		} , Build.field( Text.get( "person.end" ) , day , Text.get( "person.end_help" ) ) );
+		// Safari does not send a form with a date that was emptied by anything but the keyboard, so
+		// only a date that is half written is held back here.
+		card.querySelector( "form" ).noValidate = true;
+		return card;
 	},
 
 	apps( apps ) {

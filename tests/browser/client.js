@@ -149,10 +149,19 @@ export class Client {
 
 	// link makes one for another browser that opens docs too.
 	async link() {
-		// Another browser may have made a new secret since then.
-		await this.Owner.catchUp();
-		const { key , input } = this.Owner.forLink();
-		return `${( await this.send( "session.new_link" , input ) ).link}&key=${key}`;
+		const make = async () => {
+			// Another browser may have made a new secret since then.
+			await this.Owner.catchUp();
+			const { key , input } = this.Owner.forLink();
+			return `${( await this.send( "session.new_link" , input ) ).link}&key=${key}`;
+		};
+		// Many quick tests of one host are the same person, who can send 600 requests in a minute.
+		for ( let left = 60; ; left-- ) {
+			try { return await make(); } catch ( error ) {
+				if ( error.code !== "too_many_requests" || left === 0 ) throw error;
+				await new Promise( ( resolve ) => { setTimeout( resolve , 1000 ); } );
+			}
+		}
 	}
 
 	// answer gives what a page gets for a request.

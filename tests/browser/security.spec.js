@@ -215,9 +215,16 @@ test( "a host with an older pick than this browser has seen gets it back" , asyn
 	} , given );
 	const older = await show( before );
 	expect( older.said ).toContain( "The host has an older pick" );
-	// What it lost, exactly as it was.
+	// What it lost, exactly as it was. The signature is a new one, which is not the same bytes in
+	// every browser, so it is checked as another browser would.
 	const { versions } = now.pick;
-	expect( older.sent ).toEqual( [ { text: versions.at( -1 ).text , signature: versions.at( -1 ).signature } ] );
+	expect( older.sent.map( ( { text } ) => text ) ).toEqual( [ versions.at( -1 ).text ] );
+	const follow = ( all ) => owner.evaluate( ( all ) => {
+		const { key_number: number , sign } = Owner.version.list;
+		return Picks.follow( all , { number , sign } ).then( ( found ) => found.length , () => "refused" );
+	} , all );
+	expect( await follow( [ ...versions.slice( 0 , -1 ) , { ...versions.at( -1 ) , ...older.sent[ 0 ] } ] ) ).toBe( versions.length );
+	expect( await follow( [ ...versions.slice( 0 , -1 ) , { ...versions.at( -1 ) , signature: versions[ 0 ].signature } ] ) ).toBe( "refused" );
 	const none = await show( { ...before , pick: null } );
 	expect( none.sent.map( ( { text } ) => text ) ).toEqual( versions.map( ( { text } ) => text ) );
 	// One that somebody else signed counts no more than none.

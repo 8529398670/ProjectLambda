@@ -49,7 +49,7 @@ const Shell = {
 		addEventListener( "popstate" , () => this.arrive() );
 		// The browser asks in its own words, and only if something would be lost.
 		addEventListener( "beforeunload" , ( event ) => {
-			if ( Manage.isChanged() || Docs.writing > 0 || Waiting.isAtRisk() ) {
+			if ( Manage.isChanged() || Docs.writing > 0 || Waiting.isAtRisk() || Frame.hasUnsaved ) {
 				event.preventDefault();
 				event.returnValue = "";
 			}
@@ -103,6 +103,7 @@ const Shell = {
 	async open() {
 		const turn = ++this.turn;
 		const isLate = () => turn !== this.turn;
+		if ( Page.current && !await this.mayLeave( isLate ) || isLate() ) return;
 		Page.leaving();
 		// What the page is writing has the time to be sent, and the page stays until then.
 		if ( Page.current && Docs.writing > 0 ) await Docs.settle();
@@ -116,6 +117,19 @@ const Shell = {
 			if ( isLate() || error.code === "other_host" && !Visits.here && await Pass.again() ) return;
 			Screen.failed( error );
 		}
+	},
+
+	// mayLeave lets the page save what is only in it. If that does not work, the person decides, and
+	// the page stays with its address if they want to keep it.
+	async mayLeave( isLate ) {
+		const page = Page.current;
+		await Frame.save();
+		if ( isLate() || !Frame.hasUnsaved || Page.current !== page ) return true;
+		if ( await Ask.show( Text.get( "waiting.unsaved_heading" ) , Text.get( "waiting.unsaved" ) , Text.get( "waiting.unsaved_yes" ) , Text.get( "waiting.unsaved_no" ) ) ) return true;
+		if ( isLate() || Page.current !== page ) return true;
+		const path = Page.pathOf( page , page.view );
+		if ( path !== Visits.path() ) history.pushState( null , "" , Visits.whole( path ) );
+		return false;
 	},
 
 	async route( path , isLate ) {

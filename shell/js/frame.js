@@ -29,6 +29,11 @@ const Frame = {
 	old: null,
 	// Who waits for the page to say where it is.
 	leaves: null,
+	// Whether the page has something that is not saved, and who waits until it has not. It gets
+	// SAVES milliseconds for that when the person goes elsewhere.
+	SAVES: 2000,
+	hasUnsaved: false,
+	saved: null,
 
 	// What ends each request that is not answered yet, by its number.
 	requests: new Map(),
@@ -122,8 +127,20 @@ const Frame = {
 		this.element?.remove();
 		this.old?.remove();
 		this.leaves?.( null );
-		Object.assign( this , { element: null , locked: null , old: null , port: null , greet: null , answer: null , press: null } );
+		this.saved?.();
+		Object.assign( this , { hasUnsaved: false , element: null , locked: null , old: null , port: null , greet: null , answer: null , press: null } );
 		document.body.classList.remove( "has-page" );
+	},
+
+	// save lets the page save what is not saved yet.
+	async save() {
+		if ( !this.hasUnsaved ) return;
+		await new Promise( ( resolve ) => {
+			this.saved = resolve;
+			setTimeout( resolve , this.SAVES );
+			this.tell( { event: "save" } );
+		});
+		this.saved = null;
 	},
 
 	// stopAll is for when nobody waits for an answer any more.
@@ -146,6 +163,10 @@ const Frame = {
 			if ( data.drawn === true ) this.uncover();
 			if ( "place" in data ) this.leaves?.( data.place );
 			if ( typeof data.shortcut === "string" ) this.press?.( data.shortcut );
+			if ( typeof data.unsaved === "boolean" ) {
+				this.hasUnsaved = data.unsaved;
+				if ( !data.unsaved ) this.saved?.();
+			}
 			// The page does not need the answer to this one any more.
 			requests.get( data.stop )?.abort( this.ASKED );
 			if ( typeof data.id !== "number" ) return;
@@ -157,6 +178,7 @@ const Frame = {
 			port.postMessage( { ...envelope , id } );
 		};
 		this.port = port;
+		this.hasUnsaved = false;
 		// A locked page has no address that could be named here, so whatever is in
 		// the frame gets this. It has nothing secret in it.
 		event.source.postMessage( { ...this.greet() , host: "start" } , "*" , [ theirs ] );

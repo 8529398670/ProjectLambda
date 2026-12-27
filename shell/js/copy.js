@@ -476,10 +476,7 @@ class Copy {
 		// the one before.
 		const key = Crypt.random( 32 );
 		const list = to && await this.under( to );
-		const isTooMuch = () => this.lists.rights( to )?.can === "add" && ( deleted || !Copy.isAdded( this.read( before ) , data ) );
-		// Somebody can have allowed more since this tab looked.
-		if ( list && before && isTooMuch() ) await this.lists.load( this.ask , [ { id: to } ] , true );
-		if ( list && before && isTooMuch() ) throw new HostError( 403 , { code: "add_only" , message: "You can only add here." , source: "host" } );
+		if ( list && before ) await this.checkAdder( to , () => deleted || !Copy.isAdded( this.read( before ) , data ) );
 		const shared = list && { list , by: this.account };
 		const wrapped = list
 			? Crypt.seal( this.lists.forCollection( list.id , list.secret , this.id ) , "doc.key.list" , [ this.id , uuid , list.id , list.secret ] , key )
@@ -503,6 +500,14 @@ class Copy {
 		const sealed = { action , key: Crypt.base64( wrapped ) , key_number: newest , body: Crypt.base64( body ) , ...files_keys && { files_keys } };
 		sealed.signature = Crypt.base64( await Crypt.sign( signer , list ? "doc.shared" : "doc.change" , this.fields( item , sealed , wrapped , body ) ) );
 		return { item: { ...item , mode: "end-to-end" , owner: before?.owner ?? this.account , sealed } , note };
+	}
+
+	// checkAdder refuses what is more than adding, for somebody who may only add.
+	async checkAdder( list , isMore ) {
+		const isTooMuch = () => this.lists.rights( list )?.can === "add" && isMore();
+		// Somebody can have allowed more since this tab looked.
+		if ( isTooMuch() ) await this.lists.load( this.ask , [ { id: list } ] , true );
+		if ( isTooMuch() ) throw new HostError( 403 , { code: "add_only" , message: "You can only add here." , source: "host" } );
 	}
 
 	// under gives a list as a doc is saved under it now, if this account can change what is there.

@@ -15,16 +15,16 @@ use serde::{ Deserialize , Serialize };
 use zeroize::{ Zeroize as _ , Zeroizing };
 
 use super::query::each_doc;
-use super::{ Docs , Meta };
+use super::{ Docs , Meta , doc_place };
 use crate::encryption::{
 	CollectionKey , DocKey , InstanceKeys , SignKey , Statement , Uuid , WRAPPED_KEY_SIZE , WrappedFor ,
-	open_escrow , seal_escrow , unwrap_for_collection , wrap_for_collection ,
+	open_body , open_escrow , seal_escrow , unwrap_for_collection , wrap_for_collection ,
 };
 use crate::json::Json;
 use crate::lists;
 use crate::people::Instance;
 use crate::pick::Follows;
-use crate::store::{ ESCROW , Tx , WriteTx };
+use crate::store::{ DOC_META , ESCROW , Tx , WriteTx };
 use crate::wire::{ Call , Failure , Input , Reach };
 
 /// How many keys of single docs one answer asks for.
@@ -209,10 +209,55 @@ fn open_key(
 	Ok( unwrap_for_collection( &key , collection , doc , whose , &wrapped ).ok() )
 }
 
+/// Whether the first of two keys for a collection is better: the other one opens none of the docs
+/// of this source, and it does open one.
+fn is_better(
+	tx: &Tx ,
+	( new , old ): ( &Given , &Given ) ,
+	collection: Uuid ,
+	whose: Uuid ,
+	number: u64 ,
+) -> Result<bool> {
+	let ( mut opens_new , mut opens_old ) = ( false , false );
+	each_doc( tx , collection , |doc , meta| {
+		let Some( ( source , wrapped_for ) ) = source_of( &meta ) else { return Ok( () ) };
+		if opens_old || ( source , number_of( wrapped_for ) ) != ( whose , number ) {
+			return Ok( () );
+		}
+		let wrapped = URL_SAFE_NO_PAD.decode( &meta.key )?;
+		let opens = |given: &Given| {
+			given.collection( collection ).is_some_and( |key| {
+				unwrap_for_collection( &key , collection , doc , wrapped_for , &wrapped ).is_ok()
+			})
+		};
+		( opens_new , opens_old ) = ( opens_new || opens( new ) , opens( old ) );
+		Ok( () )
+	})?;
+	Ok( opens_new && !opens_old )
+}
+
+/// Whether a key opens a doc as it is now.
+fn opens_doc( tx: &Tx , collections: &[ Uuid ] , doc: Uuid , key: &str ) -> Result<bool> {
+	let Some( key ) = URL_SAFE_NO_PAD.decode( key ).ok().and_then( DocKey::read ) else {
+		return Ok( false );
+	};
+	for collection in collections {
+		let place = doc_place( *collection , doc );
+		if let Some( meta ) = tx.get::<Meta>( DOC_META , &place )?
+			&& let Some( body ) = tx.body( &place )?
+		{
+			return Ok( open_body( &key , doc , meta.revision , &body ).is_ok() );
+		}
+	}
+	Ok( false )
+}
+
 /// What the host still needs of one account or list.
 #[ derive( Default ) ]
 struct Wanted {
 	collections: BTreeSet<Uuid> ,
+	/// Those of them for which it has a key that does not open a doc.
+	wrong: BTreeSet<Uuid> ,
 	docs: Vec<Json> ,
 }
 
@@ -225,7 +270,8 @@ impl Docs {
 
 	pub( super ) fn save_escrow( &self , call: &Call , input: &Input ) -> Result<Json> {
 		let reach = call.reach()?;
-		Self::take_escrow( &*self.instance( reach )? , reach.account , input )?;
+		let newest = self.people.number_of_key( reach.account )?;
+		Self::take_escrow( &*self.instance( reach )? , reach.account , newest , input )?;
 		Ok( Json::Null )
 	}
 
@@ -290,6 +336,9 @@ impl Docs {
 					one.collections.insert( collection.id );
 					let is_wrapped =
 						URL_SAFE_NO_PAD.decode( &meta.key )?.len() == WRAPPED_KEY_SIZE;
+					if is_wrapped {
+						one.wrong.insert( collection.id );
+					}
 					if !is_wrapped && count < MOST {
 						count += 1;
 						one.docs.push( Json::object( [
@@ -306,7 +355,9 @@ impl Docs {
 				if let Some( kept ) = tx.get::<Kept>( ESCROW , &place )? {
 					let known =
 						Given::open( &instance.keys , instance.id , &place , &kept.sealed )?;
-					one.collections.retain( |id| !known.collections.contains_key( id ) );
+					one.collections.retain( |id| {
+						one.wrong.contains( id ) || !known.collections.contains_key( id )
+					});
 				}
 			}
 			Ok( () )
@@ -334,7 +385,13 @@ impl Docs {
 	}
 
 	/// Saves what a browser of an account sealed for the host, beside what is there already.
-	fn take_escrow( instance: &Instance , account: Uuid , input: &Input ) -> Result<()> {
+	fn take_escrow(
+		instance: &Instance ,
+		account: Uuid ,
+		newest: Option<u64> ,
+		input: &Input ,
+	) -> Result<()> {
+		let collections: Vec<_> = instance.collections.all().iter().map( |one| one.id ).collect();
 		let follows = instance.follows();
 		instance.database.update( |tx| {
 			for one in input.objects( "keys" )? {
@@ -349,14 +406,41 @@ impl Docs {
 						Failure::pick_not_allowed( "The host cannot open these docs." ).into()
 					);
 				}
+				// Keys for a secret that there is not yet could only be wrong.
+				let last = if whose == account {
+					newest
+				} else {
+					lists::find( tx , whose )?.map( |( _ , list )| list.secret.number )
+				};
+				if last.is_none_or( |last| number > last ) {
+					return Err( wrong().into() );
+				}
 				let place = place_of( whose , number );
 				let new = Given::open( &instance.keys , instance.id , &place , one.text( "sealed" )? );
 				let mut new = new.map_err( |_| wrong() )?;
+				let mut wrong_docs = Vec::new();
+				for ( doc , key ) in &new.docs {
+					if !opens_doc( tx , &collections , *doc , key )? {
+						wrong_docs.push( *doc );
+					}
+				}
+				new.docs.retain( |doc , _| !wrong_docs.contains( doc ) );
 				if let Some( kept ) = tx.get::<Kept>( ESCROW , &place )? {
 					let mut old =
 						Given::open( &instance.keys , instance.id , &place , &kept.sealed )?;
-					// What came first stays, so that nobody on a list can spoil it for the others.
-					new.collections.extend( std::mem::take( &mut old.collections ) );
+					// What came first stays, so that nobody on a list can spoil it for the others,
+					// unless it opens nothing.
+					let mut better = Vec::new();
+					for ( id , key ) in &new.collections {
+						if old.collections.get( id ).is_some_and( |kept| kept != key )
+							&& is_better( tx , ( &new , &old ) , *id , whose , number )?
+						{
+							better.push( *id );
+						}
+					}
+					let mut kept = std::mem::take( &mut old.collections );
+					kept.retain( |id , _| !better.contains( id ) );
+					new.collections.extend( kept );
 					new.docs.extend( std::mem::take( &mut old.docs ) );
 				}
 				tx.put( ESCROW , &place , &new.seal( &instance.keys , instance.id , &place )? )?;

@@ -119,7 +119,7 @@ const Waiting = {
 
 	// save makes changes that a page asked for, and gives a result for each. `send` does it with
 	// the host. If that cannot be reached, they wait.
-	async save( page , { changes , act , idempotency_key , keepsAll , canWait = true , mustWait = false } , send ) {
+	async save( page , { changes , act , idempotency_key , clash , keepsAll , canWait = true , mustWait = false } , send ) {
 		if ( !canWait || !changes.every( ( { collection } ) => this.takes( page , collection ) ) ) return Docs.inTurn( changes , () => send( null ) );
 		// A page that asks for the same again means the same change.
 		const once = /^[\da-f]{8}(-[\da-f]{4}){3}-[\da-f]{12}$/.test( idempotency_key ?? "" ) ? idempotency_key : Transport.newId();
@@ -127,7 +127,7 @@ const Waiting = {
 		for ( const [ at , change ] of changes.entries() ) {
 			if ( change.isNew && change.id === null ) change.input.id = change.id = Crypt.shortHash( `${once} ${at}` );
 		}
-		const entry = Object.assign( this.entryOf( page , "docs" , act , once ) , keepsAll && { keepsAll } );
+		const entry = Object.assign( this.entryOf( page , "docs" , act , once ) , keepsAll && { keepsAll } , clash && { clash } );
 		entry.changes = changes.map( ( { verb , input , collection , id } ) => ( { verb , input , collection: collection.name , of: collection.id , id } ) );
 		return Docs.inTurn( changes , async () => {
 			const same = this.entries.get( once );
@@ -682,12 +682,13 @@ const Waiting = {
 			const collection = page.collections.find( ( one ) => one.id === of );
 			const place = `${of}/${id}`;
 			const state = states.get( place );
-			const found = Clash.settle( { verb , input } , before , state?.data ?? null , collection.clash );
+			const rule = entry.clash ?? collection.clash;
+			const found = Clash.settle( { verb , input } , before , state?.data ?? null , rule );
 			const about = { collection: collection.name , of , id , name: Fields.nameOf( state?.data ?? before ?? input.data ?? input.fields ?? {} , collection.name_field ) };
-			if ( found.isOver || collection.clash === "first" && found.clashes.length > 0 ) keepsAll = true;
+			if ( found.isOver || rule === "first" && found.clashes.length > 0 ) keepsAll = true;
 			// The answer has an ID of its own, so that it counts once.
 			if ( found.is ) questions.push( { ...about , kind: found.is , change: { verb , input } , key: Transport.newId() } );
-			const isTold = collection.clash === "first";
+			const isTold = rule === "first";
 			// What is not used is written before the other one, so that the history has both.
 			const both = isTold ? found.clashes.flatMap( ( clash ) => Clash.choose( clash , false , { collection: collection.name , id } ) ) : [];
 			questions.push( ...found.clashes.map( ( clash ) => ( { ...about , kind: isTold ? "told" : clash.path === "" ? "delete" : "field" , ...clash } ) ) );
@@ -876,7 +877,13 @@ const Waiting = {
 					const data = changes.reduce( ( data , { verb , input } ) => Fields.change( verb , input , data ).data , before ?? {} );
 					changes = [ { verb: "docs.create" , input: { ...place , data } } ];
 				}
-				for ( const one of changes ) await run( one.verb , one.input , one.key );
+				try {
+					for ( const one of changes ) await run( one.verb , one.input , one.key );
+				} catch ( error ) {
+					// It is still there for others and not for this person, who gets one of their own.
+					if ( error.code !== "id_taken" || changes[ 0 ].verb !== "docs.create" ) throw error;
+					await run( "docs.create" , { ...changes[ 0 ].input , id: undefined } , question.key );
+				}
 			}
 		} else if ( kind === "delete" || kind === "field" ) {
 			const changes = Clash.choose( question , isMine , place );
@@ -1204,14 +1211,19 @@ const Waiting = {
 		return [ ...this.entries.values() ].some( ( { isLoose } ) => isLoose );
 	},
 
-	// canLeave asks before changes go that nobody else has, when somebody signs out.
-	async canLeave() {
+	// count says how many changes wait in this browser, for whomever.
+	async count() {
 		let count = [ ...this.entries.values() ].filter( ( { isLoose } ) => isLoose ).length;
 		let asked;
-		try {
-			await this.change( ( store ) => { asked = store.count(); } );
-			count += asked.result;
-		} catch ( error ) {
+		await this.change( ( store ) => { asked = store.count(); } );
+		count += asked.result;
+		return count;
+	},
+
+	// canLeave asks before changes go that nobody else has, when somebody signs out.
+	async canLeave() {
+		let count;
+		try { count = await this.count(); } catch ( error ) {
 			console.warn( error );
 			count = this.entries.size;
 		}

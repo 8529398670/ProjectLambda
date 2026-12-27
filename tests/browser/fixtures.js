@@ -16,8 +16,9 @@ export const test = base.extend( {
 	// What the settings of the host say about signing in.
 	signingIn: [ "" , { scope: "worker" , option: true } ],
 
-	// How many requests a person can make in a minute, if it is not the usual number.
-	requests: [ 0 , { scope: "worker" , option: true } ],
+	// How many requests a person can make in a minute. All tests of a worker are the same person, one
+	// after the other, so the usual number is too small for them.
+	requests: [ 20_000 , { scope: "worker" , option: true } ],
 
 	host: [ async ( { isReadable , more , signingIn , requests , isAlone: _ } , use ) => {
 		const host = await TestHost.start( { isReadable , more , signingIn , requests } );
@@ -41,11 +42,12 @@ export const test = base.extend( {
 	baseURL: async ( { host } , use ) => use( host.address ),
 
 	// owner is a page whose browser is signed in.
-	owner: async ( { page , host } , use ) => {
+	// It has a time of its own, because it may have to wait for the next minute of requests.
+	owner: [ async ( { page , host } , use ) => {
 		await signIn( page , await host.link() );
 		await use( page );
 		host.tunnel.meddle = null;
-	},
+	} , { timeout: 120_000 } ],
 });
 
 // signIn uses a link as a person does, and waits for home.

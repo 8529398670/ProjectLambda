@@ -1,6 +1,6 @@
 # Tests
 
-`scripts/test.sh` runs everything, and `scripts/test.sh browser --project=chromium notes.spec.js` one file in one browser, which is the quick way while you build. Run only one at a time: they share the build of the host, and some look at how long something takes. The code has tabs and spaces inside parentheses, and `scripts/format.py <folder>` in the host's repo puts them in.
+`scripts/test.sh` runs everything, and `scripts/test.sh browser --project=chromium notes.spec.js` one file in one browser, which is the quick way while you build. For one test add `-g` and a single word of its name. Run only one at a time: they share the build of the host, and some look at how long something takes. The code has tabs and spaces inside parentheses, and `scripts/format.py <folder>` in the host's repo puts them in.
 
 The browser tests start a host of their own, with an owner who is signed in and the app added. `tests/playwright.config.js` says which: `name` is that of the repo, which has to be the one in the paths of `setup/*.yaml`, `apps` has the files in `setup/`, and `pages` the addresses.
 
@@ -15,6 +15,15 @@ These files are in `ProjectLambda/tests/browser/`, and `tests/notes.js` in the e
 | `breakCalls( page , pattern )`, `mendCalls( page )` | Makes the verbs fail that fit the pattern, as if the network was gone. All changes of docs are sent as `^docs\.batch$`, an upload as `^files\.(send\|finish)$`, and lambdas as `^lambdas\.` |
 | `refuseCalls( page , pattern )` | The host says no to them, until `mendCalls`. Use it to see what the app does if something is not saved, because a change of a doc that is only lost on the way waits |
 | `isKept( page , "/notes" )`, `openAway( page , address )` | The first waits until the browser can open the page by itself. The second cuts the connection, opens a whole address and gives the frame of the app |
+
+| `another( browser , work )` | Runs `work( page )` with a browser that has never been at the host, such as for a link |
+
+| From `share.js` | What it does |
+| --- | --- |
+| `run( frame , work , ...values )` | Runs a function in the page with these values, and gives its result or the code of its error |
+| `answering( page , "yes" , work )` | Says yes or no to the question that the host asks during `work` |
+
+The example's own `together` runs with the owner and a second person who joined by an invite, and its `party` also makes a note and shares it with them. Copy both for an app with several people.
 
 | From `waiting.js` | What it does |
 | --- | --- |

@@ -213,7 +213,7 @@ The host is written in Rust, with [redb](https://github.com/cberner/redb) as its
 
 `scripts/test.sh` runs the tests: `full` for all of them, `minimal` for the basics, and `changed` for what the changes since the last commit need. Those of the virtual machines need a machine with KVM. The repo with the apps has tests of its own, which use the host in this folder and the helpers in `tests/browser/`.
 
-`scripts/format.py` formats the Rust, Python and JavaScript, in place of `cargo fmt`, which would take the spacing out again.
+`scripts/format.py` formats the Rust, Python and JavaScript, in place of `cargo fmt`, which would take the spacing out again. Lines that close several brackets end in `});`. For `} );`, set `closing_brackets = spaced` in `.editorconfig` and run it again.
 
 ## Files from others
 

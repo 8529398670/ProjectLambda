@@ -30,7 +30,7 @@ The host is built together with two small apps, so every part is tried in a real
 
 These are the owner’s preferences, for all code in this repo.
 
-- **Spaces inside brackets and around commas**, as in the owner’s Go and Python templates: `f( a , b )`, `rows[ 0 ]`, `{ "a": 1 }`. An empty pair stays closed: `f()`, `[]`, `{}`. So do brackets that close together at the start of a line: `});`.
+- **Spaces inside brackets and around commas**, as in the owner’s Go and Python templates: `f( a , b )`, `rows[ 0 ]`, `{ "a": 1 }`. An empty pair stays closed: `f()`, `[]`, `{}`. So do brackets that close together at the start of a line: `});`. This one is a setting, `closing_brackets` in `.editorconfig`: `together` is the default, and `spaced` gives `} );`.
 - **At the end of a line**, the comma has a space before it in Rust and Python, and none in JavaScript.
 - **In Python**, a keyword argument or default keeps a tight `=`: `f( a , key=1 )`.
 - **An indent is a tab, shown 5 wide**, in Rust, Python, JavaScript, CSS, HTML and shell scripts. YAML allows no tabs and keeps 2 spaces.
@@ -251,3 +251,21 @@ Measured on the first machine on Dec 24, 2026:
 | Before piece 4 of step 5 | Nothing could be merged, and two instances could not work together. The owner wants both, in step 7 | [Merging](14-copies-and-mirrors.md#merging) and [linked instances](07-people-and-permissions.md#linked-instances). Both use the accounts and lists of step 5 as they are |
 | Before piece 4 of step 5 | The plan said that a move to another instance leaves the wraps of doc keys as they are, but each is bound to the UUID of its collection | A browser wraps them again, and the contents stay ([Moves and merges](14-copies-and-mirrors.md#end-to-end-docs-in-a-move-or-a-merge)) |
 | Piece 5 of step 5 | A password or a passkey without secrets signs in, but shows a new browser nothing about which host it talks to | The browser notes that the host is not proved, and checks it as soon as docs open ([Signing in more safely](steps/5.md#signing-in-more-safely)) |
+| Pieces 12 to 16 of step 5 | Somebody who left a list could bring keys and a new name with them, and with that lock the others out of it | Whoever leaves can only leave ([Who can do what](11-access-and-sharing.md)) |
+| Pieces 12 to 16 of step 5 | Whoever could only add to a doc could give it an end date, and with that delete it | An end date needs the right to change, on the host and in the browsers |
+| Pieces 12 to 16 of step 5 | A key for the host that opened nothing stayed forever, so the pick that lets it open docs never had all of them | The host tries each key, and asks again for a wrong one |
+| Pieces 12 to 16 of step 5 | Two people who typed in one note at the same time lost the words of one of them. What was typed last was lost when the page was left at once | A page puts both texts together, and tells the shell what is not saved yet ([Clashes](13-offline.md#clashes)) |
+| Pieces 12 to 16 of step 5 | A card for a board that was shared or deleted meanwhile was seen by nobody else, or by nobody at all | The board puts such cards into the group, or offers to move them |
+| Pieces 12 to 16 of step 5 | The question about two values came for the place of a card and showed its number. The notes of a job that never ran waited in the list | A page says for each change whether the last one wins and whether it can wait, and gives its fields names |
+| Pieces 12 to 16 of step 5 | The line about the missing connection covered buttons of the page | It has a row of its own |
+| Pieces 12 to 16 of step 5 | An app made with only the skill lost most of its time to one wrong example and to a question of the host that nobody had written down | Both are in the skill, with what its tests can use and how to save what people type |
+| Pieces 12 to 16 of step 5 | The test instance on the live host lets nobody join, so two people cannot try the tunnel there | It needs an instance of its own, and the owner says whether there may be one |
+| Pieces 12 to 16 of step 5 | Going Home with a text that the browser had no room for lost it without a word | The shell asks first, and whoever stays has the text and the address as before |
+| Pieces 12 to 16 of step 5 | Sharing that was cut off and tried again after a reload left an empty group with the same name | The board uses the empty group |
+| Pieces 12 to 16 of step 5 | A slip of the finger on the picture cropped all slides to a tiny part | A new box that is smaller than a tenth of the picture does not count |
+| Pieces 12 to 16 of step 5 | Safari’s engine holds back a form whose date was emptied by a script, although nothing is wrong with it | The form for the end date checks for itself and only holds back a date that is half written |
+| Pieces 12 to 16 of step 5 | Safari’s engine cannot store a key in a session over SSH, because the login keychain is locked there, so every test that signs in fails | Its tests run on a Mac that somebody is signed in to, and those of the other two engines can run anywhere |
+| Pieces 12 to 16 of step 5 | Quick tests of one host are all the same person, who then reached the limit of requests, and a test failed now and then | A test host allows more, and the helper that makes links waits |
+| Pieces 12 to 16 of step 5 | In Safari a card of TodoBoard that moved up after another one was deleted stayed empty, and the first press on it was lost, because the page has browsers skip what is out of sight | Safari draws all cards, and still opens 500 of them in 0.7 s on the development Mac. A test presses the next card |
+| Pieces 12 to 16 of step 5 | Something that cannot wait was refused for up to 2 seconds after the host was back, because the browser only asks that often | The shell asks once more before it refuses |
+| Pieces 12 to 16 of step 5 | After the host stopped in the middle of a search for slides, the page could say for 2.5 minutes that the slides are being looked for | The page takes the place of its own search if it knows that it ended |

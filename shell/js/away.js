@@ -47,9 +47,21 @@ const Away = {
 
 	async wait() {
 		do await new Promise( ( resolve ) => { setTimeout( resolve , this.EVERY ); } );
-		while ( !await Updating.isBack() );
+		while ( this.isAway && !await Updating.isBack() );
+		this.back();
+	},
+
+	back() {
+		if ( !this.isAway ) return;
 		this.isAway = false;
 		this.tell();
+	},
+
+	// look asks at once whether the host is still away, for something that cannot wait. It can be
+	// back for a moment already.
+	async look() {
+		if ( this.isAway && await Updating.isBack() ) this.back();
+		return this.isAway;
 	},
 
 	tell() {

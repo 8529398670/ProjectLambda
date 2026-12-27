@@ -158,3 +158,4 @@ node tests/breaking.js
 node tests/closed.js
 node tests/closed.js readable
 node tests/kept.js
+node tests/tabs.js

@@ -150,6 +150,13 @@ impl Change {
 		if from.is_viewer && !is_leaving {
 			return Err( Failure::read_only().into() );
 		}
+		// Whoever only takes themself off brings nothing for the ones who stay.
+		if is_leaving
+			&& !old.is_some_and( |old| old.is_managed_by( signer ) )
+			&& ( !keys.is_empty() || name.is_some() )
+		{
+			return Err( Failure::from( Wrong::NotAllowed ).into() );
+		}
 		if is_everyone && ( list.kind != Kind::Group || !from.is_admin ) {
 			return Err( Failure::not_allowed( "Only an admin changes that group." ).into() );
 		}
@@ -199,6 +206,17 @@ impl Change {
 				continue;
 			}
 			let needs_key = is_new_secret || !was_on( who );
+			// A key that somebody has already stays, so that nobody can put one there that opens
+			// nothing.
+			if !needs_key
+				&& let Some( kept ) =
+					tx.get::<SealedSecret>( LIST_KEYS , &pair( list.id , who.id() ) )?
+				&& kept.secret == list.secret.number
+				&& Some( kept.number ) == newest_key
+			{
+				keys.remove( &who.id() );
+				continue;
+			}
 			match keys.get( &who.id() ) {
 				Some( key ) if Some( key.number ) != newest_key => {
 					return Err( Failure::other_member_key( who.id() ).into() );

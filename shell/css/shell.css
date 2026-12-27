@@ -67,6 +67,17 @@ body {
 	white-space: nowrap;
 }
 
+/* Beside all the buttons there is no room for more than a letter of it. A screen reader says it. */
+@media (max-width: 359px) {
+	.shell-bar-app {
+		opacity: 0;
+	}
+
+	.is-visit .shell-bar-app {
+		opacity: 1;
+	}
+}
+
 /* Whoever has only a link has no account, and nothing here leads to one. */
 .is-visit #bar > :is(#bar-home, #bar-undo, #bar-redo, host-menu) {
 	display: none;
@@ -162,6 +173,23 @@ body {
 
 .shell-updating:not([hidden]) + .shell-waiting:not([hidden]) {
 	bottom: calc(max(1rem, env(safe-area-inset-bottom)) + 4.5rem);
+}
+
+/* Below a page it has a row of its own, so that nothing of the page is under it. */
+.has-page .shell-updating:not([hidden]) {
+	position: static;
+	flex: none;
+	transform: none;
+	width: 100%;
+	max-width: none;
+	padding: 0.5rem max(1rem, env(safe-area-inset-right)) max(0.5rem, env(safe-area-inset-bottom)) max(1rem, env(safe-area-inset-left));
+	border-width: 1px 0 0;
+	border-radius: 0;
+	text-align: center;
+}
+
+.has-page .shell-updating:focus-visible {
+	outline-offset: -3px;
 }
 
 .shell-waiting-question + .shell-waiting-question {
@@ -654,6 +682,11 @@ button.shell-row:hover strong {
 	align-items: end;
 }
 
+/* Where one of the fields has a help text below it. */
+.shell-filter.has-help {
+	align-items: start;
+}
+
 .shell-filter .btn {
 	margin-bottom: 1rem;
 }
@@ -681,8 +714,14 @@ button.shell-row:hover strong {
 
 .shell-between {
 	display: flex;
+	flex-wrap: wrap;
 	justify-content: space-between;
+	align-items: start;
 	gap: 1rem;
+}
+
+.shell-between > .btn {
+	flex: none;
 }
 
 .shell-part {

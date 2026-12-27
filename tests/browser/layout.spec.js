@@ -9,6 +9,8 @@ for ( const [ name , { touch , ...viewport } ] of Object.entries( SIZES ) ) {
 		test.use( { viewport , hasTouch: touch , isMobile: ( { browserName } , use ) => use( touch && browserName !== "firefox" ) } );
 
 		test( "the screens of the shell fit" , async ( { owner , browser , host } , info ) => {
+			// It looks at every screen in every theme, which takes Safari's engine nearly a minute.
+			test.slow();
 			const check = checkOf( owner , info , touch );
 			await owner.goto( "/" );
 			await owner.locator( ".shell-app" ).first().waitFor();
