@@ -23,7 +23,7 @@ use serde::{ Deserialize , Serialize };
 
 use self::due::Known;
 use self::record::Schedule;
-pub( crate ) use self::record::{ after_restore , forget_account , size_of };
+pub( crate ) use self::record::{ Does , after_restore , forget_account , rights_of , size_of };
 pub use self::times::Cron;
 pub( crate ) use self::undo::{ Changed , take_back };
 use crate::apps::Apps;
@@ -50,10 +50,16 @@ const SCREEN: &str = "/_host/jobs";
 /// What a call comes from that nobody is there for.
 #[ derive( Clone , Copy , Debug , PartialEq , Eq , Serialize , Deserialize ) ]
 pub struct Alone {
-	/// The schedule or trigger.
+	/// The schedule or trigger, or the incoming webhook.
 	pub id: Uuid ,
 	/// How many triggers in a row led to it.
 	pub depth: u32 ,
+	/// Whether it is a webhook, which anybody outside can set off who knows its address.
+	#[ serde( default , skip_serializing_if = "std::ops::Not::not" ) ]
+	pub is_hook: bool ,
+	/// What its person signed, so that it can add to end-to-end collections.
+	#[ serde( default , skip_serializing_if = "Option::is_none" ) ]
+	pub right: Option<Uuid> ,
 }
 
 /// What this needs of the others.
@@ -83,6 +89,10 @@ impl Schedules {
 			}
 		});
 		schedules
+	}
+
+	pub( crate ) fn parts( &self ) -> &Parts {
+		&self.parts
 	}
 
 	/// Adds the verbs of this module.
@@ -120,7 +130,7 @@ impl Schedules {
 
 	/// Counts how a run ended, and says so if it went wrong too often.
 	fn note_end( &self , instance: &Arc<Instance> , job: &Job ) -> Result<()> {
-		let Some( alone ) = job.alone else { return Ok( () ) };
+		let Some( alone ) = job.alone.filter( |alone| !alone.is_hook ) else { return Ok( () ) };
 		let failed = match job.state {
 			State::Failed => true ,
 			State::Finished => false ,

@@ -45,6 +45,7 @@ use tokio::time::{ sleep , timeout };
 #[ cfg( feature = "portal" ) ]
 pub( crate ) use files::decode;
 pub use files::{ Files , OWN_FILES , own_texts , script_library };
+pub( crate ) use headers::INCOMING_PREFIX;
 pub use health::check_health;
 pub use lambdas::{ ForLambdas , serve_lambdas };
 #[ cfg( feature = "portal" ) ]
@@ -92,7 +93,7 @@ pub const THREADS: usize = 64;
 
 /// How many of them can answer people who are signed in, and lambdas. The others wait without a
 /// thread, so that signing in always has some.
-const FOR_KNOWN: usize = 44;
+const FOR_KNOWN: usize = 40;
 const FOR_LAMBDAS: usize = 12;
 /// How many one browser gets of those, and how many all browsers of one person, so that nobody can
 /// keep the others from theirs.
@@ -100,7 +101,9 @@ const FOR_ONE: usize = 16;
 const FOR_PERSON: usize = 32;
 /// How many can answer sealed requests of whoever is not signed in, such as people with a link.
 const FOR_VISITORS: usize = 6;
-const _: () = assert!( FOR_KNOWN + FOR_LAMBDAS + FOR_VISITORS + 2 <= THREADS );
+/// How many can answer what comes in for webhooks. Some of it waits for a lambda.
+const FOR_HOOKS: usize = 4;
+const _: () = assert!( FOR_KNOWN + FOR_LAMBDAS + FOR_VISITORS + FOR_HOOKS + 2 <= THREADS );
 
 /// How many requests a minute one visitor address gets for whoever is not signed in.
 const GENERAL_LIMIT: u32 = 600;
@@ -116,6 +119,8 @@ pub struct Server {
 	connections: Connections ,
 	files: Arc<Files> ,
 	apps: Arc<Apps> ,
+	/// Takes what other services send to lambdas.
+	incoming: Option<Arc<crate::hooks::Incoming>> ,
 	/// Takes the webhooks of repos.
 	engine: Option<Arc<Engine>> ,
 	/// Takes the reports of the restore test.
@@ -134,6 +139,7 @@ pub struct Server {
 	/// For the threads that answer people who are signed in.
 	turns: Arc<Semaphore> ,
 	visitor_turns: Arc<Semaphore> ,
+	hook_turns: Arc<Semaphore> ,
 	/// Of each person and each session that has requests open.
 	ones: Mutex<HashMap<Uuid , One>> ,
 	/// The streams of each address from which people come with links, and of all of those.
@@ -200,6 +206,7 @@ impl Server {
 			connections ,
 			files ,
 			apps ,
+			incoming: None ,
 			engine: None ,
 			mcp: None ,
 			backups: None ,
@@ -211,6 +218,7 @@ impl Server {
 			limits: Limits::default() ,
 			turns ,
 			visitor_turns: Arc::new( Semaphore::new( FOR_VISITORS ) ) ,
+			hook_turns: Arc::new( Semaphore::new( FOR_HOOKS ) ) ,
 			ones: Mutex::default() ,
 			visitors: Mutex::default() ,
 			visitor_streams: Arc::new( Semaphore::new( sealed::MOST_STREAMS_OF_VISITORS ) ) ,
@@ -221,6 +229,13 @@ impl Server {
 	#[ must_use ]
 	pub fn with_engine( mut self , engine: Arc<Engine> ) -> Self {
 		self.engine = Some( engine );
+		self
+	}
+
+	/// Has incoming webhooks reach their lambdas.
+	#[ must_use ]
+	pub fn with_hooks( mut self , incoming: Arc<crate::hooks::Incoming> ) -> Self {
+		self.incoming = Some( incoming );
 		self
 	}
 
@@ -347,6 +362,12 @@ impl Server {
 			None if path == tested::PATH && site.app.is_none() && self.backups.is_some() => {
 				let backups = self.backups.as_ref().expect( "it was just there" );
 				tested::answer( backups , request ).await
+			}
+			None if hooks::is_incoming( &path )
+				&& site.app.is_none()
+				&& self.incoming.is_some() =>
+			{
+				self.take_hook( &visitor , &path , request ).await
 			}
 			None => match ( &self.engine , hooks::repo_of( &path ) ) {
 				( Some( engine ) , Some( repo ) ) if site.app.is_none() => {

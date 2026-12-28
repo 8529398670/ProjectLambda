@@ -1,5 +1,6 @@
 // What an account signs for its API keys: one text for each key, with the collections that it can
-// open and change, and one with the hashes of all that count now. src/api_keys/rights.rs has the
+// open and change, and one with the hashes of all that count now. A lambda that runs with nobody
+// there can have one too, which only lets it add docs. src/api_keys/rights.rs has the
 // same rules, and tests/alike/rights.json checks both.
 const Right = {
 	// How many rights an account can have, and how many collections one of them can name.
@@ -7,14 +8,16 @@ const Right = {
 
 	// read gives what the text of one right says, or what is wrong with it as `wrong`.
 	read( text ) {
-		const right = this.parse( text , [ "id" , "kind" , "account" , "sign" , "box" , "collections" ] );
+		const isLambda = text.includes( '"kind":"lambda"' );
+		const right = this.parse( text , [ "id" , "kind" , "account" , "sign" , isLambda ? "lambda" : "box" , "collections" ] );
 		if ( !right ) return { wrong: "text" };
-		const { id , kind , account , sign , box , collections } = right;
-		const isNamed = collections === "all" || Fields.isObject( collections ) && Object.entries( collections ).every( ( [ one , can ] ) => ListText.isId( one ) && [ "read" , "change" ].includes( can ) );
-		if ( !ListText.isId( id ) || kind !== "key" || !ListText.isId( account ) || !isNamed ) return { wrong: "text" };
-		if ( typeof sign !== "string" || typeof box !== "string" ) return { wrong: "text" };
+		const { id , kind , account , sign , box , lambda , collections } = right;
+		const all = isLambda ? [ "add" ] : [ "read" , "change" ];
+		const isNamed = collections === "all" && !isLambda || Fields.isObject( collections ) && Object.entries( collections ).every( ( [ one , can ] ) => ListText.isId( one ) && all.includes( can ) );
+		if ( !ListText.isId( id ) || kind !== ( isLambda ? "lambda" : "key" ) || !ListText.isId( account ) || !isNamed ) return { wrong: "text" };
+		if ( typeof sign !== "string" || typeof ( isLambda ? lambda : box ) !== "string" ) return { wrong: "text" };
 		if ( collections !== "all" && Object.keys( collections ).length > this.MOST ) return { wrong: "too_many" };
-		if ( !ListText.isBytes( sign , 32 ) || !ListText.isBytes( box , 1216 ) ) return { wrong: "keys" };
+		if ( !ListText.isBytes( sign , 32 ) || !isLambda && !ListText.isBytes( box , 1216 ) ) return { wrong: "keys" };
 		return { right };
 	},
 
@@ -45,7 +48,8 @@ const Right = {
 		return list.account === before.account && list.number === before.number + 1 && list.previous === Crypt.hashText( text );
 	},
 
-	// may gives what a key can do in a collection: "read", "change" or null.
+	// may gives what a right is good for in a collection: "read" or "change" for a key, "add" for a
+	// lambda, or null.
 	may( { collections } , id ) {
 		if ( collections === "all" ) return "change";
 		return Object.hasOwn( collections , id ) ? collections[ id ] : null;

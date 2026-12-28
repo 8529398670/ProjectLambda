@@ -8,6 +8,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use jiff::Timestamp;
 
+use super::adding::{ Adder , only_adds };
 use super::copies::{ Kept , body_of , copy_place };
 use super::escrow::Escrow;
 use super::fields::{ CHANGES , Changed , What };
@@ -64,6 +65,8 @@ struct Change {
 	lock: Option<u64> ,
 	/// Who sees it, if it is a new one.
 	placing: Placing ,
+	/// Whether its caller can only add, and so hears nothing of what is there.
+	only_adds: bool ,
 }
 
 /// Whose changes a writer makes.
@@ -122,6 +125,8 @@ pub( super ) struct Writer<'a> {
 	pub keyed: Option<&'a Keyed> ,
 	/// What the host can open by itself.
 	pub escrow: Option<Rc<Escrow<'a>>> ,
+	/// What a lambda adds with that can open nothing.
+	pub adder: Option<Rc<Adder>> ,
 	pub now: Timestamp ,
 	/// How many bytes can still be written, once that was needed.
 	room: Option<u64> ,
@@ -333,10 +338,15 @@ impl Docs {
 		// While it is held, no query sees the disk without the change or the memory.
 		let mut held = None;
 		let ( mut indexed , mut unread , mut gone ) = ( Vec::new() , BTreeSet::new() , Vec::new() );
+		let mut keys = who.opens.map_or( Ok( None ) , |reach| self.keys_to_add( reach ) )?;
 		let saved = instance.database.update( |tx| {
 			let escrow = match who.opens {
 				Some( reach ) => Escrow::of( tx , instance , reach )? ,
 				None => None ,
+			};
+			let adder = match ( who.opens , keys.take() ) {
+				( Some( reach ) , Some( keys ) ) => Adder::of( tx , instance , reach , keys )? ,
+				_ => None ,
 			};
 			// Whole seconds are always written with the same length, so they sort as
 			// texts too.
@@ -351,6 +361,7 @@ impl Docs {
 				action: who.action ,
 				keyed: who.keyed ,
 				escrow ,
+				adder: adder.map( Rc::new ) ,
 				now ,
 				room: None ,
 				indexed: Vec::new() ,
@@ -439,9 +450,11 @@ fn read_change(
 	verb: &str ,
 	input: &Input ,
 ) -> Result<Change , Failure> {
-	let collection = collection( reach , instance , input , Access::Write )?;
 	let what = What::read( verb , input )?;
 	let creates = matches!( what , What::Create( _ ) );
+	let only_adds = creates && only_adds( reach , input.text( "collection" )? );
+	let want = if only_adds { Access::Add } else { Access::Write };
+	let collection = collection( reach , instance , input , want )?;
 	let id = if creates { input.optional_text( "id" )? } else { Some( input.text( "id" )? ) };
 	let id = id.map( |id| check_id( "id" , id ).map( str::to_owned ) ).transpose()?;
 	let base = if creates { None } else { input.optional_number( "base_revision" )? };
@@ -455,13 +468,17 @@ fn read_change(
 		_ => None ,
 	};
 	let ( lock , placing ) = ( input.optional_number( "lock" )? , Placing::read( input )? );
-	Ok( Change { collection , id , base , create , what , delete_at , lock , placing } )
+	Ok( Change { collection , id , base , create , what , delete_at , lock , placing , only_adds } )
 }
 
 impl Writer<'_> {
 	/// Makes one change, and gives what its verb answers.
 	fn run( &mut self , change: Change ) -> Result<Json> {
 		let Change { collection , id , base , create , what , delete_at , placing , .. } = change;
+		if change.only_adds {
+			placing.check_nothing()?;
+			return self.add( &collection , id , what , delete_at ).map( Json::Object );
+		}
 		let found = match &id {
 			Some( id ) => self.look_up( &collection , id )? ,
 			None => None ,
@@ -514,7 +531,7 @@ impl Writer<'_> {
 		}
 	}
 
-	fn make(
+	pub fn make(
 		&mut self ,
 		collection: &Collection ,
 		id: Option<String> ,
@@ -705,8 +722,16 @@ impl Writer<'_> {
 		what: What ,
 		old: Object ,
 	) -> Result<( Object , Option<( &'static str , Json )> )> {
-		let Changed { data , more } = what.apply( old )?;
-		let ( limit , size ) = ( self.docs.settings.limits.doc , write_object( &data ).len() as u64 );
+		let ( Changed { data , more } , size ) = self.checked( what , old )?;
+		self.take_room( size )?;
+		Ok( ( data , more ) )
+	}
+
+	/// The same without taking any room, and with its size in bytes.
+	pub fn checked( &self , what: What , old: Object ) -> Result<( Changed , u64 )> {
+		let changed = what.apply( old )?;
+		let data = &changed.data;
+		let ( limit , size ) = ( self.docs.settings.limits.doc , write_object( data ).len() as u64 );
 		if size > limit {
 			return Err( Failure::too_big( limit , size ).into() );
 		}
@@ -715,8 +740,7 @@ impl Writer<'_> {
 		if count > MOST_VALUES {
 			return Err( Failure::too_big( MOST_VALUES as u64 , count as u64 ).into() );
 		}
-		self.take_room( size )?;
-		Ok( ( data , more ) )
+		Ok( ( changed , size ) )
 	}
 
 	/// Checks that there is room for a doc of this size.

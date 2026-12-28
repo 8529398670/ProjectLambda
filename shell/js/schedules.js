@@ -40,8 +40,12 @@ const Schedules = {
 				one.skipped_at && Text.get( "schedules.skipped" , { time: Build.time( one.skipped_at ) } ),
 				[ one.app ?? Text.get( "schedules.no_app" ) , one.person ?? ( accounts.length > 1 && own && Switch.nameOf( own ) ) ].filter( Boolean ).join( " · " ),
 			],
-			problem: one.paused && Text.get( `schedules.paused_${one.paused}` ),
+			problem: one.paused ? Text.get( `schedules.paused_${one.paused}` ) : this.isRefused( one ) && Text.get( "schedules.not_allowed" ),
 			buttons: [
+				this.isRefused( one ) && own && Build.button( Text.get( "schedules.allow" ) , async () => {
+					await Granting.allowAsked( one );
+					row.closest( ".card" ).replaceWith( await this.card( accounts , instance ) );
+				} , this.SMALL ),
 				!instance && act( "schedules.run" , "run" , "schedules.started" ),
 				!one.paused && act( "schedules.pause" , "pause" , "editor.saved" ),
 				one.paused && !instance && act( "schedules.resume" , "resume" , "editor.saved" ),
@@ -50,6 +54,11 @@ const Schedules = {
 			],
 		});
 		return row;
+	},
+
+	// isRefused says whether a lambda still has to be allowed to add something.
+	isRefused( { right } ) {
+		return Boolean( right ) && !right.is_signed;
 	},
 
 	// when says in words when one runs.
@@ -150,18 +159,18 @@ const Schedules = {
 		return { place , value , draw };
 	},
 
-	// form makes a schedule, or changes one that somebody made here.
-	async form( accounts , one ) {
+	// CAN is what a lambda can do with a collection, from the least to the most.
+	CAN: [ "no" , "add" , "read" , "change" ],
+
+	// chooser lets somebody pick an account, an app, a lambda of that and what it can do there. `one`
+	// has what was picked before. `changed` hears which collections there are.
+	async chooser( accounts , one , changed = () => {} ) {
 		const open = accounts.filter( ( { is_over } ) => !is_over );
 		const account = Build.select( open.map( ( mine ) => [ mine.id , Switch.nameOf( mine ) ] ) , one?.account ?? open[ 0 ].id );
 		const [ app , lambda ] = [ Build.select( [] ) , Build.select( [] ) ];
 		app.required = lambda.required = true;
-		const name = InstanceList.name( one?.name ?? "" );
-		const input = Build.area( JSON.stringify( one?.input ?? {} , null , 2 ) , 4 );
 		const can = Build.make( "div" );
 		const chosen = new Map( Object.entries( one?.collections ?? {} ) );
-		const zone = one?.zone ?? this.zone();
-		const picker = this.picker( one , zone );
 		let apps = [];
 		const fill = ( select , options , value ) => {
 			select.replaceChildren( ...options.map( ( [ id , text ] ) => new Option( text , id ) ) );
@@ -180,13 +189,14 @@ const Schedules = {
 				for ( const [ name , does ] of Object.entries( own ) ) chosen.set( name , does );
 			}
 			const fields = [ ...found ].map( ( [ name , most ] ) => {
-				const kinds = [ "no" , "read" , ...most === "change" ? [ "change" ] : [] ];
+				// Whoever can only read cannot add either.
+				const kinds = this.CAN.filter( ( kind ) => most === "change" || kind === "no" || kind === most );
 				const select = Build.select( kinds.map( ( kind ) => [ kind , Text.get( `schedules.can_${kind}` ) ] ) , kinds.includes( chosen.get( name ) ) ? chosen.get( name ) : "no" );
 				select.addEventListener( "change" , () => chosen.set( name , select.value ) );
 				return Build.field( name , select );
 			});
 			can.replaceChildren( ...fields.length > 0 ? [ Build.make( "fieldset" , "mb-3" , Build.make( "legend" , "form-label" , Text.get( "schedules.can" ) ) , Build.line( Text.get( "schedules.can_help" ) , "form-text mb-2" ) , ...fields ) ] : [] );
-			picker.draw( [ ...found.keys() ] );
+			changed( [ ...found.keys() ] );
 		};
 		const drawLambdas = ( isNew ) => {
 			fill( lambda , ( apps.find( ( { id } ) => id === app.value )?.lambdas ?? [] ).map( ( { name } ) => [ name , name ] ) , isNew ? undefined : one?.lambda );
@@ -195,7 +205,7 @@ const Schedules = {
 		const load = async ( isNew ) => {
 			( { apps } = await Transport.send( "my_schedules.choices" , { account: account.value } ) );
 			apps = apps.filter( ( { lambdas } ) => lambdas.length > 0 );
-			const wanted = !isNew && apps.find( ( { name , lambdas } ) => name === one?.app && lambdas.some( ( { name } ) => name === one.lambda ) );
+			const wanted = !isNew && apps.find( ( { name , lambdas } ) => name === ( one?.app_name ?? one?.app ) && lambdas.some( ( { name } ) => name === one.lambda ) );
 			fill( app , apps.map( ( { id , name } ) => [ id , name ] ) , wanted?.id );
 			drawLambdas( isNew );
 		};
@@ -203,28 +213,48 @@ const Schedules = {
 		app.addEventListener( "change" , () => drawLambdas( true ) );
 		lambda.addEventListener( "change" , () => drawCollections( true ) );
 		await load( !one );
+		return {
+			account,
+			app,
+			fields: [
+				open.length > 1 && Build.field( Text.get( "switch.heading" ) , account ),
+				Build.field( Text.get( "schedules.app" ) , app ),
+				Build.field( Text.get( "schedules.lambda" ) , lambda ),
+			],
+			can,
+			hasNone: () => apps.length === 0 && open.length === 1,
+			value() {
+				const { found } = reach();
+				return { account: account.value , app: app.value , lambda: lambda.value , collections: Object.fromEntries( [ ...chosen ].filter( ( [ name , does ] ) => does !== "no" && found.has( name ) ) ) };
+			},
+		};
+	},
+
+	// form makes a schedule, or changes one that somebody made here.
+	async form( accounts , one ) {
+		const name = InstanceList.name( one?.name ?? "" );
+		const input = Build.area( JSON.stringify( one?.input ?? {} , null , 2 ) , 4 );
+		const zone = one?.zone ?? this.zone();
+		const picker = this.picker( one , zone );
+		const chooser = await this.chooser( accounts , one , picker.draw );
 		const heading = Text.get( one ? "schedules.change" : "schedules.add" );
-		if ( apps.length === 0 && open.length === 1 ) return [ heading , Build.card( "" , Build.empty( Text.get( "schedules.no_lambdas" ) ) ) ];
+		if ( chooser.hasNone() ) return [ heading , Build.card( "" , Build.empty( Text.get( "schedules.no_lambdas" ) ) ) ];
 		// Which one it is stays. Only a new one has another name, app or account.
-		if ( one ) name.readOnly = account.disabled = app.disabled = true;
+		if ( one ) name.readOnly = chooser.account.disabled = chooser.app.disabled = true;
 		return [ heading , InstanceList.form( "" , Text.get( "editor.save" ) , async () => {
-			const { found } = reach();
-			const collections = Object.fromEntries( [ ...chosen ].filter( ( [ name , does ] ) => does !== "no" && found.has( name ) ) );
 			let given;
 			try {
 				given = JSON.parse( input.value.trim() || "{}" );
 			} catch {
 				throw new HostError( 400 , { code: "bad_input" , message: Text.get( "schedules.bad_input" ) , source: "browser" } );
 			}
-			await Transport.send( "my_schedules.save" , { account: account.value , app: app.value , name: name.value , lambda: lambda.value , input: given , ...picker.value() , zone , collections } );
+			await Granting.allowAsked( await Transport.send( "my_schedules.save" , { ...chooser.value() , name: name.value , input: given , ...picker.value() , zone } ) );
 			Manage.leave( Text.get( "editor.saved" ) );
 		},
 			Build.field( Text.get( "schedules.name" ) , name ),
-			open.length > 1 && Build.field( Text.get( "switch.heading" ) , account ),
-			Build.field( Text.get( "schedules.app" ) , app ),
-			Build.field( Text.get( "schedules.lambda" ) , lambda ),
+			...chooser.fields,
 			picker.place,
-			can,
+			chooser.can,
 			Build.more( Text.get( "schedules.more" ) , Build.field( Text.get( "schedules.input" ) , input , Text.get( "schedules.input_help" ) ) ),
 		)];
 	},

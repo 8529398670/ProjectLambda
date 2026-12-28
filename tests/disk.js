@@ -98,6 +98,34 @@ async function work( host , page , marker , id ) {
 	if ( error?.code !== codeOf( marker ) ) throw new Error( `the job failed with ${error?.code}` );
 }
 
+// receive has it in what another service sends to a webhook, whose lambda can only add a doc. It gives
+// the secret that is in the address.
+async function receive( host , page , marker , id ) {
+	const account = page.me.id;
+	const { apps } = await host.client.send( "my_schedules.choices" , { account } );
+	const app = apps.find( ( { lambdas } ) => lambdas.some( ( { name } ) => name === "test/lambdas/hook" ) );
+	const { right } = await host.client.send( "hooks.save" , { account , app: app.id , name: "mail" , is_new: true , lambda: "test/lambdas/hook" , collections: { cards: "add" } } );
+	if ( right ) await host.client.Granting.allowOn( page , right , [ "cards" ] );
+	const { address } = await host.client.send( "hooks.address" , { instance: page.instance.id , name: "mail" } );
+	const steps = [ { verb: "docs.create" , input: { collection: "cards" , id: `${id}-sent` , data: { title: `${marker} 31` } } } ];
+	const { status } = await fetch( `${address}?q=${marker}-32` , { method: "POST" , headers: { "X-Marker": `${marker} 33` } , body: JSON.stringify( { say: `${marker} 34` , steps } ) } );
+	if ( status !== 200 ) throw new Error( `the webhook gave ${status}` );
+	// While it runs or waits, it is there in no file as it came.
+	const files = Buffer.concat( await filesIn( path.join( host.folder , "data" ) ) );
+	const coded = Buffer.from( JSON.stringify( { say: `${marker} 34` } ).slice( 0 , 12 ) ).toString( "base64" );
+	if ( files.includes( marker ) || files.includes( coded ) ) throw new Error( "a file has what came in" );
+	for ( let left = 200; ; left-- ) {
+		const { items } = await host.client.send( "jobs.list" , { limit: 5 } );
+		const job = items.find( ( { lambda } ) => lambda === "test/lambdas/hook" );
+		if ( job?.state === "finished" ) break;
+		if ( left === 0 || job?.state === "failed" ) throw new Error( `the webhook is ${JSON.stringify( job )}` );
+		await new Promise( ( resolve ) => { setTimeout( resolve , 100 ); } );
+	}
+	const { data } = await host.client.doc( page , "docs.get" , { collection: "cards" , id: `${id}-sent` } );
+	if ( data.title !== `${marker} 31` ) throw new Error( "the webhook added something else" );
+	return address.split( "." ).at( -1 );
+}
+
 // attach has the marker in a file, in its name and in its small copy. A page sends one, and a
 // lambda opens it and writes another.
 async function attach( host , page , marker , id ) {
@@ -160,6 +188,7 @@ for ( const [ marker , isReadable ] of [ [ HIDDEN , false ] , [ SHOWN , true ] ]
 	try {
 		await addSecret( host );
 		await use( host , marker );
+		const hook = await receive( host , await host.client.page( "/test" ) , marker , marker.toLowerCase() );
 		await open( host );
 		const { log , files , records } = await leftBy( host );
 		// The log has what a lambda says about docs that the host can read.
@@ -168,6 +197,7 @@ for ( const [ marker , isReadable ] of [ [ HIDDEN , false ] , [ SHOWN , true ] ]
 		// An ID is known to the host in both modes, so this shows that the search works.
 		check( `${marker}: the records are open` , records.includes( marker.toLowerCase() ) );
 		check( `${marker}: ${isReadable ? "in" : "not in"} the records` , records.includes( marker ) === isReadable );
+		check( `${marker}: the address of a webhook is in no log or file` , !log.includes( hook ) && !files.includes( hook ) );
 		check( `${marker}: a secret is in no log, file or record` , ![ log , files , records ].some( ( place ) => place.includes( SECRET ) ) );
 		check( `${marker}: but the lines around it are` , log.includes( "[secret]" ) && records.includes( "It is [secret]." ) );
 		if ( isReadable ) continue;

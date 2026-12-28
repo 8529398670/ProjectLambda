@@ -11,7 +11,7 @@ import { tell } from "./bell.js";
 import { look , lookAsOther , lookAtPeople , newestSteps , stateOf } from "./look.js";
 import { makeSafer , PIN } from "./safer.js";
 import { grant , makeKeys } from "./scripts.js";
-import { lookAtSchedules , plan } from "./schedules.js";
+import { lookAtSchedules , plan , receive } from "./schedules.js";
 
 const [ tree , name ] = process.argv.slice( 2 );
 if ( !tree || !name ) throw new Error( "give the folder of a version, and a name" );
@@ -221,9 +221,10 @@ try {
 	people.seen = await lookAtPeople( client , people.instance );
 	const bell = await tell( client , page );
 	const schedules = await lookAtSchedules( client , page.instance.id );
+	const incoming = await receive( client , page );
 	const seen = await look( client , page , accounts );
 	if ( seen.steps.length < newestSteps || seen.devices.length !== 2 ) throw new Error( "something is missing" );
-	const kept = { recovery: Buffer.from( client.recovery ).toString( "base64" ) , accounts , other , safer , people , scripts , bell , schedules , seen , steps };
+	const kept = { recovery: Buffer.from( client.recovery ).toString( "base64" ) , accounts , other , safer , people , scripts , bell , schedules , incoming , seen , steps };
 	await host.halt();
 	await writeFile( path.join( host.folder , "kept.json" ) , JSON.stringify( kept , null , "\t" ) );
 	// Nothing in it says whose computer it was.

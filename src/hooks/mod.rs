@@ -1,7 +1,8 @@
-//! Outgoing webhooks: an address of another service that hears that a job has ended. An instance has
+//! Webhooks, those that come in and those that go out. An outgoing one is an address of another service that hears that a job has ended. An instance has
 //! them in its `config.yaml`, each with a secret that the host made. They are signed as Standard
 //! Webhooks says, so whoever gets one can check it with a library that is there already.
 
+pub( crate ) mod incoming;
 mod out;
 mod send;
 
@@ -16,6 +17,8 @@ use jiff::Timestamp;
 use serde::{ Deserialize , Serialize };
 use zeroize::Zeroizing;
 
+pub use self::incoming::Incoming;
+pub( crate ) use self::incoming::{ Hook , rights_of };
 #[ cfg( test ) ]
 pub( crate ) use self::out::for_tests;
 pub use self::out::{ Answer , Curl , Send };
@@ -62,15 +65,19 @@ impl Webhook {
 	}
 }
 
+/// All webhooks of an instance: those that go out, and those that come in.
+pub( crate ) type All = ( BTreeMap<String , Webhook> , BTreeMap<String , Hook> );
+
 /// Reads those of an instance from the text of its `config.yaml`.
 ///
 /// # Errors
 ///
 /// With the line of each mistake, and never with a secret.
-pub( crate ) fn read( text: &str ) -> Result<BTreeMap<String , Webhook>> {
+pub( crate ) fn read( text: &str ) -> Result<All> {
 	let node = yaml::parse( text )?;
 	let reader = Reader::default();
-	let section = reader.open( "" , Some( &node ) ).child( "webhooks" );
+	let whole = reader.open( "" , Some( &node ) );
+	let section = whole.child( "webhooks" );
 	let mut found = BTreeMap::new();
 	for ( name , _ ) in section.keys() {
 		let one = section.child( name );
@@ -90,12 +97,21 @@ pub( crate ) fn read( text: &str ) -> Result<BTreeMap<String , Webhook>> {
 		one.finish();
 		found.insert( name.to_owned() , webhook );
 	}
+	let ( section , mut hooks ) = ( whole.child( "hooks" ) , BTreeMap::new() );
+	for ( name , _ ) in section.keys() {
+		if !names::is_plain( name ) {
+			section.wrong( name , "is not a name: only a-z, 0-9, - and _ can be in it" );
+		}
+		let one = section.child( name );
+		hooks.insert( name.to_owned() , incoming::read( &one ) );
+		one.finish();
+	}
 	let ( _ , problems ) = reader.finish();
 	if !problems.is_empty() {
 		let lines: Vec<_> = problems.iter().map( ToString::to_string ).collect();
 		bail!( "{}" , lines.join( "; " ) );
 	}
-	Ok( found )
+	Ok( ( found , hooks ) )
 }
 
 /// What waits to be sent.

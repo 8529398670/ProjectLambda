@@ -4,7 +4,7 @@
 
 Outside services such as Stripe send their own request format and cannot hold a host key. A lambda can be given a hook address for them.
 
-- The owner makes the hook on the host, for one instance. Its settings are in the host’s `config.yaml`. Its address has a long random ID, and can be replaced or turned off at any time.
+- The owner makes the hook on the host, for one instance. Its settings are in that instance’s `config.yaml`. Its address has a long random ID, and can be replaced or turned off at any time.
 - The host turns the request into a normal call: the JSON input holds the method, headers, query and the exact raw body (base64), because signatures are checked against the exact bytes.
 - **The lambda checks the service’s signature first**, using its own secret, and stops if it is wrong. The address alone proves nothing. The host has no per-service logic.
 - The call runs with a hook key. It acts for the owner, but reaches only the collections chosen when the hook was made. It can never open an end-to-end doc, though it can [add new ones](#adding-to-end-to-end-collections). It cannot be set on a lambda that runs [on a person’s computer](20-on-your-computer.md), but the lambda it calls can start one for the owner.

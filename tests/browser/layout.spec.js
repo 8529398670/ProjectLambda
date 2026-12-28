@@ -374,6 +374,7 @@ for ( const [ name , { touch , ...viewport } ] of Object.entries( SIZES ) ) {
 					"app_rights.list": { items: [ { id: "a" , name , is_limited: true , people: [ "d" ] , groups: [ "g" ] , off: [] } , { id: "b" , name , is_limited: false , people: [] , groups: [] , off: [ "c" ] } ] , groups: [ { id: "g" , name } ] },
 					"instances.limits": { limits , usual },
 					"accounts.list": { items: [ own ] },
+					"hooks.list": { items: [ { name: "mail" , account: "a" , lambda: `test/lambdas/${name}` , app_name: name , is_off: true , came_at: at , old_until: at } , { name: "form" , account: "b" , lambda: "test/lambdas/hook" , app_name: null , is_off: false , came_at: null , old_until: null } ] },
 					"webhooks.list": { items: [ { name: "there" , address: `https://example.com/${name}` , at , wrong: null } ] },
 				};
 				Attention.asked = Infinity;

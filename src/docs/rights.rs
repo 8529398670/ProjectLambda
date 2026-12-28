@@ -9,11 +9,12 @@ use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde::{ Deserialize , Serialize };
 
+use super::adding::wanted_of;
 use super::escrow::{ number_of , source_of };
 use super::query::each_doc;
 use super::sealed::{ read_bytes , read_number };
 use super::{ Docs , Meta , is_there , knows };
-use crate::api_keys::rights::{ Right , RightsList , Wrong };
+use crate::api_keys::rights::{ Right , RightKind , RightsList , Wrong };
 use crate::encryption::{ Statement , SubkeyOf , Uuid , WRAPPED_KEY_SIZE };
 use crate::json::Json;
 use crate::lists::{ self , Sight };
@@ -169,6 +170,9 @@ fn wanted(
 	newest: &BTreeMap<Uuid , u64> ,
 	account: Uuid ,
 ) -> Result<Vec<Json>> {
+	if right.kind != RightKind::Key {
+		return Ok( Vec::new() );
+	}
 	let mut wanted = BTreeMap::<( Uuid , u64 ) , ( BTreeSet<Uuid> , Vec<Json> )>::new();
 	let has = |( whose , number ): ( Uuid , u64 ) , item| {
 		let of = SubkeyOf { key: right.id , whose , number , item };
@@ -239,6 +243,8 @@ impl Docs {
 		instance.database.view( |tx| {
 			let signed = kept_list( tx , account )?;
 			let list = newest_list( tx , account )?;
+			let of_lambdas = wanted_of( tx , &instance , account )?;
+			alive.extend( of_lambdas.iter().map( |one| one.right.id ) );
 			let ( mut rights , mut good , mut ended ) =
 				( Vec::new() , BTreeSet::new() , BTreeSet::new() );
 			for id in list.iter().flat_map( |list| list.rights.keys() ) {
@@ -251,8 +257,7 @@ impl Docs {
 				}
 			}
 			let collections = instance.collections.all();
-			let named =
-				collections.iter().filter( |one| reach.collections.contains_key( &one.name ) );
+			let named = collections.iter().filter( |one| reach.reads( &one.name ) );
 			let named = named.map( |one| ( one.name.clone() , one.id.into() ) ).collect();
 			let mut shown = vec![
 				( "instance" , instance.id.into() ) ,
@@ -321,12 +326,14 @@ impl Docs {
 		for one in objects( "rights" )? {
 			let kept = signed( &one , Statement::account_right )?;
 			let right = Right::read( &kept.text ).map_err( |wrong| refused( "rights" , wrong ) )?;
-			if right.account != account || !alive.contains( &right.id ) {
+			let is_known = right.kind != RightKind::Key || alive.contains( &right.id );
+			if right.account != account || !is_known {
 				return Err( Failure::not_found( "There is no such key." ).into() );
 			}
 			rights.push( ( kept , right ) );
 		}
-		if !rights.is_empty() && instance.follows().keys_of( account ) == Reaches::None {
+		let has_keys = rights.iter().any( |( _ , right )| right.kind == RightKind::Key );
+		if has_keys && instance.follows().keys_of( account ) == Reaches::None {
 			return Err( Failure::pick_not_allowed( "API keys can open no docs here." ).into() );
 		}
 		let list = match objects( "list" )?.first() {
@@ -344,9 +351,23 @@ impl Docs {
 		}
 		instance.database.update( |tx| {
 			for ( kept , right ) in &rights {
+				if right.kind == RightKind::Lambda {
+					let all = wanted_of( tx , &instance , account )?;
+					let asked = all.into_iter().find( |one| one.right.id == right.id );
+					let is_asked = asked.is_some_and( |one| {
+						let signer = instance.keys.lambda( one.right.lambda ).public();
+						right.signer().as_ref() == Some( &signer )
+							&& right.lambda.as_ref() == Some( &one.name )
+							&& right.named().as_ref() == Some( &one.collections )
+					});
+					if !is_asked {
+						let message = "Nothing asks for this any more.";
+						return Err( Failure::not_found( message ).into() );
+					}
+				}
 				if let Some( ( _ , old ) ) = kept_right( tx , right.id )? {
-					let is_same = ( &old.account , &old.sign , &old.seal )
-						== ( &account , &right.sign , &right.seal );
+					let is_same = ( &old.account , &old.sign , &old.seal , old.kind )
+						== ( &account , &right.sign , &right.seal , right.kind );
 					if !is_same {
 						return Err( refused( "rights" , Wrong::Keys ).into() );
 					}

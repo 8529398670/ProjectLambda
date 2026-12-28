@@ -30,7 +30,7 @@ use projectlambda::docs::{ self , Docs };
 use projectlambda::encryption::HostKeys;
 use projectlambda::export::{ Moving , Wanted };
 use projectlambda::far::{ self , Far };
-use projectlambda::hooks::{ self , Webhooks };
+use projectlambda::hooks::{ self , Incoming , Webhooks };
 use projectlambda::jobs::{ self , Jobs };
 use projectlambda::json::Json;
 use projectlambda::keeping::Keeping;
@@ -989,6 +989,8 @@ fn serve( alone: Option<u16> , closed: Option<String> ) -> Result<()> {
 		Box::new( hooks::Curl::default() ) ,
 	);
 	webhooks.register( &mut registry );
+	let incoming = Incoming::new( Arc::clone( &schedules ) , settings.address.clone() );
+	incoming.register( &mut registry );
 	let host = Host {
 		people: Arc::clone( &people ) ,
 		apps: Arc::clone( &apps ) ,
@@ -1289,6 +1291,7 @@ fn serve( alone: Option<u16> , closed: Option<String> ) -> Result<()> {
 			server
 				.with_engine( Arc::clone( &engine ) )
 				.with_mcp( mcp )
+				.with_hooks( incoming )
 				.with_backups( for_reports )
 				.with_moving( moving )
 				.with_door( door ) ,

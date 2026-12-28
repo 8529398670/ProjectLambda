@@ -1,0 +1,52 @@
+#!/usr/bin/env python3
+"""Gets what another service sent to a webhook. A body that is an object can have "steps", which are
+requests to the host, "say" for stderr, and "answer" for what this gives. Without that, it gives what it got and what
+the host answered. One with X-Signature has to be signed with the key "shop"."""
+
+import base64
+import hashlib
+import hmac
+import json
+import sys
+import urllib.error
+import urllib.request
+
+got = json.load( sys.stdin )
+context , sent = got[ "context" ] , got[ "input" ]
+raw = base64.b64decode( sent.pop( "body" ) )
+
+
+def ask( step ):
+	body = { name: context[ name ] for name in ( "key" , "request_id" , "action_id" ) } | step
+	headers = { "Content-Type": "application/json" }
+	request = urllib.request.Request( context[ "address" ] , json.dumps( body ).encode() , headers )
+	try:
+		with urllib.request.urlopen( request ) as answer:
+			return json.load( answer )
+	except urllib.error.HTTPError as error:
+		return json.load( error )
+
+
+def give( result ):
+	json.dump( { "result": result } , sys.stdout )
+	sys.exit()
+
+
+signature = sent[ "headers" ].get( "x-signature" )
+if signature is not None:
+	good = hmac.new( b"shop" , raw , hashlib.sha256 ).hexdigest()
+	if not hmac.compare_digest( good , signature ):
+		give( { "status": 401 } )
+try:
+	told = json.loads( raw )
+except ValueError:
+	told = None
+told = told if isinstance( told , dict ) else {}
+if "say" in told:
+	print( told[ "say" ] , file=sys.stderr , flush=True )
+answers = [ ask( step ) for step in told.get( "steps" , [] ) ]
+if "answer" in told:
+	give( told[ "answer" ] )
+caller = context[ "caller" ]
+said = { "sent": sent , "bytes": list( raw[ :100 ] ) , "answers": answers , "caller": caller }
+give( { "type": "application/json" , "body": json.dumps( said ) } )

@@ -27,7 +27,7 @@ const Ask = { show: async () => true };
 const Frame = { ASKED: "asked" };
 Updating.heard = () => {};
 const Live = { did: () => {} };
-const Away = { heard: () => {} , isAway: false , isLost: () => false };
+const Away = { heard: () => {} , isAway: false , isLost: () => false , back: () => {} };
 // Nothing waits here: what does not work fails.
 const Waiting = {
 	keeps: () => false,

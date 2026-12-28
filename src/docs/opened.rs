@@ -14,7 +14,7 @@ use super::Meta;
 use super::escrow::{ number_of , source_of };
 use super::rights::{ Subkey , kept_right , newest_list };
 use crate::api_keys::Opener;
-use crate::api_keys::rights::{ May , Right };
+use crate::api_keys::rights::{ May , Right , RightKind };
 use crate::encryption::{
 	CollectionKey , DocKey , SignKey , SubkeyOf , Uuid , WRAPPED_KEY_SIZE , WrappedFor , open_subkey ,
 	unwrap_for_collection , wrap_for_collection ,
@@ -52,6 +52,7 @@ impl<'a> ByKey<'a> {
 		let Some( ( kept , right ) ) = kept_right( tx , opener.key )? else { return Ok( None ) };
 		// Whoever writes on the disk cannot put another key in its place.
 		let is_own = list.has( opener.key , &kept.text )
+			&& right.kind == RightKind::Key
 			&& right.id == opener.key
 			&& right.account == reach.account
 			&& ( opener.is_all || right.named().is_some() )

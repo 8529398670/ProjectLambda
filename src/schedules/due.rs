@@ -7,7 +7,7 @@ use anyhow::Result;
 use jiff::{ SignedDuration , Timestamp };
 use tokio::sync::watch;
 
-use super::record::{ self , Does , Paused , Schedule , When };
+use super::record::{ self , Paused , Schedule , When };
 use super::{ Alone , Schedules };
 use crate::actions::{ self , About , Direction };
 use crate::collections::Collection;
@@ -195,19 +195,28 @@ impl Schedules {
 		Err( Failure::not_possible( "Its app is closed to you, or it is gone." ).into() )
 	}
 
+	/// Whether an account is there and can open an app now.
+	pub( crate ) fn is_open_for( &self , account: Uuid , app: Uuid ) -> Result<bool> {
+		Ok( self.standing_of( account , app )? == Standing::Good )
+	}
+
 	fn standing( &self , one: &Schedule ) -> Result<Standing> {
+		self.standing_of( one.account , one.app )
+	}
+
+	fn standing_of( &self , account: Uuid , app: Uuid ) -> Result<Standing> {
 		let people = &self.parts.people;
-		if people.database().view( |tx| people.is_there( tx , one.account ) ).is_err() {
+		if people.database().view( |tx| people.is_there( tx , account ) ).is_err() {
 			return Ok( Standing::Gone );
 		}
 		// An app can have been removed as a whole.
-		if self.parts.apps.name_of( one.app ).is_none() {
+		if self.parts.apps.name_of( app ).is_none() {
 			return Ok( Standing::Closed );
 		}
-		let member = people.member_in( one.account )?;
+		let member = people.member_in( account )?;
 		Ok( if member.is_over {
 			Standing::Away
-		} else if people.may_open( &member , one.app )? {
+		} else if people.may_open( &member , app )? {
 			Standing::Good
 		} else {
 			Standing::Closed
@@ -465,24 +474,21 @@ pub( super ) fn start_of<'a>(
 	depth: u32 ,
 ) -> Start<'a> {
 	let action = Uuid::random();
-	let writes = |( name , does ): ( &String , &Does )| ( name.clone() , *does == Does::Change );
+	let reached = one.collections.iter();
+	let reached = reached.map( |( name , does )| ( name.clone() , Access::from( *does ) ) ).collect();
 	Start {
 		instance ,
 		account: one.account ,
 		app: one.app ,
 		page: one.page ,
 		lambda: &one.lambda ,
-		from: From {
-			piece: id ,
-			name: one.shown_name().to_owned() ,
-			repo: one.repo.clone() ,
-			collections: one.collections.iter().map( writes ).collect() ,
-		} ,
+		from: From::of( id , ( one.shown_name() , &one.repo ) , &reached ) ,
 		input ,
 		depth: 0 ,
 		key: Some( id ) ,
-		alone: Some( Alone { id , depth } ) ,
+		alone: Some( Alone { id , depth , is_hook: false , right: one.right.map( |right| right.id ) } ) ,
 		is_tight: true ,
+		is_quiet: one.right.is_some() ,
 		action ,
 		within: About {
 			part_of: Some( action ) ,

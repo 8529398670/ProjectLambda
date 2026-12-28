@@ -142,6 +142,7 @@ impl Lambdas {
 			lambda ,
 			called: &lambda.name ,
 			instance ,
+			is_owner: member.is_owner() ,
 			member ,
 			input ,
 			request_id: call.request_id ,

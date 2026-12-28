@@ -118,6 +118,50 @@ A job runs for up to `max_run`. Besides the verbs above it has:
 | `run.cancelled` | | `cancelled`. Look at it between two parts of the work, and end if it is true |
 | `run.send` | `chunk`, any JSON | For whoever listens with `host.follow` or `host.stream` |
 
+## Webhooks that come in
+
+The owner makes an address for a service on the screen People, and picks the lambda, the collections and what it can do there. The lambda gets what was sent as its `input`:
+
+```json
+{"method": "POST", "headers": {"content-type": "application/json"}, "query": "a=1", "body": "<base64>"}
+```
+
+- **Names of headers are in lowercase**, and one that came more than once is joined with `, `. Cookies and the address of the sender are left out.
+- **Check the signature first**, against the bytes of `body` as they are. The address alone proves nothing. The key is a secret of the instance, from `secrets.get`.
+- **A service sends the same event twice at times.** Use its ID as the `id` of the doc. A second `docs.create` then makes no second doc.
+- **The host has answered already** when the lambda runs, as a job. If the webhook is set to wait, the lambda has 25 seconds and gives `status`, `type` and `body`, each only if wanted. A `status` of 300 to 399, 502 or 504 is not passed on.
+- **If it can only add**, `docs.create` is the one doc verb that works, also in an end-to-end collection. The answer is the same if the ID is taken, and then nothing is saved. The same goes for a schedule that can only add.
+- **`caller` has the role `webhook`** and no name.
+
+Two usual kinds of signature, in Python:
+
+```python
+import base64
+import hashlib
+import hmac
+import time
+
+
+def is_standard( secret , headers , body ):
+	"""Checks a signature as Standard Webhooks says. The secret begins with whsec_."""
+	name , at = headers.get( "webhook-id" , "" ) , headers.get( "webhook-timestamp" , "" )
+	if not at.isdecimal() or abs( time.time() - int( at ) ) > 300:
+		return False
+	key = base64.b64decode( secret.removeprefix( "whsec_" ) )
+	signed = hmac.new( key , f"{name}.{at}.".encode() + body , hashlib.sha256 ).digest()
+	good = b"v1," + base64.b64encode( signed )
+	given = headers.get( "webhook-signature" , "" ).split()
+	return any( hmac.compare_digest( good , one.encode() ) for one in given )
+
+
+def is_github( secret , headers , body ):
+	"""Checks a signature as GitHub sends it."""
+	good = "sha256=" + hmac.new( secret.encode() , body , hashlib.sha256 ).hexdigest()
+	return hmac.compare_digest( good.encode() , headers.get( "x-hub-signature-256" , "" ).encode() )
+```
+
+`body` is `base64.b64decode( input[ "body" ] )`. Services such as Stripe have a way of their own, which their documentation says.
+
 ## Other sites
 
 List each in `allowed_hosts`. Everything goes through the proxy in `HTTPS_PROXY`, which the usual libraries of each language follow by themselves. Another site gets a 403 that names the setting. On a Mac nothing is refused, so `host check` and the log of the host show what is missing.

@@ -1,6 +1,6 @@
 //! What the host saves of each job.
 
-use std::collections::BTreeMap;
+use std::collections::{ BTreeMap , BTreeSet };
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -51,6 +51,42 @@ pub struct From {
 	pub repo: String ,
 	/// Each collection that they reached, and whether they could write there.
 	pub collections: BTreeMap<String , bool> ,
+	/// Those where they could only add something.
+	#[ serde( default , skip_serializing_if = "BTreeSet::is_empty" ) ]
+	pub adds: BTreeSet<String> ,
+}
+
+impl From {
+	/// Notes what a caller reached.
+	pub fn of(
+		piece: Uuid ,
+		( name , repo ): ( &str , &str ) ,
+		reached: &BTreeMap<String , Access> ,
+	) -> Self {
+		let ( adds , others ): ( Vec<_> , Vec<_> ) =
+			reached.iter().partition( |( _ , access )| **access == Access::Add );
+		let writes = |access: &Access| *access == Access::Write;
+		Self {
+			piece ,
+			name: name.to_owned() ,
+			repo: repo.to_owned() ,
+			collections: others
+				.into_iter()
+				.map( |( name , access )| ( name.clone() , writes( access ) ) )
+				.collect() ,
+			adds: adds.into_iter().map( |( name , _ )| name.clone() ).collect() ,
+		}
+	}
+
+	/// The same as it was noted.
+	pub fn reached( &self ) -> BTreeMap<String , Access> {
+		let access = |writes: bool| if writes { Access::Write } else { Access::Read };
+		let others = self.collections.iter();
+		others
+			.map( |( name , writes )| ( name.clone() , access( *writes ) ) )
+			.chain( self.adds.iter().map( |name| ( name.clone() , Access::Add ) ) )
+			.collect()
+	}
 }
 
 /// A doc that a job was started for.
@@ -104,6 +140,10 @@ pub struct Record {
 	/// Whether its lambda reaches no more than what started it.
 	#[ serde( default , skip_serializing_if = "std::ops::Not::not" ) ]
 	pub is_tight: bool ,
+	/// Whether nothing of what its lambda does is kept, because that adds to end-to-end
+	/// collections. Its input is saved until it has run.
+	#[ serde( default , skip_serializing_if = "std::ops::Not::not" ) ]
+	pub is_quiet: bool ,
 	/// Who hears that it ended.
 	#[ serde( default , skip_serializing_if = "Option::is_none" ) ]
 	pub callback: Option<Callback> ,
@@ -121,15 +161,11 @@ pub enum Callback {
 impl Record {
 	/// What its lambda gets from whoever started it.
 	pub fn reach( &self , instance: Uuid , keyed: Option<&Arc<Keyed>> ) -> Reach {
-		let access = |writes: bool| if writes { Access::Write } else { Access::Read };
-		let collections = self.from.collections.iter();
 		Reach {
 			instance ,
 			account: self.account ,
 			app: self.app ,
-			collections: collections
-				.map( |( name , writes )| ( name.clone() , access( *writes ) ) )
-				.collect() ,
+			collections: self.from.reached() ,
 			lambdas: [ self.lambda.clone() ].into() ,
 			piece: self.from.piece ,
 			name: self.from.name.clone() ,
@@ -137,7 +173,7 @@ impl Record {
 			trial: None ,
 			secrets: Default::default() ,
 			run: None ,
-			is_keyed: self.is_keyed ,
+			is_keyed: self.is_private() ,
 			keyed: keyed.cloned() ,
 			// It goes on after the page is closed.
 			ending: Ending::default() ,
@@ -147,6 +183,11 @@ impl Record {
 			is_tight: self.is_tight ,
 			opener: None ,
 		}
+	}
+
+	/// Whether nothing can be kept or told of what came out of it.
+	pub fn is_private( &self ) -> bool {
+		self.is_keyed || self.is_quiet
 	}
 
 	/// Notes how it ended.
@@ -186,7 +227,10 @@ impl Record {
 		};
 		let could_start = reach.repo == self.from.repo
 			&& reach.lambdas.contains( &self.lambda )
-			&& self.from.collections.iter().all( reaches );
+			&& self.from.collections.iter().all( reaches )
+			&& self.from.adds.iter().all( |name| {
+				reach.collections.get( name ).is_some_and( |own| *own != Access::Read )
+			});
 		reach.account == self.account && ( page == self.page || could_start )
 	}
 }

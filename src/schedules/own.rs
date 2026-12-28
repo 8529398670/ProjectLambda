@@ -1,22 +1,38 @@
 //! The `my_schedules.*` verbs of the host's own screen: those of one person in all their accounts,
 //! and for admins those of everybody in an instance.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use anyhow::Result;
 use jiff::Timestamp;
 
-use super::record::{ self , Maker , Schedule };
-use super::verbs::{ Asked , no_schedule , read_id , show };
+use super::record::{ self , Does , Maker , Schedule };
+use super::verbs::{ Asked , no_schedule , read_collections , read_id , show };
 use super::{ Cron , Schedules };
 use crate::apps::Reached;
+use crate::docs::show_right;
 use crate::encryption::Uuid;
 use crate::json::{ Json , Object };
+use crate::lambdas::Found;
 use crate::people::{ Instance , Member };
 use crate::wire::{ Access , Call , Failure , Input , Kind , Registry , Verb };
 
 /// How many of the next times the picker shows.
 const SHOWN: usize = 3;
+
+/// What somebody chose of what they can have a lambda do by itself.
+pub( crate ) struct Chosen {
+	pub instance: Arc<Instance> ,
+	pub account: Uuid ,
+	pub app: Uuid ,
+	pub lambda: Found ,
+	pub collections: BTreeMap<String , Does> ,
+}
+
+/// The same with everything that they can choose: the instance, the account, the app and the lambda,
+/// and the collections in reach.
+type AskedBy = ( Arc<Instance> , Uuid , Uuid , Found , BTreeMap<String , Access> );
 
 impl Schedules {
 	pub( super ) fn register_own( self: &Arc<Self> , registry: &mut Registry ) {
@@ -72,10 +88,10 @@ impl Schedules {
 	/// collections that each of them lists.
 	fn choices( &self , call: &Call , input: &Input ) -> Result<Json> {
 		let ( _ , member ) = self.member( call , input )?;
-		let show = |collections: &std::collections::BTreeMap<String , Access>| {
-			let all = collections.iter().map( |( name , access )| {
-				( name.clone() , record::Does::from( *access ).name().into() )
-			});
+		let show = |collections: &BTreeMap<String , Access>| {
+			let all = collections
+				.iter()
+				.map( |( name , access )| ( name.clone() , Does::from( *access ).name().into() ) );
 			Json::Object( all.collect::<Object>() )
 		};
 		let apps = self.parts.apps.reached_by( &member )?.into_iter().map( |app| {
@@ -99,7 +115,15 @@ impl Schedules {
 		]))
 	}
 
-	fn save_own( &self , call: &Call , input: &Input ) -> Result<Json> {
+	/// What somebody chose on the host's own screen: which lambda runs, for which of their
+	/// accounts and in which app, and what it can do there.
+	pub( crate ) fn chosen_by( &self , call: &Call , input: &Input ) -> Result<Chosen> {
+		let ( instance , account , app , lambda , most ) = self.asked_by( call , input )?;
+		let collections = read_collections( &most , &lambda , input )?;
+		Ok( Chosen { instance , account , app , lambda , collections } )
+	}
+
+	fn asked_by( &self , call: &Call , input: &Input ) -> Result<AskedBy> {
 		let ( instance , member ) = self.member( call , input )?;
 		if member.is_over {
 			return Err( Failure::place_ended().into() );
@@ -115,10 +139,15 @@ impl Schedules {
 			let had = most.entry( name.clone() ).or_insert( *access );
 			*had = ( *had ).max( *access );
 		}
+		Ok( ( instance , member.id , id , lambda , most ) )
+	}
+
+	fn save_own( &self , call: &Call , input: &Input ) -> Result<Json> {
+		let ( instance , account , app , lambda , most ) = self.asked_by( call , input )?;
 		let asked = Asked {
 			instance: &instance ,
-			account: member.id ,
-			app: id ,
+			account ,
+			app ,
 			maker: Maker::Person ,
 			page: Uuid( [ 0; 16 ] ) ,
 			repo: lambda.lambda.repo.clone() ,
@@ -148,6 +177,11 @@ impl Schedules {
 			( "is_own".to_owned() , is_own.into() ) ,
 			( "by_person".to_owned() , ( one.maker == Maker::Person ).into() ) ,
 		]);
+		if is_own && let Some( wanted ) = one.wanted( instance ) {
+			let right =
+				instance.database.view( |tx| show_right( tx , instance , one.account , &wanted ) )?;
+			shown.insert( "right".to_owned() , right );
+		}
 		if !is_own {
 			let person = people.member_in( one.account ).map( |member| member.name );
 			shown.insert( "person".to_owned() , person.unwrap_or_default().into() );

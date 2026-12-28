@@ -15,6 +15,7 @@ use crate::config::Settings;
 use crate::store::{ JOB_DATA , JOBS };
 
 const WORKER: &str = include_str!( "../../../tests/browser/repo/lambdas/worker/main" );
+const HOOK: &str = include_str!( "../../../tests/browser/repo/lambdas/hook/main" );
 const DEAF: &str = "#!/bin/sh\nexec sleep 600\n";
 
 /// A page and its jobs. The other page is of the same repo, and lists fewer lambdas.
@@ -38,7 +39,7 @@ fn repo() -> TempDir {
 	for ( name , config ) in [
 		(
 			"start" ,
-			"collections: {a: write}\nlambdas: [lambdas/work, lambdas/only, lambdas/deaf]\n" ,
+			"collections: {a: write}\nlambdas: [lambdas/work, lambdas/only, lambdas/deaf, lambdas/hook]\n" ,
 		) ,
 		( "same" , "collections: {a: write}\nlambdas: [lambdas/work]\n" ) ,
 		( "less" , "lambdas: [lambdas/work]\n" ) ,
@@ -50,6 +51,7 @@ fn repo() -> TempDir {
 		( "work" , "lambdas: [lambdas/work]\nretries: 1\n" , WORKER ) ,
 		( "only" , "jobs_only: true\nmax_run: 1s\n" , WORKER ) ,
 		( "deaf" , "" , DEAF ) ,
+		( "hook" , "" , HOOK ) ,
 	] {
 		write( &format!( "lambdas/{name}" ) , "config.yaml" , &format!( "{config}timeout: 30s\n" ) );
 		write( &format!( "lambdas/{name}" ) , "main" , main );

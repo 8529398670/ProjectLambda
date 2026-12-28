@@ -49,6 +49,9 @@ pub struct SignedIn {
 /// What a key may do with the docs of a collection.
 #[ derive( Clone , Copy , Debug , PartialEq , Eq , PartialOrd , Ord ) ]
 pub enum Access {
+	/// Only making new docs, and finding out nothing about those that are there.
+	Add ,
+	/// Adding is no part of it.
 	Read ,
 	/// Reading too.
 	Write ,
@@ -115,6 +118,12 @@ pub struct Run {
 }
 
 impl Reach {
+	/// Whether it reaches what is in a collection. Who can only add there does not.
+	#[ must_use ]
+	pub fn reads( &self , collection: &str ) -> bool {
+		self.collections.get( collection ).is_some_and( |access| *access >= Access::Read )
+	}
+
 	/// Who takes turns with others: the account, whatever it has open.
 	pub( crate ) fn asker( &self ) -> Asker {
 		let [ first , .. ] = self.account.as_bytes().as_chunks::<8>().0 else { return Asker::HOST };

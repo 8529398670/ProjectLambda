@@ -10,10 +10,6 @@ use crate::actions::{ Kept , Origin , Part , Recorder };
 use crate::encryption::Uuid;
 use crate::store::WriteTx;
 
-/// Whether changes are steps that can be taken back. The version before this one cannot read them, so
-/// that they are written from the next one on, or going back a version would end the history.
-const ARE_STEPS: bool = cfg!( test );
-
 /// What a schedule was before a change and after it, if it was there.
 #[ derive( Clone , Debug , Serialize , Deserialize ) ]
 pub struct Changed {
@@ -48,7 +44,7 @@ pub( super ) fn change(
 	after: Option<&Schedule> ,
 ) -> Result<()> {
 	record::put( tx , id , before , after )?;
-	let Some( origin ) = origin.filter( |_| ARE_STEPS ) else { return Ok( () ) };
+	let Some( origin ) = origin else { return Ok( () ) };
 	let now = Timestamp::from_second( Timestamp::now().as_second() )?;
 	let mut recorder = Recorder::new( origin , now );
 	add( tx , &mut recorder , ( id , now ) , before , after )?;

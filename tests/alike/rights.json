@@ -1,5 +1,5 @@
 {
-  "about": "What an account may sign for its API keys, and which list of rights can follow which, for every program that has these rules. A case has only what differs from the usual one: a right without collections, and a first list without rights. The test fills in public halves, and the hash of the version before. A number for `many` means that many made-up collections or rights.",
+  "about": "What an account may sign for its API keys, and which list of rights can follow which, for every program that has these rules. A case has only what differs from the usual one: a right without collections, and a first list without rights. The test fills in public halves, and the hash of the version before. `without` names what is left out. A number for `many` means that many made-up collections or rights.",
   "read": [
     {"about":"nothing opened","right":{},"want":"good"},
     {"about":"two collections","right":{"collections":{"cccccccc-cccc-4ccc-8ccc-cccccccccccc":"read","dddddddd-dddd-4ddd-8ddd-dddddddddddd":"change"}},"want":"good"},
@@ -17,6 +17,18 @@
     {"about":"a public half that is too short","right":{"sign":"AAAA"},"want":"keys"},
     {"about":"a box that is too short","right":{"box":"AAAA"},"want":"keys"},
     {"about":"a public half that is no text","right":{"sign":1},"want":"text"},
+    {"about":"a key that only adds","right":{"collections":{"cccccccc-cccc-4ccc-8ccc-cccccccccccc":"add"}},"want":"text"},
+    {"about":"a key without a box","right":{},"without":["box"],"want":"text"},
+    {"about":"a key with a lambda","right":{"lambda":"cards/lambdas/hook"},"want":"text"},
+    {"about":"a lambda that adds","right":{"kind":"lambda","lambda":"cards/lambdas/hook","collections":{"cccccccc-cccc-4ccc-8ccc-cccccccccccc":"add"}},"without":["box"],"want":"good"},
+    {"about":"a lambda that reads","right":{"kind":"lambda","lambda":"cards/lambdas/hook","collections":{"cccccccc-cccc-4ccc-8ccc-cccccccccccc":"read"}},"without":["box"],"want":"text"},
+    {"about":"a lambda that changes","right":{"kind":"lambda","lambda":"cards/lambdas/hook","collections":{"cccccccc-cccc-4ccc-8ccc-cccccccccccc":"change"}},"without":["box"],"want":"text"},
+    {"about":"a lambda for every collection","right":{"kind":"lambda","lambda":"cards/lambdas/hook","collections":"all"},"without":["box"],"want":"text"},
+    {"about":"a lambda with a box","right":{"kind":"lambda","lambda":"cards/lambdas/hook"},"want":"text"},
+    {"about":"a lambda whose box is nothing","right":{"kind":"lambda","lambda":"cards/lambdas/hook","box":null},"want":"text"},
+    {"about":"a lambda without a name","right":{"kind":"lambda"},"without":["box"],"want":"text"},
+    {"about":"a lambda whose name is no text","right":{"kind":"lambda","lambda":1},"without":["box"],"want":"text"},
+    {"about":"a lambda whose public half is too short","right":{"kind":"lambda","lambda":"cards/lambdas/hook","sign":"AAAA"},"without":["box"],"want":"keys"},
     {"about":"1,000 collections","right":{},"want":"good","many":1000},
     {"about":"one more","right":{},"want":"too_many","many":1001}
   ],
@@ -50,6 +62,8 @@
     {"about":"one to change","collections":{"cccccccc-cccc-4ccc-8ccc-cccccccccccc":"change"},"collection":"cccccccc-cccc-4ccc-8ccc-cccccccccccc","want":"change"},
     {"about":"the one beside it","collections":{"cccccccc-cccc-4ccc-8ccc-cccccccccccc":"change"},"collection":"dddddddd-dddd-4ddd-8ddd-dddddddddddd","want":"nothing"},
     {"about":"every collection","collections":"all","collection":"dddddddd-dddd-4ddd-8ddd-dddddddddddd","want":"change"},
-    {"about":"none","collections":{},"collection":"cccccccc-cccc-4ccc-8ccc-cccccccccccc","want":"nothing"}
+    {"about":"none","collections":{},"collection":"cccccccc-cccc-4ccc-8ccc-cccccccccccc","want":"nothing"},
+    {"about":"one that a lambda adds to","kind":"lambda","collections":{"cccccccc-cccc-4ccc-8ccc-cccccccccccc":"add"},"collection":"cccccccc-cccc-4ccc-8ccc-cccccccccccc","want":"add"},
+    {"about":"the one beside it","kind":"lambda","collections":{"cccccccc-cccc-4ccc-8ccc-cccccccccccc":"add"},"collection":"dddddddd-dddd-4ddd-8ddd-dddddddddddd","want":"nothing"}
   ]
 }

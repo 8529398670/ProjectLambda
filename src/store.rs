@@ -185,6 +185,8 @@ pub const SCHEDULES: Bucket = Bucket( "schedules" );
 pub const SCHEDULES_DUE: Bucket = Bucket( "schedules_due" );
 /// What outgoing webhooks still have to send, by the time of the next try and an ID.
 pub const CALLBACKS: Bucket = Bucket( "callbacks" );
+/// The secrets of incoming webhooks, by the ID that is in the address.
+pub const HOOKS: Bucket = Bucket( "hooks" );
 
 // The buckets of the logs.
 pub const LINES: Bucket = Bucket( "lines" );
@@ -309,7 +311,7 @@ pub const HOST_BUCKETS: [ Bucket; 57 + cfg!( feature = "portal" ) as usize ] = [
 	PORTAL ,
 ];
 /// Every bucket of an instance's database. The values in `BODIES` are no records.
-pub const INSTANCE_BUCKETS: [ Bucket; 48 ] = [
+pub const INSTANCE_BUCKETS: [ Bucket; 49 ] = [
 	COLLECTIONS ,
 	DOC_META ,
 	DOC_BODY ,
@@ -358,6 +360,7 @@ pub const INSTANCE_BUCKETS: [ Bucket; 48 ] = [
 	SCHEDULES ,
 	SCHEDULES_DUE ,
 	CALLBACKS ,
+	HOOKS ,
 ];
 
 const LOG_BUCKETS: [ Bucket; 2 ] = [ LINES , LOG_SIZES ];

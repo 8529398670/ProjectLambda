@@ -21,6 +21,8 @@ const Jobs = {
 			for ( let tried = 0; !signal.aborted; tried++ ) {
 				const key = page.key;
 				const hear = ( event ) => {
+					// Only the host can have sealed it, so it is there again.
+					Away.back();
 					// How the stream itself is doing is not for the page.
 					if ( event.kind === "end" ) return;
 					[ after , tried ] = [ event.at , 0 ];
@@ -30,7 +32,8 @@ const Jobs = {
 				if ( envelope.result ) break;
 				if ( envelope.error.code === "key_expired" && envelope.error.source === "host" ) {
 					const problem = await Page.renew( page , key );
-					if ( problem ) return problem;
+					// The host can have stopped again in between.
+					if ( problem && !this.isPassing( problem ) ) return problem;
 				} else if ( !this.isPassing( envelope ) ) {
 					return envelope;
 				}

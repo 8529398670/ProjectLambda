@@ -1457,10 +1457,14 @@ schedules:
   times: "Next: {times}"
   never: That time never comes.
   can: What it can open
-  can_help: Only docs that the host can read.
+  can_help: It reads and changes only docs that the host can read. Adding works everywhere, also where only your devices can read.
   can_no: Nothing
+  can_add: Only add
   can_read: Read
   can_change: Read and change
+  not_allowed: It cannot add anything until you allow it on this device, because its lambda or its collections are new.
+  allow: Allow
+  bad_right: The host asked for more than was picked here, so nothing was allowed.
   more: More
   input: Input
   input_help: What the lambda is given each time, as JSON.
@@ -1484,6 +1488,23 @@ webhooks:
   new_secret: Make a new secret
   secret: Secret
   secret_help: It is shown only now. The other service checks with it that a message is from here, as Standard Webhooks says.
+
+hooks:
+  heading: Incoming webhooks
+  body: Addresses that other services can send something to. A lambda gets it. Whoever knows an address can use it.
+  none: There are none.
+  add: Add an incoming webhook
+  show: Address
+  renew: New address
+  came: Last used {time}
+  old: The old address works until {time}
+  is_off: Off
+  waits: The other service waits for the answer of the lambda
+  "off": Off
+  per_minute: Most in a minute
+  size: Largest message in KB
+  address: Address
+  address_help: Give it to the other service. Anybody who has it can use it.
 
 usage:
   heading: Host

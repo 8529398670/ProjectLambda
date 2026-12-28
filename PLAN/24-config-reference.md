@@ -175,6 +175,7 @@ service_keys:
 | `limits.requests` | How many requests a minute one person can make from pages, scripts and connectors | The host’s |
 | `limits.queue` | How many calls and jobs one person can have waiting | The host’s |
 | `webhooks` | The outgoing webhooks a callback can use, each with a name and an HTTPS address. The host keeps their signing secrets | None |
+| `hooks` | The [incoming webhooks](21-outside-services.md#incoming-webhooks) of the owner, each with a name. `lambda`, `account`, `app` and `collections` say what runs, for whom and what it reaches, `waits` whether its answer is passed on, `per_minute` and `size` the limits, and `off` turns it off. The host keeps their addresses | None; 120 a minute, 1 MB |
 | `offline.mode` | `edit`, `read` or `off`, for every app in the instance | `edit` |
 | `offline.keep_for` | How long data saved on a device opens without reaching the host | 7 days |
 | `offline.max_size` | The most space one device uses for the instance | 500 MB |
@@ -261,7 +262,6 @@ services:
 | Container | The Docker network, memory, CPU and data folder of the host’s own container. Only the start script reads it. The [runner’s container](18-sandbox.md#around-the-vm) follows the limits for sandboxes | 1 GB and 1 CPU |
 | Repos | Each repo’s name, address and access token, or a `folder` on the machine in place of the address, for development, how the host hears about new commits (a webhook, a timer or both), and whether it watches for new folders | None |
 | Services | The [outside services](21-outside-services.md#connected-accounts) that lambdas can use: sign-in and token addresses, client ID and client secret, or the host’s own key and its daily limit | None |
-| Incoming webhooks | For each one, its lambda, instance, collections, rate limit and size limit, and whether it waits for the lambda | None |
 | Public sites | The port and container of the site server: its memory, CPU, speed and requests a minute from one visitor address. For each site, the most it can store and how many versions are kept, for how long | 7364; 128 MB, half a CPU, 5 MB a second, 300; 2 GB, 5 versions, 30 days |
 | Public endpoints | How many run at once with how much memory and CPU, how many wait and for how long, the longest a call takes, calls a minute from one visitor address, calls a day for one endpoint, and the largest request | 1, with 512 MB and 1 CPU; 20, for 10 seconds; 10 seconds; 30; 5,000; 64 KB |
 | Cloudflare’s limits | The longest wait for an answer, the size of each upload piece, and the time between heartbeats on a stream | 100 seconds, 8 MB, 20 seconds |

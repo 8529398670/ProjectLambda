@@ -209,6 +209,6 @@ pub( super ) fn names_in<'a>(
 ) -> impl Fn( Uuid ) -> Option<String> + 'a {
 	|id| {
 		let found = all.iter().find( |one| one.id == id )?;
-		reach.collections.contains_key( &found.name ).then( || found.name.clone() )
+		reach.reads( &found.name ).then( || found.name.clone() )
 	}
 }

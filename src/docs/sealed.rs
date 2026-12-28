@@ -9,6 +9,7 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use jiff::Timestamp;
 use serde::{ Deserialize , Serialize };
 
+use super::adding::{ self , Adder };
 use super::escrow::{ self , Escrow };
 use super::fields::What;
 use super::opened::{ ByKey , NewKey };
@@ -54,7 +55,8 @@ pub( super ) struct Sealed {
 	/// only where the owner picked that the host can open the docs of everybody who has it.
 	#[ serde( default , skip_serializing_if = "Option::is_none" ) ]
 	pub lambda: Option<String> ,
-	/// The API key that changed it. What its account signed for it says what it is signed with.
+	/// The API key that changed it, or what was signed for a lambda that made it. What its account
+	/// signed for that says what it is signed with.
 	#[ serde( default , skip_serializing_if = "Option::is_none" ) ]
 	pub right: Option<Uuid> ,
 }
@@ -393,6 +395,8 @@ enum Hand<'a> {
 	Own( Box<SignKey> ) ,
 	/// The API key of the request.
 	Right( &'a ByKey<'a> ) ,
+	/// A lambda that can open nothing, for a new doc.
+	Adds( &'a Adder ) ,
 }
 
 impl Hand<'_> {
@@ -401,6 +405,7 @@ impl Hand<'_> {
 			Self::Keyed( keyed ) => keyed.sign( statement ) ,
 			Self::Own( signer ) => escrow::sign( signer , statement ) ,
 			Self::Right( by_key ) => escrow::sign( by_key.signer() , statement ) ,
+			Self::Adds( adder ) => adder.sign( statement ) ,
 		}
 	}
 
@@ -414,7 +419,11 @@ impl Hand<'_> {
 	}
 
 	fn right( &self ) -> Option<Uuid> {
-		if let Self::Right( by_key ) = self { Some( by_key.id() ) } else { None }
+		match self {
+			Self::Right( by_key ) => Some( by_key.id() ) ,
+			Self::Adds( adder ) => Some( adder.id() ) ,
+			_ => None ,
+		}
 	}
 
 	fn hold( &self , tx: &WriteTx ) -> Result<()> {
@@ -590,8 +599,21 @@ impl Writer<'_> {
 		noted: Option<Noted> ,
 	) -> Result<Object> {
 		let escrow = self.escrow.clone();
-		let hand =
-			Self::hand( self.keyed , escrow.as_deref() , self.account , ( collection.id , doc ) , old )?;
+		let is_closed = adding::is_closed( self.instance , self.account , collection );
+		let adder = self
+			.adder
+			.clone()
+			.filter( |adder| old.is_none() && is_closed && adder.may_add( collection.id ) );
+		let hand = match &adder {
+			Some( adder ) => Hand::Adds( adder ) ,
+			None => Self::hand(
+				self.keyed ,
+				escrow.as_deref() ,
+				self.account ,
+				( collection.id , doc ) ,
+				old ,
+			)? ,
+		};
 		// It leaves the key of a doc as it is, also when its list has a newer secret.
 		if let Some( under ) = &mut meta.list {
 			let list = self.sight.list( under.list )?.context( "a doc is under no list" )?;
@@ -604,6 +626,7 @@ impl Writer<'_> {
 		let key = new.as_ref().map_or( key , |new| &new.key );
 		// Without a permit it says nothing under a list, because no key of the account is in use.
 		let key_number = match ( &meta.sealed , &hand ) {
+			( _ , Hand::Adds( adder ) ) => adder.keys.number ,
 			( _ , Hand::Keyed( keyed ) ) if meta.list.is_some() => keyed.key_number ,
 			( _ , Hand::Right( _ ) ) if meta.list.is_none() => {
 				new.as_ref().map_or( 0 , |new| new.number )

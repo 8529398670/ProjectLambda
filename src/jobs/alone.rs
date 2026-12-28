@@ -12,13 +12,13 @@ use crate::actions::About;
 use crate::disk::Stage;
 use crate::encryption::Uuid;
 use crate::hooks;
-use crate::json::Json;
+use crate::json::{ Json , Object };
 use crate::lambdas::Found;
 use crate::log;
 use crate::people::Instance;
 use crate::schedules::Alone;
 use crate::store::WriteTx;
-use crate::wire::{ Failure , Input , Reach };
+use crate::wire::{ Call , Failure , Input , Reach };
 
 /// A job to be, with everything that a request would say.
 pub( crate ) struct Start<'a> {
@@ -34,6 +34,8 @@ pub( crate ) struct Start<'a> {
 	pub key: Option<Uuid> ,
 	pub alone: Option<Alone> ,
 	pub is_tight: bool ,
+	/// Whether nothing of what its lambda does is kept.
+	pub is_quiet: bool ,
 	/// The action that it is, and what its changes are a part of.
 	pub action: Uuid ,
 	pub within: About ,
@@ -95,6 +97,7 @@ impl Jobs {
 			key: start.key ,
 			alone: start.alone ,
 			is_tight: start.is_tight ,
+			is_quiet: start.is_quiet ,
 			callback: None ,
 		};
 		let job = Job {
@@ -109,6 +112,28 @@ impl Jobs {
 			memory: self.lambdas.memory_of( &found.lambda ) ,
 		};
 		Ok( Prepared { job: Arc::new( job ) , input } )
+	}
+
+	/// Runs one at once that is no job, for somebody who waits for what it gives.
+	///
+	/// # Errors
+	///
+	/// As `prepare`, and those of the lambda.
+	pub( crate ) fn call_alone( &self , start: Start<'_> , ends: Timestamp ) -> Result<Json> {
+		let found = self.lambdas.find_live( start.lambda )?;
+		let ( instance , within ) = ( start.instance.id , start.within.clone() );
+		let Prepared { job , input } = self.prepare( start )?;
+		let record = job.lock().clone();
+		let input = Json::parse( input.as_bytes() ).map_err( |_| Failure::host_failed() )?;
+		let input = Input::from( Object::from( [ ( "input".to_owned() , input ) ] ) );
+		let reach = Arc::new( record.reach( instance , None ) );
+		let call = Call {
+			about: within ,
+			action_id: record.action ,
+			deadline: Some( ends ) ,
+			..Call::by_host( reach )
+		};
+		self.lambdas.call( &call , &input , &found )
 	}
 
 	/// Whether an account can have one more that waits.
@@ -179,7 +204,7 @@ impl Jobs {
 			( "state" , record.state.name().into() ) ,
 		];
 		// What came out of a private job is for its account alone.
-		if !record.is_keyed {
+		if !record.is_private() {
 			match result {
 				Ok( result ) => told.push( ( "result" , result.clone() ) ) ,
 				Err( failure ) => told.push( ( "error" , failure.to_json() ) ) ,
@@ -209,6 +234,7 @@ impl Jobs {
 			key: record.key ,
 			alone: record.alone ,
 			is_tight: record.is_tight ,
+			is_quiet: record.is_quiet ,
 			action: record.action ,
 			within: record.within.clone() ,
 		};

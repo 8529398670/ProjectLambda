@@ -27,8 +27,14 @@ test( "a page has a lambda run when something changes" , async ( { owner } ) => 
 	await expect.poll( () => runs( frame , "watch" ) , { timeout: 20_000 } ).not.toBe( first );
 	expect( await frame.evaluate( async ( id ) => host.result( id ) , await runs( frame , "watch" ) ) ).toMatchObject( { input: { what: "entry" , box } } );
 
+	// Taking it back is a step like any other.
 	await frame.evaluate( ( id ) => host.schedules.delete( id ) , made.id );
 	expect( await frame.evaluate( () => host.schedules.list().then( ( { items } ) => items.length ) ) ).toBe( 0 );
+	await frame.evaluate( () => host.undo() );
+	// The page does not listen for changes, so it is opened anew.
+	const again = async ( work , input ) => ( await frameOf( owner ) ).evaluate( work , input );
+	await expect.poll( () => again( () => host.schedules.list().then( ( { items } ) => items.map( ( { name } ) => name ) ) ).catch( () => [] ) ).toEqual( [ "watch" ] );
+	await again( ( id ) => host.schedules.delete( id ) , made.id );
 });
 
 test( "one lambda after the other" , async ( { owner } ) => {

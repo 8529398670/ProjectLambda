@@ -1,5 +1,6 @@
 //! The docs of the collections: reading them, changing them, and who may do that.
 
+mod adding;
 pub( crate ) mod check;
 mod copies;
 mod escrow;
@@ -29,6 +30,7 @@ mod undo;
 mod write;
 
 pub( crate ) use crate::actions::Shared;
+pub( crate ) use adding::{ Allowed , Wanted , closed_among , right_for , show_right };
 pub( crate ) use copies::{ size_of_copies , size_of_docs };
 pub( crate ) use escrow::{ Moves , accounts_to_close , close as close_escrow , has_to_close , preview };
 #[ cfg( test ) ]
@@ -414,7 +416,8 @@ pub( crate ) fn collection(
 	let name = input.text( "collection" )?;
 	let access = reach.collections.get( name ).ok_or_else( || Failure::not_listed( name ) )?;
 	if *access < want {
-		let message = format!( "This page or lambda can only read {name}." );
+		let does = if *access == Access::Add { "add to" } else { "read" };
+		let message = format!( "This page or lambda can only {does} {name}." );
 		return Err( Failure::not_allowed( &message ) );
 	}
 	let found = instance.collections.find( name );

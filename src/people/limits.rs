@@ -23,7 +23,7 @@ use crate::config::units::{ self , GB , MB };
 use crate::disk::write_over;
 use crate::docs::{ size_of_copies , size_of_docs };
 use crate::encryption::Uuid;
-use crate::hooks::Webhook;
+use crate::hooks::{ Hook , Webhook };
 use crate::jobs::size_of as size_of_jobs;
 use crate::json::Json;
 use crate::links;
@@ -376,6 +376,28 @@ impl People {
 			None => all.remove( name ) ,
 		};
 		instance.set_webhooks( all );
+		Ok( () )
+	}
+
+	/// The same for an incoming one.
+	pub( crate ) fn write_hook(
+		&self ,
+		instance: &Instance ,
+		name: &str ,
+		hook: Option<Hook> ,
+	) -> Result<()> {
+		let _one_at_a_time = self.setup.lock().unwrap_or_else( PoisonError::into_inner );
+		let path = self.instance_file( instance.id );
+		let text = fs::read_to_string( &path )?;
+		let new = hook.as_ref().map( Hook::settings );
+		let text = edit::change( &text , &[ "hooks" , name ] , new.as_ref() )?;
+		write_over( &path , text.as_bytes() )?;
+		let mut all = BTreeMap::clone( &instance.hooks() );
+		match hook {
+			Some( hook ) => all.insert( name.to_owned() , hook ) ,
+			None => all.remove( name ) ,
+		};
+		instance.set_hooks( all );
 		Ok( () )
 	}
 

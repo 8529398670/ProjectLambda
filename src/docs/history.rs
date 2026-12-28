@@ -452,8 +452,7 @@ fn show_action(
 		}
 		// The page lists it, or hears only that there is something.
 		let collection = all.iter().find( |all| all.id == one.part.collection );
-		let Some( collection ) = collection.filter( |one| reach.collections.contains_key( &one.name ) )
-		else {
+		let Some( collection ) = collection.filter( |one| reach.reads( &one.name ) ) else {
 			continue;
 		};
 		let place = doc_place( collection.id , doc );

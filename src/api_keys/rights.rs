@@ -1,13 +1,13 @@
 //! What an account signs for its API keys: one text for each key, with the collections that it can
-//! open and change, and one with the hashes of all that count now. Every device checks a change by
-//! a key against both. `shell/js/right.js` has the same rules, and `tests/alike/rights.json`
-//! checks both.
+//! open and change, and one with the hashes of all that count now. A lambda that runs with nobody
+//! there can have one too, which only lets it add docs. Every device checks a change against both.
+//! `shell/js/right.js` has the same rules, and `tests/alike/rights.json` checks both.
 
 use std::collections::{ BTreeMap , BTreeSet };
 
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use serde::{ Deserialize , Serialize };
+use serde::{ Deserialize , Deserializer , Serialize };
 
 use crate::encryption::{ BoxPublicKey , SignPublicKey , Uuid , hash_text };
 
@@ -22,12 +22,16 @@ const LARGEST: u64 = ( 1 << 53 ) - 1;
 #[ serde( rename_all = "lowercase" ) ]
 pub enum RightKind {
 	Key ,
+	/// A lambda that a webhook, a schedule or a trigger runs.
+	Lambda ,
 }
 
-/// What a key can do in one collection.
+/// What a right is good for in one collection. A lambda can only add, and a key does the others.
 #[ derive( Clone , Copy , Debug , PartialEq , Eq , PartialOrd , Ord , Serialize , Deserialize ) ]
 #[ serde( rename_all = "lowercase" ) ]
 pub enum May {
+	/// Only new docs, and nothing of those that are there.
+	Add ,
 	Read ,
 	Change ,
 }
@@ -51,16 +55,24 @@ pub enum Named {
 #[ derive( Clone , Debug , PartialEq , Eq , Deserialize ) ]
 #[ serde( deny_unknown_fields ) ]
 pub struct Right {
-	/// That of the API key.
+	/// That of the API key. A lambda gets a new one with each right.
 	pub id: Uuid ,
 	pub kind: RightKind ,
 	pub account: Uuid ,
 	/// What the changes are signed with: the public half, in Base64url.
 	pub sign: String ,
-	/// What browsers seal the keys of collections to.
-	#[ serde( rename = "box" ) ]
-	pub seal: String ,
+	/// What browsers seal the keys of collections to, for an API key.
+	#[ serde( rename = "box" , default , deserialize_with = "some" ) ]
+	pub seal: Option<String> ,
+	/// The full name of the lambda, if it is for one.
+	#[ serde( default , deserialize_with = "some" ) ]
+	pub lambda: Option<String> ,
 	collections: Named ,
+}
+
+/// Reads a field that can be left out, but is never `null`.
+fn some<'de , D: Deserializer<'de>>( from: D ) -> Result<Option<String> , D::Error> {
+	String::deserialize( from ).map( Some )
 }
 
 /// The rights of an account that count now, as the exact text says.
@@ -109,13 +121,29 @@ impl Right {
 		if matches!( &right.collections , Named::These( all ) if all.len() > MOST ) {
 			return Err( Wrong::TooMany );
 		}
-		if right.signer().is_none() || right.box_key().is_none() {
+		let does = |fits: fn( May ) -> bool| match &right.collections {
+			Named::Every( _ ) => right.kind == RightKind::Key ,
+			Named::These( all ) => all.values().all( |may| fits( *may ) ) ,
+		};
+		let is_whole = match right.kind {
+			RightKind::Key => {
+				right.seal.is_some() && right.lambda.is_none() && does( |may| may != May::Add )
+			}
+			RightKind::Lambda => {
+				right.seal.is_none() && right.lambda.is_some() && does( |may| may == May::Add )
+			}
+		};
+		if !is_whole {
+			return Err( Wrong::Text );
+		}
+		let has_box = right.kind == RightKind::Lambda || right.box_key().is_some();
+		if right.signer().is_none() || !has_box {
 			return Err( Wrong::Keys );
 		}
 		Ok( right )
 	}
 
-	/// What the changes of the key are signed with.
+	/// What the changes are signed with.
 	#[ must_use ]
 	pub fn signer( &self ) -> Option<SignPublicKey> {
 		SignPublicKey::read( &URL_SAFE_NO_PAD.decode( &self.sign ).ok()? ).ok()
@@ -124,10 +152,10 @@ impl Right {
 	/// What the keys of collections are sealed to.
 	#[ must_use ]
 	pub fn box_key( &self ) -> Option<BoxPublicKey> {
-		BoxPublicKey::read( &URL_SAFE_NO_PAD.decode( &self.seal ).ok()? ).ok()
+		BoxPublicKey::read( &URL_SAFE_NO_PAD.decode( self.seal.as_ref()? ).ok()? ).ok()
 	}
 
-	/// What the key may do in a collection, if it may do anything there.
+	/// What it may do in a collection, if it may do anything there.
 	#[ must_use ]
 	pub fn may( &self , collection: Uuid ) -> Option<May> {
 		match &self.collections {
@@ -233,7 +261,12 @@ mod tests {
 			write( usual , case , ( "collections" , many , "read" ) )
 		};
 		for case in all( "read" ) {
-			let got = Right::read( &right_of( &case[ "right" ] , &case[ "many" ] ) );
+			let text = right_of( &case[ "right" ] , &case[ "many" ] );
+			let mut text: Value = serde_json::from_str( &text ).unwrap();
+			for name in case.get( "without" ).iter().flat_map( |names| names.as_array().unwrap() ) {
+				text.as_object_mut().unwrap().remove( name.as_str().unwrap() );
+			}
+			let got = Right::read( &text.to_string() );
 			let got = got.map_or_else( Wrong::as_str , |_| "good" );
 			assert_eq!( got , case[ "want" ] , "{}" , case[ "about" ] );
 		}
@@ -254,11 +287,20 @@ mod tests {
 			assert_eq!( got , case[ "want" ] , "{}" , case[ "about" ] );
 		}
 		for case in all( "may" ) {
-			let text =
-				right_of( &json!( { "collections": case[ "collections" ] } ) , &Value::Null );
-			let right = Right::read( &text ).unwrap();
+			let mut text: Value = serde_json::from_str( &right_of(
+				&json!( { "collections": case[ "collections" ] } ) ,
+				&Value::Null ,
+			))
+			.unwrap();
+			if case.get( "kind" ).is_some() {
+				text[ "kind" ] = case[ "kind" ].clone();
+				text[ "lambda" ] = "test/lambdas/hook".into();
+				text.as_object_mut().unwrap().remove( "box" );
+			}
+			let right = Right::read( &text.to_string() ).unwrap();
 			let got = right.may( case[ "collection" ].as_str().unwrap().parse().unwrap() );
 			let got = match got {
+				Some( May::Add ) => "add" ,
 				Some( May::Read ) => "read" ,
 				Some( May::Change ) => "change" ,
 				None => "nothing" ,

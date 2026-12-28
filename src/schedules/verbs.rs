@@ -13,6 +13,7 @@ use super::undo::change;
 use super::{ Cron , Schedules };
 use crate::actions::Origin;
 use crate::collections::Collection;
+use crate::docs::right_for;
 use crate::encryption::Uuid;
 use crate::json::{ Json , Object };
 use crate::lambdas::Found;
@@ -66,7 +67,8 @@ fn read_when( asked: &Asked<'_> , input: &Input ) -> Result<When , Failure> {
 		}
 		( None , None , Some( name ) ) => {
 			let found = asked.instance.collections.find( name );
-			let found = found.filter( |_| asked.most.contains_key( name ) );
+			let reads = |access: &Access| *access >= Access::Read;
+			let found = found.filter( |_| asked.most.get( name ).is_some_and( reads ) );
 			Ok( When::Changes( found.ok_or_else( || Failure::not_listed( name ) )?.id ) )
 		}
 		_ => {
@@ -76,12 +78,16 @@ fn read_when( asked: &Asked<'_> , input: &Input ) -> Result<When , Failure> {
 	}
 }
 
-fn read_collections( asked: &Asked<'_> , input: &Input ) -> Result<BTreeMap<String , Does> , Failure> {
+pub( super ) fn read_collections(
+	most: &BTreeMap<String , Access> ,
+	lambda: &Found ,
+	input: &Input ,
+) -> Result<BTreeMap<String , Does> , Failure> {
 	if input.value( "collections" ).is_none() {
 		// Those that the lambda lists, as far as they are in reach.
-		let own = asked.lambda.lambda.collections.iter();
+		let own = lambda.lambda.collections.iter();
 		let own = own.filter_map( |( name , access )| {
-			let most = asked.most.get( name )?;
+			let most = most.get( name )?;
 			Some( ( name.clone() , Does::from( *access.min( most ) ) ) )
 		});
 		return Ok( own.collect() );
@@ -95,11 +101,11 @@ fn read_collections( asked: &Asked<'_> , input: &Input ) -> Result<BTreeMap<Stri
 		let does = does.ok_or_else( || {
 			Failure::bad_input(
 				"collections" ,
-				"collections must say read or change for each name." ,
+				"collections must say add, read or change for each name." ,
 			)
 		})?;
-		let most = asked.most.get( name ).ok_or_else( || Failure::not_listed( name ) )?;
-		if does > Does::from( *most ) {
+		let most = most.get( name ).ok_or_else( || Failure::not_listed( name ) )?;
+		if !does.is_within( *most ) {
 			return Err( Failure::not_listed( name ) );
 		}
 		found.insert( name.clone() , does );
@@ -177,7 +183,7 @@ impl Schedules {
 			input: own ,
 			when ,
 			zone ,
-			collections: read_collections( asked , input )? ,
+			collections: read_collections( &asked.most , &asked.lambda , input )? ,
 			made: now ,
 			paused: None ,
 			failed: 0 ,
@@ -188,6 +194,7 @@ impl Schedules {
 			job: None ,
 			ran: None ,
 			skipped: None ,
+			right: None ,
 		};
 		one.next = one.next_after( now );
 		if !one.is_trigger() && one.next.is_none() {
@@ -226,12 +233,18 @@ impl Schedules {
 				.map( |ending| ending.hold().ok_or_else( Failure::key_expired ) )
 				.transpose()?;
 			let before = record::find( tx , one.account , id )?;
+			// What a page or a lambda makes cannot ask for it.
+			if one.maker == Maker::Person {
+				let what = ( &*asked.lambda.lambda , &one.collections );
+				let had = before.as_ref().and_then( |before| before.right );
+				one.right = right_for( tx , asked.instance , one.account , what , had )?;
+			}
 			if let Some( before ) = &before {
 				if matches!( one.maker , Maker::Lambda( _ ) ) && before.maker != one.maker {
 					let message = "Something else made a schedule with this name.";
 					return Err( Failure::not_possible( message ).into() );
 				}
-				if before.is_as( &one ) {
+				if before.is_as( &one ) && before.right == one.right {
 					return Ok( ( id , before.clone() ) );
 				}
 				one.made = before.made;

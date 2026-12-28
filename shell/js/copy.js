@@ -353,7 +353,11 @@ class Copy {
 			const found = await proofs.right( sealed.right );
 			// What a key changed that was stopped is signed again by its account. Only old states of docs
 			// are left as they were.
-			const isRight = found && found.right.account === this.signedBy( item ) && Right.may( found.right , this.id ) === "change" && ( isOld || item.deleted || found.isNow );
+			if ( !found || found.right.account !== this.signedBy( item ) ) return null;
+			const may = Right.may( found.right , this.id );
+			// A lambda that can only add made the doc in the call that it names, and nothing after that.
+			const isAdded = () => item.revision === 1 && !item.list && !item.deleted && Crypt.madeDoc( sealed.action , this.id , id ) === uuid;
+			const isRight = may === "change" ? isOld || item.deleted || found.isNow : may === "add" && isAdded() && ( isOld || found.isNow );
 			return isRight ? Crypt.fromBase64( found.right.sign ) : null;
 		}
 		if ( !sealed.permit ) return this.signKeyOf( this.signedBy( item ) , sealed.key_number );
@@ -472,7 +476,7 @@ class Copy {
 			try {
 				if ( !( rest.revision <= revision ) || at > 0 && !( rest.revision < notes[ at - 1 ].revision ) ) throw new CannotOpen();
 				const sealed = { action , key , key_number , permit , lambda , right };
-				const item = { id , uuid , sealed , list , by , owner: this.account };
+				const item = { id , uuid , revision: rest.revision , sealed , list , by , owner: this.account };
 				const signer = this.isUnder( item ) && await this.signerOf( item , proofs , true );
 				const bytes = Crypt.fromBase64( note );
 				if ( !signer || !await Crypt.check( signer , list ? "doc.shared-undo" : "doc.undo" , this.noteFields( item , rest.revision , bytes ) , Crypt.fromBase64( signature ) ) ) throw new CannotOpen();

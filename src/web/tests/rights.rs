@@ -157,7 +157,20 @@ const RIGHTS: &[ ( Who , &[ &str ] ) ] = &[
 			"webhooks.test" ,
 		] ,
 	) ,
-	( Who::Owner , &[ "accounts.make" , "owner.publish" , "restores.make" , "restores.read" ] ) ,
+	(
+		Who::Owner ,
+		&[
+			"accounts.make" ,
+			"hooks.address" ,
+			"hooks.list" ,
+			"hooks.remove" ,
+			"hooks.renew" ,
+			"hooks.save" ,
+			"owner.publish" ,
+			"restores.make" ,
+			"restores.read" ,
+		] ,
+	) ,
 	(
 		Who::Viewer ,
 		&[

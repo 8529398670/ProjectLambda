@@ -8,6 +8,7 @@ mod client;
 mod contract;
 mod exporting;
 mod files;
+mod hooks;
 mod instances;
 mod jobs;
 mod lambdas;
@@ -63,7 +64,7 @@ use crate::disk::Space;
 use crate::docs::{ self , Docs };
 use crate::encryption::{ HostKeys , Key , SignPublicKey , Uuid };
 use crate::export::Moving;
-use crate::hooks::{ Webhooks , for_tests };
+use crate::hooks::{ Incoming , Webhooks , for_tests };
 use crate::jobs::{ Jobs , Settings as JobsSettings };
 use crate::json::Json;
 use crate::keeping::Keeping;
@@ -505,6 +506,8 @@ impl Host {
 		let private = settings.sandboxes.private_addresses.clone();
 		let webhooks = Webhooks::new( Arc::clone( &people ) , private , Box::new( for_tests() ) );
 		webhooks.register( &mut registry );
+		let incoming = Incoming::new( Arc::clone( &schedules ) , HOME.to_owned() );
+		incoming.register( &mut registry );
 		logs.register( Arc::clone( &people ) , &mut registry );
 		LockVerbs { people: Arc::clone( &people ) , last: settings.locks_last }
 			.register( &mut registry );
@@ -602,6 +605,7 @@ impl Host {
 			server
 				.with_engine( Arc::clone( &engine ) )
 				.with_mcp( mcp )
+				.with_hooks( incoming )
 				.with_backups( Arc::clone( &backups ) )
 				.with_moving( Arc::clone( &moving ) )
 				.with_door( Arc::clone( &door ) ) ,

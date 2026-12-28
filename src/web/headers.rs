@@ -27,6 +27,8 @@ pub const LIBRARY_PREFIX: &str = "/_host/lib/";
 /// The address of a font has a hash of its contents after the `?`, so what is at one
 /// never changes.
 const FONTS_PREFIX: &str = "/_host/lib/vendor/fonts/";
+/// The addresses of incoming webhooks.
+pub const INCOMING_PREFIX: &str = "/_host/hooks/in/";
 const FILES_PREFIX: &str = "/_host/files/";
 pub const WORKER_PATH: &str = "/_host/worker.js";
 
@@ -124,6 +126,13 @@ pub fn set_headers( headers: &mut HeaderMap , path: &str , site: &Site , https: 
 			set( "service-worker-allowed" , "/" );
 		}
 		// None of these is a page. If one is opened as if it were, it can do nothing.
+		// What a lambda answers to a webhook is at the address of the host.
+		_ if path.starts_with( INCOMING_PREFIX ) => {
+			set(
+				"content-security-policy" ,
+				"sandbox; default-src 'none'; frame-ancestors 'none'" ,
+			);
+		}
 		_ => set( "content-security-policy" , "default-src 'none'; frame-ancestors 'none'" ) ,
 	}
 

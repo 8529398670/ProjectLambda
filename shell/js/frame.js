@@ -183,7 +183,9 @@ const Frame = {
 		// the frame gets this. It has nothing secret in it.
 		event.source.postMessage( { ...this.greet() , host: "start" } , "*" , [ theirs ] );
 		// Keys go to the page from the start, unless someone is using the bar.
-		if ( document.activeElement === document.body || this.hadFocus ) this.take();
+		// What led here can have the keys for a moment longer, although it is hidden already.
+		const at = document.activeElement;
+		if ( !at || at === document.body || at.getClientRects().length === 0 || this.hadFocus ) this.take();
 		this.hadFocus = false;
 	},
 

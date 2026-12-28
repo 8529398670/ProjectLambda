@@ -91,7 +91,7 @@ impl Links {
 		}
 		for id in &text.collections {
 			let known = instance.collections.all().into_iter().find( |one| one.id == *id );
-			let is_here = known.is_some_and( |one| reach.collections.contains_key( &one.name ) );
+			let is_here = known.is_some_and( |one| reach.reads( &one.name ) );
 			if !is_here {
 				let problem = "The page does not list one of these collections.";
 				return Err( Failure::bad_input( "text" , problem ).into() );

@@ -43,9 +43,7 @@ use crate::people::{ Instance , People };
 use crate::room::{ Held , Share };
 use crate::store::JOBS;
 use crate::update::Door;
-use crate::wire::{
-	Access , Beside , Call , Failure , Follows , Input , Kind , Reach , Registry , Verb , as_failure ,
-};
+use crate::wire::{ Beside , Call , Failure , Follows , Input , Kind , Reach , Registry , Verb , as_failure };
 
 /// How long a job has to end after someone cancelled it.
 const CANCEL_WAIT: Duration = Duration::from_secs( 5 );
@@ -368,20 +366,11 @@ impl Jobs {
 		let sent = input.value( "input" ).cloned().unwrap_or( Json::Object( Object::new() ) );
 		let text = sent.to_string();
 		let id = Uuid::random();
-		let writes = |access: &Access| *access == Access::Write;
-		let collections = reach.collections.iter();
 		let record = Record {
 			lambda: found.called.clone() ,
 			lambda_id: found.lambda.id ,
 			account: reach.account ,
-			from: From {
-				piece: reach.piece ,
-				name: reach.name.clone() ,
-				repo: reach.repo.clone() ,
-				collections: collections
-					.map( |( name , own )| ( name.clone() , writes( own ) ) )
-					.collect() ,
-			} ,
+			from: From::of( reach.piece , ( &reach.name , &reach.repo ) , &reach.collections ) ,
 			page: run.map_or( reach.piece , |run| run.page ) ,
 			action ,
 			app: reach.app ,
@@ -402,6 +391,7 @@ impl Jobs {
 			key: reach.key ,
 			alone: reach.alone ,
 			is_tight: reach.is_tight ,
+			is_quiet: false ,
 			callback ,
 		};
 		let held = if is_keyed {
@@ -651,7 +641,7 @@ impl Jobs {
 
 	fn log_of( &self , instance: &Instance , id: Uuid , record: &Record ) -> Result<Json> {
 		let live = self.live( id );
-		let ( is_cut , lines ) = if record.is_keyed {
+		let ( is_cut , lines ) = if record.is_private() {
 			// They are nowhere else.
 			live.map_or( ( true , Vec::new() ) , |live| live.lines() )
 		} else {
@@ -710,7 +700,7 @@ impl Jobs {
 			( "kept_until" , record.kept_until.into() ) ,
 			( "code" , record.code.as_deref().into() ) ,
 			( "progress" , progress.into() ) ,
-			( "is_private" , record.is_keyed.into() ) ,
+			( "is_private" , record.is_private().into() ) ,
 		])
 	}
 
@@ -988,7 +978,13 @@ impl Jobs {
 	fn seal( &self , job: &Job , record: &Record , result: &Result<Json , Failure> ) -> Result<Output> {
 		let text = write_outcome( result );
 		if !record.is_keyed {
-			return Ok( Output::Open( text ) );
+			// It was about something that nobody else hears of.
+			let is_told = !record.is_quiet || result.is_err();
+			return Ok( Output::Open( if is_told {
+				text
+			} else {
+				write_outcome( &Ok( Json::Null ) )
+			}));
 		}
 		let keys =
 			self.people.account_keys( record.account )?.context( "an account without keys" )?;
@@ -1181,7 +1177,7 @@ fn read_about( reach: &Reach , input: &Input ) -> Result<Vec<About> , Failure> {
 	let mut about = Vec::new();
 	for doc in input.objects( "about" )? {
 		let doc = read_doc( &doc , "about" )?;
-		if !reach.collections.contains_key( &doc.collection ) {
+		if !reach.reads( &doc.collection ) {
 			return Err( Failure::not_listed( &doc.collection ) );
 		}
 		if !about.contains( &doc ) {

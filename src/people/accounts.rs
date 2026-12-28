@@ -49,6 +49,20 @@ impl Member {
 		Self { id: link , instance , name , role: "visitor".to_owned() , time_zone , is_over: false }
 	}
 
+	/// Whoever sent something to a webhook. A lambda hears that it is one, and not who owns it.
+	pub( crate ) fn hook( &self , hook: Uuid ) -> Self {
+		let ( name , time_zone ) = ( String::new() , String::new() );
+		let instance = self.instance;
+		Self {
+			id: hook ,
+			instance ,
+			name ,
+			role: "webhook".to_owned() ,
+			time_zone ,
+			is_over: self.is_over ,
+		}
+	}
+
 	/// Whether it is the owner of the host. No limits are for them.
 	pub( crate ) fn is_owner( &self ) -> bool {
 		self.role == ROLE_OWNER
@@ -202,7 +216,11 @@ impl People {
 		if reach.visit.is_some() {
 			return Ok( Member::visitor( reach.instance , reach.account ) );
 		}
-		self.member_in( reach.account )
+		let member = self.member_in( reach.account )?;
+		Ok( match reach.alone {
+			Some( alone ) if alone.is_hook => member.hook( alone.id ) ,
+			_ => member ,
+		})
 	}
 
 	/// Whether something is the ID of an account, also of one that was removed.

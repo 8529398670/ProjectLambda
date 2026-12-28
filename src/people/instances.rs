@@ -19,7 +19,7 @@ use crate::config::reader::{ Reader , Section };
 use crate::config::units::{ DAY , GB , HOUR , MB };
 use crate::disk::{ write_new , write_over };
 use crate::encryption::{ HostKeys , InstanceKeys , Uuid };
-use crate::hooks::{ self , Webhook };
+use crate::hooks::{ self , Hook , Webhook };
 use crate::json::Json;
 use crate::locks::Locks;
 use crate::owner;
@@ -43,6 +43,7 @@ pub struct Instance {
 	pub secrets: Secrets ,
 	limits: RwLock<OwnLimits> ,
 	webhooks: RwLock<Arc<BTreeMap<String , Webhook>>> ,
+	hooks: RwLock<Arc<BTreeMap<String , Hook>>> ,
 	/// What the owner's pick means for those who are in it.
 	follows: RwLock<Arc<Follows>> ,
 	offline: WhileAway ,
@@ -111,6 +112,15 @@ impl Instance {
 		*self.webhooks.write().unwrap_or_else( PoisonError::into_inner ) = Arc::new( webhooks );
 	}
 
+	/// Its incoming ones, by the name.
+	pub( crate ) fn hooks( &self ) -> Arc<BTreeMap<String , Hook>> {
+		Arc::clone( &self.hooks.read().unwrap_or_else( PoisonError::into_inner ) )
+	}
+
+	pub( crate ) fn set_hooks( &self , hooks: BTreeMap<String , Hook> ) {
+		*self.hooks.write().unwrap_or_else( PoisonError::into_inner ) = Arc::new( hooks );
+	}
+
 	pub( crate ) fn follows( &self ) -> Arc<Follows> {
 		Arc::clone( &self.follows.read().unwrap_or_else( PoisonError::into_inner ) )
 	}
@@ -146,6 +156,7 @@ impl Instance {
 			secrets: Secrets::default() ,
 			limits: RwLock::default() ,
 			webhooks: RwLock::default() ,
+			hooks: RwLock::default() ,
 			follows: RwLock::default() ,
 			offline: WhileAway::default() ,
 			is_test: false ,
@@ -325,13 +336,13 @@ impl People {
 		Ok( () )
 	}
 
-	pub( super ) fn instance_file( &self , id: Uuid ) -> PathBuf {
+	pub( crate ) fn instance_file( &self , id: Uuid ) -> PathBuf {
 		instance_dir( &self.settings.data_dir , id ).join( "config.yaml" )
 	}
 
 	fn open_instance( &self , id: Uuid ) -> Result<Instance> {
 		let path = self.instance_file( id );
-		let ( ( name , short_name ) , mut secrets , ( limits , offline ) , webhooks ) =
+		let ( ( name , short_name ) , mut secrets , ( limits , offline ) , ( webhooks , hooks ) ) =
 			fs::read_to_string( &path )
 				.map_err( anyhow::Error::from )
 				.and_then( |text| {
@@ -362,6 +373,7 @@ impl People {
 			secrets ,
 			limits: RwLock::new( limits ) ,
 			webhooks: RwLock::new( Arc::new( webhooks ) ) ,
+			hooks: RwLock::new( Arc::new( hooks ) ) ,
 			follows: RwLock::default() ,
 			offline ,
 			is_test: false ,

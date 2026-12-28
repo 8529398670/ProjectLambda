@@ -283,7 +283,7 @@ impl People {
 
 impl People {
 	/// Before anything that was sent is looked at.
-	fn check_owner( &self , call: &Call ) -> Result<()> {
+	pub( crate ) fn check_owner( &self , call: &Call ) -> Result<()> {
 		if self.is_owner( call.signed_in()?.person )? {
 			Ok( () )
 		} else {

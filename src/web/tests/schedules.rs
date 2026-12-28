@@ -38,11 +38,11 @@ fn add_one( id: &str ) -> Value {
 }
 
 impl Page {
-	fn home( &self ) -> Arc<Instance> {
+	pub fn home( &self ) -> Arc<Instance> {
 		self.host.people.instances().into_iter().find( |one| !one.is_test ).unwrap()
 	}
 
-	fn good( &self , verb: &str , input: &Value ) -> Value {
+	pub fn good( &self , verb: &str , input: &Value ) -> Value {
 		let mut answer = self.send( verb , input );
 		assert_eq!( code( &answer ) , "" , "{verb}: {answer}" );
 		answer[ "result" ].take()
@@ -60,11 +60,11 @@ impl Page {
 		all.iter_mut().find( |one| one[ "name" ] == name ).map( Value::take ).unwrap_or_default()
 	}
 
-	fn screen( &self , verb: &str , input: &Value ) -> Value {
+	pub fn screen( &self , verb: &str , input: &Value ) -> Value {
 		self.browser.send( &self.host , HOME , verb , input ).envelope()
 	}
 
-	fn jobs( &self ) -> Vec<Value> {
+	pub fn jobs( &self ) -> Vec<Value> {
 		let mut all = self.screen( "jobs.list" , &json!( { "limit": 100 } ) );
 		std::mem::take( all[ "result" ][ "items" ].as_array_mut().unwrap() )
 	}

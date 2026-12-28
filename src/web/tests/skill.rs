@@ -5,6 +5,7 @@ use std::collections::{ BTreeMap , BTreeSet };
 use std::fmt::Write as _;
 use std::fs;
 use std::path::{ Path , PathBuf };
+use std::process::Command;
 
 use regex::Regex;
 use serde_json::{ Value , json };
@@ -167,4 +168,32 @@ fn the_example_can_be_released() {
 	crate::check::run( &example , false , None , &mut out ).unwrap();
 	let said = String::from_utf8( out ).unwrap();
 	assert!( said.contains( "with 0 warnings" ) , "{said}" );
+}
+
+/// The values are those that Standard Webhooks and GitHub have in their documentation.
+#[ test ]
+fn the_signatures_are_checked() {
+	const TRIED: &str = r#"
+time.time = lambda: 1614265330
+body = b'{"test": 2432232314}'
+secret = "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw"
+good = "v1,g0hM9SsE+OTPJTGt/tmIKtSyZlE3uFJELVlNIOLJ1OE="
+headers = { "webhook-id": "msg_p5jXN8AQM9LWM0D4loKWxJek" , "webhook-timestamp": "1614265330" }
+assert is_standard( secret , headers | { "webhook-signature": "v1,AAAA " + good } , body )
+assert not is_standard( secret , headers | { "webhook-signature": good } , body + b" " )
+assert not is_standard( secret , headers | { "webhook-signature": "\u00e9" } , body )
+assert not is_standard( secret , headers , body )
+time.time = lambda: 1614265330 + 301
+assert not is_standard( secret , headers | { "webhook-signature": good } , body )
+secret , body = "It's a Secret to Everybody" , b"Hello, World!"
+good = "sha256=757107ea0eb2509fc211221cce984b8a37570b6d7586c22c46f4379c8b043e17"
+assert is_github( secret , { "x-hub-signature-256": good } , body )
+assert not is_github( secret , { "x-hub-signature-256": good } , body + b" " )
+assert not is_github( secret , {} , body )
+"#;
+	let text = fs::read_to_string( skill().join( "references/lambdas.md" ) ).unwrap();
+	let code = text.split_once( "```python\n" ).unwrap().1.split_once( "```" ).unwrap().0;
+	let run = Command::new( "python3" ).args( [ "-I" , "-c" , &format!( "{code}{TRIED}" ) ] ).output();
+	let run = run.unwrap();
+	assert!( run.status.success() , "{}" , String::from_utf8_lossy( &run.stderr ) );
 }

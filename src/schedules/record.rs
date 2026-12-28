@@ -8,7 +8,9 @@ use jiff::tz::TimeZone;
 use serde::{ Deserialize , Serialize };
 
 use super::Cron;
+use crate::docs::{ Allowed , Wanted , closed_among };
 use crate::encryption::{ Uuid , short_hash };
+use crate::people::Instance;
 use crate::store::{ Database , SCHEDULES , SCHEDULES_DUE , Tx , WriteTx };
 use crate::wire::Access;
 
@@ -16,6 +18,8 @@ use crate::wire::Access;
 #[ derive( Clone , Copy , Debug , PartialEq , Eq , PartialOrd , Ord , Serialize , Deserialize ) ]
 #[ serde( rename_all = "lowercase" ) ]
 pub enum Does {
+	/// Only new docs, also where it could open none.
+	Add ,
 	Read ,
 	Change ,
 }
@@ -23,19 +27,45 @@ pub enum Does {
 impl Does {
 	pub fn name( self ) -> &'static str {
 		match self {
+			Self::Add => "add" ,
 			Self::Read => "read" ,
 			Self::Change => "change" ,
 		}
 	}
 
 	pub fn read( text: &str ) -> Option<Self> {
-		[ Self::Read , Self::Change ].into_iter().find( |one| one.name() == text )
+		[ Self::Add , Self::Read , Self::Change ].into_iter().find( |one| one.name() == text )
 	}
 }
 
 impl From<Access> for Does {
 	fn from( access: Access ) -> Self {
-		if access == Access::Write { Self::Change } else { Self::Read }
+		match access {
+			Access::Add => Self::Add ,
+			Access::Read => Self::Read ,
+			Access::Write => Self::Change ,
+		}
+	}
+}
+
+impl From<Does> for Access {
+	fn from( does: Does ) -> Self {
+		match does {
+			Does::Add => Self::Add ,
+			Does::Read => Self::Read ,
+			Does::Change => Self::Write ,
+		}
+	}
+}
+
+impl Does {
+	/// Whether somebody who has this access can give this. Reading alone lets nobody add.
+	pub fn is_within( self , most: Access ) -> bool {
+		match self {
+			Self::Add => most != Access::Read ,
+			Self::Read => most >= Access::Read ,
+			Self::Change => most == Access::Write ,
+		}
 	}
 }
 
@@ -118,6 +148,9 @@ pub struct Schedule {
 	pub ran: Option<Timestamp> ,
 	/// When a run was left out last, because the one before still went on.
 	pub skipped: Option<Timestamp> ,
+	/// What its person signed, so that its lambda can add to end-to-end collections.
+	#[ serde( default , skip_serializing_if = "Option::is_none" ) ]
+	pub right: Option<Allowed> ,
 }
 
 /// The ID follows from who can use the name, so that saving it again replaces it.
@@ -289,4 +322,19 @@ pub fn after_restore( database: &Database , now: Timestamp ) -> Result<usize> {
 /// What the schedules of an account take of what it can store, in bytes.
 pub fn size_of( tx: &Tx , account: Uuid ) -> Result<u64> {
 	Ok( all( tx , Some( account ) )?.iter().map( |( _ , one )| one.input.len() as u64 ).sum() )
+}
+
+/// The rights that those of an account ask for.
+pub fn rights_of( tx: &Tx , instance: &Instance , account: Uuid ) -> Result<Vec<Wanted>> {
+	let all = all( tx , Some( account ) )?.into_iter();
+	Ok( all.filter_map( |( _ , one )| one.wanted( instance ) ).collect() )
+}
+
+impl Schedule {
+	/// What its person has to sign, if anything.
+	pub fn wanted( &self , instance: &Instance ) -> Option<Wanted> {
+		let right = self.right?;
+		let collections = closed_among( instance , self.account , &self.collections );
+		Some( Wanted { right , name: self.lambda.clone() , collections } )
+	}
 }

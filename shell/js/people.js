@@ -30,6 +30,7 @@ const PeopleList = {
 			Invites.card( invites.items , { ...place , groups: apps.groups } , own ),
 			this.isAtLeast( place.role , "instance-admin" ) && ApiKeys.services( services , place ),
 			this.isAtLeast( place.role , "instance-admin" ) && await Webhooks.card( place ),
+			place.role === "owner" && await Hooks.card( place , accounts.items ),
 			Build.card( Text.get( "schedules.heading" ) , Build.line( Text.get( "schedules.of_instance" ) , "" ) , Build.buttons( Build.button( Text.get( "schedules.link" ) , () => Manage.enter( async () => [ Text.get( "schedules.heading" ) , await Schedules.card( accounts.items , place.id ) ] ) ) ) ),
 			left.items.length > 0 && this.left( left.items , people , place ),
 			this.apps( apps.items , members.items , { ...place , groups: apps.groups } ),

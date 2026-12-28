@@ -42,6 +42,7 @@ The host's repo is two folders above this one. Find it with `cd -P "$( dirname <
 | Keep a picture, a recording or a document | A file attached to a doc, with `host.files` |
 | Reach another site, use a secret, or run a program such as ffmpeg | A lambda. A page can only load pictures, media, fonts and styles, and send requests, from sites in its `allowed_hosts` |
 | Do something at a time, or when a doc changes, while nobody is there | `host.schedules` runs a lambda. See [pages.md](references/pages.md#schedules) |
+| Take what another service sends, such as a payment or a mail | A lambda that the owner gives a webhook on the screen People. See [lambdas.md](references/lambdas.md#webhooks-that-come-in) |
 | Do something that takes more than a few seconds | A job: `host.start`, then `host.follow`. The page can be closed meanwhile |
 | Show an answer bit by bit | `host.stream` |
 | Take back what someone did | Nothing. Every change of a doc or a file can be undone by itself. See [Undo](references/pages.md#undo) for changes that belong together |
@@ -54,13 +55,13 @@ The host's repo is two folders above this one. Find it with `cd -P "$( dirname <
 
 **One lambda or several**: start with one, and tell it what to do in a field such as `action`. Split one off only if it needs another secret, site, collection, tool or much more memory, or if it is a long job and the rest answers at once.
 
-**Who can read the docs**: nothing has to be decided. Collections are end-to-end encrypted, and the same code works if the owner makes one host-readable. So always pass `docs` to `host.call` and `host.start`. A collection has to be host-readable only if something must read it while nobody has the page open. Then say so to the user, because it is their choice.
+**Who can read the docs**: nothing has to be decided. Collections are end-to-end encrypted, and the same code works if the owner makes one host-readable. So always pass `docs` to `host.call` and `host.start`. A collection has to be host-readable only if something must read or change it while nobody has the page open. A schedule or webhook that only adds docs works with either kind. Then say so to the user, because it is their choice.
 
 **Claude as a user of the app**: nothing has to be built. Every page with collections needs a `guide.md` that says what its docs mean. See [Claude](references/pages.md#claude).
 
 **A script or a program on another machine** that uses the docs or calls a lambda needs an API key and the library or command in [scripts.md](references/scripts.md).
 
-**Not there yet**: webhooks that come in, public sites, WebAssembly, and `localStorage`. The host refuses the keys for them. Tell the user when an app would need one, and build what works without it.
+**Not there yet**: public sites, WebAssembly, and `localStorage`. The host refuses the keys for them. Tell the user when an app would need one, and build what works without it.
 
 ## Rules that `host check` cannot find
 

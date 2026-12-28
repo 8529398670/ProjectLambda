@@ -1,4 +1,5 @@
-// What this account signs for its API keys, and what it seals for them. And the check of what other
+// What this account signs for its API keys and for lambdas that only add, and what it seals for the
+// keys. And the check of what other
 // accounts signed for theirs. The host keeps all of it, and is not believed about it.
 const Granting = {
 	// How often this goes on after it signed as many docs as one answer names.
@@ -86,8 +87,8 @@ const Granting = {
 		const all = new Map( Object.entries( list?.rights ?? {} ).filter( ( [ id ] ) => !gone.includes( id ) ) );
 		const signed = [];
 		for ( const right of rights ) {
-			const { id , account , sign: own , box , collections } = right;
-			const text = JSON.stringify( { id , kind: "key" , account , sign: own , box , collections } );
+			const { id , account , sign: own , box , lambda , collections } = right;
+			const text = JSON.stringify( lambda === undefined ? { id , kind: "key" , account , sign: own , box , collections } : { id , kind: "lambda" , account , sign: own , lambda , collections } );
 			signed.push( await sign( "account.right" , text ) );
 			all.set( id , Crypt.hashText( text ) );
 		}
@@ -113,20 +114,51 @@ const Granting = {
 		const { publicKey } = await Crypt.signer( Crypt.subkey( secret , "key.sign" ) );
 		Crypt.wipe( secret );
 		await this.alone( context , async () => {
-			for ( let left = Sharing.TRIES; ; left-- ) {
-				const found = await this.found( context );
+			await this.sign( context , ( found ) => {
 				const named = Object.entries( opens ).filter( ( [ name ] ) => Object.hasOwn( found.collections , name ) );
 				const collections = !isAll || access !== "all" ? Object.fromEntries( named.map( ( [ name , writes ] ) => [ found.collections[ name ] , writes ? "change" : "read" ] ) ) : "all";
-				try {
-					await this.save( context , found , [ { id , account , sign: Crypt.base64( publicKey ) , box: Crypt.base64( box ) , collections } ] );
-					break;
-				} catch ( error ) {
-					// Another browser signed one meanwhile.
-					if ( error.code !== "changed" || left === 0 ) throw error;
-				}
-			}
+				return { id , account , sign: Crypt.base64( publicKey ) , box: Crypt.base64( box ) , collections };
+			});
 			await this.give( context , await this.found( context ) );
 		});
+	},
+
+	// sign saves the right that `make` gives for what there is.
+	async sign( context , make ) {
+		for ( let left = Sharing.TRIES; ; left-- ) {
+			const found = await this.found( context );
+			try {
+				await this.save( context , found , [ make( found ) ] );
+				return;
+			} catch ( error ) {
+				// Another browser signed one meanwhile.
+				if ( error.code !== "changed" || left === 0 ) throw error;
+			}
+		}
+	},
+
+	// allow lets a lambda add end-to-end docs when it runs with nobody there. `right` is what the
+	// host asks for, and `names` are the collections that this person picked. Only a press of theirs
+	// leads here.
+	async allow( account , right , names ) {
+		await this.allowOn( await Page.openAccount( account ) , right , names );
+	},
+
+	async allowOn( page , { id , lambda , sign , collections } , names ) {
+		const account = page.me.id;
+		const context = await this.open( page );
+		if ( !context ) throw Keys.closed();
+		await this.alone( context , () => this.sign( context , ( found ) => {
+			const picked = new Set( names.map( ( name ) => found.collections[ name ] ) );
+			if ( collections.length === 0 || !collections.every( ( one ) => picked.has( one ) ) ) throw new HostError( 500 , { code: "bad_right" , message: Text.get( "schedules.bad_right" ) , source: "browser" } );
+			return { id , account , sign , lambda , collections: Object.fromEntries( collections.map( ( one ) => [ one , "add" ] ) ) };
+		}));
+	},
+
+	// allowAsked does that for a schedule or a webhook that needs it, as the host gave it.
+	async allowAsked( { account , right , collections } ) {
+		if ( !right || right.is_signed ) return;
+		await this.allow( account , right , Object.entries( collections ).filter( ( [ , does ] ) => does === "add" ).map( ( [ name ] ) => name ) );
 	},
 
 	// give seals what the keys can open and do not have yet.

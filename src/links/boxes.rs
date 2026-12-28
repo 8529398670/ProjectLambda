@@ -191,9 +191,7 @@ impl Links {
 			let place = ( drop.collection , drop.doc );
 			let all = instance.collections.all();
 			let is_here = reach.visit.is_some()
-				|| all.iter().any( |one| {
-					one.id == drop.collection && reach.collections.contains_key( &one.name )
-				});
+				|| all.iter().any( |one| one.id == drop.collection && reach.reads( &one.name ) );
 			if !is_here
 				|| !drop.is_open( now )
 				|| !docs::is_shared_by( tx , &instance , place , drop.by )?

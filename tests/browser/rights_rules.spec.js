@@ -19,7 +19,10 @@ async function tryAll( text ) {
 	};
 	const right = ( more , many ) => fill( { id , kind: "key" , account , sign , box , collections: {} , ...more } , "collections" , many , "read" );
 	const list = ( more , before , many ) => fill( { account , number: 1 , previous: more.number > 1 ? Crypt.hashText( before ) : null , rights: {} , ...more } , "rights" , many , "AAAA" );
-	for ( const { about , right: more , many , want } of read ) check( about , Right.read( right( more , many ) ).wrong ?? "good" , want );
+	for ( const { about , right: more , without = [] , many , want } of read ) {
+		const text = Object.entries( JSON.parse( right( more , many ) ) ).filter( ( [ name ] ) => !without.includes( name ) );
+		check( about , Right.read( JSON.stringify( Object.fromEntries( text ) ) ).wrong ?? "good" , want );
+	}
 	for ( const { about , right: more , many , want } of lists ) check( about , Right.readList( list( more , "before" , many ) ).wrong ?? "good" , want );
 	for ( const { about , before , list: more , want } of follows ) {
 		const old = before && list( before , "before" );

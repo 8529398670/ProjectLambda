@@ -101,6 +101,9 @@ impl Holder {
 		if !may_read( &sight , &collection , &meta )? {
 			return Ok( None );
 		}
+		if *access == Access::Add {
+			return Ok( None );
+		}
 		if *access < want {
 			let message = format!( "This page or lambda can only read {}." , collection.name );
 			return Err( Failure::not_allowed( &message ).into() );
@@ -159,7 +162,7 @@ impl Holder {
 		let Some( collection ) = all.into_iter().find( |one| one.id == collection ) else {
 			return Ok( None );
 		};
-		if !reach.collections.contains_key( &collection.name ) {
+		if !reach.reads( &collection.name ) {
 			return Ok( None );
 		}
 		check_known( tx , &collection , moment )?;

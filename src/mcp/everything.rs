@@ -298,6 +298,7 @@ impl Reachable {
 
 fn about( app: &App ) -> Json {
 	let can = |access: &Access| match access {
+		Access::Add => "add to" ,
 		Access::Read => "read" ,
 		Access::Write => "read and change" ,
 	};
