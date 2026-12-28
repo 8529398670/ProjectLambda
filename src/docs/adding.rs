@@ -29,7 +29,7 @@ use crate::wire::{ Access , Failure , Reach };
 
 /// Whether browsers are asked to sign such rights. The version before the one that first has this on
 /// reads them already, so that going back a version loses nothing.
-const ARE_SIGNED: bool = false;
+const ARE_SIGNED: bool = true;
 
 /// The right that a webhook or schedule asks its person to sign, and the lambda that it is for.
 #[ derive( Clone , Copy , Debug , PartialEq , Eq , Serialize , Deserialize ) ]
