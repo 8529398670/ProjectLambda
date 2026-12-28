@@ -230,6 +230,12 @@ impl Dispatcher {
 		if sent.origin.as_ref().is_some_and( |origin| *origin != sent.site.address ) {
 			return Err( Failure::wrong_origin() );
 		}
+		if sent.came == Came::Script {
+			let ( Some( key ) , Some( keys ) ) = ( &request.key , &self.api_keys ) else {
+				return Err( Failure::key_ended() );
+			};
+			return self.admit_api_key( id , sent , ( key , &**keys ) , request , verb );
+		}
 		// A link, a cookie or a page key that is sent openly has already been seen on
 		// the way, so the host acts as if it were worth nothing.
 		let shows_secret = !sent.cookie.is_empty()
@@ -351,7 +357,7 @@ impl Dispatcher {
 	) -> Result<Caller , Failure> {
 		if !keys.is_good( key ) {
 			// The key of a page is not for this way. Whoever has it learns nothing new.
-			if self.callers.by_key( key , sent.came ).is_ok() {
+			if sent.came != Came::Script && self.callers.by_key( key , sent.came ).is_ok() {
 				return Err( Failure::not_sealed() );
 			}
 			let wait = sent.take_try.as_ref().and_then( |take_try| take_try() );

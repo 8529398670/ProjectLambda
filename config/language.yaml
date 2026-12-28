@@ -759,7 +759,7 @@ api_keys:
   opens: What it can open
   opens_help: That includes docs that only your devices can read. The host can open those with the key, while a request with it runs.
   opens_service: Docs that only devices can read stay closed to it.
-  passes: What a script or Claude sends and gets passes through Cloudflare, which could read it.
+  passes: What Claude or a plain script sends and gets passes through Cloudflare, which could read it. The library for scripts and the command host call seal it.
   not_granted: This browser cannot open your docs yet, so the key cannot open those that only your devices can read. Let this browser in, and then make another key.
   opens_all: Everything that I can open
   opens_app: Only one app
@@ -785,6 +785,9 @@ api_keys:
   key: Key
   address: Address of the host
   address_help: "A script sends its requests to /_host/api at this address, with the key in the header Authorization: Bearer."
+  file: For the library and host call
+  file_help: Save this as a file that only you can read. The library for scripts is at /_host/lib/script.js.
+  copy_file: Copy for a script
 
 robots:
   heading: Service accounts

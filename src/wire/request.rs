@@ -21,6 +21,8 @@ pub enum Came {
 	Directly ,
 	/// Through a sealed connection, with the session whose device opened it.
 	Sealed( Option<Uuid> ) ,
+	/// Through one that somebody opened with an API key. Only such a key is good there.
+	Script ,
 	/// Over plain HTTP, where whatever carries it can read it.
 	Plain ,
 	/// The same with a good API key in its header.

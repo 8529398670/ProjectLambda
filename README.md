@@ -101,10 +101,10 @@ It does not protect against a host that has itself been taken over, because the 
 It is in use by its owner, and still being built.
 
 - **Works**: all of the above, one person with several accounts, undo, jobs, backups, moving an app to another host, and packing one to run without the host.
-- **Being built now**: other people. An invite already gives somebody an account, but sharing docs, live updates between devices and working offline are still to come.
-- **Later**: connecting Claude, API keys, schedules, webhooks, notifications and public sites.
+- **Works too**: other people, with sharing, groups and links, live updates between devices, working offline, and API keys for scripts.
+- **Being built now**: connecting Claude, notifications, schedules, webhooks and public sites.
 
-[The plan](PLAN/README.md) describes the whole design, including what is not built yet. [Step 5](PLAN/steps/5.md#progress) shows how far the current work is.
+[The plan](PLAN/README.md) describes the whole design, including what is not built yet. [Step 6](PLAN/steps/6.md#progress) shows how far the current work is.
 
 ## Trying it on your computer
 

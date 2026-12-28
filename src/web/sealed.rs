@@ -19,7 +19,7 @@ use tokio::time::timeout;
 use super::api::Copies;
 use super::body::Body;
 use super::{ Response , Server , api };
-use crate::connection::{ Answer , Events , Outside };
+use crate::connection::{ Answer , By , Events , Outside };
 use crate::encryption::BODY_GROWS;
 use crate::log;
 use crate::room::{ Held , HeldBytes , Seat , Share };
@@ -109,7 +109,8 @@ impl Server {
 			Ok( taken ) => taken ,
 			Err( response ) => return *response ,
 		};
-		if api::text_of( &parts.headers , &ORIGIN ).as_deref() != Some( site ) {
+		// A script says nothing. A browser always does.
+		if api::text_of( &parts.headers , &ORIGIN ).is_some_and( |origin| origin != site ) {
 			return api::failed( Failure::wrong_origin() );
 		}
 		// It is a millisecond of pure work, so it does not wait with the others.
@@ -138,6 +139,7 @@ impl Server {
 		let ( server , cookie , at ) =
 			( Arc::clone( &self ) , self.read_cookie( request.headers() ) , site.clone() );
 		let ( is_known , one ) = ( AtomicBool::new( true ) , OnceLock::new() );
+		let is_script = AtomicBool::new( false );
 		let has_bytes = request.uri().path() == BYTES_PATH;
 		let is_stream = request.uri().path() == STREAM_PATH;
 		let copies = if has_bytes { Copies::One } else { Copies::Two };
@@ -148,12 +150,14 @@ impl Server {
 				spawn_blocking( move || server.connections.size_for( &start , &cookie , &at ) );
 			let found = found.await.ok().flatten();
 			is_known.store( found.is_some() , Ordering::Relaxed );
-			let ( size , share , found ) = found.unwrap_or( ( 0 , Share::Strangers , None ) );
-			let ( size , share ) = match found {
-				Some( _ ) if has_bytes => ( size + piece , Share::Files ) ,
-				_ => ( size , share ) ,
+			let ( size , share , by ) = found.unwrap_or( ( 0 , Share::Strangers , By::Visitor ) );
+			let ( size , share ) = if has_bytes && by != By::Visitor {
+				( size + piece , Share::Files )
+			} else {
+				( size , share )
 			};
-			let known = found.map( |signed_in| self.one_of( signed_in ) );
+			is_script.store( by == By::Script , Ordering::Relaxed );
+			let known = if let By::Person( one ) = by { Some( self.one_of( one ) ) } else { None };
 			let held = Held::within( share , known.as_ref().map( |known| known.part.clone() ) );
 			let _ = one.set( known );
 			( size + SEALED_ROOM , Some( held ) )
@@ -176,16 +180,18 @@ impl Server {
 		} else {
 			( body , None )
 		};
-		let one = one.into_inner().flatten();
+		let ( one , is_script ) = ( one.into_inner().flatten() , is_script.into_inner() );
 		// A new connection has no session yet, and nothing can follow its first message.
 		let stream = is_stream.then( || match &one {
 			Some( one ) => one.stream() ,
 			None => self.stream_of_visitor( &visitor ) ,
 		});
-		let wait = if one.is_none() { self.count_visit( &visitor ) } else { None };
+		// Those of a script count for its account.
+		let is_visitor = one.is_none() && !is_script;
+		let wait = if is_visitor { self.count_visit( &visitor ) } else { None };
 		let wait = wait.or_else( || matches!( stream , Some( Err( _ ) ) ).then_some( NO_STREAM ) );
 		let stream = stream.and_then( Result::ok );
-		let seat = Seat::of( Some( self.turn_of( one.clone() ).await ) );
+		let seat = Seat::of( Some( self.turn_of( one.clone() , is_visitor ).await ) );
 		let outside = Outside {
 			site ,
 			beside ,

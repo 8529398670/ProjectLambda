@@ -79,13 +79,19 @@ struct Checked {
 	pages: usize ,
 }
 
-/// Is `host check`. With `runs` it also calls the lambdas that changed.
+/// Is `host check`. With `runs` it also calls the lambdas that changed. `there` are the lambdas
+/// that a host has, if one was asked.
 ///
 /// # Errors
 ///
 /// If the host would not take everything, or the folder cannot be read.
-pub fn run( folder: &Path , runs: bool , out: &mut dyn Write ) -> Result<()> {
-	let mut checked = check( folder )?;
+pub fn run(
+	folder: &Path ,
+	runs: bool ,
+	there: Option<&BTreeSet<String>> ,
+	out: &mut dyn Write ,
+) -> Result<()> {
+	let mut checked = check( folder , there )?;
 	show( &checked.findings , out )?;
 	if runs {
 		let before = checked.findings.clone();
@@ -116,7 +122,7 @@ fn show( findings: &BTreeSet<Finding> , out: &mut dyn Write ) -> Result<()> {
 	Ok( () )
 }
 
-fn check( folder: &Path ) -> Result<Checked> {
+fn check( folder: &Path , there: Option<&BTreeSet<String>> ) -> Result<Checked> {
 	let work = work( folder )?;
 	let mut checked = Checked {
 		work ,
@@ -149,7 +155,7 @@ fn check( folder: &Path ) -> Result<Checked> {
 			}
 		}
 	}
-	checked.see_names();
+	checked.see_names( there );
 	Ok( checked )
 }
 
@@ -256,7 +262,7 @@ impl Checked {
 	}
 
 	/// Sees whether every name in the lists leads somewhere.
-	fn see_names( &mut self ) {
+	fn see_names( &mut self , there: Option<&BTreeSet<String>> ) {
 		let mut names: BTreeMap<String , String> = BTreeMap::new();
 		let mut renamed = BTreeMap::new();
 		let mut found = Vec::new();
@@ -298,6 +304,15 @@ impl Checked {
 						one.path.clone() ,
 						listing( &one.code , name , message ) ,
 					));
+				} else if let Some( there ) = there.filter( |_| name.parse::<Uuid>().is_err() ) {
+					if !there.contains( name ) {
+						let message = format!(
+							"the host has no lambda {name}. Push its repo first, or take it out of the \
+							 list"
+						);
+						let note = listing( &one.code , name , message );
+						found.push( ( false , one.path.clone() , note ) );
+					}
 				} else {
 					let why = if name.parse::<Uuid>().is_ok() {
 						"only the host knows"

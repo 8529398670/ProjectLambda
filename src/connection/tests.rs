@@ -1,6 +1,6 @@
 use std::time::{ Duration , Instant };
 
-use super::memory::{ Memory , State };
+use super::memory::{ Memory , State , Whose };
 use super::numbers::Numbers;
 use crate::encryption::{ BoxKey , ConnectionKeys , Key , Uuid };
 
@@ -13,11 +13,11 @@ fn keys() -> ConnectionKeys {
 }
 
 /// Adds a connection that is open and has taken number 1.
-fn add_open( memory: &Memory , keys: &ConnectionKeys , session: Option<Uuid> , now: Instant ) -> Uuid {
+fn add_open( memory: &Memory , keys: &ConnectionKeys , whose: Whose , now: Instant ) -> Uuid {
 	let id = Uuid::random();
 	memory.add( id , keys.clone() , now );
 	assert!( memory.take( id , 1 , State::New , now ) );
-	memory.open( id , session );
+	memory.open( id , whose );
 	id
 }
 
@@ -64,15 +64,15 @@ fn a_message_is_taken_only_as_it_was_found() {
 	assert!( !memory.take( id , 2 , State::New , now ) );
 	let opening = memory.find( id , now ).unwrap().1;
 	assert!( opening == State::Opening && !memory.take( id , 2 , opening , now ) );
-	memory.open( id , None );
-	let open = State::Open( None );
+	memory.open( id , Whose::Nobody );
+	let open = State::Open( Whose::Nobody );
 	assert!( memory.take( id , 2 , open , now ) && !memory.take( id , 2 , open , now ) );
-	assert!( !memory.take( id , 3 , State::Open( Some( id ) ) , now ) );
+	assert!( !memory.take( id , 3 , State::Open( Whose::Session( id ) ) , now ) );
 
 	// Once the shell has asked about it, a late message is not taken any more.
 	assert_eq!( memory.close( id , &[ 1 , 2 , 3 , 4 ] ) , Some( vec![ 1 , 2 ] ) );
 	assert!( !memory.take( id , 3 , open , now ) );
-	memory.open( id , None );
+	memory.open( id , Whose::Nobody );
 	assert_eq!( memory.find( id , now ).unwrap().1 , State::Closed );
 	assert_eq!( memory.close( id , &[ 3 , 2 ] ) , Some( vec![ 2 ] ) );
 	assert_eq!( memory.close( Uuid::random() , &[ 1 ] ) , None );
@@ -82,12 +82,12 @@ fn a_message_is_taken_only_as_it_was_found() {
 fn an_hour_without_use_ends_one() {
 	let start = Instant::now();
 	let memory = Memory::new( start );
-	let id = add_open( &memory , &keys() , None , start );
+	let id = add_open( &memory , &keys() , Whose::Nobody , start );
 	let later = start + HOUR.checked_sub( SECOND ).unwrap();
-	assert!( memory.take( id , 2 , State::Open( None ) , later ) );
+	assert!( memory.take( id , 2 , State::Open( Whose::Nobody ) , later ) );
 	assert!( memory.find( id , start + HOUR ).is_some() );
 	assert!( memory.find( id , later + HOUR ).is_none() );
-	assert!( !memory.take( id , 3 , State::Open( None ) , later + HOUR ) );
+	assert!( !memory.take( id , 3 , State::Open( Whose::Nobody ) , later + HOUR ) );
 	assert_eq!( memory.remembers( start + HOUR ) , HOUR );
 }
 
@@ -95,9 +95,9 @@ fn an_hour_without_use_ends_one() {
 fn too_many_push_out_the_oldest_that_is_signed_out() {
 	let start = Instant::now();
 	let ( memory , keys ) = ( Memory::new( start ) , keys() );
-	let owner = add_open( &memory , &keys , Some( Uuid::random() ) , start );
-	let first = add_open( &memory , &keys , None , start + SECOND );
-	let second = add_open( &memory , &keys , None , start + 2 * SECOND );
+	let owner = add_open( &memory , &keys , Whose::Session( Uuid::random() ) , start );
+	let first = add_open( &memory , &keys , Whose::Nobody , start + SECOND );
+	let second = add_open( &memory , &keys , Whose::Nobody , start + 2 * SECOND );
 	let now = start + 3 * SECOND;
 	for _ in 3..10_000 {
 		memory.add( Uuid::random() , keys.clone() , now );

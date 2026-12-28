@@ -35,7 +35,15 @@ pub const OWN_FILES: &[ ( &str , &[ u8 ] ) ] = include!( concat!( env!( "OUT_DIR
 const STYLES: &str = "lib/host.css";
 /// The library for pages, and what it has in place of a line that names it.
 const SCRIPT: &str = "lib/host.js";
-const STROKES: ( &str , &str ) = ( "	/* strokes.js */\n" , "lib/strokes.js" );
+const STROKES: &[ ( &str , &str ) ] = &[ ( "	/* strokes.js */\n" , "lib/strokes.js" ) ];
+
+/// The library for scripts, and the same for that.
+const FOR_SCRIPTS: &str = "lib/script.js";
+const ITS_PARTS: &[ ( &str , &str ) ] = &[
+	( "/* sodium.js */\n" , "shell/vendor/sodium.js" ) ,
+	( "/* known_answers.js */\n" , "shell/js/known_answers.js" ) ,
+	( "/* crypto.js */\n" , "shell/js/crypto.js" ) ,
+];
 
 /// The script that opens the shell without the host, and the lines in it that the host writes.
 const WORKER: &str = "shell/worker.js";
@@ -110,11 +118,12 @@ impl Files {
 			} else if name == STYLES {
 				let whole = join_styles( source , str::from_utf8( body )? )?;
 				others.insert( format!( "{HOST_PREFIX}{name}" ) , File::new( name , whole.into() )? );
-			} else if name == SCRIPT {
-				let ( place , part ) = STROKES;
-				let found = source.iter().find( |( other , _ )| *other == part );
-				let ( _ , part ) = found.with_context( || format!( "{part} is missing" ) )?;
-				let whole = str::from_utf8( body )?.replace( place , str::from_utf8( part )? );
+			} else if let Some( parts ) = match name {
+				SCRIPT => Some( STROKES ) ,
+				FOR_SCRIPTS => Some( ITS_PARTS ) ,
+				_ => None ,
+			} {
+				let whole = with_parts( source , str::from_utf8( body )? , parts )?;
 				others.insert( format!( "{HOST_PREFIX}{name}" ) , File::new( name , whole.into() )? );
 			} else {
 				others.insert( format!( "{HOST_PREFIX}{name}" ) , File::new( name , copy( body ) )? );
@@ -331,6 +340,28 @@ fn join_styles( source: &[ ( &str , &[ u8 ] ) ] , styles: &str ) -> Result<Strin
 		whole.push( '\n' );
 	}
 	Ok( whole )
+}
+
+/// Puts other files of the host into one, each in the place of a line that names it.
+fn with_parts( source: &[ ( &str , &[ u8 ] ) ] , whole: &str , parts: &[ ( &str , &str ) ] ) -> Result<String> {
+	let mut whole = whole.to_owned();
+	for ( place , name ) in parts {
+		let found = source.iter().find( |( other , _ )| other == name );
+		let ( _ , part ) = found.with_context( || format!( "{name} is missing" ) )?;
+		whole = whole.replacen( place , str::from_utf8( part )? , 1 );
+	}
+	Ok( whole )
+}
+
+/// The library for scripts, for whoever does not want to get it over the network.
+///
+/// # Errors
+///
+/// If the host was built without a part of it.
+pub fn script_library() -> Result<String> {
+	let found = OWN_FILES.iter().find( |( name , _ )| *name == FOR_SCRIPTS );
+	let ( _ , body ) = found.with_context( || format!( "{FOR_SCRIPTS} is missing" ) )?;
+	with_parts( OWN_FILES , str::from_utf8( body )? , ITS_PARTS )
 }
 
 /// The host's own texts, for what it says outside a browser.

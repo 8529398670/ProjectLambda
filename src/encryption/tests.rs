@@ -370,6 +370,13 @@ fn known_sealed_values() {
 				assert_eq!( open_box_secret( &key , doc , drop , &sealed ).unwrap()[ .. ] , *value );
 				assert!( open_box_secret( &key , doc , doc , &sealed ).is_err() );
 			}
+			"wire.beside" => {
+				let key = MessageKey( Key( key.0 ) );
+				assert_eq!( open_beside( &key , field( 0 ) , number() , &sealed ).unwrap() , value );
+				assert!( open_beside( &key , field( 0 ) , number() + 1 , &sealed ).is_err() );
+				let made = seal_beside( &key , field( 0 ) , number() , value );
+				assert_eq!( open_beside( &key , field( 0 ) , number() , &made ).unwrap() , value );
+			}
 			"wire.event" => {
 				let last = line[ "fields" ][ 2 ].as_u64().unwrap();
 				assert_eq!( event_fields( field( 0 ) , number() , last ) , fields );
@@ -377,7 +384,7 @@ fn known_sealed_values() {
 			_ => {}
 		}
 	}
-	assert_eq!( labels.len() , 23 );
+	assert_eq!( labels.len() , 24 );
 }
 
 #[ test ]

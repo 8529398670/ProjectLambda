@@ -154,8 +154,12 @@ const ApiKeys = {
 			return field;
 		};
 		const [ field , address ] = [ shown( key ) , shown( location.origin ) ];
+		// What the library for scripts and the command take.
+		const [ fingerprint , file ] = [ Crypt.fingerprint( Transport.hostKey() ) , shown( "" ) ];
+		file.value = JSON.stringify( { address: location.origin , fingerprint , key } );
+		const copyFile = Build.button( Text.get( "api_keys.copy_file" ) , () => Screen.copy( copyFile , file.value , file ) );
 		const copy = Build.button( Text.get( "account.copy" ) , () => Screen.copy( copy , key , field ) , "btn-primary" );
-		return Build.card( "" , Build.line( Text.get( "api_keys.once" ) , "mb-3" ) , !isGranted && Build.line( Text.get( "api_keys.not_granted" ) , "alert alert-warning" ) , Build.field( Text.get( "api_keys.key" ) , field , this.ending( { ends_at } ) ) , Build.field( Text.get( "api_keys.address" ) , address , Text.get( "api_keys.address_help" ) ) , Build.buttons( copy ) );
+		return Build.card( "" , Build.line( Text.get( "api_keys.once" ) , "mb-3" ) , !isGranted && Build.line( Text.get( "api_keys.not_granted" ) , "alert alert-warning" ) , Build.field( Text.get( "api_keys.key" ) , field , this.ending( { ends_at } ) ) , Build.field( Text.get( "api_keys.address" ) , address , Text.get( "api_keys.address_help" ) ) , Build.field( Text.get( "api_keys.file" ) , file , Text.get( "api_keys.file_help" ) ) , Build.buttons( copy , copyFile ) );
 	},
 
 	// serviceForm makes an account for a script, which nobody can sign in to.

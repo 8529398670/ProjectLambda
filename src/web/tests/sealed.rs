@@ -40,7 +40,9 @@ fn what_opens_a_connection() {
 	};
 	let mut good = vec![ 1; 1 + 1216 + 1120 ];
 	good[ 1..=1216 ].copy_from_slice( &key.body );
-	assert_eq!( connect( &[ bytes ] , &good ) , "wrong_origin" );
+	// A script sends no origin, and what it sent is looked at like that of a browser.
+	assert_eq!( send( &host , "POST" , "/_host/connect" , &[ bytes ] , &good ).status , 200 );
+	assert_eq!( connect( &[ bytes ] , &good[ 1.. ] ) , "bad_request" );
 	assert_eq!( connect( &[ bytes , ( "Origin" , "https://example.com" ) ] , &good ) , "wrong_origin" );
 	assert_eq!( connect( FROM_HOME , &good ) , "bad_request" );
 	for bad in [ &good[ 1.. ] , &good[ ..good.len() - 1 ] , &[ 1 ] , &[ &[ 2 ] , &good[ 1.. ] ].concat() ] {

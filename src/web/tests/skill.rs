@@ -164,7 +164,7 @@ fn every_key_is_explained() {
 fn the_example_can_be_released() {
 	let example = skill().join( "example" );
 	let mut out = Vec::new();
-	crate::check::run( &example , false , &mut out ).unwrap();
+	crate::check::run( &example , false , None , &mut out ).unwrap();
 	let said = String::from_utf8( out ).unwrap();
 	assert!( said.contains( "with 0 warnings" ) , "{said}" );
 }

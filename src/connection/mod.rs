@@ -19,7 +19,7 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 
 use crate::encryption::{
 	BOX_PUBLIC_SIZE , BoxKey , BoxPublicKey , CARRIER_SIZE , ConnectionKeys , Statement , Uuid , Way ,
-	open_message , seal_event , seal_message ,
+	open_beside , open_message , seal_beside , seal_event , seal_message ,
 };
 use crate::json::Json;
 use crate::log;
@@ -28,7 +28,7 @@ use crate::wire::{
 	Beside , Came , Cookie , Dispatcher , Envelope , Failure , Follows , Input , Sent , SignedIn , Site ,
 	not_read ,
 };
-use memory::{ Memory , State };
+use memory::{ Memory , State , Whose };
 
 /// The first byte of what opens a connection, which names this way of doing it.
 const FORM: u8 = 1;
@@ -73,6 +73,15 @@ pub struct Outside {
 	pub part: Option<Part> ,
 	pub seat: Seat ,
 	pub can_follow: bool ,
+}
+
+/// Who a message is from, before anybody opened it.
+#[ derive( Clone , Copy , Debug , PartialEq , Eq ) ]
+pub enum By {
+	Visitor ,
+	Person( SignedIn ) ,
+	/// Somebody with an API key.
+	Script ,
 }
 
 /// The answer to a sealed message.
@@ -153,27 +162,26 @@ impl Connections {
 	}
 
 	/// How big the request in a message can be, and from which share its memory comes. That is
-	/// decided before the message is read, and `start` is how it begins. Who it is is there if
-	/// the share is that of someone known. There is no answer for a connection that ended.
+	/// decided before the message is read, and `start` is how it begins. There is no answer for a
+	/// connection that ended.
 	#[ must_use ]
-	pub fn size_for(
-		&self ,
-		start: &[ u8 ] ,
-		cookie: &str ,
-		site: &Site ,
-	) -> Option<( u64 , Share , Option<SignedIn> )> {
+	pub fn size_for( &self , start: &[ u8 ] , cookie: &str , site: &Site ) -> Option<( u64 , Share , By )> {
 		let id = Uuid::from_slice( start.get( ..16 )? ).ok()?;
 		let session = match self.memory.find( id , Instant::now() )?.1 {
-			// Whoever kept a connection of a device that was removed gets no more than strangers.
-			State::Open( session ) => {
-				self.signed_in_by( cookie , site ).filter( |found| Some( found.session ) == session )
+			State::Open( Whose::Script ) => {
+				return Some( ( self.call_size , Share::Known , By::Script ) );
 			}
+			// Whoever kept a connection of a device that was removed gets no more than strangers.
+			State::Open( whose ) => self
+				.signed_in_by( cookie , site )
+				.filter( |found| Whose::Session( found.session ) == whose ) ,
 			// It can bring a request along, of whoever has this cookie.
 			State::New => self.signed_in_by( cookie , site ) ,
 			State::Opening | State::Closed => return None ,
 		};
 		let is_known = session.is_some();
-		Some( ( self.size_of( is_known ) , share_of( is_known ) , session ) )
+		let by = session.map_or( By::Visitor , By::Person );
+		Some( ( self.size_of( is_known ) , share_of( is_known ) , by ) )
 	}
 
 	fn signed_in_by( &self , cookie: &str , site: &Site ) -> Option<SignedIn> {
@@ -190,7 +198,7 @@ impl Connections {
 		self.try_answer( message , outside ).unwrap_or( Answer::Ended )
 	}
 
-	fn try_answer( &self , message: &[ u8 ] , outside: Outside ) -> Option<Answer> {
+	fn try_answer( &self , message: &[ u8 ] , mut outside: Outside ) -> Option<Answer> {
 		let ( place , sealed ) = message.split_at_checked( PLACE_SIZE )?;
 		let ( id , number ) = place.split_at( 16 );
 		let id = Uuid::from_slice( id ).ok()?;
@@ -198,12 +206,12 @@ impl Connections {
 		let ( keys , state ) = self.memory.find( id , Instant::now() )?;
 		let request = open_message( &keys.to_host , Way::ToHost , id , number , sealed ).ok()?;
 
-		let was_session = match state {
-			State::Open( session ) => session ,
-			_ => None ,
+		let whose = match state {
+			State::Open( whose ) => whose ,
+			_ => Whose::Nobody ,
 		};
 		let mut broken = None;
-		if let Some( session ) = was_session {
+		if let Whose::Session( session ) = whose {
 			// With any other cookie, or none, the message is left as if it never came.
 			match self.dispatcher.callers().by_cookie( &outside.cookie , &outside.site ) {
 				Ok( found ) if found.is_some_and( |found| found.session == session ) => {}
@@ -222,7 +230,7 @@ impl Connections {
 		// another.
 		let size = request.len() as u64;
 		// The request that comes along with an opening is looked at there.
-		let most = self.size_of( was_session.is_some() || state == State::New );
+		let most = self.size_of( whose != Whose::Nobody || state == State::New );
 		let refused = broken
 			.or_else( || outside.wait.map( Failure::too_many_requests ) )
 			.or_else( || ( size > most ).then( || Failure::too_big( most , size ) ) );
@@ -232,14 +240,37 @@ impl Connections {
 			None if state == State::New => {
 				self.open( id , &keys , &request , Outside { can_follow: false , ..outside } )
 			}
-			None => self.pass_on( request , was_session , &keys , outside ) ,
+			None => {
+				let beside = outside.beside.take();
+				let beside = match ( whose , beside ) {
+					// Nobody but this connection sealed what a script sends along.
+					( Whose::Script , Some( sealed ) ) if !sealed.is_empty() => {
+						open_beside( &keys.to_host , id , number , &sealed ).ok().map( Some )
+					}
+					( _ , beside ) => Some( beside ) ,
+				};
+				match beside {
+					Some( beside ) => {
+						self.pass_on( request , whose , &keys , Outside { beside , ..outside } )
+					}
+					None => {
+						let message = "What came with this request was changed on the way.";
+						Envelope::failed( Uuid::random() , Failure::bad_request( message ) )
+					}
+				}
+			}
 		};
 		let body = envelope.write();
 		let held = envelope.held;
 		let body = seal_message( &keys.to_shell , Way::ToShell , id , number , body.as_bytes() );
 		let ( mut piece , mut events ) = ( None , None );
 		match envelope.beside {
-			Some( Beside::Piece( given ) ) => piece = Some( Box::new( given ) ) ,
+			Some( Beside::Piece( mut given ) ) => {
+				if whose == Whose::Script {
+					given.bytes = seal_beside( &keys.to_shell , id , number , &given.bytes );
+				}
+				piece = Some( Box::new( given ) );
+			}
 			Some( Beside::Follow( follower ) ) => {
 				events =
 					Some( Events { follower , keys , connection: id , message: number , last: 0 } );
@@ -253,14 +284,16 @@ impl Connections {
 	fn pass_on(
 		&self ,
 		body: Vec<u8> ,
-		session: Option<Uuid> ,
+		whose: Whose ,
 		keys: &ConnectionKeys ,
 		outside: Outside ,
 	) -> Envelope {
+		let session = if let Whose::Session( session ) = whose { Some( session ) } else { None };
+		let came = if whose == Whose::Script { Came::Script } else { Came::Sealed( session ) };
 		self.dispatcher.answer( Sent {
 			body ,
 			beside: outside.beside ,
-			came: Came::Sealed( session ) ,
+			came ,
 			handshake: Some( keys.hash ) ,
 			site: outside.site ,
 			bearer: None ,
@@ -287,9 +320,15 @@ impl Connections {
 		let outcome = read_opening( request , Held::within( share , outside.part.clone() ) ).and_then(
 			|opening| {
 				request_id = opening.request_id.unwrap_or( request_id );
-				let session = self.session_of( opening.signature.as_deref() , keys , &outside )?;
-				let is_removed = session.is_none()
-					&& self.is_removed( opening.signature.as_deref() , keys , &outside );
+				let whose = match &opening.key {
+					Some( key ) => self.script_of( key , &outside )? ,
+					None => self
+						.session_of( opening.signature.as_deref() , keys , &outside )?
+						.map_or( Whose::Nobody , Whose::Session ) ,
+				};
+				let is_known = whose != Whose::Nobody;
+				let is_removed =
+					!is_known && self.is_removed( opening.signature.as_deref() , keys , &outside );
 				let others = opening.old.iter().filter( |old| old.connection != id );
 				let taken = others.map( |old| {
 					let taken = self.memory.close( old.connection , &old.numbers );
@@ -300,17 +339,17 @@ impl Connections {
 				});
 				let taken = Json::List( taken.collect() );
 				let remembers = self.memory.remembers( Instant::now() ).as_millis();
-				self.memory.open( id , session );
+				self.memory.open( id , whose );
 				// A browser signs in at the host's own address, and at that of an app nothing
 				// else says where that is.
 				let main = outside.site.app.map( |_| self.main.clone() );
-				let most = self.size_of( session.is_some() );
+				let most = self.size_of( is_known );
 				let first = opening.request.map( |request| {
 					let size = request.len() as u64;
 					let envelope = if size > most {
 						Envelope::failed( Uuid::random() , Failure::too_big( most , size ) )
 					} else {
-						self.pass_on( request.into_bytes() , session , keys , outside )
+						self.pass_on( request.into_bytes() , whose , keys , outside )
 					};
 					let written = Json::Text( envelope.write() );
 					( set_cookie , held , beside ) =
@@ -318,7 +357,7 @@ impl Connections {
 					written
 				});
 				let mut answer = vec![
-					( "signed_in" , session.is_some().into() ) ,
+					( "signed_in" , is_known.into() ) ,
 					( "call_size" , most.into() ) ,
 					( "remembers_ms" , u64::try_from( remembers ).unwrap_or( u64::MAX ).into() ) ,
 					( "old" , taken ) ,
@@ -337,6 +376,16 @@ impl Connections {
 		let took = started.elapsed().as_secs_f64() * 1000.0;
 		log!( "[call] {request_id} {OPEN} {} {code} {took:.1}ms" , envelope.status() );
 		envelope
+	}
+
+	/// Whether a key that somebody showed is a good API key. A wrong one is a try, as with a
+	/// link.
+	fn script_of( &self , key: &str , outside: &Outside ) -> Result<Whose , Failure> {
+		if self.dispatcher.is_api_key( key ) {
+			return Ok( Whose::Script );
+		}
+		let wait = outside.take_try.as_ref().and_then( |take_try| take_try() );
+		Err( wait.map_or_else( Failure::key_ended , Failure::too_many_requests ) )
 	}
 
 	/// Finds the session that a connection belongs to. Without a signature it is
@@ -393,6 +442,8 @@ struct Opening {
 	request_id: Option<Uuid> ,
 	/// Over the hash of the connection, by the device that is signed in.
 	signature: Option<String> ,
+	/// The API key of a script, in place of a signature.
+	key: Option<String> ,
 	/// The connections it had before, with the messages that got no answer.
 	old: Vec<Old> ,
 	/// Its first request, exactly as it would be sent by itself.
@@ -435,6 +486,7 @@ fn read_opening( request: &[ u8 ] , held: Held ) -> Result<Opening , Failure> {
 	Ok( Opening {
 		request_id: fields.optional_text( "request_id" )?.map( read_id ).transpose()? ,
 		signature: input.optional_text( "signature" )?.map( str::to_owned ) ,
+		key: input.optional_text( "key" )?.map( str::to_owned ) ,
 		old ,
 		request: input.optional_text( "request" )?.map( str::to_owned ) ,
 	})

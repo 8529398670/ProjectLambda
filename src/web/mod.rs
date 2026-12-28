@@ -42,7 +42,7 @@ use tokio::time::{ sleep , timeout };
 
 #[ cfg( feature = "portal" ) ]
 pub( crate ) use files::decode;
-pub use files::{ Files , OWN_FILES , own_texts };
+pub use files::{ Files , OWN_FILES , own_texts , script_library };
 pub use health::check_health;
 pub use lambdas::{ ForLambdas , serve_lambdas };
 #[ cfg( feature = "portal" ) ]
@@ -263,13 +263,11 @@ impl Server {
 	}
 
 	/// Waits for a thread for a request. It is free again when these go.
-	async fn turn_of( &self , one: Option<One> ) -> Vec<OwnedSemaphorePermit> {
+	async fn turn_of( &self , one: Option<One> , is_visitor: bool ) -> Vec<OwnedSemaphorePermit> {
 		let mut held = Vec::new();
 		// Its own first, or those that wait for it would hold what others need.
-		let ( own , all ) = match one {
-			Some( one ) => ( one.turns , &self.turns ) ,
-			None => ( Vec::new() , &self.visitor_turns ) ,
-		};
+		let own = one.map( |one| one.turns ).unwrap_or_default();
+		let all = if is_visitor { &self.visitor_turns } else { &self.turns };
 		for turns in own.into_iter().chain( [ Arc::clone( all ) ] ) {
 			held.push( turns.acquire_owned().await.expect( "it is never closed" ) );
 		}

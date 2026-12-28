@@ -3,8 +3,6 @@
 const Granting = {
 	// How often this goes on after it signed as many docs as one answer names.
 	TRIES: 50,
-	// Whether browsers sign anything for keys. The version before one that does has to read it.
-	SIGNS: false,
 	// How many sealed keys go along with one request.
 	AT_ONCE: 200,
 
@@ -104,7 +102,6 @@ const Granting = {
 	},
 
 	async grantOn( page , key , opens , isAll ) {
-		if ( !this.SIGNS ) return;
 		const account = page.me.id;
 		const context = await this.open( page );
 		if ( !context ) throw Keys.closed();

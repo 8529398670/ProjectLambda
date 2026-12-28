@@ -32,6 +32,7 @@ pub( super ) const LABEL_DOC_KEY: &str = "doc.key";
 pub( super ) const LABEL_ACCOUNT_DOC_KEY: &str = "doc.key.account";
 pub( super ) const LABEL_JOB_RESULT: &str = "job.result";
 pub( super ) const LABEL_EVENT: &str = "wire.event";
+pub( super ) const LABEL_BESIDE: &str = "wire.beside";
 const LABEL_LIST_DOC_KEY: &str = "doc.key.list";
 pub( super ) const LABEL_ESCROW: &str = "escrow.keys";
 pub( super ) const LABEL_KEY_SUBKEYS: &str = "key.subkeys";
@@ -335,6 +336,24 @@ pub fn seal_event(
 	event: &[ u8 ] ,
 ) -> Vec<u8> {
 	seal( &key.0 , random() , LABEL_EVENT , &event_fields( connection , message , number ) , event )
+}
+
+/// Seals the bytes that go beside one message. Which way they go is in the key.
+#[ must_use ]
+pub fn seal_beside( key: &MessageKey , connection: Uuid , number: u64 , bytes: &[ u8 ] ) -> Vec<u8> {
+	seal( &key.0 , random() , LABEL_BESIDE , &message_fields( connection , number ) , bytes )
+}
+
+/// # Errors
+///
+/// If they were not sealed with this key for this place.
+pub fn open_beside(
+	key: &MessageKey ,
+	connection: Uuid ,
+	number: u64 ,
+	sealed: &[ u8 ] ,
+) -> Result<Vec<u8> , CannotOpen> {
+	open( &key.0 , LABEL_BESIDE , &message_fields( connection , number ) , sealed )
 }
 
 pub( super ) fn event_fields( connection: Uuid , message: u64 , number: u64 ) -> Vec<u8> {

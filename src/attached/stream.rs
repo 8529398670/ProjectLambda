@@ -97,6 +97,16 @@ impl FileWriter {
 		self.record.piece
 	}
 
+	/// How many pieces of it are there.
+	pub( super ) fn arrived( &self ) -> u64 {
+		self.record.size / self.record.piece + u64::from( !self.is_whole() )
+	}
+
+	/// Whether all that is there is whole pieces. After one that is shorter there is no other.
+	pub( super ) fn is_whole( &self ) -> bool {
+		self.buffer.is_empty()
+	}
+
 	/// Takes the next bytes.
 	///
 	/// # Errors

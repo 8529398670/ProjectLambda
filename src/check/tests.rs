@@ -9,7 +9,7 @@ use super::*;
 
 /// The pages and lambdas that an import would refuse.
 pub fn refused( folder: &Path ) -> BTreeSet<String> {
-	let errors = check( folder ).unwrap().findings.into_iter().filter( |one| one.is_error );
+	let errors = check( folder , None ).unwrap().findings.into_iter().filter( |one| one.is_error );
 	// The first two parts of the path are the folder of the page or the lambda.
 	errors.map( |one| one.file.split( '/' ).take( 2 ).collect::<Vec<_>>().join( "/" ) ).collect()
 }
@@ -79,7 +79,7 @@ impl Repo {
 	/// The result of the command, with what it wrote.
 	fn check( &self ) -> ( bool , String ) {
 		let mut out = Vec::new();
-		let is_good = run( self.0.path() , false , &mut out ).is_ok();
+		let is_good = run( self.0.path() , false , None , &mut out ).is_ok();
 		( is_good , String::from_utf8( out ).unwrap() )
 	}
 }
@@ -519,8 +519,8 @@ fn a_pin() {
 fn no_repo_at_all() {
 	let folder = TempDir::new().unwrap();
 	let mut out = Vec::new();
-	assert!( run( &folder.path().join( "none" ) , false , &mut out ).is_err() );
-	assert!( run( folder.path() , false , &mut out ).is_err() );
+	assert!( run( &folder.path().join( "none" ) , false , None , &mut out ).is_err() );
+	assert!( run( folder.path() , false , None , &mut out ).is_err() );
 	let said = String::from_utf8( out ).unwrap();
 	assert!(
 		said.contains( ".: error: it has no pages" )

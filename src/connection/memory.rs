@@ -11,6 +11,16 @@ const LASTS: Duration = Duration::from_secs( 60 * 60 );
 /// How many there can be.
 const MOST: usize = 10_000;
 
+/// Who said that a connection is theirs, when it was opened.
+#[ derive( Clone , Copy , Debug , PartialEq , Eq ) ]
+pub( super ) enum Whose {
+	Nobody ,
+	/// The device of this session signed.
+	Session( Uuid ) ,
+	/// Somebody showed a good API key. Each of their requests shows one again.
+	Script ,
+}
+
 /// How far a connection has come.
 #[ derive( Clone , Copy , Debug , PartialEq , Eq ) ]
 pub( super ) enum State {
@@ -18,8 +28,7 @@ pub( super ) enum State {
 	New ,
 	/// Its first message is being answered, or was refused.
 	Opening ,
-	/// With the session whose device signed, if one did.
-	Open( Option<Uuid> ) ,
+	Open( Whose ) ,
 	/// The shell went on with another one. It is kept only to say again which of its
 	/// messages the host took.
 	Closed ,
@@ -34,7 +43,7 @@ struct Connection {
 
 impl Connection {
 	fn is_signed_in( &self ) -> bool {
-		matches!( self.state , State::Open( Some( _ ) ) )
+		matches!( self.state , State::Open( Whose::Session( _ ) | Whose::Script ) )
 	}
 }
 
@@ -83,11 +92,11 @@ impl Memory {
 		true
 	}
 
-	pub fn open( &self , id: Uuid , session: Option<Uuid> ) {
+	pub fn open( &self , id: Uuid , whose: Whose ) {
 		if let Some( found ) = self.lock().connections.get_mut( &id )
 			&& found.state == State::Opening
 		{
-			found.state = State::Open( session );
+			found.state = State::Open( whose );
 		}
 	}
 

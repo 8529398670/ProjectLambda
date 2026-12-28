@@ -1,15 +1,10 @@
 // Keys for scripts that open end-to-end docs: what a browser signs and seals for them, what it takes
 // from them, and how it ends.
-import { readFileSync } from "node:fs";
 import { expect , test } from "./fixtures.js";
 import { answering , listed , make , openApp , read , run , share , together } from "./share.js";
 
 // Its people and keys are not those of the other files.
 test.use( { isAlone: "granting" } );
-
-// Until browsers sign for keys, there is nothing of this to see.
-const signs = readFileSync( new URL( "../../shell/js/granting.js" , import.meta.url ) , "utf8" ).includes( "SIGNS: true" );
-test.skip( !signs , "browsers do not sign for keys yet" );
 
 // ask is a script: it has the address and the key, and no cookie.
 async function ask( host , key , verb , input = {} ) {

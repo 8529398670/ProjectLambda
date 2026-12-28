@@ -95,7 +95,7 @@ output:
 - **The host looks at each input first.** One that does not fit is refused with `bad_input`, whoever calls, and the lambda does not start. The field of the error is the place, such as `input.title`.
 - **What it gives** is held against `output` only in the check before a release, so give a `health` sample that shows a usual answer.
 - **They are a part of JSON Schema**: `type`, `properties`, `required`, `additionalProperties`, `items`, `enum`, `const`, `anyOf`, `$ref` into `$defs`, `pattern`, and the limits of lengths, numbers and counts. `host check` names anything else. A pattern has no look-around.
-- The verb `lambdas.describe` gives all of it to a script with a key.
+- The verb `lambdas.describe` gives all of it to a [script with a key](scripts.md).
 
 ## Undo
 

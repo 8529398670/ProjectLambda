@@ -37,6 +37,7 @@ const Crypt = {
 		"channel.message": [ "uuid" , "uuid" , "number" ],
 		"wire.to-host": [ "uuid" , "number" ],
 		"wire.to-shell": [ "uuid" , "number" ],
+		"wire.beside": [ "uuid" , "number" ],
 		"wire.event": [ "uuid" , "number" , "number" ],
 		"job.result": [ "uuid" , "uuid" , "number" ],
 		"escrow.keys": [ "uuid" , "uuid" , "number" ],

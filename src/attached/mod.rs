@@ -6,6 +6,7 @@ mod record;
 mod stream;
 mod trash;
 mod undo;
+mod writers;
 
 use std::collections::{ BTreeMap , BTreeSet , HashSet };
 use std::fs::{ self , File , OpenOptions };
@@ -33,6 +34,7 @@ use self::stream::read_sealed;
 pub use self::stream::{ FileReader , FileWriter };
 use self::undo::note_change;
 pub( crate ) use self::undo::{ doc_of , is_other , take_back };
+use self::writers::Writers;
 use crate::actions::{ FileChange , Origin };
 use crate::disk::{ Space , Stage };
 use crate::docs::{ FilesKeys , Holder , moment_of , read_bytes };
@@ -82,6 +84,8 @@ pub struct Attached {
 	/// sealed anew, and the two must not get mixed up.
 	writing: Mutex<HashSet<( Uuid , u64 )>> ,
 	written: Condvar ,
+	/// The files that scripts send in pieces.
+	writers: Writers ,
 	/// Its thread ends when this goes.
 	_going: SyncSender<()> ,
 }
@@ -105,6 +109,7 @@ impl Attached {
 			people ,
 			writing: Mutex::default() ,
 			written: Condvar::new() ,
+			writers: Writers::default() ,
 			_going: going ,
 		});
 		let weak = Arc::downgrade( &attached );
@@ -258,6 +263,7 @@ impl Attached {
 			return Err( Failure::not_supported( message ).into() );
 		}
 		let from = self.from( call )?;
+		let in_pieces = call.caller.kind() == Kind::Key && input.flag( "in_pieces" )?;
 		let key = FileKey::random();
 		let id = key.id();
 		let copy_of = read_copy( input )?;
@@ -281,8 +287,12 @@ impl Attached {
 			add( tx , id , &record )?;
 			Ok( ( record , file , self.room_of( tx , from.reach , id )? ) )
 		};
-		let ( ( record , file , room ) , answer ) =
-			self.change( call , &from , work , |_| Json::object( [ ( "id" , id.into() ) ] ) )?;
+		let ( ( record , file , room ) , answer ) = self.change( call , &from , work , |( record , .. )| {
+			let mut answer = vec![ ( "id" , id.into() ) ];
+			// A script asks for it, and so does its repeat.
+			answer.extend( in_pieces.then( || ( "piece" , record.piece.into() ) ) );
+			Json::object( answer )
+		})?;
 		let writer = FileWriter {
 			attached: Arc::clone( self ) ,
 			instance: Arc::clone( &from.instance ) ,
@@ -297,6 +307,10 @@ impl Attached {
 			buffer: Vec::new() ,
 			is_done: false ,
 		};
+		if in_pieces {
+			self.writers.add( id , writer )?;
+			return Ok( answer );
+		}
 		call.gives_beside = Some( Beside::Writer( Box::new( writer ) ) );
 		Ok( answer )
 	}
@@ -394,6 +408,10 @@ impl Attached {
 		let from = self.from( call )?;
 		let id = read_id( input , "file" )?;
 		let number = input.optional_number( "piece" )?.ok_or_else( || missing( "piece" ) )?;
+		if from.is_lambda {
+			let next = self.writers.push( id , from.reach , number , &bytes )?;
+			return Ok( Json::object( [ ( "arrived" , next.into() ) ] ) );
+		}
 		if hash_piece( &bytes ) != input.text( "hash" )? {
 			return Err( Failure::bad_file( "The piece did not arrive as it was sent." ).into() );
 		}
@@ -446,6 +464,13 @@ impl Attached {
 	/// Makes a file count, once every piece is there.
 	fn finish( self: &Arc<Self> , call: &mut Call , input: &Input ) -> Result<Json> {
 		let ( from , id ) = ( self.from( call )? , read_id( input , "file" )? );
+		if from.is_lambda {
+			if let Some( writer ) = self.writers.take( id , from.reach ) {
+				return writer.finish();
+			}
+			// The answer can have been lost.
+			return self.details( call , input );
+		}
 		let work = |tx: &WriteTx| {
 			// The answer can have been lost.
 			if find( tx , id )?.is_some_and( |record| record.is_done ) {
@@ -511,6 +536,11 @@ impl Attached {
 	}
 
 	fn cancel( self: &Arc<Self> , call: &mut Call , input: &Input ) -> Result<Json> {
+		let ( from , id ) = ( self.from( call )? , read_id( input , "file" )? );
+		if from.is_lambda {
+			drop( self.writers.take( id , from.reach ) );
+			return Ok( Json::object( [ ( "id" , id.into() ) ] ) );
+		}
 		self.remove( call , input , false )
 	}
 
@@ -587,7 +617,21 @@ impl Attached {
 			Ok( ( key_of( &files , id , &record )? , answer ) )
 		})?;
 		let file = self.open( &from.instance , id )?;
+		let ( pieces , piece ) = ( record.pieces() , record.piece );
 		let reader = FileReader { file , key , id , record , ending: from.reach.ending.clone() };
+		if let Some( number ) = input.optional_number( "piece" )? {
+			let mut held = Held::of( Share::Answers );
+			// Open, and sealed again on its way.
+			if !held.grow( usize::try_from( 2 * piece.min( reader.size() ) )? + BODY_GROWS ) {
+				return Err( Failure::no_room().into() );
+			}
+			// One without anything in it has no pieces.
+			let bytes = if number < pieces { reader.read( number )? } else { Vec::new() };
+			call.gives_beside = Some( Beside::Piece( HeldBytes { bytes , held: Some( held ) } ) );
+			let Json::Object( mut answer ) = answer else { return Ok( answer ) };
+			answer.insert( "pieces".to_owned() , pieces.into() );
+			return Ok( Json::Object( answer ) );
+		}
 		call.gives_beside = Some( Beside::Reader( Box::new( reader ) ) );
 		Ok( answer )
 	}
@@ -776,6 +820,7 @@ pub( crate ) fn size_of_files( tx: &Tx , account: Uuid ) -> Result<u64> {
 fn sweep_often( attached: &Weak<Attached> , gone: &Receiver<()> ) {
 	loop {
 		if let Some( attached ) = attached.upgrade() {
+			attached.writers.sweep();
 			for instance in attached.people.instances() {
 				if let Err( error ) = attached.sweep( &instance ) {
 					log!( "[error] old uploads: {error:#}" );

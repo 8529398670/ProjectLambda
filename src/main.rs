@@ -1,12 +1,13 @@
 //! ProjectLambda's host. This file only reads the command and puts the parts
 //! together. Everything of substance is in the library.
 
+use std::collections::BTreeSet;
 use std::env;
 use std::fs;
 use std::io::{ self , Write };
 use std::net::Ipv4Addr;
 use std::path::Path;
-use std::process::{ ExitCode , exit };
+use std::process::{ Command as Program , ExitCode , exit };
 use std::sync::Arc;
 use std::thread::sleep;
 use std::time::Duration;
@@ -28,6 +29,7 @@ use projectlambda::disk::Space;
 use projectlambda::docs::{ self , Docs };
 use projectlambda::encryption::HostKeys;
 use projectlambda::export::{ Moving , Wanted };
+use projectlambda::far::{ self , Far };
 use projectlambda::jobs::{ self , Jobs };
 use projectlambda::json::Json;
 use projectlambda::keeping::Keeping;
@@ -49,7 +51,8 @@ use projectlambda::sandboxes::Sandboxes;
 use projectlambda::store::Database;
 use projectlambda::update::{ Door , Update };
 use projectlambda::web::{
-	Files , ForLambdas , OWN_FILES , Server , THREADS , check_health , own_texts , serve_lambdas ,
+	Files , ForLambdas , OWN_FILES , Server , THREADS , check_health , own_texts , script_library ,
+	serve_lambdas ,
 };
 use projectlambda::wire::{ Callers as _ , Dispatcher , Failure , Limits , Registry };
 use projectlambda::{ COMMIT , check , config , control , log , reseal };
@@ -112,6 +115,15 @@ fn run( arguments: &[ &str ] ) -> Result<()> {
 		[ "build" , lambda , "--fresh" ] => build( lambda , true , out ) ,
 		[ "releases" ] => releases( false , out ) ,
 		[ "releases" , "--wait" ] => releases( true , out ) ,
+		[ "releases" , "--wait" , "--with" , file ] => wait_far( file , None , out ) ,
+		[ "releases" , "--wait" , commit , "--with" , file ] => wait_far( file , Some( commit ) , out ) ,
+		[ "call" , verb , "--with" , file ] => {
+			far::call( &Far::read( Path::new( file ) )? , verb , None , out )
+		}
+		[ "call" , verb , "--with" , file , "--account" , account ] => {
+			far::call( &Far::read( Path::new( file ) )? , verb , Some( account ) , out )
+		}
+		[ "script-library" ] => Ok( out.write_all( script_library()?.as_bytes() )? ) ,
 		[ "add-repo" , name , address ] => add_repo( name , address , false , out ) ,
 		[ "add-repo" , name , address , "--token" ] => add_repo( name , address , true , out ) ,
 		[ "go-back" , name ] => go_back( name , None , out ) ,
@@ -135,14 +147,11 @@ fn run( arguments: &[ &str ] ) -> Result<()> {
 		[ "test-backup" , folder , "--took" , seconds ] => {
 			test_backup( folder , seconds.parse().context( "the seconds" )? , out )
 		}
-		[ "check" ] => check::run( Path::new( "." ) , false , out ) ,
-		[ "check" , "--run" ] => check::run( Path::new( "." ) , true , out ) ,
-		[ "check" , folder , "--run" ] | [ "check" , "--run" , folder ] => {
-			check::run( Path::new( folder ) , true , out )
+		[ "check" , rest @ .. , "--with" , file ] => {
+			let names = Far::read( Path::new( file ) )?.lambdas()?;
+			check_repo( rest , Some( &names ) , out )
 		}
-		[ "check" , folder ] if !folder.starts_with( '-' ) => {
-			check::run( Path::new( folder ) , false , out )
-		}
+		[ "check" , rest @ .. ] => check_repo( rest , None , out ) ,
 		[ "version" ] => Ok( writeln!( out , "{COMMIT}" )? ) ,
 		[ "help" | "-h" | "--help" ] => usage( out ) ,
 		// A mistyped command must not start the host by accident.
@@ -185,6 +194,15 @@ fn usage( out: &mut dyn Write ) -> Result<()> {
                                private one needs
   host releases [--wait]       show how far every page and lambda is; --wait looks for new commits
                                first, waits until all of it is done, and fails if any did
+  host releases --wait [commit] --with <file>
+                               do that for a host elsewhere and one commit, which is the newest one
+                               of this folder if none is given; <file> has an API key that reads
+                               releases
+  host call <verb> --with <file> [--account <id>]
+                               ask a host elsewhere with an API key; the input is JSON on stdin, and
+                               the result goes to stdout; <file> is the one that the screen for a new
+                               key gives, and only you may be able to read it
+  host script-library          print the library with which scripts in Node or a browser do the same
   host go-back <name> [commit] go back to the version before, or to that of a commit, and stay there
   host follow <name>           let one that went back take new commits again
   host save-keys               print new keys that open backups, for the owner to save; the code at
@@ -227,9 +245,12 @@ fn usage( out: &mut dyn Write ) -> Result<()> {
                                put the newest backup back for a moment, look at all of it, and print
                                the signed report; the keys come from stdin, and the seconds are what
                                getting the backup took
-  host check [folder] [--run]  say what is wrong with a repo of pages and lambdas before it is pushed;
+  host check [folder] [--run] [--with <file>]
+                               say what is wrong with a repo of pages and lambdas before it is pushed;
                                --run also calls the lambdas that changed since the last push with
-                               their samples, on this machine and without a sandbox
+                               their samples, on this machine and without a sandbox; --with asks a
+                               host elsewhere whether it has the lambdas of other repos, with an API
+                               key that reads releases
 {}  host version                 print the commit it was built from
 " ,
 		config::USAGE
@@ -659,6 +680,36 @@ fn releases( waits: bool , out: &mut dyn Write ) -> Result<()> {
 	let folder = config::load()?.0.control_dir;
 	let status = if waits { wait_for_releases( &folder )? } else { control::releases( &folder , 0 )? };
 	show( &status.repos , out )
+}
+
+/// Checks a repo. `names` are the lambdas that a host elsewhere has.
+fn check_repo(
+	arguments: &[ &str ] ,
+	names: Option<&BTreeSet<String>> ,
+	out: &mut dyn Write ,
+) -> Result<()> {
+	let ( folder , runs ) = match arguments {
+		[] => ( "." , false ) ,
+		[ "--run" ] => ( "." , true ) ,
+		[ folder , "--run" ] | [ "--run" , folder ] => ( *folder , true ) ,
+		[ folder ] if !folder.starts_with( '-' ) => ( *folder , false ) ,
+		_ => bail!( "check takes a folder, --run and --with <file>" ) ,
+	};
+	check::run( Path::new( folder ) , runs , names , out )
+}
+
+/// Waits for a commit on a host elsewhere, or for the newest one of this folder.
+fn wait_far( file: &str , commit: Option<&str> , out: &mut dyn Write ) -> Result<()> {
+	let far = Far::read( Path::new( file ) )?;
+	let commit = match commit {
+		Some( commit ) => commit.to_owned() ,
+		None => {
+			let said = Program::new( "git" ).args( [ "rev-parse" , "HEAD" ] ).output()?;
+			ensure!( said.status.success() , "this folder is not in a Git repo, so name a commit" );
+			String::from_utf8( said.stdout )?.trim().to_owned()
+		}
+	};
+	far::wait_for( &far , &commit , out )
 }
 
 fn wait_for_releases( folder: &Path ) -> Result<Status> {
