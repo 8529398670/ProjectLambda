@@ -119,6 +119,8 @@ The detailed plan is in [steps/5.md](steps/5.md).
 
 ### 6. Claude, and work while nobody is there
 
+The detailed plan is in [steps/6.md](steps/6.md).
+
 - **Host**: [Claude connectors](21-outside-services.md#claude-connectors) and [the one for everything](21-outside-services.md#one-connector-for-everything), [API keys](05-contract.md#api-keys-and-scripts), [clients outside the host](05-contract.md#clients-outside-the-host), lambdas that may reach [any public site](18-sandbox.md#any-public-site), [schedules and triggers](17-calls-and-jobs.md#schedules-and-triggers), [notifications](21-outside-services.md#notifications) with the [home screen icon](06-sign-in.md#on-the-home-screen) an iPhone needs for them, [incoming webhooks](21-outside-services.md#incoming-webhooks), [connected accounts](21-outside-services.md#connected-accounts) and [public sites](21-outside-services.md#public-sites).
 - **TodoBoard**: Claude reads and adds cards in the collections it was given, a reminder arrives on the day a card is due, a webhook adds a card to an end-to-end board, and a small browser extension adds the page being read as a card.
 - **VideoToSlides**: takes a video from any link, with a small lambda that only fetches, tells the person when it is done, exports to Google Slides, and publishes a set of slides as a public site.
@@ -271,3 +273,10 @@ Measured on the first machine on Dec 24, 2026:
 | Pieces 12 to 16 of step 5 | After the host stopped in the middle of a search for slides, the page could say for 2.5 minutes that the slides are being looked for | The page takes the place of its own search if it knows that it ended |
 | Pieces 12 to 16 of step 5 | In a real lecture that goes back and forth between the slides and a camera, VideoToSlides found 3 of 48 slides, because all of it counted as camera | What stands still between the shots is a slide, because a person never does. The movement of a camera no longer counts as that of a speaker in a corner, and the note for a restart is half as large |
 | Pieces 12 to 16 of step 5 | On the live host the second of two new people got a blank page. Each file of the shell counted toward the 600 requests a minute of an address, so everyone there was locked out after about six pages | Files have a limit of their own, 6,000 a minute |
+| Planning step 6 | The device lists and lists of members refuse a field that they do not know, so a key could not be put on them | A key, and a lambda with nobody there, has a signed text of its own ([The signed rights](steps/6.md#the-signed-rights)) |
+| Planning step 6 | Sealing the subkeys with the key’s secret would need that secret again for each new group or account key | They are sealed to a key pair that follows from the secret, with what step 5 made for the host ([What a key has](steps/6.md#what-a-key-has)) |
+| Planning step 6 | Every file belongs to a doc since step 3, but a lambda that may reach any site can see none | Its caller names one doc, into which it can only add ([Any public site](steps/6.md#any-public-site)) |
+| Planning step 6 | Claude would see the docs of an app without knowing what their fields mean | A page can have a `guide` ([Claude connectors](steps/6.md#claude-connectors)) |
+| Planning step 6 | MCP has a new version since July 2026, without sessions | The host speaks it and the two before, and keeps no session in any ([Claude connectors](steps/6.md#claude-connectors)) |
+| Planning step 6 | A chain that waits for the search for slides needs more memory than the part for nested calls | That part goes from 2 to 3 GB ([Settings](steps/6.md#settings)) |
+| Planning step 6 | The review of step 5 as a dishonest host is still open | The review of step 6 covers both ([Piece 16](steps/6.md#16-try-to-break-in-and-fix-the-plan)) |

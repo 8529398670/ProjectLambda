@@ -161,7 +161,7 @@ Each app has its own connector for Claude (MCP), at `/_host/mcp/<slug>`, such as
 
 - **Connecting**: the person makes a connector key on the app’s screen and gives it to Claude with the address. Claude [can send a fixed key](https://claude.com/docs/connectors/custom/remote-mcp) with every request, so no separate sign-in is needed. The key is for that one app and one instance, which the person picks when making it. Someone in two instances makes a key and a connector for each.
 - **Lambda tools**: one for each lambda in the app’s list, made from its `describe`.
-- **Doc tools**: the doc verbs except watch, for the collections the app’s pages use. An app that saves docs straight from its pages works in Claude with no extra code.
+- **Doc tools**: the doc verbs except watch, for the collections the app’s pages use. An app that saves docs straight from its pages works in Claude with no extra code. A page can have a [`guide`](24-config-reference.md#page), a short text that tells Claude what its collections hold.
 - **Rights**: a tool can do only what the person who connected it can do.
 - **End-to-end docs** open only in the collections ticked for the key, which follow the [overall pick](10-encryption.md#the-overall-pick), and only while a call runs. Cloudflare could see or change what passes at that moment (see [Keys that open end-to-end docs](10-encryption.md#keys-that-open-end-to-end-docs)).
 

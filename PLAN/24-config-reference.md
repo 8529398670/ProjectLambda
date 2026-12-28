@@ -49,6 +49,7 @@ allowed_hosts: [tiles.example.com]
 | `collections` | The collections it uses itself, each `read` or `write`. What its lambdas use is in their own files | None |
 | `shared` | The [shared folders](02-functions-and-repos.md#shared-code) it uses | None |
 | `allowed_hosts` | The other sites it may load images, media, fonts and styles from, and send requests to, written as for a [lambda](#lambda), but never `any` | None |
+| `guide` | A text file beside it, of at most 8 KB, that tells [Claude](21-outside-services.md#claude-connectors) what its collections hold and how to use them | None |
 | `browser` | The browser features it may ask the person for, such as `camera`, `microphone`, `location` (once), `follow_location`, `keep_awake` and `clipboard` | None |
 | `wasm` | Whether it may run WebAssembly | `false` |
 | `alias` | Another name in the same repo, such as `pages/new` | The folder path |
@@ -265,7 +266,7 @@ services:
 | Public endpoints | How many run at once with how much memory and CPU, how many wait and for how long, the longest a call takes, calls a minute from one visitor address, calls a day for one endpoint, and the largest request | 1, with 512 MB and 1 CPU; 20, for 10 seconds; 10 seconds; 30; 5,000; 64 KB |
 | Cloudflare’s limits | The longest wait for an answer, the size of each upload piece, and the time between heartbeats on a stream | 100 seconds, 8 MB, 20 seconds |
 | Sandboxes | The runner, and the most memory and CPU all sandboxes use together | Firecracker; 8 GB and 4 threads on the first machine |
-| Nested calls | The part of that memory kept for them, and how deep they can go | 2 GB, 5 deep |
+| Nested calls | The part of that memory kept for them, and how deep they can go | 2 GB, and 3 GB from step 6 on; 5 deep |
 | One sandbox | The memory and CPU a lambda gets if it does not ask | 256 MB, 1 CPU |
 | Keeping warm | How long a sandbox stays ready for a lambda with no history, the longest for one with a history, how long a used one waits for its user, and the most kept ready for one lambda | 10 minutes, 1 hour, 5 minutes, 5 |
 | Private addresses | The ones on the local network that lambdas, builds and outgoing webhooks may reach | None |
