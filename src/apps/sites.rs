@@ -62,6 +62,17 @@ impl Apps {
 		Ok( ( app , site ) )
 	}
 
+	/// The name of the app at an address, if it is one of an app, and the picture of the icon that
+	/// starts with a link there.
+	///
+	/// # Errors
+	///
+	/// Those of the disk.
+	pub fn icon_at( &self , site: &Site , start: &str ) -> Result<( Option<String> , Option<Vec<u8>> )> {
+		let name = site.app.and_then( |id| self.by_id( id ) ).map( |app| app.name.clone() );
+		Ok( ( name , self.people.icon_of( start , site )? ) )
+	}
+
 	/// Lets a browser that asks at an app's own address in there. The shell goes to the
 	/// address in the answer, and to no other.
 	pub( super ) fn new_pass( &self , call: &mut Call , input: &Input ) -> Result<Json> {
@@ -81,6 +92,10 @@ impl Apps {
 	pub( super ) fn new_app_link( &self , call: &mut Call , input: &Input ) -> Result<Json> {
 		let from = call.signed_in()?;
 		let ( _ , site ) = self.app_for( from.person , input.text( "address" )? )?;
+		// At the address of an app it is for that one only.
+		if call.site.of_app().is_some_and( |here| *here != site ) {
+			return Err( nowhere().into() );
+		}
 		let docs = if input.value( "app_keys" ).is_some() {
 			Some( ( read_id( input )? , read_sealed( input , "app_keys" , LONGEST_APP_KEYS )? ) )
 		} else {

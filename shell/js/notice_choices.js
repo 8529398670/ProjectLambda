@@ -32,7 +32,9 @@ const NoticeChoices = {
 		const isOn = PushHere.isOn && devices.some( ( { is_this } ) => is_this );
 		const inside = [];
 		if ( !can_push ) inside.push( Build.line( Text.get( Device.isShared ? "bell.shared" : "bell.off_here" ) ) );
-		else if ( !PushHere.isPossible ) inside.push( Build.line( Text.get( /iPhone|iPad/.test( navigator.userAgent ) ? "bell.on_iphone" : "bell.not_possible" ) ) );
+		else if ( !PushHere.isPossible && HomeScreen.isApple && !Device.isIcon() ) {
+			inside.push( Build.line( Text.get( "bell.on_iphone" ) ) , Build.buttons( Build.button( Text.get( "home_screen.link" ) , () => Shell.visit( "/_host/home-screen" ) , "btn-primary" ) ) );
+		} else if ( !PushHere.isPossible ) inside.push( Build.line( Text.get( "bell.not_possible" ) ) );
 		else if ( isOn ) {
 			inside.push( Build.line( Text.get( "bell.is_on" ) ) , Build.buttons( Build.button( Text.get( "bell.turn_off" ) , async () => {
 				await PushHere.turnOff();

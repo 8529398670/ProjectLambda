@@ -36,9 +36,10 @@ const Connection = {
 	// How long nothing can come over a stream before it is broken, in milliseconds. The host
 	// sends something every 20 seconds.
 	QUIET: 45_000,
-	// What may be sent before anybody proved which host this is. Neither says anything
-	// that is worth something elsewhere.
-	UNPROVED: [ "session.me" , "session.ways" , "holders.sign_in" , "passkeys.sign_in" , "passwords.sign_in" ],
+	// What may be sent before anybody proved which host this is. None says anything
+	// that is worth something elsewhere. Every link says which host it is for before it is used,
+	// and only what an icon starts with cannot.
+	UNPROVED: [ "session.me" , "session.ways" , "links.use" , "holders.sign_in" , "passkeys.sign_in" , "passwords.sign_in" ],
 
 	// Whether that was done already.
 	hasLooked: false,

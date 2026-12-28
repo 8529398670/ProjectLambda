@@ -18,7 +18,8 @@
         "id": "*",
         "name": "Test",
         "slug": "test",
-        "icon": "check"
+        "icon": "check",
+        "color": null
       },
       "instance": {
         "id": "*",

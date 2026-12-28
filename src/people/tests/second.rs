@@ -112,6 +112,57 @@ fn add_passkey( host: &Host , browser: &mut Browser ) -> TestPasskey {
 	passkey
 }
 
+/// Makes what an icon on a home screen starts with, and gives it as `links.use` takes it.
+fn icon_of( host: &Host , browser: &mut Browser ) -> Value {
+	let picture = json!( { "picture": "iVBORw0KGgoAAAA=" } );
+	let made = browser.send( host , "session.new_icon" , &picture ).unwrap();
+	json!( { "link": made[ "start" ] , "device": device() } )
+}
+
+#[ test ]
+fn an_icon_signs_in_once_and_only_where_nobody_is() {
+	let folder = TempDir::new().unwrap();
+	let host = open( &folder , NeedsSecond::Nobody );
+	let mut owner = host.set_up();
+	let start = icon_of( &host , &mut owner );
+	// Nobody pressed a button for it, so it changes nothing for whoever is here.
+	let mut here = host.signed_in();
+	let cookie = here.cookie.clone();
+	assert_eq!( code( here.send( &host , "links.use" , &start ) ) , "not_found" );
+	assert_eq!( here.cookie , cookie );
+	// It is not one to press either.
+	assert_eq!( code( once( &host , "links.look" , &start ) ) , "not_found" );
+	assert_eq!( code( once( &host , "links.use" , &start ) ) , "" );
+	assert_eq!( code( once( &host , "links.use" , &start ) ) , "not_found" );
+
+	// Only the newest counts, and it for half an hour.
+	let [ old , new ] = [ (); 2 ].map( |()| icon_of( &host , &mut owner ) );
+	assert_eq!( code( once( &host , "links.use" , &old ) ) , "not_found" );
+	host.pass( 29 * MINUTE );
+	assert_eq!( code( once( &host , "links.use" , &new ) ) , "" );
+	let late = icon_of( &host , &mut owner );
+	host.pass( 31 * MINUTE );
+	assert_eq!( code( once( &host , "links.use" , &late ) ) , "not_found" );
+
+	// Whoever carried the manifest has seen it, so it asks for a code too.
+	let id = owner_id( &host );
+	switch_on( &host , &mut owner , id );
+	let start = icon_of( &host , &mut owner );
+	assert_eq!( code( once( &host , "links.use" , &start ) ) , "second_needed" );
+	let right = with( start , "code" , &code_of( &host , id ) );
+	assert_eq!( code( once( &host , "links.use" , &right ) ) , "" );
+
+	// It ends with the browser that made it.
+	let start = icon_of( &host , &mut here );
+	here.send( &host , "session.sign_out" , &json!( {} ) ).unwrap();
+	assert_eq!( code( once( &host , "links.use" , &start ) ) , "not_found" );
+
+	for bad in [ "" , "aGVsbG8=" , "no base64" , &"iVBORw0KGgoAAAA".repeat( 20_000 ) ] {
+		let made = owner.send( &host , "session.new_icon" , &json!( { "picture": bad } ) );
+		assert_eq!( code( made ) , "bad_input" );
+	}
+}
+
 #[ test ]
 fn a_code_counts_once_and_wrong_ones_wait() {
 	let folder = TempDir::new().unwrap();

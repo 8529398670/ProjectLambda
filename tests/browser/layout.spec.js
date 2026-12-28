@@ -14,6 +14,7 @@ for ( const [ name , { touch , ...viewport } ] of Object.entries( SIZES ) ) {
 			const check = checkOf( owner , info , touch );
 			await owner.goto( "/" );
 			await owner.locator( ".shell-app" ).first().waitFor();
+			await owner.evaluate( () => { document.getElementById( "home-icon" ).hidden = false; } );
 			await check( "home" );
 			await owner.goto( "/_host/account" );
 			await owner.locator( "#device-button" ).click();
@@ -177,6 +178,8 @@ for ( const [ name , { touch , ...viewport } ] of Object.entries( SIZES ) ) {
 			} , LONG );
 			await body.locator( "details" ).evaluateAll( ( all ) => all.forEach( ( one ) => { one.open = true; } ) );
 			await check( "notices" );
+			await open( "/_host/home-screen" , "#manage-body ol" );
+			await check( "home-screen" );
 			await open( "/_host/jobs" );
 			await check( "jobs" );
 			await body.getByRole( "button" , { name: "Result" } ).first().click();

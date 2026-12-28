@@ -6,12 +6,14 @@
 #   scripts/test.sh minimal     the basics, in about a minute
 #   scripts/test.sh full        all of the ones below
 #
-#   scripts/test.sh             everything but the four below
+#   scripts/test.sh             everything but the ones below
 #   scripts/test.sh large       a file of 3 GB, which takes that much of the disk for a while
 #   scripts/test.sh browser     the shell and its frame, in Chromium
 #   scripts/test.sh skill       the example of the skill, as a repo of its own
 #   scripts/test.sh sandbox     lambdas in virtual machines and in the real containers,
 #                               on a machine that has KVM
+#   scripts/test.sh iphone      the icon on the home screen, in a simulator. "full" leaves
+#                               it out, because it needs a Mac with Xcode
 #
 # What follows "browser" goes to Playwright, such as --project=webkit. Only "full" does all
 # three browsers, because the others can disturb whoever uses this machine. After "sandbox"
@@ -130,6 +132,11 @@ if [ "${1:-}" = sandbox ]; then
 	fi
 	ssh "$tests_machine" "cd $folder && tests/sandbox.sh ${*:2}"
 	exit
+fi
+
+if [ "${1:-}" = iphone ]; then
+	cargo build --locked
+	exec tests/iphone/run.sh "${@:2}"
 fi
 
 # The first program of the virtual machines is only for Linux.

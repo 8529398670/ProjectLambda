@@ -177,7 +177,8 @@ export class TestHost {
 			`address: ${host.address}`,
 			`listen: {port: ${host.port}}`,
 			"sandboxes: {runner: process}",
-			...( signingIn ? [ `signing_in: ${signingIn}` ] : [] ),
+			// Every test signs in anew, all from one address, and a fast machine gets to the usual 60.
+			`signing_in: ${( signingIn || "{}" ).replace( "{" , signingIn ? "{tries: 1000, " : "{tries: 1000" )}`,
 			...( requests ? [ `people: {requests: ${requests}}` ] : [] ),
 			...( hasBackups ? [ `backups: {to: ${JSON.stringify( path.join( host.folder , "drive" ) )}}` ] : [] ),
 			"repos:",

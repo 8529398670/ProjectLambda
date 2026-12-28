@@ -92,6 +92,13 @@ button * {
 	--bs-btn-border-radius: var(--host-radius);
 }
 
+/* A button keeps its text in the middle by itself when it is higher than that, and a link does not. */
+a.btn:not([hidden]) {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+}
+
 .btn-primary {
 	--bs-btn-bg: var(--host-accent);
 	--bs-btn-border-color: var(--host-accent);
@@ -172,8 +179,9 @@ button * {
 	/* All of it is pressed, with the text beside it. */
 	.form-check {
 		display: flex;
+		flex-wrap: wrap;
 		align-items: center;
-		gap: 0.5rem;
+		gap: 0 0.5rem;
 		min-height: 44px;
 	}
 
@@ -186,6 +194,11 @@ button * {
 	.form-check-input {
 		flex: none;
 		margin-top: 0;
+	}
+
+	/* What explains it goes below, or it would leave the label no room. */
+	.form-check-label ~ * {
+		flex: 0 0 100%;
 	}
 
 	summary {

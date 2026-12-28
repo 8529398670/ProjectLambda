@@ -17,7 +17,7 @@ use crate::room::{ Held , Share };
 
 /// All that is for a shell at an app's own address, besides what it does with a page
 /// key. The app's pages need no more, and whoever is signed in there got in with less.
-const AT_AN_APP: [ &str; 11 ] = [
+const AT_AN_APP: [ &str; 13 ] = [
 	"accounts.last" ,
 	"app_keys.read" ,
 	"app_keys.save" ,
@@ -27,6 +27,8 @@ const AT_AN_APP: [ &str; 11 ] = [
 	"owner.read" ,
 	"passes.use" ,
 	"session.me" ,
+	"session.new_app_link" ,
+	"session.new_icon" ,
 	"session.open_page" ,
 	"shortcuts.save" ,
 ];

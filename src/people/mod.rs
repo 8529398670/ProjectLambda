@@ -73,7 +73,8 @@ use crate::store::{ Database , PEOPLE , REMOVED_DEVICES , SESSIONS , Tx };
 use crate::web::Limits;
 use crate::wire::{ Caller , Callers , Came , Failure , Reach , SignedIn , Site };
 
-/// How many requests a minute the shell can send for one person, besides those of the pages.
+/// How many requests a minute the shell can send for one person, besides those of the pages. It is
+/// as many as the pages have if the settings give those more.
 const SHELL_REQUESTS: u32 = 600;
 
 /// One human being. There is one record for each, above all instances.
@@ -368,7 +369,8 @@ impl Callers for People {
 
 	fn take_shell_request( &self , signed_in: &SignedIn ) -> Option<Duration> {
 		let person = signed_in.person.to_string();
-		self.requests.take( "shell" , &person , SHELL_REQUESTS , Instant::now() )
+		let pages = u32::try_from( self.settings.limits.requests ).unwrap_or( u32::MAX );
+		self.requests.take( "shell" , &person , pages.max( SHELL_REQUESTS ) , Instant::now() )
 	}
 
 	fn good_csrf( &self , signed_in: &SignedIn , token: &str ) -> bool {

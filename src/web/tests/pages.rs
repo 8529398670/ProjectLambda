@@ -14,7 +14,7 @@ use crate::connection::STRANGER_SIZE;
 use crate::log::tests::LINES;
 use crate::web::{ FILES_LIMIT , GENERAL_LIMIT , check_health };
 
-const SHELL: &str = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; frame-src https://lambda.example.com; frame-ancestors 'none'; form-action 'none'; base-uri 'none'";
+const SHELL: &str = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; manifest-src 'self'; frame-src https://lambda.example.com; frame-ancestors 'none'; form-action 'none'; base-uri 'none'";
 const OTHER: &str = "default-src 'none'; frame-ancestors 'none'";
 const PAGE: &str = "sandbox allow-scripts allow-forms allow-modals; default-src 'none'; script-src FILES LIB; style-src FILES LIB; img-src FILES LIB data: blob:; media-src FILES blob:; font-src FILES LIB; connect-src FILES; worker-src blob:; form-action 'none'; base-uri 'none'; frame-ancestors https://lambda.example.com";
 

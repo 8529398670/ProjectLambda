@@ -345,6 +345,7 @@ impl Apps {
 					( "name" , app.name.as_str().into() ) ,
 					( "slug" , app.slug.as_str().into() ) ,
 					( "icon" , app.icon.clone().into() ) ,
+					( "color" , app.color.clone().into() ) ,
 				]) ,
 			) ,
 			( "instance" , instance.to_json() ) ,

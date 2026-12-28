@@ -50,6 +50,19 @@ const AppKeys = {
 		return found.accounts.get( account );
 	},
 
+	// forLink is what Owner.forLink is, for this app alone. It gives nothing without the newest keys.
+	async forLink() {
+		this.forget();
+		const found = await this.load();
+		return found?.isNewest ? this.sealForLink( ( await Device.read() ).app , found.keys ) : null;
+	},
+
+	sealForLink( app , keys ) {
+		const [ id , key ] = [ Transport.newId() , Crypt.random( 32 ) ];
+		const sealed = Crypt.seal( key , "app.link" , [ id , app ] , Crypt.utf8( JSON.stringify( keys ) ) );
+		return { key: Crypt.base64( key ) , input: { id , app_keys: Crypt.base64( sealed ) } };
+	},
+
 	async version() {
 		return ( await this.loading ).version;
 	},
@@ -67,7 +80,7 @@ const AppKeys = {
 			await Device.remember( version );
 			const accounts = await this.unpack( keys );
 			const numbers = [ keys.key_number , ...[ ...accounts.values() ].map( ( { newest } ) => newest ) ];
-			return { isNewest: numbers.every( ( number ) => number === version.list.key_number ) , accounts , version };
+			return { isNewest: numbers.every( ( number ) => number === version.list.key_number ) , accounts , version , keys };
 		});
 	},
 

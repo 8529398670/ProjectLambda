@@ -43,6 +43,7 @@ const Shell = {
 		Exports.start();
 		Connectors.start();
 		Bell.start();
+		HomeScreen.start();
 		SharingPanel.start();
 		Shortcuts.start();
 		// A second link opened in the same tab changes only the part after #, and
@@ -140,7 +141,14 @@ const Shell = {
 		// This tab was for a link until now.
 		if ( Visits.here ) return location.reload();
 		if ( path === "/_host/sign-in" || path === "/_host/join" ) {
+			const start = new URLSearchParams( location.hash.slice( 1 ) ).get( "start" );
 			const found = SignIn.fromAddress();
+			if ( start ) {
+				await this.findMain();
+				if ( isLate() || await HomeScreen.begin( start ) || isLate() ) return;
+				history.replaceState( null , "" , "/" );
+				return this.route( "/" , isLate );
+			}
 			if ( found ) return SignIn.open( found );
 		}
 		await this.findMain();
@@ -150,6 +158,10 @@ const Shell = {
 		if ( path === Bell.LIST || path.startsWith( Bell.ONE ) ) {
 			if ( !await this.findOut( path , isLate ) ) return;
 			return path === Bell.LIST ? Manage.open( path , isLate ) : Bell.open( path.slice( Bell.ONE.length ) , isLate );
+		}
+		if ( this.main && path === "/_host/home-screen" ) {
+			if ( await this.findOut( path , isLate ) ) await Manage.open( path , isLate );
+			return;
 		}
 		if ( this.main && path.startsWith( "/_host/" ) ) return location.replace( "/" );
 		if ( this.main || path !== "/" && !path.startsWith( "/_host/" ) ) return this.openPage( path , isLate );
@@ -175,6 +187,7 @@ const Shell = {
 		await Owner.open();
 		if ( isLate() ) return;
 		document.getElementById( "home-closed" ).hidden = Owner.isOpen;
+		HomeScreen.offer();
 		if ( Owner.isOpen ) Letting.show().catch( ( error ) => console.error( error ) );
 	},
 
@@ -187,7 +200,9 @@ const Shell = {
 
 	setMain( main ) {
 		this.main = main;
-		for ( const link of document.querySelectorAll( "#bar a:not( #bar-trash, #bar-bell, #bar-notices ), #screen-nothing a, #pass-account" ) ) link.href = main + link.pathname;
+		// My account leads there too, but that is at the host's own address.
+		document.getElementById( "bar-icon" ).hidden = !main || Device.isIcon();
+		for ( const link of document.querySelectorAll( "#bar a:not( #bar-trash, #bar-bell, #bar-notices, #bar-icon ), #screen-nothing a, #pass-account" ) ) link.href = main + link.pathname;
 	},
 
 	// setOnlyApp leaves out the screens of what such a host does not have.

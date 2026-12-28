@@ -1,6 +1,6 @@
 // Signing in more safely: codes of an app, passwords, PINs, and a host that asks for a second step.
 import { createHmac } from "node:crypto";
-import { appendFile } from "node:fs/promises";
+import { readFile , writeFile } from "node:fs/promises";
 import path from "node:path";
 import { addPasskey , another , confirmKeys , expect , fakePasskey , invite , isOpen , join , newPasskeyKey , signIn , startSetup , test } from "./fixtures.js";
 import { TestHost } from "./host.js";
@@ -171,7 +171,8 @@ test( "a host that asks everybody for a second step" , async ( { browser } ) => 
 	// The command below needs the key that this makes for people who come.
 	await host.client.Letting.ownerHash();
 	await host.halt();
-	await appendFile( path.join( host.folder , "config/config.yaml" ) , "\nsigning_in: {second: everyone}\n" );
+	const settings = path.join( host.folder , "config/config.yaml" );
+	await writeFile( settings , ( await readFile( settings , "utf8" ) ).replace( "signing_in: {" , "signing_in: {second: everyone, " ) );
 	await host.relaunch();
 	try {
 		await another( browser , async ( page ) => {

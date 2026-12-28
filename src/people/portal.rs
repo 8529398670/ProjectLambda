@@ -38,6 +38,7 @@ impl People {
 			site: None ,
 			restores: None ,
 			helper: None ,
+			icon: None ,
 		};
 		self.write_link( tx , who , self.settings.link_lasts.min( most ) ).map( Some )
 	}

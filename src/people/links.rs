@@ -1,6 +1,8 @@
 use std::time::Duration;
 
 use anyhow::Result;
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
 use jiff::Timestamp;
 use serde::{ Deserialize , Serialize };
 
@@ -38,6 +40,10 @@ pub( super ) struct Record {
 	/// The person who made it to help this one, if it is not their own.
 	#[ serde( default ) ]
 	helper: Option<Uuid> ,
+	/// The picture of an icon on a home screen, as a PNG in base64. The icon starts with this
+	/// link, and a browser gets both from its manifest, so whoever carries that sees the link.
+	#[ serde( default ) ]
+	icon: Option<String> ,
 }
 
 /// What a browser that can open docs gives along, so that the link does too.
@@ -58,13 +64,26 @@ pub( super ) struct For {
 	pub restores: Option<String> ,
 	/// As in [`Record`].
 	pub helper: Option<Uuid> ,
+	/// As in [`Record`].
+	pub icon: Option<String> ,
 }
+
+/// The largest picture of an icon, in characters of base64.
+const LONGEST_ICON: usize = 200_000;
 
 /// A new link, as it is shown to the person.
 #[ derive( Clone , Debug , PartialEq , Eq ) ]
 pub struct Link {
 	pub address: String ,
 	pub ends: Timestamp ,
+}
+
+impl Link {
+	/// What signs in, without the address around it.
+	fn secret( &self ) -> &str {
+		let ( _ , parts ) = self.address.split_once( "#link=" ).unwrap_or_default();
+		parts.split( '&' ).next().unwrap_or_default()
+	}
 }
 
 impl From<Link> for Json {
@@ -113,7 +132,15 @@ impl People {
 		site: Option<Site> ,
 	) -> Result<Link> {
 		let ( person , made_by ) = ( from.map( |from| from.person ) , from.map( |from| from.session ) );
-		self.make_link( For { person , made_by , docs , site , restores: None , helper: None } )
+		self.make_link( For {
+			person ,
+			made_by ,
+			docs ,
+			site ,
+			restores: None ,
+			helper: None ,
+			icon: None ,
+		})
 	}
 
 	/// A link that no session made, for someone who is only in a test.
@@ -126,8 +153,54 @@ impl People {
 			site: None ,
 			restores: None ,
 			helper: None ,
+			icon: None ,
 		};
 		self.make_link( who ).unwrap()
+	}
+
+	/// Makes what an icon on a home screen starts with. The app that it opens can have cookies
+	/// of its own, and no link that is pressed ever opens there.
+	pub( super ) fn new_icon( &self , call: &Call , input: &Input ) -> Result<Json> {
+		let from = call.signed_in()?;
+		let picture = input.text( "picture" )?;
+		let is_png = picture.len() <= LONGEST_ICON
+			&& STANDARD
+				.decode( picture )
+				.is_ok_and( |bytes| bytes.starts_with( b"\x89PNG\r\n\x1a\n" ) );
+		if !is_png {
+			return Err( Failure::bad_input( "picture" , "It must be a small PNG." ).into() );
+		}
+		let ( _ , link ) = self.database.update( |tx| {
+			let who = For {
+				person: Some( from.person ) ,
+				made_by: Some( from.session ) ,
+				docs: None ,
+				site: call.site.of_app().cloned() ,
+				restores: None ,
+				helper: None ,
+				icon: Some( picture.to_owned() ) ,
+			};
+			self.write_link( tx , who , self.settings.link_lasts )
+		})?;
+		Ok( Json::object( [ ( "start" , link.secret().into() ) , ( "expires_at" , link.ends.into() ) ] ) )
+	}
+
+	/// The picture of the icon that starts with a link, if that still works at this address.
+	///
+	/// # Errors
+	///
+	/// Those of the disk.
+	pub fn icon_of( &self , start: &str , site: &Site ) -> Result<Option<Vec<u8>>> {
+		let Some( credential ) = Credential::parse_host( start ) else { return Ok( None ) };
+		let found: Option<Record> =
+			self.database.view( |tx| tx.get( LINKS , credential.id.as_bytes() ) )?;
+		Ok( found
+			.filter( |found| {
+				credential.matches( &found.hash )
+					&& ( self.now )() < found.ends
+					&& found.site.as_ref() == site.of_app()
+			})
+			.and_then( |found| STANDARD.decode( found.icon? ).ok() ) )
 	}
 
 	fn make_link( &self , who: For ) -> Result<Link> {
@@ -142,7 +215,7 @@ impl People {
 		who: For ,
 		lasts: Duration ,
 	) -> Result<( Uuid , Link )> {
-		let For { person , made_by , docs , site , restores , helper } = who;
+		let For { person , made_by , docs , site , restores , helper , icon } = who;
 		let credential = match &docs {
 			Some( docs ) => Credential::with_id( HOST_SCOPE , docs.id ) ,
 			None => Credential::new( HOST_SCOPE ) ,
@@ -153,13 +226,17 @@ impl People {
 		let start = site.as_ref().map_or( &self.settings.address , |site| &site.address ).clone();
 		let hash = credential.hash();
 		let used = false;
-		let record = Record { person , made_by , hash , ends , used , site , sealed , restores , helper };
+		let is_icon = icon.is_some();
+		let record =
+			Record { person , made_by , hash , ends , used , site , sealed , restores , helper , icon };
 		if let Some( session ) = made_by {
 			still_signed_in( tx , session )?;
 		}
 		// Links that are over are of no use to anyone, so they go now.
 		for ( place , found ) in tx.all::<Record>( LINKS )? {
-			let replaced = person.is_none() && found.person.is_none() && !found.used;
+			let replaced = person.is_none() && found.person.is_none() && !found.used
+				// A browser needs only the newest of these.
+				|| is_icon && found.icon.is_some() && found.made_by == made_by;
 			if found.ends <= now || replaced {
 				tx.delete( LINKS , &place )?;
 			}
@@ -201,6 +278,10 @@ impl People {
 		let credential = Credential::parse_host( text ).ok_or_else( bad_link )?;
 		self.database.view( |tx| {
 			let found = self.find_link( tx , &credential )?;
+			// Only the icon itself opens that one.
+			if found.icon.is_some() {
+				return Err( bad_link().into() );
+			}
 			// Whoever has a link can paste it at the host's own address, and gets to know
 			// where it belongs. At the address of another app it is worth nothing.
 			let goes_to = found.site.as_ref().filter( |site| **site != call.site );
@@ -249,8 +330,14 @@ impl People {
 			if found.site.as_ref() != call.site.of_app() {
 				return Err( bad_link().into() );
 			}
-			let is_own =
-				found.made_by.is_some() && found.helper.is_none() && found.restores.is_none();
+			// Nobody pressed anything, so somebody else's would change who is here.
+			if found.icon.is_some() && call.signed_in().is_ok() {
+				return Err( bad_link().into() );
+			}
+			let is_own = found.made_by.is_some()
+				&& found.helper.is_none()
+				&& found.restores.is_none()
+				&& found.icon.is_none();
 			Ok( target( tx , &found )?
 				.filter( |_| !is_own )
 				.map( |( id , _ )| ( id , found.restores.is_some() ) ) )

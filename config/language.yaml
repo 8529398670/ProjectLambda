@@ -689,6 +689,30 @@ bell:
   test: Send me a test
   tested: It is on its way.
 
+home_screen:
+  heading: Add to home screen
+  account: An icon opens the host as an app of its own, with no address bar. An iPhone or iPad needs that for notifications.
+  card: Add the host to the home screen of this device. Notifications need that here, and Safari never deletes what waits there to be saved.
+  link: Show me how
+  steps: The steps
+  body: The icon opens every app, and is signed in the first time.
+  body_app: The icon opens {name} alone, and is signed in the first time.
+  apple_1: Press the Share button of Safari. It can be behind the three dots.
+  apple_2: Press "Add to Home Screen", and then "Add".
+  apple_3: Open the new icon.
+  android_1: Open the menu of the browser, with the three dots.
+  android_2: Press "Add to Home screen" or "Install app".
+  android_3: Open the new icon.
+  other_1: Open this address on your phone or tablet, and then this page.
+  other_2: Or look for "Install" in the menu or the address bar of this browser.
+  other_3: Open the new icon.
+  ends: The sign-in works once, until {time}. After that this page makes a new one.
+  docs: Open your docs there
+  docs_body: On an iPhone or iPad, the new app does not have the key to your docs yet. Copy this link, and paste it there in My account. A passkey or the recovery key works too.
+  docs_body_app: On an iPhone or iPad, the new app does not have the key to your docs yet. Copy this link, and paste it there.
+  docs_closed: This browser cannot open your docs, so it cannot help the new app with that. Use a passkey or the recovery key there.
+  is_icon: This is the app of the icon already.
+
 instances:
   heading: Instances
   one: Instance
@@ -743,6 +767,7 @@ pass:
   body: You sign in to this app at {address}, and then come back here. If this screen comes back, this browser may not keep cookies for this address.
   body_closed: This browser does not have the key to your docs. Open them in My account at {address} first, and then press the button here.
   body_link: This browser came in with a link, and does not have all the keys to this app now. Make a new link for the app in My account, on a device that opens your docs, and paste it here.
+  body_icon: Make a new link for the app in My account at {address}, on a device that is signed in, and paste it here.
   renewed_heading: This app needs new keys
   body_renewed: The keys to your docs have changed, or this app now uses more of them. A change you made just now may not be saved. Press the button to get the new keys, and then look at your last change again.
   button: Continue
@@ -883,6 +908,7 @@ devices:
 device:
   name: "{browser} on {system}"
   unknown: Unknown browser
+  icon: Home screen of {system}
 
 crypt:
   old_browser: This browser is too old to talk to the host safely. Update it, or use another one.

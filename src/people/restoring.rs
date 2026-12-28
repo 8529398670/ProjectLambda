@@ -65,6 +65,7 @@ impl People {
 				site: None ,
 				restores ,
 				helper: None ,
+				icon: None ,
 			};
 			self.write_link( tx , who , lasts )
 		})?;

@@ -105,6 +105,7 @@ const RIGHTS: &[ ( Who , &[ &str ] ) ] = &[
 			"second.new_codes" ,
 			"session.me" ,
 			"session.new_app_link" ,
+			"session.new_icon" ,
 			"session.new_link" ,
 			"session.new_pass" ,
 			"session.open_page" ,

@@ -168,9 +168,10 @@ const Device = {
 
 	// name is how the owner will know this browser, such as "Safari on iPhone".
 	name( agent = navigator.userAgent , touches = navigator.maxTouchPoints ) {
-		const find = ( names ) => names.find( ( [ pattern ] ) => pattern.test( agent ) )?.[ 1 ];
+		const system = this.system( agent , touches );
+		if ( this.isIcon() ) return system ? Text.get( "device.icon" , { system } ) : Text.get( "device.unknown" );
 		// Most of them also name the ones they want to be taken for, so the order counts.
-		const browser = find( [
+		const browser = this.find( agent , [
 			[ /Edg/ , "Edge" ],
 			[ /OPR\// , "Opera" ],
 			[ /SamsungBrowser/ , "Samsung Internet" ],
@@ -178,7 +179,21 @@ const Device = {
 			[ /Chrome|CriOS/ , "Chrome" ],
 			[ /Safari/ , "Safari" ],
 		]);
-		let system = find( [
+		if ( !browser || !system ) return browser ?? system ?? Text.get( "device.unknown" );
+		return Text.get( "device.name" , { browser , system } );
+	},
+
+	// isIcon says whether this is the app behind an icon on a home screen.
+	isIcon() {
+		return navigator.standalone === true || Boolean( globalThis.matchMedia?.( "(display-mode: standalone)" ).matches );
+	},
+
+	find( agent , names ) {
+		return names.find( ( [ pattern ] ) => pattern.test( agent ) )?.[ 1 ];
+	},
+
+	system( agent = navigator.userAgent , touches = navigator.maxTouchPoints ) {
+		const system = this.find( agent , [
 			[ /iPhone/ , "iPhone" ],
 			[ /iPad/ , "iPad" ],
 			[ /Android/ , "Android" ],
@@ -188,8 +203,6 @@ const Device = {
 			[ /Linux/ , "Linux" ],
 		]);
 		// An iPad says it is a Mac, but no Mac has a touch screen.
-		if ( system === "Mac" && touches > 1 ) system = "iPad";
-		if ( !browser || !system ) return browser ?? system ?? Text.get( "device.unknown" );
-		return Text.get( "device.name" , { browser , system } );
+		return system === "Mac" && touches > 1 ? "iPad" : system;
 	},
 };

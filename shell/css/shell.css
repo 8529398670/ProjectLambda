@@ -848,15 +848,16 @@ button.shell-row:hover strong {
 	flex-wrap: wrap;
 	align-items: center;
 	gap: 0.75rem;
-	margin: 0.75rem;
-	padding: 0.75rem;
+	margin: min(0.75rem, 4vw);
+	padding: min(0.75rem, 4vw);
 	background: var(--host-surface);
 	border: 1px solid var(--host-border);
 	border-radius: var(--host-radius);
 }
 
 .shell-sample-card p {
-	width: 100%;
+	flex: 0 0 100%;
+	min-width: 0;
 	margin: 0;
 }
 

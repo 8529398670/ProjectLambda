@@ -313,6 +313,7 @@ impl People {
 				site: None ,
 				restores: None ,
 				helper: Some( from.person ) ,
+				icon: None ,
 			};
 			self.write_link( tx , who , LINK_LASTS )
 		})?;

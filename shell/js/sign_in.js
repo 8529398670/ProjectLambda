@@ -17,6 +17,9 @@ const SignIn = {
 			event.preventDefault();
 			const field = document.getElementById( "paste-link" );
 			const found = this.read( field.value );
+			// A link that somebody shared opens a page of this host, and of no other.
+			const shared = this.readShared( field.value );
+			if ( shared ) return location.assign( shared );
 			if ( !found ) return Screen.problem( Text.get( "signed_out.not_a_link" ) );
 			if ( Shell.main && found.recovery !== undefined ) return Screen.problem( Text.get( "pass.only_links" ) );
 			Screen.busy( event.submitter ?? event.target.querySelector( "button" ) , async () => {
@@ -82,6 +85,13 @@ const SignIn = {
 		if ( secret && host ) return { secret , host , key , owner , origin: URL.canParse( text.trim() ) ? new URL( text.trim() ).origin : "" };
 		const recovery = parts.get( "recovery" ) ?? text;
 		return Recovery.isLike( recovery ) ? { recovery } : null;
+	},
+
+	// readShared gives a link for people with no account, if it is one of this address.
+	readShared( text ) {
+		if ( !URL.canParse( text.trim() ) ) return null;
+		const address = new URL( text.trim() );
+		return address.origin === location.origin && Visits.read( address ) ? address.href : null;
 	},
 
 	// open shows what an address asks for.
@@ -156,9 +166,9 @@ const SignIn = {
 	},
 
 	// useAppLink goes on after a link for one app, which brings the keys for it.
-	async useAppLink( used , id , key ) {
+	async useAppLink( used , id , key , more = {} ) {
 		const saved = await Device.read( "next" );
-		await Device.keepAt( saved , { host: Transport.hostKey() , main: await Transport.main() , app: used.app , by: "link" } );
+		await Device.keepAt( saved , { host: Transport.hostKey() , main: await Transport.main() , app: used.app , by: "link" , ...more } );
 		await this.enter( used.next , async () => {
 			await Transport.restart();
 			if ( !key || !used.app_keys ) return;

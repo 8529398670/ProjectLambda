@@ -34,6 +34,8 @@ const Pass = {
 		try {
 			await Device.forgetSession();
 			await Docs.forget();
+			// The other address would open beside the icon, with a sign-in of its own.
+			if ( Device.isIcon() ) return this.show( "icon" );
 			if ( !this.isTried ) return await this.go();
 		} catch ( error ) {
 			console.error( error );
@@ -104,11 +106,12 @@ const Pass = {
 			closed: [ "account.closed_heading" , "pass.body_closed" ],
 			renewed: [ "pass.renewed_heading" , "pass.body_renewed" ],
 			link: [ "account.closed_heading" , "pass.body_link" ],
+			icon: [ "pass.heading" , "pass.body_icon" ],
 		}[ why ];
 		const address = Shell.main.replace( /^https?:\/\// , "" );
 		document.getElementById( "pass-heading" ).textContent = Text.get( texts[ 0 ] );
 		document.getElementById( "pass-body" ).textContent = Text.get( texts[ 1 ] , { address } );
-		document.getElementById( "pass-button" ).hidden = why === "link";
+		document.getElementById( "pass-button" ).hidden = [ "link" , "icon" ].includes( why );
 		document.getElementById( "pass-account" ).hidden = why !== "closed";
 		document.getElementById( "ways-pass" ).hidden = [ "closed" , "renewed" ].includes( why );
 		SignIn.showWays( "ways-pass" );

@@ -25,7 +25,7 @@ function problemsIn( { touch , also , column , scrolls , menu , large = false } 
 	const wide = document.documentElement.clientWidth;
 	if ( document.documentElement.scrollWidth > wide ) problems.push( `it scrolls sideways, ${document.documentElement.scrollWidth} in ${wide}` );
 	const dialog = [ ...document.querySelectorAll( "dialog[open]" ) ].at( -1 );
-	for ( const element of ( dialog ?? document ).querySelectorAll( `a, button, summary, input, select, textarea, canvas, h1, h2, p, ${also}` ) ) {
+	for ( const element of ( dialog ?? document ).querySelectorAll( `a, button, summary, input, select, textarea, canvas, h1, h2, p, label, ${also}` ) ) {
 		const box = element.getBoundingClientRect();
 		if ( !element.checkVisibility() || !box.width ) continue;
 		const name = `${element.tagName.toLowerCase()} ${element.id || element.className} "${( element.getAttribute( "aria-label" ) ?? element.textContent ).trim().slice( 0 , 30 )}"`;
@@ -38,6 +38,10 @@ function problemsIn( { touch , also , column , scrolls , menu , large = false } 
 		// While what is in it is out of sight and not drawn, Safari still gives the width from before.
 		const isDrawn = element.firstElementChild?.checkVisibility( { contentVisibilityAuto: true } ) ?? true;
 		if ( isDrawn && !element.matches( "input, textarea, canvas" ) && element.scrollWidth > element.clientWidth + 1 && element.clientWidth ) problems.push( `${name} is cut off` );
+		// A word with one letter in each line fits, but nobody can read it.
+		const words = [ ...element.childNodes ].filter( ( { nodeType } ) => nodeType === Node.TEXT_NODE ).map( ( { data } ) => data.trim() ).join( "" );
+		const letter = parseFloat( getComputedStyle( element ).fontSize );
+		if ( isDrawn && words.length > 5 && box.width < 2 * letter && box.height > 5 * letter ) problems.push( `${name} is squeezed` );
 		if ( !element.matches( "a, button, summary, input, select, textarea" ) ) continue;
 		if ( large ) continue;
 		if ( touch && element.matches( "input:not([type=checkbox]), select, textarea" ) && parseFloat( getComputedStyle( element ).fontSize ) < 16 ) problems.push( `${name} makes an iPhone zoom in` );

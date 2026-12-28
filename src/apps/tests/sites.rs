@@ -197,6 +197,8 @@ fn what_a_session_of_one_app_may_do() {
 		"owner.read" ,
 		"passes.use" ,
 		"session.me" ,
+		"session.new_app_link" ,
+		"session.new_icon" ,
 		"session.open_page" ,
 		"shortcuts.save" ,
 	];

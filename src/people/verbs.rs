@@ -23,7 +23,7 @@ impl People {
 			changes ,
 			before_setup ,
 		};
-		let verbs: [ ( Verb , Do ); 63 ] = [
+		let verbs: [ ( Verb , Do ); 64 ] = [
 			( session( "accounts.last" , true , false ) , |people , call , input| {
 				people.note_account( call , input )?;
 				Ok( Json::Null )
@@ -223,6 +223,9 @@ impl People {
 				people.make_service( call , input )
 			}) ,
 			( session( "session.me" , false , true ) , |people , call , _| people.me( call ) ) ,
+			( session( "session.new_icon" , true , false ) , |people , call , input| {
+				people.new_icon( call , input )
+			}) ,
 			( session( "session.new_link" , true , false ) , |people , call , input| {
 				let docs = OpensDocs::read( input )?;
 				Ok( people.new_link( Some( call.signed_in()? ) , docs , None )?.into() )

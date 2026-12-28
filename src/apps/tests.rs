@@ -283,7 +283,8 @@ fn opening_a_page() {
 	let opened = host.shell( "session.open_page" , &input ).unwrap();
 	let home = host.people.instance_names()[ "home" ];
 	let id = host.apps.list()[ 0 ].id.to_string();
-	let app = json!( { "id": id , "name": "Todo" , "slug": "todo" , "icon": null } );
+	let app =
+		json!( { "id": id , "name": "Todo" , "slug": "todo" , "icon": null , "color": null } );
 	assert_eq!( opened[ "app" ] , app );
 	let instance = json!( { "id": home.to_string() , "name": "Home" , "short_name": "home" } );
 	assert_eq!( opened[ "instance" ] , instance );

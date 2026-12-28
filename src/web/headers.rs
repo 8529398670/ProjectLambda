@@ -31,7 +31,7 @@ const FILES_PREFIX: &str = "/_host/files/";
 pub const WORKER_PATH: &str = "/_host/worker.js";
 
 /// The shell's own addresses under /_host/.
-pub const SHELL_PAGES: [ &str; 21 ] = [
+pub const SHELL_PAGES: [ &str; 22 ] = [
 	"/_host/sign-in" ,
 	"/_host/join" ,
 	"/_host/pass" ,
@@ -53,12 +53,13 @@ pub const SHELL_PAGES: [ &str; 21 ] = [
 	"/_host/activity" ,
 	"/_host/look" ,
 	"/_host/notices" ,
+	"/_host/home-screen" ,
 ];
 /// Behind this, with the ID of a notification, is what it is about.
 const NOTICE_PREFIX: &str = "/_host/notices/";
 /// Those of them that an app's own address has too.
-const SHELL_PAGES_OF_AN_APP: [ &str; 4 ] =
-	[ "/_host/sign-in" , "/_host/pass" , "/_host/trash" , "/_host/notices" ];
+const SHELL_PAGES_OF_AN_APP: [ &str; 5 ] =
+	[ "/_host/sign-in" , "/_host/pass" , "/_host/trash" , "/_host/notices" , "/_host/home-screen" ];
 
 pub fn kind_of<'a>( path: &'a str , site: &Site ) -> PathKind<'a> {
 	let pages: &[ &str ] = if site.app.is_some() { &SHELL_PAGES_OF_AN_APP } else { &SHELL_PAGES };
@@ -160,6 +161,7 @@ pub( super ) fn shell_policy( address: &str ) -> String {
 		"img-src 'self' data: blob:" ,
 		"font-src 'self'" ,
 		"connect-src 'self'" ,
+		"manifest-src 'self'" ,
 		&format!( "frame-src {address}" ) ,
 		"frame-ancestors 'none'" ,
 		"form-action 'none'" ,

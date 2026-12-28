@@ -94,7 +94,8 @@ export async function look( client , page , accounts = [] ) {
 	const devices = ( await client.send( "devices.list" , {} ) ).devices.map( ( { id , name , opens_docs } ) => ( { id , name , opens_docs } ) ).sort( ( one , other ) => byName( one.id , other.id ) );
 	const { look: own , name , role } = await client.send( "session.me" );
 	// Programs up to version 103 do not give the ID of the app.
-	const { me , instance , app: { id: _ , ...app } } = page;
+	// The programs before 126 do not tell the color.
+	const { me , instance , app: { id: _ , color: _color , ...app } } = page;
 	const others = [];
 	for ( const account of accounts ) others.push( await lookAt( client , account ) );
 	return JSON.parse( JSON.stringify( { person: { own , name , role } , page: { me , instance , app } , docs , trash , copies , files , steps , jobs , results , devices , others , ...Object.keys( members ).length > 0 && { members } , ...links.length > 0 && { links , boxes } , ...picked && { picked } } ) );

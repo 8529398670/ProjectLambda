@@ -9,9 +9,12 @@ use crate::web::headers::{ PathKind , kind_of };
 use crate::web::{ Files , OWN_FILES };
 use crate::wire::Site;
 
+fn find( name: &str ) -> &'static [ u8 ] {
+	OWN_FILES.iter().find( |( found , _ )| *found == name ).expect( name ).1
+}
+
 fn read( name: &str ) -> &'static str {
-	let ( _ , body ) = OWN_FILES.iter().find( |( found , _ )| *found == name ).expect( name );
-	str::from_utf8( body ).unwrap()
+	str::from_utf8( find( name ) ).unwrap()
 }
 
 /// Everything that the first group finds.
@@ -30,7 +33,7 @@ fn the_shell_fits_together() {
 	for name in all( r#"(?:src|href)="/_host/((?:shell|lib)/[^"]+)""# , page ) {
 		// The host makes this one from config/language.yaml.
 		if name != "shell/language.json" {
-			read( &name );
+			find( &name );
 		}
 	}
 
@@ -322,6 +325,7 @@ fn the_shell_fits_together() {
 		"service_accounts.make" ,
 		"session.me" ,
 		"session.new_app_link" ,
+		"session.new_icon" ,
 		"session.new_link" ,
 		"session.new_pass" ,
 		"session.open_page" ,

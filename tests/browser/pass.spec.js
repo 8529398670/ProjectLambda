@@ -254,12 +254,14 @@ test( "a link for one app opens that app and nothing else" , async ( { home , br
 		expect( visits.filter( ( url ) => url.startsWith( MAIN ) ) ).toEqual( [] );
 		const refused = await device.evaluate( async () => {
 			const codes = {};
-			for ( const verb of [ "apps.list" , "devices.list" , "devices.end" , "session.new_link" , "session.new_pass" , "session.new_app_link" , "owner.save" , "session.sign_out" ] ) {
+			for ( const verb of [ "apps.list" , "devices.list" , "devices.end" , "session.new_link" , "session.new_pass" , "owner.save" , "session.sign_out" ] ) {
 				codes[ verb ] = await Transport.send( verb ).then( () => "done" , ( { code } ) => code );
 			}
 			return codes;
 		});
 		expect( new Set( Object.values( refused ) ) ).toEqual( new Set( [ "not_allowed" ] ) );
+		// It can make a link for this app, and for no other.
+		expect( await device.evaluate( ( address ) => Transport.send( "session.new_app_link" , { address } ).catch( ( { code } ) => code ) , NOTES ) ).toBe( "not_found" );
 		await device.goto( `${MAIN}/` );
 		await device.locator( "#screen-signed-out" ).waitFor();
 		// It works once.

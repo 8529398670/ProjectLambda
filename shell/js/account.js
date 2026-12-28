@@ -27,7 +27,7 @@ const Account = {
 		const app = this.apps.find( ( { id } ) => id === value );
 		// Only a browser that can open docs can pass that on. The link's own key is added
 		// here, and the host never sees it.
-		const docs = !Owner.isOpen ? null : app ? await this.forAppLink( app ) : Owner.forLink();
+		const docs = !Owner.isOpen ? null : app ? AppKeys.sealForLink( app.id , await AppKeys.gather( app.accounts ) ) : Owner.forLink();
 		const made = await ( app
 			? Transport.send( "session.new_app_link" , { address: app.address , ...docs?.input } )
 			: Transport.send( "session.new_link" , docs?.input ) );
@@ -40,13 +40,6 @@ const Account = {
 		document.getElementById( "device-ends" ).textContent = Text.get( "account.device_ends" , { time } );
 		document.getElementById( "device-result" ).hidden = false;
 		button.textContent = Text.get( "account.device_again" );
-	},
-
-	// forAppLink is what Owner.forLink is, for a link that opens one app.
-	async forAppLink( { id: app , accounts } ) {
-		const [ id , key ] = [ Transport.newId() , Crypt.random( 32 ) ];
-		const sealed = Crypt.seal( key , "app.link" , [ id , app ] , Crypt.utf8( JSON.stringify( await AppKeys.gather( accounts ) ) ) );
-		return { key: Crypt.base64( key ) , input: { id , app_keys: Crypt.base64( sealed ) } };
 	},
 
 	// showApps offers links for the apps that have an address of their own.

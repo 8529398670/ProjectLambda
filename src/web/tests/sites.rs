@@ -1,9 +1,10 @@
 //! What each address of a host answers.
 
-use serde_json::json;
+use serde_json::{ Value , json };
 
 use super::client::{ get , send };
 use super::line::{ Line , opening };
+use super::sign_in::{ Browser , finish };
 use super::{ HOME , Host , Setup };
 
 const TODO: &str = "https://todo.example.org";
@@ -81,4 +82,44 @@ fn a_connection_there_says_where_the_host_is() {
 	assert_eq!( here[ "result" ].get( "main" ) , None );
 	assert!( ask( "todo.example.org" , HOME ).is_none() , "another address is another site" );
 	assert!( ask( "lambda.example.com" , TODO ).is_none() );
+}
+
+#[ test ]
+fn the_icon_of_a_home_screen() {
+	let host = finish( Host::start( Setup::New ) );
+	let read = |path: &str , at: &str| -> Value {
+		let answer = get( &host , path , &[ ( "Host" , at ) ] );
+		assert_eq!( answer.header( "Content-Type" ) , "application/manifest+json" );
+		assert!( answer.header( "Cache-Control" ).contains( "no-store" ) );
+		serde_json::from_str( answer.text() ).unwrap()
+	};
+	let plain = read( "/_host/manifest.json" , "lambda.example.com" );
+	assert_eq!( ( &plain[ "name" ] , &plain[ "start_url" ] ) , ( &json!( "Lambda" ) , &json!( "/" ) ) );
+	let own = get( &host , "/_host/icon.png" , &[ ( "Host" , "lambda.example.com" ) ] );
+	assert_eq!( ( own.header( "Content-Type" ) , own.body.len() ) , ( "image/png" , 4 ) );
+
+	let owner = Browser::signed_in( &host );
+	let picture = json!( { "picture": "iVBORw0KGgoAAAA=" } );
+	let made = owner.send( &host , HOME , "session.new_icon" , &picture ).envelope();
+	let start = made[ "result" ][ "start" ].as_str().unwrap();
+	let with_start = read( &format!( "/_host/manifest.json?start={start}" ) , "lambda.example.com" );
+	assert_eq!( with_start[ "start_url" ] , format!( "/_host/sign-in#start={start}" ) );
+	let icon = with_start[ "icons" ][ 0 ][ "src" ].as_str().unwrap();
+	let answer = get( &host , icon , &[ ( "Host" , "lambda.example.com" ) ] );
+	assert_eq!( ( answer.header( "Content-Type" ) , answer.body.len() ) , ( "image/png" , 11 ) );
+	// One that is wrong is as if there were none.
+	let wrong = format!( "{}x" , &start[ ..start.len() - 1 ] );
+	for bad in [ &wrong , "\"},{" , "" ] {
+		let bad = bad.replace( '"' , "%22" ).replace( '{' , "%7b" ).replace( '}' , "%7d" );
+		assert_eq!(
+			read( &format!( "/_host/manifest.json?start={bad}" ) , "lambda.example.com" ) ,
+			plain
+		);
+	}
+
+	// An app with its own address has its own name, and nothing of the host's.
+	let text = format!( "name: Todo\naddress: {TODO}\npages: {{/: test/pages/start}}\n" );
+	host.apps.add( &text ).unwrap().unwrap();
+	let there = read( &format!( "/_host/manifest.json?start={start}" ) , "todo.example.org" );
+	assert_eq!( ( &there[ "name" ] , &there[ "start_url" ] ) , ( &json!( "Todo" ) , &json!( "/" ) ) );
 }

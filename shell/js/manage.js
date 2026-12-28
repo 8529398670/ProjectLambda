@@ -17,6 +17,7 @@ const Manage = {
 		"/_host/look": () => Look,
 		"/_host/trash": () => Trash,
 		"/_host/notices": () => Bell,
+		"/_host/home-screen": () => HomeScreen,
 	},
 
 	// What the next screen says first, such as that something was saved.

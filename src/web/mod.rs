@@ -9,6 +9,7 @@ mod files;
 mod headers;
 mod health;
 mod hooks;
+mod icon;
 mod lambdas;
 mod limits;
 pub( crate ) use limits::Limits;
@@ -418,6 +419,9 @@ impl Server {
 			// Programs look there for ways to sign in, and must not take the shell for one.
 			_ if path.starts_with( "/.well-known/" ) => plain( StatusCode::NOT_FOUND ) ,
 			_ if path == sealed::KEY_PATH => self.host_key() ,
+			_ if [ icon::MANIFEST_PATH , icon::PICTURE_PATH ].contains( &path ) => {
+				self.icon( path , site.clone() , request ).await
+			}
 			_ if path.starts_with( downloads::PATH ) && site.app.is_none() => match &self.moving {
 				Some( moving ) => {
 					downloads::answer( moving , path , request.method() , request.headers() ).await
