@@ -34,6 +34,7 @@ pub( super ) const LABEL_JOB_RESULT: &str = "job.result";
 pub( super ) const LABEL_EVENT: &str = "wire.event";
 const LABEL_LIST_DOC_KEY: &str = "doc.key.list";
 pub( super ) const LABEL_ESCROW: &str = "escrow.keys";
+pub( super ) const LABEL_KEY_SUBKEYS: &str = "key.subkeys";
 const LABEL_DOC_UNDO: &str = "doc.undo";
 const LABEL_DOC_FILES: &str = "doc.files";
 const LABEL_FILE_KEY: &str = "file.key";

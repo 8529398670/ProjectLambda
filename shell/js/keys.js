@@ -68,6 +68,7 @@ const Keys = {
 		Object.assign( this , { from: null , made: null } );
 		AppKeys.forget();
 		Trust.forget();
+		Granting.forget();
 		Shared.forget();
 		Picks.forget();
 	},

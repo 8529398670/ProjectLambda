@@ -22,7 +22,7 @@ pub( crate ) use groups::{
 };
 pub( crate ) use save::{ Change , Signer , end_over , forget_account , has_over , mark_due };
 pub( crate ) use sight::Sight;
-pub( crate ) use store::{ accounts_in , find , read };
+pub( crate ) use store::{ accounts_in , allow_keys , find , read };
 
 use serde::{ Deserialize , Serialize };
 

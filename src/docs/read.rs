@@ -37,7 +37,7 @@ impl Docs {
 				return Ok( None );
 			}
 			let shown =
-				Reader::new( tx , &instance , &collection , call ).show( doc , &meta , chosen )?;
+				Reader::new( tx , &instance , &collection , call )?.show( doc , &meta , chosen )?;
 			let shown = shown.ok_or_else( || Failure::no_key( id ) )?;
 			anyhow::Ok( Some( ( shown , meta ) ) )
 		};
@@ -119,7 +119,7 @@ impl Docs {
 		};
 
 		instance.database.view( |tx| {
-			let reader = Reader::new( tx , &instance , &collection , call );
+			let reader = Reader::new( tx , &instance , &collection , call )?;
 			let past = Past::read( tx , &instance , &collection , call , input )?;
 			let sight = Sight::new( tx , reach.account );
 			let mut items = Vec::new();

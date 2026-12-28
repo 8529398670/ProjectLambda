@@ -54,7 +54,7 @@ impl Docs {
 					Ok( () )
 				})?;
 				let show = |doc , meta: &Meta| past.show( doc , meta , chosen.as_deref() );
-				let reader = Reader::new( tx , &instance , &collection , call );
+				let reader = Reader::new( tx , &instance , &collection , call )?;
 				let page = self.page( call , &reader , &query , run.finish() , show )?;
 				Ok( Json::object( page ) )
 			});
@@ -65,7 +65,7 @@ impl Docs {
 		// Runs it over the docs themselves.
 		let scan = |tx: &Tx| {
 			let ( mut run , mut closed ) = ( query.start() , 0 );
-			let reader = Reader::new( tx , &instance , &collection , call );
+			let reader = Reader::new( tx , &instance , &collection , call )?;
 			let sight = Sight::new( tx , reach.account );
 			each_doc( tx , collection.id , |doc , meta| {
 				if !may_read( &sight , &collection , &meta )? {
@@ -113,7 +113,7 @@ impl Docs {
 			};
 			let finish = |tx: &Tx , run: Option<Run>| {
 				let Some( mut run ) = run else { return scan( tx ) };
-				let reader = Reader::new( tx , &instance , &collection , call );
+				let reader = Reader::new( tx , &instance , &collection , call )?;
 				let ( mut closed , sight ) = ( 0 , Sight::new( tx , reach.account ) );
 				if Collection::state( tx , collection.id )?.has_sealed {
 					each_doc( tx , collection.id , |doc , meta| {

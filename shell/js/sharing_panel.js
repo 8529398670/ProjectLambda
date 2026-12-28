@@ -214,6 +214,7 @@ const SharingPanel = {
 		const { items: members } = await Sharing.groupMembers( page , { id } );
 		const { items: links } = await Links.list( page , { group: id } );
 		const back = () => this.drawGroups( page );
+		const keys = await Sharing.keysOf( page , id );
 		const isMine = group.manages && !group.is_everyone;
 		const save = isMine && ( ( changes ) => Sharing.changeGroup( page , { id , members: changes } , true ) );
 		const name = Build.input( group.name );
@@ -223,9 +224,12 @@ const SharingPanel = {
 			group.name,
 			this.members( members , null , save ),
 			group.is_everyone && Build.line( Text.get( "sharing.everyone_help" ) , "mt-3" ),
+			keys.names.length > 0 && Build.line( Text.get( "sharing.keys" , { names: Sharing.join( keys.names ) } ) , "mt-3" ),
+			keys.isShut && Build.line( Text.get( "sharing.no_keys" ) , "mt-3" ),
 			save && this.adding( save , { withGroups: false , there } ),
 			links.length > 0 && this.links( page , links ),
 			isMine && Build.more( Text.get( "sharing.settings" ) , Build.field( Text.get( "sharing.name" ) , name ) , Build.buttons(
+				this.button( Text.get( keys.isShut ? "sharing.allow_keys" : "sharing.refuse_keys" ) , () => Sharing.allowKeys( page , id , keys.isShut ) ),
 				this.button( Text.get( "editor.save" ) , () => Sharing.renameGroup( page , { id , name: name.value } , true ) ),
 				this.button( Text.get( "sharing.delete" ) , async () => {
 					if ( await Ask.show( group.name , Text.get( "sharing.delete_question" ) , Text.get( "sharing.delete" ) , Text.get( "ask.no" ) ) ) await Sharing.deleteGroup( page , { id } , true );

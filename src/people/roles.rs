@@ -20,9 +20,10 @@ pub( crate ) enum Role {
 
 /// What a viewer can use of the verbs that change something. A lambda can work without changing
 /// a doc, and what it asks for is asked here again.
-const VIEWERS_CAN: [ &str; 13 ] = [
+const VIEWERS_CAN: [ &str; 14 ] = [
 	// What the host can open is for the owner to pick, whatever somebody's role is.
 	"escrow.save" ,
+	"rights.save" ,
 	"lambdas.call" ,
 	"lambdas.cancel" ,
 	"lambdas.start" ,

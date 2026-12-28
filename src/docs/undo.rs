@@ -25,7 +25,7 @@ use crate::lists::Sight;
 use crate::lists::text::Can;
 use crate::people::Instance;
 use crate::store::{ DOC_META , Tx };
-use crate::wire::{ Access , Call , Failure , Input , Reach };
+use crate::wire::{ Access , Call , Failure , Input , Kind , Reach };
 
 /// The changes of one doc or file, the last one first.
 pub( super ) struct Group {
@@ -267,6 +267,10 @@ impl Docs {
 		})?;
 		// The shell takes back a share too.
 		let is_sealed = all.iter().any( |group| group.is_sealed() || group.share().is_some() );
+		if is_sealed && call.caller.kind() == Kind::Key {
+			// The notes open in a browser only.
+			return Err( Failure::end_to_end().into() );
+		}
 		if target.action.is_outside || !may {
 			// The next press is about what came before it.
 			instance.database.update( |tx| {
@@ -357,7 +361,7 @@ impl Docs {
 			account: reach.account ,
 			action: call.action_id ,
 			keyed: None ,
-			lambda: None ,
+			opens: None ,
 			now: None ,
 			origin: Some( target.origin( call , reach ) ) ,
 		};
@@ -459,9 +463,7 @@ impl Docs {
 				let mut notes = Vec::new();
 				for ( one , kept ) in &group.changes {
 					let Kept::Sealed( note ) = kept else { continue };
-					if let Some( permit ) = note.permit {
-						size += permits.add_id( tx , permit )?;
-					}
+					size += permits.add_note( tx , note )?;
 					notes.push( show_note( one , note ) );
 				}
 				one.insert( "notes".to_owned() , Json::List( notes ) );
@@ -484,7 +486,9 @@ impl Docs {
 			( "has_calls".to_owned() , has_calls.into() ) ,
 			( "before".to_owned() , next.filter( |_| !is_all ).into() ) ,
 		]);
-		shown.extend( permits.field( tx )?.map( |( name , value )| ( name.to_owned() , value ) ) );
+		shown.extend(
+			permits.field( tx )?.into_iter().map( |( name , value )| ( name.to_owned() , value ) ) ,
+		);
 		Ok( Json::Object( shown ) )
 	}
 

@@ -235,20 +235,20 @@ const Undo = {
 	// is worked out.
 	async takeSealed( page , answer , direction , skip , act , done ) {
 		const { action , standing } = answer;
-		const [ docs , shares , permits ] = [ [ ...answer.docs ] , [ ...answer.shares ?? [] ] , { ...answer.permits } ];
+		const [ docs , shares , given ] = [ [ ...answer.docs ] , [ ...answer.shares ?? [] ] , Copy.joinProofs( {} , answer ) ];
 		for ( let { before } = answer; before; ) {
 			const part = await this.ask( page , `actions.${direction}` , { action , before } );
 			if ( part.standing !== standing || !part.docs ) throw this.changed();
 			docs.push( ...part.docs );
 			shares.push( ...part.shares ?? [] );
-			Object.assign( permits , part.permits );
+			Copy.joinProofs( given , part );
 			if ( part.before && part.before >= before ) throw this.changed();
 			( { before } = part );
 		}
 		const sealed = docs.filter( ( { notes } ) => notes );
 		await Promise.all( [ ...new Set( sealed.map( ( { collection } ) => collection ) ) ].map( ( collection ) => Docs.sync( page , Docs.collection( page , { collection } , true ) ) ) );
 		const checked = new Map();
-		const made = await Promise.all( sealed.map( ( one ) => this.work( page , one , permits , checked ) ) );
+		const made = await Promise.all( sealed.map( ( one ) => this.work( page , one , given , checked ) ) );
 		const clashes = made.flatMap( ( one ) => one.clashes );
 		if ( clashes.length > 0 && !skip ) throw this.changed( { clashes } );
 		done.label ??= made.find( ( { label } ) => label )?.label;
@@ -261,12 +261,12 @@ const Undo = {
 		// The host looks for clashes of its own, so those docs go first.
 		const own = docs.filter( ( { notes } ) => !notes ).map( ( { collection , uuid } ) => ( { entry: { verb: "docs.undo" , input: { collection , uuid } } } ) );
 		// Who has something changes last, as nobody has to lose what is gone after this.
-		const given = shares.map( ( { uuid , share } ) => ( { seal: async () => done.changed.push( ...[ await Sharing.takeBack( page , share , act ) ].filter( Boolean ) ) , entry: { verb: "docs.undo" , input: { uuid , leave: true } } } ) );
+		const back = shares.map( ( { uuid , share } ) => ( { seal: async () => done.changed.push( ...[ await Sharing.takeBack( page , share , act ) ].filter( Boolean ) ) , entry: { verb: "docs.undo" , input: { uuid , leave: true } } } ) );
 		const left = [ ...own , ...made ];
-		if ( left.length === 0 ) left.push( ...given.splice( 0 ) );
+		if ( left.length === 0 ) left.push( ...back.splice( 0 ) );
 		while ( left.length > 0 ) {
 			const batch = await this.batchOf( left , act );
-			if ( left.length === 0 ) left.push( ...given.splice( 0 ) );
+			if ( left.length === 0 ) left.push( ...back.splice( 0 ) );
 			const undoes = { action , standing , direction };
 			const { results , changed , more , is_final } = await this.ask( page , "docs.batch" , { changes: batch.map( ( { entry } ) => entry ) , undoes , skip_clashes: skip } , act );
 			done.changed.push( ...changed );
@@ -303,7 +303,7 @@ const Undo = {
 
 	// work says what a doc is without the changes that its notes are about. With `isWhole` those
 	// are of many actions, and what is noted now is only the difference.
-	async work( page , one , permits , checked , isWhole = false ) {
+	async work( page , one , given , checked , isWhole = false ) {
 		const collection = Docs.collection( page , one , true );
 		const copy = Docs.copy( page , collection );
 		const known = copy.docs.get( one.uuid );
@@ -312,13 +312,10 @@ const Undo = {
 		const isThere = !item.deleted && !item.expired;
 		// Someone deleted it or brought it back since the notes were given.
 		if ( isThere === Boolean( one.was ) ) throw this.changed();
-		const permitOf = ( id ) => {
-			const place = `${collection.id}/${id}`;
-			if ( !checked.has( place ) ) checked.set( place , copy.readPermit( id , permits[ id ] ) );
-			return checked.get( place );
-		};
-		const notes = await copy.openNotes( item , one.notes , permitOf );
-		const data = isThere ? copy.dataOf( known ) : await copy.openOld( one.was , permits );
+		if ( !checked.has( collection.id ) ) checked.set( collection.id , copy.proofsOf( given ) );
+		const proofs = checked.get( collection.id );
+		const notes = await copy.openNotes( item , one.notes , proofs );
+		const data = isThere ? copy.dataOf( known ) : await copy.openOld( one.was , proofs );
 		const back = Back.take( notes.flatMap( ( { changes } ) => [ ...changes ].reverse() ) , isThere , data );
 		const name = Fields.nameOf( back.isThere ? back.data : data , collection.name_field );
 		const shown = Fields.nameOf( data , collection.name_field );

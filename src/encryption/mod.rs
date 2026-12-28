@@ -17,9 +17,11 @@ mod uuid;
 #[ cfg( test ) ]
 mod tests;
 
+#[ cfg( test ) ]
+pub( crate ) use boxes::seal_subkey;
 pub use boxes::{
-	BOX_GROWS , BOX_PUBLIC_SIZE , BoxKey , BoxPublicKey , CARRIER_SIZE , NotPublicKey , open_escrow ,
-	seal_doc_key_for_account , seal_escrow , seal_job_result ,
+	BOX_GROWS , BOX_PUBLIC_SIZE , BoxKey , BoxPublicKey , CARRIER_SIZE , NotPublicKey , SubkeyOf ,
+	open_escrow , open_subkey , seal_doc_key_for_account , seal_escrow , seal_job_result ,
 };
 pub use codes::{ CodeSecret , PasswordHash , new_emergency_code };
 pub use files::{
@@ -48,8 +50,8 @@ pub use signing::{
 	Statement , UnderList ,
 };
 pub use subkeys::{
-	CollectionKey , CsrfKey , DocIdKey , DocKey , FileKey , FilesKey , HostKeys , InstanceKeys , Key ,
-	MessageKey , PageFileKey , RecordKey , RequestKey , WrapKey ,
+	ApiSecret , CollectionKey , CsrfKey , DocIdKey , DocKey , FileKey , FilesKey , HostKeys ,
+	InstanceKeys , Key , MessageKey , PageFileKey , RecordKey , RequestKey , WrapKey ,
 };
 pub use uuid::{ NotUuid , Uuid };
 

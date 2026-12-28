@@ -9,6 +9,7 @@ mod history;
 mod holder;
 mod news;
 mod once;
+mod opened;
 mod past;
 pub mod paths;
 mod permits;
@@ -16,6 +17,7 @@ mod query;
 mod read;
 mod reader;
 mod reseal;
+mod rights;
 mod sealed;
 mod shares;
 mod sharing;
@@ -37,6 +39,7 @@ pub( crate ) use past::moment_of;
 pub( crate ) use permits::release;
 pub( crate ) use read::read_limit;
 pub( crate ) use reseal::{ Chosen , copy_some , reseal };
+pub( crate ) use rights::{ forget_subkeys , has_subkeys };
 pub( crate ) use sealed::read_bytes;
 pub( crate ) use sharing::{ is_read_by , is_shared_by , may_add };
 pub use take_in::{ Counts , Fit , Taking };
@@ -377,6 +380,9 @@ impl Docs {
 			( "lists.save" , true , Self::save_list ) ,
 			( "escrow.wanted" , false , Self::show_wanted ) ,
 			( "escrow.save" , true , Self::save_escrow ) ,
+			( "lists.keys" , true , Self::allow_keys ) ,
+			( "rights.read" , false , Self::read_rights ) ,
+			( "rights.save" , true , Self::save_rights ) ,
 		] {
 			let docs = Arc::clone( &docs );
 			const PAGES: &[ Kind ] = &[ Kind::Page , Kind::Visitor ];

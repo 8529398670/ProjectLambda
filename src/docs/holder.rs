@@ -173,16 +173,24 @@ impl Holder {
 		Ok( is_there.then_some( Self { collection , doc , meta } ) )
 	}
 
-	/// Checks what a lambda may do with a doc that the host cannot open.
+	/// Checks what a lambda or an API key may do with a doc that the host cannot open.
 	fn check( &self , tx: &Tx , instance: &Instance , reach: &Reach , want: Access ) -> Result<()> {
-		if !self.is_sealed() || reach.run.is_none() && reach.keyed.is_none() {
+		if !self.is_sealed()
+			|| reach.run.is_none() && reach.keyed.is_none() && reach.key.is_none()
+		{
 			return Ok( () );
 		}
 		let given = reach.keyed.as_ref();
 		let given = given.filter( |keyed| keyed.key( self.collection.id , self.doc ).is_some() );
 		let Some( keyed ) = given else {
 			// The rights of the account are what counts then, and those are checked already.
-			let found = self.host_key( tx , instance , reach )?;
+			let found = match Escrow::of( tx , instance , reach )? {
+				Some( escrow ) if want == Access::Write => {
+					escrow.key_to_change( self.collection.id , self.doc , &self.meta )?
+				}
+				Some( escrow ) => escrow.key( self.collection.id , self.doc , &self.meta )? ,
+				None => None ,
+			};
 			return Ok( found.map( |_| () ).ok_or_else( || Failure::no_key( self.id() ) )? );
 		};
 		if want == Access::Write && !keyed.may_change( self.collection.id , self.doc , self.id() ) {
@@ -278,7 +286,7 @@ impl Holder {
 
 	/// The key of an end-to-end doc that the host can open by itself for a lambda.
 	fn host_key( &self , tx: &Tx , instance: &Instance , reach: &Reach ) -> Result<Option<DocKey>> {
-		let escrow = Escrow::of( tx , instance , reach );
+		let escrow = Escrow::of( tx , instance , reach )?;
 		escrow.map_or( Ok( None ) , |escrow| escrow.key( self.collection.id , self.doc , &self.meta ) )
 	}
 

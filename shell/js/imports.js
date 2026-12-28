@@ -209,11 +209,12 @@ const Imports = {
 			from.loading = Promise.resolve();
 			await from.open();
 			for ( let after; ; ) {
-				const { items , permits = {} , lists = [] } = await Transport.send( "imports.waiting" , { id: one.id , collection , after } );
+				const { items , lists = [] , ...given } = await Transport.send( "imports.waiting" , { id: one.id , collection , after } );
 				if ( items.length === 0 ) break;
 				from.lists = await this.listsOf( page , lists );
+				const proofs = from.proofsOf( given );
 				await Files.each( items , async ( item ) => {
-					const doc = await this.read( page , one.id , from , item , permits );
+					const doc = await this.read( page , one.id , from , item , proofs );
 					const list = item.doc.list && await Placing.listFor( page , one.id , lists , personOf , item.doc.list.id );
 					await Arriving.save( page , here.name , { ...doc , list } , choiceOf( name ) , one.id , act );
 					tell();
@@ -235,8 +236,8 @@ const Imports = {
 	},
 
 	// read checks and opens a doc of an import, and finds its files.
-	async read( page , id , from , { doc , files , is_clash } , permits ) {
-		if ( doc.sealed && !await from.isSigned( doc , ( permit ) => from.readPermit( permit , permits[ permit ] ) , true ) ) throw from.bad( doc.id );
+	async read( page , id , from , { doc , files , is_clash } , proofs ) {
+		if ( doc.sealed && !await from.isSigned( doc , proofs , true ) ) throw from.bad( doc.id );
 		const place = { copy: from , item: doc.sealed ? doc : null };
 		const read = async ( file , piece ) => ( await Transport.exchange( "imports.read" , { id , file , piece } , new Uint8Array() ) ).beside;
 		const open = ( item ) => {

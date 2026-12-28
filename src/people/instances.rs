@@ -572,6 +572,17 @@ impl People {
 		self.instance( id ).unwrap()
 	}
 
+	/// Saves an API key of an account, or deletes it.
+	#[ cfg( test ) ]
+	pub( crate ) fn set_test_key( &self , id: Uuid , account: Option<Uuid> ) {
+		self.database
+			.update( |tx| match account {
+				Some( account ) => crate::api_keys::put_test_key( tx , id , account ) ,
+				None => tx.delete( crate::store::API_KEYS , id.as_bytes() ).map( |_| () ) ,
+			})
+			.unwrap();
+	}
+
 	/// Saves an account with these keys, as if its owner had signed them.
 	#[ cfg( test ) ]
 	pub( crate ) fn add_test_account(

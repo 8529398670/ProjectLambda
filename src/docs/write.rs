@@ -71,8 +71,8 @@ pub( super ) struct Who<'a> {
 	pub( super ) account: Uuid ,
 	pub( super ) action: Uuid ,
 	pub( super ) keyed: Option<&'a Keyed> ,
-	/// The lambda that makes them, if one does.
-	pub( super ) lambda: Option<Uuid> ,
+	/// Who makes them, if that can be a lambda or somebody with an API key.
+	pub( super ) opens: Option<&'a Reach> ,
 	/// Without one it is the moment when the turn comes.
 	pub( super ) now: Option<Timestamp> ,
 	/// What the changes are a part of. What the host does by itself cannot be taken back.
@@ -96,7 +96,7 @@ impl Who<'_> {
 			account ,
 			action: Uuid::random() ,
 			keyed: None ,
-			lambda: None ,
+			opens: None ,
 			now: Some( now ) ,
 			origin: None ,
 		}
@@ -306,7 +306,7 @@ impl Docs {
 			account: reach.account ,
 			action: call.action_id ,
 			keyed: reach.keyed.as_deref() ,
-			lambda: ( reach.run.is_some() && reach.visit.is_none() ).then_some( reach.piece ) ,
+			opens: Some( reach ) ,
 			now: None ,
 			origin: Some( origin ) ,
 		};
@@ -334,6 +334,10 @@ impl Docs {
 		let mut held = None;
 		let ( mut indexed , mut unread , mut gone ) = ( Vec::new() , BTreeSet::new() , Vec::new() );
 		let saved = instance.database.update( |tx| {
+			let escrow = match who.opens {
+				Some( reach ) => Escrow::of( tx , instance , reach )? ,
+				None => None ,
+			};
 			// Whole seconds are always written with the same length, so they sort as
 			// texts too.
 			let now = who.now.unwrap_or_else( Timestamp::now );
@@ -346,7 +350,7 @@ impl Docs {
 				sight: Sight::new( tx , who.account ) ,
 				action: who.action ,
 				keyed: who.keyed ,
-				escrow: who.lambda.and_then( |lambda| Escrow::for_lambda( tx , instance , lambda ) ) ,
+				escrow ,
 				now ,
 				room: None ,
 				indexed: Vec::new() ,

@@ -335,7 +335,7 @@ impl Docs {
 				let Some( meta ) = meta else { continue };
 				let was_there = meta.gone.is_none();
 				let ( was , body ) = super::trash::last_state( tx , collection.id , doc , &meta )?;
-				let reader = super::reader::Reader::new( tx , &instance , &collection , call );
+				let reader = super::reader::Reader::new( tx , &instance , &collection , call )?;
 				let Some( ( data , _held ) ) = reader.data_of( doc , &was , &body )? else { continue };
 				let outcome = take_back( &group.open_changes()? , was_there , &data );
 				let is_other =
@@ -463,9 +463,7 @@ fn show_action(
 				if !opens( &seen.sight , action.account , &note )? {
 					continue;
 				}
-				if let Some( permit ) = note.permit {
-					permits.add_id( tx , permit )?;
-				}
+				permits.add_note( tx , &note )?;
 				vec![ ( "note" , show_note( &one , &note ) ) ]
 			}
 			Kept::File( _ ) | Kept::Call( _ ) => continue ,

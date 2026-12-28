@@ -124,6 +124,7 @@ impl Record {
 			ending: Ending::default() ,
 			visit: None ,
 			key: self.key ,
+			opener: None ,
 		}
 	}
 

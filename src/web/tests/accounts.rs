@@ -299,6 +299,12 @@ fn every_verb_with_the_ids_of_someone_else() {
 		( "people.find" , json!( { "ids": [ doc ] } ) ) ,
 		( "lists.due" , json!( {} ) ) ,
 		( "escrow.wanted" , json!( {} ) ) ,
+		( "lists.keys" , json!( { "list": doc , "allowed": false } ) ) ,
+		( "rights.read" , json!( {} ) ) ,
+		(
+			"rights.save" ,
+			json!( { "list": { "text": "{}" , "signature": "AAAA" , "key_number": 1 } , "rights": [] , "subkeys": [] } ) ,
+		) ,
 		( "escrow.save" , json!( { "keys": [ { "id": doc , "number": 1 , "sealed": "AAAA" } ] } ) ) ,
 		( "links.list" , json!( {} ) ) ,
 		( "links.list" , json!( { "list": doc } ) ) ,

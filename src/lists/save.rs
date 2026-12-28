@@ -262,6 +262,7 @@ impl Change {
 			next_end: list.next_end( now ) ,
 			is_hosts: false ,
 			gone: None ,
+			no_keys: before.as_ref().is_some_and( |( head , .. )| head.no_keys ) ,
 		};
 		tx.put( LIST_HEADS , list.id.as_bytes() , &head )?;
 		if is_everyone {

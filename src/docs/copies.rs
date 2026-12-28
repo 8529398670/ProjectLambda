@@ -170,7 +170,7 @@ impl Docs {
 			if !is_kept || !knows( &sight , &meta )? {
 				return Err( no_doc().into() );
 			}
-			let reader = Reader::new( tx , &instance , &collection , call );
+			let reader = Reader::new( tx , &instance , &collection , call )?;
 			let before = before.map( |revision| copy_place( collection.id , doc , revision ) );
 			let most = if only.is_some() { 1 } else { STEP };
 			let kept: Vec<( _ , Kept )> =

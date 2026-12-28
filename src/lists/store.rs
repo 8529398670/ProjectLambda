@@ -9,7 +9,7 @@ use serde::{ Deserialize , Serialize };
 use super::text::{ Kind , List , Who };
 use crate::encryption::Uuid;
 use crate::json::Json;
-use crate::store::{ LIST_HEADS , LIST_KEYS , LIST_NUMBERS , LIST_OLDER , LISTS , LISTS_OF , Tx };
+use crate::store::{ LIST_HEADS , LIST_KEYS , LIST_NUMBERS , LIST_OLDER , LISTS , LISTS_OF , Tx , WriteTx };
 
 /// What the host knows of a list besides its texts.
 #[ derive( Clone , Debug , Serialize , Deserialize ) ]
@@ -39,6 +39,9 @@ pub( crate ) struct Head {
 	/// When the group was deleted. It stays, so that no browser takes another one for it.
 	#[ serde( default , skip_serializing_if = "Option::is_none" ) ]
 	pub gone: Option<Timestamp> ,
+	/// Whether whoever manages it lets no API key open its docs.
+	#[ serde( default , skip_serializing_if = "std::ops::Not::not" ) ]
+	pub no_keys: bool ,
 }
 
 /// One version, as it was signed.
@@ -188,10 +191,18 @@ pub( crate ) fn read(
 		( "id" , id.into() ) ,
 		( "name" , head.name.into() ) ,
 		( "due" , head.due.into() ) ,
+		( "no_keys" , head.no_keys.into() ) ,
 		( "versions" , versions ) ,
 		( "keys" , Json::List( keys ) ) ,
 		( "older" , Json::List( older.collect::<Result<_>>()? ) ) ,
 	])))
+}
+
+/// Notes whether API keys can open the docs of a list.
+pub( crate ) fn allow_keys( tx: &WriteTx , id: Uuid , is_allowed: bool ) -> Result<()> {
+	let head: Option<Head> = tx.get( LIST_HEADS , id.as_bytes() )?;
+	let head = head.context( "a list has no head" )?;
+	tx.put( LIST_HEADS , id.as_bytes() , &Head { no_keys: !is_allowed , ..head } )
 }
 
 /// The accounts that get to a list now, by themselves or through a group.

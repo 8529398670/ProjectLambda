@@ -8,6 +8,7 @@ use jiff::Timestamp;
 use super::request::take_action;
 use super::{ Beside , Came , Cookie , Failure , Site };
 use crate::actions::{ About , TAKEN_BACK };
+use crate::api_keys::Opener;
 use crate::encryption::{ SignPublicKey , Uuid };
 use crate::jobs::InJob;
 use crate::json::{ Json , Object };
@@ -85,6 +86,8 @@ pub struct Reach {
 	pub visit: Option<Arc<Visit>> ,
 	/// The API key that all of it began with.
 	pub key: Option<Uuid> ,
+	/// What opens end-to-end docs, as long as a request with an API key runs. No lambda gets it.
+	pub opener: Option<Arc<Opener>> ,
 }
 
 /// A running call of a lambda. What the lambda asks for belongs to the same action.
@@ -139,6 +142,7 @@ impl Reach {
 			ending: Ending::default() ,
 			visit: None ,
 			key: None ,
+			opener: None ,
 		}
 	}
 }

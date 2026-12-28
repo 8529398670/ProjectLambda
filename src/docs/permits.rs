@@ -9,8 +9,9 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde::{ Deserialize , Serialize };
 
 use super::copies::Kept;
+use super::rights::{ kept_list , kept_right };
 use super::{ Meta , each };
-use crate::actions;
+use crate::actions::{ self , SealedNote };
 use crate::encryption::{ SignPublicKey , Uuid };
 use crate::json::{ Json , Object };
 use crate::lambdas::Keyed;
@@ -120,28 +121,73 @@ pub( super ) fn signer_of( tx: &Tx , id: Uuid ) -> Result<( SignPublicKey , OfAc
 	Ok( ( signer , OfAccount { number: permit.key_number , text: permit.text , signature } ) )
 }
 
-/// The permits that one answer needs, each once.
+/// What one answer needs so that a device can check who made the changes in it: permits, and what
+/// accounts signed for their API keys. Each is there once.
 #[ derive( Default ) ]
-pub( super ) struct Permits( BTreeSet<Uuid> );
+pub( super ) struct Permits {
+	permits: BTreeSet<Uuid> ,
+	/// API keys.
+	rights: BTreeSet<Uuid> ,
+	/// The accounts that they are of.
+	accounts: BTreeSet<Uuid> ,
+}
 
 impl Permits {
-	/// Adds the permit of a doc, and gives how many bytes that adds to the answer.
+	/// Adds what a doc needs, and gives how many bytes that adds to the answer.
 	pub fn add( &mut self , tx: &Tx , meta: &Meta ) -> Result<u64> {
-		permit_of( meta ).map_or( Ok( 0 ) , |id| self.add_id( tx , id ) )
+		let Some( sealed ) = &meta.sealed else { return Ok( 0 ) };
+		self.add_both( tx , sealed.permit , sealed.right )
 	}
 
-	/// The same for a permit itself.
-	pub fn add_id( &mut self , tx: &Tx , id: Uuid ) -> Result<u64> {
-		if self.0.insert( id ) { Ok( show( tx , id )?.to_string().len() as u64 ) } else { Ok( 0 ) }
+	/// The same for a note.
+	pub fn add_note( &mut self , tx: &Tx , note: &SealedNote ) -> Result<u64> {
+		self.add_both( tx , note.permit , note.right )
 	}
 
-	/// The field of the answer, if it needs one.
-	pub fn field( &self , tx: &Tx ) -> Result<Option<( &'static str , Json )>> {
-		if self.0.is_empty() {
-			return Ok( None );
+	fn add_both( &mut self , tx: &Tx , permit: Option<Uuid> , right: Option<Uuid> ) -> Result<u64> {
+		let mut size = 0;
+		if let Some( id ) = permit
+			&& self.permits.insert( id )
+		{
+			size += show( tx , id )?.to_string().len();
 		}
-		let shown = self.0.iter().map( |id| Ok( ( id.to_string() , show( tx , *id )? ) ) );
-		Ok( Some( ( "permits" , Json::Object( shown.collect::<Result<Object>>()? ) ) ) )
+		if let Some( key ) = right
+			&& self.rights.insert( key )
+		{
+			let ( kept , right ) = kept_right( tx , key )?.context( "a right is missing" )?;
+			size += kept.show().to_string().len();
+			if self.accounts.insert( right.account )
+				&& let Some( list ) = kept_list( tx , right.account )?
+			{
+				size += list.show().to_string().len();
+			}
+		}
+		Ok( size as u64 )
+	}
+
+	/// The fields of the answer, if it needs any.
+	pub fn field( &self , tx: &Tx ) -> Result<Vec<( &'static str , Json )>> {
+		let mut fields = Vec::new();
+		if !self.permits.is_empty() {
+			let shown = self.permits.iter().map( |id| Ok( ( id.to_string() , show( tx , *id )? ) ) );
+			fields.push( ( "permits" , Json::Object( shown.collect::<Result<Object>>()? ) ) );
+		}
+		if !self.rights.is_empty() {
+			let mut rights = Object::new();
+			for key in &self.rights {
+				let ( kept , _ ) = kept_right( tx , *key )?.context( "a right is missing" )?;
+				rights.insert( key.to_string() , kept.show() );
+			}
+			let mut lists = Object::new();
+			for account in &self.accounts {
+				if let Some( list ) = kept_list( tx , *account )? {
+					lists.insert( account.to_string() , list.show() );
+				}
+			}
+			fields.push( ( "rights" , Json::Object( rights ) ) );
+			fields.push( ( "rights_lists" , Json::Object( lists ) ) );
+		}
+		Ok( fields )
 	}
 }
 

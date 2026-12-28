@@ -9,11 +9,13 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use jiff::Timestamp;
 use serde::{ Deserialize , Serialize };
 
-use super::escrow;
+use super::escrow::{ self , Escrow };
 use super::fields::What;
 use super::news::MOST;
+use super::opened::{ ByKey , NewKey };
 use super::permits::{ Permits , hold };
-use super::read::{ STEP , describe , size_of };
+use super::read::{ STEP , describe , say_closed , size_of };
+use super::reader::Reader;
 use super::trash::{ describe_gone , read_delete_at };
 use super::write::{ KeptNote , Noted , Writer , answer };
 use super::{
@@ -23,8 +25,8 @@ use super::{
 use crate::actions::{ self , How , Note , Numbered , SealedNote };
 use crate::collections::{ Collection , Encryption , SavedMode };
 use crate::encryption::{
-	BODY_GROWS , DocChange , DocKey , DocNote , SignKey , SignedMode , Statement , Uuid ,
-	WRAPPED_KEY_SIZE , count_files_keys , seal_body , seal_note ,
+	BODY_GROWS , DocChange , DocKey , DocNote , FilesKey , SignKey , SignedMode , Statement , Uuid ,
+	WRAPPED_KEY_SIZE , count_files_keys , seal_body , seal_note , unwrap_files_keys , wrap_files_keys ,
 };
 use crate::json::{ Json , Object , write_object };
 use crate::keys::Ending;
@@ -53,6 +55,9 @@ pub( super ) struct Sealed {
 	/// only where the owner picked that the host can open the docs of everybody who has it.
 	#[ serde( default , skip_serializing_if = "Option::is_none" ) ]
 	pub lambda: Option<String> ,
+	/// The API key that changed it. What its account signed for it says what it is signed with.
+	#[ serde( default , skip_serializing_if = "Option::is_none" ) ]
+	pub right: Option<Uuid> ,
 }
 
 /// How long an object with nothing in it is.
@@ -152,6 +157,7 @@ fn read_note(
 		signature: URL_SAFE_NO_PAD.encode( signature ) ,
 		permit: None ,
 		lambda: None ,
+		right: None ,
 		list: list.map( |under| ( under , change.account ) ) ,
 	};
 	Ok( ( actions::Kept::Sealed( kept ) , input.flag( "same" )? ) )
@@ -245,6 +251,7 @@ impl Put {
 				signature: URL_SAFE_NO_PAD.encode( signature ) ,
 				permit: None ,
 				lambda: None ,
+				right: None ,
 			} ,
 			list ,
 			body ,
@@ -351,12 +358,42 @@ impl Writer<'_> {
 	}
 }
 
+/// Gives a doc a new key, as every device does with a change, so that what a stopped API key opened
+/// before opens nothing that comes later.
+fn renew(
+	by_key: &ByKey ,
+	collection: Uuid ,
+	( doc , old ): ( Uuid , &DocKey ) ,
+	meta: &mut Meta ,
+) -> Result<NewKey> {
+	let made = by_key.make( collection , doc , meta.list.map( |under| under.list ) )?;
+	let new = made.ok_or_else( Failure::end_to_end )?;
+	let mut files = match &meta.files_keys {
+		Some( wrapped ) => unwrap_files_keys( old , doc , &URL_SAFE_NO_PAD.decode( wrapped )? )
+			.map_err( |_| Failure::no_key( &meta.id ) )? ,
+		None => Vec::new() ,
+	};
+	if meta.has_new_files {
+		files.push( FilesKey::of( old ) );
+	}
+	meta.has_new_files = false;
+	meta.files_keys = ( !files.is_empty() )
+		.then( || URL_SAFE_NO_PAD.encode( wrap_files_keys( &new.key , doc , &files ) ) );
+	meta.key = URL_SAFE_NO_PAD.encode( &new.wrapped );
+	if let Some( under ) = &mut meta.list {
+		under.secret = new.number;
+	}
+	Ok( new )
+}
+
 /// Who signs what a lambda changes.
 enum Hand<'a> {
 	/// The lambda of the permit that an account signed for this call.
 	Keyed( &'a Keyed ) ,
 	/// The lambda itself, for docs that the host can open.
 	Own( Box<SignKey> ) ,
+	/// The API key of the request.
+	Right( &'a ByKey<'a> ) ,
 }
 
 impl Hand<'_> {
@@ -364,6 +401,7 @@ impl Hand<'_> {
 		match self {
 			Self::Keyed( keyed ) => keyed.sign( statement ) ,
 			Self::Own( signer ) => escrow::sign( signer , statement ) ,
+			Self::Right( by_key ) => escrow::sign( by_key.signer() , statement ) ,
 		}
 	}
 
@@ -374,6 +412,10 @@ impl Hand<'_> {
 	fn lambda( &self ) -> Option<String> {
 		let Self::Own( signer ) = self else { return None };
 		Some( URL_SAFE_NO_PAD.encode( signer.public().as_bytes() ) )
+	}
+
+	fn right( &self ) -> Option<Uuid> {
+		if let Self::Right( by_key ) = self { Some( by_key.id() ) } else { None }
 	}
 
 	fn hold( &self , tx: &WriteTx ) -> Result<()> {
@@ -442,6 +484,12 @@ impl Writer<'_> {
 		} else {
 			let doc = Uuid::random();
 			let made = match &self.escrow {
+				Some( escrow )
+					if escrow.signs_by_key( ( self.account , collection.id ) , None )?.is_some() =>
+				{
+					// It gets another one when it is signed.
+					Some( ( DocKey::random() , Vec::new() , 0 ) )
+				}
 				Some( escrow ) => escrow.make( self.account , collection.id , doc )? ,
 				None => None ,
 			};
@@ -475,7 +523,11 @@ impl Writer<'_> {
 				Some( _ ) => Failure::no_key( &meta.id ) ,
 				None => Failure::end_to_end() ,
 			};
-			return Ok( self.host_key( collection , doc , meta )?.ok_or_else( missing )? );
+			let found = match &self.escrow {
+				Some( escrow ) => escrow.key_to_change( collection , doc , meta )? ,
+				None => None ,
+			};
+			return Ok( found.ok_or_else( missing )? );
 		};
 		if !keyed.may_change( collection , doc , &meta.id ) {
 			let message = "This lambda was not allowed to change that doc.";
@@ -495,11 +547,21 @@ impl Writer<'_> {
 	}
 
 	/// Who signs a change of a lambda: the one of the permit, or else the lambda itself.
-	fn hand( &self , collection: Uuid , doc: Uuid ) -> Result<Hand<'_>> {
-		if let Some( keyed ) = self.keyed.filter( |keyed| keyed.key( collection , doc ).is_some() ) {
+	fn hand<'b>(
+		keyed: Option<&'b Keyed> ,
+		escrow: Option<&'b Escrow> ,
+		account: Uuid ,
+		( collection , doc ): ( Uuid , Uuid ) ,
+		old: Option<&Meta> ,
+	) -> Result<Hand<'b>> {
+		if let Some( keyed ) = keyed.filter( |keyed| keyed.key( collection , doc ).is_some() ) {
 			return Ok( Hand::Keyed( keyed ) );
 		}
-		let escrow = self.escrow.as_ref().ok_or_else( Failure::end_to_end )?;
+		let escrow = escrow.ok_or_else( Failure::end_to_end )?;
+		let old = old.map( |old| ( doc , old ) );
+		if let Some( by_key ) = escrow.signs_by_key( ( account , collection ) , old )? {
+			return Ok( Hand::Right( by_key ) );
+		}
 		Ok( Hand::Own( Box::new( escrow.signer() ) ) )
 	}
 
@@ -528,16 +590,27 @@ impl Writer<'_> {
 		data: &Object ,
 		noted: Option<Noted> ,
 	) -> Result<Object> {
-		let hand = self.hand( collection.id , doc )?;
+		let escrow = self.escrow.clone();
+		let hand =
+			Self::hand( self.keyed , escrow.as_deref() , self.account , ( collection.id , doc ) , old )?;
 		// It leaves the key of a doc as it is, also when its list has a newer secret.
 		if let Some( under ) = &mut meta.list {
 			let list = self.sight.list( under.list )?.context( "a doc is under no list" )?;
 			under.number = list.number;
 		}
+		let new = match &hand {
+			Hand::Right( by_key ) => Some( renew( by_key , collection.id , ( doc , key ) , &mut meta )? ) ,
+			_ => None ,
+		};
+		let key = new.as_ref().map_or( key , |new| &new.key );
 		// Without a permit it says nothing under a list, because no key of the account is in use.
 		let key_number = match ( &meta.sealed , &hand ) {
 			( _ , Hand::Keyed( keyed ) ) if meta.list.is_some() => keyed.key_number ,
+			( _ , Hand::Right( _ ) ) if meta.list.is_none() => {
+				new.as_ref().map_or( 0 , |new| new.number )
+			}
 			( Some( sealed ) , _ ) => sealed.key_number ,
+			( None , Hand::Right( _ ) ) => return Err( Failure::end_to_end().into() ) ,
 			( None , Hand::Keyed( keyed ) ) => keyed.key_number ,
 			( None , Hand::Own( _ ) ) => self
 				.escrow
@@ -564,8 +637,9 @@ impl Writer<'_> {
 		let signature = hand.sign( &state_of( &change , meta.list ) );
 		// First, so that the permit stays if the state before has it too.
 		hand.hold( self.tx )?;
-		let ( permit , lambda ) = ( hand.permit() , hand.lambda() );
-		meta.sealed = Some( Sealed { key_number , signature , permit , lambda: lambda.clone() } );
+		let ( permit , lambda , right ) = ( hand.permit() , hand.lambda() , hand.right() );
+		meta.sealed =
+			Some( Sealed { key_number , signature , permit , lambda: lambda.clone() , right } );
 		let kept = noted.map( |Noted { name , changes }| {
 			let is_same = changes.is_empty();
 			let label = self.recorder.as_ref().and_then( |recorder| recorder.label() );
@@ -589,6 +663,7 @@ impl Writer<'_> {
 				signature ,
 				permit ,
 				lambda ,
+				right ,
 				list: meta.list.map( |under| ( under , self.account ) ) ,
 			};
 			( actions::Kept::Sealed( kept ) , is_same )
@@ -620,7 +695,8 @@ impl Docs {
 				( "more" , ( !found.is_all ).into() ) ,
 			];
 			let anew = found.is_ahead.then( || ( "anew" , true.into() ) );
-			Ok( Json::object( parts.into_iter().chain( anew ).chain( found.permits.field( tx )? ) ) )
+			let more = say_closed( found.closed ).into_iter().chain( found.permits.field( tx )? );
+			Ok( Json::object( parts.into_iter().chain( anew ).chain( more ) ) )
 		})
 	}
 
@@ -661,6 +737,7 @@ impl Docs {
 			items: Vec::new() ,
 			lost: Vec::new() ,
 			size: 0 ,
+			closed: 0 ,
 			permits: Permits::default() ,
 		};
 		let own = [ reach.account.as_bytes() , id.as_bytes() ].concat();
@@ -696,8 +773,8 @@ impl Docs {
 		} else {
 			at.show( key , id , reach.account )
 		};
-		let Part { items , lost , permits , .. } = part;
-		Ok( Found { items , lost , permits , lists: heads , next , is_all , is_ahead } )
+		let Part { items , lost , permits , closed , .. } = part;
+		Ok( Found { items , lost , permits , closed , lists: heads , next , is_all , is_ahead } )
 	}
 }
 
@@ -707,6 +784,7 @@ pub( super ) struct Found {
 	pub lost: Vec<Json> ,
 	pub lists: Vec<Json> ,
 	pub permits: Permits ,
+	pub closed: u64 ,
 	pub next: String ,
 	/// Whether that is all of it.
 	pub is_all: bool ,
@@ -727,6 +805,8 @@ struct Part<'a> {
 	items: Vec<Json> ,
 	lost: Vec<Json> ,
 	size: u64 ,
+	/// How many docs there are that an API key cannot open.
+	closed: u64 ,
 	permits: Permits ,
 }
 
@@ -805,10 +885,25 @@ impl Part<'_> {
 			self.items.push( Json::object( parts.into_iter().chain( whose ) ) );
 			return Ok( true );
 		}
+		let is_key = self.call.caller.kind() == Kind::Key;
 		let mut shown = describe( &meta , doc , hides );
 		shown.insert( "change".to_owned() , number.into() );
 		shown.extend( describe_gone( &meta ) );
-		if let Some( sealed ) = &meta.sealed {
+		if is_key && meta.gone.is_none() && meta.sealed.is_some() {
+			let reader = Reader::new( tx , self.instance , self.collection , self.call )?;
+			let body = tx.body( &place )?.context( "every doc has a body" )?;
+			let Some( ( data , _held ) ) = reader.data_of( doc , &meta , &body )? else {
+				self.closed += 1;
+				return Ok( true );
+			};
+			shown.insert( "data".to_owned() , write_object( &data ).into() );
+		} else if is_key {
+			// It learns of one that is gone, and gets nothing sealed.
+			if meta.gone.is_none() {
+				let ( data , _held ) = read_data( tx , self.instance , collection , doc , &meta )?;
+				shown.insert( "data".to_owned() , write_object( &data ).into() );
+			}
+		} else if let Some( sealed ) = &meta.sealed {
 			let body = tx.body( &place )?.context( "every doc has a body" )?;
 			shown.insert( "sealed".to_owned() , sealed.show( &meta , &body , hides ) );
 		} else if meta.gone.is_none() {
@@ -823,7 +918,7 @@ impl Part<'_> {
 		if self.size > self.docs.settings.limits.call && !self.items.is_empty() {
 			return Ok( false );
 		}
-		if !hides {
+		if !hides && !is_key {
 			self.size += self.permits.add( tx , &meta )?;
 		}
 		self.call.hold( &shown , own )?;
@@ -908,7 +1003,9 @@ impl Sealed {
 		];
 		let permit = self.permit.map( |id| ( "permit" , id.into() ) );
 		let lambda = self.lambda.as_ref().map( |key| ( "lambda" , key.as_str().into() ) );
-		let signed = signed.into_iter().chain( permit ).chain( lambda ).filter( |_| !hides );
+		let right = self.right.map( |key| ( "right" , key.into() ) );
+		let signed = signed.into_iter().chain( permit ).chain( lambda ).chain( right );
+		let signed = signed.filter( |_| !hides );
 		let files_keys =
 			meta.files_keys.as_ref().map( |keys| ( "files_keys" , keys.as_str().into() ) );
 		let new_files = meta.has_new_files.then( || ( "new_files" , true.into() ) );
@@ -945,7 +1042,9 @@ pub( super ) fn show_note( Numbered { part , .. }: &Numbered , note: &SealedNote
 		[ ( "list" , show_under( under ) ) , ( "by" , by.into() ) , ( "changed_by" , before.into() ) ]
 	});
 	let lambda = note.lambda.as_ref().map( |key| ( "lambda" , key.as_str().into() ) );
-	Json::object( parts.into_iter().chain( permit ).chain( lambda ).chain( list.into_iter().flatten() ) )
+	let right = note.right.map( |key| ( "right" , key.into() ) );
+	let signer = permit.into_iter().chain( lambda ).chain( right );
+	Json::object( parts.into_iter().chain( signer ).chain( list.into_iter().flatten() ) )
 }
 
 impl Meta {
@@ -956,7 +1055,7 @@ impl Meta {
 	}
 }
 
-fn read_number( input: &Input , name: &str ) -> Result<u64 , Failure> {
+pub( super ) fn read_number( input: &Input , name: &str ) -> Result<u64 , Failure> {
 	let wrong = || Failure::bad_input( name , &format!( "{name} must be 1 or more." ) );
 	input.optional_number( name )?.filter( |number| *number > 0 ).ok_or_else( wrong )
 }

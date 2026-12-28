@@ -29,6 +29,7 @@ fn change_of( changed: &Changed ) -> Json {
 		( "id" , changed.id.into() ) ,
 		( "name" , changed.name.as_str().into() ) ,
 		( "host_access" , pair( from.host_access.as_str() , to.host_access.as_str() ) ) ,
+		( "key_access" , pair( from.key_access.as_str() , to.key_access.as_str() ) ) ,
 		( "owner_recovery" , pair( from.owner_recovery.as_str() , to.owner_recovery.as_str() ) ) ,
 		( "show_recovery" , pair( from.show_recovery.as_str() , to.show_recovery.as_str() ) ) ,
 	])
@@ -62,7 +63,7 @@ impl Manage {
 	pub( super ) fn preview_security( &self , _: &Call , input: &Input ) -> Result<Json> {
 		let pick = Pick::read( input.text( "text" )? ).map_err( Failure::from )?;
 		let mut shown = Vec::new();
-		for Preview { instance , old , new , people } in self.people().preview_pick( &pick )? {
+		for Preview { instance , old , new , people , keys } in self.people().preview_pick( &pick )? {
 			let moves = docs::preview( &instance , &old , &new )?;
 			let mut collections = Vec::new();
 			let mut names = BTreeMap::new();
@@ -96,6 +97,7 @@ impl Manage {
 				( "people" , Json::List( people.iter().map( change_of ).collect() ) ) ,
 				( "collections" , Json::List( collections ) ) ,
 				( "lambdas" , Json::List( lambdas ) ) ,
+				( "keys" , Json::List( keys.into_iter().map( Json::from ).collect() ) ) ,
 			]));
 		}
 		Ok( Json::object( [ ( "count" , count( shown.len() ) ) , ( "instances" , Json::List( shown ) ) ] ) )

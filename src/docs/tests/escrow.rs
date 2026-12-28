@@ -14,7 +14,7 @@ use crate::encryption::{
 	unwrap_for_collection , wrap_for_collection ,
 };
 use crate::owner::AccountKeys;
-use crate::pick::{ Follows , Reaches };
+use crate::pick::{ Access , Follows , Reaches };
 use crate::store::ESCROW;
 
 /// What a browser makes the keys of docs with, for an account or a list.
@@ -29,8 +29,9 @@ fn doc_key( doc: Uuid ) -> DocKey {
 impl Crew {
 	/// Has the host follow a pick that says this of each account.
 	fn pick( &self , each: &[ ( Uuid , Reaches ) ] , others: Reaches ) {
-		let each: HashMap<_ , _> = each.iter().copied().collect();
-		self.host().instance.set_follows( Follows::new( each , others ) );
+		let access = |host| Access { host , keys: Reaches::Chosen };
+		let each: HashMap<_ , _> = each.iter().map( |( id , one )| ( *id , access( *one ) ) ).collect();
+		self.host().instance.set_follows( Follows::new( each , access( others ) ) );
 		self.host().people.close_escrow( &self.host().instance ).unwrap();
 	}
 
@@ -63,7 +64,7 @@ impl Crew {
 	}
 
 	/// Saves a card as a browser does, with a key that opens.
-	fn seal( &self , by: Uuid , id: &str , doc: Uuid , revision: u64 , list: Option<&Draft> ) {
+	pub( super ) fn seal( &self , by: Uuid , id: &str , doc: Uuid , revision: u64 , list: Option<&Draft> ) {
 		let ( key , cards ) = ( doc_key( doc ) , self.shell.cards );
 		let under = list.map( |one| ( one.id , one.number , one.secret ) );
 		let ( whose , from ) = match under {
@@ -77,7 +78,13 @@ impl Crew {
 		self.shell.send_as( super::lists::name_of( by ) , &change ).unwrap();
 	}
 
-	fn card( &self , by: &str , verb: &str , id: &str , more: &Value ) -> Result<Value , Failure> {
+	pub( super ) fn card(
+		&self ,
+		by: &str ,
+		verb: &str ,
+		id: &str ,
+		more: &Value ,
+	) -> Result<Value , Failure> {
 		let mut input = json!( { "collection": "cards" , "id": id } );
 		input.as_object_mut().unwrap().extend( more.as_object().unwrap().clone() );
 		self.host().send_as( by , verb , &input )
@@ -268,7 +275,9 @@ fn a_preview_counts_what_changes() {
 		crew.host().send_as( by , "docs.create" , &input ).unwrap();
 	}
 	let follows = |one: Reaches , other: Reaches| {
-		Follows::new( HashMap::from( [ ( ONE , one ) , ( OTHER , other ) ] ) , Reaches::Chosen )
+		let access = |host| Access { host , keys: Reaches::Chosen };
+		let each = HashMap::from( [ ( ONE , access( one ) ) , ( OTHER , access( other ) ) ] );
+		Follows::new( each , access( Reaches::Chosen ) )
 	};
 	let instance = &crew.host().instance;
 	let count = |old: &Follows , new: &Follows| {

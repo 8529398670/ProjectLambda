@@ -570,6 +570,20 @@ const Sharing = {
 		return { items: await this.show( context , members , true ) };
 	},
 
+	// keysOf gives who has an API key that opens the docs of a group, and whether any can.
+	async keysOf( page , id ) {
+		const context = await this.open( page );
+		await this.group( context , id );
+		const { no_keys: isShut , opened_by_keys: accounts } = context.lists.lists.get( id ).said;
+		return { isShut , names: accounts.length > 0 ? [ ...( await this.names( context , accounts ) ).values() ].map( ( { name } ) => name ) : [] };
+	},
+
+	// allowKeys says whether API keys can open the docs of a group.
+	async allowKeys( page , id , allowed ) {
+		const { ask } = await this.open( page );
+		await ask( "lists.keys" , { list: id , allowed } );
+	},
+
 	async changeGroup( page , input , isAsked = false , act = { action_id: Transport.newId() } ) {
 		const context = await this.open( page );
 		const [ id , changes ] = [ this.idOf( input ) , this.readForGroup( input ) ];
@@ -649,6 +663,7 @@ const Sharing = {
 			}
 			if ( page !== Page.current ) return;
 			await Picks.give( page , context ).catch( ( error ) => console.error( error ) );
+			await Granting.keepUp( page ).catch( ( error ) => console.error( error ) );
 			if ( !switches ) return;
 			await Switching.run( page );
 			await Picks.tidy( page );

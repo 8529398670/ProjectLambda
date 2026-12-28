@@ -1,7 +1,7 @@
 //! The actions on the disk. An action has parts, one for each new revision of a doc and each
 //! change of a file, and each part has a note that says how it is taken back.
 
-use std::collections::BTreeMap;
+use std::collections::{ BTreeMap , BTreeSet };
 use std::time::Duration;
 
 use anyhow::{ Context as _ , Result };
@@ -262,6 +262,9 @@ pub struct SealedNote {
 	/// The public key of the lambda that made it without one, because the host can open the doc.
 	#[ serde( default , skip_serializing_if = "Option::is_none" ) ]
 	pub lambda: Option<String> ,
+	/// The API key that made it.
+	#[ serde( default , skip_serializing_if = "Option::is_none" ) ]
+	pub right: Option<Uuid> ,
 	/// The list that the doc was under then, and the account that made the change.
 	#[ serde( default , skip_serializing_if = "Option::is_none" ) ]
 	pub list: Option<( Under , Uuid )> ,
@@ -821,6 +824,14 @@ pub fn permits_of( tx: &Tx ) -> Result<Vec<Uuid>> {
 			Kept::Sealed( note ) => note.permit ,
 			_ => None ,
 		})
+		.collect() )
+}
+
+/// The API keys that made a change whose note is sealed.
+pub fn keys_in( tx: &Tx ) -> Result<BTreeSet<Uuid>> {
+	let all = tx.all::<Kept>( ACTION_NOTES )?.into_iter();
+	Ok( all
+		.filter_map( |( _ , note )| if let Kept::Sealed( note ) = note { note.right } else { None } )
 		.collect() )
 }
 

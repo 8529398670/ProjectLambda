@@ -248,7 +248,7 @@ impl Docs {
 			}
 			let key = super::doc_key( &instance , doc , &meta )?;
 			let body = tx.body( &doc_place( collection.id , doc ) )?.context( "a doc has no body" )?;
-			let reader = Reader::new( tx , &instance , &collection , call );
+			let reader = Reader::new( tx , &instance , &collection , call )?;
 			let ( data , _held ) = reader.data_of( doc , &meta , &body )?.context( "a doc is closed" )?;
 			Ok( Json::object( [
 				( "revision" , meta.revision.into() ) ,
@@ -346,7 +346,12 @@ impl Docs {
 				let id: Uuid = one.text( "id" )?.parse().map_err( |_| wrong() )?;
 				let after = one.optional_number( "after" )?.unwrap_or( 0 );
 				let is_lost = |list: &_| is_owner && lists::is_lost( list , &known );
-				if let Some( item ) = lists::read( tx , reach.account , id , after , is_lost )? {
+				if let Some( mut item ) = lists::read( tx , reach.account , id , after , is_lost )? {
+					if let Json::Object( item ) = &mut item {
+						let accounts = super::rights::opened_by_keys( tx , id )?;
+						let accounts = accounts.into_iter().map( Json::from ).collect();
+						item.insert( "opened_by_keys".to_owned() , Json::List( accounts ) );
+					}
 					call.hold( &item , size_of( &item ) )?;
 					items.push( item );
 				}

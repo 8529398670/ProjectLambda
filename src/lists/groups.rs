@@ -253,6 +253,7 @@ fn place_for(
 			next_end: None ,
 			is_hosts: true ,
 			gone: None ,
+			no_keys: false ,
 		};
 		tx.put( LIST_HEADS , id.as_bytes() , &head )?;
 		super::save::put_group( tx , group , id )?;

@@ -439,7 +439,7 @@ impl Docs {
 			self.end_due( &instance , &collection , trusted_now() )?;
 		}
 		instance.database.view( |tx| {
-			let reader = Reader::new( tx , &instance , &collection , call );
+			let reader = Reader::new( tx , &instance , &collection , call )?;
 			let ( mut items , mut size , mut permits ) = ( Vec::new() , 0 , Permits::default() );
 			let ( mut closed , clock ) = ( 0 , self.clock() );
 			let sight = Sight::new( tx , reach.account );

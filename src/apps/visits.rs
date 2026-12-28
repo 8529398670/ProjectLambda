@@ -105,6 +105,7 @@ impl Apps {
 			ending: Ending::default() ,
 			visit: Some( Arc::new( visit ) ) ,
 			key: None ,
+			opener: None ,
 		};
 		let ( key , ends ) = self.people.new_page_key( id , reach );
 		let secret = self.people.page_file_secret( id , page.id , page.version );

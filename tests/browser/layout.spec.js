@@ -242,6 +242,7 @@ for ( const [ name , { touch , ...viewport } ] of Object.entries( SIZES ) ) {
 					access: async () => ( { owner: { account: me , name } , can: "change" , manages: true , members } ),
 					groups: async () => ( { items: [ { id: "g" , name , members: 1000 , can: "change" , manages: true , is_everyone: false } ] } ),
 					groupMembers: async () => ( { items: members.slice( 0 , 2 ) } ),
+					keysOf: async () => ( { isShut: true , names: [ name , name ] } ),
 					find: async () => ( { items: [ { id: "x" , kind: "person" , name } , { id: "z" , kind: "person" , name } , { id: "y" , kind: "group" , name } ] } ),
 				});
 				Object.assign( Links , {

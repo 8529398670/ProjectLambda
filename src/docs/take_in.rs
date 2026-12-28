@@ -14,7 +14,7 @@ use super::holder::plain_keys;
 use super::permits::Permits;
 use super::reseal::Keys;
 use super::write::{ Who , Writer };
-use super::{ AT_ONCE , Docs , Meta , doc_place , find , id_place , permits };
+use super::{ AT_ONCE , Docs , Meta , doc_place , find , id_place , permits , rights };
 use crate::actions;
 use crate::attached;
 use crate::collections::Collection;
@@ -385,6 +385,9 @@ pub( crate ) fn take_actions( from: &Instance , to: &Instance ) -> Result<()> {
 				for permit in actions::permits_of( tx )? {
 					permits::take( tx , out , permit )?;
 				}
+				for key in actions::keys_in( tx )? {
+					rights::take_key( tx , out , key )?;
+				}
 				Ok( () )
 			} ,
 		)
@@ -447,6 +450,7 @@ impl Writer<'_> {
 		self.tx.put_body( &place , &body )?;
 		self.tx.put( DOC_META , &place , &meta )?;
 		super::trash::list_due( self.tx , collection , doc , None , Some( &meta ) )?;
+		rights::take( from , self.tx , &meta )?;
 		if let Some( permit ) = permits::permit_of( &meta ) {
 			permits::take( from , self.tx , permit )?;
 		}
@@ -458,6 +462,7 @@ impl Writer<'_> {
 			let own = [ &place[ .. ] , &old[ 32.. ] ].concat();
 			self.tx.put_old_body( &own , &body )?;
 			self.tx.put( COPIES , &own , &kept )?;
+			rights::take( from , self.tx , &kept.meta )?;
 			if let Some( permit ) = permits::permit_of( &kept.meta ) {
 				permits::take( from , self.tx , permit )?;
 			}

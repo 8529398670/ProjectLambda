@@ -9,7 +9,7 @@ const Security = {
 	LEVELS: [ "private" , "balanced" , "convenient" ],
 	// What can be picked besides, with what is there to pick. What else a pick can say does nothing
 	// yet, so it is not here.
-	DETAILS: [ "host_access" , "owner_recovery" , "show_recovery" ],
+	DETAILS: [ "host_access" , "key_access" , "owner_recovery" , "show_recovery" ],
 
 	async show() {
 		await InstanceList.checkKeys();
@@ -171,7 +171,7 @@ const Security = {
 	// differences says what another pick would change, by instance.
 	differences( instances ) {
 		if ( instances.length === 0 ) return [ Build.line( Text.get( "security.nothing" ) ) ];
-		return instances.map( ( { name , people , collections , lambdas } ) => {
+		return instances.map( ( { name , people , collections , lambdas , keys } ) => {
 			const lines = [];
 			for ( const [ field , values ] of this.DETAILS.flatMap( ( field ) => this.byChange( people , field ) ) ) {
 				for ( const [ to , who ] of values ) lines.push( Text.get( `security.becomes_${field}_${to}` , { names: Sharing.join( who ) } ) );
@@ -180,6 +180,7 @@ const Security = {
 				for ( const [ what , count ] of Object.entries( { closes , opens , shuts } ) ) if ( count > 0 ) lines.push( Text.get( `security.${what}` , { count , name: collection } ) );
 			}
 			if ( lambdas.length > 0 ) lines.push( Text.get( "security.lambdas" , { names: Sharing.join( lambdas ) } ) );
+			if ( keys.length > 0 ) lines.push( Text.get( "security.keys" , { names: Sharing.join( keys ) } ) );
 			return Build.make( "div" , "mb-3" , Build.make( "h3" , "h6" , name ) , Build.make( "ul" , "mb-0" , ...lines.map( ( line ) => Build.make( "li" , "" , line ) ) ) );
 		});
 	},

@@ -527,8 +527,9 @@ const Docs = {
 	},
 
 	// openOld gives them as the page sees them. `more` is what else the host says of each.
-	async openOld( copy , { items , permits , next } , chosen , more ) {
-		const shown = await Promise.all( items.map( async ( item ) => ( { ...this.showAs( { ...item , mode: item.sealed ? "end-to-end" : "host-readable" } , await copy.openOld( item , permits ) , chosen ) , ...more( item ) } ) ) );
+	async openOld( copy , { items , next , ...given } , chosen , more ) {
+		const proofs = copy.proofsOf( given );
+		const shown = await Promise.all( items.map( async ( item ) => ( { ...this.showAs( { ...item , mode: item.sealed ? "end-to-end" : "host-readable" } , await copy.openOld( item , proofs ) , chosen ) , ...more( item ) } ) ) );
 		return { items: shown , next };
 	},
 
@@ -576,7 +577,7 @@ const Docs = {
 		const [ item ] = answer.items;
 		if ( !item?.sealed ) return null;
 		if ( item.id !== id || item.revision !== revision || item.uuid !== copy.ids.get( id ) ) throw copy.bad( id );
-		const change = { verb: "docs.replace" , input: { data: await copy.openOld( item , answer.permits ) } , collection , isNew: false , id , base: null , create: false };
+		const change = { verb: "docs.replace" , input: { data: await copy.openOld( item , copy.proofsOf( answer ) ) } , collection , isNew: false , id , base: null , create: false };
 		const [ { created , ...done } ] = await this.write( page , [ change ] , act );
 		return done;
 	},
@@ -587,7 +588,7 @@ const Docs = {
 			const [ item ] = answer.items;
 			if ( !item?.sealed ) return null;
 			if ( item.id !== id ) throw copy.bad( id );
-			const data = await copy.openOld( item , answer.permits );
+			const data = await copy.openOld( item , copy.proofsOf( answer ) );
 			const before = copy.docs.get( item.uuid ).item;
 			// It is the last state, and no older one.
 			if ( before.deleted ? item.revision !== before.revision - 1 : !before.expired ) throw copy.bad( id );

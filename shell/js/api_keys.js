@@ -25,6 +25,7 @@ const ApiKeys = {
 			} , "btn-outline-secondary btn-sm" ),
 			Devices.button( "api_keys.stop" , async () => {
 				await Transport.send( "api_keys.stop" , { ...whose , id: one.id } );
+				if ( !whose.service && !one.only_releases ) await Granting.stopped( one.accounts );
 				await this.again( row , whose );
 				Manage.tell( Text.get( "api_keys.stopped" ) );
 			}),
@@ -84,17 +85,39 @@ const ApiKeys = {
 			const opens = { all: {} , app: { app: apps.value } , ticked: ticks.chosen() , releases: { only_releases: true } }[ kind.value ];
 			const ends = { usual: {} , day: { ends: day.value } , never: { ends: "never" } }[ last.value ];
 			const made = await Transport.send( "api_keys.make" , { ...whose , ...opens , ...ends , name: name.value , accounts: [ ...chosen ] } );
-			holder.replaceChildren( this.result( made ) );
+			const isGranted = whose.service || kind.value === "releases" || await this.grant( made , accounts.filter( ( { id } ) => chosen.has( id ) ) , kind.value , opens );
+			holder.replaceChildren( this.result( made , isGranted ) );
 		},
 			Build.field( Text.get( "api_keys.name" ) , name , Text.get( "api_keys.name_help" ) ),
 			accounts.length > 1 && Build.make( "fieldset" , "mb-3" , Build.make( "legend" , "form-label" , Text.get( "api_keys.accounts" ) ) , ...whom ),
-			Build.field( Text.get( "api_keys.opens" ) , kind , Text.get( "api_keys.opens_help" ) ),
+			Build.field( Text.get( "api_keys.opens" ) , kind , Text.get( whose.service ? "api_keys.opens_service" : "api_keys.opens_help" ) ),
+			Build.line( Text.get( "api_keys.passes" ) , "mb-3" ),
 			forApp,
 			ticks.place,
 			Build.field( Text.get( "invites.lasts" ) , last ),
 			forDay,
 		));
 		return [ Text.get( "api_keys.make" ) , holder ];
+	},
+
+	// grant signs what a new key can open, and says whether this browser could do that. A key that
+	// could not get what it was made for is stopped again.
+	async grant( { id , key } , accounts , kind , { app: only , collections: ticked } ) {
+		try {
+			await Owner.open();
+			if ( !Owner.isOpen ) return false;
+			for ( const account of accounts ) {
+				const opens = {};
+				for ( const [ name , writes ] of account.apps.filter( ( app ) => !only || app.id === only ).flatMap( ( app ) => Object.entries( app.collections ) ) ) {
+					if ( !ticked || Object.hasOwn( ticked , name ) ) opens[ name ] = opens[ name ] || writes && ( !ticked || ticked[ name ] );
+				}
+				await Granting.grant( account.id , key , opens , kind === "all" );
+			}
+			return true;
+		} catch ( error ) {
+			await Transport.send( "api_keys.stop" , { id } );
+			throw error;
+		}
 	},
 
 	// ticks lets somebody pick collections and lambdas. What was picked stays while others are drawn.
@@ -123,7 +146,7 @@ const ApiKeys = {
 	},
 
 	// result shows a key the only time that it can be seen.
-	result( { key , ends_at } ) {
+	result( { key , ends_at } , isGranted ) {
 		const shown = ( text ) => {
 			const field = Object.assign( Build.input( text ) , { readOnly: true } );
 			field.classList.add( "shell-link" );
@@ -132,7 +155,7 @@ const ApiKeys = {
 		};
 		const [ field , address ] = [ shown( key ) , shown( location.origin ) ];
 		const copy = Build.button( Text.get( "account.copy" ) , () => Screen.copy( copy , key , field ) , "btn-primary" );
-		return Build.card( "" , Build.line( Text.get( "api_keys.once" ) , "mb-3" ) , Build.field( Text.get( "api_keys.key" ) , field , this.ending( { ends_at } ) ) , Build.field( Text.get( "api_keys.address" ) , address , Text.get( "api_keys.address_help" ) ) , Build.buttons( copy ) );
+		return Build.card( "" , Build.line( Text.get( "api_keys.once" ) , "mb-3" ) , !isGranted && Build.line( Text.get( "api_keys.not_granted" ) , "alert alert-warning" ) , Build.field( Text.get( "api_keys.key" ) , field , this.ending( { ends_at } ) ) , Build.field( Text.get( "api_keys.address" ) , address , Text.get( "api_keys.address_help" ) ) , Build.buttons( copy ) );
 	},
 
 	// serviceForm makes an account for a script, which nobody can sign in to.

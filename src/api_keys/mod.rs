@@ -2,6 +2,9 @@
 //! account, and what it reaches is looked up with each request: what was ticked for it, and of
 //! that only what its account can do now.
 
+mod opener;
+pub mod rights;
+
 use std::collections::{ BTreeMap , BTreeSet };
 use std::sync::Arc;
 use std::time::Duration;
@@ -12,14 +15,17 @@ use jiff::tz::TimeZone;
 use jiff::{ SignedDuration , Timestamp };
 use serde::{ Deserialize , Serialize };
 
+pub use opener::Opener;
+
 use crate::apps::{ Apps , Reached };
 use crate::encryption::{ SecretHash , Uuid };
 use crate::json::Json;
 use crate::keys::{ Credential , Ending , HOST_SCOPE };
 use crate::names;
 use crate::people::{ Member , People };
+use crate::pick::Reaches;
 use crate::pieces::{ PieceKind , Pieces , full_name };
-use crate::store::{ API_KEYS , WriteTx };
+use crate::store::{ API_KEYS , Tx , WriteTx };
 use crate::wire::{ Access , ByApiKey , Call , Caller , Failure , Input , Kind , Reach , Registry , Verb };
 
 /// How old the note of the last use gets before it is written again.
@@ -77,7 +83,7 @@ struct Opens {
 }
 
 #[ derive( Clone , Debug , Serialize , Deserialize ) ]
-struct Record {
+pub( crate ) struct Record {
 	hash: SecretHash ,
 	/// What it starts with.
 	scope: String ,
@@ -132,6 +138,56 @@ pub( crate ) fn forget_account( tx: &WriteTx , account: Uuid ) -> Result<()> {
 	Ok( () )
 }
 
+/// Every key, for `names_for`.
+pub( crate ) fn all( tx: &Tx ) -> Result<Vec<( Vec<u8> , Record )>> {
+	tx.all( API_KEYS )
+}
+
+/// The names of the keys that somebody has for an account.
+pub( crate ) fn names_for( all: &[ ( Vec<u8> , Record ) ] , account: Uuid , now: Timestamp ) -> Vec<String> {
+	let own = all.iter().map( |( _ , record )| record ).filter( |record| {
+		record.kind == KeyKind::Api
+			&& !record.only_releases
+			&& !record.is_over( now )
+			&& record.accounts.contains( &account )
+	});
+	own.map( |record| record.name.clone() ).collect()
+}
+
+/// The keys of an account that can open end-to-end docs: those that did not end, and that are not of
+/// a service account.
+pub( crate ) fn alive( tx: &Tx , account: Uuid , now: Timestamp ) -> Result<BTreeSet<Uuid>> {
+	let mut found = BTreeSet::new();
+	for ( place , record ) in tx.all::<Record>( API_KEYS )? {
+		let is_good =
+			record.kind == KeyKind::Api && !record.only_releases && !record.is_over( now );
+		if is_good && record.accounts.contains( &account ) {
+			found.insert( Uuid::from_slice( &place )? );
+		}
+	}
+	Ok( found )
+}
+
+/// Saves a key as if somebody had made it, with nothing that would let it in.
+#[ cfg( test ) ]
+pub( crate ) fn put_test_key( tx: &crate::store::WriteTx , id: Uuid , account: Uuid ) -> Result<()> {
+	let record = Record {
+		hash: SecretHash::saved( [ 0; 32 ] ) ,
+		scope: String::new() ,
+		name: "Test".to_owned() ,
+		kind: KeyKind::Api ,
+		person: account ,
+		accounts: [ account ].into() ,
+		opens: Opens::default() ,
+		only_releases: false ,
+		made_by: account ,
+		made: Timestamp::UNIX_EPOCH ,
+		ends: None ,
+		used: None ,
+	};
+	tx.put( API_KEYS , id.as_bytes() , &record )
+}
+
 impl ApiKeys {
 	#[ must_use ]
 	pub fn new( people: Arc<People> , apps: Arc<Apps> , settings: Settings ) -> Arc<Self> {
@@ -141,11 +197,12 @@ impl ApiKeys {
 	/// Adds the verbs of this module.
 	pub fn register( self: &Arc<Self> , registry: &mut Registry ) {
 		type Run = fn( &ApiKeys , &Call , &Input ) -> Result<Json>;
-		let verbs: [ ( &'static str , bool , Run ); 5 ] = [
+		let verbs: [ ( &'static str , bool , Run ); 6 ] = [
 			( "api_keys.choices" , false , Self::choices ) ,
 			( "api_keys.extend" , true , Self::extend ) ,
 			( "api_keys.list" , false , Self::list ) ,
 			( "api_keys.make" , true , Self::make ) ,
+			( "api_keys.page" , false , Self::page ) ,
 			( "api_keys.stop" , true , Self::stop ) ,
 		];
 		for ( name , changes , run ) in verbs {
@@ -191,10 +248,22 @@ impl ApiKeys {
 		}
 	}
 
+	/// What the owner picked that this key can open. That says nothing of service accounts.
+	fn can_open( &self , record: &Record , member: &Member ) -> Reaches {
+		let instance = self.people.instance( member.instance );
+		match instance.filter( |_| record.kind == KeyKind::Api ) {
+			Some( instance ) => instance.follows().keys_of( member.id ) ,
+			None => Reaches::Chosen ,
+		}
+	}
+
 	/// What a key reaches with an account right now, for a request with this input.
 	fn reach( &self , id: Uuid , record: &Record , member: &Member , input: &Input ) -> Result<Reach> {
 		let pieces = self.apps.pieces();
-		let all = self.apps.reached_by( member )?;
+		let mut all = self.apps.reached_by( member )?;
+		if self.can_open( record , member ) == Reaches::None {
+			all.clear();
+		}
 		let own: Vec<_> = all
 			.into_iter()
 			.filter( |app| record.opens.app.is_none_or( |only| only == app.id ) )
@@ -241,6 +310,7 @@ impl ApiKeys {
 			ending: Ending::default() ,
 			visit: None ,
 			key: Some( id ) ,
+			opener: None ,
 		})
 	}
 }
@@ -303,7 +373,13 @@ impl ByApiKey for ApiKeys {
 		if record.only_releases && !self.people.is_owner( record.person )? {
 			return Err( Failure::key_ended().into() );
 		}
-		let reach = self.reach( id , &record , &member , input )?;
+		let mut reach = self.reach( id , &record , &member , input )?;
+		if record.kind == KeyKind::Api
+			&& let Some( credential ) = Credential::parse( key )
+		{
+			let is_all = self.can_open( &record , &member ) == Reaches::All;
+			reach.opener = Some( Arc::new( Opener::new( id , credential.api_secret() , is_all ) ) );
+		}
 		self.note_use( id , &record )?;
 		Ok( Caller::Key( Arc::new( reach ) ) )
 	}
@@ -341,6 +417,17 @@ impl ApiKeys {
 			self.people.database().view( |tx| tx.get( API_KEYS , id.as_bytes() ) )?;
 		let found = found.filter( |record| record.person == whose.person );
 		Ok( ( id , found.ok_or_else( none )? ) )
+	}
+
+	/// A key of a page to everything that an account of the caller can open. With it the browser signs
+	/// what an API key can do there.
+	fn page( &self , call: &Call , input: &Input ) -> Result<Json> {
+		let signed_in = call.signed_in()?;
+		let mut accounts = self.people.accounts_of( signed_in.person )?.into_iter();
+		let wanted = input.text( "account" )?;
+		let member = accounts.find( |one| !one.is_over && one.id.to_string() == wanted );
+		let member = member.ok_or_else( || Failure::not_found( "There is no such account." ) )?;
+		self.apps.open_all( signed_in.session , &member )
 	}
 
 	/// What can be ticked for a key.
@@ -494,6 +581,12 @@ impl ApiKeys {
 			tx.delete( API_KEYS , id.as_bytes() )
 		})?;
 		self.people.end_key( id )?;
+		for account in record.accounts {
+			let member = self.people.member_in( account )?;
+			if let Some( instance ) = self.people.instance( member.instance ) {
+				self.people.close_keys( &instance )?;
+			}
+		}
 		self.people.note( call , "api_keys.stop" , &record.name )?;
 		Ok( Json::Null )
 	}

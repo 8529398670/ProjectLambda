@@ -63,13 +63,16 @@ impl<'a> Reader<'a> {
 		instance: &'a Instance ,
 		collection: &Collection ,
 		call: &'a Call ,
-	) -> Self {
+	) -> Result<Self> {
 		let keyed = call.reach().ok().and_then( |reach| reach.keyed.as_deref() );
 		let gives_sealed = call.caller.is_page();
 		let sight = call.reach().ok().map( |reach| Sight::new( tx , reach.account ) );
 		let hides = call.reach().is_ok_and( |reach| reach.visit.is_some() );
-		let escrow = call.reach().ok().and_then( |reach| Escrow::of( tx , instance , reach ) );
-		Self {
+		let escrow = match call.reach() {
+			Ok( reach ) => Escrow::of( tx , instance , reach )? ,
+			Err( _ ) => None ,
+		};
+		Ok( Self {
 			tx ,
 			instance ,
 			collection: collection.id ,
@@ -78,7 +81,7 @@ impl<'a> Reader<'a> {
 			gives_sealed ,
 			sight ,
 			hides ,
-		}
+		})
 	}
 
 	/// What is in a doc. There is nothing if this call cannot open it.

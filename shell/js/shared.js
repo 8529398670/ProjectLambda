@@ -64,7 +64,7 @@ class SharedLists {
 		const wants = new Map();
 		for ( const { by , key_number } of items.flatMap( ( { versions } ) => versions ) ) wants.set( by , [ ...wants.get( by ) ?? [] , key_number ] );
 		if ( wants.size > 0 ) await Trust.of( this.account , ask , [ ...wants.keys() ] , wants );
-		await Promise.all( items.map( async ( { id , name , due , versions , keys , older } ) => {
+		await Promise.all( items.map( async ( { id , name , due , versions , keys , older , ...more } ) => {
 			const known = this.lists.get( id ) ?? { versions: [] , secrets: new Map() };
 			const all = [ ...known.versions ];
 			for ( const one of versions ) all.push( await this.check( ask , id , one , all.at( -1 ) ) );
@@ -75,7 +75,7 @@ class SharedLists {
 			const { hash , list: { number } } = all.at( -1 );
 			if ( !this.isApart && versions.length > 0 && seen?.number !== number ) Store.keep( "lists" , id , { number , hash } );
 			const secrets = all.at( -1 ).list.secret.number === known.versions.at( -1 )?.list.secret.number ? known.secrets : new Map();
-			this.lists.set( id , { versions: all , secrets , said: { name , due , keys , older } } );
+			this.lists.set( id , { versions: all , secrets , said: { name , due , keys , older , no_keys: more.no_keys === true , opened_by_keys: more.opened_by_keys ?? [] } } );
 		}));
 	}
 

@@ -21,8 +21,9 @@ use crate::people;
 use crate::runner::ProcessRunner;
 use crate::sandboxes::Step;
 use crate::store::{ Database , instance_dir };
-use crate::wire::{ Caller , Callers , Came , Dispatcher , Run , Sent , SignedIn , Site };
+use crate::wire::{ ByApiKey , Caller , Callers , Came , Dispatcher , Run , Sent , SignedIn , Site };
 
+mod by_key;
 mod escrow;
 mod files;
 mod keyed;
@@ -52,7 +53,8 @@ const FOUR: Uuid = Uuid( [ 4; 16 ] );
 /// What the lambdas of a test can open.
 type Given = Arc<Mutex<Option<Arc<Keyed>>>>;
 
-/// A key is `page` or `lambda`, or `run` for a lambda in a call, and the account it is for.
+/// A key is `page` or `lambda`, or `run` for a lambda in a call, or `key` for a script, and the
+/// account it is for. A `thief` has the ID of the same API key and not its secret.
 struct Keys {
 	instance: Uuid ,
 	given: Given ,
@@ -69,6 +71,16 @@ fn a_run() -> Run {
 		page: Uuid( [ 50; 16 ] ) ,
 		job: None ,
 		outside: Default::default() ,
+	}
+}
+
+impl ByApiKey for Keys {
+	fn is_good( &self , _: &str ) -> bool {
+		true
+	}
+
+	fn by_api_key( &self , key: &str , _: Option<Uuid> , _: &Verb , _: &Input ) -> Result<Caller> {
+		Ok( self.by_key( key , Came::Plain )? )
 	}
 }
 
@@ -99,6 +111,7 @@ impl Callers for Keys {
 				..Reach::nothing( self.instance , id )
 			})));
 		}
+		let secret = if kind == "thief" { 8 } else { 9 };
 		let account = match account {
 			"one" => ONE ,
 			"three" => THREE ,
@@ -110,9 +123,15 @@ impl Callers for Keys {
 			keyed: self.given.lock().unwrap().clone().filter( |_| kind == "lambda" ) ,
 			ending: self.ending.clone() ,
 			run: ( kind == "run" ).then( a_run ) ,
+			key: matches!( kind , "key" | "thief" ).then_some( by_key::SCRIPT ) ,
+			opener: matches!( kind , "key" | "thief" ).then( || Arc::new( by_key::opener( secret ) ) ) ,
 			..Reach::nothing( self.instance , account )
 		});
-		Ok( if kind == "page" { Caller::Page( reach ) } else { Caller::Lambda( reach ) } )
+		Ok( match kind {
+			"page" => Caller::Page( reach ) ,
+			"key" | "thief" => Caller::Key( reach ) ,
+			_ => Caller::Lambda( reach ) ,
+		})
 	}
 
 	fn by_cookie( &self , _: &str , _: &Site ) -> Result<Option<SignedIn>> {
@@ -213,8 +232,13 @@ impl Host {
 
 	fn raw( &self , key: &str , verb: &str , input: &str ) -> Result<Json , Failure> {
 		let body = format!( r#"{{"verb":"{verb}","input":{input}}}"# );
-		let sent =
-			Sent { body: body.into_bytes() , bearer: Some( key.to_owned() ) , ..Sent::default() };
+		let is_script = key.starts_with( "key " ) || key.starts_with( "thief " );
+		let sent = Sent {
+			body: body.into_bytes() ,
+			bearer: Some( key.to_owned() ) ,
+			came: if is_script { Came::Plain } else { Came::default() } ,
+			..Sent::default()
+		};
 		self.dispatcher.answer( sent ).outcome
 	}
 
@@ -271,10 +295,8 @@ fn dispatcher_with(
 	Links::new( Arc::clone( people ) , space.clone() ).register( &mut registry );
 	let settings = Settings { data_dir: folder.path().to_owned() , space , limits , time };
 	Docs::new( settings , Arc::clone( people ) ).register( &mut registry );
-	Dispatcher::new(
-		registry ,
-		Arc::new( Keys { instance , given: Arc::clone( given ) , ending: ending.clone() } ) ,
-	)
+	let keys = || Keys { instance , given: Arc::clone( given ) , ending: ending.clone() };
+	Dispatcher::new( registry , Arc::new( keys() ) ).with_api_keys( Arc::new( keys() ) )
 }
 
 fn open_people( folder: &TempDir ) -> People {

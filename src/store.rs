@@ -156,6 +156,13 @@ pub const LIST_OLDER: Bucket = Bucket( "list_older" );
 /// The keys of collections that browsers sealed for the host, by the account or list and the number
 /// of its key.
 pub const ESCROW: Bucket = Bucket( "escrow" );
+/// API key: what an account signed for it. It stays when the key is stopped, because an old copy can
+/// name it.
+pub const RIGHTS: Bucket = Bucket( "rights" );
+/// Account: the newest text that says which of its rights count.
+pub const RIGHTS_LISTS: Bucket = Bucket( "rights_lists" );
+/// API key ‖ account or list ‖ number ‖ collection or doc: a key that browsers sealed for it.
+pub const KEY_SUBKEYS: Bucket = Bucket( "key_subkeys" );
 /// Finds the lists that an account gets to, or that a group is on.
 pub const LISTS_OF: Bucket = Bucket( "lists_of" );
 /// What `DOC_CHANGES` is for docs under a list, by the list, the collection and the number.
@@ -278,7 +285,7 @@ pub const HOST_BUCKETS: [ Bucket; 51 + cfg!( feature = "portal" ) as usize ] = [
 	PORTAL ,
 ];
 /// Every bucket of an instance's database. The values in `BODIES` are no records.
-pub const INSTANCE_BUCKETS: [ Bucket; 42 ] = [
+pub const INSTANCE_BUCKETS: [ Bucket; 45 ] = [
 	COLLECTIONS ,
 	DOC_META ,
 	DOC_BODY ,
@@ -313,6 +320,9 @@ pub const INSTANCE_BUCKETS: [ Bucket; 42 ] = [
 	LIST_KEYS ,
 	LIST_OLDER ,
 	ESCROW ,
+	RIGHTS ,
+	RIGHTS_LISTS ,
+	KEY_SUBKEYS ,
 	LISTS_OF ,
 	LIST_CHANGES ,
 	LIST_NUMBERS ,

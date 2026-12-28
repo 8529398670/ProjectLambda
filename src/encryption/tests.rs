@@ -312,7 +312,7 @@ fn known_subkeys() {
 		let made = subkey( &key( line , "parent" ) , text( line , "label" ) , of );
 		assert!( made == key( line , "key" ) , "{line}" );
 	}
-	assert_eq!( lines( &known , "subkeys" ).len() , 22 );
+	assert_eq!( lines( &known , "subkeys" ).len() , 24 );
 
 	// The two that the host makes itself.
 	let host = HostKeys::new( key( &known , "secret_key" ) );
@@ -400,7 +400,7 @@ fn known_boxes() {
 		);
 		assert_eq!( open_box( &pair , label , &fields , &sealed ).unwrap() , value , "{label}" );
 	}
-	assert_eq!( lines( &known , "boxes" ).len() , 10 );
+	assert_eq!( lines( &known , "boxes" ).len() , 11 );
 }
 
 #[ test ]
@@ -460,6 +460,8 @@ fn known_signatures() {
 				Statement::person_restore( uuid( &fields[ 0 ] ) , uuid( &fields[ 1 ] ) , &link , ends )
 			}
 			"account.public" => Statement::account_public( fields[ 0 ].as_str().unwrap() ) ,
+			"account.right" => Statement::account_right( fields[ 0 ].as_str().unwrap() ) ,
+			"account.rights" => Statement::account_rights( fields[ 0 ].as_str().unwrap() ) ,
 			"lambda.permit" => Statement::lambda_permit( fields[ 0 ].as_str().unwrap() ) ,
 			"backup.tested" => Statement::backup_tested( fields[ 0 ].as_str().unwrap() ) ,
 			"doc.change" => Statement::doc_change( &DocChange {
@@ -554,7 +556,7 @@ fn known_signatures() {
 		assert_eq!( signer.public().check( &statement , &signature ) , Ok( () ) );
 		labels.insert( label );
 	}
-	assert_eq!( labels.len() , 20 );
+	assert_eq!( labels.len() , 22 );
 }
 
 #[ test ]

@@ -9,6 +9,7 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 
 use super::copies::Kept;
 use super::permits::signer_of;
+use super::rights::kept_right;
 use super::sealed::{ note_of , state_of };
 use super::{ AT_ONCE , Meta , doc_key , doc_place , parse_body };
 use crate::actions::{ self , Action , Part };
@@ -141,7 +142,7 @@ impl Checker<'_> {
 		self.signature(
 			meta.signer() ,
 			sealed.key_number ,
-			( sealed.permit , sealed.lambda.as_deref() ) ,
+			( sealed.permit , sealed.lambda.as_deref() , sealed.right ) ,
 			&statement ,
 			&sealed.signature ,
 		)
@@ -170,7 +171,7 @@ impl Checker<'_> {
 		self.signature(
 			own.account ,
 			note.key_number ,
-			( note.permit , note.lambda.as_deref() ) ,
+			( note.permit , note.lambda.as_deref() , note.right ) ,
 			&statement ,
 			&note.signature ,
 		)
@@ -180,7 +181,7 @@ impl Checker<'_> {
 		&self ,
 		account: Uuid ,
 		number: u64 ,
-		( permit , lambda ): ( Option<Uuid> , Option<&str> ) ,
+		( permit , lambda , right ): ( Option<Uuid> , Option<&str> , Option<Uuid> ) ,
 		statement: &Statement ,
 		signature: &str ,
 	) -> Result<Signed> {
@@ -188,6 +189,18 @@ impl Checker<'_> {
 		if let Some( lambda ) = lambda {
 			let signer = read_sign_key( lambda ).context( "the key of a lambda" )?;
 			signer.check( statement , &signature )?;
+			return Ok( Signed::Right );
+		}
+		if let Some( key ) = right {
+			// The API key signed it, and the account what that key may do.
+			let ( kept , right ) = kept_right( self.tx , key )?.context( "a right is missing" )?;
+			ensure!( right.account == account , "it is a right of another account" );
+			right.signer().context( "a right has no key" )?.check( statement , &signature )?;
+			let Some( signer ) = self.signers.get( &( account , kept.key_number ) ) else {
+				return Ok( Signed::Unknown );
+			};
+			let signature = URL_SAFE_NO_PAD.decode( &kept.signature )?;
+			signer.check( &Statement::account_right( &kept.text ) , &signature )?;
 			return Ok( Signed::Right );
 		}
 		let Some( permit ) = permit else {

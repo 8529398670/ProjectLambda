@@ -203,6 +203,18 @@ impl Statement {
 		Self::of( "lambda.permit" , &[ text.as_bytes() ] )
 	}
 
+	/// What one API key of an account may do with end-to-end docs, as the exact text.
+	#[ must_use ]
+	pub fn account_right( text: &str ) -> Self {
+		Self::of( "account.right" , &[ text.as_bytes() ] )
+	}
+
+	/// Which rights of an account count, as the exact text.
+	#[ must_use ]
+	pub fn account_rights( text: &str ) -> Self {
+		Self::of( "account.rights" , &[ text.as_bytes() ] )
+	}
+
 	/// What the restore test says about a backup, as the exact text.
 	#[ must_use ]
 	pub fn backup_tested( text: &str ) -> Self {

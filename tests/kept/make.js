@@ -9,7 +9,7 @@ import { access , appendFile , readFile , readdir , writeFile } from "node:fs/pr
 import path from "node:path";
 import { look , lookAsOther , lookAtPeople , newestSteps , stateOf } from "./look.js";
 import { makeSafer , PIN } from "./safer.js";
-import { makeKeys } from "./scripts.js";
+import { grant , makeKeys } from "./scripts.js";
 
 const [ tree , name ] = process.argv.slice( 2 );
 if ( !tree || !name ) throw new Error( "give the folder of a version, and a name" );
@@ -186,6 +186,7 @@ try {
 	await client.Owner.replaceRecovery( recovery );
 	client.recovery = recovery;
 	await client.doc( await client.page( "/test" ) , "docs.set" , { collection: "cards" , id: "sealed-one" , fields: { key: "a new one" } } );
+	const granted = await grant( client , host.address , await client.page( "/test" ) );
 	const other = await addOther();
 	const groups = [ await lend( other.account , "sealed" ) ];
 	await host.change( "encryption: end-to-end" , "encryption: host-readable" );
@@ -209,7 +210,7 @@ try {
 	other.seen = await lookAsOther( await Client.open( host.address , `http://127.0.0.1:${host.port}` ) , other );
 	const safer = await addSafer();
 	const people = await manage( other.account , groups );
-	const scripts = await makeKeys( client , host.address , people.instance );
+	const scripts = await makeKeys( client , host.address , people.instance , granted );
 	// The service account is one of the people too.
 	people.seen = await lookAtPeople( client , people.instance );
 	const seen = await look( client , page , accounts );

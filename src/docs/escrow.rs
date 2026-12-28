@@ -14,6 +14,7 @@ use jiff::Timestamp;
 use serde::{ Deserialize , Serialize };
 use zeroize::{ Zeroize as _ , Zeroizing };
 
+use super::opened::ByKey;
 use super::query::each_doc;
 use super::{ Docs , Meta , doc_place };
 use crate::encryption::{
@@ -84,7 +85,7 @@ impl Given {
 }
 
 /// Whose keys open a doc: the list that it is under, or else the account that has it.
-fn source_of( meta: &Meta ) -> Option<( Uuid , WrappedFor )> {
+pub( super ) fn source_of( meta: &Meta ) -> Option<( Uuid , WrappedFor )> {
 	let sealed = meta.sealed.as_ref()?;
 	Some( match meta.list {
 		Some( under ) => ( under.list , WrappedFor::List( under.list , under.secret ) ) ,
@@ -92,7 +93,7 @@ fn source_of( meta: &Meta ) -> Option<( Uuid , WrappedFor )> {
 	})
 }
 
-const fn number_of( whose: WrappedFor ) -> u64 {
+pub( super ) const fn number_of( whose: WrappedFor ) -> u64 {
 	match whose {
 		WrappedFor::Account( number ) | WrappedFor::List( _ , number ) => number ,
 	}
@@ -107,27 +108,31 @@ fn is_open( tx: &Tx , follows: &Follows , whose: Uuid ) -> Result<bool> {
 /// The keys that were opened already, by whose they are and their number.
 type Opened = HashMap<( Uuid , u64 ) , Option<Rc<Given>>>;
 
-/// What one call of a lambda can open with these keys.
+/// What one call of a lambda can open with these keys, and one request with an API key also with that
+/// key.
 pub( super ) struct Escrow<'a> {
 	tx: &'a Tx ,
 	instance: &'a Instance ,
 	follows: Arc<Follows> ,
 	lambda: Uuid ,
 	opened: RefCell<Opened> ,
+	/// What the API key of the request opens.
+	pub by_key: Option<ByKey<'a>> ,
 }
 
 impl<'a> Escrow<'a> {
-	/// There is none if this is no lambda, or one for somebody without an account, or if the owner
-	/// did not pick it for anybody here.
-	pub fn of( tx: &'a Tx , instance: &'a Instance , reach: &Reach ) -> Option<Rc<Self>> {
-		let is_there = reach.run.is_some() && reach.visit.is_none();
-		is_there.then( || Self::for_lambda( tx , instance , reach.piece ) ).flatten()
-	}
-
-	pub fn for_lambda( tx: &'a Tx , instance: &'a Instance , lambda: Uuid ) -> Option<Rc<Self>> {
-		let follows = instance.follows();
-		let opened = RefCell::default();
-		follows.opens_any().then( || Rc::new( Self { tx , instance , follows , lambda , opened } ) )
+	/// There is none for a page, for somebody without an account, or if nothing opens here: the
+	/// owner did not pick it for anybody, and no account signed anything for this API key.
+	pub fn of( tx: &'a Tx , instance: &'a Instance , reach: &Reach ) -> Result<Option<Rc<Self>>> {
+		if reach.run.is_none() && reach.key.is_none() || reach.visit.is_some() {
+			return Ok( None );
+		}
+		let ( follows , by_key ) = ( instance.follows() , ByKey::of( tx , reach )? );
+		if !follows.opens_any() && by_key.is_none() {
+			return Ok( None );
+		}
+		let ( lambda , opened ) = ( reach.piece , RefCell::default() );
+		Ok( Some( Rc::new( Self { tx , instance , follows , lambda , opened , by_key } ) ) )
 	}
 
 	/// The keys of an account or a list, if they are here and may still be used.
@@ -150,6 +155,54 @@ impl<'a> Escrow<'a> {
 
 	/// The key of an end-to-end doc, if the host can open it.
 	pub fn key( &self , collection: Uuid , doc: Uuid , meta: &Meta ) -> Result<Option<DocKey>> {
+		let own = self.own_key( collection , doc , meta )?;
+		match &self.by_key {
+			Some( by_key ) if own.is_none() => by_key.key( collection , doc , meta ) ,
+			_ => Ok( own ) ,
+		}
+	}
+
+	/// The same for a doc that is about to be changed.
+	pub fn key_to_change(
+		&self ,
+		collection: Uuid ,
+		doc: Uuid ,
+		meta: &Meta ,
+	) -> Result<Option<DocKey>> {
+		if let Some( key ) = self.own_key( collection , doc , meta )? {
+			return Ok( Some( key ) );
+		}
+		let Some( by_key ) = &self.by_key else { return Ok( None ) };
+		if !by_key.may_change( collection ) {
+			return Err( Failure::key_not_allowed( "This key can only read that." ).into() );
+		}
+		by_key.key( collection , doc , meta )
+	}
+
+	/// What signs a change instead of the lambda: the API key, for a doc that only it opens, or for
+	/// a new one that the host could not open.
+	pub fn signs_by_key(
+		&self ,
+		( account , collection ): ( Uuid , Uuid ) ,
+		old: Option<( Uuid , &Meta )> ,
+	) -> Result<Option<&ByKey<'a>>> {
+		let Some( by_key ) = &self.by_key else { return Ok( None ) };
+		let is_own = match old {
+			Some( ( doc , meta ) ) => self.own_key( collection , doc , meta )?.is_some() ,
+			None => self.wraps_new( account , collection )?.is_some() ,
+		};
+		Ok( ( !is_own && by_key.may_change( collection ) ).then_some( by_key ) )
+	}
+
+	/// What wraps the keys of new docs that the host can open, with the number of the account's key.
+	fn wraps_new( &self , account: Uuid , collection: Uuid ) -> Result<Option<( CollectionKey , u64 )>> {
+		let Some( number ) = self.number_of( account )? else { return Ok( None ) };
+		let given = self.given( account , number )?;
+		Ok( given.and_then( |given| given.collection( collection ) ).map( |wraps| ( wraps , number ) ) )
+	}
+
+	/// The key of a doc that opens without an API key.
+	pub fn own_key( &self , collection: Uuid , doc: Uuid , meta: &Meta ) -> Result<Option<DocKey>> {
 		let Some( ( whose , wrapped_for ) ) = source_of( meta ) else { return Ok( None ) };
 		let Some( given ) = self.given( whose , number_of( wrapped_for ) )? else { return Ok( None ) };
 		open_key( &given , collection , doc , meta , wrapped_for )
@@ -163,9 +216,7 @@ impl<'a> Escrow<'a> {
 		collection: Uuid ,
 		doc: Uuid ,
 	) -> Result<Option<( DocKey , Vec<u8> , u64 )>> {
-		let Some( number ) = self.number_of( account )? else { return Ok( None ) };
-		let given = self.given( account , number )?;
-		let Some( wraps ) = given.and_then( |given| given.collection( collection ) ) else {
+		let Some( ( wraps , number ) ) = self.wraps_new( account , collection )? else {
 			return Ok( None );
 		};
 		let key = DocKey::random();
@@ -180,7 +231,8 @@ impl<'a> Escrow<'a> {
 		place.map( |place| Ok( read_place( &place )?.1 ) ).transpose()
 	}
 
-	/// What signs the changes of the lambda.
+	/// What signs the changes of the lambda, or those with an API key in docs that the host can open
+	/// anyway.
 	pub fn signer( &self ) -> SignKey {
 		self.instance.keys.lambda( self.lambda )
 	}

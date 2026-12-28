@@ -153,9 +153,9 @@ class Copy {
 	}
 
 	// take checks items that were asked for at a time and keeps them. `takesPlain` says
-	// whether docs that the host can read belong here. `permits` are those of the lambdas
-	// that changed some of them.
-	async take( { items , permits = {} } , asked , takesPlain ) {
+	// whether docs that the host can read belong here. What else came along proves
+	// who changed some of them.
+	async take( { items , ...given } , asked , takesPlain ) {
 		// Of one whose time is over nothing can be left but that.
 		items = items.filter( ( item ) => !item.expired || item.sealed || takesPlain && !this.docs.get( item.uuid )?.item.sealed || this.end( item , asked ) );
 		// Somebody else shares it from before the collection became end-to-end. It comes once a
@@ -165,7 +165,7 @@ class Copy {
 		// say the same.
 		const wasPlain = ( { uuid } ) => this.docs.get( uuid )?.item.sealed === undefined;
 		items = items.filter( ( item ) => takesPlain || item.sealed || !item.deleted || this.docs.has( item.uuid ) );
-		const permitOf = this.permitsOf( permits );
+		const proofs = this.proofsOf( given );
 		// Whoever manages a doc can let the host read it, and everybody who has it says for
 		// themself whether they go along.
 		const isOpened = ( { uuid , sealed } ) => !sealed && takesPlain && Boolean( this.docs.get( uuid )?.item.sealed );
@@ -173,11 +173,11 @@ class Copy {
 		await this.openLists( items );
 		await Promise.all( items.map( async ( item ) => {
 			if ( this.isSame( item ) || this.isLate( item , asked ) ) return;
-			const isRight = item.sealed ? await this.isSigned( item , permitOf ) : takesPlain && "data" in item || item.deleted === true && ( takesPlain || wasPlain( item ) ) || takesPlain && item.expired === true;
+			const isRight = item.sealed ? await this.isSigned( item , proofs ) : takesPlain && "data" in item || item.deleted === true && ( takesPlain || wasPlain( item ) ) || takesPlain && item.expired === true;
 			if ( !isRight && !this.isLate( item , asked ) ) throw this.bad( item.id );
 		}));
 		const allowed = new Map();
-		for ( const { uuid , sealed } of items ) if ( sealed?.permit ) allowed.set( uuid , ( await permitOf( sealed.permit ) )?.change.get( uuid )?.[ 0 ] ?? 0 );
+		for ( const { uuid , sealed } of items ) if ( sealed?.permit ) allowed.set( uuid , ( await proofs.permit( sealed.permit ) )?.change.get( uuid )?.[ 0 ] ?? 0 );
 		for ( const { change , can , ...item } of items ) {
 			const [ found , uuid ] = [ this.docs.get( item.uuid ) , this.ids.get( item.id ) ];
 			if ( found?.item.lost && ( item.revision < found.item.revision || item.id !== found.item.id ) ) throw this.bad( item.id );
@@ -188,13 +188,15 @@ class Copy {
 			if ( isOther || known && known.item.id !== item.id ) throw this.bad( item.id );
 			if ( known?.item.sealed && !item.sealed && !( isOpened( item ) && item.revision > known.item.revision ) ) throw this.bad( item.id );
 			// Nobody writes with an older key again, except a device that was removed.
-			if ( known?.item.sealed && item.sealed && item.revision > known.item.revision && this.signedBy( item ) === this.signedBy( known.item ) && item.sealed.key_number < known.item.sealed.key_number ) throw this.bad( item.id );
+			if ( known?.item.sealed && item.sealed && item.revision > known.item.revision && this.signedBy( item ) === this.signedBy( known.item ) && !item.sealed.right && item.sealed.key_number < this.leastOf( known ) ) throw this.bad( item.id );
 			if ( item.sealed && item.revision > ( known?.item.revision ?? 0 ) && !this.mayFollow( item , known ) ) throw this.bad( item.id );
 			// This tab can have changed the doc during the check.
 			if ( item.sealed?.permit && this.isPassed( item , allowed.get( item.uuid ) ) ) throw this.bad( item.id );
 			if ( known && ( item.revision < known.item.revision || item.revision === known.item.revision && item.sealed && !this.isNews( item ) ) ) throw this.bad( item.id );
 			const good = item.sealed && this.goodOf( item , known );
-			this.put( { ...item , ...item.expired && this.hadNoEnd( item ) , ...good && { good } } );
+			// An API key goes on with what was sealed for it until a browser seals the newest.
+			const least = item.sealed?.right && known?.item.sealed && this.signedBy( item ) === this.signedBy( known.item ) && this.leastOf( known );
+			this.put( { ...item , ...item.expired && this.hadNoEnd( item ) , ...good && { good } , ...least && { least } } );
 		}
 	}
 
@@ -215,13 +217,31 @@ class Copy {
 		return by ?? this.account;
 	}
 
-	// permitsOf reads each permit once.
-	permitsOf( permits ) {
-		const checked = new Map();
-		return ( id ) => {
-			if ( !checked.has( id ) ) checked.set( id , this.readPermit( id , permits[ id ] ) );
-			return checked.get( id );
+	// leastOf gives the number of the oldest key with which a device can change a doc now.
+	leastOf( { item: { least = 0 , sealed } } ) {
+		return Math.max( least , sealed.key_number );
+	}
+
+	// proofsOf reads what came along with docs and shows who changed them, each part of it once: the
+	// permits of lambdas, and what accounts signed for their API keys.
+	proofsOf( { permits = {} , rights = {} , rights_lists: lists = {} } = {} ) {
+		const once = ( read ) => {
+			const checked = new Map();
+			return ( id ) => {
+				if ( !checked.has( id ) ) checked.set( id , read( id ) );
+				return checked.get( id );
+			};
 		};
+		return {
+			permit: once( ( id ) => this.readPermit( id , permits[ id ] ) ),
+			right: once( ( id ) => Granting.read( id , rights[ id ] , lists , ( account , number ) => this.signKeyOf( account , number ) ) ),
+		};
+	}
+
+	// joinProofs adds what came with another part of an answer.
+	static joinProofs( all , part ) {
+		for ( const name of [ "permits" , "rights" , "rights_lists" ] ) all[ name ] = { ...all[ name ] , ...part[ name ] };
+		return all;
 	}
 
 	// mayFollow says whether somebody could change a doc in this way: by which list it is under
@@ -284,7 +304,7 @@ class Copy {
 		const { uuid , id , revision , deleted , sealed } = item;
 		const known = this.docs.get( uuid )?.item;
 		const same = known?.sealed && sealed && known.id === id && known.revision === revision && !known.deleted === !deleted;
-		return Boolean( same ) && known.list?.id === item.list?.id && [ "action" , "key" , "key_number" , "body" , "files_keys" , "signature" , "permit" , "lambda" ].every( ( name ) => known.sealed[ name ] === sealed[ name ] );
+		return Boolean( same ) && known.list?.id === item.list?.id && [ "action" , "key" , "key_number" , "body" , "files_keys" , "signature" , "permit" , "lambda" , "right" ].every( ( name ) => known.sealed[ name ] === sealed[ name ] );
 	}
 
 	// fields are what a doc's signature is about.
@@ -323,14 +343,21 @@ class Copy {
 	}
 
 	// signerOf gives the public key that has to have signed a doc's last change: the
-	// account's, or that of a lambda which was allowed to make it.
-	async signerOf( item , permitOf , isOld ) {
+	// account's, or that of a lambda or an API key which was allowed to make it.
+	async signerOf( item , proofs , isOld ) {
 		const { id , uuid , sealed } = item;
 		// The owner has to have picked that the host can open the doc. Then a lambda needs nothing
 		// from a device.
 		if ( sealed.lambda ) return await Picks.takes( this , item , isOld ) ? Crypt.fromBase64( sealed.lambda ) : null;
+		if ( sealed.right ) {
+			const found = await proofs.right( sealed.right );
+			// What a key changed that was stopped is signed again by its account. Only old states of docs
+			// are left as they were.
+			const isRight = found && found.right.account === this.signedBy( item ) && Right.may( found.right , this.id ) === "change" && ( isOld || item.deleted || found.isNow );
+			return isRight ? Crypt.fromBase64( found.right.sign ) : null;
+		}
 		if ( !sealed.permit ) return this.signKeyOf( this.signedBy( item ) , sealed.key_number );
-		const permit = await permitOf( sealed.permit );
+		const permit = await proofs.permit( sealed.permit );
 		// A lambda gets keys as new as the permit at most. With an older permit, it is from a
 		// device that was removed.
 		if ( !permit || permit.account !== this.signedBy( item ) || permit.action !== sealed.action || permit.key_number < sealed.key_number ) return null;
@@ -350,11 +377,11 @@ class Copy {
 	}
 
 	// isSigned checks one state of a doc. An old one can be from before a device changed it.
-	async isSigned( item , permitOf , isOld = false ) {
+	async isSigned( item , proofs , isOld = false ) {
 		try {
 			const { sealed } = item;
 			if ( !this.isUnder( item ) ) return false;
-			const signer = await this.signerOf( item , permitOf , isOld );
+			const signer = await this.signerOf( item , proofs , isOld );
 			if ( !signer ) return false;
 			const [ wrapped , body , signature ] = [ sealed.key , sealed.body , sealed.signature ].map( ( text ) => Crypt.fromBase64( text ) );
 			return await Crypt.check( signer , item.list ? "doc.shared" : "doc.change" , this.fields( item , sealed , wrapped , body ) , signature );
@@ -365,26 +392,27 @@ class Copy {
 	}
 
 	// isUnder says whether a doc is this account's alone, or under a list where whoever changed it
-	// could do that. A device uses the secret of that version. A lambda leaves an older one.
+	// could do that. A device uses the secret of that version. A lambda leaves an older one,
+	// and an API key has an older one until a browser seals the newest for it.
 	isUnder( item ) {
 		const { list , sealed } = item;
 		if ( !list ) return item.owner === this.account && this.signedBy( item ) === this.account;
 		const version = this.lists.lists.get( list.id )?.versions[ list.number - 1 ]?.list;
 		const right = version && this.lists.had( list.id , list.number , this.signedBy( item ) );
 		if ( !right || right.can === "read" ) return false;
-		return sealed.permit || sealed.lambda ? list.secret <= version.secret.number : list.secret === version.secret.number;
+		return sealed.permit || sealed.lambda || sealed.right ? list.secret <= version.secret.number : list.secret === version.secret.number;
 	}
 
 	// openOld checks an earlier state of a doc and opens it. It has to be older than what this
 	// tab knows, or be the state that a doc had when its time was over.
-	async openOld( item , permits = {} ) {
+	async openOld( item , proofs = this.proofsOf() ) {
 		const known = this.docs.get( item.uuid )?.item;
 		if ( !known || known.id !== item.id || !( item.revision < known.revision || known.expired && item.revision === known.revision ) ) throw this.bad( item.id );
 		if ( Boolean( known.sealed ) !== Boolean( item.sealed ) ) throw this.bad( item.id );
 		// In the trash it says when it was deleted, and nobody signed that.
 		item = { ...item , deleted: false };
 		if ( item.sealed ) await this.openLists( [ item ] );
-		if ( item.sealed && !await this.isSigned( item , ( id ) => this.readPermit( id , permits[ id ] ) , true ) ) throw this.bad( item.id );
+		if ( item.sealed && !await this.isSigned( item , proofs , true ) ) throw this.bad( item.id );
 		return this.read( item );
 	}
 
@@ -438,14 +466,14 @@ class Copy {
 	}
 
 	// openNotes checks and opens what the host kept about changes of a doc, the last one first.
-	async openNotes( { id , uuid , revision } , notes , permitOf ) {
+	async openNotes( { id , uuid , revision } , notes , proofs ) {
 		await this.openLists( notes.map( ( { list } ) => ( { list , sealed: true } ) ) );
-		return Promise.all( notes.map( async ( { action , key , key_number , permit , lambda , note , signature , list , by , ...rest } , at ) => {
+		return Promise.all( notes.map( async ( { action , key , key_number , permit , lambda , right , note , signature , list , by , ...rest } , at ) => {
 			try {
 				if ( !( rest.revision <= revision ) || at > 0 && !( rest.revision < notes[ at - 1 ].revision ) ) throw new CannotOpen();
-				const sealed = { action , key , key_number , permit , lambda };
+				const sealed = { action , key , key_number , permit , lambda , right };
 				const item = { id , uuid , sealed , list , by , owner: this.account };
-				const signer = this.isUnder( item ) && await this.signerOf( item , permitOf , true );
+				const signer = this.isUnder( item ) && await this.signerOf( item , proofs , true );
 				const bytes = Crypt.fromBase64( note );
 				if ( !signer || !await Crypt.check( signer , list ? "doc.shared-undo" : "doc.undo" , this.noteFields( item , rest.revision , bytes ) , Crypt.fromBase64( signature ) ) ) throw new CannotOpen();
 				const opened = Crypt.open( this.keyOf( item ) , "doc.undo" , [ uuid , rest.revision , action ] , bytes );

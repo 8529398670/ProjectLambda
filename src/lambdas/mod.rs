@@ -697,6 +697,7 @@ fn reach_of( asked: &Asked<'_> , keyed: Option<Arc<Keyed>> , run: Run ) -> Reach
 		ending: caller.ending.below() ,
 		visit: caller.visit.clone() ,
 		key: caller.key ,
+		opener: None ,
 	}
 }
 

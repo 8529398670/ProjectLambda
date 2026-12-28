@@ -93,6 +93,10 @@ sharing:
   all_groups: All groups
   everyone: Everyone
   everyone_help: Everybody in this instance is in it. The browsers of admins keep it up to date.
+  keys: "They have keys for scripts that open the docs of this group: {names}"
+  no_keys: Keys for scripts cannot open the docs of this group.
+  allow_keys: Let keys for scripts open these docs
+  refuse_keys: Let no key for scripts open these docs
   somebody: Somebody
   you: "{name} (you)"
   owner: Owner
@@ -753,7 +757,10 @@ api_keys:
   name_help: So that you know it again, such as the script or the computer that uses it.
   accounts: Which accounts it is for
   opens: What it can open
-  opens_help: Docs that only your devices can read stay closed to it.
+  opens_help: That includes docs that only your devices can read. The host can open those with the key, while a request with it runs.
+  opens_service: Docs that only devices can read stay closed to it.
+  passes: What a script or Claude sends and gets passes through Cloudflare, which could read it.
+  not_granted: This browser cannot open your docs yet, so the key cannot open those that only your devices can read. Let this browser in, and then make another key.
   opens_all: Everything that I can open
   opens_app: Only one app
   app: App
@@ -846,6 +853,11 @@ security:
   host_access_none: Nothing
   host_access_chosen: Only what was allowed
   host_access_all: Everything
+  key_access: What keys for scripts can open
+  key_access_help: Everybody makes their own keys, and picks for each what it can open.
+  key_access_none: Nothing
+  key_access_chosen: Only what was there when the key was made
+  key_access_all: Everything, also what comes later
   owner_recovery: Help for somebody who loses every way in
   owner_recovery_help: With it, your key can open their docs too.
   owner_recovery_on: You can bring them back
@@ -870,6 +882,9 @@ security:
   becomes_host_access_none: "The host can open nothing of {names}."
   becomes_host_access_chosen: "The host can open only what was allowed by {names}."
   becomes_host_access_all: "The host can open everything of {names}, once their browsers gave it the keys."
+  becomes_key_access_none: "Keys for scripts can open nothing of {names}."
+  becomes_key_access_chosen: "Keys for scripts can open only what was picked by {names}, and nothing that comes later."
+  becomes_key_access_all: "New keys for scripts can open everything of {names}, if they pick that."
   becomes_owner_recovery_on: "You can bring back {names}."
   becomes_owner_recovery_off: "Nobody can bring back {names} if they lose every way in."
   becomes_show_recovery_shown: "My account says who else can open the docs of {names}."
@@ -878,6 +893,7 @@ security:
   opens: "{name}: {count} end-to-end docs can be opened by the host."
   shuts: "{name}: {count} docs cannot be opened by the host any more."
   lambdas: "These lambdas get such docs only from a page that names them: {names}"
+  keys: "These keys for scripts stop working: {names}"
   saved: Saved. Browsers follow it the next time that they open something.
   saved_only: Saved. The config.yaml of the host could not be changed, so it still shows the level from before.
   older_heading: The host has an older pick

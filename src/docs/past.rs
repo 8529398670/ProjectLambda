@@ -126,7 +126,7 @@ impl<'a> Past<'a> {
 		moment: Moment ,
 	) -> Result<Self> {
 		check_known( tx , collection , &moment )?;
-		let reader = Reader::new( tx , instance , collection , call );
+		let reader = Reader::new( tx , instance , collection , call )?;
 		let sight = Sight::new( tx , call.reach()?.account );
 		Ok( Self { reader , instance , collection , sight , moment } )
 	}
@@ -313,9 +313,7 @@ impl Docs {
 							is_cut = true;
 							continue;
 						}
-						if let Some( permit ) = note.permit {
-							held += permits.add_id( tx , permit )?;
-						}
+						held += permits.add_note( tx , &note )?;
 						let is_own = by.account == reach.account && by.app == reach.app;
 						let mut shown = show_note( part , &note );
 						if let Json::Object( shown ) = &mut shown {

@@ -40,6 +40,7 @@ const Crypt = {
 		"wire.event": [ "uuid" , "number" , "number" ],
 		"job.result": [ "uuid" , "uuid" , "number" ],
 		"escrow.keys": [ "uuid" , "uuid" , "number" ],
+		"key.subkeys": [ "uuid" , "uuid" , "number" , "uuid" ],
 	},
 	signed: {
 		"owner.list": [ "text" ],
@@ -50,6 +51,8 @@ const Crypt = {
 		"person.public": [ "text" ],
 		"person.known": [ "uuid" , "hash" ],
 		"account.public": [ "text" ],
+		"account.right": [ "text" ],
+		"account.rights": [ "text" ],
 		"lambda.permit": [ "text" ],
 		// The shell never makes this one. Nothing else may have the same name.
 		"backup.tested": [ "text" ],

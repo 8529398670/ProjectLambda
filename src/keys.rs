@@ -9,7 +9,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use jiff::{ SignedDuration , Timestamp };
 
-use crate::encryption::{ KEY_SIZE , SecretHash , Uuid , random };
+use crate::encryption::{ ApiSecret , KEY_SIZE , SecretHash , Uuid , random };
 use crate::wire::Reach;
 
 /// The scope of a link or a session. A key has the UUID of its instance there.
@@ -62,6 +62,12 @@ impl Credential {
 	#[ must_use ]
 	pub fn matches( &self , hash: &SecretHash ) -> bool {
 		hash.matches( &self.secret )
+	}
+
+	/// What end-to-end docs open with, if it is an API key.
+	#[ must_use ]
+	pub fn api_secret( &self ) -> ApiSecret {
+		ApiSecret::new( self.secret )
 	}
 
 	/// Reads a credential, which is written in one way only.

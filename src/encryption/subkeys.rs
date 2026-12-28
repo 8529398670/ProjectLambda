@@ -165,6 +165,29 @@ impl FileKey {
 	}
 }
 
+/// The secret of an API key, as long as a request with it runs.
+#[ derive( Clone , Debug , PartialEq , Eq ) ]
+pub struct ApiSecret( Key );
+
+impl ApiSecret {
+	#[ must_use ]
+	pub fn new( secret: [ u8; KEY_SIZE ] ) -> Self {
+		Self( Key( secret ) )
+	}
+
+	/// What browsers seal the keys of collections to.
+	#[ must_use ]
+	pub fn box_key( &self ) -> BoxKey {
+		BoxKey::from_seed( &subkey( &self.0 , "key.box" , None ) )
+	}
+
+	/// What its changes to end-to-end docs are signed with.
+	#[ must_use ]
+	pub fn sign_key( &self ) -> SignKey {
+		SignKey::from_seed( &subkey( &self.0 , "key.sign" , None ) )
+	}
+}
+
 /// Seals the messages of one connection that go one way.
 #[ derive( Clone , Debug ) ]
 pub struct MessageKey( pub( super ) Key );

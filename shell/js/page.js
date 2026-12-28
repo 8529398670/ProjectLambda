@@ -65,9 +65,18 @@ const Page = {
 
 	// openData gives a page for docs that no page of an app is asked for: those of an app for its
 	// readable export, or those that an import is about.
-	async openData( input ) {
+	openData( input ) {
+		return this.openWith( "data.key" , input );
+	},
+
+	// openAccount gives one for all that an account of whoever is here can open.
+	openAccount( account ) {
+		return this.openWith( "api_keys.page" , { account } );
+	},
+
+	async openWith( verb , input ) {
 		const askKey = async () => {
-			const found = await Transport.send( "data.key" , input );
+			const found = await Transport.send( verb , input );
 			await Picks.take( found.me.id , found.pick );
 			return found;
 		};

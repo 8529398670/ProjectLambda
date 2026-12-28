@@ -8,8 +8,8 @@ use zeroize::Zeroizing;
 
 use super::hashes::fingerprint;
 use super::sealing::{
-	CannotOpen , HYBRID , LABEL_ACCOUNT_DOC_KEY , LABEL_ESCROW , LABEL_JOB_RESULT , NONCE_SIZE ,
-	TAG_SIZE , account_doc_key_fields , decrypt , encrypt ,
+	CannotOpen , HYBRID , LABEL_ACCOUNT_DOC_KEY , LABEL_ESCROW , LABEL_JOB_RESULT , LABEL_KEY_SUBKEYS ,
+	NONCE_SIZE , TAG_SIZE , account_doc_key_fields , decrypt , encrypt ,
 };
 use super::subkeys::{ DocKey , Key , keyed_hash };
 use super::{ Uuid , random };
@@ -199,6 +199,66 @@ pub fn open_escrow(
 ) -> Result<Zeroizing<Vec<u8>> , CannotOpen> {
 	let fields = account_doc_key_fields( instance , whose , key_number );
 	open_box( key , LABEL_ESCROW , &fields , sealed ).map( Zeroizing::new )
+}
+
+/// What one sealed subkey of an API key is of.
+#[ derive( Clone , Copy , Debug , PartialEq , Eq , PartialOrd , Ord , Hash ) ]
+pub struct SubkeyOf {
+	/// The API key.
+	pub key: Uuid ,
+	/// The account or the list.
+	pub whose: Uuid ,
+	/// Of the key of the account, or the secret of the list.
+	pub number: u64 ,
+	/// The collection, or a doc whose key was sealed by itself.
+	pub item: Uuid ,
+}
+
+impl SubkeyOf {
+	/// Where it is kept, and what it is sealed with.
+	#[ must_use ]
+	pub fn place( self ) -> Vec<u8> {
+		[
+			self.key.as_bytes() ,
+			self.whose.as_bytes() ,
+			&self.number.to_be_bytes()[ .. ] ,
+			self.item.as_bytes() ,
+		]
+		.concat()
+	}
+
+	/// Reads such a place.
+	#[ must_use ]
+	pub fn read( place: &[ u8 ] ) -> Option<Self> {
+		let ( key , rest ) = place.split_at_checked( 16 )?;
+		let ( whose , rest ) = rest.split_at_checked( 16 )?;
+		let ( number , item ) = rest.split_at_checked( 8 )?;
+		Some( Self {
+			key: Uuid::from_slice( key ).ok()? ,
+			whose: Uuid::from_slice( whose ).ok()? ,
+			number: u64::from_be_bytes( number.try_into().ok()? ) ,
+			item: Uuid::from_slice( item ).ok()? ,
+		})
+	}
+}
+
+/// Opens a subkey that a browser sealed for an API key.
+///
+/// # Errors
+///
+/// If it was not sealed for this key and this.
+pub fn open_subkey(
+	key: &BoxKey ,
+	of: SubkeyOf ,
+	sealed: &[ u8 ] ,
+) -> Result<Zeroizing<Vec<u8>> , CannotOpen> {
+	open_box( key , LABEL_KEY_SUBKEYS , &of.place() , sealed ).map( Zeroizing::new )
+}
+
+/// Seals one as a browser does it.
+#[ cfg( test ) ]
+pub fn seal_subkey( to: &BoxPublicKey , of: SubkeyOf , subkey: &[ u8 ] ) -> Vec<u8> {
+	seal_box( to , &random() , random() , LABEL_KEY_SUBKEYS , &of.place() , subkey )
 }
 
 /// The hybrid sealed box: the algorithm, the carrier, the nonce, and what is sealed

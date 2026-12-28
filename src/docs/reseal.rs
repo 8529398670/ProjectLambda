@@ -11,7 +11,7 @@ use super::copies::Kept;
 use super::escrow;
 use super::sealed::feed_place;
 use super::trash::list_due;
-use super::{ Meta , each , permits };
+use super::{ Meta , each , permits , rights };
 use crate::actions;
 use crate::attached;
 use crate::encryption::{ InstanceKeys , Uuid , hash_doc_id , unwrap_doc_key , wrap_doc_key };
@@ -138,6 +138,7 @@ pub( crate ) fn copy_some(
 				}
 				keys.copy_id( from , out , place , doc , &meta.id )?;
 				keys.rewrap( doc , &mut meta )?;
+				rights::take( from , out , &meta )?;
 				lists.extend( meta.list.map( |under| under.list ) );
 				let ( bucket , change ) = feed_place( collection , &meta );
 				out.put( bucket , &change , &doc )?;
@@ -151,6 +152,7 @@ pub( crate ) fn copy_some(
 				}
 				lists.extend( kept.meta.list.map( |under| under.list ) );
 				keys.rewrap( doc , &mut kept.meta )?;
+				rights::take( from , out , &kept.meta )?;
 				out.put( COPIES , place , &kept )
 			})?;
 			lists::copy_some( from , out , &lists )?;
@@ -161,6 +163,9 @@ pub( crate ) fn copy_some(
 				actions::keep_only( out , app , |collection| {
 					chosen.docs.contains_key( &collection )
 				})?;
+			}
+			for key in actions::keys_in( out )? {
+				rights::take_key( from , out , key )?;
 			}
 			permits::recount( out )
 		} ,

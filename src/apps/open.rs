@@ -260,6 +260,7 @@ impl Apps {
 			ending: Ending::default() ,
 			visit: None ,
 			key: None ,
+			opener: None ,
 		};
 		let account = member.id;
 		let ( key , ends ) = self.people.new_page_key( signed_in.session , reach );
@@ -339,15 +340,37 @@ impl Apps {
 		let instance = self.people.instance( instance ).context( "an instance is gone" )?;
 		let member = self.people.member( signed_in.person , instance.id , account )?;
 		let member = member.ok_or_else( nowhere )?;
-		let collections: BTreeMap<_ , _> =
-			names.iter().map( |name| ( name.clone() , access ) ).collect();
+		let collections = names.iter().map( |name| ( name.clone() , access ) ).collect();
+		self.open_for( signed_in.session , app , &instance , &member , &collections )
+	}
+
+	/// The same for everything that an account can open.
+	pub( crate ) fn open_all( &self , session: Uuid , member: &Member ) -> Result<Json> {
+		let instance = self.people.instance( member.instance ).context( "an instance is gone" )?;
+		let mut collections = BTreeMap::new();
+		for ( name , access ) in self.reached_by( member )?.into_iter().flat_map( |app| app.collections )
+		{
+			let had = collections.entry( name ).or_insert( access );
+			*had = access.max( *had );
+		}
+		self.open_for( session , member.id , &instance , member , &collections )
+	}
+
+	fn open_for(
+		&self ,
+		session: Uuid ,
+		app: Uuid ,
+		instance: &Instance ,
+		member: &Member ,
+		collections: &BTreeMap<String , Access> ,
+	) -> Result<Json> {
 		let account = member.id;
 		let reach = Reach {
 			app ,
 			collections: collections.clone() ,
 			..Reach::of_host( instance.id , account )
 		};
-		let ( key , ends ) = self.people.new_page_key( signed_in.session , reach );
+		let ( key , ends ) = self.people.new_page_key( session , reach );
 		let shown = self.by_id( app ).map( |app| {
 			Json::object( [
 				( "name" , app.name.as_str().into() ) ,
@@ -359,12 +382,12 @@ impl Apps {
 			( "instance" , instance.to_json() ) ,
 			( "key" , key.into() ) ,
 			( "key_ends" , ends.into() ) ,
-			( "me" , Json::object( member.fields() ) ) ,
+			( "me" , Json::object( member.clone().fields() ) ) ,
 			(
 				"collections" ,
 				collections_of(
-					&collections ,
-					&instance ,
+					collections ,
+					instance ,
 					( account , self.people.role_of( account )? ) ,
 				)? ,
 			) ,

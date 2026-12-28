@@ -1,5 +1,5 @@
-// Scripts with keys: one of the owner for one collection, one that was stopped, and one of a service
-// account.
+// Scripts with keys: one of the owner for one collection, one that was stopped, one of a service
+// account, and one that opens end-to-end docs.
 async function ask( address , key , verb , input ) {
 	const answer = await fetch( `${address}/_host/api` , {
 		method: "POST",
@@ -9,8 +9,19 @@ async function ask( address , key , verb , input ) {
 	return answer.json();
 }
 
+// grant makes a key that opens end-to-end docs and changes two, while the host opens none by itself.
+export async function grant( client , address , page ) {
+	const { key } = await client.send( "api_keys.make" , { name: "A script for sealed docs" , ends: "never" , accounts: [ page.me.id ] , collections: { cards: true } , lambdas: [] } );
+	await client.Granting.grantOn( page , key , { cards: true } , false );
+	for ( const [ verb , input ] of [ [ "docs.create" , { id: "by-key" , data: { title: "Of a script" } } ] , [ "docs.set" , { id: "sealed-one" , fields: { script: "was here" } } ] ] ) {
+		const { error } = await ask( address , key , verb , { collection: "cards" , ...input } );
+		if ( error ) throw new Error( error.message );
+	}
+	return key;
+}
+
 // makeKeys gives the keys, and what each reads. The people of the list are there before that.
-export async function makeKeys( client , address , instance ) {
+export async function makeKeys( client , address , instance , granted ) {
 	const { items: accounts } = await client.send( "accounts.list" );
 	const own = [ accounts.find( ( one ) => one.instance.id === instance ).id ];
 	const make = async ( more ) => ( await client.send( "api_keys.make" , { name: "A script" , ends: "never" , ...more } ) );
@@ -19,16 +30,16 @@ export async function makeKeys( client , address , instance ) {
 	await client.send( "api_keys.stop" , { id: stopped.id } );
 	const { id: service } = await client.send( "service_accounts.make" , { instance , name: "A robot" , role: "user" } );
 	const { key: robot } = await make( { service } );
-	const made = { one , robot , stopped: stopped.key };
+	const made = { one , robot , stopped: stopped.key , granted };
 	return { ...made , seen: await lookWith( address , made ) };
 }
 
 // lookWith gives what each key gets.
-export async function lookWith( address , { one , robot , stopped } ) {
+export async function lookWith( address , { one , robot , stopped , granted } ) {
 	const seen = {};
-	for ( const [ name , key ] of Object.entries( { one , robot , stopped } ) ) {
+	for ( const [ name , key ] of Object.entries( { one , robot , stopped , ...granted && { granted } } ) ) {
 		const me = await ask( address , key , "people.me" , {} );
-		const cards = await ask( address , key , "docs.get" , { collection: "cards" , id: "readable-one" } );
+		const cards = await ask( address , key , "docs.get" , { collection: "cards" , id: name === "granted" ? "sealed-one" : "readable-one" } );
 		const written = await ask( address , key , "docs.delete" , { collection: "cards" , id: "nothing" } );
 		seen[ name ] = { me: me.result?.id ?? me.error.code , title: cards.result?.data?.title ?? cards.error.code , write: written.error?.code ?? "" };
 	}

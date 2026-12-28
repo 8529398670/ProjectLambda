@@ -7,13 +7,13 @@ use std::sync::{ Arc , PoisonError };
 use anyhow::Result;
 
 use super::{ Account , Instance , People , Person , read_person };
-use crate::docs;
 use crate::encryption::Uuid;
 use crate::json::Json;
 use crate::owner::{ self , Whose };
-use crate::pick::{ self , Counts , Follows , Level , Pick , Recovery };
+use crate::pick::{ self , Counts , Follows , Level , Pick , Reaches , Recovery };
 use crate::store::{ ACCOUNTS , PEOPLE , PERSON_RECOVERY , Tx , WriteTx };
 use crate::wire::Input;
+use crate::{ api_keys , docs };
 
 /// How the pick names somebody: the owner by each account, and anybody else as a person.
 fn named( account: Uuid , own: &Account , person: &Person ) -> Uuid {
@@ -45,8 +45,8 @@ fn follows_of(
 ) -> Follows {
 	let Some( pick ) = pick.filter( |_| !instance.is_test ) else { return Follows::default() };
 	let own = everybody.iter().filter( |( _ , account , _ )| account.instance == instance.id );
-	let own = own.map( |( id , _ , name )| ( *id , pick.counts( instance.id , Some( *name ) ).host_access ) );
-	Follows::new( own.collect() , pick.counts( instance.id , None ).host_access )
+	let own = own.map( |( id , _ , name )| ( *id , pick.counts( instance.id , Some( *name ) ).into() ) );
+	Follows::new( own.collect() , pick.counts( instance.id , None ).into() )
 }
 
 /// Somebody for whom another pick counts differently.
@@ -64,6 +64,8 @@ pub( crate ) struct Preview {
 	pub old: Follows ,
 	pub new: Follows ,
 	pub people: Vec<Changed> ,
+	/// The names of the API keys that could open nothing any more.
+	pub keys: Vec<String> ,
 }
 
 impl People {
@@ -76,7 +78,18 @@ impl People {
 
 	pub( crate ) fn preview_pick( &self , new: &Pick ) -> Result<Vec<Preview>> {
 		let ( old , everybody ) = ( self.pick() , self.database.view( everybody )? );
+		let ( keys , now ) = ( self.database.view( api_keys::all )? , self.time() );
 		let shown = self.instances().into_iter().filter( |one| !one.is_test ).map( |instance| {
+			let mut stops = Vec::new();
+			for ( id , _ , name ) in
+				everybody.iter().filter( |( _ , account , _ )| account.instance == instance.id )
+			{
+				let access = |pick: &Pick| pick.counts( instance.id , Some( *name ) ).key_access;
+				let before = old.as_deref().map_or( Reaches::Chosen , access );
+				if before != Reaches::None && access( new ) == Reaches::None {
+					stops.extend( api_keys::names_for( &keys , *id , now ) );
+				}
+			}
 			let here =
 				everybody.iter().filter( |( _ , account , _ )| account.instance == instance.id );
 			let people = here.map( |( _ , account , name )| {
@@ -90,6 +103,7 @@ impl People {
 			});
 			Preview {
 				people: people.filter( |one| one.from != one.to ).collect() ,
+				keys: stops ,
 				old: follows_of( old.as_deref() , &instance , &everybody ) ,
 				new: follows_of( Some( new ) , &instance , &everybody ) ,
 				instance ,
@@ -155,6 +169,7 @@ impl People {
 		for instance in self.instances() {
 			instance.set_follows( follows_of( newest.as_deref() , &instance , &everybody ) );
 			self.close_escrow( &instance )?;
+			self.close_keys( &instance )?;
 		}
 		self.forget_wraps( &everybody )
 	}
@@ -177,6 +192,35 @@ impl People {
 			instance.database.update( |tx| docs::close_escrow( tx , &follows , now ) )?;
 		}
 		Ok( () )
+	}
+
+	/// The API keys of an account that can open end-to-end docs, as far as the owner lets them.
+	pub( crate ) fn api_keys_of( &self , account: Uuid ) -> Result<BTreeSet<Uuid>> {
+		let now = self.time();
+		self.database.view( |tx| api_keys::alive( tx , account , now ) )
+	}
+
+	/// Deletes what browsers sealed for API keys that are not there any more, or that the owner lets
+	/// open nothing.
+	pub( crate ) fn close_keys( &self , instance: &Instance ) -> Result<()> {
+		if !instance.database.view( docs::has_subkeys )? {
+			return Ok( () );
+		}
+		let ( follows , now ) = ( instance.follows() , self.time() );
+		let mut good = BTreeSet::new();
+		self.database.view( |tx| {
+			for ( place , account ) in tx.all::<Account>( ACCOUNTS )? {
+				let id = Uuid::from_slice( &place )?;
+				if account.instance == instance.id && follows.keys_of( id ) != Reaches::None {
+					let own = api_keys::alive( tx , id , now )?;
+					good.extend( own.into_iter().map( |key| ( key , id ) ) );
+				}
+			}
+			Ok( () )
+		})?;
+		instance
+			.database
+			.update( |tx| docs::forget_subkeys( tx , |key , account| good.contains( &( key , account ) ) ) )
 	}
 
 	/// Deletes what opens the docs of people for the owner, where the owner no longer wants that.

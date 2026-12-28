@@ -100,18 +100,18 @@ const Past = {
 
 	// openNames opens what the notes of sealed docs say of them. One that does not open has no
 	// name in the list.
-	async openNames( page , { items , permits = {} } ) {
+	async openNames( page , { items , ...given } ) {
 		const sealed = items.flatMap( ( item ) => item.docs.filter( ( { note } ) => note ).map( ( doc ) => ( { item , doc } ) ) );
 		await Promise.all( [ ...Map.groupBy( sealed , ( { doc } ) => doc.collection ) ].map( async ( [ name , some ] ) => {
 			try {
 				const collection = Docs.collection( page , { collection: name } );
 				const copy = Docs.copy( page , collection );
 				await Docs.sync( page , collection );
-				const permitOf = ( id ) => copy.readPermit( id , permits[ id ] );
+				const proofs = copy.proofsOf( given );
 				await Promise.all( some.map( async ( { item , doc } ) => {
 					const known = copy.docs.get( doc.uuid )?.item;
 					if ( !known ) return;
-					const [ said ] = await copy.openNotes( known , [ doc.note ] , permitOf );
+					const [ said ] = await copy.openNotes( known , [ doc.note ] , proofs );
 					doc.name = said.name;
 					const { kind } = said.changes.at( -1 ) ?? {};
 					doc.kind = this.KINDS.has( kind ) ? kind : "changed";
@@ -320,16 +320,16 @@ const Past = {
 	},
 
 	async makeState( page , collection , action ) {
-		const { docs , permits , time , copy } = await this.since( page , collection , action );
+		const { docs , given , time , copy } = await this.since( page , collection , action );
 		const at = Date.parse( time );
 		const changed = new Map( docs.map( ( one ) => [ one.uuid , one ] ) );
 		const state = { docs: new Map() , ids: new Map() , find( id ) { return this.docs.get( this.ids.get( id ) ) ?? null; } , dataOf: ( { data } ) => data , isThere: () => true };
-		const permitOf = this.permitsOf( copy , permits );
+		const proofs = copy.proofsOf( given );
 		await Promise.all( [ ...copy.docs.values() ].map( async ( known ) => {
 			const { item } = known;
 			const one = changed.get( item.uuid );
 			let shown = null;
-			if ( one ) shown = await this.before( copy , known , one , permits , permitOf , at );
+			if ( one ) shown = await this.before( copy , known , one , proofs , at );
 			else if ( collection.is_throwaway ? copy.isThere( known ) : !item.deleted && !item.expired ) shown = { item , data: copy.dataOf( known ) };
 			if ( !shown || !collection.is_throwaway && this.isOver( copy , shown.item , at ) ) return;
 			state.docs.set( item.uuid , shown );
@@ -343,14 +343,6 @@ const Past = {
 		return ends.length > 0 && Math.min( ...ends ) <= at;
 	},
 
-	permitsOf( copy , permits ) {
-		const checked = new Map();
-		return ( id ) => {
-			if ( !checked.has( id ) ) checked.set( id , copy.readPermit( id , permits[ id ] ) );
-			return checked.get( id );
-		};
-	},
-
 	// since asks what changed in a collection after an action, along with the newest state of
 	// all of it.
 	async since( page , collection , action ) {
@@ -358,24 +350,24 @@ const Past = {
 		for ( const end = Date.now() + Undo.TRY_FOR; ; ) {
 			await Docs.sync( page , collection );
 			const { position } = copy;
-			const [ docs , permits ] = [ [] , {} ];
+			const [ docs , given ] = [ [] , {} ];
 			let [ time , cursor ] = [ "" , "" ];
 			do {
 				const part = await Undo.ask( page , "docs.since" , { collection: collection.name , at: action , cursor } );
 				if ( part.next && !( part.next > cursor ) ) throw copy.bad( part.next );
 				docs.push( ...part.docs );
-				Object.assign( permits , part.permits );
+				Copy.joinProofs( given , part );
 				( { time , next: cursor } = part );
 			} while ( cursor );
 			await Docs.sync( page , collection );
 			// Something that was saved meanwhile may be in only one of them.
-			if ( copy.position === position ) return { docs , permits , time , copy };
+			if ( copy.position === position ) return { docs , given , time , copy };
 			if ( Date.now() > end ) throw Undo.changed();
 		}
 	},
 
 	// before gives a doc as it was before the changes in its notes, or null if it was not there.
-	async before( copy , known , { state , notes , was , ended_at , is_cut } , permits , permitOf , at ) {
+	async before( copy , known , { state , notes , was , ended_at , is_cut } , proofs , at ) {
 		const { item } = known;
 		if ( !item.sealed ) {
 			if ( state === undefined || state && ( state.uuid !== item.uuid || state.sealed ) ) throw copy.bad( item.id );
@@ -388,8 +380,8 @@ const Past = {
 		const wasThere = !item.deleted && ( !item.expired || Date.parse( ended_at ) > at );
 		if ( notes.length === 0 ) return wasThere ? { item , data: copy.dataOf( known ) } : null;
 		if ( item.deleted && was?.revision !== item.revision - 1 ) throw copy.bad( item.id );
-		const opened = await copy.openNotes( item , notes , permitOf );
-		const data = item.deleted ? await copy.openOld( was , permits ) : copy.dataOf( known );
+		const opened = await copy.openNotes( item , notes , proofs );
+		const data = item.deleted ? await copy.openOld( was , proofs ) : copy.dataOf( known );
 		// One that brought it back is none, if its time was not over yet then.
 		const isAfter = ( index ) => notes[ index ].ended_at && Date.parse( notes[ index ].ended_at ) > at;
 		const changes = opened.flatMap( ( { changes } , index ) => changes.filter( ( { kind } ) => kind !== "restored" || !isAfter( index ) ).reverse() );
@@ -496,14 +488,14 @@ const Past = {
 	// workOn says what the sealed docs of a collection would be that this account can change.
 	async workOn( page , name , action , everyone ) {
 		const collection = Docs.collection( page , { collection: name } , true );
-		const { docs , permits , copy } = await this.since( page , collection , action );
+		const { docs , given , copy } = await this.since( page , collection , action );
 		const checked = new Map();
 		const canChange = ( { uuid } ) => {
 			const list = copy.docs.get( uuid )?.item.list;
 			return !list || copy.lists.rights( list.id )?.can === "change";
 		};
 		const own = docs.filter( canChange ).map( ( one ) => ( { ...one , collection: name , notes: ( one.notes ?? [] ).filter( ( { is_own } ) => everyone || is_own ) } ) ).filter( ( { notes } ) => notes.length > 0 );
-		return Promise.all( own.map( ( one ) => Undo.work( page , one , permits , checked , true ) ) );
+		return Promise.all( own.map( ( one ) => Undo.work( page , one , given , checked , true ) ) );
 	},
 
 	// takeSealed saves that. What was saved before something broke off is not different any
