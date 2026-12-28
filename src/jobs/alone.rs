@@ -106,6 +106,7 @@ impl Jobs {
 			instance: Arc::clone( instance ) ,
 			account ,
 			record: Mutex::new( record ) ,
+			opener: None ,
 			keyed: None ,
 			input: None ,
 			is_owner: limits.is_none() ,
@@ -127,7 +128,7 @@ impl Jobs {
 		let record = job.lock().clone();
 		let input = Json::parse( input.as_bytes() ).map_err( |_| Failure::host_failed() )?;
 		let input = Input::from( Object::from( [ ( "input".to_owned() , input ) ] ) );
-		let reach = Arc::new( record.reach( instance , None ) );
+		let reach = Arc::new( record.reach( instance , None , None ) );
 		let call = Call {
 			about: within ,
 			action_id: record.action ,

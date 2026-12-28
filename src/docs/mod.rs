@@ -30,7 +30,7 @@ mod undo;
 mod write;
 
 pub( crate ) use crate::actions::Shared;
-pub( crate ) use adding::{ Allowed , Wanted , closed_among , right_for , show_right };
+pub( crate ) use adding::{ Allowed , Wanted , closed_among , is_closed , right_for , show_right };
 pub( crate ) use copies::{ size_of_copies , size_of_docs };
 pub( crate ) use escrow::{ Moves , accounts_to_close , close as close_escrow , has_to_close , preview };
 #[ cfg( test ) ]

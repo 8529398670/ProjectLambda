@@ -97,7 +97,8 @@ pub struct Reach {
 	pub alone: Option<Alone> ,
 	/// Whether its lambdas reach no more than it does itself, whatever they list.
 	pub is_tight: bool ,
-	/// What opens end-to-end docs, as long as a request with an API key runs. No lambda gets it.
+	/// What opens end-to-end docs, as long as a request with an API key runs. The lambda that it
+	/// calls can only add docs with it, and passes it on to no other.
 	pub opener: Option<Arc<Opener>> ,
 	/// For a lambda that reaches every site: the only thing it can do here is bring files.
 	pub fetcher: Option<Arc<Fetcher>> ,
@@ -138,6 +139,12 @@ pub struct Run {
 }
 
 impl Reach {
+	/// Whether it is that of a lambda that runs for a job.
+	#[ must_use ]
+	pub fn is_in_job( &self ) -> bool {
+		self.run.as_ref().is_some_and( |run| run.job.is_some() )
+	}
+
 	/// Whether it reaches what is in a collection. Who can only add there does not.
 	#[ must_use ]
 	pub fn reads( &self , collection: &str ) -> bool {

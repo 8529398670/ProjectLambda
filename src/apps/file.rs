@@ -245,7 +245,11 @@ fn read_sites( top: &Section , known: &Known<'_> , app: &App ) -> BTreeMap<Strin
 		let address = address.unwrap_or_else( || {
 			own.wrong(
 				"address" ,
-				"must be one of the site's own, such as https://blog.example.com" ,
+				if secure {
+					"must be one of the site's own, such as https://blog.example.com"
+				} else {
+					"must be like http://localhost:7364, because the host has no https either"
+				} ,
 			);
 			String::new()
 		});

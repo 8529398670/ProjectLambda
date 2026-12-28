@@ -45,7 +45,7 @@ impl Repo {
 		);
 		repo.write(
 			"lambdas/sort/config.yaml" ,
-			"collections: {cards: write}\nshared: [shared/dates]\n" ,
+			"collections: {cards: write}\nshared: [shared/dates]\ndescription: Sorts the cards\ninput: {type: object}\n" ,
 		);
 		repo.write( "shared/dates/dates.sh" , "" );
 		repo
@@ -120,7 +120,7 @@ fn every_kind_of_mistake() {
 		) ,
 		(
 			( "+lambdas/sort/config.yaml" , "timeout: soon\n" ) ,
-			"lambdas/sort/config.yaml:3: error: " ,
+			"lambdas/sort/config.yaml:5: error: " ,
 			"a time such as" ,
 		) ,
 		( ( "config.yaml" , "\nretries: many\n" ) , "config.yaml:2: error: " , "whole number" ) ,
@@ -132,7 +132,7 @@ fn every_kind_of_mistake() {
 		// Names that lead nowhere.
 		(
 			( "+lambdas/sort/config.yaml" , "lambdas:\n  - lambdas/none\n" ) ,
-			"lambdas/sort/config.yaml:4: warning: " ,
+			"lambdas/sort/config.yaml:6: warning: " ,
 			"no lambda lambdas/none" ,
 		) ,
 		(
@@ -329,6 +329,33 @@ fn every_kind_of_mistake() {
 			"pages/board/index.html:9: warning: " ,
 			"no text none" ,
 		) ,
+		// What Claude, the host and a schedule get to see.
+		(
+			( "lambdas/sort/config.yaml" , "collections: {cards: write}\ninput: {type: object}\n" ) ,
+			"lambdas/sort: warning: Claude" ,
+			"Add a description to" ,
+		) ,
+		(
+			(
+				"+pages/board/app.js" ,
+				"host.notify( { title: 'Due' , text: `${ doc.data.title } (now)` } );" ,
+			) ,
+			"pages/board/app.js:11: warning: " ,
+			"Give plain too" ,
+		) ,
+		(
+			( "+pages/board/app.js" , "host.notify( { title , link: '/a' } );" ) ,
+			"pages/board/app.js:11: warning: " ,
+			"Give plain too" ,
+		) ,
+		(
+			(
+				"+pages/board/app.js" ,
+				"host.schedules.save( { name: 'a' , lambda: 'lambdas/sort' , cron: '0 9 * * *' } );" ,
+			) ,
+			"pages/board/app.js:11: warning: " ,
+			"opens no end-to-end docs" ,
+		) ,
 		// Other people.
 		(
 			( "+pages/board/app.js" , "host.share( \"cards\" , id );" ) ,
@@ -379,6 +406,23 @@ fn pages_for_several_people() {
 		"if ( error.code === \"read_only\" ) say();\nawait host.groups.create( name );\n\
 		 host.docs.putInGroup( \"cards\" , ids , made );" ,
 		"// host.share( \"cards\" )\nsay( \"host.groups.create( name )\" );" ,
+	] {
+		let repo = Repo::good();
+		repo.add( "pages/board/app.js" , text );
+		let ( is_good , said ) = repo.check();
+		assert!( is_good && !said.contains( ": warning: " ) , "{text}: {said}" );
+	}
+}
+
+#[ test ]
+fn what_runs_later_and_what_is_told() {
+	for text in [
+		"host.notify( { title: 'Due' , text: host.text( \"board.add\" ) , link: `/card/${ id }` } );" ,
+		"host.notify( { title: doc.data.title , plain: host.text( \"board.add\" ) } );" ,
+		"host.schedules.save( { name: `a:${ id }` , lambda: 'lambdas/sort' , at , input: { id } } );" ,
+		"host.schedules.save( { name , lambda: 'lambdas/sort' , cron , collections: { cards: \"add\" } } );" ,
+		"host.schedules.save( plan );" ,
+		"say( \"host.notify( { title } )\" );" ,
 	] {
 		let repo = Repo::good();
 		repo.add( "pages/board/app.js" , text );

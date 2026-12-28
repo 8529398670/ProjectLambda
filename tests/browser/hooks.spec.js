@@ -154,3 +154,17 @@ test( "a browser takes only what was added with the right" , async ( { owner , h
 	});
 	expect( found ).toEqual( { kind: "lambda" , usual: true , added: true , changed: false , deleted: false , otherId: false , otherCall: false , otherCollection: false , stopped: false , oldState: true } );
 });
+
+// Last, because it changes what the owner picked.
+test( "a webhook adds at once where the host can open the docs" , async ( { owner , host } ) => {
+	await host.client.pick( { host: { level: "convenient" } } );
+	try {
+		// No page of the app was open since then, so the host has no keys yet.
+		const address = await hookFor( owner , host , "open" , { can: "Only add" , waits: true } );
+		const { status , answers } = await send( address , add( "soon" , "at once" ) );
+		expect( status ).toBe( 200 );
+		expect( answers ).toMatchObject( [ { id: "soon" , revision: 1 } ] );
+		const frame = await openApp( owner , host );
+		expect( await read( frame , "soon" ) ).toBe( "at once" );
+	} finally { await host.client.pick( { host: { level: "balanced" } } ); }
+});

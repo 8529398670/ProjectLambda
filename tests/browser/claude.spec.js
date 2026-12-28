@@ -63,6 +63,12 @@ test( "Claude is connected to an app from its bar, and works with its docs" , as
 
 	frame = await openApp( owner , host );
 	expect( await read( frame , "two" ) ).toBe( "Oat milk" );
+	// A lambda that Claude calls can add one too, and opens none.
+	const requests = [ { verb: "docs.create" , input: { ...cards , id: "by-lambda" , data: { title: "Bread" , lines: [] } } } , { verb: "docs.get" , input: { ...cards , id: "one" } } , { verb: "docs.delete" , input: { ...cards , id: "one" } } ];
+	const { answers } = await claude.use( "docs" , { input: { requests } } );
+	expect( answers.map( ( { error } ) => Boolean( error ) ) ).toEqual( [ false , true , true ] );
+	await expect.poll( () => read( frame , "by-lambda" ) ).toBe( "Bread" );
+	await claude.use( "delete_docs" , { ...cards , ids: [ "by-lambda" ] } );
 	// The history has the name, and one press takes it back.
 	await fromMenu( owner , "#bar-history" );
 	await expect( owner.locator( "#history-list, #history" ).first() ).toContainText( "Claude · Laptop" );

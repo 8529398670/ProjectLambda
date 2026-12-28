@@ -25,13 +25,14 @@ use tokio::sync::watch;
 use self::alone::Next;
 pub( crate ) use self::alone::Start;
 use self::live::Why;
-pub use self::live::{ Follower , InJob , Live };
+pub use self::live::{ Follower , InJob , Live , Part };
 use self::record::{
 	About , Callback , Data , Output , Place , drop_data , find_record , forget , read_outcome , save ,
 	write_outcome ,
 };
 pub( crate ) use self::record::{ From , Record , State , end_all , size_of };
 use crate::actions;
+use crate::api_keys::Opener;
 use crate::disk::{ Space , Stage };
 use crate::docs::check_id;
 use crate::encryption::{ Uuid , seal_job_result };
@@ -151,6 +152,8 @@ struct Job {
 	/// The two are only here if the job has something of end-to-end docs.
 	keyed: Option<Arc<Keyed>> ,
 	input: Option<( Json , Held )> ,
+	/// What an API key brought that started it. After a restart of the host it is gone.
+	opener: Option<Arc<Opener>> ,
 	account: Uuid ,
 	is_owner: bool ,
 	/// How many calls of its person can run at once.
@@ -318,7 +321,8 @@ impl Jobs {
 	fn call( self: &Arc<Self> , call: &mut Call , input: &Input ) -> Result<Json> {
 		let found = self.lambdas.find( call.reach()? , input )?;
 		check_input( &found.lambda , input )?;
-		if found.lambda.jobs_only {
+		// A job waits for it as it does for any other. A page or a script would wait too long.
+		if found.lambda.jobs_only && !call.reach()?.is_in_job() {
 			self.make( call , input , &found )
 		} else {
 			self.lambdas.call( call , input , &found )
@@ -431,6 +435,7 @@ impl Jobs {
 			record: Mutex::new( record ) ,
 			keyed: keyed.map( Arc::new ) ,
 			input: held ,
+			opener: reach.opener.clone().filter( |_| above.is_none() ) ,
 			is_owner ,
 			most_running: limits.running ,
 			memory: self.lambdas.memory_of( &found.lambda ) ,
@@ -710,26 +715,22 @@ impl Jobs {
 	// nothing, so a lambda works both ways.
 
 	fn progress( self: &Arc<Self> , call: &mut Call , input: &Input ) -> Result<Json> {
-		let done = match input.value( "done" ) {
-			None => None ,
-			Some( Json::Number( digits ) )
-				if to_float( digits ).is_some_and( |done| ( 0.0..=1.0 ).contains( &done ) ) =>
-			{
-				Some( Json::Number( digits.clone() ) )
-			}
-			Some( _ ) => {
-				return Err(
-					Failure::bad_input( "done" , "done must be a number from 0 to 1." ).into()
-				);
-			}
-		};
+		let done = input
+			.value( "done" )
+			.map( |done| {
+				read_done( done ).ok_or_else( || {
+					Failure::bad_input( "done" , "done must be a number from 0 to 1." )
+				})
+			})
+			.transpose()?;
 		let text = input.optional_text( "text" )?;
 		if text.is_some_and( |text| text.chars().count() > LONGEST_TEXT ) {
 			let message = format!( "text can have {LONGEST_TEXT} characters at most." );
 			return Err( Failure::bad_input( "text" , &message ).into() );
 		}
-		if let Some( live ) = own_job( call )? {
-			live.set_progress( done , text );
+		let job = call.reach()?.run.as_ref().and_then( |run| run.job.as_ref() );
+		if let Some( InJob { live , part: Some( part ) , .. } ) = job {
+			live.set_progress( done.map( |done| within( done , *part ) ) , text );
 		}
 		Ok( nothing() )
 	}
@@ -883,7 +884,7 @@ impl Jobs {
 		});
 		let input = [ ( "input".to_owned() , sent ) ].into_iter().chain( into );
 		let input = Input::from( input.collect::<Object>() );
-		let reach = Arc::new( record.reach( instance.id , job.keyed.as_ref() ) );
+		let reach = Arc::new( record.reach( instance.id , job.keyed.as_ref() , job.opener.as_ref() ) );
 		let longest = found.lambda.max_run.min( self.settings.longest );
 		let begin = || {
 			let ( tries , ends ) = live.begin( longest );
@@ -1057,7 +1058,7 @@ impl Jobs {
 			}
 			instance.database.update( |tx| save( tx , id , &record ) )?;
 			let note = note.and_then( |note| Json::parse( note.as_bytes() ).ok() );
-			let reach = record.reach( instance.id , None );
+			let reach = record.reach( instance.id , None , None );
 			let found = self.lambdas.find_live( &record.lambda );
 			let limits = self.people.limits_of( reach.account )?;
 			let job = Job {
@@ -1070,6 +1071,7 @@ impl Jobs {
 				record: Mutex::new( record ) ,
 				keyed: None ,
 				input: None ,
+				opener: None ,
 			};
 			self.add( Arc::new( job ) );
 		}
@@ -1165,6 +1167,38 @@ fn sweep_often( jobs: &Weak<Jobs> , gone: &Receiver<()> ) {
 			return;
 		}
 	}
+}
+
+/// Reads a part of a whole, from 0 to 1.
+fn read_done( value: &Json ) -> Option<f64> {
+	let Json::Number( digits ) = value else { return None };
+	to_float( digits ).filter( |done| ( 0.0..=1.0 ).contains( done ) )
+}
+
+/// How far the whole is, if this much of a part of it is done. Four places are enough to draw it.
+fn within( done: f64 , ( from , to ): Part ) -> Json {
+	let ( from , to ) = ( f64::from( from ) , f64::from( to ) );
+	Json::Number( format!( "{}" , ( ( to - from ).mul_add( done , from ) * 10.0 ).round() / 10_000.0 ) )
+}
+
+/// The part of the job that a call is, if its caller says so. A part of a part is one of the whole.
+pub( crate ) fn part_of( input: &Input , above: Option<Part> ) -> Result<Option<Part> , Failure> {
+	let Some( value ) = input.value( "progress" ) else { return Ok( None ) };
+	let wrong = || {
+		let message = "progress must be two numbers from 0 to 1, the smaller one first.";
+		Failure::bad_input( "progress" , message )
+	};
+	let Json::List( both ) = value else { return Err( wrong() ) };
+	let [ from , to ] = both.as_slice() else { return Err( wrong() ) };
+	let ( from , to ) =
+		read_done( from ).zip( read_done( to ) ).filter( |( from , to )| from <= to ).ok_or_else( wrong )?;
+	Ok( above.map( |( low , high )| {
+		let ( low , high ) = ( f64::from( low ) , f64::from( high ) );
+		// Between 0 and 1000, so nothing is lost but what is after the point.
+		#[ expect( clippy::cast_possible_truncation , clippy::cast_sign_loss ) ]
+		let place = |done: f64| ( high - low ).mul_add( done , low ).round() as u16;
+		( place( from ) , place( to ) )
+	}))
 }
 
 /// The job that the caller is the lambda of.

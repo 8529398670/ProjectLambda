@@ -70,6 +70,20 @@ test( "texts fill elements that come later" , async ( { owner } ) => {
 	await expect( frame.locator( "#later" ) ).toHaveText( "Add a card" );
 	await frame.evaluate( () => { document.getElementById( "later" ).dataset.i18n = "title"; } );
 	await expect( frame.locator( "#later" ) ).toHaveText( "Start" );
+	// What the page hides stays hidden, also when it moves. What had no text comes back with one.
+	await frame.evaluate( () => {
+		const later = document.getElementById( "later" );
+		later.hidden = true;
+		document.body.append( later );
+		later.dataset.i18n = "board.add";
+		document.getElementById( "no-text" ).dataset.i18n = "title";
+	});
+	await expect( frame.locator( "#later" ) ).toHaveText( "Add a card" );
+	await expect( frame.locator( "#later" ) ).toBeHidden();
+	await expect( frame.locator( "#no-text" ) ).toHaveText( "Start" );
+	await expect( frame.locator( "#no-text" ) ).toBeVisible();
+	await frame.evaluate( () => { document.getElementById( "no-text" ).dataset.i18n = "board.none"; } );
+	await expect( frame.locator( "#no-text" ) ).toBeHidden();
 });
 
 test( "views: back, forward, reload and a copied address" , async ( { owner , context } ) => {

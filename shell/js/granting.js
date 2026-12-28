@@ -156,7 +156,15 @@ const Granting = {
 	},
 
 	// allowAsked does that for a schedule or a webhook that needs it, as the host gave it.
+	// Where the host can open the docs itself, it gets now what it needs for that, because nobody has
+	// to be here when the first one comes.
 	async allowAsked( { account , right , collections } ) {
+		if ( Object.keys( collections ).length > 0 ) {
+			try {
+				const page = await Page.openAccount( account );
+				await Picks.give( page , await Sharing.open( page ) );
+			} catch ( error ) { console.error( error ); }
+		}
 		if ( !right || right.is_signed ) return;
 		await this.allow( account , right , Object.entries( collections ).filter( ( [ , does ] ) => does === "add" ).map( ( [ name ] ) => name ) );
 	},

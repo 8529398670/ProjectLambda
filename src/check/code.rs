@@ -98,6 +98,23 @@ static KNOWS_RIGHTS: LazyLock<Regex> = LazyLock::new( || {
 		r"\.can\b|\{[^{}()]*\bcan\b[^{}()]*\}\s*=|\bdocs\.access\b|\bread_only\b|\bhost\.link\b|\bme\.role\b" ,
 	)
 });
+/// Where a page sends a notification, and where it plans something.
+static NOTIFIES: LazyLock<Regex> = LazyLock::new( || regex( r"\bhost\.notify\s*\(" ) );
+static PLANS: LazyLock<Regex> = LazyLock::new( || regex( r"\bhost\.schedules\.save\s*\(\s*\{" ) );
+/// What a notification says, if it is more than a fixed text: a variable, a text with something put
+/// into it, or one of `language.yaml` with values.
+static SAYS: LazyLock<Regex> = LazyLock::new( || {
+	regex(
+		r"(?x) [{,]\s* (?:title|text) \s*
+		(?: [,}] | : \s* (?: `[^`]*\$\{ | host\.text\s*\(\s*[^,()]+, | ([A-Za-z_$][\w$.]*) ) )" ,
+	)
+});
+static HAS_PLAIN: LazyLock<Regex> = LazyLock::new( || regex( r"[{,]\s*plain\s*[:,}]" ) );
+static HAS_INPUT: LazyLock<Regex> = LazyLock::new( || regex( r"[{,]\s*(?:input\s*[:,}]|\.\.\.)" ) );
+/// A schedule that opens nothing, or only adds.
+static OPENS_NOTHING: LazyLock<Regex> = LazyLock::new( || {
+	regex( r#"\bcollections\s*:\s*\{\s*(?:[\w$"'-]+\s*:\s*["']add["']\s*,?\s*)*\}"# )
+});
 /// The input of a verb in the code of a lambda, in any language. In a text the quotes can have a \.
 static FIELD: LazyLock<Regex> = LazyLock::new( || {
 	regex( r#"["'](collection|lambda)\\?["']\s*(?::|=>|,)\s*\\?["']([\w/-]+)\\?["']"# )
@@ -137,6 +154,21 @@ pub fn look( kind: PieceKind , code: &Code , read: &Read ) -> Vec<Note> {
 	found.sort_by( |one , other| ( path_of( one ) , one.line ).cmp( &( path_of( other ) , other.line ) ) );
 	found.dedup();
 	found
+}
+
+/// Where the brackets of a call end that starts at a place. `code` has no texts, so none of them
+/// is in one.
+fn end_of_call( code: &str , at: usize ) -> usize {
+	let mut open = 0;
+	for ( index , byte ) in code.bytes().enumerate().skip( at ) {
+		match byte {
+			b'(' => open += 1 ,
+			b')' if open == 1 => return index + 1 ,
+			b')' => open -= 1 ,
+			_ => {}
+		}
+	}
+	code.len()
 }
 
 fn path_of( note: &Note ) -> &str {
@@ -355,6 +387,29 @@ impl Look<'_> {
 				"it makes a group and saves no doc in it, so the others get nothing. Give group to \
 				 host.docs.create, or use host.docs.putInGroup" ,
 			);
+		}
+		for ( at , _ ) in starts( &NOTIFIES ) {
+			let given = &text[ at..end_of_call( &code , at ) ];
+			let is_named = SAYS
+				.captures_iter( given )
+				.any( |part| part.get( 1 ).is_none_or( |name| name.as_str() != "host.text" ) );
+			if is_named && !HAS_PLAIN.is_match( given ) {
+				self.say(
+					at ,
+					"the host reads what a notification says, also if that comes from an end-to-end doc. \
+					 Give plain too, with a text that names nothing" ,
+				);
+			}
+		}
+		for ( at , _ ) in starts( &PLANS ) {
+			let given = &text[ at..end_of_call( &code , at ) ];
+			if !HAS_INPUT.is_match( given ) && !OPENS_NOTHING.is_match( given ) {
+				self.say(
+					at ,
+					"nobody is there when a schedule runs, so it opens no end-to-end docs. Give what it \
+					 needs in input, or tell the owner which collections the host has to be able to open" ,
+				);
+			}
 		}
 		let mut constants: HashMap<&str , Option<&str>> = HashMap::new();
 		for part in CONSTANT.captures_iter( &text ) {

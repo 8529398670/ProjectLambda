@@ -152,6 +152,39 @@ fn one_runs_at_its_time_and_once() {
 	assert_eq!( page.one( "Once" ) , Value::Null );
 }
 
+/// A time without a zone is on the clock of the person, whatever the clock does that day.
+#[ test ]
+fn a_time_on_the_clock() {
+	let page = Page::open();
+	for ( zone , at , wanted ) in [
+		( "America/New_York" , "2090-01-15T09:00" , "2090-01-15T14:00:00Z" ) ,
+		( "America/New_York" , "2090-07-15T09:00" , "2090-07-15T13:00:00Z" ) ,
+		// Between 2 and 3 there is nothing on that night, and between 1 and 2 all is there twice.
+		( "America/New_York" , "2090-03-12T02:30" , "2090-03-12T07:30:00Z" ) ,
+		( "America/New_York" , "2090-11-05T01:30" , "2090-11-05T05:30:00Z" ) ,
+		( "Asia/Kolkata" , "2090-01-15T09:00:00" , "2090-01-15T03:30:00Z" ) ,
+		( "Asia/Kolkata" , "2090-01-15T09:00:00Z" , "2090-01-15T09:00:00Z" ) ,
+	] {
+		let made = page.save( "Clock" , &json!( { "zone": zone , "at": at } ) );
+		assert_eq!( made[ "at" ] , wanted , "{at} in {zone}" );
+	}
+	let wrong = json!( { "name": "Clock" , "lambda": "lambdas/work" , "at": "2090-02-30T09:00" } );
+	assert_eq!( code( &page.send( "schedules.save" , &wrong ) ) , "bad_input" );
+}
+
+/// One that follows a doc is no step of its own.
+#[ test ]
+fn without_a_step() {
+	let page = Page::open();
+	let steps = || page.good( "actions.list" , &json!( {} ) )[ "items" ].as_array().unwrap().len();
+	let before = steps();
+	let quiet = page.save( "Follows" , &json!( { "at": "2090-01-15T09:00" , "undo": false } ) );
+	page.good( "schedules.delete" , &json!( { "id": quiet[ "id" ] , "undo": false } ) );
+	assert_eq!( steps() , before );
+	page.save( "Follows" , &json!( { "at": "2090-01-15T09:00" } ) );
+	assert_eq!( steps() , before + 1 );
+}
+
 /// A stop of the host at any moment loses no run and makes none twice.
 #[ test ]
 fn a_stop_in_between() {

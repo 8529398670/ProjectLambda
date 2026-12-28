@@ -81,7 +81,13 @@ pub struct InJob {
 	pub live: Arc<Live> ,
 	/// Whether it is that of the job's own lambda, and not of one that this calls.
 	pub is_own: bool ,
+	/// The part of the job that this call is, in thousandths. Without one, what it says of its
+	/// progress goes nowhere.
+	pub part: Option<Part> ,
 }
+
+/// From where to where, of 1000.
+pub type Part = ( u16 , u16 );
 
 impl fmt::Debug for Live {
 	fn fmt( &self , out: &mut fmt::Formatter<'_> ) -> fmt::Result {

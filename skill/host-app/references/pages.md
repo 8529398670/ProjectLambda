@@ -66,7 +66,7 @@ await host.docs.batch( [                                           // all of the
 ```
 
 - **`get` with one ID** throws `not_found` if there is no such doc. With a list, `missing` names those.
-- **An ID** has 1 to 128 of `A–Z a–z 0–9 . _ ~ -`. One of a deleted doc is taken until that doc is deleted for good. With an ID that the page makes itself, a doc can be shown before the host has answered.
+- **An ID** has 1 to 128 of `A–Z a–z 0–9 . _ ~ -`. One of a deleted doc is taken until that doc is deleted for good, and `create` gives `id_taken`. So where an ID says what the doc is, such as `tick_<habit>_<day>`, do not delete it to take something back, but save that in a field, such as `done: false`. With an ID that the page makes itself, a doc can be shown before the host has answered.
 - **Deleting is not the end**: a deleted doc is in the trash for 30 days, with its files. The host has a screen for that, so an app needs none. For a button of its own there are `host.docs.trash( "cards" )`, `restore( "cards" , id )` and `purge( "cards" , id )`, which deletes for good.
 - **Earlier states**: `host.docs.copies( "cards" , id )` gives `items` with `data`, `revision` and `kept_at`, and `goBack( "cards" , id , revision )` brings one back. What one person saves within five minutes becomes one state.
 - **A doc that deletes itself**: `{ delete_at: "2026-12-31T00:00:00Z" }` in the options of `create` or `set`, and `null` takes it back. If all docs of a collection should, the owner sets `delete_after` for it.
@@ -241,17 +241,17 @@ const { items: [ last ] } = await host.jobs( { doc: { collection: "videos" , id 
 await host.schedules.save( { name: `card:${id}` , label: "Card due" , lambda: "lambdas/remind" , input: { id } , at: due , collections: { cards: "read" } } );
 await host.schedules.save( { name: "report" , lambda: "lambdas/report" , cron: "0 9 * * 1-5" , zone } );
 await host.schedules.save( { name: "watch" , lambda: "lambdas/sort" , changes: "cards" } );
-const { items } = await host.schedules.list( { prefix: "card:" } );              // each with next_at, paused and job
+const { items } = await host.schedules.list( { prefix: "card:" } );              // each with id, name, input, next_at, paused and job
 await host.schedules.delete( items[ 0 ].id );
 ```
 
-- **Say when in one way**: `at` for one time, `cron` for a repeating one with five fields, or `changes` for the collection whose docs set it off. `zone` is the time zone, and without it that of the person.
+- **Say when in one way**: `at` for one time, `cron` for a repeating one with five fields, or `changes` for the collection whose docs set it off. `zone` is the time zone, and without it that of the person. An `at` such as `2027-03-14T09:00`, without `Z`, is on the clock there, so a change of the clock does not move it.
 - **Saving under the same name replaces it**, so save it again whenever its time may be another one. An account can have 1,000.
 - **It runs for the person who made it**, as a job, with the collections in `collections`: `read` or `change`. Without them it has those that the lambda lists.
 - **It opens no end-to-end docs**, unless the owner lets the host open them. So put what it needs into `input`, which the host can read, or work with docs that the host can read.
 - **With `changes`** the lambda gets your `input` with `what` (`made`, `changed`, `deleted` or `entry`), `doc`, `uuid`, `revision` and `undo` added. It runs a few seconds after the last change to a doc. The same change can come twice, so it must stand a repeat. What it changes itself does not set it off again.
 - **It pauses** after ten failures in a row, or when the app is closed to its person. `paused` says why, and `host.schedules.resume( id )` lets it go on.
-- **Undo** takes back making, changing and deleting one, and never what a run did.
+- **Undo** takes back making, changing and deleting one, and never what a run did. If the page keeps it in line with a doc, such as the reminder of a card, say `undo: false` in `save` and in the options of `delete`, and look again after each change of the docs. Otherwise the first undo takes back the reminder and not the card.
 - **After a job**, `callback` in the options of `host.start` calls something else: `{ callback: { lambda: "lambdas/tell" } }`, or `{ callback: { webhook: "home" } }` for an address that an admin set up under that name.
 
 ## Connected accounts
@@ -373,6 +373,8 @@ Text in a button that changes by itself, such as a progress, goes into a `span` 
 
 `--host-accent` and `--host-second` are never the color of a text or an icon, because they can be too close to what is behind them. What is drawn in a canvas takes the colors from `host.theme.colors`, and draws again in `host.onTheme( work )`.
 
+- **`row` and `col` are classes of Bootstrap**, and so is every other short name of its grid. Call your own something else, or its rules come along.
+- **A quiet button** is `btn-outline-secondary`. `btn-outline-primary` can be too pale to read.
 - **`overflow: hidden` cuts the focus ring** of what is at the edge. Give such a box some padding, or use `overflow: clip` with `overflow-clip-margin`.
 - **From 320 pixels wide**, with nothing that scrolls sideways. Give long words `overflow-wrap: anywhere`, and flex children `min-width: 0`. A `.btn` with a text that people write also needs `white-space: normal`.
 - **On a touch screen** what is pressed is at least 44 pixels high and wide, and text in a field at least 16 pixels, or an iPhone zooms in.

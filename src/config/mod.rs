@@ -1065,7 +1065,7 @@ fn read_sandboxes( section: &Section , kinds: &[ ( &str , RunnerKind ) ] , slow:
 	let sandboxes = Sandboxes {
 		runner ,
 		memory ,
-		nested_memory: nested.size( "memory" , memory / 4 , 0 , 1000 * GB ) ,
+		nested_memory: nested.size( "memory" , memory / 8 * 3 , 0 , 1000 * GB ) ,
 		depth: usize::try_from( nested.number( "depth" , 5 , 1 , 20 ) ).unwrap_or( 5 ) ,
 		cpu: section.number( "cpu" , 4 , 1 , 1024 ) ,
 		one_memory: one.size( "memory" , 256 * MB , 128 * MB , 1000 * GB ) ,

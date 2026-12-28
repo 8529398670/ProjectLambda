@@ -44,6 +44,10 @@ The host's repo is two folders above this one. Find it with `cd -P "$( dirname <
 | Do something at a time, or when a doc changes, while nobody is there | `host.schedules` runs a lambda. See [pages.md](references/pages.md#schedules) |
 | Take what another service sends, such as a payment or a mail | A lambda that the owner gives a webhook on the screen People. See [lambdas.md](references/lambdas.md#webhooks-that-come-in) |
 | Do something that takes more than a few seconds | A job: `host.start`, then `host.follow`. The page can be closed meanwhile |
+| Tell somebody something while the app is closed | `host.notify`, or a lambda with `notify`. See [pages.md](references/pages.md#notifications) |
+| Show something to everybody, without an account | A lambda that writes a public site. See [lambdas.md](references/lambdas.md#public-sites) |
+| Use somebody's account at another service, such as Google Drive | A connected account. See [lambdas.md](references/lambdas.md#connected-accounts) |
+| Have a browser extension or a program of its own | A client. See [scripts.md](references/scripts.md#an-app-that-runs-elsewhere) |
 | Show an answer bit by bit | `host.stream` |
 | Take back what someone did | Nothing. Every change of a doc or a file can be undone by itself. See [Undo](references/pages.md#undo) for changes that belong together |
 | Be used by several people | A group for each thing that is shared as a whole, such as a board, and for a single doc `host.share` or `<host-share>`. Hide what the `can` of the doc does not allow, and say that it can only be read |
@@ -61,7 +65,7 @@ The host's repo is two folders above this one. Find it with `cd -P "$( dirname <
 
 **A script or a program on another machine** that uses the docs or calls a lambda needs an API key and the library or command in [scripts.md](references/scripts.md).
 
-**Not there yet**: public sites, WebAssembly, and `localStorage`. The host refuses the keys for them. Tell the user when an app would need one, and build what works without it.
+**Not there yet**: WebAssembly in a page, and `localStorage`. The host refuses the keys for them. Tell the user when an app would need one, and build what works without it.
 
 ## Rules that `host check` cannot find
 

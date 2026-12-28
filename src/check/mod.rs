@@ -156,6 +156,7 @@ fn check( folder: &Path , there: Option<&BTreeSet<String>> ) -> Result<Checked> 
 		}
 	}
 	checked.see_names( there );
+	checked.see_tools();
 	Ok( checked )
 }
 
@@ -266,6 +267,34 @@ impl Checked {
 		};
 		let note = listing( code , pin , problem );
 		self.note( true , path , &BTreeMap::new() , &note );
+	}
+
+	/// Sees whether Claude knows what the lambdas of the pages take. A connector offers each of them.
+	fn see_tools( &mut self ) {
+		let pages = self.good.iter().filter( |one| one.kind == PieceKind::Page );
+		let offered: BTreeSet<String> =
+			pages.flat_map( |one| one.declared.lambdas.iter().cloned() ).collect();
+		let mut found = Vec::new();
+		for one in self.good.iter().filter( |one| one.kind == PieceKind::Lambda ) {
+			let usual = format!( "{BEFORE}{}" , one.path );
+			let name = one.declared.alias.as_ref().unwrap_or( &usual );
+			let lacks = match ( &one.declared.input , &one.declared.description ) {
+				( Some( _ ) , Some( _ ) ) => continue ,
+				( None , Some( _ ) ) => "input" ,
+				( Some( _ ) , None ) => "a description" ,
+				( None , None ) => "a description and input" ,
+			};
+			if offered.contains( name ) {
+				found.push( ( one.path.clone() , lacks ) );
+			}
+		}
+		for ( path , lacks ) in found {
+			let message = format!(
+				"Claude can call it from the app and does not know what it is for or what it takes. Add \
+				 {lacks} to its config.yaml"
+			);
+			self.find( false , &path , 0 , &message );
+		}
 	}
 
 	/// Sees whether every name in the lists leads somewhere.

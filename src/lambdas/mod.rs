@@ -25,9 +25,9 @@ pub use self::keyed::Keyed;
 pub use self::undo::{ Outside , TakeBack };
 use crate::actions::About;
 use crate::apps::Apps;
-use crate::docs::{ Holder , doc_of };
+use crate::docs::{ Holder , doc_of , is_closed };
 use crate::encryption::Uuid;
-use crate::jobs::{ InJob , Live };
+use crate::jobs::{ InJob , Live , Part , part_of };
 use crate::json::{ Json , Object };
 use crate::log;
 use crate::logs::Logs;
@@ -225,8 +225,12 @@ impl Lambdas {
 	/// The same with something else that its changes belong to.
 	fn call_as( &self , call: &Call , input: &Input , found: &Found , about: About ) -> Result<Json> {
 		let ( reach , Found { lambda , called } ) = ( call.reach()? , found );
-		let longest = Timestamp::now() + LONGEST_CALL;
 		let above = reach.run.as_ref();
+		let in_job = above.and_then( |above| above.job.as_ref() );
+		// Only what waits outside of the host has to have its answer soon.
+		let longest =
+			if in_job.is_some() && lambda.jobs_only { lambda.max_run } else { lambda.timeout };
+		let part = part_of( input , in_job.and_then( |job| job.part ) )?;
 		let ends = [ call.deadline , above.map( |above| above.ends ) ];
 		if let Some( visit ) = &reach.visit {
 			if input.value( "docs" ).is_some() {
@@ -257,7 +261,12 @@ impl Lambdas {
 			request_id: above.map_or( call.request_id , |above| above.request_id ) ,
 			action_id: above.map_or( call.action_id , |above| above.action_id ) ,
 			about ,
-			ends: ends.into_iter().flatten().fold( longest , Timestamp::min ) ,
+			ends: ends
+				.into_iter()
+				.flatten()
+				.fold( Timestamp::now() + longest.max( LONGEST_CALL ) , Timestamp::min ) ,
+			longest ,
+			part ,
 			is_keyed: reach.is_keyed || input.value( "docs" ).is_some() ,
 			job: None ,
 			said: Mutex::default() ,
@@ -322,6 +331,8 @@ impl Lambdas {
 			action_id: job.action_id ,
 			about: job.about.clone() ,
 			ends: Timestamp::now() + LONGEST_LINE_WAIT ,
+			longest: found.lambda.max_run ,
+			part: Some( WHOLE ) ,
 			is_keyed: reach.is_keyed ,
 			job: Some( job ) ,
 			said: Mutex::default() ,
@@ -381,10 +392,12 @@ impl Lambdas {
 		// Its place among those that reach every site.
 		let _place = self.let_out( lambda )?;
 		let within = match job {
-			Some( job ) => Some( InJob { live: Arc::clone( job.live ) , is_own: true } ) ,
+			Some( job ) => {
+				Some( InJob { live: Arc::clone( job.live ) , is_own: true , part: asked.part } )
+			}
 			None => {
 				let above = reach.run.as_ref().and_then( |run| run.job.as_ref() );
-				above.map( |above| InJob { is_own: false , ..above.clone() } )
+				above.map( |above| InJob { is_own: false , part: asked.part , ..above.clone() } )
 			}
 		};
 		let ask = Ask {
@@ -421,7 +434,7 @@ impl Lambdas {
 		} else {
 			let whose = ( lambda.as_ref() , asked.called );
 			let keyed = self.read_docs( asked.action_id , reach , whose , instance , asked.input )?;
-			( ends.min( Timestamp::now() + lambda.timeout ) , keyed.map( Arc::new ) )
+			( ends.min( Timestamp::now() + asked.longest ) , keyed.map( Arc::new ) )
 		};
 		let run = Run {
 			request_id: asked.request_id ,
@@ -550,7 +563,7 @@ impl Lambdas {
 		if input.value( "docs" ).is_none() {
 			return Ok( None );
 		}
-		let keyed = reach.keyed.as_ref().ok_or_else( Failure::no_key_to_pass )?;
+		let keyed = reach.keyed.as_ref();
 		let mut named = HashMap::new();
 		for ( name , ids ) in input.object( "docs" )? {
 			let Json::List( ids ) = ids else {
@@ -559,17 +572,30 @@ impl Lambdas {
 			};
 			let collection =
 				instance.collections.find( name ).ok_or_else( || Failure::not_listed( name ) )?;
+			// The other one opens those by itself, so the same code works whatever the owner picked.
+			let is_open = !is_closed( instance , reach.account , &collection );
 			let mut docs = Vec::new();
 			for id in ids {
 				let found = match id {
 					Json::Text( id ) => doc_of( instance , collection.id , id )? ,
 					_ => None ,
 				};
-				docs.push( found.ok_or_else( Failure::no_key_to_pass )? );
+				let doc = found.ok_or_else( Failure::no_key_to_pass )?;
+				let has_key =
+					keyed.is_some_and( |keyed| keyed.key( collection.id , doc ).is_some() );
+				if has_key || !is_open {
+					docs.push( doc );
+				}
 			}
-			named.insert( collection.id , docs );
+			if !docs.is_empty() {
+				named.insert( collection.id , docs );
+			}
 		}
-		Ok( Some( keyed.below( &lambda.collections , instance , named )? ) )
+		match keyed {
+			Some( keyed ) => Ok( Some( keyed.below( &lambda.collections , instance , named )? ) ) ,
+			None if named.is_empty() => Ok( None ) ,
+			None => Err( Failure::no_key_to_pass().into() ) ,
+		}
 	}
 
 	/// Gives a call its place if its lambda reaches every site. The settings are looked at once
@@ -698,6 +724,9 @@ fn listed_by( lambda: &Piece , into: Option<&( String , String )> ) -> BTreeMap<
 	)
 }
 
+/// All of a job.
+const WHOLE: Part = ( 0 , 1000 );
+
 /// One call, which can run more than once.
 struct Asked<'a> {
 	call: &'a Call ,
@@ -714,6 +743,10 @@ struct Asked<'a> {
 	action_id: Uuid ,
 	about: About ,
 	ends: Timestamp ,
+	/// How long one run of it can take.
+	longest: Duration ,
+	/// The part of a job that it is.
+	part: Option<Part> ,
 	/// Whether anything in it can come from end-to-end docs.
 	is_keyed: bool ,
 	/// The job that this runs for.
@@ -857,7 +890,7 @@ fn reach_with(
 		key: caller.key ,
 		alone: caller.alone ,
 		is_tight: caller.is_tight ,
-		opener: None ,
+		opener: caller.opener.clone().filter( |_| caller.run.is_none() ) ,
 		fetcher: None ,
 	}
 }

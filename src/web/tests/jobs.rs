@@ -39,7 +39,7 @@ fn repo() -> TempDir {
 	for ( name , config ) in [
 		(
 			"start" ,
-			"collections: {a: write}\nlambdas: [lambdas/work, lambdas/only, lambdas/deaf, lambdas/hook]\n" ,
+			"collections: {a: write}\nlambdas: [lambdas/work, lambdas/only, lambdas/deaf, lambdas/hook, lambdas/long]\n" ,
 		) ,
 		( "same" , "collections: {a: write}\nlambdas: [lambdas/work]\n" ) ,
 		( "less" , "lambdas: [lambdas/work]\n" ) ,
@@ -48,7 +48,8 @@ fn repo() -> TempDir {
 		write( &format!( "pages/{name}" ) , "config.yaml" , config );
 	}
 	for ( name , config , main ) in [
-		( "work" , "lambdas: [lambdas/work]\nretries: 1\n" , WORKER ) ,
+		( "work" , "lambdas: [lambdas/work, lambdas/long]\nretries: 1\n" , WORKER ) ,
+		( "long" , "jobs_only: true\nmax_run: 20s\nlambdas: [lambdas/work]\n" , WORKER ) ,
 		( "only" , "jobs_only: true\nmax_run: 1s\n" , WORKER ) ,
 		( "deaf" , "" , DEAF ) ,
 		( "hook" , "" , HOOK ) ,
@@ -475,4 +476,37 @@ fn wrong_input_and_limits() {
 		assert!( started.elapsed() < Duration::from_secs( 30 ) );
 		sleep( Duration::from_millis( 50 ) );
 	}
+}
+
+/// A job waits for a lambda that is only for jobs, for longer than a call can take, and shows how far
+/// it is as a part of its own. For a page the same lambda is a job.
+#[ test ]
+fn a_job_that_waits_for_a_long_one() {
+	let page = Page::open();
+	let call = |lambda: &str , progress: Value , steps: Value| json!( { "verb": "lambdas.call" , "input": { "lambda": lambda , "progress": progress , "input": { "steps": steps } } } );
+	let told = json!( { "verb": "run.progress" , "input": { "done": 0.5 , "text": "deep" } } );
+	let deep = call( "lambdas/work" , json!( [ 0.5 , 1 ] ) , json!( [ told , { "sleep": 2 } ] ) );
+	let steps = json!( [
+		call( "lambdas/long" , json!( [ 0.2 , 0.6 ] ) , json!( [ { "sleep": 1.5 } , deep ] ) ) ,
+		call( "lambdas/long" , json!( [ 0.6 , 0.2 ] ) , json!( [] ) ) ,
+	]);
+	let id = page.start( "lambdas/work" , &steps );
+	let started = Instant::now();
+	let is_there = || page.status( &id )[ "progress" ] == json!( { "done": 0.5 , "text": "deep" } );
+	while !is_there() {
+		assert!( started.elapsed() < Duration::from_secs( 20 ) , "{}" , page.status( &id ) );
+		sleep( Duration::from_millis( 50 ) );
+	}
+	page.wait( &id , &[ "finished" ] );
+	let result = page.of_job( "lambdas.result" , &id );
+	let answers = &result[ "result" ][ "value" ][ "answers" ];
+	assert_eq!( code( &answers[ 0 ][ "result" ][ "answers" ][ 0 ] ) , "" , "{answers}" );
+	assert_eq!( code( &answers[ 1 ] ) , "bad_input" );
+	assert_eq!(
+		page.send( "lambdas.jobs" , &json!( {} ) )[ "result" ][ "items" ].as_array().unwrap().len() ,
+		1
+	);
+
+	let input = json!( { "lambda": "lambdas/long" , "input": { "steps": [] } } );
+	assert_eq!( page.send( "lambdas.call" , &input )[ "status" ] , 202 );
 }

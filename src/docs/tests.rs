@@ -124,9 +124,11 @@ impl Callers for Keys {
 			collections ,
 			keyed: self.given.lock().unwrap().clone().filter( |_| kind == "lambda" ) ,
 			ending: self.ending.clone() ,
-			run: ( kind == "run" ).then( a_run ) ,
-			key: matches!( kind , "key" | "thief" ).then_some( by_key::SCRIPT ) ,
-			opener: matches!( kind , "key" | "thief" ).then( || Arc::new( by_key::opener( secret ) ) ) ,
+			// The helper is a lambda that a request with the key called.
+			run: matches!( kind , "run" | "helper" ).then( a_run ) ,
+			key: matches!( kind , "key" | "thief" | "helper" ).then_some( by_key::SCRIPT ) ,
+			opener: matches!( kind , "key" | "thief" | "helper" )
+				.then( || Arc::new( by_key::opener( secret ) ) ) ,
 			..Reach::nothing( self.instance , account )
 		});
 		Ok( match kind {

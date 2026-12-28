@@ -149,6 +149,8 @@ impl Lambdas {
 			action_id: call.action_id ,
 			about: About::default() ,
 			ends ,
+			longest: lambda.timeout ,
+			part: None ,
 			is_keyed: false ,
 			job: None ,
 			said: Mutex::default() ,

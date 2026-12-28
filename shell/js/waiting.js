@@ -214,6 +214,7 @@ const Waiting = {
 			const collection = page.collections.find( ( { id } ) => id === change.of );
 			const view = views.get( collection.id );
 			const known = view.find( change.id );
+			if ( known || change.verb === "docs.create" ) this.note( entry , change , known?.item.revision );
 			if ( known ) change.before = view.dataOf( known );
 			else change.before = change.verb === "docs.create" || view.isGone( change.id ) || view.isComplete ? null : undefined;
 			// Nothing is known otherwise.
@@ -221,6 +222,17 @@ const Waiting = {
 			const made = view.find( change.id );
 			change.name = Fields.nameOf( made ? view.dataOf( made ) : change.before ?? change.input.data ?? change.input.fields ?? {} , collection.name_field );
 		}
+	},
+
+	// note keeps the revision that a doc has when an entry is sent, by which hasLanded sees whether
+	// the doc has the entry already.
+	note( entry , { of , id } , revision = 0 ) {
+		( entry.sentOn ??= {} )[ `${of}/${id}` ] ??= revision;
+	},
+
+	// hasLanded says so for what was sent and has no answer yet. A read can be faster than that.
+	hasLanded( { wasSent , sentOn } , { of , id } , view ) {
+		return wasSent && view.known( id )?.item.revision > sentOn?.[ `${of}/${id}` ];
 	},
 
 	// hand leaves it to be sent later. It gives what the docs will be, as far as that is known.
@@ -395,9 +407,10 @@ const Waiting = {
 		}
 		const view = new Looked( from , collection , page.me.id );
 		const mine = [ ...this.entries.values() ].filter( ( { state , account } ) => state === "waiting" && account === page.me.id );
-		for ( const { changes , at } of this.sorted( mine ) ) {
+		for ( const entry of this.sorted( mine ) ) {
+			const { changes , at } = entry;
 			for ( const change of changes ) {
-				if ( change.of !== collection.id ) continue;
+				if ( change.of !== collection.id || this.hasLanded( entry , change , view ) ) continue;
 				try { view.make( { ...change , input: { ...change.input , base_revision: undefined } } , at ); } catch ( error ) { console.debug( error ); }
 			}
 		}
@@ -677,6 +690,8 @@ const Waiting = {
 		const [ changes , questions ] = [ [] , [] ];
 		let keepsAll = entry.keepsAll === true;
 		const wasThere = entry.changes.map( ( { of , id } ) => states.has( `${of}/${id}` ) );
+		entry.sentOn = null;
+		for ( const change of entry.changes ) this.note( entry , change , states.get( `${change.of}/${change.id}` )?.revision );
 		for ( const change of entry.changes ) {
 			const { verb , input , of , id , before } = change;
 			const collection = page.collections.find( ( one ) => one.id === of );
@@ -722,6 +737,7 @@ const Waiting = {
 	// failed is for one that the host did not save. It goes again if a doc changed meanwhile, or
 	// who has it, or if the account has newer keys.
 	async failed( page , entry , error ) {
+		entry.sentOn = null;
 		if ( !this.STALE.has( error.code ) || ++entry.tried >= this.TRIES ) return this.leave( entry , "refused" , error );
 		await this.rest( Math.random() * this.WAIT * entry.tried );
 		for ( const of of new Set( entry.changes.map( ( change ) => change.of ) ) ) {

@@ -1,4 +1,6 @@
+description: Counts the words of the notes that the person can open.
 timeout: 30s
 collections:
   notes: read
+input: {type: object, additionalProperties: false}
 health: {}

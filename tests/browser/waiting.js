@@ -30,6 +30,39 @@ async function start( owner , host , isReadable , more ) {
 const copies = ( frame , id ) => run( frame , ( id ) => host.docs.copies( "cards" , id ).then( ( { items } ) => items.map( ( { data } ) => data.title ) ) , id );
 
 export function waitingTests( isReadable ) {
+	test( "a change whose answer is still on its way counts once" , async ( { owner , host } ) => {
+		const frame = await start( owner , host , isReadable );
+		await make( frame , "there" );
+		await run( frame , () => host.docs.set( "cards" , "there" , { n: 1 } ) );
+		await dataOf( frame , "there" );
+		await goAway( owner );
+		await run( frame , () => host.docs.addToNumber( "cards" , "there" , "n" , 2 ) );
+		await run( frame , () => host.docs.addToNumber( "cards" , "there" , "n" , 4 ) );
+		await run( frame , () => host.docs.create( "cards" , { title: "new" , n: 1 } , { id: "new" } ) );
+		await run( frame , () => host.docs.addToNumber( "cards" , "new" , "n" , 1 ) );
+		// The host saves them, and the browser hears of it later.
+		await owner.evaluate( () => {
+			const { ask } = Waiting;
+			const { promise , resolve } = Promise.withResolvers();
+			Object.assign( globalThis , { hasSaved: false , goOn: () => { Waiting.ask = ask; resolve(); } } );
+			Waiting.ask = async function( page , batches ) {
+				const answers = await ask.call( this , page , batches );
+				if ( batches.some( ( { changes } ) => changes.length > 0 ) ) {
+					globalThis.hasSaved = true;
+					await promise;
+				}
+				return answers;
+			};
+		});
+		await comeBack( owner );
+		await expect.poll( () => owner.evaluate( () => globalThis.hasSaved ) ).toBe( true );
+		const seen = [ await dataOf( frame , "there" ) , await dataOf( frame , "new" ) , await run( frame , () => host.docs.query( "cards" , {} ).then( ( { items } ) => items.map( ( { data } ) => data.n ).sort() ) ) ];
+		await owner.evaluate( () => globalThis.goOn() );
+		expect( seen ).toEqual( [ { title: "there" , lines: [] , n: 7 } , { title: "new" , n: 2 } , [ 2 , 7 ] ] );
+		await isSent( owner );
+		expect( ( await dataOf( frame , "there" ) ).n ).toBe( 7 );
+	});
+
 	test( "a page goes on without a connection" , async ( { owner , host } ) => {
 		const frame = await start( owner , host , isReadable );
 		await make( frame , "there" );

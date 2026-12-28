@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use anyhow::Result;
 use jiff::Timestamp;
+use jiff::civil::DateTime;
 use jiff::tz::TimeZone;
 
 use super::due::{ reach_of , start_of , with_what };
@@ -53,7 +54,16 @@ pub( super ) fn read_id( input: &Input ) -> Result<Uuid , Failure> {
 	input.text( "id" )?.parse().map_err( |_| no_schedule() )
 }
 
-fn read_when( asked: &Asked<'_> , input: &Input ) -> Result<When , Failure> {
+/// Reads a time. One without `Z` or an offset is on the clock in this zone. If a change of the clock
+/// skips it, it is as much later, and of two that are the same it is the first.
+fn read_time( text: &str , zone: &TimeZone ) -> Option<Timestamp> {
+	text.parse().ok().or_else( || {
+		let on_clock: DateTime = text.parse().ok()?;
+		zone.to_timestamp( on_clock ).ok()
+	})
+}
+
+fn read_when( asked: &Asked<'_> , input: &Input , zone: &TimeZone ) -> Result<When , Failure> {
 	let given = [ "cron" , "at" , "changes" ].map( |name| input.optional_text( name ) );
 	let [ cron , at , changes ] = given;
 	match ( cron? , at? , changes? ) {
@@ -62,8 +72,10 @@ fn read_when( asked: &Asked<'_> , input: &Input ) -> Result<When , Failure> {
 			Ok( When::Repeats( cron.split_whitespace().collect::<Vec<_>>().join( " " ) ) )
 		}
 		( None , Some( at ) , None ) => {
-			let wrong = "at must be a time such as 2027-01-31T09:00:00Z.";
-			Ok( When::Once( at.parse().map_err( |_| Failure::bad_input( "at" , wrong ) )? ) )
+			read_time( at , zone ).map( When::Once ).ok_or_else( || {
+				let wrong = "at must be a time such as 2027-01-31T09:00:00Z, or 2027-01-31T09:00 on the clock in zone.";
+				Failure::bad_input( "at" , wrong )
+			})
 		}
 		( None , None , Some( name ) ) => {
 			let found = asked.instance.collections.find( name );
@@ -160,7 +172,6 @@ impl Schedules {
 		if own.len() > LARGEST_INPUT {
 			return Err( Failure::too_big( LARGEST_INPUT as u64 , own.len() as u64 ).into() );
 		}
-		let when = read_when( asked , input )?;
 		let zone = match input.optional_text( "zone" )? {
 			Some( zone ) => {
 				let wrong = "zone must be the name of a time zone, such as America/New_York.";
@@ -170,6 +181,7 @@ impl Schedules {
 			None => self.parts.people.member_in( asked.account )?.time_zone ,
 		};
 		let zone = if zone.is_empty() { "UTC".to_owned() } else { zone };
+		let when = read_when( asked , input , &TimeZone::get( &zone ).unwrap_or( TimeZone::UTC ) )?;
 		let now = Timestamp::now();
 		let mut one = Schedule {
 			account: asked.account ,
@@ -313,7 +325,7 @@ impl Schedules {
 			let id = id_of( one.account , one.app , one.maker , &one.name );
 			return Ok( show( &instance , id , &one , true ) );
 		}
-		let ( id , one ) = self.put( &asked , one , call , true )?;
+		let ( id , one ) = self.put( &asked , one , call , is_step( input )? )?;
 		Ok( show( &instance , id , &one , true ) )
 	}
 
@@ -357,7 +369,7 @@ impl Schedules {
 
 	fn delete( &self , call: &Call , input: &Input ) -> Result<Json> {
 		let ( instance , id , one ) = self.find( call.reach()? , input )?;
-		self.change( &instance , ( id , &one ) , call , true , |_| Ok( None ) )?;
+		self.change( &instance , ( id , &one ) , call , is_step( input )? , |_| Ok( None ) )?;
 		Ok( Json::Null )
 	}
 
@@ -461,6 +473,15 @@ impl Schedules {
 		})?;
 		self.parts.jobs.enter( prepared );
 		Ok( Json::object( [ ( "job" , job.into() ) ] ) )
+	}
+}
+
+/// Whether an undo takes a change back. It does not if whoever sends it keeps the schedule in line
+/// with a doc, and does that again once the doc is as before.
+fn is_step( input: &Input ) -> Result<bool , Failure> {
+	match input.value( "undo" ) {
+		None => Ok( true ) ,
+		Some( _ ) => input.flag( "undo" ) ,
 	}
 }
 

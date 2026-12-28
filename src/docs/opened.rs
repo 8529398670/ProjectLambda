@@ -29,6 +29,8 @@ pub( super ) struct ByKey<'a> {
 	opener: Arc<Opener> ,
 	account: Uuid ,
 	right: Right ,
+	/// A lambda that was called with the key adds docs as the key, and opens none.
+	only_adds: bool ,
 	/// The keys of collections that were opened already.
 	opened: RefCell<HashMap<SubkeyOf , Option<Rc<CollectionKey>>>> ,
 	/// Whether whoever manages a list lets keys open its docs.
@@ -63,6 +65,7 @@ impl<'a> ByKey<'a> {
 			opener: Arc::clone( opener ) ,
 			account: reach.account ,
 			right ,
+			only_adds: reach.run.is_some() ,
 			opened: RefCell::default() ,
 			lists: RefCell::default() ,
 		}))
@@ -123,6 +126,9 @@ impl<'a> ByKey<'a> {
 
 	/// The key of a doc, if this can open it.
 	pub fn key( &self , collection: Uuid , doc: Uuid , meta: &Meta ) -> Result<Option<DocKey>> {
+		if self.only_adds {
+			return Ok( None );
+		}
 		let Some( ( whose , wrapped_for ) ) = source_of( meta ) else { return Ok( None ) };
 		let number = number_of( wrapped_for );
 		let wrapped = URL_SAFE_NO_PAD.decode( &meta.key )?;

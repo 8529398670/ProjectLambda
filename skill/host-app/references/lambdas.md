@@ -56,12 +56,16 @@ Everything is one POST to `address` with `key`, `request_id` and `action_id` fro
 | `services.token` | `service` | `token` and `ends_at` |
 | `services.key` | `service` | `values` by field, usually only `key`, and `level`: `own`, `instance` or `host` |
 | `services.list` | | `items`, as in [pages](pages.md#connected-accounts) |
-| `lambdas.call` | `lambda`, `input`, `docs` | What that lambda gave |
+| `lambdas.call` | `lambda`, `input`, `docs` as `{"cards": ["<ID>"]}`, for end-to-end docs that this call can open and the other one needs, and `progress` if wanted | What that lambda gave |
 | `locks.take` | `collection`, `name`, `wait` in seconds | `number`, which goes as `lock` into a doc change |
 | `locks.renew`, `locks.release` | `collection`, `name`, `number` | |
 | `logs.write` | `level`, `message`, `fields` | |
 | `notices.send` | `to`, `title`, `text`, `link`, `urgency`, `doc`, `until`, `tag`, as in [pages](pages.md#notifications). There is no `plain` here | `senders` |
 | `schedules.save`, `schedules.list`, `schedules.pause`, `schedules.resume`, `schedules.delete` | As in [pages](pages.md#schedules). Only in a call that a person or their key began, and only for this lambda or one on its list | As in a page |
+
+**A notification from a lambda** has no `plain`, and the host reads it. So say something general, such as "A habit is due", with a `link` to the doc. In a schedule, `"me"` in `to` is the person who made it.
+
+**Code that several lambdas need**, such as the module `host`, can be in `shared/<name>/`. List `shared: [shared/<name>]` in each `config.yaml`, and it is put into the folder of the lambda as `<name>/`.
 
 **A change that clashes**: read the docs, send the changes with the `base_revision` that each had, and start over on the code `changed`, up to three times.
 
@@ -78,9 +82,13 @@ The verbs around them, each with the ID as `file`: `files.details`, `files.renam
 
 Read and write them in chunks. A file can be larger than the memory. The call needs the doc in `docs`, with `change` to write a file.
 
+## Called with a key
+
+Claude, a script or an app outside the host calls a lambda with an API key. It then opens no end-to-end docs, but `docs.create` works in the collections that the key may change, so a lambda such as `add-card` works on every board. Do not count on what is there already: give a card its place without reading the others, such as by the time. Such a call can also save a schedule.
+
 ## What it takes and gives
 
-A lambda that scripts, Claude or people outside the app call says so in its `config.yaml`:
+Claude gets a tool for every lambda that a page lists, and scripts can call it too. So each of them says in its `config.yaml` what it is for and what it takes:
 
 ```yaml
 description: Adds a card to a list of the board, and gives its ID.
@@ -99,6 +107,7 @@ output:
 
 - **The host looks at each input first.** One that does not fit is refused with `bad_input`, whoever calls, and the lambda does not start. The field of the error is the place, such as `input.title`.
 - **What it gives** is held against `output` only in the check before a release, so give a `health` sample that shows a usual answer.
+- **Quote a description that has a comma or a colon in it**, or YAML takes what follows for another key.
 - **They are a part of JSON Schema**: `type`, `properties`, `required`, `additionalProperties`, `items`, `enum`, `const`, `anyOf`, `$ref` into `$defs`, `pattern`, and the limits of lengths, numbers and counts. `host check` names anything else. A pattern has no look-around.
 - The verb `lambdas.describe` gives all of it to a [script with a key](scripts.md).
 
@@ -120,6 +129,8 @@ A job runs for up to `max_run`. Besides the verbs above it has:
 | `run.save` | `note`, any JSON up to 64 KB | Where it is. After a restart of the host the same job starts again, with it as `context.job.note` |
 | `run.cancelled` | | `cancelled`. Look at it between two parts of the work, and end if it is true |
 | `run.send` | `chunk`, any JSON | For whoever listens with `host.follow` or `host.stream` |
+
+**A job can call another long lambda** with `lambdas.call`, also one with `jobs_only`, and gets what it gave, up to that lambda's `max_run`. So a small job can do several steps one after the other, each a lambda of its own. `"progress": [0.2, 0.6]` in the call makes what the other one says of its progress that part of the job's. Meanwhile the waiting one does not count toward the limits of the person. The memory of those that are called has to fit into `sandboxes.nested.memory` together. `run.save` and `context.job` are only for the job itself.
 
 ## Webhooks that come in
 
@@ -210,7 +221,7 @@ sites:
     published_by: [apps/lambdas/publish]
 ```
 
-The owner adds the address to the tunnel, for the port of the site server, and says yes under Public in the settings. Before that, and after a change here, `sites.begin` gives `not_a_publisher`.
+In `setup/<app>.yaml` the address is a placeholder such as `https://slides.example.com`. The owner writes their own there, adds it to the tunnel for the port of the site server, and says yes under Public in the settings. Before that, and after a change here, `sites.begin` gives `not_a_publisher`, so let the page say that the owner has to allow it. After that yes, the host also asks each person once if what they publish comes from end-to-end docs.
 
 An update shows as a whole or not at all:
 
@@ -227,13 +238,14 @@ host( "sites.finish" , { "update": update } )
 
 - **An item** has a `path` or a `part`, and one of `text`, `data` (in Base64) and `file` (the ID of a file in the host). `"unlisted": true` keeps a page away from search engines.
 - **A part** is put in wherever a page has `<!--part:menu-->`. Use one for what is on every page, so that a new menu is one change and not a thousand.
-- **What an update does not name** stays as it was. `sites.remove` takes `paths` and `parts` away.
-- **Only one update is open at a time.** `sites.begin` waits up to `wait` seconds for the other one, and then gives `update_running`. One that nobody finishes ends after 15 minutes. Use `sites.cancel` if something goes wrong.
+- **What an update does not name** stays as it was. `sites.remove` takes `update` with `paths` and `parts` away.
+- **Only one update is open at a time.** `sites.begin` waits up to `wait` seconds for the other one, and then gives `update_running`. One that nobody finishes ends after 15 minutes. Use `sites.cancel` with `update` if something goes wrong.
 - **At a set time**: `sites.finish` takes `at`, a year from now at most. Until then `sites.list` has it under `waiting`. Another update that changes the same paths gets `update_waits`, unless it names the first one in `replace` of `sites.begin`.
-- **Taking something down for good**: remove it, and then name it in `paths` of `sites.forget`, which takes it out of the older versions too. Otherwise going back to one of them brings it back.
+- **Taking something down for good**: remove it, finish that update, and then call `sites.forget` with `site` and `paths`, which takes it out of the older versions too. Otherwise going back to one of them brings it back.
 - **Paths** have letters, digits, `-`, `_`, `.` and `/`. `/about/` is `about/index.html`, and `404.html` is shown for what is not there. A kind of file that browsers do not show is a download.
-- **Scripts and styles** have to be files of the site. What is written into a page does not run.
+- **Scripts** have to be files of the site. What is written into a `<script>`, or into an attribute such as `onclick`, does not run. Styles can be in a page or in a file.
 - **Only somebody who may change things** can publish, also through a schedule. Viewers get `read_only`.
+- **In a test** the host has no `https`, so the app needs a file of its own, such as `tests/setup/<app>.yaml`, with `address: http://localhost:7364`. Name that one in `tests/playwright.config.js`. The test opens `/_host/sites`, presses "Look at it" and "Allow", and at the first time that something is published it presses `#ask-yes` outside the frame. The site shows an update within a second or so after `sites.finish`.
 
 ## Many calls in a row
 

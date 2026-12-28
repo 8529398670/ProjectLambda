@@ -9,6 +9,7 @@ use jiff::{ SignedDuration , Timestamp };
 use serde::{ Deserialize , Serialize };
 
 use crate::actions;
+use crate::api_keys::Opener;
 use crate::encryption::Uuid;
 use crate::json::Json;
 use crate::keys::Ending;
@@ -163,7 +164,12 @@ pub enum Callback {
 
 impl Record {
 	/// What its lambda gets from whoever started it.
-	pub fn reach( &self , instance: Uuid , keyed: Option<&Arc<Keyed>> ) -> Reach {
+	pub fn reach(
+		&self ,
+		instance: Uuid ,
+		keyed: Option<&Arc<Keyed>> ,
+		opener: Option<&Arc<Opener>> ,
+	) -> Reach {
 		Reach {
 			instance ,
 			account: self.account ,
@@ -185,7 +191,7 @@ impl Record {
 			key: self.key ,
 			alone: self.alone ,
 			is_tight: self.is_tight ,
-			opener: None ,
+			opener: opener.cloned() ,
 			fetcher: None ,
 		}
 	}

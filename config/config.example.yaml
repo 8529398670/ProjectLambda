@@ -20,7 +20,7 @@ sandboxes:
   runner: firecracker       # how lambdas run: each in a virtual machine; process is for development, and it is not a sandbox
   memory: 8GB               # the most memory that all sandboxes get together
   cpu: 4                    # the most processors that they get together
-  nested: {memory: 2GB, depth: 5}  # the part of that memory only for lambdas that others call, and how many can call one another in a row
+  nested: {memory: 3GB, depth: 5}  # the part of that memory only for lambdas that others call, and how many can call one another in a row
   one: {memory: 256MB, cpu: 1}  # what one gets, unless its lambda says something else
   ready:                    # sandboxes that are started before they are needed
     for: 10m                # how long one stays ready after a call of a lambda that is new

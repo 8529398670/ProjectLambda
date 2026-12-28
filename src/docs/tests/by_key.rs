@@ -174,6 +174,27 @@ fn a_key_opens_what_its_account_signed() {
 }
 
 #[ test ]
+fn a_lambda_that_a_key_calls_only_adds() {
+	let ( crew , _ ) = crew();
+	let create = |id| crew.card( "helper one" , "docs.create" , id , &json!( { "data": { "n": 7 } } ) );
+	assert_eq!( code( create( "c" ) ) , "end_to_end" , "nothing is signed yet" );
+	crew.grant( &json!( { crew.cards_id(): "read" } ) ).unwrap();
+	crew.give_script();
+	assert!( create( "c" ).is_err() , "the key only reads" );
+
+	crew.grant( &json!( { crew.cards_id(): "change" } ) ).unwrap();
+	crew.give_script();
+	create( "c" ).unwrap();
+	assert_eq!( crew.get_as( "key one" , "c" ).unwrap()[ "data" ] , json!( { "n": 7 } ) );
+	for id in [ "a" , "b" , "c" ] {
+		assert_eq!( code( crew.get_as( "helper one" , id ) ) , "no_key" );
+		assert!( crew.set_as( "helper one" , id , 8 ).is_err() );
+		assert!( crew.card( "helper one" , "docs.delete" , id , &json!( {} ) ).is_err() );
+	}
+	assert_eq!( crew.get_as( "key one" , "c" ).unwrap()[ "data" ][ "n" ] , json!( 7 ) );
+}
+
+#[ test ]
 fn whoever_has_the_disk_cannot_use_a_key() {
 	let ( crew , _ ) = crew();
 	crew.grant( &json!( { crew.cards_id(): "read" } ) ).unwrap();
