@@ -101,6 +101,10 @@ const _: () = assert!( FOR_KNOWN + FOR_LAMBDAS + FOR_VISITORS + 2 <= THREADS );
 
 /// How many requests a minute one visitor address gets for whoever is not signed in.
 const GENERAL_LIMIT: u32 = 600;
+/// How many requests a minute one visitor address gets for the files of the shell, the library and
+/// pages. The shell alone has about 90 and a browser asks for each when it opens a page, so the
+/// general limit would leave a blank page after a few of them. They are in memory and cost little.
+const FILES_LIMIT: u32 = 6000;
 
 /// Answers every request to the host.
 pub struct Server {
@@ -280,11 +284,18 @@ impl Server {
 	async fn answer( self: Arc<Self> , peer: SocketAddr , request: Request<Incoming> ) -> Response {
 		let path = request.uri().path().to_owned();
 		let visitor = visitor_of( self.address_of( peer , request.headers() ) );
-		// Who sends a sealed message is only known once it is read.
-		let wait = if sealed::is_sealed( &path ) { None } else { self.count_visit( &visitor ) };
 		let site = self.site_of( request.headers() );
 		let is_known = site.is_some();
 		let site = site.unwrap_or_else( || Site::main( self.settings.address.clone() ) );
+		// Who sends a sealed message is only known once it is read.
+		let wait = if sealed::is_sealed( &path ) {
+			None
+		} else {
+			match kind_of( &path , &site ) {
+				PathKind::ShellPage | PathKind::Other => self.count_visit( &visitor ) ,
+				_ => self.count_file( &visitor ) ,
+			}
+		};
 		// An app's shell has nothing to send there.
 		let is_api = path == api::PATH && site.app.is_none();
 		let inside = self.door.enter();
@@ -329,6 +340,11 @@ impl Server {
 	/// them instead, or one person could use up what everybody in the same house has.
 	fn count_visit( &self , visitor: &str ) -> Option<Duration> {
 		self.limits.take( "general" , visitor , GENERAL_LIMIT , Instant::now() )
+	}
+
+	/// Counts a request for a file, which nobody can be known by.
+	fn count_file( &self , visitor: &str ) -> Option<Duration> {
+		self.limits.take( "files" , visitor , FILES_LIMIT , Instant::now() )
 	}
 
 	/// What everyone gets while another version takes over. A browser that opens a page comes

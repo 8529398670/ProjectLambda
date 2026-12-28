@@ -12,7 +12,7 @@ use super::sign_in::{ Browser , set_up };
 use super::{ HOME , Host , Setup };
 use crate::connection::STRANGER_SIZE;
 use crate::log::tests::LINES;
-use crate::web::{ GENERAL_LIMIT , check_health };
+use crate::web::{ FILES_LIMIT , GENERAL_LIMIT , check_health };
 
 const SHELL: &str = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; frame-src https://lambda.example.com; frame-ancestors 'none'; form-action 'none'; base-uri 'none'";
 const OTHER: &str = "default-src 'none'; frame-ancestors 'none'";
@@ -151,6 +151,25 @@ fn files() {
 		let answer = send( &host , method , path , &[] , b"" );
 		assert_eq!( ( answer.status , answer.header( "Allow" ) ) , ( 405 , "GET, HEAD" ) );
 	}
+}
+
+/// A page asks for about 90 files, and people in one house have one address.
+#[ test ]
+fn files_do_not_use_up_what_an_address_has_for_the_rest() {
+	let host = Host::start( Setup::Pretended );
+	// All in one connection, because each new one keeps a port of the machine for a while.
+	let mut connection = Connection::open( &host );
+	let mut ask = |path: &str| {
+		let request = format!( "GET {path} HTTP/1.1\r\nHost: lambda.example.com\r\n\r\n" );
+		connection.write( request.as_bytes() );
+		connection.read().status
+	};
+	for _ in 0..FILES_LIMIT {
+		assert_eq!( ask( "/_host/shell/nothing.js" ) , 404 );
+	}
+	assert_eq!( ask( "/_host/shell/js/shell.js" ) , 429 );
+	assert_eq!( ask( "/_host/lib/host.js" ) , 429 );
+	assert_eq!( ask( "/" ) , 200 );
 }
 
 #[ test ]
