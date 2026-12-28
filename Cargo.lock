@@ -926,6 +926,7 @@ dependencies = [
  "flate2",
  "getrandom",
  "hkdf",
+ "hmac",
  "http-body-util",
  "hyper",
  "hyper-util",

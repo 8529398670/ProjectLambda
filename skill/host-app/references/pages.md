@@ -235,6 +235,25 @@ const { items: [ last ] } = await host.jobs( { doc: { collection: "videos" , id 
 - **After a reload**, find the job again with `host.jobs`. Its `state` is `waiting`, `running`, `finished`, `failed` or `cancelled`.
 - **A private job cannot go on after a restart of the host.** It fails with `keys_lost`, and its message says to start it again. Show the message and a button.
 
+## Schedules
+
+```js
+await host.schedules.save( { name: `card:${id}` , label: "Card due" , lambda: "lambdas/remind" , input: { id } , at: due , collections: { cards: "read" } } );
+await host.schedules.save( { name: "report" , lambda: "lambdas/report" , cron: "0 9 * * 1-5" , zone } );
+await host.schedules.save( { name: "watch" , lambda: "lambdas/sort" , changes: "cards" } );
+const { items } = await host.schedules.list( { prefix: "card:" } );              // each with next_at, paused and job
+await host.schedules.delete( items[ 0 ].id );
+```
+
+- **Say when in one way**: `at` for one time, `cron` for a repeating one with five fields, or `changes` for the collection whose docs set it off. `zone` is the time zone, and without it that of the person.
+- **Saving under the same name replaces it**, so save it again whenever its time may be another one. An account can have 1,000.
+- **It runs for the person who made it**, as a job, with the collections in `collections`: `read` or `change`. Without them it has those that the lambda lists.
+- **It opens no end-to-end docs**, unless the owner lets the host open them. So put what it needs into `input`, which the host can read, or work with docs that the host can read.
+- **With `changes`** the lambda gets your `input` with `what` (`made`, `changed`, `deleted` or `entry`), `doc`, `uuid`, `revision` and `undo` added. It runs a few seconds after the last change to a doc. The same change can come twice, so it must stand a repeat. What it changes itself does not set it off again.
+- **It pauses** after ten failures in a row, or when the app is closed to its person. `paused` says why, and `host.schedules.resume( id )` lets it go on.
+- **Undo** takes back making, changing and deleting one, and never what a run did.
+- **After a job**, `callback` in the options of `host.start` calls something else: `{ callback: { lambda: "lambdas/tell" } }`, or `{ callback: { webhook: "home" } }` for an address that an admin set up under that name.
+
 ## Notifications
 
 ```js

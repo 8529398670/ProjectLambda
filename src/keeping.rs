@@ -22,6 +22,7 @@ use crate::log;
 use crate::people::Instance;
 use crate::pieces::Trial;
 use crate::releases::Engine;
+use crate::schedules;
 use crate::store::{ CLOCK , REMOVED , Tx , WriteTx };
 use crate::wire::Failure;
 
@@ -380,6 +381,7 @@ impl Keeping {
 			for ( account , .. ) in gone {
 				lists::forget_account( tx , account , now )?;
 				links::forget_account( tx , account , now )?;
+				schedules::forget_account( tx , account )?;
 			}
 			links::end_over( tx , now )?;
 			lists::thin_lost( tx , now )

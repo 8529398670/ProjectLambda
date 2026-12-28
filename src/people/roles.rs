@@ -20,7 +20,7 @@ pub( crate ) enum Role {
 
 /// What a viewer can use of the verbs that change something. A lambda can work without changing
 /// a doc, and what it asks for is asked here again.
-const VIEWERS_CAN: [ &str; 14 ] = [
+const VIEWERS_CAN: [ &str; 19 ] = [
 	// What the host can open is for the owner to pick, whatever somebody's role is.
 	"escrow.save" ,
 	"rights.save" ,
@@ -37,6 +37,12 @@ const VIEWERS_CAN: [ &str; 14 ] = [
 	"run.progress" ,
 	"run.save" ,
 	"run.send" ,
+	// What they start in this way can do no more than they can.
+	"schedules.delete" ,
+	"schedules.pause" ,
+	"schedules.resume" ,
+	"schedules.run" ,
+	"schedules.save" ,
 ];
 
 impl Role {

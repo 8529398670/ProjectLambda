@@ -8,7 +8,7 @@ const Past = {
 	LOOK: 30,
 	// What a page can still use when it shows how something was, besides what only reads docs
 	// and files.
-	READS: new Set( [ "files.get" , "files.list" , "files.trash" , "lambdas.status" , "lambdas.result" , "lambdas.jobs" , "lambdas.log" , "lambdas.follow" , "logs.write" , "people.me" , "people.find" , "docs.access" , "groups.list" , "groups.members" , "host.describe" ] ),
+	READS: new Set( [ "files.get" , "files.list" , "files.trash" , "lambdas.status" , "lambdas.result" , "lambdas.jobs" , "lambdas.log" , "lambdas.follow" , "schedules.list" , "logs.write" , "people.me" , "people.find" , "docs.access" , "groups.list" , "groups.members" , "host.describe" ] ),
 	// What the host is asked for as it was.
 	AT: new Set( [ "files.list" , "files.details" , "files.read" ] ),
 

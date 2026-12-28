@@ -26,6 +26,7 @@ use crate::owner;
 use crate::people::start_over::sort_after_restore;
 use crate::people::{ self , People , end_invites };
 use crate::runner::ProcessRunner;
+use crate::schedules;
 use crate::store::{
 	ACCOUNT_KEYS , ACCOUNT_PUBLIC , ACCOUNTS , APP_KEYS , Bucket , Database , GONE_ACCOUNTS , HOST_FILE ,
 	IMAGES , KNOWN_PEOPLE , LINKS , NOTICES_WAITING , PASSKEYS , PASSWORDS , PEOPLE , PERSON_HOLDERS ,
@@ -229,6 +230,7 @@ pub fn apply( folder: &Path , keys: &HostKeys , access: &Access , at: Timestamp 
 	let mut count = 0;
 	for instance in people.instances() {
 		jobs::end_all( &instance.database , at )?;
+		schedules::after_restore( &instance.database , Timestamp::now() )?;
 		if let Some( records ) = access.lists.get( &instance.id ) {
 			let here: HashSet<_> = people
 				.database()

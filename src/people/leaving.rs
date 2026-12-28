@@ -137,6 +137,17 @@ impl People {
 		if role < Role::Admin { Err( Failure::role_too_low().into() ) } else { Ok( role ) }
 	}
 
+	/// Checks that somebody is an admin of an instance.
+	pub( crate ) fn check_manages( &self , person: Uuid , instance: Uuid ) -> Result<()> {
+		self.database.view( |tx| self.managing( tx , person , instance ) ).map( drop )
+	}
+
+	/// The same for an instance admin.
+	pub( crate ) fn check_runs( &self , person: Uuid , instance: Uuid ) -> Result<()> {
+		let role = self.database.view( |tx| self.managing( tx , person , instance ) )?;
+		if role < Role::InstanceAdmin { Err( Failure::role_too_low().into() ) } else { Ok( () ) }
+	}
+
 	/// Checks that an account that a key acts for is still there and not paused.
 	pub( crate ) fn check_place( &self , account: Uuid ) -> Result<() , Failure> {
 		let found = self.database.view( |tx| {

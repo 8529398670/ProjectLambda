@@ -171,6 +171,7 @@ fn left( sight: &Sight , tx: &Tx , group: &Group ) -> Result<Left> {
 			Some( doc ) => may( can_change( doc )? ) ,
 			None => Left::Nothing ,
 		} ,
+		Subject::Schedule( _ ) => Left::Possible ,
 		Subject::Call( _ ) => match group.share().map( |( _ , share )| share.what ) {
 			None => Left::Possible ,
 			Some( Shared::Group( id ) ) => match sight.in_list( id )? {

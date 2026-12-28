@@ -11,15 +11,16 @@ use tempfile::TempDir;
 use super::line::with_key;
 use super::sign_in::{ Browser , finish , secret_of };
 use super::{ HOME , Host , Setup };
+use crate::config::Settings;
 use crate::store::{ JOB_DATA , JOBS };
 
 const WORKER: &str = include_str!( "../../../tests/browser/repo/lambdas/worker/main" );
 const DEAF: &str = "#!/bin/sh\nexec sleep 600\n";
 
 /// A page and its jobs. The other page is of the same repo, and lists fewer lambdas.
-struct Page {
-	host: Host ,
-	browser: Browser ,
+pub struct Page {
+	pub host: Host ,
+	pub browser: Browser ,
 	key: String ,
 	repo: TempDir ,
 }
@@ -57,10 +58,15 @@ fn repo() -> TempDir {
 }
 
 impl Page {
-	fn open() -> Self {
+	pub fn open() -> Self {
+		Self::open_with( |_| {} )
+	}
+
+	pub fn open_with( change: impl FnOnce( &mut Settings ) ) -> Self {
 		let repo = repo();
 		let host = finish( Host::start_from( Setup::WithLambdas , repo.path() , |settings| {
 			settings.note_size = 1000;
+			change( settings );
 		}));
 		let id = *host.people.instance_names().values().next().unwrap();
 		let instance = host.people.instance( id ).unwrap();
@@ -73,14 +79,14 @@ impl Page {
 		Self::of( host , repo )
 	}
 
-	fn of( host: Host , repo: TempDir ) -> Self {
+	pub fn of( host: Host , repo: TempDir ) -> Self {
 		let browser = Browser::signed_in( &host );
 		let key = key_of( &host , &browser , "/test" );
 		Self { host , browser , key , repo }
 	}
 
 	/// Changes every job on the disk after the host has stopped, and starts it again.
-	fn restart( mut self , change: impl Fn( &mut Value ) ) -> Self {
+	pub fn restart( mut self , change: impl Fn( &mut Value ) ) -> Self {
 		self.host.stop();
 		for instance in self.host.people.instances() {
 			let jobs = instance.database.view( |tx| tx.all::<Value>( JOBS ) ).unwrap();
@@ -96,32 +102,32 @@ impl Page {
 		Self::of( self.host.restart( self.repo.path() ) , self.repo )
 	}
 
-	fn send_with( &self , key: &str , request: &Value ) -> Value {
+	pub fn send_with( &self , key: &str , request: &Value ) -> Value {
 		let body = with_key( &request.to_string() , key );
 		self.browser.ask( &self.host , &[ ( "Origin" , HOME ) ] , &body ).envelope()
 	}
 
-	fn send( &self , verb: &str , input: &Value ) -> Value {
+	pub fn send( &self , verb: &str , input: &Value ) -> Value {
 		self.send_with( &self.key , &json!( { "verb": verb , "input": input } ) )
 	}
 
-	fn start( &self , lambda: &str , steps: &Value ) -> String {
+	pub fn start( &self , lambda: &str , steps: &Value ) -> String {
 		let input = json!( { "lambda": lambda , "input": { "steps": steps } } );
 		let answer = self.send( "lambdas.start" , &input );
 		assert_eq!( answer[ "status" ] , 202 , "{answer}" );
 		answer[ "job" ].as_str().unwrap().to_owned()
 	}
 
-	fn of_job( &self , verb: &str , id: &str ) -> Value {
+	pub fn of_job( &self , verb: &str , id: &str ) -> Value {
 		self.send( verb , &json!( { "id": id } ) )
 	}
 
-	fn status( &self , id: &str ) -> Value {
+	pub fn status( &self , id: &str ) -> Value {
 		self.of_job( "lambdas.status" , id )[ "result" ].take()
 	}
 
 	/// Waits until a job is in one of these states.
-	fn wait( &self , id: &str , states: &[ &str ] ) -> Value {
+	pub fn wait( &self , id: &str , states: &[ &str ] ) -> Value {
 		let started = Instant::now();
 		loop {
 			let status = self.status( id );
@@ -133,7 +139,7 @@ impl Page {
 		}
 	}
 
-	fn wait_for_progress( &self , id: &str ) {
+	pub fn wait_for_progress( &self , id: &str ) {
 		let started = Instant::now();
 		while self.status( id )[ "progress" ].is_null() {
 			assert!( started.elapsed() < Duration::from_secs( 40 ) );
@@ -142,7 +148,7 @@ impl Page {
 	}
 }
 
-fn key_of( host: &Host , browser: &Browser , path: &str ) -> String {
+pub fn key_of( host: &Host , browser: &Browser , path: &str ) -> String {
 	let opened = browser.send( host , HOME , "session.open_page" , &json!( { "path": path } ) );
 	opened.envelope()[ "result" ][ "key" ].as_str().unwrap().to_owned()
 }
@@ -151,7 +157,7 @@ fn progress( done: f64 ) -> Value {
 	json!( { "verb": "run.progress" , "input": { "done": done , "text": "half" } } )
 }
 
-fn code( envelope: &Value ) -> &str {
+pub fn code( envelope: &Value ) -> &str {
 	envelope[ "error" ][ "code" ].as_str().unwrap_or( "" )
 }
 

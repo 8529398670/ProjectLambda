@@ -1,4 +1,4 @@
-// The Jobs screen: everyone's own jobs, whichever page started them.
+// The screen with everyone's own jobs, whichever page started them, and their schedules.
 const JobList = {
 	HEADING: "jobs.heading",
 
@@ -18,7 +18,7 @@ const JobList = {
 			list.append( ...items.map( ( job ) => this.row( job ) ) );
 			this.offer( older , next );
 		});
-		const { items , next } = await Transport.send( "jobs.list" , this.wanted() );
+		const [ { items , next } , schedules ] = await Promise.all( [ Transport.send( "jobs.list" , this.wanted() ) , Schedules.card( this.accounts ) ] );
 		this.fill( list , items );
 		this.offer( older , next );
 		this.watch( list , items );
@@ -27,7 +27,7 @@ const JobList = {
 			this.only = choice.value;
 			Shell.open();
 		});
-		return [ this.accounts.length > 1 && Build.card( "" , Build.field( Text.get( "switch.heading" ) , choice ) ) , Build.card( "" , list , Build.buttons( older ) ) ];
+		return [ this.accounts.length > 1 && Build.card( "" , Build.field( Text.get( "switch.heading" ) , choice ) ) , schedules , Build.card( Text.get( "jobs.all" ) , list , Build.buttons( older ) ) ];
 	},
 
 	wanted() {

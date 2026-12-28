@@ -43,6 +43,10 @@ pub const TAKEN_BACK: &[ &str ] = &[
 	"files.restore" ,
 	"lambdas.call" ,
 	"lambdas.start" ,
+	"schedules.delete" ,
+	"schedules.pause" ,
+	"schedules.resume" ,
+	"schedules.save" ,
 ];
 
 /// Which way one goes through what was done.
@@ -79,6 +83,7 @@ impl Origin {
 			about ,
 			is_closed: reach.is_keyed ,
 			back_to: None ,
+			depth: reach.alone.map_or( 0 , |alone| alone.depth ) ,
 		}
 	}
 }

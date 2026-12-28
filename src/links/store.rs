@@ -283,6 +283,47 @@ pub( crate ) fn take_in(
 	Ok( () )
 }
 
+/// A number that is another one when something came into a box of a collection.
+pub( crate ) fn entries_in( tx: &Tx , collection: Uuid ) -> Result<u64> {
+	let mut sum = 0u64;
+	for ( place , drop ) in tx.all::<Drop>( BOXES )? {
+		if drop.collection != collection {
+			continue;
+		}
+		for entry in tx.places( BOX_ENTRIES , &place , None , usize::MAX )? {
+			let id = entry[ 16.. ].first_chunk().copied().unwrap_or_default();
+			sum = sum.wrapping_add( u64::from_be_bytes( id ) );
+		}
+	}
+	Ok( sum )
+}
+
+/// What came into the boxes of a collection after a moment, in the order of the times: when, the
+/// box and the entry. It is only of docs that the account can read.
+pub( crate ) fn entries_since(
+	tx: &Tx ,
+	instance: &Instance ,
+	( collection , account ): ( Uuid , Uuid ) ,
+	since: Timestamp ,
+) -> Result<Vec<( Timestamp , Uuid , Uuid )>> {
+	let mut found = Vec::new();
+	for ( place , drop ) in tx.all::<Drop>( BOXES )? {
+		if drop.collection != collection
+			|| !docs::is_read_by( tx , instance , ( collection , drop.doc ) , account )?
+		{
+			continue;
+		}
+		let id = Uuid::from_slice( &place ).context( "the place of a box" )?;
+		for ( place , entry ) in tx.list::<Entry>( BOX_ENTRIES , &place , None , usize::MAX )? {
+			if entry.at > since {
+				found.push( ( entry.at , id , Uuid::from_slice( &place[ 16.. ] )? ) );
+			}
+		}
+	}
+	found.sort_unstable();
+	Ok( found )
+}
+
 fn copy_one( from: &Tx , out: &WriteTx , place: &[ u8 ] , drop: &Drop ) -> Result<()> {
 	out.put( BOXES , place , drop )?;
 	for ( place , entry ) in from.list::<Entry>( BOX_ENTRIES , place , None , usize::MAX )? {

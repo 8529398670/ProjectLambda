@@ -74,7 +74,7 @@ impl Known {
 		let habit = habit.unwrap_or_default();
 		let ( latest , days ) = ( habit.latest() , Default::default() );
 		let what = Arc::new( what );
-		Ok( Self { what , habit , latest , start: USUAL_START , paused: None , days } )
+		Ok( Self { what , habit , latest , soon: 0 , start: USUAL_START , paused: None , days } )
 	}
 
 	pub fn add( &mut self , past: Past ) {
@@ -99,6 +99,7 @@ impl Known {
 			_ if self.paused.is_some_and( |until| until > Instant::now() ) => return 0 ,
 			_ => self.latest ,
 		};
+		let least = least.max( self.soon );
 		let Some( latest ) = latest else { return least };
 		let wanted = self.habit.wanted( now , settings );
 		let is_time = now.duration_since( latest ).unsigned_abs() <= wanted.lasts;

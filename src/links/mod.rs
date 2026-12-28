@@ -11,8 +11,8 @@ mod visits;
 pub( crate ) use boxes::show_open;
 pub( crate ) use making::{ keys_for , waiting };
 pub( crate ) use store::{
-	Found , Shown , copy_some , end_over , forget_account , has_over , remove_boxes , size_of , take_in ,
-	view_of , views_of ,
+	Found , Shown , copy_some , end_over , entries_in , entries_since , forget_account , has_over ,
+	remove_boxes , size_of , take_in , view_of , views_of ,
 };
 pub( crate ) use visits::{ Counts , Visit };
 

@@ -100,6 +100,12 @@ A page uses the functions of `host`, or `host.send( verb , input )` for a verb t
 | `run.progress` | | Yes |
 | `run.save` | | Yes |
 | `run.send` | | Yes |
+| `schedules.delete` | Yes | Yes |
+| `schedules.list` | Yes | Yes |
+| `schedules.pause` | Yes | Yes |
+| `schedules.resume` | Yes | Yes |
+| `schedules.run` | Yes | |
+| `schedules.save` | Yes | Yes |
 | `secrets.get` | | Yes |
 
 ## Error codes

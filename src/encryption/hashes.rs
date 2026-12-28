@@ -3,6 +3,7 @@ use base64::engine::general_purpose::{ STANDARD , URL_SAFE_NO_PAD };
 use blake2::Blake2b;
 use blake2::digest::Digest;
 use blake2::digest::consts::U32;
+use hmac::{ Hmac , KeyInit as _ , Mac as _ };
 use serde::{ Deserialize , Deserializer , Serialize , Serializer , de };
 use sha2::Sha256;
 use subtle::ConstantTimeEq as _;
@@ -83,6 +84,14 @@ pub fn read_page_file_secret( key: &PageFileKey , secret: &str ) -> Option<[ Uui
 	}
 	let id = |at: usize| Uuid::from_slice( &ids[ at..at + 16 ] ).ok();
 	Some( [ id( 0 )? , id( 16 )? , id( 32 )? ] )
+}
+
+/// What a webhook is signed with.
+#[ must_use ]
+pub fn hmac_sha256( key: &[ u8 ] , message: &[ u8 ] ) -> [ u8; 32 ] {
+	let mut mac = Hmac::<Sha256>::new_from_slice( key ).expect( "a key can have any length" );
+	mac.update( message );
+	mac.finalize().into_bytes().into()
 }
 
 /// Stands for exactly this text, in base64url.

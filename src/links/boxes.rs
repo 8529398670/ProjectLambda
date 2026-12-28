@@ -181,9 +181,11 @@ impl Links {
 		}
 		let now = trusted_now();
 		let by = reach.visit.is_none().then_some( reach.account );
-		let entry = Entry { at: now , by , sealed: URL_SAFE_NO_PAD.encode( sealed ) };
+		let mut entry = Entry { at: now , by , sealed: URL_SAFE_NO_PAD.encode( sealed ) };
 		self.check_space( entry.sealed.len() )?;
 		instance.database.update( |tx| {
+			// Later than that of every one that is saved, which is how triggers find it.
+			entry.at = trusted_now();
 			let _going = reach.ending.hold().ok_or_else( Failure::key_expired )?;
 			let drop = find( tx , id )?;
 			let place = ( drop.collection , drop.doc );

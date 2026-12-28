@@ -20,6 +20,7 @@ use crate::retries::Retry;
 use crate::room::Asker;
 use crate::room::{ Held , Part , Seat , Share };
 use crate::sandboxes::Step;
+use crate::schedules::Alone;
 
 /// A kind of caller.
 #[ derive( Clone , Copy , Debug , PartialEq , Eq ) ]
@@ -86,6 +87,10 @@ pub struct Reach {
 	pub visit: Option<Arc<Visit>> ,
 	/// The API key that all of it began with.
 	pub key: Option<Uuid> ,
+	/// What runs it with nobody there, and it all counts as begun with the ID of that.
+	pub alone: Option<Alone> ,
+	/// Whether its lambdas reach no more than it does itself, whatever they list.
+	pub is_tight: bool ,
 	/// What opens end-to-end docs, as long as a request with an API key runs. No lambda gets it.
 	pub opener: Option<Arc<Opener>> ,
 }
@@ -142,6 +147,8 @@ impl Reach {
 			ending: Ending::default() ,
 			visit: None ,
 			key: None ,
+			alone: None ,
+			is_tight: false ,
 			opener: None ,
 		}
 	}
@@ -663,6 +670,12 @@ pub( crate ) const FOR_KEYS: &[ &str ] = &[
 	"people.me" ,
 	// Only for a key that was made for it, and that can do nothing else.
 	"releases.list" ,
+	"schedules.delete" ,
+	"schedules.list" ,
+	"schedules.pause" ,
+	"schedules.resume" ,
+	"schedules.run" ,
+	"schedules.save" ,
 ];
 
 /// What the registry knows about one verb.
@@ -730,11 +743,13 @@ const FEATURES: &[ &str ] = &[
 	"pieces" ,
 	"query" ,
 	"retry-keys" ,
+	"schedules" ,
 	"shortcuts" ,
 	"streams" ,
 	"themes" ,
 	"trash" ,
 	"undo" ,
+	"webhooks" ,
 ];
 
 impl Registry {

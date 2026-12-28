@@ -23,10 +23,12 @@ use crate::config::units::{ self , GB , MB };
 use crate::disk::write_over;
 use crate::docs::{ size_of_copies , size_of_docs };
 use crate::encryption::Uuid;
+use crate::hooks::Webhook;
 use crate::jobs::size_of as size_of_jobs;
 use crate::json::Json;
 use crate::links;
 use crate::lists;
+use crate::schedules::size_of as size_of_schedules;
 use crate::store::{ ACCOUNTS , Tx };
 use crate::wire::{ Call , Failure , Input };
 
@@ -149,7 +151,7 @@ impl Stored {
 				+ lists::size_of( tx , account )?
 				+ links::size_of( tx , account )? ,
 			files: size_of_files( tx , account )? ,
-			jobs: size_of_jobs( tx , account )? ,
+			jobs: size_of_jobs( tx , account )? + size_of_schedules( tx , account )? ,
 		})
 	}
 
@@ -349,6 +351,31 @@ impl People {
 		}
 		write_over( &path , text.as_bytes() )?;
 		instance.set_limits( limits );
+		Ok( () )
+	}
+
+	/// Saves an outgoing webhook of an instance in its `config.yaml`, or removes it.
+	pub( crate ) fn write_webhook(
+		&self ,
+		instance: &Instance ,
+		name: &str ,
+		webhook: Option<Webhook> ,
+	) -> Result<()> {
+		let _one_at_a_time = self.setup.lock().unwrap_or_else( PoisonError::into_inner );
+		let path = self.instance_file( instance.id );
+		let text = fs::read_to_string( &path )?;
+		let new = webhook.as_ref().map( |webhook| {
+			let settings = webhook.settings().into_iter();
+			New::Map( settings.map( |( key , value )| ( key.to_owned() , New::Text( value ) ) ).collect() )
+		});
+		let text = edit::change( &text , &[ "webhooks" , name ] , new.as_ref() )?;
+		write_over( &path , text.as_bytes() )?;
+		let mut all = BTreeMap::clone( &instance.webhooks() );
+		match webhook {
+			Some( webhook ) => all.insert( name.to_owned() , webhook ) ,
+			None => all.remove( name ) ,
+		};
+		instance.set_webhooks( all );
 		Ok( () )
 	}
 

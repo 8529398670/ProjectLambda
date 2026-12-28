@@ -17,7 +17,7 @@ use crate::wire::{ Call , Failure , Input , Kind , Registry , Verb };
 impl Jobs {
 	/// Adds the verbs for the shell.
 	pub( super ) fn register_own( self: &Arc<Self> , registry: &mut Registry ) {
-		type Run = fn( &Jobs , &mut Call , &Input ) -> Result<Json>;
+		type Run = fn( &Arc<Jobs> , &mut Call , &Input ) -> Result<Json>;
 		let verbs: [ ( _ , _ , Run ); 4 ] = [
 			( "jobs.cancel" , true , |jobs , call , input| {
 				let ( instance , id , _ ) = jobs.find_own( call , input , "id" )?;
@@ -72,7 +72,7 @@ impl Jobs {
 		Err( Failure::no_job().into() )
 	}
 
-	fn list_own( &self , call: &mut Call , input: &Input ) -> Result<Json> {
+	fn list_own( self: &Arc<Self> , call: &mut Call , input: &Input ) -> Result<Json> {
 		let limit = input.optional_number( "limit" )?.unwrap_or( USUAL_PART );
 		if !( 1..=LARGEST_PART ).contains( &limit ) {
 			let message = format!( "limit can be 1 to {LARGEST_PART}." );

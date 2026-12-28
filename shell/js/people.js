@@ -29,6 +29,8 @@ const PeopleList = {
 			this.members( people , { ...place , groups: apps.groups } , own ),
 			Invites.card( invites.items , { ...place , groups: apps.groups } , own ),
 			this.isAtLeast( place.role , "instance-admin" ) && ApiKeys.services( services , place ),
+			this.isAtLeast( place.role , "instance-admin" ) && await Webhooks.card( place ),
+			Build.card( Text.get( "schedules.heading" ) , Build.line( Text.get( "schedules.of_instance" ) , "" ) , Build.buttons( Build.button( Text.get( "schedules.link" ) , () => Manage.enter( async () => [ Text.get( "schedules.heading" ) , await Schedules.card( accounts.items , place.id ) ] ) ) ) ),
 			left.items.length > 0 && this.left( left.items , people , place ),
 			this.apps( apps.items , members.items , { ...place , groups: apps.groups } ),
 			this.isAtLeast( place.role , "instance-admin" ) && Limits.card( Text.get( "limits.of_instance" ) , limits , async ( limits ) => {

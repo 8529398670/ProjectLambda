@@ -154,7 +154,7 @@ impl<'a> Seen<'a> {
 		let doc = match subject {
 			Subject::Doc( doc ) => Some( doc ) ,
 			Subject::File( file ) => attached::doc_of( self.sight.tx , file )? ,
-			Subject::Call( _ ) => None ,
+			Subject::Call( _ ) | Subject::Schedule( _ ) => None ,
 		};
 		let Some( doc ) = doc else { return Ok( None ) };
 		if let Entry::Vacant( place ) = self.docs.entry( ( collection , doc ) ) {
@@ -431,6 +431,10 @@ fn show_action(
 			}
 			continue;
 		}
+		if let Subject::Schedule( _ ) = one.part.subject {
+			is_all = is_all && is_own;
+			continue;
+		}
 		if !seen.has( action.account , &one )? {
 			is_all = false;
 			continue;
@@ -441,7 +445,7 @@ fn show_action(
 				files.insert( file );
 				continue;
 			}
-			Subject::Call( _ ) => continue ,
+			Subject::Call( _ ) | Subject::Schedule( _ ) => continue ,
 		};
 		if one.part.is_same || !docs.insert( doc ) || shown.len() == NAMES {
 			continue;
@@ -466,7 +470,7 @@ fn show_action(
 				permits.add_note( tx , &note )?;
 				vec![ ( "note" , show_note( &one , &note ) ) ]
 			}
-			Kept::File( _ ) | Kept::Call( _ ) => continue ,
+			Kept::File( _ ) | Kept::Call( _ ) | Kept::Schedule( _ ) => continue ,
 		};
 		let about = [
 			( "collection" , collection.name.as_str().into() ) ,

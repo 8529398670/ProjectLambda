@@ -5,6 +5,7 @@ use std::fmt::Write as _;
 use std::sync::Arc;
 
 use anyhow::Result;
+use jiff::Timestamp;
 
 use super::sealed::feed_place;
 use super::{ Docs , Meta , collection , doc_place , find , may_read , no_doc , rights };
@@ -31,7 +32,62 @@ pub( crate ) struct News {
 	pub is_anew: bool ,
 }
 
+/// One doc that changed, for a trigger.
+pub( crate ) struct Change {
+	pub id: String ,
+	pub uuid: Uuid ,
+	pub revision: u64 ,
+	/// `made`, `changed`, `deleted` or `files`.
+	pub what: &'static str ,
+	/// The action that did it.
+	pub action: Uuid ,
+}
+
+/// The same as [`News`], for a trigger.
+pub( crate ) struct Changed {
+	pub items: Vec<Change> ,
+	pub next: String ,
+	pub more: bool ,
+	pub is_anew: bool ,
+}
+
 impl Docs {
+	/// Says which docs changed after a position, at most so many. Those that were made after a
+	/// moment are new.
+	pub( crate ) fn changes_for(
+		&self ,
+		reach: &Arc<Reach> ,
+		collection: &Collection ,
+		after: &str ,
+		since: Timestamp ,
+		most: usize ,
+	) -> Result<Changed> {
+		let call = Call::by_host( Arc::clone( reach ) );
+		let instance = self.instance( reach )?;
+		instance.database.view( |tx| {
+			let brief = Some( most );
+			let found = self.changes_after( &call , &instance , tx , collection , after , brief )?;
+			let mut items = Vec::new();
+			for uuid in found.named {
+				let meta: Option<Meta> = tx.get( DOC_META , &doc_place( collection.id , uuid ) )?;
+				let Some( meta ) = meta else { continue };
+				items.push( Change {
+					uuid ,
+					revision: meta.revision ,
+					what: match &meta {
+						Meta { gone: Some( _ ) , .. } => "deleted" ,
+						Meta { created_at , .. } if *created_at > since => "made" ,
+						Meta { is_of_files: true , .. } => "files" ,
+						_ => "changed" ,
+					} ,
+					action: meta.numbered_by.unwrap_or( meta.action ) ,
+					id: meta.id ,
+				});
+			}
+			Ok( Changed { items , next: found.next , more: !found.is_all , is_anew: found.is_ahead } )
+		})
+	}
+
 	/// Says which docs changed after a position, as far as somebody can read them now, and what
 	/// they cannot read any more.
 	pub( crate ) fn news(
@@ -46,7 +102,8 @@ impl Docs {
 		}
 		let instance = self.instance( reach )?;
 		instance.database.view( |tx| {
-			let found = self.changes_after( &call , &instance , tx , collection , after , true )?;
+			let brief = Some( MOST );
+			let found = self.changes_after( &call , &instance , tx , collection , after , brief )?;
 			Ok( News {
 				items: found.items ,
 				lost: found.lost ,

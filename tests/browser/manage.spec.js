@@ -136,7 +136,7 @@ test( "logs, times and what the host uses" , async ( { owner } ) => {
 	await owner.goto( "/_host/usage" );
 	for ( const text of [ "left of the" , "Logs" , "Checks of new versions" , "docker/run.sh" ] ) await expect( body( owner ) ).toContainText( text );
 	await owner.locator( "#manage-nav a" , { hasText: "Jobs" } ).click();
-	await expect( owner.locator( "#manage-heading" ) ).toHaveText( "Jobs" );
+	await expect( owner.locator( "#manage-heading" ) ).toHaveText( "Jobs and schedules" );
 });
 
 test( "a private job shows its result" , async ( { owner } ) => {

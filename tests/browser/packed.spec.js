@@ -46,7 +46,7 @@ test( "a packed app is all that its host has" , async ( { host , browser } ) => 
 
 		await page.goto( "/_host/apps" );
 		await expect( page.locator( "#manage-heading" ) ).toHaveText( "Export and import" );
-		await expect( page.locator( "#manage-nav a:visible" ) ).toHaveText( [ "Export and import" , "Collections" , "People" , "Security" , "Logs" , "Jobs" , "Host" , "Activity" ] );
+		await expect( page.locator( "#manage-nav a:visible" ) ).toHaveText( [ "Export and import" , "Collections" , "People" , "Security" , "Logs" , "Jobs and schedules" , "Host" , "Activity" ] );
 		await expect( page.getByRole( "button" , { name: "Add an app" } ) ).toHaveCount( 0 );
 		await page.goto( "/_host/usage" );
 		await expect( page.getByText( "They share the kernel of this machine" ) ).toBeVisible();

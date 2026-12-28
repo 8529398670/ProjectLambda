@@ -58,6 +58,7 @@ Everything is one POST to `address` with `key`, `request_id` and `action_id` fro
 | `locks.renew`, `locks.release` | `collection`, `name`, `number` | |
 | `logs.write` | `level`, `message`, `fields` | |
 | `notices.send` | `to`, `title`, `text`, `link`, `urgency`, `doc`, `until`, `tag`, as in [pages](pages.md#notifications). There is no `plain` here | `senders` |
+| `schedules.save`, `schedules.list`, `schedules.pause`, `schedules.resume`, `schedules.delete` | As in [pages](pages.md#schedules). Only in a call that a person or their key began, and only for this lambda or one on its list | As in a page |
 
 **A change that clashes**: read the docs, send the changes with the `base_revision` that each had, and start over on the code `changed`, up to three times.
 

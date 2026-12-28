@@ -35,7 +35,7 @@ pub( crate ) use escrow::{ Moves , accounts_to_close , close as close_escrow , h
 pub( crate ) use fields::try_change;
 pub( crate ) use handing::{ Goes , Left , LeftIn };
 pub( crate ) use holder::{ FilesKeys , Holder };
-pub( crate ) use news::{ note_files , open_place };
+pub( crate ) use news::{ Change , note_files , open_place };
 pub( crate ) use past::moment_of;
 pub( crate ) use permits::release;
 pub( crate ) use read::read_limit;

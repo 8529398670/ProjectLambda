@@ -672,11 +672,12 @@ fn until( time: Timestamp ) -> Duration {
 }
 
 /// What a lambda reaches: the collections it lists, and those its caller reached. Where both
-/// have one, the wider access counts. The lambdas and secrets are only its own.
+/// have one, the wider access counts. If somebody chose collections, it is only those. The
+/// lambdas and secrets are only its own.
 fn reach_of( asked: &Asked<'_> , keyed: Option<Arc<Keyed>> , run: Run ) -> Reach {
 	let ( lambda , caller ) = ( asked.lambda , asked.reach );
 	let mut collections = caller.collections.clone();
-	for ( name , access ) in &lambda.collections {
+	for ( name , access ) in lambda.collections.iter().filter( |_| !caller.is_tight ) {
 		let found = collections.entry( name.clone() ).or_insert( *access );
 		*found = ( *found ).max( *access );
 	}
@@ -697,6 +698,8 @@ fn reach_of( asked: &Asked<'_> , keyed: Option<Arc<Keyed>> , run: Run ) -> Reach
 		ending: caller.ending.below() ,
 		visit: caller.visit.clone() ,
 		key: caller.key ,
+		alone: caller.alone ,
+		is_tight: caller.is_tight ,
 		opener: None ,
 	}
 }

@@ -25,6 +25,7 @@ mod releases;
 mod reseal;
 mod restoring;
 mod rights;
+mod schedules;
 mod sealed;
 mod shell;
 mod sign_in;
@@ -62,6 +63,7 @@ use crate::disk::Space;
 use crate::docs::{ self , Docs };
 use crate::encryption::{ HostKeys , Key , SignPublicKey , Uuid };
 use crate::export::Moving;
+use crate::hooks::{ Webhooks , for_tests };
 use crate::jobs::{ Jobs , Settings as JobsSettings };
 use crate::json::Json;
 use crate::keeping::Keeping;
@@ -83,6 +85,7 @@ use crate::releases::{ self as engine , Engine , Images , kept };
 use crate::retries::{ self , Retries };
 use crate::runner::{ FirecrackerRunner , ProcessRunner , Runner };
 use crate::sandboxes::Sandboxes;
+use crate::schedules::{ self as schedule_parts , Schedules };
 use crate::store::{
 	COPIES , COPY_BODY , DOC_BODY , DOC_CHANGES , DOC_IDS , DOC_INDEX , DOC_META , Database , FILES ,
 	FILES_OF_DOC , TO_DELETE , WriteTx ,
@@ -242,6 +245,8 @@ struct Host {
 	/// What the runner shows where lambdas reach the host.
 	pass: Pass ,
 	sandboxes: Arc<Sandboxes> ,
+	schedules: Arc<Schedules> ,
+	webhooks: Arc<Webhooks> ,
 	logs: Arc<Logs> ,
 	dispatcher: Arc<Dispatcher> ,
 	people: Arc<People> ,
@@ -489,6 +494,17 @@ impl Host {
 		});
 		notices.register( &mut registry );
 		let told_docs = Arc::clone( &docs );
+		let schedules = Schedules::new( schedule_parts::Parts {
+			people: Arc::clone( &people ) ,
+			apps: Arc::clone( &apps ) ,
+			docs: Arc::clone( &docs ) ,
+			jobs: Arc::clone( &jobs ) ,
+			sandboxes: Arc::clone( &sandboxes ) ,
+		});
+		schedules.register( &mut registry );
+		let private = settings.sandboxes.private_addresses.clone();
+		let webhooks = Webhooks::new( Arc::clone( &people ) , private , Box::new( for_tests() ) );
+		webhooks.register( &mut registry );
 		logs.register( Arc::clone( &people ) , &mut registry );
 		LockVerbs { people: Arc::clone( &people ) , last: settings.locks_last }
 			.register( &mut registry );
@@ -600,6 +616,8 @@ impl Host {
 			for_lambdas ,
 			pass ,
 			sandboxes ,
+			schedules ,
+			webhooks ,
 			logs ,
 			dispatcher ,
 			people ,

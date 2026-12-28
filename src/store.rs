@@ -179,6 +179,12 @@ pub const OPEN_LINK_KEYS: Bucket = Bucket( "open_link_keys" );
 /// Drop boxes, and what is in them, by the box and the entry.
 pub const BOXES: Bucket = Bucket( "boxes" );
 pub const BOX_ENTRIES: Bucket = Bucket( "box_entries" );
+/// Schedules and triggers, by the account and the ID.
+pub const SCHEDULES: Bucket = Bucket( "schedules" );
+/// Those that are not paused, by the time of the next run, the account and the ID.
+pub const SCHEDULES_DUE: Bucket = Bucket( "schedules_due" );
+/// What outgoing webhooks still have to send, by the time of the next try and an ID.
+pub const CALLBACKS: Bucket = Bucket( "callbacks" );
 
 // The buckets of the logs.
 pub const LINES: Bucket = Bucket( "lines" );
@@ -303,7 +309,7 @@ pub const HOST_BUCKETS: [ Bucket; 57 + cfg!( feature = "portal" ) as usize ] = [
 	PORTAL ,
 ];
 /// Every bucket of an instance's database. The values in `BODIES` are no records.
-pub const INSTANCE_BUCKETS: [ Bucket; 45 ] = [
+pub const INSTANCE_BUCKETS: [ Bucket; 48 ] = [
 	COLLECTIONS ,
 	DOC_META ,
 	DOC_BODY ,
@@ -349,6 +355,9 @@ pub const INSTANCE_BUCKETS: [ Bucket; 45 ] = [
 	OPEN_LINK_KEYS ,
 	BOXES ,
 	BOX_ENTRIES ,
+	SCHEDULES ,
+	SCHEDULES_DUE ,
+	CALLBACKS ,
 ];
 
 const LOG_BUCKETS: [ Bucket; 2 ] = [ LINES , LOG_SIZES ];
@@ -1174,8 +1183,10 @@ fn add_up( table: &impl ReadableTable<&'static [ u8 ] , &'static [ u8 ]> , prefi
 	Ok( sum )
 }
 
-/// The buckets that say which docs there are for whom.
-const FEEDS: [ Bucket; 6 ] = [ DOC_CHANGES , LIST_CHANGES , LISTS , LISTS_OF , LOST , OPEN_LINKS ];
+/// The buckets that say which docs there are for whom, and those that a schedule or a trigger can
+/// be due by.
+const FEEDS: [ Bucket; 8 ] =
+	[ BOX_ENTRIES , DOC_CHANGES , LIST_CHANGES , LISTS , LISTS_OF , LOST , OPEN_LINKS , SCHEDULES ];
 
 /// A transaction that can also write. Everything done in it happens, or nothing. The flag says
 /// whether open pages have to look.

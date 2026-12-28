@@ -11,7 +11,6 @@ use serde::{ Deserialize , Serialize };
 
 use super::escrow::{ self , Escrow };
 use super::fields::What;
-use super::news::MOST;
 use super::opened::{ ByKey , NewKey };
 use super::permits::{ Permits , hold };
 use super::read::{ STEP , describe , say_closed , size_of };
@@ -686,7 +685,7 @@ impl Docs {
 		let collection = collection( reach , &instance , input , Access::Read )?;
 		let given = input.optional_text( "after" )?.unwrap_or_default();
 		instance.database.view( |tx| {
-			let found = self.changes_after( call , &instance , tx , &collection , given , false )?;
+			let found = self.changes_after( call , &instance , tx , &collection , given , None )?;
 			let parts = [
 				( "items" , Json::List( found.items ) ) ,
 				( "lost" , Json::List( found.lost ) ) ,
@@ -700,8 +699,8 @@ impl Docs {
 		})
 	}
 
-	/// The same for a call and a collection that are known. With `is_brief` the docs are only
-	/// named.
+	/// The same for a call and a collection that are known. With a number for `brief` the docs are
+	/// only named, and at most that many.
 	pub( super ) fn changes_after(
 		&self ,
 		call: &Call ,
@@ -709,7 +708,7 @@ impl Docs {
 		tx: &Tx ,
 		collection: &Collection ,
 		given: &str ,
-		is_brief: bool ,
+		brief: Option<usize> ,
 	) -> Result<Found> {
 		let reach = call.reach()?;
 		let ( id , key ) = ( collection.id , &instance.keys.records );
@@ -731,7 +730,8 @@ impl Docs {
 			tx ,
 			instance ,
 			collection ,
-			is_brief ,
+			brief ,
+			named: Vec::new() ,
 			sight: Sight::new( tx , reach.account ) ,
 			clock: self.clock() ,
 			items: Vec::new() ,
@@ -773,14 +773,16 @@ impl Docs {
 		} else {
 			at.show( key , id , reach.account )
 		};
-		let Part { items , lost , permits , closed , .. } = part;
-		Ok( Found { items , lost , permits , closed , lists: heads , next , is_all , is_ahead } )
+		let Part { items , named , lost , permits , closed , .. } = part;
+		Ok( Found { items , named , lost , permits , closed , lists: heads , next , is_all , is_ahead } )
 	}
 }
 
 /// What changed after a position.
 pub( super ) struct Found {
 	pub items: Vec<Json> ,
+	/// The docs in `items`, if they are only named.
+	pub named: Vec<Uuid> ,
 	pub lost: Vec<Json> ,
 	pub lists: Vec<Json> ,
 	pub permits: Permits ,
@@ -799,7 +801,8 @@ struct Part<'a> {
 	tx: &'a Tx ,
 	instance: &'a Instance ,
 	collection: &'a Collection ,
-	is_brief: bool ,
+	brief: Option<usize> ,
+	named: Vec<Uuid> ,
 	sight: Sight<'a> ,
 	clock: Clock ,
 	items: Vec<Json> ,
@@ -866,8 +869,8 @@ impl Part<'_> {
 			return Ok( false );
 		}
 		let hides = self.call.reach()?.visit.is_some();
-		if self.is_brief {
-			if self.items.len() >= MOST {
+		if let Some( most ) = self.brief {
+			if self.items.len() >= most {
 				return Ok( false );
 			}
 			let whose = [
@@ -882,6 +885,7 @@ impl Part<'_> {
 				( "files" , meta.is_of_files.into() ) ,
 			];
 			let whose = whose.into_iter().filter( |_| !hides );
+			self.named.push( doc );
 			self.items.push( Json::object( parts.into_iter().chain( whose ) ) );
 			return Ok( true );
 		}

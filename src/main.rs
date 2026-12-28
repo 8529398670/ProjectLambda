@@ -30,6 +30,7 @@ use projectlambda::docs::{ self , Docs };
 use projectlambda::encryption::HostKeys;
 use projectlambda::export::{ Moving , Wanted };
 use projectlambda::far::{ self , Far };
+use projectlambda::hooks::{ self , Webhooks };
 use projectlambda::jobs::{ self , Jobs };
 use projectlambda::json::Json;
 use projectlambda::keeping::Keeping;
@@ -50,6 +51,7 @@ use projectlambda::restore::{ self , Order , Part };
 use projectlambda::retries::{ self , Retries };
 use projectlambda::runner::{ FirecrackerRunner , ProcessRunner , Runner };
 use projectlambda::sandboxes::Sandboxes;
+use projectlambda::schedules::{ self , Schedules };
 use projectlambda::store::Database;
 use projectlambda::update::{ Door , Update };
 use projectlambda::web::{
@@ -973,6 +975,20 @@ fn serve( alone: Option<u16> , closed: Option<String> ) -> Result<()> {
 		carry: Box::new( notices::carry::Curl::new( settings.data_dir.join( "pushes" ) )? ) ,
 	});
 	notices.register( &mut registry );
+	let schedules = Schedules::new( schedules::Parts {
+		people: Arc::clone( &people ) ,
+		apps: Arc::clone( &apps ) ,
+		docs: Arc::clone( &docs ) ,
+		jobs: Arc::clone( &jobs ) ,
+		sandboxes: Arc::clone( &sandboxes ) ,
+	});
+	schedules.register( &mut registry );
+	let webhooks = Webhooks::new(
+		Arc::clone( &people ) ,
+		settings.sandboxes.private_addresses.clone() ,
+		Box::new( hooks::Curl::default() ) ,
+	);
+	webhooks.register( &mut registry );
 	let host = Host {
 		people: Arc::clone( &people ) ,
 		apps: Arc::clone( &apps ) ,
@@ -1251,10 +1267,12 @@ fn serve( alone: Option<u16> , closed: Option<String> ) -> Result<()> {
 			// Two hosts at once would both tell the same.
 			let door = Arc::clone( &door );
 			telling = Some( {
-				let ( here , there ) = ( Arc::clone( &door ) , Arc::clone( &door ) );
+				let [ here , there , at_times , sending ] = [ (); 4 ].map( |()| Arc::clone( &door ) );
 				(
 					notices.start( move || !here.is_closed() )? ,
 					told.start( move || !there.is_closed() )? ,
+					schedules.start( move || !at_times.is_closed() )? ,
+					webhooks.start( move || !sending.is_closed() )? ,
 				)
 			});
 			let look = move || {

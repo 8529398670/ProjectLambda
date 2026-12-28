@@ -1064,6 +1064,11 @@ told:
   place_ended: "The time of {name} in {instance} is over since {day}."
   place_ends: "The time of {name} in {instance} ends on {day}."
   reset: "{name} switched your codes for signing in off. You can set them up again in My account."
+  schedule_closed: "{name} is paused, because you cannot open its app or its lambda is gone."
+  schedule_failed: "{name} did not work."
+  schedule_failing: "{name} failed three times in a row. It goes on trying."
+  schedule_flood: "{name} is paused, because more changed than it can follow."
+  schedule_paused: "{name} is paused, because it failed ten times in a row."
   shared: "{name} shared something with you."
   storage_nearly_full: "The storage of {name} in {instance} is nearly full."
   test: This is a test. Notifications arrive here.
@@ -1387,7 +1392,8 @@ logs:
   advice_code: Its own code takes most of the time.
 
 jobs:
-  heading: Jobs
+  heading: Jobs and schedules
+  all: Jobs
   body: What lambdas do for you, also while no page is open.
   link: Show my jobs
   empty: No jobs yet.
@@ -1399,6 +1405,85 @@ jobs:
   log_button: Log
   result_button: Result
   cancel_button: Cancel
+
+schedules:
+  heading: Schedules
+  body: Lambdas that run for you by themselves, at a time or when something changes. They cannot open what only your devices can read.
+  of_instance: Those of everybody here. You can stop them, but not see what they are given.
+  link: Show schedules
+  none: There are none.
+  add: Add a schedule
+  change: Change
+  delete: Delete
+  run: Run now
+  started: It is started.
+  pause: Pause
+  resume: Go on
+  next: Next {time}
+  ran: Last run {time}
+  skipped: Left out {time}, because the run before went on
+  no_app: An app that is gone
+  no_lambdas: None of your apps has a lambda that can run by itself.
+  paused_by_hand: Paused
+  paused_failed: Paused, because it failed ten times in a row
+  paused_flood: Paused, because more changed than it can follow
+  paused_closed: Paused, because the app is closed to you or the lambda is gone
+  name: Name
+  app: App
+  lambda: What runs
+  when: When
+  kind_hour: Every hour
+  kind_day: Every day
+  kind_week: Every week
+  kind_month: Every month
+  kind_cron: Other times
+  kind_once: Once
+  kind_changes: When something changes
+  when_hour: Every hour at minute {minute}
+  when_day: Every day at {time}
+  when_week: Every {weekday} at {time}
+  when_month: On day {day} of every month at {time}
+  when_changes: When something changes in {collection}
+  minute: Minute
+  weekday: Day
+  day: Day of the month
+  day_help: A month that does not have the day is left out.
+  time: Time
+  cron: Cron
+  cron_help: Minute, hour, day, month and day of the week.
+  once: At
+  collection: Collection
+  collection_help: It runs a few seconds after a change, once for each doc.
+  times: "Next: {times}"
+  never: That time never comes.
+  can: What it can open
+  can_help: Only docs that the host can read.
+  can_no: Nothing
+  can_read: Read
+  can_change: Read and change
+  more: More
+  input: Input
+  input_help: What the lambda is given each time, as JSON.
+  bad_input: The input is not JSON.
+
+webhooks:
+  heading: Webhooks
+  body: Addresses of other services that can hear when a job has ended. An app chooses one by its name.
+  none: There are none.
+  add: Add a webhook
+  change: Change
+  remove: Remove
+  test: Test
+  arrived: The test arrived.
+  sent: Last sent {time}
+  failed: "{time}: {reason}"
+  name: Name
+  name_help: Only a-z, 0-9, - and _.
+  address: Address
+  address_help: It has to start with https://.
+  new_secret: Make a new secret
+  secret: Secret
+  secret_help: It is shown only now. The other service checks with it that a message is from here, as Standard Webhooks says.
 
 usage:
   heading: Host

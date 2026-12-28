@@ -365,6 +365,8 @@ impl ApiKeys {
 			ending: Ending::default() ,
 			visit: None ,
 			key: Some( id ) ,
+			alone: None ,
+			is_tight: record.opens.collections.is_some() ,
 			opener: None ,
 		})
 	}

@@ -219,12 +219,17 @@ struct Used {
 	until: Instant ,
 }
 
+/// How many are made ready for schedules of one lambda that come at once.
+const MOST_EXPECTED: usize = 4;
+
 /// What the host knows of one lambda.
 struct Known {
 	what: Arc<What> ,
 	habit: Habit ,
 	/// When the last one started that could have used one that is ready.
 	latest: Option<Timestamp> ,
+	/// How many calls of schedules are about to come.
+	soon: usize ,
 	/// How long the last start took.
 	start: Duration ,
 	/// Until then none is made ready, because one ended by itself or did not start.
@@ -627,6 +632,23 @@ impl Sandboxes {
 		let state = self.lock();
 		let reserve: u64 = state.reserve.iter().map( |( _ , bytes )| bytes ).sum();
 		( state.memory + reserve , self.settings.memory , state.used.len() + state.ready.len() )
+	}
+
+	/// Learns how many calls of each lambda are about to come, so that one is ready for them.
+	pub( crate ) fn expect( &self , soon: &HashMap<Uuid , usize> ) {
+		let is_new = {
+			let mut state = self.lock();
+			let mut is_new = false;
+			for ( id , known ) in &mut state.known {
+				let count = soon.get( id ).map_or( 0 , |count| ( *count ).min( MOST_EXPECTED ) );
+				is_new |= count > known.soon;
+				known.soon = count;
+			}
+			is_new
+		};
+		if is_new {
+			self.wake();
+		}
 	}
 
 	/// Ends every call at once and takes no more.

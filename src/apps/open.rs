@@ -316,6 +316,8 @@ impl Apps {
 			ending: Ending::default() ,
 			visit: None ,
 			key: None ,
+			alone: None ,
+			is_tight: false ,
 			opener: None ,
 		};
 		let account = member.id;

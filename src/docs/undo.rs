@@ -24,6 +24,7 @@ use crate::json::{ Json , Object };
 use crate::lists::Sight;
 use crate::lists::text::Can;
 use crate::people::Instance;
+use crate::schedules::{ self , Changed };
 use crate::store::{ DOC_META , Tx };
 use crate::wire::{ Access , Call , Failure , Input , Kind , Reach };
 
@@ -68,6 +69,17 @@ impl Group {
 			_ => None ,
 		};
 		self.changes.iter().filter_map( read ).collect()
+	}
+
+	/// All changes of a schedule.
+	fn schedules( &self ) -> Vec<&Changed> {
+		let mut found = Vec::new();
+		for ( _ , kept ) in &self.changes {
+			if let Kept::Schedule( change ) = kept {
+				found.push( &**change );
+			}
+		}
+		found
 	}
 
 	pub fn is_sealed( &self ) -> bool {
@@ -213,7 +225,7 @@ impl Done {
 			match one.part.subject {
 				Subject::Call( _ ) => has_calls = true ,
 				Subject::Doc( doc ) => drop( done.by_calls.insert( doc ) ) ,
-				Subject::File( _ ) => {}
+				Subject::File( _ ) | Subject::Schedule( _ ) => {}
 			}
 		}
 		if !has_calls {
@@ -426,7 +438,8 @@ impl Docs {
 		let oldest = all.last().map( |last| last.changes[ 0 ].0.number );
 		for group in all {
 			let number = group.changes[ 0 ].0.number;
-			if group.call().is_some() {
+			// Those of the host come with the rest that the shell leaves to it.
+			if group.call().is_some() || matches!( group.subject , Subject::Schedule( _ ) ) {
 				continue;
 			}
 			if before.is_some_and( |before| number >= before ) {
@@ -513,6 +526,11 @@ impl Docs {
 			let target = find( writer.tx )?;
 			let groups = groups( writer.tx , undoes.standing )?;
 			let ( mut done , mut results ) = ( Done::after_calls( writer.tx , &target )? , Vec::new() );
+			for group in &groups {
+				if matches!( group.subject , Subject::Schedule( _ ) ) {
+					writer.take_group( reach , undoes.standing , group , &mut done )?;
+				}
+			}
 			for entry in entries {
 				let subject = match &entry {
 					Entry::Sealed( put ) => put.doc() ,
@@ -570,6 +588,9 @@ fn describe_action(
 			if !meta.map( |meta| knows( &sight , &meta ) ).transpose()?.unwrap_or( false ) {
 				continue;
 			}
+		}
+		if let Some( changed ) = group.schedules().first() {
+			names.push( changed.name().into() );
 		}
 		if let ( Subject::Doc( _ ) , Some( ( _ , Kept::Open( note ) ) ) ) =
 			( group.subject , group.changes.first() )
@@ -664,13 +685,34 @@ impl Writer<'_> {
 		group: &Group ,
 		done: &mut Done ,
 	) -> Result<()> {
+		if let Subject::Schedule( id ) = group.subject {
+			self.take_schedule( id , group , done )?;
+			return self.mark( standing , group );
+		}
 		let collection = collection_of( reach , self.instance , group.collection )?;
 		match group.subject {
 			Subject::Doc( doc ) => self.take_doc( &collection , doc , group , false , done )? ,
 			Subject::File( file ) => self.take_file( &collection , file , group , done )? ,
-			Subject::Call( _ ) => return Err( Failure::cannot_undo().into() ) ,
+			Subject::Call( _ ) | Subject::Schedule( _ ) => {
+				return Err( Failure::cannot_undo().into() );
+			}
 		}
 		self.mark( standing , group )
+	}
+
+	/// Puts a schedule back as it was.
+	fn take_schedule( &mut self , id: Uuid , group: &Group , done: &mut Done ) -> Result<()> {
+		let recorder = self.recorder.as_mut().context( "an undo has no action" )?;
+		let who = ( self.account , self.now );
+		if let Some( name ) = schedules::take_back( self.tx , recorder , who , id , &group.schedules() )?
+		{
+			done.clashes.push( Json::object( [
+				( "collection" , "".into() ) ,
+				( "id" , id.into() ) ,
+				( "name" , name.into() ) ,
+			]));
+		}
+		Ok( () )
 	}
 
 	/// The same for the changes of many actions. Those stay as they are, because this is one
@@ -684,7 +726,7 @@ impl Writer<'_> {
 		match group.subject {
 			Subject::Doc( doc ) => self.take_doc( collection , doc , group , true , done ) ,
 			Subject::File( file ) => self.take_file( collection , file , group , done ) ,
-			Subject::Call( _ ) => Ok( () ) ,
+			Subject::Call( _ ) | Subject::Schedule( _ ) => Ok( () ) ,
 		}
 	}
 

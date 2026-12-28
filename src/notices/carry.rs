@@ -271,7 +271,7 @@ fn run( settings: &str ) -> Result<( u16 , String )> {
 }
 
 /// A text for curl's own settings.
-fn quoted( text: &str ) -> String {
+pub( crate ) fn quoted( text: &str ) -> String {
 	let mut out = String::from( "\"" );
 	for sign in text.chars() {
 		match sign {

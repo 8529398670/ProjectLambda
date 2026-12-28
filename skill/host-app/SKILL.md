@@ -41,6 +41,7 @@ The host's repo is two folders above this one. Find it with `cd -P "$( dirname <
 | Do many changes together | `host.docs.batch`, which does all of them or none |
 | Keep a picture, a recording or a document | A file attached to a doc, with `host.files` |
 | Reach another site, use a secret, or run a program such as ffmpeg | A lambda. A page can only load pictures, media, fonts and styles, and send requests, from sites in its `allowed_hosts` |
+| Do something at a time, or when a doc changes, while nobody is there | `host.schedules` runs a lambda. See [pages.md](references/pages.md#schedules) |
 | Do something that takes more than a few seconds | A job: `host.start`, then `host.follow`. The page can be closed meanwhile |
 | Show an answer bit by bit | `host.stream` |
 | Take back what someone did | Nothing. Every change of a doc or a file can be undone by itself. See [Undo](references/pages.md#undo) for changes that belong together |
@@ -59,7 +60,7 @@ The host's repo is two folders above this one. Find it with `cd -P "$( dirname <
 
 **A script or a program on another machine** that uses the docs or calls a lambda needs an API key and the library or command in [scripts.md](references/scripts.md).
 
-**Not there yet**: schedules, webhooks, public sites, WebAssembly, and `localStorage`. The host refuses the keys for them. Tell the user when an app would need one, and build what works without it.
+**Not there yet**: webhooks that come in, public sites, WebAssembly, and `localStorage`. The host refuses the keys for them. Tell the user when an app would need one, and build what works without it.
 
 ## Rules that `host check` cannot find
 

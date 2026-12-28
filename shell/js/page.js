@@ -16,6 +16,7 @@ const Page = {
 		"page.share" , "page.groups",
 		"channels.open" , "channels.close" , "channels.send" , "page.waiting",
 		"notices.send",
+		"schedules.save" , "schedules.list" , "schedules.run" , "schedules.pause" , "schedules.resume" , "schedules.delete",
 		"page.undo" , "page.redo" , "page.history" , "page.step" , "page.listen",
 	]),
 

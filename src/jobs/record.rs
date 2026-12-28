@@ -13,6 +13,7 @@ use crate::encryption::Uuid;
 use crate::json::Json;
 use crate::keys::Ending;
 use crate::lambdas::Keyed;
+use crate::schedules::Alone;
 use crate::store::{ Database , JOB_DATA , JOBS , Tx , WriteTx };
 use crate::wire::{ Access , Failure , Reach };
 
@@ -97,6 +98,24 @@ pub struct Record {
 	/// The API key that it was started with.
 	#[ serde( default , skip_serializing_if = "Option::is_none" ) ]
 	pub key: Option<Uuid> ,
+	/// The schedule or trigger that started it. Its ID is the key too.
+	#[ serde( default , skip_serializing_if = "Option::is_none" ) ]
+	pub alone: Option<Alone> ,
+	/// Whether its lambda reaches no more than what started it.
+	#[ serde( default , skip_serializing_if = "std::ops::Not::not" ) ]
+	pub is_tight: bool ,
+	/// Who hears that it ended.
+	#[ serde( default , skip_serializing_if = "Option::is_none" ) ]
+	pub callback: Option<Callback> ,
+}
+
+/// What is called once a job has ended.
+#[ derive( Clone , Debug , PartialEq , Eq , Serialize , Deserialize ) ]
+pub enum Callback {
+	/// A lambda, by the name that whoever started the job lists it by.
+	Lambda( String ) ,
+	/// An outgoing webhook of the instance, by its name.
+	Webhook( String ) ,
 }
 
 impl Record {
@@ -124,6 +143,8 @@ impl Record {
 			ending: Ending::default() ,
 			visit: None ,
 			key: self.key ,
+			alone: self.alone ,
+			is_tight: self.is_tight ,
 			opener: None ,
 		}
 	}

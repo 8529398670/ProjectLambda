@@ -268,6 +268,9 @@ fn every_verb_with_the_ids_of_someone_else() {
 		"id": "mine" , "uuid": doc , "collection": "cards" , "revision": 2 , "deleted": true , "key": "AAAA" ,
 		"key_number": 1 , "body": "AAAA" , "signature": "AAAA" ,
 	});
+	let mine = json!( { "name": "Owner words" , "lambda": "lambdas/echo" , "cron": "0 8 * * *" } );
+	let schedule = owner.page( &host , "schedules.save" , &mine );
+	let schedule = schedule[ "result" ][ "id" ].as_str().unwrap_or_else( || panic!( "{schedule}" ) );
 	let calls = json!( { "lambda": "lambdas/docs" , "input": { "requests": [
 		{ "verb": "docs.list" , "input": cards } ,
 		{ "verb": "docs.query" , "input": { "collection": "cards" , "search": { "text": "owner" , "fields": [ "title" ] } } } ,
@@ -347,6 +350,15 @@ fn every_verb_with_the_ids_of_someone_else() {
 		( "lambdas.start" , calls ) ,
 		( "lambdas.describe" , json!( {} ) ) ,
 		( "lambdas.jobs" , json!( {} ) ) ,
+		(
+			"schedules.save" ,
+			json!( { "name": "Mine" , "lambda": "lambdas/echo" , "cron": "0 8 * * *" } ) ,
+		) ,
+		( "schedules.list" , json!( {} ) ) ,
+		( "schedules.run" , json!( { "id": schedule } ) ) ,
+		( "schedules.pause" , json!( { "id": schedule } ) ) ,
+		( "schedules.resume" , json!( { "id": schedule } ) ) ,
+		( "schedules.delete" , json!( { "id": schedule } ) ) ,
 		( "logs.write" , json!( { "message": "owner" } ) ) ,
 		( "people.me" , json!( {} ) ) ,
 		( "host.describe" , json!( {} ) ) ,

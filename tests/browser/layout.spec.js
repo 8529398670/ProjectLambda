@@ -185,6 +185,21 @@ for ( const [ name , { touch , ...viewport } ] of Object.entries( SIZES ) ) {
 			await body.getByRole( "button" , { name: "Result" } ).first().click();
 			await body.locator( "pre" ).waitFor();
 			await check( "job-result" );
+			await open( "/_host/jobs" );
+			await body.getByRole( "button" , { name: "Add a schedule" } ).click();
+			await body.locator( "host-field select" ).first().waitFor();
+			await body.locator( "details" ).evaluateAll( ( all ) => all.forEach( ( one ) => { one.open = true; } ) );
+			await check( "schedule" );
+			await owner.evaluate( ( name ) => {
+				const at = new Date().toISOString();
+				const one = ( more ) => ( { id: "1" , name , label: null , lambda: `repo/lambdas/${name}` , cron: "0 8 * * 1-5" , zone: "America/Argentina/Buenos_Aires" , app: name , account: "a" , next_at: at , ran_at: at , skipped_at: at , paused: null , by_person: true , ...more } );
+				const accounts = [ { id: "a" , name , is_over: false , instance: { id: "x" , name } } ];
+				const row = ( more ) => Schedules.row( one( more ) , accounts );
+				return Manage.enter( () => [ name , Build.card( "" , Build.rows( [ row() , row( { paused: "failed" } ) , row( { cron: undefined , changes: name , paused: "flood" } ) ] , "" ) ) ] );
+			} , LONG );
+			await check( "schedules" );
+			await owner.evaluate( ( name ) => Manage.enter( () => [ name , Build.card( "" , Build.rows( [ Webhooks.row( { name , address: `https://example.com/${name}` , at: new Date().toISOString() , wrong: name } , { id: "x" } ) ] , "" ) ) , Webhooks.secret( `whsec_${name}` ) ] ) , LONG );
+			await check( "webhooks" );
 			await open( "/_host/security" );
 			await body.getByRole( "radio" , { name: /^Convenient/ } ).first().check();
 			await body.getByText( "Details" , { exact: true } ).first().click();
@@ -359,6 +374,7 @@ for ( const [ name , { touch , ...viewport } ] of Object.entries( SIZES ) ) {
 					"app_rights.list": { items: [ { id: "a" , name , is_limited: true , people: [ "d" ] , groups: [ "g" ] , off: [] } , { id: "b" , name , is_limited: false , people: [] , groups: [] , off: [ "c" ] } ] , groups: [ { id: "g" , name } ] },
 					"instances.limits": { limits , usual },
 					"accounts.list": { items: [ own ] },
+					"webhooks.list": { items: [ { name: "there" , address: `https://example.com/${name}` , at , wrong: null } ] },
 				};
 				Attention.asked = Infinity;
 				const { send } = Transport;

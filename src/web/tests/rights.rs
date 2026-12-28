@@ -78,6 +78,14 @@ const RIGHTS: &[ ( Who , &[ &str ] ) ] = &[
 			"jobs.log" ,
 			"jobs.result" ,
 			"look.save" ,
+			"my_schedules.choices" ,
+			"my_schedules.delete" ,
+			"my_schedules.list" ,
+			"my_schedules.pause" ,
+			"my_schedules.resume" ,
+			"my_schedules.run" ,
+			"my_schedules.save" ,
+			"my_schedules.times" ,
 			"notices.choices" ,
 			"notices.choose" ,
 			"notices.count" ,
@@ -138,7 +146,16 @@ const RIGHTS: &[ ( Who , &[ &str ] ) ] = &[
 	) ,
 	(
 		Who::InstanceAdmin ,
-		&[ "exports.code" , "instances.set_limits" , "members.set_limits" , "service_accounts.make" ] ,
+		&[
+			"exports.code" ,
+			"instances.set_limits" ,
+			"members.set_limits" ,
+			"service_accounts.make" ,
+			"webhooks.list" ,
+			"webhooks.remove" ,
+			"webhooks.save" ,
+			"webhooks.test" ,
+		] ,
 	) ,
 	( Who::Owner , &[ "accounts.make" , "owner.publish" , "restores.make" , "restores.read" ] ) ,
 	(
@@ -198,6 +215,12 @@ const RIGHTS: &[ ( Who , &[ &str ] ) ] = &[
 			"run.save" ,
 			"run.send" ,
 			"secrets.get" ,
+			"schedules.delete" ,
+			"schedules.list" ,
+			"schedules.pause" ,
+			"schedules.resume" ,
+			"schedules.run" ,
+			"schedules.save" ,
 		] ,
 	) ,
 	(
@@ -387,6 +410,13 @@ fn input_about_people( host: &Host , instance: Uuid , owner: &Someone , verb: &s
 		"role": "viewer" , "limits": {} , "days": 3 , "name": "Robot" , "ends": "2999-01-01" , "trash": true ,
 		"id": Uuid::random().to_string() ,
 	});
+	if verb.starts_with( "webhooks." ) {
+		( input[ "name" ] , input[ "address" ] ) = ( "there".into() , "https://127.0.0.1/".into() );
+	}
+	if verb == "webhooks.test" {
+		let saved = owner.shell( host , "webhooks.save" , &input );
+		assert_eq!( code( &saved ) , "" , "{saved}" );
+	}
 	if verb == "exports.code" {
 		input[ "app" ] = "test".into();
 	}

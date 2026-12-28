@@ -13,6 +13,7 @@ use crate::docs::release;
 use crate::encryption::Uuid;
 use crate::lists::Under;
 use crate::lists::text::Can;
+use crate::schedules::Changed;
 use crate::store::{
 	ACTION_NOTES , ACTION_NUMBERS , ACTION_PARTS , ACTION_STACKS , ACTIONS , ACTIONS_BY ,
 	ACTIONS_OF_DOC , Bucket , Tx , WriteTx ,
@@ -118,6 +119,13 @@ pub struct Action {
 	pub is_passed: bool ,
 	/// The moment that it went back to, if it did that.
 	pub back_to: Option<Timestamp> ,
+	/// How many triggers in a row led to it.
+	#[ serde( default , skip_serializing_if = "is_none" ) ]
+	pub depth: u32 ,
+}
+
+fn is_none( depth: &u32 ) -> bool {
+	*depth == 0
 }
 
 /// What a part is about.
@@ -127,12 +135,14 @@ pub enum Subject {
 	File( Uuid ) ,
 	/// What a lambda did elsewhere.
 	Call( Uuid ) ,
+	/// A schedule or a trigger.
+	Schedule( Uuid ) ,
 }
 
 impl Subject {
 	pub fn id( self ) -> Uuid {
 		match self {
-			Self::Doc( id ) | Self::File( id ) | Self::Call( id ) => id ,
+			Self::Doc( id ) | Self::File( id ) | Self::Call( id ) | Self::Schedule( id ) => id ,
 		}
 	}
 }
@@ -180,9 +190,17 @@ pub struct Before {
 impl Part {
 	/// What a lambda did in one call.
 	pub fn of_call( id: Uuid , action: Uuid , at: Timestamp ) -> Self {
+		Self::nowhere( Subject::Call( id ) , action , at )
+	}
+
+	pub fn of_schedule( id: Uuid , action: Uuid , at: Timestamp ) -> Self {
+		Self::nowhere( Subject::Schedule( id ) , action , at )
+	}
+
+	fn nowhere( subject: Subject , action: Uuid , at: Timestamp ) -> Self {
 		Self {
 			collection: NOWHERE ,
-			subject: Subject::Call( id ) ,
+			subject ,
 			revision: 0 ,
 			action ,
 			at ,
@@ -247,6 +265,7 @@ pub enum Kept {
 	Sealed( SealedNote ) ,
 	File( FileChange ) ,
 	Call( LambdaCall ) ,
+	Schedule( Box<Changed> ) ,
 }
 
 /// The note about an end-to-end doc. Only those who can open the doc can open it.
@@ -559,6 +578,8 @@ pub struct Origin {
 	pub is_closed: bool ,
 	/// The moment that the changes go back to, if they do.
 	pub back_to: Option<Timestamp> ,
+	/// How many triggers in a row led to it.
+	pub depth: u32 ,
 }
 
 /// Adds the changes of one call to their action.
@@ -663,6 +684,7 @@ impl Recorder {
 			is_outside: false ,
 			is_passed: false ,
 			back_to: origin.back_to ,
+			depth: origin.depth ,
 		};
 		tx.put( ACTIONS_BY , &by_place( &action ) , &id )?;
 		Ok( action )

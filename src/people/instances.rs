@@ -19,6 +19,7 @@ use crate::config::reader::{ Reader , Section };
 use crate::config::units::{ DAY , GB , HOUR , MB };
 use crate::disk::{ write_new , write_over };
 use crate::encryption::{ HostKeys , InstanceKeys , Uuid };
+use crate::hooks::{ self , Webhook };
 use crate::json::Json;
 use crate::locks::Locks;
 use crate::owner;
@@ -41,6 +42,7 @@ pub struct Instance {
 	pub locks: Locks ,
 	pub secrets: Secrets ,
 	limits: RwLock<OwnLimits> ,
+	webhooks: RwLock<Arc<BTreeMap<String , Webhook>>> ,
 	/// What the owner's pick means for those who are in it.
 	follows: RwLock<Arc<Follows>> ,
 	offline: WhileAway ,
@@ -100,6 +102,15 @@ impl Instance {
 		*self.limits.write().unwrap_or_else( PoisonError::into_inner ) = limits;
 	}
 
+	/// Its outgoing webhooks, by the name.
+	pub( crate ) fn webhooks( &self ) -> Arc<BTreeMap<String , Webhook>> {
+		Arc::clone( &self.webhooks.read().unwrap_or_else( PoisonError::into_inner ) )
+	}
+
+	pub( crate ) fn set_webhooks( &self , webhooks: BTreeMap<String , Webhook> ) {
+		*self.webhooks.write().unwrap_or_else( PoisonError::into_inner ) = Arc::new( webhooks );
+	}
+
 	pub( crate ) fn follows( &self ) -> Arc<Follows> {
 		Arc::clone( &self.follows.read().unwrap_or_else( PoisonError::into_inner ) )
 	}
@@ -134,6 +145,7 @@ impl Instance {
 			locks: Locks::default() ,
 			secrets: Secrets::default() ,
 			limits: RwLock::default() ,
+			webhooks: RwLock::default() ,
 			follows: RwLock::default() ,
 			offline: WhileAway::default() ,
 			is_test: false ,
@@ -319,12 +331,14 @@ impl People {
 
 	fn open_instance( &self , id: Uuid ) -> Result<Instance> {
 		let path = self.instance_file( id );
-		let ( ( name , short_name ) , mut secrets , ( limits , offline ) ) = fs::read_to_string( &path )
-			.map_err( anyhow::Error::from )
-			.and_then( |text| {
-				Ok( ( read_names( &text )? , Secrets::read( &text )? , read_settings( &text )? ) )
-			})
-			.with_context( || path.display().to_string() )?;
+		let ( ( name , short_name ) , mut secrets , ( limits , offline ) , webhooks ) =
+			fs::read_to_string( &path )
+				.map_err( anyhow::Error::from )
+				.and_then( |text| {
+					let ( names , secrets ) = ( read_names( &text )? , Secrets::read( &text )? );
+					Ok( ( names , secrets , read_settings( &text )? , hooks::read( &text )? ) )
+				})
+				.with_context( || path.display().to_string() )?;
 		// With one app and one instance, the owner has one file.
 		if let Some( pack ) = &self.settings.pack {
 			let path = pack.config_file();
@@ -347,6 +361,7 @@ impl People {
 			locks ,
 			secrets ,
 			limits: RwLock::new( limits ) ,
+			webhooks: RwLock::new( Arc::new( webhooks ) ) ,
 			follows: RwLock::default() ,
 			offline ,
 			is_test: false ,

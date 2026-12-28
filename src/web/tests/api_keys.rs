@@ -49,7 +49,7 @@ pub( super ) struct Shell {
 }
 
 impl Shell {
-	fn open() -> Self {
+	pub fn open() -> Self {
 		Self::open_with( repo() )
 	}
 
@@ -113,7 +113,7 @@ impl Shell {
 		send( &self.host , "POST" , "/_host/api" , &headers , request.to_string().as_bytes() )
 	}
 
-	fn code( &self , key: &str , verb: &str , input: &Value ) -> String {
+	pub fn code( &self , key: &str , verb: &str , input: &Value ) -> String {
 		self.script( key , &json!( { "verb": verb , "input": input } ) ).code()
 	}
 

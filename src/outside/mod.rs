@@ -22,6 +22,7 @@ use tokio::sync::Semaphore;
 use tokio::task::spawn_blocking;
 use tokio::time::timeout;
 
+pub( crate ) use self::addresses::is_public;
 pub use self::exits::{ Exit , Exits , Tell , Whose };
 pub use self::hosts::Hosts;
 pub use self::meter::Meter;

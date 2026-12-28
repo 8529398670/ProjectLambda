@@ -529,12 +529,15 @@ fn lambdas_are_tools_and_long_ones_go_on() {
 	let other = for_app( &shell , "two" , json!( {} ) );
 	assert!( !other.names().contains( &"job_status".to_owned() ) );
 
-	// A lambda has no more than its own list, and that is what is ticked for it.
+	// A lambda reaches no collection that was not ticked, whatever it lists.
 	let request =
 		json!( { "verb": "docs.create" , "input": { "collection": "a" , "data": { "x": 1 } } } );
 	assert_eq!( claude.tools()[ 0 ][ "inputSchema" ][ "required" ] , json!( [ "input" ] ) );
 	assert!( claude.bad( "docs" , json!( { "requests": [] } ) ).contains( "bad_input" ) );
-	let through = claude.good( "docs" , json!( { "input": { "requests": [ request ] } } ) );
+	let shut = claude.good( "docs" , json!( { "input": { "requests": [ request ] } } ) );
+	assert_eq!( shut[ "answers" ][ 0 ][ "error" ][ "code" ] , "not_listed" );
+	let ticked = for_app( &shell , "one" , json!( { "collections": { "a": true } } ) );
+	let through = ticked.good( "docs" , json!( { "input": { "requests": [ request ] } } ) );
 	assert_eq!( through[ "answers" ][ 0 ][ "error" ] , Value::Null );
 }
 

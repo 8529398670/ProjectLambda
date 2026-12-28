@@ -11,6 +11,7 @@ import { tell } from "./bell.js";
 import { look , lookAsOther , lookAtPeople , newestSteps , stateOf } from "./look.js";
 import { makeSafer , PIN } from "./safer.js";
 import { grant , makeKeys } from "./scripts.js";
+import { lookAtSchedules , plan } from "./schedules.js";
 
 const [ tree , name ] = process.argv.slice( 2 );
 if ( !tree || !name ) throw new Error( "give the folder of a version, and a name" );
@@ -206,6 +207,8 @@ try {
 	const request = ( verb , input ) => ( { verb , input: { collection: "cards" , ...input } } );
 	const alone = await client.answer( page , { verb: "lambdas.call" , input: { lambda: "lambdas/docs" , input: { requests: [ request( "docs.set" , { id: "sealed-one" , fields: { alone: true } } ) , request( "docs.create" , { id: "sealed-alone" , data: { title: "made alone" } } ) ] } } } );
 	if ( !alone.result || alone.result.answers.some( ( { error } ) => error ) ) throw new Error( `a lambda did not work alone: ${JSON.stringify( alone )}` );
+	// They are steps too, so they come before the newest ones.
+	await plan( client , page , page.instance.id );
 	for ( const mode of [ "sealed" , "readable" ] ) {
 		await change( page , "docs.set" , { id: `${mode}-two` , fields: { title: `${mode} newest` , n: 7 } } , `The ${mode} one` );
 		await change( page , "docs.delete" , { id: `${mode}-two` } );
@@ -217,9 +220,10 @@ try {
 	// The service account is one of the people too.
 	people.seen = await lookAtPeople( client , people.instance );
 	const bell = await tell( client , page );
+	const schedules = await lookAtSchedules( client , page.instance.id );
 	const seen = await look( client , page , accounts );
 	if ( seen.steps.length < newestSteps || seen.devices.length !== 2 ) throw new Error( "something is missing" );
-	const kept = { recovery: Buffer.from( client.recovery ).toString( "base64" ) , accounts , other , safer , people , scripts , bell , seen , steps };
+	const kept = { recovery: Buffer.from( client.recovery ).toString( "base64" ) , accounts , other , safer , people , scripts , bell , schedules , seen , steps };
 	await host.halt();
 	await writeFile( path.join( host.folder , "kept.json" ) , JSON.stringify( kept , null , "\t" ) );
 	// Nothing in it says whose computer it was.

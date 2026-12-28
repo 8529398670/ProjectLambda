@@ -5,13 +5,14 @@
 //! A job is saved before its ID is given, and starts again if the host stops in the middle of
 //! it. One that has the keys of docs is only in memory, apart from what the host knows anyway.
 
+mod alone;
 mod live;
 mod own;
 mod record;
 
 use std::collections::{ HashMap , VecDeque };
 use std::sync::mpsc::{ Receiver , RecvTimeoutError , SyncSender , sync_channel };
-use std::sync::{ Arc , Condvar , Mutex , MutexGuard , PoisonError , Weak };
+use std::sync::{ Arc , Condvar , Mutex , MutexGuard , OnceLock , PoisonError , Weak };
 use std::thread;
 use std::time::{ Duration , Instant };
 
@@ -21,13 +22,15 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use jiff::{ SignedDuration , Timestamp };
 use tokio::sync::watch;
 
+use self::alone::Next;
+pub( crate ) use self::alone::Start;
 use self::live::Why;
 pub use self::live::{ Follower , InJob , Live };
 use self::record::{
-	About , Data , From , Output , Place , Record , State , drop_data , find_record , forget , read_outcome ,
-	save , write_outcome ,
+	About , Callback , Data , Output , Place , drop_data , find_record , forget , read_outcome , save ,
+	write_outcome ,
 };
-pub( crate ) use self::record::{ end_all , size_of };
+pub( crate ) use self::record::{ From , Record , State , end_all , size_of };
 use crate::actions;
 use crate::disk::{ Space , Stage };
 use crate::docs::check_id;
@@ -119,9 +122,13 @@ pub struct Jobs {
 	/// Is told when one has ended.
 	ended: Condvar ,
 	stopping: watch::Sender<bool> ,
+	when_closed: OnceLock<WhenClosed> ,
 	/// Its thread ends when this goes.
 	_going: SyncSender<()> ,
 }
+
+/// Hears of each job with nobody there that has ended.
+type WhenClosed = Box<dyn Fn( &Arc<Instance> , &Record , Uuid ) + Send + Sync>;
 
 #[ derive( Default ) ]
 struct Queue {
@@ -183,6 +190,7 @@ impl Jobs {
 			queue: Mutex::default() ,
 			ended: Condvar::new() ,
 			stopping: watch::Sender::new( false ) ,
+			when_closed: OnceLock::new() ,
 			_going: going ,
 		});
 		for instance in jobs.people.instances() {
@@ -287,7 +295,7 @@ impl Jobs {
 	}
 
 	/// Waits until every job has ended or is saved to run again. `stop` comes first.
-	pub fn wait( &self ) {
+	pub fn wait( self: &Arc<Self> ) {
 		let mut queue = self.lock();
 		let ends = queue.ends.unwrap_or_else( Instant::now );
 		while !queue.running.is_empty() {
@@ -343,6 +351,7 @@ impl Jobs {
 		}
 		let about = read_about( reach , input )?;
 		let instance = self.people.instance( reach.instance ).ok_or_else( Failure::key_expired )?;
+		let callback = self.read_callback( reach , &instance , input )?;
 		let limits = self.people.limits_of( reach.account )?;
 		let ( is_owner , limits ) = ( limits.is_none() , limits.unwrap_or_default() );
 		self.check_queue( reach.account , is_owner , limits.queue )?;
@@ -391,6 +400,9 @@ impl Jobs {
 			size: if is_keyed { 0 } else { text.len() as u64 } ,
 			code: None ,
 			key: reach.key ,
+			alone: reach.alone ,
+			is_tight: reach.is_tight ,
+			callback ,
 		};
 		let held = if is_keyed {
 			let mut held = Held::of( Share::Answers );
@@ -438,6 +450,35 @@ impl Jobs {
 		self.run_next();
 		call.is_job = true;
 		Ok( id.into() )
+	}
+
+	/// What a caller wants to be called once the job has ended.
+	fn read_callback(
+		&self ,
+		reach: &Reach ,
+		instance: &Instance ,
+		input: &Input ,
+	) -> Result<Option<Callback>> {
+		if input.value( "callback" ).is_none() {
+			return Ok( None );
+		}
+		let given = Input::from( input.object( "callback" )?.clone() );
+		match ( given.optional_text( "lambda" )? , given.optional_text( "webhook" )? ) {
+			( Some( _ ) , None ) => {
+				Ok( Some( Callback::Lambda( self.lambdas.find( reach , &given )?.called ) ) )
+			}
+			( None , Some( name ) ) if instance.webhooks().contains_key( name ) => {
+				Ok( Some( Callback::Webhook( name.to_owned() ) ) )
+			}
+			( None , Some( name ) ) => {
+				let message = format!( "There is no outgoing webhook {name} in this instance." );
+				Err( Failure::not_found( &message ).into() )
+			}
+			_ => {
+				let message = "callback must have either lambda or webhook, with its name.";
+				Err( Failure::bad_input( "callback" , message ).into() )
+			}
+		}
 	}
 
 	/// Whether an account can have one more that waits.
@@ -495,7 +536,7 @@ impl Jobs {
 		self.cancel_job( &instance , id )
 	}
 
-	fn cancel_job( &self , instance: &Instance , id: Uuid ) -> Result<Json> {
+	fn cancel_job( self: &Arc<Self> , instance: &Instance , id: Uuid ) -> Result<Json> {
 		let mut queue = self.lock();
 		if let Some( at ) = queue.waiting.iter().position( |job| job.live.id == id ) {
 			let job = queue.waiting.remove( at );
@@ -517,7 +558,7 @@ impl Jobs {
 	/// # Errors
 	///
 	/// Those of the disk.
-	pub fn cancel_all_in( &self , instance: &Instance ) -> Result<()> {
+	pub fn cancel_all_in( self: &Arc<Self> , instance: &Instance ) -> Result<()> {
 		self.cancel_those( |one , _ , _ , _| one == instance.id )
 	}
 
@@ -527,7 +568,7 @@ impl Jobs {
 	///
 	/// Those of the disk.
 	pub( crate ) fn cancel_those(
-		&self ,
+		self: &Arc<Self> ,
 		is_meant: impl Fn( Uuid , Uuid , Uuid , Option<Uuid> ) -> bool ,
 	) -> Result<()> {
 		let all: Vec<_> = {
@@ -749,7 +790,7 @@ impl Jobs {
 
 	/// Puts a job in the line. It gives false if the host stops, and a private one could not
 	/// run after that.
-	fn add( &self , job: Arc<Job> ) -> bool {
+	fn add( self: &Arc<Self> , job: Arc<Job> ) -> bool {
 		let mut queue = self.lock();
 		if queue.ends.is_some() && job.input.is_some() {
 			drop( queue );
@@ -808,7 +849,7 @@ impl Jobs {
 		( used == 0 || used + queue.waiting[ at ].memory <= most ).then_some( at )
 	}
 
-	fn run( &self , job: &Job ) {
+	fn run( self: &Arc<Self> , job: &Job ) {
 		let found = self.lambdas.find_live( &job.lock().lambda );
 		let result = match &found {
 			Ok( found ) => self.run_lambda( job , found ) ,
@@ -870,13 +911,14 @@ impl Jobs {
 	}
 
 	/// Saves how a job ended.
-	fn close( &self , job: &Job , end: End , keep: Option<Duration> ) {
+	fn close( self: &Arc<Self> , job: &Job , end: End , keep: Option<Duration> ) {
 		let id = job.live.id;
 		let mut record = job.lock().clone();
 		let end = match end {
 			End::Again if record.is_keyed => End::Is( Err( Failure::keys_lost() ) ) ,
 			end => end ,
 		};
+		let mut given = None;
 		let ( state , failure , output ) = match end {
 			End::Again => {
 				( record.state , record.is_first ) = ( State::Waiting , true );
@@ -893,7 +935,9 @@ impl Jobs {
 			End::Is( result ) => match self.seal( job , &record , &result ) {
 				Ok( output ) => {
 					let state = if result.is_ok() { State::Finished } else { State::Failed };
-					( state , result.err() , Some( output ) )
+					let failure = result.as_ref().err().cloned();
+					given = result.ok();
+					( state , failure , Some( output ) )
 				}
 				Err( error ) => ( State::Failed , Some( as_failure( id , error ) ) , None ) ,
 			} ,
@@ -902,14 +946,19 @@ impl Jobs {
 		let code = failure.as_ref().map( |failure| failure.logged_code().to_owned() );
 		record.end( state , code.clone() , now , keep.unwrap_or( USUAL_KEEP ) );
 		record.size = output.as_ref().map_or( 0 , Output::size );
+		let result = given.ok_or_else( || failure.unwrap_or_else( Failure::host_failed ) );
+		let next = self.next_of( &job.instance , ( id , &record ) , &result );
 		let saved = job.instance.database.update( |tx| {
 			drop_data( tx , id )?;
 			if let Some( output ) = &output {
 				Data::Output.save( tx , id , output )?;
 			}
+			if let Some( next ) = &next {
+				next.save( tx )?;
+			}
 			save( tx , id , &record )
 		});
-		if let Err( error ) = saved {
+		if let Err( error ) = &saved {
 			// After a restart of the host it runs again.
 			log!( "[error] {id} the end of a job is not saved: {error:#}" );
 		}
@@ -920,11 +969,18 @@ impl Jobs {
 			state.name() ,
 			code.map_or( String::new() , |code| format!( ": {code}" ) )
 		);
-		*job.lock() = record;
+		*job.lock() = record.clone();
 		job.live.end( state , code );
 		let mut queue = self.lock();
 		queue.recent.push_back( ( Instant::now() , id ) );
 		queue.drop_old();
+		drop( queue );
+		if let ( Some( work ) , Some( _ ) ) = ( self.when_closed.get() , record.alone ) {
+			work( &job.instance , &record , id );
+		}
+		if let ( Ok( () ) , Some( Next::Job( next ) ) ) = ( saved , next ) {
+			self.enter( next );
+		}
 	}
 
 	/// What is saved of a result. If it can hold something of end-to-end docs, only the account
@@ -951,7 +1007,7 @@ impl Jobs {
 	}
 
 	/// Puts the jobs of an instance in the line that had not ended.
-	fn recover( &self , instance: &Arc<Instance> ) -> Result<()> {
+	fn recover( self: &Arc<Self> , instance: &Arc<Instance> ) -> Result<()> {
 		let mut left = Vec::new();
 		instance.database.view( |tx| {
 			for ( place , record ) in tx.all::<Record>( JOBS )? {
@@ -982,10 +1038,17 @@ impl Jobs {
 				let code = Some( failure.code.to_string() );
 				record.end( State::Failed , code , Timestamp::now() , USUAL_KEEP );
 				record.size = 0;
+				let next = self.next_of( instance , ( id , &record ) , &Err( failure ) );
 				instance.database.update( |tx| {
 					drop_data( tx , id )?;
+					if let Some( next ) = &next {
+						next.save( tx )?;
+					}
 					save( tx , id , &record )
 				})?;
+				if let Some( Next::Job( next ) ) = next {
+					self.enter( next );
+				}
 				continue;
 			}
 			instance.database.update( |tx| save( tx , id , &record ) )?;
