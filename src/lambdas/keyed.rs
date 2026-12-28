@@ -2,7 +2,7 @@
 //! the account that says which of them it may change. All of it is only in memory, and is
 //! wiped when the call ends.
 
-use std::collections::{ HashMap , HashSet };
+use std::collections::{ BTreeMap , HashMap , HashSet };
 use std::fmt;
 use std::sync::{ Arc , Mutex , MutexGuard , PoisonError };
 
@@ -90,7 +90,8 @@ impl Eq for Keyed {}
 
 impl Keyed {
 	/// Reads what the shell sent for a call, if it sent something. `newest` are the newest
-	/// keys of the account. With the lambda is the name that its caller lists it by.
+	/// keys of the account. With the lambda is the name that its caller lists it by, and `listed`
+	/// has the collections that it can get docs of.
 	///
 	/// # Errors
 	///
@@ -99,6 +100,7 @@ impl Keyed {
 		action: Uuid ,
 		reach: &Reach ,
 		( lambda , called ): ( &Piece , &str ) ,
+		listed: &BTreeMap<String , Access> ,
 		instance: &Instance ,
 		newest: Option<&AccountKeys> ,
 		input: &Input ,
@@ -136,7 +138,7 @@ impl Keyed {
 
 		// Only what both the page and the lambda list.
 		let mut allowed = HashMap::new();
-		for ( name , own ) in &lambda.collections {
+		for ( name , own ) in listed {
 			let found = instance.collections.find( name );
 			if let ( Some( access ) , Some( found ) ) = ( reach.collections.get( name ) , found ) {
 				allowed.insert( found.id , *access.min( own ) );
@@ -177,12 +179,11 @@ impl Keyed {
 	/// collection.
 	pub fn below(
 		self: &Arc<Self> ,
-		lambda: &Piece ,
+		listed: &BTreeMap<String , Access> ,
 		instance: &Instance ,
 		named: HashMap<Uuid , Vec<Uuid>> ,
 	) -> Result<Self , Failure> {
-		let listed: HashMap<_ , _> = lambda
-			.collections
+		let listed: HashMap<_ , _> = listed
 			.iter()
 			.filter_map( |( name , access )| Some( ( instance.collections.find( name )?.id , *access ) ) )
 			.collect();

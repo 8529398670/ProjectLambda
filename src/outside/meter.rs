@@ -1,4 +1,4 @@
-//! Counts what a sandbox downloads, for one that may only get so much.
+//! Counts what a sandbox loads and sends, for one that may only move so much.
 
 use std::io;
 use std::pin::Pin;
@@ -8,10 +8,11 @@ use std::task::{ Context , Poll , ready };
 
 use tokio::io::{ AsyncRead , AsyncWrite , ReadBuf };
 use tokio::net::TcpStream;
+use tokio::sync::OwnedSemaphorePermit;
 
-use super::Whose;
+use super::exits::Way;
 
-/// The most bytes that all connections of a sandbox get together.
+/// The most bytes that all connections of a sandbox can move together.
 #[ derive( Debug ) ]
 pub struct Meter {
 	most: u64 ,
@@ -38,12 +39,27 @@ impl Meter {
 /// A connection to another site, whose bytes count if its sandbox has a meter.
 pub( super ) struct Metered {
 	stream: TcpStream ,
-	whose: Arc<Whose> ,
+	way: Arc<Way> ,
+	/// Its place among those of the sandbox, if they are counted.
+	_place: Option<OwnedSemaphorePermit> ,
 }
 
 impl Metered {
-	pub fn new( stream: TcpStream , whose: Arc<Whose> ) -> Self {
-		Self { stream , whose }
+	pub fn new( stream: TcpStream , way: Arc<Way> , place: Option<OwnedSemaphorePermit> ) -> Self {
+		Self { stream , way , _place: place }
+	}
+
+	fn check( &self ) -> io::Result<()> {
+		if self.way.meter.as_ref().is_some_and( Meter::is_over ) {
+			return Err( io::Error::other( "it has moved too much" ) );
+		}
+		Ok( () )
+	}
+
+	fn count( &self , bytes: usize ) {
+		if let Some( meter ) = &self.way.meter {
+			meter.add( bytes );
+		}
 	}
 }
 
@@ -53,14 +69,10 @@ impl AsyncRead for Metered {
 		context: &mut Context<'_> ,
 		bytes: &mut ReadBuf<'_> ,
 	) -> Poll<io::Result<()>> {
-		if self.whose.meter.as_ref().is_some_and( Meter::is_over ) {
-			return Poll::Ready( Err( io::Error::other( "it has downloaded too much" ) ) );
-		}
+		self.check()?;
 		let before = bytes.filled().len();
 		ready!( Pin::new( &mut self.stream ).poll_read( context , bytes ) )?;
-		if let Some( meter ) = &self.whose.meter {
-			meter.add( bytes.filled().len() - before );
-		}
+		self.count( bytes.filled().len() - before );
 		Poll::Ready( Ok( () ) )
 	}
 }
@@ -71,7 +83,10 @@ impl AsyncWrite for Metered {
 		context: &mut Context<'_> ,
 		bytes: &[ u8 ] ,
 	) -> Poll<io::Result<usize>> {
-		Pin::new( &mut self.stream ).poll_write( context , bytes )
+		self.check()?;
+		let sent = ready!( Pin::new( &mut self.stream ).poll_write( context , bytes ) )?;
+		self.count( sent );
+		Poll::Ready( Ok( sent ) )
 	}
 
 	fn poll_flush( mut self: Pin<&mut Self> , context: &mut Context<'_> ) -> Poll<io::Result<()>> {

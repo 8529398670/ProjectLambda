@@ -99,6 +99,7 @@ impl Apps {
 			repo: page.repo.clone() ,
 			trial: None ,
 			secrets: BTreeSet::new() ,
+			accounts: BTreeMap::new() ,
 			run: None ,
 			is_keyed: false ,
 			keyed: None ,
@@ -108,6 +109,7 @@ impl Apps {
 			alone: None ,
 			is_tight: false ,
 			opener: None ,
+			fetcher: None ,
 		};
 		let ( key , ends ) = self.people.new_page_key( id , reach );
 		let secret = self.people.page_file_secret( id , page.id , page.version );

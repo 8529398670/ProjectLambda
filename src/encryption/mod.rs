@@ -33,7 +33,7 @@ pub use handshake::ConnectionKeys;
 pub use hashes::{
 	SecretHash , code_hash , csrf_token , file_tag , good_csrf_token , hash_doc_id , hash_piece ,
 	hash_request , hash_text , hmac_sha256 , is_equal , list_id_for , made_doc_id , page_file_secret ,
-	read_page_file_secret , script_hash , short_hash ,
+	read_page_file_secret , script_hash , sha256 , short_hash ,
 };
 pub use hooks::HookCheck;
 #[ cfg( test ) ]

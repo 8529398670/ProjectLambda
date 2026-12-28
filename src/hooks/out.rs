@@ -4,12 +4,13 @@
 use std::io::Write as _;
 use std::net::{ IpAddr , ToSocketAddrs as _ };
 use std::process::{ Command , Stdio };
+use std::sync::Arc;
 
 use anyhow::{ Context as _ , Result };
 
 use crate::config::Network;
 use crate::notices::quoted;
-use crate::outside::is_public;
+use crate::outside::{ Home , is_public };
 
 /// In seconds.
 const PATIENCE: &str = "20";
@@ -73,11 +74,12 @@ fn read_rest( rest: &str , usual: u16 ) -> Option<( String , u16 )> {
 
 /// Looks an address up. All that it has must be allowed, or else it can be another one the next
 /// moment.
-fn look_up( host: &str , port: u16 , private: &[ Network ] ) -> Result<Vec<IpAddr> , String> {
+fn look_up( host: &str , port: u16 , private: &[ Network ] , home: &Home ) -> Result<Vec<IpAddr> , String> {
 	let found = ( host , port ).to_socket_addrs().map_err( |_| format!( "{host} is not known" ) )?;
 	let all: Vec<_> = found.map( |one| one.ip() ).collect();
 	let is_allowed = |address: &IpAddr| {
-		is_public( *address ) || private.iter().any( |one| one.contains( *address ) )
+		is_public( *address ) && !home.has( *address )
+			|| private.iter().any( |one| one.contains( *address ) )
 	};
 	if !all.iter().all( is_allowed ) {
 		return Err( format!(
@@ -88,19 +90,25 @@ fn look_up( host: &str , port: u16 , private: &[ Network ] ) -> Result<Vec<IpAdd
 }
 
 /// Goes out with curl.
-#[ derive( Default ) ]
 pub struct Curl {
+	/// Public addresses that belong to where the host is.
+	home: Arc<Home> ,
 	/// Whether it goes without encryption too, which only tests do.
 	is_open: bool ,
 }
 
 /// One that goes without encryption too, for a server of a test.
 #[ cfg( test ) ]
-pub( crate ) const fn for_tests() -> Curl {
-	Curl { is_open: true }
+pub( crate ) fn for_tests() -> Curl {
+	Curl { home: Arc::default() , is_open: true }
 }
 
 impl Curl {
+	#[ must_use ]
+	pub fn new( home: Arc<Home> ) -> Self {
+		Self { home , is_open: false }
+	}
+
 	fn try_send(
 		&self ,
 		address: &str ,
@@ -116,7 +124,7 @@ impl Curl {
 			Ok( found ) => found ,
 			Err( wrong ) => return Ok( Answer::Failed( format!( "its address {wrong}" ) ) ) ,
 		};
-		let to = match look_up( &host , port , private ) {
+		let to = match look_up( &host , port , private , &self.home ) {
 			Ok( to ) => to ,
 			Err( wrong ) => return Ok( Answer::Failed( wrong ) ) ,
 		};

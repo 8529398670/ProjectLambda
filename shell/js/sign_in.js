@@ -290,6 +290,8 @@ const SignIn = {
 		// Whoever pasted a link at an address gets that address.
 		const asked = location.pathname;
 		if ( next === "/" && ![ "/_host/sign-in" , "/_host/join" ].includes( asked ) ) next = asked;
+		// What waits for a yes there is after the #, and with that alone nothing would load again.
+		if ( asked === AllowClient.PATH && location.hash ) return location.reload();
 		location.replace( next );
 	},
 

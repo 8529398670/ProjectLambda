@@ -254,6 +254,16 @@ await host.schedules.delete( items[ 0 ].id );
 - **Undo** takes back making, changing and deleting one, and never what a run did.
 - **After a job**, `callback` in the options of `host.start` calls something else: `{ callback: { lambda: "lambdas/tell" } }`, or `{ callback: { webhook: "home" } }` for an address that an admin set up under that name.
 
+## Connected accounts
+
+```js
+const all = await host.services.list();       // each with service, name, is_connected, level, wants and missing
+await host.services.connect( "google" );      // true if it is connected already
+await host.services.disconnect( "google" );
+```
+
+These are the services that the lambdas of the page list under [`accounts`](lambdas.md#connected-accounts). If one is not connected, `connect` opens the question of the host in place of the page, and after that the page is loaded again at the same view. So save what is being typed first, call it only when somebody presses a button, and look at `list` when the page starts. The page never gets a token or a key.
+
 ## Notifications
 
 ```js

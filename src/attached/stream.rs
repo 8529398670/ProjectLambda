@@ -8,9 +8,9 @@ use std::sync::Arc;
 
 use anyhow::{ Context as _ , Result };
 
-use super::Attached;
 use super::info::Info;
 use super::record::Record;
+use super::{ Attached , Only };
 use crate::actions::Origin;
 use crate::encryption::{ BODY_GROWS , FileKey , Uuid , open_piece , seal_piece };
 use crate::json::Json;
@@ -71,6 +71,7 @@ pub struct FileWriter {
 	pub( super ) attached: Arc<Attached> ,
 	pub( super ) instance: Arc<Instance> ,
 	pub( super ) reach: Reach ,
+	pub( super ) only: Option<Only> ,
 	/// The action that the file is a part of.
 	pub( super ) origin: Origin ,
 	pub( super ) file: File ,

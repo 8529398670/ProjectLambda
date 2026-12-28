@@ -8,6 +8,7 @@ import { execFileSync } from "node:child_process";
 import { access , appendFile , readFile , readdir , writeFile } from "node:fs/promises";
 import path from "node:path";
 import { tell } from "./bell.js";
+import { letIn } from "./clients.js";
 import { look , lookAsOther , lookAtPeople , newestSteps , stateOf } from "./look.js";
 import { makeSafer , PIN } from "./safer.js";
 import { grant , makeKeys } from "./scripts.js";
@@ -20,7 +21,7 @@ if ( await access( archive ).then( () => true , () => false ) ) throw new Error(
 const { TestHost } = await import( path.resolve( tree , "tests/browser/host.js" ) );
 const { Client } = await import( path.resolve( tree , "tests/browser/client.js" ) );
 
-const host = await TestHost.start( { hasBackups: false , signingIn: "{passwords: true}" } );
+const host = await TestHost.start( { hasBackups: false , hasServices: true , signingIn: "{passwords: true}" } );
 const { client } = host;
 const steps = [];
 
@@ -217,14 +218,15 @@ try {
 	const safer = await addSafer();
 	const people = await manage( other.account , groups );
 	const scripts = await makeKeys( client , host.address , people.instance , granted );
-	// The service account is one of the people too.
+	const clients = await letIn( host , client );
+	// The service account is one of the people too, and the last app counts.
 	people.seen = await lookAtPeople( client , people.instance );
 	const bell = await tell( client , page );
 	const schedules = await lookAtSchedules( client , page.instance.id );
 	const incoming = await receive( client , page );
 	const seen = await look( client , page , accounts );
 	if ( seen.steps.length < newestSteps || seen.devices.length !== 2 ) throw new Error( "something is missing" );
-	const kept = { recovery: Buffer.from( client.recovery ).toString( "base64" ) , accounts , other , safer , people , scripts , bell , schedules , incoming , seen , steps };
+	const kept = { recovery: Buffer.from( client.recovery ).toString( "base64" ) , accounts , other , safer , people , scripts , bell , schedules , incoming , clients , seen , steps };
 	await host.halt();
 	await writeFile( path.join( host.folder , "kept.json" ) , JSON.stringify( kept , null , "\t" ) );
 	// Nothing in it says whose computer it was.

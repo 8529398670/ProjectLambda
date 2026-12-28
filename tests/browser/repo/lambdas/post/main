@@ -1,0 +1,30 @@
+#!/usr/bin/env python3
+"""Asks for a token of the service `mail` and a key of the service `letters`, and gives back what
+came: the start of each, or the code of the refusal."""
+
+import json
+import sys
+import urllib.error
+import urllib.request
+
+got = json.load( sys.stdin )
+context = got[ "context" ]
+
+
+def ask( verb , service ):
+	body = { name: context[ name ] for name in ( "key" , "request_id" , "action_id" ) }
+	body |= { "verb": verb , "input": { "service": service } }
+	request = urllib.request.Request( context[ "address" ] , data=json.dumps( body ).encode() , headers={ "Content-Type": "application/json" } )
+	try:
+		with urllib.request.urlopen( request ) as answer:
+			return json.load( answer )[ "result" ]
+	except urllib.error.HTTPError as error:
+		return { "code": json.load( error )[ "error" ][ "code" ] }
+
+
+mail = ask( "services.token" , "mail" )
+letters = ask( "services.key" , "letters" )
+json.dump( { "result": {
+	"mail": mail.get( "code" ) or mail[ "token" ][ :6 ] ,
+	"letters": letters.get( "code" ) or f"{letters['level']} {letters['values']['key'][ :6 ]}" ,
+}} , sys.stdout )

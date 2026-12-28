@@ -22,13 +22,14 @@ use hyper::upgrade::on as upgraded;
 use hyper::{ HeaderMap , Method , Request , Response , StatusCode , Uri , Version , client , server };
 use hyper_util::rt::{ TokioIo , TokioTimer };
 use tokio::io::{ AsyncRead , AsyncReadExt as _ , AsyncWrite , AsyncWriteExt as _ , copy , join , split };
-use tokio::sync::OwnedSemaphorePermit;
+use tokio::sync::{ OwnedSemaphorePermit , Semaphore };
 use tokio::time::timeout;
 
+use super::exits::Way;
 use super::hello::{ FIRST_BYTE , Hello , read };
 use super::hosts::read_port;
 use super::meter::Metered;
-use super::{ Outside , Target , Whose };
+use super::{ Outside , Target };
 use crate::config::is_host_name;
 use crate::encryption::Uuid;
 
@@ -145,8 +146,16 @@ impl Client {
 			return Err( Refusal::new( StatusCode::SERVICE_UNAVAILABLE , text ) );
 		}
 		let target = self.target_of( &request )?;
-		let whose = self.check( &target )?;
-		let stream = Metered::new( self.outside.connect( &target ).await? , whose );
+		let way = self.check( &target )?;
+		let place = match way.open.clone().map( Semaphore::try_acquire_owned ) {
+			None => None ,
+			Some( Ok( place ) ) => Some( place ) ,
+			Some( Err( _ ) ) => {
+				let text = "this lambda has too many connections open".to_owned();
+				return Err( Refusal::new( StatusCode::SERVICE_UNAVAILABLE , text ) );
+			}
+		};
+		let stream = Metered::new( self.outside.connect( &target ).await? , way , place );
 		if request.method() != Method::CONNECT {
 			return self.forward( request , &target , stream ).await;
 		}
@@ -204,12 +213,19 @@ impl Client {
 		)))
 	}
 
-	fn check( &self , target: &Target ) -> Result<Arc<Whose> , Refusal> {
-		let whose = self.outside.exits.find( self.from ).ok_or_else( || {
+	fn check( &self , target: &Target ) -> Result<Arc<Way> , Refusal> {
+		let way = self.outside.exits.find( self.from ).ok_or_else( || {
 			Refusal::new( StatusCode::FORBIDDEN , "this sandbox has ended".to_owned() )
 		})?;
+		let whose = &way.whose;
 		if whose.hosts.have( &target.name , target.port ) {
-			return Ok( whose );
+			return Ok( way );
+		}
+		if whose.hosts.are_any() {
+			return Err( Refusal::told( format!(
+				"site_not_allowed: {target} has another port than 80 or 443, and {} is any" ,
+				whose.list
+			)));
 		}
 		Err( Refusal::told( format!(
 			"site_not_allowed: {} is not in {}" ,

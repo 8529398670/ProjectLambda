@@ -25,19 +25,21 @@ pub use self::keyed::Keyed;
 pub use self::undo::{ Outside , TakeBack };
 use crate::actions::About;
 use crate::apps::Apps;
-use crate::docs::doc_of;
+use crate::docs::{ Holder , doc_of };
 use crate::encryption::Uuid;
 use crate::jobs::{ InJob , Live };
 use crate::json::{ Json , Object };
 use crate::log;
 use crate::logs::Logs;
-use crate::outside::Tell;
+use crate::outside::{ Home , Place , Tell };
 use crate::people::{ Instance , Member , People , Secrets };
 use crate::pieces::{ LONGEST_CALL , Piece , PieceKind , full_name };
 use crate::runner::Limits;
 use crate::sandboxes::{ Ask , NoSandbox , Sandboxes , Way , Who };
 use crate::schema::Schema;
-use crate::wire::{ Call , Failure , Input , Kind , Reach , Registry , Run , Verb , as_failure };
+use crate::wire::{
+	Access , Call , Failure , Fetcher , Input , Into , Kind , Reach , Registry , Run , Verb , as_failure ,
+};
 
 /// How much of a call's stderr reaches the log: this many bytes and lines.
 const MOST_STDERR: usize = 64_000;
@@ -75,6 +77,7 @@ pub struct Lambdas {
 	apps: Arc<Apps> ,
 	sandboxes: Arc<Sandboxes> ,
 	logs: Arc<Logs> ,
+	home: Arc<Home> ,
 	pauses: Pauses ,
 	failing: failing::Failing ,
 }
@@ -87,6 +90,7 @@ impl Lambdas {
 		apps: Arc<Apps> ,
 		sandboxes: Arc<Sandboxes> ,
 		logs: Arc<Logs> ,
+		home: Arc<Home> ,
 	) -> Self {
 		Self {
 			settings ,
@@ -94,6 +98,7 @@ impl Lambdas {
 			apps ,
 			sandboxes ,
 			logs ,
+			home ,
 			pauses: Pauses::default() ,
 			failing: Default::default() ,
 		}
@@ -228,6 +233,10 @@ impl Lambdas {
 				let message = "What a link shows cannot be opened for a lambda.";
 				return Err( Failure::not_allowed( message ).into() );
 			}
+			if lambda.allowed_hosts.are_any() {
+				let message = "A link cannot use a lambda that reaches every site.";
+				return Err( Failure::not_allowed( message ).into() );
+			}
 			if let Some( wait ) = self.people.take_call_of( visit.link ) {
 				return Err( Failure::too_many_requests( wait ).into() );
 			}
@@ -328,8 +337,8 @@ impl Lambdas {
 				Err( Ended::Before( error ) ) => {
 					let why = as_failure( live.id , error );
 					// It only had no place in the line for a sandbox.
-					if why.code == Failure::too_busy( AFTER_BUSY ).code
-						&& live.stop.rest( AFTER_BUSY )
+					if [ Failure::too_busy( AFTER_BUSY ).code , Failure::home_unknown().code ]
+						.contains( &why.code ) && live.stop.rest( AFTER_BUSY )
 					{
 						continue;
 					}
@@ -369,6 +378,8 @@ impl Lambdas {
 
 	fn run_once( &self , asked: &Asked<'_> ) -> Result<Json , Ended> {
 		let Asked { call , reach , lambda , instance , ends , job , .. } = *asked;
+		// Its place among those that reach every site.
+		let _place = self.let_out( lambda )?;
 		let within = match job {
 			Some( job ) => Some( InJob { live: Arc::clone( job.live ) , is_own: true } ) ,
 			None => {
@@ -385,7 +396,10 @@ impl Lambdas {
 			} ,
 			is_owner: asked.is_owner ,
 			// Nothing of what one sender sends is there for the next.
-			is_keyed: asked.is_keyed || reach.alone.is_some_and( |alone| alone.is_hook ) ,
+			// The same holds for one that any site could have changed.
+			is_keyed: asked.is_keyed
+				|| reach.alone.is_some_and( |alone| alone.is_hook )
+				|| lambda.allowed_hosts.are_any() ,
 			above: reach.run.as_ref().map( |above| Arc::clone( &above.step ) ) ,
 			ends: Instant::now() + until( ends ) ,
 			stop: within.as_ref().map( |within| Arc::clone( &within.live.stop ) ) ,
@@ -419,7 +433,8 @@ impl Lambdas {
 			job: within.clone() ,
 			outside: asked.outside.clone() ,
 		};
-		let its_reach = reach_of( asked , keyed , run );
+		let into = self.read_into( reach , lambda , instance , asked.input )?;
+		let its_reach = reach_of( asked , keyed , run , into );
 		let ending = its_reach.ending.clone();
 		// It ends together with this function, and so with the call. The keys of docs end
 		// with it.
@@ -506,6 +521,7 @@ impl Lambdas {
 		instance: &Instance ,
 		input: &Input ,
 	) -> Result<Option<Keyed>> {
+		let into = into_of( lambda , input )?;
 		if reach.run.is_none() && reach.key.is_some() && input.value( "docs" ).is_some() {
 			let message = "An API key cannot open end-to-end docs for a lambda.";
 			return Err( Failure::not_supported( message ).into() );
@@ -513,7 +529,23 @@ impl Lambdas {
 		if reach.run.is_none() {
 			let newest = self.people.account_keys( reach.account )?;
 			let whose = ( lambda , called );
-			return Ok( Keyed::read( action , reach , whose , instance , newest.as_ref() , input )? );
+			let listed = listed_by( lambda , into.as_ref() );
+			let newest = newest.as_ref();
+			return Ok( Keyed::read( action , reach , whose , &listed , instance , newest , input )? );
+		}
+		if let Some( ( collection , doc ) ) = &into {
+			// Its caller passes nothing on by itself, because it cannot open the doc.
+			let Some( keyed ) = &reach.keyed else { return Ok( None ) };
+			let found =
+				instance.collections.find( collection ).ok_or_else( Failure::no_key_to_pass )?;
+			let doc = doc_of( instance , found.id , doc )?.ok_or_else( Failure::no_key_to_pass )?;
+			if keyed.key( found.id , doc ).is_none() {
+				// Its files are for the host to open then, or the doc says that it cannot be.
+				return Ok( None );
+			}
+			let named = [ ( found.id , vec![ doc ] ) ].into();
+			let listed = listed_by( lambda , into.as_ref() );
+			return Ok( Some( keyed.below( &listed , instance , named )? ) );
 		}
 		if input.value( "docs" ).is_none() {
 			return Ok( None );
@@ -537,7 +569,61 @@ impl Lambdas {
 			}
 			named.insert( collection.id , docs );
 		}
-		Ok( Some( keyed.below( lambda , instance , named )? ) )
+		Ok( Some( keyed.below( &lambda.collections , instance , named )? ) )
+	}
+
+	/// Gives a call its place if its lambda reaches every site. The settings are looked at once
+	/// more, because everything else of what it can do hangs on them.
+	fn let_out( &self , lambda: &Piece ) -> Result<Option<Place> , Failure> {
+		if !lambda.allowed_hosts.are_any() {
+			return Ok( None );
+		}
+		if !( lambda.collections.is_empty()
+			&& lambda.secrets.is_empty()
+			&& lambda.accounts.is_empty()
+			&& lambda.lambdas.is_empty() )
+		{
+			let message = "A lambda that reaches every site cannot reach anything here.";
+			return Err( Failure::not_allowed( message ) );
+		}
+		if !self.home.is_known() {
+			return Err( Failure::home_unknown() );
+		}
+		self.home.enter().map( Some ).ok_or_else( || Failure::too_busy( AFTER_BUSY ) )
+	}
+
+	/// Finds the doc that a lambda brings files into. Its caller has to be able to change it.
+	fn read_into(
+		&self ,
+		reach: &Reach ,
+		lambda: &Piece ,
+		instance: &Instance ,
+		input: &Input ,
+	) -> Result<Option<InDoc>> {
+		let Some( ( collection , doc ) ) = into_of( lambda , input )? else { return Ok( None ) };
+		let named = [ ( "collection" , collection.as_str() ) , ( "doc" , doc.as_str() ) ];
+		let named = named.map( |( key , value )| ( key.to_owned() , Json::from( value ) ) );
+		let doc = instance.database.view( |tx| {
+			Holder::named( tx , instance , reach , &Input::from( Object::from( named ) ) , Access::Write )
+				.map( |holder| ( holder.collection.id , holder.doc ) )
+		})?;
+		Ok( Some( InDoc { collection , doc } ) )
+	}
+
+	/// Checks the doc that a job is to bring files into, before it waits.
+	///
+	/// # Errors
+	///
+	/// If its caller cannot change that doc.
+	pub( crate ) fn check_into(
+		&self ,
+		reach: &Reach ,
+		lambda: &Piece ,
+		instance: &Instance ,
+		input: &Input ,
+	) -> Result<Option<( String , String )>> {
+		self.read_into( reach , lambda , instance , input )?;
+		Ok( into_of( lambda , input )? )
 	}
 
 	/// Writes the one line that a lambda gets.
@@ -550,10 +636,16 @@ impl Lambdas {
 			( "request_id" , asked.request_id.into() ) ,
 			( "action_id" , asked.action_id.into() ) ,
 			( "deadline" , ends.into() ) ,
-			( "caller" , Json::object( asked.member.clone().fields() ) ) ,
-			( "instance" , asked.instance.to_json() ) ,
 		];
-		let context = Json::object( context.into_iter().chain( job ) );
+		// One that reaches every site learns nothing about who it works for.
+		let who = ( !asked.lambda.allowed_hosts.are_any() ).then( || {
+			[
+				( "caller" , Json::object( asked.member.clone().fields() ) ) ,
+				( "instance" , asked.instance.to_json() ) ,
+			]
+		});
+		let context =
+			Json::object( context.into_iter().chain( who.into_iter().flatten() ).chain( job ) );
 		let nothing = Json::Object( Default::default() );
 		let input = asked.input.value( "input" ).unwrap_or( &nothing );
 		Zeroizing::new( format!( "{{\"input\":{input},\"context\":{context}}}\n" ).into_bytes() )
@@ -576,6 +668,34 @@ pub( crate ) fn check_input( lambda: &Piece , input: &Input ) -> Result<() , Fai
 		};
 		Failure::bad_input( &place , &format!( "{place} {}." , wrong.why ) )
 	})
+}
+
+/// The doc that a lambda brings files into, by the name of its collection.
+struct InDoc {
+	collection: String ,
+	doc: ( Uuid , Uuid ) ,
+}
+
+/// Reads which doc a request names for the files of its lambda: the name of the collection, and
+/// the ID.
+fn into_of( lambda: &Piece , input: &Input ) -> Result<Option<( String , String )> , Failure> {
+	if input.value( "into" ).is_none() {
+		return Ok( None );
+	}
+	if !lambda.allowed_hosts.are_any() {
+		let message = "into is only for lambdas with allowed_hosts: any.";
+		return Err( Failure::bad_input( "into" , message ) );
+	}
+	let named = Input::from( input.object( "into" )?.clone() );
+	Ok( Some( ( named.text( "collection" )?.to_owned() , named.text( "doc" )?.to_owned() ) ) )
+}
+
+/// The collections of which a lambda can get docs that the host cannot open.
+fn listed_by( lambda: &Piece , into: Option<&( String , String )> ) -> BTreeMap<String , Access> {
+	into.map_or_else(
+		|| lambda.collections.clone() ,
+		|( collection , _ )| [ ( collection.clone() , Access::Write ) ].into() ,
+	)
 }
 
 /// One call, which can run more than once.
@@ -682,13 +802,41 @@ fn until( time: Timestamp ) -> Duration {
 /// What a lambda reaches: the collections it lists, and those its caller reached. Where both
 /// have one, the wider access counts. If somebody chose collections, it is only those. The
 /// lambdas and secrets are only its own.
-fn reach_of( asked: &Asked<'_> , keyed: Option<Arc<Keyed>> , run: Run ) -> Reach {
+fn reach_of( asked: &Asked<'_> , keyed: Option<Arc<Keyed>> , run: Run , into: Option<InDoc> ) -> Reach {
 	let ( lambda , caller ) = ( asked.lambda , asked.reach );
+	if lambda.allowed_hosts.are_any() {
+		// What its caller reaches is not for it either.
+		let nothing = Reach {
+			collections: BTreeMap::new() ,
+			keyed: None ,
+			fetcher: None ,
+			..reach_with( asked , BTreeMap::new() , None , run )
+		};
+		let into = into.map( |into| Into {
+			doc: into.doc ,
+			reach: Reach {
+				collections: [ ( into.collection , Access::Write ) ].into() ,
+				keyed ,
+				..nothing.clone()
+			} ,
+		});
+		return Reach { fetcher: Some( Arc::new( Fetcher { into } ) ) , ..nothing };
+	}
 	let mut collections = caller.collections.clone();
 	for ( name , access ) in lambda.collections.iter().filter( |_| !caller.is_tight ) {
 		let found = collections.entry( name.clone() ).or_insert( *access );
 		*found = ( *found ).max( *access );
 	}
+	reach_with( asked , collections , keyed , run )
+}
+
+fn reach_with(
+	asked: &Asked<'_> ,
+	collections: BTreeMap<String , Access> ,
+	keyed: Option<Arc<Keyed>> ,
+	run: Run ,
+) -> Reach {
+	let ( lambda , caller ) = ( asked.lambda , asked.reach );
 	Reach {
 		instance: caller.instance ,
 		account: caller.account ,
@@ -700,6 +848,7 @@ fn reach_of( asked: &Asked<'_> , keyed: Option<Arc<Keyed>> , run: Run ) -> Reach
 		repo: lambda.repo.clone() ,
 		trial: caller.trial.clone() ,
 		secrets: lambda.secrets.clone() ,
+		accounts: lambda.accounts.clone() ,
 		run: Some( run ) ,
 		is_keyed: asked.is_keyed ,
 		keyed ,
@@ -709,6 +858,7 @@ fn reach_of( asked: &Asked<'_> , keyed: Option<Arc<Keyed>> , run: Run ) -> Reach
 		alone: caller.alone ,
 		is_tight: caller.is_tight ,
 		opener: None ,
+		fetcher: None ,
 	}
 }
 

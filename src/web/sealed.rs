@@ -100,7 +100,7 @@ impl Server {
 	/// envelope.
 	pub( super ) async fn connect(
 		self: Arc<Self> ,
-		site: &str ,
+		site: &Site ,
 		request: Request<Incoming> ,
 	) -> Response {
 		// It takes no more than the headers can.
@@ -110,7 +110,10 @@ impl Server {
 			Err( response ) => return *response ,
 		};
 		// A script says nothing. A browser always does.
-		if api::text_of( &parts.headers , &ORIGIN ).is_some_and( |origin| origin != site ) {
+		let origin = api::text_of( &parts.headers , &ORIGIN );
+		let is_client =
+			|origin: &String| site.app.is_none() && self.dispatcher.has_client_at( origin );
+		if origin.is_some_and( |origin| origin != site.address && !is_client( &origin ) ) {
 			return api::failed( Failure::wrong_origin() );
 		}
 		// It is a millisecond of pure work, so it does not wait with the others.

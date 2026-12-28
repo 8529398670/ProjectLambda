@@ -20,8 +20,11 @@ export const test = base.extend( {
 	// after the other, so the usual number is too small for them.
 	requests: [ 20_000 , { scope: "worker" , option: true } ],
 
-	host: [ async ( { isReadable , more , signingIn , requests , isAlone: _ } , use ) => {
-		const host = await TestHost.start( { isReadable , more , signingIn , requests } );
+	// Whether the settings have outside services.
+	hasServices: [ false , { scope: "worker" , option: true } ],
+
+	host: [ async ( { isReadable , more , signingIn , requests , hasServices , isAlone: _ } , use ) => {
+		const host = await TestHost.start( { isReadable , more , signingIn , requests , hasServices } );
 		await use( host );
 		await host.stop();
 	} , { scope: "worker" , timeout: 60_000 } ],

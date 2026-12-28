@@ -10,9 +10,15 @@ pub const MOST_HOSTS: usize = 50;
 /// The ports of a site that is written without one: HTTP and HTTPS.
 const USUAL_PORTS: [ u16; 2 ] = [ 80 , 443 ];
 
+/// What stands for every public site, in place of a list.
+pub const ANY: &str = "any";
+
 /// None of them, until some are added.
 #[ derive( Clone , Debug , Default , PartialEq , Eq ) ]
-pub struct Hosts( Vec<Allowed> );
+pub struct Hosts {
+	named: Vec<Allowed> ,
+	are_any: bool ,
+}
 
 #[ derive( Clone , Debug , PartialEq , Eq ) ]
 struct Allowed {
@@ -25,6 +31,17 @@ struct Allowed {
 }
 
 impl Hosts {
+	/// Every public site.
+	#[ must_use ]
+	pub fn any() -> Self {
+		Self { named: Vec::new() , are_any: true }
+	}
+
+	#[ must_use ]
+	pub fn are_any( &self ) -> bool {
+		self.are_any
+	}
+
 	/// Adds one as it is written in a `config.yaml`: `example.com`, `*.example.com` or
 	/// `example.com:8443`.
 	///
@@ -49,17 +66,34 @@ impl Hosts {
 		if !is_host_name( name ) {
 			return Err( "is not the name of a site, such as api.example.com or *.example.com" );
 		}
-		if self.0.len() >= MOST_HOSTS {
+		if self.named.len() >= MOST_HOSTS {
 			return Err( "is one too many. There can be 50" );
 		}
-		self.0.push( Allowed { name: name.to_owned() , is_below , port } );
+		self.named.push( Allowed { name: name.to_owned() , is_below , port } );
 		Ok( () )
+	}
+
+	/// Adds those of others.
+	pub fn join( &mut self , others: &Self ) {
+		self.named.extend( others.named.iter().cloned() );
+	}
+
+	/// The names, as they are written.
+	pub fn names( &self ) -> impl Iterator<Item = String> {
+		self.named.iter().map( |allowed| {
+			let below = if allowed.is_below { "*." } else { "" };
+			let port = allowed.port.map_or_else( String::new , |port| format!( ":{port}" ) );
+			format!( "{below}{}{port}" , allowed.name )
+		})
 	}
 
 	/// Whether a site is among them. The name has to be in lowercase.
 	#[ must_use ]
 	pub fn have( &self , name: &str , port: u16 ) -> bool {
-		self.0.iter().any( |allowed| {
+		if self.are_any {
+			return USUAL_PORTS.contains( &port );
+		}
+		self.named.iter().any( |allowed| {
 			let good_name = if allowed.is_below {
 				name.strip_suffix( &allowed.name )
 					.is_some_and( |rest| rest.len() > 1 && rest.ends_with( '.' ) )
@@ -79,12 +113,12 @@ impl Hosts {
 			let port = allowed.port.map_or_else( String::new , |port| format!( ":{port}" ) );
 			format!( " {scheme}://{below}{}{port}" , allowed.name )
 		};
-		self.0.iter().map( write ).collect()
+		self.named.iter().map( write ).collect()
 	}
 
 	#[ must_use ]
 	pub fn is_empty( &self ) -> bool {
-		self.0.is_empty()
+		self.named.is_empty() && !self.are_any
 	}
 }
 

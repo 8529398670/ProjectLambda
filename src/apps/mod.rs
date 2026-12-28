@@ -61,9 +61,26 @@ struct App {
 	pages: BTreeMap<String , Uuid> ,
 	/// Those the file lists. Its pages can list others.
 	lambdas: Vec<Uuid> ,
+	/// By their names.
+	clients: BTreeMap<String , Client> ,
+}
+
+/// A part of an app that runs elsewhere.
+#[ derive( Debug ) ]
+struct Client {
+	/// Where it can run.
+	origins: Vec<String> ,
+	collections: BTreeMap<String , Access> ,
+	lambdas: Vec<Uuid> ,
 }
 
 impl App {
+	/// Its pages and lambdas, with those that only a client uses.
+	fn pieces( &self ) -> impl Iterator<Item = &Uuid> {
+		let of_clients = self.clients.values().flat_map( |client| &client.lambdas );
+		self.pages.values().chain( &self.lambdas ).chain( of_clients )
+	}
+
 	/// Its own address, if it has one.
 	fn site( &self ) -> Option<Site> {
 		Some( Site { address: self.address.clone()? , app: Some( self.id ) } )
@@ -292,7 +309,9 @@ impl Apps {
 			collections: BTreeSet::new() ,
 			secrets: BTreeSet::new() ,
 		};
-		let mut left: Vec<_> = app.pages.values().chain( &app.lambdas ).copied().collect();
+		let mut left: Vec<_> = app.pieces().copied().collect();
+		let of_clients = app.clients.values().flat_map( |client| client.collections.keys() );
+		contents.collections.extend( of_clients.cloned() );
 		while let Some( id ) = left.pop() {
 			if !contents.pieces.insert( id ) {
 				continue;
@@ -645,9 +664,9 @@ impl Apps {
 	/// Makes the collections that the app's pages and lambdas list, in each of its
 	/// instances. Gives the names of the new ones.
 	fn make_collections( &self , app: &App , trial: &Trial ) -> Result<Vec<String>> {
-		let mut names = BTreeSet::new();
-		let own = app.pages.values().chain( &app.lambdas );
-		for piece in own.filter_map( |id| self.pieces.by_id_in( trial , *id ) ) {
+		let of_clients = app.clients.values().flat_map( |client| client.collections.keys() );
+		let mut names: BTreeSet<_> = of_clients.cloned().collect();
+		for piece in app.pieces().filter_map( |id| self.pieces.by_id_in( trial , *id ) ) {
 			names.extend( piece.collections.keys().cloned() );
 			if piece.kind == PieceKind::Page {
 				for lambda in &piece.lambdas {

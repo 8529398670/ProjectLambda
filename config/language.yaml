@@ -883,6 +883,64 @@ claude:
   command: For Claude Code
   command_help: Run this in a terminal instead.
 
+clients:
+  heading: Let an app in
+  nothing: Nothing asks to be let in here. An app that runs elsewhere opens this page by itself.
+  over: This is over. Start again in the app that asked. It has 10 minutes each time.
+  wrong: Somebody on the way changed what the app asked for. Nothing was let in. Start again in the app that asked.
+  no_account: None of your accounts can open the app that this is for.
+  account: Your account
+  body: "“{client}” wants to use {app} for you."
+  same_code: Say yes only if you just started this yourself, and the other side shows the same code.
+  runs: "It runs here: {place}"
+  extension: an extension of this browser
+  program: a program on a computer
+  lasts: It reaches nothing but this app, ends by itself once it is not used for a while, and you can stop it under API keys at any time.
+  "yes": Let it in
+  "no": Refuse
+  done: "Done. “{client}” can use {app} now. You can close this tab."
+  done_closed: "“{client}” is in, but this browser cannot open your docs yet, so it cannot open those that only your devices can read. Let this browser in, and then connect it again."
+  refused: "“{client}” was not let in. You can close this tab."
+  kind: "For an app elsewhere: {place}"
+  ends: "Ends {time} if it is not used before"
+
+services:
+  heading: Connected accounts
+  body: Apps can use what you have elsewhere, such as an account at Google or a key of another service. The host keeps what opens it, and gives it only to the apps that you allow.
+  link: Show my connected accounts
+  none: None of your apps uses another service.
+  nothing: This is over, or no app of yours uses this service any more. Go back to the app and try again.
+  back: Return address
+  back_help: "A service where people sign in asks for this address when you add the host there. Google ends a sign-in after 7 days for as long as its project is in the state “Testing”. The access “drive.file” reaches only files that an app made itself, which is enough for exporting."
+  connected: "Connected {time}"
+  own_key: "Your own key, from {time}"
+  instance_key: "With a key that everybody in {instance} uses"
+  host_key: With a key that everybody here uses
+  not_connected: Not connected
+  used_by: "Used by {apps}"
+  wanted_by: "{apps} can use it"
+  broken: The service does not take it any more. Connect it again.
+  add_key: Add my key
+  change_key: Change my key
+  again: Connect again
+  disconnect: Disconnect
+  disconnected: "{name} is disconnected."
+  stop: "Should {app} stop using your {name}? Other apps are not changed."
+  wanted: "{app} wants to use your {name}."
+  key_wanted: "{app} wants to use {name}, and needs a key of yours for it."
+  reaches: "What {app} gets from there it can also send to: {hosts}"
+  wants: What it wants to be allowed there
+  connect: "Go on to {name}"
+  key: Key
+  get_key: "Get a key from {name}"
+  a_day: Uses a day
+  a_day_help: After this many the key is not given out until the next day (UTC). Empty means no limit.
+  done: "{name} is connected."
+  refused: "{name} is not connected, because it was not allowed there."
+  less: "{name} is connected, but this was not allowed there, so a part of the app may not work:"
+  go_back: Back to the app
+  over: This is over. It works once, for 10 minutes, and only in the browser where it began.
+
 robots:
   heading: Service accounts
   body: A service account is for scripts. Nobody can sign in to it, it opens no docs that only devices can read, and it stays when whoever made it leaves.
@@ -1058,6 +1116,7 @@ told:
   invite_over: "The invite {name} for {instance} is over, and somebody did not use it."
   key_ends: "The key {name} ends within a week."
   left_behind: "{name} is gone from {instance}, and docs of theirs need somebody."
+  service: "{name} does not take your sign-in any more. Connect it again."
   link: "{name} made a link that signs in as you. If you did not ask for it, look at your devices in My account."
   list_waits: "Somebody in {instance} waits for you to open the host, so that they can read what is shared with them."
   own_storage_full: "Your storage in {instance} is nearly full."

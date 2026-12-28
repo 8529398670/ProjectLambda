@@ -128,6 +128,10 @@ pub struct What {
 
 impl What {
 	fn new( piece: &Piece , settings: &Settings ) -> Self {
+		let mut hosts = piece.allowed_hosts.clone();
+		for service in piece.accounts.keys().filter_map( |name| settings.service_hosts.get( name ) ) {
+			hosts.join( service );
+		}
 		Self {
 			id: piece.id ,
 			name: piece.name.clone() ,
@@ -139,7 +143,7 @@ impl What {
 			scratch: piece.needs.scratch ,
 			is_warm: piece.needs.is_warm ,
 			ready: piece.needs.ready ,
-			whose: Arc::new( Whose::lambda( &piece.name , piece.allowed_hosts.clone() ) ) ,
+			whose: Arc::new( Whose::lambda( &piece.name , hosts ) ) ,
 		}
 	}
 }

@@ -31,7 +31,7 @@ use std::time::{ Duration , Instant };
 
 use bytes::Bytes;
 use hyper::body::Incoming;
-use hyper::header::{ ALLOW , CONTENT_TYPE , HOST , HeaderValue , RETRY_AFTER };
+use hyper::header::{ ALLOW , CONTENT_TYPE , HOST , HeaderValue , ORIGIN , RETRY_AFTER };
 use hyper::server::conn::http1;
 use hyper::service::service_fn;
 use hyper::{ HeaderMap , Method , Request , StatusCode };
@@ -66,7 +66,7 @@ use crate::update::Door;
 use crate::wire::{ Dispatcher , Failure , SignedIn , Site };
 use body::Body;
 use files::Page;
-use headers::{ PathKind , kind_of , set_headers };
+use headers::{ PathKind , kind_of , let_client , set_headers };
 use limits::visitor_of;
 use listener::Listener;
 
@@ -313,6 +313,8 @@ impl Server {
 		let site = self.site_of( request.headers() );
 		let is_known = site.is_some();
 		let site = site.unwrap_or_else( || Site::main( self.settings.address.clone() ) );
+		let client = self.client_of( &path , &site , request.headers() ).filter( |_| is_known );
+		let is_preflight = client.is_some() && request.method() == Method::OPTIONS;
 		// Who sends a sealed message is only known once it is read.
 		let wait = if sealed::is_sealed( &path ) {
 			None
@@ -332,6 +334,8 @@ impl Server {
 		let mut response = match wait.map( Failure::too_many_requests ) {
 			// Whoever watches the host asks for it by its number.
 			_ if !is_known && path != health::PATH => plain( StatusCode::NOT_FOUND ) ,
+			// It gives nothing away, and what comes after it is counted.
+			_ if is_preflight => nothing() ,
 			_ if inside.is_none() && path != health::PATH => {
 				self.closed( &path , &site , request.method() )
 			}
@@ -356,9 +360,7 @@ impl Server {
 			}
 			None if is_api => self.clone().api( visitor , site.clone() , request ).await ,
 			None if is_file => self.clone().file( visitor , site.clone() , request ).await ,
-			None if path == sealed::CONNECT_PATH => {
-				self.clone().connect( &site.address , request ).await
-			}
+			None if path == sealed::CONNECT_PATH => self.clone().connect( &site , request ).await ,
 			None if path == tested::PATH && site.app.is_none() && self.backups.is_some() => {
 				let backups = self.backups.as_ref().expect( "it was just there" );
 				tested::answer( backups , request ).await
@@ -378,7 +380,19 @@ impl Server {
 		};
 		let hosts = response.extensions_mut().remove::<Hosts>().unwrap_or_default();
 		set_headers( response.headers_mut() , &path , &site , self.settings.https , &hosts );
+		if let Some( origin ) = client {
+			let_client( response.headers_mut() , &origin , is_preflight );
+		}
 		response
+	}
+
+	/// Where a request came from, if a client of an app runs there and this address is for those.
+	fn client_of( &self , path: &str , site: &Site , headers: &HeaderMap ) -> Option<String> {
+		let is_for_them = [ api::PATH , sealed::KEY_PATH , sealed::CONNECT_PATH ].contains( &path )
+			|| sealed::is_sealed( path );
+		let origin =
+			api::text_of( headers , &ORIGIN ).filter( |_| is_for_them && site.app.is_none() )?;
+		self.dispatcher.has_client_at( &origin ).then_some( origin )
 	}
 
 	/// Counts a request for the address it came from. Those of somebody who is signed in count for
@@ -566,6 +580,13 @@ fn text( status: StatusCode , body: &'static str ) -> Response {
 	*response.status_mut() = status;
 	let kind = HeaderValue::from_static( "text/plain; charset=utf-8" );
 	response.headers_mut().insert( CONTENT_TYPE , kind );
+	response
+}
+
+/// Answers that all is well, with nothing in it.
+fn nothing() -> Response {
+	let mut response = Response::new( Bytes::new().into() );
+	*response.status_mut() = StatusCode::NO_CONTENT;
 	response
 }
 

@@ -46,6 +46,23 @@ pub struct Dispatcher {
 	api_keys: Option<Arc<dyn ByApiKey>> ,
 }
 
+/// What an app elsewhere uses before it has a key. The way there is open to read, so nothing in it is
+/// secret: the key that it gets is sealed for it alone.
+pub( crate ) const FOR_CLIENTS: [ &str; 2 ] = [ "clients.ask" , "clients.take" ];
+
+/// All that a lambda can use that reaches every site. Nothing here tells it anything that it did
+/// not get or bring itself.
+pub( crate ) const FOR_FETCHERS: [ &str; 8 ] = [
+	"files.details" ,
+	"files.read" ,
+	"files.start" ,
+	"logs.write" ,
+	"run.cancelled" ,
+	"run.progress" ,
+	"run.save" ,
+	"run.send" ,
+];
+
 impl Dispatcher {
 	#[ must_use ]
 	pub fn new( registry: Registry , callers: Arc<dyn Callers> ) -> Self {
@@ -68,6 +85,12 @@ impl Dispatcher {
 	#[ must_use ]
 	pub fn is_api_key( &self , key: &str ) -> bool {
 		self.api_keys.as_ref().is_some_and( |keys| keys.is_good( key ) )
+	}
+
+	/// Whether a client of an app runs there.
+	#[ must_use ]
+	pub fn has_client_at( &self , origin: &str ) -> bool {
+		self.api_keys.as_ref().is_some_and( |keys| keys.has_client_at( origin ) )
 	}
 
 	/// Who shows a cookie or a key is asked here, so that a sealed connection and the
@@ -155,6 +178,7 @@ impl Dispatcher {
 			caller ,
 			site: sent.site ,
 			cookie: sent.cookie ,
+			origin: sent.origin ,
 			handshake: sent.handshake ,
 			browser: sent.browser ,
 			visitor: sent.visitor ,
@@ -231,7 +255,20 @@ impl Dispatcher {
 	) -> Result<Caller , Failure> {
 		// Another site is refused first, whatever it asks for and with what.
 		// "null" is another site too: it is what a locked page has.
-		if sent.origin.as_ref().is_some_and( |origin| *origin != sent.site.address ) {
+		let elsewhere = sent.origin.as_ref().filter( |origin| **origin != sent.site.address );
+		let is_client = sent.site.app.is_none()
+			&& elsewhere.is_some_and( |origin| self.has_client_at( origin ) );
+		let is_asking = verb.is_some_and( |verb| FOR_CLIENTS.contains( &verb.name ) );
+		if is_asking && sent.came == Came::Plain && sent.bearer.is_none() && request.key.is_none()
+		{
+			return self.admit_client( sent , elsewhere.is_none() || is_client );
+		}
+		// Out of an app elsewhere only the key of its own gets in, and never a cookie.
+		// One that has ended gets that far too, so that the app learns why.
+		let is_by_key = sent.came == Came::Script
+			|| sent.came == Came::Keyed
+			|| ( sent.came == Came::Plain && sent.bearer.is_some() );
+		if elsewhere.is_some() && !( is_client && is_by_key && sent.cookie.is_empty() ) {
 			return Err( Failure::wrong_origin() );
 		}
 		if sent.came == Came::Script {
@@ -281,6 +318,13 @@ impl Dispatcher {
 			}
 			if !matches!( kind , Kind::Page | Kind::Lambda | Kind::Visitor ) || !verb.is_for( kind ) {
 				return Err( Failure::not_allowed( "This key cannot use that verb." ) );
+			}
+			if let Caller::Lambda( reach ) = &caller
+				&& reach.fetcher.is_some()
+				&& !FOR_FETCHERS.contains( &verb.name )
+			{
+				let message = "A lambda that reaches every site cannot use that verb.";
+				return Err( Failure::not_allowed( message ) );
 			}
 			// What lambdas ask for is limited by how many of them run.
 			if let Caller::Page( reach ) = &caller {
@@ -350,6 +394,17 @@ impl Dispatcher {
 		Ok( Caller::Session( signed_in ) )
 	}
 
+	/// The same for an app elsewhere that has no key yet. Whatever else came along counts for nothing.
+	fn admit_client( &self , sent: &Sent , is_listed: bool ) -> Result<Caller , Failure> {
+		if !is_listed || sent.site.app.is_some() {
+			return Err( Failure::wrong_origin() );
+		}
+		if !self.callers.is_set_up() {
+			return Err( Failure::not_set_up() );
+		}
+		Ok( Caller::Anyone( None ) )
+	}
+
 	/// The same for a request with an API key.
 	fn admit_api_key(
 		&self ,
@@ -377,6 +432,8 @@ impl Dispatcher {
 			account: request.account ,
 			input: &request.input ,
 			came: sent.came ,
+			origin: sent.origin.as_deref() ,
+			is_own_origin: sent.origin.as_ref() == Some( &sent.site.address ) ,
 		};
 		let caller = keys.by_api_key( key , &asked ).map_err( |error| as_failure( id , error ) )?;
 		if let Caller::Session( signed_in ) = &caller {

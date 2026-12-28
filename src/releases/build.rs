@@ -14,7 +14,7 @@ use crate::disk::{ Space , Stage };
 use crate::encryption::Uuid;
 use crate::json::Json;
 use crate::log;
-use crate::outside::{ Meter , Whose };
+use crate::outside::Whose;
 use crate::pieces::Piece;
 use crate::runner::{ Build , Built , Runner };
 use crate::sandboxes::Sandboxes;
@@ -143,9 +143,10 @@ impl Builder {
 				name: format!( "the build of {}" , lambda.name ) ,
 				list: "builds.hosts".to_owned() ,
 				hosts: hosts.clone() ,
-				meter: Some( Meter::new( *download ) ) ,
+				most_loaded: Some( *download ) ,
+				most_open: None ,
 			});
-			let _exit = self.sandboxes.exits().add( id , Arc::clone( &whose ) );
+			let exit = self.sandboxes.exits().add( id , Arc::clone( &whose ) );
 			let told = Arc::clone( refused );
 			let _telling = self.sandboxes.exits().tell(
 				id ,
@@ -164,7 +165,7 @@ impl Builder {
 				disk: *disk ,
 				longest: *time + SPARE_TIME ,
 			};
-			let is_over = || whose.meter.as_ref().is_some_and( Meter::is_over );
+			let is_over = || exit.is_over();
 			let built = self.runner.build( &what , &mut |bytes| log.add( bytes ) , &mut || {
 				why = if is_over() {
 					Some( Why::TooMuch )

@@ -96,6 +96,17 @@ struct From<'a> {
 	instance: Arc<Instance> ,
 	/// Whether it gets files as they are, and sends them so.
 	is_lambda: bool ,
+	/// If it is a lambda that knows nothing of the doc that its files go to.
+	only: Option<Only> ,
+}
+
+/// The one doc that a lambda brings files into without seeing it.
+#[ derive( Clone , Copy ) ]
+struct Only {
+	/// The UUIDs of the collection and the doc.
+	doc: ( Uuid , Uuid ) ,
+	/// Its action and the lambda itself, which its files are marked with.
+	by: ( Uuid , Uuid ) ,
 }
 
 impl Attached {
@@ -154,7 +165,15 @@ impl Attached {
 			self.people.instance( reach.instance ).context( "a key without an instance" )?;
 		// A key gets the same as a lambda, over a connection that the host has opened itself.
 		let is_lambda = matches!( call.caller.kind() , Kind::Lambda | Kind::Key );
-		Ok( From { reach , instance , is_lambda } )
+		let Some( fetcher ) = &reach.fetcher else {
+			return Ok( From { reach , instance , is_lambda , only: None } );
+		};
+		let into = fetcher.into.as_ref().ok_or_else( || {
+			Failure::not_allowed( "Whoever called this lambda named no doc for its files." )
+		})?;
+		let action = reach.run.as_ref().map_or( call.action_id , |run| run.action_id );
+		let only = Only { doc: into.doc , by: ( action , reach.piece ) };
+		Ok( From { reach: &into.reach , instance , is_lambda , only: Some( only ) } )
 	}
 
 	/// Saves something, unless the caller's key has ended.
@@ -272,8 +291,15 @@ impl Attached {
 			info = info.copy_of( &original.to_string() , copy );
 		}
 		let work = |tx: &WriteTx| {
-			let mut holder =
-				Holder::named( tx , &from.instance , from.reach , input , Access::Write )?;
+			let mut holder = match from.only {
+				None => Holder::named( tx , &from.instance , from.reach , input , Access::Write )? ,
+				Some( Only { doc , .. } ) => {
+					Holder::of( tx , &from.instance , from.reach , doc , Access::Write )?
+						.ok_or_else( || {
+							Failure::not_allowed( "The doc for its files is gone." )
+						})?
+				}
+			};
 			let files = holder.files_keys( tx , &from.instance , from.reach )?;
 			let wrapped = wrap_file_key( &files.own , holder.doc , id , &key );
 			let sealed = seal_file_info( &key , id , info.write().as_bytes() );
@@ -281,7 +307,11 @@ impl Attached {
 			( record.copy_of , record.is_from_lambda ) = ( copy_of , true );
 			record.older_keys = holder.attach( tx )?;
 			record.piece = record.piece.min( LAMBDA_PIECE );
+			record.by = from.only.map( |only| only.by );
 			check_original( tx , &record )?;
+			if let Some( ( original , _ ) ) = &record.copy_of {
+				Self::find( tx , &from , *original , Access::Write , true )?;
+			}
 			self.check_room( 0 )?;
 			let file = self.make( &from.instance , id )?;
 			add( tx , id , &record )?;
@@ -297,6 +327,7 @@ impl Attached {
 			attached: Arc::clone( self ) ,
 			instance: Arc::clone( &from.instance ) ,
 			reach: from.reach.clone() ,
+			only: from.only ,
 			origin: Origin::of( call , from.reach ) ,
 			file ,
 			key ,
@@ -329,6 +360,7 @@ impl Attached {
 			arrived: BTreeSet::new() ,
 			is_done: false ,
 			is_from_lambda: false ,
+			by: None ,
 			created_at: now ,
 			touched_at: now ,
 			copy_of: None ,
@@ -366,7 +398,8 @@ impl Attached {
 		id: Uuid ,
 		input: &Input ,
 	) -> Result<( Holder , Record )> {
-		let Some( moment ) = moment_of( tx , call , input )? else {
+		let moment = if from.only.is_some() { None } else { moment_of( tx , call , input )? };
+		let Some( moment ) = moment else {
 			return Self::find( tx , from , id , Access::Read , true );
 		};
 		let record = find( tx , id )?.filter( |record| record.is_done );
@@ -394,7 +427,13 @@ impl Attached {
 	) -> Result<( Holder , Record )> {
 		let record =
 			find( tx , id )?.filter( |record| record.is_done == is_done && record.gone.is_none() );
-		let record = record.ok_or_else( Failure::no_file )?;
+		// One that knows nothing of its doc sees only what it brought there itself.
+		let is_own = |record: &Record| {
+			from.only.is_none_or( |only| {
+				( record.collection , record.doc ) == only.doc && record.by == Some( only.by )
+			})
+		};
+		let record = record.filter( is_own ).ok_or_else( Failure::no_file )?;
 		let place = ( record.collection , record.doc );
 		let holder = Holder::of( tx , &from.instance , from.reach , place , want )?;
 		Ok( ( holder.ok_or_else( Failure::no_file )? , record ) )
@@ -497,8 +536,12 @@ impl Attached {
 
 	/// Makes a file of a lambda count.
 	fn keep_new( self: Arc<Self> , new: &mut FileWriter ) -> Result<Json> {
-		let from =
-			From { reach: &new.reach , instance: Arc::clone( &new.instance ) , is_lambda: true };
+		let from = From {
+			reach: &new.reach ,
+			instance: Arc::clone( &new.instance ) ,
+			is_lambda: true ,
+			only: new.only ,
+		};
 		new.info.size = new.record.size;
 		let sealed = seal_file_info( &new.key , new.id , new.info.write().as_bytes() );
 		let ( id , size ) = ( new.id , new.record.size );
@@ -732,9 +775,13 @@ impl Attached {
 			copies.insert( name.clone() , Json::object( part( *copy , &found )? ) );
 		}
 		let mut parts = part( id , record )?;
+		if from.only.is_none() {
+			parts.extend( [
+				( "collection" , holder.collection.name.as_str().into() ) ,
+				( "doc" , holder.id().into() ) ,
+			]);
+		}
 		parts.extend( [
-			( "collection" , holder.collection.name.as_str().into() ) ,
-			( "doc" , holder.id().into() ) ,
 			( "created_at" , record.created_at.into() ) ,
 			( "copies" , Json::Object( copies ) ) ,
 		]);

@@ -13,10 +13,13 @@ use tokio::time::{ sleep , timeout };
 
 use super::exits::Telling;
 use super::hello::tests::{ hello , records };
-use super::{ Exit , Exits , Hosts , MOST_OPEN , Meter , Outside , Soon , Ways , Whose };
+use super::{ Exit , Exits , Home , Hosts , MOST_CONNECTIONS , MOST_OPEN , Outside , Soon , Ways , Whose };
 use crate::encryption::Uuid;
 
 const PUBLIC: &str = "93.184.216.34";
+
+/// The public address of where the tests are.
+const HOME: &str = "93.184.216.99";
 
 /// An internet of the tests' own. Every public address in it is one server on this machine,
 /// which sends back what it got.
@@ -36,6 +39,7 @@ impl Ways for Web {
 			"metadata" => &[ "169.254.169.254" ] ,
 			"mixed" => &[ "10.0.0.1" , PUBLIC , "::1" ] ,
 			"changes" if time > 0 => &[ "127.0.0.1" ] ,
+			"home" => &[ HOME ] ,
 			"empty" => &[] ,
 			"none" => return Box::pin( async { Err( io::ErrorKind::NotFound.into() ) } ) ,
 			_ => &[ PUBLIC ] ,
@@ -119,18 +123,19 @@ impl Sandbox {
 	}
 
 	fn with_private( allowed: &[ &str ] , private: &[ &str ] ) -> Self {
-		Self::with( allowed , private , None )
-	}
-
-	fn with( allowed: &[ &str ] , private: &[ &str ] , meter: Option<Meter> ) -> Self {
-		let ( web , exits , id ) =
-			( Arc::new( Web::default() ) , Arc::new( Exits::default() ) , Uuid::random() );
 		let mut hosts = Hosts::default();
 		allowed.iter().for_each( |one| hosts.add( one ).unwrap() );
-		let whose = Arc::new( Whose { meter , ..Whose::lambda( "test/lambdas/out" , hosts ) } );
+		Self::with( hosts , private , None )
+	}
+
+	fn with( hosts: Hosts , private: &[ &str ] , most_loaded: Option<u64> ) -> Self {
+		let ( web , exits , id ) =
+			( Arc::new( Web::default() ) , Arc::new( Exits::default() ) , Uuid::random() );
+		let whose = Arc::new( Whose { most_loaded , ..Whose::lambda( "test/lambdas/out" , hosts ) } );
 		let exit = Some( exits.add( id , whose ) );
 		let private = private.iter().map( |one| one.parse().unwrap() ).collect();
-		let outside = Outside::with_ways( Arc::clone( &exits ) , private , web.clone() );
+		let outside =
+			Outside::with_ways( Arc::clone( &exits ) , private , Home::at( HOME ) , web.clone() );
 		let told = Arc::new( Mutex::new( Vec::new() ) );
 		let telling = {
 			let told = Arc::clone( &told );
@@ -550,8 +555,8 @@ async fn programs_find_the_way() {
 /// Bytes of every connection count together, and nothing comes after the last one.
 #[ tokio::test ]
 async fn a_download_that_is_too_large() {
-	let sandbox = Sandbox::with( &[ "example.com" ] , &[] , Some( Meter::new( 1000 ) ) );
-	let is_over = || sandbox.exits.find( sandbox.id ).unwrap().meter.as_ref().unwrap().is_over();
+	let sandbox = Sandbox::with( Hosts::any() , &[] , Some( 1000 ) );
+	let is_over = || sandbox.exit.as_ref().unwrap().is_over();
 	assert_eq!( sandbox.get( "http://example.com/" ).await.status , 200 );
 	let mut tunnel = sandbox.dig( "example.com:443" ).await;
 	assert!( !is_over() );
@@ -564,4 +569,51 @@ async fn a_download_that_is_too_large() {
 	assert_eq!( sandbox.get( "http://example.com/" ).await.status , 502 );
 	tunnel.write( &records( &hello( &[ "example.com" ] ) , 1000 ) ).await;
 	assert_eq!( tunnel.rest().await , b"" );
+}
+
+/// Every public site and nothing else, with few connections.
+#[ tokio::test ]
+async fn any_public_site() {
+	let sandbox = Sandbox::with( Hosts::any() , &[] , None );
+	for name in [ "example.com" , "www.example.org" ] {
+		assert_eq!( sandbox.get( &format!( "http://{name}/" ) ).await.status , 200 , "{name}" );
+	}
+	for ( address , says ) in [
+		( "http://example.com:8080/" , "another port than 80 or 443" ) ,
+		( "http://example.com:22/" , "another port than 80 or 443" ) ,
+		( "http://private.example.com/" , "has a private address" ) ,
+		( "http://machine.example.com/" , "has a private address" ) ,
+		( "http://metadata.example.com/" , "has a private address" ) ,
+		( "http://home.example.com/" , "that belongs to where the host is" ) ,
+		( "http://93.184.216.34/" , "and no address" ) ,
+		( "http://localhost/" , "and no address" ) ,
+	] {
+		let answer = sandbox.get( address ).await;
+		assert_eq!( answer.status , 403 , "{address}: {}" , answer.body );
+		assert!( answer.body.contains( says ) , "{address}: {}" , answer.body );
+	}
+	sandbox.reached();
+	let mut open = Vec::new();
+	for _ in 0..MOST_CONNECTIONS {
+		open.push( sandbox.dig( "example.com:443" ).await );
+	}
+	assert_eq!( sandbox.get( "http://example.com/" ).await.status , 503 );
+	assert_eq!( sandbox.reached().len() , MOST_CONNECTIONS );
+	drop( open.pop() );
+	for _ in 0..100 {
+		if sandbox.get( "http://example.com/" ).await.status == 200 {
+			return;
+		}
+		sleep( Duration::from_millis( 20 ) ).await;
+	}
+	panic!( "a place stays taken after its connection ended" );
+}
+
+/// The address of the network is refused for sites on a list too, unless the owner allows it.
+#[ tokio::test ]
+async fn the_address_of_the_host() {
+	let address = "http://home.example.com/";
+	assert_eq!( Sandbox::new( &[ "home.example.com" ] ).get( address ).await.status , 403 );
+	let sandbox = Sandbox::with_private( &[ "home.example.com" ] , &[ HOME ] );
+	assert_eq!( sandbox.get( address ).await.status , 200 );
 }

@@ -8,8 +8,9 @@ use anyhow::{ Context as _ , Result };
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 
-use super::{ App , Apps , Reached , paths };
+use super::{ App , Apps , Client , Reached , paths };
 use crate::backup::{ FromBackup , restored };
+use crate::clients::is_from;
 use crate::collections::{ Collection , Encryption };
 use crate::docs::may_add;
 use crate::docs::paths::Path;
@@ -172,6 +173,52 @@ impl Apps {
 		Ok( found )
 	}
 
+	/// What a client of an app reaches with an account that can open the app, if the app still lists
+	/// it.
+	///
+	/// # Errors
+	///
+	/// Those of the disk.
+	pub( crate ) fn reached_by_client(
+		&self ,
+		member: &Member ,
+		app: Uuid ,
+		client: &str ,
+	) -> Result<Option<Reached>> {
+		let Some( app ) = self.by_id( app ) else { return Ok( None ) };
+		let Some( client ) = app.clients.get( client ) else { return Ok( None ) };
+		if !app.instances.contains( &member.instance ) || !self.people.may_open( member , app.id )? {
+			return Ok( None );
+		}
+		let own = client.lambdas.iter().filter_map( |id| self.pieces().by_id( *id ) );
+		Ok( Some( Reached {
+			id: app.id ,
+			name: app.name.clone() ,
+			slug: app.slug.clone() ,
+			collections: client.collections.clone() ,
+			lambdas: own.map( |lambda| lambda.name.clone() ).collect() ,
+		}))
+	}
+
+	/// The app with a slug, and where a client of it can run.
+	pub( crate ) fn client_at( &self , slug: &str , client: &str ) -> Option<( Uuid , Vec<String> )> {
+		let app = self.find( slug )?;
+		Some( ( app.id , app.clients.get( client )?.origins.clone() ) )
+	}
+
+	/// The same for an app that is known.
+	pub( crate ) fn origins_of( &self , app: Uuid , client: &str ) -> Vec<String> {
+		let app = self.by_id( app );
+		let client = app.as_ref().and_then( |app| app.clients.get( client ) );
+		client.map( |client| client.origins.clone() ).unwrap_or_default()
+	}
+
+	/// Whether any client runs there.
+	pub( crate ) fn has_client_at( &self , origin: &str ) -> bool {
+		let is_there = |client: &Client| is_from( &client.origins , Some( origin ) );
+		self.list().iter().any( |app| app.clients.values().any( is_there ) )
+	}
+
 	/// What an app says of itself, and what its pages say about their collections.
 	pub( crate ) fn told_of( &self , app: Uuid ) -> ( Option<String> , String ) {
 		let Some( app ) = self.list().into_iter().find( |one| one.id == app ) else {
@@ -310,6 +357,7 @@ impl Apps {
 			repo: page.repo.clone() ,
 			trial: None ,
 			secrets: BTreeSet::new() ,
+			accounts: BTreeMap::new() ,
 			run: None ,
 			is_keyed: false ,
 			keyed: None ,
@@ -319,6 +367,7 @@ impl Apps {
 			alone: None ,
 			is_tight: false ,
 			opener: None ,
+			fetcher: None ,
 		};
 		let account = member.id;
 		let ( key , ends ) = self.people.new_page_key( signed_in.session , reach );

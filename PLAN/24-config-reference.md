@@ -180,7 +180,7 @@ service_keys:
 | `offline.keep_for` | How long data saved on a device opens without reaching the host | 7 days |
 | `offline.max_size` | The most space one device uses for the instance | 500 MB |
 | `secrets` | The values of the [secrets](07-people-and-permissions.md#limits-and-secrets) its lambdas need. Each has a `value` and the `lambdas` that may open it | None |
-| `service_keys` | The instance’s own keys for [services that use a key](21-outside-services.md#services-that-use-a-key), by the name of the service | None, so the host’s are used |
+| `service_keys` | The instance’s own keys for [services that use a key](21-outside-services.md#services-that-use-a-key), by the name of the service. Each is the key, or a map with its fields and `a_day` | None, so the host’s are used |
 | `encryption.level` and its four details | As for the host, for this instance only. Only the owner sees and changes them (see [The overall pick](10-encryption.md#the-overall-pick)) | The host’s |
 
 ## Collection
@@ -249,8 +249,17 @@ repos:
     token: "..."
 services:
   hugging_face:
-    key: "..."
+    name: Hugging Face
+    hosts: [huggingface.co]
+    get_it_at: https://huggingface.co/settings/tokens
+    key: {key: "...", a_day: 100}
   google:
+    name: Google
+    hosts: [www.googleapis.com]
+    sign_in: https://accounts.google.com/o/oauth2/v2/auth
+    tokens: https://oauth2.googleapis.com/token
+    revoke: https://oauth2.googleapis.com/revoke
+    more: {access_type: offline, prompt: consent}
     client_id: "..."
     client_secret: "..."
 ```
@@ -261,11 +270,11 @@ services:
 | Listening | The port on 127.0.0.1, and the addresses that the tunnel’s requests come from (see [Reaching the host](03-routes-and-addresses.md#reaching-the-host)) | 7363; 127.0.0.1 and the gateway of the host’s own Docker network |
 | Container | The Docker network, memory, CPU and data folder of the host’s own container. Only the start script reads it. The [runner’s container](18-sandbox.md#around-the-vm) follows the limits for sandboxes | 1 GB and 1 CPU |
 | Repos | Each repo’s name, address and access token, or a `folder` on the machine in place of the address, for development, how the host hears about new commits (a webhook, a timer or both), and whether it watches for new folders | None |
-| Services | The [outside services](21-outside-services.md#connected-accounts) that lambdas can use: sign-in and token addresses, client ID and client secret, or the host’s own key and its daily limit | None |
+| Services | The [outside services](21-outside-services.md#connected-accounts) that lambdas can use: the `hosts` their tokens and keys are for, and either the `sign_in`, `tokens` and `revoke` addresses with `client_id`, `client_secret` and `more` for what else the sign-in address wants, or `get_it_at`, the `fields` of a key if it has more than one, and the host’s own `key` with how many times `a_day` it is given out | None |
 | Public sites | The port and container of the site server: its memory, CPU, speed and requests a minute from one visitor address. For each site, the most it can store and how many versions are kept, for how long | 7364; 128 MB, half a CPU, 5 MB a second, 300; 2 GB, 5 versions, 30 days |
 | Public endpoints | How many run at once with how much memory and CPU, how many wait and for how long, the longest a call takes, calls a minute from one visitor address, calls a day for one endpoint, and the largest request | 1, with 512 MB and 1 CPU; 20, for 10 seconds; 10 seconds; 30; 5,000; 64 KB |
 | Cloudflare’s limits | The longest wait for an answer, the size of each upload piece, and the time between heartbeats on a stream | 100 seconds, 8 MB, 20 seconds |
-| Sandboxes | The runner, and the most memory and CPU all sandboxes use together | Firecracker; 8 GB and 4 threads on the first machine |
+| Sandboxes | The runner, the most memory and CPU all sandboxes use together, and where the host asks for its own public address | Firecracker; 8 GB and 4 threads on the first machine |
 | Nested calls | The part of that memory kept for them, and how deep they can go | 2 GB, and 3 GB from step 6 on; 5 deep |
 | One sandbox | The memory and CPU a lambda gets if it does not ask | 256 MB, 1 CPU |
 | Keeping warm | How long a sandbox stays ready for a lambda with no history, the longest for one with a history, how long a used one waits for its user, and the most kept ready for one lambda | 10 minutes, 1 hour, 5 minutes, 5 |

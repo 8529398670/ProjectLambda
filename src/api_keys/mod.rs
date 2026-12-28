@@ -3,6 +3,7 @@
 //! that only what its account can do now.
 
 pub( crate ) mod claude;
+mod client;
 mod opener;
 pub mod rights;
 
@@ -17,9 +18,11 @@ use jiff::{ SignedDuration , Timestamp };
 use serde::{ Deserialize , Serialize };
 
 use claude::Connector;
+use client::Client;
 pub use opener::Opener;
 
 use crate::apps::{ Apps , Reached };
+use crate::clients::Clients;
 use crate::encryption::{ SecretHash , Uuid };
 use crate::json::Json;
 use crate::keys::{ Credential , Ending , HOST_SCOPE };
@@ -104,6 +107,9 @@ pub( crate ) struct Record {
 	/// For one that is only for Claude.
 	#[ serde( default ) ]
 	connector: Option<Connector> ,
+	/// For one that is only for an app elsewhere.
+	#[ serde( default ) ]
+	client: Option<Client> ,
 	/// The person who made it.
 	made_by: Uuid ,
 	made: Timestamp ,
@@ -121,7 +127,14 @@ impl Record {
 
 	/// The start of the key itself.
 	fn scope( &self ) -> &str {
-		self.connector.as_ref().map_or( &self.scope , |connector| &connector.scope )
+		let connector = self.connector.as_ref().map( |connector| &connector.scope );
+		let client = self.client.as_ref().map( |client| &client.scope );
+		connector.or( client ).unwrap_or( &self.scope )
+	}
+
+	/// Whether it goes on for as long as somebody uses it.
+	fn is_renewed( &self ) -> bool {
+		self.connector.is_some() || self.client.is_some()
 	}
 }
 
@@ -129,6 +142,7 @@ impl Record {
 pub struct ApiKeys {
 	people: Arc<People> ,
 	apps: Arc<Apps> ,
+	clients: Arc<Clients> ,
 	settings: Settings ,
 }
 
@@ -155,9 +169,9 @@ pub( crate ) fn forget_account( tx: &WriteTx , account: Uuid ) -> Result<()> {
 pub( crate ) fn ends_to_tell( people: &People , now: Timestamp ) -> Result<Vec<Thing>> {
 	let mut found = Vec::new();
 	for ( place , record ) in people.database().view( |tx| tx.all::<Record>( API_KEYS ) )? {
-		// A connector goes on for as long as somebody uses it.
+		// Some go on for as long as somebody uses them.
 		let ends = record.ends.filter( |ends| *ends > now && ends.duration_since( now ) < SOON );
-		let ( Some( ends ) , None ) = ( ends , &record.connector ) else { continue };
+		let Some( ends ) = ends.filter( |_| !record.is_renewed() ) else { continue };
 		// A service account hears nothing, but whoever made its key does.
 		let person = if record.kind == KeyKind::Service { record.made_by } else { record.person };
 		let names = [ ( "name" , record.name.as_str() ) ];
@@ -213,6 +227,7 @@ pub( crate ) fn put_test_key( tx: &crate::store::WriteTx , id: Uuid , account: U
 		opens: Opens::default() ,
 		only_releases: false ,
 		connector: None ,
+		client: None ,
 		made_by: account ,
 		made: Timestamp::UNIX_EPOCH ,
 		ends: None ,
@@ -223,8 +238,13 @@ pub( crate ) fn put_test_key( tx: &crate::store::WriteTx , id: Uuid , account: U
 
 impl ApiKeys {
 	#[ must_use ]
-	pub fn new( people: Arc<People> , apps: Arc<Apps> , settings: Settings ) -> Arc<Self> {
-		Arc::new( Self { people , apps , settings } )
+	pub fn new(
+		people: Arc<People> ,
+		apps: Arc<Apps> ,
+		clients: Arc<Clients> ,
+		settings: Settings ,
+	) -> Arc<Self> {
+		Arc::new( Self { people , apps , clients , settings } )
 	}
 
 	/// Adds the verbs of this module.
@@ -267,10 +287,11 @@ impl ApiKeys {
 		self.people.database().update( |tx| {
 			// It can have been stopped since.
 			let Some( record ) = tx.get::<Record>( API_KEYS , id.as_bytes() )? else { return Ok( () ) };
-			// A connector ends only once nobody used it for long.
-			let ends = match &record.connector {
-				Some( _ ) => Some( now + SignedDuration::try_from( self.settings.unused )? ) ,
-				None => record.ends ,
+			// These end only once nobody used them for long.
+			let ends = if record.is_renewed() {
+				Some( now + SignedDuration::try_from( self.settings.unused )? )
+			} else {
+				record.ends
 			};
 			tx.put( API_KEYS , id.as_bytes() , &Record { used: Some( now ) , ends , ..record } )
 		})
@@ -302,8 +323,14 @@ impl ApiKeys {
 		}
 		let pieces = self.apps.pieces();
 		let few = record.connector.as_ref().and_then( |connector| connector.apps.as_ref() );
-		let all = self.apps.reached_by( member )?.into_iter();
+		let all = match ( &record.client , record.opens.app ) {
+			( Some( client ) , Some( app ) ) => {
+				Vec::from_iter( self.apps.reached_by_client( member , app , &client.name )? )
+			}
+			_ => self.apps.reached_by( member )? ,
+		};
 		Ok( all
+			.into_iter()
 			.filter( |app| record.opens.app.is_none_or( |only| only == app.id ) )
 			.filter( |app| few.is_none_or( |few| few.contains( &app.id ) ) )
 			.map( |app| record.opens.limit( app , pieces ) )
@@ -359,6 +386,7 @@ impl ApiKeys {
 			repo: String::new() ,
 			trial: None ,
 			secrets: BTreeSet::new() ,
+			accounts: BTreeMap::new() ,
 			run: None ,
 			is_keyed: false ,
 			keyed: None ,
@@ -368,6 +396,7 @@ impl ApiKeys {
 			alone: None ,
 			is_tight: record.opens.collections.is_some() ,
 			opener: None ,
+			fetcher: None ,
 		})
 	}
 }
@@ -412,6 +441,10 @@ impl ByApiKey for ApiKeys {
 		self.find( key ).is_ok_and( |found| found.is_some() )
 	}
 
+	fn has_client_at( &self , origin: &str ) -> bool {
+		self.apps.has_client_at( origin )
+	}
+
 	fn by_api_key( &self , key: &str , asked: &AskedByKey<'_> ) -> Result<Caller> {
 		let ( id , record ) = self.find( key )?.ok_or_else( Failure::key_ended )?;
 		if record.connector.is_some() != matches!( asked.came , Came::Claude( _ ) ) {
@@ -421,6 +454,7 @@ impl ByApiKey for ApiKeys {
 			let message = if is_connector { message } else { other };
 			return Err( Failure::key_not_allowed( message ).into() );
 		}
+		self.check_origin( &record , asked )?;
 		if record.only_releases != ( asked.verb.name == RELEASES ) {
 			return Err( Failure::key_not_allowed( "This key cannot use that verb." ).into() );
 		}
@@ -546,6 +580,8 @@ impl ApiKeys {
 				( "only_releases" , record.only_releases.into() ) ,
 				( "is_connector" , record.connector.is_some().into() ) ,
 				( "as_owner" , record.connector.is_some_and( |one| one.as_owner ).into() ) ,
+				( "is_client" , record.client.is_some().into() ) ,
+				( "origin" , record.client.and_then( |one| one.origin ).into() ) ,
 				( "made_at" , record.made.into() ) ,
 				( "used_at" , record.used.into() ) ,
 				( "ends_at" , record.ends.into() ) ,
@@ -557,6 +593,9 @@ impl ApiKeys {
 	fn make( &self , call: &Call , input: &Input ) -> Result<Json> {
 		let signed_in = call.signed_in()?;
 		let whose = self.whose( call , input )?;
+		if let Some( asked ) = input.optional_text( "client" )? {
+			return self.make_for_client( call , input , &whose , asked );
+		}
 		let name = names::clean( input.text( "name" )? );
 		let name = name.ok_or_else( || {
 			Failure::bad_input( "name" , "Write a name of at most 80 characters." )
@@ -590,18 +629,24 @@ impl ApiKeys {
 			opens ,
 			only_releases ,
 			connector ,
+			client: None ,
 			made_by: signed_in.person ,
 			made: now ,
 			ends ,
 			used: None ,
 		};
-		self.people.update_signed_in( signed_in.session , |tx| {
-			sweep( tx , now )?;
+		self.save_new( call , &credential , &record )
+	}
+
+	/// Saves a new key, and gives it the only time that it can be seen.
+	fn save_new( &self , call: &Call , credential: &Credential , record: &Record ) -> Result<Json> {
+		self.people.update_signed_in( call.signed_in()?.session , |tx| {
+			sweep( tx , record.made )?;
 			for account in &record.accounts {
 				// One can have been removed since it was looked at.
 				self.people.is_there( tx , *account )?;
 			}
-			tx.put( API_KEYS , credential.id.as_bytes() , &record )
+			tx.put( API_KEYS , credential.id.as_bytes() , record )
 		})?;
 		self.people.note( call , "api_keys.make" , &record.name )?;
 		Ok( Json::object( [

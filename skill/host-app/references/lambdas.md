@@ -53,6 +53,9 @@ Everything is one POST to `address` with `key`, `request_id` and `action_id` fro
 | `docs.add_to_list`, `docs.remove_from_list` | `collection`, `id`, `field`, `items`, `skip_present` | `revision` |
 | `docs.batch` | `changes`: up to 500 of `{"verb": …, "input": …}` | `results`. All or nothing |
 | `secrets.get` | `name` | `value` |
+| `services.token` | `service` | `token` and `ends_at` |
+| `services.key` | `service` | `values` by field, usually only `key`, and `level`: `own`, `instance` or `host` |
+| `services.list` | | `items`, as in [pages](pages.md#connected-accounts) |
 | `lambdas.call` | `lambda`, `input`, `docs` | What that lambda gave |
 | `locks.take` | `collection`, `name`, `wait` in seconds | `number`, which goes as `lock` into a doc change |
 | `locks.renew`, `locks.release` | `collection`, `name`, `number` | |
@@ -165,6 +168,36 @@ def is_github( secret , headers , body ):
 ## Other sites
 
 List each in `allowed_hosts`. Everything goes through the proxy in `HTTPS_PROXY`, which the usual libraries of each language follow by themselves. Another site gets a 403 that names the setting. On a Mac nothing is refused, so `host check` and the log of the host show what is missing.
+
+### Any public site
+
+A lambda that starts from an address which a person gives, such as a link to a picture or a video, says `allowed_hosts: any`. It reaches every public site on ports 80 and 443, and the host gives it nothing to carry out: no collections, secrets or other lambdas, and not who is calling. So make it a small one that only fetches, and let the page or another lambda do the rest.
+
+Its caller can name one doc for the files that it brings:
+
+```js
+const { name } = await host.call( "lambdas/fetch" , { address } , { into: { collection: "videos" , doc: id } } );
+```
+
+`host.start` takes the same option, and so does a lambda in the `input` of `lambdas.call` and `lambdas.start`. The lambda saves its files as usual, but without `collection` and `doc`. It can read back what it brought in this call, and it sees nothing else of the doc. It can also use its scratch disk, `logs.write`, and in a job `run.progress`, `run.save`, `run.send` and `run.cancelled`.
+
+Two of these calls run at a time, each with 4 GB of traffic and 20 connections at most, so start long work as a job. A view link cannot use one. Until the host knows its own public address, a call fails with `home_unknown`, and jobs wait.
+
+## Connected accounts
+
+A lambda can use what the person has at another service, such as an account at Google, or a key of theirs. The owner sets the service up in the `config.yaml` of the host. The lambda lists it:
+
+```yaml
+accounts:
+  google: [https://www.googleapis.com/auth/drive.file]   # what it wants to be allowed there
+  hugging_face: key                                      # a service with a plain key
+```
+
+- **Ask for a token each time**, with `services.token`. The host renews it, and it works for at least a few minutes. Never save one, or put one into an answer.
+- **`needs_connect`** says that the person has not connected it, has not allowed this app to use it, or allowed less than the list says. `details.missing` has what is missing. Let the page call `host.services.connect`, which only a person can answer.
+- **`service_limit`** says that the key was given out as often as its daily limit allows. `retry_after` is the time until midnight UTC. **`service_failed`** says that the service did not answer, so try again later.
+- **It reaches the addresses of the service** beside its own `allowed_hosts`, and the person sees both before they say yes.
+- **In a schedule** it works for the person who made it. Through a link for visitors there is no account, so it does not work.
 
 ## Many calls in a row
 

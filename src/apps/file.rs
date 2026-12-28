@@ -2,12 +2,13 @@
 
 use std::collections::BTreeMap;
 
-use super::{ App , paths };
+use super::{ App , Client , paths };
+use crate::clients::is_place;
 use crate::config::clean_address;
 use crate::config::reader::{ Reader , Section };
 use crate::encryption::Uuid;
 use crate::names;
-use crate::pieces::{ PieceKind , Pieces , full_name };
+use crate::pieces::{ PieceKind , Pieces , full_name , read_collections };
 use crate::yaml::{ self , Problem };
 
 const NOT_YET: [ &str; 2 ] = [ "offline" , "links" ];
@@ -71,6 +72,7 @@ pub( super ) fn parse( text: &str , known: &Known<'_> ) -> Result<( App , Vec<Pr
 		instances: read_instances( &top , known.instances ) ,
 		pages: read_pages( &top , known ) ,
 		lambdas: read_lambdas( &top , known ) ,
+		clients: read_clients( &top , known ) ,
 	};
 	top.finish();
 	let ( warnings , problems ) = reader.finish();
@@ -185,6 +187,37 @@ fn read_lambdas( top: &Section , known: &Known<'_> ) -> Vec<Uuid> {
 			Ok( lambda ) => found.push( lambda ) ,
 			Err( message ) => top.reader().add( Problem { line , message } ) ,
 		}
+	}
+	found
+}
+
+/// Reads the clients that run elsewhere, by their names.
+fn read_clients( top: &Section , known: &Known<'_> ) -> BTreeMap<String , Client> {
+	let section = top.child( "clients" );
+	let mut found = BTreeMap::new();
+	for ( name , line ) in section.keys() {
+		if !names::is_plain( name ) {
+			section.wrong( name , "is not a good name: only a-z, 0-9, - and _ can be in it" );
+		}
+		let own = section.child( name );
+		let mut origins = Vec::new();
+		for ( written , line ) in own.list( "origins" ).unwrap_or_default() {
+			if is_place( &written , known.main ) {
+				origins.push( written );
+				continue;
+			}
+			let message = format!(
+				"origins must hold https://addin.example.org, chrome-extension:// with the ID of an \
+				 extension, moz-extension or program, not {written:?}"
+			);
+			top.reader().add( Problem { line , message } );
+		}
+		if own.line( "origins" ) == 0 {
+			let message = format!( "the client {name} has no origins, which say where it runs" );
+			top.reader().add( Problem { line , message } );
+		}
+		let ( collections , lambdas ) = ( read_collections( &own ) , read_lambdas( &own , known ) );
+		found.insert( name.to_owned() , Client { origins , collections , lambdas } );
 	}
 	found
 }

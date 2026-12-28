@@ -239,6 +239,10 @@ pub const NOTICES_UNREAD: Bucket = Bucket( "notices_unread" );
 /// Those that are on their way, one for each sender.
 pub const NOTICES_WAITING: Bucket = Bucket( "notices_waiting" );
 /// What each person chose for them.
+/// The outside services that somebody connected, below the account.
+pub const CONNECTED: Bucket = Bucket( "connected" );
+/// How often the key of a service was handed out today, below whose it is.
+pub const SERVICE_COUNTS: Bucket = Bucket( "service_counts" );
 pub const NOTICE_CHOICES: Bucket = Bucket( "notice_choices" );
 /// What somebody was told that still lasts.
 pub const NOTICES_TOLD: Bucket = Bucket( "notices_told" );
@@ -249,7 +253,7 @@ pub const PUSH_DEVICES: Bucket = Bucket( "push_devices" );
 pub const PORTAL: Bucket = Bucket( "portal" );
 
 /// Every bucket of host.db.
-pub const HOST_BUCKETS: [ Bucket; 57 + cfg!( feature = "portal" ) as usize ] = [
+pub const HOST_BUCKETS: [ Bucket; 59 + cfg!( feature = "portal" ) as usize ] = [
 	PEOPLE ,
 	ACCOUNTS ,
 	INSTANCES ,
@@ -304,6 +308,8 @@ pub const HOST_BUCKETS: [ Bucket; 57 + cfg!( feature = "portal" ) as usize ] = [
 	NOTICES ,
 	NOTICES_UNREAD ,
 	NOTICES_WAITING ,
+	CONNECTED ,
+	SERVICE_COUNTS ,
 	NOTICE_CHOICES ,
 	NOTICES_TOLD ,
 	PUSH_DEVICES ,

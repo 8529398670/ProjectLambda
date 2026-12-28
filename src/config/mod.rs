@@ -8,11 +8,13 @@ pub mod edit;
 mod network;
 pub( crate ) mod reader;
 mod secret;
+mod services;
 #[ cfg( test ) ]
 pub( crate ) mod tests;
 pub( crate ) mod units;
 pub mod write;
 
+use std::collections::BTreeMap;
 use std::net::{ IpAddr , Ipv4Addr };
 use std::path::{ Path , PathBuf };
 use std::time::Duration;
@@ -25,6 +27,8 @@ use zeroize::Zeroizing;
 pub use command::{ USAGE , run };
 pub use network::Network;
 pub use secret::load_secret;
+pub use services::{ Given , KEY , KeyService , Service , ServiceKind , SignIn };
+pub( crate ) use services::{ has_all , read_given };
 
 use crate::api_keys;
 use crate::names::is_plain;
@@ -53,6 +57,8 @@ pub struct Settings {
 	pub port: u16 ,
 	pub trusted_proxies: Vec<Network> ,
 	pub repos: Vec<Repo> ,
+	/// What lambdas can use for somebody, by the name.
+	pub services: BTreeMap<String , Service> ,
 	pub sign_in_tries: u32 ,
 	pub link_lasts: Duration ,
 	pub signing_in: SigningIn ,
@@ -229,6 +235,10 @@ pub struct Sandboxes {
 	pub used_for: Duration ,
 	/// Addresses that are not public and that lambdas can still reach.
 	pub private_addresses: Vec<Network> ,
+	/// Where the host asks from which address it is seen.
+	pub own_address: String ,
+	/// Where the tokens and keys of each outside service are for.
+	pub service_hosts: BTreeMap<String , Hosts> ,
 	pub slow: Slow ,
 }
 
@@ -469,6 +479,9 @@ pub fn load_file( path: &Path ) -> Result<( Settings , Vec<Problem> )> {
 	Ok( ( parsed.settings , parsed.warnings ) )
 }
 
+/// Says from which address it is asked, on a line of its own.
+const OWN_ADDRESS: &str = "https://one.one.one.one/cdn-cgi/trace";
+
 /// The registries of images, and where the usual tools get their packages.
 const BUILD_HOSTS: [ &str; 21 ] = [
 	"docker.io" ,
@@ -533,7 +546,7 @@ fn parse( raw: &str , file: &Path ) -> Parsed {
 	}
 
 	let kinds: &[ _ ] = if pack.is_some() { &RUNNERS } else { &RUNNERS[ ..2 ] };
-	let sandboxes =
+	let mut sandboxes =
 		read_sandboxes( &top.child( "sandboxes" ) , kinds , read_slow( &top.child( "slow_lambdas" ) ) );
 	let builds = read_builds( &top.child( "builds" ) );
 	let people = top.child( "people" );
@@ -646,6 +659,9 @@ fn parse( raw: &str , file: &Path ) -> Parsed {
 	let updating = read_updating( &top.child( "updating" ) );
 	let alerts = read_alerts( &top.child( "alerts" ) );
 	let notifications = read_notifications( &top.child( "notifications" ) );
+	let services = services::read_services( &top.child( "services" ) );
+	sandboxes.service_hosts =
+		services.iter().map( |( name , one )| ( name.clone() , one.hosts.clone() ) ).collect();
 
 	let disk = top.size( "disk" , 20 * GB , 10 * MB , 100_000 * GB );
 	let images = top.size( "images" , 8 * GB , 10 * MB , 100_000 * GB );
@@ -673,6 +689,7 @@ fn parse( raw: &str , file: &Path ) -> Parsed {
 		port ,
 		trusted_proxies ,
 		repos ,
+		services ,
 		sign_in_tries ,
 		link_lasts ,
 		api_keys ,
@@ -1001,6 +1018,10 @@ fn read_sandboxes( section: &Section , kinds: &[ ( &str , RunnerKind ) ] , slow:
 	let memory = section.size( "memory" , 8 * GB , 256 * MB , 1000 * GB );
 	let most = usize::try_from( ready.number( "most" , 5 , 1 , 100 ) ).unwrap_or( 5 );
 	let private_addresses = read_networks( section , "private_addresses" , &[] );
+	let own_address = section.text( "own_address" , OWN_ADDRESS );
+	if ![ "https://" , "http://127.0.0.1:" ].iter().any( |start| own_address.starts_with( start ) ) {
+		section.wrong( "own_address" , &format!( "must start with https://, not {own_address:?}" ) );
+	}
 	let sandboxes = Sandboxes {
 		runner ,
 		memory ,
@@ -1014,6 +1035,8 @@ fn read_sandboxes( section: &Section , kinds: &[ ( &str , RunnerKind ) ] , slow:
 		ready_most: most ,
 		used_for: section.duration( "used_for" , 5 * MINUTE , SECOND , DAY ) ,
 		private_addresses ,
+		own_address ,
+		service_hosts: BTreeMap::new() ,
 		slow ,
 	};
 	one.finish();

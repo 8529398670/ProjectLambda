@@ -320,6 +320,13 @@ impl Connections {
 		let outcome = read_opening( request , Held::within( share , outside.part.clone() ) ).and_then(
 			|opening| {
 				request_id = opening.request_id.unwrap_or( request_id );
+				let is_elsewhere = outside
+					.origin
+					.as_ref()
+					.is_some_and( |origin| *origin != outside.site.address );
+				if is_elsewhere && opening.key.is_none() {
+					return Err( Failure::wrong_origin() );
+				}
 				let whose = match &opening.key {
 					Some( key ) => self.script_of( key , &outside )? ,
 					None => self

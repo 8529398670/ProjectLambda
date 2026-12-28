@@ -165,6 +165,22 @@ for ( const [ name , { touch , ...viewport } ] of Object.entries( SIZES ) ) {
 			await check( "claude-app" );
 			await owner.evaluate( ( name ) => Manage.enter( () => [ name , Connectors.result( { key: `${name}.${name}` } , name , `https://${name}.example.com/_host/mcp/${name}` , false ) ] ) , LONG );
 			await check( "claude-result" );
+			await owner.evaluate( ( name ) => Manage.enter( () => {
+				const accounts = [ "1" , "2" ].map( ( id ) => ( { id , name , instance: name , apps: [ { collections: { [ name ]: true , cards: false } , lambdas: [ `${name}/lambdas/${name}` ] } ] } ) );
+				return [ name , AllowClient.form( "A".repeat( 22 ) , null , { name , app: name , origin: `https://${name}.example.com` , accounts } ) ];
+			}) , LONG );
+			await check( "allow-client" );
+			await owner.evaluate( ( name ) => {
+				const at = new Date().toISOString();
+				const app = { id: "app" , name , wants: [ `https://${name}.example.com/${name}` ] , hosts: [ `${name}.example.com` , "example.com" ] , is_allowed: true };
+				const one = { service: name , name , kind: "sign_in" , account: "1" , account_name: name , instance: name , apps: [ app , app ] , at , can: [] , is_broken: false , a_day: null , level: "own" , fields: [] , get_it_at: null };
+				const key = { ...one , service: "key" , kind: "key" , account: "2" , at: null , level: null , fields: [ { field: "key" , name: "" } , { field: "other" , name } ] , get_it_at: "https://example.com/" };
+				const all = [ one , { ...one , is_broken: true } , { ...key , level: "instance" } , { ...key , level: "host" } , key ];
+				const about = ( more ) => new URLSearchParams( { app: "app" , view: "/" , ...more } );
+				return Manage.enter( () => [ name , Build.card( "" , Build.rows( all.map( ( one ) => Services.row( one , all ) ) , "" ) ) , Services.forOwner( `https://${name}.example.com/_host/connected` ) , Services.question( one , about() ) , ...Services.question( key , about() ) , Services.question( one , about( { disconnect: "x" } ) ) ] );
+			} , LONG );
+			await body.locator( "details" ).evaluateAll( ( all ) => all.forEach( ( one ) => { one.open = true; } ) );
+			await check( "services" );
 			await owner.evaluate( () => Bell.showNumber( 1234 ) ?? Notices.put( "bell" , Text.get( "bell.asks" ) , "bell.choose" , () => {} , () => {} ) );
 			await check( "bell" );
 			await owner.evaluate( ( name ) => {

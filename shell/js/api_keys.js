@@ -20,7 +20,7 @@ const ApiKeys = {
 		const ends = this.ending( one );
 		const buttons = [
 			// One for Claude has more time with each use.
-			one.ends_at && ( !one.is_connector || one.is_over ) && Build.button( Text.get( "api_keys.extend" ) , async () => {
+			one.ends_at && ( !one.is_connector && !one.is_client || one.is_over ) && Build.button( Text.get( "api_keys.extend" ) , async () => {
 				await Transport.send( "api_keys.extend" , { ...whose , id: one.id } );
 				await this.again( row , whose );
 				Manage.tell( Text.get( "editor.saved" ) );
@@ -34,17 +34,18 @@ const ApiKeys = {
 		];
 		const isLate = one.is_over || one.ends_soon;
 		const row = Build.row( {
-			icon: one.is_connector ? "stars" : "key",
+			icon: one.is_connector ? "stars" : one.is_client ? "box-arrow-up-right" : "key",
 			name: one.name,
-			details: [ one.is_connector && Text.get( one.as_owner ? "claude.kind_owner" : "claude.kind" ) , one.only_releases && Text.get( "api_keys.only_releases" ) , one.used_at ? Text.get( "api_keys.used" , { time: Build.time( one.used_at ) } ) : Text.get( "api_keys.never_used" ) , !isLate && ends ],
+			details: [ one.is_connector && Text.get( one.as_owner ? "claude.kind_owner" : "claude.kind" ) , one.is_client && Text.get( "clients.kind" , { place: AllowClient.where( one ) } ) , one.only_releases && Text.get( "api_keys.only_releases" ) , one.used_at ? Text.get( "api_keys.used" , { time: Build.time( one.used_at ) } ) : Text.get( "api_keys.never_used" ) , !isLate && ends ],
 			problem: isLate && ends,
 			buttons,
 		});
 		return row;
 	},
 
-	ending( { ends_at , is_over , is_connector } ) {
+	ending( { ends_at , is_over , is_connector , is_client } ) {
 		if ( !ends_at ) return Text.get( "api_keys.no_end" );
+		if ( is_client && !is_over ) return Text.get( "clients.ends" , { time: Build.time( ends_at ) } );
 		if ( is_connector && !is_over ) return Text.get( "claude.ends" , { time: Build.time( ends_at ) } );
 		return Text.get( is_over ? "api_keys.ended" : "api_keys.ends" , { time: Build.time( ends_at ) } );
 	},

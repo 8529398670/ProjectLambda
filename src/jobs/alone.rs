@@ -98,6 +98,7 @@ impl Jobs {
 			alone: start.alone ,
 			is_tight: start.is_tight ,
 			is_quiet: start.is_quiet ,
+			into: None ,
 			callback: None ,
 		};
 		let job = Job {

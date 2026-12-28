@@ -17,6 +17,7 @@ const Page = {
 		"channels.open" , "channels.close" , "channels.send" , "page.waiting",
 		"notices.send",
 		"schedules.save" , "schedules.list" , "schedules.run" , "schedules.pause" , "schedules.resume" , "schedules.delete",
+		"services.list" , "services.connect" , "services.disconnect",
 		"page.undo" , "page.redo" , "page.history" , "page.step" , "page.listen",
 	]),
 
@@ -182,7 +183,7 @@ const Page = {
 		if ( verb === "lambdas.start" && input?.later === true ) {
 			try { return await Waiting.answer( page , { input , ...act } ); } finally { page.waiting--; }
 		}
-		if ( isOf( "docs" ) || Docs.CALLS.has( verb ) && ( input?.docs ?? null ) !== null ) {
+		if ( isOf( "docs" ) || Docs.CALLS.has( verb ) && ( input?.docs ?? input?.into ?? null ) !== null ) {
 			try { return isDone( await Docs.answer( page , { verb , input , idempotency_key , ...act , ...this.savingOf( message ) } ) ); } finally { page.waiting--; }
 		}
 		if ( Object.hasOwn( Sharing.OTHERS , verb ) ) {
@@ -199,6 +200,9 @@ const Page = {
 		}
 		if ( isOf( "files" ) ) {
 			try { return isDone( await Files.answer( page , { verb , input , ...act } , tell , signal ) ); } finally { page.waiting--; }
+		}
+		if ( Services.VERBS.has( verb ) ) {
+			try { return await Services.answer( page , { verb , input } ); } finally { page.waiting--; }
 		}
 		if ( verb === "lambdas.follow" ) {
 			try { return await Jobs.follow( page , input ?? {} , tell , signal ); } finally { page.waiting--; }

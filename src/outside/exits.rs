@@ -3,6 +3,9 @@
 use std::collections::{ HashMap , HashSet };
 use std::sync::{ Arc , Mutex , MutexGuard , PoisonError };
 
+use tokio::sync::Semaphore;
+
+use super::any::{ MOST_CONNECTIONS , MOST_LOADED };
 use super::hosts::Hosts;
 use super::meter::Meter;
 use crate::encryption::Uuid;
@@ -19,7 +22,7 @@ pub type Tell = Arc<dyn Fn( &str ) + Send + Sync>;
 pub struct Exits( Mutex<HashMap<Uuid , Inside>> );
 
 struct Inside {
-	whose: Arc<Whose> ,
+	way: Arc<Way> ,
 	tell: Option<Tell> ,
 	/// What was told already, since `tell` was set.
 	told: HashSet<String> ,
@@ -33,8 +36,26 @@ pub struct Whose {
 	/// The setting that lists the sites, for the text of a refusal.
 	pub list: String ,
 	pub hosts: Hosts ,
-	/// Counts what it downloads, if there is a limit.
+	/// How many bytes each of its sandboxes can load and send, if there is a limit.
+	pub most_loaded: Option<u64> ,
+	/// How many connections each of them can have, if there is a limit of its own.
+	pub most_open: Option<usize> ,
+}
+
+/// The way out of one sandbox, with what it has used of it.
+#[ derive( Debug ) ]
+pub struct Way {
+	pub whose: Arc<Whose> ,
 	pub meter: Option<Meter> ,
+	pub( super ) open: Option<Arc<Semaphore>> ,
+}
+
+impl Way {
+	fn new( whose: Arc<Whose> ) -> Self {
+		let meter = whose.most_loaded.map( Meter::new );
+		let open = whose.most_open.map( |most| Arc::new( Semaphore::new( most ) ) );
+		Self { whose , meter , open }
+	}
 }
 
 impl Whose {
@@ -42,7 +63,15 @@ impl Whose {
 	#[ must_use ]
 	pub fn lambda( name: &str , hosts: Hosts ) -> Self {
 		let list = format!( "allowed_hosts of {name}" );
-		Self { name: name.to_owned() , list , hosts , meter: None }
+		// One that can go everywhere can also be led everywhere.
+		let is_any = hosts.are_any();
+		Self {
+			name: name.to_owned() ,
+			list ,
+			hosts ,
+			most_loaded: is_any.then_some( MOST_LOADED ) ,
+			most_open: is_any.then_some( MOST_CONNECTIONS ) ,
+		}
 	}
 }
 
@@ -50,9 +79,10 @@ impl Exits {
 	/// Lets a sandbox out until what this gives is dropped.
 	#[ must_use ]
 	pub fn add( self: &Arc<Self> , sandbox: Uuid , whose: Arc<Whose> ) -> Exit {
-		let inside = Inside { whose , tell: None , told: HashSet::new() };
+		let way = Arc::new( Way::new( whose ) );
+		let inside = Inside { way: Arc::clone( &way ) , tell: None , told: HashSet::new() };
 		self.lock().insert( sandbox , inside );
-		Exit { sandbox , exits: Arc::clone( self ) }
+		Exit { sandbox , exits: Arc::clone( self ) , way }
 	}
 
 	/// During a call, `tell` gets each refusal once.
@@ -69,25 +99,25 @@ impl Exits {
 		}
 	}
 
-	pub( super ) fn find( &self , sandbox: Uuid ) -> Option<Arc<Whose>> {
-		self.lock().get( &sandbox ).map( |inside| Arc::clone( &inside.whose ) )
+	pub( super ) fn find( &self , sandbox: Uuid ) -> Option<Arc<Way>> {
+		self.lock().get( &sandbox ).map( |inside| Arc::clone( &inside.way ) )
 	}
 
 	/// Passes a refusal on to whoever wants to know. Without a call it can still say something
 	/// about an earlier one, so the log does not have what it was.
 	pub( super ) fn refused( &self , sandbox: Uuid , text: &str ) {
-		let ( tell , whose ) = {
+		let ( tell , way ) = {
 			let mut all = self.lock();
 			let Some( inside ) = all.get_mut( &sandbox ) else { return };
 			let text = if inside.tell.is_some() { text } else { "" };
 			if inside.told.len() >= MOST_TOLD || !inside.told.insert( text.to_owned() ) {
 				return;
 			}
-			( inside.tell.clone() , Arc::clone( &inside.whose ) )
+			( inside.tell.clone() , Arc::clone( &inside.way ) )
 		};
 		match tell {
 			Some( tell ) => tell( text ) ,
-			None => log!( "[outside] {} was refused a site between two calls" , whose.name ) ,
+			None => log!( "[outside] {} was refused a site between two calls" , way.whose.name ) ,
 		}
 	}
 
@@ -101,6 +131,15 @@ impl Exits {
 pub struct Exit {
 	sandbox: Uuid ,
 	exits: Arc<Exits> ,
+	way: Arc<Way> ,
+}
+
+impl Exit {
+	/// Whether more went through it than is allowed.
+	#[ must_use ]
+	pub fn is_over( &self ) -> bool {
+		self.way.meter.as_ref().is_some_and( Meter::is_over )
+	}
 }
 
 impl Drop for Exit {

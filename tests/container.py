@@ -217,6 +217,33 @@ def try_outside( browser ):
 	return all( good )
 
 
+def try_everywhere( browser ):
+	"""A lambda that reaches every public site, and no place that belongs to this one."""
+	def ask( *steps ):
+		given = { "lambda": "lambdas/fetcher" , "input": { "steps": steps } }
+		return browser.send( "lambdas.call" , path="/test" , input=given )[ "answers" ]
+
+	def there( address ):
+		return { "site": f"http://{address.replace( '.' , '-' )}.sslip.io/" }
+
+	good = [
+		check( "any site" , ask( { "site": "https://www.iana.org/" } )[ 0 ][ 0 ] , 200 ) ,
+		check( "another port" , ask( { "site": "http://example.org:8080/" } )[ 0 ][ 0 ] , 403 ) ,
+		check( "20 connections and no more" , ask( { "open": 22 } )[ 0 ] , [ 200 ] * 20 + [ 503 ] * 2 ) ,
+	]
+	own = subprocess.run( [ "hostname" , "-I" ] , check=True , capture_output=True , text=True ).stdout.split()
+	own = [ address for address in own if "." in address ][ :10 ]
+	with urllib.request.urlopen( "https://one.one.one.one/cdn-cgi/trace" ) as answer:
+		lines = answer.read().decode().splitlines()
+	outer = next( line.removeprefix( "ip=" ) for line in lines if line.startswith( "ip=" ) )
+	answers = ask( *( there( address ) for address in [ *own , "127.0.0.1" , "169.254.169.254" ] ) )
+	good.append( check( "a place in this network" , [ one for one in answers if one[ 0 ] == 200 ] , [] ) )
+	if "." in outer:
+		said = ask( there( outer ) )[ 0 ][ 1 ]
+		good.append( check( "the address of this network" , "where the host is" in said , True ) )
+	return all( good )
+
+
 def try_repos():
 	"""Gets real repos, which needs Git and the certificates in the image."""
 	def add( address ):
@@ -274,6 +301,7 @@ def main():
 			browser = set_up()
 			good = try_keys( browser ) and try_scratch( browser , Path( folder ) )
 			good = try_outside( browser ) and good
+			good = try_everywhere( browser ) and good
 			good = try_repos() and good
 			good = try_lambdas( browser ) and good
 		finally:

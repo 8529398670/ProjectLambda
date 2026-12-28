@@ -101,7 +101,7 @@ It does not protect against a host that has itself been taken over, because the 
 It is in use by its owner, and still being built.
 
 - **Works**: all of the above, one person with several accounts, undo, jobs, backups, moving an app to another host, and packing one to run without the host.
-- **Works too**: other people, with sharing, groups and links, live updates between devices, working offline, API keys for scripts, connectors for Claude, notifications on a phone or computer, schedules, and webhooks in both directions.
+- **Works too**: other people, with sharing, groups and links, live updates between devices, working offline, API keys for scripts, connectors for Claude, notifications on a phone or computer, schedules, webhooks in both directions, apps that run elsewhere such as a browser extension, and accounts at outside services such as Google.
 - **Being built now**: programs outside the host, connected accounts and public sites.
 
 [The plan](PLAN/README.md) describes the whole design, including what is not built yet. [Step 6](PLAN/steps/6.md#progress) shows how far the current work is.

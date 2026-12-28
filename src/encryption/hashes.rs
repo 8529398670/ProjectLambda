@@ -86,6 +86,12 @@ pub fn read_page_file_secret( key: &PageFileKey , secret: &str ) -> Option<[ Uui
 	Some( [ id( 0 )? , id( 16 )? , id( 32 )? ] )
 }
 
+/// The hash of some bytes.
+#[ must_use ]
+pub fn sha256( bytes: &[ u8 ] ) -> [ u8; 32 ] {
+	Sha256::digest( bytes ).into()
+}
+
 /// What a webhook is signed with.
 #[ must_use ]
 pub fn hmac_sha256( key: &[ u8 ] , message: &[ u8 ] ) -> [ u8; 32 ] {

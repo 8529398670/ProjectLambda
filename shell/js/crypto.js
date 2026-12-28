@@ -42,6 +42,7 @@ const Crypt = {
 		"job.result": [ "uuid" , "uuid" , "number" ],
 		"escrow.keys": [ "uuid" , "uuid" , "number" ],
 		"key.subkeys": [ "uuid" , "uuid" , "number" , "uuid" ],
+		"client.key": [ "text" ],
 	},
 	signed: {
 		"owner.list": [ "text" ],
@@ -268,6 +269,14 @@ const Crypt = {
 	fingerprint( publicKey ) {
 		this.needsToWork();
 		return sodium.to_base64( this.fingerprintOf( publicKey ) , sodium.base64_variants.URLSAFE_NO_PADDING );
+	},
+
+	// code is what two people compare, or one person in two places. It is the start of such a name, in
+	// letters and digits that nobody takes for each other.
+	code( name ) {
+		const letters = "ABCDEFGHJKMNPQRSTVWXYZ0123456789";
+		const text = [ ...this.fromBase64( name ).subarray( 0 , 8 ) ].map( ( byte ) => letters[ byte % 32 ] ).join( "" );
+		return `${text.slice( 0 , 4 )}-${text.slice( 4 )}`;
 	},
 
 	// Sealing with a key.

@@ -38,6 +38,8 @@ const RIGHTS: &[ ( Who , &[ &str ] ) ] = &[
 	(
 		Who::Anyone ,
 		&[
+			"clients.ask" ,
+			"clients.take" ,
 			"holders.sign_in" ,
 			"invites.join" ,
 			"invites.look" ,
@@ -62,10 +64,19 @@ const RIGHTS: &[ ( Who , &[ &str ] ) ] = &[
 			"api_keys.make" ,
 			"api_keys.page" ,
 			"api_keys.stop" ,
+			"clients.give" ,
+			"clients.look" ,
+			"clients.refuse" ,
 			"app_keys.read" ,
 			"app_keys.save" ,
 			"apps.list" ,
 			"attention.mine" ,
+			"connected.allow" ,
+			"connected.begin" ,
+			"connected.finish" ,
+			"connected.list" ,
+			"connected.remove" ,
+			"connected.save_key" ,
 			"devices.end" ,
 			"devices.list" ,
 			"devices.push" ,
@@ -234,6 +245,9 @@ const RIGHTS: &[ ( Who , &[ &str ] ) ] = &[
 			"schedules.resume" ,
 			"schedules.run" ,
 			"schedules.save" ,
+			"services.key" ,
+			"services.list" ,
+			"services.token" ,
 		] ,
 	) ,
 	(
@@ -284,6 +298,11 @@ const RIGHTS: &[ ( Who , &[ &str ] ) ] = &[
 
 /// What is refused to everybody at the host's own address.
 const ONLY_AT_AN_APP: [ &str; 3 ] = [ "app_keys.read" , "app_keys.save" , "passes.use" ];
+
+/// The name of every verb, in order.
+pub fn every_verb() -> Vec<&'static str> {
+	table().into_keys().collect()
+}
 
 /// The line of each verb. The settings screens are all for the owner.
 fn table() -> BTreeMap<&'static str , Who> {

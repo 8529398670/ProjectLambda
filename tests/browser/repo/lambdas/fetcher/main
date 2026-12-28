@@ -1,0 +1,71 @@
+#!/usr/bin/env python3
+"""Reaches every public site, so the host lets it do little else. It tries what it is asked to, one
+step after the other, and gives back what came of each, with all that it was told about the call.
+
+A step has "verb" and "input", or "put" with the contents of a new file, or "get" with the ID of
+one. In place of an ID, "last" is the file that it brought last. One with "site" asks for a page of
+another site, and one with "open" keeps that many connections to example.com open at once."""
+
+import base64
+import json
+import os
+import socket
+import sys
+import urllib.error
+import urllib.request
+
+got = json.load( sys.stdin )
+context = got[ "context" ]
+last = None
+
+
+def ask( step ):
+	if "verb" in step:
+		body = { name: context[ name ] for name in ( "key" , "request_id" , "action_id" ) } | step
+		headers = { "Content-Type": "application/json" }
+		return urllib.request.Request( context[ "address" ] , data=json.dumps( body ).encode() , headers=headers )
+	address = context[ "address" ].removesuffix( "/api" ) + "/file"
+	headers = { "Authorization": f"Bearer {context['key']}" }
+	if "get" in step:
+		return urllib.request.Request( f"{address}/{last if step['get'] == 'last' else step['get']}" , headers=headers )
+	about = { "name": "found.txt" , "type": "text/plain" } | step.get( "about" , {} )
+	headers[ "Host-File" ] = base64.urlsafe_b64encode( json.dumps( about ).encode() ).decode().rstrip( "=" )
+	return urllib.request.Request( address , data=step[ "put" ].encode() , headers=headers )
+
+
+def visit( address ):
+	try:
+		with urllib.request.urlopen( address , timeout=20 ) as answer:
+			return [ answer.status , answer.reason ]
+	except urllib.error.HTTPError as error:
+		return [ error.code , error.reason ]
+	except OSError as error:
+		return [ 0 , str( error ) ]
+
+
+def hold( count ):
+	name , _ , port = os.environ[ "https_proxy" ].removeprefix( "http://" ).rstrip( "/" ).rpartition( ":" )
+	lines , answers = [] , []
+	for _ in range( count ):
+		lines.append( socket.create_connection( ( name , int( port ) ) , timeout=20 ) )
+		lines[ -1 ].sendall( b"CONNECT example.com:443 HTTP/1.1\r\nHost: example.com:443\r\n\r\n" )
+		answers.append( int( lines[ -1 ].recv( 4096 ).split()[ 1 ] ) )
+	return answers
+
+
+answers = []
+for step in got[ "input" ].get( "steps" , [] ):
+	if "site" in step or "open" in step:
+		answers.append( visit( step[ "site" ] ) if "site" in step else hold( step[ "open" ] ) )
+		continue
+	try:
+		with urllib.request.urlopen( ask( step ) ) as answer:
+			if "get" in step:
+				answers.append( answer.read().decode() )
+				continue
+			answers.append( json.load( answer ) )
+			if "put" in step:
+				last = answers[ -1 ].get( "result" , answers[ -1 ] )[ "id" ]
+	except urllib.error.HTTPError as error:
+		answers.append( json.load( error )[ "error" ][ "code" ] )
+json.dump( { "result": { "answers": answers , "context": { name: value for name , value in context.items() if name != "key" } } } , sys.stdout )

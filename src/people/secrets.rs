@@ -1,12 +1,14 @@
 //! The secrets in the `config.yaml` of an instance, such as the key of an outside service.
 
-use std::collections::{ BTreeMap , BTreeSet };
+use std::collections::{ BTreeMap , BTreeSet , VecDeque };
 use std::fmt;
+use std::sync::{ Mutex , PoisonError };
 
 use anyhow::{ Result , bail };
 use zeroize::Zeroizing;
 
 use crate::config::reader::Reader;
+use crate::config::{ Given , read_given };
 use crate::names;
 use crate::pieces::{ PieceKind , full_name };
 use crate::wire::Failure;
@@ -18,11 +20,17 @@ const SHORTEST: usize = 4;
 
 /// What the logs have in the place of a secret.
 const HIDDEN: &str = "[secret]";
+/// How many tokens and keys that lambdas got are looked for in what is logged.
+const MOST_GIVEN: usize = 300;
 
 /// The secrets of one instance. They are wiped when this goes.
 #[ derive( Default ) ]
 pub struct Secrets {
 	all: BTreeMap<String , Secret> ,
+	/// The keys of outside services, by the name of the service.
+	keys: BTreeMap<String , Given> ,
+	/// What lambdas got of others: tokens, and keys of the host or of people. The newest is last.
+	given: Mutex<VecDeque<Zeroizing<String>>> ,
 	/// What to look for, the longest first.
 	parts: Vec<Zeroizing<String>> ,
 }
@@ -71,6 +79,15 @@ impl Secrets {
 			one.finish();
 			secrets.add( name , value , lambdas );
 		}
+		let services = reader.open( "" , Some( &node ) ).child( "service_keys" );
+		for ( name , _ ) in services.keys() {
+			if let Some( given ) = read_given( &services , name ) {
+				for value in given.values.values() {
+					secrets.note_given( value.reveal() );
+				}
+				secrets.keys.insert( name.to_owned() , given );
+			}
+		}
 		let ( _ , problems ) = reader.finish();
 		if !problems.is_empty() {
 			let lines: Vec<_> = problems.iter().map( ToString::to_string ).collect();
@@ -107,6 +124,27 @@ impl Secrets {
 		Ok( &secret.value )
 	}
 
+	/// The key of the instance for an outside service.
+	#[ must_use ]
+	pub( crate ) fn key_of( &self , service: &str ) -> Option<&Given> {
+		self.keys.get( service )
+	}
+
+	/// Keeps something out of the logs that a lambda gets.
+	pub( crate ) fn note_given( &self , value: &str ) {
+		if value.len() < SHORTEST {
+			return;
+		}
+		let mut given = self.given.lock().unwrap_or_else( PoisonError::into_inner );
+		if given.iter().any( |one| one.as_str() == value ) {
+			return;
+		}
+		if given.len() >= MOST_GIVEN {
+			given.pop_front();
+		}
+		given.push_back( Zeroizing::new( value.to_owned() ) );
+	}
+
 	/// Whether there is one with this name.
 	#[ must_use ]
 	pub fn has( &self , name: &str ) -> bool {
@@ -117,7 +155,8 @@ impl Secrets {
 	#[ must_use ]
 	pub fn hide( &self , text: &str ) -> String {
 		let mut text = text.to_owned();
-		for part in &self.parts {
+		let given = self.given.lock().unwrap_or_else( PoisonError::into_inner );
+		for part in self.parts.iter().chain( given.iter() ) {
 			if text.contains( part.as_str() ) {
 				text = text.replace( part.as_str() , HIDDEN );
 			}

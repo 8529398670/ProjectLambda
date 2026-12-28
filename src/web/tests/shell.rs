@@ -62,8 +62,8 @@ fn the_shell_fits_together() {
 			assert!( page.contains( &format!( "id=\"{id}\"" ) ) , "{name} wants #{id}" );
 		}
 		assert!( !script.contains( "innerHTML" ) , "{name} writes HTML" );
-		let sends =
-			[ "/_host/sealed" , "/_host/connect" , "Connection." ].map( |text| script.contains( text ) );
+		let sends = [ "/_host/sealed" , "/_host/connect\"" , "Connection." ]
+			.map( |text| script.contains( text ) );
 		let is_line = name == "shell/js/connection.js";
 		let want = [ is_line , is_line , name == "shell/js/transport.js" ];
 		assert_eq!( sends , want , "{name} and the connection" );
@@ -119,6 +119,11 @@ fn the_shell_fits_together() {
 		"attention.put_off" ,
 		"backups.list" ,
 		"backups.start" ,
+		"clients.ask" ,
+		"clients.give" ,
+		"clients.look" ,
+		"clients.refuse" ,
+		"clients.take" ,
 		"collections.all" ,
 		"collections.count" ,
 		"collections.look" ,
@@ -256,6 +261,12 @@ fn the_shell_fits_together() {
 		"logs.times" ,
 		"logs.write" ,
 		"look.save" ,
+		"connected.allow" ,
+		"connected.begin" ,
+		"connected.finish" ,
+		"connected.list" ,
+		"connected.remove" ,
+		"connected.save_key" ,
 		"my_schedules.choices" ,
 		"my_schedules.delete" ,
 		"my_schedules.list" ,
@@ -333,6 +344,9 @@ fn the_shell_fits_together() {
 		"schedules.resume" ,
 		"schedules.run" ,
 		"schedules.save" ,
+		"services.connect" ,
+		"services.disconnect" ,
+		"services.list" ,
 		"webhooks.list" ,
 		"webhooks.remove" ,
 		"webhooks.save" ,
@@ -452,6 +466,7 @@ fn the_shell_fits_together() {
 		"schedule_failing" ,
 		"schedule_flood" ,
 		"schedule_paused" ,
+		"service" ,
 		"shared" ,
 		"storage_nearly_full" ,
 		"test" ,

@@ -2,6 +2,7 @@
 //! nothing on the local network. It takes HTTP, HTTPS and WebSocket.
 
 mod addresses;
+mod any;
 mod exits;
 mod hello;
 mod hosts;
@@ -23,9 +24,13 @@ use tokio::task::spawn_blocking;
 use tokio::time::timeout;
 
 pub( crate ) use self::addresses::is_public;
+pub use self::any::Home;
+#[ cfg( test ) ]
+use self::any::MOST_CONNECTIONS;
+pub( crate ) use self::any::Place;
 pub use self::exits::{ Exit , Exits , Tell , Whose };
+pub( crate ) use self::hosts::ANY;
 pub use self::hosts::Hosts;
-pub use self::meter::Meter;
 use self::proxy::Refusal;
 use crate::config::Network;
 
@@ -81,6 +86,8 @@ pub struct Outside {
 	exits: Arc<Exits> ,
 	/// Addresses that are not public and still allowed.
 	private: Vec<Network> ,
+	/// Addresses that are public, but belong to where the host is.
+	home: Arc<Home> ,
 	ways: Arc<dyn Ways> ,
 	open: Arc<Semaphore> ,
 }
@@ -95,17 +102,19 @@ struct Target {
 
 impl Outside {
 	#[ must_use ]
-	pub fn new( exits: Arc<Exits> , private: Vec<Network> ) -> Arc<Self> {
+	pub fn new( exits: Arc<Exits> , private: Vec<Network> , home: Arc<Home> ) -> Arc<Self> {
 		let turns = Arc::new( Semaphore::new( MOST_LOOKUPS ) );
-		Self::with_ways( exits , private , Arc::new( Real { turns } ) )
+		Self::with_ways( exits , private , home , Arc::new( Real { turns } ) )
 	}
 
 	pub( crate ) fn with_ways(
 		exits: Arc<Exits> ,
 		private: Vec<Network> ,
+		home: Arc<Home> ,
 		ways: Arc<dyn Ways> ,
 	) -> Arc<Self> {
-		Arc::new( Self { exits , private , ways , open: Arc::new( Semaphore::new( MOST_OPEN ) ) } )
+		let open = Arc::new( Semaphore::new( MOST_OPEN ) );
+		Arc::new( Self { exits , private , home , ways , open } )
 	}
 
 	/// Connects to a site that is allowed. It goes to an address that was checked, and the name
@@ -118,12 +127,18 @@ impl Outside {
 		if found.is_empty() {
 			return Err( failed( "was not found" ) );
 		}
+		let is_public = found.iter().any( |one| addresses::is_public( one.to_canonical() ) );
 		let good: Vec<_> =
 			found.into_iter().filter( |address| self.is_allowed( *address ) ).collect();
 		if good.is_empty() {
+			let what = if is_public {
+				"an address that belongs to where the host is"
+			} else {
+				"a private address"
+			};
 			return Err( Refusal::told( format!(
-				"site_not_allowed: {name} has a private address, and sandboxes.private_addresses \
-				 of the host does not list it"
+				"site_not_allowed: {name} has {what}, and sandboxes.private_addresses of the host \
+				 does not list it"
 			)));
 		}
 		for address in good.into_iter().take( MOST_ADDRESSES ) {
@@ -139,6 +154,7 @@ impl Outside {
 
 	fn is_allowed( &self , address: IpAddr ) -> bool {
 		let address = address.to_canonical();
-		addresses::is_public( address ) || self.private.iter().any( |one| one.contains( address ) )
+		addresses::is_public( address ) && !self.home.has( address )
+			|| self.private.iter().any( |one| one.contains( address ) )
 	}
 }

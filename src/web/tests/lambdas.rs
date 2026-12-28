@@ -330,7 +330,7 @@ fn a_key_from_another_sandbox() {
 	let door = ForLambdas::at_socket(
 		folder.path() ,
 		pass.clone() ,
-		Outside::new( Arc::default() , Vec::new() ) ,
+		Outside::new( Arc::default() , Vec::new() , Arc::default() ) ,
 	)
 	.unwrap();
 	runtime().spawn( serve_lambdas(

@@ -28,6 +28,7 @@ sandboxes:
     most: 5                 # the most that are ready for one lambda
   used_for: 5m              # how long the sandbox of a warm lambda waits for the next call of the same person
   private_addresses: []     # addresses on the local network, or ranges such as 192.168.1.0/28, that lambdas can reach if they also list the site's name; all others there are refused
+  own_address: https://one.one.one.one/cdn-cgi/trace  # where the host asks once an hour for its own public address, which lambdas with allowed_hosts: any must not reach
 builds:                     # how the images of lambdas with a Dockerfile are built, one at a time
   time: 10m                 # the longest that one takes
   download: 2GB             # the most that one downloads
@@ -123,6 +124,21 @@ alerts:                     # what tells the owner that something needs them
     # pushover: {token: "", user: ""}
     # ipb: {address: https://push.example.com, token: "", user: ""}
   watched_by: ""            # another machine that looks if the host is up, by its SSH name: scripts/watch.sh
+services:                   # outside services that lambdas can use for somebody; the screen "Connected accounts" shows the return address that each asks for
+  # google:                 # Google ends a sign-in after 7 days for as long as its project there is in the state "Testing"
+  #   name: Google
+  #   sign_in: https://accounts.google.com/o/oauth2/v2/auth
+  #   tokens: https://oauth2.googleapis.com/token
+  #   revoke: https://oauth2.googleapis.com/revoke
+  #   more: {access_type: offline, prompt: consent}   # without these Google gives no lasting access
+  #   client_id: ""
+  #   client_secret: ""
+  #   hosts: [www.googleapis.com, slides.googleapis.com]   # where its tokens are for; the access drive.file reaches only files that an app made
+  # hugging_face:           # one with a plain key, which each person can enter
+  #   name: Hugging Face
+  #   get_it_at: https://huggingface.co/settings/tokens
+  #   hosts: [huggingface.co, router.huggingface.co]
+  #   key: {key: "", a_day: 100}   # a key of the host for everybody, if there is one, and how often a day it is given out
 notifications:              # what apps and the host tell people
   devices: true             # browsers can show them, also while the host is not open
   senders:                  # each person enters their own key there, on the screen of the bell

@@ -33,7 +33,10 @@ const FILES_PREFIX: &str = "/_host/files/";
 pub const WORKER_PATH: &str = "/_host/worker.js";
 
 /// The shell's own addresses under /_host/.
-pub const SHELL_PAGES: [ &str; 22 ] = [
+pub const SHELL_PAGES: [ &str; 25 ] = [
+	"/_host/allow" ,
+	"/_host/services" ,
+	"/_host/connected" ,
 	"/_host/sign-in" ,
 	"/_host/join" ,
 	"/_host/pass" ,
@@ -158,6 +161,22 @@ pub fn set_headers( headers: &mut HeaderMap , path: &str , site: &Site , https: 
 			set( "cache-control" , "private, max-age=31536000, immutable, no-transform" );
 		}
 		_ => set( "cache-control" , "private, no-cache, no-transform" ) ,
+	}
+}
+
+/// Lets a page of another origin read an answer, if a client of an app runs there. It never lets the
+/// browser add a cookie, so whoever is signed in here has nothing to do with it.
+pub( super ) fn let_client( headers: &mut HeaderMap , origin: &str , is_preflight: bool ) {
+	let mut set = |name: &'static str , value: &str| {
+		let value = HeaderValue::from_str( value ).expect( "only what is on a list gets here" );
+		headers.insert( HeaderName::from_static( name ) , value );
+	};
+	set( "access-control-allow-origin" , origin );
+	set( "vary" , "Origin" );
+	if is_preflight {
+		set( "access-control-allow-methods" , "GET, POST" );
+		set( "access-control-allow-headers" , "authorization, content-type, idempotency-key" );
+		set( "access-control-max-age" , "600" );
 	}
 }
 

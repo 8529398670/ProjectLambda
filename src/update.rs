@@ -322,5 +322,8 @@ impl Update {
 
 /// Whether it has a sample to call it with, and only the host can be the reason if that fails.
 fn is_alone( lambda: &Piece ) -> bool {
-	lambda.health.is_some() && lambda.secrets.is_empty() && lambda.allowed_hosts.is_empty()
+	lambda.health.is_some()
+		&& lambda.secrets.is_empty()
+		&& lambda.accounts.is_empty()
+		&& lambda.allowed_hosts.is_empty()
 }

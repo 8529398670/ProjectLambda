@@ -14,7 +14,9 @@ let text = "";
 process.stdin.on( "data" , ( part ) => { text += part; } ).on( "end" , () => {
 	const place = __dirname + "/came/" + Date.now() + "-" + process.pid;
 	const file = /data-binary = "@(.*)"/.exec( text );
-	if ( file ) copyFileSync( file[ 1 ] , place + ".body" );
+	// The host also asks other sites for its own address.
+	if ( !file ) return process.stdout.write( "201" );
+	copyFileSync( file[ 1 ] , place + ".body" );
 	writeFileSync( place + ".part" , text );
 	renameSync( place + ".part" , place + ".sent" );
 	process.stdout.write( "201" );

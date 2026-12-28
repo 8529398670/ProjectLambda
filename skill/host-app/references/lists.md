@@ -107,6 +107,11 @@ A page uses the functions of `host`, or `host.send( verb , input )` for a verb t
 | `schedules.run` | Yes | |
 | `schedules.save` | Yes | Yes |
 | `secrets.get` | | Yes |
+| `services.connect` | Yes | |
+| `services.disconnect` | Yes | |
+| `services.key` | | Yes |
+| `services.list` | Yes | Yes |
+| `services.token` | | Yes |
 
 ## Error codes
 
@@ -132,6 +137,7 @@ A lambda can give codes of its own besides these. `offline` means that there was
 | `connection_ended` | 401 | The sealed connection has ended. |
 | `end_to_end` | 409 | The host cannot open these docs. |
 | `gone_for_good` | 410 | This was deleted for good. |
+| `home_unknown` | 503 | The host does not know its public address yet. Try again soon. |
 | `host_failed` | 500 | Something went wrong in the host. |
 | `host_restarted` | 500 | The host stopped several times while this job ran, so it was given up. |
 | `id_taken` | 409 | There is already a doc with this ID. |
@@ -145,6 +151,7 @@ A lambda can give codes of its own besides these. `offline` means that there was
 | `lock_taken` | 409 | Another call has the lock. |
 | `mode_not_allowed` | 403 | The owner did not allow the host to read this collection. |
 | `needs_account` | 400 | This key is for several accounts, so say which. |
+| `needs_connect` | 403 |  |
 | `needs_group` | 400 |  |
 | `needs_index` | 400 | The collection is too large to look through without an index of …. |
 | `no_file` | 404 | There is no such file. |
@@ -177,6 +184,7 @@ A lambda can give codes of its own besides these. `offline` means that there was
 | `sandbox_ended` | 500 | The sandbox of the lambda ended before it was done. |
 | `second_needed` | 401 | This needs a code or a passkey too. |
 | `secret_not_allowed` | 403 | This lambda may not open the secret …. |
+| `service_failed` | 502 |  |
 | `shortcut_taken` | 409 |  |
 | `still_running` | 409 | The first request with this key still runs. |
 | `stopped` | 400 | The page stopped sending this file. |

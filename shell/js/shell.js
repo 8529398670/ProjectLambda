@@ -48,7 +48,7 @@ const Shell = {
 		Shortcuts.start();
 		// A second link opened in the same tab changes only the part after #, and
 		// the browser does not load the page again for that.
-		addEventListener( "hashchange" , () => { if ( [ "/_host/sign-in" , "/_host/pass" ].includes( location.pathname ) ) this.open(); } );
+		addEventListener( "hashchange" , () => { if ( [ "/_host/sign-in" , "/_host/pass" , AllowClient.PATH ].includes( location.pathname ) ) this.open(); } );
 		addEventListener( "popstate" , () => this.arrive() );
 		// The browser asks in its own words, and only if something would be lost.
 		addEventListener( "beforeunload" , ( event ) => {

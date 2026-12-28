@@ -93,13 +93,21 @@ threads="$( docker info --format '{{.NCPU}}' )"
 	|| fail "sandboxes.cpu is $sandboxes_cpu, and this machine has only $threads processors"
 
 as_root -v "$data_dir:/data" "$image:next" -c '
-	# The two folders of the runner can be there before the first start has worked.
-	if ls -A /data | grep -qvxE "link|vm" && [ ! -e /data/host.db ]; then exit 3; fi
+	# The folders of the runner and the list of networks can be there before the first start
+	# has worked.
+	if ls -A /data | grep -qvxE "link|vm|networks" && [ ! -e /data/host.db ]; then exit 3; fi
 	find /data -path /data/vm -prune -o -exec chown -h "$1:$1" {} + && chmod 700 /data' sh "$container_user" \
 	|| fail "$data_dir holds something else, or cannot be handed to the container's user"
 as_root -v "$config_file:/config.yaml" -v "$secret_file:/secret.key" "$image:next" -c '
 	chgrp "$1" /config.yaml /secret.key && chmod 660 /config.yaml && chmod 640 /secret.key' sh "$container_user" \
 	|| fail "the container's user cannot be allowed to use the files in config/"
+
+# What this machine is part of. No lambda reaches that, whatever it is allowed to reach, and the
+# container cannot see it by itself.
+networks="$( ip -o addr show scope global 2>/dev/null | awk '{ print $4 }' || true )"
+as_root -v "$data_dir:/data" "$image:next" -c '
+	echo "$2" > /data/networks && chown "$1:$1" /data/networks && chmod 600 /data/networks' \
+	sh "$container_user" "$networks" || fail "the networks of this machine cannot be written to $data_dir"
 
 make_runner_folders "$image:next" "$data_dir" || fail "the runner has no folder in $data_dir"
 

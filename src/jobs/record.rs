@@ -144,6 +144,9 @@ pub struct Record {
 	/// collections. Its input is saved until it has run.
 	#[ serde( default , skip_serializing_if = "std::ops::Not::not" ) ]
 	pub is_quiet: bool ,
+	/// The doc that its lambda brings files into, by the name of the collection and its ID.
+	#[ serde( default , skip_serializing_if = "Option::is_none" ) ]
+	pub into: Option<( String , String )> ,
 	/// Who hears that it ended.
 	#[ serde( default , skip_serializing_if = "Option::is_none" ) ]
 	pub callback: Option<Callback> ,
@@ -172,6 +175,7 @@ impl Record {
 			repo: self.from.repo.clone() ,
 			trial: None ,
 			secrets: Default::default() ,
+			accounts: Default::default() ,
 			run: None ,
 			is_keyed: self.is_private() ,
 			keyed: keyed.cloned() ,
@@ -182,6 +186,7 @@ impl Record {
 			alone: self.alone ,
 			is_tight: self.is_tight ,
 			opener: None ,
+			fetcher: None ,
 		}
 	}
 

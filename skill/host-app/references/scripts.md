@@ -40,6 +40,37 @@ for await ( const event of host.follow( await host.start( "repo/lambdas/long" , 
 - **An error** is a `HostError` with `code`, `message` and `details`.
 - **A key for several accounts** needs `account` in `connect`, or `host.forAccount( id )`.
 
+## An app that runs elsewhere
+
+A browser extension, a panel in another program or a program on somebody's computer gets a key of its own, with one press by the person who uses it. The app lists it in `setup/<app>.yaml`:
+
+```yaml
+clients:
+  extension:
+    origins: ["chrome-extension://abcdefghijklmnopabcdefghijklmnop", moz-extension]
+    collections: {todo/cards: write}
+    lambdas: [apps/lambdas/add-card]
+```
+
+`origins` says where it runs: `https://addin.example.org` for a web page, `chrome-extension://<id>` for Chrome and Edge, `moz-extension` for Firefox, and `program` for what is in no browser. A `key` in the manifest gives an extension of Chrome the same ID everywhere.
+
+```js
+import { ask , connect } from "./script.js";
+
+const asked = await ask( { address: "https://lambda.example.com" , app: "todo" , client: "extension" } );
+show( asked.code );
+await chrome.tabs.create( { url: asked.link } );
+const key = await asked.key();
+await chrome.storage.local.set( { key } );
+const host = await connect( key );
+```
+
+- **Show the code** beside the button. The person sees the same one on the host's page, and says yes there.
+- **`key()`** waits for that. It fails with `refused` after a no, and with `not_found` after 10 minutes. Start again then.
+- **Keep the key** in `chrome.storage.local`, or in a file that only its person can read. Never give it to a content script: let that one send a message to the background part, which talks to the host.
+- **It reaches** what the app lists for the client and what was ticked, and works only from the place it was made for. After 90 days without use it ends, and `connect` fails with `key_ended`: ask again.
+- **The manifest** needs no `host_permissions` for the host. Bundle `script.js` into the extension.
+
 ## The command
 
 ```sh

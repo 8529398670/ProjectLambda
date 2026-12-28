@@ -21,6 +21,7 @@ use crate::encryption::Uuid;
 use crate::json::Json;
 use crate::notices::{ self , Notice , Thing };
 use crate::owner;
+use crate::services;
 use crate::store::{ ACCOUNTS , APP_RIGHTS , GONE_ACCOUNTS , LAST_OPENED , PEOPLE , Tx , WriteTx };
 use crate::wire::{ Call , Failure , Input , Reach };
 
@@ -262,6 +263,7 @@ impl People {
 		tx.delete( ACCOUNTS , id.as_bytes() )?;
 		tx.delete_all( LAST_OPENED , id.as_bytes() )?;
 		api_keys::forget_account( tx , id )?;
+		services::forget_account( tx , id )?;
 		notices::forget_account( tx , account.person , id )?;
 		for ( place , mut rights ) in tx.all::<super::app_rights::Rights>( APP_RIGHTS )? {
 			if rights.forget( id ) {

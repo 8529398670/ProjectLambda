@@ -460,6 +460,37 @@ impl Failure {
 		failure
 	}
 
+	/// For a service that somebody has to connect first, or to allow more there.
+	#[ must_use ]
+	pub fn needs_connect( service: &str , missing: &[ String ] ) -> Self {
+		Self::new( 403 , "needs_connect" , &format!( "{service} has to be connected first." ) )
+			.with( "service" , service )
+			.with( "missing" , missing.to_vec() )
+	}
+
+	/// For a key that was handed out as often today as it may be.
+	#[ must_use ]
+	pub fn service_limit( service: &str , most: u64 , wait: Duration ) -> Self {
+		let message = format!( "The key for {service} can be used {most} times a day." );
+		Self { code: "service_limit".into() , message , ..Self::too_many_requests( wait ) }
+			.with( "service" , service )
+	}
+
+	/// For a service that does not answer, or not as it should.
+	#[ must_use ]
+	pub fn service_failed( service: &str ) -> Self {
+		Self::new( 502 , "service_failed" , &format!( "{service} does not answer as it should." ) )
+	}
+
+	/// For a lambda that reaches every site, as long as nobody knows which ones are at home.
+	#[ must_use ]
+	pub fn home_unknown() -> Self {
+		let message = "The host does not know its public address yet. Try again soon.";
+		let mut failure = Self::new( 503 , "home_unknown" , message );
+		failure.retry_after = Some( 30 );
+		failure
+	}
+
 	/// For a lambda that is called by too many others in a row, which can be a loop.
 	#[ must_use ]
 	pub fn too_deep( most: usize ) -> Self {

@@ -175,7 +175,8 @@ const Docs = {
 		const full = name.split( "/" ).length === 2 ? `${page.repo}/${name}` : name;
 		const lambda = page.lambdas.find( ( one ) => one.name === full );
 		if ( !lambda ) throw this.failure( 403 , "not_listed" , `This page or lambda does not list ${name}.` , { name } );
-		const parts = Fields.list( input , "docs" ).map( ( part ) => this.readPart( page , lambda , part ) );
+		const parts = ( input.docs ?? null ) === null ? [] : Fields.list( input , "docs" ).map( ( part ) => this.readPart( page , lambda , part ) );
+		if ( ( input.into ?? null ) !== null ) parts.push( this.readInto( page , input.into ) );
 		// A job can be found again by the docs that it is for.
 		rest.about ??= this.aboutOf( parts );
 		const closed = [];
@@ -210,6 +211,13 @@ const Docs = {
 		if ( ( part.ids ?? null ) !== null && ( part.where ?? null ) !== null ) throw wrong( "Send either ids or where." );
 		const ids = ( part.ids ?? null ) === null ? null : new Set( Fields.list( part , "ids" ).map( ( id ) => this.checkId( id , "docs" ) ) );
 		return { collection , change , create , ids , takes: Query.read( { where: part.where } , [] ).condition ?? ( () => true ) };
+	},
+
+	// readInto reads the doc that a lambda is to bring files into. The lambda does not see the doc,
+	// but the host needs its key to add the files.
+	readInto( page , into ) {
+		if ( !Fields.isObject( into ) ) throw Fields.wrong( "into" , "into must be an object with collection and doc." );
+		return { collection: this.collection( page , into , true ) , change: true , create: false , ids: new Set( [ this.checkId( into.doc , "into" ) ] ) , takes: () => true };
 	},
 
 	// permit gives the keys of the docs, and signs what the lambda may change.

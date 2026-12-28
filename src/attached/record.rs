@@ -42,6 +42,9 @@ pub struct Record {
 	pub is_done: bool ,
 	/// Whether a lambda sends it. Then only the end of that says that all of it is there.
 	pub is_from_lambda: bool ,
+	/// The action and the lambda that brought it, if that lambda knows nothing of the doc.
+	#[ serde( default , skip_serializing_if = "Option::is_none" ) ]
+	pub by: Option<( Uuid , Uuid )> ,
 	pub created_at: Timestamp ,
 	/// When the last piece came.
 	pub touched_at: Timestamp ,

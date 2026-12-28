@@ -21,7 +21,7 @@ pub use failure::Failure;
 #[ cfg( test ) ]
 pub( crate ) use registry::AS_OWNER;
 pub use registry::{
-	Access , AskedByKey , ByApiKey , Call , Caller , Callers , Input , Kind , Limits , Reach , Registry ,
-	Run , SignedIn , Verb ,
+	Access , AskedByKey , ByApiKey , Call , Caller , Callers , Fetcher , Input , Into , Kind , Limits ,
+	Reach , Registry , Run , SignedIn , Verb ,
 };
 pub use request::{ Came , Sent , Site , not_read };

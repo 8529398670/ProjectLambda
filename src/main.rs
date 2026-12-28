@@ -23,6 +23,7 @@ use projectlambda::apps::Apps;
 use projectlambda::attached::{ self , Attached };
 use projectlambda::backup::keys::Saved;
 use projectlambda::backup::{ Backups , Next };
+use projectlambda::clients::Clients;
 use projectlambda::config::{ Hidden , RunnerKind };
 use projectlambda::control::{ Command , RepoStatus , Status , Step };
 use projectlambda::disk::Space;
@@ -42,7 +43,7 @@ use projectlambda::logs::Logs;
 use projectlambda::manage::Manage;
 use projectlambda::mcp::Mcp;
 use projectlambda::notices::{ self , Notices , Told };
-use projectlambda::outside::{ MOST_LOOKUPS , Outside };
+use projectlambda::outside::{ Home , MOST_LOOKUPS , Outside };
 use projectlambda::packed::{ Made , Pack };
 use projectlambda::people::{ self , People };
 use projectlambda::pieces::{ PieceKind , Pieces };
@@ -52,6 +53,7 @@ use projectlambda::retries::{ self , Retries };
 use projectlambda::runner::{ FirecrackerRunner , ProcessRunner , Runner };
 use projectlambda::sandboxes::Sandboxes;
 use projectlambda::schedules::{ self , Schedules };
+use projectlambda::services::{ self , Services };
 use projectlambda::store::Database;
 use projectlambda::update::{ Door , Update };
 use projectlambda::web::{
@@ -881,6 +883,8 @@ fn serve( alone: Option<u16> , closed: Option<String> ) -> Result<()> {
 		});
 	}
 
+	let home = Arc::new( Home::default() );
+	home.watch( &settings.data_dir , settings.sandboxes.own_address.clone() )?;
 	let runtime = tokio::runtime::Builder::new_multi_thread()
 		.enable_all()
 		.max_blocking_threads(
@@ -894,7 +898,8 @@ fn serve( alone: Option<u16> , closed: Option<String> ) -> Result<()> {
 		.block_on( async {
 			if has_sandboxes {
 				let private = settings.sandboxes.private_addresses.clone();
-				let outside = Outside::new( Arc::clone( sandboxes.exits() ) , private );
+				let outside =
+					Outside::new( Arc::clone( sandboxes.exits() ) , private , Arc::clone( &home ) );
 				ForLambdas::at_socket( &link , pass , outside )
 			} else {
 				ForLambdas::at_port().await
@@ -919,6 +924,7 @@ fn serve( alone: Option<u16> , closed: Option<String> ) -> Result<()> {
 		Arc::clone( &apps ) ,
 		Arc::clone( &sandboxes ) ,
 		Arc::clone( &logs ) ,
+		Arc::clone( &home ) ,
 	));
 
 	let mut registry = Registry::default();
@@ -986,7 +992,7 @@ fn serve( alone: Option<u16> , closed: Option<String> ) -> Result<()> {
 	let webhooks = Webhooks::new(
 		Arc::clone( &people ) ,
 		settings.sandboxes.private_addresses.clone() ,
-		Box::new( hooks::Curl::default() ) ,
+		Box::new( hooks::Curl::new( Arc::clone( &home ) ) ) ,
 	);
 	webhooks.register( &mut registry );
 	let incoming = Incoming::new( Arc::clone( &schedules ) , settings.address.clone() );
@@ -1034,7 +1040,15 @@ fn serve( alone: Option<u16> , closed: Option<String> ) -> Result<()> {
 		docs: Arc::clone( &sorter ) ,
 		manage: Arc::clone( &manage ) ,
 	};
-	let api_keys = ApiKeys::new( Arc::clone( &people ) , Arc::clone( &apps ) , settings.api_keys );
+	let services = services::Settings {
+		services: settings.services.clone() ,
+		address: settings.address.clone() ,
+	};
+	Services::new( services , Arc::clone( &people ) , Arc::clone( &apps ) ).register( &mut registry );
+	let clients = Clients::new( Arc::clone( &people ) , Arc::clone( &apps ) );
+	clients.register( &mut registry );
+	let api_keys =
+		ApiKeys::new( Arc::clone( &people ) , Arc::clone( &apps ) , clients , settings.api_keys );
 	api_keys.register( &mut registry );
 	registry.add_describe( limits );
 	#[ cfg( feature = "portal" ) ]

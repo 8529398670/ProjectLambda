@@ -407,7 +407,7 @@ fn known_boxes() {
 		);
 		assert_eq!( open_box( &pair , label , &fields , &sealed ).unwrap() , value , "{label}" );
 	}
-	assert_eq!( lines( &known , "boxes" ).len() , 11 );
+	assert_eq!( lines( &known , "boxes" ).len() , 12 );
 }
 
 #[ test ]

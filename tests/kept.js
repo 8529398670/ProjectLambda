@@ -9,7 +9,9 @@ import { mkdir , mkdtemp , readFile , readdir , rename , rm , writeFile } from "
 import { isDeepStrictEqual } from "node:util";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { servicesOf } from "./browser/service.js";
 import { lookAtBell } from "./kept/bell.js";
+import { lookAtClients } from "./kept/clients.js";
 import { lookAtIncoming , lookAtSchedules } from "./kept/schedules.js";
 import { look , lookAsOther , lookAtPeople , newestSteps , stateOf } from "./kept/look.js";
 import { waysOf } from "./kept/safer.js";
@@ -53,7 +55,7 @@ async function before() {
 
 // open starts the program of a tree on a data folder, signs in with the recovery key, does the
 // work and stops it. `at` is how often the folder was opened before.
-async function open( tree , data , { recovery , other , safer , scripts , bell , schedules , incoming } , at , work ) {
+async function open( tree , data , { recovery , other , safer , scripts , bell , schedules , incoming , clients } , at , work ) {
 	const { TestHost , Tunnel , freePort } = await import( path.join( tree , "tests/browser/host.js" ) );
 	const { Client } = await import( path.join( tree , "tests/browser/client.js" ) );
 	const host = new TestHost();
@@ -63,7 +65,9 @@ async function open( tree , data , { recovery , other , safer , scripts , bell ,
 	host.address = host.tunnel.address;
 	// Up to version 107 there was nothing to say about signing in.
 	const isSafer = safer && existsSync( path.join( tree , "shell/js/second.js" ) );
-	await writeFile( path.join( data , "config/config.yaml" ) , `address: ${host.address}\nlisten: {port: ${host.port}}\nsandboxes: {runner: process}\n${isSafer ? "signing_in: {passwords: true}\n" : ""}repos:\n  test: {folder: ${JSON.stringify( path.join( tree , "tests/browser/repo" ) )}}\n` );
+	// Up to version 129 nothing was connected, and no app ran elsewhere.
+	const hasClients = clients && existsSync( path.join( tree , "src/clients" ) );
+	await writeFile( path.join( data , "config/config.yaml" ) , `address: ${host.address}\nlisten: {port: ${host.port}}\nsandboxes: {runner: process}\n${hasClients ? servicesOf( "http://127.0.0.1:1" ) : ""}${isSafer ? "signing_in: {passwords: true}\n" : ""}repos:\n  test: {folder: ${JSON.stringify( path.join( tree , "tests/browser/repo" ) )}}\n` );
 	await host.launch();
 	try {
 		const client = await Client.open( host.address , `http://127.0.0.1:${host.port}` );
@@ -100,6 +104,10 @@ async function open( tree , data , { recovery , other , safer , scripts , bell ,
 		if ( incoming && existsSync( path.join( tree , "src/hooks/incoming.rs" ) ) ) {
 			const problem = differs( incoming.seen , await lookAtIncoming( client ) );
 			check( "what comes in has its addresses" , !problem , problem );
+		}
+		if ( hasClients ) {
+			const problem = differs( clients.seen , await lookAtClients( host.address , client , clients.key ) );
+			check( "an app that runs elsewhere, and what is connected" , !problem , problem );
 		}
 		return await work( client , await client.page( "/test" ) );
 	} finally {
@@ -144,9 +152,9 @@ async function test( name , old ) {
 	const data = await mkdtemp( path.join( tmpdir() , "kept-" ) );
 	try {
 		execFileSync( "tar" , [ "-xzf" , path.join( folder , `${name}.tar.gz` ) , "-C" , data ] );
-		const { recovery , accounts = [] , other , safer , scripts , bell , schedules , incoming , people , seen , steps } = JSON.parse( await readFile( path.join( data , "kept.json" ) , "utf8" ) );
+		const { recovery , accounts = [] , other , safer , scripts , bell , schedules , incoming , clients , people , seen , steps } = JSON.parse( await readFile( path.join( data , "kept.json" ) , "utf8" ) );
 		if ( Date.now() - Date.parse( seen.steps[ 0 ].at ) > JOBS ) delete seen.jobs , delete seen.results;
-		const after = await open( root , data , { recovery , other , safer , scripts , bell , schedules , incoming } , 0 , async ( client , page ) => {
+		const after = await open( root , data , { recovery , other , safer , scripts , bell , schedules , incoming , clients } , 0 , async ( client , page ) => {
 			compare( `${name} with this program` , seen , await look( client , page , accounts ) );
 			if ( people ) {
 				const problem = differs( people.seen , await lookAtPeople( client , people.instance ) );
@@ -165,7 +173,7 @@ async function test( name , old ) {
 			return look( client , page , accounts );
 		});
 		// Two shells do not fit into one process.
-		await writeFile( path.join( data , "after.json" ) , JSON.stringify( { name , recovery , accounts , other , safer , scripts , bell , schedules , incoming , after } ) );
+		await writeFile( path.join( data , "after.json" ) , JSON.stringify( { name , recovery , accounts , other , safer , scripts , bell , schedules , incoming , clients , after } ) );
 		const [ code ] = await once( spawn( process.execPath , [ import.meta.filename , old , data ] , { stdio: "inherit" } ) , "exit" );
 		isGood &&= code === 0;
 	} finally {
@@ -175,8 +183,8 @@ async function test( name , old ) {
 
 // goBack opens with the program before what this one wrote, and goes on with it.
 async function goBack( tree , data ) {
-	const { name , recovery , accounts , other , safer , scripts , bell , schedules , incoming , after } = JSON.parse( await readFile( path.join( data , "after.json" ) , "utf8" ) );
-	await open( tree , data , { recovery , other , safer , scripts , bell , schedules , incoming } , 1 , async ( client , page ) => {
+	const { name , recovery , accounts , other , safer , scripts , bell , schedules , incoming , clients , after } = JSON.parse( await readFile( path.join( data , "after.json" ) , "utf8" ) );
+	await open( tree , data , { recovery , other , safer , scripts , bell , schedules , incoming , clients } , 1 , async ( client , page ) => {
 		// Up to version 103 there was one account only. With several, it opens any of them.
 		const hasOthers = client.addAccount !== undefined;
 		if ( !hasOthers && accounts.length > 0 ) return check( `${name} with the program before: it opens` , page.me.id !== undefined );

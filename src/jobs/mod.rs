@@ -359,6 +359,7 @@ impl Jobs {
 		let whose = ( &*found.lambda , &*found.called );
 		let keyed = self.lambdas.read_docs( action , reach , whose , &instance , input )?;
 		let is_keyed = reach.is_keyed || input.value( "docs" ).is_some();
+		let into = self.lambdas.check_into( reach , &found.lambda , &instance , input )?;
 		// One that runs already has to be able to end.
 		if is_keyed && above.is_none() && !self.settings.door.takes_private() {
 			return Err( Failure::updating( WHILE_UPDATING ).into() );
@@ -392,6 +393,7 @@ impl Jobs {
 			alone: reach.alone ,
 			is_tight: reach.is_tight ,
 			is_quiet: false ,
+			into ,
 			callback ,
 		};
 		let held = if is_keyed {
@@ -874,7 +876,13 @@ impl Jobs {
 				read().map_err( hide )?
 			}
 		};
-		let input = Input::from( Object::from( [ ( "input".to_owned() , sent ) ] ) );
+		let into = record.into.as_ref().map( |( collection , doc )| {
+			let named =
+				[ ( "collection" , collection.as_str().into() ) , ( "doc" , doc.as_str().into() ) ];
+			( "into".to_owned() , Json::object( named ) )
+		});
+		let input = [ ( "input".to_owned() , sent ) ].into_iter().chain( into );
+		let input = Input::from( input.collect::<Object>() );
 		let reach = Arc::new( record.reach( instance.id , job.keyed.as_ref() ) );
 		let longest = found.lambda.max_run.min( self.settings.longest );
 		let begin = || {

@@ -22,8 +22,8 @@ use serde::{ Deserialize , Serialize };
 
 pub( crate ) use code::version_of;
 pub use code::{ Code , File };
-pub( crate ) use file::{ Declared , LONGEST_CALL , full_name };
-pub use file::{ Needs , Ready };
+pub use file::{ Accounts , Needs , Ready };
+pub( crate ) use file::{ Declared , LONGEST_CALL , full_name , read_collections };
 pub use note::{ Note , Notes , Place };
 pub use read::{ Package , gather };
 pub( crate ) use read::{ Read , gather_known , listing , read as read_code };
@@ -106,6 +106,7 @@ pub struct Piece {
 	pub allowed_hosts: Hosts ,
 	/// The names of the secrets that a lambda lists.
 	pub secrets: BTreeSet<String> ,
+	pub accounts: Accounts ,
 	/// How many times a call of a lambda runs again after it failed.
 	pub retries: u32 ,
 	/// How long one call of a lambda may take.
@@ -424,6 +425,7 @@ impl Pieces {
 			lambdas ,
 			allowed_hosts ,
 			secrets ,
+			accounts ,
 			retries ,
 			timeout ,
 			jobs_only ,
@@ -457,6 +459,7 @@ impl Pieces {
 			lambdas ,
 			allowed_hosts ,
 			secrets ,
+			accounts ,
 			retries ,
 			timeout ,
 			jobs_only ,

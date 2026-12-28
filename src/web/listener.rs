@@ -112,7 +112,7 @@ mod tests {
 			let ( mut here , there ) = UnixStream::pair().unwrap();
 			let sent = line.clone();
 			tokio::spawn( async move { here.write_all( sent.as_bytes() ).await } );
-			let outside = Outside::new( Arc::default() , Vec::new() );
+			let outside = Outside::new( Arc::default() , Vec::new() , Arc::default() );
 			let greeted = FromRunner::greet( ( there , pass.clone() , outside ) ).await;
 			assert_eq!( greeted.is_some() , good , "{:.60}" , line );
 			if let Some( ( mut stream , from ) ) = greeted {

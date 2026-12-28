@@ -10,15 +10,15 @@ use crate::config::units::{ DAY , GB , MB };
 use crate::encryption::Uuid;
 use crate::json::{ Json , Object };
 use crate::names;
-use crate::outside::Hosts;
+use crate::outside::{ ANY , Hosts };
 use crate::schema::Schema;
 use crate::wire::Access;
-use crate::yaml::{ self , Problem };
+use crate::yaml::{ self , Problem , Value };
 
 /// Every setting of a page or a lambda that this host does not have yet. Whoever
 /// wrote one counts on it, so it is a mistake and not a warning.
-const NOT_YET: [ &str; 7 ] =
-	[ "browser" , "wasm" , "accounts" , "runner" , "runs_on" , "computer" , "wait_for_computer" ];
+const NOT_YET: [ &str; 6 ] =
+	[ "browser" , "wasm" , "runner" , "runs_on" , "computer" , "wait_for_computer" ];
 
 /// The longest a call may take. Cloudflare waits only a little longer.
 pub( crate ) const LONGEST_CALL: Duration = Duration::from_secs( 100 );
@@ -32,8 +32,12 @@ const MOST_COLLECTIONS: usize = 100;
 /// How long a job may run if its lambda says nothing.
 const USUAL_JOB: Duration = Duration::from_secs( 15 * 60 );
 
+/// What a lambda cannot have that reaches every site.
+const NOT_WITH_ANY: [ &str; 5 ] = [ "collections" , "secrets" , "accounts" , "lambdas" , "undo" ];
+
 /// What only a lambda can have. The defaults of a repo can have it for its lambdas.
-const FOR_LAMBDAS: [ &str; 17 ] = [
+const FOR_LAMBDAS: [ &str; 18 ] = [
+	"accounts" ,
 	"secrets" ,
 	"retries" ,
 	"run" ,
@@ -53,6 +57,10 @@ const FOR_LAMBDAS: [ &str; 17 ] = [
 	"output" ,
 ];
 
+/// The outside services that a lambda uses for whoever it runs for, each with what it has to be
+/// allowed there, or nothing for one that gives out a key.
+pub type Accounts = BTreeMap<String , Option<BTreeSet<String>>>;
+
 /// What a page or a lambda says about itself.
 #[ derive( Debug , PartialEq , Eq ) ]
 pub( crate ) struct Declared {
@@ -63,6 +71,7 @@ pub( crate ) struct Declared {
 	pub allowed_hosts: Hosts ,
 	/// The names of the secrets that a lambda uses.
 	pub secrets: BTreeSet<String> ,
+	pub accounts: Accounts ,
 	/// How many times a call that failed runs again.
 	pub retries: u32 ,
 	pub timeout: Duration ,
@@ -128,6 +137,37 @@ impl Default for Needs {
 	}
 }
 
+fn read_accounts( top: &Section ) -> Accounts {
+	let ( all , mut accounts ) = ( top.child( "accounts" ) , Accounts::new() );
+	for ( name , _ ) in all.keys() {
+		if !names::is_plain( name ) {
+			all.wrong( name , "is not the name of a service, such as google" );
+		}
+		let wants = if matches!( all.node( name ).map( |node| &node.value ) , Some( Value::Text( text ) ) if text == "key" )
+		{
+			None
+		} else {
+			let wants: BTreeSet<_> = all.texts( name , &[] ).into_iter().collect();
+			let is_scope = |scope: &String| {
+				!scope.is_empty()
+					&& scope
+						.bytes()
+						.all( |byte| byte.is_ascii_graphic() && !b"\"\\".contains( &byte ) )
+			};
+			if wants.is_empty() || !wants.iter().all( is_scope ) {
+				all.wrong(
+					name ,
+					"must be key, or a list of what the lambda has to be allowed there" ,
+				);
+			}
+			Some( wants )
+		};
+		accounts.insert( name.to_owned() , wants );
+	}
+	all.finish();
+	accounts
+}
+
 /// Reads the file, and gives the warnings about it too. `defaults` is the file of the whole
 /// repo, or empty, and `repo` the name of that, for the short names of lambdas.
 ///
@@ -156,33 +196,7 @@ pub( super ) fn parse(
 		}
 	}
 
-	let section = top.child( "collections" );
-	let mut collections = BTreeMap::new();
-	for ( name , _ ) in section.keys() {
-		let access = match section.text( name , "" ).as_str() {
-			"read" => Access::Read ,
-			"write" => Access::Write ,
-			other => {
-				section.wrong( name , &format!( "must be read or write, not {other:?}" ) );
-				continue;
-			}
-		};
-		if collections.len() == MOST_COLLECTIONS {
-			section.wrong(
-				name ,
-				&format!( "is one more than the {MOST_COLLECTIONS} that there can be" ) ,
-			);
-			break;
-		}
-		if !names::is_plain( name ) {
-			section.wrong(
-				name ,
-				"is not the name of a collection: only a-z, 0-9, - and _ can be in it" ,
-			);
-		}
-		collections.insert( name.to_owned() , access );
-	}
-
+	let collections = read_collections( &top );
 	let mut lambdas = BTreeSet::new();
 	for ( written , line ) in top.list( "lambdas" ).unwrap_or_default() {
 		match full_name( &written , PieceKind::Lambda , Some( repo ) ) {
@@ -212,7 +226,25 @@ pub( super ) fn parse(
 	}
 
 	let mut allowed_hosts = Hosts::default();
-	for ( written , line ) in top.list( "allowed_hosts" ).unwrap_or_default() {
+	let written = top.node( "allowed_hosts" ).map( |node| &node.value );
+	let is_any = matches!( written , Some( Value::Text( text ) ) if text == ANY );
+	if is_any {
+		allowed_hosts = Hosts::any();
+		if kind == PieceKind::Page {
+			top.wrong(
+				"allowed_hosts" ,
+				"can be any only for lambdas, because a page can read docs" ,
+			);
+		}
+		// Whatever it reached could be carried out.
+		for key in NOT_WITH_ANY.into_iter().filter( |key| top.has( key ) ) {
+			let help =
+				"cannot be there together with allowed_hosts: any, which reaches every site";
+			top.wrong( key , help );
+		}
+	}
+	let named = if is_any { None } else { top.list( "allowed_hosts" ) };
+	for ( written , line ) in named.unwrap_or_default() {
 		if let Err( wrong ) = allowed_hosts.add( &written ) {
 			let message = format!( "allowed_hosts: {written:?} {wrong}" );
 			reader.add( Problem { line , message } );
@@ -261,15 +293,23 @@ pub( super ) fn parse(
 
 	let keep_logs = top.duration( "keep_logs" , 30 * DAY , DAY , 3650 * DAY );
 	let mut secrets = BTreeSet::new();
+	let mut accounts = Accounts::new();
 	let mut retries = 0;
 	let mut timeout = LONGEST_CALL;
 	let ( mut jobs_only , mut max_run , mut keep_results ) = ( false , USUAL_JOB , 7 * DAY );
 	let mut needs = Needs::default();
 	match kind {
 		PieceKind::Page => {
-			for key in
-				[ "secrets" , "retries" , "health" , "rebuild" , "description" , "input" , "output" ]
-			{
+			for key in [
+				"secrets" ,
+				"accounts" ,
+				"retries" ,
+				"health" ,
+				"rebuild" ,
+				"description" ,
+				"input" ,
+				"output" ,
+			] {
 				if top.has( key ) {
 					top.wrong( key , "is only for lambdas" );
 				}
@@ -294,6 +334,7 @@ pub( super ) fn parse(
 					});
 				}
 			}
+			accounts = read_accounts( &top );
 			retries = u32::try_from( top.number( "retries" , 0 , 0 , 10 ) ).unwrap_or( 0 );
 			let run = top.text( "run" , "fresh" );
 			match run.as_str() {
@@ -357,6 +398,7 @@ pub( super ) fn parse(
 				lambdas ,
 				allowed_hosts ,
 				secrets ,
+				accounts ,
 				retries ,
 				timeout ,
 				jobs_only ,
@@ -380,6 +422,37 @@ pub( super ) fn parse(
 	} else {
 		Err( Notes( show( problems ) ) )
 	}
+}
+
+/// Reads which collections something can use, and how.
+pub( crate ) fn read_collections( top: &Section ) -> BTreeMap<String , Access> {
+	let section = top.child( "collections" );
+	let mut collections = BTreeMap::new();
+	for ( name , _ ) in section.keys() {
+		let access = match section.text( name , "" ).as_str() {
+			"read" => Access::Read ,
+			"write" => Access::Write ,
+			other => {
+				section.wrong( name , &format!( "must be read or write, not {other:?}" ) );
+				continue;
+			}
+		};
+		if collections.len() == MOST_COLLECTIONS {
+			section.wrong(
+				name ,
+				&format!( "is one more than the {MOST_COLLECTIONS} that there can be" ) ,
+			);
+			break;
+		}
+		if !names::is_plain( name ) {
+			section.wrong(
+				name ,
+				"is not the name of a collection: only a-z, 0-9, - and _ can be in it" ,
+			);
+		}
+		collections.insert( name.to_owned() , access );
+	}
+	collections
 }
 
 /// Reads the name of a page or a lambda, such as `tools/lambdas/add-card`. Without
@@ -500,6 +573,12 @@ mod tests {
 			( Page , "allowed_hosts: example.com" , 1 , "must be a list" ) ,
 			( Page , "allowed_hosts:\n  - example.com\n  - https://a.com" , 3 , "without https://" ) ,
 			( Lambda , "allowed_hosts: [192.168.1.1]" , 1 , "is an address" ) ,
+			( Page , "allowed_hosts: any" , 1 , "can be any only for lambdas" ) ,
+			( Lambda , "allowed_hosts: any\nsecrets: [a]" , 2 , "secrets cannot be there" ) ,
+			( Lambda , "allowed_hosts: any\nlambdas: [lambdas/a]" , 2 , "lambdas cannot be there" ) ,
+			( Lambda , "allowed_hosts: any\ncollections: {a: read}" , 2 , "collections cannot be" ) ,
+			( Lambda , "allowed_hosts: any\nundo: lambdas/a" , 2 , "undo cannot be there" ) ,
+			( Lambda , "allowed_hosts: [any]" , 1 , "is not the name of a site" ) ,
 			( Page , "browser: [camera]" , 1 , "browser is not supported yet" ) ,
 			( Page , "wasm: true" , 1 , "wasm is not supported yet" ) ,
 			( Page , "a: 1\na: 2" , 2 , "twice" ) ,

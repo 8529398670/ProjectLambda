@@ -10,6 +10,7 @@ import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { promisify } from "node:util";
 import { Client } from "./client.js";
+import { answerService , servicesOf } from "./service.js";
 
 const here = import.meta.dirname;
 const program = path.join( here , "../../target/debug/host" );
@@ -164,23 +165,30 @@ export class TestHost {
 	// start gives one that is set up, or one that nobody has used yet. With isReadable,
 	// the host can read every collection, and the owner has signed that. `more` has apps of
 	// another repo: its name and folder, the files of its apps, and the addresses of their pages.
-	// `signingIn` is what the settings say about that.
-	static async start( { isSetUp = true , isReadable = false , hasNames = false , hasBackups = true , more = null , signingIn = "" , requests = 0 } = {} ) {
+	// `signingIn` is what the settings say about that. With hasServices, the settings have two
+	// outside services.
+	static async start( { isSetUp = true , isReadable = false , hasNames = false , hasBackups = true , more = null , signingIn = "" , requests = 0 , hasServices = false } = {} ) {
 		const host = new TestHost();
 		host.folder = await mkdtemp( path.join( tmpdir() , "host-" ) );
 		host.port = await freePort();
 		host.tunnel = await Tunnel.open( host.port );
 		host.address = hasNames ? MAIN : host.tunnel.address;
 		if ( hasNames ) await host.tunnel.serveNames( host.folder );
+		// Stands in for the site that tells the host its own address.
+		host.outside = createServer( async ( request , answer ) => {
+			if ( !await answerService( request , answer ) ) answer.end( "fl=1\nip=203.0.113.9\n" );
+		});
+		const outside = await listen( host.outside );
 		await mkdir( path.join( host.folder , "config" ) );
 		await writeFile( path.join( host.folder , "config/config.yaml" ) , [
 			`address: ${host.address}`,
 			`listen: {port: ${host.port}}`,
-			"sandboxes: {runner: process}",
+			`sandboxes: {runner: process, own_address: "http://127.0.0.1:${outside}/trace"}`,
 			// Every test signs in anew, all from one address, and a fast machine gets to the usual 60.
 			`signing_in: ${( signingIn || "{}" ).replace( "{" , signingIn ? "{tries: 1000, " : "{tries: 1000" )}`,
 			...( requests ? [ `people: {requests: ${requests}}` ] : [] ),
 			...( hasBackups ? [ `backups: {to: ${JSON.stringify( path.join( host.folder , "drive" ) )}}` ] : [] ),
+			...( hasServices ? [ servicesOf( `http://127.0.0.1:${outside}` ) ] : [] ),
 			"repos:",
 			...Object.entries( { test: path.join( here , "repo" ) , ...( more && { [ more.name ]: more.folder } ) } )
 				.map( ( [ name , folder ] ) => `  ${name}: {folder: ${JSON.stringify( folder )}}` ),
@@ -269,13 +277,14 @@ export class TestHost {
 
 	async stop() {
 		await this.halt();
+		this.outside.close();
 		this.tunnel.close();
 		await rm( this.folder , { recursive: true } );
 	}
 
 	async command( ...words ) {
 		try {
-			return ( await run( program , words , { cwd: this.folder } ) ).stdout.trim();
+			return ( await run( program , words , { cwd: this.folder , maxBuffer: 50_000_000 } ) ).stdout.trim();
 		} catch ( error ) {
 			// What is not live, and why, is in what it wrote.
 			throw new Error( `${error.message}\n${error.stdout ?? ""}` , { cause: error } );

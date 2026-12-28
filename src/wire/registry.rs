@@ -78,6 +78,9 @@ pub struct Reach {
 	pub trial: Option<Arc<Trial>> ,
 	/// The names of the secrets that a lambda lists.
 	pub secrets: BTreeSet<String> ,
+	/// The outside services that it lists, each with what it has to be allowed there. Those with a
+	/// key have nothing.
+	pub accounts: BTreeMap<String , Option<BTreeSet<String>>> ,
 	/// The call that a lambda has this for.
 	pub run: Option<Run> ,
 	/// Whether anything of it can come from end-to-end docs. Then nothing of it is kept.
@@ -96,6 +99,23 @@ pub struct Reach {
 	pub is_tight: bool ,
 	/// What opens end-to-end docs, as long as a request with an API key runs. No lambda gets it.
 	pub opener: Option<Arc<Opener>> ,
+	/// For a lambda that reaches every site: the only thing it can do here is bring files.
+	pub fetcher: Option<Arc<Fetcher>> ,
+}
+
+/// What a lambda has that reaches every site.
+#[ derive( Clone , Debug , PartialEq , Eq ) ]
+pub struct Fetcher {
+	pub into: Option<Into> ,
+}
+
+/// The one doc that such a lambda can add files to. It learns nothing about it.
+#[ derive( Clone , Debug , PartialEq , Eq ) ]
+pub struct Into {
+	/// The UUIDs of the collection and the doc.
+	pub doc: ( Uuid , Uuid ) ,
+	/// What reaches it, for the host.
+	pub reach: Reach ,
 }
 
 /// A running call of a lambda. What the lambda asks for belongs to the same action.
@@ -150,6 +170,7 @@ impl Reach {
 			repo: String::new() ,
 			trial: None ,
 			secrets: BTreeSet::new() ,
+			accounts: BTreeMap::new() ,
 			run: None ,
 			is_keyed: false ,
 			keyed: None ,
@@ -159,6 +180,7 @@ impl Reach {
 			alone: None ,
 			is_tight: false ,
 			opener: None ,
+			fetcher: None ,
 		}
 	}
 }
@@ -277,6 +299,8 @@ pub struct Call {
 	pub site: Site ,
 	/// The sign-in cookie as it was sent, or nothing.
 	pub cookie: String ,
+	/// What the browser says about where it came from.
+	pub origin: Option<String> ,
 	/// The hash of the sealed connection it came through, if it did.
 	pub handshake: Option<[ u8; 32 ]> ,
 	/// What the browser calls itself. It can be any text.
@@ -318,6 +342,7 @@ impl Call {
 			// It is no site, so nothing that names one can be right.
 			site: Site::main( String::new() ) ,
 			cookie: String::new() ,
+			origin: None ,
 			handshake: None ,
 			browser: String::new() ,
 			visitor: String::new() ,
@@ -590,6 +615,11 @@ pub trait ByApiKey: Send + Sync {
 	/// Whether there is such a key, before anything that was sent with it is read.
 	fn is_good( &self , key: &str ) -> bool;
 
+	/// Whether an app lists a client that runs there.
+	fn has_client_at( &self , _origin: &str ) -> bool {
+		false
+	}
+
 	/// Who a key stands for in a request.
 	///
 	/// # Errors
@@ -606,6 +636,10 @@ pub struct AskedByKey<'a> {
 	pub account: Option<Uuid> ,
 	pub input: &'a Input ,
 	pub came: Came ,
+	/// What the browser says about where it came from, if it was one.
+	pub origin: Option<&'a str> ,
+	/// Whether that is this host itself.
+	pub is_own_origin: bool ,
 }
 
 /// The verbs of the shell that a connector can use for the owner, if that was ticked for it. None
@@ -737,6 +771,8 @@ pub struct Registry( pub( super ) BTreeMap<&'static str , Registered> );
 /// What this host can do besides what every host can.
 const FEATURES: &[ &str ] = &[
 	"api-keys" ,
+	"clients" ,
+	"connected-accounts" ,
 	"copies" ,
 	"descriptions" ,
 	"end-to-end" ,
@@ -753,6 +789,7 @@ const FEATURES: &[ &str ] = &[
 	"query" ,
 	"retry-keys" ,
 	"schedules" ,
+	"services" ,
 	"shortcuts" ,
 	"streams" ,
 	"themes" ,

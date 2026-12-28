@@ -26,7 +26,7 @@ health: {by: title}
 | --- | --- | --- | --- |
 | `collections` | Both | All the collections it uses, 100 at most, each `read` or `write`, also those in a `batch`. One that is new is made with the release. A page that passes docs to a lambda has to list the collection too | None |
 | `lambdas` | Both | The lambdas it calls: `lambdas/<name>` in the same repo, `<repo>/lambdas/<name>` in another | None |
-| `allowed_hosts` | Both | Other sites: `api.example.com`, `*.example.com` for all below it, `example.com:8443` for another port. For a page only for pictures, media, fonts, styles and requests | None |
+| `allowed_hosts` | Both | Other sites: `api.example.com`, `*.example.com` for all below it, `example.com:8443` for another port. For a page only for pictures, media, fonts, styles and requests. `any` is [every public site](lambdas.md#any-public-site), only for a lambda that lists no `collections`, `secrets`, `accounts` or `lambdas`, and no `undo` | None |
 | `shared` | Both | Folders in `shared/` that are put inside this one, such as `shared/dates` | None |
 | `keep_logs` | Both | How long its log is kept, in days | `30d` |
 | `undo` | Lambda | The lambda that [takes back what this one did outside](lambdas.md#undo), such as `lambdas/unsend` | None |
@@ -38,6 +38,7 @@ health: {by: title}
 | `description` | Lambda | What it does, in 2000 characters at most. Scripts and Claude read it to choose a lambda | None |
 | `input`, `output` | Lambda | [What it takes and gives](lambdas.md#what-it-takes-and-gives), as a JSON Schema | Anything |
 | `secrets` | Lambda | The names of the secrets that it opens | None |
+| `accounts` | Lambda | The [outside services](lambdas.md#connected-accounts) that it uses for the person, by name: what it wants to be allowed there, or `key` for a service with a plain key | None |
 | `retries` | Lambda | How often a call that failed runs again, 10 at most | 0 |
 | `memory`, `cpu` | Lambda | What it gets, such as `1GB` and `2` | `256MB` and `1` |
 | `scratch` | Lambda | The size of the disk at `/scratch` | No disk |
@@ -76,4 +77,5 @@ pages:
 | `listed` | Whether it is on the home screen | `true` |
 | `instances` | Who has the app, by the short names of the instances | `add-app` puts in the first one |
 | `lambdas` | More lambdas that belong to it | Those of its pages |
+| `clients` | Parts of it that run elsewhere, such as a browser extension, by name. Each has `origins`, `collections` and `lambdas`: see [scripts](scripts.md#an-app-that-runs-elsewhere) | None |
 | `address` | An address of its own, which the owner has to set up first | Its slug |

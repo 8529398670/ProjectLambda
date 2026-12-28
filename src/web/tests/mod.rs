@@ -5,8 +5,10 @@ mod api_keys;
 mod backups;
 mod chains;
 mod client;
+mod clients;
 mod contract;
 mod exporting;
+mod fetchers;
 mod files;
 mod hooks;
 mod instances;
@@ -28,6 +30,7 @@ mod restoring;
 mod rights;
 mod schedules;
 mod sealed;
+mod services;
 mod shell;
 mod sign_in;
 mod sites;
@@ -59,6 +62,7 @@ use crate::api_keys::ApiKeys;
 use crate::apps::Apps;
 use crate::attached::{ self , Attached };
 use crate::backup::Backups;
+use crate::clients::Clients;
 use crate::config::{ Settings , load_file };
 use crate::disk::Space;
 use crate::docs::{ self , Docs };
@@ -77,8 +81,8 @@ use crate::manage::Manage;
 use crate::mcp::Mcp;
 use crate::notices::tests::Postman;
 use crate::notices::{ self as notice_parts , Notices , Told };
-use crate::outside::Outside;
 use crate::outside::tests::Web;
+use crate::outside::{ Home , Outside };
 use crate::people::{ self , People };
 use crate::pieces::tests::import;
 use crate::pieces::{ PieceKind , Pieces };
@@ -87,6 +91,7 @@ use crate::retries::{ self , Retries };
 use crate::runner::{ FirecrackerRunner , ProcessRunner , Runner };
 use crate::sandboxes::Sandboxes;
 use crate::schedules::{ self as schedule_parts , Schedules };
+use crate::services::{ Services , Settings as ServicesSettings };
 use crate::store::{
 	COPIES , COPY_BODY , DOC_BODY , DOC_CHANGES , DOC_IDS , DOC_INDEX , DOC_META , Database , FILES ,
 	FILES_OF_DOC , TO_DELETE , WriteTx ,
@@ -248,6 +253,9 @@ struct Host {
 	sandboxes: Arc<Sandboxes> ,
 	schedules: Arc<Schedules> ,
 	webhooks: Arc<Webhooks> ,
+	clients: Arc<Clients> ,
+	services: Arc<Services> ,
+	home: Arc<Home> ,
 	logs: Arc<Logs> ,
 	dispatcher: Arc<Dispatcher> ,
 	people: Arc<People> ,
@@ -439,12 +447,17 @@ impl Host {
 			Ok( Json::from( "done" ) )
 		});
 		let listener = runtime().block_on( TcpListener::bind( "127.0.0.1:0" ) ).unwrap();
+		let home = Home::at( "93.184.216.99" );
 		let for_lambdas = runtime().block_on( async {
 			match &link {
 				Some( link ) => {
 					let exits = Arc::clone( sandboxes.exits() );
-					let outside =
-						Outside::with_ways( exits , Vec::new() , Arc::new( Web::default() ) );
+					let outside = Outside::with_ways(
+						exits ,
+						Vec::new() ,
+						Arc::clone( &home ) ,
+						Arc::new( Web::default() ) ,
+					);
 					ForLambdas::at_socket( link , pass.clone() , outside ).unwrap()
 				}
 				None => ForLambdas::at_port().await.unwrap() ,
@@ -461,6 +474,7 @@ impl Host {
 			some_apps ,
 			some_sandboxes ,
 			Arc::clone( &logs ) ,
+			Arc::clone( &home ) ,
 		);
 		let calls = Arc::new( calls );
 		docs.take_calls_back_with( Arc::<Lambdas>::clone( &calls ) );
@@ -566,7 +580,20 @@ impl Host {
 		let portal = crate::portal::Portal::new( Arc::clone( &people ) );
 		#[ cfg( feature = "portal" ) ]
 		portal.register( &mut registry );
-		let api_keys = ApiKeys::new( Arc::clone( &people ) , Arc::clone( &apps ) , settings.api_keys );
+		let own_services = ServicesSettings {
+			services: settings.services.clone() ,
+			address: settings.address.clone() ,
+		};
+		let services = Services::new( own_services , Arc::clone( &people ) , Arc::clone( &apps ) );
+		services.register( &mut registry );
+		let clients = Clients::new( Arc::clone( &people ) , Arc::clone( &apps ) );
+		clients.register( &mut registry );
+		let api_keys = ApiKeys::new(
+			Arc::clone( &people ) ,
+			Arc::clone( &apps ) ,
+			clients.clone() ,
+			settings.api_keys ,
+		);
 		api_keys.register( &mut registry );
 		registry.add_describe( limits );
 		let callers = TestCallers { people: Arc::clone( &people ) , pretends , instance };
@@ -622,6 +649,9 @@ impl Host {
 			sandboxes ,
 			schedules ,
 			webhooks ,
+			clients ,
+			services ,
+			home ,
 			logs ,
 			dispatcher ,
 			people ,

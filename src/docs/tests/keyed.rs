@@ -69,6 +69,7 @@ impl Docs3 {
 			lambdas: BTreeSet::new() ,
 			allowed_hosts: Default::default() ,
 			secrets: BTreeSet::new() ,
+			accounts: BTreeMap::new() ,
 			retries: 0 ,
 			keep_logs: Duration::ZERO ,
 			undo: None ,
@@ -133,10 +134,12 @@ impl Docs3 {
 			panic!( "it is a page" )
 		};
 		let newest = host.people.account_keys( ONE ).unwrap();
+		let lambda = self.lambda();
 		Keyed::read(
 			ACTION ,
 			&reach ,
-			( &self.lambda() , "test/lambdas/sort" ) ,
+			( &lambda , "test/lambdas/sort" ) ,
+			&lambda.collections ,
 			&host.instance ,
 			newest.as_ref() ,
 			&Input::from( input ) ,

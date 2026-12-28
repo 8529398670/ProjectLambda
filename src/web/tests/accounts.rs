@@ -359,6 +359,7 @@ fn every_verb_with_the_ids_of_someone_else() {
 		( "schedules.pause" , json!( { "id": schedule } ) ) ,
 		( "schedules.resume" , json!( { "id": schedule } ) ) ,
 		( "schedules.delete" , json!( { "id": schedule } ) ) ,
+		( "services.list" , json!( {} ) ) ,
 		( "logs.write" , json!( { "message": "owner" } ) ) ,
 		( "people.me" , json!( {} ) ) ,
 		( "host.describe" , json!( {} ) ) ,
