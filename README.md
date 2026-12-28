@@ -126,6 +126,8 @@ This way of running is for development only: lambdas are then ordinary programs,
 
 This needs a Linux machine with Docker and KVM (`/dev/kvm`), and a Cloudflare tunnel with a route to port 7363.
 
+Use Linux 6.12 or newer (`uname -r`). Each program of the runner has a wall of its own around it, made with Landlock, a part of Linux that got its last needed piece in 6.12. On an older one everything still runs, but that wall keeps out less or is missing, and `docker logs projectlambda-runner` has a warning about it each time the runner starts.
+
 1. Run `docker/run.sh`. The first time, it makes `config/config.yaml` and `config/secret.key` and stops.
 2. Write the address of the host in `config/config.yaml`, and keep a copy of `config/secret.key` somewhere safe. Nothing else can open the data.
 3. Run `docker/run.sh` again. It builds the host and starts it.
@@ -213,7 +215,7 @@ The host is written in Rust, with [redb](https://github.com/cberner/redb) as its
 | `scripts/` | Everything for development |
 | `PLAN/` | The design, and the progress of each step |
 
-`scripts/test.sh` runs the tests: `full` for all of them, `minimal` for the basics, and `changed` for what the changes since the last commit need. Those of the virtual machines need a machine with KVM, and `iphone` needs a Mac with Xcode. The repo with the apps has tests of its own, which use the host in this folder and the helpers in `tests/browser/`.
+`scripts/test.sh` runs the tests: `full` for all of them, `minimal` for the basics, and `changed` for what the changes since the last commit need. Those of the virtual machines need a machine with KVM and Linux 6.12 or newer: on an older one, which the Linux under Docker on a Mac can be, `only_what_is_allowed_goes_through` fails with “this test needs a kernel with Landlock”, and nothing is wrong with the code. `iphone` needs a Mac with Xcode. The repo with the apps has tests of its own, which use the host in this folder and the helpers in `tests/browser/`.
 
 `scripts/format.py` formats the Rust, Python and JavaScript, in place of `cargo fmt`, which would take the spacing out again. Lines that close several brackets end in `});`. For `} );`, set `closing_brackets = spaced` in `.editorconfig` and run it again.
 

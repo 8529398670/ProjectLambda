@@ -438,6 +438,7 @@ test( "a change on these screens can be undone" , async ( { owner } ) => {
 	await expect( row( owner , "Renamed" ) ).toBeVisible();
 	await row( owner , "Renamed" ).click();
 	await sure( owner , "Remove" );
+	await expect( owner.locator( "#manage-said" ) ).toContainText( "in the trash" );
 	await expect( row( owner , "/notes" ) ).toHaveCount( 0 );
 	await press( "undo" );
 	await expect( owner.locator( "#manage-said" ) ).toContainText( "Undone: Renamed" );

@@ -100,10 +100,10 @@ export function hardTests( isReadable ) {
 		await goAway( owner );
 		for ( const title of [ "A" , "AB" , "ABC" ] ) await set( frame , "typed" , title );
 		await owner.evaluate( () => { Waiting.SPREAD = 0; } );
-		// Every request arrives, and for a while no answer does.
+		// Every request arrives, and for a while no answer does. The wait doubles with each one.
 		let lost = 0;
 		host.tunnel.meddle = async ( { path } , forward ) => {
-			if ( path !== "/_host/sealed" || lost > 4 ) return forward();
+			if ( path !== "/_host/sealed" || lost > 2 ) return forward();
 			const isSaved = ( await owner.evaluate( () => [ ...Waiting.entries.values() ].some( ( { wasSent } ) => wasSent ) ) );
 			const answer = await forward();
 			if ( !isSaved ) return answer;

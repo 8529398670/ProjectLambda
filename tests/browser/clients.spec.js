@@ -42,7 +42,10 @@ clients:
 ` );
 	await host.command( "add-app" , app );
 });
-test.afterAll( () => rm( place , { recursive: true } ) );
+test.afterAll( async () => {
+	// There is none where the tests are skipped.
+	if ( place ) await rm( place , { recursive: true } );
+});
 
 // allow says yes on the screen, after it showed the same code.
 async function allow( owner , { link , code } , change = () => {} ) {

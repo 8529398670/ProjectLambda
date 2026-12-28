@@ -5,22 +5,25 @@ FROM rust:1.99-alpine3.24 AS build
 WORKDIR /build
 COPY . .
 ARG COMMIT=unknown
+# As in Dockerfile: how many processors a build uses.
+ARG JOBS=2
 # As in Dockerfile: only the project's own crates are compiled again.
 RUN --mount=type=cache,id=projectlambda-cargo,target=/usr/local/cargo/registry,sharing=locked \
     --mount=type=cache,id=projectlambda-target,target=/build/target,sharing=locked \
     cargo clean --release --locked --package link --package runner --package guest \
- && HOST_COMMIT="$COMMIT" cargo build --release --locked --package runner --package guest --bins --examples \
+ && HOST_COMMIT="$COMMIT" nice -n 19 cargo build --jobs "$JOBS" --release --locked --package runner --package guest --bins --examples \
  && mkdir -p /out/start && cp target/release/runner target/release/examples/try_all target/release/examples/intruder /out/ \
  && cp target/release/guest /out/start/init \
  && cd /out/start && echo init | cpio -o -H newc > /out/start.cpio
 
 # The checks that need Linux. Only for scripts/test.sh sandbox.
 FROM build AS lint
+ARG JOBS=2
 RUN rustup component add clippy
 RUN --mount=type=cache,id=projectlambda-cargo,target=/usr/local/cargo/registry,sharing=locked \
     --mount=type=cache,id=projectlambda-target,target=/build/target,sharing=locked \
-    cargo clippy --locked --package link --package runner --package guest --all-targets -- -D warnings \
- && cargo test --locked --package link --package runner --package guest
+    nice -n 19 cargo clippy --jobs "$JOBS" --locked --package link --package runner --package guest --all-targets -- -D warnings \
+ && nice -n 19 cargo test --jobs "$JOBS" --locked --package link --package runner --package guest
 
 # The system of lambdas that have no image of their own.
 FROM alpine:3.24 AS root

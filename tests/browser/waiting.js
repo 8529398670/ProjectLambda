@@ -256,7 +256,7 @@ export function waitingTests( isReadable ) {
 		});
 		// The browser is told to ask before the tab is closed.
 		const asks = () => owner.evaluate( () => !dispatchEvent( new Event( "beforeunload" , { cancelable: true } ) ) );
-		expect( await asks() ).toBe( true );
+		await expect.poll( asks ).toBe( true );
 		await owner.locator( "#bar-home" ).click();
 		await expect( owner.locator( "#frame-place iframe" ) ).toHaveCount( 0 );
 		expect( await asks() ).toBe( false );
