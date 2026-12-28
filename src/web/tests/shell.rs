@@ -92,6 +92,11 @@ fn the_shell_fits_together() {
 		"actions.next" ,
 		"actions.redo" ,
 		"actions.undo" ,
+		"api_keys.choices" ,
+		"api_keys.extend" ,
+		"api_keys.list" ,
+		"api_keys.make" ,
+		"api_keys.stop" ,
 		"activity.list" ,
 		"alerts.show" ,
 		"alerts.test" ,
@@ -308,6 +313,7 @@ fn the_shell_fits_together() {
 		"security.preview" ,
 		"security.read" ,
 		"security.save" ,
+		"service_accounts.make" ,
 		"session.me" ,
 		"session.new_app_link" ,
 		"session.new_link" ,
@@ -385,6 +391,7 @@ fn the_shell_fits_together() {
 	#[ cfg( feature = "portal" ) ]
 	said.insert( "alerts.portal_connect".to_owned() );
 	let verbs_told = crate::manage::told_verbs().chain( crate::people::NOTED );
+	let verbs_told = verbs_told.chain( crate::api_keys::NOTED );
 	let commands = [
 		"add_app" ,
 		"add_repo" ,

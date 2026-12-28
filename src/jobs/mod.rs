@@ -33,7 +33,7 @@ use crate::disk::{ Space , Stage };
 use crate::docs::check_id;
 use crate::encryption::{ Uuid , seal_job_result };
 use crate::json::{ Json , Object , to_float };
-use crate::lambdas::{ Found , JobRun , Keyed , Lambdas };
+use crate::lambdas::{ Found , JobRun , Keyed , Lambdas , check_input };
 use crate::log;
 use crate::logs::Logs;
 use crate::people::{ Instance , People };
@@ -311,6 +311,7 @@ impl Jobs {
 
 	fn call( self: &Arc<Self> , call: &mut Call , input: &Input ) -> Result<Json> {
 		let found = self.lambdas.find( call.reach()? , input )?;
+		check_input( &found.lambda , input )?;
 		if found.lambda.jobs_only {
 			self.make( call , input , &found )
 		} else {
@@ -320,6 +321,7 @@ impl Jobs {
 
 	fn start( self: &Arc<Self> , call: &mut Call , input: &Input ) -> Result<Json> {
 		let found = self.lambdas.find( call.reach()? , input )?;
+		check_input( &found.lambda , input )?;
 		self.make( call , input , &found )
 	}
 
@@ -388,6 +390,7 @@ impl Jobs {
 			kept_until: None ,
 			size: if is_keyed { 0 } else { text.len() as u64 } ,
 			code: None ,
+			key: reach.key ,
 		};
 		let held = if is_keyed {
 			let mut held = Held::of( Share::Answers );
@@ -477,7 +480,7 @@ impl Jobs {
 				Ok( Json::object( [ ( "value" , read_outcome( read )?? ) ] ) )
 			}
 			Some( Output::Sealed { key_number , sealed } ) => {
-				if call.caller.kind() == Kind::Lambda {
+				if matches!( call.caller.kind() , Kind::Lambda | Kind::Key ) {
 					let message = "Only a page can open the result of a private job.";
 					return Err( Failure::not_allowed( message ).into() );
 				}
@@ -515,7 +518,7 @@ impl Jobs {
 	///
 	/// Those of the disk.
 	pub fn cancel_all_in( &self , instance: &Instance ) -> Result<()> {
-		self.cancel_those( |one , _ , _| one == instance.id )
+		self.cancel_those( |one , _ , _ , _| one == instance.id )
 	}
 
 	/// Cancels the jobs of some instances, accounts and apps that have not ended.
@@ -523,14 +526,20 @@ impl Jobs {
 	/// # Errors
 	///
 	/// Those of the disk.
-	pub( crate ) fn cancel_those( &self , is_meant: impl Fn( Uuid , Uuid , Uuid ) -> bool ) -> Result<()> {
+	pub( crate ) fn cancel_those(
+		&self ,
+		is_meant: impl Fn( Uuid , Uuid , Uuid , Option<Uuid> ) -> bool ,
+	) -> Result<()> {
 		let all: Vec<_> = {
 			let queue = self.lock();
 			queue.waiting.iter().chain( &queue.running ).cloned().collect()
 		};
 		for job in all {
-			let app = job.lock().app;
-			if is_meant( job.instance.id , job.account , app ) {
+			let ( app , key ) = {
+				let record = job.lock();
+				( record.app , record.key )
+			};
+			if is_meant( job.instance.id , job.account , app , key ) {
 				self.cancel_job( &job.instance , job.live.id )?;
 			}
 		}

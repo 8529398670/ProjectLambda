@@ -298,6 +298,8 @@ impl Server {
 		};
 		// An app's shell has nothing to send there.
 		let is_api = path == api::PATH && site.app.is_none();
+		// Pages get their files through the sealed connection.
+		let is_file = contents::is_file( &path ) && site.app.is_none();
 		let inside = self.door.enter();
 		let mut response = match wait.map( Failure::too_many_requests ) {
 			// Whoever watches the host asks for it by its number.
@@ -314,9 +316,12 @@ impl Server {
 				let portal = self.portal.as_ref().expect( "it was just there" );
 				portal::answer( portal , wait , request ).await
 			}
-			Some( failure ) if is_api || path == sealed::CONNECT_PATH => api::failed( failure ) ,
+			Some( failure ) if is_api || is_file || path == sealed::CONNECT_PATH => {
+				api::failed( failure )
+			}
 			Some( failure ) => too_many( &failure ) ,
 			None if is_api => self.clone().api( visitor , site.clone() , request ).await ,
+			None if is_file => self.clone().file( visitor , site.clone() , request ).await ,
 			None if path == sealed::CONNECT_PATH => {
 				self.clone().connect( &site.address , request ).await
 			}

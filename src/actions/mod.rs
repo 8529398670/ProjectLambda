@@ -63,10 +63,17 @@ impl Origin {
 		if call.about.label.is_some() {
 			about.label.clone_from( &call.about.label );
 		}
+		if call.caller.kind() == Kind::Key {
+			about.browser.clone_from( &reach.name );
+		}
 		Self {
 			account: reach.account ,
 			app: reach.app ,
-			maker: if call.caller.kind() == Kind::Lambda { Maker::Lambda } else { Maker::Page } ,
+			maker: match reach.key {
+				Some( key ) => Maker::Key( key ) ,
+				None if call.caller.kind() == Kind::Lambda => Maker::Lambda ,
+				None => Maker::Page ,
+			} ,
 			group: call.about.part_of.or( above ).unwrap_or( call.action_id ) ,
 			undoes: about.undoes ,
 			about ,

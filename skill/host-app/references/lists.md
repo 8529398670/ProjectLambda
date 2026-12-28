@@ -60,6 +60,7 @@ A page uses the functions of `host`, or `host.send( verb , input )` for a verb t
 | `host.describe` | Yes | Yes |
 | `lambdas.call` | Yes | Yes |
 | `lambdas.cancel` | Yes | Yes |
+| `lambdas.describe` | | Yes |
 | `lambdas.follow` | Yes | |
 | `lambdas.jobs` | Yes | Yes |
 | `lambdas.log` | Yes | Yes |
@@ -127,13 +128,16 @@ A lambda can give codes of its own besides these. `offline` means that there was
 | `host_failed` | 500 | Something went wrong in the host. |
 | `host_restarted` | 500 | The host stopped several times while this job ran, so it was given up. |
 | `id_taken` | 409 | There is already a doc with this ID. |
+| `key_ended` | 401 | This API key does not work, or it has ended. |
 | `key_expired` | 401 | The key has ended. |
+| `key_not_allowed` | 403 |  |
 | `keys_lost` | 500 | Private jobs cannot go on after the host was restarted. Start it again. |
 | `lambda_failed` | 500 | Something went wrong in the lambda. |
 | `last_manager` | 409 | Somebody has to be left who manages this. Give that right to someone first. |
 | `lock_lost` | 409 | Another call can have taken the lock since. |
 | `lock_taken` | 409 | Another call has the lock. |
 | `mode_not_allowed` | 403 | The owner did not allow the host to read this collection. |
+| `needs_account` | 400 | This key is for several accounts, so say which. |
 | `needs_group` | 400 |  |
 | `needs_index` | 400 | The collection is too large to look through without an index of …. |
 | `no_file` | 404 | There is no such file. |

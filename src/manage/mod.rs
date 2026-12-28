@@ -260,7 +260,10 @@ impl Manage {
 		for ( name , changes , run ) in VERBS {
 			let manage = Arc::clone( self );
 			registry.add( verb( name , changes ) , move |call , input| {
-				manage.check_owner( call )?;
+				// The one that a key can use is only for a key of the owner.
+				if call.caller.kind() != Kind::Key {
+					manage.check_owner( call )?;
+				}
 				if manage.people().pack().is_some() && NOT_IN_PACK.contains( &name ) {
 					let message = "This host has only the app that it came with.";
 					return Err( Failure::not_possible( message ).into() );

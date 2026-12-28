@@ -743,6 +743,49 @@ account:
   sign_out_body: Signs you out on this device only, and wipes its keys.
   sign_out_button: Sign out
 
+api_keys:
+  heading: Keys for scripts
+  body: A key lets a script or a program use your apps without you. It can do what you ticked, and never more than you can.
+  link: Show my keys
+  none: There are no keys yet.
+  make: Make a key
+  name: Name
+  name_help: So that you know it again, such as the script or the computer that uses it.
+  accounts: Which accounts it is for
+  opens: What it can open
+  opens_help: Docs that only your devices can read stay closed to it.
+  opens_all: Everything that I can open
+  opens_app: Only one app
+  app: App
+  opens_ticked: Only what I choose
+  opens_releases: Only the list of releases, and nothing else
+  can_no: Not at all
+  can_read: Read
+  can_write: Read and change
+  lambdas: Lambdas that it can call
+  until_day: Until a day
+  last_day: Last day
+  no_end: It never ends
+  ends: "Ends {time}"
+  ended: "Ended {time}"
+  used: "Last used {time}"
+  never_used: Never used
+  only_releases: Only the list of releases
+  extend: Give it more time
+  stop: Stop it
+  stopped: The key is stopped. Whatever ran with it has ended.
+  once: This key is shown only now. Copy it to where it is used, and keep it as safe as a password.
+  key: Key
+  address: Address of the host
+  address_help: "A script sends its requests to /_host/api at this address, with the key in the header Authorization: Bearer."
+
+robots:
+  heading: Service accounts
+  body: A service account is for scripts. Nobody can sign in to it, it opens no docs that only devices can read, and it stays when whoever made it leaves.
+  none: There are none.
+  make: Add a service account
+  made: Added. Open it to make a key.
+
 devices:
   heading: Devices and keys
   body: Everything that gets you in. What you remove is out at once, and your docs get new keys.
@@ -901,6 +944,9 @@ activity:
   by_machine: A command on its machine
   did_accounts_make: Added an account
   did_add_app: Added an app
+  did_api_keys_extend: Gave a key more time
+  did_api_keys_make: Made a key for a script
+  did_api_keys_stop: Stopped a key
   did_app_rights_save: Changed who can open an app
   did_add_repo: Added a repo
   did_apps_go_back: Went back to the version before of an app
@@ -963,6 +1009,7 @@ activity:
   did_second_end: Switched their codes off
   did_second_finish: Switched their codes on
   did_second_new_codes: Made new emergency codes
+  did_service_accounts_make: Added a service account
   did_session_new_link: Made a sign-in link
   did_session_sign_out: Signed out
   did_security_save: Picked how private everything is

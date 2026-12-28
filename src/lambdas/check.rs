@@ -6,7 +6,7 @@ use std::time::{ Duration , Instant };
 
 use jiff::Timestamp;
 
-use super::{ Asked , Ended , Lambdas , Outside };
+use super::{ Asked , Ended , Lambdas , Outside , check_input };
 use crate::actions::About;
 use crate::encryption::Uuid;
 use crate::json::{ Json , Object };
@@ -132,6 +132,7 @@ impl Lambdas {
 			trial: Some( Arc::clone( trial ) ) ,
 			..Reach::of_host( instance.id , account )
 		});
+		check_input( lambda , input ).map_err( |failure| failure.message )?;
 		let member = self.people.member_of( &reach ).map_err( |error| format!( "{error:#}" ) )?;
 		let ends = Timestamp::now() + LONGEST_WAIT + lambda.timeout;
 		let call = Call::by_host( Arc::clone( &reach ) );
@@ -153,7 +154,13 @@ impl Lambdas {
 			outside: Outside::default() ,
 		};
 		let failure = match self.run( &asked ) {
-			Ok( _ ) => return Ok( () ) ,
+			Ok( output ) => {
+				let wrong =
+					lambda.output.as_ref().and_then( |schema| schema.check( &output ).err() );
+				return wrong.map_or( Ok( () ) , |wrong| {
+					Err( format!( "what its check gave does not fit its output: {wrong}" ) )
+				});
+			}
 			Err( Ended::Before( error ) ) => format!( "{error:#}" ) ,
 			Err( Ended::Failed( failure ) ) => failure.to_string() ,
 		};

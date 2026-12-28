@@ -8,7 +8,7 @@ use anyhow::{ Context as _ , Result };
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 
-use super::{ App , Apps , paths };
+use super::{ App , Apps , Reached , paths };
 use crate::backup::{ FromBackup , restored };
 use crate::collections::{ Collection , Encryption };
 use crate::docs::may_add;
@@ -138,6 +138,34 @@ impl Apps {
 		Ok( found )
 	}
 
+	/// The apps that an account may open now, with what their pages reach.
+	///
+	/// # Errors
+	///
+	/// Those of the disk.
+	pub( crate ) fn reached_by( &self , member: &Member ) -> Result<Vec<Reached>> {
+		let mut found = Vec::new();
+		for app in self.list() {
+			if !app.instances.contains( &member.instance )
+				|| !self.people.may_open( member , app.id )?
+			{
+				continue;
+			}
+			let mut collections = BTreeMap::<String , Access>::new();
+			let own = app.lambdas.iter().filter_map( |id| self.pieces().by_id( *id ) );
+			let mut lambdas: BTreeSet<_> = own.map( |lambda| lambda.name.clone() ).collect();
+			for page in app.pages.values().filter_map( |id| self.pieces().by_id( *id ) ) {
+				for ( name , access ) in &page.collections {
+					let had = collections.entry( name.clone() ).or_insert( *access );
+					*had = ( *had ).max( *access );
+				}
+				lambdas.extend( page.lambdas.iter().cloned() );
+			}
+			found.push( Reached { id: app.id , name: app.name.clone() , collections , lambdas } );
+		}
+		Ok( found )
+	}
+
 	/// Whether a person could open an app if their end date had not come.
 	fn is_over_in( &self , person: Uuid , app: &App ) -> Result<bool> {
 		let own = self.people.accounts_of( person )?;
@@ -231,6 +259,7 @@ impl Apps {
 			keyed: None ,
 			ending: Ending::default() ,
 			visit: None ,
+			key: None ,
 		};
 		let account = member.id;
 		let ( key , ends ) = self.people.new_page_key( signed_in.session , reach );

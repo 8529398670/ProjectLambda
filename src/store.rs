@@ -215,12 +215,14 @@ pub const SET_ASIDE: Bucket = Bucket( "set_aside" );
 /// The files that were made for the owner to take along, and those that the owner brought.
 pub const EXPORTS: Bucket = Bucket( "exports" );
 pub const IMPORTS: Bucket = Bucket( "imports" );
+/// Keys for scripts and for what runs elsewhere, each by its own ID.
+pub const API_KEYS: Bucket = Bucket( "api_keys" );
 /// The key of the portal, in a packed app that has one.
 #[ cfg( feature = "portal" ) ]
 pub const PORTAL: Bucket = Bucket( "portal" );
 
 /// Every bucket of host.db.
-pub const HOST_BUCKETS: [ Bucket; 50 + cfg!( feature = "portal" ) as usize ] = [
+pub const HOST_BUCKETS: [ Bucket; 51 + cfg!( feature = "portal" ) as usize ] = [
 	PEOPLE ,
 	ACCOUNTS ,
 	INSTANCES ,
@@ -271,6 +273,7 @@ pub const HOST_BUCKETS: [ Bucket; 50 + cfg!( feature = "portal" ) as usize ] = [
 	SET_ASIDE ,
 	EXPORTS ,
 	IMPORTS ,
+	API_KEYS ,
 	#[ cfg( feature = "portal" ) ]
 	PORTAL ,
 ];

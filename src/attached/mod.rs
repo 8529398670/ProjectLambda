@@ -90,6 +90,7 @@ pub struct Attached {
 struct From<'a> {
 	reach: &'a Reach ,
 	instance: Arc<Instance> ,
+	/// Whether it gets files as they are, and sends them so.
 	is_lambda: bool ,
 }
 
@@ -146,7 +147,9 @@ impl Attached {
 		let reach = call.reach()?;
 		let instance =
 			self.people.instance( reach.instance ).context( "a key without an instance" )?;
-		Ok( From { reach , instance , is_lambda: call.caller.kind() == Kind::Lambda } )
+		// A key gets the same as a lambda, over a connection that the host has opened itself.
+		let is_lambda = matches!( call.caller.kind() , Kind::Lambda | Kind::Key );
+		Ok( From { reach , instance , is_lambda } )
 	}
 
 	/// Saves something, unless the caller's key has ended.
@@ -251,7 +254,7 @@ impl Attached {
 
 	fn start_for_lambda( self: &Arc<Self> , call: &mut Call , input: &Input ) -> Result<Json> {
 		if call.came_beside.is_none() {
-			let message = "A lambda sends the contents of a file to /_host/file.";
+			let message = "The contents of a file go to /_host/file.";
 			return Err( Failure::not_supported( message ).into() );
 		}
 		let from = self.from( call )?;

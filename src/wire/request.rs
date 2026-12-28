@@ -23,6 +23,8 @@ pub enum Came {
 	Sealed( Option<Uuid> ) ,
 	/// Over plain HTTP, where whatever carries it can read it.
 	Plain ,
+	/// The same with a good API key in its header.
+	Keyed ,
 	/// Where only lambdas can, and from which sandbox if that is known. Then nothing but a
 	/// call key is good.
 	FromLambda( Option<Uuid> ) ,
@@ -113,6 +115,8 @@ pub( super ) struct Request {
 	pub verb: String ,
 	pub input: Input ,
 	pub key: Option<String> ,
+	/// The account that it is for, if its key has several.
+	pub account: Option<Uuid> ,
 	/// The same for a repeat of the same request.
 	pub idempotency_key: Option<String> ,
 	pub csrf: String ,
@@ -155,6 +159,7 @@ fn read_fields( sent: &Sent , mut fields: Object , held: Held ) -> Result<Reques
 		.filter( |verb| is_verb_name( verb ) )
 		.ok_or_else( || Failure::bad_request( "verb must be a name such as docs.get." ) )?;
 	let key = one_of( take_text( &mut fields , "key" )? , sent.bearer.as_ref() )?;
+	let account = take_id( &mut fields , "account" )?;
 	let idempotency_key =
 		one_of( take_text( &mut fields , "idempotency_key" )? , sent.idempotency_key.as_ref() )?;
 	let csrf = take_text( &mut fields , "csrf" )?.unwrap_or_default();
@@ -168,6 +173,7 @@ fn read_fields( sent: &Sent , mut fields: Object , held: Held ) -> Result<Reques
 		verb ,
 		input ,
 		key ,
+		account ,
 		idempotency_key ,
 		csrf ,
 		action_id ,

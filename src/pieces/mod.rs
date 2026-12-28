@@ -34,6 +34,7 @@ use crate::encryption::Uuid;
 use crate::json::Object;
 use crate::log;
 use crate::outside::Hosts;
+use crate::schema::Schema;
 use crate::store::{ ALIASES , Database , PIECES , VERSIONS , private_folder };
 use crate::wire::Access;
 use records::{ Failed , Record , Version };
@@ -129,6 +130,11 @@ pub struct Piece {
 	pub pin: Option<String> ,
 	/// The input for the check of a new version.
 	pub health: Option<Object> ,
+	/// What a lambda does.
+	pub description: Option<String> ,
+	/// What a lambda takes, and what it gives.
+	pub input: Option<Schema> ,
+	pub output: Option<Schema> ,
 	/// Whether its image is built again every now and then.
 	pub rebuild: bool ,
 	/// Whether a lambda has a `Dockerfile`, and so an image of its own.
@@ -428,6 +434,9 @@ impl Pieces {
 			alias ,
 			pin ,
 			health ,
+			description ,
+			input ,
+			output ,
 			rebuild ,
 		} = read.declared;
 		let wanted = alias.clone().unwrap_or_else( || record.folder() );
@@ -457,6 +466,9 @@ impl Pieces {
 			alias ,
 			pin ,
 			health ,
+			description ,
+			input ,
+			output ,
 			rebuild ,
 			has_dockerfile: read.has_dockerfile ,
 			texts: read.texts ,

@@ -7,6 +7,7 @@ use serde::{ Deserialize , Serialize };
 
 use super::device::Device;
 use super::links::{ end_links_of , end_links_to , has_links_to };
+use super::service::check_can_sign_in;
 use super::{ People , ROLE_OWNER , ROLE_USER , read_person , start_over };
 use crate::activity::{ self , By };
 use crate::backup::{ FromBackup , keys , restored };
@@ -201,6 +202,7 @@ impl People {
 		entry: Entry<'_> ,
 	) -> Result<( Uuid , Cookie )> {
 		let Entry { person , browser , site , device , holder , parent , last , by_help } = entry;
+		check_can_sign_in( &read_person( tx , person )? )?;
 		let by_help = by_help || parent.map_or( Ok( false ) , |parent| is_by_help( tx , parent ) )?;
 		// What goes on from a shared computer is on the same one.
 		let from =

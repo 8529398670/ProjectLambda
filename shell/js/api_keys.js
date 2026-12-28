@@ -1,0 +1,153 @@
+// Keys for scripts: the screen with one's own, and the card with those of a service account.
+const ApiKeys = {
+	HEADING: "api_keys.heading",
+	isOwn: true,
+
+	async show() {
+		return [ Build.card( "" , Build.line( Text.get( "api_keys.body" ) , "" ) ) , await this.card() ];
+	},
+
+	// card lists the keys of whoever is here, or of a service account.
+	async card( service ) {
+		const whose = service ? { service } : {};
+		const { items } = await Transport.send( "api_keys.list" , whose );
+		const make = Build.button( Text.get( "api_keys.make" ) , () => Manage.enter( () => this.form( whose ) ) , "btn-primary" );
+		return Build.card( service && Text.get( "api_keys.heading" ) , Build.rows( items.map( ( one ) => this.row( one , whose ) ) , Text.get( "api_keys.none" ) ) , Build.buttons( make ) );
+	},
+
+	row( one , whose ) {
+		const ends = this.ending( one );
+		const buttons = [
+			one.ends_at && Build.button( Text.get( "api_keys.extend" ) , async () => {
+				await Transport.send( "api_keys.extend" , { ...whose , id: one.id } );
+				await this.again( row , whose );
+				Manage.tell( Text.get( "editor.saved" ) );
+			} , "btn-outline-secondary btn-sm" ),
+			Devices.button( "api_keys.stop" , async () => {
+				await Transport.send( "api_keys.stop" , { ...whose , id: one.id } );
+				await this.again( row , whose );
+				Manage.tell( Text.get( "api_keys.stopped" ) );
+			}),
+		];
+		const isLate = one.is_over || one.ends_soon;
+		const row = Build.row( {
+			icon: "key",
+			name: one.name,
+			details: [ one.only_releases && Text.get( "api_keys.only_releases" ) , one.used_at ? Text.get( "api_keys.used" , { time: Build.time( one.used_at ) } ) : Text.get( "api_keys.never_used" ) , !isLate && ends ],
+			problem: isLate && ends,
+			buttons,
+		});
+		return row;
+	},
+
+	ending( { ends_at , is_over } ) {
+		if ( !ends_at ) return Text.get( "api_keys.no_end" );
+		return Text.get( is_over ? "api_keys.ended" : "api_keys.ends" , { time: Build.time( ends_at ) } );
+	},
+
+	// again draws the card anew that a row is in.
+	async again( row , { service } ) {
+		row.closest( ".card" ).replaceWith( await this.card( service ) );
+	},
+
+	async form( whose ) {
+		const { accounts , days , is_owner } = await Transport.send( "api_keys.choices" , whose );
+		const name = InstanceList.name( "" );
+		const chosen = new Set( accounts.length === 1 ? [ accounts[ 0 ].id ] : [] );
+		const ticks = this.ticks();
+		const apps = Build.select( [ [ "" , "" ] ] );
+		const KINDS = [ "all" , "app" , "ticked" , ...is_owner && !whose.service ? [ "releases" ] : [] ];
+		const kind = Build.select( KINDS.map( ( one ) => [ one , Text.get( `api_keys.opens_${one}` ) ] ) , "all" );
+		const forApp = Build.field( Text.get( "api_keys.app" ) , apps );
+		const draw = () => {
+			const there = new Map( accounts.filter( ( { id } ) => chosen.has( id ) ).flatMap( ( account ) => account.apps ).map( ( app ) => [ app.id , app ] ) );
+			const { value } = apps;
+			apps.replaceChildren( ...[ ...there.values() ].map( ( app ) => new Option( app.name , app.id ) ) );
+			if ( there.has( value ) ) apps.value = value;
+			ticks.draw( [ ...there.values() ] );
+			forApp.hidden = kind.value !== "app";
+			ticks.place.hidden = kind.value !== "ticked";
+		};
+		const whom = accounts.map( ( one ) => Build.check( `${one.name} · ${one.instance}` , false , ( isOn ) => {
+			if ( isOn ) chosen.add( one.id ); else chosen.delete( one.id );
+			draw();
+		}));
+		kind.addEventListener( "change" , draw );
+		draw();
+		const last = Build.select( [ [ "usual" , Text.get( "invites.days" , { count: days } ) ] , [ "day" , Text.get( "api_keys.until_day" ) ] , [ "never" , Text.get( "api_keys.no_end" ) ] ] , "usual" );
+		const day = Object.assign( Build.input( "" , "date" ) , { required: true , disabled: true } );
+		const forDay = Build.field( Text.get( "api_keys.last_day" ) , day );
+		forDay.hidden = true;
+		last.addEventListener( "change" , () => { forDay.hidden = day.disabled = last.value !== "day"; } );
+		const holder = Build.make( "div" );
+		holder.append( InstanceList.form( "" , Text.get( "api_keys.make" ) , async () => {
+			const opens = { all: {} , app: { app: apps.value } , ticked: ticks.chosen() , releases: { only_releases: true } }[ kind.value ];
+			const ends = { usual: {} , day: { ends: day.value } , never: { ends: "never" } }[ last.value ];
+			const made = await Transport.send( "api_keys.make" , { ...whose , ...opens , ...ends , name: name.value , accounts: [ ...chosen ] } );
+			holder.replaceChildren( this.result( made ) );
+		},
+			Build.field( Text.get( "api_keys.name" ) , name , Text.get( "api_keys.name_help" ) ),
+			accounts.length > 1 && Build.make( "fieldset" , "mb-3" , Build.make( "legend" , "form-label" , Text.get( "api_keys.accounts" ) ) , ...whom ),
+			Build.field( Text.get( "api_keys.opens" ) , kind , Text.get( "api_keys.opens_help" ) ),
+			forApp,
+			ticks.place,
+			Build.field( Text.get( "invites.lasts" ) , last ),
+			forDay,
+		));
+		return [ Text.get( "api_keys.make" ) , holder ];
+	},
+
+	// ticks lets somebody pick collections and lambdas. What was picked stays while others are drawn.
+	ticks() {
+		const place = Build.make( "div" );
+		const [ collections , lambdas ] = [ new Map() , new Set() ];
+		let there = { collections: new Map() , lambdas: new Set() };
+		const draw = ( apps ) => {
+			there = { collections: new Map() , lambdas: new Set( apps.flatMap( ( app ) => app.lambdas ) ) };
+			for ( const [ name , writes ] of apps.flatMap( ( app ) => Object.entries( app.collections ) ) ) there.collections.set( name , writes || there.collections.get( name ) === true );
+			const fields = [ ...there.collections ].map( ( [ name , writes ] ) => {
+				const kinds = [ "no" , "read" , ...writes ? [ "write" ] : [] ];
+				const select = Build.select( kinds.map( ( one ) => [ one , Text.get( `api_keys.can_${one}` ) ] ) , collections.get( name ) ?? "no" );
+				select.addEventListener( "change" , () => collections.set( name , select.value ) );
+				return Build.field( name , select );
+			});
+			const runs = [ ...there.lambdas ].sort().map( ( name ) => Build.check( name , lambdas.has( name ) , ( isOn ) => { if ( isOn ) lambdas.add( name ); else lambdas.delete( name ); } ) );
+			const part = ( heading , inside ) => inside.length > 0 && Build.make( "fieldset" , "mb-3" , Build.make( "legend" , "form-label" , Text.get( heading ) ) , ...inside );
+			place.replaceChildren( ...[ part( "collections.heading" , fields ) , part( "api_keys.lambdas" , runs ) ].filter( Boolean ) );
+		};
+		const chosen = () => ( {
+			collections: Object.fromEntries( [ ...collections ].filter( ( [ name , can ] ) => can !== "no" && there.collections.has( name ) ).map( ( [ name , can ] ) => [ name , can === "write" ] ) ),
+			lambdas: [ ...lambdas ].filter( ( name ) => there.lambdas.has( name ) ),
+		});
+		return { place , draw , chosen };
+	},
+
+	// result shows a key the only time that it can be seen.
+	result( { key , ends_at } ) {
+		const shown = ( text ) => {
+			const field = Object.assign( Build.input( text ) , { readOnly: true } );
+			field.classList.add( "shell-link" );
+			field.addEventListener( "focus" , () => field.select() );
+			return field;
+		};
+		const [ field , address ] = [ shown( key ) , shown( location.origin ) ];
+		const copy = Build.button( Text.get( "account.copy" ) , () => Screen.copy( copy , key , field ) , "btn-primary" );
+		return Build.card( "" , Build.line( Text.get( "api_keys.once" ) , "mb-3" ) , Build.field( Text.get( "api_keys.key" ) , field , this.ending( { ends_at } ) ) , Build.field( Text.get( "api_keys.address" ) , address , Text.get( "api_keys.address_help" ) ) , Build.buttons( copy ) );
+	},
+
+	// serviceForm makes an account for a script, which nobody can sign in to.
+	serviceForm( place ) {
+		const [ name , role ] = [ InstanceList.name( "" ) , PeopleList.roles( place.role , "user" ) ];
+		return [ Text.get( "robots.make" ) , InstanceList.form( "" , Text.get( "robots.make" ) , async () => {
+			await Transport.send( "service_accounts.make" , { instance: place.id , name: name.value , role: role.value } );
+			Manage.leave( Text.get( "robots.made" ) );
+		} , Build.line( Text.get( "robots.body" ) , "mb-3" ) , Build.field( Text.get( "apps.name" ) , name ) , Build.field( Text.get( "instances.role" ) , role ) ) ];
+	},
+
+	// services is the card with those of an instance.
+	services( all , place ) {
+		const rows = all.map( ( one ) => Build.row( { icon: "robot" , name: one.name , details: [ PeopleList.roleName( one.role ) , !one.is_over && PeopleList.ending( one ) ] , problem: one.is_over && PeopleList.ending( one ) , open: () => Manage.enter( () => Person.show( one.id ) ) } ) );
+		const make = Build.button( Text.get( "robots.make" ) , () => Manage.enter( () => this.serviceForm( place ) ) );
+		return Build.card( Text.get( "robots.heading" ) , Build.rows( rows , Text.get( "robots.none" ) ) , Build.buttons( make ) );
+	},
+};

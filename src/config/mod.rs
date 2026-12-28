@@ -26,6 +26,7 @@ pub use command::{ USAGE , run };
 pub use network::Network;
 pub use secret::load_secret;
 
+use crate::api_keys;
 use crate::names::is_plain;
 use crate::outside::Hosts;
 use crate::packed::is_pack;
@@ -59,6 +60,7 @@ pub struct Settings {
 	pub level: Option<Level> ,
 	/// How long an invite works if nobody says anything else.
 	pub invite_lasts: Duration ,
+	pub api_keys: api_keys::Settings ,
 	pub links: LinkLimits ,
 	/// How many messages a page can send to others in a second.
 	pub messages: u64 ,
@@ -533,6 +535,13 @@ fn parse( raw: &str , file: &Path ) -> Parsed {
 	};
 	people.finish();
 
+	let own = top.child( "api_keys" );
+	let api_keys = api_keys::Settings {
+		last: own.duration( "last" , 90 * DAY , DAY , 3650 * DAY ) ,
+		unused: own.duration( "unused" , 90 * DAY , DAY , 3650 * DAY ) ,
+	};
+	own.finish();
+
 	let signing_in = top.child( "signing_in" );
 	let sign_in_tries =
 		u32::try_from( signing_in.number( "tries" , 60 , 1 , 10_000 ) ).unwrap_or( u32::MAX );
@@ -649,6 +658,7 @@ fn parse( raw: &str , file: &Path ) -> Parsed {
 		repos ,
 		sign_in_tries ,
 		link_lasts ,
+		api_keys ,
 		signing_in: ways ,
 		level ,
 		invite_lasts ,

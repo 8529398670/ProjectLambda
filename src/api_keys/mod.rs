@@ -1,0 +1,577 @@
+//! Keys for scripts and for what runs elsewhere. A key belongs to a person or to a service
+//! account, and what it reaches is looked up with each request: what was ticked for it, and of
+//! that only what its account can do now.
+
+use std::collections::{ BTreeMap , BTreeSet };
+use std::sync::Arc;
+use std::time::Duration;
+
+use anyhow::{ Context as _ , Result };
+use jiff::civil::Date;
+use jiff::tz::TimeZone;
+use jiff::{ SignedDuration , Timestamp };
+use serde::{ Deserialize , Serialize };
+
+use crate::apps::{ Apps , Reached };
+use crate::encryption::{ SecretHash , Uuid };
+use crate::json::Json;
+use crate::keys::{ Credential , Ending , HOST_SCOPE };
+use crate::names;
+use crate::people::{ Member , People };
+use crate::pieces::{ PieceKind , Pieces , full_name };
+use crate::store::{ API_KEYS , WriteTx };
+use crate::wire::{ Access , ByApiKey , Call , Caller , Failure , Input , Kind , Reach , Registry , Verb };
+
+/// How old the note of the last use gets before it is written again.
+const NOTE_AFTER: SignedDuration = SignedDuration::from_mins( 10 );
+/// How long the list still shows a key that has ended.
+const SHOWN_FOR: SignedDuration = SignedDuration::from_hours( 30 * 24 );
+/// How many days before its end a key is called one that ends soon.
+const SOON: SignedDuration = SignedDuration::from_hours( 7 * 24 );
+/// The most accounts, collections or lambdas in one key.
+const MOST_NAMED: usize = 1000;
+/// The one verb of a key that only reads releases.
+pub( crate ) const RELEASES: &str = "releases.list";
+/// What the activity log says of this.
+#[ cfg( test ) ]
+pub( crate ) const NOTED: [ &str; 3 ] = [ "api_keys.extend" , "api_keys.make" , "api_keys.stop" ];
+
+/// How long keys work.
+#[ derive( Clone , Copy , Debug , PartialEq , Eq ) ]
+pub struct Settings {
+	/// If nobody picks a day.
+	pub last: Duration ,
+	/// One for an app elsewhere ends once it was not used for this long.
+	pub unused: Duration ,
+}
+
+#[ derive( Clone , Copy , Debug , PartialEq , Eq , Serialize , Deserialize ) ]
+#[ serde( rename_all = "lowercase" ) ]
+pub enum KeyKind {
+	Api ,
+	/// Of a service account.
+	Service ,
+}
+
+impl KeyKind {
+	fn as_str( self ) -> &'static str {
+		match self {
+			Self::Api => "api" ,
+			Self::Service => "service" ,
+		}
+	}
+}
+
+/// What was ticked for a key. Without a list it is everything that its account reaches.
+#[ derive( Clone , Debug , Default , PartialEq , Eq , Serialize , Deserialize ) ]
+struct Opens {
+	/// Whether it can write, by the name of the collection.
+	#[ serde( default ) ]
+	collections: Option<BTreeMap<String , bool>> ,
+	/// The full names of lambdas.
+	#[ serde( default ) ]
+	lambdas: Option<BTreeSet<String>> ,
+	/// The only app that it is for.
+	#[ serde( default ) ]
+	app: Option<Uuid> ,
+}
+
+#[ derive( Clone , Debug , Serialize , Deserialize ) ]
+struct Record {
+	hash: SecretHash ,
+	/// What it starts with.
+	scope: String ,
+	name: String ,
+	kind: KeyKind ,
+	/// Whoever has the accounts.
+	person: Uuid ,
+	accounts: BTreeSet<Uuid> ,
+	opens: Opens ,
+	/// Whether it can list the releases and do nothing else.
+	#[ serde( default ) ]
+	only_releases: bool ,
+	/// The person who made it.
+	made_by: Uuid ,
+	made: Timestamp ,
+	#[ serde( default ) ]
+	ends: Option<Timestamp> ,
+	/// Give or take a few minutes.
+	#[ serde( default ) ]
+	used: Option<Timestamp> ,
+}
+
+impl Record {
+	fn is_over( &self , now: Timestamp ) -> bool {
+		self.ends.is_some_and( |ends| ends <= now )
+	}
+}
+
+/// Makes keys, and says what each reaches.
+pub struct ApiKeys {
+	people: Arc<People> ,
+	apps: Arc<Apps> ,
+	settings: Settings ,
+}
+
+/// Takes an account from every key. One that has none left goes too.
+///
+/// # Errors
+///
+/// Those of the disk.
+pub( crate ) fn forget_account( tx: &WriteTx , account: Uuid ) -> Result<()> {
+	for ( place , mut record ) in tx.all::<Record>( API_KEYS )? {
+		if !record.accounts.remove( &account ) {
+			continue;
+		}
+		if record.accounts.is_empty() {
+			tx.delete( API_KEYS , &place )?;
+		} else {
+			tx.put( API_KEYS , &place , &record )?;
+		}
+	}
+	Ok( () )
+}
+
+impl ApiKeys {
+	#[ must_use ]
+	pub fn new( people: Arc<People> , apps: Arc<Apps> , settings: Settings ) -> Arc<Self> {
+		Arc::new( Self { people , apps , settings } )
+	}
+
+	/// Adds the verbs of this module.
+	pub fn register( self: &Arc<Self> , registry: &mut Registry ) {
+		type Run = fn( &ApiKeys , &Call , &Input ) -> Result<Json>;
+		let verbs: [ ( &'static str , bool , Run ); 5 ] = [
+			( "api_keys.choices" , false , Self::choices ) ,
+			( "api_keys.extend" , true , Self::extend ) ,
+			( "api_keys.list" , false , Self::list ) ,
+			( "api_keys.make" , true , Self::make ) ,
+			( "api_keys.stop" , true , Self::stop ) ,
+		];
+		for ( name , changes , run ) in verbs {
+			let keys = Arc::clone( self );
+			let verb = Verb { name , callers: &[ Kind::Session ] , changes , before_setup: false };
+			registry.add( verb , move |call , input| run( &keys , call , input ) );
+		}
+	}
+
+	fn find( &self , key: &str ) -> Result<Option<( Uuid , Record )>> {
+		let Some( credential ) = Credential::parse( key ) else { return Ok( None ) };
+		let found: Option<Record> =
+			self.people.database().view( |tx| tx.get( API_KEYS , credential.id.as_bytes() ) )?;
+		let now = self.people.time();
+		let good = found.filter( |record| {
+			credential.matches( &record.hash )
+				&& credential.scope == record.scope
+				&& !record.is_over( now )
+		});
+		Ok( good.map( |record| ( credential.id , record ) ) )
+	}
+
+	/// Notes that a key was used, if that was not noted a moment ago.
+	fn note_use( &self , id: Uuid , record: &Record ) -> Result<()> {
+		let now = self.people.time();
+		if record.used.is_some_and( |used| now.duration_since( used ) < NOTE_AFTER ) {
+			return Ok( () );
+		}
+		self.people.database().update( |tx| {
+			// It can have been stopped since.
+			let Some( record ) = tx.get::<Record>( API_KEYS , id.as_bytes() )? else { return Ok( () ) };
+			tx.put( API_KEYS , id.as_bytes() , &Record { used: Some( now ) , ..record } )
+		})
+	}
+
+	/// The account that a request acts in.
+	fn account_for( record: &Record , wanted: Option<Uuid> ) -> Result<Uuid , Failure> {
+		match ( wanted , record.accounts.len() ) {
+			( Some( wanted ) , _ ) if record.accounts.contains( &wanted ) => Ok( wanted ) ,
+			( Some( _ ) , _ ) => Err( Failure::key_not_allowed( "This key is not for that account." ) ) ,
+			( None , 1 ) => record.accounts.first().copied().ok_or_else( Failure::key_ended ) ,
+			( None , _ ) => Err( Failure::needs_account() ) ,
+		}
+	}
+
+	/// What a key reaches with an account right now, for a request with this input.
+	fn reach( &self , id: Uuid , record: &Record , member: &Member , input: &Input ) -> Result<Reach> {
+		let pieces = self.apps.pieces();
+		let all = self.apps.reached_by( member )?;
+		let own: Vec<_> = all
+			.into_iter()
+			.filter( |app| record.opens.app.is_none_or( |only| only == app.id ) )
+			.map( |app| record.opens.limit( app , pieces ) )
+			.collect();
+		let named = |field: &str| {
+			input.value( field ).and_then( |value| match value {
+				Json::Text( text ) => Some( text.as_str() ) ,
+				_ => None ,
+			})
+		};
+		let collection = named( "collection" );
+		let lambda =
+			named( "lambda" ).and_then( |written| full_name( written , PieceKind::Lambda , None ) );
+		let has = |app: &&Reached| {
+			collection.is_some_and( |name| app.collections.contains_key( name ) )
+				|| lambda.as_ref().is_some_and( |name| app.lambdas.contains( name ) )
+		};
+		let app = own.iter().find( has ).or_else( || own.first() ).map( |app| app.id );
+		let mut collections = BTreeMap::<String , Access>::new();
+		let mut lambdas = BTreeSet::new();
+		for one in own {
+			for ( name , access ) in one.collections {
+				let had = collections.entry( name ).or_insert( access );
+				*had = access.max( *had );
+			}
+			lambdas.extend( one.lambdas );
+		}
+		Ok( Reach {
+			instance: member.instance ,
+			account: member.id ,
+			// Without any it reaches nothing either.
+			app: app.unwrap_or( id ) ,
+			collections ,
+			lambdas ,
+			piece: id ,
+			name: record.name.clone() ,
+			repo: String::new() ,
+			trial: None ,
+			secrets: BTreeSet::new() ,
+			run: None ,
+			is_keyed: false ,
+			keyed: None ,
+			ending: Ending::default() ,
+			visit: None ,
+			key: Some( id ) ,
+		})
+	}
+}
+
+impl Opens {
+	/// Leaves only what was ticked. Lambdas are there with each of their names.
+	fn limit( &self , app: Reached , pieces: &Pieces ) -> Reached {
+		let Reached { id , name , mut collections , lambdas } = app;
+		if let Some( ticked ) = &self.collections {
+			collections.retain( |name , _| ticked.contains_key( name ) );
+			for ( name , access ) in &mut collections {
+				if !ticked[ name ] {
+					*access = Access::Read;
+				}
+			}
+		}
+		let mut found = BTreeSet::new();
+		for lambda in lambdas {
+			let names = names_of( &lambda , pieces );
+			let is_ticked =
+				|ticked: &BTreeSet<String>| names.iter().any( |name| ticked.contains( name ) );
+			if self.lambdas.as_ref().is_none_or( is_ticked ) {
+				found.extend( names );
+			}
+		}
+		Reached { id , name , collections , lambdas: found }
+	}
+}
+
+/// Every name that leads to a lambda now, with its UUID.
+fn names_of( lambda: &str , pieces: &Pieces ) -> Vec<String> {
+	let mut names = vec![ lambda.to_owned() ];
+	if let Ok( piece ) = pieces.find( lambda , PieceKind::Lambda ) {
+		names.push( piece.id.to_string() );
+		names.extend( pieces.names_of( piece.id ) );
+	}
+	names
+}
+
+impl ByApiKey for ApiKeys {
+	fn is_good( &self , key: &str ) -> bool {
+		self.find( key ).is_ok_and( |found| found.is_some() )
+	}
+
+	fn by_api_key(
+		&self ,
+		key: &str ,
+		account: Option<Uuid> ,
+		verb: &Verb ,
+		input: &Input ,
+	) -> Result<Caller> {
+		let ( id , record ) = self.find( key )?.ok_or_else( Failure::key_ended )?;
+		if record.only_releases != ( verb.name == RELEASES ) {
+			return Err( Failure::key_not_allowed( "This key cannot use that verb." ).into() );
+		}
+		let account = Self::account_for( &record , account )?;
+		self.people.check_place( account )?;
+		let member = self.people.member_in( account )?;
+		// Whoever is not the owner any more has no part in the releases.
+		if record.only_releases && !self.people.is_owner( record.person )? {
+			return Err( Failure::key_ended().into() );
+		}
+		let reach = self.reach( id , &record , &member , input )?;
+		self.note_use( id , &record )?;
+		Ok( Caller::Key( Arc::new( reach ) ) )
+	}
+}
+
+/// Whose keys a request of the shell is about.
+struct Whose {
+	person: Uuid ,
+	kind: KeyKind ,
+	accounts: Vec<Member> ,
+}
+
+impl ApiKeys {
+	/// Those of the caller, or of a service account that they manage.
+	fn whose( &self , call: &Call , input: &Input ) -> Result<Whose> {
+		let from = call.signed_in()?.person;
+		let Some( account ) = input.optional_text( "service" )? else {
+			let mut accounts = self.people.accounts_of( from )?;
+			accounts.retain( |one| !one.is_over );
+			return Ok( Whose { person: from , kind: KeyKind::Api , accounts } );
+		};
+		let none = || Failure::not_found( "There is no such service account." );
+		let account: Uuid = account.parse().map_err( |_| none() )?;
+		let person = self.people.service_to_manage( from , account )?;
+		let accounts = vec![ self.people.member_in( account )? ];
+		Ok( Whose { person , kind: KeyKind::Service , accounts } )
+	}
+
+	/// The key that a request names, if the caller may change it.
+	fn own( &self , call: &Call , input: &Input ) -> Result<( Uuid , Record )> {
+		let whose = self.whose( call , input )?;
+		let none = || Failure::not_found( "There is no such key." );
+		let id: Uuid = input.text( "id" )?.parse().map_err( |_| none() )?;
+		let found: Option<Record> =
+			self.people.database().view( |tx| tx.get( API_KEYS , id.as_bytes() ) )?;
+		let found = found.filter( |record| record.person == whose.person );
+		Ok( ( id , found.ok_or_else( none )? ) )
+	}
+
+	/// What can be ticked for a key.
+	fn choices( &self , call: &Call , input: &Input ) -> Result<Json> {
+		let is_owner = self.people.is_owner( call.signed_in()?.person )?;
+		let whose = self.whose( call , input )?;
+		let mut accounts = Vec::new();
+		for member in whose.accounts {
+			let Some( instance ) = self.people.instance( member.instance ) else { continue };
+			let apps = self.apps.reached_by( &member )?.into_iter().map( |app| {
+				let collections = app
+					.collections
+					.into_iter()
+					.map( |( name , access )| ( name , Json::from( access == Access::Write ) ) );
+				let lambdas = app.lambdas.into_iter().map( Json::from ).collect();
+				Json::object( [
+					( "id" , app.id.into() ) ,
+					( "name" , app.name.into() ) ,
+					( "collections" , Json::Object( collections.collect() ) ) ,
+					( "lambdas" , Json::List( lambdas ) ) ,
+				])
+			});
+			accounts.push( Json::object( [
+				( "id" , member.id.into() ) ,
+				( "name" , member.name.into() ) ,
+				( "instance" , instance.name().as_str().into() ) ,
+				( "apps" , Json::List( apps.collect() ) ) ,
+			]));
+		}
+		let days = self.settings.last.as_secs() / ( 24 * 60 * 60 );
+		Ok( Json::object( [
+			( "accounts" , Json::List( accounts ) ) ,
+			( "days" , days.into() ) ,
+			( "is_owner" , is_owner.into() ) ,
+		]))
+	}
+
+	fn list( &self , call: &Call , input: &Input ) -> Result<Json> {
+		let person = self.whose( call , input )?.person;
+		let now = self.people.time();
+		let mut all = self.people.database().view( |tx| tx.all::<Record>( API_KEYS ) )?;
+		all.retain( |( _ , record )| record.person == person );
+		all.sort_by_key( |( _ , record )| record.name.to_lowercase() );
+		let shown = all.into_iter().map( |( place , record )| {
+			let ends_soon = record.ends.is_some_and( |ends| ends.duration_since( now ) < SOON );
+			Ok( Json::object( [
+				( "id" , Uuid::from_slice( &place )?.into() ) ,
+				( "is_over" , record.is_over( now ).into() ) ,
+				( "ends_soon" , ends_soon.into() ) ,
+				( "name" , record.name.into() ) ,
+				( "kind" , record.kind.as_str().into() ) ,
+				( "accounts" , Json::List( record.accounts.into_iter().map( Json::from ).collect() ) ) ,
+				( "only_releases" , record.only_releases.into() ) ,
+				( "made_at" , record.made.into() ) ,
+				( "used_at" , record.used.into() ) ,
+				( "ends_at" , record.ends.into() ) ,
+			]))
+		});
+		Ok( Json::object( [ ( "items" , Json::List( shown.collect::<Result<_>>()? ) ) ] ) )
+	}
+
+	fn make( &self , call: &Call , input: &Input ) -> Result<Json> {
+		let signed_in = call.signed_in()?;
+		let whose = self.whose( call , input )?;
+		let name = names::clean( input.text( "name" )? );
+		let name = name.ok_or_else( || {
+			Failure::bad_input( "name" , "Write a name of at most 80 characters." )
+		})?;
+		let accounts = read_accounts( input , &whose )?;
+		let first = accounts.first().context( "a key without an account" )?.clone();
+		let only_releases = input.flag( "only_releases" )?;
+		if only_releases && !self.people.is_owner( whose.person )? {
+			let message = "Only the owner can make a key that reads releases.";
+			return Err( Failure::not_allowed( message ).into() );
+		}
+		let now = self.people.time();
+		let ends = self.read_end( input , &first.time_zone , now )?;
+		let scope =
+			if accounts.len() == 1 { first.instance.to_string() } else { HOST_SCOPE.to_owned() };
+		let credential = Credential::new( &scope );
+		let record = Record {
+			hash: credential.hash() ,
+			scope ,
+			name ,
+			kind: whose.kind ,
+			person: whose.person ,
+			accounts: accounts.iter().map( |one| one.id ).collect() ,
+			opens: read_opens( input )? ,
+			only_releases ,
+			made_by: signed_in.person ,
+			made: now ,
+			ends ,
+			used: None ,
+		};
+		self.people.update_signed_in( signed_in.session , |tx| {
+			sweep( tx , now )?;
+			for account in &record.accounts {
+				// One can have been removed since it was looked at.
+				self.people.is_there( tx , *account )?;
+			}
+			tx.put( API_KEYS , credential.id.as_bytes() , &record )
+		})?;
+		self.people.note( call , "api_keys.make" , &record.name )?;
+		Ok( Json::object( [
+			( "id" , credential.id.into() ) ,
+			( "key" , credential.reveal().into() ) ,
+			( "ends_at" , record.ends.into() ) ,
+		]))
+	}
+
+	/// Reads the last day, `never`, or nothing for the usual time.
+	fn read_end( &self , input: &Input , zone: &str , now: Timestamp ) -> Result<Option<Timestamp>> {
+		let wrong = |why: &str| Failure::bad_input( "ends" , why );
+		match input.optional_text( "ends" )? {
+			None => Ok( Some( now + SignedDuration::try_from( self.settings.last )? ) ) ,
+			Some( "never" ) => Ok( None ) ,
+			Some( day ) => {
+				let day: Date =
+					day.parse().map_err( |_| wrong( "ends must be a day or never." ) )?;
+				let zone = TimeZone::get( zone ).unwrap_or( TimeZone::UTC );
+				let next = day.tomorrow().map_err( |_| wrong( "That day is too far away." ) )?;
+				let ends = zone
+					.to_timestamp( next.at( 0 , 0 , 0 , 0 ) )
+					.map_err( |_| wrong( "That day is too far away." ) )?;
+				if ends <= now {
+					return Err( wrong( "That day is over." ).into() );
+				}
+				Ok( Some( ends ) )
+			}
+		}
+	}
+
+	/// Gives a key the usual time again, from now on.
+	fn extend( &self , call: &Call , input: &Input ) -> Result<Json> {
+		let ( id , record ) = self.own( call , input )?;
+		let ends = self.people.time() + SignedDuration::try_from( self.settings.last )?;
+		let ends = record.ends.map( |old| old.max( ends ) );
+		self.people.update_signed_in( call.signed_in()?.session , |tx| {
+			let found: Option<Record> = tx.get( API_KEYS , id.as_bytes() )?;
+			let found = found.ok_or_else( || Failure::not_found( "There is no such key." ) )?;
+			tx.put( API_KEYS , id.as_bytes() , &Record { ends , ..found } )
+		})?;
+		self.people.note( call , "api_keys.extend" , &record.name )?;
+		Ok( Json::object( [ ( "ends_at" , ends.into() ) ] ) )
+	}
+
+	/// Stops a key, with everything that still runs for it.
+	fn stop( &self , call: &Call , input: &Input ) -> Result<Json> {
+		let ( id , record ) = self.own( call , input )?;
+		self.people.update_signed_in( call.signed_in()?.session , |tx| {
+			tx.delete( API_KEYS , id.as_bytes() )
+		})?;
+		self.people.end_key( id )?;
+		self.people.note( call , "api_keys.stop" , &record.name )?;
+		Ok( Json::Null )
+	}
+}
+
+/// Forgets the keys that ended long ago.
+fn sweep( tx: &WriteTx , now: Timestamp ) -> Result<()> {
+	for ( place , record ) in tx.all::<Record>( API_KEYS )? {
+		if record.ends.is_some_and( |ends| now.duration_since( ends ) > SHOWN_FOR ) {
+			tx.delete( API_KEYS , &place )?;
+		}
+	}
+	Ok( () )
+}
+
+fn read_accounts( input: &Input , whose: &Whose ) -> Result<Vec<Member>> {
+	let none = || Failure::bad_input( "accounts" , "You have no such account." );
+	let Some( wanted ) = input.optional_texts( "accounts" )? else {
+		// With only one there is nothing to pick.
+		let [ only ] = &whose.accounts[ .. ] else {
+			return Err(
+				Failure::bad_input( "accounts" , "Say which accounts the key is for." ).into()
+			);
+		};
+		return Ok( vec![ only.clone() ] );
+	};
+	let mut found = BTreeMap::new();
+	for text in wanted {
+		let id: Uuid = text.parse().map_err( |_| none() )?;
+		let one = whose.accounts.iter().find( |one| one.id == id ).ok_or_else( none )?;
+		found.insert( id , one.clone() );
+	}
+	if found.is_empty() {
+		return Err( Failure::bad_input( "accounts" , "Say which accounts the key is for." ).into() );
+	}
+	Ok( found.into_values().collect() )
+}
+
+/// Reads what is ticked. A null or nothing is everything.
+fn read_opens( input: &Input ) -> Result<Opens , Failure> {
+	let too_many = |field: &str| Failure::bad_input( field , "These are too many." );
+	let collections = match input.value( "collections" ) {
+		None | Some( Json::Null ) => None ,
+		Some( Json::Object( all ) ) if all.len() > MOST_NAMED => return Err( too_many( "collections" ) ) ,
+		Some( Json::Object( all ) ) => {
+			let mut found = BTreeMap::new();
+			for ( name , value ) in all {
+				let Json::Bool( writes ) = value else {
+					let message = "Each collection must say true if the key can write to it.";
+					return Err( Failure::bad_input( "collections" , message ) );
+				};
+				found.insert( name.clone() , *writes );
+			}
+			Some( found )
+		}
+		Some( _ ) => {
+			return Err( Failure::bad_input( "collections" , "collections must be an object." ) );
+		}
+	};
+	let lambdas = match input.value( "lambdas" ) {
+		None | Some( Json::Null ) => None ,
+		Some( _ ) => {
+			let mut found = BTreeSet::new();
+			for written in input.optional_texts( "lambdas" )?.unwrap_or_default() {
+				let name = full_name( &written , PieceKind::Lambda , None ).ok_or_else( || {
+					let message =
+						"Each lambda must have a name such as tools/lambdas/add-card.";
+					Failure::bad_input( "lambdas" , message )
+				})?;
+				found.insert( name );
+			}
+			if found.len() > MOST_NAMED {
+				return Err( too_many( "lambdas" ) );
+			}
+			Some( found )
+		}
+	};
+	let app = input.optional_text( "app" )?.map( str::parse::<Uuid> ).transpose();
+	let app = app.map_err( |_| Failure::bad_input( "app" , "app must be the ID of an app." ) )?;
+	Ok( Opens { collections , lambdas , app } )
+}

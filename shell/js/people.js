@@ -23,11 +23,13 @@ const PeopleList = {
 		await Owner.open().catch( ( error ) => console.error( error ) );
 		// An invite is made with one of one's own accounts there, and its key is sealed for that one.
 		const own = accounts.items.find( ( { instance , is_over } ) => instance.id === place.id && !is_over );
+		const [ people , services ] = [ false , true ].map( ( isService ) => members.items.filter( ( { is_service } ) => is_service === isService ) );
 		return [
 			places.length > 1 && this.choice( places , place ),
-			this.members( members.items , { ...place , groups: apps.groups } , own ),
+			this.members( people , { ...place , groups: apps.groups } , own ),
 			Invites.card( invites.items , { ...place , groups: apps.groups } , own ),
-			left.items.length > 0 && this.left( left.items , members.items , place ),
+			this.isAtLeast( place.role , "instance-admin" ) && ApiKeys.services( services , place ),
+			left.items.length > 0 && this.left( left.items , people , place ),
 			this.apps( apps.items , members.items , { ...place , groups: apps.groups } ),
 			this.isAtLeast( place.role , "instance-admin" ) && Limits.card( Text.get( "limits.of_instance" ) , limits , async ( limits ) => {
 				await Transport.send( "instances.set_limits" , { instance: place.id , limits } );

@@ -191,7 +191,7 @@ impl People {
 		let ( accounts , rights ) = self
 			.database
 			.view( |tx| Ok( ( tx.all::<Account>( ACCOUNTS )? , tx.all::<Rights>( APP_RIGHTS )? ) ) )?;
-		self.end_those( &|own , account , app| {
+		self.end_those( &|own , account , app , _| {
 			let role = accounts.iter().find( |( place , _ )| place == account.as_bytes() );
 			let place = place_of( app , instance );
 			let rights = rights.iter().find( |( one , _ )| *one == place );

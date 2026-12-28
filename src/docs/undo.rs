@@ -118,7 +118,7 @@ pub( super ) fn collection_of(
 impl Target {
 	/// Finds what is next, and checks that it is what the page thinks.
 	fn find( tx: &Tx , reach: &Reach , direction: Direction , wanted: Option<Uuid> ) -> Result<Self> {
-		let found = actions::next( tx , reach.account , reach.app , direction )?;
+		let found = actions::next( tx , reach.account , reach.app , reach.key , direction )?;
 		let ( id , action ) = found.ok_or_else( Failure::nothing_to_undo )?;
 		if wanted.is_some_and( |wanted| wanted != id ) {
 			return Err( Failure::changed( None ).into() );
@@ -802,14 +802,14 @@ impl Writer<'_> {
 		} else {
 			( action.taking , action.standing ) = ( None , by );
 			action.is_undone = *direction == Direction::Undo;
-			let mut stack = actions::stack( self.tx , action.account , action.app )?;
+			let mut stack = actions::stack( self.tx , action.account , action.steps_of() )?;
 			stack.retain( |one| one != id );
 			// Nobody gets something again without a new question, so a share is not done again.
 			let has_shares = self.has_shares( target )?;
 			if action.is_undone && ( has_steps || !has_shares ) {
 				stack.push( *id );
 			}
-			actions::save_stack( self.tx , action.account , action.app , &stack )?;
+			actions::save_stack( self.tx , action.account , action.steps_of() , &stack )?;
 		}
 		actions::save( self.tx , *id , &action )?;
 		Ok( ( by , more ) )

@@ -73,6 +73,30 @@ The verbs around them, each with the ID as `file`: `files.details`, `files.renam
 
 Read and write them in chunks. A file can be larger than the memory. The call needs the doc in `docs`, with `change` to write a file.
 
+## What it takes and gives
+
+A lambda that scripts, Claude or people outside the app call says so in its `config.yaml`:
+
+```yaml
+description: Adds a card to a list of the board, and gives its ID.
+input:
+  type: object
+  properties:
+    title: {type: string, minLength: 1, maxLength: 200, description: The text on the card}
+    list: {type: string, enum: [todo, doing, done]}
+  required: [title]
+  additionalProperties: false
+output:
+  type: object
+  properties:
+    id: {type: string}
+```
+
+- **The host looks at each input first.** One that does not fit is refused with `bad_input`, whoever calls, and the lambda does not start. The field of the error is the place, such as `input.title`.
+- **What it gives** is held against `output` only in the check before a release, so give a `health` sample that shows a usual answer.
+- **They are a part of JSON Schema**: `type`, `properties`, `required`, `additionalProperties`, `items`, `enum`, `const`, `anyOf`, `$ref` into `$defs`, `pattern`, and the limits of lengths, numbers and counts. `host check` names anything else. A pattern has no look-around.
+- The verb `lambdas.describe` gives all of it to a script with a key.
+
 ## Undo
 
 The docs and files that a lambda changes are part of what the person did, and go back with it. The lambda has nothing to do for that. What it does outside the host, such as sending a mail or adding an event to a calendar, is another matter:

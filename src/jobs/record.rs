@@ -94,6 +94,9 @@ pub struct Record {
 	pub size: u64 ,
 	/// What went wrong, unless that can come from end-to-end docs.
 	pub code: Option<String> ,
+	/// The API key that it was started with.
+	#[ serde( default , skip_serializing_if = "Option::is_none" ) ]
+	pub key: Option<Uuid> ,
 }
 
 impl Record {
@@ -120,6 +123,7 @@ impl Record {
 			// It goes on after the page is closed.
 			ending: Ending::default() ,
 			visit: None ,
+			key: self.key ,
 		}
 	}
 

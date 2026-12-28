@@ -174,6 +174,24 @@ impl Failure {
 		Self::new( 401 , "key_expired" , "The key has ended." )
 	}
 
+	/// The one answer for an API key that is wrong, stopped or over.
+	#[ must_use ]
+	pub fn key_ended() -> Self {
+		Self::new( 401 , "key_ended" , "This API key does not work, or it has ended." )
+	}
+
+	/// For what an API key is not for.
+	#[ must_use ]
+	pub fn key_not_allowed( message: &str ) -> Self {
+		Self::new( 403 , "key_not_allowed" , message )
+	}
+
+	/// For a key with several accounts, when a request does not say which.
+	#[ must_use ]
+	pub fn needs_account() -> Self {
+		Self::new( 400 , "needs_account" , "This key is for several accounts, so say which." )
+	}
+
 	/// The answer when a sealed connection is not there any more. It goes back in the
 	/// open, so it says nothing about why.
 	#[ must_use ]

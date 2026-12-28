@@ -13,6 +13,7 @@ use super::joining::read_uuid;
 use super::leaving::{ any_account , rank_of };
 use super::links::For;
 use super::roles::Role;
+use super::service::check_can_sign_in;
 use super::sessions::{ Way , devices_of , end_session , is_by_help , read_help_in , still_signed_in };
 use super::{ Account , People , read_person };
 use crate::encryption::Uuid;
@@ -206,6 +207,7 @@ impl People {
 			( "used_at" , used.max().into() ) ,
 			( "is_self" , is_self.into() ) ,
 			( "is_owner" , person.owner.into() ) ,
+			( "is_service" , person.service.into() ) ,
 			( "may_change" , may_change.into() ) ,
 		];
 		Ok( shown.into_iter().map( |( name , value )| ( name.to_owned() , value ) ).collect() )
@@ -288,6 +290,7 @@ impl People {
 
 	pub( super ) fn member_to_help( &self , tx: &Tx , from: Uuid , input: &Input ) -> Result<Uuid> {
 		let person = self.member_to_change( tx , from , input )?.account.person;
+		check_can_sign_in( &read_person( tx , person )? )?;
 		if !self.may_help( tx , from , person )? {
 			let problem =
 				"This person is in another instance too, so only the owner can do that.";

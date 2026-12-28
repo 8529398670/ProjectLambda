@@ -35,6 +35,24 @@ const AT_ONCE: usize = 500;
 pub enum Maker {
 	Page ,
 	Lambda ,
+	/// An API key, or a lambda that it called.
+	Key( Uuid ) ,
+}
+
+impl Maker {
+	/// The key that all of it was done with, if there was one.
+	#[ must_use ]
+	pub fn key( self ) -> Option<Uuid> {
+		if let Self::Key( key ) = self { Some( key ) } else { None }
+	}
+}
+
+impl Action {
+	/// Whose steps it is one of: those in the app, or those with the key.
+	#[ must_use ]
+	pub fn steps_of( &self ) -> Uuid {
+		self.maker.key().unwrap_or( self.app )
+	}
 }
 
 /// What a request says about the action that it belongs to. A lambda has that of the request
@@ -323,7 +341,8 @@ pub fn mark_back( tx: &WriteTx , action: Uuid , part: Numbered ) -> Result<()> {
 	tx.put( ACTION_PARTS , &part_place( action , number ) , &Part { is_back: true , ..part } )
 }
 
-/// What was undone and can be done again, the last one last.
+/// What was undone and can be done again, the last one last. Each key has a stack of its own
+/// beside those of the apps.
 pub fn stack( tx: &Tx , account: Uuid , app: Uuid ) -> Result<Vec<Uuid>> {
 	Ok( tx.get( ACTION_STACKS , &by_prefix( account , app ) )?.unwrap_or_default() )
 }
@@ -405,15 +424,17 @@ impl Everyones {
 	}
 }
 
-/// The action that is undone or redone next.
+/// The action that is undone or redone next. A key goes through what was done with it, and
+/// whoever is in the app itself through everything else.
 pub fn next(
 	tx: &Tx ,
 	account: Uuid ,
 	app: Uuid ,
+	key: Option<Uuid> ,
 	direction: Direction ,
 ) -> Result<Option<( Uuid , Action )>> {
 	if direction == Direction::Redo {
-		for id in stack( tx , account , app )?.into_iter().rev() {
+		for id in stack( tx , account , key.unwrap_or( app ) )?.into_iter().rev() {
 			// Its time can be over.
 			if let Some( action ) = find( tx , id )?.filter( |action| !action.is_passed ) {
 				return Ok( Some( ( id , action ) ) );
@@ -426,9 +447,12 @@ pub fn next(
 		let found = before( tx , account , app , last , 50 )?;
 		let Some( ( _ , oldest ) ) = found.last() else { return Ok( None ) };
 		last = Some( oldest.number );
-		let is_next = |action: &Action| {
-			action.undoes.is_none() && !action.is_undone && !action.is_passed && action.steps > 0
-		};
+		let is_next =
+			|action: &Action| {
+				action.undoes.is_none()
+					&& !action.is_undone && !action.is_passed
+					&& action.steps > 0 && action.maker.key() == key
+			};
 		if let Some( one ) = found.into_iter().find( |( _ , action )| is_next( action ) ) {
 			return Ok( Some( one ) );
 		}
@@ -587,7 +611,7 @@ impl Recorder {
 					|| !action.is_undone
 						&& !action.is_passed && action.taking.is_none()
 						&& action.standing == id;
-				let is_old = origin.maker == Maker::Page
+				let is_old = origin.maker != Maker::Lambda
 					&& origin.undoes.is_none()
 					&& action.last + LONGEST_GROUP < self.now;
 				is_own( action ) && is_open && !is_old
@@ -687,9 +711,9 @@ impl Recorder {
 		let Some( ( id , action ) ) = self.action else { return Ok( () ) };
 		// What was undone before cannot be done again on top of something new. What goes on by
 		// itself is nothing new.
-		let is_new = action.steps > self.had && ( self.had == 0 || action.maker == Maker::Page );
+		let is_new = action.steps > self.had && ( self.had == 0 || action.maker != Maker::Lambda );
 		if action.undoes.is_none() && is_new {
-			save_stack( tx , action.account , action.app , &[] )?;
+			save_stack( tx , action.account , action.steps_of() , &[] )?;
 		}
 		save( tx , id , &action )
 	}
@@ -730,10 +754,10 @@ fn remove( tx: &WriteTx , id: Uuid , action: &Action , gone: Option<Gone> ) -> R
 		}
 		tx.delete( ACTIONS , id.as_bytes() )?;
 		tx.delete( ACTIONS_BY , &by_place( &action ) )?;
-		let mut stack = stack( tx , action.account , action.app )?;
+		let mut stack = stack( tx , action.account , action.steps_of() )?;
 		if stack.contains( &id ) {
 			stack.retain( |one| *one != id );
-			save_stack( tx , action.account , action.app , &stack )?;
+			save_stack( tx , action.account , action.steps_of() , &stack )?;
 		}
 		if let Some( ( target , _ ) ) = action.undoes
 			&& let Some( found ) = find( tx , target )?

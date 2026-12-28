@@ -1,6 +1,7 @@
 //! Everything here goes over a real connection, as a browser would.
 
 mod accounts;
+mod api_keys;
 mod backups;
 mod chains;
 mod client;
@@ -50,6 +51,7 @@ use self::client::{ Answer , send_from , send_to };
 use super::{ Files , ForLambdas , Server , own_texts , serve_lambdas };
 use crate::alerts::Alerts;
 use crate::alerts::tests::Phone;
+use crate::api_keys::ApiKeys;
 use crate::apps::Apps;
 use crate::attached::{ self , Attached };
 use crate::backup::Backups;
@@ -522,12 +524,16 @@ impl Host {
 		let portal = crate::portal::Portal::new( Arc::clone( &people ) );
 		#[ cfg( feature = "portal" ) ]
 		portal.register( &mut registry );
+		let api_keys = ApiKeys::new( Arc::clone( &people ) , Arc::clone( &apps ) , settings.api_keys );
+		api_keys.register( &mut registry );
 		registry.add_describe( limits );
 		let callers = TestCallers { people: Arc::clone( &people ) , pretends , instance };
 		let retry_settings =
 			retries::Settings { keep: settings.retry_keys , space: space.clone() };
 		let retries = Arc::new( Retries::new( retry_settings , Arc::clone( &people ) ) );
-		let dispatcher = Dispatcher::new( registry , Arc::new( callers ) ).with_retries( retries );
+		let dispatcher = Dispatcher::new( registry , Arc::new( callers ) )
+			.with_retries( retries )
+			.with_api_keys( api_keys );
 		let dispatcher = Arc::new( dispatcher );
 		let call_size = settings.call_size;
 		// It ends when this is dropped.

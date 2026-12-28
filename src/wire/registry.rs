@@ -33,6 +33,8 @@ pub enum Kind {
 	Lambda ,
 	/// An app's page that somebody opened with a link and no account. Few verbs are for it.
 	Visitor ,
+	/// A script or an app elsewhere, with an API key. [`FOR_KEYS`] has its verbs.
+	Key ,
 }
 
 /// Who a sign-in cookie belongs to.
@@ -81,6 +83,8 @@ pub struct Reach {
 	pub ending: Ending ,
 	/// The link that it came through, if there is no account. The link counts as one then.
 	pub visit: Option<Arc<Visit>> ,
+	/// The API key that all of it began with.
+	pub key: Option<Uuid> ,
 }
 
 /// A running call of a lambda. What the lambda asks for belongs to the same action.
@@ -134,6 +138,7 @@ impl Reach {
 			keyed: None ,
 			ending: Ending::default() ,
 			visit: None ,
+			key: None ,
 		}
 	}
 }
@@ -147,6 +152,7 @@ pub enum Caller {
 	Page( Arc<Reach> ) ,
 	Lambda( Arc<Reach> ) ,
 	Visitor( Arc<Reach> ) ,
+	Key( Arc<Reach> ) ,
 }
 
 impl Caller {
@@ -158,6 +164,7 @@ impl Caller {
 			Self::Page( _ ) => Kind::Page ,
 			Self::Lambda( _ ) => Kind::Lambda ,
 			Self::Visitor( _ ) => Kind::Visitor ,
+			Self::Key( _ ) => Kind::Key ,
 		}
 	}
 
@@ -382,7 +389,10 @@ impl Caller {
 	/// `not_allowed` if it has none.
 	pub fn reach( &self ) -> Result<&Reach , Failure> {
 		match self {
-			Self::Page( reach ) | Self::Lambda( reach ) | Self::Visitor( reach ) => Ok( reach ) ,
+			Self::Page( reach )
+			| Self::Lambda( reach )
+			| Self::Visitor( reach )
+			| Self::Key( reach ) => Ok( reach ) ,
 			_ => Err( Failure::not_allowed( "Only a page or a lambda can do that." ) ) ,
 		}
 	}
@@ -391,7 +401,10 @@ impl Caller {
 	#[ must_use ]
 	pub fn reach_arc( &self ) -> Option<&Arc<Reach>> {
 		match self {
-			Self::Page( reach ) | Self::Lambda( reach ) | Self::Visitor( reach ) => Some( reach ) ,
+			Self::Page( reach )
+			| Self::Lambda( reach )
+			| Self::Visitor( reach )
+			| Self::Key( reach ) => Some( reach ) ,
 			_ => None ,
 		}
 	}
@@ -552,6 +565,77 @@ fn missing( name: &str ) -> Failure {
 	Failure::bad_input( name , &format!( "{name} is missing." ) )
 }
 
+/// Knows the API keys. What each may do is decided here with every request.
+pub trait ByApiKey: Send + Sync {
+	/// Whether there is such a key, before anything that was sent with it is read.
+	fn is_good( &self , key: &str ) -> bool;
+
+	/// Who a key stands for in a request.
+	///
+	/// # Errors
+	///
+	/// If it does not work, or not for this.
+	fn by_api_key(
+		&self ,
+		key: &str ,
+		account: Option<Uuid> ,
+		verb: &Verb ,
+		input: &Input ,
+	) -> Result<Caller>;
+}
+
+/// Every verb that an API key can use, as far as the key itself allows it. They are all here, so
+/// that none is open to keys only because it is to pages.
+pub( crate ) const FOR_KEYS: &[ &str ] = &[
+	"actions.list" ,
+	"actions.look_back" ,
+	"actions.next" ,
+	"actions.redo" ,
+	"actions.undo" ,
+	"docs.add_to_list" ,
+	"docs.add_to_number" ,
+	"docs.batch" ,
+	"docs.changes" ,
+	"docs.copies" ,
+	"docs.create" ,
+	"docs.delete" ,
+	"docs.get" ,
+	"docs.go_back" ,
+	"docs.list" ,
+	"docs.purge" ,
+	"docs.query" ,
+	"docs.remove" ,
+	"docs.remove_from_list" ,
+	"docs.replace" ,
+	"docs.restore" ,
+	"docs.set" ,
+	"docs.since" ,
+	"docs.trash" ,
+	"files.delete" ,
+	"files.details" ,
+	"files.list" ,
+	"files.purge" ,
+	"files.read" ,
+	"files.rename" ,
+	"files.restore" ,
+	"files.start" ,
+	"files.trash" ,
+	"groups.list" ,
+	"host.describe" ,
+	"lambdas.call" ,
+	"lambdas.cancel" ,
+	"lambdas.describe" ,
+	"lambdas.jobs" ,
+	"lambdas.log" ,
+	"lambdas.result" ,
+	"lambdas.start" ,
+	"lambdas.status" ,
+	"people.find" ,
+	"people.me" ,
+	// Only for a key that was made for it, and that can do nothing else.
+	"releases.list" ,
+];
+
 /// What the registry knows about one verb.
 #[ derive( Clone , Copy , Debug ) ]
 pub struct Verb {
@@ -568,6 +652,9 @@ pub struct Verb {
 impl Verb {
 	#[ must_use ]
 	pub fn is_for( &self , kind: Kind ) -> bool {
+		if kind == Kind::Key {
+			return FOR_KEYS.contains( &self.name );
+		}
 		self.callers.contains( &kind )
 	}
 }
@@ -598,7 +685,9 @@ pub struct Registry( pub( super ) BTreeMap<&'static str , Registered> );
 
 /// What this host can do besides what every host can.
 const FEATURES: &[ &str ] = &[
+	"api-keys" ,
 	"copies" ,
+	"descriptions" ,
 	"end-to-end" ,
 	"files" ,
 	"history" ,

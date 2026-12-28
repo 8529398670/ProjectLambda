@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 
 use serde_json::{ Value , json };
 
+use super::client::send;
 use super::line::with_key;
 use super::sign_in::{ Browser , secret_of , with_app };
 use super::{ HOME , Host };
@@ -55,6 +56,11 @@ const RIGHTS: &[ ( Who , &[ &str ] ) ] = &[
 		&[
 			"accounts.last" ,
 			"accounts.list" ,
+			"api_keys.choices" ,
+			"api_keys.extend" ,
+			"api_keys.list" ,
+			"api_keys.make" ,
+			"api_keys.stop" ,
 			"app_keys.read" ,
 			"app_keys.save" ,
 			"apps.list" ,
@@ -119,7 +125,10 @@ const RIGHTS: &[ ( Who , &[ &str ] ) ] = &[
 			"members.unlock" ,
 		] ,
 	) ,
-	( Who::InstanceAdmin , &[ "exports.code" , "instances.set_limits" , "members.set_limits" ] ) ,
+	(
+		Who::InstanceAdmin ,
+		&[ "exports.code" , "instances.set_limits" , "members.set_limits" , "service_accounts.make" ] ,
+	) ,
 	( Who::Owner , &[ "accounts.make" , "owner.publish" , "restores.make" , "restores.read" ] ) ,
 	(
 		Who::Viewer ,
@@ -155,6 +164,7 @@ const RIGHTS: &[ ( Who , &[ &str ] ) ] = &[
 			"host.describe" ,
 			"lambdas.call" ,
 			"lambdas.cancel" ,
+			"lambdas.describe" ,
 			"lambdas.follow" ,
 			"lambdas.jobs" ,
 			"lambdas.log" ,
@@ -240,13 +250,14 @@ fn table() -> BTreeMap<&'static str , Who> {
 	table
 }
 
-/// Someone who is signed in, with a key for a page and one for a lambda.
+/// Someone who is signed in, with a key for a page, one for a lambda and one for scripts.
 struct Someone {
 	name: String ,
 	role: Role ,
 	browser: Browser ,
 	page: String ,
 	lambda: CallKey ,
+	script: String ,
 }
 
 impl Someone {
@@ -261,7 +272,11 @@ impl Someone {
 		let reach = Reach { collections , ..Reach::nothing( instance , account ) };
 		let ( page , _ ) = host.people.new_page_key( signed_in.session , reach.clone() );
 		let lambda = host.people.new_call_key( Uuid::random() , reach );
-		Self { name: name.to_owned() , role , browser , page , lambda }
+		let made = browser.send( host , HOME , "api_keys.make" , &json!( { "name": "Script" } ) );
+		let made = made.envelope();
+		let script = made[ "result" ][ "key" ].as_str().unwrap_or_else( || panic!( "{made}" ) );
+		let script = script.to_owned();
+		Self { name: name.to_owned() , role , browser , page , lambda , script }
 	}
 
 	fn shell( &self , host: &Host , verb: &str , input: &Value ) -> Value {
@@ -281,6 +296,20 @@ impl Someone {
 	fn page( &self , host: &Host , verb: &str , input: &Value ) -> Value {
 		let body = with_key( &json!( { "verb": verb , "input": input } ).to_string() , &self.page );
 		self.ask( host , &body )
+	}
+
+	/// Over plain HTTPS, as a script does it.
+	fn script( &self , host: &Host , verb: &str , input: &Value ) -> Value {
+		let body = json!( { "verb": verb , "input": input } ).to_string();
+		let key = format!( "Bearer {}" , self.script );
+		let last = self.browser.cookie.bytes().fold( 0_u8 , u8::wrapping_add );
+		let address = format!( "198.51.{}.{last}" , self.name.len() );
+		let headers = [
+			( "Content-Type" , "application/json" ) ,
+			( "Authorization" , key.as_str() ) ,
+			( "CF-Connecting-IP" , address.as_str() ) ,
+		];
+		send( host , "POST" , "/_host/api" , &headers , body.as_bytes() ).envelope()
 	}
 
 	fn lambda( &self , host: &Host , verb: &str , input: &Value ) -> Value {
@@ -340,7 +369,7 @@ fn input_about_people( host: &Host , instance: Uuid , owner: &Someone , verb: &s
 	let app = host.apps.in_instance( instance )[ 0 ].0;
 	let mut input = json!( {
 		"instance": instance.to_string() , "account": account.to_string() , "app": app.to_string() ,
-		"role": "viewer" , "limits": {} , "days": 3 , "ends": "2999-01-01" , "trash": true ,
+		"role": "viewer" , "limits": {} , "days": 3 , "name": "Robot" , "ends": "2999-01-01" , "trash": true ,
 		"id": Uuid::random().to_string() ,
 	});
 	if verb == "exports.code" {
@@ -400,7 +429,7 @@ fn every_verb_answers_as_the_table_says() {
 	for verb in &known {
 		let ( name , who ) = ( verb.name , table[ verb.name ] );
 		let input = input_of( name , "none" );
-		let is_for = |kind| verb.callers.contains( &kind );
+		let is_for = |kind| verb.is_for( kind );
 		let nobody = stranger.send( &host , HOME , name , &input ).envelope();
 		let is_elsewhere = ONLY_AT_AN_APP.contains( &name );
 		if is_elsewhere {
@@ -411,6 +440,24 @@ fn every_verb_answers_as_the_table_says() {
 		}
 		for someone in &everyone {
 			let what = format!( "{name} as {}" , someone.name );
+			// The one key that reads releases is not this one.
+			let by_key = someone.script( &host , name , &input );
+			let want = if who == Who::Anyone {
+				"not_sealed"
+			} else if !is_for( Kind::Key ) || name == "releases.list" {
+				"key_not_allowed"
+			} else if who == Who::User && someone.role == Role::Viewer {
+				"read_only"
+			} else {
+				""
+			};
+			let found = code( &by_key );
+			if want.is_empty() {
+				let is_refused = [ "read_only" , "key_ended" , "key_not_allowed" ].contains( &found );
+				assert!( !is_refused , "{what} by a key: {by_key}" );
+			} else {
+				assert_eq!( found , want , "{what} by a key: {by_key}" );
+			}
 			if let Some( least ) = least_of( who ) {
 				let input = input_about_people( &host , home , owner , name );
 				let answer = someone.shell( &host , name , &input );

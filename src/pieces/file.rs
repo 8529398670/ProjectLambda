@@ -5,31 +5,26 @@ use std::time::Duration;
 
 use super::note::{ Note , Notes , Place };
 use super::{ PieceKind , SHARED };
-use crate::config::reader::Reader;
+use crate::config::reader::{ Reader , Section };
 use crate::config::units::{ DAY , GB , MB };
 use crate::encryption::Uuid;
 use crate::json::{ Json , Object };
 use crate::names;
 use crate::outside::Hosts;
+use crate::schema::Schema;
 use crate::wire::Access;
 use crate::yaml::{ self , Problem };
 
 /// Every setting of a page or a lambda that this host does not have yet. Whoever
 /// wrote one counts on it, so it is a mistake and not a warning.
-const NOT_YET: [ &str; 9 ] = [
-	"browser" ,
-	"wasm" ,
-	"accounts" ,
-	"runner" ,
-	"runs_on" ,
-	"computer" ,
-	"wait_for_computer" ,
-	"input" ,
-	"output" ,
-];
+const NOT_YET: [ &str; 7 ] =
+	[ "browser" , "wasm" , "accounts" , "runner" , "runs_on" , "computer" , "wait_for_computer" ];
 
 /// The longest a call may take. Cloudflare waits only a little longer.
 pub( crate ) const LONGEST_CALL: Duration = Duration::from_secs( 100 );
+
+/// How much a lambda can say about what it does, in characters.
+const LONGEST_DESCRIPTION: usize = 2000;
 
 /// The most collections that one of them can list.
 const MOST_COLLECTIONS: usize = 100;
@@ -38,7 +33,7 @@ const MOST_COLLECTIONS: usize = 100;
 const USUAL_JOB: Duration = Duration::from_secs( 15 * 60 );
 
 /// What only a lambda can have. The defaults of a repo can have it for its lambdas.
-const FOR_LAMBDAS: [ &str; 14 ] = [
+const FOR_LAMBDAS: [ &str; 17 ] = [
 	"secrets" ,
 	"retries" ,
 	"run" ,
@@ -53,6 +48,9 @@ const FOR_LAMBDAS: [ &str; 14 ] = [
 	"undo" ,
 	"max_run" ,
 	"keep_results" ,
+	"description" ,
+	"input" ,
+	"output" ,
 ];
 
 /// What a page or a lambda says about itself.
@@ -88,6 +86,11 @@ pub( crate ) struct Declared {
 	pub pin: Option<String> ,
 	/// The input for the check of a new version.
 	pub health: Option<Object> ,
+	/// What a lambda does.
+	pub description: Option<String> ,
+	/// What it takes, and what it gives.
+	pub input: Option<Schema> ,
+	pub output: Option<Schema> ,
 	/// Whether its image is built again every now and then.
 	pub rebuild: bool ,
 }
@@ -250,6 +253,7 @@ pub( super ) fn parse(
 		top.wrong( "pin" , &format!( "must be at least 7 signs of a commit in quotes, not {pin:?}" ) );
 	}
 	let mut health = None;
+	let ( mut description , mut input , mut output ) = ( None , None , None );
 	let rebuild = top.flag( "rebuild" , true );
 
 	let keep_logs = top.duration( "keep_logs" , 30 * DAY , DAY , 3650 * DAY );
@@ -260,7 +264,9 @@ pub( super ) fn parse(
 	let mut needs = Needs::default();
 	match kind {
 		PieceKind::Page => {
-			for key in [ "secrets" , "retries" , "health" , "rebuild" ] {
+			for key in
+				[ "secrets" , "retries" , "health" , "rebuild" , "description" , "input" , "output" ]
+			{
 				if top.has( key ) {
 					top.wrong( key , "is only for lambdas" );
 				}
@@ -314,6 +320,16 @@ pub( super ) fn parse(
 					_ => top.wrong( "health" , "must have keys and values under it, or be {}" ) ,
 				}
 			}
+			if top.has( "description" ) {
+				let text = top.text( "description" , "" );
+				if text.chars().count() > LONGEST_DESCRIPTION {
+					let help = format!( "can have at most {LONGEST_DESCRIPTION} characters" );
+					top.wrong( "description" , &help );
+				}
+				description = Some( text );
+			}
+			input = top.node( "input" ).and_then( |node| read_schema( &top , "input" , node ) );
+			output = top.node( "output" ).and_then( |node| read_schema( &top , "output" , node ) );
 			timeout =
 				top.duration( "timeout" , LONGEST_CALL , Duration::from_secs( 1 ) , LONGEST_CALL );
 			jobs_only = top.flag( "jobs_only" , false );
@@ -344,6 +360,9 @@ pub( super ) fn parse(
 				alias ,
 				pin ,
 				health ,
+				description ,
+				input ,
+				output ,
 				rebuild ,
 			} ,
 			show( warnings ) ,
@@ -372,6 +391,17 @@ fn name_in( written: &str , folder: &str , repo: Option<&str> ) -> Option<String
 	};
 	let good = parent == folder && names::is_plain( repo ) && names::is_plain( name );
 	good.then( || format!( "{repo}/{parent}/{name}" ) )
+}
+
+/// Reads what a lambda takes or gives.
+fn read_schema( top: &Section<'_> , key: &str , node: &yaml::Node ) -> Option<Schema> {
+	match Schema::read( &node.to_json() ) {
+		Ok( read ) => Some( read ) ,
+		Err( problem ) => {
+			top.wrong( key , &problem );
+			None
+		}
+	}
 }
 
 #[ cfg( test ) ]
@@ -413,6 +443,20 @@ mod tests {
 				&& lambda.secrets.contains( "mail_password" )
 		);
 		assert_eq!( ( lambda.retries , warnings.len() ) , ( 3 , 0 ) );
+		let text = "description: Adds a card\ninput: {type: object, required: [title]}\noutput: {type: string}";
+		let ( lambda , warnings ) = parse( text , "" , PieceKind::Lambda , "test" ).unwrap();
+		assert_eq!( ( lambda.description.as_deref() , warnings.len() ) , ( Some( "Adds a card" ) , 0 ) );
+		assert!( lambda.input.unwrap().check( &Json::Object( Object::new() ) ).is_err() );
+		assert!( lambda.output.unwrap().check( &"x".into() ).is_ok() );
+		for ( text , wrong ) in [
+			( "input: {type: thing}" , "line 1: input" ) ,
+			( "output: [1]" , "line 1: output" ) ,
+			( "output: {$ref: '#/a'}" , "line 1: output" ) ,
+		] {
+			let problems = parse( text , "" , PieceKind::Lambda , "test" ).unwrap_err();
+			let said: Vec<_> = problems.0.iter().map( ToString::to_string ).collect();
+			assert!( said.len() == 1 && said[ 0 ].contains( wrong ) , "{said:?}" );
+		}
 		for kind in [ PieceKind::Page , PieceKind::Lambda ] {
 			let ( piece , warnings ) =
 				parse( "allowed_hosts: ['*.example.com']" , "" , kind , "test" ).unwrap();

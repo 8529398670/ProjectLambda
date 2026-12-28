@@ -10,6 +10,7 @@ const Manage = {
 		"/_host/security": () => Security,
 		"/_host/logs": () => LogList,
 		"/_host/jobs": () => JobList,
+		"/_host/keys": () => ApiKeys,
 		"/_host/usage": () => Usage,
 		"/_host/backups": () => BackupList,
 		"/_host/activity": () => ActivityList,

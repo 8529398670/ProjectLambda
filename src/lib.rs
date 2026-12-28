@@ -4,6 +4,7 @@
 pub mod actions;
 pub mod activity;
 pub mod alerts;
+pub mod api_keys;
 pub mod apps;
 pub mod attached;
 pub mod backup;
@@ -48,6 +49,7 @@ pub mod retries;
 pub mod room;
 pub mod runner;
 pub mod sandboxes;
+pub mod schema;
 pub mod store;
 pub mod update;
 pub mod web;

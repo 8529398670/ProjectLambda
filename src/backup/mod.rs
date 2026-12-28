@@ -45,9 +45,9 @@ use crate::lists;
 use crate::log;
 use crate::people::{ Instance , People };
 use crate::store::{
-	ACCOUNT_KEYS , ACCOUNT_PUBLIC , ACCOUNTS , APP_RIGHTS , BACKUP_FILES , BACKUPS , Bucket , Database ,
-	GONE_ACCOUNTS , GONE_EARLY , HOLDERS , HOST_FILE , KNOWN_PEOPLE , OWNER_LISTS , OWNER_RECOVERY ,
-	PASSKEYS , PASSWORDS , PERSON_HOLDERS , PERSON_KEYS , PERSON_LISTS , PERSON_PUBLIC ,
+	ACCOUNT_KEYS , ACCOUNT_PUBLIC , ACCOUNTS , API_KEYS , APP_RIGHTS , BACKUP_FILES , BACKUPS , Bucket ,
+	Database , GONE_ACCOUNTS , GONE_EARLY , HOLDERS , HOST_FILE , KNOWN_PEOPLE , OWNER_LISTS ,
+	OWNER_RECOVERY , PASSKEYS , PASSWORDS , PERSON_HOLDERS , PERSON_KEYS , PERSON_LISTS , PERSON_PUBLIC ,
 	PERSON_RECOVERY , PICKS , SECONDS , SET_ASIDE , Tx , VOUCHERS , WriteTx , private_folder ,
 };
 
@@ -80,7 +80,8 @@ pub( crate ) const LOCAL: &str = "backups";
 pub( crate ) const REPLACED: &str = "replaced";
 
 /// The records that say which devices may open what.
-pub( crate ) const ACCESS: [ Bucket; 20 ] = [
+pub( crate ) const ACCESS: [ Bucket; 21 ] = [
+	API_KEYS ,
 	GONE_ACCOUNTS ,
 	APP_RIGHTS ,
 	OWNER_LISTS ,

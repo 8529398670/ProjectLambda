@@ -9,6 +9,7 @@ import { access , appendFile , readFile , readdir , writeFile } from "node:fs/pr
 import path from "node:path";
 import { look , lookAsOther , lookAtPeople , newestSteps , stateOf } from "./look.js";
 import { makeSafer , PIN } from "./safer.js";
+import { makeKeys } from "./scripts.js";
 
 const [ tree , name ] = process.argv.slice( 2 );
 if ( !tree || !name ) throw new Error( "give the folder of a version, and a name" );
@@ -208,9 +209,12 @@ try {
 	other.seen = await lookAsOther( await Client.open( host.address , `http://127.0.0.1:${host.port}` ) , other );
 	const safer = await addSafer();
 	const people = await manage( other.account , groups );
+	const scripts = await makeKeys( client , host.address , people.instance );
+	// The service account is one of the people too.
+	people.seen = await lookAtPeople( client , people.instance );
 	const seen = await look( client , page , accounts );
 	if ( seen.steps.length < newestSteps || seen.devices.length !== 2 ) throw new Error( "something is missing" );
-	const kept = { recovery: Buffer.from( client.recovery ).toString( "base64" ) , accounts , other , safer , people , seen , steps };
+	const kept = { recovery: Buffer.from( client.recovery ).toString( "base64" ) , accounts , other , safer , people , scripts , seen , steps };
 	await host.halt();
 	await writeFile( path.join( host.folder , "kept.json" ) , JSON.stringify( kept , null , "\t" ) );
 	// Nothing in it says whose computer it was.

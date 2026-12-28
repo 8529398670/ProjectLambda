@@ -165,7 +165,7 @@ fn a_clash_changes_nothing_until_the_rest_is_wanted() {
 		.database
 		.update( |tx| {
 			let ( id , found ) =
-				actions::next( tx , super::ONE , Uuid( [ 0; 16 ] ) , actions::Direction::Undo )?
+				actions::next( tx , super::ONE , Uuid( [ 0; 16 ] ) , None , actions::Direction::Undo )?
 					.unwrap();
 			actions::save( tx , id , &actions::Action { is_passed: true , ..found } )
 		})

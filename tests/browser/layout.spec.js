@@ -319,8 +319,8 @@ for ( const [ name , { touch , ...viewport } ] of Object.entries( SIZES ) ) {
 			await owner.evaluate( ( name ) => {
 				const at = new Date().toISOString();
 				const place = { id: "x" , name , short_name: name.toLowerCase() , role: "owner" };
-				const one = ( id , role , more ) => ( { id , person: id , name: `${name} ${id}` , role , ends: "2030-12-31" , ends_soon: false , is_over: false , used_at: at , is_self: false , may_change: true , ...more } );
-				const members = [ one( "a" , "owner" , { is_self: true } ) , one( "b" , "instance-admin" ) , one( "c" , "user" , { is_over: true } ) , ..."defghi".split( "" ).map( ( id ) => one( id , "user" ) ) ];
+				const one = ( id , role , more ) => ( { id , person: id , name: `${name} ${id}` , role , ends: "2030-12-31" , ends_soon: false , is_over: false , used_at: at , is_self: false , is_service: false , may_change: true , ...more } );
+				const members = [ one( "a" , "owner" , { is_self: true } ) , one( "b" , "instance-admin" ) , one( "c" , "user" , { is_over: true } ) , ..."defghi".split( "" ).map( ( id ) => one( id , "user" ) ) , one( "r" , "user" , { is_service: true , ends: null } ) , one( "s" , "instance-admin" , { is_service: true , is_over: true } ) ];
 				const invite = { id: "i" , state: "open" , may_change: true , role: "instance-admin" , name , by: name , made_at: at , ends_at: at , places: null , count: 0 , joined: [] };
 				const limits = { storage: null , requests: null , running: 5 , queue: null , memory: null , cpu: null };
 				const usual = { storage: 10_000_000_000 , requests: 6000 , running: 10 , queue: 1000 , memory: 2_000_000_000 , cpu: 4 };

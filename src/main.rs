@@ -17,6 +17,7 @@ use jiff::tz::TimeZone;
 use link::Pass;
 use projectlambda::activity::By;
 use projectlambda::alerts::{ Alerts , Curl };
+use projectlambda::api_keys::ApiKeys;
 use projectlambda::apps::Apps;
 use projectlambda::attached::{ self , Attached };
 use projectlambda::backup::keys::Saved;
@@ -946,6 +947,8 @@ fn serve( alone: Option<u16> , closed: Option<String> ) -> Result<()> {
 		Arc::clone( &moving ) ,
 	);
 	manage.register( &mut registry );
+	let api_keys = ApiKeys::new( Arc::clone( &people ) , Arc::clone( &apps ) , settings.api_keys );
+	api_keys.register( &mut registry );
 	registry.add_describe( limits );
 	#[ cfg( feature = "portal" ) ]
 	let portal = projectlambda::portal::Portal::new( Arc::clone( &people ) );
@@ -953,7 +956,8 @@ fn serve( alone: Option<u16> , closed: Option<String> ) -> Result<()> {
 	portal.register( &mut registry );
 	let retry_settings = retries::Settings { keep: settings.retry_keys , space };
 	let retries = Arc::new( Retries::new( retry_settings , Arc::clone( &people ) ) );
-	let dispatcher = Dispatcher::new( registry , people.clone() ).with_retries( retries );
+	let dispatcher =
+		Dispatcher::new( registry , people.clone() ).with_retries( retries ).with_api_keys( api_keys );
 	let dispatcher = Arc::new( dispatcher );
 	let update = Update::new(
 		settings.updating ,

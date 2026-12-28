@@ -5,6 +5,16 @@ const Person = {
 		const one = await Transport.send( "members.look" , { account } );
 		const isOwner = one.own_role === "owner";
 		const mayLimit = one.role !== "owner" && ( one.may_change && PeopleList.isAtLeast( one.own_role , "instance-admin" ) || isOwner && one.is_self );
+		if ( one.is_service ) return [
+			one.name,
+			this.about( one ),
+			one.may_change && await ApiKeys.card( account ),
+			one.may_change && this.role( one ),
+			one.may_change && this.end( one ),
+			this.apps( one.apps ),
+			this.storage( one.use , false ),
+			one.may_change && this.remove( one ),
+		];
 		return [
 			one.name,
 			this.about( one ),
@@ -26,6 +36,7 @@ const Person = {
 	about( one ) {
 		const lines = [
 			`${PeopleList.roleName( one.role )} · ${one.instance.name}`,
+			one.is_service && Text.get( "robots.body" ),
 			one.is_owner && one.role !== "owner" && Text.get( "people.of_owner" ),
 			one.invited_by && Text.get( "person.invited_by" , { name: one.invited_by } ),
 			one.joined_at && Text.get( "person.joined" , { time: Build.time( one.joined_at ) } ),

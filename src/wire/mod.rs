@@ -19,6 +19,7 @@ pub( crate ) use dispatcher::as_failure;
 pub use envelope::{ Beside , Cookie , Envelope , Follows };
 pub use failure::Failure;
 pub use registry::{
-	Access , Call , Caller , Callers , Input , Kind , Limits , Reach , Registry , Run , SignedIn , Verb ,
+	Access , ByApiKey , Call , Caller , Callers , Input , Kind , Limits , Reach , Registry , Run , SignedIn ,
+	Verb ,
 };
 pub use request::{ Came , Sent , Site , not_read };

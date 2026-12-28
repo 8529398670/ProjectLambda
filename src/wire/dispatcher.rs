@@ -4,7 +4,7 @@ use std::time::Instant;
 
 use jiff::Timestamp;
 
-use super::registry::{ Call , Caller , Callers , Kind , Reach , Registered , Registry , Verb };
+use super::registry::{ ByApiKey , Call , Caller , Callers , Kind , Reach , Registered , Registry , Verb };
 use super::request::{ self , Came , Request , Sent };
 use super::{ Envelope , Failure };
 use crate::encryption::Uuid;
@@ -38,18 +38,32 @@ pub struct Dispatcher {
 	callers: Arc<dyn Callers> ,
 	/// Without it there are no idempotency keys.
 	retries: Option<Arc<Retries>> ,
+	/// Without it no API key works.
+	api_keys: Option<Arc<dyn ByApiKey>> ,
 }
 
 impl Dispatcher {
 	#[ must_use ]
 	pub fn new( registry: Registry , callers: Arc<dyn Callers> ) -> Self {
-		Self { registry , callers , retries: None }
+		Self { registry , callers , retries: None , api_keys: None }
 	}
 
 	/// Lets pages and lambdas send idempotency keys.
 	#[ must_use ]
 	pub fn with_retries( self , retries: Arc<Retries> ) -> Self {
 		Self { retries: Some( retries ) , ..self }
+	}
+
+	/// Lets scripts and apps elsewhere in with keys of their own.
+	#[ must_use ]
+	pub fn with_api_keys( self , api_keys: Arc<dyn ByApiKey> ) -> Self {
+		Self { api_keys: Some( api_keys ) , ..self }
+	}
+
+	/// Whether there is such an API key. It waits for the disk.
+	#[ must_use ]
+	pub fn is_api_key( &self , key: &str ) -> bool {
+		self.api_keys.as_ref().is_some_and( |keys| keys.is_good( key ) )
 	}
 
 	/// Who shows a cookie or a key is asked here, so that a sealed connection and the
@@ -158,7 +172,7 @@ impl Dispatcher {
 		let mut held = call.held.into_inner().unwrap_or_else( PoisonError::into_inner );
 		let mut outcome = outcome;
 		// What a change answers is small, and it has happened already.
-		if let Caller::Page( reach ) | Caller::Visitor( reach ) = &call.caller
+		if let Caller::Page( reach ) | Caller::Visitor( reach ) | Caller::Key( reach ) = &call.caller
 			&& !found.verb.changes
 			&& !held.count_for( reach.asker() )
 		{
@@ -182,7 +196,7 @@ impl Dispatcher {
 		let key = key.filter( |_| call.caller.kind() != Kind::Visitor );
 		if let Some( key ) = key {
 			let ( Some( retries ) , Ok( reach ) ) = ( &self.retries , call.reach() ) else {
-				let message = "Only pages and lambdas can send an idempotency key.";
+				let message = "Only pages, lambdas and API keys can send an idempotency key.";
 				return Err( Failure::not_supported( message ) );
 			};
 			let begun = retries.begin( reach , found.verb.name , key , &request.input );
@@ -221,8 +235,19 @@ impl Dispatcher {
 		let shows_secret = !sent.cookie.is_empty()
 			|| request.key.is_some()
 			|| verb.is_some_and( |verb| verb.is_for( Kind::Anyone ) );
-		if sent.came == Came::Plain && shows_secret {
-			return Err( Failure::not_sealed() );
+		let is_plain = matches!( sent.came , Came::Plain | Came::Keyed );
+		if is_plain && shows_secret {
+			// An API key is for exactly that. Nothing else may come with it.
+			return match ( &sent.bearer , &self.api_keys , verb ) {
+				( Some( key ) , Some( keys ) , verb )
+					if sent.cookie.is_empty()
+						&& self.callers.is_set_up()
+						&& !verb.is_some_and( |verb| verb.is_for( Kind::Anyone ) ) =>
+				{
+					self.admit_api_key( id , sent , ( key , &**keys ) , request , verb )
+				}
+				_ => Err( Failure::not_sealed() ) ,
+			};
 		}
 		let from_lambda = matches!( sent.came , Came::FromLambda( _ ) );
 		let verb = verb.ok_or_else( Failure::unknown_verb )?;
@@ -313,6 +338,39 @@ impl Dispatcher {
 		let checked = self.callers.check_second( &signed_in , verb.name );
 		checked.map_err( |error| as_failure( id , error ) )?;
 		Ok( Caller::Session( signed_in ) )
+	}
+
+	/// The same for a request with an API key.
+	fn admit_api_key(
+		&self ,
+		id: Uuid ,
+		sent: &Sent ,
+		( key , keys ): ( &str , &dyn ByApiKey ) ,
+		request: &Request ,
+		verb: Option<&Verb> ,
+	) -> Result<Caller , Failure> {
+		if !keys.is_good( key ) {
+			// The key of a page is not for this way. Whoever has it learns nothing new.
+			if self.callers.by_key( key , sent.came ).is_ok() {
+				return Err( Failure::not_sealed() );
+			}
+			let wait = sent.take_try.as_ref().and_then( |take_try| take_try() );
+			return Err( wait.map_or_else( Failure::key_ended , Failure::too_many_requests ) );
+		}
+		let verb = verb.ok_or_else( Failure::unknown_verb )?;
+		if !verb.is_for( Kind::Key ) {
+			return Err( Failure::key_not_allowed( "An API key cannot use that verb." ) );
+		}
+		let found = keys.by_api_key( key , request.account , verb , &request.input );
+		let caller = found.map_err( |error| as_failure( id , error ) )?;
+		let reach = caller.reach()?;
+		let wait = self.callers.take_request( reach );
+		if let Some( wait ) = wait.map_err( |error| as_failure( id , error ) )? {
+			return Err( Failure::too_many_requests( wait ) );
+		}
+		let checked = self.callers.check_role( reach , verb.name , verb.changes );
+		checked.map_err( |error| as_failure( id , error ) )?;
+		Ok( caller )
 	}
 }
 

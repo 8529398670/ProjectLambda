@@ -34,6 +34,8 @@ health: {by: title}
 | `pin` | Both | A commit to stay on | The newest |
 | `timeout` | Lambda | The longest that a call may take, `100s` at most | `100s` |
 | `health` | Lambda | A sample input, for the check before each release. It has to be safe at any time | It is only started |
+| `description` | Lambda | What it does, in 2000 characters at most. Scripts and Claude read it to choose a lambda | None |
+| `input`, `output` | Lambda | [What it takes and gives](lambdas.md#what-it-takes-and-gives), as a JSON Schema | Anything |
 | `secrets` | Lambda | The names of the secrets that it opens | None |
 | `retries` | Lambda | How often a call that failed runs again, 10 at most | 0 |
 | `memory`, `cpu` | Lambda | What it gets, such as `1GB` and `2` | `256MB` and `1` |

@@ -8,7 +8,7 @@ mod keyed;
 mod tests;
 mod undo;
 
-use std::collections::HashMap;
+use std::collections::{ BTreeMap , HashMap };
 use std::sync::atomic::{ AtomicUsize , Ordering };
 use std::sync::{ Arc , Mutex , PoisonError };
 use std::thread;
@@ -28,7 +28,7 @@ use crate::apps::Apps;
 use crate::docs::doc_of;
 use crate::encryption::Uuid;
 use crate::jobs::{ InJob , Live };
-use crate::json::Json;
+use crate::json::{ Json , Object };
 use crate::log;
 use crate::logs::Logs;
 use crate::outside::Tell;
@@ -36,6 +36,7 @@ use crate::people::{ Instance , Member , People , Secrets };
 use crate::pieces::{ LONGEST_CALL , Piece , PieceKind , full_name };
 use crate::runner::Limits;
 use crate::sandboxes::{ Ask , NoSandbox , Sandboxes , Way , Who };
+use crate::schema::Schema;
 use crate::wire::{ Call , Failure , Input , Kind , Reach , Registry , Run , Verb , as_failure };
 
 /// How much of a call's stderr reaches the log: this many bytes and lines.
@@ -111,6 +112,42 @@ impl Lambdas {
 		let lambdas = Arc::clone( self );
 		let verb = Verb { name: "run.outside" , changes: true , ..verb };
 		registry.add( verb , move |call , _| lambdas.outside( call ) );
+		let lambdas = Arc::clone( self );
+		let callers = &[ Kind::Page , Kind::Lambda ];
+		let verb = Verb { name: "lambdas.describe" , callers , changes: false , ..verb };
+		registry.add( verb , move |call , input| lambdas.describe( call.reach()? , input ) );
+	}
+
+	/// Says what the lambdas of a caller do, take and give. Nothing runs for it.
+	fn describe( &self , reach: &Reach , input: &Input ) -> Result<Json> {
+		let found = if input.value( "lambda" ).is_some() {
+			vec![ self.find( reach , input )?.lambda ]
+		} else {
+			let pieces = self.apps.pieces();
+			let trial = reach.trial.as_deref();
+			// One that is not there any more cannot be called. A key has each by all its names.
+			let all = reach
+				.lambdas
+				.iter()
+				.filter_map( |name| pieces.find_in( trial , name , PieceKind::Lambda ).ok() );
+			all.map( |lambda| ( lambda.name.clone() , lambda ) )
+				.collect::<BTreeMap<_ , _>>()
+				.into_values()
+				.collect()
+		};
+		let shown = found.into_iter().map( |lambda| {
+			let schema =
+				|schema: &Option<Schema>| schema.as_ref().map( |one| one.to_json().clone() );
+			Json::object( [
+				( "id" , lambda.id.into() ) ,
+				( "name" , lambda.name.as_str().into() ) ,
+				( "description" , lambda.description.clone().into() ) ,
+				( "input" , schema( &lambda.input ).unwrap_or( Json::Null ) ) ,
+				( "output" , schema( &lambda.output ).unwrap_or( Json::Null ) ) ,
+				( "jobs_only" , lambda.jobs_only.into() ) ,
+			])
+		});
+		Ok( Json::object( [ ( "items" , Json::List( shown.collect() ) ) ] ) )
 	}
 
 	/// Opens a secret for a lambda. Its own list and that of the instance must both allow it.
@@ -336,7 +373,11 @@ impl Lambdas {
 		};
 		let ask = Ask {
 			what: self.sandboxes.what( lambda ) ,
-			who: Who { account: reach.account , instance: reach.instance , way: Way::Pages } ,
+			who: Who {
+				account: reach.account ,
+				instance: reach.instance ,
+				way: reach.key.map_or( Way::Pages , Way::Own ) ,
+			} ,
 			is_owner: asked.member.is_owner() ,
 			is_keyed: asked.is_keyed ,
 			above: reach.run.as_ref().map( |above| Arc::clone( &above.step ) ) ,
@@ -459,6 +500,10 @@ impl Lambdas {
 		instance: &Instance ,
 		input: &Input ,
 	) -> Result<Option<Keyed>> {
+		if reach.run.is_none() && reach.key.is_some() && input.value( "docs" ).is_some() {
+			let message = "An API key cannot open end-to-end docs for a lambda.";
+			return Err( Failure::not_supported( message ).into() );
+		}
 		if reach.run.is_none() {
 			let newest = self.people.account_keys( reach.account )?;
 			let whose = ( lambda , called );
@@ -507,6 +552,24 @@ impl Lambdas {
 		let input = asked.input.value( "input" ).unwrap_or( &nothing );
 		Zeroizing::new( format!( "{{\"input\":{input},\"context\":{context}}}\n" ).into_bytes() )
 	}
+}
+
+/// Checks what is sent to a lambda, if that says what it takes.
+///
+/// # Errors
+///
+/// With the first field that is wrong.
+pub( crate ) fn check_input( lambda: &Piece , input: &Input ) -> Result<() , Failure> {
+	let Some( schema ) = &lambda.input else { return Ok( () ) };
+	let nothing = Json::Object( Object::new() );
+	schema.check( input.value( "input" ).unwrap_or( &nothing ) ).map_err( |wrong| {
+		let place = if wrong.place.is_empty() {
+			"input".to_owned()
+		} else {
+			format!( "input.{}" , wrong.place )
+		};
+		Failure::bad_input( &place , &format!( "{place} {}." , wrong.why ) )
+	})
 }
 
 /// One call, which can run more than once.
@@ -633,6 +696,7 @@ fn reach_of( asked: &Asked<'_> , keyed: Option<Arc<Keyed>> , run: Run ) -> Reach
 		keyed ,
 		ending: caller.ending.below() ,
 		visit: caller.visit.clone() ,
+		key: caller.key ,
 	}
 }
 

@@ -27,8 +27,17 @@ use crate::log;
 use crate::people::{ Instance , People };
 use crate::pieces::{ Piece , PieceKind , Pieces , Trial };
 use crate::store::{ APPS , REMOVED , private_folder };
-use crate::wire::{ Failure , Site };
+use crate::wire::{ Access , Failure , Site };
 use crate::yaml::Problem;
+
+/// An app that an account may open, and what its pages reach.
+pub( crate ) struct Reached {
+	pub id: Uuid ,
+	pub name: String ,
+	pub collections: BTreeMap<String , Access> ,
+	/// The full names of lambdas.
+	pub lambdas: BTreeSet<String> ,
+}
 
 /// One app, with everything its file names already found.
 #[ derive( Debug ) ]

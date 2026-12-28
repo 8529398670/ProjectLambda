@@ -25,6 +25,7 @@ mod restoring;
 pub( crate ) mod roles;
 mod second;
 mod secrets;
+mod service;
 mod sessions;
 mod setup;
 pub( crate ) mod start_over;
@@ -88,6 +89,9 @@ struct Person {
 	/// Who did what to help them sign in, until they have read it.
 	#[ serde( default ) ]
 	helped: Vec<members::Help> ,
+	/// Whether it is no person, but what a service account hangs on.
+	#[ serde( default ) ]
+	service: bool ,
 }
 
 impl Person {

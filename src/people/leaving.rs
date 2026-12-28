@@ -16,6 +16,7 @@ use super::restoring::end_all_of;
 use super::roles::Role;
 use super::sessions::{ Way , help_read_in , still_signed_in };
 use super::{ Account , People , Person , looks , read_person };
+use crate::api_keys;
 use crate::encryption::Uuid;
 use crate::json::Json;
 use crate::owner;
@@ -32,8 +33,9 @@ pub( super ) struct Gone {
 	at: Timestamp ,
 }
 
-/// Whether something of an instance, an account and an app is meant.
-pub( crate ) type IsMeant<'a> = &'a dyn Fn( Uuid , Uuid , Uuid ) -> bool;
+/// Whether something of an instance, an account and an app is meant, and which API key it began
+/// with, if it did.
+pub( crate ) type IsMeant<'a> = &'a dyn Fn( Uuid , Uuid , Uuid , Option<Uuid> ) -> bool;
 
 /// What ends besides pages and calls, such as jobs.
 pub( super ) type WhenEnded = Box<dyn Fn( IsMeant<'_> ) -> Result<()> + Send + Sync>;
@@ -103,7 +105,8 @@ impl People {
 	/// Ends the pages, calls and jobs that are meant. What is being saved is saved first, and
 	/// nothing is after this.
 	pub( super ) fn end_those( &self , is_meant: IsMeant<'_> ) -> Result<()> {
-		let is_one = |reach: &Reach| is_meant( reach.instance , reach.account , reach.app );
+		let is_one =
+			|reach: &Reach| is_meant( reach.instance , reach.account , reach.app , reach.key );
 		self.page_keys.keep( |_ , reach| !is_one( reach ) );
 		self.call_keys.end( is_one );
 		self.when_ended.get().map_or( Ok( () ) , |work| work( is_meant ) )
@@ -181,7 +184,7 @@ impl People {
 			}
 			Ok( paused )
 		})?;
-		self.end_those( &|_ , account , _| paused.contains( &account ) )
+		self.end_those( &|_ , account , _ , _| paused.contains( &account ) )
 	}
 
 	/// Sets the day on which somebody's place pauses, or takes it away.
@@ -236,7 +239,7 @@ impl People {
 		if is_last {
 			self.end_page_keys()?;
 		}
-		self.end_those( &|_ , account , _| gone.iter().any( |( _ , id )| *id == account ) )?;
+		self.end_those( &|_ , account , _ , _| gone.iter().any( |( _ , id )| *id == account ) )?;
 		Ok( gone )
 	}
 
@@ -245,6 +248,7 @@ impl People {
 		looks::hand_on( tx , account.person , id )?;
 		tx.delete( ACCOUNTS , id.as_bytes() )?;
 		tx.delete_all( LAST_OPENED , id.as_bytes() )?;
+		api_keys::forget_account( tx , id )?;
 		for ( place , mut rights ) in tx.all::<super::app_rights::Rights>( APP_RIGHTS )? {
 			if rights.forget( id ) {
 				tx.put( APP_RIGHTS , &place , &rights )?;

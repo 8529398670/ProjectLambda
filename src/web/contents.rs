@@ -1,5 +1,5 @@
-//! The contents of files for lambdas. A lambda gets them open, whole or a part of them, and
-//! sends those of a new file as they are. Neither is ever whole in memory.
+//! The contents of files for lambdas and API keys. These get them open, whole or a part of them,
+//! and send those of a new file as they are. Neither is ever whole in memory.
 
 use std::io;
 use std::ops::Range;
@@ -51,15 +51,21 @@ pub fn asked(
 	query: Option<&str> ,
 	headers: &HeaderMap ,
 ) -> Option<Result<Json , Failure>> {
-	let request =
-		|verb: &str , input: Json| Json::object( [ ( "verb" , verb.into() ) , ( "input" , input ) ] );
+	let in_query = |name: &str| {
+		let mut parts = query.into_iter().flat_map( |query| query.split( '&' ) );
+		parts.find_map( |part| part.strip_prefix( name )?.strip_prefix( '=' ) )
+	};
+	// An API key can have several accounts.
+	let account = in_query( "account" ).map( |account| ( "account" , account.into() ) );
+	let request = |verb: &str , input: Json| {
+		let parts = [ ( "verb" , verb.into() ) , ( "input" , input ) ];
+		Json::object( parts.into_iter().chain( account.clone() ) )
+	};
 	if let Some( id ) = path.strip_prefix( PATH ).and_then( |rest| rest.strip_prefix( '/' ) ) {
 		if *method != Method::GET {
 			return None;
 		}
-		let copy =
-			query.and_then( |query| query.split( '&' ).find_map( |one| one.strip_prefix( "size=" ) ) );
-		let copy = copy.map( |copy| ( "copy" , copy.into() ) );
+		let copy = in_query( "size" ).map( |copy| ( "copy" , copy.into() ) );
 		let input = Json::object( [ ( "file" , id.into() ) ].into_iter().chain( copy ) );
 		return Some( Ok( request( "files.read" , input ) ) );
 	}

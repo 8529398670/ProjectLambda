@@ -335,6 +335,7 @@ fn every_verb_with_the_ids_of_someone_else() {
 		) ,
 		( "lambdas.call" , calls.clone() ) ,
 		( "lambdas.start" , calls ) ,
+		( "lambdas.describe" , json!( {} ) ) ,
 		( "lambdas.jobs" , json!( {} ) ) ,
 		( "logs.write" , json!( { "message": "owner" } ) ) ,
 		( "people.me" , json!( {} ) ) ,

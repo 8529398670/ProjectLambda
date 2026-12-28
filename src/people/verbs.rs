@@ -23,7 +23,7 @@ impl People {
 			changes ,
 			before_setup ,
 		};
-		let verbs: [ ( Verb , Do ); 62 ] = [
+		let verbs: [ ( Verb , Do ); 63 ] = [
 			( session( "accounts.last" , true , false ) , |people , call , input| {
 				people.note_account( call , input )?;
 				Ok( Json::Null )
@@ -219,6 +219,9 @@ impl People {
 			( session( "second.new_codes" , true , false ) , |people , call , input| {
 				people.new_codes( call , input )
 			}) ,
+			( session( "service_accounts.make" , true , false ) , |people , call , input| {
+				people.make_service( call , input )
+			}) ,
 			( session( "session.me" , false , true ) , |people , call , _| people.me( call ) ) ,
 			( session( "session.new_link" , true , false ) , |people , call , input| {
 				let docs = OpensDocs::read( input )?;
@@ -261,7 +264,7 @@ impl People {
 						.name_of_person( input.optional_text( "person" )?.unwrap_or_default() )?
 				} else if verb.name.starts_with( "members." ) {
 					people.name_of_account( input )?
-				} else if verb.name == "accounts.make" {
+				} else if [ "accounts.make" , "service_accounts.make" ].contains( &verb.name ) {
 					// Without one the verb itself says what is wrong.
 					input.optional_text( "name" )?.unwrap_or_default().to_owned()
 				} else {
@@ -291,7 +294,7 @@ const FOLLOWED: [ &str; 5 ] =
 	[ "accounts.make" , "invites.accept" , "invites.join" , "owner.save" , "setup.finish" ];
 
 /// What goes in the activity log. Every new session is in it by itself.
-pub( crate ) const NOTED: [ &str; 29 ] = [
+pub( crate ) const NOTED: [ &str; 30 ] = [
 	"accounts.make" ,
 	"devices.end" ,
 	"instances.set_limits" ,
@@ -318,6 +321,7 @@ pub( crate ) const NOTED: [ &str; 29 ] = [
 	"second.end" ,
 	"second.finish" ,
 	"second.new_codes" ,
+	"service_accounts.make" ,
 	"session.new_link" ,
 	"session.sign_out" ,
 	"setup.finish" ,

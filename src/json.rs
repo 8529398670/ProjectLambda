@@ -4,7 +4,7 @@
 //! programs could then read the same bytes differently, and a doc would not come
 //! back as it was sent. This one refuses the first and keeps the second.
 
-mod number;
+pub( crate ) mod number;
 
 use std::collections::BTreeMap;
 use std::fmt::{ self , Write as _ };

@@ -14,7 +14,7 @@ use tokio::task::spawn_blocking;
 use tokio::time::timeout;
 
 use super::body::Body;
-use super::{ Response , Server , set_retry };
+use super::{ Response , Server , contents , set_retry };
 use crate::connection::{ PLACE_SIZE , STRANGER_SIZE };
 use crate::encryption::Uuid;
 use crate::log;
@@ -45,35 +45,90 @@ impl Server {
 		site: Site ,
 		request: Request<Incoming> ,
 	) -> Response {
-		// Whatever says who sends it is refused here, so nobody needs more.
-		let most = self.settings.call_size.min( STRANGER_SIZE );
-		let limit = async |_: &[ u8 ]| ( most , Some( Held::of( Share::Strangers ) ) );
+		// Whatever else says who sends it is refused here, so nobody but a script needs more.
+		let is_keyed = self.has_api_key( request.headers() ).await;
+		let ( came , most , share ) = if is_keyed {
+			( Came::Keyed , self.settings.call_size , Share::Known )
+		} else {
+			( Came::Plain , self.settings.call_size.min( STRANGER_SIZE ) , Share::Strangers )
+		};
+		let limit = async |_: &[ u8 ]| ( most , Some( Held::of( share ) ) );
 		let ( parts , body , _held ) = match take( request , JSON , Copies::Two , limit ).await {
 			Ok( taken ) => taken ,
 			Err( response ) => return *response ,
 		};
-		let sent = Sent {
-			body ,
-			beside: None ,
-			came: Came::Plain ,
-			handshake: None ,
-			site ,
-			bearer: bearer( &parts.headers ) ,
-			cookie: self.read_cookie( &parts.headers ) ,
-			origin: text_of( &parts.headers , &ORIGIN ) ,
-			idempotency_key: text_of( &parts.headers , &IDEMPOTENCY_KEY ) ,
-			browser: text_of( &parts.headers , &USER_AGENT ).unwrap_or_default() ,
-			visitor: visitor.clone() ,
-			take_try: Some( self.count_tries( visitor ) ) ,
-			part: None ,
-			seat: Seat::default() ,
-			can_follow: false ,
-		};
+		let sent = self.sent( body , came , visitor , site , &parts.headers );
 		let envelope = dispatch( &self.dispatcher , sent , () ).await;
 		let set_cookie = envelope.set_cookie.clone();
 		let mut response = send( envelope );
 		self.give_cookie( &mut response , set_cookie.as_ref() );
 		response
+	}
+
+	/// Sends or takes the contents of a file for a script. Nobody without a key gets this far.
+	pub( super ) async fn file(
+		self: Arc<Self> ,
+		visitor: String ,
+		site: Site ,
+		request: Request<Incoming> ,
+	) -> Response {
+		let ( path , query ) = ( request.uri().path() , request.uri().query() );
+		let body = match contents::asked( request.method() , path , query , request.headers() ) {
+			None => return failed( Failure::not_post() ) ,
+			Some( Err( failure ) ) => return failed( failure ) ,
+			Some( Ok( asked ) ) => asked.to_string().into_bytes() ,
+		};
+		let is_new = request.method() == Method::POST;
+		let came =
+			if self.has_api_key( request.headers() ).await { Came::Keyed } else { Came::Plain };
+		let ( parts , contents ) = request.into_parts();
+		let sent = Sent {
+			beside: Some( Vec::new() ) ,
+			..self.sent( body , came , visitor , site , &parts.headers )
+		};
+		let envelope = dispatch( &self.dispatcher , sent , () ).await;
+		if is_new {
+			contents::take( envelope , contents ).await
+		} else {
+			contents::send( envelope , &parts.headers )
+		}
+	}
+
+	fn sent(
+		self: &Arc<Self> ,
+		body: Vec<u8> ,
+		came: Came ,
+		visitor: String ,
+		site: Site ,
+		headers: &HeaderMap ,
+	) -> Sent {
+		Sent {
+			body ,
+			beside: None ,
+			came ,
+			handshake: None ,
+			site ,
+			bearer: bearer( headers ) ,
+			cookie: self.read_cookie( headers ) ,
+			origin: text_of( headers , &ORIGIN ) ,
+			idempotency_key: text_of( headers , &IDEMPOTENCY_KEY ) ,
+			browser: text_of( headers , &USER_AGENT ).unwrap_or_default() ,
+			visitor: visitor.clone() ,
+			take_try: Some( self.count_tries( visitor ) ) ,
+			part: None ,
+			seat: Seat::default() ,
+			can_follow: false ,
+		}
+	}
+
+	/// Whether a request has a good API key in its header, and nothing that a browser adds.
+	pub( super ) async fn has_api_key( &self , headers: &HeaderMap ) -> bool {
+		let Some( key ) = bearer( headers ) else { return false };
+		if !self.read_cookie( headers ).is_empty() {
+			return false;
+		}
+		let dispatcher = Arc::clone( &self.dispatcher );
+		spawn_blocking( move || dispatcher.is_api_key( &key ) ).await.unwrap_or( false )
 	}
 
 	/// Counts the tries at a sign-in link of one visitor.
