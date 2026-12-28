@@ -15,6 +15,7 @@ const Page = {
 		"groups.create" , "groups.list" , "groups.members" , "groups.change" , "groups.leave" , "groups.rename" , "groups.delete" , "people.find",
 		"page.share" , "page.groups",
 		"channels.open" , "channels.close" , "channels.send" , "page.waiting",
+		"notices.send",
 		"page.undo" , "page.redo" , "page.history" , "page.step" , "page.listen",
 	]),
 
@@ -204,6 +205,7 @@ const Page = {
 		if ( verb === "lambdas.result" ) {
 			try { return await Jobs.result( page , { verb , input } ); } finally { page.waiting--; }
 		}
+		if ( verb === "notices.send" ) input = this.noticeOf( input );
 		if ( verb === "logs.write" ) input = await this.reportOf( page , input );
 		try { return isDone( await this.send( page , { verb , input , idempotency_key , ...Undo.isStep( verb , input ) && act } ) ); } finally { page.waiting--; }
 	},
@@ -217,6 +219,14 @@ const Page = {
 	// savingOf gives how a page wants its change to be saved while the host is away.
 	savingOf( { waits , clash } ) {
 		return { ...waits === false && { waits } , ...[ "ask" , "last" , "first" ].includes( clash ) && { clash } };
+	},
+
+	// noticeOf puts the plain text in the place of the real one. The host reads what it brings, so
+	// the real one goes only if the person said that apps may name what is in their docs.
+	noticeOf( input ) {
+		if ( typeof input?.plain !== "string" ) return input;
+		const { plain , ...rest } = input;
+		return Bell.tellsNames ? rest : { ...rest , text: plain };
 	},
 
 	// addressOf is where a page is in its app. A page that no frame shows is nowhere.

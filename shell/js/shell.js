@@ -42,6 +42,7 @@ const Shell = {
 		Removed.start();
 		Exports.start();
 		Connectors.start();
+		Bell.start();
 		SharingPanel.start();
 		Shortcuts.start();
 		// A second link opened in the same tab changes only the part after #, and
@@ -146,6 +147,10 @@ const Shell = {
 		if ( isLate() ) return;
 		if ( path === "/_host/pass" ) return Pass.open( isLate );
 		if ( this.main && path === "/_host/trash" ) return Manage.open( path , isLate );
+		if ( path === Bell.LIST || path.startsWith( Bell.ONE ) ) {
+			if ( !await this.findOut( path , isLate ) ) return;
+			return path === Bell.LIST ? Manage.open( path , isLate ) : Bell.open( path.slice( Bell.ONE.length ) , isLate );
+		}
 		if ( this.main && path.startsWith( "/_host/" ) ) return location.replace( "/" );
 		if ( this.main || path !== "/" && !path.startsWith( "/_host/" ) ) return this.openPage( path , isLate );
 
@@ -182,7 +187,7 @@ const Shell = {
 
 	setMain( main ) {
 		this.main = main;
-		for ( const link of document.querySelectorAll( "#bar a:not( #bar-trash ), #screen-nothing a, #pass-account" ) ) link.href = main + link.pathname;
+		for ( const link of document.querySelectorAll( "#bar a:not( #bar-trash, #bar-bell, #bar-notices ), #screen-nothing a, #pass-account" ) ) link.href = main + link.pathname;
 	},
 
 	// setOnlyApp leaves out the screens of what such a host does not have.
@@ -310,7 +315,8 @@ const Shell = {
 		}
 		document.getElementById( "bar-name" ).textContent = person;
 		Bar.show( app );
-		// Nothing waits for the number. In the settings it is a new one each time.
+		// Nothing waits for the numbers. In the settings the second is a new one each time.
+		Bell.ask();
 		Attention.look( Manage.has( location.pathname ) );
 	},
 };

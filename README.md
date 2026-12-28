@@ -101,8 +101,8 @@ It does not protect against a host that has itself been taken over, because the 
 It is in use by its owner, and still being built.
 
 - **Works**: all of the above, one person with several accounts, undo, jobs, backups, moving an app to another host, and packing one to run without the host.
-- **Works too**: other people, with sharing, groups and links, live updates between devices, working offline, API keys for scripts, and connectors for Claude.
-- **Being built now**: notifications, schedules, webhooks and public sites.
+- **Works too**: other people, with sharing, groups and links, live updates between devices, working offline, API keys for scripts, connectors for Claude, and notifications on a phone or computer.
+- **Being built now**: schedules, webhooks and public sites.
 
 [The plan](PLAN/README.md) describes the whole design, including what is not built yet. [Step 6](PLAN/steps/6.md#progress) shows how far the current work is.
 
@@ -157,7 +157,7 @@ Backups are optional, and go to any place that [rclone](https://rclone.org) on t
 
 ### Messages when something is wrong
 
-The host sends the owner a message through Pushover or iPB, as `alerts` in `config/config.yaml` says. A host that is down cannot do that, so `scripts/watch.sh install <ssh name>` has another machine look every 5 minutes.
+The host sends the owner a message through Pushover or iPB, as `alerts` in `config/config.yaml` says, and a notification to each device that they turned it on for. A host that is down cannot do that, so `scripts/watch.sh install <ssh name>` has another machine look every 5 minutes.
 
 ### People and lost keys
 

@@ -94,6 +94,7 @@ pub struct Settings {
 	pub restore_test: RestoreTest ,
 	pub updating: Updating ,
 	pub alerts: Alerts ,
+	pub notifications: Notifications ,
 	pub docker: Docker ,
 	/// The SSH name of a machine with KVM, for the tests that need one.
 	pub test_machine: String ,
@@ -136,7 +137,22 @@ pub struct Alerts {
 	pub watched_by: String ,
 }
 
-/// A service that brings messages to the owner's phone. All of them take what Pushover takes.
+/// What people are told, and what brings it to them.
+#[ derive( Clone , Debug , PartialEq , Eq ) ]
+pub struct Notifications {
+	/// Whether browsers can show them.
+	pub devices: bool ,
+	/// Pushover and iPB. Each person has their own key there, so `user` is empty.
+	pub senders: Vec<Sender> ,
+	/// How long the list has them.
+	pub keep: Duration ,
+	/// How long one is tried.
+	pub try_for: Duration ,
+	/// How many of one app go out to one person in an hour.
+	pub from_one_app: u64 ,
+}
+
+/// A service that brings messages to somebody's phone. All of them take what Pushover takes.
 #[ derive( Clone , Debug , PartialEq , Eq ) ]
 pub struct Sender {
 	pub kind: String ,
@@ -629,6 +645,7 @@ fn parse( raw: &str , file: &Path ) -> Parsed {
 	let restore_test = read_restore_test( &top.child( "restore_test" ) );
 	let updating = read_updating( &top.child( "updating" ) );
 	let alerts = read_alerts( &top.child( "alerts" ) );
+	let notifications = read_notifications( &top.child( "notifications" ) );
 
 	let disk = top.size( "disk" , 20 * GB , 10 * MB , 100_000 * GB );
 	let images = top.size( "images" , 8 * GB , 10 * MB , 100_000 * GB );
@@ -685,6 +702,7 @@ fn parse( raw: &str , file: &Path ) -> Parsed {
 		restore_test ,
 		updating ,
 		alerts ,
+		notifications ,
 		docker ,
 		test_machine ,
 		pack ,
@@ -727,8 +745,14 @@ fn read_alerts( section: &Section ) -> Alerts {
 	if !is_ssh_name( &watched_by ) {
 		section.wrong( "watched_by" , &format!( "must be a name for ssh, not {watched_by:?}" ) );
 	}
+	let to = read_senders( &section.child( "to" ) , true );
+	section.finish();
+	Alerts { to , watched_by }
+}
+
+/// Reads Pushover and iPB, with the key of one person if they are for one.
+fn read_senders( senders: &Section , has_user: bool ) -> Vec<Sender> {
 	let mut to = Vec::new();
-	let senders = section.child( "to" );
 	for ( kind , _ ) in senders.keys() {
 		let one = senders.child( kind );
 		let given = one.text( "address" , "" );
@@ -756,13 +780,23 @@ fn read_alerts( section: &Section ) -> Alerts {
 			}
 			Hidden::new( value )
 		};
-		let ( token , user ) = ( secret( "token" ) , secret( "user" ) );
+		let token = secret( "token" );
+		let user = if has_user { secret( "user" ) } else { Hidden::new( String::new() ) };
 		one.finish();
 		to.extend( address.map( |address| Sender { kind: kind.to_owned() , address , token , user } ) );
 	}
 	senders.finish();
+	to
+}
+
+fn read_notifications( section: &Section ) -> Notifications {
+	let devices = section.flag( "devices" , true );
+	let senders = read_senders( &section.child( "senders" ) , false );
+	let keep = section.duration( "keep" , 30 * DAY , DAY , 3650 * DAY );
+	let try_for = section.duration( "try_for" , DAY , MINUTE , 28 * DAY );
+	let from_one_app = section.number( "from_one_app" , 60 , 1 , 100_000 );
 	section.finish();
-	Alerts { to , watched_by }
+	Notifications { devices , senders , keep , try_for , from_one_app }
 }
 
 /// Whether ssh can get it. It would take one that starts with - for an option.

@@ -224,12 +224,24 @@ pub const EXPORTS: Bucket = Bucket( "exports" );
 pub const IMPORTS: Bucket = Bucket( "imports" );
 /// Keys for scripts and for what runs elsewhere, each by its own ID.
 pub const API_KEYS: Bucket = Bucket( "api_keys" );
+/// The notifications of each person, by the person and an ID that grows with the time.
+pub const NOTICES: Bucket = Bucket( "notices" );
+/// How many of them each person has not read. Whoever has read all is not in it.
+pub const NOTICES_UNREAD: Bucket = Bucket( "notices_unread" );
+/// Those that are on their way, one for each sender.
+pub const NOTICES_WAITING: Bucket = Bucket( "notices_waiting" );
+/// What each person chose for them.
+pub const NOTICE_CHOICES: Bucket = Bucket( "notice_choices" );
+/// What somebody was told that still lasts.
+pub const NOTICES_TOLD: Bucket = Bucket( "notices_told" );
+/// The browsers that show them, by the session.
+pub const PUSH_DEVICES: Bucket = Bucket( "push_devices" );
 /// The key of the portal, in a packed app that has one.
 #[ cfg( feature = "portal" ) ]
 pub const PORTAL: Bucket = Bucket( "portal" );
 
 /// Every bucket of host.db.
-pub const HOST_BUCKETS: [ Bucket; 51 + cfg!( feature = "portal" ) as usize ] = [
+pub const HOST_BUCKETS: [ Bucket; 57 + cfg!( feature = "portal" ) as usize ] = [
 	PEOPLE ,
 	ACCOUNTS ,
 	INSTANCES ,
@@ -281,6 +293,12 @@ pub const HOST_BUCKETS: [ Bucket; 51 + cfg!( feature = "portal" ) as usize ] = [
 	EXPORTS ,
 	IMPORTS ,
 	API_KEYS ,
+	NOTICES ,
+	NOTICES_UNREAD ,
+	NOTICES_WAITING ,
+	NOTICE_CHOICES ,
+	NOTICES_TOLD ,
+	PUSH_DEVICES ,
 	#[ cfg( feature = "portal" ) ]
 	PORTAL ,
 ];

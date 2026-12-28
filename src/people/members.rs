@@ -18,6 +18,7 @@ use super::sessions::{ Way , devices_of , end_session , is_by_help , read_help_i
 use super::{ Account , People , read_person };
 use crate::encryption::Uuid;
 use crate::json::Json;
+use crate::notices::{ self , Notice };
 use crate::owner::read_id;
 use crate::store::{ ACCOUNTS , LAST_OPENED , PEOPLE , Tx , WriteTx };
 use crate::wire::{ Call , Failure , Input , SignedIn };
@@ -321,6 +322,18 @@ impl People {
 	/// Notes for a person that somebody helped them, and with what.
 	pub( super ) fn tell_help( &self , tx: &WriteTx , id: Uuid , by: Uuid , what: &str ) -> Result<()> {
 		let ( by , mut person ) = ( read_person( tx , by )?.name , read_person( tx , id )? );
+		let notice = Notice::of_host(
+			&format!( "told.{what}" ) ,
+			&[ ( "name" , &by ) ] ,
+			"/_host/account" ,
+			( self.now )() ,
+		);
+		notices::leave(
+			tx ,
+			id ,
+			&notice.urgent().tagged( format!( "help {what}" ) ) ,
+			notices::Way::default() ,
+		)?;
 		let what = Some( what.to_owned() ).filter( |what| what != "link" );
 		// One line is enough for new ways in. Many would push out who made the link.
 		person.helped.retain( |help| what.as_deref() != Some( "added" ) || help.what != what );

@@ -8,6 +8,7 @@ use blake2::digest::{ KeyInit , Mac };
 use zeroize::{ Zeroize , ZeroizeOnDrop };
 
 use super::boxes::BoxKey;
+use super::push::PushKey;
 use super::signing::SignKey;
 use super::{ KEY_SIZE , Uuid , random };
 
@@ -232,6 +233,13 @@ impl HostKeys {
 	#[ must_use ]
 	pub fn local_copies( &self ) -> BoxKey {
 		BoxKey::from_seed( &subkey( &self.secret , "host.local" , None ) )
+	}
+
+	/// What the host signs with when it sends to a push service. Browsers tie what they give out to
+	/// its public half.
+	#[ must_use ]
+	pub fn push( &self ) -> PushKey {
+		PushKey::from_seed( &subkey( &self.secret , "host.push" , None ) )
 	}
 
 	#[ must_use ]

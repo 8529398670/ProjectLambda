@@ -40,6 +40,7 @@ use projectlambda::locks::{ LockVerbs , MOST_WAITING };
 use projectlambda::logs::Logs;
 use projectlambda::manage::Manage;
 use projectlambda::mcp::Mcp;
+use projectlambda::notices::{ self , Notices , Told };
 use projectlambda::outside::{ MOST_LOOKUPS , Outside };
 use projectlambda::packed::{ Made , Pack };
 use projectlambda::people::{ self , People };
@@ -959,8 +960,19 @@ fn serve( alone: Option<u16> , closed: Option<String> ) -> Result<()> {
 	let attached = Attached::new( attached_settings , Arc::clone( &people ) )?;
 	Arc::clone( &attached ).register( &mut registry );
 	Links::new( Arc::clone( &people ) , space.clone() ).register( &mut registry );
-	Live::new( Arc::clone( &docs ) , Arc::clone( &people ) , settings.messages , jobs.stopping() )
-		.register( &mut registry );
+	let live =
+		Live::new( Arc::clone( &docs ) , Arc::clone( &people ) , settings.messages , jobs.stopping() );
+	live.register( &mut registry );
+	let notices = Notices::new( notices::Parts {
+		people: Arc::clone( &people ) ,
+		apps: Arc::clone( &apps ) ,
+		docs: Arc::clone( &docs ) ,
+		live ,
+		settings: settings.notifications.clone() ,
+		texts: own_texts()? ,
+		carry: Box::new( notices::carry::Curl::new( settings.data_dir.join( "pushes" ) )? ) ,
+	});
+	notices.register( &mut registry );
 	let host = Host {
 		people: Arc::clone( &people ) ,
 		apps: Arc::clone( &apps ) ,
@@ -999,6 +1011,11 @@ fn serve( alone: Option<u16> , closed: Option<String> ) -> Result<()> {
 		Arc::clone( &moving ) ,
 	);
 	manage.register( &mut registry );
+	let told = Told {
+		people: Arc::clone( &people ) ,
+		docs: Arc::clone( &sorter ) ,
+		manage: Arc::clone( &manage ) ,
+	};
 	let api_keys = ApiKeys::new( Arc::clone( &people ) , Arc::clone( &apps ) , settings.api_keys );
 	api_keys.register( &mut registry );
 	registry.add_describe( limits );
@@ -1227,11 +1244,19 @@ fn serve( alone: Option<u16> , closed: Option<String> ) -> Result<()> {
 		));
 		// From here on a new version can go live, because lambdas can use the host.
 		let mut looking = None;
+		let mut telling = None;
 		if alone.is_none() {
 			update.start()?;
 			sorter.sort_for_owner()?;
 			// Two hosts at once would both tell the same.
 			let door = Arc::clone( &door );
+			telling = Some( {
+				let ( here , there ) = ( Arc::clone( &door ) , Arc::clone( &door ) );
+				(
+					notices.start( move || !here.is_closed() )? ,
+					told.start( move || !there.is_closed() )? ,
+				)
+			});
 			let look = move || {
 				if door.is_closed() { Ok( None ) } else { manage.entries().map( Some ) }
 			};
@@ -1255,7 +1280,7 @@ fn serve( alone: Option<u16> , closed: Option<String> ) -> Result<()> {
 		// Lambdas can use the host until the last call has ended. Jobs have longer for that than
 		// the calls that someone waits for.
 		tokio::task::spawn_blocking( move || jobs.wait() ).await?;
-		drop( looking );
+		drop( ( looking , telling ) );
 		engine.stop();
 		sandboxes.stop();
 		update.end();

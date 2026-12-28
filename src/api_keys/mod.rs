@@ -24,6 +24,7 @@ use crate::encryption::{ SecretHash , Uuid };
 use crate::json::Json;
 use crate::keys::{ Credential , Ending , HOST_SCOPE };
 use crate::names;
+use crate::notices::{ Notice , Thing };
 use crate::people::{ Member , People };
 use crate::pick::Reaches;
 use crate::pieces::{ PieceKind , Pieces , full_name };
@@ -148,6 +149,25 @@ pub( crate ) fn forget_account( tx: &WriteTx , account: Uuid ) -> Result<()> {
 		}
 	}
 	Ok( () )
+}
+
+/// What people should know of their keys that end soon.
+pub( crate ) fn ends_to_tell( people: &People , now: Timestamp ) -> Result<Vec<Thing>> {
+	let mut found = Vec::new();
+	for ( place , record ) in people.database().view( |tx| tx.all::<Record>( API_KEYS ) )? {
+		// A connector goes on for as long as somebody uses it.
+		let ends = record.ends.filter( |ends| *ends > now && ends.duration_since( now ) < SOON );
+		let ( Some( ends ) , None ) = ( ends , &record.connector ) else { continue };
+		// A service account hears nothing, but whoever made its key does.
+		let person = if record.kind == KeyKind::Service { record.made_by } else { record.person };
+		let names = [ ( "name" , record.name.as_str() ) ];
+		found.push( Thing {
+			person ,
+			about: format!( "key {} {ends}" , Uuid::from_slice( &place )? ) ,
+			notice: Notice::of_host( "told.key_ends" , &names , "/_host/keys" , now ) ,
+		});
+	}
+	Ok( found )
 }
 
 /// Every key, for `names_for`.

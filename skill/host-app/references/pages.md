@@ -235,6 +235,31 @@ const { items: [ last ] } = await host.jobs( { doc: { collection: "videos" , id 
 - **After a reload**, find the job again with `host.jobs`. Its `state` is `waiting`, `running`, `finished`, `failed` or `cancelled`.
 - **A private job cannot go on after a restart of the host.** It fails with `keys_lost`, and its message says to start it again. Show the message and a button.
 
+## Notifications
+
+```js
+await host.notify( { to: account , title: "Card due" , text: `${title} is due today` , plain: "A card is due today" , link: `/card/${id}` , doc: { collection: "cards" , id } , tag: `card:${id}` } );
+```
+
+It goes into the list under the bell, and to the devices and services that the person turned on. Whoever has the app open and in front gets it only in the list.
+
+| Field | What it is |
+| --- | --- |
+| `to` | `"me"`, an account, `{ group }`, or a list of these. Without it, it is for whoever uses the page |
+| `title`, `text` | One of them at least. The name of the app goes in front of the title |
+| `plain` | The text for when the person has not allowed that apps name what is in their docs |
+| `link` | The view of this app that a tap opens |
+| `urgency` | `low`, `normal` or `high`. Only `high` gets through quiet hours, so it is for what cannot wait |
+| `doc` | Only who can read this doc is told |
+| `until` | A time after which nobody needs it, as `2027-01-31T09:00:00Z` |
+| `tag` | A newer one with the same tag takes the place of the older one |
+
+- **The host reads every notification**, also for docs that are end-to-end encrypted. So if `title` or `text` has something of a doc, give `plain` as well, and keep the title general.
+- **Whoever cannot open the app or read the doc gets nothing**, and the answer does not say so.
+- **60 an hour** from one app to one person go out, and the rest are only in the list. Say several things in one, or use a `tag`.
+- **A lambda** sends one with the verb `notices.send`, for example at the end of a long job.
+- **It cannot be taken back**, and undo leaves it as it is.
+
 ## Claude
 
 Whoever uses an app can connect Claude to it with *Connect Claude* in the menu of the bar. Claude then has tools to read, find, make, change and delete docs, and one for each lambda. Nothing has to be built for that, but Claude sees only the docs and not the page. So write down what the page takes for granted, in a `guide.md` beside `config.yaml`, and add `guide: guide.md` there:

@@ -15,7 +15,7 @@ use crate::encryption::{ SecretHash , Uuid , csrf_token };
 use crate::json::Json;
 use crate::keys::{ Credential , HOST_SCOPE };
 use crate::owner;
-use crate::store::{ APP_KEYS , PEOPLE , REMOVED_DEVICES , SESSIONS , Tx , WriteTx };
+use crate::store::{ APP_KEYS , PEOPLE , PUSH_DEVICES , REMOVED_DEVICES , SESSIONS , Tx , WriteTx };
 use crate::wire::{ Call , Cookie , Failure , Input , SignedIn , Site };
 
 /// One browser that is signed in. It has no end of its own.
@@ -545,6 +545,28 @@ pub( super ) fn devices_of( tx: &Tx , person: Uuid ) -> Result<Vec<( Uuid , Sess
 	Ok( found )
 }
 
+/// What notifications have to know of a browser.
+#[ derive( Clone , Debug ) ]
+pub( crate ) struct Browser {
+	pub name: Option<String> ,
+	/// The session at the host's own address that one at an app's came from.
+	pub parent: Option<Uuid> ,
+	/// Whether others use it too.
+	pub is_shared: bool ,
+}
+
+impl People {
+	/// The browser of a session, unless that has ended.
+	pub( crate ) fn browser_of( &self , tx: &Tx , session: Uuid ) -> Result<Option<Browser>> {
+		let found: Option<Session> = tx.get( SESSIONS , session.as_bytes() )?;
+		Ok( found.map( |session| Browser {
+			is_shared: session.is_shared() ,
+			name: session.device.map( |device| device.name().to_owned() ) ,
+			parent: session.parent ,
+		}))
+	}
+}
+
 /// The apps' own addresses where browsers are signed in, by the session they came from.
 fn sites_by_parent( tx: &Tx ) -> Result<BTreeMap<Uuid , Vec<String>>> {
 	let mut found: BTreeMap<Uuid , Vec<String>> = BTreeMap::new();
@@ -599,6 +621,7 @@ pub( super ) fn end_session( tx: &WriteTx , id: Uuid , way: Way ) -> Result<()> 
 		}
 		tx.delete( SESSIONS , id.as_bytes() )?;
 		tx.delete( APP_KEYS , id.as_bytes() )?;
+		tx.delete( PUSH_DEVICES , id.as_bytes() )?;
 		end_links_of( tx , id )?;
 		for ( place , session ) in &all {
 			if session.parent == Some( id ) {

@@ -15,6 +15,7 @@ mod line;
 mod manage;
 mod mcp;
 mod members;
+mod notices;
 mod packing;
 mod page_files;
 mod pages;
@@ -71,6 +72,8 @@ use crate::locks::LockVerbs;
 use crate::logs::Logs;
 use crate::manage::Manage;
 use crate::mcp::Mcp;
+use crate::notices::tests::Postman;
+use crate::notices::{ self as notice_parts , Notices , Told };
 use crate::outside::Outside;
 use crate::outside::tests::Web;
 use crate::people::{ self , People };
@@ -256,6 +259,10 @@ struct Host {
 	door: Arc<Door> ,
 	backups: Arc<Backups> ,
 	moving: Arc<Moving> ,
+	/// They do something only when a test says so.
+	notices: Arc<Notices> ,
+	told: Told ,
+	postman: Postman ,
 	#[ cfg( feature = "portal" ) ]
 	portal: Arc<crate::portal::Portal> ,
 	folder: Arc<TempDir> ,
@@ -467,8 +474,20 @@ impl Host {
 		.unwrap();
 		jobs.register( &mut registry );
 		let ends = jobs.stopping();
-		Live::new( Arc::clone( &docs ) , Arc::clone( &people ) , settings.messages , ends )
-			.register( &mut registry );
+		let live = Live::new( Arc::clone( &docs ) , Arc::clone( &people ) , settings.messages , ends );
+		live.register( &mut registry );
+		let postman = Postman::default();
+		let notices = Notices::new( notice_parts::Parts {
+			people: Arc::clone( &people ) ,
+			apps: Arc::clone( &apps ) ,
+			docs: Arc::clone( &docs ) ,
+			live ,
+			settings: settings.notifications.clone() ,
+			texts: own_texts().unwrap() ,
+			carry: Box::new( postman.clone() ) ,
+		});
+		notices.register( &mut registry );
+		let told_docs = Arc::clone( &docs );
 		logs.register( Arc::clone( &people ) , &mut registry );
 		LockVerbs { people: Arc::clone( &people ) , last: settings.locks_last }
 			.register( &mut registry );
@@ -506,22 +525,23 @@ impl Host {
 			settings.restore_test.clone() ,
 		)
 		.unwrap();
-		{
+		let told = {
 			let ( engine , jobs ) = ( Arc::clone( &engine ) , Arc::clone( &jobs ) );
 			let moving = Arc::clone( &moving );
 			let post = Box::new( Phone::default() );
 			let texts = own_texts().unwrap();
 			let alerts = Alerts::new( settings.alerts.clone() , Arc::clone( &people ) , texts , post );
-			Manage::new(
+			let manage = Manage::new(
 				engine ,
 				jobs ,
 				Arc::clone( &keeping ) ,
 				Arc::clone( &backups ) ,
 				alerts ,
 				moving ,
-			)
-			.register( &mut registry );
-		}
+			);
+			manage.register( &mut registry );
+			Told { people: Arc::clone( &people ) , docs: told_docs , manage }
+		};
 		#[ cfg( feature = "portal" ) ]
 		let portal = crate::portal::Portal::new( Arc::clone( &people ) );
 		#[ cfg( feature = "portal" ) ]
@@ -594,6 +614,9 @@ impl Host {
 			door ,
 			backups ,
 			moving ,
+			notices ,
+			told ,
+			postman ,
 			#[ cfg( feature = "portal" ) ]
 			portal ,
 			folder ,

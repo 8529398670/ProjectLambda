@@ -1,11 +1,12 @@
 //! Who sees a doc besides its owner: where a new one goes, moving one to another list, giving it
 //! away, and what the shell needs to do that with lists that people sign.
 
-use std::collections::HashMap;
+use std::collections::{ BTreeSet , HashMap };
 
 use anyhow::{ Context as _ , Result };
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use jiff::Timestamp;
 
 use super::read::size_of;
 use super::reader::Reader;
@@ -23,6 +24,7 @@ use crate::keeping::trusted_now;
 use crate::links;
 use crate::lists::text::Can;
 use crate::lists::{ self , Sight , Under };
+use crate::notices::{ self , Notice , Thing };
 use crate::people::{ Instance , Rank as Role };
 use crate::store::{ DOC_META , Tx };
 use crate::wire::{ Access , Call , Failure , Input , Reach };
@@ -383,20 +385,33 @@ impl Docs {
 		let known = self.known_in( instance.id )?;
 		let ( group , size , list ) = ( change.group() , change.size() , change.id() );
 		let share = shares::read_what( reach , &instance , input , list )?;
-		let done = instance.database.update( |tx| {
+		let ( done , new ) = instance.database.update( |tx| {
 			if change.needs_room( tx )? {
 				let room = self.settings.space.left_in( Stage::OnlyDocs )?;
 				room.checked_sub( size ).ok_or_else( Failure::out_of_space )?;
 				self.people.take_storage( tx , reach.account , size )?;
 			}
 			let before = share.map( |what| shares::members_before( tx , what ) ).transpose()?;
+			let had = before.clone().unwrap_or_default();
 			let done = change.save( tx , &from , &known , trusted_now() )?;
 			if let ( Some( what ) , Some( before ) ) = ( share , before ) {
 				let origin = Origin::of( call , reach );
 				shares::record( tx , origin , what , &before , list , call.action_id )?;
 			}
-			Ok( done )
+			let new = share.map_or_else(
+				|| Ok( BTreeSet::new() ) ,
+				|_| {
+					let mut new = lists::accounts_in( tx , list )?;
+					let old = lists::people_on( tx , &had )?;
+					new.retain( |account| *account != reach.account && !old.contains( account ) );
+					anyhow::Ok( new )
+				} ,
+			)?;
+			Ok( ( done , new ) )
 		})?;
+		if let Some( what ) = share {
+			notices::tell_shared( &self.people , reach.account , &new , what )?;
+		}
 		if let Some( ( id , members ) ) = group {
 			self.people.came_to( id , &members )?;
 			// An app can be for a group only.
@@ -406,6 +421,31 @@ impl Docs {
 			self.people.close_escrow( &instance )?;
 		}
 		Ok( done )
+	}
+
+	/// Who should open the host, because a list that they manage waits for their browser.
+	pub( crate ) fn lists_to_tell( &self , now: Timestamp ) -> Result<Vec<Thing>> {
+		let mut found = Vec::new();
+		for instance in self.people.instances() {
+			let known = self.known_in( instance.id )?;
+			for account in known.keys() {
+				let waits =
+					instance.database.view( |tx| lists::waits_for( tx , *account , &known ) )?;
+				let person =
+					self.people.database().view( |tx| self.people.who_hears( tx , *account ) )?;
+				if let ( true , Some( person ) ) = ( waits , person ) {
+					let notice = Notice::of_host(
+						"told.list_waits" ,
+						&[ ( "instance" , &instance.name() ) ] ,
+						"/" ,
+						now ,
+					);
+					let notice = Notice { account: Some( *account ) , ..notice };
+					found.push( Thing { person , about: format!( "lists {account}" ) , notice } );
+				}
+			}
+		}
+		Ok( found )
 	}
 
 	/// Says what this browser can do for the lists that its account manages.

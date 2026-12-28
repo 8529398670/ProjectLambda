@@ -30,7 +30,7 @@ const policyOf = ( map ) => [
 ].join( "; " );
 
 const isOwn = ( path ) => path.startsWith( "/_host/shell/" ) || path.startsWith( "/_host/lib/" );
-const isPage = ( path ) => PAGES.includes( path ) || path !== "/_host" && !path.startsWith( "/_host/" );
+const isPage = ( path ) => PAGES.includes( path ) || path.startsWith( "/_host/notices/" ) || path !== "/_host" && !path.startsWith( "/_host/" );
 
 // ask gets something of this version from the host, or fails.
 async function ask( address ) {
@@ -95,6 +95,30 @@ function around( { searchParams } ) {
 	}});
 }
 
+// tell shows a notification. An iPhone does that by itself, and this is the same for the others.
+async function tell( data ) {
+	const { notification , app_badge } = data.json();
+	const { title , body , navigate , tag } = notification;
+	// A browser that counts those with nothing to show stops bringing any.
+	await registration.showNotification( title , { body , tag , renotify: tag !== "" , data: { navigate } } );
+	await navigator.setAppBadge?.( Number( app_badge ) );
+}
+
+// lead opens what a notification is about, in a window of the shell if there is one.
+async function lead( { navigate } ) {
+	const address = new URL( navigate );
+	if ( address.origin !== location.origin ) return;
+	const [ there ] = ( await clients.matchAll( { type: "window" } ) ).filter( ( { frameType } ) => frameType === "top-level" );
+	if ( !there ) return clients.openWindow( address.href );
+	there.postMessage( { visit: address.pathname } );
+	await there.focus();
+}
+
+addEventListener( "push" , ( event ) => event.waitUntil( tell( event.data ) ) );
+addEventListener( "notificationclick" , ( event ) => {
+	event.notification.close();
+	event.waitUntil( lead( event.notification.data ) );
+});
 addEventListener( "install" , ( event ) => event.waitUntil( save() ) );
 addEventListener( "activate" , ( event ) => event.waitUntil( begin() ) );
 addEventListener( "fetch" , ( event ) => {

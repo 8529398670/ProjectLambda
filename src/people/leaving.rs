@@ -19,6 +19,7 @@ use super::{ Account , People , Person , looks , read_person };
 use crate::api_keys;
 use crate::encryption::Uuid;
 use crate::json::Json;
+use crate::notices::{ self , Notice , Thing };
 use crate::owner;
 use crate::store::{ ACCOUNTS , APP_RIGHTS , GONE_ACCOUNTS , LAST_OPENED , PEOPLE , Tx , WriteTx };
 use crate::wire::{ Call , Failure , Input , Reach };
@@ -233,6 +234,7 @@ impl People {
 				end_all_of( tx , person , Way::Removed )?;
 				end_links_for( tx , person )?;
 				forget_all_ways( tx , person )?;
+				notices::forget_person( tx , person )?;
 			}
 			Ok( ( gone , is_last ) )
 		})?;
@@ -249,6 +251,7 @@ impl People {
 		tx.delete( ACCOUNTS , id.as_bytes() )?;
 		tx.delete_all( LAST_OPENED , id.as_bytes() )?;
 		api_keys::forget_account( tx , id )?;
+		notices::forget_account( tx , account.person , id )?;
 		for ( place , mut rights ) in tx.all::<super::app_rights::Rights>( APP_RIGHTS )? {
 			if rights.forget( id ) {
 				tx.put( APP_RIGHTS , &place , &rights )?;
@@ -319,6 +322,30 @@ impl People {
 			let helped = person.helped.iter().filter( |help| help.is_after( read ) );
 			let helped = helped.map( Help::to_json ).collect();
 			Ok( ( Json::List( helped ) , Json::List( ending ) ) )
+		})
+	}
+
+	/// What people should know of their own end dates.
+	pub( crate ) fn ends_to_tell( &self , now: Timestamp ) -> Result<Vec<Thing>> {
+		self.database.view( |tx| {
+			let mut found = Vec::new();
+			for ( place , account ) in tx.all::<Account>( ACCOUNTS )? {
+				let Some( instance ) = self.instance( account.instance ) else { continue };
+				let person = read_person( tx , account.person )?;
+				let Some( day ) = account.ends_soon( &person.time_zone , now ) else { continue };
+				if person.service || account.is_over( &person.time_zone , now ) {
+					continue;
+				}
+				let ( id , day ) = ( Uuid::from_slice( &place )? , day.to_string() );
+				let instance = instance.name();
+				let names = [ ( "instance" , instance.as_str() ) , ( "day" , day.as_str() ) ];
+				found.push( Thing {
+					person: account.person ,
+					about: format!( "ends {id} {day}" ) ,
+					notice: Notice::of_host( "told.ends" , &names , "/_host/account" , now ) ,
+				});
+			}
+			Ok( found )
 		})
 	}
 

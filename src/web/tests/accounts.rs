@@ -325,6 +325,10 @@ fn every_verb_with_the_ids_of_someone_else() {
 		( "live.leave" , json!( { "stream": doc , "place": doc } ) ) ,
 		( "channels.send" , after( "stream" , json!( doc ) ) ) ,
 		( "groups.list" , json!( {} ) ) ,
+		(
+			"notices.send" ,
+			json!( { "to": doc , "title": "Hi" , "doc": { "collection": "cards" , "id": "mine" } } ) ,
+		) ,
 		( "groups.rename" , json!( { "id": doc , "name": "Mine" } ) ) ,
 		( "groups.delete" , json!( { "id": doc } ) ) ,
 		( "docs.changes" , after( "after" , json!( "" ) ) ) ,

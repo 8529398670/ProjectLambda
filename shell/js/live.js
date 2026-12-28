@@ -144,6 +144,7 @@ const Live = {
 			here: () => this.whoIsHere( page , event ),
 			left: () => this.left( page , event ),
 			missed: () => Frame.tell( { event: "missed" } ),
+			notices: () => Bell.ask(),
 		}[ event.kind ];
 		if ( event.kind === "open" ) this.id = this.last = event.id;
 		this.running = this.running.then( () => page === this.page && work?.() ).catch( ( error ) => console.error( error ) );

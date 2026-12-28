@@ -22,8 +22,8 @@ use crate::docs;
 use crate::encryption::{ HostKeys , Key };
 use crate::people;
 use crate::store::{
-	APP_KEYS , Bucket , Database , HOST_FILE , LINKS , MARKER , REMOVED_DEVICES , SESSIONS , instance_dir ,
-	smaller ,
+	APP_KEYS , Bucket , Database , HOST_FILE , LINKS , MARKER , NOTICES_WAITING , PUSH_DEVICES ,
+	REMOVED_DEVICES , SESSIONS , instance_dir , smaller ,
 };
 
 /// Where the new key waits, beside the old one.
@@ -132,7 +132,9 @@ fn write_all(
 		if bucket == crate::store::PORTAL {
 			return false;
 		}
-		![ SESSIONS , REMOVED_DEVICES , LINKS , APP_KEYS ].contains( &bucket )
+		// Browsers show only what is signed with the key that they were given.
+		![ SESSIONS , REMOVED_DEVICES , LINKS , APP_KEYS , PUSH_DEVICES , NOTICES_WAITING ]
+			.contains( &bucket )
 	};
 	from.view( |own| {
 		own.write_anew( &to , stays , |tx| {

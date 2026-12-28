@@ -57,6 +57,7 @@ Everything is one POST to `address` with `key`, `request_id` and `action_id` fro
 | `locks.take` | `collection`, `name`, `wait` in seconds | `number`, which goes as `lock` into a doc change |
 | `locks.renew`, `locks.release` | `collection`, `name`, `number` | |
 | `logs.write` | `level`, `message`, `fields` | |
+| `notices.send` | `to`, `title`, `text`, `link`, `urgency`, `doc`, `until`, `tag`, as in [pages](pages.md#notifications). There is no `plain` here | `senders` |
 
 **A change that clashes**: read the docs, send the changes with the `base_revision` that each had, and start over on the code `changed`, up to three times.
 

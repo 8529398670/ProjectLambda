@@ -286,7 +286,7 @@ test( "the menu of the bar works with the keys alone" , async ( { owner } ) => {
 	await menu.focus();
 	await owner.keyboard.press( "ArrowDown" );
 	await expect( menu ).toHaveAttribute( "aria-expanded" , "true" );
-	await expect( owner.getByRole( "menuitem" , { name: "Settings" } ) ).toBeFocused();
+	await expect( owner.getByRole( "menuitem" , { name: "Notifications" } ) ).toBeFocused();
 	await owner.keyboard.press( "End" );
 	await expect( owner.getByRole( "menuitem" , { name: "My account" } ) ).toBeFocused();
 	await owner.keyboard.press( "l" );

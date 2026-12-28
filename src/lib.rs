@@ -34,6 +34,7 @@ pub mod logs;
 pub mod manage;
 pub mod mcp;
 pub mod names;
+pub mod notices;
 pub mod outside;
 pub mod owner;
 pub mod packed;

@@ -28,8 +28,9 @@ use crate::people::{ self , People , end_invites };
 use crate::runner::ProcessRunner;
 use crate::store::{
 	ACCOUNT_KEYS , ACCOUNT_PUBLIC , ACCOUNTS , APP_KEYS , Bucket , Database , GONE_ACCOUNTS , HOST_FILE ,
-	IMAGES , KNOWN_PEOPLE , LINKS , PASSKEYS , PASSWORDS , PEOPLE , PERSON_HOLDERS , PERSON_KEYS ,
-	PERSON_LISTS , PERSON_PUBLIC , PERSON_RECOVERY , SECONDS , SESSIONS , VOUCHERS ,
+	IMAGES , KNOWN_PEOPLE , LINKS , NOTICES_WAITING , PASSKEYS , PASSWORDS , PEOPLE , PERSON_HOLDERS ,
+	PERSON_KEYS , PERSON_LISTS , PERSON_PUBLIC , PERSON_RECOVERY , PUSH_DEVICES , SECONDS , SESSIONS ,
+	VOUCHERS ,
 };
 use crate::wire::Limits;
 
@@ -192,7 +193,7 @@ pub fn apply( folder: &Path , keys: &HostKeys , access: &Access , at: Timestamp 
 		take_records( &host , records )?;
 	}
 	host.update( |tx| {
-		for bucket in [ SESSIONS , APP_KEYS ] {
+		for bucket in [ SESSIONS , APP_KEYS , PUSH_DEVICES , NOTICES_WAITING ] {
 			for place in tx.places( bucket , &[] , None , usize::MAX )? {
 				if !access.signed_in.contains( &place ) {
 					tx.delete( bucket , &place )?;

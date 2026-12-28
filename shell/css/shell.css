@@ -79,8 +79,29 @@ body {
 }
 
 /* Whoever has only a link has no account, and nothing here leads to one. */
-.is-visit #bar > :is(#bar-home, #bar-undo, #bar-redo, host-menu) {
+.is-visit #bar > :is(#bar-home, #bar-bell, #bar-undo, #bar-redo, host-menu) {
 	display: none;
+}
+
+/* On a phone the bell takes room from the name of the app only when it has something. The menu has
+   it always. */
+@media (max-width: 575px) {
+	#bar-bell.is-quiet {
+		display: none;
+	}
+}
+
+/* The smallest phones have room for seven buttons, not for eight. */
+@media (max-width: 359px) {
+	#bar:has( #bar-bell:not( .is-quiet ) ) #bar-forward {
+		display: none;
+	}
+}
+
+.shell-times {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0 1rem;
 }
 
 .shell-bar-words {

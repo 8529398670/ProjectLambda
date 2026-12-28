@@ -5,8 +5,9 @@ const Notices = {
 	closed: new Set(),
 	lines: new Map(),
 
-	put( name , text , label , work ) {
-		if ( !text || this.closed.has( name ) ) this.lines.delete( name ); else this.lines.set( name , { text , label , work } );
+	// put shows a line with a button. With `close` it has a second one, to put it off for good.
+	put( name , text , label , work , close ) {
+		if ( !text || this.closed.has( name ) ) this.lines.delete( name ); else this.lines.set( name , { text , label , work , close } );
 		this.draw();
 	},
 
@@ -17,7 +18,10 @@ const Notices = {
 		if ( box.dataset.now === now ) return;
 		box.dataset.now = now;
 		box.hidden = this.lines.size === 0;
-		box.replaceChildren( ...[ ...this.lines.values() ].map( ( { text , label , work } ) => Build.make( "div" , "shell-notice" , Build.make( "p" , "mb-0" , text ) , Build.button( Text.get( label ) , work , "btn-outline-secondary btn-sm" ) ) ) );
+		box.replaceChildren( ...[ ...this.lines.values() ].map( ( { text , label , work , close } ) => {
+			const buttons = [ [ label , work ] , ...close ? [ [ "ask.not_now" , close ] ] : [] ].map( ( [ label , work ] ) => Build.button( Text.get( label ) , work , "btn-outline-secondary btn-sm" ) );
+			return Build.make( "div" , "shell-notice" , Build.make( "p" , "mb-0" , text ) , ...buttons );
+		}));
 	},
 
 	close( name ) {

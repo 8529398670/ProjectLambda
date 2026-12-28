@@ -658,6 +658,7 @@ pub( crate ) const FOR_KEYS: &[ &str ] = &[
 	"lambdas.result" ,
 	"lambdas.start" ,
 	"lambdas.status" ,
+	"notices.send" ,
 	"people.find" ,
 	"people.me" ,
 	// Only for a key that was made for it, and that can do nothing else.
@@ -725,6 +726,7 @@ const FEATURES: &[ &str ] = &[
 	"live" ,
 	"locks" ,
 	"nested-calls" ,
+	"notifications" ,
 	"pieces" ,
 	"query" ,
 	"retry-keys" ,

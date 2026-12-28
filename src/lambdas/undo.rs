@@ -21,6 +21,13 @@ const MOST_KEPT: usize = 64_000;
 #[ derive( Clone , Debug , Default ) ]
 pub struct Outside( Arc<AtomicBool> );
 
+impl Outside {
+	/// Says that something was done that the host cannot take back.
+	pub( crate ) fn mark( &self ) {
+		self.0.store( true , Ordering::Relaxed );
+	}
+}
+
 /// It says nothing about what a call reaches.
 impl PartialEq for Outside {
 	fn eq( &self , _: &Self ) -> bool {
@@ -69,7 +76,7 @@ impl Lambdas {
 		let has_undo =
 			self.apps.pieces().by_id( reach.piece ).is_some_and( |piece| piece.undo.is_some() );
 		if has_undo && !reach.is_keyed {
-			run.outside.0.store( true , Ordering::Relaxed );
+			run.outside.mark();
 		} else {
 			self.mark_outside( call , reach )?;
 		}

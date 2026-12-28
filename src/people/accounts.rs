@@ -14,7 +14,7 @@ use crate::encryption::{ Uuid , page_file_secret , read_page_file_secret };
 use crate::json::Json;
 use crate::keys::CallKey;
 use crate::owner::{ self , AccountKeys , Whose , read_id };
-use crate::store::{ ACCOUNT_PUBLIC , ACCOUNTS , GONE_ACCOUNTS , PEOPLE , SESSIONS };
+use crate::store::{ ACCOUNT_PUBLIC , ACCOUNTS , GONE_ACCOUNTS , PEOPLE , SESSIONS , Tx };
 use crate::wire::{ Call , Failure , Input , Reach , Site };
 
 /// Somebody else in an instance.
@@ -221,6 +221,17 @@ impl People {
 			let Account { name , role , instance , .. } = account;
 			Ok( Member { id , instance , name , role , time_zone , is_over } )
 		})
+	}
+
+	/// The person who hears what an account is told. There is none for one that is gone, one whose
+	/// end date has come, and a service account.
+	pub( crate ) fn who_hears( &self , tx: &Tx , account: Uuid ) -> Result<Option<Uuid>> {
+		let Some( account ) = tx.get::<Account>( ACCOUNTS , account.as_bytes() )? else {
+			return Ok( None );
+		};
+		let person = read_person( tx , account.person )?;
+		let is_over = account.is_over( &person.time_zone , ( self.now )() );
+		Ok( ( !is_over && !person.service ).then_some( account.person ) )
 	}
 
 	/// Gives the public halves of an account's newest key. There are none if its owner

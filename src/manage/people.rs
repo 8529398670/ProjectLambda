@@ -12,7 +12,8 @@ use crate::docs::{ Docs , Goes , LeftIn };
 use crate::encryption::Uuid;
 use crate::json::Json;
 use crate::lists;
-use crate::people::{ Instance , Rank };
+use crate::notices::{ Notice , Thing };
+use crate::people::{ Instance , Other , Rank };
 use crate::wire::{ Call , Failure , Input };
 
 /// From how full it is somebody's storage is worth a line, in percent.
@@ -169,40 +170,16 @@ impl Manage {
 		let mut items = Vec::new();
 		for ( id , rank ) in managed.iter().copied() {
 			let Some( instance ) = self.people().instance( id ) else { continue };
-			let mut add = |kind: &str , name: String , about: Json , account: Option<Uuid>| {
-				items.push( Json::object( [
-					( "kind" , kind.into() ) ,
-					( "name" , name.into() ) ,
-					( "reason" , about ) ,
-					( "account" , account.into() ) ,
+			let shown = self.items_in( &instance , rank )?.into_iter().map( |item| {
+				Json::object( [
+					( "kind" , item.kind.into() ) ,
+					( "name" , item.name.into() ) ,
+					( "reason" , item.about ) ,
+					( "account" , item.account.into() ) ,
 					( "instance" , instance.to_json() ) ,
-				]));
-			};
-			for ( account , name , day , is_over ) in self.people().ending_in( id )? {
-				let kind = if is_over { "place_ended" } else { "place_ends" };
-				add( kind , name , day.into() , Some( account ) );
-			}
-			for ( account , name , _ ) in self.people().gone_from( id )? {
-				let left = match Docs::left_by( &instance , account )? {
-					Some( left ) => left ,
-					// The host stopped before it could count.
-					None => self.engine.host().docs.count_left( &instance , account )? ,
-				};
-				if docs_of( &left ) > 0 {
-					add( "left_behind" , name , docs_of( &left ).into() , Some( account ) );
-				}
-			}
-			for name in self.people().invites_over( id , Timestamp::now() )? {
-				add( "invite_over" , name , Json::Null , None );
-			}
-			if rank >= Rank::InstanceAdmin {
-				for ( account , name ) in self.people().accounts_of_instance( id )? {
-					let full = self.people().fullness( &instance , account )?;
-					if full >= NEARLY_FULL {
-						add( "storage_nearly_full" , name , full.into() , Some( account ) );
-					}
-				}
-			}
+				])
+			});
+			items.extend( shown );
 		}
 		Ok( Json::object( [
 			( "items" , Json::List( items ) ) ,
@@ -211,6 +188,60 @@ impl Manage {
 			( "helped" , helped ) ,
 			( "ending" , ending ) ,
 		]))
+	}
+
+	/// What needs whoever manages the people of an instance.
+	fn items_in( &self , instance: &Instance , rank: Rank ) -> Result<Vec<Item>> {
+		let id = instance.id;
+		let mut items = Vec::new();
+		let mut add = |kind , name: String , about: Json , account| {
+			items.push( Item { kind , name , about , account } );
+		};
+		for ( account , name , day , is_over ) in self.people().ending_in( id )? {
+			let kind = if is_over { "place_ended" } else { "place_ends" };
+			add( kind , name , day.into() , Some( account ) );
+		}
+		for ( account , name , _ ) in self.people().gone_from( id )? {
+			let left = match Docs::left_by( instance , account )? {
+				Some( left ) => left ,
+				// The host stopped before it could count.
+				None => self.engine.host().docs.count_left( instance , account )? ,
+			};
+			if docs_of( &left ) > 0 {
+				add( "left_behind" , name , docs_of( &left ).into() , Some( account ) );
+			}
+		}
+		for name in self.people().invites_over( id , Timestamp::now() )? {
+			add( "invite_over" , name , Json::Null , None );
+		}
+		if rank >= Rank::InstanceAdmin {
+			for ( account , name ) in self.people().accounts_of_instance( id )? {
+				let full = self.people().fullness( instance , account )?;
+				if full >= NEARLY_FULL {
+					add( "storage_nearly_full" , name , full.into() , Some( account ) );
+				}
+			}
+		}
+		Ok( items )
+	}
+
+	/// What the admins of each instance should know, and whose own storage is nearly full.
+	pub( crate ) fn to_tell( &self , now: Timestamp ) -> Result<Vec<Thing>> {
+		let mut found = Vec::new();
+		for instance in self.people().instances() {
+			let items = self.items_in( &instance , Rank::InstanceAdmin )?;
+			for one in self.people().others_in( instance.id , false )? {
+				let database = self.people().database();
+				let Some( person ) = database.view( |tx| self.people().who_hears( tx , one.id ) )?
+				else {
+					continue;
+				};
+				let told = items.iter().filter_map( |item| item.told_to( &one , &instance , now ) );
+				// The owner can have several accounts here, and is told once.
+				found.extend( told.map( |( about , notice )| Thing { person , about , notice } ) );
+			}
+		}
+		Ok( found )
 	}
 
 	pub( super ) fn managed_instance(
@@ -222,6 +253,45 @@ impl Manage {
 		let id = id_in( input , "instance" )?;
 		self.people().check_rank( call , id , least )?;
 		Ok( self.instance( input )? )
+	}
+}
+
+/// Something that needs an admin.
+struct Item {
+	kind: &'static str ,
+	name: String ,
+	/// More about it: a day, or a number.
+	about: Json ,
+	/// Whom it is about.
+	account: Option<Uuid> ,
+}
+
+impl Item {
+	/// What somebody in the instance is told of it, if it is for them.
+	fn told_to(
+		&self ,
+		one: &Other ,
+		instance: &Instance ,
+		now: Timestamp ,
+	) -> Option<( String , Notice )> {
+		let is_own = self.account == Some( one.id );
+		let ( kind , least , link ) = match self.kind {
+			"storage_nearly_full" if is_own => {
+				( "own_storage_full" , Rank::Viewer , "/_host/account" )
+			}
+			"storage_nearly_full" => ( self.kind , Rank::InstanceAdmin , "/_host/attention" ) ,
+			// Their own end date comes with the words for them.
+			_ if is_own => return None ,
+			_ => ( self.kind , Rank::Admin , "/_host/attention" ) ,
+		};
+		if one.role < least {
+			return None;
+		}
+		let day = if let Json::Text( day ) = &self.about { day.as_str() } else { "" };
+		let account = self.account.map( |id| id.to_string() ).unwrap_or_default();
+		let names = [ ( "name" , self.name.as_str() ) , ( "instance" , &instance.name() ) , ( "day" , day ) ];
+		let about = format!( "{} {} {account} {} {day}" , self.kind , instance.id , self.name );
+		Some( ( about , Notice::of_host( &format!( "told.{kind}" ) , &names , link , now ) ) )
 	}
 }
 

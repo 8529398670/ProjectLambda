@@ -50,6 +50,7 @@ use jiff::civil::Date;
 use serde::{ Deserialize , Serialize };
 
 pub use accounts::Member;
+pub( crate ) use accounts::Other;
 pub use along::Along;
 pub( crate ) use along::{ accounts_in , along , current_accounts_in };
 pub( crate ) use holders::{ person_of , signers };
@@ -61,7 +62,7 @@ use passes::Passes;
 pub use secrets::Secrets;
 
 use crate::config::{ LinkLimits , PeopleLimits , SigningIn };
-use crate::encryption::{ BoxPublicKey , HostKeys , SignPublicKey , Uuid , good_csrf_token };
+use crate::encryption::{ BoxPublicKey , HostKeys , PushKey , SignPublicKey , Uuid , good_csrf_token };
 use crate::keys::{ CallKeys , Credential , PageKeys };
 use crate::links::Counts;
 use crate::log;
@@ -258,6 +259,11 @@ impl People {
 		let _ = self.after_setup.set( Box::new( work ) );
 	}
 
+	/// What the host signs with for push services.
+	pub( crate ) fn push_key( &self ) -> PushKey {
+		self.keys.push()
+	}
+
 	/// What the copies are sealed to that stay on this machine.
 	pub( crate ) fn local_copies( &self ) -> BoxPublicKey {
 		self.keys.local_copies().public()
@@ -375,6 +381,11 @@ impl Callers for People {
 }
 
 /// There is none if nobody has used a link from `host owner-link` yet.
+/// The person who owns the host, once there is one.
+pub( crate ) fn owner_in( tx: &Tx ) -> Result<Option<Uuid>> {
+	Ok( find_owner( tx )?.map( |( id , _ )| id ) )
+}
+
 fn find_owner( tx: &Tx ) -> Result<Option<( Uuid , Person )>> {
 	for ( place , person ) in tx.all::<Person>( PEOPLE )? {
 		if person.owner {

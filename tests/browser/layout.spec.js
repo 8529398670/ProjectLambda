@@ -164,6 +164,19 @@ for ( const [ name , { touch , ...viewport } ] of Object.entries( SIZES ) ) {
 			await check( "claude-app" );
 			await owner.evaluate( ( name ) => Manage.enter( () => [ name , Connectors.result( { key: `${name}.${name}` } , name , `https://${name}.example.com/_host/mcp/${name}` , false ) ] ) , LONG );
 			await check( "claude-result" );
+			await owner.evaluate( () => Bell.showNumber( 1234 ) ?? Notices.put( "bell" , Text.get( "bell.asks" ) , "bell.choose" , () => {} , () => {} ) );
+			await check( "bell" );
+			await owner.evaluate( ( name ) => {
+				Notices.close( "bell" );
+				Bell.showNumber( 0 );
+				const [ id , at ] = [ "x" , new Date().toISOString() ];
+				const list = Build.make( "div" , "shell-rows" , ...[ true , false ].map( ( is_read ) => Bell.row( { id , title: name , text: `${name} `.repeat( 20 ) , instance: name , at , is_read } ) ) );
+				const lowest = { x: "low" , pushover: "none" };
+				const now = { can_push: true , push_key: "" , devices: [ { id , name , app: name , is_this: false } ] , services: [ { kind: "pushover" , is_set: true } , { kind: "ipb" , is_set: false } ] , quiet: { from: "22:00" , to: "07:00" } , apps: [ { id , name , lowest } ] , host: lowest };
+				return Manage.enter( () => [ name , Build.card( "" , list ) , NoticeChoices.device( now ) , ...now.services.map( ( one ) => NoticeChoices.service( one ) ) , NoticeChoices.quiet( now ) , NoticeChoices.what( now ) ] );
+			} , LONG );
+			await body.locator( "details" ).evaluateAll( ( all ) => all.forEach( ( one ) => { one.open = true; } ) );
+			await check( "notices" );
 			await open( "/_host/jobs" );
 			await check( "jobs" );
 			await body.getByRole( "button" , { name: "Result" } ).first().click();

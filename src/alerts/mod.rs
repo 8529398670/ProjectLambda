@@ -21,7 +21,8 @@ use crate::config;
 use crate::encryption::Uuid;
 use crate::json::{ Json , Object };
 use crate::log;
-use crate::people::People;
+use crate::notices::{ self , Notice , Way };
+use crate::people::{ self , People };
 use crate::store::{ ALERTS , MESSAGES , Tx , WriteTx };
 
 /// How often it looks.
@@ -130,7 +131,14 @@ pub fn leave(
 		};
 		tx.put( MESSAGES , Uuid::random().as_bytes() , &one )?;
 	}
-	Ok( () )
+	// It is in the list of the owner too, and on their devices. What brings it already does not
+	// bring it twice.
+	let Some( owner ) = people::owner_in( tx )? else { return Ok( () ) };
+	let except: Vec<_> = settings.to.iter().map( |sender| sender.kind.as_str() ).collect();
+	let notice =
+		Notice::of_host( &format!( "alerts.{kind}" ) , &[ ( "name" , name ) ] , "/_host/attention" , now );
+	let notice = notice.urgent().tagged( format!( "{kind} {name}" ) );
+	notices::leave( tx , owner , &notice , Way { except: &except , ..Way::default() } ).map( drop )
 }
 
 impl Alerts {

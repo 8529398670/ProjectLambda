@@ -646,6 +646,49 @@ notices:
   key_heading: Is this really the owner?
   key_text: "The owner may have started over with a new key. It can also be somebody who changed the host. Ask the owner, not over this host, if the fingerprint of the key is {fingerprint}. If it is not, choose Not now."
 
+bell:
+  heading: Notifications
+  body: What your apps and this host tell you, on this device or another one, also while they are not open.
+  unread: "Notifications, {count} not read"
+  new: Not read
+  nothing: Nobody told you anything lately.
+  gone: This notification is not there any more.
+  older: Older ones
+  read_all: Mark all as read
+  choose: What reaches me
+  asks: An app has something to tell you. You can have that on this device too, while the app is not open.
+  this_device: This device
+  is_on: This device shows your notifications, also while the host is not open.
+  is_off: This device shows nothing while the host is not open.
+  turn_on: Turn on
+  turn_off: Turn off
+  shared: Others use this browser too, so it shows no notifications of yours.
+  off_here: This host sends nothing to devices.
+  on_iphone: On an iPhone or iPad, first put the host on the home screen. Open it from there, and turn notifications on here.
+  not_possible: This browser cannot show notifications.
+  blocked: Notifications are blocked. Allow them for this address in the settings of the browser, and try again.
+  service_on: "{name} brings your notifications."
+  service_key: Your key
+  pushover_help: Your user key, which Pushover shows at the top of its first page.
+  ipb_help: Your key in the iPB app.
+  quiet_heading: Quiet hours
+  quiet: Only what is urgent at these times
+  from: From
+  to: Until
+  quiet_help: Everything else is in the list when you look.
+  what_heading: What from whom
+  host: This host
+  only_list: Nothing is turned on yet, so everything is only in the list.
+  lowest_low: Everything
+  lowest_normal: Not what can wait
+  lowest_high: Only what is urgent
+  lowest_none: Nothing
+  not_looking: Nothing from an app while I am looking at it
+  tells_names: Apps may name what is in my docs
+  tells_names_help: The host reads every notification that it sends. Without this, an app says only that something happened, if only your devices can read the doc.
+  test: Send me a test
+  tested: It is on its way.
+
 instances:
   heading: Instances
   one: Instance
@@ -980,6 +1023,25 @@ alerts:
   start_over: The host lets the owner start over with a new recovery key. If that was not you, look at its machine.
   test: This is a test. Messages from your host arrive.
   update_failed: A new version of the host did not work, so the one before is back.
+
+# What the host itself tells people, on their devices and in the list under the bell.
+told:
+  added: A new way to sign in as you was made in a browser that came with somebody else's link. If that was not you, remove it in My account.
+  ends: "Your time in {instance} ends on {day}. An admin can change that."
+  group: "{name} added you to a group."
+  invite_over: "The invite {name} for {instance} is over, and somebody did not use it."
+  key_ends: "The key {name} ends within a week."
+  left_behind: "{name} is gone from {instance}, and docs of theirs need somebody."
+  link: "{name} made a link that signs in as you. If you did not ask for it, look at your devices in My account."
+  list_waits: "Somebody in {instance} waits for you to open the host, so that they can read what is shared with them."
+  own_storage_full: "Your storage in {instance} is nearly full."
+  place_ended: "The time of {name} in {instance} is over since {day}."
+  place_ends: "The time of {name} in {instance} ends on {day}."
+  reset: "{name} switched your codes for signing in off. You can set them up again in My account."
+  shared: "{name} shared something with you."
+  storage_nearly_full: "The storage of {name} in {instance} is nearly full."
+  test: This is a test. Notifications arrive here.
+  unlock: "{name} ended the wait after too many wrong tries. If those were not yours, look at your devices in My account."
 
 activity:
   heading: Activity

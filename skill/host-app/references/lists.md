@@ -74,6 +74,7 @@ A page uses the functions of `host`, or `host.send( verb , input )` for a verb t
 | `locks.renew` | | Yes |
 | `locks.take` | | Yes |
 | `logs.write` | Yes | Yes |
+| `notices.send` | Yes | Yes |
 | `page.announce` | Yes | |
 | `page.ask` | Yes | |
 | `page.ask_text` | Yes | |

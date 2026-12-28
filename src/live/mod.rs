@@ -6,7 +6,7 @@ mod tab;
 
 pub use self::tab::Listener;
 
-use std::collections::{ BTreeMap , HashMap };
+use std::collections::{ BTreeMap , BTreeSet , HashMap };
 use std::sync::{ Arc , Mutex , MutexGuard , PoisonError };
 use std::time::{ Duration , Instant };
 
@@ -80,7 +80,7 @@ impl Live {
 	}
 
 	/// Adds the verbs of this module. None of them changes anything that is saved.
-	pub fn register( self: Arc<Self> , registry: &mut Registry ) {
+	pub fn register( self: &Arc<Self> , registry: &mut Registry ) {
 		const PAGE: &[ Kind ] = &[ Kind::Page ];
 		const EITHER: &[ Kind ] = &[ Kind::Page , Kind::Visitor ];
 		type Run = fn( &Arc<Live> , &mut Call , &Input ) -> Result<Json>;
@@ -91,7 +91,7 @@ impl Live {
 			( "channels.send" , PAGE , Self::send ) ,
 		];
 		for ( name , callers , run ) in verbs {
-			let live = Arc::clone( &self );
+			let live = Arc::clone( self );
 			let verb = Verb { name , callers , changes: false , before_setup: false };
 			registry.add( verb , move |call , input| run( &live , call , input ) );
 		}
@@ -266,6 +266,15 @@ impl Live {
 	/// Whether a page may still hear of a place.
 	fn may_hear( reach: &Reach , instance: &Instance , place: &Place ) -> Result<bool> {
 		Ok( open_place( reach , instance , place )?.is_some() )
+	}
+
+	/// Lets the open pages of a person know how many notifications they have not read.
+	pub( crate ) fn tell_unread( &self , accounts: &BTreeSet<Uuid> , unread: u64 ) {
+		for tab in self.tabs().values() {
+			if tab.reach.visit.is_none() && accounts.contains( &tab.reach.account ) {
+				tab.tell_unread( unread );
+			}
+		}
 	}
 
 	fn others( &self , instance: Uuid , place: &Place ) -> Vec<Arc<Tab>> {

@@ -229,10 +229,13 @@ function watch( pattern ) {
 }
 
 // callsOf collects every request that the shell sends from now on, which only the
-// shell itself can see.
+// shell itself can see. The bell asks for its number whenever it likes, so that is left out.
 export async function callsOf( page ) {
 	const calls = [];
-	await page.exposeFunction( "reportCall" , ( text ) => { calls.push( JSON.parse( text ) ); } );
+	await page.exposeFunction( "reportCall" , ( text ) => {
+		const call = JSON.parse( text );
+		if ( call?.verb !== "notices.count" ) calls.push( call );
+	});
 	await page.addInitScript( watch , "" );
 	await page.evaluate( watch , "" );
 	return calls;

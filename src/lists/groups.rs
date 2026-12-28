@@ -288,6 +288,31 @@ pub( crate ) struct Everyone {
 	pub accounts: Vec<( Uuid , bool , bool )> ,
 }
 
+/// Whether somebody on a list that an account manages has no key for it yet, although they could.
+/// Any browser of whoever manages it gives them one as soon as it opens the host.
+pub( crate ) fn waits_for( tx: &Tx , account: Uuid , known: &Known ) -> Result<bool> {
+	let due = due( tx , account , known , false , None )?;
+	let Json::Object( due ) = due else { return Ok( false ) };
+	let Some( Json::List( items ) ) = due.get( "items" ) else { return Ok( false ) };
+	Ok( items.iter().any( |item| {
+		matches!( item , Json::Object( item ) if matches!( item.get( "waiting" ) , Some( Json::List( who ) ) if !who.is_empty() ) )
+	}))
+}
+
+/// The accounts of some members, with those in their groups.
+pub( crate ) fn people_on( tx: &Tx , members: &[ super::text::Member ] ) -> Result<BTreeSet<Uuid>> {
+	let mut found = BTreeSet::new();
+	for who in members.iter().filter_map( super::text::Member::who ) {
+		match who {
+			Who::Account( id ) => drop( found.insert( id ) ) ,
+			Who::Group( id ) => {
+				found.extend( find( tx , id )?.iter().flat_map( |( _ , list )| list.accounts() ) );
+			}
+		}
+	}
+	Ok( found )
+}
+
 /// What the browser of an account can do now for the lists that it manages: make a new secret,
 /// give it to somebody who has keys only now, take somebody off who is gone, and give one that
 /// nobody manages to one of its people. `known` has all accounts of the instance.

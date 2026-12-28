@@ -123,6 +123,14 @@ alerts:                     # what tells the owner that something needs them
     # pushover: {token: "", user: ""}
     # ipb: {address: https://push.example.com, token: "", user: ""}
   watched_by: ""            # another machine that looks if the host is up, by its SSH name: scripts/watch.sh
+notifications:              # what apps and the host tell people
+  devices: true             # browsers can show them, also while the host is not open
+  senders:                  # each person enters their own key there, on the screen of the bell
+    # pushover: {token: ""}
+    # ipb: {address: https://push.example.com, token: ""}
+  keep: 30d                 # how long the list has them
+  try_for: 1d               # how long one is tried while a service is down
+  from_one_app: 60          # the most that one app sends to one person in an hour; more is only in the list
 disk: 20GB                  # the most that the data folder may take
 images: 8GB                 # how much of it images and the caches of builds may take; the ones in use always stay
 docker:                     # read only by the scripts in docker/

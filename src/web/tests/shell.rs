@@ -127,6 +127,8 @@ fn the_shell_fits_together() {
 		"data.key" ,
 		"devices.end" ,
 		"devices.list" ,
+		"devices.push" ,
+		"devices.stop_push" ,
 		"docs.add_to_list" ,
 		"docs.add_to_number" ,
 		"docs.batch" ,
@@ -327,6 +329,14 @@ fn the_shell_fits_together() {
 		"session.ways" ,
 		"settings.changes" ,
 		"settings.undo" ,
+		"notices.choices" ,
+		"notices.choose" ,
+		"notices.count" ,
+		"notices.list" ,
+		"notices.open" ,
+		"notices.read" ,
+		"notices.send" ,
+		"notices.test" ,
 		"setup.finish" ,
 		"shortcuts.save" ,
 		"trash.list" ,
@@ -396,6 +406,26 @@ fn the_shell_fits_together() {
 	said.extend( alone.map( |kind| format!( "alerts.{kind}" ) ) );
 	#[ cfg( feature = "portal" ) ]
 	said.insert( "alerts.portal_connect".to_owned() );
+	// What the host itself tells people.
+	let told = [
+		"added" ,
+		"ends" ,
+		"group" ,
+		"invite_over" ,
+		"key_ends" ,
+		"left_behind" ,
+		"link" ,
+		"list_waits" ,
+		"own_storage_full" ,
+		"place_ended" ,
+		"place_ends" ,
+		"reset" ,
+		"shared" ,
+		"storage_nearly_full" ,
+		"test" ,
+		"unlock" ,
+	];
+	said.extend( told.map( |kind| format!( "told.{kind}" ) ) );
 	let verbs_told = crate::manage::told_verbs().chain( crate::people::NOTED );
 	let verbs_told = verbs_told.chain( crate::api_keys::NOTED );
 	let commands = [

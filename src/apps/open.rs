@@ -188,6 +188,40 @@ impl Apps {
 		( app.description.clone() , guides.join( "\n\n" ) )
 	}
 
+	/// The apps that a person can open with any of their accounts, by their names.
+	pub( crate ) fn apps_of( &self , person: Uuid ) -> Result<Vec<( Uuid , String )>> {
+		let mut found = Vec::new();
+		for app in self.list() {
+			if self.may_open_any( person , &app )? {
+				found.push( ( app.id , app.name.clone() ) );
+			}
+		}
+		found.sort_by_key( |( _ , name )| name.to_lowercase() );
+		Ok( found )
+	}
+
+	/// Whether an instance has an app now.
+	pub( crate ) fn is_in( &self , app: Uuid , instance: Uuid ) -> bool {
+		self.by_id( app ).is_some_and( |app| app.instances.contains( &instance ) )
+	}
+
+	/// The address of its own that an app has.
+	pub( crate ) fn address_of( &self , app: Uuid ) -> Option<String> {
+		self.by_id( app )?.address.clone()
+	}
+
+	/// What the path of an app begins with in an instance, at the host's address or at its own.
+	pub( crate ) fn start_in( &self , app: Uuid , instance: Uuid , is_at_app: bool ) -> Option<String> {
+		let app = self.by_id( app )?;
+		let instance = self.people.instance( instance )?;
+		let mut start = if is_at_app { String::new() } else { format!( "/{}" , app.slug ) };
+		// With more than one, the address says which.
+		if self.instances_of( &app ).count() > 1 {
+			start += &format!( "/~{}" , instance.short_name() );
+		}
+		Some( start )
+	}
+
 	/// Whether a person could open an app if their end date had not come.
 	fn is_over_in( &self , person: Uuid , app: &App ) -> Result<bool> {
 		let own = self.people.accounts_of( person )?;

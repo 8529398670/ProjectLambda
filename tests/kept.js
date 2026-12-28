@@ -9,6 +9,7 @@ import { mkdir , mkdtemp , readFile , readdir , rename , rm , writeFile } from "
 import { isDeepStrictEqual } from "node:util";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { lookAtBell } from "./kept/bell.js";
 import { look , lookAsOther , lookAtPeople , newestSteps , stateOf } from "./kept/look.js";
 import { waysOf } from "./kept/safer.js";
 import { lookWith } from "./kept/scripts.js";
@@ -51,7 +52,7 @@ async function before() {
 
 // open starts the program of a tree on a data folder, signs in with the recovery key, does the
 // work and stops it. `at` is how often the folder was opened before.
-async function open( tree , data , { recovery , other , safer , scripts } , at , work ) {
+async function open( tree , data , { recovery , other , safer , scripts , bell } , at , work ) {
 	const { TestHost , Tunnel , freePort } = await import( path.join( tree , "tests/browser/host.js" ) );
 	const { Client } = await import( path.join( tree , "tests/browser/client.js" ) );
 	const host = new TestHost();
@@ -83,6 +84,11 @@ async function open( tree , data , { recovery , other , safer , scripts } , at ,
 			if ( !existsSync( path.join( tree , "src/mcp" ) ) ) for ( const one of [ scripts , scripts.seen ] ) delete one.claude;
 			const problem = differs( scripts.seen , await lookWith( host.address , scripts ) );
 			check( "keys for scripts reach what they did" , !problem , problem );
+		}
+		// Up to version 124 there were no notifications.
+		if ( bell && existsSync( path.join( tree , "shell/js/bell.js" ) ) ) {
+			const problem = differs( bell , await lookAtBell( client ) );
+			check( "what somebody was told is there" , !problem , problem );
 		}
 		return await work( client , await client.page( "/test" ) );
 	} finally {
@@ -127,9 +133,9 @@ async function test( name , old ) {
 	const data = await mkdtemp( path.join( tmpdir() , "kept-" ) );
 	try {
 		execFileSync( "tar" , [ "-xzf" , path.join( folder , `${name}.tar.gz` ) , "-C" , data ] );
-		const { recovery , accounts = [] , other , safer , scripts , people , seen , steps } = JSON.parse( await readFile( path.join( data , "kept.json" ) , "utf8" ) );
+		const { recovery , accounts = [] , other , safer , scripts , bell , people , seen , steps } = JSON.parse( await readFile( path.join( data , "kept.json" ) , "utf8" ) );
 		if ( Date.now() - Date.parse( seen.steps[ 0 ].at ) > JOBS ) delete seen.jobs , delete seen.results;
-		const after = await open( root , data , { recovery , other , safer , scripts } , 0 , async ( client , page ) => {
+		const after = await open( root , data , { recovery , other , safer , scripts , bell } , 0 , async ( client , page ) => {
 			compare( `${name} with this program` , seen , await look( client , page , accounts ) );
 			if ( people ) {
 				const problem = differs( people.seen , await lookAtPeople( client , people.instance ) );
@@ -148,7 +154,7 @@ async function test( name , old ) {
 			return look( client , page , accounts );
 		});
 		// Two shells do not fit into one process.
-		await writeFile( path.join( data , "after.json" ) , JSON.stringify( { name , recovery , accounts , other , safer , scripts , after } ) );
+		await writeFile( path.join( data , "after.json" ) , JSON.stringify( { name , recovery , accounts , other , safer , scripts , bell , after } ) );
 		const [ code ] = await once( spawn( process.execPath , [ import.meta.filename , old , data ] , { stdio: "inherit" } ) , "exit" );
 		isGood &&= code === 0;
 	} finally {
@@ -158,8 +164,8 @@ async function test( name , old ) {
 
 // goBack opens with the program before what this one wrote, and goes on with it.
 async function goBack( tree , data ) {
-	const { name , recovery , accounts , other , safer , scripts , after } = JSON.parse( await readFile( path.join( data , "after.json" ) , "utf8" ) );
-	await open( tree , data , { recovery , other , safer , scripts } , 1 , async ( client , page ) => {
+	const { name , recovery , accounts , other , safer , scripts , bell , after } = JSON.parse( await readFile( path.join( data , "after.json" ) , "utf8" ) );
+	await open( tree , data , { recovery , other , safer , scripts , bell } , 1 , async ( client , page ) => {
 		// Up to version 103 there was one account only. With several, it opens any of them.
 		const hasOthers = client.addAccount !== undefined;
 		if ( !hasOthers && accounts.length > 0 ) return check( `${name} with the program before: it opens` , page.me.id !== undefined );

@@ -548,6 +548,7 @@ const Owner = {
 		await Docs.forget();
 		if ( !keepsWaiting ) await Waiting.forget();
 		Switch.forget();
+		PushHere.forget();
 		await SavedPages.forget();
 	},
 
@@ -557,6 +558,7 @@ const Owner = {
 		await Device.forget();
 		await Docs.forget();
 		Switch.forget();
+		PushHere.forget();
 		Transport.forget();
 	},
 };
