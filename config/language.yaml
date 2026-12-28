@@ -789,6 +789,32 @@ api_keys:
   file_help: Save this as a file that only you can read. The library for scripts is at /_host/lib/script.js.
   copy_file: Copy for a script
 
+claude:
+  connect: Connect Claude
+  kind: For Claude
+  kind_owner: For Claude, which can look after this host too
+  body: Claude can then read and change your docs here, and use what your apps can do. Everything that it changes shows in the history with its name, and can be undone.
+  name_help: So that you know it again in the history.
+  for: What it is for
+  one_app: One app
+  everything: All my apps
+  apps: Which apps
+  opens_all: Everything that I can open there
+  opens_ticked: Only what I choose
+  opens_help: That includes docs that only your devices can read. The host can open those while Claude asks for them.
+  as_owner: Claude may look after this host
+  as_owner_help: It can then see who is here, read the logs, and change the settings of apps and collections. It cannot make keys, see secrets, or change which other sites your apps can use.
+  lasts: "It ends by itself after {count} days without use."
+  ends: "Ends {time} if Claude does not use it before"
+  once: Put this into Claude now. The key is shown only here and only once, and is as good as a password.
+  not_granted: This browser cannot open your docs yet, so Claude cannot open those that only your devices can read. Let this browser in, and then connect Claude again.
+  how: In Claude, open the settings, then Connectors, and add a custom connector. Give it this address and this request header.
+  address: Address of the connector
+  header: Name of the header
+  value: Value of the header
+  command: For Claude Code
+  command_help: Run this in a terminal instead.
+
 robots:
   heading: Service accounts
   body: A service account is for scripts. Nobody can sign in to it, it opens no docs that only devices can read, and it stays when whoever made it leaves.

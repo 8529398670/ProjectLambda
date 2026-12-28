@@ -13,6 +13,7 @@ mod lambdas;
 mod limits;
 pub( crate ) use limits::Limits;
 mod listener;
+mod mcp;
 #[ cfg( feature = "portal" ) ]
 mod portal;
 mod saved;
@@ -55,6 +56,7 @@ use crate::connection::Connections;
 use crate::encryption::{ BoxKey , Uuid };
 use crate::export::Moving;
 use crate::log;
+use crate::mcp::{ self as claude , Mcp };
 use crate::outside::Hosts;
 use crate::releases::Engine;
 use crate::room::Part;
@@ -117,6 +119,8 @@ pub struct Server {
 	engine: Option<Arc<Engine>> ,
 	/// Takes the reports of the restore test.
 	backups: Option<Arc<Backups>> ,
+	/// Answers Claude.
+	mcp: Option<Arc<Mcp>> ,
 	/// Has the exports that can be downloaded.
 	moving: Option<Arc<Moving>> ,
 	/// The slug of the only app there is, if this host came with one.
@@ -196,6 +200,7 @@ impl Server {
 			files ,
 			apps ,
 			engine: None ,
+			mcp: None ,
 			backups: None ,
 			moving: None ,
 			only_app: None ,
@@ -215,6 +220,13 @@ impl Server {
 	#[ must_use ]
 	pub fn with_engine( mut self , engine: Arc<Engine> ) -> Self {
 		self.engine = Some( engine );
+		self
+	}
+
+	/// Lets Claude in with the keys of connectors.
+	#[ must_use ]
+	pub fn with_mcp( mut self , mcp: Arc<Mcp> ) -> Self {
+		self.mcp = Some( mcp );
 		self
 	}
 
@@ -298,6 +310,8 @@ impl Server {
 		let is_api = path == api::PATH && site.app.is_none();
 		// Pages get their files through the sealed connection.
 		let is_file = contents::is_file( &path ) && site.app.is_none();
+		let connector = claude::app_of( &path ).filter( |_| site.app.is_none() );
+		let connector = connector.and_then( |slug| Some( ( self.mcp.clone()? , slug ) ) );
 		let inside = self.door.enter();
 		let mut response = match wait.map( Failure::too_many_requests ) {
 			// Whoever watches the host asks for it by its number.
@@ -314,10 +328,16 @@ impl Server {
 				let portal = self.portal.as_ref().expect( "it was just there" );
 				portal::answer( portal , wait , request ).await
 			}
-			Some( failure ) if is_api || is_file || path == sealed::CONNECT_PATH => {
+			Some( failure )
+				if is_api || is_file || connector.is_some() || path == sealed::CONNECT_PATH =>
+			{
 				api::failed( failure )
 			}
 			Some( failure ) => too_many( &failure ) ,
+			None if connector.is_some() => {
+				let ( mcp , slug ) = connector.expect( "it was just there" );
+				self.clone().claude( &mcp , slug , ( visitor , site.clone() ) , request ).await
+			}
 			None if is_api => self.clone().api( visitor , site.clone() , request ).await ,
 			None if is_file => self.clone().file( visitor , site.clone() , request ).await ,
 			None if path == sealed::CONNECT_PATH => {
@@ -395,6 +415,8 @@ impl Server {
 		}
 		match kind_of( path , site ) {
 			_ if path == health::PATH => text( StatusCode::OK , "ok" ) ,
+			// Programs look there for ways to sign in, and must not take the shell for one.
+			_ if path.starts_with( "/.well-known/" ) => plain( StatusCode::NOT_FOUND ) ,
 			_ if path == sealed::KEY_PATH => self.host_key() ,
 			_ if path.starts_with( downloads::PATH ) && site.app.is_none() => match &self.moving {
 				Some( moving ) => {

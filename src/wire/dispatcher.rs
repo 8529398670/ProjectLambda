@@ -4,7 +4,9 @@ use std::time::Instant;
 
 use jiff::Timestamp;
 
-use super::registry::{ ByApiKey , Call , Caller , Callers , Kind , Reach , Registered , Registry , Verb };
+use super::registry::{
+	AS_OWNER , AskedByKey , ByApiKey , Call , Caller , Callers , Kind , Reach , Registered , Registry , Verb ,
+};
 use super::request::{ self , Came , Request , Sent };
 use super::{ Envelope , Failure };
 use crate::encryption::Uuid;
@@ -241,7 +243,7 @@ impl Dispatcher {
 		let shows_secret = !sent.cookie.is_empty()
 			|| request.key.is_some()
 			|| verb.is_some_and( |verb| verb.is_for( Kind::Anyone ) );
-		let is_plain = matches!( sent.came , Came::Plain | Came::Keyed );
+		let is_plain = matches!( sent.came , Came::Plain | Came::Keyed | Came::Claude( _ ) );
 		if is_plain && shows_secret {
 			// An API key is for exactly that. Nothing else may come with it.
 			return match ( &sent.bearer , &self.api_keys , verb ) {
@@ -364,11 +366,21 @@ impl Dispatcher {
 			return Err( wait.map_or_else( Failure::key_ended , Failure::too_many_requests ) );
 		}
 		let verb = verb.ok_or_else( Failure::unknown_verb )?;
-		if !verb.is_for( Kind::Key ) {
+		let is_owners = sent.came == Came::Claude( None ) && AS_OWNER.contains( &verb.name );
+		if !is_owners && !verb.is_for( Kind::Key ) {
 			return Err( Failure::key_not_allowed( "An API key cannot use that verb." ) );
 		}
-		let found = keys.by_api_key( key , request.account , verb , &request.input );
-		let caller = found.map_err( |error| as_failure( id , error ) )?;
+		let asked = AskedByKey {
+			verb ,
+			account: request.account ,
+			input: &request.input ,
+			came: sent.came ,
+		};
+		let caller = keys.by_api_key( key , &asked ).map_err( |error| as_failure( id , error ) )?;
+		if let Caller::Session( signed_in ) = &caller {
+			let wait = self.callers.take_shell_request( signed_in );
+			return wait.map_or( Ok( caller ) , |wait| Err( Failure::too_many_requests( wait ) ) );
+		}
 		let reach = caller.reach()?;
 		let wait = self.callers.take_request( reach );
 		if let Some( wait ) = wait.map_err( |error| as_failure( id , error ) )? {

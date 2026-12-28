@@ -34,6 +34,7 @@ use crate::yaml::Problem;
 pub( crate ) struct Reached {
 	pub id: Uuid ,
 	pub name: String ,
+	pub slug: String ,
 	pub collections: BTreeMap<String , Access> ,
 	/// The full names of lambdas.
 	pub lambdas: BTreeSet<String> ,

@@ -155,6 +155,7 @@ node tests/disk.js
 node tests/retries.js
 node tests/full_disk.js
 node tests/breaking.js
+node tests/connector.js
 node tests/closed.js
 node tests/closed.js readable
 node tests/kept.js

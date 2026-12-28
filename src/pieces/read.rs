@@ -21,11 +21,16 @@ pub( crate ) const MOST_PAGES: usize = 200_000_000;
 /// The same for a lambda. What is larger belongs in its image.
 const LARGEST_LAMBDA: u64 = 200_000_000;
 
+/// How long the guide of a page can be, in bytes.
+const LONGEST_GUIDE: usize = 8_000;
+
 /// What the files of a page or a lambda say.
 pub( crate ) struct Read {
 	pub declared: Declared ,
 	pub has_dockerfile: bool ,
 	pub texts: Object ,
+	/// What a page says about its collections, for Claude.
+	pub guide: Option<String> ,
 	/// What a page serves.
 	pub files: BTreeMap<String , Bytes> ,
 	pub warnings: Vec<Note> ,
@@ -91,7 +96,24 @@ pub( crate ) fn read(
 	};
 	let ( declared , more ) = file::parse( text , defaults , kind , repo )?;
 	warnings.extend( more );
-	Ok( Read { declared , has_dockerfile , texts , files , warnings } )
+	let guide = declared.guide.as_ref().map( |( name , line )| {
+		read_guide( code , name ).map_err( |why| {
+			Note::new( Place::File( SETTINGS.to_owned() ) , *line , format!( "guide {why}" ) )
+		})
+	});
+	let guide = guide.transpose()?;
+	Ok( Read { declared , has_dockerfile , texts , guide , files , warnings } )
+}
+
+/// Reads the text file that a page has for Claude, or says what is wrong as the end of a sentence.
+fn read_guide( code: &Code , name: &str ) -> Result<String , String> {
+	let file = code.files.get( name );
+	let file = file.ok_or_else( || format!( "names {name:?}, which is not there" ) )?;
+	if file.body.len() > LONGEST_GUIDE {
+		return Err( format!( "is longer than {} KB" , LONGEST_GUIDE / 1000 ) );
+	}
+	let text = str::from_utf8( &file.body ).map_err( |_| "is not a text in UTF-8".to_owned() )?;
+	Ok( text.trim().to_owned() )
 }
 
 /// Checks that a lambda has something to start.

@@ -79,6 +79,8 @@ async function open( tree , data , { recovery , other , safer , scripts } , at ,
 		}
 		// Up to version 120 there were no keys for scripts.
 		if ( scripts && existsSync( path.join( tree , "shell/js/api_keys.js" ) ) ) {
+			// Up to version 123 there were no connectors.
+			if ( !existsSync( path.join( tree , "src/mcp" ) ) ) for ( const one of [ scripts , scripts.seen ] ) delete one.claude;
 			const problem = differs( scripts.seen , await lookWith( host.address , scripts ) );
 			check( "keys for scripts reach what they did" , !problem , problem );
 		}

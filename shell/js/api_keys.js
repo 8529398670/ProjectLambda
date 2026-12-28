@@ -4,7 +4,7 @@ const ApiKeys = {
 	isOwn: true,
 
 	async show() {
-		return [ Build.card( "" , Build.line( Text.get( "api_keys.body" ) , "" ) ) , await this.card() ];
+		return [ await Connectors.asked() , Build.card( "" , Build.line( Text.get( "api_keys.body" ) , "" ) ) , await this.card() ];
 	},
 
 	// card lists the keys of whoever is here, or of a service account.
@@ -12,13 +12,15 @@ const ApiKeys = {
 		const whose = service ? { service } : {};
 		const { items } = await Transport.send( "api_keys.list" , whose );
 		const make = Build.button( Text.get( "api_keys.make" ) , () => Manage.enter( () => this.form( whose ) ) , "btn-primary" );
-		return Build.card( service && Text.get( "api_keys.heading" ) , Build.rows( items.map( ( one ) => this.row( one , whose ) ) , Text.get( "api_keys.none" ) ) , Build.buttons( make ) );
+		const claude = Build.button( Text.get( "claude.connect" ) , () => Manage.enter( () => Connectors.form() ) );
+		return Build.card( service && Text.get( "api_keys.heading" ) , Build.rows( items.map( ( one ) => this.row( one , whose ) ) , Text.get( "api_keys.none" ) ) , Build.buttons( make , !service && claude ) );
 	},
 
 	row( one , whose ) {
 		const ends = this.ending( one );
 		const buttons = [
-			one.ends_at && Build.button( Text.get( "api_keys.extend" ) , async () => {
+			// One for Claude has more time with each use.
+			one.ends_at && ( !one.is_connector || one.is_over ) && Build.button( Text.get( "api_keys.extend" ) , async () => {
 				await Transport.send( "api_keys.extend" , { ...whose , id: one.id } );
 				await this.again( row , whose );
 				Manage.tell( Text.get( "editor.saved" ) );
@@ -32,17 +34,18 @@ const ApiKeys = {
 		];
 		const isLate = one.is_over || one.ends_soon;
 		const row = Build.row( {
-			icon: "key",
+			icon: one.is_connector ? "stars" : "key",
 			name: one.name,
-			details: [ one.only_releases && Text.get( "api_keys.only_releases" ) , one.used_at ? Text.get( "api_keys.used" , { time: Build.time( one.used_at ) } ) : Text.get( "api_keys.never_used" ) , !isLate && ends ],
+			details: [ one.is_connector && Text.get( one.as_owner ? "claude.kind_owner" : "claude.kind" ) , one.only_releases && Text.get( "api_keys.only_releases" ) , one.used_at ? Text.get( "api_keys.used" , { time: Build.time( one.used_at ) } ) : Text.get( "api_keys.never_used" ) , !isLate && ends ],
 			problem: isLate && ends,
 			buttons,
 		});
 		return row;
 	},
 
-	ending( { ends_at , is_over } ) {
+	ending( { ends_at , is_over , is_connector } ) {
 		if ( !ends_at ) return Text.get( "api_keys.no_end" );
+		if ( is_connector && !is_over ) return Text.get( "claude.ends" , { time: Build.time( ends_at ) } );
 		return Text.get( is_over ? "api_keys.ended" : "api_keys.ends" , { time: Build.time( ends_at ) } );
 	},
 
@@ -159,7 +162,7 @@ const ApiKeys = {
 		file.value = JSON.stringify( { address: location.origin , fingerprint , key } );
 		const copyFile = Build.button( Text.get( "api_keys.copy_file" ) , () => Screen.copy( copyFile , file.value , file ) );
 		const copy = Build.button( Text.get( "account.copy" ) , () => Screen.copy( copy , key , field ) , "btn-primary" );
-		return Build.card( "" , Build.line( Text.get( "api_keys.once" ) , "mb-3" ) , !isGranted && Build.line( Text.get( "api_keys.not_granted" ) , "alert alert-warning" ) , Build.field( Text.get( "api_keys.key" ) , field , this.ending( { ends_at } ) ) , Build.field( Text.get( "api_keys.address" ) , address , Text.get( "api_keys.address_help" ) ) , Build.field( Text.get( "api_keys.file" ) , file , Text.get( "api_keys.file_help" ) ) , Build.buttons( copy , copyFile ) );
+		return Build.card( "" , Build.line( Text.get( "api_keys.once" ) , "mb-3" ) , !isGranted && Build.line( Text.get( "api_keys.not_granted" ) , "alert alert-warning mb-3" ) , Build.field( Text.get( "api_keys.key" ) , field , this.ending( { ends_at } ) ) , Build.field( Text.get( "api_keys.address" ) , address , Text.get( "api_keys.address_help" ) ) , Build.field( Text.get( "api_keys.file" ) , file , Text.get( "api_keys.file_help" ) ) , Build.buttons( copy , copyFile ) );
 	},
 
 	// serviceForm makes an account for a script, which nobody can sign in to.

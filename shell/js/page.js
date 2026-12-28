@@ -101,6 +101,7 @@ const Page = {
 		this.current = page;
 		Live.begin( page );
 		Waiting.begin();
+		Connectors.follow();
 		// Whoever has only a link has no account, and so nothing that belongs to one.
 		if ( !page.link ) {
 			Switch.take( page );

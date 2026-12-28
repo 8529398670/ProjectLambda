@@ -36,8 +36,9 @@ impl Repo {
 		repo.write( "pages/board/css/style.css" , "/* url(https://a.com) */ p { color: red }" );
 		repo.write( "pages/board/language.yaml" , "board: {add: Add}\n" );
 		let config = "collections: {cards: write, reports: read}\nlambdas:\n  - lambdas/sort\n\
-			allowed_hosts: [pictures.example.com]\n";
+			allowed_hosts: [pictures.example.com]\nguide: guide.md\n";
 		repo.write( "pages/board/config.yaml" , config );
+		repo.write( "pages/board/guide.md" , "cards has the cards.\n" );
 		repo.write(
 			"lambdas/sort/main" ,
 			"#!/bin/sh\n# {\"collection\": \"none\"}\necho '{\"collection\": \"cards\"}'\n" ,
@@ -109,12 +110,12 @@ fn every_kind_of_mistake() {
 		// Mistakes in a config.yaml.
 		(
 			( "+pages/board/config.yaml" , "colections: {}\n" ) ,
-			"pages/board/config.yaml:5: warning: " ,
+			"pages/board/config.yaml:6: warning: " ,
 			"colections is not a setting" ,
 		) ,
 		(
 			( "+pages/board/config.yaml" , "wasm: true\n" ) ,
-			"pages/board/config.yaml:5: error: " ,
+			"pages/board/config.yaml:6: error: " ,
 			"not supported yet" ,
 		) ,
 		(
@@ -406,7 +407,7 @@ fn names_that_are_there() {
 #[ test ]
 fn a_page_that_lists_a_missing_lambda() {
 	let repo = Repo::good();
-	repo.write( "pages/board/config.yaml" , "collections: {cards: write, reports: read}\n# lambdas/none\nlambdas: [lambdas/sort, lambdas/none]\nallowed_hosts: [pictures.example.com]\n" );
+	repo.write( "pages/board/config.yaml" , "collections: {cards: write, reports: read}\n# lambdas/none\nlambdas: [lambdas/sort, lambdas/none]\nallowed_hosts: [pictures.example.com]\nguide: guide.md\n" );
 	let ( is_good , said ) = repo.check();
 	assert!(
 		!is_good

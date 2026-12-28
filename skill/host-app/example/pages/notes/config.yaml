@@ -1,3 +1,4 @@
 collections:
   notes: write
 lambdas: [lambdas/count-words]
+guide: guide.md

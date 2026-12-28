@@ -39,6 +39,8 @@ async function keep() {
 	await host.halt();
 	const files = ( await readdir( host.folder , { recursive: true } ) ).filter( ( file ) => /collections\/[^/]+\/config\.yaml$/.test( file ) );
 	for ( const file of files ) await appendFile( path.join( host.folder , file ) , "\nkeep_copies: {all: 3650d, daily: 3650d}\nkeep_undo: 3650d\nkeep_trash: 3650d\n" );
+	// A key for Claude would end without use.
+	await appendFile( path.join( host.folder , "config/config.yaml" ) , "\napi_keys: {unused: 3650d}\n" );
 	await host.relaunch();
 }
 

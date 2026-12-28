@@ -42,15 +42,19 @@ fn repo() -> TempDir {
 }
 
 /// A host with two apps, and the owner's browser.
-struct Shell {
-	host: Host ,
-	owner: Browser ,
+pub( super ) struct Shell {
+	pub host: Host ,
+	pub owner: Browser ,
 	_repo: TempDir ,
 }
 
 impl Shell {
 	fn open() -> Self {
-		let repo = repo();
+		Self::open_with( repo() )
+	}
+
+	/// With this repo, which has the pages `one` and `two`.
+	pub fn open_with( repo: TempDir ) -> Self {
 		let host = finish( Host::start_from( Setup::WithLambdas , repo.path() , |_| {} ) );
 		let home = *host.people.instance_names().values().next().unwrap();
 		let instance = host.people.instance( home ).unwrap();
@@ -68,16 +72,16 @@ impl Shell {
 		Self { host , owner , _repo: repo }
 	}
 
-	fn home( &self ) -> Uuid {
+	pub fn home( &self ) -> Uuid {
 		*self.host.people.instance_names().values().next().unwrap()
 	}
 
-	fn ask( &self , who: &Browser , verb: &str , input: &Value ) -> Value {
+	pub fn ask( &self , who: &Browser , verb: &str , input: &Value ) -> Value {
 		who.send( &self.host , HOME , verb , input ).envelope()
 	}
 
 	/// The ID of a new key, and the key.
-	fn make( &self , who: &Browser , input: Value ) -> ( String , String ) {
+	pub fn make( &self , who: &Browser , input: Value ) -> ( String , String ) {
 		let mut input = input;
 		input[ "name" ] = "Script".into();
 		let made = self.ask( who , "api_keys.make" , &input );
@@ -88,7 +92,7 @@ impl Shell {
 	}
 
 	/// Someone else in the instance, with their account.
-	fn person( &self , name: &str , role: Role ) -> ( Browser , Uuid ) {
+	pub fn person( &self , name: &str , role: Role ) -> ( Browser , Uuid ) {
 		let link = self.host.people.add_test_person( self.home() , name );
 		let browser = Browser::signed_in_with( &self.host , secret_of( &link.address ) );
 		let all = self.host.people.accounts_of_instance( self.home() ).unwrap();

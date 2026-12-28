@@ -86,6 +86,7 @@ impl Docs3 {
 			version: LAMBDA ,
 			has_dockerfile: false ,
 			texts: Object::new() ,
+			guide: None ,
 			files: BTreeMap::new() ,
 		}
 	}

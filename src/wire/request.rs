@@ -27,6 +27,9 @@ pub enum Came {
 	Plain ,
 	/// The same with a good API key in its header.
 	Keyed ,
+	/// A tool that Claude called with a connector's key, and the only app that it is about. Without
+	/// one it is about the host itself.
+	Claude( Option<Uuid> ) ,
 	/// Where only lambdas can, and from which sandbox if that is known. Then nothing but a
 	/// call key is good.
 	FromLambda( Option<Uuid> ) ,

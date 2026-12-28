@@ -18,8 +18,10 @@ pub use dispatcher::Dispatcher;
 pub( crate ) use dispatcher::as_failure;
 pub use envelope::{ Beside , Cookie , Envelope , Follows };
 pub use failure::Failure;
+#[ cfg( test ) ]
+pub( crate ) use registry::AS_OWNER;
 pub use registry::{
-	Access , ByApiKey , Call , Caller , Callers , Input , Kind , Limits , Reach , Registry , Run , SignedIn ,
-	Verb ,
+	Access , AskedByKey , ByApiKey , Call , Caller , Callers , Input , Kind , Limits , Reach , Registry ,
+	Run , SignedIn , Verb ,
 };
 pub use request::{ Came , Sent , Site , not_read };

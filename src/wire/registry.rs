@@ -579,14 +579,34 @@ pub trait ByApiKey: Send + Sync {
 	/// # Errors
 	///
 	/// If it does not work, or not for this.
-	fn by_api_key(
-		&self ,
-		key: &str ,
-		account: Option<Uuid> ,
-		verb: &Verb ,
-		input: &Input ,
-	) -> Result<Caller>;
+	fn by_api_key( &self , key: &str , asked: &AskedByKey<'_> ) -> Result<Caller>;
 }
+
+/// What somebody wants with an API key.
+#[ derive( Clone , Copy ) ]
+pub struct AskedByKey<'a> {
+	pub verb: &'a Verb ,
+	/// If the key has several.
+	pub account: Option<Uuid> ,
+	pub input: &'a Input ,
+	pub came: Came ,
+}
+
+/// The verbs of the shell that a connector can use for the owner, if that was ticked for it. None
+/// of them makes a key, shows a secret or decides how docs are encrypted.
+pub( crate ) const AS_OWNER: &[ &str ] = &[
+	"apps.all" ,
+	"apps.look" ,
+	"apps.save" ,
+	"attention.list" ,
+	"collections.all" ,
+	"collections.look" ,
+	"collections.save" ,
+	"instances.all" ,
+	"logs.read" ,
+	"logs.sources" ,
+	"members.list" ,
+];
 
 /// Every verb that an API key can use, as far as the key itself allows it. They are all here, so
 /// that none is open to keys only because it is to pages.

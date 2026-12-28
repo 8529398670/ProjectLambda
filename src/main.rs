@@ -39,6 +39,7 @@ use projectlambda::live::Live;
 use projectlambda::locks::{ LockVerbs , MOST_WAITING };
 use projectlambda::logs::Logs;
 use projectlambda::manage::Manage;
+use projectlambda::mcp::Mcp;
 use projectlambda::outside::{ MOST_LOOKUPS , Outside };
 use projectlambda::packed::{ Made , Pack };
 use projectlambda::people::{ self , People };
@@ -1007,9 +1008,11 @@ fn serve( alone: Option<u16> , closed: Option<String> ) -> Result<()> {
 	portal.register( &mut registry );
 	let retry_settings = retries::Settings { keep: settings.retry_keys , space };
 	let retries = Arc::new( Retries::new( retry_settings , Arc::clone( &people ) ) );
-	let dispatcher =
-		Dispatcher::new( registry , people.clone() ).with_retries( retries ).with_api_keys( api_keys );
+	let dispatcher = Dispatcher::new( registry , people.clone() )
+		.with_retries( retries )
+		.with_api_keys( api_keys.clone() );
 	let dispatcher = Arc::new( dispatcher );
+	let mcp = Mcp::new( Arc::clone( &dispatcher ) , api_keys );
 	let update = Update::new(
 		settings.updating ,
 		Arc::clone( &door ) ,
@@ -1242,6 +1245,7 @@ fn serve( alone: Option<u16> , closed: Option<String> ) -> Result<()> {
 		Arc::new(
 			server
 				.with_engine( Arc::clone( &engine ) )
+				.with_mcp( mcp )
 				.with_backups( for_reports )
 				.with_moving( moving )
 				.with_door( door ) ,

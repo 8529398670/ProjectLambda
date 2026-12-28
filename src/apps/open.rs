@@ -161,9 +161,31 @@ impl Apps {
 				}
 				lambdas.extend( page.lambdas.iter().cloned() );
 			}
-			found.push( Reached { id: app.id , name: app.name.clone() , collections , lambdas } );
+			found.push( Reached {
+				id: app.id ,
+				name: app.name.clone() ,
+				slug: app.slug.clone() ,
+				collections ,
+				lambdas ,
+			});
 		}
 		Ok( found )
+	}
+
+	/// What an app says of itself, and what its pages say about their collections.
+	pub( crate ) fn told_of( &self , app: Uuid ) -> ( Option<String> , String ) {
+		let Some( app ) = self.list().into_iter().find( |one| one.id == app ) else {
+			return ( None , String::new() );
+		};
+		let pages = app.pages.values().filter_map( |id| self.pieces().by_id( *id ) );
+		let mut guides: Vec<String> = Vec::new();
+		for guide in pages.filter_map( |page| page.guide.clone() ) {
+			// Two addresses can show the same page.
+			if !guides.contains( &guide ) {
+				guides.push( guide );
+			}
+		}
+		( app.description.clone() , guides.join( "\n\n" ) )
 	}
 
 	/// Whether a person could open an app if their end date had not come.

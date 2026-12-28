@@ -229,6 +229,13 @@ impl Checked {
 		for note in read.warnings.iter().chain( &look( kind , &code , &read ) ) {
 			self.note( false , &path , &read.declared.shared , note );
 		}
+		let declared = &read.declared;
+		if kind == PieceKind::Page && !declared.collections.is_empty() && declared.guide.is_none()
+		{
+			let message = "it has no guide, so Claude does not know what its docs mean. Write a file guide.md that \
+				 says what each collection holds and what its fields can be, and add guide: guide.md";
+			self.find( false , &path , 0 , message );
+		}
 		for name in &unknown {
 			self.unknown
 				.insert( format!( "{name}, which {path} uses and which is in another repo" ) );

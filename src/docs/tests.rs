@@ -21,7 +21,9 @@ use crate::people;
 use crate::runner::ProcessRunner;
 use crate::sandboxes::Step;
 use crate::store::{ Database , instance_dir };
-use crate::wire::{ ByApiKey , Caller , Callers , Came , Dispatcher , Run , Sent , SignedIn , Site };
+use crate::wire::{
+	AskedByKey , ByApiKey , Caller , Callers , Came , Dispatcher , Run , Sent , SignedIn , Site ,
+};
 
 mod by_key;
 mod escrow;
@@ -79,7 +81,7 @@ impl ByApiKey for Keys {
 		true
 	}
 
-	fn by_api_key( &self , key: &str , _: Option<Uuid> , _: &Verb , _: &Input ) -> Result<Caller> {
+	fn by_api_key( &self , key: &str , _: &AskedByKey<'_> ) -> Result<Caller> {
 		Ok( self.by_key( key , Came::Plain )? )
 	}
 }

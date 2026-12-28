@@ -13,6 +13,7 @@ mod jobs;
 mod lambdas;
 mod line;
 mod manage;
+mod mcp;
 mod members;
 mod packing;
 mod page_files;
@@ -69,6 +70,7 @@ use crate::live::Live;
 use crate::locks::LockVerbs;
 use crate::logs::Logs;
 use crate::manage::Manage;
+use crate::mcp::Mcp;
 use crate::outside::Outside;
 use crate::outside::tests::Web;
 use crate::people::{ self , People };
@@ -533,8 +535,9 @@ impl Host {
 		let retries = Arc::new( Retries::new( retry_settings , Arc::clone( &people ) ) );
 		let dispatcher = Dispatcher::new( registry , Arc::new( callers ) )
 			.with_retries( retries )
-			.with_api_keys( api_keys );
+			.with_api_keys( api_keys.clone() );
 		let dispatcher = Arc::new( dispatcher );
+		let mcp = Mcp::new( Arc::clone( &dispatcher ) , api_keys );
 		let call_size = settings.call_size;
 		// It ends when this is dropped.
 		let serving = serve_lambdas( for_lambdas , Arc::clone( &dispatcher ) , call_size , pending() );
@@ -561,6 +564,7 @@ impl Host {
 		let server = Arc::new(
 			server
 				.with_engine( Arc::clone( &engine ) )
+				.with_mcp( mcp )
 				.with_backups( Arc::clone( &backups ) )
 				.with_moving( Arc::clone( &moving ) )
 				.with_door( Arc::clone( &door ) ) ,

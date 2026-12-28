@@ -93,6 +93,8 @@ pub( crate ) struct Declared {
 	pub output: Option<Schema> ,
 	/// Whether its image is built again every now and then.
 	pub rebuild: bool ,
+	/// The file of a page that says what its collections hold, and where it is named.
+	pub guide: Option<( String , usize )> ,
 }
 
 /// What a lambda says about its sandboxes.
@@ -255,6 +257,7 @@ pub( super ) fn parse(
 	let mut health = None;
 	let ( mut description , mut input , mut output ) = ( None , None , None );
 	let rebuild = top.flag( "rebuild" , true );
+	let mut guide = None;
 
 	let keep_logs = top.duration( "keep_logs" , 30 * DAY , DAY , 3650 * DAY );
 	let mut secrets = BTreeSet::new();
@@ -271,8 +274,14 @@ pub( super ) fn parse(
 					top.wrong( key , "is only for lambdas" );
 				}
 			}
+			if top.has( "guide" ) {
+				guide = Some( ( top.text( "guide" , "" ) , top.line( "guide" ) ) );
+			}
 		}
 		PieceKind::Lambda => {
+			if top.has( "guide" ) {
+				top.wrong( "guide" , "is only for pages" );
+			}
 			for ( name , line ) in top.list( "secrets" ).unwrap_or_default() {
 				if names::is_plain( &name ) {
 					secrets.insert( name );
@@ -364,6 +373,7 @@ pub( super ) fn parse(
 				input ,
 				output ,
 				rebuild ,
+				guide ,
 			} ,
 			show( warnings ) ,
 		))

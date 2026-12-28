@@ -235,6 +235,26 @@ const { items: [ last ] } = await host.jobs( { doc: { collection: "videos" , id 
 - **After a reload**, find the job again with `host.jobs`. Its `state` is `waiting`, `running`, `finished`, `failed` or `cancelled`.
 - **A private job cannot go on after a restart of the host.** It fails with `keys_lost`, and its message says to start it again. Show the message and a button.
 
+## Claude
+
+Whoever uses an app can connect Claude to it with *Connect Claude* in the menu of the bar. Claude then has tools to read, find, make, change and delete docs, and one for each lambda. Nothing has to be built for that, but Claude sees only the docs and not the page. So write down what the page takes for granted, in a `guide.md` beside `config.yaml`, and add `guide: guide.md` there:
+
+```markdown
+`cards` holds the cards of the board. Each doc is one card.
+
+- `title`: a short text, never empty.
+- `list`: `todo`, `doing` or `done`. A new card starts in `todo`.
+- `due`: a day such as `2027-03-01`, or not there.
+- `place`: a number that orders the cards of a list, the smallest first. Give a new card one more than the largest.
+```
+
+- Say for each field which values it can have, what a missing one means, and what has to stay true between docs.
+- Say what a new doc needs so that the page shows it well.
+- Write no secrets into it, and no personal details. It is part of the repo.
+- What a lambda takes and gives is in its `description`, `input` and `output`.
+
+If an app has several pages, Claude gets the guides of all of them.
+
 ## Errors
 
 Every function throws a `host.Error` with `code`, `status`, `source` (`host`, `lambda` or `browser`), `message` and `details`. Decide by `code`, never by `message`. The library has already tried again after what passes, so show it, keep what the person wrote, and offer a button. A change of a doc whose answer got lost is asked for again and made once. For `host.call`, `unreachable` can mean that the lambda ran and only its answer got lost.

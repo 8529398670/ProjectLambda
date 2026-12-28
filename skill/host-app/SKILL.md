@@ -24,7 +24,7 @@ The host's repo is two folders above this one. Find it with `cd -P "$( dirname <
 
 1. **Find the repo.** Apps go into the repo that the user names, or else into `ProjectLambdaApps` beside the host's repo. If that is there, look at an app in it first and follow its style. For a new repo, copy `example/` to a folder beside the host's repo, with `cp -R <this folder>/example <new folder>` and whole paths, and then `git init`. Take out what is not needed: the notes, the lambdas in other languages, and their tests. These files name the example: `scripts/test.sh` (the line with `count_words.py`), `tests/playwright.config.js` (the app and its page), `tests/notes.js`, and `setup/notes.yaml`. Never change the host's repo for an app. Before a command that writes, make sure that you are in the right folder: `cd <folder> && …`.
 2. **Decide the parts**, with the table below. Do not ask the user about what the table answers.
-3. **Write the page**, starting from `example/pages/notes/`.
+3. **Write the page**, starting from `example/pages/notes/`, and its `guide.md`.
 4. **Write the lambda**, only if there has to be one, starting from the folder in `example/lambdas/` for its language.
 5. **Write `setup/<app>.yaml`**, with the pages of the app.
 6. **Write tests**, starting from `example/tests/`: what the app does, and its layout at five sizes.
@@ -54,6 +54,8 @@ The host's repo is two folders above this one. Find it with `cd -P "$( dirname <
 **One lambda or several**: start with one, and tell it what to do in a field such as `action`. Split one off only if it needs another secret, site, collection, tool or much more memory, or if it is a long job and the rest answers at once.
 
 **Who can read the docs**: nothing has to be decided. Collections are end-to-end encrypted, and the same code works if the owner makes one host-readable. So always pass `docs` to `host.call` and `host.start`. A collection has to be host-readable only if something must read it while nobody has the page open. Then say so to the user, because it is their choice.
+
+**Claude as a user of the app**: nothing has to be built. Every page with collections needs a `guide.md` that says what its docs mean. See [Claude](references/pages.md#claude).
 
 **A script or a program on another machine** that uses the docs or calls a lambda needs an API key and the library or command in [scripts.md](references/scripts.md).
 

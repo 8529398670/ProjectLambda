@@ -141,6 +141,8 @@ pub struct Piece {
 	pub has_dockerfile: bool ,
 	/// The texts of a page, by their dotted names.
 	pub texts: Object ,
+	/// What a page says about its collections, for Claude.
+	pub guide: Option<String> ,
 	/// The files that a page serves, by their paths.
 	pub files: BTreeMap<String , Bytes> ,
 }
@@ -438,6 +440,7 @@ impl Pieces {
 			input ,
 			output ,
 			rebuild ,
+			guide: _ ,
 		} = read.declared;
 		let wanted = alias.clone().unwrap_or_else( || record.folder() );
 		let has_it = self.is_name_of( &wanted , id );
@@ -472,6 +475,7 @@ impl Pieces {
 			rebuild ,
 			has_dockerfile: read.has_dockerfile ,
 			texts: read.texts ,
+			guide: read.guide ,
 			files: read.files ,
 		})
 	}

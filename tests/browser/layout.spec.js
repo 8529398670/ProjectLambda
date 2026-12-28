@@ -156,6 +156,14 @@ for ( const [ name , { touch , ...viewport } ] of Object.entries( SIZES ) ) {
 			await body.getByRole( "tab" , { name: "Times of lambdas" } ).click();
 			await body.locator( ".card" ).first().waitFor();
 			await check( "times" );
+			await open( "/_host/keys" , "#screen-manage.is-own" );
+			await body.getByRole( "button" , { name: "Connect Claude" } ).click();
+			await body.getByLabel( "What it can open" ).selectOption( "ticked" );
+			await check( "claude" );
+			await body.getByLabel( "What it is for" ).selectOption( "app" );
+			await check( "claude-app" );
+			await owner.evaluate( ( name ) => Manage.enter( () => [ name , Connectors.result( { key: `${name}.${name}` } , name , `https://${name}.example.com/_host/mcp/${name}` , false ) ] ) , LONG );
+			await check( "claude-result" );
 			await open( "/_host/jobs" );
 			await check( "jobs" );
 			await body.getByRole( "button" , { name: "Result" } ).first().click();
