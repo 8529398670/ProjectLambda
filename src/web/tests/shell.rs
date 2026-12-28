@@ -380,6 +380,11 @@ fn the_shell_fits_together() {
 		"notices.test" ,
 		"setup.finish" ,
 		"shortcuts.save" ,
+		"sites.allow" ,
+		"sites.go_back" ,
+		"sites.settings" ,
+		"sites.test" ,
+		"sites.versions" ,
 		"trash.list" ,
 		"trash.purge" ,
 		"trash.restore" ,
@@ -474,7 +479,7 @@ fn the_shell_fits_together() {
 	];
 	said.extend( told.map( |kind| format!( "told.{kind}" ) ) );
 	let verbs_told = crate::manage::told_verbs().chain( crate::people::NOTED );
-	let verbs_told = verbs_told.chain( crate::api_keys::NOTED );
+	let verbs_told = verbs_told.chain( crate::api_keys::NOTED ).chain( crate::sites::NOTED );
 	let commands = [
 		"add_app" ,
 		"add_repo" ,

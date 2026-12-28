@@ -1,6 +1,6 @@
 //! An app's own `config.yaml`.
 
-use std::collections::BTreeMap;
+use std::collections::{ BTreeMap , BTreeSet };
 
 use super::{ App , Client , paths };
 use crate::clients::is_place;
@@ -8,7 +8,9 @@ use crate::config::clean_address;
 use crate::config::reader::{ Reader , Section };
 use crate::encryption::Uuid;
 use crate::names;
+use crate::outside::Hosts;
 use crate::pieces::{ PieceKind , Pieces , full_name , read_collections };
+use crate::sites::Public;
 use crate::yaml::{ self , Problem };
 
 const NOT_YET: [ &str; 2 ] = [ "offline" , "links" ];
@@ -27,6 +29,8 @@ pub( super ) struct Known<'a> {
 	pub main: &'a str ,
 	/// The slugs of the apps that have an address of their own, by the address.
 	pub addresses: BTreeMap<String , String> ,
+	/// The slugs of the apps that have a public site, by its address.
+	pub sites: BTreeMap<String , String> ,
 }
 
 /// Whether the file says who has the app.
@@ -73,7 +77,9 @@ pub( super ) fn parse( text: &str , known: &Known<'_> ) -> Result<( App , Vec<Pr
 		pages: read_pages( &top , known ) ,
 		lambdas: read_lambdas( &top , known ) ,
 		clients: read_clients( &top , known ) ,
+		sites: BTreeMap::new() ,
 	};
+	let app = App { sites: read_sites( &top , known , &app ) , ..app };
 	top.finish();
 	let ( warnings , problems ) = reader.finish();
 	if problems.is_empty() { Ok( ( app , warnings ) ) } else { Err( problems ) }
@@ -116,6 +122,8 @@ fn read_address( top: &Section , known: &Known<'_> , slug: &str ) -> Option<Stri
 		top.wrong( "address" , "is the host's own. Without one, the app is at it under its slug" );
 	} else if let Some( other ) = known.addresses.get( &address ).filter( |other| *other != slug ) {
 		top.wrong( "address" , &format!( "is that of the app {other} already" ) );
+	} else if let Some( other ) = known.sites.get( &address ) {
+		top.wrong( "address" , &format!( "is that of a public site of the app {other}" ) );
 	}
 	Some( address )
 }
@@ -218,6 +226,88 @@ fn read_clients( top: &Section , known: &Known<'_> ) -> BTreeMap<String , Client
 		}
 		let ( collections , lambdas ) = ( read_collections( &own ) , read_lambdas( &own , known ) );
 		found.insert( name.to_owned() , Client { origins , collections , lambdas } );
+	}
+	found
+}
+
+/// Reads the public sites, by their names.
+fn read_sites( top: &Section , known: &Known<'_> , app: &App ) -> BTreeMap<String , Public> {
+	let section = top.child( "sites" );
+	let mut found = BTreeMap::<String , Public>::new();
+	for ( name , _ ) in section.keys() {
+		if !names::is_plain( name ) {
+			section.wrong( name , "is not a good name: only a-z, 0-9, - and _ can be in it" );
+		}
+		let own = section.child( name );
+		let secure = known.main.starts_with( "https://" );
+		let address = clean_address( &own.text( "address" , "" ) )
+			.filter( |address| address.starts_with( "https://" ) == secure );
+		let address = address.unwrap_or_else( || {
+			own.wrong(
+				"address" ,
+				"must be one of the site's own, such as https://blog.example.com" ,
+			);
+			String::new()
+		});
+		let bare = |address: &str| {
+			let name = address.split( "://" ).last().unwrap_or_default();
+			name.split( ':' ).next().unwrap_or_default().to_owned()
+		};
+		// The site server knows them only by their names, without a port.
+		let is_same = |other: &str| !address.is_empty() && bare( other ) == bare( &address );
+		if secure && is_same( known.main ) || address == known.main {
+			own.wrong( "address" , "is the host's own" );
+		}
+		let of_app = known.addresses.iter().find( |( other , _ )| is_same( other ) );
+		if of_app.is_some() || app.address.as_deref().is_some_and( is_same ) {
+			own.wrong( "address" , "is that of an app" );
+		}
+		let is_taken = found.values().any( |other| is_same( &other.address ) );
+		if is_taken || known.sites.iter().any( |( other , slug )| is_same( other ) && *slug != app.slug )
+		{
+			own.wrong( "address" , "is that of another site" );
+		}
+		let instance = if own.has( "instance" ) {
+			let named = known.instances.get( &own.text( "instance" , "" ) ).copied();
+			named.filter( |id| app.instances.contains( id ) )
+		} else if let [ only ] = app.instances[ .. ] {
+			Some( only )
+		} else {
+			None
+		};
+		let instance = instance.unwrap_or_else( || {
+			own.wrong( "instance" , "must be one of the instances of the app" );
+			Uuid( [ 0; 16 ] )
+		});
+		let mut published_by = BTreeSet::new();
+		for ( name , line ) in own.list( "published_by" ).unwrap_or_default() {
+			match find( known , &name , PieceKind::Lambda ) {
+				Ok( lambda ) => drop( published_by.insert( lambda ) ) ,
+				Err( message ) => top.reader().add( Problem { line , message } ) ,
+			}
+		}
+		if published_by.is_empty() {
+			own.wrong( "published_by" , "must name the lambdas that may publish there" );
+		}
+		let mut hosts = Hosts::default();
+		for ( written , line ) in own.list( "allowed_hosts" ).unwrap_or_default() {
+			if let Err( wrong ) = hosts.add( &written ) {
+				let message = format!( "allowed_hosts: {written:?} {wrong}" );
+				top.reader().add( Problem { line , message } );
+			}
+		}
+		let mut framed_by = BTreeSet::new();
+		for ( written , line ) in own.list( "framed_by" ).unwrap_or_default() {
+			if is_place( &written , "" ) && written.contains( "://" ) {
+				framed_by.insert( written );
+				continue;
+			}
+			let message = format!( "framed_by must hold https://example.org, not {written:?}" );
+			top.reader().add( Problem { line , message } );
+		}
+		let allowed_hosts = hosts.names().collect();
+		let site = Public { address , instance , published_by , allowed_hosts , framed_by };
+		found.insert( name.to_owned() , site );
 	}
 	found
 }

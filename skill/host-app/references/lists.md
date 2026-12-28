@@ -112,6 +112,14 @@ A page uses the functions of `host`, or `host.send( verb , input )` for a verb t
 | `services.key` | | Yes |
 | `services.list` | Yes | Yes |
 | `services.token` | | Yes |
+| `sites.begin` | | Yes |
+| `sites.cancel` | | Yes |
+| `sites.finish` | | Yes |
+| `sites.forget` | | Yes |
+| `sites.list` | | Yes |
+| `sites.put` | | Yes |
+| `sites.redirect` | | Yes |
+| `sites.remove` | | Yes |
 
 ## Error codes
 
@@ -161,6 +169,7 @@ A lambda can give codes of its own besides these. `offline` means that there was
 | `no_sandbox` | 503 | Lambdas cannot run at the moment. |
 | `no_second` | 403 | First set up codes or a passkey. |
 | `no_secret` | 404 | The instance has no secret …. |
+| `not_a_publisher` | 403 | This lambda cannot publish to that site from here. |
 | `not_allowed` | 403 |  |
 | `not_found` | 404 |  |
 | `not_kept` | 410 | What was there then is not kept any more. |
@@ -195,5 +204,7 @@ A lambda can give codes of its own besides these. `offline` means that there was
 | `too_deep` | 409 | At most … lambdas can call one another in a row. |
 | `too_many_requests` | 429 | Too many requests. Wait a moment. |
 | `unknown_verb` | 404 | The host has no such verb. |
+| `update_running` | 409 | Another update of this site is not finished yet. |
+| `update_waits` | 409 | An update that waits for its time changes the same. Name it in replace. |
 | `updating` | 503 | The host is being updated. Try again in a moment. |
 | `wrong_origin` | 403 | The request came from another site. |

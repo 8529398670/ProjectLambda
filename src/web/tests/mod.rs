@@ -24,6 +24,7 @@ mod page_files;
 mod pages;
 #[ cfg( feature = "portal" ) ]
 mod portal;
+mod public;
 mod releases;
 mod reseal;
 mod restoring;
@@ -92,6 +93,7 @@ use crate::runner::{ FirecrackerRunner , ProcessRunner , Runner };
 use crate::sandboxes::Sandboxes;
 use crate::schedules::{ self as schedule_parts , Schedules };
 use crate::services::{ Services , Settings as ServicesSettings };
+use crate::sites::{ Parts as SitesParts , Sites };
 use crate::store::{
 	COPIES , COPY_BODY , DOC_BODY , DOC_CHANGES , DOC_IDS , DOC_INDEX , DOC_META , Database , FILES ,
 	FILES_OF_DOC , TO_DELETE , WriteTx ,
@@ -530,7 +532,7 @@ impl Host {
 			apps: Arc::clone( &apps ) ,
 			lambdas: calls ,
 			docs ,
-			attached ,
+			attached: Arc::clone( &attached ) ,
 			sandboxes: Arc::clone( &sandboxes ) ,
 			runner ,
 			logs: Arc::clone( &logs ) ,
@@ -580,6 +582,15 @@ impl Host {
 		let portal = crate::portal::Portal::new( Arc::clone( &people ) );
 		#[ cfg( feature = "portal" ) ]
 		portal.register( &mut registry );
+		let parts = SitesParts {
+			people: Arc::clone( &people ) ,
+			apps: Arc::clone( &apps ) ,
+			attached: Arc::clone( &attached ) ,
+			space: space.clone() ,
+			data_dir: settings.data_dir.clone() ,
+			settings: settings.sites.kept ,
+		};
+		Sites::open( parts ).unwrap().register( &mut registry );
 		let own_services = ServicesSettings {
 			services: settings.services.clone() ,
 			address: settings.address.clone() ,

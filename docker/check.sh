@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Check that the two running containers have every limit and lock they should have,
+# Check that the three running containers have every limit and lock they should have,
 # as listed in PLAN/steps/1.md under "How it stays out of the way" and in
 # PLAN/steps/3.md under "Two containers".
 set -euo pipefail
 cd "$( dirname "${BASH_SOURCE[0]}" )/.."
 source docker/lib.sh
 
-for name in "$container" "$runner"; do
+for name in "$container" "$runner" "$sites"; do
 	[ "$( inspect '{{.State.Running}}' "$name" )" = true ] || fail "$name is not running"
 done
 settings="$( docker/host.sh config shell )"
@@ -110,5 +110,41 @@ try "no data of the host" '! ls / /link /vm | grep -E "host.db|secret|config|ins
 try "no Docker socket" '! test -e /var/run/docker.sock'
 host_commit="$( docker exec "$container" /app/host version )"
 try "the same commit as the host, $host_commit" "test \"\$( /app/runner version )\" = $host_commit"
+
+now="$sites"
+echo
+echo "$now"
+cpus="$( awk -v cpus="$sites_cpus" 'BEGIN { printf "%.0f", cpus * 1e9 }' )"
+check "health" healthy '{{.State.Health.Status}}'
+check "user" 10003:10003 '{{.Config.User}}'
+check "memory" "$sites_memory" '{{.HostConfig.Memory}}'
+check "memory with swap" "$sites_memory" '{{.HostConfig.MemorySwap}}'
+check "processors" "$cpus" '{{.HostConfig.NanoCpus}}'
+check "processes" 64 '{{.HostConfig.PidsLimit}}'
+check "read-only" true '{{.HostConfig.ReadonlyRootfs}}'
+check "privileged" false '{{.HostConfig.Privileged}}'
+check "capabilities dropped" '[ALL]' '{{.HostConfig.CapDrop}}'
+check "capabilities added" '[]' '{{.HostConfig.CapAdd}}'
+check "security" '[no-new-privileges:true]' '{{.HostConfig.SecurityOpt}}'
+check "devices" 0 '{{len .HostConfig.Devices}}'
+check "log" 'map[max-file:3 max-size:10m]' '{{.HostConfig.LogConfig.Config}}'
+check "starts again by itself" unless-stopped '{{.HostConfig.RestartPolicy.Name}}'
+check "networks" "$sites " '{{range $name, $_ := .NetworkSettings.Networks}}{{$name}} {{end}}'
+check "published" "7364/tcp $docker_bind_address:$sites_port " \
+	'{{range $inside, $all := .HostConfig.PortBindings}}{{$inside}} {{range $all}}{{.HostIp}}:{{.HostPort}} {{end}}{{end}}'
+check "sees one folder" "/live false " '{{range .Mounts}}{{.Destination}} {{.RW}} {{end}}'
+if docker logs "$sites" 2>&1 | grep -q 'without a wall'; then
+	echo "WRONG  it has no wall"
+	wrong=1
+else
+	echo "ok     it has a wall"
+fi
+way_out="$( docker network inspect --format '{{index .Options "com.docker.network.bridge.enable_ip_masquerade"}}' "$sites" )"
+if [ "$way_out" = false ]; then
+	echo "ok     its network has no way out"
+else
+	echo "WRONG  its network has a way out"
+	wrong=1
+fi
 
 [ "$wrong" = 0 ] || fail "the lines with WRONG above"

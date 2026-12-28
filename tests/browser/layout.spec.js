@@ -181,6 +181,13 @@ for ( const [ name , { touch , ...viewport } ] of Object.entries( SIZES ) ) {
 			} , LONG );
 			await body.locator( "details" ).evaluateAll( ( all ) => all.forEach( ( one ) => { one.open = true; } ) );
 			await check( "services" );
+			await owner.evaluate( ( name ) => {
+				const made = new Date().toISOString();
+				const wanted = { address: `https://${name}.example.com` , instance: name , published_by: [ `${name}/lambdas/${name}` ] , allowed_hosts: [ `${name}.example.com` ] , framed_by: [ `https://${name}.example.com` ] };
+				const one = { app: "app" , app_name: name , name , is_owner: true , allowed: wanted , wanted , sum: "x" , used: 1e9 , times: [ made , made ] , live: { version: 1 , made , files: 1000 } , problem: null };
+				return Manage.enter( () => [ name , Build.card( "" , Build.rows( [ one , { ...one , wanted: undefined , problem: name } , { ...one , allowed: null , live: null } ].map( ( one ) => Sites.row( one ) ) , "" ) ) , Sites.question( one ) ] );
+			} , LONG );
+			await check( "sites" );
 			await owner.evaluate( () => Bell.showNumber( 1234 ) ?? Notices.put( "bell" , Text.get( "bell.asks" ) , "bell.choose" , () => {} , () => {} ) );
 			await check( "bell" );
 			await owner.evaluate( ( name ) => {

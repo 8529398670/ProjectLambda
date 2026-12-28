@@ -101,6 +101,7 @@ pub struct Settings {
 	pub updating: Updating ,
 	pub alerts: Alerts ,
 	pub notifications: Notifications ,
+	pub sites: Sites ,
 	pub docker: Docker ,
 	/// The SSH name of a machine with KVM, for the tests that need one.
 	pub test_machine: String ,
@@ -181,6 +182,21 @@ pub struct Updating {
 	pub check: Duration ,
 	/// How much of the disk has to stay free, in bytes.
 	pub free: u64 ,
+}
+
+/// The public sites, and the program that hands them out.
+#[ derive( Clone , Debug , PartialEq ) ]
+pub struct Sites {
+	/// Where that program answers, on `docker.bind_address`.
+	pub port: u16 ,
+	/// How much memory it can use, in bytes, and how many processors.
+	pub memory: u64 ,
+	pub cpus: String ,
+	/// How many bytes a second it sends to all together, and how many requests a minute one visitor
+	/// address can send.
+	pub speed: u64 ,
+	pub requests: u64 ,
+	pub kept: crate::sites::Settings ,
 }
 
 /// Where backups go and how many stay.
@@ -660,6 +676,7 @@ fn parse( raw: &str , file: &Path ) -> Parsed {
 	let alerts = read_alerts( &top.child( "alerts" ) );
 	let notifications = read_notifications( &top.child( "notifications" ) );
 	let services = services::read_services( &top.child( "services" ) );
+	let sites = read_sites( &top.child( "sites" ) , port );
 	sandboxes.service_hosts =
 		services.iter().map( |( name , one )| ( name.clone() , one.hosts.clone() ) ).collect();
 
@@ -720,6 +737,7 @@ fn parse( raw: &str , file: &Path ) -> Parsed {
 		updating ,
 		alerts ,
 		notifications ,
+		sites ,
 		docker ,
 		test_machine ,
 		pack ,
@@ -741,6 +759,28 @@ fn read_restore_test( section: &Section ) -> RestoreTest {
 	let longest = section.duration( "longest" , 4 * HOUR , MINUTE , 30 * DAY );
 	section.finish();
 	RestoreTest { machine , every , keep , longest }
+}
+
+fn read_sites( section: &Section , host: u16 ) -> Sites {
+	let port = section.number( "port" , 7364 , 1 , 65535 );
+	let port = u16::try_from( port ).unwrap_or_default();
+	if port == host {
+		section.wrong( "port" , "must be another one than the port of the host" );
+	}
+	let memory = section.size( "memory" , 128 * MB , 32 * MB , 100 * GB );
+	let cpus = section.text( "cpus" , "0.5" );
+	if !cpus.parse::<f64>().is_ok_and( |cpus| ( 0.1..=1024.0 ).contains( &cpus ) ) {
+		section.wrong( "cpus" , &format!( "must be a number from 0.1 to 1024, not {cpus:?}" ) );
+	}
+	let speed = section.size( "speed" , 5 * MB , 10_000 , 10 * GB );
+	let requests = section.number( "requests" , 300 , 10 , 1_000_000 );
+	let kept = crate::sites::Settings {
+		size: section.size( "size" , 2 * GB , MB , 10_000 * GB ) ,
+		versions: section.number( "versions" , 5 , 1 , 1000 ) ,
+		keep: section.duration( "keep" , 30 * DAY , Duration::ZERO , 3650 * DAY ) ,
+	};
+	section.finish();
+	Sites { port , memory , cpus , speed , requests , kept }
 }
 
 fn read_updating( section: &Section ) -> Updating {

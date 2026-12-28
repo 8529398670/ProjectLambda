@@ -44,6 +44,7 @@ use crate::json::Json;
 use crate::lists;
 use crate::log;
 use crate::people::{ Instance , People };
+use crate::sites;
 use crate::store::{
 	ACCOUNT_KEYS , ACCOUNT_PUBLIC , ACCOUNTS , API_KEYS , APP_RIGHTS , BACKUP_FILES , BACKUPS , Bucket ,
 	Database , GONE_ACCOUNTS , GONE_EARLY , HOLDERS , HOST_FILE , KNOWN_PEOPLE , OWNER_LISTS ,
@@ -117,6 +118,8 @@ pub enum What {
 	Version( Uuid ) ,
 	/// A repo, with the commits that the host knows in it.
 	Repo { name: String , commits: String } ,
+	/// A file of a public site, as it is on the disk.
+	Site( Uuid ) ,
 	/// Everything else, of one night.
 	Nightly( Uuid ) ,
 	/// What a restore has to take from later than the backup.
@@ -131,6 +134,7 @@ impl What {
 				Some( attached::folder_of( data_dir , *instance ).join( id.to_string() ) )
 			}
 			Self::Version( id ) => Some( data_dir.join( "versions" ).join( format!( "{id}.tar" ) ) ) ,
+			Self::Site( id ) => Some( sites::kept_folder( data_dir ).join( id.to_string() ) ) ,
 			_ => None ,
 		}
 	}
@@ -138,7 +142,7 @@ impl What {
 	/// How it is sealed. Attached files are sealed already.
 	fn kind( &self ) -> Option<SealedKind> {
 		match self {
-			Self::File { .. } => None ,
+			Self::File { .. } | Self::Site( _ ) => None ,
 			Self::Version( _ ) => Some( SealedKind::Version ) ,
 			Self::Repo { .. } => Some( SealedKind::Repo ) ,
 			Self::Nightly( _ ) => Some( SealedKind::Nightly ) ,
@@ -596,6 +600,7 @@ impl Backups {
 		};
 		let name = name.unwrap_or_else( || match what {
 			What::File { id , .. } => format!( "files/{id}" ) ,
+			What::Site( id ) => format!( "sites/{id}" ) ,
 			// Another key makes another file of it.
 			What::Version( id ) => {
 				format!( "versions/{}" , short_hash( &format!( "{id} {}" , keys.id ) ) )
@@ -1307,6 +1312,9 @@ impl State {
 		let is_it = |sent: &Sent| sent.what == *what && sent.key.is_none_or( |own| own == key );
 		if let What::File { id , .. } = what {
 			return self.files.get_key_value( &format!( "files/{id}" ) );
+		}
+		if let What::Site( id ) = what {
+			return self.files.get_key_value( &format!( "sites/{id}" ) );
 		}
 		let folder = match what {
 			What::Version( _ ) => "versions/" ,

@@ -31,10 +31,11 @@ use crate::backup::{ self , Sent , What };
 use crate::config;
 use crate::disk::write_new;
 use crate::encryption::{ HostKeys , SealedKind , Sum , Uuid };
+use crate::sites;
 use crate::store::{ Database , HOST_FILE , MAKING , MOVING , PEOPLE , instance_dir , private_folder };
 
 /// The folders of the data folder that a backup has something for.
-const FOLDERS: [ &str; 4 ] = [ "apps" , "instances" , "repos" , "versions" ];
+const FOLDERS: [ &str; 5 ] = [ "apps" , "instances" , "repos" , "sites/kept" , "versions" ];
 /// How much is saved in one step, in bytes.
 const AT_ONCE: usize = 32 * 1024 * 1024;
 /// More than any name of a bucket or place has.
@@ -405,6 +406,7 @@ fn put( order: &Order<'_> , folder: &Path , name: &str , sent: &Sent ) -> Result
 			attached::folder_of( folder , *instance ).join( id.to_string() )
 		}
 		What::Version( id ) => folder.join( "versions" ).join( format!( "{id}.tar" ) ) ,
+		What::Site( id ) => sites::kept_folder( folder ).join( id.to_string() ) ,
 		What::Repo { .. } => folder.join( "bundle" ) ,
 		_ => bail!( "it does not belong there" ) ,
 	};
@@ -516,6 +518,7 @@ fn move_into_place( folder: &Path , data_dir: &Path ) -> Result<()> {
 			if to.exists() {
 				fs::remove_dir( &to )?;
 			}
+			private_folder( to.parent().context( "it has no folder" )? )?;
 			fs::rename( from , to )?;
 		}
 	}

@@ -516,6 +516,27 @@ impl Failure {
 		Self::new( 409 , "lock_lost" , message ).with( "number" , number )
 	}
 
+	/// For a second update of a public site.
+	#[ must_use ]
+	pub fn update_running( wait: Duration ) -> Self {
+		let message = "Another update of this site is not finished yet.";
+		let wait = Some( wait.as_secs().max( 1 ) );
+		Self { retry_after: wait , ..Self::new( 409 , "update_running" , message ) }
+	}
+
+	/// For an update that touches what one that waits for its time changes.
+	#[ must_use ]
+	pub fn update_waits( update: Uuid , path: &str ) -> Self {
+		let message = "An update that waits for its time changes the same. Name it in replace.";
+		Self::new( 409 , "update_waits" , message ).with( "update" , update ).with( "path" , path )
+	}
+
+	#[ must_use ]
+	pub fn not_a_publisher( site: &str ) -> Self {
+		let message = "This lambda cannot publish to that site from here.";
+		Self::new( 403 , "not_a_publisher" , message ).with( "site" , site )
+	}
+
 	/// For a repeat that came too early.
 	#[ must_use ]
 	pub fn already_saved() -> Self {

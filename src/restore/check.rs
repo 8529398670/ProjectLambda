@@ -15,6 +15,7 @@ use crate::encryption::{ HostKeys , Key , Sum , Uuid };
 use crate::lists;
 use crate::owner::{ self , ListKeys };
 use crate::people::{ self , People , Settings };
+use crate::sites;
 use crate::store::Database;
 
 /// What there is, and what is wrong with it.
@@ -26,6 +27,8 @@ pub struct Checked {
 	pub notes: u64 ,
 	pub files: u64 ,
 	pub versions: u64 ,
+	/// The files of public sites.
+	pub sites: u64 ,
 	pub lists: u64 ,
 	/// What could not be checked, because the host does not know how it should be.
 	pub unknown: u64 ,
@@ -62,6 +65,12 @@ pub fn try_data( data_dir: &Path , secret: Key ) -> Result<Checked> {
 		if path.exists() {
 			found.versions += 1;
 			found.compare( &path , Some( hash ) )?;
+		}
+	}
+	for ( name , is_whole ) in host.view( |tx| sites::check_all( tx , data_dir ) )? {
+		found.sites += 1;
+		if !is_whole {
+			found.wrong.push( format!( "the file {name} of a public site is missing or damaged" ) );
 		}
 	}
 	let settings = Settings {

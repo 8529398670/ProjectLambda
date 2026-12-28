@@ -57,6 +57,7 @@ pub mod sandboxes;
 pub mod schedules;
 pub mod schema;
 pub mod services;
+pub mod sites;
 pub mod store;
 pub mod update;
 pub mod web;

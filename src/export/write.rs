@@ -15,6 +15,7 @@ use crate::apps::{ Apps , Contents };
 use crate::attached;
 use crate::backup::moment::{ self , Part };
 use crate::backup::outgoing::Outgoing;
+use crate::config::edit;
 use crate::docs::{ self , Chosen };
 use crate::encryption::{ FileSealer , HostKeys , Key , Uuid , sealed_size };
 use crate::people::{ self , Instance , People };
@@ -183,7 +184,9 @@ impl Source<'_> {
 		let mut parts = Vec::new();
 		for name in names {
 			let ( size , from ) = if name == APP {
-				let text = self.app.as_ref().map( |app| app.text.clone() ).unwrap_or_default();
+				let text = self.app.as_ref().map( |app| app.text.as_str() ).unwrap_or_default();
+				// A public address belongs to the host that it leads to.
+				let text = edit::change( text , &[ "sites" ] , None )?;
 				( text.len() as u64 , From::Text( text.into_bytes() ) )
 			} else if name.starts_with( "collections/" ) {
 				let text = texts.next().context( "a collection has no settings" )?;

@@ -36,6 +36,6 @@ for sent in got[ "input" ][ "requests" ]:
 	number = result.get( "number" , number ) if isinstance( result , dict ) else number
 if got[ "input" ].get( "say" ):
 	print( json.dumps( answers ) , file=sys.stderr )
-if answers and answers[ -1 ].get( "result" , {} ).get( "revision" , 1000 ) < got[ "input" ].get( "fail_below" , 0 ):
+if answers and ( answers[ -1 ].get( "result" ) or {} ).get( "revision" , 1000 ) < got[ "input" ].get( "fail_below" , 0 ):
 	sys.exit( 1 )
 json.dump( { "result": { "answers": answers , "context": context } } , sys.stdout )

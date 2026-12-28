@@ -264,6 +264,10 @@ await host.services.disconnect( "google" );
 
 These are the services that the lambdas of the page list under [`accounts`](lambdas.md#connected-accounts). If one is not connected, `connect` opens the question of the host in place of the page, and after that the page is loaded again at the same view. So save what is being typed first, call it only when somebody presses a button, and look at `list` when the page starts. The page never gets a token or a key.
 
+## Public sites
+
+A page publishes through [a lambda](lambdas.md#public-sites), and gives it the docs that it needs as in any other call. The first time, the host asks the person and names the address, because everybody can read what goes there. If they say no, the call gives `not_allowed`.
+
 ## Notifications
 
 ```js

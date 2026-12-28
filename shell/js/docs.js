@@ -183,6 +183,7 @@ const Docs = {
 		// The host opens the others by itself.
 		for ( const part of parts ) if ( !await this.isPlain( page , part.collection ) ) closed.push( part );
 		if ( closed.length === 0 || await Picks.opens( page , closed ) ) return { envelope: await Page.send( page , { verb , input: rest , idempotency_key , ...act } ) };
+		await Sites.allow( page , lambda );
 		for ( let isLast = false; ; isLast = true ) {
 			const given = await this.permit( page , lambda , closed , action_id );
 			const envelope = await Page.send( page , { verb , input: { ...rest , docs: given } , idempotency_key , ...act } );

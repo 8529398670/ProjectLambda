@@ -129,6 +129,17 @@ impl Manage {
 				items.push( entry( "app" , &app.slug , Some( problem ) ) );
 			}
 		}
+		let sites = self.apps().public_sites()?;
+		for site in sites.iter().filter( |one| one.allowed.as_ref() != Some( &one.in_file ) ) {
+			let name = format!( "{} ({})" , site.name , site.app_name );
+			items.push( entry( "site_waits" , &name , Some( site.in_file.address.clone() ) ) );
+		}
+		for ( app , name , problem ) in self.people().database().view( crate::sites::problems )? {
+			if let Some( site ) = sites.iter().find( |one| one.app == app && one.name == name ) {
+				let name = format!( "{name} ({})" , site.app_name );
+				items.push( entry( "site_problem" , &name , Some( problem ) ) );
+			}
+		}
 		// A lambda without a secret that it lists fails once it asks for it.
 		let places = self.apps().places();
 		for piece in self.apps().pieces().all().iter().filter( |one| one.kind == PieceKind::Lambda )

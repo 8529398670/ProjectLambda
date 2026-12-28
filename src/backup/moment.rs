@@ -17,6 +17,7 @@ use crate::attached;
 use crate::collections;
 use crate::encryption::Uuid;
 use crate::people::Instance;
+use crate::sites;
 use crate::store::{
 	Bucket , COPIES , COPY_BODY , DOC_BODY , DOC_CHANGES , DOC_IDS , DOC_INDEX , DOC_META , Database ,
 	FILES , FILES_OF_DOC , HOST_FILE , LIST_CHANGES , LOST , OPEN_LINK_KEYS , OPEN_LINKS , RETRY_KEYS ,
@@ -170,6 +171,12 @@ fn versions( tx: &Tx , data_dir: &Path ) -> Result<Vec<What>> {
 	Ok( found.into_iter().map( What::Version ).collect() )
 }
 
+/// The files of public sites. One that is lost stops no backup: the restore says what is missing.
+fn of_sites( tx: &Tx , data_dir: &Path ) -> Result<Vec<What>> {
+	let all = sites::all_kept( tx )?.into_iter().map( What::Site );
+	Ok( all.filter( |what| what.path( data_dir ).is_some_and( |path| path.exists() ) ).collect() )
+}
+
 /// What a backup of now would need besides the databases.
 pub fn needs_now(
 	data_dir: &Path ,
@@ -179,6 +186,7 @@ pub fn needs_now(
 ) -> Result<Vec<What>> {
 	let texts = read_texts( data_dir , config_file )?;
 	let mut needs = host.view( |tx| versions( tx , data_dir ) )?;
+	needs.extend( host.view( |tx| of_sites( tx , data_dir ) )? );
 	needs.extend( repos( data_dir )? );
 	for instance in instances {
 		needs.extend( instance.database.view( |tx| look_at_files( tx , instance.id , &texts ) )?.0 );
@@ -215,6 +223,7 @@ impl Moment {
 		let mut snapshots = snapshots.into_iter();
 		let own = snapshots.next().context( "the host has a database" )?;
 		let mut needs = versions( own.tx() , data_dir )?;
+		needs.extend( of_sites( own.tx() , data_dir )? );
 		needs.extend( repos( data_dir )? );
 		let mut parts = vec![ Part::new( HOST_FILE.to_owned() , own , LeftOut::default() )? ];
 		for ( instance , snapshot ) in instances.iter().zip( snapshots ) {

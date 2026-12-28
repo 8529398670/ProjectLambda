@@ -131,6 +131,8 @@ This needs a Linux machine with Docker and KVM (`/dev/kvm`), and a Cloudflare tu
 3. Run `docker/run.sh` again. It builds the host and starts it.
 4. Run `docker/host.sh owner-link` and open the link that it prints.
 
+If an app is to have a public site, the tunnel also needs a route from the address of that site to port 7364. A small program of its own answers there, so the sites stay up while the host is updated.
+
 Then add a repo and an app, here or in the settings of the host in the browser:
 
 ```bash

@@ -7,7 +7,7 @@ use serde_json::{ Value , json };
 
 use super::client::send;
 use super::line::with_key;
-use super::sign_in::{ Browser , secret_of , with_app };
+use super::sign_in::{ Browser , secret_of , with_app , with_app_and };
 use super::{ HOME , Host };
 use crate::encryption::Uuid;
 use crate::keys::CallKey;
@@ -131,6 +131,9 @@ const RIGHTS: &[ ( Who , &[ &str ] ) ] = &[
 			"session.sign_out" ,
 			"setup.finish" ,
 			"shortcuts.save" ,
+			"sites.go_back" ,
+			"sites.settings" ,
+			"sites.versions" ,
 		] ,
 	) ,
 	(
@@ -180,6 +183,8 @@ const RIGHTS: &[ ( Who , &[ &str ] ) ] = &[
 			"owner.publish" ,
 			"restores.make" ,
 			"restores.read" ,
+			"sites.allow" ,
+			"sites.test" ,
 		] ,
 	) ,
 	(
@@ -248,6 +253,7 @@ const RIGHTS: &[ ( Who , &[ &str ] ) ] = &[
 			"services.key" ,
 			"services.list" ,
 			"services.token" ,
+			"sites.list" ,
 		] ,
 	) ,
 	(
@@ -292,6 +298,13 @@ const RIGHTS: &[ ( Who , &[ &str ] ) ] = &[
 			"links.keys" ,
 			"links.make" ,
 			"links.stop" ,
+			"sites.begin" ,
+			"sites.cancel" ,
+			"sites.finish" ,
+			"sites.forget" ,
+			"sites.put" ,
+			"sites.redirect" ,
+			"sites.remove" ,
 		] ,
 	) ,
 ];
@@ -467,7 +480,9 @@ fn input_about_people( host: &Host , instance: Uuid , owner: &Someone , verb: &s
 
 #[ test ]
 fn every_verb_answers_as_the_table_says() {
-	let ( host , table ) = ( with_app() , table() );
+	// Everybody asks for everything within a minute.
+	let host = with_app_and( |settings| settings.people.requests = 100_000 );
+	let table = table();
 	let known: Vec<_> = host
 		.dispatcher
 		.verbs()

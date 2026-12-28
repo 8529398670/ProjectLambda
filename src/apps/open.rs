@@ -88,6 +88,26 @@ impl Apps {
 	/// One that is not there is left out.
 	fn lambdas_of( &self , page: &Piece , instance: &Instance ) -> Json {
 		let pieces = self.pieces();
+		// If the sites cannot be read, nothing can be published either.
+		let sites = self.public_sites().unwrap_or_default();
+		let sites: Vec<_> = sites.into_iter().filter_map( |one| one.allowed ).collect();
+		// A lambda can hand what it got to the ones that it calls.
+		let publishes = |lambda: &Arc<Piece>| {
+			let ( mut found , mut left ) = ( BTreeSet::new() , vec![ Arc::clone( lambda ) ] );
+			let mut addresses = BTreeSet::new();
+			while let Some( one ) = left.pop() {
+				if !found.insert( one.id ) {
+					continue;
+				}
+				let of_one = sites.iter().filter( |site| {
+					site.instance == instance.id && site.published_by.contains( &one.id )
+				});
+				addresses.extend( of_one.map( |site| site.address.clone() ) );
+				let next = one.lambdas.iter();
+				left.extend( next.filter_map( |name| pieces.find( name , PieceKind::Lambda ).ok() ) );
+			}
+			addresses.into_iter().collect::<Vec<_>>()
+		};
 		let found = page
 			.lambdas
 			.iter()
@@ -96,12 +116,15 @@ impl Apps {
 			let collections = lambda.collections.iter();
 			let collections = collections.map( |( name , access )| ( name.clone() , word( *access ) ) );
 			let sign = instance.keys.lambda( lambda.id ).public();
-			Json::object( [
+			let addresses = publishes( &lambda );
+			let addresses = ( !addresses.is_empty() ).then( || ( "publishes" , addresses.into() ) );
+			let about = [
 				// As the page lists it, which can be a name from before a rename.
 				( "name" , name.as_str().into() ) ,
 				( "sign" , URL_SAFE_NO_PAD.encode( sign.as_bytes() ).into() ) ,
 				( "collections" , Json::Object( collections.collect() ) ) ,
-			])
+			];
+			Json::object( about.into_iter().chain( addresses ) )
 		});
 		Json::List( shown.collect() )
 	}

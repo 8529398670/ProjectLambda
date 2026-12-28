@@ -147,6 +147,15 @@ notifications:              # what apps and the host tell people
   keep: 30d                 # how long the list has them
   try_for: 1d               # how long one is tried while a service is down
   from_one_app: 60          # the most that one app sends to one person in an hour; more is only in the list
+sites:                      # the public sites of apps, and the program that hands them out
+  port: 7364                # where it answers, on docker.bind_address; the tunnel leads the address of each site there
+  memory: 128MB             # the most memory it gets
+  cpus: 0.5                 # and the most processors
+  speed: 5MB                # how much it sends in a second, to all visitors together
+  requests: 300             # how many requests a minute one visitor address can send
+  size: 2GB                 # the most that is kept for one site, older versions too
+  versions: 5               # how many versions of a site are kept
+  keep: 30d                 # for how long, after another one took its place
 disk: 20GB                  # the most that the data folder may take
 images: 8GB                 # how much of it images and the caches of builds may take; the ones in use always stay
 docker:                     # read only by the scripts in docker/

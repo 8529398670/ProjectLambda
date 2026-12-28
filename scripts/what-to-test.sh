@@ -46,7 +46,7 @@ parts=()
 ! touches '^crates/(runner|guest|link)/|^docker/(runner|builder)' || parts+=( builds )
 ! touches '^src/(runner|sandboxes|jobs|lambdas|outside)|^src/web/(listener|lambdas|tests/)|^crates/link/|^tests/browser/repo/lambdas/' \
 	|| parts+=( host )
-! touches '^docker/|^src/(outside|repos)/|^src/main\.rs$|^tests/(container\.py|sandbox\.sh)$' || parts+=( containers )
+! touches '^docker/|^crates/sites/|^src/(outside|repos|sites)/|^src/main\.rs$|^tests/(container\.py|sandbox\.sh)$' || parts+=( containers )
 ! touches '^docker/builder/|^src/releases/|^src/runner/firecracker|^tests/(images\.py$|apps/(bad-)?images/)' \
 	|| parts+=( images )
 ! touches '^docker/|^tests/deploy\.py$|^src/(restore|backup|update)' || parts+=( deploy )

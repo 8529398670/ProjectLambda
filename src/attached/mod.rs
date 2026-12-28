@@ -679,6 +679,18 @@ impl Attached {
 		Ok( answer )
 	}
 
+	/// Opens a file that a lambda can read, for something else that the host does for it.
+	pub( crate ) fn reader( &self , call: &Call , id: Uuid ) -> Result<FileReader> {
+		let from = self.from( call )?;
+		let ( key , record ) = from.instance.database.view( |tx| {
+			let ( holder , record ) = Self::find( tx , &from , id , Access::Read , true )?;
+			let files = holder.files_keys( tx , &from.instance , from.reach )?;
+			Ok( ( key_of( &files , id , &record )? , record ) )
+		})?;
+		let file = self.open( &from.instance , id )?;
+		Ok( FileReader { file , key , id , record , ending: from.reach.ending.clone() } )
+	}
+
 	fn details( self: &Arc<Self> , call: &mut Call , input: &Input ) -> Result<Json> {
 		let ( from , id ) = ( self.from( call )? , read_id( input , "file" )? );
 		from.instance.database.view( |tx| {

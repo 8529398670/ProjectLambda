@@ -546,6 +546,36 @@ fn an_app_comes_beside_or_instead() {
 	assert_eq!( text( &old ) , changed );
 }
 
+/// The public address of an app is not in its export, and stays where it was at an import.
+#[ test ]
+fn public_sites_stay_out() {
+	let host = with_app();
+	let text = || host.apps.contents( "test" , None ).unwrap().unwrap();
+	let sites = "sites:\n  main:\n    address: https://blog.example.com  # mine\n    published_by: [test/lambdas/docs]\n    allowed_hosts: [\"a.example.org\"]\n";
+	let before = text();
+	let with_site = format!( "{}\n{sites}" , before.text.trim_end() );
+	host.apps
+		.save( &with_site , Goal::Change { id: before.id , was: &before.text } )
+		.unwrap()
+		.unwrap();
+	let file = sealed( &host , &an_app() );
+	let entries = entries_of( &file );
+	assert!(
+		entries
+			.iter()
+			.all( |( _ , bytes , _ )| !String::from_utf8_lossy( bytes ).contains( "blog.example.com" ) )
+	);
+	let id = bring( &host , &file );
+	assert_eq!( shown( &host , id )[ "app" ][ "is_same" ] , true );
+	assert_eq!( take( &host , id , ForApp::Replace )[ "problem" ] , Value::Null );
+	let read = |text: &str| crate::config::edit::read( text , "sites" ).unwrap();
+	assert!( read( &with_site ).is_some() );
+	assert_eq!(
+		format!( "{:?}" , read( &text().text ) ).replace( "Plain" , "Text" ) ,
+		format!( "{:?}" , read( &with_site ) ).replace( "Plain" , "Text" )
+	);
+}
+
 /// One thing in a file: its name, its bytes, and what it is.
 type Entry = ( String , Vec<u8> , EntryType );
 

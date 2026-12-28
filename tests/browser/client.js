@@ -17,7 +17,7 @@ const Crypt = vm.runInThisContext( "Crypt" );
 await Crypt.start();
 if ( Crypt.trouble ) throw new Error( `the shell's checks failed: ${Crypt.trouble}` );
 
-const names = [ "device" , "updating" , "connection" , "transport" , "fields" , "query" , "pick" , "picks" , "owner" , "owner_key" , "keys" , "app_keys" , "store" , "lists" , "trust" , "shared" , "back" , "right" , "granting" , "copy" , "sharing" , "visits" , "docs" , "files" , "links" , "stream" , "undo" , "recovery" , "sign_in" , "joining" ];
+const names = [ "device" , "updating" , "connection" , "transport" , "fields" , "query" , "pick" , "picks" , "owner" , "owner_key" , "keys" , "app_keys" , "store" , "lists" , "trust" , "shared" , "back" , "right" , "granting" , "copy" , "sharing" , "visits" , "sites" , "docs" , "files" , "links" , "stream" , "undo" , "recovery" , "sign_in" , "joining" ];
 const files = await Promise.all( names.map( ( name ) => read( `js/${name}.js` ) ) );
 // Each client gets a connection of its own from this.
 const load = new Function( "Text" , "navigator" , "fetch" , "location" , `${files.join( "\n" )}\n// Docs asks the page that is open, and there are no screens here.

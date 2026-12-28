@@ -5,6 +5,7 @@
 .dockerignore
 .run/
 target/
+**/target/
 data/
 dist/
 *.db

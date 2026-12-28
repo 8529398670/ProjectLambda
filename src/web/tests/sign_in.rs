@@ -98,7 +98,12 @@ pub fn finish( host: Host ) -> Host {
 /// As `set_up`, and with the app of the browser tests at /test. The host can read its
 /// collections.
 pub fn with_app() -> Host {
-	let host = finish( Host::start( Setup::WithLambdas ) );
+	with_app_and( |_| {} )
+}
+
+/// The same with other settings.
+pub fn with_app_and( change: impl FnOnce( &mut crate::config::Settings ) ) -> Host {
+	let host = finish( Host::start_with( Setup::WithLambdas , change ) );
 	let id = *host.people.instance_names().values().next().unwrap();
 	let instance = host.people.instance( id ).unwrap();
 	for name in [ "cards" , "notes" , "reports" ] {

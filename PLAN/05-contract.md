@@ -126,6 +126,8 @@ Rules for every other call:
 
 **The host never answers 502 or 504.** Cloudflare [puts its own page in place of both](https://developers.cloudflare.com/support/troubleshooting/http-status-codes/cloudflare-5xx-errors/error-502-504/), and only its Enterprise plan can turn that off, so the caller would lose the envelope. The client library does not rely on the code alone: any answer without the envelope did not come from the host, and means that the host could not be reached or took too long. A 502, 504 or 524 is the usual one. With no answer at all, the library gives the page an error with the code `offline`, which is not an HTTP status.
 
+**Codes for publishing.** `not_a_publisher` is a 403: the app’s file does not name this lambda for the site, or the owner has not said yes yet. `update_running` and `update_waits` are 409: another update is open, or one that waits for its time changes the same.
+
 **Codes for a person’s computer.** A lambda that runs there can also fail with these error codes. They come with 503, except `not_approved`, which is a 403, and `bad_package`, which is a 500. The 503s have no `Retry-After`, so the client library does not try again by itself.
 
 | Error code | Meaning |

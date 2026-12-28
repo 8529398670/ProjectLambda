@@ -243,6 +243,16 @@ pub const NOTICES_WAITING: Bucket = Bucket( "notices_waiting" );
 pub const CONNECTED: Bucket = Bucket( "connected" );
 /// How often the key of a service was handed out today, below whose it is.
 pub const SERVICE_COUNTS: Bucket = Bucket( "service_counts" );
+/// The public sites of each app.
+pub const SITES: Bucket = Bucket( "sites" );
+/// By the site and the number: what a kept version is, and what it has.
+pub const SITE_VERSIONS: Bucket = Bucket( "site_versions" );
+pub const SITE_MANIFESTS: Bucket = Bucket( "site_manifests" );
+/// Updates of sites that are not live yet, and what each of them changes.
+pub const SITE_UPDATES: Bucket = Bucket( "site_updates" );
+pub const SITE_CHANGES: Bucket = Bucket( "site_changes" );
+/// By the site and the hash: a file that is kept for it.
+pub const SITE_FILES: Bucket = Bucket( "site_files" );
 pub const NOTICE_CHOICES: Bucket = Bucket( "notice_choices" );
 /// What somebody was told that still lasts.
 pub const NOTICES_TOLD: Bucket = Bucket( "notices_told" );
@@ -253,7 +263,7 @@ pub const PUSH_DEVICES: Bucket = Bucket( "push_devices" );
 pub const PORTAL: Bucket = Bucket( "portal" );
 
 /// Every bucket of host.db.
-pub const HOST_BUCKETS: [ Bucket; 59 + cfg!( feature = "portal" ) as usize ] = [
+pub const HOST_BUCKETS: [ Bucket; 65 + cfg!( feature = "portal" ) as usize ] = [
 	PEOPLE ,
 	ACCOUNTS ,
 	INSTANCES ,
@@ -310,6 +320,12 @@ pub const HOST_BUCKETS: [ Bucket; 59 + cfg!( feature = "portal" ) as usize ] = [
 	NOTICES_WAITING ,
 	CONNECTED ,
 	SERVICE_COUNTS ,
+	SITES ,
+	SITE_VERSIONS ,
+	SITE_MANIFESTS ,
+	SITE_UPDATES ,
+	SITE_CHANGES ,
+	SITE_FILES ,
 	NOTICE_CHOICES ,
 	NOTICES_TOLD ,
 	PUSH_DEVICES ,

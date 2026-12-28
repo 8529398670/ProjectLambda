@@ -941,6 +941,47 @@ services:
   go_back: Back to the app
   over: This is over. It works once, for 10 minutes, and only in the browser where it began.
 
+sites:
+  heading: Public
+  body: Sites that everybody can open with no account. Lambdas publish them, and a program of its own hands them out, so a visit never reaches the host.
+  none: No app has a public site.
+  new: Add a site
+  how: "Write it into the settings of its app, under sites, with its address, its instance and the lambdas that publish it. Then it is here and waits for your yes."
+  wanted: It is not public before you allow it.
+  changed: Its settings were changed. Until you allow that, it stays as it was.
+  look: Look at it
+  allow: "Everybody will be able to read what is published at {address}."
+  instance: "Published from: {instance}"
+  lambdas: "Published by: {lambdas}"
+  hosts: "Its pages can load from: {hosts}"
+  frames: "Can be shown inside: {frames}"
+  route: Your tunnel needs a route from this address to the port of the site server, which is in config.yaml under sites. The button Test the address says if that is right.
+  allowed: "{address} is public now."
+  live: "Live since {time}, with {count} files"
+  empty: Nothing is published yet.
+  waits: "An update goes live {time}. The host can read it."
+  used: "{bytes} are kept for it"
+  problem: "An update did not go live: {reason}"
+  test: Test the address
+  testing: Looking for it …
+  found: "{address} leads to the site server."
+  found_other: "Something else answers at {address}. Look at the route of the tunnel."
+  found_nobody: "Nothing answers at {address}. Look at the route of the tunnel, and if the site server runs."
+  versions: Versions
+  versions_body: What everybody saw before is kept for a while, so that you can go back to it.
+  is_live: Everybody sees this one.
+  went_back: Somebody went back to an older version.
+  made_by: "By {lambda}, with {count} changes"
+  returns: "Would bring back {count} files that were taken down"
+  go_back: Go back to this
+  go_back_text: "Everybody will see the site as it was {time}."
+  go_back_returns: "This brings back what was taken down: {paths}"
+  is_back: The older version is live.
+  ask_heading: Publish this?
+  ask: "{app} publishes at {address}. Everybody can read what goes there, also from docs that only your devices can open."
+  of_admin: What is public from this instance, and going back to an older version of it.
+  link: Show public sites
+
 robots:
   heading: Service accounts
   body: A service account is for scripts. Nobody can sign in to it, it opens no docs that only devices can read, and it stays when whoever made it leaves.
@@ -1091,6 +1132,8 @@ attention:
   secret: "{name} needs a secret that is not there"
   sender_failed: Messages about what needs you do not arrive
   senders: Nobody is told when something needs you
+  site_problem: "An update of the public site {name} did not go live"
+  site_waits: "The public site {name} waits for your yes"
   slow: "{name} is slow, and something would help"
 
 # What a phone shows. Nothing of a doc or a log is in it.
@@ -1212,6 +1255,8 @@ activity:
   did_security_save: Picked how private everything is
   did_settings_undo: Took back a change of the settings
   did_setup_finish: Set up the host
+  did_sites_allow: Let an app have a public site
+  did_sites_go_back: Put an older version of a public site back
   did_signed_in: Signed in
   did_start_over: Set the list of devices aside, to start over
   did_start_over_back: Put the older list of devices back

@@ -199,6 +199,42 @@ accounts:
 - **It reaches the addresses of the service** beside its own `allowed_hosts`, and the person sees both before they say yes.
 - **In a schedule** it works for the person who made it. Through a link for visitors there is no account, so it does not work.
 
+## Public sites
+
+A lambda can publish a website that everybody can read, such as a blog. Its files are finished: no lambda runs when somebody opens it, and it stays up while the host is updated. The app lists the site:
+
+```yaml
+sites:
+  blog:
+    address: https://blog.example.com
+    published_by: [apps/lambdas/publish]
+```
+
+The owner adds the address to the tunnel, for the port of the site server, and says yes under Public in the settings. Before that, and after a change here, `sites.begin` gives `not_a_publisher`.
+
+An update shows as a whole or not at all:
+
+```python
+update = host( "sites.begin" , { "site": "blog" , "wait": 30 } )[ "update" ]
+host( "sites.put" , { "update": update , "items": [
+	{ "path": "index.html" , "text": "<!doctype html><!--part:menu--><h1>Hello</h1>" } ,
+	{ "part": "menu" , "text": "<nav>…</nav>" } ,
+	{ "path": "photo.jpg" , "file": file_id } ,
+] } )
+host( "sites.redirect" , { "update": update , "from": "/old.html" , "to": "/" } )
+host( "sites.finish" , { "update": update } )
+```
+
+- **An item** has a `path` or a `part`, and one of `text`, `data` (in Base64) and `file` (the ID of a file in the host). `"unlisted": true` keeps a page away from search engines.
+- **A part** is put in wherever a page has `<!--part:menu-->`. Use one for what is on every page, so that a new menu is one change and not a thousand.
+- **What an update does not name** stays as it was. `sites.remove` takes `paths` and `parts` away.
+- **Only one update is open at a time.** `sites.begin` waits up to `wait` seconds for the other one, and then gives `update_running`. One that nobody finishes ends after 15 minutes. Use `sites.cancel` if something goes wrong.
+- **At a set time**: `sites.finish` takes `at`, a year from now at most. Until then `sites.list` has it under `waiting`. Another update that changes the same paths gets `update_waits`, unless it names the first one in `replace` of `sites.begin`.
+- **Taking something down for good**: remove it, and then name it in `paths` of `sites.forget`, which takes it out of the older versions too. Otherwise going back to one of them brings it back.
+- **Paths** have letters, digits, `-`, `_`, `.` and `/`. `/about/` is `about/index.html`, and `404.html` is shown for what is not there. A kind of file that browsers do not show is a download.
+- **Scripts and styles** have to be files of the site. What is written into a page does not run.
+- **Only somebody who may change things** can publish, also through a schedule. Viewers get `read_only`.
+
 ## Many calls in a row
 
 `run: warm` keeps the program for the next call of the same person, for a lambda that is slow to load. It then has to read one line for each call and write its answer as one line, until stdin ends. Do this only if a measurement says so, and never for one that works with end-to-end docs, which always get a new one.

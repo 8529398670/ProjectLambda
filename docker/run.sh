@@ -95,7 +95,7 @@ threads="$( docker info --format '{{.NCPU}}' )"
 as_root -v "$data_dir:/data" "$image:next" -c '
 	# The folders of the runner and the list of networks can be there before the first start
 	# has worked.
-	if ls -A /data | grep -qvxE "link|vm|networks" && [ ! -e /data/host.db ]; then exit 3; fi
+	if ls -A /data | grep -qvxE "link|vm|networks|sites" && [ ! -e /data/host.db ]; then exit 3; fi
 	find /data -path /data/vm -prune -o -exec chown -h "$1:$1" {} + && chmod 700 /data' sh "$container_user" \
 	|| fail "$data_dir holds something else, or cannot be handed to the container's user"
 as_root -v "$config_file:/config.yaml" -v "$secret_file:/secret.key" "$image:next" -c '
@@ -148,6 +148,44 @@ for one in "$image" "$runner"; do
 	docker tag "$one:next" "$one:latest"
 	docker image rm "$one:next" >/dev/null
 done
+
+# The site server. It is not a part of the swap above, so the sites stay up whatever happens to an
+# update of the host. It is replaced only if its program, its settings or its folder changed.
+put_sites() {
+	local live wanted taken
+	live="$( make_sites_folder "$image:latest" "$data_dir" )" || fail "the site server has no folder"
+	build_sites "$sites:next" || fail "the site server could not be built"
+	# Not its ID, which can be another one after each build, also of the same.
+	wanted="$( docker image inspect --format '{{.RootFS.Layers}} {{json .Config}}' "$sites:next" | sha256sum )"
+	wanted="${wanted%% *} $live $docker_bind_address:$sites_port"
+	wanted="$wanted $sites_memory $sites_cpus $sites_speed $sites_requests"
+	if [ "$( inspect '{{index .Config.Labels "settings"}} {{.State.Running}}' "$sites" )" = "$wanted true" ]; then
+		return
+	fi
+	taken="$( docker ps --filter "publish=$sites_port" --format '{{.Names}}' | grep -vx "$sites" || true )"
+	[ -z "$taken" ] || fail "port $sites_port is taken by the container $taken"
+	make_sites_network "$sites" || fail "the network $sites could not be made"
+	docker rm --force "$sites-old" >/dev/null 2>&1 || true
+	if is_there "$sites"; then
+		docker rename "$sites" "$sites-old"
+		docker stop "$sites-old" >/dev/null
+	fi
+	if start_sites "$sites" "$sites:next" "$data_dir" "$sites" "$docker_bind_address:$sites_port" \
+		"$sites_memory" "$sites_cpus" "$sites_speed" "$sites_requests" "$wanted" \
+		&& ( wait_until_healthy "$sites" ); then
+		docker rm "$sites-old" >/dev/null 2>&1 || true
+		docker tag "$sites:next" "$sites:latest"
+		echo "The site server is new, on $docker_bind_address:$sites_port"
+		return
+	fi
+	docker rm --force "$sites" >/dev/null 2>&1 || true
+	if is_there "$sites-old"; then
+		docker rename "$sites-old" "$sites" && docker start "$sites" >/dev/null
+	fi
+	fail "the new site server does not work, so the one before is back if there was one"
+}
+( put_sites ) || echo "The host is fine, but its public sites need a look" >&2
+
 # The timer that sends the backups. It runs as this user, whose rclone knows the place.
 units="$HOME/.config/systemd/user"
 if command -v systemctl >/dev/null && systemctl --user show-environment >/dev/null 2>&1; then

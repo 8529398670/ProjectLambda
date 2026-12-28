@@ -8,10 +8,11 @@ import { execFileSync } from "node:child_process";
 import { access , appendFile , readFile , readdir , writeFile } from "node:fs/promises";
 import path from "node:path";
 import { tell } from "./bell.js";
-import { letIn } from "./clients.js";
+import { letIn , lookAtClients } from "./clients.js";
 import { look , lookAsOther , lookAtPeople , newestSteps , stateOf } from "./look.js";
 import { makeSafer , PIN } from "./safer.js";
 import { grant , makeKeys } from "./scripts.js";
+import { publish } from "./sites.js";
 import { lookAtSchedules , plan , receive } from "./schedules.js";
 
 const [ tree , name ] = process.argv.slice( 2 );
@@ -219,6 +220,9 @@ try {
 	const people = await manage( other.account , groups );
 	const scripts = await makeKeys( client , host.address , people.instance , granted );
 	const clients = await letIn( host , client );
+	const site = await publish( host , client );
+	// The site is one of an app that was added after that.
+	clients.seen = await lookAtClients( host.address , client , clients.key );
 	// The service account is one of the people too, and the last app counts.
 	people.seen = await lookAtPeople( client , people.instance );
 	const bell = await tell( client , page );
@@ -226,7 +230,7 @@ try {
 	const incoming = await receive( client , page );
 	const seen = await look( client , page , accounts );
 	if ( seen.steps.length < newestSteps || seen.devices.length !== 2 ) throw new Error( "something is missing" );
-	const kept = { recovery: Buffer.from( client.recovery ).toString( "base64" ) , accounts , other , safer , people , scripts , bell , schedules , incoming , clients , seen , steps };
+	const kept = { recovery: Buffer.from( client.recovery ).toString( "base64" ) , accounts , other , safer , people , scripts , bell , schedules , incoming , clients , site , seen , steps };
 	await host.halt();
 	await writeFile( path.join( host.folder , "kept.json" ) , JSON.stringify( kept , null , "\t" ) );
 	// Nothing in it says whose computer it was.

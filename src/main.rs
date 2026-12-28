@@ -54,6 +54,7 @@ use projectlambda::runner::{ FirecrackerRunner , ProcessRunner , Runner };
 use projectlambda::sandboxes::Sandboxes;
 use projectlambda::schedules::{ self , Schedules };
 use projectlambda::services::{ self , Services };
+use projectlambda::sites::{ self , Sites };
 use projectlambda::store::Database;
 use projectlambda::update::{ Door , Update };
 use projectlambda::web::{
@@ -534,13 +535,14 @@ fn try_data( out: &mut dyn Write ) -> Result<()> {
 	let found = restore::try_data( &settings.data_dir , secret )?;
 	writeln!(
 		out ,
-		"{} records, {} docs, {} copies, {} notes, {} files, {} versions and {} lists" ,
+		"{} records, {} docs, {} copies, {} notes, {} files, {} versions, {} files of sites and {} lists" ,
 		found.records ,
 		found.docs ,
 		found.copies ,
 		found.notes ,
 		found.files ,
 		found.versions ,
+		found.sites ,
 		found.lists
 	)?;
 	if found.unknown > 0 {
@@ -891,7 +893,8 @@ fn serve( alone: Option<u16> , closed: Option<String> ) -> Result<()> {
 			THREADS
 				+ sandboxes.most_calls()
 				+ lambdas::MOST_PAUSES
-				+ MOST_WAITING + MOST_LOOKUPS ,
+				+ MOST_WAITING + MOST_LOOKUPS
+				+ sites::MOST_WAITING ,
 		)
 		.build()?;
 	let for_lambdas = runtime
@@ -1002,7 +1005,7 @@ fn serve( alone: Option<u16> , closed: Option<String> ) -> Result<()> {
 		apps: Arc::clone( &apps ) ,
 		lambdas ,
 		docs ,
-		attached ,
+		attached: Arc::clone( &attached ) ,
 		sandboxes: Arc::clone( &sandboxes ) ,
 		runner ,
 		logs: Arc::clone( &logs ) ,
@@ -1040,6 +1043,15 @@ fn serve( alone: Option<u16> , closed: Option<String> ) -> Result<()> {
 		docs: Arc::clone( &sorter ) ,
 		manage: Arc::clone( &manage ) ,
 	};
+	let parts = sites::Parts {
+		people: Arc::clone( &people ) ,
+		apps: Arc::clone( &apps ) ,
+		attached: Arc::clone( &attached ) ,
+		space: space.clone() ,
+		data_dir: settings.data_dir.clone() ,
+		settings: settings.sites.kept ,
+	};
+	Sites::open( parts )?.register( &mut registry );
 	let services = services::Settings {
 		services: settings.services.clone() ,
 		address: settings.address.clone() ,

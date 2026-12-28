@@ -3,6 +3,7 @@
 mod file;
 mod open;
 mod paths;
+mod public;
 mod sites;
 #[ cfg( test ) ]
 mod tests;
@@ -26,6 +27,7 @@ use crate::keeping::{ Removed , What };
 use crate::log;
 use crate::people::{ Instance , People };
 use crate::pieces::{ Piece , PieceKind , Pieces , Trial };
+use crate::sites::Public;
 use crate::store::{ APPS , REMOVED , private_folder };
 use crate::wire::{ Access , Failure , Site };
 use crate::yaml::Problem;
@@ -63,6 +65,8 @@ struct App {
 	lambdas: Vec<Uuid> ,
 	/// By their names.
 	clients: BTreeMap<String , Client> ,
+	/// The public sites that its file has, by their names.
+	sites: BTreeMap<String , Public> ,
 }
 
 /// A part of an app that runs elsewhere.
@@ -91,6 +95,10 @@ impl App {
 #[ derive( Debug , PartialEq , Eq , Serialize , Deserialize ) ]
 struct Record {
 	slug: String ,
+	/// The public sites as the owner allowed them, by their names. Whatever the file says now, these
+	/// count until the owner allows something else.
+	#[ serde( default , skip_serializing_if = "BTreeMap::is_empty" ) ]
+	sites: BTreeMap<String , Public> ,
 }
 
 /// Every app of the host.
@@ -225,7 +233,7 @@ impl Apps {
 			// The file can have been changed while the host was off.
 			self.people.move_app( id , app.address.as_deref() )?;
 			if record.slug != app.slug {
-				let record = Record { slug: app.slug.clone() };
+				let record = Record { slug: app.slug.clone() , ..record };
 				database.update( |tx| tx.put( APPS , &place , &record ) )?;
 			}
 			self.make_collections( &app , &Trial::default() )?;
@@ -248,6 +256,7 @@ impl Apps {
 			instances ,
 			main: self.people.address() ,
 			addresses: addresses_of( &all ) ,
+			sites: sites_of( &all ) ,
 		};
 		let ( app , _ ) = file::parse( &text , &known ).map_err( |problems| lines( &problems ) )?;
 		if all.contains_key( &app.slug ) {
@@ -417,6 +426,7 @@ impl Apps {
 			instances: &self.people.known_names() ,
 			main: self.people.address() ,
 			addresses: addresses_of( &others ) ,
+			sites: sites_of( &others ) ,
 		};
 		file::parse( text , &known )
 	}
@@ -530,7 +540,7 @@ impl Apps {
 		let name = self.by_id( id ).map( |app| app.name.clone() );
 		self.people.database().update( |tx| {
 			let record: Option<Record> = tx.get( APPS , id.as_bytes() )?;
-			let Record { slug } = record.ok_or_else( no_app )?;
+			let Record { slug , .. } = record.ok_or_else( no_app )?;
 			tx.delete( APPS , id.as_bytes() )?;
 			let what = What::App { slug: slug.clone() };
 			Removed { name: name.unwrap_or( slug ) , at: now , what }.put( tx , id )
@@ -557,7 +567,11 @@ impl Apps {
 			return Ok( Err( format!( "another app has the slug {slug}" ) ) );
 		}
 		database.update( |tx| {
-			tx.put( APPS , id.as_bytes() , &Record { slug: slug.to_owned() } )?;
+			tx.put(
+				APPS ,
+				id.as_bytes() ,
+				&Record { slug: slug.to_owned() , sites: BTreeMap::new() } ,
+			)?;
 			tx.delete( REMOVED , id.as_bytes() )
 		})?;
 		drop( one_at_a_time );
@@ -570,7 +584,10 @@ impl Apps {
 	///
 	/// Those of the disk.
 	pub fn purge( &self , id: Uuid ) -> Result<()> {
-		self.people.database().update( |tx| tx.delete( REMOVED , id.as_bytes() ) )?;
+		self.people.database().update( |tx| {
+			crate::sites::forget_app( tx , id )?;
+			tx.delete( REMOVED , id.as_bytes() )
+		})?;
 		if let Err( error ) = fs::remove_dir_all( self.folder.join( id.to_string() ) ) {
 			log!( "[error] the folder of an app that is gone is still there: {error}" );
 		}
@@ -723,8 +740,11 @@ impl Apps {
 				write_over( &before( &path ) , &old )?;
 			}
 			write_over( &path , text.as_bytes() )?;
-			let record = Record { slug: app.slug.clone() };
-			database.update( |tx| tx.put( APPS , id.as_bytes() , &record ) )?;
+			database.update( |tx| {
+				let old: Option<Record> = tx.get( APPS , id.as_bytes() )?;
+				let sites = old.map( |old| old.sites ).unwrap_or_default();
+				tx.put( APPS , id.as_bytes() , &Record { slug: app.slug.clone() , sites } )
+			})?;
 			return Ok( true );
 		}
 		let path = file_of( &self.folder , app.id );
@@ -732,7 +752,7 @@ impl Apps {
 		// without use is left.
 		private_folder( path.parent().context( "it has no folder" )? )?;
 		write_new( &path , text.as_bytes() )?;
-		let record = Record { slug: app.slug.clone() };
+		let record = Record { slug: app.slug.clone() , sites: BTreeMap::new() };
 		database.update( |tx| tx.put( APPS , app.id.as_bytes() , &record ) )?;
 		Ok( false )
 	}
@@ -751,6 +771,17 @@ fn no_app() -> Failure {
 fn addresses_of( all: &BTreeMap<String , Arc<App>> ) -> BTreeMap<String , String> {
 	let own = |app: &Arc<App>| Some( ( app.address.clone()? , app.slug.clone() ) );
 	all.values().filter_map( own ).collect()
+}
+
+/// The same of their public sites.
+fn sites_of( all: &BTreeMap<String , Arc<App>> ) -> BTreeMap<String , String> {
+	let own = |app: &Arc<App>| {
+		app.sites
+			.values()
+			.map( |site| ( site.address.clone() , app.slug.clone() ) )
+			.collect::<Vec<_>>()
+	};
+	all.values().flat_map( own ).collect()
 }
 
 fn file_of( folder: &Path , id: Uuid ) -> PathBuf {

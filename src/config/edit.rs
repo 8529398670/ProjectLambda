@@ -52,6 +52,28 @@ pub fn change( text: &str , path: &[ &str ] , new: Option<&New> ) -> Result<Stri
 	Ok( result )
 }
 
+/// Gives what a text says under a key of the first level, for putting it into another text.
+///
+/// # Errors
+///
+/// If the text is not a file that `yaml::parse` takes.
+pub fn read( text: &str , key: &str ) -> Result<Option<New> , Problem> {
+	let Value::Map( entries ) = yaml::parse( text )?.value else { return Ok( None ) };
+	Ok( entries.iter().find( |entry| entry.key == key ).map( |entry| to_new( &entry.node ) ) )
+}
+
+fn to_new( node: &Node ) -> New {
+	match &node.value {
+		Value::Empty => New::Map( Vec::new() ) ,
+		Value::Text( text ) if node.is_plain => New::Plain( text.clone() ) ,
+		Value::Text( text ) => New::Text( text.clone() ) ,
+		Value::List( items ) => New::List( items.iter().map( to_new ).collect() ) ,
+		Value::Map( entries ) => {
+			New::Map( entries.iter().map( |one| ( one.key.clone() , to_new( &one.node ) ) ).collect() )
+		}
+	}
+}
+
 fn problem( message: impl Into<String> ) -> Problem {
 	Problem { line: 0 , message: message.into() }
 }

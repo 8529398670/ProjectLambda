@@ -10,6 +10,9 @@ runner=projectlambda-runner
 runner_user=10002
 runner_tmp=rw,noexec,nosuid,nodev,size=64m,uid=$runner_user,gid=$runner_user,mode=700
 
+# The container that hands out the public sites, and its network.
+sites=projectlambda-sites
+
 config_file="$PWD/config/config.yaml"
 secret_file="$PWD/config/secret.key"
 
@@ -135,6 +138,60 @@ start_runner() {
 		--log-opt max-size=10m \
 		--log-opt max-file=3 \
 		"$2" >/dev/null
+}
+
+build_sites() { # <tag>
+	docker build --file docker/sites.Dockerfile --tag "$1" crates/sites
+}
+
+# Makes the folder that the site server sees. It belongs to the host, and everybody can read it.
+# Prints its number on the disk, because a container goes on seeing a folder that was replaced.
+#
+#   make_sites_folder <an image with a shell> <the data folder>
+make_sites_folder() {
+	as_root -v "$2:/data" "$1" -c '
+		mkdir -p /data/sites/live/files \
+			&& chown "$1:$1" /data/sites /data/sites/live /data/sites/live/files \
+			&& chmod 700 /data/sites && chmod 755 /data/sites/live /data/sites/live/files \
+			&& stat -c %i /data/sites/live' sh "$container_user"
+}
+
+# Its network has no way out. Docker lets nothing through that did not come in from outside.
+make_sites_network() { # <name>
+	docker network inspect "$1" >/dev/null 2>&1 \
+		|| docker network create --driver bridge \
+			--opt com.docker.network.bridge.enable_ip_masquerade=false \
+			--opt com.docker.network.bridge.enable_icc=false "$1" >/dev/null
+}
+
+# Starts a site server. It sees one folder and can change nothing.
+#
+#   start_sites <name> <image> <the data folder> <network> <address:port> <memory in bytes>
+#               <processors> <bytes a second> <requests a minute> [<a label>]
+start_sites() {
+	docker run --detach \
+		--name "$1" \
+		--label "settings=${10:-}" \
+		--restart unless-stopped \
+		--stop-timeout 15 \
+		--network "$4" \
+		--dns 127.0.0.1 \
+		--publish "$5:7364" \
+		--volume "$3/sites/live:/live:ro" \
+		--read-only \
+		--cap-drop ALL \
+		--security-opt no-new-privileges:true \
+		--memory "$6" \
+		--memory-swap "$6" \
+		--cpus "$7" \
+		--cpu-shares 256 \
+		--pids-limit 64 \
+		--ulimit core=0 \
+		--ulimit nofile=4096 \
+		--oom-score-adj 300 \
+		--log-opt max-size=10m \
+		--log-opt max-file=3 \
+		"$2" serve /live 0.0.0.0 7364 "$8" "$9" >/dev/null
 }
 
 wait_until_healthy() { # <container>

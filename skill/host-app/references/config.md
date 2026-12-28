@@ -78,4 +78,5 @@ pages:
 | `instances` | Who has the app, by the short names of the instances | `add-app` puts in the first one |
 | `lambdas` | More lambdas that belong to it | Those of its pages |
 | `clients` | Parts of it that run elsewhere, such as a browser extension, by name. Each has `origins`, `collections` and `lambdas`: see [scripts](scripts.md#an-app-that-runs-elsewhere) | None |
+| `sites` | Websites that everybody can read, by name: see [public sites](lambdas.md#public-sites). Each has `address` and `published_by` (lambdas), and if needed `instance` (when the app has several), `allowed_hosts` (what its pages may load from) and `framed_by` (who may show it in a frame) | None |
 | `address` | An address of its own, which the owner has to set up first | Its slug |

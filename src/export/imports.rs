@@ -412,16 +412,19 @@ impl Moving {
 				code::missing( &self.engine , &self.code_folder() , &about.pieces );
 			let all = self.engine.host().apps.shown()?;
 			let here = all.iter().find( |one| one.slug == app.slug );
+			// An export says nothing of public sites, so they make no difference.
+			let no_sites = |text: &str| edit::change( text , &[ "sites" ] , None );
+			let is_same = match ( here , &stage.app ) {
+				( Some( here ) , Some( text ) ) => no_sites( &here.text )? == no_sites( text )? ,
+				_ => false ,
+			};
 			shown.push( (
 				"app" ,
 				Json::object( [
 					( "name" , app.name.as_str().into() ) ,
 					( "slug" , app.slug.as_str().into() ) ,
 					( "is_here" , here.is_some().into() ) ,
-					(
-						"is_same" ,
-						here.is_some_and( |one| Some( &one.text ) == stage.app.as_ref() ).into() ,
-					) ,
+					( "is_same" , is_same.into() ) ,
 					(
 						"missing" ,
 						missing.iter().map( |one| one.name() ).collect::<Vec<_>>().into() ,
@@ -598,6 +601,9 @@ impl Moving {
 			( ForApp::Replace , Some( here ) ) => {
 				( import.added.app , import.added.before ) =
 					( Some( here.id ) , Some( here.text.clone() ) );
+				// An export says nothing of public sites, so those that are here stay.
+				let sites = edit::read( &here.text , "sites" )?;
+				text = edit::change( &text , &[ "sites" ] , sites.as_ref() )?;
 				apps.save( &text , Goal::Change { id: here.id , was: &here.text } )?
 			}
 			// It keeps its UUID, so that what was done in it can still be undone.

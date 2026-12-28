@@ -10,7 +10,7 @@
 #   machines     the runner by itself
 #   builds       the runner with builds of images, which need no other site
 #   host         the host's own tests of lambdas, with the runner
-#   containers   both real containers together
+#   containers   both real containers together, and the wall around the site server
 #   images       the same, with real builds of images over the network
 #   packed       apps in containers of their own, with and without KVM, and without a network
 #   deploy       the scripts in docker/, with containers and data of their own
@@ -169,7 +169,11 @@ try_both() { # <file>
 ! has machines || try_machines
 ! has builds || try_runner builds
 ! has host || try_host
-! has containers || try_both tests/container.py
+if has containers; then
+	try_both tests/container.py
+	docker build --file docker/sites.Dockerfile --target tests crates/sites || fail "the site server"
+	echo "ok     the site server is behind its wall"
+fi
 ! has images || try_both tests/images.py
 ! has packed || try_both tests/packed.py
 if has deploy; then

@@ -10,6 +10,7 @@ use crate::encryption::short_hash;
 use crate::json::{ Json , Object };
 use crate::schema::Schema;
 use crate::wire::{ Access , Failure };
+use crate::yaml;
 
 #[ derive( Clone , Copy , Debug , PartialEq , Eq ) ]
 pub( super ) enum HostTool {
@@ -441,6 +442,18 @@ async fn change_settings( asking: &Asking , input: &Object ) -> Result<Vec<Json>
 	}
 	let verb = if text_in( input , "of" ) == Some( "app" ) { "apps.save" } else { "collections.save" };
 	let text = text_in( input , "text" ).unwrap_or_default();
+	// What everybody can read is decided by a person.
+	let sites_in = |text: &str| match yaml::parse( text ) {
+		Ok( node ) => match node.to_json() {
+			Json::Object( mut all ) => all.remove( "sites" ) ,
+			_ => None ,
+		} ,
+		Err( _ ) => None ,
+	};
+	if verb == "apps.save" && sites_in( text ) != sites_in( &now.text ) {
+		let message = "Only the person can change sites, in the settings of the app.";
+		return Err( Failure::not_allowed( message ) );
+	}
 	let input = Json::object( [
 		( "id" , now.id.into() ) ,
 		( "base" , now.text.into() ) ,

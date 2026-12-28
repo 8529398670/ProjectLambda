@@ -121,7 +121,7 @@ if [ "${1:-}" = sandbox ]; then
 	folder=".cache/projectlambda-sandbox-tests"
 	trap 'ssh "$tests_machine" "rm -rf $folder"' EXIT
 	ssh "$tests_machine" "mkdir -p $folder"
-	rsync --archive --delete --exclude /.git --exclude /target --exclude /data --exclude /.run \
+	rsync --archive --delete --exclude /.git --exclude target --exclude /data --exclude /.run \
 		--exclude node_modules --exclude test-results --exclude /config/config.yaml --exclude '/config/secret.key*' \
 		./ "$tests_machine:$folder/"
 	# The apps in the repo beside this one are packed too.
@@ -148,9 +148,13 @@ cargo clippy --locked --all-targets -- -D warnings
 cargo clippy --locked --all-targets --features container -- -D warnings
 cargo clippy --locked --all-targets --features portal -- -D warnings
 cargo clippy --locked "${crates[@]}" --all-targets -- -D warnings
+# The site server is a workspace of its own.
+sites=( --locked --manifest-path crates/sites/Cargo.toml --target-dir target/sites )
+cargo clippy "${sites[@]}" --all-targets -- -D warnings
 use_memory
 cargo test --locked
 cargo test --locked "${crates[@]}"
+cargo test "${sites[@]}"
 # What an app that is packed with the portal has besides.
 cargo test --locked --lib --features portal -- portal the_shell_fits_together
 # The other test that is left out above needs tests/sandbox.sh.
@@ -158,6 +162,7 @@ cargo test --locked --lib -- --ignored a_page_that_sends_too_much
 cargo test --locked --lib -- --ignored one_person_does_not_slow
 python3 tests/swap.py
 cargo build --locked --bins --examples
+cargo build "${sites[@]}"
 node tests/disk.js
 node tests/retries.js
 node tests/full_disk.js
@@ -167,3 +172,4 @@ node tests/closed.js
 node tests/closed.js readable
 node tests/kept.js
 node tests/tabs.js
+node tests/sites.js

@@ -11,11 +11,14 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 NAME = "projectlambda-deploy-test"
 PORT = 7398
+SITES , SITES_PORT = f"{NAME}-sites" , 7397
+SITE = f"localhost:{SITES_PORT}"
 ADDRESS = f"http://localhost:{PORT}"
 sys.argv[ 1: ] , FOLDER = [ NAME , "" ] , Path( sys.argv[ 1 ] )
 
@@ -31,10 +34,18 @@ address: {ADDRESS}
 listen: {{port: {PORT}}}
 sandboxes: {{memory: 2GB, cpu: 2, nested: {{memory: 0MB}}}}
 docker: {{network: {NAME}, subnet: 172.31.28.0/24, gateway: 172.31.28.1}}
+sites: {{port: {SITES_PORT}, requests: 100000}}
 backups: {{to: {FOLDER / "drive"}}}
 updating: {{check: 8s, free: 1GB}}
 repos:
   test: {{folder: /app/data/test-repo}}
+"""
+
+SITE_OF_APP = f"""
+sites:
+  blog:
+    address: http://{SITE}
+    published_by: [test/lambdas/docs]
 """
 
 # What makes a version broken: the file of the image, the line that stays, and what comes after it.
@@ -69,7 +80,7 @@ def run( folder , *words , text="" ):
 	"""Runs a script of a copy, and gives whether it worked, with everything that was said."""
 	done = subprocess.run(
 		words , cwd=folder , env=environment() , input=text , check=False , text=True ,
-		stdout=subprocess.PIPE , stderr=subprocess.STDOUT , timeout=900 ,
+		stdout=subprocess.PIPE , stderr=subprocess.STDOUT , timeout=2400 ,
 	)  # fmt: skip
 	return done.returncode == 0 , done.stdout
 
@@ -88,8 +99,8 @@ def checkout( name ):
 	# Only the one of the host. Every lambda has one too.
 	( folder / "config/config.yaml" ).unlink( missing_ok=True )
 	names = folder / "docker/lib.sh"
-	text , found = re.subn( r"(?m)^(container|image|runner)=projectlambda" , rf"\1={NAME}" , names.read_text() )
-	if found != 3:
+	text , found = re.subn( r"(?m)^(container|image|runner|sites)=projectlambda" , rf"\1={NAME}" , names.read_text() )
+	if found != 4:
 		raise SystemExit( "docker/lib.sh gives the names in another way now" )
 	names.write_text( text )
 	return folder
@@ -100,14 +111,14 @@ def sign_in( folder ):
 
 
 def remove_containers():
-	for name in ( f"{one}{end}" for one in ( NAME , f"{NAME}-runner" ) for end in ( "" , "-old" , "-previous" ) ):
+	for name in ( f"{one}{end}" for one in ( NAME , f"{NAME}-runner" , SITES ) for end in ( "" , "-old" , "-previous" ) ):
 		subprocess.run( [ "docker" , "rm" , "--force" , name ] , check=False , capture_output=True )
 
 
 def clean_up():
 	remove_containers()
-	subprocess.run( [ "docker" , "network" , "rm" , NAME ] , check=False , capture_output=True )
-	for image in ( NAME , f"{NAME}-runner" ):
+	subprocess.run( [ "docker" , "network" , "rm" , NAME , SITES ] , check=False , capture_output=True )
+	for image in ( NAME , f"{NAME}-runner" , SITES ):
 		found = docker( "image" , "ls" , "--quiet" , image ).split()
 		if found:
 			subprocess.run( [ "docker" , "image" , "rm" , "--force" , *found ] , check=False , capture_output=True )
@@ -151,6 +162,56 @@ class Saver:
 				return made > 0 and all( f"saved-{n}" in seen for n in range( made ) )
 
 
+def visit( path="/" ):
+	"""What a visitor of the public site gets."""
+	asked = urllib.request.Request( f"http://localhost:{SITES_PORT}{path}" , headers={ "Host": SITE } )
+	with urllib.request.urlopen( asked , timeout=5 ) as answer:
+		return answer.read().decode()
+
+
+class Visitor:
+	"""Someone who loads the public site all the time."""
+
+	def __init__( self ):
+		self.seen , self.problems , self.goes_on = 0 , [] , True
+		self.thread = threading.Thread( target=self.look , daemon=True )
+		self.thread.start()
+
+	def look( self ):
+		while self.goes_on:
+			try:
+				if visit() != "Hello":
+					self.problems.append( "another text" )
+			except OSError as problem:
+				self.problems.append( str( problem ) )
+			self.seen += 1
+			time.sleep( 0.05 )
+
+
+def publish( browser ):
+	"""Has the app put a page on its public site, once the owner has let it."""
+	one = browser.send( "sites.settings" )[ "items" ][ 0 ]
+	of = { "app": one[ "app" ] , "name": one[ "name" ] }
+	browser.send( "sites.allow" , input={ **of , "sum": one[ "sum" ] } )
+
+	def ask( verb , given ):
+		requests = [ { "verb": f"sites.{verb}" , "input": given } ]
+		given = { "lambda": "lambdas/docs" , "input": { "requests": requests } }
+		answer = browser.send( "lambdas.call" , path="/test" , input=given )[ "answers" ][ 0 ]
+		if "result" not in answer:
+			raise SystemExit( f"sites.{verb}: {answer}" )
+		return answer[ "result" ]
+
+	update = ask( "begin" , { "site": "blog" } )[ "update" ]
+	ask( "put" , { "update": update , "items": [ { "path": "index.html" , "text": "Hello" } ] } )
+	ask( "finish" , { "update": update } )
+
+
+def site_server():
+	"""Which one it is, and when it began."""
+	return docker( "inspect" , "--format" , "{{.Id}} {{.State.StartedAt}}" , SITES )
+
+
 def stamps():
 	"""Which containers are up. The names of those that wait are in docker ps too."""
 	return { name: docker( "inspect" , "--format" , "{{.Created}} {{.State.Running}} {{.HostConfig.RestartPolicy.Name}}" , name ) for name in ( NAME , f"{NAME}-runner" ) }
@@ -161,18 +222,22 @@ def left_behind():
 	return [ name for name in names if name.endswith( "-old" ) ]
 
 
+def wait_until_healthy():
+	for _ in range( 100 ):
+		if docker( "inspect" , "--format" , "{{.State.Health.Status}}" , NAME ) == "healthy":
+			break
+		time.sleep( 0.2 )
+
+
 def add_app( folder ):
 	"""An app with a lambda, in a folder that the host can read."""
 	repo = PROJECT / "tests/browser"
 	words = [ "run" , "--rm" , "--user" , "0:0" , "--volume" , f"{folder}/data:/data" , "--volume" , f"{repo}:/from:ro" ]
 	docker( *words , "alpine:3.24" , "sh" , "-c" , "cp -r /from/repo /data/test-repo && chown -R 10001:10001 /data/test-repo" )
 	docker( "restart" , NAME )
-	for _ in range( 100 ):
-		if docker( "inspect" , "--format" , "{{.State.Health.Status}}" , NAME ) == "healthy":
-			break
-		time.sleep( 0.2 )
+	wait_until_healthy()
 	must( folder , "docker/host.sh" , "releases" , "--wait" )
-	must( folder , "docker/host.sh" , "add-app" , "-" , text=( repo / "app.yaml" ).read_text() )
+	must( folder , "docker/host.sh" , "add-app" , "-" , text=( repo / "app.yaml" ).read_text() + SITE_OF_APP )
 
 
 def set_up( first ):
@@ -185,7 +250,10 @@ def set_up( first ):
 def try_updates( first , browser ):
 	"""Versions that are broken, a deploy that is killed, a good one, and the way back."""
 	add_app( first )
-	saver , good = Saver( browser ) , []
+	publish( browser )
+	# Its server looks once a second.
+	time.sleep( 3 )
+	saver , visitor , server , good = Saver( browser ) , Visitor() , site_server() , []
 	for what , ( file , line , more ) in BROKEN.items():
 		path = first / file
 		text = path.read_text()
@@ -228,6 +296,15 @@ def try_updates( first , browser ):
 	saver.goes_on = False
 	saver.thread.join( 30 )
 	print( f"       {saver.made} docs were saved meanwhile" )
+	docker( "stop" , NAME )
+	time.sleep( 1 )
+	visitor.goes_on = False
+	visitor.thread.join( 30 )
+	docker( "start" , NAME )
+	wait_until_healthy()
+	good.append( check( "the public site is up all the time, also without the host" , visitor.problems[ :5 ] , [] ) )
+	good.append( check( "its server is still the same one" , site_server() == server and visitor.seen > 100 , True ) )
+	print( f"       {visitor.seen} visits meanwhile" )
 	return all( good )
 
 
@@ -282,6 +359,7 @@ def try_new_key( first , old , recovery ):
 	saver.browser = sign_in( first )
 	saver.browser.send( "test.recover" , input=recovery )
 	good.append( check( "nothing is lost" , saver.all_there() , True ) )
+	good.append( check( "so is the public site" , visit() , "Hello" ) )
 	good.append( check( "all limits are still there" , run( first , "docker/check.sh" )[ 0 ] , True ) )
 	worked , said = run( first , "docker/run.sh" )
 	good.append( check( "a new version still works" , worked or said[ -3000: ] , True ) )
@@ -309,6 +387,7 @@ def try_restore( first ):
 	me = sign_in( second ).send( "session.me" )
 	good.append( check( "it knows its owner" , me[ "name" ] , "Sam" ) )
 	good.append( check( "and that it was restored" , me[ "restored" ] is not None , True ) )
+	good.append( check( "the public site is back" , visit() , "Hello" ) )
 	good.append( try_exports( second , drive , keys ) )
 	return all( good )
 

@@ -209,7 +209,7 @@ const Shell = {
 	setOnlyApp( slug ) {
 		if ( !slug ) return;
 		this.onlyApp = `/${slug}`;
-		for ( const path of [ "instances" , "repos" , "backups" ] ) document.querySelector( `#manage-nav a[href$="/_host/${path}"]` ).hidden = true;
+		for ( const path of [ "instances" , "repos" , "sites" , "backups" ] ) document.querySelector( `#manage-nav a[href$="/_host/${path}"]` ).hidden = true;
 		document.querySelector( '#manage-nav a[href$="/_host/apps"]' ).textContent = Text.get( AppList.HEADING );
 	},
 
