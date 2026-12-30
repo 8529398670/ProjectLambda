@@ -17,7 +17,22 @@ export async function grant( client , address , page ) {
 		const { error } = await ask( address , key , verb , { collection: "cards" , ...input } );
 		if ( error ) throw new Error( error.message );
 	}
+	// Another one deletes a doc and is stopped, so the account signs that too.
+	const sweeper = await client.send( "api_keys.make" , { name: "It deletes" , ends: "never" , accounts: [ page.me.id ] , collections: { cards: true } , lambdas: [] } );
+	await client.Granting.grantOn( page , sweeper.key , { cards: true } , false );
+	for ( const [ verb , input ] of [ [ "docs.create" , { id: "swept" , data: { title: "Swept" } } ] , [ "docs.delete" , { id: "swept" } ] ] ) {
+		const { error } = await ask( address , sweeper.key , verb , { collection: "cards" , ...input } );
+		if ( error ) throw new Error( error.message );
+	}
+	await client.send( "api_keys.stop" , { id: sweeper.id } );
+	if ( !await client.Granting.stopped( [ page.me.id ] , sweeper.id ) ) throw new Error( "the stopped key is still on the list" );
 	return key;
+}
+
+// planWith makes a schedule with a key, which ends with it.
+async function planWith( address , key ) {
+	const { error } = await ask( address , key , "schedules.save" , { lambda: "test/lambdas/docs" , name: "by-key" , at: "2090-01-31T09:00:00Z" , input: { requests: [] } , collections: { notes: "read" } } );
+	if ( error ) throw new Error( error.message );
 }
 
 // makeKeys gives the keys, and what each reads. The people of the list are there before that.
@@ -27,6 +42,8 @@ export async function makeKeys( client , address , instance , granted ) {
 	const make = async ( more ) => ( await client.send( "api_keys.make" , { name: "A script" , ends: "never" , ...more } ) );
 	const { key: one } = await make( { accounts: own , collections: { notes: true , cards: false } , lambdas: [] } );
 	const stopped = await make( { accounts: own } );
+	const { key: planner } = await make( { accounts: own , collections: { notes: true } } );
+	await planWith( address , planner );
 	await client.send( "api_keys.stop" , { id: stopped.id } );
 	const { id: service } = await client.send( "service_accounts.make" , { instance , name: "A robot" , role: "user" } );
 	const { key: robot } = await make( { service } );

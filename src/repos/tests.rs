@@ -145,3 +145,41 @@ fn a_token_that_is_wrong() {
 		assert!( error.contains( "not allowed" ) , "{address}: {error}" );
 	}
 }
+
+fn after_damage( damage: impl FnOnce( &Path , &str ) ) -> Vec<Result<bool , String>> {
+	let folder = TempDir::new().unwrap();
+	let ( from , to ) = ( folder.path().join( "from" ) , folder.path().join( "to" ) );
+	fs::create_dir( &from ).unwrap();
+	let address = repo( &from );
+	let copy = Git::for_tests( to.clone() , 1_000_000_000 );
+	fetch( &copy , &address ).unwrap();
+	let commit = |words: &str| {
+		fs::write( from.join( "pages/a/index.html" ) , words ).unwrap();
+		git( &from , &[ "add" , "--all" ] , b"" );
+		git( &from , &[ "commit" , "--quiet" , "--message=more" ] , b"" );
+		git( &from , &[ "rev-parse" , "HEAD" ] , b"" )
+	};
+	let second = commit( "<p>two" );
+	fetch( &copy , &address ).unwrap();
+	damage( &to , &second );
+	let third = commit( "<p>three" );
+	( 0..3 )
+		.map( |_| {
+			let got = fetch( &copy , &address )?;
+			copy.entries( &got ).map_err( |error| format!( "{error:#}" ) )?;
+			Ok( got == third )
+		})
+		.collect()
+}
+
+#[ test ]
+fn a_lock_that_a_killed_fetch_left_is_removed() {
+	let got = after_damage( |to , _| fs::write( to.join( "refs/host/newest.lock" ) , "" ).unwrap() );
+	assert_eq!( got.last() , Some( &Ok( true ) ) , "{got:?}" );
+}
+
+#[ test ]
+fn a_copy_that_a_power_cut_broke_is_made_anew() {
+	let got = after_damage( |to , _| fs::write( to.join( "refs/host/newest" ) , "" ).unwrap() );
+	assert_eq!( got.last() , Some( &Ok( true ) ) , "{got:?}" );
+}

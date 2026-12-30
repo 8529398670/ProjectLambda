@@ -138,7 +138,7 @@ pub( crate ) fn copy_some(
 				}
 				keys.copy_id( from , out , place , doc , &meta.id )?;
 				keys.rewrap( doc , &mut meta )?;
-				rights::take( from , out , &meta )?;
+				rights::take( from , out , &meta , None )?;
 				lists.extend( meta.list.map( |under| under.list ) );
 				let ( bucket , change ) = feed_place( collection , &meta );
 				out.put( bucket , &change , &doc )?;
@@ -152,7 +152,7 @@ pub( crate ) fn copy_some(
 				}
 				lists.extend( kept.meta.list.map( |under| under.list ) );
 				keys.rewrap( doc , &mut kept.meta )?;
-				rights::take( from , out , &kept.meta )?;
+				rights::take( from , out , &kept.meta , None )?;
 				out.put( COPIES , place , &kept )
 			})?;
 			lists::copy_some( from , out , &lists )?;
@@ -165,7 +165,7 @@ pub( crate ) fn copy_some(
 				})?;
 			}
 			for key in actions::keys_in( out )? {
-				rights::take_key( from , out , key )?;
+				rights::take_key( from , out , key , None )?;
 			}
 			permits::recount( out )
 		} ,

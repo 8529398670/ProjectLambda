@@ -45,7 +45,14 @@ const Page = {
 		const time_zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
 		const envelope = await Transport.ask( { verb: "session.open_page" , input: { path , time_zone , account } } );
 		if ( envelope.result?.restored && !await Device.allow( envelope.result.restored ) ) return this.refused();
-		if ( envelope.result?.me ) await Picks.take( envelope.result.me.id , envelope.result.pick );
+		if ( envelope.result?.me ) {
+			await Device.hear( envelope.result.person );
+			await Picks.take( envelope.result.me.id , envelope.result.pick );
+			try { await Firsts.check( envelope.result ); } catch ( error ) {
+				if ( !( error instanceof HostError ) ) throw error;
+				return Transport.failed( error.status , error.code , error.message , { source: error.source } );
+			}
+		}
 		return envelope;
 	},
 
@@ -54,12 +61,20 @@ const Page = {
 		return Transport.failed( 409 , "not_accepted" , Text.get( "restored.refused" ) );
 	},
 
+	// isFor stops if the host gives another account than the one that something is for. It does
+	// that for a page if the account cannot open it any more. What is signed and sealed with that
+	// page would be the other account's.
+	isFor( opened , account ) {
+		if ( opened.me.id !== account ) throw new HostError( 409 , { code: "other_account" , message: "The host gave another account than the one this is for." , source: "browser" } );
+	},
+
 	// openApart gives a page for a screen of the shell that needs its docs. No frame shows it.
 	async openApart( path , account ) {
 		const envelope = await this.ask( path , account );
 		if ( envelope.error ) throw new HostError( envelope.status , envelope.error );
 		const opened = envelope.result;
 		if ( opened.address ) return opened;
+		if ( account ) this.isFor( opened , account );
 		const start = opened.base + ( opened.page === "/" ? "" : opened.page );
 		const page = { ...opened , start , renewing: null , isApart: true };
 		this.takeKey( page , opened );
@@ -77,16 +92,50 @@ const Page = {
 		return this.openWith( "api_keys.page" , { account } );
 	},
 
-	async openWith( verb , input ) {
+	// openBare gives one with which only the host can be asked, also while no key is open yet.
+	async openBare( account ) {
 		const askKey = async () => {
-			const found = await Transport.send( verb , input );
-			await Picks.take( found.me.id , found.pick );
+			const found = await Transport.send( "api_keys.page" , { account } );
+			this.isFor( found , account );
 			return found;
 		};
 		const opened = await askKey();
 		const page = { ...opened , start: "" , renewing: null , isApart: true , askKey };
 		this.takeKey( page , opened );
 		return page;
+	},
+
+	async openWith( verb , input ) {
+		let { account } = input;
+		const askKey = async () => {
+			const found = await Transport.send( verb , input );
+			account ??= found.me.id;
+			this.isFor( found , account );
+			await Picks.take( found.me.id , found.pick );
+			await Firsts.check( found );
+			return found;
+		};
+		const opened = await askKey();
+		const page = { ...opened , start: "" , renewing: null , isApart: true , askKey };
+		this.takeKey( page , opened );
+		return page;
+	},
+
+	// again loads a page anew at the place where it was, once nothing is lost by that.
+	async again( page ) {
+		if ( page !== this.current || !await Shell.mayLose() || page !== this.current ) return;
+		if ( !page.keptHere && ( Away.isAway || typeof Frame.source !== "string" ) ) {
+			// Without the host its files are only in this browser, and with it they come from the host again.
+			const source = Away.isAway ? await this.keptOf( page ) : this.addressOfFiles( page );
+			if ( !source || page !== this.current ) return;
+			Frame.source = source;
+		}
+		await Frame.again( ( place ) => { page.place = place; } );
+	},
+
+	async keptOf( page ) {
+		const kept = await SavedPages.find( this.pathOf( page , page.view ) );
+		return kept?.version === page.version ? kept.keptHere : null;
 	},
 
 	// isOpen says whether a page can go on with what it does. One that no frame shows goes on
@@ -130,7 +179,7 @@ const Page = {
 				return { place , found: doc , isOnline: !Away.isAway , view: page.view , text: page.text , words: Text.part( "pieces" ) , me: page.me , app: page.app , instance: page.instance , link: Visits.show( page ) , theme: Themes.forPage() , shortcuts: Shortcuts.forPage().host };
 			},
 			answer: ( message , tell , signal ) => this.answer( page , message , tell , signal ),
-			press: ( id ) => Shortcuts.run( id ),
+			press: ( id ) => { if ( page === this.current ) Shortcuts.run( id ); },
 		});
 	},
 
@@ -153,6 +202,7 @@ const Page = {
 		Past.showLine();
 		Shortcuts.close();
 		SharingPanel.close();
+		Pass.release();
 		Waiting.show();
 		Bar.isAway = false;
 		Frame.close();
@@ -176,7 +226,7 @@ const Page = {
 		const isOf = ( kind ) => verb.startsWith( `${kind}.` );
 		const isDone = ( envelope ) => {
 			if ( Object.hasOwn( Sharing.DOCS , verb ) ) return envelope;
-			if ( !envelope.error && Undo.isStep( verb , input ) ) Undo.note( page , act.part_of ?? act.action_id );
+			if ( !envelope.error && Undo.isStep( verb , input ) ) Undo.note( page , act.part_of ?? act.action_id , [ act.action_id ] , !Docs.CALLS.has( verb ) );
 			return envelope;
 		};
 		if ( isOf( "docs" ) && typeof input?.collection === "string" ) page.reads?.add( input.collection );
@@ -310,7 +360,7 @@ const Page = {
 		if ( page.keptHere ) {
 			// When it is loaded again, the host gives it.
 			Frame.source = this.addressOfFiles( envelope.result );
-			page.keptHere = null;
+			Object.assign( page , { keptHere: null , files: envelope.result.files } );
 		}
 		// Another device may have changed the colors or the keys.
 		Themes.take( envelope.result.look );

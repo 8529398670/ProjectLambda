@@ -468,6 +468,8 @@ fn what_does_not_come_whole_goes() {
 fn how_much_fits() {
 	let mut host = Host::new();
 	let create = json!( { "collection": "cards" , "id": "a" , "data": {} } );
+	// Each change counts 1000 besides what it says.
+	host.people.limit_test_storage( OTHER , 7000 );
 	host.send_as( "page other" , "docs.create" , &create ).unwrap();
 	let input = json!( { "collection": "cards" , "doc": "a" , "name": "b" } );
 	let write = |host: &Host , size: usize| host.write( "lambda other" , &input , &contents( size ) );
@@ -523,6 +525,29 @@ fn what_nobody_needs_is_deleted() {
 	assert_eq!( ( host.records() , host.on_disk() ) , ( 2 , 2 ) );
 	assert!( host.download( &own ) == own.bytes );
 	host.send( "files.arrived" , &named( begun.id ) ).unwrap();
+}
+
+/// A small copy that is on its way when its original goes cannot arrive any more.
+#[ test ]
+fn a_small_copy_that_is_late() {
+	let host = Host::new();
+	host.card( "a" , &json!( {} ) );
+	let own = Own::new( 10 );
+	host.upload( &own , &own.start( "a" ) );
+	let input = json!( {
+		"collection": "cards" , "doc": "a" , "name": "s" , "copy_of": own.id.to_string() , "copy": "small" ,
+	});
+	host.write( "lambda one" , &input , &contents( 5 ) ).unwrap();
+	let ( outcome , beside ) = host.with_bytes( "lambda one" , "files.start" , &input , b"" );
+	outcome.unwrap();
+	let Some( Beside::Writer( mut writer ) ) = beside else { panic!( "nothing takes the file" ) };
+	writer.push( &contents( 6 ) ).unwrap();
+	let mut for_good = named( own.id );
+	for_good[ "for_good" ] = true.into();
+	host.send( "files.delete" , &for_good ).unwrap();
+	assert_eq!( host.records() , 1 );
+	assert_eq!( code_of( &writer.finish().unwrap_err() ) , "no_file" );
+	assert_eq!( ( host.records() , host.on_disk() ) , ( 0 , 0 ) );
 }
 
 /// The host has no key of these. New files get another key each time a device gives the doc one,

@@ -181,7 +181,9 @@ const Picks = {
 	async isAllOn( page , context , id ) {
 		const { lists , ask } = context;
 		await lists.load( ask , [ { id } ] , true );
-		return this.isAllFor( page , context , lists.newest( id )?.members ?? [] );
+		const members = lists.newest( id )?.members ?? [];
+		// Somebody who picked something else could be left out of one that is not proven.
+		return await this.isAllFor( page , context , members ) && [ id , ...members.map( ( { group } ) => group ).filter( Boolean ) ].every( ( one ) => lists.isProven( one ) );
 	},
 
 	async isAllFor( page , context , members ) {

@@ -16,6 +16,8 @@ use crate::encryption::{ BODY_GROWS , FileKey , Uuid , open_piece , seal_piece }
 use crate::json::Json;
 use crate::keys::Ending;
 use crate::people::Instance;
+use crate::retries::Retry;
+use crate::room::Asker;
 use crate::wire::{ Failure , Reach };
 
 /// Opens the pieces of one file.
@@ -24,6 +26,8 @@ pub struct FileReader {
 	pub( super ) key: FileKey ,
 	pub( super ) id: Uuid ,
 	pub( super ) record: Record ,
+	/// Who reads it.
+	pub( super ) account: Uuid ,
 	/// Of the call that reads it.
 	pub( super ) ending: Ending ,
 }
@@ -35,6 +39,10 @@ impl fmt::Debug for FileReader {
 }
 
 impl FileReader {
+	pub( crate ) fn asker( &self ) -> Asker {
+		Asker::of( self.account )
+	}
+
 	/// Of the contents, in bytes.
 	#[ must_use ]
 	pub fn size( &self ) -> u64 {
@@ -81,8 +89,12 @@ pub struct FileWriter {
 	pub( super ) record: Record ,
 	/// How much its account can still store, if there is a limit.
 	pub( super ) room: Option<u64> ,
+	/// How much of it `Attached::open` has.
+	pub( super ) counted: u64 ,
 	pub( super ) buffer: Vec<u8> ,
 	pub( super ) is_done: bool ,
+	/// The request that it came with, if that has an idempotency key.
+	pub( super ) retry: Option<Retry> ,
 }
 
 impl fmt::Debug for FileWriter {
@@ -92,6 +104,10 @@ impl fmt::Debug for FileWriter {
 }
 
 impl FileWriter {
+	pub( crate ) fn asker( &self ) -> Asker {
+		Asker::of( self.reach.account )
+	}
+
 	/// How much of it is in memory at most, in bytes.
 	#[ must_use ]
 	pub fn piece( &self ) -> u64 {
@@ -106,6 +122,11 @@ impl FileWriter {
 	/// Whether all that is there is whole pieces. After one that is shorter there is no other.
 	pub( super ) fn is_whole( &self ) -> bool {
 		self.buffer.is_empty()
+	}
+
+	/// Forgets what is not on the disk yet.
+	pub( super ) fn forget_rest( &mut self ) {
+		self.buffer.clear();
 	}
 
 	/// Takes the next bytes.
@@ -129,11 +150,13 @@ impl FileWriter {
 	fn write_piece( &mut self ) -> Result<()> {
 		drop( self.reach.ending.hold().ok_or_else( Failure::key_expired )? );
 		let size = self.record.size + self.buffer.len() as u64;
-		if let Some( room ) = self.room.filter( |room| size > *room ) {
+		let more = self.buffer.len() as u64;
+		self.attached.check_room( more )?;
+		if let Err( left ) = self.attached.open.take( self.record.account , more , self.room ) {
 			let failure = self.attached.no_room( self.reach.account )?;
-			return Err( failure.with( "left" , room ).into() );
+			return Err( failure.with( "left" , left ).into() );
 		}
-		self.attached.check_room( self.buffer.len() as u64 )?;
+		self.counted += more;
 		let number = self.record.size / self.record.piece;
 		let sealed = seal_piece( &self.key , self.id , number , &self.buffer );
 		self.file.write_all_at( &sealed , self.record.start_of( number ) )?;
@@ -154,6 +177,9 @@ impl FileWriter {
 		self.file.sync_all()?;
 		let done = Arc::clone( &self.attached ).keep_new( &mut self )?;
 		self.is_done = true;
+		if let Some( retry ) = self.retry.take() {
+			retry.finish( &Ok( done.clone() ) , false );
+		}
 		Ok( done )
 	}
 }
@@ -163,5 +189,6 @@ impl Drop for FileWriter {
 		if !self.is_done {
 			self.attached.drop_new( &self.instance , self.id );
 		}
+		self.attached.open.give_back( self.record.account , self.counted );
 	}
 }

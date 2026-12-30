@@ -12,6 +12,8 @@ const SharingPanel = {
 		if ( page !== Page.current || page.past ) throw Docs.failure( 409 , "in_the_past" , Text.get( "history.in_the_past" ) );
 		this.page = page;
 		await this.show( draw );
+		// A page can open it, and so choose when.
+		Screen.rest( document.getElementById( "sharing-list" ) );
 		const dialog = document.getElementById( "sharing" );
 		if ( !dialog.isOpen ) await dialog.show();
 		return {};

@@ -63,6 +63,60 @@ const Screen = {
 		setTimeout( () => { button.textContent = Text.get( "account.copy" ); } , 2000 );
 	},
 
+	// Where somebody else can lead a person, at a time of their choosing, to a button that lets
+	// something in or signs in.
+	OPEN: new Set( [ "/_host/sign-in" , "/_host/join" , "/_host/allow" , "/_host/services" ] ),
+	isResting: false,
+	resting: 0,
+
+	start() {
+		const main = document.getElementById( "main" );
+		const isOpen = () => this.OPEN.has( location.pathname );
+		// A window that was behind another one can come forward under a press too.
+		const again = () => { if ( isOpen() && !document.hidden ) this.rest(); };
+		for ( const name of [ "focus" , "pageshow" ] ) addEventListener( name , ( event ) => { if ( event.target === window || event.target === document ) again(); } );
+		document.addEventListener( "visibilitychange" , again );
+		// Enter in a field presses a button as well.
+		main.addEventListener( "submit" , ( event ) => {
+			if ( !this.isResting || !isOpen() ) return;
+			event.preventDefault();
+			event.stopPropagation();
+		} , true );
+		// Also with Enter or the space bar, which press a button by a click.
+		document.addEventListener( "click" , ( event ) => {
+			if ( !event.target.closest?.( "button[data-rests]" ) ) return;
+			event.preventDefault();
+			event.stopPropagation();
+		} , true );
+		main.addEventListener( "keydown" , ( event ) => { if ( event.key === "Enter" && event.repeat && isOpen() ) event.preventDefault(); } , true );
+	},
+
+	// rest keeps the buttons from doing anything at first, as in a question. The press can be
+	// meant for what was there before. Those that open an app do no harm, as the links beside them.
+	rest( place = document.getElementById( "main" ) ) {
+		const buttons = [ ...place.querySelectorAll( "button:not( #home-apps button )" ) ];
+		// They can still have the focus, so that nobody at the keyboard loses the place.
+		for ( const button of buttons ) {
+			button.dataset.rests = "";
+			button.setAttribute( "aria-disabled" , "true" );
+		}
+		const turn = ++this.resting;
+		this.isResting = true;
+		// In Safari a window in front has no focus once the page of an app that had it is gone. It would get
+		// it with the first press, which would then count as one that brought the window forward. This does
+		// nothing in a window that is behind another one.
+		if ( !document.hasFocus() ) window.focus();
+		setTimeout( () => {
+			// One that rests again since then goes on resting.
+			if ( turn !== this.resting ) return;
+			this.isResting = false;
+			for ( const button of document.querySelectorAll( "button[data-rests]" ) ) {
+				delete button.dataset.rests;
+				button.removeAttribute( "aria-disabled" );
+			}
+		} , Ask.REST );
+	},
+
 	// busy keeps a button from being pressed twice while work runs.
 	async busy( button , work ) {
 		if ( button.disabled ) return;

@@ -20,9 +20,9 @@ pub( crate ) use groups::{
 	Everyone , NamedBy , delete_group , due , everyone_of , group_for , groups_of , heir_of , is_in_any ,
 	is_lost , made_groups , missing_in , people_on , place , rename_group , size_of , waits_for ,
 };
-pub( crate ) use save::{ Change , Signer , end_over , forget_account , has_over , mark_due };
+pub( crate ) use save::{ Change , Signer , end_over , forget_account , has_over , mark_due , mark_renewed };
 pub( crate ) use sight::Sight;
-pub( crate ) use store::{ accounts_in , allow_keys , find , read };
+pub( crate ) use store::{ accounts_in , allow_keys , find , read , signed_by };
 
 use serde::{ Deserialize , Serialize };
 

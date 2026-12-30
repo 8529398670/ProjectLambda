@@ -199,6 +199,11 @@ fn repos( data_dir: &Path ) -> Result<Vec<What>> {
 	Ok( all.map( |( name , commits )| What::Repo { name , commits } ).collect() )
 }
 
+/// The name of a backup of this moment.
+pub( crate ) fn name_at( at: Timestamp ) -> String {
+	format!( "nightly/{}" , at.strftime( "%Y-%m-%dT%H%M%SZ" ) )
+}
+
 impl Moment {
 	/// Reads all databases at one moment. There is nothing if they are too busy for that now, or a
 	/// new version is being checked, which leaves things in the test instance for a while.
@@ -252,7 +257,7 @@ impl Moment {
 	/// Its name at the place of the backups.
 	#[ must_use ]
 	pub fn name( &self ) -> String {
-		format!( "nightly/{}" , self.at.strftime( "%Y-%m-%dT%H%M%SZ" ) )
+		name_at( self.at )
 	}
 
 	/// How large `write` makes it.

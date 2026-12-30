@@ -114,7 +114,7 @@ const Visits = {
 		if ( envelope.error?.code === "not_found" ) return this.showEnded();
 		if ( envelope.error ) throw new HostError( envelope.status , envelope.error );
 		const opened = envelope.result;
-		if ( opened.address ) return location.replace( opened.address + link.tail );
+		// It opens here or nowhere. The key in the address goes to no other one, whatever the host says.
 		try { opened.link = this.openKeys( link , opened.link ); } catch ( error ) {
 			// A part of the address is missing, or it is of another link.
 			console.error( error );

@@ -27,7 +27,7 @@ fn group( id: Uuid , can: &str ) -> Value {
 
 impl Crew {
 	/// Saves a version with keys for everybody on it who has some.
-	fn save_all( &self , by: Uuid , draft: &Draft , groups: &[ ( Uuid , u64 ) ] ) {
+	pub( super ) fn save_all( &self , by: Uuid , draft: &Draft , groups: &[ ( Uuid , u64 ) ] ) {
 		let accounts = [ ONE , OTHER , THREE ].map( |id| ( id , 2 ) );
 		let text = draft.members.to_string();
 		let on = |( id , _ ): &( Uuid , u64 )| text.contains( &id.to_string() );
@@ -427,6 +427,7 @@ fn lists_take_storage() {
 #[ test ]
 fn when_somebody_is_removed() {
 	let crew = Crew::new();
+	crew.host().people.limit_test_storage( OTHER , 1_000_000 );
 	crew.host().people.set_test_role( OTHER , crate::people::Rank::User );
 	let list = Draft::first(
 		L ,

@@ -429,6 +429,18 @@ const Crypt = {
 		}
 	},
 
+	// relock gives the same saved keys, sealed by another key of this browser.
+	async relock( { lock , nonce , sealed , ...saved } , next ) {
+		this.needsToWork();
+		const secret = new Uint8Array( await crypto.subtle.decrypt( { name: "AES-GCM" , iv: nonce } , lock , sealed ) );
+		try {
+			const again = this.random( 12 );
+			return { ...saved , lock: next , nonce: again , sealed: new Uint8Array( await crypto.subtle.encrypt( { name: "AES-GCM" , iv: again } , next , secret ) ) };
+		} finally {
+			this.wipe( secret );
+		}
+	},
+
 	// deviceBox gives the pair of the saved keys, for as long as something is opened
 	// with it.
 	async deviceBox( { lock , nonce , sealed } ) {

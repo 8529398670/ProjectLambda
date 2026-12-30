@@ -18,7 +18,7 @@ use std::path::{ Path , PathBuf };
 use std::sync::Arc;
 use std::sync::atomic::{ AtomicBool , Ordering };
 use std::thread::{ self , JoinHandle };
-use std::time::Duration;
+use std::time::{ Duration , Instant };
 
 use anyhow::{ Context as _ , Result , anyhow , bail };
 
@@ -73,10 +73,13 @@ const DROP_IMPORT: &str = "drop-import";
 #[ cfg( feature = "portal" ) ]
 const PORTAL_CONNECT: &str = "portal-connect";
 const PATIENCE: Duration = Duration::from_secs( 10 );
+/// How often the socket is tried again on a full disk.
+const AFTER_FULL: Duration = Duration::from_secs( 10 );
 /// A build can wait for memory for an hour, before each time that it runs.
 const BUILD_PATIENCE: Duration = Duration::from_secs( 3 * 60 * 60 );
 /// How long the one who reads a backup can take for a part of it.
 const SEND_PATIENCE: Duration = Duration::from_secs( 10 * 60 );
+const GLANCE: Duration = Duration::from_secs( 1 );
 /// More than any app's file has.
 const LONGEST_LINE: u64 = 1_000_000;
 /// The same for what rclone says. The longest is the list of what is at the place of the backups.
@@ -192,7 +195,25 @@ impl Pipe {
 
 	#[ must_use ]
 	pub fn reader( &self ) -> impl io::Read + '_ {
-		&*self.0
+		Glancing( &self.0 )
+	}
+}
+
+/// Reads and looks again every `GLANCE`, for as long as `SEND_PATIENCE`. macOS can forget to wake a
+/// reader when the other side has ended, and one that looks again sees it.
+struct Glancing<'a>( &'a UnixStream );
+
+impl io::Read for Glancing<'_> {
+	fn read( &mut self , buffer: &mut [ u8 ] ) -> io::Result<usize> {
+		let start = Instant::now();
+		loop {
+			match self.0.read( buffer ) {
+				Err( error )
+					if matches!( error.kind() , ErrorKind::WouldBlock | ErrorKind::TimedOut )
+						&& start.elapsed() < SEND_PATIENCE => {}
+				read => return read ,
+			}
+		}
 	}
 }
 
@@ -219,7 +240,8 @@ pub struct Control {
 ///
 /// # Errors
 ///
-/// If others could reach the socket, or it cannot be made.
+/// If others could reach the socket, or it cannot be made. On a full disk it is made once there is
+/// room.
 pub fn listen(
 	folder: &Path ,
 	run: impl Fn( Command ) -> Result<Json> + Send + Sync + 'static ,
@@ -232,14 +254,29 @@ pub fn listen(
 			path.display()
 		);
 	}
-	private_folder( folder )?;
-	remove( &path )?;
-	let listener = UnixListener::bind( &path ).with_context( || path.display().to_string() )?;
-	fs::set_permissions( &path , Permissions::from_mode( 0o600 ) )?;
+	let first = match bind( folder , &path ) {
+		Err( error ) if is_full( &error ) => {
+			log!( "[error] the disk is full, so the host takes no commands yet" );
+			None
+		}
+		tried => Some( tried? ) ,
+	};
 
 	let stop = Arc::new( AtomicBool::new( false ) );
 	let ( stopped , run ) = ( Arc::clone( &stop ) , Arc::new( run ) );
+	let again = ( folder.to_owned() , path.clone() );
 	let thread = thread::Builder::new().name( "control".to_owned() ).spawn( move || {
+		let mut found = first;
+		let listener = loop {
+			if let Some( listener ) = found {
+				break listener;
+			}
+			thread::sleep( AFTER_FULL );
+			if stopped.load( Ordering::Acquire ) {
+				return;
+			}
+			found = bind( &again.0 , &again.1 ).ok();
+		};
 		for stream in listener.incoming() {
 			if stopped.load( Ordering::Acquire ) {
 				return;
@@ -252,6 +289,20 @@ pub fn listen(
 		}
 	})?;
 	Ok( Control { path , stop , thread: Some( thread ) } )
+}
+
+/// Makes the socket, which only the user of the host can reach.
+fn bind( folder: &Path , path: &Path ) -> Result<UnixListener> {
+	private_folder( folder )?;
+	remove( path )?;
+	let listener = UnixListener::bind( path ).with_context( || path.display().to_string() )?;
+	fs::set_permissions( path , Permissions::from_mode( 0o600 ) )?;
+	Ok( listener )
+}
+
+fn is_full( error: &anyhow::Error ) -> bool {
+	let kinds = error.chain().filter_map( |error| error.downcast_ref::<io::Error>() );
+	kinds.map( io::Error::kind ).any( |kind| kind == ErrorKind::StorageFull )
 }
 
 impl Drop for Control {
@@ -360,7 +411,7 @@ fn answer(
 			Command::Pack { app , to: Pipe( Arc::new( stream.try_clone()? ) ) }
 		}
 		( IMPORT , Ok( Json::Text( phrase ) ) ) => {
-			stream.set_read_timeout( Some( SEND_PATIENCE ) )?;
+			stream.set_read_timeout( Some( GLANCE ) )?;
 			let from = Pipe( Arc::new( stream.try_clone()? ) );
 			Command::Import { phrase: Hidden::new( phrase ) , from }
 		}

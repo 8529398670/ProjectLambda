@@ -1,7 +1,7 @@
 //! What the shell shows of public sites, and what the owner does there.
 
 use std::collections::BTreeSet;
-use std::process::{ Command , Stdio };
+use std::process::Stdio;
 use std::time::Duration;
 
 use anyhow::Result;
@@ -11,6 +11,7 @@ use jiff::Timestamp;
 
 use super::record::{ self , OfApp , Public , Version };
 use super::{ Sites , lock };
+use crate::curl;
 use crate::encryption::{ Uuid , random };
 use crate::json::Json;
 use crate::wire::{ Call , Failure , Input };
@@ -99,7 +100,11 @@ impl Sites {
 				about.push( ( "sum" , one.in_file.sum().into() ) );
 			}
 			if let Some( ( site , live , times , used ) ) = found {
-				about.push( ( "problem" , site.problem.into() ) );
+				let is_behind = lock( &self.behind ).contains( &one.place() );
+				let behind = is_behind.then( || {
+					"Visitors still see it as it was before, because the disk did not take the change. The host goes on trying.".to_owned()
+				});
+				about.push( ( "problem" , behind.or( site.problem ).into() ) );
 				about.push( ( "used" , used.into() ) );
 				about.push( ( "times" , Json::List( times.into_iter().map( Json::from ).collect() ) ) );
 				if let Some( ( number , version ) ) = live {
@@ -196,7 +201,7 @@ impl Sites {
 		let ( place , probe ) = ( one.place() , URL_SAFE_NO_PAD.encode( random::<16>() ) );
 		lock( &self.probes ).insert( place.clone() , probe.clone() );
 		call.seat.leave();
-		let found = self.put_live( Some( &place ) ).map( |()| look_for( &allowed.address , &probe ) );
+		let found = self.put_live( Some( &place ) ).map( |_| look_for( &allowed.address , &probe ) );
 		lock( &self.probes ).remove( &place );
 		self.put_live( Some( &place ) )?;
 		Ok( Json::object( [ ( "found" , found?.into() ) ] ) )
@@ -219,8 +224,8 @@ fn look_for( address: &str , probe: &str ) -> &'static str {
 	let mut found = "nobody";
 	for _ in 0..TRIES {
 		std::thread::sleep( PAUSE );
-		let answer = Command::new( "curl" )
-			.args( [ "--silent" , "--max-time" , "5" , "--max-filesize" , "4096" ] )
+		let answer = curl::command( "5" )
+			.args( [ "--max-filesize" , "4096" ] )
 			.args( [ "--proto" , "=http,https" , "--url" , &format!( "{address}{PROBE}" ) ] )
 			.stdin( Stdio::null() )
 			.stderr( Stdio::null() )

@@ -188,13 +188,13 @@ const Files = {
 		if ( item.id !== file.toLowerCase() ) throw this.bad( file );
 		const collection = Docs.collection( page , item , writes );
 		const place = { collection , id: Docs.checkId( Docs.text( item , "doc" ) , "doc" ) , copy: Docs.copy( page , collection ) , item: null };
-		if ( typeof item.file_key !== "string" ) {
+		// Only the doc says whether the host may have the key.
+		if ( typeof item.file_key !== "string" || !await Docs.isPlain( page , collection ) ) {
 			await place.copy.open();
 			const known = page.past ? null : place.copy.find( place.id )?.item;
-			if ( known?.sealed ) place.item = known; else await this.lookAgain( page , place );
-		} else if ( writes ) {
-			await Docs.allow( page , collection );
+			if ( known?.sealed || known && Away.isAway ) place.item = known.sealed ? known : null; else await this.lookAgain( page , place );
 		}
+		if ( writes && !place.item ) await Docs.allow( page , collection );
 		if ( Waiting.keeps( page , collection ) && !Away.isAway ) Store.keep( "files" , this.nameOf( page , file ) , { item , instance: page.instance.id , at: Date.now() } );
 		const [ opened ] = await this.openAll( page , place , [ item ] );
 		return { ...opened , place };
@@ -528,10 +528,11 @@ const Files = {
 			cursor = part.next;
 		} while ( cursor );
 		const copy = Docs.copy( page , collection );
+		const isPlain = await Docs.isPlain( page , collection );
 		const shown = [];
 		for ( const [ doc , files ] of Map.groupBy( items , ( { doc } ) => doc ) ) {
 			const place = { collection , id: Docs.checkId( doc , "doc" ) , copy , item: null };
-			if ( files.some( ( { file_key } ) => typeof file_key !== "string" ) ) {
+			if ( !isPlain || files.some( ( { file_key } ) => typeof file_key !== "string" ) ) {
 				try { await this.lookAgain( page , place ); } catch ( error ) {
 					// The doc went meanwhile, and its files with it.
 					if ( error.code !== "not_found" ) throw error;

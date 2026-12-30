@@ -83,8 +83,11 @@ test( "a script opens and changes what was ticked" , async ( { owner , host } ) 
 	expect( await signedBy( owner , "one" ) ).toEqual( { byKey: true , revision: 2 } );
 	await run( frame , () => host.docs.set( "cards" , "two" , { title: "by a page" } ) );
 	expect( await title( host , key , "two" ) ).toBe( "by a page" );
+	// No page is open meanwhile, which would see this state.
+	await owner.goto( "about:blank" );
 	expect( ( await retitle( host , key , "two" , "again" ) ).id ).toBe( "two" );
 	expect( await ask( host , key , "docs.delete" , cards( { id: "two" } ) ) ).not.toBe( "end_to_end" );
+	frame = await openApp( owner , host );
 	expect( await listed( frame ) ).toEqual( [ "one" ] );
 
 	// Once it is stopped, the browser signs again what the key changed last, and then its list has
@@ -95,9 +98,10 @@ test( "a script opens and changes what was ticked" , async ( { owner , host } ) 
 	expect( await signedBy( owner , "one" ) ).toEqual( { byKey: false , revision: 3 } );
 	expect( await read( frame , "one" ) ).toBe( "by a script" );
 	expect( await title( host , reader , "one" ) ).toBe( "by a script" );
-	// What the stopped key deleted comes back as it left it.
+	// What the stopped key deleted comes back as it left it, once the person says yes: this browser did
+	// not see that state while the key counted.
 	expect( await listed( frame ) ).toEqual( [ "one" ] );
-	await run( frame , () => host.docs.restore( "cards" , "two" ) );
+	await answering( owner , "yes" , () => run( frame , () => host.docs.restore( "cards" , "two" ) ) );
 	expect( await read( frame , "two" ) ).toBe( "again" );
 });
 
@@ -200,9 +204,10 @@ test( "a browser refuses what an account did not sign" , async ( { owner , host 
 		said.older = await takes( { rights , rights_lists: lists } );
 		said.oldState = await takes( { rights , rights_lists: lists } , item , true );
 		// What is kept is written one after the other.
-		await Store.keep( "test" , "last" , 1 );
+		await navigator.locks.request( `lambda-lists ${page.me.id}` , () => {} );
 		Granting.forget();
 		said.olderLater = await takes( { rights , rights_lists: lists } );
+		Granting.forget();
 		Granting.lists.set( page.me.id , seen );
 		await Store.keep( "rights" , page.me.id , seen );
 		said.back = await takes( { rights , rights_lists: lists } );

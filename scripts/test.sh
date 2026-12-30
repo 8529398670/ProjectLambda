@@ -160,13 +160,16 @@ cargo test --locked --lib --features portal -- portal the_shell_fits_together
 # The other test that is left out above needs tests/sandbox.sh.
 cargo test --locked --lib -- --ignored a_page_that_sends_too_much
 cargo test --locked --lib -- --ignored one_person_does_not_slow
+cargo test --locked --lib -- --ignored many_large_notes
 python3 tests/swap.py
+python3 tests/ship.py
 cargo build --locked --bins --examples
 cargo build "${sites[@]}"
 node tests/disk.js
 node tests/retries.js
 node tests/full_disk.js
 node tests/breaking.js
+node tests/killing.js
 node tests/connector.js
 node tests/closed.js
 node tests/closed.js readable

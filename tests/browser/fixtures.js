@@ -53,6 +53,13 @@ export const test = base.extend( {
 	} , { timeout: 120_000 } ],
 });
 
+// forgetNames is for a test that meets a new person with the name of another one from a test before.
+// Otherwise the browser asks which of them it is.
+export const forgetNames = ( page ) => page.evaluate( async () => {
+	Called.doubts.clear();
+	await Firsts.keep( "called" , "all" , {} );
+});
+
 // signIn uses a link as a person does, and waits for home.
 export async function signIn( page , link ) {
 	await page.goto( link );
@@ -103,6 +110,22 @@ export async function another( browser , work ) {
 	const context = await browser.newContext();
 	try { return await work( await context.newPage() , context ); } finally { await context.close(); }
 }
+
+// undoing does what the buttons in the bar do. `asked` says whether the person is asked first, which
+// is so for docs that were not done last in this tab. Then it says yes.
+export const undoing = ( page , direction = "undo" ) => page.evaluate( async ( direction ) => {
+	let isDone = false;
+	const done = Undo.press( direction ).finally( () => { isDone = true; } );
+	const [ yes , text ] = [ "ask-yes" , "ask-text" ].map( ( id ) => document.getElementById( id ) );
+	let asked = "";
+	while ( !isDone ) {
+		await new Promise( ( resolve ) => { setTimeout( resolve , 20 ); } );
+		if ( !yes.checkVisibility() || yes.disabled ) continue;
+		asked = text.textContent;
+		yes.click();
+	}
+	return { done: await done , asked };
+} , direction );
 
 export async function typeKey( page , address , key ) {
 	await page.goto( address );
@@ -318,6 +341,12 @@ export async function keptFrameOf( page ) {
 	const isReady = async () => await find()?.evaluate( () => Boolean( document.documentElement.dataset.started || typeof host === "object" && host.me ) ).catch( () => false ) ?? false;
 	await expect.poll( isReady , { timeout: 30_000 } ).toBe( true );
 	return find();
+}
+
+// afterUndo gives the page once it is there again. One that does not listen is loaded anew by an undo.
+export async function afterUndo( page ) {
+	await page.waitForFunction( () => !Frame.leaves && !Frame.old && Frame.port );
+	return await page.evaluate( () => Away.isAway ) ? keptFrameOf( page ) : frameOf( page );
 }
 
 // isKept waits until this browser can open an address by itself.

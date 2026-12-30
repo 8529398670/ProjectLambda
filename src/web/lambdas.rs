@@ -122,9 +122,9 @@ pub async fn serve_lambdas(
 				let sent = sent( &parts , asked , Some( Vec::new() ) ).await;
 				let envelope = api::dispatch( &dispatcher , sent , () ).await;
 				return if is_new {
-					contents::take( envelope , body ).await
+					contents::take( envelope , body , None ).await
 				} else {
-					contents::send( envelope , &parts.headers )
+					contents::send( envelope , &parts.headers , None )
 				};
 			}
 			if path != api::PATH {

@@ -253,6 +253,12 @@ pub( crate ) fn instance_ids( tx: &Tx ) -> Result<Vec<Uuid>> {
 	places.iter().map( |place| Ok( Uuid::from_slice( place )? ) ).collect()
 }
 
+/// The same, with when each was removed that can still come back.
+pub( crate ) fn instances_there( tx: &Tx ) -> Result<BTreeMap<Uuid , Option<Timestamp>>> {
+	let all = tx.all::<Record>( INSTANCES )?.into_iter();
+	all.map( |( place , record )| Ok( ( Uuid::from_slice( &place )? , record.removed ) ) ).collect()
+}
+
 impl People {
 	/// Finds an instance. One that was removed is not there.
 	///
@@ -328,7 +334,8 @@ impl People {
 				}
 			}
 			if new != record {
-				self.database.update( |tx| tx.put( INSTANCES , &place , &new ) )?;
+				// Nobody else can have changed it, because the host only starts now.
+				self.database.update( |tx| tx.replace( INSTANCES , &place , &new ) )?;
 			}
 			instance.rename( |names| ( names.former , names.removed ) = ( new.former , new.removed ) );
 			self.add_instance( instance );
@@ -506,7 +513,12 @@ impl People {
 		self.mark_removed( instance , None )
 	}
 
-	fn mark_removed( &self , instance: &Instance , removed: Option<Timestamp> ) -> Result<()> {
+	/// Leaves it as it was at another time: put away since then, or not.
+	pub( crate ) fn mark_removed(
+		&self ,
+		instance: &Instance ,
+		removed: Option<Timestamp> ,
+	) -> Result<()> {
 		self.database.update( |tx| {
 			let place = instance.id.as_bytes();
 			let record: Record = tx.get( INSTANCES , place )?.context( "an instance is gone" )?;
@@ -654,7 +666,9 @@ impl People {
 	pub( crate ) fn set_test_owner( &self , id: Uuid ) {
 		let person =
 			super::Person { name: "Owner".to_owned() , owner: true , ..super::Person::default() };
-		self.database.update( |tx| tx.put( crate::store::PEOPLE , id.as_bytes() , &person ) ).unwrap();
+		self.database
+			.update( |tx| tx.replace( crate::store::PEOPLE , id.as_bytes() , &person ) )
+			.unwrap();
 	}
 
 	/// Saves an account and its person, who have the same ID.
@@ -662,8 +676,8 @@ impl People {
 	fn save_test_account( &self , id: Uuid , account: &Account ) {
 		let person = super::Person { name: account.name.clone() , ..super::Person::default() };
 		let save = |tx: &crate::store::WriteTx| {
-			tx.put( crate::store::PEOPLE , id.as_bytes() , &person )?;
-			tx.put( crate::store::ACCOUNTS , id.as_bytes() , account )
+			tx.replace( crate::store::PEOPLE , id.as_bytes() , &person )?;
+			tx.replace( crate::store::ACCOUNTS , id.as_bytes() , account )
 		};
 		self.database.update( save ).unwrap();
 	}

@@ -15,6 +15,24 @@ const Pass = {
 	start() {
 		const button = document.getElementById( "pass-button" );
 		button.addEventListener( "click" , () => Screen.busy( button , () => this.go() ) );
+		const held = document.getElementById( "held-go" );
+		held.addEventListener( "click" , () => Screen.busy( held , async () => {
+			if ( this.held && await Shell.mayLose() ) await this.held?.();
+		}));
+	},
+
+	// hold leaves a page as it is although it needs new keys, because something in it is not saved. The
+	// person can still copy that, and `leave` goes on once they press.
+	held: null,
+
+	hold( leave ) {
+		this.held = leave;
+		document.getElementById( "held" ).hidden = false;
+	},
+
+	release() {
+		this.held = null;
+		document.getElementById( "held" ).hidden = true;
 	},
 
 	// open goes on with what the address says, and takes it out of there.
@@ -32,8 +50,9 @@ const Pass = {
 	// begin is for a browser that is not signed in here. What an earlier session left goes.
 	async begin() {
 		try {
+			// Its docs go while there is still a key to know which revisions there were.
+			await Docs.leave();
 			await Device.forgetSession();
-			await Docs.forget();
 			// The other address would open beside the icon, with a sign-in of its own.
 			if ( Device.isIcon() ) return this.show( "icon" );
 			if ( !this.isTried ) return await this.go();
@@ -75,9 +94,10 @@ const Pass = {
 		await Shell.open();
 	},
 
-	async use( { saved , device , at , pass , host , app_keys } , app ) {
-		// Another tab got in while this one was away.
-		if ( ( await Device.read() )?.at > at ) return;
+	async use( { saved , device , at , pass , host , shared , app_keys } , app ) {
+		// Another tab got in while this one was away. The connection here can be from before that, and the host would
+		// say on it that nobody is signed in.
+		if ( ( await Device.read() )?.at > at ) return this.reconnect();
 		Transport.expect( host );
 		const main = await Transport.main();
 		let used;
@@ -88,15 +108,22 @@ const Pass = {
 			return;
 		}
 		if ( used.app !== app ) throw Owner.wrong();
-		await Device.keepAt( saved , { host: Transport.hostKey() , main , app , by: "pass" , ...used.shared && { shared: true } } );
+		// The host also says whether other people use this computer. Only this browser is asked, because nothing
+		// that it remembers stays then.
+		await Device.keepAt( saved , { host: Transport.hostKey() , main , app , by: "pass" , ...shared && { shared: true } } , app_keys?.list?.person );
+		if ( await this.reconnect() && app_keys ) await AppKeys.save( used , app_keys );
+	},
+
+	// reconnect goes on with the session that this browser has now, and says whether there is one.
+	async reconnect() {
 		try {
 			await Transport.restart();
+			return true;
 		} catch ( error ) {
 			// The browser did not keep the cookie. The next screen says so.
 			if ( error.code !== "not_signed_in" ) throw error;
-			return;
+			return false;
 		}
-		if ( app_keys ) await AppKeys.save( used , app_keys );
 	},
 
 	// show says why the app is not open here, and what to do about it.
@@ -135,7 +162,8 @@ const Pass = {
 		}
 		if ( made.address !== address ) throw Owner.wrong();
 		const app_keys = await this.keysFor( made.accounts );
-		const inside = { pass: made.pass , state , host: Crypt.fingerprint( Transport.hostKey() ) , app_keys };
+		const shared = ( await Device.read() )?.shared === true;
+		const inside = { pass: made.pass , state , host: Crypt.fingerprint( Transport.hostKey() ) , shared , app_keys };
 		let sealed;
 		try {
 			sealed = Crypt.sealBox( Crypt.fromBase64( box ) , "app.pass" , [ made.id , made.address ] , Crypt.utf8( JSON.stringify( inside ) ) );
@@ -145,6 +173,10 @@ const Pass = {
 			return Screen.show( "nothing" );
 		}
 		if ( isLate() ) return;
+		if ( !await Waiting.mayGo( ( { app } ) => app.id === made.id ) ) {
+			this.asked = null;
+			return Shell.showWaiting( isLate );
+		}
 		location.replace( `${made.address}/_host/pass#${new URLSearchParams( { pass: Crypt.base64( sealed ) , app: made.id } )}` );
 	},
 

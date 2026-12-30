@@ -186,6 +186,25 @@ fn an_invite_makes_one_person_with_keys() {
 	assert_eq!( ( &me[ "name" ] , &me[ "needs_keys" ] ) , ( &json!( "Alex" ) , &json!( false ) ) );
 	let own = host.people.accounts_of( alex.person.parse().unwrap() ).unwrap();
 	assert_eq!( ( own[ 0 ].id.to_string() , own[ 0 ].role.as_str() ) , ( alex.account , "viewer" ) );
+	// A browser that did not get the answer sends the same again, and nobody is there twice.
+	let ( mut lost , sent ) = {
+		let another = host.people.invite( "home" , NOTHING ).unwrap().address;
+		Somebody::prepare( invite_in( &another ) , &hash )
+	};
+	once( &host , "invites.join" , &sent ).unwrap();
+	let there = [ PEOPLE , ACCOUNTS , SESSIONS , PERSON_LISTS , VOUCHERS ].map( |one| host.count( one ) );
+	let mut stolen = sent.clone();
+	stolen[ "device" ] = other[ "device" ].clone();
+	assert_eq!( code( once( &host , "invites.join" , &stolen ) ) , "not_found" );
+	lost.browser.send( &host , "invites.join" , &sent ).unwrap();
+	lost.browser.start( &host );
+	let me = lost.browser.send( &host , "session.me" , &json!( {} ) ).unwrap();
+	assert_eq!( me[ "person" ] , json!( lost.person ) );
+	let now = [ PEOPLE , ACCOUNTS , SESSIONS , PERSON_LISTS , VOUCHERS ].map( |one| host.count( one ) );
+	assert_eq!( there , now );
+	host.pass( Duration::from_secs( 2 * 60 * 60 ) );
+	assert_eq!( code( once( &host , "invites.join" , &sent ) ) , "not_found" );
+
 	for used in [ looks( link ) , once( &host , "invites.join" , &other ) ] {
 		assert_eq!( code( used ) , "not_found" );
 	}
@@ -236,6 +255,17 @@ fn everybody_has_a_list_of_their_own() {
 	assert_ne!( alex.save( &host , &other ) , "" );
 	assert_eq!( alex.save( &host , &good ) , "" );
 	alex.list = list;
+
+	// What opens the docs of one person signs in nobody else.
+	let list = kim.next( &[ &kim.device , &recovery ] );
+	let input = signed( &kim.key , &list , &json!( [ recovery.record() ] ) , &json!( [] ) );
+	assert_eq!( kim.save( &host , &input ) , "bad_input" );
+	let list = owner.next( &[ &owner.device , &owner.recovery , &recovery ] );
+	let input = super::holders::signed( &owner.key , &list , &json!( [ recovery.record() ] ) , &json!( [] ) );
+	assert_eq!( owner.save( &host , &input ) , "bad_input" );
+	let list = kim.next( &[ &kim.device , &owner.recovery ] );
+	let input = signed( &kim.key , &list , &json!( [ owner.recovery.record() ] ) , &json!( [] ) );
+	assert_eq!( kim.save( &host , &input ) , "bad_input" );
 
 	// Only one recovery key, and what is taken off needs a new secret.
 	let second = Keys::new( "recovery" );

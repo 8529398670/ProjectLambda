@@ -89,7 +89,7 @@ const Hooks = {
 			problem: Schedules.isRefused( one ) && Text.get( "schedules.not_allowed" ),
 			buttons: [
 				Schedules.isRefused( one ) && isMine && Build.button( Text.get( "schedules.allow" ) , async () => {
-					await Granting.allowAsked( one );
+					await Granting.askAllowed( one );
 					await again();
 				} , Schedules.SMALL ),
 				Build.button( Text.get( "hooks.show" ) , () => Manage.enter( async () => {
@@ -103,6 +103,7 @@ const Hooks = {
 				isMine && Build.button( Text.get( "webhooks.change" ) , () => Manage.enter( () => this.form( own , one ) ) , Schedules.SMALL ),
 				Devices.button( "webhooks.remove" , async () => {
 					await Transport.send( "hooks.remove" , about );
+					if ( isMine && one.right ) await Granting.tellStopped( [ one.account ] , one.right.id , null , one.right.is_signed );
 					await again();
 				}),
 			],
@@ -124,8 +125,10 @@ const Hooks = {
 		const size = Object.assign( Build.input( String( ( one?.size ?? 1_000_000 ) / 1000 ) , "number" ) , { min: 1 , max: 10_000 , required: true } );
 		const holder = Build.make( "div" );
 		holder.append( InstanceList.form( "" , Text.get( "editor.save" ) , async () => {
-			const saved = await Transport.send( "hooks.save" , { ...chooser.value() , name: name.value , is_new: !one , waits , is_off: isOff , per_minute: Number( rate.value ) , size: Number( size.value ) * 1000 } );
-			await Granting.allowAsked( saved );
+			const picked = chooser.value();
+			await Called.sureOwn( [ { id: picked.account } ] );
+			const saved = await Transport.send( "hooks.save" , { ...picked , name: name.value , is_new: !one , waits , is_off: isOff , per_minute: Number( rate.value ) , size: Number( size.value ) * 1000 } );
+			await Granting.allowAsked( saved , picked );
 			if ( one ) { Manage.leave( Text.get( "editor.saved" ) ); return; }
 			const { address } = await Transport.send( "hooks.address" , { instance: saved.instance.id , name: saved.name } );
 			holder.replaceChildren( this.shown( address ) );

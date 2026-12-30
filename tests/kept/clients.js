@@ -22,11 +22,11 @@ export async function letIn( host , client ) {
 	const library = await import( pathToFileURL( place ) );
 	const asked = await library.ask( { address: host.address , app: "clients" , client: "program" } );
 	const waiting = asked.key();
-	const id = new URL( asked.link ).hash.slice( 1 );
+	const [ id , proof ] = new URL( asked.link ).hash.slice( 1 ).split( "." );
 	const seen = await client.send( "clients.look" , { id } );
 	const { me } = await client.page( "/clients" );
 	const made = await client.send( "api_keys.make" , { client: id , accounts: [ me.id ] , collections: { cards: true } } );
-	const inside = { address: host.address , fingerprint: Crypt.fingerprint( client.Transport.hostKey() ) , key: made.key };
+	const inside = { address: host.address , fingerprint: Crypt.fingerprint( client.Transport.hostKey() ) , key: made.key , proof };
 	const sealed = Crypt.sealBox( Crypt.fromBase64( seen.public ) , "client.key" , [ id ] , Crypt.utf8( JSON.stringify( inside ) ) );
 	await client.send( "clients.give" , { id , sealed: Crypt.base64( sealed ) } );
 	const { key } = await waiting;

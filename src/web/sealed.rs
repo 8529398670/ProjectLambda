@@ -142,7 +142,6 @@ impl Server {
 		let ( server , cookie , at ) =
 			( Arc::clone( &self ) , self.read_cookie( request.headers() ) , site.clone() );
 		let ( is_known , one ) = ( AtomicBool::new( true ) , OnceLock::new() );
-		let is_script = AtomicBool::new( false );
 		let has_bytes = request.uri().path() == BYTES_PATH;
 		let is_stream = request.uri().path() == STREAM_PATH;
 		let copies = if has_bytes { Copies::One } else { Copies::Two };
@@ -159,9 +158,15 @@ impl Server {
 			} else {
 				( size , share )
 			};
-			is_script.store( by == By::Script , Ordering::Relaxed );
-			let known = if let By::Person( one ) = by { Some( self.one_of( one ) ) } else { None };
-			let held = Held::within( share , known.as_ref().map( |known| known.part.clone() ) );
+			let known = match by {
+				By::Visitor => None ,
+				By::Person( one ) | By::Script( one ) => Some( self.one_of( one ) ) ,
+			};
+			let part = known.as_ref().map( |known| known.part.clone() );
+			let held = match &known {
+				Some( known ) if share == Share::Files => Held::of_one( share , part , known.asker ) ,
+				_ => Held::within( share , part ) ,
+			};
 			let _ = one.set( known );
 			( size + SEALED_ROOM , Some( held ) )
 		};
@@ -183,18 +188,17 @@ impl Server {
 		} else {
 			( body , None )
 		};
-		let ( one , is_script ) = ( one.into_inner().flatten() , is_script.into_inner() );
+		let one = one.into_inner().flatten();
 		// A new connection has no session yet, and nothing can follow its first message.
 		let stream = is_stream.then( || match &one {
 			Some( one ) => one.stream() ,
 			None => self.stream_of_visitor( &visitor ) ,
 		});
-		// Those of a script count for its account.
-		let is_visitor = one.is_none() && !is_script;
+		let is_visitor = one.is_none();
 		let wait = if is_visitor { self.count_visit( &visitor ) } else { None };
 		let wait = wait.or_else( || matches!( stream , Some( Err( _ ) ) ).then_some( NO_STREAM ) );
 		let stream = stream.and_then( Result::ok );
-		let seat = Seat::of( Some( self.turn_of( one.clone() , is_visitor ).await ) );
+		let seat = Seat::in_all( &self.turns_of( one.as_ref() ) ).await;
 		let outside = Outside {
 			site ,
 			beside ,

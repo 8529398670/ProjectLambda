@@ -3,12 +3,13 @@
 
 use std::io::Write as _;
 use std::net::{ IpAddr , ToSocketAddrs as _ };
-use std::process::{ Command , Stdio };
+use std::process::Stdio;
 use std::sync::Arc;
 
 use anyhow::{ Context as _ , Result };
 
 use crate::config::Network;
+use crate::curl;
 use crate::notices::quoted;
 use crate::outside::{ Home , is_public };
 
@@ -21,6 +22,8 @@ pub enum Answer {
 	Taken ,
 	/// It wants nothing more.
 	Gone ,
+	/// It does not want this message, which says nothing of any other.
+	Refused( String ) ,
 	Failed( String ) ,
 }
 
@@ -29,7 +32,7 @@ impl Answer {
 		match self {
 			Self::Taken => None ,
 			Self::Gone => Some( "it answered with 410".to_owned() ) ,
-			Self::Failed( why ) => Some( why.clone() ) ,
+			Self::Refused( why ) | Self::Failed( why ) => Some( why.clone() ) ,
 		}
 	}
 }
@@ -128,7 +131,7 @@ impl Curl {
 			Ok( to ) => to ,
 			Err( wrong ) => return Ok( Answer::Failed( wrong ) ) ,
 		};
-		// The settings come through stdin, so that nobody sees them in the list of programs.
+		// The settings come through a pipe, so that nobody sees them in the list of programs.
 		let mut settings = format!( "url = {}\n" , quoted( address ) );
 		let mut line = |name: &str , value: &str| {
 			settings.push_str( &format!( "{name} = {}\n" , quoted( value ) ) );
@@ -140,25 +143,33 @@ impl Curl {
 		let to = to.collect::<Vec<_>>().join( "," );
 		let shown = if host.contains( ':' ) { format!( "[{host}]" ) } else { host };
 		line( "resolve" , &format!( "{shown}:{port}:{to}" ) );
-		line( "data-raw" , body );
 		for header in headers {
 			line( "header" , header );
 		}
-		let mut child = Command::new( "curl" )
+		// The body comes through stdin as it is, because it was signed. A text in the settings has a
+		// largest size and cannot have every sign. With --silent curl writes nothing on stderr, so the
+		// settings come in there.
+		let ( reader , mut writer ) = std::io::pipe()?;
+		let mut child = curl::command( PATIENCE )
 			// It follows no other address by itself, and takes no proxy from its surroundings.
-			.args( [ "--disable" , "--config" , "-" , "--silent" , "--max-time" , PATIENCE ] )
+			.args( [ "--config" , "/dev/fd/2" ] )
+			.args( [ "--data-binary" , "@-" ] )
 			.args( [ "--noproxy" , "*" , "--max-redirs" , "0" ] )
 			.args( [ "--proto" , if self.is_open { "=https,http" } else { "=https" } ] )
 			.args( [ "--output" , "/dev/null" , "--write-out" , "%{http_code}" ] )
 			.stdin( Stdio::piped() )
 			.stdout( Stdio::piped() )
-			.stderr( Stdio::null() )
+			.stderr( reader )
 			.spawn()
 			.context( "curl" )?;
 		let mut input = child.stdin.take().context( "the input of curl" )?;
-		input.write_all( settings.as_bytes() )?;
+		let given = writer
+			.write_all( settings.as_bytes() )
+			.map( |()| drop( writer ) )
+			.and_then( |()| input.write_all( body.as_bytes() ) );
 		drop( input );
-		let answer = child.wait_with_output()?.stdout;
+		let ( _ , answer ) = curl::finish( child , curl::MOST )?;
+		given?;
 		Ok( match String::from_utf8_lossy( &answer ).trim().parse::<u16>().unwrap_or( 0 ) {
 			200..=299 => Answer::Taken ,
 			0 => Answer::Failed( "it cannot be reached".to_owned() ) ,
@@ -166,6 +177,10 @@ impl Curl {
 			status @ 300..=399 => Answer::Failed( format!(
 				"it answered with {status}, and no other address is followed"
 			)) ,
+			// These two are about how busy it is.
+			status @ 400..=499 if ![ 408 , 429 ].contains( &status ) => {
+				Answer::Refused( format!( "it answered with {status}" ) )
+			}
 			status => Answer::Failed( format!( "it answered with {status}" ) ) ,
 		})
 	}

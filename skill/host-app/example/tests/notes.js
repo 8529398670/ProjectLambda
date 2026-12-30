@@ -1,6 +1,6 @@
 // What the tests of the notes share. The host that they run against, and most of what they do
 // with it, come from the host's own tests, in the folder beside this repo.
-import { appFrameOf as frameOf , expect , invite , isOpen , join } from "../../ProjectLambda/tests/browser/fixtures.js";
+import { appFrameOf as frameOf , expect , forgetNames , invite , isOpen , join } from "../../ProjectLambda/tests/browser/fixtures.js";
 import { answering , run } from "../../ProjectLambda/tests/browser/share.js";
 
 export { appFrameOf as frameOf , breakCalls , expect , isKept , mendCalls , openAway , refuseCalls , test } from "../../ProjectLambda/tests/browser/fixtures.js";
@@ -40,6 +40,7 @@ export const change = ( frame , id , fields ) => run( frame , ( id , fields ) =>
 // together runs with the owner and somebody else, who has never been at the host. work gets
 // their page and the context in which it is, with the size of a window if asked.
 export async function together( { owner , browser , host } , name , work , options = {} ) {
+	await forgetNames( owner );
 	const link = await invite( owner , host );
 	const context = await browser.newContext( options );
 	try {

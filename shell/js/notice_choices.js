@@ -7,6 +7,8 @@ const NoticeChoices = {
 		const box = Build.make( "div" , "shell-manage" );
 		const draw = async () => {
 			const now = await Transport.send( "notices.choices" );
+			// This browser has to know of it itself.
+			now.tells_names &&= await Firsts.of( "tells_names" , "here" ) === true;
 			box.replaceChildren( ...[
 				this.device( now , draw ),
 				...now.services.map( ( one ) => this.service( one , draw ) ),
@@ -96,6 +98,7 @@ const NoticeChoices = {
 			flag( "not_looking" , !now.also_looking , ( isOn ) => ( { also_looking: !isOn } ) ),
 			flag( "tells_names" , now.tells_names , ( isOn ) => {
 				Bell.tellsNames = isOn;
+				Firsts.keep( "tells_names" , "here" , isOn );
 				return { tells_names: isOn };
 			}),
 			Build.line( Text.get( "bell.tells_names_help" ) , "form-text" ),

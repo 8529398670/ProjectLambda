@@ -10,7 +10,7 @@ use super::{ Manage , optional_id };
 use crate::config::edit::New;
 use crate::encryption::Uuid;
 use crate::json::{ Json , Object };
-use crate::store::{ SETTING_CHANGES , Tx , WriteTx };
+use crate::store::{ SETTING_CHANGES , Tx };
 use crate::wire::{ Call , Failure , Input };
 
 /// For how long a change can be taken back, and how many of them.
@@ -331,23 +331,23 @@ impl Manage {
 		let person = call.signed_in()?.person;
 		let database = self.people().database();
 		let found = database.view( |tx| next( tx , person , is_undo ) )?;
-		let ( place , mut change ) = found.ok_or_else( Failure::nothing_to_undo )?;
+		let ( place , change ) = found.ok_or_else( Failure::nothing_to_undo )?;
 		let ( from , to ) = if is_undo {
 			( change.after.clone() , change.before.clone() )
 		} else {
 			( change.before.clone() , change.after.clone() )
 		};
-		let save = |change: &Change| {
-			database.update( |tx: &WriteTx| tx.put( SETTING_CHANGES , &place , change ) )
+		let note = |work: fn( &mut Change , bool )| {
+			database.update( |tx| {
+				tx.change( SETTING_CHANGES , &place , |one: &mut Change| work( one , is_undo ) )
+			})
 		};
 		if self.state( &change.subject )? != from || !self.can_put( &change.subject , &from , &to )? {
-			change.is_passed = true;
-			save( &change )?;
+			note( |one , _| one.is_passed = true )?;
 			return Err( Failure::cannot_undo().into() );
 		}
 		self.put( call , &change.subject , from.as_ref() , to.as_ref() )?;
-		change.is_undone = is_undo;
-		save( &change )?;
+		note( |one , is_undo| one.is_undone = is_undo )?;
 		let name = to.or( from ).map( |state| state.name );
 		Ok( Json::object( [
 			( "name" , name.into() ) ,

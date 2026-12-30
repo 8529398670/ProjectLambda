@@ -15,6 +15,7 @@ use crate::apps::{ Apps , Contents };
 use crate::attached;
 use crate::backup::moment::{ self , Part };
 use crate::backup::outgoing::Outgoing;
+use crate::backup::{ Held , What };
 use crate::config::edit;
 use crate::docs::{ self , Chosen };
 use crate::encryption::{ FileSealer , HostKeys , Key , Uuid , sealed_size };
@@ -141,6 +142,8 @@ struct Source<'a> {
 impl Source<'_> {
 	fn gather( &self , room: Room ) -> Result<Result<Export , Gone>> {
 		let host = self.people.database();
+		// What is deleted meanwhile still belongs to it.
+		let held = Held::begin( self.data_dir )?;
 		let taken = at_one_moment( &[ host , &self.instance.database ] , LONGEST_WAIT , || {
 			Ok( Timestamp::now() )
 		})?;
@@ -204,7 +207,21 @@ impl Source<'_> {
 					( self.data_dir.join( &name ) , None )
 				};
 				let path = room.path().join( &name );
-				if !hold( &from , &path )? {
+				let what = match name.split_once( '/' ) {
+					Some( ( "files" , id ) ) => {
+						Some( What::File { instance: self.instance.id , id: id.parse()? } )
+					}
+					Some( ( "versions" , id ) ) => {
+						id.trim_end_matches( ".tar" ).parse().ok().map( What::Version )
+					}
+					_ => None ,
+				};
+				let is_there = hold( &from , &path )?
+					|| match what.and_then( |what| held.path( &what ) ) {
+						Some( kept ) => hold( &kept , &path )? ,
+						None => false ,
+					};
+				if !is_there {
 					return Ok( Err( Gone ) );
 				}
 				let found = fs::metadata( &path )?.len();

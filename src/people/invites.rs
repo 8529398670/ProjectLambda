@@ -39,7 +39,7 @@ const TOLD_FOR: SignedDuration = SignedDuration::from_hours( 30 * 24 );
 
 #[ derive( Clone , Debug , Serialize , Deserialize ) ]
 pub( super ) struct Invite {
-	hash: SecretHash ,
+	pub hash: SecretHash ,
 	pub instance: Uuid ,
 	pub role: String ,
 	/// The account that made it. One from `host invite` has none.
@@ -61,7 +61,7 @@ pub( super ) struct Invite {
 	places: Option<u64> ,
 	/// The accounts that were made with it.
 	#[ serde( default ) ]
-	joined: Vec<Uuid> ,
+	pub joined: Vec<Uuid> ,
 	#[ serde( default ) ]
 	cancelled: bool ,
 	/// The groups that whoever comes with it gets into.

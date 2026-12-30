@@ -6,7 +6,7 @@ pub( crate ) mod incoming;
 mod out;
 mod send;
 
-use std::collections::BTreeMap;
+use std::collections::{ BTreeMap , HashMap , HashSet };
 use std::fmt;
 use std::sync::{ Arc , Mutex , PoisonError };
 
@@ -22,9 +22,10 @@ pub( crate ) use self::incoming::{ Hook , rights_of };
 #[ cfg( test ) ]
 pub( crate ) use self::out::for_tests;
 pub use self::out::{ Answer , Curl , Send };
+use crate::backup::standing::Marks;
 use crate::config::Network;
 use crate::config::reader::Reader;
-use crate::encryption::Uuid;
+use crate::encryption::{ Uuid , hash_text };
 use crate::json::Json;
 use crate::people::{ Instance , People };
 use crate::store::{ CALLBACKS , WriteTx };
@@ -114,6 +115,24 @@ pub( crate ) fn read( text: &str ) -> Result<All> {
 	Ok( ( found , hooks ) )
 }
 
+/// The outgoing ones, and what stands for where they go and for their secret, for what a restore has to
+/// know.
+pub( crate ) fn standing( webhooks: &BTreeMap<String , Webhook> ) -> Marks {
+	let all = webhooks.iter();
+	let mark = |one: &Webhook| hash_text( &format!( "{} {}" , *one.secret , one.address ) );
+	all.map( |( name , webhook )| ( name.clone() , mark( webhook ) ) ).collect()
+}
+
+/// Removes the outgoing ones that are not among these, went somewhere else or had another secret.
+pub( crate ) fn end_others( people: &People , instance: &Instance , standing: &Marks ) -> Result<usize> {
+	let others: Vec<_> = self::standing( &instance.webhooks() )
+		.into_iter()
+		.filter( |( name , mark )| standing.get( name ) != Some( mark ) )
+		.collect();
+	others.iter().try_for_each( |( name , _ )| people.write_webhook( instance , name , None ) )?;
+	Ok( others.len() )
+}
+
 /// What waits to be sent.
 #[ derive( Clone , Debug , Serialize , Deserialize ) ]
 struct Waiting {
@@ -161,12 +180,49 @@ pub struct Webhooks {
 	private: Vec<Network> ,
 	/// By the instance and the name.
 	last: Mutex<BTreeMap<( Uuid , String ) , Last>> ,
+	/// Those that did not take the last message, until when nothing goes there, and how often in a row.
+	resting: Mutex<HashMap<( Uuid , String ) , ( Timestamp , u32 )>> ,
+	/// Those that something is on its way to.
+	busy: Mutex<HashSet<( Uuid , String )>> ,
+	/// For which webhook each message is that waits, by the instance and its place. So a look at what
+	/// is due reads no message a second time.
+	names: Mutex<HashMap<Uuid , HashMap<Vec<u8> , String>>> ,
+	/// What still has to be saved of messages that were sent, by the instance and their place: that
+	/// they are gone, or when they are tried again.
+	unsaved: Mutex<HashMap<Uuid , Unsaved>> ,
+	/// Which one began last.
+	served: Mutex<Option<( Uuid , String )>> ,
+	/// How many messages were read.
+	#[ cfg( test ) ]
+	pub( crate ) reads: std::sync::atomic::AtomicUsize ,
+	#[ cfg( test ) ]
+	pub( crate ) is_disk_full: std::sync::atomic::AtomicBool ,
 }
+
+/// Where a message goes that is tried again, and how often it was tried.
+type Later = ( Vec<u8> , u32 );
+
+/// By the place that a message has until it is saved. There is nothing if it is gone.
+type Unsaved = HashMap<Vec<u8> , Option<Later>>;
 
 impl Webhooks {
 	#[ must_use ]
 	pub fn new( people: Arc<People> , private: Vec<Network> , send: Box<dyn Send> ) -> Arc<Self> {
-		Arc::new( Self { people , send , private , last: Mutex::default() } )
+		Arc::new( Self {
+			people ,
+			send ,
+			private ,
+			last: Mutex::default() ,
+			resting: Mutex::default() ,
+			busy: Mutex::default() ,
+			names: Mutex::default() ,
+			unsaved: Mutex::default() ,
+			served: Mutex::default() ,
+			#[ cfg( test ) ]
+			reads: std::sync::atomic::AtomicUsize::default() ,
+			#[ cfg( test ) ]
+			is_disk_full: std::sync::atomic::AtomicBool::default() ,
+		})
 	}
 
 	/// Adds the verbs of this module. They are for instance admins.

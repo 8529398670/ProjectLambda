@@ -218,7 +218,10 @@ test( "an end date, a closed app and limits" , async ( { owner , browser , host 
 
 		const field = ( heading , name ) => card( owner , heading ).getByLabel( name );
 		await field( "Limits for everybody here" , "Storage in GB" ).fill( "1.5" );
+		const saved = owner.waitForResponse( ( answer ) => answer.request().method() === "POST" );
 		await card( owner , "Limits for everybody here" ).getByRole( "button" ).click();
+		await saved;
+		await expect( card( owner , "Limits for everybody here" ).getByRole( "button" ) ).toBeEnabled();
 		await expect( said( owner ) ).toHaveText( "Saved." );
 		await open( owner , host , "Lee" );
 		await expect( card( owner , "Storage" ) ).toContainText( "of 1.5 GB used" );

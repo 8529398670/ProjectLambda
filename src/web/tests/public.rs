@@ -1,9 +1,10 @@
 //! Public sites, up to the folder that the site server reads. That server has tests of its own in
 //! `crates/sites`, and `tests/sites.js` tries both together.
 
-use std::collections::BTreeSet;
+use std::collections::{ BTreeMap , BTreeSet };
 use std::fs;
 use std::os::unix::fs::PermissionsExt as _;
+use std::sync::Arc;
 use std::thread::sleep;
 use std::time::{ Duration , Instant };
 
@@ -13,12 +14,15 @@ use jiff::{ SignedDuration , Timestamp };
 use serde_json::{ Value , json };
 use tempfile::TempDir;
 
+use super::backups::{ Place , save_keys };
 use super::line::with_key;
 use super::sign_in::{ Browser , finish };
+use super::standing::put_back;
 use super::{ HOME , Host , Setup };
 use crate::apps::Goal;
+use crate::encryption::Uuid;
 use crate::sites::{ all_kept , kept_folder };
-use crate::store::SITE_UPDATES;
+use crate::store::{ Database , SITE_MANIFESTS , SITE_UPDATES , is_in_use };
 
 const MAIN: &str = include_str!( "../../../tests/browser/repo/lambdas/docs/main" );
 
@@ -472,4 +476,151 @@ fn the_file_of_the_app_decides_what_can_be() {
 		let text = format!( "{APP}{}" , SITE.replace( from , to ) );
 		assert!( try_to_save( &text ).is_err() , "{text}" );
 	}
+}
+
+/// The disk does not take an update, and then the site leaves the file of its app.
+#[ test ]
+fn one_that_is_gone_is_not_tried_again() {
+	let blog = Blog::allowed();
+	blog.publish( &[ ( "index.html" , "one" ) ] , &[] );
+	let files = blog.host.settings.data_dir.join( "sites/live/files" );
+	fs::set_permissions( &files , fs::Permissions::from_mode( 0o500 ) ).unwrap();
+	let update = blog.begin();
+	result( &blog.put( &update , &[ ( "index.html" , "two" ) ] ) );
+	let done = blog.ask( "finish" , &json!( { "update": update } ) );
+	assert_eq!( done[ "result" ][ "is_visible" ] , false );
+	assert!( blog.host.sites.is_behind() );
+	blog.host.apps.add( APP ).unwrap().unwrap();
+	fs::set_permissions( &files , fs::Permissions::from_mode( 0o700 ) ).unwrap();
+	let started = std::time::Instant::now();
+	while blog.host.sites.is_behind() {
+		assert!( started.elapsed() < Duration::from_secs( 30 ) );
+		sleep( Duration::from_millis( 200 ) );
+	}
+}
+
+/// What is live on the disk of a host.
+fn live_in( data_dir: &std::path::Path ) -> Vec<String> {
+	let text = fs::read( data_dir.join( "sites/live/blog.example.org.json" ) ).unwrap_or_default();
+	let all: Value = serde_json::from_slice( &text ).unwrap_or_default();
+	all[ "files" ].as_object().map( |all| all.keys().cloned().collect() ).unwrap_or_default()
+}
+
+fn wait_for_live( data_dir: &std::path::Path , wanted: &[ &str ] ) {
+	let started = Instant::now();
+	while live_in( data_dir ) != wanted {
+		assert!( started.elapsed() < Duration::from_secs( 20 ) , "{:?}" , live_in( data_dir ) );
+		sleep( Duration::from_millis( 50 ) );
+	}
+}
+
+/// Every path that a version of a site has, each with how many have it.
+fn in_versions( database: &Database ) -> BTreeMap<String , usize> {
+	let all = database.view( |tx| tx.all::<Value>( SITE_MANIFESTS ) ).unwrap();
+	let mut found = BTreeMap::new();
+	for ( _ , manifest ) in all {
+		for path in manifest[ "files" ].as_object().unwrap().keys() {
+			*found.entry( path.clone() ).or_default() += 1;
+		}
+	}
+	found
+}
+
+/// What was taken off a site after the backup does not come back, nor does an update that was cancelled.
+#[ test ]
+fn what_was_taken_down_stays_so_after_a_restore() {
+	let blog = Blog::open_with( |settings| settings.backups.to = "drive".to_owned() );
+	blog.allow();
+	blog.publish(
+		&[ ( "index.html" , "home" ) , ( "old.html" , "old" ) , ( "secret.html" , "taken down" ) ] ,
+		&[] ,
+	);
+	let wait = |name: &str| {
+		let id = blog.begin();
+		result( &blog.put( &id , &[ ( name , "later" ) ] ) );
+		let at = Timestamp::now() + SignedDuration::from_hours( 1 );
+		result( &blog.ask( "finish" , &json!( { "update": id , "at": at.to_string() } ) ) );
+		id
+	};
+	let ( stays , goes ) = ( wait( "later.html" ) , wait( "surprise.html" ) );
+	let saved = save_keys( &blog.host );
+	let mut place = Place::default();
+	place.run( &blog.host.backups ).unwrap();
+
+	result( &blog.ask( "cancel" , &json!( { "update": goes } ) ) );
+	blog.publish( &[ ( "index.html" , "newer" ) ] , &[ "old.html" , "secret.html" ] );
+	result( &blog.ask( "forget" , &json!( { "site": "main" , "paths": [ "secret.html" ] } ) ) );
+	place.run( &blog.host.backups ).unwrap();
+
+	let ground = Arc::new( TempDir::new().unwrap() );
+	assert_eq!( put_back( &saved , &place , &ground ).applied.ended , 3 );
+	let mut settings = blog.host.settings.clone();
+	settings.data_dir = ground.path().join( "new/data" );
+	settings.file = ground.path().join( "new/config/config.yaml" );
+	let ( data , key ) = ( settings.data_dir.clone() , blog.host.key.clone() );
+	let repo = blog._repo.path();
+	let next = Host::start_in( Arc::clone( &ground ) , settings , key , Setup::WithLambdas , repo );
+	wait_for_live( &data , &[ "index.html" ] );
+	let database = next.people.database();
+	let waiting = database.view( |tx| tx.places( SITE_UPDATES , &[] , None , 9 ) ).unwrap();
+	assert_eq!( waiting , [ stays.parse::<Uuid>().unwrap().as_bytes().to_vec() ] );
+	// Going back can still give the one that was only taken off, and not the one to forget.
+	let kept = in_versions( database );
+	assert!( kept.contains_key( "old.html" ) && !kept.contains_key( "secret.html" ) , "{kept:?}" );
+}
+
+/// The same with the copy from before an update.
+#[ test ]
+fn what_was_taken_down_stays_so_after_going_back() {
+	let blog = Blog::allowed();
+	blog.publish( &[ ( "index.html" , "home" ) , ( "secret.html" , "taken down" ) ] , &[] );
+	blog.host.backups.local( Duration::from_secs( 30 ) ).unwrap();
+	blog.publish( &[] , &[ "secret.html" ] );
+	result( &blog.ask( "forget" , &json!( { "site": "main" , "paths": [ "secret.html" ] } ) ) );
+	let Blog { mut host , owner , _repo: repo , .. } = blog;
+	drop( owner );
+	let folder = Arc::clone( &host.folder );
+	let ( settings , key ) = ( host.settings.clone() , host.key.clone() );
+	let people = Arc::downgrade( &host.people );
+	host.stop();
+	drop( host );
+	while people.strong_count() > 0 || is_in_use( &settings.data_dir ) {
+		sleep( Duration::from_millis( 20 ) );
+	}
+	crate::restore::local( &settings.data_dir , key.clone() ).unwrap();
+	let data = settings.data_dir.clone();
+	let next = Host::start_in( folder , settings , key , Setup::WithLambdas , repo.path() );
+	wait_for_live( &data , &[ "index.html" ] );
+	let kept = in_versions( next.people.database() );
+	assert!( !kept.contains_key( "secret.html" ) , "{kept:?}" );
+}
+
+/// A page can also be gone because a redirect took its place.
+#[ test ]
+fn a_page_that_a_redirect_took_down_stays_so_after_a_restore() {
+	let blog = Blog::open_with( |settings| settings.backups.to = "drive".to_owned() );
+	blog.allow();
+	blog.publish( &[ ( "index.html" , "home" ) , ( "secret.html" , "private by mistake" ) ] , &[] );
+	let saved = save_keys( &blog.host );
+	let mut place = Place::default();
+	place.run( &blog.host.backups ).unwrap();
+	let update = blog.begin();
+	let to = json!( { "update": update , "from": "/secret.html" , "to": "/" } );
+	result( &blog.ask( "redirect" , &to ) );
+	result( &blog.ask( "finish" , &json!( { "update": update } ) ) );
+	result( &blog.ask( "forget" , &json!( { "site": "main" , "paths": [ "secret.html" ] } ) ) );
+	assert_eq!( blog.pages() , pairs( &[ ( "index.html" , "home" ) ] ) );
+	assert!( !in_versions( blog.host.people.database() ).contains_key( "secret.html" ) );
+	place.run( &blog.host.backups ).unwrap();
+
+	let ground = Arc::new( TempDir::new().unwrap() );
+	assert_eq!( put_back( &saved , &place , &ground ).applied.ended , 1 );
+	let mut settings = blog.host.settings.clone();
+	settings.data_dir = ground.path().join( "new/data" );
+	settings.file = ground.path().join( "new/config/config.yaml" );
+	let ( data , key ) = ( settings.data_dir.clone() , blog.host.key.clone() );
+	let repo = blog._repo.path();
+	let next = Host::start_in( Arc::clone( &ground ) , settings , key , Setup::WithLambdas , repo );
+	wait_for_live( &data , &[ "index.html" ] );
+	assert!( !in_versions( next.people.database() ).contains_key( "secret.html" ) );
 }

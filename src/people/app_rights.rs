@@ -168,7 +168,7 @@ impl People {
 			if rights == Rights::default() {
 				tx.delete( APP_RIGHTS , &place )
 			} else {
-				tx.put( APP_RIGHTS , &place , &rights )
+				tx.replace( APP_RIGHTS , &place , &rights )
 			}
 		})?;
 		self.end_lost( instance )

@@ -261,7 +261,7 @@ def try_updates( first , browser ):
 			raise SystemExit( f"{file} has no line {line}" )
 		before , started = stamps() , time.monotonic()
 		path.write_text( text.replace( line , line + more ) )
-		worked , said = run( first , "docker/run.sh" )
+		worked , said = run( first , "docker/run.sh" , "--build" )
 		path.write_text( text )
 		print( f"       {time.monotonic() - started:.0f} s for one that {what}" )
 		right = not worked and stamps() == before and not left_behind() and saver.all_there()
@@ -270,13 +270,13 @@ def try_updates( first , browser ):
 	good.append( check( "the owner sees it" , "update_failed" in seen or seen , True ) )
 
 	# It is killed once the old host is out of the way.
-	process = subprocess.Popen( [ "docker/run.sh" ] , cwd=first , env=environment() , stdout=subprocess.DEVNULL , stderr=subprocess.DEVNULL )
+	process = subprocess.Popen( [ "docker/run.sh" , "--build" ] , cwd=first , env=environment() , stdout=subprocess.DEVNULL , stderr=subprocess.DEVNULL )
 	while process.poll() is None and not left_behind():
 		time.sleep( 0.05 )
 	process.kill()
 	process.wait()
 	good.append( check( "a deploy is killed" , bool( left_behind() ) , True ) )
-	worked , said = run( first , "docker/run.sh" )
+	worked , said = run( first , "docker/run.sh" , "--build" )
 	good.append( check( "the next one puts it right and goes on" , worked and not left_behind() or said[ -3000: ] , True ) )
 	good.append( check( "nothing is lost" , saver.all_there() , True ) )
 	good.append( check( "all limits are there" , run( first , "docker/check.sh" )[ 0 ] , True ) )
@@ -284,7 +284,7 @@ def try_updates( first , browser ):
 	good.append( check( "the owner sees nothing any more" , "update_failed" in seen , False ) )
 
 	saver.longest = 0
-	worked , said = run( first , "docker/run.sh" )
+	worked , said = run( first , "docker/run.sh" , "--build" )
 	good.append( check( "a good one" , worked or said[ -3000: ] , True ) )
 	print( f"       nobody could save for {saver.longest:.1f} s" )
 	now = stamps()
@@ -313,7 +313,7 @@ def try_local( first , browser , recovery ):
 	a browser that knows nothing of before."""
 	add = lambda name: browser.send( "docs.create" , path="/test" , input={ "collection": "cards" , "id": name , "data": { "n": 1 } } )
 	add( "before" )
-	worked , said = run( first , "docker/run.sh" )
+	worked , said = run( first , "docker/run.sh" , "--build" )
 	good = [ check( "one more update" , worked or said[ -3000: ] , True ) ]
 	add( "after" )
 	for verb in ( "docs.delete" , "docs.purge" ):
@@ -361,7 +361,7 @@ def try_new_key( first , old , recovery ):
 	good.append( check( "nothing is lost" , saver.all_there() , True ) )
 	good.append( check( "so is the public site" , visit() , "Hello" ) )
 	good.append( check( "all limits are still there" , run( first , "docker/check.sh" )[ 0 ] , True ) )
-	worked , said = run( first , "docker/run.sh" )
+	worked , said = run( first , "docker/run.sh" , "--build" )
 	good.append( check( "a new version still works" , worked or said[ -3000: ] , True ) )
 	return all( good )
 
@@ -414,7 +414,7 @@ def try_exports( second , drive , keys ):
 	remove_containers()
 	third = checkout( "third" )
 	( third / "config/config.yaml" ).write_text( SETTINGS[ :SETTINGS.index( "repos:" ) ] )
-	must( third , "docker/run.sh" )
+	must( third , "docker/run.sh" , "--build" )
 	worked , said = run( third , *bring , str( export ) , *take , "--yes" )
 	good.append( check( "a new host takes it" , worked and "The host is yours now" in said or said[ -3000: ] , True ) )
 	good.append( check( "with its code" , run( third , "docker/host.sh" , "releases" )[ 0 ] , True ) )
@@ -442,7 +442,7 @@ def main():
 		none.chmod( 0o755 )
 		first = checkout( "first" )
 		( first / "config/config.yaml" ).write_text( SETTINGS )
-		must( first , "docker/run.sh" )
+		must( first , "docker/run.sh" , "--build" )
 		with ThreadPoolExecutor( 1 ) as pool:
 			program = pool.submit( try_program )
 			browser , recovery = set_up( first )

@@ -131,6 +131,8 @@ const RIGHTS: &[ ( Who , &[ &str ] ) ] = &[
 			"session.sign_out" ,
 			"setup.finish" ,
 			"shortcuts.save" ,
+			"signed.link" ,
+			"signed.read" ,
 			"sites.go_back" ,
 			"sites.settings" ,
 			"sites.versions" ,

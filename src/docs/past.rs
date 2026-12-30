@@ -1,7 +1,7 @@
 //! Docs as they were right after an action. The state of now goes back through every change that
 //! came since, so nothing else has to be kept for it.
 
-use std::collections::HashMap;
+use std::collections::{ HashMap , HashSet };
 
 use anyhow::{ Context as _ , Result , ensure };
 
@@ -13,14 +13,16 @@ use super::read::{ describe , size_of };
 use super::reader::Reader;
 use super::sealed::show_note;
 use super::trash::last_state;
-use super::{ Docs , Meta , collection , doc_place , find , knows , rights };
-use crate::actions::{ self , Change , Kept , Moment , Note , Numbered , take_back };
+use super::undo::count;
+use super::weight::{ CHANGE_WORK , Effort , Weight };
+use super::{ Clock , Docs , Meta , collection , doc_place , find , knows , rights };
+use crate::actions::{ self , Change , Kept , Moment , Note , Numbered , Taking };
 use crate::collections::Collection;
 use crate::encryption::{ NotUuid , Uuid };
 use crate::json::{ Json , Object , write_object };
 use crate::lists::Sight;
 use crate::people::Instance;
-use crate::room::Held;
+use crate::room::{ Held , Share , Turns };
 use crate::store::Tx;
 use crate::wire::{ Access , Call , Failure , Input , Kind , Reach };
 
@@ -69,13 +71,8 @@ pub( super ) fn changes_since(
 
 /// Whether the state of a doc is known that it had before all that changed since, and the account
 /// could see that one. While only its owner had it, nobody else could.
-fn is_seen(
-	sight: &Sight ,
-	meta: &Meta ,
-	since: &[ ( Uuid , Numbered ) ] ,
-	moment: &Moment ,
-) -> Result<bool> {
-	let Some( ( _ , oldest ) ) = since.last() else {
+fn is_seen( sight: &Sight , meta: &Meta , oldest: Option<&Numbered> , moment: &Moment ) -> Result<bool> {
+	let Some( oldest ) = oldest else {
 		return Ok( meta.changed_at <= moment.at );
 	};
 	let Some( before ) = oldest.part.before else { return Ok( true ) };
@@ -101,6 +98,7 @@ pub( super ) struct Past<'a> {
 	collection: &'a Collection ,
 	sight: Sight<'a> ,
 	moment: Moment ,
+	effort: Effort<'a> ,
 }
 
 type State = ( Meta , Object , Held );
@@ -113,9 +111,10 @@ impl<'a> Past<'a> {
 		collection: &'a Collection ,
 		call: &'a Call ,
 		input: &Input ,
+		looks: &'a Turns ,
 	) -> Result<Option<Self>> {
 		let Some( moment ) = moment_of( tx , call , input )? else { return Ok( None ) };
-		Self::new( tx , instance , collection , call , moment ).map( Some )
+		Self::new( tx , instance , collection , call , moment , looks ).map( Some )
 	}
 
 	pub fn new(
@@ -124,11 +123,14 @@ impl<'a> Past<'a> {
 		collection: &'a Collection ,
 		call: &'a Call ,
 		moment: Moment ,
+		looks: &'a Turns ,
 	) -> Result<Self> {
 		check_known( tx , collection , &moment )?;
 		let reader = Reader::new( tx , instance , collection , call )?;
-		let sight = Sight::new( tx , call.reach()?.account );
-		Ok( Self { reader , instance , collection , sight , moment } )
+		let reach = call.reach()?;
+		let sight = Sight::new( tx , reach.account );
+		let effort = Effort::new( looks , reach.asker() );
+		Ok( Self { reader , instance , collection , sight , moment , effort } )
 	}
 
 	/// What a doc was, if it was there and is one of this account.
@@ -144,30 +146,57 @@ impl<'a> Past<'a> {
 			let body = tx.body( &doc_place( id , doc ) )?.context( "a doc has no body" )?;
 			return self.open( doc , meta.clone() , &body ).map( Some );
 		}
-		let since = self.moment.since( tx , id , doc )?;
+		let oldest = self.moment.first_since( tx , id , doc )?;
 		// It was made later.
-		if since.last().is_some_and( |( _ , one )| one.part.revision == 1 )
-			|| !is_seen( &self.sight , meta , &since , &self.moment )?
+		if oldest.as_ref().is_some_and( |one| one.part.revision == 1 )
+			|| !is_seen( &self.sight , meta , oldest.as_ref() , &self.moment )?
 		{
 			return Ok( None );
 		}
+		let since = self.moment.since( tx , id , doc )?;
+		self.effort.spend( CHANGE_WORK * since.len() )?;
+		let ( since , _held ) = actions::read_changes( tx , &since )?;
 		let ( was , body ) = last_state( tx , id , doc , meta )?;
 		let was_there =
 			meta.gone.is_none_or( |gone| gone.by.is_none() && gone.at > self.moment.at );
 		if since.is_empty() && !was_there {
 			return Ok( None );
 		}
+		let mut weight = Weight::default();
+		if was.sealed.is_none() && !since.is_empty() {
+			let bytes = since.iter().map( |( _ , one )| one.part.size ).sum();
+			let is_beyond = Weight::beyond( bytes ).is_some();
+			self.effort.spend( usize::try_from( bytes )? )?;
+			for ( action , one ) in since.iter().filter( |_| !is_beyond ) {
+				if let Kept::Open( note ) = actions::note( tx , *action , one.number )? {
+					weight.add( &note );
+				}
+				if weight.is_too_much( 0 , 0 ) {
+					break;
+				}
+			}
+			if is_beyond || weight.is_too_much( body.len() , 0 ) {
+				return Err( Failure::not_kept().into() );
+			}
+			self.effort.spend( weight.effort( body.len() ) )?;
+		}
 		let ( mut was , mut data , held ) = self.open( doc , was , &body )?;
 		was.gone = None;
-		if let Some( ( _ , oldest ) ) = since.last() {
-			let mut changes = Vec::new();
+		if let Some( oldest ) = oldest {
+			if weight.is_too_much( body.len() , count( &data ) ) {
+				return Err( Failure::not_kept().into() );
+			}
+			let _held = weight.hold( false )?;
+			let mut taking = Taking::new( was_there , &data ).without_changes();
 			for ( action , one ) in &since {
 				let Kept::Open( note ) = actions::note( tx , *action , one.number )? else {
 					return Err( Failure::end_to_end().into() );
 				};
-				changes.extend( changes_since( one , &note , Some( &self.moment ) )? );
+				for change in changes_since( one , &note , Some( &self.moment ) )? {
+					taking.take( &change );
+				}
 			}
-			let outcome = take_back( &changes , was_there , &data );
+			let outcome = taking.end();
 			ensure!(
 				outcome.clashes.is_empty() ,
 				"the notes of a doc are not about what is in it"
@@ -207,29 +236,49 @@ impl<'a> Past<'a> {
 		}))
 	}
 
-	/// The docs that had these IDs. Another one can have the ID now.
-	pub fn find( &self , ids: &[ &str ] ) -> Result<HashMap<String , ( Uuid , Meta )>> {
-		let tx = self.reader.tx;
-		let mut found = HashMap::new();
+	/// The docs that can have had these IDs, the one that has it now first. What was in them is not
+	/// looked at here, because that can take long.
+	pub fn find( &self , ids: &[ &str ] ) -> Result<HashMap<String , Vec<( Uuid , Meta )>>> {
+		let ( tx , collection ) = ( self.reader.tx , self.collection );
+		let was_there =
+			|doc: Uuid , meta: &Meta| was_there( &self.sight , collection , doc , meta , &self.moment );
+		let mut found = HashMap::<String , Vec<( Uuid , Meta )>>::new();
 		for id in ids {
-			if let Some( ( doc , meta ) ) = find( tx , self.instance , self.collection.id , id )?
-				&& self.state( doc , &meta )?.is_some()
+			if let Some( ( doc , meta ) ) = find( tx , self.instance , collection.id , id )?
+				&& was_there( doc , &meta )?
 			{
-				found.insert( ( *id ).to_owned() , ( doc , meta ) );
+				found.insert( ( *id ).to_owned() , vec![ ( doc , meta ) ] );
 			}
 		}
 		if found.len() < ids.len() {
-			each_doc( tx , self.collection.id , |doc , meta| {
-				if ids.contains( &meta.id.as_str() )
-					&& !found.contains_key( &meta.id )
-					&& self.state( doc , &meta )?.is_some()
-				{
-					found.insert( meta.id.clone() , ( doc , meta ) );
+			let now: HashSet<_> = found.keys().cloned().collect();
+			each_doc( tx , collection.id , |doc , meta| {
+				let is_one = ids.contains( &meta.id.as_str() ) && !now.contains( &meta.id );
+				if is_one && was_there( doc , &meta )? {
+					found.entry( meta.id.clone() ).or_default().push( ( doc , meta ) );
 				}
 				Ok( () )
 			})?;
 		}
 		Ok( found )
+	}
+
+	/// The first of these that was there, as it was. Only one had the ID at that time.
+	pub fn show_one(
+		&self ,
+		docs: &[ ( Uuid , Meta ) ] ,
+		chosen: Option<&[ Path ]> ,
+		clock: &Clock ,
+	) -> Result<Option<( Json , Meta )>> {
+		for ( index , ( doc , meta ) ) in docs.iter().enumerate() {
+			if index > 0 && clock.is_over() {
+				return Err( Failure::timed_out().into() );
+			}
+			if let Some( shown ) = self.show( *doc , meta , chosen )? {
+				return Ok( Some( ( shown , meta.clone() ) ) );
+			}
+		}
+		Ok( None )
 	}
 }
 
@@ -247,11 +296,11 @@ pub( super ) fn was_there(
 	if collection.keep.is_throwaway {
 		return Ok( meta.gone.is_none() && !meta.is_over( &collection.keep ) );
 	}
-	let since = moment.since( sight.tx , collection.id , doc )?;
-	if !is_seen( sight , meta , &since , moment )? {
+	let oldest = moment.first_since( sight.tx , collection.id , doc )?;
+	if !is_seen( sight , meta , oldest.as_ref() , moment )? {
 		return Ok( false );
 	}
-	let Some( ( _ , oldest ) ) = since.last() else {
+	let Some( oldest ) = oldest else {
 		return Ok( meta.gone.is_none_or( |gone| gone.by.is_none() && gone.at > moment.at ) );
 	};
 	let was_there = |before: actions::Before| {
@@ -271,8 +320,13 @@ impl Docs {
 		let wrong = |_: NotUuid| Failure::bad_input( "cursor" , "That cursor is not good." );
 		let after = cursor.map( str::parse::<Uuid> ).transpose().map_err( wrong )?;
 		instance.database.view( |tx| {
-			let moment = find_moment( tx , reach , input , "at" )?;
-			let past = Past::new( tx , &instance , &collection , call , moment )?;
+			let mut moment = find_moment( tx , reach , input , "at" )?;
+			// A browser whose answer got lost looks for the action itself.
+			if input.flag( "with_it" )? {
+				let id = input.text( "at" )?.parse().map_err( wrong )?;
+				moment = Moment::before( tx , id )?.ok_or_else( Failure::not_kept )?;
+			}
+			let past = Past::new( tx , &instance , &collection , call , moment , &self.looks )?;
 			let ( mut docs , mut size , mut permits ) = ( Vec::new() , 0 , Permits::default() );
 			let ( mut last , mut more , clock ) = ( None , false , self.clock() );
 			each_doc( tx , collection.id , |doc , meta| {
@@ -283,9 +337,9 @@ impl Docs {
 				{
 					return Ok( () );
 				}
-				let since = moment.since( tx , collection.id , doc )?;
+				let oldest = moment.first_since( tx , collection.id , doc )?;
 				let ended_at = meta.gone.filter( |gone| gone.by.is_none() ).map( |gone| gone.at );
-				if since.is_empty() && ended_at.is_none() || collection.keep.is_throwaway {
+				if oldest.is_none() && ended_at.is_none() || collection.keep.is_throwaway {
 					return Ok( () );
 				}
 				let mut one = Object::from( [ ( "uuid".to_owned() , doc.into() ) ] );
@@ -300,8 +354,20 @@ impl Docs {
 					});
 					one.insert( "state".to_owned() , state.into() );
 				} else {
+					let since = moment.since( tx , collection.id , doc )?;
+					let ( since , _held ) = actions::read_changes( tx , &since )?;
+					// Somebody can have changed it so often that no answer has room for that.
+					let bytes: u64 = since.iter().map( |( _ , one )| one.part.size ).sum();
+					let bytes = usize::try_from( bytes )?;
+					if bytes > Share::Answers.most() / 3 {
+						return Err( Failure::not_kept().into() );
+					}
+					let mut reading = Held::of( Share::Answers );
+					if !reading.grow( bytes ) {
+						return Err( Failure::no_room().into() );
+					}
 					let ( mut notes , mut is_cut ) =
-						( Vec::new() , !is_seen( &past.sight , &meta , &since , &moment )? );
+						( Vec::new() , !is_seen( &past.sight , &meta , oldest.as_ref() , &moment )? );
 					for ( action , part ) in &since {
 						let Kept::Sealed( note ) = actions::note( tx , *action , part.number )?
 						else {

@@ -30,7 +30,16 @@ fn state( host: &Host , at: Option<&str> ) -> Value {
 		if let Some( at ) = at {
 			input[ "at" ] = at.into();
 		}
-		host.send( verb , &input ).unwrap()
+		// The memory for answers is that of all tests that run at the same time.
+		for _ in 0..600 {
+			match host.send( verb , &input ) {
+				Err( failure ) if failure.code == "too_many_requests" => {
+					std::thread::sleep( std::time::Duration::from_millis( 100 ) );
+				}
+				answer => return answer.unwrap() ,
+			}
+		}
+		panic!( "there was no memory for a minute" )
 	};
 	let got = read( "docs.get" , json!( { "collection": "cards" , "ids": IDS } ) );
 	let ids = got[ "items" ].as_array().unwrap().iter().map( |doc| doc[ "id" ].as_str().unwrap() );
@@ -294,6 +303,6 @@ fn what_is_not_kept_is_not_made_up() {
 	assert_eq!( code( get( &json!( "x" ) , "a" ) ) , "bad_input" );
 	// Of a time that is swept, only what came after it is known.
 	let ends = [ ( host.instance.collections.find( "cards" ).unwrap().id , jiff::Timestamp::now() ) ];
-	host.instance.database.update( |tx| actions::sweep( tx , &ends.into() ) ).unwrap();
+	actions::sweep( &host.instance.database , &ends.into() ).unwrap();
 	assert_eq!( code( get( &first , "a" ) ) , "not_kept" );
 }

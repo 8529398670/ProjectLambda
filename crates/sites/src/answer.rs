@@ -1,8 +1,9 @@
 //! What one request gets.
 
+use std::collections::HashMap;
 use std::io::{ self , SeekFrom , Write as _ };
 use std::ops::Range;
-use std::path::PathBuf;
+use std::path::Path;
 use std::sync::Arc;
 use std::time::{ Duration , Instant };
 
@@ -25,7 +26,7 @@ use tokio::io::{ AsyncReadExt as _ , AsyncSeekExt as _ };
 use tokio::sync::{ Notify , mpsc };
 use tokio::time::{ sleep , timeout };
 
-use crate::limits::Pace;
+use crate::limits::{ Open , Pace };
 use crate::list::{ File , Found , Site , Sites };
 
 pub type Body = BoxBody<Bytes , io::Error>;
@@ -36,11 +37,11 @@ const PLAIN: &str = "text/plain; charset=utf-8";
 /// What is read of a file at once.
 const AT_ONCE: usize = 64 * 1024;
 /// How long a visitor can take for a piece of that size.
-const SLOWEST: Duration = Duration::from_secs( 30 );
+pub const SLOWEST: Duration = Duration::from_secs( 30 );
 const ROBOTS: HeaderName = HeaderName::from_static( "x-robots-tag" );
 
 /// One part of an answer: a file, and from where to where.
-type Slice = ( PathBuf , Range<u64> );
+type Slice = ( Arc<Path> , Range<u64> );
 
 /// What sends the bytes of an answer.
 pub struct Sender {
@@ -48,6 +49,8 @@ pub struct Sender {
 	pub pace: Arc<Pace> ,
 	/// Told if the visitor takes nothing any more. Then the connection has to end.
 	pub stuck: Arc<Notify> ,
+	/// Counts this answer for the visitor.
+	pub open: Arc<Open> ,
 }
 
 /// How an answer says what it has.
@@ -181,7 +184,7 @@ impl Shown<'_> {
 			// The one with parts is made as it goes, so nobody knows how long it gets.
 			length = file.zipped.filter( |_| !has_marks );
 			if let Some( size ) = length {
-				slices = vec![ ( sender.sites.path_of( &file.file , true ) , 0..size ) ];
+				slices = vec![ ( sender.sites.path_of( &file.file , true ).into() , 0..size ) ];
 			}
 		} else if !has_marks && !self.is_missing {
 			answer = answer.header( ACCEPT_RANGES , "bytes" );
@@ -214,8 +217,9 @@ impl Shown<'_> {
 			full( Bytes::new() )
 		} else {
 			let ( to , from ) = mpsc::channel( 1 );
+			let body = Received( from , Arc::clone( &sender.open ) );
 			tokio::spawn( send( slices , is_gzip && has_marks , sender , to ) );
-			StreamBody::new( Received( from ) ).boxed()
+			StreamBody::new( body ).boxed()
 		};
 		answer.body( body ).expect( "the list was checked" )
 	}
@@ -229,11 +233,14 @@ impl Shown<'_> {
 	/// The file, with the parts in place of their marks.
 	fn slices( &self , sites: &Sites ) -> Vec<Slice> {
 		let ( file , mut at , mut slices ) = ( self.file , 0 , Vec::new() );
-		let own = sites.path_of( &file.file , false );
+		let own: Arc<Path> = sites.path_of( &file.file , false ).into();
+		let mut parts = HashMap::<_ , Arc<Path>>::new();
 		for ( from , to , part ) in &file.marks {
 			slices.push( ( own.clone() , at..*from ) );
 			let part = &self.site.parts[ part ];
-			slices.push( ( sites.path_of( &part.file , false ) , 0..part.size ) );
+			let path = parts.entry( &part.file );
+			let path = path.or_insert_with( || sites.path_of( &part.file , false ).into() );
+			slices.push( ( Arc::clone( path ) , 0..part.size ) );
 			at = *to;
 		}
 		slices.push( ( own , at..file.size ) );
@@ -242,7 +249,7 @@ impl Shown<'_> {
 }
 
 /// What a task sends, as the frames of an answer.
-struct Received( mpsc::Receiver<io::Result<Bytes>> );
+struct Received( mpsc::Receiver<io::Result<Bytes>> , #[ expect( dead_code ) ] Arc<Open> );
 
 impl futures_core::Stream for Received {
 	type Item = io::Result<Frame<Bytes>>;
@@ -264,14 +271,14 @@ async fn send(
 ) {
 	let mut zip = is_gzip.then( || GzEncoder::new( Vec::new() , Compression::new( 5 ) ) );
 	let sent = async {
-		let mut last: Option<( PathBuf , OpenFile )> = None;
+		let mut last: Option<( Arc<Path> , OpenFile )> = None;
 		for ( path , range ) in slices {
 			let ( mut at , end ) = ( range.start , range.end );
 			if at == end {
 				continue;
 			}
 			if last.as_ref().is_none_or( |( open , _ )| *open != path ) {
-				last = Some( ( path.clone() , OpenFile::open( &path ).await? ) );
+				last = Some( ( Arc::clone( &path ) , OpenFile::open( &path ).await? ) );
 			}
 			let ( _ , file ) = last.as_mut().expect( "it was just opened" );
 			file.seek( SeekFrom::Start( at ) ).await?;

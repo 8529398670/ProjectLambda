@@ -264,7 +264,9 @@ const Owner = {
 	async renew( isLeaving = () => false , added = [] , isDue = false ) {
 		const before = this.version.list.key_number;
 		const isOwn = await this.own();
-		return this.save( async () => {
+		let [ lists , signed ] = [ null , null ];
+		await this.save( async () => {
+			lists = null;
 			const found = await this.catchUp();
 			const gone = new Set( found.holders.filter( ( holder ) => holder.gone ).map( ( { id } ) => id ) );
 			const stays = ( holder ) => isOwn( holder ) || !gone.has( holder.id ) && !isLeaving( holder );
@@ -272,8 +274,15 @@ const Owner = {
 			// It was done already, by another device or by a try whose answer got lost.
 			const isOld = isDue && this.version.list.key_number === before;
 			if ( staying.length === this.version.list.holders.length && !found.is_due && !isOld ) return null;
+			// What the accounts signed is signed again with the new keys.
+			const keys = await this.believe( () => Keys.make( this.secret , found.accounts , this.version.list.key_number ) );
+			signed = await Renewing.before( keys );
+			lists = await Granting.before( keys );
 			return this.believe( () => this.renewFor( staying , added , found ) );
 		});
+		if ( !lists ) return;
+		await Granting.renewed( lists , this.version.list.key_number );
+		await Renewing.renewed( signed );
 	},
 
 	async renewFor( staying , added , found ) {
@@ -407,6 +416,8 @@ const Owner = {
 		const holders = [ await this.thisDevice( device ) , await this.holder( "recovery" , Text.get( "recovery.name" ) , recovery ) ];
 		const { change , version , secret } = await this.first( holders , accounts , { key_number } );
 		await Device.remember( version );
+		// The person just saved the recovery key of this list, so an earlier one with a higher number is over.
+		await Firsts.keep( "devices" , "owner" , { number: version.number , hash: version.hash } );
 		this.accept( version , secret );
 		return change;
 	},
@@ -506,6 +517,23 @@ const Owner = {
 		if ( !await Ask.show( Text.get( "moved.heading" ) , text , Text.get( "moved.yes" ) , Text.get( "moved.no" ) ) ) throw this.wrong();
 	},
 
+	// goesOn says whether a list came after one that this browser knew. A higher number is not enough:
+	// a device that was removed can go on from before that, together with the host.
+	async goesOn( versions , seen , version ) {
+		try {
+			return ( await this.follow( versions.slice( seen.number - 1 ) , seen ) ).hash === version.hash;
+		} catch {
+			return false;
+		}
+	},
+
+	// allowOlder is for a list that did not come after what this browser saw before its last session ended.
+	// Devices that were removed can be on it again.
+	async allowOlder( { number , hash , list } ) {
+		if ( !await Ask.show( Text.get( "older.heading" ) , Text.get( "older.text" ) , Text.get( "older.yes" ) , Text.get( "older.no" ) ) ) throw this.wrong();
+		await Firsts.keep( "devices" , list.person ?? "owner" , { number , hash } );
+	},
+
 	// enter puts this browser on the list, right after it signed in. If anything the host
 	// says is not right, or a host that nobody has proved yet does not get through this,
 	// the browser forgets the host and is signed out.
@@ -514,6 +542,8 @@ const Owner = {
 			await Transport.restart();
 			const found = await this.read( 1 );
 			const { version , secret , moved = [] } = await this.believe( () => open( found ) );
+			const seen = await Device.newestList( version.list );
+			if ( seen && !await this.goesOn( found.versions , seen , version ) ) await this.allowOlder( version );
 			this.accept( version , secret );
 			await this.add( await this.thisDevice( found.device ) , moved );
 		} catch ( error ) {
@@ -555,8 +585,8 @@ const Owner = {
 	async leave() {
 		this.accept( null , null );
 		await Transport.send( "session.sign_out" ).catch( ( error ) => console.error( error ) );
-		await Device.forget();
-		await Docs.forget();
+		await Docs.leave();
+		await Device.forgetSession();
 		Switch.forget();
 		PushHere.forget();
 		Transport.forget();

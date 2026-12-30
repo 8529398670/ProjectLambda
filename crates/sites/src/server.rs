@@ -9,7 +9,7 @@ use std::time::{ Duration , Instant };
 
 use anyhow::Result;
 use hyper::body::Incoming;
-use hyper::header::{ HOST , HeaderValue , RETRY_AFTER };
+use hyper::header::{ CONNECTION , HOST , HeaderValue , RETRY_AFTER };
 use hyper::server::conn::http1;
 use hyper::service::service_fn;
 use hyper::{ Request , Response , StatusCode };
@@ -20,12 +20,13 @@ use tokio::signal::unix::{ SignalKind , signal };
 use tokio::sync::{ Notify , Semaphore };
 use tokio::time::{ interval , sleep };
 
-use crate::answer::{ Body , Sender , answer , plain };
-use crate::limits::{ Pace , Visitors };
+use crate::answer::{ Body , SLOWEST , Sender , answer , plain };
+use crate::limits::{ Pace , Visitors , visitor_of };
 use crate::list::Sites;
+use crate::patient::{ Patience , Patient };
 
 /// How many connections are open at once. More of them wait.
-const CONNECTIONS: usize = 200;
+const CONNECTIONS: usize = 300;
 /// How long the head of a request can take, and how long a connection stays with none.
 const HEAD_WAIT: Duration = Duration::from_secs( 10 );
 const LOOK: Duration = Duration::from_secs( 1 );
@@ -44,7 +45,7 @@ pub struct Settings {
 struct Server {
 	sites: Arc<Sites> ,
 	pace: Arc<Pace> ,
-	visitors: Visitors ,
+	visitors: Arc<Visitors> ,
 	/// How many answers there were of each status. Who came is written down nowhere.
 	counts: Mutex<BTreeMap<u16 , u64>> ,
 }
@@ -54,7 +55,7 @@ pub async fn serve( listener: std::net::TcpListener , settings: Settings ) -> Re
 	let server = Arc::new( Server {
 		sites: Arc::new( Sites::open( settings.folder ) ) ,
 		pace: Arc::new( Pace::new( settings.speed ) ) ,
-		visitors: Visitors::new( settings.requests ) ,
+		visitors: Arc::new( Visitors::new( settings.requests ) ) ,
 		counts: Mutex::default() ,
 	});
 	let sites = Arc::clone( &server.sites );
@@ -112,7 +113,10 @@ impl Server {
 			.timer( TokioTimer::new() )
 			.header_read_timeout( HEAD_WAIT )
 			.max_buf_size( 32 * 1024 )
-			.serve_connection( TokioIo::new( stream ) , service );
+			.serve_connection(
+				TokioIo::new( Patient::new( stream , Patience::new( SLOWEST ) ) ) ,
+				service ,
+			);
 		let connection = pin!( connection );
 		select! {
 			// Whoever left in the middle is nothing to write down.
@@ -130,15 +134,22 @@ impl Server {
 		let headers = request.headers();
 		// Only the tunnel gets here, and it says who comes.
 		let visitor = headers.get( "cf-connecting-ip" ).and_then( |value| value.to_str().ok() );
-		let answer = match self.visitors.take( visitor.unwrap_or( peer ) , Instant::now() ) {
+		let visitor = visitor_of( visitor.unwrap_or( peer ) );
+		let place = self.visitors.take( &visitor , Instant::now() );
+		let place = place.and_then( |()| {
+			self.visitors.open( &visitor , CONNECTIONS ).ok_or( Duration::from_secs( 1 ) )
+		});
+		let answer = match place {
 			Err( wait ) => {
 				let mut refused =
-					plain( StatusCode::TOO_MANY_REQUESTS , "That is too much in one minute.\n" );
+					plain( StatusCode::TOO_MANY_REQUESTS , "That is too much at once.\n" );
 				let wait = HeaderValue::from( wait.as_secs() + 1 );
 				refused.headers_mut().insert( RETRY_AFTER , wait );
+				// A connection that stays would keep its place.
+				refused.headers_mut().insert( CONNECTION , HeaderValue::from_static( "close" ) );
 				refused
 			}
-			Ok( () ) => {
+			Ok( open ) => {
 				let host = headers.get( HOST ).and_then( |value| value.to_str().ok() );
 				let name = host.unwrap_or_default().split( ':' ).next().unwrap_or_default();
 				match self.sites.at( &name.to_ascii_lowercase() ) {
@@ -148,6 +159,7 @@ impl Server {
 							sites: Arc::clone( &self.sites ) ,
 							pace: Arc::clone( &self.pace ) ,
 							stuck ,
+							open: Arc::new( open ) ,
 						};
 						answer( &site , request.method() , request.uri().path() , headers , sender )
 					}
@@ -401,6 +413,33 @@ mod tests {
 		assert_eq!( of( "10.0.0.3" ).status , 200 );
 		assert!( start.elapsed() < HEAD_WAIT * 3 , "{:?}" , start.elapsed() );
 		drop( held );
+	}
+
+	#[ test ]
+	fn somebody_slow_is_not_in_the_way() {
+		let site = Running::start( 100_000_000 , 1000 );
+		let large = vec![ 7; 60_000_000 ];
+		fs::write( site.folder.path().join( "files" ).join( hash( '6' ) ) , &large ).unwrap();
+		let text = format!(
+			r#"{{"policy":"x","files":{{"big.bin":{{"file":"{}","kind":"application/octet-stream",
+			"size":60000000,"tag":"big"}}}},"parts":{{}},"redirects":{{}}}}"# ,
+			hash( '6' )
+		);
+		fs::write( site.folder.path().join( "b.example.json" ) , text ).unwrap();
+		thread::sleep( Duration::from_millis( 1500 ) );
+		let ask =
+			"GET /big.bin HTTP/1.1\r\nhost: b.example\r\ncf-connecting-ip: 10.0.0.1\r\n\r\n";
+		let slow: Vec<_> = ( 0..CONNECTIONS + 50 )
+			.map( |_| {
+				let mut stream = TcpStream::connect( site.address ).unwrap();
+				stream.write_all( ask.as_bytes() ).unwrap();
+				stream
+			})
+			.collect();
+		let start = Instant::now();
+		assert_eq!( site.ask( "GET /a.css" , "cf-connecting-ip: 10.0.0.2\r\n" ).status , 200 );
+		assert!( start.elapsed() < Duration::from_secs( 5 ) , "{:?}" , start.elapsed() );
+		drop( slow );
 	}
 
 	#[ test ]

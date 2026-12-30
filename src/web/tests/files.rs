@@ -4,6 +4,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde_json::{ Value , json };
 
+use super::backups::{ self , ask , attach };
 use super::client::Answer;
 use super::{ Host , Setup };
 use crate::encryption::Uuid;
@@ -142,4 +143,30 @@ fn a_lambda_writes_files() {
 	// Only lambdas have this address.
 	assert_ne!( super::client::get( &host , "/_host/file/abc" , &[] ).header( "Accept-Ranges" ) , "bytes" );
 	assert_eq!( records( &host ) , 5 );
+}
+
+/// A repeat says that it is done only once the file is there.
+#[ test ]
+fn a_file_that_did_not_come_whole_can_come_again() {
+	let ( host , _ ) = backups::started();
+	attach( &host , "first" , b"small" );
+	let one = Uuid( [ 1; 16 ] );
+	host.people.limit_test_storage( one , 1000 );
+	let about =
+		json!( { "collection": "cards" , "doc": "a" , "name": "big" , "type": "text/plain" } );
+	let about = URL_SAFE_NO_PAD.encode( about.to_string() );
+	let headers = [
+		( "Authorization" , "Bearer lambda-key" ) ,
+		( "Host-File" , &about[ .. ] ) ,
+		( "Idempotency-Key" , "k1" ) ,
+	];
+	let bytes = b"readable".repeat( 1000 );
+	let send = || host.send_as_lambda( "POST" , "/_host/file" , &headers , &bytes ).envelope();
+	assert_eq!( send()[ "error" ][ "code" ] , "storage_full" );
+	host.people.limit_test_storage( one , 1_000_000 );
+	let done = send();
+	assert_eq!( ( &done[ "error" ] , &done[ "result" ][ "size" ] ) , ( &Value::Null , &json!( 8000 ) ) );
+	assert_eq!( send()[ "result" ] , done[ "result" ] );
+	let files = ask( &host , "files.list" , &json!( { "collection": "cards" , "doc": "a" } ) );
+	assert_eq!( files[ "items" ].as_array().unwrap().len() , 2 );
 }

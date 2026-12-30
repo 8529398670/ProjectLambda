@@ -1,7 +1,7 @@
 //! Takes back what somebody did last in an app, and does it again. What the host can open it
 //! does by itself. For the rest it gives the shell the notes, and checks what comes back.
 
-use std::collections::HashSet;
+use std::collections::{ HashMap , HashSet };
 use std::sync::Arc;
 
 use anyhow::{ Context as _ , Result };
@@ -11,11 +11,16 @@ use super::past::changes_since;
 use super::permits::Permits;
 use super::read::{ describe , size_of };
 use super::sealed::{ Put , show_note };
+use super::trash::last_state;
+use super::weight::{ Weight , most_values };
 use super::write::{ Noted , Who , Writer , answer };
-use super::{ Clock , Docs , Meta , check_right , doc_key , doc_place , knows , read_data , shares };
+use super::{
+	Clock , Docs , Meta , check_right , doc_key , doc_place , knows , open_body , parse_body , read_data ,
+	shares ,
+};
 use crate::actions::{
-	self , About , Action , Change , Clash , Direction , FileChange , How , Kept , LambdaCall , Note ,
-	Numbered , Origin , Part , Recorder , Share , Subject , take_back ,
+	self , About , Action , Change , Clash , Direction , Empty , FileChange , How , Kept , LambdaCall , Note ,
+	Numbered , Origin , Outcome , Part , Recorder , Share , Subject , Taking ,
 };
 use crate::attached;
 use crate::collections::Collection;
@@ -24,6 +29,7 @@ use crate::json::{ Json , Object };
 use crate::lists::Sight;
 use crate::lists::text::Can;
 use crate::people::Instance;
+use crate::room::{ self , Held };
 use crate::schedules::{ self , Changed };
 use crate::store::{ DOC_META , Tx };
 use crate::wire::{ Access , Call , Failure , Input , Kind , Reach };
@@ -32,49 +38,130 @@ use crate::wire::{ Access , Call , Failure , Input , Kind , Reach };
 pub( super ) struct Group {
 	pub collection: Uuid ,
 	pub subject: Subject ,
-	pub changes: Vec<( Numbered , Kept )> ,
+	/// Each with the action that it is a part of.
+	pub changes: Vec<( Uuid , Numbered )> ,
+	/// What they say, in the same order. Those of a doc can be large, so they are read one by one.
+	others: Vec<Kept> ,
+	is_sealed: bool ,
+	weight: Weight ,
+	/// The memory for the changes.
+	_held: Held ,
 }
 
 impl Group {
+	/// Looks at what the changes say.
+	pub fn read(
+		tx: &Tx ,
+		collection: Uuid ,
+		subject: Subject ,
+		changes: Vec<( Uuid , Numbered )> ,
+	) -> Result<Self> {
+		let ( mut weight , mut others , mut is_sealed ) = ( Weight::default() , Vec::new() , false );
+		let _held = actions::hold_parts( changes.len() )?;
+		let bytes = changes.iter().map( |( _ , one )| one.part.size ).sum();
+		if let Some( weight ) = Weight::beyond( bytes ) {
+			return Ok( Self { collection , subject , changes , others , is_sealed , weight , _held } );
+		}
+		for ( action , one ) in &changes {
+			match actions::note( tx , *action , one.number )? {
+				Kept::Open( note ) => weight.add( &note ) ,
+				Kept::Sealed( _ ) => {
+					is_sealed = true;
+					weight.add_sealed( one.part.size );
+				}
+				other => others.push( other ) ,
+			}
+			// The rest makes no difference then.
+			if weight.is_too_much( 0 , 0 ) {
+				break;
+			}
+		}
+		Ok( Self { collection , subject , changes , others , is_sealed , weight , _held } )
+	}
+
 	/// What a lambda did elsewhere, if it is about that.
 	fn call( &self ) -> Option<( &Numbered , &LambdaCall )> {
-		match self.changes.first() {
-			Some( ( one , Kept::Call( done ) ) ) if done.share.is_none() => Some( ( one , done ) ) ,
+		match ( self.changes.first() , self.others.first() ) {
+			( Some( ( _ , one ) ) , Some( Kept::Call( done ) ) ) if done.share.is_none() => {
+				Some( ( one , done ) )
+			}
 			_ => None ,
 		}
 	}
 
 	/// What was shared, if it is about that.
-	pub fn share( &self ) -> Option<( &Numbered , &Share )> {
-		match self.changes.first() {
-			Some( ( one , Kept::Call( LambdaCall { share: Some( share ) , .. } ) ) ) => Some( ( one , share ) ) ,
+	pub fn share( &self ) -> Option<&Share> {
+		match self.others.first() {
+			Some( Kept::Call( LambdaCall { share: Some( share ) , .. } ) ) => Some( share ) ,
 			_ => None ,
 		}
 	}
 
-	/// All changes of a doc that the host can open.
-	pub fn open_changes( &self ) -> Result<Vec<Change>> {
-		let mut changes = Vec::new();
-		for ( one , kept ) in &self.changes {
-			let Kept::Open( note ) = kept else { return Err( Failure::end_to_end().into() ) };
-			changes.extend( changes_since( one , note , None )? );
+	/// Takes back all changes of a doc that the host can open, with one of them in memory at a time.
+	/// Only with `is_noted` does it say how that can be taken back itself.
+	pub fn take_back(
+		&self ,
+		tx: &Tx ,
+		was_there: bool ,
+		data: &Object ,
+		is_noted: bool ,
+	) -> Result<Outcome> {
+		// Whoever wants to know that holds all of them already.
+		let _held = ( !is_noted ).then( || self.weight.hold( false ) ).transpose()?;
+		let mut taking = Taking::new( was_there , data );
+		if !is_noted {
+			taking = taking.without_changes();
 		}
-		Ok( changes )
+		for ( action , one ) in &self.changes {
+			let Kept::Open( note ) = actions::note( tx , *action , one.number )? else {
+				return Err( Failure::end_to_end().into() );
+			};
+			for change in changes_since( one , &note , None )? {
+				taking.take( &change );
+			}
+		}
+		Ok( taking.end() )
+	}
+
+	/// Whether they are too many for the doc as it is, or as it was before the trash.
+	fn is_too_much_now( &self , tx: &Tx , instance: &Instance , doc: Uuid ) -> Result<bool> {
+		if self.weight.is_too_much( 0 , 0 ) {
+			return Ok( true );
+		}
+		let place = doc_place( self.collection , doc );
+		let Some( meta ) = tx.get::<Meta>( DOC_META , &place )? else { return Ok( false ) };
+		if meta.gone.as_ref().is_some_and( |gone| gone.for_good ) {
+			return Ok( false );
+		}
+		let ( meta , sealed ) = last_state( tx , self.collection , doc , &meta )?;
+		// It is opened only if it can matter.
+		let most = most_values( sealed.len() );
+		if meta.sealed.is_some() || !self.weight.is_too_much( sealed.len() , most ) {
+			return Ok( self.weight.is_too_much( sealed.len() , 0 ) );
+		}
+		let key = doc_key( instance , doc , &meta )?;
+		let body = open_body( &key , doc , meta.revision , &sealed ).context( "the body of a doc" )?;
+		let ( data , _held ) = parse_body( &body )?;
+		Ok( self.weight.is_too_much( sealed.len() , count( &data ) ) )
+	}
+
+	pub fn weight( &self ) -> &Weight {
+		&self.weight
 	}
 
 	/// All changes of a file.
 	pub fn files( &self ) -> Vec<FileChange> {
-		let read = |( _ , kept ): &( Numbered , Kept )| match kept {
+		let read = |kept: &Kept| match kept {
 			Kept::File( change ) => Some( change.clone() ) ,
 			_ => None ,
 		};
-		self.changes.iter().filter_map( read ).collect()
+		self.others.iter().filter_map( read ).collect()
 	}
 
 	/// All changes of a schedule.
 	fn schedules( &self ) -> Vec<&Changed> {
 		let mut found = Vec::new();
-		for ( _ , kept ) in &self.changes {
+		for kept in &self.others {
 			if let Kept::Schedule( change ) = kept {
 				found.push( &**change );
 			}
@@ -83,8 +170,12 @@ impl Group {
 	}
 
 	pub fn is_sealed( &self ) -> bool {
-		self.changes.iter().any( |( _ , kept )| matches!( kept , Kept::Sealed( _ ) ) )
+		self.is_sealed
 	}
+}
+
+pub( super ) fn count( data: &Object ) -> usize {
+	data.values().map( Json::count ).sum()
 }
 
 /// What is taken back or done again.
@@ -94,23 +185,27 @@ struct Target {
 	direction: Direction ,
 }
 
+/// A collection, what was changed in it, and the changes, each with its action.
+type Outline = ( Uuid , Subject , Vec<( Uuid , Numbered )> );
+
 /// What is left of the parts of an action, by what they changed.
-fn groups( tx: &Tx , standing: Uuid ) -> Result<Vec<Group>> {
-	let mut groups: Vec<Group> = Vec::new();
-	let mut places = std::collections::HashMap::new();
-	for one in actions::parts( tx , standing , None , usize::MAX )?.into_iter().rev() {
-		if one.part.is_back {
-			continue;
-		}
-		let kept = actions::note( tx , standing , one.number )?;
+fn outlines( tx: &Tx , standing: Uuid ) -> Result<Vec<Outline>> {
+	let ( mut all , mut places ) = ( Vec::<Outline>::new() , HashMap::new() );
+	let ( left , _held ) = actions::left( tx , standing )?;
+	for one in left.into_iter().rev() {
 		let ( collection , subject ) = ( one.part.collection , one.part.subject );
 		let at = *places.entry( subject ).or_insert_with( || {
-			groups.push( Group { collection , subject , changes: Vec::new() } );
-			groups.len() - 1
+			all.push( ( collection , subject , Vec::new() ) );
+			all.len() - 1
 		});
-		groups[ at ].changes.push( ( one , kept ) );
+		all[ at ].2.push( ( standing , one ) );
 	}
-	Ok( groups )
+	Ok( all )
+}
+
+fn groups( tx: &Tx , standing: Uuid ) -> Result<Vec<Group>> {
+	let read = |( collection , subject , changes )| Group::read( tx , collection , subject , changes );
+	outlines( tx , standing )?.into_iter().map( read ).collect()
 }
 
 /// The collection of a part, if this page can change it.
@@ -129,8 +224,14 @@ pub( super ) fn collection_of(
 
 impl Target {
 	/// Finds what is next, and checks that it is what the page thinks.
-	fn find( tx: &Tx , reach: &Reach , direction: Direction , wanted: Option<Uuid> ) -> Result<Self> {
-		let found = actions::next( tx , reach.account , reach.app , reach.key , direction )?;
+	fn find(
+		tx: &Tx ,
+		reach: &Reach ,
+		direction: Direction ,
+		wanted: Option<Uuid> ,
+		empty: &Empty ,
+	) -> Result<Self> {
+		let found = actions::next( tx , reach.account , reach.app , reach.key , direction , empty )?;
 		let ( id , action ) = found.ok_or_else( Failure::nothing_to_undo )?;
 		if wanted.is_some_and( |wanted| wanted != id ) {
 			return Err( Failure::changed( None ).into() );
@@ -221,13 +322,14 @@ impl Done {
 		let mut done = Self::default();
 		let Some( by ) = target.action.taking else { return Ok( done ) };
 		let mut has_calls = false;
-		for one in actions::parts( tx , by , None , usize::MAX )? {
+		actions::each_part( tx , by , |one| {
 			match one.part.subject {
 				Subject::Call( _ ) => has_calls = true ,
 				Subject::Doc( doc ) => drop( done.by_calls.insert( doc ) ) ,
 				Subject::File( _ ) | Subject::Schedule( _ ) => {}
 			}
-		}
+			Ok( false )
+		})?;
 		if !has_calls {
 			done.by_calls.clear();
 		}
@@ -253,7 +355,7 @@ impl Docs {
 		let instance = self.instance( reach )?;
 		let direction = read_direction( input )?;
 		instance.database.view( |tx| {
-			let target = Target::find( tx , reach , direction , None )?;
+			let target = Target::find( tx , reach , direction , None , &Empty::default() )?;
 			Ok( Json::Object( describe_action( tx , call , &target )? ) )
 		})
 	}
@@ -271,10 +373,17 @@ impl Docs {
 		let reach = call.reach()?;
 		let instance = self.instance( reach )?;
 		let wanted = input.value( "action" ).map( |_| read_uuid( input , "action" ) ).transpose()?;
+		let empty = Empty::default();
 		let ( mut target , all , may ) = instance.database.view( |tx| {
-			let target = Target::find( tx , reach , direction , wanted )?;
+			let target = Target::find( tx , reach , direction , wanted , &empty )?;
 			let all = groups( tx , target.action.standing )?;
-			let may = shares::can_take( &Sight::new( tx , reach.account ) , tx , &all )?;
+			let mut may = shares::can_take( &Sight::new( tx , reach.account ) , tx , &all )?;
+			for group in &all {
+				if let Subject::Doc( doc ) = group.subject {
+					may &= !group.weight.is_too_large()
+						&& !group.is_too_much_now( tx , &instance , doc )?;
+				}
+			}
 			Ok( ( target , all , may ) )
 		})?;
 		// The shell takes back a share too.
@@ -286,8 +395,9 @@ impl Docs {
 		if target.action.is_outside || !may {
 			// The next press is about what came before it.
 			instance.database.update( |tx| {
-				let action = Action { is_passed: true , ..target.action };
-				actions::save( tx , target.id , &action )
+				// More can have joined it since it was read.
+				let Some( action ) = actions::find( tx , target.id )? else { return Ok( () ) };
+				actions::save( tx , target.id , &Action { is_passed: true , ..action } )
 			})?;
 			return Err( Failure::cannot_undo().into() );
 		}
@@ -307,7 +417,7 @@ impl Docs {
 			// Nobody else can have begun with it, but the calls have changed it.
 			target = instance
 				.database
-				.view( |tx| Target::find( tx , reach , direction , Some( target.id ) ) )?;
+				.view( |tx| Target::find( tx , reach , direction , Some( target.id ) , &empty ) )?;
 		}
 		if is_sealed {
 			let before = input.optional_number( "before" )?;
@@ -315,7 +425,7 @@ impl Docs {
 		}
 		let origin = target.origin( call , reach );
 		self.save_as( origin , call , reach , &instance , &[] , |writer| {
-			let target = Target::find( writer.tx , reach , direction , Some( target.id ) )?;
+			let target = Target::find( writer.tx , reach , direction , Some( target.id ) , &empty )?;
 			let standing = target.action.standing;
 			let groups = groups( writer.tx , standing )?;
 			let ( most , clock ) = ( self.settings.limits.batch as usize , self.clock() );
@@ -328,15 +438,18 @@ impl Docs {
 					return Err( Failure::clashes( done.clashes ).into() );
 				}
 			}
-			let clock = self.clock();
+			let ( clock , mut taken ) = ( self.clock() , 0 );
 			for ( index , group ) in groups.iter().enumerate() {
 				if index == most || index > 0 && clock.is_over() {
 					break;
 				}
 				writer.take_group( reach , standing , group , &mut done )?;
+				taken += 1;
 			}
 			if !done.clashes.is_empty() && !skip {
-				return Err( Failure::clashes( done.clashes ).into() );
+				// Then there is no rest to ask about.
+				let is_all = taken == groups.len() && done.changed.is_empty();
+				return Err( Failure::clashes( done.clashes ).with( "is_all" , is_all ).into() );
 			}
 			let ( by , more ) = writer.close( &target )?;
 			shown.extend( [
@@ -410,7 +523,7 @@ impl Docs {
 				recorder.add( tx , part , &Kept::Call( done.clone() ) )?;
 				let by = recorder.id( tx )?;
 				recorder.finish( tx )?;
-				actions::mark_back( tx , target.action.standing , one.clone() )?;
+				actions::mark_back( tx , target.action.standing , one.number )?;
 				let action =
 					actions::find( tx , target.id )?.ok_or_else( Failure::nothing_to_undo )?;
 				actions::save( tx , target.id , &Action { taking: Some( by ) , ..action } )
@@ -435,9 +548,9 @@ impl Docs {
 		let ( mut given , known ) = ( Vec::new() , instance.collections.all() );
 		let all = groups( tx , target.action.standing )?;
 		let has_calls = all.iter().any( |group| group.call().is_some() );
-		let oldest = all.last().map( |last| last.changes[ 0 ].0.number );
+		let oldest = all.last().map( |last| last.changes[ 0 ].1.number );
 		for group in all {
-			let number = group.changes[ 0 ].0.number;
+			let number = group.changes[ 0 ].1.number;
 			// Those of the host come with the rest that the shell leaves to it.
 			if group.call().is_some() || matches!( group.subject , Subject::Schedule( _ ) ) {
 				continue;
@@ -446,7 +559,7 @@ impl Docs {
 				continue;
 			}
 			let uuid = group.subject.id();
-			if let Some( ( _ , share ) ) = group.share() {
+			if let Some( share ) = group.share() {
 				if before.is_none() {
 					let shown = shares::show( tx , share , shares::names_in( reach , &known ) )?;
 					given.push( Json::object( [ ( "uuid" , uuid.into() ) , ( "share" , shown ) ] ) );
@@ -459,7 +572,15 @@ impl Docs {
 				( "uuid".to_owned() , uuid.into() ) ,
 				( "parts".to_owned() , ( group.changes.len() as u64 ).into() ) ,
 			]);
+			let mut reading = Held::of( room::Share::Answers );
 			if group.is_sealed() {
+				let bytes: u64 = group.changes.iter().map( |( _ , one )| one.part.size ).sum();
+				if size + bytes > self.settings.limits.call && !docs.is_empty() {
+					break;
+				}
+				if !reading.grow( usize::try_from( bytes )? ) {
+					return Err( Failure::no_room().into() );
+				}
 				let place = doc_place( collection.id , uuid );
 				let meta: Meta = tx.get( DOC_META , &place )?.context( "a note has no doc" )?;
 				if meta.gone.is_some() {
@@ -474,14 +595,17 @@ impl Docs {
 					size += permits.add( tx , &was )?;
 				}
 				let mut notes = Vec::new();
-				for ( one , kept ) in &group.changes {
-					let Kept::Sealed( note ) = kept else { continue };
-					size += permits.add_note( tx , note )?;
-					notes.push( show_note( one , note ) );
+				for ( action , one ) in &group.changes {
+					let Kept::Sealed( note ) = actions::note( tx , *action , one.number )? else {
+						continue;
+					};
+					size += permits.add_note( tx , &note )?;
+					notes.push( show_note( one , &note ) );
 				}
 				one.insert( "notes".to_owned() , Json::List( notes ) );
 			}
 			let one = Json::Object( one );
+			drop( reading );
 			let own = size_of( &one );
 			if size + own > self.settings.limits.call && !docs.is_empty() {
 				break;
@@ -514,8 +638,9 @@ impl Docs {
 		undoes: &Undoes ,
 		entries: Vec<Entry> ,
 	) -> Result<Json> {
+		let empty = Empty::default();
 		let find = |tx: &Tx| {
-			let target = Target::find( tx , reach , undoes.direction , Some( undoes.action ) )?;
+			let target = Target::find( tx , reach , undoes.direction , Some( undoes.action ) , &empty )?;
 			if target.action.standing != undoes.standing {
 				return Err( Failure::changed( None ).into() );
 			}
@@ -582,20 +707,20 @@ fn describe_action(
 ) -> Result<Object> {
 	let mut names = Vec::new();
 	let sight = Sight::new( tx , action.account );
-	for group in groups( tx , action.standing )?.iter().take( 3 ) {
-		if let Subject::Doc( doc ) = group.subject {
-			let meta: Option<Meta> = tx.get( DOC_META , &doc_place( group.collection , doc ) )?;
+	for one in actions::newest( tx , action.standing , 3 )? {
+		let ( collection , subject ) = ( one.part.collection , one.part.subject );
+		if let Subject::Doc( doc ) = subject {
+			let meta: Option<Meta> = tx.get( DOC_META , &doc_place( collection , doc ) )?;
 			if !meta.map( |meta| knows( &sight , &meta ) ).transpose()?.unwrap_or( false ) {
 				continue;
 			}
 		}
-		if let Some( changed ) = group.schedules().first() {
-			names.push( changed.name().into() );
-		}
-		if let ( Subject::Doc( _ ) , Some( ( _ , Kept::Open( note ) ) ) ) =
-			( group.subject , group.changes.first() )
-		{
-			names.push( Note::read( note.as_bytes() )?.name.into() );
+		match ( subject , actions::note( tx , action.standing , one.number )? ) {
+			( _ , Kept::Schedule( changed ) ) => names.push( changed.name().into() ) ,
+			( Subject::Doc( _ ) , Kept::Open( note ) ) => {
+				names.push( Note::read( note.as_bytes() )?.name.into() );
+			}
+			_ => {}
 		}
 	}
 	let shown = [
@@ -617,13 +742,15 @@ struct Now {
 	meta: Meta ,
 	was_there: bool ,
 	data: Object ,
+	/// The memory for what the changes say, where all of that is noted again.
+	_held: Option<Held> ,
 }
 
 impl Writer<'_> {
 	/// Notes that the changes of a doc are taken back.
 	fn mark( &self , standing: Uuid , group: &Group ) -> Result<()> {
-		for ( one , _ ) in &group.changes {
-			actions::mark_back( self.tx , standing , one.clone() )?;
+		for ( _ , one ) in &group.changes {
+			actions::mark_back( self.tx , standing , one.number )?;
 		}
 		Ok( () )
 	}
@@ -642,7 +769,7 @@ impl Writer<'_> {
 			}
 			if let Subject::Doc( doc ) = group.subject {
 				let collection = collection_of( reach , self.instance , group.collection )?;
-				let ( now , outcome ) = self.outcome( &collection , doc , group )?;
+				let ( now , outcome ) = self.outcome( &collection , doc , group , false )?;
 				let name = actions::name_of( &now.data , collection.keep.name_field.as_ref() );
 				let clashes = outcome.clashes.into_iter();
 				done.clashes.extend(
@@ -659,7 +786,8 @@ impl Writer<'_> {
 		collection: &Collection ,
 		doc: Uuid ,
 		group: &Group ,
-	) -> Result<( Now , actions::Outcome )> {
+		is_noted: bool ,
+	) -> Result<( Now , Outcome )> {
 		let place = doc_place( collection.id , doc );
 		let meta: Meta = self.tx.get( DOC_META , &place )?.context( "a note has no doc" )?;
 		let id = meta.id.clone();
@@ -673,8 +801,15 @@ impl Writer<'_> {
 			let ( was , body ) = self.before_trash( collection.id , doc , &meta )?;
 			self.open_state( collection , doc , &was , &body )?
 		};
-		let outcome = take_back( &group.open_changes()? , was_there , &data );
-		Ok( ( Now { id , meta , was_there , data } , outcome ) )
+		if is_noted && group.weight.is_too_large()
+			|| group.weight.is_too_much( 0 , count( &data ) )
+			|| group.is_too_much_now( self.tx , self.instance , doc )?
+		{
+			return Err( Failure::cannot_undo().into() );
+		}
+		let kept = is_noted.then( || group.weight.hold( true ) ).transpose()?;
+		let outcome = group.take_back( self.tx , was_there , &data , is_noted )?;
+		Ok( ( Now { id , meta , was_there , data , _held: kept } , outcome ) )
 	}
 
 	/// Takes back the changes of one doc or file.
@@ -738,8 +873,8 @@ impl Writer<'_> {
 		is_whole: bool ,
 		done: &mut Done ,
 	) -> Result<()> {
-		let ( Now { id , meta , was_there , data: before } , mut outcome ) =
-			self.outcome( collection , doc , group )?;
+		let ( Now { id , meta , was_there , data: before , _held } , mut outcome ) =
+			self.outcome( collection , doc , group , !is_whole )?;
 		if is_whole && outcome.is_there {
 			outcome.changes = How::Whole.changes( &before , &outcome.data );
 			if !was_there {
@@ -755,8 +890,8 @@ impl Writer<'_> {
 		done.clashes
 			.extend( clashes.map( |clash| show_clash( collection , &id , known.clone() , clash ) ) );
 		// The last one that chose a time, if nobody chose another since.
-		let newest = &group.changes[ 0 ].0.part;
-		let oldest = &group.changes[ group.changes.len() - 1 ].0.part;
+		let newest = &group.changes[ 0 ].1.part;
+		let oldest = &group.changes[ group.changes.len() - 1 ].1.part;
 		let time = if meta.delete_at == newest.delete_at.1 {
 			oldest.delete_at.0.filter( |at| *at > self.now )
 		} else {
@@ -822,15 +957,16 @@ impl Writer<'_> {
 
 	/// Whether something was shared in an action.
 	fn has_shares( &self , target: &Target ) -> Result<bool> {
-		for one in actions::parts( self.tx , target.id , None , usize::MAX )? {
-			if matches!( one.part.subject , Subject::Call( _ ) )
-				&& let Kept::Call( LambdaCall { share: Some( _ ) , .. } ) =
-					actions::note( self.tx , target.id , one.number )?
-			{
-				return Ok( true );
-			}
-		}
-		Ok( false )
+		let mut has_shares = false;
+		actions::each_part( self.tx , target.id , |one| {
+			has_shares = matches!( one.part.subject , Subject::Call( _ ) )
+				&& matches!(
+					actions::note( self.tx , target.id , one.number )? ,
+					Kept::Call( LambdaCall { share: Some( _ ) , .. } )
+				);
+			Ok( has_shares )
+		})?;
+		Ok( has_shares )
 	}
 
 	/// Notes how far it got. It gives the action that took the target back, and whether something
@@ -840,8 +976,7 @@ impl Writer<'_> {
 		let recorder = self.recorder.as_mut().context( "an undo has no action" )?;
 		let by = recorder.id( self.tx )?;
 		let has_steps = recorder.has_steps();
-		let left = actions::parts( self.tx , action.standing , None , usize::MAX )?;
-		let more = left.iter().any( |one| !one.part.is_back );
+		let more = actions::is_left( self.tx , action.standing )?;
 		let mut action = action.clone();
 		if more {
 			action.taking = Some( by );

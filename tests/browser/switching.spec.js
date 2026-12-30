@@ -5,9 +5,9 @@ import { answering , make , openApp , read , run , settle , share , together } f
 // Each file has a host of its own, because these leave people, docs and settings behind.
 test.use( { isAlone: "switching" } );
 
-// The other tests leave docs of their own.
-const IDS = [ "own" , "both" , "theirs" , "one" , "two" ];
-const modes = ( frame ) => run( frame , ( ids ) => host.docs.list( "cards" ).then( ( all ) => Object.fromEntries( all.filter( ( { id } ) => ids.includes( id ) ).map( ( { id , mode } ) => [ id , mode ] ) ) ) , IDS );
+// The other tests leave docs of their own, so each one names those that it looks at.
+const OWN = [ "own" , "both" , "theirs" ];
+const modes = ( frame , ids ) => run( frame , ( ids ) => host.docs.list( "cards" ).then( ( all ) => Object.fromEntries( all.filter( ( { id } ) => ids.includes( id ) ).map( ( { id , mode } ) => [ id , mode ] ) ) ) , ids );
 const file = ( frame , id ) => frame.evaluate( async ( id ) => Promise.all( ( await host.files.list( "cards" , id ) ).map( async ( { id } ) => ( await host.files.get( id ) ).blob.text() ) ).then( ( all ) => all.sort() ) , id );
 const attach = ( frame , id , text ) => frame.evaluate( ( [ id , text ] ) => host.files.put( "cards" , id , new File( [ text ] , `${text}.txt` , { type: "text/plain" } ) ).then( () => "" ) , [ id , text ] );
 const setMode = ( owner , mode , more = "" ) => settle( owner , "cards" , `new_docs: {encryption: ${mode}${more}}` );
@@ -27,7 +27,7 @@ test( "docs and their files go both ways" , async ( { owner , browser , host } )
 		let [ now , then ] = [ await openApp( owner , host ) , await openApp( page , host ) ];
 		await allow( owner );
 		await answering( owner , "yes" , () => switches( owner ) );
-		expect( await modes( now ) ).toEqual( { own: "host-readable" , both: "host-readable" } );
+		expect( await modes( now , OWN ) ).toEqual( { own: "host-readable" , both: "host-readable" } );
 		expect( await file( now , "own" ) ).toEqual( [ "first" ] );
 		await attach( now , "own" , "second" );
 		// Whoever has it says for themself whether they go along, and does not switch it.
@@ -35,7 +35,7 @@ test( "docs and their files go both ways" , async ( { owner , browser , host } )
 		expect( await read( then , "both" ) ).toBe( "both" );
 		expect( await file( then , "both" ) ).toEqual( [ "ours" ] );
 		await answering( page , "no" , () => switches( page ) );
-		expect( await modes( then ) ).toEqual( { both: "host-readable" , theirs: "end-to-end" } );
+		expect( await modes( then , OWN ) ).toEqual( { both: "host-readable" , theirs: "end-to-end" } );
 		// It is not asked again.
 		await switches( page );
 
@@ -52,10 +52,10 @@ test( "docs and their files go both ways" , async ( { owner , browser , host } )
 			await Switching.run( Page.current );
 			Switching.one = one;
 		}));
-		expect( Object.values( await modes( now ) ).sort() ).toEqual( [ "end-to-end" , "host-readable" ] );
+		expect( Object.values( await modes( now , OWN ) ).sort() ).toEqual( [ "end-to-end" , "host-readable" ] );
 		now = await openApp( owner , host );
 		await switches( owner );
-		expect( await modes( now ) ).toEqual( { own: "end-to-end" , both: "end-to-end" } );
+		expect( await modes( now , OWN ) ).toEqual( { own: "end-to-end" , both: "end-to-end" } );
 		expect( await file( now , "own" ) ).toEqual( [ "first" , "second" ] );
 		expect( await read( then , "both" ) ).toBe( "both" );
 		expect( await file( then , "both" ) ).toEqual( [ "ours" ] );
@@ -64,7 +64,7 @@ test( "docs and their files go both ways" , async ( { owner , browser , host } )
 		await owner.evaluate( () => Docs.ask( Page.current , "docs.purge" , { collection: "cards" , id: "gone" } ) );
 		await switches( owner );
 		expect( await mode() ).toBe( "end-to-end" );
-		expect( await modes( await openApp( owner , host ) ) ).toEqual( { own: "end-to-end" , both: "end-to-end" } );
+		expect( await modes( await openApp( owner , host ) , OWN ) ).toEqual( { own: "end-to-end" , both: "end-to-end" } );
 	});
 });
 
@@ -77,12 +77,12 @@ test( "what everyone has goes under a signed list" , async ( { owner , browser ,
 		await allow( page );
 		// A lambda or a key has the host make the list.
 		for ( const id of [ "one" , "two" ] ) await owner.evaluate( ( id ) => Docs.ask( Page.current , "docs.create" , { collection: "cards" , id , data: { title: id } } ) , id );
-		expect( await modes( then ) ).toEqual( { one: "host-readable" , two: "host-readable" } );
+		expect( await modes( then , [ "one" , "two" ] ) ).toEqual( { one: "host-readable" , two: "host-readable" } );
 		await setMode( owner , "end-to-end" , ", seen_by: everyone, others_can: change" );
 		[ now , then ] = [ await openApp( owner , host ) , await openApp( page , host ) ];
 		await answering( owner , "yes" , () => switches( owner ) );
-		expect( await modes( now ) ).toEqual( { one: "end-to-end" , two: "end-to-end" } );
-		expect( await modes( then ) ).toEqual( { one: "end-to-end" , two: "end-to-end" } );
+		expect( await modes( now , [ "one" , "two" ] ) ).toEqual( { one: "end-to-end" , two: "end-to-end" } );
+		expect( await modes( then , [ "one" , "two" ] ) ).toEqual( { one: "end-to-end" , two: "end-to-end" } );
 		expect( await run( then , () => host.docs.set( "cards" , "one" , { title: "Yes" } ).then( () => "" ) ) ).toBe( "" );
 		expect( await read( now , "one" ) ).toBe( "Yes" );
 	});
@@ -93,9 +93,9 @@ test( "digits stay, and nobody comes along unseen" , async ( { owner , browser ,
 		await setMode( owner , "host-readable" );
 		let now = await openApp( owner , host );
 		await allow( owner );
-		await make( now , "one" );
-		await answering( owner , "yes" , () => share( now , "one" , [ { account: other , can: "read" } ] ) );
-		await owner.evaluate( () => Docs.ask( Page.current , "docs.set" , { collection: "cards" , id: "one" , fields: { large: 1 } } ) );
+		expect( await make( now , "digits" ) ).toBe( "" );
+		await answering( owner , "yes" , () => share( now , "digits" , [ { account: other , can: "read" } ] ) );
+		await owner.evaluate( () => Docs.ask( Page.current , "docs.set" , { collection: "cards" , id: "digits" , fields: { large: 1 } } ) );
 		await setMode( owner , "end-to-end" );
 		now = await openApp( owner , host );
 		// The question names who has the docs, and whoever is not in it gets none.
@@ -103,8 +103,8 @@ test( "digits stay, and nobody comes along unseen" , async ( { owner , browser ,
 		await expect( owner.locator( "#ask" ) ).toContainText( "Kim" );
 		await owner.locator( "#ask-no" ).click();
 		await done;
-		expect( await modes( now ) ).toMatchObject( { one: "host-readable" } );
-		const got = await owner.evaluate( () => Switching.close( Page.current , Docs.collection( Page.current , { collection: "cards" } ) , "one" , [] ).then( () => "" , ( { code } ) => code ) );
+		expect( await modes( now , [ "digits" ] ) ).toMatchObject( { digits: "host-readable" } );
+		const got = await owner.evaluate( () => Switching.close( Page.current , Docs.collection( Page.current , { collection: "cards" } ) , "digits" , [] ).then( () => "" , ( { code } ) => code ) );
 		expect( got ).toBe( "bad_list" );
 		const text = await owner.evaluate( async ( account ) => {
 			const { ask } = Docs;
@@ -119,10 +119,10 @@ test( "digits stay, and nobody comes along unseen" , async ( { owner , browser ,
 			const copy = Docs.copy( Page.current , collection );
 			const { seal } = copy;
 			copy.seal = function( item , id , data , ...more ) { sealed = JSON.stringify( data ); return seal.call( this , item , id , data , ...more ); };
-			try { await Switching.close( Page.current , collection , "one" , [ account ] ); } finally { Docs.ask = ask; delete copy.seal; }
+			try { await Switching.close( Page.current , collection , "digits" , [ account ] ); } finally { Docs.ask = ask; delete copy.seal; }
 			return sealed;
 		} , other );
 		expect( text ).toContain( "12345678901234567890" );
-		expect( await modes( now ) ).toEqual( { one: "end-to-end" } );
+		expect( await modes( now , [ "digits" ] ) ).toMatchObject( { digits: "end-to-end" } );
 	});
 });

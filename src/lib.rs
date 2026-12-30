@@ -14,6 +14,7 @@ pub mod collections;
 pub mod config;
 pub mod connection;
 pub mod control;
+pub mod curl;
 pub mod disk;
 pub mod docs;
 pub mod encryption;

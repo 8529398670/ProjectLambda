@@ -23,7 +23,7 @@ use crate::wire::{ Call , Cookie , Failure , Input , SignedIn , Site };
 pub( super ) struct Session {
 	pub person: Uuid ,
 	pub hash: SecretHash ,
-	made: Timestamp ,
+	pub made: Timestamp ,
 	/// When it was last used, give or take `NOTE_AFTER` and the life of a page's key.
 	used: Timestamp ,
 	/// When the browser was last sent the cookie.
@@ -520,6 +520,7 @@ impl People {
 			})?;
 		self.renew( call )?;
 		Ok( Json::object( [
+			( "person" , signed_in.person.into() ) ,
 			( "name" , person.name.into() ) ,
 			( "role" , if person.owner { ROLE_OWNER } else { ROLE_USER }.into() ) ,
 			( "setup_done" , person.setup_done.into() ) ,

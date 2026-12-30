@@ -318,13 +318,18 @@ test( "an old doc, an old key and a late answer" , async ( { page , fresh } ) =>
 		const { state } = await Device.preparePass( "/" );
 		const { saved: renewed } = await Device.read( `pass/${state}` );
 		const { host , app } = await Device.read();
-		const { number } = ( await Device.read() ).list;
-		await Device.keepAt( renewed , { host , app } );
+		const { number , person } = ( await Device.read() ).list;
+		await Device.keepAt( renewed , { host , app } , person );
 		found.list = ( await Device.read() ).list.number === number;
+		const kept = async () => {
+			copy = await start( copy.id );
+			return [ copy.position , [ ...copy.docs.values() ].map( ( { item } ) => item.id ).sort() ];
+		};
+		found.kept = await kept();
+		// Nothing of one host is there for another.
 		await Device.keepAt( renewed , { host: Crypt.random( host.length ) , app } );
 		found.others = ( await Device.read() ).list === undefined;
-		copy = await start( copy.id );
-		found.kept = [ copy.position , [ ...copy.docs.values() ].map( ( { item } ) => item.id ).sort() ];
+		found.left = await kept();
 		return found;
 	});
 	expect( found.removed ).toEqual( [ "bad_doc" , "lambda" ] );
@@ -334,6 +339,7 @@ test( "an old doc, an old key and a late answer" , async ( { page , fresh } ) =>
 	expect( [ found.list , found.others ] ).toEqual( [ true , true ] );
 	expect( found.gap ).toEqual( [ "lambda" , "bad_doc" ] );
 	expect( found.kept ).toEqual( [ "2" , [ "card" , "more" ] ] );
+	expect( found.left ).toEqual( [ "" , [] ] );
 	expect( found.late ).toBe( "mine" );
 	expect( found.again ).toEqual( [ "1" , true , "bad_doc" , "second" ] );
 });

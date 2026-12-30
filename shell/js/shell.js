@@ -5,6 +5,9 @@ const Shell = {
 	// since then changes nothing.
 	turn: 0,
 
+	// The path that was opened last.
+	path: null,
+
 	// The host's own address, if this is the one of an app. Home and My account are only
 	// there.
 	main: "",
@@ -31,6 +34,7 @@ const Shell = {
 		Home.start();
 		Frame.start();
 		Ask.start();
+		Screen.start();
 		document.getElementById( "again" ).addEventListener( "click" , ( event ) => Screen.busy( event.target , () => this.open() ) );
 		Press.start();
 		Bar.start();
@@ -46,9 +50,7 @@ const Shell = {
 		HomeScreen.start();
 		SharingPanel.start();
 		Shortcuts.start();
-		// A second link opened in the same tab changes only the part after #, and
-		// the browser does not load the page again for that.
-		addEventListener( "hashchange" , () => { if ( [ "/_host/sign-in" , "/_host/pass" , AllowClient.PATH ].includes( location.pathname ) ) this.open(); } );
+		addEventListener( "hashchange" , () => this.beginAnew() );
 		addEventListener( "popstate" , () => this.arrive() );
 		// The browser asks in its own words, and only if something would be lost.
 		addEventListener( "beforeunload" , ( event ) => {
@@ -58,7 +60,25 @@ const Shell = {
 			}
 		});
 		document.addEventListener( "click" , ( event ) => this.follow( event ) );
+		// Somebody else can have signed in with another tab.
+		document.addEventListener( "visibilitychange" , () => { if ( !document.hidden ) Device.read().catch( ( error ) => console.warn( error ) ); } );
+		await this.openFromOutside();
+	},
+
+	// beginAnew is for another link in the same tab. That changes only the part after #, and the browser
+	// does not load the page again for it. It has to be, so that nothing is left of the link or the
+	// person before.
+	beginAnew() {
+		if ( ![ "/_host/sign-in" , "/_host/join" , "/_host/pass" , AllowClient.PATH , Services.PATH ].includes( location.pathname ) ) return;
+		// The same invite again goes on with what was sent.
+		if ( Joining.isSent( SignIn.read( location.hash ) ) ) return this.openFromOutside();
+		location.reload();
+	},
+
+	// openFromOutside is for an address that a link or a page led to.
+	async openFromOutside() {
 		await this.open();
+		Screen.rest();
 	},
 
 	// showTrouble says why this browser cannot seal or open anything.
@@ -92,7 +112,11 @@ const Shell = {
 	async arrive() {
 		// Another part after the # is another link, and without one it is none.
 		if ( Visits.here && location.hash !== Visits.hash() ) return location.reload();
-		if ( location.hash && !Visits.here ) return;
+		if ( location.hash && !Visits.here ) {
+			// With another path, the browser does not say that the part after # changed.
+			if ( location.pathname !== this.path ) this.beginAnew();
+			return;
+		}
 		if ( Manage.isReturning ) return Manage.returnToForm();
 		if ( Manage.isAsking ) return;
 		if ( !Manage.isChanged() ) {
@@ -112,7 +136,10 @@ const Shell = {
 		if ( Page.current && Docs.writing > 0 ) await Docs.settle();
 		if ( isLate() ) return;
 		Page.close();
+		Waiting.leave();
+		Second.forget();
 		Screen.clear();
+		this.path = location.pathname;
 		try {
 			await this.route( location.pathname , isLate );
 		} catch ( error ) {
@@ -126,13 +153,19 @@ const Shell = {
 	// the page stays with its address if they want to keep it.
 	async mayLeave( isLate ) {
 		const page = Page.current;
-		await Frame.save();
-		if ( isLate() || !Frame.hasUnsaved || Page.current !== page ) return true;
-		if ( await Ask.show( Text.get( "waiting.unsaved_heading" ) , Text.get( "waiting.unsaved" ) , Text.get( "waiting.unsaved_yes" ) , Text.get( "waiting.unsaved_no" ) ) ) return true;
-		if ( isLate() || Page.current !== page ) return true;
+		if ( await this.mayLose( isLate ) ) return true;
 		const path = Page.pathOf( page , page.view );
 		if ( path !== Visits.path() ) history.pushState( null , "" , Visits.whole( path ) );
 		return false;
+	},
+
+	// mayLose does the same for anything that ends what the page has open, such as loading it again.
+	async mayLose( isLate = () => false ) {
+		const page = Page.current;
+		const isOver = () => isLate() || Page.current !== page;
+		await Frame.save();
+		if ( isOver() || !Frame.hasUnsaved ) return true;
+		return await Ask.show( Text.get( "waiting.unsaved_heading" ) , Text.get( "waiting.unsaved" ) , Text.get( "waiting.unsaved_yes" ) , Text.get( "waiting.unsaved_no" ) ) || isOver();
 	},
 
 	async route( path , isLate ) {
@@ -252,7 +285,12 @@ const Shell = {
 		}
 		if ( isLate() ) return;
 		// The app has its own address, and opens only there.
-		if ( opened.address ) return location.replace( opened.address );
+		if ( opened.address ) {
+			const [ , slug ] = path.split( "/" );
+			if ( await Waiting.mayGo( ( entry ) => entry.path.split( "/" )[ 1 ] === slug ) ) return location.replace( opened.address );
+			return this.showWaiting( isLate );
+		}
+		Device.shows( opened.person );
 		this.showBar( opened.me.name , opened.app.name );
 		Screen.show( "page" );
 		document.title = opened.app.name;
@@ -260,6 +298,14 @@ const Shell = {
 		if ( !opened.keptHere ) SavedPages.keep( opened );
 		// The page does not wait for it, and works without.
 		if ( !this.main ) Owner.open().catch( ( error ) => console.error( error ) );
+	},
+
+	// showWaiting shows what waits here for an app that has an address of its own now.
+	async showWaiting( isLate ) {
+		if ( isLate() ) return;
+		history.replaceState( null , "" , "/_host/account" );
+		await this.route( "/_host/account" , isLate );
+		if ( !isLate() ) WaitingPanel.open();
 	},
 
 	// isRefusal says whether an error of session.open_page means that this person
@@ -273,7 +319,7 @@ const Shell = {
 	async findOut( path , isLate ) {
 		let me;
 		try {
-			me = await Kept.ask( "me" , () => Transport.send( "session.me" ) );
+			me = await Kept.ask( "me" , () => Transport.me() );
 		} catch ( error ) {
 			if ( isLate() ) return false;
 			const screen = { not_set_up: "not-set-up" , not_signed_in: "signed-out" }[ error.code ];
@@ -283,17 +329,18 @@ const Shell = {
 			return false;
 		}
 		if ( isLate() ) return false;
+		Device.shows( me.person );
 		Transport.csrf = me.csrf;
 		this.isOwner = me.role === "owner";
 		this.setOnlyApp( me.only_app );
 		Themes.take( me.look );
 		Shortcuts.take( me.look );
 		if ( !me.setup_done ) {
-			if ( path === "/_host/setup" ) Setup.show(); else location.replace( "/_host/setup" );
+			if ( path === "/_host/setup" ) await Setup.begin(); else location.replace( "/_host/setup" );
 			return false;
 		}
 		if ( me.starts_over ) {
-			Setup.startOver( me.starts_over );
+			await Setup.askToStartOver( me.starts_over );
 			return false;
 		}
 		if ( me.restored && !await Device.allow( me.restored ) ) throw new HostError( 409 , Page.refused().error );
@@ -330,6 +377,7 @@ const Shell = {
 		}
 		document.getElementById( "bar-name" ).textContent = person;
 		Bar.show( app );
+		Waiting.arrive( Boolean( app ) );
 		// Nothing waits for the numbers. In the settings the second is a new one each time.
 		Bell.ask();
 		Attention.look( Manage.has( location.pathname ) );

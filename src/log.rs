@@ -3,7 +3,10 @@
 //! writes on stderr, which is there for this, and the site that a lambda was
 //! refused, which is never logged for a keyed call.
 
-use std::panic;
+use std::io::{ Write as _ , stderr };
+use std::panic::{ self , AssertUnwindSafe , catch_unwind };
+
+use anyhow::{ Result , anyhow };
 
 /// Writes one line, such as `log!("[start] port {port}")`.
 #[ macro_export ]
@@ -16,7 +19,8 @@ pub fn line( text: &str ) {
 	tests::LINES.lock().unwrap().push( text.to_owned() );
 	let text = plain( text );
 	let now = jiff::Timestamp::now().strftime( "%Y-%m-%dT%H:%M:%SZ" );
-	eprintln!( "{now} {text}" );
+	// Unlike `eprintln!`, this goes on if nobody reads it or its disk is full.
+	let _ = writeln!( stderr() , "{now} {text}" );
 }
 
 /// The longest line, in letters.
@@ -40,6 +44,16 @@ fn plain( text: &str ) -> String {
 	line
 }
 
+/// Does one round of something that goes on for as long as the host runs. After a panic it is an
+/// error like others, so that the next round comes all the same.
+///
+/// # Errors
+///
+/// Those of the work, and one for a panic.
+pub fn caught<T>( work: impl FnOnce() -> Result<T> ) -> Result<T> {
+	catch_unwind( AssertUnwindSafe( work ) ).unwrap_or_else( |_| Err( anyhow!( "it panicked" ) ) )
+}
+
 /// Makes a panic write only where it was. Its message can hold any value, a
 /// caller's text included.
 pub fn hide_panics() {
@@ -56,6 +70,12 @@ pub mod tests {
 	/// Every line of every test, so that a test can look for what must not be in
 	/// any.
 	pub static LINES: Mutex<Vec<String>> = Mutex::new( Vec::new() );
+
+	#[ test ]
+	fn a_panic_is_an_error() {
+		let done = super::caught( || -> anyhow::Result<()> { panic!( "with a secret" ) } );
+		assert_eq!( format!( "{:#}" , done.unwrap_err() ) , "it panicked" );
+	}
 
 	#[ test ]
 	fn a_line_stays_one_line() {

@@ -100,8 +100,18 @@ impl ApiKeys {
 	fn apps_of( &self , record: &Record , member: &Member ) -> Result<Vec<App>> {
 		let pieces = self.apps.pieces();
 		let mut found = Vec::new();
+		// What the app says about its collections names all of them.
+		let whole = if record.opens.collections.is_some() {
+			self.apps.reached_by( member )?
+		} else {
+			Vec::new()
+		};
 		for app in self.reached( record , member )? {
-			let ( description , guide ) = self.apps.told_of( app.id );
+			let ( description , mut guide ) = self.apps.told_of( app.id );
+			let all = whole.iter().find( |one| one.id == app.id );
+			if all.is_some_and( |all| all.collections.len() > app.collections.len() ) {
+				guide.clear();
+			}
 			// Each is there with all its names.
 			let lambdas =
 				app.lambdas.iter().filter_map( |name| pieces.find( name , PieceKind::Lambda ).ok() );

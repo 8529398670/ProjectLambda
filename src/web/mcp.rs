@@ -2,17 +2,19 @@
 
 use std::sync::Arc;
 
-use bytes::Bytes;
 use hyper::body::Incoming;
 use hyper::header::{ ALLOW , AUTHORIZATION , CONTENT_TYPE , HeaderName , HeaderValue , ORIGIN };
 use hyper::{ HeaderMap , Method , Request , StatusCode };
 
-use super::api::{ Copies , JSON , failed , take , text_of };
-use super::body::Body;
+use super::api::{ Copies , JSON , body_of , failed , take , text_of };
 use super::{ Response , Server };
 use crate::mcp::{ Answer , Asked , Mcp };
 use crate::room::{ Held , Share };
 use crate::wire::{ Failure , Site };
+
+/// An answer of this many bytes goes out even if there is no room, because what it tells can have
+/// happened. Only a file is larger.
+const SMALL: usize = 256 * 1024;
 
 const API_KEY: HeaderName = HeaderName::from_static( "x-api-key" );
 const VERSION: HeaderName = HeaderName::from_static( "mcp-protocol-version" );
@@ -50,8 +52,13 @@ impl Server {
 			}
 		};
 		let most = self.settings.call_size;
-		let limit = async |_: &[ u8 ]| ( most , Some( Held::of( Share::Known ) ) );
-		let ( parts , body , _held ) = match take( request , JSON , Copies::Two , limit ).await {
+		// It can have been stopped since then.
+		let Some( one ) = self.one_with( key.clone() ).await else {
+			return failed( Failure::key_ended() );
+		};
+		let known = Held::within( Share::Known , Some( one.part.clone() ) );
+		let limit = async |_: &[ u8 ]| ( most , Some( known ) );
+		let ( parts , body , held ) = match take( request , JSON , Copies::Two , limit ).await {
 			Ok( taken ) => taken ,
 			Err( response ) => return *response ,
 		};
@@ -64,12 +71,22 @@ impl Server {
 			method: header( &METHOD ) ,
 			name: header( &NAME ) ,
 			body ,
-			held: Held::of( Share::Known ) ,
+			// What is read out of the body counts on top of it, for as long as Claude's call goes on.
+			held: held.unwrap_or_else( || Held::of( Share::Known ) ) ,
+			part: one.part.clone() ,
+			turns: self.turns_of( Some( &one ) ) ,
 		};
-		let Answer( status , said ) = mcp.answer( opened , asked ).await;
+		let Answer { status , said , held } = mcp.answer( opened , asked ).await;
 		let has_body = said.is_some();
 		let body = said.map( |said| said.to_string().into_bytes() ).unwrap_or_default();
-		let mut response = Response::new( Body::from( Bytes::from( body ) ) );
+		// From here on only the text of it is there.
+		drop( held );
+		let mut held = Held::of( Share::Answers );
+		let has_room = held.grow( body.len() ) && held.count_for( one.asker );
+		if !has_room && body.len() > SMALL {
+			return failed( Failure::no_room() );
+		}
+		let mut response = Response::new( body_of( body , Some( held ) ) );
 		*response.status_mut() =
 			StatusCode::from_u16( status ).unwrap_or( StatusCode::INTERNAL_SERVER_ERROR );
 		if has_body {

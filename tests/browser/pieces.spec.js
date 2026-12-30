@@ -369,6 +369,12 @@ async function pressOn( page , target , key = "Enter" ) {
 	await page.keyboard.press( key );
 }
 
+// Nobody types this fast, so it waits until the buttons do something.
+async function enter( page ) {
+	await expect( page.locator( "button[data-rests]" ) ).toHaveCount( 0 );
+	await page.keyboard.press( "Enter" );
+}
+
 test.describe( "with the keyboard alone" , () => {
 	test.skip( ( { browserName } ) => browserName === "webkit" , "Safari leaves out buttons with Tab, unless its settings say otherwise." );
 
@@ -383,13 +389,13 @@ test.describe( "with the keyboard alone" , () => {
 		await tabTo( page , page.locator( "#setup-instance" ) );
 		await page.keyboard.press( "ControlOrMeta+a" );
 		await page.keyboard.type( "Home" );
-		await page.keyboard.press( "Enter" );
+		await enter( page );
 		await pressOn( page , page.locator( "#recovery-saved" ) );
 		await pressOn( page , page.locator( "#passkey-later" ) );
 		await page.locator( "#keys-code input" ).waitFor();
 		await tabTo( page , page.locator( "#keys-code input" ) );
 		await page.keyboard.type( await fresh.saveKeys() );
-		await page.keyboard.press( "Enter" );
+		await enter( page );
 		await page.locator( "#home-empty" ).waitFor();
 
 		const second = await browser.newContext( { baseURL: fresh.address } );

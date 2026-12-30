@@ -1,7 +1,8 @@
 //! The actions on the disk. An action has parts, one for each new revision of a doc and each
 //! change of a file, and each part has a note that says how it is taken back.
 
-use std::collections::{ BTreeMap , BTreeSet };
+use std::cell::{ Cell , OnceCell , RefCell };
+use std::collections::{ BTreeMap , BTreeSet , HashMap };
 use std::time::Duration;
 
 use anyhow::{ Context as _ , Result };
@@ -11,13 +12,16 @@ use serde::{ Deserialize , Serialize };
 use super::Direction;
 use crate::docs::release;
 use crate::encryption::Uuid;
+use crate::keeping;
 use crate::lists::Under;
 use crate::lists::text::Can;
+use crate::room::{ Asker , Held , Share as Room };
 use crate::schedules::Changed;
 use crate::store::{
 	ACTION_NOTES , ACTION_NUMBERS , ACTION_PARTS , ACTION_STACKS , ACTIONS , ACTIONS_BY ,
-	ACTIONS_OF_DOC , Bucket , Tx , WriteTx ,
+	ACTIONS_OF_DOC , Bucket , Database , Tx , WriteTx ,
 };
+use crate::wire::Failure;
 
 /// How long after its last change an action of a page still takes another one.
 const LONGEST_GROUP: Duration = Duration::from_secs( 10 * 60 );
@@ -30,6 +34,30 @@ const LONGEST_VIEW: usize = 4000;
 
 /// How many parts are read at once.
 const AT_ONCE: usize = 500;
+
+/// How many parts an action has at most, and how much its notes take, in bytes. What comes after that is
+/// another action, because one is read as a whole to take it back, and others wait for that. The changes
+/// of one call stay together.
+const MOST_PARTS: u64 = 10_000;
+const MOST_NOTES: u64 = 50_000_000;
+
+/// What the records of a part take on the disk besides its note, in bytes.
+const PART_RECORDS: u64 = 1000;
+
+/// The largest number that an action or a part can have. Nobody ever gets there by saving.
+pub const LARGEST: u64 = ( 1 << 53 ) - 1;
+
+/// How many changes of one doc or file are gone through at most.
+const MOST_CHANGES: usize = 50_000;
+
+/// How many parts one transaction forgets, as everybody else waits for it. The rest goes in others.
+const FORGOTTEN_AT_ONCE: usize = 2000;
+
+/// How long that waits for its turn.
+const LONGEST_WAIT: Duration = Duration::from_secs( 10 );
+
+/// What a part takes in memory, in bytes.
+const PART_MEMORY: usize = 800;
 
 /// Who made an action.
 #[ derive( Clone , Copy , Debug , PartialEq , Eq , Serialize , Deserialize ) ]
@@ -111,7 +139,7 @@ pub struct Action {
 	pub parts: u64 ,
 	/// How many of the parts changed anything.
 	pub steps: u64 ,
-	/// Of all its notes, in bytes.
+	/// Of all its notes and what else its parts take, in bytes.
 	pub size: u64 ,
 	/// Whether something was done that the host cannot take back, such as sending a mail.
 	pub is_outside: bool ,
@@ -344,8 +372,75 @@ pub fn save( tx: &WriteTx , id: Uuid , action: &Action ) -> Result<()> {
 	tx.put( ACTIONS , id.as_bytes() , action )
 }
 
-/// The parts of an action from after `after` on, in the order in which they were made.
-pub fn parts( tx: &Tx , action: Uuid , after: Option<u64> , most: usize ) -> Result<Vec<Numbered>> {
+/// The parts of an action from after `after` on, in the order in which they were made, without those
+/// of what is gone for good.
+pub fn parts(
+	tx: &Tx ,
+	going: &Going ,
+	action: Uuid ,
+	after: Option<u64> ,
+	most: usize ,
+) -> Result<Vec<Numbered>> {
+	let found = all_parts( tx , action , after , most )?.into_iter();
+	let is_left = |one: Numbered| Ok( ( !going.has( tx , &one )? ).then_some( one ) );
+	found.filter_map( |one| is_left( one ).transpose() ).collect()
+}
+
+/// Goes through the parts of an action with few of them in memory at a time, until `work` says that it
+/// is enough.
+pub fn each_part( tx: &Tx , action: Uuid , work: impl FnMut( Numbered ) -> Result<bool> ) -> Result<()> {
+	each_part_but( tx , &Going::default() , action , work )
+}
+
+fn each_part_but(
+	tx: &Tx ,
+	going: &Going ,
+	action: Uuid ,
+	mut work: impl FnMut( Numbered ) -> Result<bool> ,
+) -> Result<()> {
+	let mut after = None;
+	loop {
+		let some = all_parts( tx , action , after , AT_ONCE )?;
+		let Some( last ) = some.last() else { return Ok( () ) };
+		after = Some( last.number );
+		for one in some {
+			if !going.has( tx , &one )? && work( one )? {
+				return Ok( () );
+			}
+		}
+	}
+}
+
+/// The parts of an action that were not taken back yet, with the memory for them.
+pub fn left( tx: &Tx , action: Uuid ) -> Result<( Vec<Numbered> , Held )> {
+	let ( mut all , mut held ) = ( Vec::new() , Held::of( Room::Answers ) );
+	each_part( tx , action , |one| {
+		if !one.part.is_back {
+			if !held.grow_behind_others( PART_MEMORY ) {
+				return Err( Failure::no_room().into() );
+			}
+			all.push( one );
+		}
+		Ok( false )
+	})?;
+	Ok( ( all , held ) )
+}
+
+/// Whether there are any.
+pub fn is_left( tx: &Tx , action: Uuid ) -> Result<bool> {
+	is_left_but( tx , &Going::default() , action )
+}
+
+fn is_left_but( tx: &Tx , going: &Going , action: Uuid ) -> Result<bool> {
+	let mut is_left = false;
+	each_part_but( tx , going , action , |one| {
+		is_left = !one.part.is_back;
+		Ok( is_left )
+	})?;
+	Ok( is_left )
+}
+
+fn all_parts( tx: &Tx , action: Uuid , after: Option<u64> , most: usize ) -> Result<Vec<Numbered>> {
 	let after = after.map( |after| part_place( action , after ) );
 	let found = tx.list::<Part>( ACTION_PARTS , action.as_bytes() , after.as_deref() , most )?;
 	found.into_iter()
@@ -353,14 +448,62 @@ pub fn parts( tx: &Tx , action: Uuid , after: Option<u64> , most: usize ) -> Res
 		.collect()
 }
 
+/// The last change of each of the few things that an action changed last, without what was taken back.
+pub fn newest( tx: &Tx , action: Uuid , most: usize ) -> Result<Vec<Numbered>> {
+	let ( mut found , mut before ) = ( Vec::<Numbered>::new() , None::<Vec<u8>> );
+	let going = Going::default();
+	loop {
+		let some =
+			tx.list_back::<Part>( ACTION_PARTS , action.as_bytes() , before.as_deref() , AT_ONCE )?;
+		let Some( ( last , _ ) ) = some.last() else { return Ok( found ) };
+		before = Some( last.clone() );
+		for ( place , part ) in some {
+			let one = Numbered { number: number_of( &place )? , part };
+			if one.part.is_back
+				|| going.has( tx , &one )?
+				|| found.iter().any( |other| other.part.subject == one.part.subject )
+			{
+				continue;
+			}
+			found.push( one );
+			if found.len() == most {
+				return Ok( found );
+			}
+		}
+	}
+}
+
+/// Changes by their action and number, with the memory for them. Some can be gone by now.
+pub fn read_changes( tx: &Tx , changes: &[ ( Uuid , u64 ) ] ) -> Result<( Vec<( Uuid , Numbered )> , Held )> {
+	if changes.len() > MOST_CHANGES {
+		return Err( Failure::cannot_undo().into() );
+	}
+	let held = hold_parts( changes.len() )?;
+	let read = |&( action , number ): &( Uuid , u64 )| {
+		let part = tx.get( ACTION_PARTS , &part_place( action , number ) )?;
+		Ok( ( action , Numbered { number , part: part.ok_or_else( || Failure::changed( None ) )? } ) )
+	};
+	Ok( ( changes.iter().map( read ).collect::<Result<_>>()? , held ) )
+}
+
+/// Takes the memory for so many parts.
+pub fn hold_parts( count: usize ) -> Result<Held , Failure> {
+	let mut held = Held::of( Room::Answers );
+	if held.grow_behind_others( PART_MEMORY.saturating_mul( count ) ) {
+		Ok( held )
+	} else {
+		Err( Failure::no_room() )
+	}
+}
+
 pub fn note( tx: &Tx , action: Uuid , number: u64 ) -> Result<Kept> {
 	tx.get( ACTION_NOTES , &part_place( action , number ) )?.context( "a part has no note" )
 }
 
 /// Notes that a part was taken back.
-pub fn mark_back( tx: &WriteTx , action: Uuid , part: Numbered ) -> Result<()> {
-	let Numbered { number , part } = part;
-	tx.put( ACTION_PARTS , &part_place( action , number ) , &Part { is_back: true , ..part } )
+pub fn mark_back( tx: &WriteTx , action: Uuid , number: u64 ) -> Result<()> {
+	let mark = |part: &mut Part| part.is_back = true;
+	tx.change( ACTION_PARTS , &part_place( action , number ) , mark ).map( drop )
 }
 
 /// What was undone and can be done again, the last one last. Each key has a stack of its own
@@ -446,6 +589,29 @@ impl Everyones {
 	}
 }
 
+/// The actions of which nothing was left when somebody looked. Finding that out can mean to go
+/// through very many parts, so whoever saves looks in a view first and does not do it again.
+#[ derive( Default ) ]
+pub struct Empty( RefCell<HashMap<Uuid , ( u64 , Timestamp )>> );
+
+impl Empty {
+	/// Whether something of an action is left, by whose parts say what is now to be taken back.
+	fn is_left( &self , tx: &Tx , going: &Going , standing: Uuid ) -> Result<bool> {
+		let Some( action ) = find( tx , standing )? else { return Ok( false ) };
+		// Parts go, and that leaves nothing more. When one comes, the action has another time.
+		let is_as_it_was =
+			|( parts , last ): &( u64 , Timestamp )| action.parts <= *parts && action.last == *last;
+		if self.0.borrow().get( &standing ).is_some_and( is_as_it_was ) {
+			return Ok( false );
+		}
+		let is_left = is_left_but( tx , going , standing )?;
+		if !is_left {
+			self.0.borrow_mut().insert( standing , ( action.parts , action.last ) );
+		}
+		Ok( is_left )
+	}
+}
+
 /// The action that is undone or redone next. A key goes through what was done with it, and
 /// whoever is in the app itself through everything else.
 pub fn next(
@@ -454,11 +620,22 @@ pub fn next(
 	app: Uuid ,
 	key: Option<Uuid> ,
 	direction: Direction ,
+	empty: &Empty ,
 ) -> Result<Option<( Uuid , Action )>> {
+	// One can have nothing left but what is about to go.
+	let going = Going::default();
+	let is_none_going = !going.is_any( tx )?;
+	let has_any = |action: &Action| {
+		Ok::<_ , anyhow::Error>(
+			is_none_going || action.is_outside || empty.is_left( tx , &going , action.standing )? ,
+		)
+	};
 	if direction == Direction::Redo {
 		for id in stack( tx , account , key.unwrap_or( app ) )?.into_iter().rev() {
 			// Its time can be over.
-			if let Some( action ) = find( tx , id )?.filter( |action| !action.is_passed ) {
+			if let Some( action ) = find( tx , id )?.filter( |action| !action.is_passed )
+				&& has_any( &action )?
+			{
 				return Ok( Some( ( id , action ) ) );
 			}
 		}
@@ -475,8 +652,10 @@ pub fn next(
 					&& !action.is_undone && !action.is_passed
 					&& action.steps > 0 && action.maker.key() == key
 			};
-		if let Some( one ) = found.into_iter().find( |( _ , action )| is_next( action ) ) {
-			return Ok( Some( one ) );
+		for ( id , action ) in found {
+			if is_next( &action ) && has_any( &action )? {
+				return Ok( Some( ( id , action ) ) );
+			}
 		}
 	}
 }
@@ -521,28 +700,78 @@ impl Moment {
 		found.into_iter().next().map( read ).transpose()
 	}
 
+	/// The one right before its first part.
+	pub fn before( tx: &Tx , action: Uuid ) -> Result<Option<Self>> {
+		let first = all_parts( tx , action , None , 1 )?.into_iter().next();
+		Ok( first.map( |one| Self { number: one.number.saturating_sub( 1 ) , at: one.part.at } ) )
+	}
+
 	/// Whether everything is known that changed in a collection since.
 	pub fn is_known( &self , tx: &Tx , collection: Uuid ) -> Result<bool> {
 		Ok( lost( tx , collection )? <= self.number )
 	}
 
-	/// What changed a doc or a file since, the last change first, each with its action.
-	pub fn since(
+	/// The first change of a doc or a file since.
+	pub fn first_since(
 		&self ,
 		tx: &Tx ,
 		collection: Uuid ,
 		subject: Uuid ,
-	) -> Result<Vec<( Uuid , Numbered )>> {
-		let prefix = subject_place( collection , subject , self.number );
-		let of_subject = &prefix[ ..32 ];
-		let found = tx.list::<Uuid>( ACTIONS_OF_DOC , of_subject , Some( &prefix ) , usize::MAX )?;
-		let read = |( place , action ): ( Vec<u8> , Uuid )| {
-			let number = number_of( &place )?;
-			let part = tx.get( ACTION_PARTS , &part_place( action , number ) )?;
-			Ok( ( action , Numbered { number , part: part.context( "a part is missing" )? } ) )
-		};
-		found.into_iter().rev().map( read ).collect()
+	) -> Result<Option<Numbered>> {
+		let found = self.places_since( tx , collection , subject , 1 )?;
+		Ok( read_changes( tx , &found )?.0.pop().map( |( _ , one )| one ) )
 	}
+
+	/// What changed a doc or a file since, the last change first, by action and number. It fails if that is
+	/// too much to go through.
+	pub fn since( &self , tx: &Tx , collection: Uuid , subject: Uuid ) -> Result<Vec<( Uuid , u64 )>> {
+		let mut found = self.places_since( tx , collection , subject , MOST_CHANGES + 1 )?;
+		if found.len() > MOST_CHANGES {
+			return Err( Failure::not_kept().into() );
+		}
+		found.reverse();
+		Ok( found )
+	}
+
+	fn places_since(
+		&self ,
+		tx: &Tx ,
+		collection: Uuid ,
+		subject: Uuid ,
+		most: usize ,
+	) -> Result<Vec<( Uuid , u64 )>> {
+		let number = Going::default().last( tx , collection , subject )?.max( self.number );
+		let prefix = subject_place( collection , subject , number );
+		let of_subject = &prefix[ ..32 ];
+		let found = tx.list::<Uuid>( ACTIONS_OF_DOC , of_subject , Some( &prefix ) , most )?;
+		found.into_iter().map( |( place , action )| Ok( ( action , number_of( &place )? ) ) ).collect()
+	}
+}
+
+/// The number of the last change of all.
+pub fn last_number( tx: &Tx ) -> Result<u64> {
+	Ok( tx.get( ACTION_NUMBERS , b"part" )?.unwrap_or( 0 ) )
+}
+
+/// Whether a doc or a file was changed after a number, by an action for which `is_one` holds.
+pub fn is_changed_after(
+	tx: &Tx ,
+	( collection , subject ): ( Uuid , Uuid ) ,
+	number: u64 ,
+	is_one: impl Fn( &Action ) -> bool ,
+) -> Result<bool> {
+	let place = subject_place( collection , subject , number );
+	let found = tx.list::<Uuid>( ACTIONS_OF_DOC , &place[ ..32 ] , Some( &place ) , AT_ONCE )?;
+	// So many are looked at by whoever begins anew.
+	if found.len() == AT_ONCE {
+		return Ok( true );
+	}
+	for ( _ , id ) in found {
+		if find( tx , id )?.is_some_and( |action| is_one( &action ) ) {
+			return Ok( true );
+		}
+	}
+	Ok( false )
 }
 
 /// Makes an action one of another app, for tests.
@@ -558,9 +787,14 @@ pub fn give_away( tx: &WriteTx , id: Uuid , app: Uuid ) -> Result<()> {
 /// The actions that changed a doc, the last one first, each once.
 pub fn of_doc( tx: &Tx , collection: Uuid , doc: Uuid ) -> Result<Vec<Uuid>> {
 	let prefix = [ collection.as_bytes() , doc.as_bytes() ].concat();
-	let found = tx.list::<Uuid>( ACTIONS_OF_DOC , &prefix , None , usize::MAX )?;
-	let mut seen = std::collections::HashSet::new();
-	Ok( found.into_iter().rev().map( |( _ , id )| id ).filter( |id| seen.insert( *id ) ).collect() )
+	let ( mut seen , mut all ) = ( std::collections::HashSet::new() , Vec::new() );
+	let mut before = None::<Vec<u8>>;
+	loop {
+		let found = tx.list_back::<Uuid>( ACTIONS_OF_DOC , &prefix , before.as_deref() , AT_ONCE )?;
+		let Some( ( last , _ ) ) = found.last() else { return Ok( all ) };
+		before = Some( last.clone() );
+		all.extend( found.into_iter().map( |( _ , id )| id ).filter( |id| seen.insert( *id ) ) );
+	}
 }
 
 /// Whose changes are recorded, and as what.
@@ -625,20 +859,42 @@ impl Recorder {
 					&& action.app == origin.app
 					&& action.undoes == origin.undoes
 			};
-			while let Some( next ) =
-				found.as_ref().filter( |one| is_own( one ) ).and_then( |one| one.goes_on_in )
+			while let Some( one ) = found.as_ref().filter( |one| is_own( one ) )
+				&& let Some( next ) = one.goes_on_in
 			{
-				( id , found ) = ( next , find( tx , next )? );
+				let after = find( tx , next )?;
+				// What goes on is always newer. An import can say otherwise, and would lead in a circle.
+				if after.as_ref().is_some_and( |after| after.number <= one.number ) {
+					break;
+				}
+				( id , found ) = ( next , after );
+			}
+			let standing = match origin.undoes {
+				Some( ( target , _ ) ) => find( tx , target )?.map( |target| target.standing ) ,
+				None => None ,
+			};
+			let standing = standing.map( |id| find( tx , id ) ).transpose()?.flatten();
+			// Whoever asks says what the ID is, so the same undo could go on forever.
+			if origin.undoes.is_some()
+				&& found.as_ref().is_some_and( |one| is_own( one ) && one.parts >= 2 * MOST_PARTS )
+			{
+				return Err( Failure::cannot_undo().into() );
 			}
 			let fits = |action: &Action| {
-				let is_open = origin.undoes.is_some()
-					|| !action.is_undone
+				let is_open = if origin.undoes.is_some() {
+					// One is over once something else took the same back or did it again.
+					standing.as_ref().is_none_or( |standing| action.number >= standing.number )
+				} else {
+					!action.is_undone
 						&& !action.is_passed && action.taking.is_none()
-						&& action.standing == id;
+						&& action.standing == id
+				};
 				let is_old = origin.maker != Maker::Lambda
 					&& origin.undoes.is_none()
-					&& action.last + LONGEST_GROUP < self.now;
-				is_own( action ) && is_open && !is_old
+					&& keeping::after( action.last , LONGEST_GROUP ) < self.now;
+				let is_full = origin.undoes.is_none()
+					&& ( action.parts >= MOST_PARTS || action.size >= MOST_NOTES );
+				is_own( action ) && is_open && !is_old && !is_full
 			};
 			let action = match found {
 				Some( action ) if fits( &action ) => ( id , action ) ,
@@ -649,6 +905,16 @@ impl Recorder {
 					if is_own( &old ) {
 						old.goes_on_in = Some( new );
 						save( tx , id , &old )?;
+						// The next call finds it without going through all of them.
+						if id != origin.group
+							&& let Some( first ) = find( tx , origin.group )?
+						{
+							save(
+								tx ,
+								origin.group ,
+								&Action { goes_on_in: Some( new ) , ..first } ,
+							)?;
+						}
 					}
 					( new , self.make( tx , new )? )
 				}
@@ -699,7 +965,7 @@ impl Recorder {
 		action.last = now;
 		action.parts += 1;
 		action.steps += u64::from( !part.is_same );
-		action.size += part.size;
+		action.size += part.size + PART_RECORDS;
 		// The shell keeps it to itself for such a doc. This is for one that does not.
 		if matches!( kept , Kept::Sealed( _ ) ) {
 			action.about.label = None;
@@ -765,6 +1031,7 @@ fn remove_part(
 	if let Kept::Sealed( SealedNote { permit: Some( permit ) , .. } ) = note( tx , action , *number )? {
 		release( tx , permit )?;
 	}
+	tx.count_cleared();
 	tx.delete( ACTION_NOTES , &place )?;
 	tx.delete( ACTION_PARTS , &place )?;
 	tx.delete( ACTIONS_OF_DOC , &subject_place( part.collection , part.subject.id() , *number ) )
@@ -774,9 +1041,10 @@ fn remove_part(
 fn remove( tx: &WriteTx , id: Uuid , action: &Action , gone: Option<Gone> ) -> Result<()> {
 	let mut going = vec![ ( id , action.clone() ) ];
 	while let Some( ( id , action ) ) = going.pop() {
-		for one in parts( tx , id , None , usize::MAX )? {
+		for one in all_parts( tx , id , None , usize::MAX )? {
 			remove_part( tx , id , &one , gone )?;
 		}
+		tx.count_cleared();
 		tx.delete( ACTIONS , id.as_bytes() )?;
 		tx.delete( ACTIONS_BY , &by_place( &action ) )?;
 		let mut stack = stack( tx , action.account , action.steps_of() )?;
@@ -799,43 +1067,252 @@ fn lessen( tx: &WriteTx , id: Uuid , parts: &[ Numbered ] , gone: Option<Gone> )
 	let mut action = find( tx , id )?.context( "an action is missing" )?;
 	for one in parts {
 		remove_part( tx , id , one , gone )?;
-		action.parts -= 1;
+		action.parts = action.parts.saturating_sub( 1 );
 		action.steps = action.steps.saturating_sub( u64::from( !one.part.is_same ) );
-		action.size -= one.part.size;
+		action.size = action.size.saturating_sub( one.part.size + PART_RECORDS );
 	}
 	action.steps = action.steps.max( u64::from( action.is_outside ) );
-	if action.parts == 0 { remove( tx , id , &action , gone ) } else { save( tx , id , &action ) }
+	if all_parts( tx , id , None , 1 )?.is_empty() {
+		remove( tx , id , &action , gone )
+	} else {
+		save( tx , id , &action )
+	}
+}
+
+/// What is gone for good and still has parts, because they are more than one transaction forgets:
+/// a doc or a file with its collection, or all of a collection. With it is the number of the last part
+/// that goes, as a doc can go on without what was before.
+///
+/// There can be thousands, so it asks for the few that it needs, and reads all of them once that is
+/// less work.
+#[ derive( Default ) ]
+pub struct Going {
+	is_any: Cell<Option<bool>> ,
+	looks: Cell<usize> ,
+	all: OnceCell<Marks> ,
+}
+
+/// The number of the last part that goes, by what it is of.
+type Marks = HashMap<Gone , u64>;
+
+const GOING: &[ u8 ] = b"gone";
+
+/// How often it asks for single ones.
+const LOOKS: usize = 200;
+
+fn going_place( collection: Uuid , subject: Option<Uuid> ) -> Vec<u8> {
+	let subject = subject.as_ref().map_or( &[][ .. ] , Uuid::as_bytes );
+	[ GOING , collection.as_bytes() , subject ].concat()
+}
+
+impl Going {
+	fn all( tx: &Tx ) -> Result<Marks> {
+		Self::some( tx , usize::MAX )
+	}
+
+	fn some( tx: &Tx , most: usize ) -> Result<Marks> {
+		let mut all = Marks::new();
+		for ( place , last ) in tx.list::<u64>( ACTION_NUMBERS , GOING , None , most )? {
+			let ( collection , subject ) = place[ GOING.len().. ].split_at( 16 );
+			let subject =
+				( !subject.is_empty() ).then( || Uuid::from_slice( subject ) ).transpose()?;
+			all.insert( ( Uuid::from_slice( collection )? , subject ) , last );
+		}
+		Ok( all )
+	}
+
+	fn is_any( &self , tx: &Tx ) -> Result<bool> {
+		if let Some( is_any ) = self.is_any.get() {
+			return Ok( is_any );
+		}
+		let is_any = !tx.places( ACTION_NUMBERS , GOING , None , 1 )?.is_empty();
+		self.is_any.set( Some( is_any ) );
+		Ok( is_any )
+	}
+
+	/// The number up to which nothing counts any more.
+	fn last( &self , tx: &Tx , collection: Uuid , subject: Uuid ) -> Result<u64> {
+		if !self.is_any( tx )? {
+			return Ok( 0 );
+		}
+		let both = [ ( collection , None ) , ( collection , Some( subject ) ) ];
+		if self.all.get().is_none() && self.looks.get() < LOOKS {
+			self.looks.set( self.looks.get() + 1 );
+			let mut last = 0;
+			for ( collection , subject ) in both {
+				let found = tx.get::<u64>( ACTION_NUMBERS , &going_place( collection , subject ) )?;
+				last = last.max( found.unwrap_or( 0 ) );
+			}
+			return Ok( last );
+		}
+		if self.all.get().is_none() {
+			// Nothing else can have set it.
+			drop( self.all.set( Self::all( tx )? ) );
+		}
+		let all = self.all.get().into_iter();
+		Ok( all
+			.flat_map( |all| both.iter().filter_map( |gone| all.get( gone ) ) )
+			.copied()
+			.max()
+			.unwrap_or( 0 ) )
+	}
+
+	fn has( &self , tx: &Tx , Numbered { number , part }: &Numbered ) -> Result<bool> {
+		Ok( *number <= self.last( tx , part.collection , part.subject.id() )? )
+	}
 }
 
 /// Forgets how something is taken back that is gone for good: a doc, a file, or without `subject`
-/// all of a collection.
+/// all of a collection. If that is a lot, it only does not count any more, and goes with
+/// [`forget_rest`].
 pub fn forget( tx: &WriteTx , collection: Uuid , subject: Option<Uuid> ) -> Result<()> {
+	let last = last_number( tx )?;
+	if !forget_some( tx , ( collection , subject ) , last )? {
+		tx.put( ACTION_NUMBERS , &going_place( collection , subject ) , &last )?;
+	}
+	Ok( () )
+}
+
+/// Forgets as much of it as one transaction does, and says whether that was all.
+fn forget_some( tx: &WriteTx , gone: Gone , last: u64 ) -> Result<bool> {
+	let ( collection , subject ) = gone;
 	let prefix =
 		[ collection.as_bytes() , subject.as_ref().map_or( &[][ .. ] , Uuid::as_bytes ) ].concat();
 	loop {
-		let found = tx.list::<Uuid>( ACTIONS_OF_DOC , &prefix , None , AT_ONCE )?;
-		if found.is_empty() {
-			return Ok( () );
-		}
 		let mut by_action: BTreeMap<Uuid , Vec<Numbered>> = BTreeMap::new();
-		for ( place , action ) in found {
+		for ( place , action ) in tx.list::<Uuid>( ACTIONS_OF_DOC , &prefix , None , AT_ONCE )? {
 			let number = number_of( &place )?;
+			if subject.is_some() && number > last {
+				break;
+			}
 			let part = tx.get( ACTION_PARTS , &part_place( action , number ) )?;
 			let part = part.context( "a part is missing" )?;
 			by_action.entry( action ).or_default().push( Numbered { number , part } );
 		}
-		for ( action , gone ) in by_action {
+		if by_action.is_empty() {
+			tx.delete( ACTION_NUMBERS , &going_place( collection , subject ) )?;
+			return Ok( true );
+		}
+		for ( action , parts ) in by_action {
+			if tx.cleared() >= FORGOTTEN_AT_ONCE {
+				return Ok( false );
+			}
 			// Another one that went can have taken it along.
 			if find( tx , action )?.is_some() {
-				lessen( tx , action , &gone , Some( ( collection , subject ) ) )?;
+				lessen( tx , action , &parts , Some( gone ) )?;
+			} else if !all_parts( tx , action , None , 1 )?.is_empty() {
+				// Its action is still being written, so this would find the same again without an end.
+				let problem =
+					"A doc cannot be changed and closed or deleted for good in one batch.";
+				return Err( Failure::bad_input( "changes" , problem ).into() );
 			}
 		}
 	}
 }
 
-/// Whether anything was done yet.
+/// Whether what was done in a whole collection is still being forgotten.
+pub fn is_going( tx: &Tx , collection: Uuid ) -> Result<bool> {
+	Ok( tx.get::<u64>( ACTION_NUMBERS , &going_place( collection , None ) )?.is_some() )
+}
+
+/// Goes on with what was too much for one transaction. Others save in between.
+pub fn forget_rest( database: &Database ) -> Result<()> {
+	while database.view( |tx| Going::default().is_any( tx ) )? {
+		in_turn( database , |tx| {
+			// There can be very many, and each step takes only a few off.
+			for ( gone , last ) in Going::some( tx , AT_ONCE )? {
+				if !forget_some( tx , gone , last )? {
+					break;
+				}
+			}
+			Ok( () )
+		})?;
+	}
+	Ok( () )
+}
+
+fn in_turn( database: &Database , work: impl FnOnce( &WriteTx ) -> Result<()> ) -> Result<()> {
+	let turn = database.turn( Asker::HOST , LONGEST_WAIT );
+	let _turn = turn.ok_or_else( Failure::no_room )?;
+	database.update( work )
+}
+
+/// Whether anything was ever done, also if nothing is known of it any more.
 pub fn is_any( tx: &Tx ) -> Result<bool> {
-	Ok( !tx.places( ACTIONS , &[] , None , 1 )?.is_empty() )
+	let has = |bucket| Ok::<_ , anyhow::Error>( !tx.places( bucket , &[] , None , 1 )?.is_empty() );
+	Ok( has( ACTIONS )? || has( ACTION_NUMBERS )? )
+}
+
+/// Works out again what an import says of its actions: how many parts there are, what they take,
+/// where each is found, and the numbers that the next ones go on from.
+pub fn settle( tx: &WriteTx ) -> Result<()> {
+	let mut last = [ ( &b"action"[ .. ] , 0 ) , ( &b"part"[ .. ] , 0 ) ];
+	tx.delete_all( ACTIONS_BY , &[] )?;
+	tx.delete_all( ACTIONS_OF_DOC , &[] )?;
+	for ( place , mut stack ) in tx.all::<Vec<Uuid>>( ACTION_STACKS )? {
+		let mut there = Vec::new();
+		for id in stack.drain( .. ) {
+			if find( tx , id )?.is_some() {
+				there.push( id );
+			}
+		}
+		tx.put( ACTION_STACKS , &place , &there )?;
+	}
+	for ( place , action ) in tx.all::<Action>( ACTIONS )? {
+		let id = Uuid::from_slice( &place )?;
+		last[ 0 ].1 = last[ 0 ].1.max( action.number );
+		tx.put( ACTIONS_BY , &by_place( &action ) , &id )?;
+		let ( mut parts , mut size ) = ( 0 , 0 );
+		each_of_all( tx , id , |Numbered { number , mut part }| {
+			let taken = serde_json::to_vec( &note( tx , id , number )? )?.len() as u64;
+			if part.size != taken {
+				part.size = taken;
+				tx.put( ACTION_PARTS , &part_place( id , number ) , &part )?;
+			}
+			last[ 1 ].1 = last[ 1 ].1.max( number );
+			tx.put(
+				ACTIONS_OF_DOC ,
+				&subject_place( part.collection , part.subject.id() , number ) ,
+				&id ,
+			)?;
+			( parts , size ) = ( parts + 1 , size + taken + PART_RECORDS );
+			Ok( () )
+		})?;
+		let steps = action.steps.min( parts.max( 1 ) );
+		if ( action.parts , action.size , action.steps ) != ( parts , size , steps ) {
+			save( tx , id , &Action { parts , size , steps , ..action } )?;
+		}
+	}
+	for ( kind , last ) in last {
+		let own = tx.get::<u64>( ACTION_NUMBERS , kind )?.filter( |own| *own <= LARGEST );
+		tx.put( ACTION_NUMBERS , kind , &own.unwrap_or( 0 ).max( last ) )?;
+	}
+	let newest = tx.get::<u64>( ACTION_NUMBERS , b"part" )?.unwrap_or( 0 );
+	for ( place , number ) in tx.all::<u64>( ACTION_NUMBERS )? {
+		// What does not say of which collection it is, or of which doc there, is nothing.
+		let is_right = match place.split_at_checked( GOING.len() ) {
+			_ if [ &b"action"[ .. ] , b"part" ].contains( &&place[ .. ] ) => continue ,
+			Some( ( b"lost" , of ) ) => of.len() == 16 ,
+			Some( ( GOING , of ) ) => [ 16 , 32 ].contains( &of.len() ) ,
+			_ => false ,
+		};
+		if !is_right {
+			tx.delete( ACTION_NUMBERS , &place )?;
+		} else if number > newest {
+			tx.put( ACTION_NUMBERS , &place , &newest )?;
+		}
+	}
+	Ok( () )
+}
+
+fn each_of_all( tx: &Tx , action: Uuid , mut work: impl FnMut( Numbered ) -> Result<()> ) -> Result<()> {
+	let mut after = None;
+	loop {
+		let some = all_parts( tx , action , after , AT_ONCE )?;
+		let Some( last ) = some.last() else { return Ok( () ) };
+		after = Some( last.number );
+		some.into_iter().try_for_each( &mut work )?;
+	}
 }
 
 /// The permit of each note that has one.
@@ -859,6 +1336,7 @@ pub fn keys_in( tx: &Tx ) -> Result<BTreeSet<Uuid>> {
 
 /// Leaves only what was done in one app, and of that only what is about the collections of `has`.
 pub fn keep_only( tx: &WriteTx , app: Uuid , has: impl Fn( Uuid ) -> bool ) -> Result<()> {
+	let going = Going::default();
 	for ( place , action ) in tx.all::<Action>( ACTIONS )? {
 		let id = Uuid::from_slice( &place )?;
 		// Another one that went can have taken it along.
@@ -869,8 +1347,16 @@ pub fn keep_only( tx: &WriteTx , app: Uuid , has: impl Fn( Uuid ) -> bool ) -> R
 			remove( tx , id , &action , None )?;
 			continue;
 		}
-		let mut gone = parts( tx , id , None , usize::MAX )?;
-		gone.retain( |one| one.part.collection != NOWHERE && !has( one.part.collection ) );
+		let mut gone = all_parts( tx , id , None , usize::MAX )?;
+		let mut kept = BTreeSet::new();
+		for one in &gone {
+			let is_meant = one.part.collection == NOWHERE || has( one.part.collection );
+			// What is gone for good stays behind.
+			if is_meant && !going.has( tx , one )? {
+				kept.insert( one.number );
+			}
+		}
+		gone.retain( |one| !kept.contains( &one.number ) );
 		if !gone.is_empty() {
 			lessen( tx , id , &gone , None )?;
 		}
@@ -878,32 +1364,97 @@ pub fn keep_only( tx: &WriteTx , app: Uuid , has: impl Fn( Uuid ) -> bool ) -> R
 	Ok( () )
 }
 
+/// When the time is over of what was changed in each collection.
+struct Ends {
+	of: BTreeMap<Uuid , Timestamp> ,
+	newest: Timestamp ,
+}
+
+impl Ends {
+	fn is_over( &self , part: &Part ) -> bool {
+		self.of.get( &part.collection ).is_none_or( |end| part.at <= *end )
+	}
+
+	/// An action in which there is nothing. What is there counts, and not the number that it has.
+	fn is_empty( &self , tx: &Tx , id: Uuid , action: &Action ) -> Result<bool> {
+		Ok( action.last <= self.newest && all_parts( tx , id , None , 1 )?.is_empty() )
+	}
+
+	/// The actions that have something to remove.
+	fn due( &self , tx: &Tx ) -> Result<Vec<Uuid>> {
+		let ( mut due , mut after ) = ( Vec::new() , None::<Vec<u8>> );
+		loop {
+			let some = tx.list::<Action>( ACTIONS , &[] , after.as_deref() , AT_ONCE )?;
+			let Some( ( last , _ ) ) = some.last() else { return Ok( due ) };
+			after = Some( last.clone() );
+			for ( place , action ) in some {
+				if action.first > self.newest {
+					continue;
+				}
+				let id = Uuid::from_slice( &place )?;
+				let mut is_due = self.is_empty( tx , id , &action )?;
+				each_part( tx , id , |one| {
+					is_due |= self.is_over( &one.part );
+					Ok( is_due )
+				})?;
+				if is_due {
+					due.push( id );
+				}
+			}
+		}
+	}
+
+	/// Removes as much of one as a transaction does, and says whether that was all.
+	fn sweep( &self , tx: &WriteTx , id: Uuid ) -> Result<bool> {
+		// Another one that went can have taken it along.
+		while let Some( action ) = find( tx , id )? {
+			if tx.cleared() >= FORGOTTEN_AT_ONCE {
+				return Ok( false );
+			}
+			let mut gone = Vec::new();
+			each_part( tx , id , |one| {
+				if self.is_over( &one.part ) {
+					gone.push( one );
+				}
+				Ok( gone.len() == AT_ONCE )
+			})?;
+			if gone.is_empty() && !self.is_empty( tx , id , &action )? {
+				break;
+			}
+			lessen( tx , id , &gone , None )?;
+		}
+		Ok( true )
+	}
+}
+
 /// Removes the parts whose time is over. `ends` says for a collection what was made at the
-/// latest then.
-pub fn sweep( tx: &WriteTx , ends: &BTreeMap<Uuid , Timestamp> ) -> Result<()> {
+/// latest then. Others save in between.
+pub fn sweep( database: &Database , ends: &BTreeMap<Uuid , Timestamp> ) -> Result<()> {
+	forget_rest( database )?;
 	let ( Some( newest ) , Some( oldest ) ) =
 		( ends.values().max().copied() , ends.values().min().copied() )
 	else {
 		return Ok( () );
 	};
+	let mut ends = Ends { of: ends.clone() , newest };
 	// What a lambda did elsewhere is kept as long as anything.
-	let mut ends = ends.clone();
-	ends.insert( NOWHERE , oldest );
-	for ( place , action ) in tx.all::<Action>( ACTIONS )? {
-		let id = Uuid::from_slice( &place )?;
-		if action.first > newest || find( tx , id )?.is_none() {
-			continue;
-		}
-		let mut gone = parts( tx , id , None , usize::MAX )?;
-		gone.retain( |one| ends.get( &one.part.collection ).is_none_or( |end| one.part.at <= *end ) );
-		if !gone.is_empty() || action.parts == 0 && action.last <= newest {
-			lessen( tx , id , &gone , None )?;
-		}
+	ends.of.insert( NOWHERE , oldest );
+	let mut due = database.view( |tx| ends.due( tx ) )?;
+	while !due.is_empty() {
+		in_turn( database , |tx| {
+			while let Some( id ) = due.last() {
+				if !ends.sweep( tx , *id )? {
+					break;
+				}
+				due.pop();
+			}
+			Ok( () )
+		})?;
 	}
 	Ok( () )
 }
 
-/// What the notes of an account take, in bytes.
+/// What the changes of an account take, in bytes.
 pub fn size_of( tx: &Tx , account: Uuid ) -> Result<u64> {
 	let all = tx.all::<Action>( ACTIONS )?.into_iter();
 	Ok( all.filter( |( _ , action )| action.account == account ).map( |( _ , action )| action.size ).sum() )

@@ -6,7 +6,9 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde::Deserialize;
 
 use super::list::{ HolderKind , List , Version , Wrong };
-use super::{ HolderRecord , Whose , newest , place_of , read_box_key , read_place , read_sign_key };
+use super::{
+	HolderRecord , Whose , newest , place_of , read_box_key , read_place , read_sign_key , whose_holder ,
+};
 use crate::encryption::{ BoxPublicKey , SignPublicKey , Statement , Uuid };
 use crate::store::WriteTx;
 use crate::wire::{ Failure , Input };
@@ -92,6 +94,11 @@ impl From<Wrong> for Failure {
 }
 
 impl Change {
+	/// The accounts that get new keys with it.
+	pub fn renewed( &self ) -> BTreeSet<Uuid> {
+		self.accounts.iter().map( |one| one.account ).collect()
+	}
+
 	/// Reads a change as a browser sends it, without looking at what is there already.
 	///
 	/// # Errors
@@ -215,6 +222,13 @@ impl Change {
 				&& !was_there && !is_device( holder.id , &record.seal , &record.sign )?
 			{
 				return Err( Failure::bad_input( "holders" , "A device is not signed in." ).into() );
+			}
+			// It signs in whoever has it on their list, so it can be on only one.
+			if holder.kind != HolderKind::Device
+				&& !was_there && whose_holder( tx , holder.id )?.is_some_and( |other| other != whose )
+			{
+				let problem = "A holder is on the list of somebody else.";
+				return Err( Failure::bad_input( "holders" , problem ).into() );
 			}
 			if is_new {
 				tx.put( whose.holders() , &whose.place( holder.id.as_bytes() ) , &record )?;

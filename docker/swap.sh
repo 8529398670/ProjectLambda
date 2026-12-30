@@ -168,8 +168,6 @@ finish() {
 
 # Answers every example of the contract in the new version, with nothing but its own memory.
 try_examples() {
-	docker build --file docker/Dockerfile --target tests --build-context test-files=tests \
-		--tag "$image:tests" .
 	local said code=0
 	# Lambdas start from its memory, and end with their children.
 	said="$( docker run --rm --init --network none --read-only --cap-drop ALL \

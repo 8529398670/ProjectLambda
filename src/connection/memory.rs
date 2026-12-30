@@ -4,6 +4,7 @@ use std::time::{ Duration , Instant };
 
 use super::numbers::Numbers;
 use crate::encryption::{ ConnectionKeys , Uuid };
+use crate::wire::SignedIn;
 
 /// How long a connection is kept without a message.
 const LASTS: Duration = Duration::from_secs( 60 * 60 );
@@ -18,7 +19,7 @@ pub( super ) enum Whose {
 	/// The device of this session signed.
 	Session( Uuid ) ,
 	/// Somebody showed a good API key. Each of their requests shows one again.
-	Script ,
+	Script( SignedIn ) ,
 }
 
 /// How far a connection has come.
@@ -43,7 +44,7 @@ struct Connection {
 
 impl Connection {
 	fn is_signed_in( &self ) -> bool {
-		matches!( self.state , State::Open( Whose::Session( _ ) | Whose::Script ) )
+		matches!( self.state , State::Open( Whose::Session( _ ) | Whose::Script( _ ) ) )
 	}
 }
 

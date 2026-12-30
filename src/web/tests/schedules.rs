@@ -15,6 +15,7 @@ use super::api_keys::Shell;
 use super::jobs::{ Page , code };
 use super::sign_in::{ Browser , secret_of };
 use crate::encryption::{ Uuid , hmac_sha256 };
+use crate::keeping::Keeping;
 use crate::people::Instance;
 use crate::people::roles::Role;
 use crate::schedules::after_restore;
@@ -400,7 +401,11 @@ fn many_failures_pause_it() {
 	let told =
 		|| page.screen( "notices.list" , &json!( {} ) ).to_string().matches( "Failing" ).count() > 0;
 	for run in 1..=10 {
-		page.host.schedules.round( next_of( &one ) );
+		// How the last run ended can be saved just then, and it stays due.
+		page.look_until( "it runs" , || {
+			page.host.schedules.round( next_of( &one ) );
+			page.one( "Failing" )[ "job" ] != one[ "job" ]
+		});
 		let job = page.one( "Failing" )[ "job" ].as_str().unwrap().to_owned();
 		page.wait( &job , &[ "failed" ] );
 		if run < 3 {
@@ -413,6 +418,25 @@ fn many_failures_pause_it() {
 	}
 	page.look_until( "the pause" , || page.one( "Failing" )[ "paused" ] == "failed" );
 	assert_eq!( page.jobs().len() , 10 );
+}
+
+/// A run that the host gave up when it started counts as one that failed.
+#[ test ]
+fn one_that_ended_the_host_is_told() {
+	let page = Page::open();
+	let input = json!( { "steps": [ { "until_cancelled": true } ] } );
+	let one = page.save( "Heavy" , &json!( { "cron": "0 0 1 1 *" , "input": input } ) );
+	page.host.schedules.round( next_of( &one ) );
+	let job = page.one( "Heavy" )[ "job" ].as_str().unwrap().to_owned();
+	page.wait( &job , &[ "running" ] );
+	change_saved( &page , |one| one[ "failed" ] = 2.into() );
+	let page = page.restart( |job| {
+		job[ "state" ] = "running".into();
+		job[ "crashes" ] = 2.into();
+	});
+	assert_eq!( page.wait( &job , &[ "failed" ] )[ "code" ] , "host_restarted" );
+	let told = page.screen( "notices.list" , &json!( {} ) ).to_string();
+	assert!( told.contains( "Heavy" ) , "{told}" );
 }
 
 /// Whoever loses the app loses what runs for them.
@@ -573,6 +597,13 @@ fn what_is_called_after_a_job() {
 	page.host.webhooks.round( now + seconds( 100_000 ) );
 	assert!( got.try_recv().is_err() );
 
+	// One that waits for a time that a clock far ahead has led to goes out as well.
+	let home = page.home();
+	let later = Timestamp::now() + seconds( 86400 * 300 );
+	home.database.update( |tx| crate::hooks::leave( tx , "there" , "{}" , later ) ).unwrap();
+	page.host.webhooks.round( Timestamp::now() );
+	assert!( got.recv_timeout( PATIENCE ).is_ok() );
+
 	// A lambda that is called with what came out.
 	let id = start( json!( { "lambda": "lambdas/work" } ) )[ "job" ].as_str().unwrap().to_owned();
 	page.wait( &id , &[ "finished" ] );
@@ -698,4 +729,229 @@ fn one_of_a_key() {
 	for collections in [ json!( { "a": "change" } ) , json!( { "c": "read" } ) ] {
 		assert_ne!( save( collections ) , "" );
 	}
+}
+
+fn change_saved( page: &Page , change: impl Fn( &mut Value ) ) {
+	let home = page.home();
+	home.database
+		.update( |tx| {
+			for ( place , mut one ) in tx.all::<Value>( SCHEDULES )? {
+				change( &mut one );
+				tx.put( SCHEDULES , &place , &one )?;
+			}
+			Ok( () )
+		})
+		.unwrap();
+}
+
+/// The clock is a year ahead for one round, and then right again.
+#[ test ]
+fn a_clock_far_ahead_silences_nothing() {
+	let page = Page::open();
+	page.save( "Each minute" , &json!( { "cron": "* * * * *" } ) );
+	page.save(
+		"Reminder" ,
+		&json!( { "at": ( Timestamp::now() + seconds( 86400 * 100 ) ).to_string() } ) ,
+	);
+	page.host.schedules.round( Timestamp::now() + seconds( 86400 * 365 ) );
+	let next = next_of( &page.one( "Each minute" ) );
+	page.rest();
+	let ran = page.jobs().len();
+	for minute in 1..10 {
+		page.host.schedules.round( Timestamp::now() + seconds( 60 * minute ) );
+		page.rest();
+	}
+	assert!( page.jobs().len() > ran , "it is silent until {next}" );
+}
+
+/// There is no room for a moment while a schedule is due.
+#[ test ]
+fn a_disk_without_room_ends_no_schedule() {
+	let page = Page::open();
+	page.good( "docs.create" , &create( "sum" )[ "input" ] );
+	let made = page.save( "Daily" , &json!( { "cron": "* * * * *" } ) );
+	page.save( "Reminder" , &json!( { "at": ( Timestamp::now() + seconds( 30 ) ).to_string() } ) );
+	let big = page.host.settings.data_dir.join( "big" );
+	std::fs::File::create( &big ).unwrap().write_all( &vec![ 7; 955_000_000 ] ).unwrap();
+	sleep( Duration::from_secs( 3 ) );
+	page.host.schedules.round( next_of( &made ) + seconds( 60 ) );
+	std::fs::remove_file( &big ).unwrap();
+	sleep( Duration::from_secs( 3 ) );
+	page.host.schedules.round( next_of( &made ) + seconds( 300 ) );
+	assert_eq!( page.jobs().len() , 2 );
+}
+
+/// A reminder under the name of one whose run still goes on.
+#[ test ]
+fn one_for_a_single_time_waits_for_the_one_before() {
+	let page = Page::open();
+	let first = Timestamp::now() + seconds( 60 );
+	let slow = json!( { "steps": [ { "sleep": 5 } ] } );
+	page.save( "Reminder" , &json!( { "at": first.to_string() , "input": slow } ) );
+	page.host.schedules.round( first );
+	assert_eq!( page.jobs().len() , 1 );
+	let second = Timestamp::now() + seconds( 90 );
+	page.save( "Reminder" , &json!( { "at": second.to_string() , "input": { "steps": [] } } ) );
+	page.host.schedules.round( second );
+	page.rest();
+	assert_eq!( page.jobs().len() , 1 , "it waits" );
+	page.host.schedules.round( second + seconds( 10 ) );
+	page.rest();
+	assert_eq!( page.jobs().len() , 2 );
+}
+
+/// The trigger was made or ran last while the clock was an hour ahead.
+#[ test ]
+fn an_entry_is_found_after_the_clock_was_set_back() {
+	use base64::Engine as _;
+	use base64::engine::general_purpose::URL_SAFE_NO_PAD as TEXT;
+	let page = Page::open();
+	page.good( "docs.create" , &create( "party" )[ "input" ] );
+	let id = Uuid::random().to_string();
+	let public = TEXT.encode( crate::encryption::BoxKey::random().public().as_bytes() );
+	page.good(
+		"boxes.make" ,
+		&json!( {
+			"collection": "a" , "doc": "party" , "revision": 1 , "id": id , "public": public ,
+			"key": TEXT.encode( [ 1; 32 ] ) , "lock": null ,
+		}) ,
+	);
+	page.save( "Watch" , &json!( { "changes": "a" , "collections": { "a": "read" } } ) );
+	page.rest();
+	let before = page.jobs().len();
+	let entry = || {
+		let input = json!( { "box": id , "id": Uuid::random().to_string() , "sealed": TEXT.encode( vec![ 5; 2000 ] ) } );
+		page.good( "entries.add" , &input );
+	};
+	entry();
+	page.rest();
+	assert_eq!( page.jobs().len() , before + 1 , "as it should be" );
+	change_saved( &page , |one| {
+		one[ "entries" ] = json!( ( Timestamp::now() + seconds( 3600 ) ).to_string() );
+	});
+	entry();
+	page.rest();
+	assert_eq!( page.jobs().len() , before + 2 , "the entry is missed" );
+	// Each has a time of its own, because the trigger can look between two.
+	change_saved( &page , |one| {
+		one[ "entries" ] = json!( ( Timestamp::now() + seconds( 7200 ) ).to_string() );
+	});
+	entry();
+	entry();
+	let all = page.home().database.view( |tx| tx.all::<Value>( crate::store::BOX_ENTRIES ) ).unwrap();
+	let times: std::collections::BTreeSet<_> =
+		all.iter().map( |( _ , one )| one[ "at" ].to_string() ).collect();
+	assert_eq!( times.len() , 4 );
+	// Many at once run a few at a time, and each of them once.
+	page.rest();
+	let before = page.jobs().len();
+	change_saved( &page , |one| {
+		one[ "entries" ] = json!( ( Timestamp::now() + seconds( 7200 ) ).to_string() );
+	});
+	( 0..23 ).for_each( |_| entry() );
+	page.rest();
+	assert_eq!( page.jobs().len() , before + 23 );
+	// Their times are ahead now. One that begins from now on takes none of them again.
+	let by_id = json!( { "id": page.one( "Watch" )[ "id" ] } );
+	page.good( "schedules.pause" , &by_id );
+	page.good( "docs.create" , &create( "other" )[ "input" ] );
+	page.host.schedules.round( Timestamp::now() );
+	page.good( "schedules.resume" , &by_id );
+	page.save( "Another" , &json!( { "changes": "a" , "collections": { "a": "read" } } ) );
+	page.rest();
+	assert_eq!( page.jobs().len() , before + 23 );
+	entry();
+	page.rest();
+	assert_eq!( page.jobs().len() , before + 25 , "a new one is for both" );
+}
+
+/// The collection of one of them is gone for good.
+#[ test ]
+fn a_trigger_without_a_collection_is_in_nobodys_way() {
+	let page = Page::open();
+	page.save( "Doomed" , &json!( { "changes": "a" , "collections": { "a": "read" } } ) );
+	page.rest();
+	let home = page.home();
+	let old = home.collections.find( "a" ).unwrap();
+	let docs = &page.host.engine.host().docs;
+	docs.remove_collection( &home , &old , Timestamp::now() ).unwrap();
+	docs.purge_collection( &home , old.id , Timestamp::now() , None ).unwrap();
+	let text = "name: a\nnew_docs: {encryption: host-readable}\n";
+	home.collections.add( text , &home.database ).unwrap();
+	page.save( "Living" , &json!( { "changes": "a" , "collections": { "a": "read" } } ) );
+	page.good( "docs.create" , &create( "two" )[ "input" ] );
+	page.look_until( "the other one runs" , || page.jobs().len() == 1 );
+	page.look_until( "the first is paused" , || page.one( "Doomed" )[ "paused" ] == "closed" );
+	assert_eq!( page.one( "Living" )[ "paused" ] , Value::Null );
+}
+
+/// The entry of a drop box goes at once, as somebody made a doc of it.
+#[ test ]
+fn a_doc_made_of_an_entry_is_noticed() {
+	use base64::Engine as _;
+	use base64::engine::general_purpose::URL_SAFE_NO_PAD as TEXT;
+	let page = Page::open();
+	page.good( "docs.create" , &create( "party" )[ "input" ] );
+	let id = Uuid::random().to_string();
+	let public = TEXT.encode( crate::encryption::BoxKey::random().public().as_bytes() );
+	page.good(
+		"boxes.make" ,
+		&json!( {
+			"collection": "a" , "doc": "party" , "revision": 1 , "id": id , "public": public ,
+			"key": TEXT.encode( [ 1; 32 ] ) , "lock": null ,
+		}) ,
+	);
+	page.save( "Watch" , &json!( { "changes": "a" , "collections": { "a": "read" } } ) );
+	let entry = Uuid::random().to_string();
+	let input = json!( { "box": id , "id": entry , "sealed": TEXT.encode( vec![ 5; 2000 ] ) } );
+	page.good( "entries.add" , &input );
+	page.rest();
+	let before = page.jobs().len();
+	page.good( "docs.create" , &create( "guest" )[ "input" ] );
+	page.good( "entries.delete" , &json!( { "box": id , "ids": [ entry ] } ) );
+	page.rest();
+	assert_eq!( page.jobs().len() , before + 1 );
+}
+
+/// The trash is cleared one after the other, so the owner can bring back one that is on the list.
+#[ test ]
+fn what_came_back_meanwhile_is_not_deleted() {
+	let page = Page::open();
+	let ( home , host ) = ( page.home() , &page.host );
+	let text = "name: small\nnew_docs: {encryption: host-readable}\n";
+	let small = home.collections.add( text , &home.database ).unwrap();
+	let other = host.people.instance( super::add_instance( &host.people ) ).unwrap();
+	let app = host.apps.shown().unwrap()[ 0 ].id;
+	let keeping = Keeping::new( Arc::clone( &host.engine ) , Duration::from_hours( 24 * 30 ) ).unwrap();
+	let docs = &host.engine.host().docs;
+	let remove = || {
+		let newest = home.collections.by_id( small.id ).unwrap();
+		docs.remove_collection( &home , &newest , Timestamp::now() ).unwrap();
+		host.people.put_away( &other , Timestamp::now() ).unwrap();
+		host.apps.remove( app , Timestamp::now() ).unwrap();
+		[ small.id , other.id , app ]
+	};
+	let is_there = || {
+		let folder = host.settings.data_dir.join( "apps" ).join( app.to_string() );
+		[
+			home.collections.by_id( small.id ).is_some() ,
+			host.people.instance( other.id ).is_some_and( |one| one.removed().is_none() ) ,
+			host.apps.shown().unwrap().iter().any( |one| one.id == app ) && folder.exists() ,
+		]
+	};
+	let listed = remove().map( |id| keeping.find( id ).unwrap() );
+	assert_eq!( is_there() , [ false; 3 ] );
+	for one in &listed {
+		keeping.restore( one.id ).unwrap().unwrap();
+	}
+	assert_eq!( listed.each_ref().map( |one| keeping.purge_one( one ).unwrap() ) , [ false; 3 ] );
+	assert_eq!( is_there() , [ true; 3 ] );
+	// Nor if it was removed once more.
+	remove();
+	assert_eq!( listed.each_ref().map( |one| keeping.purge_one( one ).unwrap() ) , [ false; 3 ] );
+	for one in &listed {
+		keeping.purge( one.id ).unwrap();
+	}
+	assert_eq!( is_there() , [ false; 3 ] );
+	assert!( listed.iter().all( |one| keeping.find( one.id ).is_err() ) );
 }

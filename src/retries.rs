@@ -147,7 +147,7 @@ impl Retries {
 		// call without keys, whose result the host saves readable.
 		let sent = input.text_without( if is_call { &[ "docs" , "about" ] } else { &[] } );
 		let hashes = &instance.keys.requests;
-		let ids = [ reach.account.as_bytes() , reach.piece.as_bytes() ].concat();
+		let ids = place_of( reach );
 		let place = hash_request( hashes , "key" , &[ &ids , key.as_bytes() ] );
 		let kind: &[ u8 ] = if is_keyed { b"\0keyed\0" } else { b"\0" };
 		let hash = hash_request( hashes , "request" , &[ verb.as_bytes() , kind , sent.as_bytes() ] );
@@ -200,6 +200,19 @@ impl Retries {
 		// A panic cannot leave the lists half changed.
 		self.state.lock().unwrap_or_else( PoisonError::into_inner )
 	}
+}
+
+/// Whose key it is. What a lambda reaches depends on who called it, so what it got for one that
+/// reaches more must not go to another.
+fn place_of( reach: &Reach ) -> Vec<u8> {
+	let mut ids = [ reach.account.as_bytes() , reach.piece.as_bytes() ].concat();
+	if reach.key.is_some() || reach.alone.is_some() || reach.run.is_some() {
+		let alone = reach.alone.as_ref().map( |alone| ( alone.id , alone.right , alone.by ) );
+		let who = ( reach.app , reach.key , alone );
+		let what = ( &reach.collections , &reach.lambdas , &reach.accounts , &reach.secrets );
+		ids.extend( format!( "{who:?}{what:?}" ).into_bytes() );
+	}
+	ids
 }
 
 impl State {
@@ -270,6 +283,12 @@ impl Saved {
 }
 
 impl Retry {
+	/// Whether anything in its result can come from end-to-end docs.
+	#[ must_use ]
+	pub fn is_keyed( &self ) -> bool {
+		self.is_keyed
+	}
+
 	/// Saves the result together with the change that it is of.
 	///
 	/// # Errors

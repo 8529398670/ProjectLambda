@@ -48,6 +48,7 @@
       "offline": { "mode": "edit", "max_size": 500000000, "keep_for": 604800 },
       "repo": "test",
       "lambdas": "*",
+      "person": "*",
       "me": {
         "id": "*",
         "name": "Sam",

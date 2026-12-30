@@ -149,6 +149,7 @@ impl Schedules {
 			account ,
 			app ,
 			maker: Maker::Person ,
+			key: None ,
 			page: Uuid( [ 0; 16 ] ) ,
 			repo: lambda.lambda.repo.clone() ,
 			lambda ,
@@ -174,6 +175,7 @@ impl Schedules {
 			( "account".to_owned() , one.account.into() ) ,
 			( "instance".to_owned() , instance.to_json() ) ,
 			( "app".to_owned() , self.parts.apps.name_of( one.app ).into() ) ,
+			( "app_id".to_owned() , one.app.into() ) ,
 			( "is_own".to_owned() , is_own.into() ) ,
 			( "by_person".to_owned() , ( one.maker == Maker::Person ).into() ) ,
 		]);

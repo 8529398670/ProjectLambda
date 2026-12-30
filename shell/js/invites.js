@@ -56,6 +56,7 @@ const Invites = {
 		const holder = Build.make( "div" );
 		holder.append( InstanceList.form( "" , Text.get( "account.device_button" ) , async () => {
 			const isGroup = kind.value === "group";
+			await Called.sure( null , [ Called.placeOf( place.id ) , ...groups.chosen() ] );
 			const more = { days: Number( days.value ) , groups: groups.chosen() , ...isGroup ? { places: Number( places.value ) } : name.value.trim() && { name: name.value } };
 			holder.replaceChildren( this.result( await Letting.invite( own.id , role.value , more ) , isGroup ? "invites.link_group" : "invites.link_one" ) );
 		} , Build.field( Text.get( "invites.kind" ) , kind ) , forOne , forMany , roles , groups.field( "invites.groups" ) , Build.field( Text.get( "invites.lasts" ) , days ) ) );
@@ -65,12 +66,14 @@ const Invites = {
 	// one shows an invite whose link is out there. The link itself is not known any more.
 	one( invite , place , own ) {
 		const days = this.days();
+		// One that was deleted since then is left out.
+		const there = place.groups.filter( ( { id } ) => invite.groups?.includes( id ) );
 		const holder = Build.make( "div" );
 		const again = own && Build.button( Text.get( "invites.again" ) , async () => {
-			const { role , places , count , name , groups } = invite;
-			// One that was deleted since then is left out.
-			const there = groups.filter( ( id ) => place.groups.some( ( one ) => one.id === id ) );
-			const more = { days: Number( days.value ) , instead: invite.id , groups: there , ...places ? { places: places - count } : name && { name } };
+			const { role , places , count , name } = invite;
+			const groups = there.map( ( { id } ) => id );
+			await Called.sure( null , [ Called.placeOf( place.id ) , ...groups ] );
+			const more = { days: Number( days.value ) , instead: invite.id , groups , ...places ? { places: places - count } : name && { name } };
 			holder.replaceChildren( this.result( await Letting.invite( own.id , role , more ) , places ? "invites.link_group" : "invites.link_one" ) );
 		});
 		const cancel = Devices.button( "invites.cancel" , async () => {
@@ -81,7 +84,7 @@ const Invites = {
 			await Transport.send( "invites.extend" , { id: invite.id , days: Number( days.value ) } );
 			Manage.leave( Text.get( "editor.saved" ) );
 		} , ...this.details( invite ).filter( Boolean ).map( ( text ) => Build.line( text , "" ) ) , Build.make( "div" , "mt-3" , Build.field( Text.get( "invites.from_now" ) , days ) ) ) );
-		return [ this.nameOf( invite ) , holder , Build.card( Text.get( "invites.link" ) , Build.line( Text.get( invite.state === "full" ? "invites.full_help" : "invites.again_help" ) , "" ) , Build.buttons( invite.state !== "full" && again , cancel ) ) ];
+		return [ this.nameOf( invite ) , holder , Build.card( Text.get( "invites.link" ) , Build.line( Text.get( invite.state === "full" ? "invites.full_help" : "invites.again_help" ) , "" ) , again && there.length > 0 && Build.line( Text.get( "invites.again_groups" , { names: Sharing.join( there.map( ( { id , name } ) => Called.say( id , name ) ) ) } ) , "mt-3" ) , Build.buttons( invite.state !== "full" && again , cancel ) ) ];
 	},
 
 	// result shows a link once, with every way to pass it on.

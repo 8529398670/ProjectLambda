@@ -15,8 +15,15 @@ const Sharing = {
 	OTHERS: { "groups.create": "makeGroup" , "groups.list": "groups" , "groups.members": "groupMembers" , "groups.change": "changeGroup" , "groups.leave": "leaveGroup" , "groups.rename": "renameGroup" , "groups.delete": "deleteGroup" , "people.find": "find" , "page.share": "openPanel" , "page.groups": "openGroups" },
 
 	timer: 0,
+	// Which tab this is, for what only one part of it does at a time.
+	tab: Transport.newId(),
 	// Whom the person did not want to check, for what browsers do by themselves.
 	declined: new Set(),
+	// Lists that are getting a new secret right now, and those where the person goes on without one.
+	freshening: new Map(),
+	goesOn: new Set(),
+	// What the person said about changes that older keys allow.
+	older: new Map(),
 
 	// open gives the lists of the account with which a page is open, and how the host is asked.
 	async open( page ) {
@@ -94,18 +101,32 @@ const Sharing = {
 	},
 
 	// names gives what people and groups are called, by their UUIDs.
-	async names( { ask } , ids ) {
+	async names( { ask , me } , ids ) {
 		const found = new Map();
 		for ( let at = 0; at < ids.length; at += SharedLists.MOST ) {
 			const { items } = await ask( "people.find" , { ids: ids.slice( at , at + SharedLists.MOST ) } );
 			for ( const item of items ) found.set( item.id , item );
 		}
+		await Called.hear( await Firsts.of( "places" , me ) , [ ...found.values() ] );
 		return found;
 	},
 
 	nameOf( found , id ) {
 		const one = found.get( id );
 		return one?.is_everyone ? Text.get( "sharing.everyone" ) : one?.name ?? Text.get( "sharing.somebody" );
+	},
+
+	// sayOf gives that for a question.
+	sayOf( found , id ) {
+		return Called.say( id , this.nameOf( found , id ) );
+	},
+
+	// sureOf asks if the name of one of these members or groups does not fit, whatever happens with them.
+	// Nothing goes to anybody else in a group that only this person is in, so another one can have its name.
+	// The question comes when somebody gets into it.
+	sureOf( page , { me , lists } , members , groups = [] ) {
+		const isAlone = ( id ) => Called.hasTwin( id ) && lists?.newest( id )?.members.every( ( { account } ) => account === me );
+		return Called.sure( page , [ ...groups , ...members.map( ( { account , group } ) => account ?? group ).filter( ( id ) => id !== me && !isAlone( id ) ) ] );
 	},
 
 	join( names ) {
@@ -117,6 +138,7 @@ const Sharing = {
 	async check( page , { ask , me , lists } , members ) {
 		const groups = members.filter( ( { group } ) => group ).map( ( { group } ) => group );
 		for ( const id of groups ) if ( !lists.newest( id ) || lists.isHosts( id ) ) throw lists.bad( id );
+		await this.sureOf( page , { me , lists } , members );
 		return this.checkAccounts( page , { ask , me } , [ ...this.accountsOf( lists , members ) , ...groups.map( ( id ) => lists.secretBy( id ) ) ] );
 	},
 
@@ -124,11 +146,103 @@ const Sharing = {
 		const known = await Trust.of( me , ask , [ ...new Set( accounts ) ] );
 		const isNew = [ ...known ].filter( ( [ , { state } ] ) => state === "new" );
 		if ( isNew.length === 0 ) return;
-		const names = await this.names( { ask } , isNew.map( ( [ id ] ) => id ) );
-		const text = Text.get( "sharing.unchecked" , { names: this.join( isNew.map( ( [ id ] ) => this.nameOf( names , id ) ) ) } );
+		const names = await this.names( { ask , me } , isNew.map( ( [ id ] ) => id ) );
+		const text = Text.get( "sharing.unchecked" , { names: this.join( isNew.map( ( [ id ] ) => this.sayOf( names , id ) ) ) } );
 		const isYes = await Ask.show( Text.get( "sharing.unchecked_heading" ) , text , Text.get( "sharing.go_on" ) , Text.get( "ask.no" ) , { by: page } );
-		if ( !isYes ) throw this.saidNo();
+		if ( !isYes ) throw this.saidNo( isYes === false );
 		for ( const [ , one ] of isNew ) Trust.accept( one );
+	},
+
+	// proven asks the person about a list whose last change may be from a device that somebody has removed
+	// since. Nothing goes under it before that. If this account manages the list, a yes also gives it a new
+	// secret, because the one that it has may be from there too.
+	async proven( { lists , ask , me } , id ) {
+		if ( lists.isProven( id ) || !lists.newest( id ) ) return;
+		if ( this.declined.has( id ) ) lists.needProven( id );
+		const isYes = await this.believe( { lists , ask , me } , id );
+		if ( !isYes ) lists.needProven( id );
+		if ( !lists.rights( id )?.manages || lists.isHosts( id ) ) return;
+		await lists.save( ask , { id } , ( now ) => now , { isShut: true } );
+		await Links.follow( { lists , ask , me } , id );
+	},
+
+	// fresh gives a list a new secret before something is saved under it, if it needs one and this account
+	// manages it. If that does not work, whoever is off the list or had a device that was removed could go
+	// on reading, so the person has to know.
+	fresh( context , id ) {
+		const { lists , ask } = context;
+		const running = this.freshening.get( id );
+		if ( running ) return running;
+		const work = async () => {
+			if ( lists.isHosts( id ) || !lists.rights( id )?.manages || await lists.wasFresh( id , ask ) ) return;
+			const place = `${id} ${lists.number( id )} ${lists.keys.newest}`;
+			if ( this.goesOn.has( place ) ) return;
+			try {
+				const gone = await Firsts.removed( lists.newest( id ).members.map( ( { account } ) => account ).filter( Boolean ) );
+				await lists.save( ask , { id } , ( now ) => now.filter( ( { account } ) => !gone.includes( account ) ) );
+				await Links.follow( context , id );
+			} catch ( error ) {
+				// Nothing else can be saved now either.
+				if ( error instanceof HostError && Away.isLost( error ) ) throw error;
+				console.error( error );
+				const isYes = await Ask.show( Text.get( "sharing.not_fresh_heading" ) , Text.get( "sharing.not_fresh" ) , Text.get( "sharing.not_fresh_yes" ) , Text.get( "ask.no" ) );
+				if ( !isYes ) throw this.saidNo();
+				this.goesOn.add( place );
+			}
+		};
+		const done = work().finally( () => this.freshening.delete( id ) );
+		this.freshening.set( id , done );
+		return done;
+	},
+
+	// A question that went away without an answer comes again, but only on another page.
+	unanswered: [],
+
+	skipped( page , forget ) {
+		this.unanswered.push( { page , forget } );
+	},
+
+	askAgain() {
+		const [ here , left ] = [ [] , [] ];
+		for ( const one of this.unanswered ) ( one.page === Page.current ? here : left ).push( one );
+		this.unanswered = here;
+		for ( const { forget } of left ) forget();
+	},
+
+	// believe asks once in a tab for each version of a list.
+	believe( { lists , ask , me } , id ) {
+		return navigator.locks.request( `lambda-believe ${id} ${this.tab}` , async () => {
+			for ( ; ; ) {
+				if ( lists.isProven( id ) ) return true;
+				this.askAgain();
+				if ( this.declined.has( id ) ) return false;
+				const { list , by , hash } = lists.lists.get( id ).versions.at( -1 );
+				const names = await this.names( { ask , me } , [ ...new Set( [ id , by , ...list.members.map( ( { account , group } ) => account ?? group ) ] ) ] );
+				const others = list.members.map( ( { account , group } ) => account ?? group ).filter( ( one ) => one !== me ).map( ( one ) => this.sayOf( names , one ) );
+				const lines = [ Text.get( by === me ? "sharing.unproven_own" : "sharing.unproven" , { name: this.sayOf( names , by ) } ) , others.length > 0 ? Text.get( "sharing.unproven_with" , { names: this.join( others ) } ) : Text.get( "sharing.unproven_alone" ) , Text.get( "sharing.unproven_ask" ) ];
+				const page = Page.current;
+				const isYes = await Ask.show( Text.get( "sharing.unproven_heading" ) , lines.join( " " ) , Text.get( "sharing.unproven_yes" ) , Text.get( "ask.no" ) );
+				// The yes is for what the question said. If something changed meanwhile, it asks again.
+				if ( isYes && !await lists.accept( id , hash ) ) continue;
+				if ( !isYes ) this.declined.add( id );
+				if ( isYes === null ) this.skipped( page , () => this.declined.delete( id ) );
+				return isYes === true;
+			}
+		});
+	},
+
+	// olderIsRight asks once in a tab about what API keys or lambdas of somebody changed by what an older key
+	// of theirs allows.
+	olderIsRight( { ask , me } , place , by , isBack = false ) {
+		this.askAgain();
+		if ( !this.older.has( place ) ) this.older.set( place , ( async () => {
+			const names = await this.names( { ask , me } , [ by ] );
+			const page = Page.current;
+			const isYes = await Ask.show( Text.get( "sharing.older_heading" ) , Text.get( isBack ? "sharing.older_back" : by === me ? "sharing.older_own" : "sharing.older" , { name: this.sayOf( names , by ) } ) , Text.get( "sharing.unproven_yes" ) , Text.get( "ask.no" ) );
+			if ( isYes === null ) this.skipped( page , () => this.older.delete( place ) );
+			return isYes === true;
+		})().catch( ( error ) => { this.older.delete( place ); throw error; } ) );
+		return this.older.get( place );
 	},
 
 	// askShut asks before the host cannot open docs any more that it can open until now.
@@ -139,10 +253,18 @@ const Sharing = {
 
 	// save saves a list, and asks when its secret would go to somebody whom nobody has checked.
 	// With `isQuiet`, which is for what the person did not start, a no holds until the page is
-	// loaded again.
-	async save( page , context , what , change , { isQuiet = false , ...more } = {} ) {
+	// loaded again. With `isSilent` it asks nothing.
+	async save( page , context , what , change , { isQuiet = false , isSilent = false , ...more } = {} ) {
 		const isShut = await Picks.shuts( page , context , what.id , change );
 		if ( isShut && !isQuiet ) await this.askShut( page );
+		if ( !isQuiet && !isSilent ) {
+			const list = context.lists.newest( what.id );
+			const [ had , after ] = [ list?.members ?? [] , change( list?.members ?? [] ) ];
+			const isSame = ( some , member ) => some.some( ( one ) => ListText.whoOf( one ) === ListText.whoOf( member ) && ListText.isSameMember( one , member ) );
+			const changed = [ ...after.filter( ( member ) => !isSame( had , member ) ) , ...had.filter( ( member ) => !isSame( after , member ) ) ];
+			// The group itself was picked by its name too.
+			await this.sureOf( page , context , changed , list?.kind === "group" ? [ what.id ] : [] );
+		}
 		for ( ; ; ) {
 			const before = context.lists.newest( what.id )?.secret.number;
 			try {
@@ -151,13 +273,19 @@ const Sharing = {
 				if ( before && saved?.secret.number > before ) await Links.follow( context , what.id );
 				return saved;
 			} catch ( error ) {
-				if ( error.code !== "unchecked" ) throw error;
+				if ( error.code === "unproven_list" && !isQuiet ) {
+					// The one that is saved gets a new secret now if it needs one. A group on it does not.
+					if ( error.details.list !== what.id ) await this.proven( context , error.details.list );
+					else if ( !await this.believe( context , what.id ) ) throw error;
+					continue;
+				}
+				if ( error.code !== "unchecked" || isSilent ) throw error;
 				const { accounts } = error.details;
 				if ( isQuiet && accounts.some( ( id ) => this.declined.has( id ) ) ) throw error;
 				try {
 					await this.checkAccounts( page , context , accounts );
 				} catch ( no ) {
-					if ( isQuiet && no.isAnswer ) for ( const id of accounts ) this.declined.add( id );
+					if ( isQuiet && no.isNo ) for ( const id of accounts ) this.declined.add( id );
 					throw no;
 				}
 			}
@@ -177,7 +305,7 @@ const Sharing = {
 		const asked = await this.notGiven( page , me , added , place );
 		if ( asked.length === 0 ) return;
 		const names = await this.names( context , asked.map( ( { account , group } ) => account ?? group ) );
-		const said = ( some ) => this.join( some.map( ( { account , group } ) => this.nameOf( names , account ?? group ) ) );
+		const said = ( some ) => this.join( some.map( ( { account , group } ) => this.sayOf( names , account ?? group ) ) );
 		const managers = asked.filter( ( { manages } ) => manages );
 		const lines = [ Text.get( "sharing.ask" , { app: page.app.name , names: said( asked ) } ) , managers.length > 0 && Text.get( "sharing.ask_manages" , { names: said( managers ) } ) ];
 		await this.ask( page , "sharing.ask_heading" , lines.filter( Boolean ).join( " " ) , "sharing.share" );
@@ -190,8 +318,8 @@ const Sharing = {
 	},
 
 	// saidNo is for a question that is not asked again when something is tried once more.
-	saidNo() {
-		return Object.assign( this.refuse( "not_allowed" , "The person did not want that." ) , { isAnswer: true } );
+	saidNo( isNo = true ) {
+		return Object.assign( this.refuse( "not_allowed" , "The person did not want that." ) , { isAnswer: true , isNo } );
 	},
 
 	// notGiven gives those for which this person has not said yes to an app yet.
@@ -211,7 +339,7 @@ const Sharing = {
 		const place = ( group ) => `${group} changes`;
 		if ( ( await this.notGiven( page , context.me , [ id ] , place ) ).length === 0 ) return;
 		const names = await this.names( context , [ id ] );
-		await this.ask( page , "sharing.ask_group_heading" , Text.get( "sharing.ask_group" , { app: page.app.name , group: this.nameOf( names , id ) } ) , "sharing.ask_group_yes" );
+		await this.ask( page , "sharing.ask_group_heading" , Text.get( "sharing.ask_group" , { app: page.app.name , group: this.sayOf( names , id ) } ) , "sharing.ask_group_yes" );
 		this.giveTo( page , context.me , place( id ) );
 	},
 
@@ -284,9 +412,14 @@ const Sharing = {
 		return { ...act , action_id: Transport.newId() , ...act.action_id && { part_of: act.part_of ?? act.action_id } };
 	},
 
-	// note remembers that something was shared, which can be taken back.
-	note( page , { part_of , action_id } = {} ) {
-		if ( page.done && action_id ) Undo.note( page , part_of ?? action_id );
+	// note remembers that something was shared, which can be taken back. Of a doc that only went under
+	// another list, `isSure` is false. `share` says of which doc or group it was, who got something, and who had what `before`.
+	note( page , { part_of , action_id } = {} , isSure = true , share = null ) {
+		if ( page.done && action_id ) Undo.note( page , part_of ?? action_id , [ action_id ] , isSure , share && { of: share.of , ...share.in && { in: share.in } , who: share.with.map( ( { account , group } ) => {
+			const who = account ? { account } : { group };
+			const { can , manages , until } = ListText.member( { members: share.before } , ListText.whoOf( who ) ) ?? {};
+			return { ...who , ...can && { had: { can , manages , until } } };
+		})});
 	},
 
 	// change does it. `isGiving` is for a doc that gets another owner, which nobody takes back.
@@ -300,12 +433,14 @@ const Sharing = {
 		// Whoever makes the list manages it.
 		const after = this.apply( this.apply( before , [ this.manager( me ) ] ) , changes );
 		if ( !isAsked ) await this.allow( page , context , before , after );
+		// The doc can go under a new list, which does not say who was taken off.
+		await this.sureOf( page , context , changes );
 		if ( item.sealed ) await this.check( page , context , added );
 		if ( item.sealed && !item.list && await Picks.closes( page , context , before , after ) ) await this.askShut( page );
 		const share = !isGiving && { share: { collection: collection.name , doc: item.uuid } , act: this.stepOf( act ) };
 		const list = await this.saveOwn( page , context , collection , item , ( now ) => this.apply( now , changes ) , after , share || {} );
 		if ( item.list?.id !== list ) await this.move( page , collection , item , list , act );
-		if ( share ) this.note( page , act );
+		if ( share ) this.note( page , act , true , { of: item.uuid , in: collection.name , with: changes , before } );
 		return { members: await this.show( context , lists.newest( list ).members , Boolean( item.sealed ) ) };
 	},
 
@@ -364,8 +499,42 @@ const Sharing = {
 		const members = await this.membersOf( context , item );
 		if ( isSame( members , change ) ) return null;
 		const list = await this.saveOwn( page , context , collection , item , change , this.apply( change( members ) , [ this.manager( context.me ) ] ) );
-		if ( list !== item.list.id ) await this.move( page , collection , item , list , act );
+		if ( list !== item.list.id ) await this.move( page , collection , item , list , act , true );
 		return { collection: collection.name , id: item.id , uuid , deleted: false };
+	},
+
+	// stillHave gives the names of whoever still has more of docs or groups than before `shares`, and
+	// whether something could not be looked at. The host can say that it took something back and leave it.
+	async stillHave( page , shares ) {
+		const context = await this.open( page );
+		const { lists , ask , me } = context;
+		const found = [];
+		let isUnsure = false;
+		for ( const { of , in: name , who } of shares ) {
+			let item = null;
+			if ( name ) {
+				// The tab can have loaded again since, and know none of the docs.
+				const collection = Docs.collection( page , { collection: name } , true );
+				await Docs.sync( page , collection );
+				( { item } = Docs.copy( page , collection ).docs.get( of ) ?? {} );
+				if ( !item ) isUnsure ||= !await Docs.isPlain( page , collection );
+				// Nobody signs who has a doc that the host can read. Nobody signs when one ends either, so
+				// that alone says nothing.
+				if ( !item || item.deleted || !item.sealed ) continue;
+			}
+			const id = name ? item.list?.id : of;
+			if ( !id ) continue;
+			await lists.load( ask , [ { id } ] , true );
+			const list = lists.newest( id );
+			if ( !list || lists.isHosts( id ) ) continue;
+			const more = who.filter( ( { had , ...one } ) => {
+				const now = ListText.member( list , ListText.whoOf( one ) );
+				if ( !now || now.account === me || ListText.isOver( now , Date.now() ) ) return false;
+				return !had || !ListText.isSameMember( now , this.least( now , { ...had , until: had.until ?? undefined } ) );
+			});
+			found.push( ...( await this.show( context , more.map( ( one ) => ListText.member( list , ListText.whoOf( one ) ) ) , true ) ).map( ( { name } ) => name ) );
+		}
+		return { names: [ ...new Set( found ) ] , isUnsure };
 	},
 
 	least( { can , manages = false , until , ...who } , before ) {
@@ -374,12 +543,12 @@ const Sharing = {
 		return { ...who , can: right , ...manages && before.manages && { manages: true } , ...ends.length > 0 && { until: ends[ 0 ] } };
 	},
 
-	// move puts a doc under a list, or under a group.
-	async move( page , collection , item , list , act = {} ) {
+	// move puts a doc under a list, or under a group. With `isBack` it is a part of taking that back.
+	async move( page , collection , item , list , act = {} , isBack = false ) {
 		const step = this.stepOf( act );
-		if ( !item.sealed ) return Docs.ask( page , "docs.move" , { collection: collection.name , id: item.id , list } , step );
-		const change = this.moving( collection , item , list );
-		const [ done ] = await Docs.inTurn( [ change ] , () => Docs.write( page , [ change ] , step ) );
+		const change = item.sealed && this.moving( collection , item , list );
+		const done = change ? ( await Docs.inTurn( [ change ] , () => Docs.write( page , [ change ] , step ) ) )[ 0 ] : await Docs.ask( page , "docs.move" , { collection: collection.name , id: item.id , list } , step );
+		if ( !isBack ) this.note( page , step , false );
 		return done;
 	},
 
@@ -402,7 +571,9 @@ const Sharing = {
 		if ( sealed.length > 0 ) await this.check( page , context , [ { group } ] );
 		for ( let at = 0; at < sealed.length; at += this.AT_ONCE ) {
 			const changes = sealed.slice( at , at + this.AT_ONCE ).map( ( item ) => this.moving( collection , item , group ) );
-			await Docs.inTurn( changes , () => Docs.write( page , changes , this.stepOf( act ) ) );
+			const step = this.stepOf( act );
+			await Docs.inTurn( changes , () => Docs.write( page , changes , step ) );
+			this.note( page , step , false );
 		}
 		for ( const item of items.filter( ( item ) => !item.sealed ) ) await this.move( page , collection , item , group , act );
 		return { moved: items.length };
@@ -452,11 +623,12 @@ const Sharing = {
 		if ( typeof keep !== "boolean" ) throw Fields.wrong( "keep" , "keep must be true or false." );
 		if ( !isAsked ) {
 			const names = await this.names( context , [ account ] );
-			await this.ask( page , "sharing.ask_give_heading" , Text.get( keep ? "sharing.ask_give" : "sharing.ask_give_all" , { app: page.app.name , name: this.nameOf( names , account ) } ) , "sharing.give" );
+			await this.ask( page , "sharing.ask_give_heading" , Text.get( keep ? "sharing.ask_give" : "sharing.ask_give_all" , { app: page.app.name , name: this.sayOf( names , account ) } ) , "sharing.give" );
 		}
 		await this.change( page , context , collection , id , [ this.manager( account ) ] , act , true , true );
 		await context.ask( "docs.give" , { collection: collection.name , id , account } , act );
 		if ( !keep && account !== context.me ) await this.leave( page , collection , id );
+		if ( account !== context.me ) Undo.noteGiven( page , act );
 		return {};
 	},
 
@@ -490,7 +662,20 @@ const Sharing = {
 		if ( !id || !lists.newest( id ) ) throw needsGroup( isEveryone ? "An admin has to open the app once before others can use it." : "You are in no group with that name." );
 		if ( !isEveryone && ( lists.rights( id )?.can ?? "read" ) === "read" ) throw this.refuse( "read_only" , "You can only read in this group." );
 		await this.check( page , context , [ { group: id } ] );
+		if ( group === null ) await this.mayBeSeen( page , context , collection , id );
 		return can === null ? id : this.listOf( page , context , collection , id , can );
+	},
+
+	// mayBeSeen asks if the host says something else than before about who sees the new docs of a
+	// collection. Nobody signs that.
+	async mayBeSeen( page , context , collection , id ) {
+		if ( await Firsts.isSeenBySame( page.instance.id , collection ) ) return;
+		const names = await this.names( context , [ id ] );
+		const can = collection.others_can ?? ( collection.seen_by === "everyone" ? "read" : "change" );
+		const text = Text.get( `sharing.seen_${can}` , { collection: collection.name , group: collection.seen_by === "everyone" ? Text.get( "sharing.everyone" ) : this.sayOf( names , id ) } );
+		const isYes = await Ask.show( Text.get( "sharing.seen_heading" ) , text , Text.get( "sharing.seen_yes" ) , Text.get( "ask.no" ) , { by: page } );
+		if ( !isYes ) throw this.saidNo( isYes === false );
+		await Firsts.keepSeenBy( page.instance.id , [ collection ] , true );
 	},
 
 	// listOf gives the list with which this account gives a group a right to its own docs. It is
@@ -508,9 +693,10 @@ const Sharing = {
 		return list;
 	},
 
-	async groupNamed( { ask } , name , isSetting = false ) {
+	async groupNamed( { ask , me } , name , isSetting = false ) {
 		if ( ListText.isId( name ) ) return name;
 		const { items } = await ask( "groups.list" , {} );
+		await Called.hear( await Firsts.of( "places" , me ) , items );
 		// Anybody can give a group any name, so only some count, and two with the same one do not.
 		const named = items.filter( ( one ) => one.name === name && ( one.is_admins || !isSetting && one.is_own_name ) );
 		return named.length === 1 ? named[ 0 ].id : null;
@@ -520,11 +706,13 @@ const Sharing = {
 
 	async find( page , input ) {
 		const { items } = await Docs.ask( page , "people.find" , input );
+		await Called.hear( page.instance.id , items );
 		return { items: items.map( ( one ) => one.is_everyone ? { ...one , name: Text.get( "sharing.everyone" ) } : one ) };
 	},
 
 	async groups( page , input = {} ) {
 		const { items } = await Docs.ask( page , "groups.list" , input );
+		await Called.hear( page.instance.id , items );
 		return { items: items.map( ( one ) => one.is_everyone ? { ...one , name: Text.get( "sharing.everyone" ) } : one ) };
 	},
 
@@ -543,8 +731,9 @@ const Sharing = {
 		if ( !isAsked ) await this.allow( page , context , own , members );
 		await this.check( page , context , members );
 		const id = Transport.newId();
+		await Called.learn( page.instance.id , id , name );
 		await this.save( page , context , { id , kind: "group" , name } , () => members , { share: {} , act: this.stepOf( act ) } );
-		if ( members.length > 1 ) this.note( page , act );
+		if ( members.length > 1 ) this.note( page , act , true , { of: id , with: members , before: [] } );
 		// An app may go on with a group that it made.
 		if ( !isAsked ) for ( const place of [ id , `${id} changes` ] ) this.giveTo( page , context.me , place );
 		return { id , name };
@@ -595,7 +784,7 @@ const Sharing = {
 		if ( !isAsked ) await this.allow( page , context , members , after );
 		await this.check( page , context , changes.filter( ( { can } ) => can !== null ) );
 		await this.save( page , context , { id } , ( now ) => this.apply( now , changes ) , { share: {} , act: this.stepOf( act ) } );
-		this.note( page , act );
+		this.note( page , act , true , { of: id , with: changes , before: members } );
 		return this.groupMembers( page , { id } );
 	},
 
@@ -610,16 +799,22 @@ const Sharing = {
 
 	async renameGroup( page , input , isAsked = false ) {
 		const [ id , name ] = [ this.idOf( input ) , Docs.text( input , "name" ) ];
-		if ( !isAsked ) await this.mayChange( page , await this.open( page ) , id );
+		const context = await this.open( page );
+		if ( !isAsked ) await this.mayChange( page , context , id );
+		await this.sureOf( page , context , [] , [ id ] );
 		await Docs.ask( page , "groups.rename" , { id , name } );
+		await Called.learn( page.instance.id , id , name.trim() );
 		return {};
 	},
 
 	async deleteGroup( page , input , isAsked = false ) {
 		const id = this.idOf( input );
-		if ( !isAsked ) await this.mayChange( page , await this.open( page ) , id );
+		const context = await this.open( page );
+		if ( !isAsked ) await this.mayChange( page , context , id );
+		await this.sureOf( page , context , [] , [ id ] );
 		await Docs.ask( page , "groups.delete" , { id } );
-		( await this.open( page ) ).lists.lists.delete( id );
+		context.lists.lists.delete( id );
+		await Called.forgetOne( id );
 		return {};
 	},
 
@@ -638,6 +833,7 @@ const Sharing = {
 	// begin looks after the lists while a page is open.
 	begin( page ) {
 		clearTimeout( this.timer );
+		Called.hearOwn( [ { ...page.me , instance: page.instance.name } ] ).catch( ( error ) => console.error( error ) );
 		const next = ( wait , isFirst = false ) => {
 			this.timer = setTimeout( async () => {
 				if ( page !== Page.current ) return;
@@ -654,8 +850,11 @@ const Sharing = {
 		return navigator.locks.request( `lambda-lists ${page.me.id}` , { ifAvailable: true } , async ( lock ) => {
 			if ( !lock ) return;
 			const context = await this.open( page );
+			await Renewing.finish( page.me.id )?.catch( ( error ) => console.error( error ) );
+			await this.askFirst( page , context ).catch( ( error ) => console.error( error ) );
+			if ( page !== Page.current ) return;
 			const { items , lost , joins , everyone , links } = await context.ask( "lists.due" , {} );
-			const works = [ links.length > 0 && ( () => Links.keepUp( context , links ) ) , ...lost.map( ( id ) => () => this.handOn( page , context , id ) ) , ...items.map( ( item ) => () => this.renew( page , context , item ) ) , everyone && ( () => this.gather( page , context , everyone ) ) , joins.length > 0 && ( () => this.welcome( page , context , joins ) ) ];
+			const works = [ links.length > 0 && ( () => Links.keepUp( context , links ) ) , ...lost.map( ( id ) => () => this.handOn( page , context , id ) ) , ...items.map( ( item ) => () => this.renew( page , context , item ) ) , () => this.takeOff( page , context ) , everyone && ( () => this.gather( page , context , everyone ) ) , joins.length > 0 && ( () => this.welcome( page , context , joins ) ) ];
 			for ( const work of works.filter( Boolean ) ) {
 				if ( page !== Page.current ) return;
 				// One that does not work keeps nothing else from it.
@@ -670,44 +869,91 @@ const Sharing = {
 		});
 	},
 
-	// sure gives those of whom this browser knows that they are who the host says.
-	async sure( { me , ask } , accounts ) {
-		const known = await Trust.of( me , ask , accounts );
-		return accounts.filter( ( id ) => [ "own" , "vouched" , "seen" ].includes( known.get( id ).state ) );
+	// askFirst asks about what another browser of this person did, before anything asks about the same
+	// people. New secrets wait for no answer, as far as they need none.
+	async askFirst( page , context ) {
+		if ( !await Firsts.of( "unsure" , page.me.id ) ) return;
+		const { items } = await context.ask( "lists.due" , {} );
+		for ( const item of items ) await this.renew( page , context , item , true ).catch( ( error ) => console.error( error ) );
+		await this.takeOff( page , context , true );
+		const { links } = await context.ask( "lists.due" , {} );
+		if ( links.length > 0 ) await Links.keepUp( context , links ).catch( ( error ) => console.error( error ) );
+		await Renewing.askAbout( page.me.id );
 	},
 
-	async renew( page , context , { id , due , gone , waiting } ) {
+	// sure gives those of whom this browser knows that they are who the host says.
+	async sure( { me , ask } , accounts ) {
+		const [ known , gone ] = [ await Trust.of( me , ask , accounts ) , await Firsts.removed( accounts ) ];
+		return accounts.filter( ( id ) => [ "own" , "vouched" , "seen" ].includes( known.get( id ).state ) && !gone.includes( id ) );
+	},
+
+	// takeOff takes whoever was removed in this browser off the lists that it has open, and gives those
+	// a new secret that need one, also if the host says nothing of it.
+	async takeOff( page , context , isSilent = false ) {
+		const { lists } = context;
+		for ( const id of [ ...lists.lists.keys() ] ) {
+			const accounts = ( lists.newest( id )?.members ?? [] ).map( ( { account } ) => account ).filter( Boolean );
+			if ( accounts.length === 0 || !lists.rights( id )?.manages || lists.isHosts( id ) ) continue;
+			if ( ( await Firsts.removed( accounts ) ).length === 0 && !await lists.isDue( id , context.ask ) ) continue;
+			// One that does not work keeps no other from it.
+			await this.renew( page , context , { id , due: false , gone: [] , waiting: [] } , isSilent ).catch( ( error ) => console.error( error ) );
+		}
+	},
+
+	async renew( page , context , { id , due , gone: ended , waiting } , isSilent = false ) {
 		const { lists , ask } = context;
 		await lists.load( ask , [ { id } ] , true );
 		const members = lists.newest( id )?.members ?? [];
+		const gone = [ ...ended , ...await Firsts.removed( members.map( ( { account } ) => account ).filter( Boolean ) ) ];
 		await this.loadGroups( context , members , true );
 		const named = members.filter( ( { group } ) => waiting.includes( group ) && !lists.isHosts( group ) ).map( ( { group } ) => group );
 		const makers = new Set( await this.sure( context , [ ...new Set( named.map( ( group ) => lists.secretBy( group ) ) ) ] ) );
 		const groups = named.filter( ( group ) => makers.has( lists.secretBy( group ) ) );
 		const also = [ ...groups , ...await this.sure( context , waiting.filter( ( one ) => !members.some( ( { group } ) => group === one ) ) ) ];
-		if ( !due && gone.length === 0 && also.length === 0 ) return;
-		await this.save( page , context , { id } , ( now ) => now.filter( ( { account } ) => !gone.includes( account ) ) , { also , isQuiet: true } );
+		if ( !due && gone.length === 0 && also.length === 0 && !await lists.isDue( id , ask ) ) return;
+		await this.save( page , context , { id } , ( now ) => now.filter( ( { account } ) => !gone.includes( account ) ) , { also , isQuiet: true , isSilent } );
 	},
 
-	// handOn lets the first person on a list manage it who can, after everybody is gone who did.
+	// handOn lets the first person on a list manage it who can, after everybody is gone who did. It
+	// asks, unless this browser knows by itself that they are gone and who is next.
 	async handOn( page , context , id ) {
-		const { lists , ask } = context;
+		const { lists , ask , me } = context;
 		await lists.load( ask , [ { id } ] , true );
-		const members = lists.newest( id ).members.filter( ( { account } ) => account );
-		const names = await this.names( { ask } , members.map( ( { account } ) => account ) );
-		const here = members.filter( ( { account } ) => names.has( account ) && !names.get( account ).is_gone );
-		const next = here.find( ( { can } ) => can === "change" ) ?? here[ 0 ];
-		if ( next ) await this.save( page , context , { id } , ( now ) => now.map( ( member ) => member.account === next.account ? this.manager( next.account ) : member ) , { isQuiet: true } );
+		const members = lists.newest( id ).members.filter( ( member ) => member.account && !ListText.isOver( member , Date.now() ) );
+		const names = await this.names( { ask , me } , [ id , ...members.map( ( { account } ) => account ) ] );
+		const removed = await Firsts.removed( members.map( ( { account } ) => account ) );
+		const left = members.filter( ( { account } ) => !removed.includes( account ) );
+		const first = ( some ) => some.find( ( { can } ) => can === "change" ) ?? some[ 0 ];
+		const next = first( left.filter( ( { account } ) => names.has( account ) && !names.get( account ).is_gone ) );
+		// Whoever is there still manages it, whatever the host says.
+		if ( !next || next.manages || left.some( ( { account , manages } ) => account === me && manages ) ) return;
+		const isSure = !left.some( ( { manages } ) => manages ) && next === first( left ) && !next.until;
+		if ( !isSure ) {
+			const refused = `${me} ${id} ${next.account} manages`;
+			if ( await Firsts.of( "refused" , refused ) ) return;
+			const gone = members.filter( ( { manages } ) => manages ).map( ( { account } ) => this.sayOf( names , account ) );
+			const what = lists.newest( id ).kind === "group" ? Text.get( "sharing.hand_on_group" , { group: this.sayOf( names , id ) } ) : Text.get( "sharing.hand_on_doc" );
+			const isYes = await Ask.show( Text.get( "sharing.hand_on_heading" ) , Text.get( "sharing.hand_on" , { gone: this.join( gone ) , name: this.sayOf( names , next.account ) , what } ) , Text.get( "sharing.hand_on_yes" ) , Text.get( "ask.no" ) , { by: page } );
+			if ( page !== Page.current ) return;
+			if ( isYes === null ) return;
+			if ( !isYes ) return Firsts.keep( "refused" , refused , true );
+		}
+		await this.save( page , context , { id } , ( now ) => now.map( ( member ) => member.account === next.account ? this.manager( next.account ) : member ) , { isQuiet: true } );
 	},
 
 	// welcome puts whoever came with an invite into the groups that it was for. The host says who
-	// that is, so without a question it takes an invite that this browser made and checked. For
-	// anybody else it asks once.
+	// that is, so without a question it takes an invite that this browser made and checked, with the
+	// right that the invite gives. For anybody else it asks once.
 	async welcome( page , context , joins ) {
 		const { me , ask } = context;
 		// Whoever made the invite can say that it is them. Another browser waits for that.
 		await Letting.vouch().catch( ( error ) => console.error( error ) );
-		for ( const { id , accounts } of joins ) {
+		for ( const { id , accounts: given } of joins ) {
+			await context.lists.load( ask , [ { id } ] , true );
+			const group = context.lists.newest( id );
+			if ( group?.kind !== "group" || !context.lists.rights( id )?.manages ) continue;
+			// Whoever is in it already keeps the right that they have.
+			const accounts = given.filter( ( { account } ) => !ListText.member( group , `account ${account}` ) ).map( ( { account , can } ) => ( { account , can: can === "change" ? "change" : "read" } ) );
 			const ids = accounts.map( ( { account } ) => account );
 			for ( const account of ids ) Trust.accounts.delete( `${me} ${account}` );
 			const [ sure , known ] = [ await this.sure( context , ids ) , await Trust.of( me , ask , ids ) ];
@@ -715,32 +961,38 @@ const Sharing = {
 			for ( const member of accounts.filter( ( { account } ) => sure.includes( account ) ) ) {
 				const { person , state } = known.get( member.account );
 				const own = state === "vouched" && await Store.kept( "joins" , `${me} ${person}` );
-				if ( own && own.includes( id ) ) members.push( member );
+				// Whoever was in it before was taken out, and the host could say later that they still wait.
+				const wasIn = context.lists.lists.get( id ).versions.some( ( { list } ) => ListText.member( list , `account ${member.account}` ) );
+				if ( own?.groups?.includes( id ) && !wasIn ) members.push( { ...member , can: own.can === "change" ? member.can : "read" } );
 				else if ( !await Store.kept( "refused" , `${me} ${id} ${member.account}` ) ) asked.push( member );
 			}
 			if ( asked.length > 0 ) {
 				const names = await this.names( context , [ id , ...asked.map( ( { account } ) => account ) ] );
-				const text = Text.get( "sharing.join" , { group: this.nameOf( names , id ) , names: this.join( asked.map( ( { account } ) => this.nameOf( names , account ) ) ) } );
-				const isYes = await Ask.show( Text.get( "sharing.join_heading" ) , text , Text.get( "sharing.join_yes" ) , Text.get( "ask.no" ) , { by: page } );
+				const said = ( some ) => this.join( some.map( ( { account } ) => this.sayOf( names , account ) ) );
+				const changing = asked.filter( ( { can } ) => can === "change" );
+				const lines = [ Text.get( "sharing.join" , { group: this.sayOf( names , id ) , names: said( asked ) } ) , changing.length > 0 && Text.get( "sharing.join_change" , { names: said( changing ) } ) ];
+				const isYes = await Ask.show( Text.get( "sharing.join_heading" ) , lines.filter( Boolean ).join( " " ) , Text.get( "sharing.join_yes" ) , Text.get( "ask.no" ) , { by: page } );
 				// Whoever went to another page has not answered.
 				if ( page !== Page.current ) return;
 				if ( isYes ) members.push( ...asked );
-				else for ( const { account } of asked ) Store.keep( "refused" , `${me} ${id} ${account}` , true );
+				else if ( isYes === false ) for ( const { account } of asked ) Store.keep( "refused" , `${me} ${id} ${account}` , true );
 			}
 			if ( members.length === 0 ) continue;
-			await this.group( context , id );
-			await this.save( page , context , { id } , ( now ) => this.apply( now , members ) , { isQuiet: true } );
+			await this.save( page , context , { id } , ( now ) => [ ...now , ...members.filter( ( member ) => !now.some( ( one ) => ListText.whoOf( one ) === ListText.whoOf( member ) ) ) ] , { isQuiet: true } );
 		}
 	},
 
 	// gather makes the group of everyone, and puts into it whoever is new.
 	async gather( page , context , { id , accounts } ) {
 		const { lists , ask , me } = context;
+		// The host could name another group here, or the list of a doc.
+		if ( id !== Crypt.listFor( "list.everyone" , [ page.instance.id ] ) ) throw lists.bad( id );
 		await lists.load( ask , [ { id } ] , true );
 		const old = lists.newest( id )?.members ?? [];
 		if ( old.length > 0 && !old.some( ( { account , manages } ) => account === me && manages ) ) return;
 		const sure = new Set( await this.sure( context , accounts.map( ( { account } ) => account ) ) );
-		const had = new Set( old.map( ( { account } ) => account ) );
+		const gone = await Firsts.removed( old.map( ( { account } ) => account ) );
+		const had = new Set( old.map( ( { account } ) => account ).filter( ( account ) => !gone.includes( account ) ) );
 		const members = accounts.filter( ( { account } ) => sure.has( account ) || had.has( account ) ).map( ( { account , can , manages } ) => ( { account , can , ...manages && { manages } } ) );
 		const isSame = members.length === old.length && members.every( ( member ) => old.some( ( one ) => ListText.isSameMember( one , member ) ) );
 		if ( !isSame ) await this.save( page , context , { id , kind: "group" , name: "Everyone" } , () => members , { isQuiet: true } );

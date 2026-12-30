@@ -134,7 +134,7 @@ const Trash = {
 		const all = canPurge && Devices.button( "trash.all" , async () => {
 			for ( const { collection: { name } , docs , files } of mine ) {
 				while ( docs.length > 0 && ( await this.ask( page , Docs , "docs.purge" , { collection: name , all: true } ) ).more );
-				if ( files.length > 0 ) await this.ask( page , Files , "files.purge" , { collection: name , all: true } );
+				while ( files.length > 0 && ( await this.ask( page , Files , "files.purge" , { collection: name , all: true } ) ).more );
 			}
 			await this.done( "trash.purged" );
 		});

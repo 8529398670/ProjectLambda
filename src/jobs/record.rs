@@ -283,7 +283,7 @@ impl Data {
 	}
 
 	pub fn save<T: Serialize>( self , tx: &WriteTx , job: Uuid , value: &T ) -> Result<()> {
-		tx.put( JOB_DATA , &self.place( job ) , value )
+		tx.replace( JOB_DATA , &self.place( job ) , value )
 	}
 }
 
@@ -329,6 +329,15 @@ pub fn save( tx: &WriteTx , job: Uuid , record: &Record ) -> Result<()> {
 	let place = Place::new( job , record ).bytes();
 	Data::Place.save( tx , job , &place )?;
 	tx.put( JOBS , &place , record )
+}
+
+/// Saves what the host holds of a job that has not ended, which is the newest there is. One that ended
+/// or is gone meanwhile stays so.
+pub fn save_live( tx: &WriteTx , job: Uuid , record: &Record ) -> Result<()> {
+	if find_record( tx , job )?.is_some_and( |saved| !saved.state.is_end() ) {
+		save( tx , job , record )?;
+	}
+	Ok( () )
 }
 
 pub fn find_record( tx: &Tx , job: Uuid ) -> Result<Option<Record>> {

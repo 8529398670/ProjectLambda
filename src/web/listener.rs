@@ -3,11 +3,13 @@
 use std::io;
 use std::net::SocketAddr;
 use std::sync::{ Arc , Once };
+use std::time::Duration;
 
 use link::{ Arrived , Door , LINE_LIMIT , Pass };
 use tokio::io::{ AsyncBufReadExt as _ , AsyncRead , AsyncReadExt as _ , AsyncWrite , BufReader };
 use tokio::net::{ TcpListener , TcpStream , UnixListener , UnixStream };
 
+use super::contents::LONGEST_REST;
 use crate::encryption::Uuid;
 use crate::log;
 use crate::outside::Outside;
@@ -18,6 +20,8 @@ pub( super ) trait Listener {
 	type Stream: AsyncRead + AsyncWrite + Unpin + Send + 'static;
 	/// Who is on the other side.
 	type Peer: Copy + Send + 'static;
+	/// How long the other side can leave an answer that is all in memory.
+	const LEAVES: Duration;
 
 	fn accept( &self ) -> impl Future<Output = io::Result<Self::New>> + Send;
 
@@ -29,6 +33,7 @@ impl Listener for TcpListener {
 	type New = ( TcpStream , SocketAddr );
 	type Stream = TcpStream;
 	type Peer = SocketAddr;
+	const LEAVES: Duration = Duration::from_secs( if cfg!( test ) { 5 } else { 60 } );
 
 	async fn accept( &self ) -> io::Result<Self::New> {
 		TcpListener::accept( self ).await
@@ -54,6 +59,8 @@ impl Listener for FromRunner {
 	type New = ( UnixStream , Pass , Arc<Outside> );
 	type Stream = BufReader<UnixStream>;
 	type Peer = Uuid;
+	/// A sandbox can rest for long while its lambda waits for something.
+	const LEAVES: Duration = LONGEST_REST;
 
 	async fn accept( &self ) -> io::Result<Self::New> {
 		Ok( ( self.listener.accept().await?.0 , self.pass.clone() , Arc::clone( &self.outside ) ) )

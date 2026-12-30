@@ -19,18 +19,22 @@ use std::thread;
 use std::time::{ Duration , Instant };
 
 use anyhow::Result;
-use jiff::{ SignedDuration , Timestamp };
+use jiff::SignedDuration;
 
 pub( crate ) use self::kept::folder_of as kept_folder;
 use self::live::Live;
 use self::record::{ Manifest , Site , Version };
-pub( crate ) use self::record::{ OfApp , Public , all_kept , forget_app , problems };
+pub( crate ) use self::record::{
+	OfApp , Public , Shown , all_kept , forget_app , problems , shown , take_down_others ,
+};
 use crate::apps::Apps;
 use crate::attached::Attached;
 use crate::disk::Space;
 use crate::encryption::Uuid;
 use crate::json::Json;
+use crate::keeping::{ steady_now , trusted_now };
 use crate::log;
+use crate::log::caught;
 use crate::people::People;
 use crate::store::{ Database , SITES , Tx , WriteTx };
 use crate::wire::{ Call , Input , Kind , Registry , Verb };
@@ -83,6 +87,8 @@ pub struct Sites {
 	changed: Condvar ,
 	waiting: AtomicUsize ,
 	live: Mutex<Live> ,
+	/// Those that visitors do not see as they are now, because the disk did not take it.
+	behind: Mutex<BTreeSet<Vec<u8>>> ,
 	/// What the owner looks for at an address, by the place of the site.
 	probes: Mutex<BTreeMap<Vec<u8> , String>> ,
 	/// Whether something is wrong, so that the log has it only once.
@@ -111,6 +117,7 @@ impl Sites {
 			changed: Condvar::new() ,
 			waiting: AtomicUsize::new( 0 ) ,
 			live ,
+			behind: Mutex::default() ,
 			probes: Mutex::default() ,
 			is_failing: AtomicBool::new( false ) ,
 		});
@@ -173,7 +180,7 @@ impl Sites {
 	/// Whether it forgot any.
 	fn forget_old( &self , tx: &WriteTx , site: &Site ) -> Result<bool> {
 		let all = record::versions( tx , site.id )?;
-		let oldest = Timestamp::now() - self.parts.settings.keep;
+		let oldest = trusted_now() - self.parts.settings.keep;
 		let most = usize::try_from( self.parts.settings.versions )?;
 		let mut has_forgotten = false;
 		for ( at , ( number , version ) ) in all.iter().rev().enumerate() {
@@ -202,10 +209,21 @@ impl Sites {
 		Ok( found )
 	}
 
-	/// Has the site server see everything as it is now. Whoever changed something waits for it.
-	fn put_live( &self , only: Option<&[ u8 ]> ) -> Result<()> {
+	/// Whether one is not as it should be yet.
+	#[ cfg( test ) ]
+	pub( crate ) fn is_behind( &self ) -> bool {
+		!lock( &self.behind ).is_empty()
+	}
+
+	/// Has the site server see everything as it is now. Whoever changed something waits for it. It
+	/// says whether that worked for all of them. The next look tries the others again.
+	fn put_live( &self , only: Option<&[ u8 ]> ) -> Result<bool> {
+		let mut is_all = true;
 		let mut live = lock( &self.live );
-		for ( one , allowed ) in self.in_force()? {
+		let all = self.in_force()?;
+		// One that left the file of its app has nothing to catch up with.
+		lock( &self.behind ).retain( |place| all.iter().any( |( one , _ )| one.place() == *place ) );
+		for ( one , allowed ) in all {
 			let place = one.place();
 			if only.is_some_and( |only| only != place ) {
 				continue;
@@ -223,16 +241,22 @@ impl Sites {
 					record::kept( tx , id , hash )
 				})
 			});
+			let mut behind = lock( &self.behind );
 			if let Err( error ) = put {
-				log!( "[error] the site at {} stays as it is: {error:#}" , allowed.address );
+				if behind.insert( place ) {
+					log!( "[error] the site at {} stays as it is: {error:#}" , allowed.address );
+				}
+				is_all = false;
+			} else {
+				behind.remove( &place );
 			}
 		}
-		Ok( () )
+		Ok( is_all )
 	}
 
 	/// Brings updates live whose time has come, and ends those that were left alone.
 	fn look( &self ) -> Result<bool> {
-		let now = Timestamp::now();
+		let Some( now ) = steady_now() else { return Ok( false ) };
 		let all = self.database().view( record::updates )?;
 		let is_due = |update: &record::Update| match update.at {
 			Some( at ) => at <= now ,
@@ -244,8 +268,9 @@ impl Sites {
 		}
 		due.sort_by_key( |( _ , update )| update.at );
 		let changing = lock( &self.changing );
+		let mut wrong = None;
 		for ( id , _ ) in due {
-			self.database().update( |tx| {
+			let done = self.database().update( |tx| {
 				// It can be another one by now.
 				let Some( update ) = record::update_at( tx , id )?.filter( is_due ) else {
 					return Ok( () );
@@ -254,11 +279,12 @@ impl Sites {
 					return record::drop_update( tx , id );
 				}
 				self.apply_waiting( tx , id , &update )
-			})?;
+			});
+			wrong = wrong.or( done.err() );
 		}
 		self.changed.notify_all();
 		drop( changing );
-		Ok( true )
+		wrong.map_or( Ok( true ) , Err )
 	}
 
 	/// Forgets what nobody needs any more.
@@ -293,7 +319,8 @@ fn look_often( sites: &Weak<Sites> ) {
 	loop {
 		let Some( sites ) = sites.upgrade() else { return };
 		let mut work = || {
-			sites.look()?;
+			// If one cannot change, the others go on.
+			let looked = sites.look();
 			let mut now = Seen::new();
 			for ( one , allowed ) in sites.in_force()? {
 				let site = sites.database().view( |tx| record::site_at( tx , &one.place() ) )?;
@@ -303,18 +330,18 @@ fn look_often( sites: &Weak<Sites> ) {
 			}
 			// One can also come and go between two looks.
 			let is_left = lock( &sites.live ).count() > now.len();
-			if is_left || seen.as_ref() != Some( &now ) {
-				sites.put_live( None )?;
-				seen = Some( now );
+			let is_behind = !lock( &sites.behind ).is_empty();
+			if is_left || is_behind || seen.as_ref() != Some( &now ) {
+				seen = sites.put_live( None )?.then_some( now );
 				cleaned = None;
 			}
 			if cleaned.is_none_or( |at| at.elapsed() >= CLEAN ) {
 				sites.clean( false )?;
 				cleaned = Some( Instant::now() );
 			}
-			Ok::<() , anyhow::Error>( () )
+			looked.map( |_| () )
 		};
-		let done = work();
+		let done = caught( &mut work );
 		let was_failing = sites.is_failing.swap( done.is_err() , Ordering::Relaxed );
 		if let Err( error ) = done
 			&& !was_failing

@@ -6,6 +6,7 @@ const Placing = {
 	async choices( page , people ) {
 		if ( people.length === 0 ) return { fields: [] , of: () => "" };
 		const { items } = await Transport.send( "members.list" , { instance: page.instance.id } );
+		await Called.hear( page.instance.id , items );
 		const others = items.filter( ( { id , is_over } ) => id !== page.me.id && !is_over ).map( ( { id , name } ) => [ id , name ] );
 		const options = [ [ "" , Text.get( "moving.nobody" ) ] , [ page.me.id , Text.get( "moving.myself" ) ] , ...others ];
 		const chosen = new Map();
@@ -51,7 +52,11 @@ const Placing = {
 		if ( list.is_everyone ) {
 			const everyone = Crypt.listFor( "list.everyone" , [ page.instance.id ] );
 			await own.load( ask , [ { id: everyone , number: 0 } ] );
-			return own.newest( everyone ) ? everyone : null;
+			if ( !own.newest( everyone ) ) return null;
+			// Others can be there now than in the file.
+			const isYes = await Ask.show( Text.get( "moving.everyone_heading" ) , Text.get( "moving.everyone" , { instance: page.instance.name } ) , Text.get( "moving.everyone_yes" ) , Text.get( "moving.everyone_no" ) );
+			if ( isYes === null ) throw Sharing.saidNo( false );
+			return isYes ? everyone : null;
 		}
 		const placed = new Map( [ [ me , Sharing.manager( me ) ] ] );
 		for ( const { account , group , can , manages , until } of list.members ) {

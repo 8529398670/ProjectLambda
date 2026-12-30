@@ -64,7 +64,7 @@ impl Docs {
 		if instance.database.view( |tx| tx.get::<LeftIn>( HANDING_OVER , place ) )?.as_ref()
 			!= Some( &all )
 		{
-			instance.database.update( |tx| tx.put( HANDING_OVER , place , &all ) )?;
+			instance.database.update( |tx| tx.replace( HANDING_OVER , place , &all ) )?;
 		}
 		Ok( all )
 	}

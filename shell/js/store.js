@@ -3,6 +3,10 @@
 // of it only saves time: without room for it everything still works.
 const Store = {
 	NAME: "lambda-docs",
+	// What is only here so that something opens faster, or without the host.
+	COPIES: new Set( [ "answers" , "files" , "pages" , "page_files" , "list_texts" ] ),
+	// What still counts once the host was put back from a backup.
+	LASTS: new Set( [ "called" , "devices" , "ended" , "places" , "removed" ] ),
 	// The collections that this tab has used.
 	used: new Set(),
 
@@ -42,6 +46,9 @@ const Store = {
 				const next = Object.fromEntries( names.map( ( name ) => [ name , Math.max( head[ name ] , old?.[ name ] ?? 0 ) ] ) );
 				// If another tab got further, its docs are here too, and a few come twice.
 				next.position = head.position;
+				// A tab that the host tells nothing does not set it back. One from a clock that was ahead does not count.
+				next.synced_at = Math.max( head.synced_at ?? 0 , old?.synced_at <= Date.now() ? old.synced_at : 0 );
+				next.mode_sign = ( old && old.mode_number > head.mode_number ? old : head ).mode_sign ?? null;
 				if ( head.has_sealed || old?.has_sealed ) next.has_sealed = true;
 				// They were lost since they were read, so that all of them are written again.
 				const isAgain = Boolean( old ) && old.epoch !== head.epoch;
@@ -162,13 +169,14 @@ const Store = {
 		await this.change( ( records ) => records.delete( this.all( kind ) ) );
 	},
 
-	// lose leaves nothing of the docs of a collection, but which revisions this browser has seen.
+	// lose leaves nothing of the docs of a collection, but which revisions this browser has seen and who
+	// signed them.
 	// Whoever has the docs still open finds another epoch, and writes them again.
 	async lose( collection ) {
 		const kept = await this.read( collection );
 		if ( !kept ) return;
 		const hasSealed = kept.head.has_sealed || kept.docs.some( ( { sealed } ) => sealed );
-		const docs = kept.docs.map( ( item ) => ( item.deleted || item.lost ? item : { id: item.id , uuid: item.uuid , revision: item.revision , list: item.list , lost: true } ) );
+		const docs = kept.docs.map( ( item ) => ( item.deleted ? item : Copy.leftOf( item , this.accountOf( collection ) , Copy.timeOf( kept.head.synced_at ) ) ) );
 		await this.write( collection , { ...kept.head , position: "" , has_sealed: hasSealed } , docs.map( ( item ) => ( { item , isKept: false } ) ) , Transport.newId() );
 	},
 
@@ -196,6 +204,26 @@ const Store = {
 		} catch {
 			return null;
 		}
+	},
+
+	// leave is for a session that ended. Nothing that somebody wrote stays, because the next one here can be
+	// another person. What this browser knows of the host does, or the host could end a session to be believed again.
+	async leave() {
+		// The next person has to pick that for themself.
+		Firsts.seen.delete( "tells_names here" );
+		try {
+			for ( const place of await this.kinds() ) {
+				if ( this.COPIES.has( place ) || place === "tells_names" || place.startsWith( "pieces " ) || this.accountOf( place ) && place.endsWith( " seen" ) ) await this.clear( place );
+				else if ( this.accountOf( place ) ) await this.lose( place );
+			}
+		} catch ( error ) {
+			this.tell( error );
+		}
+	},
+
+	// goBack is for a host that was put back, once the person said yes to that. Then most of it is older.
+	async goBack() {
+		for ( const place of await this.kinds() ) if ( !this.LASTS.has( place ) ) await this.clear( place );
 	},
 
 	// forget wipes everything. The keys of this browser have to be gone already, so that no

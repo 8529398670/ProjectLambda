@@ -11,6 +11,9 @@ use super::meter::Meter;
 use crate::encryption::Uuid;
 use crate::log;
 
+/// How many connections one sandbox can have, so that it does not take those of all others.
+pub( super ) const MOST_OF_ONE: usize = 128;
+
 /// How many different refusals of one call are told.
 const MOST_TOLD: usize = 20;
 
@@ -48,13 +51,15 @@ pub struct Way {
 	pub whose: Arc<Whose> ,
 	pub meter: Option<Meter> ,
 	pub( super ) open: Option<Arc<Semaphore>> ,
+	/// All its connections, also those on which it has said nothing.
+	pub( super ) all: Arc<Semaphore> ,
 }
 
 impl Way {
 	fn new( whose: Arc<Whose> ) -> Self {
 		let meter = whose.most_loaded.map( Meter::new );
 		let open = whose.most_open.map( |most| Arc::new( Semaphore::new( most ) ) );
-		Self { whose , meter , open }
+		Self { whose , meter , open , all: Arc::new( Semaphore::new( MOST_OF_ONE ) ) }
 	}
 }
 

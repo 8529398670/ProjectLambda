@@ -48,6 +48,12 @@ const Waiting = {
 	timer: 0,
 	// Until when nothing is sent, because it would not work.
 	restUntil: 0,
+	// Errors after which what waits goes on waiting, for example for the person to be back.
+	HOLDS: new Set( [ "not_signed_in" , "owner_wrong" , "docs_closed" , "no_second" , "key_expired" , "other_account" ] ),
+	// Which of them a page of an account got last, by its place.
+	held: new Map(),
+	// Whether somebody is signed in here, who can see what waits on any screen of the shell.
+	isHere: false,
 	// Whether something changed that other tabs have to hear of.
 	hasNews: false,
 	// The last number for the order.
@@ -80,9 +86,20 @@ const Waiting = {
 		this.look().catch( ( error ) => console.error( error ) );
 	},
 
+	// arrive is for a screen that shows who is signed in, and leave for one that does not yet.
+	arrive( isPage ) {
+		this.isHere = true;
+		if ( !isPage ) this.look().catch( ( error ) => console.error( error ) );
+	},
+
+	leave() {
+		this.isHere = false;
+		this.show();
+	},
+
 	// look reads what other tabs wrote, and sends what nobody does.
 	async look() {
-		if ( !Page.current || Page.current.link ) return;
+		if ( !this.isHere || Page.current?.link ) return;
 		await this.load();
 		this.show();
 		if ( !Away.isAway && this.due().length > 0 ) this.sendSoon();
@@ -144,6 +161,7 @@ const Waiting = {
 					let error = found;
 					try {
 						if ( await this.hasIt( page , entry , error ) ) {
+							await this.checkSaved( page , entry );
 							const results = await this.resultsOf( page , entry );
 							this.isSaved( page , entry , results , written );
 							return results;
@@ -194,6 +212,68 @@ const Waiting = {
 		return results;
 	},
 
+	// isShown does that for one that waited. It is kept, and the person sees that it was not saved.
+	async isShown( page , entry ) {
+		try {
+			await this.checkSaved( page , entry );
+			return true;
+		} catch ( error ) {
+			if ( !( error instanceof HostError ) || error.code !== "bad_doc" ) throw error;
+			await this.stop( entry , "refused" , error );
+			return false;
+		}
+	},
+
+	// checkSaved refuses an answer that a change was saved before if nothing shows it. What a browser
+	// sends itself it would miss later, but here it learned of nothing.
+	async checkSaved( page , entry ) {
+		await this.newest( page , [ entry ] );
+		for ( const changes of Map.groupBy( entry.changes , ( { of , id } ) => `${of}/${id}` ).values() ) {
+			const collection = page.collections.find( ( one ) => one.id === changes[ 0 ].of );
+			if ( await Docs.isPlain( page , collection ) ) continue;
+			if ( !await this.shows( page , collection , entry , changes , await Docs.takesPlain( page , collection ) ) ) throw Docs.copy( page , collection ).bad( changes[ 0 ].id );
+		}
+	},
+
+	// shows says whether a doc shows all changes that an entry has for it. Each has a revision of its own,
+	// which is signed with their action, in the doc itself or, if something else changed that since, in the
+	// note of it. Another revision alone says nothing, and neither does a note by an API key, which made no
+	// change of a browser, or one that a device can have made that was removed.
+	// Nobody signs a doc that the host can read, so with `takesPlain` its word counts for those.
+	async shows( page , collection , { act , sentOn } , changes , takesPlain ) {
+		const copy = Docs.copy( page , collection );
+		const [ { of , id } ] = changes;
+		const doc = copy.docs.get( copy.ids.get( id ) );
+		if ( !doc || doc.item.lost ) return false;
+		const isThere = () => changes.every( ( change ) => this.isThere( copy , doc , change ) );
+		if ( !doc.item.sealed ) return takesPlain || isThere();
+		const { item } = doc;
+		const isLast = item.sealed.action === act.action_id && !item.sealed.right && copy.signedBy( item ) === page.me.id;
+		if ( isLast && changes.length === 1 || changes.at( -1 ).verb === "docs.delete" && item.deleted || isThere() ) return true;
+		// It has no notes.
+		if ( collection.is_throwaway ) return isLast && item.revision >= ( sentOn?.[ `${of}/${id}` ] ?? 0 ) + changes.length;
+		try {
+			const { docs , given } = await Past.since( page , collection , act.part_of ?? act.action_id , true );
+			const now = copy.docs.get( item.uuid ).item;
+			const own = ( docs.find( ( { uuid } ) => uuid === item.uuid )?.notes ?? [] ).filter( ( { action , right , by } ) => action === act.action_id && !right && ( by ?? page.me.id ) === page.me.id );
+			if ( own.length < changes.length ) return false;
+			const notes = await copy.openNotes( now , own , copy.proofsOf( given ) );
+			return notes.filter( ( { revision , isDoubtful } ) => !isDoubtful || isLast && revision === item.revision ).length >= changes.length;
+		} catch ( error ) {
+			if ( !( error instanceof HostError ) || this.isLost( error ) ) throw error;
+			console.warn( error );
+			return false;
+		}
+	},
+
+	// isThere says whether a doc has already what a change would make of it.
+	isThere( copy , doc , { verb , input } ) {
+		if ( verb === "docs.delete" ) return doc.item.deleted === true;
+		if ( !copy.isThere( doc ) || copy.isBroken( doc ) || input.delete_at !== undefined ) return false;
+		const data = copy.dataOf( doc );
+		try { return Fields.plain( Fields.change( verb , input , data ).data ) === Fields.plain( data ); } catch { return false; }
+	},
+
 	// sent notes that the host can have it from now on.
 	sent( entry ) {
 		return Object.assign( entry , { wasSent: true , sentAt: entry.sentAt ?? Date.now() } );
@@ -202,7 +282,7 @@ const Waiting = {
 	entryOf( page , kind , act , once ) {
 		this.last = Math.max( this.last + 1 , Date.now() );
 		const { action_id , part_of , view , label } = act;
-		return { once , order: this.last , at: new Date().toISOString() , kind , state: "sending" , tab: this.tab , wasSent: false , tried: 0 , account: page.me.id , instance: page.instance.id , app: { id: page.app.id , name: page.app.name } , path: page.start || "/" , key: page.collections[ 0 ]?.id , act: { action_id , part_of , view , label } , changes: [] , questions: [] };
+		return { once , order: this.last , at: new Date().toISOString() , kind , state: "sending" , tab: this.tab , wasSent: false , tried: 0 , account: page.me.id , who: page.me.name , instance: page.instance.id , app: { id: page.app.id , name: page.app.name } , path: page.start || "/" , key: page.collections[ 0 ]?.id , act: { action_id , part_of , view , label } , changes: [] , questions: [] };
 	},
 
 	// remember notes what each doc was for whoever makes the change. Later changes of the same doc
@@ -485,13 +565,17 @@ const Waiting = {
 		return this.sending;
 	},
 
-	// due gives what can be sent, the oldest first. Behind one that was refused, changes of the
-	// same docs wait with it.
-	due() {
+	placeOf( { path , account } ) {
+		return `${account} ${path}`;
+	},
+
+	// due gives what can be sent, the oldest first. Behind one that was refused, or whose page
+	// cannot send now, changes of the same docs wait with it.
+	due( stopped = new Set() ) {
 		const held = new Set();
 		return this.sorted( this.entries.values() ).filter( ( entry ) => {
 			const docs = this.docsOf( entry );
-			if ( entry.state === "waiting" && docs.isDisjointFrom( held ) ) return true;
+			if ( entry.state === "waiting" && docs.isDisjointFrom( held ) && !stopped.has( this.placeOf( entry ) ) ) return true;
 			if ( [ "waiting" , "refused" , "old" ].includes( entry.state ) ) for ( const doc of docs ) held.add( doc );
 			return false;
 		});
@@ -501,8 +585,10 @@ const Waiting = {
 		// How many answers got lost, one after the other, and how many entries go at once.
 		let lost = 0;
 		let most = this.AT_ONCE;
+		// Pages that cannot send now. What waits for others goes on.
+		const stopped = new Set();
 		for ( ;; ) {
-			const due = this.due();
+			const due = this.due( stopped );
 			if ( due.length === 0 || Away.isAway ) return;
 			const [ first ] = due;
 			const part = [];
@@ -520,28 +606,29 @@ const Waiting = {
 				const page = await this.pageFor( first );
 				if ( first.kind === "start" ) await this.sendStart( page , first ); else await this.sendPart( page , part );
 				lost = 0;
+				this.held.delete( this.placeOf( first ) );
 				most = Math.min( most * 2 , this.AT_ONCE );
 			} catch ( error ) {
-				if ( !( error instanceof HostError ) ) {
-					this.restUntil = Date.now() + this.LONGEST;
-					this.sendSoon();
-					throw error;
-				}
 				if ( this.isLost( error ) ) {
 					// It begins again by itself if the host is away, and soon if only one answer got lost.
 					if ( !await Away.check() ) await this.rest( Math.min( this.PATIENCE * 2 ** lost++ , this.LONGEST ) );
 					continue;
 				}
-				// Nobody is signed in any more. It goes on when the person is back.
-				if ( [ "not_signed_in" , "docs_closed" , "no_second" , "key_expired" ].includes( error.code ) ) {
+				// Nobody is signed in any more, or somebody else. It goes on when the person is back.
+				// An answer that makes no sense stops only its own page too.
+				const isSense = error instanceof HostError;
+				if ( !isSense ) console.error( error );
+				if ( !isSense || this.HOLDS.has( error.code ) ) {
+					stopped.add( this.placeOf( first ) );
+					this.held.set( this.placeOf( first ) , isSense ? error : Docs.failure( 500 , "cannot_send" , "Something went wrong in this browser." ) );
 					this.restUntil = Date.now() + this.LONGEST;
 					this.sendSoon();
-					return;
+					continue;
 				}
 				// One of them can be the reason, or all of them together are too much.
 				if ( part.length > 1 && ![ 429 , 503 ].includes( error.status ) ) most = Math.ceil( part.length / 2 );
 				else if ( this.isPassing( error ) ) await this.pass( first , error );
-				else await this.leave( first , "refused" , error );
+				else await this.stop( first , "refused" , error );
 			}
 		}
 	},
@@ -556,13 +643,14 @@ const Waiting = {
 	},
 
 	// pageFor gives a page with which an entry can be sent.
-	async pageFor( { path , account } ) {
+	async pageFor( entry ) {
+		const { path , account } = entry;
 		const { current } = Page;
 		if ( current && !current.link && !current.past && !current.isLeaving && ( current.start || "/" ) === path && current.me.id === account ) return current;
-		const place = `${account} ${path}`;
+		const place = this.placeOf( entry );
 		if ( !this.pages.has( place ) ) {
 			const page = await Away.race( () => Page.openApart( path , account ) );
-			if ( page.address ) throw Docs.failure( 404 , "not_found" , "The app has another address now." );
+			if ( page.address ) throw Docs.failure( 404 , "app_moved" , "The app has another address now." );
 			this.pages.set( place , page );
 		}
 		return this.pages.get( place );
@@ -577,8 +665,9 @@ const Waiting = {
 		const now = new Map();
 		for ( const entry of part ) {
 			const isDone = known.get( entry )?.error?.code === "already_saved";
+			if ( isDone && !await this.isShown( page , entry ) ) return;
 			if ( known.get( entry )?.error?.code === "cannot_tell" ) {
-				await this.leave( entry , "old" );
+				await this.stop( entry , "old" );
 				// Later changes of the same docs were made on top of it.
 				return;
 			}
@@ -588,10 +677,10 @@ const Waiting = {
 				if ( !( error instanceof HostError ) ) {
 					// Whatever is wrong with it, the others can go.
 					console.error( error );
-					await this.leave( entry , "refused" , { code: "cannot_send" } );
+					await this.stop( entry , "refused" , { code: "cannot_send" } );
 					break;
 				}
-				if ( this.isLost( error ) || this.isPassing( error ) ) throw error;
+				if ( this.isLost( error ) || this.isPassing( error ) || this.HOLDS.has( error.code ) ) throw error;
 				await this.failed( page , entry , error );
 				break;
 			}
@@ -614,6 +703,7 @@ const Waiting = {
 				else await this.failed( page , entry , error );
 				continue;
 			}
+			if ( answer?.error && !await this.isShown( page , entry ) ) continue;
 			if ( answer?.results ) for ( const [ at , { item , collection } ] of made.entries() ) if ( item ) Docs.copy( page , collection ).learn( item , answer.results[ at ] );
 			if ( answer?.results ) {
 				const plain = [ ...made.entries() ].filter( ( [ , { isPlain } ] ) => isPlain );
@@ -738,7 +828,7 @@ const Waiting = {
 	// who has it, or if the account has newer keys.
 	async failed( page , entry , error ) {
 		entry.sentOn = null;
-		if ( !this.STALE.has( error.code ) || ++entry.tried >= this.TRIES ) return this.leave( entry , "refused" , error );
+		if ( !this.STALE.has( error.code ) || ++entry.tried >= this.TRIES ) return this.stop( entry , "refused" , error );
 		await this.rest( Math.random() * this.WAIT * entry.tried );
 		for ( const of of new Set( entry.changes.map( ( change ) => change.of ) ) ) {
 			const copy = Docs.copy( page , page.collections.find( ( { id } ) => id === of ) );
@@ -752,12 +842,12 @@ const Waiting = {
 	// some time, because it would be in the way of all others.
 	async pass( entry , error ) {
 		const isBusy = [ 429 , 503 ].includes( error.status );
-		if ( entry && !isBusy && ++entry.tried >= this.MOST_LATE ) return this.leave( entry , "refused" , error );
+		if ( entry && !isBusy && ++entry.tried >= this.MOST_LATE ) return this.stop( entry , "refused" , error );
 		await this.rest( Math.max( error.retryAfter * 1000 , Math.min( 500 * 2 ** ( isBusy ? this.passed++ : entry?.tried ?? 0 ) , this.LONGEST ) ) );
 	},
 
-	// leave is for one that needs a decision before it can go on.
-	async leave( entry , state , { code = "" , message = "" } = {} ) {
+	// stop is for one that needs a decision before it can go on.
+	async stop( entry , state , { code = "" , message = "" } = {} ) {
 		if ( this.entries.get( entry.once ) !== entry ) return;
 		Object.assign( entry , { state , why: code , said: message } );
 		await this.write( entry );
@@ -784,7 +874,7 @@ const Waiting = {
 
 	async sendStart( page , entry ) {
 		// After that it could run a second time.
-		if ( entry.sentAt && Date.now() - entry.sentAt > this.KNOWN_FOR ) return this.leave( entry , "old" );
+		if ( entry.sentAt && Date.now() - entry.sentAt > this.KNOWN_FOR ) return this.stop( entry , "old" );
 		for ( const name of entry.reads ?? [] ) {
 			const collection = page.collections.find( ( one ) => one.name === name );
 			if ( !collection || !await Docs.isPlain( page , collection ) ) throw this.keyed();
@@ -812,7 +902,7 @@ const Waiting = {
 		if ( !await this.take( entries ) ) return false;
 		for ( const entry of [ ...entries ].reverse() ) await this.rebase( entry );
 		this.tell();
-		for ( const entry of entries ) this.tellPage( Page.current , this.touchedBy( entry ) );
+		for ( const entry of entries ) if ( this.isOf( entry , Page.current ) ) this.tellPage( Page.current , this.touchedBy( entry ) );
 		if ( !Away.isAway ) this.sendSoon();
 		return true;
 	},
@@ -847,6 +937,7 @@ const Waiting = {
 		const entry = this.entries.get( once );
 		if ( !entry ) return;
 		const isOld = entry.state === "old";
+		const before = { ...entry };
 		Object.assign( entry , { state: "waiting" , why: "" , tried: 0 } );
 		// A change that was refused goes with the same ID, because an earlier try can have saved it. One
 		// that is too old to tell is a new change now, and so is a call, whose answer said no.
@@ -855,7 +946,14 @@ const Waiting = {
 			Object.assign( entry , { once: Transport.newId() , isKept: false , wasSent: false , sentAt: undefined , at: new Date().toISOString() } );
 			this.entries.set( entry.once , entry );
 		}
-		await this.writeAll( [ entry ] , entry.once === once ? [] : [ once ] );
+		const isWritten = await this.writeAll( [ entry ] , entry.once === once ? [] : [ once ] );
+		if ( !isWritten && entry.once !== once && !before.isLoose ) {
+			// The old one is still written down, and both would be sent.
+			this.entries.delete( entry.once );
+			this.entries.set( once , Object.assign( entry , before ) );
+			this.tell();
+			throw Docs.failure( 507 , "storage_full" , Text.get( "waiting.no_room" ) );
+		}
 		this.tell();
 		if ( !Away.isAway ) this.sendSoon();
 	},
@@ -1045,7 +1143,28 @@ const Waiting = {
 	},
 
 	ofApp( page ) {
-		return this.sorted( this.entries.values() ).filter( ( { app , account , state } ) => state !== "sending" && app.id === page.app.id && account === page.me.id );
+		return this.sorted( this.entries.values() ).filter( ( entry ) => entry.state !== "sending" && this.isOf( entry , page ) );
+	},
+
+	isOf( { app , account } , page ) {
+		return Boolean( page ) && app.id === page.app.id && account === page.me.id;
+	},
+
+	// all gives what waits of every app and account that this browser can open, first that of the
+	// page. An app that does not open any more could show nothing of its own.
+	all() {
+		const page = Page.current;
+		if ( !this.isHere || page?.link ) return [];
+		const own = page ? this.ofApp( page ) : [];
+		return [ ...own , ...this.sorted( this.entries.values() ).filter( ( entry ) => entry.state !== "sending" && !own.includes( entry ) ) ];
+	},
+
+	// mayGo asks before an app opens at an address of its own while something waits for it here. It
+	// cannot be sent from here, and is not known there.
+	async mayGo( isIts ) {
+		await this.load();
+		const count = [ ...this.entries.values() ].filter( isIts ).length;
+		return count === 0 || Ask.show( Text.get( "waiting.moved_heading" ) , Text.get( "waiting.moved" , { count } ) , Text.get( "waiting.moved_go" ) , Text.get( "waiting.moved_show" ) );
 	},
 
 	// tellPage lets a page look again at docs that are not what it was told.
@@ -1131,7 +1250,8 @@ const Waiting = {
 				}
 			});
 		} catch ( error ) {
-			// Without a database there is only this tab.
+			// What was never written down is only in this tab. Anything else would come back.
+			if ( isFree && entries.some( ( { isLoose } ) => !isLoose ) ) throw Docs.failure( 500 , "not_left_out" , "The browser could not take it out." );
 			console.warn( error );
 		}
 		return isRight;

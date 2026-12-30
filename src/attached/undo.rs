@@ -97,7 +97,8 @@ pub( crate ) fn is_other( tx: &Tx , id: Uuid , changes: &[ FileChange ] ) -> Res
 /// A file as it was, if it was there.
 pub( super ) fn at( tx: &Tx , moment: &Moment , id: Uuid , record: Record ) -> Result<Option<Record>> {
 	let mut changes = Vec::new();
-	for ( action , one ) in moment.since( tx , record.collection , id )? {
+	let ( since , _held ) = actions::read_changes( tx , &moment.since( tx , record.collection , id )? )?;
+	for ( action , one ) in since {
 		if let Kept::File( change ) = actions::note( tx , action , one.number )? {
 			changes.push( change );
 		}

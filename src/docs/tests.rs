@@ -25,16 +25,22 @@ use crate::wire::{
 	AskedByKey , ByApiKey , Caller , Callers , Came , Dispatcher , Run , Sent , SignedIn , Site ,
 };
 
+mod brought;
 mod by_key;
+mod endless;
 mod escrow;
 mod files;
+mod forged_rights;
 mod keyed;
 mod links;
 mod lists;
+mod long_undo;
 mod old;
 mod once;
+mod passed;
 mod past;
 mod queries;
+mod rivals;
 mod sealed;
 mod sharing;
 mod together;
@@ -77,8 +83,8 @@ fn a_run() -> Run {
 }
 
 impl ByApiKey for Keys {
-	fn is_good( &self , _: &str ) -> bool {
-		true
+	fn whose( &self , _: &str ) -> Option<SignedIn> {
+		Some( SignedIn { session: Uuid( [ 51; 16 ] ) , person: Uuid( [ 52; 16 ] ) } )
 	}
 
 	fn by_api_key( &self , key: &str , _: &AskedByKey<'_> ) -> Result<Caller> {
@@ -887,6 +893,7 @@ fn chosen_fields_of_many_docs() {
 #[ test ]
 fn the_pages_of_a_list() {
 	let host = Host::new();
+	host.people.limit_test_storage( OTHER , 1_000_000 );
 	let mut want = Vec::new();
 	for index in 0..7 {
 		let id = format!( "doc-{index}" );

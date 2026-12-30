@@ -13,7 +13,7 @@ mod verbs;
 
 use std::collections::HashMap;
 use std::sync::mpsc::{ RecvTimeoutError , SyncSender , sync_channel };
-use std::sync::{ Arc , Mutex , MutexGuard , PoisonError , Weak };
+use std::sync::{ Arc , Mutex , MutexGuard , OnceLock , PoisonError , Weak };
 use std::thread;
 use std::time::Duration;
 
@@ -23,14 +23,18 @@ use serde::{ Deserialize , Serialize };
 
 use self::due::Known;
 use self::record::Schedule;
-pub( crate ) use self::record::{ Does , after_restore , forget_account , rights_of , size_of };
+pub( crate ) use self::record::{
+	Does , after_restore , entries_seen , forget_account , rights_of , size_of ,
+};
 pub use self::times::Cron;
 pub( crate ) use self::undo::{ Changed , take_back };
 use crate::apps::Apps;
 use crate::docs::Docs;
 use crate::encryption::Uuid;
 use crate::jobs::{ Jobs , Record as Job , State };
+use crate::keeping::steady_now;
 use crate::log;
+use crate::log::caught;
 use crate::notices::{ self , Notice , Way };
 use crate::people::{ Instance , People };
 use crate::sandboxes::Sandboxes;
@@ -60,6 +64,9 @@ pub struct Alone {
 	/// What its person signed, so that it can add to end-to-end collections.
 	#[ serde( default , skip_serializing_if = "Option::is_none" ) ]
 	pub right: Option<Uuid> ,
+	/// The API key that made the schedule. What runs ends with it.
+	#[ serde( default , skip_serializing_if = "Option::is_none" ) ]
+	pub by: Option<Uuid> ,
 }
 
 /// What this needs of the others.
@@ -75,12 +82,25 @@ pub struct Schedules {
 	parts: Parts ,
 	/// By the instance.
 	known: Mutex<HashMap<Uuid , Known>> ,
+	still_calls: OnceLock<StillCalls> ,
+	#[ cfg( test ) ]
+	pub( crate ) is_disk_full: std::sync::atomic::AtomicBool ,
 }
+
+/// Says whether an API key can still call a lambda with an account in an app: the key, the account, the
+/// app and the lambda.
+type StillCalls = Box<dyn Fn( Uuid , Uuid , Uuid , &str ) -> Result<bool> + Send + Sync>;
 
 impl Schedules {
 	#[ must_use ]
 	pub fn new( parts: Parts ) -> Arc<Self> {
-		let schedules = Arc::new( Self { parts , known: Mutex::default() } );
+		let schedules = Arc::new( Self {
+			parts ,
+			known: Mutex::default() ,
+			still_calls: OnceLock::new() ,
+			#[ cfg( test ) ]
+			is_disk_full: std::sync::atomic::AtomicBool::default() ,
+		});
 		let weak = Arc::downgrade( &schedules );
 		schedules.parts.jobs.when_closed( move |instance , job , _| {
 			let Some( schedules ) = weak.upgrade() else { return };
@@ -89,6 +109,14 @@ impl Schedules {
 			}
 		});
 		schedules
+	}
+
+	/// Has the API keys say what the one that made a schedule can still do.
+	pub fn ask_keys(
+		&self ,
+		work: impl Fn( Uuid , Uuid , Uuid , &str ) -> Result<bool> + Send + Sync + 'static ,
+	) {
+		let _ = self.still_calls.set( Box::new( work ) );
 	}
 
 	pub( crate ) fn parts( &self ) -> &Parts {
@@ -115,8 +143,16 @@ impl Schedules {
 		thread::Builder::new().name( "schedules".to_owned() ).spawn( move || {
 			while gone.recv_timeout( EVERY ) == Err( RecvTimeoutError::Timeout ) {
 				let Some( schedules ) = weak.upgrade() else { return };
-				if is_open() {
-					schedules.round( Timestamp::now() );
+				if is_open()
+					&& let Some( now ) = steady_now()
+				{
+					let done = caught( || {
+						schedules.round( now );
+						Ok( () )
+					});
+					if let Err( error ) = done {
+						log!( "[error] schedules: {error:#}" );
+					}
 				}
 			}
 		})?;

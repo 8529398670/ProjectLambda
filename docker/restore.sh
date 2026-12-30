@@ -145,5 +145,5 @@ with_keys -v "$files:/from:ro" -v "$PWD/config:/app/config" -v "$data_dir:/app/d
 unset keys
 [ -d "$from" ] || rm -rf "$files"
 
-docker/run.sh
+docker/run.sh --build
 echo "Sign in with the recovery key at $address"

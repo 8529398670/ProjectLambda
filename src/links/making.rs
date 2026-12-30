@@ -7,7 +7,7 @@ use jiff::Timestamp;
 
 use super::store::{ Drop , Saved , SealedRange , covered , ranges_of , stop };
 use super::text::{ Kind , Text };
-use super::{ Links , no_link , read_uuid };
+use super::{ Links , change , no_link , read_uuid };
 use crate::docs::{ self , read_bytes };
 use crate::encryption::{ BOX_GROWS , KEY_SIZE , SecretHash , Statement , Uuid };
 use crate::json::Json;
@@ -111,8 +111,7 @@ impl Links {
 		};
 		let size = saved.text.len() + new.as_ref().map_or( 0 , |new| new.range.key.len() );
 		self.check_space( size )?;
-		instance.database.update( |tx| {
-			let _going = reach.ending.hold().ok_or_else( Failure::key_expired )?;
+		change( reach , &instance , |tx| {
 			let all = tx.all::<Saved>( OPEN_LINKS )?;
 			if all.iter().any( |( place , _ )| *place == text.id.as_bytes() ) {
 				return Err( Failure::bad_input( "text" , "There is such a link already." ).into() );
@@ -145,6 +144,7 @@ impl Links {
 
 	/// Gives the links of this app that show a list which the account gets to, or that lead to a box
 	/// of a doc which it can read. So everybody knows who else can see what they write.
+	/// The host's own screens get all that the account made.
 	pub( super ) fn list( &self , call: &Call , input: &Input ) -> Result<Json> {
 		let reach = call.reach()?;
 		let instance = self.instance( reach )?;
@@ -156,10 +156,12 @@ impl Links {
 			let ( id , text ) = ( Uuid::from_slice( &place )? , saved.read()? );
 			let is_wanted = list.is_none_or( |one| text.list == Some( one ) )
 				&& drop.is_none_or( |one| text.drop == Some( one ) );
-			if !is_wanted || text.app != reach.app {
+			let is_own_screen = saved.by == reach.account && reach.app == reach.account;
+			if !is_wanted || text.app != reach.app && !is_own_screen {
 				continue;
 			}
-			let is_near = instance.database.view( |tx| is_near( tx , &instance , reach , &text ) )?;
+			let is_near = is_own_screen
+				|| instance.database.view( |tx| is_near( tx , &instance , reach , &text ) )?;
 			if is_near {
 				let works = self.people.live_link( &instance , id )?.is_some();
 				items.push( show( id , &saved , &text , works ) );
@@ -168,20 +170,20 @@ impl Links {
 		Ok( Json::object( [ ( "items" , Json::List( items ) ) ] ) )
 	}
 
-	/// Stops a link. Whoever manages what it shows can do that, and whoever made it.
+	/// Stops a link. Whoever manages what it shows can do that, and whoever made it, also from the
+	/// host's own screens.
 	pub( super ) fn stop( &self , call: &Call , input: &Input ) -> Result<Json> {
 		let ( reach , id ) = ( call.reach()? , read_uuid( input , "id" )? );
 		let instance = self.instance( reach )?;
-		instance.database.update( |tx| {
-			let _going = reach.ending.hold().ok_or_else( Failure::key_expired )?;
+		change( reach , &instance , |tx| {
 			let saved = tx.get::<Saved>( OPEN_LINKS , id.as_bytes() )?.ok_or_else( no_link )?;
 			let text = saved.read()?;
-			if text.app != reach.app
-				|| saved.by != reach.account && !is_near( tx , &instance , reach , &text )?
-			{
+			let is_own = saved.by == reach.account;
+			let is_here = text.app == reach.app || is_own && reach.app == reach.account;
+			if !is_here || !is_own && !is_near( tx , &instance , reach , &text )? {
 				return Err( no_link().into() );
 			}
-			let may = saved.by == reach.account
+			let may = is_own
 				|| match ( text.list , text.drop ) {
 					( Some( list ) , _ ) => newest_secret( tx , reach.account , list ).is_ok() ,
 					( _ , Some( drop ) ) => match tx.get::<Drop>( BOXES , drop.as_bytes() )? {
@@ -206,8 +208,7 @@ impl Links {
 	pub( super ) fn add_keys( &self , call: &Call , input: &Input ) -> Result<Json> {
 		let ( reach , id ) = ( call.reach()? , read_uuid( input , "id" )? );
 		let instance = self.instance( reach )?;
-		instance.database.update( |tx| {
-			let _going = reach.ending.hold().ok_or_else( Failure::key_expired )?;
+		change( reach , &instance , |tx| {
 			let saved = tx.get::<Saved>( OPEN_LINKS , id.as_bytes() )?.ok_or_else( no_link )?;
 			let text = saved.read()?;
 			let newest = newest_secret( tx , reach.account , text.list.ok_or_else( no_link )? )?;

@@ -32,7 +32,7 @@ use crate::indexes::Entry as Indexed;
 use crate::json::{ Json , MOST_VALUES , Object , write_object };
 use crate::keeping::trusted_now;
 use crate::lambdas::Keyed;
-use crate::links;
+use crate::links::{ self , OfDocs };
 use crate::lists::text::Can;
 use crate::lists::{ self , Sight };
 use crate::people::Instance;
@@ -138,6 +138,8 @@ pub( super ) struct Writer<'a> {
 	unread: BTreeSet<Uuid> ,
 	/// The files that go from the disk once all of it is saved.
 	pub gone: Vec<Uuid> ,
+	/// The drop boxes of all docs, once one of them is deleted for good.
+	pub boxes: Option<OfDocs> ,
 	pub recorder: Option<Recorder> ,
 	/// Whether the state before a change is kept.
 	pub keeps_old: bool ,
@@ -368,6 +370,7 @@ impl Docs {
 				indexed_size: 0 ,
 				unread: BTreeSet::new() ,
 				gone: Vec::new() ,
+				boxes: None ,
 				recorder: who.origin.map( |origin| Recorder::new( origin , now ) ) ,
 				keeps_old: true ,
 				keeps_all: false ,
@@ -776,7 +779,7 @@ impl Writer<'_> {
 			let room = self.room.unwrap_or( 0 );
 			self.room =
 				Some( room.checked_sub( record.size() ).ok_or_else( Failure::out_of_space )? );
-			self.tx.put( DOC_INDEX , &place , &record )?;
+			self.tx.replace( DOC_INDEX , &place , &record )?;
 			let entry = record.open( meta.clone() )?;
 			self.indexed_size += entry.size();
 			self.indexed.push( ( collection.stamp , doc , Some( entry ) ) );

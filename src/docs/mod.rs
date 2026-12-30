@@ -27,6 +27,7 @@ mod take_in;
 mod tests;
 mod trash;
 mod undo;
+mod weight;
 mod write;
 
 pub( crate ) use crate::actions::Shared;
@@ -75,10 +76,10 @@ use crate::links;
 use crate::lists::text::{ Can , Rights };
 use crate::lists::{ Sight , Under };
 use crate::people::{ Instance , People };
-use crate::room::{ Held , Turns };
+use crate::room::{ Asker , Held , Turns };
 use crate::store::{
 	Bucket , COPIES , DOC_BODY , DOC_CHANGES , DOC_IDS , DOC_INDEX , DOC_META , LIST_CHANGES , LOST ,
-	TO_DELETE , Tx ,
+	TO_DELETE , Tx , WriteTx ,
 };
 use crate::wire::{ Access , Call , Failure , Input , Kind , Limits , Reach , Registry , Verb };
 
@@ -104,8 +105,45 @@ pub const LONGEST: Duration = Duration::from_secs( 3 );
 /// How many records are read at once.
 const AT_ONCE: usize = 1000;
 
+/// How many long looks at how docs were one account can have, with those that wait.
+const LOOKS: usize = 4;
+
 /// How long a call can wait for its turn.
 const LONGEST_WAIT: Duration = Duration::from_secs( 10 );
+
+/// How many records of a collection go at once, before it looks at the time.
+const PURGED_AT_ONCE: usize = 100;
+
+/// Takes some of what a removed collection has away, and says whether there was any. The files that
+/// went are added to `gone`.
+fn purge_some( tx: &WriteTx , collection: Uuid , gone: &mut Vec<Uuid> ) -> Result<bool> {
+	let prefix = collection.as_bytes();
+	let metas = tx.list::<Meta>( DOC_META , prefix , None , PURGED_AT_ONCE )?;
+	for ( place , meta ) in &metas {
+		if let Some( permit ) = permits::permit_of( meta ) {
+			permits::release( tx , permit )?;
+		}
+		tx.delete( DOC_META , place )?;
+	}
+	if !metas.is_empty() {
+		return Ok( true );
+	}
+	for bucket in [ DOC_BODY , DOC_IDS , DOC_INDEX , DOC_CHANGES , TO_DELETE ] {
+		let places = tx.places( bucket , prefix , None , PURGED_AT_ONCE )?;
+		for place in &places {
+			tx.delete( bucket , place )?;
+		}
+		if !places.is_empty() {
+			return Ok( true );
+		}
+	}
+	let files = attached::remove_of_collection( tx , collection , PURGED_AT_ONCE )?;
+	let has_files = !files.is_empty();
+	gone.extend( files );
+	Ok( has_files
+		|| copies::remove_some( tx , prefix )?
+		|| links::remove_entries( tx , collection , PURGED_AT_ONCE )? )
+}
 
 /// The `docs.*` verbs.
 pub struct Docs {
@@ -114,6 +152,8 @@ pub struct Docs {
 	indexes: Memory<Meta> ,
 	/// Those of queries.
 	turns: Turns ,
+	/// Those of long looks at how docs were.
+	looks: Turns ,
 	/// What takes back what lambdas did elsewhere.
 	taker: OnceLock<Arc<dyn TakeBack>> ,
 }
@@ -226,7 +266,8 @@ impl Docs {
 	#[ must_use ]
 	pub fn new( settings: Settings , people: Arc<People> ) -> Arc<Self> {
 		let ( indexes , turns ) = ( Memory::default() , Turns::new( 2 ) );
-		Arc::new( Self { settings , people , indexes , turns , taker: OnceLock::new() } )
+		let looks = Turns::new( 2 ).with_most( LOOKS ).with_one_left();
+		Arc::new( Self { settings , people , indexes , turns , looks , taker: OnceLock::new() } )
 	}
 
 	/// Says what takes back what lambdas did elsewhere. There is nothing before that.
@@ -295,7 +336,8 @@ impl Docs {
 	}
 
 	/// Deletes a removed collection for good, with every doc and file in it. It could have come
-	/// back until `until`.
+	/// back until `until`. One that was `removed` at some moment and came back since stays, and then this
+	/// says no.
 	///
 	/// # Errors
 	///
@@ -305,33 +347,50 @@ impl Docs {
 		instance: &Instance ,
 		collection: Uuid ,
 		until: Timestamp ,
-	) -> Result<()> {
-		let prefix = collection.as_bytes();
-		let gone = instance.collections.purge( collection , &instance.database , |tx| {
-			early::note( tx , early::Kind::Collection , collection , collection , until )?;
-			copies::remove_all( tx , prefix )?;
-			for ( _ , meta ) in tx.list::<Meta>( DOC_META , prefix , None , usize::MAX )? {
-				if let Some( permit ) = permits::permit_of( &meta ) {
-					permits::release( tx , permit )?;
-				}
-			}
-			for bucket in [ DOC_META , DOC_BODY , DOC_IDS , DOC_INDEX , DOC_CHANGES , TO_DELETE ] {
-				tx.delete_all( bucket , prefix )?;
-			}
-			// Here the collection is not first in the place.
-			for bucket in [ LIST_CHANGES , LOST ] {
-				for place in tx.places( bucket , &[] , None , usize::MAX )? {
-					if place[ 16..32 ] == *prefix {
-						tx.delete( bucket , &place )?;
+		removed: Option<Timestamp> ,
+	) -> Result<bool> {
+		let database = &instance.database;
+		let turn = || database.turn( Asker::HOST , LONGEST_WAIT ).ok_or_else( Failure::no_room );
+		// From here on it cannot come back. If the host stops, the next round goes on with it.
+		let is_going = instance.collections.begin_purge( collection , database , removed , |tx| {
+			early::note( tx , early::Kind::Collection , collection , collection , until )
+		})?;
+		if !is_going {
+			return Ok( false );
+		}
+		loop {
+			let _turn = turn()?;
+			let ( gone , is_end ) = database.update( |tx| {
+				let ( mut gone , start ) = ( Vec::new() , Instant::now() );
+				while purge_some( tx , collection , &mut gone )? {
+					if start.elapsed() > trash::LONGEST_STEP {
+						return Ok( ( gone , false ) );
 					}
 				}
+				Ok( ( gone , true ) )
+			})?;
+			attached::unlink( &self.settings.data_dir , instance.id , &gone );
+			if is_end {
+				break;
 			}
+		}
+		// Here the collection is not first in the place, so finding them takes longer.
+		for bucket in [ LIST_CHANGES , LOST ] {
+			let is_own = |place: &Vec<u8>| place[ 16..32 ] == *collection.as_bytes();
+			let all = database.view( |tx| tx.places( bucket , &[] , None , usize::MAX ) )?;
+			let own = all.into_iter().filter( is_own ).collect::<Vec<_>>();
+			for some in own.chunks( AT_ONCE ) {
+				let _turn = turn()?;
+				database
+					.update( |tx| some.iter().try_for_each( |place| tx.delete( bucket , place ) ) )?;
+			}
+		}
+		let _turn = turn()?;
+		instance.collections.purge( collection , database , |tx| {
 			actions::forget( tx , collection , None )?;
-			links::remove_boxes( tx , |one , _| one == collection )?;
-			attached::remove_of_collection( tx , collection )
+			links::remove_boxes( tx , collection )
 		})?;
-		attached::unlink( &self.settings.data_dir , instance.id , &gone );
-		Ok( () )
+		Ok( true )
 	}
 
 	/// Adds the verbs of this module.

@@ -33,8 +33,10 @@ use crate::config::{ Notifications , Sender };
 use crate::docs::Docs;
 use crate::encryption::{ PushKey , Uuid , hash_text };
 use crate::json::{ Json , Object };
+use crate::keeping::steady_now;
 use crate::live::Live;
 use crate::log;
+use crate::log::caught;
 use crate::people::People;
 use crate::store::{
 	NOTICE_CHOICES , NOTICES , NOTICES_UNREAD , NOTICES_WAITING , PUSH_DEVICES , Tx , WriteTx ,
@@ -405,12 +407,14 @@ impl Notices {
 				if !is_open() {
 					continue;
 				}
-				let now = Timestamp::now();
-				if let Err( error ) = notices
-					.tell_pages()
-					.and_then( |()| notices.send_due( now ) )
-					.and_then( |()| notices.thin( now ) )
-				{
+				let send = || {
+					notices.tell_pages()?;
+					// Those whose time is over are dropped, and a wrong clock must not do that.
+					let Some( now ) = steady_now() else { return Ok( () ) };
+					notices.send_due( now )?;
+					notices.thin( now )
+				};
+				if let Err( error ) = caught( send ) {
 					log!( "[error] sending notifications: {error:#}" );
 					// Nothing is gained by trying again at once.
 					if let Err( RecvTimeoutError::Disconnected ) = gone.recv_timeout( EVERY ) {
@@ -458,7 +462,10 @@ impl Notices {
 	pub fn send_due( &self , now: Timestamp ) -> Result<()> {
 		let _one_at_a_time = lock( &self.sending );
 		let mut all = self.database().view( |tx| tx.all::<Waiting>( NOTICES_WAITING ) )?;
-		all.retain( |( _ , one )| one.next <= now );
+		// One that is further away than any wait is from a clock that was ahead.
+		all.retain( |( _ , one )| {
+			one.next <= now || one.next.duration_since( now ) > SignedDuration::from_hours( 24 )
+		});
 		for some in all.chunks( AT_ONCE ) {
 			thread::scope( |scope| {
 				let work: Vec<_> = some
@@ -518,12 +525,12 @@ impl Notices {
 			}
 			Carried::NotNow( problem ) => {
 				log!( "[notices] {}, for now: {problem}" , one.to.kind() );
-				let later = Waiting {
-					next: now + one.wait ,
-					wait: ( one.wait * 2 ).min( LAST_WAIT ) ,
-					..one.clone()
+				// It can have been read or replaced while it was on its way, and then it stays away.
+				let later = |one: &mut Waiting| {
+					one.next = now + one.wait;
+					one.wait = ( one.wait * 2 ).min( LAST_WAIT );
 				};
-				self.database().update( |tx| tx.put( NOTICES_WAITING , place , &later ) )
+				self.database().update( |tx| tx.change( NOTICES_WAITING , place , later ) ).map( drop )
 			}
 		}
 	}

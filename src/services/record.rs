@@ -3,11 +3,14 @@
 use std::collections::{ BTreeMap , BTreeSet };
 
 use anyhow::Result;
+use base64::Engine as _;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use jiff::Timestamp;
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
 use serde::{ Deserialize , Deserializer , Serialize , Serializer };
 
+use crate::backup::standing::Marks;
 use crate::config::Hidden;
 use crate::encryption::Uuid;
 use crate::store::{ CONNECTED , SERVICE_COUNTS , Tx , WriteTx };
@@ -56,6 +59,13 @@ pub( super ) struct Token {
 	pub until: Option<Timestamp> ,
 }
 
+impl Token {
+	/// Whether it still works for a while.
+	pub fn lasts( &self , now: Timestamp ) -> bool {
+		self.until.is_none_or( |until| until.duration_since( now ) > super::LEAST )
+	}
+}
+
 fn write<S: Serializer>( value: &Hidden , to: S ) -> Result<S::Ok , S::Error> {
 	to.serialize_str( value.reveal() )
 }
@@ -101,6 +111,43 @@ pub( super ) fn place_of( account: Uuid , service: &str ) -> Vec<u8> {
 
 pub( super ) fn find( tx: &Tx , account: Uuid , service: &str ) -> Result<Option<Connected>> {
 	tx.get( CONNECTED , &place_of( account , service ) )
+}
+
+/// When each service was connected, and the apps that may use it, for what a restore has to know. Its key
+/// and its limit change only when it is connected anew.
+pub( crate ) fn standing( tx: &Tx ) -> Result<Marks> {
+	let all = tx.all::<Connected>( CONNECTED )?.into_iter();
+	Ok( all.map( |( place , one )| ( name_of( &place ) , mark_of( &one ) ) ).collect() )
+}
+
+/// Forgets the services that are not among these or were connected anew, and takes the others from the
+/// apps that are not.
+pub( crate ) fn end_others( tx: &WriteTx , standing: &Marks ) -> Result<usize> {
+	let mut ended = 0;
+	for ( place , mut one ) in tx.all::<Connected>( CONNECTED )? {
+		let mark = standing.get( &name_of( &place ) ).map( |mark| mark.split( ' ' ).collect::<Vec<_>>() );
+		let Some( apps ) = mark.filter( |mark| mark[ 0 ] == one.at.to_string() ) else {
+			tx.delete( CONNECTED , &place )?;
+			ended += 1;
+			continue;
+		};
+		let before = one.apps.len();
+		one.apps.retain( |app| apps[ 1.. ].contains( &&*app.to_string() ) );
+		if one.apps.len() < before {
+			tx.put( CONNECTED , &place , &one )?;
+			ended += 1;
+		}
+	}
+	Ok( ended )
+}
+
+fn name_of( place: &[ u8 ] ) -> String {
+	URL_SAFE_NO_PAD.encode( place )
+}
+
+fn mark_of( one: &Connected ) -> String {
+	let apps = one.apps.iter().map( ToString::to_string );
+	std::iter::once( one.at.to_string() ).chain( apps ).collect::<Vec<_>>().join( " " )
 }
 
 /// How often a key was handed out on one day.

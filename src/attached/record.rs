@@ -2,14 +2,15 @@
 
 use std::collections::btree_map::Entry;
 use std::collections::{ BTreeMap , BTreeSet };
+use std::fs;
 use std::path::{ Path , PathBuf };
-use std::{ fs , io };
 
 use anyhow::Result;
 use jiff::Timestamp;
 use serde::{ Deserialize , Serialize };
 
 use crate::actions;
+use crate::backup::{ self , What , early };
 use crate::docs::Due;
 use crate::docs::FilesKeys;
 use crate::encryption::{ BODY_GROWS , Uuid };
@@ -130,11 +131,11 @@ pub( crate ) fn pass_on( tx: &WriteTx , doc: ( Uuid , Uuid ) , from: Uuid , to: 
 	Ok( () )
 }
 
-/// A file with its small copies, also those that are not finished. These are not in the list of
-/// the original yet.
+/// A file with its small copies. One that is not finished is not among them: without its original it
+/// cannot be finished, and goes like every upload to which nothing comes.
 fn with_copies( tx: &Tx , id: Uuid , record: &Record ) -> Result<Vec<( Uuid , Record )>> {
 	let mut all = vec![ ( id , record.clone() ) ];
-	for other in of_doc( tx , ( record.collection , record.doc ) , None , usize::MAX )? {
+	for other in record.copies.values().copied() {
 		if let Some( found ) = find( tx , other )?
 			&& found.copy_of.as_ref().is_some_and( |( original , _ )| *original == id )
 		{
@@ -226,15 +227,15 @@ pub fn sizes( tx: &Tx ) -> Result<BTreeMap<Uuid , Sizes>> {
 	Ok( sizes )
 }
 
-/// The same for all files of a collection.
-pub fn remove_of_collection( tx: &WriteTx , collection: Uuid ) -> Result<Vec<Uuid>> {
+/// The same for some of the files of a collection.
+pub fn remove_of_collection( tx: &WriteTx , collection: Uuid , most: usize ) -> Result<Vec<Uuid>> {
 	let mut gone = Vec::new();
-	for ( place , () ) in tx.list::<()>( FILES_OF_DOC , collection.as_bytes() , None , usize::MAX )? {
+	for ( place , () ) in tx.list::<()>( FILES_OF_DOC , collection.as_bytes() , None , most )? {
 		let id = Uuid::from_slice( &place[ 32.. ] )?;
 		tx.delete( FILES , id.as_bytes() )?;
+		tx.delete( FILES_OF_DOC , &place )?;
 		gone.push( id );
 	}
-	tx.delete_all( FILES_OF_DOC , collection.as_bytes() )?;
 	Ok( gone )
 }
 
@@ -267,11 +268,8 @@ pub fn folder_of( data_dir: &Path , instance: Uuid ) -> PathBuf {
 /// Deletes the bytes of files that no record names any more. What is left after an error goes
 /// with the next sweep.
 pub fn unlink( data_dir: &Path , instance: Uuid , gone: &[ Uuid ] ) {
-	let folder = folder_of( data_dir , instance );
 	for id in gone {
-		if let Err( error ) = fs::remove_file( folder.join( id.to_string() ) )
-			&& error.kind() != io::ErrorKind::NotFound
-		{
+		if let Err( error ) = backup::delete( data_dir , &What::File { instance , id: *id } ) {
 			log!( "[error] the bytes of a file could not be deleted: {error}" );
 		}
 	}
@@ -290,6 +288,7 @@ pub fn take_in(
 		anyhow::ensure!( find( out , id )?.is_none() , "a file of the export is here already" );
 		record.collection = to;
 		add( out , id , &record )?;
+		early::come_back( out , to , id )?;
 		if let Some( gone ) = record.gone.filter( |_| record.copy_of.is_none() ) {
 			out.put( TO_DELETE , &Due::File.place( to , gone.at , id ) , &() )?;
 		}

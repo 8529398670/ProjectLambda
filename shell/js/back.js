@@ -84,7 +84,7 @@ const Back = {
 	// If the doc is deleted, `data` is what would come back. It gives the doc after that, the
 	// changes for the note of it, and in clashes what it left because someone changed it since.
 	take( changes , wasThere , data ) {
-		const back = { data , done: [] , clashes: [] };
+		const back = { data , done: [] , clashes: [] , clashed: new Set() };
 		let isThere = wasThere;
 		for ( const change of changes ) {
 			if ( change.kind === "made" || change.kind === "restored" ) isThere = false;
@@ -152,10 +152,11 @@ const Back = {
 			if ( list.length === length && items.every( ( { at , value } ) => plain[ at ] === Fields.plain( value ) ) ) {
 				for ( const { at } of items ) taken.add( at );
 			} else {
-				for ( const { value } of [ ...items ].reverse() ) {
-					const wanted = Fields.plain( value );
-					const at = plain.findLastIndex( ( item , at ) => item === wanted && !taken.has( at ) );
-					if ( at !== -1 ) taken.add( at );
+				// Where each is, the last one at the end.
+				const places = Map.groupBy( plain.keys() , ( at ) => plain[ at ] );
+				for ( const { value } of items ) {
+					const at = places.get( Fields.plain( value ) )?.pop();
+					if ( at !== undefined ) taken.add( at );
 				}
 			}
 			const left = list.filter( ( _ , at ) => !taken.has( at ) );
@@ -184,8 +185,12 @@ const Back = {
 		},
 	},
 
+	// clash says it once for each field.
 	clash( back , path ) {
-		back.clashes.push( { path: Fields.show( path ) , ...this.has( "value" , Fields.get( back.data , path ) ) } );
+		const shown = Fields.show( path );
+		if ( back.clashed.has( shown ) ) return;
+		back.clashed.add( shown );
+		back.clashes.push( { path: shown , ...this.has( "value" , Fields.get( back.data , path ) ) } );
 	},
 
 	// write writes a field, or takes it out with the objects that were made for it. It gives how

@@ -27,6 +27,7 @@ const Schedules = {
 		} , this.SMALL );
 		const remove = Devices.button( "schedules.delete" , async () => {
 			await Transport.send( "my_schedules.delete" , about );
+			if ( own && one.right ) await Granting.tellStopped( [ account ] , one.right.id , null , one.right.is_signed );
 			row.closest( ".card" ).replaceWith( await this.card( accounts , instance ) );
 		});
 		const own = accounts.find( ( mine ) => mine.id === account );
@@ -43,7 +44,7 @@ const Schedules = {
 			problem: one.paused ? Text.get( `schedules.paused_${one.paused}` ) : this.isRefused( one ) && Text.get( "schedules.not_allowed" ),
 			buttons: [
 				this.isRefused( one ) && own && Build.button( Text.get( "schedules.allow" ) , async () => {
-					await Granting.allowAsked( one );
+					await Granting.askAllowed( one );
 					row.closest( ".card" ).replaceWith( await this.card( accounts , instance ) );
 				} , this.SMALL ),
 				!instance && act( "schedules.run" , "run" , "schedules.started" ),
@@ -166,6 +167,7 @@ const Schedules = {
 	// has what was picked before. `changed` hears which collections there are.
 	async chooser( accounts , one , changed = () => {} ) {
 		const open = accounts.filter( ( { is_over } ) => !is_over );
+		await Called.hearOwn( open.map( ( { id , name , instance } ) => ( { id , name , instance: instance.name } ) ) );
 		const account = Build.select( open.map( ( mine ) => [ mine.id , Switch.nameOf( mine ) ] ) , one?.account ?? open[ 0 ].id );
 		const [ app , lambda ] = [ Build.select( [] ) , Build.select( [] ) ];
 		app.required = lambda.required = true;
@@ -199,14 +201,20 @@ const Schedules = {
 			changed( [ ...found.keys() ] );
 		};
 		const drawLambdas = ( isNew ) => {
-			fill( lambda , ( apps.find( ( { id } ) => id === app.value )?.lambdas ?? [] ).map( ( { name } ) => [ name , name ] ) , isNew ? undefined : one?.lambda );
+			const options = ( apps.find( ( { id } ) => id === app.value )?.lambdas ?? [] ).map( ( { name } ) => [ name , name ] );
+			// It never runs another one by itself. Without a value the form is not sent.
+			const isGone = !isNew && one && !options.some( ( [ name ] ) => name === one.lambda );
+			if ( isGone ) options.unshift( [ "" , Text.get( "schedules.no_lambda" , { name: one.lambda } ) ] );
+			fill( lambda , options , isNew ? undefined : isGone ? "" : one?.lambda );
 			drawCollections( isNew );
 		};
 		const load = async ( isNew ) => {
 			( { apps } = await Transport.send( "my_schedules.choices" , { account: account.value } ) );
 			apps = apps.filter( ( { lambdas } ) => lambdas.length > 0 );
-			const wanted = !isNew && apps.find( ( { name , lambdas } ) => name === ( one?.app_name ?? one?.app ) && lambdas.some( ( { name } ) => name === one.lambda ) );
-			fill( app , apps.map( ( { id , name } ) => [ id , name ] ) , wanted?.id );
+			const wanted = !isNew && ( one?.app_id ?? one?.app );
+			const options = apps.map( ( { id , name } ) => [ id , name ] );
+			if ( wanted && !apps.some( ( { id } ) => id === wanted ) ) options.unshift( [ wanted , Text.get( "schedules.no_app" ) ] );
+			fill( app , options , wanted );
 			drawLambdas( isNew );
 		};
 		account.addEventListener( "change" , () => load( true ) );
@@ -248,7 +256,9 @@ const Schedules = {
 			} catch {
 				throw new HostError( 400 , { code: "bad_input" , message: Text.get( "schedules.bad_input" ) , source: "browser" } );
 			}
-			await Granting.allowAsked( await Transport.send( "my_schedules.save" , { ...chooser.value() , name: name.value , input: given , ...picker.value() , zone } ) );
+			const picked = chooser.value();
+			await Called.sureOwn( [ { id: picked.account } ] );
+			await Granting.allowAsked( await Transport.send( "my_schedules.save" , { ...picked , name: name.value , input: given , ...picker.value() , zone } ) , picked );
 			Manage.leave( Text.get( "editor.saved" ) );
 		},
 			Build.field( Text.get( "schedules.name" ) , name ),

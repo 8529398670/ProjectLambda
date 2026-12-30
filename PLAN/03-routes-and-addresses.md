@@ -42,7 +42,7 @@ Any app can have its own address, on the same domain as the host or on another o
 - **What is there**: the app at `/`, and under `/_host/` only what the shell needs to show it. The home screen, My account, setup, passkeys, the API for scripts and Claude connectors stay at the main address, and the bar’s links lead there.
 - **Nothing changes for pages.** They run in the same [locked frame](04-ui-pages.md#the-shell), and the client library hands them the same views at either address. The frame stays as strict, because the shell at the app’s address holds keys too.
 - **The slug stays**, for links to the main address, the connector and commands.
-- **Links to the app** that the host makes, such as in notifications, view links and send links, use its own address.
+- **Links to the app** that the host makes, such as in notifications, view links and send links, use its own address. A view link or send link opens where it was made, also if the app gets an address of its own later.
 - **Changing or removing it** ends the sign-ins at the old address, which then gets a 404. Without one, the app opens at its slug again.
 
 ### Public addresses

@@ -14,7 +14,7 @@ use tokio::task::spawn_blocking;
 use tokio::time::timeout;
 
 use super::body::Body;
-use super::{ Response , Server , contents , set_retry };
+use super::{ One , Response , Server , contents , set_retry };
 use crate::connection::{ PLACE_SIZE , STRANGER_SIZE };
 use crate::encryption::Uuid;
 use crate::log;
@@ -46,19 +46,22 @@ impl Server {
 		request: Request<Incoming> ,
 	) -> Response {
 		// Whatever else says who sends it is refused here, so nobody but a script needs more.
-		let is_keyed = self.has_api_key( request.headers() ).await;
-		let ( came , most , share ) = if is_keyed {
+		let one = self.whose_key( request.headers() ).await;
+		let ( came , most , share ) = if one.is_some() {
 			( Came::Keyed , self.settings.call_size , Share::Known )
 		} else {
 			( Came::Plain , self.settings.call_size.min( STRANGER_SIZE ) , Share::Strangers )
 		};
-		let limit = async |_: &[ u8 ]| ( most , Some( Held::of( share ) ) );
-		let ( parts , body , _held ) = match take( request , JSON , Copies::Two , limit ).await {
+		let part = one.as_ref().map( |one| one.part.clone() );
+		let limit = async |_: &[ u8 ]| ( most , Some( Held::within( share , part ) ) );
+		let ( parts , body , held ) = match take( request , JSON , Copies::Two , limit ).await {
 			Ok( taken ) => taken ,
 			Err( response ) => return *response ,
 		};
-		let sent = self.sent( body , came , visitor , site , &parts.headers );
-		let envelope = dispatch( &self.dispatcher , sent , () ).await;
+		let seat = Seat::in_all( &self.turns_of( one.as_ref() ) ).await;
+		let part = one.map( |one| one.part );
+		let sent = Sent { part , seat , ..self.sent( body , came , visitor , site , &parts.headers ) };
+		let envelope = dispatch( &self.dispatcher , sent , held ).await;
 		let set_cookie = envelope.set_cookie.clone();
 		let mut response = send( envelope );
 		self.give_cookie( &mut response , set_cookie.as_ref() );
@@ -79,18 +82,21 @@ impl Server {
 			Some( Ok( asked ) ) => asked.to_string().into_bytes() ,
 		};
 		let is_new = request.method() == Method::POST;
-		let came =
-			if self.has_api_key( request.headers() ).await { Came::Keyed } else { Came::Plain };
+		let one = self.whose_key( request.headers() ).await;
+		let came = if one.is_some() { Came::Keyed } else { Came::Plain };
+		let asker = one.as_ref().map( |one| one.asker );
 		let ( parts , contents ) = request.into_parts();
 		let sent = Sent {
 			beside: Some( Vec::new() ) ,
+			seat: Seat::in_all( &self.turns_of( one.as_ref() ) ).await ,
+			part: one.map( |one| one.part ) ,
 			..self.sent( body , came , visitor , site , &parts.headers )
 		};
 		let envelope = dispatch( &self.dispatcher , sent , () ).await;
 		if is_new {
-			contents::take( envelope , contents ).await
+			contents::take( envelope , contents , asker ).await
 		} else {
-			contents::send( envelope , &parts.headers )
+			contents::send( envelope , &parts.headers , asker )
 		}
 	}
 
@@ -121,14 +127,18 @@ impl Server {
 		}
 	}
 
-	/// Whether a request has a good API key in its header, and nothing that a browser adds.
-	pub( super ) async fn has_api_key( &self , headers: &HeaderMap ) -> bool {
-		let Some( key ) = bearer( headers ) else { return false };
-		if !self.read_cookie( headers ).is_empty() {
-			return false;
-		}
+	/// What there is for the API key in the header of a request, if it is a good one and nothing is
+	/// there that a browser adds.
+	async fn whose_key( &self , headers: &HeaderMap ) -> Option<One> {
+		let key = bearer( headers ).filter( |_| self.read_cookie( headers ).is_empty() )?;
+		self.one_with( key ).await
+	}
+
+	/// What there is for a good API key.
+	pub( super ) async fn one_with( &self , key: String ) -> Option<One> {
 		let dispatcher = Arc::clone( &self.dispatcher );
-		spawn_blocking( move || dispatcher.is_api_key( &key ) ).await.unwrap_or( false )
+		let whose = spawn_blocking( move || dispatcher.whose_key( &key ) ).await.ok()??;
+		Some( self.one_of( whose ) )
 	}
 
 	/// Counts the tries at a sign-in link of one visitor.

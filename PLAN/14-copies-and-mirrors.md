@@ -87,6 +87,7 @@ A merge moves everything from one thing into another of the same kind. The one t
 | Two groups | Members and docs come together. Groups of two instances are [moved](#moving-a-group) first |
 
 - **A preview first**, as for every move: what goes over, what is left out and why, and who gets to see what they could not see before.
+- **Both people sign it.** Each browser remembers [whose an account is](16-threat-model.md), and refuses another person for it. So the one who gives up an account signs who has it from then on, and browsers go by that and not by what the host says.
 - **What clashes is settled there**, with something already picked for each:
 
 | Clash | Picked unless changed |

@@ -36,14 +36,15 @@ impl Images {
 		for ( place , image ) in people.database().view( |tx| tx.all::<Image>( IMAGES ) )? {
 			all.insert( Uuid::from_slice( &place )? , image );
 		}
-		let mut used = Vec::new();
-		for ( id , image ) in all.iter_mut().filter( |( id , _ )| live.contains( id ) ) {
-			image.used = Timestamp::now();
-			used.push( ( *id , image.clone() ) );
-		}
+		let used: Vec<_> = all.iter_mut().filter( |( id , _ )| live.contains( id ) ).collect();
 		if !used.is_empty() {
 			people.database().update( |tx| {
-				used.iter().try_for_each( |( id , image )| tx.put( IMAGES , id.as_bytes() , image ) )
+				let now = Timestamp::now();
+				for ( id , image ) in used {
+					image.used = now;
+					tx.change( IMAGES , id.as_bytes() , |one: &mut Image| one.used = now )?;
+				}
+				Ok( () )
 			})?;
 		}
 		Ok( Self { people , all: Mutex::new( all ) } )
@@ -69,7 +70,7 @@ impl Images {
 	/// Those of the database.
 	pub fn add( &self , id: Uuid , env: BTreeMap<String , String> ) -> Result<()> {
 		let image = Image { env , used: Timestamp::now() };
-		self.people.database().update( |tx| tx.put( IMAGES , id.as_bytes() , &image ) )?;
+		self.people.database().update( |tx| tx.replace( IMAGES , id.as_bytes() , &image ) )?;
 		self.lock().insert( id , image );
 		Ok( () )
 	}

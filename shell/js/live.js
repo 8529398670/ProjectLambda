@@ -43,7 +43,7 @@ const Live = {
 		document.getElementById( "news-again" ).addEventListener( "click" , () => {
 			const page = Page.current;
 			this.hideLine();
-			if ( page ) Frame.again( ( place ) => { page.place = place; } );
+			if ( page ) Page.again( page );
 		});
 		document.getElementById( "news-close" ).addEventListener( "click" , () => this.hideLine() );
 	},
@@ -312,7 +312,7 @@ const Live = {
 	async whoIsHere( page , { place: id , accounts } ) {
 		const place = this.places.get( id );
 		if ( !place ) return this.early.set( id , accounts );
-		const found = await Sharing.names( { ask: ( verb , input ) => Docs.ask( page , verb , input ) } , accounts );
+		const found = await Sharing.names( { me: page.me.id , ask: ( verb , input ) => Docs.ask( page , verb , input ) } , accounts );
 		place.who = accounts.map( ( account ) => ( { account , name: account === page.me.id ? page.me.name : Sharing.nameOf( found , account ) } ) );
 		this.tellWho( page , place );
 	},
@@ -367,6 +367,7 @@ const Live = {
 		if ( bytes.length > this.MOST ) throw Docs.failure( 413 , "too_big" , `A message can have ${this.MOST} bytes at most.` , { limit: this.MOST } );
 		for ( let isFresh = false; ; isFresh = true ) {
 			const key = await this.keyOf( page , place , isFresh );
+			if ( key && place.target.group ) await Sharing.proven( await Sharing.open( page ) , place.target.group );
 			// None is used twice, also if this one does not arrive.
 			const number = ++place.number;
 			const message = key ? Crypt.base64( Crypt.seal( key , "channel.message" , [ place.id , from , number ] , bytes ) ) : text;

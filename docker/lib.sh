@@ -13,6 +13,11 @@ runner_tmp=rw,noexec,nosuid,nodev,size=64m,uid=$runner_user,gid=$runner_user,mod
 # The container that hands out the public sites, and its network.
 sites=projectlambda-sites
 
+# What docker/ship.sh sent from another machine: one image of each kind, named by the commit that
+# all of them were built from.
+shipped=projectlambda-shipped
+kinds="host tests runner sites"
+
 config_file="$PWD/config/config.yaml"
 secret_file="$PWD/config/secret.key"
 
@@ -67,28 +72,88 @@ inspect() {
 #
 #   get_parts <an image with a shell> <the runner's folder> <where they go>
 get_parts() {
-	source docker/runner-versions.sh
 	local name url sum
 	while read -r name url sum; do
 		if as_root -v "$2:/vm:ro" "$1" -c 'cat "/vm/parts/$1"' sh "$name" >"$3/$name" 2>/dev/null \
 			&& is_right "$3/$name" "$sum"; then
 			continue
 		fi
-		echo "Downloading $name"
-		curl --fail --silent --show-error --location --proto '=https' --max-time 300 \
-			--output "$3/$name" "$url" || fail "$name could not be downloaded from $url"
-		is_right "$3/$name" "$sum" \
-			|| fail "$name is not the file that docker/runner-versions.sh means"
+		download "$name" "$url" "$sum" "$3"
 		as_root -i -v "$2:/vm" "$1" -c 'mkdir -p /vm/parts && cat >"/vm/parts/$1"' sh "$name" \
 			<"$3/$name" || fail "$name could not be kept in $2"
-	done <<-END
-		$firecracker_file $firecracker_url $firecracker_sha256
-		$kernel_file $kernel_url $kernel_sha256
-	END
+	done < <( list_parts )
 }
 
-is_right() {
-	echo "$2  $1" | sha256sum --check --status
+# The same for a machine that only builds, where they stay in the folder.
+get_parts_here() { # <folder>
+	local name url sum
+	mkdir -p "$1"
+	while read -r name url sum; do
+		is_right "$1/$name" "$sum" || download "$name" "$url" "$sum" "$1"
+	done < <( list_parts )
+}
+
+# The name, the address and the sum of each.
+list_parts() {
+	source docker/runner-versions.sh
+	echo "$firecracker_file $firecracker_url $firecracker_sha256"
+	echo "$kernel_file $kernel_url $kernel_sha256"
+}
+
+download() { # <name> <address> <sum> <folder>
+	echo "Downloading $1"
+	curl --fail --silent --show-error --location --proto '=https' --max-time 300 \
+		--output "$4/$1.new" "$2" || fail "$1 could not be downloaded from $2"
+	is_right "$4/$1.new" "$3" || fail "$1 is not the file that docker/runner-versions.sh means"
+	mv "$4/$1.new" "$4/$1"
+}
+
+is_right() { # <file> <sum>
+	local sums=( sha256sum )
+	command -v sha256sum >/dev/null || sums=( shasum -a 256 )
+	[ -f "$1" ] && [ "$( "${sums[@]}" "$1" | cut -d ' ' -f 1 )" = "$2" ]
+}
+
+# Tags the images that were sent for this commit as those of the next version, and says no if one
+# is missing. They have nothing in them that is not in the commit, so a folder with changes never
+# uses them. What Git does not know is left out, because auto-deploy links the data into it.
+use_shipped() {
+	local full kind
+	full="$( git rev-parse --verify --quiet HEAD 2>/dev/null )" || return 1
+	[ -z "$( git status --porcelain --untracked-files=no 2>/dev/null )" ] || return 1
+	for kind in $kinds; do
+		docker image inspect "$shipped:$kind-$full" >/dev/null 2>&1 || return 1
+	done
+	docker tag "$shipped:host-$full" "$image:next"
+	docker tag "$shipped:tests-$full" "$image:tests"
+	docker tag "$shipped:runner-$full" "$runner:next"
+	docker tag "$shipped:sites-$full" "$sites:next"
+}
+
+# Removes what was sent for commits before this one. What was sent later is for a push that comes
+# next. It goes by the image of the host, as others can be the same for many commits.
+forget_shipped() {
+	local full tag kind
+	full="$( git rev-parse --verify --quiet HEAD 2>/dev/null )" || return 0
+	docker image inspect "$shipped:host-$full" >/dev/null 2>&1 || return 0
+	docker image ls --filter "before=$shipped:host-$full" --format '{{.Tag}}' "$shipped" \
+		| sed -n 's/^host-//p' | while read -r tag; do
+		for kind in $kinds; do
+			docker image rm "$shipped:$kind-$tag" >/dev/null 2>&1 || true
+		done
+	done
+}
+
+# Each of these builds one image from a folder with the code of this project. `jobs` can say how
+# many processors a build uses.
+build_host() { # <tag> <commit> [folder]
+	docker build --file "${3:-.}/docker/Dockerfile" --build-arg "COMMIT=$2" \
+		--build-arg "JOBS=${jobs:-2}" --tag "$1" "${3:-.}"
+}
+
+build_examples() { # <tag> <commit> [folder]
+	docker build --file "${3:-.}/docker/Dockerfile" --target tests --build-context "test-files=${3:-.}/tests" \
+		--build-arg "COMMIT=$2" --build-arg "JOBS=${jobs:-2}" --tag "$1" "${3:-.}"
 }
 
 # Gives the two folders that the runner uses to their users. The link belongs to the
@@ -102,9 +167,9 @@ make_runner_folders() {
 			&& chown "$2:$2" /data/vm && chmod 700 /data/vm' sh "$container_user" "$runner_user"
 }
 
-build_runner() { # <target> <folder with the parts> <tag> <commit>
-	docker build --file docker/runner.Dockerfile --target "$1" --build-context "parts=$2" \
-		--build-arg "COMMIT=$4" --tag "$3" .
+build_runner() { # <target> <folder with the parts> <tag> <commit> [folder]
+	docker build --file "${5:-.}/docker/runner.Dockerfile" --target "$1" --build-context "parts=$2" \
+		--build-arg "COMMIT=$4" --build-arg "JOBS=${jobs:-2}" --tag "$3" "${5:-.}"
 }
 
 # Starts a runner. It has no network, no settings and no key, and it is the first to
@@ -140,8 +205,9 @@ start_runner() {
 		"$2" >/dev/null
 }
 
-build_sites() { # <tag>
-	docker build --file docker/sites.Dockerfile --tag "$1" crates/sites
+build_sites() { # <tag> [folder]
+	docker build --file "${2:-.}/docker/sites.Dockerfile" --build-arg "JOBS=${jobs:-2}" \
+		--tag "$1" "${2:-.}/crates/sites"
 }
 
 # Makes the folder that the site server sees. It belongs to the host, and everybody can read it.

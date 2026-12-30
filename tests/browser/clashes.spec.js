@@ -1,7 +1,7 @@
 // The shell's rules for changes that waited, against tests/alike/clashes.json.
 import { readFile } from "node:fs/promises";
 import path from "node:path";
-import { expect , test } from "./fixtures.js";
+import { expect , isOpen , test } from "./fixtures.js";
 
 const cases = await readFile( path.join( import.meta.dirname , "../alike/clashes.json" ) , "utf8" );
 
@@ -35,5 +35,6 @@ function tryAll( text ) {
 
 test( "a change that waited meets a newer doc" , async ( { owner } ) => {
 	await owner.goto( "/" );
+	await isOpen( owner );
 	expect( await owner.evaluate( tryAll , cases ) ).toEqual( [] );
 });

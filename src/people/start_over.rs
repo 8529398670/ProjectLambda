@@ -94,11 +94,11 @@ impl People {
 				}
 				let current = take( tx , now )?;
 				let last = other.map_or( 0 , |other| other.last_key ).max( current.last_key );
-				tx.put( SET_ASIDE , FIRST , &( last + ROOM ) )?;
+				tx.replace( SET_ASIDE , FIRST , &( last + ROOM ) )?;
 				tx.put( SET_ASIDE , OTHER , &current )?;
 				Sorting { at: now , back: None }
 			};
-			tx.put( SET_ASIDE , DOCS , &sorting )?;
+			tx.replace( SET_ASIDE , DOCS , &sorting )?;
 			if let Some( ( owner , _ ) ) = find_owner( tx )? {
 				// The old devices keep what they have, because `--back` may need it.
 				end_all_of( tx , owner , Way::PutOut )?;
@@ -145,7 +145,9 @@ impl People {
 	pub( crate ) fn forget_other_list( &self , now: Timestamp ) -> Result<()> {
 		let is_over = |tx: &Tx| Ok( other( tx )?.is_some_and( |other| other.at + KEPT_FOR <= now ) );
 		if self.database.view( is_over )? {
-			self.database.update( |tx| tx.delete( SET_ASIDE , OTHER ) )?;
+			// The owner can have started over meanwhile, and that sets another list aside.
+			self.database
+				.update( |tx| if is_over( tx )? { tx.delete( SET_ASIDE , OTHER ) } else { Ok( () ) } )?;
 		}
 		Ok( () )
 	}

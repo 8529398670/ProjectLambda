@@ -114,14 +114,14 @@ pub fn all( tx: &Tx , repo: &str ) -> Result<Vec<Release>> {
 	Ok( found.into_iter().map( |( _ , release )| release ).collect() )
 }
 
-/// Writes one, and forgets the oldest ones.
+/// Writes one, and forgets the oldest ones. Only the engine does that, and it holds the newest of each.
 ///
 /// # Errors
 ///
 /// Those of the disk.
 pub fn put( tx: &WriteTx , repo: &str , release: &Release ) -> Result<()> {
 	let time = release.began.as_microsecond().unsigned_abs().to_be_bytes();
-	tx.put( RELEASES , &[ &before( repo )[ .. ] , &time ].concat() , release )?;
+	tx.replace( RELEASES , &[ &before( repo )[ .. ] , &time ].concat() , release )?;
 	let found = tx.list::<Release>( RELEASES , &before( repo ) , None , usize::MAX )?;
 	for ( place , _ ) in &found[ ..found.len().saturating_sub( MOST ) ] {
 		tx.delete( RELEASES , place )?;

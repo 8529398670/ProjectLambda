@@ -1,20 +1,24 @@
 //! Drop boxes. What somebody puts in is sealed to the box, and whoever can read its doc opens it.
 
+use std::sync::PoisonError;
+
 use anyhow::Result;
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use jiff::Timestamp;
+use jiff::{ SignedDuration , Timestamp };
 
-use super::store::{ Drop , Entry , remove_links_to };
+use super::store::{ Drop , Entry , There , newest_entry , remove_links_to , time_place };
 use super::text::Kind;
-use super::{ Links , read_uuid };
+use super::{ Links , change , read_uuid };
 use crate::docs::{ self , Holder , read_bytes , read_limit };
 use crate::encryption::{ BOX_GROWS , KEY_SIZE , Uuid , WRAPPED_KEY_SIZE , open_box_secret };
 use crate::json::Json;
 use crate::keeping::trusted_now;
 use crate::lists::text::parse_time;
 use crate::owner::read_box_key;
-use crate::store::{ BOX_ENTRIES , BOXES , Tx , WriteTx };
+use crate::people::Instance;
+use crate::schedules;
+use crate::store::{ BOX_ENTRIES , BOX_TIMES , BOXES , Tx };
 use crate::wire::{ Access , Call , Failure , Input , Reach };
 
 /// The largest entry before it is sealed, in bytes.
@@ -26,12 +30,19 @@ const MOST_ENTRIES: u64 = 100_000;
 /// How many boxes one doc can have.
 const MOST_BOXES: usize = 100;
 
+/// How many boxes one account can have in an instance, over all docs.
+const MOST_OF_ONE: usize = 1000;
+
 pub( super ) fn no_box() -> Failure {
 	Failure::not_found( "There is no such drop box, or it is closed." )
 }
 
 fn find( tx: &Tx , id: Uuid ) -> Result<Drop> {
 	Ok( tx.get::<Drop>( BOXES , id.as_bytes() )?.ok_or_else( no_box )? )
+}
+
+fn has_entry( tx: &Tx , place: &[ u8 ] ) -> Result<bool> {
+	Ok( !tx.places( BOX_ENTRIES , place , None , 1 )?.is_empty() )
 }
 
 fn size_of( entry: &Entry ) -> u64 {
@@ -61,8 +72,7 @@ impl Links {
 		}
 		let account_keys = self.people.account_keys( reach.account )?;
 		self.check_space( public.len() )?;
-		instance.database.update( |tx| {
-			let _going = reach.ending.hold().ok_or_else( Failure::key_expired )?;
+		change( reach , &instance , |tx| {
 			let mut holder = Holder::named( tx , &instance , reach , input , Access::Write )?;
 			holder.check_share( tx , reach.account )?;
 			let is_plain = !holder.is_sealed();
@@ -74,13 +84,21 @@ impl Links {
 				holder.is_newest( tx , input , account_keys.as_ref() )?;
 				older_keys = holder.attach( tx )?;
 			}
-			let all = tx.all::<Drop>( BOXES )?;
-			let is_new = !all.iter().any( |( place , _ )| *place == id.as_bytes() );
+			let wrong = |problem: &str| Err( Failure::bad_input( "id" , problem ).into() );
+			if tx.get::<Drop>( BOXES , id.as_bytes() )?.is_some() {
+				return wrong( "There is such a box already." );
+			}
 			let place = ( holder.collection.id , holder.doc );
-			let own = all.iter().filter( |( _ , one )| ( one.collection , one.doc ) == place ).count();
-			if !is_new || own >= MOST_BOXES {
-				let problem = "There is such a box already, or the doc has too many.";
-				return Err( Failure::bad_input( "id" , problem ).into() );
+			let ( mut of_doc , mut of_one ) = ( 0 , 0 );
+			for ( _ , one ) in tx.all::<Drop>( BOXES )? {
+				of_doc += usize::from( ( one.collection , one.doc ) == place );
+				of_one += usize::from( one.by == reach.account );
+			}
+			if of_doc >= MOST_BOXES {
+				return wrong( &format!( "One doc can have {MOST_BOXES} boxes." ) );
+			}
+			if of_one >= MOST_OF_ONE {
+				return wrong( &format!( "One account can have {MOST_OF_ONE} boxes." ) );
 			}
 			let drop = Drop {
 				collection: holder.collection.id ,
@@ -94,8 +112,10 @@ impl Links {
 				ends ,
 				most ,
 				closed: None ,
+				there: Some( There::default() ) ,
 			};
-			self.people.take_storage( tx , reach.account , public.len() as u64 )?;
+			let size = serde_json::to_vec( &drop )?.len();
+			self.people.take_storage( tx , reach.account , size as u64 )?;
 			tx.put( BOXES , id.as_bytes() , &drop )?;
 			Ok( Json::object( [ ( "id" , id.into() ) ] ) )
 		})
@@ -127,7 +147,10 @@ impl Links {
 						.and_then( |files| open_box_secret( files , drop.doc , id , &key ).ok() );
 					found.map( |secret| ( "secret" , URL_SAFE_NO_PAD.encode( &secret[ .. ] ).into() ) )
 				};
-				let count = tx.places( BOX_ENTRIES , &place , None , usize::MAX )?.len() as u64;
+				let count = match drop.there {
+					Some( there ) => there.count ,
+					None => tx.places( BOX_ENTRIES , &place , None , usize::MAX )?.len() as u64 ,
+				};
 				let parts = [
 					( "id" , id.into() ) ,
 					( "public" , drop.public.as_str().into() ) ,
@@ -149,8 +172,7 @@ impl Links {
 	pub( super ) fn close_box( &self , call: &Call , input: &Input ) -> Result<Json> {
 		let ( reach , id ) = ( call.reach()? , read_uuid( input , "box" )? );
 		let instance = self.instance( reach )?;
-		instance.database.update( |tx| {
-			let _going = reach.ending.hold().ok_or_else( Failure::key_expired )?;
+		change( reach , &instance , |tx| {
 			let ( mut drop , holder ) = self.reached( tx , reach , id , Access::Read )?;
 			if drop.by != reach.account {
 				holder.check_share( tx , reach.account )?;
@@ -183,11 +205,8 @@ impl Links {
 		let by = reach.visit.is_none().then_some( reach.account );
 		let mut entry = Entry { at: now , by , sealed: URL_SAFE_NO_PAD.encode( sealed ) };
 		self.check_space( entry.sealed.len() )?;
-		instance.database.update( |tx| {
-			// Later than that of every one that is saved, which is how triggers find it.
-			entry.at = trusted_now();
-			let _going = reach.ending.hold().ok_or_else( Failure::key_expired )?;
-			let drop = find( tx , id )?;
+		change( reach , &instance , |tx| {
+			let mut drop = find( tx , id )?;
 			let place = ( drop.collection , drop.doc );
 			let all = instance.collections.all();
 			let is_here = reach.visit.is_some()
@@ -198,23 +217,50 @@ impl Links {
 			{
 				return Err( no_box().into() );
 			}
-			let there = tx.places( BOX_ENTRIES , id.as_bytes() , None , usize::MAX )?;
 			let place = [ id.as_bytes() , entry_id.as_bytes() ].concat();
-			if there.contains( &place ) {
+			if has_entry( tx , &place )? {
 				let problem = "There is such an entry already.";
 				return Err( Failure::bad_input( "id" , problem ).into() );
 			}
+			entry.at = self.time_for_entry( tx , &instance , drop.collection )?;
 			// The space is that of whoever made the box. How much they have is not for the sender.
 			let full = || Failure::not_allowed( "Nothing more fits into this drop box." );
-			if there.len() as u64 >= drop.most {
+			let most = drop.most;
+			if drop.learn( tx , id.as_bytes() )?.count >= most {
 				return Err( full().into() );
 			}
 			self.people.take_storage( tx , drop.by , size_of( &entry ) ).map_err( |error| {
 				if error.downcast_ref::<Failure>().is_some() { full().into() } else { error }
 			})?;
 			tx.put( BOX_ENTRIES , &place , &entry )?;
+			tx.put( BOX_TIMES , &time_place( &place , entry.at )? , &() )?;
+			let there = drop.learn( tx , id.as_bytes() )?;
+			there.count += 1;
+			there.newest = there.newest.max( Some( entry.at ) );
+			tx.put( BOXES , id.as_bytes() , &drop )?;
 			Ok( Json::object( [ ( "id" , entry_id.into() ) ] ) )
 		})
+	}
+
+	/// When an entry came: later than each one that a trigger has seen, which is how it finds this one.
+	/// The clock can have been set back since.
+	fn time_for_entry( &self , tx: &Tx , instance: &Instance , collection: Uuid ) -> Result<Timestamp> {
+		let now = trusted_now();
+		let Some( seen ) = schedules::entries_seen( tx , collection )? else { return Ok( now ) };
+		// Two can come before the trigger has seen the first. All that are there are read only once,
+		// and only one at a time gets here. If this one is not saved, the next is only a bit later.
+		let mut all = self.newest.lock().unwrap_or_else( PoisonError::into_inner );
+		let place = ( instance.id , collection );
+		let newest = match all.get( &place ) {
+			Some( newest ) => *newest ,
+			None => newest_entry( tx , collection )? ,
+		};
+		let least = newest.map_or( seen , |newest| newest.max( seen ) );
+		// One of another host can have come at the last moment that there is.
+		let next = least.checked_add( SignedDuration::from_nanos( 1 ) ).unwrap_or( least );
+		let at = now.max( next );
+		all.insert( place , Some( at ) );
+		Ok( at )
 	}
 
 	/// Gives what is in a box, in the order of the IDs, to everybody who can read its doc.
@@ -260,13 +306,25 @@ impl Links {
 		let instance = self.instance( reach )?;
 		let wrong = |_| Failure::bad_input( "ids" , "ids must be a list of UUIDs." );
 		let ids = input.optional_texts( "ids" )?.unwrap_or_default();
+		if ids.len() > MOST_DELETED {
+			let message = format!( "ids can have {MOST_DELETED} at most." );
+			return Err( Failure::bad_input( "ids" , &message ).into() );
+		}
 		let ids = ids.iter().map( |one| one.parse::<Uuid>() ).collect::<Result<Vec<_> , _>>();
 		let ids = ids.map_err( wrong )?;
-		instance.database.update( |tx: &WriteTx| {
-			let _going = reach.ending.hold().ok_or_else( Failure::key_expired )?;
-			self.reached( tx , reach , id , Access::Write )?;
+		change( reach , &instance , |tx| {
+			let ( mut drop , _ ) = self.reached( tx , reach , id , Access::Write )?;
+			let mut gone = 0;
 			for one in &ids {
-				tx.delete( BOX_ENTRIES , &[ id.as_bytes() , one.as_bytes() ].concat() )?;
+				let place = [ id.as_bytes() , one.as_bytes() ].concat();
+				let Some( entry ) = tx.get::<Entry>( BOX_ENTRIES , &place )? else { continue };
+				gone += 1;
+				tx.delete( BOX_ENTRIES , &place )?;
+				tx.delete( BOX_TIMES , &time_place( &place , entry.at )? )?;
+			}
+			if let Some( there ) = drop.there.as_mut().filter( |_| gone > 0 ) {
+				there.count = there.count.saturating_sub( gone );
+				tx.put( BOXES , id.as_bytes() , &drop )?;
 			}
 			Ok( Json::object( [] ) )
 		})
@@ -280,6 +338,9 @@ impl Links {
 		Ok( ( drop , holder.ok_or_else( no_box )? ) )
 	}
 }
+
+/// How many entries one call deletes at most.
+const MOST_DELETED: usize = 500;
 
 /// How much of a box one answer has at most, in bytes.
 const MOST_AT_ONCE: u64 = 2 * 1024 * 1024;

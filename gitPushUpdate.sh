@@ -17,4 +17,17 @@ else
 	git commit -m "${1:-$Next}"
 	git tag "v1.0.$Next"
 fi
+
+# The images are built here and sent before the push, so that the machine that runs the host finds
+# them ready. If that fails, the commit stays, and running this again goes on with it.
+# A commit that somebody else made during the build needs its own.
+Built=
+until [ "$Built" = "$(git rev-parse HEAD)" ]; do
+	Built=$(git rev-parse HEAD)
+	if ! docker/ship.sh; then
+		echo "Nothing was pushed. Correct what is above and run this again." >&2
+		exit 1
+	fi
+done
+
 git push --atomic --tags origin master

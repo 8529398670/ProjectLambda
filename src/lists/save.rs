@@ -293,7 +293,7 @@ impl Change {
 
 /// Notes that a group is on a list.
 pub( super ) fn put_group( tx: &WriteTx , group: Uuid , list: Uuid ) -> Result<()> {
-	tx.put( LISTS_OF , &pair( group , list ) , &Reaches { at: 0 , opens: true } )
+	tx.replace( LISTS_OF , &pair( group , list ) , &Reaches { at: 0 , opens: true } )
 }
 
 /// The lists that a group is on.
@@ -401,6 +401,23 @@ pub( crate ) fn end_over( tx: &WriteTx , now: Timestamp ) -> Result<()> {
 pub( crate ) fn has_over( tx: &Tx , now: Timestamp ) -> Result<bool> {
 	let mut all = tx.all::<Head>( LIST_HEADS )?.into_iter();
 	Ok( all.any( |( _ , head )| head.next_end.is_some_and( |end| end <= now ) ) )
+}
+
+/// Notes that the lists with an account on them need a new secret, because it has newer keys. A
+/// device that was removed has the older ones, and those open the secrets from before. A list that
+/// it gets to through a group follows once the group has a new secret.
+///
+/// # Errors
+///
+/// Those of the disk.
+pub( crate ) fn mark_renewed( tx: &WriteTx , account: Uuid , now: Timestamp ) -> Result<()> {
+	for ( _ , id ) in super::feed::of_account( tx , account )? {
+		let Some( ( head , list ) ) = find( tx , id )? else { continue };
+		if !head.is_hosts && head.gone.is_none() && list.accounts().any( |one| one == account ) {
+			mark_due( tx , id , now )?;
+		}
+	}
+	Ok( () )
 }
 
 /// Takes the secrets from an account that was removed. The lists still name it until a browser that

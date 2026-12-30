@@ -28,6 +28,7 @@ pub use note::{ Note , Notes , Place };
 pub use read::{ Package , gather };
 pub( crate ) use read::{ Read , gather_known , listing , read as read_code };
 
+use crate::backup::{ self , What };
 use crate::check;
 use crate::disk::write_new;
 use crate::encryption::Uuid;
@@ -758,7 +759,11 @@ impl Pieces {
 			let name = entry.file_name();
 			let id = name.to_str().and_then( |name| name.strip_suffix( ".tar" )?.parse().ok() );
 			if id.is_none_or( |id: Uuid| !used.contains( &id ) ) {
-				match fs::remove_file( entry.path() ) {
+				let removed = match ( id , self.folder.parent() ) {
+					( Some( id ) , Some( data_dir ) ) => backup::delete( data_dir , &What::Version( id ) ) ,
+					_ => fs::remove_file( entry.path() ) ,
+				};
+				match removed {
 					Err( error ) if error.kind() != io::ErrorKind::NotFound => {
 						return Err( error.into() );
 					}

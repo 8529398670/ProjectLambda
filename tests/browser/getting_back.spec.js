@@ -88,6 +88,9 @@ alone( "an owner without any way in starts over, and can go back" , async ( { pa
 	await alone.command( "start-over" , "--back" );
 	await page.goto( `${address}/` );
 	await typeRecovery( page , kept );
+	// This browser never saw that list, and knew one with a higher number.
+	await expect( page.locator( "#ask-text" ) ).toContainText( "Devices that you removed can be on it again" );
+	await page.locator( "#ask-yes" ).click();
 	await page.locator( ".shell-app" ).first().waitFor();
 	await page.goto( `${address}/test` );
 	frame = await frameOf( page );

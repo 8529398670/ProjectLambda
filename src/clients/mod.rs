@@ -23,6 +23,8 @@ use crate::wire::{ Access , Call , Failure , Input , Kind , Registry , Verb };
 const LASTS: SignedDuration = SignedDuration::from_mins( 10 );
 /// How many can wait at once, for the whole host.
 const MOST_WAITING: usize = 500;
+/// How many of them can come from one place, so that nobody takes all of these.
+const MOST_FROM_ONE: usize = 10;
 /// The longest sealed key, as text.
 const LONGEST_BOX: usize = 8192;
 
@@ -38,6 +40,8 @@ pub( crate ) struct Asked {
 	instance: Option<Uuid> ,
 	/// What the key is sealed to.
 	public: String ,
+	/// Where the request came from.
+	visitor: String ,
 	until: Timestamp ,
 	state: State ,
 }
@@ -130,13 +134,15 @@ impl Clients {
 			origin ,
 			instance ,
 			public: public.to_owned() ,
+			visitor: call.visitor.clone() ,
 			until ,
 			state: State::Waiting ,
 		};
 		let mut waiting = self.waiting();
 		// A repeat, if the answer did not arrive. Nobody else has a key with this name.
 		if !waiting.contains_key( &id ) {
-			if waiting.len() >= MOST_WAITING {
+			let from_here = waiting.values().filter( |one| one.visitor == call.visitor ).count();
+			if waiting.len() >= MOST_WAITING || from_here >= MOST_FROM_ONE {
 				return Err(
 					Failure::too_many_requests( std::time::Duration::from_secs( 60 ) ).into()
 				);

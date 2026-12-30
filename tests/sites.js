@@ -2,7 +2,7 @@
 // and the site server, with one folder between them.
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdir , readFile , writeFile } from "node:fs/promises";
+import { chmod , mkdir , readFile , writeFile } from "node:fs/promises";
 import { get } from "node:http";
 import { createServer } from "node:net";
 import path from "node:path";
@@ -59,8 +59,8 @@ try {
 	const settings = async () => ( await host.client.send( "sites.settings" ) ).items[ 0 ];
 	const first = await settings();
 	const of = { app: first.app , name: first.name };
-	const page = await host.client.page( "/blog" );
 	const ask = async ( ...requests ) => {
+		const page = await host.client.page( "/blog" );
 		const all = requests.map( ( [ verb , input ] ) => ( { verb: `sites.${verb}` , input } ) );
 		const { answers } = await host.client.raw( page , "lambdas.call" , { lambda: "lambdas/docs" , input: { requests: all } } );
 		return answers;
@@ -98,14 +98,15 @@ try {
 	check( "the test finds the site" , found === "yes" , found );
 
 	// Every page that anybody loads is one version, whole.
-	let [ visits , mixed , last , back ] = [ 0 , 0 , 0 , 0 ];
+	let [ visits , mixed , back ] = [ 0 , 0 , 0 ];
 	let goesOn = true;
 	const visitors = Array.from( { length: 4 } , async () => {
+		let last = 0;
 		while ( goesOn ) {
 			const { status , text: got } = await load( `/page-${1 + visits % 39}.html` );
 			const [ , menu , body ] = /^<nav>(\d+)<\/nav><p>(\d+)<\/p>$/.exec( got ) ?? [];
 			if ( status !== 200 || !menu || menu !== body ) mixed++;
-			if ( Number( body ) < last - 1 ) back++;
+			if ( Number( body ) < last ) back++;
 			last = Math.max( last , Number( body ) || 0 );
 			visits++;
 		}
@@ -134,8 +135,29 @@ try {
 	await host.client.send( "sites.go_back" , { ...of , version: ( await settings() ).live.version - 1 } );
 	await until( async () => ( await load( "/" ) ).text.includes( "14" ) );
 	check( "the version before is back" , ( await load( "/" ) ).text === "<nav>14</nav><p>14</p>" );
+
+	// What is taken down goes as soon as the disk takes it, and until then the screen says so.
+	await chmod( live , 0o555 );
+	const [ begun ] = await ask( [ "begin" , { site: "main" } ] );
+	const { update } = begun.result;
+	const [ , finished ] = await ask( [ "remove" , { update , paths: [ "page-7.html" ] } ] , [ "finish" , { update } ] );
+	check( "the lambda hears that it can still be seen" , finished.result?.is_visible === false , JSON.stringify( finished ) );
+	check( "and so does the owner" , ( await settings() ).problem?.includes( "Visitors still see it" ) );
+	await chmod( live , 0o755 );
+	for ( let left = 100; left > 0 && ( await load( "/page-7.html" ) ).status !== 404; left-- ) await pause( 100 );
+	check( "it is gone a moment later" , ( await load( "/page-7.html" ) ).status === 404 );
+	check( "and nothing is wrong any more" , !( await settings() ).problem );
+
+	// A site that comes back to the file needs a new yes.
+	const now = await readFile( app , "utf8" );
+	for ( const text of [ now.slice( 0 , now.indexOf( "sites:" ) ) , now ] ) {
+		await writeFile( app , text );
+		await host.command( "add-app" , app );
+	}
+	check( "an old yes does not count again" , !( await settings() ).allowed );
 } finally {
 	server?.kill();
+	await chmod( path.join( host.folder , "data/sites/live" ) , 0o755 ).catch( () => {} );
 	await host.stop();
 }
 process.exit( isGood ? 0 : 1 );

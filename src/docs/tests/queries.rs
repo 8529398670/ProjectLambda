@@ -254,7 +254,7 @@ fn an_index_is_never_behind() {
 				record[ "fields" ][ 0 ] = "/other".into();
 				match at % 3 {
 					0 => tx.delete( DOC_INDEX , key )? ,
-					1 => tx.put( DOC_INDEX , key , &record )? ,
+					1 => tx.replace( DOC_INDEX , key , &record )? ,
 					_ => {}
 				}
 			}

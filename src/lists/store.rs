@@ -198,6 +198,23 @@ pub( crate ) fn read(
 	])))
 }
 
+/// The lists that an account gets to and signed last.
+pub( crate ) fn signed_by( tx: &Tx , account: Uuid ) -> Result<Vec<Json>> {
+	let mut found = Vec::new();
+	for ( _ , id ) in super::feed::of_account( tx , account )? {
+		let Some( ( head , _ , version ) ) = newest( tx , id )? else { continue };
+		if version.by == account && !head.is_hosts {
+			found.push( Json::object( [
+				( "id" , id.into() ) ,
+				( "text" , version.text.into() ) ,
+				( "signature" , version.signature.into() ) ,
+				( "key_number" , version.key_number.into() ) ,
+			]));
+		}
+	}
+	Ok( found )
+}
+
 /// Notes whether API keys can open the docs of a list.
 pub( crate ) fn allow_keys( tx: &WriteTx , id: Uuid , is_allowed: bool ) -> Result<()> {
 	let head: Option<Head> = tx.get( LIST_HEADS , id.as_bytes() )?;

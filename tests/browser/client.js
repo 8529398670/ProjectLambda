@@ -17,7 +17,7 @@ const Crypt = vm.runInThisContext( "Crypt" );
 await Crypt.start();
 if ( Crypt.trouble ) throw new Error( `the shell's checks failed: ${Crypt.trouble}` );
 
-const names = [ "device" , "updating" , "connection" , "transport" , "fields" , "query" , "pick" , "picks" , "owner" , "owner_key" , "keys" , "app_keys" , "store" , "lists" , "trust" , "shared" , "back" , "right" , "granting" , "copy" , "sharing" , "visits" , "sites" , "docs" , "files" , "links" , "stream" , "undo" , "recovery" , "sign_in" , "joining" ];
+const names = [ "device" , "updating" , "connection" , "transport" , "fields" , "query" , "pick" , "picks" , "owner" , "owner_key" , "keys" , "app_keys" , "store" , "lists" , "trust" , "shared" , "back" , "right" , "firsts" , "called" , "renewing" , "granting" , "copy" , "sharing" , "visits" , "sites" , "docs" , "files" , "links" , "stream" , "undo" , "recovery" , "sign_in" , "joining" ];
 const files = await Promise.all( names.map( ( name ) => read( `js/${name}.js` ) ) );
 // Each client gets a connection of its own from this.
 const load = new Function( "Text" , "navigator" , "fetch" , "location" , `${files.join( "\n" )}\n// Docs asks the page that is open, and there are no screens here.
@@ -26,6 +26,10 @@ const Shell = { main: "" };
 const Ask = { show: async () => true };
 const Frame = { ASKED: "asked" };
 Updating.heard = () => {};
+Joining.holdForm = () => {};
+// There is no page here with which lists could get new secrets, or be asked for.
+Renewing.renewLists = async () => {};
+Granting.before = async () => new Map();
 const Live = { did: () => {} };
 const Away = { heard: () => {} , isAway: false , isLost: () => false , back: () => {} };
 // Nothing waits here: what does not work fails.
@@ -50,6 +54,12 @@ const SavedPages = { keep: () => {} , forget: async () => {} };
 const Removed = { begin: () => {} };
 const Past = { inputOf: ( page , verb , input ) => input };
 const Page = { send: ( page , request , beside ) => Transport.ask( { ...request , key: page.key } , beside ) , renew: async () => null , current: null , isOpen: () => true , addressOf: () => "/" , isView: () => true , pathOf: ( page , view ) => view };
+// One for all that an account can open.
+Page.openAccount = async ( account ) => {
+	const page = await Transport.send( "api_keys.page" , { account } );
+	await Picks.take( page.me.id , page.pick );
+	return page;
+};
 return { Picks , Shared , Sharing , Granting , Links , Trust , ListText , Device , Connection , Transport , Owner , Keys , AppKeys , Docs , Files , Page , Store , Jobs , Undo , OwnerKey , SignIn , Joining , Letting };` );
 
 // fetchOnce is fetch with a line of its own for each request. Node's own keeps lines open,
@@ -81,6 +91,8 @@ export class Client {
 		};
 		Object.assign( client , load( { get: ( name ) => name } , { userAgent: "Node" , maxTouchPoints: 0 , locks: { request: async ( name , options , work = options ) => work( {} ) } } , go , { origin: address } ) );
 		client.Store.tell = () => {};
+		// No other tab signs in at the same moment.
+		client.Device.dropOld = () => {};
 		// There is no IndexedDB here.
 		const saved = new Map();
 		client.Device.change = async ( work ) => work( {

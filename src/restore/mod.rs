@@ -19,6 +19,7 @@ use anyhow::{ Context as _ , Result , bail , ensure };
 use jiff::Timestamp;
 use zeroize::Zeroizing;
 
+pub use self::access::Applied;
 pub use self::check::{ Checked , try_data };
 pub use self::local::{ Local , local };
 use self::open::{ Counted , Opened };
@@ -26,7 +27,7 @@ pub use self::part::{ Part , take_part };
 pub use self::test_run::test;
 use crate::attached;
 use crate::backup::keys::Saved;
-use crate::backup::moment::{ LIST , List };
+use crate::backup::moment::{ self , LIST , List };
 use crate::backup::{ self , Sent , What };
 use crate::config;
 use crate::disk::write_new;
@@ -69,8 +70,7 @@ pub struct Restored {
 	pub data_dir: PathBuf ,
 	/// How many files belong to it.
 	pub files: usize ,
-	/// How many docs, files and collections had been deleted for good since then.
-	pub gone: usize ,
+	pub applied: Applied ,
 	/// What is missing, if that was allowed.
 	pub missing: Vec<String> ,
 }
@@ -93,6 +93,14 @@ pub fn read_keys( text: &str ) -> Result<Vec<Saved>> {
 	zeroize::Zeroize::zeroize( &mut own );
 	ensure!( !all.is_empty() , "the saved keys have to come on stdin, whole, with their code" );
 	Ok( all )
+}
+
+/// Checks that a backup is the one that its name says. Whoever has the place of the backups could give
+/// an old one the name of the newest.
+fn check_time( list: &List , name: &str ) -> Result<()> {
+	let own = moment::name_at( list.at );
+	ensure!( own == name , "it is an older one with another name: {own}" );
+	Ok( () )
 }
 
 /// The name of the backup to take: the newest one, or the newest of a day.
@@ -135,13 +143,18 @@ pub fn needed( from: &Path , keys: &[ Saved ] , day: Option<&str> ) -> Result<Ve
 	let name = choose( from , day )?;
 	let ( night , _ ) = open_night( from , &name , keys )?;
 	let mut tar = tar::Archive::new( night );
-	let list = read_list( tar.entries()? ).with_context( || name )?;
+	let list = read_list( tar.entries()? ).with_context( || name.clone() )?;
+	check_time( &list , &name ).with_context( || name )?;
 	Ok( list.files.into_keys().collect() )
 }
 
 /// The list is the first thing in the file.
 fn read_list<R: Read>( mut entries: tar::Entries<'_ , R> ) -> Result<List> {
 	let mut first = entries.next().context( "it is empty" )??;
+	list_in( &mut first )
+}
+
+fn list_in<R: Read>( first: &mut tar::Entry<'_ , R> ) -> Result<List> {
 	ensure!( first.path()?.to_str() == Some( LIST ) , "it has no list" );
 	let mut text = Vec::new();
 	first.read_to_end( &mut text )?;
@@ -156,7 +169,11 @@ fn read_list<R: Read>( mut entries: tar::Entries<'_ , R> ) -> Result<List> {
 pub fn settings( from: &Path , keys: &[ Saved ] , day: Option<&str> , config_file: &Path ) -> Result<()> {
 	let name = choose( from , day )?;
 	let ( night , own ) = open_night( from , &name , keys )?;
-	for entry in tar::Archive::new( night ).entries()? {
+	let mut tar = tar::Archive::new( night );
+	let mut entries = tar.entries()?;
+	let mut first = entries.next().context( "it is empty" )??;
+	check_time( &list_in( &mut first )? , &name ).with_context( || name.clone() )?;
+	for entry in entries {
 		let mut entry = entry?;
 		if entry.path()?.to_str() == Some( "config/config.yaml" ) {
 			let mut text = Vec::new();
@@ -199,6 +216,7 @@ pub fn restore( order: &Order<'_> , out: &mut dyn Write ) -> Result<Restored> {
 		io::copy( &mut night , &mut io::sink() )?;
 		let Taken { folder , list , .. } = maker.taken;
 		let list = list.context( "it has no list" )?;
+		check_time( &list , &name )?;
 		ensure!( !folder.as_os_str().is_empty() , "it has no settings" );
 		Ok( ( folder , list , own , night.sent() ) )
 	};
@@ -222,6 +240,7 @@ pub fn restore( order: &Order<'_> , out: &mut dyn Write ) -> Result<Restored> {
 	let mut access = access::read( order.from , order.keys , &folder , &keys )?;
 	if order.with_deleted {
 		access.gone.clear();
+		access.instances = None;
 	}
 	missing.extend( access.missing.iter().cloned() );
 	if !missing.is_empty() && !order.without_missing {
@@ -231,7 +250,7 @@ pub fn restore( order: &Order<'_> , out: &mut dyn Write ) -> Result<Restored> {
 		);
 	}
 	forget_files( &folder , &keys , &lost )?;
-	let gone = access::apply( &folder , &keys , &access , list.at )?;
+	let applied = access::apply( &folder , &keys , &access , list.at )?;
 	backup::take_over( &folder , &keys , &name , &list , sent , access.files )?;
 
 	let secret = secret_text( own );
@@ -240,7 +259,7 @@ pub fn restore( order: &Order<'_> , out: &mut dyn Write ) -> Result<Restored> {
 	put_config( order.config_file , &fs::read( folder.join( "config/config.yaml" ) )? )?;
 	move_into_place( &folder , &data_dir )?;
 	let ( backup , at , files ) = ( list.backup , list.at , list.files.len() );
-	Ok( Restored { backup , key , at , data_dir , files , gone , missing } )
+	Ok( Restored { backup , key , at , data_dir , files , applied , missing } )
 }
 
 /// Takes the parts of a backup as they come.

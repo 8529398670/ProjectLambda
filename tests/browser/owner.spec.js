@@ -421,8 +421,8 @@ test( "setup can break off at any point" , async ( { page , browser , fresh } ) 
 		};
 	};
 	const save = page.locator( "#recovery-saved" );
-	// The first one asks which device this is.
-	dropFrom( 2 , false );
+	// The first two ask whether another tab was faster, and which device this is.
+	dropFrom( 3 , false );
 	await save.click();
 	await expect( page.locator( "#problem" ) ).toBeVisible();
 	await expect( save ).toBeEnabled();

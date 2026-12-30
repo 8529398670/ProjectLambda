@@ -40,14 +40,30 @@ impl Failing {
 			( before == Some( 0 ) , count == MANY )
 		};
 		let database = people.database();
+		// Another call can have ended between the count and this.
+		let is_failing = || {
+			let counts = self.0.lock().unwrap_or_else( PoisonError::into_inner );
+			counts.get( &lambda.id ).is_some_and( |count| *count >= MANY )
+		};
 		if is_many {
-			return database.update( |tx| tx.put( FAILING , lambda.id.as_bytes() , &lambda.version ) );
+			return database.update( |tx| {
+				if !is_failing() {
+					return Ok( () );
+				}
+				tx.replace( FAILING , lambda.id.as_bytes() , &lambda.version )
+			});
 		}
 		if !is_failure && !was_known {
 			let is_there =
 				|tx: &Tx| Ok( tx.get::<Uuid>( FAILING , lambda.id.as_bytes() )?.is_some() );
 			if database.view( is_there )? {
-				database.update( |tx| tx.delete( FAILING , lambda.id.as_bytes() ) )?;
+				database.update( |tx| {
+					if is_failing() {
+						Ok( () )
+					} else {
+						tx.delete( FAILING , lambda.id.as_bytes() )
+					}
+				})?;
 			}
 		}
 		Ok( () )

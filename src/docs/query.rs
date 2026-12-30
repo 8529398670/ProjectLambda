@@ -37,7 +37,7 @@ impl Docs {
 		if call.caller.kind() == Kind::Page && input.value( "at" ).is_some() {
 			// No index knows how it was, so each doc is opened.
 			return instance.database.view( |tx| {
-				let past = Past::read( tx , &instance , &collection , call , input )?;
+				let past = Past::read( tx , &instance , &collection , call , input , &self.looks )?;
 				let past = past.context( "a page asked for it" )?;
 				let ( mut run , mut count , clock ) = ( query.start() , 0 , self.clock() );
 				each_doc( tx , collection.id , |doc , meta| {
@@ -258,7 +258,7 @@ fn make_again(
 				if has_record( meta ) && !old.is_some_and( |old| old.is_for( &collection.indexes ) ) {
 					let doc = Uuid::from_slice( &at[ prefix.len().. ] )?;
 					let ( data , _held ) = read_data( tx , instance , collection.id , doc , meta )?;
-					tx.put( DOC_INDEX , at , &collection.indexes.record( &data ) )?;
+					tx.replace( DOC_INDEX , at , &collection.indexes.record( &data ) )?;
 					if clock.is_over() {
 						return Ok( Some( at.clone() ) );
 					}

@@ -101,3 +101,37 @@ test( "a webhook of an instance" , async ( { owner } ) => {
 	await row.getByRole( "button" , { name: "Test" } ).click();
 	await expect( row ).toContainText( "private address" );
 });
+
+for ( const isWhole of [ false , true ] ) test( `a schedule never gets another lambda by itself, ${isWhole ? "without its app" : "without its lambda"}` , async ( { owner } ) => {
+	const NAME = `Each week ${isWhole}`;
+	const body = owner.locator( "#manage-body" );
+	const field = ( label ) => body.getByLabel( label , { exact: true } );
+	await owner.goto( "/_host/jobs" );
+	await body.getByRole( "button" , { name: "Add a schedule" } ).click();
+	await field( "Name" ).fill( NAME );
+	await field( "App" ).selectOption( { label: "Test" } );
+	await field( "What runs" ).selectOption( "test/lambdas/worker" );
+	await body.getByRole( "button" , { name: "Save" } ).click();
+	const row = body.locator( ".card" ).first().locator( ".shell-row" , { hasText: NAME } );
+	await row.waitFor();
+	// What the host answers after a push without that lambda.
+	await owner.evaluate( ( isWhole ) => {
+		const { send } = Transport;
+		Transport.send = async function( verb , ...more ) {
+			const answer = await send.call( this , verb , ...more );
+			if ( verb !== "my_schedules.choices" ) return answer;
+			const isIt = ( { name } ) => name === "test/lambdas/worker";
+			return { ...answer , apps: isWhole ? answer.apps.map( ( app ) => ( { ...app , id: "11111111-1111-4111-8111-111111111111" , name: "Another" , lambdas: app.lambdas.map( ( one ) => ( { ...one , name: `other/${one.name}` } ) ) } ) ) : answer.apps.map( ( app ) => ( { ...app , lambdas: app.lambdas.filter( ( one ) => !isIt( one ) ) } ) ) };
+		};
+	} , isWhole );
+	await row.getByRole( "button" , { name: "Change" } ).click();
+	await field( "Time" ).fill( "17:30" );
+	await expect( field( "What runs" ).locator( "option:checked" ) ).toHaveText( "test/lambdas/worker (not there any more)" );
+	await body.getByRole( "button" , { name: "Save" } ).click();
+	await owner.waitForTimeout( 1000 );
+	const now = await owner.evaluate( async () => ( await Transport.send( "my_schedules.list" , {} ) ).items.map( ( { name , lambda , cron } ) => ( { name , lambda , cron } ) ) );
+	const own = now.filter( ( { name } ) => name === NAME );
+	expect( own ).toHaveLength( 1 );
+	expect( own[ 0 ].lambda ).toBe( "test/lambdas/worker" );
+	expect( own[ 0 ].cron ).not.toContain( "30 17" );
+});

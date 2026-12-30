@@ -3,8 +3,8 @@
 use std::collections::BTreeMap;
 
 use anyhow::{ Context as _ , Result };
-use jiff::Timestamp;
 use jiff::tz::TimeZone;
+use jiff::{ SignedDuration , Timestamp };
 use serde::{ Deserialize , Serialize };
 
 use super::Cron;
@@ -99,6 +99,8 @@ pub enum Paused {
 	Flood ,
 	/// Its person has no place there now, or cannot open its app.
 	Closed ,
+	/// The API key that made it was stopped, or has ended.
+	Key ,
 }
 
 impl Paused {
@@ -108,6 +110,7 @@ impl Paused {
 			Self::Failed => "failed" ,
 			Self::Flood => "flood" ,
 			Self::Closed => "closed" ,
+			Self::Key => "key" ,
 		}
 	}
 }
@@ -151,6 +154,10 @@ pub struct Schedule {
 	/// What its person signed, so that its lambda can add to end-to-end collections.
 	#[ serde( default , skip_serializing_if = "Option::is_none" ) ]
 	pub right: Option<Allowed> ,
+	/// The API key that made it, or that a lambda was called with which made it. It runs for as long
+	/// as the key is good.
+	#[ serde( default , skip_serializing_if = "Option::is_none" ) ]
+	pub key: Option<Uuid> ,
 }
 
 /// The ID follows from who can use the name, so that saving it again replaces it.
@@ -265,7 +272,7 @@ pub type Due = ( Vec<( Uuid , Uuid )> , Option<Timestamp> );
 /// What is due until a moment, the first one first.
 pub fn due( tx: &Tx , until: Timestamp , most: usize ) -> Result<Due> {
 	let mut found = Vec::new();
-	for place in tx.places( SCHEDULES_DUE , &[] , None , most + 1 )? {
+	for place in tx.places( SCHEDULES_DUE , &[] , None , most.saturating_add( 1 ) )? {
 		if place.starts_with( &TRIGGERS ) {
 			break;
 		}
@@ -289,6 +296,13 @@ pub fn triggers( tx: &Tx ) -> Result<Vec<( Uuid , Schedule )>> {
 	Ok( found )
 }
 
+/// The time of the last entry of a drop box that a trigger of a collection has seen.
+pub fn entries_seen( tx: &Tx , collection: Uuid ) -> Result<Option<Timestamp>> {
+	let all = triggers( tx )?.into_iter().map( |( _ , one )| one );
+	let of_this = all.filter( |one| matches!( one.when , When::Changes( id ) if id == collection ) );
+	Ok( of_this.map( |one| one.entries ).max() )
+}
+
 pub fn count( tx: &Tx , account: Uuid ) -> Result<usize> {
 	Ok( tx.places( SCHEDULES , account.as_bytes() , None , usize::MAX )?.len() )
 }
@@ -297,6 +311,19 @@ pub fn count( tx: &Tx , account: Uuid ) -> Result<usize> {
 pub fn forget_account( tx: &WriteTx , account: Uuid ) -> Result<()> {
 	for ( id , one ) in all( tx , Some( account ) )? {
 		put( tx , id , Some( &one ) , None )?;
+	}
+	Ok( () )
+}
+
+/// Brings back the next times that a clock far ahead has led to. If it was set back by less than
+/// this, nothing changes, so that nothing runs twice.
+pub fn mend( tx: &WriteTx , now: Timestamp , ahead: SignedDuration ) -> Result<()> {
+	for ( id , before ) in all( tx , None )? {
+		let latest = before.next_after( now + ahead );
+		if before.next.zip( latest ).is_some_and( |( next , latest )| next > latest ) {
+			let after = Schedule { next: before.next_after( now ) , ..before.clone() };
+			put( tx , id , Some( &before ) , Some( &after ) )?;
+		}
 	}
 	Ok( () )
 }

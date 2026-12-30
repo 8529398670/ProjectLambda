@@ -6,7 +6,7 @@
 use anyhow::Result;
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use jiff::Timestamp;
+use jiff::{ SignedDuration , Timestamp };
 use serde::{ Deserialize , Serialize };
 
 use super::device::Device;
@@ -19,9 +19,13 @@ use super::verbs::read_name;
 use super::{ Account , People , Person , SignedText , read_person };
 use crate::encryption::{ Statement , Uuid };
 use crate::json::Json;
+use crate::keys::{ Credential , HOST_SCOPE };
 use crate::owner::{ self , AccountKeys , Change , LONGEST_KEY , Whose , read_id , read_sealed };
-use crate::store::{ ACCOUNT_PUBLIC , ACCOUNTS , INVITES , PEOPLE , SESSIONS , Tx , VOUCHERS };
-use crate::wire::{ Call , Failure , Input , SignedIn };
+use crate::store::{ ACCOUNT_PUBLIC , ACCOUNTS , INVITES , PEOPLE , SESSIONS , Tx , VOUCHERS , WriteTx };
+use crate::wire::{ Call , Cookie , Failure , Input , SignedIn };
+
+/// How long a browser can send the same request to join again, if it did not get the answer.
+const AGAIN: SignedDuration = SignedDuration::from_hours( 1 );
 
 /// How a person came, and who says that their keys are theirs.
 #[ derive( Clone , Debug , Serialize , Deserialize ) ]
@@ -61,6 +65,12 @@ impl People {
 			None => None ,
 			Some( _ ) => Some( read_sealed( input , "proof" , LONGEST_KEY )? ) ,
 		};
+		let again =
+			|tx: &WriteTx| self.join_again( tx , input , ( person , account , session ) , &device );
+		if let Some( cookie ) = self.database.update( again )? {
+			call.set_cookie = Some( cookie );
+			return Ok( Json::Null );
+		}
 		let ( id , invite ) =
 			self.database.view( |tx| self.find_invite( tx , input.text( "invite" )? ) )?;
 		if input.value( "pin" ).is_some() && !invite.is_group() {
@@ -113,6 +123,37 @@ impl People {
 		})?;
 		call.set_cookie = Some( cookie );
 		Ok( Json::Null )
+	}
+
+	/// Gives a browser its session once more, if it has joined with the same invite, IDs and keys and
+	/// did not get the answer. Without the private keys nobody can use the session.
+	fn join_again(
+		&self ,
+		tx: &WriteTx ,
+		input: &Input ,
+		( person , account , session ): ( Uuid , Uuid , Uuid ) ,
+		device: &Device ,
+	) -> Result<Option<Cookie>> {
+		let Some( credential ) = Credential::parse_host( input.text( "invite" )? ) else {
+			return Ok( None );
+		};
+		let invite: Option<Invite> = tx.get( INVITES , credential.id.as_bytes() )?;
+		let has_joined = invite.is_some_and( |invite| {
+			credential.matches( &invite.hash ) && invite.joined.contains( &account )
+		});
+		let found: Option<Session> = tx.get( SESSIONS , session.as_bytes() )?;
+		let is_same = |found: &Session| {
+			found.person == person
+				&& found.device.as_ref().is_some_and( |own| own.is( device ) )
+				&& ( self.now )().duration_since( found.made ) < AGAIN
+		};
+		let Some( mut found ) = found.filter( |found| has_joined && is_same( found ) ) else {
+			return Ok( None );
+		};
+		let credential = Credential::with_id( HOST_SCOPE , session );
+		found.hash = credential.hash();
+		tx.put( SESSIONS , session.as_bytes() , &found )?;
+		Ok( Some( Cookie { value: credential.reveal() , stays: !found.is_shared() } ) )
 	}
 
 	/// Gives whoever is signed in an account in the instance of an invite. Their keys and their

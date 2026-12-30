@@ -7,13 +7,14 @@ use std::fs::File;
 use std::io::{ self , IsTerminal as _ , Read as _ , Write };
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::Path;
-use std::process::{ Command , Stdio };
+use std::process::Stdio;
 use std::thread::sleep;
 use std::time::{ Duration , Instant };
 
 use anyhow::{ Context as _ , Result , bail , ensure };
 use zeroize::Zeroizing;
 
+use crate::curl;
 use crate::encryption::{
 	BOX_PUBLIC_SIZE , BoxKey , BoxPublicKey , CARRIER_SIZE , ConnectionKeys , Uuid , Way , open_message ,
 	seal_message ,
@@ -72,7 +73,7 @@ impl Far {
 			address.starts_with( "https://" ) || address.starts_with( "http://" ) ,
 			"the address in {shown} must start with https://"
 		);
-		let carry = move |path: &str , body: Option<&[ u8 ]>| curl( &address , path , body );
+		let carry = move |path: &str , body: Option<&[ u8 ]>| send( &address , path , body );
 		Ok( Self::new( text( "fingerprint" )? , text( "key" )? , Box::new( carry ) ) )
 	}
 
@@ -201,11 +202,9 @@ fn no_host( status: u16 ) -> String {
 }
 
 /// The host has no TLS of its own, and neither has this. What is secret is sealed already.
-fn curl( address: &str , path: &str , body: Option<&[ u8 ]> ) -> Result<( u16 , Vec<u8> )> {
-	let mut command = Command::new( "curl" );
-	command
-		.args( [ "--disable" , "--silent" , "--proto" , "=https,http" , "--max-time" , PATIENCE ] )
-		.args( [ "--write-out" , "%{http_code}" ] );
+fn send( address: &str , path: &str , body: Option<&[ u8 ]> ) -> Result<( u16 , Vec<u8> )> {
+	let mut command = curl::command( PATIENCE );
+	command.args( [ "--proto" , "=https,http" ] ).args( [ "--write-out" , "%{http_code}" ] );
 	if body.is_some() {
 		command.args( [
 			"--header" ,

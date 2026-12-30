@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 use std::io::Write as _;
-use std::process::{ Command , Stdio };
+use std::process::Stdio;
 
 use anyhow::{ Context as _ , Result };
 use base64::Engine as _;
@@ -11,6 +11,7 @@ use jiff::{ SignedDuration , Timestamp };
 
 use super::record::Token;
 use crate::config::{ Hidden , SignIn };
+use crate::curl;
 use crate::encryption::{ Uuid , random , sha256 };
 use crate::json::{ Json , Object };
 use crate::log;
@@ -186,8 +187,8 @@ fn post( sign_in: &SignIn , address: &str , fields: &[ ( &str , &str ) ] ) -> Re
 	for ( name , value ) in fields.iter().chain( &host ).filter( |( _ , value )| !value.is_empty() ) {
 		settings.push_str( &format!( "data-urlencode = {}\n" , quoted( &format!( "{name}={value}" ) ) ) );
 	}
-	let mut child = Command::new( "curl" )
-		.args( [ "--disable" , "--config" , "-" , "--silent" , "--max-time" , PATIENCE ] )
+	let mut child = curl::command( PATIENCE )
+		.args( [ "--config" , "-" ] )
 		.args( [ "--noproxy" , "*" , "--max-redirs" , "0" , "--proto" , "=https,http" ] )
 		.args( [ "--max-filesize" , LARGEST , "--header" , "Accept: application/json" ] )
 		.args( [ "--write-out" , "\n%{http_code}" ] )
@@ -199,11 +200,10 @@ fn post( sign_in: &SignIn , address: &str , fields: &[ ( &str , &str ) ] ) -> Re
 	let mut input = child.stdin.take().context( "the input of curl" )?;
 	input.write_all( settings.as_bytes() )?;
 	drop( input );
-	let done = child.wait_with_output()?;
-	let mut body = done.stdout;
+	let ( done , mut body ) = curl::finish( child , curl::MOST ).context( "its answer" )?;
 	let end = body.iter().rposition( |byte| *byte == b'\n' ).context( "it cannot be reached" )?;
 	let status = String::from_utf8_lossy( &body[ end + 1.. ] ).trim().parse().unwrap_or( 0 );
-	anyhow::ensure!( done.status.success() && status != 0 , "it cannot be reached" );
+	anyhow::ensure!( done.success() && status != 0 , "it cannot be reached" );
 	body.truncate( end );
 	Ok( ( status , body ) )
 }

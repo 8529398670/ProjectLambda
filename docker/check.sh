@@ -146,5 +146,12 @@ else
 	echo "WRONG  its network has a way out"
 	wrong=1
 fi
+beside="$( docker network inspect --format '{{index .Options "com.docker.network.bridge.enable_icc"}}' "$sites" )"
+if [ "$beside" = false ]; then
+	echo "ok     nothing else in its network can be reached"
+else
+	echo "WRONG  its network lets containers reach each other"
+	wrong=1
+fi
 
 [ "$wrong" = 0 ] || fail "the lines with WRONG above"

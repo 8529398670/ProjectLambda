@@ -36,8 +36,16 @@ export const settle = ( owner , name , more ) => owner.evaluate( async ( [ name 
 
 const usual = ( isReadable ) => `new_docs: {encryption: ${isReadable ? "host-readable" : "end-to-end"}}`;
 
-// allow says that the host can read what somebody saves.
-export const allow = ( page ) => answering( page , "yes" , () => page.evaluate( () => Docs.allow( Page.current , Docs.collection( Page.current , { collection: "cards" } ) ) ) );
+// allow says that the host can read what somebody saves. Nothing is asked if another test on the same host
+// did that before.
+export async function allow( page ) {
+	const isAsked = await page.evaluate( async () => {
+		const found = await Docs.modeOf( Page.current , Docs.collection( Page.current , { collection: "cards" } ) );
+		return !found.isReadable || !found.isNewest && !found.isSure;
+	});
+	const work = () => page.evaluate( () => Docs.allow( Page.current , Docs.collection( Page.current , { collection: "cards" } ) ) );
+	await ( isAsked ? answering( page , "yes" , work ) : work() );
+}
 
 // together runs with the owner and somebody else, both in the app.
 export async function together( { owner , browser , host , isReadable = false } , name , work ) {
@@ -163,7 +171,8 @@ export function shareTests( isReadable ) {
 			expect( await run( theirs , () => host.people.find( "hous" ).then( ( all ) => all.map( ( { kind , name } ) => [ kind , name ] ) ) ) ).toEqual( [ [ "group" , "House" ] ] );
 			expect( await run( mine , ( id ) => host.groups.delete( id ) , group.id ) ).toBe( "bad_list" );
 			expect( await run( mine , ( id ) => host.groups.leave( id ) , group.id ) ).toBe( "bad_list" );
-			expect( await run( theirs , ( id ) => host.groups.leave( id ) , group.id ) ).toBeNull();
+			// Their browser knew it under another name.
+			expect( await answering( page , "yes" , () => run( theirs , ( id ) => host.groups.leave( id ) , group.id ) ) ).toBeNull();
 			// The doc that is also shared with them by name stays.
 			expect( await listed( theirs ) ).toEqual( [ "shopping" ] );
 			expect( await set( theirs , "shopping" , "No" ) ).toBe( "read_only" );
@@ -224,12 +233,15 @@ export function shareTests( isReadable ) {
 			await settle( owner , "cards" , `new_docs: {encryption: ${isReadable ? "host-readable" : "end-to-end"}, seen_by: everyone}` );
 			let [ now , then ] = [ await openApp( owner , host ) , await openApp( page , host ) ];
 			await keepUp( owner );
-			expect( await make( now , "wiki" ) ).toBe( "" );
+			// Each browser knew the collection as it was before, so each person is asked once. For docs that the
+			// host can read it decides that by itself.
+			const first = ( page , work ) => ( isReadable ? work() : answering( page , "yes" , work ) );
+			expect( await first( owner , () => make( now , "wiki" ) ) ).toBe( "" );
 			expect( await make( now , "board" , { others_can: "change" } ) ).toBe( "" );
 			expect( await listed( then ) ).toEqual( [ "board" , "wiki" ] );
 			expect( await set( then , "wiki" , "No" ) ).toBe( "read_only" );
 			expect( await set( then , "board" , "Yes" ) ).toBe( "" );
-			expect( await make( then , "theirs" ) ).toBe( "" );
+			expect( await first( page , () => make( then , "theirs" ) ) ).toBe( "" );
 			expect( await read( now , "theirs" ) ).toBe( "theirs" );
 			const everyone = await run( now , () => host.groups.list().then( ( all ) => all.filter( ( one ) => one.is_everyone ).map( ( { name , members } ) => [ name , members ] ) ) );
 			expect( everyone ).toEqual( [ [ "Everyone" , expect.any( Number ) ] ] );
@@ -238,10 +250,11 @@ export function shareTests( isReadable ) {
 			// Somebody leaves a group, and the next browser that manages it gives it a new secret.
 			const { id } = await answering( owner , "yes" , () => run( now , ( account ) => host.groups.create( "Few" , [ { account , can: "read" } ] ) , other ) );
 			await answering( page , "yes" , () => run( then , ( id ) => host.groups.leave( id ) , id ) );
-			const due = () => owner.evaluate( () => Docs.ask( Page.current , "lists.due" , {} ).then( ( { items } ) => items.length ) );
-			expect( await due() ).toBe( 1 );
+			// Other tests of the same host can have left some.
+			const due = () => owner.evaluate( ( id ) => Docs.ask( Page.current , "lists.due" , {} ).then( ( { items } ) => JSON.stringify( items ).includes( id ) ) , id );
+			expect( await due() ).toBe( true );
 			await keepUp( owner );
-			expect( await due() ).toBe( 0 );
+			expect( await due() ).toBe( false );
 		});
 	});
 
@@ -296,13 +309,13 @@ export function shareTests( isReadable ) {
 			await expect( panel ).not.toContainText( "alone" );
 			await owner.keyboard.press( "Escape" );
 
-			// They see nothing of what it was before that.
+			// They see nothing of what it was before that. Another test can have left docs that everybody sees.
 			const list = await page.evaluate( async () => {
 				const list = { page: Page.current , filter: {} , items: [] , next: null , people: new Map() };
 				await Past.more( list );
 				return list.items.map( ( { what , person = "me" } ) => `${person} ${what}` );
 			});
-			expect( list.filter( ( one ) => one.startsWith( "Sam" ) ) ).toEqual( [ "Sam Shared" , ...Array( 3 ).fill( "Sam Second shared with Ira" ) ] );
+			expect( list.filter( ( one ) => /^Sam (Shared|Second|Before|Theirs)/.test( one ) ) ).toEqual( [ "Sam Shared" , ...Array( 3 ).fill( "Sam Second shared with Ira" ) ] );
 			expect( list.join() ).not.toContain( "Before" );
 
 			// Back to where it was shared, with what everybody did since then.
@@ -332,4 +345,25 @@ export function shareTests( isReadable ) {
 			expect( await count( owner ) ).toEqual( [ 2 ] );
 		});
 	});
+}
+
+export async function keyFor( page , host , name , can ) {
+	await page.goto( `${host.address}/_host/keys` );
+	const body = page.locator( "#manage-body" );
+	const button = body.getByRole( "button" , { name: "Make a key" , exact: true } );
+	await button.click();
+	await body.getByLabel( "Name" , { exact: true } ).fill( name );
+	await body.getByLabel( "What it can open" ).selectOption( "ticked" );
+	await body.getByLabel( "cards" , { exact: true } ).selectOption( can );
+	await button.click();
+	const field = body.getByLabel( "Key" , { exact: true } );
+	await field.waitFor();
+	return field.inputValue();
+}
+
+export async function pressStop( page , name ) {
+	const row = page.locator( "#manage-body .shell-row" , { hasText: name } );
+	await row.getByRole( "button" , { name: "Stop it" , exact: true } ).click();
+	await row.getByRole( "button" , { name: "Press again" } ).click();
+	await expect( page.locator( "#manage-said" ) ).toContainText( "The key is stopped." );
 }

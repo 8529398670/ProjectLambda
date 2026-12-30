@@ -40,6 +40,14 @@ pub( super ) fn names_instances( text: &str ) -> bool {
 		.is_ok_and( |node| reader.open( "" , Some( &node ) ).keys().any( |( key , _ )| key == "instances" ) )
 }
 
+/// The names of who has the app, as the file has them.
+pub( super ) fn list_of_instances( text: &str ) -> Vec<String> {
+	let reader = Reader::default();
+	let Ok( node ) = yaml::parse( text ) else { return Vec::new() };
+	let named = reader.open( "" , Some( &node ) ).list( "instances" ).unwrap_or_default();
+	named.into_iter().map( |( name , _ )| name ).collect()
+}
+
 /// Reads the file and finds everything it names, and gives the warnings too.
 ///
 /// # Errors

@@ -25,6 +25,9 @@ pub struct Early {
 	pub at: Timestamp ,
 	/// The number of the file that has it, once that was sent.
 	pub sent: Option<u64> ,
+	/// It came back with an import since then, and stays after a restore.
+	#[ serde( default , skip_serializing_if = "std::ops::Not::not" ) ]
+	pub is_back: bool ,
 }
 
 /// Notes one, unless it was in the trash for long enough. That is over at `until`.
@@ -33,7 +36,20 @@ pub fn note( tx: &WriteTx , kind: Kind , collection: Uuid , id: Uuid , until: Ti
 	if until <= at {
 		return Ok( () );
 	}
-	tx.put( GONE_EARLY , id.as_bytes() , &Early { kind , collection , at , sent: None } )
+	let early = Early { kind , collection , at , sent: None , is_back: false };
+	tx.replace( GONE_EARLY , id.as_bytes() , &early )
+}
+
+/// Notes that something is there again, if a restore would take it away. A file that says so can
+/// be out already, so the next one says that it is back.
+pub fn come_back( tx: &WriteTx , collection: Uuid , id: Uuid ) -> Result<()> {
+	let Some( early ) = tx.get::<Early>( GONE_EARLY , id.as_bytes() )? else { return Ok( () ) };
+	// A doc is known by its collection too, and stays gone in the other one.
+	if early.is_back || early.kind == Kind::Doc && early.collection != collection {
+		return Ok( () );
+	}
+	let early = Early { collection , at: Timestamp::now() , sent: None , is_back: true , ..early };
+	tx.put( GONE_EARLY , id.as_bytes() , &early )
 }
 
 pub fn all( tx: &Tx ) -> Result<Vec<( Uuid , Early )>> {

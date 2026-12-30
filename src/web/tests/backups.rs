@@ -16,7 +16,7 @@ use super::releases::{ Releasing , Repo };
 use super::{ Host , Setup };
 use crate::backup::keys::Saved;
 use crate::backup::moment::{ LIST , List };
-use crate::backup::{ Backups , Needs , Next , What };
+use crate::backup::{ Backups , Needs , Next , What , file_name };
 use crate::encryption::{
 	BoxKey , FileOpener , PART_GROWS , PART_SIZE , START_SIZE , SealedKind , SentSum , Sum , Uuid ,
 };
@@ -64,11 +64,16 @@ fn md5( bytes: &[ u8 ] ) -> String {
 	sum.end().1
 }
 
-fn said( path: &str , bytes: &[ u8 ] ) -> Value {
+pub( super ) fn said( path: &str , bytes: &[ u8 ] ) -> Value {
 	json!( { "Path": path , "Size": bytes.len() , "IsDir": false , "Hashes": { "md5": md5( bytes ) } } )
 }
 
 impl Place {
+	/// The next file arrives, and the host does not hear of it.
+	pub fn end_after_next( &mut self ) {
+		self.trouble = Some( ( self.steps , Trouble::EndsAfter ) );
+	}
+
 	fn stat( &self , name: &str ) -> String {
 		self.files.get( name ).map( |bytes| said( name , bytes ).to_string() ).unwrap_or_default()
 	}
@@ -305,7 +310,7 @@ fn a_backup_has_everything_and_shows_nothing() {
 	// It comes after everything that it lists.
 	assert_eq!( place.sent.iter().rev().find( |name| !name.starts_with( "access/" ) ) , Some( night ) );
 	let opened = place.open( night , &saved.opener() );
-	assert!( opened.list.files.contains_key( &format!( "files/{file}" ) ) );
+	assert!( opened.list.files.contains_key( &file_name( host.instance , file.parse().unwrap() ) ) );
 	assert!( opened.texts[ "config/config.yaml" ].contains( "address" ) );
 	let settings = opened.texts.keys().filter( |name| name.contains( "/collections/" ) ).count();
 	assert_eq!( settings , 3 );
@@ -344,7 +349,7 @@ fn a_backup_has_everything_and_shows_nothing() {
 	assert_eq!( place.sent.len() , before );
 	let second = attach( &host , "b" , b"more" );
 	place.run( &host.backups ).unwrap();
-	assert_eq!( place.sent[ before.. ] , [ format!( "files/{second}" ) ] );
+	assert_eq!( place.sent[ before.. ] , [ file_name( host.instance , second.parse().unwrap() ) ] );
 	later( &host , 24 );
 	place.run( &host.backups ).unwrap();
 	assert_eq!( ( place.nights().len() , place.sent.len() ) , ( 2 , before + 2 ) );
@@ -417,7 +422,7 @@ fn every_break_is_put_right_by_the_next_run() {
 #[ test ]
 fn what_is_lost_comes_again() {
 	let ( host , saved ) = started();
-	let file = format!( "files/{}" , attach( &host , "a" , &[ 1; 5000 ] ) );
+	let file = file_name( host.instance , attach( &host , "a" , &[ 1; 5000 ] ).parse().unwrap() );
 	let mut place = Place::default();
 	place.run( &host.backups ).unwrap();
 	let night = place.nights().remove( 0 );
@@ -746,7 +751,7 @@ pub( super ) fn put_list(
 		.database
 		.update( |tx| {
 			tx.put( LISTS , &[ &L.0[ .. ] , &number.to_be_bytes() ].concat() , &version )?;
-			tx.put( LIST_HEADS , &L.0 , &json!( { "number": number , "is_hosts": is_hosts } ) )?;
+			tx.replace( LIST_HEADS , &L.0 , &json!( { "number": number , "is_hosts": is_hosts } ) )?;
 			tx.delete_all( LIST_KEYS , &L.0 )?;
 			tx.delete_all( LISTS_OF , &[] )?;
 			for account in members {

@@ -164,9 +164,15 @@ fn a_clash_changes_nothing_until_the_rest_is_wanted() {
 	host.instance
 		.database
 		.update( |tx| {
-			let ( id , found ) =
-				actions::next( tx , super::ONE , Uuid( [ 0; 16 ] ) , None , actions::Direction::Undo )?
-					.unwrap();
+			let ( id , found ) = actions::next(
+				tx ,
+				super::ONE ,
+				Uuid( [ 0; 16 ] ) ,
+				None ,
+				actions::Direction::Undo ,
+				&actions::Empty::default() ,
+			)?
+			.unwrap();
 			actions::save( tx , id , &actions::Action { is_passed: true , ..found } )
 		})
 		.unwrap();
@@ -231,7 +237,7 @@ fn nothing_is_left_of_what_is_gone_for_good() {
 
 	// What was kept for long enough goes too.
 	let ends = [ ( host.instance.collections.find( "cards" ).unwrap().id , jiff::Timestamp::now() ) ];
-	host.instance.database.update( |tx| actions::sweep( tx , &ends.into() ) ).unwrap();
+	actions::sweep( &host.instance.database , &ends.into() ).unwrap();
 	for bucket in [ ACTIONS , ACTION_PARTS , ACTION_NOTES , ACTIONS_BY , ACTIONS_OF_DOC ] {
 		assert_eq!( count( &host , bucket ) , 0 , "{bucket:?}" );
 	}

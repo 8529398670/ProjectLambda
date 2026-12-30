@@ -9,7 +9,7 @@ mod tests;
 mod undo;
 
 use std::collections::{ BTreeMap , HashMap };
-use std::sync::atomic::{ AtomicUsize , Ordering };
+use std::sync::atomic::{ AtomicBool , AtomicUsize , Ordering };
 use std::sync::{ Arc , Mutex , PoisonError };
 use std::thread;
 use std::time::{ Duration , Instant };
@@ -340,6 +340,7 @@ impl Lambdas {
 		};
 		let mut failed = 0;
 		loop {
+			job.has_begun.store( false , Ordering::Relaxed );
 			let why = match self.run( &asked ) {
 				Ok( result ) => {
 					self.keep_for_undo( &asked , Some( &result ) );
@@ -779,6 +780,8 @@ pub( crate ) struct JobRun<'a> {
 	pub keyed: Option<&'a Arc<Keyed>> ,
 	/// Is called each time it has a sandbox, and says until when it can run.
 	pub begin: &'a dyn Fn() -> Result<Timestamp> ,
+	/// Whether the last try came that far.
+	pub has_begun: &'a AtomicBool ,
 }
 
 /// Why a run gave no result.

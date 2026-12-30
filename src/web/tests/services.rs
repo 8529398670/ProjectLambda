@@ -35,6 +35,9 @@ struct Known {
 	given: usize ,
 	lasts: u64 ,
 	is_away: bool ,
+	/// Answers only after a long time.
+	is_slow: bool ,
+	asked: usize ,
 	revoked: Vec<String> ,
 	/// What was wrong with a request.
 	wrong: Vec<String> ,
@@ -111,6 +114,14 @@ fn answer( mut stream: TcpStream , known: &Mutex<Known> ) {
 			break ( head.split( ' ' ).nth( 1 ).unwrap().to_owned() , fields( body ) );
 		}
 	};
+	{
+		let mut known = known.lock().unwrap();
+		known.asked += 1;
+		if known.is_slow {
+			drop( known );
+			sleep( Duration::from_secs( 6 ) );
+		}
+	}
 	// So that ten at once really are at once.
 	sleep( Duration::from_millis( 50 ) );
 	let mut known = known.lock().unwrap();
@@ -176,13 +187,17 @@ fn repo() -> TempDir {
 		fs::write( place.join( file ) , text ).unwrap();
 	};
 	write( "pages/start" , "index.html" , "<!doctype html>" );
-	write( "pages/start" , "config.yaml" , "lambdas: [lambdas/post, lambdas/plain]\n" );
+	let config = "collections: {c: write}\nlambdas: [lambdas/post, lambdas/plain]\n";
+	write( "pages/start" , "config.yaml" , config );
+	write( "pages/other" , "index.html" , "<!doctype html>" );
+	write( "pages/other" , "config.yaml" , "lambdas: [lambdas/post2]\n" );
 	for ( name , config ) in [
 		(
 			"post" ,
 			"accounts: {mail: [send, read], letters: key}\nallowed_hosts: [other.example.org]\n" ,
 		) ,
 		( "plain" , "" ) ,
+		( "post2" , "accounts: {mail: [send, read]}\n" ) ,
 	] {
 		let place = format!( "lambdas/{name}" );
 		write( &place , "config.yaml" , &format!( "{config}timeout: 30s\n" ) );
@@ -605,4 +620,63 @@ fn a_token_is_in_no_log_and_goes_with_the_account() {
 	let account = page.account.parse().unwrap();
 	page.host.people.database().update( |tx| crate::services::forget_account( tx , account ) ).unwrap();
 	assert_eq!( code( &page.token( "one" ) ) , "needs_connect" );
+}
+
+/// A key says with which collection it calls, and that is one of another app.
+#[ test ]
+fn a_key_cannot_say_for_which_app_a_lambda_is() {
+	let page = Page::open();
+	let zed = "name: zed\nslug: zed\nicon: check\npages: {/: test/pages/other}\n";
+	page.host.apps.add( zed ).unwrap().unwrap();
+	page.connect( "one" );
+	let input = json!( { "name": "Script" , "accounts": [ page.account ] } );
+	let made = page.browser.send( &page.host , HOME , "api_keys.make" , &input ).envelope();
+	let bearer = format!( "Bearer {}" , made[ "result" ][ "key" ].as_str().unwrap() );
+	for more in [ json!( {} ) , json!( { "collection": "c" } ) ] {
+		let mut input = json!( {
+			"lambda": "test/lambdas/post2" , "input": { "requests": [ ask( "token" , "mail" ) ] } ,
+		});
+		input.as_object_mut().unwrap().extend( more.as_object().unwrap().clone() );
+		let body = json!( { "verb": "lambdas.call" , "input": input } ).to_string();
+		let headers = [ ( "Content-Type" , "application/json" ) , ( "Authorization" , &*bearer ) ];
+		let answer =
+			super::client::send( &page.host , "POST" , "/_host/api" , &headers , body.as_bytes() );
+		let answer = answer.envelope();
+		assert_eq!( code( &answer[ "result" ][ "answers" ][ 0 ] ) , "needs_connect" , "{answer}" );
+	}
+	// Nor does what is called back get what only the other app has.
+	for ( name , is_good ) in [ ( "post" , true ) , ( "post2" , false ) ] {
+		let input = json!( {
+			"lambda": "test/lambdas/plain" ,
+			"input": { "requests": [] } ,
+			"callback": { "lambda": format!( "test/lambdas/{name}" ) } ,
+		});
+		let body = json!( { "verb": "lambdas.start" , "input": input } ).to_string();
+		let headers = [ ( "Content-Type" , "application/json" ) , ( "Authorization" , &*bearer ) ];
+		let answer =
+			super::client::send( &page.host , "POST" , "/_host/api" , &headers , body.as_bytes() );
+		assert_eq!( code( &answer.envelope() ).is_empty() , is_good , "{name}" );
+	}
+}
+
+#[ test ]
+fn a_slow_service_is_not_in_the_way() {
+	let page = Page::open();
+	page.mail.known().lasts = 1;
+	page.connect( "one" );
+	let before = page.mail.known().asked;
+	( page.mail.known().is_slow , page.mail.known().is_away ) = ( true , true );
+	thread::scope( |scope| {
+		let calls: Vec<_> = ( 0..4 ).map( |_| scope.spawn( || page.token( "one" ) ) ).collect();
+		sleep( Duration::from_secs( 2 ) );
+		let start = std::time::Instant::now();
+		let own = page.browser.send( &page.host , HOME , "notices.list" , &json!( {} ) ).envelope();
+		assert!( own[ "error" ].is_null() , "{own}" );
+		assert!( start.elapsed() < Duration::from_secs( 2 ) );
+		for call in calls {
+			assert_eq!( code( &call.join().unwrap() ) , "service_failed" );
+		}
+	});
+	// All of them got what came of the one try.
+	assert_eq!( page.mail.known().asked , before + 1 );
 }

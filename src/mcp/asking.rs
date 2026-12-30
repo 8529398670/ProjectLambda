@@ -1,15 +1,16 @@
 //! How a tool asks the host: as anybody with the same key would.
 
-use std::sync::Arc;
+use std::sync::{ Arc , Mutex , PoisonError };
 use std::time::{ Duration , Instant };
 
+use tokio::sync::Semaphore;
 use tokio::task::spawn_blocking;
 use tokio::time::timeout;
 
 use crate::encryption::Uuid;
 use crate::json::Json;
 use crate::log;
-use crate::room::Seat;
+use crate::room::{ Held , Part , Seat };
 use crate::wire::{ Beside , Came , Dispatcher , Envelope , Failure , Follows , Sent , Site };
 
 /// How long a tool waits for a lambda. Claude Code gives up after a minute, and Cloudflare ends a
@@ -26,6 +27,10 @@ pub( super ) struct Asking {
 	pub browser: String ,
 	/// Everything that it changes is one thing to undo.
 	pub action: Uuid ,
+	pub part: Part ,
+	pub turns: Vec<Arc<Semaphore>> ,
+	/// The memory of what came back so far, which goes into the answer.
+	pub held: Mutex<Vec<Held>> ,
 }
 
 /// The app that something is about, and the account that it is used with.
@@ -64,15 +69,23 @@ impl Asking {
 			browser: self.browser.clone() ,
 			visitor: self.visitor.clone() ,
 			take_try: None ,
-			part: None ,
-			seat: Seat::default() ,
+			part: Some( self.part.clone() ) ,
+			seat: Seat::in_all( &self.turns ).await ,
 			can_follow: true ,
 		};
 		let dispatcher = Arc::clone( &self.dispatcher );
-		spawn_blocking( move || dispatcher.answer( sent ) ).await.unwrap_or_else( |error| {
+		let answered = spawn_blocking( move || dispatcher.answer( sent ) ).await;
+		let mut envelope = answered.unwrap_or_else( |error| {
 			log!( "[error] a tool ended without an answer: {error}" );
 			Envelope::failed( Uuid::random() , Failure::host_failed() )
-		})
+		});
+		self.keep( envelope.held.take() );
+		envelope
+	}
+
+	/// Counts memory until the answer has gone.
+	pub fn keep( &self , held: Option<Held> ) {
+		self.held.lock().unwrap_or_else( PoisonError::into_inner ).extend( held );
 	}
 
 	/// Waits until a job ends, but not for ever, and says whether it did.

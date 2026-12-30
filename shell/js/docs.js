@@ -150,6 +150,8 @@ const Docs = {
 		const { verb , idempotency_key , ...act } = request;
 		const { share , ...rest } = input;
 		const collection = this.collection( page , input , true );
+		// The host does not choose which doc gets shared. A second try means the same one.
+		rest.id ??= idempotency_key ? Crypt.shortHash( `${idempotency_key} 0` ) : Transport.newId();
 		const context = await Sharing.open( page );
 		const changes = Sharing.read( { share } , "share" ).filter( ( { account , can } ) => account !== context.me && can !== null );
 		await Sharing.loadGroups( context , changes );
@@ -157,7 +159,11 @@ const Docs = {
 		if ( !await this.isPlain( page , collection ) ) await Sharing.check( page , context , changes );
 		const made = await this.run( page , { ...request , input: rest } , false );
 		const result = made.result ?? made.envelope.result;
-		if ( result ) await Sharing.change( page , context , collection , result.id , changes , act , true );
+		if ( !result ) return made;
+		const { sealed } = await Sharing.itemOf( page , collection , rest.id );
+		// One that is sealed was made just now, or it is another one that the host hid until now.
+		if ( result.id !== rest.id || sealed && sealed.action !== act.action_id ) throw this.copy( page , collection ).bad( rest.id );
+		await Sharing.change( page , context , collection , rest.id , changes , act , true );
 		return made;
 	},
 
@@ -328,8 +334,14 @@ const Docs = {
 			return no;
 		}
 		const isNewest = mode.key_number === copy.keys.newest;
-		const isNews = mode.number > copy.modeNumber || isNewest && mode.number > copy.modeSure;
-		copy.modeNumber = mode.number;
+		const isSame = mode.number === copy.modeNumber && mode.signature === copy.modeSign;
+		// Another one with the number of one that this browser saw. A device that was removed can only have
+		// made that one if the newest key signed this one.
+		if ( mode.number === copy.modeNumber && copy.modeSign && !isSame && !( isNewest && copy.modeSure < mode.number ) ) return no;
+		const isNews = !isSame || isNewest && mode.number > copy.modeSure;
+		// Which one it saw was not kept once, and then nothing says that it was this one.
+		if ( !isSame && copy.modeSure === mode.number ) copy.modeSure = 0;
+		Object.assign( copy , { modeNumber: mode.number , modeSign: mode.signature } );
 		if ( isNewest ) copy.modeSure = mode.number;
 		if ( isNews ) copy.save();
 		return { isReadable: mode.mode === "host-readable" , isNewest , isSure: copy.modeSure === mode.number };
@@ -368,9 +380,13 @@ const Docs = {
 			const number = Math.max( copy.modeNumber , collection.mode?.number ?? 0 ) + 1;
 			const signature = await Crypt.sign( all.get( newest ).signer , "collection.mode" , [ copy.instance , collection.id , number , isReadable ? 1 : 2 ] );
 			const mode = { mode: isReadable ? "host-readable" : "end-to-end" , number , key_number: newest , signature: Crypt.base64( signature ) , proof: copy.proofOf( all.get( newest ) , signature ) };
+			// The host can keep it and say that it did not. Then nothing else ever gets the same number.
+			Object.assign( copy , { modeNumber: number , modeSign: mode.signature } );
+			copy.save();
+			await copy.saving;
 			try {
 				await send( mode );
-				copy.modeNumber = copy.modeSure = number;
+				copy.modeSure = number;
 				collection.mode = mode;
 				copy.save();
 				return;
@@ -399,7 +415,8 @@ const Docs = {
 
 	// showClosed says once for each page how to open docs here.
 	async showClosed( page ) {
-		if ( page.saidClosed || page !== Page.current ) return;
+		// A page that is held until the person goes on has a line about it already.
+		if ( page.saidClosed || page !== Page.current || Pass.held ) return;
 		page.saidClosed = true;
 		const isYes = await Ask.show( Text.get( "account.closed_heading" ) , Text.get( "home.closed" ) , Text.get( "home.closed_link" ) , Text.get( "ask.not_now" ) );
 		if ( !isYes || page !== Page.current ) return;
@@ -538,7 +555,7 @@ const Docs = {
 	// openOld gives them as the page sees them. `more` is what else the host says of each.
 	async openOld( copy , { items , next , ...given } , chosen , more ) {
 		const proofs = copy.proofsOf( given );
-		const shown = await Promise.all( items.map( async ( item ) => ( { ...this.showAs( { ...item , mode: item.sealed ? "end-to-end" : "host-readable" } , await copy.openOld( item , proofs ) , chosen ) , ...more( item ) } ) ) );
+		const shown = await Promise.all( items.map( async ( item ) => ( { ...this.showAs( { ...item , mode: item.sealed ? "end-to-end" : "host-readable" } , await copy.openOld( item , proofs ) , chosen ) , ...more( item ) , ...item.sealed && await copy.isDoubtful( item , proofs ) && { is_doubtful: true } } ) ) );
 		return { items: shown , next };
 	},
 
@@ -586,21 +603,36 @@ const Docs = {
 		const [ item ] = answer.items;
 		if ( !item?.sealed ) return null;
 		if ( item.id !== id || item.revision !== revision || item.uuid !== copy.ids.get( id ) ) throw copy.bad( id );
-		const change = { verb: "docs.replace" , input: { data: await copy.openOld( item , copy.proofsOf( answer ) ) } , collection , isNew: false , id , base: null , create: false };
+		const proofs = copy.proofsOf( answer );
+		const data = await copy.openOld( item , proofs );
+		if ( await copy.isDoubtful( item , proofs ) ) await this.askDoubtful( page , collection , data );
+		const change = { verb: "docs.replace" , input: { data } , collection , isNew: false , id , base: null , create: false };
 		const [ { created , ...done } ] = await this.write( page , [ change ] , act );
 		return done;
 	},
 
+	// askDoubtful asks before this account signs a state that somebody can have made only now.
+	async askDoubtful( page , { name_field } , data ) {
+		const name = Fields.nameOf( data , name_field ) || Text.get( "undo.something" );
+		const isYes = await Ask.show( Text.get( "ask.from_app" , { app: page.app.name } ) , Text.get( "ask.doubtful" , { name } ) , Text.get( "ask.allow" ) , Text.get( "ask.not_now" ) );
+		if ( !isYes ) throw this.failure( 403 , "not_allowed" , "The person did not want that." );
+	},
+
 	async restore( page , collection , id , act ) {
+		let isAsked = false;
 		for ( const end = Date.now() + this.TRY_FOR; ; ) {
 			const { copy , answer } = await this.old( page , collection , "docs.trash" , { collection: collection.name , id } );
 			const [ item ] = answer.items;
 			if ( !item?.sealed ) return null;
 			if ( item.id !== id ) throw copy.bad( id );
-			const data = await copy.openOld( item , copy.proofsOf( answer ) );
+			const proofs = copy.proofsOf( answer );
+			const data = await copy.openLast( item.uuid , item , proofs );
 			const before = copy.docs.get( item.uuid ).item;
-			// It is the last state, and no older one.
-			if ( before.deleted ? item.revision !== before.revision - 1 : !before.expired ) throw copy.bad( id );
+			// This browser may have seen what it was.
+			if ( !isAsked && !before.was && await copy.isDoubtful( item , proofs ) ) {
+				await this.askDoubtful( page , collection , data );
+				isAsked = true;
+			}
 			const { item: next , note } = await copy.seal( before , id , data , false , act , this.about( collection , [ { kind: "restored" } ] , data ) );
 			try {
 				const { results: [ done ] } = await this.ask( page , "docs.batch" , { changes: [ this.entryOf( collection , next , { ...note , restore: true } ) ] } , act );
@@ -799,9 +831,19 @@ const Docs = {
 
 	// forget leaves nothing of the docs in this browser.
 	async forget() {
+		this.close();
+		await Store.forget();
+	},
+
+	// leave is for a session that ended. It leaves what this browser knows of the host.
+	async leave() {
+		this.close();
+		await Store.leave();
+	},
+
+	close() {
 		this.copies.clear();
 		this.seens.clear();
 		Keys.forget();
-		await Store.forget();
 	},
 };

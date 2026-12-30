@@ -64,14 +64,6 @@ impl Apps {
 		let text = found.text;
 		let ( path , page , view ) = paths::find( &app.pages , address.rest ).ok_or_else( nowhere )?;
 		let page = self.pieces().by_id( *page ).ok_or_else( nowhere )?;
-		if call.site.app.is_none()
-			&& let Some( own ) = &app.address
-		{
-			let rest = input.text( "path" )?.strip_prefix( &format!( "/{}" , app.slug ) );
-			let rest = rest.unwrap_or_default().trim_end_matches( '/' );
-			return Ok( Json::object( [ ( "address" , format!( "{own}{rest}" ).into() ) ] ) );
-		}
-
 		let all = instance.collections.all();
 		let mut collections: BTreeMap<String , Access> = BTreeMap::new();
 		for name in page.collections.keys() {
@@ -113,8 +105,10 @@ impl Apps {
 		};
 		let ( key , ends ) = self.people.new_page_key( id , reach );
 		let secret = self.people.page_file_secret( id , page.id , page.version );
+		// It opens where it was made, also if the app has an address of its own by now. No browser takes the
+		// key in a link to another address because the host says so.
 		let mut base =
-			if app.address.is_some() { String::new() } else { format!( "/{}" , app.slug ) };
+			if call.site.app.is_some() { String::new() } else { format!( "/{}" , app.slug ) };
 		if self.instances_of( &app ).count() > 1 {
 			base += &format!( "/~{}" , instance.short_name() );
 		}
@@ -173,7 +167,7 @@ impl Apps {
 	/// The same as for a session, for the files of a page that a link opened.
 	pub( super ) fn may_show_files( &self , link: Uuid , page: Uuid , site: &Site ) -> Result<bool> {
 		for app in self.list() {
-			let is_here = app.site().as_ref() == site.of_app();
+			let is_here = site.app.is_none_or( |here| here == app.id );
 			let has_it = is_here && app.pages.values().any( |one| *one == page );
 			if has_it && self.find_link( &app , link )?.is_some() {
 				return Ok( true );

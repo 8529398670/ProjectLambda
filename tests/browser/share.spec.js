@@ -41,7 +41,8 @@ test( "an invite leads to a group, and an app can be for a group only" , async (
 		await expect( page.locator( "#screen-nothing" ) ).toBeVisible();
 		expect( await due() ).toBe( 0 );
 		await limit( { app } );
-		expect( await listed( await openApp( page , host ) ) ).toEqual( [] );
+		// What another test here gave everybody can have come by now.
+		expect( await listed( await openApp( page , host ) ) ).not.toContain( "club" );
 	});
 });
 

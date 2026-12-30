@@ -10,10 +10,11 @@ mod everything;
 mod tools;
 
 use std::fmt;
-use std::sync::Arc;
+use std::sync::{ Arc , Mutex , PoisonError };
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
+use tokio::sync::Semaphore;
 use tokio::task::spawn_blocking;
 
 use self::asking::Asking;
@@ -23,7 +24,7 @@ use crate::api_keys::claude::Reachable;
 use crate::encryption::Uuid;
 use crate::json::{ Json , Object };
 use crate::log;
-use crate::room::Held;
+use crate::room::{ Held , Part };
 use crate::wire::{ Dispatcher , Failure , Site };
 
 /// Where the connector for everything is. That of an app has its slug after it.
@@ -82,11 +83,21 @@ pub struct Asked {
 	pub name: Option<String> ,
 	pub body: Vec<u8> ,
 	pub held: Held ,
+	/// Of the memory for requests, for all with this key.
+	pub part: Part ,
+	/// What each request of a tool waits for.
+	pub turns: Vec<Arc<Semaphore>> ,
 }
 
-/// What goes back: a status, and the body if there is one.
+/// What goes back.
 #[ derive( Debug ) ]
-pub struct Answer( pub u16 , pub Option<Json> );
+pub struct Answer {
+	pub status: u16 ,
+	/// The body, if there is one.
+	pub said: Option<Json> ,
+	/// The memory of everything that it was made of.
+	pub held: Vec<Held> ,
+}
 
 /// Answers Claude.
 pub struct Mcp {
@@ -145,7 +156,7 @@ impl Mcp {
 
 	/// Answers one request.
 	pub async fn answer( self: &Arc<Self> , opened: Opened , asked: Asked ) -> Answer {
-		let Asked { key , site , visitor , version , method , name , body , held } = asked;
+		let Asked { key , site , visitor , version , method , name , body , held , part , turns } = asked;
 		let headers = Headers { version , method , name };
 		let read = Json::parse_request( &body , held );
 		drop( body );
@@ -162,7 +173,7 @@ impl Mcp {
 		let message = match Message::read( message ) {
 			Ok( Some( message ) ) => message ,
 			// Whatever a client only tells is nothing to do here.
-			Ok( None ) => return Answer( 202 , None ) ,
+			Ok( None ) => return Answer { status: 202 , said: None , held: Vec::new() } ,
 			Err( wrong ) => return write( &Json::Null , Err( wrong ) ) ,
 		};
 		let asking = Asking {
@@ -172,9 +183,16 @@ impl Mcp {
 			visitor ,
 			browser: opened.0.name.clone() ,
 			action: Uuid::random() ,
+			part ,
+			turns ,
+			held: Mutex::default() ,
 		};
 		let id = message.id.clone();
-		write( &id , opened.0.run( &asking , &headers , message ).await )
+		let answer = write( &id , opened.0.run( &asking , &headers , message ).await );
+		Answer {
+			held: asking.held.into_inner().unwrap_or_else( PoisonError::into_inner ) ,
+			..answer
+		}
 	}
 }
 
@@ -182,11 +200,10 @@ impl Mcp {
 pub struct Opened( Reachable );
 
 fn write( id: &Json , outcome: Result<Json , Wrong> ) -> Answer {
+	let answer = |status , said| Answer { status , said: Some( said ) , held: Vec::new() };
 	let start = ( "jsonrpc" , "2.0".into() );
 	match outcome {
-		Ok( result ) => {
-			Answer( 200 , Some( Json::object( [ start , ( "id" , id.clone() ) , ( "result" , result ) ] ) ) )
-		}
+		Ok( result ) => answer( 200 , Json::object( [ start , ( "id" , id.clone() ) , ( "result" , result ) ] ) ) ,
 		Err( Wrong { status , code , message , data } ) => {
 			let error = [
 				( "code" , Json::Number( ( code as i32 ).to_string() ) ) ,
@@ -196,7 +213,7 @@ fn write( id: &Json , outcome: Result<Json , Wrong> ) -> Answer {
 			// One to which nothing can be said gets no ID, which is not the same as null.
 			let id = ( *id != Json::Null ).then( || ( "id" , id.clone() ) );
 			let parts = [ start , ( "error" , error ) ].into_iter().chain( id );
-			Answer( status , Some( Json::object( parts ) ) )
+			answer( status , Json::object( parts ) )
 		}
 	}
 }

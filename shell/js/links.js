@@ -69,7 +69,8 @@ const Links = {
 			await Sharing.group( context , group );
 			this.needManager( context , group );
 			const found = await Sharing.names( context , [ group ] );
-			return { kind: "view" , collections , list: () => group , ask: "links.ask_group" , name: Sharing.nameOf( found , group ) };
+			await Sharing.sureOf( page , context , [] , [ group ] );
+			return { kind: "view" , collections , list: () => group , ask: "links.ask_group" , name: Sharing.sayOf( found , group ) };
 		}
 		const collection = Docs.collection( page , input , true );
 		const id = Docs.checkId( Docs.text( input , "id" ) , "id" );
@@ -110,10 +111,12 @@ const Links = {
 		const publicKey = Crypt.base64( Crypt.boxPair( own ).publicKey );
 		const text = { ...about , list , collections: ids , key: publicKey };
 		await lists.load( ask , [ { id: list } ] , true );
+		await Sharing.proven( context , list );
 		await this.save( context , text , secret , () => {
 			const to = lists.newest( list ).secret.number;
 			return { from: 1 , to , key: this.sealKeys( lists , text , 1 , to ) };
 		} , [ { id: list } ] );
+		if ( about.ends ) await lists.end( list , Date.parse( about.ends ) );
 		const rest = Crypt.base64( own );
 		Crypt.wipe( own );
 		return rest;
@@ -127,6 +130,8 @@ const Links = {
 	// save signs a link and gives it to the host. `keys` gives the secrets that go along.
 	async save( context , about , secret , keys , wanted ) {
 		const text = JSON.stringify( about );
+		await this.keep( about.id , text );
+		await Firsts.keep( "own_links" , about.id , Crypt.hashText( text ) );
 		for ( let left = this.TRIES; ; left-- ) {
 			const { newest , all } = context.lists.keys;
 			const signature = Crypt.base64( await Crypt.sign( all.get( newest ).signer , "link.text" , [ text ] ) );
@@ -162,6 +167,34 @@ const Links = {
 		return link.id === id ? link : null;
 	},
 
+	// keep notes a link that counts, and isKept says whether this browser did that. Its text cannot be
+	// another one later.
+	keep( id , text ) {
+		return Firsts.keep( "links" , id , Crypt.hashText( text ) );
+	},
+
+	unkeep( id ) {
+		return Firsts.keep( "links" , id , null );
+	},
+
+	async isKept( id , text ) {
+		return await Firsts.of( "links" , id ) === Crypt.hashText( text );
+	},
+
+	// isOwn says whether this browser made it.
+	async isOwn( id , text ) {
+		return await Firsts.of( "own_links" , id ) === Crypt.hashText( text );
+	},
+
+	// isProven says whether a link that `check` took gets what is new: if the newest key of whoever made it
+	// signed it, or if this browser saw it when that was so. A device that was removed can still sign
+	// one with an older key.
+	async isProven( { lists } , { id , text , by , key_number } ) {
+		if ( key_number < lists.newestOf( by ) ) return this.isKept( id , text );
+		if ( !await this.isKept( id , text ) ) await this.keep( id , text );
+		return true;
+	},
+
 	// list gives the links that show a doc or a group, or that lead to a box. Without any of these
 	// it gives all that this account can see.
 	async list( page , input ) {
@@ -181,6 +214,7 @@ const Links = {
 			let link = null;
 			try { link = await this.check( context , item ); } catch ( error ) { console.error( error ); }
 			if ( !link ) continue;
+			await this.isProven( context , item );
 			const collections = ( link.collections ?? [] ).map( ( id ) => page.collections.find( ( one ) => one.id === id )?.name ).filter( Boolean );
 			shown.push( { id: item.id , kind: link.kind , by: item.by , name: Sharing.nameOf( names , item.by ) , made: item.made , ends: link.ends ?? null , works: item.works , lambdas: link.lambdas === true , ...link.kind === "view" ? { list: link.list , collections } : { box: link.box } } );
 		}
@@ -188,17 +222,24 @@ const Links = {
 	},
 
 	// stop ends a link. What it showed gets a new secret, so that what comes later stays closed
-	// even to somebody who gets it another way.
+	// even to somebody who gets it another way. What it showed is what its own text says, because the
+	// host could name something else, or nothing.
 	async stop( page , input ) {
 		const id = Sharing.idOf( input );
 		const context = await Sharing.open( page );
 		await Store.keep( "stopped" , id , true );
-		const { list } = await context.ask( "links.stop" , { id } );
-		if ( list ) {
-			await context.lists.load( context.ask , [ { id: list } ] , true );
-			// Somebody else can manage it now, and then their browser does it.
-			if ( context.lists.rights( list )?.manages ) await Sharing.renew( page , context , { id: list , due: true , gone: [] , waiting: [] } ).catch( ( error ) => console.error( error ) );
-		}
+		const { items } = await context.ask( "links.list" , {} );
+		const shown = items.find( ( one ) => one.id === id );
+		const link = shown && await this.check( context , shown );
+		await context.ask( "links.stop" , { id } );
+		if ( !link ) throw Firsts.bad( "The host did not show what the link was for. Whoever has it may still see what is new." );
+		if ( link.kind !== "view" ) return {};
+		const { lists } = context;
+		await lists.load( context.ask , [ { id: link.list } ] , true );
+		// Somebody else can manage it now, and then their browser does it.
+		if ( !lists.rights( link.list )?.manages || lists.isHosts( link.list ) ) return {};
+		await lists.end( link.list , Date.now() );
+		await Sharing.renew( page , context , { id: link.list , due: true , gone: [] , waiting: [] } );
 		return {};
 	},
 
@@ -213,16 +254,16 @@ const Links = {
 		}
 	},
 
-	// keepUp seals the secrets that links do not have yet. Only one counts that somebody signed who
-	// manages the list, and that nobody has stopped in this browser.
+	// keepUp seals the secrets that links do not have yet. Only one counts that is proven, that somebody
+	// signed who manages the list, and that nobody has stopped in this browser.
 	async keepUp( context , links ) {
 		const { lists , ask } = context;
 		for ( const shown of links ) {
 			if ( await Store.kept( "stopped" , shown.id ) ) continue;
 			const link = await this.check( context , shown );
-			if ( link?.kind !== "view" || link.ends && Date.parse( link.ends ) <= Date.now() ) continue;
+			if ( link?.kind !== "view" || !await this.isProven( context , shown ) || link.ends && Date.parse( link.ends ) <= Date.now() ) continue;
 			await lists.load( ask , [ { id: link.list } ] , true );
-			if ( !lists.rights( link.list )?.manages || !lists.rights( link.list , shown.by )?.manages ) continue;
+			if ( !lists.isProven( link.list ) || !lists.rights( link.list )?.manages || !lists.rights( link.list , shown.by )?.manages ) continue;
 			const to = lists.newest( link.list ).secret.number;
 			if ( shown.from <= to ) await ask( "links.keys" , { id: link.id , from: shown.from , to , key: this.sealKeys( lists , link , shown.from , to ) } );
 		}

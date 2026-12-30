@@ -5,13 +5,14 @@
 use std::fs;
 use std::io::Write as _;
 use std::path::PathBuf;
-use std::process::{ Command , Stdio };
+use std::process::Stdio;
 
 use anyhow::{ Context as _ , Result };
 use jiff::{ SignedDuration , Timestamp };
 
 use super::Urgency;
 use crate::config::Sender;
+use crate::curl;
 use crate::encryption::{ PUSH_SIZE , PushKey , PushTo , Uuid };
 use crate::json::Json;
 
@@ -40,7 +41,8 @@ pub( super ) fn host_of( endpoint: &str ) -> Option<&str> {
 	let is_plain = host
 		.bytes()
 		.all( |byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || b".-".contains( &byte ) );
-	let is_whole = path.bytes().all( |byte| byte.is_ascii_graphic() && !b"\"\\".contains( &byte ) );
+	let is_whole =
+		path.bytes().all( |byte| byte.is_ascii_graphic() && !b"\"\\[]{}".contains( &byte ) );
 	( is_known && is_plain && is_whole && endpoint.len() <= 2048 ).then_some( host )
 }
 
@@ -149,14 +151,14 @@ pub struct Curl {
 }
 
 impl Curl {
-	/// # Errors
-	///
-	/// If there can be no folder.
-	pub fn new( folder: PathBuf ) -> Result<Self> {
-		// What a host left there that was stopped in the middle.
-		let _ = fs::remove_dir_all( &folder );
-		crate::store::private_folder( &folder ).with_context( || folder.display().to_string() )?;
-		Ok( Self { folder } )
+	#[ must_use ]
+	pub fn new( folder: PathBuf ) -> Self {
+		// What a host left there that was stopped in the middle. The folder stays, because on a full
+		// disk there could be no other.
+		for left in fs::read_dir( &folder ).into_iter().flatten().flatten() {
+			let _ = fs::remove_file( left.path() );
+		}
+		Self { folder }
 	}
 
 	fn try_push( &self , push: &Push<'_> , key: &PushKey , contact: &str ) -> Result<Carried> {
@@ -169,6 +171,7 @@ impl Curl {
 			contact ,
 			Timestamp::now() + SIGNED_FOR ,
 		);
+		crate::store::private_folder( &self.folder )?;
 		// The settings come through stdin, because they have the address, which is a secret.
 		let file = self.folder.join( Uuid::random().to_string() );
 		fs::write( &file , to.seal( push.body.as_bytes() ) )?;
@@ -253,8 +256,8 @@ impl Carry for Curl {
 
 /// Lets curl do it, and gives the status, or 0 if there was no answer, and what came with it.
 fn run( settings: &str ) -> Result<( u16 , String )> {
-	let mut child = Command::new( "curl" )
-		.args( [ "--disable" , "--config" , "-" , "--silent" , "--max-time" , PATIENCE ] )
+	let mut child = curl::command( PATIENCE )
+		.args( [ "--config" , "-" ] )
 		.args( [ "--proto" , "=https,http" , "--write-out" , "%{http_code}" ] )
 		.stdin( Stdio::piped() )
 		.stdout( Stdio::piped() )
@@ -264,7 +267,7 @@ fn run( settings: &str ) -> Result<( u16 , String )> {
 	let mut input = child.stdin.take().context( "the input of curl" )?;
 	input.write_all( settings.as_bytes() )?;
 	drop( input );
-	let mut answer = child.wait_with_output()?.stdout;
+	let ( _ , mut answer ) = curl::finish( child , curl::MOST )?;
 	let status = answer.split_off( answer.len().saturating_sub( 3 ) );
 	let status = String::from_utf8_lossy( &status ).parse().unwrap_or( 0 );
 	Ok( ( status , String::from_utf8_lossy( &answer ).into_owned() ) )
@@ -310,6 +313,8 @@ mod tests {
 			"https://127.0.0.1/a" ,
 			"https://web.push.apple.com/a\"\nurl = b" ,
 			"file:///etc/passwd" ,
+			"https://web.push.apple.com/[1-1000000000]" ,
+			"https://web.push.apple.com/{a,b}" ,
 		] {
 			assert!( host_of( bad ).is_none() , "{bad}" );
 		}

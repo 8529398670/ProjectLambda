@@ -15,10 +15,12 @@ const PeopleList = {
 	async show() {
 		const { items: places } = await Transport.send( "members.places" );
 		if ( places.length === 0 ) throw new HostError( 403 , { code: "not_allowed" , message: Text.get( "nothing.body" ) , source: "browser" } );
+		await Called.hearPlaces( places );
 		const place = places.find( ( { id } ) => id === this.instance ) ?? places[ 0 ];
 		this.instance = place.id;
 		const ask = ( verb ) => Transport.send( verb , { instance: place.id } );
 		const [ members , invites , left , apps , limits , accounts ] = await Promise.all( [ ask( "members.list" ) , ask( "invites.list" ) , ask( "members.left" ) , ask( "app_rights.list" ) , ask( "instances.limits" ) , Transport.send( "accounts.list" ) ] );
+		await Called.hear( place.id , [ ...members.items , ...apps.groups ] );
 		// Without the keys here, only the invites and the fingerprint are missing.
 		await Owner.open().catch( ( error ) => console.error( error ) );
 		// An invite is made with one of one's own accounts there, and its key is sealed for that one.

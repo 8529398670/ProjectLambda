@@ -169,6 +169,9 @@ pub struct Update {
 	pub name: String ,
 	/// The full name of the lambda that began it.
 	pub lambda: String ,
+	/// Its ID.
+	#[ serde( default , skip_serializing_if = "Option::is_none" ) ]
+	pub by: Option<Uuid> ,
 	/// When something was put in last.
 	pub touched: Timestamp ,
 	/// When it goes live, if it is finished.
@@ -369,6 +372,111 @@ pub fn forget_unused( tx: &WriteTx , site: Uuid ) -> Result<()> {
 		}
 	}
 	Ok( () )
+}
+
+/// What a restore has to know of a site: what everybody saw, what only its older versions had, and the
+/// updates that waited for their time. A path is there by the start of its hash, because a site can
+/// have many.
+#[ derive( Clone , Debug , Default , PartialEq , Eq , Serialize , Deserialize ) ]
+pub( crate ) struct Shown {
+	live: BTreeSet<String> ,
+	#[ serde( default , skip_serializing_if = "BTreeSet::is_empty" ) ]
+	older: BTreeSet<String> ,
+	#[ serde( default , skip_serializing_if = "BTreeSet::is_empty" ) ]
+	waiting: BTreeSet<Uuid> ,
+}
+
+/// A page that a redirect took the place of is gone, so the two have different marks.
+fn mark_of_file( path: &str ) -> String {
+	short_hash( &format!( "f {path}" ) )
+}
+
+fn mark_of_redirect( path: &str ) -> String {
+	short_hash( &format!( "r {path}" ) )
+}
+
+fn short_hash( text: &str ) -> String {
+	hash_text( text ).chars().take( 12 ).collect()
+}
+
+/// That of every site, by its ID.
+pub( crate ) fn shown( tx: &Tx ) -> Result<BTreeMap<Uuid , Shown>> {
+	let mut found = BTreeMap::new();
+	for ( _ , site ) in tx.all::<Site>( SITES )? {
+		let marks = |manifest: Manifest| -> BTreeSet<String> {
+			manifest
+				.files
+				.keys()
+				.map( |path| mark_of_file( path ) )
+				.chain( manifest.redirects.keys().map( |path| mark_of_redirect( path ) ) )
+				.collect()
+		};
+		let mut one = Shown { live: marks( live( tx , &site )? ) , ..Shown::default() };
+		for ( number , _ ) in versions( tx , site.id )? {
+			let all = marks( manifest( tx , site.id , number )?.unwrap_or_default() );
+			one.older.extend( all.difference( &one.live ).cloned() );
+		}
+		found.insert( site.id , one );
+	}
+	for ( id , update ) in updates( tx )?.into_iter().filter( |( _ , one )| one.at.is_some() ) {
+		if let Some( one ) = found.get_mut( &update.site ) {
+			one.waiting.insert( id );
+		}
+	}
+	Ok( found )
+}
+
+/// Takes off every site what it did not show any more, and out of its older versions what they did not
+/// have any more. An update that did not wait any more does not go live. It says how many paths and
+/// updates that were. What a page says is as it was in the backup.
+pub( crate ) fn take_down_others(
+	tx: &WriteTx ,
+	shown: &BTreeMap<Uuid , Shown> ,
+	now: Timestamp ,
+) -> Result<usize> {
+	let none = Shown::default();
+	let mut ended = 0;
+	for ( id , update ) in updates( tx )?.into_iter().filter( |( _ , one )| one.at.is_some() ) {
+		if !shown.get( &update.site ).unwrap_or( &none ).waiting.contains( &id ) {
+			drop_update( tx , id )?;
+			ended += 1;
+		}
+	}
+	for ( place , mut site ) in tx.all::<Site>( SITES )? {
+		let was = shown.get( &site.id ).unwrap_or( &none );
+		let mut left = live( tx , &site )?;
+		let before = left.files.len() + left.redirects.len();
+		left.files.retain( |path , _| was.live.contains( &mark_of_file( path ) ) );
+		left.redirects.retain( |path , _| was.live.contains( &mark_of_redirect( path ) ) );
+		let gone = before - left.files.len() - left.redirects.len();
+		for ( number , version ) in versions( tx , site.id )? {
+			let mut old = manifest( tx , site.id , number )?.unwrap_or_default();
+			let before = old.files.len() + old.redirects.len();
+			let stood = |mark: &String| was.live.contains( mark ) || was.older.contains( mark );
+			old.files.retain( |path , _| stood( &mark_of_file( path ) ) );
+			old.redirects.retain( |path , _| stood( &mark_of_redirect( path ) ) );
+			if old.files.len() + old.redirects.len() < before {
+				let version = Version { files: old.files.len() as u64 , ..version };
+				put_version( tx , site.id , number , ( &version , &old ) )?;
+			}
+		}
+		if gone > 0 {
+			site.newest += 1;
+			let version = Version {
+				made: now ,
+				lambda: None ,
+				same_as: None ,
+				files: left.files.len() as u64 ,
+				changed: gone as u64 ,
+			};
+			put_version( tx , site.id , site.newest , ( &version , &left ) )?;
+			site.live = Some( site.newest );
+			tx.put( SITES , &place , &site )?;
+			ended += gone;
+		}
+		forget_unused( tx , site.id )?;
+	}
+	Ok( ended )
 }
 
 /// Forgets every site of an app that is gone for good. Their files go with the next look.

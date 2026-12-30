@@ -8,7 +8,9 @@ mod trash;
 mod undo;
 mod writers;
 
+use std::cell::RefCell;
 use std::collections::{ BTreeMap , BTreeSet , HashSet };
+use std::ffi::OsString;
 use std::fs::{ self , File , OpenOptions };
 use std::io;
 use std::os::unix::fs::{ FileExt as _ , OpenOptionsExt as _ };
@@ -16,7 +18,7 @@ use std::path::PathBuf;
 use std::sync::mpsc::{ Receiver , RecvTimeoutError , SyncSender , sync_channel };
 use std::sync::{ Arc , Condvar , Mutex , PoisonError , Weak };
 use std::thread;
-use std::time::Duration;
+use std::time::{ Duration , Instant };
 
 use anyhow::{ Context as _ , Result };
 use base64::Engine as _;
@@ -34,8 +36,9 @@ use self::stream::read_sealed;
 pub use self::stream::{ FileReader , FileWriter };
 use self::undo::note_change;
 pub( crate ) use self::undo::{ doc_of , is_other , take_back };
-use self::writers::Writers;
+use self::writers::{ Open , Writers };
 use crate::actions::{ FileChange , Origin };
+use crate::backup::{ self , What , early };
 use crate::disk::{ Space , Stage };
 use crate::docs::{ FilesKeys , Holder , moment_of , read_bytes };
 use crate::encryption::{
@@ -44,8 +47,9 @@ use crate::encryption::{
 };
 use crate::json::Json;
 use crate::log;
+use crate::log::caught;
 use crate::people::{ Instance , People };
-use crate::room::{ Held , HeldBytes , Share };
+use crate::room::{ Asker , Held , HeldBytes , Share };
 use crate::store::{ FILES , Tx , WriteTx , private_folder };
 use crate::wire::{ Access , Beside , Call , Failure , Input , Kind , Reach , Registry , Verb };
 
@@ -86,6 +90,8 @@ pub struct Attached {
 	written: Condvar ,
 	/// The files that scripts send in pieces.
 	writers: Writers ,
+	/// What files take that are not whole yet, as their pieces come.
+	open: Open ,
 	/// Its thread ends when this goes.
 	_going: SyncSender<()> ,
 }
@@ -121,6 +127,7 @@ impl Attached {
 			writing: Mutex::default() ,
 			written: Condvar::new() ,
 			writers: Writers::default() ,
+			open: Open::default() ,
 			_going: going ,
 		});
 		let weak = Arc::downgrade( &attached );
@@ -281,8 +288,11 @@ impl Attached {
 			let message = "The contents of a file go to /_host/file.";
 			return Err( Failure::not_supported( message ).into() );
 		}
-		let from = self.from( call )?;
 		let in_pieces = call.caller.kind() == Kind::Key && input.flag( "in_pieces" )?;
+		// Without its contents nothing is done yet. So a file that comes in one request is noted for a
+		// repeat once it is whole, and until then the same request is refused.
+		let retry = if in_pieces { None } else { call.retry.take() };
+		let from = self.from( call )?;
 		let key = FileKey::random();
 		let id = key.id();
 		let copy_of = read_copy( input )?;
@@ -335,8 +345,10 @@ impl Attached {
 			info ,
 			record ,
 			room ,
+			counted: 0 ,
 			buffer: Vec::new() ,
 			is_done: false ,
+			retry ,
 		};
 		if in_pieces {
 			self.writers.add( id , writer )?;
@@ -375,7 +387,10 @@ impl Attached {
 		let mut options = OpenOptions::new();
 		// One can be left of a start that was not saved.
 		options.read( true ).write( true ).create( true ).truncate( true ).mode( 0o600 );
-		Ok( options.open( folder.join( id.to_string() ) )? )
+		let file = options.open( folder.join( id.to_string() ) )?;
+		// Its name has to be there after a power cut, if the database has it.
+		File::open( folder )?.sync_all()?;
+		Ok( file )
 	}
 
 	fn open( &self , instance: &Instance , id: Uuid ) -> Result<File> {
@@ -560,6 +575,11 @@ impl Attached {
 			undo::record_change( tx , new.origin.clone() , &from.instance , id , FileChange::Added )?;
 			let files = holder.files_keys( tx , &from.instance , from.reach )?;
 			let answer = self.show( tx , &from , &holder , Some( &files ) , ( id , &record ) )?;
+			if let Some( retry ) = &new.retry {
+				// What the file is called can come from an end-to-end doc.
+				let short = retry.is_keyed().then( || Json::object( [ ( "id" , id.into() ) ] ) );
+				retry.save_with( tx , short.as_ref().unwrap_or( &answer ) )?;
+			}
 			Ok( ( gone , answer ) )
 		})?;
 		unlink( &self.settings.data_dir , new.instance.id , &gone );
@@ -604,6 +624,12 @@ impl Attached {
 				|| for_good || record.copy_of.is_some()
 				|| holder.collection.keep.is_throwaway
 			{
+				let keep = &holder.collection.keep;
+				if is_done && record.copy_of.is_none() && !keep.is_throwaway {
+					// A backup still has it.
+					let until = Timestamp::now() + keep.in_trash();
+					early::note( tx , early::Kind::File , holder.collection.id , id , until )?;
+				}
 				return remove( tx , id , &record );
 			}
 			let gone = Gone { at: Timestamp::now() , by: from.reach.account };
@@ -661,7 +687,14 @@ impl Attached {
 		})?;
 		let file = self.open( &from.instance , id )?;
 		let ( pieces , piece ) = ( record.pieces() , record.piece );
-		let reader = FileReader { file , key , id , record , ending: from.reach.ending.clone() };
+		let reader = FileReader {
+			file ,
+			key ,
+			id ,
+			record ,
+			account: from.reach.account ,
+			ending: from.reach.ending.clone() ,
+		};
 		if let Some( number ) = input.optional_number( "piece" )? {
 			let mut held = Held::of( Share::Answers );
 			// Open, and sealed again on its way.
@@ -688,7 +721,14 @@ impl Attached {
 			Ok( ( key_of( &files , id , &record )? , record ) )
 		})?;
 		let file = self.open( &from.instance , id )?;
-		Ok( FileReader { file , key , id , record , ending: from.reach.ending.clone() } )
+		Ok( FileReader {
+			file ,
+			key ,
+			id ,
+			record ,
+			account: from.reach.account ,
+			ending: from.reach.ending.clone() ,
+		})
 	}
 
 	fn details( self: &Arc<Self> , call: &mut Call , input: &Input ) -> Result<Json> {
@@ -841,27 +881,74 @@ impl Attached {
 			return Ok( () );
 		}
 		let oldest = Timestamp::now() - self.settings.uploads;
-		// No upload can begin before this is done, so whatever has no record now is left over.
-		instance.database.update( |tx| {
-			let mut known = HashSet::new();
-			for ( place , record ) in tx.all::<Record>( FILES )? {
-				let id = Uuid::from_slice( &place )?;
-				if record.is_done || record.touched_at >= oldest {
-					known.insert( id.to_string() );
-				} else {
-					remove( tx , id , &record )?;
+		let is_over = |record: &Record| !record.is_done && record.touched_at < oldest;
+		let names: Vec<_> = fs::read_dir( &folder )?
+			.map( |entry| Ok( entry?.file_name() ) )
+			.collect::<io::Result<_>>()?;
+		let ( mut known , mut old ) = ( HashSet::new() , Vec::new() );
+		instance.database.view( |tx| {
+			let mut after: Option<Vec<u8>> = None;
+			loop {
+				let found = tx.list::<Record>( FILES , &[] , after.as_deref() , STEP )?;
+				let Some( ( last , _ ) ) = found.last() else { return Ok( () ) };
+				after = Some( last.clone() );
+				for ( place , record ) in found {
+					let id = Uuid::from_slice( &place )?;
+					known.insert( id );
+					old.extend( is_over( &record ).then_some( id ) );
 				}
 			}
-			for entry in fs::read_dir( &folder )? {
-				let entry = entry?;
-				let is_known =
-					entry.file_name().to_str().is_some_and( |name| known.contains( name ) );
-				if !is_known {
-					fs::remove_file( entry.path() )?;
-				}
+		})?;
+		let gone = RefCell::new( Vec::new() );
+		self.in_steps( instance , &old , |tx , id| {
+			// Something can have come since.
+			if let Some( record ) = find( tx , *id )?.filter( is_over ) {
+				gone.borrow_mut().extend( remove( tx , *id , &record )? );
 			}
 			Ok( () )
+		})?;
+		// Files that are left after an error have no record any more, and go with the next look.
+		unlink( &self.settings.data_dir , instance.id , &gone.into_inner() );
+		let id_of = |name: &OsString| name.to_str().and_then( |name| name.parse::<Uuid>().ok() );
+		let left: Vec<_> = names
+			.into_iter()
+			.filter( |name| id_of( name ).is_none_or( |id| !known.contains( &id ) ) )
+			.collect();
+		// An upload saves its record in the transaction that makes its file, so none can begin while
+		// this looks again.
+		self.in_steps( instance , &left , |tx , name| match id_of( name ) {
+			Some( id ) if find( tx , id )?.is_some() => Ok( () ) ,
+			Some( id ) => {
+				let file = What::File { instance: instance.id , id };
+				Ok( backup::delete( &self.settings.data_dir , &file )? )
+			}
+			None => Ok( fs::remove_file( folder.join( name ) )? ) ,
 		})
+	}
+
+	/// Does something with each of many in transactions that are short, as others wait for them.
+	fn in_steps<T>(
+		&self ,
+		instance: &Instance ,
+		mut left: &[ T ] ,
+		work: impl Fn( &WriteTx , &T ) -> Result<()> ,
+	) -> Result<()> {
+		while !left.is_empty() {
+			let turn = instance.database.turn( Asker::HOST , LONGEST_WAIT );
+			let _turn = turn.ok_or_else( Failure::no_room )?;
+			let count = instance.database.update( |tx| {
+				let start = Instant::now();
+				for ( count , one ) in left.iter().enumerate() {
+					if count > 0 && start.elapsed() > trash::LONGEST_STEP {
+						return Ok( count );
+					}
+					work( tx , one )?;
+				}
+				Ok( left.len() )
+			})?;
+			left = &left[ count.. ];
+		}
+		Ok( () )
 	}
 }
 
@@ -881,7 +968,7 @@ fn sweep_often( attached: &Weak<Attached> , gone: &Receiver<()> ) {
 		if let Some( attached ) = attached.upgrade() {
 			attached.writers.sweep();
 			for instance in attached.people.instances() {
-				if let Err( error ) = attached.sweep( &instance ) {
+				if let Err( error ) = caught( || attached.sweep( &instance ) ) {
 					log!( "[error] old uploads: {error:#}" );
 				}
 			}

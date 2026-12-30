@@ -4,6 +4,7 @@ const InstanceList = {
 
 	async show() {
 		const [ { items } , { items: accounts } ] = await Promise.all( [ Transport.send( "instances.all" ) , Transport.send( "accounts.list" ) ] );
+		await Called.hearPlaces( items );
 		const rows = items.map( ( one ) => {
 			const own = accounts.filter( ( { instance } ) => instance.id === one.id );
 			return Build.row( { icon: "buildings" , name: one.name , details: [ this.holds( one ) ] , open: () => Manage.enter( () => this.one( one , own , items.length > 1 ) ) } );
@@ -39,6 +40,7 @@ const InstanceList = {
 		const name = this.name( one.name );
 		const rename = this.form( Text.get( "instances.name" ) , Text.get( "editor.save" ) , async () => {
 			await Transport.send( "instances.rename" , { id: one.id , name: name.value } );
+			await Called.learnPlace( one.id , name.value.trim() , own );
 			Manage.leave( Text.get( "editor.saved" ) );
 		} , Build.field( Text.get( "instances.name" ) , name , Text.get( "instances.name_help" , { short_name: one.short_name } ) ) );
 

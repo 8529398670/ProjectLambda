@@ -10,7 +10,8 @@ Outside services such as Stripe send their own request format and cannot hold a 
 - The call runs with a hook key. It acts for the owner, but reaches only the collections chosen when the hook was made. It can never open an end-to-end doc, though it can [add new ones](#adding-to-end-to-end-collections). It cannot be set on a lambda that runs [on a person’s computer](20-on-your-computer.md), but the lambda it calls can start one for the owner.
 - By default the host saves the call as a job and answers 200 right away, because most services give up after a few seconds. A hook can be set to wait instead, and then the lambda chooses the status and body. Some services need that for a setup check.
 - If the call cannot be queued, the host answers 429 or 503 so the service tries again. Services also send the same event twice at times, so the lambda must use the event’s ID to skip repeats.
-- Each hook has its own rate limit and size limit.
+- Each hook has its own rate limit and size limit. At most 200 of its jobs wait or run, and after that it answers 503.
+- **Removing a hook**, turning it off or allowing it less also cancels what came in and has not ended.
 
 ### Adding to end-to-end collections
 
@@ -26,7 +27,7 @@ A hook can save what arrives in an end-to-end collection without being able to r
 An app can have a website that anyone can open with no account, such as a blog. It is made of **frozen files**: a lambda builds the pages ahead of time, and a separate small web server hands them out. A visit never runs a lambda and never reaches the host.
 
 - **Setting one up**: the owner adds a route for the site’s address to the tunnel by hand, to the port of the site server, and adds the site to the app’s `config.yaml` with its instance and the lambdas that may publish to it. This is done on a screen, signed in, and never with an API key, by a connector or from a repo.
-- **An address of its own**: a site is never at the main address or at [an app’s own address](03-routes-and-addresses.md#an-apps-own-address), and no two sites share one. There is no shell there, no sign-in and no cookie.
+- **An address of its own**: a site is never at the main address or at [an app’s own address](03-routes-and-addresses.md#an-apps-own-address), and no two sites share one. Two that want to change places go by way of a third address, because the owner allows one change at a time. There is no shell there, no sign-in and no cookie.
 - **Who can publish**: only the lambdas listed for the site. As in a [collection that only lambdas write](09-data.md#collections-that-only-lambdas-write), the lambda keeps the rules about which person may publish what. A call from a viewer, a view link or a [public endpoint](#public-endpoints) can never publish.
 - **What it can hold**: HTML, CSS, scripts, pictures, fonts, video, feeds, a sitemap and plain downloads. A lambda can name a file that is in the host by its ID, so a picture does not pass through the lambda. The site gets a copy, and the file in the host stays as private as it was.
 - **The type** of a file comes from its name, from a fixed list. Anything not on the list is sent as a download.

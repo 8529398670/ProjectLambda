@@ -12,7 +12,7 @@ use super::sealed::is_ended;
 use super::{ HOME , Host };
 use crate::encryption::{
 	BOX_PUBLIC_SIZE , BoxKey , BoxPublicKey , ConnectionKeys , SignKey , Statement , Uuid , Way ,
-	open_message , seal_message ,
+	open_message , seal_beside , seal_message ,
 };
 
 const BYTES: ( &str , &str ) = ( "Content-Type" , "application/octet-stream" );
@@ -63,6 +63,11 @@ impl Line {
 
 	pub fn id( &self ) -> String {
 		self.id.to_string()
+	}
+
+	/// What goes beside the message of a number.
+	pub fn seal_beside( &self , number: u64 , bytes: &[ u8 ] ) -> Vec<u8> {
+		seal_beside( &self.keys.to_host , self.id , number , bytes )
 	}
 
 	pub fn sign( &self , device: &SignKey ) -> String {

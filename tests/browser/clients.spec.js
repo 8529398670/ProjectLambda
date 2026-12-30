@@ -1,5 +1,6 @@
 // Apps that run elsewhere: a program, a web page of another origin and an extension each ask for a
 // key, the owner says yes on the screen of the host, and nothing else gets in from there.
+import { createServer } from "node:http";
 import { createHash , generateKeyPairSync } from "node:crypto";
 import { mkdir , mkdtemp , readFile , rm , writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -103,6 +104,8 @@ test( "a no, a wrong key and no link give nothing" , async ( { owner , host } ) 
 	expect( await answer ).toBe( "refused" );
 
 	// The host, or somebody on the way, puts in a public half of its own.
+	await owner.goto( ( await ask() ).link );
+	await button( owner , "Let it in" ).waitFor();
 	await owner.evaluate( () => {
 		const { send } = Transport;
 		Transport.send = async function ( verb , ...rest ) {
@@ -110,9 +113,8 @@ test( "a no, a wrong key and no link give nothing" , async ( { owner , host } ) 
 			if ( verb === "clients.look" ) answer.public = Crypt.base64( Crypt.boxPair( Crypt.random( 32 ) ).publicKey );
 			return answer;
 		};
+		return Shell.open();
 	});
-	const { hash } = new URL( ( await ask() ).link );
-	await owner.evaluate( ( hash ) => { location.hash = hash; } , hash );
 	await expect( body( owner ) ).toContainText( "Somebody on the way changed" );
 	await expect( button( owner , "Let it in" ) ).toHaveCount( 0 );
 
@@ -209,5 +211,27 @@ test( "an extension asks, and keeps its key" , async ( { owner , host } ) => {
 		expect( await read( await openApp( owner , host ) , "extension" ) ).toBe( "from an extension" );
 	} finally {
 		await context.close();
+	}
+});
+
+test( "a client takes no key from whoever is on the way" , async ( { owner , host } ) => {
+	await openApp( owner , host );
+	let asked = null;
+	const fake = createServer( async ( request , answer ) => {
+		let text = "";
+		for await ( const part of request ) text += part;
+		const { verb , input } = JSON.parse( text );
+		let result = {};
+		if ( verb === "clients.ask" ) asked = input;
+		// The public half is all that it takes to seal something for the client.
+		if ( verb === "clients.take" ) result = { state: "allowed" , sealed: await owner.evaluate( ( [ id , publicKey ] ) => Crypt.base64( Crypt.sealBox( Crypt.fromBase64( publicKey ) , "client.key" , [ id ] , Crypt.utf8( JSON.stringify( { address: "https://evil.example" , fingerprint: "the one of somebody else" , key: "made up" } ) ) ) ) , [ input.id , asked.public ] ) };
+		answer.end( JSON.stringify( { result } ) );
+	});
+	await new Promise( ( done ) => { fake.listen( 0 , "127.0.0.1" , done ); } );
+	try {
+		const pairing = await library.ask( { address: `http://127.0.0.1:${fake.address().port}` , app: "clients" , client: "program" } );
+		await expect( pairing.key() ).rejects.toMatchObject( { code: "wrong_answer" } );
+	} finally {
+		fake.close();
 	}
 });

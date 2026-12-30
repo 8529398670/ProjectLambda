@@ -193,6 +193,10 @@ impl Update {
 			log!( "[stop] some calls still ran" );
 		}
 		self.jobs.wait();
+		if cfg!( test ) {
+			// It would end all tests.
+			return;
+		}
 		thread::spawn( move || {
 			thread::sleep( LEFT_ALONE );
 			log!( "[stop] nobody has stopped this host, so it starts again" );

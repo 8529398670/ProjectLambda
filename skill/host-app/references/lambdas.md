@@ -78,13 +78,13 @@ They are not JSON. The address is that of the API with `/file` in place of `/api
 
 A small copy of a picture for `size: "small"` in a page is written after it, in the same way, with `"copy_of": <its ID>` and `"copy": "small"` in the header too. In a page the library does that by itself.
 
-The verbs around them, each with the ID as `file`: `files.details`, `files.rename` with `name`, and `files.delete`. `files.list` takes `collection` and `doc` and gives `items`. A deleted file can come back for 30 days (`files.trash`, `files.restore`, `files.purge`). What the lambda makes anew each time, such as an export, it deletes with `for_good: true`, so that it does not fill the trash. `docs.create` and `docs.set` take `delete_at`, a time at which the doc deletes itself.
+The verbs around them, each with the ID as `file`: `files.details`, `files.rename` with `name`, and `files.delete`. `files.list` takes `collection` and `doc` and gives `items`. A deleted file can come back for 30 days (`files.trash`, `files.restore`, `files.purge`). `files.purge` answers `more` if it stopped before all were gone: call it again. What the lambda makes anew each time, such as an export, it deletes with `for_good: true`, so that it does not fill the trash. `docs.create` and `docs.set` take `delete_at`, a time at which the doc deletes itself.
 
 Read and write them in chunks. A file can be larger than the memory. The call needs the doc in `docs`, with `change` to write a file.
 
 ## Called with a key
 
-Claude, a script or an app outside the host calls a lambda with an API key. It then opens no end-to-end docs, but `docs.create` works in the collections that the key may change, so a lambda such as `add-card` works on every board. Do not count on what is there already: give a card its place without reading the others, such as by the time. Such a call can also save a schedule.
+Claude, a script or an app outside the host calls a lambda with an API key. It then opens no end-to-end docs, but `docs.create` works in the collections that the key may change, so a lambda such as `add-card` works on every board. Do not count on what is there already: give a card its place without reading the others, such as by the time. Such a call can also save a schedule. A schedule that it makes there is paused once that key is stopped.
 
 ## What it takes and gives
 
@@ -130,6 +130,8 @@ A job runs for up to `max_run`. Besides the verbs above it has:
 | `run.cancelled` | | `cancelled`. Look at it between two parts of the work, and end if it is true |
 | `run.send` | `chunk`, any JSON | For whoever listens with `host.follow` or `host.stream` |
 
+**On a full disk** a job waits, and runs once something can be saved again. **If no sandbox can be started**, it tries again every 10 seconds, 12 times at most.
+
 **A job can call another long lambda** with `lambdas.call`, also one with `jobs_only`, and gets what it gave, up to that lambda's `max_run`. So a small job can do several steps one after the other, each a lambda of its own. `"progress": [0.2, 0.6]` in the call makes what the other one says of its progress that part of the job's. Meanwhile the waiting one does not count toward the limits of the person. The memory of those that are called has to fit into `sandboxes.nested.memory` together. `run.save` and `context.job` are only for the job itself.
 
 ## Webhooks that come in
@@ -145,6 +147,7 @@ The owner makes an address for a service on the screen People, and picks the lam
 - **A service sends the same event twice at times.** Use its ID as the `id` of the doc. A second `docs.create` then makes no second doc.
 - **The host has answered already** when the lambda runs, as a job. If the webhook is set to wait, the lambda has 25 seconds and gives `status`, `type` and `body`, each only if wanted. A `status` of 300 to 399, 502 or 504 is not passed on.
 - **If it can only add**, `docs.create` is the one doc verb that works, also in an end-to-end collection. The answer is the same if the ID is taken, and then nothing is saved. The same goes for a schedule that can only add.
+- **At most 200 jobs of one webhook** wait or run. After that the host answers 503, and the service has to try again.
 - **`caller` has the role `webhook`** and no name.
 
 Two usual kinds of signature, in Python:
@@ -178,7 +181,7 @@ def is_github( secret , headers , body ):
 
 ## Other sites
 
-List each in `allowed_hosts`. Everything goes through the proxy in `HTTPS_PROXY`, which the usual libraries of each language follow by themselves. Another site gets a 403 that names the setting. On a Mac nothing is refused, so `host check` and the log of the host show what is missing.
+List each in `allowed_hosts`. Everything goes through the proxy in `HTTPS_PROXY`, which the usual libraries of each language follow by themselves. Another site gets a 403 that names the setting. One call can have 128 connections open at once, and each one more gets a 503. On a Mac nothing is refused, so `host check` and the log of the host show what is missing.
 
 ### Any public site
 
@@ -241,6 +244,8 @@ host( "sites.finish" , { "update": update } )
 - **What an update does not name** stays as it was. `sites.remove` takes `update` with `paths` and `parts` away.
 - **Only one update is open at a time.** `sites.begin` waits up to `wait` seconds for the other one, and then gives `update_running`. One that nobody finishes ends after 15 minutes. Use `sites.cancel` with `update` if something goes wrong.
 - **At a set time**: `sites.finish` takes `at`, a year from now at most. Until then `sites.list` has it under `waiting`. Another update that changes the same paths gets `update_waits`, unless it names the first one in `replace` of `sites.begin`.
+- **Whether it can be seen**: `sites.finish` answers with `is_visible`. It is false for one that waits for its time, and if the disk of the host did not take the change. Then visitors still see the site as it was, also what was taken down, until the host could write it. It goes on trying.
+- **Limits**: 20,000 files, parts and redirects in a site, and 1,000 marks for parts in a page.
 - **Taking something down for good**: remove it, finish that update, and then call `sites.forget` with `site` and `paths`, which takes it out of the older versions too. Otherwise going back to one of them brings it back.
 - **Paths** have letters, digits, `-`, `_`, `.` and `/`. `/about/` is `about/index.html`, and `404.html` is shown for what is not there. A kind of file that browsers do not show is a download.
 - **Scripts** have to be files of the site. What is written into a `<script>`, or into an attribute such as `onclick`, does not run. Styles can be in a page or in a file.

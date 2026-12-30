@@ -472,8 +472,25 @@ fn restore( folder: &str , rest: &[ &str ] , out: &mut dyn Write ) -> Result<()>
 	writeln!(
 		out ,
 		"{} files, and {} things that were deleted for good since then are gone" ,
-		done.files , done.gone
+		done.files , done.applied.gone
 	)?;
+	let restore::Applied { schedules , messages , ended , .. } = done.applied;
+	if ended > 0 {
+		writeln!(
+			out ,
+			"{ended} webhooks, drop boxes, connected services or public sites were removed or changed \
+			since then, so they do not work as they did. Look at them on their screens"
+		)?;
+	}
+	if schedules > 0 {
+		writeln!(
+			out ,
+			"{schedules} schedules had a run that was due since then. It is not made up for"
+		)?;
+	}
+	if messages > 0 {
+		writeln!( out , "{messages} messages to webhooks waited then. They are not sent again" )?;
+	}
 	writeln!( out , "Everyone has to sign in again. The owner can use the recovery key" )?;
 	Ok( () )
 }
@@ -894,7 +911,8 @@ fn serve( alone: Option<u16> , closed: Option<String> ) -> Result<()> {
 				+ sandboxes.most_calls()
 				+ lambdas::MOST_PAUSES
 				+ MOST_WAITING + MOST_LOOKUPS
-				+ sites::MOST_WAITING ,
+				+ sites::MOST_WAITING
+				+ services::MOST_WAITING ,
 		)
 		.build()?;
 	let for_lambdas = runtime
@@ -981,7 +999,7 @@ fn serve( alone: Option<u16> , closed: Option<String> ) -> Result<()> {
 		live ,
 		settings: settings.notifications.clone() ,
 		texts: own_texts()? ,
-		carry: Box::new( notices::carry::Curl::new( settings.data_dir.join( "pushes" ) )? ) ,
+		carry: Box::new( notices::carry::Curl::new( settings.data_dir.join( "pushes" ) ) ) ,
 	});
 	notices.register( &mut registry );
 	let schedules = Schedules::new( schedules::Parts {
@@ -1062,6 +1080,9 @@ fn serve( alone: Option<u16> , closed: Option<String> ) -> Result<()> {
 	let api_keys =
 		ApiKeys::new( Arc::clone( &people ) , Arc::clone( &apps ) , clients , settings.api_keys );
 	api_keys.register( &mut registry );
+	let keys = Arc::clone( &api_keys );
+	schedules
+		.ask_keys( move |key , account , app , lambda| keys.still_calls( key , account , app , lambda ) );
 	registry.add_describe( limits );
 	#[ cfg( feature = "portal" ) ]
 	let portal = projectlambda::portal::Portal::new( Arc::clone( &people ) );

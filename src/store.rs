@@ -179,6 +179,8 @@ pub const OPEN_LINK_KEYS: Bucket = Bucket( "open_link_keys" );
 /// Drop boxes, and what is in them, by the box and the entry.
 pub const BOXES: Bucket = Bucket( "boxes" );
 pub const BOX_ENTRIES: Bucket = Bucket( "box_entries" );
+/// The entries by the box, the time and the ID. A box without a count has none here yet.
+pub const BOX_TIMES: Bucket = Bucket( "box_times" );
 /// Schedules and triggers, by the account and the ID.
 pub const SCHEDULES: Bucket = Bucket( "schedules" );
 /// Those that are not paused, by the time of the next run, the account and the ID.
@@ -333,7 +335,7 @@ pub const HOST_BUCKETS: [ Bucket; 65 + cfg!( feature = "portal" ) as usize ] = [
 	PORTAL ,
 ];
 /// Every bucket of an instance's database. The values in `BODIES` are no records.
-pub const INSTANCE_BUCKETS: [ Bucket; 49 ] = [
+pub const INSTANCE_BUCKETS: [ Bucket; 50 ] = [
 	COLLECTIONS ,
 	DOC_META ,
 	DOC_BODY ,
@@ -379,6 +381,7 @@ pub const INSTANCE_BUCKETS: [ Bucket; 49 ] = [
 	OPEN_LINK_KEYS ,
 	BOXES ,
 	BOX_ENTRIES ,
+	BOX_TIMES ,
 	SCHEDULES ,
 	SCHEDULES_DUE ,
 	CALLBACKS ,
@@ -467,6 +470,10 @@ impl Database {
 			!( making.join( MOVING ).exists() && making.join( HOST_FILE ).exists() ) ,
 			"putting the data back was ended in the middle. Run docker/restore.sh again"
 		);
+		// Only the empty folder was left of that. With it, the next one would seem to be done already.
+		if making.join( MOVING ).exists() && data_dir.join( HOST_FILE ).exists() {
+			fs::remove_dir_all( &making )?;
+		}
 		Self::open( &data_dir.join( HOST_FILE ) , &keys.records , &HOST_BUCKETS )
 	}
 
@@ -598,10 +605,12 @@ impl Database {
 	/// Those of `work`, and those of the disk.
 	pub fn update<T>( &self , work: impl FnOnce( &WriteTx ) -> Result<T> ) -> Result<T> {
 		let _writing = self.writing();
+		#[ cfg( test ) ]
+		let _reading = reading::begin();
 		self.mending( |file| {
 			let tx =
 				Tx { inner: Inner::Write( file.begin_write()?.into() ) , key: self.key.clone() };
-			let tx = WriteTx( tx , Cell::new( false ) );
+			let tx = WriteTx( tx , Cell::new( false ) , Cell::new( 0 ) );
 			let result = work( &tx )?;
 			// Without the commit, dropping it undoes everything.
 			if let Inner::Write( inner ) = tx.0.inner {
@@ -1030,8 +1039,15 @@ impl Tx {
 		after: Option<&[ u8 ]> ,
 		most: usize ,
 	) -> Result<Vec<Vec<u8>>> {
-		let found = self.sealed( bucket , prefix , after , most )?;
-		Ok( found.into_iter().map( |( place , _ )| place ).collect() )
+		let found = match &self.inner {
+			Inner::Read( tx ) => {
+				scan( &tx.open_table( bucket.table() )? , prefix , after , most , |_| () )
+			}
+			Inner::Write( tx ) => {
+				scan( &tx.open_table( bucket.table() )? , prefix , after , most , |_| () )
+			}
+		};
+		Ok( found?.into_iter().map( |( place , () )| place ).collect() )
 	}
 
 	/// The places alone of what `list_back` would give.
@@ -1046,8 +1062,15 @@ impl Tx {
 		before: Option<&[ u8 ]> ,
 		most: usize ,
 	) -> Result<Vec<Vec<u8>>> {
-		let found = self.sealed_back( bucket , prefix , before , most )?;
-		Ok( found.into_iter().map( |( place , _ )| place ).collect() )
+		let found = match &self.inner {
+			Inner::Read( tx ) => {
+				scan_back( &tx.open_table( bucket.table() )? , prefix , before , most , |_| () )
+			}
+			Inner::Write( tx ) => {
+				scan_back( &tx.open_table( bucket.table() )? , prefix , before , most , |_| () )
+			}
+		};
+		Ok( found?.into_iter().map( |( place , () )| place ).collect() )
 	}
 
 	/// What the records take whose place starts with `prefix`, in bytes. It opens none.
@@ -1063,6 +1086,10 @@ impl Tx {
 	}
 
 	fn read<T: DeserializeOwned>( &self , bucket: Bucket , place: &[ u8 ] , sealed: &[ u8 ] ) -> Result<T> {
+		#[ cfg( test ) ]
+		if matches!( self.inner , Inner::Write( _ ) ) {
+			reading::saw( bucket , place );
+		}
 		let read = || -> Result<T> {
 			Ok( serde_json::from_slice( &open_record( &self.key , bucket.0 , place , sealed )? )? )
 		};
@@ -1091,29 +1118,40 @@ impl Tx {
 		wants: impl Fn( Bucket , &[ u8 ] ) -> bool ,
 		last: impl FnOnce( &WriteTx ) -> Result<()> ,
 	) -> Result<()> {
+		to.update( |tx| {
+			self.write_into( to , tx , wants )?;
+			last( tx )
+		})
+	}
+
+	/// The same in a transaction of the other database that is there already.
+	pub( crate ) fn write_into(
+		&self ,
+		to: &Database ,
+		tx: &WriteTx ,
+		wants: impl Fn( Bucket , &[ u8 ] ) -> bool ,
+	) -> Result<()> {
 		let Inner::Read( from ) = &self.inner else {
 			return Err( anyhow!( "only what is saved can be written anew" ) );
 		};
-		to.update( |tx| {
-			for bucket in &to.buckets {
-				let mut table = tx.transaction()?.open_table( bucket.table() )?;
-				for entry in from.open_table( bucket.table() )?.iter()? {
-					let ( place , value ) = entry?;
-					let ( place , value ) = ( place.value() , value.value() );
-					if !wants( *bucket , place ) {
-						continue;
-					}
-					if BODIES.contains( bucket ) {
-						table.insert( place , value )?;
-						continue;
-					}
-					let raw = open_record( &self.key , bucket.0 , place , value )
-						.with_context( || format!( "a record in {}" , bucket.0 ) )?;
-					table.insert( place , &seal_record( &to.key , bucket.0 , place , &raw )[ .. ] )?;
+		for bucket in &to.buckets {
+			let mut table = tx.transaction()?.open_table( bucket.table() )?;
+			for entry in from.open_table( bucket.table() )?.iter()? {
+				let ( place , value ) = entry?;
+				let ( place , value ) = ( place.value() , value.value() );
+				if !wants( *bucket , place ) {
+					continue;
 				}
+				if BODIES.contains( bucket ) {
+					table.insert( place , value )?;
+					continue;
+				}
+				let raw = open_record( &self.key , bucket.0 , place , value )
+					.with_context( || format!( "a record in {}" , bucket.0 ) )?;
+				table.insert( place , &seal_record( &to.key , bucket.0 , place , &raw )[ .. ] )?;
 			}
-			last( tx )
-		})
+		}
+		Ok( () )
 	}
 
 	/// The same with each value as it is sealed.
@@ -1129,8 +1167,12 @@ impl Tx {
 		most: usize ,
 	) -> Result<Sealed> {
 		match &self.inner {
-			Inner::Read( tx ) => scan( &tx.open_table( bucket.table() )? , prefix , after , most ) ,
-			Inner::Write( tx ) => scan( &tx.open_table( bucket.table() )? , prefix , after , most ) ,
+			Inner::Read( tx ) => {
+				scan( &tx.open_table( bucket.table() )? , prefix , after , most , <[ u8 ]>::to_vec )
+			}
+			Inner::Write( tx ) => {
+				scan( &tx.open_table( bucket.table() )? , prefix , after , most , <[ u8 ]>::to_vec )
+			}
 		}
 	}
 
@@ -1142,18 +1184,24 @@ impl Tx {
 		most: usize ,
 	) -> Result<Sealed> {
 		match &self.inner {
-			Inner::Read( tx ) => scan_back( &tx.open_table( bucket.table() )? , prefix , before , most ) ,
-			Inner::Write( tx ) => scan_back( &tx.open_table( bucket.table() )? , prefix , before , most ) ,
+			Inner::Read( tx ) => {
+				scan_back( &tx.open_table( bucket.table() )? , prefix , before , most , <[ u8 ]>::to_vec )
+			}
+			Inner::Write( tx ) => {
+				scan_back( &tx.open_table( bucket.table() )? , prefix , before , most , <[ u8 ]>::to_vec )
+			}
 		}
 	}
 }
 
-fn scan(
+/// Finds records by their place. `keep` says what stays in memory of each value, which can be large.
+fn scan<T>(
 	table: &impl ReadableTable<&'static [ u8 ] , &'static [ u8 ]> ,
 	prefix: &[ u8 ] ,
 	after: Option<&[ u8 ]> ,
 	most: usize ,
-) -> Result<Sealed> {
+	keep: impl Fn( &[ u8 ] ) -> T ,
+) -> Result<Vec<( Vec<u8> , T )>> {
 	let start = match after {
 		Some( after ) if after >= prefix => Bound::Excluded( after ) ,
 		_ => Bound::Included( prefix ) ,
@@ -1164,17 +1212,18 @@ fn scan(
 		if found.len() == most || !place.value().starts_with( prefix ) {
 			break;
 		}
-		found.push( ( place.value().to_vec() , value.value().to_vec() ) );
+		found.push( ( place.value().to_vec() , keep( value.value() ) ) );
 	}
 	Ok( found )
 }
 
-fn scan_back(
+fn scan_back<T>(
 	table: &impl ReadableTable<&'static [ u8 ] , &'static [ u8 ]> ,
 	prefix: &[ u8 ] ,
 	before: Option<&[ u8 ]> ,
 	most: usize ,
-) -> Result<Sealed> {
+	keep: impl Fn( &[ u8 ] ) -> T ,
+) -> Result<Vec<( Vec<u8> , T )>> {
 	// The first place after all those with the prefix.
 	let mut end = prefix.to_vec();
 	while end.last() == Some( &u8::MAX ) {
@@ -1191,7 +1240,7 @@ fn scan_back(
 	let mut found = Vec::new();
 	for entry in table.range( ( Bound::Included( prefix ) , end ) )?.rev().take( most ) {
 		let ( place , value ) = entry?;
-		found.push( ( place.value().to_vec() , value.value().to_vec() ) );
+		found.push( ( place.value().to_vec() , keep( value.value() ) ) );
 	}
 	Ok( found )
 }
@@ -1214,8 +1263,8 @@ const FEEDS: [ Bucket; 8 ] =
 	[ BOX_ENTRIES , DOC_CHANGES , LIST_CHANGES , LISTS , LISTS_OF , LOST , OPEN_LINKS , SCHEDULES ];
 
 /// A transaction that can also write. Everything done in it happens, or nothing. The flag says
-/// whether open pages have to look.
-pub struct WriteTx( Tx , Cell<bool> );
+/// whether open pages have to look, and the number how much was cleared away.
+pub struct WriteTx( Tx , Cell<bool> , Cell<usize> );
 
 impl Deref for WriteTx {
 	type Target = Tx;
@@ -1226,14 +1275,60 @@ impl Deref for WriteTx {
 }
 
 impl WriteTx {
-	/// Writes a record.
+	/// Counts something that was only cleared away. What can wait for that is left to the next
+	/// transaction once it is a lot, because everybody else waits meanwhile.
+	pub fn count_cleared( &self ) {
+		self.2.set( self.2.get() + 1 );
+	}
+
+	/// How much that is by now.
+	#[ must_use ]
+	pub fn cleared( &self ) -> usize {
+		self.2.get()
+	}
+
+	/// Writes a record. One that is there already has to be read in the same transaction first, so that
+	/// nothing is made from an old copy. The tests see to that.
 	///
 	/// # Errors
 	///
 	/// Those of the disk.
+	#[ cfg_attr( test , track_caller ) ]
 	pub fn put<T: Serialize>( &self , bucket: Bucket , place: &[ u8 ] , value: &T ) -> Result<()> {
+		#[ cfg( test ) ]
+		if self.raw( bucket , place )?.is_some() {
+			reading::check( bucket , place , std::panic::Location::caller() );
+		}
+		self.replace( bucket , place , value )
+	}
+
+	/// Writes a record, whatever was there before. It is only for what is not made from the old one.
+	///
+	/// # Errors
+	///
+	/// Those of the disk.
+	pub fn replace<T: Serialize>( &self , bucket: Bucket , place: &[ u8 ] , value: &T ) -> Result<()> {
+		#[ cfg( test ) ]
+		reading::saw( bucket , place );
 		let sealed = seal_record( &self.key , bucket.0 , place , &serde_json::to_vec( value )? );
 		self.put_raw( bucket , place , &sealed )
+	}
+
+	/// Changes a record as it is now, and says whether it is there.
+	///
+	/// # Errors
+	///
+	/// Those of the disk.
+	pub fn change<T: Serialize + DeserializeOwned>(
+		&self ,
+		bucket: Bucket ,
+		place: &[ u8 ] ,
+		work: impl FnOnce( &mut T ) ,
+	) -> Result<bool> {
+		let Some( mut value ) = self.get( bucket , place )? else { return Ok( false ) };
+		work( &mut value );
+		self.put( bucket , place , &value )?;
+		Ok( true )
 	}
 
 	/// Writes a body that is already sealed with the doc's own key.
@@ -1311,6 +1406,55 @@ impl WriteTx {
 	}
 }
 
+/// Sees that nothing is saved over a record that was not read in the same transaction, because an old
+/// copy could undo what somebody else saved meanwhile.
+#[ cfg( test ) ]
+mod reading {
+	use std::cell::RefCell;
+	use std::collections::HashSet;
+	use std::io::Write as _;
+	use std::panic::Location;
+
+	use super::Bucket;
+
+	type Seen = HashSet<( &'static str , Vec<u8> )>;
+
+	thread_local! {
+		static SEEN: RefCell<Seen> = RefCell::default();
+	}
+
+	/// What was read before belongs to another transaction, which goes on when this one ends.
+	pub struct Reading( Seen );
+
+	impl Drop for Reading {
+		fn drop( &mut self ) {
+			SEEN.set( std::mem::take( &mut self.0 ) );
+		}
+	}
+
+	pub fn begin() -> Reading {
+		Reading( SEEN.take() )
+	}
+
+	pub fn saw( bucket: Bucket , place: &[ u8 ] ) {
+		SEEN.with_borrow_mut( |seen| seen.insert( ( bucket.0 , place.to_vec() ) ) );
+	}
+
+	pub fn check( bucket: Bucket , place: &[ u8 ] , from: &Location<'_> ) {
+		if SEEN.with_borrow( |seen| seen.contains( &( bucket.0 , place.to_vec() ) ) ) {
+			return;
+		}
+		// A panic in a thread of the host would only get into its log, and the test would go on.
+		let said = format!(
+			"\n{from} saves over a record of {} that this transaction has not read. Read it there, or \
+			use replace if the old one does not matter.\n" ,
+			bucket.0
+		);
+		drop( std::io::stderr().write_all( said.as_bytes() ) );
+		std::process::abort();
+	}
+}
+
 #[ cfg( test ) ]
 mod tests {
 	use std::fs;
@@ -1352,6 +1496,21 @@ mod tests {
 		assert_eq!( get( &database , PEOPLE , b"b" ).unwrap() , None );
 		database.update( |tx| tx.delete( PEOPLE , b"a" ) ).unwrap();
 		assert_eq!( get( &database , PEOPLE , b"a" ).unwrap() , None );
+	}
+
+	#[ test ]
+	fn a_change_is_made_to_what_is_there_now() {
+		let ( database , _dir , _keys ) = open();
+		let change = || {
+			let work = |one: &mut Record| *one = record( "Mia" );
+			database.update( |tx| tx.change( PEOPLE , b"a" , work ) ).unwrap()
+		};
+		// What is gone does not come back.
+		assert!( !change() );
+		assert_eq!( get( &database , PEOPLE , b"a" ).unwrap() , None );
+		database.update( |tx| tx.put( PEOPLE , b"a" , &record( "Sam" ) ) ).unwrap();
+		assert!( change() );
+		assert_eq!( get( &database , PEOPLE , b"a" ).unwrap() , Some( record( "Mia" ) ) );
 	}
 
 	#[ test ]
@@ -1472,6 +1631,20 @@ mod tests {
 		drop( database );
 		let error = Database::open_host( dir.path() , &HostKeys::new( Key::random() ) ).unwrap_err();
 		assert!( format!( "{error:#}" ).contains( "secret.key" ) , "{error:#}" );
+	}
+
+	#[ test ]
+	fn what_is_left_of_a_restore_goes_at_the_start() {
+		let ( database , dir , keys ) = open();
+		drop( database );
+		let making = dir.path().join( MAKING );
+		fs::create_dir( &making ).unwrap();
+		fs::write( making.join( MOVING ) , b"" ).unwrap();
+		fs::write( making.join( HOST_FILE ) , b"" ).unwrap();
+		assert!( Database::open_host( dir.path() , &keys ).is_err() );
+		fs::remove_file( making.join( HOST_FILE ) ).unwrap();
+		drop( Database::open_host( dir.path() , &keys ).unwrap() );
+		assert!( !making.exists() );
 	}
 
 	#[ test ]

@@ -155,7 +155,7 @@ fn read_wrap( tx: &Tx , person: Uuid , input: &Input ) -> Result<Wrap> {
 pub( crate ) fn save_wrap( tx: &WriteTx , person: Uuid , input: Option<&Input> ) -> Result<()> {
 	if let Some( input ) = input {
 		let wrap = read_wrap( tx , person , input )?;
-		return tx.put( PERSON_RECOVERY , person.as_bytes() , &wrap );
+		return tx.replace( PERSON_RECOVERY , person.as_bytes() , &wrap );
 	}
 	let newest = key_number( tx , Whose::Person( person ) )?;
 	if wrap_of( tx , person )?.is_some_and( |wrap| wrap.number != newest ) {
@@ -172,7 +172,7 @@ pub( crate ) fn save_wraps( tx: &WriteTx , input: &Input ) -> Result<()> {
 		let person: Uuid = one.text( "person" )?.parse().map_err( wrong )?;
 		let Some( old ) = wrap_of( tx , person )? else { continue };
 		if one.optional_number( "number" )? == Some( old.number ) {
-			tx.put( PERSON_RECOVERY , person.as_bytes() , &read_wrap( tx , person , &one )? )?;
+			tx.replace( PERSON_RECOVERY , person.as_bytes() , &read_wrap( tx , person , &one )? )?;
 		}
 	}
 	Ok( () )

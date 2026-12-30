@@ -12,16 +12,18 @@ use serde::{ Deserialize , Serialize };
 use super::adding::wanted_of;
 use super::escrow::{ number_of , source_of };
 use super::query::each_doc;
-use super::sealed::{ read_bytes , read_number };
-use super::{ Docs , Meta , is_there , knows };
+use super::sealed::{ Confirmed , feed_place , read_bytes , read_number , state_of };
+use super::{ Docs , Meta , collection , doc_place , is_there , knows };
 use crate::api_keys::rights::{ Right , RightKind , RightsList , Wrong };
-use crate::encryption::{ Statement , SubkeyOf , Uuid , WRAPPED_KEY_SIZE };
+use crate::collections::Collection;
+use crate::encryption::{ DocChange , Statement , SubkeyOf , Uuid , WRAPPED_KEY_SIZE };
 use crate::json::Json;
 use crate::lists::{ self , Sight };
+use crate::owner::AccountKeys;
 use crate::people::Instance;
 use crate::pick::Reaches;
-use crate::store::{ KEY_SUBKEYS , RIGHTS , RIGHTS_LISTS , Tx , WriteTx };
-use crate::wire::{ Call , Failure , Input };
+use crate::store::{ DOC_META , KEY_SUBKEYS , RIGHTS , RIGHTS_LISTS , Tx , WriteTx };
+use crate::wire::{ Access , Call , Failure , Input };
 
 /// How many docs one answer names that have to be signed anew, and how many keys of single docs it
 /// asks for.
@@ -116,6 +118,8 @@ struct Looked {
 	used: HashSet<Uuid> ,
 	/// The docs that an API key in question changed last, and that the account can sign anew.
 	last: Vec<Json> ,
+	/// What an API key in question deleted, and the account did not sign yet.
+	deletions: Vec<Json> ,
 }
 
 fn look(
@@ -130,6 +134,18 @@ fn look(
 	for collection in instance.collections.all() {
 		let sources = found.sources.entry( collection.id ).or_default();
 		each_doc( tx , collection.id , |doc , meta| {
+			if let Some( key ) = right_of( &meta )
+				&& found.deletions.len() < MOST
+				&& meta.says_deleted()
+				&& meta.signer() == account
+				&& meta.sealed.as_ref().is_some_and( |sealed| sealed.confirmed.is_none() )
+				&& ended.has( key )?
+			{
+				found.deletions.push( Json::object( [
+					( "collection" , collection.name.as_str().into() ) ,
+					( "uuid" , doc.into() ) ,
+				]));
+			}
 			if meta.is_gone_for_good() {
 				return Ok( () );
 			}
@@ -293,6 +309,7 @@ impl Docs {
 			shown.push( ( "ended" , Json::List( over.collect() ) ) );
 			shown.push( ( "rights" , Json::List( items ) ) );
 			shown.push( ( "docs" , Json::List( looked.last ) ) );
+			shown.push( ( "deletions" , Json::List( looked.deletions ) ) );
 			let shown = Json::object( shown );
 			call.hold( &shown , super::read::size_of( &shown ) )?;
 			Ok( shown )
@@ -349,7 +366,15 @@ impl Docs {
 		if subkeys.len() > MOST_SEALED {
 			return Err( Failure::bad_input( "subkeys" , "These are too many." ).into() );
 		}
+		let deletions = objects( "deletions" )?;
+		if deletions.len() > MOST {
+			return Err( Failure::bad_input( "deletions" , "These are too many." ).into() );
+		}
 		instance.database.update( |tx| {
+			for one in &deletions {
+				let collection = collection( reach , &instance , one , Access::Read )?;
+				confirm( tx , &instance , &collection , ( account , &keys ) , one )?;
+			}
 			for ( kept , right ) in &rights {
 				if right.kind == RightKind::Lambda {
 					let all = wanted_of( tx , &instance , account )?;
@@ -432,6 +457,54 @@ impl Docs {
 	}
 }
 
+/// Keeps that an account signed what one of its API keys deleted. Every device hears of the doc again,
+/// because one that knew the doc did not take the deletion without that.
+fn confirm(
+	tx: &WriteTx ,
+	instance: &Instance ,
+	from: &Collection ,
+	( account , keys ): ( Uuid , &AccountKeys ) ,
+	input: &Input ,
+) -> Result<()> {
+	let wrong = || Failure::bad_input( "deletions" , "No API key of yours deleted this." );
+	let doc: Uuid = input.text( "uuid" )?.parse().map_err( |_| wrong() )?;
+	let place = doc_place( from.id , doc );
+	let mut meta: Meta = tx.get( DOC_META , &place )?.ok_or_else( wrong )?;
+	let is_own = meta.says_deleted() && meta.signer() == account && right_of( &meta ).is_some();
+	if !is_own || meta.revision != read_number( input , "revision" )? {
+		return Err( wrong().into() );
+	}
+	let body = tx.body( &place )?.context( "a doc has no body" )?;
+	let signature = read_bytes( input , "signature" )?;
+	let sealed = meta.sealed.as_ref().ok_or_else( wrong )?;
+	let change = DocChange {
+		instance: instance.id ,
+		collection: from.id ,
+		doc ,
+		account ,
+		revision: meta.revision ,
+		deleted: true ,
+		action: meta.action ,
+		key_number: sealed.key_number ,
+		key: &URL_SAFE_NO_PAD.decode( &meta.key )? ,
+		body: &body ,
+		files_keys: &URL_SAFE_NO_PAD.decode( meta.files_keys.as_deref().unwrap_or_default() )? ,
+		id: &meta.id ,
+	};
+	let checked = keys.sign.check( &state_of( &change , meta.list ) , &signature );
+	checked.map_err( |_| Failure::bad_signature() )?;
+	if let Some( sealed ) = &mut meta.sealed {
+		let signature = URL_SAFE_NO_PAD.encode( signature );
+		sealed.confirmed = Some( Confirmed { key_number: keys.number , signature } );
+	}
+	let ( bucket , old ) = feed_place( from.id , &meta );
+	tx.delete( bucket , &old )?;
+	meta.change = Collection::next_change( tx , from.id , true )?;
+	let ( bucket , new ) = feed_place( from.id , &meta );
+	tx.put( bucket , &new , &doc )?;
+	tx.put( DOC_META , &place , &meta )
+}
+
 fn save_list(
 	tx: &WriteTx ,
 	instance: &Instance ,
@@ -506,25 +579,64 @@ pub( crate ) fn opened_by_keys( tx: &Tx , list: Uuid ) -> Result<BTreeSet<Uuid>>
 	Ok( found )
 }
 
-/// Takes what was signed for an API key along with a doc from another database.
-pub( super ) fn take( from: &Tx , out: &WriteTx , meta: &Meta ) -> Result<()> {
-	right_of( meta ).map_or( Ok( () ) , |key| take_key( from , out , key ) )
+/// Takes what was signed for an API key along with a doc from another database. That can come from
+/// anybody if there are `keys`, which are the keys of accounts that are the same in both. Then
+/// only a list that was signed with one of them counts here.
+pub( super ) fn take(
+	from: &Tx ,
+	out: &WriteTx ,
+	meta: &Meta ,
+	keys: Option<&BTreeSet<( Uuid , u64 )>> ,
+) -> Result<()> {
+	right_of( meta ).map_or( Ok( () ) , |key| take_key( from , out , key , keys ) )
 }
 
-pub( super ) fn take_key( from: &Tx , out: &WriteTx , key: Uuid ) -> Result<()> {
+pub( super ) fn take_key(
+	from: &Tx ,
+	out: &WriteTx ,
+	key: Uuid ,
+	keys: Option<&BTreeSet<( Uuid , u64 )>> ,
+) -> Result<()> {
 	let Some( ( kept , right ) ) = kept_right( from , key )? else { return Ok( () ) };
 	if out.get::<SignedText>( RIGHTS , key.as_bytes() )?.is_none() {
 		out.put( RIGHTS , key.as_bytes() , &kept )?;
 	}
-	if let Some( list ) = kept_list( from , right.account )?
-		&& newer( out , right.account , &list )?
-	{
-		out.put( RIGHTS_LISTS , right.account.as_bytes() , &list )?;
+	let account = right.account;
+	let counts =
+		|kept: &SignedText| keys.is_none_or( |keys| keys.contains( &( account , kept.key_number ) ) );
+	let Some( signed ) = kept_list( from , account )?.filter( counts ) else { return Ok( () ) };
+	let Ok( list ) = RightsList::read( &signed.text ) else { return Ok( () ) };
+	if list.number <= newest_list( out , account )?.map_or( 0 , |own| own.number ) {
+		return Ok( () );
 	}
-	Ok( () )
+	// A list says which text of each right counts, so it comes with all of them or not at all.
+	let fits = |tx: &Tx , id: Uuid| {
+		let found = kept_right( tx , id )?.filter( |( _ , right )| right.account == account );
+		Ok::<_ , anyhow::Error>(
+			found.map( |( kept , _ )| kept ).filter( |kept| list.has( id , &kept.text ) ) ,
+		)
+	};
+	let mut coming = Vec::new();
+	for id in list.rights.keys() {
+		if fits( out , *id )?.is_some() {
+			continue;
+		}
+		let is_others = kept_right( out , *id )?.is_some_and( |( _ , right )| right.account != account );
+		let Some( kept ) = fits( from , *id )?.filter( counts ).filter( |_| !is_others ) else {
+			return Ok( () );
+		};
+		coming.push( ( *id , kept ) );
+	}
+	for ( id , kept ) in coming {
+		out.put( RIGHTS , id.as_bytes() , &kept )?;
+	}
+	out.put( RIGHTS_LISTS , account.as_bytes() , &signed )
 }
 
-fn newer( tx: &Tx , account: Uuid , other: &SignedText ) -> Result<bool> {
-	let own = newest_list( tx , account )?.map_or( 0 , |list| list.number );
-	Ok( RightsList::read( &other.text ).is_ok_and( |list| list.number > own ) )
+/// Whether what an account signed for the API key that made a state was signed with one of `keys`. A
+/// state that no API key made needs nothing.
+pub( super ) fn is_known( tx: &Tx , meta: &Meta , keys: &BTreeSet<( Uuid , u64 )> ) -> Result<bool> {
+	let Some( key ) = right_of( meta ) else { return Ok( true ) };
+	let found = kept_right( tx , key )?;
+	Ok( found.is_some_and( |( kept , right )| keys.contains( &( right.account , kept.key_number ) ) ) )
 }

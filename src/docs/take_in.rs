@@ -17,6 +17,7 @@ use super::write::{ Who , Writer };
 use super::{ AT_ONCE , Docs , Meta , doc_place , find , id_place , permits , rights };
 use crate::actions;
 use crate::attached;
+use crate::backup::early;
 use crate::collections::Collection;
 use crate::encryption::Uuid;
 use crate::json::Json;
@@ -153,6 +154,9 @@ impl Taking<'_> {
 			.sealed
 			.as_ref()
 			.is_none_or( |sealed| self.keys.contains( &( meta.signer() , sealed.key_number ) ) );
+		// The same goes for what the account signed for an API key that made it.
+		let holds = holds
+			&& self.from.database.view( |there| rights::is_known( there , meta , &self.keys ) )?;
 		// One that is gone for good here is known by its UUID on every device.
 		let is_known = match &place {
 			Some( place ) => to.get::<Meta>( DOC_META , place )?.is_some() ,
@@ -285,7 +289,7 @@ impl Taking<'_> {
 	///
 	/// Those of the disk.
 	pub fn done( &self , doc: Uuid ) -> Result<()> {
-		self.to.database.update( |tx| tx.put( IMPORTED , &self.place( doc ) , &Imported::Done ) )
+		self.to.database.update( |tx| tx.replace( IMPORTED , &self.place( doc ) , &Imported::Done ) )
 	}
 }
 
@@ -372,25 +376,30 @@ pub( crate ) fn forget_import( tx: &WriteTx , import: Uuid ) -> Result<()> {
 }
 
 /// Takes along what was done, so that it can still be undone. It is only for an instance where
-/// nothing was done yet.
-pub( crate ) fn take_actions( from: &Instance , to: &Instance ) -> Result<()> {
+/// nothing was ever done: in any other, the docs can be newer than what the export says of them. `keys` are the keys of accounts that are the same in both.
+pub( crate ) fn take_actions(
+	from: &Instance ,
+	to: &Instance ,
+	keys: &BTreeSet<( Uuid , u64 )> ,
+) -> Result<()> {
 	if to.database.view( actions::is_any )? {
 		return Ok( () );
 	}
 	from.database.view( |tx| {
-		tx.write_anew(
-			&to.database ,
-			|bucket , _| actions::BUCKETS.contains( &bucket ) ,
-			|out| {
-				for permit in actions::permits_of( tx )? {
-					permits::take( tx , out , permit )?;
-				}
-				for key in actions::keys_in( tx )? {
-					rights::take_key( tx , out , key )?;
-				}
-				Ok( () )
-			} ,
-		)
+		to.database.update( |out| {
+			// Something can have been done there since.
+			if actions::is_any( out )? {
+				return Ok( () );
+			}
+			tx.write_into( &to.database , out , |bucket , _| actions::BUCKETS.contains( &bucket ) )?;
+			for permit in actions::permits_of( tx )? {
+				permits::take( tx , out , permit )?;
+			}
+			for key in actions::keys_in( tx )? {
+				rights::take_key( tx , out , key , Some( keys ) )?;
+			}
+			actions::settle( out )
+		})
 	})
 }
 
@@ -443,14 +452,15 @@ impl Writer<'_> {
 			self.tx.put( DOC_IDS , &id_place( self.instance , collection , &meta.id ) , &doc )?;
 		}
 		if let Some( under ) = meta.list {
-			lists::take_in( from , self.tx , under.list , self.now )?;
+			lists::take_in( from , self.tx , self.instance.id , under.list , self.now )?;
 		}
 		meta.change = 0;
 		self.number( collection , doc , &mut meta )?;
 		self.tx.put_body( &place , &body )?;
 		self.tx.put( DOC_META , &place , &meta )?;
+		early::come_back( self.tx , collection , doc )?;
 		super::trash::list_due( self.tx , collection , doc , None , Some( &meta ) )?;
-		rights::take( from , self.tx , &meta )?;
+		rights::take( from , self.tx , &meta , Some( &taking.keys ) )?;
 		if let Some( permit ) = permits::permit_of( &meta ) {
 			permits::take( from , self.tx , permit )?;
 		}
@@ -462,7 +472,7 @@ impl Writer<'_> {
 			let own = [ &place[ .. ] , &old[ 32.. ] ].concat();
 			self.tx.put_old_body( &own , &body )?;
 			self.tx.put( COPIES , &own , &kept )?;
-			rights::take( from , self.tx , &kept.meta )?;
+			rights::take( from , self.tx , &kept.meta , Some( &taking.keys ) )?;
 			if let Some( permit ) = permits::permit_of( &kept.meta ) {
 				permits::take( from , self.tx , permit )?;
 			}

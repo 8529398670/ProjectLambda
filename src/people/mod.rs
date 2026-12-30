@@ -55,7 +55,7 @@ pub use along::Along;
 pub( crate ) use along::{ accounts_in , along , current_accounts_in };
 pub( crate ) use holders::{ person_of , signers };
 pub use instances::Instance;
-pub( crate ) use instances::instance_ids;
+pub( crate ) use instances::{ instance_ids , instances_there };
 pub( crate ) use invites::end_invites;
 pub use links::Link;
 use passes::Passes;
@@ -63,7 +63,7 @@ pub use secrets::Secrets;
 
 use crate::config::{ LinkLimits , PeopleLimits , SigningIn };
 use crate::encryption::{ BoxPublicKey , HostKeys , PushKey , SignPublicKey , Uuid , good_csrf_token };
-use crate::keys::{ CallKeys , Credential , PageKeys };
+use crate::keys::{ CallKeys , Credential , Ending , PageKeys };
 use crate::links::Counts;
 use crate::log;
 use crate::owner::Whose;
@@ -201,6 +201,8 @@ pub struct People {
 	pick: RwLock<Option<Arc<Pick>>> ,
 	page_keys: PageKeys ,
 	call_keys: Arc<CallKeys> ,
+	/// What goes on for API keys, by the key, the instance, the account and the app.
+	api_calls: Mutex<HashMap<( Uuid , Uuid , Uuid , Uuid ) , Ending>> ,
 	passes: Passes ,
 	tries: passwords::Tries ,
 	sizes: limits::Sizes ,
@@ -232,6 +234,7 @@ impl People {
 			pick: RwLock::default() ,
 			page_keys: PageKeys::default() ,
 			call_keys: Arc::default() ,
+			api_calls: Mutex::default() ,
 			passes: Passes::default() ,
 			tries: passwords::Tries::default() ,
 			sizes: limits::Sizes::default() ,

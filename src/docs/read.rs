@@ -46,13 +46,17 @@ impl Docs {
 			( Some( id ) , None ) => {
 				let id = check_id( "id" , id )?;
 				let doc = instance.database.view( |tx| {
-					let Some( past ) = Past::read( tx , &instance , &collection , call , input )?
+					let Some( past ) =
+						Past::read( tx , &instance , &collection , call , input , &self.looks )?
 					else {
 						let sight = Sight::new( tx , reach.account );
 						return Ok( read( tx , &sight , id )?.map( |( doc , _ )| doc ) );
 					};
 					match past.find( &[ id ] )?.get( id ) {
-						Some( ( doc , meta ) ) => past.show( *doc , meta , chosen ) ,
+						Some( docs ) => {
+							let shown = past.show_one( docs , chosen , &self.clock() )?;
+							Ok( shown.map( |( shown , _ )| shown ) )
+						}
 						None => Ok( None ) ,
 					}
 				})?;
@@ -67,13 +71,12 @@ impl Docs {
 			let ( mut items , mut missing ) = ( Vec::new() , Vec::new() );
 			let ( mut size , mut permits ) = ( 0 , Permits::default() );
 			let ( clock , sight ) = ( self.clock() , Sight::new( tx , reach.account ) );
-			let past = Past::read( tx , &instance , &collection , call , input )?;
+			let past = Past::read( tx , &instance , &collection , call , input , &self.looks )?;
 			let found = past.as_ref().map( |past| past.find( &ids ) ).transpose()?;
 			let read = |id: &str| match ( &past , &found ) {
 				( Some( past ) , Some( found ) ) => {
-					let Some( ( doc , meta ) ) = found.get( id ) else { return Ok( None ) };
-					let shown = past.show( *doc , meta , chosen )?;
-					Ok( shown.map( |shown| ( shown , meta.clone() ) ) )
+					let Some( docs ) = found.get( id ) else { return Ok( None ) };
+					past.show_one( docs , chosen , &clock )
 				}
 				_ => read( tx , &sight , id ) ,
 			};
@@ -120,7 +123,7 @@ impl Docs {
 
 		instance.database.view( |tx| {
 			let reader = Reader::new( tx , &instance , &collection , call )?;
-			let past = Past::read( tx , &instance , &collection , call , input )?;
+			let past = Past::read( tx , &instance , &collection , call , input , &self.looks )?;
 			let sight = Sight::new( tx , reach.account );
 			let mut items = Vec::new();
 			let mut size = 0;

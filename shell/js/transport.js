@@ -28,7 +28,7 @@ const Transport = {
 		if ( envelope.error?.code === "bad_csrf" ) {
 			// Nothing was done. A window that began with a page has no token yet, and another tab
 			// can have begun a new session.
-			this.csrf = ( await this.send( "session.me" ) ).csrf;
+			this.csrf = ( await this.me() ).csrf;
 			envelope = await ask();
 		}
 		if ( envelope.error ) throw new HostError( envelope.status , envelope.error );
@@ -59,6 +59,11 @@ const Transport = {
 	// expect says which host a link is for, by the fingerprint in it.
 	expect( fingerprint ) {
 		Connection.expect( fingerprint );
+	},
+
+	// expected gives what the last link said, or nothing.
+	expected() {
+		return Connection.wanted;
 	},
 
 	// signNothing lets no connection say which device this is.
@@ -98,7 +103,14 @@ const Transport = {
 	// restart goes on as the session that has just begun.
 	async restart() {
 		this.forget();
-		this.csrf = ( await this.send( "session.me" ) ).csrf;
+		this.csrf = ( await this.me() ).csrf;
+	},
+
+	// me asks who is signed in. If that is somebody else than before, this tab begins anew.
+	async me() {
+		const me = await this.send( "session.me" );
+		await Device.hear( me.person );
+		return me;
 	},
 
 	// forget leaves the connection and the session that it was for.

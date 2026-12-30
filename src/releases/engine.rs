@@ -26,6 +26,7 @@ use crate::encryption::Uuid;
 use crate::json::Json;
 use crate::lambdas::{ Lambdas , Tester };
 use crate::log;
+use crate::log::caught;
 use crate::logs::{ Line , Logs };
 use crate::names::is_plain;
 use crate::people::People;
@@ -225,10 +226,11 @@ impl Engine {
 		let engine = Arc::clone( self );
 		let run = move || {
 			while !engine.is_stopped() {
-				let wait = engine.turn( &ZonedDateTime::now() ).unwrap_or_else( |error| {
-					log!( "[error] a release: {error:#}" );
-					AFTER_ERROR
-				});
+				let wait =
+					caught( || engine.turn( &ZonedDateTime::now() ) ).unwrap_or_else( |error| {
+						log!( "[error] a release: {error:#}" );
+						AFTER_ERROR
+					});
 				engine.sleep( wait );
 			}
 		};
@@ -565,11 +567,12 @@ impl Engine {
 	/// Those of the disk.
 	pub fn change_repos( &self , changes: &[ ( &[ &str ] , Option<&New> ) ] ) -> Result<Result<() , String>> {
 		let ( file , data ) = ( &self.host.config_file , &self.settings.data_dir );
+		// Two changes at once would leave what the first one read.
+		let mut inbox = lock( &self.inbox );
 		if let Err( error ) = config::write::change_all( file , data , changes ) {
 			return Ok( Err( format!( "{error:#}" ) ) );
 		}
 		let ( settings , _ ) = config::load_file( file )?;
-		let mut inbox = lock( &self.inbox );
 		let mut before = std::mem::take( &mut inbox.problems );
 		inbox.problems = settings
 			.repos
@@ -686,7 +689,7 @@ fn due(
 /// Remembers the last commit that is done.
 pub( super ) fn set_done( database: &Database , repo: &str , commit: &str ) -> Result<()> {
 	let done = Done { commit: commit.to_owned() , at: Timestamp::now() };
-	database.update( |tx| tx.put( REPOS , repo.as_bytes() , &done ) )
+	database.update( |tx| tx.replace( REPOS , repo.as_bytes() , &done ) )
 }
 
 #[ cfg( test ) ]

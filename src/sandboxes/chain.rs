@@ -96,7 +96,8 @@ impl Sandboxes {
 	pub( super ) fn pause( &self , state: &mut State , ask: &Ask ) -> Option<Pause> {
 		let above = *ask.above.as_ref()?.path.last()?;
 		let home = self.own.upgrade()?;
-		state.pause_call( above ).then_some( Pause { above , home } )
+		// Only if it runs: one that goes at once would wait for the lock that is held here.
+		state.pause_call( above ).then( || Pause { above , home } )
 	}
 
 	/// Whether a call is the only one that the lambda above waits for. Such a one never finds

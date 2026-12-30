@@ -49,6 +49,60 @@ const wrapOf = ( page ) => page.evaluate( async () => {
 	return [ Boolean( wrap ) , Owner.version.number ];
 });
 
+// This one is first, because it needs a host where nothing was picked before.
+test( "a host with an older pick than this browser has seen gets it back" , async ( { owner , host } ) => {
+	const reading = () => owner.evaluate( () => Transport.send( "security.read" ) );
+	await pick( owner , host , "Convenient" );
+	const before = await reading();
+	await pick( owner , host , "Private" );
+	const now = await reading();
+	// show has the host give something else to the screen, and gives what the screen sends when its button is pressed.
+	const show = ( given ) => owner.evaluate( async ( given ) => {
+		const { send } = Transport;
+		const { open } = Shell;
+		const sent = [];
+		Transport.send = ( verb , input ) => {
+			if ( verb === "security.save" ) sent.push( input );
+			return verb.startsWith( "security." ) ? Promise.resolve( given ) : send.call( Transport , verb , input );
+		};
+		Shell.open = () => {};
+		try {
+			const parts = await Security.show();
+			const said = parts.filter( Boolean ).map( ( part ) => part.innerText ).join( " " );
+			const button = parts[ 0 ].querySelector?.( "button" );
+			if ( said.includes( "older pick" ) && button ) {
+				button.click();
+				for ( let left = 100; left > 0 && button.disabled; left-- ) await new Promise( ( resolve ) => { setTimeout( resolve , 20 ); } );
+			}
+			return { said , sent };
+		} catch ( error ) {
+			return { said: error.code ?? String( error ) , sent };
+		} finally {
+			Transport.send = send;
+			Shell.open = open;
+		}
+	} , given );
+	const older = await show( before );
+	expect( older.said ).toContain( "The host has an older pick" );
+	// What it lost, exactly as it was. The signature is a new one, which is not the same bytes in
+	// every browser, so it is checked as another browser would.
+	const { versions } = now.pick;
+	expect( older.sent.map( ( { text } ) => text ) ).toEqual( [ versions.at( -1 ).text ] );
+	const follow = ( all ) => owner.evaluate( ( all ) => {
+		const { key_number: number , sign } = Owner.version.list;
+		return Picks.follow( all , { number , sign } ).then( ( found ) => found.length , () => "refused" );
+	} , all );
+	expect( await follow( [ ...versions.slice( 0 , -1 ) , { ...versions.at( -1 ) , ...older.sent[ 0 ] } ] ) ).toBe( versions.length );
+	expect( await follow( [ ...versions.slice( 0 , -1 ) , { ...versions.at( -1 ) , signature: versions[ 0 ].signature } ] ) ).toBe( "refused" );
+	const none = await show( { ...before , pick: null } );
+	expect( none.sent.map( ( { text } ) => text ) ).toEqual( versions.map( ( { text } ) => text ) );
+	// One that somebody else signed counts no more than none.
+	const signed = { ...versions.at( -1 ) , signature: versions.at( -1 ).signature.replace( /^./ , ( sign ) => sign === "A" ? "B" : "A" ) };
+	expect( await show( { ...now , pick: { ...now.pick , versions: [ ...versions.slice( 0 , -1 ) , signed ] } } ) ).toEqual( { said: "not_signed" , sent: [] } );
+	// The next one begins with what counts before anything is picked.
+	await pick( owner , host , "Balanced" );
+});
+
 test( "the host opens what the owner lets it, and nothing after that" , async ( { owner , browser , host } ) => {
 	test.slow();
 	await together( { owner , browser , host } , "Alex" , async ( { page , mine , theirs , other } ) => {
@@ -179,55 +233,4 @@ test( "a level that somebody wrote in the file waits for the owner" , async ( { 
 		await expect( level( owner , wanted ) ).toBeChecked();
 		expect( await levelIn( host ) ).toBe( wanted.toLowerCase() );
 	}
-});
-
-test( "a host with an older pick than this browser has seen gets it back" , async ( { owner , host } ) => {
-	const reading = () => owner.evaluate( () => Transport.send( "security.read" ) );
-	await pick( owner , host , "Convenient" );
-	const before = await reading();
-	await pick( owner , host , "Private" );
-	const now = await reading();
-	// show has the host give something else to the screen, and gives what the screen sends when its button is pressed.
-	const show = ( given ) => owner.evaluate( async ( given ) => {
-		const { send } = Transport;
-		const { open } = Shell;
-		const sent = [];
-		Transport.send = ( verb , input ) => {
-			if ( verb === "security.save" ) sent.push( input );
-			return verb.startsWith( "security." ) ? Promise.resolve( given ) : send.call( Transport , verb , input );
-		};
-		Shell.open = () => {};
-		try {
-			const parts = await Security.show();
-			const said = parts.filter( Boolean ).map( ( part ) => part.innerText ).join( " " );
-			const button = parts[ 0 ].querySelector?.( "button" );
-			if ( said.includes( "older pick" ) && button ) {
-				button.click();
-				for ( let left = 100; left > 0 && button.disabled; left-- ) await new Promise( ( resolve ) => { setTimeout( resolve , 20 ); } );
-			}
-			return { said , sent };
-		} catch ( error ) {
-			return { said: error.code ?? String( error ) , sent };
-		} finally {
-			Transport.send = send;
-			Shell.open = open;
-		}
-	} , given );
-	const older = await show( before );
-	expect( older.said ).toContain( "The host has an older pick" );
-	// What it lost, exactly as it was. The signature is a new one, which is not the same bytes in
-	// every browser, so it is checked as another browser would.
-	const { versions } = now.pick;
-	expect( older.sent.map( ( { text } ) => text ) ).toEqual( [ versions.at( -1 ).text ] );
-	const follow = ( all ) => owner.evaluate( ( all ) => {
-		const { key_number: number , sign } = Owner.version.list;
-		return Picks.follow( all , { number , sign } ).then( ( found ) => found.length , () => "refused" );
-	} , all );
-	expect( await follow( [ ...versions.slice( 0 , -1 ) , { ...versions.at( -1 ) , ...older.sent[ 0 ] } ] ) ).toBe( versions.length );
-	expect( await follow( [ ...versions.slice( 0 , -1 ) , { ...versions.at( -1 ) , signature: versions[ 0 ].signature } ] ) ).toBe( "refused" );
-	const none = await show( { ...before , pick: null } );
-	expect( none.sent.map( ( { text } ) => text ) ).toEqual( versions.map( ( { text } ) => text ) );
-	// One that somebody else signed counts no more than none.
-	const signed = { ...versions.at( -1 ) , signature: versions.at( -1 ).signature.replace( /^./ , ( sign ) => sign === "A" ? "B" : "A" ) };
-	expect( await show( { ...now , pick: { ...now.pick , versions: [ ...versions.slice( 0 , -1 ) , signed ] } } ) ).toEqual( { said: "not_signed" , sent: [] } );
 });

@@ -59,6 +59,17 @@ pub( super ) struct Sealed {
 	/// signed for that says what it is signed with.
 	#[ serde( default , skip_serializing_if = "Option::is_none" ) ]
 	pub right: Option<Uuid> ,
+	/// Only for a doc that an API key deleted: the account signed it too when the key was stopped.
+	#[ serde( default , skip_serializing_if = "Option::is_none" ) ]
+	pub confirmed: Option<Confirmed> ,
+}
+
+/// The signature of an account under what one of its API keys did.
+#[ derive( Clone , Debug , Serialize , Deserialize ) ]
+pub( super ) struct Confirmed {
+	pub key_number: u64 ,
+	/// In Base64url.
+	pub signature: String ,
 }
 
 /// How long an object with nothing in it is.
@@ -253,6 +264,7 @@ impl Put {
 				permit: None ,
 				lambda: None ,
 				right: None ,
+				confirmed: None ,
 			} ,
 			list ,
 			body ,
@@ -660,8 +672,14 @@ impl Writer<'_> {
 		// First, so that the permit stays if the state before has it too.
 		hand.hold( self.tx )?;
 		let ( permit , lambda , right ) = ( hand.permit() , hand.lambda() , hand.right() );
-		meta.sealed =
-			Some( Sealed { key_number , signature , permit , lambda: lambda.clone() , right } );
+		meta.sealed = Some( Sealed {
+			key_number ,
+			signature ,
+			permit ,
+			lambda: lambda.clone() ,
+			right ,
+			confirmed: None ,
+		});
 		let kept = noted.map( |Noted { name , changes }| {
 			let is_same = changes.is_empty();
 			let label = self.recorder.as_ref().and_then( |recorder| recorder.label() );
@@ -1031,7 +1049,14 @@ impl Sealed {
 		let permit = self.permit.map( |id| ( "permit" , id.into() ) );
 		let lambda = self.lambda.as_ref().map( |key| ( "lambda" , key.as_str().into() ) );
 		let right = self.right.map( |key| ( "right" , key.into() ) );
-		let signed = signed.into_iter().chain( permit ).chain( lambda ).chain( right );
+		let confirmed = self.confirmed.as_ref().map( |one| {
+			let parts = [
+				( "key_number" , one.key_number.into() ) ,
+				( "signature" , one.signature.as_str().into() ) ,
+			];
+			( "confirmed" , Json::object( parts ) )
+		});
+		let signed = signed.into_iter().chain( permit ).chain( lambda ).chain( right ).chain( confirmed );
 		let signed = signed.filter( |_| !hides );
 		let files_keys =
 			meta.files_keys.as_ref().map( |keys| ( "files_keys" , keys.as_str().into() ) );

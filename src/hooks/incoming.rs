@@ -5,6 +5,7 @@
 
 use std::collections::{ BTreeMap , BTreeSet };
 use std::sync::Arc;
+use std::time::Duration;
 
 use anyhow::{ Context as _ , Result };
 use base64::Engine as _;
@@ -13,15 +14,16 @@ use jiff::{ SignedDuration , Timestamp };
 use serde::{ Deserialize , Serialize };
 
 use crate::actions::About;
+use crate::backup::standing::Marks;
 use crate::config::edit::New;
 use crate::config::reader::Section;
 use crate::docs::{ Allowed , Wanted , closed_among , right_for , show_right };
-use crate::encryption::{ Uuid , is_equal , random };
+use crate::encryption::{ Uuid , hash_text , is_equal , random };
 use crate::jobs::{ From , Start };
 use crate::json::{ Json , Object };
 use crate::log;
 use crate::names;
-use crate::people::Instance;
+use crate::people::{ Instance , People };
 use crate::schedules::{ Alone , Does , Schedules };
 use crate::store::{ HOOKS , Tx , WriteTx };
 use crate::web::INCOMING_PREFIX as PREFIX;
@@ -30,6 +32,9 @@ use crate::wire::{ Access , Call , Failure , Input , Kind , Registry , Verb };
 /// How many an instance can have.
 const MOST: usize = 200;
 const SECRET_SIZE: usize = 32;
+/// How many jobs of one wait or run at once, and when the sender can come again.
+const MOST_GOING: usize = 200;
+const AFTER_BUSY: Duration = Duration::from_secs( 5 );
 /// How long an old address still works if nothing else is said, and at most, in hours.
 const USUAL_REST: u64 = 24;
 const LONGEST_REST: u64 = 24 * 30;
@@ -121,6 +126,32 @@ pub( super ) fn read( one: &Section<'_> ) -> Hook {
 	}
 }
 
+/// Whether less is allowed than when something came in: it is off or gone, for somebody else, or
+/// reaches less.
+fn is_less( now: Option<&Hook> , then: &Hook ) -> bool {
+	let Some( now ) = now else { return true };
+	let is_same = ( &now.lambda , now.account , now.app ) == ( &then.lambda , then.account , then.app );
+	let does = |name: &String| now.collections.get( name );
+	now.is_off || !is_same || then.collections.iter().any( |( name , had )| does( name ) < Some( had ) )
+}
+
+/// Whether a webhook still lets its lambdas do what a job that goes back to it could do.
+pub( crate ) fn still_lets(
+	instance: &Instance ,
+	id: Uuid ,
+	whose: ( Uuid , Uuid ) ,
+	reached: &BTreeMap<String , Access> ,
+) -> Result<bool> {
+	let kept = instance.database.view( |tx| tx.get::<Kept>( HOOKS , id.as_bytes() ) )?;
+	let hooks = instance.hooks();
+	let hook = kept.and_then( |kept| hooks.get( &kept.name ) );
+	Ok( hook.is_some_and( |hook| {
+		let does = |name: &String| hook.collections.get( name ).map( |does| Access::from( *does ) );
+		let has_all = reached.iter().all( |( name , had )| does( name ) >= Some( *had ) );
+		!hook.is_off && ( hook.account , hook.app ) == whose && has_all
+	}))
+}
+
 impl Hook {
 	/// For the `config.yaml` of its instance.
 	pub( crate ) fn settings( &self ) -> New {
@@ -156,6 +187,41 @@ fn find_named( tx: &Tx , name: &str ) -> Result<Option<( Uuid , Kept )>> {
 		}
 	}
 	Ok( None )
+}
+
+/// Each one with an address, and what stands for that and for what it reaches, for what a restore has
+/// to know.
+pub( crate ) fn standing( tx: &Tx , hooks: &BTreeMap<String , Hook> ) -> Result<Marks> {
+	let mut found = Marks::new();
+	for ( _ , kept ) in tx.all::<Kept>( HOOKS )? {
+		let Some( hook ) = hooks.get( &kept.name ) else { continue };
+		let reaches = ( &hook.lambda , hook.account , hook.app , &hook.collections );
+		let what = ( &kept.secret , reaches , hook.is_off , hook.waits , hook.per_minute , hook.size );
+		found.insert( kept.name , hash_text( &serde_json::to_string( &what )? ) );
+	}
+	Ok( found )
+}
+
+/// Removes the ones that are not among these. One that was changed gets an address that nobody has
+/// yet, and is off until the owner looks at it.
+pub( crate ) fn end_others( people: &People , instance: &Instance , standing: &Marks ) -> Result<usize> {
+	let hooks = instance.hooks();
+	let ended = instance.database.update( |tx| {
+		let ( now , mut ended ) = ( self::standing( tx , &hooks )? , Vec::new() );
+		for ( place , kept ) in tx.all::<Kept>( HOOKS )? {
+			if standing.get( &kept.name ).is_none_or( |mark| now.get( &kept.name ) != Some( mark ) ) {
+				tx.delete( HOOKS , &place )?;
+				ended.push( kept.name );
+			}
+		}
+		Ok( ended )
+	})?;
+	for name in &ended {
+		let hook = hooks.get( name ).filter( |_| standing.contains_key( name ) );
+		let hook = hook.map( |hook| Hook { is_off: true , ..hook.clone() } );
+		people.write_hook( instance , name , hook )?;
+	}
+	Ok( ended.len() )
 }
 
 /// The rights that those of an account ask for.
@@ -357,7 +423,10 @@ impl Incoming {
 			is_off: input.flag( "is_off" )? ,
 		};
 		self.schedules.parts().people.write_hook( &instance , name , Some( hook.clone() ) )?;
-		let ( _ , kept ) = instance.database.update( |tx| self.keep( tx , &instance , name , &hook ) )?;
+		let ( id , kept ) = instance.database.update( |tx| self.keep( tx , &instance , name , &hook ) )?;
+		if all.get( name ).is_some_and( |before| is_less( Some( &hook ) , before ) ) {
+			self.end_all( id )?;
+		}
 		self.show( &instance , name , &hook , &kept )
 	}
 
@@ -365,12 +434,29 @@ impl Incoming {
 		let instance = self.instance( input )?;
 		let ( name , _ ) = Self::named( &instance , input )?;
 		// First what lets anybody in.
-		instance.database.update( |tx| match find_named( tx , name )? {
-			Some( ( id , _ ) ) => tx.delete( HOOKS , id.as_bytes() ) ,
-			None => Ok( () ) ,
+		let id = instance.database.update( |tx| {
+			let id = find_named( tx , name )?.map( |( id , _ )| id );
+			if let Some( id ) = id {
+				tx.delete( HOOKS , id.as_bytes() )?;
+			}
+			Ok( id )
 		})?;
 		self.schedules.parts().people.write_hook( &instance , name , None )?;
+		if let Some( id ) = id {
+			self.end_all( id )?;
+		}
 		Ok( Json::Null )
+	}
+
+	/// Ends what came in and has not ended, once less is allowed. An address that leaked can have
+	/// left many of them. Nothing of what runs is saved after this.
+	fn end_all( &self , id: Uuid ) -> Result<()> {
+		self.schedules.parts().people.end_key( id )
+	}
+
+	/// Whether less is allowed now than when a request began.
+	fn is_over( known: &Known ) -> bool {
+		is_less( known.instance.hooks().get( &known.name ) , &known.hook )
 	}
 
 	fn show_address( &self , _: &Call , input: &Input ) -> Result<Json> {
@@ -457,6 +543,7 @@ impl Incoming {
 				depth: 0 ,
 				is_hook: true ,
 				right: right.map( |right| right.id ) ,
+				by: None ,
 			}) ,
 			is_tight: true ,
 			is_quiet: right.is_some() ,
@@ -473,13 +560,24 @@ impl Incoming {
 	/// Those of the disk, or that too much waits already.
 	pub( crate ) fn take( &self , known: &Known , input: &Json ) -> Result<()> {
 		let jobs = &self.schedules.parts().jobs;
+		if Self::is_over( known ) {
+			return Err( Failure::not_found( "There is no such webhook." ).into() );
+		}
 		jobs.check_room( known.hook.account )?;
+		// Whoever knows an address does not get the whole line, also if it is one of the owner.
+		if jobs.going( known.id ) >= MOST_GOING {
+			return Err( Failure::too_busy( AFTER_BUSY ).into() );
+		}
 		let prepared = jobs.prepare( self.start_of( known , input ) )?;
 		known.instance.database.update( |tx| {
 			Self::note( tx , known.id )?;
 			prepared.save( tx )
 		})?;
 		jobs.enter( prepared );
+		// Whoever turned it off meanwhile did not see this one.
+		if Self::is_over( known ) {
+			self.end_all( known.id )?;
+		}
 		Ok( () )
 	}
 
@@ -495,6 +593,9 @@ impl Incoming {
 	///
 	/// Those of the lambda, and all that can keep it from running.
 	pub( crate ) fn ask( &self , known: &Known , input: &Json , ends: Timestamp ) -> Result<Said> {
+		if Self::is_over( known ) {
+			return Err( Failure::not_found( "There is no such webhook." ).into() );
+		}
 		if let Err( error ) = known.instance.database.update( |tx| Self::note( tx , known.id ) ) {
 			log!( "[error] when a webhook came is not saved: {error:#}" );
 		}

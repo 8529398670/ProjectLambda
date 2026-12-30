@@ -102,7 +102,10 @@ impl Jobs {
 				found.push( ( Place::job_in( &place )? , record , Arc::clone( &instance ) ) );
 			}
 		}
-		found.sort_by_key( |( id , record , _ )| ( Reverse( record.created_at ) , *id ) );
+		// As exact as the places are, or a part would leave some out.
+		found.sort_by_key( |( id , record , _ )| {
+			( Reverse( record.created_at.as_millisecond() ) , record.account , *id )
+		});
 		let has_more = found.len() > limit;
 		found.truncate( limit );
 		let next = found.last().filter( |_| has_more ).map( |( id , .. )| id.to_string() );

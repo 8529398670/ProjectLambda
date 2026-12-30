@@ -6,8 +6,9 @@ use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 
 use super::Under;
-use super::store::{ Head , Version , version_place };
-use super::text::{ List , Wrong };
+use super::groups::everyone_of;
+use super::store::{ Head , Version , everyone , find , version_place };
+use super::text::{ Kind , List , Wrong };
 use crate::docs::check::Signers;
 use crate::encryption::{ Statement , Uuid };
 use crate::store::{ LIST_HEADS , LISTS , Tx };
@@ -22,13 +23,17 @@ pub( crate ) struct Found {
 	pub wrong: Vec<String> ,
 }
 
-/// Goes through all of them. `is_owners` says whether an account is one of the owner.
+/// Goes through all of them, in one instance. `is_owners` says whether an account is one of the owner.
 pub( crate ) fn check_all(
 	tx: &Tx ,
+	instance: Uuid ,
 	signers: &Signers ,
 	is_owners: impl Fn( Uuid ) -> Result<bool> ,
 ) -> Result<Found> {
 	let mut found = Found::default();
+	if everyone( tx )?.is_some_and( |id| id != everyone_of( instance ) ) {
+		found.wrong.push( "another group is the one of everybody".to_owned() );
+	}
 	for place in tx.places( LIST_HEADS , &[] , None , usize::MAX )? {
 		let id = Uuid::from_slice( &place )?;
 		found.lists += 1;
@@ -62,7 +67,9 @@ fn check(
 		ensure!( list.id == id && place == version_place( id , number ) , "it is in another place" );
 		// Nobody signs what the host makes for docs that it can read.
 		if head.is_hosts {
-			ensure!( version.signature.is_empty() && number == 1 , "the host did not make it" );
+			let is_plain = list.kind == Kind::List && head.name.is_none() && !head.is_admins;
+			let is_first = version.signature.is_empty() && number == 1;
+			ensure!( is_plain && is_first , "the host did not make it" );
 		} else {
 			let old = before.as_ref().map( |( list , text )| ( list , text.as_str() ) );
 			list.follows( old , version.by , is_owners( version.by )? )
@@ -80,8 +87,13 @@ fn check(
 		}
 		before = Some( ( list , version.text ) );
 	}
-	let last = before.map( |( list , _ )| list.number );
+	let last = before.as_ref().map( |( list , _ )| list.number );
+	let groups: Vec<_> = before.iter().flat_map( |( list , _ )| list.groups() ).collect();
 	ensure!( last == Some( head.number ) , "it does not end where it should" );
+	for group in groups {
+		let is_group = find( tx , group )?.is_some_and( |( _ , group )| group.kind == Kind::Group );
+		ensure!( is_group , "{group} is on it and is no group" );
+	}
 	Ok( unknown )
 }
 

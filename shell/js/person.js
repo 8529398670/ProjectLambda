@@ -3,6 +3,8 @@
 const Person = {
 	async show( account ) {
 		const one = await Transport.send( "members.look" , { account } );
+		if ( one.id !== account ) throw Firsts.bad( "The host gave another person than the one that was opened." );
+		await Called.hear( one.instance.id , [ one ] );
 		const isOwner = one.own_role === "owner";
 		const mayLimit = one.role !== "owner" && ( one.may_change && PeopleList.isAtLeast( one.own_role , "instance-admin" ) || isOwner && one.is_self );
 		if ( one.is_service ) return [
@@ -31,6 +33,40 @@ const Person = {
 			one.may_help && this.help( one , isOwner ),
 			one.may_change && this.remove( one ),
 		];
+	},
+
+	// known gives what this browser can find out about the accounts that the host says are theirs, by the
+	// keys that the person signed. It is null if this person has no account of their own there to ask with.
+	async known( { id , instance , places } ) {
+		const { items } = await Transport.send( "accounts.list" );
+		const own = items.find( ( one ) => one.instance.id === instance.id && !one.is_over );
+		if ( !own ) return null;
+		const { me , ask } = await Sharing.open( await Page.openAccount( own.id ) );
+		return Trust.of( me , ask , [ ...new Set( [ id , ...places.map( ( { account } ) => account ) ] ) ] );
+	},
+
+	// restore makes the link that opens somebody's docs. Whose they are is not for the host to say.
+	async restore( one ) {
+		await Called.sure( null , [ one.id ] );
+		const known = await this.known( one );
+		const { state , person , newest } = known?.get( one.id ) ?? {};
+		if ( known && ( state === "changed" || newest === 0 || person !== one.person ) ) throw Firsts.bad( "The keys of this account are not those of the person whom the host names." );
+		if ( !known && !await Ask.show( Text.get( "person.restore" ) , Text.get( "person.restore_unchecked" , { name: one.name } ) , Text.get( "person.restore" ) , Text.get( "ask.no" ) ) ) throw Sharing.saidNo();
+		return Letting.restore( one.person );
+	},
+
+	// removed remembers who was removed. Of the other accounts of the person, only those count that have
+	// their keys, or the host could have somebody else taken off every list.
+	async removed( one , isEverywhere ) {
+		const theirs = [ one.id ];
+		if ( isEverywhere ) try {
+			const known = await this.known( one );
+			const own = known?.get( one.id );
+			for ( const [ id , { person , newest , state } ] of known ?? [] ) if ( id !== one.id && own.newest > 0 && newest > 0 && state !== "changed" && person === own.person ) theirs.push( id );
+		} catch ( error ) {
+			console.error( error );
+		}
+		return theirs;
 	},
 
 	about( one ) {
@@ -100,14 +136,16 @@ const Person = {
 	},
 
 	// help makes links for somebody who cannot get in. Only the owner can bring the docs back too.
-	help( { id , person } , isOwner ) {
+	help( one , isOwner ) {
+		const { id } = one;
 		const place = Build.make( "div" , "mt-3" );
 		const show = ( made , help ) => place.replaceChildren( Invites.result( made , help ) );
 		const sign = Build.button( Text.get( "person.make_link" ) , async () => {
+			await Called.sure( null , [ id ] );
 			const made = await Transport.send( "members.make_link" , { account: id } );
 			show( { ...made , link: SignIn.write( location.origin , made.link ) } , "person.link_help" );
 		});
-		const restore = isOwner && Build.button( Text.get( "person.restore" ) , async () => show( await Letting.restore( person ) , "person.restore_help" ) );
+		const restore = isOwner && Build.button( Text.get( "person.restore" ) , async () => show( await this.restore( one ) , "person.restore_help" ) );
 		return Build.card( Text.get( "person.help" ),
 			Build.line( Text.get( "person.help_link" ) , "" ),
 			isOwner && Build.line( Text.get( "person.help_restore" ) , "mt-2" ),
@@ -116,9 +154,14 @@ const Person = {
 		);
 	},
 
-	remove( { id , instance , places } ) {
+	remove( one ) {
+		const { id , instance , places } = one;
 		const button = ( text , more ) => Devices.button( text , async () => {
+			await Called.sure( null , [ id ] );
+			// The host has nothing of them any more after that.
+			const gone = await this.removed( one , Boolean( more ) );
 			const { left } = await Transport.send( "members.remove" , { account: id , ...more } );
+			await Firsts.remove( gone );
 			Manage.leave( Text.get( left > 0 ? "person.removed_left" : "person.removed" , { count: left } ) );
 		});
 		return Build.card( Text.get( "instances.remove_heading" ) , Build.line( Text.get( "person.remove_help" , { instance: instance.name } ) , "" ),

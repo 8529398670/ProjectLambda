@@ -4,6 +4,7 @@
 
 use std::collections::hash_map::Entry;
 use std::collections::{ BTreeSet , HashMap };
+use std::rc::Rc;
 
 use anyhow::Result;
 use jiff::Timestamp;
@@ -11,10 +12,11 @@ use jiff::Timestamp;
 use super::past::{ check_known , find_moment , opens };
 use super::permits::Permits;
 use super::sealed::show_note;
-use super::undo::{ Done , Group , collection_of , show_clash , show_direction };
+use super::undo::{ Done , Group , collection_of , count as count_values , show_clash , show_direction };
+use super::weight::{ CHANGE_WORK , Effort };
 use super::{ Docs , Meta , doc_place , find , rights , shares };
 use crate::actions::{
-	self , Action , Everyones , Kept , LambdaCall , Moment , Note , Numbered , Origin , Subject , take_back ,
+	self , Action , Everyones , Going , Kept , LambdaCall , Moment , Note , Numbered , Origin , Subject ,
 };
 use crate::attached;
 use crate::encryption::Uuid;
@@ -22,6 +24,7 @@ use crate::json::Json;
 use crate::lists::Sight;
 use crate::lists::text::Can;
 use crate::people::Instance;
+use crate::room::{ Held , Share };
 use crate::store::{ DOC_META , Tx };
 use crate::wire::{ Access , Call , Failure , Input , Reach };
 
@@ -34,34 +37,39 @@ const MOST: u64 = 100;
 /// How many docs a question names that someone else changed.
 const CLASHES: usize = 100;
 
+/// What it takes in memory to know of one change and of one doc, in bytes, and how much one call has
+/// for that.
+const LATER_MEMORY: usize = 64;
+const LATER_DOC_MEMORY: usize = 320;
+const MOST_LATER: usize = 80_000_000;
+
+/// How often going back looks anew, if others change the same meanwhile.
+const LOOKS: usize = 5;
+
 /// What changed one doc or file after a moment, the last change first.
 struct Later {
 	collection: Uuid ,
 	subject: Subject ,
-	parts: Vec<( Uuid , Numbered )> ,
+	/// Each with its action, by number.
+	parts: Vec<( Uuid , u64 )> ,
 	/// Where the last of it was done.
-	view: String ,
+	view: Rc<str> ,
+	/// The last change that was there when going back began. They go back in the order of these.
+	number: u64 ,
 }
 
 impl Later {
-	fn number( &self ) -> u64 {
-		self.parts[ 0 ].1.number
-	}
-
 	fn open( &self , tx: &Tx ) -> Result<Group> {
-		let open = |( action , one ): &( Uuid , Numbered )| {
-			Ok( ( one.clone() , actions::note( tx , *action , one.number )? ) )
-		};
-		let changes = self.parts.iter().map( open ).collect::<Result<_>>()?;
-		Ok( Group { collection: self.collection , subject: self.subject , changes } )
+		let ( changes , _held ) = actions::read_changes( tx , &self.parts )?;
+		Group::read( tx , self.collection , self.subject , changes )
 	}
 }
 
-/// Where going back is, as it takes several steps for many docs. What is saved meanwhile is
-/// newer than all of it.
+/// Where going back is, as it takes several steps for many docs. A doc that is not done yet goes back
+/// with all that was saved in it meanwhile, as somebody can have taken back the same.
 #[ derive( Clone , Copy ) ]
 struct Step {
-	/// The last change that goes back.
+	/// The last change that was there when it began.
 	last: u64 ,
 	/// Everything from this number on is done.
 	before: u64 ,
@@ -91,8 +99,13 @@ fn later(
 	moment: &Moment ,
 	is_everyones: bool ,
 	step: Option<Step> ,
-) -> Result<( Vec<Later> , bool )> {
-	let mut found = Vec::new();
+	effort: &Effort ,
+) -> Result<( Vec<Later> , bool , Held )> {
+	// There is no limit to how many there are, so only where to find them stays in memory.
+	let ( mut found , mut held ) = ( Vec::<( u64 , u32 , u32 )>::new() , Held::of( Share::Answers ) );
+	// What the numbers beside them stand for: an action with its address, and what was changed.
+	let ( mut views , mut subjects , mut places ) = ( Vec::new() , Vec::new() , HashMap::new() );
+	let mut seen = Seen::new( tx , reach.account );
 	let mut is_outside = false;
 	let only = ( !is_everyones ).then_some( reach.account );
 	let mut all = Everyones::new( tx , reach.app , only , None )?;
@@ -101,56 +114,91 @@ fn later(
 			continue;
 		}
 		let is_own = action.account == reach.account;
-		let parts = actions::parts( tx , id , Some( moment.number ) , usize::MAX )?;
+		let count = usize::try_from( action.parts )?;
+		effort.spend( CHANGE_WORK * ( count + 1 ) )?;
+		let _reading = actions::hold_parts( count )?;
+		let parts = actions::parts( tx , &seen.going , id , Some( moment.number ) , usize::MAX )?;
 		is_outside |= is_own && action.is_outside && !parts.is_empty();
 		// An address of somebody else can say more than which page it is.
 		let view = action.about.view.as_str();
 		let view = if is_own { view } else { view.split( [ '?' , '#' ] ).next().unwrap_or( "" ) };
-		let parts =
-			parts.into_iter().filter( |one| step.is_none_or( |step| one.number <= step.last ) );
-		found.extend( parts.map( |one| ( id , one , view.to_owned() , action.account ) ) );
+		let before = ( found.len() , subjects.len() );
+		for one in parts {
+			let ( collection , subject ) = ( one.part.collection , one.part.subject );
+			if matches!( subject , Subject::Call( _ ) ) {
+				// Who has a doc stays as it is.
+				let kept = actions::note( tx , id , one.number )?;
+				is_outside |=
+					is_own && !matches!( kept , Kept::Call( LambdaCall { share: Some( _ ) , .. } ) );
+				continue;
+			}
+			if seen.can( collection , subject )? == Some( Can::Change )
+				&& seen.has( action.account , &one )?
+			{
+				let place = *places.entry( subject ).or_insert_with( || {
+					subjects.push( ( collection , subject ) );
+					subjects.len() - 1
+				});
+				found.push( ( one.number , u32::try_from( views.len() )? , u32::try_from( place )? ) );
+			}
+		}
+		let ( more , more_docs ) = ( found.len() - before.0 , subjects.len() - before.1 );
+		if more > 0 {
+			let memory = LATER_MEMORY * found.len() + LATER_DOC_MEMORY * subjects.len();
+			if memory > MOST_LATER {
+				return Err( Failure::cannot_undo().into() );
+			}
+			if !held.grow_behind_others(
+				LATER_MEMORY * more + LATER_DOC_MEMORY * more_docs + view.len() ,
+			) {
+				return Err( Failure::no_room().into() );
+			}
+			views.push( ( id , Rc::<str>::from( view ) ) );
+		}
 	}
-	let mut seen = Seen::new( tx , reach.account );
-	found.sort_unstable_by_key( |( _ , one , .. )| std::cmp::Reverse( one.number ) );
+	found.sort_unstable_by_key( |( number , .. )| std::cmp::Reverse( *number ) );
 	let mut all: Vec<Later> = Vec::new();
 	let mut places = HashMap::new();
-	for ( action , one , view , by ) in found {
-		let ( collection , subject ) = ( one.part.collection , one.part.subject );
-		if matches!( subject , Subject::Call( _ ) ) {
-			// Who has a doc stays as it is.
-			let kept = actions::note( tx , action , one.number )?;
-			is_outside |= by == reach.account
-				&& !matches!( kept , Kept::Call( LambdaCall { share: Some( _ ) , .. } ) );
-			continue;
-		}
-		if seen.can( collection , subject )? != Some( Can::Change ) || !seen.has( by , &one )? {
-			continue;
-		}
-		let at = *places.entry( subject ).or_insert_with( || {
-			all.push( Later { collection , subject , parts: Vec::new() , view } );
+	for ( number , action , place ) in found {
+		let ( action , view ) = &views[ action as usize ];
+		let at = *places.entry( place ).or_insert_with( || {
+			let ( collection , subject ) = subjects[ place as usize ];
+			all.push( Later {
+				collection ,
+				subject ,
+				parts: Vec::new() ,
+				view: Rc::clone( view ) ,
+				number ,
+			});
 			all.len() - 1
 		});
-		all[ at ].parts.push( ( action , one ) );
+		all[ at ].parts.push( ( *action , number ) );
 	}
 	if let Some( step ) = step {
-		all.retain( |one| one.number() < step.before );
+		all.retain_mut( |one| {
+			let was_there = one.parts.iter().find( |( _ , number )| *number <= step.last );
+			one.number = was_there.map_or( u64::MAX , |( _ , number )| *number );
+			one.number < step.before
+		});
+		all.sort_unstable_by_key( |one| std::cmp::Reverse( one.number ) );
 	}
-	Ok( ( all , is_outside ) )
+	Ok( ( all , is_outside , held ) )
 }
 
 /// What an account may do now with the docs that actions are about.
 struct Seen<'a> {
 	sight: Sight<'a> ,
-	docs: HashMap<( Uuid , Uuid ) , Option<( Can , Meta )>> ,
+	docs: HashMap<( Uuid , Uuid ) , Option<Can>> ,
+	going: Going ,
 }
 
 impl<'a> Seen<'a> {
 	fn new( tx: &'a Tx , account: Uuid ) -> Self {
-		Self { sight: Sight::new( tx , account ) , docs: HashMap::new() }
+		Self { sight: Sight::new( tx , account ) , docs: HashMap::new() , going: Going::default() }
 	}
 
-	/// A doc that it can still know of, or the one that a file is attached to.
-	fn doc( &mut self , collection: Uuid , subject: Subject ) -> Result<Option<&( Can , Meta )>> {
+	/// What it can do with a doc that it can still know of, or with the one that a file is attached to.
+	fn can( &mut self , collection: Uuid , subject: Subject ) -> Result<Option<Can>> {
 		let doc = match subject {
 			Subject::Doc( doc ) => Some( doc ) ,
 			Subject::File( file ) => attached::doc_of( self.sight.tx , file )? ,
@@ -160,23 +208,19 @@ impl<'a> Seen<'a> {
 		if let Entry::Vacant( place ) = self.docs.entry( ( collection , doc ) ) {
 			let meta: Option<Meta> = self.sight.tx.get( DOC_META , &doc_place( collection , doc ) )?;
 			let found = match meta.filter( |meta| !meta.is_gone_for_good() ) {
-				Some( meta ) => rights( &self.sight , &meta )?.map( |own| ( own.can , meta ) ) ,
+				Some( meta ) => rights( &self.sight , &meta )?.map( |own| own.can ) ,
 				None => None ,
 			};
 			place.insert( found );
 		}
-		Ok( self.docs.get( &( collection , doc ) ).and_then( Option::as_ref ) )
-	}
-
-	fn can( &mut self , collection: Uuid , subject: Subject ) -> Result<Option<Can>> {
-		Ok( self.doc( collection , subject )?.map( |( can , _ )| *can ) )
+		Ok( self.docs.get( &( collection , doc ) ).copied().flatten() )
 	}
 
 	/// Whether it may hear of one part of an action. What somebody else did with a doc before it was
 	/// shared stays with them.
 	fn has( &mut self , by: Uuid , one: &Numbered ) -> Result<bool> {
 		let Numbered { part , .. } = one;
-		if self.doc( part.collection , part.subject )?.is_none() {
+		if self.can( part.collection , part.subject )?.is_none() {
 			return Ok( false );
 		}
 		if by == self.sight.account || matches!( part.subject , Subject::File( _ ) ) {
@@ -294,15 +338,22 @@ impl Docs {
 		instance.database.view( |tx| {
 			let moment = find_moment( tx , reach , input , "action" )?;
 			let is_everyones = input.flag( "everyone" )?;
-			let ( all , is_outside ) = later( tx , reach , &moment , is_everyones , None )?;
+			let effort = Effort::new( &self.looks , reach.asker() );
 			let count_of = |all: &[ Later ]| -> usize {
 				let is_left =
 					|one: &&Later| is_reached( reach , &instance , &done_before , one ).is_some();
 				all.iter().filter( is_left ).map( |one| one.parts.len() ).sum()
 			};
+			// This comes first, so that only one of the two is in memory.
+			let of_everyone = if is_everyones {
+				0
+			} else {
+				count_of( &later( tx , reach , &moment , true , None , &effort )?.0 )
+			};
+			let ( all , is_outside , _held ) =
+				later( tx , reach , &moment , is_everyones , None , &effort )?;
 			// Whether somebody else changed something since that this account can take back too.
-			let has_others = !is_everyones
-				&& count_of( &later( tx , reach , &moment , true , None )?.0 ) > count_of( &all );
+			let has_others = of_everyone > count_of( &all );
 			let ( mut count , mut clashes , clock ) = ( 0_u64 , Vec::new() , self.clock() );
 			let ( mut sealed , mut elsewhere ) = ( BTreeSet::new() , BTreeSet::new() );
 			let mut is_all = true;
@@ -310,7 +361,7 @@ impl Docs {
 				match is_reached( reach , &instance , &done_before , one ) {
 					Some( true ) => {}
 					Some( false ) => {
-						elsewhere.insert( one.view.clone() );
+						elsewhere.insert( one.view.to_string() );
 						continue;
 					}
 					None => continue ,
@@ -335,9 +386,17 @@ impl Docs {
 				let Some( meta ) = meta else { continue };
 				let was_there = meta.gone.is_none();
 				let ( was , body ) = super::trash::last_state( tx , collection.id , doc , &meta )?;
+				let weight = group.weight();
+				if weight.is_too_much( body.len() , 0 ) {
+					return Err( Failure::cannot_undo().into() );
+				}
+				effort.spend( weight.effort( body.len() ) )?;
 				let reader = super::reader::Reader::new( tx , &instance , &collection , call )?;
 				let Some( ( data , _held ) ) = reader.data_of( doc , &was , &body )? else { continue };
-				let outcome = take_back( &group.open_changes()? , was_there , &data );
+				if weight.is_too_much( body.len() , count_values( &data ) ) {
+					return Err( Failure::cannot_undo().into() );
+				}
+				let outcome = group.take_back( tx , was_there , &data , false )?;
 				let is_other =
 					outcome.is_there != was_there || outcome.is_there && outcome.data != data;
 				count += u64::from( is_other );
@@ -366,24 +425,53 @@ impl Docs {
 	/// Takes back everything that somebody did in an app after an action, or that everybody did, as
 	/// far as the host can open it. What someone else changed since stays as it is.
 	pub( super ) fn go_back_to( &self , call: &Call , input: &Input ) -> Result<Json> {
+		for _ in 0..LOOKS {
+			if let Some( done ) = self.try_to_go_back( call , input )? {
+				return Ok( done );
+			}
+		}
+		Err( Failure::changed( None ).into() )
+	}
+
+	/// There is nothing if somebody was faster with the first of the docs, and nothing is saved then.
+	fn try_to_go_back( &self , call: &Call , input: &Input ) -> Result<Option<Json>> {
 		let reach = call.reach()?;
 		let instance = self.instance( reach )?;
 		let ( step , done_before ) = ( Step::read( input )? , read_done( input )? );
-		let moment = instance.database.view( |tx| find_moment( tx , reach , input , "action" ) )?;
+		let is_everyones = input.flag( "everyone" )?;
+		// Nobody waits while it looks for what there is to do.
+		let ( moment , seen , all , _held ) = instance.database.view( |tx| {
+			let moment = find_moment( tx , reach , input , "action" )?;
+			let effort = Effort::new( &self.looks , reach.asker() );
+			let ( all , _ , held ) = later( tx , reach , &moment , is_everyones , step , &effort )?;
+			Ok( ( moment , actions::last_number( tx )? , all , held ) )
+		})?;
+		let is_one = |action: &Action| {
+			action.app == reach.app && ( is_everyones || action.account == reach.account )
+		};
 		let origin = Origin { back_to: Some( moment.at ) , ..Origin::of( call , reach ) };
-		self.save_as( origin , call , reach , &instance , &[] , |writer| {
-			let is_everyones = input.flag( "everyone" )?;
-			let ( all , _ ) = later( writer.tx , reach , &moment , is_everyones , step )?;
+		let mut is_late = false;
+		let saved = self.save_as( origin , call , reach , &instance , &[] , |writer| {
 			let last =
-				step.map_or_else( || all.first().map_or( 0 , Later::number ) , |step| step.last );
+				step.map_or_else( || all.first().map_or( 0 , |one| one.number ) , |step| step.last );
 			let ( mut done , mut next ) = ( Done::default() , None );
 			let ( mut saved , clock ) = ( 0 , self.clock() );
 			for one in &all {
 				if is_reached( reach , &instance , &done_before , one ) != Some( true ) {
 					continue;
 				}
-				if saved == self.settings.limits.batch || saved > 0 && clock.is_over() {
-					next = Some( Step { last , before: one.number() + 1 } );
+				// The same can have been taken back since it looked.
+				let subject = ( one.collection , one.subject.id() );
+				let is_changed = actions::is_changed_after( writer.tx , subject , seen , is_one )?;
+				if is_changed && saved == 0 {
+					is_late = true;
+					return Err( Failure::changed( None ).into() );
+				}
+				if is_changed
+					|| saved == self.settings.limits.batch
+					|| saved > 0 && clock.is_over()
+				{
+					next = Some( Step { last , before: one.number + 1 } );
 					break;
 				}
 				saved += 1;
@@ -399,7 +487,8 @@ impl Docs {
 				( "clashes" , Json::List( done.clashes ) ) ,
 				( "next" , next.map( Step::show ).into() ) ,
 			]))
-		})
+		});
+		if is_late { Ok( None ) } else { saved.map( Some ) }
 	}
 }
 
@@ -419,7 +508,7 @@ fn show_action(
 	let ( mut docs , mut files ) = ( BTreeSet::new() , BTreeSet::new() );
 	let is_own = action.account == reach.account;
 	let ( mut shares , mut is_all ) = ( Vec::new() , action.parts <= COUNTED as u64 );
-	for one in actions::parts( tx , id , None , COUNTED )? {
+	for one in actions::parts( tx , &seen.going , id , None , COUNTED )? {
 		if let Subject::Call( _ ) = one.part.subject {
 			match actions::note( tx , id , one.number )? {
 				Kept::Call( LambdaCall { share: Some( share ) , .. } )

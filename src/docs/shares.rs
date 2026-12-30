@@ -172,7 +172,7 @@ fn left( sight: &Sight , tx: &Tx , group: &Group ) -> Result<Left> {
 			None => Left::Nothing ,
 		} ,
 		Subject::Schedule( _ ) => Left::Possible ,
-		Subject::Call( _ ) => match group.share().map( |( _ , share )| share.what ) {
+		Subject::Call( _ ) => match group.share().map( |share| share.what ) {
 			None => Left::Possible ,
 			Some( Shared::Group( id ) ) => match sight.in_list( id )? {
 				Some( own ) => may( own.manages ) ,

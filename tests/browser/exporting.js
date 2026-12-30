@@ -2,7 +2,7 @@
 import { execFile } from "node:child_process";
 import { readFile , writeFile } from "node:fs/promises";
 import { promisify } from "node:util";
-import { expect , frameOf , test } from "./fixtures.js";
+import { expect , frameOf , test , undoing } from "./fixtures.js";
 import { get , list , openTest , put } from "./files.js";
 
 const run = promisify( execFile );
@@ -109,7 +109,8 @@ export function testExports( { isReadable } ) {
 		expect( [ ( await read( last , "other" ) ).title , ( await read( last , "both" ) ).picture ] ).toEqual( [ "The other one" , second.id ] );
 		expect( ( await get( last , second.id ) ).text ).toContain( "Another text." );
 		// All of it is one step of the app.
-		await last.evaluate( () => host.undo() );
+		const { done , asked } = await undoing( owner );
+		expect( done , asked ).toBe( true );
 		const before = await frameOf( owner );
 		await expect.poll( () => read( before , "other" ) ).toEqual( { title: "Changed" } );
 		expect( ( await read( before , "both" ) ).title ).toBe( "Changed too" );

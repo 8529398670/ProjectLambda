@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use anyhow::Result;
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -11,6 +13,7 @@ use super::{ Account , People , Person , SignedText , find_owner , read_person ,
 use crate::docs::check::Signers;
 use crate::encryption::{ Statement , Uuid };
 use crate::json::Json;
+use crate::lists;
 use crate::owner::{
 	self , AccountKeys , Change , LONGEST_KEY , ListKeys , SignIn , Whose , read_id , read_sealed ,
 };
@@ -126,7 +129,10 @@ impl People {
 		let ( owner_text , wrap ) = ( part( "owner_text" )? , part( "wrap" )? );
 		let public_text = part( "public_text" )?;
 		let pick = part( "pick" )?;
+		let renewed = change.renewed();
 		let may_recover = self.database.view( |tx| self.may_recover( tx , signed_in.person ) )?;
+		// Also before that, so that it is noted if the host stops in between.
+		self.mark_renewed( signed_in.person , &renewed )?;
 		self.database.update( |tx| {
 			still_signed_in( tx , signed_in.session )?;
 			let own = Some( signed_in.session );
@@ -175,7 +181,25 @@ impl People {
 				start_over::has_begun( tx )?;
 			}
 			Ok( () )
-		})
+		})?;
+		self.mark_renewed( signed_in.person , &renewed )
+	}
+
+	/// Notes that the lists of somebody's accounts with new keys need new secrets.
+	fn mark_renewed( &self , person: Uuid , accounts: &BTreeSet<Uuid> ) -> Result<()> {
+		for account in accounts {
+			let found =
+				self.database.view( |tx| tx.get::<Account>( ACCOUNTS , account.as_bytes() ) )?;
+			let found = found.filter( |one| one.person == person );
+			let Some( instance ) = found.and_then( |one| self.instance( one.instance ) ) else {
+				continue;
+			};
+			let now = ( self.now )();
+			if !instance.database.view( |tx| lists::of_account( tx , *account ) )?.is_empty() {
+				instance.database.update( |tx| lists::mark_renewed( tx , *account , now ) )?;
+			}
+		}
+		Ok( () )
 	}
 }
 

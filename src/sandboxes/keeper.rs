@@ -255,7 +255,7 @@ impl Sandboxes {
 		}
 		let saved = self.people.database().update( |tx| {
 			for ( lambda , habit , days ) in &new {
-				tx.put( LAMBDA_TIMES , lambda.as_bytes() , habit )?;
+				tx.replace( LAMBDA_TIMES , lambda.as_bytes() , habit )?;
 				for ( day , more ) in days {
 					let place = place_of( *lambda , day );
 					let before: Option<Day> = tx.get( LAMBDA_TIMES , &place )?;

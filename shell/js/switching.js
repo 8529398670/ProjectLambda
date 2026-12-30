@@ -93,7 +93,7 @@ const Switching = {
 		if ( people.length > 0 ) {
 			const context = await Sharing.open( page );
 			const names = await Sharing.names( context , people );
-			const said = ( ids ) => Sharing.join( ids.map( ( id ) => Sharing.nameOf( names , id ) ) );
+			const said = ( ids ) => Sharing.join( ids.map( ( id ) => Sharing.sayOf( names , id ) ) );
 			lines.push( Text.get( "switching.people" , { names: said( people ) } ) );
 			// The host says what they are called.
 			const known = await Trust.of( context.me , context.ask , people );
@@ -104,7 +104,7 @@ const Switching = {
 		const text = lines.join( " " );
 		const isYes = await Ask.show( Text.get( "switching.heading" ) , text , Text.get( "switching.yes" ) , Text.get( "ask.not_now" ) , { by: page } );
 		// Whoever went to another page has not answered.
-		if ( page !== Page.current ) return false;
+		if ( page !== Page.current || isYes === null ) return false;
 		if ( isYes ) for ( const one of unchecked ) Trust.accept( one );
 		await Store.keep( "switched" , place , { isYes , people } );
 		return isYes;
@@ -142,6 +142,9 @@ const Switching = {
 			throw error;
 		});
 		if ( !item || item.sealed ) return;
+		// What this browser signs has to be the doc that it asked for, and not from before what it knows.
+		const known = copy.docs.get( item.uuid )?.item;
+		if ( item.id !== id || known && ( known.id !== id || item.revision < known.revision || known.sealed && item.revision === known.revision ) ) throw copy.bad( id );
 		if ( item.revision !== held.revision ) throw Docs.failure( 409 , "changed" , "The doc changed meanwhile." );
 		const list = item.list && await this.listFor( page , collection , item , people );
 		const act = { action_id: Transport.newId() };
@@ -175,7 +178,7 @@ const Switching = {
 			return Sharing.listOf( page , context , collection , others[ 0 ].group , others[ 0 ].can );
 		}
 		const all = Sharing.apply( members , [ Sharing.manager( context.me ) ] );
-		return Sharing.saveOwn( page , context , collection , item , () => all , all , false );
+		return Sharing.saveOwn( page , context , collection , item , () => all , all , { isOpen: false } );
 	},
 
 	// stranger is for a doc that somebody got after the person was asked. The next time it asks again.

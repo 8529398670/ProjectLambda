@@ -5,25 +5,29 @@ use std::path::{ Path , PathBuf };
 use std::sync::Arc;
 use std::time::Duration;
 
+use jiff::{ SignedDuration , Timestamp };
 use serde_json::{ Value , json };
 use tempfile::TempDir;
 
 use super::backups::{
 	L , Place , ask , attach , later , on_list , put_list , put_under , save_keys , started ,
 };
+use super::exporting::{ an_app , bring , sealed , take , with_app_and_keys };
 use super::releases::{ Releasing , Repo };
 use super::{ Host , Setup , send_to };
-use crate::backup::TestNeeds;
 use crate::backup::keys::Saved;
 use crate::backup::report::Report;
+use crate::backup::{ TestNeeds , file_name };
 use crate::encryption::{ HostKeys , Key , SignKey , Uuid };
-use crate::export::{ Wanted , unpack };
+use crate::export::{ ForApp , Wanted , unpack };
+use crate::keeping::Keeping;
 use crate::restore::{
 	Checked , Order , Part , Restored , needed , read_keys , restore , take_part , try_data ,
 };
 use crate::store::{
-	ACCOUNT_KEYS , BACKUPS , COPIES , DOC_BODY , DOC_META , Database , FILES , GONE_EARLY ,
-	INSTANCE_BUCKETS , JOBS , LIST_HEADS , LIST_KEYS , LISTS , OWNER_LISTS , SESSIONS , instance_dir ,
+	ACCOUNT_KEYS , ACCOUNTS , APPS , BACKUPS , COPIES , DOC_BODY , DOC_META , Database , FILES ,
+	GONE_EARLY , INSTANCE_BUCKETS , JOBS , LIST_HEADS , LIST_KEYS , LISTS , OWNER_LISTS , REMOVED ,
+	SESSIONS , Tx , instance_dir , is_in_use ,
 };
 
 const NAME: [ ( &str , &str ); 1 ] = [ ( "Host" , "lambda.example.com" ) ];
@@ -132,9 +136,12 @@ fn everything_comes_back() {
 	place.run( &host.backups ).unwrap();
 	let ground = Ground::new( &place );
 	let names = needed( &ground.from() , std::slice::from_ref( &saved ) , None ).unwrap();
-	assert!( names.contains( &format!( "files/{file}" ) ) );
+	assert!( names.contains( &file_name( host.instance , file.parse().unwrap() ) ) );
 	let restored = ground.restore( &saved );
-	assert_eq!( ( restored.files , restored.gone , restored.missing.len() ) , ( names.len() , 0 , 0 ) );
+	assert_eq!(
+		( restored.files , restored.applied.gone , restored.missing.len() ) ,
+		( names.len() , 0 , 0 )
+	);
 
 	let before = all_of( &host.people.instance( host.instance ).unwrap().database );
 	let after = all_of( &ground.instance( &saved , host.instance ) );
@@ -242,7 +249,7 @@ fn what_was_deleted_since_then_stays_gone() {
 	ask( &host , "docs.purge" , &json!( { "collection": "cards" , "id": "b" } ) );
 	place.run( &host.backups ).unwrap();
 	let ground = Ground::new( &place );
-	assert_eq!( ground.restore( &saved ).gone , 2 );
+	assert_eq!( ground.restore( &saved ).applied.gone , 2 );
 	let database = ground.instance( &saved , host.instance );
 	database
 		.view( |tx| {
@@ -280,7 +287,149 @@ fn what_was_deleted_since_then_stays_gone() {
 	let own = other.from().join( "access" ).join( last.file_name().unwrap() );
 	fs::rename( &own , own.with_file_name( format!( "{next:012}" ) ) ).unwrap();
 	let problem = other.try_restore( &[ saved ] , false ).unwrap_err();
-	assert!( problem.contains( "it is missing" ) , "{problem}" );
+	assert!( problem.contains( "they are missing" ) , "{problem}" );
+}
+
+/// A collection was deleted for good too early, and came back with an import.
+#[ test ]
+fn what_came_back_since_then_is_there() {
+	let ( host , saved ) = with_app_and_keys();
+	let mut place = Place::default();
+	place.run( &host.backups ).unwrap();
+	let file = sealed( &host , &an_app() );
+	let own = host.people.instance( host.instance ).unwrap();
+	let cards = own.collections.find( "cards" ).unwrap().id;
+	let gone = || {
+		let docs = &host.engine.host().docs;
+		let now = Timestamp::now();
+		docs.remove_collection( &own , &own.collections.by_id( cards ).unwrap() , now ).unwrap();
+		docs.purge_collection( &own , cards , now + SignedDuration::from_hours( 700 ) , None ).unwrap();
+	};
+	let back = || {
+		let id = bring( &host , &file );
+		assert_eq!( take( &host , id , ForApp::Skip )[ "problem" ] , Value::Null );
+	};
+	let there = |database: &Database| {
+		let docs = |tx: &Tx| tx.places( DOC_META , cards.as_bytes() , None , 100 );
+		let files = |tx: &Tx| tx.all::<Value>( FILES );
+		database.view( |tx| Ok( ( docs( tx )?.len() , files( tx )?.len() ) ) ).unwrap()
+	};
+	let whole = there( &own.database );
+	assert!( whole.0 > 1 && whole.1 > 0 , "{whole:?}" );
+	let restored = |place: &Place| {
+		assert_eq!( place.nights().len() , 1 , "it is the one from before" );
+		let ground = Ground::new( place );
+		let count = ground.restore( &saved ).applied.gone;
+		assert_eq!( ground.check( &saved ).wrong , [ ""; 0 ] );
+		( count > 0 , there( &ground.instance( &saved , host.instance ) ) )
+	};
+	for _ in 0..2 {
+		gone();
+		place.run( &host.backups ).unwrap();
+		assert_eq!( restored( &place ) , ( true , ( 0 , 0 ) ) );
+		back();
+		assert_eq!( there( &own.database ) , whole );
+		place.run( &host.backups ).unwrap();
+		assert_eq!( restored( &place ) , ( false , whole ) );
+	}
+	// The same with the copy on this machine, and with nothing sent in between.
+	gone();
+	back();
+	host.backups.local( Duration::from_secs( 30 ) ).unwrap();
+	let ( folder , data ) = ( Arc::clone( &host.folder ) , host.settings.data_dir.clone() );
+	let ( key , id , people ) = ( host.key.clone() , host.instance , Arc::downgrade( &host.people ) );
+	drop( own );
+	let mut host = host;
+	host.stop();
+	drop( host );
+	while people.strong_count() > 0 || is_in_use( &data ) {
+		std::thread::sleep( Duration::from_millis( 20 ) );
+	}
+	crate::restore::local( &data , key.clone() ).unwrap();
+	let keys = HostKeys::new( key ).instance( id );
+	assert_eq!( there( &Database::open_instance( &data , id , &keys ).unwrap() ) , whole );
+	drop( folder );
+}
+
+/// Instances that were deleted for good or put away since the backup, with an app that only one of
+/// them has and one that others have too.
+#[ test ]
+fn an_instance_that_went_stays_away() {
+	let ( host , saved ) = with_app_and_keys();
+	let people = Arc::clone( &host.people );
+	let [ gone , away , back ] = [ 7 , 8 , 9 ].map( |at| {
+		let one = people.add_test_instance();
+		people.add_test_member( Uuid( [ at; 16 ] ) , one.id );
+		one
+	});
+	let shared = host.apps.contents( "test" , None ).unwrap().unwrap().id;
+	host.apps.change_instances( shared , &gone , true ).unwrap().unwrap();
+	let text = include_str!( "../../../tests/browser/app.yaml" ).replace( "slug: test" , "slug: lone" );
+	let text = format!( "{text}instances: [{}]\n" , gone.short_name() );
+	host.apps.add( &text ).unwrap().unwrap();
+	let lone = host.apps.contents( "lone" , None ).unwrap().unwrap().id;
+	let text =
+		include_str!( "../../../tests/browser/app.yaml" ).replace( "slug: test" , "slug: broken" );
+	let own = people.instance( host.instance ).unwrap().short_name();
+	let text = format!( "{text}instances: [{own}]\n" );
+	host.apps.add( &text ).unwrap().unwrap();
+	let broken = host.apps.contents( "broken" , None ).unwrap().unwrap().id;
+	let file = host.settings.data_dir.join( format!( "apps/{broken}/config.yaml" ) );
+	fs::write( file , b"\xff\xfe" ).unwrap();
+	let now = Timestamp::now();
+	people.put_away( &back , now ).unwrap();
+	let mut place = Place::default();
+	place.run( &host.backups ).unwrap();
+	host.backups.local( Duration::from_secs( 30 ) ).unwrap();
+
+	people.put_away( &away , now ).unwrap();
+	people.bring_back( &back ).unwrap();
+	people.put_away( &gone , now ).unwrap();
+	let keeping = Keeping::new( Arc::clone( &host.engine ) , Duration::from_hours( 24 * 30 ) ).unwrap();
+	keeping.purge( gone.id ).unwrap();
+	// The copy goes once a newer list is at the place of the backups.
+	let nightly = host.settings.data_dir.join( "backups/nightly" );
+	let aside = host.settings.data_dir.with_extension( "aside" );
+	fs::rename( &nightly , &aside ).unwrap();
+	place.run( &host.backups ).unwrap();
+	let ids = [ gone.id , away.id , back.id ];
+	let ( first , home ) = ( host.instance , people.instance( host.instance ).unwrap().short_name() );
+	let check = |data: &Path , keys: &HostKeys| {
+		let database = Database::open_host( data , keys ).unwrap();
+		let there = database.view( crate::people::instances_there ).unwrap();
+		assert_eq!( ids.map( |id| there.get( &id ).copied() ) , [ None , Some( Some( now ) ) , Some( None ) ] );
+		assert!( there.contains_key( &first ) );
+		assert!( !instance_dir( data , ids[ 0 ] ).exists() );
+		assert!( database.view( |tx| tx.get::<Value>( ACCOUNTS , &[ 7; 16 ] ) ).unwrap().is_none() );
+		let apps = database.view( |tx| tx.places( APPS , &[] , None , 9 ) ).unwrap();
+		let mut kept = [ shared , broken ].map( |id| id.as_bytes().to_vec() );
+		kept.sort_unstable();
+		assert_eq!( apps , kept );
+		assert!( database.view( |tx| tx.get::<Value>( REMOVED , lone.as_bytes() ) ).unwrap().is_some() );
+		let file = data.join( "apps" ).join( shared.to_string() ).join( "config.yaml" );
+		let text = fs::read_to_string( file ).unwrap();
+		assert!( text.contains( &format!( "instances: [{home}]" ) ) , "{text}" );
+	};
+	let ground = Ground::new( &place );
+	assert_eq!( ground.restore( &saved ).applied.gone , 1 );
+	assert_eq!( ground.check( &saved ).wrong , [ ""; 0 ] );
+	check( &ground.data() , &HostKeys::new( saved.secret.clone() ) );
+
+	// The same with the copy on this machine.
+	let ( folder , data ) = ( Arc::clone( &host.folder ) , host.settings.data_dir.clone() );
+	let ( key , left ) = ( host.key.clone() , Arc::downgrade( &people ) );
+	drop( ( gone , away , back , keeping , people ) );
+	let mut host = host;
+	host.stop();
+	drop( host );
+	while left.strong_count() > 0 || is_in_use( &data ) {
+		std::thread::sleep( Duration::from_millis( 20 ) );
+	}
+	fs::create_dir_all( nightly.parent().unwrap() ).unwrap();
+	fs::rename( &aside , &nightly ).unwrap();
+	crate::restore::local( &data , key.clone() ).unwrap();
+	check( &data , &HostKeys::new( key ) );
+	drop( folder );
 }
 
 /// Whoever was taken off a list since the backup is not on it again, and one who came to the host
@@ -342,7 +491,7 @@ fn each_thing_that_is_wrong_is_named() {
 	place.run( &host.backups ).unwrap();
 	let keys = std::slice::from_ref( &saved );
 	let night = place.nights().pop().unwrap();
-	let attached = format!( "files/{file}" );
+	let attached = file_name( host.instance , file.parse().unwrap() );
 	let version = place.files.keys().find( |name| name.starts_with( "versions/" ) ).unwrap().clone();
 	for name in [ &night , &attached , &version ] {
 		for how in [ "changed" , "cut off" , "missing" ] {
@@ -504,4 +653,18 @@ fn several_saved_keys_are_read_from_one_text() {
 	assert_eq!( read.iter().map( Saved::code ).collect::<Vec<_>>() , [ one.code() , two.code() ] );
 	assert!( read_keys( "" ).is_err() );
 	assert!( read_keys( &both.replacen( "backup: " , "backup: 0" , 1 ) ).is_err() );
+}
+
+#[ test ]
+fn messages_that_waited_do_not_go_out_again() {
+	let ( host , saved ) = started();
+	let instance = host.people.instance( host.instance ).unwrap();
+	let now = jiff::Timestamp::now();
+	instance.database.update( |tx| crate::hooks::leave( tx , "there" , "{\"paid\":1}" , now ) ).unwrap();
+	let mut place = Place::default();
+	place.run( &host.backups ).unwrap();
+	let ground = Ground::new( &place );
+	ground.restore( &saved );
+	let after = ground.instance( &saved , host.instance );
+	assert!( after.view( |tx| tx.all::<Value>( crate::store::CALLBACKS ) ).unwrap().is_empty() );
 }

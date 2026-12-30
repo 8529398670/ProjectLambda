@@ -18,6 +18,7 @@ use crate::docs::right_for;
 use crate::encryption::Uuid;
 use crate::json::{ Json , Object };
 use crate::lambdas::Found;
+use crate::links;
 use crate::people::Instance;
 use crate::pieces::{ PieceKind , full_name };
 use crate::store::WriteTx;
@@ -39,6 +40,8 @@ pub( super ) struct Asked<'a> {
 	pub account: Uuid ,
 	pub app: Uuid ,
 	pub maker: Maker ,
+	/// The API key that it all began with.
+	pub key: Option<Uuid> ,
 	pub page: Uuid ,
 	pub repo: String ,
 	pub lambda: Found ,
@@ -207,6 +210,7 @@ impl Schedules {
 			ran: None ,
 			skipped: None ,
 			right: None ,
+			key: asked.key ,
 		};
 		one.next = one.next_after( now );
 		if !one.is_trigger() && one.next.is_none() {
@@ -224,7 +228,10 @@ impl Schedules {
 		let collection = instance.collections.by_id( collection ).ok_or_else( gone )?;
 		let reach = reach_of( instance.id , one , &collection.name );
 		one.position = self.parts.docs.position_now( &reach , &collection )?;
-		( one.looked , one.entries ) = ( Timestamp::now() , Timestamp::now() );
+		one.looked = Timestamp::now();
+		// The clock can have been ahead when the newest entries came.
+		let newest = instance.database.view( |tx| links::newest_entry( tx , collection.id ) )?;
+		one.entries = one.looked.max( one.entries ).max( newest.unwrap_or( one.looked ) );
 		Ok( () )
 	}
 
@@ -252,11 +259,18 @@ impl Schedules {
 				one.right = right_for( tx , asked.instance , one.account , what , had )?;
 			}
 			if let Some( before ) = &before {
-				if matches!( one.maker , Maker::Lambda( _ ) ) && before.maker != one.maker {
+				let is_theirs = matches!( one.maker , Maker::Lambda( _ ) )
+					&& before.maker != one.maker
+					|| call
+						.reach()
+						.is_ok_and( |reach| !is_within( reach , asked.instance , before ) );
+				if is_theirs {
 					let message = "Something else made a schedule with this name.";
 					return Err( Failure::not_possible( message ).into() );
 				}
-				if before.is_as( &one ) && before.right == one.right {
+				// One that did not need a key goes on without.
+				let is_kept = before.key.is_none() || before.key == one.key;
+				if before.is_as( &one ) && before.right == one.right && is_kept {
 					return Ok( ( id , before.clone() ) );
 				}
 				one.made = before.made;
@@ -314,6 +328,7 @@ impl Schedules {
 			account: reach.account ,
 			app: reach.app ,
 			maker: if is_lambda { Maker::Lambda( reach.piece ) } else { Maker::Page } ,
+			key: reach.key ,
 			page: reach.run.as_ref().map_or( reach.piece , |run| run.page ) ,
 			repo: reach.repo.clone() ,
 			lambda ,
@@ -334,7 +349,7 @@ impl Schedules {
 	fn find( &self , reach: &Reach , input: &Input ) -> Result<( Arc<Instance> , Uuid , Schedule )> {
 		let ( instance , id ) = ( self.instance( reach )? , read_id( input )? );
 		let found = instance.database.view( |tx| record::find( tx , reach.account , id ) )?;
-		let found = found.filter( |one| is_for( reach , one ) ).ok_or_else( no_schedule )?;
+		let found = found.filter( |one| is_for( reach , &instance , one ) ).ok_or_else( no_schedule )?;
 		Ok( ( instance , id , found ) )
 	}
 
@@ -350,7 +365,7 @@ impl Schedules {
 		let after = input.optional_text( "after" )?;
 		let mut all = instance.database.view( |tx| record::all( tx , Some( reach.account ) ) )?;
 		all.retain( |( _ , one )| {
-			is_for( reach , one )
+			is_for( reach , &instance , one )
 				&& one.name.starts_with( prefix )
 				&& after.is_none_or( |after| one.name.as_str() > after )
 		});
@@ -401,6 +416,8 @@ impl Schedules {
 			return work( one );
 		}
 		instance.database.update( |tx: &WriteTx| {
+			let ending = call.reach().map( |reach| reach.ending.clone() ).unwrap_or_default();
+			let _going = ending.hold().ok_or_else( Failure::key_expired )?;
 			let before = record::find( tx , one.account , id )?.ok_or_else( no_schedule )?;
 			let after = work( &before )?;
 			if after.as_ref() != Some( &before ) {
@@ -490,8 +507,29 @@ fn origin_of( call: &Call , is_undone: bool ) -> Option<Origin> {
 	is_undone.then( || call.reach().ok().map( |reach| Origin::of( call , reach ) ) ).flatten()
 }
 
-fn is_for( reach: &Reach , one: &Schedule ) -> bool {
+/// Whether whoever came with a key could have made this one, as far as it was limited to some
+/// collections and lambdas. Without a key there is no such limit.
+fn is_within( reach: &Reach , instance: &Instance , one: &Schedule ) -> bool {
+	if reach.key.is_none() || reach.alone.is_some() {
+		return true;
+	}
+	let is_own = reach.run.is_some() && one.maker == Maker::Lambda( reach.piece );
+	let runs = is_own || reach.lambdas.contains( &one.lambda );
+	let reaches = |( name , does ): ( &String , &Does )| {
+		reach.collections.get( name ).is_some_and( |most| does.is_within( *most ) )
+	};
+	let follows = match one.when {
+		When::Changes( collection ) => instance.collections.by_id( collection ).is_none_or( |found| {
+			reach.collections.get( &found.name ).is_some_and( |most| *most >= Access::Read )
+		}) ,
+		_ => true ,
+	};
+	runs && ( !reach.is_tight || follows && one.collections.iter().all( reaches ) )
+}
+
+fn is_for( reach: &Reach , instance: &Instance , one: &Schedule ) -> bool {
 	one.app == reach.app
+		&& is_within( reach , instance , one )
 		&& match one.maker {
 			Maker::Person => false ,
 			_ if reach.run.is_none() => true ,

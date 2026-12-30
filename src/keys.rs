@@ -53,6 +53,12 @@ impl Credential {
 		format!( "{}.{}.{}" , self.scope , self.id , URL_SAFE_NO_PAD.encode( self.secret ) )
 	}
 
+	/// All of it but the secret.
+	#[ must_use ]
+	pub fn start( &self ) -> String {
+		format!( "{}.{}" , self.scope , self.id )
+	}
+
 	/// What the host keeps of it.
 	#[ must_use ]
 	pub fn hash( &self ) -> SecretHash {
@@ -113,6 +119,8 @@ pub struct Ending {
 	own: Arc<Mutex<bool>> ,
 	/// Of the page that called it. It is over with that one too.
 	above: Vec<Arc<Mutex<bool>>> ,
+	/// The end of the API key that it is for, if that has one.
+	until: Option<Timestamp> ,
 }
 
 /// It says nothing about what a key reaches.
@@ -129,19 +137,32 @@ impl Ending {
 	#[ must_use ]
 	pub fn below( &self ) -> Self {
 		let above = self.all().map( Arc::clone ).collect();
-		Self { own: Arc::default() , above }
+		Self { own: Arc::default() , above , until: self.until }
+	}
+
+	/// The same, which is also over at a time.
+	#[ must_use ]
+	pub fn until( self , until: Option<Timestamp> ) -> Self {
+		Self { until , ..self }
 	}
 
 	/// Keeps the call from ending as long as what this gives is held. There is nothing if it
 	/// has ended.
 	#[ must_use ]
 	pub fn hold( &self ) -> Option<Vec<MutexGuard<'_ , bool>>> {
+		if self.is_past() {
+			return None;
+		}
 		self.all().map( |one| Some( lock( one ) ).filter( |ended| !**ended ) ).collect()
 	}
 
 	#[ must_use ]
 	pub fn is_over( &self ) -> bool {
-		self.all().any( |one| *lock( one ) )
+		self.is_past() || self.all().any( |one| *lock( one ) )
+	}
+
+	fn is_past( &self ) -> bool {
+		self.until.is_some_and( |until| until <= Timestamp::now() )
 	}
 
 	/// Whether both are of the same call.
@@ -308,6 +329,18 @@ mod tests {
 		assert!( page.hold().is_some() && second.hold().is_some() );
 		page.end();
 		assert!( second.hold().is_none() );
+	}
+
+	#[ test ]
+	fn a_call_ends_at_the_time_of_its_key() {
+		let key = Ending::default();
+		let ends = |seconds| Some( Timestamp::now() + SignedDuration::from_secs( seconds ) );
+		let good = key.below().until( ends( 60 ) );
+		assert!( good.hold().is_some() && !good.below().is_over() );
+		let past = key.below().until( ends( -1 ) );
+		assert!( past.hold().is_none() && past.below().is_over() );
+		key.end();
+		assert!( good.is_over() );
 	}
 
 	#[ test ]

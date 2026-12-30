@@ -374,3 +374,202 @@ fn a_drop_box() {
 		( &json!( false ) , &json!( 2 ) )
 	);
 }
+
+#[ test ]
+fn new_keys_of_somebody_on_a_list() {
+	let ( crew , first ) = crew();
+	let renew = |account: Uuid| {
+		let now = jiff::Timestamp::now();
+		let database = &crew.host().instance.database;
+		database.update( |tx| crate::lists::mark_renewed( tx , account , now ) ).unwrap();
+	};
+	assert!( !crew.due( "page one" ).to_string().contains( &L.to_string() ) );
+	// They are not on it.
+	renew( THREE );
+	assert!( !crew.due( "page one" ).to_string().contains( &L.to_string() ) );
+	renew( OTHER );
+	assert!( crew.due( "page one" )[ "items" ][ 0 ][ "due" ].is_string() );
+	// Another version without a new secret changes nothing about that.
+	let second = first.next( json!( [ manager( ONE ) , member( OTHER , "read" ) ] ) , false );
+	crew.save( ONE , &second , &[] ).unwrap();
+	assert!( crew.due( "page one" )[ "items" ][ 0 ][ "due" ].is_string() );
+	let third = second.next( json!( [ manager( ONE ) , member( OTHER , "read" ) ] ) , true );
+	crew.save_all( ONE , &third , &[ ( ONE , 2 ) , ( OTHER , 2 ) ] );
+	assert_eq!( crew.due( "page one" )[ "items" ] , json!( [] ) );
+}
+
+/// What a box says of its entries has to stay true, also for one that does not know it yet.
+#[ test ]
+fn how_many_are_in_a_box() {
+	use crate::store::{ BOX_ENTRIES , BOX_TIMES , BOXES };
+	let ( crew , _ ) = crew();
+	crew.make_box( "page one" , WRAPPED_KEY_SIZE , &json!( { "most": 4 , "revision": 1 } ) ).unwrap();
+	let host = crew.host();
+	let database = &host.instance.database;
+	let said = || {
+		let input = json!( { "collection": "cards" , "doc": "a" } );
+		host.send( "boxes.list" , &input ).unwrap()[ "items" ][ 0 ][ "count" ].as_u64().unwrap()
+	};
+	let there = || {
+		database.view( |tx| tx.places( BOX_ENTRIES , &[] , None , usize::MAX ) ).unwrap().len() as u64
+	};
+	let forget = || {
+		database
+			.update( |tx| {
+				let mut one: Value = tx.get( BOXES , DROP.as_bytes() )?.unwrap();
+				one.as_object_mut().unwrap().remove( "there" ).unwrap();
+				tx.delete_all( BOX_TIMES , DROP.as_bytes() )?;
+				tx.put( BOXES , DROP.as_bytes() , &one )
+			})
+			.unwrap();
+	};
+	let add = |id: Uuid| {
+		let input =
+			json!( { "id": id.to_string() , "sealed": text_of( &[ 5; BOX_GROWS + 20 ] ) } );
+		host.send_as( &format!( "send {DROP}" ) , "entries.add" , &input )
+	};
+	let remove = |ids: &[ Uuid ]| {
+		let ids: Vec<_> = ids.iter().map( ToString::to_string ).collect();
+		host.send( "entries.delete" , &json!( { "box": DROP.to_string() , "ids": ids } ) ).unwrap();
+	};
+	let ids: Vec<_> = ( 0..4 ).map( |_| Uuid::random() ).collect();
+	add( ids[ 0 ] ).unwrap();
+	// The browser sends it again, as it did not hear the answer.
+	drop( add( ids[ 0 ] ) );
+	add( ids[ 1 ] ).unwrap();
+	assert_eq!( ( said() , there() ) , ( 2 , 2 ) );
+	forget();
+	assert_eq!( said() , 2 );
+	add( ids[ 2 ] ).unwrap();
+	assert_eq!( ( said() , there() ) , ( 3 , 3 ) );
+	forget();
+	remove( &ids[ ..1 ] );
+	assert_eq!( ( said() , there() ) , ( 2 , 2 ) );
+	add( ids[ 0 ] ).unwrap();
+	add( ids[ 3 ] ).unwrap();
+	assert_eq!( code( add( Uuid::random() ) ) , "not_allowed" );
+	// One that is named twice, and one that is not there.
+	remove( &[ ids[ 1 ] , ids[ 1 ] , Uuid::random() ] );
+	assert_eq!( ( said() , there() ) , ( 3 , 3 ) );
+	add( ids[ 1 ] ).unwrap();
+	assert_eq!( code( add( Uuid::random() ) ) , "not_allowed" );
+	// Each is found by its time, and nothing that is gone.
+	let named = |bucket , at: usize| {
+		let all = database.view( |tx| tx.places( bucket , &[] , None , usize::MAX ) ).unwrap();
+		all.into_iter()
+			.map( |place| place[ at.. ].to_vec() )
+			.collect::<std::collections::BTreeSet<_>>()
+	};
+	assert_eq!( named( BOX_TIMES , 24 ) , named( BOX_ENTRIES , 16 ) );
+	// Also in a box from before that, without another entry.
+	forget();
+	assert!( named( BOX_TIMES , 24 ).is_empty() );
+	let cards = host.instance.collections.all().into_iter().find( |one| one.name == "cards" );
+	let cards = cards.unwrap().id;
+	let looked = crate::links::Looked::at( database , cards ).unwrap();
+	assert_eq!( named( BOX_TIMES , 24 ) , named( BOX_ENTRIES , 16 ) );
+	let kept: Value = database.view( |tx| tx.get( BOXES , DROP.as_bytes() ) ).unwrap().unwrap();
+	assert_eq!( kept[ "there" ][ "count" ] , json!( 4 ) );
+	// What comes after a look belongs to the next one, so that nothing in another box is missed.
+	let since = |looked| {
+		let place = ( cards , ONE );
+		let all = database.view( |tx| {
+			crate::links::entries_since( tx , &host.instance , place , looked , Timestamp::UNIX_EPOCH )
+		});
+		all.unwrap().len()
+	};
+	remove( &ids[ ..1 ] );
+	add( ids[ 0 ] ).unwrap();
+	assert_eq!( since( &looked ) , 3 );
+	assert_eq!( since( &crate::links::Looked::at( database , cards ).unwrap() ) , 4 );
+}
+
+#[ test ]
+fn a_box_goes_with_its_doc() {
+	use crate::store::{ BOX_ENTRIES , BOXES };
+	let host = Host::new();
+	let make = |doc: &str| {
+		host.card( doc , &json!( {} ) );
+		let id = Uuid::random();
+		let input = json!( {
+			"collection": "cards" , "doc": doc , "id": id.to_string() , "public": public() ,
+			"key": text_of( &[ 1; KEY_SIZE ] ) ,
+		});
+		host.send( "boxes.make" , &input ).unwrap();
+		let entry = json!( { "id": Uuid::random().to_string() , "sealed": text_of( &[ 5; BOX_GROWS + 20 ] ) } );
+		host.send_as( &format!( "send {id}" ) , "entries.add" , &entry ).unwrap();
+	};
+	let there = || {
+		let count = |bucket| {
+			host.instance
+				.database
+				.view( |tx| tx.places( bucket , &[] , None , usize::MAX ) )
+				.unwrap()
+				.len()
+		};
+		( count( BOXES ) , count( BOX_ENTRIES ) )
+	};
+	for doc in [ "a" , "b" , "c" , "d" ] {
+		make( doc );
+	}
+	make( "e" );
+	assert_eq!( there() , ( 5 , 5 ) );
+	for doc in [ "a" , "b" , "c" ] {
+		host.send( "docs.delete" , &json!( { "collection": "cards" , "id": doc } ) ).unwrap();
+	}
+	host.send( "docs.purge" , &json!( { "collection": "cards" , "id": "a" } ) ).unwrap();
+	assert_eq!( there() , ( 4 , 4 ) );
+	// Two in one transaction.
+	host.send( "docs.purge" , &json!( { "collection": "cards" , "all": true } ) ).unwrap();
+	assert_eq!( there() , ( 2 , 2 ) );
+}
+
+/// Makes a box for a doc of `cards` that is not end-to-end.
+pub fn open_box( host: &Host , doc: &str ) -> Uuid {
+	let id = Uuid::random();
+	let input = json!( {
+		"collection": "cards" , "doc": doc , "id": id.to_string() , "public": public() ,
+		"key": text_of( &[ 1; KEY_SIZE ] ) ,
+	});
+	host.send( "boxes.make" , &input ).unwrap();
+	id
+}
+
+pub fn put_into( host: &Host , drop: Uuid ) {
+	let input = json!( { "id": Uuid::random().to_string() , "sealed": text_of( &[ 5; BOX_GROWS + 20 ] ) } );
+	host.send_as( &format!( "send {drop}" ) , "entries.add" , &input ).unwrap();
+}
+
+/// Each use of a box reads all that there are, so nobody can have more and more of them.
+#[ test ]
+fn an_account_has_only_so_many_boxes() {
+	use crate::store::BOXES;
+	let host = Host::new();
+	host.card( "a" , &json!( {} ) );
+	let ( first , database ) = ( open_box( &host , "a" ) , &host.instance.database );
+	let again = json!( {
+		"collection": "cards" , "doc": "a" , "id": first.to_string() , "public": public() ,
+		"key": text_of( &[ 1; KEY_SIZE ] ) ,
+	});
+	let failure = host.send( "boxes.make" , &again ).unwrap_err();
+	assert_eq!( failure.message , "There is such a box already." );
+	let fill = |by: Uuid , count: usize| {
+		let add = |tx: &crate::store::WriteTx| {
+			let mut one: Value = tx.get( BOXES , first.as_bytes() )?.unwrap();
+			one[ "by" ] = by.to_string().into();
+			for _ in 0..count {
+				one[ "doc" ] = Uuid::random().to_string().into();
+				tx.put( BOXES , Uuid::random().as_bytes() , &one )?;
+			}
+			Ok( () )
+		};
+		database.update( add ).unwrap();
+	};
+	fill( OTHER , 1000 );
+	fill( ONE , 998 );
+	open_box( &host , "a" );
+	let mut next = again;
+	next[ "id" ] = Uuid::random().to_string().into();
+	let failure = host.send( "boxes.make" , &next ).unwrap_err();
+	assert_eq!( failure.message , "One account can have 1000 boxes." );
+}

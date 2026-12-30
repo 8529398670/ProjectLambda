@@ -25,6 +25,19 @@ undo:
   and_more: "{name} and {count} more"
   clash_undo: "{names} was changed since then, so that part cannot be undone. Undo the rest?"
   clash_redo: "{names} was changed since then, so that part cannot be done again. Do the rest again?"
+  # Asked before something is taken back that was not done last in this tab.
+  other_undo: "What the host would undo next was not done last in this tab: {names}. Undo it?"
+  other_redo: "What the host would do again next was not undone last in this tab: {names}. Do it again?"
+  other_deletes: "That deletes {names}."
+  other_shares: "It also ends this: {what}."
+  other_doubtful: Whoever signed this may not change it any more, such as an API key that was stopped or a device that was removed. Look at it before you say yes.
+  ends: "“{name}” is then deleted by itself on {time}."
+  last_shared: "What you shared last here is still shared with {names}."
+  last_unsure: "The browser could not check who still has what you shared last here. Look at who has it."
+  unsure_shared: "The host says that it took this back, but the browser could not check it. Look at who has it."
+  given: "Giving something away cannot be undone. Press undo again for what you did before that."
+  left: "{names} was changed since then, so it stays as it is."
+  still_shared: "The host did not take it back, so this is still shared with {names}. Look at who has it, and take it back there."
   something: Something
   rest_undo: Undo the rest
   rest_redo: Do the rest
@@ -68,6 +81,7 @@ history:
   question_one: "One thing in {app} changes back to how it was."
   question_clash: "{names} was changed elsewhere since then, and that part stays as it is."
   question_outside: What was done outside of the host since then stays.
+  question_doubtful: "Whoever changed {names} may not do that any more, such as an API key that was stopped or a device that was removed. Look there before you go back."
   question_undo: You can undo this.
   question_others: Others changed something here since then too. Should that go back as well?
   everyones: Everyone's changes
@@ -85,7 +99,21 @@ history:
   settings_question: "Everything that you changed in the settings after {time} is undone."
   passed: "{count} of the changes could not go back."
 
+called:
+  heading: Is it who you mean?
+  before: "{name} (known here as {before})"
+  another: "{name} (somebody else is known here by that name)"
+  twin: "{name} (something else here has that name too)"
+  ask: "The host says a name that does not fit what this browser knew: {names}. Say yes only if you know that they have this name now, or this could go to somebody else."
+  ask_twin: "There is more than one with this name: {names}. Say yes only if it is the one that was made here just now, or this could go to somebody else."
+  it_is: It is them
+
 sharing:
+  seen_heading: Should others see new docs?
+  seen_read: "The host says that {group} can read what you add to {collection}. This browser knew that differently. Say yes only if you know that this was changed."
+  seen_add: "The host says that {group} can read what you add to {collection}, and add to it. This browser knew that differently. Say yes only if you know that this was changed."
+  seen_change: "The host says that {group} can read and change what you add to {collection}. This browser knew that differently. Say yes only if you know that this was changed."
+  seen_yes: They should see it
   shut_heading: The host can open this until now
   shut: Somebody whom you add has their docs closed to the host. If you go on, the host cannot open these docs any more, and lambdas get them only from a page that names them.
   heading: Who has this
@@ -142,7 +170,28 @@ sharing:
   ask_group_yes: Allow
   join_heading: Let them in?
   join: "An invite says that {names} should be in the group {group}. They can then open what is shared with it."
+  join_change: "{names} can change it too."
   join_yes: Let them in
+  hand_on_heading: Let somebody else manage it?
+  hand_on: "The host says that {gone} is not here any more. {name} would then manage {what}, and could change it and share it with others."
+  hand_on_group: "the group {group}"
+  hand_on_doc: something that was shared
+  hand_on_yes: Let them manage it
+  unproven_heading: Is this still right?
+  unproven: "{name} removed a device or changed their keys, and has not confirmed since then who has this."
+  unproven_own: "You removed a device or changed your keys, and nothing shows yet that you decided before that who has this."
+  unproven_with: "The host says that it is shared with {names}."
+  unproven_alone: The host says that nobody else has it.
+  unproven_ask: Whoever has the device could have changed that. If you are not sure, say no, and let somebody who manages it open the app first.
+  unproven_yes: It is right
+  unproven_first: Nobody has confirmed yet who has this since a device was removed.
+  not_fresh_heading: Save it without new keys?
+  not_fresh: "This has to get new keys, because a device was removed or somebody does not have it any more, and that did not work. Until it does, they could still read what you save here."
+  not_fresh_yes: Save anyway
+  older_heading: Did you expect this change?
+  older: "{name} removed a device or changed their keys. After that, an API key, a schedule or a webhook of theirs changed something here with what they had allowed before. They have not confirmed that yet."
+  older_back: "Something in a group is from before you removed a device or changed your keys, and this browser sees it for the first time. Say yes only if you were in that group back then."
+  older_own: "You removed a device or changed your keys. After that, an API key, a schedule or a webhook of yours changed something here with what you had allowed before. Say yes only if you know it."
   unchecked_heading: Is it them?
   unchecked: "Nobody has checked yet that {names} joined with their own keys. Share anyway?"
   go_on: Share anyway
@@ -348,7 +397,7 @@ backups:
 
 restored:
   heading: The host was restored
-  text: "The host was put back from a backup on {at}, and is as it was on {moment}. What was saved after that is not there any more. If nobody restored it, choose No and ask the owner."
+  text: "The host was put back from a backup on {at}, and is as it was on {moment}. What was saved after that is not there any more, and what was stopped or removed after that can be back, such as keys and devices. If nobody restored it, choose No and ask the owner."
   yes: Go on
   no: "No"
   refused: The host was put back from a backup, and you did not want to go on with that. Load the page again to be asked again.
@@ -357,6 +406,12 @@ moved:
   heading: The host has a new key
   text: "This is right if you ran host new-secret-key, which printed the same fingerprint, or if this host is new and has just got its owner from an export. The fingerprint is {fingerprint}. If nobody did that, choose No."
   yes: It is right
+  no: "No"
+
+older:
+  heading: This is another list of your devices
+  text: "This browser knew a list that is missing here. This is right only if the host was restored from a backup, or if somebody ran host start-over there. Devices that you removed can be on it again, so look through your devices after this. If nobody did that, choose No."
+  yes: Go on
   no: "No"
 
 not_set_up:
@@ -449,6 +504,14 @@ join:
   bad_link: This invite does not work any more. It works once and for 7 days, so ask for a new one.
 
 setup:
+  again_heading: This host says it was never set up
+  again_text: "But this browser knows it from before. This is right only if all its data was deleted. If you go on, it gets new keys, and docs from before do not open with them. If nobody did that, choose No."
+  again_yes: Set it up again
+  elsewhere: This host was set up in another tab or browser meanwhile. The recovery key shown here opens nothing, so do not keep it.
+  over_heading: This host says you want to start over
+  over_text: "That is right only if you ran host start-over on its machine, because you lost every way in. If you go on, you get a new recovery key, and docs that only the old keys open go to the trash. If you did not run that, choose No."
+  over_yes: Start over
+  again_no: "No"
   heading: Set up your host
   body: Two names, and then a key to keep safe.
   name_label: Your name
@@ -577,6 +640,7 @@ person:
   make_link: Make a sign-in link
   restore: Bring their docs back
   link_help: "Send this only to them. It works once, until {time}. It is not shown again."
+  restore_unchecked: "This browser cannot check whose docs these are, because you have no account in the same instance. The link opens everything of the person whom the host calls {name}. Go on?"
   restore_help: "Send this only to them, because it opens their docs. It works once, until {time}. It is not shown again."
   remove_help: "They are out of {instance} at once. You then choose who gets their docs. If they know a group link that still works, cancel that too."
   remove_here: Remove from this instance
@@ -596,6 +660,7 @@ limits:
   cpu: Processors
 
 invites:
+  again_groups: "Whoever comes with the new link gets into: {names}"
   heading: Invites
   make: Invite somebody
   none: No invites now.
@@ -685,7 +750,7 @@ bell:
   lowest_none: Nothing
   not_looking: Nothing from an app while I am looking at it
   tells_names: Apps may name what is in my docs
-  tells_names_help: The host reads every notification that it sends. Without this, an app says only that something happened, if only your devices can read the doc.
+  tells_names_help: The host reads every notification that it sends. Without this, an app says only that something happened, if only your devices can read the doc. This counts for this browser, and each other one asks for itself.
   test: Send me a test
   tested: It is on its way.
 
@@ -747,11 +812,15 @@ home:
   not_found: Nothing was found.
   closed: This device cannot open your docs yet.
   closed_link: Open them
+  older_invite_heading: Is this invite yours?
+  older_invite: "{name} joined with an invite from before you removed a device or changed your keys. If you did not make it for them, say no."
+  older_invite_yes: It is mine
   wrong_keys: "The keys of {names} are not the ones that they made with your invite. Someone may have changed this host, so do not share anything with them, and ask them."
 
 ask:
   mode_heading: Can the host read this?
   mode: "{app} wants to save in “{name}”. The host can read what is saved there."
+  doubtful: "Whoever signed this state of “{name}” may not change it any more, such as an API key that was stopped or a device that was removed. So it can be different from what it was. Look at it first. Bring it back?"
   allow: Allow
   not_now: Not now
   from_app: "{app}"
@@ -772,6 +841,7 @@ pass:
   body_renewed: The keys to your docs have changed, or this app now uses more of them. A change you made just now may not be saved. Press the button to get the new keys, and then look at your last change again.
   button: Continue
   account: My account
+  held: This app needs new keys, and saves nothing until it has them. Copy what you wrote before you go on.
   only_links: Only a sign-in link for this app works here. Everything else works at the main address.
 
 shared_computer:
@@ -836,6 +906,8 @@ api_keys:
   opens_releases: Only the list of releases, and nothing else
   can_no: Not at all
   can_read: Read
+  opens_these: "This is what it can open: {names}."
+  opens_none: This app has no docs that it could open.
   can_write: Read and change
   lambdas: Lambdas that it can call
   until_day: Until a day
@@ -849,6 +921,20 @@ api_keys:
   extend: Give it more time
   stop: Stop it
   stopped: The key is stopped. Whatever ran with it has ended.
+  not_signed: The host says that it is stopped, but this browser could not take it off your signed list yet, so your devices would still believe it. The next page that you open tries it again.
+  unnamed: "Your signed list has keys that the host does not show here: {names}. They can still open your docs. If you do not know them, take them off, and look at the machine of the host."
+  unproven: "Your docs have newer keys, because a device was removed or ended, and this browser cannot tell whether that device wrote this list of what can open them: {names}. Until you say, nothing on it gets the newer keys."
+  missing: "The host does not give this browser the signed list of the keys that can open your docs, or gives an older one than before. So there can be keys that are not shown here. Look at the machine of the host."
+  unproven_first: The list of keys for your account has to be looked at first. That is on the screen for keys.
+  are_mine: They are mine
+  take_off: Take them off
+  renamed_heading: Did this get another name?
+  renamed: "{name} is what this browser knows as {before}. If nobody gave it another name, say no, because then {before} would be opened."
+  renamed_yes: It got another name
+  other_heading: Another collection than before
+  other_collection: "The host says that {names} is another collection now than this browser knew. That is right if it was deleted for good and made again. Otherwise something else would be opened than what you picked."
+  other_yes: It was made again
+  other_refused: Nothing was allowed, because the host names another collection than before.
   once: This key is shown only now. Copy it to where it is used, and keep it as safe as a password.
   key: Key
   address: Address of the host
@@ -991,6 +1077,14 @@ robots:
 
 devices:
   heading: Devices and keys
+  unsure_heading: Did you do this?
+  unsure: "Your docs have new keys now. Some things were done in another browser of yours, so they could be from a device that you removed."
+  unsure_known: "It said that these people are who they say: {names}."
+  unsure_links: "Links that it made: {count}."
+  unsure_ask: "If you do not know them, say no. Then the links end, and somebody has to check these people again."
+  unsure_left: "Links that could not be ended: {count}. Whoever has one can still read what it shows. You will be asked again."
+  unsure_yes: I did
+  unsure_no: End them
   body: Everything that gets you in. What you remove is out at once, and your docs get new keys.
   this: This device
   used: Last used {time}
@@ -1167,6 +1261,7 @@ told:
   place_ends: "The time of {name} in {instance} ends on {day}."
   reset: "{name} switched your codes for signing in off. You can set them up again in My account."
   schedule_closed: "{name} is paused, because you cannot open its app or its lambda is gone."
+  schedule_key: "{name} is paused, because the API key that made it was stopped, has ended, or cannot run it any more."
   schedule_failed: "{name} did not work."
   schedule_failing: "{name} failed three times in a row. It goes on trying."
   schedule_flood: "{name} is paused, because more changed than it can follow."
@@ -1295,11 +1390,17 @@ apps:
   removed: The app is in the trash.
 
 moving:
+  everyone_heading: Share with everyone?
+  everyone: Some of these docs were shared with everyone. Should everyone in {instance} have them here too?
+  everyone_yes: Share with everyone
+  everyone_no: Only me
   heading: Export and import
   body: An export has an app with its settings, code, docs and files. It can come back here, or go to another host.
   export: Export
   import: Import
   app: App
+  unsigned_heading: Some docs are not signed
+  unsigned: "Some docs in this file for {name} are not signed, because the host that they come from could read them. So that host or this one could have written what is in them. Here they become end-to-end docs that you sign."
   export_of: "Export: {name}"
   import_of: "Import: {name}"
   download: Download
@@ -1527,11 +1628,13 @@ schedules:
   ran: Last run {time}
   skipped: Left out {time}, because the run before went on
   no_app: An app that is gone
+  no_lambda: "{name} (not there any more)"
   no_lambdas: None of your apps has a lambda that can run by itself.
   paused_by_hand: Paused
   paused_failed: Paused, because it failed ten times in a row
   paused_flood: Paused, because more changed than it can follow
   paused_closed: Paused, because the app is closed to you or the lambda is gone
+  paused_key: Paused, because the API key that made it was stopped, has ended, or cannot run it any more
   name: Name
   app: App
   lambda: What runs
@@ -1568,6 +1671,8 @@ schedules:
   can_change: Read and change
   not_allowed: It cannot add anything until you allow it on this device, because its lambda or its collections are new.
   allow: Allow
+  allow_heading: Let it add docs?
+  allow_body: "{lambda} will be able to add docs to {collections} in your name, also when none of your devices is here."
   bad_right: The host asked for more than was picked here, so nothing was allowed.
   more: More
   input: Input
@@ -1664,6 +1769,8 @@ waiting:
   away_since: "The host cannot be reached. This is from {time}. What you change is kept here until it is back."
   count: "The host cannot be reached. Changes that wait: {count}"
   asks: "Changes that need an answer: {count}"
+  late: "Changes that are not saved yet: {count}"
+  late_why: "Changes that are not saved yet: {count}. {reason}"
   help: These changes are not saved yet, or need an answer.
   help_away: These changes are kept in this browser. They are sent by themselves once the host can be reached.
   home_screen: Safari can delete what is kept here after a week without use. Add this page to the Home Screen, and it stays.
@@ -1698,9 +1805,13 @@ waiting:
   leave_heading: Sign out and lose changes?
   leave: "Changes that the host does not have yet: {count}. They are deleted here if you sign out."
   leave_yes: Sign out
-  unsaved_heading: Leave and lose what you wrote?
-  unsaved: Something in this app could not be saved yet, and is gone if you leave.
-  unsaved_yes: Leave
+  moved_heading: Changes were not saved
+  moved: "This app has an address of its own now. Changes that you made here before, and that cannot be sent there: {count}. You can copy what you wrote."
+  moved_go: Open the app
+  moved_show: Show them
+  unsaved_heading: Go on and lose what you wrote?
+  unsaved: Something in this app could not be saved yet, and is gone if you go on.
+  unsaved_yes: Go on
   unsaved_no: Stay
 
 updating:
@@ -1709,13 +1820,17 @@ updating:
   line: The host is being updated. It goes on by itself in a moment.
 
 errors:
+  app_moved: The app has an address of its own now. Copy what you wrote, and put it in there.
+  not_left_out: The browser could not take it out just now, so it is still there. Try again.
   cannot_send: Something went wrong in this browser.
   key_changed: The owner of this host has a new key. Look at the line below the bar first.
+  person_key_changed: "Something about the keys of somebody who has this is not right. Ask them whether they changed them, and look at the machine of the host."
   place_ended: Your time here is over. Ask an admin of this instance if you still need it.
   role_too_low: Your role is not enough for that.
   settings_changed: These settings were changed somewhere else. Open them again to see how they are now. What you typed is still in the form.
   changed: Your devices were changed somewhere else at the same moment. Try again.
   offline: The host cannot be reached. Check your connection and try again.
+  other_account: The host gave another account than the one this is for, so nothing was done with it. Somebody else may have signed in here, or that account cannot use this any more.
   not_kept: The host cannot be reached, and this page is not kept in this browser. It opens once there is a connection.
   other_host: This is not the host that this browser knows, so nothing private was sent to it. Ask the owner for a new sign-in link.
   host_moved: The host has another key than this passkey or recovery key knows. If you gave it a new secret.key, sign in with a link from host owner-link first, and then use this.

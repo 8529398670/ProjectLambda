@@ -208,14 +208,24 @@ const Imports = {
 			// It is not the one that this browser keeps.
 			from.loading = Promise.resolve();
 			await from.open();
+			const isPlain = await Docs.isPlain( page , here );
+			let isAsked = isPlain;
 			for ( let after; ; ) {
 				const { items , lists = [] , ...given } = await Transport.send( "imports.waiting" , { id: one.id , collection , after } );
 				if ( items.length === 0 ) break;
+				// Nobody signed those, so the host could have written them.
+				if ( !isAsked && items.some( ( { doc } ) => !doc.sealed ) ) {
+					if ( !await Ask.show( Text.get( "moving.unsigned_heading" ) , Text.get( "moving.unsigned" , { name } ) , Text.get( "moving.take" ) , Text.get( "ask.not_now" ) ) ) return;
+					isAsked = true;
+				}
 				from.lists = await this.listsOf( page , lists );
+				const signed = this.signedOf( lists , from.lists , one.instance );
 				const proofs = from.proofsOf( given );
 				await Files.each( items , async ( item ) => {
 					const doc = await this.read( page , one.id , from , item , proofs );
-					const list = item.doc.list && await Placing.listFor( page , one.id , lists , personOf , item.doc.list.id );
+					// The host could leave out that there is another one.
+					if ( !isPlain ) doc.is_clash ||= await this.isOther( page , here , doc );
+					const list = item.doc.list && await Placing.listFor( page , one.id , item.doc.sealed ? signed : lists , personOf , item.doc.list.id );
 					await Arriving.save( page , here.name , { ...doc , list } , choiceOf( name ) , one.id , act );
 					tell();
 				});
@@ -223,6 +233,14 @@ const Imports = {
 				after = items.at( -1 ).doc.uuid;
 			}
 		}
+	},
+
+	// isOther says whether there is another doc here with the same ID and something else in it.
+	async isOther( page , collection , { id , data } ) {
+		await Docs.fetch( page , collection , [ id ] );
+		const copy = Docs.copy( page , collection );
+		const doc = copy.find( id );
+		return doc !== null && ( copy.isBroken( doc ) || Fields.plain( copy.dataOf( doc ) ) !== Fields.plain( data ) );
 	},
 
 	// listsOf gives the lists of a file as they were there, apart from those that are here.
@@ -233,6 +251,16 @@ const Imports = {
 		const ask = ( verb , input ) => verb === "lists.read" ? { items: input.lists.filter( ( { id } ) => given.has( id ) ).map( ( { id , after } ) => ( { ...given.get( id ) , versions: given.get( id ).versions.slice( after ) } ) ) } : Docs.ask( page , verb , input );
 		await there.load( ask , [ ...given.keys() ].map( ( id ) => ( { id , number: 0 } ) ) );
 		return there;
+	},
+
+	// signedOf says who is on lists as somebody signed it, and not as the host tells it. Nobody signs what
+	// a group is called.
+	signedOf( outlines , { lists } , instance ) {
+		const everyone = ListText.isId( instance ) ? Crypt.listFor( "list.everyone" , [ instance ] ) : null;
+		return outlines.flatMap( ( { id , name , sealed } ) => {
+			const list = sealed && lists.get( id )?.versions.at( -1 )?.list;
+			return list ? [ { id , name , kind: list.kind , members: list.members , is_everyone: id === everyone } ] : [];
+		});
 	},
 
 	// read checks and opens a doc of an import, and finds its files.

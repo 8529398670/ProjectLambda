@@ -18,13 +18,17 @@ use super::client::send;
 use super::{ Host , Setup };
 use crate::actions::give_away;
 use crate::apps::Goal;
+use crate::backup::keys::Saved;
 use crate::collections::Collection;
 use crate::docs::{ Counts , Docs , Taking , take_actions };
 use crate::encryption::{ FileSealer , HostKeys , Key , SealedKind , Uuid };
 use crate::export::{ Export , ForApp , Stage , Wanted , unpack };
 use crate::people::Instance;
 use crate::restore::open::Opened;
-use crate::store::{ ACTIONS , COPIES , DOC_IDS , DOC_META , FILES , IMPORTS , PEOPLE , private_folder };
+use crate::store::{
+	ACTIONS , COPIES , DOC_IDS , DOC_META , FILES , IMPORTS , LIST_HEADS , LIST_NUMBERS , LISTS , PEOPLE ,
+	private_folder ,
+};
 
 const PHRASE: &str = "correct horse battery staple";
 const PLENTY: u64 = 1_000_000_000;
@@ -32,7 +36,11 @@ const REPO: &str = concat!( env!( "CARGO_MANIFEST_DIR" ) , "/tests/browser/repo"
 
 /// A host with an app that has some of everything.
 pub( super ) fn with_app() -> Host {
-	let ( host , _ ) = started();
+	with_app_and_keys().0
+}
+
+pub( super ) fn with_app_and_keys() -> ( Host , Saved ) {
+	let ( host , saved ) = started();
 	host.apps.add( include_str!( "../../../tests/browser/app.yaml" ) ).unwrap().unwrap();
 	let instance = host.people.instance( host.instance ).unwrap();
 	let cards = instance.collections.find( "cards" ).unwrap();
@@ -69,7 +77,7 @@ pub( super ) fn with_app() -> Host {
 			Ok( () )
 		})
 		.unwrap();
-	host
+	( host , saved )
 }
 
 pub( super ) fn an_app() -> Wanted {
@@ -203,7 +211,7 @@ fn docs_go_there_as_they_are() {
 	let cards = new.add( &stage );
 	assert_eq!( new.taking( &stage , Some( cards.id ) ).count().unwrap() , all_new );
 	assert_eq!( new.take( docs , &stage , &cards ) , 3 );
-	take_actions( &stage.instance , &new.instance ).unwrap();
+	take_actions( &stage.instance , &new.instance , &BTreeSet::new() ).unwrap();
 	new.check( 3 );
 	for bucket in [ DOC_META , DOC_IDS , COPIES , FILES , ACTIONS ] {
 		let there =
@@ -315,7 +323,7 @@ fn after( host: &Host , id: Uuid , state: &str ) -> Value {
 }
 
 /// Brings a file to a host, and opens it.
-fn bring( host: &Host , file: &[ u8 ] ) -> Uuid {
+pub( super ) fn bring( host: &Host , file: &[ u8 ] ) -> Uuid {
 	let id = host.moving.add_all( &mut &file[ .. ] ).unwrap();
 	host.moving.open_import( id , PHRASE ).unwrap();
 	assert_eq!( after( host , id , "opening" )[ "state" ] , "ready" );
@@ -327,7 +335,7 @@ fn cards( shown: &Value ) -> &Value {
 	shown[ "collections" ].as_array().unwrap().iter().find( |one| one[ "name" ] == "cards" ).unwrap()
 }
 
-fn take( host: &Host , id: Uuid , for_app: ForApp ) -> Value {
+pub( super ) fn take( host: &Host , id: Uuid , for_app: ForApp ) -> Value {
 	host.moving.take( id , for_app ).unwrap();
 	after( host , id , "taking" )
 }
@@ -382,6 +390,12 @@ fn a_file_arrives_in_parts() {
 	let host = host.restart( Path::new( REPO ) );
 	assert_eq!( shown( &host , id )[ "arrived" ] , half );
 	assert_eq!( host.moving.add_part( id , half as u64 , &file[ half.. ] ).unwrap() , file.len() as u64 );
+	// While something else is done with it, nothing says that it is being opened.
+	let busy = host.moving.claim( id );
+	assert!( host.moving.open_import( id , PHRASE ).is_err() );
+	assert!( host.moving.remove_import( id ).is_err() );
+	assert_eq!( shown( &host , id )[ "state" ] , "arriving" );
+	drop( busy );
 	host.moving.open_import( id , "wrong wrong wrong" ).unwrap();
 	let wrong = after( &host , id , "opening" );
 	assert_eq!( wrong[ "state" ] , "arriving" );
@@ -461,6 +475,98 @@ fn shared_docs_bring_their_lists() {
 	assert_eq!( ( &cards( &seen )[ "new" ] , &cards( &seen )[ "clashes" ] ) , ( &json!( 0 ) , &json!( 1 ) ) );
 }
 
+/// Whoever makes a file can write anything into its lists that nobody has to sign.
+#[ test ]
+fn lists_of_nobody_are_refused() {
+	let group = Uuid( [ 0x77; 16 ] );
+	let change = |host: &Host , how: &str| {
+		let home = host.people.instance( host.instance ).unwrap();
+		home.database
+			.update( |tx| {
+				let ( place , mut version ) = tx.all::<Value>( LISTS )?.remove( 0 );
+				let mut list: Value = serde_json::from_str( version[ "text" ].as_str().unwrap() )?;
+				let on = match how {
+					"itself" => list[ "id" ].clone() ,
+					"none" => return Ok( () ) ,
+					_ => json!( group.to_string() ) ,
+				};
+				let mut other = list.clone();
+				list[ "members" ].as_array_mut().unwrap().push( json!( { "group": on , "can": "read" } ) );
+				version[ "text" ] = json!( list.to_string() );
+				if how != "everybody" {
+					tx.put( LISTS , &place , &version )?;
+				}
+				if how == "a group" {
+					( other[ "id" ] , other[ "kind" ] ) = ( on , json!( "group" ) );
+					other[ "members" ].as_array_mut().unwrap().truncate( 1 );
+					version[ "text" ] = json!( other.to_string() );
+					let first = [ &group.0[ .. ] , &1_u64.to_be_bytes() ].concat();
+					tx.put( LISTS , &first , &version )?;
+					let head = json!( { "number": 1 , "name": "Managers" , "is_admins": true , "is_hosts": true } );
+					tx.put( LIST_HEADS , &group.0 , &head )?;
+				}
+				if how == "everybody" {
+					let id: Uuid = serde_json::from_value( list[ "id" ].clone() )?;
+					tx.put( LIST_NUMBERS , b"everyone" , &id )?;
+				}
+				Ok( () )
+			})
+			.unwrap();
+	};
+	for ( how , problem ) in [
+		( "none" , "" ) ,
+		( "itself" , "is no group" ) ,
+		( "a group" , "the host did not make it" ) ,
+		( "everybody" , "another group is the one of everybody" ) ,
+	] {
+		let host = with_app();
+		put_list( &host , ( 1 , None ) , &[ Uuid( [ 1; 16 ] ) ] , true );
+		put_under( &host );
+		change( &host , how );
+		let folder = TempDir::new().unwrap();
+		let opened =
+			unpack( &sealed( &host , &an_app() )[ .. ] , PHRASE , &folder.path().join( "stage" ) , PLENTY );
+		match opened {
+			Ok( _ ) => assert_eq!( problem , "" , "{how}" ) ,
+			Err( error ) => {
+				let said = format!( "{error:#}" );
+				assert!( !problem.is_empty() && said.contains( problem ) , "{how}: {said}" );
+			}
+		}
+	}
+
+	// What an admin said of a group is not signed either, so it does not come along.
+	let there = with_app();
+	put_list( &there , ( 1 , None ) , &[ Uuid( [ 1; 16 ] ) ] , true );
+	let there = there.people.instance( there.instance ).unwrap();
+	let ( id , head ) = there.database.view( |tx| Ok( tx.all::<Value>( LIST_HEADS )?.remove( 0 ) ) ).unwrap();
+	let mut said = head;
+	( said[ "is_admins" ] , said[ "named_by" ] ) = ( json!( true ) , json!( group.to_string() ) );
+	let own = Uuid::from_slice( &id ).unwrap();
+	there.database
+		.update( |tx| {
+			tx.put( LIST_NUMBERS , b"everyone" , &own )?;
+			tx.replace( LIST_HEADS , &id , &said )
+		})
+		.unwrap();
+	let here = with_app();
+	let here = here.people.instance( here.instance ).unwrap();
+	let now = Timestamp::now();
+	there.database
+		.view( |from| {
+			here.database.update( |tx| crate::lists::take_in( from , tx , here.id , own , now ) )
+		})
+		.unwrap();
+	let ( head , everyone ) = here
+		.database
+		.view( |tx| {
+			Ok( ( tx.get::<Value>( LIST_HEADS , &id )? , tx.get::<Uuid>( LIST_NUMBERS , b"everyone" )? ) )
+		})
+		.unwrap();
+	let head = head.unwrap();
+	assert_eq!( ( head.get( "is_admins" ) , head.get( "named_by" ) , everyone ) , ( None , None , None ) );
+}
+
 #[ test ]
 fn commands_bring_all_of_it() {
 	let old = with_app();
@@ -502,7 +608,16 @@ fn a_taking_goes_on_after_a_stop() {
 	let host = host.restart( Path::new( REPO ) );
 	let taken = after( &host , id , "taking" );
 	assert_eq!( ( &taken[ "problem" ] , &taken[ "added" ] ) , ( &Value::Null , &json!( 3 ) ) );
-	// The last step has not been written down, and everything is done once more.
+	let history = |host: &Host| {
+		let here = host.people.instance( old.instance ).unwrap();
+		here.database.view( |tx| Ok( tx.all::<Value>( ACTIONS )?.len() ) ).unwrap()
+	};
+	assert!( history( &host ) > 0 );
+	// The last step has not been written down, and everything is done once more. The history had not come yet.
+	let forget = |tx: &crate::store::WriteTx| {
+		crate::actions::BUCKETS.iter().try_for_each( |bucket| tx.delete_all( *bucket , &[] ) )
+	};
+	host.people.instance( old.instance ).unwrap().database.update( forget ).unwrap();
 	host.people
 		.database()
 		.update( |tx| {
@@ -515,6 +630,42 @@ fn a_taking_goes_on_after_a_stop() {
 	let taken = after( &host , id , "taking" );
 	assert_eq!( ( &taken[ "problem" ] , &taken[ "added" ] ) , ( &Value::Null , &json!( 3 ) ) );
 	assert_eq!( docs_there( &host , "cards" ) , 2 );
+	assert!( history( &host ) > 0 );
+}
+
+/// Whoever made the file can write any time into it, also the last one that there is.
+#[ test ]
+fn impossible_times_stop_nothing() {
+	let last = json!( Timestamp::MAX.to_string() );
+	let gone = json!( { "at": last , "by": null , "for_good": false } );
+	for ( name , value ) in [ ( "changed_at" , &last ) , ( "joined_at" , &last ) , ( "gone" , &gone ) ] {
+		let host = with_app();
+		let home = host.people.instance( host.instance ).unwrap();
+		let cards = home.collections.find( "cards" ).unwrap();
+		let text = format!( "{}delete_after: 30d\n" , home.collections.text( cards.id ).unwrap() );
+		let cards = home.collections.change( &cards , &text , &home.database ).unwrap().unwrap();
+		home.database
+			.update( |tx| {
+				let of = |meta: &Value| meta[ "id" ] == "c";
+				let ( place , mut meta ) =
+					tx.all::<Value>( DOC_META )?.into_iter().find( |( _ , meta )| of( meta ) ).unwrap();
+				meta[ name ] = value.clone();
+				tx.put( DOC_META , &place , &meta )
+			})
+			.unwrap();
+		let file = sealed( &host , &an_app() );
+		let docs = &host.engine.host().docs;
+		docs.purge_collection( &home , cards.id , Timestamp::now() , None ).unwrap();
+		let id = bring( &host , &file );
+		assert_eq!( take( &host , id , ForApp::Skip )[ "problem" ] , Value::Null );
+		let all = json!( { "collection": "cards" } );
+		let there = ask( &host , "docs.list" , &all )[ "items" ].as_array().unwrap().len();
+		let away = ask( &host , "docs.trash" , &all )[ "items" ].as_array().unwrap().len();
+		assert_eq!( ( there , away ) , if name == "gone" { ( 1 , 2 ) } else { ( 2 , 1 ) } , "{name}" );
+		docs.sweep( &home , Timestamp::now() ).unwrap();
+		docs.thin( &home , Timestamp::now() ).unwrap();
+		ask( &host , "docs.purge" , &json!( { "collection": "cards" , "all": true } ) );
+	}
 }
 
 #[ test ]
@@ -727,4 +878,84 @@ fn a_changed_file_leaves_nothing() {
 	}
 	assert!( !folder.path().join( "evil" ).exists() );
 	assert_eq!( fs::read_dir( folder.path() ).unwrap().count() , 0 );
+}
+
+/// The host was killed after the app had been saved and before the import said so.
+#[ test ]
+fn a_stop_right_after_the_app_was_replaced() {
+	let old = with_app();
+	let file = sealed( &old , &an_app() );
+	let text = |host: &Host| host.apps.contents( "test" , None ).unwrap().unwrap().text;
+	let ( before , app ) = ( text( &old ) , old.apps.contents( "test" , None ).unwrap().unwrap().id );
+	let changed = before.replacen( "name: " , "name: New " , 1 );
+	old.apps.save( &changed , Goal::Change { id: app , was: &before } ).unwrap().unwrap();
+	let id = bring( &old , &file );
+	assert_eq!( take( &old , id , ForApp::Replace )[ "problem" ] , Value::Null );
+	// The record as it was saved right before the app.
+	old.people
+		.database()
+		.update( |tx| {
+			let mut one: Value = tx.get( IMPORTS , id.as_bytes() )?.unwrap();
+			one[ "state" ] = json!( "Taking" );
+			one[ "added" ][ "app" ] = Value::Null;
+			assert_eq!( one[ "added" ][ "before" ] , changed.as_str() );
+			assert_eq!( one[ "added" ][ "has_begun" ] , true );
+			tx.put( IMPORTS , id.as_bytes() , &one )
+		})
+		.unwrap();
+	let host = old.restart( Path::new( REPO ) );
+	let taken = after( &host , id , "taking" );
+	assert_eq!( taken[ "problem" ] , Value::Null );
+	host.moving.undo_import( id ).unwrap();
+	assert_eq!( text( &host ) , changed , "the settings from before the import are lost" );
+}
+
+/// Whoever changed the settings after an import does not lose that by undoing the import.
+#[ test ]
+fn an_undone_import_leaves_later_settings() {
+	let old = with_app();
+	let file = sealed( &old , &an_app() );
+	let get = |host: &Host| host.apps.contents( "test" , None ).unwrap().unwrap();
+	let first = get( &old );
+	let changed = first.text.replacen( "name: " , "name: New " , 1 );
+	old.apps.save( &changed , Goal::Change { id: first.id , was: &first.text } ).unwrap().unwrap();
+	let id = bring( &old , &file );
+	assert_eq!( take( &old , id , ForApp::Replace )[ "problem" ] , Value::Null );
+	let imported = get( &old ).text;
+	let later = imported.replacen( "name: " , "name: Later " , 1 );
+	old.apps.save( &later , Goal::Change { id: first.id , was: &imported } ).unwrap().unwrap();
+	old.moving.undo_import( id ).unwrap();
+	assert_eq!( get( &old ).text , later , "the settings that were saved after the import are gone" );
+}
+
+/// The host was killed after the import had said which app it replaces and before the app was saved.
+#[ test ]
+fn a_stop_right_before_the_app_is_replaced() {
+	let old = with_app();
+	let file = sealed( &old , &an_app() );
+	let get = |host: &Host| host.apps.contents( "test" , None ).unwrap().unwrap();
+	let first = get( &old );
+	let changed = first.text.replacen( "name: " , "name: New " , 1 );
+	old.apps.save( &changed , Goal::Change { id: first.id , was: &first.text } ).unwrap().unwrap();
+	let id = bring( &old , &file );
+	assert_eq!( take( &old , id , ForApp::Replace )[ "problem" ] , Value::Null );
+	let imported = get( &old ).text;
+	assert_ne!( imported , changed );
+	// The app as it was right before that, and the record as it was saved then.
+	old.apps.save( &changed , Goal::Change { id: first.id , was: &imported } ).unwrap().unwrap();
+	old.people
+		.database()
+		.update( |tx| {
+			let mut one: Value = tx.get( IMPORTS , id.as_bytes() )?.unwrap();
+			one[ "state" ] = json!( "Taking" );
+			assert_eq!( one[ "added" ][ "before" ] , changed.as_str() );
+			assert_eq!( one[ "added" ][ "after" ] , imported.as_str() );
+			assert!( one[ "added" ][ "app" ].is_string() );
+			tx.put( IMPORTS , id.as_bytes() , &one )
+		})
+		.unwrap();
+	let host = old.restart( Path::new( REPO ) );
+	let taken = after( &host , id , "taking" );
+	assert_eq!( taken[ "problem" ] , Value::Null );
+	assert_eq!( get( &host ).text , imported );
 }

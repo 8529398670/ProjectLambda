@@ -483,6 +483,22 @@ fn a_chain_has_its_limits() {
 	assert!( setup.all.lock().loads.is_empty() );
 }
 
+/// A lambda can end just when a call that it made arrives. Everything goes on then.
+#[ test ]
+fn a_call_from_one_that_has_ended() {
+	let settings = Settings { memory: 4 * 256 * MB , nested_memory: 256 * MB , ..usual() };
+	let setup = setup( settings , limits( 10 , 10 ) );
+	setup.add( 1 , Ready::Never , 256 * MB , false );
+	let above = setup.all.take( &setup.ask( 1 , 1 ) ).unwrap();
+	let ask = Ask { above: Some( above.step() ) , ..setup.ask( 1 , 1 ) };
+	drop( above );
+	let ( all , ( tell , told ) ) = ( Arc::clone( &setup.all ) , sync_channel( 1 ) );
+	thread::spawn( move || tell.send( all.take( &ask ).map( drop ) ) );
+	assert_eq!( told.recv_timeout( LONG ) , Ok( Ok( () ) ) );
+	setup.call( &setup.ask( 1 , 2 ) , "" ).unwrap();
+	assert!( setup.all.lock().loads.is_empty() );
+}
+
 /// A build gets memory only when no call waits, and a call that waits for it is noticed.
 #[ test ]
 fn a_build_gives_way_to_calls() {

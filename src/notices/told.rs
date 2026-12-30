@@ -15,6 +15,7 @@ use crate::api_keys;
 use crate::docs::{ Docs , Shared };
 use crate::encryption::Uuid;
 use crate::log;
+use crate::log::caught;
 use crate::manage::Manage;
 use crate::people::People;
 use crate::store::NOTICES_TOLD;
@@ -86,7 +87,7 @@ impl Told {
 					continue;
 				}
 				wait = EVERY;
-				if let Err( error ) = self.look( Timestamp::now() ) {
+				if let Err( error ) = caught( || self.look( Timestamp::now() ) ) {
 					log!( "[error] looking for what to tell people: {error:#}" );
 				}
 			}

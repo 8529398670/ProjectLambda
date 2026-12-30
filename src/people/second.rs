@@ -156,7 +156,8 @@ pub( super ) fn count_passkey( tx: &WriteTx , person: Uuid , passkey: Uuid ) -> 
 /// Takes the codes of a person away, and has the passkeys that they have not count until used.
 fn reset( tx: &WriteTx , person: Uuid ) -> Result<()> {
 	let not_counted = passkeys_of( tx , person )?;
-	Second { not_counted , ..Second::default() }.write( tx , person )
+	let second = Second { not_counted , ..Second::default() };
+	tx.replace( SECONDS , person.as_bytes() , &second )
 }
 
 impl People {

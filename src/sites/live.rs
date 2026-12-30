@@ -7,11 +7,13 @@ use std::fs::{ self , File , OpenOptions };
 use std::io::{ self , Write as _ };
 use std::os::unix::fs::{ DirBuilderExt as _ , OpenOptionsExt as _ };
 use std::path::{ Path , PathBuf };
+use std::thread;
 use std::time::{ Duration , Instant };
 
-use anyhow::{ Context as _ , Result };
+use anyhow::{ Context as _ , Result , anyhow };
 use flate2::Compression;
 use flate2::write::GzEncoder;
+use rustix::fs::fsync;
 
 use super::record::{ Entry , Kept , Manifest , Public };
 use super::{ kept , names };
@@ -21,6 +23,9 @@ use crate::log;
 
 /// How long a file stays that no list names. A visitor can still be loading it.
 const REST: Duration = Duration::from_secs( 10 * 60 );
+
+/// How many files are written at the same time.
+const AT_ONCE: usize = 4;
 
 /// Below this a file does not get much smaller.
 const WORTH_IT: u64 = 1024;
@@ -41,6 +46,14 @@ pub struct Live {
 	unused: HashMap<String , Instant> ,
 }
 
+/// A file that is not there yet as itself, or in gzip.
+struct Missing<'a> {
+	hash: &'a str ,
+	kept: Kept ,
+	is_new: bool ,
+	is_zipped: bool ,
+}
+
 impl Live {
 	/// Makes the folder, which the server mounts.
 	pub fn open( data_dir: &Path ) -> Result<Self> {
@@ -59,8 +72,14 @@ impl Live {
 		folder_of( &self.data_dir )
 	}
 
-	fn write( &self , name: &str , fill: impl FnOnce( &mut File ) -> Result<()> ) -> Result<()> {
-		let draft = self.folder().join( ".new" );
+	/// Only one can write with the same `draft` at a time.
+	fn write(
+		&self ,
+		draft: usize ,
+		name: &str ,
+		fill: impl FnOnce( &mut File ) -> Result<()> ,
+	) -> Result<()> {
+		let draft = self.folder().join( format!( ".new{draft}" ) );
 		let mut file = OpenOptions::new()
 			.write( true )
 			.create( true )
@@ -68,37 +87,62 @@ impl Live {
 			.mode( 0o644 )
 			.open( &draft )?;
 		fill( &mut file )?;
-		file.sync_all()?;
+		// On a Mac this is much faster than `sync_all`, which is done once for their folder.
+		fsync( &file )?;
 		Ok( fs::rename( draft , self.folder().join( name ) )? )
 	}
 
-	/// Writes a file, if it is not there yet, and gives its size in gzip if it has that.
-	fn put(
-		&self ,
-		hash: &str ,
-		is_zipped: bool ,
-		find: &dyn Fn( &str ) -> Result<Option<Kept>> ,
-	) -> Result<Option<u64>> {
-		let size_of = |name: &str| match fs::metadata( self.folder().join( name ) ) {
+	fn size_of( &self , name: &str ) -> io::Result<Option<u64>> {
+		match fs::metadata( self.folder().join( name ) ) {
 			Err( error ) if error.kind() == io::ErrorKind::NotFound => Ok( None ) ,
-			found => Ok::<_ , io::Error>( Some( found?.len() ) ) ,
-		};
-		let ( name , zipped ) = ( format!( "files/{hash}" ) , format!( "files/{hash}.gz" ) );
-		let is_there = size_of( &name )?.is_some();
-		let is_done = !is_zipped || size_of( &zipped )?.is_some();
-		if !is_there || !is_done {
-			let kept = find( hash )?.context( "a file of a site is gone" )?;
-			if !is_there {
-				self.write( &name , |file| kept::read( &self.data_dir , &kept , file ) )?;
-			}
-			if !is_done {
-				let mut zip = GzEncoder::new( Vec::new() , Compression::best() );
-				kept::read( &self.data_dir , &kept , &mut zip )?;
-				let small = zip.finish()?;
-				self.write( &zipped , |file| Ok( file.write_all( &small )? ) )?;
+			found => Ok( Some( found?.len() ) ) ,
+		}
+	}
+
+	/// Writes the files that are not there yet. The disk takes its time to make each of them last, so
+	/// several are written at once.
+	fn put_all(
+		&self ,
+		wanted: &BTreeMap<&str , bool> ,
+		find: &dyn Fn( &str ) -> Result<Option<Kept>> ,
+	) -> Result<()> {
+		let mut missing = Vec::new();
+		for ( &hash , &is_zipped ) in wanted {
+			let is_new = self.size_of( &format!( "files/{hash}" ) )?.is_none();
+			let is_zipped = is_zipped && self.size_of( &format!( "files/{hash}.gz" ) )?.is_none();
+			if is_new || is_zipped {
+				let kept = find( hash )?.context( "a file of a site is gone" )?;
+				missing.push( Missing { hash , kept , is_new , is_zipped } );
 			}
 		}
-		if is_zipped { Ok( size_of( &zipped )? ) } else { Ok( None ) }
+		let each = missing.len().div_ceil( AT_ONCE ).max( 1 );
+		thread::scope( |scope| {
+			let parts = missing.chunks( each ).enumerate();
+			let work: Vec<_> = parts
+				.map( |( draft , part )| {
+					scope.spawn( move || part.iter().try_for_each( |one| self.put( draft , one ) ) )
+				})
+				.collect();
+			work.into_iter().try_for_each( |one| {
+				one.join().unwrap_or_else( |_| Err( anyhow!( "a file of a site was not written" ) ) )
+			})
+		})
+	}
+
+	fn put( &self , draft: usize , one: &Missing<'_> ) -> Result<()> {
+		let Missing { hash , kept , is_new , is_zipped } = one;
+		if *is_new {
+			let fill = |file: &mut File| kept::read( &self.data_dir , kept , file );
+			self.write( draft , &format!( "files/{hash}" ) , fill )?;
+		}
+		if *is_zipped {
+			let mut zip = GzEncoder::new( Vec::new() , Compression::best() );
+			kept::read( &self.data_dir , kept , &mut zip )?;
+			let small = zip.finish()?;
+			let fill = |file: &mut File| Ok( file.write_all( &small )? );
+			self.write( draft , &format!( "files/{hash}.gz" ) , fill )?;
+		}
+		Ok( () )
 	}
 
 	/// Puts a version of a site there for everybody. `find` gets a file that is kept.
@@ -109,14 +153,28 @@ impl Live {
 		probe: Option<&str> ,
 		find: &dyn Fn( &str ) -> Result<Option<Kept>> ,
 	) -> Result<()> {
+		let is_zipped = |path: &str , entry: &Entry| {
+			entry.marks.is_empty()
+				&& names::kind_of( path ).is_some_and( names::is_text )
+				&& ( WORTH_IT..=MOST_ZIPPED ).contains( &entry.size )
+		};
+		let mut wanted = BTreeMap::new();
+		for ( path , entry ) in &manifest.files {
+			*wanted.entry( &*entry.hash ).or_default() |= is_zipped( path , entry );
+		}
+		for ( hash , _ ) in manifest.parts.values() {
+			wanted.entry( hash ).or_default();
+		}
+		self.put_all( &wanted , find )?;
 		let mut needs = BTreeSet::new();
 		let mut files = BTreeMap::new();
 		for ( path , entry ) in &manifest.files {
 			let kind = names::kind_of( path );
-			let is_zipped = entry.marks.is_empty()
-				&& kind.is_some_and( names::is_text )
-				&& ( WORTH_IT..=MOST_ZIPPED ).contains( &entry.size );
-			let zipped = self.put( &entry.hash , is_zipped , find )?;
+			let zipped = if is_zipped( path , entry ) {
+				self.size_of( &format!( "files/{}.gz" , entry.hash ) )?
+			} else {
+				None
+			};
 			needs.insert( entry.hash.clone() );
 			let marks = entry.marks.iter().map( |( from , to , name )| {
 				Json::List( vec![ ( *from ).into() , ( *to ).into() , name.as_str().into() ] )
@@ -143,7 +201,6 @@ impl Live {
 		}
 		let mut parts = BTreeMap::new();
 		for ( name , ( hash , size ) ) in &manifest.parts {
-			self.put( hash , false , find )?;
 			needs.insert( hash.clone() );
 			let part = [ ( "file" , hash.as_str().into() ) , ( "size" , ( *size ).into() ) ];
 			parts.insert( name.clone() , Json::object( part ) );
@@ -163,7 +220,7 @@ impl Live {
 		if self.lists.get( &name ).is_none_or( |( before , _ )| *before != text ) {
 			// The files have to be in their folder before the list is, also after a power cut.
 			File::open( self.folder().join( "files" ) )?.sync_all()?;
-			self.write( &name , |file| Ok( file.write_all( text.as_bytes() )? ) )?;
+			self.write( 0 , &name , |file| Ok( file.write_all( text.as_bytes() )? ) )?;
 		}
 		self.lists.insert( name , ( text , needs ) );
 		Ok( () )

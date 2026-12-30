@@ -6,7 +6,7 @@ use std::fs;
 use std::io;
 use std::net::IpAddr;
 use std::path::Path;
-use std::process::{ Command , Stdio };
+use std::process::Stdio;
 use std::sync::{ Arc , Condvar , Mutex , MutexGuard , PoisonError };
 use std::thread;
 use std::time::{ Duration , Instant };
@@ -14,6 +14,7 @@ use std::time::{ Duration , Instant };
 use anyhow::{ Context as _ , Result , ensure };
 
 use crate::config::Network;
+use crate::curl;
 use crate::log;
 
 /// The file in the data folder with the networks of the machine. `docker/run.sh` writes it.
@@ -110,7 +111,11 @@ impl Home {
 
 	fn found( &self , addresses: &[ IpAddr ] ) {
 		let mut state = self.lock();
-		state.address = addresses.iter().filter_map( |one| network_of( *one ) ).collect();
+		let is_answered =
+			|four: bool| addresses.iter().any( |one| one.to_canonical().is_ipv4() == four );
+		// One kind can give no answer for a while, and it is still at home.
+		state.address.retain( |one| !addresses.is_empty() && !is_answered( one.is_ipv4() ) );
+		state.address.extend( addresses.iter().filter_map( |one| network_of( *one ) ) );
 		state.is_known = !state.address.is_empty();
 	}
 
@@ -188,8 +193,8 @@ fn ask( asks: &str ) -> Result<Vec<IpAddr>> {
 }
 
 fn ask_with( asks: &str , kind: &str ) -> Result<IpAddr> {
-	let answer = Command::new( "curl" )
-		.args( [ "--disable" , "--silent" , "--fail" , "--max-time" , PATIENCE , kind ] )
+	let answer = curl::command( PATIENCE )
+		.args( [ "--fail" , kind ] )
 		.args( [ "--noproxy" , "*" , "--max-redirs" , "0" , "--max-filesize" , "10000" ] )
 		.args( [ "--proto" , "=https,http" , "--" , asks ] )
 		.stdin( Stdio::null() )
@@ -229,6 +234,19 @@ mod tests {
 		] {
 			assert_eq!( home.has( address.parse().unwrap() ) , is_home , "{address}" );
 		}
+	}
+
+	#[ test ]
+	fn one_kind_without_an_answer() {
+		let home = Home::default();
+		let all = [ "93.184.216.34" , "2606:4700:1:2:3::4" , "93.184.216.99" ];
+		let all = all.map( |one| one.parse::<IpAddr>().unwrap() );
+		let is_home = || all.map( |one| home.has( one ) );
+		home.found( &all[ ..2 ] );
+		home.found( &all[ ..1 ] );
+		assert_eq!( is_home() , [ true , true , false ] );
+		home.found( &all[ 1.. ] );
+		assert_eq!( is_home() , [ false , true , true ] );
 	}
 
 	#[ test ]

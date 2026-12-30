@@ -10,7 +10,8 @@ mod live;
 mod own;
 mod record;
 
-use std::collections::{ HashMap , VecDeque };
+use std::collections::{ HashMap , HashSet , VecDeque };
+use std::sync::atomic::{ AtomicBool , Ordering };
 use std::sync::mpsc::{ Receiver , RecvTimeoutError , SyncSender , sync_channel };
 use std::sync::{ Arc , Condvar , Mutex , MutexGuard , OnceLock , PoisonError , Weak };
 use std::thread;
@@ -22,13 +23,13 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use jiff::{ SignedDuration , Timestamp };
 use tokio::sync::watch;
 
-use self::alone::Next;
 pub( crate ) use self::alone::Start;
+use self::alone::{ Next , Prepared };
 use self::live::Why;
 pub use self::live::{ Follower , InJob , Live , Part };
 use self::record::{
 	About , Callback , Data , Output , Place , drop_data , find_record , forget , read_outcome , save ,
-	write_outcome ,
+	save_live , write_outcome ,
 };
 pub( crate ) use self::record::{ From , Record , State , end_all , size_of };
 use crate::actions;
@@ -39,6 +40,7 @@ use crate::encryption::{ Uuid , seal_job_result };
 use crate::json::{ Json , Object , to_float };
 use crate::lambdas::{ Found , JobRun , Keyed , Lambdas , check_input };
 use crate::log;
+use crate::log::caught;
 use crate::logs::Logs;
 use crate::people::{ Instance , People };
 use crate::room::{ Held , Share };
@@ -63,6 +65,19 @@ const MOST_RUNNING: usize = 64;
 /// How many wait at most, whoever they belong to.
 const MOST_WAITING: usize = 1000;
 
+/// How many more than that can wait if they are the owner's.
+const FOR_OWNER: usize = 250;
+
+/// Whether one more can wait, by how many do already and how many of them have the same account.
+/// Whoever has more than a quarter leaves the last quarter to the others.
+fn has_place( all: usize , own: usize , is_owner: bool , most: usize ) -> bool {
+	if is_owner {
+		return all < MOST_WAITING + FOR_OWNER;
+	}
+	let is_fair = own < MOST_WAITING / 4 || all < MOST_WAITING / 4 * 3;
+	own < most && all < MOST_WAITING && is_fair
+}
+
 /// How long what happened in a job is kept after its end, and for how many jobs.
 const RECENT: Duration = Duration::from_secs( 5 * 60 );
 const MOST_RECENT: usize = 32;
@@ -72,6 +87,15 @@ const KNOWN: SignedDuration = SignedDuration::from_hours( 30 * 24 );
 
 /// How long the result is kept of a lambda that is not there any more.
 const USUAL_KEEP: Duration = Duration::from_secs( 7 * 24 * 60 * 60 );
+
+/// How often the end of a job is tried again that could not be saved. All of them are kept, and
+/// what came out of them up to this many bytes.
+const AFTER_FULL: Duration = Duration::from_secs( 10 );
+const MOST_UNSAVED: u64 = 64_000_000;
+
+/// How long a job rests that the host could not begin, and how often. That is about two minutes.
+const AFTER_MISS: Duration = Duration::from_secs( 10 );
+const MOST_MISSES: u32 = 12;
 
 /// How often old jobs are looked for.
 const LOOK_FOR_OLD: Duration = Duration::from_secs( 60 * 60 );
@@ -122,8 +146,26 @@ pub struct Jobs {
 	ended: Condvar ,
 	stopping: watch::Sender<bool> ,
 	when_closed: OnceLock<WhenClosed> ,
+	/// The ends from before that was known.
+	closed_early: Mutex<Vec<( Arc<Instance> , Record , Uuid )>> ,
+	/// Those that ended while the disk was full.
+	unsaved: Mutex<Vec<Ended>> ,
+	#[ cfg( test ) ]
+	pub( crate ) is_disk_full: std::sync::atomic::AtomicBool ,
+	/// How many of the next jobs find the disk full only when they begin.
+	#[ cfg( test ) ]
+	pub( crate ) misses: std::sync::atomic::AtomicUsize ,
 	/// Its thread ends when this goes.
 	_going: SyncSender<()> ,
+}
+
+/// What there is to save of a job that has ended.
+struct Ended {
+	instance: Arc<Instance> ,
+	id: Uuid ,
+	record: Record ,
+	output: Option<Output> ,
+	next: Option<Next> ,
 }
 
 /// Hears of each job with nobody there that has ended.
@@ -142,6 +184,8 @@ struct Queue {
 	lives: HashMap<Uuid , Arc<Live>> ,
 	/// The oldest first.
 	recent: VecDeque<( Instant , Uuid )> ,
+	/// The instances where nothing can be saved. Their jobs wait until that is over.
+	full: HashSet<Uuid> ,
 }
 
 /// A job that waits or runs.
@@ -160,6 +204,14 @@ struct Job {
 	most_running: usize ,
 	/// What its sandbox needs, in bytes.
 	memory: u64 ,
+	missed: Mutex<Missed> ,
+}
+
+/// How often the host could not begin a job, and until when that rests.
+#[ derive( Clone , Copy , Default ) ]
+struct Missed {
+	count: u32 ,
+	until: Option<Instant> ,
 }
 
 /// How a run of a job ended.
@@ -192,6 +244,12 @@ impl Jobs {
 			ended: Condvar::new() ,
 			stopping: watch::Sender::new( false ) ,
 			when_closed: OnceLock::new() ,
+			closed_early: Mutex::default() ,
+			unsaved: Mutex::default() ,
+			#[ cfg( test ) ]
+			is_disk_full: std::sync::atomic::AtomicBool::default() ,
+			#[ cfg( test ) ]
+			misses: std::sync::atomic::AtomicUsize::default() ,
 			_going: going ,
 		});
 		for instance in jobs.people.instances() {
@@ -314,6 +372,8 @@ impl Jobs {
 		for job in waiting.iter().filter( |job| job.lock().is_keyed ) {
 			self.close( job , End::Is( Err( Failure::keys_lost() ) ) , None );
 		}
+		// There can be room again since the last try.
+		self.save_ends();
 	}
 
 	// The verbs.
@@ -439,6 +499,7 @@ impl Jobs {
 			is_owner ,
 			most_running: limits.running ,
 			memory: self.lambdas.memory_of( &found.lambda ) ,
+			missed: Mutex::default() ,
 		};
 		if !self.add( Arc::new( job ) ) {
 			// The host began to stop in between.
@@ -482,9 +543,8 @@ impl Jobs {
 	fn check_queue( &self , account: Uuid , is_owner: bool , most: usize ) -> Result<() , Failure> {
 		let queue = self.lock();
 		let own = queue.waiting.iter().filter( |job| job.account == account ).count();
-		let has_room = queue.waiting.len() < MOST_WAITING
-			&& ( is_owner || own < most )
-			&& queue.ends.is_none();
+		let has_room =
+			has_place( queue.waiting.len() , own , is_owner , most ) && queue.ends.is_none();
 		if has_room { Ok( () ) } else { Err( Failure::too_busy( AFTER_BUSY ) ) }
 	}
 
@@ -572,16 +632,21 @@ impl Jobs {
 			let queue = self.lock();
 			queue.waiting.iter().chain( &queue.running ).cloned().collect()
 		};
+		let mut failed = Ok( () );
 		for job in all {
-			let ( app , key ) = {
+			let ( app , key , by ) = {
 				let record = job.lock();
-				( record.app , record.key )
+				( record.app , record.key , record.alone.and_then( |alone| alone.by ) )
 			};
-			if is_meant( job.instance.id , job.account , app , key ) {
-				self.cancel_job( &job.instance , job.live.id )?;
+			// The run of a schedule also belongs to the key that made the schedule.
+			let is_one = |key| is_meant( job.instance.id , job.account , app , key );
+			if is_one( key ) || by.is_some() && is_one( by ) {
+				// What is wrong with one keeps no other going.
+				let done = self.cancel_job( &job.instance , job.live.id );
+				failed = failed.and( done.map( drop ) );
 			}
 		}
-		Ok( () )
+		failed
 	}
 
 	fn list( self: &Arc<Self> , call: &mut Call , input: &Input ) -> Result<Json> {
@@ -812,8 +877,8 @@ impl Jobs {
 			let ( jobs , own ) = ( Arc::clone( self ) , Arc::clone( &job ) );
 			let work = move || {
 				// Also after a panic, so that the others go on.
-				let _running = Running { jobs: &jobs , job: &own };
-				jobs.run( &own );
+				let mut running = Running { jobs: &jobs , job: &own , waits: false };
+				running.waits = jobs.run( &own );
 			};
 			if let Err( error ) = thread::Builder::new().name( "job".to_owned() ).spawn( work ) {
 				log!( "[error] a job has no thread: {error}" );
@@ -833,7 +898,8 @@ impl Jobs {
 		}
 		let is_free = |job: &Arc<Job>| {
 			let own = queue.running.iter().filter( |other| other.account == job.account ).count();
-			job.is_owner || own < job.most_running.saturating_sub( 1 ).max( 1 )
+			!queue.full.contains( &job.instance.id )
+				&& !job.rests() && ( job.is_owner || own < job.most_running.saturating_sub( 1 ).max( 1 ) )
 		};
 		let at = queue.waiting.iter().position( is_free )?;
 		// A large one is not passed by, or it could wait forever.
@@ -842,12 +908,32 @@ impl Jobs {
 		( used == 0 || used + queue.waiting[ at ].memory <= most ).then_some( at )
 	}
 
-	fn run( self: &Arc<Self> , job: &Job ) {
+	/// Runs a job, and says whether it waits in the line again.
+	fn run( self: &Arc<Self> , job: &Arc<Job> ) -> bool {
+		if job.instance.removed().is_some() {
+			// It was entered while that went.
+			self.close( job , End::Cancelled , None );
+			return false;
+		}
 		let found = self.lambdas.find_live( &job.lock().lambda );
+		let begun = Begun::default();
 		let result = match &found {
-			Ok( found ) => self.run_lambda( job , found ) ,
+			Ok( found ) => self.run_lambda( job , found , &begun ) ,
 			Err( failure ) => Err( failure.clone() ) ,
 		};
+		// What only the host could not do is not how a job ends. Whoever left it here was told that it
+		// runs.
+		let is_of_host = result.as_ref().is_err_and( |failure| {
+			[ Failure::host_failed().code , Failure::no_sandbox().code ].contains( &failure.code )
+		});
+		if is_of_host && !begun.is_there.load( Ordering::Relaxed ) {
+			let is_full =
+				begun.is_unsaved.load( Ordering::Relaxed ) || self.save_waiting( job ).is_err();
+			let fits = job.memory <= self.lambdas.usual_memory();
+			if ( is_full || fits && job.can_miss() ) && self.put_back( job , is_full ) {
+				return true;
+			}
+		}
 		let end = match ( job.live.why() , result ) {
 			( ( Some( Why::Cancel ) , is_told ) , result ) if is_told || result.is_err() => {
 				End::Cancelled
@@ -859,12 +945,61 @@ impl Jobs {
 			( _ , result ) => End::Is( result ) ,
 		};
 		self.close( job , end , found.ok().map( |found| found.lambda.keep_results ) );
+		false
 	}
 
-	fn run_lambda( &self , job: &Job , found: &Found ) -> Result<Json , Failure> {
+	/// Saves once more that a job waits, unless it has ended.
+	fn save_waiting( &self , job: &Job ) -> Result<()> {
+		#[ cfg( test ) ]
+		anyhow::ensure!( !self.is_disk_full.load( Ordering::Relaxed ) , "no room" );
+		let record = Record { state: State::Waiting , ..job.lock().clone() };
+		job.instance.database.update( |tx| save_live( tx , job.live.id , &record ) )
+	}
+
+	/// Puts a job that could not begin back in the line. If nothing can be saved, its instance waits
+	/// for room, and else the job alone rests. It gives false if the job has to stop.
+	fn put_back( &self , job: &Arc<Job> , is_full: bool ) -> bool {
+		let mut queue = self.lock();
+		if job.live.why().0.is_some() {
+			return false;
+		}
+		if is_full {
+			log!( "[job] {} waits until something can be saved" , job.live.id );
+			queue.full.insert( job.instance.id );
+		} else {
+			log!( "[job] {} could not begin, and rests" , job.live.id );
+			job.miss();
+		}
+		let mut record = job.lock();
+		( record.state , record.is_first ) = ( State::Waiting , true );
+		drop( record );
+		queue.running.retain( |other| other.live != job.live );
+		let at = queue.waiting.partition_point( |other| other.lock().is_first );
+		queue.waiting.insert( at , Arc::clone( job ) );
+		true
+	}
+
+	/// Lets the jobs go on that wait for room, where something can be saved again, and those that
+	/// have rested.
+	pub( crate ) fn look_for_room( self: &Arc<Self> ) {
+		let full: Vec<_> = self.lock().full.iter().copied().collect();
+		for id in full {
+			let job = self.lock().waiting.iter().find( |job| job.instance.id == id ).cloned();
+			if job.is_none_or( |job| self.save_waiting( &job ).is_ok() ) {
+				self.lock().full.remove( &id );
+			}
+		}
+		self.run_next();
+	}
+
+	fn run_lambda( &self , job: &Job , found: &Found , begun: &Begun ) -> Result<Json , Failure> {
 		let ( live , instance ) = ( &job.live , &job.instance );
 		let record = job.lock().clone();
 		let hide = |error| as_failure( live.id , error );
+		// It can have ended while this one waited.
+		if !self.key_counts( instance , &record ).map_err( hide )? {
+			return Err( Failure::key_ended() );
+		}
 		let sent = match &job.input {
 			Some( ( input , _ ) ) => input.clone() ,
 			None => {
@@ -888,11 +1023,27 @@ impl Jobs {
 		let longest = found.lambda.max_run.min( self.settings.longest );
 		let begin = || {
 			let ( tries , ends ) = live.begin( longest );
+			let mut next = job.lock().clone();
+			( next.state , next.tries ) = ( State::Running , tries );
+			next.started_at.get_or_insert_with( Timestamp::now );
+			// Nothing is locked meanwhile, because another write can take long.
+			let saved = instance.database.update( |tx| {
+				#[ cfg( test ) ]
+				anyhow::ensure!(
+					!self.is_disk_full.load( Ordering::Relaxed ) && !self.misses() ,
+					"no room"
+				);
+				save_live( tx , live.id , &next )
+			});
+			if let Err( error ) = saved {
+				live.wait_again();
+				begun.is_unsaved.store( true , Ordering::Relaxed );
+				return Err( error );
+			}
 			let mut record = job.lock();
-			( record.state , record.tries ) = ( State::Running , tries );
-			record.started_at.get_or_insert_with( Timestamp::now );
-			let record = record.clone();
-			instance.database.update( |tx| save( tx , live.id , &record ) )?;
+			( record.state , record.tries , record.started_at ) =
+				( next.state , next.tries , next.started_at );
+			begun.is_there.store( true , Ordering::Relaxed );
 			Ok( ends )
 		};
 		self.lambdas.run_job( &JobRun {
@@ -906,7 +1057,20 @@ impl Jobs {
 			about: &record.within ,
 			keyed: job.keyed.as_ref() ,
 			begin: &begin ,
+			has_begun: &begun.is_there ,
 		})
+	}
+
+	#[ cfg( test ) ]
+	fn misses( &self ) -> bool {
+		let less = |left: usize| left.checked_sub( 1 );
+		self.misses.try_update( Ordering::Relaxed , Ordering::Relaxed , less ).is_ok()
+	}
+
+	/// Whether some instance waits for room.
+	#[ cfg( test ) ]
+	pub( crate ) fn is_held_up( &self ) -> bool {
+		!self.lock().full.is_empty()
 	}
 
 	/// Saves how a job ended.
@@ -921,7 +1085,9 @@ impl Jobs {
 		let ( state , failure , output ) = match end {
 			End::Again => {
 				( record.state , record.is_first ) = ( State::Waiting , true );
-				if let Err( error ) = job.instance.database.update( |tx| save( tx , id , &record ) ) {
+				if let Err( error ) =
+					job.instance.database.update( |tx| save_live( tx , id , &record ) )
+				{
 					log!( "[error] {id} job is not saved: {error:#}" );
 				}
 				return;
@@ -947,20 +1113,12 @@ impl Jobs {
 		record.size = output.as_ref().map_or( 0 , Output::size );
 		let result = given.ok_or_else( || failure.unwrap_or_else( Failure::host_failed ) );
 		let next = self.next_of( &job.instance , ( id , &record ) , &result );
-		let saved = job.instance.database.update( |tx| {
-			drop_data( tx , id )?;
-			if let Some( output ) = &output {
-				Data::Output.save( tx , id , output )?;
-			}
-			if let Some( next ) = &next {
-				next.save( tx )?;
-			}
-			save( tx , id , &record )
-		});
-		if let Err( error ) = &saved {
-			// After a restart of the host it runs again.
-			log!( "[error] {id} the end of a job is not saved: {error:#}" );
+		if let Some( Next::Webhook( _ , body ) ) = &next {
+			// It waits there once more, for up to a day.
+			record.size += body.len() as u64;
 		}
+		let instance = Arc::clone( &job.instance );
+		let ended = Ended { instance , id , record: record.clone() , output , next };
 		let code = code.as_deref();
 		log!(
 			"[job] {id} {} {}{}" ,
@@ -968,17 +1126,101 @@ impl Jobs {
 			state.name() ,
 			code.map_or( String::new() , |code| format!( ": {code}" ) )
 		);
+		// Whoever sees that it has ended finds that saved, if it can be.
+		let next = self.keep_end( ended );
 		*job.lock() = record.clone();
 		job.live.end( state , code );
 		let mut queue = self.lock();
 		queue.recent.push_back( ( Instant::now() , id ) );
 		queue.drop_old();
 		drop( queue );
-		if let ( Some( work ) , Some( _ ) ) = ( self.when_closed.get() , record.alone ) {
-			work( &job.instance , &record , id );
-		}
-		if let ( Ok( () ) , Some( Next::Job( next ) ) ) = ( saved , next ) {
+		self.tell_closed( &job.instance , &record , id );
+		if let Some( next ) = next {
 			self.enter( next );
+		}
+	}
+
+	/// Tells of the end of a job that a schedule or trigger started, now or once somebody listens.
+	fn tell_closed( &self , instance: &Arc<Instance> , record: &Record , id: Uuid ) {
+		if record.alone.is_none() {
+			return;
+		}
+		let mut early = self.closed_early.lock().unwrap_or_else( PoisonError::into_inner );
+		let Some( work ) = self.when_closed.get() else {
+			early.push( ( Arc::clone( instance ) , record.clone() , id ) );
+			return;
+		};
+		drop( early );
+		work( instance , record , id );
+	}
+
+	/// Saves an end, and starts what follows.
+	fn finish( self: &Arc<Self> , ended: Ended ) {
+		if let Some( next ) = self.keep_end( ended ) {
+			self.enter( next );
+		}
+	}
+
+	/// Saves an end now or once there is room, and gives the job that can start now that it is saved.
+	fn keep_end( &self , mut ended: Ended ) -> Option<Prepared> {
+		match self.save_end( &ended ) {
+			Ok( is_new ) => match ended.next {
+				Some( Next::Job( next ) ) if is_new => Some( next ) ,
+				_ => None ,
+			} ,
+			Err( error ) => {
+				log!( "[error] {} the end of a job is not saved yet: {error:#}" , ended.id );
+				let mut unsaved = self.unsaved.lock().unwrap_or_else( PoisonError::into_inner );
+				// Without its end, a job would run again after a restart of the host.
+				let size = |one: &Ended| one.output.as_ref().map_or( 0 , Output::size );
+				let held: u64 = unsaved.iter().map( size ).sum();
+				if held + size( &ended ) > MOST_UNSAVED {
+					log!( "[error] {} what came out of the job is not kept" , ended.id );
+					ended.record.size -= size( &ended );
+					ended.output = None;
+				}
+				unsaved.push( ended );
+				None
+			}
+		}
+	}
+
+	/// Saves the end of a job, and says whether that was still to do.
+	fn save_end( &self , ended: &Ended ) -> Result<bool> {
+		#[ cfg( test ) ]
+		anyhow::ensure!( !self.is_disk_full.load( Ordering::Relaxed ) , "no room" );
+		let Ended { instance , id , record , output , next } = ended;
+		instance.database.update( |tx| {
+			if find_record( tx , *id )?.is_none_or( |record| record.state.is_end() ) {
+				return Ok( false );
+			}
+			drop_data( tx , *id )?;
+			if let Some( output ) = output {
+				Data::Output.save( tx , *id , output )?;
+			}
+			if let Some( next ) = next {
+				next.save( tx )?;
+			}
+			save( tx , *id , record )?;
+			Ok( true )
+		})
+	}
+
+	/// Tries it again for those that could not be saved.
+	pub( crate ) fn save_ends( self: &Arc<Self> ) {
+		let all =
+			std::mem::take( &mut *self.unsaved.lock().unwrap_or_else( PoisonError::into_inner ) );
+		for ended in all {
+			match self.save_end( &ended ) {
+				Ok( is_new ) => {
+					if let ( true , Some( Next::Job( next ) ) ) = ( is_new , ended.next ) {
+						self.enter( next );
+					}
+				}
+				Err( _ ) => {
+					self.unsaved.lock().unwrap_or_else( PoisonError::into_inner ).push( ended );
+				}
+			}
 		}
 	}
 
@@ -1015,9 +1257,17 @@ impl Jobs {
 	fn recover( self: &Arc<Self> , instance: &Arc<Instance> ) -> Result<()> {
 		let mut left = Vec::new();
 		instance.database.view( |tx| {
-			for ( place , record ) in tx.all::<Record>( JOBS )? {
-				if !record.state.is_end() {
-					let id = Place::job_in( &place )?;
+			for place in tx.places( JOBS , &[] , None , usize::MAX )? {
+				let id = Place::job_in( &place )?;
+				// One that is broken must not keep the host from starting.
+				let record = match tx.get::<Record>( JOBS , &place ) {
+					Ok( record ) => record ,
+					Err( error ) => {
+						log!( "[error] the job {id} cannot be read: {error:#}" );
+						continue;
+					}
+				};
+				if let Some( record ) = record.filter( |record| !record.state.is_end() ) {
 					let note: Option<String> = Data::Note.read( tx , id )?;
 					left.push( ( id , record , note ) );
 				}
@@ -1044,19 +1294,16 @@ impl Jobs {
 				record.end( State::Failed , code , Timestamp::now() , USUAL_KEEP );
 				record.size = 0;
 				let next = self.next_of( instance , ( id , &record ) , &Err( failure ) );
-				instance.database.update( |tx| {
-					drop_data( tx , id )?;
-					if let Some( next ) = &next {
-						next.save( tx )?;
-					}
-					save( tx , id , &record )
-				})?;
-				if let Some( Next::Job( next ) ) = next {
-					self.enter( next );
-				}
+				let instance = Arc::clone( instance );
+				let ended = ( Arc::clone( &instance ) , record.clone() );
+				self.finish( Ended { instance , id , record , output: None , next } );
+				self.tell_closed( &ended.0 , &ended.1 , id );
 				continue;
 			}
-			instance.database.update( |tx| save( tx , id , &record ) )?;
+			// A full disk must not keep the host from starting.
+			if let Err( error ) = instance.database.update( |tx| save_live( tx , id , &record ) ) {
+				log!( "[error] {id} job is not saved: {error:#}" );
+			}
 			let note = note.and_then( |note| Json::parse( note.as_bytes() ).ok() );
 			let reach = record.reach( instance.id , None , None );
 			let found = self.lambdas.find_live( &record.lambda );
@@ -1072,6 +1319,7 @@ impl Jobs {
 				keyed: None ,
 				input: None ,
 				opener: None ,
+				missed: Mutex::default() ,
 			};
 			self.add( Arc::new( job ) );
 		}
@@ -1091,11 +1339,15 @@ impl Jobs {
 				.into_iter()
 				.filter( |( _ , record )| record.state.is_end() )
 				.filter( |( _ , record )| record.is_old( now ) || record.is_forgotten( now , KNOWN ) )
+				.map( |( place , _ )| place )
 				.collect();
 			if !old.is_empty() {
 				instance.database.update( |tx| {
-					for ( place , mut record ) in old {
+					for place in old {
 						let id = Place::job_in( &place )?;
+						let Some( mut record ) = tx.get::<Record>( JOBS , &place )? else {
+							continue;
+						};
 						drop_data( tx , id )?;
 						if record.is_forgotten( now , KNOWN ) {
 							forget( tx , id , &record )?;
@@ -1136,17 +1388,47 @@ impl Job {
 	fn lock( &self ) -> MutexGuard<'_ , Record> {
 		self.record.lock().unwrap_or_else( PoisonError::into_inner )
 	}
+
+	fn missed( &self ) -> MutexGuard<'_ , Missed> {
+		self.missed.lock().unwrap_or_else( PoisonError::into_inner )
+	}
+
+	fn rests( &self ) -> bool {
+		self.missed().until.is_some_and( |until| Instant::now() < until )
+	}
+
+	fn can_miss( &self ) -> bool {
+		self.missed().count < MOST_MISSES
+	}
+
+	fn miss( &self ) {
+		let mut missed = self.missed();
+		*missed = Missed { count: missed.count + 1 , until: Some( Instant::now() + AFTER_MISS ) };
+	}
+}
+
+/// How far the last try of a job came.
+#[ derive( Default ) ]
+struct Begun {
+	/// Whether it was saved that the job runs, and so whether its lambda did.
+	is_there: AtomicBool ,
+	/// Whether that could not be saved.
+	is_unsaved: AtomicBool ,
 }
 
 /// A job that has a thread. The next one can run when this goes.
 struct Running<'a> {
 	jobs: &'a Arc<Jobs> ,
 	job: &'a Job ,
+	/// Whether it is in the line again. It can run in another thread by now.
+	waits: bool ,
 }
 
 impl Drop for Running<'_> {
 	fn drop( &mut self ) {
-		self.jobs.lock().running.retain( |other| other.live != self.job.live );
+		if !self.waits {
+			self.jobs.lock().running.retain( |other| other.live != self.job.live );
+		}
 		self.jobs.ended.notify_all();
 		self.jobs.run_next();
 	}
@@ -1154,16 +1436,30 @@ impl Drop for Running<'_> {
 
 /// Runs until the module is gone.
 fn sweep_often( jobs: &Weak<Jobs> , gone: &Receiver<()> ) {
+	let mut swept = None::<Instant>;
 	loop {
 		if let Some( jobs ) = jobs.upgrade() {
+			let done = caught( || {
+				jobs.save_ends();
+				jobs.look_for_room();
+				Ok( () )
+			});
+			if let Err( error ) = done {
+				log!( "[error] what jobs left: {error:#}" );
+			}
+		}
+		if swept.is_none_or( |swept| swept.elapsed() >= LOOK_FOR_OLD )
+			&& let Some( jobs ) = jobs.upgrade()
+		{
+			swept = Some( Instant::now() );
 			for instance in jobs.people.instances() {
-				if let Err( error ) = jobs.sweep( &instance , Timestamp::now() ) {
+				if let Err( error ) = caught( || jobs.sweep( &instance , Timestamp::now() ) ) {
 					log!( "[error] old jobs: {error:#}" );
 				}
 			}
 			jobs.lock().drop_old();
 		}
-		if !matches!( gone.recv_timeout( LOOK_FOR_OLD ) , Err( RecvTimeoutError::Timeout ) ) {
+		if !matches!( gone.recv_timeout( AFTER_FULL ) , Err( RecvTimeoutError::Timeout ) ) {
 			return;
 		}
 	}
@@ -1239,4 +1535,27 @@ fn read_doc( doc: &Input , field: &str ) -> Result<About , Failure> {
 	let id = read( "id" )?;
 	check_id( field , &id )?;
 	Ok( About { collection: read( "collection" )? , id } )
+}
+
+#[ cfg( test ) ]
+mod tests {
+	use super::*;
+
+	#[ test ]
+	fn nobody_fills_the_line_for_the_others() {
+		let most = MOST_WAITING;
+		let fill = |mut all: usize , is_owner: bool| {
+			let mut own = 0;
+			while has_place( all , own , is_owner , most ) {
+				( all , own ) = ( all + 1 , own + 1 );
+			}
+			own
+		};
+		assert_eq!( fill( 0 , false ) , 750 );
+		// The next one still has room, and the owner always has.
+		assert_eq!( fill( 750 , false ) , 250 );
+		assert_eq!( fill( 1000 , false ) , 0 );
+		assert_eq!( fill( 1000 , true ) , FOR_OWNER );
+		assert!( !has_place( 0 , 5 , false , 5 ) );
+	}
 }

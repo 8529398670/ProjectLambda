@@ -21,8 +21,9 @@ use crate::disk::{ Space , Stage as Left };
 use crate::encryption::{ FileSealer , SealedKind , Uuid , random };
 use crate::json::Json;
 use crate::log;
+use crate::log::caught;
 use crate::releases::Engine;
-use crate::store::{ EXPORTS , IMPORTS , private_folder };
+use crate::store::{ EXPORTS , IMPORTS , Tx , private_folder };
 use crate::wire::Failure;
 
 /// The shortest passphrase that the host takes, in characters.
@@ -103,7 +104,7 @@ impl Moving {
 			loop {
 				thread::sleep( SWEEP_EVERY );
 				let Some( moving ) = weak.upgrade() else { return };
-				if let Err( error ) = moving.sweep( Timestamp::now() ) {
+				if let Err( error ) = caught( || moving.sweep( Timestamp::now() ) ) {
 					log!( "[error] old exports: {error:#}" );
 				}
 			}
@@ -119,8 +120,10 @@ impl Moving {
 		let database = self.engine.host().people.database();
 		for ( place , made ) in database.view( |tx| tx.all::<Made>( EXPORTS ) )? {
 			if !made.is_done && made.problem.is_none() {
-				let problem = Some( "The host stopped before it was finished.".to_owned() );
-				database.update( |tx| tx.put( EXPORTS , &place , &Made { problem , ..made } ) )?;
+				let end = |made: &mut Made| {
+					made.problem = Some( "The host stopped before it was finished.".to_owned() );
+				};
+				database.update( |tx| tx.change( EXPORTS , &place , end ) )?;
 			}
 		}
 		Ok( () )
@@ -131,22 +134,27 @@ impl Moving {
 	/// # Errors
 	///
 	/// Those of the disk.
-	pub fn sweep( &self , now: Timestamp ) -> Result<()> {
+	pub fn sweep( self: &Arc<Self> , now: Timestamp ) -> Result<()> {
 		let database = self.engine.host().people.database();
-		let made = database.view( |tx| tx.all::<Made>( EXPORTS ) )?;
-		let mut stays = HashSet::new();
-		for ( place , made ) in made {
-			let id = Uuid::from_slice( &place )?;
-			if made.at + self.keep > now || self.is_busy( id ) {
-				stays.insert( id );
-			} else {
+		let is_over = |at: Timestamp| at + self.keep <= now;
+		// Each is read again once nobody else works on it.
+		for ( place , made ) in database.view( |tx| tx.all::<Made>( EXPORTS ) )? {
+			if !is_over( made.at ) {
+				continue;
+			}
+			let Some( _busy ) = self.claim( Uuid::from_slice( &place )? ) else { continue };
+			let made: Option<Made> = database.view( |tx| tx.get( EXPORTS , &place ) )?;
+			if made.is_some_and( |made| is_over( made.at ) ) {
 				database.update( |tx| tx.delete( EXPORTS , &place ) )?;
 			}
 		}
 		for ( id , import ) in self.all_imports()? {
-			if import.at + self.keep > now || self.is_busy( id ) || import.is_being_taken() {
-				stays.insert( id );
-			} else {
+			if !is_over( import.at ) {
+				continue;
+			}
+			let Some( _busy ) = self.claim( id ) else { continue };
+			let import = self.find_import( id )?;
+			if import.is_some_and( |import| is_over( import.at ) && !import.is_being_taken() ) {
 				self.drop_import( id )?;
 			}
 		}
@@ -155,8 +163,11 @@ impl Moving {
 			for one in found {
 				let one = one?;
 				let name = one.file_name().to_string_lossy().into_owned();
-				let id = name.split( '.' ).next().and_then( |id| id.parse().ok() );
-				if id.is_some_and( |id| stays.contains( &id ) || self.is_busy( id ) ) {
+				let id: Option<Uuid> = name.split( '.' ).next().and_then( |id| id.parse().ok() );
+				// The record is always there before the folder.
+				if id.is_some_and( |id| self.is_busy( id ) )
+					|| id.map_or( Ok( false ) , |id| self.has( id ) )?
+				{
 					continue;
 				}
 				if one.file_type()?.is_dir() {
@@ -169,30 +180,54 @@ impl Moving {
 		Ok( () )
 	}
 
+	/// Whether there is an export or an import with this UUID.
+	fn has( &self , id: Uuid ) -> Result<bool> {
+		let database = self.engine.host().people.database();
+		let is_made = |tx: &Tx| Ok( tx.get::<Made>( EXPORTS , id.as_bytes() )?.is_some() );
+		Ok( database.view( is_made )? || self.find_import( id )?.is_some() )
+	}
+
 	pub( super ) fn is_busy( &self , id: Uuid ) -> bool {
 		lock( &self.busy ).contains( &id )
 	}
 
-	/// Does something on a thread of its own, after what is going on already.
-	pub( super ) fn work(
+	/// Whether something is going on that does not end right now. What was done is saved a moment
+	/// before the work on it ends, so who asks again at once would otherwise be refused.
+	pub( super ) fn stays_busy( &self , id: Uuid ) -> bool {
+		for _ in 0..20 {
+			if !self.is_busy( id ) {
+				return false;
+			}
+			thread::sleep( Duration::from_millis( 10 ) );
+		}
+		self.is_busy( id )
+	}
+
+	/// Marks something as being worked on, unless it is already. Only whoever has this changes the
+	/// record, so what they read of it stays the newest until they are done.
+	pub( crate ) fn claim( self: &Arc<Self> , id: Uuid ) -> Option<Busy> {
+		lock( &self.busy ).insert( id ).then( || Busy { moving: Arc::clone( self ) , id } )
+	}
+
+	/// Does something on a thread of its own, after what is going on already. `begin` comes right
+	/// away, and gives what the rest needs.
+	pub( super ) fn work<T: Send + 'static>(
 		self: &Arc<Self> ,
 		id: Uuid ,
-		what: impl FnOnce( &Self ) + Send + 'static ,
+		begin: impl FnOnce() -> Result<T> ,
+		what: impl FnOnce( &Self , T ) + Send + 'static ,
 	) -> Result<()> {
-		if !lock( &self.busy ).insert( id ) {
-			return Err( Failure::not_possible( "The host is still working on this." ).into() );
-		}
-		let moving = Arc::clone( self );
-		let begun = thread::Builder::new().name( "moving".to_owned() ).spawn( move || {
-			let ready = Busy { moving: &moving , id };
+		let busy = ( !self.stays_busy( id ) ).then( || self.claim( id ) ).flatten();
+		let busy = busy.ok_or_else( still_working )?;
+		let begun = begin()?;
+		thread::Builder::new().name( "moving".to_owned() ).spawn( move || {
+			let moving = Arc::clone( &busy.moving );
 			let turn = lock( &moving.turn );
-			what( &moving );
-			drop( ( turn , ready ) );
-		});
-		if begun.is_err() {
-			lock( &self.busy ).remove( &id );
-		}
-		Ok( begun.map( drop )? )
+			what( &moving , begun );
+			drop( turn );
+			drop( busy );
+		})?;
+		Ok( () )
 	}
 
 	/// Begins to make an export for a passphrase.
@@ -211,8 +246,8 @@ impl Moving {
 			is_done: false ,
 			problem: None ,
 		};
-		self.save( id , &made )?;
-		self.work( id , move |moving| {
+		let begin = || self.save( id , &made ).map( |()| made );
+		self.work( id , begin , move |moving , made| {
 			let done = moving.make_now( id , &wanted , &phrase );
 			let made = match done {
 				Ok( size ) => Made { size , is_done: true , at: Timestamp::now() , ..made } ,
@@ -229,7 +264,7 @@ impl Moving {
 	}
 
 	fn save( &self , id: Uuid , made: &Made ) -> Result<()> {
-		self.engine.host().people.database().update( |tx| tx.put( EXPORTS , id.as_bytes() , made ) )
+		self.engine.host().people.database().update( |tx| tx.replace( EXPORTS , id.as_bytes() , made ) )
 	}
 
 	fn make_now( &self , id: Uuid , wanted: &Wanted , phrase: &str ) -> Result<u64> {
@@ -270,7 +305,7 @@ impl Moving {
 	///
 	/// Those of `make`, and those of `out`.
 	pub fn send(
-		&self ,
+		self: &Arc<Self> ,
 		wanted: &Wanted ,
 		phrase: &str ,
 		out: &mut dyn Write ,
@@ -278,8 +313,7 @@ impl Moving {
 	) -> Result<()> {
 		check_phrase( phrase )?;
 		let id = Uuid::random();
-		lock( &self.busy ).insert( id );
-		let _busy = Busy { moving: self , id };
+		let _busy = self.claim( id );
 		let _turn = lock( &self.turn );
 		let export = self.gather( id , wanted )?;
 		size( export.size() , out )?;
@@ -320,9 +354,9 @@ impl Moving {
 	/// # Errors
 	///
 	/// Those of the disk.
-	pub fn remove_export( &self , id: Uuid ) -> Result<()> {
-		if self.is_busy( id ) {
-			return Err( Failure::not_possible( "The host is still working on this." ).into() );
+	pub fn remove_export( self: &Arc<Self> , id: Uuid ) -> Result<()> {
+		if self.stays_busy( id ) {
+			return Err( still_working().into() );
 		}
 		self.engine.host().people.database().update( |tx| tx.delete( EXPORTS , id.as_bytes() ) )?;
 		self.sweep( Timestamp::now() )
@@ -361,13 +395,17 @@ fn file_name( made: &Made ) -> String {
 	format!( "{name}-{day}.export" )
 }
 
+pub( super ) fn still_working() -> Failure {
+	Failure::not_possible( "The host is still working on this." )
+}
+
 /// Marks something as being worked on for as long as it is there.
-struct Busy<'a> {
-	moving: &'a Moving ,
+pub( crate ) struct Busy {
+	moving: Arc<Moving> ,
 	id: Uuid ,
 }
 
-impl Drop for Busy<'_> {
+impl Drop for Busy {
 	fn drop( &mut self ) {
 		lock( &self.moving.busy ).remove( &self.id );
 	}

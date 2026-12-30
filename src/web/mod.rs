@@ -15,6 +15,7 @@ mod limits;
 pub( crate ) use limits::Limits;
 mod listener;
 mod mcp;
+mod patient;
 #[ cfg( feature = "portal" ) ]
 mod portal;
 mod saved;
@@ -26,7 +27,7 @@ mod tests;
 use std::collections::HashMap;
 use std::convert::Infallible;
 use std::net::{ IpAddr , SocketAddr };
-use std::sync::{ Arc , Mutex , PoisonError };
+use std::sync::{ Arc , Mutex , PoisonError , Weak };
 use std::time::{ Duration , Instant };
 
 use bytes::Bytes;
@@ -61,7 +62,7 @@ use crate::log;
 use crate::mcp::{ self as claude , Mcp };
 use crate::outside::Hosts;
 use crate::releases::Engine;
-use crate::room::Part;
+use crate::room::{ Asker , Part };
 use crate::update::Door;
 use crate::wire::{ Dispatcher , Failure , SignedIn , Site };
 use body::Body;
@@ -69,6 +70,7 @@ use files::Page;
 use headers::{ PathKind , kind_of , let_client , set_headers };
 use limits::visitor_of;
 use listener::Listener;
+use patient::{ Patience , Patient };
 
 type Response = hyper::Response<Body>;
 
@@ -93,7 +95,7 @@ pub const THREADS: usize = 64;
 
 /// How many of them can answer people who are signed in, and lambdas. The others wait without a
 /// thread, so that signing in always has some.
-const FOR_KNOWN: usize = 40;
+const FOR_KNOWN: usize = 36;
 const FOR_LAMBDAS: usize = 12;
 /// How many one browser gets of those, and how many all browsers of one person, so that nobody can
 /// keep the others from theirs.
@@ -101,9 +103,16 @@ const FOR_ONE: usize = 16;
 const FOR_PERSON: usize = 32;
 /// How many can answer sealed requests of whoever is not signed in, such as people with a link.
 const FOR_VISITORS: usize = 6;
-/// How many can answer what comes in for webhooks. Some of it waits for a lambda.
+/// How many can answer what comes in for webhooks, and how many of those where the answer is that of
+/// a lambda, which can take long.
 const FOR_HOOKS: usize = 4;
-const _: () = assert!( FOR_KNOWN + FOR_LAMBDAS + FOR_VISITORS + FOR_HOOKS + 2 <= THREADS );
+const FOR_ANSWERS: usize = 4;
+/// How many requests of one webhook the host reads and answers at once, and for one that waits for
+/// its lambda. So whoever knows an address is only in the way of that one.
+const FOR_ONE_HOOK: usize = 4;
+const FOR_ONE_THAT_WAITS: usize = 2;
+const _: () =
+	assert!( FOR_KNOWN + FOR_LAMBDAS + FOR_VISITORS + FOR_HOOKS + FOR_ANSWERS + 2 <= THREADS );
 
 /// How many requests a minute one visitor address gets for whoever is not signed in.
 const GENERAL_LIMIT: u32 = 600;
@@ -140,6 +149,12 @@ pub struct Server {
 	turns: Arc<Semaphore> ,
 	visitor_turns: Arc<Semaphore> ,
 	hook_turns: Arc<Semaphore> ,
+	/// For those that wait for a lambda.
+	answer_turns: Arc<Semaphore> ,
+	/// What all of them together take of the memory for those who are signed in.
+	hook_part: Part ,
+	/// Those of each webhook that has requests open.
+	each_hook: Mutex<HashMap<Uuid , Weak<hooks::OfHook>>> ,
 	/// Of each person and each session that has requests open.
 	ones: Mutex<HashMap<Uuid , One>> ,
 	/// The streams of each address from which people come with links, and of all of those.
@@ -147,9 +162,11 @@ pub struct Server {
 	visitor_streams: Arc<Semaphore> ,
 }
 
-/// What one browser can use, or one person, so that they are not in the way of the others.
+/// What one browser or API key can use, or one person, so that they are not in the way of the others.
 #[ derive( Clone ) ]
 struct One {
+	/// The person.
+	asker: Asker ,
 	/// First its own, then those of the person.
 	turns: Vec<Arc<Semaphore>> ,
 	part: Part ,
@@ -158,8 +175,9 @@ struct One {
 }
 
 impl One {
-	fn of_person() -> Self {
+	fn of_person( person: Uuid ) -> Self {
 		Self {
+			asker: Asker::of( person ) ,
 			turns: vec![ Arc::new( Semaphore::new( FOR_PERSON ) ) ] ,
 			part: Part::default() ,
 			streams: vec![ Arc::new( Semaphore::new( sealed::MOST_STREAMS_OF_PERSON ) ) ] ,
@@ -172,7 +190,7 @@ impl One {
 		turns.extend( self.turns.iter().cloned() );
 		let mut streams = vec![ Arc::new( Semaphore::new( sealed::MOST_STREAMS ) ) ];
 		streams.extend( self.streams.iter().cloned() );
-		Self { turns , part: self.part.below() , streams }
+		Self { asker: self.asker , turns , part: self.part.below() , streams }
 	}
 
 	fn is_used( &self ) -> bool {
@@ -219,6 +237,9 @@ impl Server {
 			turns ,
 			visitor_turns: Arc::new( Semaphore::new( FOR_VISITORS ) ) ,
 			hook_turns: Arc::new( Semaphore::new( FOR_HOOKS ) ) ,
+			answer_turns: Arc::new( Semaphore::new( FOR_ANSWERS ) ) ,
+			hook_part: Part::default() ,
+			each_hook: Mutex::default() ,
 			ones: Mutex::default() ,
 			visitors: Mutex::default() ,
 			visitor_streams: Arc::new( Semaphore::new( sealed::MOST_STREAMS_OF_VISITORS ) ) ,
@@ -282,24 +303,23 @@ impl Server {
 		self
 	}
 
-	/// What the requests of this browser use together.
+	/// What the requests of this browser or API key use together.
 	fn one_of( &self , signed_in: SignedIn ) -> One {
 		let mut all = self.ones.lock().unwrap_or_else( PoisonError::into_inner );
 		all.retain( |_ , one| one.is_used() );
-		let person = all.entry( signed_in.person ).or_insert_with( One::of_person ).clone();
+		let person = all
+			.entry( signed_in.person )
+			.or_insert_with( || One::of_person( signed_in.person ) )
+			.clone();
 		all.entry( signed_in.session ).or_insert_with( || person.below() ).clone()
 	}
 
-	/// Waits for a thread for a request. It is free again when these go.
-	async fn turn_of( &self , one: Option<One> , is_visitor: bool ) -> Vec<OwnedSemaphorePermit> {
-		let mut held = Vec::new();
+	/// What a request has to wait for before it gets a thread. Without `one` it is of a visitor.
+	fn turns_of( &self , one: Option<&One> ) -> Vec<Arc<Semaphore>> {
 		// Its own first, or those that wait for it would hold what others need.
-		let own = one.map( |one| one.turns ).unwrap_or_default();
-		let all = if is_visitor { &self.visitor_turns } else { &self.turns };
-		for turns in own.into_iter().chain( [ Arc::clone( all ) ] ) {
-			held.push( turns.acquire_owned().await.expect( "it is never closed" ) );
-		}
-		held
+		let own = one.map( |one| one.turns.clone() ).unwrap_or_default();
+		let all = if one.is_none() { &self.visitor_turns } else { &self.turns };
+		own.into_iter().chain( [ Arc::clone( all ) ] ).collect()
 	}
 
 	/// Answers until `stop` ends, and then waits for open requests to finish.
@@ -560,9 +580,17 @@ async fn serve<From: Listener , Answer>(
 		tokio::spawn( async move {
 			let greeted = timeout( HEADER_WAIT , From::greet( accepted ) ).await;
 			let Ok( Some( ( stream , peer ) ) ) = greeted else { return };
+			let patience = Patience::new( From::LEAVES );
+			let stream = Patient::new( stream , patience.clone() );
 			let service = service_fn( move |request| {
-				let answered = answer( peer , request );
-				async move { Ok::<_ , Infallible>( answered.await ) }
+				let ( answered , patience ) = ( answer( peer , request ) , patience.clone() );
+				async move {
+					let answer = answered.await;
+					// Only a piece at a time of a file is in memory.
+					let is_file = matches!( answer.body() , Body::Stream { .. } );
+					patience.set( if is_file { contents::LONGEST_REST } else { From::LEAVES } );
+					Ok::<_ , Infallible>( answer )
+				}
 			});
 			let connection = http.serve_connection( TokioIo::new( stream ) , service );
 			// A connection that breaks is the other side's business.

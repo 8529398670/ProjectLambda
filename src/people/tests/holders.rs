@@ -6,7 +6,7 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 
 use super::*;
 use crate::encryption::{ BoxKey , SignKey , Statement , hash_text };
-use crate::store::{ ACCOUNT_KEYS , HOLDERS , OWNER_LISTS };
+use crate::store::{ ACCOUNT_KEYS , HOLDERS , OWNER_LISTS , SET_ASIDE };
 
 pub( super ) const SEALED: &str = "c2VhbGVk";
 
@@ -519,4 +519,35 @@ fn starting_over_and_back() {
 	host.pass( 31 * DAY );
 	host.people.forget_other_list( ( host.people.now )() ).unwrap();
 	assert!( host.people.start_over( true ).unwrap().is_err() );
+}
+
+/// The sweep can come at the moment in which the owner starts over again.
+#[ test ]
+fn a_list_just_set_aside_stays() {
+	let folder = TempDir::new().unwrap();
+	let host = Host::open( &folder );
+	let _owner = Owner::set_up( &host );
+	host.people.start_over( false ).unwrap().unwrap();
+	host.pass( 31 * DAY );
+	let now = ( host.people.now )();
+	let ( held , people ) = ( Barrier::new( 2 ) , &host.people );
+	thread::scope( |scope| {
+		scope.spawn( || {
+			// What `start_over` saves: the list that was in use, set aside now.
+			people
+				.database
+				.update( |tx| {
+					held.wait();
+					thread::sleep( std::time::Duration::from_millis( 300 ) );
+					let mut other: Value = tx.get( SET_ASIDE , b"other" )?.unwrap();
+					other[ "at" ] = serde_json::to_value( now )?;
+					tx.put( SET_ASIDE , b"other" , &other )
+				})
+				.unwrap();
+		});
+		held.wait();
+		people.forget_other_list( now ).unwrap();
+	});
+	let left: Option<Value> = people.database.view( |tx| tx.get( SET_ASIDE , b"other" ) ).unwrap();
+	assert!( left.is_some() , "the list that was just set aside is gone" );
 }

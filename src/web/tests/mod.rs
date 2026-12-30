@@ -1,15 +1,21 @@
 //! Everything here goes over a real connection, as a browser would.
 
+mod access;
 mod accounts;
+mod apart;
 mod api_keys;
 mod backups;
+mod begun;
 mod chains;
 mod client;
 mod clients;
 mod contract;
+mod crowded;
 mod exporting;
 mod fetchers;
 mod files;
+mod going;
+mod held_up;
 mod hooks;
 mod instances;
 mod jobs;
@@ -17,6 +23,7 @@ mod lambdas;
 mod line;
 mod manage;
 mod mcp;
+mod meddled;
 mod members;
 mod notices;
 mod packing;
@@ -32,10 +39,12 @@ mod rights;
 mod schedules;
 mod sealed;
 mod services;
+mod shares;
 mod shell;
 mod sign_in;
 mod sites;
 mod skill;
+mod standing;
 mod updating;
 
 use std::collections::{ HashMap , HashSet };
@@ -254,6 +263,7 @@ struct Host {
 	pass: Pass ,
 	sandboxes: Arc<Sandboxes> ,
 	schedules: Arc<Schedules> ,
+	sites: Arc<Sites> ,
 	webhooks: Arc<Webhooks> ,
 	clients: Arc<Clients> ,
 	services: Arc<Services> ,
@@ -590,7 +600,8 @@ impl Host {
 			data_dir: settings.data_dir.clone() ,
 			settings: settings.sites.kept ,
 		};
-		Sites::open( parts ).unwrap().register( &mut registry );
+		let sites = Sites::open( parts ).unwrap();
+		sites.register( &mut registry );
 		let own_services = ServicesSettings {
 			services: settings.services.clone() ,
 			address: settings.address.clone() ,
@@ -606,6 +617,10 @@ impl Host {
 			settings.api_keys ,
 		);
 		api_keys.register( &mut registry );
+		let keys = Arc::clone( &api_keys );
+		schedules.ask_keys( move |key , account , app , lambda| {
+			keys.still_calls( key , account , app , lambda )
+		});
 		registry.add_describe( limits );
 		let callers = TestCallers { people: Arc::clone( &people ) , pretends , instance };
 		let retry_settings =
@@ -659,6 +674,7 @@ impl Host {
 			pass ,
 			sandboxes ,
 			schedules ,
+			sites ,
 			webhooks ,
 			clients ,
 			services ,

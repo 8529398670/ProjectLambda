@@ -105,7 +105,7 @@ const Dialogs = {
 	// The page may be loaded again before it has the answer.
 	async take( page , direction ) {
 		if ( page !== Page.current ) return { done: false };
-		return { done: await Undo.press( direction ) };
+		return { done: await Undo.press( direction , Undo.where( page ) ) };
 	},
 
 	history( page ) {
@@ -139,12 +139,14 @@ const Dialogs = {
 		return text;
 	},
 
-	show( page , text , yes , no , value , signal ) {
+	// show gives false to a page whose question went away.
+	async show( page , text , yes , no , value , signal ) {
 		Press.look();
 		if ( page.pressesSeen !== Press.count ) Object.assign( page , { pressesSeen: Press.count , inARow: 0 } );
 		const canLeave = page.inARow++ >= this.IN_A_ROW;
 		const isWanted = () => page === Page.current && !page.isLeaving;
-		return Ask.show( Text.get( "ask.from_app" , { app: page.app.name } ) , text , yes , no , { value , isWanted , by: page , signal , canLeave } );
+		const said = await Ask.show( Text.get( "ask.from_app" , { app: page.app.name } ) , text , yes , no , { value , isWanted , by: page , signal , canLeave } );
+		return value === undefined ? said === true : said;
 	},
 
 	buttons( input ) {

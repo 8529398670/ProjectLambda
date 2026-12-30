@@ -260,7 +260,8 @@ test( "a page that is writing keeps the tab from closing, and Home waits for its
 	host.tunnel.delay = 300;
 	// The writes are handed to the shell, and the page does not wait for them.
 	await frame.evaluate( ( title ) => { for ( let at = 0 ; at < 4 ; at++ ) host.docs.create( "cards" , { title: `${title} ${at}` } ).catch( () => {} ); } , title );
-	expect( await isAsked() ).toBe( true );
+	// They take a moment to get there.
+	await expect.poll( isAsked , { intervals: [ 10 ] } ).toBe( true );
 	await owner.getByRole( "link" , { name: "Home" } ).click();
 	await owner.locator( ".shell-app" ).first().waitFor();
 	host.tunnel.delay = 0;

@@ -59,12 +59,38 @@ const Trust = {
 		const root = await this.root( me );
 		const found = new Map( await Promise.all( [ ...said ].map( async ( [ id , item ] ) => [ id , await this.check( id , item , root ) ] ) ) );
 		found.set( me , await this.own( me , root ) );
+		const others = await this.others( me , found );
+		for ( const [ one , before ] of others ) if ( before.isSure ) one.state = "changed";
+		// Whoever is shown as they were before vouches for nobody: a device that was removed has that key.
+		for ( const one of found.values() ) if ( one.first && !one.isOwner && one.state !== "own" && this.isOlder( one , await this.before( one ) ) ) one.state = "changed";
+		for ( const id of await Firsts.removed( [ ...found.keys() ] ) ) found.get( id ).isRemoved = true;
 		await this.vouch( found , said );
 		for ( const [ id , one ] of found ) {
-			if ( one.first && !one.isOwner ) await this.compare( one );
-			this.accounts.set( `${me} ${id}` , one );
+			if ( others.has( one ) && one.state !== "vouched" ) one.state = "changed";
+			if ( one.first && !one.isOwner && one.state !== "changed" ) await this.compare( one );
+			this.accounts.set( `${me} ${id}` , Object.assign( one , { account: id } ) );
+			if ( one.state === "changed" ) continue;
+			if ( one.first && id !== me ) await this.keepWhose( one );
+			await this.note( id , one.newest );
 		}
 		for ( const id of ids ) if ( !found.has( id ) ) this.accounts.delete( `${me} ${id}` );
+	},
+
+	// Nobody signs whose an account is, so the host could give it to another person, whom somebody vouches
+	// for. This browser remembers whose it was. If it knew that person, no other one can have the account.
+	// others gives the accounts that another person has now, with what was known.
+	async others( me , found ) {
+		const all = await Promise.all( [ ...found ].filter( ( [ id , { first } ] ) => first && id !== me ).map( async ( [ id , one ] ) => [ one , await Firsts.of( "persons" , id ) ] ) );
+		return new Map( all.filter( ( [ one , before ] ) => before && before.person !== this.whose( one ) ) );
+	},
+
+	whose( { isOwner , person } ) {
+		return isOwner ? "owner" : person;
+	},
+
+	async keepWhose( one ) {
+		const [ before , isSure ] = [ await Firsts.of( "persons" , one.account ) , one.state !== "new" ];
+		if ( !before || isSure && !before.isSure ) await Firsts.keep( "persons" , one.account , { person: this.whose( one ) , isSure } );
 	},
 
 	// own gives the keys of one's own account. They come out of its own secret, whatever the host
@@ -83,15 +109,22 @@ const Trust = {
 			if ( texts.length === 0 ) return { ...this.nobody() , person };
 			const keys = await this.keysOf( id , item.keys , texts );
 			const { number , hash: first } = texts[ 0 ];
-			return { person , isOwner , keys , newest: Math.max( 0 , ...keys.keys() ) , state: isOwner ? "vouched" : "new" , first , number , last: texts.at( -1 ).number };
+			// Every account gets a new key along with each new one of its person, so the host cannot leave out
+			// the newest.
+			const last = texts.at( -1 ).number;
+			if ( keys.size > 0 && !keys.has( last ) ) throw new CannotOpen();
+			const hashes = new Map( texts.map( ( one ) => [ one.number , one.hash ] ) );
+			return { person , isOwner , keys , newest: keys.size > 0 ? last : 0 , state: isOwner ? "vouched" : "new" , first , number , last , hashes };
 		} catch ( error ) {
 			if ( error instanceof HostError ) throw error;
 			console.error( error );
-			return { ...this.nobody() , person , state: "changed" };
+			return { ...this.nobody() , person , isOwner , state: "changed" };
 		}
 	},
 
-	// vouch goes from everybody who is trusted to those for whom they vouch, and on from there.
+	// vouch goes from everybody who is trusted to those for whom they vouch, and on from there. Only what
+	// their newest key signed counts, because a device that was removed has the older ones. Nor does what somebody signed count who was removed
+	// in this browser.
 	async vouch( found , said ) {
 		for ( let isMore = true; isMore; ) {
 			isMore = false;
@@ -99,7 +132,7 @@ const Trust = {
 				if ( one.state !== "new" ) continue;
 				for ( const { account , number , hash , signature } of said.get( id ).known ) {
 					const by = found.get( account );
-					const key = [ "own" , "vouched" ].includes( by?.state ) && by.keys.get( number );
+					const key = [ "own" , "vouched" ].includes( by?.state ) && !by.isRemoved && number === by.newest && by.keys.get( number );
 					if ( !key || hash !== one.first || !await this.isKnown( key , one , signature ) ) continue;
 					one.state = "vouched";
 					isMore = true;
@@ -117,25 +150,54 @@ const Trust = {
 		}
 	},
 
+	async before( { person } ) {
+		return this.seen.get( person ) ?? await Store.kept( "people" , person );
+	},
+
+	// isOlder says whether texts of the same person lack one that this browser has seen.
+	isOlder( { first , last , hashes } , before ) {
+		return before?.first === first && ( before.last > last || Boolean( before.hash ) && hashes.get( before.last ) !== before.hash );
+	},
+
 	// compare looks whether this browser knows the person. What it has seen cannot be gone again,
-	// and only somebody who is vouched for can have started anew.
+	// and only somebody who is vouched for can have started anew. The key before signs the next one, so
+	// whoever has an older one could come with another text after it.
 	async compare( one ) {
-		const { person , first , last } = one;
-		const before = this.seen.get( person ) ?? await Store.kept( "people" , person );
+		const { person , first , last , hashes } = one;
+		const before = await this.before( one );
 		const isSame = before?.first === first;
-		if ( before && ( isSame ? before.last > last : one.state !== "vouched" ) ) {
+		if ( before && ( isSame ? this.isOlder( one , before ) : one.state !== "vouched" ) ) {
 			one.state = "changed";
 			return;
 		}
 		// Somebody whom nobody has checked is still that the next time.
 		if ( isSame && one.state === "new" && !before.isUnchecked ) one.state = "seen";
-		this.remember( person , { first , last , ...one.state === "new" && { isUnchecked: true } } );
+		this.remember( person , { first , last , hash: hashes.get( last ) , ...one.state === "new" && { isUnchecked: true } } );
+	},
+
+	// note remembers when this browser first heard of the newest key of an account, and heardOf gives that:
+	// { number , at }. From then on the host has taken nothing more that an older one signed.
+	async note( account , number ) {
+		const heard = await this.heardOf( account ) ?? { number: 0 , at: 0 };
+		// The clock can have been ahead then.
+		if ( number > heard.number || heard.at > Date.now() ) await Firsts.keep( "newest" , account , { number: Math.max( number , heard.number ) , at: Date.now() } );
+	},
+
+	heardOf( account ) {
+		return Firsts.of( "newest" , account );
 	},
 
 	// accept takes somebody for who the host says, because the person said yes to it.
 	accept( one ) {
 		one.state = "seen";
-		this.remember( one.person , { first: one.first , last: one.last } );
+		this.keepWhose( one ).catch( ( error ) => console.warn( error ) );
+		this.remember( one.person , { first: one.first , last: one.last , hash: one.hashes.get( one.last ) } );
+	},
+
+	// doubt makes somebody whom this browser knows one whom nobody has checked.
+	async doubt( person ) {
+		const seen = this.seen.get( person ) ?? await Store.kept( "people" , person );
+		if ( seen ) this.remember( person , { ...seen , isUnchecked: true } );
 	},
 
 	remember( person , seen ) {
@@ -188,7 +250,7 @@ const Trust = {
 	// does not take it for theirs.
 	async signerOf( me , ask , account , number ) {
 		const found = ( await this.of( me , ask , [ account ] , new Map( [ [ account , [ number ] ] ] ) ) ).get( account );
-		if ( found.state === "changed" ) throw this.changed( account );
+		if ( found.state === "changed" ) throw this.changed( me , account );
 		const key = found.keys.get( number );
 		return key ? Crypt.fromBase64( key.sign ) : null;
 	},
@@ -198,8 +260,8 @@ const Trust = {
 		return this.accounts.get( `${me} ${account}` )?.isOwner === true;
 	},
 
-	changed( account ) {
-		return new HostError( 403 , { code: "key_changed" , message: Text.get( "errors.key_changed" ) , source: "browser" , details: { account } } );
+	changed( me , account ) {
+		return new HostError( 403 , { code: "key_changed" , message: Text.get( this.isOwner( me , account ) ? "errors.key_changed" : "errors.person_key_changed" ) , source: "browser" , details: { account } } );
 	},
 
 	forget() {

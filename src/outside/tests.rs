@@ -11,9 +11,10 @@ use tokio::io::{ AsyncReadExt as _ , AsyncWriteExt as _ , DuplexStream , duplex 
 use tokio::net::{ TcpListener , TcpStream };
 use tokio::time::{ sleep , timeout };
 
+use super::exits::MOST_OF_ONE;
 use super::exits::Telling;
 use super::hello::tests::{ hello , records };
-use super::{ Exit , Exits , Home , Hosts , MOST_CONNECTIONS , MOST_OPEN , Outside , Soon , Ways , Whose };
+use super::{ Exit , Exits , Home , Hosts , MOST_CONNECTIONS , Outside , Soon , Ways , Whose };
 use crate::encryption::Uuid;
 
 const PUBLIC: &str = "93.184.216.34";
@@ -498,7 +499,7 @@ async fn who_gets_out() {
 async fn too_many_connections() {
 	let sandbox = Sandbox::new( &[ "example.com" ] );
 	let mut open = Vec::new();
-	for _ in 0..MOST_OPEN {
+	for _ in 0..MOST_OF_ONE {
 		open.push( sandbox.dig( "example.com:443" ).await );
 	}
 	assert_eq!( sandbox.get( "http://example.com/" ).await.status , 503 );
@@ -509,6 +510,23 @@ async fn too_many_connections() {
 		assert!( tries < 500 , "their places are not free again" );
 		sleep( Duration::from_millis( 10 ) ).await;
 	}
+}
+
+/// Also if it says nothing on them.
+#[ tokio::test ]
+async fn one_sandbox_leaves_connections_for_the_others() {
+	let sandbox = Sandbox::new( &[ "example.com" ] );
+	let mut hosts = Hosts::default();
+	hosts.add( "example.org" ).unwrap();
+	let other = Uuid::random();
+	let _exit = sandbox.exits.add( other , Arc::new( Whose::lambda( "other/lambdas/out" , hosts ) ) );
+	let _open: Vec<_> = ( 0..2 * MOST_OF_ONE ).map( |_| sandbox.connect() ).collect();
+	sleep( Duration::from_millis( 200 ) ).await;
+	assert_eq!( sandbox.get( "http://example.com/" ).await.status , 503 );
+	let ( here , there ) = duplex( 1000 );
+	tokio::spawn( Arc::clone( &sandbox.outside ).serve( there , other ) );
+	let answer = Connection( here ).ask( "GET http://example.org/ HTTP/1.1\r\nHost: x\r\n\r\n" ).await;
+	assert_ne!( answer.status , 503 , "{}" , answer.body );
 }
 
 /// With nothing but the variables that a sandbox has.

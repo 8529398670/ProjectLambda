@@ -70,6 +70,8 @@ export async function look( client , page , accounts = [] ) {
 			return { ...file , length: text.length , start: text.slice( 0 , 40 ) , small: file.copies.length > 0 ? await read( "small" ) : null };
 		}));
 	}
+	// Up to version 133 nothing was marked that was signed with a key that counts no more.
+	for ( const one of [ ...trash , ...Object.values( copies ).flat() ] ) delete one.is_doubtful;
 	const steps = ( await all( ( input ) => client.raw( page , "actions.list" , input ) , {} , "before" ) ).map( ( { action , at , docs } ) => ( { action , at , docs: docs?.length } ) );
 	const jobs = ( await client.send( "jobs.list" , {} ) ).items.map( ( { id , lambda , state } ) => ( { id , lambda , state } ) );
 	const results = {};

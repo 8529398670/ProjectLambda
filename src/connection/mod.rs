@@ -81,7 +81,7 @@ pub enum By {
 	Visitor ,
 	Person( SignedIn ) ,
 	/// Somebody with an API key.
-	Script ,
+	Script( SignedIn ) ,
 }
 
 /// The answer to a sealed message.
@@ -168,8 +168,8 @@ impl Connections {
 	pub fn size_for( &self , start: &[ u8 ] , cookie: &str , site: &Site ) -> Option<( u64 , Share , By )> {
 		let id = Uuid::from_slice( start.get( ..16 )? ).ok()?;
 		let session = match self.memory.find( id , Instant::now() )?.1 {
-			State::Open( Whose::Script ) => {
-				return Some( ( self.call_size , Share::Known , By::Script ) );
+			State::Open( Whose::Script( whose ) ) => {
+				return Some( ( self.call_size , Share::Known , By::Script( whose ) ) );
 			}
 			// Whoever kept a connection of a device that was removed gets no more than strangers.
 			State::Open( whose ) => self
@@ -244,7 +244,7 @@ impl Connections {
 				let beside = outside.beside.take();
 				let beside = match ( whose , beside ) {
 					// Nobody but this connection sealed what a script sends along.
-					( Whose::Script , Some( sealed ) ) if !sealed.is_empty() => {
+					( Whose::Script( _ ) , Some( sealed ) ) if !sealed.is_empty() => {
 						open_beside( &keys.to_host , id , number , &sealed ).ok().map( Some )
 					}
 					( _ , beside ) => Some( beside ) ,
@@ -266,7 +266,7 @@ impl Connections {
 		let ( mut piece , mut events ) = ( None , None );
 		match envelope.beside {
 			Some( Beside::Piece( mut given ) ) => {
-				if whose == Whose::Script {
+				if matches!( whose , Whose::Script( _ ) ) {
 					given.bytes = seal_beside( &keys.to_shell , id , number , &given.bytes );
 				}
 				piece = Some( Box::new( given ) );
@@ -289,7 +289,8 @@ impl Connections {
 		outside: Outside ,
 	) -> Envelope {
 		let session = if let Whose::Session( session ) = whose { Some( session ) } else { None };
-		let came = if whose == Whose::Script { Came::Script } else { Came::Sealed( session ) };
+		let came =
+			if matches!( whose , Whose::Script( _ ) ) { Came::Script } else { Came::Sealed( session ) };
 		self.dispatcher.answer( Sent {
 			body ,
 			beside: outside.beside ,
@@ -388,8 +389,8 @@ impl Connections {
 	/// Whether a key that somebody showed is a good API key. A wrong one is a try, as with a
 	/// link.
 	fn script_of( &self , key: &str , outside: &Outside ) -> Result<Whose , Failure> {
-		if self.dispatcher.is_api_key( key ) {
-			return Ok( Whose::Script );
+		if let Some( whose ) = self.dispatcher.whose_key( key ) {
+			return Ok( Whose::Script( whose ) );
 		}
 		let wait = outside.take_try.as_ref().and_then( |take_try| take_try() );
 		Err( wait.map_or_else( Failure::key_ended , Failure::too_many_requests ) )

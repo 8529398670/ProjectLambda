@@ -153,8 +153,7 @@ impl Reach {
 
 	/// Who takes turns with others: the account, whatever it has open.
 	pub( crate ) fn asker( &self ) -> Asker {
-		let [ first , .. ] = self.account.as_bytes().as_chunks::<8>().0 else { return Asker::HOST };
-		Asker( usize::from_ne_bytes( *first ) )
+		Asker::of( self.account )
 	}
 
 	/// Makes one that reaches nothing.
@@ -619,8 +618,9 @@ fn missing( name: &str ) -> Failure {
 
 /// Knows the API keys. What each may do is decided here with every request.
 pub trait ByApiKey: Send + Sync {
-	/// Whether there is such a key, before anything that was sent with it is read.
-	fn is_good( &self , key: &str ) -> bool;
+	/// Whose key it is, before anything that was sent with it is read. The key stands in the place of a
+	/// session.
+	fn whose( &self , key: &str ) -> Option<SignedIn>;
 
 	/// Whether an app lists a client that runs there.
 	fn has_client_at( &self , _origin: &str ) -> bool {

@@ -144,7 +144,9 @@ const SavedPages = {
 			for ( const kind of [ "pages" , "files" ] ) for ( const name of await Store.names( kind ) ) if ( !own.has( name.split( " " )[ 0 ] ) ) await Store.drop( kind , name );
 			for ( const place of await Store.kinds() ) {
 				const account = Store.accountOf( place );
-				if ( account && !own.has( account ) ) await Store.clear( place );
+				if ( !account || own.has( account ) ) continue;
+				// The host says whose they are, and that can be a lie. So which revisions were there stays known.
+				if ( place.endsWith( " seen" ) ) await Store.clear( place ); else await Store.lose( place );
 			}
 			await this.tidy();
 			await this.tidyFiles();

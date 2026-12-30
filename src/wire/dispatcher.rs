@@ -5,7 +5,8 @@ use std::time::Instant;
 use jiff::Timestamp;
 
 use super::registry::{
-	AS_OWNER , AskedByKey , ByApiKey , Call , Caller , Callers , Kind , Reach , Registered , Registry , Verb ,
+	AS_OWNER , AskedByKey , ByApiKey , Call , Caller , Callers , Kind , Reach , Registered , Registry ,
+	SignedIn , Verb ,
 };
 use super::request::{ self , Came , Request , Sent };
 use super::{ Envelope , Failure };
@@ -81,10 +82,10 @@ impl Dispatcher {
 		Self { api_keys: Some( api_keys ) , ..self }
 	}
 
-	/// Whether there is such an API key. It waits for the disk.
+	/// Whose API key it is, if there is such a one. It waits for the disk.
 	#[ must_use ]
-	pub fn is_api_key( &self , key: &str ) -> bool {
-		self.api_keys.as_ref().is_some_and( |keys| keys.is_good( key ) )
+	pub fn whose_key( &self , key: &str ) -> Option<SignedIn> {
+		self.api_keys.as_ref()?.whose( key )
 	}
 
 	/// Whether a client of an app runs there.
@@ -414,7 +415,7 @@ impl Dispatcher {
 		request: &Request ,
 		verb: Option<&Verb> ,
 	) -> Result<Caller , Failure> {
-		if !keys.is_good( key ) {
+		if keys.whose( key ).is_none() {
 			// The key of a page is not for this way. Whoever has it learns nothing new.
 			if sent.came != Came::Script && self.callers.by_key( key , sent.came ).is_ok() {
 				return Err( Failure::not_sealed() );

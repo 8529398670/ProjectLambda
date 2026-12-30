@@ -7,6 +7,7 @@ use anyhow::{ Context as _ , Result };
 use jiff::Timestamp;
 use serde_json::Value;
 
+use super::groups::everyone_of;
 use super::save::{ follow , forget_account , put_group };
 use super::store::{
 	EVERYONE , Head , JOINED , Reaches , SealedSecret , Version , find , pair , version_place ,
@@ -115,20 +116,29 @@ fn comes( there: &Tx , head: &Head , list: &List , common: Common<'_> ) -> Resul
 	Ok( true )
 }
 
-/// Brings a list of an export along as it is, with its groups, unless it is here already.
-pub( crate ) fn take_in( there: &Tx , out: &WriteTx , id: Uuid , now: Timestamp ) -> Result<()> {
+/// Brings a list of an export along as it is, with its groups, unless it is here already. Nobody
+/// signed that an admin named a group or who named it, so an admin has to name it again before
+/// settings mean it.
+pub( crate ) fn take_in(
+	there: &Tx ,
+	out: &WriteTx ,
+	instance: Uuid ,
+	id: Uuid ,
+	now: Timestamp ,
+) -> Result<()> {
 	if out.get::<Head>( LIST_HEADS , id.as_bytes() )?.is_some() {
 		return Ok( () );
 	}
-	let ( _ , list ) = find( there , id )?.context( "a doc is under a list that is not there" )?;
+	let ( head , list ) = find( there , id )?.context( "a doc is under a list that is not there" )?;
 	for group in list.groups() {
-		take_in( there , out , group , now )?;
+		take_in( there , out , instance , group , now )?;
 	}
 	copy( there , out , id )?;
+	out.put( LIST_HEADS , id.as_bytes() , &Head { is_admins: false , named_by: None , ..head } )?;
 	for group in list.groups() {
 		put_group( out , group , id )?;
 	}
-	if super::store::everyone( there )? == Some( id ) {
+	if id == everyone_of( instance ) && super::store::everyone( out )?.is_none() {
 		out.put( LIST_NUMBERS , EVERYONE , &id )?;
 	}
 	follow( out , &list , None , now )

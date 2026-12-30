@@ -1,7 +1,10 @@
 // Apps with an address of their own: how a browser gets in there from the host's own
 // address, what it can do there, and how it ends.
-import { another , expect , frameOf , fromMenu , isKept , openAway , signIn , test as base } from "./fixtures.js";
+import { another , expect , frameOf , fromMenu , isKept , isOpen , join , openAway , signIn , test as base } from "./fixtures.js";
+import { readFile , readdir , writeFile } from "node:fs/promises";
+import path from "node:path";
 import { MAIN , TEST , NOTES , TestHost } from "./host.js";
+import { answering , make , read as titleOf , run } from "./share.js";
 
 const test = base.extend( {
 	named: async ( {} , use ) => {
@@ -126,6 +129,11 @@ test( "someone signed out signs in on the way" , async ( { page , named } ) => {
 	expect( await save( await frameOf( page ) , "after" ) ).toBe( "saved" );
 });
 
+// goOn leaves a page that stays because something in it is not saved.
+async function goOn( page ) {
+	await page.locator( "#held-go" ).click();
+}
+
 test( "a browser that cannot open docs gets in without them" , async ( { page , named } ) => {
 	await page.goto( ( await linkOf( named ) ).split( "&key=" )[ 0 ] );
 	await page.locator( "#sign-in-button" ).click();
@@ -133,6 +141,7 @@ test( "a browser that cannot open docs gets in without them" , async ( { page , 
 	await page.goto( `${TEST}/` );
 	const frame = await frameOf( page );
 	const saving = save( frame , "closed" ).catch( () => {} );
+	await goOn( page );
 	await expect( page.locator( "#screen-pass" ) ).toContainText( "Open them in My account at lambda.site-one.test" );
 	await saving;
 	await page.locator( "#pass-account" ).click();
@@ -354,13 +363,18 @@ test( "after new keys, a pass is renewed by itself and a link is not" , async ( 
 		await removeAnother( late );
 		const before = visits.length;
 		save( again , "late" ).catch( () => {} );
-		await expect( home.locator( "#screen-pass" ) ).toContainText( "may not be saved" );
+		await expect( home.locator( "#held" ) ).toBeVisible();
+		expect( await home.evaluate( () => Sharing.keepUp( Page.current ).then( () => "" , ( { code } ) => code ) ) ).toBe( "docs_closed" );
+		await expect( home.locator( "#held" ) ).toBeVisible();
 		expect( visits.length ).toBe( before );
-		await home.locator( "#pass-button" ).click();
+		await goOn( home );
+		await expect.poll( () => visits.length ).toBeGreaterThan( before );
+		await expect( home ).toHaveURL( `${TEST}/` );
 		expect( await read( await frameOf( home ) , "late" ) ).toBe( "not_found" );
 
 		await device.goto( `${TEST}/` );
 		save( await frameOf( device ) , "link" ).catch( () => {} );
+		await goOn( device );
 		await expect( device.locator( "#screen-pass" ) ).toContainText( "Make a new link for the app" );
 		await expect( device.locator( "#pass-button" ) ).toBeHidden();
 		await device.locator( "#paste-link" ).fill( await appLink( home , "Test" ) );
@@ -439,4 +453,109 @@ test( "somebody else gets into an app at its own address with their own keys" , 
 	// The page is loaded again on the way, which ends what was asked there.
 	await expect.poll( async () => read( await frameOf( page ) , "of-alex" ).catch( () => "on the way" ) ).toBe( "Milk" );
 	await context.close();
+});
+
+// Whoever had more devices was here before. Then somebody else signs in with a link for that app.
+for ( const way of [ "over the session" , "after the session ended" ] ) test( `another person's link for the app, ${way}` , async ( { home , browser , named } ) => {
+	const invited = await home.evaluate( async () => {
+		const { items } = await Transport.send( "accounts.list" );
+		return ( await Letting.invite( items[ 0 ].id , "user" , {} ) ).link;
+	});
+	const context = await browser.newContext( { ignoreHTTPSErrors: true , proxy: { server: named.tunnel.address } } );
+	const other = await context.newPage();
+	await join( other , invited , "Alex" );
+	await isOpen( other );
+	// Each link makes the list of devices longer once somebody used it.
+	await home.evaluate( async () => { for ( let left = 3; left > 0; left-- ) await Owner.save( async () => ( { next: await Owner.write( Owner.after( Owner.version.list.holders ) , Owner.secret ) , secret: Owner.secret , holders: [] , accounts: [] } ) ); } );
+	await home.goto( `${TEST}/` );
+	expect( await save( await frameOf( home ) , "sams" ) ).toBe( "saved" );
+	const listOf = () => home.evaluate( async () => ( await Device.read() ).list );
+	const before = await listOf();
+	const link = await appLink( other , "Test" );
+	if ( way.startsWith( "after" ) ) await home.context().clearCookies( { domain: new URL( TEST ).hostname } );
+	expect( await save( await useLink( home , link ) , "alexs" ) ).toBe( "saved" );
+	const now = await listOf();
+	expect( now.person ).not.toBe( before.person );
+	expect( now.number ).toBeLessThan( before.number );
+	await home.goto( `${TEST}/` );
+	expect( await read( await frameOf( home ) , "alexs" ) ).toBe( "Milk" );
+	await context.close();
+});
+
+// Such a link says nothing of who came, so the next one here counts as somebody else.
+test( "a link for the app without keys leaves nothing of who was here before" , async ( { home } ) => {
+	const link = await appLink( home , "Test" );
+	await home.goto( `${TEST}/` );
+	const frame = await frameOf( home );
+	expect( await save( frame , "sams" ) ).toBe( "saved" );
+	const place = await home.evaluate( () => `${Page.current.collections.find( ( { name } ) => name === "cards" ).id} ${Page.current.me.id}` );
+	const bodies = () => home.evaluate( async ( place ) => ( ( await Store.read( place ) )?.docs ?? [] ).filter( ( { sealed } ) => sealed?.body ).length , place );
+	await home.reload();
+	expect( await read( await frameOf( home ) , "sams" ) ).toBe( "Milk" );
+	await expect.poll( bodies ).toBe( 1 );
+	await home.context().clearCookies( { domain: new URL( TEST ).hostname } );
+	await home.goto( link.split( "&key=" )[ 0 ] );
+	await home.locator( "#sign-in-button" ).click();
+	await expect.poll( () => home.evaluate( async () => ( await Device.read() )?.list ?? "none" ).catch( () => "on the way" ) ).toBe( "none" );
+	expect( await bodies() ).toBe( 0 );
+});
+
+// move gives the app Test another line for its address, and starts the host again.
+async function move( named , from , to ) {
+	await named.halt();
+	let count = 0;
+	for ( const file of await readdir( named.folder , { recursive: true } ) ) {
+		if ( !file.endsWith( ".yaml" ) ) continue;
+		const place = path.join( named.folder , file );
+		const text = await readFile( place , "utf8" );
+		if ( !text.includes( from ) ) continue;
+		await writeFile( place , text.replace( from , to ) );
+		count++;
+	}
+	expect( count ).toBeGreaterThan( 0 );
+	await named.relaunch();
+}
+
+test( "a view link opens where it was made, and its key goes nowhere else" , async ( { home , named , browser } ) => {
+	await move( named , `address: ${TEST}` , "# no address" );
+	await home.goto( `${MAIN}/test` );
+	const mine = await frameOf( home );
+	expect( await make( mine , "plan" ) ).toBe( "" );
+	const { address } = await answering( home , "yes" , () => run( mine , () => host.links.make( { collection: "cards" , id: "plan" } ) ) );
+	expect( address ).toContain( `${MAIN}/test/_view/` );
+	await move( named , "# no address" , `address: ${TEST}` );
+	await another( browser , async ( page ) => {
+		const visits = visitsOf( page );
+		await page.goto( address );
+		expect( await titleOf( await frameOf( page ) , "plan" ) ).toBe( "plan" );
+		expect( visits.filter( ( url ) => !url.startsWith( MAIN ) ) ).toEqual( [] );
+	});
+	// The host names another address, as one that wants the key would.
+	await another( browser , async ( page ) => {
+		await page.addInitScript( ( to ) => { if ( window === top ) addEventListener( "DOMContentLoaded" , () => {
+			const { ask } = Transport;
+			Transport.ask = async function( request , ...rest ) {
+				const answer = await ask.call( this , request , ...rest );
+				return request.verb === "links.open" ? { ...answer , result: { address: to } } : answer;
+			};
+		} , { once: true } ); } , NOTES );
+		const visits = visitsOf( page );
+		await page.goto( address );
+		await expect( page.locator( "#screen-link" ) ).toBeVisible();
+		expect( visits.filter( ( url ) => !url.startsWith( MAIN ) ) ).toEqual( [] );
+	});
+});
+
+test( "two tabs of a new browser get in at once" , async ( { home , context } ) => {
+	const tabs = [ await context.newPage() , await context.newPage() ];
+	// Each leaves again by itself for the pass.
+	await Promise.all( tabs.map( ( tab ) => tab.goto( `${TEST}/` ).catch( () => {} ) ) );
+	const frames = await Promise.all( tabs.map( ( tab ) => frameOf( tab ) ) );
+	expect( await save( frames[ 0 ] , "both" ) ).toBe( "saved" );
+	await expect.poll( () => read( frames[ 1 ] , "both" ) ).toBe( "Milk" );
+	for ( const tab of tabs ) {
+		await tab.reload();
+		expect( await read( await frameOf( tab ) , "both" ) ).toBe( "Milk" );
+	}
+	await isAt( home , `${MAIN}/` );
 });

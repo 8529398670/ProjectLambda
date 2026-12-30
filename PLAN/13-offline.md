@@ -55,7 +55,7 @@ A page can say for one change that the last one wins, such as for the place of a
 
 With the host there, nobody is asked. An app saves a text that people type on the condition that nobody was faster, and otherwise puts both texts together with `host.mergeText`, which leaves out no new word of either.
 
-Whichever value is not used is kept in the history, so it can still be picked later. Changes that need a decision stay in the bar, and also go in the person’s [notification list](21-outside-services.md#notifications).
+Whichever value is not used is kept in the history, so it can still be picked later. Changes that need a decision, or that were refused, stay in a line below the bar. It is on every screen of the shell, also for an app that does not open any more. They are not in the notification list, because only this browser knows of them.
 
 ## What an admin can set
 

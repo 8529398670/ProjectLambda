@@ -1,6 +1,7 @@
 //! Finds what is due and starts it.
 
 use std::collections::HashMap;
+use std::collections::hash_map::Entry::{ Occupied , Vacant };
 use std::sync::Arc;
 
 use anyhow::Result;
@@ -10,6 +11,7 @@ use tokio::sync::watch;
 use super::record::{ self , Paused , Schedule , When };
 use super::{ Alone , Schedules };
 use crate::actions::{ self , About , Direction };
+use crate::api_keys;
 use crate::collections::Collection;
 use crate::docs::Change;
 use crate::encryption::Uuid;
@@ -17,6 +19,7 @@ use crate::jobs::{ From , Start };
 use crate::json::{ Json , Object };
 use crate::links;
 use crate::log;
+use crate::log::caught;
 use crate::people::Instance;
 use crate::wire::{ Access , Failure , Reach };
 
@@ -31,25 +34,40 @@ const AHEAD: SignedDuration = SignedDuration::from_mins( 2 );
 const QUIET: SignedDuration = SignedDuration::from_secs( 3 );
 const LONGEST_WAIT: SignedDuration = SignedDuration::from_secs( 30 );
 
-/// How many docs a trigger takes at once. It goes on when their runs have ended.
+/// How many docs a trigger takes at once, and how many entries of a box. It goes on when their runs have ended.
 const TAKEN: usize = 10;
 
 /// How many can wait for one trigger.
 const MOST_BEHIND: usize = 1000;
 
+/// If the clock was further ahead than this, the next times that came from it are wrong.
+const AHEAD_AT_MOST: SignedDuration = SignedDuration::from_hours( 2 );
+
 /// How many triggers in a row can set one another off.
 const DEEPEST: u32 = 5;
+
+/// How long after a look that failed there is another one. Nothing else may lead to it.
+const AFTER_FAILURE: SignedDuration = SignedDuration::from_secs( 10 );
+
+/// The number of the last change in a collection, and one that grows with each entry of its boxes.
+/// They stay apart, so that nothing in one hides something in the other. It is nothing for a
+/// collection that is gone.
+type State = Option<( u64 , u64 )>;
 
 /// What is known of an instance, so that the disk is only read when something changed.
 pub( super ) struct Known {
 	feed: watch::Receiver<()> ,
 	is_new: bool ,
+	/// When it looks again as if it were new, after a look that failed.
+	again: Option<Timestamp> ,
+	/// What time it was at the last look.
+	looked: Timestamp ,
 	/// When the next schedule is due.
 	next: Option<Timestamp> ,
 	/// The triggers for which something changed, by their ID.
 	waiting: HashMap<Uuid , Waiting> ,
-	/// The number of the last change of each collection that a trigger is for.
-	seen: HashMap<Uuid , u64> ,
+	/// How the collection of each trigger was at the last look.
+	seen: HashMap<Uuid , State> ,
 }
 
 /// What has become of whoever a schedule is for.
@@ -60,6 +78,8 @@ enum Standing {
 	Away ,
 	/// They cannot open the app.
 	Closed ,
+	/// The key that made it is not good any more.
+	NoKey ,
 	Gone ,
 }
 
@@ -86,8 +106,12 @@ impl Schedules {
 			{
 				continue;
 			}
-			if let Err( error ) = self.look( &instance , now , &mut soon ) {
+			if let Err( error ) = caught( || self.look( &instance , now , &mut soon ) ) {
 				log!( "[error] the schedules of {}: {error:#}" , instance.short_name() );
+				// Nothing else would lead to another look, if nobody saves anything.
+				if let Some( known ) = self.lock().get_mut( &instance.id ) {
+					known.again = Some( now + AFTER_FAILURE );
+				}
 			}
 		}
 		self.parts.sandboxes.expect( &soon );
@@ -99,27 +123,55 @@ impl Schedules {
 		now: Timestamp ,
 		soon: &mut HashMap<Uuid , usize> ,
 	) -> Result<()> {
-		let ( is_due , has_changed ) = {
+		let ( is_due , has_changed , was_ahead ) = {
 			let mut all = self.lock();
 			let known = all.entry( instance.id ).or_insert_with( || Known {
 				feed: instance.database.feed() ,
 				is_new: true ,
+				again: None ,
+				looked: now ,
 				next: None ,
 				waiting: HashMap::new() ,
 				seen: HashMap::new() ,
 			});
-			let is_new = std::mem::take( &mut known.is_new );
+			// A clock that was ahead must not keep it waiting.
+			let is_again =
+				known.again.is_some_and( |again| again <= now || again > now + AFTER_FAILURE );
+			let is_new = std::mem::take( &mut known.is_new ) || is_again;
+			if is_again {
+				known.again = None;
+			}
 			let has_changed = known.feed.has_changed().unwrap_or( true ) || is_new;
 			known.feed.mark_unchanged();
-			( known.next.is_some_and( |next| next <= now + AHEAD ) , has_changed )
+			let was_ahead = is_new || now + AHEAD_AT_MOST < known.looked;
+			known.looked = now;
+			( known.next.is_some_and( |next| next <= now + AHEAD ) , has_changed , was_ahead )
 		};
-		if is_due || has_changed {
-			let ( due , next ) = instance.database.view( |tx| record::due( tx , now , AT_ONCE ) )?;
+		#[ cfg( test ) ]
+		anyhow::ensure!( !self.is_disk_full.load( std::sync::atomic::Ordering::Relaxed ) , "no room" );
+		if was_ahead {
+			instance.database.update( |tx| record::mend( tx , now , AHEAD_AT_MOST ) )?;
+		}
+		if is_due || has_changed || was_ahead {
+			// Those that cannot run stay due, and must not keep the others of the instance waiting.
+			let ( due , next ) = instance.database.view( |tx| record::due( tx , now , usize::MAX ) )?;
+			let ( mut started , mut failed ) = ( 0 , None );
 			for ( account , id ) in due {
-				self.run_schedule( instance , ( account , id ) , now )?;
+				if started == AT_ONCE {
+					break;
+				}
+				match self.run_schedule( instance , ( account , id ) , now ) {
+					Ok( is_started ) => started += usize::from( is_started ) ,
+					Err( error ) => failed = Some( ( id , error ) ) ,
+				}
+			}
+			if let Some( ( id , error ) ) = failed {
+				log!( "[error] the schedule {id}: {error:#}" );
 			}
 			let ( coming , _ ) =
 				instance.database.view( |tx| record::due( tx , now + AHEAD , AT_ONCE ) )?;
+			// One that could not run is due still, although nothing changes until then.
+			let next = if coming.is_empty() { next } else { Some( now ) };
 			for ( account , id ) in coming {
 				let found = instance.database.view( |tx| record::find( tx , account , id ) )?;
 				if let Some( found ) = found
@@ -147,9 +199,16 @@ impl Schedules {
 		if ready.is_empty() {
 			return Ok( () );
 		}
+		let mut boxes = HashMap::new();
 		for ( id , trigger ) in instance.database.view( record::triggers )? {
-			if ready.contains( &id ) && self.run_trigger( instance , id , trigger , now )? {
-				self.stop_waiting( instance.id , id );
+			if !ready.contains( &id ) {
+				continue;
+			}
+			match self.run_trigger( instance , id , trigger , now , &mut boxes ) {
+				Ok( true ) => self.stop_waiting( instance.id , id ) ,
+				Ok( false ) => {}
+				// It waits on, and is in nobody's way.
+				Err( error ) => log!( "[error] the trigger {id}: {error:#}" ) ,
 			}
 		}
 		Ok( () )
@@ -164,14 +223,24 @@ impl Schedules {
 	/// Looks which triggers have to look at their collections.
 	fn note_changes( &self , instance: &Instance , now: Timestamp ) -> Result<()> {
 		let found = instance.database.view( |tx| {
-			let mut found = Vec::new();
+			let mut all = Vec::new();
 			for ( id , trigger ) in record::triggers( tx )? {
 				let When::Changes( collection ) = trigger.when else { continue };
-				let docs = Collection::state( tx , collection )?.newest_change;
-				let entries = links::entries_in( tx , collection )?;
-				found.push( ( id , docs.wrapping_add( entries ) ) );
+				all.push( ( id , collection ) );
 			}
-			Ok( found )
+			let mut newest = links::entries_in( tx , &all.iter().map( |one| one.1 ).collect() )?;
+			// Many triggers can wait for the same collection.
+			let mut states = HashMap::new();
+			for ( _ , collection ) in &all {
+				if !states.contains_key( collection ) {
+					let entries = newest.remove( collection ).unwrap_or_default();
+					// One that is gone for good has nothing more, and its triggers are paused.
+					let docs = Collection::find_state( tx , *collection )?;
+					let state = docs.map( |docs| ( docs.newest_change , entries ) );
+					states.insert( *collection , state );
+				}
+			}
+			Ok( all.into_iter().map( |( id , of )| ( id , states[ &of ] ) ).collect::<Vec<_>>() )
 		})?;
 		let mut all = self.lock();
 		let Some( known ) = all.get_mut( &instance.id ) else { return Ok( () ) };
@@ -189,10 +258,14 @@ impl Schedules {
 
 	/// Refuses to run one whose person cannot open its app any more.
 	pub( super ) fn check_open( &self , one: &Schedule ) -> Result<()> {
-		if self.standing( one )? == Standing::Good {
-			return Ok( () );
-		}
-		Err( Failure::not_possible( "Its app is closed to you, or it is gone." ).into() )
+		let message = match self.standing( one )? {
+			Standing::Good => return Ok( () ) ,
+			Standing::NoKey => {
+				"The API key that made it was stopped or has ended. Make it again with another one."
+			}
+			_ => "Its app is closed to you, or it is gone." ,
+		};
+		Err( Failure::not_possible( message ).into() )
 	}
 
 	/// Whether an account is there and can open an app now.
@@ -201,7 +274,17 @@ impl Schedules {
 	}
 
 	fn standing( &self , one: &Schedule ) -> Result<Standing> {
-		self.standing_of( one.account , one.app )
+		let found = self.standing_of( one.account , one.app )?;
+		let Some( key ) = one.key.filter( |_| found == Standing::Good ) else { return Ok( found ) };
+		let people = &self.parts.people;
+		let is_good = people
+			.database()
+			.view( |tx| api_keys::is_good_for( tx , key , one.account , people.time() ) )?
+			&& self
+				.still_calls
+				.get()
+				.map_or( Ok( true ) , |ask| ask( key , one.account , one.app , &one.lambda ) )?;
+		Ok( if is_good { found } else { Standing::NoKey } )
 	}
 
 	fn standing_of( &self , account: Uuid , app: Uuid ) -> Result<Standing> {
@@ -223,15 +306,24 @@ impl Schedules {
 		})
 	}
 
-	/// Pauses it, and tells its person.
+	/// Pauses it, and tells its person. One that somebody changed meanwhile goes on, because the
+	/// reason can be gone with that.
 	fn pause( &self , instance: &Instance , id: Uuid , one: &Schedule , why: Paused ) -> Result<()> {
-		instance.database.update( |tx| {
-			let Some( before ) = record::find( tx , one.account , id )? else { return Ok( () ) };
-			let after = Schedule { paused: Some( why ) , ..before.clone() };
-			record::put( tx , id , Some( &before ) , Some( &after ) )
+		let is_paused = instance.database.update( |tx| {
+			let before = record::find( tx , one.account , id )?;
+			if before.as_ref() != Some( one ) {
+				return Ok( false );
+			}
+			let after = Schedule { paused: Some( why ) , ..one.clone() };
+			record::put( tx , id , before.as_ref() , Some( &after ) )?;
+			Ok( true )
 		})?;
+		if !is_paused {
+			return Ok( () );
+		}
 		let kind = match why {
 			Paused::Flood => "told.schedule_flood" ,
+			Paused::Key => "told.schedule_key" ,
 			_ => "told.schedule_closed" ,
 		};
 		self.tell( one.account , kind , one.shown_name() , id )
@@ -250,6 +342,10 @@ impl Schedules {
 			Standing::Good => Ok( true ) ,
 			Standing::Closed => {
 				self.pause( instance , id , one , Paused::Closed )?;
+				Ok( false )
+			}
+			Standing::NoKey => {
+				self.pause( instance , id , one , Paused::Key )?;
 				Ok( false )
 			}
 			Standing::Away => {
@@ -277,22 +373,60 @@ impl Schedules {
 		}
 	}
 
-	/// Starts a schedule whose time has come.
+	/// Pauses one whose lambda is gone, and says whether that is done. Whatever else went wrong, such
+	/// as a disk without room, goes by, and it stays due until then.
+	fn not_prepared(
+		&self ,
+		instance: &Instance ,
+		( id , one ): ( Uuid , &Schedule ) ,
+		error: anyhow::Error ,
+	) -> Result<bool> {
+		match error.downcast_ref::<Failure>() {
+			Some( failure ) if failure.status == 404 => {
+				log!( "[schedule] {} cannot run: {error:#}" , one.lambda );
+				self.pause( instance , id , one , Paused::Closed )?;
+				Ok( true )
+			}
+			Some( _ ) => Ok( false ) ,
+			None => Err( error ) ,
+		}
+	}
+
+	/// Starts a schedule whose time has come, and says whether it did.
 	fn run_schedule(
 		&self ,
 		instance: &Arc<Instance> ,
 		( account , id ): ( Uuid , Uuid ) ,
 		now: Timestamp ,
-	) -> Result<()> {
+	) -> Result<bool> {
 		let found = instance.database.view( |tx| record::find( tx , account , id ) )?;
-		let Some( one ) = found else { return Ok( () ) };
+		let Some( one ) = found else { return Ok( false ) };
+		// The clock was behind meanwhile, and this time had its run before that.
+		if one.next.zip( one.ran ).is_some_and( |( next , ran )| next <= ran && ran <= now )
+			// What was missed since that run is made up for as always.
+			&& let Some( next ) = one.ran.and_then( |ran| one.next_after( ran ) )
+		{
+			return instance.database.update( |tx| {
+				let before = record::find( tx , account , id )?;
+				if before.as_ref() == Some( &one ) {
+					let after = Schedule { next: Some( next ) , ..one.clone() };
+					record::put( tx , id , Some( &one ) , Some( &after ) )?;
+				}
+				Ok( false )
+			});
+		}
 		if !self.can_run( instance , id , &one , now )? {
-			return Ok( () );
+			return Ok( false );
 		}
 		let is_going = self.parts.jobs.going( id ) > 0;
 		// Without room it stays due.
 		if !is_going && !self.parts.jobs.has_room( account )? {
-			return Ok( () );
+			return Ok( false );
+		}
+		let next = one.next_after( now.max( one.next.unwrap_or( now ) ) );
+		// One for a single time has no other, so it waits for the one before it.
+		if is_going && next.is_none() {
+			return Ok( false );
 		}
 		let prepared = if is_going {
 			None
@@ -301,8 +435,7 @@ impl Schedules {
 			match self.parts.jobs.prepare( start ) {
 				Ok( prepared ) => Some( prepared ) ,
 				Err( error ) => {
-					log!( "[schedule] {} cannot run: {error:#}" , one.lambda );
-					return self.pause( instance , id , &one , Paused::Closed );
+					return self.not_prepared( instance , ( id , &one ) , error ).map( |_| false );
 				}
 			}
 		};
@@ -314,7 +447,7 @@ impl Schedules {
 			}
 			let mut after = before.clone();
 			// The clock can have been set back.
-			after.next = before.next_after( now.max( before.next.unwrap_or( now ) ) );
+			after.next = next;
 			if let Some( prepared ) = &prepared {
 				prepared.save( tx )?;
 				( after.job , after.ran ) = ( Some( prepared.id() ) , Some( now ) );
@@ -326,10 +459,9 @@ impl Schedules {
 			record::put( tx , id , Some( &before ) , after.as_ref() )?;
 			Ok( true )
 		})?;
-		if let ( true , Some( prepared ) ) = ( is_saved , prepared ) {
-			self.parts.jobs.enter( prepared );
-		}
-		Ok( () )
+		let Some( prepared ) = prepared.filter( |_| is_saved ) else { return Ok( false ) };
+		self.parts.jobs.enter( prepared );
+		Ok( true )
 	}
 
 	/// Starts one job for each doc that changed. It says whether that was all of them.
@@ -339,19 +471,20 @@ impl Schedules {
 		id: Uuid ,
 		one: Schedule ,
 		now: Timestamp ,
+		boxes: &mut HashMap<Uuid , links::Looked> ,
 	) -> Result<bool> {
 		let When::Changes( collection ) = one.when else { return Ok( true ) };
 		// The next ones wait where they are.
 		if self.parts.jobs.going( id ) > 0 || !self.parts.jobs.has_room( one.account )? {
 			return Ok( false );
 		}
-		if !self.can_run( instance , id , &one , now )? {
-			return Ok( true );
-		}
 		let Some( collection ) = instance.collections.by_id( collection ) else {
 			self.pause( instance , id , &one , Paused::Closed )?;
 			return Ok( true );
 		};
+		if !self.can_run( instance , id , &one , now )? {
+			return Ok( true );
+		}
 		let reach = Arc::new( reach_of( instance.id , &one , &collection.name ) );
 		let docs = &self.parts.docs;
 		// What was made a moment ago can have been saved after this looked last.
@@ -383,16 +516,28 @@ impl Schedules {
 			let input = input_of( &one.input , of_change( &change , undoes.map( |( _ , way )| way ) ) )?;
 			starts.push( ( input , depth + 1 ) );
 		}
-		let mut entries = one.entries;
+		let ( mut entries , mut more ) = ( one.entries , found.more );
 		if !found.more {
+			let looked = match boxes.entry( collection.id ) {
+				Occupied( there ) => there.into_mut() ,
+				Vacant( empty ) => {
+					empty.insert( links::Looked::at( &instance.database , collection.id )? )
+				}
+			};
 			let new = instance.database.view( |tx| {
-				links::entries_since( tx , instance , ( collection.id , one.account ) , entries )
+				let whose = ( collection.id , one.account );
+				links::entries_since( tx , instance , whose , looked , entries )
 			})?;
 			if new.len() > MOST_BEHIND {
 				self.pause( instance , id , &one , Paused::Flood )?;
 				return Ok( true );
 			}
-			for ( at , drop , entry ) in new {
+			for ( index , ( at , drop , entry ) ) in new.into_iter().enumerate() {
+				// Those of the same time stay together, as the next look begins after it.
+				if index >= TAKEN && at > entries {
+					more = true;
+					break;
+				}
 				entries = entries.max( at );
 				let what = vec![
 					( "what" , "entry".into() ) ,
@@ -406,7 +551,7 @@ impl Schedules {
 		let looked = if found.more { one.looked } else { now };
 		let after = Schedule { position: found.next , looked , entries , ..one.clone() };
 		let is_saved = self.move_on( instance , id , &one , after , starts )?;
-		Ok( is_saved && !found.more )
+		Ok( is_saved && !more )
 	}
 
 	/// Saves how far a trigger is, together with the jobs that this led to. If somebody changed it
@@ -427,11 +572,7 @@ impl Schedules {
 		});
 		let prepared = match prepared.collect::<Result<Vec<_>>>() {
 			Ok( prepared ) => prepared ,
-			Err( error ) => {
-				log!( "[schedule] {} cannot run: {error:#}" , one.lambda );
-				self.pause( instance , id , one , Paused::Closed )?;
-				return Ok( true );
-			}
+			Err( error ) => return self.not_prepared( instance , ( id , one ) , error ) ,
 		};
 		let is_saved = instance.database.update( |tx| {
 			let Some( before ) = record::find( tx , one.account , id )? else { return Ok( false ) };
@@ -486,7 +627,13 @@ pub( super ) fn start_of<'a>(
 		input ,
 		depth: 0 ,
 		key: Some( id ) ,
-		alone: Some( Alone { id , depth , is_hook: false , right: one.right.map( |right| right.id ) } ) ,
+		alone: Some( Alone {
+			id ,
+			depth ,
+			is_hook: false ,
+			right: one.right.map( |right| right.id ) ,
+			by: one.key ,
+		}) ,
 		is_tight: true ,
 		is_quiet: one.right.is_some() ,
 		action ,

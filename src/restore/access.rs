@@ -1,7 +1,7 @@
 //! What a backup cannot know: who may no longer get in since then, and what was deleted for good.
 
 use std::collections::{ BTreeMap , HashSet };
-use std::fs::File;
+use std::fs::{ self , File };
 use std::io::{ BufReader , Read };
 use std::path::Path;
 use std::sync::Arc;
@@ -14,12 +14,15 @@ use serde_json::Value;
 
 use super::open::Opened;
 use super::{ names_in , read_record };
+use crate::apps;
 use crate::backup::early::{ self , Kind };
 use crate::backup::keys::Saved;
+use crate::backup::standing::Standing;
 use crate::backup::{ ACCESS , LISTS_IN , Sent , What , last_access };
 use crate::disk::Space;
 use crate::docs::{ self , Docs , Lost };
 use crate::encryption::{ HostKeys , RecordKey , SealedKind , Uuid , open_record };
+use crate::hooks;
 use crate::jobs;
 use crate::lists;
 use crate::owner;
@@ -28,10 +31,10 @@ use crate::people::{ self , People , end_invites };
 use crate::runner::ProcessRunner;
 use crate::schedules;
 use crate::store::{
-	ACCOUNT_KEYS , ACCOUNT_PUBLIC , ACCOUNTS , APP_KEYS , Bucket , Database , GONE_ACCOUNTS , HOST_FILE ,
-	IMAGES , KNOWN_PEOPLE , LINKS , NOTICES_WAITING , PASSKEYS , PASSWORDS , PEOPLE , PERSON_HOLDERS ,
-	PERSON_KEYS , PERSON_LISTS , PERSON_PUBLIC , PERSON_RECOVERY , PUSH_DEVICES , SECONDS , SESSIONS ,
-	VOUCHERS ,
+	ACCOUNT_KEYS , ACCOUNT_PUBLIC , ACCOUNTS , APP_KEYS , Bucket , CALLBACKS , Database , GONE_ACCOUNTS ,
+	HOST_FILE , IMAGES , KNOWN_PEOPLE , LINKS , NOTICES_WAITING , PASSKEYS , PASSWORDS , PEOPLE ,
+	PERSON_HOLDERS , PERSON_KEYS , PERSON_LISTS , PERSON_PUBLIC , PERSON_RECOVERY , PUSH_DEVICES ,
+	SECONDS , SESSIONS , VOUCHERS , instance_dir ,
 };
 use crate::wire::Limits;
 
@@ -41,6 +44,15 @@ struct About {
 	number: u64 ,
 	at: Timestamp ,
 	gone: Vec<Gone> ,
+	/// What came back with an import since an earlier file said that it is gone.
+	#[ serde( default ) ]
+	back: Vec<Gone> ,
+	/// A file from before there was this does not say it.
+	#[ serde( default ) ]
+	standing: Option<Standing> ,
+	/// Every instance that was there, and when it was put away. As above.
+	#[ serde( default ) ]
+	instances: Option<BTreeMap<Uuid , Option<Timestamp>>> ,
 }
 
 #[ derive( Clone , Copy , Debug , Deserialize ) ]
@@ -61,6 +73,10 @@ pub struct Access {
 	records: Option<Records> ,
 	/// Those about the lists of each instance.
 	lists: BTreeMap<Uuid , Records> ,
+	/// What still stood, if anything says that.
+	standing: Option<Standing> ,
+	/// The instances that were there, and when each was put away, if anything says that.
+	pub instances: Option<BTreeMap<Uuid , Option<Timestamp>>> ,
 	/// With the number and the time of the file that says it.
 	pub gone: Vec<( Gone , Option<u64> , Timestamp )> ,
 	/// The files themselves, by their names.
@@ -85,6 +101,7 @@ impl Access {
 	pub fn from_here( data_dir: &Path , keys: &HostKeys ) -> Result<Self> {
 		let host = Database::open_host( data_dir , keys )?;
 		let mut found = Self { is_here: true , ..Self::default() };
+		let mut standing = Standing::default();
 		let instances = host.view( |tx| {
 			owner::check_lists( tx )?;
 			let mut records = Records::new();
@@ -92,24 +109,34 @@ impl Access {
 				records.insert( bucket.name() , tx.all( bucket )? );
 			}
 			found.records = Some( records );
+			standing = Standing::of_host( tx )?;
 			found.last = last_access( tx )?;
 			found.signed_in = tx.places( SESSIONS , &[] , None , usize::MAX )?.into_iter().collect();
-			people::instance_ids( tx )
+			people::instances_there( tx )
 		})?;
-		for instance in instances {
+		for &instance in instances.keys() {
 			let database =
 				Database::open_instance( data_dir , instance , &keys.instance( instance ) )?;
+			// What cannot be read has no webhook that still stands.
+			let settings = instance_dir( data_dir , instance ).join( "config.yaml" );
+			let webhooks = fs::read_to_string( settings ).map_err( anyhow::Error::from );
+			let webhooks = webhooks.and_then( |text| hooks::read( &text ) ).unwrap_or_default();
 			let lists = database.view( |tx| {
+				standing.add( instance , tx , &webhooks )?;
 				let all = lists::BUCKETS.iter();
 				all.map( |bucket| Ok( ( bucket.name() , tx.all( *bucket )? ) ) ).collect()
 			})?;
 			found.lists.insert( instance , lists );
 			for ( id , early ) in database.view( early::all )? {
+				if early.is_back {
+					continue;
+				}
 				let gone =
 					Gone { instance , collection: early.collection , kind: early.kind , id };
 				found.gone.push( ( gone , early.sent , early.at ) );
 			}
 		}
+		( found.standing , found.instances ) = ( Some( standing ) , Some( instances ) );
 		Ok( found )
 	}
 }
@@ -120,15 +147,29 @@ pub fn read( from: &Path , keys: &[ Saved ] , folder: &Path , own: &HostKeys ) -
 	let mut found = Access::default();
 	let mut next = last + 1;
 	for name in names_in( &from.join( "access" ) )? {
-		let Some( number ) = name.parse().ok().filter( |number| *number > last ) else { continue };
-		for missing in next..number {
-			found.missing.push( format!( "access/{missing:012}: it is missing" ) );
+		// The host gives them no other names, and only these are in the order of their numbers.
+		let number = name.parse().ok().filter( |number| name.len() == 12 && *number > last );
+		let Some( number ) = number.filter( |number| format!( "{number:012}" ) == name ) else {
+			continue;
+		};
+		if next + 1 < number {
+			let until = number - 1;
+			found.missing.push( format!( "access/{next:012} to {until:012}: they are missing" ) );
+		} else if next < number {
+			found.missing.push( format!( "access/{next:012}: it is missing" ) );
 		}
 		next = number + 1;
 		let name = format!( "access/{name}" );
 		match open( &from.join( &name ) , keys , number ) {
 			Ok( ( about , records , lists , ( size , md5 ) ) ) => {
 				( found.records , found.lists ) = ( Some( records ) , lists );
+				( found.standing , found.instances ) = ( about.standing , about.instances );
+				let is_back = |one: &Gone| {
+					about.back
+						.iter()
+						.any( |back| ( back.instance , back.id ) == ( one.instance , one.id ) )
+				};
+				found.gone.retain( |( one , .. )| !is_back( one ) );
 				found.gone
 					.extend( about.gone.into_iter().map( |one| ( one , Some( number ) , about.at ) ) );
 				let what = What::Access( number );
@@ -187,8 +228,21 @@ fn open_all( from: &mut impl Read , key: &RecordKey , into: &mut Records ) -> Re
 	Ok( () )
 }
 
-/// Brings what was put back up to date, ends everything that ran, and says how much was deleted.
-pub fn apply( folder: &Path , keys: &HostKeys , access: &Access , at: Timestamp ) -> Result<usize> {
+/// What is not as it was in the backup.
+#[ derive( Clone , Copy , Debug , Default , PartialEq , Eq ) ]
+pub struct Applied {
+	/// How many docs, files, collections and instances had been deleted for good since then.
+	pub gone: usize ,
+	/// How many webhooks, boxes, services and sites were taken away or changed since then.
+	pub ended: usize ,
+	/// How many schedules had a run that was due before now. It can have happened.
+	pub schedules: usize ,
+	/// How many messages of outgoing webhooks waited. They can have gone out since then.
+	pub messages: usize ,
+}
+
+/// Brings what was put back up to date, ends everything that ran, and says what that changed.
+pub fn apply( folder: &Path , keys: &HostKeys , access: &Access , at: Timestamp ) -> Result<Applied> {
 	let host = Database::open_host( folder , keys )?;
 	if let Some( records ) = &access.records {
 		take_records( &host , records )?;
@@ -227,10 +281,31 @@ pub fn apply( folder: &Path , keys: &HostKeys , access: &Access , at: Timestamp 
 		time: docs::LONGEST ,
 	};
 	let docs = Docs::new( settings , Arc::clone( &people ) );
-	let mut count = 0;
+	let mut applied = Applied::default();
+	if let Some( there ) = &access.instances {
+		for instance in people.instances() {
+			match there.get( &instance.id ) {
+				Some( removed ) if *removed == instance.removed() => {}
+				Some( removed ) => people.mark_removed( &instance , *removed )? ,
+				None => {
+					apps::leave( &people , folder , &instance , at )?;
+					people.purge_instance( &instance )?;
+					applied.gone += 1;
+				}
+			}
+		}
+	}
+	if let Some( standing ) = &access.standing {
+		applied.ended = standing.keep( &people , at )?;
+	}
 	for instance in people.instances() {
 		jobs::end_all( &instance.database , at )?;
-		schedules::after_restore( &instance.database , Timestamp::now() )?;
+		applied.schedules += schedules::after_restore( &instance.database , Timestamp::now() )?;
+		applied.messages += instance.database.update( |tx| {
+			let count = tx.places( CALLBACKS , &[] , None , usize::MAX )?.len();
+			tx.delete_all( CALLBACKS , &[] )?;
+			Ok( count )
+		})?;
 		if let Some( records ) = access.lists.get( &instance.id ) {
 			let here: HashSet<_> = people
 				.database()
@@ -247,10 +322,10 @@ pub fn apply( folder: &Path , keys: &HostKeys , access: &Access , at: Timestamp 
 				Lost { kind , collection , id , at: *at , number: *number }
 			})
 			.collect();
-		count += docs.lose( &instance , &own )?;
+		applied.gone += docs.lose( &instance , &own )?;
 	}
 	docs.sort_for_owner()?;
-	Ok( count )
+	Ok( applied )
 }
 
 fn take_records( host: &Database , records: &Records ) -> Result<()> {

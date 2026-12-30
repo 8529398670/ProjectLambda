@@ -14,7 +14,7 @@ use jiff::Timestamp;
 use serde::{ Deserialize , Serialize };
 
 use super::code;
-use super::moving::{ Moving , RECORDS , lock };
+use super::moving::{ Moving , RECORDS , lock , still_working };
 use super::{ About , OfCollection , Stage , remove_folder , unpack };
 use crate::apps::Goal;
 use crate::attached;
@@ -64,6 +64,12 @@ struct Added {
 	app: Option<Uuid> ,
 	/// The settings that the app had before, if it was replaced.
 	before: Option<String> ,
+	/// Those that the import gave it.
+	#[ serde( default ) ]
+	after: Option<String> ,
+	/// Whether the app was about to be saved. The host can stop right after that.
+	#[ serde( default ) ]
+	has_begun: bool ,
 	collections: Vec<Uuid> ,
 	docs: u64 ,
 }
@@ -114,14 +120,21 @@ impl Moving {
 		all.into_iter().map( |( place , one )| Ok( ( Uuid::from_slice( &place )? , one ) ) ).collect()
 	}
 
-	fn import( &self , id: Uuid ) -> Result<Import> {
-		let found =
-			self.engine.host().people.database().view( |tx| tx.get( RECORDS , id.as_bytes() ) )?;
-		Ok( found.ok_or_else( no_import )? )
+	pub( super ) fn find_import( &self , id: Uuid ) -> Result<Option<Import>> {
+		self.engine.host().people.database().view( |tx| tx.get( RECORDS , id.as_bytes() ) )
 	}
 
+	fn import( &self , id: Uuid ) -> Result<Import> {
+		Ok( self.find_import( id )?.ok_or_else( no_import )? )
+	}
+
+	/// Only for whoever has a claim to it, or has just made it.
 	fn save_import( &self , id: Uuid , import: &Import ) -> Result<()> {
-		self.engine.host().people.database().update( |tx| tx.put( RECORDS , id.as_bytes() , import ) )
+		self.engine
+			.host()
+			.people
+			.database()
+			.update( |tx| tx.replace( RECORDS , id.as_bytes() , import ) )
 	}
 
 	/// Goes on after a restart.
@@ -133,7 +146,9 @@ impl Moving {
 					import.state = State::Arriving;
 					self.save_import( id , &import )?;
 				}
-				State::Taking => self.work( id , move |moving| moving.take_and_say( id ) )? ,
+				State::Taking => {
+					self.work( id , || Ok( () ) , move |moving , ()| moving.take_and_say( id ) )?;
+				}
 				_ => {}
 			}
 		}
@@ -178,31 +193,26 @@ impl Moving {
 	/// # Errors
 	///
 	/// Those of the disk.
-	pub fn add_part( &self , id: Uuid , at: u64 , bytes: &[ u8 ] ) -> Result<u64> {
+	pub fn add_part( self: &Arc<Self> , id: Uuid , at: u64 , bytes: &[ u8 ] ) -> Result<u64> {
+		// Two parts at once would get mixed up.
+		let _busy = self
+			.claim( id )
+			.ok_or_else( || Failure::too_busy( std::time::Duration::from_secs( 1 ) ) )?;
 		let import = self.import( id )?;
 		if import.state != State::Arriving {
 			return Err( not_now().into() );
 		}
-		// Two parts at once would get mixed up.
-		if !lock( &self.busy ).insert( id ) {
-			return Err( Failure::too_busy( std::time::Duration::from_secs( 1 ) ).into() );
+		let mut file = OpenOptions::new().append( true ).open( self.upload( id ) )?;
+		let there = file.metadata()?.len();
+		if there != at || there + bytes.len() as u64 > import.size {
+			return Ok( there );
 		}
-		let add = || {
-			let mut file = OpenOptions::new().append( true ).open( self.upload( id ) )?;
-			let there = file.metadata()?.len();
-			if there != at || there + bytes.len() as u64 > import.size {
-				return Ok( there );
-			}
-			if let Err( error ) = file.write_all( bytes ).and_then( |()| file.sync_data() ) {
-				// A half part would be in the way of the next try.
-				file.set_len( there )?;
-				return Err( error.into() );
-			}
-			Ok( there + bytes.len() as u64 )
-		};
-		let added = add();
-		lock( &self.busy ).remove( &id );
-		added
+		if let Err( error ) = file.write_all( bytes ).and_then( |()| file.sync_data() ) {
+			// A half part would be in the way of the next try.
+			file.set_len( there )?;
+			return Err( error.into() );
+		}
+		Ok( there + bytes.len() as u64 )
 	}
 
 	/// Takes one from a command until `from` ends. Whether it is whole shows when it is opened.
@@ -235,15 +245,19 @@ impl Moving {
 	///
 	/// Those of the disk, and if it is not there whole.
 	pub fn open_import( self: &Arc<Self> , id: Uuid , phrase: &str ) -> Result<()> {
-		let mut import = self.import( id )?;
-		if import.state != State::Arriving || fs::metadata( self.upload( id ) )?.len() != import.size
-		{
-			return Err( not_now().into() );
-		}
-		( import.state , import.problem ) = ( State::Opening , None );
-		self.save_import( id , &import )?;
+		let begin = || {
+			let mut import = self.import( id )?;
+			if import.state != State::Arriving
+				|| fs::metadata( self.upload( id ) )?.len() != import.size
+			{
+				return Err( not_now().into() );
+			}
+			( import.state , import.problem ) = ( State::Opening , None );
+			self.save_import( id , &import )?;
+			Ok( import )
+		};
 		let phrase = zeroize::Zeroizing::new( phrase.to_owned() );
-		self.work( id , move |moving| {
+		self.work( id , begin , move |moving , mut import| {
 			let opened = moving.open_now( id , &phrase );
 			match opened {
 				Ok( stage ) => {
@@ -298,9 +312,10 @@ impl Moving {
 	/// # Errors
 	///
 	/// Those of the disk.
-	pub fn remove_import( &self , id: Uuid ) -> Result<()> {
-		if self.is_busy( id ) || self.import( id )?.is_being_taken() {
-			return Err( Failure::not_possible( "The host is still working on this." ).into() );
+	pub fn remove_import( self: &Arc<Self> , id: Uuid ) -> Result<()> {
+		let busy = ( !self.stays_busy( id ) ).then( || self.claim( id ) ).flatten();
+		if busy.is_none() || self.import( id )?.is_being_taken() {
+			return Err( still_working().into() );
 		}
 		self.drop_import( id )
 	}
@@ -311,6 +326,18 @@ impl Moving {
 		let same = people.instance( stage.about.instance.id ).filter( |instance| !instance.is_test );
 		let first = || people.instance( *people.instance_names().values().next()? );
 		same.or_else( first ).context( "the host has no instance yet" )
+	}
+
+	/// The accounts that an export and an instance have both, and those of their keys that are the
+	/// same.
+	fn common( &self , stage: &Stage , to: &Instance ) -> Result<( BTreeSet<Uuid> , SameKeys )> {
+		self.engine.host().people.database().view( |tx| {
+			let accounts = crate::people::accounts_in( tx , to.id )?;
+			let accounts: BTreeSet<_> =
+				stage.about.owner.accounts().filter( |id| accounts.contains( id ) ).collect();
+			let keys = stage.host.view( |there| same_keys( tx , there , &accounts ) )?;
+			Ok( ( accounts , keys ) )
+		})
 	}
 
 	fn taking<'a>(
@@ -325,14 +352,7 @@ impl Moving {
 		let named = to.collections.find( &one.name );
 		let is_free = own.is_none() && named.is_none();
 		let here = own.as_ref().or( named.as_ref() ).map( |found| found.id );
-		let people = self.engine.host().people.database();
-		let ( accounts , keys ) = people.view( |tx| {
-			let accounts = crate::people::accounts_in( tx , to.id )?;
-			let accounts: BTreeSet<_> =
-				stage.about.owner.accounts().filter( |id| accounts.contains( id ) ).collect();
-			let keys = stage.host.view( |there| same_keys( tx , there , &accounts ) )?;
-			Ok( ( accounts , keys ) )
-		})?;
+		let ( accounts , keys ) = self.common( stage , to )?;
 		Ok( Taking {
 			import: id ,
 			from: &stage.instance ,
@@ -479,18 +499,20 @@ impl Moving {
 	///
 	/// Those of the disk, and if it was not opened.
 	pub fn take( self: &Arc<Self> , id: Uuid , for_app: ForApp ) -> Result<()> {
-		let mut import = self.import( id )?;
-		if !matches!( import.state , State::Ready | State::Undone | State::Taken ) {
-			return Err( not_now().into() );
-		}
-		// The app is only made once.
-		if import.added.app.is_none() {
-			let is_packed = self.engine.host().people.pack().is_some();
-			import.for_app = if is_packed { ForApp::Skip } else { for_app };
-		}
-		( import.state , import.problem ) = ( State::Taking , None );
-		self.save_import( id , &import )?;
-		self.work( id , move |moving| moving.take_and_say( id ) )
+		let begin = || {
+			let mut import = self.import( id )?;
+			if !matches!( import.state , State::Ready | State::Undone | State::Taken ) {
+				return Err( not_now().into() );
+			}
+			// The app is only made once.
+			if import.added.app.is_none() {
+				let is_packed = self.engine.host().people.pack().is_some();
+				import.for_app = if is_packed { ForApp::Skip } else { for_app };
+			}
+			( import.state , import.problem ) = ( State::Taking , None );
+			self.save_import( id , &import )
+		};
+		self.work( id , begin , move |moving , ()| moving.take_and_say( id ) )
 	}
 
 	/// The same as the last time, after it was undone.
@@ -545,10 +567,12 @@ impl Moving {
 			let collection = match taking.here {
 				Some( here ) => to.collections.by_id( here ).context( "a collection is gone" )? ,
 				None => {
-					let made = make( &stage , &to , one , taking.is_same )?;
-					import.added.collections.push( made.id );
-					self.save_import( id , import )?;
-					made
+					// The host can stop right after it is made. One of another import can have the UUID.
+					if to.collections.by_id( one.id ).is_none() {
+						import.added.collections.push( one.id );
+						self.save_import( id , import )?;
+					}
+					make( &stage , &to , one , taking.is_same )?
 				}
 			};
 			taking.here = Some( collection.id );
@@ -573,6 +597,20 @@ impl Moving {
 		self.take_app( id , import , &stage , &to )
 	}
 
+	/// Notes that the app could not be saved, and says why.
+	fn not_taken<P: ToString>(
+		&self ,
+		id: Uuid ,
+		import: &mut Import ,
+		problems: &[ P ] ,
+	) -> Result<String> {
+		let lines: Vec<_> = problems.iter().map( ToString::to_string ).collect();
+		import.added.has_begun = false;
+		( import.added.app , import.added.before , import.added.after ) = ( None , None , None );
+		self.save_import( id , import )?;
+		Ok( lines.join( "; " ) )
+	}
+
 	fn take_app(
 		&self ,
 		id: Uuid ,
@@ -584,12 +622,35 @@ impl Moving {
 		if let Some( pack ) = self.engine.host().people.pack()
 			&& ( pack.id() , to.id ) == ( app.id , stage.about.instance.id )
 		{
-			take_actions( &stage.instance , to )?;
+			take_actions( &stage.instance , to , &self.common( stage , to )?.1 )?;
 		}
-		if import.for_app == ForApp::Skip || import.added.app.is_some() {
+		if import.for_app == ForApp::Skip {
 			return Ok( Ok( () ) );
 		}
+		let take_history = |saved: Option<Uuid>| {
+			if to.id == stage.about.instance.id && saved == Some( app.id ) {
+				take_actions( &stage.instance , to , &self.common( stage , to )?.1 )?;
+			}
+			Ok::<_ , anyhow::Error>( () )
+		};
 		let apps = &self.engine.host().apps;
+		if let Some( done ) = import.added.app {
+			// A stop can have come right before the app was replaced.
+			let ( before , after ) = ( &import.added.before , &import.added.after );
+			let here = apps.shown()?.into_iter().find( |one| one.id == done );
+			let here = here.filter( |here| before.as_ref() == Some( &here.text ) );
+			let ( Some( after ) , Some( here ) ) = ( after , here ) else {
+				take_history( Some( done ) )?;
+				return Ok( Ok( () ) );
+			};
+			let was = Goal::Change { id: done , was: &here.text };
+			let saved = apps.save( after , was )?.map( drop );
+			if let Err( problems ) = saved {
+				return self.not_taken( id , import , &problems ).map( Err );
+			}
+			take_history( Some( done ) )?;
+			return Ok( Ok( () ) );
+		}
 		let mut text = text.clone();
 		if let ForApp::Add( Some( slug ) ) = &import.for_app {
 			text = edit::change( &text , &[ "slug" ] , Some( &New::Text( slug.clone() ) ) )?;
@@ -597,22 +658,27 @@ impl Moving {
 		let names = New::List( vec![ New::Text( to.short_name() ) ] );
 		text = edit::change( &text , &[ "instances" ] , Some( &names ) )?;
 		let here = apps.shown()?.into_iter().find( |one| one.slug == app.slug );
+		let was_begun = std::mem::replace( &mut import.added.has_begun , true );
+		if let ( ForApp::Replace , Some( here ) ) = ( &import.for_app , &here ) {
+			import.added.before.get_or_insert_with( || here.text.clone() );
+		}
+		self.save_import( id , import )?;
 		let saved = match ( &import.for_app , here ) {
 			( ForApp::Replace , Some( here ) ) => {
-				( import.added.app , import.added.before ) =
-					( Some( here.id ) , Some( here.text.clone() ) );
+				import.added.app = Some( here.id );
 				// An export says nothing of public sites, so those that are here stay.
 				let sites = edit::read( &here.text , "sites" )?;
 				text = edit::change( &text , &[ "sites" ] , sites.as_ref() )?;
-				apps.save( &text , Goal::Change { id: here.id , was: &here.text } )?
+				import.added.after = Some( text.clone() );
+				self.save_import( id , import )?;
+				apps.save( &text , Goal::Change { id: here.id , was: &here.text } )?.map( drop )
 			}
+			_ if was_begun && apps.shown()?.iter().any( |one| one.text == text ) => Ok( () ) ,
 			// It keeps its UUID, so that what was done in it can still be undone.
-			_ => apps.save( &text , Goal::As( app.id ) )? ,
+			_ => apps.save( &text , Goal::As( app.id ) )?.map( drop ) ,
 		};
 		if let Err( problems ) = saved {
-			let lines: Vec<_> = problems.iter().map( ToString::to_string ).collect();
-			( import.added.app , import.added.before ) = ( None , None );
-			return Ok( Err( lines.join( "; " ) ) );
+			return self.not_taken( id , import , &problems ).map( Err );
 		}
 		if import.added.app.is_none() {
 			let slug = match &import.for_app {
@@ -623,9 +689,7 @@ impl Moving {
 				apps.shown()?.into_iter().find( |one| one.slug == *slug ).map( |one| one.id );
 		}
 		self.save_import( id , import )?;
-		if to.id == stage.about.instance.id && import.added.app == Some( app.id ) {
-			take_actions( &stage.instance , to )?;
-		}
+		take_history( import.added.app )?;
 		Ok( Ok( () ) )
 	}
 
@@ -650,16 +714,23 @@ impl Moving {
 	/// # Errors
 	///
 	/// Those of the disk.
-	pub fn undo_import( &self , id: Uuid ) -> Result<u64> {
+	pub fn undo_import( self: &Arc<Self> , id: Uuid ) -> Result<u64> {
+		let _busy = self.claim( id ).ok_or_else( Failure::cannot_undo )?;
 		let mut import = self.import( id )?;
-		if self.is_busy( id ) || import.state != State::Taken {
+		if import.state != State::Taken {
 			return Err( Failure::cannot_undo().into() );
 		}
 		let ( stage , host ) = ( self.stage( id )? , self.engine.host() );
 		let ( to , now ) = ( self.goal( &stage )? , Timestamp::now() );
 		if let Some( app ) = import.added.app.take() {
 			let here = host.apps.shown()?.into_iter().find( |one| one.id == app );
+			let after = import.added.after.take();
 			match ( here , import.added.before.take() ) {
+				( Some( here ) , Some( _ ) ) if after.is_some_and( |after| after != here.text ) => {
+					import.problem =
+						Some( "The settings of the app were changed since, so they stay."
+							.to_owned() );
+				}
 				( Some( here ) , Some( before ) ) => {
 					drop( host
 						.apps
@@ -802,8 +873,11 @@ fn make(
 	to.collections.add_as( one.id , text , modes , &to.database )
 }
 
+/// Keys of accounts, each with its number.
+type SameKeys = BTreeSet<( Uuid , u64 )>;
+
 /// The keys of these accounts that are the same in both.
-fn same_keys( here: &Tx , there: &Tx , accounts: &BTreeSet<Uuid> ) -> Result<BTreeSet<( Uuid , u64 )>> {
+fn same_keys( here: &Tx , there: &Tx , accounts: &BTreeSet<Uuid> ) -> Result<SameKeys> {
 	let mut same = BTreeSet::new();
 	for ( place , own ) in there.all::<serde_json::Value>( ACCOUNT_PUBLIC )? {
 		let ( account , number ) = crate::owner::read_place( &place )?;

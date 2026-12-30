@@ -1,7 +1,7 @@
 //! Jobs that no page or lambda asks for: those of schedules and triggers, and what is called once
 //! another job has ended.
 
-use std::sync::{ Arc , Mutex };
+use std::sync::{ Arc , Mutex , PoisonError };
 
 use anyhow::Result;
 use jiff::Timestamp;
@@ -9,6 +9,7 @@ use jiff::Timestamp;
 use super::record::{ Callback , From , Record , State , save };
 use super::{ Data , Job , Jobs , Live };
 use crate::actions::About;
+use crate::api_keys;
 use crate::disk::Stage;
 use crate::encryption::Uuid;
 use crate::hooks;
@@ -66,11 +67,17 @@ impl Jobs {
 	///
 	/// `not_found` if there is no such lambda, and those of the disk.
 	pub( crate ) fn prepare( &self , start: Start<'_> ) -> Result<Prepared> {
-		let Start { instance , account , input , .. } = start;
-		let found = self.lambdas.find_live( start.lambda )?;
-		if input.len() as u64 > self.settings.space.left_in( Stage::Low )? {
+		if start.input.len() as u64 > self.settings.space.left_in( Stage::Low )? {
 			return Err( Failure::out_of_space().into() );
 		}
+		self.prepare_in( start )
+	}
+
+	/// The same however little room there is, for what follows something that ran already. It is saved
+	/// together with the end of that, once there is room.
+	fn prepare_in( &self , start: Start<'_> ) -> Result<Prepared> {
+		let Start { instance , account , input , .. } = start;
+		let found = self.lambdas.find_live( start.lambda )?;
 		let limits = self.people.limits_of( account )?;
 		let record = Record {
 			lambda: found.called ,
@@ -112,6 +119,7 @@ impl Jobs {
 			is_owner: limits.is_none() ,
 			most_running: limits.unwrap_or_default().running ,
 			memory: self.lambdas.memory_of( &found.lambda ) ,
+			missed: Mutex::default() ,
 		};
 		Ok( Prepared { job: Arc::new( job ) , input } )
 	}
@@ -123,12 +131,20 @@ impl Jobs {
 	/// As `prepare`, and those of the lambda.
 	pub( crate ) fn call_alone( &self , start: Start<'_> , ends: Timestamp ) -> Result<Json> {
 		let found = self.lambdas.find_live( start.lambda )?;
-		let ( instance , within ) = ( start.instance.id , start.within.clone() );
+		let ( instance , within ) = ( Arc::clone( start.instance ) , start.within.clone() );
 		let Prepared { job , input } = self.prepare( start )?;
 		let record = job.lock().clone();
 		let input = Json::parse( input.as_bytes() ).map_err( |_| Failure::host_failed() )?;
 		let input = Input::from( Object::from( [ ( "input".to_owned() , input ) ] ) );
-		let reach = Arc::new( record.reach( instance , None , None ) );
+		let mut reach = record.reach( instance.id , None , None );
+		if let Some( key ) = record.key {
+			// It ends with the webhook, also while it waits for a sandbox.
+			reach.ending = self.people.ending_of( key , &reach );
+			if !self.key_counts( &instance , &record )? {
+				return Err( Failure::key_ended().into() );
+			}
+		}
+		let reach = Arc::new( reach );
 		let call = Call {
 			about: within ,
 			action_id: record.action ,
@@ -190,6 +206,33 @@ impl Jobs {
 		work: impl Fn( &Arc<Instance> , &Record , Uuid ) + Send + Sync + 'static ,
 	) {
 		let _ = self.when_closed.set( Box::new( work ) );
+		// Those that the host gave up when it started.
+		let early = std::mem::take(
+			&mut *self.closed_early.lock().unwrap_or_else( PoisonError::into_inner ) ,
+		);
+		for ( instance , record , id ) in early {
+			self.tell_closed( &instance , &record , id );
+		}
+	}
+
+	/// Whether the API key or the webhook that a job goes back to is still good. Most have none.
+	pub( super ) fn key_counts( &self , instance: &Instance , record: &Record ) -> Result<bool> {
+		// Its lambda can have started this one after the webhook was removed.
+		if let Some( hook ) = record.alone.filter( |alone| alone.is_hook ) {
+			let whose = ( record.account , record.app );
+			return hooks::incoming::still_lets(
+				instance ,
+				hook.id ,
+				whose ,
+				&record.from.reached() ,
+			);
+		}
+		// The run of a schedule has that one as its key.
+		let key = record.alone.map_or( record.key , |alone| alone.by );
+		let Some( key ) = key else { return Ok( true ) };
+		let now = self.people.time();
+		let database = self.people.database();
+		database.view( |tx| api_keys::is_good_for( tx , key , record.account , now ) )
 	}
 
 	/// What has to be called now that a job has ended. An outgoing webhook only has to be saved.
@@ -200,6 +243,23 @@ impl Jobs {
 		result: &Result<Json , Failure> ,
 	) -> Option<Next> {
 		let callback = record.callback.as_ref()?;
+		if instance.removed().is_some() {
+			return None;
+		}
+		// After a fault of the disk, the database is open again the second time.
+		match self.key_counts( instance , record ).or_else( |_| self.key_counts( instance , record ) ) {
+			Ok( true ) => {}
+			Ok( false ) => {
+				log!( "[job] {id} calls nothing back, because its API key has ended" );
+				return None;
+			}
+			// Before a lambda runs, this is looked at again.
+			Err( _ ) if matches!( callback , Callback::Lambda( _ ) ) => {}
+			Err( error ) => {
+				log!( "[error] {id} calls nothing back: {error:#}" );
+				return None;
+			}
+		}
 		let mut told = vec![
 			( "job" , id.into() ) ,
 			( "lambda" , Json::from( record.lambda.as_str() ) ) ,
@@ -224,7 +284,7 @@ impl Jobs {
 			log!( "[job] {id} calls nothing back, because too many called one another" );
 			return None;
 		}
-		let start = Start {
+		let start = || Start {
 			instance ,
 			account: record.account ,
 			app: record.app ,
@@ -240,7 +300,11 @@ impl Jobs {
 			action: record.action ,
 			within: record.within.clone() ,
 		};
-		match self.prepare( start ) {
+		let mut prepared = self.prepare_in( start() );
+		if prepared.as_ref().is_err_and( |error| error.downcast_ref::<Failure>().is_none() ) {
+			prepared = self.prepare_in( start() );
+		}
+		match prepared {
 			Ok( prepared ) => Some( Next::Job( prepared ) ) ,
 			Err( error ) => {
 				log!( "[job] {id} calls nothing back: {error:#}" );

@@ -55,9 +55,14 @@ const Second = {
 	},
 
 	leave() {
+		this.forget();
+		return SignIn.showSignedOut();
+	},
+
+	// forget ends the wait for a code. Until then the button that began it stays disabled.
+	forget() {
 		this.waiting?.resolve( null );
 		this.waiting = null;
-		return SignIn.showSignedOut();
 	},
 
 	// Setting it up.

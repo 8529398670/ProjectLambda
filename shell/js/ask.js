@@ -23,7 +23,8 @@ const Ask = {
 		});
 	},
 
-	// show asks one question at a time and gives true for yes. The keys go to no button at
+	// show asks one question at a time and gives true for yes, false for no, and null if it went away
+	// without an answer, such as when the person left the page. The keys go to no button at
 	// first, because someone may be typing. Without a text for no, there is only one button.
 	// With a value, there is a field with it, and the answer is what is in it then, or null
 	// for no. `isWanted` says whether the question still counts when its turn comes. `by` is
@@ -32,7 +33,7 @@ const Ask = {
 	show( heading , text , yes , no , { value , isWanted = () => true , by = null , signal , canLeave = false } = {} ) {
 		const answer = this.turn.then( () => new Promise( ( resolve ) => {
 			const hasField = value !== undefined;
-			if ( !isWanted() || signal?.aborted ) return resolve( hasField ? null : false );
+			if ( !isWanted() || signal?.aborted ) return resolve( null );
 			for ( const [ id , said ] of Object.entries( { heading , text , yes , no } ) ) document.getElementById( `ask-${id}` ).textContent = said;
 			document.getElementById( "ask-no" ).hidden = no === "";
 			document.getElementById( "ask-leave" ).hidden = !canLeave;
@@ -48,7 +49,7 @@ const Ask = {
 				clearTimeout( this.resting );
 				Object.assign( this , { open: null , by: null } );
 				const isYes = said === "yes";
-				resolve( !hasField ? isYes : isYes ? input.value : null );
+				resolve( hasField ? isYes ? input.value : null : isYes || ( said === "no" ? false : null ) );
 			});
 			if ( hasField ) input.focus();
 		}));
@@ -65,7 +66,7 @@ const Ask = {
 		if ( by !== null && this.by === by ) this.close();
 	},
 
-	// close says no.
+	// close ends the question without an answer.
 	close() {
 		document.getElementById( "ask" ).close();
 	},

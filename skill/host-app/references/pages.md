@@ -68,7 +68,7 @@ await host.docs.batch( [                                           // all of the
 - **`get` with one ID** throws `not_found` if there is no such doc. With a list, `missing` names those.
 - **An ID** has 1 to 128 of `A–Z a–z 0–9 . _ ~ -`. One of a deleted doc is taken until that doc is deleted for good, and `create` gives `id_taken`. So where an ID says what the doc is, such as `tick_<habit>_<day>`, do not delete it to take something back, but save that in a field, such as `done: false`. With an ID that the page makes itself, a doc can be shown before the host has answered.
 - **Deleting is not the end**: a deleted doc is in the trash for 30 days, with its files. The host has a screen for that, so an app needs none. For a button of its own there are `host.docs.trash( "cards" )`, `restore( "cards" , id )` and `purge( "cards" , id )`, which deletes for good.
-- **Earlier states**: `host.docs.copies( "cards" , id )` gives `items` with `data`, `revision` and `kept_at`, and `goBack( "cards" , id , revision )` brings one back. What one person saves within five minutes becomes one state.
+- **Earlier states**: `host.docs.copies( "cards" , id )` gives `items` with `data`, `revision` and `kept_at`, and `goBack( "cards" , id , revision )` brings one back. What one person saves within five minutes becomes one state. In an end-to-end collection, `is_doubtful: true` marks one that was signed by somebody who may not change the doc any more, such as an API key that was stopped, a device that was removed or somebody who can only read now. The host asks the person before it brings that back, and a no gives `not_allowed`.
 - **A doc that deletes itself**: `{ delete_at: "2026-12-31T00:00:00Z" }` in the options of `create` or `set`, and `null` takes it back. If all docs of a collection should, the owner sets `delete_after` for it.
 - **A field inside another** is written as a path: `"/address/city"`.
 - **A doc has 1 MB at most, a batch 500 changes.** What gets larger is a file.
@@ -131,6 +131,7 @@ const answers = await host.entries.list( "parties" , partyId , box );           
 - **A view link** opens the page for reading, and **a send link** only lets somebody put entries into a drop box. The person is asked before each one is made, and the address is given only once. `host.links.list( { collection , id } )` and `host.links.stop( id )` do the rest, and `host.share` has the same on the screen.
 - **In such a page** `host.link` is `{ kind: "view" or "send" , ends , … }`, and null in every other. `host.me.role` is `visitor`, and nobody has a name. Hide whatever changes something: it fails with `read_only`. The rest that is not for visitors fails with `not_allowed`.
 - **Lambdas** work there only with `lambdas: true`, and one link can start 1,000 calls a day.
+- **A doc** can have 100 drop boxes, and one account 1,000 over all docs, so do not make one for each doc in advance. Make it when somebody wants the link.
 - **An entry** has 64 KB at most and no files. It is sealed for who can read the doc, so only they see it, in the page and not in a lambda. Treat it as text of a stranger: check it, and never show it as HTML.
 - A link for a group leaves out docs made with `others_can` below what the group itself allows.
 
@@ -311,7 +312,7 @@ Whoever uses an app can connect Claude to it with *Connect Claude* in the menu o
 - Write no secrets into it, and no personal details. It is part of the repo.
 - What a lambda takes and gives is in its `description`, `input` and `output`.
 
-If an app has several pages, Claude gets the guides of all of them.
+If an app has several pages, Claude gets the guides of all of them. It gets none if its person left out some of the collections, because a guide names them.
 
 ## Errors
 

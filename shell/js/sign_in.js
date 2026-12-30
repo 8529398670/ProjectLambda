@@ -8,10 +8,7 @@ const SignIn = {
 		// A link that is pasted goes on to another screen, where it says the same.
 		const boxes = document.querySelectorAll( ".shell-shared input" );
 		for ( const box of boxes ) {
-			box.addEventListener( "change" , () => {
-				Device.wantsShared = box.checked;
-				for ( const one of boxes ) one.checked = box.checked;
-			});
+			box.addEventListener( "change" , () => this.share( box.checked ) );
 		}
 		document.getElementById( "paste-form" ).addEventListener( "submit" , ( event ) => {
 			event.preventDefault();
@@ -22,10 +19,23 @@ const SignIn = {
 			if ( shared ) return location.assign( shared );
 			if ( !found ) return Screen.problem( Text.get( "signed_out.not_a_link" ) );
 			if ( Shell.main && found.recovery !== undefined ) return Screen.problem( Text.get( "pass.only_links" ) );
+			// What ends with a new recovery key begins on a page of its own, as when the link itself is
+			// opened. Nothing of whoever was here before is left there.
+			if ( !Shell.main && ( found.invite || found.owner ) ) {
+				field.value = "";
+				return location.assign( this.addressOf( found ) );
+			}
 			Screen.busy( event.submitter ?? event.target.querySelector( "button" ) , async () => {
 				// A key with a mistake in it stays, so that only the mistake is typed again.
 				if ( found.recovery !== undefined ) return this.useRecovery( found.recovery );
-				await this.look( found );
+				const before = Transport.expected();
+				try {
+					await this.look( found );
+				} catch ( error ) {
+					// Every other way in is still for the host from before.
+					if ( error.code === "other_host" ) Transport.expect( before );
+					throw error;
+				}
 				field.value = "";
 			});
 		});
@@ -36,6 +46,19 @@ const SignIn = {
 			event.preventDefault();
 			Screen.busy( event.target.querySelector( "button" ) , () => this.usePassword() );
 		});
+	},
+
+	// share remembers whether this is a computer that others use too.
+	share( isShared ) {
+		Device.wantsShared = isShared;
+		for ( const box of document.querySelectorAll( ".shell-shared input" ) ) box.checked = isShared;
+	},
+
+	// addressOf gives the address here that opens a link that was pasted.
+	addressOf( { secret , invite , host , owner , key } ) {
+		const all = { link: secret , invite , host , owner , key , shared: Device.wantsShared ? "1" : null };
+		const parts = new URLSearchParams( Object.entries( all ).filter( ( [ , value ] ) => value ) );
+		return `/_host/${invite ? "join" : "sign-in"}#${parts}`;
 	},
 
 	// showWays puts the ways to get in somewhere: on the screen of someone signed out,
@@ -59,6 +82,7 @@ const SignIn = {
 	// in the history.
 	fromAddress() {
 		const found = this.read( location.hash );
+		if ( new URLSearchParams( location.hash.slice( 1 ) ).has( "shared" ) ) this.share( true );
 		if ( location.hash ) history.replaceState( null , "" , location.pathname );
 		return found;
 	},
@@ -165,19 +189,27 @@ const SignIn = {
 		await this.enter( used.next , () => Owner.enterWithLink( secret.split( "." )[ 1 ] , key , used.owner_key ) );
 	},
 
-	// useAppLink goes on after a link for one app, which brings the keys for it.
+	// useAppLink goes on after a link for one app, which brings the keys for it. Without good ones
+	// the app opens as far as it can.
 	async useAppLink( used , id , key , more = {} ) {
 		const saved = await Device.read( "next" );
-		await Device.keepAt( saved , { host: Transport.hostKey() , main: await Transport.main() , app: used.app , by: "link" , ...more } );
+		const main = await Transport.main();
+		let keys = null;
+		try {
+			if ( key && used.app_keys ) keys = this.openAppKeys( used , id , key );
+		} catch ( error ) {
+			console.error( error );
+		}
+		await Device.keepAt( saved , { host: Transport.hostKey() , main , app: used.app , by: "link" , ...more } , keys?.list?.person );
 		await this.enter( used.next , async () => {
 			await Transport.restart();
-			if ( !key || !used.app_keys ) return;
-			const keys = await Owner.believe( () => {
-				const opened = Crypt.open( Crypt.fromBase64( key ) , "app.link" , [ id , used.app ] , Crypt.fromBase64( used.app_keys ) );
-				return JSON.parse( new TextDecoder().decode( opened ) );
-			});
-			await AppKeys.save( used , keys );
+			if ( keys ) await AppKeys.save( used , keys );
 		});
+	},
+
+	openAppKeys( { app , app_keys } , id , key ) {
+		const opened = Crypt.open( Crypt.fromBase64( key ) , "app.link" , [ id , app ] , Crypt.fromBase64( app_keys ) );
+		return JSON.parse( new TextDecoder().decode( opened ) );
 	},
 
 	async usePasskey() {

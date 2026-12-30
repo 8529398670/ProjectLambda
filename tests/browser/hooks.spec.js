@@ -74,7 +74,7 @@ test( "a webhook adds a doc that only devices can read" , async ( { owner , host
 test( "what nobody allowed adds nothing" , async ( { owner , host } ) => {
 	// The browser breaks off after the webhook is saved.
 	await owner.goto( `${host.address}/_host/people` );
-	await owner.evaluate( () => { Granting.allow = () => Promise.reject( new Error( "cut off" ) ); } );
+	await owner.evaluate( () => { Granting.allow = () => { globalThis.isCutOff = true; return Promise.reject( new Error( "cut off" ) ); }; } );
 	await body( owner ).getByRole( "button" , { name: "Add an incoming webhook" } ).click();
 	await body( owner ).getByLabel( "Name" , { exact: true } ).fill( "half" );
 	await body( owner ).getByLabel( "App" , { exact: true } ).selectOption( { label: "Test" } );
@@ -82,6 +82,7 @@ test( "what nobody allowed adds nothing" , async ( { owner , host } ) => {
 	await body( owner ).getByLabel( "cards" , { exact: true } ).selectOption( { label: "Only add" } );
 	await body( owner ).getByLabel( "The other service waits" ).check();
 	await body( owner ).getByRole( "button" , { name: "Save" } ).click();
+	await owner.waitForFunction( () => globalThis.isCutOff );
 	const row = await rowOf( owner , host , "half" );
 	await expect( row ).toContainText( "It cannot add anything until you allow it" );
 	await row.getByRole( "button" , { name: "Address" , exact: true } ).click();
@@ -89,6 +90,8 @@ test( "what nobody allowed adds nothing" , async ( { owner , host } ) => {
 	expect( ( await send( address , add( "early" , "early" ) ) ).answers ).toEqual( [ "not_allowed" ] );
 	const again = await rowOf( owner , host , "half" );
 	await again.getByRole( "button" , { name: "Allow" } ).click();
+	await expect( owner.locator( "#ask" ) ).toContainText( "test/lambdas/hook will be able to add docs to cards" );
+	await owner.locator( "#ask-yes" ).click();
 	await expect( again ).not.toContainText( "It cannot add anything" );
 	expect( ( await send( address , add( "late" , "late" ) ) ).answers ).toMatchObject( [ { id: "late" } ] );
 	const frame = await openApp( owner , host );

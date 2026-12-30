@@ -45,6 +45,11 @@ impl Network {
 		address.is_ipv4() == self.start.is_ipv4() && same( self.free )
 	}
 
+	#[ must_use ]
+	pub fn is_ipv4( &self ) -> bool {
+		self.start.is_ipv4()
+	}
+
 	/// Whether it is written with its first address, as ranges should be.
 	#[ must_use ]
 	pub fn is_start( &self ) -> bool {

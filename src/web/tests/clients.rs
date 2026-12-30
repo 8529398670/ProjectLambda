@@ -369,3 +369,40 @@ fn only_what_clients_use_answers_another_origin() {
 		}
 	}
 }
+
+#[ test ]
+fn nobody_takes_all_the_places() {
+	let shell = open();
+	let ask = || say( &shell , None , "clients.ask" , &wanted( "uploader" ) );
+	for _ in 0..10 {
+		assert_eq!( ask()[ "error" ] , Value::Null );
+	}
+	assert_eq!( ask()[ "error" ][ "code" ] , "too_many_requests" );
+	shell.host.clients.end_all();
+	assert_eq!( ask()[ "error" ] , Value::Null );
+}
+
+#[ test ]
+fn its_schedule_ends_when_the_app_does_not_list_it_any_more() {
+	let shell = open();
+	let ( _ , key ) = allow( &shell , &shell.owner , &ask( &shell , Some( EXTENSION ) , "extension" ) );
+	let input = json!( {
+		"name": "Stays" , "lambda": "test/lambdas/typed" , "cron": "* * * * *" ,
+		"input": { "count": 1 , "requests": [ create( "a" ) ] } , "collections": { "a": "change" } ,
+	});
+	let save = json!( { "verb": "schedules.save" , "input": input } );
+	let made = read( &from( &shell , Some( EXTENSION ) , Some( &key ) , &save ) );
+	let at = made[ "result" ][ "next_at" ].as_str().unwrap_or_else( || panic!( "{made}" ) );
+	let at: jiff::Timestamp = at.parse().unwrap();
+	let count = || {
+		let jobs = shell.ask( &shell.owner , "jobs.list" , &json!( { "limit": 10 } ) );
+		jobs[ "result" ][ "items" ].as_array().unwrap().len()
+	};
+	shell.host.schedules.round( at );
+	assert_eq!( count() , 1 );
+	std::thread::sleep( std::time::Duration::from_secs( 5 ) );
+	let ( without , _ ) = CLIENTS.split_once( "clients:" ).unwrap();
+	shell.host.apps.add( without ).unwrap().unwrap();
+	shell.host.schedules.round( at + jiff::SignedDuration::from_mins( 2 ) );
+	assert_eq!( count() , 1 );
+}

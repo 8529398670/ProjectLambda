@@ -1,6 +1,7 @@
 //! Deleted docs, until they are deleted for good, and docs that delete themselves.
 
 use std::collections::BTreeSet;
+use std::time::{ Duration , Instant };
 
 use anyhow::{ Context as _ , Result };
 use jiff::Timestamp;
@@ -23,7 +24,7 @@ use crate::backup::early;
 use crate::collections::{ Collection , Keep };
 use crate::encryption::Uuid;
 use crate::json::Json;
-use crate::keeping::trusted_now;
+use crate::keeping::{ after , trusted_now };
 use crate::links;
 use crate::lists::Sight;
 use crate::lists::text::Can;
@@ -38,6 +39,9 @@ use crate::wire::{ Access , Call , Failure , Input };
 
 /// How many docs go in one step. Others can save in between.
 const AT_ONCE: usize = 100;
+
+/// How long one step of the host takes at most, as others wait for it. It does one doc at least.
+pub( super ) const LONGEST_STEP: Duration = Duration::from_millis( 250 );
 
 /// That a doc is deleted.
 #[ derive( Clone , Copy , Debug , PartialEq , Eq , Serialize , Deserialize ) ]
@@ -114,7 +118,7 @@ impl Docs {
 					Ok( !tx.places( COLLECTIONS , one.id.as_bytes() , None , 1 )?.is_empty() )
 				})?;
 				if is_there {
-					self.purge_collection( instance , one.id , one.at )?;
+					self.purge_collection( instance , one.id , one.at , None )?;
 					count += 1;
 				}
 			}
@@ -126,7 +130,8 @@ impl Docs {
 					count += usize::from( writer.lose( one )? );
 					// A backup from even earlier has it too.
 					let Lost { kind , collection , at , number , .. } = *one;
-					let early = early::Early { kind , collection , at , sent: number };
+					let sent = number;
+					let early = early::Early { kind , collection , at , sent , is_back: false };
 					writer.tx.put( GONE_EARLY , one.id.as_bytes() , &early )?;
 				}
 				Ok( count )
@@ -259,8 +264,8 @@ impl Writer<'_> {
 impl Meta {
 	/// When it deletes itself, if it does.
 	pub fn ends_at( &self , keep: &Keep ) -> Option<Timestamp> {
-		let after = keep.delete_after.map( |time| self.changed_at + time );
-		self.delete_at.into_iter().chain( after ).min().filter( |_| self.gone.is_none() )
+		let end = keep.delete_after.map( |time| after( self.changed_at , time ) );
+		self.delete_at.into_iter().chain( end ).min().filter( |_| self.gone.is_none() )
 	}
 
 	/// Whether that is past.
@@ -367,7 +372,7 @@ impl Writer<'_> {
 	pub fn purge( &mut self , from: &Collection , doc: Uuid , old: &Meta ) -> Result<()> {
 		let ( collection , place ) = ( from.id , doc_place( from.id , doc ) );
 		if let Some( gone ) = old.gone.filter( |_| !from.keep.is_throwaway ) {
-			let until = gone.at + from.keep.in_trash();
+			let until = after( gone.at , from.keep.in_trash() );
 			early::note( self.tx , early::Kind::Doc , collection , doc , until )?;
 		}
 		actions::forget( self.tx , collection , Some( doc ) )?;
@@ -390,7 +395,12 @@ impl Writer<'_> {
 
 	/// The files of a doc that is deleted for good go with it.
 	pub fn remove_files( &mut self , collection: Uuid , doc: Uuid , meta: &Meta ) -> Result<()> {
-		links::remove_boxes( self.tx , |from , one| ( from , one ) == ( collection , doc ) )?;
+		if self.boxes.is_none() {
+			self.boxes = Some( links::OfDocs::read( self.tx )? );
+		}
+		if let Some( boxes ) = &mut self.boxes {
+			boxes.remove( self.tx , ( collection , doc ) )?;
+		}
 		if meta.files_keys.is_some() || meta.has_new_files {
 			self.gone.extend( attached::remove_of_doc( self.tx , collection , doc )? );
 		}
@@ -479,7 +489,7 @@ impl Docs {
 						continue;
 					};
 					let gone = meta.gone.context( "it is in the trash" )?;
-					let until = gone.at + collection.keep.in_trash();
+					let until = after( gone.at , collection.keep.in_trash() );
 					let mut deleted = show_gone( gone.at , gone.by , until );
 					if let Json::Object( deleted ) = &mut deleted
 						&& !may_share( &sight , &meta )?
@@ -518,14 +528,35 @@ impl Docs {
 		if input.value( "id" ).is_some() {
 			return Err( Failure::bad_input( "id" , "Send either id or all." ).into() );
 		}
-		let clock = self.clock();
+		// There can be many of others in it. Nobody waits while this looks for its own.
+		let own = instance.database.view( |tx| {
+			let sight = Sight::new( tx , reach.account );
+			let mut own = Due::Trash.until( tx , collection.id , Timestamp::MAX , usize::MAX )?;
+			let mut wrong = None;
+			own.retain( |doc| {
+				let is_own = || {
+					let meta: Option<Meta> =
+						tx.get( DOC_META , &doc_place( collection.id , *doc ) )?;
+					may_share( &sight , &meta.context( "the trash has a doc that is not there" )? )
+				};
+				wrong.is_none()
+					&& is_own().unwrap_or_else( |error| {
+						wrong = Some( error );
+						false
+					})
+			});
+			wrong.map_or( Ok( own ) , Err )
+		})?;
 		self.save( call , reach , &instance , &[] , |writer| {
-			let mut purged = 0_u64;
+			// The wait for a turn does not count.
+			let ( mut purged , clock ) = ( 0_u64 , self.clock() );
 			// The rest goes with the next call.
-			for doc in Due::Trash.until( writer.tx , collection.id , Timestamp::MAX , usize::MAX )? {
+			for doc in own {
 				let meta: Option<Meta> =
 					writer.tx.get( DOC_META , &doc_place( collection.id , doc ) )?;
-				let meta = meta.context( "the trash has a doc that is not there" )?;
+				// Somebody can have brought it back since, or deleted it for good.
+				let is_there = |meta: &Meta| meta.gone.is_some_and( |gone| !gone.for_good );
+				let Some( meta ) = meta.filter( is_there ) else { continue };
 				if writer.may_share( &meta )? {
 					if purged > 0 && clock.is_over() {
 						return Ok( Json::object( [
@@ -550,8 +581,8 @@ impl Docs {
 	pub fn sweep( &self , instance: &Instance , now: Timestamp ) -> Result<()> {
 		for collection in instance.collections.all() {
 			self.end_due( instance , &collection , now )?;
-			let end = now - collection.keep.in_trash();
-			self.empty_trash( instance , &collection , end , now )?;
+			let end = || instance.collections.trash_end( &collection , now );
+			self.empty_until( instance , &collection , end , now )?;
 		}
 		Ok( () )
 	}
@@ -577,31 +608,43 @@ impl Docs {
 				let over = found.iter().filter( |( _ , meta )| is_over( meta ) );
 				let over = over.map( |( place , _ )| Ok( Uuid::from_slice( &place[ 16.. ] )? ) );
 				let over = over.collect::<Result<Vec<_>>>()?;
-				self.end_all( instance , collection , &over , now )?;
+				if !self.end_all( instance , collection , &over , now )? {
+					return Ok( () );
+				}
 			}
 		}
 		loop {
 			let look = |tx: &Tx| Due::End.until( tx , id , now , AT_ONCE );
 			let over = instance.database.view( look )?;
-			if over.is_empty() {
+			if over.is_empty() || !self.end_all( instance , collection , &over , now )? {
 				return Ok( () );
 			}
-			self.end_all( instance , collection , &over , now )?;
 		}
 	}
 
+	/// It ends early, and says so with false, if the settings of the collection are others by now. The
+	/// next round goes by those.
 	fn end_all(
 		&self ,
 		instance: &Instance ,
 		collection: &Collection ,
 		docs: &[ Uuid ] ,
 		now: Timestamp ,
-	) -> Result<()> {
-		for docs in docs.chunks( AT_ONCE ) {
+	) -> Result<bool> {
+		let mut left = docs;
+		while !left.is_empty() {
 			let turn = instance.database.turn( Asker::HOST , LONGEST_WAIT );
 			let _turn = turn.ok_or_else( Failure::no_room )?;
-			self.commit( instance , Who::host( now ) , |writer| {
-				for doc in docs {
+			let count = self.commit( instance , Who::host( now ) , |writer| {
+				if !instance.collections.is_current( collection ) {
+					return Ok( None );
+				}
+				let ( mut count , start ) = ( 0 , Instant::now() );
+				for doc in left.iter().take( AT_ONCE ) {
+					if count > 0 && start.elapsed() > LONGEST_STEP {
+						break;
+					}
+					count += 1;
 					let place = doc_place( collection.id , *doc );
 					// Someone can have changed it meanwhile.
 					if let Some( meta ) = writer.tx.get::<Meta>( DOC_META , &place )?
@@ -610,10 +653,12 @@ impl Docs {
 						writer.end( collection , *doc , meta )?;
 					}
 				}
-				Ok( () )
+				Ok( Some( count ) )
 			})?;
+			let Some( count ) = count else { return Ok( false ) };
+			left = &left[ count.. ];
 		}
-		Ok( () )
+		Ok( true )
 	}
 
 	/// Deletes for good what was deleted until `end`, whoever's it is.
@@ -624,20 +669,36 @@ impl Docs {
 		end: Timestamp ,
 		now: Timestamp ,
 	) -> Result<()> {
+		self.empty_until( instance , collection , || Some( end ) , now )
+	}
+
+	/// The same until `end`, which is asked for again at each step. It stops where there is none.
+	fn empty_until(
+		&self ,
+		instance: &Instance ,
+		collection: &Collection ,
+		end: impl Fn() -> Option<Timestamp> ,
+		now: Timestamp ,
+	) -> Result<()> {
 		loop {
 			let turn = instance.database.turn( Asker::HOST , LONGEST_WAIT );
 			let _turn = turn.ok_or_else( Failure::no_room )?;
-			let count = self.commit( instance , Who::host( now ) , |writer| {
+			let is_end = self.commit( instance , Who::host( now ) , |writer| {
+				let Some( end ) = end() else { return Ok( true ) };
 				let docs = Due::Trash.until( writer.tx , collection.id , end , AT_ONCE )?;
-				for doc in &docs {
+				let start = Instant::now();
+				for ( count , doc ) in docs.iter().enumerate() {
+					if count > 0 && start.elapsed() > LONGEST_STEP {
+						return Ok( false );
+					}
 					let place = doc_place( collection.id , *doc );
 					let meta: Option<Meta> = writer.tx.get( DOC_META , &place )?;
 					let meta = meta.context( "the trash has a doc that is not there" )?;
 					writer.purge( collection , *doc , &meta )?;
 				}
-				Ok( docs.len() )
+				Ok( docs.len() < AT_ONCE )
 			})?;
-			if count < AT_ONCE {
+			if is_end {
 				return Ok( () );
 			}
 		}

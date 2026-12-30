@@ -17,15 +17,21 @@ use crate::disk::Stage;
 use crate::encryption::Uuid;
 use crate::json::{ Json , Object };
 use crate::log;
+use crate::room::{ Held , Share };
 use crate::store::{ SITE_CHANGES , SITE_UPDATES , SITES , WriteTx };
 use crate::wire::{ Call , Failure , Input , Reach };
 
 /// How many files one request can put in or take out.
 const AT_ONCE: usize = 500;
+/// How many places for parts the pages of one request can have together. They are in memory until all
+/// of it is saved.
+const MOST_MARKS_AT_ONCE: usize = 100_000;
 /// How many files, parts and redirects a site can have.
-const MOST: usize = 100_000;
+const MOST: usize = 20_000;
 /// A page is read once for the marks of its parts, so it has to fit in the memory.
 const LARGEST_PAGE: u64 = 16 * 1024 * 1024;
+/// How many parts a page can have. The site server puts them in for each visitor.
+const MOST_MARKS: usize = 1000;
 /// How far ahead an update can be finished.
 const FURTHEST: SignedDuration = SignedDuration::from_hours( 24 * 366 );
 /// How many files one answer has.
@@ -42,11 +48,22 @@ struct Coming {
 	marks: Vec<( u64 , u64 , String )> ,
 	/// The file on the disk, which is not needed if the site has the same one already.
 	file: Option<( Writer , Kept )> ,
+	/// What came with the call itself.
 	bytes: Option<Vec<u8>> ,
 }
 
 fn wrong( field: &str , message: &str ) -> anyhow::Error {
 	Failure::bad_input( field , message ).into()
+}
+
+/// Where the parts of a page go.
+fn marks_of( page: &[ u8 ] ) -> Result<Vec<( u64 , u64 , String )>> {
+	let marks = names::marks( page );
+	if marks.len() > MOST_MARKS {
+		let message = format!( "A page can have {MOST_MARKS} parts at most." );
+		return Err( wrong( "items" , &message ) );
+	}
+	Ok( marks )
 }
 
 fn no_update() -> Failure {
@@ -174,6 +191,7 @@ impl Sites {
 					app: one.app ,
 					name: one.name.clone() ,
 					lambda: reach.name.clone() ,
+					by: Some( reach.piece ) ,
 					touched: now ,
 					at: None ,
 					replaces: replaces.clone() ,
@@ -220,7 +238,8 @@ impl Sites {
 		]))
 	}
 
-	/// Reads one thing that a lambda puts in. Something large is on the disk after this.
+	/// Reads one thing that a lambda puts in. A file is on the disk after this, and a page in memory only
+	/// while it is read for its marks.
 	fn read_item( &self , call: &Call , item: &Json , left: &mut u64 ) -> Result<Coming> {
 		let Json::Object( item ) = item else {
 			return Err( wrong( "items" , "items must be a list of objects." ) );
@@ -257,30 +276,22 @@ impl Sites {
 					return Err( Failure::too_big( LARGEST_PAGE , size ).into() );
 				}
 				self.take_room( left , size )?;
-				let pieces = size.div_ceil( reader.piece().max( 1 ) );
-				if is_page {
-					let mut bytes = Vec::new();
-					for number in 0..pieces {
-						bytes.extend( reader.read( number )? );
-					}
-					bytes
-				} else {
-					let mut writer = Writer::new( &self.parts.data_dir )?;
-					for number in 0..pieces {
-						writer.write_all( &reader.read( number )? )?;
-					}
-					let ( hash , kept ) = writer.end()?;
-					let ( size , file ) = ( kept.size , Some( ( writer , kept ) ) );
-					return Ok( Coming {
-						what ,
-						unlisted ,
-						hash ,
-						size ,
-						marks: Vec::new() ,
-						file ,
-						bytes: None ,
-					});
+				let mut held = Held::of( Share::Answers );
+				if is_page && !held.grow_behind_others( usize::try_from( size )? ) {
+					return Err( Failure::no_room().into() );
 				}
+				let ( mut writer , mut page ) = ( Writer::new( &self.parts.data_dir )? , Vec::new() );
+				for number in 0..size.div_ceil( reader.piece().max( 1 ) ) {
+					let piece = reader.read( number )?;
+					writer.write_all( &piece )?;
+					if is_page {
+						page.extend_from_slice( &piece );
+					}
+				}
+				let ( hash , kept ) = writer.end()?;
+				let ( size , marks ) = ( kept.size , marks_of( &page )? );
+				let file = Some( ( writer , kept ) );
+				return Ok( Coming { what , unlisted , hash , size , marks , file , bytes: None } );
 			}
 			_ => return Err( wrong( "items" , "Each item needs one of text, data and file." ) ) ,
 		};
@@ -288,12 +299,13 @@ impl Sites {
 		if is_page && size > LARGEST_PAGE {
 			return Err( Failure::too_big( LARGEST_PAGE , size ).into() );
 		}
+		let marks = if is_page { marks_of( &bytes )? } else { Vec::new() };
 		Ok( Coming {
 			what ,
 			unlisted ,
 			hash: crate::encryption::hash_piece( &bytes ) ,
 			size ,
-			marks: if is_page { names::marks( &bytes ) } else { Vec::new() } ,
+			marks ,
 			file: None ,
 			bytes: Some( bytes ) ,
 		})
@@ -316,9 +328,16 @@ impl Sites {
 		}
 		let mut left = self.database().view( |tx| self.room( tx , update.site ) )?;
 		left = left.min( self.parts.space.left_in( Stage::Low )? );
-		let mut coming = Vec::new();
+		let ( mut coming , mut marks ) = ( Vec::new() , 0 );
 		for item in items {
-			coming.push( self.read_item( call , item , &mut left )? );
+			let one = self.read_item( call , item , &mut left )?;
+			marks += one.marks.len();
+			if marks > MOST_MARKS_AT_ONCE {
+				let message =
+					"These pages have too many parts for one call. Send fewer at once.";
+				return Err( wrong( "items" , message ) );
+			}
+			coming.push( one );
 		}
 		// From here on nobody takes a file away that is just needed again.
 		let changing = lock( &self.changing );
@@ -338,7 +357,10 @@ impl Sites {
 				one.file = Some( ( writer , kept ) );
 			}
 		}
-		self.change( call , ( id , &update ) , |tx| {
+		if coming.iter().any( |one| one.file.is_some() ) {
+			super::kept::settle( &self.parts.data_dir )?;
+		}
+		self.change( call , id , |tx , update| {
 			for one in &coming {
 				if let Some( ( _ , kept ) ) = &one.file {
 					record::keep( tx , update.site , &one.hash , kept )?;
@@ -351,7 +373,7 @@ impl Sites {
 						Change::File( Entry { hash , size , marks , unlisted } )
 					}
 				};
-				put_change( tx , ( id , &update ) , &one.what , &change )?;
+				put_change( tx , ( id , update ) , &one.what , &change )?;
 			}
 			Ok( () )
 		})?;
@@ -366,21 +388,21 @@ impl Sites {
 	fn change(
 		&self ,
 		call: &Call ,
-		( id , update ): ( Uuid , &Update ) ,
-		work: impl FnOnce( &WriteTx ) -> Result<()> ,
+		id: Uuid ,
+		work: impl FnOnce( &WriteTx , &Update ) -> Result<()> ,
 	) -> Result<()> {
 		let _hold = call.reach()?.ending.hold().ok_or_else( Failure::key_expired )?;
 		self.database().update( |tx| {
 			let now = record::update_at( tx , id )?.filter( |update| update.at.is_none() );
-			now.ok_or_else( no_update )?;
-			work( tx )?;
-			let update = Update { touched: Timestamp::now() , ..update.clone() };
+			let mut update = now.ok_or_else( no_update )?;
+			work( tx , &update )?;
+			update.touched = Timestamp::now();
 			tx.put( SITE_UPDATES , id.as_bytes() , &update )
 		})
 	}
 
 	pub( super ) fn redirect( &self , call: &Call , input: &Input ) -> Result<Json> {
-		let ( id , update , _ ) = self.open_update( call , input )?;
+		let ( id , .. ) = self.open_update( call , input )?;
 		let ( from , to ) = ( input.text( "from" )? , input.text( "to" )? );
 		let from = from.trim_matches( '/' );
 		check_path( from , "from" )?;
@@ -390,14 +412,14 @@ impl Sites {
 		}
 		let _changing = lock( &self.changing );
 		let what = What::Path( from.to_owned() );
-		self.change( call , ( id , &update ) , |tx| {
-			put_change( tx , ( id , &update ) , &what , &Change::Redirect( to.to_owned() ) )
+		self.change( call , id , |tx , update| {
+			put_change( tx , ( id , update ) , &what , &Change::Redirect( to.to_owned() ) )
 		})?;
 		Ok( Json::Null )
 	}
 
 	pub( super ) fn remove( &self , call: &Call , input: &Input ) -> Result<Json> {
-		let ( id , update , _ ) = self.open_update( call , input )?;
+		let ( id , .. ) = self.open_update( call , input )?;
 		let mut all = Vec::new();
 		for path in input.optional_texts( "paths" )?.unwrap_or_default() {
 			check_path( &path , "paths" )?;
@@ -411,9 +433,9 @@ impl Sites {
 			return Err( wrong( "paths" , &message ) );
 		}
 		let _changing = lock( &self.changing );
-		self.change( call , ( id , &update ) , |tx| {
+		self.change( call , id , |tx , update| {
 			for what in &all {
-				put_change( tx , ( id , &update ) , what , &Change::Gone )?;
+				put_change( tx , ( id , update ) , what , &Change::Gone )?;
 			}
 			Ok( () )
 		})?;
@@ -463,7 +485,15 @@ impl Sites {
 		let Some( mut site ) = record::site_at( tx , &place )? else {
 			return record::drop_update( tx , id );
 		};
+		let sites = self.parts.apps.public_sites_of( update.app )?.into_iter();
+		let mut allowed =
+			sites.filter( |one| one.name == update.name ).filter_map( |one| one.allowed );
+		let is_right =
+			allowed.any( |allowed| update.by.is_none_or( |by| allowed.published_by.contains( &by ) ) );
 		let problem = match self.build( tx , &site , id ) {
+			_ if !is_right => {
+				"The lambda that made it may not publish here any more.".to_owned()
+			}
 			Ok( _ ) => return self.apply( tx , id , update ).map( drop ) ,
 			Err( error ) => error.downcast::<Failure>()?.message ,
 		};
@@ -513,17 +543,23 @@ impl Sites {
 		drop( hold );
 		self.changed.notify_all();
 		drop( changing );
-		if version.is_some() {
-			self.put_live( Some( &one.place() ) )?;
-		}
-		Ok( Json::object( [ ( "version" , version.into() ) , ( "at" , at.into() ) ] ) )
+		let is_visible = version.is_some() && self.put_live( Some( &one.place() ) )?;
+		Ok( Json::object( [
+			( "version" , version.into() ) ,
+			( "at" , at.into() ) ,
+			( "is_visible" , is_visible.into() ) ,
+		]))
 	}
 
 	/// Ends an update, also one that waits for its time.
 	pub( super ) fn cancel( &self , call: &Call , input: &Input ) -> Result<Json> {
 		let ( id , _ , _ ) = self.any_update( call , input )?;
 		let changing = lock( &self.changing );
-		self.database().update( |tx| record::drop_update( tx , id ) )?;
+		self.database().update( |tx| {
+			let ending = call.reach().map( |reach| reach.ending.clone() ).unwrap_or_default();
+			let _going = ending.hold().ok_or_else( Failure::key_expired )?;
+			record::drop_update( tx , id )
+		})?;
 		self.changed.notify_all();
 		drop( changing );
 		Ok( Json::Null )
@@ -643,5 +679,5 @@ fn check_waiting( tx: &WriteTx , ( id , update ): ( Uuid , &Update ) , what: &Wh
 
 fn put_change( tx: &WriteTx , update: ( Uuid , &Update ) , what: &What , change: &Change ) -> Result<()> {
 	check_waiting( tx , update , what )?;
-	tx.put( SITE_CHANGES , &what.place( update.0 ) , change )
+	tx.replace( SITE_CHANGES , &what.place( update.0 ) , change )
 }

@@ -3,7 +3,7 @@
 mod file;
 mod open;
 mod paths;
-mod public;
+pub( crate ) mod public;
 mod sites;
 #[ cfg( test ) ]
 mod tests;
@@ -233,8 +233,8 @@ impl Apps {
 			// The file can have been changed while the host was off.
 			self.people.move_app( id , app.address.as_deref() )?;
 			if record.slug != app.slug {
-				let record = Record { slug: app.slug.clone() , ..record };
-				database.update( |tx| tx.put( APPS , &place , &record ) )?;
+				let rename = |one: &mut Record| one.slug.clone_from( &app.slug );
+				database.update( |tx| tx.change( APPS , &place , rename ) )?;
 			}
 			self.make_collections( &app , &Trial::default() )?;
 			if left_out.remove( &id ).is_some() {
@@ -742,7 +742,9 @@ impl Apps {
 			write_over( &path , text.as_bytes() )?;
 			database.update( |tx| {
 				let old: Option<Record> = tx.get( APPS , id.as_bytes() )?;
-				let sites = old.map( |old| old.sites ).unwrap_or_default();
+				// One that the file leaves out needs a new yes when it comes back.
+				let mut sites = old.map( |old| old.sites ).unwrap_or_default();
+				sites.retain( |name , _| app.sites.contains_key( name ) );
 				tx.put( APPS , id.as_bytes() , &Record { slug: app.slug.clone() , sites } )
 			})?;
 			return Ok( true );
@@ -782,6 +784,46 @@ fn sites_of( all: &BTreeMap<String , Arc<App>> ) -> BTreeMap<String , String> {
 			.collect::<Vec<_>>()
 	};
 	all.values().flat_map( own ).collect()
+}
+
+/// Takes an instance out of the files of all apps, before it is deleted for good while the host is
+/// off. An app that nobody else has goes into the trash, as it does while the host runs.
+pub( crate ) fn leave(
+	people: &People ,
+	data_dir: &Path ,
+	gone: &Instance ,
+	now: Timestamp ,
+) -> Result<()> {
+	let folder = data_dir.join( "apps" );
+	for ( place , Record { slug , .. } ) in people.database().view( |tx| tx.all::<Record>( APPS ) )? {
+		let id = Uuid::from_slice( &place )?;
+		let path = file_of( &folder , id );
+		let text = match fs::read_to_string( &path ) {
+			Ok( text ) => text ,
+			// The host says at its start that it leaves such an app out, and the rest is restored.
+			Err( error ) => {
+				log!( "[error] the file of the app {slug}, {}: {error}" , path.display() );
+				continue;
+			}
+		};
+		let mut left = file::list_of_instances( &text );
+		let before = left.len();
+		left.retain( |name| !gone.answers_to( name ) );
+		if left.len() == before {
+			continue;
+		}
+		if left.is_empty() {
+			people.database().update( |tx| {
+				tx.delete( APPS , &place )?;
+				let what = What::App { slug: slug.clone() };
+				Removed { name: slug , at: now , what }.put( tx , id )
+			})?;
+			continue;
+		}
+		let left = New::List( left.into_iter().map( New::Text ).collect() );
+		write_over( &path , edit::change( &text , &[ "instances" ] , Some( &left ) )?.as_bytes() )?;
+	}
+	Ok( () )
 }
 
 fn file_of( folder: &Path , id: Uuid ) -> PathBuf {

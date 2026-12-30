@@ -110,6 +110,20 @@ pub struct SignIn<'a> {
 	pub signature: &'a [ u8 ] ,
 }
 
+/// Whose list has this holder.
+fn whose_holder( tx: &Tx , id: Uuid ) -> Result<Option<Whose>> {
+	if tx.get::<HolderRecord>( HOLDERS , id.as_bytes() )?.is_some() {
+		return Ok( Some( Whose::Owner ) );
+	}
+	for place in tx.places( PERSON_HOLDERS , &[] , None , usize::MAX )? {
+		let ( person , holder ) = place.split_at_checked( 16 ).context( "the place of a holder" )?;
+		if holder == id.as_bytes() {
+			return Ok( Some( Whose::Person( Uuid::from_slice( person )? ) ) );
+		}
+	}
+	Ok( None )
+}
+
 /// Whose passkey or recovery key signed this, if one did. A device is no way in: it has a
 /// session of its own.
 ///
@@ -117,16 +131,7 @@ pub struct SignIn<'a> {
 ///
 /// Those of the disk.
 pub fn lets_in( tx: &Tx , sign_in: &SignIn<'_> ) -> Result<Option<Whose>> {
-	let mut whose = Whose::Owner;
-	if tx.get::<HolderRecord>( HOLDERS , sign_in.holder.as_bytes() )?.is_none() {
-		for place in tx.places( PERSON_HOLDERS , &[] , None , usize::MAX )? {
-			let ( person , holder ) =
-				place.split_at_checked( 16 ).context( "the place of a holder" )?;
-			if holder == sign_in.holder.as_bytes() {
-				whose = Whose::Person( Uuid::from_slice( person )? );
-			}
-		}
-	}
+	let Some( whose ) = whose_holder( tx , sign_in.holder )? else { return Ok( None ) };
 	let found = whose.holder( tx , sign_in.holder )?;
 	let Some( found ) = found.filter( |found| found.kind != HolderKind::Device ) else {
 		return Ok( None );

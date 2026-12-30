@@ -25,6 +25,7 @@ use crate::encryption::Uuid;
 use crate::jobs::{ InJob , Live };
 use crate::json::{ Json , write_object };
 use crate::log;
+use crate::log::caught;
 use crate::people::{ Instance , People };
 use crate::pieces::Piece;
 use crate::store::Database;
@@ -327,9 +328,18 @@ fn write( logs: &Weak<Logs> , woken: &Receiver<()> ) {
 	let mut looked = None::<Instant>;
 	while woken.recv_timeout( EVERY ) != Err( RecvTimeoutError::Disconnected ) {
 		let Some( logs ) = logs.upgrade() else { return };
-		logs.flush();
-		if looked.is_none_or( |looked| looked.elapsed() > LOOK_FOR_OLD ) {
-			logs.drop_old();
+		let is_old = looked.is_none_or( |looked| looked.elapsed() > LOOK_FOR_OLD );
+		let done = caught( || {
+			logs.flush();
+			if is_old {
+				logs.drop_old();
+			}
+			Ok( () )
+		});
+		if let Err( error ) = done {
+			log!( "[error] the logs: {error:#}" );
+		}
+		if is_old {
 			looked = Some( Instant::now() );
 		}
 	}

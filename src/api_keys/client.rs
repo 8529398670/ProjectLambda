@@ -4,7 +4,7 @@ use anyhow::{ Context as _ , Result };
 use jiff::SignedDuration;
 use serde::{ Deserialize , Serialize };
 
-use super::{ ApiKeys , KeyKind , Record , Whose , read_opens };
+use super::{ ApiKeys , KeyKind , Record , Whose , read_hash , read_opens };
 use crate::clients::is_from;
 use crate::json::Json;
 use crate::keys::Credential;
@@ -52,10 +52,10 @@ impl ApiKeys {
 		opens.app = Some( asked.app );
 		let now = self.people.time();
 		let scope = account.instance.to_string();
-		let credential = Credential::new( &scope );
+		let ( credential , own ) = ( Credential::new( &scope ) , read_hash( input )? );
 		let app = self.apps.name_of( asked.app ).context( "a client of no app" )?;
 		let record = Record {
-			hash: credential.hash() ,
+			hash: own.clone().unwrap_or_else( || credential.hash() ) ,
 			scope: String::new() ,
 			name: format!( "{app} · {}" , asked.name ) ,
 			kind: KeyKind::Api ,
@@ -70,7 +70,7 @@ impl ApiKeys {
 			ends: Some( now + SignedDuration::try_from( self.settings.unused )? ) ,
 			used: None ,
 		};
-		self.save_new( call , &credential , &record )
+		self.save_new( call , ( &credential , own.is_some() ) , &record )
 	}
 
 	/// A key of a client is good only from where it was asked for, as long as the app lists that, and

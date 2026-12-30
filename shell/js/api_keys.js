@@ -11,9 +11,51 @@ const ApiKeys = {
 	async card( service ) {
 		const whose = service ? { service } : {};
 		const { items } = await Transport.send( "api_keys.list" , whose );
+		// The browser that made one knows its name.
+		for ( const one of items ) one.name = await Firsts.of( "names" , one.id ) ?? one.name;
 		const make = Build.button( Text.get( "api_keys.make" ) , () => Manage.enter( () => this.form( whose ) ) , "btn-primary" );
 		const claude = Build.button( Text.get( "claude.connect" ) , () => Manage.enter( () => Connectors.form() ) );
-		return Build.card( service && Text.get( "api_keys.heading" ) , Build.rows( items.map( ( one ) => this.row( one , whose ) ) , Text.get( "api_keys.none" ) ) , Build.buttons( make , !service && claude ) );
+		return Build.card( service && Text.get( "api_keys.heading" ) , Build.rows( items.map( ( one ) => this.row( one , whose ) ) , Text.get( "api_keys.none" ) ) , Build.buttons( make , !service && claude ) , ...service ? [] : await this.strange( items ) );
+	},
+
+	// strange gives a warning for each account whose signed list has more than what the host shows, or a
+	// list that nobody can prove.
+	async strange( items ) {
+		const names = new Map( items.map( ( { id , name } ) => [ id , name ] ) );
+		try {
+			await Owner.open();
+			if ( !Owner.isOpen ) return [];
+			const { accounts } = await Transport.send( "api_keys.choices" , {} );
+			const found = await Promise.all( accounts.map( ( { id } ) => this.look( id , names ) ) );
+			return found.filter( Boolean ).map( ( one ) => this.warning( one , names ) );
+		} catch ( error ) {
+			console.error( error );
+			return [];
+		}
+	},
+
+	// look says too if the host does not let this browser look. Without the host there is nothing to say.
+	async look( account , names ) {
+		try { return await Granting.look( account , names ); } catch ( error ) {
+			console.error( error );
+			return error instanceof HostError && Waiting.isLost( error ) ? null : { account , isMissing: true , ids: [] };
+		}
+	},
+
+	warning( one , names ) {
+		if ( one.isMissing ) return Build.line( Text.get( "api_keys.missing" ) , "alert alert-warning mt-3 mb-0" );
+		const said = one.ids.map( ( id ) => names.get( id ) ?? one.lambdas?.get( id ) ?? id ).join( ", " );
+		const button = ( text , work ) => Build.button( Text.get( text ) , async () => {
+			await work();
+			box.closest( ".card" ).replaceWith( await this.card() );
+		} , "btn-outline-secondary btn-sm" );
+		const takeOff = async () => { for ( const id of one.ids ) await Granting.stopped( [ one.account ] , id ); };
+		const buttons = one.isProven
+			? [ button( "api_keys.take_off" , takeOff ) ]
+			: [ button( "api_keys.are_mine" , () => Granting.vouch( one , true ) ) , button( "api_keys.take_off" , () => Granting.vouch( one , false ) ) ];
+		const text = one.isProven ? Text.get( "api_keys.unnamed" , { names: said } ) : Text.get( "api_keys.unproven" , { names: said } );
+		const box = Build.make( "div" , "alert alert-warning mt-3 mb-0" , Build.line( text , "mb-2" ) , Build.buttons( ...buttons ) );
+		return box;
 	},
 
 	row( one , whose ) {
@@ -27,9 +69,8 @@ const ApiKeys = {
 			} , "btn-outline-secondary btn-sm" ),
 			Devices.button( "api_keys.stop" , async () => {
 				await Transport.send( "api_keys.stop" , { ...whose , id: one.id } );
-				if ( !whose.service && !one.only_releases ) await Granting.stopped( one.accounts );
+				await Granting.tellStopped( whose.service || one.only_releases ? [] : one.accounts , one.id , "api_keys.stopped" );
 				await this.again( row , whose );
-				Manage.tell( Text.get( "api_keys.stopped" ) );
 			}),
 		];
 		const isLate = one.is_over || one.ends_soon;
@@ -57,6 +98,7 @@ const ApiKeys = {
 
 	async form( whose ) {
 		const { accounts , days , is_owner } = await Transport.send( "api_keys.choices" , whose );
+		if ( !whose.service ) await Called.hearOwn( accounts );
 		const name = InstanceList.name( "" );
 		const chosen = new Set( accounts.length === 1 ? [ accounts[ 0 ].id ] : [] );
 		const ticks = this.ticks();
@@ -64,20 +106,22 @@ const ApiKeys = {
 		const KINDS = [ "all" , "app" , "ticked" , ...is_owner && !whose.service ? [ "releases" ] : [] ];
 		const kind = Build.select( KINDS.map( ( one ) => [ one , Text.get( `api_keys.opens_${one}` ) ] ) , "all" );
 		const forApp = Build.field( Text.get( "api_keys.app" ) , apps );
+		const these = Build.line( "" , "mb-3" );
 		const draw = () => {
 			const there = new Map( accounts.filter( ( { id } ) => chosen.has( id ) ).flatMap( ( account ) => account.apps ).map( ( app ) => [ app.id , app ] ) );
 			const { value } = apps;
 			apps.replaceChildren( ...[ ...there.values() ].map( ( app ) => new Option( app.name , app.id ) ) );
 			if ( there.has( value ) ) apps.value = value;
 			ticks.draw( [ ...there.values() ] );
-			forApp.hidden = kind.value !== "app";
+			forApp.hidden = these.hidden = kind.value !== "app";
+			these.textContent = this.named( [ ...there.values() ].filter( ( { id } ) => id === apps.value ) );
 			ticks.place.hidden = kind.value !== "ticked";
 		};
 		const whom = accounts.map( ( one ) => Build.check( `${one.name} · ${one.instance}` , false , ( isOn ) => {
 			if ( isOn ) chosen.add( one.id ); else chosen.delete( one.id );
 			draw();
 		}));
-		kind.addEventListener( "change" , draw );
+		for ( const one of [ kind , apps ] ) one.addEventListener( "change" , draw );
 		draw();
 		const last = Build.select( [ [ "usual" , Text.get( "invites.days" , { count: days } ) ] , [ "day" , Text.get( "api_keys.until_day" ) ] , [ "never" , Text.get( "api_keys.no_end" ) ] ] , "usual" );
 		const day = Object.assign( Build.input( "" , "date" ) , { required: true , disabled: true } );
@@ -88,7 +132,8 @@ const ApiKeys = {
 		holder.append( InstanceList.form( "" , Text.get( "api_keys.make" ) , async () => {
 			const opens = { all: {} , app: { app: apps.value } , ticked: ticks.chosen() , releases: { only_releases: true } }[ kind.value ];
 			const ends = { usual: {} , day: { ends: day.value } , never: { ends: "never" } }[ last.value ];
-			const made = await Transport.send( "api_keys.make" , { ...whose , ...opens , ...ends , name: name.value , accounts: [ ...chosen ] } );
+			if ( !whose.service ) await Called.sureOwn( accounts.filter( ( { id } ) => chosen.has( id ) ) );
+			const made = await this.make( { ...whose , ...opens , ...ends , name: name.value , accounts: [ ...chosen ] } );
 			const isGranted = whose.service || kind.value === "releases" || await this.grant( made , accounts.filter( ( { id } ) => chosen.has( id ) ) , kind.value , opens );
 			holder.replaceChildren( this.result( made , isGranted ) );
 		},
@@ -97,11 +142,26 @@ const ApiKeys = {
 			Build.field( Text.get( "api_keys.opens" ) , kind , Text.get( whose.service ? "api_keys.opens_service" : "api_keys.opens_help" ) ),
 			Build.line( Text.get( "api_keys.passes" ) , "mb-3" ),
 			forApp,
+			these,
 			ticks.place,
 			Build.field( Text.get( "invites.lasts" ) , last ),
 			forDay,
 		));
 		return [ Text.get( "api_keys.make" ) , holder ];
+	},
+
+	// make asks for a key. Its secret is made here, and the host gets only the hash of it.
+	async make( input ) {
+		const secret = Crypt.random( 32 );
+		const { start , ...made } = await Transport.send( "api_keys.make" , { ...input , hash: Crypt.base64( Crypt.hash( null , secret ) ) } );
+		const key = `${start}.${Crypt.base64( secret )}`;
+		Crypt.wipe( secret );
+		// More parts would put a secret of the host in the place of this one. It can go into a line for a
+		// terminal, so nothing in it may mean something there.
+		const [ scope ] = start.split( "." );
+		if ( !ListText.isId( made.id ) || !/^[A-Za-z0-9_-]+$/u.test( scope ) || start !== `${scope}.${made.id}` ) throw Firsts.bad( "The host gave a key that is not right." );
+		if ( input.name ) await Firsts.keep( "names" , made.id , input.name );
+		return { ...made , key };
 	},
 
 	// grant signs what a new key can open, and says whether this browser could do that. A key that
@@ -120,8 +180,19 @@ const ApiKeys = {
 			return true;
 		} catch ( error ) {
 			await Transport.send( "api_keys.stop" , { id } );
+			await Granting.stopped( accounts.map( ( account ) => account.id ) , id );
 			throw error;
 		}
+	},
+
+	// named says which collections some apps use. The host says that, so the person has to see it before a
+	// key gets them.
+	named( apps ) {
+		const all = new Map();
+		for ( const [ name , writes ] of apps.flatMap( ( app ) => Object.entries( app.collections ) ) ) all.set( name , writes || all.get( name ) === true );
+		if ( all.size === 0 ) return Text.get( "api_keys.opens_none" );
+		const shown = [ ...all ].sort( ( [ one ] , [ other ] ) => one < other ? -1 : 1 ).map( ( [ name , writes ] ) => `${name} (${Text.get( writes ? "api_keys.can_write" : "api_keys.can_read" )})` );
+		return Text.get( "api_keys.opens_these" , { names: shown.join( ", " ) } );
 	},
 
 	// ticks lets somebody pick collections and lambdas. What was picked stays while others are drawn.

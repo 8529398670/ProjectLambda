@@ -69,6 +69,7 @@ const Keys = {
 		AppKeys.forget();
 		Trust.forget();
 		Granting.forget();
+		Firsts.forget();
 		Shared.forget();
 		Picks.forget();
 	},

@@ -42,5 +42,6 @@ export async function lookAtIncoming( client ) {
 export async function lookAtSchedules( client , instance ) {
 	const { items } = await client.send( "my_schedules.list" );
 	const { items: hooks } = await client.send( "webhooks.list" , { instance } );
-	return { items: items.map( ( { next_at , ...one } ) => ( { ...one , has_next: Boolean( next_at ) } ) ).sort( ( a , b ) => a.name < b.name ? -1 : 1 ) , hooks , instance };
+	// Programs up to version 133 do not give the ID of the app.
+	return { items: items.map( ( { next_at , app_id: _ , ...one } ) => ( { ...one , has_next: Boolean( next_at ) } ) ).sort( ( a , b ) => a.name < b.name ? -1 : 1 ) , hooks , instance };
 }

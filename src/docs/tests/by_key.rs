@@ -48,12 +48,12 @@ impl Crew {
 			.to_string()
 	}
 
-	fn rights( &self ) -> Value {
+	pub( super ) fn rights( &self ) -> Value {
 		self.host().send( "rights.read" , &json!( {} ) ).unwrap()
 	}
 
 	/// Signs what the script can open, as a browser does it.
-	fn grant( &self , collections: &Value ) -> Result<Value , Failure> {
+	pub( super ) fn grant( &self , collections: &Value ) -> Result<Value , Failure> {
 		let text = self.right( collections , 9 );
 		let rights = Map::from_iter( [ ( SCRIPT.to_string() , hash_text( &text ).into() ) ] );
 		self.host().send(
@@ -71,7 +71,7 @@ impl Crew {
 	}
 
 	/// Seals all that the host says the script does not have yet, and gives how much that is.
-	fn give_script( &self ) -> usize {
+	pub( super ) fn give_script( &self ) -> usize {
 		let mut all = Vec::new();
 		for one in self.rights()[ "rights" ].as_array().unwrap() {
 			let right: Value = serde_json::from_str( one[ "text" ].as_str().unwrap() ).unwrap();
@@ -104,7 +104,7 @@ impl Crew {
 		self.host().people.close_keys( &self.host().instance ).unwrap();
 	}
 
-	fn cards_id( &self ) -> String {
+	pub( super ) fn cards_id( &self ) -> String {
 		self.shell.cards.to_string()
 	}
 
@@ -117,13 +117,13 @@ impl Crew {
 		self.card( who , "docs.get" , id , &json!( {} ) )
 	}
 
-	fn set_as( &self , who: &str , id: &str , n: u64 ) -> Result<Value , Failure> {
+	pub( super ) fn set_as( &self , who: &str , id: &str , n: u64 ) -> Result<Value , Failure> {
 		self.card( who , "docs.set" , id , &json!( { "fields": { "n": n } } ) )
 	}
 }
 
 /// The owner of the crew with a doc, one in a list, and an API key.
-fn crew() -> ( Crew , Draft ) {
+pub( super ) fn crew() -> ( Crew , Draft ) {
 	let crew = Crew::new();
 	crew.host().people.set_test_key( SCRIPT , Some( ONE ) );
 	crew.follow( Reaches::Chosen );
@@ -203,7 +203,7 @@ fn whoever_has_the_disk_cannot_use_a_key() {
 	let database = &crew.host().instance.database;
 	let write = |bucket: crate::store::Bucket , place: Uuid , text: &str| {
 		let kept = json!( { "text": text , "signature": "AAAA" , "key_number": 2 } );
-		database.update( |tx| tx.put( bucket , place.as_bytes() , &kept ) ).unwrap();
+		database.update( |tx| tx.replace( bucket , place.as_bytes() , &kept ) ).unwrap();
 	};
 	let text = crew.right( &json!( "all" ) , 8 );
 	let rights = Map::from_iter( [ ( SCRIPT.to_string() , hash_text( &text ).into() ) ] );

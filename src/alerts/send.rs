@@ -2,11 +2,12 @@
 //! secret goes to its stdin, because everyone on a machine can see how a program was started.
 
 use std::io::Write as _;
-use std::process::{ Command , Stdio };
+use std::process::Stdio;
 
 use anyhow::{ Context as _ , Result };
 
 use crate::config::Sender;
+use crate::curl;
 
 /// How long one can take, in seconds.
 const PATIENCE: &str = "20";
@@ -58,9 +59,9 @@ fn read( status: u16 ) -> Sent {
 }
 
 fn run( to: &Sender , message: &Message ) -> Result<u16> {
-	let mut child = Command::new( "curl" )
-		.args( [ "--disable" , "--config" , "-" , "--silent" , "--output" , "/dev/null" ] )
-		.args( [ "--proto" , "=https,http" , "--max-time" , PATIENCE , "--write-out" , "%{http_code}" ] )
+	let mut child = curl::command( PATIENCE )
+		.args( [ "--config" , "-" , "--output" , "/dev/null" ] )
+		.args( [ "--proto" , "=https,http" , "--write-out" , "%{http_code}" ] )
 		.stdin( Stdio::piped() )
 		.stdout( Stdio::piped() )
 		.stderr( Stdio::null() )
@@ -69,9 +70,9 @@ fn run( to: &Sender , message: &Message ) -> Result<u16> {
 	let mut input = child.stdin.take().context( "the input of curl" )?;
 	input.write_all( settings( to , message ).as_bytes() )?;
 	drop( input );
-	let output = child.wait_with_output()?;
+	let ( _ , answer ) = curl::finish( child , curl::MOST )?;
 	// It gives 000 if there was no answer.
-	Ok( String::from_utf8_lossy( &output.stdout ).trim().parse().unwrap_or( 0 ) )
+	Ok( String::from_utf8_lossy( &answer ).trim().parse().unwrap_or( 0 ) )
 }
 
 /// What curl reads.

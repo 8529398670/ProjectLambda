@@ -1,7 +1,7 @@
 // The shell's rules for the overall pick, against tests/alike/picks.json.
 import { readFile } from "node:fs/promises";
 import path from "node:path";
-import { expect , frameOf , test } from "./fixtures.js";
+import { expect , frameOf , isOpen , test } from "./fixtures.js";
 
 const cases = await readFile( path.join( import.meta.dirname , "../alike/picks.json" ) , "utf8" );
 
@@ -29,12 +29,15 @@ function tryAll( text ) {
 
 test( "what is picked, and what counts for whom" , async ( { owner } ) => {
 	await owner.goto( "/" );
+	await isOpen( owner );
 	expect( await owner.evaluate( tryAll , cases ) ).toEqual( [] );
 });
 
 // tricked gives what a browser believes after each answer of a host that does not tell the truth.
 async function tricked() {
 	const { me , instance } = Page.current;
+	// The page of an app does not need this by itself.
+	await Owner.open();
 	const { key_number } = Owner.version.list;
 	const says = ( host_access ) => ( { host: { level: "balanced" , host_access } , instances: [] , people: [] } );
 	const next = async ( all , picked , secret = Owner.secret ) => {

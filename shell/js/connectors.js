@@ -36,6 +36,7 @@ const Connectors = {
 
 	async form( [ app , account ] = [] ) {
 		const { accounts , unused_days: days , is_owner } = await Transport.send( "api_keys.choices" );
+		await Called.hearOwn( accounts );
 		const name = InstanceList.name( "" );
 		const all = accounts.flatMap( ( one ) => one.apps.map( ( { id , name } ) => [ `${id}.${one.id}` , accounts.length > 1 ? `${name} · ${one.name} · ${one.instance}` : name ] ) );
 		const kind = Build.select( [ ...all.length > 0 ? [ [ "app" , Text.get( "claude.one_app" ) ] ] : [] , [ "everything" , Text.get( "claude.everything" ) ] ] , all.length > 0 && app ? "app" : "everything" );
@@ -49,6 +50,7 @@ const Connectors = {
 		const what = Build.make( "fieldset" , "mb-3" , Build.make( "legend" , "form-label" , Text.get( "claude.apps" ) ) , ...[ ...apps ].map( ( [ id , name ] ) => Build.check( name , true , ( isOn ) => this.pick( picked , id , isOn , draw ) ) ) );
 
 		const ticks = ApiKeys.ticks();
+		const these = Build.line( "" , "mb-3" );
 		const opens = Build.select( [ "all" , "ticked" ].map( ( one ) => [ one , Text.get( `claude.opens_${one}` ) ] ) , "all" );
 		let isOwner = false;
 		const asOwner = Build.make( "div" , "mb-3" , Build.check( Text.get( "claude.as_owner" ) , false , ( isOn ) => { isOwner = isOn; } ) , Build.line( Text.get( "claude.as_owner_help" ) , "form-text" ) );
@@ -70,8 +72,10 @@ const Connectors = {
 			what.hidden = isApp || apps.size < 2;
 			asOwner.hidden = isApp || !is_owner;
 			ticks.place.hidden = opens.value !== "ticked";
+			these.hidden = opens.value !== "all" || !isApp && picked.size === apps.size;
 			const there = new Map( reached( choice() ).flatMap( ( one ) => one.apps ).map( ( one ) => [ one.id , one ] ) );
 			ticks.draw( [ ...there.values() ] );
+			these.textContent = ApiKeys.named( [ ...there.values() ] );
 		};
 		for ( const one of [ kind , which , opens ] ) one.addEventListener( "change" , draw );
 		draw();
@@ -81,11 +85,14 @@ const Connectors = {
 		holder.append( InstanceList.form( "" , Text.get( "claude.connect" ) , async () => {
 			const now = choice();
 			const ticked = opens.value === "ticked" ? ticks.chosen() : {};
-			const made = await Transport.send( "api_keys.make" , { connector: true , name: name.value , accounts: now.ids , ...now.asked , ...ticked } );
+			const slug = kind.value === "app" && accounts.flatMap( ( one ) => one.apps ).find( now.isIn ).slug;
+			// It goes into a line for a terminal.
+			if ( slug && !/^[a-z0-9][a-z0-9_-]*$/u.test( slug ) ) throw Firsts.bad( "The host gave an app an address that is not right." );
+			await Called.sureOwn( reached( now ) );
+			const made = await ApiKeys.make( { connector: true , name: name.value , accounts: now.ids , ...now.asked , ...ticked } );
 			const isWhole = kind.value !== "app" && !now.asked.apps && opens.value === "all";
 			const isGranted = await ApiKeys.grant( made , reached( now ) , isWhole ? "all" : "ticked" , ticked );
-			const path = kind.value === "app" ? `/${accounts.flatMap( ( one ) => one.apps ).find( now.isIn ).slug}` : "";
-			holder.replaceChildren( this.result( made , name.value , `${location.origin}/_host/mcp${path}` , isGranted ) );
+			holder.replaceChildren( this.result( made , name.value , `${location.origin}/_host/mcp${slug ? `/${slug}` : ""}` , isGranted ) );
 			holder.querySelector( "input" ).focus();
 		},
 			Build.line( Text.get( "claude.body" ) , "mb-3" ),
@@ -95,6 +102,7 @@ const Connectors = {
 			whom,
 			what,
 			Build.field( Text.get( "api_keys.opens" ) , opens , Text.get( "claude.opens_help" ) ),
+			these,
 			ticks.place,
 			asOwner,
 			Build.line( Text.get( "claude.lasts" , { count: days } ) , "mb-3" ),

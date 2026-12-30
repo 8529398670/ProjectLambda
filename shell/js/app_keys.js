@@ -11,7 +11,7 @@ const AppKeys = {
 	async gather( accounts ) {
 		await Owner.catchUp();
 		const { number , hash , list } = Owner.version;
-		const keys = { key_number: list.key_number , list: { number , hash } , accounts: [] };
+		const keys = { key_number: list.key_number , list: { number , hash , person: list.person ?? "owner" } , accounts: [] };
 		for ( const { id , collections } of accounts ) {
 			const { all } = await Keys.of( id );
 			const subkey = ( { own } , ...of ) => Crypt.base64( Crypt.subkey( own , ...of ) );
@@ -32,7 +32,7 @@ const AppKeys = {
 		const lock = await Crypt.appKeysLock( await Device.read() );
 		const sealed = Crypt.seal( lock , "app.keys" , [ session , app ] , Crypt.utf8( JSON.stringify( keys ) ) );
 		await Transport.send( "app_keys.save" , { app_keys: Crypt.base64( sealed ) } );
-		await Device.remember( keys.list );
+		await Device.take( keys.list );
 		this.forget();
 	},
 
@@ -102,19 +102,22 @@ const AppKeys = {
 	// missing is for a browser that does not have the keys it needs. If it had some, there
 	// are newer ones, or the app has more collections now. Then it gets another pass by
 	// itself, unless it came in with a link. With a change that is not saved, or if it has just
-	// been there, it stays and says so.
+	// been there, it stays and says so. Then it stays until the person goes on, also when this is
+	// asked again after the save has failed.
 	async missing( hadSome = true ) {
 		// The host has to give them, and nobody can ask it now.
 		if ( Away.isAway || Kept.isClosed ) throw Away.error();
-		const saved = await Device.read();
-		const isLink = saved?.by === "link";
-		if ( hadSome && !isLink && !Pass.isTried && Docs.writing === 0 ) {
-			await Pass.go();
-		} else {
+		const isLink = ( await Device.read() )?.by === "link";
+		const leave = ( isPressed ) => {
+			if ( hadSome && !isLink && ( isPressed || !Pass.isTried ) ) {
+				if ( isPressed ) Page.close();
+				return Pass.go();
+			}
 			Page.close();
 			const why = hadSome ? "renewed" : "closed";
-			Pass.show( isLink ? "link" : why );
-		}
+			return Pass.show( isLink ? "link" : why );
+		};
+		if ( Page.current && ( Pass.held || Docs.writing > 0 || Frame.hasUnsaved ) ) Pass.hold( () => leave( true ) ); else await leave( false );
 		return Keys.closed();
 	},
 

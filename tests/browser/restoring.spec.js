@@ -122,7 +122,11 @@ test( "a browser that knew more asks once, and then works" , async ( { page , br
 	await isOpen( page );
 	expect( ( await holdersOf( page ) ).filter( ( kind ) => kind !== "device" ) ).toEqual( after.filter( ( kind ) => kind !== "device" ) );
 
+	// The app's own address remembers things of its own, so it asks too.
 	await page.goto( `${TEST}/` );
+	await expect( ask ).toContainText( "The host was restored" );
+	await yes.click();
+	await expect( ask ).toBeHidden();
 	frame = await frameOf( page );
 	expect( [ await read( frame , "milk" ) , await read( frame , "eggs" ) ] ).toEqual( [ "Milk" , "not_found" ] );
 	expect( await save( frame , "milk" , "Soy milk" ) ).toBe( "saved" );

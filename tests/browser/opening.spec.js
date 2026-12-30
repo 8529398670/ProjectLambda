@@ -189,7 +189,9 @@ test( "what is kept goes after its time, and changes that wait do not" , async (
 	expect( [ await countOf( owner , "pages" ) , await countOf( owner , "page_files" ) ] ).toEqual( [ 0 , 0 ] );
 	await comeBack( owner );
 	await isSent( owner );
-	expect( await read( await openApp( owner , host ) , "late" ) ).toBe( "Written" );
+	// It goes once an app is open again.
+	const back = await openApp( owner , host );
+	await expect.poll( () => read( back , "late" ) ).toBe( "Written" );
 });
 
 test( "files that were opened are there without the host" , async ( { owner , host } ) => {

@@ -8,8 +8,10 @@ mod going;
 mod own;
 mod record;
 
+use std::collections::btree_map::Entry;
 use std::collections::{ BTreeMap , BTreeSet };
-use std::sync::{ Arc , Mutex , MutexGuard , PoisonError };
+use std::sync::{ Arc , Condvar , Mutex , MutexGuard , PoisonError };
+use std::time::Duration;
 
 use anyhow::Result;
 use jiff::SignedDuration;
@@ -18,6 +20,7 @@ use jiff::tz::TimeZone;
 use self::going::Started;
 pub( crate ) use self::record::forget_account;
 use self::record::{ Connected , count , find , place_of };
+pub( crate ) use self::record::{ end_others , standing };
 use crate::apps::Apps;
 use crate::config::{ Given , Service , ServiceKind , SignIn , has_all };
 use crate::encryption::Uuid;
@@ -26,7 +29,7 @@ use crate::notices::{ Notice , Way , leave };
 use crate::people::{ Instance , People };
 use crate::pieces::PieceKind;
 use crate::store::CONNECTED;
-use crate::wire::{ Call , Failure , Input , Kind , Reach , Registry , Verb };
+use crate::wire::{ Call , Failure , Input , Kind , Reach , Registry , Verb , as_failure };
 
 /// A token that ends sooner than this is replaced before a lambda gets it.
 const LEAST: SignedDuration = SignedDuration::from_secs( 60 );
@@ -38,7 +41,50 @@ pub struct Settings {
 	pub address: String ,
 }
 
-type Lock = Arc<Mutex<()>>;
+/// How many calls of lambdas can wait for tokens of services at once. Each has a thread.
+pub const MOST_WAITING: usize = 60;
+/// How many of those can be for one account.
+const MOST_OF_ONE: usize = 16;
+/// How often one that waits looks whether its call is still there.
+const LOOK: Duration = Duration::from_secs( 1 );
+
+/// What came of asking a service for a new token. All who waited meanwhile get the same.
+#[ derive( Default ) ]
+struct Renewal {
+	done: Mutex<Option<Result<record::Token , Failure>>> ,
+	told: Condvar ,
+}
+
+/// Counts one who waits, for as long as this is there.
+struct Waiting<'a>( &'a Services , Uuid );
+
+impl Drop for Waiting<'_> {
+	fn drop( &mut self ) {
+		let mut all = lock( &self.0.waiting );
+		if let Some( count ) = all.get_mut( &self.1 ) {
+			*count -= 1;
+			if *count == 0 {
+				all.remove( &self.1 );
+			}
+		}
+	}
+}
+
+/// The one who asks for the others. They are told also if it breaks.
+struct Asks<'a> {
+	services: &'a Services ,
+	place: ( Uuid , String ) ,
+	renewal: Arc<Renewal> ,
+	outcome: Result<record::Token , Failure> ,
+}
+
+impl Drop for Asks<'_> {
+	fn drop( &mut self ) {
+		lock( &self.services.renewing ).remove( &self.place );
+		*lock( &self.renewal.done ) = Some( self.outcome.clone() );
+		self.renewal.told.notify_all();
+	}
+}
 
 /// Everything that is connected.
 pub struct Services {
@@ -48,7 +94,9 @@ pub struct Services {
 	/// Those who are at a service right now, by what the service brings back.
 	started: Mutex<BTreeMap<String , Started>> ,
 	/// One for each token that is renewed right now, because some services end both if two ask.
-	renewing: Mutex<BTreeMap<( Uuid , String ) , Lock>> ,
+	renewing: Mutex<BTreeMap<( Uuid , String ) , Arc<Renewal>>> ,
+	/// How many wait for each account.
+	waiting: Mutex<BTreeMap<Uuid , usize>> ,
 }
 
 /// Which key of a service counts for somebody.
@@ -69,8 +117,8 @@ fn no_service( name: &str ) -> Failure {
 impl Services {
 	#[ must_use ]
 	pub fn new( settings: Settings , people: Arc<People> , apps: Arc<Apps> ) -> Arc<Self> {
-		let ( started , renewing ) = ( Mutex::default() , Mutex::default() );
-		Arc::new( Self { settings , people , apps , started , renewing } )
+		let ( started , renewing , waiting ) = Default::default();
+		Arc::new( Self { settings , people , apps , started , renewing , waiting } )
 	}
 
 	/// Adds the verbs of this module.
@@ -161,9 +209,16 @@ impl Services {
 		if let Some( missing ) = missing {
 			return Err( Failure::needs_connect( name , &missing ).into() );
 		}
-		// Waiting for the service is in nobody's way.
-		call.seat.leave();
-		let token = self.renewed( reach.account , name , sign_in , wants )?;
+		let is_fresh = |token: &record::Token| token.lasts( self.people.time() );
+		let token = match found.and_then( |one| one.token ).filter( is_fresh ) {
+			Some( token ) => token ,
+			None => {
+				let _waiting = self.wait_for( reach.account )?;
+				// Waiting for the service is in nobody's way.
+				call.seat.leave();
+				self.renewed( call , ( reach.account , name ) , sign_in , wants )?
+			}
+		};
 		instance.secrets.note_given( token.access.reveal() );
 		Ok( Json::object( [
 			( "token" , token.access.reveal().into() ) ,
@@ -171,24 +226,57 @@ impl Services {
 		]))
 	}
 
-	/// The token of an account, new if the one that is there does not last.
+	/// A place for one more who waits for a service.
+	fn wait_for( &self , account: Uuid ) -> Result<Waiting<'_> , Failure> {
+		let mut all = lock( &self.waiting );
+		let own = all.get( &account ).copied().unwrap_or_default();
+		if own >= MOST_OF_ONE || all.values().sum::<usize>() >= MOST_WAITING {
+			return Err( Failure::no_room() );
+		}
+		all.insert( account , own + 1 );
+		Ok( Waiting( self , account ) )
+	}
+
+	/// A new token of an account. One asks for it, and the others wait for what comes of that.
 	fn renewed(
 		&self ,
-		account: Uuid ,
-		name: &str ,
+		call: &Call ,
+		( account , name ): ( Uuid , &str ) ,
 		sign_in: &SignIn ,
 		wants: &BTreeSet<String> ,
 	) -> Result<record::Token> {
-		let place = ( account , name.to_owned() );
-		let one = Arc::clone( lock( &self.renewing ).entry( place.clone() ).or_default() );
-		let _one_at_a_time = lock( &one );
-		let done = self.renew( account , name , sign_in , wants );
-		let mut all = lock( &self.renewing );
-		// Two are this one and the list. Whoever waits has another.
-		if Arc::strong_count( &one ) <= 2 {
-			all.remove( &place );
+		let ending = &call.reach()?.ending;
+		if ending.is_over() {
+			return Err( Failure::key_expired().into() );
 		}
-		done
+		let place = ( account , name.to_owned() );
+		let ( renewal , is_first ) = match lock( &self.renewing ).entry( place.clone() ) {
+			Entry::Occupied( there ) => ( Arc::clone( there.get() ) , false ) ,
+			Entry::Vacant( free ) => ( Arc::clone( free.insert( Arc::default() ) ) , true ) ,
+		};
+		if is_first {
+			let mut asks =
+				Asks { services: self , place , renewal , outcome: Err( Failure::host_failed() ) };
+			let done = self.renew( account , name , sign_in , wants );
+			asks.outcome = done.map_err( |error| as_failure( call.request_id , error ) );
+			return Ok( asks.outcome.clone()? );
+		}
+		let mut done = lock( &renewal.done );
+		loop {
+			match &*done {
+				Some( Ok( token ) ) => return Ok( token.clone() ) ,
+				// What is missing can be another thing for this one.
+				Some( Err( failure ) ) if failure.code == "needs_connect" => {
+					let wants: Vec<_> = wants.iter().cloned().collect();
+					return Err( Failure::needs_connect( name , &wants ).into() );
+				}
+				Some( Err( failure ) ) => return Err( failure.clone().into() ) ,
+				None if ending.is_over() => return Err( Failure::key_expired().into() ) ,
+				None => {}
+			}
+			let waited = renewal.told.wait_timeout( done , LOOK );
+			( done , _ ) = waited.unwrap_or_else( PoisonError::into_inner );
+		}
 	}
 
 	fn renew(
@@ -202,9 +290,7 @@ impl Services {
 		// Another call can have done it meanwhile, or somebody disconnected it.
 		let now = self.people.time();
 		let found = self.find( account , name )?.filter( |one| !one.is_broken ).ok_or_else( needs )?;
-		if let Some( token ) = &found.token
-			&& token.until.is_none_or( |until| until.duration_since( now ) > LEAST )
-		{
+		if let Some( token ) = found.token.as_ref().filter( |token| token.lasts( now ) ) {
 			return Ok( token.clone() );
 		}
 		let place = place_of( account , name );

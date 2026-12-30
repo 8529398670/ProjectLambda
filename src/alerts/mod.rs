@@ -21,6 +21,7 @@ use crate::config;
 use crate::encryption::Uuid;
 use crate::json::{ Json , Object };
 use crate::log;
+use crate::log::caught;
 use crate::notices::{ self , Notice , Way };
 use crate::people::{ self , People };
 use crate::store::{ ALERTS , MESSAGES , Tx , WriteTx };
@@ -170,15 +171,15 @@ impl Alerts {
 			while gone.recv_timeout( EVERY ) == Err( RecvTimeoutError::Timeout ) {
 				let Some( alerts ) = alerts.upgrade() else { return };
 				let now = Timestamp::now();
-				let seen = match look() {
+				let seen = match caught( &look ) {
 					Ok( None ) => continue ,
-					Ok( Some( all ) ) => alerts.look( &all , now ) ,
+					Ok( Some( all ) ) => caught( || alerts.look( &all , now ) ) ,
 					Err( error ) => Err( error ) ,
 				};
 				if let Err( error ) = seen {
 					log!( "[error] looking for what needs the owner: {error:#}" );
 				}
-				if let Err( error ) = alerts.send( now ) {
+				if let Err( error ) = caught( || alerts.send( now ) ) {
 					log!( "[error] sending what needs the owner: {error:#}" );
 				}
 			}
@@ -246,16 +247,18 @@ impl Alerts {
 	pub fn send( &self , now: Timestamp ) -> Result<()> {
 		let _one_at_a_time = lock( &self.sending );
 		let database = self.people.database();
-		for ( place , mut one ) in database.view( |tx| tx.all::<Waiting>( MESSAGES ) )? {
+		for ( place , one ) in database.view( |tx| tx.all::<Waiting>( MESSAGES ) )? {
 			if one.next > now {
 				continue;
 			}
 			let sender = self.settings.to.iter().find( |sender| sender.kind == one.to );
 			let sent = sender.map( |sender| self.post( sender , &one.kind , &one.name ) );
 			if matches!( sent , Some( Sent::NotNow( _ ) ) ) && one.made + TRIED_FOR > now {
-				one.next = now + one.wait;
-				one.wait = ( one.wait * 2 ).min( LAST_WAIT );
-				database.update( |tx| tx.put( MESSAGES , &place , &one ) )?;
+				let later = |one: &mut Waiting| {
+					one.next = now + one.wait;
+					one.wait = ( one.wait * 2 ).min( LAST_WAIT );
+				};
+				database.update( |tx| tx.change( MESSAGES , &place , later ) )?;
 			} else {
 				database.update( |tx| tx.delete( MESSAGES , &place ) )?;
 			}

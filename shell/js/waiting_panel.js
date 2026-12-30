@@ -3,6 +3,10 @@
 const WaitingPanel = {
 	// How long the host can be away before the line says so, in milliseconds.
 	QUIET: 1500,
+	// How long something can wait while the host is there before the line says so, in milliseconds.
+	SLOW: 10_000,
+	// Since when something waits though the host is there, or 0.
+	waitsSince: 0,
 	timer: 0,
 	// The longest value that is shown, in characters.
 	MOST: 2000,
@@ -16,6 +20,7 @@ const WaitingPanel = {
 		this.draw();
 		document.getElementById( "waiting" ).show();
 		const page = Page.current;
+		if ( !page ) return;
 		const asks = Waiting.ofApp( page ).flatMap( ( { path , questions } ) => path === ( page.start || "/" ) ? questions : [] );
 		Waiting.renew( page , asks ).then( () => this.draw() , ( error ) => console.warn( error ) );
 	},
@@ -24,17 +29,26 @@ const WaitingPanel = {
 	show() {
 		const page = Page.current;
 		const line = document.getElementById( "waiting-line" );
-		const all = page && !page.link ? Waiting.ofApp( page ) : [];
+		const all = Waiting.all();
 		const asks = all.filter( ( { state } ) => state !== "waiting" ).length;
 		clearTimeout( this.timer );
-		const left = Away.isAway ? Away.since + ( Away.isUpdating ? Updating.QUIET : this.QUIET ) - Date.now() : 0;
+		if ( Away.isAway || all.length === 0 ) this.waitsSince = 0; else this.waitsSince ||= Date.now();
+		const left = Away.isAway ? Away.since + ( Away.isUpdating ? Updating.QUIET : this.QUIET ) - Date.now() : this.waitsSince > 0 ? this.waitsSince + this.SLOW - Date.now() : 0;
 		if ( left > 0 ) this.timer = setTimeout( () => this.show() , left );
-		const isAway = Away.isAway && left <= 0 && Boolean( page ) && !page.link;
-		const text = asks > 0 ? Text.get( "waiting.asks" , { count: asks } ) : !isAway ? "" : all.length > 0 ? Text.get( "waiting.count" , { count: all.length } ) : page.keptHere ? Text.get( "waiting.away_since" , { time: Build.time( new Date( page.keptHere.at ).toISOString() ) } ) : Text.get( "waiting.away" );
+		const isAway = Away.isAway && left <= 0 && ( all.length > 0 || Boolean( page ) && !page.link );
+		const text = asks > 0 ? Text.get( "waiting.asks" , { count: asks } ) : !isAway ? this.lateText( all , left ) : all.length > 0 ? Text.get( "waiting.count" , { count: all.length } ) : page.keptHere ? Text.get( "waiting.away_since" , { time: Build.time( new Date( page.keptHere.at ).toISOString() ) } ) : Text.get( "waiting.away" );
 		if ( text !== "" && line.textContent !== text ) Screen.announce( text );
 		line.textContent = text;
 		line.hidden = text === "";
 		if ( document.getElementById( "waiting" ).isOpen ) this.draw();
+	},
+
+	// lateText is for what waits though the host is there. A host that never takes it is not to
+	// go unnoticed.
+	lateText( all , left ) {
+		if ( this.waitsSince === 0 || left > 0 ) return "";
+		const why = all.map( ( entry ) => Waiting.held.get( Waiting.placeOf( entry ) ) ).find( Boolean );
+		return why ? Text.get( "waiting.late_why" , { count: all.length , reason: Screen.sayingOf( why ) } ) : Text.get( "waiting.late" , { count: all.length } );
 	},
 
 	problem( text ) {
@@ -42,8 +56,7 @@ const WaitingPanel = {
 	},
 
 	draw() {
-		const page = Page.current;
-		const all = page ? Waiting.ofApp( page ) : [];
+		const all = Waiting.all();
 		const list = document.getElementById( "waiting-list" );
 		// Whoever has the focus in it would lose it.
 		const what = JSON.stringify( [ Away.isAway , all.map( ( { once , state , questions } ) => [ once , state , questions.map( ( { theirs } ) => theirs ?? null ) ] ) ] );
@@ -89,8 +102,11 @@ const WaitingPanel = {
 		// One doc has one answer, however many changes of it there are.
 		const seen = new Set();
 		const asked = questions.filter( ( { kind , of , id } ) => kind !== "gone" || !seen.has( `${of}/${id}` ) && seen.add( `${of}/${id}` ) );
-		if ( state === "asks" ) return Build.make( "div" , "shell-waiting-one" , ...asked.map( ( question ) => this.question( entry , question ) ) , Build.buttons( copy ) );
-		return Build.row( { icon: entry.kind === "start" ? "play" : "pencil" , name: this.nameOf( entry ) , details: [ Build.time( at ) ] , problem: reason , buttons: [ state !== "waiting" && copy , state !== "waiting" && again , !isSent && drop ] } );
+		// What belongs to the page that is open needs no name.
+		const page = Page.current;
+		const from = Waiting.isOf( entry , page ) ? [] : [ entry.app.name , entry.account !== page?.me.id && entry.who ].filter( Boolean );
+		if ( state === "asks" ) return Build.make( "div" , "shell-waiting-one" , from.length > 0 && Build.line( from.join( " · " ) , "small mb-2" ) , ...asked.map( ( question ) => this.question( entry , question ) ) , Build.buttons( copy ) );
+		return Build.row( { icon: entry.kind === "start" ? "play" : "pencil" , name: this.nameOf( entry ) , details: [ ...from , Build.time( at ) ] , problem: reason , buttons: [ state !== "waiting" && copy , state !== "waiting" && again , !isSent && drop ] } );
 	},
 
 	// textOf is what somebody wrote, to take it elsewhere.
@@ -104,9 +120,9 @@ const WaitingPanel = {
 	},
 
 	// fieldOf gives what the app calls a field, which is in its language.yaml as fields.<path>.
-	fieldOf( path ) {
+	fieldOf( path , entry ) {
 		const names = Fields.path( path , "path" );
-		return Page.current?.text?.[ `fields.${names.join( "." )}` ] ?? names.join( " › " );
+		return Waiting.isOf( entry , Page.current ) && Page.current.text?.[ `fields.${names.join( "." )}` ] || names.join( " › " );
 	},
 
 	// question shows two values side by side, or what else there is to choose.
@@ -121,7 +137,7 @@ const WaitingPanel = {
 			return Build.make( "div" , "shell-waiting-side" , Build.make( "strong" , "small" , heading ) , value , button );
 		};
 		if ( kind === "field" || kind === "told" ) {
-			const heading = Build.make( "h3" , "h6" , Text.get( kind === "told" ? "waiting.not_used" : "waiting.both_changed" , { name: about , field: this.fieldOf( path ) } ) );
+			const heading = Build.make( "h3" , "h6" , Text.get( kind === "told" ? "waiting.not_used" : "waiting.both_changed" , { name: about , field: this.fieldOf( path , entry ) } ) );
 			return Build.make( "div" , "shell-waiting-question" , heading , Build.make( "div" , "shell-waiting-sides" , side( Text.get( "waiting.mine" ) , mine , choose( Text.get( "waiting.use_mine" ) , true ) ) , side( Text.get( "waiting.theirs" ) , theirs , choose( Text.get( kind === "told" ? "waiting.fine" : "waiting.use_theirs" ) , false ) ) ) );
 		}
 		// It is about a whole doc.

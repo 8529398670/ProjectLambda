@@ -26,7 +26,7 @@ use super::{ Response , api };
 use crate::attached::{ FileReader , FileWriter };
 use crate::json::Json;
 use crate::log;
-use crate::room::{ Held , HeldBytes , Share };
+use crate::room::{ Asker , Held , HeldBytes , Share };
 use crate::wire::{ Beside , Envelope , Failure };
 
 /// Where the contents of a new file go.
@@ -35,7 +35,7 @@ pub const PATH: &str = "/_host/file";
 const ABOUT: HeaderName = HeaderName::from_static( "host-file" );
 
 /// How long a lambda can leave either way without doing anything.
-const LONGEST_REST: Duration = Duration::from_secs( 10 * 60 );
+pub( super ) const LONGEST_REST: Duration = Duration::from_secs( 10 * 60 );
 /// How long it waits for memory that others have.
 const LONGEST_WAIT: Duration = Duration::from_secs( 60 );
 
@@ -83,8 +83,8 @@ pub fn asked(
 	})
 }
 
-/// Sends what the reader in an answer opens.
-pub fn send( mut envelope: Envelope , headers: &HeaderMap ) -> Response {
+/// Sends what the reader in an answer opens. Its memory counts for `asker`, or for the account.
+pub fn send( mut envelope: Envelope , headers: &HeaderMap , asker: Option<Asker> ) -> Response {
 	let Some( Beside::Reader( reader ) ) = envelope.beside.take() else {
 		return api::send( envelope );
 	};
@@ -107,8 +107,9 @@ pub fn send( mut envelope: Envelope , headers: &HeaderMap ) -> Response {
 	};
 	let ( sender , pieces ) = channel( 1 );
 	let left = range.end - range.start;
+	let asker = asker.unwrap_or_else( || reader.asker() );
 	if left > 0 {
-		tokio::spawn( read( Arc::from( reader ) , range , sender ) );
+		tokio::spawn( read( Arc::from( reader ) , range , sender , asker ) );
 	}
 	let mut response = Response::new( Body::Stream { pieces , left } );
 	*response.status_mut() = status;
@@ -166,12 +167,12 @@ fn read_range( text: &str , size: u64 ) -> Wanted {
 	if range.start < range.end { Wanted::Part( range ) } else { Wanted::Nothing }
 }
 
-/// Takes memory for files, and waits a while if others have it.
-async fn room_for( bytes: u64 ) -> Option<Held> {
+/// Takes memory for files, and waits a while if others have it, or if this one has too much already.
+async fn room_for( bytes: u64 , asker: Asker ) -> Option<Held> {
 	let bytes = usize::try_from( bytes ).ok()?;
 	let ends = Instant::now() + LONGEST_WAIT;
 	loop {
-		let mut held = Held::of( Share::Files );
+		let mut held = Held::of_one( Share::Files , None , asker );
 		if held.grow( bytes ) {
 			return Some( held );
 		}
@@ -183,14 +184,21 @@ async fn room_for( bytes: u64 ) -> Option<Held> {
 }
 
 /// Opens one piece after the other, as fast as the lambda takes them.
-async fn read( reader: Arc<FileReader> , range: Range<u64> , sender: Sender<io::Result<Bytes>> ) {
+async fn read(
+	reader: Arc<FileReader> ,
+	range: Range<u64> ,
+	sender: Sender<io::Result<Bytes>> ,
+	asker: Asker ,
+) {
 	let size = reader.piece();
 	for number in range.start / size..range.end.div_ceil( size ) {
 		// The next piece is read only when there is a place for it.
 		let Ok( Ok( place ) ) = timeout( LONGEST_REST , sender.reserve() ).await else { return };
 		let start = number * size;
 		// Sealed and open at the same time.
-		let Some( mut held ) = room_for( 2 * size.min( reader.size() - start ) ).await else { return };
+		let Some( mut held ) = room_for( 2 * size.min( reader.size() - start ) , asker ).await else {
+			return;
+		};
 		let from = Arc::clone( &reader );
 		let bytes = match spawn_blocking( move || from.read( number ) ).await {
 			Ok( Ok( bytes ) ) => bytes ,
@@ -211,15 +219,16 @@ async fn read( reader: Arc<FileReader> , range: Range<u64> , sender: Sender<io::
 }
 
 /// Takes the contents of a new file, if the answer has something that wants them.
-pub async fn take( mut envelope: Envelope , mut body: Incoming ) -> Response {
+pub async fn take( mut envelope: Envelope , mut body: Incoming , asker: Option<Asker> ) -> Response {
 	let request_id = envelope.request_id;
 	let Some( Beside::Writer( writer ) ) = envelope.beside.take() else {
 		return refuse( api::send( envelope ) , &mut body ).await;
 	};
+	let asker = asker.unwrap_or_else( || writer.asker() );
 	// It goes on to its end even if nobody waits for the answer, so that a file that is cut
 	// off is removed.
 	let work = tokio::spawn( async move {
-		let written = write( writer , &mut body ).await;
+		let written = write( writer , &mut body , asker ).await;
 		( written , body )
 	});
 	let ( outcome , mut body ) = match work.await {
@@ -249,9 +258,9 @@ pub async fn take( mut envelope: Envelope , mut body: Incoming ) -> Response {
 	if is_good { response } else { refuse( response , &mut body ).await }
 }
 
-async fn write( mut writer: Box<FileWriter> , body: &mut Incoming ) -> Result<Json> {
+async fn write( mut writer: Box<FileWriter> , body: &mut Incoming , asker: Asker ) -> Result<Json> {
 	// One piece open and the same one sealed.
-	let room = room_for( 2 * writer.piece() + 2 * AT_ONCE as u64 ).await;
+	let room = room_for( 2 * writer.piece() + 2 * AT_ONCE as u64 , asker ).await;
 	let Some( _held ) = room else {
 		return spawn_blocking( move || {
 			drop( writer );

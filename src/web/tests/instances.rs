@@ -10,7 +10,7 @@ use super::{ HOME , Host };
 use crate::encryption::Uuid;
 
 /// Someone at the shell.
-struct Shell<'a> {
+pub( super ) struct Shell<'a> {
 	host: &'a Host ,
 	browser: Browser ,
 }
@@ -26,13 +26,13 @@ impl Shell<'_> {
 		answer[ "result" ].clone()
 	}
 
-	fn page( &self , key: &Value , verb: &str , input: &Value ) -> Value {
+	pub( super ) fn page( &self , key: &Value , verb: &str , input: &Value ) -> Value {
 		let body = json!( { "verb": verb , "input": input } ).to_string();
 		let body = with_key( &body , key.as_str().unwrap() );
 		self.browser.ask( self.host , &[ ( "Origin" , HOME ) ] , &body ).envelope()
 	}
 
-	fn open( &self , path: &str , account: Option<&str> ) -> Value {
+	pub( super ) fn open( &self , path: &str , account: Option<&str> ) -> Value {
 		self.get( "session.open_page" , &json!( { "path": path , "account": account } ) )
 	}
 
@@ -50,7 +50,7 @@ fn code( answer: &Value ) -> &str {
 
 /// The host of the browser tests with a second instance, and three accounts of its owner:
 /// two at home and one in the lab. All of them have the app.
-fn with_three( host: &Host ) -> ( Shell<'_> , [ String; 3 ] , String ) {
+pub( super ) fn with_three( host: &Host ) -> ( Shell<'_> , [ String; 3 ] , String ) {
 	let shell = Shell { host , browser: Browser::signed_in( host ) };
 	let home = shell.get( "instances.all" , &json!( {} ) )[ "items" ][ 0 ].clone();
 	let app = home[ "apps" ][ 0 ][ "id" ].clone();

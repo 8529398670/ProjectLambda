@@ -106,7 +106,9 @@ impl Stage {
 				bail!( "{wrong}" );
 			}
 			let of_owner = |account| Ok( self.about.owner.person_of( account ) == Whose::Owner );
-			if let Some( wrong ) = crate::lists::check_all( tx , &signers , of_owner )?.wrong.first() {
+			if let Some( wrong ) =
+				crate::lists::check_all( tx , self.instance.id , &signers , of_owner )?.wrong.first()
+			{
 				bail!( "{wrong}" );
 			}
 			crate::docs::check_places( tx , |collection , account| {

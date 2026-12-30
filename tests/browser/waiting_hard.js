@@ -213,7 +213,7 @@ export function hardTests( isReadable ) {
 		for ( const id of [ "held" , "seen" ] ) await make( frame , id );
 		await goAway( owner );
 		await add( frame , "held" );
-		await owner.evaluate( () => Waiting.leave( [ ...Waiting.entries.values() ][ 0 ] , "refused" , { code: "read_only" } ) );
+		await owner.evaluate( () => Waiting.stop( [ ...Waiting.entries.values() ][ 0 ] , "refused" , { code: "read_only" } ) );
 		await add( frame , "held" );
 		await comeBack( owner );
 		await owner.waitForTimeout( 500 );
@@ -388,6 +388,8 @@ export function hardTests( isReadable ) {
 		await together( { owner , browser , host , isReadable } , "Una" , async ( { mine , theirs , other } ) => {
 			const press = ( direction ) => owner.evaluate( ( direction ) => Undo.press( direction ) , direction );
 			const lines = ( frame , id ) => run( frame , ( id ) => host.docs.get( "cards" , id ).then( ( { data } ) => data.lines ) , id );
+			// Any other page is loaded anew.
+			await mine.evaluate( () => { host.onChange( () => {} ); } );
 			for ( const id of [ "list" , "by-steps" ] ) await make( mine , id );
 			await answering( owner , "yes" , () => share( mine , "list" , [ { account: other , can: "change" } ] ) );
 			for ( const title of [ "A" , "B" , "C" ] ) {

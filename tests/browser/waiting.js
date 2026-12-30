@@ -32,14 +32,14 @@ const copies = ( frame , id ) => run( frame , ( id ) => host.docs.copies( "cards
 export function waitingTests( isReadable ) {
 	test( "a change whose answer is still on its way counts once" , async ( { owner , host } ) => {
 		const frame = await start( owner , host , isReadable );
-		await make( frame , "there" );
-		await run( frame , () => host.docs.set( "cards" , "there" , { n: 1 } ) );
-		await dataOf( frame , "there" );
+		await make( frame , "counted" );
+		await run( frame , () => host.docs.set( "cards" , "counted" , { n: 1 } ) );
+		await dataOf( frame , "counted" );
 		await goAway( owner );
-		await run( frame , () => host.docs.addToNumber( "cards" , "there" , "n" , 2 ) );
-		await run( frame , () => host.docs.addToNumber( "cards" , "there" , "n" , 4 ) );
-		await run( frame , () => host.docs.create( "cards" , { title: "new" , n: 1 } , { id: "new" } ) );
-		await run( frame , () => host.docs.addToNumber( "cards" , "new" , "n" , 1 ) );
+		await run( frame , () => host.docs.addToNumber( "cards" , "counted" , "n" , 2 ) );
+		await run( frame , () => host.docs.addToNumber( "cards" , "counted" , "n" , 4 ) );
+		await run( frame , () => host.docs.create( "cards" , { title: "new" , n: 1 } , { id: "counted-new" } ) );
+		await run( frame , () => host.docs.addToNumber( "cards" , "counted-new" , "n" , 1 ) );
 		// The host saves them, and the browser hears of it later.
 		await owner.evaluate( () => {
 			const { ask } = Waiting;
@@ -56,11 +56,13 @@ export function waitingTests( isReadable ) {
 		});
 		await comeBack( owner );
 		await expect.poll( () => owner.evaluate( () => globalThis.hasSaved ) ).toBe( true );
-		const seen = [ await dataOf( frame , "there" ) , await dataOf( frame , "new" ) , await run( frame , () => host.docs.query( "cards" , {} ).then( ( { items } ) => items.map( ( { data } ) => data.n ).sort() ) ) ];
+		const seen = [ await dataOf( frame , "counted" ) , await dataOf( frame , "counted-new" ) , await run( frame , () => host.docs.query( "cards" , {} ).then( ( { items } ) => items.filter( ( { id } ) => id.startsWith( "counted" ) ).map( ( { data } ) => data.n ).sort() ) ) ];
 		await owner.evaluate( () => globalThis.goOn() );
-		expect( seen ).toEqual( [ { title: "there" , lines: [] , n: 7 } , { title: "new" , n: 2 } , [ 2 , 7 ] ] );
+		expect( seen ).toEqual( [ { title: "counted" , lines: [] , n: 7 } , { title: "new" , n: 2 } , [ 2 , 7 ] ] );
 		await isSent( owner );
-		expect( ( await dataOf( frame , "there" ) ).n ).toBe( 7 );
+		expect( ( await dataOf( frame , "counted" ) ).n ).toBe( 7 );
+		// The next test looks at all docs there are.
+		for ( const id of [ "counted" , "counted-new" ] ) await run( frame , ( id ) => host.docs.delete( "cards" , id ) , id );
 	});
 
 	test( "a page goes on without a connection" , async ( { owner , host } ) => {
@@ -278,6 +280,8 @@ export function waitingTests( isReadable ) {
 
 	test( "undo without a connection" , async ( { owner , host } ) => {
 		const frame = await start( owner , host , isReadable );
+		// Any other page is loaded anew.
+		await frame.evaluate( () => { host.onChange( () => {} ); } );
 		await make( frame , "card" );
 		await set( frame , "card" , "Before" );
 		await goAway( owner );

@@ -44,6 +44,9 @@
 	<script src="/_host/shell/js/security.js" defer></script>
 	<script src="/_host/shell/js/trust.js" defer></script>
 	<script src="/_host/shell/js/right.js" defer></script>
+	<script src="/_host/shell/js/firsts.js" defer></script>
+	<script src="/_host/shell/js/called.js" defer></script>
+	<script src="/_host/shell/js/renewing.js" defer></script>
 	<script src="/_host/shell/js/granting.js" defer></script>
 	<script src="/_host/shell/js/shared.js" defer></script>
 	<script src="/_host/shell/js/store.js" defer></script>
@@ -603,6 +606,13 @@
 			<button id="news-again" type="button" class="btn btn-primary" data-i18n="live.again"></button>
 		</div>
 	</section>
+	<!-- Over a page that needs new keys and has something that is not saved. js/pass.js shows it. -->
+	<section id="held" class="shell-past" aria-labelledby="held-text" hidden>
+		<p id="held-text" class="mb-0" role="status" data-i18n="pass.held"></p>
+		<div class="shell-past-buttons">
+			<button id="held-go" type="button" class="btn btn-primary" data-i18n="pass.button"></button>
+		</div>
+	</section>
 	<div id="frame-place" class="shell-frame"></div>
 
 	<!-- What was done, such as that something was saved. -->
@@ -658,7 +668,7 @@
 		<p id="ask-text" tabindex="0"></p>
 		<input id="ask-input" class="form-control mb-3" type="text" maxlength="2000" autocomplete="off" aria-labelledby="ask-text" hidden>
 		<div class="shell-buttons">
-			<button id="ask-no" type="button" data-close class="btn btn-outline-secondary"></button>
+			<button id="ask-no" type="button" data-close="no" class="btn btn-outline-secondary"></button>
 			<button id="ask-yes" type="button" data-close="yes" class="btn btn-primary"></button>
 			<button id="ask-leave" type="button" class="btn btn-outline-secondary" data-i18n="ask.leave" hidden></button>
 		</div>

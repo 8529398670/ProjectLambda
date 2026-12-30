@@ -4,6 +4,7 @@
 mod answer;
 mod limits;
 mod list;
+mod patient;
 mod server;
 mod wall;
 

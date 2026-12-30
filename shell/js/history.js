@@ -141,8 +141,8 @@ const Past = {
 		const [ { collection: name , id , uuid , group } ] = shares;
 		const got = [ ...new Set( shares.flatMap( ( { gave } ) => gave.map( ( { account , group } ) => account ?? group ) ) ) ];
 		const names = await Sharing.names( await Sharing.open( page ) , [ ...got , ...group ? [ group ] : [] ] );
-		const said = { names: Sharing.join( got.map( ( id ) => Sharing.nameOf( names , id ) ) ) };
-		if ( group ) return Text.get( "history.joined" , { ...said , group: Sharing.nameOf( names , group ) } );
+		const said = { names: Sharing.join( got.map( ( id ) => Sharing.sayOf( names , id ) ) ) };
+		if ( group ) return Text.get( "history.joined" , { ...said , group: Sharing.sayOf( names , group ) } );
 		const doc = name && id && await this.nameOf( page , name , id , uuid );
 		return doc ? Text.get( "history.shared_doc" , { ...said , name: doc } ) : Text.get( "history.shared" , said );
 	},
@@ -222,6 +222,8 @@ const Past = {
 		const page = Page.current;
 		if ( !page || page.isLeaving ) return;
 		if ( Files.uploads > 0 ) throw Docs.failure( 409 , "busy" , Text.get( "history.busy" ) );
+		// Nothing can be saved from there.
+		if ( !await Shell.mayLose() ) return;
 		await Docs.settle();
 		// The host can have swept something since then.
 		await Promise.all( page.collections.map( async ( { name } ) => {
@@ -278,6 +280,7 @@ const Past = {
 
 	async leave() {
 		const page = Page.current;
+		if ( page && !await Shell.mayLose() ) return;
 		this.forget();
 		if ( page ) await this.redraw( page );
 	},
@@ -345,7 +348,7 @@ const Past = {
 
 	// since asks what changed in a collection after an action, along with the newest state of
 	// all of it.
-	async since( page , collection , action ) {
+	async since( page , collection , action , isWith = false ) {
 		const copy = Docs.copy( page , collection );
 		for ( const end = Date.now() + Undo.TRY_FOR; ; ) {
 			await Docs.sync( page , collection );
@@ -353,7 +356,7 @@ const Past = {
 			const [ docs , given ] = [ [] , {} ];
 			let [ time , cursor ] = [ "" , "" ];
 			do {
-				const part = await Undo.ask( page , "docs.since" , { collection: collection.name , at: action , cursor } );
+				const part = await Undo.ask( page , "docs.since" , { collection: collection.name , at: action , cursor , ...isWith && { with_it: true } } );
 				if ( part.next && !( part.next > cursor ) ) throw copy.bad( part.next );
 				docs.push( ...part.docs );
 				Copy.joinProofs( given , part );
@@ -366,6 +369,11 @@ const Past = {
 		}
 	},
 
+	// checkWhole refuses notes with one left out. Each change has a note, and they begin with the last.
+	checkWhole( copy , item , id , notes ) {
+		if ( !item || !Array.isArray( notes ) || notes.some( ( { revision } , index ) => revision !== item.revision - index ) ) throw copy.bad( id );
+	},
+
 	// before gives a doc as it was before the changes in its notes, or null if it was not there.
 	async before( copy , known , { state , notes , was , ended_at , is_cut } , proofs , at ) {
 		const { item } = known;
@@ -373,8 +381,7 @@ const Past = {
 			if ( state === undefined || state && ( state.uuid !== item.uuid || state.sealed ) ) throw copy.bad( item.id );
 			return state && { item: state , data: Fields.read( state.data ) };
 		}
-		// Each change has a note, so none can be left out in between.
-		if ( !Array.isArray( notes ) || notes.some( ( { revision } , index ) => revision !== item.revision - index ) ) throw copy.bad( item.id );
+		this.checkWhole( copy , item , item.id , notes );
 		// It was not shared with this account yet.
 		if ( is_cut ) return null;
 		const wasThere = !item.deleted && ( !item.expired || Date.parse( ended_at ) > at );
@@ -412,39 +419,50 @@ const Past = {
 			if ( page !== Page.current ) return;
 			if ( isAll ) plan = await this.plan( page , action , true );
 		}
-		const { parts , clashes , isOutside , everyone } = plan;
+		const { parts , clashes , asked , doubtful , ending , isOutside , everyone } = plan;
 		const count = parts.reduce( ( sum , part ) => sum + part.count , 0 );
 		if ( count === 0 ) return Undo.say( Text.get( everyone ? "history.nothing_at_all" : "history.nothing" ) );
 		const names = [ ...new Set( clashes.map( ( { name } ) => name || Text.get( "undo.something" ) ) ) ];
 		const shown = names.slice( 0 , Undo.NAMES ).map( ( name ) => `“${name}”` ).join( ", " );
 		const more = names.length - Undo.NAMES;
+		const gone = [ ...asked.values() ].filter( ( { isDeleted } ) => isDeleted );
 		const lines = [
 			Text.get( count === 1 ? "history.question_one" : "history.question" , { count , app: page.app.name } ),
 			names.length > 0 && Text.get( "history.question_clash" , { names: more > 0 ? Text.get( "undo.and_more" , { name: shown , count: more } ) : shown } ),
 			isOutside && Text.get( "history.question_outside" ),
+			gone.length > 0 && Text.get( "undo.other_deletes" , { names: Undo.namesOf( gone.map( ( { name } ) => name || Text.get( "undo.something" ) ) ) } ),
+			doubtful.size > 0 && Text.get( "history.question_doubtful" , { names: Undo.namesOf( [ ...doubtful.values() ].map( ( name ) => name || Text.get( "undo.something" ) ) ) } ),
+			...[ ...ending.values() ].map( ( { name , endsAt } ) => Text.get( "undo.ends" , { name: name || Text.get( "undo.something" ) , time: Build.time( endsAt ) } ) ),
 			Text.get( "history.question_undo" ),
 		];
 		const isYes = await Ask.show( Text.get( "history.back" ) , lines.filter( Boolean ).join( "\n" ) , Text.get( "history.back" ) , Text.get( "ask.not_now" ) );
 		if ( !isYes || page !== Page.current ) return;
 		// Each page of the app does it for the collections that it lists, as one action.
 		let done = 0;
+		const where = Undo.where( page );
 		for ( const part of parts.filter( ( part ) => part.count > 0 ).reverse() ) {
-			const group = { part_of: Transport.newId() , view: part.view };
-			await this.takeOpen( part , action , group , everyone );
-			for ( const name of part.sealed ) await this.takeSealed( part.page , name , action , group , everyone );
-			if ( part.page === page ) Undo.note( page , group.part_of );
+			const group = { part_of: Transport.newId() , view: part.view , ids: [] };
+			let isWhole = false;
+			try {
+				await this.takeOpen( part , action , group , everyone );
+				for ( const name of part.sealed ) await this.takeSealed( part.page , name , action , group , everyone , asked );
+				isWhole = true;
+			} finally {
+				// If it breaks off, what was saved until then can still be taken back.
+				if ( part.page === page && group.ids.length > 0 ) Undo.note( page , group.part_of , group.ids , isWhole );
+			}
 			done++;
 		}
 		if ( page !== Page.current ) return;
 		await this.leave();
-		const undo = async () => { for ( ; done > 0 && await Undo.press( "undo" ); done-- ); };
+		const undo = async () => { for ( ; done > 0 && await Undo.press( "undo" , where ); done-- ); };
 		Undo.say( Text.get( "history.done" , { time: Build.time( at ) } ) , { button: Text.get( "undo.undo" ) , run: undo } );
 	},
 
 	// plan finds out what would change, also in the collections that only other pages list. With
 	// `everyone`, what others did goes back too.
 	async plan( page , action , everyone ) {
-		const [ parts , clashes , done , views ] = [ [] , [] , [] , new Set() ];
+		const [ parts , clashes , done , views , asked , doubtful , ending ] = [ [] , [] , [] , new Set() , new Map() , new Map() , new Map() ];
 		let [ isOutside , hasOthers ] = [ false , false ];
 		const left = [ { page , view: Page.addressOf( page ) } ];
 		while ( left.length > 0 ) {
@@ -453,9 +471,17 @@ const Past = {
 			let { count } = look;
 			clashes.push( ...look.clashes );
 			for ( const name of look.sealed ) {
-				const made = await this.workOn( one , name , action , everyone );
+				const collection = name;
+				const { made , told , cut , isOthers } = await this.workOn( one , name , action , everyone );
+				await this.isAsShown( one , Docs.collection( one , { collection: name } , true ) , made , told , cut );
+				hasOthers ||= isOthers;
 				count += made.filter( ( { seal } ) => seal ).length;
 				clashes.push( ...made.flatMap( ( { clashes } ) => clashes ) );
+				for ( const { uuid , name , isDeleted , becomes , isDoubtful , endsAt } of made.filter( ( { seal } ) => seal ) ) {
+					asked.set( uuid , { page: one , collection , name , isDeleted , becomes , isDoubtful , endsAt } );
+					if ( isDoubtful ) doubtful.set( uuid , name );
+					if ( endsAt ) ending.set( uuid , { name , endsAt } );
+				}
 			}
 			parts.push( { page: one , view , count , sealed: look.sealed , done: [ ...done ] } );
 			isOutside ||= look.is_outside;
@@ -465,27 +491,35 @@ const Past = {
 				if ( views.has( other ) ) continue;
 				views.add( other );
 				try {
-					const opened = await Page.openApart( ( page.base + other ).replace( /\/$/ , "" ) || "/" );
+					const opened = await Page.openApart( ( page.base + other ).replace( /\/$/ , "" ) || "/" , page.me.id );
 					if ( opened.isApart ) left.push( { page: opened , view: other } );
 				} catch ( error ) {
 					// The app has no such page any more.
-					if ( error.code !== "not_found" ) throw error;
+					if ( ![ "not_found" , "other_account" ].includes( error.code ) ) throw error;
 				}
 			}
 		}
-		return { parts , clashes , isOutside , hasOthers , everyone };
+		return { parts , clashes , asked , doubtful , ending , isOutside , hasOthers , everyone };
+	},
+
+	// actOf gives the next action of a group, and notes its ID there.
+	actOf( { ids , ...group } ) {
+		const action_id = Transport.newId();
+		ids.push( action_id );
+		return { ...group , action_id };
 	},
 
 	// takeOpen has the host do it with what it can open.
 	async takeOpen( { page , done } , action , group , everyone ) {
 		let cursor;
 		do {
-			const answer = await Undo.ask( page , "actions.go_back" , { action , done , cursor , everyone } , { ...group , action_id: Transport.newId() } );
+			const answer = await Undo.ask( page , "actions.go_back" , { action , done , cursor , everyone } , this.actOf( group ) );
 			cursor = answer.next;
 		} while ( cursor );
 	},
 
-	// workOn says what the sealed docs of a collection would be that this account can change.
+	// workOn says what the sealed docs of a collection would be that this account can change. `told` has all
+	// docs of which the host said that they changed, and `cut` those that it says this account did not have yet.
 	async workOn( page , name , action , everyone ) {
 		const collection = Docs.collection( page , { collection: name } , true );
 		const { docs , given , copy } = await this.since( page , collection , action );
@@ -494,27 +528,78 @@ const Past = {
 			const list = copy.docs.get( uuid )?.item.list;
 			return !list || copy.lists.rights( list.id )?.can === "change";
 		};
+		for ( const { uuid , notes } of docs ) if ( notes ) this.checkWhole( copy , copy.docs.get( uuid )?.item , uuid , notes );
+		// Under a list its signature says whose a note is, and not the host.
+		if ( docs.some( ( { notes = [] } ) => notes.some( ( { is_own , list , by } ) => is_own && list && by !== page.me.id ) ) ) throw copy.bad( name );
 		const own = docs.filter( canChange ).map( ( one ) => ( { ...one , collection: name , notes: ( one.notes ?? [] ).filter( ( { is_own } ) => everyone || is_own ) } ) ).filter( ( { notes } ) => notes.length > 0 );
-		return Promise.all( own.map( ( one ) => Undo.work( page , one , given , checked , true ) ) );
+		const isWhole = new Set( own.filter( ( { uuid , notes } ) => docs.find( ( one ) => one.uuid === uuid ).notes.length === notes.length ).map( ( { uuid } ) => uuid ) );
+		const made = await Promise.all( own.map( async ( one ) => Object.assign( await Undo.work( page , one , given , checked , true ) , { isWhole: isWhole.has( one.uuid ) } ) ) );
+		const cut = new Set( docs.filter( ( { is_cut } ) => is_cut ).map( ( { uuid } ) => uuid ) );
+		const told = new Set( docs.filter( ( { uuid , notes } ) => !notes || notes.length > 0 || cut.has( uuid ) ).map( ( { uuid } ) => uuid ) );
+		// The host says whose they are. So the person hears of all that would stay as it is.
+		const isOthers = docs.some( ( one ) => canChange( one ) && one.notes?.some( ( { is_own } ) => !is_own ) );
+		return { made , told , cut , isOthers };
 	},
 
-	// takeSealed saves that. What was saved before something broke off is not different any
-	// more, so it can begin again.
-	async takeSealed( page , name , action , group , everyone ) {
+	// isAsShown refuses a doc that would become something else than what the page showed of it, where all of
+	// its changes go back. It also refuses if the host leaves out one that the page showed as something else.
+	async isAsShown( page , collection , made , told , cut ) {
+		const state = await this.current?.states.get( collection.id );
+		for ( const { uuid , seal , copy , isWhole , clashes , isDeleted , becomes } of made ) {
+			const shown = state?.docs.get( uuid );
+			if ( shown && seal && isWhole && clashes.length === 0 && ( isDeleted || Fields.plain( shown.data ) !== becomes ) ) throw copy.bad( uuid );
+		}
+		if ( !state || collection.is_throwaway ) return;
+		const copy = Docs.copy( page , collection );
+		for ( const uuid of cut ) if ( state.docs.get( uuid ) ) throw copy.bad( uuid );
+		for ( const [ uuid , known ] of copy.docs ) {
+			const { item } = known;
+			if ( told.has( uuid ) || !item.sealed || item.deleted || item.expired || item.lost ) continue;
+			const shown = state.docs.get( uuid );
+			if ( shown ? Fields.plain( shown.data ) !== Fields.plain( copy.dataOf( known ) ) : !this.isOver( copy , item , Date.parse( this.current.at ) ) ) throw copy.bad( item.id );
+		}
+	},
+
+	// areDone says whether every doc that the person was asked about is now what the question was about.
+	areDone( page , name , asked , saved ) {
+		const copy = Docs.copy( page , Docs.collection( page , { collection: name } , true ) );
+		return [ ...asked ].every( ( [ uuid , one ] ) => {
+			if ( one.page !== page || one.collection !== name || saved.has( uuid ) ) return true;
+			const known = copy.docs.get( uuid );
+			const isThere = Boolean( known ) && !known.item.deleted && !known.item.expired;
+			return one.isDeleted ? !isThere : isThere && Fields.plain( copy.dataOf( known ) ) === one.becomes;
+		});
+	},
+
+	// takeSealed saves that. The person said yes to what is in `asked`, and to no more, whatever the host
+	// says since then. What was saved before something broke off is not different any more, so it can begin again.
+	async takeSealed( page , name , action , group , everyone , asked ) {
+		const saved = new Set();
 		for ( const end = Date.now() + Undo.TRY_FOR; ; ) {
-			const left = ( await this.workOn( page , name , action , everyone ) ).filter( ( { seal } ) => seal );
+			const left = ( await this.workOn( page , name , action , everyone ) ).made.filter( ( { seal } ) => seal );
+			const isAsked = ( { uuid , isDeleted , becomes , isDoubtful , endsAt } ) => {
+				const one = asked.get( uuid );
+				return one && one.isDeleted === isDeleted && one.becomes === becomes && ( one.isDoubtful || !isDoubtful ) && ( !endsAt || one.endsAt === endsAt );
+			};
+			// Somebody else can have changed it too.
+			if ( !left.every( isAsked ) ) throw Undo.changed();
 			// The ID of a doc is free only once that is deleted which has it now.
 			left.sort( ( one , other ) => Number( other.isDeleted ) - Number( one.isDeleted ) );
 			try {
 				while ( left.length > 0 ) {
-					const act = { ...group , action_id: Transport.newId() };
+					const act = this.actOf( group );
 					const batch = await Undo.batchOf( left , act );
 					const { results } = await Undo.ask( page , "docs.batch" , { changes: batch.map( ( { entry } ) => entry ) , back_to: action } , act );
-					for ( const [ at , { item , copy } ] of batch.entries() ) copy.learn( item , results[ at ] );
+					for ( const [ at , { uuid , item , copy } ] of batch.entries() ) {
+						copy.learn( item , results[ at ] );
+						saved.add( uuid );
+					}
 				}
+				// The host can have left something out.
+				if ( !this.areDone( page , name , asked , saved ) ) throw Object.assign( Undo.changed() , { isLast: true } );
 				return;
 			} catch ( error ) {
-				if ( error.code !== "changed" || Date.now() > end ) throw error;
+				if ( error.code !== "changed" || error.isLast || Date.now() > end ) throw error;
 				if ( error.details.key_number ) await Keys.of( page.me.id , true );
 				await Undo.wait( Undo.WAIT );
 			}

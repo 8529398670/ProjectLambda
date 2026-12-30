@@ -101,7 +101,7 @@ impl Shell {
 		( browser , account )
 	}
 
-	fn script( &self , key: &str , request: &Value ) -> Answer {
+	pub( super ) fn script( &self , key: &str , request: &Value ) -> Answer {
 		self.script_with( key , &[] , request )
 	}
 
@@ -516,4 +516,123 @@ fn files_go_both_ways() {
 	assert_ne!( get( &narrow ).status , 200 );
 	assert_ne!( get( "x" ).status , 200 );
 	assert_ne!( send( &shell.host , "GET" , &format!( "/_host/file/{id}" ) , &[] , b"" ).status , 200 );
+}
+
+fn schedule( shell: &Shell , key: &str , verb: &str , input: &Value ) -> Value {
+	shell.script( key , &json!( { "verb": format!( "schedules.{verb}" ) , "input": input } ) )
+		.envelope()
+}
+
+/// What a schedule needs that makes a doc in `a`.
+fn writes_to_a( name: &str , cron: &str ) -> Value {
+	let request = json!( { "verb": "docs.create" , "input": { "collection": "a" , "data": { "later": 1 } } } );
+	json!( {
+		"name": name , "lambda": "test/lambdas/docs" , "cron": cron ,
+		"input": { "requests": [ request ] } , "collections": { "a": "change" } ,
+	})
+}
+
+#[ test ]
+fn a_key_has_no_schedule_that_goes_beyond_it() {
+	let shell = Shell::open();
+	let ( _ , wide ) = shell.make( &shell.owner , json!( {} ) );
+	let wanted = writes_to_a( "Private" , "0 0 1 1 *" );
+	let made = schedule( &shell , &wide , "save" , &wanted );
+	let id = json!( { "id": made[ "result" ][ "id" ] } );
+	let docs = "test/lambdas/docs";
+	for ( limits , sees ) in [
+		( json!( { "collections": { "b": false } , "lambdas": [] } ) , false ) ,
+		( json!( { "lambdas": [ "test/lambdas/typed" ] } ) , false ) ,
+		( json!( { "collections": { "b": false } , "lambdas": [ docs ] } ) , false ) ,
+		( json!( { "collections": { "a": false } , "lambdas": [ docs ] } ) , false ) ,
+		( json!( { "collections": { "a": true } , "lambdas": [ docs ] } ) , true ) ,
+		( json!( {} ) , true ) ,
+	] {
+		let ( _ , key ) = shell.make( &shell.owner , limits.clone() );
+		let listed = schedule( &shell , &key , "list" , &json!( {} ) );
+		assert_eq!(
+			listed[ "result" ][ "items" ].as_array().unwrap().len() ,
+			usize::from( sees ) ,
+			"{limits}"
+		);
+		if !sees {
+			for verb in [ "run" , "pause" , "resume" , "delete" ] {
+				let code = shell.code( &key , &format!( "schedules.{verb}" ) , &id );
+				assert_eq!( code , "not_found" , "{verb} with {limits}" );
+			}
+		}
+	}
+
+	// Nor can it put its own in the place of one.
+	let ( _ , few ) = shell
+		.make( &shell.owner , json!( { "collections": { "b": false } , "lambdas": [ docs ] } ) );
+	let own =
+		json!( { "name": "Private" , "lambda": docs , "cron": "0 0 1 1 *" , "collections": {} } );
+	assert_eq!( schedule( &shell , &few , "save" , &own )[ "error" ][ "code" ] , "not_possible" );
+	let there = schedule( &shell , &wide , "list" , &json!( {} ) );
+	assert_eq!( there[ "result" ][ "items" ][ 0 ][ "collections" ] , json!( { "a": "change" } ) );
+}
+
+#[ test ]
+fn a_schedule_ends_with_the_key_that_made_it() {
+	let shell = Shell::open();
+	let limits = || json!( { "collections": { "a": true } } );
+	let ( id , key ) = shell.make( &shell.owner , limits() );
+	let ( _ , other ) = shell.make( &shell.owner , limits() );
+	let wanted = writes_to_a( "Stays" , "* * * * *" );
+	let made = schedule( &shell , &key , "save" , &wanted );
+	let at: jiff::Timestamp = made[ "result" ][ "next_at" ].as_str().unwrap().parse().unwrap();
+	let listed = || schedule( &shell , &other , "list" , &json!( {} ) )[ "result" ][ "items" ][ 0 ].clone();
+	let stopped = shell.ask( &shell.owner , "api_keys.stop" , &json!( { "id": id } ) );
+	assert_eq!( stopped[ "error" ] , Value::Null );
+
+	// Not by hand either.
+	let run = json!( { "id": made[ "result" ][ "id" ] } );
+	assert_eq!( schedule( &shell , &other , "run" , &run )[ "error" ][ "code" ] , "not_possible" );
+	shell.host.schedules.round( at );
+	let one = listed();
+	assert_eq!( ( &one[ "paused" ] , &one[ "job" ] ) , ( &json!( "key" ) , &Value::Null ) , "{one}" );
+	assert_eq!( schedule( &shell , &other , "resume" , &run )[ "error" ][ "code" ] , "not_possible" );
+
+	// Whoever has a good key makes it again under the same name, and it goes on.
+	let again = schedule( &shell , &other , "save" , &wanted );
+	assert_eq!( again[ "result" ][ "id" ] , made[ "result" ][ "id" ] );
+	let at: jiff::Timestamp = again[ "result" ][ "next_at" ].as_str().unwrap().parse().unwrap();
+	shell.host.schedules.round( at );
+	let one = listed();
+	assert!( one[ "paused" ].is_null() && one[ "job" ].is_string() , "{one}" );
+}
+
+#[ test ]
+fn bodies_that_do_not_end_are_only_in_the_way_of_their_key() {
+	let shell = Shell::open();
+	let ( ada , _ ) = shell.person( "Ada" , Role::User );
+	let ( _ , key ) = shell.make( &ada , json!( {} ) );
+	let ( _ , connector ) = shell.make( &ada , json!( { "connector": true } ) );
+	let ( _ , hers ) = shell.make( &shell.owner , json!( {} ) );
+	for ( path , key ) in [ ( "/_host/api" , &key ) , ( "/_host/mcp" , &connector ) ] {
+		let mut open = Vec::new();
+		for ( count , size ) in
+			[ ( 13 , 5_900_000 ) , ( 10 , 1_000_000 ) , ( 12 , 100_000 ) , ( 12 , 10_000 ) , ( 25 , 1_000 ) ]
+		{
+			for _ in 0..count {
+				let mut one = super::client::Connection::open( &shell.host );
+				let head = format!(
+					"POST {path} HTTP/1.1\r\nHost: lambda.example.com\r\nContent-Type: application/json\r\n\
+					Authorization: Bearer {key}\r\nContent-Length: {}\r\n\r\n" ,
+					size + 10
+				);
+				one.write( head.as_bytes() );
+				one.write( &vec![ b' '; size ] );
+				open.push( one );
+			}
+			std::thread::sleep( std::time::Duration::from_millis( 500 ) );
+		}
+		let data = json!( { "t": "x".repeat( 100_000 ) } );
+		let body =
+			json!( { "verb": "docs.create" , "input": { "collection": "a" , "data": data } } );
+		assert_eq!( shell.script( &hers , &body ).status , 200 , "{path}" );
+		let own = shell.ask( &shell.owner , "api_keys.list" , &json!( {} ) );
+		assert!( own[ "error" ].is_null() , "{path}: {own}" );
+	}
 }

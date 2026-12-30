@@ -2,7 +2,7 @@
 //! used. The host then looks for itself. And the addresses where other services send something to
 //! a lambda.
 
-use std::sync::Arc;
+use std::sync::{ Arc , PoisonError , Weak };
 use std::time::{ Duration , Instant };
 
 use base64::Engine as _;
@@ -13,17 +13,18 @@ use hyper::header::{ ALLOW , CONTENT_LENGTH , CONTENT_TYPE , RETRY_AFTER };
 use hyper::http::HeaderValue;
 use hyper::{ HeaderMap , Method , Request , StatusCode };
 use jiff::Timestamp;
+use tokio::sync::Semaphore;
 use tokio::task::spawn_blocking;
 use tokio::time::timeout;
 
 use super::headers::INCOMING_PREFIX;
-use super::{ Response , Server , plain , text };
-use crate::encryption::HookCheck;
+use super::{ FOR_ONE_HOOK , FOR_ONE_THAT_WAITS , Response , Server , plain , text };
+use crate::encryption::{ HookCheck , Uuid };
 use crate::hooks::incoming::Said;
 use crate::json::{ Json , Object };
 use crate::log;
 use crate::releases::Engine;
-use crate::room::{ Held , Share };
+use crate::room::{ Held , Part , Share };
 use crate::wire::Failure;
 
 const PREFIX: &str = "/_host/hooks/repo/";
@@ -45,11 +46,11 @@ pub( super ) async fn answer( engine: &Engine , repo: &str , request: Request<In
 	}
 	let signature = request.headers().get( SIGNATURE ).and_then( |value| value.to_str().ok() );
 	let signature = signature.unwrap_or_default().to_owned();
-	// The same answer for a repo that is not there, so that nobody finds out their names.
+	// The same answer at the same time for a repo that is not there, so that nobody finds out their names.
 	let refused =
 		|| text( StatusCode::FORBIDDEN , "There is no such webhook, or its secret is another one." );
-	let Some( secret ) = engine.hook_secret( repo ) else { return refused() };
-	let mut check = HookCheck::new( secret.reveal() );
+	let secret = engine.hook_secret( repo );
+	let mut check = HookCheck::new( secret.as_ref().map_or( "" , |secret| secret.reveal() ) );
 	let mut body = request.into_body();
 	let mut size = 0;
 	let read = async {
@@ -68,7 +69,7 @@ pub( super ) async fn answer( engine: &Engine , repo: &str , request: Request<In
 	if !timeout( LONGEST , read ).await.unwrap_or( false ) {
 		return plain( StatusCode::BAD_REQUEST );
 	}
-	if !check.matches( &signature ) {
+	if !check.matches( &signature ) || secret.is_none() {
 		return refused();
 	}
 	engine.hurry( repo );
@@ -130,11 +131,37 @@ fn refused( error: &anyhow::Error ) -> Response {
 			let wait = failure.retry_after.map_or( AGAIN , Duration::from_secs );
 			later( StatusCode::SERVICE_UNAVAILABLE , wait )
 		}
-		_ => plain( StatusCode::INTERNAL_SERVER_ERROR ) ,
+		Some( _ ) => plain( StatusCode::INTERNAL_SERVER_ERROR ) ,
+		// Such as a disk that did not work for a moment.
+		None => later( StatusCode::SERVICE_UNAVAILABLE , AGAIN ) ,
 	}
 }
 
+/// The most that one webhook takes of the memory for all of them, in bytes: one request of the largest
+/// size.
+const MOST_OF_ONE: usize = 40 * 1000 * 1000;
+
+/// What one webhook has while requests of it are open.
+pub( super ) struct OfHook {
+	turns: Arc<Semaphore> ,
+	part: Part ,
+}
+
 impl Server {
+	/// The turns and the memory of one webhook.
+	fn own_of( &self , id: Uuid , waits: bool ) -> Arc<OfHook> {
+		let mut all = self.each_hook.lock().unwrap_or_else( PoisonError::into_inner );
+		if let Some( own ) = all.get( &id ).and_then( Weak::upgrade ) {
+			return own;
+		}
+		all.retain( |_ , one| one.strong_count() > 0 );
+		let turns =
+			Arc::new( Semaphore::new( if waits { FOR_ONE_THAT_WAITS } else { FOR_ONE_HOOK } ) );
+		let own = Arc::new( OfHook { turns , part: self.hook_part.of_most( MOST_OF_ONE ) } );
+		all.insert( id , Arc::downgrade( &own ) );
+		own
+	}
+
 	/// Gives a lambda what another service sent. Nothing of the address is ever in a log.
 	pub( super ) async fn take_hook(
 		&self ,
@@ -150,7 +177,7 @@ impl Server {
 			response.headers_mut().insert( ALLOW , all );
 			return response;
 		}
-		let Ok( Ok( _turn ) ) = timeout( LONGEST , self.hook_turns.acquire() ).await else {
+		let Ok( Ok( turn ) ) = timeout( LONGEST , self.hook_turns.acquire() ).await else {
 			return later( StatusCode::SERVICE_UNAVAILABLE , AGAIN );
 		};
 		let ( all , address ) = ( Arc::clone( &hooks ) , path[ INCOMING_PREFIX.len().. ].to_owned() );
@@ -169,13 +196,20 @@ impl Server {
 			}
 			_ => return later( StatusCode::SERVICE_UNAVAILABLE , AGAIN ) ,
 		};
+		// Nobody has a turn while a body comes, which can be slow.
+		drop( turn );
 		let ( id , rate ) = ( known.id.to_string() , known.hook.per_minute );
 		if let Some( wait ) = self.limits.take( "hooks" , &id , rate , Instant::now() ) {
 			return later( StatusCode::TOO_MANY_REQUESTS , wait );
 		}
+		let own = self.own_of( known.id , known.hook.waits );
+		let Ok( Ok( own_turn ) ) = timeout( LONGEST , Arc::clone( &own.turns ).acquire_owned() ).await
+		else {
+			return later( StatusCode::SERVICE_UNAVAILABLE , AGAIN );
+		};
 		let ( parts , body ) = request.into_parts();
 		// As it came, as text for the lambda, and as what is saved.
-		let mut held = Held::of( Share::Known );
+		let mut held = Held::within( Share::Known , Some( own.part.clone() ) );
 		let sent =
 			parts.headers.get( CONTENT_LENGTH ).and_then( |size| size.to_str().ok()?.parse().ok() );
 		let size = known.hook.size.min( sent.unwrap_or( u64::MAX ) );
@@ -192,8 +226,13 @@ impl Server {
 			( "query" , parts.uri.query().unwrap_or_default().into() ) ,
 			( "body" , STANDARD.encode( body ).into() ) ,
 		]);
+		let turns = if known.hook.waits { &self.answer_turns } else { &self.hook_turns };
+		let Ok( Ok( turn ) ) = timeout( LONGEST , Arc::clone( turns ).acquire_owned() ).await else {
+			return later( StatusCode::SERVICE_UNAVAILABLE , AGAIN );
+		};
 		let done = spawn_blocking( move || {
-			let _held = held;
+			// It goes on when whoever sent it hangs up, and has its place until it is done.
+			let _held = ( held , own , own_turn , turn );
 			if known.hook.waits {
 				let longest = Timestamp::now() + LONGEST_ANSWER;
 				return hooks.ask( &known , &input , longest ).map( Some );

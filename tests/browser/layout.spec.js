@@ -167,7 +167,7 @@ for ( const [ name , { touch , ...viewport } ] of Object.entries( SIZES ) ) {
 			await check( "claude-result" );
 			await owner.evaluate( ( name ) => Manage.enter( () => {
 				const accounts = [ "1" , "2" ].map( ( id ) => ( { id , name , instance: name , apps: [ { collections: { [ name ]: true , cards: false } , lambdas: [ `${name}/lambdas/${name}` ] } ] } ) );
-				return [ name , AllowClient.form( "A".repeat( 22 ) , null , { name , app: name , origin: `https://${name}.example.com` , accounts } ) ];
+				return [ name , AllowClient.form( { id: "A".repeat( 22 ) , key: null , proof: null } , { name , app: name , origin: `https://${name}.example.com` , accounts } ) ];
 			}) , LONG );
 			await check( "allow-client" );
 			await owner.evaluate( ( name ) => {
@@ -402,7 +402,10 @@ for ( const [ name , { touch , ...viewport } ] of Object.entries( SIZES ) ) {
 				};
 				Attention.asked = Infinity;
 				const { send } = Transport;
-				Transport.send = async function ( verb , input ) { return answers[ verb ] ?? send.call( this , verb , input ); };
+				Transport.send = async function ( verb , input ) {
+					if ( verb === "members.look" ) return { ...answers[ verb ] , id: input.account };
+					return answers[ verb ] ?? send.call( this , verb , input );
+				};
 				Letting.invite = async () => ( { link: `https://${name}.example.com/_host/join#invite=${"x".repeat( 400 )}` , expires_at: at } );
 				Notices.show( { helped: [ { by: name , at , what: "link" } , { by: `${name} b` , at , what: "link" } , { by: name , at , what: "reset" } , { by: name , at , what: "unlock" } , { by: name , at , what: "added" } ] , ending: [ { instance: name , ends: "2030-12-31" , is_over: false } , { instance: name , ends: "2020-12-31" , is_over: true } ] } );
 				Notices.put( "key" , Text.get( "notices.key" ) , "notices.look" , () => {} );

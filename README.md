@@ -150,6 +150,8 @@ All settings are explained in [`config/config.example.yaml`](config/config.examp
 
 `docker/run.sh` is also how a new version of the host comes. It tries the version before anyone gets in, and puts the old one back if it does not work. `docker/run.sh previous` goes back by hand. Before each new version the host copies its records, sealed and beside the data, and `docker/restore.sh local` puts them back if a version has damaged something.
 
+Building is hard work for the machine that runs the host, so another one can do it. `git config projectlambda.ship-to <ssh name>` says there which machine gets the images, and `docker/ship.sh` builds those of the newest commit and sends them. `gitPushUpdate.sh` does that before each push. `docker/run.sh` then starts them and compiles nothing. Without them it builds only for somebody at a terminal, or with `--build`.
+
 ### Backups
 
 Backups are optional, and go to any place that [rclone](https://rclone.org) on the machine knows, such as Google Drive.

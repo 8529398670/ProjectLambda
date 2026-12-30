@@ -2,7 +2,7 @@
 //! what is past its time, and each night the old copies and the empty room in the databases.
 
 use std::sync::mpsc::{ Receiver , RecvTimeoutError , SyncSender , sync_channel };
-use std::sync::{ Arc , Mutex , PoisonError , Weak };
+use std::sync::{ Arc , Mutex , MutexGuard , PoisonError , Weak };
 use std::thread;
 use std::time::{ Duration , Instant };
 
@@ -19,6 +19,7 @@ use crate::encryption::Uuid;
 use crate::links;
 use crate::lists;
 use crate::log;
+use crate::log::caught;
 use crate::people::Instance;
 use crate::pieces::Trial;
 use crate::releases::Engine;
@@ -31,6 +32,8 @@ const DAY: Duration = Duration::from_secs( 24 * 60 * 60 );
 
 /// How much a clock can be set in an hour without anyone having to wonder.
 const SLACK: Duration = Duration::from_secs( 10 * 60 );
+/// How long a clock that jumped ahead has to stay like this before anything is started by it.
+const SETTLES: Duration = Duration::from_secs( 5 * 60 );
 
 /// From when on it is night, in hours of the day.
 const NIGHT: i8 = 3;
@@ -124,12 +127,57 @@ pub fn trusted_now() -> Timestamp {
 	last.map_or( now , |( looked , trusted )| now.min( trusted + looked.elapsed() + SLACK ) )
 }
 
+/// A moment that much later. One that comes with an import can be at the end of the calendar.
+#[ must_use ]
+pub fn after( at: Timestamp , time: Duration ) -> Timestamp {
+	at.saturating_add( time ).unwrap_or( Timestamp::MAX )
+}
+
+/// How the clock went on since somebody looked last.
+#[ derive( Clone , Copy ) ]
+struct Steady {
+	looked: Instant ,
+	said: Timestamp ,
+	/// Until when nothing is started, because it jumped ahead.
+	waits: Option<Instant> ,
+}
+
+impl Steady {
+	/// Looks again, and says whether what is due by this clock can start.
+	fn look( &mut self , looked: Instant , said: Timestamp ) -> bool {
+		let expected = self.said + looked.duration_since( self.looked );
+		if said > expected + SLACK {
+			self.waits = Some( looked + SETTLES );
+		} else if said < expected - SLACK {
+			// Somebody set it right.
+			self.waits = None;
+		}
+		( self.looked , self.said ) = ( looked , said );
+		self.waits = self.waits.filter( |until| *until > looked );
+		self.waits.is_none()
+	}
+}
+
+/// What time it is for schedules, and for all that begins at its time. It is nothing for a few
+/// minutes if the clock just jumped ahead, because one that is set wrong is mostly set right soon,
+/// and nothing that ran too early can be taken back.
+#[ must_use ]
+pub fn steady_now() -> Option<Timestamp> {
+	static LAST: Mutex<Option<Steady>> = Mutex::new( None );
+	let ( looked , said ) = ( Instant::now() , Timestamp::now() );
+	let mut last = LAST.lock().unwrap_or_else( PoisonError::into_inner );
+	let steady = last.get_or_insert( Steady { looked , said , waits: None } );
+	steady.look( looked , said ).then_some( said )
+}
+
 /// Tidies up, and knows what the owner removed.
 pub struct Keeping {
 	engine: Arc<Engine> ,
 	/// How long something removed can come back.
 	removed: Duration ,
 	looked: Mutex<Option<Instant>> ,
+	/// An app, a repo or an instance comes back or goes for good, one at a time.
+	deciding: Mutex<()> ,
 	/// Its thread ends when this goes.
 	_going: SyncSender<()> ,
 }
@@ -140,7 +188,13 @@ impl Keeping {
 	/// If there can be no thread.
 	pub fn new( engine: Arc<Engine> , removed: Duration ) -> Result<Arc<Self>> {
 		let ( going , gone ) = sync_channel( 0 );
-		let keeping = Arc::new( Self { engine , removed , looked: Mutex::default() , _going: going } );
+		let keeping = Arc::new( Self {
+			engine ,
+			removed ,
+			looked: Mutex::default() ,
+			deciding: Mutex::default() ,
+			_going: going ,
+		});
 		let weak = Arc::downgrade( &keeping );
 		thread::Builder::new()
 			.name( "keeping".to_owned() )
@@ -161,7 +215,7 @@ impl Keeping {
 				What::App { .. } => "app" ,
 				What::Repo( _ ) => "repo" ,
 			};
-			let until = removed.at + self.removed;
+			let until = after( removed.at , self.removed );
 			let ( name , at ) = ( removed.name , removed.at );
 			all.push( Shown { kind , id , instance: None , name , at , until } );
 		}
@@ -174,7 +228,7 @@ impl Keeping {
 					name: instance.name() ,
 					instance: Some( instance ) ,
 					at ,
-					until: at + self.removed ,
+					until: after( at , self.removed ) ,
 				});
 				continue;
 			}
@@ -185,7 +239,8 @@ impl Keeping {
 					instance: Some( Arc::clone( &instance ) ) ,
 					name: one.name ,
 					at: one.at ,
-					until: one.at + self.removed ,
+					// The rest of it goes in the next round.
+					until: if one.is_going { one.at } else { after( one.at , self.removed ) } ,
 				});
 			}
 		}
@@ -200,7 +255,7 @@ impl Keeping {
 		all.filter( |instance| instance.removed().is_none() )
 	}
 
-	fn find( &self , id: Uuid ) -> Result<Shown> {
+	pub( crate ) fn find( &self , id: Uuid ) -> Result<Shown> {
 		let found = self.all()?.into_iter().find( |one| one.id == id );
 		found.ok_or_else( || Failure::not_found( "This is not in the trash." ).into() )
 	}
@@ -233,7 +288,12 @@ impl Keeping {
 	///
 	/// Those of the disk, and `not_found`.
 	pub fn restore( &self , id: Uuid ) -> Result<Result<() , String>> {
-		let found = self.find( id )?;
+		let mut found = self.find( id )?;
+		// A collection sees to that by itself, and does not wait for the others.
+		let one_at_a_time = ( found.kind != "collection" ).then( || self.decide() );
+		if one_at_a_time.is_some() {
+			found = self.find( id )?;
+		}
 		if let Some( instance ) = found.instance {
 			if found.kind == "instance" {
 				self.engine.host().people.bring_back( &instance )?;
@@ -273,13 +333,29 @@ impl Keeping {
 	///
 	/// Those of the disk, and `not_found`.
 	pub fn purge( &self , id: Uuid ) -> Result<()> {
-		self.purge_one( &self.find( id )? )
+		if self.purge_one( &self.find( id )? )? {
+			return Ok( () );
+		}
+		Err( Failure::not_found( "This is not in the trash." ).into() )
 	}
 
-	fn purge_one( &self , one: &Shown ) -> Result<()> {
+	fn decide( &self ) -> MutexGuard<'_ , ()> {
+		self.deciding.lock().unwrap_or_else( PoisonError::into_inner )
+	}
+
+	/// Deletes one that was found in the trash, and says no if it came back since. Others can go
+	/// before it, and that can take long.
+	pub( crate ) fn purge_one( &self , one: &Shown ) -> Result<bool> {
 		let host = self.engine.host();
+		if let Some( instance ) = one.instance.as_ref().filter( |_| one.kind == "collection" ) {
+			return host.docs.purge_collection( instance , one.id , one.until , Some( one.at ) );
+		}
+		let _one_at_a_time = self.decide();
+		if !self.all()?.iter().any( |now| ( now.id , now.at ) == ( one.id , one.at ) ) {
+			return Ok( false );
+		}
 		match &one.instance {
-			Some( instance ) if one.kind == "instance" => {
+			Some( instance ) => {
 				for ( id , name , is_elsewhere ) in host.apps.in_instance( instance.id ) {
 					if !is_elsewhere {
 						// Nobody could open it any more. It can come back for another one.
@@ -290,12 +366,12 @@ impl Keeping {
 						log!( "[apps] {name} still names an instance that is gone: {problem}" );
 					}
 				}
-				host.people.purge_instance( instance )
+				host.people.purge_instance( instance )?;
 			}
-			Some( instance ) => host.docs.purge_collection( instance , one.id , one.until ) ,
-			None if one.kind == "app" => host.apps.purge( one.id ) ,
-			None => self.forget( one.id ) ,
+			None if one.kind == "app" => host.apps.purge( one.id )? ,
+			None => self.forget( one.id )? ,
 		}
+		Ok( true )
 	}
 
 	/// Leaves no old copies, or nothing in the trash, from before `end`.
@@ -326,19 +402,22 @@ impl Keeping {
 		let database = self.engine.host().people.database();
 		let mut looked = self.looked.lock().unwrap_or_else( PoisonError::into_inner );
 		let passed = looked.replace( Instant::now() ).map( |last| last.elapsed() );
-		let old = database.view( |tx| tx.get( CLOCK , &[] ) )?;
-		let mut clock = Clock::look( old , Timestamp::now() , passed );
+		let ( old , clock , is_night ) = database.update( |tx| {
+			let old = tx.get( CLOCK , &[] )?;
+			let mut clock = Clock::look( old , Timestamp::now() , passed );
+			let here = clock.said.to_zoned_datetime( TimeZone::system() );
+			let is_night = here.hour() >= NIGHT && clock.night != Some( here.date() );
+			if is_night {
+				clock.night = Some( here.date() );
+			}
+			tx.put( CLOCK , &[] , &clock )?;
+			Ok( ( old , clock , is_night ) )
+		})?;
 		if clock.doubt > 0 && old.is_none_or( |old| old.doubt == 0 ) {
 			log!(
 				"[keeping] the clock jumped. Nothing is deleted for its new time until a day has passed"
 			);
 		}
-		let here = clock.said.to_zoned_datetime( TimeZone::system() );
-		let is_night = here.hour() >= NIGHT && clock.night != Some( here.date() );
-		if is_night {
-			clock.night = Some( here.date() );
-		}
-		database.update( |tx| tx.put( CLOCK , &[] , &clock ) )?;
 		*TRUSTED.lock().unwrap_or_else( PoisonError::into_inner ) =
 			Some( ( Instant::now() , clock.trusted ) );
 		drop( looked );
@@ -355,21 +434,25 @@ impl Keeping {
 	pub( crate ) fn sweep( &self , now: Timestamp ) {
 		let host = self.engine.host();
 		for instance in self.instances() {
-			say( "what is past its time" , host.docs.sweep( &instance , now ) );
+			say( "what is past its time" , caught( || host.docs.sweep( &instance , now ) ) );
 			let all = instance.collections.all();
 			let ends = all.iter().map( |one| ( one.id , now - one.keep.undo ) ).collect();
-			let swept = instance.database.update( |tx| actions::sweep( tx , &ends ) );
+			let swept = caught( || actions::sweep( &instance.database , &ends ) );
 			say( "what cannot be undone any more" , swept );
-			say( "lists" , self.sweep_lists( &instance , now ) );
+			say( "lists" , caught( || self.sweep_lists( &instance , now ) ) );
 			for collection in all {
-				let end = now - collection.keep.in_trash();
-				say( "deleted files" , host.attached.empty_trash( &instance , &collection , end ) );
+				let end = || instance.collections.trash_end( &collection , now );
+				let empty = || host.attached.empty_until( &instance , &collection , end );
+				say( "deleted files" , caught( empty ) );
 			}
 		}
-		let removed = self.all().and_then( |all| {
-			all.iter().filter( |one| one.until <= now ).try_for_each( |one| self.purge_one( one ) )
-		});
-		say( "what was removed" , removed );
+		match self.all() {
+			// The owner can delete one of them at the same time, and the others still go.
+			Ok( all ) => all.iter().filter( |one| one.until <= now ).for_each( |one| {
+				say( "what was removed" , caught( || self.purge_one( one ).map( |_| () ) ) )
+			}) ,
+			Err( error ) => say( "what was removed" , Err( error ) ) ,
+		}
 		say( "an old owner list" , host.people.forget_other_list( now ) );
 	}
 
@@ -405,7 +488,7 @@ impl Keeping {
 
 	fn thin( &self , now: Timestamp ) {
 		for instance in self.instances() {
-			say( "old copies" , self.engine.host().docs.thin( &instance , now ) );
+			say( "old copies" , caught( || self.engine.host().docs.thin( &instance , now ) ) );
 		}
 	}
 
@@ -438,14 +521,20 @@ fn say( about: &str , done: Result<()> ) {
 fn tidy_often( keeping: &Weak<Keeping> , gone: &Receiver<()> ) {
 	loop {
 		if let Some( keeping ) = keeping.upgrade() {
-			say( "tidying up" , keeping.tidy() );
+			say( "tidying up" , caught( || keeping.tidy() ) );
 		}
 		// End dates come at midnight, wherever a person is, and nobody waits an hour for that.
 		for _ in 0..60 {
 			if let Some( keeping ) = keeping.upgrade() {
 				let people = &keeping.engine.host().people;
-				say( "whose end date has come" , people.pause_those_over() );
-				say( "rights that are over" , keeping.end_rights( trusted_now() ) );
+				say( "whose end date has come" , caught( || people.pause_those_over() ) );
+				say( "rights that are over" , caught( || keeping.end_rights( trusted_now() ) ) );
+				for instance in keeping.instances() {
+					say(
+						"what cannot be undone any more" ,
+						caught( || actions::forget_rest( &instance.database ) ) ,
+					);
+				}
 			}
 			if !matches!( gone.recv_timeout( HOUR / 60 ) , Err( RecvTimeoutError::Timeout ) ) {
 				return;
@@ -457,6 +546,22 @@ fn tidy_often( keeping: &Weak<Keeping> , gone: &Receiver<()> ) {
 #[ cfg( test ) ]
 mod tests {
 	use super::*;
+
+	#[ test ]
+	fn a_clock_that_jumps_ahead_starts_nothing_for_a_while() {
+		let ( start , said ) = ( Instant::now() , Timestamp::now() );
+		let after = |seconds: u64| start + Duration::from_secs( seconds );
+		let mut clock = Steady { looked: start , said , waits: None };
+		assert!( clock.look( after( 1 ) , said + Duration::from_secs( 1 ) ) );
+		let ahead = said + 300 * DAY;
+		assert!( !clock.look( after( 2 ) , ahead ) );
+		assert!( !clock.look( after( 200 ) , ahead + Duration::from_secs( 198 ) ) );
+		// It is set right.
+		assert!( clock.look( after( 201 ) , said + Duration::from_secs( 201 ) ) );
+		// Or it stays, because it was wrong before.
+		assert!( !clock.look( after( 202 ) , ahead ) );
+		assert!( clock.look( after( 503 ) , ahead + Duration::from_secs( 301 ) ) );
+	}
 
 	#[ test ]
 	fn a_clock_that_jumps_deletes_nothing_early() {

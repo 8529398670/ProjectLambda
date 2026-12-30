@@ -1,6 +1,6 @@
 // What undo and redo do is the same for docs that the host can read and for those that it
 // cannot.
-import { another , callsOf , expect , frameOf , signIn , test } from "./fixtures.js";
+import { another , callsOf , expect , frameOf , signIn , test , undoing } from "./fixtures.js";
 import { get as getFile , newId , openTest , put } from "./files.js";
 import { randomly } from "./random.js";
 import { use } from "./trash.js";
@@ -67,7 +67,7 @@ export function testUndo( { isReadable } ) {
 			expect( states.length ).toBeGreaterThan( 25 );
 			const go = async ( direction , wanted ) => {
 				const from = random( 2 ) ? owner : page;
-				expect( await from.evaluate( ( direction ) => Undo.press( direction ) , direction ) , await said( from ).textContent() ).toBe( true );
+				expect( ( await undoing( from , direction ) ).done , await said( from ).textContent() ).toBe( true );
 				expect( await stateOf( from , prefix ) ).toEqual( wanted );
 			};
 			for ( const state of states.slice( 0 , -1 ).reverse() ) await go( "undo" , state );

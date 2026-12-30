@@ -11,11 +11,11 @@ use serde::{ Deserialize , Serialize };
 use super::joining::read_uuid;
 use super::leaving::{ Gone , any_account };
 use super::sessions::still_signed_in;
-use super::{ Account , People , SignedText , read_person };
+use super::{ Account , People , Person , SignedText , read_person };
 use crate::encryption::{ Statement , Uuid };
 use crate::json::Json;
 use crate::owner::{ self , AccountKeys };
-use crate::store::{ ACCOUNT_PUBLIC , ACCOUNTS , GONE_ACCOUNTS , KNOWN_PEOPLE , Tx };
+use crate::store::{ ACCOUNT_PUBLIC , ACCOUNTS , GONE_ACCOUNTS , KNOWN_PEOPLE , PEOPLE , Tx };
 use crate::wire::{ Call , Failure , Input };
 
 /// How many accounts are looked up at once.
@@ -135,6 +135,28 @@ impl People {
 				.map_err( |_| Failure::bad_signature() )?;
 			let place = place( person , account );
 			tx.put( KNOWN_PEOPLE , &place , &Known { number , hash , signature } )
+		})
+	}
+
+	/// Whom an account knows, as it signed that. The name is only there to show it to the account.
+	pub( crate ) fn known_by( &self , account: Uuid ) -> Result<Vec<Json>> {
+		self.database.view( |tx| {
+			let mut found = Vec::new();
+			for ( place , one ) in tx.all::<Known>( KNOWN_PEOPLE )? {
+				if place[ 16.. ] != account.as_bytes()[ .. ] {
+					continue;
+				}
+				let person = Uuid::from_slice( &place[ ..16 ] )?;
+				let name = tx.get::<Person>( PEOPLE , person.as_bytes() )?.map( |one| one.name );
+				found.push( Json::object( [
+					( "person" , person.into() ) ,
+					( "name" , name.into() ) ,
+					( "number" , one.number.into() ) ,
+					( "hash" , one.hash.into() ) ,
+					( "signature" , one.signature.into() ) ,
+				]));
+			}
+			Ok( found )
 		})
 	}
 

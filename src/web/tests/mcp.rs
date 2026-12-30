@@ -5,6 +5,8 @@ use std::os::unix::fs::PermissionsExt as _;
 use std::thread::sleep;
 use std::time::Duration;
 
+use base64::Engine as _;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde_json::{ Value , json };
 use tempfile::TempDir;
 
@@ -635,7 +637,7 @@ fn as_the_owner_it_looks_after_the_host_and_no_more() {
 
 	for ( of , name , from , to ) in [
 		( "app" , "two" , "icon: check" , "icon: star" ) ,
-		( "collection" , "d" , "name: d" , "name: d\nkeep: {versions: 3}" ) ,
+		( "collection" , "d" , "name: d" , "name: d\nkeep_trash: 90d" ) ,
 	] {
 		let listed = claude.good( "read_settings" , json!( { "of": of } ) );
 		assert!( listed.to_string().contains( &format!( "\"{name}\"" ) ) , "{listed}" );
@@ -675,4 +677,109 @@ fn the_owners_verbs_are_only_those() {
 			"{verb}"
 		);
 	}
+}
+
+/// A doc or a web page can talk Claude into anything, so nothing that it can change lets somebody in.
+#[ test ]
+fn settings_that_decide_who_reaches_what_are_for_a_person() {
+	let shell = open();
+	let claude = for_everything( &shell , json!( { "as_owner": true } ) );
+	let change = |of: &str , name: &str , change: &dyn Fn( &str ) -> String| {
+		let read = claude.good( "read_settings" , json!( { "of": of , "name": name } ) );
+		let text = change( read[ "text" ].as_str().unwrap() );
+		let input =
+			json!( { "of": of , "name": name , "version": read[ "version" ] , "text": text } );
+		let said = claude.bad( "change_settings" , input );
+		let now = claude.good( "read_settings" , json!( { "of": of , "name": name } ) );
+		assert_eq!( now[ "text" ] , read[ "text" ] );
+		said
+	};
+	for ( setting , line ) in [
+		( "address" , "address: https://elsewhere.example" ) ,
+		( "clients" , "clients: {x: {origins: [program], collections: {c: write}}}" ) ,
+		( "lambdas" , "lambdas: [test/lambdas/docs]" ) ,
+		( "sites" , "sites: {}" ) ,
+		( "something_new" , "something_new: 1" ) ,
+	] {
+		let said = change( "app" , "two" , &|text| format!( "{text}{line}\n" ) );
+		assert!( said.contains( &format!( "change {setting}," ) ) , "{said}" );
+	}
+	let said = change( "app" , "two" , &|text| text.replace( "pages/two" , "pages/one" ) );
+	assert!( said.contains( "change pages," ) , "{said}" );
+	for ( setting , line ) in [
+		( "can_add" , "can_add: [everyone]" ) ,
+		( "delete_after" , "delete_after: 1m" ) ,
+		( "throwaway" , "throwaway: true" ) ,
+	] {
+		let said = change( "collection" , "d" , &|text| format!( "{text}{line}\n" ) );
+		assert!( said.contains( &format!( "change {setting}," ) ) , "{said}" );
+	}
+	let said = change( "collection" , "d" , &|text| {
+		text.replace( "encryption: host-readable" , "encryption: host-readable, seen_by: everyone" )
+	});
+	assert!( said.contains( "change new_docs," ) , "{said}" );
+}
+
+#[ test ]
+fn nothing_names_a_collection_that_was_left_out() {
+	let shell = open();
+	let all = for_app( &shell , "one" , json!( {} ) );
+	let few = for_app( &shell , "one" , json!( { "collections": { "b": false } , "lambdas": [] } ) );
+	let says = |claude: &Claude| {
+		claude.ask( "server/discover" , &json!( {} ) ).to_string().contains( "In a, list" )
+	};
+	assert_eq!( ( says( &all ) , says( &few ) ) , ( true , false ) );
+	let few = for_everything( &shell , json!( { "collections": { "b": false } } ) );
+	let about = few.good( "about_app" , json!( { "app": "one" } ) ).to_string();
+	assert!( !about.contains( "In a, list" ) , "{about}" );
+}
+
+#[ test ]
+fn answers_that_nobody_reads() {
+	const COUNT: usize = 40;
+	let shell = open();
+	let ( ada , _ ) = shell.person( "Ada" , Role::User );
+	let ( _ , wide ) = shell.make( &ada , json!( {} ) );
+	let bearer = format!( "Bearer {wide}" );
+	let doc = json!( { "verb": "docs.create" , "input": { "collection": "a" , "id": "s" , "data": { "t": "x" } } } );
+	assert_eq!( shell.script( &wide , &doc ).status , 200 );
+	let about =
+		json!( { "collection": "a" , "doc": "s" , "name": "a.txt" , "type": "text/plain" } );
+	let about = URL_SAFE_NO_PAD.encode( about.to_string() );
+	let headers = [ ( "Authorization" , &*bearer ) , ( "Host-File" , &*about ) ];
+	// Each of these takes six bytes in the answer.
+	let sent = send( &shell.host , "POST" , "/_host/file" , &headers , &vec![ 1; 990_000 ] ).envelope();
+	let ( _ , key ) = shell.make( &ada , json!( { "connector": true } ) );
+	let input = json!( { "app": "one" , "collection": "a" , "id": "s" , "file": sent[ "result" ][ "id" ] } );
+	let params = json!( { "name": "read_file" , "arguments": input } );
+	let body = json!( { "jsonrpc": "2.0" , "id": 1 , "method": "tools/call" , "params": params } );
+	let body = body.to_string();
+	let ask = format!(
+		"POST /_host/mcp HTTP/1.1\r\nHost: lambda.example.com\r\nContent-Type: application/json\r\n\
+		MCP-Protocol-Version: 2025-06-18\r\nAuthorization: Bearer {key}\r\nContent-Length: {}\r\n\r\n{body}" ,
+		body.len()
+	);
+	let mut all: Vec<_> = ( 0..COUNT )
+		.map( |_| {
+			let mut one = super::client::Connection::open( &shell.host );
+			one.write( ask.as_bytes() );
+			one
+		})
+		.collect();
+	// The others go on, and after a while nothing of it is left.
+	sleep( Duration::from_secs( 2 ) );
+	let own = shell.ask( &shell.owner , "api_keys.list" , &json!( {} ) );
+	assert!( own[ "error" ].is_null() , "{own}" );
+	// On a busy machine the last ones are made late.
+	sleep( Duration::from_secs( 30 ) );
+	let mut whole = 0;
+	for one in &mut all {
+		use std::io::Read as _;
+		let stream = one.stream();
+		stream.set_read_timeout( Some( Duration::from_millis( 300 ) ) ).unwrap();
+		let mut got = Vec::new();
+		let _ = stream.read_to_end( &mut got );
+		whole += usize::from( got.len() > 5_900_000 );
+	}
+	assert_eq!( whole , 0 );
 }

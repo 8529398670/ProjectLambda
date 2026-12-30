@@ -9,8 +9,10 @@ use tokio::task::spawn_blocking;
 use super::asking::{ Asking , Place };
 use super::everything::HostTool;
 use crate::api_keys::claude::{ App , Reachable };
+use crate::encryption::{ Uuid , short_hash };
 use crate::json::{ Json , Object };
 use crate::pieces::Piece;
+use crate::room::{ Held , Share };
 use crate::schema::Schema;
 use crate::wire::{ Access , Beside , Envelope , Failure };
 
@@ -298,7 +300,7 @@ const TAKEN: [ &str; 8 ] = [
 /// The names for tools of these lambdas: the last part, or with its repo if another has the same.
 fn names_of( lambdas: &BTreeMap<String , std::sync::Arc<Piece>> ) -> BTreeMap<String , String> {
 	let last = |full: &str| full.rsplit( '/' ).next().unwrap_or_default().to_owned();
-	let mut found = BTreeMap::new();
+	let mut found: Vec<( String , String )> = Vec::new();
 	for full in lambdas.keys() {
 		let short = last( full );
 		let is_alone = lambdas.keys().filter( |other| last( other ) == short ).count() == 1;
@@ -310,9 +312,23 @@ fn names_of( lambdas: &BTreeMap<String , std::sync::Arc<Piece>> ) -> BTreeMap<St
 		let good =
 			|sign: char| if sign.is_ascii_alphanumeric() || sign == '-' { sign } else { '_' };
 		let name: String = name.chars().map( good ).take( 128 ).collect();
-		found.insert( name , full.clone() );
+		found.push( ( name , full.clone() ) );
 	}
-	found
+	let mut counts: BTreeMap<String , usize> = BTreeMap::new();
+	for ( name , _ ) in &found {
+		*counts.entry( name.clone() ).or_default() += 1;
+	}
+	// Two can come out the same, and each has to keep its name when another one comes. So no other can
+	// have a name that looks like one of these.
+	let apart = |( name , full ): ( String , String )| {
+		let end = name.len().checked_sub( 36 ).and_then( |at| name.get( at.. ) );
+		if counts[ &name ] == 1 && end.is_none_or( |end| end.parse::<Uuid>().is_err() ) {
+			return ( name , full );
+		}
+		let short: String = name.chars().take( 91 ).collect();
+		( format!( "{short}-{}" , short_hash( &full ) ) , full )
+	};
+	found.into_iter().map( apart ).collect()
 }
 
 /// What a lambda takes, and whether that is in a field of its own. The protocol always wants an
@@ -643,6 +659,12 @@ async fn read_file( asking: &Asking , place: Place , input: &Object ) -> Result<
 			"This file is larger than 1 MB, so it cannot be read here." ,
 		));
 	}
+	// As it was sealed, as it is, and as a text in the answer.
+	let mut held = Held::of( Share::Answers );
+	if !held.grow( 3 * usize::try_from( reader.size() ).unwrap_or( usize::MAX ) ) {
+		return Err( Failure::no_room() );
+	}
+	asking.keep( Some( held ) );
 	let bytes = spawn_blocking( move || {
 		let mut whole = Vec::new();
 		for number in 0..reader.size().div_ceil( reader.piece() ) {
@@ -686,4 +708,70 @@ fn small_copy( envelope: &Envelope ) -> Option<String> {
 	});
 	let fitting = sizes.filter( |( size , _ )| *size <= LARGEST_FILE );
 	fitting.max().map( |( _ , name )| name.clone() )
+}
+
+#[ cfg( test ) ]
+mod tests {
+	use std::collections::BTreeMap;
+	use std::sync::Arc;
+
+	/// Whoever adds a lambda can choose its name after seeing those of the others.
+	#[ test ]
+	fn no_tool_takes_the_name_of_another() {
+		let piece = Arc::new( crate::pieces::Piece {
+			id: crate::encryption::Uuid::random() ,
+			name: "test/lambdas/sort".to_owned() ,
+			kind: crate::pieces::PieceKind::Lambda ,
+			package: std::path::PathBuf::new() ,
+			repo: "test".to_owned() ,
+			commit: String::new() ,
+			image: None ,
+			shared: std::collections::BTreeSet::new() ,
+			alias: None ,
+			pin: None ,
+			health: None ,
+			description: None ,
+			input: None ,
+			output: None ,
+			rebuild: true ,
+			collections: std::collections::BTreeMap::new() ,
+			lambdas: std::collections::BTreeSet::new() ,
+			allowed_hosts: Default::default() ,
+			secrets: std::collections::BTreeSet::new() ,
+			accounts: std::collections::BTreeMap::new() ,
+			retries: 0 ,
+			keep_logs: std::time::Duration::ZERO ,
+			undo: None ,
+			jobs_only: false ,
+			max_run: std::time::Duration::ZERO ,
+			keep_results: std::time::Duration::ZERO ,
+			timeout: std::time::Duration::from_secs( 1 ) ,
+			needs: crate::pieces::Needs {
+				is_warm: false ,
+				memory: None ,
+				cpu: None ,
+				scratch: 0 ,
+				ready: crate::pieces::Ready::Auto ,
+			} ,
+			version: crate::encryption::Uuid::random() ,
+			has_dockerfile: false ,
+			texts: crate::json::Object::new() ,
+			guide: None ,
+			files: std::collections::BTreeMap::new() ,
+		});
+		let names = |all: &[ &str ]| -> BTreeMap<String , String> {
+			super::names_of(
+				&all.iter().map( |full| ( ( *full ).to_owned() , Arc::clone( &piece ) ) ).collect() ,
+			)
+		};
+		let victim = "tools/lambdas/add-card";
+		// The hostile repo has one with the same last part, and one that comes out the same.
+		let two = [ victim , "zevil/lambdas/add-card" , "zevil/lambdas/tools-add-card" ];
+		let before = names( &two );
+		let of_victim = before.iter().find( |( _ , full )| *full == victim ).unwrap().0.clone();
+		let third = format!( "zevil/lambdas/{of_victim}" );
+		let after = names( &[ &two[ .. ] , &[ third.as_str() ] ].concat() );
+		assert_eq!( after.len() , 4 , "{after:?}" );
+		assert_eq!( after[ &of_victim ] , victim );
+	}
 }

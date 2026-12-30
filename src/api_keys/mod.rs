@@ -12,6 +12,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{ Context as _ , Result };
+use base64::Engine as _;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
 use jiff::{ SignedDuration , Timestamp };
@@ -33,7 +35,8 @@ use crate::pick::Reaches;
 use crate::pieces::{ PieceKind , Pieces , full_name };
 use crate::store::{ API_KEYS , Tx , WriteTx };
 use crate::wire::{
-	Access , AskedByKey , ByApiKey , Call , Caller , Came , Failure , Input , Kind , Reach , Registry , Verb ,
+	Access , AskedByKey , ByApiKey , Call , Caller , Came , Failure , Input , Kind , Reach , Registry ,
+	SignedIn , Verb ,
 };
 
 /// How old the note of the last use gets before it is written again.
@@ -44,6 +47,11 @@ const SHOWN_FOR: SignedDuration = SignedDuration::from_hours( 30 * 24 );
 const SOON: SignedDuration = SignedDuration::from_hours( 7 * 24 );
 /// The most accounts, collections or lambdas in one key.
 const MOST_NAMED: usize = 1000;
+/// How many keys one member can have. What ended counts until it is forgotten.
+const MOST_KEYS: usize = 100;
+/// How long the name of a collection in a key can be, and how large all that is saved of one, in bytes.
+const LONGEST_NAMED: usize = 200;
+const LARGEST: usize = 64 * 1024;
 /// The one verb of a key that only reads releases.
 pub( crate ) const RELEASES: &str = "releases.list";
 /// What the activity log says of this.
@@ -200,6 +208,12 @@ pub( crate ) fn names_for( all: &[ ( Vec<u8> , Record ) ] , account: Uuid , now:
 	own.map( |record| record.name.clone() ).collect()
 }
 
+/// Whether a key is there, did not end, and is for an account.
+pub( crate ) fn is_good_for( tx: &Tx , key: Uuid , account: Uuid , now: Timestamp ) -> Result<bool> {
+	let found: Option<Record> = tx.get( API_KEYS , key.as_bytes() )?;
+	Ok( found.is_some_and( |one| !one.is_over( now ) && one.accounts.contains( &account ) ) )
+}
+
 /// The keys of an account that can open end-to-end docs: those that did not end, and that are not of
 /// a service account.
 pub( crate ) fn alive( tx: &Tx , account: Uuid , now: Timestamp ) -> Result<BTreeSet<Uuid>> {
@@ -337,6 +351,20 @@ impl ApiKeys {
 			.collect() )
 	}
 
+	/// Whether a key can still call a lambda of an app. An app elsewhere can have been taken off the
+	/// list, and whoever has a connector can have picked other apps for it.
+	///
+	/// # Errors
+	///
+	/// Those of the disk.
+	pub fn still_calls( &self , key: Uuid , account: Uuid , app: Uuid , lambda: &str ) -> Result<bool> {
+		let found: Option<Record> =
+			self.people.database().view( |tx| tx.get( API_KEYS , key.as_bytes() ) )?;
+		let Some( record ) = found else { return Ok( false ) };
+		let own = self.reached( &record , &self.people.member_in( account )? )?;
+		Ok( own.iter().any( |one| one.id == app && one.lambdas.contains( lambda ) ) )
+	}
+
 	/// What a key reaches with an account right now, for a request.
 	fn reach(
 		&self ,
@@ -360,11 +388,27 @@ impl ApiKeys {
 		let collection = named( "collection" );
 		let lambda =
 			named( "lambda" ).and_then( |written| full_name( written , PieceKind::Lambda , None ) );
+		// What is called back belongs to the same app, or it would get what only that one has.
+		let next = input.value( "callback" ).and_then( |callback| match callback {
+			Json::Object( callback ) => match callback.get( "lambda" ) {
+				Some( Json::Text( name ) ) => full_name( name , PieceKind::Lambda , None ) ,
+				_ => None ,
+			} ,
+			_ => None ,
+		});
 		let has = |app: &&Reached| {
-			collection.is_some_and( |name| app.collections.contains_key( name ) )
-				|| lambda.as_ref().is_some_and( |name| app.lambdas.contains( name ) )
+			// What a lambda gets belongs to its app, whatever else the input names.
+			if input.value( "lambda" ).is_some() {
+				lambda.as_ref().is_some_and( |name| app.lambdas.contains( name ) )
+			} else {
+				collection.is_some_and( |name| app.collections.contains_key( name ) )
+			}
 		};
-		let app = own.iter().find( has ).or_else( || own.first() ).map( |app| app.id );
+		let has_both = |app: &&Reached| {
+			has( app ) && next.as_ref().is_none_or( |name| app.lambdas.contains( name ) )
+		};
+		let app = own.iter().find( has_both ).or_else( || own.iter().find( has ) );
+		let app = app.or_else( || own.first() ).map( |app| app.id );
 		let mut collections = BTreeMap::<String , Access>::new();
 		let mut lambdas = BTreeSet::new();
 		for one in own {
@@ -372,7 +416,9 @@ impl ApiKeys {
 				let had = collections.entry( name ).or_insert( access );
 				*had = access.max( *had );
 			}
-			lambdas.extend( one.lambdas );
+			if input.value( "lambda" ).is_none() || app == Some( one.id ) {
+				lambdas.extend( one.lambdas );
+			}
 		}
 		Ok( Reach {
 			instance: member.instance ,
@@ -437,8 +483,9 @@ fn names_of( lambda: &str , pieces: &Pieces ) -> Vec<String> {
 }
 
 impl ByApiKey for ApiKeys {
-	fn is_good( &self , key: &str ) -> bool {
-		self.find( key ).is_ok_and( |found| found.is_some() )
+	fn whose( &self , key: &str ) -> Option<SignedIn> {
+		let ( id , record ) = self.find( key ).ok()??;
+		Some( SignedIn { session: id , person: record.person } )
 	}
 
 	fn has_client_at( &self , origin: &str ) -> bool {
@@ -469,6 +516,9 @@ impl ByApiKey for ApiKeys {
 			return Err( Failure::key_ended().into() );
 		}
 		let mut reach = self.reach( id , &record , &member , asked )?;
+		reach.ending = self.people.ending_of( id , &reach ).until( record.ends );
+		// It can have been stopped before that was there to end.
+		self.find( key )?.ok_or_else( Failure::key_ended )?;
 		if record.kind == KeyKind::Api
 			&& let Some( credential ) = Credential::parse( key )
 		{
@@ -610,7 +660,7 @@ impl ApiKeys {
 		let now = self.people.time();
 		let scope =
 			if accounts.len() == 1 { first.instance.to_string() } else { HOST_SCOPE.to_owned() };
-		let credential = Credential::new( &scope );
+		let ( credential , own ) = ( Credential::new( &scope ) , read_hash( input )? );
 		let opens = read_opens( input )?;
 		let connector = self.read_connector( input , &whose , ( &accounts , &opens ) , &scope )?;
 		let ( ends , scope ) = match &connector {
@@ -620,7 +670,7 @@ impl ApiKeys {
 			None => ( self.read_end( input , &first.time_zone , now )? , scope ) ,
 		};
 		let record = Record {
-			hash: credential.hash() ,
+			hash: own.clone().unwrap_or_else( || credential.hash() ) ,
 			scope ,
 			name ,
 			kind: whose.kind ,
@@ -635,13 +685,28 @@ impl ApiKeys {
 			ends ,
 			used: None ,
 		};
-		self.save_new( call , &credential , &record )
+		self.save_new( call , ( &credential , own.is_some() ) , &record )
 	}
 
-	/// Saves a new key, and gives it the only time that it can be seen.
-	fn save_new( &self , call: &Call , credential: &Credential , record: &Record ) -> Result<Json> {
+	/// Saves a new key, and gives it the only time that it can be seen. If a browser made the secret
+	/// itself, it gets what the key starts with.
+	fn save_new(
+		&self ,
+		call: &Call ,
+		( credential , is_made_there ): ( &Credential , bool ) ,
+		record: &Record ,
+	) -> Result<Json> {
+		if serde_json::to_vec( record )?.len() > LARGEST {
+			let message = "That is too much for one key. Tick less, or everything.";
+			return Err( Failure::not_possible( message ).into() );
+		}
+		let is_owner = self.people.is_owner( call.signed_in()?.person )?;
 		self.people.update_signed_in( call.signed_in()?.session , |tx| {
-			sweep( tx , record.made )?;
+			let own = sweep( tx , record.made , record.person )?;
+			if own >= MOST_KEYS && !is_owner {
+				let message = "You have as many keys as you can have. Stop one first.";
+				return Err( Failure::not_possible( message ).into() );
+			}
 			for account in &record.accounts {
 				// One can have been removed since it was looked at.
 				self.people.is_there( tx , *account )?;
@@ -651,7 +716,11 @@ impl ApiKeys {
 		self.people.note( call , "api_keys.make" , &record.name )?;
 		Ok( Json::object( [
 			( "id" , credential.id.into() ) ,
-			( "key" , credential.reveal().into() ) ,
+			if is_made_there {
+				( "start" , credential.start().into() )
+			} else {
+				( "key" , credential.reveal().into() )
+			} ,
 			( "ends_at" , record.ends.into() ) ,
 		]))
 	}
@@ -710,14 +779,17 @@ impl ApiKeys {
 	}
 }
 
-/// Forgets the keys that ended long ago.
-fn sweep( tx: &WriteTx , now: Timestamp ) -> Result<()> {
+/// Forgets the keys that ended long ago, and says how many this person still has.
+fn sweep( tx: &WriteTx , now: Timestamp , person: Uuid ) -> Result<usize> {
+	let mut own = 0;
 	for ( place , record ) in tx.all::<Record>( API_KEYS )? {
 		if record.ends.is_some_and( |ends| now.duration_since( ends ) > SHOWN_FOR ) {
 			tx.delete( API_KEYS , &place )?;
+		} else if record.person == person {
+			own += 1;
 		}
 	}
-	Ok( () )
+	Ok( own )
 }
 
 fn read_accounts( input: &Input , whose: &Whose ) -> Result<Vec<Member>> {
@@ -743,6 +815,16 @@ fn read_accounts( input: &Input , whose: &Whose ) -> Result<Vec<Member>> {
 	Ok( found.into_values().collect() )
 }
 
+/// Reads the hash of a secret that a browser made, so that the host gets to know the secret only with
+/// the first request of the key.
+fn read_hash( input: &Input ) -> Result<Option<SecretHash> , Failure> {
+	let Some( text ) = input.optional_text( "hash" )? else { return Ok( None ) };
+	let raw = URL_SAFE_NO_PAD.decode( text ).ok().and_then( |raw| raw.try_into().ok() );
+	let raw =
+		raw.ok_or_else( || Failure::bad_input( "hash" , "This is not the hash of a secret." ) )?;
+	Ok( Some( SecretHash::saved( raw ) ) )
+}
+
 /// Reads what is ticked. A null or nothing is everything.
 fn read_opens( input: &Input ) -> Result<Opens , Failure> {
 	let too_many = |field: &str| Failure::bad_input( field , "These are too many." );
@@ -752,6 +834,12 @@ fn read_opens( input: &Input ) -> Result<Opens , Failure> {
 		Some( Json::Object( all ) ) => {
 			let mut found = BTreeMap::new();
 			for ( name , value ) in all {
+				if name.len() > LONGEST_NAMED {
+					return Err( Failure::bad_input(
+						"collections" ,
+						"There is no such collection." ,
+					));
+				}
 				let Json::Bool( writes ) = value else {
 					let message = "Each collection must say true if the key can write to it.";
 					return Err( Failure::bad_input( "collections" , message ) );

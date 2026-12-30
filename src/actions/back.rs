@@ -1,6 +1,8 @@
 //! Takes back what notes say. `shell/js/back.js` has the same rules, and `tests/alike/undo.json`
 //! checks both.
 
+use std::collections::{ BTreeSet , HashMap };
+
 use super::note::{ Change , Field , is_same };
 use crate::docs::paths::Path;
 use crate::json::{ Json , Object , add , negate };
@@ -33,20 +35,60 @@ pub fn take_back<'a>(
 	was_there: bool ,
 	data: &Object ,
 ) -> Outcome {
-	let mut back = Back { data: data.clone() , done: Vec::new() , clashes: Vec::new() };
-	let mut is_there = was_there;
+	let mut taking = Taking::new( was_there , data );
 	for change in changes {
+		taking.take( change );
+	}
+	taking.end()
+}
+
+/// Takes back one change after the other, so that not all of them have to be in memory.
+pub struct Taking {
+	back: Back ,
+	was_there: bool ,
+	is_there: bool ,
+}
+
+impl Taking {
+	#[ must_use ]
+	pub fn new( was_there: bool , data: &Object ) -> Self {
+		let back = Back {
+			data: data.clone() ,
+			done: Some( Vec::new() ) ,
+			clashes: Vec::new() ,
+			clashed: BTreeSet::new() ,
+		};
+		Self { back , was_there , is_there: was_there }
+	}
+
+	/// For whoever does not need to know how this can be taken back itself. That takes as much memory
+	/// as all of the changes.
+	#[ must_use ]
+	pub fn without_changes( mut self ) -> Self {
+		self.back.done = None;
+		self
+	}
+
+	pub fn take( &mut self , change: &Change ) {
+		let back = &mut self.back;
 		match change {
-			Change::Made | Change::Restored => is_there = false ,
-			Change::Deleted => is_there = true ,
-			_ if !is_there => back.clashes.push( Clash { path: None , value: None } ) ,
+			Change::Made | Change::Restored => self.is_there = false ,
+			Change::Deleted => self.is_there = true ,
+			_ if !self.is_there => {
+				if back.clashes.iter().all( |clash| clash.path.is_some() ) {
+					back.clashes.push( Clash { path: None , value: None } );
+				}
+			}
 			Change::Fields( fields ) => {
 				let mut done = Vec::new();
 				for field in fields.iter().rev() {
-					done.extend( back.field( field ) );
+					let field = back.field( field );
+					if back.done.is_some() {
+						done.extend( field );
+					}
 				}
 				if !done.is_empty() {
-					back.done.push( Change::Fields( done ) );
+					back.note( Change::Fields( done ) );
 				}
 			}
 			Change::Number { path , by , before , after , made } => {
@@ -58,35 +100,52 @@ pub fn take_back<'a>(
 			Change::Items { path , items , length , .. } => back.put_in( path , items , *length ) ,
 		}
 	}
-	let ( data , mut changes , mut clashes ) = ( back.data , back.done , back.clashes );
-	if was_there && !is_there {
-		// It can come back as it was.
-		return Outcome {
-			is_there ,
-			data: Object::new() ,
-			changes: vec![ Change::Deleted ] ,
-			clashes: Vec::new() ,
-		};
+
+	#[ must_use ]
+	pub fn end( self ) -> Outcome {
+		let Self { back , was_there , is_there } = self;
+		let ( data , mut clashes ) = ( back.data , back.clashes );
+		let mut changes = back.done.unwrap_or_default();
+		if was_there && !is_there {
+			// It can come back as it was.
+			return Outcome {
+				is_there ,
+				data: Object::new() ,
+				changes: vec![ Change::Deleted ] ,
+				clashes: Vec::new() ,
+			};
+		}
+		// In a doc that is there each clash is about a field, and otherwise about all of it.
+		clashes.retain( |clash| clash.path.is_some() == is_there );
+		if !is_there {
+			changes.clear();
+		} else if !was_there {
+			changes.insert( 0 , Change::Restored );
+		}
+		Outcome { is_there , data , changes , clashes }
 	}
-	// In a doc that is there each clash is about a field, and otherwise about all of it.
-	clashes.retain( |clash| clash.path.is_some() == is_there );
-	if !is_there {
-		changes.clear();
-		clashes.truncate( 1 );
-	} else if !was_there {
-		changes.insert( 0 , Change::Restored );
-	}
-	Outcome { is_there , data , changes , clashes }
 }
 
 struct Back {
 	data: Object ,
-	done: Vec<Change> ,
+	/// How this can be taken back itself, if somebody needs that.
+	done: Option<Vec<Change>> ,
 	clashes: Vec<Clash> ,
+	/// The fields of those. Each has what is there now, so once is enough.
+	clashed: BTreeSet<Path> ,
 }
 
 impl Back {
+	fn note( &mut self , change: Change ) {
+		if let Some( done ) = &mut self.done {
+			done.push( change );
+		}
+	}
+
 	fn clash( &mut self , path: &Path ) {
+		if !self.clashed.insert( path.clone() ) {
+			return;
+		}
 		let value = self.data_at( path ).unwrap_or_default();
 		self.clashes.push( Clash { path: Some( path.clone() ) , value } );
 	}
@@ -150,7 +209,7 @@ impl Back {
 			}
 		};
 		let made = self.write( path , new.as_ref() , made );
-		self.done.push( Change::Number { path: path.clone() , by , before: now , after: new , made } );
+		self.note( Change::Number { path: path.clone() , by , before: now , after: new , made } );
 	}
 
 	/// Takes out items that were added, and no others equal to them. With `made`, the list was
@@ -174,11 +233,13 @@ impl Back {
 				taken[ *at ] = true;
 			}
 		} else {
-			let plain: Vec<_> = list.iter().map( Json::plain ).collect();
-			for ( _ , item ) in items.iter().rev() {
-				let item = item.plain();
-				let found = ( 0..plain.len() ).rev().find( |at| !taken[ *at ] && plain[ *at ] == item );
-				if let Some( at ) = found {
+			// Where each is, the last one at the end.
+			let mut places: HashMap<_ , Vec<usize>> = HashMap::new();
+			for ( at , item ) in list.iter().enumerate() {
+				places.entry( item.plain() ).or_default().push( at );
+			}
+			for ( _ , item ) in items {
+				if let Some( at ) = places.get_mut( &item.plain() ).and_then( Vec::pop ) {
 					taken[ at ] = true;
 				}
 			}
@@ -194,20 +255,13 @@ impl Back {
 			_ => drop( self.write( path , Some( &Json::List( left ) ) , 0 ) ) ,
 		}
 		let ( path , items ) = ( path.clone() , gone );
-		self.done.push( Change::Items {
-			is_added: false ,
-			path ,
-			items ,
-			length ,
-			made: 0 ,
-			is_new: false ,
-		});
+		self.note( Change::Items { is_added: false , path , items , length , made: 0 , is_new: false } );
 	}
 
 	/// Puts back items that were taken out: where they were, or at the end if the list is another
 	/// one since.
 	fn put_in( &mut self , path: &Path , items: &[ ( usize , Json ) ] , length: usize ) {
-		let ( mut list , is_new ) = match self.data_at( path ) {
+		let ( list , is_new ) = match self.data_at( path ) {
 			Some( Some( Json::List( list ) ) ) => ( list , false ) ,
 			Some( None ) => ( Vec::new() , true ) ,
 			_ => return self.clash( path ) ,
@@ -215,16 +269,20 @@ impl Back {
 		if items.is_empty() && !is_new {
 			return;
 		}
-		let is_same_length = list.len() == length;
-		let mut put = Vec::new();
+		let ( length_before , is_same_length ) = ( list.len() , list.len() == length );
+		// They are in the order of the list, so each has its place once all before it are there.
+		let ( mut put , mut all ) = ( Vec::new() , Vec::with_capacity( list.len() + items.len() ) );
+		let mut old = list.into_iter();
 		for ( at , item ) in items {
-			let at = if is_same_length { ( *at ).min( list.len() ) } else { list.len() };
-			list.insert( at , item.clone() );
-			put.push( ( at , item.clone() ) );
+			let before = if is_same_length { at.saturating_sub( all.len() ) } else { usize::MAX };
+			all.extend( old.by_ref().take( before ) );
+			put.push( ( all.len() , item.clone() ) );
+			all.push( item.clone() );
 		}
-		let length = list.len();
+		all.extend( old );
+		let ( list , length ) = ( all , put.len() + length_before );
 		let made = self.write( path , Some( &Json::List( list ) ) , 0 );
 		let ( path , items ) = ( path.clone() , put );
-		self.done.push( Change::Items { is_added: true , path , items , length , made , is_new } );
+		self.note( Change::Items { is_added: true , path , items , length , made , is_new } );
 	}
 }

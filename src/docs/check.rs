@@ -9,15 +9,16 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 
 use super::copies::Kept;
 use super::permits::signer_of;
-use super::rights::kept_right;
+use super::rights::{ SignedText , kept_right };
 use super::sealed::{ note_of , state_of };
 use super::{ AT_ONCE , Meta , doc_key , doc_place , parse_body };
-use crate::actions::{ self , Action , Part };
+use crate::actions::{ self , Action , LARGEST , Part };
+use crate::api_keys::rights::{ Right , RightsList };
 use crate::encryption::{ DocChange , DocNote , SignPublicKey , Statement , Uuid , open_body };
 use crate::lists;
 use crate::owner::read_sign_key;
 use crate::people::Instance;
-use crate::store::{ ACTION_PARTS , ACTIONS , Bucket , COPIES , DOC_META , Tx };
+use crate::store::{ ACTION_PARTS , ACTIONS , Bucket , COPIES , DOC_META , RIGHTS , RIGHTS_LISTS , Tx };
 
 /// The public keys of accounts, by the account and the number of the key.
 pub( crate ) type Signers = HashMap<( Uuid , u64 ) , SignPublicKey>;
@@ -64,9 +65,29 @@ pub( crate ) fn check_all( tx: &Tx , instance: &Instance , signers: &Signers ) -
 		let body = tx.old_body( place )?.context( "it has no body" )?;
 		own.state( collection , doc , &kept.meta , &body )
 	})?;
+	checker.each::<Action>( ACTIONS , |_ , _ , action| {
+		ensure!( action.number <= LARGEST , "its number is too large" );
+		Ok( Signed::Right )
+	})?;
 	checker.each::<Part>( ACTION_PARTS , |own , place , part| {
 		own.found.notes += 1;
 		own.note( place , part )
+	})?;
+	checker.each::<SignedText>( RIGHTS_LISTS , |own , place , kept| {
+		let account = Uuid::from_slice( place )?;
+		let list = RightsList::read( &kept.text ).ok().context( "it is no list of rights" )?;
+		ensure!( list.account == account , "it is of another account" );
+		for id in list.rights.keys() {
+			let is_other =
+				kept_right( own.tx , *id )?.is_some_and( |( kept , _ )| !list.has( *id , &kept.text ) );
+			ensure!( !is_other , "it names another text of a right" );
+		}
+		own.text( account , kept , &Statement::account_rights( &kept.text ) )
+	})?;
+	checker.each::<SignedText>( RIGHTS , |own , place , kept| {
+		let right = Right::read( &kept.text ).ok().context( "it is no right" )?;
+		ensure!( right.id == Uuid::from_slice( place )? , "it is of another API key" );
+		own.text( right.account , kept , &Statement::account_right( &kept.text ) )
 	})?;
 	Ok( checker.found )
 }
@@ -110,6 +131,12 @@ impl Checker<'_> {
 		}
 	}
 
+	/// What an account signed by itself.
+	fn text( &self , account: Uuid , kept: &SignedText , statement: &Statement ) -> Result<Signed> {
+		let by_account = ( None , None , None );
+		self.signature( account , kept.key_number , by_account , statement , &kept.signature )
+	}
+
 	/// One state of a doc, now or earlier.
 	fn state( &self , collection: Uuid , doc: Uuid , meta: &Meta , body: &[ u8 ] ) -> Result<Signed> {
 		if let Some( under ) = meta.list {
@@ -139,6 +166,16 @@ impl Checker<'_> {
 			id: &meta.id ,
 		};
 		let statement = state_of( &change , meta.list );
+		if let Some( confirmed ) = &sealed.confirmed {
+			let by_account = ( None , None , None );
+			self.signature(
+				meta.signer() ,
+				confirmed.key_number ,
+				by_account ,
+				&statement ,
+				&confirmed.signature ,
+			)?;
+		}
 		self.signature(
 			meta.signer() ,
 			sealed.key_number ,
@@ -151,6 +188,7 @@ impl Checker<'_> {
 	fn note( &self , place: &[ u8 ] , part: &Part ) -> Result<Signed> {
 		let action = Uuid::from_slice( place.get( ..16 ).context( "it is in no place for parts" )? )?;
 		let number = u64::from_be_bytes( place[ 16.. ].try_into()? );
+		ensure!( number <= LARGEST , "its number is too large" );
 		let actions::Kept::Sealed( note ) = actions::note( self.tx , action , number )? else {
 			return Ok( Signed::Right );
 		};

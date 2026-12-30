@@ -15,6 +15,8 @@ const Bell = {
 	SHOWN: 400,
 
 	// Whether an app may write what is in docs that only devices can read.
+	// Whether apps may name what is in docs. Each browser is told that itself, because the host would read
+	// the names.
 	tellsNames: false,
 
 	start() {
@@ -41,7 +43,7 @@ const Bell = {
 		const looks = !document.hidden && document.hasFocus();
 		try {
 			const { unread , asks , tells_names } = await Transport.send( "notices.count" , page ? { app: page.app.id , looks } : {} );
-			this.tellsNames = tells_names;
+			this.tellsNames = tells_names && await Firsts.of( "tells_names" , "here" ) === true;
 			this.showNumber( unread );
 			// The screen for it is at the host's own address.
 			if ( asks && !Shell.main ) this.offer();

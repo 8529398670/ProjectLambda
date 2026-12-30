@@ -94,7 +94,9 @@ pub fn try_data( data_dir: &Path , secret: Key ) -> Result<Checked> {
 			found.wrong.push( format!( "the instance {} has no database" , instance.id ) );
 		}
 		found.instance( data_dir , &instance , &signers , &sums )?;
-		let lists = instance.database.view( |tx| lists::check_all( tx , &signers , of_owner ) )?;
+		let lists = instance
+			.database
+			.view( |tx| lists::check_all( tx , instance.id , &signers , of_owner ) )?;
 		found.lists += lists.lists;
 		found.unknown += lists.unknown;
 		found.wrong.extend( lists.wrong );

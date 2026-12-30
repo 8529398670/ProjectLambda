@@ -155,6 +155,15 @@ impl Live {
 		( inner.tries , ends )
 	}
 
+	/// Takes back a `begin` that could not be saved, so the job waits as before.
+	pub( super ) fn wait_again( &self ) {
+		let mut inner = self.lock();
+		inner.ends = None;
+		inner.tries = inner.tries.saturating_sub( 1 );
+		inner.state = State::Waiting;
+		self.tell_state( &mut inner , None );
+	}
+
 	pub( super ) fn end( &self , state: State , code: Option<&str> ) {
 		let mut inner = self.lock();
 		inner.state = state;

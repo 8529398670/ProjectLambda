@@ -1,7 +1,7 @@
 // The shell's rules for what an account signs for its API keys, against tests/alike/rights.json.
 import { readFile } from "node:fs/promises";
 import path from "node:path";
-import { expect , test } from "./fixtures.js";
+import { expect , isOpen , test } from "./fixtures.js";
 
 const cases = await readFile( path.join( import.meta.dirname , "../alike/rights.json" ) , "utf8" );
 
@@ -35,5 +35,6 @@ async function tryAll( text ) {
 
 test( "what an account signs for its API keys" , async ( { owner } ) => {
 	await owner.goto( "/" );
+	await isOpen( owner );
 	expect( await owner.evaluate( tryAll , cases ) ).toEqual( [] );
 });

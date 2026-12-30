@@ -194,7 +194,7 @@ impl Reachable {
 			add(
 				HostTool::ChangeSettings ,
 				( "change_settings" , "Change settings" ) ,
-				"Saves new settings of an app or a collection that is there. If something is wrong with them it says what, and nothing changes." ,
+				"Saves new settings of an app or a collection that is there: how it looks, and how it keeps things. Whatever decides who reaches what is only for the person, so leave that as it is. If something is wrong with them it says what, and nothing changes." ,
 				Effect::Changes ,
 				object(
 					&format!(
@@ -313,7 +313,7 @@ fn about( app: &App ) -> Json {
 		])
 	});
 	let guide = if app.guide.is_empty() {
-		"The app does not say what its collections hold. Look at a few docs of each before you change any."
+		"Nothing here says what its collections hold. Look at a few docs of each before you change any."
 	} else {
 		&app.guide
 	};
@@ -434,6 +434,33 @@ impl Settings {
 	}
 }
 
+/// The settings that a connector can change. Every other one decides who reaches what, or is new
+/// and may do so, and that is for a person: a doc or a web page can talk Claude into anything.
+const OPEN_FOR_APPS: &[ &str ] = &[ "name" , "slug" , "icon" , "color" , "description" , "listed" ];
+const OPEN_FOR_COLLECTIONS: &[ &str ] = &[
+	"indexes" ,
+	"name_field" ,
+	"offline" ,
+	"clash" ,
+	"join_saves" ,
+	"keep_copies" ,
+	"keep_undo" ,
+	"keep_trash" ,
+];
+
+/// The first setting that is not the same in both and is not open. A text that is no YAML changes
+/// nothing, because it cannot be saved.
+fn closed_change( old: &str , new: &str , open: &[ &str ] ) -> Option<String> {
+	let read = |text: &str| match yaml::parse( text ).map( |node| node.to_json() ) {
+		Ok( Json::Object( all ) ) => Some( all ) ,
+		_ => None ,
+	};
+	let new = read( new )?;
+	let old = read( old ).unwrap_or_default();
+	let mut names = old.keys().chain( new.keys() );
+	names.find( |name| !open.contains( &name.as_str() ) && old.get( *name ) != new.get( *name ) ).cloned()
+}
+
 async fn change_settings( asking: &Asking , input: &Object ) -> Result<Vec<Json> , Failure> {
 	let now = Settings::only( Settings::all( asking , input ).await? )?;
 	if text_in( input , "version" ) != Some( &now.version() ) {
@@ -442,17 +469,13 @@ async fn change_settings( asking: &Asking , input: &Object ) -> Result<Vec<Json>
 	}
 	let verb = if text_in( input , "of" ) == Some( "app" ) { "apps.save" } else { "collections.save" };
 	let text = text_in( input , "text" ).unwrap_or_default();
-	// What everybody can read is decided by a person.
-	let sites_in = |text: &str| match yaml::parse( text ) {
-		Ok( node ) => match node.to_json() {
-			Json::Object( mut all ) => all.remove( "sites" ) ,
-			_ => None ,
-		} ,
-		Err( _ ) => None ,
-	};
-	if verb == "apps.save" && sites_in( text ) != sites_in( &now.text ) {
-		let message = "Only the person can change sites, in the settings of the app.";
-		return Err( Failure::not_allowed( message ) );
+	let open = if verb == "apps.save" { OPEN_FOR_APPS } else { OPEN_FOR_COLLECTIONS };
+	if let Some( name ) = closed_change( &now.text , text , open ) {
+		let message = format!(
+			"Only the person can change {name}, in the settings. You can change these: {}." ,
+			open.join( ", " )
+		);
+		return Err( Failure::not_allowed( &message ) );
 	}
 	let input = Json::object( [
 		( "id" , now.id.into() ) ,

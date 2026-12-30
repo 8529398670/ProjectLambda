@@ -358,6 +358,17 @@ fn notes_are_for_who_can_open_them() {
 	assert_eq!( since( ONE , &first ) , ( 1 , 2 , json!( false ) ) );
 	assert_eq!( since( OTHER , &first ) , ( 1 , 2 , json!( true ) ) );
 	assert_eq!( since( OTHER , &second ) , ( 1 , 1 , json!( false ) ) );
+	// With the action itself, for a browser that did not hear whether it was saved.
+	let with_it = |at: Value| {
+		let input = json!( { "collection": "cards" , "at": at , "with_it": true } );
+		crew.ask( ONE , "docs.since" , &input )
+	};
+	let docs = with_it( second.clone() ).unwrap()[ "docs" ].take();
+	let notes = docs[ 0 ][ "notes" ].as_array().unwrap();
+	assert_eq!( notes.len() , 2 );
+	assert!( notes.iter().any( |note| note[ "action" ] == second ) );
+	assert_eq!( with_it( first ).unwrap()[ "docs" ][ 0 ][ "notes" ].as_array().unwrap().len() , 3 );
+	assert!( with_it( json!( Uuid::random() ) ).is_err() );
 	assert_eq!( crew.labels( OTHER , &json!( {} ) ).len() , 2 );
 	assert_eq!( crew.labels( ONE , &json!( {} ) ).len() , 3 );
 }

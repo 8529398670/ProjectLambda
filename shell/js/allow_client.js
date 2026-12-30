@@ -1,14 +1,15 @@
 // An app that runs elsewhere, such as in a browser extension, asks for a key of its own. It opened
 // this address with the short name of the key that it made, so what the host says about that is
-// checked against it.
+// checked against it. After that name is a proof, which goes over no network but in the sealed answer. So
+// the client knows that the answer is from here.
 const AllowClient = {
 	HEADING: "clients.heading",
 	PATH: "/_host/allow",
 	isOwn: true,
 
 	async show() {
-		const id = location.hash.slice( 1 );
-		if ( !id ) return [ this.said( "clients.nothing" ) ];
+		const [ id , proof ] = location.hash.slice( 1 ).split( "." );
+		if ( !id || !proof ) return [ this.said( "clients.nothing" ) ];
 		let asked;
 		try {
 			asked = await Transport.send( "clients.look" , { id } );
@@ -19,8 +20,9 @@ const AllowClient = {
 		const key = Crypt.fromBase64( asked.public );
 		// The host, or somebody on the way, wants it sealed for another one.
 		if ( Crypt.fingerprint( key ) !== id ) return [ this.said( "clients.wrong" , "alert alert-danger mb-0" ) ];
+		await Called.hearOwn( asked.accounts );
 		if ( asked.accounts.length === 0 ) return [ this.said( "clients.no_account" ) ];
-		return [ this.form( id , key , asked ) ];
+		return [ this.form( { id , key , proof } , asked ) ];
 	},
 
 	said( name , look = "mb-0" ) {
@@ -39,7 +41,8 @@ const AllowClient = {
 		return /^(chrome|moz)-extension:/u.test( origin ) ? Text.get( "clients.extension" ) : origin;
 	},
 
-	form( id , key , asked ) {
+	form( client , asked ) {
+		const { id } = client;
 		const { accounts } = asked;
 		const who = Build.select( accounts.map( ( one ) => [ one.id , `${one.name} · ${one.instance}` ] ) , accounts[ 0 ].id );
 		const picked = new Map();
@@ -62,7 +65,7 @@ const AllowClient = {
 		const names = { client: asked.name , app: asked.app };
 		const yes = Build.button( Text.get( "clients.yes" ) , async () => {
 			const chosen = Object.fromEntries( [ ...picked ].filter( ( [ , can ] ) => can !== "no" ).map( ( [ name , can ] ) => [ name , can === "write" ] ) );
-			const isGranted = await this.allow( id , key , own() , { collections: chosen } );
+			const isGranted = await this.allow( client , own() , { collections: chosen } );
 			this.done( card , isGranted ? "clients.done" : "clients.done_closed" , names );
 		} , "btn-primary" );
 		const no = Build.button( Text.get( "clients.no" ) , async () => {
@@ -84,15 +87,17 @@ const AllowClient = {
 
 	// allow makes the key and leaves it for the client, sealed. It says whether the key can open what
 	// only devices can read.
-	async allow( id , publicKey , account , opens ) {
-		const made = await Transport.send( "api_keys.make" , { client: id , accounts: [ account.id ] , ...opens } );
+	async allow( { id , key: publicKey , proof } , account , opens ) {
+		await Called.sureOwn( [ account ] );
+		const made = await ApiKeys.make( { client: id , accounts: [ account.id ] , ...opens } );
 		const isGranted = await ApiKeys.grant( made , [ account ] , "ticked" , opens );
-		const inside = { address: location.origin , fingerprint: Crypt.fingerprint( Transport.hostKey() ) , key: made.key };
+		const inside = { address: location.origin , fingerprint: Crypt.fingerprint( Transport.hostKey() ) , key: made.key , proof };
 		const sealed = Crypt.sealBox( publicKey , "client.key" , [ id ] , Crypt.utf8( JSON.stringify( inside ) ) );
 		try {
 			await Transport.send( "clients.give" , { id , sealed: Crypt.base64( sealed ) } );
 		} catch ( error ) {
 			await Transport.send( "api_keys.stop" , { id: made.id } );
+			await Granting.stopped( [ account.id ] , made.id );
 			throw error;
 		}
 		return isGranted;

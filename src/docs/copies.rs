@@ -16,6 +16,7 @@ use super::{ AT_ONCE , Docs , Meta , check_id , collection , doc_place , find , 
 use crate::collections::{ Collection , Keep };
 use crate::encryption::Uuid;
 use crate::json::Json;
+use crate::keeping::after;
 use crate::lists::Sight;
 use crate::people::Instance;
 use crate::store::{ COPIES , COPY_BODY , DOC_BODY , Tx , WriteTx };
@@ -44,7 +45,7 @@ fn is_kept( keep: &Keep , old: &Meta , new: &Meta , now: Timestamp , keeps_all: 
 	let is_other = new.gone.is_some() || new.by != old.by;
 	!keep.is_throwaway
 		&& old.gone.is_none()
-		&& ( keeps_all || is_other || now >= old.joined_at + keep.join_saves )
+		&& ( keeps_all || is_other || now >= after( old.joined_at , keep.join_saves ) )
 }
 
 /// The newest one of a doc.
@@ -67,15 +68,17 @@ fn remove( tx: &WriteTx , place: &[ u8 ] , kept: &Kept ) -> Result<()> {
 
 /// Removes all of a doc, or of a whole collection.
 pub( super ) fn remove_all( tx: &WriteTx , prefix: &[ u8 ] ) -> Result<()> {
-	loop {
-		let found = tx.list::<Kept>( COPIES , prefix , None , AT_ONCE )?;
-		for ( place , kept ) in &found {
-			remove( tx , place , kept )?;
-		}
-		if found.len() < AT_ONCE {
-			return Ok( () );
-		}
+	while remove_some( tx , prefix )? {}
+	Ok( () )
+}
+
+/// Removes some of them, and says whether there were any.
+pub( super ) fn remove_some( tx: &WriteTx , prefix: &[ u8 ] ) -> Result<bool> {
+	let found = tx.list::<Kept>( COPIES , prefix , None , AT_ONCE )?;
+	for ( place , kept ) in &found {
+		remove( tx , place , kept )?;
 	}
+	Ok( !found.is_empty() )
 }
 
 /// What all old copies of the docs of an account take, in bytes.
@@ -109,7 +112,7 @@ pub( crate ) fn size_of_docs( tx: &Tx , account: Uuid ) -> Result<( u64 , u64 )>
 /// in which they were made.
 fn old_ones( times: &[ Timestamp ] , is_gone: bool , keep: &Keep , now: Timestamp ) -> Vec<usize> {
 	let day = |at: Timestamp| at.as_second().div_euclid( 24 * 60 * 60 );
-	let is_past = |at: Timestamp , time: Duration| at + time <= now;
+	let is_past = |at: Timestamp , time: Duration| after( at , time ) <= now;
 	let goes = |( index , at ): ( usize , &Timestamp )| {
 		let next = times.get( index + 1 );
 		// It is what comes back.

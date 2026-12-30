@@ -437,6 +437,8 @@ impl Apps {
 			( "key_ends" , ends.into() ) ,
 			( "text" , Json::Object( page.texts.clone() ) ) ,
 			( "me" , Json::object( member.fields() ) ) ,
+			// So that a tab knows it if somebody else signs in with another one. No page gets it.
+			( "person" , signed_in.person.into() ) ,
 			// Those with which this person can open the app.
 			( "accounts" , Json::List( own ) ) ,
 			( "look" , self.people.look_of( account , Some( app.id ) )? ) ,

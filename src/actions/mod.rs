@@ -11,15 +11,17 @@ use serde::{ Deserialize , Serialize };
 
 use crate::wire::{ Call , Kind , Reach };
 
-pub use back::{ Clash , Outcome , take_back };
+pub use back::{ Clash , Outcome , Taking , take_back };
 pub use note::{ Change , How , Note , name_of };
 #[ cfg( test ) ]
 pub use store::give_away;
 pub use store::{
-	About , Action , BUCKETS , Before , Everyones , FileChange , Given , Had , Kept , LambdaCall , Maker ,
-	Moment , Numbered , Origin , Part , Recorder , SealedNote , Share , Shared , Subject , before , find ,
-	forget , is_any , keep_only , keys_in , mark_back , next , note , of_doc , parts , permits_of , save ,
-	save_stack , size_of , skip , stack , sweep ,
+	About , Action , BUCKETS , Before , Empty , Everyones , FileChange , Given , Going , Had , Kept ,
+	LARGEST , LambdaCall , Maker , Moment , Numbered , Origin , Part , Recorder , SealedNote , Share ,
+	Shared , Subject , before , each_part , find , forget , forget_rest , hold_parts , is_any ,
+	is_changed_after , is_going , is_left , keep_only , keys_in , last_number , left , mark_back , newest ,
+	next , note , of_doc , parts , permits_of , read_changes , save , save_stack , settle , size_of , skip ,
+	stack , sweep ,
 };
 
 /// The verbs whose changes can be taken back, as a page calls them. What they do in a collection

@@ -9,8 +9,10 @@ use std::path::{ Path , PathBuf };
 use std::time::{ Duration , SystemTime };
 
 use anyhow::{ Context as _ , Result };
+use rustix::fs::fsync;
 
 use super::record::Kept;
+use crate::backup::{ self , What };
 use crate::encryption::{ BODY_GROWS , FileKey , Sum , Uuid , open_piece , seal_piece };
 use crate::store::private_folder;
 
@@ -54,13 +56,14 @@ impl Writer {
 		self.file.write_all( &sealed )
 	}
 
-	/// Gives the hash of what is in it, and what the database needs. It counts once `keep` was
-	/// called.
+	/// Gives the hash of what is in it, and what the database needs. It counts once `settle` and
+	/// `keep` were called.
 	pub fn end( &mut self ) -> io::Result<( String , Kept )> {
 		if !self.buffer.is_empty() {
 			self.seal()?;
 		}
-		self.file.sync_all()?;
+		// On a Mac this is much faster than `sync_all`, which `settle` does once for all.
+		fsync( &self.file )?;
 		let ( size , hash ) = std::mem::take( &mut self.sum ).end();
 		Ok( ( hash , Kept::new( &self.key , size ) ) )
 	}
@@ -92,6 +95,16 @@ impl Drop for Writer {
 			let _ = fs::remove_file( &self.path );
 		}
 	}
+}
+
+/// Has the names of all new files outlast a power cut. It is done once for many files, because it
+/// takes as long as writing one.
+///
+/// # Errors
+///
+/// Those of the disk.
+pub fn settle( data_dir: &Path ) -> io::Result<()> {
+	File::open( folder_of( data_dir ) )?.sync_all()
 }
 
 /// Opens a file and writes all of it to `out`.
@@ -129,13 +142,17 @@ pub fn sweep( data_dir: &Path , known: &[ Uuid ] , is_start: bool ) -> Result<()
 	};
 	for entry in entries {
 		let entry = entry?;
-		if entry.file_name().to_str().is_some_and( |name| known.contains( name ) ) {
+		let name = entry.file_name();
+		if name.to_str().is_some_and( |name| known.contains( name ) ) {
 			continue;
 		}
 		let made = entry.metadata()?.modified()?;
 		let age = SystemTime::now().duration_since( made ).unwrap_or_default();
 		if is_start || age > YOUNG {
-			fs::remove_file( entry.path() )?;
+			match name.to_str().and_then( |name| name.parse().ok() ) {
+				Some( id ) => backup::delete( data_dir , &What::Site( id ) )? ,
+				None => fs::remove_file( entry.path() )? ,
+			}
 		}
 	}
 	Ok( () )

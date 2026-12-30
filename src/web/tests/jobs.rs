@@ -2,6 +2,7 @@
 
 use std::fs;
 use std::os::unix::fs::PermissionsExt as _;
+use std::sync::Arc;
 use std::thread::sleep;
 use std::time::{ Duration , Instant };
 
@@ -12,6 +13,8 @@ use super::line::with_key;
 use super::sign_in::{ Browser , finish , secret_of };
 use super::{ HOME , Host , Setup };
 use crate::config::Settings;
+use crate::encryption::Key;
+use crate::runner::Runner;
 use crate::store::{ JOB_DATA , JOBS };
 
 const WORKER: &str = include_str!( "../../../tests/browser/repo/lambdas/worker/main" );
@@ -52,7 +55,7 @@ fn repo() -> TempDir {
 		( "long" , "jobs_only: true\nmax_run: 20s\nlambdas: [lambdas/work]\n" , WORKER ) ,
 		( "only" , "jobs_only: true\nmax_run: 1s\n" , WORKER ) ,
 		( "deaf" , "" , DEAF ) ,
-		( "hook" , "" , HOOK ) ,
+		( "hook" , "lambdas: [lambdas/work]\n" , HOOK ) ,
 	] {
 		write( &format!( "lambdas/{name}" ) , "config.yaml" , &format!( "{config}timeout: 30s\n" ) );
 		write( &format!( "lambdas/{name}" ) , "main" , main );
@@ -66,11 +69,17 @@ impl Page {
 	}
 
 	pub fn open_with( change: impl FnOnce( &mut Settings ) ) -> Self {
-		let repo = repo();
-		let host = finish( Host::start_from( Setup::WithLambdas , repo.path() , |settings| {
-			settings.note_size = 1000;
-			change( settings );
-		}));
+		Self::open_on( change , None )
+	}
+
+	pub fn open_on( change: impl FnOnce( &mut Settings ) , runner: Option<Arc<dyn Runner>> ) -> Self {
+		let ( repo , folder ) = ( repo() , Arc::new( TempDir::new().unwrap() ) );
+		let mut settings = super::settings( &folder );
+		settings.note_size = 1000;
+		change( &mut settings );
+		let setup = Setup::WithLambdas;
+		let host = Host::start_on( folder , settings , Key::random() , setup , repo.path() , runner );
+		let host = finish( host );
 		let id = *host.people.instance_names().values().next().unwrap();
 		let instance = host.people.instance( id ).unwrap();
 		let text = "name: a\nnew_docs: {encryption: host-readable}\n";
@@ -96,7 +105,7 @@ impl Page {
 			let save = |tx: &crate::store::WriteTx| {
 				for ( place , mut job ) in jobs {
 					change( &mut job );
-					tx.put( JOBS , &place , &job )?;
+					tx.replace( JOBS , &place , &job )?;
 				}
 				Ok( () )
 			};

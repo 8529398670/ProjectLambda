@@ -21,6 +21,7 @@ use zeroize::Zeroizing;
 
 use super::snapshot::{ Entry , What };
 use crate::disk::used;
+use crate::log;
 
 /// The longest that one run may take.
 const LONGEST: Duration = Duration::from_secs( 2 * 60 );
@@ -227,6 +228,14 @@ impl Git {
 			Ok( Ok( commit ) ) => return Ok( commit ) ,
 			Ok( Err( Ended::TooLong ) ) => bail!( "it took longer than 2 minutes" ) ,
 			Ok( Err( _ ) ) => {}
+			// A power cut can leave a copy that no fetch mends.
+			Err( error ) if had_one && self.is_damaged() => {
+				log!( "[error] a copy of a repo is made anew, because it is damaged: {error:#}" );
+				self.remove()?;
+				if let Ok( commit ) = self.try_fetch( source )? {
+					return Ok( commit );
+				}
+			}
 			Err( error ) => return Err( error ) ,
 		}
 		self.remove()?;
@@ -240,6 +249,14 @@ impl Git {
 		}
 	}
 
+	/// Whether something is wrong with the copy itself. If that cannot be found out, nothing is.
+	fn is_damaged( &self ) -> bool {
+		let mut command = self.command( None );
+		command.args( [ "fsck" , "--connectivity-only" , "--no-dangling" , "--no-progress" ] );
+		let output = self.run( command , Vec::new() , MOST_LISTED );
+		matches!( output , Ok( Ok( output ) ) if !output.status.success() )
+	}
+
 	fn try_fetch( &self , source: Source ) -> Result<Result<String , Ended>> {
 		if !self.folder.join( "HEAD" ).exists() {
 			// One that was cut off while it was made.
@@ -247,6 +264,7 @@ impl Git {
 			crate::store::private_folder( &self.folder )?;
 			self.ask( &[ "init" , "--quiet" , "--bare" , "--template=" ] , Vec::new() , MOST_LISTED )?;
 		}
+		self.unlock();
 		let mut command = self.command( source.token );
 		command.args( [ "fetch" , "--quiet" , "--no-tags" , "--no-recurse-submodules" ] );
 		command.args( [ "--no-write-fetch-head" , "--end-of-options" , source.address ] );
@@ -262,6 +280,17 @@ impl Git {
 		}
 		let commit = self.find( NEWEST )?.context( "it has no commit yet" )?;
 		Ok( Ok( commit ) )
+	}
+
+	/// Removes the locks that a run has left that was ended. No other one goes now.
+	fn unlock( &self ) {
+		for folder in [ self.folder.clone() , self.folder.join( "refs/host" ) ] {
+			for entry in fs::read_dir( folder ).into_iter().flatten().flatten() {
+				if entry.path().extension().is_some_and( |end| end == "lock" ) {
+					let _ = fs::remove_file( entry.path() );
+				}
+			}
+		}
 	}
 
 	/// Removes what a run that was ended has left.

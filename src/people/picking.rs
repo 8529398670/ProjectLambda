@@ -227,22 +227,23 @@ impl People {
 	fn forget_wraps( &self , everybody: &[ ( Uuid , Account , Uuid ) ] ) -> Result<()> {
 		let people: BTreeSet<_> =
 			everybody.iter().map( |( _ , account , _ )| account.person ).collect();
-		let ends = self.database.view( |tx| {
+		let find = |tx: &Tx| {
 			let mut ends = Vec::new();
-			for person in people {
-				if owner::wrap_of( tx , person )?.is_some() && !self.may_recover( tx , person )? {
-					ends.push( person );
+			for person in &people {
+				if owner::wrap_of( tx , *person )?.is_some() && !self.may_recover( tx , *person )? {
+					ends.push( *person );
 				}
 			}
 			Ok( ends )
-		})?;
-		if ends.is_empty() {
+		};
+		if self.database.view( find )?.is_empty() {
 			return Ok( () );
 		}
 		self.database.update( |tx| {
-			for person in &ends {
+			// There can be another pick since.
+			for person in find( tx )? {
 				tx.delete( PERSON_RECOVERY , person.as_bytes() )?;
-				wants_new_key( tx , *person )?;
+				wants_new_key( tx , person )?;
 			}
 			Ok( () )
 		})

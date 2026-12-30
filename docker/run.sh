@@ -1,9 +1,13 @@
 #!/usr/bin/env bash
-# Build the two images, of the host and of its runner, and put new containers in the
+# Get the two images, of the host and of its runner, and put new containers in the
 # place of the old ones. If the new ones do not work, the old ones come back.
 #
-#   docker/run.sh             build this version and start it
+#   docker/run.sh             start this version
+#   docker/run.sh --build     the same, and build it here also if nobody is at the terminal
 #   docker/run.sh previous    go back to the version before, which is still there
+#
+# It takes the images that docker/ship.sh sent for this commit. Without them it builds its own, but
+# only for somebody at a terminal: a build is hard work for a machine that also runs other programs.
 #
 # The first run makes config/config.yaml and config/secret.key and stops, so
 # that the address can be filled in. It can break off at any time, and the next run
@@ -14,8 +18,8 @@ source docker/lib.sh
 source docker/swap.sh
 
 case "$*" in
-	"" | previous) ;;
-	*) fail "docker/run.sh takes nothing but previous. The settings are in config/config.yaml" ;;
+	"" | previous | --build) ;;
+	*) fail "docker/run.sh takes nothing but previous or --build. The settings are in config/config.yaml" ;;
 esac
 docker info >/dev/null 2>&1 || fail "Docker is not running, or this user cannot use it"
 [ -c /dev/kvm ] || fail "this machine has no /dev/kvm, and lambdas run in virtual machines"
@@ -38,8 +42,19 @@ if [ "${1:-}" = previous ]; then
 fi
 
 commit="$( git rev-parse --short HEAD 2>/dev/null || echo unknown )"
-echo "Building commit $commit"
-docker build --file docker/Dockerfile --build-arg "COMMIT=$commit" --tag "$image:next" .
+was_shipped=false
+if use_shipped; then
+	was_shipped=true
+	# Also those of a push that did not go live, or each such push would leave the disk fuller.
+	forget_shipped
+	echo "Using the images that were sent for commit $commit. Nothing is built here"
+elif [ "${1:-}" != --build ] && [ ! -t 0 ]; then
+	fail "no images were sent for commit $commit. Run docker/ship.sh where it was made, or docker/run.sh --build here. Nothing was changed"
+else
+	echo "Building commit $commit"
+	build_host "$image:next" "$commit"
+	build_examples "$image:tests" "$commit"
+fi
 try_examples
 
 # Settings.
@@ -113,8 +128,10 @@ make_runner_folders "$image:next" "$data_dir" || fail "the runner has no folder 
 
 # The runner. Its parts are in a folder of their own, because all of that folder goes
 # to the build.
-get_parts "$image:next" "$data_dir/vm" "$parts"
-build_runner runner "$parts" "$runner:next" "$commit"
+if [ "$was_shipped" = false ]; then
+	get_parts "$image:next" "$data_dir/vm" "$parts"
+	build_runner runner "$parts" "$runner:next" "$commit"
+fi
 
 # The network and the port.
 wanted="$docker_subnet $docker_gateway"
@@ -154,7 +171,7 @@ done
 put_sites() {
 	local live wanted taken
 	live="$( make_sites_folder "$image:latest" "$data_dir" )" || fail "the site server has no folder"
-	build_sites "$sites:next" || fail "the site server could not be built"
+	[ "$was_shipped" = true ] || build_sites "$sites:next" || fail "the site server could not be built"
 	# Not its ID, which can be another one after each build, also of the same.
 	wanted="$( docker image inspect --format '{{.RootFS.Layers}} {{json .Config}}' "$sites:next" | sha256sum )"
 	wanted="${wanted%% *} $live $docker_bind_address:$sites_port"

@@ -14,8 +14,9 @@ use crate::wire::{ Failure , Reach };
 /// How long one is kept to which nothing comes.
 const LASTS: Duration = Duration::from_secs( 10 * 60 );
 
-/// How many one key can have, and all of them.
+/// How many one key can have, all of one account, and all of them.
 const MOST_OF_KEY: usize = 8;
+const MOST_OF_ACCOUNT: usize = 16;
 const MOST: usize = 64;
 
 #[ derive( Default ) ]
@@ -34,6 +35,38 @@ impl Waiting {
 	}
 }
 
+/// How many bytes each account has in files that are not whole yet. Each of them knows only what the
+/// account had when it began.
+#[ derive( Default ) ]
+pub( super ) struct Open( Mutex<HashMap<Uuid , u64>> );
+
+impl Open {
+	/// Counts some more, if all of them together fit into `room`. If not, it gives what is left.
+	pub fn take( &self , account: Uuid , more: u64 , room: Option<u64> ) -> Result<() , u64> {
+		let mut all = self.lock();
+		let open = all.get( &account ).copied().unwrap_or( 0 );
+		if let Some( room ) = room.filter( |room| open.saturating_add( more ) > *room ) {
+			return Err( room.saturating_sub( open ) );
+		}
+		all.insert( account , open.saturating_add( more ) );
+		Ok( () )
+	}
+
+	pub fn give_back( &self , account: Uuid , bytes: u64 ) {
+		let mut all = self.lock();
+		if let Some( open ) = all.get_mut( &account ) {
+			*open = open.saturating_sub( bytes );
+			if *open == 0 {
+				all.remove( &account );
+			}
+		}
+	}
+
+	fn lock( &self ) -> MutexGuard<'_ , HashMap<Uuid , u64>> {
+		self.0.lock().unwrap_or_else( PoisonError::into_inner )
+	}
+}
+
 impl Writers {
 	pub fn add( &self , id: Uuid , mut writer: FileWriter ) -> Result<()> {
 		// What opens docs is there only while a request runs.
@@ -43,7 +76,8 @@ impl Writers {
 		// They wait for the disk when they go, so not under the lock.
 		let old = take_old( &mut all );
 		let own = all.values().filter( |one| one.is_of( &writer.reach ) ).count();
-		if own >= MOST_OF_KEY || all.len() >= MOST {
+		let same = all.values().filter( |one| one.account == account ).count();
+		if own >= MOST_OF_KEY || same >= MOST_OF_ACCOUNT || all.len() >= MOST {
 			drop( all );
 			drop( ( old , writer ) );
 			return Err( Failure::no_room().into() );
@@ -59,10 +93,9 @@ impl Writers {
 	pub fn push( &self , id: Uuid , reach: &Reach , number: u64 , bytes: &[ u8 ] ) -> Result<u64> {
 		let wrong = |message: &str| anyhow::Error::from( Failure::bad_file( message ) );
 		let found = {
-			let mut all = self.lock();
-			let found = all.get_mut( &id ).filter( |one| one.is_of( reach ) );
+			let all = self.lock();
+			let found = all.get( &id ).filter( |one| one.is_of( reach ) );
 			let found = found.ok_or_else( Failure::no_file )?;
-			found.used = Instant::now();
 			Arc::clone( &found.writer )
 		};
 		let mut writer = found.lock().unwrap_or_else( PoisonError::into_inner );
@@ -75,8 +108,17 @@ impl Writers {
 		if number > next || is_last || bytes.is_empty() || bytes.len() as u64 > writer.piece() {
 			return Err( wrong( "This piece does not fit into its file." ) );
 		}
-		writer.push( bytes )?;
-		Ok( writer.arrived() )
+		if let Err( error ) = writer.push( bytes ) {
+			// The same piece can come again, such as once there is room for it.
+			writer.forget_rest();
+			return Err( error );
+		}
+		let arrived = writer.arrived();
+		// Only what brings a file further keeps its place.
+		if let Some( found ) = self.lock().get_mut( &id ) {
+			found.used = Instant::now();
+		}
+		Ok( arrived )
 	}
 
 	/// Gives the one that takes a file, if it is still there.

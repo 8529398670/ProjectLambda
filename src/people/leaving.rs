@@ -2,6 +2,7 @@
 //! Whatever ends it also ends the pages, the calls and the jobs that they have there.
 
 use std::collections::BTreeSet;
+use std::sync::PoisonError;
 
 use anyhow::Result;
 use jiff::Timestamp;
@@ -19,6 +20,7 @@ use super::{ Account , People , Person , looks , read_person };
 use crate::api_keys;
 use crate::encryption::Uuid;
 use crate::json::Json;
+use crate::keys::Ending;
 use crate::notices::{ self , Notice , Thing };
 use crate::owner;
 use crate::services;
@@ -104,13 +106,30 @@ impl People {
 		let _ = self.when_ended.set( Box::new( work ) );
 	}
 
+	/// Goes along with what a request of an API key begins, and ends once the key does.
+	pub( crate ) fn ending_of( &self , key: Uuid , reach: &Reach ) -> Ending {
+		let mut calls = self.api_calls.lock().unwrap_or_else( PoisonError::into_inner );
+		calls.entry( ( key , reach.instance , reach.account , reach.app ) ).or_default().below()
+	}
+
 	/// Ends the pages, calls and jobs that are meant. What is being saved is saved first, and
 	/// nothing is after this.
 	pub( super ) fn end_those( &self , is_meant: IsMeant<'_> ) -> Result<()> {
-		let is_one =
-			|reach: &Reach| is_meant( reach.instance , reach.account , reach.app , reach.key );
+		let is_one = |reach: &Reach| {
+			let by = reach.alone.and_then( |alone| alone.by );
+			let is_one = |key| is_meant( reach.instance , reach.account , reach.app , key );
+			is_one( reach.key ) || by.is_some() && is_one( by )
+		};
 		self.page_keys.keep( |_ , reach| !is_one( reach ) );
 		self.call_keys.end( is_one );
+		let ending: Vec<_> = {
+			let mut calls = self.api_calls.lock().unwrap_or_else( PoisonError::into_inner );
+			let is_one = |( key , instance , account , app ): &( Uuid , Uuid , Uuid , Uuid )| {
+				is_meant( *instance , *account , *app , Some( *key ) )
+			};
+			calls.extract_if( |of , _| is_one( of ) ).map( |( _ , ending )| ending ).collect()
+		};
+		ending.iter().for_each( Ending::end );
 		self.when_ended.get().map_or( Ok( () ) , |work| work( is_meant ) )
 	}
 

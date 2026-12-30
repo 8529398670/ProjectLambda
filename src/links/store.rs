@@ -1,15 +1,20 @@
 //! What is saved of links and drop boxes.
 
+use std::collections::{ HashMap , HashSet };
+
 use anyhow::{ Context as _ , Result };
 use jiff::Timestamp;
 use serde::{ Deserialize , Serialize };
 
 use super::text::{ Kind , Text };
+use crate::backup::standing::Marks;
 use crate::docs;
 use crate::encryption::{ SecretHash , Uuid };
 use crate::lists;
 use crate::people::Instance;
-use crate::store::{ BOX_ENTRIES , BOXES , OPEN_LINK_KEYS , OPEN_LINKS , Tx , WriteTx };
+use crate::store::{
+	BOX_ENTRIES , BOX_TIMES , BOXES , Database , OPEN_LINK_KEYS , OPEN_LINKS , Tx , WriteTx ,
+};
 
 /// A link, as its maker signed it.
 #[ derive( Clone , Debug , Serialize , Deserialize ) ]
@@ -54,6 +59,17 @@ pub( super ) struct Drop {
 	pub most: u64 ,
 	#[ serde( default ) ]
 	pub closed: Option<Timestamp> ,
+	/// What is in it. It is not known until something came into it here.
+	#[ serde( default ) ]
+	pub there: Option<There> ,
+}
+
+/// What is in a box, so that nobody goes through all of it for each entry. Strangers can fill it.
+#[ derive( Clone , Copy , Debug , Default , Serialize , Deserialize ) ]
+pub( super ) struct There {
+	pub count: u64 ,
+	/// When the newest entry came, also if it was deleted since.
+	pub newest: Option<Timestamp> ,
 }
 
 /// One thing that somebody put into a box.
@@ -79,12 +95,100 @@ impl Drop {
 	pub fn is_open( &self , now: Timestamp ) -> bool {
 		self.closed.is_none() && self.ends.is_none_or( |ends| ends > now )
 	}
+
+	/// What is in this box, which is at `place`.
+	pub fn there( &self , tx: &Tx , place: &[ u8 ] ) -> Result<There> {
+		match self.there {
+			Some( there ) => Ok( there ) ,
+			None => count( tx , place , |_ , _| Ok( () ) ) ,
+		}
+	}
+
+	/// The same, and after it the entries are found by their time. The box has to be saved then.
+	pub fn learn( &mut self , tx: &WriteTx , place: &[ u8 ] ) -> Result<&mut There> {
+		let there = match self.there {
+			Some( there ) => there ,
+			None => count( tx , place , |own , at| tx.put( BOX_TIMES , &time_place( own , at )? , &() ) )? ,
+		};
+		Ok( self.there.insert( there ) )
+	}
 }
 
 impl Saved {
 	pub fn read( &self ) -> Result<Text> {
 		Text::read( &self.text ).map_err( |wrong| anyhow::anyhow!( "a link that was saved: {wrong}" ) )
 	}
+}
+
+fn count(
+	tx: &Tx ,
+	place: &[ u8 ] ,
+	mut work: impl FnMut( &[ u8 ] , Timestamp ) -> Result<()> ,
+) -> Result<There> {
+	let mut there = There::default();
+	each_entry( tx , place , |own , entry| {
+		there.count += 1;
+		there.newest = there.newest.max( Some( entry.at ) );
+		work( &own , entry.at )
+	})?;
+	Ok( there )
+}
+
+/// Finds the times of what is in the boxes of a collection that nothing came into since they are
+/// kept, so that not every look of a trigger goes through all of it. Others save meanwhile.
+fn learn_boxes( database: &Database , collection: Uuid ) -> Result<()> {
+	let is_meant = |drop: &Drop| drop.collection == collection && drop.there.is_none();
+	let all = database.view( |tx| tx.all::<Drop>( BOXES ) )?;
+	for ( place , _ ) in all.into_iter().filter( |( _ , drop )| is_meant( drop ) ) {
+		let mut times = Vec::new();
+		let mut there = database.view( |tx| {
+			count( tx , &place , |own , at| {
+				times.push( ( own.to_vec() , at ) );
+				Ok( () )
+			})
+		})?;
+		database.update( |tx| {
+			// Something can have come in or gone since.
+			let Some( drop ) = tx.get::<Drop>( BOXES , &place )?.filter( is_meant ) else {
+				return Ok( () );
+			};
+			let left: HashSet<_> =
+				tx.places( BOX_ENTRIES , &place , None , usize::MAX )?.into_iter().collect();
+			times.retain( |( own , _ )| left.contains( own ) );
+			for ( own , at ) in &times {
+				tx.put( BOX_TIMES , &time_place( own , *at )? , &() )?;
+			}
+			there.count = times.len() as u64;
+			tx.put( BOXES , &place , &Drop { there: Some( there ) , ..drop } )
+		})?;
+	}
+	Ok( () )
+}
+
+/// Where the time of an entry is, which is at `place` itself.
+pub( super ) fn time_place( place: &[ u8 ] , at: Timestamp ) -> Result<Vec<u8>> {
+	let ( id , entry ) = place.split_at_checked( 16 ).context( "the place of an entry" )?;
+	Ok( [ id , &nanos( at ).to_be_bytes() , entry ].concat() )
+}
+
+/// No entry is from before 1970.
+fn nanos( at: Timestamp ) -> u64 {
+	u64::try_from( at.as_nanosecond().max( 0 ) ).unwrap_or( u64::MAX )
+}
+
+/// Goes through what is in a box, with one entry in memory at a time.
+fn each_entry(
+	tx: &Tx ,
+	place: &[ u8 ] ,
+	mut work: impl FnMut( Vec<u8> , Entry ) -> Result<()> ,
+) -> Result<()> {
+	let mut after: Option<Vec<u8>> = None;
+	while let Some( ( own , entry ) ) = tx.list::<Entry>( BOX_ENTRIES , place , after.as_deref() , 1 )?.pop()
+	{
+		after = Some( own.clone() );
+		work( own , entry )?;
+	}
+	Ok( () )
 }
 
 pub( super ) fn ranges_of( tx: &Tx , link: Uuid ) -> Result<Vec<( u64 , SealedRange )>> {
@@ -238,13 +342,33 @@ pub( crate ) fn forget_account( tx: &WriteTx , account: Uuid , now: Timestamp ) 
 	Ok( () )
 }
 
-/// Takes away the boxes that are meant, by their collection and doc, with everything in them.
-pub( crate ) fn remove_boxes( tx: &WriteTx , is_meant: impl Fn( Uuid , Uuid ) -> bool ) -> Result<()> {
+/// Takes some of what is in the boxes of a collection away, and says whether there was any.
+pub( crate ) fn remove_entries( tx: &WriteTx , collection: Uuid , most: usize ) -> Result<bool> {
+	for ( place , drop ) in tx.all::<Drop>( BOXES )? {
+		if drop.collection != collection {
+			continue;
+		}
+		for bucket in [ BOX_ENTRIES , BOX_TIMES ] {
+			let found = tx.places( bucket , &place , None , most )?;
+			for one in &found {
+				tx.delete( bucket , one )?;
+			}
+			if !found.is_empty() {
+				return Ok( true );
+			}
+		}
+	}
+	Ok( false )
+}
+
+/// Takes away the boxes of a collection with everything in them.
+pub( crate ) fn remove_boxes( tx: &WriteTx , collection: Uuid ) -> Result<()> {
 	let mut gone = Vec::new();
 	for ( place , drop ) in tx.all::<Drop>( BOXES )? {
-		if is_meant( drop.collection , drop.doc ) {
+		if drop.collection == collection {
 			tx.delete( BOXES , &place )?;
 			tx.delete_all( BOX_ENTRIES , &place )?;
+			tx.delete_all( BOX_TIMES , &place )?;
 			gone.push( Uuid::from_slice( &place ).context( "the place of a box" )? );
 		}
 	}
@@ -252,6 +376,49 @@ pub( crate ) fn remove_boxes( tx: &WriteTx , is_meant: impl Fn( Uuid , Uuid ) ->
 		return Ok( () );
 	}
 	remove_links_to( tx , &gone )
+}
+
+/// The boxes of all docs, and the links to them, for when many docs go in one transaction.
+#[ derive( Default ) ]
+pub( crate ) struct OfDocs {
+	boxes: HashMap<( Uuid , Uuid ) , Vec<Uuid>> ,
+	/// They are only read if there is something to remove.
+	links: Option<HashMap<Uuid , Vec<Uuid>>> ,
+}
+
+impl OfDocs {
+	pub fn read( tx: &Tx ) -> Result<Self> {
+		let mut found = Self::default();
+		for ( place , drop ) in tx.all::<Drop>( BOXES )? {
+			let id = Uuid::from_slice( &place ).context( "the place of a box" )?;
+			found.boxes.entry( ( drop.collection , drop.doc ) ).or_default().push( id );
+		}
+		Ok( found )
+	}
+
+	/// Takes away the boxes of a doc with everything in them, and the links to them.
+	pub fn remove( &mut self , tx: &WriteTx , doc: ( Uuid , Uuid ) ) -> Result<()> {
+		let Some( boxes ) = self.boxes.remove( &doc ) else { return Ok( () ) };
+		if self.links.is_none() {
+			let mut links = HashMap::<Uuid , Vec<Uuid>>::new();
+			for ( place , saved ) in tx.all::<Saved>( OPEN_LINKS )? {
+				if let Some( drop ) = saved.read()?.drop {
+					links.entry( drop ).or_default().push( Uuid::from_slice( &place )? );
+				}
+			}
+			self.links = Some( links );
+		}
+		for id in boxes {
+			tx.delete( BOXES , id.as_bytes() )?;
+			tx.delete_all( BOX_ENTRIES , id.as_bytes() )?;
+			tx.delete_all( BOX_TIMES , id.as_bytes() )?;
+			let links = self.links.as_mut().and_then( |links| links.remove( &id ) );
+			for link in links.unwrap_or_default() {
+				remove( tx , link )?;
+			}
+		}
+		Ok( () )
+	}
 }
 
 /// Copies the boxes of some docs into another database, with what is in them. Links stay behind:
@@ -283,41 +450,90 @@ pub( crate ) fn take_in(
 	Ok( () )
 }
 
-/// A number that is another one when something came into a box of a collection.
-pub( crate ) fn entries_in( tx: &Tx , collection: Uuid ) -> Result<u64> {
-	let mut sum = 0u64;
+/// For each of some collections a number that is another one when something came into one of its
+/// boxes.
+pub( crate ) fn entries_in( tx: &Tx , collections: &HashSet<Uuid> ) -> Result<HashMap<Uuid , u64>> {
+	let mut sums = HashMap::new();
+	if collections.is_empty() {
+		return Ok( sums );
+	}
 	for ( place , drop ) in tx.all::<Drop>( BOXES )? {
-		if drop.collection != collection {
+		if !collections.contains( &drop.collection ) {
+			continue;
+		}
+		let sum = sums.entry( drop.collection ).or_insert( 0u64 );
+		// Each comes later than those before it. How many there are says nothing, as some are deleted.
+		if let Some( There { newest , .. } ) = drop.there {
+			*sum = sum.wrapping_add( newest.map_or( 0 , nanos ) );
 			continue;
 		}
 		for entry in tx.places( BOX_ENTRIES , &place , None , usize::MAX )? {
 			let id = entry[ 16.. ].first_chunk().copied().unwrap_or_default();
-			sum = sum.wrapping_add( u64::from_be_bytes( id ) );
+			*sum = sum.wrapping_add( u64::from_be_bytes( id ) );
 		}
 	}
-	Ok( sum )
+	Ok( sums )
+}
+
+/// When the newest entry in the boxes of a collection came.
+pub( crate ) fn newest_entry( tx: &Tx , collection: Uuid ) -> Result<Option<Timestamp>> {
+	let mut newest = None;
+	for ( place , drop ) in tx.all::<Drop>( BOXES )? {
+		if drop.collection == collection {
+			newest = newest.max( drop.there( tx , &place )?.newest );
+		}
+	}
+	Ok( newest )
+}
+
+/// The boxes of a collection as they were at one moment: each with its doc and when the newest entry
+/// came. Many triggers can wait for the same collection, and need this only once.
+pub( crate ) struct Looked {
+	boxes: Vec<( Uuid , Uuid , Timestamp )> ,
+}
+
+impl Looked {
+	pub( crate ) fn at( database: &Database , collection: Uuid ) -> Result<Self> {
+		learn_boxes( database , collection )?;
+		let mut boxes = Vec::new();
+		for ( place , drop ) in database.view( |tx| tx.all::<Drop>( BOXES ) )? {
+			if drop.collection == collection
+				&& let Some( newest ) = drop.there.and_then( |there| there.newest )
+			{
+				let id = Uuid::from_slice( &place ).context( "the place of a box" )?;
+				boxes.push( ( id , drop.doc , newest ) );
+			}
+		}
+		Ok( Self { boxes } )
+	}
 }
 
 /// What came into the boxes of a collection after a moment, in the order of the times: when, the
-/// box and the entry. It is only of docs that the account can read.
+/// box and the entry. It is only of docs that the account can read, and nothing that came after
+/// somebody looked at the boxes: another box can have got something then too, and it is next.
 pub( crate ) fn entries_since(
 	tx: &Tx ,
 	instance: &Instance ,
 	( collection , account ): ( Uuid , Uuid ) ,
+	looked: &Looked ,
 	since: Timestamp ,
 ) -> Result<Vec<( Timestamp , Uuid , Uuid )>> {
 	let mut found = Vec::new();
-	for ( place , drop ) in tx.all::<Drop>( BOXES )? {
-		if drop.collection != collection
-			|| !docs::is_read_by( tx , instance , ( collection , drop.doc ) , account )?
-		{
+	let last = looked.boxes.iter().map( |one| one.2 ).max().unwrap_or( since );
+	for ( id , doc , newest ) in &looked.boxes {
+		if *newest <= since || !docs::is_read_by( tx , instance , ( collection , *doc ) , account )? {
 			continue;
 		}
-		let id = Uuid::from_slice( &place ).context( "the place of a box" )?;
-		for ( place , entry ) in tx.list::<Entry>( BOX_ENTRIES , &place , None , usize::MAX )? {
-			if entry.at > since {
-				found.push( ( entry.at , id , Uuid::from_slice( &place[ 16.. ] )? ) );
+		// Many triggers can look, and the box can be full of what is older.
+		let place = id.as_bytes();
+		let after = [ place , &nanos( since ).to_be_bytes() , &[ u8::MAX; 16 ] ].concat();
+		for own in tx.places( BOX_TIMES , place , Some( &after ) , usize::MAX )? {
+			let ( at , entry ) = own[ 16.. ].split_first_chunk().context( "the time of an entry" )?;
+			let at = Timestamp::from_nanosecond( u64::from_be_bytes( *at ).into() )?;
+			if at > last {
+				break;
 			}
+			found.push( ( at , *id , Uuid::from_slice( entry )? ) );
 		}
 	}
 	found.sort_unstable();
@@ -325,11 +541,12 @@ pub( crate ) fn entries_since(
 }
 
 fn copy_one( from: &Tx , out: &WriteTx , place: &[ u8 ] , drop: &Drop ) -> Result<()> {
-	out.put( BOXES , place , drop )?;
-	for ( place , entry ) in from.list::<Entry>( BOX_ENTRIES , place , None , usize::MAX )? {
-		out.put( BOX_ENTRIES , &place , &entry )?;
-	}
-	Ok( () )
+	each_entry( from , place , |place , entry| out.put( BOX_ENTRIES , &place , &entry ) )?;
+	// There can have been something in it already where it goes.
+	out.delete_all( BOX_TIMES , place )?;
+	let mut own = Drop { there: None , ..drop.clone() };
+	own.learn( out , place )?;
+	out.put( BOXES , place , &own )
 }
 
 /// Takes away every link to some boxes.
@@ -340,4 +557,28 @@ pub( super ) fn remove_links_to( tx: &WriteTx , boxes: &[ Uuid ] ) -> Result<()>
 		}
 	}
 	Ok( () )
+}
+
+/// The boxes that something can still come into, for what a restore has to know.
+pub( crate ) fn standing( tx: &Tx ) -> Result<Marks> {
+	let mut found = Marks::new();
+	for ( place , drop ) in tx.all::<Drop>( BOXES )? {
+		if drop.closed.is_none() {
+			found.insert( Uuid::from_slice( &place )?.to_string() , String::new() );
+		}
+	}
+	Ok( found )
+}
+
+/// Closes the boxes that are not among these. What is in them stays.
+pub( crate ) fn end_others( tx: &WriteTx , standing: &Marks , now: Timestamp ) -> Result<usize> {
+	let mut ended = 0;
+	for ( place , drop ) in tx.all::<Drop>( BOXES )? {
+		if drop.closed.is_none() && !standing.contains_key( &Uuid::from_slice( &place )?.to_string() )
+		{
+			tx.put( BOXES , &place , &Drop { closed: Some( now ) , ..drop } )?;
+			ended += 1;
+		}
+	}
+	Ok( ended )
 }

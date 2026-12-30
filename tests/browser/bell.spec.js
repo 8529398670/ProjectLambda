@@ -145,7 +145,11 @@ test( "an app tells somebody something, on the device and in the list" , async (
 
 	// Whoever allows it hears what is in the doc.
 	await choices( owner , host );
-	await body( owner ).getByLabel( "Apps may name what is in my docs" ).click();
+	await Promise.all( [
+		owner.waitForResponse( ( answer ) => answer.url().includes( "/_host/sealed" ) ),
+		body( owner ).getByLabel( "Apps may name what is in my docs" ).click(),
+	]);
+	await expect.poll( () => owner.evaluate( () => Firsts.of( "tells_names" , "here" ) ) ).toBe( true );
 	frame = await openApp( owner , host );
 	await expect.poll( () => owner.evaluate( () => Bell.tellsNames ) ).toBe( true );
 	await notify( frame , card );

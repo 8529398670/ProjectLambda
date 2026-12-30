@@ -7,11 +7,13 @@
 //! once no backup lists it.
 
 pub mod early;
+mod held;
 mod keep;
 pub mod keys;
 pub( crate ) mod moment;
 pub( crate ) mod outgoing;
 pub mod report;
+pub( crate ) mod standing;
 #[ cfg( test ) ]
 mod tests;
 
@@ -31,10 +33,12 @@ use serde::{ Deserialize , Serialize };
 use serde_json::Value;
 
 use self::early::Early;
+pub( crate ) use self::held::{ Held , delete };
 use self::keys::{ Known , Public };
 use self::moment::Moment;
 use self::outgoing::{ Outgoing , Read };
 use self::report::Report;
+use self::standing::Standing;
 use crate::activity::{ self , By };
 use crate::attached;
 use crate::config::{ Backups as Settings , RestoreTest };
@@ -43,7 +47,7 @@ use crate::encryption::{ FileSealer , SealedKind , Sum , Uuid , sealed_size , sh
 use crate::json::Json;
 use crate::lists;
 use crate::log;
-use crate::people::{ Instance , People };
+use crate::people::{ self , Instance , People };
 use crate::sites;
 use crate::store::{
 	ACCOUNT_KEYS , ACCOUNT_PUBLIC , ACCOUNTS , API_KEYS , APP_RIGHTS , BACKUP_FILES , BACKUPS , Bucket ,
@@ -59,6 +63,13 @@ const LOOK_AGAIN: Duration = Duration::from_secs( if cfg!( test ) { 0 } else { 5
 /// How long one moment may stay open. As long as it is, its database cannot use the room again of
 /// what was deleted since.
 const LONGEST_MOMENT: Duration = Duration::from_secs( 6 * 60 * 60 );
+/// How often it takes another moment if something was deleted while it held what that needs.
+const TRIES: usize = 10;
+/// How many files about access are made within a time, as each has everything about it. Somebody who
+/// gets a new key and removes the old one needs a few at once.
+const LISTS_AT_ONCE: usize = 5;
+const LISTS_APART: jiff::SignedDuration =
+	jiff::SignedDuration::from_secs( if cfg!( test ) { 0 } else { 5 * 60 } );
 /// How many letters of a problem are kept.
 const LONGEST_PROBLEM: usize = 500;
 /// What is read of a file at once.
@@ -331,6 +342,10 @@ impl Content {
 	}
 }
 
+/// What a file about access says of `GONE_EARLY`, as the instance, the ID and the time of each, and the
+/// hash of the records in it.
+type Said = ( Vec<( Uuid , Uuid , Timestamp )> , String );
+
 /// What was handed out and is not done yet.
 #[ derive( Clone ) ]
 #[ expect( clippy::large_enum_variant , reason = "there is only one" ) ]
@@ -343,7 +358,7 @@ enum Offer {
 		/// What went out the last time that all of it was read.
 		read: Option<Read> ,
 		/// What is in it of `GONE_EARLY`, and the hash of the records about access.
-		access: Option<( Vec<( Uuid , Uuid )> , String )> ,
+		access: Option<Said> ,
 	} ,
 	Delete( String ) ,
 }
@@ -360,7 +375,14 @@ struct State {
 	queue: VecDeque<What> ,
 	looked: Option<Instant> ,
 	moment: Option<( Instant , Arc<Moment> )> ,
+	/// The files of that moment.
+	held: Option<Held> ,
+	/// How much of the queue may still go before a backup that is due. Files that come all the time
+	/// would keep it away.
+	before: Option<usize> ,
 	offer: Option<Offer> ,
+	/// Whether the last thing that arrived was a file about access.
+	had_access: bool ,
 	/// When somebody said what is there.
 	checked: Option<Timestamp> ,
 	/// Whether the owner wants one now.
@@ -435,8 +457,9 @@ fn read_listed( tx: &Tx ) -> Result<HashSet<String>> {
 	Ok( all.into_iter().flat_map( |( _ , names )| names ).collect() )
 }
 
+/// What is in memory of a file is the newest, because only one thing about backups goes on at a time.
 fn put_file( tx: &WriteTx , name: &str , sent: &Sent ) -> Result<()> {
-	tx.put( BACKUP_FILES , name.as_bytes() , sent )
+	tx.replace( BACKUP_FILES , name.as_bytes() , sent )
 }
 
 impl Backups {
@@ -475,6 +498,7 @@ impl Backups {
 		if made.folder().exists() {
 			fs::remove_dir_all( made.folder() )?;
 		}
+		held::forget( &made.data_dir )?;
 		Ok( Arc::new( made ) )
 	}
 
@@ -535,31 +559,72 @@ impl Backups {
 	}
 
 	fn choose( &self , keys: &Known , now: Timestamp ) -> Result<Next> {
-		// It is short, and matters more than anything else.
+		// It is short, and matters more than anything else. But somebody who deletes all the time would
+		// have one after the other, so what else there is has every other turn.
+		let had_access = std::mem::take( &mut lock( &self.state ).had_access );
+		if had_access {
+			// The next run looks for another one.
+			return self.choose_rest( keys , now );
+		}
 		if let Some( offer ) = self.access( keys , now )? {
 			return self.offer( offer );
 		}
+		self.choose_rest( keys , now )
+	}
+
+	fn choose_rest( &self , keys: &Known , now: Timestamp ) -> Result<Next> {
 		self.look()?;
 		// Before anything large is sent, so that a full place gets room again.
 		if let Some( name ) = self.unneeded() {
 			lock( &self.state ).offer = Some( Offer::Delete( name.clone() ) );
 			return Ok( Next::Delete( name ) );
 		}
+		let is_due = self.is_due( now );
+		let is_first = {
+			let mut state = lock( &self.state );
+			let all = state.queue.len();
+			state.before = is_due.then( || state.before.unwrap_or( all ) );
+			state.before == Some( 0 )
+		};
+		if is_first {
+			let next = self.nightly( keys , now )?;
+			if next != Next::Nothing {
+				return Ok( next );
+			}
+		}
 		loop {
 			let Some( what ) = lock( &self.state ).queue.front().cloned() else { break };
 			if let Some( offer ) = self.offer_of( &what , keys , now )? {
+				let mut state = lock( &self.state );
+				state.before = state.before.map( |left| left.saturating_sub( 1 ) );
+				drop( state );
 				return self.offer( offer );
 			}
 			lock( &self.state ).queue.pop_front();
 		}
-		self.nightly( keys , now )
+		if is_first { Ok( Next::Nothing ) } else { self.nightly( keys , now ) }
+	}
+
+	/// Whether it is time for the one of the night.
+	fn is_due( &self , now: Timestamp ) -> bool {
+		let due = keep::last_due( now , self.settings.at , &self.zone );
+		let state = lock( &self.state );
+		state.is_wanted || state.newest().is_none_or( |newest| newest.at < due )
 	}
 
 	fn offer( &self , offer: Offer ) -> Result<Next> {
 		let Offer::Send { name , sent , size , .. } = &offer else { bail!( "nothing is sent" ) };
 		// A break can leave a part of it there, which must not be forgotten.
 		let ( next , sent ) = ( Next::Send( name.clone() , *size ) , sent.clone() );
-		self.database().update( |tx| put_file( tx , name , &sent ) )?;
+		self.database().update( |tx| {
+			// It can arrive without the host ever hearing of that, and then it is the last word until
+			// there is another one. So one has to come after it, also if all is as it was before.
+			if let What::Access( _ ) = sent.what {
+				let rest = tx.get::<Rest>( BACKUPS , REST )?.unwrap_or_default();
+				tx.put( BACKUPS , REST , &Rest { owner: String::new() , ..rest } )?;
+			}
+			put_file( tx , name , &sent )
+		})?;
 		let mut state = lock( &self.state );
 		state.files.insert( name.clone() , sent );
 		state.offer = Some( offer );
@@ -599,7 +664,7 @@ impl Backups {
 			state.sent( what , keys.id ).map( |( name , _ )| name.clone() )
 		};
 		let name = name.unwrap_or_else( || match what {
-			What::File { id , .. } => format!( "files/{id}" ) ,
+			What::File { instance , id } => file_name( *instance , *id ) ,
 			What::Site( id ) => format!( "sites/{id}" ) ,
 			// Another key makes another file of it.
 			What::Version( id ) => {
@@ -620,7 +685,10 @@ impl Backups {
 				}
 				Some( path )
 			}
-			_ => what.path( &self.data_dir ) ,
+			_ => {
+				let held = lock( &self.state ).held.as_ref().and_then( |held| held.path( what ) );
+				held.or_else( || what.path( &self.data_dir ) )
+			}
 		};
 		let path = path.context( "it is not on the disk" )?;
 		if !path.exists() {
@@ -636,7 +704,7 @@ impl Backups {
 		content: Content ,
 		keys: &Known ,
 		at: Timestamp ,
-		access: Option<( Vec<( Uuid , Uuid )> , String )> ,
+		access: Option<Said> ,
 	) -> Result<Offer> {
 		let own = content.size()?;
 		let kind = what.kind();
@@ -649,34 +717,25 @@ impl Backups {
 
 	/// The one of the night, if it is time for that.
 	fn nightly( &self , keys: &Known , now: Timestamp ) -> Result<Next> {
-		let due = keep::last_due( now , self.settings.at , &self.zone );
-		let ( is_due , is_checked , moment ) = {
-			let mut state = lock( &self.state );
-			if state.moment.as_ref().is_some_and( |( taken , _ )| taken.elapsed() > LONGEST_MOMENT ) {
-				state.moment = None;
-			}
-			let is_due = state.is_wanted || state.newest().is_none_or( |newest| newest.at < due );
-			let is_checked = state.checked.is_some_and( |checked| checked >= due );
-			( is_due , is_checked , state.moment.as_ref().map( |( _ , moment )| Arc::clone( moment ) ) )
-		};
-		if !is_due {
+		if !self.is_due( now ) {
 			return Ok( Next::Nothing );
 		}
+		let due = keep::last_due( now , self.settings.at , &self.zone );
+		let ( is_checked , moment ) = {
+			let mut state = lock( &self.state );
+			if state.moment.as_ref().is_some_and( |( taken , _ )| taken.elapsed() > LONGEST_MOMENT ) {
+				( state.moment , state.held ) = ( None , None );
+			}
+			let is_checked = state.checked.is_some_and( |checked| checked >= due );
+			( is_checked , state.moment.as_ref().map( |( _ , moment )| Arc::clone( moment ) ) )
+		};
 		if !is_checked {
 			return Ok( Next::List );
 		}
 		let moment = if let Some( moment ) = moment {
 			moment
 		} else {
-			let taken = Moment::take(
-				&self.data_dir ,
-				&self.config_file ,
-				self.database() ,
-				&self.instances() ,
-				|| self.now() ,
-			)?;
-			let Some( taken ) = taken.map( Arc::new ) else { return Ok( Next::Nothing ) };
-			lock( &self.state ).moment = Some( ( Instant::now() , Arc::clone( &taken ) ) );
+			let Some( taken ) = self.take_moment( keys )? else { return Ok( Next::Nothing ) };
 			taken
 		};
 		// Something can have come since the last look.
@@ -692,7 +751,7 @@ impl Backups {
 			}
 			if !lock( &self.state ).sent( &what , keys.id ).is_some_and( |( _ , sent )| sent.is_there ) {
 				let mut state = lock( &self.state );
-				( state.moment , state.looked ) = ( None , None );
+				( state.moment , state.held , state.looked ) = ( None , None , None );
 				return Ok( Next::Nothing );
 			}
 		}
@@ -702,6 +761,29 @@ impl Backups {
 		let ( what , at ) = ( What::Nightly( moment.backup ) , moment.at );
 		let content = Content::Moment( moment , list );
 		self.offer( self.send( name , what , content , keys , at , None )? )
+	}
+
+	/// Takes a moment, and holds what is not sent of it yet.
+	fn take_moment( &self , keys: &Known ) -> Result<Option<Arc<Moment>>> {
+		for _ in 0..TRIES {
+			let held = Held::begin( &self.data_dir )?;
+			let taken = Moment::take(
+				&self.data_dir ,
+				&self.config_file ,
+				self.database() ,
+				&self.instances() ,
+				|| self.now() ,
+			)?;
+			let Some( taken ) = taken.map( Arc::new ) else { return Ok( None ) };
+			let missing = lock( &self.state ).missing( &taken.needs , keys.id );
+			if held.only( &self.data_dir , &missing )? {
+				let mut state = lock( &self.state );
+				state.moment = Some( ( Instant::now() , Arc::clone( &taken ) ) );
+				state.held = Some( held );
+				return Ok( Some( taken ) );
+			}
+		}
+		Ok( None )
 	}
 
 	/// Writes a file as for the night to this disk, for the moment before an update. It is sealed
@@ -795,7 +877,12 @@ impl Backups {
 	fn access( &self , keys: &Known , now: Timestamp ) -> Result<Option<Offer>> {
 		let is_needed = {
 			let state = lock( &self.state );
-			!state.backups.is_empty() || state.moment.is_some()
+			let is_new = |( _ , sent ): &( &String , &Sent )| {
+				let is_one = sent.is_there && matches!( sent.what , What::Access( _ ) );
+				is_one && sent.at <= now && now.duration_since( sent.at ) < LISTS_APART
+			};
+			( !state.backups.is_empty() || state.moment.is_some() )
+				&& state.files.iter().filter( is_new ).count() < LISTS_AT_ONCE
 		};
 		if !is_needed {
 			return Ok( None );
@@ -807,12 +894,15 @@ impl Backups {
 					moment::write_record( &mut records , bucket , &place , &value );
 				}
 			}
-			tx.get::<Rest>( BACKUPS , REST )
+			let there = people::instances_there( tx )?;
+			Ok( ( tx.get::<Rest>( BACKUPS , REST )? , Standing::of_host( tx )? , there ) )
 		})?;
-		let rest = rest.unwrap_or_default();
+		let ( rest , mut standing , there ) = ( rest.0.unwrap_or_default() , rest.1 , rest.2 );
 		let mut sum = Sum::default();
 		sum.add( &records );
-		let ( mut gone , mut ids , mut lists ) = ( Vec::new() , Vec::new() , Vec::new() );
+		sum.add( serde_json::to_string( &there )?.as_bytes() );
+		let ( mut gone , mut back ) = ( Vec::new() , Vec::new() );
+		let ( mut ids , mut lists ) = ( Vec::new() , Vec::new() );
 		for instance in self.instances() {
 			let mut own = Vec::new();
 			instance.database.view( |tx| {
@@ -821,28 +911,43 @@ impl Backups {
 						moment::write_record( &mut own , bucket , &place , &value );
 					}
 				}
-				Ok( () )
+				let webhooks = (
+					BTreeMap::clone( &instance.webhooks() ) ,
+					BTreeMap::clone( &instance.hooks() ) ,
+				);
+				standing.add( instance.id , tx , &webhooks )
 			})?;
 			if !own.is_empty() {
 				sum.add( &own );
 				lists.push( ( format!( "{LISTS_IN}{}" , instance.id ) , own ) );
 			}
 			for ( id , early ) in instance.database.view( early::all )? {
-				if early.sent.is_none() {
-					gone.push( serde_json::json!( {
+				// The host can have stopped after it noted that here, and before it noted the file. The
+				// next one then takes the place of that.
+				if early.sent.is_none_or( |sent| sent > rest.access ) {
+					let said = serde_json::json!( {
 						"instance": instance.id , "collection": early.collection , "kind": early.kind , "id": id ,
-					}));
-					ids.push( ( instance.id , id ) );
+					});
+					if early.is_back {
+						back.push( said )
+					} else {
+						gone.push( said )
+					}
+					ids.push( ( instance.id , id , early.at ) );
 				}
 			}
 		}
+		sum.add( serde_json::to_string( &standing )?.as_bytes() );
 		let owner = sum.end().1;
-		if owner == rest.owner && gone.is_empty() {
+		if owner == rest.owner && ids.is_empty() {
 			return Ok( None );
 		}
 		let number = rest.access + 1;
-		let about =
-			serde_json::json!( { "number": number , "at": now , "gone": gone } ).to_string();
+		let about = serde_json::json!( {
+			"number": number , "at": now , "gone": gone , "back": back , "standing": standing ,
+			"instances": there ,
+		})
+		.to_string();
 		let mut file = Vec::new();
 		let lists = lists.iter().map( |( name , content )| ( name.as_str() , &content[ .. ] ) );
 		let first = [ ( "access.json" , about.as_bytes() ) , ( HOST_FILE , &records[ .. ] ) ];
@@ -960,6 +1065,7 @@ impl Backups {
 				if state.queue.front().is_some_and( |first| state.files[ name ].what == *first ) {
 					state.queue.pop_front();
 				}
+				state.had_access = matches!( state.files[ name ].what , What::Access( _ ) );
 				( state.offer , state.problem ) = ( None , None );
 				Ok( Ok( () ) )
 			}
@@ -973,19 +1079,20 @@ impl Backups {
 		name: &str ,
 		sent: Sent ,
 		content: &Content ,
-		access: Option<( Vec<( Uuid , Uuid )> , String )> ,
+		access: Option<Said> ,
 	) -> Result<()> {
 		if let ( What::Nightly( id ) , Content::Moment( moment , _ ) ) = ( &sent.what , content ) {
 			return self.finish( *id , name , &sent , moment );
 		}
 		if let ( What::Access( number ) , Some( ( ids , owner ) ) ) = ( &sent.what , access ) {
 			for instance in self.instances() {
-				let own = ids.iter().filter( |( of , _ )| *of == instance.id );
-				let own: HashSet<_> = own.map( |( _ , id )| *id ).collect();
+				let own = ids.iter().filter( |( of , .. )| *of == instance.id );
+				let own: HashSet<_> = own.map( |( _ , id , at )| ( *id , *at ) ).collect();
 				if !own.is_empty() {
 					instance.database.update( |tx| {
 						for ( id , mut early ) in early::all( tx )? {
-							if own.contains( &id ) {
+							// It can have come back, or gone again, while the file was on its way.
+							if own.contains( &( id , early.at ) ) {
 								early.sent = Some( *number );
 								tx.put( GONE_EARLY , id.as_bytes() , &early )?;
 							}
@@ -996,7 +1103,7 @@ impl Backups {
 			}
 			let rest = Rest { access: *number , owner };
 			self.database().update( |tx| {
-				tx.put( BACKUPS , REST , &rest )?;
+				tx.replace( BACKUPS , REST , &rest )?;
 				put_file( tx , name , &sent )
 			})?;
 		} else {
@@ -1064,7 +1171,7 @@ impl Backups {
 		})?;
 		state.files.insert( name.to_owned() , sent.clone() );
 		( state.backups , state.listed ) = ( backups , listed );
-		( state.moment , state.is_wanted ) = ( None , false );
+		( state.moment , state.held , state.before , state.is_wanted ) = ( None , None , None , false );
 		log!( "[backup] made {name}, with {} files" , files.len() );
 		Ok( () )
 	}
@@ -1184,7 +1291,7 @@ impl Backups {
 		if is_right {
 			let mut state = lock( &self.state );
 			// All that is sealed is sent again for the new key.
-			( state.moment , state.offer , state.looked ) = ( None , None , None );
+			( state.moment , state.held , state.offer , state.looked ) = ( None , None , None , None );
 			state.queue.clear();
 		}
 		Ok( is_right )
@@ -1310,8 +1417,12 @@ impl State {
 	/// What there is, or was meant to be, of something.
 	fn sent( &self , what: &What , key: Uuid ) -> Option<( &String , &Sent )> {
 		let is_it = |sent: &Sent| sent.what == *what && sent.key.is_none_or( |own| own == key );
-		if let What::File { id , .. } = what {
-			return self.files.get_key_value( &format!( "files/{id}" ) );
+		if let What::File { instance , id } = what {
+			// Only the ID was in the names of the first ones, and somebody can choose the same ID in
+			// another instance.
+			let names = [ file_name( *instance , *id ) , format!( "files/{id}" ) ];
+			let mut found = names.iter().filter_map( |name| self.files.get_key_value( name ) );
+			return found.find( |( _ , sent )| sent.what == *what );
 		}
 		if let What::Site( id ) = what {
 			return self.files.get_key_value( &format!( "sites/{id}" ) );
@@ -1357,6 +1468,11 @@ impl State {
 		let moment = self.moment.as_ref().map( |( _ , moment )| moment.at );
 		self.backups.iter().map( |( _ , backup )| backup.at ).chain( moment ).min()
 	}
+}
+
+/// The name of an attached file at the place of the backups. It does not say in which instance it is.
+pub( crate ) fn file_name( instance: Uuid , id: Uuid ) -> String {
+	format!( "files/{}" , short_hash( &format!( "{instance} {id}" ) ) )
 }
 
 /// Compares what rclone says of a file with how it should be. Not every place knows the MD5 of
