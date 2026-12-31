@@ -70,7 +70,7 @@ These parts are built on high, because a mistake there is hard to see and expens
 | 4 | Backup and restore, updates of the host, actions and undo, how a packed app runs its lambdas | Themes, ready-made pieces, history, trash, alerts, exports, ProjectPortal, both apps |
 | 5 | Access rights, group keys, recovery and escrow, offline clashes | Screens, invites, live updates, both apps |
 | 6 | What a key or connector may open, webhooks that add to end-to-end collections, client keys, lambdas that reach any site, what can be published and the site server’s walls | Schedules, notifications, connected accounts, both apps |
-| 7 | The helper and its encrypted packages, moving, merging and linking instances, mirrors, public endpoints, private datasets | Everything else |
+| 7 | Changing many people at once, moving, merging and linking instances, mirrors, the WebAssembly runner, collections that only lambdas write, private datasets, public endpoints, the helper and its encrypted packages | Everything else |
 | 8 | Checking that all of an app’s data arrived, and deleting the old copy | The moves themselves |
 
 - **One step at a time.** The detailed plan of a step is written only when the one before it is done, because its findings change what comes next.
@@ -134,6 +134,8 @@ The detailed plan is in [steps/6.md](steps/6.md).
 - **Done when**: all of that works with every page closed, a collection that was not ticked stays shut to Claude, the extension reaches nothing but its one app, the lambda that fetches reaches no doc, no secret and nothing on the home network, and someone with no account can open the published slides while the host itself is stopped.
 
 ### 7. Everything else
+
+The detailed plan is in [steps/7.md](steps/7.md).
 
 - **Host**: [always-on lambdas](17-calls-and-jobs.md#always-on-lambdas), [collections that only lambdas write](09-data.md#collections-that-only-lambdas-write), [public endpoints](21-outside-services.md#public-endpoints), which need those, live messages on their docs, [datasets](09-data.md#datasets), the [helper](20-on-your-computer.md#the-helper) for a person’s own computer with the [WebAssembly runner](18-sandbox.md#the-webassembly-runner) it needs, [copies, moves and mirrors](14-copies-and-mirrors.md), managing people with [the owner’s view of everyone](08-everyday-management.md#the-owners-view-of-everyone), [merging](14-copies-and-mirrors.md#merging) and [linked instances](07-people-and-permissions.md#linked-instances), the rest of [what the shell does for a page](04-ui-pages.md#what-the-shell-does-for-a-page), and the rest of [everyday management](08-everyday-management.md).
 - **Three more small apps**, because the first two need none of the first three parts: one that watches for something all the time, like FlyoverNotifier, and follows the person on a map, a card game with hidden hands, like Rook, where players see each other’s cards move, and a blog with comments and a search over all its posts from a dataset.
@@ -580,3 +582,9 @@ Measured on the first machine on Dec 24, 2026:
 | Reviewing step 6 | A second group with the name of an earlier one was asked about at once, although only its maker was in it, so a second board called “Trip” could not be shared until somebody answered | Nothing is asked while nobody else is in the group. The question comes once, when somebody gets into it |
 | Reviewing step 6 | In Safari the first press on a button of the shell did nothing if a page of an app had been open before it | The shell takes the focus as it opens. A window that was behind another one still rests first |
 | Reviewing step 6 | The buttons on the home screen that open an app with one of several accounts did nothing in the first 0.7 seconds | They never rest, as the links beside them |
+| Planning step 7 | A doc’s signature names its instance, collection and account, so a move needs more than a new wrap of its key | The browser that carries a doc also signs its newest state again, with the new IDs. No format changes ([What a doc is tied to](steps/7.md#what-a-doc-is-tied-to)) |
+| Planning step 7 | Two instances are two databases, so no single write can move something from one to the other | A move has a journal, writes the docs marked in the new place, and one write in the host’s own database makes them count ([The journal](steps/7.md#the-journal)) |
+| Planning step 7 | The text about where something went was only for merges, but an old copy that moved has signatures from its old place too | `merged.into` is for moves as well, and also names collections and instances ([Where something went](steps/7.md#where-something-went)) |
+| Planning step 7 | Nothing said who builds a `main.wasm`. A build on the host would be work for the machine that runs it | The built file is committed beside its source, and the check warns if it is older ([How a lambda becomes one](steps/7.md#how-a-lambda-becomes-one)) |
+| Planning step 7 | Two linked instances can have docs with the same chosen ID, such as `settings` | A page gets the one of its own side, and the other only if it names the instance ([One view of both](steps/7.md#one-view-of-both)) |
+| Planning step 7 | A running VM cannot get another disk, so a build of a dataset cannot begin in the middle of a job | The disk is there from the start of the job ([A build](steps/7.md#a-build)) |

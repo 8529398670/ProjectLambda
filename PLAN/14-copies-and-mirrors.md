@@ -106,11 +106,11 @@ A merge moves everything from one thing into another of the same kind. The one t
 
 ### End-to-end docs in a move or a merge
 
-A doc’s contents stay as they are. Its key is wrapped for one account or list and one collection, so a browser that can open both sides wraps it again. It does so in batches, and goes on where it was after a break.
+A doc’s contents stay as they are. Its key is wrapped for one account or list and one collection, and its signature names both and the instance. So a browser that can open both sides wraps the key again and signs the newest state again, as itself. The history still says who made each change. The browser does so in batches, and goes on where it was after a break.
 
 - **Which browser**: that of the owner for the owner’s own accounts, and for everyone with [owner recovery](10-encryption.md#owner-recovery). For someone without it, that person says yes in a browser of theirs, and for two sign-ins in a browser of each.
 - **For the docs of a group**, that of someone who manages it, or the owner’s as above.
-- **Where one thing went** is a signed text, `merged.into`, with the kind, the old UUID, the new one and the number of the text before. The owner key signs it. For two accounts whose person has no owner recovery, both of them sign it too, and for two groups someone who manages both. Devices follow only such a text, so the host cannot make up a merge to give someone more rights.
+- **Where one thing went** is a signed text, `merged.into`, with the kind, the old UUID, the new one and the number of the text before. The owner key signs it. For two accounts whose person has no owner recovery, both of them sign it too, and for two groups someone who manages both. Devices follow only such a text, so the host cannot make up a merge to give someone more rights. A move has one too, because a device needs it to check the old copies that came along.
 - **Old public keys stay**, so every device can still check who made an old change.
 
 ### Taking a merge apart

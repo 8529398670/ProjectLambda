@@ -104,7 +104,7 @@ It is in use by its owner, and still being built.
 - **Works too**: other people, with sharing, groups and links, live updates between devices, working offline, API keys for scripts, connectors for Claude, notifications on a phone or computer, schedules, webhooks in both directions, apps that run elsewhere such as a browser extension, and accounts at outside services such as Google.
 - **Being built now**: programs outside the host, connected accounts and public sites.
 
-[The plan](PLAN/README.md) describes the whole design, including what is not built yet. [Step 6](PLAN/steps/6.md#progress) shows how far the current work is.
+[The plan](PLAN/README.md) describes the whole design, including what is not built yet. [Step 7](PLAN/steps/7.md#progress) shows how far the current work is.
 
 ## Trying it on your computer
 
