@@ -215,6 +215,12 @@ impl Statement {
 		Self::of( "account.rights" , &[ text.as_bytes() ] )
 	}
 
+	/// Where an account, a person, a list, a collection or an instance went, as the exact text.
+	#[ must_use ]
+	pub fn merged_into( text: &str ) -> Self {
+		Self::of( "merged.into" , &[ text.as_bytes() ] )
+	}
+
 	/// What the restore test says about a backup, as the exact text.
 	#[ must_use ]
 	pub fn backup_tested( text: &str ) -> Self {

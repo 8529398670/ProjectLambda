@@ -9,6 +9,7 @@ use super::lists::Crew;
 use super::sealed::A;
 use super::*;
 use crate::actions::{ self , BUCKETS , LARGEST };
+use crate::carry::went::Ways;
 use crate::docs::check::{ Found , check_all };
 use crate::docs::{ Taking , doc_place , take_actions };
 use crate::people::Instance;
@@ -36,7 +37,10 @@ fn export( crew: &Crew ) -> ( TempDir , Instance ) {
 
 fn check( crew: &Crew , instance: &Instance ) -> Found {
 	let signers = [ ONE , OTHER ].map( |one| ( ( one , 2 ) , crew.keys[ &one ].public() ) );
-	instance.database.view( |tx| check_all( tx , instance , &HashMap::from( signers ) ) ).unwrap()
+	instance
+		.database
+		.view( |tx| check_all( tx , instance , &HashMap::from( signers ) , &Ways::default() ) )
+		.unwrap()
 }
 
 fn known() -> BTreeSet<( Uuid , u64 )> {

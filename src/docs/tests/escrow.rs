@@ -8,6 +8,7 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use super::lists::{ Crew , Draft , L , manager , member , text_of };
 use super::sealed::{ A , B };
 use super::*;
+use crate::carry::went::Ways;
 use crate::docs::check::{ Signers , check_all };
 use crate::encryption::{
 	BoxPublicKey , CollectionKey , DocKey , WrappedFor , open_body , seal_body , seal_escrow ,
@@ -157,8 +158,8 @@ fn a_lambda_opens_what_the_owner_picked() {
 	// The test of a backup finds every signature right.
 	let keys: AccountKeys = crew.host().people.account_keys( ONE ).unwrap().unwrap();
 	let signers = Signers::from( [ ( ( ONE , 2 ) , keys.sign ) ] );
-	let found =
-		crew.host().instance.database.view( |tx| check_all( tx , &crew.host().instance , &signers ) );
+	let instance = &crew.host().instance;
+	let found = instance.database.view( |tx| check_all( tx , instance , &signers , &Ways::default() ) );
 	let found = found.unwrap();
 	assert_eq!( ( found.docs , found.unknown , found.wrong.len() ) , ( 2 , 0 , 0 ) , "{found:?}" );
 

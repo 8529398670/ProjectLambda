@@ -31,6 +31,14 @@ const Trust = {
 		return done;
 	},
 
+	// unfollowed is for an account of which the host does not show rightly where it went. Then nothing
+	// that was signed there counts here.
+	unfollowed( error ) {
+		if ( error instanceof HostError ) throw error;
+		console.error( error );
+		return new Set();
+	},
+
 	nobody() {
 		return { person: null , keys: new Map() , newest: 0 , state: "none" , first: null };
 	},
@@ -53,6 +61,8 @@ const Trust = {
 				for ( const item of items ) said.set( item.account , item );
 			}
 			const by = next.flatMap( ( id ) => said.get( id )?.known ?? [] ).map( ( { account } ) => account );
+			// An account that went somewhere signed that itself.
+			for ( const { text } of next.flatMap( ( id ) => said.get( id )?.went?.texts ?? [] ) ) by.push( JSON.parse( text ).from );
 			next = [ ...new Set( by ) ].filter( ( id ) => !said.has( id ) );
 		}
 		// All that hangs together first, and then who of them is trusted.
@@ -72,6 +82,8 @@ const Trust = {
 			if ( one.state === "changed" ) continue;
 			if ( one.first && id !== me ) await this.keepWhose( one );
 			await this.note( id , one.newest );
+			const { went } = said.get( id ) ?? {};
+			if ( went && ids.includes( id ) ) one.same = await Went.same( me , id , went , found ).catch( ( error ) => this.unfollowed( error ) );
 		}
 		for ( const id of ids ) if ( !found.has( id ) ) this.accounts.delete( `${me} ${id}` );
 	},

@@ -68,6 +68,7 @@ use self::trash::Gone;
 use crate::actions;
 use crate::attached;
 use crate::backup::early;
+use crate::carry::SignedIn;
 use crate::collections::{ Collection , Encryption };
 use crate::disk::Space;
 use crate::encryption::{ DocKey , Uuid , hash_doc_id , open_body , unwrap_doc_key };
@@ -212,6 +213,10 @@ struct Meta {
 	/// Whether it has that number because of its files.
 	#[ serde( default , skip_serializing_if = "std::ops::Not::not" ) ]
 	is_of_files: bool ,
+	/// Where it was signed, if the doc was carried since. Only old copies have that, because a
+	/// browser signs the newest state again.
+	#[ serde( default , skip_serializing_if = "Option::is_none" ) ]
+	signed_in: Option<Box<SignedIn>> ,
 }
 
 impl Meta {

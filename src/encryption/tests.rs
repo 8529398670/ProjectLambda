@@ -532,6 +532,7 @@ fn known_signatures() {
 			) ,
 			"list.text" => Statement::list_text( fields[ 0 ].as_str().unwrap() ) ,
 			"encryption.pick" => Statement::pick( fields[ 0 ].as_str().unwrap() ) ,
+			"merged.into" => Statement::merged_into( fields[ 0 ].as_str().unwrap() ) ,
 			"link.text" => Statement::link_text( fields[ 0 ].as_str().unwrap() ) ,
 			"collection.mode" => {
 				let number = fields[ 2 ].as_u64().unwrap();
@@ -563,7 +564,7 @@ fn known_signatures() {
 		assert_eq!( signer.public().check( &statement , &signature ) , Ok( () ) );
 		labels.insert( label );
 	}
-	assert_eq!( labels.len() , 22 );
+	assert_eq!( labels.len() , 23 );
 }
 
 #[ test ]

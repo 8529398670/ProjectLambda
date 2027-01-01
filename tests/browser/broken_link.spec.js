@@ -78,6 +78,7 @@ for ( const kind of [ "a wrong key" , "the host gives others" , "the line breaks
 	await isKept( home , "/reports" ).catch( async () => {
 		await home.reload();
 		await isKept( home , "/reports" );
+		await home.waitForFunction( () => Page.current?.app );
 	});
 	const [ first , person ] = await home.evaluate( async () => [ Page.current.me.id , ( await Device.read() ).list.person ] );
 	let link = await appLink( other );

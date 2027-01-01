@@ -13,6 +13,7 @@ use tar::EntryType;
 
 use super::{ ABOUT , APP , About , HOST_RECORDS , INSTANCE , INSTANCE_RECORDS , Room };
 use crate::attached;
+use crate::carry::went::Ways;
 use crate::collections;
 use crate::docs::check::check_all;
 use crate::encryption::{ HostKeys , Key , SealedKind , Uuid };
@@ -81,7 +82,7 @@ impl Stage {
 			database.check_all( |bucket , _| wrong = Some( bucket ) )?;
 			ensure!( wrong.is_none() , "a record of {name} does not open" );
 		}
-		let signers = self.host.view( |tx| {
+		let ( signers , ways ) = self.host.view( |tx| {
 			let lists = owner::check_lists( tx )?;
 			let mut wrong = None;
 			let signers = people::signers(
@@ -91,7 +92,10 @@ impl Stage {
 				|problem| wrong = Some( problem ) ,
 			)?;
 			ensure!( wrong.is_none() , "{}" , wrong.unwrap_or_default() );
-			Ok( signers )
+			let ways = Ways::read( tx )?;
+			let of_owner = lists.get( &Whose::Owner ).map_or( &[] as &[ _ ] , Vec::as_slice );
+			ways.check( of_owner , &signers )?;
+			Ok( ( signers , ways ) )
 		})?;
 		let known: HashSet<_> =
 			self.about.collections.iter().filter( |one| one.has_docs ).map( |one| one.id ).collect();
@@ -101,7 +105,7 @@ impl Stage {
 			ensure!( fits , "the collection {} is not what it says" , one.name );
 		}
 		self.instance.database.view( |tx| {
-			let found = check_all( tx , &self.instance , &signers )?;
+			let found = check_all( tx , &self.instance , &signers , &ways )?;
 			if let Some( wrong ) = found.wrong.first() {
 				bail!( "{wrong}" );
 			}

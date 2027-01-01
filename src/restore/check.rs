@@ -10,6 +10,7 @@ use anyhow::{ Context as _ , Result };
 use super::has_instance;
 use crate::attached;
 use crate::backup::{ self , What };
+use crate::carry::went::Ways;
 use crate::docs::check::{ Signers , check_all };
 use crate::encryption::{ HostKeys , Key , Sum , Uuid };
 use crate::lists;
@@ -46,7 +47,7 @@ pub fn try_data( data_dir: &Path , secret: Key ) -> Result<Checked> {
 	let mut found = Checked::default();
 	let host = Database::open_host( data_dir , &keys )?;
 	found.count( "host.db" , &host )?;
-	let ( owners , signers , sums ) = host.view( |tx| {
+	let ( owners , signers , sums , ways ) = host.view( |tx| {
 		let ( lists , problem ) = match owner::check_lists( tx ) {
 			Ok( lists ) => ( lists , None ) ,
 			Err( error ) => ( ListKeys::new() , Some( error ) ) ,
@@ -57,7 +58,13 @@ pub fn try_data( data_dir: &Path , secret: Key ) -> Result<Checked> {
 			|account| people::person_of( tx , account ) ,
 			|problem| found.wrong.push( problem ) ,
 		)?;
-		Ok( ( problem , signers , backup::sums( tx )? ) )
+		let ways = Ways::read( tx )?;
+		let of_owner = lists.get( &owner::Whose::Owner ).map_or( &[] as &[ _ ] , Vec::as_slice );
+		match ways.check( of_owner , &signers ) {
+			Ok( unknown ) => found.unknown += unknown ,
+			Err( error ) => found.wrong.push( format!( "{error:#}" ) ) ,
+		}
+		Ok( ( problem , signers , backup::sums( tx )? , ways ) )
 	})?;
 	found.wrong.extend( owners.map( |error| format!( "{error:#}" ) ) );
 	for ( what , hash ) in sums.iter().filter( |( what , _ )| matches!( what , What::Version( _ ) ) ) {
@@ -93,7 +100,7 @@ pub fn try_data( data_dir: &Path , secret: Key ) -> Result<Checked> {
 		if !has_instance( data_dir , instance.id ) {
 			found.wrong.push( format!( "the instance {} has no database" , instance.id ) );
 		}
-		found.instance( data_dir , &instance , &signers , &sums )?;
+		found.instance( data_dir , &instance , ( &signers , &ways ) , &sums )?;
 		let lists = instance
 			.database
 			.view( |tx| lists::check_all( tx , instance.id , &signers , of_owner ) )?;
@@ -119,11 +126,11 @@ impl Checked {
 		&mut self ,
 		data_dir: &Path ,
 		instance: &crate::people::Instance ,
-		signers: &Signers ,
+		( signers , ways ): ( &Signers , &Ways ) ,
 		sums: &HashMap<What , String> ,
 	) -> Result<()> {
 		self.count( &format!( "instance {}" , instance.id ) , &instance.database )?;
-		let docs = instance.database.view( |tx| check_all( tx , instance , signers ) )?;
+		let docs = instance.database.view( |tx| check_all( tx , instance , signers , ways ) )?;
 		self.docs += docs.docs;
 		self.copies += docs.copies;
 		self.notes += docs.notes;

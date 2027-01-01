@@ -10,6 +10,7 @@ use jiff::Timestamp;
 use serde::{ Deserialize , Serialize };
 
 use super::Direction;
+use crate::carry::SignedIn;
 use crate::docs::release;
 use crate::encryption::Uuid;
 use crate::keeping;
@@ -315,6 +316,9 @@ pub struct SealedNote {
 	/// The list that the doc was under then, and the account that made the change.
 	#[ serde( default , skip_serializing_if = "Option::is_none" ) ]
 	pub list: Option<( Under , Uuid )> ,
+	/// Where it was signed, if the doc was carried since.
+	#[ serde( default , skip_serializing_if = "Option::is_none" ) ]
+	pub signed_in: Option<Box<SignedIn>> ,
 }
 
 #[ derive( Clone , Debug , PartialEq , Eq , Serialize , Deserialize ) ]

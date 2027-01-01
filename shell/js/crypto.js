@@ -65,6 +65,7 @@ const Crypt = {
 		"list.text": [ "text" ],
 		"encryption.pick": [ "text" ],
 		"link.text": [ "text" ],
+		"merged.into": [ "text" ],
 		"collection.mode": [ "uuid" , "uuid" , "number" , "byte" ],
 		"connection.open": [ "hash" ],
 		"holder.sign-in": [ "hash" , "boxKey" , "signKey" ],

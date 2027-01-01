@@ -598,6 +598,7 @@ impl Writer<'_> {
 			list: None ,
 			numbered_by: None ,
 			is_of_files: false ,
+			signed_in: None ,
 		}
 	}
 
@@ -616,6 +617,7 @@ impl Writer<'_> {
 			gone ,
 			// One that comes back would go again at once.
 			delete_at: old.delete_at.filter( |at| *at > self.now ) ,
+			signed_in: None ,
 			..old.clone()
 		}
 	}

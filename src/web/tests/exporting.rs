@@ -19,6 +19,7 @@ use super::{ Host , Setup };
 use crate::actions::give_away;
 use crate::apps::Goal;
 use crate::backup::keys::Saved;
+use crate::carry::went::Ways;
 use crate::collections::Collection;
 use crate::docs::{ Counts , Docs , Taking , take_actions };
 use crate::encryption::{ FileSealer , HostKeys , Key , SealedKind , Uuid };
@@ -191,7 +192,9 @@ impl New {
 		let found = self
 			.instance
 			.database
-			.view( |tx| crate::docs::check::check_all( tx , &self.instance , &signers ) )
+			.view( |tx| {
+				crate::docs::check::check_all( tx , &self.instance , &signers , &Ways::default() )
+			})
 			.unwrap();
 		assert_eq!( ( &found.wrong , found.docs ) , ( &Vec::new() , docs ) );
 	}
@@ -438,7 +441,9 @@ fn a_new_host_gets_all_of_it() {
 	assert_eq!( docs_there( &host , "cards" ) , 2 );
 	let here = host.people.instance( old.instance ).unwrap();
 	let signers = std::collections::HashMap::new();
-	let check = |tx: &crate::store::Tx| crate::docs::check::check_all( tx , &here , &signers );
+	let check = |tx: &crate::store::Tx| {
+		crate::docs::check::check_all( tx , &here , &signers , &Ways::default() )
+	};
 	let found = here.database.view( check ).unwrap();
 	assert_eq!( ( &found.wrong , found.docs ) , ( &Vec::new() , 3 ) );
 	drop( here );

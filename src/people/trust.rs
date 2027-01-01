@@ -12,6 +12,7 @@ use super::joining::read_uuid;
 use super::leaving::{ Gone , any_account };
 use super::sessions::still_signed_in;
 use super::{ Account , People , Person , SignedText , read_person };
+use crate::carry::went::{ Kind , Ways };
 use crate::encryption::{ Statement , Uuid };
 use crate::json::Json;
 use crate::owner::{ self , AccountKeys };
@@ -55,6 +56,7 @@ impl People {
 			let is_near = |person: Uuid| {
 				Ok::<_ , anyhow::Error>( near.contains( &person ) || read_person( tx , person )?.owner )
 			};
+			let ways = Ways::read( tx )?;
 			let mut items = Vec::new();
 			for id in accounts {
 				let Some( account ) = any_account( tx , id )? else { continue };
@@ -88,14 +90,20 @@ impl People {
 						]));
 					}
 				}
-				items.push( Json::object( [
+				let went = ways.show( Kind::Account , id ).map( |texts| {
+					let owner_texts = owner::texts_of( tx , owner::Whose::Owner )?;
+					let parts = [ ( "texts" , texts ) , ( "owner_texts" , owner_texts ) ];
+					Ok::<_ , anyhow::Error>( ( "went" , Json::object( parts ) ) )
+				});
+				let parts = [
 					( "account" , id.into() ) ,
 					( "person" , account.person.into() ) ,
 					( "is_owner" , person.owner.into() ) ,
 					( "keys" , Json::List( keys.collect() ) ) ,
 					( "texts" , owner::texts_of( tx , person.whose( account.person ) )? ) ,
 					( "known" , Json::List( known ) ) ,
-				]));
+				];
+				items.push( Json::object( parts.into_iter().chain( went.transpose()? ) ) );
 			}
 			Ok( Json::object( [ ( "items" , Json::List( items ) ) ] ) )
 		})

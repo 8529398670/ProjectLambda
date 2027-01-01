@@ -116,23 +116,25 @@ const Picks = {
 	// letsHost says whether a lambda could change a doc by itself: whether the host can open the docs
 	// of everybody who had it then ("now"), or could until the owner picked something else ("once").
 	// Otherwise it gives null.
-	async letsHost( copy , { owner , list } ) {
+	async letsHost( copy , { owner , list , sealed } ) {
+		const there = sealed?.signed_in;
 		// Whoever has only a link knows nobody here, and a file says nothing of a pick.
 		if ( Visits.here || copy.lists.isApart ) return "now";
 		if ( this.all.length === 0 ) return null;
-		const place = `${copy.instance} ${list ? `${list.id} ${list.number}` : owner}`;
+		const instance = there?.instance ?? copy.instance;
+		const place = `${instance} ${list ? `${list.id} ${list.number}` : owner}`;
 		if ( !this.lets.has( place ) ) {
 			const members = list && copy.lists.lists.get( list.id )?.versions[ list.number - 1 ]?.list.members;
 			const accounts = members ? Sharing.accountsOf( copy.lists , members ) : [ owner ];
-			this.lets.set( place , await this.letIn( copy , accounts ) );
+			this.lets.set( place , await this.letIn( copy , accounts , instance ) );
 		}
 		return this.lets.get( place );
 	},
 
-	async letIn( copy , accounts ) {
+	async letIn( copy , accounts , instance ) {
 		const names = await this.namesOf( { account: copy.account , ask: copy.ask } , accounts );
 		if ( names.length === 0 || names.includes( null ) ) return null;
-		const isAll = ( { pick } ) => names.every( ( name ) => Pick.counts( pick , copy.instance , name ).host_access === "all" );
+		const isAll = ( { pick } ) => names.every( ( name ) => Pick.counts( pick , instance , name ).host_access === "all" );
 		if ( !this.isOld && isAll( this.all.at( -1 ) ) ) return "now";
 		return this.all.some( isAll ) ? "once" : null;
 	},

@@ -171,6 +171,7 @@ fn read_note(
 		lambda: None ,
 		right: None ,
 		list: list.map( |under| ( under , change.account ) ) ,
+		signed_in: None ,
 	};
 	Ok( ( actions::Kept::Sealed( kept ) , input.flag( "same" )? ) )
 }
@@ -705,6 +706,7 @@ impl Writer<'_> {
 				lambda ,
 				right ,
 				list: meta.list.map( |under| ( under , self.account ) ) ,
+				signed_in: None ,
 			};
 			( actions::Kept::Sealed( kept ) , is_same )
 		});
@@ -1061,7 +1063,10 @@ impl Sealed {
 		let files_keys =
 			meta.files_keys.as_ref().map( |keys| ( "files_keys" , keys.as_str().into() ) );
 		let new_files = meta.has_new_files.then( || ( "new_files" , true.into() ) );
-		Json::object( parts.into_iter().chain( signed ).chain( files_keys ).chain( new_files ) )
+		let signed_in = meta.signed_in.as_ref().filter( |_| !hides );
+		let signed_in = signed_in.map( |place| ( "signed_in" , place.to_json() ) );
+		let more = files_keys.into_iter().chain( new_files ).chain( signed_in );
+		Json::object( parts.into_iter().chain( signed ).chain( more ) )
 	}
 }
 
@@ -1095,7 +1100,8 @@ pub( super ) fn show_note( Numbered { part , .. }: &Numbered , note: &SealedNote
 	});
 	let lambda = note.lambda.as_ref().map( |key| ( "lambda" , key.as_str().into() ) );
 	let right = note.right.map( |key| ( "right" , key.into() ) );
-	let signer = permit.into_iter().chain( lambda ).chain( right );
+	let signed_in = note.signed_in.as_ref().map( |place| ( "signed_in" , place.to_json() ) );
+	let signer = permit.into_iter().chain( lambda ).chain( right ).chain( signed_in );
 	Json::object( parts.into_iter().chain( signer ).chain( list.into_iter().flatten() ) )
 }
 

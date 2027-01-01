@@ -14,6 +14,8 @@ use super::sealed::{ note_of , state_of };
 use super::{ AT_ONCE , Meta , doc_key , doc_place , parse_body };
 use crate::actions::{ self , Action , LARGEST , Part };
 use crate::api_keys::rights::{ Right , RightsList };
+use crate::carry::SignedIn;
+use crate::carry::went::{ Kind , Ways };
 use crate::encryption::{ DocChange , DocNote , SignPublicKey , Statement , Uuid , open_body };
 use crate::lists;
 use crate::owner::read_sign_key;
@@ -39,6 +41,7 @@ struct Checker<'a> {
 	tx: &'a Tx ,
 	instance: &'a Instance ,
 	signers: &'a Signers ,
+	ways: &'a Ways ,
 	found: Found ,
 }
 
@@ -48,11 +51,18 @@ enum Signed {
 	Unknown ,
 }
 
-pub( crate ) fn check_all( tx: &Tx , instance: &Instance , signers: &Signers ) -> Result<Found> {
-	let mut checker = Checker { tx , instance , signers , found: Found::default() };
+pub( crate ) fn check_all(
+	tx: &Tx ,
+	instance: &Instance ,
+	signers: &Signers ,
+	ways: &Ways ,
+) -> Result<Found> {
+	let mut checker = Checker { tx , instance , signers , ways , found: Found::default() };
 	checker.each::<Meta>( DOC_META , |own , place , meta| {
 		own.found.docs += 1;
 		let ( collection , doc ) = read_place( place )?;
+		// A browser signed it again when it was carried.
+		ensure!( meta.signed_in.is_none() , "the newest state was signed elsewhere" );
 		let body = tx.body( &doc_place( collection , doc ) )?;
 		match body {
 			None if meta.is_gone_for_good() => Ok( Signed::Right ) ,
@@ -137,6 +147,22 @@ impl Checker<'_> {
 		self.signature( account , kept.key_number , by_account , statement , &kept.signature )
 	}
 
+	/// Where something was signed: here, or in the place that it says if its account is the same as
+	/// the one here.
+	fn place(
+		&self ,
+		collection: Uuid ,
+		account: Uuid ,
+		signed_in: Option<&SignedIn> ,
+	) -> Result<SignedIn> {
+		let Some( place ) = signed_in else {
+			return Ok( SignedIn { instance: self.instance.id , collection , account , id: None } );
+		};
+		let is_same = self.ways.same( Kind::Account , account ).contains( &place.account );
+		ensure!( is_same , "nothing says that it was carried from {}" , place.account );
+		Ok( place.clone() )
+	}
+
 	/// One state of a doc, now or earlier.
 	fn state( &self , collection: Uuid , doc: Uuid , meta: &Meta , body: &[ u8 ] ) -> Result<Signed> {
 		if let Some( under ) = meta.list {
@@ -151,11 +177,12 @@ impl Checker<'_> {
 			URL_SAFE_NO_PAD.decode( &meta.key )? ,
 			URL_SAFE_NO_PAD.decode( meta.files_keys.as_deref().unwrap_or_default() )? ,
 		);
+		let at = self.place( collection , meta.signer() , meta.signed_in.as_deref() )?;
 		let change = DocChange {
-			instance: self.instance.id ,
-			collection ,
+			instance: at.instance ,
+			collection: at.collection ,
 			doc ,
-			account: meta.signer() ,
+			account: at.account ,
 			revision: meta.revision ,
 			deleted: meta.says_deleted() ,
 			action: meta.action ,
@@ -163,13 +190,13 @@ impl Checker<'_> {
 			key: &key ,
 			body ,
 			files_keys: &files_keys ,
-			id: &meta.id ,
+			id: at.id.as_deref().unwrap_or( &meta.id ) ,
 		};
 		let statement = state_of( &change , meta.list );
 		if let Some( confirmed ) = &sealed.confirmed {
 			let by_account = ( None , None , None );
 			self.signature(
-				meta.signer() ,
+				at.account ,
 				confirmed.key_number ,
 				by_account ,
 				&statement ,
@@ -177,7 +204,7 @@ impl Checker<'_> {
 			)?;
 		}
 		self.signature(
-			meta.signer() ,
+			at.account ,
 			sealed.key_number ,
 			( sealed.permit , sealed.lambda.as_deref() , sealed.right ) ,
 			&statement ,
@@ -195,11 +222,13 @@ impl Checker<'_> {
 		let own: Action =
 			self.tx.get( ACTIONS , action.as_bytes() )?.context( "its action is gone" )?;
 		let raw = URL_SAFE_NO_PAD.decode( &note.note )?;
+		let by = note.list.map_or( own.account , |( _ , by )| by );
+		let at = self.place( part.collection , by , note.signed_in.as_deref() )?;
 		let about = DocNote {
-			instance: self.instance.id ,
-			collection: part.collection ,
+			instance: at.instance ,
+			collection: at.collection ,
 			doc: part.subject.id() ,
-			account: own.account ,
+			account: at.account ,
 			revision: part.revision ,
 			action: part.action ,
 			key_number: note.key_number ,
@@ -207,7 +236,7 @@ impl Checker<'_> {
 		};
 		let statement = note_of( &about , note.list.map( |( under , _ )| under ) );
 		self.signature(
-			own.account ,
+			at.account ,
 			note.key_number ,
 			( note.permit , note.lambda.as_deref() , note.right ) ,
 			&statement ,

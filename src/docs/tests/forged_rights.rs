@@ -6,6 +6,7 @@ use std::collections::{ BTreeSet , HashMap };
 use super::by_key::crew;
 use super::sealed::A;
 use super::*;
+use crate::carry::went::Ways;
 use crate::docs::Taking;
 use crate::docs::check::check_all;
 use crate::store::{ DOC_IDS , DOC_META , RIGHTS_LISTS };
@@ -24,7 +25,8 @@ fn a_list_of_rights_needs_its_account() {
 	let copy = |tx: &crate::store::Tx| tx.write_anew( &there.database , |_ , _| true , |_| Ok( () ) );
 	here.database.view( copy ).unwrap();
 	let signers = HashMap::from( [ ONE , OTHER ].map( |one| ( ( one , 2 ) , crew.keys[ &one ].public() ) ) );
-	let wrong = || there.database.view( |tx| check_all( tx , &there , &signers ) ).unwrap();
+	let wrong =
+		|| there.database.view( |tx| check_all( tx , &there , &signers , &Ways::default() ) ).unwrap();
 	assert_eq!( ( wrong().wrong , wrong().unknown ) , ( Vec::new() , 0 ) );
 
 	let list = json!( { "account": ONE.to_string() , "number": ( 1_u64 << 53 ) - 1 , "previous": "x" , "rights": {} } );

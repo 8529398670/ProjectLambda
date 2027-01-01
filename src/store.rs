@@ -60,6 +60,9 @@ pub const PERSON_KEYS: Bucket = Bucket( "person_keys" );
 pub const PERSON_RECOVERY: Bucket = Bucket( "person_recovery" );
 /// The public key that these are sealed to, by the number of the owner key.
 pub const OWNER_RECOVERY: Bucket = Bucket( "owner_recovery" );
+/// Where accounts, people, lists, collections and instances went, by the old UUID and the number of
+/// the text.
+pub const WENT: Bucket = Bucket( "went" );
 /// The versions of the overall pick, by their numbers.
 pub const PICKS: Bucket = Bucket( "picks" );
 /// What each person says about their key to others, by the person and the number of the key.
@@ -284,7 +287,7 @@ pub const PUSH_DEVICES: Bucket = Bucket( "push_devices" );
 pub const PORTAL: Bucket = Bucket( "portal" );
 
 /// Every bucket of host.db.
-pub const HOST_BUCKETS: [ Bucket; 75 + cfg!( feature = "portal" ) as usize ] = [
+pub const HOST_BUCKETS: [ Bucket; 76 + cfg!( feature = "portal" ) as usize ] = [
 	PEOPLE ,
 	ACCOUNTS ,
 	INSTANCES ,
@@ -306,6 +309,7 @@ pub const HOST_BUCKETS: [ Bucket; 75 + cfg!( feature = "portal" ) as usize ] = [
 	PERSON_KEYS ,
 	PERSON_RECOVERY ,
 	OWNER_RECOVERY ,
+	WENT ,
 	PICKS ,
 	PERSON_PUBLIC ,
 	KNOWN_PEOPLE ,

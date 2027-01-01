@@ -9,6 +9,7 @@ pub mod apps;
 pub mod asking;
 pub mod attached;
 pub mod backup;
+pub mod carry;
 pub mod check;
 pub mod clients;
 pub mod collections;

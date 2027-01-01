@@ -169,7 +169,13 @@ impl Shell {
 		Ok( serde_json::from_str( &result.to_string() ).unwrap() )
 	}
 
-	fn put( &self , id: &str , doc: Uuid , revision: u64 , deleted: bool ) -> Result<Value , Failure> {
+	pub fn put(
+		&self ,
+		id: &str ,
+		doc: Uuid ,
+		revision: u64 ,
+		deleted: bool ,
+	) -> Result<Value , Failure> {
 		self.send_as( "page one" , &self.change( "cards" , id , doc , revision , deleted ) )
 	}
 

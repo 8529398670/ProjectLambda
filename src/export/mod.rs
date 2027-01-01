@@ -32,7 +32,7 @@ use crate::store::{
 	HOLDERS , HOST_FILE , KNOWN_PEOPLE , LIST_CHANGES , LIST_HEADS , LIST_KEYS , LIST_NUMBERS ,
 	LIST_OLDER , LISTS , LISTS_OF , OWNER_LISTS , OWNER_RECOVERY , PERMITS , PERSON_HOLDERS ,
 	PERSON_KEYS , PERSON_LISTS , PERSON_PUBLIC , PERSON_RECOVERY , RIGHTS , RIGHTS_LISTS , TO_DELETE ,
-	VOUCHERS , private_folder ,
+	VOUCHERS , WENT , private_folder ,
 };
 
 /// What it says about itself, as the first thing in it.
@@ -44,12 +44,13 @@ const INSTANCE: &str = "instance.db";
 
 /// Which records of `host.db` come along: whatever says who the owner is, and the keys of the
 /// accounts, which only the owner's devices, passkeys and recovery key open.
-const HOST_RECORDS: [ Bucket; 12 ] = [
+const HOST_RECORDS: [ Bucket; 13 ] = [
 	OWNER_LISTS ,
 	HOLDERS ,
 	ACCOUNT_KEYS ,
 	ACCOUNT_PUBLIC ,
 	OWNER_RECOVERY ,
+	WENT ,
 	PERSON_LISTS ,
 	PERSON_HOLDERS ,
 	PERSON_KEYS ,
