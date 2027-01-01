@@ -72,6 +72,13 @@ const Sides = {
 		"lambdas.log": "ofJob",
 		"lambdas.follow": "ofJob",
 		"lambdas.jobs": "jobs",
+		"people.me": "here",
+		"schedules.save": "here",
+		"schedules.list": "here",
+		"schedules.run": "here",
+		"schedules.pause": "here",
+		"schedules.resume": "here",
+		"schedules.delete": "here",
 	},
 
 	// The sides of a page.
@@ -208,10 +215,14 @@ const Sides = {
 	// here is for what is about the instance that is open, unless the page names another one.
 	here: ( page , _ , ask ) => ask( page ),
 
+	// What a list or a query names to have the docs of every side, also those with the same ID.
+	EVERY: "*",
+
 	// named gives the side that a request names with `instance`, or undefined if it names none.
 	named( page , input ) {
 		const name = Fields.isObject( input ) ? input.instance ?? null : null;
 		if ( name === null ) return undefined;
+		if ( name === this.EVERY ) return page.sides.length === 0 || page.past ? page : undefined;
 		const found = this.all( page ).find( ( { instance } ) => instance && ( instance.short_name === name || instance.id === name ) );
 		if ( !found ) throw Docs.failure( 404 , "no_instance" , "This page reaches no such instance." );
 		return found;
@@ -228,16 +239,17 @@ const Sides = {
 			if ( side === undefined && ( page.sides.length === 0 || page.past ) ) return null;
 			if ( !Fields.isObject( message.input ) ) return null;
 			if ( side && side !== page && page.past ) throw Docs.failure( 409 , "in_the_past" , Text.get( "history.in_the_past" ) );
-			const { instance: _ , ...input } = message.input;
-			const ask = async ( on , given = input ) => this.seen( page , on , verb , given , await Page.give( on , { ...message , input: given } , tell , signal ) );
-			return side ? await ask( side ) : await this[ work ]( page , input , ask , verb );
+			const { instance , ...input } = message.input;
+			const ask = async ( on , given = input ) => this.seen( page , on , verb , given , await Page.give( on , { ...message , input: given } , tell , signal ) , Boolean( side ) );
+			return side ? await ask( side ) : await this[ work ]( page , input , ask , verb , instance === this.EVERY );
 		} catch ( error ) {
 			return Docs.failed( page , error , true );
 		}
 	},
 
-	// seen remembers where the things of an answer are, and says so to the page.
-	seen( page , side , verb , input , answer ) {
+	// seen remembers where the things of an answer are, and says so to the page. A doc of an instance that
+	// was named is not remembered, because the same ID without a name can mean another one.
+	seen( page , side , verb , input , answer , isNamed ) {
 		const { result } = answer;
 		if ( answer.job ) this.note( page , "job" , answer.job , side );
 		if ( !result ) return answer;
@@ -250,7 +262,7 @@ const Sides = {
 			for ( const { id } of result.items ) this.note( page , "group" , id , side );
 			return { ...answer , result: { ...result , items: result.items.map( ( one ) => this.tag( side , one ) ) } };
 		}
-		if ( Docs.CHANGES.has( verb ) && typeof result.id === "string" ) this.note( page , input.collection , result.id , side );
+		if ( !isNamed && Docs.CHANGES.has( verb ) && typeof result.id === "string" ) this.note( page , input.collection , result.id , side );
 		if ( !Docs.READS.has( verb ) ) return answer;
 		if ( !result.items ) return { ...answer , result: this.tag( side , result ) };
 		return { ...answer , result: { ...result , items: result.items.map( ( one ) => this.tag( side , one ) ) } };
@@ -331,8 +343,8 @@ const Sides = {
 	},
 
 	// own leaves out docs of other sides whose ID is one of the instance that is open too. The page gets
-	// them only if it names the instance.
-	async own( page , collection , items ) {
+	// them only if it names the instance, or every one.
+	async own( page , collection , items , isEvery ) {
 		const asked = [ ...new Set( items.filter( ( { side , item } ) => side !== page && !this.MADE.test( item.id ) ).map( ( { item } ) => item.id ) ) ];
 		const here = new Set( items.filter( ( { side } ) => side === page ).map( ( { item } ) => item.id ) );
 		const left = asked.filter( ( id ) => !here.has( id ) );
@@ -343,11 +355,11 @@ const Sides = {
 		}
 		const shown = items.filter( ( { side , item } ) => side === page || !here.has( item.id ) );
 		for ( const { side , item } of shown ) this.note( page , collection , item.id , side );
-		return shown.map( ( { item } ) => item );
+		return ( isEvery ? items : shown ).map( ( { item } ) => item );
 	},
 
 	// A cursor is a place in the order, so the same one counts on every side.
-	async list( page , input , ask ) {
+	async list( page , input , ask , _ , isEvery ) {
 		const on = this.having( page , input.collection );
 		if ( on.length < 2 || on[ 0 ] !== page ) return ask( page );
 		const { first , parts , more } = await this.gather( page , on , ask , input );
@@ -356,10 +368,10 @@ const Sides = {
 		items.sort( ( one , other ) => Fields.compareTexts( one.item.uuid , other.item.uuid ) );
 		const shown = items.slice( 0 , input.limit ?? Docs.USUAL );
 		const isMore = items.length > shown.length || parts.some( ( { result } ) => result.next );
-		return { ...first , result: { ...first.result , ...more , items: await this.own( page , input.collection , shown ) , next: isMore ? shown.at( -1 ).item.uuid : "" } };
+		return { ...first , result: { ...first.result , ...more , items: await this.own( page , input.collection , shown , isEvery ) , next: isMore ? shown.at( -1 ).item.uuid : "" } };
 	},
 
-	async query( page , input , ask ) {
+	async query( page , input , ask , _ , isEvery ) {
 		const on = this.having( page , input.collection );
 		if ( on.length < 2 || on[ 0 ] !== page ) return ask( page );
 		// What it is sorted by has to be there.
@@ -374,7 +386,7 @@ const Sides = {
 		places.sort( ( one , other ) => Query.comparePlaces( query , one , other ) );
 		const shown = places.slice( 0 , query.limit );
 		const isMore = places.length > shown.length || parts.some( ( { result } ) => result.next );
-		const items = await this.own( page , input.collection , shown.map( ( { doc } ) => doc ) );
+		const items = await this.own( page , input.collection , shown.map( ( { doc } ) => doc ) , isEvery );
 		const result = {
 			...first.result,
 			...more,
@@ -532,7 +544,7 @@ const Sides = {
 			return { ...change , input: rest };
 		});
 		const answer = await ask( side , { ...input , changes } );
-		for ( const [ at , one ] of ( answer.result?.results ?? [] ).entries() ) if ( typeof one?.id === "string" ) this.note( page , input.changes[ at ].input.collection , one.id , side );
+		for ( const [ at , one ] of ( answer.result?.results ?? [] ).entries() ) if ( typeof one?.id === "string" && ( input.changes[ at ].input.instance ?? null ) === null ) this.note( page , input.changes[ at ].input.collection , one.id , side );
 		return answer;
 	},
 

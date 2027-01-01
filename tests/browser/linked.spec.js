@@ -71,6 +71,9 @@ for ( const isReadable of [ false , true ] ) test( `a page has one view of two i
 		expect( await fill( theirs , [ [ "here-a" , 4 ] , [ "here-b" , 2 ] , [ "here-c" , 6 ] , [ "both" , 3 ] ] ) ).toBe( "" );
 
 		await expect.poll( () => listed( theirs ) ).toEqual( [ "both" , "here-a" , "here-b" , "here-c" , "there-a" , "there-b" ] );
+		// Both of the docs with one ID come only if the page asks for every instance.
+		const every = await run( theirs , () => host.docs.list( "cards" , { instance: "*" } ).then( ( docs ) => docs.filter( ( { id } ) => id === "both" ).map( ( { data } ) => data.size ).sort() ) );
+		expect( every ).toEqual( [ 100 , 3 ] );
 		const where = ( id , more = {} ) => run( theirs , ( id , more ) => host.docs.get( "cards" , id , more ).then( ( { data , instance } ) => [ data.size , instance ] ) , id , more );
 		expect( await where( "there-a" ) ).toEqual( [ 5 , short ] );
 		expect( await where( "here-a" ) ).toEqual( [ 4 , "home" ] );
