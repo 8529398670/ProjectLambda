@@ -12,6 +12,7 @@ use serde::{ Deserialize , Serialize };
 use super::app_rights::purge_rights;
 use super::leaving::purge_gone;
 use super::limits::OwnLimits;
+use super::linked::purge_links;
 use super::{ Account , People , Secrets , looks , read_person };
 use crate::collections::{ Collections , Offline };
 use crate::config::edit::{ self , New };
@@ -446,7 +447,7 @@ impl People {
 	/// Those of the disk.
 	pub fn people_in( &self , instance: Uuid ) -> Result<usize> {
 		let all = self.database.view( |tx| tx.all::<Account>( ACCOUNTS ) )?.into_iter();
-		let own = all.filter( |( _ , account )| account.instance == instance );
+		let own = all.filter( |( _ , one )| one.instance == instance && !one.is_guest() );
 		Ok( own.map( |( _ , account )| account.person ).collect::<BTreeSet<_>>().len() )
 	}
 
@@ -527,7 +528,7 @@ impl People {
 			tx.put( INSTANCES , place , &Record { removed , ..record } )
 		})?;
 		instance.rename( |names| names.removed = removed );
-		Ok( () )
+		self.settle_links()
 	}
 
 	/// Deletes an instance for good that was put away, with its accounts and their keys.
@@ -556,11 +557,12 @@ impl People {
 			purge_rights( tx , id )?;
 			usage::purge( tx , id )?;
 			reports::purge( tx , id )?;
+			purge_links( tx , id )?;
 			tx.delete( INSTANCES , id.as_bytes() )
 		})?;
 		self.instances.write().expect( "nothing panics with this lock" ).remove( &id );
 		self.remove_instance( id );
-		Ok( () )
+		self.settle_links()
 	}
 
 	/// Gives the instance in which new versions are checked, and the account of its only user, who

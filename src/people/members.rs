@@ -88,6 +88,11 @@ impl People {
 		if found.account.person == from || !found.own.may_manage( rank_of( tx , &found.account )? ) {
 			return Err( Failure::role_too_low().into() );
 		}
+		if found.account.is_guest() {
+			let problem =
+				"This is the place of a guest, and goes by the link between the instances.";
+			return Err( Failure::not_possible( problem ).into() );
+		}
 		Ok( found )
 	}
 
@@ -208,7 +213,8 @@ impl People {
 		let ( now , person ) = ( ( self.now )() , read_person( tx , account.person )? );
 		let used = devices_of( tx , account.person )?.into_iter().map( |( _ , one )| one.used() );
 		let is_self = account.person == from;
-		let may_change = !is_self && own.may_manage( rank_of( tx , account )? );
+		let is_guest = account.is_guest();
+		let may_change = !is_self && !is_guest && own.may_manage( rank_of( tx , account )? );
 		let shown = [
 			( "id" , id.into() ) ,
 			( "person" , account.person.into() ) ,
@@ -221,6 +227,7 @@ impl People {
 			( "is_self" , is_self.into() ) ,
 			( "is_owner" , person.owner.into() ) ,
 			( "is_service" , person.service.into() ) ,
+			( "is_guest" , is_guest.into() ) ,
 			( "mirrors" , ( own == Role::Owner ).then_some( person.mirrors ).into() ) ,
 			( "may_change" , may_change.into() ) ,
 		];
@@ -239,6 +246,8 @@ impl People {
 			let Found { id , account , own } = self.member_to_see( tx , from , input )?;
 			let mut shown = self.show_member( tx , id , &account , from , own )?;
 			let mut devices = devices_of( tx , account.person )?;
+			// Those are for the admins of the place that is theirs.
+			devices.retain( |_| !account.is_guest() || own == Role::Owner );
 			devices.sort_by_key( |( _ , session )| Reverse( session.used() ) );
 			let devices = devices.iter().map( |( id , session )| {
 				Json::object( [
@@ -321,7 +330,7 @@ impl People {
 		}
 		let mut is_anywhere = false;
 		for ( _ , account ) in tx.all::<Account>( ACCOUNTS )? {
-			if account.person != person {
+			if account.person != person || account.is_guest() {
 				continue;
 			}
 			is_anywhere = true;

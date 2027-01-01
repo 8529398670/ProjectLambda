@@ -49,7 +49,7 @@ pub struct Manage {
 type Do = fn( &Manage , &Call , &Input ) -> Result<Json>;
 
 /// Every verb with whether it changes something.
-const VERBS: [ ( &str , bool , Do ); 64 ] = [
+const VERBS: [ ( &str , bool , Do ); 68 ] = [
 	( "activity.list" , false , Manage::activity ) ,
 	( "alerts.show" , false , |manage , _ , _| Ok( manage.alerts.show() ) ) ,
 	( "alerts.test" , true , |manage , _ , _| Ok( manage.alerts.test() ) ) ,
@@ -89,6 +89,10 @@ const VERBS: [ ( &str , bool , Do ); 64 ] = [
 	( "instances.remove" , true , Manage::remove_instance ) ,
 	( "instances.rename" , true , Manage::rename_instance ) ,
 	( "keys.confirm" , true , Manage::confirm_keys ) ,
+	( "links_between.end" , true , |manage , call , input| manage.people().end_link( call , input ) ) ,
+	( "links_between.list" , false , |manage , _ , _| manage.people().list_links() ) ,
+	( "links_between.preview" , false , Manage::preview_link ) ,
+	( "links_between.save" , true , |manage , call , input| manage.people().save_link( call , input ) ) ,
 	( "logs.dismiss" , true , Manage::dismiss ) ,
 	( "logs.read" , false , Manage::read_logs ) ,
 	( "logs.sources" , false , Manage::log_sources ) ,
@@ -156,13 +160,14 @@ const BEFORE_SETUP: [ &str; 7 ] = [
 ];
 
 /// What a host cannot do that has only the app that it came with.
-const NOT_IN_PACK: [ &str; 14 ] = [
+const NOT_IN_PACK: [ &str; 15 ] = [
 	"apps.go_back" ,
 	"apps.remove" ,
 	"apps.save" ,
 	"instances.make" ,
 	"instances.remove" ,
 	"instances.rename" ,
+	"links_between.save" ,
 	"releases.build" ,
 	"releases.follow" ,
 	"releases.go_back" ,

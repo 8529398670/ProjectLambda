@@ -52,8 +52,23 @@ const Page = {
 				if ( !( error instanceof HostError ) ) throw error;
 				return Transport.failed( error.status , error.code , error.message , { source: error.source } );
 			}
+			envelope.result.sides = await this.sidesOf( envelope.result );
 		}
 		return envelope;
+	},
+
+	// sidesOf leaves out a linked instance that is not what this browser knows of it. The page opens
+	// without it.
+	async sidesOf( { sides = [] , pick } ) {
+		const found = [];
+		for ( const side of sides ) {
+			try {
+				await Picks.take( side.me.id , pick );
+				await Firsts.check( side );
+				found.push( side );
+			} catch ( error ) { console.error( error ); }
+		}
+		return found;
 	},
 
 	// refused is for when somebody does not go on with a host that was put back.
@@ -76,8 +91,9 @@ const Page = {
 		if ( opened.address ) return opened;
 		if ( account ) this.isFor( opened , account );
 		const start = opened.base + ( opened.page === "/" ? "" : opened.page );
-		const page = { ...opened , start , renewing: null , isApart: true };
+		const page = { ...opened , start , renewing: null , isApart: true , sides: [] };
 		this.takeKey( page , opened );
+		Sides.take( page , opened.sides );
 		return page;
 	},
 
@@ -141,14 +157,20 @@ const Page = {
 	// isOpen says whether a page can go on with what it does. One that no frame shows goes on
 	// until it is done.
 	isOpen( page ) {
-		return page.isApart || page === this.current;
+		return page.isApart || this.isShown( page );
+	},
+
+	// isShown says whether the frame shows a page, or the one that it is a side of.
+	isShown( page ) {
+		return Boolean( page ) && ( page.main ?? page ) === this.current;
 	},
 
 	show( opened , found = null ) {
 		const start = opened.base + ( opened.page === "/" ? "" : opened.page );
-		const page = { ...opened , start , waiting: 0 , renewing: null };
+		const page = { ...opened , start , waiting: 0 , renewing: null , sides: [] , known: new Map() };
 		// One from this browser has no key, and gets it once the host is back.
 		if ( opened.keptHere ) Object.assign( page , { key: null , renewAt: Infinity , collections: Picks.hold( page , opened.collections ) } ); else this.takeKey( page , opened );
+		Sides.take( page , opened.sides );
 		Undo.begin( page );
 		this.current = page;
 		Live.begin( page );
@@ -212,8 +234,7 @@ const Page = {
 	// answer gives the envelope for a request of the page. `tell` is for how far it is, and
 	// `signal` ends one that goes on until then.
 	async answer( page , message , tell , signal ) {
-		const { verb , idempotency_key } = message;
-		let { input = {} } = message;
+		const { verb , input = {} } = message;
 		if ( verb === "page.go" ) return this.go( page , input );
 		if ( !this.verbs.has( verb ) ) return Transport.failed( 403 , "not_allowed" , "A page cannot use this verb." );
 		const refused = Visits.refuse( page , verb ) ?? Past.refuse( page , verb ) ?? Waiting.refuse( verb );
@@ -221,6 +242,15 @@ const Page = {
 		if ( page.waiting >= this.mostWaiting ) {
 			return Transport.failed( 429 , "too_many_requests" , "Too many requests of this page are waiting." , { retry_after: 1 } );
 		}
+		const answer = await Sides.answer( page , message , tell , signal ) ?? await this.give( page , message , tell , signal );
+		if ( verb === "docs.get" && answer.error?.code === "not_found" ) Asking.offer( page , input?.id );
+		return answer;
+	},
+
+	// give is that for the instance that a page, or a side of it, is in.
+	async give( page , message , tell , signal ) {
+		const { verb , idempotency_key } = message;
+		let { input = {} } = message;
 		page.waiting++;
 		const act = this.actOf( page , message );
 		const isOf = ( kind ) => verb.startsWith( `${kind}.` );
@@ -235,9 +265,7 @@ const Page = {
 		}
 		if ( isOf( "docs" ) || Docs.CALLS.has( verb ) && ( input?.docs ?? input?.into ?? null ) !== null ) {
 			try {
-				const answer = isDone( await Docs.answer( page , { verb , input , idempotency_key , ...act , ...this.savingOf( message ) } ) );
-				if ( verb === "docs.get" && answer.error?.code === "not_found" ) Asking.offer( page , input?.id );
-				return answer;
+				return isDone( await Docs.answer( page , { verb , input , idempotency_key , ...act , ...this.savingOf( message ) } ) );
 			} finally { page.waiting--; }
 		}
 		if ( Object.hasOwn( Sharing.OTHERS , verb ) ) {
@@ -346,8 +374,10 @@ const Page = {
 		const isOther = !envelope.error && envelope.result.me?.id !== page.me.id;
 		if ( page.isApart && isOther ) return Transport.failed( 401 , "key_expired" , "This page is not open any more." );
 		if ( page.isApart ) {
-			if ( !envelope.error ) this.takeKey( page , envelope.result );
-			return envelope.error ? envelope : null;
+			if ( envelope.error ) return envelope;
+			this.takeKey( page , envelope.result );
+			Sides.take( page , envelope.result.sides );
+			return null;
 		}
 		if ( page !== this.current ) return Transport.failed( 401 , "key_expired" , "This page is not open any more." );
 		if ( envelope.error ) {
@@ -360,6 +390,7 @@ const Page = {
 			return Transport.failed( 401 , "key_expired" , "This page is not open any more." );
 		}
 		this.takeKey( page , envelope.result );
+		Sides.take( page , envelope.result.sides );
 		SavedPages.keep( envelope.result );
 		if ( page.keptHere ) {
 			// When it is loaded again, the host gives it.

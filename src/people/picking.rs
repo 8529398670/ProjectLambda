@@ -170,6 +170,12 @@ impl People {
 	///
 	/// Those of the disk.
 	pub( crate ) fn follow_pick( &self ) -> Result<()> {
+		self.settle_guests()?;
+		self.follow_the_pick()
+	}
+
+	/// The same where nobody came or went.
+	pub( super ) fn follow_the_pick( &self ) -> Result<()> {
 		let newest = self.database.view( pick::newest )?.map( |( pick , _ )| Arc::new( pick ) );
 		let had_one = self.pick().is_some();
 		self.pick.write().unwrap_or_else( PoisonError::into_inner ).clone_from( &newest );

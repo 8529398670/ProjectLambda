@@ -69,6 +69,8 @@ pub const CARRIES: Bucket = Bucket( "carries" );
 pub const MERGES: Bucket = Bucket( "merges" );
 /// Two people who become one, until that is final.
 pub const UNIONS: Bucket = Bucket( "unions" );
+/// Which instances work together, and what each link allows.
+pub const INSTANCE_LINKS: Bucket = Bucket( "instance_links" );
 /// The copies that somebody offers to somebody else.
 pub const OFFERS: Bucket = Bucket( "offers" );
 /// The versions of the overall pick, by their numbers.
@@ -180,6 +182,8 @@ pub const RIGHTS_LISTS: Bucket = Bucket( "rights_lists" );
 pub const KEY_SUBKEYS: Bucket = Bucket( "key_subkeys" );
 /// Finds the lists that an account gets to, or that a group is on.
 pub const LISTS_OF: Bucket = Bucket( "lists_of" );
+/// Account that a link between instances made: what it can have here now.
+pub const GUESTS: Bucket = Bucket( "guests" );
 /// Account that was merged into another one of the instance: which one stands for it.
 pub const STANDS: Bucket = Bucket( "stands" );
 /// Group that was merged into another one: which one, and since when.
@@ -307,7 +311,7 @@ pub const PUSH_DEVICES: Bucket = Bucket( "push_devices" );
 pub const PORTAL: Bucket = Bucket( "portal" );
 
 /// Every bucket of host.db.
-pub const HOST_BUCKETS: [ Bucket; 80 + cfg!( feature = "portal" ) as usize ] = [
+pub const HOST_BUCKETS: [ Bucket; 81 + cfg!( feature = "portal" ) as usize ] = [
 	PEOPLE ,
 	ACCOUNTS ,
 	INSTANCES ,
@@ -333,6 +337,7 @@ pub const HOST_BUCKETS: [ Bucket; 80 + cfg!( feature = "portal" ) as usize ] = [
 	CARRIES ,
 	MERGES ,
 	UNIONS ,
+	INSTANCE_LINKS ,
 	OFFERS ,
 	PICKS ,
 	PERSON_PUBLIC ,
@@ -392,7 +397,7 @@ pub const HOST_BUCKETS: [ Bucket; 80 + cfg!( feature = "portal" ) as usize ] = [
 	PORTAL ,
 ];
 /// Every bucket of an instance's database. The values in `BODIES` are no records.
-pub const INSTANCE_BUCKETS: [ Bucket; 56 ] = [
+pub const INSTANCE_BUCKETS: [ Bucket; 57 ] = [
 	CARRIED ,
 	OFFERED ,
 	COLLECTIONS ,
@@ -433,6 +438,7 @@ pub const INSTANCE_BUCKETS: [ Bucket; 56 ] = [
 	RIGHTS_LISTS ,
 	KEY_SUBKEYS ,
 	LISTS_OF ,
+	GUESTS ,
 	STANDS ,
 	GROUPS_JOINED ,
 	GROUP_DOCS ,

@@ -7,6 +7,7 @@ use std::rc::Rc;
 use anyhow::Result;
 use jiff::Timestamp;
 
+use super::guests::guest;
 use super::stands::{ Stands , acts_as , all };
 use super::store::{ Heirs , everyone , find , has_key , heirs_of , opens };
 use super::text::{ Can , Kind , List , Rights , Who };
@@ -148,10 +149,14 @@ impl<'a> Sight<'a> {
 	) -> Result<Option<Found>> {
 		let id = list.id;
 		let group = |id| groups.get( &id ).map( |group| &**group );
-		let mut own = list.rights( account , self.now , group );
+		let ( guest , everyone ) = ( guest( self.tx , account )? , everyone( self.tx )? );
+		if !guest.shares {
+			return Ok( None );
+		}
+		let mut own = guest.rights( list , account , everyone , self.now , group );
 		// A new account is in the group of everybody at once. Only the secret has to wait until
 		// a browser gives it.
-		if let Some( everyone ) = everyone( self.tx )? {
+		if let Some( everyone ) = everyone.filter( |_| guest.counts ) {
 			let can = if id == everyone {
 				Some( Can::Change )
 			} else {

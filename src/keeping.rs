@@ -458,7 +458,7 @@ impl Keeping {
 
 	/// Takes the lists away from accounts that were removed, if the host stopped before it could.
 	fn sweep_lists( &self , instance: &Instance , now: Timestamp ) -> Result<()> {
-		let gone = self.engine.host().people.gone_from( instance )?;
+		let gone = self.engine.host().people.removed_from( instance )?;
 		self.engine.host().people.close_keys( instance )?;
 		instance.database.update( |tx| {
 			for ( account , .. ) in gone {

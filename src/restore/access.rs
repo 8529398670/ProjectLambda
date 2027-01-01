@@ -298,6 +298,8 @@ pub fn apply( folder: &Path , keys: &HostKeys , access: &Access , at: Timestamp 
 	if let Some( standing ) = &access.standing {
 		applied.ended = standing.keep( &people , at )?;
 	}
+	// The lists are those of the backup now, and who is covered can be too.
+	people.settle_links()?;
 	for instance in people.instances() {
 		jobs::end_all( &instance.database , at )?;
 		applied.schedules += schedules::after_restore( &instance.database , Timestamp::now() )?;

@@ -97,7 +97,7 @@ const Dialogs = {
 	},
 
 	async copies( page , input ) {
-		if ( page === Page.current ) await Copies.openFor( page , input );
+		if ( Page.isShown( page ) ) await Copies.openFor( page , input );
 		return {};
 	},
 

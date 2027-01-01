@@ -6,6 +6,7 @@ mod along;
 mod check;
 mod feed;
 mod groups;
+mod guests;
 mod joined;
 mod save;
 mod sight;
@@ -20,10 +21,13 @@ pub( crate ) use along::{
 pub( crate ) use check::{ check_all , has_version };
 pub( crate ) use feed::{ Lost , Position , lose_doc , of_account , thin_lost };
 pub( crate ) use groups::{
-	Everyone , NamedBy , count_with , delete_group , due , end_group , end_unused , everyone_of ,
-	group_for , groups_of , groups_with_members , heir_of , is_in_any , is_lost , made_groups ,
-	missing_in , people_on , place , rename_group , size_of , waits_for ,
+	Everyone , NamedBy , count_with , delete_group , docs_of_everyone , due , end_group , end_unused ,
+	everyone_of , group_for , groups_of , groups_with_members , heir_of , is_in_any , is_lost ,
+	made_groups , missing_in , people_on , place , rename_group , size_of , waits_for ,
 };
+#[ cfg( test ) ]
+pub( crate ) use guests::test_has_key;
+pub( crate ) use guests::{ Guest , counts , has_guest , met_by , set_guest };
 pub( crate ) use joined::{
 	Joined , docs_from , docs_under , forget as forget_joined , join , joined , joined_of , note_docs ,
 	part , read_joined ,

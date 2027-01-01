@@ -10,7 +10,7 @@ const InstanceList = {
 			return Build.row( { icon: "buildings" , name: one.name , details: [ this.holds( one ) ] , open: () => Manage.enter( () => this.one( one , own , items.length > 1 , InstanceMerge.of( one , items , accounts ) ) ) } );
 		});
 		const add = Build.button( Text.get( "instances.add" ) , () => Manage.enter( () => this.add( items , accounts ) ) , "btn-primary" );
-		return [ Build.card( "" , Build.line( Text.get( "instances.body" ) , "mb-3" ) , Build.rows( rows , "" ) , Build.buttons( add ) ) ];
+		return [ Build.card( "" , Build.line( Text.get( "instances.body" ) , "mb-3" ) , Build.rows( rows , "" ) , Build.buttons( add ) ) , ...await Linked.cards() ];
 	},
 
 	holds( { people , docs , apps } ) {

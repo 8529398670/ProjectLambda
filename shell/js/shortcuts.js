@@ -237,8 +237,9 @@ const Bar = {
 		return document.getElementById( "bar" );
 	},
 
-	show( app ) {
-		document.getElementById( "bar-app" ).textContent = app;
+	// The instance is named if the person is there only because it is linked with theirs.
+	show( app , instance = "" ) {
+		document.getElementById( "bar-app" ).textContent = instance ? Text.get( "linked.bar" , { app , instance } ) : app;
 		this.element.hidden = this.isAway;
 	},
 

@@ -292,7 +292,7 @@ const Waiting = {
 	entryOf( page , kind , act , once ) {
 		this.last = Math.max( this.last + 1 , Date.now() );
 		const { action_id , part_of , view , label } = act;
-		return { once , order: this.last , at: new Date().toISOString() , kind , state: "sending" , tab: this.tab , wasSent: false , tried: 0 , account: page.me.id , who: page.me.name , instance: page.instance.id , app: { id: page.app.id , name: page.app.name } , path: page.start || "/" , key: page.collections[ 0 ]?.id , act: { action_id , part_of , view , label } , changes: [] , questions: [] };
+		return { once , order: this.last , at: new Date().toISOString() , kind , state: "sending" , tab: this.tab , wasSent: false , tried: 0 , account: page.me.id , who: page.me.name , instance: page.instance.id , app: { id: page.app.id , name: page.app.name } , path: page.start || "/" , ...page.main && { main: page.main.me.id } , key: page.collections[ 0 ]?.id , act: { action_id , part_of , view , label } , changes: [] , questions: [] };
 	},
 
 	// remember notes what each doc was for whoever makes the change. Later changes of the same doc
@@ -657,12 +657,15 @@ const Waiting = {
 
 	// pageFor gives a page with which an entry can be sent.
 	async pageFor( entry ) {
-		const { path , account } = entry;
+		const { path , account , main = account } = entry;
 		const { current } = Page;
-		if ( current && !current.link && !current.past && !current.isLeaving && ( current.start || "/" ) === path && current.me.id === account ) return current;
+		if ( current && !current.link && !current.past && !current.isLeaving && ( current.start || "/" ) === path ) {
+			const found = Sides.all( current ).find( ( { me } ) => me.id === account );
+			if ( found ) return found;
+		}
 		const place = this.placeOf( entry );
 		if ( !this.pages.has( place ) ) {
-			const page = await Away.race( () => Page.openApart( path , account ) ).catch( async ( error ) => {
+			let page = await Away.race( () => Page.openApart( path , main ) ).catch( async ( error ) => {
 				if ( error.code !== "other_account" ) throw error;
 				// The person was moved, and so are their docs.
 				const found = await Away.race( () => Carrying.follow( entry ) );
@@ -671,6 +674,9 @@ const Waiting = {
 				return found;
 			});
 			if ( page.address ) throw Docs.failure( 404 , "app_moved" , "The app has another address now." );
+			// It was made in an instance that is linked with the one where the page was open.
+			if ( main !== account ) page = page.sides.find( ( { me } ) => me.id === account );
+			if ( !page ) throw Docs.failure( 403 , "not_allowed" , "The instances are not linked any more." );
 			this.pages.set( this.placeOf( entry ) , page );
 		}
 		return this.pages.get( this.placeOf( entry ) );
@@ -1056,7 +1062,7 @@ const Waiting = {
 		if ( !last || !Away.isAway && !this.due().includes( last ) ) return null;
 		const name = this.actionOf( last );
 		const together = all.filter( ( one ) => this.actionOf( one ) === name );
-		return { isSent: together.some( ( { wasSent } ) => wasSent ) , action: name , entries: together , at: last.at , label: last.act.label , name: last.changes.at( -1 ).name , view: last.act.view };
+		return { isSent: together.some( ( { wasSent } ) => wasSent ) , action: name , entries: together , at: last.at , order: last.order , label: last.act.label , name: last.changes.at( -1 ).name , view: last.act.view };
 	},
 
 	// markBack notes that an action takes another one back. It is no step of its own then.
@@ -1152,7 +1158,7 @@ const Waiting = {
 
 	// freshen has what a page watches read again.
 	freshen( page , touched ) {
-		if ( page !== Page.current || page.past ) return;
+		if ( !Page.isShown( page ) || page.past ) return;
 		for ( const [ collection , ids ] of touched ) Frame.tell( { event: "fresh" , collection , all: false , ids: [ ...ids ] } );
 	},
 
@@ -1167,7 +1173,7 @@ const Waiting = {
 	},
 
 	isOf( { app , account } , page ) {
-		return Boolean( page ) && app.id === page.app.id && account === page.me.id;
+		return Boolean( page ) && app.id === page.app.id && Sides.all( page ).some( ( { me } ) => me.id === account );
 	},
 
 	// all gives what waits of every app and account that this browser can open, first that of the
@@ -1189,7 +1195,7 @@ const Waiting = {
 
 	// tellPage lets a page look again at docs that are not what it was told.
 	tellPage( page , touched ) {
-		if ( !page || page !== Page.current || page.past ) return;
+		if ( !page || !Page.isShown( page ) || page.past ) return;
 		this.freshen( page , touched );
 		const docs = [ ...touched ].flatMap( ( [ collection , ids ] ) => [ ...ids ].map( ( id ) => ( { collection , id , deleted: false } ) ) );
 		if ( page.hears && docs.length > 0 ) Frame.tell( { event: "changed" , isFromOthers: true , docs } );

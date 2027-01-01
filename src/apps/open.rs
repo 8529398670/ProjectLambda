@@ -161,8 +161,19 @@ impl Apps {
 			}
 		}
 		let mut found = may;
-		found.sort_by_key( |member| app.instances.iter().position( |id| *id == member.instance ) );
+		// Their own place comes before one as a guest.
+		found.sort_by_key( |member| {
+			let place = app.instances.iter().position( |id| *id == member.instance );
+			( member.stands_for.is_some() , place )
+		});
 		Ok( found )
+	}
+
+	/// Those of these accounts that somebody chooses from. Where they open the app at home, the page
+	/// shows the other side too, so there is nothing to choose.
+	fn to_choose( all: &[ Member ] ) -> Vec<&Member> {
+		let is_home = |id: Uuid| all.iter().any( |one| one.id == id );
+		all.iter().filter( |one| !one.stands_for.is_some_and( is_home ) ).collect()
 	}
 
 	/// The apps that an account may open now, with what their pages reach.
@@ -318,7 +329,8 @@ impl Apps {
 		shown.sort_by_key( |( app , _ )| app.name.to_lowercase() );
 		let mut items = Vec::new();
 		for ( app , accounts ) in shown {
-			let ids: Vec<_> = accounts.iter().map( |member| Json::from( member.id ) ).collect();
+			let ids = Self::to_choose( &accounts );
+			let ids: Vec<_> = ids.into_iter().map( |member| Json::from( member.id ) ).collect();
 			let mut item = vec![
 				( "opens_as" , Json::List( ids ) ) ,
 				( "name" , app.name.as_str().into() ) ,
@@ -419,7 +431,11 @@ impl Apps {
 		if self.instances_of( &app ).count() > 1 {
 			base += &format!( "/~{}" , instance.short_name() );
 		}
-		let own = all.iter().map( |member| self.people.show_account( member ) ).collect();
+		let own = Self::to_choose( &all );
+		let own = own.into_iter().map( |member| self.people.show_account( member ) ).collect();
+		let is_own = call.site.app.is_some();
+		let is_guest = member.stands_for.is_some();
+		let sides = self.sides_for( signed_in.session , &app , &page , &member , is_own )?;
 		let from_backup = self.people.database().view( restored )?;
 		let secret = self.people.page_file_secret( signed_in.session , page.id , page.version );
 		Ok( Json::object( [
@@ -463,12 +479,71 @@ impl Apps {
 				)? ,
 			) ,
 			( "offline" , instance.offline().to_json() ) ,
+			( "sides" , Json::List( sides ) ) ,
+			( "is_guest" , is_guest.into() ) ,
 			( "repo" , page.repo.as_str().into() ) ,
 			( "lambdas" , self.lambdas_of( &page , &instance ) ) ,
 			( "pick" , self.people.show_pick()? ) ,
 			// So that the shell knows why docs can be older than those that it had.
 			( "restored" , from_backup.map( FromBackup::to_json ).into() ) ,
 		]))
+	}
+
+	/// What a page reaches in the instances that are linked with the one it is open in: the collections
+	/// with the names that it uses. It calls lambdas there only if the app opens there too. With `is_own`
+	/// the page is at the app's own address.
+	fn sides_for(
+		&self ,
+		session: Uuid ,
+		app: &App ,
+		page: &Piece ,
+		member: &Member ,
+		is_own: bool ,
+	) -> Result<Vec<Json>> {
+		let mut sides = Vec::new();
+		for side in self.people.sides_of( member )? {
+			let Some( instance ) = self.people.instance( side.instance ) else { continue };
+			let there = |name: &String| instance.collections.find( name ).is_some();
+			let collections: BTreeMap<_ , _> = page
+				.collections
+				.iter()
+				.filter( |( name , _ )| there( name ) )
+				.map( |( name , access )| ( name.clone() , *access ) )
+				.collect();
+			if collections.is_empty() {
+				continue;
+			}
+			let opens = app.instances.contains( &side.instance )
+				&& self.people.may_open( &side , app.id )?;
+			// The keys at an app's own address are only for accounts that it opens with.
+			if is_own && !opens {
+				continue;
+			}
+			let reach = Reach {
+				app: app.id ,
+				collections: collections.clone() ,
+				lambdas: if opens { page.lambdas.clone() } else { BTreeSet::new() } ,
+				piece: page.id ,
+				name: page.name.clone() ,
+				repo: page.repo.clone() ,
+				..Reach::of_host( instance.id , side.id )
+			};
+			let ( key , ends ) = self.people.new_page_key( session , reach );
+			let lambdas =
+				if opens { self.lambdas_of( page , &instance ) } else { Json::List( Vec::new() ) };
+			let whose = ( side.id , self.people.role_of( side.id )? );
+			sides.push( Json::object( [
+				( "instance" , instance.to_json() ) ,
+				( "key" , key.into() ) ,
+				( "key_ends" , ends.into() ) ,
+				( "me" , Json::object( side.fields() ) ) ,
+				( "collections" , collections_of( &collections , &instance , whose , app.offline )? ) ,
+				( "offline" , instance.offline().to_json() ) ,
+				( "lambdas" , lambdas ) ,
+				( "opens" , opens.into() ) ,
+			]));
+		}
+		Ok( sides )
 	}
 
 	/// Gives a key to these collections for a screen of the shell. No page is open there.

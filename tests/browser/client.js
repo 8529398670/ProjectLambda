@@ -17,11 +17,11 @@ const Crypt = vm.runInThisContext( "Crypt" );
 await Crypt.start();
 if ( Crypt.trouble ) throw new Error( `the shell's checks failed: ${Crypt.trouble}` );
 
-const names = [ "device" , "updating" , "connection" , "transport" , "fields" , "query" , "pick" , "picks" , "owner" , "owner_key" , "keys" , "app_keys" , "store" , "lists" , "trust" , "shared" , "back" , "right" , "firsts" , "went" , "called" , "renewing" , "granting" , "copy" , "sharing" , "visits" , "sites" , "docs" , "files" , "links" , "stream" , "undo" , "recovery" , "sign_in" , "joining" , "carrying" , "security" , "merge" , "union" ];
+const names = [ "device" , "updating" , "connection" , "transport" , "fields" , "query" , "pick" , "picks" , "owner" , "owner_key" , "keys" , "app_keys" , "store" , "lists" , "trust" , "shared" , "back" , "right" , "firsts" , "went" , "called" , "renewing" , "granting" , "copy" , "sides" , "sharing" , "visits" , "sites" , "docs" , "files" , "links" , "stream" , "undo" , "recovery" , "sign_in" , "joining" , "carrying" , "security" , "merge" , "union" , "linked" ];
 const files = await Promise.all( names.map( ( name ) => read( `js/${name}.js` ) ) );
 // Each client gets a connection of its own from this.
 const load = new Function( "Text" , "navigator" , "fetch" , "location" , `${files.join( "\n" )}\n// Docs asks the page that is open, and there are no screens here.
-const Shell = { main: "" , open: async () => {} };
+const Shell = { main: "" , isOwner: true , open: async () => {} };
 // Whoever is asked here says yes.
 const Ask = { show: async () => true };
 const Frame = { ASKED: "asked" };
@@ -55,14 +55,15 @@ const Kept = {
 const SavedPages = { keep: () => {} , forget: async () => {} };
 const Removed = { begin: () => {} };
 const Past = { inputOf: ( page , verb , input ) => input };
-const Page = { send: ( page , request , beside ) => Transport.ask( { ...request , key: page.key } , beside ) , renew: async () => null , current: null , isOpen: () => true , addressOf: () => "/" , isView: () => true , pathOf: ( page , view ) => view };
+const Page = { send: ( page , request , beside ) => Transport.ask( { ...request , key: page.key } , beside ) , renew: async () => null , current: null , isOpen: () => true , isShown: () => true , addressOf: () => "/" , isView: () => true , pathOf: ( page , view ) => view };
 // One for all that an account can open.
 Page.openAccount = async ( account ) => {
 	const page = await Transport.send( "api_keys.page" , { account } );
 	await Picks.take( page.me.id , page.pick );
 	return page;
 };
-return { Picks , Shared , Sharing , Granting , Links , Trust , ListText , Device , Connection , Transport , Owner , Keys , AppKeys , Docs , Files , Page , Store , Jobs , Undo , OwnerKey , SignIn , Joining , Letting , Carrying , Merge , Union };` );
+Page.openBare = Page.openAccount;
+return { Picks , Shared , Sharing , Granting , Links , Trust , ListText , Device , Connection , Transport , Owner , Keys , AppKeys , Docs , Files , Page , Store , Jobs , Undo , OwnerKey , SignIn , Joining , Letting , Carrying , Merge , Union , Linked };` );
 
 // fetchOnce is fetch with a line of its own for each request. Node's own keeps lines open,
 // and they are no good after the host was started again.

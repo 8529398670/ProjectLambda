@@ -10,6 +10,7 @@ use crate::collections;
 use crate::docs::Docs;
 use crate::encryption::Uuid;
 use crate::json::Json;
+use crate::lists;
 use crate::names;
 use crate::people::Instance;
 use crate::wire::{ Call , Failure , Input };
@@ -53,6 +54,23 @@ impl Manage {
 			items.push( Json::Object( shown ) );
 		}
 		Ok( Json::object( [ ( "items" , Json::List( items ) ) ] ) )
+	}
+
+	/// Says whom a link between two instances would cover, before it is saved, and how many docs are of
+	/// everyone in each of them. Those open for the other side too if its people count as everyone.
+	pub( super ) fn preview_link( &self , _: &Call , input: &Input ) -> Result<Json> {
+		let ( instances , people , both ) = self.people().preview_link( input )?;
+		let mut sides = Vec::new();
+		for ( id , people ) in instances.into_iter().zip( people ) {
+			let Some( instance ) = self.people().instance( id ) else { continue };
+			let docs = instance.database.view( lists::docs_of_everyone )?;
+			sides.push( Json::object( [
+				( "instance" , instance.to_json() ) ,
+				( "people" , people.into() ) ,
+				( "docs" , count( docs.len() ) ) ,
+			]));
+		}
+		Ok( Json::object( [ ( "sides" , Json::List( sides ) ) , ( "both" , both.into() ) ] ) )
 	}
 
 	/// Makes one. From another one come the settings of the collections and the apps that are

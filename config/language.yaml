@@ -662,6 +662,7 @@ everyone:
   why_other_instance: The group is in another instance.
   why_not_managed: You do not manage the group.
   why_not_in_group: They are not in the group.
+  why_guest: They are a guest here, and go by the link between the instances.
 
 why:
   heading: Why can't they open this?
@@ -675,6 +676,7 @@ why:
   no_app: This instance does not have the app.
   "off": "{app} is switched off for {name}."
   limited: "{app} is only for some people and groups, and {name} is not one of them."
+  linked: "{name} is a guest here, and the link between the instances does not open apps."
   place_ended: "The time of {name} in this instance is over."
   not_shared: "It is not shared with {name}. It belongs to {owner}, who can share it."
   share_ended: "It was shared with {name}, but that time is over. It belongs to {owner}, who can share it again."
@@ -818,6 +820,41 @@ instance_merge:
   final: "You cannot take this apart again. {name} stays, with its settings and without people, until you remove it."
   started: "It has begun. The People screen shows how far it is."
   some_left: "It has begun, but these could not go: {names}. Merge again to try them once more."
+
+linked:
+  heading: Instances that work together
+  look: See what will happen
+  bar: "{app} · {instance}"
+  body: People of two linked instances can find each other, share, and use each other's apps. Each instance keeps its own docs.
+  add: Link two instances
+  from: One instance
+  to: The other instance
+  only: "Only these groups of {name}"
+  only_help: With none of them, everyone there is covered.
+  sees: See each other
+  sees_help: They find the people of the other side when they share something.
+  shares: Share
+  shares_help: Docs can be shared across. They show in the app that each side has.
+  opens: Open each other's apps
+  opens_help: Apps that are only for some groups stay that way.
+  counts: Count as everyone
+  counts_help: What is shared with everyone is open for the other side too.
+  role: What they are on the other side
+  role_help: Nobody is ever an admin through a link.
+  covers: "{name}: {people} people"
+  gets_in: "{people} people of {name} get a guest place in {into}."
+  both: "People who are in both already and keep their own place: {count}."
+  is_on: "{what}: yes"
+  is_off: "{what}: no"
+  opens_docs: "{docs} docs in {name} are shared with everyone, and open for people of {from}."
+  browsers: Somebody new has what is shared with them once their browser was here.
+  save: Save the link
+  saved: The link is saved.
+  away: One of the two is in the trash.
+  guest: A guest from a linked instance
+  end: End the link
+  end_help: The guests of both sides are out at once. Nothing is deleted, and linking again starts everything where it was.
+  ended: The link has ended.
 
 share_again:
   heading: Share these docs again?
@@ -1677,6 +1714,8 @@ activity:
   did_instances_remove: Removed an instance
   did_instances_rename: Renamed an instance
   did_instances_set_limits: Changed the limits of an instance
+  did_links_between_end: Ended the link between two instances
+  did_links_between_save: Linked two instances
   did_invites_accept: Joined another instance
   did_invites_cancel: Cancelled an invite
   did_invites_extend: Changed the end of an invite

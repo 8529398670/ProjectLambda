@@ -108,6 +108,7 @@ impl Filter {
 			role: place.account.role.clone() ,
 			time_zone: zone.to_owned() ,
 			is_over: place.is_over ,
+			stands_for: place.account.guest_of() ,
 		};
 		opens( &member , app )
 	}
@@ -174,6 +175,7 @@ impl Row {
 				( "groups" , Json::List( groups.collect() ) ) ,
 				( "ends" , place.account.ends.map( |day| day.to_string() ).into() ) ,
 				( "is_over" , place.is_over.into() ) ,
+				( "is_guest" , place.account.is_guest().into() ) ,
 				( "may_change" , ( self.id != from && place.own.may_manage( place.rank ) ).into() ) ,
 			])
 		});
@@ -253,7 +255,7 @@ impl People {
 			// The first one is what the row opens: where they are looked for, or else where they joined first.
 			places.sort_by_key( |one| {
 				let is_elsewhere = filter.instance.is_some_and( |id| id != one.account.instance );
-				( is_elsewhere , one.account.made , one.id )
+				( is_elsewhere , one.account.is_guest() , one.account.made , one.id )
 			});
 			let row = Row { id , person , used: uses.get( &id ).copied() , places };
 			if filter.fits( &row , now , opens )? {

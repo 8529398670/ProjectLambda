@@ -33,6 +33,7 @@ mod endless;
 mod escrow;
 mod files;
 mod forged_rights;
+mod guests;
 mod keyed;
 mod links;
 mod lists;

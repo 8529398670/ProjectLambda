@@ -5,7 +5,7 @@ class Visited extends Copy {
 		super( id , page.instance.id , page.me.id );
 		this.page = page;
 		// Whoever made the link decides what it shows, so there is nothing else to look up.
-		this.lists = { load: async () => {} , newest: () => null , rights: () => ( { can: "read" , manages: false } ) };
+		this.lists = { load: async () => {} , openMerged: async () => {} , newest: () => null , rights: () => ( { can: "read" , manages: false } ) };
 		// The number of the newest secret that a doc needed, and when it was asked for.
 		Object.assign( this , { needed: 0 , askedAt: -Infinity } );
 	}

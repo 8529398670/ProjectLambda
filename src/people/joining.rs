@@ -168,7 +168,9 @@ impl People {
 			let all = tx.all::<Account>( ACCOUNTS )?;
 			let is_there = person.owner
 				|| all.iter().any( |( _ , one )| {
-					one.person == from.person && one.instance == invite.instance
+					one.person == from.person
+						&& one.instance == invite.instance
+						&& !one.is_guest()
 				});
 			if is_there {
 				let problem = "You already have an account there.";

@@ -1057,6 +1057,8 @@ impl Carrying {
 				&Self::collections_there( &from , &to ) ,
 			)?;
 			self.people.end_account( carry.account )?;
+			// The links of the old place do not cover them any more, and those of the new one do.
+			self.people.settle_links()?;
 			self.reach( id , State::Clearing )?;
 			self.docs.clear( &route )?;
 			for account in std::iter::once( &carry.account ).chain( carry.behind.keys() ) {

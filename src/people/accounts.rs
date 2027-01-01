@@ -44,13 +44,23 @@ pub struct Member {
 	pub time_zone: String ,
 	/// Whether their end date there has come.
 	pub is_over: bool ,
+	/// The account at home that it is for, if it is the place of a guest.
+	pub stands_for: Option<Uuid> ,
 }
 
 impl Member {
 	/// Somebody who came with a link. Nothing is known of them.
 	pub( crate ) fn visitor( instance: Uuid , link: Uuid ) -> Self {
 		let ( name , time_zone ) = ( String::new() , String::new() );
-		Self { id: link , instance , name , role: "visitor".to_owned() , time_zone , is_over: false }
+		Self {
+			id: link ,
+			instance ,
+			name ,
+			role: "visitor".to_owned() ,
+			time_zone ,
+			is_over: false ,
+			stands_for: None ,
+		}
 	}
 
 	/// Whoever sent something to a webhook. A lambda hears that it is one, and not who owns it.
@@ -64,6 +74,7 @@ impl Member {
 			role: "webhook".to_owned() ,
 			time_zone ,
 			is_over: self.is_over ,
+			stands_for: None ,
 		}
 	}
 
@@ -100,10 +111,19 @@ impl People {
 				let Some( instance ) = self.instance( account.instance ) else { continue };
 				let time_zone = read_person( tx , person )?.time_zone;
 				let is_over = account.is_over( &time_zone , ( self.now )() );
+				let stands_for = account.guest_of();
 				let Account { name , role , made , .. } = account;
 				let id = Uuid::from_slice( &place )?;
-				let member =
-					Member { id , instance: instance.id , name , role , time_zone , is_over };
+				let instance_id = instance.id;
+				let member = Member {
+					id ,
+					instance: instance_id ,
+					name ,
+					role ,
+					time_zone ,
+					is_over ,
+					stands_for ,
+				};
 				found.push( ( ( instance.name().to_lowercase() , made , id.0 ) , member ) );
 			}
 			Ok( found )
@@ -134,6 +154,10 @@ impl People {
 	pub( crate ) fn all_places( &self ) -> Result<Vec<( Uuid , String , Arc<Instance> )>> {
 		let mut found = Vec::new();
 		for ( place , one ) in self.database.view( |tx| tx.all::<Account>( ACCOUNTS ) )? {
+			// Nothing is moved or merged by the place of a guest.
+			if one.is_guest() {
+				continue;
+			}
 			if let Some( instance ) = self.instance( one.instance ).filter( |one| !one.is_test ) {
 				found.push( ( Uuid::from_slice( &place )? , one.name , instance ) );
 			}
@@ -156,6 +180,7 @@ impl People {
 			( "name" , member.name.as_str().into() ) ,
 			( "role" , member.role.as_str().into() ) ,
 			( "is_over" , member.is_over.into() ) ,
+			( "stands_for" , member.stands_for.into() ) ,
 			( "instance" , self.instance( member.instance ).map( |one| one.to_json() ).into() ) ,
 		])
 	}
@@ -252,8 +277,9 @@ impl People {
 				.context( "a key is for an account that does not exist" )?;
 			let time_zone = read_person( tx , account.person )?.time_zone;
 			let is_over = account.is_over( &time_zone , ( self.now )() );
+			let stands_for = account.guest_of();
 			let Account { name , role , instance , .. } = account;
-			Ok( Member { id , instance , name , role , time_zone , is_over } )
+			Ok( Member { id , instance , name , role , time_zone , is_over , stands_for } )
 		})
 	}
 

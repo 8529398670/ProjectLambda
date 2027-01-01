@@ -8,6 +8,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use jiff::Timestamp;
 
+use super::guests::guest;
 use super::save::{ Known , follow };
 use super::stands::{ acts_as , all as all_stands , fronts };
 use super::store::{ Head , SealedSecret , Version , accounts_in , everyone , find , pair , version_place };
@@ -71,7 +72,7 @@ pub( crate ) fn groups_of( sight: &Sight , all: bool ) -> Result<Vec<Json>> {
 		heads.iter().map( |place| Uuid::from_slice( place ) ).collect::<Result<_ , _>>()?
 	} else {
 		let own = of_account( tx , sight.account )?.into_iter().map( |( _ , id )| id );
-		own.chain( everyone( tx )? ).collect()
+		own.chain( everyone_for( sight )? ).collect()
 	};
 	let mut found = Vec::new();
 	for id in ids {
@@ -375,7 +376,9 @@ pub( crate ) fn due(
 		let mut waiting = Vec::new();
 		for who in list.members.iter().filter_map( super::text::Member::who ) {
 			let can_have = match who {
-				Who::Account( id ) => known.get( &id ).is_some_and( Option::is_some ) ,
+				Who::Account( id ) => {
+					known.get( &id ).is_some_and( Option::is_some ) && guest( tx , id )?.shares
+				}
 				Who::Group( id ) => find( tx , id )?.is_some_and( |( head , _ )| head.gone.is_none() ) ,
 			};
 			let is_on = list.what_can( who , Timestamp::now() ).is_some();
@@ -480,8 +483,24 @@ pub( crate ) fn is_in_any( sight: &Sight , names: &[ String ] ) -> Result<bool> 
 fn own_groups( sight: &Sight ) -> Result<Vec<Uuid>> {
 	let mut ids: Vec<_> =
 		of_account( sight.tx , sight.account )?.into_iter().map( |( _ , id )| id ).collect();
-	ids.extend( everyone( sight.tx )? );
+	ids.extend( everyone_for( sight )? );
 	Ok( ids )
+}
+
+/// The group of everybody, if the account is in it. A guest only is if the link says so.
+fn everyone_for( sight: &Sight ) -> Result<Option<Uuid>> {
+	let guest = guest( sight.tx , sight.account )?;
+	Ok( everyone( sight.tx )?.filter( |_| guest.shares && guest.counts ) )
+}
+
+/// The docs that everybody in the instance gets to, each once.
+pub( crate ) fn docs_of_everyone( tx: &Tx ) -> Result<BTreeSet<( Uuid , Uuid )>> {
+	let mut found = BTreeSet::new();
+	let Some( everyone ) = everyone( tx )? else { return Ok( found ) };
+	for list in super::save::lists_with( tx , everyone )?.into_iter().chain( [ everyone ] ) {
+		found.extend( super::docs_under( tx , list )? );
+	}
+	Ok( found )
 }
 
 /// What the versions of lists take that an account signed, or one that was merged into it.

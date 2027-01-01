@@ -386,7 +386,9 @@ impl People {
 				let person = read_person( tx , from.person )?;
 				is_there = person.owner
 					|| tx.all::<Account>( ACCOUNTS )?.iter().any( |( _ , one )| {
-						one.person == from.person && one.instance == found.instance
+						one.person == from.person
+							&& one.instance == found.instance
+							&& !one.is_guest()
 					});
 				current = Some( person.name );
 			}

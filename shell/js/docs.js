@@ -416,10 +416,10 @@ const Docs = {
 	// showClosed says once for each page how to open docs here.
 	async showClosed( page ) {
 		// A page that is held until the person goes on has a line about it already.
-		if ( page.saidClosed || page !== Page.current || Pass.held ) return;
+		if ( page.saidClosed || !Page.isShown( page ) || Pass.held ) return;
 		page.saidClosed = true;
 		const isYes = await Ask.show( Text.get( "account.closed_heading" ) , Text.get( "home.closed" ) , Text.get( "home.closed_link" ) , Text.get( "ask.not_now" ) );
-		if ( !isYes || page !== Page.current ) return;
+		if ( !isYes || !Page.isShown( page ) ) return;
 		history.pushState( null , "" , "/_host/account" );
 		Shell.open();
 	},

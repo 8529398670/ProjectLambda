@@ -397,6 +397,7 @@ impl Docs {
 			return Err( wrong().into() );
 		}
 		let from = self.signer( reach , &instance )?;
+		self.check_coming( &instance , from.account , &into )?;
 		let known = self.known_in( &instance )?;
 		instance.database.update( |tx| {
 			let mut size = 0;
@@ -429,6 +430,7 @@ impl Docs {
 		let from = self.signer( reach , &instance )?;
 		let known = self.known_in( &instance )?;
 		let ( group , size , list ) = ( change.group() , change.size() , change.id() );
+		self.check_coming( &instance , from.account , &change )?;
 		let share = shares::read_what( reach , &instance , input , list )?;
 		let ( done , new ) = instance.database.update( |tx| {
 			if change.needs_room( tx )? {
@@ -468,6 +470,19 @@ impl Docs {
 		Ok( done )
 	}
 
+	/// Refuses to put somebody on a list whom the caller does not find, because of a link between
+	/// instances. Everybody is on the list of everybody, whoever it is that keeps it.
+	fn check_coming( &self , instance: &Instance , from: Uuid , change: &lists::Change ) -> Result<()> {
+		let new = instance.database.view( |tx| change.comes( tx ) )?;
+		if new.is_empty() || change.id() == lists::everyone_of( instance.id ) {
+			return Ok( () );
+		}
+		if new.is_disjoint( &self.people.hidden_from( from )? ) {
+			return Ok( () );
+		}
+		Err( Failure::bad_input( "list" , "Somebody on the list is not in this instance." ).into() )
+	}
+
 	/// Who should open the host, because a list that they manage waits for their browser.
 	pub( crate ) fn lists_to_tell( &self , now: Timestamp ) -> Result<Vec<Thing>> {
 		let mut found = Vec::new();
@@ -501,10 +516,19 @@ impl Docs {
 		let others = self.people.others_in( instance.id , false )?;
 		let is_used =
 			instance.collections.all().iter().any( |one| one.sharing.seen_by == SeenBy::Everyone );
+		let counted = instance.database.view( |tx| {
+			let mut counted = Vec::new();
+			for one in &others {
+				if lists::counts( tx , one.id )? {
+					counted.push( one );
+				}
+			}
+			Ok( counted )
+		})?;
 		let everyone =
-			( role >= Role::Admin && ( others.len() > 1 || is_used ) ).then( || lists::Everyone {
+			( role >= Role::Admin && ( counted.len() > 1 || is_used ) ).then( || lists::Everyone {
 				id: lists::everyone_of( instance.id ) ,
-				accounts: others
+				accounts: counted
 					.iter()
 					.map( |one| ( one.id , one.role > Role::Viewer , one.role >= Role::Admin ) )
 					.collect() ,
@@ -597,8 +621,14 @@ impl Docs {
 			None => name.to_lowercase().contains( &text ) ,
 		};
 		let mut found: Vec<( String , Json )> = Vec::new();
+		let mut hidden = self.people.hidden_from( reach.account )?;
+		if ids.is_some() && !hidden.is_empty() {
+			// Whoever is on the same list has a name there.
+			let met = instance.database.view( |tx| lists::met_by( tx , reach.account ) )?;
+			hidden.retain( |id| !met.contains( id ) );
+		}
 		for one in self.people.others_in( instance.id , ids.is_some() )? {
-			if fits( &one.id.to_string() , &one.name ) {
+			if !hidden.contains( &one.id ) && fits( &one.id.to_string() , &one.name ) {
 				let shown = Json::object( [
 					( "kind" , "person".into() ) ,
 					( "id" , one.id.into() ) ,

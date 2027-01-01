@@ -69,6 +69,7 @@ const SavedPages = {
 	async keepNow( opened ) {
 		if ( !await Store.lock() ) return;
 		const { key: _ , key_ends: __ , files , restored: ___ , ...page } = opened;
+		page.sides = ( page.sides ?? [] ).map( ( { key: _ , key_ends: __ , ...side } ) => side );
 		await this.heard();
 		if ( page.offline.mode === "off" ) {
 			await this.end( page.instance.id );

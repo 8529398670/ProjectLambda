@@ -238,7 +238,7 @@ impl Carrying {
 			.people
 			.accounts_of( person )?
 			.into_iter()
-			.find( |one| one.id == id && !one.is_over );
+			.find( |one| one.id == id && !one.is_over && one.stands_for.is_none() );
 		let member = member.ok_or_else( nobody )?;
 		let instance = self
 			.people

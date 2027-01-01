@@ -54,7 +54,9 @@ impl Account {
 	/// Whether its end date has come, for a person in this time zone.
 	pub( super ) fn is_over( &self , zone: &str , now: Timestamp ) -> bool {
 		let zone = self.ends_in.as_deref().unwrap_or( zone );
-		self.paused || self.ends.is_some_and( |day| day_in( zone , now ) >= day )
+		self.paused
+			|| self.uncovered.is_some()
+			|| self.ends.is_some_and( |day| day_in( zone , now ) >= day )
 	}
 
 	/// The end date, once it is near.
@@ -80,9 +82,10 @@ pub( super ) fn any_account( tx: &Tx , id: Uuid ) -> Result<Option<Account>> {
 	Ok( tx.get::<Gone>( GONE_ACCOUNTS , id.as_bytes() )?.map( |gone| gone.account ) )
 }
 
-/// Whether a person has a place anywhere. Nobody else can sign in.
+/// Whether a person has a place of their own anywhere. Nobody else can sign in.
 pub( super ) fn has_place( tx: &Tx , id: Uuid , person: &Person ) -> Result<bool> {
-	Ok( person.owner || tx.all::<Account>( ACCOUNTS )?.iter().any( |( _ , one )| one.person == id ) )
+	let is_theirs = |one: &Account| one.person == id && !one.is_guest();
+	Ok( person.owner || tx.all::<Account>( ACCOUNTS )?.iter().any( |( _ , one )| is_theirs( one ) ) )
 }
 
 /// Forgets the accounts that were removed from an instance before it was.
@@ -175,7 +178,7 @@ impl People {
 		let found = self.database.view( |tx| {
 			let found: Option<Account> = tx.get( ACCOUNTS , account.as_bytes() )?;
 			let Some( found ) = found else { return Ok( Err( Failure::key_expired() ) ) };
-			if !found.paused && found.ends.is_none() {
+			if !found.paused && found.uncovered.is_none() && found.ends.is_none() {
 				return Ok( Ok( () ) );
 			}
 			let zone = read_person( tx , found.person )?.time_zone;
@@ -218,7 +221,8 @@ impl People {
 			}
 			Ok( paused )
 		})?;
-		self.end_those( &|_ , account , _ , _| paused.contains( &account ) )
+		self.end_those( &|_ , account , _ , _| paused.contains( &account ) )?;
+		self.settle_links()
 	}
 
 	/// Sets the day on which somebody's place pauses, or takes it away.
@@ -235,6 +239,8 @@ impl People {
 		})?;
 		// A day that has come already counts at once.
 		self.pause_those_over()?;
+		// Whoever can come back can be a guest elsewhere again.
+		self.settle_links()?;
 		Ok( Json::Null )
 	}
 
@@ -250,17 +256,17 @@ impl People {
 			if everywhere && found.own < Role::Owner {
 				return Err( Failure::role_too_low().into() );
 			}
-			let ( mut gone , mut is_last ) = ( Vec::new() , true );
-			for ( place , account ) in tx.all::<Account>( ACCOUNTS )? {
-				if account.person != person {
-					continue;
-				}
-				if everywhere || place == found.id.as_bytes() {
-					let id = Uuid::from_slice( &place )?;
+			let all = tx.all::<Account>( ACCOUNTS )?;
+			let theirs = || all.iter().filter( |( _ , one )| one.person == person );
+			// A guest place does not last longer than the last one of their own.
+			let is_last = everywhere
+				|| theirs().all( |( place , one )| one.is_guest() || place == found.id.as_bytes() );
+			let mut gone = Vec::new();
+			for ( place , account ) in theirs() {
+				if is_last || place == found.id.as_bytes() {
+					let id = Uuid::from_slice( place )?;
 					gone.push( ( account.instance , id ) );
-					self.take_away( tx , id , account )?;
-				} else {
-					is_last = false;
+					self.take_away( tx , id , account.clone() )?;
 				}
 			}
 			if is_last {
@@ -277,21 +283,29 @@ impl People {
 			self.end_page_keys()?;
 		}
 		self.end_those( &|_ , account , _ , _| gone.iter().any( |( _ , id )| *id == account ) )?;
+		self.settle_links()?;
 		Ok( gone )
 	}
 
-	/// Takes accounts away, and all that somebody had whose last place it was.
+	/// Takes accounts away, and all that somebody had whose last place it was. It gives those that are
+	/// gone, by their instance.
 	pub( super ) fn take_away_all(
 		&self ,
 		tx: &WriteTx ,
 		accounts: Vec<( Uuid , Account )> ,
-	) -> Result<()> {
+	) -> Result<Vec<( Uuid , Uuid )>> {
 		let people: BTreeSet<_> = accounts.iter().map( |( _ , one )| one.person ).collect();
+		let mut gone = Vec::new();
 		for ( id , account ) in accounts {
+			gone.push( ( account.instance , id ) );
 			self.take_away( tx , id , account )?;
 		}
 		for person in people {
 			if !has_place( tx , person , &read_person( tx , person )? )? {
+				for ( id , guest ) in super::start_over::accounts_of( tx , person )? {
+					gone.push( ( guest.instance , id ) );
+					self.take_away( tx , id , guest )?;
+				}
 				end_all_of( tx , person , Way::Removed )?;
 				end_links_for( tx , person )?;
 				forget_all_ways( tx , person )?;
@@ -300,7 +314,7 @@ impl People {
 				reports::forget_person( tx , person )?;
 			}
 		}
-		Ok( () )
+		Ok( gone )
 	}
 
 	/// Moves an account to those that are gone. Its keys stay as long as something waits for them.
@@ -321,9 +335,22 @@ impl People {
 		tx.put( GONE_ACCOUNTS , id.as_bytes() , &Gone { account , at: ( self.now )() } )
 	}
 
-	/// The accounts of an instance that were removed, with their names and when that was. Those for which
-	/// another one stands left nothing behind.
+	/// The same as `removed_from`, and the guests that no link covers any more. Those can come back.
 	pub( crate ) fn gone_from( &self , instance: &Instance ) -> Result<Vec<( Uuid , String , Timestamp )>> {
+		let guests = self.database.view( |tx| tx.all::<Account>( ACCOUNTS ) )?;
+		let guests = guests.into_iter().filter( |( _ , one )| one.instance == instance.id );
+		let guests = guests.filter_map( |( place , one )| Some( ( place , one.name , one.uncovered? ) ) );
+		let guests = guests.map( |( place , name , at )| Ok( ( Uuid::from_slice( &place )? , name , at ) ) );
+		let guests = guests.collect::<Result<Vec<_>>>()?;
+		Ok( [ self.removed_from( instance )? , guests ].concat() )
+	}
+
+	/// The accounts of an instance that were removed, with their names and when that was. Those for
+	/// which another one stands left nothing behind.
+	pub( crate ) fn removed_from(
+		&self ,
+		instance: &Instance ,
+	) -> Result<Vec<( Uuid , String , Timestamp )>> {
 		let merged = instance.database.view( lists::merged )?;
 		let all = self.database.view( |tx| tx.all::<Gone>( GONE_ACCOUNTS ) )?.into_iter();
 		let all = all.filter( |( _ , gone )| gone.account.instance == instance.id );
@@ -338,11 +365,14 @@ impl People {
 		let from = call.signed_in()?.person;
 		self.database.view( |tx| {
 			let own = self.managing( tx , from , instance )?;
-			let gone: Option<Gone> = tx.get( GONE_ACCOUNTS , account.as_bytes() )?;
-			let gone = gone.filter( |gone| gone.account.instance == instance );
+			let gone =
+				tx.get::<Gone>( GONE_ACCOUNTS , account.as_bytes() )?.map( |gone| gone.account );
+			let guest: Option<Account> = tx.get( ACCOUNTS , account.as_bytes() )?;
+			let gone = gone.or( guest.filter( |one| one.uncovered.is_some() ) );
+			let gone = gone.filter( |one| one.instance == instance );
 			let gone =
 				gone.ok_or_else( || Failure::not_found( "Nobody like that was removed." ) )?;
-			let may = own.may_manage( rank_of( tx , &gone.account )? );
+			let may = own.may_manage( rank_of( tx , &gone )? );
 			if may { Ok( () ) } else { Err( Failure::role_too_low().into() ) }
 		})
 	}
@@ -374,7 +404,7 @@ impl People {
 			for ( _ , account ) in tx.all::<Account>( ACCOUNTS )? {
 				let is_over = account.is_over( &person.time_zone , now );
 				let is_soon = account.ends_soon( &person.time_zone , now ).is_some();
-				if account.person != from || !( is_over || is_soon ) {
+				if account.person != from || account.is_guest() || !( is_over || is_soon ) {
 					continue;
 				}
 				let Some( instance ) = self.instance( account.instance ) else { continue };

@@ -209,6 +209,9 @@ impl People {
 		if !own.may_manage( rank ) {
 			return Ok( Some( "role_too_low" ) );
 		}
+		if account.is_guest() && !matches!( what , What::App { .. } | What::Groups { .. } ) {
+			return Ok( Some( "guest" ) );
+		}
 		let same = |is_same: bool| Ok( is_same.then_some( "same" ) );
 		match what {
 			What::Role( role ) if !own.may_give( *role ) => Ok( Some( "role_too_low" ) ) ,
@@ -376,8 +379,8 @@ impl People {
 			let ids: Vec<_> = found.will.iter().map( |( id , one )| ( one.instance , *id ) ).collect();
 			match what {
 				What::Remove => {
-					self.take_away_all( tx , found.will )?;
-					return Ok( ( ids , count , Vec::new() ) );
+					let gone = self.take_away_all( tx , found.will )?;
+					return Ok( ( gone , count , Vec::new() ) );
 				}
 				What::Groups { .. } => return Ok( ( Vec::new() , count , ids ) ) ,
 				_ => {}
@@ -423,8 +426,8 @@ impl People {
 	fn after_many( &self , gone: &[ ( Uuid , Uuid ) ] ) -> Result<()> {
 		if !gone.is_empty() {
 			self.end_page_keys()?;
-			return self
-				.end_those( &|_ , account , _ , _| gone.iter().any( |( _ , id )| *id == account ) );
+			self.end_those( &|_ , account , _ , _| gone.iter().any( |( _ , id )| *id == account ) )?;
+			return self.settle_links();
 		}
 		self.pause_those_over()?;
 		for instance in self.instances() {
@@ -558,7 +561,8 @@ impl People {
 			let person = found.account.person;
 			let mut states = BTreeMap::new();
 			for ( place , mut account ) in tx.all::<Account>( ACCOUNTS )? {
-				let is_theirs = account.person == person && account.name != name;
+				let is_theirs =
+					account.person == person && account.name != name && !account.is_guest();
 				let own = if is_theirs {
 					self.role_in( tx , from.person , account.instance )?
 				} else {
@@ -585,6 +589,7 @@ impl People {
 			self.tell_help( tx , person , from.person , "renamed" )?;
 			self.keep_done( tx , call , "rename".to_owned() , states )
 		})?;
+		self.settle_links()?;
 		Ok( Json::Null )
 	}
 }

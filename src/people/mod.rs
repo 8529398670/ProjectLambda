@@ -15,6 +15,7 @@ mod invites;
 mod joining;
 mod leaving;
 mod limits;
+mod linked;
 mod links;
 mod looks;
 mod maintenance;
@@ -144,6 +145,15 @@ struct Account {
 	/// Their own limits, where they differ from those of the instance.
 	#[ serde( default ) ]
 	limits: limits::OwnLimits ,
+	/// The link between instances that made this guest place, if it is one.
+	#[ serde( default ) ]
+	link: Option<Uuid> ,
+	/// The account in the other instance that it is for.
+	#[ serde( default ) ]
+	stands_for: Option<Uuid> ,
+	/// Since when the link does not cover that one. It is paused for as long.
+	#[ serde( default ) ]
+	uncovered: Option<Timestamp> ,
 }
 
 impl Account {
@@ -160,7 +170,20 @@ impl Account {
 			paused: false ,
 			invited_by: None ,
 			limits: limits::OwnLimits::default() ,
+			link: None ,
+			stands_for: None ,
+			uncovered: None ,
 		}
+	}
+
+	/// Whether a link made it, and not somebody who added the person here.
+	fn is_guest( &self ) -> bool {
+		self.link.is_some()
+	}
+
+	/// The account at home that it is for, if it is the place of a guest.
+	fn guest_of( &self ) -> Option<Uuid> {
+		self.stands_for.filter( |_| self.is_guest() )
 	}
 }
 
@@ -206,6 +229,8 @@ pub struct People {
 	set_up: AtomicBool ,
 	/// Lets one `setup.finish` run at a time.
 	setup: Mutex<()> ,
+	/// Lets one look at a time who is covered by the links between instances.
+	linking: Mutex<()> ,
 	/// What comes after it.
 	after_setup: OnceLock<AfterSetup> ,
 	/// What ends with somebody's place besides their pages.
@@ -246,6 +271,7 @@ impl People {
 			now: Box::new( Timestamp::now ) ,
 			set_up: AtomicBool::new( set_up ) ,
 			setup: Mutex::default() ,
+			linking: Mutex::default() ,
 			after_setup: OnceLock::new() ,
 			when_ended: OnceLock::new() ,
 			instances: RwLock::default() ,

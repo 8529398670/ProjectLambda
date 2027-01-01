@@ -228,6 +228,7 @@ const Shell = {
 		Letting.show().catch( ( error ) => console.error( error ) );
 		Carrying.keepUp().catch( ( error ) => console.error( error ) );
 		Union.keepUp().catch( ( error ) => console.error( error ) );
+		Linked.keepUp().catch( ( error ) => console.error( error ) );
 	},
 
 	// findMain finds out whose address this is. A browser that is signed in knows it.
@@ -301,7 +302,7 @@ const Shell = {
 			return this.showWaiting( isLate );
 		}
 		Device.shows( opened.person );
-		this.showBar( opened.me.name , opened.app.name );
+		this.showBar( opened.me.name , opened.app.name , opened.is_guest ? opened.instance.name : "" );
 		Screen.show( "page" );
 		document.title = opened.app.name;
 		Page.show( opened , wanted );
@@ -385,14 +386,14 @@ const Shell = {
 		await SignIn.showSignedOut();
 	},
 
-	showBar( person , app ) {
+	showBar( person , app , instance = "" ) {
 		// Whoever went out of the app is not in its past any more.
 		if ( !app ) {
 			Past.forget();
 			Switch.leave();
 		}
 		document.getElementById( "bar-name" ).textContent = person;
-		Bar.show( app );
+		Bar.show( app , instance );
 		Waiting.arrive( Boolean( app ) );
 		// Nothing waits for the numbers. In the settings the second is a new one each time.
 		Bell.ask();

@@ -36,11 +36,11 @@ impl Crew {
 		self.save( by , draft , &keys ).unwrap();
 	}
 
-	fn on( &self , by: Uuid , verb: &str , input: &Value ) -> Result<Value , Failure> {
+	pub( super ) fn on( &self , by: Uuid , verb: &str , input: &Value ) -> Result<Value , Failure> {
 		self.host().send_as( name_of( by ) , verb , input )
 	}
 
-	fn board( &self , by: Uuid , id: &str , more: &Value ) -> Result<Value , Failure> {
+	pub( super ) fn board( &self , by: Uuid , id: &str , more: &Value ) -> Result<Value , Failure> {
 		let mut input = json!( { "collection": "boards" , "id": id , "data": { "n": 1 } } );
 		for ( name , value ) in more.as_object().unwrap() {
 			input[ name ] = value.clone();
@@ -49,7 +49,7 @@ impl Crew {
 	}
 
 	/// What somebody can do with a board: nothing, `read`, `add` or `change`.
-	fn can( &self , by: Uuid , id: &str ) -> &'static str {
+	pub( super ) fn can( &self , by: Uuid , id: &str ) -> &'static str {
 		let on = |more: Value| {
 			let mut input = json!( { "collection": "boards" , "id": id } );
 			for ( name , value ) in more.as_object().unwrap() {

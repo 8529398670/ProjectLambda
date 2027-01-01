@@ -251,6 +251,8 @@ impl Carrying {
 		})?;
 		if merge.stage == Stage::Begun {
 			let done = Merge { stage: Stage::Done , ..merge.clone() };
+			// The guest places of the one that went stand for the one that stays now.
+			self.people.settle_links()?;
 			self.people.database().update( |tx| tx.replace( MERGES , id.as_bytes() , &done ) )?;
 		}
 		Ok( () )
@@ -410,6 +412,7 @@ impl Carrying {
 			merge.back.iter().try_for_each( |one| save_went( tx , one ) )?;
 			tx.delete( MERGES , id.as_bytes() )
 		})?;
+		self.people.settle_links()?;
 		Ok( true )
 	}
 

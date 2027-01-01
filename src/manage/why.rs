@@ -47,6 +47,7 @@ impl Manage {
 			let why = match shut {
 				Shut::Off => "off" ,
 				Shut::Limited => "limited" ,
+				Shut::Linked => "linked" ,
 			};
 			return Ok( answer( why , app ) );
 		}

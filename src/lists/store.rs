@@ -174,7 +174,8 @@ pub( crate ) fn read(
 		}
 		Ok::<_ , anyhow::Error>( found )
 	};
-	let mut is_seen = gets_to( id )? || everyone( tx )? == Some( id ) || is_lost( &list );
+	let is_everyone = everyone( tx )? == Some( id ) && super::guests::guest( tx , account )?.counts;
+	let mut is_seen = gets_to( id )? || is_everyone || is_lost( &list );
 	if !is_seen && list.kind == Kind::Group {
 		for place in tx.places( LISTS_OF , id.as_bytes() , None , usize::MAX )? {
 			is_seen |= gets_to( Uuid::from_slice( &place[ 16.. ] )? )?;

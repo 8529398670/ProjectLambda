@@ -65,7 +65,7 @@ impl People {
 			let problem = "Only somebody with an account of their own can be added like this.";
 			return Err( Failure::not_possible( problem ).into() );
 		}
-		if accounts_of( tx , person_id )?.iter().any( |( _ , one )| one.instance == instance ) {
+		if Self::homes_of( tx , person_id )?.iter().any( |( _ , one )| one.instance == instance ) {
 			return Err( Failure::not_possible( "This person is there already." ).into() );
 		}
 		let by_account = accounts_of( tx , by )?.into_iter().next().map( |( id , _ )| id );

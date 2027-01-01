@@ -32,6 +32,8 @@ const Live = {
 	early: new Map(),
 	// What stands for this tab in the messages that it sends.
 	from: "",
+	// The same for each side of the page, with a stream of its own.
+	besides: [],
 
 	start() {
 		document.addEventListener( "visibilitychange" , () => {
@@ -67,12 +69,30 @@ const Live = {
 		// What it said last about the lists of each: one text for the rights of this person, and
 		// one for who is on them.
 		page.lists = {};
+		for ( const side of page.sides ) this.beside( side );
 		if ( !document.hidden ) this.open();
+	},
+
+	// beside begins for a side of the page that is open, and leaveSide ends that.
+	beside( side ) {
+		const live = Object.assign( Object.create( this ) , { page: side , stop: null , id: null , waiting: [] , last: null , timer: 0 , running: Promise.resolve() , places: new Map() , early: new Map() , from: Transport.newId() , besides: [] } );
+		side.live = live;
+		this.besides.push( live );
+		if ( !document.hidden ) live.open();
+	},
+
+	leaveSide( side ) {
+		this.besides = this.besides.filter( ( one ) => one !== side.live );
+		side.live.close();
+		for ( const id of side.live.places.keys() ) this.tell( side.main , { event: "left" , place: id } );
+		side.live.page = null;
 	},
 
 	end() {
 		clearTimeout( this.timer );
 		this.close();
+		for ( const live of this.besides ) live.page = null;
+		this.besides = [];
 		this.page = null;
 		this.places.clear();
 		this.early.clear();
@@ -83,13 +103,14 @@ const Live = {
 	// forget is for a page that loaded again. It listens to nothing yet.
 	forget( page ) {
 		if ( page !== this.page ) return;
-		for ( const id of [ ...this.places.keys() ] ) this.leave( id );
+		for ( const live of [ this , ...this.besides ] ) for ( const id of [ ...live.places.keys() ] ) live.leave( id );
 		page.watches = false;
 		page.reads = new Set();
 		this.hideLine();
 	},
 
 	close() {
+		for ( const live of this.besides ) live.close();
 		this.stop?.abort();
 		this.stop = null;
 		this.id = null;
@@ -97,6 +118,7 @@ const Live = {
 
 	async open() {
 		const { page } = this;
+		for ( const live of this.besides ) live.open();
 		if ( !page || this.stop ) return;
 		const stop = this.stop = new AbortController();
 		const { signal } = stop;
@@ -172,7 +194,7 @@ const Live = {
 
 	// tell says it to the page, unless that shows how something was.
 	tell( page , event ) {
-		if ( page === Page.current && !page.past ) Frame.tell( event );
+		if ( Page.isShown( page ) && !page.past ) Frame.tell( event );
 	},
 
 	async changed( page , { collection: name , docs , lost , next } ) {
@@ -182,7 +204,7 @@ const Live = {
 		if ( !collection || page.past ) return;
 		const real = await this.realOf( page , collection , docs , lost );
 		this.tell( page , { event: "fresh" , collection: name , all: lost.length > 0 , ids: docs.map( ( { id } ) => id ) } );
-		if ( real.length === 0 || page !== Page.current || page.past ) return;
+		if ( real.length === 0 || !Page.isShown( page ) || page.past ) return;
 		if ( page.hears ) Frame.tell( { event: "changed" , isFromOthers: true , docs: real.map( ( { id , deleted } ) => ( { collection: name , id , deleted } ) ) } );
 		else if ( !page.watches && page.reads.has( name ) ) document.getElementById( "news" ).hidden = false;
 	},
@@ -195,11 +217,20 @@ const Live = {
 			if ( !before ) continue;
 			if ( before[ 1 ] !== now[ 1 ] ) this.tell( page , { event: "access" , collection: name } );
 			if ( before[ 0 ] === now[ 0 ] ) continue;
-			this.tell( page , { event: "fresh" , collection: name , all: true , ids: [] } );
-			if ( page !== Page.current || page.past ) continue;
-			if ( page.hears ) Frame.tell( { event: "changed" , isFromOthers: true , docs: [] } );
-			else if ( !page.watches && page.reads.has( name ) ) document.getElementById( "news" ).hidden = false;
+			this.others( page , name );
 		}
+	},
+
+	// others is for a collection where other docs can be open now.
+	others( page , name ) {
+		this.tell( page , { event: "fresh" , collection: name , all: true , ids: [] } );
+		if ( !Page.isShown( page ) || page.past ) return;
+		if ( page.hears ) Frame.tell( { event: "changed" , isFromOthers: true , docs: [] } );
+		else if ( !page.watches && page.reads?.has( name ) ) document.getElementById( "news" ).hidden = false;
+	},
+
+	othersThan( page , names ) {
+		for ( const name of names ) this.others( page , name );
 	},
 
 	// realOf leaves out what this tab did itself, and docs that say what they said before. Such a
@@ -245,8 +276,9 @@ const Live = {
 
 	// answer gives the envelope for a request of the page.
 	async answer( page , { verb , input } ) {
+		const live = page.main ? page.live : this;
 		try {
-			return { status: 200 , request_id: Transport.newId() , result: await this[ this.VERBS[ verb ] ]( page , Fields.isObject( input ) ? input : {} ) };
+			return { status: 200 , request_id: Transport.newId() , result: await live[ this.VERBS[ verb ] ]( page , Fields.isObject( input ) ? input : {} ) };
 		} catch ( error ) {
 			return Docs.failed( page , error , true );
 		}
@@ -309,6 +341,7 @@ const Live = {
 	},
 
 	pulse() {
+		for ( const live of this.besides ) live.pulse();
 		if ( !this.id || !this.page ) return;
 		for ( const place of this.places.values() ) if ( place.here > 0 ) this.join( this.page , place ).catch( ( error ) => console.debug( error ) );
 	},

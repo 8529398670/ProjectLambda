@@ -8,9 +8,10 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use jiff::Timestamp;
 
 use super::feed::{ Lost , lose };
+use super::guests::{ forget_guest , guest };
 use super::stands::{ acts_as , with_behind };
 use super::store::{
-	EVERYONE , Head , JOINED , Reaches , SealedSecret , Version , find , newest , opens , pair ,
+	EVERYONE , Head , JOINED , Reaches , SealedSecret , Version , everyone , find , newest , opens , pair ,
 	version_place ,
 };
 use super::text::{ Kind , List , Who , Wrong };
@@ -75,6 +76,13 @@ impl Change {
 	/// The UUID of the list.
 	pub fn id( &self ) -> Uuid {
 		self.list.id
+	}
+
+	/// The accounts that it puts on the list and that were not on it.
+	pub fn comes( &self , tx: &Tx ) -> Result<BTreeSet<Uuid>> {
+		let old = find( tx , self.list.id )?.map( |( _ , old )| old );
+		let is_new = |id: &Uuid| !old.as_ref().is_some_and( |old| old.has( *id ) );
+		Ok( self.list.accounts().filter( is_new ).collect() )
 	}
 
 	/// What it takes on the disk.
@@ -147,6 +155,10 @@ impl Change {
 		// The list can name an account that was merged into this one.
 		let as_whom = old.map( |( old , _ )| acts_as( tx , old , signer , false ) ).transpose()?;
 		let as_whom = as_whom.unwrap_or( signer );
+		if !guest( tx , signer )?.shares {
+			let problem = "The link between the instances does not let you share anything.";
+			return Err( Failure::not_allowed( problem ).into() );
+		}
 		list.follows( old , as_whom , from.is_owner ).map_err( Failure::from )?;
 		let old = old.map( |( old , _ )| old );
 		let is_leaving = old.is_some_and( |old| list.is_leaving( old , as_whom ) );
@@ -191,6 +203,15 @@ impl Change {
 							"Somebody on the list is not in this instance." ,
 						)
 						.into() );
+					}
+					if !guest( tx , id )?.shares {
+						if !was_on( who ) {
+							let problem = "Nothing can be shared with somebody on the list.";
+							return Err( Failure::bad_list( problem ).into() );
+						}
+						// The list keeps them, for when the link lets them have it again.
+						keys.remove( &id );
+						continue;
 					}
 					found.flatten()
 				}
@@ -343,16 +364,28 @@ pub( super ) fn follow( tx: &WriteTx , list: &List , old: Option<&List> , now: T
 	Ok( () )
 }
 
+/// The same for one account and one list, after something else changed what it can have.
+pub( super ) fn settle_account(
+	tx: &WriteTx ,
+	list: &List ,
+	account: Uuid ,
+	now: Timestamp ,
+) -> Result<()> {
+	settle( tx , list , &BTreeSet::from( [ account ] ) , now )
+}
+
 /// The same for some accounts and one list.
 fn settle( tx: &WriteTx , list: &List , accounts: &BTreeSet<Uuid> , now: Timestamp ) -> Result<()> {
 	let mut groups = HashMap::new();
 	for id in list.groups() {
 		groups.extend( find( tx , id )?.map( |( _ , group )| ( id , group ) ) );
 	}
+	let everyone = everyone( tx )?;
 	for account in accounts {
 		let place = pair( *account , list.id );
 		let before: Option<Reaches> = tx.get( LISTS_OF , &place )?;
-		if list.rights( *account , now , |id| groups.get( &id ) ).is_none() {
+		let guest = guest( tx , *account )?;
+		if guest.rights( list , *account , everyone , now , |id| groups.get( &id ) ).is_none() {
 			if before.is_some() {
 				tx.delete( LISTS_OF , &place )?;
 				lose_list( tx , *account , list.id , now )?;
@@ -445,5 +478,5 @@ pub( crate ) fn forget_account( tx: &WriteTx , account: Uuid , now: Timestamp ) 
 		tx.delete( LISTS_OF , &pair( account , id ) )?;
 		mark_due( tx , id , now )?;
 	}
-	Ok( () )
+	forget_guest( tx , account )
 }

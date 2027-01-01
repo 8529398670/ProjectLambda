@@ -32,6 +32,8 @@ pub( crate ) enum Shut {
 	Off ,
 	/// It is only for some, and they are not among those.
 	Limited ,
+	/// They are a guest, and the link between the instances does not open apps.
+	Linked ,
 }
 
 impl Rights {
@@ -197,7 +199,12 @@ impl People {
 		found.map_or( Ok( Vec::new() ) , |one| one.database.view( lists::made_groups ) )
 	}
 
-	fn is_in( &self , instance: Uuid , account: Uuid , groups: &BTreeSet<Uuid> ) -> Result<bool> {
+	pub( super ) fn is_in(
+		&self ,
+		instance: Uuid ,
+		account: Uuid ,
+		groups: &BTreeSet<Uuid> ,
+	) -> Result<bool> {
 		let Some( instance ) = self.instance( instance ) else { return Ok( false ) };
 		let names: Vec<_> = groups.iter().map( Uuid::to_string ).collect();
 		instance.database.view( |tx| lists::is_in_any( &lists::Sight::new( tx , account ) , &names ) )
@@ -214,7 +221,13 @@ impl People {
 
 	/// The same, with the rule that says no.
 	pub( crate ) fn what_shuts( &self , member: &Member , app: Uuid ) -> Result<Option<Shut>> {
-		let rights = self.database.view( |tx| rights_of( tx , app , member.instance ) )?;
+		let ( rights , lets_open ) = self.database.view( |tx| {
+			let lets_open = member.stands_for.is_none() || self.lets_open( tx , member.id )?;
+			Ok( ( rights_of( tx , app , member.instance )? , lets_open ) )
+		})?;
+		if !lets_open {
+			return Ok( Some( Shut::Linked ) );
+		}
 		rights.shuts( member.id , Role::read( &member.role ) , |groups| {
 			self.is_in( member.instance , member.id , groups )
 		})
@@ -330,8 +343,10 @@ impl People {
 		self.database.view( |tx| is_limited_to( tx , app , group ) )
 	}
 
-	/// Ends what is open in the apps of an instance for those who may not open them any more.
+	/// Ends what is open in the apps of an instance for those who may not open them any more. A link can
+	/// cover a group, so the guests of the instance can be others too.
 	pub( crate ) fn end_lost( &self , instance: Uuid ) -> Result<()> {
+		self.settle_links()?;
 		let ( accounts , rights ) = self
 			.database
 			.view( |tx| Ok( ( tx.all::<Account>( ACCOUNTS )? , tx.all::<Rights>( APP_RIGHTS )? ) ) )?;

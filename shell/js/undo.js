@@ -14,12 +14,14 @@ const Undo = {
 	// How many docs a question names.
 	NAMES: 3,
 
-	// What was done in this tab, for each account and app, as { name , ids , isSure }, the last one last. The
+	// What was done in this tab, for each account and app, as { name , order , ids , isSure }, the last one last. The
 	// notes that the host gives are signed with one of the `ids`. It holds nothing else, and the
 	// tab has it also after it loaded again.
 	KEY: "lambda-acts",
 	KEPT: 200,
 
+	// The newest number that says in which order things were done here.
+	last: 0,
 	// One after the other, also if someone presses quickly.
 	turn: Promise.resolve(),
 	waits: 0,
@@ -94,8 +96,9 @@ const Undo = {
 			}
 			const here = await this.goHere( page , direction );
 			if ( here !== null ) return here;
-			const next = await this.next( page , direction );
+			const next = await this.nextOf( page , direction );
 			if ( page !== Page.current ) return false;
+			const on = next?.on ?? page;
 			const step = this.stepBefore( page , next , direction );
 			if ( step ) return this.doStep( page , step , direction );
 			if ( !next ) {
@@ -110,14 +113,14 @@ const Undo = {
 				continue;
 			}
 			try {
-				const last = direction === "undo" ? this.lastOf( page ) : null;
-				const shares = direction === "undo" ? this.sharesOf( page , next.action ) : [];
-				const done = await this.take( page , next , direction , skip );
+				const last = direction === "undo" ? this.lastOf( on ) : null;
+				const shares = direction === "undo" ? this.sharesOf( on , next.action ) : [];
+				const done = await this.take( on , next , direction , skip );
 				if ( !done ) return false;
 				this.count( page , next , direction , done.isFinal );
 				this.show( page , next , done );
 				if ( isLeft && shares.length === 0 ) this.say( Text.get( "undo.left" , { names: isLeft } ) );
-				else await this.tellShares( page , next , done , direction , shares , last );
+				else await this.tellShares( on , next , done , direction , shares , last );
 				return true;
 			} catch ( error ) {
 				if ( error.code !== "changed" || Date.now() > end ) throw error;
@@ -130,7 +133,7 @@ const Undo = {
 					if ( !await this.askAbout( page , clashes , direction ) ) return false;
 					skip = true;
 				} else {
-					if ( key_number ) await Keys.of( page.me.id , true );
+					if ( key_number ) await Keys.of( on.me.id , true );
 					await this.wait( this.WAIT );
 				}
 			}
@@ -173,16 +176,16 @@ const Undo = {
 				if ( waits.view ) Page.moveOn( page , this.pathOf( page , waits ) );
 				if ( !await Waiting.undo( waits.entries ) ) throw this.needsHost();
 				// The host can have a part of it already, which is next then.
-				const isPart = page.saved?.has( waits.action );
+				const isPart = waits.on.saved?.has( waits.action );
 				this.move( page , ( { action } ) => action === waits.action && !isPart , waits , direction );
-				if ( !isPart ) this.carry( page , waits.action , [] , direction );
+				if ( !isPart ) this.carry( waits.on , waits.action , [] , direction );
 				return say( waits.label , waits.name );
 			}
 		} else if ( last?.entries ) {
-			await Waiting.redo( page , last.entries );
+			await Waiting.redo( last.on ?? page , last.entries );
 			from.pop();
 			if ( !to.some( ( { action } ) => action === last.action ) ) to.push( { action: last.action } );
-			this.carry( page , last.action , [] , direction );
+			this.carry( last.on ?? page , last.action , [] , direction );
 			return say( last.label , last.name );
 		}
 		if ( !Away.isAway ) return null;
@@ -192,21 +195,22 @@ const Undo = {
 			if ( !back || !await Waiting.undo( back ) ) throw this.needsHost();
 			from.pop();
 			to.push( { action: last.action } );
-			this.carry( page , last.action , [] , direction );
+			this.carry( last.on ?? page , last.action , [] , direction );
 			return say( last.label , last.name );
 		}
-		const saved = direction === "undo" && last && page.saved?.get( last.action );
-		const changes = saved && await Waiting.backOf( page , saved );
+		const on = Sides.all( page ).find( ( { saved } ) => last && saved?.has( last.action ) ) ?? page;
+		const saved = direction === "undo" && last && on.saved?.get( last.action );
+		const changes = saved && await Waiting.backOf( on , saved );
 		if ( !changes ) throw this.needsHost();
 		// It is a change like any other, and waits.
 		const act = Page.actOf( page , { label: saved[ 0 ].act.label } );
-		const envelope = await Docs.answer( page , { verb: "docs.batch" , input: { changes } , ...act } );
+		const envelope = await Docs.answer( on , { verb: "docs.batch" , input: { changes } , ...act } );
 		if ( envelope.error ) throw new HostError( envelope.status , envelope.error );
 		await Waiting.markBack( act.action_id );
 		const about = { label: saved[ 0 ].act.label , name: saved.at( -1 ).changes.at( -1 ).name };
 		from.pop();
-		to.push( { action: last.action , back: act.action_id , ...about } );
-		this.carry( page , last.action , [ act.action_id ] , direction );
+		to.push( { action: last.action , back: act.action_id , on , ...about } );
+		this.carry( on , last.action , [ act.action_id ] , direction );
 		for ( const entry of saved ) Waiting.tellPage( page , Waiting.touchedBy( entry ) );
 		return say( about.label , about.name );
 	},
@@ -214,11 +218,13 @@ const Undo = {
 	// waitsFor gives what waits and is next, or null. What is on its way to the host is saved first,
 	// so that nothing before it is taken back in its place.
 	async waitsFor( page ) {
-		let waits = Waiting.lastOf( page );
+		const look = () => Sides.all( page ).map( ( on ) => ( { on , waits: Waiting.lastOf( on ) } ) ).filter( ( { waits } ) => waits )
+			.map( ( { on , waits } ) => ( { ...waits , on } ) ).sort( ( one , other ) => one.order - other.order ).at( -1 ) ?? null;
+		let waits = look();
 		// The host does not know yet what was taken back without it.
 		if ( ( waits?.isSent || Waiting.hasBack( page ) ) && !Away.isAway ) {
 			await Promise.race( [ Waiting.send().catch( () => {} ) , Waiting.rest( Waiting.PATIENCE ) ] );
-			waits = Waiting.lastOf( page );
+			waits = look();
 		}
 		if ( waits?.isSent || !waits && !Away.isAway && Waiting.hasBack( page ) ) throw this.needsHost();
 		return waits;
@@ -276,9 +282,34 @@ const Undo = {
 		}
 	},
 
+	// nextOf gives what is next on any side of a page: the newest to undo, and to redo what was undone
+	// last, which is the oldest. What was undone on one side before something new was done on
+	// another is not done again after it.
+	async nextOf( page , direction ) {
+		const all = await Promise.all( Sides.all( page ).map( async ( on ) => {
+			if ( direction === "redo" && this.known()[ this.placeOf( on ) ]?.isOver ) return null;
+			try {
+				const next = await this.next( on , direction );
+				return next && { ...next , on };
+			} catch ( error ) {
+				if ( on === page || !Sides.GONE.has( error.code ) ) throw error;
+				return null;
+			}
+		}));
+		// The host gives whole seconds. Within one, this tab knows which came first.
+		const orderOf = ( { on , action } ) => {
+			const { done = [] , undone = [] } = this.known()[ this.placeOf( on ) ] ?? {};
+			return [ ...done , ...undone ].find( ( { name } ) => name === action )?.order ?? 0;
+		};
+		const found = all.filter( Boolean ).sort( ( one , other ) => Date.parse( one.at ) - Date.parse( other.at ) || orderOf( one ) - orderOf( other ) );
+		return found.at( direction === "undo" ? -1 : 0 ) ?? null;
+	},
+
+	placeOf: ( page ) => `${page.me?.id} ${page.app?.id}`,
+
 	async askAbout( page , clashes , direction ) {
 		const text = Text.get( `undo.clash_${direction}` , { names: this.namesOf( clashes.map( ( { name } ) => name || Text.get( "undo.something" ) ) ) } );
-		return await Ask.show( Text.get( "ask.from_app" , { app: page.app.name } ) , text , Text.get( `undo.rest_${direction}` ) , Text.get( "ask.not_now" ) ) && page === Page.current;
+		return await Ask.show( Text.get( "ask.from_app" , { app: page.app.name } ) , text , Text.get( `undo.rest_${direction}` ) , Text.get( "ask.not_now" ) ) && Page.isShown( page );
 	},
 
 	// Taking back.
@@ -377,7 +408,7 @@ const Undo = {
 		const names = made.length > 0 ? namesOf( made ) : this.namesOf( ended );
 		const lines = [ Text.get( `undo.other_${direction}` , { names } ) , ended.length > 0 && Text.get( "undo.other_shares" , { what: Sharing.join( ended ) } ) , gone.length > 0 && Text.get( "undo.other_deletes" , { names: namesOf( gone ) } ) , ...ending.map( ( { name , endsAt } ) => Text.get( "undo.ends" , { name: name || Text.get( "undo.something" ) , time: Build.time( endsAt ) } ) ) , isDoubtful && Text.get( "undo.other_doubtful" ) ];
 		const isYes = await Ask.show( Text.get( "ask.from_app" , { app: page.app.name } ) , lines.filter( Boolean ).join( "\n" ) , Text.get( `undo.${direction}` ) , Text.get( "ask.not_now" ) );
-		if ( !isYes || page !== Page.current ) return false;
+		if ( !isYes || !Page.isShown( page ) ) return false;
 		page.takesOthers = true;
 		return true;
 	},
@@ -449,7 +480,7 @@ const Undo = {
 	// show leads to where it was done. A page that wants to know what changed is told, and any
 	// other is loaded again, at the place where it was.
 	show( page , next , { changed } ) {
-		if ( page !== Page.current ) return;
+		if ( !Page.isShown( page ) ) return;
 		if ( next.view ) Page.moveOn( page , this.pathOf( page , next ) );
 		if ( page.hears ) Frame.tell( { event: "changed" , docs: changed.map( ( { collection , id , file , deleted } ) => ( { collection , id , ...file && { file } , deleted: deleted === true } ) ) } );
 		else Page.again( page );
@@ -502,12 +533,18 @@ const Undo = {
 
 	// note remembers that something was saved here, with the action or actions that signed it. Without
 	// `isSure` it may have changed nothing. `share` has who got something, what they had before, and of what.
-	note( page , action , ids = [ action ] , isSure = true , share = null ) {
+	note( on , action , ids = [ action ] , isSure = true , share = null ) {
+		const page = Sides.mainOf( on );
 		page.undone = [];
-		page.takesOthers = false;
-		this.change( page , ( acts ) => {
+		for ( const side of Sides.all( page ) ) {
+			side.takesOthers = false;
+			if ( side !== on ) this.change( side , ( acts ) => Object.assign( acts , { undone: [] , isOver: true } ) );
+		}
+		this.change( on , ( acts ) => {
+			acts.isOver = false;
+			this.last = Math.max( this.last + 1 , Date.now() );
 			const had = acts.done.find( ( { name } ) => name === action );
-			acts.done = [ ...acts.done.filter( ( one ) => one !== had ) , { name: action , ids: [ ...new Set( [ ...had?.ids ?? [] , ...ids ] ) ] , isSure: isSure || had?.isSure === true , shares: [ ...had?.shares ?? [] , ...share ? [ share ] : [] ] } ].slice( -this.KEPT );
+			acts.done = [ ...acts.done.filter( ( one ) => one !== had ) , { name: action , order: this.last , ids: [ ...new Set( [ ...had?.ids ?? [] , ...ids ] ) ] , isSure: isSure || had?.isSure === true , shares: [ ...had?.shares ?? [] , ...share ? [ share ] : [] ] } ].slice( -this.KEPT );
 			acts.undone = [];
 		});
 		// What it offers is about something before that, and it would hide what the page says.
@@ -517,7 +554,8 @@ const Undo = {
 
 	// noteGiven is for a doc that went to another owner, which nobody takes back. What comes before it is
 	// not what the person means with the next press.
-	noteGiven( page , { part_of , action_id } = {} ) {
+	noteGiven( on , { part_of , action_id } = {} ) {
+		const page = Sides.mainOf( on );
 		if ( !page.done ) return;
 		const action = part_of ?? action_id ?? Transport.newId();
 		// The page names the action, so this is not where the shell keeps whom the person said yes to.
@@ -549,7 +587,7 @@ const Undo = {
 
 	// change changes what the tab knows of its actions.
 	change( page , work ) {
-		const place = `${page.me?.id} ${page.app?.id}`;
+		const place = this.placeOf( page );
 		const all = this.known();
 		const acts = all[ place ] ?? { done: [] , undone: [] };
 		work( acts );
@@ -567,7 +605,8 @@ const Undo = {
 		this.change( page , ( acts ) => {
 			const had = acts[ from ].find( ( { name } ) => name === action );
 			acts[ from ] = acts[ from ].filter( ( one ) => one !== had );
-			acts[ to ] = [ ...acts[ to ] , { name: action , ids: ids.length > 0 ? ids : had?.ids ?? [] , isSure: true , shares: had?.shares ?? [] } ].slice( -this.KEPT );
+			acts.isOver = false;
+			acts[ to ] = [ ...acts[ to ] , { name: action , order: had?.order , ids: ids.length > 0 ? ids : had?.ids ?? [] , isSure: true , shares: had?.shares ?? [] } ].slice( -this.KEPT );
 		});
 	},
 

@@ -9,7 +9,7 @@ const SharingPanel = {
 
 	// open shows a view until somebody closes it.
 	async open( page , draw ) {
-		if ( page !== Page.current || page.past ) throw Docs.failure( 409 , "in_the_past" , Text.get( "history.in_the_past" ) );
+		if ( !Page.isShown( page ) || page.past ) throw Docs.failure( 409 , "in_the_past" , Text.get( "history.in_the_past" ) );
 		this.page = page;
 		await this.show( draw );
 		// A page can open it, and so choose when.

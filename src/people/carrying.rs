@@ -122,7 +122,7 @@ impl People {
 		if to == found.account.instance {
 			return Err( Failure::not_possible( "This person is there already." ).into() );
 		}
-		let there = accounts_of( tx , found.account.person )?;
+		let there = Self::homes_of( tx , found.account.person )?;
 		// The owner can have several in one place, and says if this one joins the one that is there.
 		let joins = !is_own || input.flag( "joins" )?;
 		let there = there.into_iter().find( |( _ , one )| joins && one.instance == to );
@@ -150,7 +150,7 @@ impl People {
 		{
 			return Ok( Some( newest ) );
 		}
-		let there = accounts_of( tx , known.person )?;
+		let there = Self::homes_of( tx , known.person )?;
 		Ok( there.into_iter().find( |( _ , one )| one.instance == instance ).map( |( id , _ )| id ) )
 	}
 
@@ -189,10 +189,11 @@ impl People {
 					continue;
 				};
 				let person = read_person( tx , account.person )?;
-				let there = accounts_of( tx , account.person )?;
+				let there = Self::homes_of( tx , account.person )?;
 				let there =
 					there.into_iter().find( |( _ , one )| one.instance == to.id ).map( |( id , _ )| id );
-				let can_be_there = there.is_some() || !person.owner && !person.service;
+				let can_be_there = !account.is_guest()
+					&& ( there.is_some() || !person.owner && !person.service );
 				let place = match place {
 					_ if !can_be_there => Place::Leave ,
 					Place::Move if person.owner || person.service => Place::Both ,

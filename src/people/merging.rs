@@ -15,7 +15,6 @@ use super::passwords::forget_all_ways;
 use super::restoring::end_all_of;
 use super::roles::Role;
 use super::sessions::{ Way , still_signed_in };
-use super::start_over::accounts_of;
 use super::{ Account , Instance , People , Person , read_person };
 use crate::encryption::Uuid;
 use crate::owner::{ self , Whose };
@@ -175,7 +174,7 @@ impl People {
 		if person.service {
 			return refuse( "A service account cannot be merged." );
 		}
-		let accounts = accounts_of( tx , id )?;
+		let accounts = Self::homes_of( tx , id )?;
 		// Without keys there is nothing that says whose an account is.
 		let Some( first ) = owner::first_text_hash( tx , id )? else {
 			return refuse( "Somebody has not opened the host in a browser yet." );
@@ -259,6 +258,9 @@ impl People {
 fn read_side( tx: &Tx , id: Uuid ) -> Result<( Side , Uuid )> {
 	let account: Option<Account> = tx.get( ACCOUNTS , id.as_bytes() )?;
 	let account = account.ok_or_else( || Failure::not_found( "There is no such account." ) )?;
+	if account.is_guest() {
+		return Err( Failure::not_possible( "The place of a guest cannot be merged." ).into() );
+	}
 	let side = Side { id , person: account.person , name: account.name , role: account.role };
 	Ok( ( side , account.instance ) )
 }

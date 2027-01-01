@@ -204,7 +204,7 @@ const Sharing = {
 
 	askAgain() {
 		const [ here , left ] = [ [] , [] ];
-		for ( const one of this.unanswered ) ( one.page === Page.current ? here : left ).push( one );
+		for ( const one of this.unanswered ) ( Page.isShown( one.page ) ? here : left ).push( one );
 		this.unanswered = here;
 		for ( const { forget } of left ) forget();
 	},
@@ -876,7 +876,7 @@ const Sharing = {
 		const next = ( wait , isFirst = false ) => {
 			this.timer = setTimeout( async () => {
 				if ( page !== Page.current ) return;
-				await this.keepUp( page , isFirst ).catch( ( error ) => console.error( error ) );
+				for ( const side of Sides.all( page ) ) await this.keepUp( side , isFirst ).catch( ( error ) => console.error( error ) );
 				if ( page === Page.current ) next( this.EVERY * ( 0.75 + Math.random() / 2 ) );
 			} , wait );
 		};
@@ -891,15 +891,15 @@ const Sharing = {
 			const context = await this.open( page );
 			await Renewing.finish( page.me.id )?.catch( ( error ) => console.error( error ) );
 			await this.askFirst( page , context ).catch( ( error ) => console.error( error ) );
-			if ( page !== Page.current ) return;
+			if ( !Page.isShown( page ) ) return;
 			const { items , lost , joins , everyone , links } = await context.ask( "lists.due" , {} );
 			const works = [ links.length > 0 && ( () => Links.keepUp( context , links ) ) , ...lost.map( ( id ) => () => this.handOn( page , context , id ) ) , ...items.map( ( item ) => () => this.renew( page , context , item ) ) , () => this.takeOff( page , context ) , everyone && ( () => this.gather( page , context , everyone ) ) , joins.length > 0 && ( () => this.welcome( page , context , joins ) ) ];
 			for ( const work of works.filter( Boolean ) ) {
-				if ( page !== Page.current ) return;
+				if ( !Page.isShown( page ) ) return;
 				// One that does not work keeps nothing else from it.
 				try { await work(); } catch ( error ) { console.error( error ); }
 			}
-			if ( page !== Page.current ) return;
+			if ( !Page.isShown( page ) ) return;
 			await Picks.give( page , context ).catch( ( error ) => console.error( error ) );
 			await Granting.keepUp( page ).catch( ( error ) => console.error( error ) );
 			// A move can wait for copies.
@@ -981,7 +981,7 @@ const Sharing = {
 			const gone = members.filter( ( { manages } ) => manages ).map( ( { account } ) => this.sayOf( names , account ) );
 			const what = lists.newest( id ).kind === "group" ? Text.get( "sharing.hand_on_group" , { group: this.sayOf( names , id ) } ) : Text.get( "sharing.hand_on_doc" );
 			const isYes = await Ask.show( Text.get( "sharing.hand_on_heading" ) , Text.get( "sharing.hand_on" , { gone: this.join( gone ) , name: this.sayOf( names , next.account ) , what } ) , Text.get( "sharing.hand_on_yes" ) , Text.get( "ask.no" ) , { by: page } );
-			if ( page !== Page.current ) return;
+			if ( !Page.isShown( page ) ) return;
 			if ( isYes === null ) return;
 			if ( !isYes ) return Firsts.keep( "refused" , refused , true );
 		}
@@ -1020,7 +1020,7 @@ const Sharing = {
 				const lines = [ Text.get( "sharing.join" , { group: this.sayOf( names , id ) , names: said( asked ) } ) , changing.length > 0 && Text.get( "sharing.join_change" , { names: said( changing ) } ) ];
 				const isYes = await Ask.show( Text.get( "sharing.join_heading" ) , lines.filter( Boolean ).join( " " ) , Text.get( "sharing.join_yes" ) , Text.get( "ask.no" ) , { by: page } );
 				// Whoever went to another page has not answered.
-				if ( page !== Page.current ) return;
+				if ( !Page.isShown( page ) ) return;
 				if ( isYes ) members.push( ...asked );
 				else if ( isYes === false ) for ( const { account } of asked ) Store.keep( "refused" , `${me} ${id} ${account}` , true );
 			}

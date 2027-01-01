@@ -100,10 +100,10 @@ const Manage = {
 	},
 
 	// leave goes back to the list and says something there.
-	leave( text ) {
+	leave( text , steps = 1 ) {
 		this.said = text;
 		this.draft = null;
-		history.back();
+		history.go( -steps );
 	},
 
 	isChanged() {

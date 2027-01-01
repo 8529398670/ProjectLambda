@@ -99,9 +99,10 @@ const Person = {
 	},
 
 	// place is what they are in another instance, for the owner.
-	place( { account , instance , role , groups , ends , is_over , apps , use } ) {
+	place( { account , instance , role , is_guest , groups , ends , is_over , apps , use } ) {
 		const lines = [
 			PeopleList.roleName( role ),
+			is_guest && Text.get( "linked.guest" ),
 			groups.length > 0 && Text.get( "person.groups" , { names: groups.map( ( { name } ) => name ).join( ", " ) } ),
 			PeopleList.ending( { ends , is_over } ),
 			Text.get( "person.used" , { used: Build.bytes( use.used ) } ),

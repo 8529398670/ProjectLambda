@@ -17,12 +17,13 @@ use super::text::{ Kind , List , Who };
 use crate::encryption::Uuid;
 use crate::json::Json;
 use crate::store::{
-	Bucket , LIST_HEADS , LIST_KEYS , LIST_NUMBERS , LIST_OLDER , LISTS , LISTS_OF , STANDS , Tx , WriteTx ,
+	Bucket , GUESTS , LIST_HEADS , LIST_KEYS , LIST_NUMBERS , LIST_OLDER , LISTS , LISTS_OF , STANDS , Tx ,
+	WriteTx ,
 };
 
 /// Everything about who is on a list. What hangs on docs is not in here.
-pub( crate ) const BUCKETS: [ Bucket; 7 ] =
-	[ LISTS , LIST_HEADS , LIST_KEYS , LIST_OLDER , LISTS_OF , LIST_NUMBERS , STANDS ];
+pub( crate ) const BUCKETS: [ Bucket; 8 ] =
+	[ LISTS , LIST_HEADS , LIST_KEYS , LIST_OLDER , LISTS_OF , LIST_NUMBERS , STANDS , GUESTS ];
 
 /// Those of them where a place begins with the UUID of the list.
 const BY_LIST: [ Bucket; 4 ] = [ LISTS , LIST_HEADS , LIST_KEYS , LIST_OLDER ];
