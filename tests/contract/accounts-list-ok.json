@@ -17,6 +17,7 @@
           "name": "Sam",
           "role": "owner",
           "is_over": false,
+          "stands_for": null,
           "instance": {
             "id": "*",
             "name": "Home",
