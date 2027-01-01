@@ -9,6 +9,7 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use jiff::Timestamp;
 
 use super::adding::{ Adder , only_adds };
+use super::carrying::check_held;
 use super::copies::{ Kept , body_of , copy_place };
 use super::escrow::Escrow;
 use super::fields::{ CHANGES , Changed , What };
@@ -135,7 +136,7 @@ pub( super ) struct Writer<'a> {
 	/// How much memory they take, in bytes.
 	indexed_size: u64 ,
 	/// The collections whose entries took too much. The next query reads them again.
-	unread: BTreeSet<Uuid> ,
+	pub( super ) unread: BTreeSet<Uuid> ,
 	/// The files that go from the disk once all of it is saved.
 	pub gone: Vec<Uuid> ,
 	/// The drop boxes of all docs, once one of them is deleted for good.
@@ -599,6 +600,7 @@ impl Writer<'_> {
 			numbered_by: None ,
 			is_of_files: false ,
 			signed_in: None ,
+			arriving: None ,
 		}
 	}
 
@@ -618,6 +620,7 @@ impl Writer<'_> {
 			// One that comes back would go again at once.
 			delete_at: old.delete_at.filter( |at| *at > self.now ) ,
 			signed_in: None ,
+			arriving: None ,
 			..old.clone()
 		}
 	}
@@ -848,6 +851,7 @@ impl Writer<'_> {
 
 	/// Gives the last change of a doc a number, so that every device hears of it.
 	pub fn number( &self , collection: Uuid , doc: Uuid , meta: &mut Meta ) -> Result<()> {
+		check_held( self.tx , meta )?;
 		if meta.change > 0 {
 			let ( bucket , place ) = feed_place( collection , meta );
 			self.tx.delete( bucket , &place )?;

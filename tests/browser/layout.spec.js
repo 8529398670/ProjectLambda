@@ -33,6 +33,7 @@ for ( const [ name , { touch , ...viewport } ] of Object.entries( SIZES ) ) {
 			await owner.goto( "/test" );
 			await frameOf( owner );
 			await owner.locator( "#bar-menu" ).click();
+			await owner.evaluate( () => Object.assign( document.getElementById( "bell-count-menu" ) , { hidden: false , textContent: "12" } ) );
 			await check( "menu" );
 			await owner.keyboard.press( "Escape" );
 			// As full as the list can be.

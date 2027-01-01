@@ -57,7 +57,7 @@ pub( crate ) struct Went {
 }
 
 impl Went {
-	fn to_json( &self ) -> Json {
+	pub fn to_json( &self ) -> Json {
 		let signatures = self.signatures.iter().map( |one| {
 			let account = one.account.map( |id| ( "account" , id.into() ) );
 			let parts = [

@@ -297,6 +297,15 @@ pub fn take_in(
 	Ok( taken )
 }
 
+/// Has a file that was carried take the storage of whoever has the account now.
+pub( crate ) fn give_to( tx: &WriteTx , id: Uuid , account: &dyn Fn( Uuid ) -> Uuid ) -> Result<()> {
+	if let Some( mut record ) = find( tx , id )? {
+		record.account = account( record.account );
+		save( tx , id , &record )?;
+	}
+	Ok( () )
+}
+
 /// The files of a doc of an export with all that a browser needs to open them. What is in the
 /// trash is left out. `keys` are those of a doc that the host can read.
 pub fn shown_of(

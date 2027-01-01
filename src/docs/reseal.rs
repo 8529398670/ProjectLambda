@@ -138,6 +138,8 @@ pub( crate ) fn copy_some(
 				}
 				keys.copy_id( from , out , place , doc , &meta.id )?;
 				keys.rewrap( doc , &mut meta )?;
+				// Where it goes, no move brings it.
+				meta.arriving = None;
 				rights::take( from , out , &meta , None )?;
 				lists.extend( meta.list.map( |under| under.list ) );
 				let ( bucket , change ) = feed_place( collection , &meta );

@@ -152,6 +152,7 @@ A lambda can give codes of its own besides these. `offline` means that there was
 | `host_failed` | 500 | Something went wrong in the host. |
 | `host_restarted` | 500 | The host stopped several times while this job ran, so it was given up. |
 | `id_taken` | 409 | There is already a doc with this ID. |
+| `is_moving` | 409 | This is being moved already. |
 | `key_ended` | 401 | This API key does not work, or it has ended. |
 | `key_expired` | 401 | The key has ended. |
 | `key_not_allowed` | 403 |  |
@@ -161,6 +162,7 @@ A lambda can give codes of its own besides these. `offline` means that there was
 | `lock_lost` | 409 | Another call can have taken the lock since. |
 | `lock_taken` | 409 | Another call has the lock. |
 | `mode_not_allowed` | 403 | The owner did not allow the host to read this collection. |
+| `moving` | 503 | This is being moved to another place. Try again in a moment. |
 | `needs_account` | 400 | This key is for several accounts, so say which. |
 | `needs_connect` | 403 |  |
 | `needs_group` | 400 |  |

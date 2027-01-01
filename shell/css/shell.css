@@ -83,6 +83,11 @@ body {
 	display: none;
 }
 
+/* With large text a small phone has no room for the word and the number beside each other. */
+#bar-notices {
+	flex-wrap: wrap;
+}
+
 /* On a phone the bell takes room from the name of the app only when it has something. The menu has
    it always. */
 @media (max-width: 575px) {

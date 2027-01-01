@@ -888,6 +888,7 @@ const Sharing = {
 			if ( page !== Page.current ) return;
 			await Picks.give( page , context ).catch( ( error ) => console.error( error ) );
 			await Granting.keepUp( page ).catch( ( error ) => console.error( error ) );
+			await Carrying.keepUp( page ).catch( ( error ) => console.error( error ) );
 			if ( !switches ) return;
 			await Switching.run( page );
 			await Picks.tidy( page );

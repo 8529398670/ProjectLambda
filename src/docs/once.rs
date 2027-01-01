@@ -88,6 +88,20 @@ impl Once {
 	}
 }
 
+/// Has an account in another place know what was saved for one here, so that a change that waits in
+/// a browser is not saved there once more.
+pub( super ) fn carry( from: &Tx , to: &WriteTx , old: Uuid , new: Uuid ) -> Result<()> {
+	for ( place , () ) in from.list::<()>( ONCE , old.as_bytes() , None , usize::MAX )? {
+		to.put( ONCE , &[ new.as_bytes() , &place[ 16.. ] ].concat() , &() )?;
+	}
+	for ( place , () ) in from.all::<()>( ONCE_TIMES )? {
+		if place.get( 8..24 ) == Some( old.as_bytes() ) {
+			to.put( ONCE_TIMES , &[ &place[ ..8 ] , new.as_bytes() , &place[ 24.. ] ].concat() , &() )?;
+		}
+	}
+	Ok( () )
+}
+
 /// The docs that a batch is about, as far as it says so.
 fn docs_of( batch: &Object ) -> HashSet<( String , String )> {
 	let Some( Json::List( changes ) ) = batch.get( "changes" ) else { return HashSet::new() };

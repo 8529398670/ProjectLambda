@@ -21,13 +21,19 @@ const Went = {
 
 	// isSigned says whether the owner signed a text, and the account that went. `owners` has the
 	// keys of the owner, and `known` those of accounts.
-	async isSigned( { from , text , signatures } , owners , known ) {
-		const isBy = async ( sign , { signature } ) => Boolean( sign ) && Crypt.check( Crypt.fromBase64( sign ) , "merged.into" , [ text ] , Crypt.fromBase64( signature ) );
+	async isSigned( went , owners , known ) {
+		const byAccount = went.signatures.find( ( { account } ) => account === went.from );
+		const sign = byAccount && known.get( went.from )?.keys.get( byAccount.key_number )?.sign;
+		return await this.isByOwner( went , owners ) && this.isBy( sign , went.text , byAccount );
+	},
+
+	async isByOwner( { text , signatures } , owners ) {
 		const byOwner = signatures.find( ( { account } ) => account === undefined );
-		const byAccount = signatures.find( ( { account } ) => account === from );
-		if ( !byOwner || !byAccount ) return false;
-		const owner = owners.find( ( { number } ) => number === byOwner.key_number );
-		return await isBy( owner?.sign , byOwner ) && isBy( known.get( from )?.keys.get( byAccount.key_number )?.sign , byAccount );
+		return this.isBy( byOwner && owners.find( ( { number } ) => number === byOwner.key_number )?.sign , text , byOwner );
+	},
+
+	async isBy( sign , text , by ) {
+		return Boolean( sign ) && Crypt.check( Crypt.fromBase64( sign ) , "merged.into" , [ text ] , Crypt.fromBase64( by.signature ) );
 	},
 
 	// isOlder says whether the host left out a text that this browser has seen, or gives another one.

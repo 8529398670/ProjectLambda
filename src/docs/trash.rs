@@ -7,6 +7,7 @@ use anyhow::{ Context as _ , Result };
 use jiff::Timestamp;
 use serde::{ Deserialize , Serialize };
 
+use super::carrying::check_held;
 use super::copies::{ self , Kept , body_of };
 use super::fields::read_chosen;
 use super::permits::{ Permits , permit_of , release };
@@ -346,7 +347,7 @@ impl Writer<'_> {
 	}
 
 	/// Leaves nothing of a doc.
-	fn erase( &mut self , collection: Uuid , doc: Uuid , meta: &Meta ) -> Result<()> {
+	pub( super ) fn erase( &mut self , collection: Uuid , doc: Uuid , meta: &Meta ) -> Result<()> {
 		let place = doc_place( collection , doc );
 		actions::forget( self.tx , collection , Some( doc ) )?;
 		self.remove_files( collection , doc , meta )?;
@@ -370,6 +371,7 @@ impl Writer<'_> {
 	/// Deletes a doc of the trash for good. The record that it was deleted stays, with nothing in
 	/// it, so that a device which was away sees that nobody hides the doc.
 	pub fn purge( &mut self , from: &Collection , doc: Uuid , old: &Meta ) -> Result<()> {
+		check_held( self.tx , old )?;
 		let ( collection , place ) = ( from.id , doc_place( from.id , doc ) );
 		if let Some( gone ) = old.gone.filter( |_| !from.keep.is_throwaway ) {
 			let until = after( gone.at , from.keep.in_trash() );

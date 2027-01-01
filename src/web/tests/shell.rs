@@ -299,6 +299,14 @@ fn the_shell_fits_together() {
 		"members.left" ,
 		"members.list" ,
 		"accounts.save_key" ,
+		"carry.due" ,
+		"carry.list" ,
+		"carry.plan" ,
+		"carry.put" ,
+		"carry.rest" ,
+		"carry.start" ,
+		"carry.stop" ,
+		"carry.went" ,
 		"everyone.add" ,
 		"everyone.do" ,
 		"everyone.list" ,
@@ -524,6 +532,7 @@ fn the_shell_fits_together() {
 		.chain( crate::api_keys::NOTED )
 		.chain( crate::sites::NOTED )
 		.chain( crate::asking::NOTED )
+		.chain( crate::carry::NOTED )
 		.chain( crate::reports::NOTED );
 	let commands = [
 		"add_app" ,

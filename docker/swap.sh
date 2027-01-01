@@ -233,6 +233,13 @@ go_to_previous() {
 	settings="$( docker exec "$container" /app/host config shell )" || fail "the host does not run"
 	eval "$settings"
 	updating_check="${updating_check:-60}"
+	# The version before could not go on with a move, and would show docs that have not arrived.
+	if knows "$container" "carry list"; then
+		local moves
+		moves="$( docker exec "$container" /app/host carry list )" || fail "the host does not say whether somebody is being moved"
+		moves="$( grep -v '^in_line ' <<<"$moves" || true )"
+		[ -z "$moves" ] || fail "somebody is being moved to another instance, and the version before cannot go on with that. Wait until it is done, or stop it on their page: $moves"
+	fi
 	# The copy from before the last update stays, because that update can be what has to be undone.
 	let_it_end without
 	docker stop "$runner" >/dev/null

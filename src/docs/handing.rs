@@ -74,7 +74,7 @@ impl Docs {
 		instance.database.view( |tx| tx.get( HANDING_OVER , account.as_bytes() ) )
 	}
 
-	fn each_of(
+	pub( super ) fn each_of(
 		&self ,
 		instance: &Instance ,
 		collection: &Collection ,

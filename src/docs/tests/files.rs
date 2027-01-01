@@ -94,7 +94,7 @@ impl Host {
 	}
 
 	/// Sends a whole file as a page.
-	fn upload( &self , own: &Own , start: &Value ) {
+	pub fn upload( &self , own: &Own , start: &Value ) {
 		self.send( "files.start" , start ).unwrap();
 		for ( at , piece ) in own.pieces().iter().enumerate() {
 			self.piece( own.id , at , piece ).unwrap();

@@ -563,10 +563,16 @@ impl Apps {
 				Some( found.ok_or_else( nowhere )?.id )
 			}
 		};
-		let fits: Vec<_> =
+		let mut fits: Vec<_> =
 			all.iter().filter( |one| named.is_none_or( |named| named == one.instance ) ).collect();
+		if let Some( named ) = named.filter( |_| fits.is_empty() ) {
+			// Whoever was moved away goes on with their old addresses.
+			let went = self.people.went_from( call.signed_in()?.person , named )?;
+			fits = all.iter().filter( |one| went.contains( &one.id ) ).collect();
+		}
 		let wrong = |_| Failure::bad_input( "account" , "account must be the ID of an account." );
 		let asked = input.optional_text( "account" )?.map( str::parse ).transpose().map_err( wrong )?;
+		let asked = asked.map( |id| self.people.now_at( id ) ).transpose()?;
 		let last = self.people.last_accounts( call.signed_in()?.session , Some( app.id ) )?;
 		let mut wanted = asked.into_iter().chain( last );
 		let found = wanted.find_map( |id: Uuid| fits.iter().find( |one| one.id == id ) );

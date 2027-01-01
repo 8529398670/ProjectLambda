@@ -26,12 +26,12 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use jiff::Timestamp;
 
 use self::info::{ COPIES , Info };
-pub( crate ) use self::record::pass_on;
 use self::record::{ Gone , Record , add , mark , of_doc , save };
 pub( crate ) use self::record::{
 	all_of , copy_some , find , folder_of , piece_of , remove , remove_of_collection , remove_of_doc ,
 	shown_of , sizes , sizes_of , take_in , unlink ,
 };
+pub( crate ) use self::record::{ give_to , pass_on };
 use self::stream::read_sealed;
 pub use self::stream::{ FileReader , FileWriter };
 use self::undo::note_change;

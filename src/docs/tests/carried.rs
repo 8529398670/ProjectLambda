@@ -67,7 +67,13 @@ fn what_was_signed_elsewhere_is_checked_there() {
 			}
 		});
 	};
-	instance.database.update( |tx| Ok( carry( tx ) ) ).unwrap();
+	instance
+		.database
+		.update( |tx| {
+			carry( tx );
+			Ok( () )
+		})
+		.unwrap();
 	// Nothing says that the two accounts are the same, so the place counts for nothing.
 	assert_eq!( wrong( &shell , &Ways::default() ) , [ "action_parts" , "copies" ] );
 

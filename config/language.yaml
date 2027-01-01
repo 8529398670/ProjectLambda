@@ -754,6 +754,38 @@ person:
   removed: They are removed.
   removed_left: "They are removed. {count} docs wait for you to say who gets them."
 
+carry:
+  heading: Move to another instance
+  help: Their docs go along, with files, old copies and the trash. First you see what will happen.
+  look: See what will happen
+  title: "Move {name} to {instance}"
+  new: "They get a place there with this role: {role}."
+  there: They have a place there already. They keep its role, and all of their docs are together in it.
+  groups: They leave the groups of this instance, and can open there what somebody in that place can.
+  missing: "These collections are not there yet, and are added: {names}."
+  stay: "{count} docs that they share with others stay here with those."
+  browser: "{count} docs are end-to-end. They go over while {name} has the host open in a browser."
+  meanwhile: They can go on working. Everything changes places at one moment.
+  docs: "{count} docs"
+  no_docs: They have no docs of their own.
+  start: Move them
+  started: The move has begun.
+  moves: On the move
+  way: "From {from} to {to}"
+  in_line: Waits for the one before it
+  copying: Being copied
+  catching_up: Almost there
+  switched: They are in the new place. The old one is being cleared.
+  clearing: They are in the new place. The old one is being cleared.
+  waits: "{count} docs wait for a browser of {name}"
+  waits_signature: "Waits for a browser of {name}, which has to sign it"
+  left: "{count} docs left"
+  problem: Something went wrong. It is tried again by itself.
+  stop: Stop it
+  stopped: It is stopped. Everything is where it was.
+  rest: Go on without them
+  rest_done: It goes on. The docs that are left stay here, and wait for you to say who gets them.
+
 limits:
   heading: Limits
   of_instance: Limits for everybody here
@@ -1414,6 +1446,9 @@ activity:
   did_devices_end: Signed out a device
   did_export: Made an export
   did_everyone_add: Added somebody to another instance
+  did_carry_start: Began to move somebody to another instance
+  did_carry_stop: Stopped moving somebody
+  did_carry_rest: Moved somebody without the docs that waited for their browser
   did_everyone_do: Changed several people at once
   did_everyone_rename: Gave somebody another name
   did_everyone_undo: Took back a change of people, or made it again

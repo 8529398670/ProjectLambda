@@ -11,6 +11,7 @@ use super::links::{ OpensDocs , bad_link , end_links_with_docs };
 use super::second::count_passkey;
 use super::sessions::{ Entry , Session , Way , end_session , still_signed_in };
 use super::{ Account , People , Person , SignedText , find_owner , read_person , start_over };
+use crate::carry;
 use crate::docs::check::Signers;
 use crate::encryption::{ Statement , Uuid };
 use crate::json::Json;
@@ -236,8 +237,9 @@ pub( crate ) fn signers(
 
 /// Who has an account, for `signers`. One that is not there any more was the owner's.
 pub( crate ) fn person_of( tx: &Tx , account: Uuid ) -> Result<Whose> {
-	let found = any_account( tx , account )?;
-	let Some( Account { person , .. } ) = found else { return Ok( Whose::Owner ) };
+	let found = any_account( tx , account )?.map( |found| found.person );
+	let found = if found.is_some() { found } else { carry::whose_new( tx , account )? };
+	let Some( person ) = found else { return Ok( Whose::Owner ) };
 	let found: Option<Person> = tx.get( PEOPLE , person.as_bytes() )?;
 	Ok( found.map_or( Whose::Person( person ) , |found| found.whose( person ) ) )
 }
@@ -273,11 +275,18 @@ pub( super ) fn save_list(
 			// One that was removed still has keys while docs wait for them, and a new secret has to
 			// open those too.
 			let gone: Option<Gone> = tx.get( GONE_ACCOUNTS , id.as_bytes() )?;
-			let Some( mut gone ) = gone.filter( |gone| is_own( &gone.account ) ) else {
-				return Ok( false );
-			};
-			gone.account.public.clone_from( &public );
-			tx.put( GONE_ACCOUNTS , id.as_bytes() , &gone )?;
+			if let Some( mut gone ) = gone.filter( |gone| is_own( &gone.account ) ) {
+				gone.account.public.clone_from( &public );
+				tx.put( GONE_ACCOUNTS , id.as_bytes() , &gone )?;
+			} else {
+				// One that they get once they have moved has keys already.
+				let number = AccountKeys::read( text )?.number;
+				let signed =
+					SignedText { text: text.to_owned() , signature: signature.to_owned() };
+				if !carry::renew_keys( tx , ( id , person ) , number , &signed )? {
+					return Ok( false );
+				}
+			}
 		}
 		// Docs that were signed with older keys can still be checked with these.
 		let number = AccountKeys::read( text )?.number;

@@ -1,6 +1,15 @@
 //! Carries docs from one place to another, and keeps where everything went.
 
+pub( crate ) mod journal;
+mod verbs;
 pub( crate ) mod went;
+
+pub use journal::Carrying;
+#[ cfg( test ) ]
+pub( crate ) use journal::State;
+pub( crate ) use journal::{ newest_of , renew_keys , whose_new };
+#[ cfg( test ) ]
+pub( crate ) use verbs::NOTED;
 
 use serde::{ Deserialize , Serialize };
 

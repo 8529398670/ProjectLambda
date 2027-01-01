@@ -573,6 +573,15 @@ impl Input {
 		}
 	}
 
+	/// Reads an object, if it is there.
+	///
+	/// # Errors
+	///
+	/// `bad_input` if it is something else.
+	pub fn optional_object( &self , name: &str ) -> Result<Option<&Object> , Failure> {
+		if self.value( name ).is_none() { Ok( None ) } else { self.object( name ).map( Some ) }
+	}
+
 	/// Reads a list that has to be there.
 	///
 	/// # Errors

@@ -18,7 +18,7 @@ pub use store::give_away;
 pub use store::{
 	About , Action , BUCKETS , Before , Empty , Everyones , FileChange , Given , Going , Had , Kept ,
 	LARGEST , LambdaCall , Maker , Moment , Numbered , Origin , Part , Recorder , SealedNote , Share ,
-	Shared , Subject , before , each_part , find , forget , forget_rest , hold_parts , is_any ,
+	Shared , Subject , before , carry , each_part , find , forget , forget_rest , hold_parts , is_any ,
 	is_changed_after , is_going , is_left , keep_only , keys_in , last_number , left , mark_back , newest ,
 	next , note , of_doc , parts , permits_of , read_changes , save , save_stack , settle , size_of , skip ,
 	stack , sweep ,

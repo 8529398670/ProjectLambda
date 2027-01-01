@@ -801,6 +801,66 @@ pub fn of_doc( tx: &Tx , collection: Uuid , doc: Uuid ) -> Result<Vec<Uuid>> {
 	}
 }
 
+/// Takes along what was done to a doc that is carried to another place, for its history there. None
+/// of it can be taken back there by Ctrl+Z. It says whether any of it was signed.
+pub fn carry(
+	from: &Tx ,
+	out: &WriteTx ,
+	( collection , doc ): ( Uuid , Uuid ) ,
+	( instance , to ): ( Uuid , Uuid ) ,
+	account: &dyn Fn( Uuid ) -> Uuid ,
+) -> Result<bool> {
+	let mut has_signed = false;
+	let prefix = [ collection.as_bytes() , doc.as_bytes() ].concat();
+	for ( place , id ) in from.list::<Uuid>( ACTIONS_OF_DOC , &prefix , None , usize::MAX )? {
+		let number = number_of( &place )?;
+		let part: Option<Part> = from.get( ACTION_PARTS , &part_place( id , number ) )?;
+		let ( Some( part ) , Some( was ) ) = ( part , find( from , id )? ) else { continue };
+		let mut kept = note( from , id , number )?;
+		if let Kept::Sealed( note ) = &mut kept {
+			has_signed = true;
+			let by = note.list.map_or( was.account , |( _ , by )| by );
+			note.signed_in.get_or_insert_with( || {
+				Box::new( SignedIn { instance , collection , account: by , id: None } )
+			});
+			note.list = note.list.map( |( under , by )| ( under , account( by ) ) );
+			if let Some( permit ) = note.permit {
+				crate::docs::take_permit( from , out , permit )?;
+			}
+		}
+		let mut action = if let Some( there ) = find( out , id )? {
+			there
+		} else {
+			let action = Action {
+				account: account( was.account ) ,
+				number: next_number( out , b"action" )? ,
+				undoes: None ,
+				standing: id ,
+				taking: None ,
+				goes_on_in: None ,
+				parts: 0 ,
+				steps: 0 ,
+				size: 0 ,
+				is_passed: true ,
+				..was
+			};
+			out.put( ACTIONS_BY , &by_place( &action ) , &id )?;
+			action
+		};
+		let number = next_number( out , b"part" )?;
+		let size = serde_json::to_vec( &kept )?.len() as u64;
+		action.parts += 1;
+		action.steps += u64::from( !part.is_same );
+		action.size += size + PART_RECORDS;
+		let place = part_place( id , number );
+		out.put( ACTION_NOTES , &place , &kept )?;
+		out.put( ACTIONS_OF_DOC , &subject_place( to , doc , number ) , &id )?;
+		out.put( ACTION_PARTS , &place , &Part { collection: to , size , ..part } )?;
+		save( out , id , &action )?;
+	}
+	Ok( has_signed )
+}
+
 /// Whose changes are recorded, and as what.
 #[ derive( Clone , Debug ) ]
 pub struct Origin {

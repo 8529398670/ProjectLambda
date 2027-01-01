@@ -61,7 +61,7 @@ pub( crate ) fn release( tx: &WriteTx , id: Uuid ) -> Result<()> {
 }
 
 /// Notes that one more thing from another database is there because of a permit.
-pub( super ) fn take( from: &Tx , out: &WriteTx , id: Uuid ) -> Result<()> {
+pub( crate ) fn take( from: &Tx , out: &WriteTx , id: Uuid ) -> Result<()> {
 	let place = id.as_bytes();
 	let permit = match out.get( PERMITS , place )? {
 		Some( permit ) => Some( permit ) ,

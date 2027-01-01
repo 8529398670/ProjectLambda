@@ -1,6 +1,7 @@
 //! The docs of the collections: reading them, changing them, and who may do that.
 
 mod adding;
+pub( crate ) mod carrying;
 pub( crate ) mod check;
 mod copies;
 mod escrow;
@@ -42,6 +43,7 @@ pub( crate ) use holder::{ FilesKeys , Holder };
 pub( crate ) use news::{ Change , note_files , open_place };
 pub( crate ) use past::moment_of;
 pub( crate ) use permits::release;
+pub( crate ) use permits::take as take_permit;
 pub( crate ) use read::read_limit;
 pub( crate ) use reseal::{ Chosen , copy_some , reseal };
 pub( crate ) use rights::{ forget_subkeys , has_subkeys };
@@ -217,6 +219,9 @@ struct Meta {
 	/// browser signs the newest state again.
 	#[ serde( default , skip_serializing_if = "Option::is_none" ) ]
 	signed_in: Option<Box<SignedIn>> ,
+	/// The move that brings it here, until that is over. Nobody sees it before the move counts.
+	#[ serde( default , skip_serializing_if = "Option::is_none" ) ]
+	arriving: Option<Uuid> ,
 }
 
 impl Meta {
@@ -235,6 +240,11 @@ impl Clock {
 /// What somebody may do with a doc. Every verb asks here, and nowhere else. There is nothing if
 /// they may not know of it. One that is deleted counts too.
 fn rights( sight: &Sight , doc: &Meta ) -> Result<Option<Rights>> {
+	if let Some( carry ) = doc.arriving
+		&& !carrying::counts( sight.tx , carry )?
+	{
+		return Ok( None );
+	}
 	sight.of( doc.owner , doc.list.map( |under| under.list ) , doc.sealed.is_some() )
 }
 
@@ -578,6 +588,28 @@ fn each<T: serde::de::DeserializeOwned>(
 			return Ok( () );
 		}
 	}
+}
+
+/// The titles of the docs of an account, for tests.
+#[ cfg( test ) ]
+pub( crate ) fn titles_of( instance: &Instance , collection: &str , account: Uuid ) -> Vec<String> {
+	let Some( collection ) = instance.collections.find( collection ) else { return Vec::new() };
+	let read = |tx: &Tx| {
+		let mut titles = Vec::new();
+		for ( place , meta ) in
+			tx.list::<Meta>( DOC_META , collection.id.as_bytes() , None , usize::MAX )?
+		{
+			if meta.owner == account && meta.gone.is_none() {
+				let doc = Uuid::from_slice( &place[ 16.. ] )?;
+				let data = read_data( tx , instance , collection.id , doc , &meta )?.0;
+				if let Some( Json::Text( title ) ) = data.get( "title" ) {
+					titles.push( title.clone() );
+				}
+			}
+		}
+		Ok( titles )
+	};
+	instance.database.view( read ).unwrap()
 }
 
 /// What is in a host-readable doc.

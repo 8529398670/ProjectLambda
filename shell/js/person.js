@@ -35,6 +35,7 @@ const Person = {
 			this.pick( one ),
 			...one.places.map( ( place ) => this.place( place ) ),
 			isOwner && !one.is_owner && await this.add( one ),
+			isOwner && !one.is_owner && await Carry.of( one ),
 			one.may_help && Second.ofMember( one ),
 			one.may_help && this.help( one , isOwner ),
 			one.may_change && this.remove( one ),

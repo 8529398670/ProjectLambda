@@ -662,11 +662,18 @@ const Waiting = {
 		if ( current && !current.link && !current.past && !current.isLeaving && ( current.start || "/" ) === path && current.me.id === account ) return current;
 		const place = this.placeOf( entry );
 		if ( !this.pages.has( place ) ) {
-			const page = await Away.race( () => Page.openApart( path , account ) );
+			const page = await Away.race( () => Page.openApart( path , account ) ).catch( async ( error ) => {
+				if ( error.code !== "other_account" ) throw error;
+				// The person was moved, and so are their docs.
+				const found = await Away.race( () => Carrying.follow( entry ) );
+				if ( !found ) throw error;
+				await this.write( entry );
+				return found;
+			});
 			if ( page.address ) throw Docs.failure( 404 , "app_moved" , "The app has another address now." );
-			this.pages.set( place , page );
+			this.pages.set( this.placeOf( entry ) , page );
 		}
-		return this.pages.get( place );
+		return this.pages.get( this.placeOf( entry ) );
 	},
 
 	// sendPart sends some entries of one page in one request. Each is saved by itself.

@@ -355,6 +355,19 @@ impl Failure {
 		}
 	}
 
+	/// For a doc that is on its way to another place right now.
+	#[ must_use ]
+	pub fn moving() -> Self {
+		let message = "This is being moved to another place. Try again in a moment.";
+		Self { retry_after: Some( 1 ) , ..Self::new( 503 , "moving" , message ) }
+	}
+
+	/// For a place that something else is moved from or to already.
+	#[ must_use ]
+	pub fn is_moving() -> Self {
+		Self::new( 409 , "is_moving" , "This is being moved already." )
+	}
+
 	/// For a change of many people that would not do any more what its preview said.
 	#[ must_use ]
 	pub fn other_outcome() -> Self {

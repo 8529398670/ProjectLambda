@@ -45,6 +45,7 @@ const INVITE: &str = "invite";
 const START_OVER: &str = "start-over";
 const START_OVER_BACK: &str = "start-over-back";
 const END_MAINTENANCE: &str = "end-maintenance";
+const CARRIES: &str = "carries";
 const ADD_APP: &str = "add-app";
 const BUILD: &str = "build";
 const BUILD_FRESH: &str = "build-fresh";
@@ -163,6 +164,8 @@ pub enum Command {
 	DropImport( Uuid ) ,
 	/// End the planned maintenance, or call it off.
 	EndMaintenance ,
+	/// What moves to another place.
+	Carries ,
 	/// Make a key for the portal.
 	#[ cfg( feature = "portal" ) ]
 	PortalConnect {
@@ -349,6 +352,7 @@ fn answer(
 		( START_OVER , _ ) if rest.is_empty() => Command::StartOver { is_back: false } ,
 		( START_OVER_BACK , _ ) if rest.is_empty() => Command::StartOver { is_back: true } ,
 		( END_MAINTENANCE , _ ) if rest.is_empty() => Command::EndMaintenance ,
+		( CARRIES , _ ) if rest.is_empty() => Command::Carries ,
 		( ADD_APP , Ok( Json::Text( file ) ) ) => Command::AddApp( file ) ,
 		( BUILD | BUILD_FRESH , Ok( Json::Text( lambda ) ) ) => {
 			Command::Order( Order::Build { name: lambda , is_fresh: name == BUILD_FRESH } )
@@ -573,6 +577,15 @@ pub fn start_over( folder: &Path , is_back: bool ) -> Result<()> {
 pub fn end_maintenance( folder: &Path ) -> Result<bool> {
 	let answer = ask_for( folder , END_MAINTENANCE )?;
 	Ok( answer.get( "was_there" ) == Some( &Json::Bool( true ) ) )
+}
+
+/// What moves to another place in the running host: the state of each move and whose it is.
+///
+/// # Errors
+///
+/// If the host is not running.
+pub fn carries( folder: &Path ) -> Result<Vec<String>> {
+	texts( &ask_for( folder , CARRIES )? , "carries" )
 }
 
 /// Has the running host add an app from the text of its `config.yaml`.
@@ -1180,6 +1193,9 @@ mod tests {
 				Ok( Json::object( [ ( "said" , format!( "{for_app:?}" ).into() ) ] ) )
 			}
 			Command::EndMaintenance => Ok( Json::object( [ ( "was_there" , true.into() ) ] ) ) ,
+			Command::Carries => {
+				Ok( Json::object( [ ( "carries" , vec![ "waiting Kim".to_owned() ].into() ) ] ) )
+			}
 			Command::DropImport( id ) => Ok( Json::object( [ ( "problem" , id.to_string().into() ) ] ) ) ,
 			Command::BackupLocal => Ok( Json::object( [ ( "size" , 0_u64.into() ) ] ) ) ,
 			Command::Update( Step::TryLive ) => {
@@ -1254,6 +1270,7 @@ mod tests {
 			assert_eq!( take_import( &folder , &id , app , slug ).unwrap() , said );
 		}
 		assert!( end_maintenance( &folder ).unwrap() );
+		assert_eq!( carries( &folder ).unwrap() , [ "waiting Kim" ] );
 		assert_eq!( drop_import( &folder , &id ).unwrap_err().to_string() , id );
 		let keys = crate::backup::keys::Saved::new( crate::encryption::Key::random() );
 		assert_eq!( new_keys( &folder , &keys.public() ).unwrap_err().to_string() , keys.code() );

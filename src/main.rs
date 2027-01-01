@@ -24,6 +24,7 @@ use projectlambda::asking::Asking;
 use projectlambda::attached::{ self , Attached };
 use projectlambda::backup::keys::Saved;
 use projectlambda::backup::{ Backups , Next };
+use projectlambda::carry::Carrying;
 use projectlambda::clients::Clients;
 use projectlambda::config::{ Hidden , RunnerKind };
 use projectlambda::control::{ Command , RepoStatus , Status , Step };
@@ -117,6 +118,7 @@ fn run( arguments: &[ &str ] ) -> Result<()> {
 		[ "invite" , instance ] => invite( instance , None ) ,
 		[ "invite" , instance , "--role" , role ] => invite( instance , Some( role ) ) ,
 		[ "maintenance" , "end" ] => end_maintenance( out ) ,
+		[ "carry" , "list" ] => carry_list( out ) ,
 		[ "start-over" ] => start_over( false , out ) ,
 		[ "start-over" , "--back" ] => start_over( true , out ) ,
 		#[ cfg( feature = "portal" ) ]
@@ -193,6 +195,8 @@ fn usage( out: &mut dyn Write ) -> Result<()> {
                                open go to the trash; --back undoes it within 30 days, if the
                                recovery key turned up; the host has to be running
   host maintenance end         end the planned maintenance, or call it off; the host has to be running
+  host carry list              show who is being moved to another instance, and how far that is; the
+                               host has to be running
   host new-secret-key          give the host another secret.key, if someone may have seen it; the
                                host must not be running, so use docker/host.sh new-secret-key
   host add-app <file>          add an app, or replace the one with the same slug; - reads it from
@@ -635,6 +639,13 @@ fn end_maintenance( out: &mut dyn Write ) -> Result<()> {
 	Ok( writeln!( out , "{said}" )? )
 }
 
+fn carry_list( out: &mut dyn Write ) -> Result<()> {
+	for one in control::carries( &config::load()?.0.control_dir )? {
+		writeln!( out , "{one}" )?;
+	}
+	Ok( () )
+}
+
 fn start_over( is_back: bool , out: &mut dyn Write ) -> Result<()> {
 	control::start_over( &config::load()?.0.control_dir , is_back )?;
 	let next = if is_back {
@@ -1071,6 +1082,13 @@ fn serve( alone: Option<u16> , closed: Option<String> ) -> Result<()> {
 		space.clone() ,
 		settings.exports ,
 	)?;
+	let carrying = Carrying::open(
+		Arc::clone( &people ) ,
+		Arc::clone( &sorter ) ,
+		settings.data_dir.clone() ,
+		space.clone() ,
+	)?;
+	carrying.register( &mut registry );
 	let manage = Manage::new(
 		Arc::clone( &engine ) ,
 		Arc::clone( &jobs ) ,
@@ -1141,6 +1159,7 @@ fn serve( alone: Option<u16> , closed: Option<String> ) -> Result<()> {
 		let updated = Arc::clone( &update );
 		let teller = Arc::clone( &alerts );
 		let mover = Arc::clone( &moving );
+		let carried = Arc::clone( &carrying );
 		let note = move |what: &str , about: &str| link_maker.note_as( By::Machine , what , about );
 		let link_maker = Arc::clone( &people );
 		let is_packed = people.pack().is_some();
@@ -1198,6 +1217,7 @@ fn serve( alone: Option<u16> , closed: Option<String> ) -> Result<()> {
 				}
 				Ok( Json::object( [ ( "was_there" , was_there.into() ) ] ) )
 			}
+			Command::Carries => Ok( Json::object( [ ( "carries" , carried.lines()?.into() ) ] ) ) ,
 			Command::StartOver { is_back } => {
 				let problem = starter.start_over( is_back )?.err().map( str::to_owned );
 				if problem.is_none() {

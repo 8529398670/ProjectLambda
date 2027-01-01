@@ -6,6 +6,7 @@ mod adding;
 mod along;
 mod app_keys;
 mod app_rights;
+mod carrying;
 mod device;
 mod everyone;
 mod holders;
@@ -39,6 +40,7 @@ mod tests;
 mod trust;
 mod verbs;
 pub( crate ) use app_rights::Shut;
+pub( crate ) use carrying::{ Mover , NewAccount };
 pub( crate ) use picking::{ Changed , Preview };
 pub( crate ) use roles::Role as Rank;
 #[ cfg( test ) ]
@@ -159,7 +161,7 @@ impl Account {
 
 /// A text and its signature, exactly as the owner's browser wrote them.
 #[ derive( Clone , Debug , Serialize , Deserialize ) ]
-struct SignedText {
+pub( crate ) struct SignedText {
 	text: String ,
 	signature: String ,
 }

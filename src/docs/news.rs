@@ -7,6 +7,7 @@ use std::sync::Arc;
 use anyhow::Result;
 use jiff::Timestamp;
 
+use super::carrying::check_held;
 use super::sealed::feed_place;
 use super::{ Docs , Meta , collection , doc_place , find , may_read , no_doc , rights };
 use crate::collections::Collection;
@@ -209,6 +210,7 @@ pub( crate ) fn open_place( reach: &Reach , instance: &Instance , place: &Place 
 pub( crate ) fn note_files( tx: &WriteTx , collection: Uuid , doc: Uuid , action: Uuid ) -> Result<()> {
 	let place = doc_place( collection , doc );
 	let Some( mut meta ) = tx.get::<Meta>( DOC_META , &place )? else { return Ok( () ) };
+	check_held( tx , &meta )?;
 	let ( bucket , old ) = feed_place( collection , &meta );
 	tx.delete( bucket , &old )?;
 	meta.change = Collection::next_change( tx , collection , meta.sealed.is_some() )?;

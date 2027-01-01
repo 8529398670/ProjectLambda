@@ -28,6 +28,7 @@ mod manage;
 mod mcp;
 mod meddled;
 mod members;
+mod moves;
 mod notices;
 mod packing;
 mod page_files;
@@ -78,6 +79,7 @@ use crate::apps::Apps;
 use crate::asking::Asking;
 use crate::attached::{ self , Attached };
 use crate::backup::Backups;
+use crate::carry::Carrying;
 use crate::clients::Clients;
 use crate::config::{ Settings , load_file };
 use crate::disk::Space;
@@ -305,6 +307,7 @@ struct Host {
 	jobs: Arc<Jobs> ,
 	/// For a host with repos of its own. It does something only when a test says so.
 	engine: Arc<Engine> ,
+	carrying: Arc<Carrying> ,
 	update: Arc<Update> ,
 	door: Arc<Door> ,
 	backups: Arc<Backups> ,
@@ -622,6 +625,14 @@ impl Host {
 			manage.register( &mut registry );
 			Told { people: Arc::clone( &people ) , docs: told_docs , manage }
 		};
+		let carrying = Carrying::open(
+			Arc::clone( &people ) ,
+			Arc::clone( &told.docs ) ,
+			settings.data_dir.clone() ,
+			space.clone() ,
+		)
+		.unwrap();
+		carrying.register( &mut registry );
 		#[ cfg( feature = "portal" ) ]
 		let portal = crate::portal::Portal::new( Arc::clone( &people ) );
 		#[ cfg( feature = "portal" ) ]
@@ -724,6 +735,7 @@ impl Host {
 			serving ,
 			jobs ,
 			engine ,
+			carrying ,
 			update ,
 			door ,
 			backups ,
