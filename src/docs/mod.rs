@@ -45,14 +45,14 @@ pub( crate ) use past::moment_of;
 pub( crate ) use permits::release;
 pub( crate ) use permits::take as take_permit;
 pub( crate ) use read::read_limit;
-pub( crate ) use reseal::{ Chosen , copy_some , reseal };
+pub( crate ) use reseal::{ Chosen , copy_some , owned_in , reseal };
 pub( crate ) use rights::{ forget_subkeys , has_subkeys };
 pub( crate ) use sealed::read_bytes;
 pub( crate ) use sharing::{ is_read_by , is_shared_by , may_add };
-pub use take_in::{ Counts , Fit , Taking };
+pub use take_in::{ Counts , Fit , Into , Taking };
 pub( crate ) use take_in::{ forget_import , take_actions };
 pub( crate ) use trash::{ Due , Lost , read_cursor , show_gone , write_cursor };
-pub( crate ) use why::{ Kept , what_keeps , who_can_share };
+pub( crate ) use why::{ Kept , opens_doc , what_keeps , who_can_share };
 
 use std::path::PathBuf;
 use std::sync::{ Arc , OnceLock };

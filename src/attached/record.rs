@@ -341,6 +341,12 @@ pub fn piece_of( tx: &Tx , path: &Path , id: Uuid , number: u64 ) -> Result<Vec<
 	read_sealed( &fs::File::open( path )? , &record , number )
 }
 
+/// The collection and the doc of a file, if all of it is there and it is not in the trash.
+pub fn place_of_whole( tx: &Tx , id: Uuid ) -> Result<Option<( Uuid , Uuid )>> {
+	let found = find( tx , id )?.filter( |record| record.is_done && record.gone.is_none() );
+	Ok( found.map( |record| ( record.collection , record.doc ) ) )
+}
+
 /// Every file by its UUID, with how large it is on the disk.
 ///
 /// # Errors

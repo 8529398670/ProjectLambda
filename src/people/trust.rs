@@ -15,6 +15,7 @@ use super::{ Account , People , Person , SignedText , read_person };
 use crate::carry::went::{ Kind , Ways };
 use crate::encryption::{ Statement , Uuid };
 use crate::json::Json;
+use crate::lists;
 use crate::owner::{ self , AccountKeys };
 use crate::store::{ ACCOUNT_PUBLIC , ACCOUNTS , GONE_ACCOUNTS , KNOWN_PEOPLE , PEOPLE , Tx };
 use crate::wire::{ Call , Failure , Input };
@@ -57,13 +58,23 @@ impl People {
 				Ok::<_ , anyhow::Error>( near.contains( &person ) || read_person( tx , person )?.owner )
 			};
 			let ways = Ways::read( tx )?;
+			// What came along from another place can be signed by somebody who never was here.
+			let elsewhere = self.instance( instance );
+			let elsewhere = elsewhere.map( |one| one.database.view( lists::signers_elsewhere ) );
+			let elsewhere = elsewhere.transpose()?.unwrap_or_default();
+			// An offer of a copy, or the switch for those, is between people who can be in different instances.
+			let caller = call.reach()?.account;
+			let caller = tx.get::<Account>( ACCOUNTS , caller.as_bytes() )?;
+			let caller = caller.map( |own| read_person( tx , own.person ) ).transpose()?;
+			let mirrors = caller.is_some_and( |own| own.owner || own.mirrors );
 			let mut items = Vec::new();
 			for id in accounts {
 				let Some( account ) = any_account( tx , id )? else { continue };
-				if !is_near( account.person )? {
+				let person = read_person( tx , account.person )?;
+				let is_far = !is_near( account.person )? && !elsewhere.contains( &id );
+				if is_far && !( mirrors && person.mirrors ) {
 					continue;
 				}
-				let person = read_person( tx , account.person )?;
 				let keys =
 					tx.list::<SignedText>( ACCOUNT_PUBLIC , id.as_bytes() , None , usize::MAX )?;
 				let keys = keys.into_iter().map( |( _ , one )| {

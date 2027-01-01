@@ -21,7 +21,7 @@ use crate::attached;
 use crate::collections::{ Collection , Collections };
 use crate::config::edit::{ self , New };
 use crate::disk::Stage as Left;
-use crate::docs::{ Counts , Docs , Taking , forget_import , take_actions };
+use crate::docs::{ Counts , Docs , Into , Taking , forget_import , take_actions };
 use crate::encryption::Uuid;
 use crate::json::Json;
 use crate::log;
@@ -84,6 +84,9 @@ pub struct Import {
 	problem: Option<String> ,
 	about: Option<About> ,
 	for_app: ForApp ,
+	/// The account that gets the docs, if they are those of one person.
+	#[ serde( default ) ]
+	into: Option<Uuid> ,
 	added: Added ,
 }
 
@@ -174,6 +177,7 @@ impl Moving {
 			problem: None ,
 			about: None ,
 			for_app: ForApp::Skip ,
+			into: None ,
 			added: Added::default() ,
 		};
 		self.save_import( id , &import )?;
@@ -320,8 +324,23 @@ impl Moving {
 		self.drop_import( id )
 	}
 
-	/// The instance that an import goes to: the one it is from, or else the first one.
-	fn goal( &self , stage: &Stage ) -> Result<Arc<Instance>> {
+	/// The instance that an import goes to, and the account if it has the docs of one person: what
+	/// was asked for, where they are from, or else the first one.
+	fn goal( &self , stage: &Stage , asked: Option<Uuid> ) -> Result<( Arc<Instance> , Option<Uuid> )> {
+		let Some( of ) = &stage.about.account else { return Ok( ( self.instance_for( stage )? , None ) ) };
+		let all = self.engine.host().people.all_places()?;
+		let find = |id: Uuid| all.iter().find( |one| one.0 == id );
+		let found = match asked {
+			Some( id ) => {
+				Some( find( id ).ok_or_else( || Failure::not_found( "There is no such account." ) )? )
+			}
+			None => find( of.id ).or( all.first() ) ,
+		};
+		let ( id , _ , instance ) = found.context( "the host has no account yet" )?;
+		Ok( ( Arc::clone( instance ) , Some( *id ) ) )
+	}
+
+	fn instance_for( &self , stage: &Stage ) -> Result<Arc<Instance>> {
 		let people = &self.engine.host().people;
 		let same = people.instance( stage.about.instance.id ).filter( |instance| !instance.is_test );
 		let first = || people.instance( *people.instance_names().values().next()? );
@@ -344,7 +363,7 @@ impl Moving {
 		&self ,
 		id: Uuid ,
 		stage: &'a Stage ,
-		to: &'a Instance ,
+		( to , into ): ( &'a Instance , Option<Uuid> ) ,
 		one: &OfCollection ,
 	) -> Result<Taking<'a>> {
 		let is_same_instance = to.id == stage.about.instance.id;
@@ -363,6 +382,8 @@ impl Moving {
 			accounts ,
 			keys ,
 			own: self.engine.host().people.first_of_owner( to.id )? ,
+			into: into
+				.map( |account| Into { account , was: stage.about.owner.accounts().collect() } ) ,
 			lists: Default::default() ,
 		})
 	}
@@ -405,12 +426,12 @@ impl Moving {
 		])
 	}
 
-	/// How far one is, and what taking it would do.
+	/// How far one is, and what taking it would do, for this account if it has the docs of one person.
 	///
 	/// # Errors
 	///
 	/// Those of the disk.
-	pub fn show_import( &self , id: Uuid ) -> Result<Json> {
+	pub fn show_import( &self , id: Uuid , account: Option<Uuid> ) -> Result<Json> {
 		let import = self.import( id )?;
 		let mut shown = self.outline( id , &import )?;
 		let Some( about ) = &import.about else { return Ok( Json::object( shown ) ) };
@@ -418,6 +439,9 @@ impl Moving {
 		shown.push( ( "from" , about.instance.name.as_str().into() ) );
 		shown.push( ( "instance" , about.instance.id.into() ) );
 		let people = &self.engine.host().people;
+		if let Some( of ) = &about.account {
+			shown.push( ( "account" , Json::object( [ ( "name" , of.name.as_str().into() ) ] ) ) );
+		}
 		if people.instance_names().is_empty() {
 			// It can become the one of this host.
 			let app = about.app.as_ref().map( |app| app.name.clone() );
@@ -425,7 +449,18 @@ impl Moving {
 			return Ok( Json::object( shown ) );
 		}
 		let stage = self.stage( id )?;
-		let to = self.goal( &stage )?;
+		let ( to , into ) = self.goal( &stage , import.into.or( account ) )?;
+		if let Some( into ) = into {
+			let places = people.all_places()?.into_iter().map( |( id , name , instance )| {
+				Json::object( [
+					( "id" , id.into() ) ,
+					( "name" , name.into() ) ,
+					( "instance" , instance.to_json() ) ,
+				])
+			});
+			shown.push( ( "into" , into.into() ) );
+			shown.push( ( "places" , Json::List( places.collect() ) ) );
+		}
 		// A packed app has its settings and its code already.
 		if let Some( app ) = about.app.as_ref().filter( |_| people.pack().is_none() ) {
 			let ( missing , problem ) =
@@ -457,7 +492,7 @@ impl Moving {
 		shown.push( ( "secrets" , secrets.collect::<Vec<_>>().into() ) );
 		let ( mut collections , mut lists ) = ( Vec::new() , BTreeSet::new() );
 		for one in &about.collections {
-			let taking = self.taking( id , &stage , &to , one )?;
+			let taking = self.taking( id , &stage , ( &to , into ) , one )?;
 			let counts = if one.has_docs { taking.count()? } else { Counts::default() };
 			let is_blocked = taking.here.is_none() && in_trash( &to , one.id )?;
 			collections.push( Json::object( [
@@ -499,11 +534,32 @@ impl Moving {
 	///
 	/// Those of the disk, and if it was not opened.
 	pub fn take( self: &Arc<Self> , id: Uuid , for_app: ForApp ) -> Result<()> {
+		self.take_for( id , for_app , None )
+	}
+
+	/// The same for an account, if it has the docs of one person.
+	///
+	/// # Errors
+	///
+	/// Those of `take`, and if there is no such account.
+	pub fn take_for(
+		self: &Arc<Self> ,
+		id: Uuid ,
+		for_app: ForApp ,
+		account: Option<Uuid> ,
+	) -> Result<()> {
 		let begin = || {
 			let mut import = self.import( id )?;
 			if !matches!( import.state , State::Ready | State::Undone | State::Taken ) {
 				return Err( not_now().into() );
 			}
+			// What was taken already stays with whoever got it.
+			let asked = import
+				.into
+				.filter( |_| import.state == State::Taken )
+				.or( account )
+				.or( import.into );
+			import.into = self.goal( &*self.stage( id )? , asked )?.1;
 			// The app is only made once.
 			if import.added.app.is_none() {
 				let is_packed = self.engine.host().people.pack().is_some();
@@ -548,14 +604,16 @@ impl Moving {
 
 	fn take_now( &self , id: Uuid , import: &mut Import ) -> Result<Result<() , String>> {
 		let ( stage , host ) = ( self.stage( id )? , self.engine.host() );
-		let to = self.goal( &stage )?;
+		let ( to , into ) = self.goal( &stage , import.into )?;
 		if import.for_app != ForApp::Skip
 			&& let Err( problem ) = code::install( &self.engine , &self.code_folder() , &stage )?
 		{
 			return Ok( Err( problem ) );
 		}
 		for one in &stage.about.collections {
-			if self.taking( id , &stage , &to , one )?.here.is_none() && in_trash( &to , one.id )? {
+			if self.taking( id , &stage , ( &to , into ) , one )?.here.is_none()
+				&& in_trash( &to , one.id )?
+			{
 				let name = &one.name;
 				return Ok( Err( format!(
 					"The collection {name} is in the trash here. Bring it back first."
@@ -563,7 +621,7 @@ impl Moving {
 			}
 		}
 		for one in &stage.about.collections {
-			let mut taking = self.taking( id , &stage , &to , one )?;
+			let mut taking = self.taking( id , &stage , ( &to , into ) , one )?;
 			let collection = match taking.here {
 				Some( here ) => to.collections.by_id( here ).context( "a collection is gone" )? ,
 				None => {
@@ -721,7 +779,7 @@ impl Moving {
 			return Err( Failure::cannot_undo().into() );
 		}
 		let ( stage , host ) = ( self.stage( id )? , self.engine.host() );
-		let ( to , now ) = ( self.goal( &stage )? , Timestamp::now() );
+		let ( to , now ) = ( self.goal( &stage , import.into )?.0 , Timestamp::now() );
 		if let Some( app ) = import.added.app.take() {
 			let here = host.apps.shown()?.into_iter().find( |one| one.id == app );
 			let after = import.added.after.take();
@@ -765,8 +823,8 @@ impl Moving {
 	/// Those of the disk.
 	pub fn waiting( &self , id: Uuid , collection: Uuid , after: Option<Uuid> ) -> Result<Json> {
 		let stage = self.stage( id )?;
-		let to = self.goal( &stage )?;
-		let taking = self.taking( id , &stage , &to , Self::one( &stage , collection )? )?;
+		let ( to , into ) = self.goal( &stage , self.import( id )?.into )?;
+		let taking = self.taking( id , &stage , ( &to , into ) , Self::one( &stage , collection )? )?;
 		taking.waiting( after , AT_ONCE , MOST )
 	}
 
@@ -777,8 +835,8 @@ impl Moving {
 	/// Those of the disk.
 	pub fn done( &self , id: Uuid , collection: Uuid , docs: &[ Uuid ] ) -> Result<()> {
 		let stage = self.stage( id )?;
-		let to = self.goal( &stage )?;
-		let taking = self.taking( id , &stage , &to , Self::one( &stage , collection )? )?;
+		let ( to , into ) = self.goal( &stage , self.import( id )?.into )?;
+		let taking = self.taking( id , &stage , ( &to , into ) , Self::one( &stage , collection )? )?;
 		docs.iter().try_for_each( |doc| taking.done( *doc ) )
 	}
 
@@ -789,10 +847,10 @@ impl Moving {
 	/// Those of the disk.
 	pub fn names( &self , id: Uuid ) -> Result<( Option<Uuid> , Uuid , BTreeSet<String> )> {
 		let stage = self.stage( id )?;
-		let to = self.goal( &stage )?;
+		let ( to , into ) = self.goal( &stage , self.import( id )?.into )?;
 		let mut names = BTreeSet::new();
 		for one in stage.about.collections.iter().filter( |one| one.has_docs ) {
-			let here = self.taking( id , &stage , &to , one )?.here;
+			let here = self.taking( id , &stage , ( &to , into ) , one )?.here;
 			let here = here.and_then( |here| to.collections.by_id( here ) );
 			names.extend( here.map( |here| here.name.clone() ) );
 		}
@@ -830,12 +888,16 @@ impl Moving {
 			return Err( not_now().into() );
 		}
 		let stage = self.stage( id )?;
+		if stage.about.account.is_some() {
+			let message = "This file has the docs of one person. Set up the host first.";
+			return Err( Failure::not_possible( message ).into() );
+		}
 		let ( of , owner ) = ( &stage.about.instance , &stage.about.owner );
 		let people = &self.engine.host().people;
 		stage.host.view( |tx| people.take_over( tx , owner , ( of.id , &of.name ) ) )?;
 		let Some( pack ) = people.pack() else { return Ok( () ) };
 		// They come with what the owner signed about them.
-		let to = self.goal( &stage )?;
+		let to = self.instance_for( &stage )?;
 		for one in stage.about.collections.iter().filter( |one| pack.has_collection( one.id ) ) {
 			make( &stage , &to , one , true )?;
 		}

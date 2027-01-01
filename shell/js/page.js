@@ -13,7 +13,7 @@ const Page = {
 		"page.say" , "page.ask" , "page.ask_text" , "page.save_file",
 		"page.announce" , "page.bar" , "page.back" , "page.forward" , "page.shortcuts",
 		"groups.create" , "groups.list" , "groups.members" , "groups.change" , "groups.leave" , "groups.rename" , "groups.delete" , "people.find",
-		"page.share" , "page.report" , "page.ask_access" , "page.groups",
+		"page.share" , "page.report" , "page.ask_access" , "page.groups" , "page.copies",
 		"channels.open" , "channels.close" , "channels.send" , "page.waiting",
 		"notices.send",
 		"schedules.save" , "schedules.list" , "schedules.run" , "schedules.pause" , "schedules.resume" , "schedules.delete",

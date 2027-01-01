@@ -65,6 +65,8 @@ pub const OWNER_RECOVERY: Bucket = Bucket( "owner_recovery" );
 pub const WENT: Bucket = Bucket( "went" );
 /// What is on its way from one place to another: how far it is, and what it still needs.
 pub const CARRIES: Bucket = Bucket( "carries" );
+/// The copies that somebody offers to somebody else.
+pub const OFFERS: Bucket = Bucket( "offers" );
 /// The versions of the overall pick, by their numbers.
 pub const PICKS: Bucket = Bucket( "picks" );
 /// What each person says about their key to others, by the person and the number of the key.
@@ -149,6 +151,8 @@ pub const GONE_EARLY: Bucket = Bucket( "gone_early" );
 pub const IMPORTED: Bucket = Bucket( "imported" );
 /// Move and doc: that the doc has arrived with that move, until the move is over.
 pub const CARRIED: Bucket = Bucket( "carried" );
+/// The docs of an offer, sealed for whoever it is for, by the offer and the number of the part.
+pub const OFFERED: Bucket = Bucket( "offered" );
 /// What removed accounts owned, by the account.
 pub const HANDING_OVER: Bucket = Bucket( "handing_over" );
 
@@ -291,7 +295,7 @@ pub const PUSH_DEVICES: Bucket = Bucket( "push_devices" );
 pub const PORTAL: Bucket = Bucket( "portal" );
 
 /// Every bucket of host.db.
-pub const HOST_BUCKETS: [ Bucket; 77 + cfg!( feature = "portal" ) as usize ] = [
+pub const HOST_BUCKETS: [ Bucket; 78 + cfg!( feature = "portal" ) as usize ] = [
 	PEOPLE ,
 	ACCOUNTS ,
 	INSTANCES ,
@@ -315,6 +319,7 @@ pub const HOST_BUCKETS: [ Bucket; 77 + cfg!( feature = "portal" ) as usize ] = [
 	OWNER_RECOVERY ,
 	WENT ,
 	CARRIES ,
+	OFFERS ,
 	PICKS ,
 	PERSON_PUBLIC ,
 	KNOWN_PEOPLE ,
@@ -373,8 +378,9 @@ pub const HOST_BUCKETS: [ Bucket; 77 + cfg!( feature = "portal" ) as usize ] = [
 	PORTAL ,
 ];
 /// Every bucket of an instance's database. The values in `BODIES` are no records.
-pub const INSTANCE_BUCKETS: [ Bucket; 51 ] = [
+pub const INSTANCE_BUCKETS: [ Bucket; 52 ] = [
 	CARRIED ,
+	OFFERED ,
 	COLLECTIONS ,
 	DOC_META ,
 	DOC_BODY ,

@@ -221,6 +221,22 @@ impl Statement {
 		Self::of( "merged.into" , &[ text.as_bytes() ] )
 	}
 
+	/// One sealed part of a copy that an account offers to another one, by its number.
+	#[ must_use ]
+	pub fn carry_part( offer: Uuid , number: u64 , to: Uuid , sealed: &[ u8 ] ) -> Self {
+		let parts: [ &[ u8 ]; 4 ] =
+			[ offer.as_bytes() , &number.to_be_bytes() , to.as_bytes() , &hash( sealed ) ];
+		Self::of( "carry.part" , &parts )
+	}
+
+	/// That the owner has somebody send a copy to somebody else. `what` is the exact text of the offer.
+	#[ must_use ]
+	pub fn copy_offer( offer: Uuid , from: Uuid , to: Uuid , what: &str ) -> Self {
+		let parts: [ &[ u8 ]; 4 ] =
+			[ offer.as_bytes() , from.as_bytes() , to.as_bytes() , what.as_bytes() ];
+		Self::of( "copy.offer" , &parts )
+	}
+
 	/// What the restore test says about a backup, as the exact text.
 	#[ must_use ]
 	pub fn backup_tested( text: &str ) -> Self {

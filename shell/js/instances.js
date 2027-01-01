@@ -61,7 +61,8 @@ const InstanceList = {
 		});
 		const said = Text.get( canRemove ? "instances.remove_help" : "instances.only_one" , { people: one.people , docs: one.docs } );
 		const people = Build.card( Text.get( "people.heading" ) , Build.line( Text.get( "people.body" ) , "" ) , Build.buttons( Build.button( Text.get( "people.link" ) , () => PeopleList.open( one.id ) ) ) );
-		return [ one.name , rename , people , accounts , Build.card( Text.get( "instances.remove_heading" ) , Build.line( said , "" ) , remove && Build.buttons( remove ) ) ];
+		const groups = canRemove && await CarryGroup.of( one );
+		return [ one.name , rename , people , accounts , groups , Build.card( Text.get( "instances.remove_heading" ) , Build.line( said , "" ) , remove && Build.buttons( remove ) ) ];
 	},
 
 	add( instances , accounts ) {

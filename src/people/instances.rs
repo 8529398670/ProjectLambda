@@ -652,6 +652,29 @@ impl People {
 		self.save_test_account( id , &account );
 	}
 
+	/// Gives an account a key to sign with.
+	#[ cfg( test ) ]
+	pub( crate ) fn set_test_signer(
+		&self ,
+		id: Uuid ,
+		number: u64 ,
+		sign: &crate::encryption::SignPublicKey ,
+	) {
+		use base64::Engine as _;
+		let text = |raw: &[ u8 ]| base64::engine::general_purpose::URL_SAFE_NO_PAD.encode( raw );
+		let public = serde_json::json!( {
+			"account": id.to_string() ,
+			"number": number ,
+			"box": text( crate::encryption::BoxKey::random().public().as_bytes() ) ,
+			"sign": text( sign.as_bytes() ) ,
+		});
+		let public = super::SignedText { text: public.to_string() , signature: String::new() };
+		let place = crate::owner::place_of( id , number );
+		self.database
+			.update( |tx| tx.replace( crate::store::ACCOUNT_PUBLIC , &place , &public ) )
+			.unwrap();
+	}
+
 	/// Makes an account that is not the owner's, and has no keys.
 	#[ cfg( test ) ]
 	pub( crate ) fn add_test_member( &self , id: Uuid , instance: Uuid ) {

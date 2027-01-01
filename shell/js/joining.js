@@ -192,6 +192,8 @@ const Letting = {
 		const sealed = Crypt.seal( Crypt.subkey( all.get( newest ).own , "account.invites" ) , "invite.key" , [ id ] , inside );
 		await Firsts.keep( "invites" , id , Crypt.hashText( Crypt.base64( sealed ) ) );
 		const made = await Transport.send( "invites.make" , { ...more , id , account , role , number: newest , key: Crypt.base64( sealed ) } );
+		// For Copies.keepUp, which has the docs of somebody copied for whoever comes with it.
+		if ( more.like?.docs ) await Store.keep( "given" , `like ${id}` , more.like.account );
 		return { ...made , link: SignIn.write( location.origin , made.link , Crypt.base64( key ) , { owner: hash , name: "invite" } ) };
 	},
 
@@ -231,6 +233,8 @@ const Letting = {
 			const signature = Crypt.base64( await Crypt.sign( all.get( newest ).signer , "person.voucher" , [ person , Crypt.fromBase64( first ) ] ) );
 			// For Sharing.welcome, in this browser. Any other one of this person asks.
 			if ( groups.length > 0 ) await Store.keep( "joins" , `${account} ${person}` , { groups , can } );
+			const like = await Store.kept( "given" , `like ${invite}` );
+			if ( like ) await Store.keep( "given" , `like ${person}` , like );
 			await Transport.send( "person.vouch" , { person , account , number: newest , signature } );
 			const hash = this.firstText( person , first , first_list , public_texts );
 			if ( hash ) await this.trust( person , account , hash );

@@ -89,6 +89,7 @@ fn import( crew: &Crew , there: &Instance ) -> u64 {
 		accounts: BTreeSet::from( [ ONE , OTHER ] ) ,
 		keys: known() ,
 		own: Some( ONE ) ,
+		into: None ,
 		lists: RefCell::default() ,
 	};
 	let space = Space::new( crew.host().folder.path() , GB , Arc::new( ProcessRunner::default() ) );

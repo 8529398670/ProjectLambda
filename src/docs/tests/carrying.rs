@@ -52,8 +52,11 @@ impl There {
 				.map( |one| ( of( &host.instance , one ) , of( &self.instance , one ) ) )
 				.into() ,
 			accounts: BTreeMap::from( [ ( ONE , NEW ) ] ) ,
+			owners: BTreeSet::from( [ ONE ] ) ,
 			lists: BTreeSet::new() ,
+			group: None ,
 			is_hidden: false ,
+			is_copy: false ,
 		}
 	}
 

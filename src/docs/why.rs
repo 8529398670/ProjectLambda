@@ -4,12 +4,13 @@ use std::collections::BTreeSet;
 
 use anyhow::Result;
 
-use super::{ Collection , Meta , find , is_there , knows };
+use super::{ Collection , Meta , doc_place , find , is_there , knows };
 use crate::encryption::Uuid;
 use crate::keeping::trusted_now;
 use crate::lists::Sight;
 use crate::lists::text::Who;
 use crate::people::Instance;
+use crate::store::{ DOC_META , Tx };
 
 /// The first rule that keeps somebody from a doc.
 #[ derive( Clone , Copy , Debug , PartialEq , Eq ) ]
@@ -55,6 +56,20 @@ pub( crate ) fn what_keeps(
 		};
 		Ok( Some( ( doc.owner , kept ) ) )
 	})
+}
+
+/// Whether an account can open the doc with this UUID.
+pub( crate ) fn opens_doc(
+	tx: &Tx ,
+	instance: &Instance ,
+	( collection , doc ): ( Uuid , Uuid ) ,
+	account: Uuid ,
+) -> Result<bool> {
+	let all = instance.collections.all();
+	let Some( collection ) = all.iter().find( |one| one.id == collection ) else { return Ok( false ) };
+	let meta: Option<Meta> = tx.get( DOC_META , &doc_place( collection.id , doc ) )?;
+	let Some( meta ) = meta.filter( |meta| is_there( collection , meta ) ) else { return Ok( false ) };
+	knows( &Sight::new( tx , account ) , &meta )
 }
 
 /// The accounts that can share a doc: whoever it is of, and who manages the list it is on.

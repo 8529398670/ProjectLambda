@@ -368,6 +368,13 @@ impl Failure {
 		Self::new( 409 , "is_moving" , "This is being moved already." )
 	}
 
+	/// For somebody whom the owner does not let send copies to another instance.
+	#[ must_use ]
+	pub fn mirrors_off() -> Self {
+		let message = "The owner has to switch on copies between instances for both people.";
+		Self::new( 403 , "mirrors_off" , message )
+	}
+
 	/// For a change of many people that would not do any more what its preview said.
 	#[ must_use ]
 	pub fn other_outcome() -> Self {

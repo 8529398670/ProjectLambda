@@ -221,6 +221,7 @@ impl People {
 			( "is_self" , is_self.into() ) ,
 			( "is_owner" , person.owner.into() ) ,
 			( "is_service" , person.service.into() ) ,
+			( "mirrors" , ( own == Role::Owner ).then_some( person.mirrors ).into() ) ,
 			( "may_change" , may_change.into() ) ,
 		];
 		Ok( shown.into_iter().map( |( name , value )| ( name.to_owned() , value ) ).collect() )

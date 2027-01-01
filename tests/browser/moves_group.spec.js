@@ -1,0 +1,9 @@
+// A group goes to another instance with docs that are end-to-end. The owner has another account
+// after it.
+import { test } from "./fixtures.js";
+import { groupTest } from "./moving.js";
+
+test.use( { isAlone: "moves_group" } );
+test.setTimeout( 60_000 );
+
+groupTest( false );

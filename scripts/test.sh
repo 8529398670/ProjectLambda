@@ -7,7 +7,8 @@
 #   scripts/test.sh full        all of the ones below
 #
 #   scripts/test.sh             everything but the ones below
-#   scripts/test.sh large       a file of 3 GB, which takes that much of the disk for a while
+#   scripts/test.sh large       a file of 3 GB, which takes that much of the disk for a while, and
+#                               somebody with 5,000 docs who moves
 #   scripts/test.sh browser     the shell and its frame, in Chromium
 #   scripts/test.sh skill       the example of the skill, as a repo of its own
 #   scripts/test.sh sandbox     lambdas in virtual machines and in the real containers,
@@ -76,6 +77,7 @@ use_memory() {
 
 if [ "${1:-}" = large ]; then
 	cargo build --locked
+	node tests/moving.js 5000
 	exec node tests/large.js
 fi
 
@@ -170,6 +172,7 @@ node tests/retries.js
 node tests/full_disk.js
 node tests/breaking.js
 node tests/killing.js
+node tests/moving.js 600
 node tests/connector.js
 node tests/closed.js
 node tests/closed.js readable

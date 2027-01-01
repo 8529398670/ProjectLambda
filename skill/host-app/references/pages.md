@@ -116,6 +116,7 @@ const found = await host.people.find( "an" );                                   
 - **Somebody who can only read a group** is refused only if a new doc names it. Without `group` they make a doc of their own that nobody else sees, so hide the form from them.
 - **Keep the `id` of a group**, not its name. A name works only for a group that an admin or the person themself named, and only if no other such group has it.
 - **More of it**: `unshare`, `leave` and `give( "cards" , id , account , { keep: true } )` in `host.docs`, and `list`, `members`, `change`, `leave`, `rename` and `delete` in `host.groups`. A group or doc always keeps somebody who manages it, and `last_manager` says that this would be the last one.
+- **A copy of their own** for somebody, which changes apart from the original: `host.copies( "cards" , id )` opens the host's screen with that doc picked, and `host.copies()` opens it with nothing picked. The person sends it there, and whoever gets it has to take it. IDs of docs that went along are changed in the fields that hold exactly such a UUID, so cards still point at their board.
 - **A doc that is gone** can be one that is not shared any more. Take `not_found` as that and go back to the list.
 
 ### People with no account

@@ -12,18 +12,19 @@ mod store;
 pub mod text;
 
 pub( crate ) use along::{
-	BUCKETS , Common , copy_some , everybody_on , fits , opens_for , outline , replace , take_in ,
+	BUCKETS , Common , Heritage , carry_in , copy_some , everybody_on , fits , opens_for , outline ,
+	replace , signers_elsewhere , take_in ,
 };
 pub( crate ) use check::{ check_all , has_version };
 pub( crate ) use feed::{ Lost , Position , lose_doc , of_account , thin_lost };
 pub( crate ) use groups::{
-	Everyone , NamedBy , delete_group , due , everyone_of , group_for , groups_of , groups_with_members ,
-	heir_of , is_in_any , is_lost , made_groups , missing_in , people_on , place , rename_group , size_of ,
-	waits_for ,
+	Everyone , NamedBy , count_with , delete_group , due , end_group , end_unused , everyone_of ,
+	group_for , groups_of , groups_with_members , heir_of , is_in_any , is_lost , made_groups ,
+	missing_in , people_on , place , rename_group , size_of , waits_for ,
 };
 pub( crate ) use save::{ Change , Signer , end_over , forget_account , has_over , mark_due , mark_renewed };
 pub( crate ) use sight::Sight;
-pub( crate ) use store::{ accounts_in , allow_keys , find , read , signed_by };
+pub( crate ) use store::{ SealedSecret , accounts_in , allow_keys , find , read , signed_by };
 
 use serde::{ Deserialize , Serialize };
 

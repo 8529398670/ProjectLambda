@@ -1085,10 +1085,12 @@ fn serve( alone: Option<u16> , closed: Option<String> ) -> Result<()> {
 	let carrying = Carrying::open(
 		Arc::clone( &people ) ,
 		Arc::clone( &sorter ) ,
+		Arc::clone( &apps ) ,
 		settings.data_dir.clone() ,
 		space.clone() ,
 	)?;
 	carrying.register( &mut registry );
+	carrying.sweep_often()?;
 	let manage = Manage::new(
 		Arc::clone( &engine ) ,
 		Arc::clone( &jobs ) ,

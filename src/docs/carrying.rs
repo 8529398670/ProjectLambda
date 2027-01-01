@@ -13,6 +13,7 @@ use serde::{ Deserialize , Serialize };
 use super::copies::Kept;
 use super::permits::{ self , Permits , permit_of };
 use super::read::describe;
+use super::reader::data_for_host;
 use super::reseal::Keys;
 use super::sealed::state_of;
 use super::trash::list_due;
@@ -25,7 +26,7 @@ use crate::collections::Collection;
 use crate::encryption::{ DocChange , SignPublicKey , Uuid , WRAPPED_KEY_SIZE };
 use crate::json::Json;
 use crate::links;
-use crate::lists::{ self , Under };
+use crate::lists::{ self , Heritage , SealedSecret , Under };
 use crate::people::Instance;
 use crate::room::Asker;
 use crate::store::{ CARRIED , COPIES , DOC_IDS , DOC_META , Tx };
@@ -59,12 +60,30 @@ pub( crate ) struct Route<'a> {
 	pub to: &'a Instance ,
 	/// The collections of the old place, each with the one that its docs go to.
 	pub collections: BTreeMap<Uuid , Uuid> ,
-	/// The accounts of the old place, each with the one that has its docs afterwards.
+	/// The accounts of the old place, each with the one that they are there.
 	pub accounts: BTreeMap<Uuid , Uuid> ,
+	/// Those of which all docs go along that nobody else has.
+	pub owners: BTreeSet<Uuid> ,
 	/// The lists of which the docs go along.
 	pub lists: BTreeSet<Uuid> ,
+	/// The group that goes, if its docs can be put under the new one.
+	pub group: Option<GroupRoute> ,
 	/// Whether whoever gets the docs has an account there already, which could see them.
 	pub is_hidden: bool ,
+	/// Whether it is a copy out of a file, for which nobody signs where anything went. Then sealed old
+	/// copies of docs that are readable now stay out, because nobody could check them.
+	pub is_copy: bool ,
+}
+
+/// Where the docs of a group go.
+pub( crate ) struct GroupRoute {
+	pub group: Uuid ,
+	/// The new group as it is now.
+	pub under: Under ,
+	/// The secret of the old one, sealed for it.
+	pub key: SealedSecret ,
+	/// Who gets the docs of those who are not there.
+	pub heir: Uuid ,
 }
 
 /// A doc as a browser wrapped and signed it for the new place.
@@ -100,6 +119,16 @@ pub( super ) fn check_held( tx: &Tx , meta: &Meta ) -> Result<()> {
 		Some( under ) => held.lists.contains( &under.list ) ,
 	});
 	if is_held { Err( Failure::moving().into() ) } else { Ok( () ) }
+}
+
+/// How many docs of a list the preview of a move names.
+const NAMED: u64 = 3;
+
+/// What somebody shares in one collection under one list.
+#[ derive( Clone , Debug , Default ) ]
+pub( crate ) struct Shared {
+	pub docs: u64 ,
+	pub names: Vec<String> ,
 }
 
 /// What is left to carry.
@@ -139,12 +168,26 @@ impl Route<'_> {
 		[ self.id.as_bytes() , doc.as_bytes() ].concat()
 	}
 
-	/// Whether a doc goes along: one that only its owner has, or one under a list that goes.
+	/// The collections in which something goes along.
+	pub fn used( &self ) -> Result<BTreeSet<Uuid>> {
+		let mut used = BTreeSet::new();
+		self.each( |collection , _ , _| {
+			used.insert( collection );
+			Ok( true )
+		})?;
+		Ok( used )
+	}
+
+	/// Whether a doc goes along: one that only its owner has, or one under a list that goes. Of a
+	/// person that is only what is their own.
 	fn takes( &self , meta: &Meta ) -> bool {
 		!meta.is_gone_for_good()
 			&& match meta.list {
-				None => self.accounts.contains_key( &meta.owner ) ,
-				Some( under ) => self.lists.contains( &under.list ) ,
+				None => self.owners.contains( &meta.owner ) ,
+				Some( under ) => {
+					self.lists.contains( &under.list )
+						&& ( self.owners.is_empty() || self.owners.contains( &meta.owner ) )
+				}
 			}
 	}
 
@@ -191,11 +234,16 @@ impl Route<'_> {
 
 	/// Has saves of these docs wait from now on.
 	pub fn hold( &self ) -> Result<()> {
-		let held = Held {
-			accounts: self.accounts.keys().copied().collect() ,
-			lists: self.lists.clone() ,
-		};
+		let held = Held { accounts: self.owners.clone() , lists: self.lists.clone() };
 		self.from.database.update( |tx| tx.replace( CARRIED , HELD , &held ) )
+	}
+
+	/// Who gets to old lists in the new place.
+	fn heritage( &self ) -> Heritage {
+		// Whoever leaves a group that went loses its old copies too, so those go by the group.
+		let accounts = if self.group.is_some() { BTreeMap::new() } else { self.accounts.clone() };
+		let groups = self.group.iter().map( |one| ( one.group , ( one.under.list , one.key.clone() ) ) );
+		Heritage { accounts , groups: groups.collect() }
 	}
 
 	pub fn let_go( &self ) -> Result<()> {
@@ -339,26 +387,79 @@ impl Docs {
 		route.to.database.view( |tx| free_id( tx , route.to , ( *to , doc ) , &meta.id ) ).map( Some )
 	}
 
-	/// Counts the docs of a collection that go along with an account, and those under a list.
+	/// Counts the docs of a collection that go along with a list.
+	pub( crate ) fn count_under(
+		&self ,
+		instance: &Instance ,
+		collection: &Collection ,
+		list: Uuid ,
+	) -> Result<Left> {
+		let mut left = Left::default();
+		self.each_of( instance , collection , |_ , meta| {
+			if meta.list.is_some_and( |under| under.list == list ) && !meta.is_gone_for_good() {
+				*( if meta.sealed.is_some() { &mut left.browser } else { &mut left.host } ) += 1;
+			}
+		})?;
+		Ok( left )
+	}
+
+	/// Counts the docs of a collection that go along with an account, and those under a list, except
+	/// for the lists in `goes`.
 	pub( crate ) fn count_own(
 		&self ,
 		instance: &Instance ,
 		collection: &Collection ,
 		account: Uuid ,
+		goes: &BTreeSet<Uuid> ,
 		left: &mut Left ,
-		shared: &mut u64 ,
+		shared: &mut BTreeMap<( Uuid , Uuid ) , Shared> ,
 	) -> Result<()> {
-		self.each_of( instance , collection , |_ , meta| {
-			if meta.owner == account && !meta.is_gone_for_good() {
-				*( if meta.list.is_some() {
-					&mut *shared
-				} else if meta.sealed.is_some() {
-					&mut left.browser
-				} else {
-					&mut left.host
-				}) += 1;
+		let mut some = Vec::new();
+		self.each_of( instance , collection , |doc , meta| {
+			if meta.owner != account || meta.is_gone_for_good() {
+				return;
 			}
-		})
+			if let Some( under ) = meta.list {
+				let found = shared.entry( ( under.list , collection.id ) ).or_default();
+				found.docs += 1;
+				if found.docs <= NAMED {
+					some.push( ( under.list , doc ) );
+				}
+				if !goes.contains( &under.list ) {
+					return;
+				}
+			}
+			*( if meta.sealed.is_some() { &mut left.browser } else { &mut left.host } ) += 1;
+		})?;
+		for ( list , doc ) in some {
+			if let Some( name ) = self.name_for_owner( instance , collection , doc )?
+				&& let Some( found ) = shared.get_mut( &( list , collection.id ) )
+			{
+				found.names.push( name );
+			}
+		}
+		Ok( () )
+	}
+
+	/// What a doc is called, if the host can read it or somebody chose its ID.
+	fn name_for_owner(
+		&self ,
+		instance: &Instance ,
+		collection: &Collection ,
+		doc: Uuid ,
+	) -> Result<Option<String>> {
+		let place = doc_place( collection.id , doc );
+		let meta = instance.database.view( |tx| tx.get::<Meta>( DOC_META , &place ) )?;
+		let Some( meta ) = meta else { return Ok( None ) };
+		let chosen = meta.id.parse::<Uuid>().is_err().then( || meta.id.clone() );
+		if meta.sealed.is_some() {
+			return Ok( chosen );
+		}
+		let data = instance
+			.database
+			.view( |tx| data_for_host( tx , instance , collection.id , ( doc , &meta ) ) )?;
+		let name = data.map( |data| actions::name_of( &data , collection.keep.name_field.as_ref() ) );
+		Ok( name.filter( |name| !name.is_empty() ).or( chosen ) )
 	}
 
 	fn carry_some(
@@ -395,7 +496,9 @@ impl Docs {
 			let _turn = turn.ok_or_else( Failure::no_room )?;
 			self.commit( route.from , Who::host( Timestamp::now() ) , |writer| {
 				for ( place , mark ) in &marks {
-					writer.take_away( mark.from , Uuid::from_slice( &place[ 16.. ] )? )?;
+					let doc = Uuid::from_slice( &place[ 16.. ] )?;
+					writer.tell_gone( mark.from , doc )?;
+					writer.take_away( mark.from , doc )?;
 				}
 				Ok( () )
 			})?;
@@ -476,7 +579,11 @@ impl Writer<'_> {
 			return Ok( () );
 		}
 		let to = *route.collections.get( &collection ).context( "a collection has no new place" )?;
-		if signed.is_some() != old.sealed.is_some() {
+		// What somebody shared themself is theirs alone in the new place.
+		let is_alone = !route.owners.is_empty();
+		if signed.is_some() != old.sealed.is_some()
+			|| old.list.is_some() && route.group.is_none() && !is_alone
+		{
 			return Err( Failure::changed( Some( old.revision ) ).into() );
 		}
 		self.forget_carried( route , doc )?;
@@ -490,17 +597,27 @@ impl Writer<'_> {
 			self.take_away_as( to , doc , there )?;
 		}
 		let account = |id: Uuid| route.accounts.get( &id ).copied().unwrap_or( id );
+		let heir = route.group.as_ref().map( |group| group.heir );
+		let owner = |id: Uuid| route.accounts.get( &id ).copied().or( heir ).unwrap_or( id );
 		let id = free_id( self.tx , self.instance , ( to , doc ) , &old.id )?;
 		let body = from.body( &old_place )?.context( "a doc has no body" )?;
 		self.take_room( body.len() as u64 )?;
+		let heritage = route.heritage();
 		let keys = Keys { old: &route.from.keys , new: &route.to.keys };
 		let mut meta = old.clone();
 		keys.rewrap( doc , &mut meta )?;
 		( meta.owner , meta.by , meta.id , meta.change ) =
-			( account( old.owner ) , account( old.by ) , id.clone() , 0 );
+			( owner( old.owner ) , account( old.by ) , id.clone() , 0 );
 		meta.arriving = route.is_hidden.then_some( route.id );
 		if let Some( ( one , signer ) ) = signed {
 			sign_again( route , ( to , signer ) , one , &body , &mut meta )?;
+		}
+		if old.list.is_some() {
+			let under = route.group.as_ref().map( |group| group.under );
+			if old.sealed.is_some() && meta.list != under || under.is_none() && !is_alone {
+				return Err( Failure::changed( Some( old.revision ) ).into() );
+			}
+			meta.list = under;
 		}
 		if !meta.is_gone_for_good() {
 			self.tx.put( DOC_IDS , &id_place( self.instance , to , &meta.id ) , &doc )?;
@@ -511,6 +628,9 @@ impl Writer<'_> {
 		list_due( self.tx , to , doc , None , Some( &meta ) )?;
 		let mut is_signed = old.sealed.is_some();
 		for ( kept_place , mut kept ) in from.list::<Kept>( COPIES , &old_place , None , usize::MAX )? {
+			if route.is_copy && kept.meta.sealed.is_some() {
+				continue;
+			}
 			let body = from.old_body( &kept_place )?.context( "an old copy has no body" )?;
 			self.take_room( body.len() as u64 )?;
 			if kept.meta.sealed.is_some() {
@@ -530,13 +650,13 @@ impl Writer<'_> {
 				keys.rewrap( doc , &mut kept.meta )?;
 			}
 			( kept.meta.owner , kept.meta.by , kept.meta.id ) =
-				( account( kept.meta.owner ) , account( kept.meta.by ) , id.clone() );
+				( owner( kept.meta.owner ) , account( kept.meta.by ) , id.clone() );
 			rights::take( from , self.tx , &kept.meta , None )?;
 			if let Some( permit ) = permit_of( &kept.meta ) {
 				permits::take( from , self.tx , permit )?;
 			}
 			if let Some( under ) = kept.meta.list {
-				lists::take_in( from , self.tx , self.instance.id , under.list , self.now )?;
+				lists::carry_in( from , self.tx , under.list , &heritage , self.now )?;
 			}
 			let own = [ &place[ .. ] , &kept_place[ 32.. ] ].concat();
 			self.tx.put_old_body( &own , &body )?;
@@ -557,6 +677,23 @@ impl Writer<'_> {
 		let mark = Carried { from: collection , to , change: old.change , is_signed , named };
 		self.tx.put( CARRIED , &route.place( doc ) , &mark )?;
 		self.unread.insert( self.stamp_of( to )? );
+		Ok( () )
+	}
+
+	/// Puts a doc that the host can read there as one of somebody else, and keeps no note of it.
+	pub( super ) fn copy_in(
+		&mut self ,
+		route: &Route<'_> ,
+		from: &Tx ,
+		( collection , doc ): ( Uuid , Uuid ) ,
+		link: &dyn Fn( Uuid ) -> Result<()> ,
+	) -> Result<()> {
+		self.carry( route , from , ( collection , doc ) , None , link )?;
+		let place = route.place( doc );
+		if let Some( mark ) = self.tx.get::<Carried>( CARRIED , &place )? {
+			self.forget_name( &mark )?;
+			self.tx.delete( CARRIED , &place )?;
+		}
 		Ok( () )
 	}
 
@@ -582,6 +719,20 @@ impl Writer<'_> {
 			Some( meta ) => self.take_away_as( collection , doc , &meta ) ,
 			None => Ok( () ) ,
 		}
+	}
+
+	/// Has the browsers of everybody who shares a doc forget it, because it is in another place now.
+	fn tell_gone( &self , collection: Uuid , doc: Uuid ) -> Result<()> {
+		let meta: Option<Meta> = self.tx.get( DOC_META , &doc_place( collection , doc ) )?;
+		let Some( list ) = meta.and_then( |meta| meta.list ).map( |under| under.list ) else {
+			return Ok( () );
+		};
+		let mut could = lists::accounts_in( self.tx , list )?;
+		could.extend( links::views_of( self.tx , list )? );
+		for account in could {
+			lists::lose_doc( self.tx , account , collection , doc , self.now )?;
+		}
+		Ok( () )
 	}
 
 	fn take_away_as( &mut self , collection: Uuid , doc: Uuid , meta: &Meta ) -> Result<()> {

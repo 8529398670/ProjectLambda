@@ -14,18 +14,22 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use jiff::Timestamp;
 use serde::{ Deserialize , Serialize };
 
+use super::groups::Group;
 use super::went::{ Kind , Signature , Text , Went , place_of };
+use crate::apps::Apps;
 use crate::attached;
 use crate::disk::{ Space , Stage as Left };
-use crate::docs::carrying::{ Left as DocsLeft , Proofs , Resigned , Route };
+use crate::docs::carrying::{ Left as DocsLeft , Proofs , Resigned , Route , Shared };
 use crate::docs::{ Docs , size_of_copies , size_of_docs };
 use crate::encryption::{ Statement , Uuid , hash_text };
 use crate::json::Json;
+use crate::lists;
 use crate::log;
 use crate::log::caught;
 use crate::owner;
 use crate::people::{ Instance , Mover , NewAccount , People , SignedText };
-use crate::store::{ CARRIES , Tx , WENT , WriteTx , private_folder };
+use crate::schedules;
+use crate::store::{ CARRIES , OFFERS , Tx , WENT , WriteTx , private_folder };
 use crate::wire::{ Call , Failure , Input };
 
 /// From this many changes on, saves wait until the last ones are carried.
@@ -90,6 +94,15 @@ pub( crate ) struct Carry {
 	/// Whether docs that no browser carried stay, as those of somebody who left.
 	#[ serde( default ) ]
 	pub leaves_rest: bool ,
+	/// What else there is to know if `account` is no account but a group.
+	#[ serde( default , skip_serializing_if = "Option::is_none" ) ]
+	pub group: Option<Group> ,
+	/// The lists of which the docs go along that whoever moves has shared. Nobody else has them then.
+	#[ serde( default , skip_serializing_if = "BTreeSet::is_empty" ) ]
+	pub goes: BTreeSet<Uuid> ,
+	/// The offer with which whoever moves gets a copy of docs that stay. It has to be taken first.
+	#[ serde( default , skip_serializing_if = "Option::is_none" ) ]
+	pub copies: Option<Uuid> ,
 }
 
 impl Carry {
@@ -99,6 +112,11 @@ impl Carry {
 		let has = |account: Option<Uuid>| {
 			self.went.iter().all( |went| went.signatures.iter().any( |one| one.account == account ) )
 		};
+		if self.group.is_some() {
+			// Who that may be was looked at when it came.
+			let is_by = |went: &Went| went.signatures.iter().any( |one| one.account.is_some() );
+			return !self.went.is_empty() && has( None ) && self.went.iter().all( is_by );
+		}
 		!self.went.is_empty() && has( None ) && has( Some( self.account ) )
 	}
 }
@@ -112,6 +130,19 @@ pub( super ) struct Moved {
 	pub renamed: Vec<( Uuid , String , Uuid )> ,
 }
 
+/// What somebody who moves shares with others in one collection.
+pub( crate ) struct SharedUnder {
+	pub list: Uuid ,
+	pub collection: String ,
+	pub docs: u64 ,
+	/// What some of them are called, if the host knows.
+	pub names: Vec<String> ,
+	/// The name of the group, if it is one. Its docs go only with all of it.
+	pub group: Option<String> ,
+	/// Who else has them otherwise.
+	pub with: Vec<String> ,
+}
+
 /// What would go, and what would not.
 pub( crate ) struct Preview {
 	pub mover: Mover ,
@@ -120,16 +151,21 @@ pub( crate ) struct Preview {
 	pub docs: BTreeMap<Uuid , ( String , DocsLeft )> ,
 	/// The names of the collections that are made there.
 	pub missing: Vec<String> ,
-	/// Docs under a list, which stay with the others on it.
-	pub stay: u64 ,
+	/// How many schedules and triggers go along.
+	pub schedules: u64 ,
+	/// Docs under a list, which stay with the others on it if nobody picks anything else.
+	pub shared: Vec<SharedUnder> ,
+	pub goes: BTreeSet<Uuid> ,
+	pub copies: BTreeSet<Uuid> ,
 	pub hash: String ,
 }
 
 /// Moves docs, and goes on with that after a restart.
 pub struct Carrying {
 	pub( super ) people: Arc<People> ,
-	docs: Arc<Docs> ,
-	data_dir: PathBuf ,
+	pub( super ) docs: Arc<Docs> ,
+	pub( super ) apps: Arc<Apps> ,
+	pub( super ) data_dir: PathBuf ,
 	space: Space ,
 	/// The moves that a thread works on.
 	busy: Mutex<HashSet<Uuid>> ,
@@ -161,12 +197,14 @@ impl Carrying {
 	pub fn open(
 		people: Arc<People> ,
 		docs: Arc<Docs> ,
+		apps: Arc<Apps> ,
 		data_dir: PathBuf ,
 		space: Space ,
 	) -> Result<Arc<Self>> {
 		let carrying = Arc::new( Self {
 			people ,
 			docs ,
+			apps ,
 			data_dir ,
 			space ,
 			busy: Mutex::default() ,
@@ -177,7 +215,7 @@ impl Carrying {
 			if !carry.state.is_past_switch() {
 				// Nobody waits for something that is not going on.
 				if let Some( from ) = carrying.people.instance( carry.from ) {
-					Self::route( id , &carry , &from , &from ).let_go()?;
+					Self::route( id , &carry , &from , &from )?.let_go()?;
 				}
 			}
 		}
@@ -185,19 +223,32 @@ impl Carrying {
 		Ok( carrying )
 	}
 
-	fn route<'a>( id: Uuid , carry: &Carry , from: &'a Instance , to: &'a Instance ) -> Route<'a> {
-		Route {
+	fn route<'a>(
+		id: Uuid ,
+		carry: &Carry ,
+		from: &'a Instance ,
+		to: &'a Instance ,
+	) -> Result<Route<'a>> {
+		let itself = BTreeSet::from( [ carry.account ] );
+		let ( accounts , owners , lists ) = match &carry.group {
+			Some( group ) => ( group.members.clone() , BTreeSet::new() , itself ) ,
+			None => ( BTreeMap::from( [ ( carry.account , carry.into ) ] ) , itself , carry.goes.clone() ) ,
+		};
+		Ok( Route {
 			id ,
 			from ,
 			to ,
 			collections: carry.collections.clone() ,
-			accounts: BTreeMap::from( [ ( carry.account , carry.into ) ] ) ,
-			lists: BTreeSet::new() ,
+			accounts ,
+			owners ,
+			lists ,
+			group: Self::group_route( carry , from , to )? ,
 			is_hidden: carry.new.is_none() ,
-		}
+			is_copy: false ,
+		})
 	}
 
-	fn both( &self , carry: &Carry ) -> Result<( Arc<Instance> , Arc<Instance> )> {
+	pub( super ) fn both( &self , carry: &Carry ) -> Result<( Arc<Instance> , Arc<Instance> )> {
 		let find = |id| self.people.instance( id ).context( "an instance of a move is gone" );
 		Ok( ( find( carry.from )? , find( carry.to )? ) )
 	}
@@ -273,14 +324,21 @@ impl Carrying {
 		};
 		let find = |id| self.people.instance( id ).context( "an instance is gone" );
 		let ( from , to ) = ( find( mover.from )? , find( mover.to )? );
-		let ( mut docs , mut missing , mut stay ) = ( BTreeMap::new() , Vec::new() , 0 );
+		let ( goes , copies ) = Self::read_picks( input )?;
+		let ( mut docs , mut missing , mut shared ) = ( BTreeMap::new() , Vec::new() , BTreeMap::new() );
 		for collection in from.collections.all() {
 			if collection.keep.is_throwaway {
 				continue;
 			}
-			let ( mut left , mut shared ) = ( DocsLeft::default() , 0 );
-			self.docs.count_own( &from , &collection , mover.account , &mut left , &mut shared )?;
-			stay += shared;
+			let mut left = DocsLeft::default();
+			self.docs.count_own(
+				&from ,
+				&collection ,
+				mover.account ,
+				&goes ,
+				&mut left ,
+				&mut shared ,
+			)?;
 			if left == DocsLeft::default() {
 				continue;
 			}
@@ -289,19 +347,108 @@ impl Carrying {
 			}
 			docs.insert( collection.id , ( collection.name.clone() , left ) );
 		}
+		let shared = self.describe_shared( &from , mover.account , shared )?;
+		let can_go = |id: &Uuid| shared.iter().any( |one| one.list == *id && one.group.is_none() );
+		let is_there = |id: &Uuid| shared.iter().any( |one| one.list == *id );
+		if !goes.iter().all( can_go ) || !copies.iter().all( is_there ) {
+			return Err( Failure::other_outcome().into() );
+		}
+		let schedules = from.database.view( |tx| {
+			// Those that are missing are made first.
+			let mut collections: BTreeMap<_ , _> = docs.keys().map( |id| ( *id , *id ) ).collect();
+			collections.extend( Self::collections_there( &from , &to ) );
+			schedules::count_moving( tx , mover.account , &self.apps_in( mover.to ) , &collections )
+		})?;
 		// What is counted can change until it starts, and that is carried too. Who goes where, and
 		// what becomes of it, cannot.
 		let names: Vec<_> = docs.values().map( |( name , _ )| name ).collect();
 		let said = format!(
-			"{}\n{}\n{}\n{}\n{}\n{names:?}\n{missing:?}\n{}" ,
+			"{}\n{}\n{}\n{}\n{}\n{names:?}\n{missing:?}\n{}\n{goes:?}\n{copies:?}" ,
 			mover.account ,
 			mover.from ,
 			mover.to ,
 			into ,
 			mover.role ,
-			stay > 0 ,
+			!shared.is_empty() ,
 		);
-		Ok( Preview { mover , into , docs , missing , stay , hash: hash_text( &said ) } )
+		Ok( Preview {
+			mover ,
+			into ,
+			docs ,
+			missing ,
+			schedules ,
+			shared ,
+			goes ,
+			copies ,
+			hash: hash_text( &said ) ,
+		})
+	}
+
+	/// What the owner picked for docs that others use too: the lists of which the docs go along, and
+	/// those of which they stay, but whoever moves gets a copy.
+	fn read_picks( input: &Input ) -> Result<( BTreeSet<Uuid> , BTreeSet<Uuid> )> {
+		let ( mut goes , mut copies ) = ( BTreeSet::new() , BTreeSet::new() );
+		if input.value( "picks" ).is_none() {
+			return Ok( ( goes , copies ) );
+		}
+		for one in input.objects( "picks" )? {
+			let list = owner::read_id_of( &one , "list" )?;
+			match one.text( "what" )? {
+				"stay" => {}
+				"go" => drop( goes.insert( list ) ) ,
+				"copy" => drop( copies.insert( list ) ) ,
+				_ => {
+					return Err(
+						Failure::bad_input( "what" , "what must be stay, go or copy." ).into()
+					);
+				}
+			}
+		}
+		Ok( ( goes , copies ) )
+	}
+
+	fn apps_in( &self , instance: Uuid ) -> BTreeSet<Uuid> {
+		self.apps.in_instance( instance ).into_iter().map( |( id , .. )| id ).collect()
+	}
+
+	/// The collections of one place that are in the other one too, by their names.
+	fn collections_there( from: &Instance , to: &Instance ) -> BTreeMap<Uuid , Uuid> {
+		let all = from.collections.all().into_iter();
+		all.filter_map( |one| Some( ( one.id , to.collections.find( &one.name )?.id ) ) ).collect()
+	}
+
+	/// Says with whom somebody shares docs, by list and collection.
+	fn describe_shared(
+		&self ,
+		from: &Instance ,
+		account: Uuid ,
+		shared: BTreeMap<( Uuid , Uuid ) , Shared> ,
+	) -> Result<Vec<SharedUnder>> {
+		let names: BTreeMap<_ , _> = self
+			.people
+			.others_in( from.id , true )?
+			.into_iter()
+			.map( |one| ( one.id , one.name ) )
+			.collect();
+		let mut found = Vec::new();
+		for ( ( list , collection ) , Shared { docs , names: called } ) in shared {
+			let known = from.database.view( |tx| {
+				let Some( ( head , text ) ) = lists::find( tx , list )? else { return Ok( None ) };
+				Ok( Some( ( head.name , text.kind , lists::accounts_in( tx , list )? ) ) )
+			})?;
+			let Some( ( name , kind , accounts ) ) = known else { continue };
+			let Some( collection ) = from.collections.by_id( collection ) else { continue };
+			let others = accounts.iter().filter( |id| **id != account );
+			found.push( SharedUnder {
+				list ,
+				collection: collection.name.clone() ,
+				docs ,
+				names: called ,
+				group: ( kind == lists::text::Kind::Group ).then( || name.unwrap_or_default() ) ,
+				with: others.filter_map( |id| names.get( id ).cloned() ).collect() ,
+			});
+		}
+		Ok( found )
 	}
 
 	/// Begins what a preview said.
@@ -318,9 +465,8 @@ impl Carrying {
 		if input.text( "preview" )? != preview.hash {
 			return Err( Failure::other_outcome().into() );
 		}
-		let Preview { mover , into , docs , .. } = preview;
-		let find = |id| self.people.instance( id ).context( "an instance is gone" );
-		let ( from , to ) = ( find( mover.from )? , find( mover.to )? );
+		let Preview { mover , into , docs , goes , copies , .. } = preview;
+		let ( from , to ) = self.two( mover.from , mover.to )?;
 		// Files have a second name only, but docs and old copies are there twice for a while.
 		let size = from.database.view( |tx| {
 			let ( there , gone ) = size_of_docs( tx , mover.account )?;
@@ -329,17 +475,11 @@ impl Carrying {
 		if size > self.space.left_in( Left::Low )? {
 			return Err( Failure::out_of_space().into() );
 		}
-		let went = self.read_went( input , mover.account , into )?;
-		let mut collections = BTreeMap::new();
-		for ( id , ( name , _ ) ) in docs {
-			let there = match to.collections.find( &name ) {
-				Some( there ) => there.id ,
-				None => to.collections.add( &from.collections.text( id )? , &to.database )?.id ,
-			};
-			collections.insert( id , there );
-		}
+		let went = self.read_went( input , Kind::Account , mover.account , into )?;
+		let collections = Self::collections_for( &from , &to , docs )?;
 		let id = Uuid::random();
 		let by = call.signed_in()?.person;
+		let offer = ( !copies.is_empty() ).then( Uuid::random );
 		self.people.database().update( |tx| {
 			let is_same = |one: &Carry| one.account == mover.account || one.into == into;
 			if all( tx )?.iter().any( |( _ , one )| is_same( one ) ) {
@@ -350,6 +490,14 @@ impl Carrying {
 			let mut new = mover.there.is_none().then( || NewAccount::of( &mover , into ) );
 			if let ( Some( new ) , Some( keys ) ) = ( &mut new , input.optional_object( "keys" )? ) {
 				People::take_keys( tx , new , &Input::from( keys.clone() ) )?;
+			}
+			if let Some( offer ) = offer {
+				super::offers::offer_own(
+					tx ,
+					( offer , by ) ,
+					( mover.account , mover.from ) ,
+					&copies ,
+				)?;
 			}
 			tx.put(
 				CARRIES ,
@@ -368,6 +516,9 @@ impl Carrying {
 					went: went.clone() ,
 					problem: None ,
 					leaves_rest: false ,
+					group: None ,
+					goes: goes.clone() ,
+					copies: offer ,
 				} ,
 			)
 		})?;
@@ -375,8 +526,81 @@ impl Carrying {
 		Ok( ( id , mover.name ) )
 	}
 
-	/// Reads and checks the signed texts that a browser sends along: one for the account.
-	fn read_went( &self , input: &Input , from: Uuid , to: Uuid ) -> Result<Vec<Went>> {
+	fn two( &self , from: Uuid , to: Uuid ) -> Result<( Arc<Instance> , Arc<Instance> )> {
+		let find = |id| self.people.instance( id ).context( "an instance is gone" );
+		Ok( ( find( from )? , find( to )? ) )
+	}
+
+	/// The collections that docs go to. Those that are missing are made.
+	fn collections_for(
+		from: &Instance ,
+		to: &Instance ,
+		docs: BTreeMap<Uuid , ( String , DocsLeft )> ,
+	) -> Result<BTreeMap<Uuid , Uuid>> {
+		let mut collections = BTreeMap::new();
+		for ( id , ( name , _ ) ) in docs {
+			let there = match to.collections.find( &name ) {
+				Some( there ) => there.id ,
+				None => to.collections.add( &from.collections.text( id )? , &to.database )?.id ,
+			};
+			collections.insert( id , there );
+		}
+		Ok( collections )
+	}
+
+	/// Begins to move a group as a preview said. Its members get their accounts there at once.
+	pub( crate ) fn start_group(
+		self: &Arc<Self> ,
+		call: &Call ,
+		input: &Input ,
+	) -> Result<( Uuid , String )> {
+		let preview = self.preview_group( call , input )?;
+		if input.text( "preview" )? != preview.hash {
+			return Err( Failure::other_outcome().into() );
+		}
+		let ( from , to ) = self.two( preview.from , preview.to )?;
+		let size = self.docs.size_under( &from , preview.group )?;
+		if size > self.space.left_in( Left::Low )? {
+			return Err( Failure::out_of_space().into() );
+		}
+		let went = self.read_went( input , Kind::List , preview.group , preview.into )?;
+		let collections = Self::collections_for( &from , &to , preview.docs )?;
+		let ( id , by ) = ( Uuid::random() , call.signed_in()?.person );
+		self.people.database().update( |tx| {
+			if all( tx )?.iter().any( |( _ , one )| one.account == preview.group ) {
+				return Err( Failure::is_moving().into() );
+			}
+			let members = self.people.put_in_place( tx , call , &to , &preview.members )?;
+			tx.put(
+				CARRIES ,
+				id.as_bytes() ,
+				&Carry {
+					by ,
+					at: Timestamp::now() ,
+					state: State::InLine ,
+					from: preview.from ,
+					to: preview.to ,
+					account: preview.group ,
+					name: preview.name.clone() ,
+					into: preview.into ,
+					new: None ,
+					collections: collections.clone() ,
+					went: went.clone() ,
+					problem: None ,
+					leaves_rest: false ,
+					group: Some( Group { members , ready: None } ) ,
+					goes: BTreeSet::new() ,
+					copies: None ,
+				} ,
+			)
+		})?;
+		self.people.follow_pick()?;
+		self.go_on()?;
+		Ok( ( id , preview.name ) )
+	}
+
+	/// Reads and checks the signed texts that a browser sends along, about what goes.
+	fn read_went( &self , input: &Input , kind: Kind , from: Uuid , to: Uuid ) -> Result<Vec<Went>> {
 		let Some( sent ) = input.optional_list( "went" )? else { return Ok( Vec::new() ) };
 		let mut all = Vec::new();
 		for one in sent {
@@ -387,7 +611,7 @@ impl Carrying {
 			let wrong = |_| Failure::bad_input( "went" , "This is not such a text." );
 			let text: Text = serde_json::from_str( one.text( "text" )? ).map_err( wrong )?;
 			let leads = ( text.from , text.to );
-			if text.kind != Kind::Account || leads != ( from , to ) && leads != ( to , to ) {
+			if text.kind != kind || leads != ( from , to ) && leads != ( to , to ) {
 				return Err( Failure::bad_input( "went" , "It is about something else." ).into() );
 			}
 			let mut signatures = Vec::new();
@@ -416,12 +640,18 @@ impl Carrying {
 			return Err( Failure::not_possible( "It is in the new place already." ).into() );
 		}
 		let ( from , to ) = self.both( &carry )?;
-		let route = Self::route( id , &carry , &from , &to );
+		let route = Self::route( id , &carry , &from , &to )?;
 		route.let_go()?;
 		self.docs.give_up( &route )?;
+		if carry.group.is_some() {
+			to.database.update( |tx| lists::end_group( tx , carry.into , Timestamp::now() ) )?;
+		}
 		self.people.database().update( |tx| {
 			if let Some( new ) = &carry.new {
 				People::drop_keys( tx , new )?;
+			}
+			if let Some( offer ) = carry.copies {
+				tx.delete( OFFERS , offer.as_bytes() )?;
 			}
 			tx.delete( CARRIES , id.as_bytes() )
 		})?;
@@ -436,8 +666,51 @@ impl Carrying {
 			return Err( Failure::other_outcome().into() );
 		}
 		self.note( id , |carry| carry.leaves_rest = true )?;
+		if let Some( offer ) = self.find( id )?.copies {
+			self.people.database().update( |tx| tx.delete( OFFERS , offer.as_bytes() ) )?;
+		}
 		drop( taken );
 		self.go_on()
+	}
+
+	/// Whether whoever moves still has to get a copy of something that stays.
+	pub( super ) fn awaits_copies( &self , carry: &Carry ) -> Result<bool> {
+		let Some( offer ) = carry.copies else { return Ok( false ) };
+		self.people
+			.database()
+			.view( |tx| Ok( !tx.places( OFFERS , offer.as_bytes() , None , 1 )?.is_empty() ) )
+	}
+
+	/// The collections with docs that go along and have no new place yet, because there was none in them
+	/// when the move began.
+	fn grown( carry: &Carry , from: &Instance , to: &Instance ) -> Result<BTreeSet<Uuid>> {
+		let others = from.collections.all().into_iter();
+		let others = others
+			.filter( |one| !one.keep.is_throwaway && !carry.collections.contains_key( &one.id ) );
+		let others = others.map( |one| ( one.id , one.id ) ).collect();
+		let other = Carry { collections: others , ..carry.clone() };
+		Self::route( Uuid::random() , &other , from , to )?.used()
+	}
+
+	/// Gives them one.
+	fn add_grown(
+		&self ,
+		id: Uuid ,
+		carry: &mut Carry ,
+		from: &Instance ,
+		to: &Instance ,
+	) -> Result<()> {
+		let mut docs = BTreeMap::new();
+		for one in Self::grown( carry , from , to )? {
+			let Some( found ) = from.collections.by_id( one ) else { continue };
+			docs.insert( one , ( found.name.clone() , DocsLeft::default() ) );
+		}
+		if docs.is_empty() {
+			return Ok( () );
+		}
+		carry.collections.extend( Self::collections_for( from , to , docs )? );
+		let all = carry.collections.clone();
+		self.note( id , |carry| carry.collections = all )
 	}
 
 	/// All of them, the first one first, each with what is left, and whether it cannot go on without
@@ -449,8 +722,12 @@ impl Carrying {
 				( DocsLeft::default() , false )
 			} else {
 				let ( from , to ) = self.both( &carry )?;
-				let route = Self::route( id , &carry , &from , &to );
-				( route.count_left()? , !carry.is_signed() && route.has_signed()? )
+				let route = Self::route( id , &carry , &from , &to )?;
+				let needs = match &carry.group {
+					Some( _ ) => !carry.is_signed() || route.group.is_none() ,
+					None => !carry.is_signed() && route.has_signed()? ,
+				};
+				( route.count_left()? , needs )
 			};
 			Ok( ( id , carry , left , needs_signature ) )
 		})
@@ -469,8 +746,11 @@ impl Carrying {
 			return Ok( ( carry , Vec::new() ) );
 		}
 		let ( from , to ) = self.both( &carry )?;
-		let most = BATCH + without.len();
-		let mut due = Self::route( id , &carry , &from , &to ).left( true , most )?;
+		let route = Self::route( id , &carry , &from , &to )?;
+		if carry.group.is_some() && route.group.is_none() {
+			return Ok( ( carry , Vec::new() ) );
+		}
+		let mut due = route.left( true , BATCH + without.len() )?;
 		due.retain( |( _ , doc )| !without.contains( doc ) );
 		due.truncate( BATCH );
 		Ok( ( carry , due ) )
@@ -478,15 +758,28 @@ impl Carrying {
 
 	/// Takes what the browser of whoever moves adds: the keys of their new account, and their
 	/// signature under where the old one went.
-	pub( crate ) fn sign( self: &Arc<Self> , id: Uuid , input: &Input ) -> Result<()> {
+	pub( crate ) fn sign( self: &Arc<Self> , id: Uuid , person: Uuid , input: &Input ) -> Result<()> {
 		let taken = self.claim( id , Duration::from_secs( 10 ) )?;
 		let carry = self.find( id )?;
-		let went = self.read_went( input , carry.account , carry.into )?;
+		let kind = if carry.group.is_some() { Kind::List } else { Kind::Account };
+		let went = self.read_went( input , kind , carry.account , carry.into )?;
+		let manager = self.manager_of( &carry , person )?;
+		let signs =
+			|by: &Signature| by.account.is_none() || by.account == manager.map( |( old , _ )| old );
+		if carry.group.is_some() && !went.iter().flat_map( |one| &one.signatures ).all( signs ) {
+			return Err( Failure::bad_signature().into() );
+		}
+		let made = input.optional_object( "group" )?;
+		let made = made.map( |one| self.read_ready( &carry , person , &Input::from( one.clone() ) ) );
+		let made = made.transpose()?;
 		self.people.database().update( |tx| {
 			let mut carry: Carry =
 				tx.get( CARRIES , id.as_bytes() )?.ok_or_else( Failure::other_outcome )?;
 			if carry.state.is_past_switch() {
 				return Err( Failure::other_outcome().into() );
+			}
+			if let ( Some( group ) , Some( made ) ) = ( &mut carry.group , made ) {
+				group.ready = Some( made );
 			}
 			for one in went {
 				let same = carry.went.iter_mut().find( |own| own.text == one.text );
@@ -531,7 +824,7 @@ impl Carrying {
 		doc: ( Uuid , Uuid ) ,
 	) -> Result<Option<String>> {
 		let ( from , to ) = self.both( carry )?;
-		self.docs.id_there( &Self::route( id , carry , &from , &to ) , doc )
+		self.docs.id_there( &Self::route( id , carry , &from , &to )? , doc )
 	}
 
 	/// Takes docs that a browser signed for the new place.
@@ -542,12 +835,16 @@ impl Carrying {
 			return Err( Failure::other_outcome().into() );
 		}
 		let ( from , to ) = self.both( &carry )?;
-		let route = Self::route( id , &carry , &from , &to );
+		let route = Self::route( id , &carry , &from , &to )?;
 		for some in signed.chunk_by( |one , other| {
 			( one.account , one.key_number ) == ( other.account , other.key_number )
 		}) {
 			let ( account , number ) = ( some[ 0 ].account , some[ 0 ].key_number );
-			if account != carry.into {
+			let expected = match &carry.group {
+				Some( _ ) => route.group.as_ref().map( |group| group.heir ) ,
+				None => Some( carry.into ) ,
+			};
+			if expected.is_some_and( |expected| account != expected ) {
 				return Err( Failure::bad_signature().into() );
 			}
 			let signer =
@@ -671,14 +968,22 @@ impl Carrying {
 		// What went wrong before is over, or comes again.
 		self.note( id , |carry| carry.problem = None )?;
 		let ( from , to ) = self.both( &carry )?;
-		let route = Self::route( id , &carry , &from , &to );
+		let mut route = Self::route( id , &carry , &from , &to )?;
 		if !carry.state.is_past_switch() {
 			self.reach( id , State::Copying )?;
 			let link = self.linker( &carry )?;
 			loop {
+				self.add_grown( id , &mut carry , &from , &to )?;
+				// The group can have changed since.
+				route = Self::route( id , &carry , &from , &to )?;
+				if carry.group.is_some() && ( route.group.is_none() || !carry.is_signed() ) {
+					self.note( id , |carry| carry.state = State::Waiting )?;
+					return Ok( false );
+				}
 				self.docs.carry( &route , &link )?;
 				let left = route.count_left()?;
 				if left.browser > 0 && !carry.leaves_rest
+					|| self.awaits_copies( &carry )?
 					|| !carry.is_signed() && route.has_signed()?
 				{
 					self.note( id , |carry| carry.state = State::Waiting )?;
@@ -695,10 +1000,23 @@ impl Carrying {
 			self.reach( id , State::Switched )?;
 		}
 		route.count()?;
-		self.people.end_account( carry.account )?;
-		self.reach( id , State::Clearing )?;
-		self.docs.clear( &route )?;
-		self.docs.pass_on_shared( &from , carry.account )?;
+		if carry.group.is_some() {
+			self.reach( id , State::Clearing )?;
+			self.docs.clear( &route )?;
+			// Single docs that were shared with the group stay, and then it does too.
+			from.database.update( |tx| lists::end_unused( tx , carry.account , Timestamp::now() ) )?;
+		} else {
+			schedules::move_all(
+				( &from.database , &to.database ) ,
+				( carry.account , carry.into ) ,
+				&self.apps_in( carry.to ) ,
+				&Self::collections_there( &from , &to ) ,
+			)?;
+			self.people.end_account( carry.account )?;
+			self.reach( id , State::Clearing )?;
+			self.docs.clear( &route )?;
+			self.docs.pass_on_shared( &from , carry.account )?;
+		}
 		route.let_go()?;
 		self.people.database().update( |tx| tx.delete( CARRIES , id.as_bytes() ) )?;
 		Ok( true )
@@ -718,7 +1036,18 @@ impl Carrying {
 		let done = ( || {
 			self.docs.carry( route , link )?;
 			let left = route.count_left()?;
+			if carry.group.is_some() {
+				// Somebody can have come or gone until the saves waited.
+				let now = Self::group_route( carry , route.from , route.to )?;
+				let is_same = now
+					.zip( route.group.as_ref() )
+					.is_some_and( |( now , was )| now.under == was.under );
+				if !is_same {
+					return Ok( false );
+				}
+			}
 			if left.host > 0
+				|| !Self::grown( carry , route.from , route.to )?.is_empty()
 				|| left.browser > 0 && !carry.leaves_rest
 				|| begun.elapsed() > LONGEST_HOLD
 				|| !carry.is_signed() && route.has_signed()?
@@ -726,14 +1055,24 @@ impl Carrying {
 				return Ok( false );
 			}
 			self.docs.carry_once( route )?;
+			let limited = match &carry.group {
+				Some( _ ) => self.apps_of( carry.to , ( carry.from , carry.account ) )? ,
+				None => Vec::new() ,
+			};
+			let limited: Vec<_> = limited.into_iter().map( |( id , _ )| id ).collect();
 			self.people.database().update( |tx| {
 				let now = Timestamp::now();
-				self.people.switch_account(
-					tx ,
-					carry.account ,
-					carry.new.as_ref() ,
-					( carry.to , carry.by , now ) ,
-				)?;
+				if carry.group.is_some() {
+					let ( old , new ) = ( ( carry.from , carry.account ) , ( carry.to , carry.into ) );
+					People::limit_to_group( tx , old , new , &limited )?;
+				} else {
+					self.people.switch_account(
+						tx ,
+						carry.account ,
+						carry.new.as_ref() ,
+						( carry.to , carry.by , now ) ,
+					)?;
+				}
 				carry.went.iter().try_for_each( |went| save_went( tx , went ) )?;
 				tx.replace(
 					CARRIES ,

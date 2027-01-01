@@ -117,6 +117,28 @@ fn rights_of( tx: &Tx , app: Uuid , instance: Uuid ) -> Result<Rights> {
 	Ok( tx.get( APP_RIGHTS , &place_of( app , instance ) )?.unwrap_or_default() )
 }
 
+/// Whether an app is limited to some, with a group among them.
+pub( super ) fn is_limited_to( tx: &Tx , app: Uuid , ( instance , group ): ( Uuid , Uuid ) ) -> Result<bool> {
+	let rights = rights_of( tx , app , instance )?;
+	Ok( rights.is_limited && rights.groups.contains( &group ) )
+}
+
+/// Limits an app to a group in its new place, if it was limited to that group.
+pub( super ) fn limit_to(
+	tx: &WriteTx ,
+	app: Uuid ,
+	old: ( Uuid , Uuid ) ,
+	( instance , group ): ( Uuid , Uuid ) ,
+) -> Result<()> {
+	if !is_limited_to( tx , app , old )? {
+		return Ok( () );
+	}
+	let mut rights = rights_of( tx , app , instance )?;
+	rights.is_limited = true;
+	rights.groups.insert( group );
+	tx.replace( APP_RIGHTS , &place_of( app , instance ) , &rights )
+}
+
 /// Forgets who can open the apps of an instance.
 pub( super ) fn purge_rights( tx: &WriteTx , instance: Uuid ) -> Result<()> {
 	for ( place , _ ) in tx.all::<Rights>( APP_RIGHTS )? {
@@ -294,6 +316,11 @@ impl People {
 			}
 			Ok( () )
 		})
+	}
+
+	/// Whether an app is limited to a group of an instance.
+	pub( crate ) fn is_limited_to( &self , app: Uuid , group: ( Uuid , Uuid ) ) -> Result<bool> {
+		self.database.view( |tx| is_limited_to( tx , app , group ) )
 	}
 
 	/// Ends what is open in the apps of an instance for those who may not open them any more.

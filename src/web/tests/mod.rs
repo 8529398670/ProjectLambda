@@ -11,6 +11,7 @@ mod chains;
 mod client;
 mod clients;
 mod contract;
+mod copies;
 mod crowded;
 mod everyone;
 mod exporting;
@@ -33,6 +34,7 @@ mod notices;
 mod packing;
 mod page_files;
 mod pages;
+mod person_files;
 #[ cfg( feature = "portal" ) ]
 mod portal;
 mod public;
@@ -628,6 +630,7 @@ impl Host {
 		let carrying = Carrying::open(
 			Arc::clone( &people ) ,
 			Arc::clone( &told.docs ) ,
+			Arc::clone( &apps ) ,
 			settings.data_dir.clone() ,
 			space.clone() ,
 		)

@@ -41,6 +41,26 @@ pub( super ) fn show_all(
 	reader.show( doc , meta , None )?.context( "a doc of the export does not open" )
 }
 
+/// What is in a doc that the host can read, for something that the host itself does.
+pub( super ) fn data_for_host(
+	tx: &Tx ,
+	instance: &Instance ,
+	collection: Uuid ,
+	( doc , meta ): ( Uuid , &Meta ) ,
+) -> Result<Option<Object>> {
+	let reader = Reader {
+		tx ,
+		instance ,
+		collection ,
+		keyed: None ,
+		escrow: None ,
+		gives_sealed: false ,
+		sight: None ,
+		hides: false ,
+	};
+	Ok( reader.data( doc , meta )?.map( |( data , _ )| data ) )
+}
+
 /// Opens the docs of one collection for one call.
 pub( super ) struct Reader<'a> {
 	pub tx: &'a Tx ,

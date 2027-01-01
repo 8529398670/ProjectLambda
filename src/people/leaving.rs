@@ -27,7 +27,7 @@ use crate::services;
 use crate::store::{ ACCOUNTS , APP_RIGHTS , GONE_ACCOUNTS , LAST_OPENED , PEOPLE , Tx , WriteTx };
 use crate::usage;
 use crate::wire::{ Call , Failure , Input , Reach };
-use crate::{ asking , reports };
+use crate::{ asking , carry , reports };
 
 /// How many days before an end date it is told.
 const SOON: i64 = 7;
@@ -312,6 +312,7 @@ impl People {
 		usage::forget_account( tx , id )?;
 		services::forget_account( tx , id )?;
 		notices::forget_account( tx , account.person , id )?;
+		carry::forget_offers( tx , id )?;
 		for ( place , mut rights ) in tx.all::<super::app_rights::Rights>( APP_RIGHTS )? {
 			if rights.forget( id ) {
 				tx.put( APP_RIGHTS , &place , &rights )?;

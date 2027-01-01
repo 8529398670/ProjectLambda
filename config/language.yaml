@@ -763,7 +763,20 @@ carry:
   there: They have a place there already. They keep its role, and all of their docs are together in it.
   groups: They leave the groups of this instance, and can open there what somebody in that place can.
   missing: "These collections are not there yet, and are added: {names}."
-  stay: "{count} docs that they share with others stay here with those."
+  shared_heading: What they share with others
+  shared_help: "It stays here with the others, unless you pick something else."
+  shared_with: "{docs} (shared with {names})"
+  shared_group: "{docs} (in the group {name})"
+  pick_all: For all of them
+  pick_more: "{count} more stay here, or follow what you pick for all of them."
+  pick_mixed: Each as below
+  pick_stay: Stays here with the others
+  pick_copy: "Stays here, and they take a copy along"
+  pick_go: "Goes along, and nobody else has it any more"
+  copies: "The browser of {name} makes the copies before the move, while the host is open in it."
+  goes: "What goes along is gone for everybody they shared it with."
+  waits_copies: "Waits for a browser of {name}, which makes copies of what stays here"
+  schedules: "{count} schedules and triggers go along. They are paused there until somebody has them go on."
   browser: "{count} docs are end-to-end. They go over while {name} has the host open in a browser."
   meanwhile: They can go on working. Everything changes places at one moment.
   docs: "{count} docs"
@@ -783,8 +796,79 @@ carry:
   problem: Something went wrong. It is tried again by itself.
   stop: Stop it
   stopped: It is stopped. Everything is where it was.
+  waits_group: Waits for the browser of somebody who manages the group here
+  group_heading: Move a group to another instance
+  group_help: "Everything that is under the group goes along, with files, old copies and the trash. First you see what will happen."
+  group: Group
+  members: Who goes where
+  place_both: Is in both instances
+  place_move: Moves with the group
+  place_leave: Leaves the group
+  group_new: "Nobody in the group loses what else they have. Whoever moves with it follows right after it, as if you had moved them by themselves."
+  apps: "These apps are for the group there too, and for nobody else who was not picked: {names}."
+  shared: "Single docs that somebody shared with the group are not the group's. They stay here, and so does a group for them."
+  group_browser: "{count} docs are end-to-end. They go over while somebody who manages the group has the host open in a browser."
+  group_signs: It goes over as soon as somebody who manages the group has the host open in a browser.
+  group_no_docs: The group has no docs.
+  group_start: Move the group
   rest: Go on without them
   rest_done: It goes on. The docs that are left stay here, and wait for you to say who gets them.
+
+copies:
+  heading: Copies
+  link: Send or take a copy
+  account: "Send somebody a copy of your docs, or take one that somebody sent to you."
+  body: "A copy is a second one. Afterwards the two have nothing to do with each other, and each of you changes only your own."
+  for_you: Sent to you
+  offer: Send a copy
+  given: On the way
+  from: From
+  what: What goes along
+  to: For whom
+  all: All of my own docs
+  collection: "My docs in {name}"
+  group: "The group {name} with everything in it"
+  doc: "Only this one: {name}"
+  help: "Files go along. Old copies, the trash and who else can see the docs do not. Once somebody has taken a copy, you cannot take it back."
+  nobody: There is nobody here to whom you can send a copy.
+  send: Send it
+  reads_heading: The host can read it there
+  reads: "In these collections the host cannot read docs here, but it can where the copy arrives: {names}."
+  offered: It is on its way. This goes on by itself while you have the host open.
+  of_person: Copy their docs for somebody
+  of_person_help: "All of their own docs are copied. The browser of {name} does it, because the host cannot read everything. If you are not the owner, they are asked first."
+  asked: "It goes on as soon as {name} has the host open in a browser."
+  switch_heading: Copies to other instances
+  switch_help: Somebody can send a copy to another instance only if this is on for both people.
+  switch: Can send copies to other instances, and take them
+  duplicate: Invite somebody like them
+  duplicate_help: "The new person starts out with the same role and in the same groups, as far as you leave them ticked."
+  with_limits: With the same limits
+  with_docs: "With a copy of their own docs, which the new person is then asked about"
+  way: "From {from} to {to}"
+  from_to: "From {from}, for {to}"
+  is_asked: "Waits for a yes of {name}"
+  is_sealing: "Waits for a browser of {name}"
+  is_ready: "Waits for {name} to take it"
+  docs: "{count} docs"
+  ends: "Open until {time}"
+  agree: Agree
+  go_on: Do it now
+  refuse: No
+  take_back: Take it back
+  gone: The offer is gone.
+  look: Look at it
+  new_group: "You get a new group with the name {name}, and only you are in it. You can add people to it."
+  make: "These collections are not there yet, and are made: {names}."
+  missing: "These collections are not there yet, so their docs cannot come along: {names}. An admin can make them first."
+  closed: "You cannot add docs to these collections, so their docs cannot come along: {names}."
+  taken_ids: "Something else here has the IDs of {count} docs already, so the copies get new ones: {names}"
+  yours: The copies are yours alone. They count as your storage.
+  empty: There are no docs in it.
+  take: Take the copy
+  progress: "{done} of {count}"
+  saved: The copy is saved.
+  saved_but: "The copy is saved. {count} docs had no place here."
 
 limits:
   heading: Limits
@@ -1389,6 +1473,9 @@ alerts:
 # What the host itself tells people, on their devices and in the list under the bell.
 told:
   added: A new way to sign in as you was made in a browser that came with somebody else's link. If that was not you, remove it in My account.
+  copy_asked: "{name} asks to copy docs of yours for somebody else. Look at it and say yes or no."
+  copy_offered: "{name} sent you a copy of docs. Look at it and take it, or say no."
+  copy_refused: "{name} did not take the copy of your docs."
   ends: "Your time in {instance} ends on {day}. An admin can change that."
   group: "{name} added you to a group."
   invite_over: "The invite {name} for {instance} is over, and somebody did not use it."
@@ -1449,10 +1536,15 @@ activity:
   did_carry_start: Began to move somebody to another instance
   did_carry_stop: Stopped moving somebody
   did_carry_rest: Moved somebody without the docs that waited for their browser
+  did_copies_offer: Offered a copy of docs
+  did_copies_agree: Agreed to a copy of their docs
+  did_copies_refuse: Ended an offer of a copy
+  did_copies_switch: Switched copies to other instances on or off for somebody
   did_everyone_do: Changed several people at once
   did_everyone_rename: Gave somebody another name
   did_everyone_undo: Took back a change of people, or made it again
   did_exports_make: Made an export
+  did_exports_person: Made a file with somebody's docs
   did_follow: Lets it take new versions
   did_go_back: Went back to a version
   did_import: Began an import
@@ -1622,6 +1714,10 @@ moving:
   my_docs: Export my docs
   my_docs_help: "This makes a zip file with your docs of {app} and their files. Anyone who has the file can read them."
   my_app_help: "This makes a zip file with {app}: its settings, its code, and all docs that you can open. Anyone who has the file can read them."
+  person: A file for another host
+  person_help: "It has all of somebody's own docs with their files, and only the passphrase opens it. The owner of the other host imports it into an account there. Docs that are end-to-end open only for the same person, so those come along only to a host where they have the same account. For any other host, export them from the menu of each app instead. A new file replaces the one before."
+  gets: Who gets the docs
+  gets_help: Docs whose place is taken here stay out, and nothing here changes.
   people: These docs were shared. Say who has them here.
   who_is: "{name} is"
   nobody: Nobody here

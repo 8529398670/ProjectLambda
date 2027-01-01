@@ -107,6 +107,9 @@ pub struct About {
 	pub instance: Of ,
 	/// Who has it, with the accounts.
 	pub( crate ) owner: Along ,
+	/// The account of which it has the docs, if it is for somebody who goes to another host.
+	#[ serde( default ) ]
+	pub account: Option<OfAccount> ,
 	/// Whether all of an app is in it, and not only some of its data.
 	pub app: Option<OfApp> ,
 	pub collections: Vec<OfCollection> ,
@@ -120,6 +123,12 @@ pub struct About {
 /// The instance that it is from.
 #[ derive( Clone , Debug , Serialize , Deserialize ) ]
 pub struct Of {
+	pub id: Uuid ,
+	pub name: String ,
+}
+
+#[ derive( Clone , Debug , Serialize , Deserialize ) ]
+pub struct OfAccount {
 	pub id: Uuid ,
 	pub name: String ,
 }

@@ -43,6 +43,7 @@ const Crypt = {
 		"escrow.keys": [ "uuid" , "uuid" , "number" ],
 		"key.subkeys": [ "uuid" , "uuid" , "number" , "uuid" ],
 		"client.key": [ "text" ],
+		"carry.copy": [ "uuid" , "number" , "uuid" ],
 	},
 	signed: {
 		"owner.list": [ "text" ],
@@ -66,6 +67,8 @@ const Crypt = {
 		"encryption.pick": [ "text" ],
 		"link.text": [ "text" ],
 		"merged.into": [ "text" ],
+		"carry.part": [ "uuid" , "number" , "uuid" , "hash" ],
+		"copy.offer": [ "uuid" , "uuid" , "uuid" , "text" ],
 		"collection.mode": [ "uuid" , "uuid" , "number" , "byte" ],
 		"connection.open": [ "hash" ],
 		"holder.sign-in": [ "hash" , "boxKey" , "signKey" ],

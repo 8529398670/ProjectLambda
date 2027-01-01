@@ -10,8 +10,9 @@ use super::{ Account , Person , find_owner , read_person };
 use crate::encryption::Uuid;
 use crate::owner::Whose;
 use crate::store::{
-	ACCOUNT_KEYS , ACCOUNT_PUBLIC , ACCOUNTS , Bucket , GONE_ACCOUNTS , KNOWN_PEOPLE , PEOPLE ,
-	PERSON_HOLDERS , PERSON_KEYS , PERSON_LISTS , PERSON_PUBLIC , PERSON_RECOVERY , Tx , VOUCHERS ,
+	ACCOUNT_KEYS , ACCOUNT_PUBLIC , ACCOUNTS , Bucket , GONE_ACCOUNTS , HOLDERS , KNOWN_PEOPLE ,
+	OWNER_RECOVERY , PEOPLE , PERSON_HOLDERS , PERSON_KEYS , PERSON_LISTS , PERSON_PUBLIC ,
+	PERSON_RECOVERY , Tx , VOUCHERS ,
 };
 
 /// The owner, and the accounts of one instance.
@@ -26,6 +27,10 @@ pub struct Along {
 	/// Everybody else who has one of all these, with their names.
 	#[ serde( default ) ]
 	pub( super ) others: Vec<( Uuid , String )> ,
+	/// The person whose docs alone are in it, if it is a file for one. Of everybody else it has only
+	/// what their signatures are checked with.
+	#[ serde( default ) ]
+	only: Option<Uuid> ,
 }
 
 /// Reads them.
@@ -52,7 +57,7 @@ pub( crate ) fn along( tx: &Tx , instance: Uuid ) -> Result<Along> {
 	}
 	let gone = gone.into_iter().map( |( place , gone )| Ok( ( Uuid::from_slice( &place )? , gone ) ) );
 	let others = others.into_values().collect();
-	Ok( Along { person , accounts , gone: gone.collect::<Result<_>>()? , others } )
+	Ok( Along { person , accounts , gone: gone.collect::<Result<_>>()? , others , only: None } )
 }
 
 /// The UUIDs of the accounts of an instance, also of those that were removed.
@@ -69,6 +74,22 @@ impl Along {
 	/// Whether a record about the people belongs to it. Those of accounts and of everybody but the
 	/// owner start with these.
 	pub( crate ) fn has( &self , bucket: Bucket , place: &[ u8 ] ) -> bool {
+		if let Some( only ) = self.only {
+			let is_owner = self.person.as_ref().is_some_and( |( id , _ )| *id == only );
+			let is_own = match bucket {
+				HOLDERS | OWNER_RECOVERY => is_owner ,
+				ACCOUNT_KEYS => self
+					.all()
+					.any( |( id , one )| one.person == only && place.starts_with( id.as_bytes() ) ) ,
+				PERSON_KEYS | PERSON_HOLDERS | PERSON_RECOVERY | KNOWN_PEOPLE | VOUCHERS => {
+					place.starts_with( only.as_bytes() )
+				}
+				_ => true ,
+			};
+			if !is_own {
+				return false;
+			}
+		}
 		let of_account =
 			|place: &[ u8 ]| self.accounts().any( |id| place.starts_with( id.as_bytes() ) );
 		let of_other = || self.others.iter().any( |( id , _ )| place.starts_with( id.as_bytes() ) );
@@ -79,6 +100,29 @@ impl Along {
 			| VOUCHERS => of_other() ,
 			_ => true ,
 		}
+	}
+
+	/// The same for a file with the docs of one person. It says nothing of the others.
+	pub( crate ) fn only( mut self , person: Uuid ) -> Self {
+		let is_other = |id: Uuid| id != person;
+		for ( id , name ) in self.person.iter_mut().chain( &mut self.others ) {
+			if is_other( *id ) {
+				name.clear();
+			}
+		}
+		let gone = self.gone.iter_mut().map( |( _ , gone )| &mut gone.account );
+		for account in self.accounts.iter_mut().map( |( _ , account )| account ).chain( gone ) {
+			if is_other( account.person ) {
+				*account = Account::new(
+					account.person ,
+					account.instance ,
+					String::new() ,
+					String::new() ,
+				);
+			}
+		}
+		self.only = Some( person );
+		self
 	}
 
 	/// Whose account it is, for `signers`.

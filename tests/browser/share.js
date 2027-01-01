@@ -30,7 +30,9 @@ export async function answering( page , button , work ) {
 // settle gives a collection other settings.
 export const settle = ( owner , name , more ) => owner.evaluate( async ( [ name , more ] ) => {
 	const { items } = await Transport.send( "collections.all" );
-	const { id , instance , text } = items.find( ( one ) => one.name === name );
+	// Another instance can have one with the same name. Tests are in the one that the host began with.
+	const named = items.filter( ( one ) => one.name === name );
+	const { id , instance , text } = named.find( ( one ) => one.instance.short_name === "home" ) ?? named[ 0 ];
 	await Transport.send( "collections.save" , { id , instance: instance.id , base: text , text: `name: ${name}\n${more}\n` } );
 } , [ name , more ] );
 

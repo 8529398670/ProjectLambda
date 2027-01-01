@@ -190,3 +190,30 @@ fn it_goes_on_from_every_state() {
 		assert_eq!( titles( &host , far , now ).len() , if is_there { 30 } else { 31 } , "{state:?}" );
 	}
 }
+
+#[ test ]
+fn what_begins_in_a_new_collection_goes_along() {
+	let ( host , owner , mut kim ) = with_two();
+	let home = *host.people.instance_names().values().next().unwrap();
+	let far = host.people.add_test_instance().id;
+	let id = account( &host , &owner , "Kim" );
+	let create = |kim: &Someone , collection: &str| {
+		let input = json!( { "collection": collection , "data": { "title": "one" } } );
+		good( &kim.page( &host , "docs.create" , &input ) );
+	};
+	create( &kim , "cards" );
+	host.carrying.stop_at( Some( State::CatchingUp ) );
+	let into = begin( &host , &owner , &id , far );
+	stopped( &host , &owner );
+	kim.open( &host , "/test/reports" );
+	create( &kim , "reports" );
+	host.carrying.stop_at( None );
+	host.carrying.go_on().unwrap();
+	all_moved( &host , &owner );
+	let count = |instance: Uuid , account: &str , name: &str| {
+		let instance = host.people.instance( instance ).unwrap();
+		crate::docs::titles_of( &instance , name , account.parse().unwrap() ).len()
+	};
+	assert_eq!( ( count( far , &into , "cards" ) , count( far , &into , "reports" ) ) , ( 1 , 1 ) );
+	assert_eq!( count( home , &id , "reports" ) , 0 );
+}

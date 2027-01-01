@@ -430,10 +430,20 @@ class Copy {
 		const { account } = item.sealed.signed_in;
 		if ( account !== this.signedBy( item ) ) {
 			const found = ( await Trust.of( this.account , this.ask , [ account ] ) ).get( account );
-			if ( !found.same?.has( this.signedBy( item ) ) ) return false;
+			const isSame = found.same?.has( this.signedBy( item ) ) || Boolean( item.list ) && await this.isSamePerson( found , this.signedBy( item ) );
+			if ( !isSame ) return false;
 		}
 		if ( !item.list && account !== this.account && !this.keysThere.has( account ) ) this.keysThere.set( account , await Keys.of( account ) );
 		return true;
+	}
+
+	// isSamePerson says whether another account belongs to the person of one that was looked up. Somebody
+	// who came along with a group has one in each place, and its lists say what each could do there. It is
+	// not enough for a doc that is under no list: only a signed text says where that one went.
+	async isSamePerson( one , account ) {
+		const other = ( await Trust.of( this.account , this.ask , [ account ] ) ).get( account );
+		const isKnown = ( { state } ) => ![ "none" , "changed" ].includes( state );
+		return isKnown( one ) && isKnown( other ) && Trust.whose( one ) === Trust.whose( other );
 	}
 
 	// fields are what a doc's signature is about.

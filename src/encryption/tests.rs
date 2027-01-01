@@ -407,7 +407,7 @@ fn known_boxes() {
 		);
 		assert_eq!( open_box( &pair , label , &fields , &sealed ).unwrap() , value , "{label}" );
 	}
-	assert_eq!( lines( &known , "boxes" ).len() , 12 );
+	assert_eq!( lines( &known , "boxes" ).len() , 13 );
 }
 
 #[ test ]
@@ -533,6 +533,18 @@ fn known_signatures() {
 			"list.text" => Statement::list_text( fields[ 0 ].as_str().unwrap() ) ,
 			"encryption.pick" => Statement::pick( fields[ 0 ].as_str().unwrap() ) ,
 			"merged.into" => Statement::merged_into( fields[ 0 ].as_str().unwrap() ) ,
+			// It is about the sealed value of a known box.
+			"copy.offer" => {
+				let [ offer , from , to ] = [ 0 , 1 , 2 ].map( |at| uuid( &fields[ at ] ) );
+				Statement::copy_offer( offer , from , to , fields[ 3 ].as_str().unwrap() )
+			}
+			"carry.part" => {
+				let is_copy = |line: &&serde_json::Value| line[ "label" ] == "carry.copy";
+				let sealed =
+					raw( lines( &known , "boxes" ).iter().find( is_copy ).unwrap() , "sealed" );
+				let number = fields[ 1 ].as_u64().unwrap();
+				Statement::carry_part( uuid( &fields[ 0 ] ) , number , uuid( &fields[ 2 ] ) , &sealed )
+			}
 			"link.text" => Statement::link_text( fields[ 0 ].as_str().unwrap() ) ,
 			"collection.mode" => {
 				let number = fields[ 2 ].as_u64().unwrap();
@@ -564,7 +576,7 @@ fn known_signatures() {
 		assert_eq!( signer.public().check( &statement , &signature ) , Ok( () ) );
 		labels.insert( label );
 	}
-	assert_eq!( labels.len() , 23 );
+	assert_eq!( labels.len() , 25 );
 }
 
 #[ test ]

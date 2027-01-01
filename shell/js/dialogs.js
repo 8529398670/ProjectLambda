@@ -71,6 +71,7 @@ const Dialogs = {
 				"page.listen": "listen",
 				"page.report": "report",
 				"page.ask_access": "askAccess",
+				"page.copies": "copies",
 			}[ verb ];
 			return { status: 200 , request_id: Transport.newId() , result: await this[ work ]( page , Fields.isObject( input ) ? input : {} , signal ) };
 		} catch ( error ) {
@@ -92,6 +93,11 @@ const Dialogs = {
 	// Each opens over the page, and the person writes and sends it.
 	async report( page ) {
 		if ( page === Page.current ) await Reports.open();
+		return {};
+	},
+
+	async copies( page , input ) {
+		if ( page === Page.current ) await Copies.openFor( page , input );
 		return {};
 	},
 

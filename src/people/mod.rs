@@ -40,7 +40,7 @@ mod tests;
 mod trust;
 mod verbs;
 pub( crate ) use app_rights::Shut;
-pub( crate ) use carrying::{ Mover , NewAccount };
+pub( crate ) use carrying::{ Mover , NewAccount , Place , Placed };
 pub( crate ) use picking::{ Changed , Preview };
 pub( crate ) use roles::Role as Rank;
 #[ cfg( test ) ]
@@ -103,6 +103,9 @@ struct Person {
 	/// Whether it is no person, but what a service account hangs on.
 	#[ serde( default ) ]
 	service: bool ,
+	/// Whether the owner lets them send copies to other instances, and have mirrors.
+	#[ serde( default ) ]
+	mirrors: bool ,
 }
 
 impl Person {

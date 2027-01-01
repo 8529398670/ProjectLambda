@@ -63,6 +63,7 @@ fn a_list_of_rights_needs_its_account() {
 		accounts: BTreeSet::from( [ ONE , OTHER ] ) ,
 		keys: BTreeSet::from( [ ( ONE , 2 ) , ( OTHER , 2 ) ] ) ,
 		own: Some( ONE ) ,
+		into: None ,
 		lists: RefCell::default() ,
 	};
 	let space = Space::new( crew.host().folder.path() , GB , Arc::new( ProcessRunner::default() ) );

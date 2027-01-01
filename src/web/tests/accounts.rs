@@ -39,10 +39,17 @@ pub( super ) fn with_two() -> ( Host , Someone , Someone ) {
 
 impl Someone {
 	pub fn new( host: &Host , link: &str ) -> Self {
-		let browser = Browser::signed_in_with( host , link );
-		let opened = browser.send( host , HOME , "session.open_page" , &json!( { "path": "/test" } ) );
-		let key = opened.envelope()[ "result" ][ "key" ].as_str().unwrap().to_owned();
-		Self { browser , key }
+		let mut someone =
+			Self { browser: Browser::signed_in_with( host , link ) , key: String::new() };
+		someone.open( host , "/test" );
+		someone
+	}
+
+	/// Goes on in another page of the app.
+	pub fn open( &mut self , host: &Host , path: &str ) {
+		let opened =
+			self.browser.send( host , HOME , "session.open_page" , &json!( { "path": path } ) );
+		self.key = opened.envelope()[ "result" ][ "key" ].as_str().unwrap().to_owned();
 	}
 
 	/// Calls a verb as the shell.

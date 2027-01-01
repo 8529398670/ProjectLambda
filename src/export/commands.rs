@@ -54,7 +54,7 @@ impl Wanted {
 
 impl Moving {
 	fn shown( &self , id: Uuid ) -> Result<Value> {
-		Ok( serde_json::from_str( &self.show_import( id )?.to_string() )? )
+		Ok( serde_json::from_str( &self.show_import( id , None )?.to_string() )? )
 	}
 
 	/// Waits until an import is no longer in this state.

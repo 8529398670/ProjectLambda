@@ -1,36 +1,13 @@
 // Somebody moves to another instance with docs that only their browsers can open. Their own browser
 // carries them, and there they open as before, with their old copies and what is in the trash.
 import { expect , frameOf , isOpen , test } from "./fixtures.js";
-import { make , openApp , read , run , settle , together } from "./share.js";
+import { begin , left , placeOf , second , set } from "./moving.js";
+import { allow , answering , listed , make , openApp , read , run , settle , share , together } from "./share.js";
+import { openApp as openPlace } from "./copying.js";
 import { comeBack , goAway , isSent } from "./waiting.js";
 
 test.use( { isAlone: "moves" } );
 test.setTimeout( 60_000 );
-
-const set = ( frame , id , title ) => run( frame , ( id , title ) => host.docs.set( "cards" , id , { title } ).then( () => "" ) , id , title );
-
-// second makes another instance with the same app and collections, and gives its ID.
-const second = ( owner , name ) => owner.evaluate( async ( name ) => {
-	const { items } = await Transport.send( "accounts.list" );
-	const { items: apps } = await Transport.send( "apps.all" );
-	const { items: collections } = await Transport.send( "collections.all" );
-	const from = items[ 0 ].instance.id;
-	const { instance } = await Transport.send( "instances.make" , { name , from , apps: apps.filter( ( one ) => one.slug === "test" ).map( ( { id } ) => id ) , collections: collections.filter( ( one ) => one.instance.id === from ).map( ( { name } ) => name ) } );
-	return instance.id;
-} , name );
-
-const placeOf = ( owner , name ) => owner.evaluate( async ( name ) => ( await Transport.send( "everyone.list" , { search: name } ) ).items[ 0 ].places[ 0 ].account , name );
-
-// begin has the owner move somebody, as the page for that does.
-const begin = ( owner , account , to ) => owner.evaluate( async ( [ account , to ] ) => {
-	await Owner.open();
-	const wanted = { account , to , role: "user" };
-	const plan = await Transport.send( "carry.plan" , wanted );
-	await Carrying.start( wanted , plan );
-	return plan;
-} , [ account , to ] );
-
-const left = ( owner ) => owner.evaluate( async () => ( await Transport.send( "carry.list" ) ).items );
 
 test( "the browser of whoever moves carries their end-to-end docs" , async ( { owner , browser , host } ) => {
 	await together( { owner , browser , host } , "Robin" , async ( { page } ) => {
@@ -39,8 +16,11 @@ test( "the browser of whoever moves carries their end-to-end docs" , async ( { o
 		for ( const id of [ "one" , "two" , "gone" ] ) await make( frame , id );
 		for ( const title of [ "Second" , "Third" ] ) await set( frame , "one" , title );
 		await run( frame , () => host.docs.delete( "cards" , "gone" ).then( () => "" ) );
+		await run( frame , () => host.schedules.save( { name: "nightly" , lambda: "lambdas/echo" , cron: "0 3 * * *" } ).then( () => "" ) );
+		const home = await owner.evaluate( () => Page.current?.instance.id ?? Transport.send( "accounts.list" ).then( ( { items } ) => items[ 0 ].instance.id ) );
 		const [ there , old ] = [ await second( owner , "Elsewhere" ) , await placeOf( owner , "Robin" ) ];
 		const plan = await begin( owner , old , there );
+		expect( plan.schedules ).toBe( 1 );
 		expect( plan.docs.map( ( { collection , browser } ) => [ collection , browser ] ) ).toEqual( [ [ "cards" , 3 ] ] );
 		await expect.poll( async () => ( await left( owner ) )[ 0 ]?.state ).toBe( "waiting" );
 		// They go on with their work meanwhile.
@@ -67,6 +47,26 @@ test( "the browser of whoever moves carries their end-to-end docs" , async ( { o
 		expect( await read( mine , "gone" ) ).toBe( "gone" );
 		expect( await set( mine , "one" , "Fourth" ) ).toBe( "" );
 		expect( await read( mine , "one" ) ).toBe( "Fourth" );
+		const schedules = ( frame ) => run( frame , () => host.schedules.list().then( ( { items } ) => items.map( ( { name , paused } ) => [ name , paused ] ) ) );
+		expect( await schedules( mine ) ).toEqual( [ [ "nightly" , "by_hand" ] ] );
+
+		// It all goes back as well, with what was signed in either place.
+		const back = await begin( owner , now , home );
+		await expect.poll( async () => {
+			await page.evaluate( () => Carrying.keepUp( Page.current ) ).catch( () => {} );
+			return left( owner );
+		}).toEqual( [] );
+		expect( back.into ).not.toBe( old );
+		const again = await openPlace( page , host , back.into );
+		expect( await listed( again ) ).toEqual( [ "gone" , "one" , "two" ] );
+		expect( await read( again , "one" ) ).toBe( "Fourth" );
+		expect( await page.evaluate( async () => {
+			const { result , error } = await Docs.answer( Page.current , { verb: "docs.copies" , input: { collection: "cards" , id: "one" } } );
+			return error?.code ?? result.items.map( ( { data } ) => data.title );
+		})).toEqual( [ "Third" , "Second" , "one" ] );
+		expect( await schedules( again ) ).toEqual( [ [ "nightly" , "by_hand" ] ] );
+		expect( await set( again , "one" , "Fifth" ) ).toBe( "" );
+		expect( await read( again , "one" ) ).toBe( "Fifth" );
 	});
 });
 
@@ -106,11 +106,12 @@ test( "whoever is in both instances has all of it in one account" , async ( { ow
 
 test( "an open tab and a change that waits follow to the new place" , async ( { owner , browser , host } ) => {
 	await together( { owner , browser , host , isReadable: true } , "Uli" , async ( { page , theirs } ) => {
-		for ( const id of [ "one" , "two" ] ) await make( theirs , id );
-		expect( await read( theirs , "one" ) ).toBe( "one" );
+		// Somebody else can have "one" there by now, from another test on the same host.
+		for ( const id of [ "open" , "other" ] ) expect( await make( theirs , id ) ).toBe( "" );
+		expect( await read( theirs , "open" ) ).toBe( "open" );
 		const [ there , old ] = [ await second( owner , "Far" ) , await placeOf( owner , "Uli" ) ];
 		await goAway( page );
-		expect( await set( theirs , "one" , "While away" ) ).toBe( "" );
+		expect( await set( theirs , "open" , "While away" ) ).toBe( "" );
 		const plan = await begin( owner , old , there );
 		await expect.poll( () => left( owner ) ).toEqual( [] );
 		await comeBack( page );
@@ -119,11 +120,10 @@ test( "an open tab and a change that waits follow to the new place" , async ( { 
 		await page.locator( "#ask-yes" ).click();
 		await isSent( page );
 		const mine = await frameOf( page );
-		await expect.poll( () => read( mine , "one" ) ).toBe( "While away" );
-		expect( await read( mine , "two" ) ).toBe( "two" );
+		await expect.poll( () => read( mine , "open" ) ).toBe( "While away" );
+		expect( await read( mine , "other" ) ).toBe( "other" );
 		// The address of the old place leads to the new one, for them alone.
-		const short = await owner.evaluate( async ( id ) => ( await Transport.send( "instances.all" ) ).items.find( ( one ) => one.id !== id && one.short_name ).short_name , there );
-		await page.goto( `${host.address}/test/~${short}` );
+		await page.goto( `${host.address}/test/~home` );
 		await page.waitForFunction( ( account ) => Page.current?.me.id === account , plan.into );
 	});
 });
@@ -153,6 +153,8 @@ test( "the owner moves somebody from their page, and goes on without what nobody
 			await form().getByRole( "button" , { name: "See what will happen" } ).click();
 			await expect( owner.locator( "main" ) ).toContainText( "1 docs are end-to-end" );
 			await owner.getByRole( "button" , { name: "Move them" } ).click();
+			// The screen goes back by itself.
+			await expect( owner.locator( "main" ) ).toContainText( "On the move" );
 			await expect.poll( async () => ( await left( owner ) )[ 0 ]?.state ).toBe( "waiting" );
 		};
 		await start();
@@ -174,5 +176,73 @@ test( "the owner moves somebody from their page, and goes on without what nobody
 			return all.flatMap( ( { items } ) => items ).map( ( { name , docs , sealed } ) => [ name , docs + sealed ] );
 		});
 		expect( behind ).toEqual( [ [ "Vic" , 1 ] ] );
+	});
+});
+
+for ( const isReadable of [ false , true ] ) test( `what somebody shares of ${isReadable ? "host-readable" : "end-to-end"} docs stays, goes along, or stays with a copy for them` , async ( { owner , browser , host } ) => {
+	await together( { owner , browser , host , isReadable } , `Tess${isReadable}` , async ( { page , mine , theirs , sam } ) => {
+		await settle( owner , "cards" , `new_docs: {encryption: ${isReadable ? "host-readable" : "end-to-end"}}\njoin_saves: 0s` );
+		const shared = [ "copied" , "goes" , "stays" ].map( ( id ) => `${id}-${isReadable}` );
+		const [ copied , goes , stays ] = shared;
+		if ( isReadable ) await allow( owner );
+		for ( const id of shared ) {
+			expect( await make( theirs , id ) ).toBe( "" );
+			const done = share( theirs , id , [ { account: sam , can: "change" } ] );
+			// They are asked about somebody new only once.
+			await Promise.race( [ done , page.locator( "#ask-yes" ).click().catch( () => {} ) ] );
+			expect( await done ).toEqual( [ "Sam change" , `Tess${isReadable} change` ] );
+		}
+		// Sam still has what the other test left there.
+		const seen = async () => ( await listed( mine ) ).filter( ( id ) => id.endsWith( `-${isReadable}` ) );
+		await expect.poll( seen ).toEqual( shared );
+		expect( await set( mine , goes , "Sam was here" ) ).toBe( "" );
+		const [ there , old ] = [ await second( owner , `Picked ${isReadable}` ) , await placeOf( owner , `Tess${isReadable}` ) ];
+		const plan = await begin( owner , old , there , { [ copied ]: "copy" , [ isReadable ? "Sam was here" : goes ]: "go" } );
+		expect( plan.shared.map( ( { names , what } ) => [ ...names , what ] ).sort() ).toEqual( [ [ copied , "copy" ] , [ isReadable ? "Sam was here" : goes , "go" ] , [ stays , "stay" ] ].sort() );
+		await expect.poll( async () => {
+			await page.evaluate( () => Sharing.keepUp( Page.current ) ).catch( () => {} );
+			return left( owner );
+		} , { timeout: 20_000 } ).toEqual( [] );
+		await comeBack( page );
+		await page.waitForFunction( ( account ) => Page.current?.me.id === account , plan.into );
+		const now = await frameOf( page );
+		const ids = await listed( now );
+		expect( ids ).toHaveLength( 2 );
+		expect( await read( now , goes ) ).toBe( "Sam was here" );
+		expect( await read( now , ids.find( ( id ) => id !== goes ) ) ).toBe( copied );
+		await expect.poll( seen ).toEqual( [ copied , stays ] );
+		expect( await read( mine , goes ) ).toBe( "not_found" );
+		// The two copies have nothing to do with each other any more.
+		expect( await set( mine , copied , "Only here" ) ).toBe( "" );
+		expect( await read( now , ids.find( ( id ) => id !== goes ) ) ).toBe( copied );
+	});
+});
+
+test( "new keys in the middle of a move leave nothing closed" , async ( { owner , browser , host } ) => {
+	await together( { owner , browser , host } , "Uma" , async ( { page } ) => {
+		await settle( owner , "cards" , "new_docs: {encryption: end-to-end}" );
+		await make( await openApp( page , host ) , "kept" );
+		const [ there , old ] = [ await second( owner , "With new keys" ) , await placeOf( owner , "Uma" ) ];
+		const { into } = await begin( owner , old , there );
+		await expect.poll( async () => ( await left( owner ) )[ 0 ]?.state ).toBe( "waiting" );
+		// Their new account has its keys, and the tab is closed before the docs go.
+		const numbers = await page.evaluate( async () => {
+			const { seal } = Carrying;
+			Carrying.seal = async () => { throw new Error( "the tab was closed" ); };
+			await Carrying.keepUp( Page.current );
+			Carrying.seal = seal;
+			const before = Owner.version.list.key_number;
+			await Owner.renew( undefined , [] , true );
+			return [ before , Owner.version.list.key_number ];
+		});
+		expect( numbers[ 1 ] ).toBeGreaterThan( numbers[ 0 ] );
+		await expect.poll( async () => {
+			await page.evaluate( () => Carrying.keepUp( Page.current ) ).catch( () => {} );
+			return left( owner );
+		}).toEqual( [] );
+		const mine = await openPlace( page , host , into );
+		expect( await read( mine , "kept" ) ).toBe( "kept" );
+		expect( await set( mine , "kept" , "Changed" ) ).toBe( "" );
+		expect( await read( mine , "kept" ) ).toBe( "Changed" );
 	});
 });

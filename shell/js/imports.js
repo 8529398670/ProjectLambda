@@ -77,17 +77,17 @@ const Imports = {
 	},
 
 	// draw shows how far one is. While the host works on it, that is asked again and again.
-	async draw( box , id , work = null ) {
-		const one = await Transport.send( "imports.show" , { id } );
+	async draw( box , id , work = null , account = undefined ) {
+		const one = await Transport.send( "imports.show" , { id , account } );
 		const again = () => this.draw( box , id , work );
 		if ( one.state === "opening" || one.state === "taking" ) Exports.later( box , again );
 		const shown = await {
 			arriving: () => one.arrived < one.size ? [ this.picker( box , ( file ) => this.goOn( box , one , file , work ) ) ] : [ this.phrase( one , again ) ],
 			opening: () => [ Build.card( "" , Build.line( Text.get( "moving.opening" ) , "" ) ) ],
-			ready: () => work ? work( one ) : this.preview( one , again ),
+			ready: () => work ? work( one ) : this.preview( one , again , ( account ) => this.draw( box , id , work , account ) ),
 			taking: () => [ Build.card( "" , Build.line( Text.get( "moving.taking" ) , "" ) ) ],
 			taken: () => this.rest( one , again ),
-			undone: () => this.preview( one , again ),
+			undone: () => this.preview( one , again , ( account ) => this.draw( box , id , work , account ) ),
 		}[ one.state ]();
 		const problem = one.problem && Build.make( "p" , "alert alert-warning" , Build.sentence( one.problem ) );
 		const remove = !work && ![ "opening" , "taking" ].includes( one.state ) && Build.buttons( Devices.button( "moving.forget" , async () => {
@@ -118,8 +118,8 @@ const Imports = {
 		return Build.card( "" , form );
 	},
 
-	about( { app , from , made_at } ) {
-		return Build.line( Text.get( "moving.about" , { name: app?.name ?? Text.get( "moving.docs" ) , from , time: Build.time( made_at ) } ) , "mb-3" );
+	about( { app , account , from , made_at } ) {
+		return Build.line( Text.get( "moving.about" , { name: app?.name ?? account?.name ?? Text.get( "moving.docs" ) , from , time: Build.time( made_at ) } ) , "mb-3" );
 	},
 
 	collections( collections ) {
@@ -133,11 +133,17 @@ const Imports = {
 		})) , Text.get( "moving.no_docs" ) );
 	},
 
-	// preview shows what would come in. Nothing is saved before the button.
-	preview( one , again ) {
+	// preview shows what would come in. Nothing is saved before the button. `choose` draws it for another
+	// account.
+	preview( one , again , choose ) {
 		const { id , app , secrets , collections } = one;
 		const parts = [ this.about( one ) , this.collections( collections ) ];
-		const input = { id , app: "skip" };
+		const input = { id , app: "skip" , account: one.into };
+		if ( one.into ) {
+			const into = Build.select( one.places.map( ( { id , name , instance } ) => [ id , `${name} · ${instance.name}` ] ) , one.into );
+			into.addEventListener( "change" , () => Screen.busy( into , () => choose( into.value ) ) );
+			parts.splice( 1 , 0 , Build.field( Text.get( "moving.gets" ) , into , Text.get( "moving.gets_help" ) ) );
+		}
 		if ( app ) {
 			const choices = app.is_here ? [ "skip" , "replace" , "add" ] : [ "add" , "skip" ];
 			const choice = Build.select( choices.map( ( name ) => [ name , Text.get( `moving.app_${name}` , { slug: app.slug } ) ] ) , choices[ 0 ] );

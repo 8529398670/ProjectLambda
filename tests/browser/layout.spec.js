@@ -131,11 +131,42 @@ for ( const [ name , { touch , ...viewport } ] of Object.entries( SIZES ) ) {
 			await open( "/_host/instances" );
 			await check( "instances" );
 			await owner.evaluate( ( name ) => {
+				const { send } = Transport;
+				const answers = { "carry.groups": { items: [ { id: "g" , name } ] } , "members.places": { items: [ { id: "x" , name } , { id: "z" , name } ] } };
+				Transport.send = async function ( verb , input ) { return answers[ verb ] ?? send.call( this , verb , input ); };
 				const one = { id: "x" , name , short_name: name.toLowerCase() , people: 3 , docs: 40 , apps: [ { id: "a" , name } ] , collections: [ name ] };
 				const own = [ { id: "y" , name , role: "instance-admin" , instance: one } ];
 				return Manage.enter( () => InstanceList.one( one , own , true ) );
 			} , LONG );
 			await check( "instance" );
+			const docs = [ { collection: LONG , host: 1000 , browser: 1000 } ];
+			await owner.evaluate( ( [ name , docs ] ) => {
+				const plan = { name , into: "n" , members: [ "a" , "b" ].map( ( account ) => ( { account , name , place: "both" } ) ) , docs , missing: [ name ] , apps: [ name ] , shared: 3 };
+				const { send } = Transport;
+				Transport.send = async function ( verb , input ) { return verb === "carry.plan" ? plan : send.call( this , verb , input ); };
+				return Manage.enter( () => CarryGroup.preview( { members: [] } , { name } ) );
+			} , [ LONG , docs ] );
+			await check( "carry-group" );
+			await owner.evaluate( ( [ name , docs ] ) => {
+				const shared = [ { list: "1" , group: null , what: "go" } , { list: "2" , group: name , what: "copy" } , { list: "3" , group: null , what: "stay" } ].map( ( one ) => ( { ...one , collection: name , docs: 1000 , names: [ name , name ] , with: [ name , name ] } ) );
+				const plan = { into: "n" , is_new: true , docs , schedules: 3 , missing: [ name ] , shared };
+				const { send } = Transport;
+				Transport.send = async function ( verb , input ) { return verb === "carry.plan" ? plan : send.call( this , verb , input ); };
+				return Manage.enter( () => Carry.preview( { name } , { role: "user" } , { name } ) );
+			} , [ LONG , docs ] );
+			await check( "carry-person" );
+			await owner.evaluate( ( name ) => {
+				const at = new Date().toISOString();
+				const side = { id: "a" , name , instance: { id: "x" , name } };
+				const one = ( id , more ) => ( { id , at , ends_at: at , from: side , to: { ...side , id: "b" } , name , what: "{\"kind\":\"all\"}" , docs: 1000 , parts: 3 , size: 9 , state: "ready" , takes: false , gives: false , ...more } );
+				const { send } = Transport;
+				const answers = { "exports.mine": { items: [] } , "copies.list": { items: [ one( "1" , { takes: true } ) , one( "2" , { gives: true } ) , one( "3" , { gives: true , state: "asked" } ) , one( "4" , { state: "sealing" } ) ] } };
+				Transport.send = async function ( verb , input ) { return answers[ verb ] ?? send.call( this , verb , input ); };
+				Copies.choices = async () => [ { label: Text.get( "copies.group" , { name } ) , name , what: { kind: "all" } } ];
+				Copies.people = async () => [ { ...side , reads: [] } ];
+			} , LONG );
+			await open( "/_host/copies" , "#manage-body .shell-row >> nth=0" );
+			await check( "copies" );
 			await owner.evaluate( ( name ) => {
 				const one = { id: "x" , name , apps: [ { id: "a" , name } ] , collections: [ name ] };
 				return Manage.enter( () => InstanceList.add( [ one ] , [] ) );
@@ -400,6 +431,9 @@ for ( const [ name , { touch , ...viewport } ] of Object.entries( SIZES ) ) {
 					"invites.list": { items: [ invite , { ...invite , id: "j" , places: 1000 , count: 999 , joined: [ name , name , name ] } , { ...invite , id: "k" , state: "stopped" } , { ...invite , id: "l" , state: "over" } , { ...invite , id: "m" , state: "full" , places: 7 , count: 7 } ] },
 					"app_rights.list": { items: [ { id: "a" , name , is_limited: true , people: [ "d" ] , groups: [ "g" ] , off: [] } , { id: "b" , name , is_limited: false , people: [] , groups: [] , off: [ "c" ] } ] , groups: [ { id: "g" , name } ] },
 					"instances.limits": { limits , usual },
+					"carry.list": { items: [] },
+					"exports.mine": { items: [] },
+					"copies.people": { items: [ { id: "b" , name , instance: { id: "x" , name } , reads: [] } ] },
 					"accounts.list": { items: [ own ] },
 					"hooks.list": { items: [ { name: "mail" , account: "a" , lambda: `test/lambdas/${name}` , app_name: name , is_off: true , came_at: at , old_until: at } , { name: "form" , account: "b" , lambda: "test/lambdas/hook" , app_name: null , is_off: false , came_at: null , old_until: null } ] },
 					"webhooks.list": { items: [ { name: "there" , address: `https://example.com/${name}` , at , wrong: null } ] },

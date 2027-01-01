@@ -61,7 +61,7 @@ A duplicate is a new account for a different person, with its own sign-in link a
 The person keeps their one account and sign-in. What moves is their place in an instance and what they own there. If they are already in the new instance, the two are joined.
 
 - **Docs that only they can see** go along with the same UUID and the same doc keys, which a browser wraps for their new place (see [End-to-end docs](#end-to-end-docs-in-a-move-or-a-merge)). A chosen ID that is taken in the new instance is replaced by the UUID.
-- **Docs that others use too**: the owner picks, for each group or doc, whether it moves, or stays with someone else while the person takes a copy. The default is to stay, so a team never loses its board by surprise.
+- **Docs that others use too**: the owner picks, for each group or doc, whether it moves, or stays with someone else while the person takes a copy. The default is to stay, so a team never loses its board by surprise. The docs of a group can only stay or be copied here, because a whole group is [moved](#moving-a-group) for itself.
 - **Everything else** follows [Removing a user](07-people-and-permissions.md#removing-a-user): keys and links stop, connected accounts are disconnected, and groups they leave get a new key. Schedules and triggers move along paused if their lambdas are in an app the new instance has.
 - **Role**: the owner picks it for the new instance.
 - **Safe to interrupt**: the host writes down each step, and removes nothing from the old instance until everything has arrived. After a restart it finishes the move or puts everything back.
@@ -70,9 +70,9 @@ The person keeps their one account and sign-in. What moves is their place in an 
 
 The owner can move a group to another instance, with its docs and its settings.
 
-- **For each member** the owner picks: move there, be there as well, or leave the group. Being there as well is the default, so nobody loses the rest of what they have.
+- **For each member** the owner picks: move there, be there as well, or leave the group. Being there as well is the default, so nobody loses the rest of what they have. Whoever moves there goes after the group, as in [Moving a person](#moving-a-person).
 - **Docs of the group** go along as in [Moving a person](#moving-a-person). Collections that are missing are made with one click first.
-- **Shares with people outside the group** end, unless they are in the new instance too. The preview names them.
+- **Docs that the group shares with others** stay where they are, because moving them would take them from people who are not asked. Only what is directly in the group goes. If something stays, the old group stays too, and the preview says how much that is.
 - **Apps that were limited to the group** are limited to it in the new instance as well, if they are there.
 
 ## Merging
@@ -171,5 +171,6 @@ Every copy, move and mirror is in the [activity log](09-data.md#how-long-things-
 Copies and moves work between separate hosts through a file. Mirrors do not, because the two hosts would have to trust and reach each other all the time.
 
 - The file is a [sealed export](15-backups-and-exports.md#app-export-and-import) of one person’s data in one instance, without any code. The person can make one for themselves, and the owner can make one for anyone.
-- The owner of the other host imports it into an account there, with the same preview. End-to-end docs open only for the same person, as with any sealed export.
+- The owner of the other host imports it into an account there, with the same preview. End-to-end docs open only for the same person, as with any sealed export. The app's own export is for those, because a browser makes it.
+- It has nothing private of anybody else: no names, no lists of members and no keys of others. What is in the trash is left out, and a doc whose UUID is there already stays as it is there.
 - For a move, the owner removes the person from the old host after checking that everything arrived.

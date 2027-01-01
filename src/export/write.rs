@@ -10,7 +10,9 @@ use std::time::Duration;
 use anyhow::{ Context as _ , Result , bail , ensure };
 use jiff::Timestamp;
 
-use super::{ ABOUT , APP , About , HOST_RECORDS , INSTANCE , Of , OfApp , OfCollection , OfPiece , Room };
+use super::{
+	ABOUT , APP , About , HOST_RECORDS , INSTANCE , Of , OfAccount , OfApp , OfCollection , OfPiece , Room ,
+};
 use crate::apps::{ Apps , Contents };
 use crate::attached;
 use crate::backup::moment::{ self , Part };
@@ -19,7 +21,7 @@ use crate::backup::{ Held , What };
 use crate::config::edit;
 use crate::docs::{ self , Chosen };
 use crate::encryption::{ FileSealer , HostKeys , Key , Uuid , sealed_size };
-use crate::people::{ self , Instance , People };
+use crate::people::{ self , Instance , Member , People };
 use crate::pieces::records;
 use crate::store::{ Database , HOST_FILE , PIECES , Snapshot , at_one_moment };
 
@@ -39,6 +41,8 @@ pub struct Wanted {
 	pub docs: BTreeMap<String , BTreeSet<String>> ,
 	/// Whose data it is. Without one it is the first that has the app, or the first there is.
 	pub instance: Option<Uuid> ,
+	/// The account of which only the own docs go along, whatever else is wanted.
+	pub account: Option<Uuid> ,
 }
 
 /// One that is ready to be written.
@@ -72,21 +76,23 @@ impl Export {
 		wanted: &Wanted ,
 		folder: &Path ,
 	) -> Result<Self> {
+		let member = wanted.account.map( |id| people.member_in( id ) ).transpose()?;
 		let app = match &wanted.app {
-			Some( slug ) => {
+			Some( slug ) if member.is_none() => {
 				let found = apps.contents( slug , wanted.instance )?;
 				Some( found.with_context( || format!( "there is no app {slug}" ) )? )
 			}
-			None => None ,
+			_ => None ,
 		};
 		let names = people.instance_names();
-		let instance = match &app {
-			Some( app ) => Some( app.instance ) ,
-			None => wanted.instance.or_else( || names.values().next().copied() ) ,
+		let instance = match ( &app , &member ) {
+			( Some( app ) , _ ) => Some( app.instance ) ,
+			( None , Some( member ) ) => Some( member.instance ) ,
+			_ => wanted.instance.or_else( || names.values().next().copied() ) ,
 		};
 		let instance = instance.and_then( |id| people.instance( id ) );
 		let instance = instance.context( "the host has no instance yet" )?;
-		let source = Source { people , data_dir , wanted , app , instance: &instance };
+		let source = Source { people , data_dir , wanted , app , member , instance: &instance };
 		for _ in 0..TRIES {
 			if let Ok( made ) = source.gather( Room::new( folder.to_owned() )? )? {
 				return Ok( made );
@@ -136,6 +142,7 @@ struct Source<'a> {
 	data_dir: &'a Path ,
 	wanted: &'a Wanted ,
 	app: Option<Contents> ,
+	member: Option<Member> ,
 	instance: &'a Instance ,
 }
 
@@ -156,7 +163,11 @@ impl Source<'_> {
 		let new_keys = keys.instance( self.instance.id );
 		let new_own = Database::open_instance( room.path() , self.instance.id , &new_keys )?;
 		let files = docs::copy_some( own.tx() , &new_own , &self.instance.keys , &new_keys , &chosen )?;
-		let owner = people::along( host.tx() , self.instance.id )?;
+		let mut owner = people::along( host.tx() , self.instance.id )?;
+		if let Some( member ) = &self.member {
+			let person = self.people.person_of_account( member.id )?;
+			owner = owner.only( person.context( "the account is gone" )? );
+		}
 		let new_host = Database::open_host( room.path() , &keys )?;
 		let goes =
 			|bucket , place: &[ u8 ]| HOST_RECORDS.contains( &bucket ) && owner.has( bucket , place );
@@ -170,6 +181,10 @@ impl Source<'_> {
 			secret: secret.to_hex().to_string() ,
 			instance: Of { id: self.instance.id , name: self.instance.name() } ,
 			owner ,
+			account: self
+				.member
+				.as_ref()
+				.map( |one| OfAccount { id: one.id , name: one.name.clone() } ) ,
 			app: self.app.as_ref().map( |app| OfApp {
 				id: app.id ,
 				slug: app.slug.clone() ,
@@ -250,6 +265,11 @@ impl Source<'_> {
 				docs.insert( doc.with_context( || format!( "there is no doc {one} in {name}" ) )? );
 			}
 		}
+		let of_account = self.docs_of_account( own )?;
+		if self.member.is_some() {
+			wanted =
+				of_account.iter().map( |( name , docs )| ( &**name , Some( docs.clone() ) ) ).collect();
+		}
 		let app = self.app.as_ref().map( |app| app.id );
 		let mut chosen = Chosen { docs: BTreeMap::new() , app };
 		let ( mut collections , mut texts ) = ( Vec::new() , Vec::new() );
@@ -264,6 +284,22 @@ impl Source<'_> {
 		}
 		ensure!( !collections.is_empty() || app.is_some() , "there is nothing to export" );
 		Ok( ( collections , texts , chosen ) )
+	}
+
+	/// The own docs of the account that it is for, by the name of their collection.
+	fn docs_of_account( &self , own: &Snapshot ) -> Result<BTreeMap<String , BTreeSet<Uuid>>> {
+		let mut found = BTreeMap::new();
+		let Some( member ) = &self.member else { return Ok( found ) };
+		for one in self.instance.collections.all() {
+			if one.keep.is_throwaway {
+				continue;
+			}
+			let docs = docs::owned_in( own.tx() , one.id , member.id )?;
+			if !docs.is_empty() {
+				found.insert( one.name.clone() , docs );
+			}
+		}
+		Ok( found )
 	}
 
 	fn find( &self , name: &str ) -> Result<std::sync::Arc<crate::collections::Collection>> {

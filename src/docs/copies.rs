@@ -108,6 +108,26 @@ pub( crate ) fn size_of_docs( tx: &Tx , account: Uuid ) -> Result<( u64 , u64 )>
 	Ok( ( there , gone ) )
 }
 
+impl super::Docs {
+	/// What the docs under a list take, with their old copies.
+	pub( crate ) fn size_under( &self , instance: &Instance , list: Uuid ) -> Result<u64> {
+		instance.database.view( |tx| {
+			let mut size = 0;
+			let is_in = |meta: &Meta| meta.list.is_some_and( |under| under.list == list );
+			super::each::<Meta>( tx , super::DOC_META , |place , meta| {
+				if is_in( &meta ) {
+					size += tx.size_of( DOC_BODY , place )?;
+					for ( copy , _ ) in tx.list::<Kept>( COPIES , place , None , usize::MAX )? {
+						size += tx.size_of( COPY_BODY , &copy )?;
+					}
+				}
+				Ok( () )
+			})?;
+			Ok( size )
+		})
+	}
+}
+
 /// Which of the old copies of one doc go, by their places in the list. They come in the order
 /// in which they were made.
 fn old_ones( times: &[ Timestamp ] , is_gone: bool , keep: &Keep , now: Timestamp ) -> Vec<usize> {

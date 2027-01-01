@@ -21,12 +21,13 @@ const Exports = {
 		return Build.card( Text.get( "moving.heading" ) , Build.line( Text.get( "moving.body" ) , "" ) , list , Build.buttons( apps.length > 0 && add , take ) );
 	},
 
-	// fill lists them, and again until the host is done with all of them.
-	async fill( list ) {
-		const [ made , taken ] = await Promise.all( [ "exports.all" , "imports.all" ].map( ( verb ) => Transport.send( verb ) ) );
-		const rows = [ ...made.items.map( ( one ) => this.row( one , list ) ) , ...taken.items.map( ( one ) => Imports.row( one ) ) ];
+	// fill lists them, and again until the host is done with all of them. With `isMine` they are only those
+	// with the docs of one person that this one asked for.
+	async fill( list , isMine = false ) {
+		const [ made , taken ] = await Promise.all( isMine ? [ Transport.send( "exports.mine" ) , { items: [] } ] : [ "exports.all" , "imports.all" ].map( ( verb ) => Transport.send( verb ) ) );
+		const rows = [ ...made.items.map( ( one ) => this.row( one , list , isMine ) ) , ...taken.items.map( ( one ) => Imports.row( one ) ) ];
 		list.replaceChildren( ...rows.length > 0 ? [ Build.make( "div" , "shell-rows mt-3" , ...rows ) ] : [] );
-		if ( made.items.some( ( { path , problem } ) => !path && !problem ) ) this.later( list , () => this.fill( list ) );
+		if ( made.items.some( ( { path , problem } ) => !path && !problem ) ) this.later( list , () => this.fill( list , isMine ) );
 	},
 
 	// later does something in a while, if the screen still shows what it is for.
@@ -36,7 +37,7 @@ const Exports = {
 		} , this.WAIT );
 	},
 
-	row( { id , name , at , until , size , path , problem } , list ) {
+	row( { id , name , at , until , size , path , problem } , list , isMine ) {
 		const link = path && Build.make( "a" , "btn btn-outline-primary btn-sm" , Text.get( "moving.download" ) );
 		if ( link ) {
 			Object.assign( link , { href: path , download: "" } );
@@ -48,7 +49,7 @@ const Exports = {
 			await this.fill( list );
 		});
 		const said = path ? Text.get( "moving.made" , { bytes: Build.bytes( size ) , until: Build.time( until ) } ) : !problem && Text.get( "moving.making" );
-		return Build.row( { icon: "box-arrow-up" , name: Text.get( "moving.export_of" , { name } ) , details: [ Build.time( at ) , said ] , problem: problem && Build.sentence( problem ) , buttons: [ link , ( path || problem ) && remove ] } );
+		return Build.row( { icon: "box-arrow-up" , name: Text.get( "moving.export_of" , { name } ) , details: [ Build.time( at ) , said ] , problem: problem && Build.sentence( problem ) , buttons: [ link , !isMine && ( path || problem ) && remove ] } );
 	},
 
 	async form( apps , instances ) {
@@ -81,6 +82,28 @@ const Exports = {
 	},
 
 	sealed( app , where ) {
+		const form = this.phrases( async ( passphrase ) => {
+			await Transport.send( "exports.make" , { app: app.value , ...where() , passphrase } );
+			Manage.leave( Text.get( "moving.making" ) );
+		});
+		return Build.card( Text.get( "moving.sealed" ) , Build.line( Text.get( "moving.sealed_help" ) , "mb-3" ) , form );
+	},
+
+	// person makes a file with the docs of one of these accounts, for another host.
+	async person( accounts ) {
+		const list = Build.make( "div" , "" );
+		await this.fill( list , true );
+		const account = Build.select( accounts.map( ( { id , name , instance } ) => [ id , instance ? `${name} · ${instance.name}` : name ] ) , accounts[ 0 ].id );
+		const form = this.phrases( async ( passphrase ) => {
+			await Transport.send( "exports.person" , { account: account.value , passphrase } );
+			form.reset();
+			await this.fill( list , true );
+		});
+		return Build.card( Text.get( "moving.person" ) , Build.line( Text.get( "moving.person_help" ) , "mb-3" ) , accounts.length > 1 && Build.field( Text.get( "switch.heading" ) , account ) , form , list );
+	},
+
+	// phrases asks twice for a new passphrase.
+	phrases( work ) {
 		const [ phrase , again ] = [ Build.input( "" , "password" ) , Build.input( "" , "password" ) ];
 		for ( const input of [ phrase , again ] ) Object.assign( input , { required: true , autocomplete: "new-password" } );
 		phrase.minLength = this.SHORTEST;
@@ -94,12 +117,9 @@ const Exports = {
 				again.reportValidity();
 				return;
 			}
-			Screen.busy( button , async () => {
-				await Transport.send( "exports.make" , { app: app.value , ...where() , passphrase: phrase.value } );
-				Manage.leave( Text.get( "moving.making" ) );
-			});
+			Screen.busy( button , () => work( phrase.value ) );
 		});
-		return Build.card( Text.get( "moving.sealed" ) , Build.line( Text.get( "moving.sealed_help" ) , "mb-3" ) , form );
+		return form;
 	},
 
 	readable( app , apps , where , choice ) {

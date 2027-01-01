@@ -83,7 +83,8 @@ const Trust = {
 			if ( one.first && id !== me ) await this.keepWhose( one );
 			await this.note( id , one.newest );
 			const { went } = said.get( id ) ?? {};
-			if ( went && ids.includes( id ) ) one.same = await Went.same( me , id , went , found ).catch( ( error ) => this.unfollowed( error ) );
+			// Also for one that was only looked up on the way, as it is not asked for again.
+			if ( went ) one.same = await Went.same( me , id , went , found ).catch( ( error ) => this.unfollowed( error ) );
 		}
 		for ( const id of ids ) if ( !found.has( id ) ) this.accounts.delete( `${me} ${id}` );
 	},

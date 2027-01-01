@@ -12,10 +12,12 @@ use serde::{ Deserialize , Serialize };
 use super::joining::read_uuid;
 use super::leaving::rank_of;
 use super::links::{ Link , bad_link };
+use super::members::Found;
 use super::roles::Role;
 use super::sessions::still_signed_in;
 use super::verbs::read_name;
 use super::{ Account , People , read_person };
+use crate::carry;
 use crate::encryption::{ SecretHash , Uuid };
 use crate::json::Json;
 use crate::keys::{ Credential , HOST_SCOPE };
@@ -71,6 +73,21 @@ pub( super ) struct Invite {
 	/// manages it can put them there.
 	#[ serde( default ) ]
 	coming: Vec<( Uuid , Uuid )> ,
+	/// The account here that whoever comes with it gets the limits of, and a copy of its docs.
+	#[ serde( default ) ]
+	like: Option<Like> ,
+}
+
+/// What a new person gets of somebody who is there.
+#[ derive( Clone , Copy , Debug , Serialize , Deserialize ) ]
+struct Like {
+	account: Uuid ,
+	limits: bool ,
+	docs: bool ,
+	/// The person who made the invite.
+	by: Uuid ,
+	/// Whether that one of the two can have the docs copied without a yes.
+	is_agreed: bool ,
 }
 
 /// Something that only an account opens, with the number of its key.
@@ -107,6 +124,7 @@ struct For {
 	groups: BTreeSet<Uuid> ,
 	/// The invite that this one takes the place of.
 	instead: Option<Uuid> ,
+	like: Option<Like> ,
 }
 
 /// Reads the word for a role that somebody can be given.
@@ -153,6 +171,7 @@ impl People {
 			places: None ,
 			groups: BTreeSet::new() ,
 			instead: None ,
+			like: None ,
 		})
 	}
 
@@ -188,8 +207,59 @@ impl People {
 			places ,
 			groups: self.read_groups( input , own.instance )? ,
 			instead: instead.transpose()? ,
+			like: self.read_like( from.person , own.instance , places , input )? ,
 		})?;
 		Ok( link.into() )
+	}
+
+	/// Reads whom a new person shall be like.
+	fn read_like(
+		&self ,
+		by: Uuid ,
+		instance: Uuid ,
+		places: Option<u64> ,
+		input: &Input ,
+	) -> Result<Option<Like>> {
+		let Some( like ) = input.optional_object( "like" )? else { return Ok( None ) };
+		if places.is_some() {
+			let problem = "A group link is for several people, who cannot all be like somebody.";
+			return Err( Failure::bad_input( "like" , problem ).into() );
+		}
+		let like = Input::from( like.clone() );
+		self.database.view( |tx| {
+			let Found { id , account , own } = self.member_to_see( tx , by , &like )?;
+			let ( is_self , is_owner ) = ( account.person == by , own == Role::Owner );
+			if account.instance != instance
+				|| !is_self && !own.may_manage( rank_of( tx , &account )? )
+			{
+				return Err( Failure::role_too_low().into() );
+			}
+			let ( limits , docs ) = ( like.flag( "limits" )? , like.flag( "docs" )? );
+			Ok( Some( Like { account: id , limits , docs , by , is_agreed: is_self || is_owner } ) )
+		})
+	}
+
+	/// Gives a new account what the invite says it gets of somebody else.
+	pub( super ) fn make_like(
+		&self ,
+		tx: &WriteTx ,
+		invite: &Invite ,
+		( id , account ): ( Uuid , &mut Account ) ,
+	) -> Result<()> {
+		let Some( like ) = invite.like else { return Ok( () ) };
+		// Whoever it was can be gone since.
+		let Some( from ) = tx.get::<Account>( ACCOUNTS , like.account.as_bytes() )? else {
+			return Ok( () );
+		};
+		if like.limits {
+			account.limits = from.limits;
+		}
+		if like.docs && account.role != Role::Viewer.as_str() {
+			let places = [ ( like.account , from.instance ) , ( id , account.instance ) ];
+			let by = read_person( tx , like.by )?.name;
+			carry::offer_all( tx , self , ( like.by , &by ) , places , like.is_agreed )?;
+		}
+		Ok( () )
 	}
 
 	fn write_invite( &self , what: &For ) -> Result<Link> {
@@ -211,6 +281,7 @@ impl People {
 			cancelled: false ,
 			groups: what.groups.clone() ,
 			coming: Vec::new() ,
+			like: what.like ,
 		};
 		self.database.update( |tx| {
 			if let Some( ( from , account ) ) = what.by {

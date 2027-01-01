@@ -7,10 +7,10 @@ use anyhow::{ Context as _ , Result };
 use jiff::Timestamp;
 use serde_json::Value;
 
-use super::groups::everyone_of;
+use super::groups::{ everyone_of , people_on };
 use super::save::{ follow , forget_account , put_group };
 use super::store::{
-	EVERYONE , Head , JOINED , Reaches , SealedSecret , Version , find , pair , version_place ,
+	EVERYONE , Head , JOINED , Reaches , SealedSecret , Version , find , opens , pair , version_place ,
 };
 use super::text::{ Kind , List , Who };
 use crate::encryption::Uuid;
@@ -142,6 +142,91 @@ pub( crate ) fn take_in(
 		out.put( LIST_NUMBERS , EVERYONE , &id )?;
 	}
 	follow( out , &list , None , now )
+}
+
+/// Who has the docs of a place after they were carried to another one.
+#[ derive( Clone , Debug , Default ) ]
+pub( crate ) struct Heritage {
+	/// The accounts of the old place, each with the one in the new place.
+	pub accounts: BTreeMap<Uuid , Uuid> ,
+	/// The same for groups, with the secret of the old one sealed for the new one.
+	pub groups: BTreeMap<Uuid , ( Uuid , SealedSecret )> ,
+}
+
+/// Brings a list along to another place, so that old copies from under it can be checked and opened
+/// there. Nobody is on it there, and nobody can change it. One that is at home there stays as it is.
+pub( crate ) fn carry_in(
+	from: &Tx ,
+	out: &WriteTx ,
+	id: Uuid ,
+	heritage: &Heritage ,
+	now: Timestamp ,
+) -> Result<()> {
+	let ( head , list ) = find( from , id )?.context( "a doc is under a list that is not there" )?;
+	let there: Option<Head> = out.get( LIST_HEADS , id.as_bytes() )?;
+	if there.as_ref().is_some_and( |there| there.heirs.is_none() ) {
+		return Ok( () );
+	}
+	for group in list.groups() {
+		carry_in( from , out , group , heritage , now )?;
+	}
+	let was = head.heirs.clone().unwrap_or_default();
+	let before = there.as_ref().and_then( |there| there.heirs.clone() );
+	let mut heirs = before.clone().unwrap_or_default();
+	let on = people_on( from , &list.members )?;
+	for ( old , new ) in &heritage.accounts {
+		let first = was.accounts.get( old ).copied().or_else( || on.contains( old ).then_some( *old ) );
+		if let Some( first ) = first {
+			heirs.accounts.insert( *new , first );
+		}
+	}
+	let next = heritage.groups.get( &id );
+	heirs.group = next.map( |( group , _ )| *group ).or( was.group );
+	let is_same =
+		there.is_some_and( |there| there.number == head.number ) && before.as_ref() == Some( &heirs );
+	if !is_same {
+		copy( from , out , id )?;
+		for ( account , first ) in &heirs.accounts {
+			let at = out.get::<u64>( LIST_NUMBERS , JOINED )?.unwrap_or( 0 ) + 1;
+			out.put( LIST_NUMBERS , JOINED , &at )?;
+			let reaches = Reaches { at , opens: opens( out , &list , *first )? };
+			out.put( LISTS_OF , &pair( *account , id ) , &reaches )?;
+		}
+		for group in list.groups() {
+			put_group( out , group , id )?;
+		}
+		let gone = head.gone.or_else( || ( list.kind == Kind::Group ).then_some( now ) );
+		let head = Head {
+			is_admins: false ,
+			named_by: None ,
+			due: None ,
+			next_end: None ,
+			gone ,
+			heirs: Some( heirs ) ,
+			..head
+		};
+		out.put( LIST_HEADS , id.as_bytes() , &head )?;
+	}
+	match ( next , was.group ) {
+		( Some( ( group , key ) ) , _ ) => out.replace( LIST_KEYS , &pair( id , *group ) , key ) ,
+		( None , Some( group ) ) => carry_in( from , out , group , heritage , now ) ,
+		_ => Ok( () ) ,
+	}
+}
+
+/// The accounts of other places that are on lists which came along from there, or signed them.
+pub( crate ) fn signers_elsewhere( tx: &Tx ) -> Result<BTreeSet<Uuid>> {
+	let mut found = BTreeSet::new();
+	for ( place , head ) in tx.all::<Head>( LIST_HEADS )? {
+		if head.heirs.is_none() {
+			continue;
+		}
+		for ( _ , version ) in tx.list::<Version>( LISTS , &place , None , usize::MAX )? {
+			found.insert( version.by );
+			found.extend( List::read( &version.text ).iter().flat_map( List::accounts ) );
+		}
+	}
+	Ok( found )
 }
 
 /// Whether one account can open what is under a list of an export with a key that it has here.

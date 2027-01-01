@@ -41,6 +41,9 @@ pub struct Made {
 	secret: String ,
 	pub is_done: bool ,
 	pub problem: Option<String> ,
+	/// Who asked for their own docs. Those of the owner for the host have nobody here.
+	#[ serde( default ) ]
+	by: Option<Uuid> ,
 }
 
 /// Makes exports and takes them in.
@@ -236,7 +239,30 @@ impl Moving {
 	///
 	/// Those of the disk, and if the passphrase is too short.
 	pub fn make( self: &Arc<Self> , name: &str , wanted: Wanted , phrase: &str ) -> Result<Uuid> {
+		self.make_for( None , name , wanted , phrase )
+	}
+
+	/// The same for somebody who then finds it on their own screen. Each has one of these at a time.
+	///
+	/// # Errors
+	///
+	/// Those of `make`, and if the one before is still being made.
+	pub fn make_for(
+		self: &Arc<Self> ,
+		by: Option<Uuid> ,
+		name: &str ,
+		wanted: Wanted ,
+		phrase: &str ,
+	) -> Result<Uuid> {
 		check_phrase( phrase )?;
+		if by.is_some() {
+			let database = self.engine.host().people.database();
+			for ( place , made ) in database.view( |tx| tx.all::<Made>( EXPORTS ) )? {
+				if made.by == by {
+					self.remove_export( Uuid::from_slice( &place )? )?;
+				}
+			}
+		}
 		let ( id , phrase ) = ( Uuid::random() , zeroize::Zeroizing::new( phrase.to_owned() ) );
 		let made = Made {
 			name: name.to_owned() ,
@@ -245,6 +271,7 @@ impl Moving {
 			secret: URL_SAFE_NO_PAD.encode( random::<32>() ) ,
 			is_done: false ,
 			problem: None ,
+			by ,
 		};
 		let begin = || self.save( id , &made ).map( |()| made );
 		self.work( id , begin , move |moving , made| {
@@ -321,14 +348,15 @@ impl Moving {
 		export.write( sealer , out )
 	}
 
-	/// The exports there are, the newest first.
+	/// The exports there are, or only those that somebody asked for, the newest first.
 	///
 	/// # Errors
 	///
 	/// Those of the disk.
-	pub fn show_exports( &self ) -> Result<Json> {
+	pub fn show_exports( &self , by: Option<Uuid> ) -> Result<Json> {
 		let database = self.engine.host().people.database();
 		let mut all = database.view( |tx| tx.all::<Made>( EXPORTS ) )?;
+		all.retain( |( _ , made )| by.is_none() || made.by == by );
 		all.sort_by_key( |( _ , made )| std::cmp::Reverse( made.at ) );
 		let mut items = Vec::new();
 		for ( place , made ) in all {

@@ -81,6 +81,7 @@ A page uses the functions of `host`, or `host.send( verb , input )` for a verb t
 | `page.ask_text` | Yes | |
 | `page.back` | Yes | |
 | `page.bar` | Yes | |
+| `page.copies` | Yes | |
 | `page.forward` | Yes | |
 | `page.go` | Yes | |
 | `page.groups` | Yes | |
@@ -161,6 +162,7 @@ A lambda can give codes of its own besides these. `offline` means that there was
 | `last_manager` | 409 | Somebody has to be left who manages this. Give that right to someone first. |
 | `lock_lost` | 409 | Another call can have taken the lock since. |
 | `lock_taken` | 409 | Another call has the lock. |
+| `mirrors_off` | 403 | The owner has to switch on copies between instances for both people. |
 | `mode_not_allowed` | 403 | The owner did not allow the host to read this collection. |
 | `moving` | 503 | This is being moved to another place. Try again in a moment. |
 | `needs_account` | 400 | This key is for several accounts, so say which. |

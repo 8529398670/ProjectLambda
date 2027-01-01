@@ -10,6 +10,7 @@ import path from "node:path";
 import { tell } from "./bell.js";
 import { letIn , lookAtClients } from "./clients.js";
 import { look , lookAsOther , lookAtPeople , newestSteps , stateOf } from "./look.js";
+import { move , settle } from "./moved.js";
 import { makeSafer , PIN } from "./safer.js";
 import { grant , makeKeys } from "./scripts.js";
 import { publish } from "./sites.js";
@@ -129,9 +130,9 @@ async function manage( account , groups ) {
 	const { items: apps } = await client.send( "app_rights.list" , { instance: instance.id } );
 	await client.send( "app_rights.save" , { instance: instance.id , app: apps[ 0 ].id , is_limited: true , people: [] , groups , off: [] } );
 	// One change of several people that can be undone, and somebody who is in one more instance without
-	// keys there.
+	// keys there. Robin moves away afterwards, so nothing of them can go back.
 	const { items: members } = await client.send( "members.list" , { instance: instance.id } );
-	const input = { accounts: members.filter( ( { role } ) => role === "user" ).map( ( { id } ) => id ) , change: { what: "limits" , limits: { requests: 400 } } };
+	const input = { accounts: members.filter( ( { role , name } ) => role === "user" && name !== "Robin" ).map( ( { id } ) => id ) , change: { what: "limits" , limits: { requests: 400 } } };
 	const { hash } = await client.send( "everyone.preview" , input );
 	const { count: changed } = await client.send( "everyone.do" , { ...input , hash } );
 	const { items: all } = await client.send( "instances.all" , {} );
@@ -203,6 +204,7 @@ try {
 	const granted = await grant( client , host.address , await client.page( "/test" ) );
 	const other = await addOther();
 	const groups = [ await lend( other.account , "sealed" ) ];
+	const leaving = await settle( host );
 	await host.change( "encryption: end-to-end" , "encryption: host-readable" );
 	second.Connection.end( second.Connection.current );
 	await client.allow( "/test" );
@@ -229,6 +231,7 @@ try {
 	const scripts = await makeKeys( client , host.address , people.instance , granted );
 	const clients = await letIn( host , client );
 	const site = await publish( host , client );
+	const moved = await move( host , leaving );
 	// The site is one of an app that was added after that.
 	clients.seen = await lookAtClients( host.address , client , clients.key );
 	// The service account is one of the people too, and the last app counts.
@@ -238,7 +241,7 @@ try {
 	const incoming = await receive( client , page );
 	const seen = await look( client , page , accounts );
 	if ( seen.steps.length < newestSteps || seen.devices.length !== 2 ) throw new Error( "something is missing" );
-	const kept = { recovery: Buffer.from( client.recovery ).toString( "base64" ) , accounts , other , safer , people , scripts , bell , schedules , incoming , clients , site , seen , steps };
+	const kept = { recovery: Buffer.from( client.recovery ).toString( "base64" ) , accounts , other , safer , people , scripts , bell , schedules , incoming , clients , site , moved , seen , steps };
 	await host.halt();
 	await writeFile( path.join( host.folder , "kept.json" ) , JSON.stringify( kept , null , "\t" ) );
 	// Nothing in it says whose computer it was.

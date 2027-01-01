@@ -31,8 +31,8 @@ use crate::store::{
 	private_folder ,
 };
 
-const PHRASE: &str = "correct horse battery staple";
-const PLENTY: u64 = 1_000_000_000;
+pub( super ) const PHRASE: &str = "correct horse battery staple";
+pub( super ) const PLENTY: u64 = 1_000_000_000;
 const REPO: &str = concat!( env!( "CARGO_MANIFEST_DIR" ) , "/tests/browser/repo" );
 
 /// A host with an app that has some of everything.
@@ -171,6 +171,7 @@ impl New {
 			accounts: stage.about.owner.accounts().collect() ,
 			keys: BTreeSet::new() ,
 			own: None ,
+			into: None ,
 			lists: Default::default() ,
 		}
 	}
@@ -303,7 +304,7 @@ fn some_docs_go_alone() {
 }
 
 /// Waits until the host has done something.
-fn wait( mut is_done: impl FnMut() -> bool ) {
+pub( super ) fn wait( mut is_done: impl FnMut() -> bool ) {
 	let end = Instant::now() + Duration::from_secs( 60 );
 	while !is_done() {
 		assert!( Instant::now() < end , "it takes too long" );
@@ -311,16 +312,16 @@ fn wait( mut is_done: impl FnMut() -> bool ) {
 	}
 }
 
-fn read( json: &crate::json::Json ) -> Value {
+pub( super ) fn read( json: &crate::json::Json ) -> Value {
 	serde_json::from_str( &json.to_string() ).unwrap()
 }
 
 fn shown( host: &Host , id: Uuid ) -> Value {
-	read( &host.moving.show_import( id ).unwrap() )
+	read( &host.moving.show_import( id , None ).unwrap() )
 }
 
 /// Waits until an import is no longer in this state, and gives what it is then.
-fn after( host: &Host , id: Uuid , state: &str ) -> Value {
+pub( super ) fn after( host: &Host , id: Uuid , state: &str ) -> Value {
 	wait( || shown( host , id )[ "state" ] != state );
 	shown( host , id )
 }
@@ -355,7 +356,7 @@ fn an_export_is_downloaded_in_parts() {
 	let host = with_app();
 	assert!( host.moving.make( "test" , an_app() , "too short" ).is_err() );
 	let id = host.moving.make( "test" , an_app() , PHRASE ).unwrap();
-	let one = || read( &host.moving.show_exports().unwrap() )[ 0 ].clone();
+	let one = || read( &host.moving.show_exports( None ).unwrap() )[ 0 ].clone();
 	wait( || one()[ "path" ] != Value::Null || one()[ "problem" ] != Value::Null );
 	let path = one()[ "path" ].as_str().unwrap().to_owned();
 	let whole = send( &host , "GET" , &path , &[] , b"" );
@@ -414,7 +415,7 @@ fn a_file_arrives_in_parts() {
 	let taken = take( &host , id , ForApp::Skip );
 	assert_eq!( ( &taken[ "state" ] , &taken[ "added" ] ) , ( &json!( "taken" ) , &json!( 0 ) ) );
 	host.moving.remove_import( id ).unwrap();
-	assert!( host.moving.show_import( id ).is_err() );
+	assert!( host.moving.show_import( id , None ).is_err() );
 	assert!( !host.settings.data_dir.join( "imports" ).join( id.to_string() ).exists() );
 }
 
@@ -580,7 +581,7 @@ fn commands_bring_all_of_it() {
 	let id = host.moving.add_all( &mut &file[ .. ] ).unwrap();
 	let wrong = host.moving.open_for_command( id , "wrong wrong wrong" ).unwrap_err().to_string();
 	assert!( wrong.starts_with( "it does not open" ) , "{wrong}" );
-	assert!( host.moving.show_import( id ).is_err() );
+	assert!( host.moving.show_import( id , None ).is_err() );
 	let id = host.moving.add_all( &mut &file[ .. ] ).unwrap();
 	let said = read( &host.moving.open_for_command( id , PHRASE ).unwrap() );
 	assert!( said[ "said" ].as_str().unwrap().contains( "It becomes" ) , "{said}" );

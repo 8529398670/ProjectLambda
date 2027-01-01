@@ -13,7 +13,8 @@ class SharedLists {
 		// `lists` has { versions , secrets , said , sure } by UUID. A version is { list , text , hash , by ,
 		// key_number } at the place of its number, `secrets` has those that are open, by number, and
 		// `sure` is the number of the last version that is proven.
-		Object.assign( this , { account , isApart , lists: new Map() , loading: Promise.resolve() } );
+		// `keysThere` has the keys of one's accounts in the places that lists came along from.
+		Object.assign( this , { account , isApart , lists: new Map() , loading: Promise.resolve() , keysThere: new Map() } );
 	}
 
 	bad( id ) {
@@ -35,8 +36,14 @@ class SharedLists {
 			const missing = new Map( wanted.filter( ( { id , number } ) => fresh || this.number( id ) < number || !this.lists.has( id ) ).map( ( one ) => [ one.id , one ] ) );
 			if ( missing.size === 0 ) return;
 			const groups = await this.read( ask , [ ...missing.keys() ] );
-			// Their secrets can be sealed for a group, and it says who is in it.
-			await this.read( ask , [ ...groups ].filter( ( id ) => !missing.has( id ) ) );
+			// Their secrets can be sealed for a group, and it says who is in it. One that came along from
+			// another place leads to the one that came after it.
+			const known = new Set( missing.keys() );
+			for ( let next = groups; next.size > 0; ) {
+				const ids = [ ...next ].filter( ( id ) => !known.has( id ) );
+				for ( const id of ids ) known.add( id );
+				next = await this.read( ask , ids );
+			}
 			for ( const { id , number } of missing.values() ) if ( this.lists.has( id ) && this.number( id ) < number ) throw this.bad( id );
 		};
 		const done = this.loading.then( work );
@@ -57,6 +64,8 @@ class SharedLists {
 			for ( const id of some ) {
 				if ( !given.has( id ) ) this.lists.delete( id );
 				for ( const { group } of this.newest( id )?.members ?? [] ) if ( group ) groups.add( group );
+				const heir = this.lists.get( id )?.said.heir;
+				if ( heir ) groups.add( heir );
 			}
 		}
 		return groups;
@@ -69,7 +78,7 @@ class SharedLists {
 		// Whether these are proven can be another thing than the last time.
 		for ( const { versions , sure = 0 } of items.map( ( { id } ) => this.lists.get( id ) ).filter( Boolean ) ) for ( const { by , isHosts } of versions.slice( sure ) ) if ( !isHosts && !wants.has( by ) ) wants.set( by , [] );
 		if ( wants.size > 0 ) await Trust.of( this.account , ask , [ ...wants.keys() ] , wants );
-		await Promise.all( items.map( async ( { id , name , due , versions , keys , older , ...more } ) => {
+		await Promise.all( items.map( async ( { id , name , due , versions , keys , older , was = null , heir = null , ...more } ) => {
 			const known = this.lists.get( id ) ?? { versions: [] , secrets: new Map() };
 			const all = [ ...known.versions ];
 			for ( const one of versions ) all.push( await this.check( ask , id , one , all.at( -1 ) ) );
@@ -83,12 +92,13 @@ class SharedLists {
 				if ( one.key_number < least.get( one.by ) ) throw this.bad( id );
 				least.set( one.by , one.key_number );
 			}
+			if ( was && was !== this.account && !this.keysThere.has( was ) ) this.keysThere.set( was , await Keys.of( was ).catch( () => null ) );
 			const { hash , list: { number } } = all.at( -1 );
 			const wasSure = seen ? seen.sure ?? seen.number : known.sure ?? 0;
 			const sure = this.isApart ? number : this.sureOf( all , wasSure );
 			if ( !this.isApart && ( versions.length > 0 && seen?.number !== number || sure !== wasSure ) ) Store.keep( "lists" , id , { number , hash , sure } );
 			const secrets = all.at( -1 ).list.secret.number === known.versions.at( -1 )?.list.secret.number ? known.secrets : new Map();
-			this.lists.set( id , { versions: all , secrets , sure , said: { name , due , keys , older , no_keys: more.no_keys === true , opened_by_keys: more.opened_by_keys ?? [] } } );
+			this.lists.set( id , { versions: all , secrets , sure , said: { name , due , keys , older , was , heir , no_keys: more.no_keys === true , opened_by_keys: more.opened_by_keys ?? [] } } );
 		}));
 	}
 
@@ -379,10 +389,12 @@ class SharedLists {
 	}
 
 	openNewest( id , keys , newest ) {
+		const { was } = this.lists.get( id ).said;
 		for ( const { member , secret , number , key } of keys ) {
 			if ( secret !== newest ) continue;
 			try {
-				const pair = member === this.account ? Keys.boxOf( this.keys.all.get( number ) ) : this.boxOf( member , number );
+				const own = member === this.account ? this.keys : member === was ? this.keysThere.get( was ) : null;
+				const pair = own ? Keys.boxOf( own.all.get( number ) ) : this.boxOf( member , number );
 				return Crypt.openBox( pair , "list.key" , [ id , secret , member ] , Crypt.fromBase64( key ) );
 			} catch ( error ) {
 				// There may be another way in, through a group.
@@ -413,7 +425,18 @@ class SharedLists {
 	// rights gives what an account may do now, or null.
 	rights( id , account = this.account , now = Date.now() ) {
 		const list = this.newest( id );
-		return list && ListText.rights( list , account , now , ( group ) => this.newest( group ) );
+		const own = list && ListText.rights( list , account , now , ( group ) => this.newest( group ) );
+		return own || !list || account !== this.account ? own : this.inherited( id , now );
+	}
+
+	// inherited gives what oneself may do with what was under a list in another place: read it, if one
+	// could there, or if one is in the group that came after it.
+	inherited( id , now ) {
+		const { said: { was , heir } } = this.lists.get( id );
+		const list = this.newest( id );
+		const isOn = was && ListText.rights( list , was , now , ( group ) => this.newest( group ) ) !== null;
+		const groups = [ heir , ...list.members.map( ( { group } ) => this.lists.get( group )?.said.heir ) ].filter( Boolean );
+		return isOn || groups.some( ( group ) => this.rights( group , this.account , now ) ) ? { can: "read" , manages: false } : null;
 	}
 
 	// isHosts says whether the host made a list, for docs that it can read.

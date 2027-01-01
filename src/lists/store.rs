@@ -1,6 +1,6 @@
 //! What is saved of each list.
 
-use std::collections::BTreeSet;
+use std::collections::{ BTreeMap , BTreeSet };
 
 use anyhow::{ Context as _ , Result };
 use jiff::Timestamp;
@@ -42,6 +42,19 @@ pub( crate ) struct Head {
 	/// Whether whoever manages it lets no API key open its docs.
 	#[ serde( default , skip_serializing_if = "std::ops::Not::not" ) ]
 	pub no_keys: bool ,
+	/// Who gets to it, if it only came along with what was carried here. Nothing new goes under it.
+	#[ serde( default , skip_serializing_if = "Option::is_none" ) ]
+	pub heirs: Option<Heirs> ,
+}
+
+/// Who opens what was under a list in another place.
+#[ derive( Clone , Debug , Default , PartialEq , Eq , Serialize , Deserialize ) ]
+pub( crate ) struct Heirs {
+	/// The accounts here, each with the one that it was there.
+	pub accounts: BTreeMap<Uuid , Uuid> ,
+	/// The group that came after this one. The secret is sealed for it like for a group that is on
+	/// the list.
+	pub group: Option<Uuid> ,
 }
 
 /// One version, as it was signed.
@@ -56,8 +69,8 @@ pub( super ) struct Version {
 }
 
 /// The secret of a list, sealed for one member.
-#[ derive( Clone , Debug , Serialize , Deserialize ) ]
-pub( super ) struct SealedSecret {
+#[ derive( Clone , Debug , PartialEq , Eq , Serialize , Deserialize ) ]
+pub( crate ) struct SealedSecret {
 	/// Which secret of the list it is.
 	pub secret: u64 ,
 	/// Which key of the account it is sealed to, or which secret of the group.
@@ -105,18 +118,25 @@ pub( super ) fn newest( tx: &Tx , id: Uuid ) -> Result<Option<( Head , List , Ve
 	Ok( Some( ( head , list , version ) ) )
 }
 
+/// Whether the secret of a list is sealed for a member.
+pub( super ) fn has_key( tx: &Tx , list: Uuid , member: Uuid ) -> Result<bool> {
+	Ok( tx.get::<SealedSecret>( LIST_KEYS , &pair( list , member ) )?.is_some() )
+}
+
+/// Who gets to a list that came along from another place.
+pub( super ) fn heirs_of( tx: &Tx , id: Uuid ) -> Result<Option<Heirs>> {
+	Ok( tx.get::<Head>( LIST_HEADS , id.as_bytes() )?.and_then( |head| head.heirs ) )
+}
+
 /// Whether the secret of a list is sealed for an account, or for a group whose secret is.
 pub( super ) fn opens( tx: &Tx , list: &List , account: Uuid ) -> Result<bool> {
-	let has = |list: Uuid , member: Uuid| {
-		Ok::<_ , anyhow::Error>( tx.get::<SealedSecret>( LIST_KEYS , &pair( list , member ) )?.is_some() )
-	};
-	if has( list.id , account )? {
+	if has_key( tx , list.id , account )? {
 		return Ok( true );
 	}
 	for member in &list.members {
 		if let Some( Who::Group( group ) ) = member.who()
-			&& has( list.id , group )?
-			&& has( group , account )?
+			&& has_key( tx , list.id , group )?
+			&& has_key( tx , group , account )?
 		{
 			return Ok( true );
 		}
@@ -154,6 +174,11 @@ pub( crate ) fn read(
 			is_seen |= gets_to( Uuid::from_slice( &place[ 16.. ] )? )?;
 		}
 	}
+	// One that came along from another place has nobody on it here who is counted above.
+	if !is_seen && head.heirs.is_some() {
+		is_seen = super::Sight::new( tx , account ).in_list( id )?.is_some();
+	}
+	let heirs = head.heirs.clone().unwrap_or_default();
 	if !is_seen {
 		return Ok( None );
 	}
@@ -169,8 +194,11 @@ pub( crate ) fn read(
 	});
 	let versions = Json::List( versions.collect() );
 	let mut keys = Vec::new();
-	for member in list.members.iter().filter_map( super::text::Member::who ) {
-		if member != Who::Account( account ) && !matches!( member , Who::Group( _ ) ) {
+	let was = heirs.accounts.get( &account ).copied();
+	let heir = heirs.group.map( Who::Group );
+	for member in list.members.iter().filter_map( super::text::Member::who ).chain( heir ) {
+		let is_own = member == Who::Account( was.unwrap_or( account ) );
+		if !is_own && !matches!( member , Who::Group( _ ) ) {
 			continue;
 		}
 		if let Some( sealed ) = tx.get::<SealedSecret>( LIST_KEYS , &pair( id , member.id() ) )? {
@@ -195,6 +223,8 @@ pub( crate ) fn read(
 		( "versions" , versions ) ,
 		( "keys" , Json::List( keys ) ) ,
 		( "older" , Json::List( older.collect::<Result<_>>()? ) ) ,
+		( "was" , was.into() ) ,
+		( "heir" , heirs.group.into() ) ,
 	])))
 }
 

@@ -1,6 +1,9 @@
 //! The part of a move that is about a person: who may begin it, and the one write with which their
 //! new account counts and the old one does not.
 
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
 use anyhow::Result;
 use jiff::Timestamp;
 use serde::{ Deserialize , Serialize };
@@ -10,11 +13,11 @@ use super::joining::read_uuid;
 use super::leaving::{ Gone , any_account };
 use super::sessions::still_signed_in;
 use super::start_over::accounts_of;
-use super::{ Account , People , SignedText , read_person };
+use super::{ Account , Instance , People , SignedText , read_person };
 use crate::carry;
 use crate::encryption::{ SignPublicKey , Uuid };
 use crate::owner::{ self , AccountKeys };
-use crate::store::{ ACCOUNT_PUBLIC , ACCOUNTS , GONE_ACCOUNTS , Tx , WriteTx };
+use crate::store::{ ACCOUNT_PUBLIC , ACCOUNTS , GONE_ACCOUNTS , PEOPLE , Tx , WriteTx };
 use crate::wire::{ Call , Failure , Input };
 
 /// The account that somebody gets in the new place.
@@ -38,6 +41,39 @@ pub( crate ) struct Mover {
 	pub role: String ,
 	/// The account that they have there already.
 	pub there: Option<Uuid> ,
+}
+
+/// What becomes of a member of a group that goes.
+#[ derive( Clone , Copy , Debug , Default , PartialEq , Eq ) ]
+pub( crate ) enum Place {
+	/// They are in both places afterwards.
+	#[ default ]
+	Both ,
+	/// They move too, which is a move of its own after this one.
+	Move ,
+	/// They are not in the group any more.
+	Leave ,
+}
+
+impl Place {
+	pub fn as_str( self ) -> &'static str {
+		match self {
+			Self::Both => "both" ,
+			Self::Move => "move" ,
+			Self::Leave => "leave" ,
+		}
+	}
+}
+
+/// A member of a group that goes.
+pub( crate ) struct Placed {
+	pub account: Uuid ,
+	pub name: String ,
+	pub place: Place ,
+	/// The account that they have there already.
+	pub there: Option<Uuid> ,
+	person: Uuid ,
+	role: String ,
 }
 
 impl NewAccount {
@@ -92,6 +128,99 @@ impl People {
 			role: there.as_ref().map_or( role , |( _ , one )| one.role.clone() ) ,
 			there: there.map( |( id , _ )| id ) ,
 		})
+	}
+
+	/// Two instances between which something can go.
+	pub( crate ) fn two_places(
+		&self ,
+		from: Uuid ,
+		to: Uuid ,
+	) -> Result<( Arc<Instance> , Arc<Instance> )> {
+		let find = |id| {
+			let found = self.instance( id ).filter( |one| !one.is_test && one.removed().is_none() );
+			found.ok_or_else( || Failure::not_found( "There is no such instance." ) )
+		};
+		if from == to {
+			return Err( Failure::not_possible( "It is there already." ).into() );
+		}
+		Ok( ( find( from )? , find( to )? ) )
+	}
+
+	/// The members of a group with what becomes of each. Whoever cannot be there leaves it.
+	pub( crate ) fn places_for(
+		&self ,
+		call: &Call ,
+		to: &Instance ,
+		picked: Vec<( Uuid , Place )> ,
+	) -> Result<Vec<Placed>> {
+		let from = call.signed_in()?;
+		self.database.view( |tx| {
+			still_signed_in( tx , from.session )?;
+			if !read_person( tx , from.person )?.owner {
+				return Err( super::holders::not_the_owner().into() );
+			}
+			let mut members = Vec::new();
+			for ( id , place ) in picked {
+				let Some( account ) = tx.get::<Account>( ACCOUNTS , id.as_bytes() )? else {
+					continue;
+				};
+				let person = read_person( tx , account.person )?;
+				let there = accounts_of( tx , account.person )?;
+				let there =
+					there.into_iter().find( |( _ , one )| one.instance == to.id ).map( |( id , _ )| id );
+				let can_be_there = there.is_some() || !person.owner && !person.service;
+				let place = match place {
+					_ if !can_be_there => Place::Leave ,
+					Place::Move if person.owner || person.service => Place::Both ,
+					_ => place ,
+				};
+				members.push( Placed {
+					account: id ,
+					name: account.name ,
+					place ,
+					there ,
+					person: account.person ,
+					role: account.role ,
+				});
+			}
+			Ok( members )
+		})
+	}
+
+	/// Gives everybody who is to be there an account, and says which one each has there. Nobody gets a
+	/// higher role by that than a user has.
+	pub( crate ) fn put_in_place(
+		&self ,
+		tx: &WriteTx ,
+		call: &Call ,
+		to: &Instance ,
+		members: &[ Placed ] ,
+	) -> Result<BTreeMap<Uuid , Uuid>> {
+		let by = call.signed_in()?;
+		still_signed_in( tx , by.session )?;
+		let mut all = BTreeMap::new();
+		for one in members.iter().filter( |one| one.place != Place::Leave ) {
+			let there = if let Some( there ) = one.there {
+				there
+			} else {
+				let id = Uuid::random();
+				let role = if one.role == "viewer" { "viewer" } else { "user" };
+				self.place( tx , id , one.person , ( to.id , role ) , by.person )?;
+				id
+			};
+			all.insert( one.account , there );
+		}
+		Ok( all )
+	}
+
+	/// Has apps that were limited to a group be limited to the new one, if they are there.
+	pub( crate ) fn limit_to_group(
+		tx: &WriteTx ,
+		old: ( Uuid , Uuid ) ,
+		new: ( Uuid , Uuid ) ,
+		apps: &[ Uuid ] ,
+	) -> Result<()> {
+		apps.iter().try_for_each( |app| super::app_rights::limit_to( tx , *app , old , new ) )
 	}
 
 	/// Keeps the keys that a browser made for an account that does not count yet.
@@ -172,6 +301,41 @@ impl People {
 	pub( crate ) fn has_account( &self , person: Uuid , accounts: &[ Uuid ] ) -> Result<bool> {
 		let own = self.database.view( |tx| accounts_of( tx , person ) )?;
 		Ok( own.iter().any( |( id , _ )| accounts.contains( id ) ) )
+	}
+
+	/// Whether somebody can have copies and mirrors between instances. The owner always can.
+	pub( crate ) fn may_mirror( &self , person: Uuid ) -> Result<bool> {
+		let person = self.database.view( |tx| read_person( tx , person ) )?;
+		Ok( person.owner || person.mirrors && !person.service )
+	}
+
+	/// The owner switches that on or off for the person of an account. It gives their name.
+	pub( crate ) fn set_mirrors( &self , account: Uuid , is_on: bool ) -> Result<String> {
+		self.database.update( |tx| {
+			let found: Option<Account> = tx.get( ACCOUNTS , account.as_bytes() )?;
+			let missing = || Failure::not_found( "There is no such account." );
+			let person = found.ok_or_else( missing )?.person;
+			let mut read = read_person( tx , person )?;
+			if read.service {
+				return Err( Failure::not_allowed(
+					"A service account has no copies of its own." ,
+				)
+				.into() );
+			}
+			read.mirrors = is_on;
+			tx.put( PEOPLE , person.as_bytes() , &read )?;
+			Ok( read.name )
+		})
+	}
+
+	/// The person of an account that is there. A service account has none.
+	pub( crate ) fn person_of_account( &self , account: Uuid ) -> Result<Option<Uuid>> {
+		self.database.view( |tx| {
+			let Some( found ) = tx.get::<Account>( ACCOUNTS , account.as_bytes() )? else {
+				return Ok( None );
+			};
+			Ok( ( !read_person( tx , found.person )?.service ).then_some( found.person ) )
+		})
 	}
 
 	/// Ends the pages, calls and jobs of an account that is somewhere else now.

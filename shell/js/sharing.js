@@ -888,6 +888,8 @@ const Sharing = {
 			if ( page !== Page.current ) return;
 			await Picks.give( page , context ).catch( ( error ) => console.error( error ) );
 			await Granting.keepUp( page ).catch( ( error ) => console.error( error ) );
+			// A move can wait for copies.
+			await Copies.keepUp().catch( ( error ) => console.error( error ) );
 			await Carrying.keepUp( page ).catch( ( error ) => console.error( error ) );
 			if ( !switches ) return;
 			await Switching.run( page );
@@ -927,9 +929,11 @@ const Sharing = {
 	},
 
 	async renew( page , context , { id , due , gone: ended , waiting } , isSilent = false ) {
-		const { lists , ask } = context;
+		const { lists , ask , me } = context;
 		await lists.load( ask , [ { id } ] , true );
 		const members = lists.newest( id )?.members ?? [];
+		// Whoever waits has keys now, and this tab can know them from before that.
+		for ( const account of waiting ) if ( Trust.accounts.get( `${me} ${account}` )?.newest === 0 ) Trust.accounts.delete( `${me} ${account}` );
 		const gone = [ ...ended , ...await Firsts.removed( members.map( ( { account } ) => account ).filter( Boolean ) ) ];
 		await this.loadGroups( context , members , true );
 		const named = members.filter( ( { group } ) => waiting.includes( group ) && !lists.isHosts( group ) ).map( ( { group } ) => group );

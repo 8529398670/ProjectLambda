@@ -3,12 +3,13 @@
 //! follows the doc can check who made it.
 
 use std::cell::RefCell;
-use std::collections::{ BTreeSet , HashMap };
+use std::collections::{ BTreeMap , BTreeSet , HashMap };
 
 use anyhow::{ Context as _ , Result };
 use jiff::Timestamp;
 use serde::{ Deserialize , Serialize };
 
+use super::carrying::Route;
 use super::copies::Kept;
 use super::holder::plain_keys;
 use super::permits::Permits;
@@ -35,6 +36,8 @@ const STEP: usize = 100;
 pub enum Fit {
 	/// It is not here, and can be as it is.
 	New ,
+	/// It is not here, and the host can give it to somebody else.
+	Anew ,
 	/// It was here with the same change, and only an undone import took it away.
 	Back ,
 	/// There is nothing to do.
@@ -71,8 +74,18 @@ pub struct Taking<'a> {
 	pub keys: BTreeSet<( Uuid , u64 )> ,
 	/// The account of the owner for which the browser opens and saves what waits for it.
 	pub own: Option<Uuid> ,
+	/// Who gets the docs, if they are those of one person.
+	pub into: Option<Into> ,
 	/// What was found of the lists of the export.
 	pub lists: RefCell<HashMap<Uuid , OfList>> ,
+}
+
+/// The account that gets the docs of somebody from another host.
+#[ derive( Clone , Debug ) ]
+pub struct Into {
+	pub account: Uuid ,
+	/// Every account of the export. What any of them did there, this one did here.
+	pub was: BTreeSet<Uuid> ,
 }
 
 /// What can be done with the docs under a list of an export.
@@ -98,8 +111,14 @@ pub struct Counts {
 }
 
 impl Taking<'_> {
+	/// Where it is noted what became of a doc, by the collection of this host. That one can have
+	/// another UUID than in the export.
 	fn place( &self , doc: Uuid ) -> Vec<u8> {
-		[ self.import.as_bytes() , self.collection.as_bytes() , doc.as_bytes() ].concat()
+		self.place_in( self.here.unwrap_or( self.collection ) , doc )
+	}
+
+	fn place_in( &self , here: Uuid , doc: Uuid ) -> Vec<u8> {
+		[ self.import.as_bytes() , here.as_bytes() , doc.as_bytes() ].concat()
 	}
 
 	fn list( &self , to: &Tx , id: Uuid ) -> Result<OfList> {
@@ -120,6 +139,37 @@ impl Taking<'_> {
 
 	/// Says what to do with a doc. There is nothing for one that is gone for good.
 	fn fit( &self , to: &Tx , doc: Uuid , meta: &Meta ) -> Result<Option<Fit>> {
+		let Some( into ) = &self.into else { return self.fit_as_it_is( to , doc , meta ) };
+		if into.account == meta.owner {
+			let fit = self.fit_as_it_is( to , doc , meta )?;
+			let is_settled = !matches!( fit , Some( Fit::Waits { .. } | Fit::Closed ) );
+			// Only the owner's browser can save what waits, and only for the owner.
+			if is_settled || self.own == Some( into.account ) {
+				return Ok( fit );
+			}
+		}
+		if meta.is_gone_for_good() {
+			return Ok( None );
+		}
+		let own = self.here.map( |here| to.get::<Meta>( DOC_META , &doc_place( here , doc ) ) );
+		let own = own.transpose()?.flatten().filter( |own| !own.is_gone_for_good() );
+		if let Some( ( own , here ) ) = own.zip( self.here ) {
+			let was_undone = own.gone.is_some_and( |gone| gone.by.is_none() )
+				&& ( own.owner , own.revision ) == ( into.account , meta.revision );
+			let is_back = was_undone
+				&& meta.gone.is_none()
+				&& find( to , self.to , here , &own.id )?.is_none_or( |( other , _ )| other == doc );
+			return Ok( Some( if is_back { Fit::Back } else { Fit::Same } ) );
+		}
+		Ok( match ( meta.gone.is_some() , meta.sealed.is_some() ) {
+			( true , _ ) => None ,
+			( false , true ) => Some( Fit::Closed ) ,
+			( false , false ) => Some( Fit::Anew ) ,
+		})
+	}
+
+	/// The same for a doc that stays with whoever has it.
+	fn fit_as_it_is( &self , to: &Tx , doc: Uuid , meta: &Meta ) -> Result<Option<Fit>> {
 		if meta.is_gone_for_good() {
 			return Ok( None );
 		}
@@ -194,7 +244,7 @@ impl Taking<'_> {
 			counts.lists.extend( meta.list.filter( |_| is_left ).map( |under| under.list ) );
 			let count = match fit {
 				None => return Ok( true ) ,
-				Some( Fit::New | Fit::Back ) => &mut counts.new ,
+				Some( Fit::New | Fit::Anew | Fit::Back ) => &mut counts.new ,
 				Some( Fit::Same ) => &mut counts.same ,
 				Some( Fit::Closed ) => &mut counts.closed ,
 				Some( Fit::Waits { .. } ) if !is_left => &mut counts.same ,
@@ -308,7 +358,7 @@ impl Docs {
 	) -> Result<u64> {
 		let mut fits = Vec::new();
 		taking.each( |doc , meta , to| {
-			if matches!( taking.fit( to , doc , meta )? , Some( Fit::New | Fit::Back ) ) {
+			if matches!( taking.fit( to , doc , meta )? , Some( Fit::New | Fit::Anew | Fit::Back ) ) {
 				fits.push( doc );
 			}
 			Ok( true )
@@ -425,9 +475,29 @@ impl Writer<'_> {
 				self.bring_back( collection.id , doc , &own )?;
 			}
 			Some( Fit::New ) => self.add_as_it_is( taking , collection.id , from , doc , meta , link )? ,
+			Some( Fit::Anew ) => {
+				let into = taking.into.as_ref().context( "nobody gets it" )?;
+				let route = Route {
+					id: taking.import ,
+					from: taking.from ,
+					to: taking.to ,
+					collections: BTreeMap::from( [ ( taking.collection , collection.id ) ] ) ,
+					accounts: into.was.iter().map( |old| ( *old , into.account ) ).collect() ,
+					owners: BTreeSet::from( [ meta.owner ] ) ,
+					lists: meta.list.iter().map( |under| under.list ).collect() ,
+					group: None ,
+					is_hidden: false ,
+					is_copy: true ,
+				};
+				self.copy_in( &route , from , ( taking.collection , doc ) , link )?;
+			}
 			_ => return Ok( false ) ,
 		}
-		self.tx.put( IMPORTED , &taking.place( doc ) , &Imported::Added( revision ) )?;
+		self.tx.put(
+			IMPORTED ,
+			&taking.place_in( collection.id , doc ) ,
+			&Imported::Added( revision ) ,
+		)?;
 		Ok( true )
 	}
 

@@ -117,7 +117,7 @@ const VERBS: [ ( &str , bool , Do ); 63 ] = [
 ];
 
 /// Those for everybody who manages people. Each asks for itself where the caller does.
-const FOR_MANAGERS: [ ( &str , bool , Do ); 13 ] = [
+const FOR_MANAGERS: [ ( &str , bool , Do ); 15 ] = [
 	( "app_rights.list" , false , Manage::app_rights ) ,
 	( "app_rights.save" , true , Manage::save_app_rights ) ,
 	( "attention.mine" , false , Manage::own_attention ) ,
@@ -127,6 +127,8 @@ const FOR_MANAGERS: [ ( &str , bool , Do ); 13 ] = [
 	( "everyone.preview" , false , Manage::preview_many ) ,
 	( "everyone.rename" , true , |manage , call , input| manage.people().rename_person( call , input ) ) ,
 	( "everyone.undo" , true , |manage , call , input| manage.people().undo_many( call , input ) ) ,
+	( "exports.mine" , false , Manage::own_exports ) ,
+	( "exports.person" , true , Manage::export_person ) ,
 	( "members.hand_over" , true , Manage::hand_over ) ,
 	( "members.left" , false , Manage::left_behind ) ,
 	( "members.remove" , true , Manage::remove_member ) ,

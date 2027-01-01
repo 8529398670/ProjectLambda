@@ -7,7 +7,7 @@ use std::rc::Rc;
 use anyhow::Result;
 use jiff::Timestamp;
 
-use super::store::{ everyone , find , opens };
+use super::store::{ Heirs , everyone , find , has_key , heirs_of , opens };
 use super::text::{ Can , Kind , List , Rights , Who };
 use crate::encryption::Uuid;
 use crate::keeping::trusted_now;
@@ -34,6 +34,9 @@ struct Found {
 
 /// What an account may do with everything that it owns and that is under no list.
 const OWN: Rights = Rights { can: Can::Change , manages: true };
+
+/// What it may do with old copies from under a list of another place.
+const OLD: Rights = Rights { can: Can::Read , manages: false };
 
 impl<'a> Sight<'a> {
 	pub fn new( tx: &'a Tx , account: Uuid ) -> Self {
@@ -95,10 +98,44 @@ impl<'a> Sight<'a> {
 			}
 			if let Some( rights ) = own {
 				found = Some( Found { rights , opens: opens( self.tx , &list , self.account )? } );
+			} else if let Some( heirs ) = heirs_of( self.tx , id )? {
+				let opens = self.inherits( &list , &heirs , group )?;
+				found = opens.map( |opens| Found { rights: OLD , opens } );
 			}
 		}
 		self.rights.borrow_mut().insert( id , found );
 		Ok( found )
+	}
+
+	/// Whether the account gets to a list that came along from another place: none if it does not, and
+	/// otherwise whether it can have the secret.
+	fn inherits<'b>(
+		&self ,
+		list: &List ,
+		heirs: &Heirs ,
+		group: impl Fn( Uuid ) -> Option<&'b List> ,
+	) -> Result<Option<bool>> {
+		if let Some( was ) = heirs.accounts.get( &self.account )
+			&& list.rights( *was , self.now , group ).is_some()
+		{
+			return Ok( Some( opens( self.tx , list , *was )? ) );
+		}
+		let mut best = None;
+		if let Some( heir ) = heirs.group
+			&& let Some( found ) = self.find( heir )?
+		{
+			best = Some( found.opens && has_key( self.tx , list.id , heir )? );
+		}
+		// A list with a group on it goes by where that group went.
+		for on in list.groups() {
+			if heirs_of( self.tx , on )?.is_some()
+				&& let Some( found ) = self.find( on )?
+			{
+				let opens = found.opens && has_key( self.tx , list.id , on )?;
+				best = Some( opens || best.unwrap_or_default() );
+			}
+		}
+		Ok( best )
 	}
 
 	/// What this shows, if the account is no person but a link.

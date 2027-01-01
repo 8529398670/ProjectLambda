@@ -174,3 +174,21 @@ pub( crate ) fn copy_some(
 	)?;
 	Ok( files )
 }
+
+/// The docs of a collection that are an account's own, also those in the trash.
+pub( crate ) fn owned_in( tx: &Tx , collection: Uuid , account: Uuid ) -> Result<BTreeSet<Uuid>> {
+	let ( mut found , mut after ) = ( BTreeSet::new() , None::<Vec<u8>> );
+	loop {
+		let part =
+			tx.list::<Meta>( DOC_META , collection.as_bytes() , after.as_deref() , super::AT_ONCE )?;
+		for ( place , meta ) in &part {
+			if meta.owner == account && !meta.is_gone_for_good() {
+				found.insert( Uuid::from_slice( &place[ 16.. ] )? );
+			}
+		}
+		if part.len() < super::AT_ONCE {
+			return Ok( found );
+		}
+		after = part.last().map( |( place , _ )| place.clone() );
+	}
+}

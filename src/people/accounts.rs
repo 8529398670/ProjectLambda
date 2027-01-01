@@ -1,6 +1,7 @@
 //! Who a person is in an instance, and what they can be given there.
 
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 use anyhow::{ Context as _ , Result };
 use jiff::Timestamp;
@@ -11,7 +12,7 @@ use super::leaving::{ Gone , any_account , rank_of };
 use super::roles::Role;
 use super::sessions::{ Session , still_signed_in };
 use super::verbs::read_name;
-use super::{ Account , People , ROLE_OWNER , SignedText , read_person };
+use super::{ Account , Instance , People , ROLE_OWNER , SignedText , read_person };
 use crate::encryption::{ Uuid , page_file_secret , read_page_file_secret };
 use crate::json::Json;
 use crate::keys::CallKey;
@@ -126,6 +127,18 @@ impl People {
 		Ok( all
 			.filter( |member| member.instance == instance )
 			.find( |member| account.is_none_or( |account| account == member.id ) ) )
+	}
+
+	/// Every account that somebody has now, with its name and its instance.
+	pub( crate ) fn all_places( &self ) -> Result<Vec<( Uuid , String , Arc<Instance> )>> {
+		let mut found = Vec::new();
+		for ( place , one ) in self.database.view( |tx| tx.all::<Account>( ACCOUNTS ) )? {
+			if let Some( instance ) = self.instance( one.instance ).filter( |one| !one.is_test ) {
+				found.push( ( Uuid::from_slice( &place )? , one.name , instance ) );
+			}
+		}
+		found.sort_by( |one , other| ( one.2.name() , &one.1 ).cmp( &( other.2.name() , &other.1 ) ) );
+		Ok( found )
 	}
 
 	/// The first account that the owner has in an instance, if there are both.

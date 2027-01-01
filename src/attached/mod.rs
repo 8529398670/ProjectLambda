@@ -28,8 +28,8 @@ use jiff::Timestamp;
 use self::info::{ COPIES , Info };
 use self::record::{ Gone , Record , add , mark , of_doc , save };
 pub( crate ) use self::record::{
-	all_of , copy_some , find , folder_of , piece_of , remove , remove_of_collection , remove_of_doc ,
-	shown_of , sizes , sizes_of , take_in , unlink ,
+	all_of , copy_some , find , folder_of , piece_of , place_of_whole , remove , remove_of_collection ,
+	remove_of_doc , shown_of , sizes , sizes_of , take_in , unlink ,
 };
 pub( crate ) use self::record::{ give_to , pass_on };
 use self::stream::read_sealed;

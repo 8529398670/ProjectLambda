@@ -1,6 +1,6 @@
 //! What the host saves of each schedule and trigger, in the database of its instance.
 
-use std::collections::BTreeMap;
+use std::collections::{ BTreeMap , BTreeSet };
 
 use anyhow::{ Context as _ , Result };
 use jiff::tz::TimeZone;
@@ -315,6 +315,61 @@ pub fn entries_seen( tx: &Tx , collection: Uuid ) -> Result<Option<Timestamp>> {
 	let all = triggers( tx )?.into_iter().map( |( _ , one )| one );
 	let of_this = all.filter( |one| matches!( one.when , When::Changes( id ) if id == collection ) );
 	Ok( of_this.map( |one| one.entries ).max() )
+}
+
+/// The name, if somebody gives it to another account, and what it is there. It waits until its
+/// person has it run again. One that an API key made ends with that key, and does not go along.
+fn moved( one: &Schedule , into: Uuid , collections: &BTreeMap<Uuid , Uuid> ) -> Option<Schedule> {
+	let when = match &one.when {
+		When::Changes( collection ) => When::Changes( *collections.get( collection )? ) ,
+		other => other.clone() ,
+	};
+	one.key.is_none().then( || Schedule {
+		account: into ,
+		when ,
+		paused: Some( Paused::ByHand ) ,
+		failed: 0 ,
+		position: String::new() ,
+		job: None ,
+		right: None ,
+		..one.clone()
+	})
+}
+
+/// How many of an account go along to an instance with these apps and collections.
+pub fn count_moving(
+	tx: &Tx ,
+	account: Uuid ,
+	apps: &BTreeSet<Uuid> ,
+	collections: &BTreeMap<Uuid , Uuid> ,
+) -> Result<u64> {
+	let all = all( tx , Some( account ) )?.into_iter();
+	let goes =
+		|one: &Schedule| apps.contains( &one.app ) && moved( one , account , collections ).is_some();
+	Ok( u64::try_from( all.filter( |( _ , one )| goes( one ) ).count() )? )
+}
+
+/// Gives those of an account to another one in another instance. What has the same name there stays.
+pub fn move_all(
+	( from , to ): ( &Database , &Database ) ,
+	( account , into ): ( Uuid , Uuid ) ,
+	apps: &BTreeSet<Uuid> ,
+	collections: &BTreeMap<Uuid , Uuid> ,
+) -> Result<()> {
+	let found = from.view( |tx| all( tx , Some( account ) ) )?;
+	to.update( |tx| {
+		for ( _ , one ) in &found {
+			let id = id_of( into , one.app , one.maker , &one.name );
+			if let Some( one ) = moved( one , into , collections )
+				&& apps.contains( &one.app )
+				&& find( tx , into , id )?.is_none()
+			{
+				put( tx , id , None , Some( &one ) )?;
+			}
+		}
+		Ok( () )
+	})?;
+	from.update( |tx| forget_account( tx , account ) )
 }
 
 pub fn count( tx: &Tx , account: Uuid ) -> Result<usize> {

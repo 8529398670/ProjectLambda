@@ -1,6 +1,8 @@
 //! Carries docs from one place to another, and keeps where everything went.
 
+pub( crate ) mod groups;
 pub( crate ) mod journal;
+pub( crate ) mod offers;
 mod verbs;
 pub( crate ) mod went;
 
@@ -8,6 +10,7 @@ pub use journal::Carrying;
 #[ cfg( test ) ]
 pub( crate ) use journal::State;
 pub( crate ) use journal::{ newest_of , renew_keys , whose_new };
+pub( crate ) use offers::{ forget_account as forget_offers , offer_all };
 #[ cfg( test ) ]
 pub( crate ) use verbs::NOTED;
 

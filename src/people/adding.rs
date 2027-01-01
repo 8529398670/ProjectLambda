@@ -52,7 +52,7 @@ impl People {
 	}
 
 	/// Makes the account, and gives the name of the person.
-	fn place(
+	pub( super ) fn place(
 		&self ,
 		tx: &WriteTx ,
 		id: Uuid ,

@@ -160,7 +160,9 @@ impl Change {
 		if is_everyone && ( list.kind != Kind::Group || !from.is_admin ) {
 			return Err( Failure::not_allowed( "Only an admin changes that group." ).into() );
 		}
-		if before.as_ref().is_some_and( |( head , .. )| head.is_hosts || head.gone.is_some() ) {
+		if before.as_ref().is_some_and( |( head , .. )| {
+			head.is_hosts || head.gone.is_some() || head.heirs.is_some()
+		}) {
 			return Err( Failure::bad_list( "Nobody can change this list." ).into() );
 		}
 		// The owner gives a list to somebody only when all who managed it are gone.
@@ -263,6 +265,7 @@ impl Change {
 			is_hosts: false ,
 			gone: None ,
 			no_keys: before.as_ref().is_some_and( |( head , .. )| head.no_keys ) ,
+			heirs: None ,
 		};
 		tx.put( LIST_HEADS , list.id.as_bytes() , &head )?;
 		if is_everyone {

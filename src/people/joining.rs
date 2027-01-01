@@ -92,11 +92,12 @@ impl People {
 			let now = ( self.now )();
 			let made = Person { name: name.clone() , setup_done: true , ..Person::default() };
 			tx.put( PEOPLE , person.as_bytes() , &made )?;
-			let own = Account {
+			let mut own = Account {
 				made: Some( now ) ,
 				invited_by: invite.by ,
 				..Account::new( person , invite.instance , name.clone() , invite.role.clone() )
 			};
+			self.make_like( tx , &invite , ( account , &mut own ) )?;
 			tx.put( ACCOUNTS , account.as_bytes() , &own )?;
 			if let Ok( old ) = call.signed_in() {
 				end_session( tx , old.session , Way::Leaves )?;
@@ -188,6 +189,7 @@ impl People {
 				tx.put( ACCOUNT_PUBLIC , &owner::place_of( account , number ) , &public )?;
 				own.public = Some( public );
 			}
+			self.make_like( tx , &invite , ( account , &mut own ) )?;
 			tx.put( ACCOUNTS , account.as_bytes() , &own )?;
 			invite.take_place( account );
 			tx.put( INVITES , id.as_bytes() , &invite )?;

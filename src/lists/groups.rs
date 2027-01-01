@@ -209,6 +209,27 @@ pub( crate ) fn delete_group(
 	tx.put( LIST_HEADS , id.as_bytes() , &Head { name: None , gone: Some( now ) , ..head } )
 }
 
+/// How many lists of other docs have a group on them. Those docs are not the group's.
+pub( crate ) fn count_with( tx: &Tx , id: Uuid ) -> Result<u64> {
+	let mut found = 0;
+	for list in super::save::lists_with( tx , id )? {
+		let is_used = !tx.places( LIST_CHANGES , list.as_bytes() , None , 1 )?.is_empty();
+		found += u64::from( is_used );
+	}
+	Ok( found )
+}
+
+/// Ends a group whatever is there.
+pub( crate ) fn end_group( tx: &WriteTx , id: Uuid , now: Timestamp ) -> Result<()> {
+	let Some( ( head , _ ) ) = find( tx , id )? else { return Ok( () ) };
+	tx.put( LIST_HEADS , id.as_bytes() , &Head { name: None , gone: Some( now ) , ..head } )
+}
+
+/// Ends a group whose own docs are all gone, if nothing else was shared with it.
+pub( crate ) fn end_unused( tx: &WriteTx , id: Uuid , now: Timestamp ) -> Result<()> {
+	if count_with( tx , id )? == 0 { end_group( tx , id , now ) } else { Ok( () ) }
+}
+
 /// The list for new docs of somebody that a group can use in a lesser way than its members can. The
 /// host makes it, once, and only for docs that it can read.
 fn place_for(
@@ -267,6 +288,7 @@ fn place_for(
 			is_hosts: true ,
 			gone: None ,
 			no_keys: false ,
+			heirs: None ,
 		};
 		tx.put( LIST_HEADS , id.as_bytes() , &head )?;
 		super::save::put_group( tx , group , id )?;

@@ -2,8 +2,11 @@
 // is room again everything goes on without a new start.
 import { execFileSync } from "node:child_process";
 import { closeSync , mkdtempSync , openSync , rmSync , writeSync } from "node:fs";
+import { appendFile } from "node:fs/promises";
 import path from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { TestHost } from "./browser/host.js";
+import { allowFor , begin , carried , fill , joined , second , seen } from "./browser/mover.js";
 
 if ( process.platform !== "darwin" ) {
 	console.log( "ok     left out, because it needs a small disk of its own" );
@@ -13,8 +16,8 @@ const disk = execFileSync( "hdiutil" , [ "attach" , "-nomount" , "ram://1228800"
 const name = `host-full-${process.pid}`;
 const filler = `/Volumes/${name}/filler`;
 
-// fill leaves no room at all.
-function fill() {
+// fillDisk leaves no room at all.
+function fillDisk() {
 	const file = openSync( filler , "a" );
 	for ( let size = 1 << 20; size >= 1; size >>= 1 ) {
 		try {
@@ -35,7 +38,7 @@ const check = ( what , isRight , more = "" ) => {
 try {
 	execFileSync( "diskutil" , [ "quiet" , "erasevolume" , "APFS" , name , disk ] );
 	process.env.TMPDIR = mkdtempSync( path.join( "/Volumes" , name , "t-" ) );
-	host = await TestHost.start( { isReadable: true } );
+	host = await TestHost.start( { isReadable: true , requests: 1_000_000 } );
 	const page = await host.client.page( "/test" );
 	const doc = async ( verb , input ) => {
 		const { result , error } = await host.client.answer( page , { verb , input: { collection: "cards" , ...input } } );
@@ -44,7 +47,7 @@ try {
 	const text = "x".repeat( 200_000 );
 	for ( let number = 0; number < 10; number++ ) await doc( "docs.create" , { id: `a${number}` , data: { text } } );
 	for ( let round = 1; round <= 3; round++ ) {
-		fill();
+		fillDisk();
 		const answer = await doc( "docs.create" , { id: `r${round}` , data: { text } } );
 		check( `round ${round}: a full disk is told` , answer === "out_of_space" , answer );
 		// Deleting is still allowed, but it has to write too.
@@ -62,6 +65,26 @@ try {
 		check( `round ${round}: what was said to be deleted is` , !!items && !items.some( ( { id } ) => deleted.includes( id ) ) );
 		for ( const id of deleted ) await doc( "docs.restore" , { id } );
 	}
+
+	// A move that runs out of room goes on with the same docs once there is some again.
+	// Files need a share of all that the data can take, and the usual 20 GB are more than this disk has.
+	await host.halt();
+	await appendFile( path.join( host.folder , "config/config.yaml" ) , "\ndisk: 500MB\n" );
+	await host.relaunch();
+	const { other , account } = await joined( host , "Robin" );
+	await allowFor( other , account );
+	await fill( other , account , "readable" , 600 );
+	const before = await seen( other , account );
+	const there = await second( host.client , "Elsewhere" );
+	const into = await begin( host.client , account , there );
+	await new Promise( ( resolve ) => { setTimeout( resolve , 50 ); } );
+	fillDisk();
+	await new Promise( ( resolve ) => { setTimeout( resolve , 3000 ); } );
+	const { items: [ stuck ] } = await host.client.send( "carry.list" );
+	check( "a move waits while the disk is full" , stuck !== undefined , "it was over already" );
+	rmSync( filler );
+	await carried( host , other , account );
+	check( "and brings everything once there is room" , isDeepStrictEqual( await seen( other , into ) , before ) );
 } catch ( error ) {
 	console.log( error.stack , host?.log.split( "\n" ).slice( -15 ).join( "\n" ) );
 	isGood = false;

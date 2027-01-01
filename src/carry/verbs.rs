@@ -1,17 +1,20 @@
 //! What the shell asks for about moves. The owner begins and ends them, and the browser that
 //! carries asks for what waits for it.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use anyhow::Result;
 
-use super::journal::{ BATCH , Carry , Carrying , Preview };
+use super::groups::GroupPreview;
+use super::journal::{ BATCH , Carry , Carrying , Preview , SharedUnder };
 use super::went::Went;
 use crate::docs::carrying::Proofs;
 use crate::docs::carrying::{ Left , Resigned };
 use crate::docs::read_bytes;
 use crate::encryption::Uuid;
-use crate::json::Json;
+use crate::json::{ Json , Object };
+use crate::lists::Under;
 use crate::owner::read_id_of;
 use crate::wire::{ Call , Failure , Input , Kind , Registry , Verb };
 
@@ -19,21 +22,71 @@ use crate::wire::{ Call , Failure , Input , Kind , Registry , Verb };
 const MOST_BYTES: usize = 4 * 1024 * 1024;
 
 /// What goes in the activity log.
-pub( crate ) const NOTED: [ &str; 3 ] = [ "carry.start" , "carry.stop" , "carry.rest" ];
+pub( crate ) const NOTED: [ &str; 7 ] = [
+	"carry.start" ,
+	"carry.stop" ,
+	"carry.rest" ,
+	"copies.offer" ,
+	"copies.agree" ,
+	"copies.refuse" ,
+	"copies.switch" ,
+];
 
 type Do = fn( &Arc<Carrying> , &Call , &Input ) -> Result<Json>;
 
-const VERBS: [ ( &str , bool , Do ); 8 ] = [
+const VERBS: [ ( &str , bool , Do ); 21 ] = [
+	( "copies.list" , false , |carrying , call , _| carrying.offers( call ) ) ,
+	( "copies.people" , false , |carrying , call , input| carrying.who_takes( call , input ) ) ,
+	( "copies.part" , false , |carrying , call , input| carrying.read_part( call , input ) ) ,
+	( "copies.put" , true , |carrying , call , input| carrying.put_part( call , input ) ) ,
+	( "copies.ready" , true , |carrying , call , input| carrying.finish_offer( call , input ) ) ,
+	( "copies.prepare" , true , |carrying , call , input| carrying.prepare_copy( call , input ) ) ,
+	( "copies.sign" , true , |carrying , call , input| {
+		carrying.sign_offer( call , input )?;
+		Ok( Json::Null )
+	}) ,
+	( "copies.took" , true , |carrying , call , input| carrying.took( call , input ) ) ,
+	( NOTED[ 3 ] , true , |carrying , call , input| {
+		let ( answer , about ) = carrying.make_offer( call , input )?;
+		carrying.people.note( call , NOTED[ 3 ] , &about )?;
+		Ok( answer )
+	}) ,
+	( NOTED[ 4 ] , true , |carrying , call , input| {
+		let name = carrying.agree_to_offer( call , input )?;
+		carrying.people.note( call , NOTED[ 4 ] , &name )?;
+		Ok( Json::Null )
+	}) ,
+	( NOTED[ 6 ] , true , |carrying , call , input| {
+		check_owner( carrying , call )?;
+		let name =
+			carrying.people.set_mirrors( read_id_of( input , "account" )? , input.flag( "is_on" )? )?;
+		carrying.people.note( call , NOTED[ 6 ] , &name )?;
+		Ok( Json::Null )
+	}) ,
+	( NOTED[ 5 ] , true , |carrying , call , input| {
+		let name = carrying.refuse_offer( call , input )?;
+		carrying.people.note( call , NOTED[ 5 ] , &name )?;
+		Ok( Json::Null )
+	}) ,
 	( "carry.due" , false , due ) ,
+	( "carry.groups" , false , |carrying , call , input| {
+		check_owner( carrying , call )?;
+		carrying.groups( input )
+	}) ,
 	( "carry.list" , false , list ) ,
 	( "carry.plan" , false , |carrying , call , input| {
 		check_owner( carrying , call )?;
+		if input.value( "group" ).is_some() {
+			return Ok( carrying.preview_group( call , input )?.to_json() );
+		}
 		Ok( carrying.preview( call , input )?.to_json() )
 	}) ,
 	( "carry.put" , true , put ) ,
 	( NOTED[ 0 ] , true , |carrying , call , input| {
 		check_owner( carrying , call )?;
-		let ( id , name ) = carrying.start( call , input )?;
+		let begin =
+			if input.value( "group" ).is_some() { Carrying::start_group } else { Carrying::start };
+		let ( id , name ) = begin( carrying , call , input )?;
 		carrying.people.note( call , NOTED[ 0 ] , &name )?;
 		Ok( Json::object( [ ( "id" , id.into() ) ] ) )
 	}) ,
@@ -67,13 +120,62 @@ fn left_to_json( left: Left ) -> [ ( &'static str , Json ); 2 ] {
 	[ ( "host" , left.host.into() ) , ( "browser" , left.browser.into() ) ]
 }
 
+fn docs_to_json( docs: &BTreeMap<Uuid , ( String , Left )> ) -> Json {
+	let docs = docs.values().map( |( name , left )| {
+		let name = [ ( "collection" , name.as_str().into() ) ];
+		Json::object( name.into_iter().chain( left_to_json( *left ) ) )
+	});
+	Json::List( docs.collect() )
+}
+
+fn names_to_json( names: &[ String ] ) -> Json {
+	Json::List( names.iter().map( |name| name.as_str().into() ).collect() )
+}
+
+impl GroupPreview {
+	fn to_json( &self ) -> Json {
+		let members = self.members.iter().map( |one| {
+			Json::object( [
+				( "account" , one.account.into() ) ,
+				( "name" , one.name.as_str().into() ) ,
+				( "place" , one.place.as_str().into() ) ,
+				( "is_there" , one.there.is_some().into() ) ,
+			])
+		});
+		Json::object( [
+			( "group" , self.group.into() ) ,
+			( "name" , self.name.as_str().into() ) ,
+			( "from" , self.from.into() ) ,
+			( "to" , self.to.into() ) ,
+			( "into" , self.into.into() ) ,
+			( "members" , Json::List( members.collect() ) ) ,
+			( "docs" , docs_to_json( &self.docs ) ) ,
+			( "missing" , names_to_json( &self.missing ) ) ,
+			( "apps" , names_to_json( &self.apps ) ) ,
+			( "shared" , self.shared.into() ) ,
+			( "preview" , self.hash.as_str().into() ) ,
+		])
+	}
+}
+
 impl Preview {
 	fn to_json( &self ) -> Json {
-		let docs = self.docs.values().map( |( name , left )| {
-			let name = [ ( "collection" , name.as_str().into() ) ];
-			Json::object( name.into_iter().chain( left_to_json( *left ) ) )
+		let what = |one: &SharedUnder| match &one.list {
+			id if self.goes.contains( id ) => "go" ,
+			id if self.copies.contains( id ) => "copy" ,
+			_ => "stay" ,
+		};
+		let shared = self.shared.iter().map( |one| {
+			Json::object( [
+				( "list" , one.list.into() ) ,
+				( "collection" , one.collection.as_str().into() ) ,
+				( "docs" , one.docs.into() ) ,
+				( "names" , names_to_json( &one.names ) ) ,
+				( "group" , one.group.clone().into() ) ,
+				( "with" , names_to_json( &one.with ) ) ,
+				( "what" , what( one ).into() ) ,
+			])
 		});
-		let missing = self.missing.iter().map( |name| name.as_str().into() );
 		Json::object( [
 			( "account" , self.mover.account.into() ) ,
 			( "person" , self.mover.person.into() ) ,
@@ -83,9 +185,10 @@ impl Preview {
 			( "into" , self.into.into() ) ,
 			( "is_new" , self.mover.there.is_none().into() ) ,
 			( "role" , self.mover.role.as_str().into() ) ,
-			( "docs" , Json::List( docs.collect() ) ) ,
-			( "missing" , Json::List( missing.collect() ) ) ,
-			( "stay" , self.stay.into() ) ,
+			( "docs" , docs_to_json( &self.docs ) ) ,
+			( "missing" , names_to_json( &self.missing ) ) ,
+			( "schedules" , self.schedules.into() ) ,
+			( "shared" , Json::List( shared.collect() ) ) ,
 			( "preview" , self.hash.as_str().into() ) ,
 		])
 	}
@@ -97,20 +200,28 @@ fn list( carrying: &Arc<Carrying> , call: &Call , _: &Input ) -> Result<Json> {
 	let mut items = Vec::new();
 	for ( id , carry , left , needs_signature ) in carrying.list()? {
 		// Whose docs they are sees that one too, as their browser can carry them.
-		if !is_owner && !carrying.people.has_account( person , &[ carry.account , carry.into ] )? {
+		let manager = carrying.manager_of( &carry , person )?;
+		if !is_owner
+			&& manager.is_none()
+			&& !carrying.people.has_account( person , &[ carry.account , carry.into ] )?
+		{
 			continue;
 		}
+		let awaits_copies = carrying.awaits_copies( &carry )?;
 		let parts = [
 			( "id" , id.into() ) ,
 			( "state" , carry.state.name().into() ) ,
 			( "name" , carry.name.into() ) ,
 			( "account" , carry.account.into() ) ,
 			( "into" , carry.into.into() ) ,
+			( "is_group" , carry.group.is_some().into() ) ,
+			( "carrier" , manager.map( |( old , _ )| old ).into() ) ,
 			( "from" , carry.from.into() ) ,
 			( "to" , carry.to.into() ) ,
 			( "at" , carry.at.into() ) ,
 			( "problem" , carry.problem.into() ) ,
 			( "needs_signature" , needs_signature.into() ) ,
+			( "awaits_copies" , awaits_copies.into() ) ,
 		];
 		items.push( Json::object( parts.into_iter().chain( left_to_json( left ) ) ) );
 	}
@@ -143,12 +254,22 @@ fn carried( carrying: &Carrying , call: &Call , input: &Input ) -> Result<( Uuid
 	let person = call.signed_in()?.person;
 	let carry = carrying.find( id )?;
 	let may = carrying.people.is_owner( person )?
+		|| carrying.manager_of( &carry , person )?.is_some()
 		|| carrying.people.has_account( person , &[ carry.account , carry.into ] )?;
 	if may { Ok( ( id , carry ) ) } else { Err( Failure::not_found( "There is no such move." ).into() ) }
 }
 
 fn due( carrying: &Arc<Carrying> , call: &Call , input: &Input ) -> Result<Json> {
-	let ( id , _ ) = carried( carrying , call , input )?;
+	let ( id , carry ) = carried( carrying , call , input )?;
+	let ( old , new ) = match &carry.group {
+		Some( _ ) => {
+			let found = carrying.manager_of( &carry , call.signed_in()?.person )?;
+			found.ok_or_else( || {
+				Failure::not_allowed( "Only somebody who manages the group can." )
+			})?
+		}
+		None => ( carry.account , carry.into ) ,
+	};
 	let without = input.optional_list( "without" )?.unwrap_or_default();
 	let read = |one: &Json| match one {
 		Json::Text( id ) => id.parse().ok() ,
@@ -177,11 +298,9 @@ fn due( carrying: &Arc<Carrying> , call: &Call , input: &Input ) -> Result<Json>
 	}
 	let parts = [
 		( "instance" , carry.to.into() ) ,
-		( "account" , carry.into.into() ) ,
-		(
-			"from" ,
-			Json::object( [ ( "instance" , carry.from.into() ) , ( "account" , carry.account.into() ) ] ) ,
-		) ,
+		( "account" , new.into() ) ,
+		( "group" , carrying.show_group( &carry )?.into() ) ,
+		( "from" , Json::object( [ ( "instance" , carry.from.into() ) , ( "account" , old.into() ) ] ) ) ,
 		( "needs_keys" , carry.new.as_ref().is_some_and( |new| !new.has_keys() ).into() ) ,
 		( "needs_signature" , ( !carry.is_signed() ).into() ) ,
 		( "went" , Json::List( carry.went.iter().map( Went::to_json ).collect() ) ) ,
@@ -190,10 +309,19 @@ fn due( carrying: &Arc<Carrying> , call: &Call , input: &Input ) -> Result<Json>
 	Ok( Json::object( parts.into_iter().chain( carrying.show_proofs( &carry , &proofs )? ) ) )
 }
 
+fn read_under( list: &Object ) -> Result<Under> {
+	let list = Input::from( list.clone() );
+	Ok( Under {
+		list: read_id_of( &list , "id" )? ,
+		number: list.optional_number( "number" )?.unwrap_or_default() ,
+		secret: list.optional_number( "secret" )?.unwrap_or_default() ,
+	})
+}
+
 fn put( carrying: &Arc<Carrying> , call: &Call , input: &Input ) -> Result<Json> {
 	let ( id , _ ) = carried( carrying , call , input )?;
-	if input.value( "went" ).is_some() || input.value( "keys" ).is_some() {
-		carrying.sign( id , input )?;
+	if [ "went" , "keys" , "group" ].iter().any( |name| input.value( name ).is_some() ) {
+		carrying.sign( id , call.signed_in()?.person , input )?;
 	}
 	if input.value( "docs" ).is_none() {
 		return Ok( Json::Null );
@@ -213,7 +341,7 @@ fn put( carrying: &Arc<Carrying> , call: &Call , input: &Input ) -> Result<Json>
 			key: read_bytes( one , "key" )? ,
 			files_keys: files_keys.then( || read_bytes( one , "files_keys" ) ).transpose()? ,
 			signature: read_bytes( one , "signature" )? ,
-			list: None ,
+			list: one.optional_object( "list" )?.map( read_under ).transpose()? ,
 		})
 	};
 	let docs: Vec<_> = sent.iter().map( read ).collect::<Result<_>>()?;
@@ -229,5 +357,14 @@ impl Carrying {
 			let verb = Verb { name , callers: &[ Kind::Session ] , changes , before_setup: false };
 			registry.add( verb , move |call , input| run( &carrying , call , input ) );
 		}
+		// Its answer has the bytes beside it.
+		let carrying = Arc::clone( self );
+		let verb = Verb {
+			name: "copies.file" ,
+			callers: &[ Kind::Session ] ,
+			changes: false ,
+			before_setup: false ,
+		};
+		registry.add( verb , move |call , input| carrying.read_offered_file( call , input ) );
 	}
 }

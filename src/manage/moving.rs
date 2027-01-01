@@ -36,6 +36,7 @@ fn read_wanted( input: &Input ) -> Result<Wanted , Failure> {
 			.collect() ,
 		docs ,
 		instance: optional_id( input , "instance" )? ,
+		account: None ,
 	})
 }
 
@@ -60,7 +61,7 @@ fn give( call: &mut Call , bytes: Vec<u8> , answer: Json ) -> Result<Json> {
 
 impl Manage {
 	pub( super ) fn all_exports( &self , _: &Call , _: &Input ) -> Result<Json> {
-		Ok( Json::object( [ ( "items" , self.moving.show_exports()? ) ] ) )
+		Ok( Json::object( [ ( "items" , self.moving.show_exports( None )? ) ] ) )
 	}
 
 	pub( super ) fn make_export( &self , _: &Call , input: &Input ) -> Result<Json> {
@@ -68,6 +69,26 @@ impl Manage {
 		let name = name_of( &wanted );
 		let id = self.moving.make( &name , wanted , input.text( "passphrase" )? )?;
 		Ok( Json::object( [ ( "id" , id.into() ) , ( "name" , name.into() ) ] ) )
+	}
+
+	/// Begins a file with the docs of one person, for another host. People make it for themselves, and
+	/// the owner for anybody.
+	pub( super ) fn export_person( &self , call: &Call , input: &Input ) -> Result<Json> {
+		let caller = call.signed_in()?.person;
+		let account = id_in( input , "account" )?;
+		let whose = self.people().person_of_account( account )?;
+		if whose != Some( caller ) && !self.people().is_owner( caller )? {
+			return Err( Failure::not_allowed( "You can only save your own docs." ).into() );
+		}
+		let name = self.people().member_in( account )?.name;
+		let wanted = Wanted { account: Some( account ) , ..Wanted::default() };
+		let id = self.moving.make_for( Some( caller ) , &name , wanted , input.text( "passphrase" )? )?;
+		Ok( Json::object( [ ( "id" , id.into() ) , ( "name" , name.into() ) ] ) )
+	}
+
+	pub( super ) fn own_exports( &self , call: &Call , _: &Input ) -> Result<Json> {
+		let items = self.moving.show_exports( Some( call.signed_in()?.person ) )?;
+		Ok( Json::object( [ ( "items" , items ) ] ) )
 	}
 
 	pub( super ) fn remove_export( &self , _: &Call , input: &Input ) -> Result<Json> {
@@ -80,7 +101,7 @@ impl Manage {
 	}
 
 	pub( super ) fn show_import( &self , _: &Call , input: &Input ) -> Result<Json> {
-		self.moving.show_import( id_in( input , "id" )? )
+		self.moving.show_import( id_in( input , "id" )? , optional_id( input , "account" )? )
 	}
 
 	pub( super ) fn begin_import( &self , _: &Call , input: &Input ) -> Result<Json> {
@@ -116,7 +137,7 @@ impl Manage {
 				);
 			}
 		};
-		self.moving.take( id_in( input , "id" )? , for_app )?;
+		self.moving.take_for( id_in( input , "id" )? , for_app , optional_id( input , "account" )? )?;
 		Ok( Json::object( [] ) )
 	}
 

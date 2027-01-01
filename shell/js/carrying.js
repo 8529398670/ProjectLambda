@@ -2,13 +2,17 @@
 // belong to checks each one as it does when it opens them, seals its key for the new place and signs
 // it there. What is in a doc stays as it is, so it does not go back to the host.
 const Carrying = {
+	// How often the group of a new place is made to fit.
+	TRIES: 10,
+
 	// keepUp goes on with the moves of this person.
 	async keepUp( page ) {
 		// At an app's own address there are only the keys of that app.
 		if ( Shell.main || !Owner.isOpen ) return;
 		const { items } = await Transport.send( "carry.list" );
-		for ( const { id , account , state } of items ) {
-			if ( [ "switched" , "clearing" ].includes( state ) || !Owner.found?.accounts.some( ( one ) => one.id === account ) ) continue;
+		for ( const { id , account , is_group , carrier , state } of items ) {
+			const own = is_group ? carrier : account;
+			if ( [ "switched" , "clearing" ].includes( state ) || !Owner.found?.accounts.some( ( one ) => one.id === own ) ) continue;
 			// One that does not work keeps no other from it.
 			await this.carry( page , id ).catch( ( error ) => console.error( error ) );
 		}
@@ -19,9 +23,15 @@ const Carrying = {
 		return navigator.locks.request( `lambda-carry ${id}` , { ifAvailable: true } , async ( lock ) => {
 			if ( !lock ) return;
 			const [ copies , failed , sent ] = [ new Map() , new Set() , new Set() ];
-			for ( ;; ) {
+			for ( let tries = this.TRIES; ; ) {
 				const due = await Transport.send( "carry.due" , { id , without: [ ...failed ] } );
 				await this.sign( page , id , due );
+				if ( due.group && !due.group.is_ready ) {
+					// Somebody can change the group at the same time, but not for ever.
+					if ( tries-- === 0 ) throw new Error( "The group changes all the time." );
+					await this.makeGroup( id , due );
+					continue;
+				}
 				if ( due.items.length === 0 ) break;
 				// The same state again would go on for ever.
 				const stateOf = ( { uuid , revision } ) => `${uuid} ${revision}`;
@@ -37,33 +47,61 @@ const Carrying = {
 	},
 
 	// sign makes the keys of the new account, and says as the old one where that goes.
-	async sign( page , id , { from , account , went , needs_keys , needs_signature } ) {
+	async sign( page , id , { from , account , group , went , needs_keys , needs_signature } ) {
 		const input = {};
 		if ( needs_keys ) input.keys = await Owner.account( account , Owner.version.list.key_number , Owner.secret );
-		if ( needs_signature ) input.went = await this.signedWent( page , went , from.account , account );
+		if ( needs_signature ) input.went = await this.signedWent( page , went , from.account , group ? [ "list" , group.id , group.into ] : [ "account" , from.account , account ] );
 		if ( Object.keys( input ).length === 0 ) return;
 		await Transport.send( "carry.put" , { id , ...input } );
 		if ( needs_keys ) await Owner.catchUp();
 	},
 
-	async signedWent( page , went , from , to ) {
+	async signedWent( page , went , by , [ what , from , to ] ) {
 		const owners = await Trust.ownerChain( ( Owner.found ?? await Owner.catchUp() ).owner_texts , await Trust.root( page.me.id ) );
-		const { newest , all } = await Keys.of( from );
+		const { newest , all } = await Keys.of( by );
 		const signed = [];
 		for ( const { text , signatures } of went ) {
 			const { kind , from: old , to: next } = JSON.parse( text );
 			// Only the owner moves somebody, so the host cannot have them sign anything else.
-			if ( kind !== "account" || next !== to || ![ from , to ].includes( old ) || !await Went.isByOwner( { text , signatures } , owners ) ) throw new CannotOpen();
+			if ( kind !== what || next !== to || ![ from , to ].includes( old ) || !await Went.isByOwner( { text , signatures } , owners ) ) throw new CannotOpen();
 			const signature = Crypt.base64( await Crypt.sign( all.get( newest ).signer , "merged.into" , [ text ] ) );
-			signed.push( { text , signatures: [ { account: from , key_number: newest , signature } ] } );
+			signed.push( { text , signatures: [ { account: by , key_number: newest , signature } ] } );
 		}
 		if ( signed.length === 0 ) throw new CannotOpen();
 		return signed;
 	},
 
+	// makeGroup makes the group of the new place, or changes it until it has those of the old one, and
+	// gives it the secret of the old one, so that old copies open. Whom the host names for the new place
+	// has to be the same person as in the old one.
+	async makeGroup( id , { instance , account , from , group } ) {
+		const [ old , there ] = [ await Page.openAccount( from.account ) , await Page.openAccount( account ) ];
+		const [ before , after ] = [ await Sharing.open( old ) , await Sharing.open( there ) ];
+		await before.lists.load( before.ask , [ { id: group.id } ] , true );
+		const list = before.lists.newest( group.id );
+		if ( list?.number !== group.number ) return;
+		await Sharing.proven( before , group.id );
+		const accounts = new Map( group.members.map( ( one ) => [ one.was , one.account ] ) );
+		const [ were , are ] = await Promise.all( [ Trust.of( from.account , before.ask , [ ...accounts.keys() ] ) , Trust.of( account , after.ask , [ ...accounts.values() ] ) ] );
+		for ( const [ was , now ] of accounts ) if ( Trust.whose( were.get( was ) ) !== Trust.whose( are.get( now ) ) ) throw Trust.changed( account , now );
+		const members = list.members.filter( ( one ) => accounts.has( one.account ) ).map( ( one ) => ( { ...one , account: accounts.get( one.account ) } ) );
+		await after.lists.load( after.ask , [ { id: group.into } ] , true );
+		const made = after.lists.newest( group.into );
+		const isSame = made?.members.length === members.length && members.every( ( one ) => ListText.isSameMember( one , ListText.member( made , `account ${one.account}` ) ?? {} ) );
+		if ( !isSame ) {
+			await Called.learn( instance , group.into , group.name );
+			await Sharing.insist( there , after , [ group.into ] , () => after.lists.save( after.ask , { id: group.into , kind: "group" , name: group.name } , () => members ) );
+		}
+		const { secret } = after.lists.newest( group.into );
+		const value = before.lists.secret( group.id , list.secret.number );
+		const key = Crypt.base64( Crypt.sealBox( Crypt.fromBase64( secret.box ) , "list.key" , [ group.id , list.secret.number , group.into ] , value ) );
+		await Transport.send( "carry.put" , { id , group: { number: list.number , secret: list.secret.number , key_number: secret.number , key } } );
+	},
+
 	// seal gives the docs of a batch for the new place. One that is not as it should be is left out.
-	async seal( page , { instance , account , from , items , ...proofs } , copies , failed ) {
+	async seal( page , { instance , account , from , items , group , ...proofs } , copies , failed ) {
 		const keys = await Keys.of( account );
+		const into = group && items.length > 0 ? await this.groupThere( account , group ) : null;
 		const docs = [];
 		for ( const [ collection , some ] of Map.groupBy( items , ( { collection } ) => collection ) ) {
 			if ( !copies.has( collection ) ) copies.set( collection , await this.open( page , from , collection ) );
@@ -74,7 +112,7 @@ const Carrying = {
 			for ( const one of some ) {
 				try {
 					if ( !isRight ) await take( [ one ] );
-					docs.push( await this.sealOne( copy , new Copy( one.to , instance , account ) , keys , one ) );
+					docs.push( await this.sealOne( copy , new Copy( one.to , instance , account ) , keys , one , into ) );
 				} catch ( error ) {
 					console.error( error );
 					failed.add( one.doc.uuid );
@@ -84,27 +122,41 @@ const Carrying = {
 		return docs;
 	},
 
+	// groupThere gives what docs need to come under the new group.
+	async groupThere( account , { id , into } ) {
+		const { lists , ask } = await Sharing.open( await Page.openAccount( account ) );
+		await lists.load( ask , [ { id: into } ] , true );
+		lists.needProven( into );
+		const { number , secret } = lists.newest( into );
+		return { old: id , lists , list: { id: into , number , secret: secret.number } };
+	},
+
 	// open gives the docs of the old place as this browser knows them, so that the host cannot have an
 	// older state of one carried. Nothing of it is kept here again.
 	async open( page , { instance , account } , collection ) {
 		const copy = new Copy( collection , instance , account );
-		copy.ask = ( verb , input ) => Docs.ask( page , verb , input );
+		// What is shared goes by lists that only this account gets to.
+		const own = page.me.id === account ? page : await Page.openAccount( account );
+		copy.ask = ( verb , input ) => Docs.ask( own , verb , input );
 		await copy.open();
 		return copy;
 	},
 
-	async sealOne( copy , there , { newest , all } , { collection , to , id , doc: { uuid , revision } } ) {
+	async sealOne( copy , there , { newest , all } , { collection , to , id , doc: { uuid , revision } } , into ) {
 		const item = copy.docs.get( uuid )?.item;
 		// It did not take a state that somebody made who may not any more.
-		if ( item?.revision !== revision || !item.sealed || item.list ) throw copy.bad( uuid );
+		if ( item?.revision !== revision || !item.sealed || into && item.list?.id !== into.old ) throw copy.bad( uuid );
 		const key = copy.keyOf( item );
-		const wrapped = Crypt.seal( Keys.forCollection( all.get( newest ) , to ) , "doc.key.account" , [ to , uuid , newest ] , key );
+		const list = into?.list;
+		const wrapped = list
+			? Crypt.seal( into.lists.forCollection( list.id , list.secret , to ) , "doc.key.list" , [ to , uuid , list.id , list.secret ] , key )
+			: Crypt.seal( Keys.forCollection( all.get( newest ) , to ) , "doc.key.account" , [ to , uuid , newest ] , key );
 		Crypt.wipe( key );
 		const { action , body , files_keys } = item.sealed;
-		const next = { id , uuid , revision , deleted: item.deleted };
+		const next = { id , uuid , revision , deleted: item.deleted , by: there.account , ...list && { list } };
 		const fields = there.fields( next , { action , key_number: newest , files_keys } , wrapped , Crypt.fromBase64( body ) );
-		const signature = Crypt.base64( await Crypt.sign( all.get( newest ).signer , "doc.change" , fields ) );
-		return { uuid , collection , revision , account: there.account , key_number: newest , key: Crypt.base64( wrapped ) , ...files_keys && { files_keys } , signature };
+		const signature = Crypt.base64( await Crypt.sign( all.get( newest ).signer , list ? "doc.shared" : "doc.change" , fields ) );
+		return { ...list && { list } , uuid , collection , revision , account: there.account , key_number: newest , key: Crypt.base64( wrapped ) , ...files_keys && { files_keys } , signature };
 	},
 
 	// follow has a change that waits go where its account is now. It gives the page to send it with, or
@@ -129,11 +181,25 @@ const Carrying = {
 	},
 
 	// start moves somebody to another instance, as the owner. `preview` is what they saw of it.
-	async start( { account , to , role } , { into , preview } ) {
-		const text = JSON.stringify( { kind: "account" , from: account , to: into , number: 1 , previous: null } );
+	async start( { account , to , role , picks = [] } , { into , preview } ) {
+		return Transport.send( "carry.start" , { account , to , role , picks , into , preview , went: await this.wentTo( "account" , account , into ) } );
+	},
+
+	// startGroup does the same for a group. Whoever moves with it goes after it, each with a role there.
+	async startGroup( wanted , { into , preview , members } ) {
+		const { id } = await Transport.send( "carry.start" , { ...wanted , into , preview , went: await this.wentTo( "list" , wanted.group , into ) } );
+		for ( const { account } of members.filter( ( { place } ) => place === "move" ) ) {
+			const next = { account , to: wanted.to , role: "user" };
+			await this.start( next , await Transport.send( "carry.plan" , next ) );
+		}
+		return id;
+	},
+
+	// wentTo is the signed text that something goes somewhere.
+	async wentTo( kind , from , to ) {
+		const text = JSON.stringify( { kind , from , to , number: 1 , previous: null } );
 		const { key } = await Owner.signer( Owner.secret );
 		const signature = Crypt.base64( await Crypt.sign( key , "merged.into" , [ text ] ) );
-		const went = [ { text , signatures: [ { key_number: Owner.version.list.key_number , signature } ] } ];
-		return Transport.send( "carry.start" , { account , to , role , into , preview , went } );
+		return [ { text , signatures: [ { key_number: Owner.version.list.key_number , signature } ] } ];
 	},
 };
